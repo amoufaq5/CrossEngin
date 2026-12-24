@@ -76,8 +76,15 @@ describe("applicableTaxRules", () => {
   ];
 
   it("keeps the side's rules and `both`, in force on the date with both bounds inclusive", () => {
-    expect(applicableTaxRules(rules, "sales", "2026-06-15").map((r) => r.id)).toEqual(["sales", "both", "edge"]);
-    expect(applicableTaxRules(rules, "purchase", "2026-06-15").map((r) => r.id)).toEqual(["purchase", "both"]);
+    expect(applicableTaxRules(rules, "sales", "2026-06-15").map((r) => r.id)).toEqual([
+      "sales",
+      "both",
+      "edge",
+    ]);
+    expect(applicableTaxRules(rules, "purchase", "2026-06-15").map((r) => r.id)).toEqual([
+      "purchase",
+      "both",
+    ]);
   });
 });
 
@@ -100,50 +107,94 @@ describe("determineLines", () => {
   };
 
   it("takes the rule's rate for an explicit code", () => {
-    const out = determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: "vat", flatRatePct: 0 }], applicable: [rule({ ratePct: 17.5 })] });
+    const out = determineLines({
+      ...ctx,
+      lines: [{ net: 100, taxCodeId: "vat", flatRatePct: 0 }],
+      applicable: [rule({ ratePct: 17.5 })],
+    });
     expect(out.rates.get("vat")).toEqual({ rate: 17.5, selfAssessed: false });
   });
 
   it("refuses an explicit code no rule in force names", () => {
     expect(
-      refusal(() => determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: "other", flatRatePct: 0 }], applicable: [rule({})] })),
+      refusal(() =>
+        determineLines({
+          ...ctx,
+          lines: [{ net: 100, taxCodeId: "other", flatRatePct: 0 }],
+          applicable: [rule({})],
+        }),
+      ),
     ).toEqual({ status: 422, error: "tax_code_not_applicable" });
   });
 
   it("gives a line with no code and no flat rate the one standard rule's code", () => {
-    const out = determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: null, flatRatePct: 0 }], applicable: [rule({}), rule({ id: "z", taxCodeId: "zero", rateCategory: "zero", ratePct: 0 })] });
+    const out = determineLines({
+      ...ctx,
+      lines: [{ net: 100, taxCodeId: null, flatRatePct: 0 }],
+      applicable: [
+        rule({}),
+        rule({ id: "z", taxCodeId: "zero", rateCategory: "zero", ratePct: 0 }),
+      ],
+    });
     expect(out.lines[0]!.taxCodeId).toBe("vat");
     expect(out.rates.get("vat")?.rate).toBe(20);
   });
 
   it("leaves a line with an explicit flat rate, or with no standard rule to take, as it is", () => {
-    const flat = determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: null, flatRatePct: 5 }], applicable: [rule({})] });
+    const flat = determineLines({
+      ...ctx,
+      lines: [{ net: 100, taxCodeId: null, flatRatePct: 5 }],
+      applicable: [rule({})],
+    });
     expect(flat.lines[0]!.taxCodeId).toBeNull();
-    const none = determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: null, flatRatePct: null }], applicable: [rule({ rateCategory: "reduced" })] });
+    const none = determineLines({
+      ...ctx,
+      lines: [{ net: 100, taxCodeId: null, flatRatePct: null }],
+      applicable: [rule({ rateCategory: "reduced" })],
+    });
     expect(none.lines[0]!.taxCodeId).toBeNull();
   });
 
   it("refuses two standard codes rather than ranking them by an undeclared priority direction", () => {
     expect(
       refusal(() =>
-        determineLines({ ...ctx, lines: [{ net: 100, taxCodeId: null, flatRatePct: 0 }], applicable: [rule({}), rule({ id: "r2", taxCodeId: "vat2" })] }),
+        determineLines({
+          ...ctx,
+          lines: [{ net: 100, taxCodeId: null, flatRatePct: 0 }],
+          applicable: [rule({}), rule({ id: "r2", taxCodeId: "vat2" })],
+        }),
       ),
     ).toEqual({ status: 409, error: "tax_rule_ambiguous" });
   });
 
   it("refuses two rules in force for one code that disagree, and accepts two that agree", () => {
     expect(
-      refusal(() => determineLines({ ...ctx, lines: [{ net: 1, taxCodeId: "vat", flatRatePct: 0 }], applicable: [rule({}), rule({ id: "r2", ratePct: 21 })] })),
+      refusal(() =>
+        determineLines({
+          ...ctx,
+          lines: [{ net: 1, taxCodeId: "vat", flatRatePct: 0 }],
+          applicable: [rule({}), rule({ id: "r2", ratePct: 21 })],
+        }),
+      ),
     ).toEqual({ status: 409, error: "tax_rule_ambiguous" });
-    const agree = determineLines({ ...ctx, lines: [{ net: 1, taxCodeId: "vat", flatRatePct: 0 }], applicable: [rule({}), rule({ id: "r2", appliesTo: "both" })] });
+    const agree = determineLines({
+      ...ctx,
+      lines: [{ net: 1, taxCodeId: "vat", flatRatePct: 0 }],
+      applicable: [rule({}), rule({ id: "r2", appliesTo: "both" })],
+    });
     expect(agree.rates.get("vat")?.rate).toBe(20);
   });
 
   it("charges nothing on a sales reverse charge and self-assesses a purchase one", () => {
     const rc = [rule({ appliesTo: "both", reverseCharge: true })];
     const line = [{ net: 100, taxCodeId: "vat", flatRatePct: 0 }];
-    expect(determineLines({ ...ctx, lines: line, applicable: rc }).rates.get("vat")).toEqual({ rate: 0, selfAssessed: false });
-    expect(determineLines({ ...ctx, side: "purchase", lines: line, applicable: rc }).rates.get("vat")).toEqual({ rate: 20, selfAssessed: true });
+    expect(determineLines({ ...ctx, lines: line, applicable: rc }).rates.get("vat")).toEqual({
+      rate: 0,
+      selfAssessed: false,
+    });
+    expect(
+      determineLines({ ...ctx, side: "purchase", lines: line, applicable: rc }).rates.get("vat"),
+    ).toEqual({ rate: 20, selfAssessed: true });
   });
 
   it("refuses a reverse-charge rule on a withholding code on both sides, naming the code and jurisdiction", () => {
@@ -163,7 +214,12 @@ describe("determineLines", () => {
       expect(r.detail).toContain("'UK'");
     }
     // The same rule on a non-withholding code is the ordinary reverse charge, unaffected.
-    const ok = determineLines({ ...ctx, side: "purchase", lines: [{ net: 100, taxCodeId: "vat", flatRatePct: 0 }], applicable: [rule({ appliesTo: "both", reverseCharge: true })] });
+    const ok = determineLines({
+      ...ctx,
+      side: "purchase",
+      lines: [{ net: 100, taxCodeId: "vat", flatRatePct: 0 }],
+      applicable: [rule({ appliesTo: "both", reverseCharge: true })],
+    });
     expect(ok.rates.get("vat")).toEqual({ rate: 20, selfAssessed: true });
   });
 });
@@ -186,25 +242,83 @@ describe("recognition with a declared jurisdiction", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable", determination: sales(jurisdiction) },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+        determination: sales(jurisdiction),
+      },
       clock,
     });
 
-  async function seed(opts: { readonly lineCode: string | null; readonly total: number; readonly issueDate?: string }) {
+  async function seed(opts: {
+    readonly lineCode: string | null;
+    readonly total: number;
+    readonly issueDate?: string;
+  }) {
     const store = new InMemoryEntityStore();
     const j = await store.create(TENANT, "TaxJurisdiction", { code: "UK", is_active: true });
-    await store.create(TENANT, "TaxCode", { id: "vat", code: "VAT", rate_pct: 20, is_active: true });
-    await store.create(TENANT, "TaxCode", { id: "old", code: "OLDVAT", rate_pct: 20, is_active: true });
+    await store.create(TENANT, "TaxCode", {
+      id: "vat",
+      code: "VAT",
+      rate_pct: 20,
+      is_active: true,
+    });
+    await store.create(TENANT, "TaxCode", {
+      id: "old",
+      code: "OLDVAT",
+      rate_pct: 20,
+      is_active: true,
+    });
     // The code says 20; the rule for 2010 says 17.5. A document dated 2010 is taxed at 17.5.
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: j.id, tax_code_id: "vat", applies_to: "sales", rate_category: "standard", rate_pct: 17.5, effective_from: "2008-12-01", effective_to: "2010-12-31" });
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: j.id, tax_code_id: "vat", applies_to: "sales", rate_category: "standard", rate_pct: 20, effective_from: "2011-01-04" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-T", state: "draft", document_type: "invoice", issue_date: opts.issueDate ?? "2026-06-01", total: opts.total });
-    await store.create(TENANT, "InvoiceLine", { invoice_id: String(inv.id), line_total: 100, tax_rate_pct: 0, tax_code_id: opts.lineCode });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: j.id,
+      tax_code_id: "vat",
+      applies_to: "sales",
+      rate_category: "standard",
+      rate_pct: 17.5,
+      effective_from: "2008-12-01",
+      effective_to: "2010-12-31",
+    });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: j.id,
+      tax_code_id: "vat",
+      applies_to: "sales",
+      rate_category: "standard",
+      rate_pct: 20,
+      effective_from: "2011-01-04",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-T",
+      state: "draft",
+      document_type: "invoice",
+      issue_date: opts.issueDate ?? "2026-06-01",
+      total: opts.total,
+    });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: String(inv.id),
+      line_total: 100,
+      tax_rate_pct: 0,
+      tax_code_id: opts.lineCode,
+    });
     return { store, inv };
   }
 
-  const send = (effect: ReturnType<typeof invoiceEffect>, store: InMemoryEntityStore, inv: Record<string, unknown>) =>
-    effect({ operation: "transition", entity: "Invoice", tenantId: TENANT, id: String(inv["id"]), before: inv, after: { ...inv, state: "sent" }, store });
+  const send = (
+    effect: ReturnType<typeof invoiceEffect>,
+    store: InMemoryEntityStore,
+    inv: Record<string, unknown>,
+  ) =>
+    effect({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id: String(inv["id"]),
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
 
   async function postedLines(store: InMemoryEntityStore) {
     return store.list(TENANT, "JournalLine");
@@ -225,46 +339,73 @@ describe("recognition with a declared jurisdiction", () => {
     await send(invoiceEffect("UK"), store, inv);
     const lines = await postedLines(store);
     expect(lines.find((l) => l["description"] === "Tax payable (VAT)")?.["credit"]).toBe(20);
-    expect(lines.reduce((s, l) => s + Number(l["debit"]), 0)).toBe(lines.reduce((s, l) => s + Number(l["credit"]), 0));
+    expect(lines.reduce((s, l) => s + Number(l["debit"]), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l["credit"]), 0),
+    );
   });
 
   it("taxes a back-dated document at the rate the rule in force on its date states", async () => {
     const { store, inv } = await seed({ lineCode: "vat", total: 117.5, issueDate: "2010-06-01" });
     await send(invoiceEffect("UK"), store, inv);
-    expect((await postedLines(store)).find((l) => l["description"] === "Tax payable (VAT)")?.["credit"]).toBe(17.5);
+    expect(
+      (await postedLines(store)).find((l) => l["description"] === "Tax payable (VAT)")?.["credit"],
+    ).toBe(17.5);
   });
 
   it("refuses a code with no rule in force on the document's date, writing nothing", async () => {
     const { store, inv } = await seed({ lineCode: "old", total: 120 });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 422, error: "tax_code_not_applicable" });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 422,
+      error: "tax_code_not_applicable",
+    });
     expect(await store.list(TENANT, "JournalEntry")).toHaveLength(0);
   });
 
   it("refuses a total that disagrees with the determined tax instead of posting one untaxed line", async () => {
     const { store, inv } = await seed({ lineCode: "vat", total: 100 });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 422, error: "tax_total_disagrees" });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 422,
+      error: "tax_total_disagrees",
+    });
     expect(await store.list(TENANT, "JournalEntry")).toHaveLength(0);
   });
 
   it("refuses a declared jurisdiction this tenant does not have, or has inactive", async () => {
     const { store, inv } = await seed({ lineCode: "vat", total: 120 });
-    expect(await refusalOf(send(invoiceEffect("FR"), store, inv))).toEqual({ status: 409, error: "tax_jurisdiction_unresolved" });
+    expect(await refusalOf(send(invoiceEffect("FR"), store, inv))).toEqual({
+      status: 409,
+      error: "tax_jurisdiction_unresolved",
+    });
     const uk = (await store.list(TENANT, "TaxJurisdiction"))[0]!;
     await store.update(TENANT, "TaxJurisdiction", String(uk["id"]), { is_active: false });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 409, error: "tax_jurisdiction_unresolved" });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 409,
+      error: "tax_jurisdiction_unresolved",
+    });
   });
 
   it("refuses an unreadable rule of the jurisdiction rather than deciding without it", async () => {
     const { store, inv } = await seed({ lineCode: "vat", total: 120 });
     const uk = (await store.list(TENANT, "TaxJurisdiction"))[0]!;
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: uk["id"], tax_code_id: "vat", rate_pct: "x", effective_from: "2026-01-01" });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 409, error: "tax_rule_unreadable" });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: uk["id"],
+      tax_code_id: "vat",
+      rate_pct: "x",
+      effective_from: "2026-01-01",
+    });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 409,
+      error: "tax_rule_unreadable",
+    });
   });
 
   it("refuses an inactive code even when a rule names it", async () => {
     const { store, inv } = await seed({ lineCode: "vat", total: 120 });
     await store.update(TENANT, "TaxCode", "vat", { is_active: false });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 422, error: "tax_code_not_applicable" });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 422,
+      error: "tax_code_not_applicable",
+    });
   });
 
   it("never gives an uncoded line a withholding code, though its rule's category defaults to standard", async () => {
@@ -273,8 +414,20 @@ describe("recognition with a declared jurisdiction", () => {
     // refuse every uncoded line as ambiguous, or — with no VAT rule — withhold one silently.
     const { store, inv } = await seed({ lineCode: null, total: 120 });
     const uk = (await store.list(TENANT, "TaxJurisdiction"))[0]!;
-    await store.create(TENANT, "TaxCode", { id: "wht", code: "WHT5", rate_pct: 5, kind: "withholding", is_active: true });
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: uk["id"], tax_code_id: "wht", applies_to: "sales", rate_pct: 5, effective_from: "2020-01-01" });
+    await store.create(TENANT, "TaxCode", {
+      id: "wht",
+      code: "WHT5",
+      rate_pct: 5,
+      kind: "withholding",
+      is_active: true,
+    });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: uk["id"],
+      tax_code_id: "wht",
+      applies_to: "sales",
+      rate_pct: 5,
+      effective_from: "2020-01-01",
+    });
     await send(invoiceEffect("UK"), store, inv);
     const lines = await postedLines(store);
     expect(lines.find((l) => l["description"] === "Tax payable (VAT)")?.["credit"]).toBe(20);
@@ -293,9 +446,25 @@ describe("recognition with a declared jurisdiction", () => {
     // derives it from the code row's `kind`, which is the half a stubbed reader cannot fence.
     const { store, inv } = await seed({ lineCode: "wht", total: 100 });
     const uk = (await store.list(TENANT, "TaxJurisdiction"))[0]!;
-    await store.create(TENANT, "TaxCode", { id: "wht", code: "WHT5", rate_pct: 5, kind: "withholding", is_active: true });
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: uk["id"], tax_code_id: "wht", applies_to: "sales", rate_pct: 5, reverse_charge: true, effective_from: "2020-01-01" });
-    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({ status: 409, error: "tax_rule_reverse_charge_withholding" });
+    await store.create(TENANT, "TaxCode", {
+      id: "wht",
+      code: "WHT5",
+      rate_pct: 5,
+      kind: "withholding",
+      is_active: true,
+    });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: uk["id"],
+      tax_code_id: "wht",
+      applies_to: "sales",
+      rate_pct: 5,
+      reverse_charge: true,
+      effective_from: "2020-01-01",
+    });
+    expect(await refusalOf(send(invoiceEffect("UK"), store, inv))).toEqual({
+      status: 409,
+      error: "tax_rule_reverse_charge_withholding",
+    });
     expect(await store.list(TENANT, "JournalEntry")).toHaveLength(0);
     // The same rule on a non-withholding code is the ordinary reverse charge and is not refused here.
     await store.update(TENANT, "TaxCode", "wht", { kind: "vat" });
@@ -312,7 +481,11 @@ describe("recognition with a declared jurisdiction", () => {
     // The code's own rate, and a non-reconciling total degrades to one untaxed line as it always did.
     const a = await seed({ lineCode: "old", total: 120 });
     await send(invoiceEffect(undefined), a.store, a.inv);
-    expect((await postedLines(a.store)).find((l) => l["description"] === "Tax payable (OLDVAT)")?.["credit"]).toBe(20);
+    expect(
+      (await postedLines(a.store)).find((l) => l["description"] === "Tax payable (OLDVAT)")?.[
+        "credit"
+      ],
+    ).toBe(20);
     const b = await seed({ lineCode: "vat", total: 100 });
     await send(invoiceEffect(""), b.store, b.inv);
     const lines = await postedLines(b.store);
@@ -352,23 +525,59 @@ describe("recognition of a purchase reverse charge", () => {
   async function seed() {
     const store = new InMemoryEntityStore();
     const j = await store.create(TENANT, "TaxJurisdiction", { code: "DE", is_active: true });
-    await store.create(TENANT, "TaxCode", { id: "rc", code: "RC19", rate_pct: 19, is_active: true });
-    await store.create(TENANT, "TaxRule", { jurisdiction_id: j.id, tax_code_id: "rc", applies_to: "purchase", rate_category: "standard", rate_pct: 19, reverse_charge: true, effective_from: "2020-01-01" });
+    await store.create(TENANT, "TaxCode", {
+      id: "rc",
+      code: "RC19",
+      rate_pct: 19,
+      is_active: true,
+    });
+    await store.create(TENANT, "TaxRule", {
+      jurisdiction_id: j.id,
+      tax_code_id: "rc",
+      applies_to: "purchase",
+      rate_category: "standard",
+      rate_pct: 19,
+      reverse_charge: true,
+      effective_from: "2020-01-01",
+    });
     // The vendor charged no tax, so the bill's total is its net.
-    const bill = await store.create(TENANT, "Bill", { bill_number: "BILL-RC", state: "draft", bill_date: "2026-06-01", total: 100 });
-    await store.create(TENANT, "BillLine", { bill_id: String(bill.id), amount: 100, tax_code_id: "rc" });
+    const bill = await store.create(TENANT, "Bill", {
+      bill_number: "BILL-RC",
+      state: "draft",
+      bill_date: "2026-06-01",
+      total: 100,
+    });
+    await store.create(TENANT, "BillLine", {
+      bill_id: String(bill.id),
+      amount: 100,
+      tax_code_id: "rc",
+    });
     return { store, bill };
   }
 
   it("posts input tax against an equal self-assessed liability, outside the payable", async () => {
     const { store, bill } = await seed();
-    await billEffect("tax_payable")({ operation: "transition", entity: "Bill", tenantId: TENANT, id: String(bill.id), before: bill, after: { ...bill, state: "approved" }, store });
+    await billEffect("tax_payable")({
+      operation: "transition",
+      entity: "Bill",
+      tenantId: TENANT,
+      id: String(bill.id),
+      before: bill,
+      after: { ...bill, state: "approved" },
+      store,
+    });
     const lines = await store.list(TENANT, "JournalLine");
     const by = (d: string) => lines.find((l) => l["description"] === d);
     expect(by("AP")?.["credit"]).toBe(100);
     expect(by("Expense")?.["debit"]).toBe(100);
-    expect(by("Input tax (RC19 (reverse charge))")).toMatchObject({ debit: 19, ledger_account_id: "tax_input" });
-    expect(by("Self-assessed tax payable (RC19 (reverse charge))")).toMatchObject({ credit: 19, ledger_account_id: "tax_payable" });
+    expect(by("Input tax (RC19 (reverse charge))")).toMatchObject({
+      debit: 19,
+      ledger_account_id: "tax_input",
+    });
+    expect(by("Self-assessed tax payable (RC19 (reverse charge))")).toMatchObject({
+      credit: 19,
+      ledger_account_id: "tax_payable",
+    });
     const cents = (k: string) => lines.reduce((s, l) => s + Math.round(Number(l[k]) * 100), 0);
     expect(cents("debit")).toBe(cents("credit"));
   });
@@ -377,7 +586,15 @@ describe("recognition of a purchase reverse charge", () => {
     const { store, bill } = await seed();
     let error = "";
     try {
-      await billEffect(undefined)({ operation: "transition", entity: "Bill", tenantId: TENANT, id: String(bill.id), before: bill, after: { ...bill, state: "approved" }, store });
+      await billEffect(undefined)({
+        operation: "transition",
+        entity: "Bill",
+        tenantId: TENANT,
+        id: String(bill.id),
+        before: bill,
+        after: { ...bill, state: "approved" },
+        store,
+      });
     } catch (err) {
       if (isPostingRefused(err)) error = err.error;
       else throw err;

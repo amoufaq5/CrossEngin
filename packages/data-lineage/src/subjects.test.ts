@@ -124,9 +124,13 @@ describe("constants", () => {
   });
   it("partial_complete is unanswered and complete/rejected are the only answers", () => {
     expect(SUBJECT_ACCESS_ANSWER_INSTANT.partial_complete).toBe("unanswered");
-    expect([...UNANSWERED_SUBJECT_ACCESS_STATUSES].sort()).toEqual(
-      ["deferred", "in_progress", "partial_complete", "submitted", "verified"],
-    );
+    expect([...UNANSWERED_SUBJECT_ACCESS_STATUSES].sort()).toEqual([
+      "deferred",
+      "in_progress",
+      "partial_complete",
+      "submitted",
+      "verified",
+    ]);
   });
 });
 
@@ -255,8 +259,13 @@ describe("SubjectAccessRequestSchema", () => {
   });
 
   it("refuses a stored bundle that names no key, and a key with no bundle", () => {
-    for (const extra of [{ bundleStorageUri: "s3://b/x" }, { bundleEncryptionKeyFingerprint: "d".repeat(64) }]) {
-      expect(() => SubjectAccessRequestSchema.parse({ ...baseRequest, ...extra })).toThrow(/together/);
+    for (const extra of [
+      { bundleStorageUri: "s3://b/x" },
+      { bundleEncryptionKeyFingerprint: "d".repeat(64) },
+    ]) {
+      expect(() => SubjectAccessRequestSchema.parse({ ...baseRequest, ...extra })).toThrow(
+        /together/,
+      );
     }
   });
 
@@ -293,7 +302,10 @@ describe("SubjectAccessRequestSchema", () => {
 
   it("pairs the extension's instant and reason", () => {
     expect(() =>
-      SubjectAccessRequestSchema.parse({ ...baseRequest, deadlineExtendedAt: "2026-06-01T09:00:00.000Z" }),
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        deadlineExtendedAt: "2026-06-01T09:00:00.000Z",
+      }),
     ).toThrow(/together/);
   });
 
@@ -323,7 +335,14 @@ describe("SubjectAccessRequestSchema", () => {
       SubjectAccessRequestSchema.parse({ ...baseRequest, ...digest, digestKeyVersion: null }),
     ).toThrow(/recorded together/);
     expect(() =>
-      SubjectAccessRequestSchema.parse({ ...baseRequest, ...digest, subjectIdentifierDigest: null, subjectEntity: null, subjectField: null, digestKeyVersion: null }),
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        ...digest,
+        subjectIdentifierDigest: null,
+        subjectEntity: null,
+        subjectField: null,
+        digestKeyVersion: null,
+      }),
     ).toThrow(/names its subject/);
   });
 
@@ -340,14 +359,10 @@ describe("SubjectAccessRequestSchema", () => {
 
 describe("isRequestOverdue", () => {
   it("returns true past deadline for in-progress request", () => {
-    expect(
-      isRequestOverdue(baseRequest, new Date("2026-07-01T00:00:00Z")),
-    ).toBe(true);
+    expect(isRequestOverdue(baseRequest, new Date("2026-07-01T00:00:00Z"))).toBe(true);
   });
   it("returns false within deadline", () => {
-    expect(
-      isRequestOverdue(baseRequest, new Date("2026-06-01T00:00:00Z")),
-    ).toBe(false);
+    expect(isRequestOverdue(baseRequest, new Date("2026-06-01T00:00:00Z"))).toBe(false);
   });
   it("returns false for completed request even past deadline", () => {
     expect(
@@ -396,11 +411,13 @@ describe("the controller's calendar (ADR-0600)", () => {
       "2027-02-11T19:59:59.999Z",
     );
     // The same instant in UTC: 10 January, so 10 February.
-    expect(computeDeadline(new Date("2027-01-10T21:00:00Z"), "gdpr_article_15")).toBe("2027-02-10T23:59:59.999Z");
-    // West of UTC, 03:00 UTC on 11 January is still 10 January in Los Angeles.
-    expect(computeDeadline(new Date("2027-01-11T03:00:00Z"), "gdpr_article_15", "America/Los_Angeles")).toBe(
-      "2027-02-11T07:59:59.999Z",
+    expect(computeDeadline(new Date("2027-01-10T21:00:00Z"), "gdpr_article_15")).toBe(
+      "2027-02-10T23:59:59.999Z",
     );
+    // West of UTC, 03:00 UTC on 11 January is still 10 January in Los Angeles.
+    expect(
+      computeDeadline(new Date("2027-01-11T03:00:00Z"), "gdpr_article_15", "America/Los_Angeles"),
+    ).toBe("2027-02-11T07:59:59.999Z");
   });
 
   it("holds a zoned deadline to the cap computed in its own zone", () => {
@@ -412,14 +429,16 @@ describe("the controller's calendar (ADR-0600)", () => {
     };
     expect(() => SubjectAccessRequestSchema.parse(zoned)).not.toThrow();
     // The same deadline read as UTC would be the 11th, a day past UTC's cap of the 10th.
-    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: null })).toThrow(/exceeds/);
-    // One millisecond past the Dubai cap.
-    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineAt: "2027-02-11T20:00:00.000Z" })).toThrow(
+    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: null })).toThrow(
       /exceeds/,
     );
-    expect(() => SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: "Mars/Olympus" })).toThrow(
-      /not a time zone this process can resolve/,
-    );
+    // One millisecond past the Dubai cap.
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...zoned, deadlineAt: "2027-02-11T20:00:00.000Z" }),
+    ).toThrow(/exceeds/);
+    expect(() =>
+      SubjectAccessRequestSchema.parse({ ...zoned, deadlineTimeZone: "Mars/Olympus" }),
+    ).toThrow(/not a time zone this process can resolve/);
   });
 
   it("extends on the request's own calendar", () => {
@@ -430,19 +449,30 @@ describe("the controller's calendar (ADR-0600)", () => {
       deadlineTimeZone: "Asia/Dubai",
     };
     expect(
-      planSubjectAccessExtension(zoned, { extendBy: 2, extendedAt: "2027-01-20T00:00:00.000Z", reason: "volume" }),
+      planSubjectAccessExtension(zoned, {
+        extendBy: 2,
+        extendedAt: "2027-01-20T00:00:00.000Z",
+        reason: "volume",
+      }),
     ).toEqual({ ok: true, deadlineAt: "2027-04-11T19:59:59.999Z" });
   });
 
   it("refuses an extension notice recorded without an extension", () => {
     expect(() =>
-      SubjectAccessRequestSchema.parse({ ...baseRequest, extensionNoticeQueuedAt: "2026-05-20T00:00:00.000Z" }),
+      SubjectAccessRequestSchema.parse({
+        ...baseRequest,
+        extensionNoticeQueuedAt: "2026-05-20T00:00:00.000Z",
+      }),
     ).toThrow(/notice/);
   });
 
   it("refuses an extension whose grant instant is unreadable", () => {
     expect(
-      planSubjectAccessExtension(baseRequest, { extendBy: 1, extendedAt: "not an instant", reason: "volume" }),
+      planSubjectAccessExtension(baseRequest, {
+        extendBy: 1,
+        extendedAt: "not an instant",
+        reason: "volume",
+      }),
     ).toMatchObject({ ok: false, refusal: "deadline_already_passed" });
   });
 });
@@ -450,8 +480,12 @@ describe("the controller's calendar (ADR-0600)", () => {
 describe("assessSubjectAccessDeadline", () => {
   const opts = (now: string) => ({ now: new Date(now), warningDays: 7 });
   it("reads within, approaching and breached off the wall clock while unanswered", () => {
-    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-05-20T00:00:00Z")).standing).toBe("within_deadline");
-    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-06-10T00:00:00Z")).standing).toBe("approaching");
+    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-05-20T00:00:00Z")).standing).toBe(
+      "within_deadline",
+    );
+    expect(assessSubjectAccessDeadline(baseRequest, opts("2026-06-10T00:00:00Z")).standing).toBe(
+      "approaching",
+    );
     const breached = assessSubjectAccessDeadline(baseRequest, opts("2026-06-16T00:00:00Z"));
     expect(breached.standing).toBe("breached");
     expect(breached.msPastDeadline).toBeGreaterThan(0);
@@ -463,10 +497,14 @@ describe("assessSubjectAccessDeadline", () => {
       rejectedAt: "2026-06-20T00:00:00.000Z",
       rejectedReason: "manifestly unfounded",
     };
-    expect(assessSubjectAccessDeadline(rejected, opts("2026-07-01T00:00:00Z")).standing).toBe("answered_late");
+    expect(assessSubjectAccessDeadline(rejected, opts("2026-07-01T00:00:00Z")).standing).toBe(
+      "answered_late",
+    );
     expect(
-      assessSubjectAccessDeadline({ ...rejected, rejectedAt: "2026-06-01T00:00:00.000Z" }, opts("2026-07-01T00:00:00Z"))
-        .standing,
+      assessSubjectAccessDeadline(
+        { ...rejected, rejectedAt: "2026-06-01T00:00:00.000Z" },
+        opts("2026-07-01T00:00:00Z"),
+      ).standing,
     ).toBe("answered_in_time");
   });
   it("keeps a partial export's clock running", () => {
@@ -476,14 +514,19 @@ describe("assessSubjectAccessDeadline", () => {
       verifiedAt: "2026-05-17T00:00:00.000Z",
       bundleSha256: "a".repeat(64),
     };
-    expect(assessSubjectAccessDeadline(partial, opts("2026-06-16T00:00:00Z")).standing).toBe("breached");
+    expect(assessSubjectAccessDeadline(partial, opts("2026-06-16T00:00:00Z")).standing).toBe(
+      "breached",
+    );
   });
 });
 
 describe("planSubjectAccessExtension", () => {
   const input = { extendBy: 2, extendedAt: "2026-06-01T00:00:00.000Z", reason: "complexity" };
   it("computes the new deadline from receipt, never from the caller", () => {
-    expect(planSubjectAccessExtension(baseRequest, input)).toEqual({ ok: true, deadlineAt: "2026-08-16T23:59:59.999Z" });
+    expect(planSubjectAccessExtension(baseRequest, input)).toEqual({
+      ok: true,
+      deadlineAt: "2026-08-16T23:59:59.999Z",
+    });
     expect(planSubjectAccessExtension(baseRequest, { ...input, extendBy: 1 })).toEqual({
       ok: true,
       deadlineAt: "2026-07-16T23:59:59.999Z",
@@ -496,16 +539,31 @@ describe("planSubjectAccessExtension", () => {
     };
     expect(refusal(baseRequest, { ...input, reason: "   " })).toBe("reason_not_stated");
     expect(
-      refusal({ ...baseRequest, deadlineExtendedAt: "2026-05-30T00:00:00.000Z", deadlineExtensionReason: "x" }),
+      refusal({
+        ...baseRequest,
+        deadlineExtendedAt: "2026-05-30T00:00:00.000Z",
+        deadlineExtensionReason: "x",
+      }),
     ).toBe("already_extended");
     expect(refusal(baseRequest, { ...input, extendBy: 3 })).toBe("extension_out_of_range");
     expect(refusal(baseRequest, { ...input, extendBy: 0 })).toBe("extension_out_of_range");
-    expect(refusal(baseRequest, { ...input, extendedAt: "2026-06-17T00:00:00.000Z" })).toBe("deadline_already_passed");
-    expect(refusal({ ...baseRequest, legalBasis: "lgpd_article_18", deadlineAt: "2026-05-30T00:00:00.000Z" })).toBe(
-      "extension_not_available",
+    expect(refusal(baseRequest, { ...input, extendedAt: "2026-06-17T00:00:00.000Z" })).toBe(
+      "deadline_already_passed",
     );
     expect(
-      refusal({ ...baseRequest, status: "rejected", rejectedAt: "2026-05-20T00:00:00.000Z", rejectedReason: "x" }),
+      refusal({
+        ...baseRequest,
+        legalBasis: "lgpd_article_18",
+        deadlineAt: "2026-05-30T00:00:00.000Z",
+      }),
+    ).toBe("extension_not_available");
+    expect(
+      refusal({
+        ...baseRequest,
+        status: "rejected",
+        rejectedAt: "2026-05-20T00:00:00.000Z",
+        rejectedReason: "x",
+      }),
     ).toBe("request_already_answered");
   });
 });

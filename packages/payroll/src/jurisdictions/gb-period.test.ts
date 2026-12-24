@@ -34,13 +34,23 @@ describe("payeTableFor", () => {
   });
   it("uses week 2 and week 4 tables for a non-cumulative fortnightly or four-weekly code", () => {
     expect(payeTableFor("fortnightly", "2026-04-17", START).nonCumulativeNumber).toBe(2);
-    expect(payeTableFor("four_weekly", "2026-05-01", START)).toMatchObject({ cumulativeNumber: 4, nonCumulativeNumber: 4 });
+    expect(payeTableFor("four_weekly", "2026-05-01", START)).toMatchObject({
+      cumulativeNumber: 4,
+      nonCumulativeNumber: 4,
+    });
   });
   it("marks a week 53 pay date as an extra week", () => {
-    expect(payeTableFor("weekly", "2027-04-05", START)).toMatchObject({ extraWeek: true, taxPeriod: 53 });
+    expect(payeTableFor("weekly", "2027-04-05", START)).toMatchObject({
+      extraWeek: true,
+      taxPeriod: 53,
+    });
     expect(payeTableFor("fortnightly", "2027-04-05", START).extraWeek).toBe(true);
   });
   it("uses the tax month for a monthly payroll", () => {
-    expect(payeTableFor("monthly", "2026-06-30", START)).toMatchObject({ unit: "month", cumulativeNumber: 3, nonCumulativeNumber: 1 });
+    expect(payeTableFor("monthly", "2026-06-30", START)).toMatchObject({
+      unit: "month",
+      cumulativeNumber: 3,
+      nonCumulativeNumber: 1,
+    });
   });
 });

@@ -335,7 +335,12 @@ export interface EntityStore {
    * parent are still written concurrently. Outside a transaction the lock ends with the call, which
    * guarantees nothing — the guarantee is a property of the transaction a handler runs in.
    */
-  getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null>;
+  getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null>;
 }
 
 /** The row lock {@link EntityStore.getLocked} takes. */
@@ -406,7 +411,13 @@ function sameStoredValue(a: unknown, b: unknown): boolean {
  */
 function sameDecimal(a: unknown, b: unknown): boolean {
   const text = (v: unknown): string | null =>
-    typeof v === "number" ? (Number.isFinite(v) ? String(v) : null) : typeof v === "string" ? v : null;
+    typeof v === "number"
+      ? Number.isFinite(v)
+        ? String(v)
+        : null
+      : typeof v === "string"
+        ? v
+        : null;
   const left = text(a);
   const right = text(b);
   return left !== null && right !== null && compareDecimalText(left, right) === 0;
@@ -607,7 +618,10 @@ export function matchesFilter(record: EntityRecord, filter: ListFilter): boolean
   const fv = Array.isArray(filter.value) ? (filter.value[0] ?? "") : (filter.value as string);
   if (op === "eq") return equalsValue(rv, fv);
   if (op === "ne") return !equalsValue(rv, fv);
-  if (op === "contains") return String(rv ?? "").toLowerCase().includes(fv.toLowerCase());
+  if (op === "contains")
+    return String(rv ?? "")
+      .toLowerCase()
+      .includes(fv.toLowerCase());
   // A missing value satisfies no ordered comparison, which is what the SQL stores do by
   // construction: `document ->> 'f' < $1` evaluates to NULL for an absent key, and NULL is not
   // true. Rendering it `""` made `lt` *match* every row with no value, so the in-memory store
@@ -696,7 +710,11 @@ function isAfter(row: EntityRecord, cursor: KeysetCursor, sort: readonly ListSor
 export function matchesSearch(record: EntityRecord, search: ListSearch): boolean {
   const needle = search.term.trim().toLowerCase();
   if (needle === "") return true;
-  return search.fields.some((f) => String(record[f] ?? "").toLowerCase().includes(needle));
+  return search.fields.some((f) =>
+    String(record[f] ?? "")
+      .toLowerCase()
+      .includes(needle),
+  );
 }
 
 export function applyListQuery(records: readonly EntityRecord[], query: ListQuery): ListPage {
@@ -824,9 +842,15 @@ export class InMemoryEntityStore implements EntityStore {
    * barrier) still reads under it. Inside `withTransaction` it is held until that transaction ends;
    * outside one there is no transaction to hold it for, so none is taken.
    */
-  async getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
+  async getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null> {
     const tx = this.transactionScope.getStore();
-    if (tx !== undefined) await this.rowLocks.acquire(tx, `${tenantId}\u0000${entity}\u0000${id}`, lock);
+    if (tx !== undefined)
+      await this.rowLocks.acquire(tx, `${tenantId}\u0000${entity}\u0000${id}`, lock);
     return this.get(tenantId, entity, id);
   }
 
@@ -873,8 +897,16 @@ class RowLockTable {
     for (;;) {
       const state = this.held.get(key);
       const alone = state !== undefined && state.holders.size === 1 && state.holders.has(holder);
-      if (state === undefined || state.holders.size === 0 || alone || (mode === "share" && state.mode === "share")) {
-        const next = state === undefined || state.holders.size === 0 ? { mode, holders: new Set<RowLockHolder>() } : state;
+      if (
+        state === undefined ||
+        state.holders.size === 0 ||
+        alone ||
+        (mode === "share" && state.mode === "share")
+      ) {
+        const next =
+          state === undefined || state.holders.size === 0
+            ? { mode, holders: new Set<RowLockHolder>() }
+            : state;
         if (mode === "exclusive") next.mode = "exclusive";
         next.holders.add(holder);
         this.held.set(key, next);

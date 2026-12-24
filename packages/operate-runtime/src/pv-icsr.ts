@@ -93,14 +93,16 @@ const SERIOUSNESS_CODES: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 export function escapeXml(v: string): string {
-  return v
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;")
-    // Characters XML 1.0 cannot carry at all; a reporter's text pasted from elsewhere can hold them.
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+  return (
+    v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;")
+      // Characters XML 1.0 cannot carry at all; a reporter's text pasted from elsewhere can hold them.
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+  );
 }
 
 function s(r: EntityRecord | null | undefined, f: string): string | null {
@@ -154,7 +156,10 @@ export function buildIcsrXml(input: IcsrInput): string {
   // C.1.1 / C.1.8.1: country of the primary source, sender, case number — the guide's convention.
   const caseId = `${country}-${input.senderId}-${caseNumber}`;
   const dayZero = hl7Date(s(c, "day_zero"));
-  const latest = [s(c, "day_zero"), ...(input.followUp !== null ? [s(input.followUp, "received_on")] : [])]
+  const latest = [
+    s(c, "day_zero"),
+    ...(input.followUp !== null ? [s(input.followUp, "received_on")] : []),
+  ]
     .filter((v): v is string => v !== null)
     .sort()
     .at(-1);
@@ -163,10 +168,15 @@ export function buildIcsrXml(input: IcsrInput): string {
   const narrativeParts = [s(c, "narrative") ?? s(c, "event_description") ?? ""];
   for (const f of input.followUps) {
     const at = s(f, "received_on");
-    if (input.followUp !== null && at !== null && at > (s(input.followUp, "received_on") ?? "")) continue;
+    if (input.followUp !== null && at !== null && at > (s(input.followUp, "received_on") ?? ""))
+      continue;
     narrativeParts.push(`Follow-up received ${at ?? "?"}: ${s(f, "information") ?? ""}`);
   }
-  const productName = [s(input.product, "generic_name"), s(input.product, "strength"), s(input.product, "dosage_form")]
+  const productName = [
+    s(input.product, "generic_name"),
+    s(input.product, "strength"),
+    s(input.product, "dosage_form"),
+  ]
     .filter((v): v is string => v !== null)
     .join(" ");
 
@@ -186,8 +196,12 @@ export function buildIcsrXml(input: IcsrInput): string {
   p(`<processingCode code="P"/>`);
   p(`<processingModeCode code="T"/>`);
   p(`<acceptAckCode code="AL"/>`);
-  p(`<receiver typeCode="RCV"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.receiverId)}" root="${E2B_OID.receiverId}"/></device></receiver>`);
-  p(`<sender typeCode="SND"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.senderId)}" root="${E2B_OID.senderId}"/></device></sender>`);
+  p(
+    `<receiver typeCode="RCV"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.receiverId)}" root="${E2B_OID.receiverId}"/></device></receiver>`,
+  );
+  p(
+    `<sender typeCode="SND"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.senderId)}" root="${E2B_OID.senderId}"/></device></sender>`,
+  );
   p(`<controlActProcess classCode="CACT" moodCode="EVN">`);
   p(`<code code="PORR_TE049016UV" codeSystem="2.16.840.1.113883.1.18"/>`);
   p(`<effectiveTime value="${created}"/>`);
@@ -237,12 +251,18 @@ export function buildIcsrXml(input: IcsrInput): string {
   for (const [field, code, name] of SERIOUSNESS_CODES) {
     p(`<outboundRelationship2 typeCode="PERT"><observation classCode="OBS" moodCode="EVN">`);
     p(`<code code="${code}" codeSystem="${E2B_OID.observation}" displayName="${name}"/>`);
-    p(c[field] === true ? `<value xsi:type="BL" value="true"/>` : `<value xsi:type="BL" nullFlavor="NI"/>`);
+    p(
+      c[field] === true
+        ? `<value xsi:type="BL" value="true"/>`
+        : `<value xsi:type="BL" nullFlavor="NI"/>`,
+    );
     p(`</observation></outboundRelationship2>`);
   }
   p(`<outboundRelationship2 typeCode="PERT"><observation classCode="OBS" moodCode="EVN">`);
   p(`<code code="27" codeSystem="${E2B_OID.observation}" displayName="outcome"/>`);
-  p(`<value xsi:type="CE" code="${OUTCOME_CODE[s(c, "outcome") ?? "unknown"] ?? "0"}" codeSystem="${E2B_OID.outcome}"/>`);
+  p(
+    `<value xsi:type="CE" code="${OUTCOME_CODE[s(c, "outcome") ?? "unknown"] ?? "0"}" codeSystem="${E2B_OID.outcome}"/>`,
+  );
   p(`</observation></outboundRelationship2>`);
   p(`</observation></subjectOf2>`);
   // G.k: the suspect product, its authorisation and the batch.
@@ -257,12 +277,20 @@ export function buildIcsrXml(input: IcsrInput): string {
   const authorisation = s(input.registration, "registration_number");
   const holder = s(input.product, "marketing_authorisation_holder");
   if (authorisation !== null || holder !== null) {
-    p(`<asManufacturedProduct classCode="MANU"><subjectOf typeCode="SBJ"><approval classCode="CNTRCT" moodCode="EVN">`);
-    if (authorisation !== null) p(`<id extension="${x(authorisation)}" root="${E2B_OID.authorisationNumber}"/>`);
-    if (holder !== null) p(`<holder typeCode="HLD"><role classCode="HLD"><playingOrganization classCode="ORG" determinerCode="INSTANCE"><name>${x(holder)}</name></playingOrganization></role></holder>`);
+    p(
+      `<asManufacturedProduct classCode="MANU"><subjectOf typeCode="SBJ"><approval classCode="CNTRCT" moodCode="EVN">`,
+    );
+    if (authorisation !== null)
+      p(`<id extension="${x(authorisation)}" root="${E2B_OID.authorisationNumber}"/>`);
+    if (holder !== null)
+      p(
+        `<holder typeCode="HLD"><role classCode="HLD"><playingOrganization classCode="ORG" determinerCode="INSTANCE"><name>${x(holder)}</name></playingOrganization></role></holder>`,
+      );
     const market = s(input.registration, "market");
     if (market !== null) {
-      p(`<author typeCode="AUT"><territorialAuthority classCode="TERR"><territory classCode="NAT" determinerCode="INSTANCE"><code code="${x(market)}" codeSystem="${E2B_OID.country}"/></territory></territorialAuthority></author>`);
+      p(
+        `<author typeCode="AUT"><territorialAuthority classCode="TERR"><territory classCode="NAT" determinerCode="INSTANCE"><code code="${x(market)}" codeSystem="${E2B_OID.country}"/></territory></territorialAuthority></author>`,
+      );
     }
     p(`</approval></subjectOf></asManufacturedProduct>`);
   }
@@ -271,8 +299,12 @@ export function buildIcsrXml(input: IcsrInput): string {
   const lotNumber = s(input.lot, "lot_number") ?? s(c, "reported_lot_number");
   if (lotNumber !== null) {
     // G.k.4.r.7, batch / lot number, on the dosage information.
-    p(`<outboundRelationship2 typeCode="COMP"><substanceAdministration classCode="SBADM" moodCode="EVN">`);
-    p(`<consumable typeCode="CSM"><instanceOfKind classCode="INST"><productInstanceInstance classCode="MMAT" determinerCode="INSTANCE"><lotNumberText>${x(lotNumber)}</lotNumberText></productInstanceInstance><kindOfProduct classCode="MMAT" determinerCode="KIND"/></instanceOfKind></consumable>`);
+    p(
+      `<outboundRelationship2 typeCode="COMP"><substanceAdministration classCode="SBADM" moodCode="EVN">`,
+    );
+    p(
+      `<consumable typeCode="CSM"><instanceOfKind classCode="INST"><productInstanceInstance classCode="MMAT" determinerCode="INSTANCE"><lotNumberText>${x(lotNumber)}</lotNumberText></productInstanceInstance><kindOfProduct classCode="MMAT" determinerCode="KIND"/></instanceOfKind></consumable>`,
+    );
     p(`</substanceAdministration></outboundRelationship2>`);
   }
   p(`</substanceAdministration></component>`);
@@ -281,46 +313,76 @@ export function buildIcsrXml(input: IcsrInput): string {
   p(`</subject1>`);
   // G.k.1: the product is the suspect.
   p(`<component typeCode="COMP"><causalityAssessment classCode="OBS" moodCode="EVN">`);
-  p(`<code code="20" codeSystem="${E2B_OID.observation}" displayName="interventionCharacterization"/>`);
+  p(
+    `<code code="20" codeSystem="${E2B_OID.observation}" displayName="interventionCharacterization"/>`,
+  );
   p(`<value xsi:type="CE" code="1" codeSystem="${E2B_OID.drugRole}"/>`);
-  p(`<subject2 typeCode="SUBJ"><productUseReference classCode="SBADM" moodCode="EVN"><id root="${x(productUse)}"/></productUseReference></subject2>`);
+  p(
+    `<subject2 typeCode="SUBJ"><productUseReference classCode="SBADM" moodCode="EVN"><id root="${x(productUse)}"/></productUseReference></subject2>`,
+  );
   p(`</causalityAssessment></component>`);
   p(`</adverseEventAssessment>`);
   p(`</component>`);
   // C.1.6.1, C.1.7.
-  p(`<component typeCode="COMP"><observationEvent classCode="OBS" moodCode="EVN"><code code="1" codeSystem="${E2B_OID.observation}" displayName="additionalDocumentsAvailable"/><value xsi:type="BL" value="false"/></observationEvent></component>`);
+  p(
+    `<component typeCode="COMP"><observationEvent classCode="OBS" moodCode="EVN"><code code="1" codeSystem="${E2B_OID.observation}" displayName="additionalDocumentsAvailable"/><value xsi:type="BL" value="false"/></observationEvent></component>`,
+  );
   p(
     `<component typeCode="COMP"><observationEvent classCode="OBS" moodCode="EVN"><code code="23" codeSystem="${E2B_OID.observation}" displayName="localCriteriaForExpedited"/><value xsi:type="BL" value="${serious || isQualityCase(s(c, "case_kind") ?? "") ? "true" : "false"}"/></observationEvent></component>`,
   );
   // C.2.r: the primary source. Name and telecom only where the case holds them.
-  p(`<outboundRelationship typeCode="SPRT"><priorityNumber value="1"/><relatedInvestigation classCode="INVSTG" moodCode="EVN">`);
+  p(
+    `<outboundRelationship typeCode="SPRT"><priorityNumber value="1"/><relatedInvestigation classCode="INVSTG" moodCode="EVN">`,
+  );
   p(`<code code="2" codeSystem="${E2B_OID.relatedInvestigation}" displayName="sourceReport"/>`);
-  p(`<subjectOf2 typeCode="SUBJ"><controlActEvent classCode="CACT" moodCode="EVN"><author typeCode="AUT"><assignedEntity classCode="ASSIGNED">`);
+  p(
+    `<subjectOf2 typeCode="SUBJ"><controlActEvent classCode="CACT" moodCode="EVN"><author typeCode="AUT"><assignedEntity classCode="ASSIGNED">`,
+  );
   const contact = s(c, "reporter_contact");
-  if (contact !== null) p(`<telecom value="${x(contact.includes("@") ? `mailto:${contact}` : `tel:${contact}`)}"/>`);
+  if (contact !== null)
+    p(`<telecom value="${x(contact.includes("@") ? `mailto:${contact}` : `tel:${contact}`)}"/>`);
   p(`<assignedPerson classCode="PSN" determinerCode="INSTANCE">`);
   const reporterName = s(c, "reporter_name");
-  p(reporterName !== null ? `<name><family>${x(reporterName)}</family></name>` : `<name nullFlavor="MSK"/>`);
+  p(
+    reporterName !== null
+      ? `<name><family>${x(reporterName)}</family></name>`
+      : `<name nullFlavor="MSK"/>`,
+  );
   const qual = QUALIFICATION_CODE[s(c, "reporter_qualification") ?? ""];
-  if (qual !== undefined) p(`<asQualifiedEntity classCode="QUAL"><code code="${qual}" codeSystem="${E2B_OID.qualification}"/></asQualifiedEntity>`);
+  if (qual !== undefined)
+    p(
+      `<asQualifiedEntity classCode="QUAL"><code code="${qual}" codeSystem="${E2B_OID.qualification}"/></asQualifiedEntity>`,
+    );
   const reporterCountry = s(c, "reporter_country") ?? country;
   if (reporterCountry !== "") {
-    p(`<asLocatedEntity classCode="LOCE"><location classCode="COUNTRY" determinerCode="INSTANCE"><code code="${x(reporterCountry)}" codeSystem="${E2B_OID.country}"/></location></asLocatedEntity>`);
+    p(
+      `<asLocatedEntity classCode="LOCE"><location classCode="COUNTRY" determinerCode="INSTANCE"><code code="${x(reporterCountry)}" codeSystem="${E2B_OID.country}"/></location></asLocatedEntity>`,
+    );
   }
   p(`</assignedPerson>`);
   p(`</assignedEntity></author></controlActEvent></subjectOf2>`);
   p(`</relatedInvestigation></outboundRelationship>`);
   // C.3.1: sender type 1, a pharmaceutical company (a licensed distributor or the MAH's local agent).
-  p(`<subjectOf1 typeCode="SUBJ"><controlActEvent classCode="CACT" moodCode="EVN"><author typeCode="AUT"><assignedEntity classCode="ASSIGNED"><code code="1" codeSystem="${E2B_OID.senderType}"/></assignedEntity></author></controlActEvent></subjectOf1>`);
+  p(
+    `<subjectOf1 typeCode="SUBJ"><controlActEvent classCode="CACT" moodCode="EVN"><author typeCode="AUT"><assignedEntity classCode="ASSIGNED"><code code="1" codeSystem="${E2B_OID.senderType}"/></assignedEntity></author></controlActEvent></subjectOf1>`,
+  );
   // C.1.3: spontaneous report.
-  p(`<subjectOf2 typeCode="SUBJ"><investigationCharacteristic classCode="OBS" moodCode="EVN"><code code="1" codeSystem="${E2B_OID.investigationCharacteristic}" displayName="ichReportType"/><value xsi:type="CE" code="1" codeSystem="${E2B_OID.reportType}"/></investigationCharacteristic></subjectOf2>`);
-  p(`<subjectOf2 typeCode="SUBJ"><investigationCharacteristic classCode="OBS" moodCode="EVN"><code code="2" codeSystem="${E2B_OID.investigationCharacteristic}" displayName="otherCaseIds"/><value xsi:type="BL" nullFlavor="NI"/></investigationCharacteristic></subjectOf2>`);
+  p(
+    `<subjectOf2 typeCode="SUBJ"><investigationCharacteristic classCode="OBS" moodCode="EVN"><code code="1" codeSystem="${E2B_OID.investigationCharacteristic}" displayName="ichReportType"/><value xsi:type="CE" code="1" codeSystem="${E2B_OID.reportType}"/></investigationCharacteristic></subjectOf2>`,
+  );
+  p(
+    `<subjectOf2 typeCode="SUBJ"><investigationCharacteristic classCode="OBS" moodCode="EVN"><code code="2" codeSystem="${E2B_OID.investigationCharacteristic}" displayName="otherCaseIds"/><value xsi:type="BL" nullFlavor="NI"/></investigationCharacteristic></subjectOf2>`,
+  );
   p(`</investigationEvent>`);
   p(`</subject>`);
   p(`</controlActProcess>`);
   p(`</PORR_IN049016UV>`);
-  p(`<receiver typeCode="RCV"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.receiverId)}" root="${E2B_OID.batchReceiverId}"/></device></receiver>`);
-  p(`<sender typeCode="SND"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.senderId)}" root="${E2B_OID.batchSenderId}"/></device></sender>`);
+  p(
+    `<receiver typeCode="RCV"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.receiverId)}" root="${E2B_OID.batchReceiverId}"/></device></receiver>`,
+  );
+  p(
+    `<sender typeCode="SND"><device classCode="DEV" determinerCode="INSTANCE"><id extension="${x(input.senderId)}" root="${E2B_OID.batchSenderId}"/></device></sender>`,
+  );
   p(`</MCCI_IN200100UV01>`);
   return `${out.join("\n")}\n`;
 }
@@ -339,7 +401,12 @@ function json(status: number, body: unknown): HandlerOutput {
 
 /** The receiver id when the submission names none: the authority's code, or the holder's name. */
 function defaultReceiver(sub: EntityRecord): string {
-  return s(sub, "recipient_identifier") ?? (s(sub, "recipient_kind") === "authority" ? (s(sub, "authority") ?? "authority").toUpperCase() : (s(sub, "mah_name") ?? "MAH"));
+  return (
+    s(sub, "recipient_identifier") ??
+    (s(sub, "recipient_kind") === "authority"
+      ? (s(sub, "authority") ?? "authority").toUpperCase()
+      : (s(sub, "mah_name") ?? "MAH"))
+  );
 }
 
 /**
@@ -354,10 +421,12 @@ export function buildPvIcsrHandler(input: PvIcsrHandlerContext): Handler {
   const { ctx, store } = input;
   return async ({ principal, params }) => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
     const p = authPrincipal(principal, ctx.principalRoles);
     const id = params["id"];
-    if (id === undefined || id === "") return json(400, { error: "invalid_request", detail: "a submission id is required" });
+    if (id === undefined || id === "")
+      return json(400, { error: "invalid_request", detail: "a submission id is required" });
     const can = (entity: string, record: EntityRecord | null): boolean =>
       rbacCheck({
         principal: p,
@@ -371,19 +440,36 @@ export function buildPvIcsrHandler(input: PvIcsrHandlerContext): Handler {
     const fullRead = (entity: string, record: EntityRecord): boolean => {
       const classified = ctx.classifiedFields?.get(entity) ?? [];
       if (classified.length === 0) return true;
-      const r = computeClassifiedFieldRedaction(p, ctx.permissions[entity] ?? {}, ctx.roles, classified, ctx.policyForEntity?.(entity), {
-        entity,
-        record,
-        ...(ctx.abacEvaluator !== undefined ? { evaluator: ctx.abacEvaluator } : {}),
-      });
+      const r = computeClassifiedFieldRedaction(
+        p,
+        ctx.permissions[entity] ?? {},
+        ctx.roles,
+        classified,
+        ctx.policyForEntity?.(entity),
+        {
+          entity,
+          record,
+          ...(ctx.abacEvaluator !== undefined ? { evaluator: ctx.abacEvaluator } : {}),
+        },
+      );
       return r.redacted.length === 0;
     };
-    if (!can(PV_ENTITY.submission, null)) return json(403, { error: "forbidden", detail: "exporting a safety report needs the right to read safety report submissions" });
+    if (!can(PV_ENTITY.submission, null))
+      return json(403, {
+        error: "forbidden",
+        detail: "exporting a safety report needs the right to read safety report submissions",
+      });
     const sub = await store.get(tenantId, PV_ENTITY.submission, id);
-    if (sub === null || !can(PV_ENTITY.submission, sub)) return json(404, { error: "not_found", detail: "no such safety report submission" });
-    if (s(sub, "state") === "cancelled") return json(409, { error: "pv_submission_cancelled", detail: "a cancelled submission is not exported" });
+    if (sub === null || !can(PV_ENTITY.submission, sub))
+      return json(404, { error: "not_found", detail: "no such safety report submission" });
+    if (s(sub, "state") === "cancelled")
+      return json(409, {
+        error: "pv_submission_cancelled",
+        detail: "a cancelled submission is not exported",
+      });
     const c = await store.get(tenantId, PV_ENTITY.case, s(sub, "case_id") ?? "");
-    if (c === null || !can(PV_ENTITY.case, c)) return json(404, { error: "not_found", detail: "the submission's case is not readable" });
+    if (c === null || !can(PV_ENTITY.case, c))
+      return json(404, { error: "not_found", detail: "the submission's case is not readable" });
     const followUpsPage = await store.listPage(tenantId, PV_ENTITY.followUp, {
       limit: 200,
       cursor: null,
@@ -394,14 +480,21 @@ export function buildPvIcsrHandler(input: PvIcsrHandlerContext): Handler {
     if (!fullRead(PV_ENTITY.case, c) || followUps.some((f) => !fullRead(PV_ENTITY.followUp, f))) {
       return json(403, {
         error: "pv_export_needs_full_read",
-        detail: "a safety report carries the case's personal data, and this role may not read all of it; ask the pharmacovigilance officer to export it",
+        detail:
+          "a safety report carries the case's personal data, and this role may not read all of it; ask the pharmacovigilance officer to export it",
       });
     }
     if (followUpsPage.nextCursor !== null) {
-      return json(409, { error: "pv_export_too_many_follow_ups", detail: "this case has more than 200 follow-ups; the export does not truncate them" });
+      return json(409, {
+        error: "pv_export_too_many_follow_ups",
+        detail: "this case has more than 200 follow-ups; the export does not truncate them",
+      });
     }
     const product = await store.get(tenantId, "PharmaProduct", s(c, "pharma_product_id") ?? "");
-    const lot = s(c, "pharma_lot_id") !== null ? await store.get(tenantId, "PharmaLot", s(c, "pharma_lot_id") ?? "") : null;
+    const lot =
+      s(c, "pharma_lot_id") !== null
+        ? await store.get(tenantId, "PharmaLot", s(c, "pharma_lot_id") ?? "")
+        : null;
     const country = s(c, "country_of_occurrence");
     const registration =
       product === null || country === null
@@ -418,7 +511,8 @@ export function buildPvIcsrHandler(input: PvIcsrHandlerContext): Handler {
             })
           ).records[0] ?? null);
     const followUpId = s(sub, "follow_up_id");
-    const followUp = followUpId === null ? null : (followUps.find((f) => f["id"] === followUpId) ?? null);
+    const followUp =
+      followUpId === null ? null : (followUps.find((f) => f["id"] === followUpId) ?? null);
     const now = input.clock?.now() ?? new Date();
     const xml = buildIcsrXml({
       batchId: `${id}-${now.getTime().toString(36)}`,

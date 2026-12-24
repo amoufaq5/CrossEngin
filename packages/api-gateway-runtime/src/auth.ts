@@ -9,11 +9,7 @@ import {
   type ParsedAuthCredential,
   type ResolvedPrincipal,
 } from "@crossengin/api-gateway";
-import {
-  constantTimeEqualHex,
-  sha256,
-  verifyEd25519,
-} from "@crossengin/crypto";
+import { constantTimeEqualHex, sha256, verifyEd25519 } from "@crossengin/crypto";
 
 import type { PrincipalResolver, VerifiedBearerToken } from "./stores.js";
 
@@ -37,10 +33,10 @@ export interface ParsedJwt {
 }
 
 function base64UrlDecode(value: string): Uint8Array {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(
-    value.length + ((4 - (value.length % 4)) % 4),
-    "=",
-  );
+  const padded = value
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(value.length + ((4 - (value.length % 4)) % 4), "=");
   return new Uint8Array(Buffer.from(padded, "base64"));
 }
 
@@ -148,7 +144,9 @@ export class PrincipalDirectoryUnavailable extends Error {
  * `refusalKindOf` reason. A missed match costs a 500 instead of a 503, which is the direction that
  * was the defect, not a new one.
  */
-export function isPrincipalDirectoryUnavailable(err: unknown): err is PrincipalDirectoryUnavailable {
+export function isPrincipalDirectoryUnavailable(
+  err: unknown,
+): err is PrincipalDirectoryUnavailable {
   return (
     err instanceof PrincipalDirectoryUnavailable ||
     (err instanceof Error && err.name === "PrincipalDirectoryUnavailable")
@@ -197,7 +195,8 @@ export const REQUIRED_JWT_CLAIM_COSTS: Readonly<
   // With no tenant claim the tenant is taken from the request's own `x-tenant-id` header, which the
   // caller chooses. A person's membership check bounds that for this deployment's sessions; nothing
   // bounds it for a foreign token whose subject holds no membership row.
-  tenant_id: "the tenant is taken from the request's x-tenant-id header, so the caller chooses which tenant the token acts in",
+  tenant_id:
+    "the tenant is taken from the request's x-tenant-id header, so the caller chooses which tenant the token acts in",
 });
 
 export type RequiredJwtClaim = keyof typeof REQUIRED_JWT_CLAIM_COSTS;
@@ -330,14 +329,23 @@ export async function verifyBearerJwt(input: {
   if ("nbf" in jwt.payload && !isNumericDate(jwt.payload.nbf)) {
     return { outcome: "credential_malformed", reason: "nbf is present and is not a NumericDate" };
   }
-  if (isNumericDate(jwt.payload.exp) && jwt.payload.exp + input.opts.clockSkewSeconds < input.opts.nowSeconds) {
+  if (
+    isNumericDate(jwt.payload.exp) &&
+    jwt.payload.exp + input.opts.clockSkewSeconds < input.opts.nowSeconds
+  ) {
     return { outcome: "expired_token", reason: "exp is in the past" };
   }
-  if (isNumericDate(jwt.payload.nbf) && jwt.payload.nbf - input.opts.clockSkewSeconds > input.opts.nowSeconds) {
+  if (
+    isNumericDate(jwt.payload.nbf) &&
+    jwt.payload.nbf - input.opts.clockSkewSeconds > input.opts.nowSeconds
+  ) {
     return { outcome: "not_yet_valid_token", reason: "nbf is in the future" };
   }
   if (typeof jwt.payload.iss === "string" && jwt.payload.iss !== input.opts.expectedIssuer) {
-    return { outcome: "issuer_mismatch", reason: `iss ${jwt.payload.iss} does not match expected ${input.opts.expectedIssuer}` };
+    return {
+      outcome: "issuer_mismatch",
+      reason: `iss ${jwt.payload.iss} does not match expected ${input.opts.expectedIssuer}`,
+    };
   }
   const aud = jwt.payload.aud;
   const audOk =
@@ -718,7 +726,9 @@ export async function resolvePrincipalForCredential(
   };
 }
 
-export function buildOpaqueCredentialMatcher(opaqueTokenSha256: string): (presented: string) => boolean {
+export function buildOpaqueCredentialMatcher(
+  opaqueTokenSha256: string,
+): (presented: string) => boolean {
   return (presented: string) => constantTimeEqualHex(sha256(presented), opaqueTokenSha256);
 }
 

@@ -100,7 +100,10 @@ describe("the measurement the budget is derived from", () => {
       ["verify", 9],
       ["lint", 5],
       ["deploy-smoke", Math.ceil((CI_MEASURED_STEP_SECONDS["bash deploy/ci-smoke.sh"] ?? 0) / 60)],
-      ["migration-upgrade", Math.ceil((CI_MEASURED_STEP_SECONDS["bash deploy/ci-migration-upgrade.sh"] ?? 0) / 60)],
+      [
+        "migration-upgrade",
+        Math.ceil((CI_MEASURED_STEP_SECONDS["bash deploy/ci-migration-upgrade.sh"] ?? 0) / 60),
+      ],
     ]);
   });
 
@@ -222,9 +225,7 @@ describe("CiPipelineSchema", () => {
   it("fitsBudget returns false when critical path > budget", () => {
     const slow = CiPipelineSchema.parse({
       ...pipeline,
-      jobs: pipeline.jobs.map((j) =>
-        j.id === "e2e" ? { ...j, targetMinutes: 30 } : j,
-      ),
+      jobs: pipeline.jobs.map((j) => (j.id === "e2e" ? { ...j, targetMinutes: 30 } : j)),
     });
     expect(fitsBudget(slow, "pull_request")).toBe(false);
   });

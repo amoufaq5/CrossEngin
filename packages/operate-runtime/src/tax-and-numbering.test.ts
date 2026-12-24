@@ -17,7 +17,10 @@ interface Harness {
   readonly settings: InMemorySettingsStore;
   readonly allocator: InMemorySequenceAllocator;
   readonly server: CompiledOperateServer;
-  call(opId: string, opts?: { params?: Record<string, string>; body?: Record<string, unknown> }): Promise<{ status: number; body: Record<string, unknown> }>;
+  call(
+    opId: string,
+    opts?: { params?: Record<string, string>; body?: Record<string, unknown> },
+  ): Promise<{ status: number; body: Record<string, unknown> }>;
 }
 
 function harness(): Harness {
@@ -29,7 +32,9 @@ function harness(): Harness {
     settingsStore: settings,
     allocator,
     clock: { now: () => new Date("2026-06-15T12:00:00.000Z") },
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+    }),
   });
   const call: Harness["call"] = async (opId, opts = {}) => {
     const spec = server.routeSpecs.find((s) => s.operationId === opId);
@@ -66,19 +71,32 @@ function harness(): Harness {
   return { store, settings, allocator, server, call };
 }
 
-const INVOICE = { account_id: "acc1", currency: "USD", issue_date: "2026-06-15", due_date: "2026-07-15" };
+const INVOICE = {
+  account_id: "acc1",
+  currency: "USD",
+  issue_date: "2026-06-15",
+  due_date: "2026-07-15",
+};
 
 describe("a create refused before it is written spends no document number", () => {
   it("keeps invoice numbers contiguous across a validation, a guard and an id-conflict refusal", async () => {
     const h = harness();
     const numbers: unknown[] = [];
     numbers.push((await h.call("invoice.create", { body: INVOICE })).body["invoice_number"]);
-    expect((await h.call("invoice.create", { body: { ...INVOICE, due_date: 5 } })).status).toBe(422);
+    expect((await h.call("invoice.create", { body: { ...INVOICE, due_date: 5 } })).status).toBe(
+      422,
+    );
     // The lifecycle guard refuses a create that is not in the initial state.
     const guarded = await h.call("invoice.create", { body: { ...INVOICE, state: "sent" } });
     expect(guarded.body["error"]).toBe("lifecycle_state_not_initial");
-    numbers.push((await h.call("invoice.create", { body: { ...INVOICE, id: "inv_fixed" } })).body["invoice_number"]);
-    expect((await h.call("invoice.create", { body: { ...INVOICE, id: "inv_fixed" } })).body["error"]).toBe("id_conflict");
+    numbers.push(
+      (await h.call("invoice.create", { body: { ...INVOICE, id: "inv_fixed" } })).body[
+        "invoice_number"
+      ],
+    );
+    expect(
+      (await h.call("invoice.create", { body: { ...INVOICE, id: "inv_fixed" } })).body["error"],
+    ).toBe("id_conflict");
     numbers.push((await h.call("invoice.create", { body: INVOICE })).body["invoice_number"]);
     expect(numbers).toEqual(["INV-2026-00001", "INV-2026-00002", "INV-2026-00003"]);
     expect(h.allocator.peek(TENANT, "erp.invoice", "2026")).toBe(3);
@@ -86,7 +104,9 @@ describe("a create refused before it is written spends no document number", () =
 
   it("still answers a refused create the same way when it carries its own number", async () => {
     const h = harness();
-    const refused = await h.call("invoice.create", { body: { ...INVOICE, invoice_number: "LEGACY-1", state: "sent" } });
+    const refused = await h.call("invoice.create", {
+      body: { ...INVOICE, invoice_number: "LEGACY-1", state: "sent" },
+    });
     expect(refused.body["error"]).toBe("lifecycle_state_not_initial");
     expect(h.allocator.peek(TENANT, "erp.invoice", "2026")).toBeNull();
   });
@@ -94,9 +114,22 @@ describe("a create refused before it is written spends no document number", () =
 
 describe("tax determination through the compiled server", () => {
   async function seed(h: Harness, jurisdiction: string | undefined) {
-    if (jurisdiction !== undefined) await h.settings.put(TENANT, { finance: { defaultTaxJurisdiction: jurisdiction } });
-    const j = await h.store.create(TENANT, "TaxJurisdiction", { code: "UK", name: "UK", country: "GB", is_active: true });
-    await h.store.create(TENANT, "TaxCode", { id: "vat", code: "VAT", name: "VAT", rate_pct: 15, kind: "vat", is_active: true });
+    if (jurisdiction !== undefined)
+      await h.settings.put(TENANT, { finance: { defaultTaxJurisdiction: jurisdiction } });
+    const j = await h.store.create(TENANT, "TaxJurisdiction", {
+      code: "UK",
+      name: "UK",
+      country: "GB",
+      is_active: true,
+    });
+    await h.store.create(TENANT, "TaxCode", {
+      id: "vat",
+      code: "VAT",
+      name: "VAT",
+      rate_pct: 15,
+      kind: "vat",
+      is_active: true,
+    });
     await h.store.create(TENANT, "TaxRule", {
       jurisdiction_id: j.id,
       tax_code_id: "vat",
@@ -106,9 +139,16 @@ describe("tax determination through the compiled server", () => {
       rate_pct: 20,
       effective_from: "2011-01-04",
     });
-    const inv = await h.call("invoice.create", { body: { ...INVOICE, subtotal: 100, tax_total: 20, total: 120 } });
+    const inv = await h.call("invoice.create", {
+      body: { ...INVOICE, subtotal: 100, tax_total: 20, total: 120 },
+    });
     const id = String(inv.body["id"]);
-    await h.store.create(TENANT, "InvoiceLine", { invoice_id: id, line_total: 100, tax_rate_pct: 0, tax_code_id: null });
+    await h.store.create(TENANT, "InvoiceLine", {
+      invoice_id: id,
+      line_total: 100,
+      tax_rate_pct: 0,
+      tax_code_id: null,
+    });
     return id;
   }
 
@@ -117,7 +157,9 @@ describe("tax determination through the compiled server", () => {
     const id = await seed(h, "UK");
     expect((await h.call("invoice.send", { params: { id } })).status).toBe(200);
     const lines = await h.store.list(TENANT, "JournalLine");
-    expect(lines.find((l) => String(l["description"]).includes("(VAT)"))?.["credit"]).toBe("20.000"); // money is stored to three decimals (ADR-0528)
+    expect(lines.find((l) => String(l["description"]).includes("(VAT)"))?.["credit"]).toBe(
+      "20.000",
+    ); // money is stored to three decimals (ADR-0528)
     const cents = (k: string) => lines.reduce((s, l) => s + Math.round(Number(l[k] ?? 0) * 100), 0);
     expect(cents("debit")).toBe(cents("credit"));
   });
@@ -141,7 +183,9 @@ describe("tax determination through the compiled server", () => {
     // per-code line exists.
     const lines = await h.store.list(TENANT, "JournalLine");
     expect(lines.some((l) => String(l["description"]).includes("(VAT)"))).toBe(false);
-    expect(lines.find((l) => l["description"] === "Invoice — tax payable")?.["credit"]).toBe("20.000");
+    expect(lines.find((l) => l["description"] === "Invoice — tax payable")?.["credit"]).toBe(
+      "20.000",
+    );
     expect(lines.find((l) => l["description"] === "Invoice — revenue")?.["credit"]).toBe("100.000");
   });
 });

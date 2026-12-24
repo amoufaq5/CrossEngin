@@ -1,11 +1,5 @@
-import type {
-  AccessReviewEvidence,
-  ComplianceFramework,
-} from "@crossengin/access-reviews";
-import {
-  EVIDENCE_RATE_FIELDS,
-  unquantizedEvidenceRates,
-} from "@crossengin/access-reviews-runtime";
+import type { AccessReviewEvidence, ComplianceFramework } from "@crossengin/access-reviews";
+import { EVIDENCE_RATE_FIELDS, unquantizedEvidenceRates } from "@crossengin/access-reviews-runtime";
 import {
   assertScopedWriteLanded,
   readRowsWithUnreadable,
@@ -15,10 +9,7 @@ import {
   type RowRead,
 } from "@crossengin/kernel-pg";
 
-import {
-  rowToEvidence,
-  type EvidenceRow,
-} from "./records.js";
+import { rowToEvidence, type EvidenceRow } from "./records.js";
 import { withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
@@ -273,8 +264,7 @@ export class PostgresAccessReviewEvidenceStore {
     }
     const scope = scopeFilter(evidence.tenantId, 5);
     const rateChecks = EVIDENCE_RATE_FIELDS.map(
-      (f, i) =>
-        `           AND ${rateColumn(f)} = $${String(6 + i)}::numeric(5, 4)`,
+      (f, i) => `           AND ${rateColumn(f)} = $${String(6 + i)}::numeric(5, 4)`,
     ).join("\n");
     await withTenantContext(this.conn, evidence.tenantId, async (tx) => {
       const result = await tx.query(
@@ -374,9 +364,7 @@ ${rateChecks}`,
    * field — so unlike the campaign read beside it, a refusal here is the whole contract and not
    * three timestamps.
    */
-  async listByTenant(
-    tenantId: string,
-  ): Promise<RowRead<AccessReviewEvidence>> {
+  async listByTenant(tenantId: string): Promise<RowRead<AccessReviewEvidence>> {
     const scope = scopeFilter(tenantId, 1);
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<EvidenceRow>(

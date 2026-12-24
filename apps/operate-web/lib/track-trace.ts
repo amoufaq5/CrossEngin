@@ -97,21 +97,28 @@ export function statusSentence(e: Pick<TrackTraceEventView, "status" | "requeuea
     case "accepted":
       return tr("trackTrace.acceptedSentence");
     case "rejected":
-      return e.requeueable ? tr("trackTrace.rejectedSentence") : tr("trackTrace.unencodableSentence");
+      return e.requeueable
+        ? tr("trackTrace.rejectedSentence")
+        : tr("trackTrace.unencodableSentence");
     case "dead":
       return tr("trackTrace.deadSentence");
   }
 }
 
 /** The events that need a person: rejected or dead, newest first as the server answers them. */
-export function needsAttention(events: readonly TrackTraceEventView[]): readonly TrackTraceEventView[] {
+export function needsAttention(
+  events: readonly TrackTraceEventView[],
+): readonly TrackTraceEventView[] {
   return events.filter((e) => e.status === "rejected" || e.status === "dead");
 }
 
 async function call<T>(method: "GET" | "POST", path: string): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: { accept: "application/json", ...(method === "POST" ? { "content-type": "application/json" } : {}) },
+    headers: {
+      accept: "application/json",
+      ...(method === "POST" ? { "content-type": "application/json" } : {}),
+    },
     ...(method === "POST" ? { body: "{}" } : {}),
   });
   if (!res.ok) {
@@ -121,11 +128,15 @@ async function call<T>(method: "GET" | "POST", path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function trackTraceSummary(): Promise<{ readonly authorities: readonly TrackTraceAuthoritySummary[] }> {
+export function trackTraceSummary(): Promise<{
+  readonly authorities: readonly TrackTraceAuthoritySummary[];
+}> {
   return call("GET", "/api/v1/pharma/track-trace");
 }
 
-export function trackTraceEvents(status: TrackTraceStatus | null): Promise<{ readonly data: readonly TrackTraceEventView[] }> {
+export function trackTraceEvents(
+  status: TrackTraceStatus | null,
+): Promise<{ readonly data: readonly TrackTraceEventView[] }> {
   const q = status === null ? "?limit=100" : `?limit=100&status=${encodeURIComponent(status)}`;
   return call("GET", `/api/v1/pharma/track-trace/events${q}`);
 }
@@ -199,7 +210,8 @@ export function orderLogisticUnits(records: ReadonlyArray<Record<string, unknown
       level: r["level"],
       state: logisticUnitState(r),
       origin: r["origin"] ?? "packed_here",
-      parentSscc: typeof r["parent_unit_id"] === "string" ? (ssccOf.get(r["parent_unit_id"]) ?? null) : null,
+      parentSscc:
+        typeof r["parent_unit_id"] === "string" ? (ssccOf.get(r["parent_unit_id"]) ?? null) : null,
     }))
     .sort((a, b) => rank[a.state] - rank[b.state] || a.sscc.localeCompare(b.sscc));
 }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { canonicalize, el, leaf, parseXml, serializeDocument, textOf, at, XmlParseError } from "./xml.js";
+import {
+  canonicalize,
+  el,
+  leaf,
+  parseXml,
+  serializeDocument,
+  textOf,
+  at,
+  XmlParseError,
+} from "./xml.js";
 
 describe("xml", () => {
   it("escapes text and attributes as C14N requires", () => {
@@ -13,17 +22,37 @@ describe("xml", () => {
   });
 
   it("renders namespace declarations first, sorted, and only where in scope for exclusive C14N", () => {
-    const doc = el("p:r", { "xmlns:p": "urn:p", "xmlns:q": "urn:q" }, el("p:c", null, leaf("q:d", "1")));
-    expect(canonicalize(doc)).toBe('<p:r xmlns:p="urn:p" xmlns:q="urn:q"><p:c><q:d>1</q:d></p:c></p:r>');
+    const doc = el(
+      "p:r",
+      { "xmlns:p": "urn:p", "xmlns:q": "urn:q" },
+      el("p:c", null, leaf("q:d", "1")),
+    );
+    expect(canonicalize(doc)).toBe(
+      '<p:r xmlns:p="urn:p" xmlns:q="urn:q"><p:c><q:d>1</q:d></p:c></p:r>',
+    );
     const child = at(doc, "p:c");
     expect(child).not.toBeNull();
     if (child === null) return;
-    expect(canonicalize(child, "exclusive", new Map([["p", "urn:p"], ["q", "urn:q"]]))).toBe(
-      '<p:c xmlns:p="urn:p"><q:d xmlns:q="urn:q">1</q:d></p:c>',
-    );
-    expect(canonicalize(child, "inclusive", new Map([["p", "urn:p"], ["q", "urn:q"]]))).toBe(
-      '<p:c xmlns:p="urn:p" xmlns:q="urn:q"><q:d>1</q:d></p:c>',
-    );
+    expect(
+      canonicalize(
+        child,
+        "exclusive",
+        new Map([
+          ["p", "urn:p"],
+          ["q", "urn:q"],
+        ]),
+      ),
+    ).toBe('<p:c xmlns:p="urn:p"><q:d xmlns:q="urn:q">1</q:d></p:c>');
+    expect(
+      canonicalize(
+        child,
+        "inclusive",
+        new Map([
+          ["p", "urn:p"],
+          ["q", "urn:q"],
+        ]),
+      ),
+    ).toBe('<p:c xmlns:p="urn:p" xmlns:q="urn:q"><q:d>1</q:d></p:c>');
   });
 
   it("round-trips a document through parse and serialise", () => {
@@ -36,7 +65,13 @@ describe("xml", () => {
   });
 
   it("refuses comments, processing instructions, DTDs and stray ampersands", () => {
-    for (const bad of ["<a><!-- c --></a>", "<a><?pi x?></a>", "<!DOCTYPE a><a/>", "<a>x & y</a>", "<a>&nbsp;</a>"]) {
+    for (const bad of [
+      "<a><!-- c --></a>",
+      "<a><?pi x?></a>",
+      "<!DOCTYPE a><a/>",
+      "<a>x & y</a>",
+      "<a>&nbsp;</a>",
+    ]) {
       expect(() => parseXml(bad)).toThrow(XmlParseError);
     }
   });

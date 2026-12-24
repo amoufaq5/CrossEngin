@@ -1,5 +1,10 @@
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
 import {
@@ -17,7 +22,11 @@ import {
   type UrlPolicy,
 } from "./integrations-model.js";
 import type { IntegrationService } from "./integrations-service.js";
-import type { PostgresIntegrationStore, WebhookDelivery, WebhookEndpoint } from "./integrations-store.js";
+import type {
+  PostgresIntegrationStore,
+  WebhookDelivery,
+  WebhookEndpoint,
+} from "./integrations-store.js";
 
 /**
  * Settings → Integrations (ADR-0567): a tenant administrator's outbound webhooks, Slack and Microsoft
@@ -83,7 +92,14 @@ export interface IntegrationAuditEvent {
 export interface IntegrationRoutesContext {
   readonly store: Pick<
     PostgresIntegrationStore,
-    "endpointsOf" | "endpoint" | "insertEndpoint" | "patchEndpoint" | "rotateSecret" | "deleteEndpoint" | "deliveriesOf" | "requeue"
+    | "endpointsOf"
+    | "endpoint"
+    | "insertEndpoint"
+    | "patchEndpoint"
+    | "rotateSecret"
+    | "deleteEndpoint"
+    | "deliveriesOf"
+    | "requeue"
   >;
   readonly service: Pick<IntegrationService, "queueTest">;
   readonly secret: Uint8Array;
@@ -116,9 +132,15 @@ function refuse(code: IntegrationRouteRefusal, detail: string): HandlerOutput {
   return json(INTEGRATION_ROUTE_REFUSALS[code], { error: code, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string; pattern: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string; pattern: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: s.pattern },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: s.pattern },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -182,7 +204,9 @@ export function deliveryView(d: WebhookDelivery): Record<string, unknown> {
 }
 
 function record(body: unknown): Record<string, unknown> | null {
-  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  return body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : null;
 }
 
 function description(v: unknown): string | null | undefined {
@@ -193,18 +217,31 @@ function description(v: unknown): string | null | undefined {
   return t === "" ? null : t.slice(0, 200);
 }
 
-export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildIntegrationRoutes(
+  ctx: IntegrationRoutesContext,
+): readonly ExtraGatewayRoute[] {
   if (ctx.roles.size === 0) {
-    throw new Error("integration routes require at least one --admin-role: with none, every request is refused");
+    throw new Error(
+      "integration routes require at least one --admin-role: with none, every request is refused",
+    );
   }
   const now = (): Date => (ctx.clock ?? ((): Date => new Date()))();
-  const platformEvents = PRODUCED_PLATFORM_EVENTS.filter((e) => ctx.platformEvents === undefined || ctx.platformEvents.has(e));
+  const platformEvents = PRODUCED_PLATFORM_EVENTS.filter(
+    (e) => ctx.platformEvents === undefined || ctx.platformEvents.has(e),
+  );
   const subscribable = new Set<string>([...platformEvents, ...ctx.recordEvents]);
 
-  type Gate = { readonly ok: true; readonly tenantId: string; readonly userId: string | null } | { readonly ok: false; readonly out: HandlerOutput };
+  type Gate =
+    | { readonly ok: true; readonly tenantId: string; readonly userId: string | null }
+    | { readonly ok: false; readonly out: HandlerOutput };
   const gate = (principal: ResolvedPrincipal | null): Gate => {
-    if (principal === null) return { ok: false, out: json(401, { error: "authentication_required" }) };
-    if (principal.tenantId === null) return { ok: false, out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }) };
+    if (principal === null)
+      return { ok: false, out: json(401, { error: "authentication_required" }) };
+    if (principal.tenantId === null)
+      return {
+        ok: false,
+        out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }),
+      };
     const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
     if (![primaryRole, ...(secondaryRoles ?? [])].some((r) => ctx.roles.has(r))) {
       return { ok: false, out: json(403, { error: "forbidden", detail: "insufficient role" }) };
@@ -213,27 +250,59 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
   };
   const person = (g: { readonly userId: string | null }): HandlerOutput | null =>
     g.userId === null
-      ? json(403, { error: "principal_names_no_person", detail: "an integration change is attributed to the person who made it, and this credential names nobody; sign in as a user" })
+      ? json(403, {
+          error: "principal_names_no_person",
+          detail:
+            "an integration change is attributed to the person who made it, and this credential names nobody; sign in as a user",
+        })
       : null;
 
-  const recorded = async (event: Omit<IntegrationAuditEvent, "at">): Promise<HandlerOutput | null> => {
+  const recorded = async (
+    event: Omit<IntegrationAuditEvent, "at">,
+  ): Promise<HandlerOutput | null> => {
     try {
       await ctx.audit({ ...event, at: now().toISOString() });
       return null;
     } catch {
-      return json(503, { error: "audit_unavailable", detail: "an integration change is refused while it cannot be recorded" });
+      return json(503, {
+        error: "audit_unavailable",
+        detail: "an integration change is refused while it cannot be recorded",
+      });
     }
   };
 
-  const checkEvents = (raw: unknown): { readonly ok: true; readonly events: readonly string[] } | { readonly ok: false; readonly out: HandlerOutput } => {
-    if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_EVENTS || raw.some((e) => typeof e !== "string")) {
-      return { ok: false, out: refuse("integration_events_invalid", `events is a list of 1 to ${String(MAX_EVENTS)} event names`) };
+  const checkEvents = (
+    raw: unknown,
+  ):
+    | { readonly ok: true; readonly events: readonly string[] }
+    | { readonly ok: false; readonly out: HandlerOutput } => {
+    if (
+      !Array.isArray(raw) ||
+      raw.length === 0 ||
+      raw.length > MAX_EVENTS ||
+      raw.some((e) => typeof e !== "string")
+    ) {
+      return {
+        ok: false,
+        out: refuse(
+          "integration_events_invalid",
+          `events is a list of 1 to ${String(MAX_EVENTS)} event names`,
+        ),
+      };
     }
     const events = [...new Set(raw as string[])].sort();
     const unknown = events.filter((e) => !subscribable.has(e));
     if (unknown.length > 0) {
-      const hint = unknown.some((e) => RECORD_EVENT_PATTERN.test(e)) ? " (a record event must name an entity and a verb this deployment's manifest produces)" : "";
-      return { ok: false, out: refuse("integration_events_invalid", `no producer for: ${unknown.slice(0, 10).join(", ")}${hint}`) };
+      const hint = unknown.some((e) => RECORD_EVENT_PATTERN.test(e))
+        ? " (a record event must name an entity and a verb this deployment's manifest produces)"
+        : "";
+      return {
+        ok: false,
+        out: refuse(
+          "integration_events_invalid",
+          `no producer for: ${unknown.slice(0, 10).join(", ")}${hint}`,
+        ),
+      };
     }
     return { ok: true, events };
   };
@@ -255,19 +324,29 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const body = record(input.parsedBody);
-    if (body === null) return refuse("integration_body_invalid", "the body is a JSON object {kind, url, events, description?}");
-    if (!isIntegrationEndpointKind(body["kind"])) return refuse("integration_kind_invalid", "kind is one of webhook, slack, teams");
+    if (body === null)
+      return refuse(
+        "integration_body_invalid",
+        "the body is a JSON object {kind, url, events, description?}",
+      );
+    if (!isIntegrationEndpointKind(body["kind"]))
+      return refuse("integration_kind_invalid", "kind is one of webhook, slack, teams");
     const kind = body["kind"];
-    if (typeof body["url"] !== "string") return refuse("integration_body_invalid", "url is a string");
+    if (typeof body["url"] !== "string")
+      return refuse("integration_body_invalid", "url is a string");
     const checked = checkEndpointUrl(kind, body["url"].trim(), ctx.policy);
     if (!checked.ok) return refuse(checked.code, checked.detail);
     const events = checkEvents(body["events"]);
     if (!events.ok) return events.out;
     const existing = await ctx.store.endpointsOf(g.tenantId);
     if (existing.length >= MAX_ENDPOINTS_PER_TENANT) {
-      return refuse("integration_limit_reached", `a workspace holds at most ${String(MAX_ENDPOINTS_PER_TENANT)} connections; remove one first`);
+      return refuse(
+        "integration_limit_reached",
+        `a workspace holds at most ${String(MAX_ENDPOINTS_PER_TENANT)} connections; remove one first`,
+      );
     }
     const endpointId = newEndpointId();
     const signingSecret = kind === "webhook" ? newSigningSecret() : null;
@@ -285,33 +364,49 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
       endpointId,
       kind,
       url: kind === "webhook" ? fullUrl : displayUrl(checked.url),
-      urlSealed: kind === "webhook" ? null : sealIntegrationValue(ctx.secret, g.tenantId, endpointId, "url", fullUrl),
+      urlSealed:
+        kind === "webhook"
+          ? null
+          : sealIntegrationValue(ctx.secret, g.tenantId, endpointId, "url", fullUrl),
       events: events.events,
       signingSecretSha256: signingSecret === null ? null : sha256Hex(signingSecret),
-      secretSealed: signingSecret === null ? null : sealIntegrationValue(ctx.secret, g.tenantId, endpointId, "secret", signingSecret),
+      secretSealed:
+        signingSecret === null
+          ? null
+          : sealIntegrationValue(ctx.secret, g.tenantId, endpointId, "secret", signingSecret),
       description: description(body["description"]) ?? null,
       createdBy: g.userId,
     });
-    return json(201, { ...endpointView(created), ...(signingSecret !== null ? { signingSecret } : {}) });
+    return json(201, {
+      ...endpointView(created),
+      ...(signingSecret !== null ? { signingSecret } : {}),
+    });
   };
 
   const update: Handler = async (input) => {
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const id = input.params["id"] ?? "";
     const body = record(input.parsedBody);
-    if (body === null) return refuse("integration_body_invalid", "the body is a JSON object {events?, enabled?, description?}");
+    if (body === null)
+      return refuse(
+        "integration_body_invalid",
+        "the body is a JSON object {events?, enabled?, description?}",
+      );
     const current = await ctx.store.endpoint(g.tenantId, id);
-    if (current === null) return refuse("integration_unknown", "no such connection in this workspace");
+    if (current === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
     let events: readonly string[] | undefined;
     if (body["events"] !== undefined) {
       const checked = checkEvents(body["events"]);
       if (!checked.ok) return checked.out;
       events = checked.events;
     }
-    if (body["enabled"] !== undefined && typeof body["enabled"] !== "boolean") return refuse("integration_body_invalid", "enabled is a boolean");
+    if (body["enabled"] !== undefined && typeof body["enabled"] !== "boolean")
+      return refuse("integration_body_invalid", "enabled is a boolean");
     const enabled = body["enabled"];
     const desc = description(body["description"]);
     const denied = await recorded({
@@ -319,15 +414,21 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
       tenantId: g.tenantId,
       endpointId: id,
       principalId: g.userId,
-      detail: { ...(events !== undefined ? { events } : {}), ...(enabled !== undefined ? { enabled } : {}) },
+      detail: {
+        ...(events !== undefined ? { events } : {}),
+        ...(enabled !== undefined ? { enabled } : {}),
+      },
     });
     if (denied !== null) return denied;
     const after = await ctx.store.patchEndpoint(g.tenantId, id, {
       ...(events !== undefined ? { events } : {}),
-      ...(enabled !== undefined ? { enabled, disabledReason: enabled ? null : "disabled by an administrator" } : {}),
+      ...(enabled !== undefined
+        ? { enabled, disabledReason: enabled ? null : "disabled by an administrator" }
+        : {}),
       ...(desc !== undefined ? { description: desc } : {}),
     });
-    if (after === null) return refuse("integration_unknown", "no such connection in this workspace");
+    if (after === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
     return json(200, endpointView(after));
   };
 
@@ -335,11 +436,19 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const id = input.params["id"] ?? "";
     const current = await ctx.store.endpoint(g.tenantId, id);
-    if (current === null) return refuse("integration_unknown", "no such connection in this workspace");
-    const denied = await recorded({ operation: INTEGRATION_AUDIT_OPERATIONS.deleted, tenantId: g.tenantId, endpointId: id, principalId: g.userId, detail: { kind: current.kind } });
+    if (current === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
+    const denied = await recorded({
+      operation: INTEGRATION_AUDIT_OPERATIONS.deleted,
+      tenantId: g.tenantId,
+      endpointId: id,
+      principalId: g.userId,
+      detail: { kind: current.kind },
+    });
     if (denied !== null) return denied;
     await ctx.store.deleteEndpoint(g.tenantId, id);
     return { kind: "empty", status: 204 };
@@ -349,15 +458,26 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const id = input.params["id"] ?? "";
     const current = await ctx.store.endpoint(g.tenantId, id);
-    if (current === null) return refuse("integration_unknown", "no such connection in this workspace");
+    if (current === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
     if (current.kind !== "webhook") {
-      return refuse("integration_not_webhook", "only a webhook has a signing secret; to change a Slack or Teams URL, remove the connection and add it again");
+      return refuse(
+        "integration_not_webhook",
+        "only a webhook has a signing secret; to change a Slack or Teams URL, remove the connection and add it again",
+      );
     }
     const until = new Date(now().getTime() + SECRET_ROTATION_OVERLAP_MS).toISOString();
-    const denied = await recorded({ operation: INTEGRATION_AUDIT_OPERATIONS.rotated, tenantId: g.tenantId, endpointId: id, principalId: g.userId, detail: { previousValidUntil: until } });
+    const denied = await recorded({
+      operation: INTEGRATION_AUDIT_OPERATIONS.rotated,
+      tenantId: g.tenantId,
+      endpointId: id,
+      principalId: g.userId,
+      detail: { previousValidUntil: until },
+    });
     if (denied !== null) return denied;
     const signingSecret = newSigningSecret();
     const after = await ctx.store.rotateSecret(g.tenantId, id, {
@@ -365,7 +485,8 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
       signingSecretSha256: sha256Hex(signingSecret),
       previousSecretUntil: until,
     });
-    if (after === null) return refuse("integration_unknown", "no such connection in this workspace");
+    if (after === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
     return json(200, { ...endpointView(after), signingSecret });
   };
 
@@ -373,14 +494,25 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const id = input.params["id"] ?? "";
     const current = await ctx.store.endpoint(g.tenantId, id);
-    if (current === null) return refuse("integration_unknown", "no such connection in this workspace");
-    const denied = await recorded({ operation: INTEGRATION_AUDIT_OPERATIONS.tested, tenantId: g.tenantId, endpointId: id, principalId: g.userId, detail: {} });
+    if (current === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
+    const denied = await recorded({
+      operation: INTEGRATION_AUDIT_OPERATIONS.tested,
+      tenantId: g.tenantId,
+      endpointId: id,
+      principalId: g.userId,
+      detail: {},
+    });
     if (denied !== null) return denied;
     const deliveryId = await ctx.service.queueTest(current, g.userId);
-    return json(202, { deliveryId, detail: "queued; the delivery log shows the receiver's answer once the drain has sent it" });
+    return json(202, {
+      deliveryId,
+      detail: "queued; the delivery log shows the receiver's answer once the drain has sent it",
+    });
   };
 
   const deliveries: Handler = async (input) => {
@@ -388,7 +520,8 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     if (!g.ok) return g.out;
     const id = input.params["id"] ?? "";
     const current = await ctx.store.endpoint(g.tenantId, id);
-    if (current === null) return refuse("integration_unknown", "no such connection in this workspace");
+    if (current === null)
+      return refuse("integration_unknown", "no such connection in this workspace");
     const rows = await ctx.store.deliveriesOf(g.tenantId, id, 100);
     return json(200, { data: rows.map(deliveryView) });
   };
@@ -397,12 +530,23 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
     const g = gate(input.principal);
     if (!g.ok) return g.out;
     const nobody = person(g);
-    if (nobody !== null || g.userId === null) return nobody ?? json(403, { error: "principal_names_no_person" });
+    if (nobody !== null || g.userId === null)
+      return nobody ?? json(403, { error: "principal_names_no_person" });
     const deliveryId = input.params["deliveryId"] ?? "";
-    const denied = await recorded({ operation: INTEGRATION_AUDIT_OPERATIONS.requeued, tenantId: g.tenantId, endpointId: deliveryId, principalId: g.userId, detail: {} });
+    const denied = await recorded({
+      operation: INTEGRATION_AUDIT_OPERATIONS.requeued,
+      tenantId: g.tenantId,
+      endpointId: deliveryId,
+      principalId: g.userId,
+      detail: {},
+    });
     if (denied !== null) return denied;
     const after = await ctx.store.requeue(g.tenantId, deliveryId);
-    if (after === null) return refuse("integration_delivery_not_requeueable", "only a failed or dropped delivery is sent again, and only one in this workspace");
+    if (after === null)
+      return refuse(
+        "integration_delivery_not_requeueable",
+        "only a failed or dropped delivery is sent again, and only one in this workspace",
+      );
     return json(200, deliveryView(after));
   };
 
@@ -412,7 +556,15 @@ export function buildIntegrationRoutes(ctx: IntegrationRoutesContext): readonly 
   return [
     { route: route(op.list, "GET", [...base]), handler: list },
     { route: route(op.create, "POST", [...base]), handler: create },
-    { route: route(op.requeue, "POST", [...base, "deliveries", { param: "deliveryId", pattern: DELIVERY_ID_PATTERN }, "requeue"]), handler: requeue },
+    {
+      route: route(op.requeue, "POST", [
+        ...base,
+        "deliveries",
+        { param: "deliveryId", pattern: DELIVERY_ID_PATTERN },
+        "requeue",
+      ]),
+      handler: requeue,
+    },
     { route: route(op.update, "PATCH", [...base, id]), handler: update },
     { route: route(op.remove, "DELETE", [...base, id]), handler: remove },
     { route: route(op.rotate, "POST", [...base, id, "rotate-secret"]), handler: rotate },

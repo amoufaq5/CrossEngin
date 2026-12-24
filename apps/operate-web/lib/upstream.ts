@@ -6,10 +6,9 @@
 // `NEXT_PUBLIC_`-prefixed, so it is undefined in the client bundle and the default would be
 // silently substituted there.
 
-export const UPSTREAM_BASE_URL: string = (process.env.OPERATE_API_URL ?? "http://localhost:8787").replace(
-  /\/+$/,
-  "",
-);
+export const UPSTREAM_BASE_URL: string = (
+  process.env.OPERATE_API_URL ?? "http://localhost:8787"
+).replace(/\/+$/, "");
 
 // What the `/api/[...path]` proxy (`app/api/[...path]/route.ts`) copies back from operate-server.
 // Moved here from the route (ADR-0478) so it can be unit-tested: a route module imports `next`, which

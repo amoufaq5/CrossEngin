@@ -114,7 +114,8 @@ export type OpenedOidcState =
  */
 export function openOidcState(secret: Uint8Array, state: string, now: Date): OpenedOidcState {
   const parts = state.split(".");
-  if (parts.length !== 3 || parts[0] !== OIDC_STATE_PREFIX) return { ok: false, reason: "malformed" };
+  if (parts.length !== 3 || parts[0] !== OIDC_STATE_PREFIX)
+    return { ok: false, reason: "malformed" };
   const tenantId = parts[1] as string;
   const sealedText = parts[2] as string;
   if (!UUID_RE.test(tenantId) || !/^[A-Za-z0-9_-]+$/.test(sealedText)) {

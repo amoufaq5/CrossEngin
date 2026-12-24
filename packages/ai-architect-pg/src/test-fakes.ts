@@ -39,7 +39,8 @@ export function tenantScopedConnection(handler: StatementHandler): PgConnection 
   };
   const conn = {
     statements,
-    query: (async (sql: string, params?: readonly unknown[]) => run(sql, params, null)) as PgConnection["query"],
+    query: (async (sql: string, params?: readonly unknown[]) =>
+      run(sql, params, null)) as PgConnection["query"],
     transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       let tenant: string | null = null;
       const tx: PgConnection = {

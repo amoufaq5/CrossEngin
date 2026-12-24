@@ -23,7 +23,15 @@ function bodyOf(out: HandlerOutput): Record<string, unknown> {
 describe("buildEntitlementHandler", () => {
   it("returns the active entitlement's plan, cap, and features", async () => {
     const resolver = new InMemoryEntitlementResolver([
-      [TENANT, { status: "active", planId: "pro", maxRecordsPerEntity: 5000, features: ["reports", "api"] }],
+      [
+        TENANT,
+        {
+          status: "active",
+          planId: "pro",
+          maxRecordsPerEntity: 5000,
+          features: ["reports", "api"],
+        },
+      ],
     ]);
     const out = await buildEntitlementHandler({ resolver })(inputFor(TENANT));
     expect(out.status).toBe(200);

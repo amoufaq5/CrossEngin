@@ -11,7 +11,10 @@ import { ERP_HEALTHCARE_PACK_SLUG, buildErpHealthcarePack } from "@crossengin/pa
 import { ERP_GROCERY_PACK_SLUG, buildErpGroceryPack } from "@crossengin/pack-erp-grocery";
 import { ERP_GOVERNMENT_PACK_SLUG, buildErpGovernmentPack } from "@crossengin/pack-erp-government";
 import { ERP_EDUCATION_PACK_SLUG, buildErpEducationPack } from "@crossengin/pack-erp-education";
-import { ERP_CONSTRUCTION_PACK_SLUG, buildErpConstructionPack } from "@crossengin/pack-erp-construction";
+import {
+  ERP_CONSTRUCTION_PACK_SLUG,
+  buildErpConstructionPack,
+} from "@crossengin/pack-erp-construction";
 import { ERP_PHARMA_PACK_SLUG, buildErpPharmaPack } from "@crossengin/pack-erp-pharma";
 
 /** Builders for every pack slug, used both as the boot catalog and the resolve registry. */

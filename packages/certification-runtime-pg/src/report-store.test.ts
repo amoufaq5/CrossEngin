@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PgConnection } from "@crossengin/kernel-pg";
-import {
-  FixedClock,
-  buildCertificationReport,
-} from "@crossengin/certification-runtime";
+import { FixedClock, buildCertificationReport } from "@crossengin/certification-runtime";
 import { PostgresCertificationReportStore } from "./report-store.js";
 import {
   SET_PLATFORM_RECORD_WRITE_SQL,
@@ -44,9 +41,7 @@ describe("PostgresCertificationReportStore", () => {
 
   it("INSERT is idempotent on report_id", async () => {
     const store = new PostgresCertificationReportStore(fakeCertificationPg());
-    const rec = certificationReportRecordFrom(
-      reportAt("2026-06-01T00:00:00.000Z", "soc2_type2"),
-    );
+    const rec = certificationReportRecordFrom(reportAt("2026-06-01T00:00:00.000Z", "soc2_type2"));
     await store.record(rec);
     await store.record(rec);
     expect((await store.listRecent(100, TENANT)).records).toHaveLength(1);
@@ -58,9 +53,7 @@ describe("PostgresCertificationReportStore", () => {
       certificationReportRecordFrom(reportAt("2026-06-01T00:00:00.000Z", "soc2_type2")),
     );
     await store.record(
-      certificationReportRecordFrom(
-        reportAt("2026-07-01T00:00:00.000Z", "hipaa_security_rule"),
-      ),
+      certificationReportRecordFrom(reportAt("2026-07-01T00:00:00.000Z", "hipaa_security_rule")),
     );
     await store.record(
       certificationReportRecordFrom(reportAt("2026-08-01T00:00:00.000Z", "soc2_type2")),
@@ -121,9 +114,7 @@ describe("a report row the contract refuses", () => {
     };
   }
 
-  const good = certificationReportRecordFrom(
-    reportAt("2026-06-01T00:00:00.000Z", "soc2_type2"),
-  );
+  const good = certificationReportRecordFrom(reportAt("2026-06-01T00:00:00.000Z", "soc2_type2"));
   const other = certificationReportRecordFrom(
     reportAt("2026-07-01T00:00:00.000Z", "hipaa_security_rule"),
   );
@@ -246,9 +237,9 @@ describe("the scope predicate every read carries beside RLS", () => {
         capture.push({ sql, params });
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
         fn(conn)) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) =>
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
         fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };

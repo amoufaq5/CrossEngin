@@ -69,8 +69,15 @@ describe("StripeClient constructor", () => {
 describe("StripeClient.createSubscription", () => {
   it("posts a form-encoded body and maps the response", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }) });
-    const sub = await client.createSubscription({ customerId: "cus_abc", priceId: "price_gold", trialPeriodDays: 14 });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }),
+    });
+    const sub = await client.createSubscription({
+      customerId: "cus_abc",
+      priceId: "price_gold",
+      trialPeriodDays: 14,
+    });
 
     expect(sub.id).toBe("sub_abc");
     expect(sub.status).toBe("active");
@@ -90,7 +97,10 @@ describe("StripeClient.createSubscription", () => {
 describe("StripeClient.getSubscription", () => {
   it("issues a GET without a body", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }),
+    });
     const sub = await client.getSubscription("sub_abc");
     expect(sub.id).toBe("sub_abc");
     const call = capture[0]!;
@@ -104,7 +114,10 @@ describe("StripeClient.getSubscription", () => {
 describe("StripeClient.cancelSubscription", () => {
   it("DELETEs by default", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }),
+    });
     await client.cancelSubscription("sub_abc");
     expect(capture[0]!.method).toBe("DELETE");
     expect(capture[0]!.body).toBeUndefined();
@@ -112,7 +125,10 @@ describe("StripeClient.cancelSubscription", () => {
 
   it("POSTs cancel_at_period_end when atPeriodEnd is set", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: SUBSCRIPTION_JSON, capture }),
+    });
     await client.cancelSubscription("sub_abc", { atPeriodEnd: true });
     expect(capture[0]!.method).toBe("POST");
     expect(capture[0]!.body).toContain("cancel_at_period_end=true");
@@ -123,8 +139,15 @@ describe("StripeClient.createCustomer", () => {
   it("maps the created customer", async () => {
     const capture: CapturedCall[] = [];
     const body = JSON.stringify({ id: "cus_new", email: "a@b.co", name: "Acme" });
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: body, capture }) });
-    const c = await client.createCustomer({ email: "a@b.co", name: "Acme", metadata: { tenant: "t-1" } });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: body, capture }),
+    });
+    const c = await client.createCustomer({
+      email: "a@b.co",
+      name: "Acme",
+      metadata: { tenant: "t-1" },
+    });
     expect(c.id).toBe("cus_new");
     expect(capture[0]!.body).toContain("email=a%40b.co");
     expect(capture[0]!.body).toContain("metadata%5Btenant%5D=t-1");
@@ -133,9 +156,16 @@ describe("StripeClient.createCustomer", () => {
 
 describe("StripeClient error handling", () => {
   it("throws a StripeError on a 402 card error", async () => {
-    const body = JSON.stringify({ error: { type: "card_error", code: "card_declined", message: "declined" } });
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ status: 402, responseBody: body }) });
-    await expect(client.createSubscription({ customerId: "cus_1", priceId: "price_1" })).rejects.toMatchObject({
+    const body = JSON.stringify({
+      error: { type: "card_error", code: "card_declined", message: "declined" },
+    });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ status: 402, responseBody: body }),
+    });
+    await expect(
+      client.createSubscription({ customerId: "cus_1", priceId: "price_1" }),
+    ).rejects.toMatchObject({
       name: "StripeError",
       type: "card_error",
       code: "card_declined",
@@ -144,13 +174,21 @@ describe("StripeClient error handling", () => {
   });
 
   it("throws a StripeError on a 400 invalid request", async () => {
-    const body = JSON.stringify({ error: { type: "invalid_request_error", message: "no such price" } });
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ status: 400, responseBody: body }) });
+    const body = JSON.stringify({
+      error: { type: "invalid_request_error", message: "no such price" },
+    });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ status: 400, responseBody: body }),
+    });
     await expect(client.getSubscription("sub_x")).rejects.toBeInstanceOf(StripeError);
   });
 
   it("marks a 500 error as retryable", async () => {
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ status: 500, responseBody: "" }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ status: 500, responseBody: "" }),
+    });
     try {
       await client.getSubscription("sub_x");
       throw new Error("expected throw");
@@ -161,8 +199,14 @@ describe("StripeClient error handling", () => {
   });
 
   it("normalizes a thrown network error", async () => {
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ throwErr: new Error("ECONNRESET") }) });
-    await expect(client.getSubscription("sub_x")).rejects.toMatchObject({ name: "StripeError", type: "network_error" });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ throwErr: new Error("ECONNRESET") }),
+    });
+    await expect(client.getSubscription("sub_x")).rejects.toMatchObject({
+      name: "StripeError",
+      type: "network_error",
+    });
   });
 });
 
@@ -198,7 +242,10 @@ describe("createBillingPortalSession", () => {
   it("throws a StripeError on a non-2xx response", async () => {
     const client = new StripeClient({
       apiKey: API_KEY,
-      fetchImpl: buildFetch({ status: 400, responseBody: JSON.stringify({ error: { message: "no such customer" } }) }),
+      fetchImpl: buildFetch({
+        status: 400,
+        responseBody: JSON.stringify({ error: { message: "no such customer" } }),
+      }),
     });
     await expect(
       client.createBillingPortalSession({ customerId: "cus_missing", returnUrl: "https://x/" }),
@@ -222,9 +269,20 @@ const MODULE_SUBSCRIPTION_JSON = JSON.stringify({
       {
         id: "si_core",
         quantity: 1,
-        price: { id: "price_core", lookup_key: "crossengin_erp_core_u10_month", recurring: { interval: "month" } },
+        price: {
+          id: "price_core",
+          lookup_key: "crossengin_erp_core_u10_month",
+          recurring: { interval: "month" },
+        },
       },
-      { id: "si_ai", price: { id: "price_ai", lookup_key: "crossengin_ai_overage_month", recurring: { interval: "month" } } },
+      {
+        id: "si_ai",
+        price: {
+          id: "price_ai",
+          lookup_key: "crossengin_ai_overage_month",
+          recurring: { interval: "month" },
+        },
+      },
     ],
   },
 });
@@ -232,7 +290,10 @@ const MODULE_SUBSCRIPTION_JSON = JSON.stringify({
 describe("StripeClient module billing", () => {
   it("creates a module subscription with a quantity on licensed lines only, a trial and an idempotency key", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }),
+    });
     const sub = await client.createModuleSubscription({
       customerId: "cus_mod",
       lines: [{ priceId: "price_core" }, { priceId: "price_ai", metered: true }],
@@ -249,13 +310,19 @@ describe("StripeClient module billing", () => {
     expect(body).toContain("trial_period_days=30");
     expect(body).toContain("trial_settings[end_behavior][missing_payment_method]=cancel");
     expect(capture[0]!.headers["idempotency-key"]).toBe("crossengin-trial-subscription-t1");
-    expect(sub.items.map((i) => i.lookupKey)).toEqual(["crossengin_erp_core_u10_month", "crossengin_ai_overage_month"]);
+    expect(sub.items.map((i) => i.lookupKey)).toEqual([
+      "crossengin_erp_core_u10_month",
+      "crossengin_ai_overage_month",
+    ]);
     expect(sub.metadata["erp_tenant_id"]).toBe("t1");
   });
 
   it("changes one line's price with the proration it is told", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: "{}", capture }),
+    });
     await client.updateSubscriptionItemPrice({
       itemId: "si_core",
       priceId: "price_u25",
@@ -269,11 +336,26 @@ describe("StripeClient module billing", () => {
 
   it("adds a line to an existing subscription, with no quantity on a metered price (ADR-0527)", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
-    await client.addSubscriptionItem({ subscriptionId: "sub_crm", priceId: "price_core", prorationBehavior: "none", idempotencyKey: "k1" });
-    await client.addSubscriptionItem({ subscriptionId: "sub_crm", priceId: "price_ai", metered: true, prorationBehavior: "none" });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: "{}", capture }),
+    });
+    await client.addSubscriptionItem({
+      subscriptionId: "sub_crm",
+      priceId: "price_core",
+      prorationBehavior: "none",
+      idempotencyKey: "k1",
+    });
+    await client.addSubscriptionItem({
+      subscriptionId: "sub_crm",
+      priceId: "price_ai",
+      metered: true,
+      prorationBehavior: "none",
+    });
     expect(capture[0]!.url).toBe("https://api.stripe.com/v1/subscription_items");
-    expect(capture[0]!.body).toBe("subscription=sub_crm&price=price_core&quantity=1&proration_behavior=none");
+    expect(capture[0]!.body).toBe(
+      "subscription=sub_crm&price=price_core&quantity=1&proration_behavior=none",
+    );
     expect(capture[1]!.body).not.toContain("quantity");
   });
 
@@ -284,7 +366,9 @@ describe("StripeClient module billing", () => {
       fetchImpl: buildFetch({ responseBody: `{"data":[${MODULE_SUBSCRIPTION_JSON}]}`, capture }),
     });
     const subs = await client.listSubscriptionsForCustomer("cus_1");
-    expect(decodeURIComponent(capture[0]!.url)).toContain("/v1/subscriptions?customer=cus_1&status=all&limit=20&expand[]=data.items.data.price");
+    expect(decodeURIComponent(capture[0]!.url)).toContain(
+      "/v1/subscriptions?customer=cus_1&status=all&limit=20&expand[]=data.items.data.price",
+    );
     expect(subs[0]?.items).toHaveLength(2);
     await client.updateSubscriptionMetadata("sub_1", { tenant_id: "t" });
     expect(decodeURIComponent(capture[1]!.body ?? "")).toBe("metadata[tenant_id]=t");
@@ -292,9 +376,14 @@ describe("StripeClient module billing", () => {
 
   it("reads a subscription back with each line's price expanded", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: MODULE_SUBSCRIPTION_JSON, capture }),
+    });
     const sub = await client.retrieveSubscriptionWithPrices("sub_mod");
-    expect(decodeURIComponent(capture[0]!.url)).toContain("/v1/subscriptions/sub_mod?expand[]=items.data.price");
+    expect(decodeURIComponent(capture[0]!.url)).toContain(
+      "/v1/subscriptions/sub_mod?expand[]=items.data.price",
+    );
     expect(sub.items).toHaveLength(2);
   });
 
@@ -302,7 +391,10 @@ describe("StripeClient module billing", () => {
     const capture: CapturedCall[] = [];
     const client = new StripeClient({
       apiKey: API_KEY,
-      fetchImpl: buildFetch({ responseBody: JSON.stringify({ data: [{ id: "cus_1", email: "a@b.test" }] }), capture }),
+      fetchImpl: buildFetch({
+        responseBody: JSON.stringify({ data: [{ id: "cus_1", email: "a@b.test" }] }),
+        capture,
+      }),
     });
     const found = await client.searchCustomersByMetadata("erp_tenant_id", "t'1");
     expect(found.map((c) => c.id)).toEqual(["cus_1"]);
@@ -311,15 +403,26 @@ describe("StripeClient module billing", () => {
 
   it("asks for prices ten lookup keys at a time", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: JSON.stringify({ data: [] }), capture }) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: JSON.stringify({ data: [] }), capture }),
+    });
     await client.listPricesByLookupKeys(Array.from({ length: 25 }, (_, i) => `k${i.toString()}`));
     expect(capture).toHaveLength(3);
   });
 
   it("reports a meter event with its identifier and the customer in the payload", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch({ responseBody: "{}", capture }) });
-    await client.createMeterEvent({ eventName: "crossengin_ai_overage", customerId: "cus_mod", value: 1800, identifier: "id-1800" });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch({ responseBody: "{}", capture }),
+    });
+    await client.createMeterEvent({
+      eventName: "crossengin_ai_overage",
+      customerId: "cus_mod",
+      value: 1800,
+      identifier: "id-1800",
+    });
     const body = decodeURIComponent(capture[0]!.body ?? "");
     expect(capture[0]!.url).toBe("https://api.stripe.com/v1/billing/meter_events");
     expect(body).toContain("event_name=crossengin_ai_overage");
@@ -360,7 +463,9 @@ describe("StripeClient coupons", () => {
     await client.createCoupon({ id: "c", name: "C", percentOff: 30 });
     const body = new URLSearchParams(capture[0]?.body ?? "");
     expect(body.get("duration")).toBe("forever");
-    expect([...body.keys()].some((k) => k.startsWith("applies_to") || k.startsWith("metadata"))).toBe(false);
+    expect(
+      [...body.keys()].some((k) => k.startsWith("applies_to") || k.startsWith("metadata")),
+    ).toBe(false);
   });
 
   it("reads a coupon with applies_to expanded, and null products when it is unrestricted", async () => {
@@ -392,12 +497,17 @@ describe("StripeClient coupons", () => {
     expect(new URL(capture[0]?.url ?? "").searchParams.getAll("expand[]")).toEqual(["applies_to"]);
     const open = new StripeClient({
       apiKey: API_KEY,
-      fetchImpl: buildFetch({ responseBody: JSON.stringify({ id: "c2", percent_off: 30, duration: "forever" }) }),
+      fetchImpl: buildFetch({
+        responseBody: JSON.stringify({ id: "c2", percent_off: 30, duration: "forever" }),
+      }),
     });
     expect((await open.retrieveCoupon("c2"))?.appliesToProducts).toBeNull();
     const missing = new StripeClient({
       apiKey: API_KEY,
-      fetchImpl: buildFetch({ status: 404, responseBody: JSON.stringify({ error: { type: "invalid_request_error" } }) }),
+      fetchImpl: buildFetch({
+        status: 404,
+        responseBody: JSON.stringify({ error: { type: "invalid_request_error" } }),
+      }),
     });
     expect(await missing.retrieveCoupon("nope")).toBeNull();
   });

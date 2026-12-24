@@ -6,7 +6,13 @@
 // refusal) fails the console's tests until it is written here too. An entry that reads a body's
 // structured fields reads the same ones its English twin does.
 
-import { referenceTarget, str, type RefusalEntry, type RefusalFields, type RefusalText } from "./refusal-catalog";
+import {
+  referenceTarget,
+  str,
+  type RefusalEntry,
+  type RefusalFields,
+  type RefusalText,
+} from "./refusal-catalog";
 
 type Text = RefusalText;
 
@@ -27,9 +33,13 @@ const AI_DECLARE = `اطلب من ${OPERATOR} تحديد مكان تشغيل خ�
 const AI_BUDGET = `انتظر الشهر القادم، أو اطلب من ${OPERATOR} رفع الميزانية.`;
 
 /** The `shortfall` a `stock_insufficient` body carries (ADR-0522), worded in Arabic. */
-function shortfall(
-  fields: RefusalFields,
-): { item: string; warehouse: string; available: string; requested: string; lot: string | null } | null {
+function shortfall(fields: RefusalFields): {
+  item: string;
+  warehouse: string;
+  available: string;
+  requested: string;
+  lot: string | null;
+} | null {
   const s = fields["shortfall"];
   if (typeof s !== "object" || s === null) return null;
   const f = s as RefusalFields;
@@ -58,7 +68,8 @@ function e(what: Text, fix: Text): RefusalEntry {
 
 const unreadable = (thing: string): RefusalEntry =>
   e(`تعذّرت قراءة ${thing} مخزّن، فلم يُعرض شيء بدل إجابة ناقصة.`, REPAIR);
-const unavailable = (thing: string): RefusalEntry => e(`تعذّر الوصول إلى ${thing} الآن، ولم يتغير شيء.`, RETRY);
+const unavailable = (thing: string): RefusalEntry =>
+  e(`تعذّر الوصول إلى ${thing} الآن، ولم يتغير شيء.`, RETRY);
 const notFound = (thing: string): RefusalEntry =>
   e(`${thing} غير موجود، أو غير متاح لك.`, "تحقق من الرابط، ثم عد إلى القائمة وافتحه منها.");
 const unrecorded = (act: string): RefusalEntry =>
@@ -74,61 +85,68 @@ const fourEyes = (what: string): RefusalEntry =>
   e(what, "يجب أن ينفّذ هذه الخطوة شخص ثانٍ. اطلب من زميل لديه الدور نفسه أن ينفّذها.");
 const badInput = (what: string): RefusalEntry => e(what, FIX_INPUT);
 const askAgain = (what: string): RefusalEntry =>
-  e(`${what} لم يُجلب شيء.`, "اسأل مجددًا بصياغة أخرى، أو صفِّ القائمة بنفسك باستخدام عوامل تصفية الأعمدة.");
+  e(
+    `${what} لم يُجلب شيء.`,
+    "اسأل مجددًا بصياغة أخرى، أو صفِّ القائمة بنفسك باستخدام عوامل تصفية الأعمدة.",
+  );
 const CONFIG_FAULT = "تعذّر بناء وصف الواجهة البرمجية بسبب خلل في الإعدادات.";
 
 export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
   // ---- records: reading, writing, lifecycle --------------------------------------------------
-  "not_found": notFound("السجل"),
-  "conflict": conflict("غيّر شخص آخر هذا السجل بعد أن فتحته، فلم يُحفظ تغييرك."),
-  "state_changed": conflict("نقل شخص آخر هذا السجل إلى حالة مختلفة أثناء حفظك له، فلم يُحفظ شيء."),
-  "transition_conflict": conflict("نقل شخص آخر هذا السجل إلى مرحلة تالية أثناء تنفيذ إجرائك، فلم يُحفظ شيء."),
-  "invalid_transition": e(
-    (f) => {
-      const from = Array.isArray(f["allowedFrom"]) ? (f["allowedFrom"] as unknown[]).filter((s) => typeof s === "string") : [];
-      return from.length > 0
-        ? `هذا الإجراء غير متاح من الحالة الحالية للسجل. يمكن تنفيذه من: ${from.join("، ")}.`
-        : "هذا الإجراء غير متاح من الحالة الحالية للسجل.";
-    },
-    "أعد تحميل السجل لترى حالته الحالية والإجراءات المتاحة له الآن.",
+  not_found: notFound("السجل"),
+  conflict: conflict("غيّر شخص آخر هذا السجل بعد أن فتحته، فلم يُحفظ تغييرك."),
+  state_changed: conflict("نقل شخص آخر هذا السجل إلى حالة مختلفة أثناء حفظك له، فلم يُحفظ شيء."),
+  transition_conflict: conflict(
+    "نقل شخص آخر هذا السجل إلى مرحلة تالية أثناء تنفيذ إجرائك، فلم يُحفظ شيء.",
   ),
-  "missing_transition_spec": operatorOnly("هذا الإجراء معرّف لكن الخادم لا يملك تعريفًا له؛ وهذا خلل في الإعدادات."),
-  "lifecycle_state_not_initial": e(
+  invalid_transition: e((f) => {
+    const from = Array.isArray(f["allowedFrom"])
+      ? (f["allowedFrom"] as unknown[]).filter((s) => typeof s === "string")
+      : [];
+    return from.length > 0
+      ? `هذا الإجراء غير متاح من الحالة الحالية للسجل. يمكن تنفيذه من: ${from.join("، ")}.`
+      : "هذا الإجراء غير متاح من الحالة الحالية للسجل.";
+  }, "أعد تحميل السجل لترى حالته الحالية والإجراءات المتاحة له الآن."),
+  missing_transition_spec: operatorOnly(
+    "هذا الإجراء معرّف لكن الخادم لا يملك تعريفًا له؛ وهذا خلل في الإعدادات.",
+  ),
+  lifecycle_state_not_initial: e(
     "يبدأ السجل الجديد دائمًا بحالته الأولى؛ ولا يمكنك إنشاؤه مباشرة في حالة لاحقة.",
     "أنشئ السجل دون اختيار حالة، ثم استخدم إجراءاته (مثل الإرسال أو الاعتماد) لنقله إلى المرحلة التالية.",
   ),
-  "lifecycle_state_not_writable": e(
+  lifecycle_state_not_writable: e(
     "لا يمكن تعديل حالة السجل مباشرة؛ فهي تنتقل فقط عبر إجراءاته التي تطبّق الفحوص والقيود المرتبطة بكل خطوة.",
     "استخدم أزرار الإجراءات في السجل (مثل الإرسال أو الاعتماد أو الإلغاء) بدل تعديل الحالة.",
   ),
-  "validation_failed": e(
+  validation_failed: e(
     "بعض الحقول ناقصة أو ليست بالشكل المتوقع، فلم يُحفظ شيء.",
     "صحّح الحقول المميزة ثم احفظ مجددًا.",
   ),
-  "field_not_declared": e(
+  field_not_declared: e(
     (f) => `${fieldName(f)} ليس حقلًا في هذا النوع من السجلات، فرُفض التغيير.`,
     "احذف ذلك الحقل مما تحفظه. وإن كان يجب أن يوجد، فعلى مصمّم مساحة العمل إضافته إلى النظام.",
   ),
-  "field_server_owned": e(
+  field_server_owned: e(
     (f) => `${fieldName(f)} يعبّئه النظام ولا يمكن تعيينه يدويًا.`,
     "اترك ذلك الحقل؛ فهو يُعيَّن تلقائيًا عند حفظ السجل أو انتقاله.",
   ),
-  "id_conflict": e(
+  id_conflict: e(
     "يوجد سجل بهذا المعرّف مسبقًا، ولا يمكن لإنشاء سجل جديد أن يحل محله.",
     "اترك المعرّف فارغًا ليُعيَّن تلقائيًا، أو افتح السجل الموجود وعدّله.",
   ),
-  "record_id_malformed": badInput(
+  record_id_malformed: badInput(
     "معرّف السجل الذي أدخلته ليس بالشكل المسموح (من 1 إلى 200 حرف لاتيني أو رقم أو '_' أو '-').",
   ),
-  "unique_violation": e(
-    (f) => `يجب أن تكون قيمة ${fieldName(f, "هذا الحقل")} فريدة، وهناك سجل آخر يستخدم القيمة نفسها.`,
+  unique_violation: e(
+    (f) =>
+      `يجب أن تكون قيمة ${fieldName(f, "هذا الحقل")} فريدة، وهناك سجل آخر يستخدم القيمة نفسها.`,
     (f) => `اختر قيمة مختلفة لـ ${fieldName(f, "ذلك الحقل")}، أو افتح السجل الذي يستخدمها.`,
   ),
-  "reference_not_found": e(
+  reference_not_found: e(
     (f) => `${fieldName(f)} يشير إلى سجل غير موجود في مساحة العمل هذه.`,
     "اختر سجلًا موجودًا لذلك الحقل، أو أنشئ أولًا السجل الذي يجب أن يشير إليه.",
   ),
-  "server_reference_unresolved": e(
+  server_reference_unresolved: e(
     (f) => {
       const target = referenceTarget(f);
       return target === "LedgerAccount"
@@ -140,831 +158,1055 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
         ? `اطلب من ${ADMIN} ضبط رموز الحسابات في ${SETTINGS_FINANCE} على حسابات من دليل حساباتك. ويمكن لمساحة عمل بلا دليل أن تطلب من ${OPERATOR} دليل الحسابات المبدئي.`
         : `اطلب من ${ADMIN} مراجعة الإعدادات المرتبطة، أو أنشئ ${referenceTarget(f) ?? "السجل الناقص"} أولًا.`,
   ),
-  "record_referenced": e(
-    (f) => {
-      const by = str(f, "referencedBy");
-      return `لا يمكن حذف هذا السجل لأن ${by === null ? "سجلات أخرى" : `سجلات ${by}`} ما زالت تشير إليه.`;
-    },
-    "احذف تلك السجلات أو غيّرها أولًا، ثم احذف هذا السجل.",
-  ),
-  "write_failed": e("تعذّر حفظ التغيير بسبب خطأ في الخادم، فلم يُحفظ شيء.", RETRY),
-  "page_unreadable": unreadable("سجل في هذه الصفحة"),
-  "read_ceiling_exceeded": e(
+  record_referenced: e((f) => {
+    const by = str(f, "referencedBy");
+    return `لا يمكن حذف هذا السجل لأن ${by === null ? "سجلات أخرى" : `سجلات ${by}`} ما زالت تشير إليه.`;
+  }, "احذف تلك السجلات أو غيّرها أولًا، ثم احذف هذا السجل."),
+  write_failed: e("تعذّر حفظ التغيير بسبب خطأ في الخادم، فلم يُحفظ شيء.", RETRY),
+  page_unreadable: unreadable("سجل في هذه الصفحة"),
+  read_ceiling_exceeded: e(
     "يحتاج هذا الإجراء إلى قراءة سجلات أكثر مما يقرؤه النظام دفعة واحدة، فرُفض بدل أن يُحسب من جزء منها.",
     `أبلغ ${OPERATOR}؛ فلا يمكن إكمال الإجراء لمجموعة بهذا الحجم بعد.`,
   ),
-  "method_not_allowed": operatorOnly("هذا النوع من الطلبات غير مقبول هنا."),
-  "operation_not_served": notServed("هذا النشر لا يقدّم ذلك الإجراء."),
-  "not_implemented": notServed("هذا الإجراء مدرج لكنه غير مُنفّذ في هذا النشر."),
-  "associations_unsupported": notServed("تخزين هذا النشر لا يدعم السجلات المرتبطة."),
-  "credential_required": e("يلزم تسجيل الدخول لتنفيذ هذا.", SIGN_IN),
-  "tenant_required": e("لم يُقدَّم هذا الطلب نيابة عن مساحة عمل.", SIGN_IN),
-  "forbidden": e("دورك لا يسمح بهذا الإجراء.", ASK_ROLE),
-  "authentication_required": e("يلزم تسجيل الدخول لتنفيذ هذا.", SIGN_IN),
-  "unauthenticated": e("انتهت جلستك.", "سجّل الدخول مجددًا."),
-  "unauthorized": e("لم يحمل الطلب بيانات دخول صالحة.", SIGN_IN),
-  "invalid_signature": e("لم يجتز توقيع الطلب التحقق.", SIGN_IN),
-  "timestamp_outside_tolerance": e("وُقّع الطلب منذ مدة أطول من أن يُقبل.", "تحقق من ساعة النظام المرسِل ثم أعد المحاولة."),
-  "maker_cannot_approve": fourEyes("أنت من أعدّ هذا السجل أو آخر من غيّره، فلا يمكنك اعتماده أيضًا."),
-  "maker_checker_unverifiable": e(
+  method_not_allowed: operatorOnly("هذا النوع من الطلبات غير مقبول هنا."),
+  operation_not_served: notServed("هذا النشر لا يقدّم ذلك الإجراء."),
+  not_implemented: notServed("هذا الإجراء مدرج لكنه غير مُنفّذ في هذا النشر."),
+  associations_unsupported: notServed("تخزين هذا النشر لا يدعم السجلات المرتبطة."),
+  credential_required: e("يلزم تسجيل الدخول لتنفيذ هذا.", SIGN_IN),
+  tenant_required: e("لم يُقدَّم هذا الطلب نيابة عن مساحة عمل.", SIGN_IN),
+  forbidden: e("دورك لا يسمح بهذا الإجراء.", ASK_ROLE),
+  authentication_required: e("يلزم تسجيل الدخول لتنفيذ هذا.", SIGN_IN),
+  unauthenticated: e("انتهت جلستك.", "سجّل الدخول مجددًا."),
+  unauthorized: e("لم يحمل الطلب بيانات دخول صالحة.", SIGN_IN),
+  invalid_signature: e("لم يجتز توقيع الطلب التحقق.", SIGN_IN),
+  timestamp_outside_tolerance: e(
+    "وُقّع الطلب منذ مدة أطول من أن يُقبل.",
+    "تحقق من ساعة النظام المرسِل ثم أعد المحاولة.",
+  ),
+  maker_cannot_approve: fourEyes("أنت من أعدّ هذا السجل أو آخر من غيّره، فلا يمكنك اعتماده أيضًا."),
+  maker_checker_unverifiable: e(
     "تعذّر تحديد من أعدّ هذا السجل، فلا يمكن إثبات أن المعتمِد شخص مختلف.",
     "سجّل الدخول بصفة شخص (لا بمفتاح مشترك) ثم أعد المحاولة، أو اطلب من زميل اعتماده.",
   ),
 
   // ---- list queries ---------------------------------------------------------------------------
-  "filter_not_served": e(
+  filter_not_served: e(
     (f) => `لا يمكن تصفية هذه القائمة حسب ${fieldName(f, "ذلك الحقل")}.`,
     "أزل عامل التصفية هذا، أو اطلب من مصمّم مساحة العمل جعل الحقل قابلًا للتصفية.",
   ),
-  "filter_operator_not_served": badInput("نوع المقارنة هذا في التصفية غير مدعوم."),
-  "filter_not_served_by_store": notServed("تخزين هذا النشر لا يستطيع التصفية حسب ذلك الحقل، فرُفضت التصفية بدل تجاهلها."),
-  "search_not_served": e(
+  filter_operator_not_served: badInput("نوع المقارنة هذا في التصفية غير مدعوم."),
+  filter_not_served_by_store: notServed(
+    "تخزين هذا النشر لا يستطيع التصفية حسب ذلك الحقل، فرُفضت التصفية بدل تجاهلها.",
+  ),
+  search_not_served: e(
     "لا تحتوي هذه القائمة على حقول نصية للبحث فيها.",
     "استخدم التصفية حسب حقل محدد بدل مربع البحث.",
   ),
-  "search_not_served_by_store": notServed("تخزين هذا النشر لا يستطيع البحث في ذلك الحقل، فرُفض البحث بدل تجاهله."),
-  "query_not_served": notServed("تخزين هذا النشر لا يستطيع الإجابة عن هذا الاستعلام."),
-  "filter_addresses_withheld_field": e(
-    (f) => `لا يمكنك التصفية حسب ${fieldName(f, "ذلك الحقل")} لأن بعض صفوف هذه القائمة محجوبة عنك، والتصفية ستكشف محتواها.`,
+  search_not_served_by_store: notServed(
+    "تخزين هذا النشر لا يستطيع البحث في ذلك الحقل، فرُفض البحث بدل تجاهله.",
+  ),
+  query_not_served: notServed("تخزين هذا النشر لا يستطيع الإجابة عن هذا الاستعلام."),
+  filter_addresses_withheld_field: e(
+    (f) =>
+      `لا يمكنك التصفية حسب ${fieldName(f, "ذلك الحقل")} لأن بعض صفوف هذه القائمة محجوبة عنك، والتصفية ستكشف محتواها.`,
     "أزل عامل التصفية هذا.",
   ),
-  "search_addresses_withheld_field": e(
+  search_addresses_withheld_field: e(
     "البحث في هذه القائمة سيكشف محتوى صفوف محجوبة عنك، فالبحث غير متاح هنا.",
     "استخدم التصفية حسب حقل يمكنك قراءته بدلًا من ذلك.",
   ),
-  "sort_addresses_withheld_field": e(
+  sort_addresses_withheld_field: e(
     (f) => `لا يمكنك الترتيب حسب ${fieldName(f, "ذلك الحقل")} لأن بعض صفوف هذه القائمة محجوبة عنك.`,
     "رتّب حسب عمود آخر.",
   ),
-  "cursor_not_for_this_request": e(
+  cursor_not_for_this_request: e(
     "موضع الصفحة في القائمة لم يعد يطابق القائمة التي تعرضها.",
     "عد إلى الصفحة الأولى من القائمة.",
   ),
-  "cursor_key_retired": e(
+  cursor_key_retired: e(
     "أُنشئ موضع الصفحة في القائمة بمفتاح استبدله النظام منذ ذلك الحين.",
     "عد إلى الصفحة الأولى من القائمة.",
   ),
-  "cursor_plaintext_refused": e(
+  cursor_plaintext_refused: e(
     "موضع الصفحة في القائمة بصيغة قديمة لم يعد النظام يقبلها.",
     "عد إلى الصفحة الأولى من القائمة.",
   ),
-  "cursor_unreadable": e("تعذّرت قراءة موضع الصفحة في القائمة.", "عد إلى الصفحة الأولى من القائمة."),
-  "limit_not_an_integer": badInput("يجب أن يكون حجم الصفحة عددًا صحيحًا."),
-  "status_not_a_declared_value": badInput("عامل تصفية الحالة هذا ليس من القيم المسموحة."),
-  "severity_not_a_declared_value": badInput("عامل تصفية الخطورة هذا ليس من القيم المسموحة."),
-  "invalid_query": badInput("خيارات التصفية في القائمة غير صالحة."),
+  cursor_unreadable: e("تعذّرت قراءة موضع الصفحة في القائمة.", "عد إلى الصفحة الأولى من القائمة."),
+  limit_not_an_integer: badInput("يجب أن يكون حجم الصفحة عددًا صحيحًا."),
+  status_not_a_declared_value: badInput("عامل تصفية الحالة هذا ليس من القيم المسموحة."),
+  severity_not_a_declared_value: badInput("عامل تصفية الخطورة هذا ليس من القيم المسموحة."),
+  invalid_query: badInput("خيارات التصفية في القائمة غير صالحة."),
 
   // ---- money and the general ledger ------------------------------------------------------------
-  "period_locked": e(
+  period_locked: e(
     "يقع تاريخ هذا القيد في فترة محاسبية مقفلة أو مغلقة، فلا يمكن الترحيل إليها.",
     "استخدم تاريخًا في فترة مفتوحة، أو اطلب من المسؤول المالي إعادة فتح الفترة (التقارير ← إقفال الفترة).",
   ),
-  "period_unresolvable": e(
+  period_unresolvable: e(
     "تغطي هذا التاريخ فترات محاسبية أكثر مما استطاع النظام فحصه، فتعذّر معرفة ما إذا كانت الفترة مفتوحة.",
     "اطلب من المسؤول المالي مراجعة الفترات المالية بحثًا عن تداخل (التقارير ← إقفال الفترة).",
   ),
-  "exchange_rate_unresolved": e(
+  exchange_rate_unresolved: e(
     "هذا المستند بعملة أجنبية، ولا يوجد سعر صرف إلى عملتك الأساسية بتاريخه أو قبله.",
     "أضف سعر صرف لزوج العملات هذا (قائمة أسعار الصرف) بتاريخ المستند أو قبله، ثم أعد المحاولة.",
   ),
-  "exchange_rate_ambiguous": e(
+  exchange_rate_ambiguous: e(
     "تتشارك أسعار صرف كثيرة لزوج العملات هذا تاريخًا واحدًا، فتعذّر تحديد السعر الواجب تطبيقه.",
     "احذف الأسعار المكررة لذلك التاريخ من قائمة أسعار الصرف، مع الإبقاء على السعر المقصود، ثم أعد المحاولة.",
   ),
-  "currency_precision_mismatch": e(
+  currency_precision_mismatch: e(
     "عدد المنازل العشرية الذي حددته لا يطابق الوحدة الفرعية المعيارية للعملة (ISO 4217).",
     "اضبط المنازل العشرية على ما يخص العملة نفسها: 3 للدينار الكويتي والبحريني والأردني والريال العُماني، و0 للين الياباني، و2 لمعظم العملات الأخرى.",
   ),
-  "amount_finer_than_currency": e(
+  amount_finer_than_currency: e(
     "أحد المبالغ يحمل منازل عشرية أكثر مما تحمله عملته.",
     "أدخله بالوحدة الخاصة بعملته: سنتات كاملة للدولار الأمريكي، وفلوس كاملة للدينار الكويتي، وينات كاملة للين الياباني. يُرفض المبلغ ولا يُقرَّب.",
   ),
-  "currency_invalid": badInput("يجب أن تكون العملة رمزًا من ثلاثة أحرف مثل AED أو SAR."),
-  "currency_precision_unsupported": e(
+  currency_invalid: badInput("يجب أن تكون العملة رمزًا من ثلاثة أحرف مثل AED أو SAR."),
+  currency_precision_unsupported: e(
     "تستخدم هذه العملة منازل عشرية أكثر مما يستوعبه دفتر الأستاذ.",
     "العملات ذات أكثر من منزلتين عشريتين غير مدعومة بعد؛ استخدم عملة مدعومة.",
   ),
-  "functional_amount_mismatch": badInput("مبلغ السطر بالعملة الأساسية لا يطابق مبلغه بسعر صرفه."),
-  "functional_currency_undeclared": e(
+  functional_amount_mismatch: badInput("مبلغ السطر بالعملة الأساسية لا يطابق مبلغه بسعر صرفه."),
+  functional_currency_undeclared: e(
     "العملة الأساسية لمساحة عملك غير مضبوطة.",
     `اطلب من ${ADMIN} ضبطها في ${SETTINGS_FINANCE}.`,
   ),
-  "unbalanced_journal_entry": e("مجموع المدين والدائن في قيد اليومية هذا غير متساوٍ.", "صحّح مبالغ الأسطر ليتوازن القيد، ثم رحّله."),
-  "empty_journal_entry": e("يحتاج قيد اليومية إلى سطرين على الأقل قبل ترحيله.", "أضف الأسطر ثم رحّله."),
-  "single_line_journal_entry": e("يحتاج قيد اليومية إلى سطرين على الأقل قبل ترحيله.", "أضف السطر المقابل ثم رحّله."),
-  "unverifiable_journal_entry": e(
+  unbalanced_journal_entry: e(
+    "مجموع المدين والدائن في قيد اليومية هذا غير متساوٍ.",
+    "صحّح مبالغ الأسطر ليتوازن القيد، ثم رحّله.",
+  ),
+  empty_journal_entry: e(
+    "يحتاج قيد اليومية إلى سطرين على الأقل قبل ترحيله.",
+    "أضف الأسطر ثم رحّله.",
+  ),
+  single_line_journal_entry: e(
+    "يحتاج قيد اليومية إلى سطرين على الأقل قبل ترحيله.",
+    "أضف السطر المقابل ثم رحّله.",
+  ),
+  unverifiable_journal_entry: e(
     "يحتوي قيد اليومية هذا على أسطر أكثر مما يستطيع النظام فحصه دفعة واحدة، فتعذّر التأكد من توازنه.",
     "قسّمه إلى قيود أصغر.",
   ),
-  "entry_number_reserved": badInput("نمط رقم القيد هذا محجوز للقيود التي ينشئها النظام."),
-  "posted_entry_immutable": locked("قيد اليومية هذا", "لتصحيحه، اعكسه ثم رحّل قيدًا جديدًا."),
-  "posted_entry_locked_lines": lockedLines("قيد اليومية هذا", "لتصحيحه، اعكسه ثم رحّل قيدًا جديدًا."),
-  "reversal_source_already_reversed": e(
+  entry_number_reserved: badInput("نمط رقم القيد هذا محجوز للقيود التي ينشئها النظام."),
+  posted_entry_immutable: locked("قيد اليومية هذا", "لتصحيحه، اعكسه ثم رحّل قيدًا جديدًا."),
+  posted_entry_locked_lines: lockedLines("قيد اليومية هذا", "لتصحيحه، اعكسه ثم رحّل قيدًا جديدًا."),
+  reversal_source_already_reversed: e(
     "القيد الذي يعكسه هذا القيد سبق عكسه.",
     "لا يوجد ما يُتراجع عنه؛ وإن ظلت الأرقام خاطئة فرحّل قيدًا تصحيحيًا.",
   ),
-  "invoice_locked": locked("هذه الفاتورة", "لتصحيحها، ألغِها أو أصدر إشعارًا دائنًا."),
-  "invoice_locked_lines": lockedLines("هذه الفاتورة", "لتصحيحها، ألغِها أو أصدر إشعارًا دائنًا."),
-  "bill_locked": locked("فاتورة المورد هذه", "لتصحيحها، ألغِها، فيُعكس قيدها."),
-  "bill_locked_lines": lockedLines("فاتورة المورد هذه", "لتصحيحها، ألغِها، فيُعكس قيدها."),
-  "payment_locked": locked("هذه الدفعة", "إن أُعيد المبلغ، فسجّل استرداد الدفعة، فتُعكس تسويتها."),
-  "tax_return_locked": locked("هذا الإقرار الضريبي", "عدّله بإقرار معدّل بدلًا من ذلك، أو اعكس سداده."),
-  "sales_order_locked": locked("أمر البيع هذا", "ألغِه بدلًا من ذلك."),
-  "sales_order_locked_lines": lockedLines("أمر البيع هذا", "ألغِه بدلًا من ذلك وأنشئ أمرًا جديدًا."),
-  "purchase_order_locked": locked("أمر الشراء هذا", "ألغِه بدلًا من ذلك وأصدر أمرًا جديدًا."),
-  "purchase_order_locked_lines": lockedLines("أمر الشراء هذا", "ألغِه بدلًا من ذلك وأصدر أمرًا جديدًا."),
-  "goods_receipt_locked": locked("سند الاستلام هذا", "ألغِه بدلًا من ذلك، فيُسترد ما استلمه."),
-  "wht_certificate_locked": locked("شهادة ضريبة الاستقطاع هذه", "ألغِها بدلًا من ذلك، فتُعكس تصفيتها."),
-  "fiscal_period_locked": e("هذه الفترة المحاسبية مقفلة أو مغلقة، فلا يمكن تعديلها.", "أعد فتحها أولًا إن كان التغيير ضروريًا حقًا."),
-  "document_locked": locked("هذا المستند", "استخدم إجراءاته (مثل الإلغاء) لتصحيحه."),
-  "document_locked_lines": lockedLines("هذا المستند", "استخدم إجراءاته (مثل الإلغاء) لتصحيحه."),
-  "document_partly_settled": e(
+  invoice_locked: locked("هذه الفاتورة", "لتصحيحها، ألغِها أو أصدر إشعارًا دائنًا."),
+  invoice_locked_lines: lockedLines("هذه الفاتورة", "لتصحيحها، ألغِها أو أصدر إشعارًا دائنًا."),
+  bill_locked: locked("فاتورة المورد هذه", "لتصحيحها، ألغِها، فيُعكس قيدها."),
+  bill_locked_lines: lockedLines("فاتورة المورد هذه", "لتصحيحها، ألغِها، فيُعكس قيدها."),
+  payment_locked: locked("هذه الدفعة", "إن أُعيد المبلغ، فسجّل استرداد الدفعة، فتُعكس تسويتها."),
+  tax_return_locked: locked(
+    "هذا الإقرار الضريبي",
+    "عدّله بإقرار معدّل بدلًا من ذلك، أو اعكس سداده.",
+  ),
+  sales_order_locked: locked("أمر البيع هذا", "ألغِه بدلًا من ذلك."),
+  sales_order_locked_lines: lockedLines("أمر البيع هذا", "ألغِه بدلًا من ذلك وأنشئ أمرًا جديدًا."),
+  purchase_order_locked: locked("أمر الشراء هذا", "ألغِه بدلًا من ذلك وأصدر أمرًا جديدًا."),
+  purchase_order_locked_lines: lockedLines(
+    "أمر الشراء هذا",
+    "ألغِه بدلًا من ذلك وأصدر أمرًا جديدًا.",
+  ),
+  goods_receipt_locked: locked("سند الاستلام هذا", "ألغِه بدلًا من ذلك، فيُسترد ما استلمه."),
+  wht_certificate_locked: locked(
+    "شهادة ضريبة الاستقطاع هذه",
+    "ألغِها بدلًا من ذلك، فتُعكس تصفيتها.",
+  ),
+  fiscal_period_locked: e(
+    "هذه الفترة المحاسبية مقفلة أو مغلقة، فلا يمكن تعديلها.",
+    "أعد فتحها أولًا إن كان التغيير ضروريًا حقًا.",
+  ),
+  document_locked: locked("هذا المستند", "استخدم إجراءاته (مثل الإلغاء) لتصحيحه."),
+  document_locked_lines: lockedLines("هذا المستند", "استخدم إجراءاته (مثل الإلغاء) لتصحيحه."),
+  document_partly_settled: e(
     "طُبّقت دفعات على هذا المستند بالفعل، فلا يمكن إرجاعه دون التراجع عنها.",
     "استرد الدفعات أولًا ثم أعد المحاولة.",
   ),
-  "credit_note_issued_by_void": e(
+  credit_note_issued_by_void: e(
     "أُنشئ هذا الإشعار الدائن بإلغاء فاتورة، وإلغاؤه سيترك تلك الفاتورة في حالة مستحيلة.",
     "أصدر فاتورة جديدة بالمبلغ بدلًا من ذلك.",
   ),
-  "uncovered_settlement": e(
+  uncovered_settlement: e(
     "لا يمكن تعليم هذا المستند كمسدد ما دام جزء منه مستحقًا.",
     "سجّل الدفعة المتبقية، أو أصدر إشعارًا دائنًا أو شطبًا للرصيد.",
   ),
-  "settlement_coverage_unverifiable": e(
+  settlement_coverage_unverifiable: e(
     "إجمالي هذا المستند ليس رقمًا مقروءًا، فتعذّر حساب المستحق عليه.",
     "صحّح إجمالي المستند ثم أعد المحاولة.",
   ),
-  "posting_ambiguous": e(
+  posting_ambiguous: e(
     "أكثر من إقرار ضريبي يذكر قيد اليومية هذا كسداد له، فلا يستطيع النظام تحديد الإقرار الذي يسدده.",
     "صحّح الإقرارات الضريبية ليذكره إقرار واحد فقط.",
   ),
-  "payment_names_several_documents": e(
+  payment_names_several_documents: e(
     "يمكن للدفعة أن تسوّي فاتورة واحدة أو فاتورة مورد واحدة، لا كلتيهما.",
     "سجّل دفعة منفصلة لكل مستند.",
   ),
-  "payment_direction_mismatch": e(
+  payment_direction_mismatch: e(
     "اتجاه هذه الدفعة لا يناسب المستند: المبالغ المقبوضة تسوّي فاتورة، والمبالغ المدفوعة تسوّي فاتورة مورد.",
     "غيّر اتجاه الدفعة، أو اربطها بالنوع الصحيح من المستندات.",
   ),
-  "payment_amount_negative": badInput("لا يمكن أن يكون مبلغ الدفعة سالبًا؛ سجّل استرداد دفعة لإعادة المال."),
-  "payment_currency_mismatch": e(
+  payment_amount_negative: badInput(
+    "لا يمكن أن يكون مبلغ الدفعة سالبًا؛ سجّل استرداد دفعة لإعادة المال.",
+  ),
+  payment_currency_mismatch: e(
     "هذه الدفعة بعملة تختلف عن عملة المستند الذي تسوّيه.",
     "سجّل الدفعة بعملة المستند.",
   ),
-  "withholding_unrecorded": notServed("يحمل هذا المستند ضريبة استقطاع، لكن النظام لا يملك مكانًا لتسجيلها على المستند."),
-  "tax_total_disagrees": e(
+  withholding_unrecorded: notServed(
+    "يحمل هذا المستند ضريبة استقطاع، لكن النظام لا يملك مكانًا لتسجيلها على المستند.",
+  ),
+  tax_total_disagrees: e(
     "إجمالي المستند لا يساوي صافي أسطره مضافًا إليه الضريبة المحسوبة عليها.",
     "صحّح الإجمالي، أو الأسطر أو رموز الضريبة، لتتطابق.",
   ),
-  "tax_code_not_applicable": e(
+  tax_code_not_applicable: e(
     "أحد رموز الضريبة في هذا المستند ليس له قاعدة في ولايتك الضريبية بتاريخ المستند.",
     `اختر رمز ضريبة آخر، أو اطلب من ${ADMIN} إضافة قاعدة ضريبية له.`,
   ),
-  "tax_jurisdiction_unresolved": e(
+  tax_jurisdiction_unresolved: e(
     "ولايتك الضريبية الافتراضية لا تطابق ولاية فعّالة واحدة بالضبط، فتعذّر حساب الضريبة.",
     `اطلب من ${ADMIN} تصحيح الولاية الضريبية الافتراضية في ${SETTINGS_FINANCE}.`,
   ),
-  "timezone_unresolvable": e(
+  timezone_unresolvable: e(
     "المنطقة الزمنية التي أدخلتها لا يتعرّف عليها الخادم، فلم تُحفظ الإعدادات.",
     "أدخل اسم منطقة زمنية بصيغة IANA، مثل Asia/Dubai أو Europe/Berlin، ثم احفظ مجددًا.",
   ),
-  "tax_rule_ambiguous": e(
+  tax_rule_ambiguous: e(
     "أحد الأسطر لا يحدد رمز ضريبة، وأكثر من قاعدة ضريبية قياسية قد تنطبق عليه.",
     "اختر رمز ضريبة لكل سطر.",
   ),
-  "tax_rule_reverse_charge_withholding": e(
+  tax_rule_reverse_charge_withholding: e(
     "رمز ضريبة استقطاع مضبوط على أنه احتساب عكسي، وهذا مزيج غير صالح.",
     `اطلب من ${ADMIN} تصحيح تلك القاعدة الضريبية.`,
   ),
-  "tax_rule_unreadable": e(
+  tax_rule_unreadable: e(
     "بعض القواعد الضريبية لولايتك غير مكتملة، وقد تكون إحداها القاعدة المنطبقة.",
     `اطلب من ${ADMIN} إكمال تلك القواعد أو حذفها.`,
   ),
-  "tax_reverse_charge_unposted": e(
+  tax_reverse_charge_unposted: e(
     "أحد الأسطر يحمل ضريبة احتساب عكسي ولا يوجد حساب لترحيلها إليه.",
     `اطلب من ${ADMIN} ضبط حسابات الضريبة في ${SETTINGS_FINANCE}.`,
   ),
-  "tax_ledger_unconverted": e(
+  tax_ledger_unconverted: e(
     "جزء من رصيد حساب الضريبة بعملة أخرى ولم يُحوَّل قط، فتعذّر حساب مبلغ السداد.",
     "اطلب من المسؤول المالي مراجعة قيود حساب الضريبة.",
   ),
-  "tax_remittance_account_unresolved": e(
+  tax_remittance_account_unresolved: e(
     "أحد حسابات الضريبة التي يسدد منها هذا الإقرار غير مضبوط.",
     `اطلب من ${ADMIN} ضبط حسابات الضريبة والنقدية في ${SETTINGS_FINANCE}.`,
   ),
-  "tax_remittance_already_reversed": e("سبق عكس سداد هذه الضريبة.", "لا يوجد ما يُتراجع عنه."),
-  "tax_remittance_exceeds_ledger": e(
+  tax_remittance_already_reversed: e("سبق عكس سداد هذه الضريبة.", "لا يوجد ما يُتراجع عنه."),
+  tax_remittance_exceeds_ledger: e(
     "يسدد هذا الإقرار الضريبي أكثر مما يحمله حساب الضريبة.",
     "راجع أرقام الإقرار مقابل حساب الضريبة.",
   ),
-  "tax_remittance_number_taken": e("رقم القيد لسداد هذه الضريبة مستخدم بالفعل.", "اطلب من المسؤول المالي التحقق من وجود قيد مكرر."),
-  "tax_remittance_paid_outside_posting": e(
+  tax_remittance_number_taken: e(
+    "رقم القيد لسداد هذه الضريبة مستخدم بالفعل.",
+    "اطلب من المسؤول المالي التحقق من وجود قيد مكرر.",
+  ),
+  tax_remittance_paid_outside_posting: e(
     "عُلّم هذا الإقرار الضريبي كمسدد دون ترحيل السداد، فلا يوجد قيد لعكسه.",
     "سجّل التصحيح بقيد يومية يدوي.",
   ),
-  "tax_remittance_reinstate_via_return": e("يُعاد سداد الضريبة من إقرارها الضريبي، لا من قيد اليومية.", "افتح الإقرار الضريبي واستخدم إجراءاته."),
-  "tax_remittance_reverse_via_return": e("يُعكس سداد الضريبة من إقرارها الضريبي، لا من قيد اليومية.", "افتح الإقرار الضريبي واستخدم «عكس السداد»."),
-  "tax_remittance_routing_unsupported": e(
+  tax_remittance_reinstate_via_return: e(
+    "يُعاد سداد الضريبة من إقرارها الضريبي، لا من قيد اليومية.",
+    "افتح الإقرار الضريبي واستخدم إجراءاته.",
+  ),
+  tax_remittance_reverse_via_return: e(
+    "يُعكس سداد الضريبة من إقرارها الضريبي، لا من قيد اليومية.",
+    "افتح الإقرار الضريبي واستخدم «عكس السداد».",
+  ),
+  tax_remittance_routing_unsupported: e(
     "لا يمكن سداد هذا النوع من الضرائب عبر الترحيل التلقائي.",
     "سجّل السداد بقيد يومية يدوي.",
   ),
-  "tax_return_credit_disposition_required": e(
+  tax_return_credit_disposition_required: e(
     "ينتهي هذا الإقرار الضريبي برصيد دائن، فيجب تحديد ما إذا كان سيُسترد أو يُرحّل إلى الفترة التالية.",
     "اختر طريقة معالجة الرصيد الدائن في الإقرار.",
   ),
-  "tax_return_credit_disposition_unexpected": e(
+  tax_return_credit_disposition_unexpected: e(
     "حُدد خيار للرصيد الدائن في إقرار لا ينتهي برصيد دائن.",
     "امسح خيار الرصيد الدائن في الإقرار.",
   ),
-  "tax_return_currency_not_functional": e("يُقدَّم الإقرار الضريبي بعملتك الأساسية.", "غيّر عملة الإقرار إلى عملتك الأساسية."),
-  "tax_return_figures_disagree": e("أرقام الإقرار الضريبي غير متطابقة.", "صحّح أرقام الإقرار لتتطابق الإجماليات."),
-  "tax_return_figures_invalid": e("بعض أرقام الإقرار الضريبي ناقصة أو ليست أرقامًا.", "عبّئ كل الأرقام في الإقرار."),
-  "tax_return_period_invalid": e("فترة الإقرار الضريبي غير صالحة (نهايتها قبل بدايتها، أو أحد التاريخين ناقص).", "صحّح تواريخ الفترة."),
-  "tax_return_period_overlaps": e("إقرار ضريبي آخر من النوع نفسه يغطي جزءًا من هذه الفترة.", "صحّح الفترة لكي لا تتداخل الإقرارات."),
-  "tax_return_type_unsupported": e("لا يمكن سداد هذا النوع من الإقرارات الضريبية عبر الترحيل التلقائي.", "سجّل السداد بقيد يومية يدوي."),
-  "tax_return_withholding_negative": e("لا يمكن أن تكون ضريبة الاستقطاع في الإقرار سالبة.", "صحّح رقم الاستقطاع."),
+  tax_return_currency_not_functional: e(
+    "يُقدَّم الإقرار الضريبي بعملتك الأساسية.",
+    "غيّر عملة الإقرار إلى عملتك الأساسية.",
+  ),
+  tax_return_figures_disagree: e(
+    "أرقام الإقرار الضريبي غير متطابقة.",
+    "صحّح أرقام الإقرار لتتطابق الإجماليات.",
+  ),
+  tax_return_figures_invalid: e(
+    "بعض أرقام الإقرار الضريبي ناقصة أو ليست أرقامًا.",
+    "عبّئ كل الأرقام في الإقرار.",
+  ),
+  tax_return_period_invalid: e(
+    "فترة الإقرار الضريبي غير صالحة (نهايتها قبل بدايتها، أو أحد التاريخين ناقص).",
+    "صحّح تواريخ الفترة.",
+  ),
+  tax_return_period_overlaps: e(
+    "إقرار ضريبي آخر من النوع نفسه يغطي جزءًا من هذه الفترة.",
+    "صحّح الفترة لكي لا تتداخل الإقرارات.",
+  ),
+  tax_return_type_unsupported: e(
+    "لا يمكن سداد هذا النوع من الإقرارات الضريبية عبر الترحيل التلقائي.",
+    "سجّل السداد بقيد يومية يدوي.",
+  ),
+  tax_return_withholding_negative: e(
+    "لا يمكن أن تكون ضريبة الاستقطاع في الإقرار سالبة.",
+    "صحّح رقم الاستقطاع.",
+  ),
 
   // ---- inventory and purchasing -------------------------------------------------------------------
-  "stock_insufficient": e(
-    (f) => {
-      const s = shortfall(f);
-      if (s === null) return "لا يوجد مخزون كافٍ في ذلك المستودع لشحن هذه الكمية أو صرفها.";
-      const lot = s.lot !== null ? ` (الدفعة ${s.lot})` : "";
-      return `المتوفر من ${s.item}${lot} في ${s.warehouse} هو ${s.available}، وهذا يحتاج ${s.requested}.`;
-    },
-    "استلم أو حوّل مخزونًا إضافيًا إلى ذلك المستودع أولًا، أو انقل كمية أقل.",
+  stock_insufficient: e((f) => {
+    const s = shortfall(f);
+    if (s === null) return "لا يوجد مخزون كافٍ في ذلك المستودع لشحن هذه الكمية أو صرفها.";
+    const lot = s.lot !== null ? ` (الدفعة ${s.lot})` : "";
+    return `المتوفر من ${s.item}${lot} في ${s.warehouse} هو ${s.available}، وهذا يحتاج ${s.requested}.`;
+  }, "استلم أو حوّل مخزونًا إضافيًا إلى ذلك المستودع أولًا، أو انقل كمية أقل."),
+  stock_lot_required: badInput("يُتتبع هذا الصنف بالدفعات، فكل حركة مخزون له تذكر الدفعة."),
+  stock_expiry_required: badInput(
+    "يُتتبع تاريخ انتهاء هذا الصنف، فكل حركة مخزون له تذكر تاريخ الانتهاء.",
   ),
-  "stock_lot_required": badInput("يُتتبع هذا الصنف بالدفعات، فكل حركة مخزون له تذكر الدفعة."),
-  "stock_expiry_required": badInput("يُتتبع تاريخ انتهاء هذا الصنف، فكل حركة مخزون له تذكر تاريخ الانتهاء."),
-  "stock_tracking_not_declared": e(
+  stock_tracking_not_declared: e(
     (f) => `هذا الصنف لا يتتبع ${fieldName(f, "هذه البيانات")}، فلا يمكن لحركته تسجيلها.`,
     `اتركه فارغًا، أو اطلب من ${ADMIN} تغيير طريقة تتبع الصنف أولًا.`,
   ),
-  "stock_serials_required": badInput("يُتتبع هذا الصنف بالأرقام التسلسلية، فالحركة تذكر رقمًا تسلسليًا لكل وحدة."),
-  "stock_serials_count_mismatch": badInput(
+  stock_serials_required: badInput(
+    "يُتتبع هذا الصنف بالأرقام التسلسلية، فالحركة تذكر رقمًا تسلسليًا لكل وحدة.",
+  ),
+  stock_serials_count_mismatch: badInput(
     "الحركة المتتبعة بالأرقام التسلسلية تذكر رقمًا تسلسليًا واحدًا لكل وحدة، فيجب أن تكون الكمية عددًا صحيحًا يساوي عدد الأرقام المذكورة.",
   ),
-  "stock_serials_duplicated": badInput("الرقم التسلسلي نفسه مذكور أكثر من مرة."),
-  "stock_serials_too_many": e(
+  stock_serials_duplicated: badInput("الرقم التسلسلي نفسه مذكور أكثر من مرة."),
+  stock_serials_too_many: e(
     "يمكن للحركة الواحدة أن تذكر 10,000 رقم تسلسلي كحد أقصى.",
     "سجّل البقية في حركة أو أكثر إضافية.",
   ),
-  "stock_lot_expiry_conflict": e(
-    (f) => {
-      const lot = str(f, "lotNumber");
-      const exp = str(f, "recordedExpiry");
-      return lot !== null && exp !== null
-        ? `الدفعة ${lot} من هذا الصنف مسجّلة مسبقًا بتاريخ انتهاء ${exp}؛ وللدفعة الواحدة تاريخ انتهاء واحد.`
-        : "هذه الدفعة من الصنف مسجّلة مسبقًا بتاريخ انتهاء مختلف؛ وللدفعة الواحدة تاريخ انتهاء واحد.";
-    },
-    "تحقق من تاريخ الانتهاء المطبوع على العبوات. وإن كان السجل السابق خاطئًا فصحّحه بتسوية.",
-  ),
-  "stock_movement_field_not_applicable": e(
+  stock_lot_expiry_conflict: e((f) => {
+    const lot = str(f, "lotNumber");
+    const exp = str(f, "recordedExpiry");
+    return lot !== null && exp !== null
+      ? `الدفعة ${lot} من هذا الصنف مسجّلة مسبقًا بتاريخ انتهاء ${exp}؛ وللدفعة الواحدة تاريخ انتهاء واحد.`
+      : "هذه الدفعة من الصنف مسجّلة مسبقًا بتاريخ انتهاء مختلف؛ وللدفعة الواحدة تاريخ انتهاء واحد.";
+  }, "تحقق من تاريخ الانتهاء المطبوع على العبوات. وإن كان السجل السابق خاطئًا فصحّحه بتسوية."),
+  stock_movement_field_not_applicable: e(
     (f) => `${fieldName(f)} لا ينطبق على هذا النوع من حركات المخزون.`,
     "اترك ذلك الحقل فارغًا، أو اختر نوع الحركة الذي ينتمي إليه.",
   ),
-  "stock_movement_field_required": e(
+  stock_movement_field_required: e(
     (f) => `يحتاج هذا النوع من حركات المخزون إلى ${fieldName(f)}.`,
     "عبّئه ثم احفظ مجددًا.",
   ),
-  "stock_movement_person_not_active": e(
+  stock_movement_person_not_active: e(
     (f) => `الموظف المذكور في ${fieldName(f)} غير فعّال.`,
     "اذكر موظفًا فعّالًا.",
   ),
-  "stock_destruction_witness_is_responsible": fourEyes(
+  stock_destruction_witness_is_responsible: fourEyes(
     "يجب أن يشهد على الإتلاف شخص غير الموظف المسؤول عنه.",
   ),
-  "stock_transfer_pair_mismatch": e(
-    (f) => {
-      const what = str(f, "mismatch");
-      return what !== null
-        ? `هذا التحويل الوارد لا يطابق التحويل الصادر الذي يذكره: يختلفان في ${what}.`
-        : "هذا التحويل الوارد لا يطابق التحويل الصادر الذي يذكره.";
-    },
-    "استلم ما أُرسل تمامًا، أي الصنف والكمية والدفعة وتاريخ الانتهاء والأرقام التسلسلية نفسها، في مستودع آخر.",
-  ),
-  "stock_transfer_already_received": e(
+  stock_transfer_pair_mismatch: e((f) => {
+    const what = str(f, "mismatch");
+    return what !== null
+      ? `هذا التحويل الوارد لا يطابق التحويل الصادر الذي يذكره: يختلفان في ${what}.`
+      : "هذا التحويل الوارد لا يطابق التحويل الصادر الذي يذكره.";
+  }, "استلم ما أُرسل تمامًا، أي الصنف والكمية والدفعة وتاريخ الانتهاء والأرقام التسلسلية نفسها، في مستودع آخر."),
+  stock_transfer_already_received: e(
     "سبق استلام هذا التحويل الصادر.",
     "افتح التحويل الوارد الموجود بدل تسجيل تحويل آخر.",
   ),
-  "warehouse_custodian_required": badInput("موقع العهدة الميدانية يخص شخصًا، فيذكر أمين العهدة."),
-  "warehouse_custodian_not_custody": badInput("موقع العهدة الميدانية وحده له أمين عهدة."),
-  "warehouse_custodian_not_active": e(
+  warehouse_custodian_required: badInput("موقع العهدة الميدانية يخص شخصًا، فيذكر أمين العهدة."),
+  warehouse_custodian_not_custody: badInput("موقع العهدة الميدانية وحده له أمين عهدة."),
+  warehouse_custodian_not_active: e(
     "يجب أن يكون أمين عهدة الموقع موظفًا فعّالًا.",
     "اختر موظفًا فعّالًا، أو أغلق الموقع.",
   ),
-  "custody_location_exists": e(
+  custody_location_exists: e(
     "لدى هذا الموظف موقع عهدة فعّال بالفعل.",
     "أغلق ذلك الموقع أو عطّله أولًا، أو استمر في استخدامه.",
   ),
-  "stock_item_missing": e("أحد الأسطر يذكر صنفًا غير موجود.", "اختر صنفًا موجودًا في كل سطر."),
-  "stock_level_ambiguous": e(
+  stock_item_missing: e("أحد الأسطر يذكر صنفًا غير موجود.", "اختر صنفًا موجودًا في كل سطر."),
+  stock_level_ambiguous: e(
     "يوجد أكثر من رصيد مخزون لهذا الصنف في هذا المستودع، فلا يمكن تحديث المخزون بأمان.",
     `أبلغ ${ADMIN}: أرصدة المخزون المكررة تحتاج إلى دمج.`,
   ),
-  "stock_level_contended": e("استمرت تغييرات أخرى على مخزون هذا الصنف في الوصول أثناء حفظ هذا التغيير.", "حاول مجددًا."),
-  "stock_level_exists": e(
+  stock_level_contended: e(
+    "استمرت تغييرات أخرى على مخزون هذا الصنف في الوصول أثناء حفظ هذا التغيير.",
+    "حاول مجددًا.",
+  ),
+  stock_level_exists: e(
     "لهذا الصنف رصيد مخزون في هذا المستودع بالفعل.",
     "افتح ذلك الرصيد وعدّله بدل إنشاء رصيد آخر.",
   ),
-  "stock_level_key_immutable": e(
+  stock_level_key_immutable: e(
     "لا يمكن تغيير الصنف والمستودع لرصيد المخزون بعد إنشائه.",
     "سجّل تحويل مخزون أو تسوية بدلًا من ذلك.",
   ),
-  "stock_movement_immutable": e(
+  stock_movement_immutable: e(
     "لا يمكن تعديل حركة مخزون مسجّلة أو حذفها.",
     "سجّل تسوية معاكسة بدلًا من ذلك.",
   ),
-  "stock_movement_quantity_invalid": badInput(
+  stock_movement_quantity_invalid: badInput(
     "الاستلام والصرف والتحويل والإرجاع تحتاج كمية موجبة؛ ولا يجوز أن تكون سالبة إلا في التسوية.",
   ),
-  "inventory_state_changed": e("تغيّر أحد الأسطر أثناء تنفيذ هذا الإجراء.", "حاول مجددًا."),
-  "order_line_unpriced": e("سطر أمر الشراء الذي يُستلم ليس له سعر وحدة.", "حدد سعر الوحدة للسطر ثم استلمه."),
-  "standard_cost_unset": e("الصنف المخزّن الذي يُستلم ليست له تكلفة معيارية.", "حدد التكلفة المعيارية للصنف ثم أعد المحاولة."),
-  "receipt_currency_mismatch": e(
+  inventory_state_changed: e("تغيّر أحد الأسطر أثناء تنفيذ هذا الإجراء.", "حاول مجددًا."),
+  order_line_unpriced: e(
+    "سطر أمر الشراء الذي يُستلم ليس له سعر وحدة.",
+    "حدد سعر الوحدة للسطر ثم استلمه.",
+  ),
+  standard_cost_unset: e(
+    "الصنف المخزّن الذي يُستلم ليست له تكلفة معيارية.",
+    "حدد التكلفة المعيارية للصنف ثم أعد المحاولة.",
+  ),
+  receipt_currency_mismatch: e(
     "التكلفة المعيارية للصنف المخزّن بعملة تختلف عن عملة أمر الشراء.",
     "حدد التكلفة المعيارية للصنف بعملة الأمر، أو اطلب بعملة الصنف.",
   ),
-  "shipment_warehouse_unset": e("يجب أن تذكر شحنة الأصناف المخزّنة المستودع الذي تُشحن منه.", "اختر مستودعًا في الشحنة."),
-  "goods_receipt_order_not_open": e(
+  shipment_warehouse_unset: e(
+    "يجب أن تذكر شحنة الأصناف المخزّنة المستودع الذي تُشحن منه.",
+    "اختر مستودعًا في الشحنة.",
+  ),
+  goods_receipt_order_not_open: e(
     "لا يمكن استلام البضائع إلا مقابل أمر شراء معتمد أو قيد الاستلام.",
     "اعتمد أمر الشراء أولًا.",
   ),
-  "goods_receipt_billed": e(
+  goods_receipt_billed: e(
     "سطر استلمه هذا السند قد فُوتر بالفعل، فلا يمكن تخفيض السند.",
     "ألغِ فاتورة المورد أولًا.",
   ),
-  "match_order_line_unset": e(
+  match_order_line_unset: e(
     "أحد أسطر فاتورة المورد يفوتر بضائع مستلمة لكنه لا يذكر سطر أمر الشراء الذي يسدده.",
     "اختر سطر أمر الشراء في كل سطر من أسطر الفاتورة.",
   ),
-  "match_order_line_missing": e("أحد أسطر فاتورة المورد يذكر سطر أمر شراء غير موجود.", "اختر سطر أمر شراء موجودًا."),
-  "match_order_mismatch": e(
+  match_order_line_missing: e(
+    "أحد أسطر فاتورة المورد يذكر سطر أمر شراء غير موجود.",
+    "اختر سطر أمر شراء موجودًا.",
+  ),
+  match_order_mismatch: e(
     "أحد أسطر فاتورة المورد يذكر سطرًا من أمر شراء غير أمر الفاتورة.",
     "اختر سطرًا من أمر الشراء الخاص بالفاتورة.",
   ),
-  "match_currency_mismatch": e("أحد أسطر فاتورة المورد مطابَق مع أمر شراء بعملة أخرى.", "أصدر الفاتورة بعملة الأمر."),
-  "match_item_mismatch": e("أحد أسطر فاتورة المورد يذكر صنفًا غير صنف سطر أمر الشراء.", "صحّح الصنف في سطر الفاتورة."),
-  "match_price_variance": e(
+  match_currency_mismatch: e(
+    "أحد أسطر فاتورة المورد مطابَق مع أمر شراء بعملة أخرى.",
+    "أصدر الفاتورة بعملة الأمر.",
+  ),
+  match_item_mismatch: e(
+    "أحد أسطر فاتورة المورد يذكر صنفًا غير صنف سطر أمر الشراء.",
+    "صحّح الصنف في سطر الفاتورة.",
+  ),
+  match_price_variance: e(
     "يختلف سعر الوحدة في أحد أسطر فاتورة المورد عن سعر أمر الشراء بأكثر من نسبة التسامح المسموحة.",
     "صحّح السعر، أو اطلب من المسؤول المالي اعتماد الفرق.",
   ),
-  "match_quantity_exceeds_received": e(
+  match_quantity_exceeds_received: e(
     "تطالب فاتورة المورد هذه بأكثر مما استُلم حتى الآن.",
     "استلم البضائع أولًا، أو فوتر كمية أقل.",
   ),
-  "match_quantity_exceeds_ordered": e("تطالب فاتورة المورد هذه بكمية من الخدمة أكثر مما طُلب.", "فوتر كمية أقل، أو عدّل الأمر."),
+  match_quantity_exceeds_ordered: e(
+    "تطالب فاتورة المورد هذه بكمية من الخدمة أكثر مما طُلب.",
+    "فوتر كمية أقل، أو عدّل الأمر.",
+  ),
 
   // ---- reports and settings ---------------------------------------------------------------------
-  "as_of_malformed": badInput("يجب أن يكون تاريخ التقرير بصيغة YYYY-MM-DD."),
-  "as_of_not_served": e(
+  as_of_malformed: badInput("يجب أن يكون تاريخ التقرير بصيغة YYYY-MM-DD."),
+  as_of_not_served: e(
     "يعرض هذا التقرير اليوم أو ما بعده فقط؛ ولا يستطيع إعادة بناء ما كان مفتوحًا في تاريخ سابق.",
     "امسح التاريخ لعرض تقرير اليوم.",
   ),
-  "invalid_settings": badInput("بعض الإعدادات غير صالحة، فلم يُحفظ أي منها."),
-  "settings_changed": e(
+  invalid_settings: badInput("بعض الإعدادات غير صالحة، فلم يُحفظ أي منها."),
+  settings_changed: e(
     "تغيّرت هذه الإعدادات بعد أن فتحت هذه الصفحة (من مسؤول آخر، أو من دليل الحسابات المبدئي عند تعبئة رموز الحسابات)، فلم يُحفظ شيء.",
     "أعد تحميل الصفحة وأدخل تغييراتك مجددًا ثم احفظ.",
   ),
-  "invalid_if_match": badInput("حدّد الحفظ نسخة الإعدادات التي بُني عليها بصيغة لا يقبلها الخادم."),
-  "if_match_required": e(
+  invalid_if_match: badInput("حدّد الحفظ نسخة الإعدادات التي بُني عليها بصيغة لا يقبلها الخادم."),
+  if_match_required: e(
     "لم يحدّد الحفظ نسخة الإعدادات التي يستبدلها، فلم يُحفظ شيء؛ فحفظ المستند كاملًا دون ذلك قد يمحو تغييرًا أجراه شخص آخر.",
     "حمّل الإعدادات أولًا وأرسل قيمة ETag التي تلقيتها في الترويسة If-Match، أو أرسل If-Match: * لاستبدال ما هو محفوظ الآن.",
   ),
-  "invalid_request": badInput("لم يكن الطلب بالشكل المتوقع."),
-  "billing_portal_unavailable": unavailable("مزوّد الفوترة"),
-  "no_billing_customer": e("ليس لمساحة العمل هذه حساب فوترة بعد.", `اطلب من ${OPERATOR} إعداد الفوترة.`),
-  "billing_unavailable": e(
+  invalid_request: badInput("لم يكن الطلب بالشكل المتوقع."),
+  billing_portal_unavailable: unavailable("مزوّد الفوترة"),
+  no_billing_customer: e(
+    "ليس لمساحة العمل هذه حساب فوترة بعد.",
+    `اطلب من ${OPERATOR} إعداد الفوترة.`,
+  ),
+  billing_unavailable: e(
     "تعذّرت قراءة اشتراك مساحة العمل هذه أو عدد مستخدميها الآن، فلم يُعرض شيء بدل تقدير غير مؤكد.",
     `حاول مجددًا بعد دقيقة، وإن استمر ذلك فاطلب من ${OPERATOR} مراجعة سجل الخادم.`,
   ),
 
   // ---- files ----------------------------------------------------------------------------------------
-  "file_storage_unavailable": notServed("لا يوجد تخزين ملفات في هذا النشر، فلا يمكن إرفاق ملفات."),
-  "file_reference_invalid": e(
+  file_storage_unavailable: notServed("لا يوجد تخزين ملفات في هذا النشر، فلا يمكن إرفاق ملفات."),
+  file_reference_invalid: e(
     "حقل الملف لا يقبل إلا ملفًا رُفع إلى هذا الحقل في هذا السجل واكتمل رفعه.",
     "ارفع الملف مجددًا من هذا الحقل.",
   ),
-  "file_referenced": e("ما زال أحد السجلات يستخدم هذا الملف.", "امسح حقل الملف في ذلك السجل أولًا، ثم احذف الملف."),
-  "file_too_large": e("هذا الملف أكبر مما يقبله هذا النشر.", "ارفع ملفًا أصغر."),
-  "file_classification_unsupported": e(
+  file_referenced: e(
+    "ما زال أحد السجلات يستخدم هذا الملف.",
+    "امسح حقل الملف في ذلك السجل أولًا، ثم احذف الملف.",
+  ),
+  file_too_large: e("هذا الملف أكبر مما يقبله هذا النشر.", "ارفع ملفًا أصغر."),
+  file_classification_unsupported: e(
     "يحتوي هذا الحقل بيانات حساسة مشفرة، ولا يمكن تشفير الملفات المرفوعة بالطريقة نفسها، فهو لا يقبل الرفع.",
     "خزّن المعلومات في حقول السجل بدلًا من ذلك.",
   ),
-  "content_type_not_allowed": e("هذا النشر لا يقبل ملفات من هذا النوع.", "ارفع ملفًا بصيغة مقبولة."),
-  "not_a_file_field": badInput("هذا الحقل لا يحتوي ملفات."),
-  "not_available": e("الملف غير متاح بعد، أو حُذف.", "انتظر اكتمال الرفع، أو ارفعه مجددًا."),
-  "not_uploading": e("اكتمل هذا الرفع بالفعل أو تُرك.", "ابدأ رفعًا جديدًا."),
-  "object_missing": e("لم يصل الملف المرفوع إلى التخزين.", "ارفع الملف مجددًا."),
-  "object_store_unavailable": unavailable("تخزين الملفات"),
-  "size_mismatch": e("حجم الملف المرفوع لا يطابق الحجم المعلن.", "ارفع الملف مجددًا."),
-  "checksum_mismatch": e("تغيّر الملف المرفوع أو تلف في الطريق.", "ارفع الملف مجددًا."),
-  "reference_scan_incomplete": e(
+  content_type_not_allowed: e("هذا النشر لا يقبل ملفات من هذا النوع.", "ارفع ملفًا بصيغة مقبولة."),
+  not_a_file_field: badInput("هذا الحقل لا يحتوي ملفات."),
+  not_available: e("الملف غير متاح بعد، أو حُذف.", "انتظر اكتمال الرفع، أو ارفعه مجددًا."),
+  not_uploading: e("اكتمل هذا الرفع بالفعل أو تُرك.", "ابدأ رفعًا جديدًا."),
+  object_missing: e("لم يصل الملف المرفوع إلى التخزين.", "ارفع الملف مجددًا."),
+  object_store_unavailable: unavailable("تخزين الملفات"),
+  size_mismatch: e("حجم الملف المرفوع لا يطابق الحجم المعلن.", "ارفع الملف مجددًا."),
+  checksum_mismatch: e("تغيّر الملف المرفوع أو تلف في الطريق.", "ارفع الملف مجددًا."),
+  reference_scan_incomplete: e(
     "السجلات أكثر من أن يُفحص ما إذا كان هذا الملف ما زال مستخدمًا، فلم يُحذف.",
     `أبلغ ${OPERATOR}.`,
   ),
-  "unrecordable": unrecorded("هذا الإجراء"),
+  unrecordable: unrecorded("هذا الإجراء"),
 
   // ---- jobs ------------------------------------------------------------------------------------------
-  "no_job_for_action": notServed("لا توجد مهمة خلفية تعمل لهذا الإجراء."),
-  "job_not_served": notServed("هذه المهمة الخلفية معرّفة لكن لا شيء في هذا النشر يشغّلها، فلم تبدأ."),
-  "job_queue_unavailable": unavailable("قائمة المهام الخلفية"),
-  "job_invoke_role_required": e(
+  no_job_for_action: notServed("لا توجد مهمة خلفية تعمل لهذا الإجراء."),
+  job_not_served: notServed("هذه المهمة الخلفية معرّفة لكن لا شيء في هذا النشر يشغّلها، فلم تبدأ."),
+  job_queue_unavailable: unavailable("قائمة المهام الخلفية"),
+  job_invoke_role_required: e(
     "لا يبدأ هذه المهمة الخلفية إلا أدوار محددة، ودورك ليس منها، فلم يبدأ شيء.",
     ASK_ROLE,
   ),
 
   // ---- audit, deletion, erasure, integrity -------------------------------------------------------
-  "audit_unavailable": e(
-    "تعذّر تسجيل التغيير في سجل التدقيق، فلم يُنفَّذ.",
-    RETRY,
+  audit_unavailable: e("تعذّر تسجيل التغيير في سجل التدقيق، فلم يُنفَّذ.", RETRY),
+  audit_unrecordable: unrecorded("هذه القراءة"),
+  audit_entry_not_found: notFound("قيد التدقيق"),
+  audit_entry_unreadable: unreadable("قيد تدقيق"),
+  audit_page_unreadable: unreadable("قيد تدقيق في هذه الصفحة"),
+  verdict_not_found: notFound("حكم السلامة"),
+  stored_verdict_invalid: unreadable("حكم سلامة"),
+  evidence_unreadable: unreadable("سجل دليل حذف"),
+  deletion_request_not_found: notFound("طلب الحذف"),
+  deletion_request_for_another_tenant: badInput("طلب الحذف هذا يخص مساحة عمل أخرى."),
+  deletion_request_not_verified: e(
+    "لا يُنفَّذ إلا طلب الحذف الذي جرى التحقق منه.",
+    "تحقق من الطلب أولًا.",
   ),
-  "audit_unrecordable": unrecorded("هذه القراءة"),
-  "audit_entry_not_found": notFound("قيد التدقيق"),
-  "audit_entry_unreadable": unreadable("قيد تدقيق"),
-  "audit_page_unreadable": unreadable("قيد تدقيق في هذه الصفحة"),
-  "verdict_not_found": notFound("حكم السلامة"),
-  "stored_verdict_invalid": unreadable("حكم سلامة"),
-  "evidence_unreadable": unreadable("سجل دليل حذف"),
-  "deletion_request_not_found": notFound("طلب الحذف"),
-  "deletion_request_for_another_tenant": badInput("طلب الحذف هذا يخص مساحة عمل أخرى."),
-  "deletion_request_not_verified": e("لا يُنفَّذ إلا طلب الحذف الذي جرى التحقق منه.", "تحقق من الطلب أولًا."),
-  "deletion_request_unreadable": unreadable("طلب حذف"),
-  "request_unreadable": unreadable("طلب حذف"),
-  "requests_unreadable": unreadable("طلب حذف"),
-  "tombstones_unreadable": unreadable("سجل حذف"),
-  "deletion_refused": e("رُفض الحذف ولم يُحذف شيء.", `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`),
-  "deletion_rolled_back": e("رُفض الحذف وتم التراجع عنه؛ ومساحة العمل لم تتغير.", `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`),
-  "deletion_outcome_unknown": operatorOnly(
+  deletion_request_unreadable: unreadable("طلب حذف"),
+  request_unreadable: unreadable("طلب حذف"),
+  requests_unreadable: unreadable("طلب حذف"),
+  tombstones_unreadable: unreadable("سجل حذف"),
+  deletion_refused: e("رُفض الحذف ولم يُحذف شيء.", `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`),
+  deletion_rolled_back: e(
+    "رُفض الحذف وتم التراجع عنه؛ ومساحة العمل لم تتغير.",
+    `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`,
+  ),
+  deletion_outcome_unknown: operatorOnly(
     "فشل الحذف ولا يُعرف ما إذا كان قد نُفّذ.",
     `لا تعد المحاولة. أبلغ ${OPERATOR} ليطابق الوضع.`,
   ),
-  "concurrent_modification": conflict("تغيّر طلب الحذف أثناء التنفيذ، فلم يُحذف شيء."),
-  "four_eyes_required": fourEyes("تحتاج هذه الخطوة إلى شخص ثانٍ: من اتخذ الخطوة السابقة لا يجوز له أن يتخذ هذه أيضًا."),
-  "approver_is_the_verifier": badInput("يُسجَّل المعتمِد تلقائيًا على أنه الشخص الذي تحقق من الطلب."),
-  "submitter_is_the_credential": badInput("يُسجَّل مقدّم الطلب تلقائيًا على أنه أنت؛ صِف كيف وصل الطلب في الملاحظات."),
-  "invalid_verification_method": badInput("طريقة التحقق هذه ليست من الخيارات المسموحة."),
-  "grace_period_running": e(
+  concurrent_modification: conflict("تغيّر طلب الحذف أثناء التنفيذ، فلم يُحذف شيء."),
+  four_eyes_required: fourEyes(
+    "تحتاج هذه الخطوة إلى شخص ثانٍ: من اتخذ الخطوة السابقة لا يجوز له أن يتخذ هذه أيضًا.",
+  ),
+  approver_is_the_verifier: badInput("يُسجَّل المعتمِد تلقائيًا على أنه الشخص الذي تحقق من الطلب."),
+  submitter_is_the_credential: badInput(
+    "يُسجَّل مقدّم الطلب تلقائيًا على أنه أنت؛ صِف كيف وصل الطلب في الملاحظات.",
+  ),
+  invalid_verification_method: badInput("طريقة التحقق هذه ليست من الخيارات المسموحة."),
+  grace_period_running: e(
     "فترة الانتظار بعد التحقق لم تنته بعد.",
     "انتظر حتى تنتهي الفترة، أو ارفض الطلب لإلغائه.",
   ),
-  "extension_refused": e("رُفض تمديد الموعد النهائي.", "انظر السبب أدناه."),
-  "illegal_transition": e("تغيير الحالة هذا غير مسموح من الحالة الحالية.", "أعد التحميل لترى الحالة الحالية والانتقالات المسموحة منها."),
-  "pending_list_unavailable": notServed("هذا النشر لا يستطيع عرض طلبات الحذف المعلّقة."),
-  "reconciliation_unavailable": notServed("هذا النشر لا يستطيع مطابقة طلبات الحذف."),
-  "erasure_failed": e("لم تُمحَ بيانات مساحة العمل؛ ولم يتغير شيء.", RETRY),
-  "erasure_refused": e("رُفض المحو؛ ولم يتغير شيء.", `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`),
-  "erasure_unrecorded": operatorOnly(
+  extension_refused: e("رُفض تمديد الموعد النهائي.", "انظر السبب أدناه."),
+  illegal_transition: e(
+    "تغيير الحالة هذا غير مسموح من الحالة الحالية.",
+    "أعد التحميل لترى الحالة الحالية والانتقالات المسموحة منها.",
+  ),
+  pending_list_unavailable: notServed("هذا النشر لا يستطيع عرض طلبات الحذف المعلّقة."),
+  reconciliation_unavailable: notServed("هذا النشر لا يستطيع مطابقة طلبات الحذف."),
+  erasure_failed: e("لم تُمحَ بيانات مساحة العمل؛ ولم يتغير شيء.", RETRY),
+  erasure_refused: e("رُفض المحو؛ ولم يتغير شيء.", `أبلغ ${OPERATOR}؛ الأسباب مدرجة أدناه.`),
+  erasure_unrecorded: operatorOnly(
     "مُحيت البيانات لكن تعذّر تسجيل عملية المحو.",
     `أبلغ ${OPERATOR}، ولا تُصدر شهادة حذف استنادًا إلى هذه الاستجابة.`,
   ),
-  "schema_not_droppable": notServed("حساب الحذف لا يستطيع إزالة جداول مساحة العمل هذه."),
-  "survey_unavailable": unavailable("مسح بيانات مساحة العمل"),
+  schema_not_droppable: notServed("حساب الحذف لا يستطيع إزالة جداول مساحة العمل هذه."),
+  survey_unavailable: unavailable("مسح بيانات مساحة العمل"),
 
   // ---- people, access and sessions ---------------------------------------------------------------
-  "user_not_found": notFound("المستخدم"),
-  "user_unknown": notFound("المستخدم"),
-  "user_exists": e("يوجد مستخدم بهذا البريد الإلكتروني مسبقًا.", "استخدم المستخدم الموجود، أو عنوانًا مختلفًا."),
-  "user_not_active": e("هذا المستخدم موقوف أو موقوف نهائيًا.", "أعد تفعيل المستخدم أولًا."),
-  "user_page_unreadable": unreadable("مستخدم في هذه الصفحة"),
-  "membership_exists": e("هذا المستخدم ينتمي إلى مساحة العمل هذه بالفعل.", "عدّل عضويته الحالية بدلًا من ذلك."),
-  "membership_not_found": notFound("العضوية"),
-  "membership_page_unreadable": unreadable("عضوية في هذه الصفحة"),
-  "not_a_person": e(
+  user_not_found: notFound("المستخدم"),
+  user_unknown: notFound("المستخدم"),
+  user_exists: e(
+    "يوجد مستخدم بهذا البريد الإلكتروني مسبقًا.",
+    "استخدم المستخدم الموجود، أو عنوانًا مختلفًا.",
+  ),
+  user_not_active: e("هذا المستخدم موقوف أو موقوف نهائيًا.", "أعد تفعيل المستخدم أولًا."),
+  user_page_unreadable: unreadable("مستخدم في هذه الصفحة"),
+  membership_exists: e(
+    "هذا المستخدم ينتمي إلى مساحة العمل هذه بالفعل.",
+    "عدّل عضويته الحالية بدلًا من ذلك.",
+  ),
+  membership_not_found: notFound("العضوية"),
+  membership_page_unreadable: unreadable("عضوية في هذه الصفحة"),
+  not_a_person: e(
     "كلمات المرور والجلسات وبيانات الاتصال تخص الأشخاص، لا بيانات دخول الخدمات المشتركة ولا الوكلاء.",
     "سجّل الدخول بحسابك أنت لتفعل ذلك.",
   ),
-  "phone_number_invalid": e(
+  phone_number_invalid: e(
     "هذا ليس رقم هاتف بالصيغة الدولية.",
     "اكتب علامة + ثم رمز الدولة والرقم، مثل ‎+971 50 123 4567.",
   ),
-  "phone_number_changed": conflict("تغيّر رقم هاتفك من مكان آخر بعد تحميل هذه الصفحة، فلم يُحفظ هذا التغيير."),
-  "phone_number_absent": e("لا يوجد رقم هاتف مسجّل لتأكيده.", "احفظ رقمك أولًا؛ يُرسل إليه رمز."),
-  "phone_already_confirmed": e("هذا الرقم مؤكَّد بالفعل.", "لا حاجة لأي إجراء: تُرسل الرسائل النصية إليه."),
-  "phone_code_malformed": badInput("رمز التأكيد هو الأرقام الستة التي حملتها الرسالة النصية."),
-  "phone_code_absent": e(
+  phone_number_changed: conflict(
+    "تغيّر رقم هاتفك من مكان آخر بعد تحميل هذه الصفحة، فلم يُحفظ هذا التغيير.",
+  ),
+  phone_number_absent: e("لا يوجد رقم هاتف مسجّل لتأكيده.", "احفظ رقمك أولًا؛ يُرسل إليه رمز."),
+  phone_already_confirmed: e(
+    "هذا الرقم مؤكَّد بالفعل.",
+    "لا حاجة لأي إجراء: تُرسل الرسائل النصية إليه.",
+  ),
+  phone_code_malformed: badInput("رمز التأكيد هو الأرقام الستة التي حملتها الرسالة النصية."),
+  phone_code_absent: e(
     "لا يوجد رمز صالح لهذا الرقم: انتهت صلاحيته، أو استُنفدت المحاولات، أو حلّ محله رمز أحدث.",
     "اطلب رمزًا جديدًا وأدخل أحدث رمز يصلك.",
   ),
-  "phone_code_wrong": e(
-    (f) => {
-      const left = typeof f["attemptsLeft"] === "number" ? f["attemptsLeft"] : null;
-      return left === null || left > 0
-        ? `هذا ليس الرمز المُرسل${left === null ? "" : `؛ المحاولات المتبقية: ${left.toString()}`}.`
-        : "هذا ليس الرمز المُرسل، ولم تبقَ محاولات.";
-    },
-    "راجع أحدث رسالة نصية، أو اطلب رمزًا جديدًا.",
-  ),
-  "phone_code_rate_limited": e(
+  phone_code_wrong: e((f) => {
+    const left = typeof f["attemptsLeft"] === "number" ? f["attemptsLeft"] : null;
+    return left === null || left > 0
+      ? `هذا ليس الرمز المُرسل${left === null ? "" : `؛ المحاولات المتبقية: ${left.toString()}`}.`
+      : "هذا ليس الرمز المُرسل، ولم تبقَ محاولات.";
+  }, "راجع أحدث رسالة نصية، أو اطلب رمزًا جديدًا."),
+  phone_code_rate_limited: e(
     (f) =>
       typeof f["retryAfterSeconds"] === "number"
         ? `أُرسل رمز قبل قليل أو أُرسلت رموز كثيرة اليوم؛ يمكن إرسال الرمز التالي بعد ${Math.ceil(f["retryAfterSeconds"] / 60).toString()} دقيقة.`
         : "أُرسل رمز قبل قليل أو أُرسلت رموز كثيرة اليوم.",
     "استخدم الرمز الذي وصلك، أو انتظر ثم اطلب مجددًا.",
   ),
-  "phone_code_not_sent": e("لم يقبل مزوّد الرسائل النصية الرمز.", RETRY),
-  "phone_sms_not_configured": notServed("لا يستطيع هذا الخادم إرسال رسائل نصية، فلا يمكن إرسال الرمز برسالة. إن عُرضت عليك مكالمة فاطلبها بدلًا من ذلك."),
-  "phone_voice_not_configured": notServed("لا يستطيع هذا الخادم إجراء مكالمات صوتية، فلا يمكن قراءة الرمز لك. إن عُرضت عليك رسالة نصية فاطلبها بدلًا من ذلك."),
-  "phone_verification_unavailable": notServed("لا يملك هذا الخادم مفتاحًا لتأكيد أرقام الهواتف، فلا يُرسل أي شيء إلى أي رقم."),
-  "language_unsupported": badInput("تُكتب الرسائل البريدية والنصية بالعربية والإنجليزية فقط."),
-  "unsubscribe_unavailable": e(
+  phone_code_not_sent: e("لم يقبل مزوّد الرسائل النصية الرمز.", RETRY),
+  phone_sms_not_configured: notServed(
+    "لا يستطيع هذا الخادم إرسال رسائل نصية، فلا يمكن إرسال الرمز برسالة. إن عُرضت عليك مكالمة فاطلبها بدلًا من ذلك.",
+  ),
+  phone_voice_not_configured: notServed(
+    "لا يستطيع هذا الخادم إجراء مكالمات صوتية، فلا يمكن قراءة الرمز لك. إن عُرضت عليك رسالة نصية فاطلبها بدلًا من ذلك.",
+  ),
+  phone_verification_unavailable: notServed(
+    "لا يملك هذا الخادم مفتاحًا لتأكيد أرقام الهواتف، فلا يُرسل أي شيء إلى أي رقم.",
+  ),
+  language_unsupported: badInput("تُكتب الرسائل البريدية والنصية بالعربية والإنجليزية فقط."),
+  unsubscribe_unavailable: e(
     "تعذّر تنفيذ رابط إلغاء الاشتراك الآن؛ لم يتغيّر شيء.",
     "حاول لاحقًا، أو أوقف الإشعار بنفسك من الحساب ← إعدادات الإشعارات.",
   ),
-  "account_unavailable": unavailable("حسابك"),
+  account_unavailable: unavailable("حسابك"),
   // الإشعارات الفورية على الجهاز (ADR-0579).
-  "web_push_not_configured": e(
+  web_push_not_configured: e(
     "لم تُعدّ الإشعارات الفورية على هذا الخادم.",
     "يضبط المشغّل المتغيرين WEB_PUSH_VAPID_PRIVATE_KEY وWEB_PUSH_VAPID_SUBJECT ويعيد تشغيل الخادم.",
   ),
-  "push_subscription_invalid": e(
+  push_subscription_invalid: e(
     "قدّم متصفحك اشتراكًا في الإشعارات الفورية لا يستطيع هذا الخادم استخدامه.",
     "أوقف الإشعارات ثم فعّلها مجددًا لهذا الجهاز، وإن تكرر ذلك فجرّب متصفحًا آخر.",
   ),
-  "push_endpoint_refused": e(
+  push_endpoint_refused: e(
     "خدمة الإشعارات الفورية في متصفحك ليست من الخدمات التي يرسل إليها هذا الخادم.",
     "استخدم إصدارًا حديثًا من كروم أو إيدج أو فايرفوكس أو سفاري، فهي تستخدم خدمات الإشعارات لدى مطوّريها.",
   ),
-  "push_test_too_soon": e("أُرسل إشعار تجريبي قبل لحظات.", "انتظر نصف دقيقة ثم أرسل إشعارًا آخر."),
-  "self_not_permitted": e("لا يمكنك إعادة تعيين كلمة مرورك من صفحة الإدارة.", "استخدم الحساب ← تغيير كلمة المرور بدلًا من ذلك."),
-  "confirm_mismatch": badInput("التأكيد لا يطابق المستخدم الذي تغيّره."),
-  "current_password_wrong": e("كلمة مرورك الحالية غير صحيحة.", "أدخل كلمة مرورك الحالية مجددًا."),
-  "no_current_credential": e("لم تُعيَّن لك كلمة مرور بعد.", `اطلب من ${ADMIN} تعيين كلمة مرورك الأولى.`),
-  "account_locked": e("هذا الحساب مقفل مؤقتًا بعد إدخال كلمات مرور خاطئة كثيرة.", "انتظر بضع دقائق ثم حاول مجددًا."),
-  "account_busy": e("محاولات تسجيل دخول كثيرة لهذا الحساب تجري في الوقت نفسه.", "انتظر لحظة ثم حاول مجددًا."),
-  "saturated": unavailable("تسجيل الدخول"),
-  "password_too_short": badInput("كلمة المرور هذه قصيرة جدًا."),
-  "password_invalid": badInput("كلمة المرور الأولى للمستخدم الجديد مطلوبة ويجب أن تكون ضمن الطول المسموح."),
-  "password_not_applicable": badInput("لا يستبدل الاعتماد كلمة مرور مستخدم موجود أبدًا."),
-  "password_work_unavailable": e("يجري الآن فحص كلمات مرور كثيرة.", "انتظر لحظة ثم حاول مجددًا."),
-  "role_escalation": e(
+  push_test_too_soon: e("أُرسل إشعار تجريبي قبل لحظات.", "انتظر نصف دقيقة ثم أرسل إشعارًا آخر."),
+  self_not_permitted: e(
+    "لا يمكنك إعادة تعيين كلمة مرورك من صفحة الإدارة.",
+    "استخدم الحساب ← تغيير كلمة المرور بدلًا من ذلك.",
+  ),
+  confirm_mismatch: badInput("التأكيد لا يطابق المستخدم الذي تغيّره."),
+  current_password_wrong: e("كلمة مرورك الحالية غير صحيحة.", "أدخل كلمة مرورك الحالية مجددًا."),
+  no_current_credential: e(
+    "لم تُعيَّن لك كلمة مرور بعد.",
+    `اطلب من ${ADMIN} تعيين كلمة مرورك الأولى.`,
+  ),
+  account_locked: e(
+    "هذا الحساب مقفل مؤقتًا بعد إدخال كلمات مرور خاطئة كثيرة.",
+    "انتظر بضع دقائق ثم حاول مجددًا.",
+  ),
+  account_busy: e(
+    "محاولات تسجيل دخول كثيرة لهذا الحساب تجري في الوقت نفسه.",
+    "انتظر لحظة ثم حاول مجددًا.",
+  ),
+  saturated: unavailable("تسجيل الدخول"),
+  password_too_short: badInput("كلمة المرور هذه قصيرة جدًا."),
+  password_invalid: badInput(
+    "كلمة المرور الأولى للمستخدم الجديد مطلوبة ويجب أن تكون ضمن الطول المسموح.",
+  ),
+  password_not_applicable: badInput("لا يستبدل الاعتماد كلمة مرور مستخدم موجود أبدًا."),
+  password_work_unavailable: e("يجري الآن فحص كلمات مرور كثيرة.", "انتظر لحظة ثم حاول مجددًا."),
+  role_escalation: e(
     "لا يمكنك منح دور منصة لا تملكه أنت.",
     `اطلب من ${OPERATOR} الذي يملك ذلك الدور تنفيذ ذلك.`,
   ),
-  "role_not_declared": badInput("هذا الدور غير معرّف في نظام مساحة العمل هذه."),
-  "subject_roles_unresolved": unavailable("الأدوار الحالية لذلك المستخدم"),
-  "principal_required": e("يتطلب هذا شخصًا مسجّل الدخول، لا مفتاحًا مشتركًا.", SIGN_IN_SELF),
-  "principal_names_no_person": e("يتطلب هذا شخصًا مسجّل الدخول، لا مفتاحًا مشتركًا.", SIGN_IN_SELF),
-  "principal_not_recordable": e("تسجيل دخولك لا يحدد شخصًا يمكن تسجيل هذا الإجراء باسمه.", SIGN_IN_SELF),
-  "principal_directory_unavailable": unavailable("معرفة ما إذا كان حسابك مخوّلًا بالتصرف"),
-  "context_from_credential": badInput("هذه القيمة مأخوذة من تسجيل دخولك ولا يمكن تقديمها."),
-  "unknown_principal": notFound("المستخدم"),
+  role_not_declared: badInput("هذا الدور غير معرّف في نظام مساحة العمل هذه."),
+  subject_roles_unresolved: unavailable("الأدوار الحالية لذلك المستخدم"),
+  principal_required: e("يتطلب هذا شخصًا مسجّل الدخول، لا مفتاحًا مشتركًا.", SIGN_IN_SELF),
+  principal_names_no_person: e("يتطلب هذا شخصًا مسجّل الدخول، لا مفتاحًا مشتركًا.", SIGN_IN_SELF),
+  principal_not_recordable: e(
+    "تسجيل دخولك لا يحدد شخصًا يمكن تسجيل هذا الإجراء باسمه.",
+    SIGN_IN_SELF,
+  ),
+  principal_directory_unavailable: unavailable("معرفة ما إذا كان حسابك مخوّلًا بالتصرف"),
+  context_from_credential: badInput("هذه القيمة مأخوذة من تسجيل دخولك ولا يمكن تقديمها."),
+  unknown_principal: notFound("المستخدم"),
 
   // ---- access requests --------------------------------------------------------------------------
-  "access_request_not_found": notFound("طلب الوصول"),
-  "not_pending": e("سبق البتّ في طلب الوصول هذا.", "أعد تحميل القائمة."),
-  "expired": e("انتهت صلاحية طلب الوصول هذا.", "اطلب من مقدّم الطلب إرسال طلب جديد."),
-  "existing_owner_unconfirmed": e(
+  access_request_not_found: notFound("طلب الوصول"),
+  not_pending: e("سبق البتّ في طلب الوصول هذا.", "أعد تحميل القائمة."),
+  expired: e("انتهت صلاحية طلب الوصول هذا.", "اطلب من مقدّم الطلب إرسال طلب جديد."),
+  existing_owner_unconfirmed: e(
     "إرفاق مستخدم موجود يتطلب تأكيدك أن مقدّم الطلب يتحكم في ذلك الحساب.",
     "تأكد من ذلك مع مقدّم الطلب، وحدّد مربع التأكيد، ثم اعتمد مجددًا.",
   ),
-  "slug_required": badInput("تحتاج مساحة العمل إلى اسم مختصر."),
-  "slug_reserved": badInput("هذا الاسم المختصر محجوز؛ اختر غيره."),
-  "tenant_exists": e("توجد مساحة عمل بهذا الاسم المختصر مسبقًا.", "اختر اسمًا مختصرًا مختلفًا."),
-  "intake_closed": notServed("لا تُقبل طلبات الوصول في هذا النشر."),
-  "intake_unavailable": unavailable("نموذج طلب الوصول"),
-  "queue_full": e("طلبات وصول كثيرة بانتظار المراجعة.", "حاول مجددًا لاحقًا."),
-  "terms_changed": e("تغيّرت الشروط أثناء تعبئتك للنموذج.", "أعد تحميل الصفحة، واقرأ الشروط الحالية، ثم أرسل مجددًا."),
-  "too_many_requests": e("أُرسلت طلبات كثيرة في وقت قصير.", TRY_LATER),
-  "starter_chart_failed": e(
+  slug_required: badInput("تحتاج مساحة العمل إلى اسم مختصر."),
+  slug_reserved: badInput("هذا الاسم المختصر محجوز؛ اختر غيره."),
+  tenant_exists: e("توجد مساحة عمل بهذا الاسم المختصر مسبقًا.", "اختر اسمًا مختصرًا مختلفًا."),
+  intake_closed: notServed("لا تُقبل طلبات الوصول في هذا النشر."),
+  intake_unavailable: unavailable("نموذج طلب الوصول"),
+  queue_full: e("طلبات وصول كثيرة بانتظار المراجعة.", "حاول مجددًا لاحقًا."),
+  terms_changed: e(
+    "تغيّرت الشروط أثناء تعبئتك للنموذج.",
+    "أعد تحميل الصفحة، واقرأ الشروط الحالية، ثم أرسل مجددًا.",
+  ),
+  too_many_requests: e("أُرسلت طلبات كثيرة في وقت قصير.", TRY_LATER),
+  starter_chart_failed: e(
     "أُنشئ دليل الحسابات المبدئي جزئيًا فقط.",
     "شغّله مجددًا بعد إصلاح السبب؛ وتبقى الحسابات التي أُنشئت.",
   ),
-  "tenant_not_active": e("مساحة العمل هذه غير فعّالة.", "أعد تفعيلها أولًا."),
-  "tenant_not_found": notFound("مساحة العمل"),
-  "tenant_page_unreadable": unreadable("مساحة عمل في هذه الصفحة"),
-  "tenant_unknown": notFound("مساحة العمل"),
-  "concurrent_transition": conflict("تغيّرت حالة مساحة العمل أثناء التنفيذ، فلم يتغير شيء."),
-  "status_changed": conflict("بتّ شخص آخر في هذه المراجعة أثناء اطلاعك عليها."),
+  tenant_not_active: e("مساحة العمل هذه غير فعّالة.", "أعد تفعيلها أولًا."),
+  tenant_not_found: notFound("مساحة العمل"),
+  tenant_page_unreadable: unreadable("مساحة عمل في هذه الصفحة"),
+  tenant_unknown: notFound("مساحة العمل"),
+  concurrent_transition: conflict("تغيّرت حالة مساحة العمل أثناء التنفيذ، فلم يتغير شيء."),
+  status_changed: conflict("بتّ شخص آخر في هذه المراجعة أثناء اطلاعك عليها."),
 
   // ---- the platform console: design reviews, AI, marketplace, flags, incidents -------------------
-  "proposal_not_found": notFound("مقترح التصميم"),
-  "review_not_found": notFound("مراجعة التصميم"),
-  "review_required": e("يجب أن يعتمد مراجع هذا التصميم قبل تفعيله.", "انتظر المراجعة، أو اطلبها من مراجع."),
-  "designer_cannot_approve": fourEyes("أنت من أنشأ هذا التصميم، فلا يمكنك اعتماده أيضًا."),
-  "four_eyes_unverifiable": e(
+  proposal_not_found: notFound("مقترح التصميم"),
+  review_not_found: notFound("مراجعة التصميم"),
+  review_required: e(
+    "يجب أن يعتمد مراجع هذا التصميم قبل تفعيله.",
+    "انتظر المراجعة، أو اطلبها من مراجع.",
+  ),
+  designer_cannot_approve: fourEyes("أنت من أنشأ هذا التصميم، فلا يمكنك اعتماده أيضًا."),
+  four_eyes_unverifiable: e(
     "تعذّر تحديد من أنشأ هذا التصميم، فلا يمكن إثبات أنك شخص مختلف.",
     "اطلب من مراجع يسجّل الدخول بحسابه أن يبتّ فيه.",
   ),
-  "manifest_active": e("هذا التصميم فعّال بالفعل، فلا يمكن رفضه.", "فعّل تصميمًا آخر بدلًا من ذلك."),
-  "manifest_page_unreadable": unreadable("مقترح تصميم في هذه الصفحة"),
-  "design_review_page_unreadable": unreadable("مراجعة تصميم في هذه الصفحة"),
-  "activation_unservable": e(
+  manifest_active: e("هذا التصميم فعّال بالفعل، فلا يمكن رفضه.", "فعّل تصميمًا آخر بدلًا من ذلك."),
+  manifest_page_unreadable: unreadable("مقترح تصميم في هذه الصفحة"),
+  design_review_page_unreadable: unreadable("مراجعة تصميم في هذه الصفحة"),
+  activation_unservable: e(
     "لا يستطيع هذا النشر تقديم هذا التصميم، فلم يُفعَّل.",
     "اطلب من المصمّم تعديله؛ الأسباب مدرجة أدناه.",
   ),
-  "activation_check_unavailable": unavailable("فحص قابلية تقديم التصميم"),
-  "design_failed": e("لم يتمكن الذكاء الاصطناعي من إنتاج تصميم صالح.", "أعد صياغة الوصف وحاول مجددًا."),
-  "job_not_found": notFound("مهمة التصميم"),
-  "async_unavailable": notServed("مهام التصميم في الخلفية غير متاحة في هذا النشر."),
-  "ai_unavailable": notServed("لم تُضبط خدمة ذكاء اصطناعي في هذا النشر."),
-  "ai_budget_exceeded": e("استُنفدت ميزانية الذكاء الاصطناعي الشهرية لمساحة العمل هذه.", AI_BUDGET),
-  "ai_budget_unavailable": unavailable("سجل ميزانية الذكاء الاصطناعي"),
-  "ai_provider_residency_forbidden": e(
+  activation_check_unavailable: unavailable("فحص قابلية تقديم التصميم"),
+  design_failed: e(
+    "لم يتمكن الذكاء الاصطناعي من إنتاج تصميم صالح.",
+    "أعد صياغة الوصف وحاول مجددًا.",
+  ),
+  job_not_found: notFound("مهمة التصميم"),
+  async_unavailable: notServed("مهام التصميم في الخلفية غير متاحة في هذا النشر."),
+  ai_unavailable: notServed("لم تُضبط خدمة ذكاء اصطناعي في هذا النشر."),
+  ai_budget_exceeded: e("استُنفدت ميزانية الذكاء الاصطناعي الشهرية لمساحة العمل هذه.", AI_BUDGET),
+  ai_budget_unavailable: unavailable("سجل ميزانية الذكاء الاصطناعي"),
+  ai_provider_residency_forbidden: e(
     "قواعد إقامة البيانات لمساحة عملك لا تسمح بأن تتلقى خدمة الذكاء الاصطناعي هذه بياناتك.",
     AI_REGION,
   ),
-  "ai_provider_residency_undeclared": e(
+  ai_provider_residency_undeclared: e(
     "مكان تشغيل خدمة الذكاء الاصطناعي هذه غير معلن، فلا يمكن لقواعد إقامة البيانات السماح بها.",
     AI_DECLARE,
   ),
-  "ai_residency_unresolved": unavailable("قواعد إقامة البيانات لمساحة عملك"),
-  "residency_refused": e(
+  ai_residency_unresolved: unavailable("قواعد إقامة البيانات لمساحة عملك"),
+  residency_refused: e(
     "قواعد إقامة البيانات لمساحة عملك لا تسمح بأن تتلقى خدمة الذكاء الاصطناعي هذه بياناتك.",
     AI_REGION,
   ),
-  "provider_unpriced": notServed("خدمة الذكاء الاصطناعي ليس لها سعر منشور، فلا يمكن فرض حد للإنفاق، فلم تُستخدم."),
-  "request_cost_ceiling": e("سيكلّف طلب الذكاء الاصطناعي هذا أكثر من الحد المسموح للطلب الواحد.", "اختصر ما تسأل عنه."),
-  "monthly_budget_exhausted": e("استُنفدت ميزانية الذكاء الاصطناعي الشهرية لمساحة العمل هذه.", AI_BUDGET),
-  "provider_error": unavailable("خدمة الذكاء الاصطناعي"),
-  "explanation_unusable": e("لم تُرجع خدمة الذكاء الاصطناعي شيئًا يمكن عرضه.", "حاول مجددًا، أو اعرض رمز الخطأ على المسؤول."),
-  "response_too_long": e("كانت إجابة الذكاء الاصطناعي طويلة جدًا فاستُبعدت.", "حاول مجددًا."),
-  "response_cost_ceiling": e("أُوقفت إجابة الذكاء الاصطناعي لأنها تجاوزت حد التكلفة للطلب الواحد.", "حاول مجددًا بطلب أقصر."),
-  "pack_not_found": notFound("حزمة الإضافات"),
-  "installation_not_found": notFound("التثبيت"),
-  "version_not_found": notFound("إصدار الحزمة"),
-  "submission_rejected": e("رُفض تقديم الحزمة.", "انظر السبب أدناه."),
-  "transition_rejected": e("تعذّر نقل الحزمة إلى تلك الحالة.", "انظر السبب أدناه."),
-  "flag_not_found": notFound("مفتاح الميزة"),
-  "flag_unreadable": unreadable("مفتاح ميزة"),
-  "flags_unavailable": unavailable("مفاتيح الميزات"),
-  "flag_archived": e("لا يمكن تعديل مفتاح ميزة مؤرشف.", "أنشئ مفتاحًا جديدًا بدلًا من ذلك."),
-  "flag_conflict": conflict("غيّر شخص آخر مفتاح الميزة."),
-  "flag_key_taken": badInput("يوجد مفتاح ميزة بهذا الاسم مسبقًا."),
-  "invalid_flag": badInput("إعدادات مفتاح الميزة غير صالحة."),
-  "four_eyes_ratchet": e("بعد أن يتطلب تبديل المفتاح شخصين، لا يمكن إلغاء هذا الشرط.", "أنشئ مفتاحًا جديدًا إن لزم تغيير القاعدة."),
-  "four_eyes_same_principal": fourEyes("أنت من جهّز مفتاح الإيقاف هذا، فلا يمكنك تأكيده أيضًا."),
-  "transition_not_allowed": e("لا يمكن نقل المفتاح إلى تلك الحالة من حالته الحالية.", "أعد التحميل لترى الانتقالات المسموحة."),
-  "condition_unevaluable": notServed("هذا النوع من شروط الاستهداف لا يمكن تقييمه في هذا النشر."),
-  "rule_not_attached": notFound("قاعدة الاستهداف على هذا المفتاح"),
-  "invalid_kill_switch": badInput("إعدادات مفتاح الإيقاف غير صالحة."),
-  "kill_switch_not_found": notFound("مفتاح الإيقاف"),
-  "kill_switch_not_armed": e("مفتاح الإيقاف غير مجهّز.", "جهّزه أولًا."),
-  "kill_switch_not_active": e("مفتاح الإيقاف غير فعّال.", "لا يوجد ما يُحرَّر."),
-  "incident_not_found": notFound("الحادثة"),
-  "incident_unreadable": unreadable("حادثة"),
-  "revision_conflict": conflict("غيّر شخص آخر الحادثة."),
-  "transition_blocked": e("لا يمكن نقل الحادثة إلى تلك الحالة بعد.", "أزل كل عائق مدرج، ثم أعد المحاولة."),
-  "role_not_assigned": e("دور الحادثة هذا غير مسند.", "أسند الدور أولًا."),
-  "already_attested": e("سبق توثيق التواصل مع العملاء لهذه الحادثة.", "أضف ملاحظة للتحديثات اللاحقة بدلًا من ذلك."),
-  "contract_refused": badInput("سيترك التغيير الحادثة في حالة غير صالحة."),
-  "postmortem_not_found": notFound("مراجعة ما بعد الحادثة"),
-  "postmortem_not_drafting": e("مراجعة ما بعد الحادثة هذه ليست مسودة، فلا يمكن تعديلها.", "أعدها إلى حالة الصياغة أولًا."),
-  "postmortem_not_in_review": e("مراجعة ما بعد الحادثة هذه ليست قيد المراجعة.", "قدّمها للمراجعة أولًا."),
-  "postmortem_of_another_incident": badInput("مراجعة ما بعد الحادثة هذه تخص حادثة أخرى."),
-  "postmortem_unpublished": e("لا يمكن إغلاق هذه الحادثة إلا بعد نشر مراجعة ما بعد الحادثة.", "انشر المراجعة أولًا."),
-  "author_cannot_review": fourEyes("أنت كاتب مراجعة ما بعد الحادثة هذه، فلا يمكنك مراجعتها أيضًا."),
-  "already_reviewed": e("سبق أن راجعت مراجعة ما بعد الحادثة هذه.", "لا يوجد ما تفعله."),
-  "openapi_declared_refusal_conflict": operatorOnly(CONFIG_FAULT),
-  "openapi_method_not_describable": operatorOnly(CONFIG_FAULT),
-  "openapi_path_collision": operatorOnly(CONFIG_FAULT),
-  "openapi_route_description_conflict": operatorOnly(CONFIG_FAULT),
-  "openapi_route_description_invalid": operatorOnly(CONFIG_FAULT),
-  "openapi_wildcard_path": operatorOnly(CONFIG_FAULT),
-  "openapi_write_surface_absent": operatorOnly(CONFIG_FAULT),
+  provider_unpriced: notServed(
+    "خدمة الذكاء الاصطناعي ليس لها سعر منشور، فلا يمكن فرض حد للإنفاق، فلم تُستخدم.",
+  ),
+  request_cost_ceiling: e(
+    "سيكلّف طلب الذكاء الاصطناعي هذا أكثر من الحد المسموح للطلب الواحد.",
+    "اختصر ما تسأل عنه.",
+  ),
+  monthly_budget_exhausted: e(
+    "استُنفدت ميزانية الذكاء الاصطناعي الشهرية لمساحة العمل هذه.",
+    AI_BUDGET,
+  ),
+  provider_error: unavailable("خدمة الذكاء الاصطناعي"),
+  explanation_unusable: e(
+    "لم تُرجع خدمة الذكاء الاصطناعي شيئًا يمكن عرضه.",
+    "حاول مجددًا، أو اعرض رمز الخطأ على المسؤول.",
+  ),
+  response_too_long: e("كانت إجابة الذكاء الاصطناعي طويلة جدًا فاستُبعدت.", "حاول مجددًا."),
+  response_cost_ceiling: e(
+    "أُوقفت إجابة الذكاء الاصطناعي لأنها تجاوزت حد التكلفة للطلب الواحد.",
+    "حاول مجددًا بطلب أقصر.",
+  ),
+  pack_not_found: notFound("حزمة الإضافات"),
+  installation_not_found: notFound("التثبيت"),
+  version_not_found: notFound("إصدار الحزمة"),
+  submission_rejected: e("رُفض تقديم الحزمة.", "انظر السبب أدناه."),
+  transition_rejected: e("تعذّر نقل الحزمة إلى تلك الحالة.", "انظر السبب أدناه."),
+  flag_not_found: notFound("مفتاح الميزة"),
+  flag_unreadable: unreadable("مفتاح ميزة"),
+  flags_unavailable: unavailable("مفاتيح الميزات"),
+  flag_archived: e("لا يمكن تعديل مفتاح ميزة مؤرشف.", "أنشئ مفتاحًا جديدًا بدلًا من ذلك."),
+  flag_conflict: conflict("غيّر شخص آخر مفتاح الميزة."),
+  flag_key_taken: badInput("يوجد مفتاح ميزة بهذا الاسم مسبقًا."),
+  invalid_flag: badInput("إعدادات مفتاح الميزة غير صالحة."),
+  four_eyes_ratchet: e(
+    "بعد أن يتطلب تبديل المفتاح شخصين، لا يمكن إلغاء هذا الشرط.",
+    "أنشئ مفتاحًا جديدًا إن لزم تغيير القاعدة.",
+  ),
+  four_eyes_same_principal: fourEyes("أنت من جهّز مفتاح الإيقاف هذا، فلا يمكنك تأكيده أيضًا."),
+  transition_not_allowed: e(
+    "لا يمكن نقل المفتاح إلى تلك الحالة من حالته الحالية.",
+    "أعد التحميل لترى الانتقالات المسموحة.",
+  ),
+  condition_unevaluable: notServed("هذا النوع من شروط الاستهداف لا يمكن تقييمه في هذا النشر."),
+  rule_not_attached: notFound("قاعدة الاستهداف على هذا المفتاح"),
+  invalid_kill_switch: badInput("إعدادات مفتاح الإيقاف غير صالحة."),
+  kill_switch_not_found: notFound("مفتاح الإيقاف"),
+  kill_switch_not_armed: e("مفتاح الإيقاف غير مجهّز.", "جهّزه أولًا."),
+  kill_switch_not_active: e("مفتاح الإيقاف غير فعّال.", "لا يوجد ما يُحرَّر."),
+  incident_not_found: notFound("الحادثة"),
+  incident_unreadable: unreadable("حادثة"),
+  revision_conflict: conflict("غيّر شخص آخر الحادثة."),
+  transition_blocked: e(
+    "لا يمكن نقل الحادثة إلى تلك الحالة بعد.",
+    "أزل كل عائق مدرج، ثم أعد المحاولة.",
+  ),
+  role_not_assigned: e("دور الحادثة هذا غير مسند.", "أسند الدور أولًا."),
+  already_attested: e(
+    "سبق توثيق التواصل مع العملاء لهذه الحادثة.",
+    "أضف ملاحظة للتحديثات اللاحقة بدلًا من ذلك.",
+  ),
+  contract_refused: badInput("سيترك التغيير الحادثة في حالة غير صالحة."),
+  postmortem_not_found: notFound("مراجعة ما بعد الحادثة"),
+  postmortem_not_drafting: e(
+    "مراجعة ما بعد الحادثة هذه ليست مسودة، فلا يمكن تعديلها.",
+    "أعدها إلى حالة الصياغة أولًا.",
+  ),
+  postmortem_not_in_review: e(
+    "مراجعة ما بعد الحادثة هذه ليست قيد المراجعة.",
+    "قدّمها للمراجعة أولًا.",
+  ),
+  postmortem_of_another_incident: badInput("مراجعة ما بعد الحادثة هذه تخص حادثة أخرى."),
+  postmortem_unpublished: e(
+    "لا يمكن إغلاق هذه الحادثة إلا بعد نشر مراجعة ما بعد الحادثة.",
+    "انشر المراجعة أولًا.",
+  ),
+  author_cannot_review: fourEyes("أنت كاتب مراجعة ما بعد الحادثة هذه، فلا يمكنك مراجعتها أيضًا."),
+  already_reviewed: e("سبق أن راجعت مراجعة ما بعد الحادثة هذه.", "لا يوجد ما تفعله."),
+  openapi_declared_refusal_conflict: operatorOnly(CONFIG_FAULT),
+  openapi_method_not_describable: operatorOnly(CONFIG_FAULT),
+  openapi_path_collision: operatorOnly(CONFIG_FAULT),
+  openapi_route_description_conflict: operatorOnly(CONFIG_FAULT),
+  openapi_route_description_invalid: operatorOnly(CONFIG_FAULT),
+  openapi_wildcard_path: operatorOnly(CONFIG_FAULT),
+  openapi_write_surface_absent: operatorOnly(CONFIG_FAULT),
 
   // ---- notifications ----------------------------------------------------------------------------
-  "inbox_unavailable": unavailable("إشعاراتك"),
-  "inbox_page_unreadable": unreadable("إشعار في هذه الصفحة"),
-  "read_state_unavailable": unavailable("حفظ أن الإشعار قُرئ"),
-  "self_scope_unavailable": notServed("لا يمكن عرض إشعاراتك في هذا النشر."),
-  "preferences_unavailable": unavailable("تفضيلات إشعاراتك"),
-  "preferences_unreadable": unreadable("تفضيل إشعار"),
-  "template_not_found": notFound("قالب الإشعار"),
-  "template_page_unreadable": unreadable("قالب إشعار في هذه الصفحة"),
-  "template_version_exists": badInput("إصدار القالب هذا موجود مسبقًا."),
-  "template_content_rejected": badInput("رُفض محتوى القالب؛ انظر الأسباب أدناه."),
-  "template_changed": conflict("غيّر شخص آخر القالب."),
-  "four_eyes_violation": fourEyes("أنت من كتب هذا القالب، فلا يمكنك اعتماده أيضًا."),
-  "body_unparseable": operatorOnly("تعذّرت قراءة رسالة من مزوّد التسليم."),
-  "payload_unrecognized": operatorOnly("لم تُعرف رسالة من مزوّد التسليم."),
-  "signature_malformed": operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا مشوّهًا."),
-  "signature_invalid": operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا لم يجتز التحقق."),
-  "event_not_suppressible": operatorOnly("أبلغ مزوّد التسليم عن حدث لا يوقف التسليم."),
-  "recipient_missing": operatorOnly("لم تذكر رسالة مزوّد التسليم أي مستلم."),
-  "invalid_suppression": operatorOnly("تعذّر تحويل رسالة مزوّد التسليم إلى حظر تسليم."),
-  "fax_observation_write_failed": unavailable("تسجيل نتيجة التسليم"),
-  "suppression_write_conflict": unavailable("تسجيل حظر التسليم"),
-  "suppression_write_failed": unavailable("تسجيل حظر التسليم"),
+  inbox_unavailable: unavailable("إشعاراتك"),
+  inbox_page_unreadable: unreadable("إشعار في هذه الصفحة"),
+  read_state_unavailable: unavailable("حفظ أن الإشعار قُرئ"),
+  self_scope_unavailable: notServed("لا يمكن عرض إشعاراتك في هذا النشر."),
+  preferences_unavailable: unavailable("تفضيلات إشعاراتك"),
+  preferences_unreadable: unreadable("تفضيل إشعار"),
+  template_not_found: notFound("قالب الإشعار"),
+  template_page_unreadable: unreadable("قالب إشعار في هذه الصفحة"),
+  template_version_exists: badInput("إصدار القالب هذا موجود مسبقًا."),
+  template_content_rejected: badInput("رُفض محتوى القالب؛ انظر الأسباب أدناه."),
+  template_changed: conflict("غيّر شخص آخر القالب."),
+  four_eyes_violation: fourEyes("أنت من كتب هذا القالب، فلا يمكنك اعتماده أيضًا."),
+  body_unparseable: operatorOnly("تعذّرت قراءة رسالة من مزوّد التسليم."),
+  payload_unrecognized: operatorOnly("لم تُعرف رسالة من مزوّد التسليم."),
+  signature_malformed: operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا مشوّهًا."),
+  signature_invalid: operatorOnly("حملت رسالة من مزوّد التسليم توقيعًا لم يجتز التحقق."),
+  event_not_suppressible: operatorOnly("أبلغ مزوّد التسليم عن حدث لا يوقف التسليم."),
+  recipient_missing: operatorOnly("لم تذكر رسالة مزوّد التسليم أي مستلم."),
+  invalid_suppression: operatorOnly("تعذّر تحويل رسالة مزوّد التسليم إلى حظر تسليم."),
+  fax_observation_write_failed: unavailable("تسجيل نتيجة التسليم"),
+  suppression_write_conflict: unavailable("تسجيل حظر التسليم"),
+  suppression_write_failed: unavailable("تسجيل حظر التسليم"),
 
   // ---- data subject access, workflow, single sign-on --------------------------------------------
-  "subject_access_role_required": e("يتطلب تصدير بيانات شخص دورًا مخصصًا.", `اطلب من ${OPERATOR} دور الوصول إلى بيانات الأشخاص.`),
-  "subject_access_request_invalid": badInput("طلب التصدير غير صالح."),
-  "subject_identifier_unknown": badInput("هذا الحقل ليس جزءًا من نظام مساحة العمل هذه."),
-  "field_not_a_subject_identifier": badInput("هذا الحقل غير موسوم كحقل يحدد شخصًا، فلا يمكن استخدامه للعثور على بياناته."),
-  "subject_access_grant_insufficient": e(
+  subject_access_role_required: e(
+    "يتطلب تصدير بيانات شخص دورًا مخصصًا.",
+    `اطلب من ${OPERATOR} دور الوصول إلى بيانات الأشخاص.`,
+  ),
+  subject_access_request_invalid: badInput("طلب التصدير غير صالح."),
+  subject_identifier_unknown: badInput("هذا الحقل ليس جزءًا من نظام مساحة العمل هذه."),
+  field_not_a_subject_identifier: badInput(
+    "هذا الحقل غير موسوم كحقل يحدد شخصًا، فلا يمكن استخدامه للعثور على بياناته.",
+  ),
+  subject_access_grant_insufficient: e(
     "سيتضمن التصدير سجلات أو حقولًا لا تستطيع أدوارك قراءتها، والتصدير لا يخفي أجزاءً أبدًا.",
     ASK_ROLE,
   ),
-  "subject_access_unrecordable": unrecorded("التصدير"),
-  "subject_access_request_needs_person": e(
+  subject_access_unrecordable: unrecorded("التصدير"),
+  subject_access_request_needs_person: e(
     "تُسجَّل كل خطوة في طلب صاحب البيانات باسم شخص، وتسجيل الدخول هذا لا يحدد أي شخص.",
     "سجّل الدخول بحسابك أنت، لا بمفتاح مشترك ولا بوكيل آلي، ثم أعد المحاولة.",
   ),
-  "subject_access_request_not_found": notFound("طلب صاحب البيانات"),
-  "subject_access_request_unreadable": unreadable("طلب صاحب بيانات"),
-  "subject_access_request_transition_refused": e(
+  subject_access_request_not_found: notFound("طلب صاحب البيانات"),
+  subject_access_request_unreadable: unreadable("طلب صاحب بيانات"),
+  subject_access_request_transition_refused: e(
     "هذه الخطوة غير مسموحة في الحالة الحالية للطلب.",
     "أعد تحميل الطلب لترى حالته والخطوات المسموحة منها.",
   ),
-  "subject_access_request_concurrently_changed": conflict("غيّر شخص آخر هذا الطلب في اللحظة نفسها، فلم تُطبَّق خطوتك."),
-  "subject_access_verifier_is_submitter": fourEyes(
+  subject_access_request_concurrently_changed: conflict(
+    "غيّر شخص آخر هذا الطلب في اللحظة نفسها، فلم تُطبَّق خطوتك.",
+  ),
+  subject_access_verifier_is_submitter: fourEyes(
     "لا يجوز أن يكون من يتحقق من هوية مقدّم الطلب هو نفسه من سجّل الطلب.",
   ),
-  "subject_identifier_mismatch": badInput(
+  subject_identifier_mismatch: badInput(
     "القيمة التي أدخلتها ليست القيمة التي قُدّم هذا الطلب بشأنها، فلم يُبحث عن شيء.",
   ),
-  "subject_identifier_unverifiable": operatorOnly(
+  subject_identifier_unverifiable: operatorOnly(
     "المفتاح الذي يحمي معرّف هذا الطلب لم يعد مُعدًّا، فلا يمكن التحقق من المعرّف.",
     `أبلغ ${OPERATOR}: أُزيل مفتاح بيانات الاعتماد الذي قُدّم الطلب بموجبه.`,
   ),
-  "subject_access_extension_refused": e(
+  subject_access_extension_refused: e(
     "لا يمكن تمديد المهلة: إما أنها مُدّدت مرة من قبل، أو انقضت، أو أُجيب الطلب، أو أن المدة خارج نطاق شهر إلى شهرين.",
     "اقرأ الرسالة أدناه لتعرف السبب، وأجب عن الطلب ضمن المهلة المتاحة.",
   ),
-  "subject_erasure_not_served": operatorOnly(
+  subject_erasure_not_served: operatorOnly(
     "هذا النشر لا يمحو سجلات شخص عند الطلب.",
     `اطلب من ${OPERATOR} تفعيل المحو (يتطلب --subject-erasure ومفتاح سلسلة التدقيق).`,
   ),
-  "subject_access_request_right_mismatch": e(
+  subject_access_request_right_mismatch: e(
     "هذه الخطوة تجيب نوعًا آخر من الطلبات: طلب الاطلاع يُجاب بتصدير، وطلب المحو يُجاب بوضع الخطة ثم المحو.",
     "استخدم الخطوة التي يدل عليها حق الطلب.",
   ),
-  "subject_erasure_executor_not_verifier": e(
+  subject_erasure_executor_not_verifier: e(
     "لا يضع خطة المحو وينفذه إلا من تحقق من هذا الطلب.",
     "اطلب من الزميل الذي تحقق منه أن ينفذ المحو.",
   ),
-  "subject_erasure_incomplete": operatorOnly(
+  subject_erasure_incomplete: operatorOnly(
     "لدى الشخص سجلات أكثر مما يقرؤه محو واحد، ومحو بعضها فقط لا يكون محوًا كاملًا.",
     `اطلب من ${OPERATOR} رفع --subject-access-ceiling، ثم ضع الخطة من جديد.`,
   ),
-  "subject_erasure_grant_insufficient": e(
+  subject_erasure_grant_insufficient: e(
     "سيقرأ المحو أو يغيّر سجلات لا تسمح بها أدوارك، والمحو لا يتخطى أي سجل.",
     ASK_ROLE,
   ),
-  "subject_erasure_undeclared": e(
+  subject_erasure_undeclared: e(
     "بعض سجلات الشخص من نوع لا يحدد تصميمه ما يفعله محو شخص به.",
     "اطلب ممن يدير تصميم مساحة العمل هذه أن يحدد المحو لأنواع السجلات المذكورة أدناه، ثم ضع الخطة من جديد.",
   ),
-  "subject_erasure_delete_restricted": e(
+  subject_erasure_delete_restricted: e(
     "سجلات أخرى تشير إلى سجلات سيحذفها هذا المحو، ولا يجوز أن تبقى مشيرة إلى لا شيء.",
     "عالج السجلات المذكورة أدناه أولًا، أو اجعل نوع السجل يُجهَّل بدل أن يُحذف، ثم ضع الخطة من جديد.",
   ),
-  "subject_erasure_plan_changed": conflict("تغيرت سجلات الشخص بعد وضع الخطة، فلم يُمحَ شيء."),
-  "subject_erasure_write_refused": e(
+  subject_erasure_plan_changed: conflict("تغيرت سجلات الشخص بعد وضع الخطة، فلم يُمحَ شيء."),
+  subject_erasure_write_refused: e(
     "رُفض أحد تغييرات المحو، فأُلغي المحو كله ولم يُمحَ شيء.",
     "اقرأ السبب أدناه وأصلحه، ثم ضع الخطة من جديد.",
   ),
-  "cancellation_unavailable": unavailable("سير العمل"),
-  "cancellation_incomplete": operatorOnly(
+  cancellation_unavailable: unavailable("سير العمل"),
+  cancellation_incomplete: operatorOnly(
     "قد يكون الإلغاء طُبّق جزئيًا فقط.",
     `لا تعد المحاولة؛ أبلغ ${OPERATOR} ليراجع سجل سير العمل.`,
   ),
-  "provider_absent": notFound("مزوّد تسجيل الدخول لمساحة العمل هذه"),
-  "issuer_not_acceptable": badInput("عنوان مزوّد تسجيل الدخول هذا غير مقبول (يجب أن يكون عنوان https)."),
-  "discovery_failed": badInput("تعذّر جلب إعدادات مزوّد تسجيل الدخول من ذلك العنوان."),
-  "client_secret_required": badInput("تغيير المزوّد أو العميل يتطلب إدخال سر العميل مجددًا."),
-  "metadata_unreadable": badInput("تعذّرت قراءة بيانات مزوّد الهوية الوصفية؛ تحقق من أنها ملف SAML الوصفي للمزوّد."),
-  "certificate_unusable": badInput("إحدى شهادات التوقيع منتهية الصلاحية، أو ليست RSA بطول 2048 بت على الأقل، أو ليست شهادة."),
-  "sso_url_not_acceptable": badInput("عنوان الدخول الموحّد هذا غير مقبول (يجب أن يكون عنوان https)."),
-  "slo_url_not_acceptable": badInput("عنوان تسجيل الخروج هذا غير مقبول (يجب أن يكون عنوان https)."),
-  "encryption_key_absent": e(
+  provider_absent: notFound("مزوّد تسجيل الدخول لمساحة العمل هذه"),
+  issuer_not_acceptable: badInput(
+    "عنوان مزوّد تسجيل الدخول هذا غير مقبول (يجب أن يكون عنوان https).",
+  ),
+  discovery_failed: badInput("تعذّر جلب إعدادات مزوّد تسجيل الدخول من ذلك العنوان."),
+  client_secret_required: badInput("تغيير المزوّد أو العميل يتطلب إدخال سر العميل مجددًا."),
+  metadata_unreadable: badInput(
+    "تعذّرت قراءة بيانات مزوّد الهوية الوصفية؛ تحقق من أنها ملف SAML الوصفي للمزوّد.",
+  ),
+  certificate_unusable: badInput(
+    "إحدى شهادات التوقيع منتهية الصلاحية، أو ليست RSA بطول 2048 بت على الأقل، أو ليست شهادة.",
+  ),
+  sso_url_not_acceptable: badInput("عنوان الدخول الموحّد هذا غير مقبول (يجب أن يكون عنوان https)."),
+  slo_url_not_acceptable: badInput("عنوان تسجيل الخروج هذا غير مقبول (يجب أن يكون عنوان https)."),
+  encryption_key_absent: e(
     "لا يمكن اشتراط التأكيدات المشفّرة قبل أن تصبح لمساحة العمل هذه مفاتيح مزوّد الخدمة.",
     "أنشئ المفاتيح أولًا، وأعطِ مزوّد الهوية البيانات الوصفية الجديدة، ثم اشترط التشفير.",
   ),
-  "keys_unavailable": operatorOnly("لا يستطيع هذا النشر حفظ مفاتيح مزوّد الخدمة (لم يُعيَّن SAML_SSO_SECRET)."),
-  "previous_key_absent": e("لا يوجد مفتاح تشفير سابق لإيقافه.", "أعد تحميل الصفحة؛ لا يلزم أي إجراء."),
+  keys_unavailable: operatorOnly(
+    "لا يستطيع هذا النشر حفظ مفاتيح مزوّد الخدمة (لم يُعيَّن SAML_SSO_SECRET).",
+  ),
+  previous_key_absent: e(
+    "لا يوجد مفتاح تشفير سابق لإيقافه.",
+    "أعد تحميل الصفحة؛ لا يلزم أي إجراء.",
+  ),
 
   // ---- the console's own proxy ----------------------------------------------------------------
-  "upstream_unreachable": unavailable("الخادم"),
-  "upstream_timeout": e("استغرق الخادم وقتًا طويلًا للرد.", RETRY),
-  "request_body_too_large": e("ما ترسله كبير جدًا.", "أرسل كمية أقل في المرة الواحدة."),
-  "cross_site_request": e("لم يأت الطلب من هذا الموقع، فرُفض.", "أعد تحميل الصفحة وحاول مجددًا منها."),
-  "origin_absent": e("لم يذكر الطلب الموقع الذي جاء منه، فرُفض.", "أعد تحميل الصفحة وحاول مجددًا منها."),
-  "origin_mismatch": e("جاء الطلب من موقع مختلف، فرُفض.", "أعد تحميل الصفحة وحاول مجددًا منها."),
+  upstream_unreachable: unavailable("الخادم"),
+  upstream_timeout: e("استغرق الخادم وقتًا طويلًا للرد.", RETRY),
+  request_body_too_large: e("ما ترسله كبير جدًا.", "أرسل كمية أقل في المرة الواحدة."),
+  cross_site_request: e(
+    "لم يأت الطلب من هذا الموقع، فرُفض.",
+    "أعد تحميل الصفحة وحاول مجددًا منها.",
+  ),
+  origin_absent: e(
+    "لم يذكر الطلب الموقع الذي جاء منه، فرُفض.",
+    "أعد تحميل الصفحة وحاول مجددًا منها.",
+  ),
+  origin_mismatch: e("جاء الطلب من موقع مختلف، فرُفض.", "أعد تحميل الصفحة وحاول مجددًا منها."),
 
   // ---- gateway problems with no code of their own, by type ----------------------------------------
-  "https://crossengin.io/errors/authentication-required": e("يلزم تسجيل الدخول لتنفيذ هذا.", SIGN_IN),
-  "https://crossengin.io/errors/insufficient-scope": e("تسجيل دخولك لا يشمل هذا الإجراء.", ASK_ROLE),
+  "https://crossengin.io/errors/authentication-required": e(
+    "يلزم تسجيل الدخول لتنفيذ هذا.",
+    SIGN_IN,
+  ),
+  "https://crossengin.io/errors/insufficient-scope": e(
+    "تسجيل دخولك لا يشمل هذا الإجراء.",
+    ASK_ROLE,
+  ),
   "https://crossengin.io/errors/forbidden": e("دورك لا يسمح بهذا الإجراء.", ASK_ROLE),
-  "https://crossengin.io/errors/not-found": e("هذه الصفحة أو السجل غير موجود هنا.", "تحقق من الرابط."),
-  "https://crossengin.io/errors/method-not-allowed": operatorOnly("هذا النوع من الطلبات غير مقبول هنا."),
-  "https://crossengin.io/errors/idempotency-mismatch": conflict("هذا الطلب يكرر طلبًا سابقًا ما زال قيد التنفيذ أو كان مختلفًا."),
-  "https://crossengin.io/errors/unsupported-media-type": operatorOnly("أُرسل الطلب بصيغة لا يقبلها هذا الخادم."),
+  "https://crossengin.io/errors/not-found": e(
+    "هذه الصفحة أو السجل غير موجود هنا.",
+    "تحقق من الرابط.",
+  ),
+  "https://crossengin.io/errors/method-not-allowed": operatorOnly(
+    "هذا النوع من الطلبات غير مقبول هنا.",
+  ),
+  "https://crossengin.io/errors/idempotency-mismatch": conflict(
+    "هذا الطلب يكرر طلبًا سابقًا ما زال قيد التنفيذ أو كان مختلفًا.",
+  ),
+  "https://crossengin.io/errors/unsupported-media-type": operatorOnly(
+    "أُرسل الطلب بصيغة لا يقبلها هذا الخادم.",
+  ),
   "https://crossengin.io/errors/unprocessable-entity": badInput("تعذّرت معالجة الطلب كما أُرسل."),
   "https://crossengin.io/errors/too-many-requests": e("أُرسلت طلبات كثيرة في وقت قصير.", TRY_LATER),
-  "https://crossengin.io/errors/quota-exceeded": e("استهلكت مساحة العمل هذه حصتها لهذا الإجراء.", `اسأل ${ADMIN} عن حدود الخطة.`),
-  "https://crossengin.io/errors/internal-server-error": e("فشل الخادم أثناء معالجة هذا الطلب.", RETRY),
+  "https://crossengin.io/errors/quota-exceeded": e(
+    "استهلكت مساحة العمل هذه حصتها لهذا الإجراء.",
+    `اسأل ${ADMIN} عن حدود الخطة.`,
+  ),
+  "https://crossengin.io/errors/internal-server-error": e(
+    "فشل الخادم أثناء معالجة هذا الطلب.",
+    RETRY,
+  ),
   "https://crossengin.io/errors/service-unavailable": unavailable("الخدمة"),
   "https://crossengin.io/errors/gateway-timeout": e("استغرق الخادم وقتًا طويلًا للرد.", RETRY),
-  "https://crossengin.io/errors/sunset-endpoint": operatorOnly("أُوقف هذا الجزء من الواجهة البرمجية."),
-  "https://crossengin.io/errors/weak-tls-rejected": operatorOnly("استخدم الاتصال إعداد تشفير ضعيفًا جدًا."),
+  "https://crossengin.io/errors/sunset-endpoint": operatorOnly(
+    "أُوقف هذا الجزء من الواجهة البرمجية.",
+  ),
+  "https://crossengin.io/errors/weak-tls-rejected": operatorOnly(
+    "استخدم الاتصال إعداد تشفير ضعيفًا جدًا.",
+  ),
   "https://crossengin.io/errors/residency-misdirected": e(
     "تُخدم مساحة عملك من منطقة غير منطقة هذا العنوان.",
     "استخدم العنوان الخاص بمساحة عملك.",
   ),
-  "https://crossengin.io/errors/residency-violation": e("قواعد إقامة البيانات لمساحة عملك لا تسمح بخدمتها من هنا.", `أبلغ ${OPERATOR}.`),
-  "https://crossengin.io/errors/residency-unresolved": unavailable("قواعد إقامة البيانات لمساحة عملك"),
+  "https://crossengin.io/errors/residency-violation": e(
+    "قواعد إقامة البيانات لمساحة عملك لا تسمح بخدمتها من هنا.",
+    `أبلغ ${OPERATOR}.`,
+  ),
+  "https://crossengin.io/errors/residency-unresolved": unavailable(
+    "قواعد إقامة البيانات لمساحة عملك",
+  ),
   "https://crossengin.io/errors/ai-provider-residency-forbidden": e(
     "قواعد إقامة البيانات لمساحة عملك لا تسمح بأن تتلقى خدمة الذكاء الاصطناعي هذه بياناتك.",
     AI_REGION,
@@ -973,17 +1215,38 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     "مكان تشغيل خدمة الذكاء الاصطناعي هذه غير معلن، فلا يمكن لقواعد إقامة البيانات السماح بها.",
     AI_DECLARE,
   ),
-  "https://crossengin.io/errors/ai-provider-residency-unresolved": unavailable("قواعد إقامة البيانات لمساحة عملك"),
-  "https://crossengin.io/errors/invalid-credentials": e("البريد الإلكتروني أو كلمة المرور غير صحيحة.", "تحقق منهما وسجّل الدخول مجددًا."),
+  "https://crossengin.io/errors/ai-provider-residency-unresolved": unavailable(
+    "قواعد إقامة البيانات لمساحة عملك",
+  ),
+  "https://crossengin.io/errors/invalid-credentials": e(
+    "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
+    "تحقق منهما وسجّل الدخول مجددًا.",
+  ),
   "https://crossengin.io/errors/login-unavailable": unavailable("تسجيل الدخول"),
-  "https://crossengin.io/errors/too-many-sign-ins": e("جرت محاولات تسجيل دخول كثيرة.", "انتظر بضع دقائق ثم حاول مجددًا."),
-  "https://crossengin.io/errors/malformed-request": badInput("لم يكن طلب تسجيل الدخول بالشكل المتوقع."),
+  "https://crossengin.io/errors/too-many-sign-ins": e(
+    "جرت محاولات تسجيل دخول كثيرة.",
+    "انتظر بضع دقائق ثم حاول مجددًا.",
+  ),
+  "https://crossengin.io/errors/malformed-request": badInput(
+    "لم يكن طلب تسجيل الدخول بالشكل المتوقع.",
+  ),
   "https://crossengin.io/errors/sso-unavailable": unavailable("الدخول الموحّد"),
-  "https://crossengin.io/errors/sso-busy": e("محاولات دخول موحّد كثيرة تجري الآن.", "انتظر لحظة ثم حاول مجددًا."),
-  "https://crossengin.io/errors/sso-refused": e("لم يُقبل تسجيل الدخول من مزوّد هويتك.", `اطلب من ${ADMIN} التحقق من أن حسابك عضو في مساحة العمل هذه.`),
-  "https://crossengin.io/errors/sso-not-available": notServed("الدخول الموحّد غير مُعدّ لمساحة العمل هذه."),
+  "https://crossengin.io/errors/sso-busy": e(
+    "محاولات دخول موحّد كثيرة تجري الآن.",
+    "انتظر لحظة ثم حاول مجددًا.",
+  ),
+  "https://crossengin.io/errors/sso-refused": e(
+    "لم يُقبل تسجيل الدخول من مزوّد هويتك.",
+    `اطلب من ${ADMIN} التحقق من أن حسابك عضو في مساحة العمل هذه.`,
+  ),
+  "https://crossengin.io/errors/sso-not-available": notServed(
+    "الدخول الموحّد غير مُعدّ لمساحة العمل هذه.",
+  ),
   "https://crossengin.io/problems/handler-error": e("فشل الخادم أثناء معالجة هذا الطلب.", RETRY),
-  "https://crossengin.io/problems/pre-auth-rate-limited": e("أُرسلت طلبات كثيرة قبل تسجيل الدخول.", TRY_LATER),
+  "https://crossengin.io/problems/pre-auth-rate-limited": e(
+    "أُرسلت طلبات كثيرة قبل تسجيل الدخول.",
+    TRY_LATER,
+  ),
   "https://crossengin.io/problems/tenant-gateway-unavailable": e(
     "تعذّر تحميل النظام الخاص بمساحة عملك، فلم يُقدَّم شيء.",
     `أبلغ ${OPERATOR}؛ فقد يحتاج تصميم مساحة العمل إلى تصحيح.`,
@@ -993,1541 +1256,1678 @@ export const REFUSAL_CATALOG_AR: Readonly<Record<string, RefusalEntry>> = {
     `اسأل ${OPERATOR} عن حالة مساحة العمل.`,
   ),
   "https://crossengin.dev/problems/tenant-status-unavailable": unavailable("حالة مساحة العمل"),
-  "https://crossengin.dev/problems/subscription-required": e("اشتراك مساحة العمل هذه غير فعّال.", "افتح الإدارة ← الفوترة لتجديده."),
-  "https://crossengin.dev/problems/plan-limit-reached": e("بلغت مساحة العمل هذه حد خطتها لهذا الأمر.", "افتح الإدارة ← الفوترة لتغيير الخطة."),
+  "https://crossengin.dev/problems/subscription-required": e(
+    "اشتراك مساحة العمل هذه غير فعّال.",
+    "افتح الإدارة ← الفوترة لتجديده.",
+  ),
+  "https://crossengin.dev/problems/plan-limit-reached": e(
+    "بلغت مساحة العمل هذه حد خطتها لهذا الأمر.",
+    "افتح الإدارة ← الفوترة لتغيير الخطة.",
+  ),
   // ---- record questions (ADR-0496) ------------------------------------------------------------
-  "question_invalid": e("السؤال فارغ أو أطول من أن يُقرأ.", "اكتب سؤالًا أقصر واسأل مجددًا."),
-  "no_listable_entity": e(
+  question_invalid: e("السؤال فارغ أو أطول من أن يُقرأ.", "اكتب سؤالًا أقصر واسأل مجددًا."),
+  no_listable_entity: e(
     "لا يمكنك عرض أي نوع من السجلات في مساحة العمل هذه، فلا يوجد ما يمكن لسؤال أن يبحث فيه.",
     ASK_ROLE,
   ),
-  "answer_malformed": askAgain("إجابة الذكاء الاصطناعي عن سؤالك لم تكن مما يستطيع النظام قراءته."),
-  "question_not_expressible": askAgain("سؤالك يطلب شيئًا لا يستطيع عامل تصفية القائمة التعبير عنه."),
-  "entity_not_offered": askAgain("حاول الذكاء الاصطناعي البحث في نوع من السجلات لا يمكنك عرضه."),
-  "too_many_params": askAgain("تضمّن فهم الذكاء الاصطناعي لسؤالك شروطًا أكثر مما تقبله القائمة."),
-  "param_not_allowed": askAgain("حاول فهم الذكاء الاصطناعي لسؤالك تعيين شيء لا يجوز للسؤال تعيينه."),
-  "field_unknown": askAgain("ذكر فهم الذكاء الاصطناعي لسؤالك حقلًا غير موجود."),
-  "operator_not_for_field": askAgain("قارن الذكاء الاصطناعي حقلًا بطريقة لا يدعمها ذلك الحقل."),
-  "value_invalid": askAgain("استخدم فهم الذكاء الاصطناعي لسؤالك قيمة لا يقبلها الحقل."),
-  "value_not_in_question": askAgain("استخدم الذكاء الاصطناعي معرّف سجل لم تذكره، فلم يُوثق بفهمه."),
-  "sort_not_served": askAgain("طلب الذكاء الاصطناعي الترتيب حسب حقل لا يمكن ترتيب هذه القائمة به."),
-  "order_invalid": askAgain("طلب الذكاء الاصطناعي اتجاه ترتيب غير موجود."),
-  "parse_disagreement": askAgain("لم يجتز فهم الذكاء الاصطناعي لسؤالك فحص القائمة نفسها، فلم يُستخدم."),
-  "settings_unavailable": unavailable("إعدادات مساحة العمل هذه"),
-  "tenant_manifest_unavailable": e(
+  answer_malformed: askAgain("إجابة الذكاء الاصطناعي عن سؤالك لم تكن مما يستطيع النظام قراءته."),
+  question_not_expressible: askAgain("سؤالك يطلب شيئًا لا يستطيع عامل تصفية القائمة التعبير عنه."),
+  entity_not_offered: askAgain("حاول الذكاء الاصطناعي البحث في نوع من السجلات لا يمكنك عرضه."),
+  too_many_params: askAgain("تضمّن فهم الذكاء الاصطناعي لسؤالك شروطًا أكثر مما تقبله القائمة."),
+  param_not_allowed: askAgain("حاول فهم الذكاء الاصطناعي لسؤالك تعيين شيء لا يجوز للسؤال تعيينه."),
+  field_unknown: askAgain("ذكر فهم الذكاء الاصطناعي لسؤالك حقلًا غير موجود."),
+  operator_not_for_field: askAgain("قارن الذكاء الاصطناعي حقلًا بطريقة لا يدعمها ذلك الحقل."),
+  value_invalid: askAgain("استخدم فهم الذكاء الاصطناعي لسؤالك قيمة لا يقبلها الحقل."),
+  value_not_in_question: askAgain("استخدم الذكاء الاصطناعي معرّف سجل لم تذكره، فلم يُوثق بفهمه."),
+  sort_not_served: askAgain("طلب الذكاء الاصطناعي الترتيب حسب حقل لا يمكن ترتيب هذه القائمة به."),
+  order_invalid: askAgain("طلب الذكاء الاصطناعي اتجاه ترتيب غير موجود."),
+  parse_disagreement: askAgain(
+    "لم يجتز فهم الذكاء الاصطناعي لسؤالك فحص القائمة نفسها، فلم يُستخدم.",
+  ),
+  settings_unavailable: unavailable("إعدادات مساحة العمل هذه"),
+  tenant_manifest_unavailable: e(
     "تعذّر تحميل النظام الخاص بمساحة العمل هذه، فتعذّرت الإجابة عن السؤال.",
     `أبلغ ${OPERATOR}؛ فقد يحتاج تصميم مساحة العمل إلى تصحيح.`,
   ),
   // ---- unusual entries (ADR-0499) -------------------------------------------------------------
-  "unusual_entries_role_required": e("مراجعة القيود غير المعتادة تتطلب دورًا يمنحه هذا النشر لذلك.", ASK_ROLE),
-  "unusual_entries_needs_person": e(
+  unusual_entries_role_required: e(
+    "مراجعة القيود غير المعتادة تتطلب دورًا يمنحه هذا النشر لذلك.",
+    ASK_ROLE,
+  ),
+  unusual_entries_needs_person: e(
     "لا يراجع القيود غير المعتادة إلا شخص مسجّل الدخول، لا مفتاح API مشترك.",
     "سجّل الدخول بحسابك وافتح الصفحة مجددًا.",
   ),
-  "unusual_entries_request_invalid": e("لم يكن طلب القيود غير المعتادة بالشكل المتوقع.", FIX_INPUT),
-  "unusual_entries_ai_unavailable": notServed("لم تُضبط خدمة ذكاء اصطناعي في هذا النشر، فلا يمكن كتابة ملخص."),
-  "unusual_entries_narrative_unrecordable": e(
+  unusual_entries_request_invalid: e("لم يكن طلب القيود غير المعتادة بالشكل المتوقع.", FIX_INPUT),
+  unusual_entries_ai_unavailable: notServed(
+    "لم تُضبط خدمة ذكاء اصطناعي في هذا النشر، فلا يمكن كتابة ملخص.",
+  ),
+  unusual_entries_narrative_unrecordable: e(
     "تعذّر تسجيل ملخص الذكاء الاصطناعي في سجل التدقيق، فلم يُعرض.",
     RETRY,
   ),
   // ---- design revision (ADR-0493) -------------------------------------------------------------
-  "revision_base_archived": e("أُرشف هذا التصميم، فلا يمكن تعديله.", "عدّل التصميم الفعّال أو مسودة بدلًا من ذلك."),
-  "revision_base_unreadable": e(
+  revision_base_archived: e(
+    "أُرشف هذا التصميم، فلا يمكن تعديله.",
+    "عدّل التصميم الفعّال أو مسودة بدلًا من ذلك.",
+  ),
+  revision_base_unreadable: e(
     "هذا التصميم مخزّن بصيغة لم يعد هذا الإصدار من النظام يستطيع قراءتها، فلا يمكن تعديله.",
     `ابدأ تصميمًا جديدًا من وصف بدلًا من ذلك، أو أبلغ ${OPERATOR}.`,
   ),
 
   // ---- spreadsheet import (ADR-0497) -----------------------------------------------------------
-  "import_request_invalid": e("لم يكن طلب الاستيراد بالشكل المتوقع.", FIX_INPUT),
-  "csv_unreadable": e(
+  import_request_invalid: e("لم يكن طلب الاستيراد بالشكل المتوقع.", FIX_INPUT),
+  csv_unreadable: e(
     "تعذّرت قراءة الملف بصيغة CSV (قد يكون ملف جدول بيانات، أو كبيرًا جدًا، أو به صفوف كثيرة جدًا).",
     "تأكّد أنه مفصول بفواصل وأقل من 1 ميغابايت و2,000 صف؛ ويمكن رفع مصنف Excel بصيغة ‎.xlsx كما هو.",
   ),
-  "import_file_unreadable": e(
+  import_file_unreadable: e(
     "تعذّرت قراءة الملف كاملًا: يحتاج ملف JSON Lines إلى كائن واحد في كل سطر، ويحتاج مصنف Excel إلى أن تكون كل قيمه محسوبة وضمن حدوده.",
     "أصلح السطر أو الخلية أو الورقة المذكورة بعد هذه الجملة، واحفظ الملف، ثم اقرأه مجددًا.",
   ),
-  "import_entity_unknown": e("هذا النوع من السجلات غير موجود في مساحة العمل هذه، أو لا يمكنك إنشاؤه.", ASK_ROLE),
-  "import_mapping_invalid": e("ربط الأعمدة يذكر عمودًا أو حقلًا غير موجود.", "أعد تحميل صفحة الاستيراد واربط الأعمدة مجددًا."),
-  "import_mapping_empty": e("لم يُربط أي عمود بحقل، فلا يوجد ما يُستورد.", "اربط عمودًا واحدًا على الأقل بحقل، ثم عاين مجددًا."),
-  "field_not_importable": e(
+  import_entity_unknown: e(
+    "هذا النوع من السجلات غير موجود في مساحة العمل هذه، أو لا يمكنك إنشاؤه.",
+    ASK_ROLE,
+  ),
+  import_mapping_invalid: e(
+    "ربط الأعمدة يذكر عمودًا أو حقلًا غير موجود.",
+    "أعد تحميل صفحة الاستيراد واربط الأعمدة مجددًا.",
+  ),
+  import_mapping_empty: e(
+    "لم يُربط أي عمود بحقل، فلا يوجد ما يُستورد.",
+    "اربط عمودًا واحدًا على الأقل بحقل، ثم عاين مجددًا.",
+  ),
+  field_not_importable: e(
     (f) => `${fieldName(f)} يعبّئه النظام أو ليس من حقك تعيينه، فلا يمكن للملف تقديمه.`,
     "اترك ذلك العمود دون ربط.",
   ),
-  "field_mapped_twice": e(
+  field_mapped_twice: e(
     (f) => `عمودان مربوطان بـ ${fieldName(f)}.`,
     "اربط ذلك الحقل من عمود واحد فقط.",
   ),
-  "import_suggestion_unusable": e(
+  import_suggestion_unusable: e(
     "تعذّرت قراءة الربط الذي اقترحه الذكاء الاصطناعي، فلم يُقترح شيء.",
     "اربط الأعمدة المتبقية بنفسك؛ وتبقى الأعمدة المطابقة بالاسم.",
   ),
-  "ai_action_unrecorded": e("تعذّر تسجيل إجابة الذكاء الاصطناعي في سجل التدقيق، فلم تُعرض.", RETRY),
+  ai_action_unrecorded: e("تعذّر تسجيل إجابة الذكاء الاصطناعي في سجل التدقيق، فلم تُعرض.", RETRY),
 
   // ---- reading a supplier bill (ADR-0498) ------------------------------------------------------
-  "bill_extraction_request_invalid": e("لم يكن طلب قراءة فاتورة المورد بالشكل المتوقع.", FIX_INPUT),
-  "document_type_unsupported": e(
+  bill_extraction_request_invalid: e("لم يكن طلب قراءة فاتورة المورد بالشكل المتوقع.", FIX_INPUT),
+  document_type_unsupported: e(
     "لا يمكن قراءة هذا النوع من الملفات هنا.",
     "ارفع صورة أو مسحًا ضوئيًا للفاتورة بصيغة PNG أو JPEG.",
   ),
-  "document_too_large": e("الملف أكبر مما تقبله القراءة الواحدة.", "ارفع صورة أصغر للفاتورة (أقل من 3 ميغابايت)."),
-  "document_invalid": e(
+  document_too_large: e(
+    "الملف أكبر مما تقبله القراءة الواحدة.",
+    "ارفع صورة أصغر للفاتورة (أقل من 3 ميغابايت).",
+  ),
+  document_invalid: e(
     "محتوى الملف لا يطابق نوعه، فلم يُقرأ.",
     "احفظ الفاتورة مجددًا كصورة PNG أو JPEG وارفعها.",
   ),
-  "attachment_unsupported": notServed("نموذج الذكاء الاصطناعي الذي يستخدمه هذا النشر لا يستطيع قراءة هذا النوع من الملفات."),
-  "document_extraction_vendor_not_acknowledged": notServed(
+  attachment_unsupported: notServed(
+    "نموذج الذكاء الاصطناعي الذي يستخدمه هذا النشر لا يستطيع قراءة هذا النوع من الملفات.",
+  ),
+  document_extraction_vendor_not_acknowledged: notServed(
     "قراءة المستندات بخدمة ذكاء اصطناعي خارجية معطّلة هنا، لأن المستند كاملًا سيُرسل إليها.",
   ),
-  "extraction_unreadable": e(
+  extraction_unreadable: e(
     "تعذّر فهم قراءة الذكاء الاصطناعي للفاتورة، فلم يُعبّأ شيء.",
     "جرّب صورة أوضح للفاتورة، أو أدخلها يدويًا.",
   ),
 
   // ---- design summary (ADR-0494) ----------------------------------------------------------------
-  "ai_audit_unavailable": notServed("هذا النشر لا يحتفظ بسجل تدقيق، فلا تُجرى طلبات الذكاء الاصطناعي التي يجب تسجيلها."),
-  "narrative_empty": e(
+  ai_audit_unavailable: notServed(
+    "هذا النشر لا يحتفظ بسجل تدقيق، فلا تُجرى طلبات الذكاء الاصطناعي التي يجب تسجيلها.",
+  ),
+  narrative_empty: e(
     "لم يُرجع الذكاء الاصطناعي أي فقرة، فلا تُعرض إلا الحقائق بلغة مبسطة.",
     "الحقائق أعلاه مكتملة دونها؛ اسأل مجددًا لاحقًا إن أردت الفقرة.",
   ),
 
   // ---- agents and the autonomy rule (ADR-0501) -------------------------------------------------
-  "agent_approval_required": e(
+  agent_approval_required: e(
     "طلب وكيل تنفيذ شيء يحتاج إلى اعتماد شخص، فلم يُنفَّذ.",
     "يستطيع الوكيل تقديمه ضمن «طلبات الوكلاء» ليعتمده شخص، أو يمكنك منح هذا الوكيل صلاحية تلك الكتابة من الإعدادات ← الوكلاء.",
   ),
-  "proposal_not_needed": e(
+  proposal_not_needed: e(
     "يستطيع هذا الوكيل فعل ذلك بمفرده بالفعل، فلا يوجد ما يُعتمد.",
     "على الوكيل تنفيذ الطلب مباشرة.",
   ),
-  "proposal_not_permitted": e(
+  proposal_not_permitted: e(
     "أدوار هذا الوكيل لا تسمح بذلك الإجراء، فلا يجوز له أن يطلب من شخص تنفيذه أيضًا.",
     "امنح الوكيل دورًا يسمح بذلك من الإعدادات ← الوكلاء، أو دع شخصًا ينفّذه.",
   ),
-  "proposal_operation_unknown": e(
+  proposal_operation_unknown: e(
     "الإجراء الذي طلبه الوكيل غير موجود في هذا النشر.",
     "تحقق من اسم العملية مقابل وصف الواجهة البرمجية في ‎/v1/meta/openapi.",
   ),
-  "proposal_params_mismatch": e(
+  proposal_params_mismatch: e(
     "يذكر الطلب معاملات سجل خاطئة لذلك الإجراء.",
     "أرسل معاملات المسار التي يأخذها الإجراء بالضبط، مثل معرّف السجل.",
   ),
   // Bank feeds (ADR-0616).
-  "bank_feeds_unavailable": e("الربط المصرفي غير مفعّل في هذا النشر.", DEPLOYMENT),
-  "bank_feed_provider_unknown": e("مزوّد الربط المصرفي هذا غير مُعدّ في هذا النشر.", "اختر أحد المزوّدين المعروضين، أو أبلغ مشغّل المنصة."),
-  "bank_feed_source_invalid": badInput("بيانات الربط المصرفي غير مكتملة أو غير صالحة."),
-  "bank_feed_connection_unknown": e("هذا الاتصال المصرفي غير موجود أو لا يمكنك رؤيته.", "أعد تحميل صفحة الربط المصرفي."),
-  "bank_feed_connection_not_pending": e("هذا الاتصال المصرفي لا ينتظر الإكمال.", "أعد تحميل صفحة الربط المصرفي لترى حالته الحالية."),
-  "bank_feed_connection_not_active": e("هذا الاتصال المصرفي غير مربوط الآن.", "أعد ربط المصرف من صفحة الربط المصرفي ثم حاول مجددًا."),
-  "bank_feed_consent_failed": e("لم يقبل المصرف أو المزوّد الربط.", "اربط المصرف مجددًا وأكمل كل خطوة يطلبها المصرف."),
-  "bank_feed_provider_unavailable": e("تعذّر الوصول إلى مزوّد الربط المصرفي أو لم يؤكّد بعد.", RETRY),
-  "bank_feed_account_unknown": e("لم يعد المصرف يعرض هذا الحساب في هذا الاتصال.", "أعد تحميل حسابات الاتصال واختر مجددًا."),
-  "bank_feed_currency_mismatch": e("حساب المصرف وحسابك المصرفي بعملتين مختلفتين.", "اربطه بحساب مصرفي بالعملة نفسها."),
-  "bank_feed_account_mismatch": e("رقم حساب المصرف لا يطابق معرّف الحساب في حسابك المصرفي.", "اربط الحساب الصحيح، أو صحّح معرّف الحساب في الحساب المصرفي."),
-  "bank_feed_account_identifier_unset": e("لا يحمل حسابك المصرفي معرّف حساب (IBAN أو رقم حساب) يُقارن به حساب المصرف.", "اضبط معرّف الحساب في الحساب المصرفي ثم اربط مجددًا."),
-  "bank_feed_bank_account_linked": e("هذا الحساب المصرفي يستقبل الحركات من ربط مصرفي آخر.", "ألغِ الربط الآخر أولًا، أو اختر حسابًا مصرفيًا مختلفًا."),
-  "bank_feed_account_linked": e("هذا الحساب لدى المصرف مربوط بأحد حساباتك المصرفية.", "ألغِ ربطه أولًا إن أردت نقله."),
-  "bank_feed_link_unknown": e("هذا الحساب المربوط غير موجود أو لا يمكنك رؤيته.", "أعد تحميل صفحة الربط المصرفي."),
-  "bank_feed_sync_in_progress": e("تجري مزامنة هذا الحساب الآن.", "انتظر دقيقة ثم أعد تحميل صفحة الربط المصرفي."),
+  bank_feeds_unavailable: e("الربط المصرفي غير مفعّل في هذا النشر.", DEPLOYMENT),
+  bank_feed_provider_unknown: e(
+    "مزوّد الربط المصرفي هذا غير مُعدّ في هذا النشر.",
+    "اختر أحد المزوّدين المعروضين، أو أبلغ مشغّل المنصة.",
+  ),
+  bank_feed_source_invalid: badInput("بيانات الربط المصرفي غير مكتملة أو غير صالحة."),
+  bank_feed_connection_unknown: e(
+    "هذا الاتصال المصرفي غير موجود أو لا يمكنك رؤيته.",
+    "أعد تحميل صفحة الربط المصرفي.",
+  ),
+  bank_feed_connection_not_pending: e(
+    "هذا الاتصال المصرفي لا ينتظر الإكمال.",
+    "أعد تحميل صفحة الربط المصرفي لترى حالته الحالية.",
+  ),
+  bank_feed_connection_not_active: e(
+    "هذا الاتصال المصرفي غير مربوط الآن.",
+    "أعد ربط المصرف من صفحة الربط المصرفي ثم حاول مجددًا.",
+  ),
+  bank_feed_consent_failed: e(
+    "لم يقبل المصرف أو المزوّد الربط.",
+    "اربط المصرف مجددًا وأكمل كل خطوة يطلبها المصرف.",
+  ),
+  bank_feed_provider_unavailable: e("تعذّر الوصول إلى مزوّد الربط المصرفي أو لم يؤكّد بعد.", RETRY),
+  bank_feed_account_unknown: e(
+    "لم يعد المصرف يعرض هذا الحساب في هذا الاتصال.",
+    "أعد تحميل حسابات الاتصال واختر مجددًا.",
+  ),
+  bank_feed_currency_mismatch: e(
+    "حساب المصرف وحسابك المصرفي بعملتين مختلفتين.",
+    "اربطه بحساب مصرفي بالعملة نفسها.",
+  ),
+  bank_feed_account_mismatch: e(
+    "رقم حساب المصرف لا يطابق معرّف الحساب في حسابك المصرفي.",
+    "اربط الحساب الصحيح، أو صحّح معرّف الحساب في الحساب المصرفي.",
+  ),
+  bank_feed_account_identifier_unset: e(
+    "لا يحمل حسابك المصرفي معرّف حساب (IBAN أو رقم حساب) يُقارن به حساب المصرف.",
+    "اضبط معرّف الحساب في الحساب المصرفي ثم اربط مجددًا.",
+  ),
+  bank_feed_bank_account_linked: e(
+    "هذا الحساب المصرفي يستقبل الحركات من ربط مصرفي آخر.",
+    "ألغِ الربط الآخر أولًا، أو اختر حسابًا مصرفيًا مختلفًا.",
+  ),
+  bank_feed_account_linked: e(
+    "هذا الحساب لدى المصرف مربوط بأحد حساباتك المصرفية.",
+    "ألغِ ربطه أولًا إن أردت نقله.",
+  ),
+  bank_feed_link_unknown: e(
+    "هذا الحساب المربوط غير موجود أو لا يمكنك رؤيته.",
+    "أعد تحميل صفحة الربط المصرفي.",
+  ),
+  bank_feed_sync_in_progress: e(
+    "تجري مزامنة هذا الحساب الآن.",
+    "انتظر دقيقة ثم أعد تحميل صفحة الربط المصرفي.",
+  ),
   // Bank statements (ADR-0504).
-  "bank_statements_unavailable": e(
+  bank_statements_unavailable: e(
     "كشوف الحساب البنكية غير متاحة على هذا الخادم الآن.",
     "حاول مجددًا بعد دقيقة؛ وإن استمر ذلك فاسأل المسؤول.",
   ),
-  "bank_statement_unreadable": e(
+  bank_statement_unreadable: e(
     "تعذّرت قراءة ملف الكشف، فلم يُستورد شيء.",
     "تحقق من الصيغة التي اخترتها. في CSV يجب أن تكون التواريخ بصيغة YYYY-MM-DD وأن تستخدم المبالغ النقطة للكسور العشرية.",
   ),
-  "bank_account_unknown": e("هذا الحساب البنكي غير موجود أو لا يمكنك رؤيته.", "اختر حسابًا بنكيًا من القائمة."),
-  "bank_account_mismatch": e(
+  bank_account_unknown: e(
+    "هذا الحساب البنكي غير موجود أو لا يمكنك رؤيته.",
+    "اختر حسابًا بنكيًا من القائمة.",
+  ),
+  bank_account_mismatch: e(
     "الكشف يخص حسابًا بنكيًا غير الذي اخترته.",
     "اختر الحساب الذي ينتمي إليه الكشف.",
   ),
-  "bank_statement_currency_mismatch": e(
+  bank_statement_currency_mismatch: e(
     "في الكشف أسطر بعملة تختلف عن عملة الحساب البنكي.",
     "استورده إلى الحساب المحتفظ به بتلك العملة.",
   ),
-  "bank_line_not_found": e("سطر كشف الحساب هذا غير موجود أو لا يمكنك رؤيته.", "أعد تحميل الصفحة البنكية."),
-  "bank_line_already_matched": e(
+  bank_line_not_found: e(
+    "سطر كشف الحساب هذا غير موجود أو لا يمكنك رؤيته.",
+    "أعد تحميل الصفحة البنكية.",
+  ),
+  bank_line_already_matched: e(
     "هذا السطر البنكي مسجّل بدفعة بالفعل.",
     "افتح تلك الدفعة إن كانت خاطئة؛ واستردها للتراجع عن المطابقة.",
   ),
-  "bank_match_document_unknown": e("هذه الفاتورة أو فاتورة المورد غير موجودة أو لا يمكنك رؤيتها.", "اختر أحد الاقتراحات."),
-  "bank_match_amount_differs": e(
+  bank_match_document_unknown: e(
+    "هذه الفاتورة أو فاتورة المورد غير موجودة أو لا يمكنك رؤيتها.",
+    "اختر أحد الاقتراحات.",
+  ),
+  bank_match_amount_differs: e(
     "المستند لا يستحق عليه بالضبط ما تبقى من هذا السطر بعملته، أو أن اتجاه السطر لا يناسبه.",
     "اختر أحد الاقتراحات، أو قسّم السطر يدويًا.",
   ),
-  "bank_line_mismatch": e(
+  bank_line_mismatch: e(
     "الدفعة التي تسجّل سطرًا بنكيًا يجب أن تكون بعملة السطر واتجاهه، وأن تنقل مبلغًا نقديًا.",
     "صحّح الدفعة لتناسب السطر البنكي، أو أزل السطر منها.",
   ),
-  "bank_line_overallocated": e(
+  bank_line_overallocated: e(
     "مجموع النقد في الدفعات التي تسجّل هذا السطر البنكي سيتجاوز مبلغ السطر.",
     "خفّض مبلغ هذه الدفعة، أو سجّل رسومها، ليكون مجموع دفعات السطر لا يتجاوز السطر.",
   ),
-  "bank_allocation_invalid": e(
+  bank_allocation_invalid: e(
     "لا يمكن تسجيل التقسيم كما هو: أحد المستندات من نوع خاطئ، أو مكرر، أو خُصص له أكثر مما يستحق.",
     "راجع كل مستند ومبلغ، واجعل الرسوم أقل من أكبر مبلغ في المقبوضات.",
   ),
-  "bank_allocation_exceeds_line": e(
+  bank_allocation_exceeds_line: e(
     "يسجّل التقسيم نقدًا أكثر مما تبقى من السطر البنكي.",
     "خفّض المبالغ، أو أضف رسوم البنك إن وصل التحويل ناقصًا.",
   ),
-  "settlement_cash_unidentified": e(
+  settlement_cash_unidentified: e(
     "قيد تسوية الدفعة لا يحتوي على سطر نقدية واحد بالضبط، فتعذّر نقل نقدها إلى حساب الأستاذ الخاص بالحساب البنكي.",
     "راجع قيد تسوية الدفعة؛ وإن عُدّل أو رُحّل يدويًا فصحّحه، ثم اربط الدفعة مجددًا.",
   ),
-  "payment_bank_line_invalid": e(
+  payment_bank_line_invalid: e(
     "لا يمكن تسجيل هذه الحصة من الدفعة كما هي.",
     "الحصة تذكر دفعة مسودة أو معلّقة أو مكتملة، وسطرًا بنكيًا غير الذي تذكره الدفعة نفسها، ومبلغًا موجبًا.",
   ),
-  "payment_bank_line_fixed": e(
+  payment_bank_line_fixed: e(
     "الدفعة مكتملة أو مستردة، فلا يمكن تغيير الأسطر البنكية التي تسجّلها أو حذفها.",
     "إن أُعيد المبلغ فاسترد الدفعة، وإلا فسجّل بقيتها على سطر آخر.",
   ),
-  "payment_bank_lines_exceed_payment": e(
+  payment_bank_lines_exceed_payment: e(
     "مجموع النقد في الأسطر البنكية التي تسجّل هذه الدفعة سيتجاوز ما نقلته الدفعة.",
     "سجّل حصة أصغر على هذا السطر، أو صحّح مبلغ الدفعة أو رسومها أولًا.",
   ),
-  "bank_shares_not_served": e(
+  bank_shares_not_served: e(
     "هذه الدفعة لا تناسب السطر كاملة، ولا تملك مساحة العمل هذه طريقة لتسجيل جزء من دفعة على سطر.",
     "اطلب من المسؤول تحديث تصميم مساحة العمل، أو سجّل الدفعة على سطر تناسبه.",
   ),
-  "bank_link_payment_unknown": e(
+  bank_link_payment_unknown: e(
     "لا توجد دفعة بهذا المعرّف متاحة لك.",
     "اختر دفعة من القائمة المقترحة لهذا السطر البنكي، أو تحقق من أنك تستطيع قراءة الدفعات.",
   ),
-  "bank_payment_already_linked": e(
+  bank_payment_already_linked: e(
     "هذه الدفعة تسجّل هذا السطر بالفعل، أو أن كل نقدها مسجّل على أسطر أخرى.",
     "اختر دفعة لها نقد لم يُسجَّل على سطر بعد. وإن كانت دفعة مسودة أو معلّقة على السطر الخطأ فأزل تلك الحصة أو امسح السطر من الدفعة أولًا؛ أما أسطر الدفعة المكتملة فلا يمكن تغييرها.",
   ),
-  "bank_spread_invalid": e(
+  bank_spread_invalid: e(
     "لا يمكن تسجيل هذا التوزيع كما هو.",
     "اذكر كل سطر مرة واحدة، وكلٌّ بعملة الدفعة واتجاهها (مقبوضات لدفعة مستلمة، ومدفوعات لدفعة مرسلة)، وبمبلغ موجب.",
   ),
-  "bank_spread_exceeds_payment": e(
+  bank_spread_exceeds_payment: e(
     "مجموع الأسطر في التوزيع يتجاوز نقد الدفعة الذي لم يُسجَّل على سطر بعد.",
     "سجّل مبالغ أصغر، أو استبعد سطرًا وطابقه على حدة.",
   ),
   // ── E-invoicing (ADR-0530, ADR-0531) ── begin
-  "einvoicing_unavailable": unavailable("الفوترة الإلكترونية"),
-  "einvoice_unit_absent": e(
+  einvoicing_unavailable: unavailable("الفوترة الإلكترونية"),
+  einvoice_unit_absent: e(
     "ليس لمساحة العمل هذه وحدة فوترة إلكترونية نشطة، فلا يمكن إصدار أي فاتورة إلكترونية.",
     `اطلب من ${OPERATOR} تسجيل وحدة لدى هيئة الزكاة والضريبة والجمارك (زاتكا) أو تسجيل مزوّد الخدمة المعتمد في الإمارات عبر الأمر 'operate-server einvoice'.`,
   ),
-  "einvoice_unit_not_ready": e(
+  einvoice_unit_not_ready: e(
     "وحدة الفوترة الإلكترونية غير جاهزة للتوقيع: فهي لا تحمل شهادة إنتاج بعد.",
     `اطلب من ${OPERATOR} إكمال تسجيل الوحدة.`,
   ),
-  "einvoice_rejected": e(
+  einvoice_rejected: e(
     "رفضت الجهة الضريبية هذه الفاتورة الإلكترونية، ورسائلها معروضة على الفاتورة.",
     "صحّح الفاتورة وفق ما تذكره الرسائل ثم أصدرها مجددًا. وإن كانت قد أُرسلت، فأصدر إشعارًا دائنًا ثم فاتورة جديدة.",
   ),
-  "einvoice_state_unsupported": e(
+  einvoice_state_unsupported: e(
     "الفاتورة في هذه الحالة لا تُصدر إلكترونيًا.",
     "أصدر فاتورة في حالة مسودة أو مُرسلة أو متأخرة أو مدفوعة.",
   ),
-  "einvoice_invoice_incomplete": e("ليس للفاتورة رقم أو تاريخ إصدار.", "حدد الاثنين ثم أصدرها مجددًا."),
-  "einvoice_currency_unsupported": e(
+  einvoice_invoice_incomplete: e(
+    "ليس للفاتورة رقم أو تاريخ إصدار.",
+    "حدد الاثنين ثم أصدرها مجددًا.",
+  ),
+  einvoice_currency_unsupported: e(
     "تُصدر الفاتورة الإلكترونية هنا بالعملة المحلية فقط (الريال السعودي في السعودية، والدرهم في الإمارات).",
     "أصدر الفاتورة بالعملة المحلية.",
   ),
-  "einvoice_no_lines": e("ليس للفاتورة أسطر، فلا يوجد ما تذكره.", "أضف أسطرها ثم أصدرها."),
-  "einvoice_too_many_lines": e(
+  einvoice_no_lines: e("ليس للفاتورة أسطر، فلا يوجد ما تذكره.", "أضف أسطرها ثم أصدرها."),
+  einvoice_too_many_lines: e(
     "تحمل الفاتورة أسطرًا أكثر مما تتسع له فاتورة إلكترونية واحدة.",
     "قسّمها إلى عدة فواتير.",
   ),
-  "einvoice_credit_reference_required": e(
+  einvoice_credit_reference_required: e(
     "يجب أن يذكر الإشعار الدائن الفاتورة التي يُصدر عنها.",
     "اجعل حقل «إشعار دائن عن» يشير إلى الفاتورة الأصلية.",
   ),
-  "einvoice_credit_reason_required": e(
+  einvoice_credit_reason_required: e(
     "يجب أن يذكر الإشعار الدائن سبب إصداره.",
     "اكتب السبب في ملاحظات الإشعار الدائن.",
   ),
-  "einvoice_debit_reference_required": e(
+  einvoice_debit_reference_required: e(
     "يجب أن يذكر الإشعار المدين الفاتورة التي يضيف إليها المبلغ.",
     "اختر تلك الفاتورة في حقل «إشعار مدين عن الفاتورة» ثم أصدره مرة أخرى.",
   ),
-  "einvoice_debit_reason_required": e(
+  einvoice_debit_reason_required: e(
     "يجب أن يذكر الإشعار المدين سبب إصداره.",
     "اكتب السبب في ملاحظات الإشعار المدين.",
   ),
-  "einvoice_debit_note_unsupported": e(
+  einvoice_debit_note_unsupported: e(
     "لا يمكن إصدار إشعار مدين إلكترونيًا في الإمارات: صيغة الإمارات (PINT AE) تشمل الفواتير والإشعارات الدائنة ولا تشمل الإشعار المدين.",
     "سجّل المبلغ الإضافي كفاتورة عادية واختر الفاتورة الأصلية في حقل «الفاتورة السابقة»؛ فالفاتورة الإلكترونية تذكرها بوصفها الفاتورة التي تليها.",
   ),
-  "einvoice_preceding_invoice_not_issued": e(
+  einvoice_preceding_invoice_not_issued: e(
     "الفاتورة التي تلحق بها هذه الفاتورة لم تصدر بعد، أو رُفضت فاتورتها الإلكترونية، فلا يمكن ذكرها فاتورةً سابقة.",
     "أصدر تلك الفاتورة (وفاتورتها الإلكترونية) أولًا، أو امسح حقل «الفاتورة السابقة».",
   ),
-  "debit_note_reference_required": e(
+  debit_note_reference_required: e(
     "يجب أن يذكر الإشعار المدين الفاتورة التي يضيف إليها المبلغ.",
     "اختر تلك الفاتورة في حقل «إشعار مدين عن الفاتورة».",
   ),
-  "debit_note_reference_unexpected": e(
+  debit_note_reference_unexpected: e(
     "لا يذكر فاتورةً في حقل «إشعار مدين عن الفاتورة» إلا الإشعار المدين.",
     "امسح الحقل، أو اجعل نوع المستند إشعارًا مدينًا.",
   ),
-  "debit_note_reference_invalid": e(
+  debit_note_reference_invalid: e(
     "لا يمكن لهذا الإشعار المدين تعديل الفاتورة التي يذكرها، والرد يوضح السبب.",
     "اذكر فاتورة صادرة (ليست مسودة ولا ملغاة ولا إشعارًا دائنًا أو مدينًا) للعميل نفسه وبالعملة نفسها.",
   ),
-  "preceding_invoice_unexpected": e(
+  preceding_invoice_unexpected: e(
     "لا يذكر الفاتورة التي يلحق بها إلا الفاتورة العادية؛ أما الإشعار الدائن أو المدين فيذكر فاتورته الأصلية في حقله الخاص.",
     "امسح حقل «الفاتورة السابقة»، أو استخدم حقل «إشعار دائن عن الفاتورة» أو «إشعار مدين عن الفاتورة».",
   ),
-  "preceding_invoice_self": e("لا يمكن أن تلحق الفاتورة بنفسها.", "اختر في حقل «الفاتورة السابقة» الفاتورة الأسبق التي تلحق بها هذه الفاتورة."),
-  "preceding_invoice_unknown": e(
+  preceding_invoice_self: e(
+    "لا يمكن أن تلحق الفاتورة بنفسها.",
+    "اختر في حقل «الفاتورة السابقة» الفاتورة الأسبق التي تلحق بها هذه الفاتورة.",
+  ),
+  preceding_invoice_unknown: e(
     "الفاتورة المذكورة فاتورةً سابقة غير موجودة في مساحة العمل هذه.",
     "اختر فاتورة موجودة في حقل «الفاتورة السابقة».",
   ),
-  "preceding_invoice_not_an_invoice": e(
+  preceding_invoice_not_an_invoice: e(
     "يجب أن تكون الفاتورة السابقة فاتورة عادية، لا إشعارًا دائنًا ولا مدينًا.",
     "اختر الفاتورة الأصلية في حقل «الفاتورة السابقة».",
   ),
-  "preceding_invoice_not_issued": e(
+  preceding_invoice_not_issued: e(
     "الفاتورة السابقة لم تصدر بعد (ما زالت مسودة) أو أُلغيت.",
     "أرسل تلك الفاتورة أولًا، أو اختر فاتورة صادرة في حقل «الفاتورة السابقة».",
   ),
-  "preceding_invoice_customer_differs": e(
+  preceding_invoice_customer_differs: e(
     "الفاتورة السابقة تخص عميلًا آخر.",
     "اختر فاتورة لهذا العميل، أو غيّر العميل ليطابقها.",
   ),
-  "preceding_invoice_currency_differs": e(
+  preceding_invoice_currency_differs: e(
     "الفاتورة السابقة بعملة مختلفة.",
     "استخدم عملة الفاتورة السابقة، أو اختر فاتورة بهذه العملة.",
   ),
-  "einvoice_seller_incomplete": e(
+  einvoice_seller_incomplete: e(
     "بيانات الفوترة الإلكترونية لشركتكم غير مكتملة، والرد يذكر الحقول الناقصة.",
     "أكملها في الإعدادات (الرقم الضريبي، والتسجيل، والعنوان الوطني).",
   ),
-  "einvoice_buyer_incomplete": e(
+  einvoice_buyer_incomplete: e(
     "حساب العميل ينقصه بيانات يجب أن تذكرها الفاتورة الإلكترونية، والرد يسمّيها.",
     "أكمل عنوان العميل في الحساب (والإمارة، في الإمارات).",
   ),
-  "einvoice_amount_unreadable": e(
+  einvoice_amount_unreadable: e(
     "تعذّرت قراءة أحد المبالغ في الفاتورة أو في أحد أسطرها كرقم.",
     "صحّح الرقم.",
   ),
-  "einvoice_tax_code_unreadable": e("يذكر أحد الأسطر رمزًا ضريبيًا تعذّرت قراءته.", "تحقق من الرمز الضريبي للسطر."),
-  "einvoice_vat_category_required": e(
+  einvoice_tax_code_unreadable: e(
+    "يذكر أحد الأسطر رمزًا ضريبيًا تعذّرت قراءته.",
+    "تحقق من الرمز الضريبي للسطر.",
+  ),
+  einvoice_vat_category_required: e(
     "يجب أن يوضح السطر الخاضع لنسبة صفرية أو المعفى أو الخارج عن النطاق فئته، مع سبب الإعفاء.",
     "حدد في السطر رمزًا ضريبيًا يحمل فئة ضريبة القيمة المضافة (Z أو E أو O) ورمز الإعفاء.",
   ),
-  "einvoice_vat_category_unsupported": e(
+  einvoice_vat_category_unsupported: e(
     "فئة ضريبة القيمة المضافة في أحد الأسطر لا تستطيع الفاتورة الإلكترونية لهذا البلد ذكرها (مثل الاحتساب العكسي الإماراتي في فاتورة سعودية).",
     "استخدم رمزًا ضريبيًا مخصصًا لهذا البلد.",
   ),
-  "einvoice_line_classification_required": e(
+  einvoice_line_classification_required: e(
     "تصنّف الفاتورة الإلكترونية الإماراتية كل سطر إلى سلع أو خدمات، مع رمزه.",
     "حدد لكل سطر نوع البند ورمز النظام المنسّق (للسلع) أو رمز محاسبة الخدمة (للخدمات).",
   ),
-  "einvoice_totals_mismatch": e(
+  einvoice_totals_mismatch: e(
     "إجماليات الفاتورة تختلف عن مجموع أسطرها، ويجب أن تذكر الفاتورة الإلكترونية ما يُقيَّد في الدفاتر.",
     "صحّح الأسطر أو الإجماليات حتى تتطابق، ثم أصدرها مجددًا.",
   ),
-  "einvoice_invalid": e(
+  einvoice_invalid: e(
     "الفاتورة الإلكترونية ستخالف قواعد الجهة الضريبية، والرد يسرد كل قاعدة منها.",
     "صحّح الفاتورة وفق ما تقوله القواعد، ثم أصدرها مجددًا.",
   ),
-  "einvoice_issue_in_progress": e("طلب آخر يُصدر هذه الفاتورة الآن.", RETRY),
-  "einvoice_document_not_found": e(
+  einvoice_issue_in_progress: e("طلب آخر يُصدر هذه الفاتورة الآن.", RETRY),
+  einvoice_document_not_found: e(
     "لا يوجد مستند فاتورة إلكترونية كهذا.",
     "افتح الفاتورة ونزّل المستند من لوحة الفاتورة الإلكترونية الخاصة بها.",
   ),
-  "einvoice_issue_required": e(
+  einvoice_issue_required: e(
     "تُصدر مساحة العمل هذه فواتيرها إلكترونيًا، فتُرسل الفاتورة بإصدار فاتورتها الإلكترونية.",
     "استخدم «إصدار الفاتورة الإلكترونية والإرسال» في الفاتورة بدل إجراء الإرسال.",
   ),
-  "einvoice_clearance_pending": e(
+  einvoice_clearance_pending: e(
     "لا تُرسل هذه الفاتورة إلا بعد قبول الجهة الضريبية لفاتورتها الإلكترونية (اعتماد زاتكا للفاتورة السعودية القياسية، وتحقق مصلحة الضرائب للمستند المصري)، ولم يحدث ذلك بعد.",
     "استخدم «إعادة المحاولة» في لوحة الفاتورة الإلكترونية للفاتورة.",
   ),
-  "einvoice_void_refused": e(
+  einvoice_void_refused: e(
     "لا يمكن إلغاء فاتورة صدرت إلكترونيًا: فالجهة الضريبية تحتفظ بها بالفعل.",
     "أصدر إشعارًا دائنًا يذكرها، ثم أصدر الإشعار الدائن إلكترونيًا.",
   ),
-  "einvoice_document_frozen": e(
+  einvoice_document_frozen: e(
     "صدرت هذه الفاتورة إلكترونيًا، وفاتورتها الإلكترونية تذكر أرقامها كما وُقّعت.",
     "صحّحها بإشعار دائن بدل تعديلها.",
   ),
   // ── E-invoicing ── end
   // ── E-invoicing, Egypt (ADR-0545) ──
-  "einvoice_eta_tax_type_required": e(
+  einvoice_eta_tax_type_required: e(
     "رمز الضريبة في أحد السطور لا يذكر نوع ضريبة مصلحة الضرائب ونوعها الفرعي، فلا يمكن للفاتورة الإلكترونية المصرية بيان الضريبة.",
     "حدّد «نوع ضريبة مصلحة الضرائب» و«النوع الفرعي» في رمز الضريبة (T1 مع نوع فرعي V لضريبة القيمة المضافة، وT4 مع نوع فرعي W للخصم من المنبع)، ثم أصدرها مرة أخرى.",
   ),
-  "einvoice_eta_tax_type_unsupported": e(
+  einvoice_eta_tax_type_unsupported: e(
     "تحسب مساحة العمل هذه ضريبة القيمة المضافة (T1) والخصم من المنبع (T4) فقط، ورمز الضريبة في أحد السطور يذكر نوعًا آخر.",
     "استخدم في هذه الفاتورة رمز ضريبة مربوطًا بـ T1 أو T4؛ لا تُحسب أنواع الضرائب الأخرى بعد.",
   ),
-  "einvoice_line_item_code_required": e(
+  einvoice_line_item_code_required: e(
     "يجب أن يحمل كل سطر في الفاتورة الإلكترونية المصرية رمز الصنف المسجّل (GS1 أو EGS) ونوع الرمز ووحدة القياس.",
     "املأ نوع رمز الصنف ورمز الصنف ووحدة القياس في كل سطر، ثم أصدرها مرة أخرى.",
   ),
-  "einvoice_issue_date_in_future": e(
+  einvoice_issue_date_in_future: e(
     "ترفض مصلحة الضرائب المستند المؤرخ في المستقبل، وتاريخ إصدار هذه الفاتورة بعد اليوم بتوقيت القاهرة.",
     "صحّح تاريخ الإصدار، أو أصدرها في ذلك اليوم.",
   ),
-  "einvoice_reference_not_valid": e(
+  einvoice_reference_not_valid: e(
     "يجب أن يشير الإشعار الدائن أو المدين إلى فاتورة اعتمدتها مصلحة الضرائب، والفاتورة الإلكترونية للفاتورة الأصلية ليست معتمدة بعد.",
     "انتظر حتى تُعتمد الفاتورة الإلكترونية للفاتورة الأصلية لدى مصلحة الضرائب، ثم أصدر الإشعار.",
   ),
-  "einvoice_signature_invalid": e(
+  einvoice_signature_invalid: e(
     "لم يُتحقق من توقيع المستند، أو وُقّع بشهادة ممول آخر، فلم يُصدر.",
     "راجع شهادة التوقيع في وحدة الفوترة الإلكترونية وخدمة التوقيع؛ ويمكن للمسؤول إعادة التسجيل.",
   ),
-  "einvoice_signer_unreachable": e("تعذّر الوصول إلى خدمة التوقيع التي تحمل ختم الفاتورة الإلكترونية.", RETRY),
-  "einvoice_cancel_refused": e(
+  einvoice_signer_unreachable: e(
+    "تعذّر الوصول إلى خدمة التوقيع التي تحمل ختم الفاتورة الإلكترونية.",
+    RETRY,
+  ),
+  einvoice_cancel_refused: e(
     "رفضت مصلحة الضرائب إلغاء المستند؛ ويذكر الرد سبب الرفض (مثل انقضاء مهلة الإلغاء، أو وجود إشعار ما زال يشير إليه).",
     "إن كان إشعار دائن يشير إليه فألغِه أولًا؛ وبعد انقضاء المهلة صحّحه بإشعار دائن بدلًا من الإلغاء.",
   ),
-  "einvoice_authority_unreachable": e("تعذّر الوصول إلى مصلحة الضرائب لإلغاء المستند، فلم يُلغَ شيء.", RETRY),
-  "einvoice_cancel_reason_required": e(
+  einvoice_authority_unreachable: e(
+    "تعذّر الوصول إلى مصلحة الضرائب لإلغاء المستند، فلم يُلغَ شيء.",
+    RETRY,
+  ),
+  einvoice_cancel_reason_required: e(
     "تحتاج مصلحة الضرائب إلى سبب لإلغاء المستند.",
     "اكتب سبب الإلغاء، ثم ألغِ مرة أخرى.",
   ),
   // ── Received supplier e-invoices (ADR-0577) ── begin
-  "received_einvoice_request_invalid": e(
+  received_einvoice_request_invalid: e(
     "الملف المرفوع ليس فاتورة إلكترونية واحدة، أو حدّد الطلب شيئًا لا يمكن اختياره.",
     "اختر ملف XML أو JSON الخاص بالمورّد مرة أخرى. لا يمكن اختيار إلا المورّد، وتاريخ الاستحقاق إن لم يكن مذكورًا، وصنف كل سطر ورمزه الضريبي؛ أما المبالغ فتؤخذ من المستند.",
   ),
-  "received_einvoice_unreadable": e(
+  received_einvoice_unreadable: e(
     "الملف ليس مستند XML أو JSON يقرؤه هذا النظام. تُرفض الملفات التي تحوي تعريف DTD أو تعريفات كيانات أو أقسام CDATA أو تعليمات معالجة حفاظًا على الأمان.",
     "اطلب من المورّد ملف الفاتورة الإلكترونية كما صدر تمامًا (لا ملف PDF ولا نسخة أعيد حفظها).",
   ),
-  "received_einvoice_too_large": e("الملف أكبر من 2 ميغابايت، وهو الحد الذي يُقرأ.", "اطلب من المورّد ملف الفاتورة الإلكترونية نفسه؛ فالفاتورة الإلكترونية أصغر من ذلك بكثير."),
-  "received_einvoice_format_unknown": e(
+  received_einvoice_too_large: e(
+    "الملف أكبر من 2 ميغابايت، وهو الحد الذي يُقرأ.",
+    "اطلب من المورّد ملف الفاتورة الإلكترونية نفسه؛ فالفاتورة الإلكترونية أصغر من ذلك بكثير.",
+  ),
+  received_einvoice_format_unknown: e(
     "الملف ليس فاتورة إلكترونية سعودية (زاتكا) ولا إماراتية (PINT AE) ولا مصرية (منظومة الفاتورة الإلكترونية).",
     "تأكد من أنك اخترت ملف الفاتورة الإلكترونية. لأي نوع آخر من الفواتير استخدم «قراءة فاتورة» أو أدخلها يدويًا.",
   ),
-  "received_einvoice_incomplete": e(
+  received_einvoice_incomplete: e(
     (fields) =>
       `لا تذكر الفاتورة الإلكترونية أمرًا تحتاجه فاتورة المشتريات${Array.isArray(fields["missing"]) ? `: ${(fields["missing"] as unknown[]).join("، ")}` : ""}.`,
     "اطلب من المورّد فاتورة إلكترونية كاملة، أو أدخل الفاتورة يدويًا.",
   ),
-  "received_einvoice_too_many_lines": e("في الفاتورة الإلكترونية أكثر من 500 سطر.", "أدخل الفاتورة يدويًا، أو اطلب من المورّد تقسيم الفاتورة."),
-  "received_einvoice_buyer_unknown": e(
+  received_einvoice_too_many_lines: e(
+    "في الفاتورة الإلكترونية أكثر من 500 سطر.",
+    "أدخل الفاتورة يدويًا، أو اطلب من المورّد تقسيم الفاتورة.",
+  ),
+  received_einvoice_buyer_unknown: e(
     "لم يُضبط الرقم الضريبي لهذه المساحة (أو رقم التسجيل المصري)، فلا يمكن التحقق من المشتري في الفاتورة الإلكترونية.",
     `اطلب من ${ADMIN} ضبطه من الإدارة ← الإعدادات ← الفوترة الإلكترونية.`,
   ),
-  "received_einvoice_buyer_mismatch": e(
+  received_einvoice_buyer_mismatch: e(
     "الفاتورة الإلكترونية ليست موجّهة إلى هذه الشركة: الرقم الضريبي للمشتري فيها ليس رقم هذه المساحة، أو لا تذكر مشتريًا.",
     "تأكد من أن المورّد أصدر الفاتورة للشركة الصحيحة، وإلا فاطلب منه فاتورة إلكترونية مصحَّحة.",
   ),
-  "received_einvoice_integrity_failed": e(
+  received_einvoice_integrity_failed: e(
     "فشل فحص يثبت أن الفاتورة الإلكترونية هي التي أصدرها المورّد: غُيّر محتواها بعد التوقيع، أو لا يطابق توقيعها أو رمز الاستجابة السريعة، أو لا تتطابق مجاميعها.",
     "لا تسجّلها. اطلب من المورّد إرسال الفاتورة الإلكترونية مرة أخرى؛ والفحوص في الصفحة تبيّن أيها فشل.",
   ),
-  "received_einvoice_credit_note_unsupported": e(
+  received_einvoice_credit_note_unsupported: e(
     "المستند إشعار دائن من المورّد، ولا يمكن لفاتورة مشتريات أن تحمله.",
     "سجّل الإشعار الدائن يدويًا مقابل فاتورة المورّد الأصلية.",
   ),
-  "received_einvoice_finer_than_currency": e(
+  received_einvoice_finer_than_currency: e(
     "تذكر الفاتورة الإلكترونية مبالغ بكسور أدق مما تُدفع به عملتها (الفاتورة الإلكترونية المصرية تحمل خمس خانات عشرية)، فلا يمكن تسجيلها فاتورةَ مشتريات دون تغيير أرقامها.",
     "سجّل هذه الفاتورة يدويًا بالمبالغ التي تدفعها الشركة، واحتفظ بملف المورّد معها.",
   ),
-  "received_einvoice_duplicate": e(
+  received_einvoice_duplicate: e(
     "سُجّل مستند هذا المورّد بهذا الرقم فاتورةَ مشتريات من قبل.",
     "افتح الفاتورة الموجودة بدل تسجيلها مرة أخرى.",
   ),
-  "received_einvoice_not_found": e("لم تُسجّل فاتورة إلكترونية لهذه الفاتورة.", "أُدخلت هذه الفاتورة بطريقة أخرى؛ فلا توجد فاتورة إلكترونية أصلية لعرضها."),
-  "received_einvoice_unavailable": e("تعذّرت قراءة الفاتورة الإلكترونية أو تسجيلها الآن.", RETRY),
+  received_einvoice_not_found: e(
+    "لم تُسجّل فاتورة إلكترونية لهذه الفاتورة.",
+    "أُدخلت هذه الفاتورة بطريقة أخرى؛ فلا توجد فاتورة إلكترونية أصلية لعرضها.",
+  ),
+  received_einvoice_unavailable: e("تعذّرت قراءة الفاتورة الإلكترونية أو تسجيلها الآن.", RETRY),
   // ── Received supplier e-invoices ── end
   // ── Drug track-and-trace and pack serialisation (ADR-0543) ── begin
-  "pharma_serial_not_serialised": e(
+  pharma_serial_not_serialised: e(
     "هذا المنتج لا يُتتبَّع بالرقم التسلسلي للعبوة، فلا تُسجَّل عبواته واحدة واحدة.",
     "سجّل التشغيلة وحدها، أو اطلب من الشؤون التنظيمية جعل تتبع المنتج بالرقم التسلسلي.",
   ),
-  "pharma_serial_malformed": e(
+  pharma_serial_malformed: e(
     "هذا الرقم التسلسلي ليس رقمًا تسلسليًا صالحًا وفق GS1 (حتى 20 حرفًا أو رقمًا أو رمزًا من رموز GS1).",
     "امسح رمز DataMatrix على العبوة مجددًا، أو اكتب الرقم كما هو مطبوع تمامًا.",
   ),
-  "pharma_serial_lot_mismatch": e(
+  pharma_serial_lot_mismatch: e(
     "تشغيلة هذه العبوة ليست تشغيلة سطر الاستلام أو الشحن أو المرتجع الذي تُسجَّل عليه.",
     "سجّلها على سطر تشغيلتها.",
   ),
-  "pharma_serial_receipt_required": e(
+  pharma_serial_receipt_required: e(
     "يُسجَّل الرقم التسلسلي للعبوة أول مرة عند استلامها، على سطر استلام في إيصال استلام بضاعة مسودة.",
     "امسحها على الإيصال الذي وصلت معه.",
   ),
-  "pharma_serial_identity_fixed": e(
+  pharma_serial_identity_fixed: e(
     "لا يمكن تغيير منتج العبوة ولا رقمها التسلسلي ولا تشغيلتها ولا إيصالها بعد تسجيلها.",
     "إن سُجّلت خطأً فاحذفها من إيصال المسودة وامسحها مجددًا.",
   ),
-  "pharma_serial_not_removable": e(
+  pharma_serial_not_removable: e(
     "لا تُحذف إلا عبوة ما زالت متوقعة على إيصال مسودة، وهذه العبوة تحركت بعد ذلك.",
     "اتركها، وصحّح المخزون بمرتجع أو إتلاف إن كان خاطئًا.",
   ),
-  "pharma_serial_unknown": e(
+  pharma_serial_unknown: e(
     "هذا الرقم التسلسلي للعبوة غير مسجَّل في مساحة العمل هذه.",
     "تحقق من الرقم، أو استلم العبوة أولًا.",
   ),
-  "pharma_serial_not_available": e(
+  pharma_serial_not_available: e(
     "هذه العبوة ليست في المخزون في هذا المستودع، فلا يمكن انتقاؤها ولا صرفها ولا إتلافها هنا.",
     "امسح عبوة موجودة في المخزون هنا، أو تحقق من مكان هذه العبوة.",
   ),
-  "pharma_serial_already_registered": e(
+  pharma_serial_already_registered: e(
     "هذا الرقم التسلسلي للعبوة مسجَّل من قبل لهذا المنتج.",
     "تحقق مما إذا كانت العبوة قد مُسحت مرتين؛ فكل عبوة تُسجَّل مرة واحدة.",
   ),
-  "pharma_serial_return_mismatch": e(
+  pharma_serial_return_mismatch: e(
     "لم تُشحن هذه العبوة إلى هذا العميل من هذه التشغيلة، فلا يمكن أن تعود في هذا المرتجع.",
     "امسح فقط العبوات التي استلمها هذا العميل.",
   ),
-  "pharma_serial_movement_unsupported": e(
+  pharma_serial_movement_unsupported: e(
     "هذا النوع من حركات المخزون لا يحمل عبوات مسلسلة.",
     "استخدم إيصال استلام أو شحنة أو مرتجعًا أو إتلافًا للعبوات المسلسلة.",
   ),
-  "pharma_serial_document_locked": e(
+  pharma_serial_document_locked: e(
     "لا يمكن إضافة عبوات إلى مستند مرحَّل أو مشحون أو مُبتّ فيه ولا حذفها منه.",
     "صحّح ذلك بمرتجع أو إتلاف أو مستند جديد.",
   ),
-  "pharma_serials_exceed_allocation": e(
+  pharma_serials_exceed_allocation: e(
     "العبوات المسجلة أكثر من كمية السطر.",
     "احذف المسوحات الزائدة، أو ارفع كمية السطر.",
   ),
-  "pharma_serials_attached": e(
+  pharma_serials_attached: e(
     "على هذا السطر عبوات مسجلة، فلا يمكن تغيير تشغيلته ولا كميته ولا حذفه.",
     "احذف العبوات من السطر أولًا.",
   ),
-  "pharma_serials_not_captured": e(
+  pharma_serials_not_captured: e(
     "سوق هذا المنتج يشترط مسح كل عبوة، وعدد العبوات المسجلة لا يساوي الكمية.",
     "امسح كل عبوة على السطر قبل الترحيل أو الشحن.",
   ),
-  "pharma_serialisation_tracking_required": e(
+  pharma_serialisation_tracking_required: e(
     "السوق الذي يشترط تسلسل العبوات يتطلب تتبع المنتج بالرقم التسلسلي، مع طول البادئة الخاصة بالشركة في GS1.",
     "اجعل تتبع المنتج بالرقم التسلسلي وأدخل طول بادئة الشركة في GS1.",
   ),
-  "pharma_trace_location_required": e(
+  pharma_trace_location_required: e(
     "ليس لهذا المستودع رقم GLN مسجَّل، وهو ما تحتاجه جهة التتبع لتعرف أين العبوات.",
     "اطلب من الشؤون التنظيمية إضافة رقم GLN للمستودع ضمن مواقع التتبع.",
   ),
-  "pharma_trace_party_required": e(
+  pharma_trace_party_required: e(
     "ليس لهذا العميل أو المورّد رقم GLN مسجَّل، وهو ما تحتاجه جهة التتبع لأي نقل.",
     "اطلب من الشؤون التنظيمية إضافة رقم GLN لهم ضمن أطراف التتبع.",
   ),
-  "pharma_gln_invalid": e(
+  pharma_gln_invalid: e(
     "هذا ليس رقم موقع عالميًا GLN صالحًا من 13 خانة (خانة التحقق لا تطابق).",
     "انسخ رقم GLN كما هو في تسجيل GS1 تمامًا.",
   ),
-  "pharma_trace_party_ambiguous": e(
+  pharma_trace_party_ambiguous: e(
     "طرف التتبع يسمّي عميلًا أو مورّدًا، لا الاثنين معًا ولا أيًّا منهما.",
     "راجع ما أدخلته مقابل الرسالة أدناه ثم أرسله مجددًا.",
   ),
-  "pharma_receipt_not_reversible": e(
+  pharma_receipt_not_reversible: e(
     "تحرّك شيء استلمه إيصال الاستلام هذا منذ ترحيله — عبوة سُحبت أو شُحنت أو أُرجعت أو أُتلفت أو نُقلت، أو كرتونة أو منصة حُمّلت أو أُعيد تعبئتها — فلا يُلغى الإيصال.",
     "تراجع أولًا عن الحركة التي تسمّيها الرسالة (ألغِ السحب أو التحميل أو التعبئة أو أعد النقل)، ثم ألغِ الإيصال.",
   ),
-  "integration_body_invalid": e(
-    "تعذّرت قراءة بيانات الاتصال.",
-    "املأ النموذج من جديد واحفظه.",
-  ),
-  "integration_kind_invalid": e(
+  integration_body_invalid: e("تعذّرت قراءة بيانات الاتصال.", "املأ النموذج من جديد واحفظه."),
+  integration_kind_invalid: e(
     "هذا ليس نوع اتصال تتيحه مساحة العمل هذه.",
     "اختر خطّاف ويب أو Slack أو Microsoft Teams.",
   ),
-  "integration_events_invalid": e(
+  integration_events_invalid: e(
     "أحد الأحداث المختارة لا ترسله مساحة العمل هذه.",
     "اختر الأحداث من القائمة؛ ويحتاج الاتصال إلى حدث واحد على الأقل.",
   ),
-  "integration_unknown": e(
+  integration_unknown: e(
     "لا يوجد اتصال كهذا في مساحة العمل هذه.",
     "أعد تحميل القائمة؛ فلعلّه حُذف.",
   ),
-  "integration_not_webhook": e(
+  integration_not_webhook: e(
     "لا يملك سرّ توقيع إلا خطّاف الويب.",
     "لتغيير عنوان Slack أو Teams، احذف الاتصال ثم أضفه من جديد.",
   ),
-  "integration_delivery_not_requeueable": e(
+  integration_delivery_not_requeueable: e(
     "لا يُعاد إلا إرسال فشل أو أُسقط.",
     "انتظر حتى ينتهي؛ فالإرسال المعلَّق ما زال يُعاد.",
   ),
-  "integration_limit_reached": e(
+  integration_limit_reached: e(
     "بلغت مساحة العمل هذه أقصى عدد من الاتصالات.",
     "احذف اتصالًا لم تعد تستخدمه ثم أضف الجديد.",
   ),
-  "url_malformed": e(
-    "تعذّرت قراءة العنوان عنوانَ ويب.",
-    "الصق العنوان كاملًا بدءًا بـ https://.",
-  ),
-  "url_not_https": e(
+  url_malformed: e("تعذّرت قراءة العنوان عنوانَ ويب.", "الصق العنوان كاملًا بدءًا بـ https://."),
+  url_not_https: e(
     "لا تُقبل إلا العناوين الآمنة (https).",
     "استخدم عنوان https الخاص بالجهة المستقبِلة.",
   ),
-  "url_has_credentials": e(
+  url_has_credentials: e(
     "يُرفض العنوان الذي يحمل اسم مستخدم أو كلمة مرور.",
     "أزل اسم المستخدم وكلمة المرور من العنوان؛ فالجهة المستقبِلة تتحقق من التوقيع بدلًا منهما.",
   ),
-  "url_host_forbidden": e(
+  url_host_forbidden: e(
     "يشير العنوان إلى جهاز في شبكة خاصة لا شبكة عامة.",
     "استخدم العنوان العام للجهة المستقبِلة.",
   ),
-  "url_address_forbidden": e(
+  url_address_forbidden: e(
     "يشير العنوان إلى عنوان شبكة خاص أو محلي أو محجوز.",
     "استخدم العنوان العام للجهة المستقبِلة.",
   ),
-  "url_not_slack_webhook": e(
+  url_not_slack_webhook: e(
     "هذا ليس عنوان خطّاف وارد في Slack.",
     "أنشئ في Slack خطّافًا واردًا للقناة والصق عنوانه https://hooks.slack.com/services/….",
   ),
-  "url_not_teams_webhook": e(
+  url_not_teams_webhook: e(
     "هذا ليس عنوان خطّاف سير عمل في Microsoft Teams.",
     "أنشئ في Teams سير عمل ينشر في القناة عند وصول طلب خطّاف ويب، والصق عنوانه.",
   ),
-  "message_sender_body_invalid": e(
+  message_sender_body_invalid: e(
     "تعذّرت قراءة بيانات المرسِل.",
     "املأ كل حقل مطلوب ثم حاول مرة أخرى.",
   ),
-  "sender_mode_invalid": e(
-    "هذا ليس خيار إرسال تعرضه هذه الصفحة.",
-    "اختر أحد الخيارات المعروضة.",
-  ),
-  "sender_domain_invalid": e(
+  sender_mode_invalid: e("هذا ليس خيار إرسال تعرضه هذه الصفحة.", "اختر أحد الخيارات المعروضة."),
+  sender_domain_invalid: e(
     "هذا ليس اسم نطاق.",
     "أدخل نطاقًا مثل mail.example.com من دون http:// أو مسار.",
   ),
-  "sender_address_invalid": e(
+  sender_address_invalid: e(
     "العنوان ليس عنوان بريد إلكتروني بسيطًا ضمن النطاق الذي أدخلته.",
     "استخدم عنوانًا مثل notices@ متبوعًا بنطاقك.",
   ),
-  "sender_domain_reserved": e(
+  sender_domain_reserved: e(
     "هذا نطاق الإرسال الخاص بالمنصة، ولا يحق لأي شركة استخدامه.",
     "أدخل نطاقًا تملكه شركتك.",
   ),
-  "sender_domain_claimed": e(
+  sender_domain_claimed: e(
     "سبق أن طالبت شركة أخرى على هذه المنصة بهذا النطاق.",
     "إن كان النطاق لك فاطلب من مشغّل المنصة تحريره.",
   ),
-  "sender_domain_identity_exists": e(
+  sender_domain_identity_exists: e(
     "حساب البريد الخاص بالمنصة يضم هذا النطاق بالفعل، ولم تُضِفه هذه الشركة.",
     "اطلب من مشغّل المنصة إزالته من حساب البريد، ثم طالِب به من جديد.",
   ),
-  "sender_domain_change_requires_release": e(
+  sender_domain_change_requires_release: e(
     "سبق أن طالبت هذه الشركة بنطاق آخر.",
     "حرّر النطاق الحالي أولًا، ثم طالِب بالنطاق الجديد.",
   ),
-  "sender_domain_unknown": e(
-    "لم تطالب هذه الشركة بأي نطاق.",
-    "طالِب بنطاقك أولًا.",
-  ),
-  "sender_domain_unverified": e(
+  sender_domain_unknown: e("لم تطالب هذه الشركة بأي نطاق.", "طالِب بنطاقك أولًا."),
+  sender_domain_unverified: e(
     "لم يُتحقق من النطاق بعد.",
     "أضف سجلات DNS المعروضة في هذه الصفحة، وانتظر نشرها، ثم تحقق مرة أخرى.",
   ),
-  "platform_email_not_configured": e(
+  platform_email_not_configured: e(
     "لا ترسل هذه المنصة بريدًا إلكترونيًا، فلا يوجد حساب بريد للإرسال منه.",
     "اطلب من مشغّل المنصة إعداد إرسال البريد.",
   ),
-  "platform_sms_not_configured": e(
+  platform_sms_not_configured: e(
     "لا ترسل هذه المنصة رسائل نصية.",
     "اطلب من مشغّل المنصة إعداد الرسائل النصية.",
   ),
-  "email_provider_unavailable": e(
-    "لم يُكمل مزوّد البريد الطلب.",
-    "حاول مرة أخرى بعد بضع دقائق.",
-  ),
-  "sms_provider_unavailable": e(
-    "لم تُجب Twilio.",
-    "حاول مرة أخرى بعد بضع دقائق.",
-  ),
-  "message_sender_secret_unset": e(
+  email_provider_unavailable: e("لم يُكمل مزوّد البريد الطلب.", "حاول مرة أخرى بعد بضع دقائق."),
+  sms_provider_unavailable: e("لم تُجب Twilio.", "حاول مرة أخرى بعد بضع دقائق."),
+  message_sender_secret_unset: e(
     "لا تستطيع هذه المنصة حفظ رمز Twilio بأمان بعد.",
     "اطلب من مشغّل المنصة ضبط MESSAGE_SENDER_SECRET.",
   ),
-  "sender_phone_invalid": e(
+  sender_phone_invalid: e(
     "رقم الهاتف ليس بالصيغة الدولية.",
     "أدخله مع علامة + ورمز البلد، مثل +971501234567.",
   ),
-  "sender_account_sid_invalid": e(
+  sender_account_sid_invalid: e(
     "هذا ليس معرّف حساب Twilio.",
     "انسخ Account SID من لوحة Twilio؛ وهو يبدأ بـ AC.",
   ),
-  "sender_auth_token_invalid": e(
+  sender_auth_token_invalid: e(
     "هذا ليس رمز مصادقة Twilio.",
     "انسخ رمز المصادقة الخاص بالحساب من لوحة Twilio؛ ولا يُقبل هنا سرّ مفتاح API.",
   ),
-  "sender_subaccount_refused": e(
+  sender_subaccount_refused: e(
     "لم تقبل Twilio معرّف الحساب والرمز، أو أن الحساب غير نشط.",
     "تحقق من القيمتين في لوحة Twilio ثم حاول مرة أخرى.",
   ),
-  "sender_number_not_owned": e(
+  sender_number_not_owned: e(
     "حساب Twilio هذا لا يملك الرقم.",
     "أدخل رقمًا يملكه الحساب كما يظهر في قائمة أرقامه.",
   ),
-  "sender_number_unassigned": e(
+  sender_number_unassigned: e(
     "لم يُخصَّص أي رقم لهذه الشركة.",
     "اطلب من مشغّل المنصة تخصيص رقم، أو استخدم حساب Twilio الخاص بك.",
   ),
-  "sender_subaccount_unknown": e(
+  sender_subaccount_unknown: e(
     "لا يوجد حساب Twilio مُعَدّ لهذه الشركة.",
     "أضف بيانات حساب Twilio الخاص بك أولًا.",
   ),
-  "sender_number_assigned_elsewhere": e(
-    "هذا الرقم مخصَّص بالفعل لشركة أخرى.",
-    "اختر رقمًا آخر.",
-  ),
-  "sender_tenant_unknown": e(
+  sender_number_assigned_elsewhere: e("هذا الرقم مخصَّص بالفعل لشركة أخرى.", "اختر رقمًا آخر."),
+  sender_tenant_unknown: e(
     "لا توجد شركة بهذا المعرّف.",
     "تحقق من الشركة في قائمة المستأجرين ثم حاول مرة أخرى.",
   ),
-  "track_trace_event_unknown": e(
-    "لا يوجد بلاغ تتبع كهذا في مساحة العمل هذه.",
-    "أعد تحميل القائمة.",
-  ),
-  "track_trace_event_not_requeueable": e(
+  track_trace_event_unknown: e("لا يوجد بلاغ تتبع كهذا في مساحة العمل هذه.", "أعد تحميل القائمة."),
+  track_trace_event_not_requeueable: e(
     "لا يُعاد إرسال إلا بلاغ رفضته الجهة أو استنفد محاولاته.",
     "انتظر حتى ينتهي؛ فالبلاغ المعلَّق ما زال يُعاد إرساله.",
   ),
-  "track_trace_event_unencodable": e(
+  track_trace_event_unencodable: e(
     "تعذّرت كتابة هذا البلاغ بصيغة الجهة، فإعادة إرساله لن ترسل شيئًا تقرؤه الجهة.",
     "صحّح رقم GLN أو طول البادئة الناقص، ثم أبلغ الجهة عن هذه العبوات يدويًا.",
   ),
-  "track_trace_filter_invalid": e(
+  track_trace_filter_invalid: e(
     "هذا المرشّح ليس مما تفهمه قائمة البلاغات.",
     "اختر حالة أو جهة من القائمة.",
   ),
   // ── Drug track-and-trace ── end
-  "bank_combine_invalid": e(
+  bank_combine_invalid: e(
     "لا يمكن تسجيل هذه الدفعات معًا على هذا السطر كما هي.",
     "اذكر كل دفعة مرة واحدة، وكلٌّ بعملة السطر واتجاهه (دفعات مستلمة للمقبوضات، ومرسلة للمدفوعات).",
   ),
-  "bank_link_payment_released": e(
+  bank_link_payment_released: e(
     "فشلت هذه الدفعة أو استُردت، فلم ينتقل مال يسجّله سطر بنكي.",
     "اربط دفعة مسودة أو معلّقة أو مكتملة، أو سجّل دفعة جديدة من هذا السطر.",
   ),
-  "bank_account_ledger_unusable": e(
+  bank_account_ledger_unusable: e(
     "يذهب نقد هذا الحساب البنكي إلى حساب أستاذ خاص به، وذلك الحساب لا يقبل النقد: يجب أن يكون حساب أصول فعّالًا يقبل الترحيل.",
     "وجّه الحساب البنكي إلى حساب أصول آخر، أو أعد تفعيل الحساب الذي يذكره؛ ومسحه يرحّل النقد إلى حساب النقدية الافتراضي.",
   ),
-  "payment_fee_invalid": e(
+  payment_fee_invalid: e(
     "يجب أن تكون رسوم البنك على الدفعة صفرًا أو أكثر، وأقل من المبلغ في المقبوضات.",
     "صحّح الرسوم.",
   ),
-  "bank_line_unknown": e("السطر البنكي الذي تذكره هذه الدفعة غير موجود.", "اختر السطر مجددًا من الصفحة البنكية."),
-  "bank_line_fixed": e(
+  bank_line_unknown: e(
+    "السطر البنكي الذي تذكره هذه الدفعة غير موجود.",
+    "اختر السطر مجددًا من الصفحة البنكية.",
+  ),
+  bank_line_fixed: e(
     "تاريخ السطر المستورد ومبلغه وعملته ومعرّفه البنكي هي ما أبلغ به البنك ولا يمكن تعديلها.",
     "احذف السطر واستورد الكشف مجددًا إن كان الاستيراد خاطئًا.",
   ),
-  "bank_statement_unknown": e(
+  bank_statement_unknown: e(
     "هذا الكشف ليس من الكشوف المسجّلة لهذا الحساب البنكي، أو لا يمكنك رؤيته.",
     "اختر كشفًا من القائمة في صفحة البنك.",
   ),
-  "bank_statement_fixed": e(
+  bank_statement_fixed: e(
     "تواريخ الكشف المسجّل وأرصدته وعملته هي ما أبلغ به البنك ولا يمكن تعديلها.",
     "احذف رصيد الكشف واستورد الكشف مجددًا إن كان الاستيراد خاطئًا.",
   ),
-  "bank_statement_dates_invalid": e(
+  bank_statement_dates_invalid: e(
     "لا يمكن أن يُفتتح الكشف بعد إقفاله.",
     "صحّح تاريخ الافتتاح أو الإقفال.",
   ),
-  "inventory_opening_balance_exists": e(
+  inventory_opening_balance_exists: e(
     "لهذا الصنف قيمة مخزون افتتاحية في هذا المستودع، فترحيلها مجددًا يحتسب المخزون مرتين.",
     "لا شيء مطلوب: المخزون الافتتاحي موجود في الدفتر. لتصحيحه، رحّل قيد يومية.",
   ),
-  "inventory_opening_balance_fixed": e(
+  inventory_opening_balance_fixed: e(
     "لا يمكن تغيير قيمة مخزون افتتاحية مرحّلة أو حذفها؛ فقيدها موجود في الدفتر.",
     "اعكس قيد اليومية الذي تذكره ورحّل قيدًا مصحّحًا.",
   ),
-  "inventory_opening_unavailable": e(
+  inventory_opening_unavailable: e(
     "لا يمكن تقييم المخزون الافتتاحي هنا الآن.",
     "حاول مجددًا بعد قليل؛ وإن استمر الأمر فاسأل المسؤول إن كان هذا النشر يقدّم المخزون الافتتاحي.",
   ),
-  "proposal_queue_full": e(
+  proposal_queue_full: e(
     "لدى هذا الوكيل الحد الأقصى من الطلبات بانتظار شخص.",
     "اعتمد بعض طلباته المنتظرة أو ارفضها أو اسحبها من «طلبات الوكلاء».",
   ),
-  "agent_proposal_not_found": e("طلب الوكيل هذا لم يعد موجودًا.", "أعد تحميل «طلبات الوكلاء»."),
-  "proposal_already_decided": e(
+  agent_proposal_not_found: e("طلب الوكيل هذا لم يعد موجودًا.", "أعد تحميل «طلبات الوكلاء»."),
+  proposal_already_decided: e(
     "سبق أن بتّ أحدهم في هذا الطلب، أو انتهت صلاحيته.",
     "أعد تحميل «طلبات الوكلاء» لترى نتيجته.",
   ),
-  "proposal_agent_inactive": e(
+  proposal_agent_inactive: e(
     "الوكيل الذي طلب هذا موقوف أو ملغى، فلا يُنفَّذ طلبه.",
     "ارفضه، أو نفّذ العمل بنفسك إن كان ما زال مطلوبًا.",
   ),
-  "proposal_operation_not_served": e(
+  proposal_operation_not_served: e(
     "لم يعد هذا النشر يقدّم الإجراء الذي طلبه الوكيل.",
     "ارفض الطلب.",
   ),
-  "proposal_not_yours": e(
+  proposal_not_yours: e(
     "لا يجوز للوكيل سحب إلا طلباته.",
     "استخدم الوكيل الذي قدّمه، أو دع شخصًا يرفضه.",
   ),
-  "proposals_unavailable": e(
-    "طلبات الوكلاء غير جاهزة على هذا الخادم بعد.",
-    "حاول مجددًا بعد لحظة.",
-  ),
-  "agent_has_no_task": e(
+  proposals_unavailable: e("طلبات الوكلاء غير جاهزة على هذا الخادم بعد.", "حاول مجددًا بعد لحظة."),
+  agent_has_no_task: e(
     "ليس لهذا الوكيل مهمة يشغّلها الخادم.",
     "اكتب مهمته من الإعدادات ← الوكلاء أولًا.",
   ),
-  "agent_runs_unavailable": e(
+  agent_runs_unavailable: e(
     "لم يُضبط نموذج ذكاء اصطناعي في هذا النشر، فلا يمكن تشغيل مهمة الوكيل.",
     "يجب أن يضبط المشغّل مزوّد ذكاء اصطناعي للخادم.",
   ),
-  "agent_run_in_progress": e("هذا الوكيل قيد التشغيل بالفعل.", "انتظر انتهاء التشغيل الحالي."),
-  "agent_run_daily_limit": e(
+  agent_run_in_progress: e("هذا الوكيل قيد التشغيل بالفعل.", "انتظر انتهاء التشغيل الحالي."),
+  agent_run_daily_limit: e(
     "بلغ هذا الوكيل حد عمليات التشغيل لآخر يوم.",
     "انتظر، أو أطِل فترة جدوله.",
   ),
-  "agent_budget_exhausted": e(
+  agent_budget_exhausted: e(
     "استنفد هذا الوكيل ميزانيته الشهرية للذكاء الاصطناعي.",
     "ارفع ميزانيته الشهرية من الإعدادات ← الوكلاء، أو انتظر الشهر القادم.",
   ),
-  "agent_person_only": e(
+  agent_person_only: e(
     "طلب وكيل تنفيذ شيء لا يجوز إلا لشخص، فلم يُنفَّذ.",
     "يجب أن ينفّذه شخص؛ ولا يوجد إعداد يتيح للوكيل ذلك.",
   ),
-  "agent_inactive": e("هذا الوكيل موقوف أو ملغى أو لم يعد موجودًا.", "أعد تفعيله من الإعدادات ← الوكلاء، أو استخدم وكيلًا آخر."),
-  "not_an_agent": e("هذا العنوان لا يجيب إلا عن رمز الوكيل نفسه.", "استدعه برمز الوكيل، لا بجلسة شخص."),
-  "agent_not_found": notFound("الوكيل"),
-  "agent_name_taken": badInput("يوجد وكيل آخر في مساحة العمل هذه بهذا الاسم."),
-  "agent_revoked": conflict("أُلغي هذا الوكيل، فلم يعد بالإمكان تغييره."),
-  "agent_status_conflict": conflict("تغيّرت حالة هذا الوكيل، أو لا يمكن نقله إلى الحالة التي اخترتها."),
-  "agent_role_escalation": e(
+  agent_inactive: e(
+    "هذا الوكيل موقوف أو ملغى أو لم يعد موجودًا.",
+    "أعد تفعيله من الإعدادات ← الوكلاء، أو استخدم وكيلًا آخر.",
+  ),
+  not_an_agent: e(
+    "هذا العنوان لا يجيب إلا عن رمز الوكيل نفسه.",
+    "استدعه برمز الوكيل، لا بجلسة شخص.",
+  ),
+  agent_not_found: notFound("الوكيل"),
+  agent_name_taken: badInput("يوجد وكيل آخر في مساحة العمل هذه بهذا الاسم."),
+  agent_revoked: conflict("أُلغي هذا الوكيل، فلم يعد بالإمكان تغييره."),
+  agent_status_conflict: conflict(
+    "تغيّرت حالة هذا الوكيل، أو لا يمكن نقله إلى الحالة التي اخترتها.",
+  ),
+  agent_role_escalation: e(
     "لا يمكنك منح وكيل دورًا لا تملكه أنت.",
     "اختر أدوارًا تملكها، أو اطلب من شخص يملك ذلك الدور إعداد الوكيل.",
   ),
   // التزويد عبر SCIM (ADR-0575): الإعدادات ← SCIM.
-  "scim_not_configured": e(
+  scim_not_configured: e(
     "لم يُعدّ SCIM لمساحة العمل هذه بعد، فلا يمكن إصدار رمز.",
     "اختر الدور الذي يُمنح للأشخاص المُزوَّدين واحفظه، ثم أنشئ الرمز.",
   ),
-  "scim_token_absent": conflict("لا يوجد رمز SCIM فعّال لإلغائه."),
-  "scim_roles_unavailable": unavailable("أدوار مساحة العمل هذه"),
-  "scim_role_not_declared": badInput("لا يوجد في مساحة العمل هذه دور بهذا الاسم."),
-  "scim_role_platform": e(
+  scim_token_absent: conflict("لا يوجد رمز SCIM فعّال لإلغائه."),
+  scim_roles_unavailable: unavailable("أدوار مساحة العمل هذه"),
+  scim_role_not_declared: badInput("لا يوجد في مساحة العمل هذه دور بهذا الاسم."),
+  scim_role_platform: e(
     "هذا دور من أدوار المنصة، ولا يجوز لدليل أي مساحة عمل منحه.",
     "اختر أحد أدوار مساحة العمل هذه.",
   ),
-  "scim_role_escalation": e(
+  scim_role_escalation: e(
     "لا يمكنك السماح للدليل بمنح دور لا تملكه أنت.",
     "اختر دورًا تملكه، أو اطلب من شخص يملك ذلك الدور إعداد SCIM.",
   ),
-  "scim_group_mapping_absent": e(
+  scim_group_mapping_absent: e(
     "لا يوجد ربط يسمّي تلك المجموعة، فلم يكن هناك ما يُزال.",
     "أعد تحميل الصفحة لترى الربط كما هو الآن.",
   ),
-  "scim_group_mapping_too_wide": e(
+  scim_group_mapping_too_wide: e(
     "عدد الأشخاص في المجموعات التي يسميها هذا الربط أكبر من أن يُعالج في تغيير واحد.",
     "اربط مجموعة أضيق، فيها وفي المجموعات التي داخلها عدد أقل من الأشخاص.",
   ),
-  "scim_group_mapping_removal_incomplete": e(
+  scim_group_mapping_removal_incomplete: e(
     "تجري إزالة الربط، لكن لم يُعَد احتساب أدوار الجميع بعد. ولا يمنح الربط شيئًا لمن أُعيد احتسابه.",
     "أزل الربط مرة أخرى لإكمال الإزالة.",
   ),
-  "scim_group_mappings_full": e(
+  scim_group_mappings_full: e(
     "تربط مساحة العمل هذه بالفعل أكبر عدد مسموح به من المجموعات.",
     "أزل ربطًا لم تعد تحتاجه، ثم أضف هذا الربط.",
   ),
-  "automatic_write_invalid": badInput("إحدى عمليات الكتابة ليست إنشاءً أو تحديثًا على نوع سجل موجود في مساحة العمل هذه."),
-  "automatic_write_not_permitted": badInput(
+  automatic_write_invalid: badInput(
+    "إحدى عمليات الكتابة ليست إنشاءً أو تحديثًا على نوع سجل موجود في مساحة العمل هذه.",
+  ),
+  automatic_write_not_permitted: badInput(
     "أدوار الوكيل لا تسمح بإحدى عمليات الكتابة التي منحتها، فلن تنطبق تلك الصلاحية أبدًا.",
   ),
 
   // ---- industry packs (ADR-0523) -----------------------------------------------------------------
-  "industry_pack_lapsed": e(
+  industry_pack_lapsed: e(
     (f) =>
       `${str(f, "entity") ?? "هذا النوع من السجلات"} ينتمي إلى الحزمة ${str(f, "pack") ?? "القطاعية"}، التي لم تعد لدى مساحة العمل هذه. سجلاته محفوظة ويمكن قراءتها، لكن لا يمكن تغييرها.`,
     `اطلب من ${OPERATOR} إسناد الحزمة مجددًا، فتصبح هذه السجلات قابلة للتعديل.`,
   ),
-  "industry_pack_unknown": e(
+  industry_pack_unknown: e(
     "هذا النشر لا يبيع حزمة قطاعية بهذا الاسم.",
     "اختر إحدى الحزم المدرجة في هذه الصفحة.",
   ),
-  "industry_pack_not_assignable": e(
+  industry_pack_not_assignable: e(
     "هذه الحزمة القطاعية لا تُبنى على ما يقدّمه هذا النشر، فمساحة العمل التي تُعطاها ستفقد مزايا تملكها.",
     "اختر حزمة مدرجة كمتاحة هنا.",
   ),
-  "tenant_not_assignable": conflict("مساحة العمل هذه قيد الحذف أو حُذفت، فلا يمكن تغيير حزمتها."),
-  "industry_pack_already_assigned": conflict("لدى مساحة العمل هذه حزمة قطاعية مختلفة بالفعل."),
-  "active_design_extends_other_parent": e(
+  tenant_not_assignable: conflict("مساحة العمل هذه قيد الحذف أو حُذفت، فلا يمكن تغيير حزمتها."),
+  industry_pack_already_assigned: conflict("لدى مساحة العمل هذه حزمة قطاعية مختلفة بالفعل."),
+  active_design_extends_other_parent: e(
     "التصميم المفعّل لمساحة العمل هذه مبني على أساس مختلف، وسيتوقف عن العمل مع هذه الحزمة.",
     "فعّل تصميمًا مبنيًا على هذه الحزمة، أو أرشف التصميم الحالي، ثم أسند الحزمة.",
   ),
-  "industry_pack_replaces_held_records": e(
+  industry_pack_replaces_held_records: e(
     "تستبدل هذه الحزمة أنواع سجلات لدى مساحة العمل سجلات منها بالفعل، ولن تتلاءم تلك السجلات بعدها.",
     "احذف تلك السجلات أو صدّرها أولًا، أو أبقِ مساحة العمل دون هذه الحزمة.",
   ),
-  "industry_pack_records_not_relocatable": e(
+  industry_pack_records_not_relocatable: e(
     "تعذّر نقل سجلات مساحة العمل هذه مع التغيير، فلم يتغير شيء.",
     `أبلغ ${OPERATOR}: سجل الخادم يذكر الجداول المعنية.`,
   ),
-  "industry_pack_storage_unavailable": unavailable("تجهيز سجلات مساحة العمل لهذه الحزمة"),
-  "tenant_schema_owner_unset": e(
+  industry_pack_storage_unavailable: unavailable("تجهيز سجلات مساحة العمل لهذه الحزمة"),
+  tenant_schema_owner_unset: e(
     "تحفظ مساحة العمل التي لديها حزمة سجلاتها في مخطط قاعدة بيانات خاص بها، ولا يوجد في هذا النشر دور مسموح له بإنشائه. لم يتغير شيء.",
     DEPLOYMENT,
   ),
-  "industry_pack_storage_not_permitted": e(
+  industry_pack_storage_not_permitted: e(
     "رفضت قاعدة البيانات صلاحية يحتاجها هذا التغيير. لم يتغير شيء.",
     `أبلغ ${OPERATOR}: سجل الخادم يذكر ما رُفض تحت معرّف هذا الطلب.`,
   ),
-  "concurrent_change": conflict("غيّر شخص آخر حزمة مساحة العمل هذه أثناء إجرائك للتغيير."),
+  concurrent_change: conflict("غيّر شخص آخر حزمة مساحة العمل هذه أثناء إجرائك للتغيير."),
   // ── pack-erp-pharma (ADR-0533) ──
-  "pharma_item_tracking_mismatch": e(
+  pharma_item_tracking_mismatch: e(
     "يجب أن يُتتبَّع صنف المنتج الدوائي بالتشغيلة (أو بالرقم التسلسلي) مع تتبّع تاريخ الانتهاء، وأن يبقى كذلك.",
     "اضبط تتبّع الصنف وتتبّع تاريخ الانتهاء أولًا، ثم سجّل المنتج.",
   ),
-  "pharma_gtin_invalid": badInput(
+  pharma_gtin_invalid: badInput(
     "يجب أن يتكوّن رقم GTIN من 14 رقمًا برقم تحقق GS1 صحيح (أضف صفرًا في البداية إلى رقم GTIN المكوّن من 13 رقمًا).",
   ),
-  "pharma_lot_product_mismatch": badInput("التشغيلة تخص صنف منتجها، والصنف المذكور صنف مختلف."),
-  "pharma_lot_identity_fixed": e(
+  pharma_lot_product_mismatch: badInput("التشغيلة تخص صنف منتجها، والصنف المذكور صنف مختلف."),
+  pharma_lot_identity_fixed: e(
     "رقم التشغيلة ومنتجها وتواريخها هي ما سُجّل عليه مخزونها وشحناتها وعمليات استدعائها، فلا تتغير أبدًا.",
     "سجّل التشغيلة الصحيحة كتشغيلة جديدة.",
   ),
-  "pharma_lot_dates_invalid": badInput("يجب أن ينتهي تاريخ صلاحية التشغيلة بعد تاريخ تصنيعها."),
-  "pharma_lot_required": badInput("كل حركة مخزون لمنتج دوائي تذكر رقم تشغيلته."),
-  "pharma_lot_unknown": e(
+  pharma_lot_dates_invalid: badInput("يجب أن ينتهي تاريخ صلاحية التشغيلة بعد تاريخ تصنيعها."),
+  pharma_lot_required: badInput("كل حركة مخزون لمنتج دوائي تذكر رقم تشغيلته."),
+  pharma_lot_unknown: e(
     "هذه التشغيلة من هذا المنتج غير مسجّلة.",
     "سجّل التشغيلة بتاريخ انتهائها أولًا، ثم سجّل الحركة.",
   ),
-  "pharma_lot_expiry_mismatch": badInput("تاريخ الانتهاء لا يطابق التاريخ المسجّل لتلك التشغيلة."),
-  "pharma_lot_not_released": e(
-    (f) => {
-      const status = str(f, "qaStatus");
-      return status !== null
-        ? `حالة هذه التشغيلة «${status}». لا يُباع أو يُصرف أو يُشحن إلا ما أفرج عنه الشخص المؤهل من التشغيلات.`
-        : "هذه التشغيلة غير مُفرج عنها. لا يُباع أو يُصرف أو يُشحن إلا المخزون المُفرج عنه.";
-    },
-    "اطلب من الشخص المؤهل الإفراج عن التشغيلة، أو اختر تشغيلة مُفرجًا عنها.",
-  ),
-  "pharma_lot_expired": e(
+  pharma_lot_expiry_mismatch: badInput("تاريخ الانتهاء لا يطابق التاريخ المسجّل لتلك التشغيلة."),
+  pharma_lot_not_released: e((f) => {
+    const status = str(f, "qaStatus");
+    return status !== null
+      ? `حالة هذه التشغيلة «${status}». لا يُباع أو يُصرف أو يُشحن إلا ما أفرج عنه الشخص المؤهل من التشغيلات.`
+      : "هذه التشغيلة غير مُفرج عنها. لا يُباع أو يُصرف أو يُشحن إلا المخزون المُفرج عنه.";
+  }, "اطلب من الشخص المؤهل الإفراج عن التشغيلة، أو اختر تشغيلة مُفرجًا عنها."),
+  pharma_lot_expired: e(
     "انتهت صلاحية هذه التشغيلة.",
     "اختر تشغيلة أخرى. التشغيلة المنتهية لا يجوز إلا إتلافها أو إرجاعها.",
   ),
-  "pharma_lot_under_excursion": e(
+  pharma_lot_under_excursion: e(
     "هذه التشغيلة مذكورة في انحراف حراري لم يُقيَّم بعد.",
     "اطلب من الشخص المؤهل تقييم الانحراف، أو اختر تشغيلة أخرى.",
   ),
-  "pharma_lot_insufficient": e(
-    (f) => {
-      const available = str(f, "available");
-      return available !== null
-        ? `ليس في هذه التشغيلة إلا ${available} متاحًا في هذا المستودع.`
-        : "ليس في هذه التشغيلة مخزون متاح كافٍ في هذا المستودع.";
-    },
-    "استخدم كمية أصغر، أو خذ الباقي من تشغيلة أخرى.",
-  ),
-  "pharma_fefo_violation": e(
-    (f) => {
-      const lot = str(f, "earlierLotNumber");
-      const expires = str(f, "earlierExpiresOn");
-      return lot !== null
-        ? `التشغيلة ${lot} تنتهي أبكر${expires !== null ? ` (${expires})` : ""} وما زال فيها مخزون متاح هنا. يُصرف المخزون بمبدأ الأقرب انتهاءً أولًا.`
-        : "ما زال هنا مخزون متاح في تشغيلة تنتهي أبكر. يُصرف المخزون بمبدأ الأقرب انتهاءً أولًا.";
-    },
-    "اختر التشغيلة الأبكر أولًا.",
-  ),
-  "pharma_shelf_life_insufficient": e(
-    (f) => {
-      const min = str(f, "minimumExpiry");
-      return min !== null
-        ? `لا يقبل هذا العميل إلا مخزونًا ينتهي في ${min} أو بعده، وهذه التشغيلة تنتهي قبل ذلك.`
-        : "العمر المتبقي لهذه التشغيلة أقل مما يقبله هذا العميل.";
-    },
-    "اختر تشغيلة تنتهي في تاريخ لاحق.",
-  ),
-  "pharma_storage_class_unsupported": e(
+  pharma_lot_insufficient: e((f) => {
+    const available = str(f, "available");
+    return available !== null
+      ? `ليس في هذه التشغيلة إلا ${available} متاحًا في هذا المستودع.`
+      : "ليس في هذه التشغيلة مخزون متاح كافٍ في هذا المستودع.";
+  }, "استخدم كمية أصغر، أو خذ الباقي من تشغيلة أخرى."),
+  pharma_fefo_violation: e((f) => {
+    const lot = str(f, "earlierLotNumber");
+    const expires = str(f, "earlierExpiresOn");
+    return lot !== null
+      ? `التشغيلة ${lot} تنتهي أبكر${expires !== null ? ` (${expires})` : ""} وما زال فيها مخزون متاح هنا. يُصرف المخزون بمبدأ الأقرب انتهاءً أولًا.`
+      : "ما زال هنا مخزون متاح في تشغيلة تنتهي أبكر. يُصرف المخزون بمبدأ الأقرب انتهاءً أولًا.";
+  }, "اختر التشغيلة الأبكر أولًا."),
+  pharma_shelf_life_insufficient: e((f) => {
+    const min = str(f, "minimumExpiry");
+    return min !== null
+      ? `لا يقبل هذا العميل إلا مخزونًا ينتهي في ${min} أو بعده، وهذه التشغيلة تنتهي قبل ذلك.`
+      : "العمر المتبقي لهذه التشغيلة أقل مما يقبله هذا العميل.";
+  }, "اختر تشغيلة تنتهي في تاريخ لاحق."),
+  pharma_storage_class_unsupported: e(
     "هذا المستودع غير مجهّز لتخزين هذا المنتج في درجة الحرارة المطلوبة له.",
     "استلمه في مستودع يدعم ملف تخزينه فئة التخزين هذه.",
   ),
-  "pharma_controlled_storage_required": e(
+  pharma_controlled_storage_required: e(
     "هذا دواء مراقَب، وهذا المستودع ليس مخزنًا للأدوية المراقَبة.",
     "استلمه في مستودع ملف تخزينه خزنة أدوية مراقَبة.",
   ),
-  "pharma_return_not_quarantined": e(
+  pharma_return_not_quarantined: e(
     "يجب أن يدخل مرتجع العميل منطقة الحجر، ولا يعود مباشرة إلى المخزون القابل للبيع.",
     "سجّل المرتجع في مستودع ملف تخزينه منطقة حجر.",
   ),
-  "pharma_quarantine_location": e(
+  pharma_quarantine_location: e(
     "لا يُصرف شيء من منطقة الحجر.",
     "بعد أن يقرر الشخص المؤهل، انقل المخزون أولًا إلى موقع قابل للبيع.",
   ),
-  "pharma_licence_missing": e(
+  pharma_licence_missing: e(
     "ليس لهذا العميل ترخيص صيدلية أو مستشفى أو عيادة أو بيع بالجملة ساري اليوم، فلا يجوز بيع الأدوية له.",
     "سجّل الترخيص الحالي للعميل (الشؤون التنظيمية)، ثم حاول مجددًا.",
   ),
-  "pharma_controlled_not_authorised": e(
+  pharma_controlled_not_authorised: e(
     "هذا دواء مراقَب، ولا يجيز أيٌّ من تراخيص العميل السارية جدوله.",
     "سجّل ترخيصًا يجيز ذلك الجدول، أو احذف السطر.",
   ),
-  "pharma_controlled_approval_required": e(
+  pharma_controlled_approval_required: e(
     "يحمل هذا الطلب دواءً مراقَبًا، فيجب أن يعتمده شخص مؤهل قبل تأكيده.",
     "اطلب اعتماد دواء مراقَب لهذا الطلب، واجعل شخصًا مؤهلًا يعتمده.",
   ),
-  "pharma_registration_missing": e(
+  pharma_registration_missing: e(
     "ليس لهذا المنتج إذن تسويق ساري في سوق العميل، فلا يجوز بيعه هناك.",
     "اطلب من الشؤون التنظيمية تسجيل إذن التسويق، أو احذف السطر.",
   ),
-  "pharma_customer_market_unknown": e(
+  pharma_customer_market_unknown: e(
     "سوق العميل غير معروف، فتعذّر التحقق من تسجيل المنتج وسعره المسعّر رسميًا.",
     "حدد السوق في الملف الدوائي للعميل، أو بلد الحساب.",
   ),
-  "pharma_price_above_registered": e(
-    (f) => {
-      const price = str(f, "registeredPrice");
-      const currency = str(f, "currency");
-      return price !== null
-        ? `السعر أعلى من سعر البيع للجمهور المسعّر رسميًا${currency !== null ? ` البالغ ${price} ${currency}` : ` البالغ ${price}`}.`
-        : "السعر أعلى من سعر البيع للجمهور المسعّر رسميًا في هذا السوق.";
-    },
-    "خفّض السعر، أو احصل على استثناء سعري معتمد لهذا العميل وهذا المنتج.",
-  ),
-  "pharma_price_currency_mismatch": e(
+  pharma_price_above_registered: e((f) => {
+    const price = str(f, "registeredPrice");
+    const currency = str(f, "currency");
+    return price !== null
+      ? `السعر أعلى من سعر البيع للجمهور المسعّر رسميًا${currency !== null ? ` البالغ ${price} ${currency}` : ` البالغ ${price}`}.`
+      : "السعر أعلى من سعر البيع للجمهور المسعّر رسميًا في هذا السوق.";
+  }, "خفّض السعر، أو احصل على استثناء سعري معتمد لهذا العميل وهذا المنتج."),
+  pharma_price_currency_mismatch: e(
     "السعر المسعّر رسميًا بعملة تختلف عن عملة الطلب، فتعذّر التحقق من السعر.",
     "استخدم عملة السعر المسعّر رسميًا لهذا الطلب.",
   ),
-  "pharma_shipment_warehouse_unset": badInput("حدد مستودع الشحنة قبل اختيار التشغيلات لها."),
-  "pharma_shipment_not_allocated": e(
+  pharma_shipment_warehouse_unset: badInput("حدد مستودع الشحنة قبل اختيار التشغيلات لها."),
+  pharma_shipment_not_allocated: e(
     "بعض الأسطر الدوائية في هذه الشحنة لم تُخصَّص لها التشغيلات بالكامل.",
     "اختر التشغيلات لكل سطر، ثم اشحن.",
   ),
-  "pharma_receipt_not_allocated": e(
+  pharma_receipt_not_allocated: e(
     "بعض الأسطر الدوائية في إذن الاستلام هذا لا تذكر التشغيلات التي استُلمت.",
     "سجّل التشغيلات المستلمة لكل سطر، ثم رحّل الاستلام.",
   ),
-  "pharma_receipt_lot_not_quarantined": e(
+  pharma_receipt_lot_not_quarantined: e(
     "تُستلم البضاعة في الحجر، وهذه التشغيلة لم تعد في الحجر.",
     "سجّل التوريد كتشغيلة جديدة في الحجر.",
   ),
-  "pharma_allocation_mismatch": badInput("التشغيلة ليست من صنف سطر الطلب، أو السطر ليس في طلب هذا المستند."),
-  "pharma_allocation_exceeds_line": e(
+  pharma_allocation_mismatch: badInput(
+    "التشغيلة ليست من صنف سطر الطلب، أو السطر ليس في طلب هذا المستند.",
+  ),
+  pharma_allocation_exceeds_line: e(
     "هذه الكمية أكبر مما تبقّى من سطر الطلب للشحن.",
     "اختر كمية أصغر.",
   ),
-  "pharma_allocation_locked": locked(
+  pharma_allocation_locked: locked(
     "المستند المشحون أو المرحّل",
     "أصبحت تشغيلاته سجلًا ثابتًا. سجّل مرتجعًا أو مستندًا جديدًا بدلًا من ذلك.",
   ),
-  "pharma_four_eyes": fourEyes("يجب أن يتخذ هذا القرار شخص غير الذي رفعه أو استلمه."),
-  "pharma_actor_unattributed": e(
+  pharma_four_eyes: fourEyes("يجب أن يتخذ هذا القرار شخص غير الذي رفعه أو استلمه."),
+  pharma_actor_unattributed: e(
     "يجب أن يتخذ هذا القرار شخص مسمّى، ليثبت أنه غير مقدّم الطلب.",
     "سجّل الدخول بحسابك أنت واتخذ القرار.",
   ),
-  "pharma_recall_has_no_lots": badInput("حدد التشغيلات المستدعاة قبل بدء الاستدعاء."),
-  "pharma_recall_locked": e(
+  pharma_recall_has_no_lots: badInput("حدد التشغيلات المستدعاة قبل بدء الاستدعاء."),
+  pharma_recall_locked: e(
     "تثبت تشغيلات الاستدعاء بمجرد بدئه.",
     "افتح استدعاءً إضافيًا لتشغيلات أخرى.",
   ),
-  "pharma_excursion_disposition_required": badInput("حدد قرار التصرّف في الانحراف قبل تقييمه."),
-  "gs1_empty": badInput("لم يُمسح أي شيء."),
-  "gs1_unknown_ai": badInput("يحمل الرمز حقلًا لا يعرفه هذا القارئ، فتعذّرت قراءته."),
-  "gs1_ai_repeated": badInput("يحمل الرمز الحقل نفسه مرتين، وهذا لا يحدث في رمز GS1 صحيح."),
-  "gs1_value_malformed": badInput("أحد حقول الرمز ليس بالصيغة التي يشترطها معيار GS1."),
-  "gs1_gtin_check_digit": e(
+  pharma_excursion_disposition_required: badInput("حدد قرار التصرّف في الانحراف قبل تقييمه."),
+  gs1_empty: badInput("لم يُمسح أي شيء."),
+  gs1_unknown_ai: badInput("يحمل الرمز حقلًا لا يعرفه هذا القارئ، فتعذّرت قراءته."),
+  gs1_ai_repeated: badInput("يحمل الرمز الحقل نفسه مرتين، وهذا لا يحدث في رمز GS1 صحيح."),
+  gs1_value_malformed: badInput("أحد حقول الرمز ليس بالصيغة التي يشترطها معيار GS1."),
+  gs1_gtin_check_digit: e(
     "رقم التحقق في رمز المنتج خاطئ: إما أنه قُرئ خطأً، أو أن العبوة غير أصلية.",
     "امسحه مجددًا؛ وإن فشل مرة أخرى فضع العبوة في الحجر وأبلغ الشخص المؤهل.",
   ),
-  "gs1_expiry_invalid": badInput("تاريخ الانتهاء في الرمز ليس تاريخًا صحيحًا."),
-  "gs1_sscc_check_digit": e(
+  gs1_expiry_invalid: badInput("تاريخ الانتهاء في الرمز ليس تاريخًا صحيحًا."),
+  gs1_sscc_check_digit: e(
     "رقم التحقق في رمز الحاوية (SSCC) على ملصق الشحن خاطئ: إما أنه قُرئ خطأً، أو أن الملصق غير أصلي.",
     "امسح الملصق مجددًا؛ وإن فشل مرة أخرى فتحقق من الكرتونة أو المنصة يدويًا.",
   ),
   // الكراتين والمنصات (SSCC) (ADR-0549).
-  "pharma_sscc_invalid": e("رمز الحاوية (SSCC) مكوّن من 18 رقمًا ينتهي برقم تحقق GS1، وهذا الرمز ليس كذلك.", "امسح ملصق الكرتونة أو المنصة مجددًا، أو اكتب الرمز كما هو مطبوع تمامًا."),
-  "pharma_logistic_unit_identity_fixed": e("تحتفظ الكرتونة أو المنصة برمزها ومستواها وبادئة الشركة بعد وضع الملصق.", "ضع ملصقًا على كرتونة أو منصة جديدة بدلًا من ذلك."),
-  "pharma_logistic_unit_shipped": e("شُحنت هذه الكرتونة أو المنصة، أو لم تعد شحنتها مفتوحة، فما تحويه سجلٌّ لا يتغير.", "تعامل مع كرتونة أو منصة لم تُشحن بعد."),
-  "pharma_logistic_unit_loaded": e("هذه الكرتونة أو المنصة محمَّلة على شحنة، فلا يتغير ما تحويه.", "أنزلها من الشحنة أولًا، ثم عدّلها."),
-  "pharma_logistic_unit_not_empty": e("ما زالت هذه الكرتونة أو المنصة تحوي عبوات أو كراتين.", "أفرغها أولًا."),
-  "pharma_logistic_unit_empty": e("لا تحوي هذه الكرتونة أو المنصة أي عبوة، فلا شيء يُغلَق أو يُحمَّل أو يُستلَم.", "عبّئها أولًا (أو امسح عبواتها على إيصال الاستلام)، أو احذف ملصقًا لا يحوي شيئًا."),
-  "pharma_logistic_unit_nesting": e("لا يوضع على المنصة إلا الكرتونة، والكرتونة الموضوعة على منصة تُشحن مع منصتها.", "ضع الكراتين على منصة، وحمّل المنصة لا الكرتونة."),
-  "pharma_logistic_unit_warehouse_mismatch": e("العبوة أو الكرتونة أو المنصة أو الشحنة في مستودعات مختلفة.", "عبّئ ورصّ وحمّل داخل مستودع واحد."),
-  "pharma_logistic_unit_contents_unavailable": e("عبوة في هذه الكرتونة أو المنصة لم تعد في المخزون هنا، فلا يمكن تحميلها.", "أخرج تلك العبوة، ثم حمّل الكرتونة أو المنصة مجددًا."),
-  "pharma_logistic_unit_exceeds_allocation": e("لم تُخصَّص في الشحنة كمية كافية من التشغيلة لكل العبوات في هذه الكرتونة أو المنصة.", "خصّص التشغيلة على الشحنة لهذا العدد من العبوات على الأقل أولًا."),
-  "pharma_pack_not_packable": e("لا تُعبّأ في الكرتونة أو المنصة إلا عبوة موجودة في المخزون.", "استلم العبوة أولًا، أو اختر عبوة موجودة في المخزون."),
-  "pharma_pack_aggregated": e("هذه العبوة معبّأة في كرتونة أو منصة، فتتحرك معها.", "حمّل الكرتونة أو المنصة على الشحنة، أو أخرج العبوة منها أولًا."),
+  pharma_sscc_invalid: e(
+    "رمز الحاوية (SSCC) مكوّن من 18 رقمًا ينتهي برقم تحقق GS1، وهذا الرمز ليس كذلك.",
+    "امسح ملصق الكرتونة أو المنصة مجددًا، أو اكتب الرمز كما هو مطبوع تمامًا.",
+  ),
+  pharma_logistic_unit_identity_fixed: e(
+    "تحتفظ الكرتونة أو المنصة برمزها ومستواها وبادئة الشركة بعد وضع الملصق.",
+    "ضع ملصقًا على كرتونة أو منصة جديدة بدلًا من ذلك.",
+  ),
+  pharma_logistic_unit_shipped: e(
+    "شُحنت هذه الكرتونة أو المنصة، أو لم تعد شحنتها مفتوحة، فما تحويه سجلٌّ لا يتغير.",
+    "تعامل مع كرتونة أو منصة لم تُشحن بعد.",
+  ),
+  pharma_logistic_unit_loaded: e(
+    "هذه الكرتونة أو المنصة محمَّلة على شحنة، فلا يتغير ما تحويه.",
+    "أنزلها من الشحنة أولًا، ثم عدّلها.",
+  ),
+  pharma_logistic_unit_not_empty: e(
+    "ما زالت هذه الكرتونة أو المنصة تحوي عبوات أو كراتين.",
+    "أفرغها أولًا.",
+  ),
+  pharma_logistic_unit_empty: e(
+    "لا تحوي هذه الكرتونة أو المنصة أي عبوة، فلا شيء يُغلَق أو يُحمَّل أو يُستلَم.",
+    "عبّئها أولًا (أو امسح عبواتها على إيصال الاستلام)، أو احذف ملصقًا لا يحوي شيئًا.",
+  ),
+  pharma_logistic_unit_nesting: e(
+    "لا يوضع على المنصة إلا الكرتونة، والكرتونة الموضوعة على منصة تُشحن مع منصتها.",
+    "ضع الكراتين على منصة، وحمّل المنصة لا الكرتونة.",
+  ),
+  pharma_logistic_unit_warehouse_mismatch: e(
+    "العبوة أو الكرتونة أو المنصة أو الشحنة في مستودعات مختلفة.",
+    "عبّئ ورصّ وحمّل داخل مستودع واحد.",
+  ),
+  pharma_logistic_unit_contents_unavailable: e(
+    "عبوة في هذه الكرتونة أو المنصة لم تعد في المخزون هنا، فلا يمكن تحميلها.",
+    "أخرج تلك العبوة، ثم حمّل الكرتونة أو المنصة مجددًا.",
+  ),
+  pharma_logistic_unit_exceeds_allocation: e(
+    "لم تُخصَّص في الشحنة كمية كافية من التشغيلة لكل العبوات في هذه الكرتونة أو المنصة.",
+    "خصّص التشغيلة على الشحنة لهذا العدد من العبوات على الأقل أولًا.",
+  ),
+  pharma_pack_not_packable: e(
+    "لا تُعبّأ في الكرتونة أو المنصة إلا عبوة موجودة في المخزون.",
+    "استلم العبوة أولًا، أو اختر عبوة موجودة في المخزون.",
+  ),
+  pharma_pack_aggregated: e(
+    "هذه العبوة معبّأة في كرتونة أو منصة، فتتحرك معها.",
+    "حمّل الكرتونة أو المنصة على الشحنة، أو أخرج العبوة منها أولًا.",
+  ),
   // ADR-0555: إغلاق الكرتونة أو المنصة، والوحدات المستلمة على إيصال استلام.
-  "pharma_logistic_unit_open": e("كرتونة أو منصة هنا ما زالت مفتوحة، فلم يُبلَّغ عن تعبئتها.", "أغلق كل كرتونة ثم المنصة قبل إغلاق المنصة أو تحميلها."),
-  "pharma_logistic_unit_closed": e("هذه الكرتونة أو المنصة مغلقة: ما تحويه والمنصة الموضوعة عليها ثابتان.", "افتحها (وافتح منصتها أولًا إن كانت على منصة) قبل تغيير ما تحويه."),
-  "pharma_logistic_unit_origin_invalid": e("الوحدة المستلمة من المورّد تذكر إيصال الاستلام الذي وصلت عليه، والوحدة المعبّأة هنا لا تذكر أي إيصال.", "اجعل المصدر «مستلَمة» مع إيصال استلامها، أو اترك الاثنين فارغين لوحدة عُبّئت هنا."),
-  "pharma_logistic_unit_receipt_locked": e("لم يعد إيصال الاستلام هذا مسودة، فلا تُضاف إليه كرتونة أو منصة مستلمة.", "سجّل وحدات المورّد على إيصال ما زال قيد الاستلام."),
-  "pharma_logistic_unit_receipt_mismatch": e("الكرتونة أو المنصة الواصلة على إيصال استلام لا تحوي إلا عبوات ذلك الإيصال وكراتينه حتى يُرحَّل.", "امسح العبوات والكراتين إلى وحدات إيصالها، أو رحّل الإيصال أولًا."),
-  "pharma_logistic_unit_inbound_pending": e("هذه الكرتونة أو المنصة ما زالت واصلة على إيصال استلام لم يُرحَّل.", "رحّل إيصال الاستلام: ترحيله يغلق الوحدات التي استلمها."),
-  "pharma_logistic_unit_receipt_cancelled": e("وصلت هذه الكرتونة أو المنصة على إيصال استلام أُلغي لاحقًا؛ فتبقى سجلًّا لما وصل ولا تتغيّر.", "استلم البضاعة من جديد على إيصال استلام جديد."),
+  pharma_logistic_unit_open: e(
+    "كرتونة أو منصة هنا ما زالت مفتوحة، فلم يُبلَّغ عن تعبئتها.",
+    "أغلق كل كرتونة ثم المنصة قبل إغلاق المنصة أو تحميلها.",
+  ),
+  pharma_logistic_unit_closed: e(
+    "هذه الكرتونة أو المنصة مغلقة: ما تحويه والمنصة الموضوعة عليها ثابتان.",
+    "افتحها (وافتح منصتها أولًا إن كانت على منصة) قبل تغيير ما تحويه.",
+  ),
+  pharma_logistic_unit_origin_invalid: e(
+    "الوحدة المستلمة من المورّد تذكر إيصال الاستلام الذي وصلت عليه، والوحدة المعبّأة هنا لا تذكر أي إيصال.",
+    "اجعل المصدر «مستلَمة» مع إيصال استلامها، أو اترك الاثنين فارغين لوحدة عُبّئت هنا.",
+  ),
+  pharma_logistic_unit_receipt_locked: e(
+    "لم يعد إيصال الاستلام هذا مسودة، فلا تُضاف إليه كرتونة أو منصة مستلمة.",
+    "سجّل وحدات المورّد على إيصال ما زال قيد الاستلام.",
+  ),
+  pharma_logistic_unit_receipt_mismatch: e(
+    "الكرتونة أو المنصة الواصلة على إيصال استلام لا تحوي إلا عبوات ذلك الإيصال وكراتينه حتى يُرحَّل.",
+    "امسح العبوات والكراتين إلى وحدات إيصالها، أو رحّل الإيصال أولًا.",
+  ),
+  pharma_logistic_unit_inbound_pending: e(
+    "هذه الكرتونة أو المنصة ما زالت واصلة على إيصال استلام لم يُرحَّل.",
+    "رحّل إيصال الاستلام: ترحيله يغلق الوحدات التي استلمها.",
+  ),
+  pharma_logistic_unit_receipt_cancelled: e(
+    "وصلت هذه الكرتونة أو المنصة على إيصال استلام أُلغي لاحقًا؛ فتبقى سجلًّا لما وصل ولا تتغيّر.",
+    "استلم البضاعة من جديد على إيصال استلام جديد.",
+  ),
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   // ── payroll (ADR-0606) ──
-  "payroll_account_unresolved": e(
+  payroll_account_unresolved: e(
     "رمز حساب رواتب في إعدادات المالية لا يشير إلى حساب صالح في دفتر الأستاذ.",
     `وجّه رموز حسابات الرواتب في ${SETTINGS_FINANCE} إلى حسابات نشطة قابلة للترحيل.`,
   ),
-  "payroll_account_unset": e(
+  payroll_account_unset: e(
     "حساب رواتب يحتاجه الترحيل لا رمز له في إعدادات المالية.",
     `عيّن رموز حسابات الرواتب في ${SETTINGS_FINANCE}؛ في دليل الحسابات المبدئي حساب لكل منها.`,
   ),
-  "payroll_component_code_invalid": e(
+  payroll_component_code_invalid: e(
     "رمز بند الأجر حروف لاتينية صغيرة وأرقام وشرطة سفلية، ويبدأ بحرف.",
     FIX_INPUT,
   ),
-  "payroll_component_dates_invalid": e(
-    "تاريخ انتهاء البند سابق لتاريخ بدايته.",
-    FIX_INPUT,
-  ),
-  "payroll_component_jurisdiction_mismatch": e(
+  payroll_component_dates_invalid: e("تاريخ انتهاء البند سابق لتاريخ بدايته.", FIX_INPUT),
+  payroll_component_jurisdiction_mismatch: e(
     "بند الأجر هذا لدولة رواتب غير دولة الموظف.",
     "اختر بندًا لدولة رواتب الموظف، أو بندًا بلا دولة.",
   ),
-  "payroll_currency_invalid": e(
-    "العملة ليست رمز ISO من ثلاثة أحرف.",
-    FIX_INPUT,
-  ),
-  "payroll_currency_mismatch": e(
+  payroll_currency_invalid: e("العملة ليست رمز ISO من ثلاثة أحرف.", FIX_INPUT),
+  payroll_currency_mismatch: e(
     "المبلغ ليس بعملة الدفع في دولة الرواتب هذه.",
     "أدخل المبلغ بعملة دولة الرواتب (GBP أو EGP أو SAR أو AED).",
   ),
-  "payroll_employer_facts_unset": e(
+  payroll_employer_facts_unset: e(
     "بيانات الشركة لملف تحويل الرواتب هذا غير معيّنة.",
     `اطلب من ${ADMIN} إضافة بيانات صاحب العمل لهذه الدولة في payroll.employerFacts ضمن الإعدادات.`,
   ),
-  "payroll_end_of_service_fixed": e(
+  payroll_end_of_service_fixed: e(
     "هذه التسوية محتسبة أو معتمدة ولا يمكن تعديلها.",
     "أعد فتحها أولًا، أو سجّل تسوية جديدة.",
   ),
-  "payroll_end_of_service_input_invalid": e(
-    "ينقص التسوية رقم يحتاجه الاحتساب.",
-    FIX_INPUT,
-  ),
-  "payroll_end_of_service_not_supported": e(
+  payroll_end_of_service_input_invalid: e("ينقص التسوية رقم يحتاجه الاحتساب.", FIX_INPUT),
+  payroll_end_of_service_not_supported: e(
     "قواعد دولة الرواتب هذه لا تنص على مكافأة نهاية خدمة.",
     "لا شيء للاحتساب: مكافأة نهاية الخدمة تنطبق في السعودية والإمارات.",
   ),
-  "payroll_end_of_service_profile_missing": e(
-    "لا تذكر التسوية ملف رواتب.",
-    FIX_INPUT,
-  ),
-  "payroll_facts_invalid": e(
+  payroll_end_of_service_profile_missing: e("لا تذكر التسوية ملف رواتب.", FIX_INPUT),
+  payroll_facts_invalid: e(
     "بيانات رواتب الموظف غير صالحة وفق قواعد هذه الدولة.",
     "صحّح بيانات الدولة المذكورة أدناه في ملف الرواتب، ثم أعد الاحتساب.",
   ),
-  "payroll_file_needs_full_read": e(
+  payroll_file_needs_full_read: e(
     "يتطلب إعداد ملف تحويل الرواتب صلاحية قراءة كل أرقام الرواتب.",
     ASK_ROLE,
   ),
-  "payroll_four_eyes": e(
-    "لا يجوز لمن احتسب الرواتب أن يعتمدها.",
-    "اطلب من موظف رواتب آخر اعتمادها.",
-  ),
-  "payroll_four_eyes_unverifiable": e(
+  payroll_four_eyes: e("لا يجوز لمن احتسب الرواتب أن يعتمدها.", "اطلب من موظف رواتب آخر اعتمادها."),
+  payroll_four_eyes_unverifiable: e(
     "تعذّر معرفة من احتسب هذه الرواتب، فلا يمكن التحقق من اعتماد شخص ثانٍ.",
     "أعد فتح المسيّر واحتسبه مجددًا، ثم اطلب من شخص آخر اعتماده.",
   ),
-  "payroll_jurisdiction_invalid": e(
+  payroll_jurisdiction_invalid: e(
     "دولة الرواتب ليست من الدول التي يدفع فيها هذا النظام.",
     FIX_INPUT,
   ),
-  "payroll_jurisdiction_not_implemented": e(
-    "قواعد رواتب هذه الدولة غير مبنية بعد.",
-    DEPLOYMENT,
-  ),
-  "payroll_negative_net_pay": e(
+  payroll_jurisdiction_not_implemented: e("قواعد رواتب هذه الدولة غير مبنية بعد.", DEPLOYMENT),
+  payroll_negative_net_pay: e(
     "الاستقطاعات أكبر من إجمالي الأجر.",
     "خفّض استقطاعات هذا الموظف ثم أعد الاحتساب.",
   ),
-  "payroll_nothing_to_post": e(
+  payroll_nothing_to_post: e(
     "لا شيء في هذا المسيّر للترحيل.",
     "احتسب المسيّر أولًا لموظف واحد على الأقل.",
   ),
-  "payroll_payment_facts_invalid": e(
+  payroll_payment_facts_invalid: e(
     "البيانات البنكية لملف تحويل الرواتب غير صالحة.",
     "صحّح بيانات صاحب العمل في الإعدادات أو البيانات البنكية للموظف المذكورة أدناه.",
   ),
-  "payroll_payment_file_not_supported": e(
+  payroll_payment_file_not_supported: e(
     "لا يوجد لدولة الرواتب هذه نموذج ملف لتحويل الرواتب.",
     "ادفع للموظفين عبر قناة مصرفك المعتادة وسجّل الدفع.",
   ),
-  "payroll_payslip_needs_full_read": e(
+  payroll_payslip_needs_full_read: e(
     "تتطلب قراءة قسيمة الراتب هذه صلاحية قراءة كل أرقام الرواتب.",
     ASK_ROLE,
   ),
-  "payroll_payslip_read_only": e(
+  payroll_payslip_read_only: e(
     "قسائم الرواتب يكتبها الاحتساب ولا يمكن تعديلها.",
     "غيّر مدخلات المسيّر وأعد فتحه ثم احتسبه مجددًا.",
   ),
-  "payroll_payslip_unreadable": e(
-    "تعذّرت قراءة قسيمة راتب مخزنة.",
-    REPAIR,
-  ),
-  "payroll_period_invalid": e(
+  payroll_payslip_unreadable: e("تعذّرت قراءة قسيمة راتب مخزنة.", REPAIR),
+  payroll_period_invalid: e(
     "فترة الأجر أو تاريخ الدفع غير صالح وفق قواعد هذه الدولة.",
     "راجع تواريخ الفترة وتاريخ الدفع ثم أعد الاحتساب.",
   ),
-  "payroll_profile_invalid": e(
-    "ملف الرواتب غير صالح.",
-    FIX_INPUT,
-  ),
-  "payroll_profile_missing": e(
-    "ملف الرواتب الخاص بالقسيمة لم يعد موجودًا.",
-    REPAIR,
-  ),
-  "payroll_read_ceiling": e(
-    "السجلات هنا أكثر مما يقرؤه احتساب واحد.",
-    DEPLOYMENT,
-  ),
-  "payroll_rule_set_not_found": e(
+  payroll_profile_invalid: e("ملف الرواتب غير صالح.", FIX_INPUT),
+  payroll_profile_missing: e("ملف الرواتب الخاص بالقسيمة لم يعد موجودًا.", REPAIR),
+  payroll_read_ceiling: e("السجلات هنا أكثر مما يقرؤه احتساب واحد.", DEPLOYMENT),
+  payroll_rule_set_not_found: e(
     "لا توجد قواعد رواتب تغطي تاريخ الدفع هذا.",
     "اختر تاريخ دفع تغطيه قواعد الرواتب في المنصة.",
   ),
-  "payroll_run_empty": e(
-    "لا قسائم في هذا المسيّر.",
-    "احتسب المسيّر أولًا.",
-  ),
-  "payroll_run_exists": e(
+  payroll_run_empty: e("لا قسائم في هذا المسيّر.", "احتسب المسيّر أولًا."),
+  payroll_run_exists: e(
     "يوجد مسيّر رواتب لهذه الدولة يغطي جزءًا من هذه الفترة.",
     "افتح المسيّر الموجود، أو اعكسه قبل تشغيل الفترة مجددًا.",
   ),
-  "payroll_run_fixed": e(
+  payroll_run_fixed: e(
     "تجاوز هذا المسيّر مرحلة المسودة، فلا تتغير إلا ملاحظاته.",
     "أعد فتح المسيّر لتغييره.",
   ),
-  "payroll_run_has_refused_payslips": e(
+  payroll_run_has_refused_payslips: e(
     "رُفضت بعض القسائم في هذا المسيّر.",
     "صحّح بيانات كل موظف مرفوض، ثم أعد احتساب المسيّر.",
   ),
-  "payroll_run_not_approved": e(
+  payroll_run_not_approved: e(
     "لا يُعدّ ملف تحويل الرواتب إلا لمسيّر معتمد.",
     "اعتمد المسيّر أولًا.",
   ),
-  "payroll_run_not_calculated": e(
-    "لم يُحتسب هذا المسيّر.",
-    "احتسب المسيّر أولًا.",
-  ),
-  "payroll_run_not_posted": e(
-    "لا قيد مرحّل لهذا المسيّر.",
-    "رحّل المسيّر أولًا.",
-  ),
-  "payroll_run_too_large": e(
-    "في هذا المسيّر قسائم أكثر مما يحمله ملف واحد.",
-    DEPLOYMENT,
-  ),
+  payroll_run_not_calculated: e("لم يُحتسب هذا المسيّر.", "احتسب المسيّر أولًا."),
+  payroll_run_not_posted: e("لا قيد مرحّل لهذا المسيّر.", "رحّل المسيّر أولًا."),
+  payroll_run_too_large: e("في هذا المسيّر قسائم أكثر مما يحمله ملف واحد.", DEPLOYMENT),
   // ── end payroll ──
-  "pv_actor_unattributed": e(
+  pv_actor_unattributed: e(
     "تعذّر على الخادم معرفة الشخص الذي أجرى هذا التغيير، فلا يمكنه التحقق من أن شخصين مختلفين تعاملا مع الحالة.",
     "سجّل الدخول باسم شخص (لا بمفتاح واجهة برمجة) وحاول مجددًا.",
   ),
-  "pv_cancel_reason_required": e(
+  pv_cancel_reason_required: e(
     "لا يُلغى إرسال مخطط لتقرير سلامة إلا مع ذكر السبب.",
     "اكتب سبب عدم الحاجة إليه، ثم ألغِه.",
   ),
-  "pv_case_invalid": e(
+  pv_case_invalid: e(
     "وُسمت حالة السلامة هذه بأنها غير صالحة، فلا يمكن تعديلها أو الإبلاغ عنها.",
     "سجّل حالة جديدة إذا تبيّن أن البلاغ صالح.",
   ),
-  "pv_case_locked": e(
+  pv_case_locked: e(
     "رُوجعت حالة السلامة هذه، فمحتواها مجمّد.",
     "أضف الجديد كمتابعة؛ المتابعة الجوهرية تعيد فتح الحالة.",
   ),
-  "pv_case_not_reviewed": e(
+  pv_case_not_reviewed: e(
     "لا يُرسل تقرير السلامة إلا بعد أن يراجع الحالةَ شخصٌ ثانٍ.",
     "اطلب من شخص مؤهل أو مسؤول يقظة دوائية آخر اعتماد الحالة أولًا.",
   ),
-  "pv_date_invalid": e(
+  pv_date_invalid: e(
     "أحد التواريخ في سجل السلامة هذا ليس تاريخًا صحيحًا.",
     "أدخل التاريخ بالسنة والشهر واليوم.",
   ),
-  "pv_day_zero_in_future": e(
+  pv_day_zero_in_future: e(
     "اليوم صفر، أو تاريخ بدء التفاعل، بعد اليوم.",
     "أدخل يوم وصول المعلومة إلى شركتك ويوم بدء التفاعل، دون أن يكون أيّ منهما في المستقبل.",
   ),
-  "pv_exchange_days_exceed_authority": e(
+  pv_exchange_days_exceed_authority: e(
     "الأيام المتفق عليها مع حامل ترخيص التسويق أطول من مهلة الجهة الرقابية لهذه الحالة، فلن يتمكن الحامل من الإبلاغ في الوقت المحدد.",
     "قلّل الأيام المتفق عليها إلى ما لا يتجاوز مهلة الجهة الرقابية.",
   ),
-  "pv_export_needs_full_read": e(
+  pv_export_needs_full_read: e(
     "يحتاج تصدير تقرير السلامة إلى كل حقول الحالة، وبعضها مخفي عن دورك.",
     "اطلب من مسؤول اليقظة الدوائية أو الشخص المؤهل تصديره.",
   ),
-  "pv_export_too_many_follow_ups": e(
+  pv_export_too_many_follow_ups: e(
     "لهذه الحالة متابعات أكثر مما يحمله تصدير واحد، والتصدير لا يحذف شيئًا منها.",
     "راجع المسؤول؛ يجب الإبلاغ عن الحالة على أجزاء.",
   ),
-  "pv_follow_up_locked": e(
-    "لا تُعدّل متابعة سبق تسجيلها.",
-    "سجّل متابعة جديدة بالمعلومات المصححة.",
-  ),
-  "pv_follow_up_mismatch": e(
-    "هذه المتابعة تخص حالة سلامة أخرى.",
-    "اختر متابعة من الحالة نفسها.",
-  ),
-  "pv_four_eyes": e(
+  pv_follow_up_locked: e("لا تُعدّل متابعة سبق تسجيلها.", "سجّل متابعة جديدة بالمعلومات المصححة."),
+  pv_follow_up_mismatch: e("هذه المتابعة تخص حالة سلامة أخرى.", "اختر متابعة من الحالة نفسها."),
+  pv_four_eyes: e(
     "لا يجوز لمن سجّل الحالة أو فرزها أو كان آخر من عدّلها أن يعتمدها.",
     "اطلب من شخص مؤهل أو مسؤول يقظة دوائية آخر اعتمادها.",
   ),
-  "pv_late_reason_required": e(
+  pv_late_reason_required: e(
     "تجاوز هذا الإرسال مهلته، فيُسجّل مع سبب التأخير.",
     "اكتب سبب تأخر التقرير (عشرة أحرف على الأقل) وسجّله مجددًا.",
   ),
-  "pv_lot_product_mismatch": e(
+  pv_lot_product_mismatch: e(
     "التشغيلة المختارة ليست من المنتج المذكور في الحالة.",
     "اختر تشغيلة من المنتج نفسه، أو صحّح المنتج.",
   ),
-  "pv_minimum_criteria_unmet": e(
+  pv_minimum_criteria_unmet: e(
     "لا تكون حالة السلامة صالحة إلا بوجود مُبلِّغ ومريض ومنتج وتفاعل.",
     "أكمل المعلومات الناقصة قبل الفرز، أو اوسم الحالة بأنها غير صالحة.",
   ),
-  "pv_no_submission_planned": e(
+  pv_no_submission_planned: e(
     "لا تُعتمد الحالة إلا بعد تخطيط إرسال واحد على الأقل لها.",
     "خطّط إرسالها إلى الجهة الرقابية أو حامل ترخيص التسويق، ثم اعتمدها.",
   ),
-  "pv_patient_identity_not_recorded": e(
+  pv_patient_identity_not_recorded: e(
     "حين يكون المُبلِّغ هو المريض لا يُحفظ اسم ولا وسيلة تواصل، لأن الحالة يجب ألا تُعرّف المريض.",
     "اترك اسم المُبلِّغ ووسيلة تواصله فارغين؛ يكفي الجنس والفئة العمرية.",
   ),
-  "pv_recall_already_raised": e(
+  pv_recall_already_raised: e(
     "سبق رفع سحب لهذه الشكوى المتعلقة بالجودة.",
     "افتح السحب المرتبط بالحالة.",
   ),
-  "pv_recall_class_required": e(
+  pv_recall_class_required: e(
     "لا يُرفع سحب إلا مع فئته المقترحة.",
     "اختر الفئة الأولى أو الثانية أو الثالثة، ثم حدّد أن الشكوى تتطلب سحبًا.",
   ),
-  "pv_recall_needs_lot": e(
+  pv_recall_needs_lot: e(
     "يحتاج السحب إلى التشغيلة التي تخصها الشكوى.",
     "اختر التشغيلة في الحالة أولًا.",
   ),
-  "pv_recall_needs_quality_complaint": e(
+  pv_recall_needs_quality_complaint: e(
     "وحدها شكوى جودة المنتج ترفع سحبًا من حالة سلامة.",
     "غيّر نوع الحالة إن كان العيب في الجودة، أو ارفع السحب من صفحة السحب.",
   ),
-  "pv_recipient_incomplete": e(
+  pv_recipient_incomplete: e(
     "لا يحدد الإرسال الجهة المستلمة تحديدًا كاملًا.",
     "للجهة الرقابية اختر أيّها؛ ولحامل ترخيص التسويق أدخل اسمه والأيام المتفق عليها.",
   ),
-  "pv_reopen_needs_follow_up": e(
+  pv_reopen_needs_follow_up: e(
     "لا يُعاد فتح حالة مُبلَّغ عنها إلا بمعلومات جوهرية جديدة لم يحملها أي إرسال بعد.",
     "سجّل متابعة جوهرية أولًا.",
   ),
-  "pv_submission_cancelled": e(
-    "أُلغي هذا الإرسال، فلا يُصدَّر.",
-    "صدّر الإرسال الذي حلّ محله.",
-  ),
-  "pv_submission_duplicate": e(
+  pv_submission_cancelled: e("أُلغي هذا الإرسال، فلا يُصدَّر.", "صدّر الإرسال الذي حلّ محله."),
+  pv_submission_duplicate: e(
     "هناك إرسال مخطط لهذا المستلم لهذا التقرير بالفعل.",
     "استخدم الإرسال الموجود.",
   ),
-  "pv_submission_locked": e(
+  pv_submission_locked: e(
     "لا يُعدّل إرسال تمّ، إلا لتسجيل إقرار المستلم.",
     "سجّل الإقرار، أو خطّط إرسالًا جديدًا للمعلومات الجديدة.",
   ),
-  "pv_submissions_outstanding": e(
+  pv_submissions_outstanding: e(
     "لا تُوسم الحالة بأنها أُرسلت إلا بعد إرسال كل إرسال مخطط أو إلغائه.",
     "أرسل الإرسالات المتبقية أو ألغِها أولًا.",
   ),
-  "pv_submitted_on_required": e(
+  pv_submitted_on_required: e(
     "يُسجّل الإرسال بيوم إرساله، لا قبل بدء مهلته ولا بعد اليوم.",
     "أدخل يوم الإرسال.",
   ),
   // ── end pharmacovigilance ──
   // ── Team chat (ADR-0566) ──
-  "chat_channel_name_taken": e(
+  chat_channel_name_taken: e(
     "توجد قناة بهذا الاسم في مساحة العمل هذه.",
     "اختر اسمًا آخر، أو انضم إلى القناة الموجودة.",
   ),
-  "chat_channel_not_found": e(
+  chat_channel_not_found: e(
     "هذه المحادثة غير موجودة، أو أنها خاصة ولست عضوًا فيها.",
     "اطلب من أحد أعضاء المحادثة أن يضيفك.",
   ),
-  "chat_channel_not_invitable": e(
+  chat_channel_not_invitable: e(
     "يُضاف الأشخاص إلى قناة عامة أو خاصة، أما المحادثة المباشرة فأشخاصها ثابتون.",
     "ابدأ محادثة مباشرة جديدة مع من تريد، أو أنشئ قناة خاصة.",
   ),
-  "chat_channel_not_renameable": e(
+  chat_channel_not_renameable: e(
     "الاسم والموضوع للقنوات العامة والخاصة فقط.",
     "لا شيء يُغيَّر هنا.",
   ),
-  "chat_member_required": e(
+  chat_member_required: e(
     "لست عضوًا في هذه القناة، فلا يمكنك إضافة أشخاص إليها.",
     "انضم إلى القناة أولًا.",
   ),
-  "chat_mention_cannot_read": e(
+  chat_mention_cannot_read: e(
     "لا يحق لشخص أشرت إليه قراءة هذا السجل، فلا يحق له قراءة نقاشه.",
     "أزل الإشارة، أو اطلب من المسؤول منحه حق الوصول إلى السجل.",
   ),
-  "chat_mention_not_member": e(
+  chat_mention_not_member: e(
     "شخص أشرت إليه ليس عضوًا في هذه المحادثة ولن يتمكن من قراءة الرسالة.",
     "أضفه إلى المحادثة أولًا، أو أزل الإشارة.",
   ),
-  "chat_mention_unknown": e(
-    "شخص أشرت إليه ليس مستخدمًا نشطًا في مساحة العمل هذه.",
-    "أزل الإشارة.",
-  ),
-  "chat_message_deleted": e(
-    "حُذفت هذه الرسالة ولا يمكن تعديلها.",
-    "انشر رسالة جديدة بدلًا منها.",
-  ),
-  "chat_message_not_found": e(
+  chat_mention_unknown: e("شخص أشرت إليه ليس مستخدمًا نشطًا في مساحة العمل هذه.", "أزل الإشارة."),
+  chat_message_deleted: e("حُذفت هذه الرسالة ولا يمكن تعديلها.", "انشر رسالة جديدة بدلًا منها."),
+  chat_message_not_found: e(
     "هذه الرسالة غير موجودة، أو لم يعد بإمكانك رؤية محادثتها.",
     "أعد تحميل المحادثة.",
   ),
-  "chat_not_author": e(
-    "لا يعدّل الرسالة أو يحذفها إلا كاتبها.",
-    "رُدّ عليها بدلًا من ذلك.",
-  ),
-  "chat_owner_required": e(
-    "لا يغيّر اسم القناة أو موضوعها إلا مالكها.",
-    "اطلب ذلك من مالك القناة.",
-  ),
-  "chat_person_required": e(
+  chat_not_author: e("لا يعدّل الرسالة أو يحذفها إلا كاتبها.", "رُدّ عليها بدلًا من ذلك."),
+  chat_owner_required: e("لا يغيّر اسم القناة أو موضوعها إلا مالكها.", "اطلب ذلك من مالك القناة."),
+  chat_person_required: e(
     "المحادثة للأشخاص: تسجيل الدخول هذا لا يخص شخصًا (مفتاح واجهة برمجية أو حساب خدمة أو وكيل).",
     "سجّل الدخول بحسابك أنت.",
   ),
-  "chat_person_unknown": e(
+  chat_person_unknown: e(
     "شخص ذكرته ليس مستخدمًا نشطًا في مساحة العمل هذه.",
     "اختر شخصًا من القائمة.",
   ),
-  "chat_record_not_found": e(
-    "هذا السجل غير موجود.",
-    "أعد تحميل الصفحة.",
-  ),
-  "chat_record_not_readable": e(
+  chat_record_not_found: e("هذا السجل غير موجود.", "أعد تحميل الصفحة."),
+  chat_record_not_readable: e(
     "لا يحق لك قراءة هذا السجل، فلا يحق لك قراءة نقاشه أو الانضمام إليه.",
     "اطلب من المسؤول دورًا يسمح بقراءته.",
   ),
-  "chat_record_not_served": e(
+  chat_record_not_served: e(
     "لا يوجد في مساحة العمل هذه نوع السجل هذا، فلا نقاش له.",
     "أعد تحميل الصفحة.",
   ),
-  "chat_tenant_required": e(
-    "لا توجد مساحة عمل مرتبطة بتسجيل الدخول هذا.",
-    "سجّل الدخول مجددًا.",
-  ),
-  "chat_thread_parent_invalid": e(
+  chat_tenant_required: e("لا توجد مساحة عمل مرتبطة بتسجيل الدخول هذا.", "سجّل الدخول مجددًا."),
+  chat_thread_parent_invalid: e(
     "يجب أن يكون الرد على رسالة في أعلى المحادثة، لا على رد آخر.",
     "رُدّ ضمن سلسلة الرسالة الأصلية.",
   ),
-  "chat_unavailable": e(
+  chat_unavailable: e(
     "تعذّر الوصول إلى المحادثة الآن.",
     "انتظر لحظة ثم حاول مجددًا. وإن تكرر ذلك فأبلغ مشغّل المنصة.",
   ),
   // ── end team chat ──
   // ── sales CRM (ADR-0565) ──
-  "crm_unavailable": e(
+  crm_unavailable: e(
     "تعذّر تحويل العميل المحتمل أو إعداد التوقعات هنا.",
     "الخادم غير جاهز، أو لا يخدم السجلات اللازمة، أو لا يستطيع حفظها دفعة واحدة. انتظر قليلًا ثم أعد المحاولة؛ وإن تكرر ذلك فأبلغ مشغّل المنصة.",
   ),
-  "crm_convert_invalid": e(
+  crm_convert_invalid: e(
     "طُلب التحويل بصيغة لا يفهمها الخادم.",
     "اختر إما حساب عميل قائمًا أو حسابًا جديدًا، وإما جهة اتصال قائمة أو جديدة، ثم أعد التحويل.",
   ),
-  "crm_lead_not_found": e("هذا العميل المحتمل غير موجود، أو لا يُسمح لك برؤيته.", "أعد تحميل قائمة العملاء المحتملين وافتحه مرة أخرى."),
-  "crm_lead_not_qualified": e(
+  crm_lead_not_found: e(
+    "هذا العميل المحتمل غير موجود، أو لا يُسمح لك برؤيته.",
+    "أعد تحميل قائمة العملاء المحتملين وافتحه مرة أخرى.",
+  ),
+  crm_lead_not_qualified: e(
     "لا يُحوَّل إلا العميل المحتمل المؤهَّل.",
     "أهِّل العميل المحتمل أولًا، ثم حوِّله.",
   ),
-  "crm_lead_already_converted": e(
+  crm_lead_already_converted: e(
     "حُوِّل هذا العميل المحتمل من قبل.",
     "افتح حساب العميل أو جهة الاتصال أو الفرصة البيعية الناتجة من سجل العميل المحتمل.",
   ),
-  "crm_account_not_found": e("حساب العميل الذي اخترته غير موجود، أو لا يُسمح لك برؤيته.", "اختر حسابًا آخر، أو أنشئ حسابًا جديدًا."),
-  "crm_contact_not_found": e("جهة الاتصال التي اخترتها غير موجودة، أو لا يُسمح لك برؤيتها.", "اختر جهة اتصال أخرى، أو أنشئ جهة جديدة."),
-  "crm_contact_other_account": e(
+  crm_account_not_found: e(
+    "حساب العميل الذي اخترته غير موجود، أو لا يُسمح لك برؤيته.",
+    "اختر حسابًا آخر، أو أنشئ حسابًا جديدًا.",
+  ),
+  crm_contact_not_found: e(
+    "جهة الاتصال التي اخترتها غير موجودة، أو لا يُسمح لك برؤيتها.",
+    "اختر جهة اتصال أخرى، أو أنشئ جهة جديدة.",
+  ),
+  crm_contact_other_account: e(
     "جهة الاتصال التي اخترتها تتبع حساب عميل آخر.",
     "اختر جهة اتصال من الحساب الذي يُحوَّل إليه العميل المحتمل، أو أنشئ جهة اتصال جديدة.",
   ),
-  "crm_forecast_invalid": e(
+  crm_forecast_invalid: e(
     "طُلبت التوقعات بشهر أو مسؤول لا يمكن قراءته.",
     "اختر الأشهر مجددًا (السنة والشهر) ثم أعد المحاولة.",
   ),
-  "crm_forecast_amount_not_readable": e(
+  crm_forecast_amount_not_readable: e(
     "لا يسمح دورك برؤية مبالغ الفرص البيعية، لذا لا تُعرض التوقعات المبنية عليها.",
     ASK_ROLE,
   ),
   // ── report builder (ADR-0578) ──
-  "report_builder_unavailable": e("تعذّر على أداة التقارير الرد الآن.", "أعد المحاولة بعد لحظات."),
-  "report_request_invalid": e("تعذّرت قراءة التقرير كما أُرسل.", "أعد تحميل الصفحة وابنِ التقرير مجددًا."),
-  "report_definition_invalid": e("التقرير غير مكتمل: يحتاج إلى عمود أو إجمالي، ولا يتكرر فيه شيء.", "أضف عمودًا أو إجماليًا، واحذف ما تكرر."),
-  "report_entity_unknown": e("لا توجد في هذا النظام قائمة بالسجلات التي يقوم عليها التقرير.", "اختر نوعًا آخر من السجلات."),
-  "report_entity_not_listable": e("لا يسمح دورك بعرض قائمة السجلات التي يقوم عليها هذا التقرير، لذا لا يُشغَّل لك.", ASK_ROLE),
-  "report_field_unknown": e("يذكر التقرير حقلًا ليس في هذه السجلات، وربما حُذف.", "احذف هذا الحقل من التقرير واحفظه مجددًا."),
-  "report_field_not_reportable": e("يستخدم التقرير حقلًا بطريقة لا يسمح بها نوعه (مثل جمع نص).", "اختر حقلًا رقميًا للإجمالي، أو تاريخًا للتجميع بالتاريخ، أو احذف الحقل."),
-  "report_filter_not_served": e("لا يمكن تصفية هذه السجلات بهذا الحقل أو بهذه الطريقة.", "اختر حقلًا أو شرطًا آخر للتصفية."),
-  "report_field_not_readable": e("يصفّي التقرير أو يجمّع أو يرتّب بحقل لا يسمح دورك بقراءته.", "احذف هذه التصفية أو التجميع أو الترتيب، أو اطلب من المسؤول دورًا يسمح بقراءته."),
-  "report_money_currency_unknown": e("لا يمكن جمع المبلغ هنا دون خلط العملات، لأن هذه السجلات لا تحمل عملة.", "اجمع المبلغ على المستند الذي يحمل العملة بدلًا من ذلك."),
-  "report_sort_key_unknown": e("التقرير مرتّب بشيء لا يعرضه.", "رتّب بأحد أعمدة التقرير أو مجموعاته أو إجمالياته."),
-  "report_not_found": e("التقرير المحفوظ غير موجود، أو غير مشارَك معك.", "اطلب من صاحبه مشاركته معك."),
-  "report_not_owner": e("لا يغيّر هذا التقرير أو يحذفه إلا من حفظه.", "احفظ نسخة خاصة بك بدلًا من ذلك."),
-  "report_not_runnable": e("هذا التقرير المضمَّن معرَّف بطريقة لا يحسبها منشئ التقارير، لذا يُعرض في القائمة ولا يُشغَّل.", "اطلب ممن يتولى تصميم هذا النظام تغيير التقرير، أو أنشئ تقريرًا مثله في منشئ التقارير."),
-  "report_version_conflict": e("غيّر شخص آخر هذا التقرير بعد أن فتحته.", "أعد تحميل التقرير ثم أجرِ تغييرك مجددًا."),
-  "report_catalog_full": e("تحتفظ شركتك بأقصى عدد مسموح من التقارير المحفوظة.", "احذف تقريرًا لا يستخدمه أحد ثم احفظ مجددًا."),
-  "report_sharing_invalid": e("مشاركة التقرير غير مكتملة: اختر دورًا واحدًا على الأقل، ومن أدوار هذا النظام فقط.", "اختر الأدوار مجددًا، أو شاركه بطريقة أخرى."),
-  "report_person_required": e("لا يحتفظ بتقرير محفوظ إلا شخص مسجَّل الدخول.", "سجّل الدخول باسمك واحفظه مجددًا."),
+  report_builder_unavailable: e("تعذّر على أداة التقارير الرد الآن.", "أعد المحاولة بعد لحظات."),
+  report_request_invalid: e(
+    "تعذّرت قراءة التقرير كما أُرسل.",
+    "أعد تحميل الصفحة وابنِ التقرير مجددًا.",
+  ),
+  report_definition_invalid: e(
+    "التقرير غير مكتمل: يحتاج إلى عمود أو إجمالي، ولا يتكرر فيه شيء.",
+    "أضف عمودًا أو إجماليًا، واحذف ما تكرر.",
+  ),
+  report_entity_unknown: e(
+    "لا توجد في هذا النظام قائمة بالسجلات التي يقوم عليها التقرير.",
+    "اختر نوعًا آخر من السجلات.",
+  ),
+  report_entity_not_listable: e(
+    "لا يسمح دورك بعرض قائمة السجلات التي يقوم عليها هذا التقرير، لذا لا يُشغَّل لك.",
+    ASK_ROLE,
+  ),
+  report_field_unknown: e(
+    "يذكر التقرير حقلًا ليس في هذه السجلات، وربما حُذف.",
+    "احذف هذا الحقل من التقرير واحفظه مجددًا.",
+  ),
+  report_field_not_reportable: e(
+    "يستخدم التقرير حقلًا بطريقة لا يسمح بها نوعه (مثل جمع نص).",
+    "اختر حقلًا رقميًا للإجمالي، أو تاريخًا للتجميع بالتاريخ، أو احذف الحقل.",
+  ),
+  report_filter_not_served: e(
+    "لا يمكن تصفية هذه السجلات بهذا الحقل أو بهذه الطريقة.",
+    "اختر حقلًا أو شرطًا آخر للتصفية.",
+  ),
+  report_field_not_readable: e(
+    "يصفّي التقرير أو يجمّع أو يرتّب بحقل لا يسمح دورك بقراءته.",
+    "احذف هذه التصفية أو التجميع أو الترتيب، أو اطلب من المسؤول دورًا يسمح بقراءته.",
+  ),
+  report_money_currency_unknown: e(
+    "لا يمكن جمع المبلغ هنا دون خلط العملات، لأن هذه السجلات لا تحمل عملة.",
+    "اجمع المبلغ على المستند الذي يحمل العملة بدلًا من ذلك.",
+  ),
+  report_sort_key_unknown: e(
+    "التقرير مرتّب بشيء لا يعرضه.",
+    "رتّب بأحد أعمدة التقرير أو مجموعاته أو إجمالياته.",
+  ),
+  report_not_found: e(
+    "التقرير المحفوظ غير موجود، أو غير مشارَك معك.",
+    "اطلب من صاحبه مشاركته معك.",
+  ),
+  report_not_owner: e(
+    "لا يغيّر هذا التقرير أو يحذفه إلا من حفظه.",
+    "احفظ نسخة خاصة بك بدلًا من ذلك.",
+  ),
+  report_not_runnable: e(
+    "هذا التقرير المضمَّن معرَّف بطريقة لا يحسبها منشئ التقارير، لذا يُعرض في القائمة ولا يُشغَّل.",
+    "اطلب ممن يتولى تصميم هذا النظام تغيير التقرير، أو أنشئ تقريرًا مثله في منشئ التقارير.",
+  ),
+  report_version_conflict: e(
+    "غيّر شخص آخر هذا التقرير بعد أن فتحته.",
+    "أعد تحميل التقرير ثم أجرِ تغييرك مجددًا.",
+  ),
+  report_catalog_full: e(
+    "تحتفظ شركتك بأقصى عدد مسموح من التقارير المحفوظة.",
+    "احذف تقريرًا لا يستخدمه أحد ثم احفظ مجددًا.",
+  ),
+  report_sharing_invalid: e(
+    "مشاركة التقرير غير مكتملة: اختر دورًا واحدًا على الأقل، ومن أدوار هذا النظام فقط.",
+    "اختر الأدوار مجددًا، أو شاركه بطريقة أخرى.",
+  ),
+  report_person_required: e(
+    "لا يحتفظ بتقرير محفوظ إلا شخص مسجَّل الدخول.",
+    "سجّل الدخول باسمك واحفظه مجددًا.",
+  ),
   // ── scheduled reports (ADR-0582) ──
-  "report_schedule_not_found": e("لا جدول لهذا التقرير.", "اضبط جدولًا أولًا."),
-  "report_schedule_version_conflict": e("غيّر شخص آخر جدول هذا التقرير بعد أن فتحته.", "أعد تحميل الصفحة ثم أجرِ تغييرك مجددًا."),
-  "report_schedule_recipient_ineligible": e(
+  report_schedule_not_found: e("لا جدول لهذا التقرير.", "اضبط جدولًا أولًا."),
+  report_schedule_version_conflict: e(
+    "غيّر شخص آخر جدول هذا التقرير بعد أن فتحته.",
+    "أعد تحميل الصفحة ثم أجرِ تغييرك مجددًا.",
+  ),
+  report_schedule_recipient_ineligible: e(
     "لا يمكن لأحد من اخترتهم تلقي هذا التقرير: فهو غير نشط هنا، أو لا تسمح له مشاركة التقرير برؤيته.",
     "أزله، أو شارك التقرير معه أولًا.",
   ),
-  "report_run_already_running": e("هذا التقرير قيد التشغيل الآن.", "انتظر قليلًا ثم راجع سجل تشغيله."),
-  "report_delivery_not_found": e("لا توجد لك نتيجة مجدولة كهذه. ربما انتهت مدتها أو حُذف التقرير.", "افتح التقرير وشغّله بنفسك."),
-  "report_delivery_access_narrowed": e(
+  report_run_already_running: e(
+    "هذا التقرير قيد التشغيل الآن.",
+    "انتظر قليلًا ثم راجع سجل تشغيله.",
+  ),
+  report_delivery_not_found: e(
+    "لا توجد لك نتيجة مجدولة كهذه. ربما انتهت مدتها أو حُذف التقرير.",
+    "افتح التقرير وشغّله بنفسك.",
+  ),
+  report_delivery_access_narrowed: e(
     "ضاقت صلاحياتك منذ أُنتجت هذه النتيجة، فهي تعرض ما لم يعد يحق لك قراءته.",
     "شغّل التقرير بنفسك لترى ما يحق لك قراءته الآن.",
   ),
-  "report_audit_unavailable": e("تعذّر تسجيل التغيير في سجل التدقيق، فلم يُجرَ.", "حاول مجددًا بعد لحظة. إن تكرر ذلك فأبلغ المسؤول."),
+  report_audit_unavailable: e(
+    "تعذّر تسجيل التغيير في سجل التدقيق، فلم يُجرَ.",
+    "حاول مجددًا بعد لحظة. إن تكرر ذلك فأبلغ المسؤول.",
+  ),
   // ── recruiting (ADR-0564) ──
-  "careers_application_too_large": e(
+  careers_application_too_large: e(
     "الطلب أكبر مما تقبله صفحة الوظائف.",
     "أرسل سيرة ذاتية أصغر (2 ميغابايت على الأكثر) أو اترك الملف والصق النص بدلًا منه.",
   ),
-  "careers_cv_upload_unavailable": e(
+  careers_cv_upload_unavailable: e(
     "لا تقبل صفحة الوظائف هذه ملف سيرة ذاتية.",
     "اترك الملف والصق نص سيرتك الذاتية في النموذج بدلًا منه.",
   ),
-  "careers_not_found": e(
+  careers_not_found: e(
     "لا توجد صفحة وظائف منشورة أو وظيفة شاغرة على هذا العنوان.",
     "تحقق من الرابط مع الشركة التي أرسلته.",
   ),
-  "careers_unavailable": e("تعذّر استلام الطلب الآن.", RETRY),
-  "careers_withdrawal_unavailable": e(
+  careers_unavailable: e("تعذّر استلام الطلب الآن.", RETRY),
+  careers_withdrawal_unavailable: e(
     "لا يستطيع هذا الخادم التحقق من روابط سحب الموافقة، لذا لم يُستلم طلب السحب.",
     "راسل الشركة واطلب منها سحب موافقتك وحذف بياناتك.",
   ),
-  "recruiting_application_fixed": e(
+  recruiting_application_fixed: e(
     "يبقى الطلب مع الوظيفة والمرشح اللذين قُدّم لهما.",
     "أنشئ طلبًا جديدًا للوظيفة الأخرى، من مجمع المواهب مثلًا.",
   ),
-  "recruiting_candidate_anonymised": e(
+  recruiting_candidate_anonymised: e(
     "أُخفيت هوية هذا المرشح بعد انتهاء موافقته أو سحبها، فلا يُسجّل عنه شيء آخر.",
     "اطلب من الشخص التقديم مجددًا إن كان لا يزال مهتمًا.",
   ),
-  "recruiting_candidate_unknown": e("يذكر الطلب مرشحًا غير موجود.", FIX_INPUT),
-  "recruiting_duplicate_application": e(
+  recruiting_candidate_unknown: e("يذكر الطلب مرشحًا غير موجود.", FIX_INPUT),
+  recruiting_duplicate_application: e(
     "لدى هذا المرشح طلب لهذه الوظيفة من قبل.",
     "افتح الطلب الموجود بدلًا من ذلك.",
   ),
-  "recruiting_hire_needs_offer": e(
+  recruiting_hire_needs_offer: e(
     "لا يُعيَّن إلا طلب في مرحلة العرض الوظيفي.",
     "قدّم العرض أولًا ثم عيّن.",
   ),
-  "recruiting_opening_not_open": e(
+  recruiting_opening_not_open: e(
     "هذه الوظيفة لا تستقبل طلبات.",
     "انشر الوظيفة أو استأنفها، أو اختر وظيفة مفتوحة.",
   ),
-  "recruiting_opening_unknown": e("يذكر الطلب وظيفة غير موجودة.", FIX_INPUT),
-  "recruiting_override_not_possible": e(
+  recruiting_opening_unknown: e("يذكر الطلب وظيفة غير موجودة.", FIX_INPUT),
+  recruiting_override_not_possible: e(
     "لا يمكن نقل طلب في هذه المرحلة بتجاوز نتيجة الفرز.",
     "انقله بأزرار المراحل بدلًا من ذلك.",
   ),
-  "recruiting_pool_consent_required": e(
+  recruiting_pool_consent_required: e(
     "لم يوافق هذا المرشح على إبقائه في مجمع المواهب.",
     "اطلب موافقة المرشح وسجّلها في ملفه أولًا.",
   ),
-  "recruiting_refused": e("رُفض تغيير التوظيف ولم يُسجّل شيء.", RETRY),
-  "recruiting_interview_link_invalid": e(
+  recruiting_refused: e("رُفض تغيير التوظيف ولم يُسجّل شيء.", RETRY),
+  recruiting_interview_link_invalid: e(
     "رابط اجتماع المقابلة ليس رابطًا يمكن إرساله إلى المتقدم.",
     "أدخل رابط مكالمة الفيديو كاملًا بصيغة https:// دون مسافات ودون اسم مستخدم أو كلمة مرور.",
   ),
-  "recruiting_interview_place_mismatch": e(
+  recruiting_interview_place_mismatch: e(
     "مكان المقابلة لا يوافق طريقتها: العنوان للمقابلة الحضورية، والرابط لمكالمة الفيديو، ولا شيء منهما للمكالمة الهاتفية.",
     "امسح الحقل الذي لا تستخدمه طريقة المقابلة، أو غيّر الطريقة، ثم احفظ مجددًا.",
   ),
-  "recruiting_screening_rules_invalid": e(
+  recruiting_screening_rules_invalid: e(
     "أسئلة الفرز لهذه الوظيفة غير صحيحة.",
     "تأكد أن لكل سؤال مفتاحًا ونوعًا، وأن لسؤال الاختيار خياراته، ثم احفظ مجددًا.",
   ),
-  "recruiting_unavailable": e("لا يخدم هذا النشر هذا الجزء من التوظيف.", DEPLOYMENT),
+  recruiting_unavailable: e("لا يخدم هذا النشر هذا الجزء من التوظيف.", DEPLOYMENT),
   // ── end recruiting ──
 };

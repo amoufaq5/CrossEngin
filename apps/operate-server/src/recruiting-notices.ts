@@ -111,9 +111,12 @@ export function buildApplicationReceivedDispatches(
   }
   const prefix = `${notice.applicationId}:${notice.openingId}:`;
   if (prefix.length > DISPATCH_CORRELATION_ID_MAX) {
-    throw new Error("an application notice's record ids are too long for the ledger's correlation id");
+    throw new Error(
+      "an application notice's record ids are too long for the ledger's correlation id",
+    );
   }
-  const correlationId = prefix + encodeNoticeTitle(notice.openingTitle, DISPATCH_CORRELATION_ID_MAX - prefix.length);
+  const correlationId =
+    prefix + encodeNoticeTitle(notice.openingTitle, DISPATCH_CORRELATION_ID_MAX - prefix.length);
   return [...new Set(roles)].map((roleSlug) => {
     const idempotencyKey = applicationReceivedIdempotencyKey(notice.applicationId, roleSlug);
     return {
@@ -128,7 +131,9 @@ export function buildApplicationReceivedDispatches(
       category: "system_notice",
       priority: "normal",
       audienceJson: { kind: "role_in_tenant", tenantId, roleSlug },
-      variablesSha256: sha256(JSON.stringify([RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId])),
+      variablesSha256: sha256(
+        JSON.stringify([RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId]),
+      ),
       correlationId,
       idempotencyKey,
       status: "queued",
@@ -159,8 +164,12 @@ export interface RecruitingNoticeContent {
  * same thing. `null` for a notice that is not a recruiting one, or whose id does not parse: a notice
  * this build cannot read is shown by its template name rather than guessed at.
  */
-export function recruitingNoticeContent(templateId: string, correlationId: string | null): RecruitingNoticeContent | null {
-  if (templateId !== RECRUITING_NOTICE_TEMPLATES.applicationReceived || correlationId === null) return null;
+export function recruitingNoticeContent(
+  templateId: string,
+  correlationId: string | null,
+): RecruitingNoticeContent | null {
+  if (templateId !== RECRUITING_NOTICE_TEMPLATES.applicationReceived || correlationId === null)
+    return null;
   const parts = correlationId.split(":");
   if (parts.length !== 3) return null;
   const [applicationId, openingId, encodedTitle] = parts as [string, string, string];
@@ -168,14 +177,17 @@ export function recruitingNoticeContent(templateId: string, correlationId: strin
   if (encodedTitle !== "" && !BASE64URL.test(encodedTitle)) return null;
   const title = decodeNoticeTitle(encodedTitle);
   return {
-    title: title === null ? "New application through the careers page" : `New application: ${title}`,
+    title:
+      title === null ? "New application through the careers page" : `New application: ${title}`,
     detail:
       "Somebody applied through your careers page. Open the application to read what they sent and, where the opening screens applications, the screening's reasons and where it was placed.",
     href: `/recruiting/applications/${applicationId}`,
   };
 }
 
-const APPLICANT_EMAIL_ABSENCE: Readonly<Record<Exclude<CareersFollowUpSurvey["applicantEmails"], "mounted">, string>> = {
+const APPLICANT_EMAIL_ABSENCE: Readonly<
+  Record<Exclude<CareersFollowUpSurvey["applicantEmails"], "mounted">, string>
+> = {
   no_store: "there is no notification store (--store memory)",
   no_email_sender: "no email sender is configured (set the SES variables)",
   no_drain: "no --notification-drain-ms is mounted, so nothing would be delivered",
@@ -209,11 +221,16 @@ export interface CareersFollowUpSurvey {
  * recorded for a role refused its inbox is read by no one, and a withdrawal route that cannot check
  * a link answers 503 to every applicant who follows one.
  */
-export function formatCareersFollowUp(survey: CareersFollowUpSurvey): readonly { readonly level: "info" | "warn"; readonly line: string }[] {
+export function formatCareersFollowUp(
+  survey: CareersFollowUpSurvey,
+): readonly { readonly level: "info" | "warn"; readonly line: string }[] {
   const out: { level: "info" | "warn"; line: string }[] = [];
   const roles = RECRUITING_NOTICE_ROLES.join(", ");
   if (!survey.noticeStore) {
-    out.push({ level: "warn", line: `[careers] no notification store, so holders of ${roles} are not told of new applications` });
+    out.push({
+      level: "warn",
+      line: `[careers] no notification store, so holders of ${roles} are not told of new applications`,
+    });
   } else {
     const granted = survey.inboxRoles;
     const unreadable =
@@ -231,7 +248,10 @@ export function formatCareersFollowUp(survey: CareersFollowUpSurvey): readonly {
         line: `[careers] a new application notifies ${roles}, but no --notification-drain-ms is mounted, so the notice is recorded and never delivered`,
       });
     } else {
-      out.push({ level: "info", line: `[careers] a new application through the public page notifies holders of ${roles}` });
+      out.push({
+        level: "info",
+        line: `[careers] a new application through the public page notifies holders of ${roles}`,
+      });
     }
   }
   out.push(

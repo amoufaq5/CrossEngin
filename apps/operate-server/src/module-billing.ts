@@ -53,7 +53,11 @@ import {
   type TrialStartRecord,
 } from "@crossengin/operate-runtime-pg";
 
-import { buildBillingBandDispatch, type BillingBandNoticeEvent, type NoticeRecorder } from "./automation-notices.js";
+import {
+  buildBillingBandDispatch,
+  type BillingBandNoticeEvent,
+  type NoticeRecorder,
+} from "./automation-notices.js";
 import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 import type { TenantSource } from "./scheduler.js";
 
@@ -71,7 +75,11 @@ export interface ModuleBillingStripe {
   /** The trial joins a subscription the CRM made first (ADR-0527). */
   listSubscriptionsForCustomer(customerId: string): Promise<readonly StripeSubscription[]>;
   addSubscriptionItem(input: AddSubscriptionItemInput): Promise<void>;
-  updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>, idempotencyKey?: string): Promise<void>;
+  updateSubscriptionMetadata(
+    id: string,
+    metadata: Readonly<Record<string, string>>,
+    idempotencyKey?: string,
+  ): Promise<void>;
 }
 
 export interface BillingSnapshotSource {
@@ -99,10 +107,18 @@ export const CRM_TENANT_METADATA_KEY = "crm_tenant_id";
  * The subscription metadata keys that may name the company, in the order the trial checks them. A
  * subscription naming another company under any of them is not this company's.
  */
-const SUBSCRIPTION_TENANT_KEYS = ["tenant_id", ERP_TENANT_METADATA_KEY, CRM_TENANT_METADATA_KEY] as const;
+const SUBSCRIPTION_TENANT_KEYS = [
+  "tenant_id",
+  ERP_TENANT_METADATA_KEY,
+  CRM_TENANT_METADATA_KEY,
+] as const;
 
 /** Statuses of a subscription the trial adds its lines to rather than creating a second one. */
-export const JOINABLE_SUBSCRIPTION_STATUSES: readonly StripeSubscription["status"][] = ["trialing", "active", "past_due"];
+export const JOINABLE_SUBSCRIPTION_STATUSES: readonly StripeSubscription["status"][] = [
+  "trialing",
+  "active",
+  "past_due",
+];
 
 /** How long before renewal a band move down is made: it then changes only the next period's price. */
 export const DOWNGRADE_LEAD_MS = 24 * 60 * 60 * 1000;
@@ -146,7 +162,8 @@ export class StripePriceDirectory {
 
   async priceIdFor(lookupKey: string): Promise<string | null> {
     const fresh = this.cache !== null && this.now().getTime() - this.cache.at < this.ttlMs;
-    if (fresh && this.cache?.byKey.has(lookupKey) === true) return this.cache.byKey.get(lookupKey) ?? null;
+    if (fresh && this.cache?.byKey.has(lookupKey) === true)
+      return this.cache.byKey.get(lookupKey) ?? null;
     const all = [...new Set([...this.keys, lookupKey])];
     const prices = await this.stripe.listPricesByLookupKeys(all);
     const byKey = new Map<string, string>();
@@ -200,7 +217,12 @@ export interface BandLineResult {
 export type BandReconcileResult =
   | { readonly kind: "no_subscription"; readonly tenantId: string }
   | { readonly kind: "not_module_priced"; readonly tenantId: string }
-  | { readonly kind: "reconciled"; readonly tenantId: string; readonly users: number; readonly lines: readonly BandLineResult[] };
+  | {
+      readonly kind: "reconciled";
+      readonly tenantId: string;
+      readonly users: number;
+      readonly lines: readonly BandLineResult[];
+    };
 
 export interface BandReconcilerOptions {
   readonly catalog: ModuleCatalog;
@@ -301,7 +323,11 @@ export class BandReconciler {
   ): Promise<BandLineResult> {
     const target = this.opts.catalog.bandForUsers(line.module, users);
     const base = { module: line.module, itemId: line.itemId, users, band: line.band, target };
-    const result = (outcome: BandLineOutcome, detail: string | null = null): BandLineResult => ({ ...base, outcome, detail });
+    const result = (outcome: BandLineOutcome, detail: string | null = null): BandLineResult => ({
+      ...base,
+      outcome,
+      detail,
+    });
     // A quoted line is the quote's: nothing here can move a company onto or off one.
     if (line.band === "quoted") return result("within_band");
     const cap = line.maxUsers;
@@ -318,10 +344,14 @@ export class BandReconciler {
         return result("over_trial_cap");
       }
       if (!MOVES_IN_STATUS.has(status)) return result("lapsed_not_moved", `status ${status}`);
-      if (this.opts.stripe === null || this.opts.prices === null) return result("move_up_not_configured");
+      if (this.opts.stripe === null || this.opts.prices === null)
+        return result("move_up_not_configured");
       const interval = line.interval ?? "month";
-      const priceId = await this.opts.prices.priceIdFor(this.opts.catalog.lookupKey(line.module, target, interval));
-      if (priceId === null) return result("price_missing", this.opts.catalog.lookupKey(line.module, target, interval));
+      const priceId = await this.opts.prices.priceIdFor(
+        this.opts.catalog.lookupKey(line.module, target, interval),
+      );
+      if (priceId === null)
+        return result("price_missing", this.opts.catalog.lookupKey(line.module, target, interval));
       try {
         // `always_invoice`: the move takes effect now and the prorated difference is invoiced now —
         // on an annual line, `create_prorations` would leave it to the next renewal, a year away.
@@ -344,13 +374,18 @@ export class BandReconciler {
       const periodEnd = line.currentPeriodEnd ?? snap.entitlement.currentPeriodEnd ?? null;
       const lead = this.opts.downgradeLeadMs ?? DOWNGRADE_LEAD_MS;
       const due =
-        periodEnd !== null && Date.parse(periodEnd) - this.now().getTime() <= lead && MOVES_IN_STATUS.has(status);
+        periodEnd !== null &&
+        Date.parse(periodEnd) - this.now().getTime() <= lead &&
+        MOVES_IN_STATUS.has(status);
       if (!due || this.opts.stripe === null || this.opts.prices === null) {
         return result("downgrade_waits", periodEnd === null ? null : `renewal ${periodEnd}`);
       }
       const interval = line.interval ?? "month";
-      const priceId = await this.opts.prices.priceIdFor(this.opts.catalog.lookupKey(line.module, target, interval));
-      if (priceId === null) return result("price_missing", this.opts.catalog.lookupKey(line.module, target, interval));
+      const priceId = await this.opts.prices.priceIdFor(
+        this.opts.catalog.lookupKey(line.module, target, interval),
+      );
+      if (priceId === null)
+        return result("price_missing", this.opts.catalog.lookupKey(line.module, target, interval));
       try {
         await this.opts.stripe.updateSubscriptionItemPrice({
           itemId: line.itemId,
@@ -370,7 +405,9 @@ export class BandReconciler {
   private async refreshSnapshot(snap: BillingSnapshot): Promise<void> {
     if (this.opts.stripe === null || snap.stripeSubscriptionId === null) return;
     const sub = await this.opts.stripe.retrieveSubscriptionWithPrices(snap.stripeSubscriptionId);
-    const row = subscriptionRowFromSubscription(sub, this.now(), { moduleCatalog: this.opts.catalog });
+    const row = subscriptionRowFromSubscription(sub, this.now(), {
+      moduleCatalog: this.opts.catalog,
+    });
     if (row !== null) await this.opts.writer.insert(row);
   }
 
@@ -408,41 +445,57 @@ export function formatBandResult(r: BandReconcileResult): string | null {
   if (notable.length === 0) return null;
   const parts = notable.map(
     (l) =>
-      `${l.module} ${l.band}→${l.target}: ${l.outcome}` + (l.detail !== null ? ` (${l.detail})` : ""),
+      `${l.module} ${l.band}→${l.target}: ${l.outcome}` +
+      (l.detail !== null ? ` (${l.detail})` : ""),
   );
   return `tenant ${r.tenantId}, ${r.users.toString()} active user(s): ${parts.join("; ")}`;
 }
 
 /** The outcomes an operator must act on; logged at warning rather than info. */
-export const BAND_OUTCOME_NEEDS_OPERATOR: Readonly<Record<BandLineOutcome, boolean>> = Object.freeze({
-  within_band: false,
-  moved_up: false,
-  move_up_not_configured: true,
-  move_up_failed: true,
-  needs_quote: true,
-  over_trial_cap: false,
-  lapsed_not_moved: false,
-  price_missing: true,
-  downgrade_waits: false,
-  moved_down: false,
-  move_down_failed: true,
-});
+export const BAND_OUTCOME_NEEDS_OPERATOR: Readonly<Record<BandLineOutcome, boolean>> =
+  Object.freeze({
+    within_band: false,
+    moved_up: false,
+    move_up_not_configured: true,
+    move_up_failed: true,
+    needs_quote: true,
+    over_trial_cap: false,
+    lapsed_not_moved: false,
+    price_missing: true,
+    downgrade_waits: false,
+    moved_down: false,
+    move_down_failed: true,
+  });
 
 // ── The trial starter ─────────────────────────────────────────────────────────────────────────────
 
 export interface TrialStore {
-  enqueue(input: { readonly erpTenantId: string; readonly contactUserId: string }): Promise<boolean>;
+  enqueue(input: {
+    readonly erpTenantId: string;
+    readonly contactUserId: string;
+  }): Promise<boolean>;
   get(erpTenantId: string): Promise<TrialStartRecord | null>;
-  due(now: Date, limit: number, onUnreadable: UnreadableRowReporter): Promise<readonly TrialStartRecord[]>;
+  due(
+    now: Date,
+    limit: number,
+    onUnreadable: UnreadableRowReporter,
+  ): Promise<readonly TrialStartRecord[]>;
   unstartedCount(): Promise<number>;
   markCustomerCreated(erpTenantId: string, stripeCustomerId: string): Promise<void>;
-  markStarted(erpTenantId: string, stripeCustomerId: string, stripeSubscriptionId: string): Promise<void>;
+  markStarted(
+    erpTenantId: string,
+    stripeCustomerId: string,
+    stripeSubscriptionId: string,
+  ): Promise<void>;
   markFailed(erpTenantId: string, error: string, nextAttemptAt: Date): Promise<void>;
 }
 
 /** The company's name and its first administrator's address, read when a step runs rather than stored. */
 export interface TrialIdentitySource {
-  identity(erpTenantId: string, contactUserId: string): Promise<{ readonly companyName: string; readonly email: string } | null>;
+  identity(
+    erpTenantId: string,
+    contactUserId: string,
+  ): Promise<{ readonly companyName: string; readonly email: string } | null>;
 }
 
 export type TrialStartAnswer =
@@ -471,7 +524,11 @@ export interface TrialStarterOptions {
   readonly writer: SnapshotWriter;
   readonly now?: () => Date;
   /** Required: a trial step that failed is said every time, so a company left with no trial is visible. */
-  readonly onStep: (event: { readonly tenantId: string; readonly outcome: TrialStartAnswer["outcome"]; readonly detail: string | null }) => void;
+  readonly onStep: (event: {
+    readonly tenantId: string;
+    readonly outcome: TrialStartAnswer["outcome"];
+    readonly detail: string | null;
+  }) => void;
   readonly onUnreadable: UnreadableRowReporter;
 }
 
@@ -492,7 +549,10 @@ export class TrialStarter {
    * Called once a sign-up's approval has committed. Never throws: the approval has happened whatever
    * Stripe does, and an answer here only says how far the trial got.
    */
-  async start(input: { readonly tenantId: string; readonly userId: string }): Promise<TrialStartAnswer> {
+  async start(input: {
+    readonly tenantId: string;
+    readonly userId: string;
+  }): Promise<TrialStartAnswer> {
     if (this.opts.stripe === null || this.opts.prices === null) {
       const a = { outcome: "not_configured" } as const;
       this.opts.onStep({ tenantId: input.tenantId, outcome: a.outcome, detail: null });
@@ -511,7 +571,12 @@ export class TrialStarter {
     } catch (err) {
       return { outcome: "pending", reason: errText(err), nextAttemptAt: this.now().toISOString() };
     }
-    if (record === null) return { outcome: "pending", reason: "the trial record could not be read back", nextAttemptAt: this.now().toISOString() };
+    if (record === null)
+      return {
+        outcome: "pending",
+        reason: "the trial record could not be read back",
+        nextAttemptAt: this.now().toISOString(),
+      };
     return this.attempt(record);
   }
 
@@ -528,7 +593,11 @@ export class TrialStarter {
     const tenantId = record.erpTenantId;
     if (record.status === "started") return { outcome: "started", trialEnd: null };
     if (this.busy.has(tenantId)) {
-      return { outcome: "pending", reason: "a start for this company is already in flight", nextAttemptAt: record.nextAttemptAt };
+      return {
+        outcome: "pending",
+        reason: "a start for this company is already in flight",
+        nextAttemptAt: record.nextAttemptAt,
+      };
     }
     this.busy.add(tenantId);
     try {
@@ -536,7 +605,12 @@ export class TrialStarter {
       this.opts.onStep({
         tenantId,
         outcome: answer.outcome,
-        detail: answer.outcome === "pending" ? answer.reason : answer.outcome === "started" ? answer.trialEnd : null,
+        detail:
+          answer.outcome === "pending"
+            ? answer.reason
+            : answer.outcome === "started"
+              ? answer.trialEnd
+              : null,
       });
       return answer;
     } finally {
@@ -558,7 +632,8 @@ export class TrialStarter {
         customerId = await this.findCustomer(stripe, tenantId);
         if (customerId === null) {
           const who = await this.opts.identities.identity(tenantId, record.contactUserId);
-          if (who === null) throw new Error("the company or its first administrator could not be read");
+          if (who === null)
+            throw new Error("the company or its first administrator could not be read");
           const customer = await stripe.createCustomer({
             email: who.email,
             name: who.companyName,
@@ -573,7 +648,9 @@ export class TrialStarter {
       const live = await this.liveSubscription(stripe, customerId, tenantId);
       if (live !== null) return await this.join(stripe, prices, record, customerId, live);
       const { trial } = this.opts.catalog;
-      const corePrice = await prices.priceIdFor(this.opts.catalog.lookupKey(trial.module, trial.band, "month"));
+      const corePrice = await prices.priceIdFor(
+        this.opts.catalog.lookupKey(trial.module, trial.band, "month"),
+      );
       if (corePrice === null) {
         throw new Error(
           `no active Stripe price carries ${this.opts.catalog.lookupKey(trial.module, trial.band, "month")}; run 'operate-server stripe-catalog'`,
@@ -582,7 +659,10 @@ export class TrialStarter {
       const aiPrice = await prices.priceIdFor(this.opts.catalog.aiOverageLookupKey("month"));
       const sub = await stripe.createModuleSubscription({
         customerId,
-        lines: [{ priceId: corePrice }, ...(aiPrice !== null ? [{ priceId: aiPrice, metered: true }] : [])],
+        lines: [
+          { priceId: corePrice },
+          ...(aiPrice !== null ? [{ priceId: aiPrice, metered: true }] : []),
+        ],
         trialPeriodDays: trial.days,
         // No card is asked for, so a trial that ends with none is canceled — which starts the
         // read-only grace rather than leaving an unpaid invoice open.
@@ -590,7 +670,9 @@ export class TrialStarter {
         metadata: { tenant_id: tenantId, [ERP_TENANT_METADATA_KEY]: tenantId },
         idempotencyKey: `crossengin-trial-subscription-${tenantId}`,
       });
-      const row = subscriptionRowFromSubscription(sub, this.now(), { moduleCatalog: this.opts.catalog });
+      const row = subscriptionRowFromSubscription(sub, this.now(), {
+        moduleCatalog: this.opts.catalog,
+      });
       if (row !== null) await this.opts.writer.insert(row);
       await this.opts.trials.markStarted(tenantId, customerId, sub.id);
       return { outcome: "started", trialEnd: row?.trialEnd ?? null };
@@ -600,14 +682,21 @@ export class TrialStarter {
       try {
         await this.opts.trials.markFailed(tenantId, reason, next);
       } catch (writeErr) {
-        return { outcome: "pending", reason: `${reason}; and the failure could not be recorded: ${errText(writeErr)}`, nextAttemptAt: next.toISOString() };
+        return {
+          outcome: "pending",
+          reason: `${reason}; and the failure could not be recorded: ${errText(writeErr)}`,
+          nextAttemptAt: next.toISOString(),
+        };
       }
       return { outcome: "pending", reason, nextAttemptAt: next.toISOString() };
     }
   }
 
   /** The company's customer by `erp_tenant_id`, then by the CRM's `crm_tenant_id`; null when neither finds one. */
-  private async findCustomer(stripe: ModuleBillingStripe, tenantId: string): Promise<string | null> {
+  private async findCustomer(
+    stripe: ModuleBillingStripe,
+    tenantId: string,
+  ): Promise<string | null> {
     for (const key of [ERP_TENANT_METADATA_KEY, CRM_TENANT_METADATA_KEY]) {
       const found = await stripe.searchCustomersByMetadata(key, tenantId);
       if (found[0] !== undefined) return found[0].id;
@@ -619,13 +708,21 @@ export class TrialStarter {
    * The customer's live subscription to join, preferring one whose metadata names this company. One
    * naming **another** company under any key is never joined: it is that company's.
    */
-  private async liveSubscription(stripe: ModuleBillingStripe, customerId: string, tenantId: string): Promise<StripeSubscription | null> {
+  private async liveSubscription(
+    stripe: ModuleBillingStripe,
+    customerId: string,
+    tenantId: string,
+  ): Promise<StripeSubscription | null> {
     const subs = (await stripe.listSubscriptionsForCustomer(customerId)).filter(
       (s) =>
         JOINABLE_SUBSCRIPTION_STATUSES.includes(s.status) &&
-        SUBSCRIPTION_TENANT_KEYS.every((k) => s.metadata[k] === undefined || s.metadata[k] === tenantId),
+        SUBSCRIPTION_TENANT_KEYS.every(
+          (k) => s.metadata[k] === undefined || s.metadata[k] === tenantId,
+        ),
     );
-    const named = subs.find((s) => SUBSCRIPTION_TENANT_KEYS.some((k) => s.metadata[k] === tenantId));
+    const named = subs.find((s) =>
+      SUBSCRIPTION_TENANT_KEYS.some((k) => s.metadata[k] === tenantId),
+    );
     return named ?? subs[0] ?? null;
   }
 
@@ -646,12 +743,17 @@ export class TrialStarter {
     const tenantId = record.erpTenantId;
     const { trial } = this.opts.catalog;
     const lines = subscriptionLinesOf(sub, this.opts.catalog);
-    const interval = sub.items.map((i) => i.recurringInterval).find((v) => v === "month" || v === "year") ?? "month";
+    const interval =
+      sub.items.map((i) => i.recurringInterval).find((v) => v === "month" || v === "year") ??
+      "month";
     const proration = sub.status === "trialing" || interval === "month" ? "none" : "always_invoice";
     if (!lines.some((l) => l.kind === "module" && l.module === trial.module)) {
       const key = this.opts.catalog.lookupKey(trial.module, trial.band, interval);
       const corePrice = await prices.priceIdFor(key);
-      if (corePrice === null) throw new Error(`no active Stripe price carries ${key}; run 'operate-server stripe-catalog'`);
+      if (corePrice === null)
+        throw new Error(
+          `no active Stripe price carries ${key}; run 'operate-server stripe-catalog'`,
+        );
       await stripe.addSubscriptionItem({
         subscriptionId: sub.id,
         priceId: corePrice,
@@ -672,7 +774,9 @@ export class TrialStarter {
       }
     }
     // The ERP's webhook attributes by these keys; set only the ones missing, never one naming another.
-    const missing = (["tenant_id", ERP_TENANT_METADATA_KEY] as const).filter((k) => sub.metadata[k] === undefined);
+    const missing = (["tenant_id", ERP_TENANT_METADATA_KEY] as const).filter(
+      (k) => sub.metadata[k] === undefined,
+    );
     if (missing.length > 0) {
       await stripe.updateSubscriptionMetadata(
         sub.id,
@@ -681,7 +785,9 @@ export class TrialStarter {
       );
     }
     const after = await stripe.retrieveSubscriptionWithPrices(sub.id);
-    const row = subscriptionRowFromSubscription(after, this.now(), { moduleCatalog: this.opts.catalog });
+    const row = subscriptionRowFromSubscription(after, this.now(), {
+      moduleCatalog: this.opts.catalog,
+    });
     if (row !== null) await this.opts.writer.insert(row);
     await this.opts.trials.markStarted(tenantId, customerId, sub.id);
     return { outcome: "started", trialEnd: row?.trialEnd ?? null, joined: true };
@@ -700,7 +806,8 @@ export class PostgresTrialIdentitySource implements TrialIdentitySource {
     options: { readonly schema?: string } = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!/^[a-z_][a-z0-9_]*$/.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.schema = schema;
   }
 
@@ -708,15 +815,19 @@ export class PostgresTrialIdentitySource implements TrialIdentitySource {
     erpTenantId: string,
     contactUserId: string,
   ): Promise<{ readonly companyName: string; readonly email: string } | null> {
-    const tenant = await this.conn.query<{ name: unknown }>(`SELECT name FROM ${this.schema}.tenants WHERE id = $1::uuid`, [
-      erpTenantId,
-    ]);
-    const user = await this.conn.query<{ email: unknown }>(`SELECT email FROM ${this.schema}.users WHERE id = $1::uuid`, [
-      contactUserId,
-    ]);
+    const tenant = await this.conn.query<{ name: unknown }>(
+      `SELECT name FROM ${this.schema}.tenants WHERE id = $1::uuid`,
+      [erpTenantId],
+    );
+    const user = await this.conn.query<{ email: unknown }>(
+      `SELECT email FROM ${this.schema}.users WHERE id = $1::uuid`,
+      [contactUserId],
+    );
     const name = tenant.rows[0]?.name;
     const email = user.rows[0]?.email;
-    return typeof name === "string" && typeof email === "string" ? { companyName: name, email } : null;
+    return typeof name === "string" && typeof email === "string"
+      ? { companyName: name, email }
+      : null;
   }
 }
 
@@ -742,16 +853,24 @@ export function aiBillingTerms(
   snapshot: BillingSnapshot | null,
   overageCeilingUsd: number,
 ): AiBillingTerms {
-  if (snapshot === null) return { allowanceUsd: 0, ceilingUsd: null, billsOverage: false, reason: "no_subscription" };
+  if (snapshot === null)
+    return { allowanceUsd: 0, ceilingUsd: null, billsOverage: false, reason: "no_subscription" };
   const ent = snapshot.entitlement;
-  if (ent.aiByok === true) return { allowanceUsd: 0, ceilingUsd: null, billsOverage: false, reason: "byok" };
+  if (ent.aiByok === true)
+    return { allowanceUsd: 0, ceilingUsd: null, billsOverage: false, reason: "byok" };
   const core = (ent.lines ?? []).find((l) => l.kind === "module" && l.module === "erp_core");
   if (core === undefined || core.band === null) {
     return { allowanceUsd: 0, ceilingUsd: null, billsOverage: false, reason: "no_erp_line" };
   }
   const allowanceUsd = catalog.aiAllowanceUsd(core.band);
-  if (ent.status === "trialing") return { allowanceUsd, ceilingUsd: allowanceUsd, billsOverage: false, reason: "trial" };
-  return { allowanceUsd, ceilingUsd: allowanceUsd + overageCeilingUsd, billsOverage: true, reason: "module_billed" };
+  if (ent.status === "trialing")
+    return { allowanceUsd, ceilingUsd: allowanceUsd, billsOverage: false, reason: "trial" };
+  return {
+    allowanceUsd,
+    ceilingUsd: allowanceUsd + overageCeilingUsd,
+    billsOverage: true,
+    reason: "module_billed",
+  };
 }
 
 /** Cents of charge for a month's use past the allowance: cost plus 20%, rounded down. */
@@ -763,7 +882,10 @@ export function aiOverageCents(usedUsd: number, allowanceUsd: number): number {
 
 /** Per-tenant ceiling lookups for the AI budget, cached briefly because the budget asks on every call. */
 export class AiCeilingResolver {
-  private readonly cache = new Map<string, { readonly at: number; readonly value: number | null }>();
+  private readonly cache = new Map<
+    string,
+    { readonly at: number; readonly value: number | null }
+  >();
 
   constructor(
     private readonly catalog: ModuleCatalog,
@@ -777,7 +899,11 @@ export class AiCeilingResolver {
     const hit = this.cache.get(tenantId);
     const t = this.now().getTime();
     if (hit !== undefined && t - hit.at < this.ttlMs) return hit.value;
-    const terms = aiBillingTerms(this.catalog, await this.snapshots.snapshot(tenantId), this.overageCeilingUsd);
+    const terms = aiBillingTerms(
+      this.catalog,
+      await this.snapshots.snapshot(tenantId),
+      this.overageCeilingUsd,
+    );
     this.cache.set(tenantId, { at: t, value: terms.ceilingUsd });
     return terms.ceilingUsd;
   }
@@ -788,16 +914,37 @@ export class AiCeilingResolver {
 }
 
 export interface OverageLedger {
-  state(tenantId: string, periodKey: string): Promise<{ readonly dollarsUsed: number; readonly overageBilledCents: number }>;
+  state(
+    tenantId: string,
+    periodKey: string,
+  ): Promise<{ readonly dollarsUsed: number; readonly overageBilledCents: number }>;
   recordBilled(tenantId: string, periodKey: string, cents: number): Promise<void>;
 }
 
 export type OverageReport =
-  | { readonly tenantId: string; readonly outcome: "not_billed"; readonly reason: AiBillingTerms["reason"] }
-  | { readonly tenantId: string; readonly outcome: "within_allowance"; readonly usedUsd: number; readonly allowanceUsd: number }
-  | { readonly tenantId: string; readonly outcome: "already_reported"; readonly billedCents: number }
+  | {
+      readonly tenantId: string;
+      readonly outcome: "not_billed";
+      readonly reason: AiBillingTerms["reason"];
+    }
+  | {
+      readonly tenantId: string;
+      readonly outcome: "within_allowance";
+      readonly usedUsd: number;
+      readonly allowanceUsd: number;
+    }
+  | {
+      readonly tenantId: string;
+      readonly outcome: "already_reported";
+      readonly billedCents: number;
+    }
   | { readonly tenantId: string; readonly outcome: "not_configured"; readonly owedCents: number }
-  | { readonly tenantId: string; readonly outcome: "reported"; readonly deltaCents: number; readonly billedCents: number }
+  | {
+      readonly tenantId: string;
+      readonly outcome: "reported";
+      readonly deltaCents: number;
+      readonly billedCents: number;
+    }
   | { readonly tenantId: string; readonly outcome: "failed"; readonly reason: string };
 
 export interface AiOverageReporterOptions {
@@ -824,14 +971,23 @@ export class AiOverageReporter {
     try {
       const snap = await this.opts.snapshots.snapshot(tenantId);
       const terms = aiBillingTerms(this.opts.catalog, snap, this.opts.overageCeilingUsd);
-      if (!terms.billsOverage || snap === null) return { tenantId, outcome: "not_billed", reason: terms.reason };
+      if (!terms.billsOverage || snap === null)
+        return { tenantId, outcome: "not_billed", reason: terms.reason };
       const period = this.opts.periodKeyFor(now);
       const state = await this.opts.ledger.state(tenantId, period);
       const owed = aiOverageCents(state.dollarsUsed, terms.allowanceUsd);
-      if (owed === 0) return { tenantId, outcome: "within_allowance", usedUsd: state.dollarsUsed, allowanceUsd: terms.allowanceUsd };
+      if (owed === 0)
+        return {
+          tenantId,
+          outcome: "within_allowance",
+          usedUsd: state.dollarsUsed,
+          allowanceUsd: terms.allowanceUsd,
+        };
       const delta = owed - state.overageBilledCents;
-      if (delta <= 0) return { tenantId, outcome: "already_reported", billedCents: state.overageBilledCents };
-      if (this.opts.stripe === null || snap.stripeCustomerId === null) return { tenantId, outcome: "not_configured", owedCents: delta };
+      if (delta <= 0)
+        return { tenantId, outcome: "already_reported", billedCents: state.overageBilledCents };
+      if (this.opts.stripe === null || snap.stripeCustomerId === null)
+        return { tenantId, outcome: "not_configured", owedCents: delta };
       await this.opts.stripe.createMeterEvent({
         eventName: AI_OVERAGE_METER_EVENT_NAME,
         customerId: snap.stripeCustomerId,
@@ -894,8 +1050,12 @@ export class ModuleBillingScheduler {
     const s = this.opts.scheduler ?? DEFAULT_SCHEDULER;
     void this.tick();
     void this.retryTrials();
-    this.handles.push(s.setInterval(() => void this.tick(), this.opts.tickMs ?? MODULE_BILLING_TICK_MS));
-    this.handles.push(s.setInterval(() => void this.retryTrials(), this.opts.trialTickMs ?? TRIAL_RETRY_TICK_MS));
+    this.handles.push(
+      s.setInterval(() => void this.tick(), this.opts.tickMs ?? MODULE_BILLING_TICK_MS),
+    );
+    this.handles.push(
+      s.setInterval(() => void this.retryTrials(), this.opts.trialTickMs ?? TRIAL_RETRY_TICK_MS),
+    );
   }
 
   stop(): void {
@@ -958,7 +1118,10 @@ export interface ModuleBillingSurveyInput {
 }
 
 /** The `[billing]` line, said either way. Names no secret and no tenant. */
-export function formatModuleBillingSurvey(input: ModuleBillingSurveyInput): { readonly level: "info" | "warn"; readonly line: string } {
+export function formatModuleBillingSurvey(input: ModuleBillingSurveyInput): {
+  readonly level: "info" | "warn";
+  readonly line: string;
+} {
   if (!input.enabled) {
     return {
       level: "info",
@@ -986,11 +1149,15 @@ export function formatModuleBillingSurvey(input: ModuleBillingSurveyInput): { re
   parts.push(
     `AI past a band's allowance is billed at cost plus 20%, up to $${input.overageCeilingUsd.toString()} a month past it (--ai-overage-ceiling-usd)`,
   );
-  if (!input.notices) parts.push("no notification ledger, so administrators are not told of a band move");
+  if (!input.notices)
+    parts.push("no notification ledger, so administrators are not told of a band move");
   if (input.unstartedTrials !== null && input.unstartedTrials > 0) {
-    parts.push(`${input.unstartedTrials.toString()} approved compan(ies) still have no trial; the retry carries them on`);
+    parts.push(
+      `${input.unstartedTrials.toString()} approved compan(ies) still have no trial; the retry carries them on`,
+    );
   }
-  const level = !input.stripeApiKey || !input.webhook || (input.unstartedTrials ?? 0) > 0 ? "warn" : "info";
+  const level =
+    !input.stripeApiKey || !input.webhook || (input.unstartedTrials ?? 0) > 0 ? "warn" : "info";
   return { level, line: parts.join("; ") };
 }
 
@@ -1002,7 +1169,8 @@ export const BILLING_SUMMARY_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "503",
     code: "billing_unavailable",
-    sentence: "The workspace's subscription or user count could not be read; nothing is shown rather than a guess.",
+    sentence:
+      "The workspace's subscription or user count could not be read; nothing is shown rather than a guess.",
   },
 ];
 
@@ -1031,7 +1199,8 @@ function json(status: number, body: unknown): HandlerOutput {
 export function buildBillingSummaryHandler(ctx: BillingSummaryContext): Handler {
   return async ({ principal }) => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required", detail: "the credential names no workspace" });
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "the credential names no workspace" });
     const now = (ctx.now ?? ((): Date => new Date()))();
     try {
       const snap = await ctx.snapshots.snapshot(tenantId);
@@ -1080,11 +1249,19 @@ export function buildBillingSummaryHandler(ctx: BillingSummaryContext): Handler 
         trialStart:
           trial === null
             ? null
-            : { status: trial.status, attempts: trial.attempts, lastError: trial.lastError, nextAttemptAt: trial.nextAttemptAt },
+            : {
+                status: trial.status,
+                attempts: trial.attempts,
+                lastError: trial.lastError,
+                nextAttemptAt: trial.nextAttemptAt,
+              },
       });
     } catch (err) {
       ctx.onError(err, tenantId);
-      return json(503, { error: "billing_unavailable", detail: "the subscription or the user count could not be read" });
+      return json(503, {
+        error: "billing_unavailable",
+        detail: "the subscription or the user count could not be read",
+      });
     }
   };
 }
@@ -1113,5 +1290,9 @@ const BILLING_SUMMARY_ROUTE: RouteDefinition = {
 };
 
 export function buildBillingSummaryRoute(ctx: BillingSummaryContext): ExtraGatewayRoute {
-  return { route: BILLING_SUMMARY_ROUTE, handler: buildBillingSummaryHandler(ctx), refusals: BILLING_SUMMARY_REFUSALS };
+  return {
+    route: BILLING_SUMMARY_ROUTE,
+    handler: buildBillingSummaryHandler(ctx),
+    refusals: BILLING_SUMMARY_REFUSALS,
+  };
 }

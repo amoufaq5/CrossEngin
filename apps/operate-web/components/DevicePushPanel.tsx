@@ -46,7 +46,10 @@ export function DevicePushPanel({ onChange }: { readonly onChange?: () => void }
   const [state, setState] = useState<State>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [failure, setFailure] = useState<{ readonly err: unknown; readonly operation: string } | null>(null);
+  const [failure, setFailure] = useState<{
+    readonly err: unknown;
+    readonly operation: string;
+  } | null>(null);
   // A failure in the browser itself (its push service refused the registration, a permission
   // revoked mid-way) is not a refusal from this server, so it is not shown as one: the generic
   // request-failure sentence would tell the person to check whether operate-server is running.
@@ -106,7 +109,8 @@ export function DevicePushPanel({ onChange }: { readonly onChange?: () => void }
         );
       }
     } catch (err) {
-      if (err instanceof ApiError) setFailure({ err, operation: "PUT /v1/account/push/subscription" });
+      if (err instanceof ApiError)
+        setFailure({ err, operation: "PUT /v1/account/push/subscription" });
       else setBrowserFailure(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     } finally {
       await reload();
@@ -124,7 +128,8 @@ export function DevicePushPanel({ onChange }: { readonly onChange?: () => void }
       await unsubscribeThisDevice();
       setNotice(tr("webPush.turnedOff"));
     } catch (err) {
-      if (err instanceof ApiError) setFailure({ err, operation: "POST /v1/account/push/subscription/remove" });
+      if (err instanceof ApiError)
+        setFailure({ err, operation: "POST /v1/account/push/subscription/remove" });
       else setBrowserFailure(err instanceof Error ? `${err.name}: ${err.message}` : String(err));
     } finally {
       await reload();
@@ -159,37 +164,61 @@ export function DevicePushPanel({ onChange }: { readonly onChange?: () => void }
       <h2 className="text-sm font-bold tracking-tight text-ink">{tr("webPush.title")}</h2>
       <p className="mt-1 text-sm text-ink-muted">{tr("webPush.intro")}</p>
 
-      {state.kind === "loading" && <p className="mt-3 text-sm text-ink-muted">{tr("webPush.loading")}</p>}
+      {state.kind === "loading" && (
+        <p className="mt-3 text-sm text-ink-muted">{tr("webPush.loading")}</p>
+      )}
       {state.kind === "not_mounted" && (
-        <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">{tr("webPush.notMounted")}</p>
+        <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
+          {tr("webPush.notMounted")}
+        </p>
       )}
       {state.kind === "failed" && (
         <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-          <RefusalNotice error={state.err} fallback={tr("webPush.loadFailed")} operation="GET /v1/account/push" />
+          <RefusalNotice
+            error={state.err}
+            fallback={tr("webPush.loadFailed")}
+            operation="GET /v1/account/push"
+          />
         </div>
       )}
       {state.kind === "loaded" && (
         <>
           {!state.config.configured || state.config.applicationServerKey === null ? (
-            <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">{tr("webPush.notConfigured")}</p>
+            <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
+              {tr("webPush.notConfigured")}
+            </p>
           ) : state.support === "needs_install" ? (
-            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{tr("webPush.needsInstall")}</p>
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+              {tr("webPush.needsInstall")}
+            </p>
           ) : state.support === "unsupported" ? (
-            <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">{tr("webPush.unsupported")}</p>
+            <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
+              {tr("webPush.unsupported")}
+            </p>
           ) : (
             <>
-              <p className="mt-3 text-sm text-ink">{state.subscribed ? tr("webPush.on") : tr("webPush.off")}</p>
+              <p className="mt-3 text-sm text-ink">
+                {state.subscribed ? tr("webPush.on") : tr("webPush.off")}
+              </p>
               {state.config.subscriptions > 0 && (
-                <p className="mt-1 text-xs text-ink-faint">{tr("webPush.otherDevices", { count: state.config.subscriptions })}</p>
+                <p className="mt-1 text-xs text-ink-faint">
+                  {tr("webPush.otherDevices", { count: state.config.subscriptions })}
+                </p>
               )}
               {state.permission === "denied" && !state.subscribed && (
-                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{tr("webPush.blocked")}</p>
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                  {tr("webPush.blocked")}
+                </p>
               )}
               {state.keyChanged && (
-                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">{tr("webPush.keyChanged")}</p>
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+                  {tr("webPush.keyChanged")}
+                </p>
               )}
               {notice && (
-                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</p>
+                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+                  {notice}
+                </p>
               )}
               {browserFailure !== null && (
                 <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">

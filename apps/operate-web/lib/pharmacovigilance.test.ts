@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { addCalendarDays, caseActions, deadlineCounts, deadlineStanding, icsrExportPath, openCaseRows } from "./pharmacovigilance";
+import {
+  addCalendarDays,
+  caseActions,
+  deadlineCounts,
+  deadlineStanding,
+  icsrExportPath,
+  openCaseRows,
+} from "./pharmacovigilance";
 
 describe("deadlineStanding", () => {
   // The same cases `pharmacovigilance.test.ts` pins on the server's copy.
@@ -22,8 +29,20 @@ describe("openCaseRows", () => {
   const today = "2026-06-15";
   const rows = openCaseRows(
     [
-      { id: "a", case_number: "PV-1", state: "received", day_zero: "2026-06-01", case_kind: "adverse_event" },
-      { id: "b", case_number: "PV-2", state: "triaged", day_zero: "2026-06-10", hospitalisation: true },
+      {
+        id: "a",
+        case_number: "PV-1",
+        state: "received",
+        day_zero: "2026-06-01",
+        case_kind: "adverse_event",
+      },
+      {
+        id: "b",
+        case_number: "PV-2",
+        state: "triaged",
+        day_zero: "2026-06-10",
+        hospitalisation: true,
+      },
       { id: "c", case_number: "PV-3", state: "reviewed", day_zero: "2026-06-12" },
       { id: "d", case_number: "PV-4", state: "closed", day_zero: "2026-05-01" },
       { id: "e", case_number: "PV-5", state: "received", day_zero: "2026-06-14" },
@@ -39,8 +58,17 @@ describe("openCaseRows", () => {
 
   it("lists open cases only, most urgent first, with the nearest planned deadline", () => {
     expect(rows.map((r) => r.caseNumber)).toEqual(["PV-2", "PV-3", "PV-1", "PV-5"]);
-    expect(rows[0]).toMatchObject({ nextDueOn: "2026-06-11", standing: "overdue", serious: true, dueSubmissions: 2 });
-    expect(rows[1]).toMatchObject({ nextDueOn: "2026-06-16", standing: "due_soon", dueSubmissions: 1 });
+    expect(rows[0]).toMatchObject({
+      nextDueOn: "2026-06-11",
+      standing: "overdue",
+      serious: true,
+      dueSubmissions: 2,
+    });
+    expect(rows[1]).toMatchObject({
+      nextDueOn: "2026-06-16",
+      standing: "due_soon",
+      dueSubmissions: 1,
+    });
     expect(rows[2]).toMatchObject({ nextDueOn: null, standing: null });
   });
 

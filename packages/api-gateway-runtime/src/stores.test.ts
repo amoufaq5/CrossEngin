@@ -59,7 +59,12 @@ describe("InMemoryPrincipalResolver", () => {
   it("returns null for unknown ref", async () => {
     const r = new InMemoryPrincipalResolver();
     expect(
-      await r.resolve({ tenantId: TENANT, principalRef: "x", scopes: [], authScheme: "bearer_opaque" }),
+      await r.resolve({
+        tenantId: TENANT,
+        principalRef: "x",
+        scopes: [],
+        authScheme: "bearer_opaque",
+      }),
     ).toBeNull();
   });
 
@@ -106,7 +111,9 @@ describe("InMemoryIdempotencyStore", () => {
     const s = new InMemoryIdempotencyStore();
     await s.put({ tenantId: TENANT, record: fixtureIdemRecord({ idempotencyKey: "shared" }) });
     expect(await s.get({ tenantId: TENANT, key: "shared" })).not.toBeNull();
-    expect(await s.get({ tenantId: "00000000-0000-4000-8000-000000000002", key: "shared" })).toBeNull();
+    expect(
+      await s.get({ tenantId: "00000000-0000-4000-8000-000000000002", key: "shared" }),
+    ).toBeNull();
   });
 
   it("updates via mutate function", async () => {
@@ -115,23 +122,38 @@ describe("InMemoryIdempotencyStore", () => {
     const updated = await s.update({
       tenantId: TENANT,
       key: "key-1",
-      mutate: (r) => ({ ...r, status: "completed_success", completedAt: "2026-05-16T12:00:01.000Z" }),
+      mutate: (r) => ({
+        ...r,
+        status: "completed_success",
+        completedAt: "2026-05-16T12:00:01.000Z",
+      }),
     });
     expect(updated.status).toBe("completed_success");
   });
 
   it("reserves an unseen key once and refuses a second reservation while the first holds it", async () => {
     const s = new InMemoryIdempotencyStore();
-    expect(await s.reserve({ tenantId: TENANT, record: fixtureIdemRecord() })).toEqual({ reserved: true });
-    const second = await s.reserve({ tenantId: TENANT, record: fixtureIdemRecord({ requestHashSha256: "b".repeat(64) }) });
+    expect(await s.reserve({ tenantId: TENANT, record: fixtureIdemRecord() })).toEqual({
+      reserved: true,
+    });
+    const second = await s.reserve({
+      tenantId: TENANT,
+      record: fixtureIdemRecord({ requestHashSha256: "b".repeat(64) }),
+    });
     expect(second.reserved).toBe(false);
     if (!second.reserved) expect(second.existing.requestHashSha256).toBe("a".repeat(64));
   });
 
   it("takes over a reservation whose lease lapsed before this request arrived", async () => {
     const s = new InMemoryIdempotencyStore();
-    await s.reserve({ tenantId: TENANT, record: fixtureIdemRecord({ expiresAt: "2026-05-16T12:05:00.000Z" }) });
-    const later = fixtureIdemRecord({ receivedAt: "2026-05-16T12:06:00.000Z", requestHashSha256: "c".repeat(64) });
+    await s.reserve({
+      tenantId: TENANT,
+      record: fixtureIdemRecord({ expiresAt: "2026-05-16T12:05:00.000Z" }),
+    });
+    const later = fixtureIdemRecord({
+      receivedAt: "2026-05-16T12:06:00.000Z",
+      requestHashSha256: "c".repeat(64),
+    });
     expect(await s.reserve({ tenantId: TENANT, record: later })).toEqual({ reserved: true });
   });
 
@@ -162,9 +184,9 @@ describe("InMemoryIdempotencyStore", () => {
 
   it("rejects update of an unknown record", async () => {
     const s = new InMemoryIdempotencyStore();
-    await expect(
-      s.update({ tenantId: TENANT, key: "missing", mutate: (r) => r }),
-    ).rejects.toThrow(/no idempotency record/);
+    await expect(s.update({ tenantId: TENANT, key: "missing", mutate: (r) => r })).rejects.toThrow(
+      /no idempotency record/,
+    );
   });
 });
 
@@ -205,9 +227,27 @@ describe("InMemoryRateLimitChecker", () => {
     const req = {} as never;
     const first = new Date("2026-05-16T12:00:00.000Z");
     const after = new Date("2026-05-16T12:02:00.000Z");
-    const a = await r.check({ tenantId: TENANT, principalId: "p1", route, request: req, now: first });
-    const b = await r.check({ tenantId: TENANT, principalId: "p1", route, request: req, now: first });
-    const c = await r.check({ tenantId: TENANT, principalId: "p1", route, request: req, now: after });
+    const a = await r.check({
+      tenantId: TENANT,
+      principalId: "p1",
+      route,
+      request: req,
+      now: first,
+    });
+    const b = await r.check({
+      tenantId: TENANT,
+      principalId: "p1",
+      route,
+      request: req,
+      now: first,
+    });
+    const c = await r.check({
+      tenantId: TENANT,
+      principalId: "p1",
+      route,
+      request: req,
+      now: after,
+    });
     expect(a.allowed).toBe(true);
     expect(b.allowed).toBe(false);
     expect(c.allowed).toBe(true);
@@ -237,9 +277,16 @@ describe("InMemoryRateLimitChecker", () => {
     const now = new Date();
     const ids: string[] = [];
     for (let i = 0; i < 3; i += 1) {
-      ids.push((await r.check({ tenantId: TENANT, principalId: "p1", route, request: req, now })).decisionId);
+      ids.push(
+        (await r.check({ tenantId: TENANT, principalId: "p1", route, request: req, now }))
+          .decisionId,
+      );
     }
-    expect(ids).toEqual(["rld_abcdefghjkmn00000001", "rld_abcdefghjkmn00000002", "rld_abcdefghjkmn00000003"]);
+    expect(ids).toEqual([
+      "rld_abcdefghjkmn00000001",
+      "rld_abcdefghjkmn00000002",
+      "rld_abcdefghjkmn00000003",
+    ]);
     expect(new Set(ids).size).toBe(3);
   });
 
@@ -248,12 +295,19 @@ describe("InMemoryRateLimitChecker", () => {
     // `/^rld_[a-z0-9]{8,40}$/` — a bad prefix would fail that parse on every request rather than
     // here, once.
     expect(() => new InMemoryRateLimitChecker({ instanceId: "TOOSHORT" })).toThrow(/12 lowercase/);
-    expect(() => new InMemoryRateLimitChecker({ instanceId: "ABCDEFGHJKMN" })).toThrow(/12 lowercase/);
+    expect(() => new InMemoryRateLimitChecker({ instanceId: "ABCDEFGHJKMN" })).toThrow(
+      /12 lowercase/,
+    );
   });
 
   it("setLimitForKey jumps the bucket count to trigger denial", async () => {
     const r = new InMemoryRateLimitChecker({ limit: 10, windowSeconds: 60 });
-    r.setLimitForKey({ tenantId: TENANT, principalId: "p1", operationId: "tenants.create", count: 20 });
+    r.setLimitForKey({
+      tenantId: TENANT,
+      principalId: "p1",
+      operationId: "tenants.create",
+      count: 20,
+    });
     const route = fixtureRoute();
     const req = {} as never;
     const d = await r.check({
@@ -352,11 +406,18 @@ describe("InMemoryRouteRegistry", () => {
     // a hand-maintained list can (ADR-0288's `needsAuditEmitter`, ADR-0334's `operationIds()`).
     const r = new InMemoryRouteRegistry();
     for (let i = 0; i < 25; i += 1) {
-      r.register(fixtureRoute({ id: `rt_route${String(i).padStart(4, "0")}`, operationId: `op.${String(i)}` }));
+      r.register(
+        fixtureRoute({
+          id: `rt_route${String(i).padStart(4, "0")}`,
+          operationId: `op.${String(i)}`,
+        }),
+      );
     }
     expect(r.list()).toHaveLength(25);
     for (const route of r.list()) {
-      expect(r.lookup({ method: route.method, path: "/v1/tenants", apiVersion: route.apiVersion })).not.toBeNull();
+      expect(
+        r.lookup({ method: route.method, path: "/v1/tenants", apiVersion: route.apiVersion }),
+      ).not.toBeNull();
     }
   });
 });

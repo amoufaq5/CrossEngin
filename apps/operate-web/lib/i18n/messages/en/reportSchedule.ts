@@ -1,6 +1,7 @@
 export const reportSchedule = {
   "reportSchedule.title": "Schedule",
-  "reportSchedule.intro": "Run this report on a schedule and send each person you choose their own result, computed under their own access. Each run is yours: if you lose access, it stops and you are told.",
+  "reportSchedule.intro":
+    "Run this report on a schedule and send each person you choose their own result, computed under their own access. Each run is yours: if you lose access, it stops and you are told.",
   "reportSchedule.none": "This report has no schedule.",
   "reportSchedule.frequency": "How often",
   "reportSchedule.frequency.daily": "Every day",
@@ -23,7 +24,8 @@ export const reportSchedule = {
   "reportSchedule.removed": "Schedule removed.",
   "reportSchedule.nextRun": "Next run: {when}",
   "reportSchedule.paused": "Not running: no run is due.",
-  "reportSchedule.schedulerOff": "This server does not run schedules on its own, so a schedule runs only when you press Run now.",
+  "reportSchedule.schedulerOff":
+    "This server does not run schedules on its own, so a schedule runs only when you press Run now.",
   "reportSchedule.ranDelivered": "Ran: {delivered} delivered, {skipped} skipped.",
   "reportSchedule.ranRefused": "The run was refused ({code}). Nothing was sent.",
   "reportSchedule.history": "Runs",
@@ -40,7 +42,8 @@ export const reportSchedule = {
   "reportSchedule.status.failed": "Failed",
   "reportSchedule.yours": "Your scheduled results",
   "reportSchedule.yoursEmpty": "No scheduled results for you yet.",
-  "reportSchedule.yoursHint": "Each result is what you could see when it ran, kept until {when} at the latest.",
+  "reportSchedule.yoursHint":
+    "Each result is what you could see when it ran, kept until {when} at the latest.",
   "reportSchedule.open": "Open",
   "reportSchedule.download": "Download CSV",
   "reportSchedule.close": "Close",
@@ -51,6 +54,7 @@ export const reportSchedule = {
   "reportSchedule.deliveryTooLarge": "This result was too large to keep. Run the report yourself.",
   "reportSchedule.deliverySkipped": "This run did not send you a result.",
   "reportSchedule.deliveryWithheld": "Not shown to you when it ran: {columns}.",
-  "reportSchedule.deliveryTruncated": "The result was cut at the report's row limit or read ceiling.",
+  "reportSchedule.deliveryTruncated":
+    "The result was cut at the report's row limit or read ceiling.",
   "reportSchedule.deliveryRows": "{count} rows",
 } as const;

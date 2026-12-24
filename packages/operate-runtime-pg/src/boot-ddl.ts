@@ -28,7 +28,8 @@ export interface BootDdlOptions {
   readonly sleep?: (ms: number) => Promise<void>;
 }
 
-const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
 
 /** One statement, transactional and bounded, with a lock timeout retried `lockRetries` times. */
 export async function applyBootStatement(
@@ -77,13 +78,19 @@ export async function applyIndexConcurrently(
   }
   const valid = await indexValidity(conn, index.qualifiedName);
   if (valid === true) return false;
-  if (valid === false) await conn.query(`DROP INDEX CONCURRENTLY IF EXISTS ${index.qualifiedName};`);
-  await conn.query(`CREATE INDEX CONCURRENTLY IF NOT EXISTS ${index.sql.slice(CREATE_INDEX_PREFIX.length)}`);
+  if (valid === false)
+    await conn.query(`DROP INDEX CONCURRENTLY IF EXISTS ${index.qualifiedName};`);
+  await conn.query(
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${index.sql.slice(CREATE_INDEX_PREFIX.length)}`,
+  );
   return true;
 }
 
 /** `true` valid and ready, `false` present and not, `null` absent. */
-export async function indexValidity(conn: PgConnection, qualifiedName: string): Promise<boolean | null> {
+export async function indexValidity(
+  conn: PgConnection,
+  qualifiedName: string,
+): Promise<boolean | null> {
   const res = await conn.query<{ readonly valid: boolean }>(
     `SELECT (x.indisvalid AND x.indisready) AS valid FROM pg_index x WHERE x.indexrelid = to_regclass($1)`,
     [qualifiedName],
@@ -103,7 +110,9 @@ export async function renderTenantIsolationQual(conn: PgConnection): Promise<str
     return await conn.transaction(async (tx) => {
       const table = quoteIdent("ce_isolation_render");
       await tx.query(`CREATE TEMP TABLE ${table} (tenant_id UUID) ON COMMIT DROP`);
-      await tx.query(`CREATE POLICY ${quoteIdent("ce_isolation_render")} ON ${table} USING (${TENANT_ISOLATION_PREDICATE})`);
+      await tx.query(
+        `CREATE POLICY ${quoteIdent("ce_isolation_render")} ON ${table} USING (${TENANT_ISOLATION_PREDICATE})`,
+      );
       const res = await tx.query<{ readonly qual: string | null }>(
         `SELECT pg_get_expr(p.polqual, p.polrelid) AS qual FROM pg_policy p WHERE p.polrelid = 'pg_temp.ce_isolation_render'::regclass`,
       );

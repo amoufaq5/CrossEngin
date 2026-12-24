@@ -33,7 +33,11 @@ export async function listAllRecords(slug: string, query: string): Promise<Bound
   const records: Array<Record<string, unknown>> = [];
   let cursor: string | null = null;
   for (;;) {
-    const parts = [query, "limit=200", cursor === null ? "" : `cursor=${encodeURIComponent(cursor)}`].filter((p) => p !== "");
+    const parts = [
+      query,
+      "limit=200",
+      cursor === null ? "" : `cursor=${encodeURIComponent(cursor)}`,
+    ].filter((p) => p !== "");
     const page = await listRecords(slug, `?${parts.join("&")}`);
     records.push(...page.data);
     cursor = page.nextCursor;
@@ -94,8 +98,14 @@ export const APPLICATION_TRANSITIONS: Readonly<
   schedule_interview: { from: ["shortlisted"], to: "interview" },
   make_offer: { from: ["shortlisted", "interview"], to: "offer" },
   hire: { from: ["offer"], to: "hired" },
-  reject: { from: ["new", "screening", "shortlisted", "interview", "offer", "talent_pool"], to: "rejected" },
-  move_to_pool: { from: ["new", "screening", "shortlisted", "interview", "offer", "rejected"], to: "talent_pool" },
+  reject: {
+    from: ["new", "screening", "shortlisted", "interview", "offer", "talent_pool"],
+    to: "rejected",
+  },
+  move_to_pool: {
+    from: ["new", "screening", "shortlisted", "interview", "offer", "rejected"],
+    to: "talent_pool",
+  },
 };
 
 /** The transition that moves an application from one stage to another, or null when none does. */
@@ -108,7 +118,9 @@ export function transitionBetween(from: ApplicationStage, to: ApplicationStage):
 
 /** The stages a card may be moved to from where it is, excluding the hire (which has its own form). */
 export function movesFrom(from: ApplicationStage): readonly ApplicationStage[] {
-  return APPLICATION_STAGES.filter((to) => to !== from && to !== "hired" && transitionBetween(from, to) !== null);
+  return APPLICATION_STAGES.filter(
+    (to) => to !== from && to !== "hired" && transitionBetween(from, to) !== null,
+  );
 }
 
 export const FIT_RESULTS = ["fit", "needs_review", "not_fit"] as const;
@@ -120,7 +132,15 @@ export const FIT_LABEL_KEY: Readonly<Record<FitResult, MessageKey>> = {
   not_fit: "recruiting.fitNotFit",
 };
 
-export const SCREENING_CHECKS = ["knockout", "required_answer", "experience", "work_authorization", "location", "skills", "rules"] as const;
+export const SCREENING_CHECKS = [
+  "knockout",
+  "required_answer",
+  "experience",
+  "work_authorization",
+  "location",
+  "skills",
+  "rules",
+] as const;
 export type ScreeningCheck = (typeof SCREENING_CHECKS)[number];
 
 export const CHECK_LABEL_KEY: Readonly<Record<ScreeningCheck, MessageKey>> = {
@@ -156,7 +176,9 @@ export function readFitReasons(raw: unknown): readonly FitReason[] {
       check: check as ScreeningCheck,
       outcome,
       key: typeof o["key"] === "string" ? o["key"] : null,
-      missing: Array.isArray(o["missing"]) ? (o["missing"] as unknown[]).filter((m): m is string => typeof m === "string") : [],
+      missing: Array.isArray(o["missing"])
+        ? (o["missing"] as unknown[]).filter((m): m is string => typeof m === "string")
+        : [],
       detail: typeof o["detail"] === "string" ? o["detail"] : "",
     });
   }
@@ -171,7 +193,10 @@ export interface ScreeningQuestion {
   readonly kind: "yes_no" | "number" | "text" | "choice";
   readonly required?: boolean;
   readonly options?: readonly string[];
-  readonly knockout?: { readonly equals: boolean } | { readonly min: number } | { readonly oneOf: readonly string[] };
+  readonly knockout?:
+    | { readonly equals: boolean }
+    | { readonly min: number }
+    | { readonly oneOf: readonly string[] };
 }
 
 const KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
@@ -181,7 +206,11 @@ const KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
  * a parse error or a question without a key or a kind is said here, and the server's own schema is
  * the authority (`recruiting_screening_rules_invalid`).
  */
-export function parseQuestionsJson(text: string): { readonly ok: true; readonly questions: readonly ScreeningQuestion[] } | { readonly ok: false; readonly message: string } {
+export function parseQuestionsJson(
+  text: string,
+):
+  | { readonly ok: true; readonly questions: readonly ScreeningQuestion[] }
+  | { readonly ok: false; readonly message: string } {
   if (text.trim() === "") return { ok: true, questions: [] };
   let raw: unknown;
   try {
@@ -194,7 +223,12 @@ export function parseQuestionsJson(text: string): { readonly ok: true; readonly 
   for (const q of raw as readonly unknown[]) {
     const o = q !== null && typeof q === "object" ? (q as Record<string, unknown>) : {};
     const key = o["key"];
-    if (typeof key !== "string" || !KEY_RE.test(key) || typeof o["question"] !== "string" || o["question"] === "") {
+    if (
+      typeof key !== "string" ||
+      !KEY_RE.test(key) ||
+      typeof o["question"] !== "string" ||
+      o["question"] === ""
+    ) {
       return { ok: false, message: tr("recruiting.questionNeedsKey") };
     }
     if (!["yes_no", "number", "text", "choice"].includes(String(o["kind"]))) {
@@ -217,17 +251,27 @@ async function readError(res: Response): Promise<never> {
 }
 
 async function postJson(url: string, body: unknown): Promise<Record<string, unknown>> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
   if (handleUnauthorized(res)) return {};
   if (!res.ok) return readError(res);
   return (await res.json()) as Record<string, unknown>;
 }
 
-export const OVERRIDE_PATH = (id: string): string => `/api/v1/recruiting/applications/${encodeURIComponent(id)}/override`;
-export const HIRE_PATH = (id: string): string => `/api/v1/recruiting/applications/${encodeURIComponent(id)}/hire`;
+export const OVERRIDE_PATH = (id: string): string =>
+  `/api/v1/recruiting/applications/${encodeURIComponent(id)}/override`;
+export const HIRE_PATH = (id: string): string =>
+  `/api/v1/recruiting/applications/${encodeURIComponent(id)}/hire`;
 
 /** Records a person's decision against the screening and moves the application where it sends it. */
-export function overrideScreening(id: string, decision: "fit" | "not_fit", reason: string): Promise<Record<string, unknown>> {
+export function overrideScreening(
+  id: string,
+  decision: "fit" | "not_fit",
+  reason: string,
+): Promise<Record<string, unknown>> {
   return postJson(OVERRIDE_PATH(id), { decision, reason });
 }
 
@@ -252,7 +296,9 @@ export interface CareersLink {
 
 /** The workspace's careers link, or null when this server does not answer the route. */
 export async function fetchCareersLink(): Promise<CareersLink | null> {
-  const res = await fetch("/api/v1/recruiting/careers", { headers: { accept: "application/json" } });
+  const res = await fetch("/api/v1/recruiting/careers", {
+    headers: { accept: "application/json" },
+  });
   if (handleUnauthorized(res)) return null;
   if (res.status === 404) return null;
   if (!res.ok) return readError(res);
@@ -329,11 +375,18 @@ export interface CareersListing {
 export interface CareersJob {
   readonly company: { readonly name: string; readonly slug: string };
   readonly job: PublicJobDetail;
-  readonly cvUpload: { readonly accepted: boolean; readonly maxBytes?: number; readonly contentTypes?: readonly string[] };
+  readonly cvUpload: {
+    readonly accepted: boolean;
+    readonly maxBytes?: number;
+    readonly contentTypes?: readonly string[];
+  };
   readonly talentPoolMonths: number;
 }
 
-export type CareersRead<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "not_found" } | { readonly kind: "failed" };
+export type CareersRead<T> =
+  | { readonly kind: "ok"; readonly value: T }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "failed" };
 
 const careersApi = (path: string): string => `/api/careers/${path}`;
 
@@ -371,23 +424,39 @@ export interface ApplicationSubmission {
   readonly answers?: Readonly<Record<string, string | number | boolean>>;
   readonly consentToProcess: true;
   readonly keepInPool: boolean;
-  readonly cv?: { readonly filename: string; readonly contentType: string; readonly dataBase64: string };
+  readonly cv?: {
+    readonly filename: string;
+    readonly contentType: string;
+    readonly dataBase64: string;
+  };
   readonly ce_hp_extra?: string;
 }
 
 /** What the server said to a submission: received, or a code and the fields to fix. */
 export type SubmissionOutcome =
   | { readonly kind: "received" }
-  | { readonly kind: "refused"; readonly code: string; readonly fields: readonly string[]; readonly retryAfter: number | null };
+  | {
+      readonly kind: "refused";
+      readonly code: string;
+      readonly fields: readonly string[];
+      readonly retryAfter: number | null;
+    };
 
-export async function submitApplication(slug: string, jobId: string, body: ApplicationSubmission): Promise<SubmissionOutcome> {
+export async function submitApplication(
+  slug: string,
+  jobId: string,
+  body: ApplicationSubmission,
+): Promise<SubmissionOutcome> {
   let res: Response;
   try {
-    res = await fetch(careersApi(`${encodeURIComponent(slug)}/jobs/${encodeURIComponent(jobId)}/applications`), {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(body),
-    });
+    res = await fetch(
+      careersApi(`${encodeURIComponent(slug)}/jobs/${encodeURIComponent(jobId)}/applications`),
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
   } catch {
     return { kind: "refused", code: "upstream_unreachable", fields: [], retryAfter: null };
   }
@@ -398,11 +467,18 @@ export async function submitApplication(slug: string, jobId: string, body: Appli
   } catch {
     doc = {};
   }
-  const fields = Array.isArray(doc["fields"]) ? (doc["fields"] as unknown[]).filter((f): f is string => typeof f === "string") : [];
+  const fields = Array.isArray(doc["fields"])
+    ? (doc["fields"] as unknown[]).filter((f): f is string => typeof f === "string")
+    : [];
   const retry = Number(res.headers.get("retry-after"));
   return {
     kind: "refused",
-    code: typeof doc["error"] === "string" ? doc["error"] : res.status === 429 ? "too_many_requests" : "unknown",
+    code:
+      typeof doc["error"] === "string"
+        ? doc["error"]
+        : res.status === 429
+          ? "too_many_requests"
+          : "unknown",
     fields,
     retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null,
   };
@@ -433,7 +509,8 @@ export async function fileAsBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
   const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  for (let i = 0; i < bytes.length; i += chunk)
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   return btoa(binary);
 }
 
@@ -465,9 +542,12 @@ export type WithdrawalLink =
 
 /** The signed link a candidate follows to take back their consent, or why there is none. */
 export async function fetchWithdrawalLink(candidateId: string): Promise<WithdrawalLink | null> {
-  const res = await fetch(`/api/v1/recruiting/candidates/${encodeURIComponent(candidateId)}/withdrawal-link`, {
-    headers: { accept: "application/json" },
-  });
+  const res = await fetch(
+    `/api/v1/recruiting/candidates/${encodeURIComponent(candidateId)}/withdrawal-link`,
+    {
+      headers: { accept: "application/json" },
+    },
+  );
   if (handleUnauthorized(res)) return null;
   if (!res.ok) return readError(res);
   const body = (await res.json()) as Record<string, unknown>;
@@ -483,10 +563,16 @@ export async function fetchWithdrawalLink(candidateId: string): Promise<Withdraw
  * signed token. `null` when either is missing or not the shape the server signs, so the page says the
  * link is incomplete rather than posting something the server will refuse.
  */
-export function withdrawalLinkParams(search: URLSearchParams): { readonly candidateId: string; readonly token: string } | null {
+export function withdrawalLinkParams(
+  search: URLSearchParams,
+): { readonly candidateId: string; readonly token: string } | null {
   const candidateId = search.get("c") ?? "";
   const token = search.get("t") ?? "";
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(candidateId) || !/^[1-9][0-9]{0,5}\.[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  if (
+    !/^[A-Za-z0-9_-]{1,64}$/.test(candidateId) ||
+    !/^[1-9][0-9]{0,5}\.[A-Za-z0-9_-]{43}$/.test(token)
+  )
+    return null;
   return { candidateId, token };
 }
 
@@ -500,12 +586,18 @@ export function withdrawalLinkFromAddress(
   search: string,
   hash: string,
 ): { readonly candidateId: string; readonly token: string } | null {
-  const fromFragment = withdrawalLinkParams(new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash));
+  const fromFragment = withdrawalLinkParams(
+    new URLSearchParams(hash.startsWith("#") ? hash.slice(1) : hash),
+  );
   return fromFragment ?? withdrawalLinkParams(new URLSearchParams(search));
 }
 
 /** Sends a withdrawal. The server answers one "received" whether or not the link named anybody. */
-export async function submitConsentWithdrawal(slug: string, candidateId: string, token: string): Promise<SubmissionOutcome> {
+export async function submitConsentWithdrawal(
+  slug: string,
+  candidateId: string,
+  token: string,
+): Promise<SubmissionOutcome> {
   let res: Response;
   try {
     res = await fetch(careersApi(`${encodeURIComponent(slug)}/consent-withdrawals`), {
@@ -526,7 +618,12 @@ export async function submitConsentWithdrawal(slug: string, candidateId: string,
   const retry = Number(res.headers.get("retry-after"));
   return {
     kind: "refused",
-    code: typeof doc["error"] === "string" ? doc["error"] : res.status === 429 ? "too_many_requests" : "unknown",
+    code:
+      typeof doc["error"] === "string"
+        ? doc["error"]
+        : res.status === 429
+          ? "too_many_requests"
+          : "unknown",
     fields: [],
     retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null,
   };

@@ -12,7 +12,13 @@ import {
   valueLabelKeys,
   type Manifest,
 } from "@crossengin/kernel/manifest";
-import { lifecycleStateField, manifestScopedEffect, resourceSlug, type WriteEffect, type WriteEffectInput } from "@crossengin/operate-runtime";
+import {
+  lifecycleStateField,
+  manifestScopedEffect,
+  resourceSlug,
+  type WriteEffect,
+  type WriteEffectInput,
+} from "@crossengin/operate-runtime";
 import { isSensitiveDataClass, type DataClassification } from "@crossengin/types/meta-schema";
 
 import type { EventSummary, OutboundEvent } from "./integrations-model.js";
@@ -75,7 +81,12 @@ export function entityEventShapes(manifest: Manifest): ReadonlyMap<string, Entit
     out.set(entity.name, {
       title,
       titleAr: arLabel(manifest, [entitySingularKey(entity.name)], title),
-      stateAr: (state) => arLabel(manifest, stateField === null ? [`value.${state}`] : valueLabelKeys(entity.name, stateField, state), titleCaseIdentifier(state)),
+      stateAr: (state) =>
+        arLabel(
+          manifest,
+          stateField === null ? [`value.${state}`] : valueLabelKeys(entity.name, stateField, state),
+          titleCaseIdentifier(state),
+        ),
       shareable,
       labelFields,
     });
@@ -97,18 +108,28 @@ const WHAT_AR: Readonly<Record<"create" | "update" | "delete", string>> = {
 };
 
 function verbFor(input: WriteEffectInput): string {
-  if (input.operation === "transition") return eventNameSegment(input.transitionTo ?? "transitioned");
+  if (input.operation === "transition")
+    return eventNameSegment(input.transitionTo ?? "transitioned");
   return ENTITY_EVENT_VERBS[input.operation];
 }
 
-const WHAT: Readonly<Record<"create" | "update" | "delete", string>> = { create: "was created", update: "was updated", delete: "was deleted" };
+const WHAT: Readonly<Record<"create" | "update" | "delete", string>> = {
+  create: "was created",
+  update: "was updated",
+  delete: "was deleted",
+};
 
 /** The outbound event one entity write produces; pure. */
-export function recordEvent(input: WriteEffectInput, shape: EntityEventShape | undefined, occurredAt: string): OutboundEvent {
+export function recordEvent(
+  input: WriteEffectInput,
+  shape: EntityEventShape | undefined,
+  occurredAt: string,
+): OutboundEvent {
   const verb = verbFor(input);
   const event = entityEventName({ entity: input.entity, verb });
   const record = input.operation === "delete" ? (input.before ?? {}) : input.after;
-  const recordId = typeof record["id"] === "string" && record["id"] !== "" ? record["id"] : input.id;
+  const recordId =
+    typeof record["id"] === "string" && record["id"] !== "" ? record["id"] : input.id;
   const data: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(record)) {
     if (shape?.shareable.has(k) === true) data[k] = v;
@@ -125,8 +146,14 @@ export function recordEvent(input: WriteEffectInput, shape: EntityEventShape | u
   const summary: EventSummary = {
     title: shape?.title ?? input.entity,
     recordLabel,
-    what: input.operation === "transition" ? `moved to ${toState ?? "a new state"}` : WHAT[input.operation],
-    path: input.operation === "delete" || recordId === null ? null : `/e/${resourceSlug(input.entity)}/${encodeURIComponent(recordId)}`,
+    what:
+      input.operation === "transition"
+        ? `moved to ${toState ?? "a new state"}`
+        : WHAT[input.operation],
+    path:
+      input.operation === "delete" || recordId === null
+        ? null
+        : `/e/${resourceSlug(input.entity)}/${encodeURIComponent(recordId)}`,
     ar: {
       title: shape?.titleAr ?? input.entity,
       what:
@@ -142,11 +169,20 @@ export function recordEvent(input: WriteEffectInput, shape: EntityEventShape | u
     sourceEntity: input.entity,
     sourceId: recordId,
     summary,
-    data: { entity: input.entity, operation: input.operation, ...(input.operation === "transition" ? { toState: input.transitionTo ?? null } : {}), record: data },
+    data: {
+      entity: input.entity,
+      operation: input.operation,
+      ...(input.operation === "transition" ? { toState: input.transitionTo ?? null } : {}),
+      record: data,
+    },
   };
 }
 
-export function integrationsEffect(service: IntegrationService, currentTransaction: () => PgConnection | undefined, now: () => Date = () => new Date()): WriteEffect {
+export function integrationsEffect(
+  service: IntegrationService,
+  currentTransaction: () => PgConnection | undefined,
+  now: () => Date = () => new Date(),
+): WriteEffect {
   return manifestScopedEffect((manifest) => {
     const shapes = entityEventShapes(manifest);
     return async (input) => {

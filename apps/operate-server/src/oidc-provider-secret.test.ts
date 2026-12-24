@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { parseOidcSsoSecret } from "@crossengin/crypto";
 
-import { OidcClientSecretUnopenable, openSealedClientSecret, sealClientSecret } from "./oidc-provider-secret.js";
+import {
+  OidcClientSecretUnopenable,
+  openSealedClientSecret,
+  sealClientSecret,
+} from "./oidc-provider-secret.js";
 
 const SECRET = parseOidcSsoSecret("oidc-sso-test-secret-0123456789abcdefXYZ");
 const OTHER = parseOidcSsoSecret("another-oidc-sso-secret-0123456789abcdefQ");

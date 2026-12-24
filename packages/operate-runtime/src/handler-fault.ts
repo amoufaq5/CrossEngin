@@ -43,7 +43,9 @@ function zodIssuePath(path: readonly (string | number)[]): string {
   return path.length === 0 ? "<root>" : path.map((p) => String(p)).join(".");
 }
 
-function isZodLike(err: unknown): err is { readonly issues: readonly { path: (string | number)[]; code: string }[] } {
+function isZodLike(
+  err: unknown,
+): err is { readonly issues: readonly { path: (string | number)[]; code: string }[] } {
   return (
     err instanceof Error &&
     err.name === "ZodError" &&
@@ -89,7 +91,9 @@ export function describeFaultError(err: unknown): string {
   if (typeof code === "string" && SQLSTATE.test(code)) {
     const fields = ["constraint", "table", "column", "schema"]
       .map((k) => [k, (err as Record<string, unknown>)[k]] as const)
-      .filter((kv): kv is readonly [string, string] => typeof kv[1] === "string" && kv[1].length > 0)
+      .filter(
+        (kv): kv is readonly [string, string] => typeof kv[1] === "string" && kv[1].length > 0,
+      )
       .map(([k, v]) => `${k}=${v}`);
     const name = err instanceof Error ? err.name : "error";
     return [`${name} sqlstate=${code}`, ...fields].join(" ");
@@ -145,7 +149,14 @@ export class HandlerFaultReport extends Error {
  */
 export function handlerFaultReporterFrom(
   onInternalError:
-    | ((err: unknown, at: { readonly requestId: string; readonly stage: "dispatch_handler"; readonly answered: "500" }) => void)
+    | ((
+        err: unknown,
+        at: {
+          readonly requestId: string;
+          readonly stage: "dispatch_handler";
+          readonly answered: "500";
+        },
+      ) => void)
     | undefined,
 ): HandlerFaultReporter {
   if (onInternalError === undefined) return consoleHandlerFaultReporter;

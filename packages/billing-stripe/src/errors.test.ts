@@ -36,9 +36,15 @@ describe("classifyStripeHttpStatus", () => {
 
 describe("StripeError.isRetryable", () => {
   it("is true for 429 and 5xx", () => {
-    expect(new StripeError({ type: "rate_limit_error", message: "x", httpStatus: 429 }).isRetryable()).toBe(true);
-    expect(new StripeError({ type: "api_error", message: "x", httpStatus: 500 }).isRetryable()).toBe(true);
-    expect(new StripeError({ type: "api_error", message: "x", httpStatus: 503 }).isRetryable()).toBe(true);
+    expect(
+      new StripeError({ type: "rate_limit_error", message: "x", httpStatus: 429 }).isRetryable(),
+    ).toBe(true);
+    expect(
+      new StripeError({ type: "api_error", message: "x", httpStatus: 500 }).isRetryable(),
+    ).toBe(true);
+    expect(
+      new StripeError({ type: "api_error", message: "x", httpStatus: 503 }).isRetryable(),
+    ).toBe(true);
   });
 
   it("is true for network and timeout types", () => {
@@ -47,9 +53,23 @@ describe("StripeError.isRetryable", () => {
   });
 
   it("is false for 4xx client errors other than 429", () => {
-    expect(new StripeError({ type: "invalid_request_error", message: "x", httpStatus: 400 }).isRetryable()).toBe(false);
-    expect(new StripeError({ type: "authentication_error", message: "x", httpStatus: 401 }).isRetryable()).toBe(false);
-    expect(new StripeError({ type: "card_error", message: "x", httpStatus: 402 }).isRetryable()).toBe(false);
+    expect(
+      new StripeError({
+        type: "invalid_request_error",
+        message: "x",
+        httpStatus: 400,
+      }).isRetryable(),
+    ).toBe(false);
+    expect(
+      new StripeError({
+        type: "authentication_error",
+        message: "x",
+        httpStatus: 401,
+      }).isRetryable(),
+    ).toBe(false);
+    expect(
+      new StripeError({ type: "card_error", message: "x", httpStatus: 402 }).isRetryable(),
+    ).toBe(false);
   });
 });
 

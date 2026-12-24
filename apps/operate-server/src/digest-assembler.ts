@@ -109,12 +109,14 @@ async function assembleOne(
 
   let superseded = 0;
   for (const item of items) {
-    if (await opts.deliveries.supersedeDeferred(
-      tenantId,
-      item.dispatchRowId,
-      item.recipientAddressSha256,
-      now,
-    )) {
+    if (
+      await opts.deliveries.supersedeDeferred(
+        tenantId,
+        item.dispatchRowId,
+        item.recipientAddressSha256,
+        now,
+      )
+    ) {
       superseded += 1;
     }
     await opts.deliveries.reconcile(tenantId, item.dispatchRowId, now);

@@ -17,12 +17,34 @@ const finding = (n: number, totalClass: "commercial_sensitive" | null = null): U
   detector: "duplicate_bills",
   summary: `Bills BILL-${n.toString()}a and BILL-${n.toString()}b for 1200.00 USD`,
   records: [
-    { entity: "Bill", id: `b${n.toString()}a`, number: `BILL-${n.toString()}a`, numberClassification: null },
-    { entity: "Bill", id: `b${n.toString()}b`, number: `BILL-${n.toString()}b`, numberClassification: null },
+    {
+      entity: "Bill",
+      id: `b${n.toString()}a`,
+      number: `BILL-${n.toString()}a`,
+      numberClassification: null,
+    },
+    {
+      entity: "Bill",
+      id: `b${n.toString()}b`,
+      number: `BILL-${n.toString()}b`,
+      numberClassification: null,
+    },
   ],
   facts: [
-    { entity: "Bill", id: `b${n.toString()}a`, field: "total", value: "1200.00", classification: totalClass },
-    { entity: "Bill", id: `b${n.toString()}a`, field: "currency", value: "USD", classification: null },
+    {
+      entity: "Bill",
+      id: `b${n.toString()}a`,
+      field: "total",
+      value: "1200.00",
+      classification: totalClass,
+    },
+    {
+      entity: "Bill",
+      id: `b${n.toString()}a`,
+      field: "currency",
+      value: "USD",
+      classification: null,
+    },
   ],
 });
 
@@ -46,7 +68,11 @@ function report(findings: readonly UnusualFinding[]): UnusualEntriesReport {
   };
 }
 
-function assist(endpoint: AiProviderEndpoint, chunks: readonly CompletionChunk[], seen: CompletionRequest[] = []): AiAssist {
+function assist(
+  endpoint: AiProviderEndpoint,
+  chunks: readonly CompletionChunk[],
+  seen: CompletionRequest[] = [],
+): AiAssist {
   const provider: DesignCompletionProvider = {
     pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 },
     async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -54,7 +80,13 @@ function assist(endpoint: AiProviderEndpoint, chunks: readonly CompletionChunk[]
       for (const c of chunks) yield c;
     },
   };
-  return buildAiAssist({ provider, providerLabel: "fake", model: "fake-model", endpoint, tenantPseudonymFor: null });
+  return buildAiAssist({
+    provider,
+    providerLabel: "fake",
+    model: "fake-model",
+    endpoint,
+    tenantPseudonymFor: null,
+  });
 }
 
 const text = (t: string): CompletionChunk => ({ kind: "text", text: t }) as CompletionChunk;
@@ -74,7 +106,9 @@ describe("anomalyNarrativePrompt", () => {
     const vendor = anomalyNarrativePrompt(r, { mayReceiveClassifiedValues: false });
     expect(vendor.user).not.toContain("1200.00");
     expect(vendor.user).toContain("total=[withheld: commercial_sensitive]");
-    expect(anomalyNarrativePrompt(r, { mayReceiveClassifiedValues: true }).user).toContain("total=1200.00");
+    expect(anomalyNarrativePrompt(r, { mayReceiveClassifiedValues: true }).user).toContain(
+      "total=1200.00",
+    );
   });
 
   it("names a record by id when its number is classified and may not be sent", () => {
@@ -90,7 +124,9 @@ describe("anomalyNarrativePrompt", () => {
   it("never sends the display summary, and lists at most the cap while saying how many there are", () => {
     const many = Array.from({ length: NARRATIVE_MAX_FINDINGS + 5 }, (_, i) => finding(i));
     const p = anomalyNarrativePrompt(report(many), { mayReceiveClassifiedValues: false });
-    expect(p.user).toContain(`Findings: ${(NARRATIVE_MAX_FINDINGS + 5).toString()} (the first ${NARRATIVE_MAX_FINDINGS.toString()} are listed)`);
+    expect(p.user).toContain(
+      `Findings: ${(NARRATIVE_MAX_FINDINGS + 5).toString()} (the first ${NARRATIVE_MAX_FINDINGS.toString()} are listed)`,
+    );
     expect(p.user).not.toContain(" and BILL-");
     expect(p.user.match(/- Rule /g)).toHaveLength(NARRATIVE_MAX_FINDINGS);
   });
@@ -104,8 +140,17 @@ describe("buildAnomalyNarrator", () => {
       assist: assist("vendor", [text("  Two bills look duplicated.  "), usage(0.001)], seen),
       record: async (e) => void events.push(e),
     });
-    const out = await narrator({ tenantId: TENANT, principalUserId: PERSON, report: report([finding(1)]) });
-    expect(out).toEqual({ ok: true, text: "Two bills look duplicated.", providerLabel: "fake", model: "fake-model" });
+    const out = await narrator({
+      tenantId: TENANT,
+      principalUserId: PERSON,
+      report: report([finding(1)]),
+    });
+    expect(out).toEqual({
+      ok: true,
+      text: "Two bills look duplicated.",
+      providerLabel: "fake",
+      model: "fake-model",
+    });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.maxTokens).toBe(600);
     expect(events).toEqual([
@@ -129,10 +174,17 @@ describe("buildAnomalyNarrator", () => {
         throw new Error("emitter down");
       },
     });
-    const out = await narrator({ tenantId: TENANT, principalUserId: PERSON, report: report([finding(1)]) });
+    const out = await narrator({
+      tenantId: TENANT,
+      principalUserId: PERSON,
+      report: report([finding(1)]),
+    });
     expect(out.ok).toBe(false);
     if (out.ok) return;
-    expect(out.output).toMatchObject({ status: 503, body: { error: "unusual_entries_narrative_unrecordable" } });
+    expect(out.output).toMatchObject({
+      status: 503,
+      body: { error: "unusual_entries_narrative_unrecordable" },
+    });
   });
 
   it("records and answers a refused call with the guarded call's own status", async () => {
@@ -141,7 +193,11 @@ describe("buildAnomalyNarrator", () => {
       assist: assist("vendor", [text("x".repeat(5000)), usage(0.001)]),
       record: async (e) => void events.push(e),
     });
-    const out = await narrator({ tenantId: TENANT, principalUserId: PERSON, report: report([finding(1)]) });
+    const out = await narrator({
+      tenantId: TENANT,
+      principalUserId: PERSON,
+      report: report([finding(1)]),
+    });
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.output).toMatchObject({ status: 502, body: { error: "response_too_long" } });
@@ -150,8 +206,15 @@ describe("buildAnomalyNarrator", () => {
 
   it("refuses an empty answer rather than serving a blank narrative, and records it as a provider failure", async () => {
     const events: AiActionEvent[] = [];
-    const narrator = buildAnomalyNarrator({ assist: assist("vendor", [text("   "), usage(0)]), record: async (e) => void events.push(e) });
-    const out = await narrator({ tenantId: TENANT, principalUserId: PERSON, report: report([finding(1)]) });
+    const narrator = buildAnomalyNarrator({
+      assist: assist("vendor", [text("   "), usage(0)]),
+      record: async (e) => void events.push(e),
+    });
+    const out = await narrator({
+      tenantId: TENANT,
+      principalUserId: PERSON,
+      report: report([finding(1)]),
+    });
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.output).toMatchObject({ status: 502, body: { error: "provider_error" } });

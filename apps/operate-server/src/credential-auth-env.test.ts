@@ -32,9 +32,7 @@ describe("resolveCredentialAuth", () => {
     expect(resolved.ok).toBe(true);
     if (resolved.ok) {
       expect(resolved.material.publicKeyBase64).toBe(KP.publicKeyBase64);
-      expect(resolved.material.publicKeyBase64).toBe(
-        ed25519PublicKeyFromSeed(KP.privateKeyBase64),
-      );
+      expect(resolved.material.publicKeyBase64).toBe(ed25519PublicKeyFromSeed(KP.privateKeyBase64));
       expect(resolved.material.kid).toBe(TOKEN_SIGNING_KID);
       expect(resolved.material.pepper).toEqual({ version: 1, pepper: PEPPER, retired: new Map() });
     }
@@ -174,7 +172,10 @@ describe("the pepper ring (M-09)", () => {
 
   it("reads the current version and every retired pepper by the version in its name", () => {
     const r = resolveCredentialAuth({
-      env: env({ [CREDENTIAL_PEPPER_VERSION_VAR]: "3", [`${CREDENTIAL_PEPPER_RETIRED_PREFIX}2`]: RETIRED }),
+      env: env({
+        [CREDENTIAL_PEPPER_VERSION_VAR]: "3",
+        [`${CREDENTIAL_PEPPER_RETIRED_PREFIX}2`]: RETIRED,
+      }),
       jwksUrlConfigured: false,
     });
     expect(r.ok).toBe(true);
@@ -191,7 +192,10 @@ describe("the pepper ring (M-09)", () => {
 
   it("refuses a version the hash encoding cannot carry", () => {
     for (const v of ["0", "10000", "1.5", "-1", "v2"]) {
-      const r = resolveCredentialAuth({ env: env({ [CREDENTIAL_PEPPER_VERSION_VAR]: v }), jwksUrlConfigured: false });
+      const r = resolveCredentialAuth({
+        env: env({ [CREDENTIAL_PEPPER_VERSION_VAR]: v }),
+        jwksUrlConfigured: false,
+      });
       expect(r.ok ? null : r.refusal).toBe("pepper_version_malformed");
     }
   });

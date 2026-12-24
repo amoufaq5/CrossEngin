@@ -169,14 +169,22 @@ describe("contracts", () => {
   });
 
   it("refuses a phone that the column's CHECK would refuse", () => {
-    expect(CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "5550001111" }).success).toBe(false);
-    expect(CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "+05550001111" }).success).toBe(false);
-    expect(CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "+15550001111" }).success).toBe(true);
+    expect(
+      CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "5550001111" }).success,
+    ).toBe(false);
+    expect(
+      CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "+05550001111" }).success,
+    ).toBe(false);
+    expect(
+      CreateUserInputSchema.safeParse({ email: "a@b.co", phoneE164: "+15550001111" }).success,
+    ).toBe(true);
   });
 
   it("accepts a caller-supplied id, which is the whole point", () => {
     expect(CreateUserInputSchema.safeParse({ id: USER, email: "a@b.co" }).success).toBe(true);
-    expect(CreateUserInputSchema.safeParse({ id: "not-a-uuid", email: "a@b.co" }).success).toBe(false);
+    expect(CreateUserInputSchema.safeParse({ id: "not-a-uuid", email: "a@b.co" }).success).toBe(
+      false,
+    );
   });
 
   it("requires a membership status rather than defaulting one", () => {
@@ -296,7 +304,9 @@ describe("PostgresUserStore — users", () => {
     expect(result.user.email).toBe("ada@example.com");
     expect(result.membership).toBeNull();
     const insert = db.captured[0];
-    expect(insert?.sql).toMatch(/INSERT INTO meta\.users \(email, display_name, phone_e164, status\)/);
+    expect(insert?.sql).toMatch(
+      /INSERT INTO meta\.users \(email, display_name, phone_e164, status\)/,
+    );
     expect(insert?.params).toEqual(["ada@example.com", null, null]);
   });
 
@@ -322,7 +332,13 @@ describe("PostgresUserStore — users", () => {
     const store = new PostgresUserStore(db.conn);
     const result = await store.provision(
       { id: USER, email: "ada@example.com" },
-      { tenantId: TENANT, primaryRole: "erp_admin", secondaryRoles: [], abacAttributes: {}, status: "active" },
+      {
+        tenantId: TENANT,
+        primaryRole: "erp_admin",
+        secondaryRoles: [],
+        abacAttributes: {},
+        status: "active",
+      },
     );
     expect(result.membership?.tenantId).toBe(TENANT);
     expect(db.tenantContext()).toBe(TENANT);
@@ -336,7 +352,9 @@ describe("PostgresUserStore — users", () => {
     const db = fakeDb([]);
     const conn = { ...db.conn, transaction: async () => Promise.reject(pgError("23505")) };
     const store = new PostgresUserStore(conn as unknown as PgConnection);
-    await expect(store.provision({ email: "ada@example.com" })).rejects.toBeInstanceOf(DuplicateUserError);
+    await expect(store.provision({ email: "ada@example.com" })).rejects.toBeInstanceOf(
+      DuplicateUserError,
+    );
   });
 
   it("maps a users foreign-key violation on the membership half to UnknownPrincipalError", async () => {
@@ -350,7 +368,13 @@ describe("PostgresUserStore — users", () => {
     await expect(
       store.provision(
         { email: "a@b.co" },
-        { tenantId: TENANT, primaryRole: "r", secondaryRoles: [], abacAttributes: {}, status: "active" },
+        {
+          tenantId: TENANT,
+          primaryRole: "r",
+          secondaryRoles: [],
+          abacAttributes: {},
+          status: "active",
+        },
       ),
     ).rejects.toThrow(/meta\.users/);
   });
@@ -366,7 +390,13 @@ describe("PostgresUserStore — users", () => {
     await expect(
       store.provision(
         { email: "a@b.co" },
-        { tenantId: TENANT, primaryRole: "r", secondaryRoles: [], abacAttributes: {}, status: "active" },
+        {
+          tenantId: TENANT,
+          primaryRole: "r",
+          secondaryRoles: [],
+          abacAttributes: {},
+          status: "active",
+        },
       ),
     ).rejects.toThrow(/meta\.tenants/);
   });
@@ -445,7 +475,12 @@ describe("PostgresUserStore — users", () => {
   });
 
   it("counts every declared status as zero and still totals an undeclared one", async () => {
-    const db = fakeDb([[{ status: "active", count: 2 }, { status: "quarantined", count: 1 }]]);
+    const db = fakeDb([
+      [
+        { status: "active", count: 2 },
+        { status: "quarantined", count: 1 },
+      ],
+    ]);
     const store = new PostgresUserStore(db.conn);
     const counts = await store.counts();
     expect(counts.active).toBe(2);
@@ -465,7 +500,10 @@ describe("PostgresUserStore.membershipsOfUser (ADR-0479)", () => {
     const captured: Captured[] = [];
     let tenant: string | null = null;
     const tenants = [...new Set(memberships.map((m) => String(m["tenant_id"])))].sort();
-    const run = async (sql: string, params?: readonly unknown[]): Promise<{ rows: Row[]; rowCount: number }> => {
+    const run = async (
+      sql: string,
+      params?: readonly unknown[],
+    ): Promise<{ rows: Row[]; rowCount: number }> => {
       const p = params ?? [];
       captured.push({ sql, params: p });
       if (sql.includes("set_config")) {
@@ -517,12 +555,16 @@ describe("PostgresUserStore.membershipsOfUser (ADR-0479)", () => {
   });
 
   it("answers [] for a user with no membership, and throws rather than answering on a failed read", async () => {
-    expect(await new PostgresUserStore(confinedDb([membershipRow()]).conn).membershipsOfUser(OTHER_USER)).toEqual([]);
+    expect(
+      await new PostgresUserStore(confinedDb([membershipRow()]).conn).membershipsOfUser(OTHER_USER),
+    ).toEqual([]);
     const broken: PgConnection = {
       ...confinedDb([]).conn,
       transaction: async () => Promise.reject(new Error("connection reset")),
     };
-    await expect(new PostgresUserStore(broken).membershipsOfUser(USER)).rejects.toThrow(/connection reset/);
+    await expect(new PostgresUserStore(broken).membershipsOfUser(USER)).rejects.toThrow(
+      /connection reset/,
+    );
   });
 });
 
@@ -684,7 +726,9 @@ function ctxFor(
         secondaryRoles: (opts.roles ?? []).slice(1),
       }),
       adminRoles: new Set(opts.adminRoles ?? ["platform_admin"]),
-      platformAuthorityRoles: new Set(opts.authorityRoles ?? ["platform_admin", "deletion_verifier"]),
+      platformAuthorityRoles: new Set(
+        opts.authorityRoles ?? ["platform_admin", "deletion_verifier"],
+      ),
       onUserStatusChanged: (userId) => {
         statusChanged.push(userId);
       },
@@ -704,7 +748,7 @@ function ctxFor(
       },
       clock: () => new Date(AT),
     },
-    };
+  };
 }
 
 /**
@@ -767,7 +811,9 @@ function handlerFor(
 ): (input: Record<string, unknown>) => Promise<{ status: number; body: unknown }> {
   const found = routes.find((r) => r.route.operationId === operationId);
   if (found === undefined) throw new Error(`no route ${operationId}`);
-  return found.handler as (input: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
+  return found.handler as (
+    input: Record<string, unknown>,
+  ) => Promise<{ status: number; body: unknown }>;
 }
 
 describe("buildPlatformUserRoutes", () => {
@@ -822,7 +868,10 @@ describe("buildPlatformUserRoutes", () => {
 
   it("evicts the provisioned id from the identity cache, and only after the write landed (ADR-0479)", async () => {
     const ok = ctxFor(new PostgresUserStore(fakeDb([[userRow()]]).conn));
-    const out = await handlerFor(buildPlatformUserRoutes(ok.ctx), "platform.users.provision")({
+    const out = await handlerFor(
+      buildPlatformUserRoutes(ok.ctx),
+      "platform.users.provision",
+    )({
       principal: principal(),
       params: {},
       request: {},
@@ -831,9 +880,15 @@ describe("buildPlatformUserRoutes", () => {
     expect(out.status).toBe(201);
     expect(ok.identityChanged).toEqual([USER]);
 
-    const failing = { ...fakeDb([]).conn, transaction: async () => Promise.reject(pgError("23505")) };
+    const failing = {
+      ...fakeDb([]).conn,
+      transaction: async () => Promise.reject(pgError("23505")),
+    };
     const lost = ctxFor(new PostgresUserStore(failing as unknown as PgConnection));
-    const refused = await handlerFor(buildPlatformUserRoutes(lost.ctx), "platform.users.provision")({
+    const refused = await handlerFor(
+      buildPlatformUserRoutes(lost.ctx),
+      "platform.users.provision",
+    )({
       principal: principal(),
       params: {},
       request: {},
@@ -939,7 +994,10 @@ describe("buildPlatformUserRoutes", () => {
     const db = fakeDb([[membershipRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const routes = buildPlatformUserRoutes(ctx);
-    const bad = await handlerFor(routes, "platform.tenants.members.list")({
+    const bad = await handlerFor(
+      routes,
+      "platform.tenants.members.list",
+    )({
       principal: principal(),
       params: { tenantId: "nope" },
       request: {},
@@ -960,7 +1018,12 @@ describe("buildPlatformUserRoutes", () => {
   it("refuses a grant naming a platform role the granter does not hold (H-04), writing nothing", async () => {
     for (const body of [
       { userId: USER, primaryRole: "platform_admin", status: "active" },
-      { userId: USER, primaryRole: "erp_admin", secondaryRoles: ["deletion_verifier"], status: "active" },
+      {
+        userId: USER,
+        primaryRole: "erp_admin",
+        secondaryRoles: ["deletion_verifier"],
+        status: "active",
+      },
     ]) {
       const db = fakeDb([]);
       const { ctx, recorded } = ctxFor(new PostgresUserStore(db.conn), {
@@ -968,7 +1031,12 @@ describe("buildPlatformUserRoutes", () => {
         adminRoles: ["user_admin"],
       });
       const grant = handlerFor(buildPlatformUserRoutes(ctx), "platform.tenants.members.grant");
-      const out = await grant({ principal: principal(), params: { tenantId: TENANT }, request: {}, parsedBody: body });
+      const out = await grant({
+        principal: principal(),
+        params: { tenantId: TENANT },
+        request: {},
+        parsedBody: body,
+      });
       expect(out.status).toBe(403);
       expect((out.body as Record<string, unknown>)["error"]).toBe("role_escalation");
       expect(db.captured.some((c) => c.sql.includes("INSERT"))).toBe(false);
@@ -984,7 +1052,10 @@ describe("buildPlatformUserRoutes", () => {
       roles: ["user_admin", "platform_admin"],
       adminRoles: ["user_admin"],
     });
-    const byHolder = await handlerFor(buildPlatformUserRoutes(holderCtx.ctx), "platform.tenants.members.grant")({
+    const byHolder = await handlerFor(
+      buildPlatformUserRoutes(holderCtx.ctx),
+      "platform.tenants.members.grant",
+    )({
       principal: principal(),
       params: { tenantId: TENANT },
       request: {},
@@ -993,8 +1064,14 @@ describe("buildPlatformUserRoutes", () => {
     expect(byHolder.status).toBe(201);
 
     const tenantDb = fakeDb([[membershipRow()]]);
-    const tenantCtx = ctxFor(new PostgresUserStore(tenantDb.conn), { roles: ["user_admin"], adminRoles: ["user_admin"] });
-    const tenantRole = await handlerFor(buildPlatformUserRoutes(tenantCtx.ctx), "platform.tenants.members.grant")({
+    const tenantCtx = ctxFor(new PostgresUserStore(tenantDb.conn), {
+      roles: ["user_admin"],
+      adminRoles: ["user_admin"],
+    });
+    const tenantRole = await handlerFor(
+      buildPlatformUserRoutes(tenantCtx.ctx),
+      "platform.tenants.members.grant",
+    )({
       principal: principal(),
       params: { tenantId: TENANT },
       request: {},
@@ -1006,13 +1083,20 @@ describe("buildPlatformUserRoutes", () => {
   it("refuses to ACTIVATE a membership naming a platform role the caller does not hold", async () => {
     // A grant written by a holder and later revoked would otherwise be switched back on by anyone
     // with the user-administration grant: activating confers the roles exactly as granting does.
-    const revoked = membershipRow({ status: "revoked", primary_role: "platform_admin", secondary_roles: [] });
+    const revoked = membershipRow({
+      status: "revoked",
+      primary_role: "platform_admin",
+      secondary_roles: [],
+    });
     const db = fakeDb([[revoked]]);
     const { ctx, recorded } = ctxFor(new PostgresUserStore(db.conn), {
       roles: ["user_admin"],
       adminRoles: ["user_admin"],
     });
-    const out = await handlerFor(buildPlatformUserRoutes(ctx), "platform.tenants.members.activate")({
+    const out = await handlerFor(
+      buildPlatformUserRoutes(ctx),
+      "platform.tenants.members.activate",
+    )({
       principal: principal(),
       params: { tenantId: TENANT, userId: USER },
       request: {},
@@ -1032,7 +1116,10 @@ describe("buildPlatformUserRoutes", () => {
       roles: ["user_admin", "platform_admin"],
       adminRoles: ["user_admin"],
     });
-    const activated = await handlerFor(buildPlatformUserRoutes(holderCtx.ctx), "platform.tenants.members.activate")({
+    const activated = await handlerFor(
+      buildPlatformUserRoutes(holderCtx.ctx),
+      "platform.tenants.members.activate",
+    )({
       principal: principal(),
       params: { tenantId: TENANT, userId: USER },
       request: {},
@@ -1044,8 +1131,14 @@ describe("buildPlatformUserRoutes", () => {
       [membershipRow({ status: "active", primary_role: "platform_admin", secondary_roles: [] })],
       [membershipRow({ status: "revoked", primary_role: "platform_admin", secondary_roles: [] })],
     ]);
-    const otherCtx = ctxFor(new PostgresUserStore(other.conn), { roles: ["user_admin"], adminRoles: ["user_admin"] });
-    const revoked = await handlerFor(buildPlatformUserRoutes(otherCtx.ctx), "platform.tenants.members.revoke")({
+    const otherCtx = ctxFor(new PostgresUserStore(other.conn), {
+      roles: ["user_admin"],
+      adminRoles: ["user_admin"],
+    });
+    const revoked = await handlerFor(
+      buildPlatformUserRoutes(otherCtx.ctx),
+      "platform.tenants.members.revoke",
+    )({
       principal: principal(),
       params: { tenantId: TENANT, userId: USER },
       request: {},
@@ -1056,7 +1149,10 @@ describe("buildPlatformUserRoutes", () => {
   it("tells the standing cache when a user's status moved, and only when it did", async () => {
     const moved = fakeDb([[userRow({ status: "active" })], [userRow({ status: "suspended" })]]);
     const ok = ctxFor(new PostgresUserStore(moved.conn));
-    const out = await handlerFor(buildPlatformUserRoutes(ok.ctx), "platform.users.suspend")({
+    const out = await handlerFor(
+      buildPlatformUserRoutes(ok.ctx),
+      "platform.users.suspend",
+    )({
       principal: principal(),
       params: { id: USER },
       request: {},
@@ -1067,7 +1163,10 @@ describe("buildPlatformUserRoutes", () => {
 
     const lost = fakeDb([[userRow({ status: "active" })], []]);
     const raced = ctxFor(new PostgresUserStore(lost.conn));
-    const refused = await handlerFor(buildPlatformUserRoutes(raced.ctx), "platform.users.suspend")({
+    const refused = await handlerFor(
+      buildPlatformUserRoutes(raced.ctx),
+      "platform.users.suspend",
+    )({
       principal: principal(),
       params: { id: USER },
       request: {},
@@ -1079,8 +1178,14 @@ describe("buildPlatformUserRoutes", () => {
 
   it("refuses a provision whose membership names a platform role the caller does not hold", async () => {
     const db = fakeDb([]);
-    const { ctx } = ctxFor(new PostgresUserStore(db.conn), { roles: ["user_admin"], adminRoles: ["user_admin"] });
-    const out = await handlerFor(buildPlatformUserRoutes(ctx), "platform.users.provision")({
+    const { ctx } = ctxFor(new PostgresUserStore(db.conn), {
+      roles: ["user_admin"],
+      adminRoles: ["user_admin"],
+    });
+    const out = await handlerFor(
+      buildPlatformUserRoutes(ctx),
+      "platform.users.provision",
+    )({
       principal: principal(),
       params: {},
       request: {},
@@ -1119,7 +1224,10 @@ describe("buildPlatformUserRoutes", () => {
   });
 
   it("records a membership transition with the tenant it is about", async () => {
-    const db = fakeDb([[membershipRow({ status: "active" })], [membershipRow({ status: "revoked" })]]);
+    const db = fakeDb([
+      [membershipRow({ status: "active" })],
+      [membershipRow({ status: "revoked" })],
+    ]);
     const { ctx, recorded } = ctxFor(new PostgresUserStore(db.conn));
     const revoke = handlerFor(buildPlatformUserRoutes(ctx), "platform.tenants.members.revoke");
     const out = await revoke({
@@ -1216,7 +1324,12 @@ describe("buildPlatformUserRoutes", () => {
         },
       }),
       "platform.users.provision",
-    )({ principal: principal(), params: {}, request: {}, parsedBody: { user: { email: "a@b.co" } } });
+    )({
+      principal: principal(),
+      params: {},
+      request: {},
+      parsedBody: { user: { email: "a@b.co" } },
+    });
     expect(out.status).toBe(409);
     expect(calls).toBe(2);
   });
@@ -1294,7 +1407,10 @@ describe("the membership role fence on both write paths", () => {
     const db = fakeDb([[membershipRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const activated: string[] = [];
-    const grant = handlerFor(buildPlatformUserRoutes({ ...ctx, onMembershipActivated: (t) => activated.push(t) }), "platform.tenants.members.grant");
+    const grant = handlerFor(
+      buildPlatformUserRoutes({ ...ctx, onMembershipActivated: (t) => activated.push(t) }),
+      "platform.tenants.members.grant",
+    );
     const out = await grant({
       principal: principal(),
       params: { tenantId: TENANT },
@@ -1313,7 +1429,12 @@ describe("the membership role fence on both write paths", () => {
       principal: principal(),
       params: { tenantId: TENANT },
       request: {},
-      parsedBody: { userId: USER, primaryRole: "erp_admin", secondaryRoles: ["auditor"], status: "active" },
+      parsedBody: {
+        userId: USER,
+        primaryRole: "erp_admin",
+        secondaryRoles: ["auditor"],
+        status: "active",
+      },
     });
     expect(out.status).toBe(201);
     // ADR-0331: an absent field reads as "none" and is indistinguishable from "not checked", and
@@ -1596,7 +1717,11 @@ describe("the user list query surfaces", () => {
     const db = fakeDb([[]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const list = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.list");
-    const out = await list({ principal: principal(), params: {}, request: { query: { email: "nope" } } });
+    const out = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { email: "nope" } },
+    });
     // The surface is served, so nothing is dropped and ADR-0359 has nothing to refuse: the predicate
     // is bound and zero rows is the right answer to a value the registry cannot hold.
     expect(out.status).toBe(200);
@@ -1615,7 +1740,11 @@ describe("the user list query surfaces", () => {
     const db = fakeDb([[userRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const list = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.list");
-    const out = await list({ principal: principal(), params: {}, request: { query: { status: "bogus" } } });
+    const out = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { status: "bogus" } },
+    });
     // Dropping it returned every row, which is the rows the parameter asked to exclude (ADR-0359).
     expect(out.status).toBe(400);
     const body = out.body as { error: string; detail: string; parameter: string };
@@ -1658,7 +1787,11 @@ describe("the user list query surfaces", () => {
     const db = fakeDb([[userRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const list = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.list");
-    const out = await list({ principal: principal(), params: {}, request: { query: { cursor: "garbage" } } });
+    const out = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { cursor: "garbage" } },
+    });
     expect(out.status).toBe(400);
     expect((out.body as { error: string }).error).toBe("cursor_unreadable");
     expect(db.captured).toHaveLength(0);
@@ -1701,10 +1834,18 @@ describe("the user list query surfaces", () => {
     const list = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.list");
     // The asymmetry is ADR-0359's rule split: a malformed value is a caller mistake they can act
     // on, while `REGISTRY_LIST_MAX_LIMIT` is a platform decision the caller does not get to overrule.
-    const high = await list({ principal: principal(), params: {}, request: { query: { limit: "9999" } } });
+    const high = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { limit: "9999" } },
+    });
     expect(high.status).toBe(200);
     expect(db.captured[0]?.params).toEqual([REGISTRY_LIST_MAX_LIMIT + 1, 0]);
-    const low = await list({ principal: principal(), params: {}, request: { query: { limit: "0" } } });
+    const low = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { limit: "0" } },
+    });
     expect(low.status).toBe(200);
     expect(db.captured[1]?.params).toEqual([2, 0]);
   });
@@ -1713,7 +1854,11 @@ describe("the user list query surfaces", () => {
     const db = fakeDb([[userRow()]]);
     const { ctx } = ctxFor(new PostgresUserStore(db.conn));
     const list = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.list");
-    const out = await list({ principal: principal(), params: {}, request: { query: { limit: "-5" } } });
+    const out = await list({
+      principal: principal(),
+      params: {},
+      request: { query: { limit: "-5" } },
+    });
     expect(out.status).toBe(200);
     expect(db.captured[0]?.params).toEqual([2, 0]);
   });
@@ -1763,14 +1908,18 @@ describe("the user list query surfaces", () => {
       expect(isUserListCursor(raw)).toBe(false);
     }
     // A digit run past the safe-integer range is a cursor nobody issued, not an enormous offset.
-    expect(decodeUserListCursor(Buffer.from("o:99999999999999999999", "utf8").toString("base64url"))).toBeNull();
+    expect(
+      decodeUserListCursor(Buffer.from("o:99999999999999999999", "utf8").toString("base64url")),
+    ).toBeNull();
   });
 
   it("makes the store throw on a cursor it did not issue, rather than serving page 1", async () => {
     const db = fakeDb([[userRow()]]);
     const store = new PostgresUserStore(db.conn);
     await expect(store.list({ cursor: "garbage" })).rejects.toThrow(/cursor/);
-    await expect(store.membershipsForTenant(TENANT, { cursor: "garbage" })).rejects.toThrow(/cursor/);
+    await expect(store.membershipsForTenant(TENANT, { cursor: "garbage" })).rejects.toThrow(
+      /cursor/,
+    );
     expect(db.captured).toHaveLength(0);
   });
 });
@@ -1779,7 +1928,12 @@ describe("the user list query surfaces", () => {
 
 describe("the user stats route", () => {
   it("serves the store's counts and records nothing", async () => {
-    const db = fakeDb([[{ status: "active", count: 4 }, { status: "deleted", count: 1 }]]);
+    const db = fakeDb([
+      [
+        { status: "active", count: 4 },
+        { status: "deleted", count: 1 },
+      ],
+    ]);
     const { ctx, recorded } = ctxFor(new PostgresUserStore(db.conn));
     const stats = handlerFor(buildPlatformUserRoutes(ctx), "platform.users.stats");
     const out = await stats({ principal: principal(), params: {}, request: {} });
@@ -1929,10 +2083,7 @@ describe("a stored identity row the contract refuses (ADR-0373)", () => {
 
     const members = fakeDb([[membershipRow(), membershipRow({ id: OTHER_USER })]]);
     const m = ctxFor(new PostgresUserStore(members.conn));
-    const listMembers = handlerFor(
-      buildPlatformUserRoutes(m.ctx),
-      "platform.tenants.members.list",
-    );
+    const listMembers = handlerFor(buildPlatformUserRoutes(m.ctx), "platform.tenants.members.list");
     const memberOut = await listMembers({
       principal: principal(),
       params: { tenantId: TENANT },

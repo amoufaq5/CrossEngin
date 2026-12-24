@@ -4,7 +4,11 @@ import type {
   GdprDeletionRequest,
 } from "@crossengin/tenant-lifecycle";
 
-import { DeletionPipelineAborted, type DeleteTenantOutcome, type PipelineRefusal } from "./deletion-pipeline.js";
+import {
+  DeletionPipelineAborted,
+  type DeleteTenantOutcome,
+  type PipelineRefusal,
+} from "./deletion-pipeline.js";
 import { deletionRefusalDisposition, formatRefusalReasons } from "./deletion-retry.js";
 import {
   DeletionRequestCommittedUnreadable,
@@ -270,9 +274,10 @@ export interface DeletionRunnerOptions {
    * owns its own trail and its own reporting, and a throw from it is folded into the run's `detail`
    * rather than changing the outcome, since the request's terminal status has already committed.
    */
-  readonly restoreTenantAfterRejection?: (
-    rejected: { readonly requestId: string; readonly tenantId: string },
-  ) => Promise<void>;
+  readonly restoreTenantAfterRejection?: (rejected: {
+    readonly requestId: string;
+    readonly tenantId: string;
+  }) => Promise<void>;
   readonly clock?: () => Date;
   readonly onRun?: (result: DeletionRunResult) => void;
 }
@@ -298,7 +303,9 @@ export class DeletionRunner {
 
   constructor(opts: DeletionRunnerOptions) {
     if (!Number.isFinite(opts.graceMs) || opts.graceMs < 0) {
-      throw new Error(`a deletion runner's graceMs must be a non-negative number, got ${String(opts.graceMs)}`);
+      throw new Error(
+        `a deletion runner's graceMs must be a non-negative number, got ${String(opts.graceMs)}`,
+      );
     }
     this.opts = opts;
   }
@@ -345,7 +352,11 @@ export class DeletionRunner {
    * reading of the same condition.
    */
   private reportCommittedUnreadable(
-    base: { readonly requestId: string; readonly tenantId: string; readonly approvedBy: string | null },
+    base: {
+      readonly requestId: string;
+      readonly tenantId: string;
+      readonly approvedBy: string | null;
+    },
     err: DeletionRequestCommittedUnreadable,
     tombstoneId: string | null,
     consequence: string,
@@ -369,10 +380,18 @@ export class DeletionRunner {
    * line both paths share with the synchronous route.
    */
   private async settleProvenRefusal(
-    base: { readonly requestId: string; readonly tenantId: string; readonly approvedBy: string | null },
+    base: {
+      readonly requestId: string;
+      readonly tenantId: string;
+      readonly approvedBy: string | null;
+    },
     requestId: string,
     refusals: readonly PipelineRefusal[],
-    said: { readonly rejectedReason: string; readonly detail: string; readonly consequence: string },
+    said: {
+      readonly rejectedReason: string;
+      readonly detail: string;
+      readonly consequence: string;
+    },
   ): Promise<DeletionRunResult> {
     const { rejectedReason, detail, consequence } = said;
     const retry = deletionRefusalDisposition(refusals) === "retry";
@@ -409,7 +428,11 @@ export class DeletionRunner {
   }
 
   async runOne(request: GdprDeletionRequest): Promise<DeletionRunResult> {
-    const base = { requestId: request.id, tenantId: request.tenantId, approvedBy: request.verifiedBy };
+    const base = {
+      requestId: request.id,
+      tenantId: request.tenantId,
+      approvedBy: request.verifiedBy,
+    };
     // The approver is the verifier, read off the request. A verified request always names one (the
     // contract requires it), so a missing one or one equal to the executor is a request this runner
     // must not execute: nothing here is claimed or moved, and it is reported for a human — the

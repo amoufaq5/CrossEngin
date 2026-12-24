@@ -14,7 +14,12 @@ const ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: "draft" },
     },
-    { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+    {
+      name: "is_active",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
     {
       name: "number",
       type: { kind: "text", maxLength: 40 },

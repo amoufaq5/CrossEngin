@@ -21,7 +21,11 @@ const CORPUS: readonly {
   readonly why: string;
 }[] = [
   { text: "2026-01-31T11:00:00.000Z", comparable: true, why: "the canonical wire form" },
-  { text: "2026-01-31T11:00:00Z", comparable: true, why: "no fraction — the usual client spelling" },
+  {
+    text: "2026-01-31T11:00:00Z",
+    comparable: true,
+    why: "no fraction — the usual client spelling",
+  },
   { text: "2026-01-31T11:00:00z", comparable: true, why: "a lowercase zone designator" },
   // Asymmetric, and both sides agree about it: `DATETIME_SQL_PATTERN` and `DATETIME_PARTS_RE` both
   // spell the separator `[T ]` while both spell the zone `(Z|z)`, so a lowercase `t` is refused and
@@ -29,7 +33,11 @@ const CORPUS: readonly {
   // than as the intent, because what matters here is that the two sides answer the same.
   { text: "2026-01-31t11:00:00z", comparable: false, why: "a lowercase separator is not admitted" },
   { text: "2026-01-31 11:00:00Z", comparable: true, why: "space separator" },
-  { text: "2026-01-31T19:00:00+09:00", comparable: true, why: "the offset form the cast exists for" },
+  {
+    text: "2026-01-31T19:00:00+09:00",
+    comparable: true,
+    why: "the offset form the cast exists for",
+  },
   { text: "2026-01-31T19:00:00+0900", comparable: true, why: "colonless offset" },
   { text: "2026-01-31T19:00:00+09", comparable: true, why: "hour-only offset" },
   { text: "2026-01-31T11:00:00.123456Z", comparable: true, why: "microsecond literal" },
@@ -37,7 +45,11 @@ const CORPUS: readonly {
   { text: "2000-02-29T00:00:00Z", comparable: true, why: "century leap year" },
   { text: "0100-01-01T00:00:00Z", comparable: true, why: "the earliest year both sides accept" },
   { text: "9999-12-31T23:59:59Z", comparable: true, why: "the latest four-digit year" },
-  { text: "2026-01-31T11:00:00+15:59", comparable: true, why: "the widest offset Postgres accepts" },
+  {
+    text: "2026-01-31T11:00:00+15:59",
+    comparable: true,
+    why: "the widest offset Postgres accepts",
+  },
 
   // Matches DATETIME_SQL_PATTERN and RAISES on `::timestamptz` — the reason the guard is not one
   // regex. Every one of these was measured.
@@ -56,7 +68,11 @@ const CORPUS: readonly {
   { text: "0000-01-01T00:00:00Z", comparable: false, why: "year 0 does not exist" },
   { text: "0001-01-01T00:00:00Z", comparable: false, why: "Date.UTC maps years 0-99 to the 1900s" },
   { text: "2026-01-31T24:00:00Z", comparable: false, why: "hour 24 rolls into the next day" },
-  { text: "2026-01-31T23:59:60Z", comparable: false, why: "a leap second rolls into the next minute" },
+  {
+    text: "2026-01-31T23:59:60Z",
+    comparable: false,
+    why: "a leap second rolls into the next minute",
+  },
   { text: "2026-01-31T11:60:00Z", comparable: false, why: "minute 60" },
   { text: "2026-01-31T11:00:00+16:00", comparable: false, why: "beyond Postgres's ±15:59" },
   { text: "2026-01-31T11:00:00+99:00", comparable: false, why: "offset 99" },
@@ -73,11 +89,19 @@ const CORPUS: readonly {
   { text: "2026-01-31 11:00:00 Asia/Tokyo", comparable: false, why: "a zone name, not an offset" },
 
   // Does not name an instant at all.
-  { text: "2026-01-31T11:00:00", comparable: false, why: "no offset — the instant depends on TimeZone" },
+  {
+    text: "2026-01-31T11:00:00",
+    comparable: false,
+    why: "no offset — the instant depends on TimeZone",
+  },
   { text: "not-a-date", comparable: false, why: "the raise this guard exists for" },
   { text: "", comparable: false, why: "''::timestamptz raises" },
   { text: "  ", comparable: false, why: "likewise" },
-  { text: " 2026-01-31T11:00:00Z", comparable: false, why: "padded: parseInstant trims, the SQL does not" },
+  {
+    text: " 2026-01-31T11:00:00Z",
+    comparable: false,
+    why: "padded: parseInstant trims, the SQL does not",
+  },
   { text: "2026-01-31T11:00:00Z ", comparable: false, why: "likewise, trailing" },
   { text: "31/01/2026", comparable: false, why: "DateStyle-dependent" },
   { text: "2026", comparable: false, why: "a bare year" },

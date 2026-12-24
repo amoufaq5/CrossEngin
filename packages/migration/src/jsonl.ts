@@ -97,7 +97,16 @@ function parseLine(line: string): JsonValue {
       if (c.charCodeAt(0) < 0x20) fail("a control character inside a string");
       if (c === "\\") {
         const e = line[i + 1];
-        const simple: Record<string, string> = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+        const simple: Record<string, string> = {
+          '"': '"',
+          "\\": "\\",
+          "/": "/",
+          b: "\b",
+          f: "\f",
+          n: "\n",
+          r: "\r",
+          t: "\t",
+        };
         if (e !== undefined && simple[e] !== undefined) {
           out += simple[e];
           i += 2;
@@ -121,7 +130,10 @@ function parseLine(line: string): JsonValue {
     const c = line[i];
     if (c === "{") {
       if (depth >= JSONL_MAX_DEPTH) {
-        throw new LineRefused("nesting_too_deep", `objects nest deeper than ${JSONL_MAX_DEPTH.toString()} levels`);
+        throw new LineRefused(
+          "nesting_too_deep",
+          `objects nest deeper than ${JSONL_MAX_DEPTH.toString()} levels`,
+        );
       }
       i++;
       const entries: [string, JsonValue][] = [];
@@ -135,7 +147,11 @@ function parseLine(line: string): JsonValue {
         ws();
         if (line[i] !== '"') fail("expected a key");
         const key = parseString();
-        if (keys.has(key)) throw new LineRefused("duplicate_key", `the key ${JSON.stringify(key)} appears twice in one object`);
+        if (keys.has(key))
+          throw new LineRefused(
+            "duplicate_key",
+            `the key ${JSON.stringify(key)} appears twice in one object`,
+          );
         keys.add(key);
         ws();
         if (line[i] !== ":") fail("expected ':'");
@@ -211,20 +227,33 @@ function flatten(value: JsonValue, prefix: string, out: Map<string, string>): vo
       continue;
     }
     if (out.has(path)) {
-      throw new LineRefused("duplicate_key", `the key path ${JSON.stringify(path)} is written both nested and with a dot`);
+      throw new LineRefused(
+        "duplicate_key",
+        `the key path ${JSON.stringify(path)} is written both nested and with a dot`,
+      );
     }
     out.set(path, child.text ?? "");
   }
 }
 
-function refuse(refusal: JsonLinesRefusal, detail: string, rowNumber: number | null = null): JsonLinesParseResult {
+function refuse(
+  refusal: JsonLinesRefusal,
+  detail: string,
+  rowNumber: number | null = null,
+): JsonLinesParseResult {
   return { ok: false, refusal, detail, rowNumber };
 }
 
-export function parseJsonLines(input: string, limits: CsvLimits = DEFAULT_CSV_LIMITS): JsonLinesParseResult {
+export function parseJsonLines(
+  input: string,
+  limits: CsvLimits = DEFAULT_CSV_LIMITS,
+): JsonLinesParseResult {
   const bytes = utf8ByteLength(input);
   if (bytes > limits.maxBytes) {
-    return refuse("too_large", `the file is ${bytes.toString()} bytes; the limit is ${limits.maxBytes.toString()}`);
+    return refuse(
+      "too_large",
+      `the file is ${bytes.toString()} bytes; the limit is ${limits.maxBytes.toString()}`,
+    );
   }
   const text = input.startsWith("\uFEFF") ? input.slice(1) : input;
   if (text.trimStart().startsWith("[")) {
@@ -253,7 +282,11 @@ export function parseJsonLines(input: string, limits: CsvLimits = DEFAULT_CSV_LI
     try {
       const value = parseLine(line);
       if (value.kind !== "object") {
-        return refuse("line_not_object", "the line is a JSON value but not an object; each line must be one {…} object", lineNumber);
+        return refuse(
+          "line_not_object",
+          "the line is a JSON value but not an object; each line must be one {…} object",
+          lineNumber,
+        );
       }
       cells = new Map();
       flatten(value, "", cells);
@@ -292,7 +325,11 @@ export function parseJsonLines(input: string, limits: CsvLimits = DEFAULT_CSV_LI
   if (parsed.length === 0) return refuse("empty_file", "the file has no lines holding an object");
 
   const trimmed = headers.map((h) => h.trim());
-  const headerProblem = checkHeaders(trimmed, limits.maxColumns, (c) => `key ${JSON.stringify(headers[c] ?? "")}`);
+  const headerProblem = checkHeaders(
+    trimmed,
+    limits.maxColumns,
+    (c) => `key ${JSON.stringify(headers[c] ?? "")}`,
+  );
   if (headerProblem !== null) return refuse(headerProblem.refusal, headerProblem.detail);
 
   const rows: TabularRow[] = parsed.map((p) => ({

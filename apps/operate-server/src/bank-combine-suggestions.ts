@@ -45,7 +45,10 @@ export const BANK_COMBINE_STANDARD_LIMITS: CombineSearchLimits = {
 };
 
 /** What a person gets by asking for a wider search for one line (ADR-0515). */
-export const BANK_COMBINE_WIDE_LIMITS: CombineSearchLimits = { paymentPool: 120, budget: 1_000_000 };
+export const BANK_COMBINE_WIDE_LIMITS: CombineSearchLimits = {
+  paymentPool: 120,
+  budget: 1_000_000,
+};
 
 export interface CombineLine {
   readonly lineId: string;
@@ -122,16 +125,22 @@ function render(c: bigint): string {
 
 function namedBy(narrative: string, p: CombinePayment): boolean {
   const text = narrative.toUpperCase();
-  return [p.reference, p.paymentNumber].some((v) => v !== null && v.length >= 3 && text.includes(v.toUpperCase()));
+  return [p.reference, p.paymentNumber].some(
+    (v) => v !== null && v.length >= 3 && text.includes(v.toUpperCase()),
+  );
 }
 
-export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInput): SuggestPaymentCombinationsResult {
+export function suggestPaymentCombinations(
+  input: SuggestPaymentCombinationsInput,
+): SuggestPaymentCombinationsResult {
   const line = input.line;
   if (line.remainingCents <= 0n) return { suggestions: [], searchExhausted: false, poolCut: null };
   // A payment with no date is a draft somebody is still entering; it may belong to this line, so it
   // is kept, and ranked as though it were at the edge of the window.
   const distance = (p: CombinePayment): number =>
-    p.paidAt === null ? BANK_COMBINE_DATE_WINDOW_DAYS : (daysApart(line.bookingDate, p.paidAt) ?? BANK_COMBINE_DATE_WINDOW_DAYS);
+    p.paidAt === null
+      ? BANK_COMBINE_DATE_WINDOW_DAYS
+      : (daysApart(line.bookingDate, p.paidAt) ?? BANK_COMBINE_DATE_WINDOW_DAYS);
   const eligible = input.payments
     .filter((p) => {
       if (p.recordsLines.has(line.lineId)) return false;
@@ -163,7 +172,9 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
     if (left === 0n) {
       if (chosen.length < 2) return;
       const ps = [...chosen].sort(
-        (a, b) => String(a.paidAt ?? "9999").localeCompare(String(b.paidAt ?? "9999")) || a.paymentId.localeCompare(b.paymentId),
+        (a, b) =>
+          String(a.paidAt ?? "9999").localeCompare(String(b.paidAt ?? "9999")) ||
+          a.paymentId.localeCompare(b.paymentId),
       );
       const named = ps.map((p) => namedBy(line.narrative, p));
       const namedCount = named.filter(Boolean).length;
@@ -215,8 +226,15 @@ export function suggestPaymentCombinations(input: SuggestPaymentCombinationsInpu
         Number(b.s.sameParty) - Number(a.s.sameParty) ||
         a.s.payments.length - b.s.payments.length ||
         a.spanDays - b.spanDays ||
-        a.s.payments.map((p) => p.paymentId).join(",").localeCompare(b.s.payments.map((p) => p.paymentId).join(",")),
+        a.s.payments
+          .map((p) => p.paymentId)
+          .join(",")
+          .localeCompare(b.s.payments.map((p) => p.paymentId).join(",")),
     )
     .map((f) => f.s);
-  return { suggestions: ranked.slice(0, BANK_COMBINE_SUGGESTION_LIMIT), searchExhausted: exhausted, poolCut };
+  return {
+    suggestions: ranked.slice(0, BANK_COMBINE_SUGGESTION_LIMIT),
+    searchExhausted: exhausted,
+    poolCut,
+  };
 }

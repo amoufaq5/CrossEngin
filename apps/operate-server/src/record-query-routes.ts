@@ -64,21 +64,32 @@ function json(status: number, body: unknown): HandlerOutput {
  * body may carry `unapplied`, the phrases the model said it could not express.
  */
 const RECORD_QUERY_REFUSAL_SENTENCES: Readonly<Record<RecordQueryRefusal, string>> = {
-  answer_malformed: "The model's translation was not the JSON object it was asked for; no query is returned.",
+  answer_malformed:
+    "The model's translation was not the JSON object it was asked for; no query is returned.",
   question_not_expressible:
     "No entity this person may list answers the question; no query is returned, and `unapplied` says why.",
   entity_not_offered: "The model chose an entity this person may not list; no query is returned.",
-  too_many_params: "The translation used more keys than one list query accepts; no query is returned.",
-  param_not_allowed: "The translation used a key this API does not offer to a translation; no query is returned.",
-  field_unknown: "The translation named a field the chosen entity does not have; no query is returned.",
-  filter_not_served: "The translation filtered on a field the list does not serve a filter on; no query is returned.",
-  filter_operator_not_served: "The translation used an operator this API does not serve; no query is returned.",
-  operator_not_for_field: "The translation used an operator that does not apply to that field's kind; no query is returned.",
+  too_many_params:
+    "The translation used more keys than one list query accepts; no query is returned.",
+  param_not_allowed:
+    "The translation used a key this API does not offer to a translation; no query is returned.",
+  field_unknown:
+    "The translation named a field the chosen entity does not have; no query is returned.",
+  filter_not_served:
+    "The translation filtered on a field the list does not serve a filter on; no query is returned.",
+  filter_operator_not_served:
+    "The translation used an operator this API does not serve; no query is returned.",
+  operator_not_for_field:
+    "The translation used an operator that does not apply to that field's kind; no query is returned.",
   value_invalid: "A value in the translation is not one the field accepts; no query is returned.",
-  value_not_in_question: "The translation used an id the question does not contain; no query is returned.",
-  sort_not_served: "The translation sorted by a field the list cannot sort by; no query is returned.",
-  order_invalid: "The translation's order is not `asc` or `desc`, or was given without a sort; no query is returned.",
-  search_not_served: "The translation asked for a free-text search on an entity with no searchable field; no query is returned.",
+  value_not_in_question:
+    "The translation used an id the question does not contain; no query is returned.",
+  sort_not_served:
+    "The translation sorted by a field the list cannot sort by; no query is returned.",
+  order_invalid:
+    "The translation's order is not `asc` or `desc`, or was given without a sort; no query is returned.",
+  search_not_served:
+    "The translation asked for a free-text search on an entity with no searchable field; no query is returned.",
   parse_disagreement:
     "The list parser read the validated query differently than it was validated; no query is returned rather than one that might widen.",
 };
@@ -94,7 +105,11 @@ export const RECORD_QUERY_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
     sentence: `The body is not {"question": <1 to ${String(RECORD_QUERY_MAX_QUESTION_CHARS)} characters>}; nothing was sent to a model.`,
   },
   ...RECORD_QUERY_REFUSALS.map(
-    (code): OpenApiRouteRefusal => ({ status: "422", code, sentence: RECORD_QUERY_REFUSAL_SENTENCES[code] }),
+    (code): OpenApiRouteRefusal => ({
+      status: "422",
+      code,
+      sentence: RECORD_QUERY_REFUSAL_SENTENCES[code],
+    }),
   ),
   SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
   SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
@@ -102,23 +117,27 @@ export const RECORD_QUERY_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "403",
     code: "no_listable_entity",
-    sentence: "This person may list no entity, so there is nothing a question could be translated into.",
+    sentence:
+      "This person may list no entity, so there is nothing a question could be translated into.",
   },
   SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
   {
     status: "503",
     code: "audit_unavailable",
-    sentence: "The model's call could not be recorded, so its answer is not served (ADR-0313's rule).",
+    sentence:
+      "The model's call could not be recorded, so its answer is not served (ADR-0313's rule).",
   },
   {
     status: "503",
     code: "tenant_manifest_unavailable",
-    sentence: "The manifest this tenant is served by cannot be read right now, so no entity can be offered.",
+    sentence:
+      "The manifest this tenant is served by cannot be read right now, so no entity can be offered.",
   },
   {
     status: "503",
     code: "settings_unavailable",
-    sentence: "The workspace's timezone setting could not be read, so no relative date can be resolved.",
+    sentence:
+      "The workspace's timezone setting could not be read, so no relative date can be resolved.",
   },
 ];
 
@@ -135,7 +154,8 @@ export function buildRecordQueryRoutes(ctx: RecordQueryRouteContext): readonly E
 export function buildRecordQueryHandler(ctx: RecordQueryRouteContext): Handler {
   return async ({ principal, parsedBody }) => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
     const personId = principalUserId(principal);
     if (personId === null) {
       return json(403, {
@@ -167,7 +187,8 @@ export function buildRecordQueryHandler(ctx: RecordQueryRouteContext): Handler {
     if (offers.length === 0) {
       return json(403, {
         error: "no_listable_entity",
-        detail: "your roles let you list no entity, so a question has nothing to be translated into",
+        detail:
+          "your roles let you list no entity, so a question has nothing to be translated into",
       });
     }
     let timezoneSetting: string | null;
@@ -203,7 +224,8 @@ export function buildRecordQueryHandler(ctx: RecordQueryRouteContext): Handler {
     } catch {
       return json(503, {
         error: "audit_unavailable",
-        detail: "the model was asked and its call could not be recorded, so its answer is not served",
+        detail:
+          "the model was asked and its call could not be recorded, so its answer is not served",
       });
     }
     if (!result.ok) return aiAssistRefusalOutput(result);

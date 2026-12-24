@@ -3,11 +3,7 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import type {
-  CompletionChunk,
-  CompletionRequest,
-  ProviderPricing,
-} from "@crossengin/ai-providers";
+import type { CompletionChunk, CompletionRequest, ProviderPricing } from "@crossengin/ai-providers";
 import { MockLlmProvider } from "@crossengin/ai-providers";
 import { AnthropicProvider } from "@crossengin/ai-providers-anthropic";
 import { DEFAULT_LOCAL_MODEL, LocalLlmProvider } from "@crossengin/ai-providers-local";
@@ -149,7 +145,12 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   it("is embedded verbatim in the standalone prompt, and as a child in the with-parent one", () => {
     const json = JSON.stringify(DESIGN_EXAMPLE_MANIFEST, null, 2);
     expect(buildDesignSystemPrompt({ parentPack: null })).toContain(json);
-    const parent = { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [], labels: NO_PARENT_LABELS };
+    const parent = {
+      slug: "operate-erp/core",
+      entityNames: ["Invoice"],
+      jobs: [],
+      labels: NO_PARENT_LABELS,
+    };
     const withParent = buildDesignSystemPrompt({ parentPack: parent });
     // The with-parent prompt shows the example extending its parent rather than the standalone
     // one with a sentence beside it saying the reply must differ (ADR-0470).
@@ -162,7 +163,9 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   // with-parent example must not move them.
   it("leaves the standalone example byte-identical", () => {
     expect(designExampleManifestFor(null)).toBe(DESIGN_EXAMPLE_MANIFEST);
-    expect(JSON.stringify(designExampleManifestFor(null))).toBe(JSON.stringify(DESIGN_EXAMPLE_MANIFEST));
+    expect(JSON.stringify(designExampleManifestFor(null))).toBe(
+      JSON.stringify(DESIGN_EXAMPLE_MANIFEST),
+    );
   });
 
   // The with-parent prompt's example is now a thing `designManifest` would accept and the
@@ -170,11 +173,18 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
   // real parent. Before ADR-0470 the example the model was shown failed `parentLineageIssues`.
   it("shows an example that extends the real parent and passes the lineage check", async () => {
     const core = buildErpCorePack();
-    const parent = { slug: core.meta.slug, entityNames: (core.entities ?? []).map((e) => e.name), jobs: [], labels: NO_PARENT_LABELS };
+    const parent = {
+      slug: core.meta.slug,
+      entityNames: (core.entities ?? []).map((e) => e.name),
+      jobs: [],
+      labels: NO_PARENT_LABELS,
+    };
     const shown = ManifestSchema.parse(designExampleManifestFor(parent));
     expect(shown.meta.extends).toEqual([core.meta.slug]);
     expect(parentLineageIssues(shown, parent)).toEqual([]);
-    expect(parentLineageIssues(ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST), parent)).toHaveLength(1);
+    expect(parentLineageIssues(ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST), parent)).toHaveLength(
+      1,
+    );
     expect(tryValidateManifest(shown)).toEqual({ ok: true });
     const resolved = await resolveManifest(shown, {
       registry: {
@@ -231,8 +241,7 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
 
     const resolved = await resolveManifest(child, {
       registry: {
-        getManifest: async (id): Promise<Manifest | null> =>
-          id === core.meta.slug ? core : null,
+        getManifest: async (id): Promise<Manifest | null> => (id === core.meta.slug ? core : null),
       },
     });
     expect(tryValidateManifest(resolved)).toEqual({ ok: true });
@@ -284,7 +293,12 @@ describe("DESIGN_EXAMPLE_MANIFEST fixture", () => {
 
 describe("buildDesignSystemPrompt", () => {
   const CORE_SLUG = "operate-erp/core";
-  const parentPack = { slug: CORE_SLUG, entityNames: ["Invoice", "Payment", "WorkOrder"], jobs: [], labels: NO_PARENT_LABELS };
+  const parentPack = {
+    slug: CORE_SLUG,
+    entityNames: ["Invoice", "Payment", "WorkOrder"],
+    jobs: [],
+    labels: NO_PARENT_LABELS,
+  };
 
   it("names no parent and no extends instruction when parentPack is null", () => {
     const prompt = buildDesignSystemPrompt({ parentPack: null });
@@ -326,7 +340,9 @@ describe("buildDesignSystemPrompt", () => {
   });
 
   it("reports an empty parent entity list as the claim it is", () => {
-    const prompt = buildDesignSystemPrompt({ parentPack: { slug: CORE_SLUG, entityNames: [], jobs: [], labels: NO_PARENT_LABELS } });
+    const prompt = buildDesignSystemPrompt({
+      parentPack: { slug: CORE_SLUG, entityNames: [], jobs: [], labels: NO_PARENT_LABELS },
+    });
     expect(prompt).toContain(`meta MUST carry extends: ["${CORE_SLUG}"]`);
     expect(prompt).toContain("Do NOT reuse one of the parent's 0 entity names");
   });
@@ -338,7 +354,9 @@ describe("buildDesignSystemPrompt", () => {
     ]) {
       expect(prompt).toContain('kind: "entityLifecycle"');
       expect(prompt).toContain("stateField MUST name one of that entity's own declared fields");
-      expect(prompt).toContain("Declare an enum field on the entity whose values are exactly the state names");
+      expect(prompt).toContain(
+        "Declare an enum field on the entity whose values are exactly the state names",
+      );
       expect(prompt).toContain("Every from and every to MUST be the name of a declared state");
       // The whole shape, not the prefix: `toContain("permissions.<Entity>.transitions")` alone is
       // satisfied by `…transitionsMUT`, which a mutation check caught.
@@ -352,7 +370,12 @@ describe("buildDesignSystemPrompt", () => {
 
   it("stays inside the size budget for the model's context", () => {
     const withParent = buildDesignSystemPrompt({
-      parentPack: { slug: CORE_SLUG, entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`), jobs: [], labels: NO_PARENT_LABELS },
+      parentPack: {
+        slug: CORE_SLUG,
+        entityNames: Array.from({ length: 51 }, (_, i) => `Entity${i}`),
+        jobs: [],
+        labels: NO_PARENT_LABELS,
+      },
     });
     // 9668 was twice the 4,834-character spec ADR-0368 measured. P2.2's field-grant syntax and its
     // worked instance in the example cost 1,223 more (8,749 → 9,972 with a 51-name parent), about
@@ -372,7 +395,13 @@ describe("buildDesignSystemPrompt", () => {
     // standalone 13,035, the 51-name parent alone 14,790), about 680 tokens per attempt at the
     // estimator's 3.5 chars/token: the price of a design whose own records read in Arabic.
     const core = buildErpCorePack();
-    const runnable = ["erp-core-overdue-invoice-reminder", "erp-core-inventory-reorder", "erp-core-sales-order-to-invoice", "erp-core-work-order-completion", "erp-core-depreciation-run"];
+    const runnable = [
+      "erp-core-overdue-invoice-reminder",
+      "erp-core-inventory-reorder",
+      "erp-core-sales-order-to-invoice",
+      "erp-core-work-order-completion",
+      "erp-core-depreciation-run",
+    ];
     const withJobs = buildDesignSystemPrompt({
       parentPack: {
         slug: CORE_SLUG,
@@ -506,10 +535,13 @@ describe("the model's reply survives the rewriters and the schema", () => {
 
 describe("designManifest — happy path", () => {
   it("accepts a valid fenced manifest on the first attempt", async () => {
-    const { provider, requests } = scriptedProvider([
-      textTurn("```json\n" + VALID_JSON + "\n```"),
-    ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "a field service business" });
+    const { provider, requests } = scriptedProvider([textTurn("```json\n" + VALID_JSON + "\n```")]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "a field service business",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(1);
     expect(result.manifestHash).toMatch(/^[0-9a-f]{64}$/);
@@ -520,7 +552,12 @@ describe("designManifest — happy path", () => {
 
   it("sends the DESIGN system prompt, planner task, jsonMode, and default maxTokens", async () => {
     const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     const req = requests[0];
     expect(req?.task).toBe("planner");
     expect(req?.jsonMode).toBe(true);
@@ -534,7 +571,14 @@ describe("designManifest — happy path", () => {
 
   it("threads model and name into the request", async () => {
     const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", name: "Acme", model: "claude-opus-4-7" });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      name: "Acme",
+      model: "claude-opus-4-7",
+    });
     expect(requests[0]?.model).toBe("claude-opus-4-7");
     expect(requests[0]?.messages[1]?.content).toContain("Application name: Acme");
   });
@@ -543,7 +587,8 @@ describe("designManifest — happy path", () => {
     const { provider } = scriptedProvider([
       textTurn(VALID_JSON, { input: 100, output: 50, cost: 0.01 }),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -558,7 +603,13 @@ describe("designManifest — happy path", () => {
     delete bare["meta"];
     delete bare["manifestVersion"];
     const { provider } = scriptedProvider([textTurn(JSON.stringify(bare))]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", name: "Bare App" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      name: "Bare App",
+    });
     expect(result.ok).toBe(true);
     const meta = result.manifest?.["meta"] as Record<string, unknown>;
     expect(meta["name"]).toBe("Bare App");
@@ -572,7 +623,12 @@ describe("designManifest — retry loop", () => {
       textTurn(brokenManifestJson()),
       textTurn(VALID_JSON),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(requests).toHaveLength(2);
@@ -594,7 +650,12 @@ describe("designManifest — retry loop", () => {
       textTurn(schemaInvalid),
       textTurn(VALID_JSON),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     const corrective = requests[1]?.messages.filter((m) => m.role === "user").at(-1);
@@ -606,7 +667,12 @@ describe("designManifest — retry loop", () => {
       textTurn("I cannot answer in JSON, sorry."),
       textTurn(VALID_JSON),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     const corrective = requests[1]?.messages.filter((m) => m.role === "user").at(-1);
@@ -614,11 +680,13 @@ describe("designManifest — retry loop", () => {
   });
 
   it("retries after a provider throw without appending messages", async () => {
-    const { provider, requests } = scriptedProvider([
-      new Error("boom"),
-      textTurn(VALID_JSON),
-    ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const { provider, requests } = scriptedProvider([new Error("boom"), textTurn(VALID_JSON)]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(requests[1]?.messages).toHaveLength(2);
@@ -626,7 +694,12 @@ describe("designManifest — retry loop", () => {
 
   it("gives up after maxAttempts when every response is invalid", async () => {
     const { provider, requests } = scriptedProvider([textTurn(brokenManifestJson())]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(false);
     expect(result.attempts).toBe(MAX_DESIGN_ATTEMPTS);
     expect(requests).toHaveLength(MAX_DESIGN_ATTEMPTS);
@@ -638,7 +711,13 @@ describe("designManifest — retry loop", () => {
 
   it("honors a maxAttempts override", async () => {
     const { provider, requests } = scriptedProvider([textTurn("not json")]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 2 });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 2,
+    });
     expect(result.ok).toBe(false);
     expect(result.attempts).toBe(2);
     expect(requests).toHaveLength(2);
@@ -649,7 +728,12 @@ describe("designManifest — retry loop", () => {
       textTurn(brokenManifestJson(), { input: 100, output: 40, cost: 0.02 }),
       textTurn(VALID_JSON, { input: 200, output: 60, cost: 0.03 }),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.usage).toEqual({ inputTokens: 300, outputTokens: 100, cost: 0.05 });
   });
@@ -658,7 +742,8 @@ describe("designManifest — retry loop", () => {
 describe("designManifest — size limits", () => {
   it("rejects an oversized description without calling the provider", async () => {
     const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "x".repeat(MAX_DESIGN_DESCRIPTION_CHARS + 1),
@@ -670,10 +755,14 @@ describe("designManifest — size limits", () => {
   });
 
   it("fails an attempt whose response exceeds the response cap", async () => {
-    const { provider } = scriptedProvider([
-      textTurn("{".repeat(MAX_DESIGN_RESPONSE_CHARS + 1)),
-    ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    const { provider } = scriptedProvider([textTurn("{".repeat(MAX_DESIGN_RESPONSE_CHARS + 1))]);
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
     expect(result.ok).toBe(false);
     expect(result.attempts).toBe(1);
     expect(result.issues[0]).toContain(`${MAX_DESIGN_RESPONSE_CHARS}`);
@@ -691,7 +780,11 @@ describe("buildDesignDesigner", () => {
       maxTokens: 4096,
       providerLabel: "anthropic/claude-opus-4-7",
     });
-    const result = await designer({ tenantId: DESIGN_TENANT, description: "desc", name: "Closed Over" });
+    const result = await designer({
+      tenantId: DESIGN_TENANT,
+      description: "desc",
+      name: "Closed Over",
+    });
     expect(result.ok).toBe(true);
     expect(result.providerLabel).toBe("anthropic/claude-opus-4-7");
     expect(requests[0]?.model).toBe("claude-opus-4-7");
@@ -786,10 +879,9 @@ describe("buildDesignProviderFromEnv", () => {
 
 describe("ensureRolesInManifest", () => {
   it("grafts an operator role into roles + every permission grant, still kernel-valid", () => {
-    const grafted = ensureRolesInManifest(
-      DESIGN_EXAMPLE_MANIFEST as Record<string, unknown>,
-      ["erp_admin"],
-    );
+    const grafted = ensureRolesInManifest(DESIGN_EXAMPLE_MANIFEST as Record<string, unknown>, [
+      "erp_admin",
+    ]);
     const parsed = ManifestSchema.parse(grafted);
     expect(tryValidateManifest(parsed)).toEqual({ ok: true });
     const roles = grafted["roles"] as Record<string, unknown>;
@@ -814,9 +906,9 @@ describe("ensureRolesInManifest", () => {
           // A grafted role gains no field-level read and no right to change a value: only the
           // `create` arm moves, because the entity `create` graft would otherwise leave a required
           // field uncreatable by that role (ADR-0348: supplying a value discloses nothing).
-          const designed = (DESIGN_EXAMPLE_MANIFEST["permissions"] as Record<string, Record<string, unknown>>)[
-            entity
-          ]?.["fields"] as Record<string, Record<string, unknown>>;
+          const designed = (
+            DESIGN_EXAMPLE_MANIFEST["permissions"] as Record<string, Record<string, unknown>>
+          )[entity]?.["fields"] as Record<string, Record<string, unknown>>;
           const out = grant as Record<string, Record<string, { roles: string[] }>>;
           expect(Object.keys(out)).toEqual(Object.keys(designed));
           for (const [field, perm] of Object.entries(out)) {
@@ -838,10 +930,9 @@ describe("ensureRolesInManifest", () => {
   it("is a no-op for an empty role list and never duplicates an existing role", () => {
     const same = ensureRolesInManifest(DESIGN_EXAMPLE_MANIFEST as Record<string, unknown>, []);
     expect(same).toBe(DESIGN_EXAMPLE_MANIFEST);
-    const grafted = ensureRolesInManifest(
-      DESIGN_EXAMPLE_MANIFEST as Record<string, unknown>,
-      ["app_admin"],
-    );
+    const grafted = ensureRolesInManifest(DESIGN_EXAMPLE_MANIFEST as Record<string, unknown>, [
+      "app_admin",
+    ]);
     const perms = grafted["permissions"] as Record<string, Record<string, { roles: string[] }>>;
     const listRoles = perms["Customer"]?.["list"]?.roles ?? [];
     expect(listRoles.filter((r) => r === "app_admin")).toHaveLength(1);
@@ -854,14 +945,18 @@ describe("ensureRolesInManifest", () => {
         { kind: "usage_final", usage: { inputTokens: 10, outputTokens: 20, cost: 0.001 } },
       ] as unknown as readonly CompletionChunk[],
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "field service business",
       ensureRoles: ["erp_admin"],
     });
     expect(result.ok).toBe(true);
-    const perms = (result.manifest ?? {})["permissions"] as Record<string, Record<string, { roles: string[] }>>;
+    const perms = (result.manifest ?? {})["permissions"] as Record<
+      string,
+      Record<string, { roles: string[] }>
+    >;
     expect(perms["ServiceVisit"]?.["update"]?.roles).toContain("erp_admin");
   });
 });
@@ -880,13 +975,16 @@ describe("ensureRolesInManifest — transition + field grants", () => {
           transitions: { archive: { roles: ["app_admin"] } },
           fields: { contact_email: { read: { roles: ["app_admin"] } } },
         },
-        ServiceVisit: (DESIGN_EXAMPLE_MANIFEST as { permissions: Record<string, unknown> }).permissions["ServiceVisit"],
+        ServiceVisit: (DESIGN_EXAMPLE_MANIFEST as { permissions: Record<string, unknown> })
+          .permissions["ServiceVisit"],
       },
     };
     const grafted = ensureRolesInManifest(manifest, ["erp_admin"]);
     const perms = grafted["permissions"] as Record<string, Record<string, unknown>>;
     const customer = perms["Customer"] ?? {};
-    expect((customer["transitions"] as Record<string, { roles: string[] }>)["archive"]?.roles).toContain("erp_admin");
+    expect(
+      (customer["transitions"] as Record<string, { roles: string[] }>)["archive"]?.roles,
+    ).toContain("erp_admin");
     const fields = customer["fields"] as Record<string, { read: { roles: string[] } }>;
     expect(fields["contact_email"]?.read.roles).toEqual(["app_admin"]);
     expect(fields["contact_email"]).not.toHaveProperty("create");
@@ -895,7 +993,10 @@ describe("ensureRolesInManifest — transition + field grants", () => {
 
   type FieldPerms = Record<string, Record<string, { roles: string[]; abac?: string }>>;
 
-  function customerWithFields(fields: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  function customerWithFields(
+    fields: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+  ) {
     const base = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as {
       roles: Record<string, unknown>;
       permissions: Record<string, Record<string, unknown>>;
@@ -984,7 +1085,8 @@ describe("designManifest — progress", () => {
   it("reports generating then validating on a first-try success, with no retrying", async () => {
     const { provider } = scriptedProvider([textTurn(VALID_JSON)]);
     const { events, listener } = collector();
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1006,7 +1108,8 @@ describe("designManifest — progress", () => {
   it("reports a retrying phase carrying the issues, then a second generating pass", async () => {
     const { provider } = scriptedProvider([textTurn(brokenManifestJson()), textTurn(VALID_JSON)]);
     const { events, listener } = collector();
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1030,7 +1133,14 @@ describe("designManifest — progress", () => {
   it("numbers attempts from 1 and carries maxAttempts on every event", async () => {
     const { provider } = scriptedProvider([textTurn("not json"), textTurn(VALID_JSON)]);
     const { events, listener } = collector();
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 2, onProgress: listener });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 2,
+      onProgress: listener,
+    });
     expect(events.every((e) => e.maxAttempts === 2)).toBe(true);
     expect(events[0]?.attempt).toBe(1);
     expect(new Set(events.map((e) => e.attempt))).toEqual(new Set([1, 2]));
@@ -1040,7 +1150,8 @@ describe("designManifest — progress", () => {
   it("never emits retrying after the final attempt fails", async () => {
     const { provider } = scriptedProvider([textTurn(brokenManifestJson())]);
     const { events, listener } = collector();
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1060,7 +1171,14 @@ describe("designManifest — progress", () => {
     const total = 4000;
     const { provider } = scriptedProvider([chunkedTurn("x".repeat(total), chunkSize)]);
     const { events, listener } = collector();
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1, onProgress: listener });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+      onProgress: listener,
+    });
     const generating = events.filter((e) => e.phase === "generating");
     const expected = total / DESIGN_PROGRESS_CHARS_STEP + 1;
     expect(generating.length).toBeLessThanOrEqual(expected);
@@ -1073,7 +1191,13 @@ describe("designManifest — progress", () => {
   it("resets outputChars at the start of each attempt", async () => {
     const { provider } = scriptedProvider([textTurn("y".repeat(1200)), textTurn(VALID_JSON)]);
     const { events, listener } = collector();
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", onProgress: listener });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      onProgress: listener,
+    });
     const firstOfAttemptTwo = events.find((e) => e.attempt === 2);
     expect(firstOfAttemptTwo?.phase).toBe("generating");
     expect(firstOfAttemptTwo?.outputChars).toBe(0);
@@ -1088,7 +1212,8 @@ describe("designManifest — progress", () => {
   it("survives a listener that throws on every event", async () => {
     const { provider } = scriptedProvider([textTurn(brokenManifestJson()), textTurn(VALID_JSON)]);
     let calls = 0;
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1105,7 +1230,8 @@ describe("designManifest — progress", () => {
   it("emits retrying with the provider error message when an attempt throws", async () => {
     const { provider } = scriptedProvider([new Error("boom"), textTurn(VALID_JSON)]);
     const { events, listener } = collector();
-    const result = await designManifest({ tenantId: DESIGN_TENANT,
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1122,7 +1248,11 @@ describe("designManifest — progress", () => {
     const { provider } = scriptedProvider([textTurn(VALID_JSON)]);
     const designer = buildDesignDesigner({ provider, parentPack: null, tenantPseudonymFor: null });
     const { events, listener } = collector();
-    const result = await designer({ tenantId: DESIGN_TENANT, description: "desc", onProgress: listener });
+    const result = await designer({
+      tenantId: DESIGN_TENANT,
+      description: "desc",
+      onProgress: listener,
+    });
     expect(result.ok).toBe(true);
     expect(phaseSequence(events)).toEqual(["generating", "validating"]);
   });
@@ -1130,7 +1260,12 @@ describe("designManifest — progress", () => {
   it("buildDesignDesigner uses the builder listener, and a per-call listener wins", async () => {
     const { provider } = scriptedProvider([textTurn(VALID_JSON)]);
     const builderSink = collector();
-    const designer = buildDesignDesigner({ provider, parentPack: null, tenantPseudonymFor: null, onProgress: builderSink.listener });
+    const designer = buildDesignDesigner({
+      provider,
+      parentPack: null,
+      tenantPseudonymFor: null,
+      onProgress: builderSink.listener,
+    });
     await designer({ tenantId: DESIGN_TENANT, description: "desc" });
     expect(builderSink.events.length).toBeGreaterThan(0);
 
@@ -1200,7 +1335,10 @@ describe("buildDesignProviderFromEnv — self-hosted model", () => {
   });
 
   it("treats an empty LOCAL_LLM_BASE_URL as unset and falls through to the cloud", () => {
-    const built = buildDesignProviderFromEnv({ LOCAL_LLM_BASE_URL: "", ANTHROPIC_API_KEY: "sk-ant-x" });
+    const built = buildDesignProviderFromEnv({
+      LOCAL_LLM_BASE_URL: "",
+      ANTHROPIC_API_KEY: "sk-ant-x",
+    });
     expect(built?.provider).toBeInstanceOf(AnthropicProvider);
   });
 
@@ -1220,12 +1358,17 @@ describe("buildDesignProviderFromEnv — self-hosted model", () => {
 
   it("fails closed on a non-http local base URL", () => {
     expect(
-      buildDesignProviderFromEnv({ LOCAL_LLM_BASE_URL: "file:///models/qwen", OPENAI_API_KEY: "sk-x" }),
+      buildDesignProviderFromEnv({
+        LOCAL_LLM_BASE_URL: "file:///models/qwen",
+        OPENAI_API_KEY: "sk-x",
+      }),
     ).toBeNull();
   });
 
   it("fails closed on a malformed OLLAMA_BASE_URL as well", () => {
-    expect(buildDesignProviderFromEnv({ OLLAMA_BASE_URL: "not a url", ANTHROPIC_API_KEY: "sk-ant-x" })).toBeNull();
+    expect(
+      buildDesignProviderFromEnv({ OLLAMA_BASE_URL: "not a url", ANTHROPIC_API_KEY: "sk-ant-x" }),
+    ).toBeNull();
   });
 
   it("prices self-hosted inference at zero, so a cost ceiling never trips on it", () => {
@@ -1248,13 +1391,21 @@ describe("buildDesignProviderFromEnv — self-hosted model", () => {
       textTurn("not json", { input: 100, output: 200, cost: 0 }),
       textTurn(VALID_JSON, { input: 150, output: 900, cost: 0 }),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "a field service business" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "a field service business",
+    });
     expect(result.ok).toBe(true);
     expect(result.usage).toEqual({ inputTokens: 250, outputTokens: 1100, cost: 0 });
   });
 
   it("falls back to the default model when --ai-model is an empty string", () => {
-    const built = buildDesignProviderFromEnv({ LOCAL_LLM_BASE_URL: "http://ollama:11434/v1" }, { model: "" });
+    const built = buildDesignProviderFromEnv(
+      { LOCAL_LLM_BASE_URL: "http://ollama:11434/v1" },
+      { model: "" },
+    );
     expect(built?.model).toBe(DEFAULT_LOCAL_MODEL);
   });
 
@@ -1287,7 +1438,13 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
 
   async function failWith(text: string): Promise<Awaited<ReturnType<typeof designManifest>>> {
     const { provider } = mockProvider([textTurn(text)]);
-    return designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    return designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
   }
 
   it("every failure kind maps to exactly one fault", () => {
@@ -1306,8 +1463,16 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
   });
 
   it("classifies leading prose then JSON as a prose-wrapped recovery, not a failure", async () => {
-    const { provider } = mockProvider([textTurn(`Certainly! Here it is:\n\n${VALID_JSON}\n\nEnjoy.`)]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    const { provider } = mockProvider([
+      textTurn(`Certainly! Here it is:\n\n${VALID_JSON}\n\nEnjoy.`),
+    ]);
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
     expect(r.ok).toBe(true);
     expect(r.failure).toBeNull();
     expect(r.recovery).toBe("surrounding_prose");
@@ -1315,7 +1480,13 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
 
   it("recovers a fenced manifest and still reports the fence", async () => {
     const { provider } = mockProvider([textTurn(`\`\`\`json\n${VALID_JSON}\n\`\`\``)]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
     expect(r.ok).toBe(true);
     expect(r.recovery).toBe("code_fence");
     expect(r.diagnosis).toHaveLength(1);
@@ -1367,14 +1538,26 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
 
   it("classifies an empty reply as empty_response", async () => {
     const { provider } = mockProvider([[]]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
     expect(r.failure).toBe("empty_response");
     expect(r.diagnosis[0]?.shape).toBe("empty");
   });
 
   it("classifies a provider throw as a provider fault, not a model one", async () => {
     const { provider } = mockProvider([new Error("connect ECONNREFUSED")]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxAttempts: 1 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxAttempts: 1,
+    });
     expect(r.failure).toBe("provider_error");
     expect(r.fault).toBe("provider");
     expect(r.diagnosis[0]?.shape).toBeNull();
@@ -1382,7 +1565,8 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
 
   it("classifies an over-long description as the caller's fault before any call", async () => {
     const { provider, requests } = mockProvider([textTurn(VALID_JSON)]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "x".repeat(MAX_DESIGN_DESCRIPTION_CHARS + 1),
@@ -1397,7 +1581,12 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
       textTurn("no json at all"),
       textTurn(`\`\`\`json\n${VALID_JSON}\n\`\`\``),
     ]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(r.ok).toBe(true);
     expect(r.diagnosis.map((d) => d.failure)).toEqual(["not_json", null]);
     expect(r.diagnosis.map((d) => d.attempt)).toEqual([1, 2]);
@@ -1414,7 +1603,12 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
       textTurn('```json\n{"entities": [,]}\n```'),
       textTurn(VALID_JSON),
     ]);
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     const corrective = requests[1]?.messages.filter((m) => m.role === "user").at(-1);
     expect(corrective?.content).toContain("code fence");
   });
@@ -1427,7 +1621,12 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
       textTurn('{"reply": "no"}'),
       textTurn(VALID_JSON),
     ]);
-    const out = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const out = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(out.ok).toBe(false);
     // One call, not two: the second turn was never asked for.
     expect(requests).toHaveLength(1);
@@ -1439,7 +1638,12 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
       textTurn("not json at all"),
       textTurn(VALID_JSON),
     ]);
-    const out = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const out = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(out.ok).toBe(true);
     expect(requests).toHaveLength(2);
   });
@@ -1449,7 +1653,12 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
       textTurn(VALID_JSON.slice(0, 200)),
       textTurn(VALID_JSON),
     ]);
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     const corrective = requests[1]?.messages.filter((m) => m.role === "user").at(-1);
     expect(corrective?.content).toContain("smaller manifest");
   });
@@ -1457,7 +1666,8 @@ describe("designManifest — diagnosable failure classification (ADR-0280)", () 
   it("surfaces the classification on the retrying progress event", async () => {
     const seen: DesignProgress[] = [];
     const { provider } = mockProvider([textTurn("[1, 2, 3]"), textTurn(VALID_JSON)]);
-    await designManifest({ tenantId: DESIGN_TENANT,
+    await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1491,29 +1701,39 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       },
     });
     const provider: DesignCompletionProvider =
-      pricing === undefined
-        ? { complete: (req: CompletionRequest) => base.complete(req) }
-        : base;
+      pricing === undefined ? { complete: (req: CompletionRequest) => base.complete(req) } : base;
     return { provider, requests };
   }
 
   it("leaves a run unpriced when no ceiling is configured", async () => {
     const { provider, requests } = pricedProvider([textTurn(VALID_JSON)], PAID);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(r.ok).toBe(true);
     expect(requests).toHaveLength(1);
   });
 
   it("admits a request whose estimate fits under the ceiling", async () => {
     const { provider, requests } = pricedProvider([textTurn(VALID_JSON)], PAID);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxRequestDollars: 1 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxRequestDollars: 1,
+    });
     expect(r.ok).toBe(true);
     expect(requests).toHaveLength(1);
   });
 
   it("refuses to send a request estimated over the ceiling, and does not retry it", async () => {
     const { provider, requests } = pricedProvider([textTurn(VALID_JSON)], PAID);
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1528,7 +1748,13 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
 
   it("refuses a configured ceiling it cannot compute (provider publishes no pricing)", async () => {
     const { provider, requests } = pricedProvider([textTurn(VALID_JSON)], undefined);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxRequestDollars: 10 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxRequestDollars: 10,
+    });
     expect(r.ok).toBe(false);
     expect(r.failure).toBe("request_cost_ceiling");
     expect(r.issues[0]).toContain("no pricing");
@@ -1538,7 +1764,13 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
   it("a free-priced self-hosted provider is never refused by the ceiling", async () => {
     const free: ProviderPricing = { inputPerMillionTokens: 0, outputPerMillionTokens: 0 };
     const { provider } = pricedProvider([textTurn(VALID_JSON)], free);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxRequestDollars: 0 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxRequestDollars: 0,
+    });
     expect(r.ok).toBe(true);
   });
 
@@ -1548,7 +1780,8 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
 
   it("abandons a stream mid-flight once accrued output breaks the ceiling", async () => {
     const { provider } = pricedProvider([chunkedTurn(RUNAWAY, 500), textTurn(VALID_JSON)], PAID);
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1568,7 +1801,8 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       [chunkedTurn(RUNAWAY, 500), textTurn(VALID_JSON)],
       PAID,
     );
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1585,7 +1819,13 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       [textTurn(VALID_JSON, { input: 10, output: 10, cost: 5 })],
       PAID,
     );
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxRequestDollars: 0.5 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxRequestDollars: 0.5,
+    });
     expect(r.ok).toBe(true);
     expect(r.usage?.cost).toBe(5);
     expect(requests).toHaveLength(1);
@@ -1596,7 +1836,13 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       [textTurn("not json", { input: 10, output: 10, cost: 5 })],
       PAID,
     );
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", maxRequestDollars: 0.5 });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      maxRequestDollars: 0.5,
+    });
     expect(r.ok).toBe(false);
     expect(r.failure).toBe("not_json");
     expect(r.attempts).toBe(1);
@@ -1618,7 +1864,8 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       ],
       PAID,
     );
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1639,7 +1886,8 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
       ],
       PAID,
     );
-    const r = await designManifest({ tenantId: DESIGN_TENANT,
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
       provider,
       parentPack: null,
       description: "desc",
@@ -1654,9 +1902,15 @@ describe("designManifest — per-request cost ceiling (ADR-0267)", () => {
 describe("designManifest — the tenant and the monthly reservation (M-16, M-17)", () => {
   const PAID: ProviderPricing = { inputPerMillionTokens: 3, outputPerMillionTokens: 15 };
 
-  function paid(turns: readonly Turn[]): { provider: DesignCompletionProvider; requests: CompletionRequest[] } {
+  function paid(turns: readonly Turn[]): {
+    provider: DesignCompletionProvider;
+    requests: CompletionRequest[];
+  } {
     const scripted = scriptedProvider(turns);
-    return { provider: { complete: scripted.provider.complete, pricing: PAID }, requests: scripted.requests };
+    return {
+      provider: { complete: scripted.provider.complete, pricing: PAID },
+      requests: scripted.requests,
+    };
   }
 
   interface Ledger {
@@ -1684,15 +1938,28 @@ describe("designManifest — the tenant and the monthly reservation (M-16, M-17)
 
   it("names the tenant on every provider request, not a constant", async () => {
     const { provider, requests } = paid([textTurn("[1]"), textTurn(VALID_JSON)]);
-    await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(requests.length).toBeGreaterThan(0);
     for (const req of requests) expect(req.tenantId).toBe(DESIGN_TENANT);
   });
 
   it("reserves the estimate before the call and settles to the provider's reported cost", async () => {
-    const { provider, requests } = paid([textTurn(VALID_JSON, { input: 100, output: 50, cost: 0.0042 })]);
+    const { provider, requests } = paid([
+      textTurn(VALID_JSON, { input: 100, output: 50, cost: 0.0042 }),
+    ]);
     const l = ledger();
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", spend: l.spend });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      spend: l.spend,
+    });
     expect(r.ok).toBe(true);
     expect(requests).toHaveLength(1);
     expect(l.reserved).toHaveLength(1);
@@ -1704,7 +1971,13 @@ describe("designManifest — the tenant and the monthly reservation (M-16, M-17)
   it("sends nothing when the month refuses the reservation, and does not retry", async () => {
     const { provider, requests } = paid([textTurn(VALID_JSON)]);
     const l = ledger("refuse");
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", spend: l.spend });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      spend: l.spend,
+    });
     expect(r.ok).toBe(false);
     expect(r.failure).toBe("monthly_budget_exhausted");
     expect(r.fault).toBe("request");
@@ -1715,7 +1988,13 @@ describe("designManifest — the tenant and the monthly reservation (M-16, M-17)
 
   it("refuses rather than spends when the ledger cannot be written", async () => {
     const { provider, requests } = paid([textTurn(VALID_JSON)]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", spend: ledger("throw").spend });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      spend: ledger("throw").spend,
+    });
     expect(r.failure).toBe("monthly_budget_exhausted");
     expect(r.issues[0]).toMatch(/could not be charged.*no request was sent/);
     expect(requests).toHaveLength(0);
@@ -1724,7 +2003,14 @@ describe("designManifest — the tenant and the monthly reservation (M-16, M-17)
   it("charges an attempt that failed before any output only its input, and one that produced output its reservation", async () => {
     const silent = paid([new Error("ECONNREFUSED")]);
     const l1 = ledger();
-    await designManifest({ tenantId: DESIGN_TENANT, provider: silent.provider, parentPack: null, description: "desc", spend: l1.spend, maxAttempts: 1 });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider: silent.provider,
+      parentPack: null,
+      description: "desc",
+      spend: l1.spend,
+      maxAttempts: 1,
+    });
     expect(l1.settled).toHaveLength(1);
     expect(l1.settled[0]!.actual).toBeGreaterThan(0);
     expect(l1.settled[0]!.actual).toBeLessThan(l1.settled[0]!.reserved / 10);
@@ -1740,13 +2026,26 @@ describe("designManifest — the tenant and the monthly reservation (M-16, M-17)
         })(),
     };
     const l2 = ledger();
-    await designManifest({ tenantId: DESIGN_TENANT, provider: brokeProvider, parentPack: null, description: "desc", spend: l2.spend, maxAttempts: 1 });
+    await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider: brokeProvider,
+      parentPack: null,
+      description: "desc",
+      spend: l2.spend,
+      maxAttempts: 1,
+    });
     expect(l2.settled).toEqual([{ reserved: l2.reserved[0], actual: l2.reserved[0] }]);
   });
 
   it("refuses a run under a monthly ledger when the provider publishes no price", async () => {
     const { provider, requests } = scriptedProvider([textTurn(VALID_JSON)]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc", spend: ledger().spend });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+      spend: ledger().spend,
+    });
     expect(r.failure).toBe("monthly_budget_exhausted");
     expect(requests).toHaveLength(0);
   });
@@ -1769,7 +2068,9 @@ describe("buildDesignDesigner — the per-request ceiling and the budget are wir
   });
 
   it("charges the tenant it was called for and seeds and feeds that tenant's estimator correction", async () => {
-    const scripted = scriptedProvider([textTurn(VALID_JSON, { input: 10, output: 10, cost: 0.001 })]);
+    const scripted = scriptedProvider([
+      textTurn(VALID_JSON, { input: 10, output: 10, cost: 0.001 }),
+    ]);
     const reservedFor: string[] = [];
     const inflationAsked: string[] = [];
     const observed: Array<{ tenantId: string; ratio: number }> = [];
@@ -1833,7 +2134,7 @@ describe("serve() hands the designer the ceilings it is configured with (M-16)",
     expect(src).not.toContain("declaredPrice: options.aiModelPrice");
     expect(src).toContain("maxTokens: aiMaxOutputSetting.value");
     expect(src).toContain("{ providerAdmission }");
-    expect(src).toContain("if (pricingDecision.refusal !== null) throw");
+    expect(src).toMatch(/if \(pricingDecision\.refusal !== null\)\s*throw/);
   });
 });
 
@@ -1841,7 +2142,10 @@ describe("the design spec teaches the field-grant syntax its classification rule
   // The spec told the model to classify sensitive fields and never said how to grant one, so every
   // AI design classified fields and granted none — and an ungranted classified field falls to the
   // classification default, which no role reads unless the deployment declares one privileged.
-  type Grants = Record<string, Record<string, { fields?: Record<string, Record<string, unknown>> }>>;
+  type Grants = Record<
+    string,
+    Record<string, { fields?: Record<string, Record<string, unknown>> }>
+  >;
 
   function classifiedWithoutGrant(manifest: Record<string, unknown>): string[] {
     const permissions = (manifest["permissions"] ?? {}) as Grants[string];
@@ -1881,7 +2185,14 @@ describe("the design spec teaches the field-grant syntax its classification rule
   it("states the shape and the coherence rules, with and without a parent", () => {
     for (const prompt of [
       buildDesignSystemPrompt({ parentPack: null }),
-      buildDesignSystemPrompt({ parentPack: { slug: "operate-erp/core", entityNames: ["Invoice"], jobs: [], labels: NO_PARENT_LABELS } }),
+      buildDesignSystemPrompt({
+        parentPack: {
+          slug: "operate-erp/core",
+          entityNames: ["Invoice"],
+          jobs: [],
+          labels: NO_PARENT_LABELS,
+        },
+      }),
     ]) {
       expect(prompt).toContain(
         "permissions.<Entity>.fields = { <field_name>: { read: { roles: [...] }, update: { roles: [...] }, create?: { roles: [...] } } }",
@@ -1894,7 +2205,11 @@ describe("the design spec teaches the field-grant syntax its classification rule
 
   it("shows a grant for every field the worked example classifies", () => {
     const parsed = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
-    expect((parsed.entities ?? []).flatMap((e) => e.fields.filter((f) => f.classification !== undefined))).toHaveLength(2);
+    expect(
+      (parsed.entities ?? []).flatMap((e) =>
+        e.fields.filter((f) => f.classification !== undefined),
+      ),
+    ).toHaveLength(2);
     expect(classifiedWithoutGrant(DESIGN_EXAMPLE_MANIFEST)).toEqual([]);
     // The create arm is shown once, so the model sees the set-once form as well as the plain one.
     expect(parsed.permissions?.["ServiceVisit"]?.fields?.["quoted_price"]?.create?.roles).toEqual([
@@ -1905,7 +2220,12 @@ describe("the design spec teaches the field-grant syntax its classification rule
 
   it("carries the grants through the design loop when the model follows the example", async () => {
     const { provider, requests } = mockReplying([VALID_JSON]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "a field service business" });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "a field service business",
+    });
     expect(r.ok).toBe(true);
     expect(requests[0]?.messages[0]?.content).toContain("permissions.<Entity>.fields");
     expect(classifiedWithoutGrant(r.manifest ?? {})).toEqual([]);
@@ -1916,10 +2236,20 @@ describe("the design spec teaches the field-grant syntax its classification rule
   it("feeds an incoherent field grant back to the model rather than accepting it", async () => {
     const blind = JSON.parse(VALID_JSON) as Grants & Record<string, unknown>;
     const customer = (blind["permissions"] as Grants[string])["Customer"]!;
-    customer.fields = { contact_email: { read: { roles: ["app_admin"] }, update: { roles: ["app_admin", "app_user"] } } };
+    customer.fields = {
+      contact_email: {
+        read: { roles: ["app_admin"] },
+        update: { roles: ["app_admin", "app_user"] },
+      },
+    };
     // app_user may not update Customer at all, and may not read the field it would overwrite.
     const { provider, requests } = mockReplying([JSON.stringify(blind), VALID_JSON]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(r.ok).toBe(true);
     expect(r.attempts).toBe(2);
     const feedback = requests[1]?.messages.map((m) => m.content).join("\n") ?? "";
@@ -1928,7 +2258,12 @@ describe("the design spec teaches the field-grant syntax its classification rule
 });
 
 describe("a design on a deployment that serves a pack must extend that pack", () => {
-  const CORE = { slug: "operate-erp/core", entityNames: ["Invoice", "Account"], jobs: [], labels: NO_PARENT_LABELS } as const;
+  const CORE = {
+    slug: "operate-erp/core",
+    entityNames: ["Invoice", "Account"],
+    jobs: [],
+    labels: NO_PARENT_LABELS,
+  } as const;
   const standalone = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
 
   it("refuses a design that forgot meta.extends, naming the parent and the consequence", () => {
@@ -1945,14 +2280,19 @@ describe("a design on a deployment that serves a pack must extend that pack", ()
     expect(parentLineageIssues(exampleExtending("operate-erp/retail"), CORE)).toHaveLength(1);
     const reused = ManifestSchema.parse({
       ...exampleExtending(CORE.slug),
-      entities: [...(exampleExtending(CORE.slug).entities ?? []), { name: "Invoice", fields: [{ name: "note", type: { kind: "text" } }] }],
+      entities: [
+        ...(exampleExtending(CORE.slug).entities ?? []),
+        { name: "Invoice", fields: [{ name: "note", type: { kind: "text" } }] },
+      ],
     });
     const issues = parentLineageIssues(reused, CORE);
     expect(issues).toHaveLength(1);
     expect(issues[0]).toContain("entity Invoice");
     const overridden = ManifestSchema.parse({
       ...reused,
-      entities: (reused.entities ?? []).map((e) => (e.name === "Invoice" ? { ...e, overrides: true } : e)),
+      entities: (reused.entities ?? []).map((e) =>
+        e.name === "Invoice" ? { ...e, overrides: true } : e,
+      ),
     });
     expect(parentLineageIssues(overridden, CORE)).toEqual([]);
   });
@@ -1967,7 +2307,12 @@ describe("a design on a deployment that serves a pack must extend that pack", ()
       textTurn(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)),
       textTurn(JSON.stringify(exampleExtending(CORE.slug))),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: CORE, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: CORE,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
@@ -1977,7 +2322,12 @@ describe("a design on a deployment that serves a pack must extend that pack", ()
 
   it("fails the design rather than storing a replacement when the model never complies", async () => {
     const { provider } = scriptedProvider([textTurn(JSON.stringify(DESIGN_EXAMPLE_MANIFEST))]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: CORE, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: CORE,
+      description: "desc",
+    });
     expect(result.ok).toBe(false);
     expect(result.manifest).toBeNull();
     expect(result.attempts).toBe(MAX_DESIGN_ATTEMPTS);
@@ -1995,7 +2345,8 @@ describe("the design spec's list views (ADR-0493)", () => {
       const own = new Set(entity.fields.map((f) => f.name));
       const view = mine[0];
       if (view?.kind !== "list") throw new Error("not a list view");
-      for (const c of view.columns) expect(own.has(c.field), `${entity.name}.${c.field}`).toBe(true);
+      for (const c of view.columns)
+        expect(own.has(c.field), `${entity.name}.${c.field}`).toBe(true);
     }
   });
 
@@ -2021,8 +2372,12 @@ describe("the design spec's list views (ADR-0493)", () => {
 
   it("states the view shape and the classified-column rule in the spec", () => {
     const prompt = buildDesignSystemPrompt({ parentPack: null });
-    expect(prompt).toContain('Give EVERY entity exactly one list view: { kind: "list", entity: EntityName');
-    expect(prompt).toContain("must carry sortable: false and filterable: false and never appear in sort");
+    expect(prompt).toContain(
+      'Give EVERY entity exactly one list view: { kind: "list", entity: EntityName',
+    );
+    expect(prompt).toContain(
+      "must carry sortable: false and filterable: false and never appear in sort",
+    );
   });
 });
 
@@ -2036,7 +2391,8 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     if (visit === undefined) throw new Error("example lost ServiceVisit");
     visit.fields.push({ name: "due_date", type: { kind: "date" } });
     // A field the revision adds is labelled in Arabic with it (ADR-0558).
-    const ar = (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n.translations.ar;
+    const ar = (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n
+      .translations.ar;
     ar["entity.ServiceVisit.field.due_date"] = "تاريخ الاستحقاق";
     return clone as unknown as Record<string, unknown>;
   }
@@ -2055,9 +2411,8 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     const view = clone.views["service_visit.list"];
     if (view !== undefined) view.columns = view.columns.filter((c) => c.field !== "quoted_price");
     // And its label: a label naming nothing the manifest declares is refused (ADR-0558).
-    delete (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n.translations.ar[
-      "entity.ServiceVisit.field.quoted_price"
-    ];
+    delete (clone as unknown as { i18n: { translations: { ar: Record<string, string> } } }).i18n
+      .translations.ar["entity.ServiceVisit.field.quoted_price"];
     return clone as unknown as Record<string, unknown>;
   }
 
@@ -2097,7 +2452,9 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(result.diagnosis[0]?.failure).toBe("revision_removed_content");
-    expect(result.diagnosis[0]?.issues).toEqual(["revision removed field ServiceVisit.quoted_price"]);
+    expect(result.diagnosis[0]?.issues).toEqual([
+      "revision removed field ServiceVisit.quoted_price",
+    ]);
     const corrective = requests[1]?.messages.at(-1)?.content ?? "";
     expect(corrective).toContain("- field ServiceVisit.quoted_price");
   });
@@ -2118,7 +2475,9 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
   });
 
   it("accepts the removal when the person allowed it", async () => {
-    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(withoutQuotedPrice()))]);
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(withoutQuotedPrice())),
+    ]);
     const result = await designManifest({
       provider,
       description: "remove the quoted price",
@@ -2170,7 +2529,12 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
       provider,
       description: "add a due date",
       tenantId: DESIGN_TENANT,
-      parentPack: { slug: "operate-erp/core", entityNames: ["Account"], jobs: [], labels: NO_PARENT_LABELS },
+      parentPack: {
+        slug: "operate-erp/core",
+        entityNames: ["Account"],
+        jobs: [],
+        labels: NO_PARENT_LABELS,
+      },
       revision: { previous: child, allowRemovals: false },
       maxAttempts: 1,
     });
@@ -2183,7 +2547,9 @@ describe("designManifest — revising an existing proposal (ADR-0493)", () => {
 // ADR-0535: the designer is taught ADR-0528's money marker, shows it in the worked example, and
 // refuses the one incoherent use of it a manifest alone can decide.
 describe("the money marker in a design (ADR-0535)", () => {
-  type Raw = Record<string, unknown> & { entities: Array<{ name: string; fields: Array<Record<string, unknown>> }> };
+  type Raw = Record<string, unknown> & {
+    entities: Array<{ name: string; fields: Array<Record<string, unknown>> }>;
+  };
   const raw = (): Raw => JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Raw;
   const visit = (m: Raw): { name: string; fields: Array<Record<string, unknown>> } => {
     const v = m.entities.find((e) => e.name === "ServiceVisit");
@@ -2214,7 +2580,7 @@ describe("the money marker in a design (ADR-0535)", () => {
     visit(m).fields = visit(m).fields.filter((f) => f["name"] !== "currency");
     const issues = moneyMarkerIssues(ManifestSchema.parse(m));
     expect(issues).toHaveLength(1);
-    expect(issues[0]).toContain("ServiceVisit: quoted_price is money: \"transaction\"");
+    expect(issues[0]).toContain('ServiceVisit: quoted_price is money: "transaction"');
     expect(issues[0]).toContain('money: "functional"');
   });
 
@@ -2224,16 +2590,21 @@ describe("the money marker in a design (ADR-0535)", () => {
       name: "VisitCharge",
       fields: [
         { name: "visit", type: { kind: "reference", target: "ServiceVisit" }, required: true },
-        { name: "amount", type: { kind: "decimal", precision: 13, scale: 3, money: "transaction" } },
+        {
+          name: "amount",
+          type: { kind: "decimal", precision: 13, scale: 3, money: "transaction" },
+        },
       ],
     });
     expect(moneyMarkerIssues(ManifestSchema.parse(line))).toEqual([]);
 
     const functional = raw();
-    visit(functional).fields = visit(functional).fields
-      .filter((f) => f["name"] !== "currency")
+    visit(functional).fields = visit(functional)
+      .fields.filter((f) => f["name"] !== "currency")
       .map((f) =>
-        f["name"] === "quoted_price" ? { ...f, type: { kind: "decimal", precision: 13, scale: 3, money: "functional" } } : f,
+        f["name"] === "quoted_price"
+          ? { ...f, type: { kind: "decimal", precision: 13, scale: 3, money: "functional" } }
+          : f,
       );
     expect(moneyMarkerIssues(ManifestSchema.parse(functional))).toEqual([]);
   });
@@ -2241,7 +2612,10 @@ describe("the money marker in a design (ADR-0535)", () => {
   // A two-decimal decimal is not refused by its name: the marker is read, never guessed (ADR-0528).
   it("does not guess money from a two-decimal field", () => {
     const m = raw();
-    visit(m).fields.push({ name: "total_price", type: { kind: "decimal", precision: 12, scale: 2 } });
+    visit(m).fields.push({
+      name: "total_price",
+      type: { kind: "decimal", precision: 12, scale: 2 },
+    });
     expect(moneyMarkerIssues(ManifestSchema.parse(m))).toEqual([]);
   });
 
@@ -2252,7 +2626,12 @@ describe("the money marker in a design (ADR-0535)", () => {
       textTurn(JSON.stringify(broken)),
       textTurn(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)),
     ]);
-    const result = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: null, description: "desc" });
+    const result = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: null,
+      description: "desc",
+    });
     expect(result.ok).toBe(true);
     expect(result.attempts).toBe(2);
     expect(result.diagnosis[0]?.failure).toBe("cross_validation_failed");
@@ -2269,7 +2648,9 @@ describe("the designer is told which jobs it may declare, and held to it (ADR-05
 
   it("lists the jobs this deployment runs, and says a new id does nothing", () => {
     const lines = designJobSpecLines(PARENT).join("\n");
-    expect(lines).toContain(`erp-core-overdue-invoice-reminder (cron "${overdue.trigger.kind === "scheduled" ? overdue.trigger.cron : ""}"`);
+    expect(lines).toContain(
+      `erp-core-overdue-invoice-reminder (cron "${overdue.trigger.kind === "scheduled" ? overdue.trigger.cron : ""}"`,
+    );
     expect(lines).toContain("you cannot create one");
     expect(buildDesignSystemPrompt({ parentPack: PARENT })).toContain(lines);
     // A parent that runs none: declare none. No parent: no rule, as for the lineage check.
@@ -2278,19 +2659,28 @@ describe("the designer is told which jobs it may declare, and held to it (ADR-05
   });
 
   it("accepts a rescheduled or re-retried job the parent runs", () => {
-    const own = { ...overdue, trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" }, retry: { maxAttempts: 9 } };
+    const own = {
+      ...overdue,
+      trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" },
+      retry: { maxAttempts: 9 },
+    };
     expect(designJobIssues(withJobs({ [overdue.id]: own }), PARENT)).toEqual([]);
     expect(designJobIssues(withJobs({ [overdue.id]: own }), null)).toEqual([]);
   });
 
   it("refuses an invented id and a changed trigger, as corrective feedback naming the remedy", () => {
-    const invented = designJobIssues(withJobs({ "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } }), PARENT);
+    const invented = designJobIssues(
+      withJobs({ "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } }),
+      PARENT,
+    );
     expect(invented).toHaveLength(1);
     expect(invented[0]).toContain("jobs.acme-nightly-export");
     expect(invented[0]).toContain("remove it");
     expect(invented[0]).toContain(overdue.id);
     const retriggered = designJobIssues(
-      withJobs({ [overdue.id]: { ...overdue, trigger: { kind: "event", eventName: "invoice.sent" } } }),
+      withJobs({
+        [overdue.id]: { ...overdue, trigger: { kind: "event", eventName: "invoice.sent" } },
+      }),
       PARENT,
     );
     expect(retriggered).toHaveLength(1);
@@ -2298,12 +2688,20 @@ describe("the designer is told which jobs it may declare, and held to it (ADR-05
   });
 
   it("retries a design that invents a job, then accepts it once the job is gone", async () => {
-    const inventing = { ...exampleExtending(PARENT.slug), jobs: { "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } } };
+    const inventing = {
+      ...exampleExtending(PARENT.slug),
+      jobs: { "acme-nightly-export": { ...overdue, id: "acme-nightly-export" } },
+    };
     const { provider, requests } = scriptedProvider([
       textTurn(JSON.stringify(inventing)),
       textTurn(JSON.stringify(exampleExtending(PARENT.slug))),
     ]);
-    const r = await designManifest({ tenantId: DESIGN_TENANT, provider, parentPack: PARENT, description: "desc" });
+    const r = await designManifest({
+      tenantId: DESIGN_TENANT,
+      provider,
+      parentPack: PARENT,
+      description: "desc",
+    });
     expect(r.ok).toBe(true);
     expect(r.attempts).toBe(2);
     const feedback = requests[1]?.messages.map((m) => m.content).join("\n") ?? "";
@@ -2317,7 +2715,10 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
 
   /** The example extending core, without its Arabic bundle and role labels: what a design was before. */
   function unlabelled(): Record<string, unknown> {
-    const clone = JSON.parse(JSON.stringify(designExampleManifestFor(PARENT))) as Record<string, unknown> & {
+    const clone = JSON.parse(JSON.stringify(designExampleManifestFor(PARENT))) as Record<
+      string,
+      unknown
+    > & {
       roles: Record<string, { label: Record<string, string> }>;
     };
     delete clone["i18n"];
@@ -2338,12 +2739,19 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
       textTurn(JSON.stringify(unlabelled())),
       textTurn(JSON.stringify(designExampleManifestFor(PARENT))),
     ]);
-    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    const r = await designManifest({
+      provider,
+      description: "field service",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+    });
     expect(r.ok).toBe(true);
     expect(r.attempts).toBe(2);
     expect(r.diagnosis[0]?.failure).toBe("cross_validation_failed");
     const feedback = requests[1]?.messages.at(-1)?.content ?? "";
-    expect(feedback).toContain("ServiceVisit: no Arabic label for entity.ServiceVisit, entity.ServiceVisit.singular");
+    expect(feedback).toContain(
+      "ServiceVisit: no Arabic label for entity.ServiceVisit, entity.ServiceVisit.singular",
+    );
     expect(feedback).toContain("roles.app_admin.label.ar");
     const stored = r.manifest as { i18n: { translations: Record<string, Record<string, string>> } };
     expect(stored.i18n.translations["ar"]?.["entity.ServiceVisit"]).toBe("زيارات الخدمة");
@@ -2351,7 +2759,12 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
 
   it("fails the design when the model never labels it", async () => {
     const { provider } = scriptedProvider([textTurn(JSON.stringify(unlabelled()))]);
-    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    const r = await designManifest({
+      provider,
+      description: "field service",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+    });
     expect(r.ok).toBe(false);
     expect(r.failure).toBe("cross_validation_failed");
     expect(r.attempts).toBe(MAX_DESIGN_ATTEMPTS);
@@ -2363,13 +2776,20 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
     };
     reply.i18n = { translations: { ar: reply.i18n.translations["ar"]! } };
     const { provider } = scriptedProvider([textTurn(JSON.stringify(reply))]);
-    const r = await designManifest({ provider, description: "field service", tenantId: DESIGN_TENANT, parentPack: PARENT });
+    const r = await designManifest({
+      provider,
+      description: "field service",
+      tenantId: DESIGN_TENANT,
+      parentPack: PARENT,
+    });
     expect(r.ok).toBe(true);
     expect(r.attempts).toBe(1);
   });
 
   it("grafts an operator role the parent declares with the parent's labelled definition", async () => {
-    const { provider } = scriptedProvider([textTurn(JSON.stringify(designExampleManifestFor(PARENT)))]);
+    const { provider } = scriptedProvider([
+      textTurn(JSON.stringify(designExampleManifestFor(PARENT))),
+    ]);
     const r = await designManifest({
       provider,
       description: "field service",
@@ -2384,16 +2804,25 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
     expect(roles["erp_admin"]?.label["ar"]).toMatch(/[\u0621-\u064A]/);
     // A role the parent does not declare is grafted with a server-written label (ADR-0560), and the
     // label rule excuses it because the model did not write it.
-    expect(roles["platform_admin"]?.label).toEqual({ en: "Platform Administrator", ar: "مسؤول المنصة" });
-    const translations = (r.manifest?.["i18n"] as { translations: Record<string, Record<string, string>> }).translations;
+    expect(roles["platform_admin"]?.label).toEqual({
+      en: "Platform Administrator",
+      ar: "مسؤول المنصة",
+    });
+    const translations = (
+      r.manifest?.["i18n"] as { translations: Record<string, Record<string, string>> }
+    ).translations;
     expect(translations["ar"]?.["role.platform_admin.description"]).toMatch(/[\u0621-\u064A]/);
-    expect(translations["en"]?.["role.platform_admin.description"]).toBe("Deployment operator role (auto-granted).");
+    expect(translations["en"]?.["role.platform_admin.description"]).toBe(
+      "Deployment operator role (auto-granted).",
+    );
     // The parent's labelled role is taken whole; no description is added for it.
     expect(translations["ar"]?.["role.erp_admin.description"]).toBeUndefined();
   });
 
   it("keeps the bare graft when no parent roles are given", () => {
-    const grafted = ensureRolesInManifest({ entities: [] }, ["erp_admin"]) as { roles: Record<string, unknown> };
+    const grafted = ensureRolesInManifest({ entities: [] }, ["erp_admin"]) as {
+      roles: Record<string, unknown>;
+    };
     expect(grafted.roles["erp_admin"]).toEqual({
       name: "erp_admin",
       label: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
@@ -2408,7 +2837,9 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
   });
 
   it("tells a revision to keep and extend the labels", async () => {
-    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(designExampleManifestFor(PARENT)))]);
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(designExampleManifestFor(PARENT))),
+    ]);
     await designManifest({
       provider,
       description: "rename nothing",
@@ -2416,7 +2847,9 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
       parentPack: PARENT,
       revision: { previous: designExampleManifestFor(PARENT), allowRemovals: false },
     });
-    expect(requests[0]?.messages.find((m) => m.role === "user")?.content).toContain("Keep i18n.translations");
+    expect(requests[0]?.messages.find((m) => m.role === "user")?.content).toContain(
+      "Keep i18n.translations",
+    );
   });
 
   it("retries a revision that adds a field without its Arabic label", async () => {
@@ -2425,10 +2858,15 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
       entities: { name: string; fields: unknown[] }[];
       i18n: { translations: Record<string, Record<string, string>> };
     };
-    added.entities.find((e) => e.name === "ServiceVisit")?.fields.push({ name: "due_date", type: { kind: "date" } });
+    added.entities
+      .find((e) => e.name === "ServiceVisit")
+      ?.fields.push({ name: "due_date", type: { kind: "date" } });
     const labelled = JSON.parse(JSON.stringify(added)) as typeof added;
     labelled.i18n.translations["ar"]!["entity.ServiceVisit.field.due_date"] = "تاريخ الاستحقاق";
-    const { provider, requests } = scriptedProvider([textTurn(JSON.stringify(added)), textTurn(JSON.stringify(labelled))]);
+    const { provider, requests } = scriptedProvider([
+      textTurn(JSON.stringify(added)),
+      textTurn(JSON.stringify(labelled)),
+    ]);
     const r = await designManifest({
       provider,
       description: "add a due date",
@@ -2443,13 +2881,19 @@ describe("a design labels what it declares in Arabic (ADR-0558)", () => {
 
   it("tells a revision that dropped a field to put it back, not to delete the label it left behind", async () => {
     const base = designExampleManifestFor(PARENT);
-    const dropped = JSON.parse(JSON.stringify(base)) as { entities: { name: string; fields: { name: string }[] }[] };
+    const dropped = JSON.parse(JSON.stringify(base)) as {
+      entities: { name: string; fields: { name: string }[] }[];
+    };
     const visit = dropped.entities.find((e) => e.name === "ServiceVisit");
     if (visit === undefined) throw new Error("example lost ServiceVisit");
     // `title` carries no grant and no sort, so dropping it leaves a valid manifest whose only
     // trace is the label `entity.ServiceVisit.field.title`, now naming nothing.
     visit.fields = visit.fields.filter((f) => f.name !== "title");
-    const views = (dropped as unknown as { views: Record<string, { columns: { field: string }[]; sort: { field: string }[] }> }).views;
+    const views = (
+      dropped as unknown as {
+        views: Record<string, { columns: { field: string }[]; sort: { field: string }[] }>;
+      }
+    ).views;
     const list = views["service_visit.list"]!;
     list.columns = list.columns.filter((c) => c.field !== "title");
     list.sort = [{ field: "status", direction: "asc" } as never];

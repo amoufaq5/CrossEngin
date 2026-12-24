@@ -1,4 +1,9 @@
-import { isRegionAllowed, selectPrimaryRegion, type Region, type ResidencyProfile } from "@crossengin/residency";
+import {
+  isRegionAllowed,
+  selectPrimaryRegion,
+  type Region,
+  type ResidencyProfile,
+} from "@crossengin/residency";
 
 /**
  * What a serving region should do with a request for a tenant:
@@ -17,7 +22,10 @@ export type RoutingDecision =
  * serves only when the region is explicitly allowed; otherwise redirects to the
  * primary (home) region when that is servable, else denies.
  */
-export function decideRegionRouting(profile: ResidencyProfile, servingRegion: Region): RoutingDecision {
+export function decideRegionRouting(
+  profile: ResidencyProfile,
+  servingRegion: Region,
+): RoutingDecision {
   const here = isRegionAllowed(profile, servingRegion);
   if (here.compatible) return { action: "serve", region: servingRegion };
 

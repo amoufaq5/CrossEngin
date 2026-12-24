@@ -61,7 +61,15 @@ export interface TrackTraceCommandOptions {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const KNOWN = ["--tenant", "--authority", "--environment", "--endpoint", "--sender-gln", "--schema", "--format"];
+const KNOWN = [
+  "--tenant",
+  "--authority",
+  "--environment",
+  "--endpoint",
+  "--sender-gln",
+  "--schema",
+  "--format",
+];
 
 export function parseTrackTraceArgs(argv: readonly string[]): TrackTraceCommandOptions {
   const action = argv[0];
@@ -72,22 +80,28 @@ export function parseTrackTraceArgs(argv: readonly string[]): TrackTraceCommandO
   for (let i = 1; i < argv.length; i += 2) {
     const flag = argv[i] ?? "";
     const value = argv[i + 1];
-    if (!flag.startsWith("--") || value === undefined) throw new TrackTraceCommandUsage(`expected --flag value, got ${JSON.stringify(flag)}`);
+    if (!flag.startsWith("--") || value === undefined)
+      throw new TrackTraceCommandUsage(`expected --flag value, got ${JSON.stringify(flag)}`);
     if (!KNOWN.includes(flag)) throw new TrackTraceCommandUsage(`unknown argument: ${flag}`);
     values.set(flag, value);
   }
   const tenantId = values.get("--tenant");
-  if (tenantId === undefined || !UUID.test(tenantId)) throw new TrackTraceCommandUsage("--tenant <uuid> is required");
+  if (tenantId === undefined || !UUID.test(tenantId))
+    throw new TrackTraceCommandUsage("--tenant <uuid> is required");
   const authority = values.get("--authority") ?? null;
   if (authority !== null && !(TRACK_TRACE_AUTHORITIES as readonly string[]).includes(authority)) {
     throw new TrackTraceCommandUsage("--authority must be rsd, tatmeen or eda");
   }
   const environment = values.get("--environment") ?? null;
-  if (environment !== null && !(TRACK_TRACE_ENVIRONMENTS as readonly string[]).includes(environment)) {
+  if (
+    environment !== null &&
+    !(TRACK_TRACE_ENVIRONMENTS as readonly string[]).includes(environment)
+  ) {
     throw new TrackTraceCommandUsage("--environment must be test or production");
   }
   const format = values.get("--format") ?? "human";
-  if (format !== "human" && format !== "json") throw new TrackTraceCommandUsage("--format must be human or json");
+  if (format !== "human" && format !== "json")
+    throw new TrackTraceCommandUsage("--format must be human or json");
   const opts: TrackTraceCommandOptions = {
     action,
     tenantId: tenantId.toLowerCase(),
@@ -110,10 +124,15 @@ export function parseTrackTraceArgs(argv: readonly string[]): TrackTraceCommandO
       .filter(([, v]) => v === null)
       .map(([f]) => f);
     if (missing.length > 0) throw new TrackTraceCommandUsage(`connect needs ${missing.join(", ")}`);
-    if (!isAcceptableTrackTraceEndpoint(opts.endpoint!)) throw new TrackTraceCommandUsage("--endpoint must be an https URL (http only to a loopback host)");
-    if (!/^[0-9]{13}$/.test(opts.senderGln!)) throw new TrackTraceCommandUsage("--sender-gln is the 13-digit GLN");
+    if (!isAcceptableTrackTraceEndpoint(opts.endpoint!))
+      throw new TrackTraceCommandUsage(
+        "--endpoint must be an https URL (http only to a loopback host)",
+      );
+    if (!/^[0-9]{13}$/.test(opts.senderGln!))
+      throw new TrackTraceCommandUsage("--sender-gln is the 13-digit GLN");
   }
-  if (action === "disable" && opts.authority === null) throw new TrackTraceCommandUsage("disable needs --authority");
+  if (action === "disable" && opts.authority === null)
+    throw new TrackTraceCommandUsage("disable needs --authority");
   return opts;
 }
 
@@ -124,7 +143,9 @@ export function parseTrackTraceArgs(argv: readonly string[]): TrackTraceCommandO
 export function credentialsFromEnv(
   authority: TrackTraceAuthority,
   env: Readonly<Record<string, string | undefined>>,
-): { readonly ok: true; readonly credentials: TrackTraceCredentials } | { readonly ok: false; readonly missing: readonly string[] } {
+):
+  | { readonly ok: true; readonly credentials: TrackTraceCredentials }
+  | { readonly ok: false; readonly missing: readonly string[] } {
   const v = (name: string): string | undefined => {
     const x = env[name];
     return x === undefined || x === "" ? undefined : x;
@@ -132,19 +153,32 @@ export function credentialsFromEnv(
   const username = v("TRACK_TRACE_USERNAME");
   const password = v("TRACK_TRACE_PASSWORD");
   if (authority === "rsd") {
-    const missing = [username === undefined ? "TRACK_TRACE_USERNAME" : null, password === undefined ? "TRACK_TRACE_PASSWORD" : null].flatMap((x) => (x === null ? [] : [x]));
-    return missing.length > 0 ? { ok: false, missing } : { ok: true, credentials: { username: username!, password: password! } };
+    const missing = [
+      username === undefined ? "TRACK_TRACE_USERNAME" : null,
+      password === undefined ? "TRACK_TRACE_PASSWORD" : null,
+    ].flatMap((x) => (x === null ? [] : [x]));
+    return missing.length > 0
+      ? { ok: false, missing }
+      : { ok: true, credentials: { username: username!, password: password! } };
   }
   if (authority === "eda") {
     const token = v("TRACK_TRACE_TOKEN");
-    return token === undefined ? { ok: false, missing: ["TRACK_TRACE_TOKEN"] } : { ok: true, credentials: { token } };
+    return token === undefined
+      ? { ok: false, missing: ["TRACK_TRACE_TOKEN"] }
+      : { ok: true, credentials: { token } };
   }
   const apiKey = v("TRACK_TRACE_API_KEY");
   if (apiKey === undefined) return { ok: false, missing: ["TRACK_TRACE_API_KEY"] };
   if ((username === undefined) !== (password === undefined)) {
-    return { ok: false, missing: [username === undefined ? "TRACK_TRACE_USERNAME" : "TRACK_TRACE_PASSWORD"] };
+    return {
+      ok: false,
+      missing: [username === undefined ? "TRACK_TRACE_USERNAME" : "TRACK_TRACE_PASSWORD"],
+    };
   }
-  return { ok: true, credentials: { apiKey, ...(username !== undefined ? { username, password: password! } : {}) } };
+  return {
+    ok: true,
+    credentials: { apiKey, ...(username !== undefined ? { username, password: password! } : {}) },
+  };
 }
 
 export interface TrackTraceCommandIo {
@@ -155,7 +189,10 @@ export interface TrackTraceCommandIo {
   readonly fetch?: FetchLike;
 }
 
-export async function trackTraceCommand(argv: readonly string[], io: TrackTraceCommandIo): Promise<number> {
+export async function trackTraceCommand(
+  argv: readonly string[],
+  io: TrackTraceCommandIo,
+): Promise<number> {
   if (argv[0] === undefined || argv[0] === "--help" || argv[0] === "help") {
     io.stdout(trackTraceHelpText);
     return 0;
@@ -179,20 +216,31 @@ export async function trackTraceCommand(argv: readonly string[], io: TrackTraceC
   if (opts.action === "connect") {
     const c = credentialsFromEnv(opts.authority!, io.env);
     if (!c.ok) {
-      io.stderr(`error: the ${opts.authority!} connection needs ${c.missing.join(", ")} in the environment\n`);
+      io.stderr(
+        `error: the ${opts.authority!} connection needs ${c.missing.join(", ")} in the environment\n`,
+      );
       return 2;
     }
     credentials = c.credentials;
   }
   const conn = (io.connect ?? (() => createNodePgConnection(parsePgEnvConfig())))();
-  const out = (value: unknown, human: string): void => io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
+  const out = (value: unknown, human: string): void =>
+    io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
   try {
     const store = new PostgresTrackTraceStore(conn, {
       ...(opts.schema !== null ? { schema: opts.schema } : {}),
-      onUnreadable: (row) => io.stderr(`[track-trace] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}\n`),
+      onUnreadable: (row) =>
+        io.stderr(
+          `[track-trace] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}\n`,
+        ),
     });
     if (opts.action === "connect") {
-      const sealed = sealTrackTraceCredentials(secret.secret, opts.tenantId, opts.authority!, credentials!);
+      const sealed = sealTrackTraceCredentials(
+        secret.secret,
+        opts.tenantId,
+        opts.authority!,
+        credentials!,
+      );
       const c = await store.upsertConnection({
         tenantId: opts.tenantId,
         authority: opts.authority!,
@@ -203,7 +251,14 @@ export async function trackTraceCommand(argv: readonly string[], io: TrackTraceC
         createdBy: "operator:cli",
       });
       out(
-        { connection: { authority: c.authority, environment: c.environment, status: c.status, senderGln: c.senderGln } },
+        {
+          connection: {
+            authority: c.authority,
+            environment: c.environment,
+            status: c.status,
+            senderGln: c.senderGln,
+          },
+        },
         `connected ${c.authority} (${c.environment}) as GLN ${c.senderGln}; reference transport, not verified against the authority`,
       );
       return 0;
@@ -214,18 +269,33 @@ export async function trackTraceCommand(argv: readonly string[], io: TrackTraceC
         io.stderr(`error: the tenant has no ${opts.authority!} connection\n`);
         return 1;
       }
-      out({ connection: { authority: c.authority, status: c.status } }, `${c.authority} disabled; events keep queueing and wait`);
+      out(
+        { connection: { authority: c.authority, status: c.status } },
+        `${c.authority} disabled; events keep queueing and wait`,
+      );
       return 0;
     }
     if (opts.action === "status") {
-      const [connections, counts] = await Promise.all([store.connections(opts.tenantId), store.counts(opts.tenantId)]);
+      const [connections, counts] = await Promise.all([
+        store.connections(opts.tenantId),
+        store.counts(opts.tenantId),
+      ]);
       out(
         {
-          connections: connections.map((c) => ({ authority: c.authority, environment: c.environment, status: c.status, senderGln: c.senderGln })),
+          connections: connections.map((c) => ({
+            authority: c.authority,
+            environment: c.environment,
+            status: c.status,
+            senderGln: c.senderGln,
+          })),
           counts,
         },
         [
-          ...(connections.length === 0 ? ["no authority connected"] : connections.map((c) => `${c.authority}: ${c.environment}, ${c.status}, GLN ${c.senderGln}`)),
+          ...(connections.length === 0
+            ? ["no authority connected"]
+            : connections.map(
+                (c) => `${c.authority}: ${c.environment}, ${c.status}, GLN ${c.senderGln}`,
+              )),
           ...counts.map((n) => `  ${n.authority} ${n.status}: ${n.count.toString()}`),
         ].join("\n"),
       );
@@ -237,7 +307,10 @@ export async function trackTraceCommand(argv: readonly string[], io: TrackTraceC
       transports: referenceTransports(io.fetch ?? ((url, init) => fetch(url, init))),
     });
     const r = await service.drainTenant(opts.tenantId);
-    out(r, `claimed ${r.claimed.toString()}: accepted ${r.accepted.toString()}, rejected ${r.rejected.toString()}, retried ${r.retried.toString()}, dead ${r.dead.toString()}`);
+    out(
+      r,
+      `claimed ${r.claimed.toString()}: accepted ${r.accepted.toString()}, rejected ${r.rejected.toString()}, retried ${r.retried.toString()}, dead ${r.dead.toString()}`,
+    );
     return r.rejected > 0 || r.dead > 0 ? 1 : 0;
   } finally {
     await conn.close();

@@ -16,17 +16,26 @@ import { countedServiceDays, divideHalfUp, money, parseFacts } from "./gulf-comm
  */
 export function aeEndOfService(input: EndOfServiceInput, rules: AeRuleSet): EndOfServiceResult {
   if (input.currency !== "AED") {
-    throw new PayrollRefusal("currency_mismatch", `AE end of service is paid in AED, not ${input.currency}`);
+    throw new PayrollRefusal(
+      "currency_mismatch",
+      `AE end of service is paid in AED, not ${input.currency}`,
+    );
   }
   if (input.employee.jurisdiction !== "AE") {
-    throw new PayrollRefusal("facts_invalid", `employee is in ${input.employee.jurisdiction}, not AE`);
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `employee is in ${input.employee.jurisdiction}, not AE`,
+    );
   }
   for (const [name, v] of [
     ["lastBasicMonthlyMinor", input.lastBasicMonthlyMinor],
     ["lastMonthlyWageMinor", input.lastMonthlyWageMinor],
   ] as const) {
     if (!Number.isSafeInteger(v) || v < 0) {
-      throw new PayrollRefusal("facts_invalid", `${name} must be a non-negative whole number of fils`);
+      throw new PayrollRefusal(
+        "facts_invalid",
+        `${name} must be a non-negative whole number of fils`,
+      );
     }
   }
   if (input.lastBasicMonthlyMinor > input.lastMonthlyWageMinor) {
@@ -40,7 +49,11 @@ export function aeEndOfService(input: EndOfServiceInput, rules: AeRuleSet): EndO
       `a worker covered by ${facts.pensionScheme} receives a pension under that law, not an Article 51 gratuity`,
     );
   }
-  const days = countedServiceDays(input.employee.hireDate, input.terminationDate, input.unpaidLeaveDays);
+  const days = countedServiceDays(
+    input.employee.hireDate,
+    input.terminationDate,
+    input.unpaidLeaveDays,
+  );
   const service = `${days} counted day(s) of service (${input.unpaidLeaveDays} unpaid leave day(s) excluded)`;
   if (days < rules.gratuityMinimumServiceDays) {
     return {
@@ -53,7 +66,8 @@ export function aeEndOfService(input: EndOfServiceInput, rules: AeRuleSet): EndO
   const firstBand = Math.min(days, 5 * year);
   const laterBand = Math.max(days - 5 * year, 0);
   // Gratuity days = (firstBand·21 + laterBand·30) / year; daily wage = basic·12 / year.
-  const gratuityDayUnits = firstBand * rules.gratuityDaysFirstFiveYears + laterBand * rules.gratuityDaysLaterYears;
+  const gratuityDayUnits =
+    firstBand * rules.gratuityDaysFirstFiveYears + laterBand * rules.gratuityDaysLaterYears;
   const numerator = BigInt(input.lastBasicMonthlyMinor) * 12n * BigInt(gratuityDayUnits);
   const denominator = BigInt(year) * BigInt(year);
   const uncapped = divideHalfUp(numerator, denominator);

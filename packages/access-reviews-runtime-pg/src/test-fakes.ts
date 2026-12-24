@@ -88,10 +88,7 @@ export class FakeConn implements PgConnection {
     return Promise.resolve(this.responder(sql, params) as PgQueryResult<T>);
   }
 
-  transaction<T>(
-    fn: (tx: PgConnection) => Promise<T>,
-    options?: PgTransactionOptions,
-  ): Promise<T> {
+  transaction<T>(fn: (tx: PgConnection) => Promise<T>, options?: PgTransactionOptions): Promise<T> {
     this.transactionOptions.push(options);
     return fn(this);
   }
@@ -109,9 +106,7 @@ export class FakeConn implements PgConnection {
   }
 }
 
-export const makeCampaign = (
-  overrides: Partial<AccessReviewCampaign> = {},
-): AccessReviewCampaign =>
+export const makeCampaign = (overrides: Partial<AccessReviewCampaign> = {}): AccessReviewCampaign =>
   AccessReviewCampaignSchema.parse({
     id: "arc_00000001",
     tenantId: UUIDS.tenant,
@@ -151,9 +146,7 @@ export const makeCampaign = (
     ...overrides,
   });
 
-export const makeItem = (
-  overrides: Partial<AccessReviewItem> = {},
-): AccessReviewItem =>
+export const makeItem = (overrides: Partial<AccessReviewItem> = {}): AccessReviewItem =>
   AccessReviewItemSchema.parse({
     id: "ari_00000001",
     campaignId: "arc_00000001",
@@ -181,9 +174,7 @@ export const makeItem = (
     ...overrides,
   });
 
-export const makeDecision = (
-  overrides: Partial<AccessReviewDecision> = {},
-): AccessReviewDecision =>
+export const makeDecision = (overrides: Partial<AccessReviewDecision> = {}): AccessReviewDecision =>
   AccessReviewDecisionSchema.parse({
     id: "ard_00000001",
     itemId: "ari_00000001",
@@ -261,9 +252,7 @@ export const makeSealedEvidence = (
   });
 
 /** One stored row, in the spelling node-postgres really hands back: NUMERIC as text, dates as Date. */
-export const evidenceRowFor = (
-  evidence: AccessReviewEvidence,
-): Record<string, unknown> => ({
+export const evidenceRowFor = (evidence: AccessReviewEvidence): Record<string, unknown> => ({
   evidence_id: evidence.id,
   tenant_id: evidence.tenantId,
   framework: evidence.framework,

@@ -38,7 +38,10 @@ export function buildBillingPortalHandler(ctx: BillingPortalHandlerContext): Han
     const customerId = await ctx.customers.resolveCustomerId(tenantId);
     if (customerId === null) return json(409, { error: "no_billing_customer" });
     try {
-      const session = await ctx.portal.createBillingPortalSession({ customerId, returnUrl: ctx.returnUrl });
+      const session = await ctx.portal.createBillingPortalSession({
+        customerId,
+        returnUrl: ctx.returnUrl,
+      });
       return json(200, { url: session.url });
     } catch (err) {
       const detail = err instanceof Error ? err.message : "unknown error";

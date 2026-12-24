@@ -11,12 +11,7 @@ export type IncidentDeclarationRequest = Omit<DeclareIncidentInput, "id">;
  * caller that could not reach the store: the row stays open, where a human will find it, rather
  * than the recovery being reported as a clean close.
  */
-export const INCIDENT_CLOSE_OUTS = [
-  "unpersisted",
-  "cancelled",
-  "human_owned",
-  "failed",
-] as const;
+export const INCIDENT_CLOSE_OUTS = ["unpersisted", "cancelled", "human_owned", "failed"] as const;
 export type IncidentCloseOut = (typeof INCIDENT_CLOSE_OUTS)[number];
 
 /**
@@ -183,10 +178,7 @@ export class CountingIncidentDeclarer implements IncidentDeclarer {
     return null;
   }
 
-  async closeOut(
-    _incidentId: string,
-    _input: IncidentCloseOutInput,
-  ): Promise<IncidentCloseOut> {
+  async closeOut(_incidentId: string, _input: IncidentCloseOutInput): Promise<IncidentCloseOut> {
     return "unpersisted";
   }
 }

@@ -113,7 +113,10 @@ export class PackPublisherRegistry {
               `publisher namespace '${e.namespace}' is registered as both '${other.authorKind}' and '${e.authorKind}'`,
             );
           }
-        } else if (namespaceCovers(other.namespace, e.namespace) || namespaceCovers(e.namespace, other.namespace)) {
+        } else if (
+          namespaceCovers(other.namespace, e.namespace) ||
+          namespaceCovers(e.namespace, other.namespace)
+        ) {
           throw new PackPublisherRegistryError(
             `publisher namespaces '${other.namespace}' and '${e.namespace}' overlap, so one pack id would have two publishers`,
           );
@@ -196,8 +199,17 @@ export function verifyPackPublisher(input: {
       detail: `manifest claims author kind '${input.manifest.author.kind}' but the publisher is registered as '${publisher.authorKind}'`,
     };
   }
-  if (!verifyPackReleaseSignature({ signature: input.signature, publicKeyBase64: publisher.publicKeyBase64 })) {
-    return { ok: false, refusal: "signature_invalid", detail: "pack signature failed verification against the registered key" };
+  if (
+    !verifyPackReleaseSignature({
+      signature: input.signature,
+      publicKeyBase64: publisher.publicKeyBase64,
+    })
+  ) {
+    return {
+      ok: false,
+      refusal: "signature_invalid",
+      detail: "pack signature failed verification against the registered key",
+    };
   }
   if (release.packId !== input.manifest.id) {
     return {
@@ -287,7 +299,8 @@ export function verifyStoredRelease(input: {
     return {
       ok: false,
       refusal: "legacy_signature_form",
-      detail: "the stored signature covers the manifest alone, which can never be re-verified as a release",
+      detail:
+        "the stored signature covers the manifest alone, which can never be re-verified as a release",
     };
   }
   const publisher = input.registry.publisherFor(stored.signature.publicKeyFingerprint);
@@ -305,7 +318,12 @@ export function verifyStoredRelease(input: {
       detail: `pack '${stored.packId}' is outside the signing publisher's namespace '${publisher.namespace}'`,
     };
   }
-  if (!verifyPackReleaseSignature({ signature: stored.signature, publicKeyBase64: publisher.publicKeyBase64 })) {
+  if (
+    !verifyPackReleaseSignature({
+      signature: stored.signature,
+      publicKeyBase64: publisher.publicKeyBase64,
+    })
+  ) {
     return {
       ok: false,
       refusal: "signature_invalid",
@@ -313,16 +331,32 @@ export function verifyStoredRelease(input: {
     };
   }
   if (release.packId !== stored.packId) {
-    return { ok: false, refusal: "release_pack_mismatch", detail: "the stored row names a different pack than its signed release" };
+    return {
+      ok: false,
+      refusal: "release_pack_mismatch",
+      detail: "the stored row names a different pack than its signed release",
+    };
   }
   if (release.manifestSha256 !== stored.manifestSha256) {
-    return { ok: false, refusal: "release_manifest_mismatch", detail: "the stored manifest digest is not the one the release was signed over" };
+    return {
+      ok: false,
+      refusal: "release_manifest_mismatch",
+      detail: "the stored manifest digest is not the one the release was signed over",
+    };
   }
   if (release.version !== stored.version) {
-    return { ok: false, refusal: "release_version_mismatch", detail: "the stored row names a different version than its signed release" };
+    return {
+      ok: false,
+      refusal: "release_version_mismatch",
+      detail: "the stored row names a different version than its signed release",
+    };
   }
   if (release.bundleSha256 !== stored.bundleSha256) {
-    return { ok: false, refusal: "release_bundle_mismatch", detail: "the stored bundle digest is not the one the release was signed over" };
+    return {
+      ok: false,
+      refusal: "release_bundle_mismatch",
+      detail: "the stored bundle digest is not the one the release was signed over",
+    };
   }
   return { ok: true, publisher };
 }

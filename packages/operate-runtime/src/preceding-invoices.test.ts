@@ -12,11 +12,30 @@ async function storeWith(...records: Record<string, unknown>[]): Promise<InMemor
   return store;
 }
 
-const ORIGINAL = { id: "inv-1", document_type: "invoice", state: "sent", account_id: "acct-1", currency: "AED" };
-const FOLLOWER = { document_type: "invoice", preceding_invoice_id: "inv-1", account_id: "acct-1", currency: "AED" };
+const ORIGINAL = {
+  id: "inv-1",
+  document_type: "invoice",
+  state: "sent",
+  account_id: "acct-1",
+  currency: "AED",
+};
+const FOLLOWER = {
+  document_type: "invoice",
+  preceding_invoice_id: "inv-1",
+  account_id: "acct-1",
+  currency: "AED",
+};
 
 function create(store: InMemoryEntityStore, after: Record<string, unknown>): WriteGuardInput {
-  return { operation: "create", entity: "Invoice", tenantId: T, id: null, before: null, after, store };
+  return {
+    operation: "create",
+    entity: "Invoice",
+    tenantId: T,
+    id: null,
+    before: null,
+    after,
+    store,
+  };
 }
 
 describe("precedingInvoiceGuard", () => {
@@ -33,8 +52,14 @@ describe("precedingInvoiceGuard", () => {
 
   it("admits an invoice naming no preceding invoice, whatever else it holds", async () => {
     const store = await storeWith();
-    expect(await guard(create(store, { document_type: "invoice", account_id: "acct-1", currency: "AED" }))).toBeNull();
-    expect(await guard(create(store, { document_type: "credit_note", preceding_invoice_id: "" }))).toBeNull();
+    expect(
+      await guard(
+        create(store, { document_type: "invoice", account_id: "acct-1", currency: "AED" }),
+      ),
+    ).toBeNull();
+    expect(
+      await guard(create(store, { document_type: "credit_note", preceding_invoice_id: "" })),
+    ).toBeNull();
   });
 
   it("refuses the field on a credit note or a debit note", async () => {
@@ -47,7 +72,12 @@ describe("precedingInvoiceGuard", () => {
   });
 
   it("refuses an invoice following itself", async () => {
-    const store = await storeWith(ORIGINAL, { id: "inv-2", ...FOLLOWER, preceding_invoice_id: null, state: "draft" });
+    const store = await storeWith(ORIGINAL, {
+      id: "inv-2",
+      ...FOLLOWER,
+      preceding_invoice_id: null,
+      state: "draft",
+    });
     const r = await guard({
       operation: "update",
       entity: "Invoice",
@@ -63,10 +93,34 @@ describe("precedingInvoiceGuard", () => {
   it("names each way the preceding invoice can be wrong", async () => {
     const store = await storeWith(
       ORIGINAL,
-      { id: "cn-1", document_type: "credit_note", state: "sent", account_id: "acct-1", currency: "AED" },
-      { id: "dn-1", document_type: "debit_note", state: "sent", account_id: "acct-1", currency: "AED" },
-      { id: "draft-1", document_type: "invoice", state: "draft", account_id: "acct-1", currency: "AED" },
-      { id: "void-1", document_type: "invoice", state: "void", account_id: "acct-1", currency: "AED" },
+      {
+        id: "cn-1",
+        document_type: "credit_note",
+        state: "sent",
+        account_id: "acct-1",
+        currency: "AED",
+      },
+      {
+        id: "dn-1",
+        document_type: "debit_note",
+        state: "sent",
+        account_id: "acct-1",
+        currency: "AED",
+      },
+      {
+        id: "draft-1",
+        document_type: "invoice",
+        state: "draft",
+        account_id: "acct-1",
+        currency: "AED",
+      },
+      {
+        id: "void-1",
+        document_type: "invoice",
+        state: "void",
+        account_id: "acct-1",
+        currency: "AED",
+      },
     );
     for (const [ref, extra, expected] of [
       ["nope", {}, "preceding_invoice_unknown"],
@@ -87,13 +141,31 @@ describe("precedingInvoiceGuard", () => {
     // The preceding invoice has since been voided: the follower's notes stay editable.
     const store = await storeWith({ ...ORIGINAL, state: "void" });
     const before = { id: "inv-9", ...FOLLOWER, notes: "a" };
-    expect(await guard({ operation: "update", entity: "Invoice", tenantId: T, id: "inv-9", before, after: { ...before, notes: "b" }, store })).toBeNull();
+    expect(
+      await guard({
+        operation: "update",
+        entity: "Invoice",
+        tenantId: T,
+        id: "inv-9",
+        before,
+        after: { ...before, notes: "b" },
+        store,
+      }),
+    ).toBeNull();
   });
 
   it("checks again when an update moves the customer under a stored reference", async () => {
     const store = await storeWith(ORIGINAL);
     const before = { id: "inv-9", ...FOLLOWER };
-    const r = await guard({ operation: "update", entity: "Invoice", tenantId: T, id: "inv-9", before, after: { ...before, account_id: "acct-2" }, store });
+    const r = await guard({
+      operation: "update",
+      entity: "Invoice",
+      tenantId: T,
+      id: "inv-9",
+      before,
+      after: { ...before, account_id: "acct-2" },
+      store,
+    });
     expect(r?.error).toBe("preceding_invoice_customer_differs");
   });
 
@@ -200,7 +272,9 @@ describe("precedingInvoiceGuard under a concurrent void (ADR-0563)", () => {
       });
     const results = await Promise.race([
       Promise.all([one(), one()]),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("the second share waited on the first")), 500)),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("the second share waited on the first")), 500),
+      ),
     ]);
     expect(results).toEqual([null, null]);
   });

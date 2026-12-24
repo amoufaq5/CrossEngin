@@ -15,8 +15,10 @@ export const reportsWht: TranslationOf<typeof en> = {
   "reportsWht.to": "إلى{input}",
   "reportsWht.uncertified": "غير مُصدَّق",
   "reportsWht.withheld": "المستقطَع",
-  "reportsWht.withheldVsCertifiedUncertifiedExposure": "المستقطَع مقابل المُصدَّق: المبالغ غير المغطاة بشهادات",
+  "reportsWht.withheldVsCertifiedUncertifiedExposure":
+    "المستقطَع مقابل المُصدَّق: المبالغ غير المغطاة بشهادات",
   "reportsWht.withholdingHistory": "سجل الاستقطاع",
-  "reportsWht.withholdingRecordedCurrenciesTotalsPer": "الاستقطاع مسجّل بعدد {length} من العملات، والإجماليات أدناه لكل عملة على حدة.",
+  "reportsWht.withholdingRecordedCurrenciesTotalsPer":
+    "الاستقطاع مسجّل بعدد {length} من العملات، والإجماليات أدناه لكل عملة على حدة.",
   "reportsWht.withholdingTax": "ضريبة الاستقطاع",
 };

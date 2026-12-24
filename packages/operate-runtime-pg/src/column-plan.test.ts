@@ -105,7 +105,9 @@ describe("joinTablePlansForManifest", () => {
   });
 
   it("disambiguates a self many_to_many with _left_id / _right_id", () => {
-    const manifest = { relations: [{ kind: "many_to_many", left: "Person", right: "Person" }] } as unknown as Manifest;
+    const manifest = {
+      relations: [{ kind: "many_to_many", left: "Person", right: "Person" }],
+    } as unknown as Manifest;
     const plan = joinTablePlansForManifest(manifest, { schema: "tenant_app" })[0]!;
     expect(plan.table).toBe("person_person");
     expect(plan.leftColumn).toBe("person_left_id");
@@ -127,8 +129,20 @@ describe("relationDeleteIndex", () => {
   it("indexes many_to_one onDelete policies by <from>.<field>", () => {
     const manifest = {
       relations: [
-        { kind: "many_to_one", from: "Order", field: "account", to: "Account", onDelete: "cascade" },
-        { kind: "many_to_one", from: "OrderLine", field: "order", to: "Order", onDelete: "set_null" },
+        {
+          kind: "many_to_one",
+          from: "Order",
+          field: "account",
+          to: "Account",
+          onDelete: "cascade",
+        },
+        {
+          kind: "many_to_one",
+          from: "OrderLine",
+          field: "order",
+          to: "Order",
+          onDelete: "set_null",
+        },
         { kind: "many_to_one", from: "X", field: "y", to: "Y" }, // no onDelete → not indexed
         { kind: "one_to_many", from: "Account", field: "orders", to: "Order" }, // not a FK-bearing side
       ],
@@ -160,8 +174,14 @@ describe("topologicalEntityOrder", () => {
     // Deliberate: ensureSchema adds FKs in a second pass once every table exists, so two
     // entities referencing each other apply cleanly. Throwing here would refuse a legal
     // manifest — which is why the kernel's rival throw-on-cycle sort was deleted (ADR-0285).
-    const a: Entity = { name: "A", fields: [{ name: "b", type: { kind: "reference", target: "B" } }] };
-    const b: Entity = { name: "B", fields: [{ name: "a", type: { kind: "reference", target: "A" } }] };
+    const a: Entity = {
+      name: "A",
+      fields: [{ name: "b", type: { kind: "reference", target: "B" } }],
+    };
+    const b: Entity = {
+      name: "B",
+      fields: [{ name: "a", type: { kind: "reference", target: "A" } }],
+    };
     const order = topologicalEntityOrder(plansOf(a, b));
     expect([...order].sort()).toEqual(["A", "B"]);
   });
@@ -171,7 +191,10 @@ describe("topologicalEntityOrder", () => {
     // own `fields` alone would see no edge and could create Doc before Author.
     const manifest = {
       traits: [
-        { name: "owned", fields: [{ name: "author", type: { kind: "reference", target: "Author" } }] },
+        {
+          name: "owned",
+          fields: [{ name: "author", type: { kind: "reference", target: "Author" } }],
+        },
       ],
       entities: [
         { name: "Doc", traits: ["owned"], fields: [{ name: "title", type: { kind: "text" } }] },
@@ -210,7 +233,11 @@ describe("columnPlanForEntity — trait fields", () => {
       notNull: true,
       defaultSql: "now()",
     });
-    expect(byField.get("created_by")).toMatchObject({ sqlType: "UUID", notNull: false, defaultSql: null });
+    expect(byField.get("created_by")).toMatchObject({
+      sqlType: "UUID",
+      notNull: false,
+      defaultSql: null,
+    });
   });
 
   it("carries a literal default", () => {
@@ -237,8 +264,15 @@ describe("columnPlanForEntity — trait fields", () => {
     const manifest = {
       manifestVersion: "1.0",
       meta: { slug: "s", name: "n", version: "1.0.0" },
-      traits: [{ name: "geocoded", fields: [{ name: "lat", type: { kind: "decimal", precision: 9, scale: 6 } }] }],
-      entities: [{ name: "Site", traits: ["geocoded"], fields: [{ name: "label", type: { kind: "text" } }] }],
+      traits: [
+        {
+          name: "geocoded",
+          fields: [{ name: "lat", type: { kind: "decimal", precision: 9, scale: 6 } }],
+        },
+      ],
+      entities: [
+        { name: "Site", traits: ["geocoded"], fields: [{ name: "label", type: { kind: "text" } }] },
+      ],
     } as unknown as Manifest;
     const plan = columnPlansForManifest(manifest, { schema: "app" }).get("Site");
     expect(plan?.columns.map((c) => c.field)).toEqual(["label", "lat"]);
@@ -258,13 +292,20 @@ describe("columnPlanForEntity — trait fields", () => {
 
 describe("plansRequirePgcrypto", () => {
   it("is true when some planned column is stored as ciphertext", () => {
-    const phi: Entity = { name: "Visit", fields: [{ name: "mrn", type: { kind: "text" }, classification: "phi" }] };
-    expect(plansRequirePgcrypto(new Map([["Visit", columnPlanForEntity(phi, { schema: "app" })]]))).toBe(true);
+    const phi: Entity = {
+      name: "Visit",
+      fields: [{ name: "mrn", type: { kind: "text" }, classification: "phi" }],
+    };
+    expect(
+      plansRequirePgcrypto(new Map([["Visit", columnPlanForEntity(phi, { schema: "app" })]])),
+    ).toBe(true);
   });
 
   it("is false when nothing is encrypted at rest", () => {
     const plain: Entity = { name: "Visit", fields: [{ name: "note", type: { kind: "text" } }] };
-    expect(plansRequirePgcrypto(new Map([["Visit", columnPlanForEntity(plain, { schema: "app" })]]))).toBe(false);
+    expect(
+      plansRequirePgcrypto(new Map([["Visit", columnPlanForEntity(plain, { schema: "app" })]])),
+    ).toBe(false);
   });
 
   it("is false for no plans at all", () => {
@@ -318,28 +359,35 @@ describe("columnPlanForEntity — a field type with no decided wire type", () =>
     // cannot smuggle one past the refusal, which is the same reason the column plan reads trait
     // fields in the first place.
     const trait = { name: "timed", fields: [{ name: "took", type: { kind: "duration" } }] };
-    const entity: Entity = { name: "Job", fields: [{ name: "name", type: { kind: "text" } }], traits: ["timed"] };
-    expect(() =>
-      columnPlanForEntity(entity, { schema: "app", traits: [trait] as never }),
-    ).toThrow(UndecidedColumnTypeError);
+    const entity: Entity = {
+      name: "Job",
+      fields: [{ name: "name", type: { kind: "text" } }],
+      traits: ["timed"],
+    };
+    expect(() => columnPlanForEntity(entity, { schema: "app", traits: [trait] as never })).toThrow(
+      UndecidedColumnTypeError,
+    );
   });
 
   it.each([
     ["geo_point", "geography(POINT)"],
     ["geo_polygon", "geography(POLYGON)"],
-  ] as const)("refuses a %s at plan time rather than raising 42704 at ensureSchema", (kind, sqlType) => {
-    const place: Entity = { name: "Site", fields: [{ name: "where", type: { kind } }] };
-    let caught: UndecidedColumnTypeError | null = null;
-    try {
-      columnPlanForEntity(place, { schema: "app" });
-    } catch (e) {
-      caught = e as UndecidedColumnTypeError;
-    }
-    expect(caught).toBeInstanceOf(UndecidedColumnTypeError);
-    expect(caught?.field).toBe("where");
-    expect(caught?.sqlType).toBe(sqlType);
-    expect(caught?.message).toMatch(/Site\.where.*PostGIS/);
-  });
+  ] as const)(
+    "refuses a %s at plan time rather than raising 42704 at ensureSchema",
+    (kind, sqlType) => {
+      const place: Entity = { name: "Site", fields: [{ name: "where", type: { kind } }] };
+      let caught: UndecidedColumnTypeError | null = null;
+      try {
+        columnPlanForEntity(place, { schema: "app" });
+      } catch (e) {
+        caught = e as UndecidedColumnTypeError;
+      }
+      expect(caught).toBeInstanceOf(UndecidedColumnTypeError);
+      expect(caught?.field).toBe("where");
+      expect(caught?.sqlType).toBe(sqlType);
+      expect(caught?.message).toMatch(/Site\.where.*PostGIS/);
+    },
+  );
 
   it("plans every other field kind without complaint", () => {
     const ok: Entity = {

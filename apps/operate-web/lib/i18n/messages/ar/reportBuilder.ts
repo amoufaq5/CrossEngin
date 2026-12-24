@@ -34,10 +34,12 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.fnMin": "أدنى {field}",
   "reportBuilder.fnSum": "مجموع {field}",
   "reportBuilder.groups": "التجميع حسب",
-  "reportBuilder.groupsHint": "جمّع الصفوف لعرض سطر لكل قيمة مع إجمالياتها، أو اتركه فارغًا لسرد السجلات.",
+  "reportBuilder.groupsHint":
+    "جمّع الصفوف لعرض سطر لكل قيمة مع إجمالياتها، أو اتركه فارغًا لسرد السجلات.",
   "reportBuilder.hopsUnread": "لم يُبحث عن {count} سجل مشار إليه، لذا لا تُعرض أسماؤها.",
   "reportBuilder.idField": "المعرّف",
-  "reportBuilder.intro": "ابنِ تقريرًا على نوع واحد من السجلات: اختر الأعمدة والتصفية والتجميع والإجماليات، واعرضه، ثم احفظه وشاركه. يُشغَّل كل تقرير بصلاحيات قارئه.",
+  "reportBuilder.intro":
+    "ابنِ تقريرًا على نوع واحد من السجلات: اختر الأعمدة والتصفية والتجميع والإجماليات، واعرضه، ثم احفظه وشاركه. يُشغَّل كل تقرير بصلاحيات قارئه.",
   "reportBuilder.moneyNote": "تُجمع المبالغ لكل عملة على حدة ولا تُحوَّل أبدًا.",
   "reportBuilder.name": "الاسم",
   "reportBuilder.navLink": "منشئ التقارير",
@@ -60,7 +62,8 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.preview": "معاينة",
   "reportBuilder.readNote": "قُرئ بصلاحياتك أنت: {count} سجل.",
   "reportBuilder.readInDatabase": "جمعت قاعدة البيانات الإجماليات بصلاحياتك أنت: {count} سجل.",
-  "reportBuilder.groupsIncomplete": "يضم هذا التقرير {count} مجموعة ويقرأ {ceiling} مجموعة على الأكثر؛ الصفوف المعروضة هي أول {ceiling} بترتيب هذا التقرير، والإجماليات تشمل كل السجلات.",
+  "reportBuilder.groupsIncomplete":
+    "يضم هذا التقرير {count} مجموعة ويقرأ {ceiling} مجموعة على الأكثر؛ الصفوف المعروضة هي أول {ceiling} بترتيب هذا التقرير، والإجماليات تشمل كل السجلات.",
   "reportBuilder.recordType": "السجلات",
   "reportBuilder.remove": "إزالة",
   "reportBuilder.rowLimit": "أقصى عدد للصفوف المعروضة",
@@ -69,8 +72,10 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.saveCopy": "حفظ نسخة",
   "reportBuilder.saveSection": "الحفظ والمشاركة",
   "reportBuilder.saved": "حُفظ.",
-  "reportBuilder.scanIncomplete": "قرأ هذا التقرير أول {count} سجل وتوقف عند حده البالغ {ceiling}؛ أرقامه لا تشمل الباقي. أضف تصفية لتضييقه.",
-  "reportBuilder.sharedNote": "مشارَك معك. يُشغَّل بصلاحياتك أنت، فقد ترى أقل مما يراه صاحبه. احفظ نسخة لتغييره.",
+  "reportBuilder.scanIncomplete":
+    "قرأ هذا التقرير أول {count} سجل وتوقف عند حده البالغ {ceiling}؛ أرقامه لا تشمل الباقي. أضف تصفية لتضييقه.",
+  "reportBuilder.sharedNote":
+    "مشارَك معك. يُشغَّل بصلاحياتك أنت، فقد ترى أقل مما يراه صاحبه. احفظ نسخة لتغييره.",
   "reportBuilder.sharedRoles": "الأدوار",
   "reportBuilder.sharedWithYou": "مشارَك معك",
   "reportBuilder.sharing": "المشاركة مع",
@@ -91,10 +96,12 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.truncated": "تُعرض {shown} من {total} صف؛ والإجماليات تشملها كلها.",
   "reportBuilder.unreadable": "تعذّرت قراءة {count} قيمة فاستُبعدت من الإجماليات.",
   "reportBuilder.updated": "آخر تحديث",
-  "reportBuilder.withheld.currency_not_readable": "الإجماليات حسب العملة — لا يسمح دورك بقراءة العملة.",
+  "reportBuilder.withheld.currency_not_readable":
+    "الإجماليات حسب العملة — لا يسمح دورك بقراءة العملة.",
   "reportBuilder.withheld.field_not_readable": "{field} — لا يسمح دورك بقراءته.",
   "reportBuilder.withheld.target_field_not_readable": "{field} في {entity} — لا يسمح دورك بقراءته.",
-  "reportBuilder.withheld.target_not_readable": "{field} في {entity} — لا يسمح دورك بقراءة {entity}.",
+  "reportBuilder.withheld.target_not_readable":
+    "{field} في {entity} — لا يسمح دورك بقراءة {entity}.",
   "reportBuilder.withheldTitle": "ما لا يُعرض لك",
   "reportBuilder.yes": "نعم",
   "reportBuilder.bucket.hour": "الساعة",
@@ -102,18 +109,25 @@ export const reportBuilder: TranslationOf<typeof en> = {
   "reportBuilder.bucket.exactTime": "الوقت بالضبط",
   "reportBuilder.timeBucketLabel": "تجميع الأوقات حسب",
   "reportBuilder.builtInTitle": "التقارير المضمَّنة",
-  "reportBuilder.builtInHint": "تقارير يعرّفها تصميم هذا النظام. يُشغَّل كل منها بصلاحياتك أنت ولا يمكن تعديله هنا.",
+  "reportBuilder.builtInHint":
+    "تقارير يعرّفها تصميم هذا النظام. يُشغَّل كل منها بصلاحياتك أنت ولا يمكن تعديله هنا.",
   "reportBuilder.builtIn": "مضمَّن",
-  "reportBuilder.builtInNote": "تقرير مضمَّن من تصميم هذا النظام. يُشغَّل بصلاحياتك أنت ولا يمكن تعديله هنا.",
+  "reportBuilder.builtInNote":
+    "تقرير مضمَّن من تصميم هذا النظام. يُشغَّل بصلاحياتك أنت ولا يمكن تعديله هنا.",
   "reportBuilder.notRunnable": "لا يُشغَّل هنا",
-  "reportBuilder.notRunnableReason.kind_not_runnable": "لا يحسب منشئ التقارير هذا النوع من التقارير.",
+  "reportBuilder.notRunnableReason.kind_not_runnable":
+    "لا يحسب منشئ التقارير هذا النوع من التقارير.",
   "reportBuilder.notRunnableReason.filter_not_runnable": "يصفّي بطريقة لا تخدمها قائمة السجلات.",
-  "reportBuilder.notRunnableReason.aggregation_not_runnable": "يحسب إجماليًا لا يحسبه منشئ التقارير.",
-  "reportBuilder.notRunnableReason.bucket_not_runnable": "يجمّع التواريخ أو الأوقات بطريقة لا يتبعها منشئ التقارير.",
+  "reportBuilder.notRunnableReason.aggregation_not_runnable":
+    "يحسب إجماليًا لا يحسبه منشئ التقارير.",
+  "reportBuilder.notRunnableReason.bucket_not_runnable":
+    "يجمّع التواريخ أو الأوقات بطريقة لا يتبعها منشئ التقارير.",
   "reportBuilder.notRunnableReason.field_path_not_runnable": "يقرأ حقلًا عبر أكثر من مرجع واحد.",
-  "reportBuilder.notRunnableReason.shape_not_runnable": "لا تتسع أعمدته ومجموعاته وإجمالياته لتقرير واحد.",
+  "reportBuilder.notRunnableReason.shape_not_runnable":
+    "لا تتسع أعمدته ومجموعاته وإجمالياته لتقرير واحد.",
   "reportBuilder.notRunnableReason.limit_not_runnable": "يعرض صفوفًا أكثر مما يسمح به التقرير.",
-  "reportBuilder.notRunnableReason.obligation_not_discharged": "تحمل مشاركته سياسة لا يتحقق منها شيء هنا، لذا لا يُشغَّل.",
+  "reportBuilder.notRunnableReason.obligation_not_discharged":
+    "تحمل مشاركته سياسة لا يتحقق منها شيء هنا، لذا لا يُشغَّل.",
   "reportBuilder.notRunnableReason.definition_invalid": "لا يتحول إلى تقرير يستطيع المنشئ تشغيله.",
   "reportBuilder.omitted": "لا يُحسب هنا: {parts}.",
   "reportBuilder.omittedPart.comparison": "المقارنة مع فترة سابقة",

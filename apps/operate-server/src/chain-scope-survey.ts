@@ -77,9 +77,7 @@ export const CHAIN_SCOPE_TENANT_STATUSES: readonly string[] = Object.freeze([...
  * not working). A deployment that wants the narrow set says so, and the boot line names whichever
  * set is in force.
  */
-export function chainScopeStatuses(
-  configured: readonly string[] | undefined,
-): readonly string[] {
+export function chainScopeStatuses(configured: readonly string[] | undefined): readonly string[] {
   return configured ?? CHAIN_SCOPE_TENANT_STATUSES;
 }
 
@@ -133,9 +131,7 @@ export function surveyChainScopes(input: ChainScopeSurveyInput): ChainScopeSurve
   // nothing, and reporting it would be a figure describing a list no pass consults. (It is also
   // redundant rather than lost: `allTenants` over the wide status set covers every tenant the
   // registry holds.)
-  const namedTenants = input.allTenants
-    ? 0
-    : input.staticScopes.filter((s) => s !== null).length;
+  const namedTenants = input.allTenants ? 0 : input.staticScopes.filter((s) => s !== null).length;
   const coverage: ChainScopeCoverage = input.allTenants
     ? "every_active_tenant"
     : namedTenants > 0

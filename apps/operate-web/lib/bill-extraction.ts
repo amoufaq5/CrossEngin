@@ -27,8 +27,17 @@ export interface ProposedRecord {
 }
 
 export type VendorMatch =
-  | { readonly status: "matched"; readonly by: "tax_id" | "name"; readonly vendorId: string; readonly name: string | null }
-  | { readonly status: "ambiguous"; readonly by: "tax_id" | "name"; readonly vendorIds: readonly string[] }
+  | {
+      readonly status: "matched";
+      readonly by: "tax_id" | "name";
+      readonly vendorId: string;
+      readonly name: string | null;
+    }
+  | {
+      readonly status: "ambiguous";
+      readonly by: "tax_id" | "name";
+      readonly vendorIds: readonly string[];
+    }
   | { readonly status: "new"; readonly name: string | null; readonly taxId: string | null }
   | { readonly status: "not_searched"; readonly reason: string };
 
@@ -50,17 +59,34 @@ export interface BillExtraction {
   readonly vendor: VendorMatch & { readonly searched?: number; readonly complete?: boolean };
   readonly documentReference: string | null;
   readonly checks: readonly BillCheckResult[];
-  readonly withheld: readonly { readonly entity: string; readonly field: string; readonly line?: number; readonly reason: string }[];
-  readonly issues: readonly { readonly entity: string; readonly field: string; readonly line?: number; readonly read: string }[];
+  readonly withheld: readonly {
+    readonly entity: string;
+    readonly field: string;
+    readonly line?: number;
+    readonly reason: string;
+  }[];
+  readonly issues: readonly {
+    readonly entity: string;
+    readonly field: string;
+    readonly line?: number;
+    readonly read: string;
+  }[];
 }
 
 /** Why a chosen file is not sent, or null. Checked in the browser so a wrong file costs no round trip. */
-export function documentFileRefusal(file: { readonly type: string; readonly size: number }): string | null {
+export function documentFileRefusal(file: {
+  readonly type: string;
+  readonly size: number;
+}): string | null {
   if (!isDocumentMediaType(file.type)) {
-    return tr("billExtraction.choosePngJpegPdfFile", { v0: file.type === "" ? tr("billExtraction.unknownType") : file.type });
+    return tr("billExtraction.choosePngJpegPdfFile", {
+      v0: file.type === "" ? tr("billExtraction.unknownType") : file.type,
+    });
   }
   if (file.size > MAX_DOCUMENT_BYTES) {
-    return tr("billExtraction.fileLargerThanMbScan", { v0: (MAX_DOCUMENT_BYTES / (1024 * 1024)).toString() });
+    return tr("billExtraction.fileLargerThanMbScan", {
+      v0: (MAX_DOCUMENT_BYTES / (1024 * 1024)).toString(),
+    });
   }
   return null;
 }
@@ -114,11 +140,21 @@ export function checkSentences(checks: readonly BillCheckResult[]): string[] {
     .map((c) => {
       switch (c.check) {
         case "line_amount":
-          return tr("billExtraction.lineQuantityUnitPriceDocument", { v0: String((c.line ?? 0) + 1), computed: c.computed, stated: c.stated });
+          return tr("billExtraction.lineQuantityUnitPriceDocument", {
+            v0: String((c.line ?? 0) + 1),
+            computed: c.computed,
+            stated: c.stated,
+          });
         case "lines_sum_to_subtotal":
-          return tr("billExtraction.linesAddUpDocumentS", { computed: c.computed, stated: c.stated });
+          return tr("billExtraction.linesAddUpDocumentS", {
+            computed: c.computed,
+            stated: c.stated,
+          });
         case "subtotal_plus_tax_is_total":
-          return tr("billExtraction.subtotalPlusTaxDocumentS", { computed: c.computed, stated: c.stated });
+          return tr("billExtraction.subtotalPlusTaxDocumentS", {
+            computed: c.computed,
+            stated: c.stated,
+          });
       }
     });
 }
@@ -126,14 +162,27 @@ export function checkSentences(checks: readonly BillCheckResult[]): string[] {
 /** What the vendor search found, as a sentence. */
 export function vendorSentence(vendor: BillExtraction["vendor"]): string {
   const scope =
-    vendor.complete === false && vendor.searched !== undefined ? ` among the first ${vendor.searched.toString()} vendors` : "";
+    vendor.complete === false && vendor.searched !== undefined
+      ? ` among the first ${vendor.searched.toString()} vendors`
+      : "";
   switch (vendor.status) {
     case "matched":
-      return tr("billExtraction.matchedVendor", { v0: vendor.name ?? vendor.vendorId, v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord") });
+      return tr("billExtraction.matchedVendor", {
+        v0: vendor.name ?? vendor.vendorId,
+        v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord"),
+      });
     case "ambiguous":
-      return tr("billExtraction.vendorsMatchPickOne", { v0: vendor.vendorIds.length.toString(), v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord"), scope });
+      return tr("billExtraction.vendorsMatchPickOne", {
+        v0: vendor.vendorIds.length.toString(),
+        v1: vendor.by === "tax_id" ? tr("billExtraction.taxId") : tr("billExtraction.nameWord"),
+        scope,
+      });
     case "new":
-      return tr("billExtraction.newVendorNotFoundAdd", { v0: vendor.name ?? tr("billExtraction.noNamePrinted"), v1: vendor.taxId !== null ? tr("billExtraction.taxId2", { taxId: vendor.taxId }) : "", scope });
+      return tr("billExtraction.newVendorNotFoundAdd", {
+        v0: vendor.name ?? tr("billExtraction.noNamePrinted"),
+        v1: vendor.taxId !== null ? tr("billExtraction.taxId2", { taxId: vendor.taxId }) : "",
+        scope,
+      });
     case "not_searched":
       return tr("billExtraction.vendorNotSearched", { reason: vendor.reason });
   }

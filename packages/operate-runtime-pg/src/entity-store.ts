@@ -82,7 +82,10 @@ export interface PostgresEntityStoreOptions {
    */
   readonly uniqueByLock?: UniqueByLockOptions;
   /** Other indexes on the shared table whose `23505` this store should answer as a 409 (ADR-0540). */
-  readonly attributeIndexes?: ReadonlyMap<string, { readonly entity: string; readonly field: string }>;
+  readonly attributeIndexes?: ReadonlyMap<
+    string,
+    { readonly entity: string; readonly field: string }
+  >;
 }
 
 /**
@@ -126,7 +129,12 @@ class TxEntityStore implements EntityStore {
     return createOp(this.tx, this.table, tenantId, entity, record, this.integrity);
   }
 
-  update(tenantId: string, entity: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+  update(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
     this.assertTenant(tenantId);
     return updateOp(this.tx, this.table, tenantId, entity, id, patch, this.integrity);
   }
@@ -147,12 +155,22 @@ class TxEntityStore implements EntityStore {
     return removeOp(this.tx, this.table, tenantId, entity, id, this.integrity);
   }
 
-  removeIf(tenantId: string, entity: string, id: string, expected: UpdatePrecondition): Promise<ConditionalRemove> {
+  removeIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove> {
     this.assertTenant(tenantId);
     return removeIfOp(this.tx, this.table, tenantId, entity, id, expected, this.integrity);
   }
 
-  getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
+  getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null> {
     this.assertTenant(tenantId);
     return getLockedOp(this.tx, this.table, tenantId, entity, id, lock);
   }
@@ -168,7 +186,12 @@ class TxEntityStore implements EntityStore {
  * + its guards + its effects (e.g. an auto-reversal) atomically.
  */
 export class PostgresEntityStore
-  implements TransactionalEntityStore, AssociationReader, AssociationWriter, AssociationCounter, EntityAggregator
+  implements
+    TransactionalEntityStore,
+    AssociationReader,
+    AssociationWriter,
+    AssociationCounter,
+    EntityAggregator
 {
   private readonly conn: PgConnection;
   private readonly table: string;
@@ -190,11 +213,16 @@ export class PostgresEntityStore
       opts.manifest === undefined
         ? null
         : planDocumentIntegrity(opts.manifest, this.table, {
-            ...(opts.enforceReferences !== undefined ? { enforceReferences: opts.enforceReferences } : {}),
+            ...(opts.enforceReferences !== undefined
+              ? { enforceReferences: opts.enforceReferences }
+              : {}),
             ...(opts.uniqueByLock !== undefined ? { uniqueByLock: opts.uniqueByLock } : {}),
-            ...(opts.attributeIndexes !== undefined ? { attributeIndexes: opts.attributeIndexes } : {}),
+            ...(opts.attributeIndexes !== undefined
+              ? { attributeIndexes: opts.attributeIndexes }
+              : {}),
           });
-    this.lookup = opts.manifest === undefined ? null : planDocumentStoreIndexes(opts.manifest, schema);
+    this.lookup =
+      opts.manifest === undefined ? null : planDocumentStoreIndexes(opts.manifest, schema);
   }
 
   /** The manifest's declared lookup indexes on the shared table, or `null` with no manifest. */
@@ -207,7 +235,9 @@ export class PostgresEntityStore
    * are present — what the API does at boot, since it owns nothing and building them is the owner's
    * one-shot (`document-indexes`).
    */
-  async ensureLookupIndexes(opts: { readonly build: boolean }): Promise<readonly DeclaredIndexResult[]> {
+  async ensureLookupIndexes(opts: {
+    readonly build: boolean;
+  }): Promise<readonly DeclaredIndexResult[]> {
     if (this.lookup === null) return [];
     return ensureDeclaredIndexes(this.conn, this.lookup.indexes, opts);
   }
@@ -236,19 +266,29 @@ export class PostgresEntityStore
   }
 
   listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
-    return withTenantContext(this.conn, tenantId, (tx) => listPageOp(tx, this.table, tenantId, entity, query));
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      listPageOp(tx, this.table, tenantId, entity, query),
+    );
   }
 
   /**
    * Groups and totals one entity's documents in one statement (ADR-0591), under the tenant's context
    * and an explicit `tenant_id` predicate, exactly as a list page is read.
    */
-  aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
-    return withTenantContext(this.conn, tenantId, (tx) => aggregateOp(tx, this.table, tenantId, entity, query));
+  aggregateRecords(
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      aggregateOp(tx, this.table, tenantId, entity, query),
+    );
   }
 
   get(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {
-    return withTenantContext(this.conn, tenantId, (tx) => getOp(tx, this.table, tenantId, entity, id));
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      getOp(tx, this.table, tenantId, entity, id),
+    );
   }
 
   create(tenantId: string, entity: string, record: EntityRecord): Promise<EntityRecord> {
@@ -257,7 +297,12 @@ export class PostgresEntityStore
     );
   }
 
-  update(tenantId: string, entity: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+  update(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
     return withTenantContext(this.conn, tenantId, (tx) =>
       updateOp(tx, this.table, tenantId, entity, id, patch, this.integrity),
     );
@@ -281,20 +326,34 @@ export class PostgresEntityStore
     );
   }
 
-  removeIf(tenantId: string, entity: string, id: string, expected: UpdatePrecondition): Promise<ConditionalRemove> {
+  removeIf(
+    tenantId: string,
+    entity: string,
+    id: string,
+    expected: UpdatePrecondition,
+  ): Promise<ConditionalRemove> {
     return withTenantContext(this.conn, tenantId, (tx) =>
       removeIfOp(tx, this.table, tenantId, entity, id, expected, this.integrity),
     );
   }
 
   /** Outside `withTransaction` the lock ends with this call's own transaction. */
-  getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
-    return withTenantContext(this.conn, tenantId, (tx) => getLockedOp(tx, this.table, tenantId, entity, id, lock));
+  getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null> {
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      getLockedOp(tx, this.table, tenantId, entity, id, lock),
+    );
   }
 
   /** Runs `fn` in one tenant-scoped transaction; every op on the supplied store shares it. */
   withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
-    return withTenantContext(this.conn, tenantId, (tx) => fn(new TxEntityStore(tx, this.table, tenantId, this.integrity)));
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      fn(new TxEntityStore(tx, this.table, tenantId, this.integrity)),
+    );
   }
 
   /**
@@ -454,9 +513,13 @@ export class PostgresEntityStore
         return new Set(res.rows.map((r) => String(r.record_id)));
       };
       const existingLeftIds = await idsFor(leftEntity);
-      const existingRightIds = leftEntity === rightEntity ? existingLeftIds : await idsFor(rightEntity);
+      const existingRightIds =
+        leftEntity === rightEntity ? existingLeftIds : await idsFor(rightEntity);
       const plan = planLinkPrune({
-        links: linkRows.rows.map((r) => ({ leftId: String(r.left_id), rightId: String(r.right_id) })),
+        links: linkRows.rows.map((r) => ({
+          leftId: String(r.left_id),
+          rightId: String(r.right_id),
+        })),
         existingLeftIds,
         existingRightIds,
       });

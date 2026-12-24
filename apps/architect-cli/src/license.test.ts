@@ -8,7 +8,10 @@ function buffers(): { ctx: RunContext; out: () => string; err: () => string } {
   const out: string[] = [];
   const err: string[] = [];
   const ctx: RunContext = {
-    io: { stdout: { write: (c: string) => out.push(c) }, stderr: { write: (c: string) => err.push(c) } },
+    io: {
+      stdout: { write: (c: string) => out.push(c) },
+      stderr: { write: (c: string) => err.push(c) },
+    },
     env: {},
   };
   return { ctx, out: () => out.join(""), err: () => err.join("") };
@@ -43,15 +46,24 @@ describe("crossengin license", () => {
     const mint = buffers();
     const mintCode = await runLicense(
       parsed(
-        "license", "mint",
-        "--tenant", TENANT,
-        "--status", "active",
-        "--plan", "pro",
-        "--issued", "2026-01-01T00:00:00.000Z",
-        "--expires", "2099-01-01T00:00:00.000Z",
-        "--max-records-per-entity", "500",
-        "--private-key", priv,
-        "--public-key", pub,
+        "license",
+        "mint",
+        "--tenant",
+        TENANT,
+        "--status",
+        "active",
+        "--plan",
+        "pro",
+        "--issued",
+        "2026-01-01T00:00:00.000Z",
+        "--expires",
+        "2099-01-01T00:00:00.000Z",
+        "--max-records-per-entity",
+        "500",
+        "--private-key",
+        priv,
+        "--public-key",
+        pub,
       ),
       mint.ctx,
     );
@@ -65,9 +77,17 @@ describe("crossengin license", () => {
       inspect.ctx,
     );
     expect(inspectCode).toBe(0);
-    const result = JSON.parse(inspect.out()) as { valid: boolean; claims?: Record<string, unknown> };
+    const result = JSON.parse(inspect.out()) as {
+      valid: boolean;
+      claims?: Record<string, unknown>;
+    };
     expect(result.valid).toBe(true);
-    expect(result.claims).toMatchObject({ tenantId: TENANT, status: "active", planId: "pro", maxRecordsPerEntity: 500 });
+    expect(result.claims).toMatchObject({
+      tenantId: TENANT,
+      status: "active",
+      planId: "pro",
+      maxRecordsPerEntity: 500,
+    });
   });
 
   it("mint --plan resolves the cap + features from the default plan catalog", async () => {
@@ -75,14 +95,22 @@ describe("crossengin license", () => {
     const mint = buffers();
     await runLicense(
       parsed(
-        "license", "mint",
-        "--tenant", TENANT,
-        "--plan", "free",
-        "--issued", "2026-01-01T00:00:00.000Z",
-        "--expires", "2099-01-01T00:00:00.000Z",
-        "--format", "json",
-        "--private-key", priv,
-        "--public-key", pub,
+        "license",
+        "mint",
+        "--tenant",
+        TENANT,
+        "--plan",
+        "free",
+        "--issued",
+        "2026-01-01T00:00:00.000Z",
+        "--expires",
+        "2099-01-01T00:00:00.000Z",
+        "--format",
+        "json",
+        "--private-key",
+        priv,
+        "--public-key",
+        pub,
       ),
       mint.ctx,
     );
@@ -96,15 +124,24 @@ describe("crossengin license", () => {
     const mint = buffers();
     await runLicense(
       parsed(
-        "license", "mint",
-        "--tenant", TENANT,
-        "--plan", "free",
-        "--max-records-per-entity", "42",
-        "--issued", "2026-01-01T00:00:00.000Z",
-        "--expires", "2099-01-01T00:00:00.000Z",
-        "--format", "json",
-        "--private-key", priv,
-        "--public-key", pub,
+        "license",
+        "mint",
+        "--tenant",
+        TENANT,
+        "--plan",
+        "free",
+        "--max-records-per-entity",
+        "42",
+        "--issued",
+        "2026-01-01T00:00:00.000Z",
+        "--expires",
+        "2099-01-01T00:00:00.000Z",
+        "--format",
+        "json",
+        "--private-key",
+        priv,
+        "--public-key",
+        pub,
       ),
       mint.ctx,
     );
@@ -118,40 +155,80 @@ describe("crossengin license", () => {
     const mint = buffers();
     await runLicense(
       parsed(
-        "license", "mint",
-        "--tenant", TENANT,
-        "--issued", "2000-01-01T00:00:00.000Z",
-        "--expires", "2000-02-01T00:00:00.000Z",
-        "--private-key", priv,
-        "--public-key", pub,
+        "license",
+        "mint",
+        "--tenant",
+        TENANT,
+        "--issued",
+        "2000-01-01T00:00:00.000Z",
+        "--expires",
+        "2000-02-01T00:00:00.000Z",
+        "--private-key",
+        priv,
+        "--public-key",
+        pub,
       ),
       mint.ctx,
     );
     const token = mint.out().trim();
     const inspect = buffers();
-    const code = await runLicense(parsed("license", "inspect", token, "--public-key", pub, "--format", "json"), inspect.ctx);
+    const code = await runLicense(
+      parsed("license", "inspect", token, "--public-key", pub, "--format", "json"),
+      inspect.ctx,
+    );
     expect(code).toBe(1);
-    expect((JSON.parse(inspect.out()) as { valid: boolean; reason?: string })).toMatchObject({ valid: false, reason: "expired" });
+    expect(JSON.parse(inspect.out()) as { valid: boolean; reason?: string }).toMatchObject({
+      valid: false,
+      reason: "expired",
+    });
   });
 
   it("inspect fails a tampered token", async () => {
     const { pub, priv } = await keypair();
     const mint = buffers();
     await runLicense(
-      parsed("license", "mint", "--tenant", TENANT, "--issued", "2026-01-01T00:00:00.000Z", "--expires", "2099-01-01T00:00:00.000Z", "--private-key", priv, "--public-key", pub),
+      parsed(
+        "license",
+        "mint",
+        "--tenant",
+        TENANT,
+        "--issued",
+        "2026-01-01T00:00:00.000Z",
+        "--expires",
+        "2099-01-01T00:00:00.000Z",
+        "--private-key",
+        priv,
+        "--public-key",
+        pub,
+      ),
       mint.ctx,
     );
     const token = mint.out().trim();
     const tampered = `${token}x`;
     const inspect = buffers();
-    const code = await runLicense(parsed("license", "inspect", tampered, "--public-key", pub, "--format", "json"), inspect.ctx);
+    const code = await runLicense(
+      parsed("license", "inspect", tampered, "--public-key", pub, "--format", "json"),
+      inspect.ctx,
+    );
     expect(code).toBe(1);
     expect((JSON.parse(inspect.out()) as { valid: boolean }).valid).toBe(false);
   });
 
   it("mint without --tenant exits 2 with a usage error", async () => {
     const { ctx, err } = buffers();
-    const code = await runLicense(parsed("license", "mint", "--expires", "2099-01-01T00:00:00.000Z", "--private-key", "x", "--public-key", "y"), ctx);
+    const code = await runLicense(
+      parsed(
+        "license",
+        "mint",
+        "--expires",
+        "2099-01-01T00:00:00.000Z",
+        "--private-key",
+        "x",
+        "--public-key",
+        "y",
+      ),
+      ctx,
+    );
     expect(code).toBe(2);
     expect(err()).toContain("--tenant");
   });

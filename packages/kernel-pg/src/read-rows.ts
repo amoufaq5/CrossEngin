@@ -254,10 +254,7 @@ export function textIdentity<R extends object>(row: R, column: keyof R & string)
  * from node-postgres while an `INTEGER` arrives as a number (ADR-0331), so one predicate over
  * `typeof` would answer for one of the two and not the other.
  */
-export function numericIdentity<R extends object>(
-  row: R,
-  column: keyof R & string,
-): string | null {
+export function numericIdentity<R extends object>(row: R, column: keyof R & string): string | null {
   const raw = row[column];
   if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
   if (typeof raw === "string" && raw.length > 0 && Number.isFinite(Number(raw))) return raw;

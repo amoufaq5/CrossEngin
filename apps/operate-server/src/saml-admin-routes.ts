@@ -80,14 +80,28 @@ export const SAML_ADMIN_REFUSAL_STATUS: Readonly<Record<SamlAdminRefusal, number
   previous_key_absent: 404,
 });
 
-const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const DOMAIN_RE =
+  /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 const PutBodySchema = z
   .object({
-    metadataXml: z.string().min(1).max(512 * 1024).optional(),
+    metadataXml: z
+      .string()
+      .min(1)
+      .max(512 * 1024)
+      .optional(),
     idpEntityId: z.string().min(1).max(1024).optional(),
     ssoUrl: z.string().min(8).max(2048).optional(),
-    certificates: z.array(z.string().min(1).max(16 * 1024)).min(1).max(8).optional(),
+    certificates: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(16 * 1024),
+      )
+      .min(1)
+      .max(8)
+      .optional(),
     allowedEmailDomains: z
       .array(z.string().regex(DOMAIN_RE, "a lower-case domain name such as example.com"))
       .min(1)
@@ -108,11 +122,17 @@ export interface SamlAdminAuditEvent {
 
 export interface SamlAdminRoutesContext {
   readonly sp: SamlServiceProvider;
-  readonly providers: Pick<PostgresSamlProviderStore, "get" | "put" | "remove" | "setSpKeys" | "retirePreviousEncryptionKey">;
+  readonly providers: Pick<
+    PostgresSamlProviderStore,
+    "get" | "put" | "remove" | "setSpKeys" | "retirePreviousEncryptionKey"
+  >;
   /** `SAML_SSO_SECRET`, validated, or `null`: without it no key can be generated (ADR-0581). */
   readonly keySealing: Uint8Array | null;
   /** Injectable so a test need not wait for RSA-3072 generation. */
-  readonly generateCredential?: (input: { readonly commonName: string; readonly now: Date }) => SamlServiceProviderCredential;
+  readonly generateCredential?: (input: {
+    readonly commonName: string;
+    readonly now: Date;
+  }) => SamlServiceProviderCredential;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** Fail-closed: empty means the routes are not mounted at all. */
   readonly adminRoles: ReadonlySet<string>;
@@ -127,7 +147,10 @@ function refuse(refusal: SamlAdminRefusal, detail: string): HandlerOutput {
   return json(SAML_ADMIN_REFUSAL_STATUS[refusal], { error: refusal, detail });
 }
 
-function certificateInfos(provider: SamlProviderRecord, now: Date): ReadonlyArray<SamlCertificateInfo | { readonly unusable: string }> {
+function certificateInfos(
+  provider: SamlProviderRecord,
+  now: Date,
+): ReadonlyArray<SamlCertificateInfo | { readonly unusable: string }> {
   return provider.certificates.map((der) => {
     const parsed = parseSamlCertificate(der, now);
     return parsed.ok ? parsed.info : { unusable: parsed.detail };
@@ -135,7 +158,11 @@ function certificateInfos(provider: SamlProviderRecord, now: Date): ReadonlyArra
 }
 
 /** What a reader is shown: the configuration, each certificate's fingerprint and validity, and the SP. */
-export function describeSamlProvider(provider: SamlProviderRecord, sp: SamlServiceProvider, now: Date): Record<string, unknown> {
+export function describeSamlProvider(
+  provider: SamlProviderRecord,
+  sp: SamlServiceProvider,
+  now: Date,
+): Record<string, unknown> {
   return {
     tenantId: provider.tenantId,
     idpEntityId: provider.idpEntityId,
@@ -163,7 +190,10 @@ function spKeysOf(provider: SamlProviderRecord, now: Date): Record<string, unkno
   return {
     signing: info(keys.spSigningCertificate),
     encryption: info(keys.spEncryptionCertificate),
-    previousEncryption: keys.spPreviousEncryptionCertificate === null ? null : info(keys.spPreviousEncryptionCertificate),
+    previousEncryption:
+      keys.spPreviousEncryptionCertificate === null
+        ? null
+        : info(keys.spPreviousEncryptionCertificate),
     generatedAt: keys.spKeysGeneratedAt,
   };
 }
@@ -178,7 +208,12 @@ function serviceProviderOf(sp: SamlServiceProvider, tenantId: string): Record<st
 }
 
 type Admitted =
-  | { readonly ok: true; readonly tenantId: string; readonly personId: string; readonly roles: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly tenantId: string;
+      readonly personId: string;
+      readonly roles: readonly string[];
+    }
   | { readonly ok: false; readonly output: HandlerOutput };
 
 function admit(ctx: SamlAdminRoutesContext, principal: ResolvedPrincipal | null): Admitted {
@@ -188,22 +223,34 @@ function admit(ctx: SamlAdminRoutesContext, principal: ResolvedPrincipal | null)
   }
   const personId = principalUserId(principal);
   if (personId === null) {
-    return { ok: false, output: refuse("principal_names_no_person", "only a person may configure single sign-on") };
+    return {
+      ok: false,
+      output: refuse("principal_names_no_person", "only a person may configure single sign-on"),
+    };
   }
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   const roles = [primaryRole, ...(secondaryRoles ?? [])];
   if (!roles.some((r) => ctx.adminRoles.has(r))) {
-    return { ok: false, output: refuse("forbidden", "configuring SAML needs a --saml-admin-role role") };
+    return {
+      ok: false,
+      output: refuse("forbidden", "configuring SAML needs a --saml-admin-role role"),
+    };
   }
   return { ok: true, tenantId, personId, roles };
 }
 
-async function record(ctx: SamlAdminRoutesContext, event: SamlAdminAuditEvent): Promise<HandlerOutput | null> {
+async function record(
+  ctx: SamlAdminRoutesContext,
+  event: SamlAdminAuditEvent,
+): Promise<HandlerOutput | null> {
   try {
     await ctx.audit(event);
     return null;
   } catch {
-    return refuse("unrecordable", "a workspace's identity provider cannot be changed while the change cannot be recorded");
+    return refuse(
+      "unrecordable",
+      "a workspace's identity provider cannot be changed while the change cannot be recorded",
+    );
   }
 }
 
@@ -222,30 +269,48 @@ function resolveIdp(body: z.infer<typeof PutBodySchema>, now: Date): ResolvedIdp
   let certificates: readonly string[];
   let sloUrlFromMetadata: string | null | undefined;
   if (body.metadataXml !== undefined) {
-    if (body.idpEntityId !== undefined || body.ssoUrl !== undefined || body.certificates !== undefined) {
-      return refuse("invalid_request", "send metadataXml, or idpEntityId, ssoUrl and certificates — not both");
+    if (
+      body.idpEntityId !== undefined ||
+      body.ssoUrl !== undefined ||
+      body.certificates !== undefined
+    ) {
+      return refuse(
+        "invalid_request",
+        "send metadataXml, or idpEntityId, ssoUrl and certificates — not both",
+      );
     }
     const parsed = parseSamlIdpMetadata(body.metadataXml);
     if (!parsed.ok) return refuse("metadata_unreadable", parsed.detail);
     ({ entityId: idpEntityId, ssoUrl, certificates } = parsed.metadata);
     sloUrlFromMetadata = parsed.metadata.sloUrl;
   } else {
-    if (body.idpEntityId === undefined || body.ssoUrl === undefined || body.certificates === undefined) {
-      return refuse("invalid_request", "send metadataXml, or all of idpEntityId, ssoUrl and certificates");
+    if (
+      body.idpEntityId === undefined ||
+      body.ssoUrl === undefined ||
+      body.certificates === undefined
+    ) {
+      return refuse(
+        "invalid_request",
+        "send metadataXml, or all of idpEntityId, ssoUrl and certificates",
+      );
     }
     idpEntityId = body.idpEntityId.trim();
     ssoUrl = body.ssoUrl;
     certificates = body.certificates;
   }
   if (!isAcceptableOidcUrl(ssoUrl)) {
-    return refuse("sso_url_not_acceptable", "the SSO URL must be an https URL (http only to a loopback host)");
+    return refuse(
+      "sso_url_not_acceptable",
+      "the SSO URL must be an https URL (http only to a loopback host)",
+    );
   }
   if (certificates.length > 8) return refuse("invalid_request", "at most 8 signing certificates");
   const ders: string[] = [];
   const infos: SamlCertificateInfo[] = [];
   for (const [i, c] of certificates.entries()) {
     const parsed = parseSamlCertificate(c, now);
-    if (!parsed.ok) return refuse("certificate_unusable", `certificate ${(i + 1).toString()}: ${parsed.detail}`);
+    if (!parsed.ok)
+      return refuse("certificate_unusable", `certificate ${(i + 1).toString()}: ${parsed.detail}`);
     if (!ders.includes(parsed.info.der)) {
       ders.push(parsed.info.der);
       infos.push(parsed.info);
@@ -259,7 +324,8 @@ function buildGetHandler(ctx: SamlAdminRoutesContext, now: () => Date): Handler 
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
     const provider = await ctx.providers.get(a.tenantId);
-    if (provider === null) return refuse("provider_absent", "this workspace has no SAML identity provider");
+    if (provider === null)
+      return refuse("provider_absent", "this workspace has no SAML identity provider");
     return json(200, describeSamlProvider(provider, ctx.sp, now()));
   };
 }
@@ -286,7 +352,8 @@ function buildPutHandler(ctx: SamlAdminRoutesContext, now: () => Date): Handler 
     const existing = await ctx.providers.get(a.tenantId);
     const enabled = parsed.data.enabled ?? true;
     // Omitted keeps what was stored, so an older client's PUT cannot quietly drop either setting.
-    const requireEncryptedAssertions = parsed.data.requireEncryptedAssertions ?? existing?.requireEncryptedAssertions ?? false;
+    const requireEncryptedAssertions =
+      parsed.data.requireEncryptedAssertions ?? existing?.requireEncryptedAssertions ?? false;
     if (requireEncryptedAssertions && existing?.spKeys == null) {
       return refuse(
         "encryption_key_absent",
@@ -294,9 +361,16 @@ function buildPutHandler(ctx: SamlAdminRoutesContext, now: () => Date): Handler 
       );
     }
     const sloUrl =
-      parsed.data.sloUrl !== undefined ? parsed.data.sloUrl : idp.sloUrlFromMetadata !== undefined ? idp.sloUrlFromMetadata : (existing?.sloUrl ?? null);
+      parsed.data.sloUrl !== undefined
+        ? parsed.data.sloUrl
+        : idp.sloUrlFromMetadata !== undefined
+          ? idp.sloUrlFromMetadata
+          : (existing?.sloUrl ?? null);
     if (sloUrl !== null && !isAcceptableOidcUrl(sloUrl)) {
-      return refuse("slo_url_not_acceptable", "the logout URL must be an https URL (http only to a loopback host)");
+      return refuse(
+        "slo_url_not_acceptable",
+        "the logout URL must be an https URL (http only to a loopback host)",
+      );
     }
     const refused = await record(ctx, {
       operation: SAML_PROVIDER_SET_OPERATION,
@@ -335,7 +409,8 @@ function buildDeleteHandler(ctx: SamlAdminRoutesContext): Handler {
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
     const existing = await ctx.providers.get(a.tenantId);
-    if (existing === null) return refuse("provider_absent", "this workspace has no SAML identity provider");
+    if (existing === null)
+      return refuse("provider_absent", "this workspace has no SAML identity provider");
     const refused = await record(ctx, {
       operation: SAML_PROVIDER_REMOVED_OPERATION,
       tenantId: a.tenantId,
@@ -354,10 +429,14 @@ function buildGenerateKeysHandler(ctx: SamlAdminRoutesContext, now: () => Date):
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
     if (ctx.keySealing === null) {
-      return refuse("keys_unavailable", "this deployment holds no SAML_SSO_SECRET, so service-provider keys cannot be sealed");
+      return refuse(
+        "keys_unavailable",
+        "this deployment holds no SAML_SSO_SECRET, so service-provider keys cannot be sealed",
+      );
     }
     const existing = await ctx.providers.get(a.tenantId);
-    if (existing === null) return refuse("provider_absent", "configure the identity provider before generating keys");
+    if (existing === null)
+      return refuse("provider_absent", "configure the identity provider before generating keys");
     const at = now();
     const generate = ctx.generateCredential ?? generateSamlServiceProviderCredential;
     // Two keys rather than one: an identity provider rejecting one use should not cost the other, and
@@ -378,12 +457,23 @@ function buildGenerateKeysHandler(ctx: SamlAdminRoutesContext, now: () => Date):
     if (refused !== null) return refused;
     const stored = await ctx.providers.setSpKeys(a.tenantId, {
       spSigningCertificate: signing.certificate,
-      spSigningKeySealed: sealSpPrivateKey(ctx.keySealing, a.tenantId, "signing", signing.privateKeyPem),
+      spSigningKeySealed: sealSpPrivateKey(
+        ctx.keySealing,
+        a.tenantId,
+        "signing",
+        signing.privateKeyPem,
+      ),
       spEncryptionCertificate: encryption.certificate,
-      spEncryptionKeySealed: sealSpPrivateKey(ctx.keySealing, a.tenantId, "encryption", encryption.privateKeyPem),
+      spEncryptionKeySealed: sealSpPrivateKey(
+        ctx.keySealing,
+        a.tenantId,
+        "encryption",
+        encryption.privateKeyPem,
+      ),
       updatedBy: a.personId,
     });
-    if (stored === null) return refuse("provider_absent", "this workspace's identity provider was removed meanwhile");
+    if (stored === null)
+      return refuse("provider_absent", "this workspace's identity provider was removed meanwhile");
     return json(200, describeSamlProvider(stored, ctx.sp, now()));
   };
 }
@@ -393,9 +483,11 @@ function buildRetirePreviousHandler(ctx: SamlAdminRoutesContext, now: () => Date
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
     const existing = await ctx.providers.get(a.tenantId);
-    if (existing === null) return refuse("provider_absent", "this workspace has no SAML identity provider");
+    if (existing === null)
+      return refuse("provider_absent", "this workspace has no SAML identity provider");
     const previous = existing.spKeys?.spPreviousEncryptionCertificate ?? null;
-    if (previous === null) return refuse("previous_key_absent", "there is no previous encryption key to retire");
+    if (previous === null)
+      return refuse("previous_key_absent", "there is no previous encryption key to retire");
     const refused = await record(ctx, {
       operation: SAML_SP_KEY_RETIRED_OPERATION,
       tenantId: a.tenantId,
@@ -405,7 +497,8 @@ function buildRetirePreviousHandler(ctx: SamlAdminRoutesContext, now: () => Date
     });
     if (refused !== null) return refused;
     const stored = await ctx.providers.retirePreviousEncryptionKey(a.tenantId, a.personId);
-    if (stored === null) return refuse("provider_absent", "this workspace's identity provider was removed meanwhile");
+    if (stored === null)
+      return refuse("provider_absent", "this workspace's identity provider was removed meanwhile");
     return json(200, describeSamlProvider(stored, ctx.sp, now()));
   };
 }
@@ -424,7 +517,11 @@ function fingerprintOf(der: string, now: Date): string | null {
   return parsed.ok ? parsed.info.sha256Fingerprint : null;
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: readonly string[]): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: readonly string[],
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((value) => ({ kind: "literal", value }));
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -453,14 +550,24 @@ export function buildSamlAdminRoutes(ctx: SamlAdminRoutesContext): readonly Extr
   return [
     { route: route("admin.saml_provider.read", "GET", BASE), handler: buildGetHandler(ctx, now) },
     { route: route("admin.saml_provider.set", "PUT", BASE), handler: buildPutHandler(ctx, now) },
-    { route: route("admin.saml_provider.remove", "DELETE", BASE), handler: buildDeleteHandler(ctx) },
+    {
+      route: route("admin.saml_provider.remove", "DELETE", BASE),
+      handler: buildDeleteHandler(ctx),
+    },
     {
       route: route("admin.saml_provider.service_provider", "GET", [...BASE, "service-provider"]),
       handler: buildServiceProviderHandler(ctx),
     },
-    { route: route("admin.saml_provider.sp_keys.generate", "POST", [...BASE, "sp-keys"]), handler: buildGenerateKeysHandler(ctx, now) },
     {
-      route: route("admin.saml_provider.sp_keys.retire_previous", "DELETE", [...BASE, "sp-keys", "previous"]),
+      route: route("admin.saml_provider.sp_keys.generate", "POST", [...BASE, "sp-keys"]),
+      handler: buildGenerateKeysHandler(ctx, now),
+    },
+    {
+      route: route("admin.saml_provider.sp_keys.retire_previous", "DELETE", [
+        ...BASE,
+        "sp-keys",
+        "previous",
+      ]),
       handler: buildRetirePreviousHandler(ctx, now),
     },
   ];

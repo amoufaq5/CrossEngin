@@ -6,7 +6,16 @@ import { ApiError } from "@/lib/request-failure";
 import { handleUnauthorized } from "@/lib/unauthorized";
 import { tr } from "@/lib/i18n";
 
-export const EINVOICE_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected", "submitted", "valid", "cancelled"] as const;
+export const EINVOICE_STATUSES = [
+  "pending",
+  "cleared",
+  "reported",
+  "accepted",
+  "rejected",
+  "submitted",
+  "valid",
+  "cancelled",
+] as const;
 export type EinvoiceStatus = (typeof EINVOICE_STATUSES)[number];
 
 export interface EinvoiceMessage {
@@ -41,7 +50,12 @@ export interface EinvoiceDocumentSummary {
 
 export interface EinvoiceInvoiceView {
   readonly invoiceId: string;
-  readonly unit: { readonly unitId: string; readonly jurisdiction: "SA" | "AE" | "EG"; readonly environment: string; readonly status: string } | null;
+  readonly unit: {
+    readonly unitId: string;
+    readonly jurisdiction: "SA" | "AE" | "EG";
+    readonly environment: string;
+    readonly status: string;
+  } | null;
   readonly live: EinvoiceDocumentSummary | null;
   readonly documents: readonly EinvoiceDocumentSummary[];
 }
@@ -66,7 +80,9 @@ export function einvoiceStatusLabel(status: EinvoiceStatus): string {
 }
 
 /** What each status means for the person, by kind: the one place the page explains the lifecycle. */
-export function statusSentence(doc: Pick<EinvoiceDocumentSummary, "kind" | "status" | "lastFailure">): string {
+export function statusSentence(
+  doc: Pick<EinvoiceDocumentSummary, "kind" | "status" | "lastFailure">,
+): string {
   switch (doc.status) {
     case "cleared":
       return tr("einvoicing.clearedSentence");
@@ -106,8 +122,19 @@ export function statusSentence(doc: Pick<EinvoiceDocumentSummary, "kind" | "stat
   }
 }
 
-async function call<T>(method: "GET" | "POST", path: string, body: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(path, { method, headers: { accept: "application/json", ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) });
+async function call<T>(
+  method: "GET" | "POST",
+  path: string,
+  body: Record<string, unknown> = {},
+): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: {
+      accept: "application/json",
+      ...(method === "POST" ? { "content-type": "application/json" } : {}),
+    },
+    ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
+  });
   if (!res.ok) {
     handleUnauthorized(res);
     throw new ApiError(res.status, await res.text().catch(() => ""));
@@ -119,7 +146,9 @@ export function einvoiceForInvoice(invoiceId: string): Promise<EinvoiceInvoiceVi
   return call("GET", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}`);
 }
 
-export function issueEinvoice(invoiceId: string): Promise<{ readonly sent: boolean; readonly document: EinvoiceDocumentSummary }> {
+export function issueEinvoice(
+  invoiceId: string,
+): Promise<{ readonly sent: boolean; readonly document: EinvoiceDocumentSummary }> {
   return call("POST", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}/issue`);
 }
 
@@ -130,8 +159,14 @@ export function issueEinvoice(invoiceId: string): Promise<{ readonly sent: boole
 export function cancelEinvoice(
   invoiceId: string,
   reason: string,
-): Promise<{ readonly voided: boolean; readonly voidRefusal?: string; readonly document: EinvoiceDocumentSummary }> {
-  return call("POST", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}/cancel`, { reason });
+): Promise<{
+  readonly voided: boolean;
+  readonly voidRefusal?: string;
+  readonly document: EinvoiceDocumentSummary;
+}> {
+  return call("POST", `/api/v1/einvoicing/invoices/${encodeURIComponent(invoiceId)}/cancel`, {
+    reason,
+  });
 }
 
 /** ETA's public portal, where a valid document can be opened by its share link (ADR-0545). */
@@ -141,7 +176,10 @@ const ETA_PORTAL: Readonly<Record<string, string>> = {
 };
 
 /** The document's share link on ETA's portal, or null until ETA has assigned its identifiers. */
-export function etaShareHref(doc: Pick<EinvoiceDocumentSummary, "authorityUuid" | "authorityLongId">, environment: string): string | null {
+export function etaShareHref(
+  doc: Pick<EinvoiceDocumentSummary, "authorityUuid" | "authorityLongId">,
+  environment: string,
+): string | null {
   const portal = ETA_PORTAL[environment];
   if (portal === undefined || doc.authorityUuid == null || doc.authorityLongId == null) return null;
   return `${portal}/documents/${encodeURIComponent(doc.authorityUuid)}/share/${encodeURIComponent(doc.authorityLongId)}`;

@@ -204,9 +204,12 @@ function int(v: unknown, what: string): number {
 
 export function rowToEndpoint(row: WebhookEndpointRow): WebhookEndpoint {
   const kind = text(row.kind, "kind");
-  if (!(INTEGRATION_ENDPOINT_KINDS as readonly string[]).includes(kind)) throw new IntegrationRowUnreadable(`kind ${kind} is not one this binary knows`);
-  if (!Array.isArray(row.events) || row.events.some((e) => typeof e !== "string")) throw new IntegrationRowUnreadable("events is not a list of names");
-  if (typeof row.enabled !== "boolean") throw new IntegrationRowUnreadable("enabled is not a boolean");
+  if (!(INTEGRATION_ENDPOINT_KINDS as readonly string[]).includes(kind))
+    throw new IntegrationRowUnreadable(`kind ${kind} is not one this binary knows`);
+  if (!Array.isArray(row.events) || row.events.some((e) => typeof e !== "string"))
+    throw new IntegrationRowUnreadable("events is not a list of names");
+  if (typeof row.enabled !== "boolean")
+    throw new IntegrationRowUnreadable("enabled is not a boolean");
   return {
     endpointId: text(row.endpoint_id, "endpoint_id"),
     tenantId: text(row.tenant_id, "tenant_id"),
@@ -233,9 +236,12 @@ export function rowToEndpoint(row: WebhookEndpointRow): WebhookEndpoint {
 
 export function rowToDelivery(row: WebhookDeliveryRow): WebhookDelivery {
   const status = text(row.status, "status");
-  if (!(WEBHOOK_DELIVERY_STATUSES as readonly string[]).includes(status)) throw new IntegrationRowUnreadable(`status ${status} is not one this binary knows`);
-  if (row.payload === null || typeof row.payload !== "object" || Array.isArray(row.payload)) throw new IntegrationRowUnreadable("payload is not an object");
-  if (typeof row.is_test !== "boolean") throw new IntegrationRowUnreadable("is_test is not a boolean");
+  if (!(WEBHOOK_DELIVERY_STATUSES as readonly string[]).includes(status))
+    throw new IntegrationRowUnreadable(`status ${status} is not one this binary knows`);
+  if (row.payload === null || typeof row.payload !== "object" || Array.isArray(row.payload))
+    throw new IntegrationRowUnreadable("payload is not an object");
+  if (typeof row.is_test !== "boolean")
+    throw new IntegrationRowUnreadable("is_test is not a boolean");
   return {
     deliveryId: text(row.delivery_id, "delivery_id"),
     tenantId: text(row.tenant_id, "tenant_id"),
@@ -251,7 +257,10 @@ export function rowToDelivery(row: WebhookDeliveryRow): WebhookDelivery {
     status: status as WebhookDeliveryStatus,
     attempt: int(row.attempt, "attempt"),
     maxAttempts: int(row.max_attempts, "max_attempts"),
-    responseStatus: row.response_status === null || row.response_status === undefined ? null : int(row.response_status, "response_status"),
+    responseStatus:
+      row.response_status === null || row.response_status === undefined
+        ? null
+        : int(row.response_status, "response_status"),
     createdAt: instant(row.created_at, "created_at"),
     deliveredAt: isoInstant(row.delivered_at),
     failedAt: isoInstant(row.failed_at),
@@ -262,7 +271,8 @@ export function rowToDelivery(row: WebhookDeliveryRow): WebhookDelivery {
 }
 
 /** A per-tenant transaction lock, so two drainers' claims take turns. */
-const CLAIM_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('crossengin.webhook-drain:' || $1, 0))";
+const CLAIM_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtextextended('crossengin.webhook-drain:' || $1, 0))";
 
 export class PostgresIntegrationStore {
   private readonly endpoints: string;
@@ -273,10 +283,14 @@ export class PostgresIntegrationStore {
 
   constructor(
     private readonly conn: PgConnection,
-    options: { readonly schema?: string; readonly onUnreadable?: (row: UnreadableRow) => void } = {},
+    options: {
+      readonly schema?: string;
+      readonly onUnreadable?: (row: UnreadableRow) => void;
+    } = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.endpoints = `${schema}.webhook_endpoints`;
     this.deliveries = `${schema}.webhook_deliveries`;
     this.tenants = `${schema}.tenants`;
@@ -318,7 +332,12 @@ export class PostgresIntegrationStore {
         [tenantId],
       ),
     );
-    return readRows(r.rows, rowToEndpoint, (row) => textIdentity(row, "endpoint_id"), this.onUnreadable);
+    return readRows(
+      r.rows,
+      rowToEndpoint,
+      (row) => textIdentity(row, "endpoint_id"),
+      this.onUnreadable,
+    );
   }
 
   async endpoint(tenantId: string, endpointId: string): Promise<WebhookEndpoint | null> {
@@ -332,7 +351,11 @@ export class PostgresIntegrationStore {
     });
   }
 
-  async patchEndpoint(tenantId: string, endpointId: string, patch: WebhookEndpointPatch): Promise<WebhookEndpoint | null> {
+  async patchEndpoint(
+    tenantId: string,
+    endpointId: string,
+    patch: WebhookEndpointPatch,
+  ): Promise<WebhookEndpoint | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<WebhookEndpointRow>(
         `UPDATE ${this.endpoints}
@@ -364,7 +387,11 @@ export class PostgresIntegrationStore {
   async rotateSecret(
     tenantId: string,
     endpointId: string,
-    rotation: { readonly secretSealed: string; readonly signingSecretSha256: string; readonly previousSecretUntil: string },
+    rotation: {
+      readonly secretSealed: string;
+      readonly signingSecretSha256: string;
+      readonly previousSecretUntil: string;
+    },
   ): Promise<WebhookEndpoint | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<WebhookEndpointRow>(
@@ -373,7 +400,13 @@ export class PostgresIntegrationStore {
                 secret_sealed = $3, signing_secret_sha256 = $4, secret_rotated_at = now(), updated_at = now()
           WHERE tenant_id = $1::uuid AND endpoint_id = $2 AND kind = 'webhook'
           RETURNING ${ENDPOINT_COLUMNS}`,
-        [tenantId, endpointId, rotation.secretSealed, rotation.signingSecretSha256, rotation.previousSecretUntil],
+        [
+          tenantId,
+          endpointId,
+          rotation.secretSealed,
+          rotation.signingSecretSha256,
+          rotation.previousSecretUntil,
+        ],
       );
       const row = r.rows[0];
       return row === undefined ? null : rowToEndpoint(row);
@@ -383,8 +416,14 @@ export class PostgresIntegrationStore {
   /** Removes the endpoint and its deliveries' outbox rows; the delivery log for it goes with it. */
   async deleteEndpoint(tenantId: string, endpointId: string): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      await tx.query(`DELETE FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND endpoint_id = $2`, [tenantId, endpointId]);
-      const r = await tx.query(`DELETE FROM ${this.endpoints} WHERE tenant_id = $1::uuid AND endpoint_id = $2`, [tenantId, endpointId]);
+      await tx.query(
+        `DELETE FROM ${this.deliveries} WHERE tenant_id = $1::uuid AND endpoint_id = $2`,
+        [tenantId, endpointId],
+      );
+      const r = await tx.query(
+        `DELETE FROM ${this.endpoints} WHERE tenant_id = $1::uuid AND endpoint_id = $2`,
+        [tenantId, endpointId],
+      );
       return (r.rowCount ?? 0) > 0;
     });
   }
@@ -393,7 +432,11 @@ export class PostgresIntegrationStore {
    * The enabled endpoints subscribed to `event`, read in the caller's transaction when given, so the
    * fan-out decides from the same snapshot the write commits in.
    */
-  async subscribers(tenantId: string, event: string, tx: PgConnection | undefined): Promise<readonly WebhookEndpoint[]> {
+  async subscribers(
+    tenantId: string,
+    event: string,
+    tx: PgConnection | undefined,
+  ): Promise<readonly WebhookEndpoint[]> {
     const read = async (c: PgConnection): Promise<readonly WebhookEndpoint[]> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
       const r = await c.query<WebhookEndpointRow>(
@@ -402,12 +445,21 @@ export class PostgresIntegrationStore {
           ORDER BY endpoint_id`,
         [tenantId, event],
       );
-      return readRows(r.rows, rowToEndpoint, (row) => textIdentity(row, "endpoint_id"), this.onUnreadable);
+      return readRows(
+        r.rows,
+        rowToEndpoint,
+        (row) => textIdentity(row, "endpoint_id"),
+        this.onUnreadable,
+      );
     };
     return tx !== undefined ? read(tx) : withTenantContext(this.conn, tenantId, read);
   }
 
-  async enqueue(rows: readonly WebhookDeliveryInsert[], tenantId: string, tx: PgConnection | undefined): Promise<number> {
+  async enqueue(
+    rows: readonly WebhookDeliveryInsert[],
+    tenantId: string,
+    tx: PgConnection | undefined,
+  ): Promise<number> {
     if (rows.length === 0) return 0;
     const write = async (c: PgConnection): Promise<number> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
@@ -472,7 +524,11 @@ export class PostgresIntegrationStore {
    * A fresh token and a lease; the per-tenant lock makes two claims, and a claim and an outcome being
    * recorded, take turns, so the hold always reads what the other committed.
    */
-  async claimDue(tenantId: string, limit: number, leaseMs: number): Promise<readonly WebhookClaim[]> {
+  async claimDue(
+    tenantId: string,
+    limit: number,
+    leaseMs: number,
+  ): Promise<readonly WebhookClaim[]> {
     const claimToken = randomBytes(16).toString("hex");
     const r = await withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(CLAIM_LOCK_SQL, [tenantId]);
@@ -498,10 +554,23 @@ export class PostgresIntegrationStore {
         [tenantId, claimToken, leaseMs, limit],
       );
     });
-    const deliveries = readRows(r.rows, rowToDelivery, (row) => textIdentity(row, "delivery_id"), this.onUnreadable);
+    const deliveries = readRows(
+      r.rows,
+      rowToDelivery,
+      (row) => textIdentity(row, "delivery_id"),
+      this.onUnreadable,
+    );
     return deliveries
       .slice()
-      .sort((a, b) => (a.createdAt === b.createdAt ? (a.deliveryId < b.deliveryId ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
+      .sort((a, b) =>
+        a.createdAt === b.createdAt
+          ? a.deliveryId < b.deliveryId
+            ? -1
+            : 1
+          : a.createdAt < b.createdAt
+            ? -1
+            : 1,
+      )
       .map((delivery) => ({ delivery, claimToken }));
   }
 
@@ -511,7 +580,11 @@ export class PostgresIntegrationStore {
    * returns to what it was (`pending` before its first attempt, `retrying` after). Guarded by the claim
    * token, so a row another drainer has since taken is not touched.
    */
-  async releaseClaims(tenantId: string, deliveryIds: readonly string[], claimToken: string): Promise<number> {
+  async releaseClaims(
+    tenantId: string,
+    deliveryIds: readonly string[],
+    claimToken: string,
+  ): Promise<number> {
     if (deliveryIds.length === 0) return 0;
     return withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(CLAIM_LOCK_SQL, [tenantId]);
@@ -553,7 +626,12 @@ export class PostgresIntegrationStore {
    * Records what an attempt ended as, guarded by the claim token — a drainer whose lease lapsed and
    * whose row another took does not overwrite it — and moves the endpoint's health with it.
    */
-  async recordOutcome(tenantId: string, deliveryId: string, claimToken: string, outcome: WebhookDeliveryOutcome): Promise<boolean> {
+  async recordOutcome(
+    tenantId: string,
+    deliveryId: string,
+    claimToken: string,
+    outcome: WebhookDeliveryOutcome,
+  ): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(CLAIM_LOCK_SQL, [tenantId]);
       const attempted = outcome.status !== "dropped";
@@ -603,7 +681,11 @@ export class PostgresIntegrationStore {
   }
 
   /** The delivery log for one endpoint, newest first. */
-  async deliveriesOf(tenantId: string, endpointId: string, limit: number): Promise<readonly WebhookDelivery[]> {
+  async deliveriesOf(
+    tenantId: string,
+    endpointId: string,
+    limit: number,
+  ): Promise<readonly WebhookDelivery[]> {
     const r = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query<WebhookDeliveryRow>(
         `SELECT ${DELIVERY_COLUMNS} FROM ${this.deliveries}
@@ -612,7 +694,12 @@ export class PostgresIntegrationStore {
         [tenantId, endpointId, limit],
       ),
     );
-    return readRows(r.rows, rowToDelivery, (row) => textIdentity(row, "delivery_id"), this.onUnreadable);
+    return readRows(
+      r.rows,
+      rowToDelivery,
+      (row) => textIdentity(row, "delivery_id"),
+      this.onUnreadable,
+    );
   }
 
   /** Queues a failed or dropped delivery again, from attempt zero. */
@@ -636,7 +723,10 @@ export class PostgresIntegrationStore {
    * the confined role; each tenant's outbox is then read under its own context.
    */
   async tenantIds(): Promise<readonly string[]> {
-    const r = await this.conn.query<{ id: unknown }>(`SELECT id FROM ${this.tenants} ORDER BY id`, []);
+    const r = await this.conn.query<{ id: unknown }>(
+      `SELECT id FROM ${this.tenants} ORDER BY id`,
+      [],
+    );
     return r.rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
   }
 }

@@ -1,4 +1,12 @@
-import { createHash, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify, X509Certificate, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  X509Certificate,
+  type KeyObject,
+} from "node:crypto";
 
 import {
   bitString,
@@ -81,10 +89,14 @@ function setOf(items: readonly Der[]): Der {
   return set(...[...items].sort(compareBytes));
 }
 
-const sha256 = (b: Uint8Array): Uint8Array => new Uint8Array(createHash("sha256").update(b).digest());
+const sha256 = (b: Uint8Array): Uint8Array =>
+  new Uint8Array(createHash("sha256").update(b).digest());
 
 /** The certificate's issuer Name and serial INTEGER, as DER, read from its TBSCertificate. */
-function issuerAndSerial(certDer: Uint8Array): { readonly issuer: DerNode; readonly serial: DerNode } {
+function issuerAndSerial(certDer: Uint8Array): {
+  readonly issuer: DerNode;
+  readonly serial: DerNode;
+} {
   const tbs = children(readTlv(certDer).node)[0];
   if (tbs === undefined) throw new Error("not an X.509 certificate");
   const f = children(tbs);
@@ -106,14 +118,21 @@ export interface EtaSigningMaterial {
  * The CAdES-BES signature over `canonical` (ETA's canonical string), base64 — the value of the
  * document's `signatures[I].value`. Software signer: the key is in this process.
  */
-export function signEtaCades(canonical: string, material: EtaSigningMaterial, signingTime: Date): string {
+export function signEtaCades(
+  canonical: string,
+  material: EtaSigningMaterial,
+  signingTime: Date,
+): string {
   const content = new TextEncoder().encode(canonical);
   const cert = material.certificate;
   const { issuer, serial } = issuerAndSerial(cert);
   const sha256Alg = sequence(oid(OID.sha256));
   // ESSCertIDv2: hashAlgorithm omitted (its DEFAULT is SHA-256), certHash, and IssuerSerial —
   // GeneralNames holding the issuer as a directoryName ([4] EXPLICIT Name), then the serial.
-  const essCertIdV2 = sequence(octetString(sha256(cert)), sequence(sequence(contextConstructed(4, issuer.raw)), serial.raw));
+  const essCertIdV2 = sequence(
+    octetString(sha256(cert)),
+    sequence(sequence(contextConstructed(4, issuer.raw)), serial.raw),
+  );
   const attributes: Der[] = [
     sequence(oid(OID.contentType), set(oid(OID.digestedData))),
     sequence(oid(OID.signingTime), set(utcTime(signingTime))),
@@ -210,26 +229,30 @@ export function verifyEtaCades(cadesBase64: string, canonical: string): EtaCades
   try {
     const der = new Uint8Array(Buffer.from(cadesBase64, "base64"));
     const [ctype, explicit] = children(readTlv(der).node);
-    if (ctype === undefined || oidText(ctype) !== OID.signedData || explicit === undefined) throw new Error("not a CMS SignedData");
+    if (ctype === undefined || oidText(ctype) !== OID.signedData || explicit === undefined)
+      throw new Error("not a CMS SignedData");
     const sd = children(explicit)[0];
     if (sd === undefined) throw new Error("not a CMS SignedData");
     const parts = children(sd);
     const encap = parts[2];
-    if (encap === undefined || oidText(children(encap)[0]!) !== OID.digestedData) problems.push("encapsulated_content_type");
+    if (encap === undefined || oidText(children(encap)[0]!) !== OID.digestedData)
+      problems.push("encapsulated_content_type");
     if (encap !== undefined && children(encap).length > 1) problems.push("content_not_detached");
     const certs = parts.find((p) => p.tag === 0xa0);
     const certNode = certs !== undefined ? children(certs)[0] : undefined;
     if (certNode === undefined) throw new Error("no certificate");
     certificate = Buffer.from(certNode.raw).toString("base64");
     const subject = subjectOf(certNode.raw);
-    organizationIdentifier = subject !== null ? nameAttribute(subject, OID.organizationIdentifier) : null;
+    organizationIdentifier =
+      subject !== null ? nameAttribute(subject, OID.organizationIdentifier) : null;
     const signerInfos = parts[parts.length - 1];
     const si = signerInfos !== undefined ? children(signerInfos)[0] : undefined;
     if (si === undefined) throw new Error("no signer");
     const siParts = children(si);
     const attrs = siParts.find((p) => p.tag === 0xa0);
     const sig = siParts[siParts.length - 1];
-    if (attrs === undefined || sig === undefined || sig.tag !== 0x04) throw new Error("no signed attributes");
+    if (attrs === undefined || sig === undefined || sig.tag !== 0x04)
+      throw new Error("no signed attributes");
     let digestOk = false;
     let hasSigningCertificate = false;
     for (const attr of children(attrs)) {
@@ -238,21 +261,39 @@ export function verifyEtaCades(cadesBase64: string, canonical: string): EtaCades
       const t = oidText(type);
       const first = children(values)[0];
       if (t === OID.messageDigest && first !== undefined) {
-        digestOk = Buffer.from(first.content).equals(Buffer.from(sha256(new TextEncoder().encode(canonical))));
+        digestOk = Buffer.from(first.content).equals(
+          Buffer.from(sha256(new TextEncoder().encode(canonical))),
+        );
       }
-      if (t === OID.signingTime && first !== undefined) signingTime = new TextDecoder().decode(first.content);
+      if (t === OID.signingTime && first !== undefined)
+        signingTime = new TextDecoder().decode(first.content);
       if (t === OID.signingCertificateV2) hasSigningCertificate = true;
     }
     if (!digestOk) problems.push("message_digest_mismatch");
     if (!hasSigningCertificate) problems.push("signing_certificate_v2_absent");
     const toVerify = concat(Uint8Array.of(0x31), attrs.raw.subarray(1));
-    const key = createPublicKey(new X509Certificate(Buffer.from(certNode.raw)).publicKey.export({ format: "pem", type: "spki" }));
+    const key = createPublicKey(
+      new X509Certificate(Buffer.from(certNode.raw)).publicKey.export({
+        format: "pem",
+        type: "spki",
+      }),
+    );
     if (!cryptoVerify("sha256", toVerify, key, sig.content)) problems.push("signature_invalid");
   } catch (err) {
     problems.push(`structure: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const rin = organizationIdentifier !== null ? (/^VATEG-([0-9]{9})$/.exec(organizationIdentifier)?.[1] ?? null) : null;
-  return { valid: problems.length === 0, problems, certificate, organizationIdentifier, registrationNumber: rin, signingTime };
+  const rin =
+    organizationIdentifier !== null
+      ? (/^VATEG-([0-9]{9})$/.exec(organizationIdentifier)?.[1] ?? null)
+      : null;
+  return {
+    valid: problems.length === 0,
+    problems,
+    certificate,
+    organizationIdentifier,
+    registrationNumber: rin,
+    signingTime,
+  };
 }
 
 /**
@@ -260,7 +301,10 @@ export function verifyEtaCades(cadesBase64: string, canonical: string): EtaCades
  * approved Egyptian eSeal does. ETA would refuse it (no Egyptian CA issued it); it exists so the
  * signing, the verification and the local fake can be exercised without a token.
  */
-export function createTestEtaSigner(rin: string, commonName = "CrossEngin Test eSeal"): EtaSigningMaterial & { readonly privateKeyPem: string; readonly certificateBase64: string } {
+export function createTestEtaSigner(
+  rin: string,
+  commonName = "CrossEngin Test eSeal",
+): EtaSigningMaterial & { readonly privateKeyPem: string; readonly certificateBase64: string } {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const spki = new Uint8Array(publicKey.export({ format: "der", type: "spki" }));
   const name = sequence(

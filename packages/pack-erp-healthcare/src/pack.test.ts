@@ -90,9 +90,13 @@ describe("buildErpHealthcarePack — resolved against core", () => {
       registry: coreRegistry(),
     });
     const coreRoles = new Set(Object.keys(buildErpCorePack().roles ?? {}));
-    const own = Object.keys(resolved.roles ?? {}).filter((r) => !coreRoles.has(r)).sort();
+    const own = Object.keys(resolved.roles ?? {})
+      .filter((r) => !coreRoles.has(r))
+      .sort();
     expect(own).toEqual(["clinical_admin", "clinician", "front_desk", "hipaa_auditor"]);
-    expect(Object.keys(resolved.roles ?? {})).toEqual(expect.arrayContaining(["erp_admin", "controller"]));
+    expect(Object.keys(resolved.roles ?? {})).toEqual(
+      expect.arrayContaining(["erp_admin", "controller"]),
+    );
   });
 
   it("concatenates relations across packs (core + 4 healthcare)", async () => {
@@ -107,7 +111,9 @@ describe("buildErpHealthcarePack — resolved against core", () => {
       registry: coreRegistry(),
     });
     const coreWf = new Set(Object.keys(buildErpCorePack().workflows ?? {}));
-    const own = Object.keys(resolved.workflows ?? {}).filter((w) => !coreWf.has(w)).sort();
+    const own = Object.keys(resolved.workflows ?? {})
+      .filter((w) => !coreWf.has(w))
+      .sort();
     expect(own).toEqual(["encounter_lifecycle"]);
     expect(Object.keys(resolved.workflows ?? {})).toContain("invoice_lifecycle");
   });
@@ -145,17 +151,17 @@ describe("buildErpHealthcarePack — resolved against core", () => {
   });
 
   it("throws when the parent pack is missing from the registry", async () => {
-    const empty: ManifestRegistry = { async getManifest() { return null; } };
-    await expect(
-      resolveManifest(buildErpHealthcarePack(), { registry: empty }),
-    ).rejects.toThrow();
+    const empty: ManifestRegistry = {
+      async getManifest() {
+        return null;
+      },
+    };
+    await expect(resolveManifest(buildErpHealthcarePack(), { registry: empty })).rejects.toThrow();
   });
 });
 
 describe("buildErpHealthcarePack — determinism", () => {
   it("hashes identically across two builds", () => {
-    expect(manifestHash(buildErpHealthcarePack())).toBe(
-      manifestHash(buildErpHealthcarePack()),
-    );
+    expect(manifestHash(buildErpHealthcarePack())).toBe(manifestHash(buildErpHealthcarePack()));
   });
 });

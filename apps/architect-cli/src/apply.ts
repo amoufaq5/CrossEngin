@@ -1,8 +1,4 @@
-import {
-  emitMetaBootstrapSql,
-  META_SCHEMA_NAME,
-  META_TABLES,
-} from "@crossengin/kernel/bootstrap";
+import { emitMetaBootstrapSql, META_SCHEMA_NAME, META_TABLES } from "@crossengin/kernel/bootstrap";
 import {
   MigrationApplier,
   applyFailures,
@@ -47,8 +43,10 @@ export const APPLY_FLAG_HELP: Readonly<Record<keyof typeof APPLY_FLAG_KINDS, str
   "dry-run": "print the full bootstrap SQL; connects to nothing",
   plan: "introspect the live schema and print the reconciliation plan, including what it will not close; applies nothing (its probe statements are rolled back), so it needs no --confirm",
   confirm: "required to execute against a database whose name looks like production",
-  "allow-loosening": "also DROP foreign keys the catalog no longer declares (said on stderr before anything runs)",
-  "lock-timeout-ms": "per-statement lock_timeout for the applier, and the probe's lock bound under --plan",
+  "allow-loosening":
+    "also DROP foreign keys the catalog no longer declares (said on stderr before anything runs)",
+  "lock-timeout-ms":
+    "per-statement lock_timeout for the applier, and the probe's lock bound under --plan",
   "statement-timeout-ms": "per-statement statement_timeout for the applier",
   "lock-retries": "how many times a statement that timed out on its lock is retried",
 };
@@ -88,7 +86,9 @@ export interface ApplyFlags {
  */
 export function readApplyFlags(
   command: ParsedCommand,
-): { readonly ok: true; readonly flags: ApplyFlags } | { readonly ok: false; readonly error: string } {
+):
+  | { readonly ok: true; readonly flags: ApplyFlags }
+  | { readonly ok: false; readonly error: string } {
   if (command.positional.length > 0) {
     return { ok: false, error: `unexpected argument '${command.positional[0]!}'` };
   }
@@ -135,10 +135,7 @@ export function readApplyFlags(
   };
 }
 
-export async function runApply(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runApply(command: ParsedCommand, ctx: RunContext): Promise<number> {
   if (command.flags.get("help") === true && !command.repeatedFlags.has("help")) {
     // Before anything is read or validated: asking for help must never run, or refuse to run, the
     // command it is asking about.
@@ -243,7 +240,9 @@ export async function runApply(
       report.preconditions.ok && report.failed === 0
         ? await planLiveReconciliation(conn, META_SCHEMA_NAME, META_TABLES, {
             ...(allowLoosening ? { allowLoosening: true } : {}),
-            ...(bounds.lockTimeoutMs === undefined ? {} : { probeLockTimeoutMs: bounds.lockTimeoutMs }),
+            ...(bounds.lockTimeoutMs === undefined
+              ? {}
+              : { probeLockTimeoutMs: bounds.lockTimeoutMs }),
           })
         : null;
     if (command.format === "json") {
@@ -346,6 +345,8 @@ function emitDryRun(io: IoStreams, command: ParsedCommand): number {
   for (const stmt of statements) {
     io.stdout.write(stmt + "\n");
   }
-  io.stdout.write(`-- ${statements.length.toString()} statement(s); ${META_TABLES.length.toString()} tables\n`);
+  io.stdout.write(
+    `-- ${statements.length.toString()} statement(s); ${META_TABLES.length.toString()} tables\n`,
+  );
   return 0;
 }

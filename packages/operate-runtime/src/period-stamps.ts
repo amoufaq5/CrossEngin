@@ -31,7 +31,8 @@ export function periodClosedAtWiring(manifest: Manifest): PeriodClosedAtWiring |
   if (entity === undefined) return null;
   const fields = new Set(resolvedFields(entity, manifest.traits ?? []).map((f) => f.name));
   if (!fields.has("closed_at")) return null;
-  const stateField = lifecycleStateField(manifest, entity.name) ?? (fields.has("status") ? "status" : null);
+  const stateField =
+    lifecycleStateField(manifest, entity.name) ?? (fields.has("status") ? "status" : null);
   if (stateField === null) return null;
   return { entity: entity.name, stateField, field: "closed_at" };
 }

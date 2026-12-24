@@ -229,13 +229,19 @@ describe("surveyUserFkReadiness", () => {
   });
 
   it("spells confdeltype out, so a log line says RESTRICT rather than 'r'", async () => {
-    const { conn } = fakeDb({ present: [NAMED], references: [{ tbl: "x", col: "y", on_delete: "r" }] });
+    const { conn } = fakeDb({
+      present: [NAMED],
+      references: [{ tbl: "x", col: "y", on_delete: "r" }],
+    });
     const report = await surveyUserFkReadiness(conn, [NAMED]);
     expect(report.references[0]?.onDelete).toBe("RESTRICT");
   });
 
   it("passes an unrecognised confdeltype through rather than inventing a word for it", async () => {
-    const { conn } = fakeDb({ present: [NAMED], references: [{ tbl: "x", col: "y", on_delete: "?" }] });
+    const { conn } = fakeDb({
+      present: [NAMED],
+      references: [{ tbl: "x", col: "y", on_delete: "?" }],
+    });
     const report = await surveyUserFkReadiness(conn, [NAMED]);
     expect(report.references[0]?.onDelete).toBe("?");
   });

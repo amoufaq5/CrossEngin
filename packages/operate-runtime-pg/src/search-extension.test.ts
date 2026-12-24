@@ -48,7 +48,8 @@ function mockConn(opts: {
         if (opts.probeThrows !== undefined) throw opts.probeThrows;
         return { rows: [{ installed: opts.extensionInstalled ?? true }], rowCount: 1 };
       }
-      if (text.includes("CREATE EXTENSION") && opts.createThrows !== undefined) throw opts.createThrows;
+      if (text.includes("CREATE EXTENSION") && opts.createThrows !== undefined)
+        throw opts.createThrows;
       if (text.includes("to_regprocedure")) {
         const body = created ? SEARCH_FUNCTION_BODY : (opts.functionBody ?? null);
         if (body === null) return { rows: [], rowCount: 0 };
@@ -90,7 +91,8 @@ function mockConn(opts: {
       if (text.includes("CREATE FUNCTION")) created = true;
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -98,8 +100,10 @@ function mockConn(opts: {
 }
 
 const TABLE = "public.employee";
-const pgError = (code: string, message = `pg ${code}`): Error => Object.assign(new Error(message), { code });
-const socketError = (errno: string): Error => Object.assign(new Error(`connect ${errno} 10.255.255.1:5432`), { code: errno });
+const pgError = (code: string, message = `pg ${code}`): Error =>
+  Object.assign(new Error(message), { code });
+const socketError = (errno: string): Error =>
+  Object.assign(new Error(`connect ${errno} 10.255.255.1:5432`), { code: errno });
 
 describe("isConnectionLevelError", () => {
   it("answers true for a socket failure, a TLS failure and the server's own connection classes", () => {
@@ -108,7 +112,9 @@ describe("isConnectionLevelError", () => {
     // Five characters, so the SQLSTATE shape test alone would read these as the database answering.
     expect(isConnectionLevelError(socketError("EPIPE"))).toBe(true);
     expect(isConnectionLevelError(socketError("EPERM"))).toBe(true);
-    expect(isConnectionLevelError(new Error("The server does not support SSL connections"))).toBe(true);
+    expect(isConnectionLevelError(new Error("The server does not support SSL connections"))).toBe(
+      true,
+    );
     expect(isConnectionLevelError(pgError("08006"))).toBe(true);
     expect(isConnectionLevelError(pgError("57P01"))).toBe(true);
     expect(isConnectionLevelError(pgError("57P03"))).toBe(true);
@@ -135,7 +141,10 @@ describe("ensureSearchExtension — ordering", () => {
   });
 
   it("probes the extension rather than inferring presence from the CREATE's own result", async () => {
-    const { conn, sql } = mockConn({ extensionInstalled: true, functionBody: SEARCH_FUNCTION_BODY });
+    const { conn, sql } = mockConn({
+      extensionInstalled: true,
+      functionBody: SEARCH_FUNCTION_BODY,
+    });
     const result = await ensureSearchExtension(conn, TABLE);
     expect(result.outcome).toBe("present");
     expect(sql.some((s) => s.includes("CREATE EXTENSION"))).toBe(false);
@@ -156,7 +165,10 @@ describe("ensureSearchExtension — ordering", () => {
 
 describe("ensureSearchExtension — what it reports", () => {
   it("carries all three facts on one result, so the binary need not know how many there are", async () => {
-    const { conn } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, indexNames: ["employee_x_trgm"] });
+    const { conn } = mockConn({
+      functionBody: SEARCH_FUNCTION_BODY,
+      indexNames: ["employee_x_trgm"],
+    });
     const result = await ensureSearchExtension(conn, TABLE);
     expect(result.outcome).toBe("present");
     expect(result.searchFunction.state).toBe("matches");
@@ -186,7 +198,9 @@ describe("ensureSearchExtension — what it reports", () => {
 
   it("reports a missing dictionary rather than claiming the function works", async () => {
     const { conn } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, dictionaryPresent: false });
-    expect((await ensureSearchExtension(conn, TABLE)).searchFunction.state).toBe("dictionary_absent");
+    expect((await ensureSearchExtension(conn, TABLE)).searchFunction.state).toBe(
+      "dictionary_absent",
+    );
   });
 });
 
@@ -211,7 +225,12 @@ describe("searchExtensionLine", () => {
 
   it("adds the superseded line only when there is one", () => {
     const lines = searchExtensionLine(
-      result({ supersededIndexes: { indexes: [{ schema: "public", table: "e", index: "e_x_trgm" }], detail: null } }),
+      result({
+        supersededIndexes: {
+          indexes: [{ schema: "public", table: "e", index: "e_x_trgm" }],
+          detail: null,
+        },
+      }),
       "pg-columns",
     ).split("\n");
     expect(lines).toHaveLength(3);
@@ -222,7 +241,11 @@ describe("searchExtensionLine", () => {
     // The two are separate facts with separate remedies, and reporting only the first would leave
     // an operator who fixed their privileges unable to see whether the wrapper then landed.
     const line = searchExtensionLine(
-      result({ outcome: "refused", detail: "permission denied", searchFunction: { state: "absent", detail: null } }),
+      result({
+        outcome: "refused",
+        detail: "permission denied",
+        searchFunction: { state: "absent", detail: null },
+      }),
       "pg-columns",
     );
     expect(line).toContain("unaccent: REFUSED");
@@ -235,7 +258,10 @@ describe("searchExtensionLine", () => {
         outcome: "refused",
         detail: "x",
         searchFunction: { state: "body_differs", detail: "SELECT $1" },
-        supersededIndexes: { indexes: [{ schema: "public", table: "e", index: "e_x_trgm" }], detail: null },
+        supersededIndexes: {
+          indexes: [{ schema: "public", table: "e", index: "e_x_trgm" }],
+          detail: null,
+        },
       }),
       "pg-columns",
     );
@@ -249,7 +275,11 @@ describe("the RLS reach caveat", () => {
     // The shipped stack since ADR-0424: the API is crossengin_app, which owns nothing and is not
     // exempt, so Postgres answers `row_security_active` true on every entity table. The line used to
     // say "reached on tables this role owns" here — a reach for a role owning none.
-    const { conn } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, rlsExempt: false, confined: true });
+    const { conn } = mockConn({
+      functionBody: SEARCH_FUNCTION_BODY,
+      rlsExempt: false,
+      confined: true,
+    });
     const line = searchExtensionLine(await ensureSearchExtension(conn, TABLE), "pg-columns");
     expect(line).toContain(`RLS confines this role on ${TABLE}`);
     expect(line).toContain("sequential scan");
@@ -259,7 +289,11 @@ describe("the RLS reach caveat", () => {
   });
 
   it("says the index is reachable where Postgres says RLS does not confine the session (an owner without FORCE)", async () => {
-    const { conn } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, rlsExempt: false, confined: false });
+    const { conn } = mockConn({
+      functionBody: SEARCH_FUNCTION_BODY,
+      rlsExempt: false,
+      confined: false,
+    });
     const result = await ensureSearchExtension(conn, TABLE);
     expect(result.indexReach).toEqual({ reach: "not_confined", table: TABLE, detail: null });
     const line = searchExtensionLine(result, "pg-columns");
@@ -275,7 +309,10 @@ describe("the RLS reach caveat", () => {
   });
 
   it("asks row_security_active of the named table, bound as a parameter", async () => {
-    const { conn, sql, params } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, rlsExempt: false });
+    const { conn, sql, params } = mockConn({
+      functionBody: SEARCH_FUNCTION_BODY,
+      rlsExempt: false,
+    });
     await ensureSearchExtension(conn, TABLE);
     const at = sql.findIndex((s) => s.includes("rolbypassrls"));
     expect(sql[at]).toContain("row_security_active(to_regclass($1::text))");
@@ -284,7 +321,10 @@ describe("the RLS reach caveat", () => {
   });
 
   it("claims nothing about the plan for a table that does not exist yet, or when no table was named", async () => {
-    for (const [table, confined] of [[TABLE, null], [null, true]] as const) {
+    for (const [table, confined] of [
+      [TABLE, null],
+      [null, true],
+    ] as const) {
       const { conn } = mockConn({ functionBody: SEARCH_FUNCTION_BODY, rlsExempt: false, confined });
       const result = await ensureSearchExtension(conn, table);
       expect(result.indexReach.reach).toBe("unknown");
@@ -315,14 +355,20 @@ describe("an unreachable database names no remedy it cannot fix", () => {
   // errors node's TLS layer really raises, none of which carries a SQLSTATE.
   it("files a TLS failure (hostname mismatch, untrusted certificate) as unreachable, naming the TLS cause and no CREATE", async () => {
     for (const [code, message] of [
-      ["ERR_TLS_CERT_ALTNAME_INVALID", "Hostname/IP does not match certificate's altnames: Host: 127.0.0.1. is not cert's CN: wrong.example"],
+      [
+        "ERR_TLS_CERT_ALTNAME_INVALID",
+        "Hostname/IP does not match certificate's altnames: Host: 127.0.0.1. is not cert's CN: wrong.example",
+      ],
       ["DEPTH_ZERO_SELF_SIGNED_CERT", "self-signed certificate"],
       ["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "unable to verify the first certificate"],
     ] as const) {
       const { conn, sql } = mockConn({ probeThrows: Object.assign(new Error(message), { code }) });
       const result = await ensureSearchExtension(conn, TABLE);
       expect(result.outcome, code).toBe("unreachable");
-      expect(sql.some((s) => s.includes("CREATE")), code).toBe(false);
+      expect(
+        sql.some((s) => s.includes("CREATE")),
+        code,
+      ).toBe(false);
       const block = searchExtensionLine(result, "pg");
       expect(block.split("\n"), code).toHaveLength(1);
       expect(block, code).toContain(message);
@@ -332,7 +378,10 @@ describe("an unreachable database names no remedy it cannot fix", () => {
   });
 
   it("files a CREATE that lost its connection as unreachable, not refused", async () => {
-    const { conn } = mockConn({ extensionInstalled: false, createThrows: pgError("57P01", "terminating connection") });
+    const { conn } = mockConn({
+      extensionInstalled: false,
+      createThrows: pgError("57P01", "terminating connection"),
+    });
     const result = await ensureSearchExtension(conn, TABLE);
     expect(result.outcome).toBe("unreachable");
     expect(searchExtensionLine(result, "pg")).not.toContain("CREATE EXTENSION");
@@ -340,7 +389,11 @@ describe("an unreachable database names no remedy it cannot fix", () => {
 
   it("keeps the superuser remedy for a CREATE the database refused with a SQLSTATE of its own", async () => {
     for (const code of ["42501", "0A000", "58P01"]) {
-      const { conn } = mockConn({ extensionInstalled: false, functionBody: SEARCH_FUNCTION_BODY, createThrows: pgError(code) });
+      const { conn } = mockConn({
+        extensionInstalled: false,
+        functionBody: SEARCH_FUNCTION_BODY,
+        createThrows: pgError(code),
+      });
       const result = await ensureSearchExtension(conn, TABLE);
       expect(result.outcome).toBe("refused");
       expect(searchExtensionLine(result, "pg-columns")).toContain("Install it as a superuser once");
@@ -348,16 +401,22 @@ describe("an unreachable database names no remedy it cannot fix", () => {
   });
 
   it("files a probe the database answered with an error as unreadable, with no remedy", async () => {
-    const { conn, sql } = mockConn({ probeThrows: pgError("42501", "permission denied for table pg_extension") });
+    const { conn, sql } = mockConn({
+      probeThrows: pgError("42501", "permission denied for table pg_extension"),
+    });
     const result = await ensureSearchExtension(conn, TABLE);
     expect(result.outcome).toBe("unreadable");
     expect(sql.some((s) => s.includes("CREATE EXTENSION"))).toBe(false);
-    expect(searchExtensionLine(result, "pg-columns").split("\n")[0]).not.toContain("CREATE EXTENSION");
+    expect(searchExtensionLine(result, "pg-columns").split("\n")[0]).not.toContain(
+      "CREATE EXTENSION",
+    );
   });
 
   it("has a line for every outcome, so a new member is a compile error in extensionLine", () => {
     for (const outcome of SEARCH_EXTENSION_OUTCOMES) {
-      expect(searchExtensionLine(result({ outcome, detail: "d" }), "pg-columns")).toMatch(/^\[search\] /);
+      expect(searchExtensionLine(result({ outcome, detail: "d" }), "pg-columns")).toMatch(
+        /^\[search\] /,
+      );
     }
   });
 });

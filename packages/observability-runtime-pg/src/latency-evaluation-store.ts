@@ -41,7 +41,6 @@ export class PostgresSloLatencyEvaluationStore {
           JSON.stringify(valid.breaches),
           valid.evaluatedAt,
         ],
-    
       ),
     );
   }

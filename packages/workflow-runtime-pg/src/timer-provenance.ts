@@ -89,10 +89,7 @@ export interface TimerProvenance {
 }
 
 /** The sole `timer_fired` transition for this timer, or `null` when there is none or several. */
-function soleTriggeredTransition(
-  definition: WorkflowDefinition,
-  timerName: string,
-): string | null {
+function soleTriggeredTransition(definition: WorkflowDefinition, timerName: string): string | null {
   const candidates = definition.transitions.filter(
     (t) => t.trigger.kind === "timer_fired" && t.trigger.timerName === timerName,
   );

@@ -181,12 +181,18 @@ describe("the declared shape", () => {
   });
 
   it("requires a class and a table list of a symbol declaration, and forbids both of a member one", () => {
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), scope: "member" })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), scope: "member" }),
+    ).toThrow();
     expect(() =>
       declaration({ scope: "member", symbol: undefined, tables: undefined }),
     ).not.toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), symbol: undefined })).toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), tables: undefined })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), symbol: undefined }),
+    ).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), tables: undefined }),
+    ).toThrow();
   });
 
   it("requires a file and an entrypoint of a module declaration, and forbids both elsewhere", () => {
@@ -222,7 +228,9 @@ describe("the declared shape", () => {
     // `[]` says "this writes no catalogued table" and an absent field says "nobody looked".
     expect(declaration({ tables: [] }).tables).toEqual([]);
     expect(() => declaration({ tables: ["meta.widgets"] })).not.toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), tables: ["widgets"] })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), tables: ["widgets"] }),
+    ).toThrow();
   });
 
   it("requires a substitute of substitute_in_use and only then", () => {
@@ -233,7 +241,10 @@ describe("the declared shape", () => {
       declaration({ reason: "substitute_in_use", substitutedBy: "InMemoryWidgetStore" }),
     ).not.toThrow();
     expect(() =>
-      UnreachableDeclarationSchema.parse({ ...declaration(), substitutedBy: "InMemoryWidgetStore" }),
+      UnreachableDeclarationSchema.parse({
+        ...declaration(),
+        substitutedBy: "InMemoryWidgetStore",
+      }),
     ).toThrow();
   });
 
@@ -242,7 +253,9 @@ describe("the declared shape", () => {
     expect(() =>
       UnreachableDeclarationSchema.parse({ ...declaration(), reason: "no_caller_by_design" }),
     ).toThrow();
-    expect(() => declaration({ reason: "no_caller_by_design", decidedIn: "ADR-0335" })).not.toThrow();
+    expect(() =>
+      declaration({ reason: "no_caller_by_design", decidedIn: "ADR-0335" }),
+    ).not.toThrow();
     expect(() =>
       UnreachableDeclarationSchema.parse({
         ...declaration(),
@@ -250,7 +263,9 @@ describe("the declared shape", () => {
         decidedIn: "0335",
       }),
     ).toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), decidedIn: "ADR-0335" })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), decidedIn: "ADR-0335" }),
+    ).toThrow();
   });
 
   it("requires a blocker of either blocked reason, and only of those", () => {
@@ -269,13 +284,23 @@ describe("the declared shape", () => {
   });
 
   it("refuses a member that is not a workspace directory, a bad class name and an empty note", () => {
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), pkg: "widgets-pg" })).toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), pkg: "lib/widgets" })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), pkg: "widgets-pg" }),
+    ).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), pkg: "lib/widgets" }),
+    ).toThrow();
     // An app is a legal member now — ADR-0336 declared `apps/*` out of scope and it had a live member.
     expect(() => declaration({ pkg: "apps/operate-server" })).not.toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), symbol: "widgetStore" })).toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), note: "too short" })).toThrow();
-    expect(() => UnreachableDeclarationSchema.parse({ ...declaration(), consequence: "short" })).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), symbol: "widgetStore" }),
+    ).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), note: "too short" }),
+    ).toThrow();
+    expect(() =>
+      UnreachableDeclarationSchema.parse({ ...declaration(), consequence: "short" }),
+    ).toThrow();
   });
 
   it("names a subject the same way from all three scopes, and cannot confuse two of them", () => {
@@ -291,13 +316,15 @@ describe("the declared shape", () => {
 
 describe("reachability", () => {
   it("calls a class reachable on any non-test construction site, wherever it is", () => {
-    expect(classifySymbol(symbolFacts({ constructedBy: ["apps/operate-server/src/node.ts"] }))).toBe(
-      "reachable",
-    );
+    expect(
+      classifySymbol(symbolFacts({ constructedBy: ["apps/operate-server/src/node.ts"] })),
+    ).toBe("reachable");
     // Even a site inside its own package counts: the transitive question is a different one, and a
     // naive answer to it reports ten false positives (see the module's header).
     expect(
-      classifySymbol(symbolFacts({ constructedBy: ["packages/widgets-pg/src/persisting-engine.ts"] })),
+      classifySymbol(
+        symbolFacts({ constructedBy: ["packages/widgets-pg/src/persisting-engine.ts"] }),
+      ),
     ).toBe("reachable");
   });
 
@@ -350,7 +377,9 @@ describe("reachability", () => {
     expect(classifyMember(memberFacts({ importedBy: [], dependents: [] }))).toBe("unimported");
     expect(classifyMember(memberFacts({ importedBy: [] }))).toBe("declared_unused");
     expect(
-      classifyMember(memberFacts({ importedBy: [], importedByTests: ["packages/x/src/a.test.ts"] })),
+      classifyMember(
+        memberFacts({ importedBy: [], importedByTests: ["packages/x/src/a.test.ts"] }),
+      ),
     ).toBe("test_only_importer");
   });
 
@@ -365,9 +394,9 @@ describe("reachability", () => {
     // The thirteen contracts packages, derived so they cost no declaration lines — and this is also
     // the bucket that excused `packages/deploy`'s function-shaped flag subsystem until ADR-0489
     // deleted it. See the module header's fifth blind spot.
-    expect(
-      classifyMember(memberFacts({ importedBy: [], dependents: [], driverClasses: [] })),
-    ).toBe("contracts_only");
+    expect(classifyMember(memberFacts({ importedBy: [], dependents: [], driverClasses: [] }))).toBe(
+      "contracts_only",
+    );
   });
 });
 
@@ -375,7 +404,9 @@ describe("reachability", () => {
 
 describe("auditUnreachableStores", () => {
   it("passes a reachable class and a reachable member with no declarations", () => {
-    expect(audit({ symbols: [symbolFacts({ constructedBy: ["apps/a/src/node.ts"] })] })).toEqual([]);
+    expect(audit({ symbols: [symbolFacts({ constructedBy: ["apps/a/src/node.ts"] })] })).toEqual(
+      [],
+    );
   });
 
   it("passes an unreachable class that is declared", () => {
@@ -400,7 +431,10 @@ describe("auditUnreachableStores", () => {
     expect(
       audit({
         symbols: [
-          symbolFacts({ pkg: "packages/dr-runtime", foreignTestMembers: ["packages/dr-runtime-pg"] }),
+          symbolFacts({
+            pkg: "packages/dr-runtime",
+            foreignTestMembers: ["packages/dr-runtime-pg"],
+          }),
         ],
         members: [memberFacts({ pkg: "packages/dr-runtime", name: "@crossengin/dr-runtime" })],
       }),
@@ -440,9 +474,7 @@ describe("auditUnreachableStores", () => {
     expect(member.map((f) => f.kind)).toEqual(["overtaken"]);
 
     const module = audit({
-      modules: [
-        moduleFacts({ usedBy: ["apps/a/src/verify.ts"], usedNames: ["replayWidgets"] }),
-      ],
+      modules: [moduleFacts({ usedBy: ["apps/a/src/verify.ts"], usedNames: ["replayWidgets"] })],
       declarations: [moduleDeclaration()],
     });
     expect(module.map((f) => f.kind)).toEqual(["overtaken"]);
@@ -451,9 +483,10 @@ describe("auditUnreachableStores", () => {
 
   it("reports a module declaration whose file is gone, whose entrypoint is gone, or which grew a class", () => {
     expect(
-      audit({ modules: [moduleFacts({ present: false })], declarations: [moduleDeclaration()] }).map(
-        (f) => f.kind,
-      ),
+      audit({
+        modules: [moduleFacts({ present: false })],
+        declarations: [moduleDeclaration()],
+      }).map((f) => f.kind),
     ).toEqual(["unknown_module"]);
     expect(
       audit({
@@ -496,7 +529,10 @@ describe("auditUnreachableStores", () => {
     expect(
       audit({
         driverFamilyModules: [
-          moduleFacts({ usedBy: ["apps/operate-server/src/node.ts"], usedNames: ["replayWidgets"] }),
+          moduleFacts({
+            usedBy: ["apps/operate-server/src/node.ts"],
+            usedNames: ["replayWidgets"],
+          }),
         ],
       }),
     ).toEqual([]);
@@ -515,7 +551,9 @@ describe("auditUnreachableStores", () => {
     // asked. It stays unaccounted — the safe direction — and the detail says why, rather than
     // claiming nothing references a list that is empty.
     const found = audit({
-      driverFamilyModules: [moduleFacts({ exportedFunctions: [], exportedNames: ["REPLAY_KINDS"] })],
+      driverFamilyModules: [
+        moduleFacts({ exportedFunctions: [], exportedNames: ["REPLAY_KINDS"] }),
+      ],
     });
     expect(found.map((f) => f.kind)).toEqual(["driver_module_unaccounted"]);
     expect(found[0]?.detail).toContain("exports no class and no function");
@@ -617,9 +655,10 @@ describe("auditUnreachableStores", () => {
       }).map((f) => f.kind),
       ...audit({ declarations: [declaration()] }).map((f) => f.kind),
       ...audit({ members: [], declarations: [declaration()] }).map((f) => f.kind),
-      ...audit({ modules: [moduleFacts({ present: false })], declarations: [moduleDeclaration()] }).map(
-        (f) => f.kind,
-      ),
+      ...audit({
+        modules: [moduleFacts({ present: false })],
+        declarations: [moduleDeclaration()],
+      }).map((f) => f.kind),
       ...audit({
         modules: [moduleFacts({ exportedNames: [] })],
         declarations: [moduleDeclaration()],
@@ -807,7 +846,10 @@ describe("reading the source", () => {
 
   it("finds a bare identifier use, which is how a function-shaped entrypoint is asked about", () => {
     expect(
-      findIdentifierUses(codeOnly("const r = await replayIncidents(conn);"), new Set(["replayIncidents"])),
+      findIdentifierUses(
+        codeOnly("const r = await replayIncidents(conn);"),
+        new Set(["replayIncidents"]),
+      ),
     ).toEqual(["replayIncidents"]);
     // Word-bounded, so a longer name is not a use of a shorter one.
     expect(
@@ -815,7 +857,10 @@ describe("reading the source", () => {
     ).toEqual([]);
     // And a mention in prose or in a string is not a use, for the same reason a `new` is not.
     expect(
-      findIdentifierUses(codeOnly('// replayIncidents is unused\nconst s = "replayIncidents";'), new Set(["replayIncidents"])),
+      findIdentifierUses(
+        codeOnly('// replayIncidents is unused\nconst s = "replayIncidents";'),
+        new Set(["replayIncidents"]),
+      ),
     ).toEqual([]);
     expect(findIdentifierUses("anything", new Set())).toEqual([]);
   });
@@ -896,7 +941,8 @@ describe("the real workspace", () => {
       expect(MEMBER_REACHABILITIES).toContain(classifyMember(member));
       expect(member.name, member.pkg).toBe(`@crossengin/${member.pkg.split("/")[1] ?? ""}`);
     }
-    for (const facts of scan.symbols) expect(SYMBOL_REACHABILITIES).toContain(classifySymbol(facts));
+    for (const facts of scan.symbols)
+      expect(SYMBOL_REACHABILITIES).toContain(classifySymbol(facts));
     // Both `-pg` and `-runtime-pg` are present, and so are apps and non-pg packages, so none of the
     // three widenings is quietly matching nothing.
     const dirs = scan.memberFacts.map((m) => m.pkg);
@@ -942,7 +988,8 @@ describe("the real workspace", () => {
     const diagnostics = bucketed("diagnostic_type");
     expect(diagnostics.length).toBeGreaterThanOrEqual(2);
     expect(diagnostics.length).toBeLessThanOrEqual(30);
-    for (const facts of diagnostics) expect(isErrorBase(facts.extendsName), facts.symbol).toBe(true);
+    for (const facts of diagnostics)
+      expect(isErrorBase(facts.extendsName), facts.symbol).toBe(true);
 
     const surface = bucketed("test_surface");
     expect(surface.length).toBeGreaterThanOrEqual(4);
@@ -1031,11 +1078,16 @@ describe("the real workspace", () => {
     // makes the same demand of its `owner` field). A by-design claim citing an ADR that does not
     // exist is the one failure mode that reason has.
     const adrs = readdirSync(join(REPO_ROOT, "docs", "adr"));
-    const cited = UNREACHABLE_STORES.flatMap((d) => (d.decidedIn === undefined ? [] : [d.decidedIn]));
+    const cited = UNREACHABLE_STORES.flatMap((d) =>
+      d.decidedIn === undefined ? [] : [d.decidedIn],
+    );
     expect(cited.length).toBeGreaterThanOrEqual(1);
     for (const id of cited) {
       const number = id.slice("ADR-".length);
-      expect(adrs.some((f) => f.startsWith(`${number}-`)), `${id} has no file in docs/adr`).toBe(true);
+      expect(
+        adrs.some((f) => f.startsWith(`${number}-`)),
+        `${id} has no file in docs/adr`,
+      ).toBe(true);
     }
   });
 
@@ -1056,7 +1108,7 @@ describe("the real workspace", () => {
       expect(file, `${d.decidedIn ?? ""} has no file`).toBeDefined();
       const text = readFileSync(join(adrDir, file ?? ""), "utf8");
       const token =
-        d.symbol ?? (d.module !== undefined ? d.entrypoint ?? "" : d.pkg.split("/")[1] ?? "");
+        d.symbol ?? (d.module !== undefined ? (d.entrypoint ?? "") : (d.pkg.split("/")[1] ?? ""));
       expect(adrNamesSubject(text, token), `${subjectOf(d)} cites ${d.decidedIn ?? ""}`).toBe(true);
     }
   });
@@ -1067,7 +1119,9 @@ describe("the real workspace", () => {
     expect(adrNamesSubject("the HTTP edge of the gateway", "edge")).toBe(false);
     // A sibling runtime package is not the contracts package.
     expect(adrNamesSubject("lands @crossengin/active-active-runtime", "active-active")).toBe(false);
-    expect(adrNamesSubject("`PostgresTargetingRuleStore` has no caller", "PostgresTargetingRuleStore")).toBe(true);
+    expect(
+      adrNamesSubject("`PostgresTargetingRuleStore` has no caller", "PostgresTargetingRuleStore"),
+    ).toBe(true);
     expect(adrNamesSubject("anything", "")).toBe(false);
   });
 
@@ -1133,9 +1187,7 @@ describe("the real workspace", () => {
     const others = scan.driverFamilyModules.filter(
       (m) => !(m.pkg === incident?.pkg && m.module === incident?.module),
     );
-    const withFamily = (
-      family: readonly ModuleFacts[],
-    ): readonly string[] =>
+    const withFamily = (family: readonly ModuleFacts[]): readonly string[] =>
       auditUnreachableStores({
         symbols: scan.symbols,
         members: scan.memberFacts,
@@ -1147,7 +1199,11 @@ describe("the real workspace", () => {
         driverFamilyModules: family,
       }).map((f) => `${f.kind}:${f.subject}`);
 
-    const unrun = ModuleFactsSchema.parse({ ...(incident ?? moduleFacts()), usedBy: [], usedNames: [] });
+    const unrun = ModuleFactsSchema.parse({
+      ...(incident ?? moduleFacts()),
+      usedBy: [],
+      usedNames: [],
+    });
     expect(withFamily([...others, unrun])).toEqual([
       `driver_module_unaccounted:${unrun.pkg}::${unrun.module}`,
     ]);
@@ -1191,9 +1247,9 @@ describe("the real workspace", () => {
       consequence: "a false claim, written to prove the rule reads the workspace",
       note: "a false claim, written to prove the rule reads the workspace",
     });
-    expect(liveAudit([...UNREACHABLE_STORES, parked]).map((f) => `${f.kind}:${f.subject}`)).toEqual([
-      `overtaken:${parked.pkg}:${parked.symbol}`,
-    ]);
+    expect(liveAudit([...UNREACHABLE_STORES, parked]).map((f) => `${f.kind}:${f.subject}`)).toEqual(
+      [`overtaken:${parked.pkg}:${parked.symbol}`],
+    );
   });
 
   it("would catch a member nobody imports, which is the signal with one live member", () => {

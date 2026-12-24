@@ -51,7 +51,9 @@ describe("parseSseDataPayloads", () => {
 describe("chunksFromSse — text", () => {
   it("yields text chunks then a usage_final", () => {
     const chunks = [...chunksFromSse(TEXT_STREAM, "gpt-4o")];
-    const texts = chunks.filter((c): c is Extract<CompletionChunk, { kind: "text" }> => c.kind === "text");
+    const texts = chunks.filter(
+      (c): c is Extract<CompletionChunk, { kind: "text" }> => c.kind === "text",
+    );
     expect(texts.map((t) => t.text).join("")).toBe("Hello there");
     const final = chunks.at(-1);
     expect(final?.kind).toBe("usage_final");
@@ -70,7 +72,10 @@ describe("chunksFromSse — tool calls", () => {
     const start = chunks.find((c) => c.kind === "tool_call_start");
     expect(start).toEqual({ kind: "tool_call_start", id: "call_1", name: "lookup" });
     const args = chunks
-      .filter((c): c is Extract<CompletionChunk, { kind: "tool_call_arg_delta" }> => c.kind === "tool_call_arg_delta")
+      .filter(
+        (c): c is Extract<CompletionChunk, { kind: "tool_call_arg_delta" }> =>
+          c.kind === "tool_call_arg_delta",
+      )
       .map((c) => c.delta)
       .join("");
     expect(JSON.parse(args)).toEqual({ q: "x" });
@@ -101,7 +106,9 @@ describe("readSseStream", () => {
     });
     const chunks: CompletionChunk[] = [];
     for await (const chunk of readSseStream(body, "gpt-4o")) chunks.push(chunk);
-    const texts = chunks.filter((c): c is Extract<CompletionChunk, { kind: "text" }> => c.kind === "text");
+    const texts = chunks.filter(
+      (c): c is Extract<CompletionChunk, { kind: "text" }> => c.kind === "text",
+    );
     expect(texts.map((t) => t.text).join("")).toBe("Hello there");
   });
 });

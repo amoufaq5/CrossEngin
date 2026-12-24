@@ -23,7 +23,9 @@ const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 /** The members of `export const NAME = [ ... ] as const` in a server source file, read as text. */
 function declaredMembers(relativePath: string, name: string): readonly string[] {
   const source = readFileSync(`${REPO}${relativePath}`, "utf8");
-  const match = new RegExp(`export const ${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as const`).exec(source);
+  const match = new RegExp(`export const ${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as const`).exec(
+    source,
+  );
   if (match === null) throw new Error(`${name} not found in ${relativePath}`);
   return [...(match[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? "");
 }
@@ -48,13 +50,16 @@ describe("the vocabularies this console holds match the server's own", () => {
 describe("the postmortem transitions the console offers", () => {
   it("are the contract's map, read as text", () => {
     const source = readFileSync(`${REPO}packages/incident-response/src/postmortems.ts`, "utf8");
-    const body = /POSTMORTEM_TRANSITIONS[\s\S]*?Object\.freeze\(\{([\s\S]*?)\}\)/.exec(source)?.[1] ?? "";
+    const body =
+      /POSTMORTEM_TRANSITIONS[\s\S]*?Object\.freeze\(\{([\s\S]*?)\}\)/.exec(source)?.[1] ?? "";
     const server: Record<string, string[]> = {};
     for (const m of body.matchAll(/(\w+):\s*\[([^\]]*)\]/g)) {
       server[m[1] ?? ""] = [...(m[2] ?? "").matchAll(/"([^"]+)"/g)].map((x) => x[1] ?? "");
     }
     expect(Object.keys(server).length).toBe(POSTMORTEM_STATUSES.length);
-    expect(Object.fromEntries(Object.entries(POSTMORTEM_TRANSITIONS).map(([k, v]) => [k, [...v]]))).toEqual(server);
+    expect(
+      Object.fromEntries(Object.entries(POSTMORTEM_TRANSITIONS).map(([k, v]) => [k, [...v]])),
+    ).toEqual(server);
   });
 });
 
@@ -65,7 +70,10 @@ describe("incidentErrorFrom", () => {
       JSON.stringify({
         error: "transition_blocked",
         detail: "'declared' -> 'triaged' is refused until each blocker is cleared",
-        blockers: ["roleAssignments: status 'triaged' requires roles: scribe", "publiclyVisible: needs attestation"],
+        blockers: [
+          "roleAssignments: status 'triaged' requires roles: scribe",
+          "publiclyVisible: needs attestation",
+        ],
       }),
     );
     expect(err.status).toBe(422);
@@ -76,7 +84,10 @@ describe("incidentErrorFrom", () => {
   it("renders a contract issue array into blockers rather than showing JSON", () => {
     const err = incidentErrorFrom(
       422,
-      JSON.stringify({ error: "contract_refused", detail: [{ path: "reviewers", message: "needs 2" }] }),
+      JSON.stringify({
+        error: "contract_refused",
+        detail: [{ path: "reviewers", message: "needs 2" }],
+      }),
     );
     expect(err.blockers).toEqual(["reviewers: needs 2"]);
     expect(err.detail).toBe("contract_refused");
@@ -103,8 +114,12 @@ describe("transitionInputsNeeded", () => {
 
 describe("incidentFailureSentence", () => {
   it("names the remedy for a stale revision and for an unrecordable change", () => {
-    expect(incidentFailureSentence(new IncidentError(409, "revision_conflict", "x", []))).toContain("Reload");
-    expect(incidentFailureSentence(new IncidentError(503, "audit_unavailable", "x", []))).toContain("retryable");
+    expect(incidentFailureSentence(new IncidentError(409, "revision_conflict", "x", []))).toContain(
+      "Reload",
+    );
+    expect(incidentFailureSentence(new IncidentError(503, "audit_unavailable", "x", []))).toContain(
+      "retryable",
+    );
   });
 });
 
@@ -139,11 +154,21 @@ describe("postmortemDraftBody", () => {
 
   it("builds one action item in the contract's id shape when a title is given", () => {
     const body = postmortemDraftBody(
-      { ...form, actionItemTitle: "Add a guard", actionItemOwner: "u-1", actionItemDue: "2026-12-20" },
+      {
+        ...form,
+        actionItemTitle: "Add a guard",
+        actionItemOwner: "u-1",
+        actionItemDue: "2026-12-20",
+      },
       now,
     );
     expect(body["actionItems"]).toEqual([
-      expect.objectContaining({ id: "ai-2026-0001", owner: "u-1", dueAt: "2026-12-20T23:59:59.000Z", status: "open" }),
+      expect.objectContaining({
+        id: "ai-2026-0001",
+        owner: "u-1",
+        dueAt: "2026-12-20T23:59:59.000Z",
+        status: "open",
+      }),
     ]);
   });
 });

@@ -18,7 +18,8 @@ export const financeSettings: TranslationOf<typeof en> = {
   "financeSettings.inventoryWriteOffCodeStock": "رمز شطب المخزون (المخزون المُتلَف)",
   "financeSettings.openingBalanceEquityCode": "رمز حقوق الملكية للأرصدة الافتتاحية (مخزون افتتاحي)",
   "financeSettings.revenueAccountCode": "رمز حساب الإيرادات",
-  "financeSettings.sampleDisbursementCodeSamplesPrescribers": "رمز صرف العينات (عينات للأطباء الواصفين)",
+  "financeSettings.sampleDisbursementCodeSamplesPrescribers":
+    "رمز صرف العينات (عينات للأطباء الواصفين)",
   "financeSettings.taxPayableOutputCode": "رمز الضريبة المستحقة (المخرجات)",
   "financeSettings.taxRecoverableCode": "رمز الضريبة القابلة للاسترداد",
   "financeSettings.unrealizedFxCode": "رمز فروق العملة غير المحققة",
@@ -28,8 +29,10 @@ export const financeSettings: TranslationOf<typeof en> = {
   "financeSettings.payrollEmployerCostCode": "الرواتب: رمز مصروف اشتراكات صاحب العمل",
   "financeSettings.payrollNetPayCode": "الرواتب: رمز صافي الرواتب المستحقة",
   "financeSettings.payrollIncomeTaxCode": "الرواتب: رمز ضريبة الدخل المستقطعة",
-  "financeSettings.payrollSocialInsuranceEmployeeCode": "الرواتب: رمز التأمينات الاجتماعية (حصة الموظف)",
-  "financeSettings.payrollSocialInsuranceEmployerCode": "الرواتب: رمز التأمينات الاجتماعية (حصة صاحب العمل)",
+  "financeSettings.payrollSocialInsuranceEmployeeCode":
+    "الرواتب: رمز التأمينات الاجتماعية (حصة الموظف)",
+  "financeSettings.payrollSocialInsuranceEmployerCode":
+    "الرواتب: رمز التأمينات الاجتماعية (حصة صاحب العمل)",
   "financeSettings.payrollPensionEmployeeCode": "الرواتب: رمز التقاعد (حصة الموظف)",
   "financeSettings.payrollPensionEmployerCode": "الرواتب: رمز التقاعد (حصة صاحب العمل)",
   "financeSettings.payrollStudentLoanCode": "الرواتب: رمز استقطاعات قروض الدراسة",

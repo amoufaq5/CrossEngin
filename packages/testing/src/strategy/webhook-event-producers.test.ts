@@ -98,7 +98,10 @@ describe("the real workspace", () => {
 
   it("the declared statement states the census, so the sentence cannot go stale silently", () => {
     const stated = statedWebhookEventFigure(WEBHOOK_EVENT_PRODUCER_STATEMENT);
-    expect(stated, "WEBHOOK_EVENT_PRODUCER_STATEMENT must state the producer figure").not.toBeNull();
+    expect(
+      stated,
+      "WEBHOOK_EVENT_PRODUCER_STATEMENT must state the producer figure",
+    ).not.toBeNull();
     // A producer landing, or a nineteenth event, fails here with the file that did it — update the
     // statement in webhook-event-producers.ts to the new figure, rather than this assertion.
     const where = census.sites.map((s) => `${s.event} in ${s.file}`).join(", ");
@@ -110,6 +113,10 @@ describe("the real workspace", () => {
   });
 
   it("no storeless declaration still claims the outbound-webhook tables have no writer", () => {
-    expect(STORELESS_TABLES.filter((d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries")).toEqual([]);
+    expect(
+      STORELESS_TABLES.filter(
+        (d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries",
+      ),
+    ).toEqual([]);
   });
 });

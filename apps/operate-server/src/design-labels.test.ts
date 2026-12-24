@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { ManifestSchema, resolveManifest, type Manifest } from "@crossengin/kernel/manifest";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 
-import { DESIGN_EXAMPLE_MANIFEST, designExampleManifestFor, designParentPackOf } from "./ai-design.js";
+import {
+  DESIGN_EXAMPLE_MANIFEST,
+  designExampleManifestFor,
+  designParentPackOf,
+} from "./ai-design.js";
 import {
   ARABIC_LETTER,
   designLabelIssues,
@@ -20,14 +24,20 @@ const CORE_LABELS = designParentLabelsOf(CORE);
 const NO_GRAFT = { graftedRoles: [] } as const;
 
 type Raw = Record<string, unknown> & {
-  entities: { name: string; module?: string; fields: { name: string; type: Record<string, unknown> }[] }[];
+  entities: {
+    name: string;
+    module?: string;
+    fields: { name: string; type: Record<string, unknown> }[];
+  }[];
   roles: Record<string, { label: Record<string, string> }>;
   i18n: { translations: Record<string, Record<string, string>> };
 };
 
 /** The worked example as a mutable clone, extending core when asked. */
 function example(extendsCore = false): Raw {
-  const source = extendsCore ? designExampleManifestFor(designParentPackOf(CORE, [])) : DESIGN_EXAMPLE_MANIFEST;
+  const source = extendsCore
+    ? designExampleManifestFor(designParentPackOf(CORE, []))
+    : DESIGN_EXAMPLE_MANIFEST;
   return JSON.parse(JSON.stringify(source)) as Raw;
 }
 
@@ -35,7 +45,10 @@ function parse(raw: Record<string, unknown>): Manifest {
   return ManifestSchema.parse(normalizeDesignI18n(raw));
 }
 
-function issues(raw: Record<string, unknown>, parent: DesignParentLabels | null = null): readonly string[] {
+function issues(
+  raw: Record<string, unknown>,
+  parent: DesignParentLabels | null = null,
+): readonly string[] {
   return designLabelIssues(parse(raw), { parent, ...NO_GRAFT });
 }
 
@@ -49,14 +62,19 @@ describe("the worked example carries the labels it teaches", () => {
     for (const alias of BUILTIN_PACK_NAMES) {
       const pack = await loadBuiltinPack(alias);
       const child = designExampleManifestFor(designParentPackOf(pack, []));
-      expect(designLabelIssues(parse(child), { parent: designParentLabelsOf(pack), ...NO_GRAFT }), alias).toEqual([]);
+      expect(
+        designLabelIssues(parse(child), { parent: designParentLabelsOf(pack), ...NO_GRAFT }),
+        alias,
+      ).toEqual([]);
     }
   });
 
   it("reads in Arabic for the example's own records once merged with erp-core", async () => {
     const child = ManifestSchema.parse(designExampleManifestFor(designParentPackOf(CORE, [])));
     const merged = await resolveManifest(child, {
-      registry: { getManifest: async (slug: string) => (slug === CORE.meta.slug ? CORE : null) } as never,
+      registry: {
+        getManifest: async (slug: string) => (slug === CORE.meta.slug ? CORE : null),
+      } as never,
     });
     const ar = merged.i18n?.translations?.["ar"] ?? {};
     expect(ar["entity.ServiceVisit.field.title"]).toBe("عنوان الزيارة");
@@ -76,7 +94,9 @@ describe("designLabelIssues — coverage", () => {
     expect(visit).toContain("entity.ServiceVisit.field.title");
     expect(visit).toContain("entity.ServiceVisit.field.status.value.in_progress");
     expect(visit).toContain("entity.ServiceVisit.transition.close");
-    expect(found.find((i) => i.startsWith("Customer:"))).toContain("entity.Customer.field.contact_email");
+    expect(found.find((i) => i.startsWith("Customer:"))).toContain(
+      "entity.Customer.field.contact_email",
+    );
     expect(found.find((i) => i.startsWith("roles:"))).toContain("role.app_admin.description");
   });
 
@@ -130,7 +150,9 @@ describe("designLabelIssues — what is refused besides a gap", () => {
     raw.i18n.translations["ar"]!["entity.ServiceVisit.field.currency"] = "١٢٣";
     raw.roles["app_user"]!.label["ar"] = "Staff";
     const notArabic = issues(raw).find((i) => i.startsWith("not written in Arabic"));
-    expect(notArabic).toContain('i18n.translations.ar["entity.ServiceVisit.field.status"] ("Status")');
+    expect(notArabic).toContain(
+      'i18n.translations.ar["entity.ServiceVisit.field.status"] ("Status")',
+    );
     expect(notArabic).toContain("entity.ServiceVisit.field.currency");
     expect(notArabic).toContain('roles.app_user.label.ar ("Staff")');
   });
@@ -145,7 +167,9 @@ describe("designLabelIssues — what is refused besides a gap", () => {
     const en = example(true);
     en.i18n.translations["en"]!["transition.close"] = "Close visit";
     en.i18n.translations["ar"]!["transition.close"] = "إغلاق";
-    expect(issues(en, CORE_LABELS).join("\n")).toContain("transition.close: already labelled by the parent pack");
+    expect(issues(en, CORE_LABELS).join("\n")).toContain(
+      "transition.close: already labelled by the parent pack",
+    );
   });
 
   it("refuses a key naming nothing the design declares", () => {
@@ -173,7 +197,11 @@ describe("normalizeDesignI18n", () => {
   function asStored(raw: Record<string, unknown>): Record<string, unknown> {
     const copy = JSON.parse(JSON.stringify(raw)) as Raw;
     const t = copy.i18n.translations;
-    copy.i18n.translations = Object.fromEntries(Object.keys(t).sort().map((k) => [k, t[k]!]));
+    copy.i18n.translations = Object.fromEntries(
+      Object.keys(t)
+        .sort()
+        .map((k) => [k, t[k]!]),
+    );
     return copy;
   }
 
@@ -199,7 +227,9 @@ describe("normalizeDesignI18n", () => {
     const raw = example();
     raw.entities[0]!.module = "Field Service";
     raw.i18n.translations["ar"]!["module.field-service"] = "الخدمة الميدانية";
-    expect((normalizeDesignI18n(raw) as Raw).i18n.translations["en"]!["module.field-service"]).toBe("Field Service");
+    expect((normalizeDesignI18n(raw) as Raw).i18n.translations["en"]!["module.field-service"]).toBe(
+      "Field Service",
+    );
   });
 
   it("gives an Arabic-only bundle the English bundle the schema requires, first", () => {
@@ -223,15 +253,22 @@ describe("bundles that disagree", () => {
     raw.i18n.translations["en"]!["entity.Customer.field.created_at"] = "Joined";
     const parsed = ManifestSchema.safeParse(normalizeDesignI18n(raw));
     expect(parsed.success).toBe(false);
-    expect(JSON.stringify(parsed.error?.issues)).toContain("locale 'ar' is missing key 'entity.Customer.field.created_at'");
+    expect(JSON.stringify(parsed.error?.issues)).toContain(
+      "locale 'ar' is missing key 'entity.Customer.field.created_at'",
+    );
   });
 
   it("carries a third language's extra key into English, so the schema names the Arabic gap too", () => {
     const raw = example();
-    raw.i18n.translations["fr"] = { ...raw.i18n.translations["ar"]!, "entity.Customer.field.created_at": "Inscrit" };
+    raw.i18n.translations["fr"] = {
+      ...raw.i18n.translations["ar"]!,
+      "entity.Customer.field.created_at": "Inscrit",
+    };
     const parsed = ManifestSchema.safeParse(normalizeDesignI18n(raw));
     expect(parsed.success).toBe(false);
-    expect(JSON.stringify(parsed.error?.issues)).toContain("locale 'ar' is missing key 'entity.Customer.field.created_at'");
+    expect(JSON.stringify(parsed.error?.issues)).toContain(
+      "locale 'ar' is missing key 'entity.Customer.field.created_at'",
+    );
   });
 });
 
@@ -255,7 +292,9 @@ describe("the spec and the letter test", () => {
 });
 
 describe("designLabelCollisions (ADR-0560)", () => {
-  const manifest = (translations: Record<string, Record<string, string>>): Record<string, unknown> => ({
+  const manifest = (
+    translations: Record<string, Record<string, string>>,
+  ): Record<string, unknown> => ({
     entities: [
       { name: "Visit", fields: [{ name: "start_at" }, { name: "end_at" }, { name: "note" }] },
       { name: "Job", fields: [{ name: "start_at" }] },
@@ -267,7 +306,11 @@ describe("designLabelCollisions (ADR-0560)", () => {
     const found = designLabelCollisions(
       manifest({
         en: { "field.start_at": "Start", "entity.Visit.field.end_at": "start" },
-        ar: { "field.start_at": "البداية", "field.end_at": "النهاية", "entity.Visit.field.end_at": "البداية" },
+        ar: {
+          "field.start_at": "البداية",
+          "field.end_at": "النهاية",
+          "entity.Visit.field.end_at": "البداية",
+        },
       }),
     );
     expect(found).toEqual([
@@ -277,14 +320,20 @@ describe("designLabelCollisions (ADR-0560)", () => {
   });
 
   it("counts no field the design does not label, and no pair across two entities", () => {
-    expect(designLabelCollisions(manifest({ ar: { "entity.Visit.field.start_at": "س", "entity.Job.field.start_at": "س" } }))).toEqual([]);
+    expect(
+      designLabelCollisions(
+        manifest({ ar: { "entity.Visit.field.start_at": "س", "entity.Job.field.start_at": "س" } }),
+      ),
+    ).toEqual([]);
     expect(designLabelCollisions(manifest({ en: {} }))).toEqual([]);
   });
 
   it("never throws on a manifest that is not shaped like one", () => {
     expect(designLabelCollisions({})).toEqual([]);
     expect(designLabelCollisions({ entities: "x", i18n: { translations: [] } })).toEqual([]);
-    expect(designLabelCollisions({ entities: [null, { name: 1 }], i18n: { translations: { ar: "x" } } })).toEqual([]);
+    expect(
+      designLabelCollisions({ entities: [null, { name: 1 }], i18n: { translations: { ar: "x" } } }),
+    ).toEqual([]);
   });
 
   it("finds none in the platform's own worked example", () => {

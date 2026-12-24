@@ -50,17 +50,23 @@ function idleConnection(): PgConnection {
     query: vi.fn(async () => {
       throw new Error("the survey must not query");
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-      PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) => fn()) as
-      PgConnection["withAdvisoryLock"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
+    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) =>
+      fn(),
+    ) as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return conn;
 }
 
-const integrityConfig = IntegrityEscalationConfigSchema.parse({ alertPolicy: DEFAULT_SLO_ALERT_POLICY });
-const deletionConfig = DeletionEscalationConfigSchema.parse({ alertPolicy: DEFAULT_SLO_ALERT_POLICY });
+const integrityConfig = IntegrityEscalationConfigSchema.parse({
+  alertPolicy: DEFAULT_SLO_ALERT_POLICY,
+});
+const deletionConfig = DeletionEscalationConfigSchema.parse({
+  alertPolicy: DEFAULT_SLO_ALERT_POLICY,
+});
 
 function storedDeclarer(): PostgresIncidentDeclarer {
   return new PostgresIncidentDeclarer({ conn: idleConnection() });
@@ -95,7 +101,11 @@ const EVERYTHING: IncidentLifecycleSurveyInput = {
     proof: DEFAULT_INTEGRITY_PROOF_CONFIG,
     escalation: (() => {
       const declarer = storedDeclarer();
-      return { escalator: new IntegrityEscalator({ config: integrityConfig, declarer }), declarer, config: integrityConfig };
+      return {
+        escalator: new IntegrityEscalator({ config: integrityConfig, declarer }),
+        declarer,
+        config: integrityConfig,
+      };
     })(),
   },
   deletion: (() => {
@@ -109,8 +119,14 @@ const EVERYTHING: IncidentLifecycleSurveyInput = {
   routes: [],
 };
 
-function route(operationId: string, literals: readonly string[]): Pick<RouteDefinition, "operationId" | "pathSegments"> {
-  return { operationId, pathSegments: literals.map((value) => ({ kind: "literal" as const, value })) };
+function route(
+  operationId: string,
+  literals: readonly string[],
+): Pick<RouteDefinition, "operationId" | "pathSegments"> {
+  return {
+    operationId,
+    pathSegments: literals.map((value) => ({ kind: "literal" as const, value })),
+  };
 }
 
 describe("the shipped stack", () => {
@@ -132,7 +148,13 @@ describe("the shipped stack", () => {
 
   it("is right that the two integrity flags are mutually exclusive", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--integrity-proof", "--integrity-proof-config", "x.json"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--integrity-proof",
+        "--integrity-proof-config",
+        "x.json",
+      ]),
     ).toThrow(/mutually exclusive/);
   });
 
@@ -191,7 +213,10 @@ describe("the grades each escalator declares at come from the configs actually b
     );
     const memory = surveyIncidentLifecycle({
       ...NOTHING,
-      slo: { ...sloFromDefaults(false)!, escalationGrades: { availability: ["sev1"], latency: [] } },
+      slo: {
+        ...sloFromDefaults(false)!,
+        escalationGrades: { availability: ["sev1"], latency: [] },
+      },
     });
     // No store, so no regrade can write a row.
     expect(memory.writers).not.toContain("regrader");
@@ -204,12 +229,13 @@ describe("the grades each escalator declares at come from the configs actually b
     );
     const graded = surveyIncidentLifecycle({
       ...EVERYTHING,
-      deletion: EVERYTHING.deletion === null
-        ? null
-        : {
-            ...EVERYTHING.deletion,
-            config: { ...deletionConfig, severityByDefect: { unwitnessed: "sev4" } },
-          },
+      deletion:
+        EVERYTHING.deletion === null
+          ? null
+          : {
+              ...EVERYTHING.deletion,
+              config: { ...deletionConfig, severityByDefect: { unwitnessed: "sev4" } },
+            },
     });
     expect(graded.escalators.find((e) => e.name === "deletion-evidence")?.grades).toEqual([
       "sev1",
@@ -243,7 +269,9 @@ describe("the grades each escalator declares at come from the configs actually b
         escalationGrades: { availability: [], latency: [] },
       },
     });
-    expect(s.escalators).toEqual([{ name: "slo-availability", grades: ["sev5"], storage: "stored" }]);
+    expect(s.escalators).toEqual([
+      { name: "slo-availability", grades: ["sev5"], storage: "stored" },
+    ]);
     expect(formatIncidentLifecycle(s)).toContain("slo-availability at sev5;");
   });
 
@@ -276,15 +304,18 @@ describe("the grades each escalator declares at come from the configs actually b
     // `IntegrityEscalator` wraps its declarer in a `FallbackIncidentDeclarer`: a refused
     // declaration is held in process memory so the page still goes out. "stored" was a claim the
     // wrapper does not make (ADR-0483).
-    const integrity = surveyIncidentLifecycle(EVERYTHING).escalators.find((e) => e.name === "integrity-proof");
+    const integrity = surveyIncidentLifecycle(EVERYTHING).escalators.find(
+      (e) => e.name === "integrity-proof",
+    );
     expect(integrity?.storage).toBe("stored_unless_refused");
     expect(formatIncidentLifecycle(surveyIncidentLifecycle(EVERYTHING))).toContain(
       "integrity-proof at sev1 (stored when the store accepts it, held in process memory on refusal)",
     );
     // The deletion escalator has no fallback, so it stays plainly stored.
-    expect(surveyIncidentLifecycle(EVERYTHING).escalators.find((e) => e.name === "deletion-evidence")?.storage).toBe(
-      "stored",
-    );
+    expect(
+      surveyIncidentLifecycle(EVERYTHING).escalators.find((e) => e.name === "deletion-evidence")
+        ?.storage,
+    ).toBe("stored");
   });
 });
 
@@ -295,7 +326,9 @@ describe("the reachable lifecycle is derived by running the writers", () => {
     const total = INCIDENT_STATUSES.reduce((n, s) => n + INCIDENT_TRANSITIONS[s].length, 0);
     expect(survey.totalEdges).toBe(total);
     expect(total).toBeGreaterThan(1);
-    expect(survey.reachableEdges).toEqual([{ from: "declared", to: "cancelled", by: ["declarer"] }]);
+    expect(survey.reachableEdges).toEqual([
+      { from: "declared", to: "cancelled", by: ["declarer"] },
+    ]);
   });
 
   it("wires every writer when every stored escalator is built, so the derivation is not vacuous", () => {
@@ -312,12 +345,16 @@ describe("the reachable lifecycle is derived by running the writers", () => {
     expect(line).toContain(
       "incidents are declared by slo-availability at sev1/sev2/sev3, slo-latency at sev2/sev3, integrity-proof at sev1 (stored when the store accepts it, held in process memory on refusal), deletion-evidence at sev1/sev2",
     );
-    expect(line).toContain("they reach 1 of 12 lifecycle edges (declared->cancelled, by the declarer's close-out) and the paged note and the stall-kind note and the escalation regrade move no status");
+    expect(line).toContain(
+      "they reach 1 of 12 lifecycle edges (declared->cancelled, by the declarer's close-out) and the paged note and the stall-kind note and the escalation regrade move no status",
+    );
     expect(line).toContain(
       "no HTTP route, and so no console page, can acknowledge, assign, advance, attach a postmortem to or close an incident",
     );
     expect(line).toContain("`operate-server replay --all-tenants`");
-    expect(line).toContain("the record stays declared and the alert stays open at the paging provider");
+    expect(line).toContain(
+      "the record stays declared and the alert stays open at the paging provider",
+    );
     // Names no remedy for closing: the contract permits closing every grade and no flag supplies a
     // caller of `transition` (ADR-0334). A status page or a postmortem id offered here would be the
     // attribution error this line exists to avoid.
@@ -362,14 +399,19 @@ describe("the route half is read off the live registry", () => {
   it("does not mistake an entity named Incident for the incident record", () => {
     const s = surveyIncidentLifecycle({
       ...EVERYTHING,
-      routes: [route("incident.list", ["v1", "incidents"]), route("incident.read", ["v1", "incidents", "x"])],
+      routes: [
+        route("incident.list", ["v1", "incidents"]),
+        route("incident.read", ["v1", "incidents", "x"]),
+      ],
     });
     expect(s.incidentRoutes).toEqual([]);
   });
 });
 
 describe("the incident routes count as a writer once the registry holds their transition route (ADR-0486)", () => {
-  const routes = Object.values(INCIDENT_ROUTE_OPERATIONS).map((op) => route(op, ["v1", "platform", "incidents"]));
+  const routes = Object.values(INCIDENT_ROUTE_OPERATIONS).map((op) =>
+    route(op, ["v1", "platform", "incidents"]),
+  );
 
   it("reaches every edge of the lifecycle with the routes mounted and nothing else built", () => {
     const s = surveyIncidentLifecycle({ ...NOTHING, routes });
@@ -377,7 +419,9 @@ describe("the incident routes count as a writer once the registry holds their tr
     expect(s.reachableEdges.length).toBe(s.totalEdges);
     const line = formatIncidentLifecycle(s);
     expect(line).toContain("incidents are declared only by hand, through the incident routes");
-    expect(line).toContain(`they reach ${String(s.totalEdges)} of ${String(s.totalEdges)} lifecycle edges`);
+    expect(line).toContain(
+      `they reach ${String(s.totalEdges)} of ${String(s.totalEdges)} lifecycle edges`,
+    );
     expect(line).toContain("sev1/sev2 also need their external communication attested");
     expect(line).toContain("sev1/sev2 close only on a published postmortem");
     expect(line).not.toContain("no HTTP route");
@@ -432,7 +476,10 @@ describe("the writer table is the whole set of automated writers of meta.inciden
       "packages/observability-runtime-pg/src/persisting-engine.ts",
     ],
     pagedNote: ["apps/operate-server/src/node.ts"],
-    observationNote: ["apps/operate-server/src/incident-note.ts", "apps/operate-server/src/node.ts"],
+    observationNote: [
+      "apps/operate-server/src/incident-note.ts",
+      "apps/operate-server/src/node.ts",
+    ],
   };
   const files = sourceFiles();
 
@@ -441,21 +488,25 @@ describe("the writer table is the whole set of automated writers of meta.inciden
     expect(files.some((f) => f.includes("/dist/") || f.includes("node_modules"))).toBe(false);
   });
 
-  it.each(Object.keys(PATTERNS))("finds %s exactly where the survey's writer table expects it", (key) => {
-    const pattern = PATTERNS[key];
-    if (pattern === undefined) throw new Error(key);
-    const hits = files
-      .filter((f) => pattern.test(stripComments(readFileSync(join(REPO, f), "utf8"))))
-      .sort();
-    expect(hits).toEqual(EXPECTED[key]);
-  });
+  it.each(Object.keys(PATTERNS))(
+    "finds %s exactly where the survey's writer table expects it",
+    (key) => {
+      const pattern = PATTERNS[key];
+      if (pattern === undefined) throw new Error(key);
+      const hits = files
+        .filter((f) => pattern.test(stripComments(readFileSync(join(REPO, f), "utf8"))))
+        .sort();
+      expect(hits).toEqual(EXPECTED[key]);
+    },
+  );
 });
 
 function sourceFiles(): readonly string[] {
   const out: string[] = [];
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir)) {
-      if (name === "node_modules" || name === "dist" || name === ".next" || name.startsWith(".")) continue;
+      if (name === "node_modules" || name === "dist" || name === ".next" || name.startsWith("."))
+        continue;
       const full = join(dir, name);
       if (statSync(full).isDirectory()) walk(full);
       else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && name !== "test-fakes.ts") {

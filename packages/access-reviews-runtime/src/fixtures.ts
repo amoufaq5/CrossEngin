@@ -42,9 +42,7 @@ export const defaultScope = (): CampaignScope => ({
   includeInherited: true,
 });
 
-export const makeCampaign = (
-  overrides: Partial<AccessReviewCampaign> = {},
-): AccessReviewCampaign =>
+export const makeCampaign = (overrides: Partial<AccessReviewCampaign> = {}): AccessReviewCampaign =>
   AccessReviewCampaignSchema.parse({
     id: "arc_00000001",
     tenantId: UUID.tenant,
@@ -90,9 +88,7 @@ export const makePrincipal = (
   ...overrides,
 });
 
-export const makeGrant = (
-  overrides: Partial<LiveGrant> = {},
-): LiveGrant => ({
+export const makeGrant = (overrides: Partial<LiveGrant> = {}): LiveGrant => ({
   principalId: UUID.principalA,
   kind: "role",
   grantId: "grant-role-admin",
@@ -104,9 +100,7 @@ export const makeGrant = (
   ...overrides,
 });
 
-export const makeItem = (
-  overrides: Partial<AccessReviewItem> = {},
-): AccessReviewItem =>
+export const makeItem = (overrides: Partial<AccessReviewItem> = {}): AccessReviewItem =>
   AccessReviewItemSchema.parse({
     id: "ari_00000001",
     campaignId: "arc_00000001",
@@ -134,9 +128,7 @@ export const makeItem = (
     ...overrides,
   });
 
-export const makeDecision = (
-  overrides: Partial<AccessReviewDecision> = {},
-): AccessReviewDecision =>
+export const makeDecision = (overrides: Partial<AccessReviewDecision> = {}): AccessReviewDecision =>
   AccessReviewDecisionSchema.parse({
     id: "ard_00000001",
     itemId: "ari_00000001",

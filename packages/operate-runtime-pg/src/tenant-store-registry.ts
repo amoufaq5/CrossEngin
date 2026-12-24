@@ -146,7 +146,11 @@ export interface RetainedApplication {
  * no row of the tenant's anywhere but the fallback.
  */
 export type TenantServing =
-  | { readonly kind: "applied"; readonly manifest: Manifest; readonly application: TenantSchemaApplication }
+  | {
+      readonly kind: "applied";
+      readonly manifest: Manifest;
+      readonly application: TenantSchemaApplication;
+    }
   | {
       readonly kind: "retained";
       readonly manifest: Manifest;
@@ -154,7 +158,11 @@ export type TenantServing =
       /** The refused application of the requested manifest. */
       readonly application: TenantSchemaApplication;
     }
-  | { readonly kind: "refused"; readonly manifest: Manifest; readonly application: TenantSchemaApplication }
+  | {
+      readonly kind: "refused";
+      readonly manifest: Manifest;
+      readonly application: TenantSchemaApplication;
+    }
   | {
       /**
        * Refused, nothing applied **by this process**, and the tenant's schema already holds tables —
@@ -333,7 +341,12 @@ export class TenantColumnStoreRegistry {
    * returned application is the refusal. Remembers nothing.
    */
   async prepare(tenantId: string, manifest: Manifest): Promise<TenantSchemaApplication | null> {
-    return prepareTenantManifestSchema(this.conn, tenantId, manifest, await this.optionsFor(tenantId));
+    return prepareTenantManifestSchema(
+      this.conn,
+      tenantId,
+      manifest,
+      await this.optionsFor(tenantId),
+    );
   }
 
   /**
@@ -343,16 +356,31 @@ export class TenantColumnStoreRegistry {
    * tables that do not exist. The caller drops the memo after its commit (`forgetApplication`), and
    * the next `ensure` re-applies — a no-op against the tables this one created.
    */
-  async applyWithin(tx: PgConnection, tenantId: string, manifest: Manifest): Promise<TenantSchemaApplication> {
+  async applyWithin(
+    tx: PgConnection,
+    tenantId: string,
+    manifest: Manifest,
+  ): Promise<TenantSchemaApplication> {
     return applyTenantManifestSchemaWithin(tx, tenantId, manifest, await this.optionsFor(tenantId));
   }
 
-  private async apply(tenantId: string, manifest: Manifest, hash: string): Promise<TenantSchemaApplication> {
-    const application = await applyTenantManifestSchema(this.conn, tenantId, manifest, await this.optionsFor(tenantId));
+  private async apply(
+    tenantId: string,
+    manifest: Manifest,
+    hash: string,
+  ): Promise<TenantSchemaApplication> {
+    const application = await applyTenantManifestSchema(
+      this.conn,
+      tenantId,
+      manifest,
+      await this.optionsFor(tenantId),
+    );
     const store = application.applied
       ? new ColumnMappedEntityStore(this.conn, manifest, {
           schema: application.schema,
-          ...(this.encryptionKeyRef !== undefined ? { encryptionKeyRef: this.encryptionKeyRef } : {}),
+          ...(this.encryptionKeyRef !== undefined
+            ? { encryptionKeyRef: this.encryptionKeyRef }
+            : {}),
           ...(this.encryptionKey !== undefined ? { encryptionKey: this.encryptionKey } : {}),
         })
       : null;
@@ -381,7 +409,10 @@ export class TenantColumnStoreRegistry {
     // Asked only of a refusal with nothing applied, which is the one arm it decides, so the applied
     // path costs nothing. `pg_tables` lists every table whatever the session's privileges, so a
     // confined role reads the same answer an owner does.
-    const occupied = store === null && last === undefined ? await this.schemaHoldsTables(application.schema) : null;
+    const occupied =
+      store === null && last === undefined
+        ? await this.schemaHoldsTables(application.schema)
+        : null;
     this.entries.set(tenantId, {
       manifestHash: hash,
       application,
@@ -393,7 +424,10 @@ export class TenantColumnStoreRegistry {
       store !== null
         ? null
         : last !== undefined
-          ? { kind: "retained", retained: { manifestHash: last.manifestHash, schema: last.application.schema } }
+          ? {
+              kind: "retained",
+              retained: { manifestHash: last.manifestHash, schema: last.application.schema },
+            }
           : occupied === true
             ? { kind: "stranded", schema: application.schema }
             : { kind: "fallback" },
@@ -578,7 +612,11 @@ export class TenantColumnStoreRouter implements TransactionalEntityStore, Entity
    * every other entity-bearing op, so an encrypted entity on the plaintext fallback is refused here
    * as it is everywhere. A routed store that does not aggregate declines, and the caller reads records.
    */
-  async aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
+  async aggregateRecords(
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
     const store = this.storeForEntity(tenantId, entity);
     if (!isEntityAggregator(store)) throw new AggregateDeclined("store_does_not_aggregate", null);
     return store.aggregateRecords(tenantId, entity, query);
@@ -624,7 +662,12 @@ export class TenantColumnStoreRouter implements TransactionalEntityStore, Entity
     return this.storeForEntity(tenantId, entity).removeIf(tenantId, entity, id, expected);
   }
 
-  async getLocked(tenantId: string, entity: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
+  async getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+    lock: RowLock,
+  ): Promise<EntityRecord | null> {
     return this.storeForEntity(tenantId, entity).getLocked(tenantId, entity, id, lock);
   }
 

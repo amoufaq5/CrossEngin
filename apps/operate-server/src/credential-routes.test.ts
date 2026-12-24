@@ -140,7 +140,11 @@ function fakeDb(opts: FakeOptions = {}): {
       );
     }
 
-    if (/^\s*SELECT\b/.test(sql) && /FROM meta\.users/.test(sql) && /WHERE id = \$1::uuid/.test(sql)) {
+    if (
+      /^\s*SELECT\b/.test(sql) &&
+      /FROM meta\.users/.test(sql) &&
+      /WHERE id = \$1::uuid/.test(sql)
+    ) {
       const declared = opts.reads;
       if (declared === undefined || readIndex >= declared.length) {
         throw new Error(
@@ -274,7 +278,9 @@ function ctxFor(
         if (opts.subjectMemberships === "throw") throw new Error("membership read failed");
         return opts.subjectMemberships ?? [];
       },
-      platformAuthorityRoles: new Set(opts.authorityRoles ?? ["platform_admin", "credential_admin"]),
+      platformAuthorityRoles: new Set(
+        opts.authorityRoles ?? ["platform_admin", "credential_admin"],
+      ),
       audit: async (e) => {
         if (opts.auditThrows === true) throw new Error("audit down");
         recorded.events.push(e);
@@ -346,14 +352,15 @@ describe("the fake connection", () => {
     // issues neither a tenant context nor a `tenant_id` predicate, so without this the refusals
     // would read as coverage they do not provide.
     const db = fakeDb({ reads: [credentialRow()] });
-    await expect(db.conn.query("SELECT set_config('app.current_tenant_id', $1, true)", [TENANT]))
-      .rejects.toThrow(/refuses a tenant context/);
+    await expect(
+      db.conn.query("SELECT set_config('app.current_tenant_id', $1, true)", [TENANT]),
+    ).rejects.toThrow(/refuses a tenant context/);
     await expect(
       db.conn.query("SELECT id FROM meta.users WHERE tenant_id = $1", [TENANT]),
     ).rejects.toThrow(/the column does not exist/);
-    await expect(db.conn.query("DELETE FROM meta.users WHERE id = $1::uuid", [TARGET])).rejects.toThrow(
-      /does not recognise the statement/,
-    );
+    await expect(
+      db.conn.query("DELETE FROM meta.users WHERE id = $1::uuid", [TARGET]),
+    ).rejects.toThrow(/does not recognise the statement/);
     // And a read past its declared queue, which is the departure from the sibling fakes: answering
     // `{rows: []}` there would make every assertion about what a statement *found* pass vacuously.
     const read = "SELECT id, status, credential_hash FROM meta.users WHERE id = $1::uuid";
@@ -445,9 +452,7 @@ describe("buildCredentialRoutes", () => {
     const { conn } = fakeDb();
     const { ctx } = ctxFor(new PostgresCredentialStore(conn));
     const routes = buildCredentialRoutes(ctx);
-    expect(new Set(routes.map((r) => r.route.operationId))).toEqual(
-      new Set([CHANGE, SET, LOGOUT]),
-    );
+    expect(new Set(routes.map((r) => r.route.operationId))).toEqual(new Set([CHANGE, SET, LOGOUT]));
     const path = (operationId: string): string => {
       const found = routes.find((r) => r.route.operationId === operationId);
       return (found?.route.pathSegments ?? [])
@@ -818,7 +823,9 @@ describe("the operator route", () => {
         subjectMemberships: [{ primaryRole: "erp_viewer", secondaryRoles: ["platform_admin"] }],
       });
       const unresolvedDb = fakeDb({ reads: [credentialRow()] });
-      const unresolved = ctxFor(new PostgresCredentialStore(unresolvedDb.conn), { subjectMemberships: "throw" });
+      const unresolved = ctxFor(new PostgresCredentialStore(unresolvedDb.conn), {
+        subjectMemberships: "throw",
+      });
       const answers = {
         role_escalation: await invoke(handlerFor(ctx, SET), {
           principal: principal(),
@@ -841,36 +848,52 @@ describe("the operator route", () => {
         },
       );
       const doc = body(
-        await invoke(server.handlers.resolve(OPENAPI_OPERATION_ID)!, { principal: principal(), params: {}, parsedBody: null }),
+        await invoke(server.handlers.resolve(OPENAPI_OPERATION_ID)!, {
+          principal: principal(),
+          params: {},
+          parsedBody: null,
+        }),
       );
       const components = doc["components"] as {
         responses: Record<string, Record<string, unknown>>;
-        schemas: Record<string, { required: string[]; properties: Record<string, { enum?: string[] }> }>;
+        schemas: Record<
+          string,
+          { required: string[]; properties: Record<string, { enum?: string[] }> }
+        >;
       };
       const responsesOf = (opId: string): Record<string, { $ref?: string }> => {
-        for (const item of Object.values(doc["paths"] as Record<string, Record<string, Record<string, unknown>>>)) {
+        for (const item of Object.values(
+          doc["paths"] as Record<string, Record<string, Record<string, unknown>>>,
+        )) {
           for (const op of Object.values(item)) {
-            if (op["operationId"] === opId) return op["responses"] as Record<string, { $ref?: string }>;
+            if (op["operationId"] === opId)
+              return op["responses"] as Record<string, { $ref?: string }>;
           }
         }
         throw new Error(`no operation ${opId}`);
       };
       const jsonSchemasOf = (entry: { $ref?: string } | undefined): string[] => {
-        const resolved = components.responses[String(entry?.$ref).replace("#/components/responses/", "")];
-        const schema = (resolved?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined)?.[
-          "application/json"
-        ]?.schema;
+        const resolved =
+          components.responses[String(entry?.$ref).replace("#/components/responses/", "")];
+        const schema = (
+          resolved?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined
+        )?.["application/json"]?.schema;
         if (schema === undefined) return [];
-        const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [schema as { $ref: string }];
+        const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [
+          schema as { $ref: string },
+        ];
         return refs.map((r) => r.$ref.replace("#/components/schemas/", ""));
       };
       for (const [code, out] of Object.entries(answers)) {
         const component = routeRefusalComponent(code);
         const declared = jsonSchemasOf(responsesOf(SET)[String(out.status)]);
-        expect(declared, `${code} is not declared on the ${String(out.status)}`).toContain(component);
+        expect(declared, `${code} is not declared on the ${String(out.status)}`).toContain(
+          component,
+        );
         const schema = components.schemas[component]!;
         expect(schema.properties["error"]?.enum).toEqual([code]);
-        for (const key of schema.required) expect(body(out)[key], `${code} body lacks ${key}`).toBeDefined();
+        for (const key of schema.required)
+          expect(body(out)[key], `${code} body lacks ${key}`).toBeDefined();
       }
       // Declared where they are answered and nowhere else: the self-service route answers neither.
       const self = responsesOf(CHANGE);
@@ -1018,7 +1041,10 @@ describe("the operator route", () => {
     });
     expect(firstRec.events[0]?.detail["hadCredential"]).toBe(false);
 
-    const again = fakeDb({ reads: [credentialRow({ credential_hash: FOREIGN_HASH })], writes: [1] });
+    const again = fakeDb({
+      reads: [credentialRow({ credential_hash: FOREIGN_HASH })],
+      writes: [1],
+    });
     const { ctx: againCtx, recorded: againRec } = ctxFor(new PostgresCredentialStore(again.conn));
     await invoke(handlerFor(againCtx, SET), {
       principal: principal(),
@@ -1166,7 +1192,9 @@ describe("the self-service route", () => {
   });
 
   it("401s a wrong password and an unreadable stored hash with one body", async () => {
-    const wrong = fakeDb({ reads: [credentialRow({ id: OPERATOR, credential_hash: await storedHash() })] });
+    const wrong = fakeDb({
+      reads: [credentialRow({ id: OPERATOR, credential_hash: await storedHash() })],
+    });
     const { ctx: wrongCtx, recorded: wrongRec } = ctxFor(new PostgresCredentialStore(wrong.conn));
     const mismatched = await invoke(handlerFor(wrongCtx, CHANGE), {
       principal: principal(),
@@ -1267,7 +1295,9 @@ describe("the self-service route", () => {
   });
 
   it("503s and writes nothing when the change cannot be recorded", async () => {
-    const db = fakeDb({ reads: [credentialRow({ id: OPERATOR, credential_hash: await storedHash() })] });
+    const db = fakeDb({
+      reads: [credentialRow({ id: OPERATOR, credential_hash: await storedHash() })],
+    });
     const { ctx } = ctxFor(new PostgresCredentialStore(db.conn), { auditThrows: true });
     const out = await invoke(handlerFor(ctx, CHANGE), {
       principal: principal(),
@@ -1435,7 +1465,12 @@ describe("the self-service route", () => {
   });
 
   it("sheds an operator's set past the per-account cap before recording or hashing", async () => {
-    const admission = new LoginAdmission({ concurrency: 4, queue: 4, perAccount: 1, retryAfterSeconds: 1 });
+    const admission = new LoginAdmission({
+      concurrency: 4,
+      queue: 4,
+      perAccount: 1,
+      retryAfterSeconds: 1,
+    });
     const held = await admission.enter(TARGET);
     const db = fakeDb({ reads: [credentialRow()] });
     const { ctx, recorded } = ctxFor(new PostgresCredentialStore(db.conn), { admission });

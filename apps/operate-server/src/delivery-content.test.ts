@@ -202,8 +202,6 @@ describe("delivery-content — the provider composers", () => {
     expect(email.subject).toContain("invoice.approved");
     expect(email.htmlBody).toBeUndefined();
     expect(renderedSmsComposer({ ...base, channel: "sms" })).toContain("invoice.approved");
-    expect(renderedVoiceComposer({ ...base, channel: "voice_call" })).toContain(
-      "Please sign in",
-    );
+    expect(renderedVoiceComposer({ ...base, channel: "voice_call" })).toContain("Please sign in");
   });
 });

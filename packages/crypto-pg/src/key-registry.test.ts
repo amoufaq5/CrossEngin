@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { PgConnection, ScopedWriteRefusedError } from "@crossengin/kernel-pg";
-import {
-  InMemoryKeyStore,
-  type KeyPurpose,
-  type KeyRecord,
-} from "@crossengin/crypto";
+import { InMemoryKeyStore, type KeyPurpose, type KeyRecord } from "@crossengin/crypto";
 
 import { PostgresKeyRegistry } from "./key-registry.js";
 import { keyRegistryRecordFrom, type KeyRegistryRecord } from "./records.js";
 import { fakeCryptoKeysPg } from "./test-fakes.js";
-import {
-  SET_PLATFORM_KEY_WRITE_SQL,
-  SET_TENANT_CONTEXT_SQL,
-} from "./tenant-context.js";
+import { SET_PLATFORM_KEY_WRITE_SQL, SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 /**
  * A fake that records `{sql, params}` and answers nothing, for asserting the statement order.
@@ -398,9 +391,10 @@ describe("the platform write arm, against the policy-shaped fake", () => {
     // And not writable from it. It used to match zero rows and **report success**, which is the
     // half of this defect both roles got wrong: an operator revoking a key under the wrong scope
     // was told it worked. It now names which rule refused.
-    const err = await registry
-      .revoke(platformKey.keyId, TENANT)
-      .then(() => null, (e: unknown) => e);
+    const err = await registry.revoke(platformKey.keyId, TENANT).then(
+      () => null,
+      (e: unknown) => e,
+    );
     expect((err as ScopedWriteRefusedError).reason).toBe("wrong_scope");
     expect((err as ScopedWriteRefusedError).scopeTenantId).toBe(TENANT);
     expect((err as ScopedWriteRefusedError).storedTenantId).toBeNull();
@@ -427,7 +421,10 @@ describe("a scoped write stays in its scope, as the owner", () => {
 
     const err = await registry
       .register({ ...tenantKey, tenantId: null, publicKeyBase64: "c3RvbGVu", keyVersion: 2 })
-      .then(() => null, (e: unknown) => e);
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
     expect((err as ScopedWriteRefusedError).reason).toBe("wrong_scope");
     expect((err as ScopedWriteRefusedError).storedTenantId).toBe(TENANT);
 
@@ -442,9 +439,7 @@ describe("a scoped write stays in its scope, as the owner", () => {
     const registry = new PostgresKeyRegistry(conn);
     const platformKey = await record(null);
     await registry.register(platformKey);
-    await expect(
-      registry.register({ ...platformKey, keyVersion: 2 }),
-    ).resolves.toBeUndefined();
+    await expect(registry.register({ ...platformKey, keyVersion: 2 })).resolves.toBeUndefined();
     expect((await registry.getByKeyId(platformKey.keyId))?.keyVersion).toBe(2);
   });
 
@@ -453,9 +448,10 @@ describe("a scoped write stays in its scope, as the owner", () => {
     const registry = new PostgresKeyRegistry(conn);
     const tenantKey = await record(TENANT);
     await registry.register(tenantKey);
-    const err = await registry
-      .revoke(tenantKey.keyId, null)
-      .then(() => null, (e: unknown) => e);
+    const err = await registry.revoke(tenantKey.keyId, null).then(
+      () => null,
+      (e: unknown) => e,
+    );
     expect((err as ScopedWriteRefusedError).reason).toBe("wrong_scope");
     expect((await registry.getByKeyId(tenantKey.keyId, TENANT))?.status).toBe("active");
   });
@@ -464,9 +460,10 @@ describe("a scoped write stays in its scope, as the owner", () => {
     // The mode both roles got wrong: a zero-row UPDATE was silently accepted, so revoking a
     // compromised key under a mistyped id was indistinguishable from revoking it.
     const registry = new PostgresKeyRegistry(fakeCryptoKeysPg({ owner: true }));
-    const err = await registry
-      .revoke("key_ed25519_01BX5ZZKBKACTAV9WEVGEMMVRY", null)
-      .then(() => null, (e: unknown) => e);
+    const err = await registry.revoke("key_ed25519_01BX5ZZKBKACTAV9WEVGEMMVRY", null).then(
+      () => null,
+      (e: unknown) => e,
+    );
     expect((err as ScopedWriteRefusedError).reason).toBe("row_absent");
     expect((err as Error).message).toContain("key_ed25519_01BX5ZZKBKACTAV9WEVGEMMVRY");
   });
@@ -576,7 +573,17 @@ describe("a scoped write stays in its scope, as the owner", () => {
       conn.transaction(async (tx) => {
         await tx.query(
           "INSERT INTO meta.crypto_keys (key_id, tenant_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (key_id) DO UPDATE SET status = EXCLUDED.status",
-          [tenantKey.keyId, null, "ed25519", "pack_signing", "x", "a".repeat(64), 2, "active", "2026-01-01T00:00:00.000Z"],
+          [
+            tenantKey.keyId,
+            null,
+            "ed25519",
+            "pack_signing",
+            "x",
+            "a".repeat(64),
+            2,
+            "active",
+            "2026-01-01T00:00:00.000Z",
+          ],
         );
       }),
     ).rejects.toThrow(/does not pin the scope/);

@@ -15,7 +15,11 @@ import {
 } from "./delivery-senders.js";
 import { noticeLanguageOf } from "./builtin-notice-content.js";
 import type { PushSubscriptionRecord, PushSubscriptionSource } from "./push-subscription-store.js";
-import { webPushPayload, webPushPayloadViolations, type WebPushPayload } from "./web-push-notice.js";
+import {
+  webPushPayload,
+  webPushPayloadViolations,
+  type WebPushPayload,
+} from "./web-push-notice.js";
 
 /*
  * The `push_mobile` channel over Web Push (ADR-0579): one notice to every browser a person turned
@@ -74,7 +78,10 @@ export interface WebPushSenderOptions {
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 /** The open path and urgency a push dispatch's rendered content carries, when it carries them. */
-function pushHints(request: SendRequest): { readonly path: string | null; readonly urgency: WebPushUrgency } {
+function pushHints(request: SendRequest): {
+  readonly path: string | null;
+  readonly urgency: WebPushUrgency;
+} {
   const push = request.content?.push;
   return { path: push?.openPath ?? null, urgency: push?.urgency ?? "normal" };
 }
@@ -85,7 +92,11 @@ export interface WebPushFanOut {
   readonly retryable: number;
   readonly rejected: number;
   readonly firstMessageId: string | null;
-  readonly lastFailure: { readonly code: string; readonly message: string; readonly status: number | null } | null;
+  readonly lastFailure: {
+    readonly code: string;
+    readonly message: string;
+    readonly status: number | null;
+  } | null;
 }
 
 /**
@@ -104,17 +115,27 @@ export async function fanOutWebPush(
   // service (each send is bounded at 10 s) must not hold the drain for the sum of them. Each browser
   // gets its own encryption — its own salt and ephemeral key — inside the client.
   const outcomes = await Promise.all(
-    subscriptions.map(async (sub): Promise<{ readonly sub: PushSubscriptionRecord; readonly outcome: WebPushSendOutcome | null; readonly refusedBecause: string | null }> => {
-      // Checked again at send time, so a row stored under a looser rule never reaches the network.
-      const endpoint = checkPushEndpoint(sub.endpoint, { allowLoopback: opts.allowLoopbackEndpoints });
-      if (!endpoint.ok) return { sub, outcome: null, refusedBecause: endpoint.reason };
-      const outcome = await opts.transport.send(
-        { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.authSecret },
-        plaintext,
-        { urgency },
-      );
-      return { sub, outcome, refusedBecause: null };
-    }),
+    subscriptions.map(
+      async (
+        sub,
+      ): Promise<{
+        readonly sub: PushSubscriptionRecord;
+        readonly outcome: WebPushSendOutcome | null;
+        readonly refusedBecause: string | null;
+      }> => {
+        // Checked again at send time, so a row stored under a looser rule never reaches the network.
+        const endpoint = checkPushEndpoint(sub.endpoint, {
+          allowLoopback: opts.allowLoopbackEndpoints,
+        });
+        if (!endpoint.ok) return { sub, outcome: null, refusedBecause: endpoint.reason };
+        const outcome = await opts.transport.send(
+          { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.authSecret },
+          plaintext,
+          { urgency },
+        );
+        return { sub, outcome, refusedBecause: null };
+      },
+    ),
   );
   let delivered = 0;
   let gone = 0;
@@ -125,7 +146,11 @@ export async function fanOutWebPush(
   for (const { sub, outcome, refusedBecause } of outcomes) {
     if (outcome === null) {
       rejected += 1;
-      lastFailure = { code: WEB_PUSH_ERROR_CODES.endpointRefused, message: refusedBecause ?? "", status: null };
+      lastFailure = {
+        code: WEB_PUSH_ERROR_CODES.endpointRefused,
+        message: refusedBecause ?? "",
+        status: null,
+      };
       continue;
     }
     switch (outcome.kind) {
@@ -135,10 +160,12 @@ export async function fanOutWebPush(
         break;
       case "gone":
         gone += 1;
-        await opts.subscriptions.removeGone(tenantId, sub.id, sub.endpoint).catch((err: unknown) => {
-          opts.onRemoveFailed?.(err);
-          return false;
-        });
+        await opts.subscriptions
+          .removeGone(tenantId, sub.id, sub.endpoint)
+          .catch((err: unknown) => {
+            opts.onRemoveFailed?.(err);
+            return false;
+          });
         break;
       case "retryable":
         retryable += 1;
@@ -164,9 +191,10 @@ function result(
     httpStatus: fields.httpStatus ?? null,
     bytesSent: fields.bytesSent ?? null,
     errorCode: fields.errorCode ?? null,
-    errorMessage: fields.errorMessage !== undefined && fields.errorMessage !== null
-      ? truncateErrorMessage(fields.errorMessage)
-      : null,
+    errorMessage:
+      fields.errorMessage !== undefined && fields.errorMessage !== null
+        ? truncateErrorMessage(fields.errorMessage)
+        : null,
   };
 }
 
@@ -200,14 +228,23 @@ export class WebPushChannelSender implements ChannelSender {
     }
     // A read that throws propagates: the drain turns a thrown sender into a retryable failure, which
     // is right for a database that was briefly unreachable.
-    const subscriptions = await this.opts.subscriptions.listFor(request.tenantId, request.recipientAddress);
+    const subscriptions = await this.opts.subscriptions.listFor(
+      request.tenantId,
+      request.recipientAddress,
+    );
     if (subscriptions.length === 0) {
       return result("dropped", {
         errorCode: WEB_PUSH_ERROR_CODES.noSubscription,
         errorMessage: "the person has no browser subscribed to notifications any more",
       });
     }
-    const fan = await fanOutWebPush(this.opts, request.tenantId, subscriptions, payload, hints.urgency);
+    const fan = await fanOutWebPush(
+      this.opts,
+      request.tenantId,
+      subscriptions,
+      payload,
+      hints.urgency,
+    );
     if (fan.delivered > 0) {
       return result("delivered", { providerMessageId: fan.firstMessageId });
     }

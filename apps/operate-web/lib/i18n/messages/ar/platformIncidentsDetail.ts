@@ -9,7 +9,8 @@ export const platformIncidentsDetail: TranslationOf<typeof en> = {
   "platformIncidentsDetail.attached": "مرفقة",
   "platformIncidentsDetail.attachIncident": "إرفاق بالحادثة",
   "platformIncidentsDetail.attest": "توثيق",
-  "platformIncidentsDetail.attestCustomersHaveBeenTold": "وثّق أن العملاء قد أُبلغوا، مع مرجع يمكن للمدقق تتبعه (رابط صفحة الحالة أو تذكرة). ستُسجَّل أنت موثِّقًا. لا يمكن لحوادث sev1 وsev2 مغادرة حالة الإعلان دون ذلك.",
+  "platformIncidentsDetail.attestCustomersHaveBeenTold":
+    "وثّق أن العملاء قد أُبلغوا، مع مرجع يمكن للمدقق تتبعه (رابط صفحة الحالة أو تذكرة). ستُسجَّل أنت موثِّقًا. لا يمكن لحوادث sev1 وsev2 مغادرة حالة الإعلان دون ذلك.",
   "platformIncidentsDetail.attested": "وثّقه {span} في {v0}: {span2}",
   "platformIncidentsDetail.authorReviewers": "الكاتب {authorUserId} · المراجعون {v0}",
   "platformIncidentsDetail.automated": "· آلية ({autoDeclaredFor})",
@@ -22,10 +23,13 @@ export const platformIncidentsDetail: TranslationOf<typeof en> = {
   "platformIncidentsDetail.draftPostmortem": "صياغة مراجعة ما بعد الحادثة",
   "platformIncidentsDetail.due": "الاستحقاق",
   "platformIncidentsDetail.externalCommunication": "التواصل الخارجي",
-  "platformIncidentsDetail.gradeRequiresPostmortemCloseNeeds": "تتطلب هذه الدرجة مراجعة ما بعد الحادثة: يحتاج الإغلاق إلى مراجعة مرفقة ومنشورة (بمراجعَين اثنين ليس أيٌّ منهما كاتبها).",
-  "platformIncidentsDetail.iAttestPostmortemBlameless": "{input}أوثّق أن هذه المراجعة خالية من اللوم.",
+  "platformIncidentsDetail.gradeRequiresPostmortemCloseNeeds":
+    "تتطلب هذه الدرجة مراجعة ما بعد الحادثة: يحتاج الإغلاق إلى مراجعة مرفقة ومنشورة (بمراجعَين اثنين ليس أيٌّ منهما كاتبها).",
+  "platformIncidentsDetail.iAttestPostmortemBlameless":
+    "{input}أوثّق أن هذه المراجعة خالية من اللوم.",
   "platformIncidentsDetail.impact": "الأثر",
-  "platformIncidentsDetail.incidentNoFurtherTransitionExists": "هذه الحادثة {status}؛ لا يوجد انتقال آخر.",
+  "platformIncidentsDetail.incidentNoFurtherTransitionExists":
+    "هذه الحادثة {status}؛ لا يوجد انتقال آخر.",
   "platformIncidentsDetail.lessonsLearnedOnePerLine": "الدروس المستفادة (واحد في كل سطر)",
   "platformIncidentsDetail.move": "نقل إلى {v0}",
   "platformIncidentsDetail.moved": "نُقلت إلى {to}",
@@ -40,7 +44,8 @@ export const platformIncidentsDetail: TranslationOf<typeof en> = {
   "platformIncidentsDetail.postmortemAttached": "أُرفقت مراجعة ما بعد الحادثة",
   "platformIncidentsDetail.postmortemDrafted": "صيغت مراجعة ما بعد الحادثة",
   "platformIncidentsDetail.postmortemMoved": "نُقلت مراجعة ما بعد الحادثة إلى {to}",
-  "platformIncidentsDetail.postmortemRecordSCouldNot": "تعذّرت قراءة {length} من سجلات مراجعة ما بعد الحادثة.",
+  "platformIncidentsDetail.postmortemRecordSCouldNot":
+    "تعذّرت قراءة {length} من سجلات مراجعة ما بعد الحادثة.",
   "platformIncidentsDetail.postmortems": "مراجعات ما بعد الحادثة",
   "platformIncidentsDetail.reasonRequired": "السبب (إلزامي)",
   "platformIncidentsDetail.reasonRequiredHandOffHeld": "السبب (إلزامي لتسليم دور مشغول)",

@@ -78,7 +78,9 @@ describe("buildErpEducationPack — resolved against core", () => {
   it("merges roles from both packs", async () => {
     const resolved = await resolveManifest(buildErpEducationPack(), { registry: coreRegistry() });
     const coreRoles = new Set(Object.keys(buildErpCorePack().roles ?? {}));
-    const own = Object.keys(resolved.roles ?? {}).filter((r) => !coreRoles.has(r)).sort();
+    const own = Object.keys(resolved.roles ?? {})
+      .filter((r) => !coreRoles.has(r))
+      .sort();
     expect(own).toEqual(["edu_admin", "ferpa_auditor", "instructor", "registrar"]);
     expect(Object.keys(resolved.roles ?? {})).toEqual(
       expect.arrayContaining(["erp_admin", "controller"]),
@@ -122,10 +124,12 @@ describe("buildErpEducationPack — resolved against core", () => {
   });
 
   it("throws when the parent pack is missing from the registry", async () => {
-    const empty: ManifestRegistry = { async getManifest() { return null; } };
-    await expect(
-      resolveManifest(buildErpEducationPack(), { registry: empty }),
-    ).rejects.toThrow();
+    const empty: ManifestRegistry = {
+      async getManifest() {
+        return null;
+      },
+    };
+    await expect(resolveManifest(buildErpEducationPack(), { registry: empty })).rejects.toThrow();
   });
 });
 

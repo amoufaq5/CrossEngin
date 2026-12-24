@@ -14,7 +14,12 @@ import {
 describe("the SAML browser binding (ADR-0576)", () => {
   it("is a SameSite=None, Secure, httpOnly cookie scoped to the SAML routes", () => {
     // The IdP returns the browser with a cross-site POST, which a Lax cookie would not accompany.
-    expect(SAML_BINDING_COOKIE_OPTIONS).toEqual({ httpOnly: true, secure: true, sameSite: "none", path: "/api/auth/saml" });
+    expect(SAML_BINDING_COOKIE_OPTIONS).toEqual({
+      httpOnly: true,
+      secure: true,
+      sameSite: "none",
+      path: "/api/auth/saml",
+    });
   });
 
   it("is a different cookie from OIDC's, so two flows in one browser cannot share a binding", () => {
@@ -23,7 +28,10 @@ describe("the SAML browser binding (ADR-0576)", () => {
 
   it("round-trips the binding and a same-origin destination", () => {
     const b = newBinding();
-    expect(decodeBindingCookie(encodeBindingCookie(b, "/e/invoices"))).toEqual({ binding: b, next: "/e/invoices" });
+    expect(decodeBindingCookie(encodeBindingCookie(b, "/e/invoices"))).toEqual({
+      binding: b,
+      next: "/e/invoices",
+    });
   });
 
   it("accepts only the request ids and tenant ids the API issues", () => {

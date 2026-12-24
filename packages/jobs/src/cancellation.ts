@@ -7,7 +7,12 @@ const Iso8601 = z.string().datetime({ offset: true });
 export const CANCEL_REASON_MAX_LENGTH = 500;
 
 /** A run that has reached one of these is finished; cancelling it is a well-defined no-op. */
-export const TERMINAL_JOB_RUN_STATUSES = ["completed", "failed", "dead-lettered", "cancelled"] as const;
+export const TERMINAL_JOB_RUN_STATUSES = [
+  "completed",
+  "failed",
+  "dead-lettered",
+  "cancelled",
+] as const;
 export type TerminalJobRunStatus = (typeof TERMINAL_JOB_RUN_STATUSES)[number];
 
 /** The statuses a cancellation may still act on. `cancelled` is deliberately absent — it is terminal. */

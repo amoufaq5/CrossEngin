@@ -1,18 +1,26 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it, vi } from "vitest";
 
-import { SET_EXTRA_SETTING_SQL, SET_TENANT_CONTEXT_SQL, withTenantContext } from "./tenant-context.js";
+import {
+  SET_EXTRA_SETTING_SQL,
+  SET_TENANT_CONTEXT_SQL,
+  withTenantContext,
+} from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
-function mockConn(): { conn: PgConnection; calls: Array<{ sql: string; params: readonly unknown[] | undefined }> } {
+function mockConn(): {
+  conn: PgConnection;
+  calls: Array<{ sql: string; params: readonly unknown[] | undefined }>;
+} {
   const calls: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
   const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]) => {
       calls.push({ sql, params });
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -87,7 +95,12 @@ describe("withTenantContext — extra transaction-local settings", () => {
 
   it("binds BOTH the setting name and its value, never interpolating either", async () => {
     const { conn, calls } = mockConn();
-    await withTenantContext(conn, TENANT, async () => null, new Map([["app.column_encryption_key", KEY]]));
+    await withTenantContext(
+      conn,
+      TENANT,
+      async () => null,
+      new Map([["app.column_encryption_key", KEY]]),
+    );
     expect(calls[1]?.params).toEqual(["app.column_encryption_key", KEY]);
     // Load-bearing rather than stylistic: the one caller carries a pgcrypto key, and an
     // interpolated value lands in `log_statement = 'all'`, `pg_stat_statements` and any error that
@@ -124,7 +137,12 @@ describe("withTenantContext — extra transaction-local settings", () => {
   it("rejects a malformed tenant id before applying any setting", async () => {
     const { conn, calls } = mockConn();
     await expect(
-      withTenantContext(conn, "not a tenant", async () => null, new Map([["app.column_encryption_key", KEY]])),
+      withTenantContext(
+        conn,
+        "not a tenant",
+        async () => null,
+        new Map([["app.column_encryption_key", KEY]]),
+      ),
     ).rejects.toThrow(/invalid tenantId/);
     expect(calls).toHaveLength(0);
   });

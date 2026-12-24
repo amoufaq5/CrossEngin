@@ -39,9 +39,7 @@ export const SALES_ORDER_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       from: "fulfilled",
       to: "returned",
       trigger: { kind: "userAction" },
-      guards: [
-        { kind: "permission", permission: "SalesOrder.transition.mark_returned" },
-      ],
+      guards: [{ kind: "permission", permission: "SalesOrder.transition.mark_returned" }],
     },
   ],
   slas: [

@@ -119,7 +119,9 @@ const WIDGETS: TableDefinition = {
   indexes: [{ name: "idx_widgets_label", columns: ["label"] }],
   rls: {
     enabled: true,
-    policies: [{ name: "widgets_isolation", using: "tenant_id = current_setting('x', true)::UUID" }],
+    policies: [
+      { name: "widgets_isolation", using: "tenant_id = current_setting('x', true)::UUID" },
+    ],
   },
 };
 
@@ -136,12 +138,57 @@ function liveWidgets(over: Partial<LiveTable> = {}): LiveTable {
       { name: "kind", dataType: "text", isNullable: false, defaultExpr: "'basic'::text" },
     ],
     indexes: [
-      { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-      { name: "idx_widgets_label", columns: ["label"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
-      { name: "widgets_code_key", columns: ["code"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
-      { name: "widgets_tenant_code_key", columns: ["tenant_id", "code"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
+      {
+        name: "widgets_pkey",
+        columns: ["id"],
+        unique: true,
+        primary: true,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+      {
+        name: "idx_widgets_label",
+        columns: ["label"],
+        unique: false,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: false,
+        valid: true,
+      },
+      {
+        name: "widgets_code_key",
+        columns: ["code"],
+        unique: true,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+      {
+        name: "widgets_tenant_code_key",
+        columns: ["tenant_id", "code"],
+        unique: true,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
     ],
-    policies: [{ name: "widgets_isolation", using: "(tenant_id = ...)", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+    policies: [
+      {
+        name: "widgets_isolation",
+        using: "(tenant_id = ...)",
+        check: null,
+        command: "ALL",
+        roles: ["PUBLIC"],
+        permissive: true,
+      },
+    ],
     foreignKeys: [],
     checkConstraints: [],
     rlsEnabled: true,
@@ -277,7 +324,9 @@ describe("planSchemaReconciliation — additive differences", () => {
     const plan = planFor([WIDGETS], live([stale]));
     const step = plan.steps.find((s) => s.kind === "create_index");
     expect(step?.target).toBe("idx_widgets_label");
-    expect(step?.sql).toBe('CREATE INDEX CONCURRENTLY "idx_widgets_label" ON "meta"."widgets" ("label");');
+    expect(step?.sql).toBe(
+      'CREATE INDEX CONCURRENTLY "idx_widgets_label" ON "meta"."widgets" ("label");',
+    );
   });
 
   it("creates a missing index with a plain CREATE INDEX on a table the probe saw empty", () => {
@@ -386,7 +435,7 @@ describe("planSchemaReconciliation — what it refuses", () => {
     expect(plan.steps).toEqual([]);
     const item = plan.unreconciled.find((u) => u.reason === "column_type_changed");
     expect(item?.target).toBe("code");
-    expect(item?.manualSql).toContain("ALTER COLUMN \"code\" TYPE text");
+    expect(item?.manualSql).toContain('ALTER COLUMN "code" TYPE text');
     expect(item?.detail).toContain("decision about existing data");
   });
 
@@ -421,7 +470,16 @@ describe("planSchemaReconciliation — what it refuses", () => {
     const stale = liveWidgets({
       indexes: [
         ...liveWidgets().indexes,
-        { name: "idx_widgets_adhoc", columns: ["kind"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+        {
+          name: "idx_widgets_adhoc",
+          columns: ["kind"],
+          unique: false,
+          primary: false,
+          method: "btree",
+          predicate: null,
+          constraintBacked: false,
+          valid: true,
+        },
       ],
     });
     const plan = planFor([WIDGETS], live([stale]));
@@ -434,7 +492,14 @@ describe("planSchemaReconciliation — what it refuses", () => {
     const stale = liveWidgets({
       policies: [
         ...liveWidgets().policies,
-        { name: "widgets_extra", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true },
+        {
+          name: "widgets_extra",
+          using: "true",
+          check: null,
+          command: "ALL",
+          roles: ["PUBLIC"],
+          permissive: true,
+        },
       ],
     });
     const plan = planFor([WIDGETS], live([stale]));
@@ -565,7 +630,18 @@ function liveChild(over: Partial<LiveTable> = {}): LiveTable {
       { name: "owner_id", dataType: "uuid", isNullable: true, defaultExpr: null },
       { name: "label", dataType: "text", isNullable: true, defaultExpr: null },
     ],
-    indexes: [{ name: "children_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true }],
+    indexes: [
+      {
+        name: "children_pkey",
+        columns: ["id"],
+        unique: true,
+        primary: true,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+    ],
     policies: [],
     foreignKeys: [
       {
@@ -714,12 +790,9 @@ describe("foreign keys — undeclared", () => {
         },
       ],
     });
-    const plan = planSchemaReconciliation(
-      diffSchema([CHILD], live([extra])),
-      [CHILD],
-      undefined,
-      { allowLoosening: true },
-    );
+    const plan = planSchemaReconciliation(diffSchema([CHILD], live([extra])), [CHILD], undefined, {
+      allowLoosening: true,
+    });
     expect(plan.steps.map((s) => s.kind)).toEqual(["drop_foreign_key"]);
     expect(plan.steps[0]?.target).toBe("children_label_fkey");
     expect(plan.steps[0]?.sql).toBe(
@@ -744,9 +817,9 @@ describe("foreign keys — undeclared", () => {
       ],
     });
     const diff = diffSchema([CHILD], live([extra]));
-    expect(
-      planSchemaReconciliation(diff, [CHILD], undefined, { allowLoosening: false }),
-    ).toEqual(planSchemaReconciliation(diff, [CHILD]));
+    expect(planSchemaReconciliation(diff, [CHILD], undefined, { allowLoosening: false })).toEqual(
+      planSchemaReconciliation(diff, [CHILD]),
+    );
   });
 
   it("names the columns the undeclared constraint sits on", () => {
@@ -786,7 +859,7 @@ describe("a type change, now that foreign keys are visible", () => {
     );
     expect(plan.steps.map((s) => s.kind)).toEqual(["drop_foreign_key", "alter_column_type"]);
     expect(plan.steps[0]?.target).toBe("children_owner_id_fkey");
-    expect(plan.steps[1]?.sql).toContain("ALTER COLUMN \"owner_id\" TYPE text");
+    expect(plan.steps[1]?.sql).toContain('ALTER COLUMN "owner_id" TYPE text');
     expect(plan.unreconciled).toEqual([]);
   });
 
@@ -838,7 +911,11 @@ describe("adding a column to a table that already holds rows", () => {
   };
 
   function planWithRows(rows: number) {
-    return planSchemaReconciliation(diffSchema([grown], live([liveChild()])), [grown], probeOf(new Map([["children", rows]])));
+    return planSchemaReconciliation(
+      diffSchema([grown], live([liveChild()])),
+      [grown],
+      probeOf(new Map([["children", rows]])),
+    );
   }
 
   it("adds all three when the table is empty", () => {
@@ -890,7 +967,11 @@ describe("refusals propagate to whatever depends on them", () => {
   };
 
   function planWithRows(rows: number) {
-    return planSchemaReconciliation(diffSchema([grown], live([liveChild()])), [grown], probeOf(new Map([["children", rows]])));
+    return planSchemaReconciliation(
+      diffSchema([grown], live([liveChild()])),
+      [grown],
+      probeOf(new Map([["children", rows]])),
+    );
   }
 
   it("creates everything when the column can be added", () => {
@@ -934,7 +1015,11 @@ describe("refusals propagate to whatever depends on them", () => {
         },
       ],
     };
-    const plan = planSchemaReconciliation(diffSchema([withRef], live([liveChild()])), [withRef], probeOf(new Map([["children", 5]])));
+    const plan = planSchemaReconciliation(
+      diffSchema([withRef], live([liveChild()])),
+      [withRef],
+      probeOf(new Map([["children", 5]])),
+    );
     expect(plan.steps.some((s) => s.kind === "add_foreign_key")).toBe(false);
     const blocked = plan.unreconciled.find((u) => u.reason === "depends_on_unreconciled");
     expect(blocked?.target).toBe("parent_id");
@@ -946,7 +1031,10 @@ describe("replacing a changed index, constraint or policy", () => {
   const RENDERED = {
     byRequest: new Map<string, string | null>([
       // Must equal what the fixture's live policy reports, so the matching case matches.
-      [expressionKey("widgets", "tenant_id = current_setting('x', true)::UUID"), "(tenant_id = ...)"],
+      [
+        expressionKey("widgets", "tenant_id = current_setting('x', true)::UUID"),
+        "(tenant_id = ...)",
+      ],
     ]),
   };
 
@@ -987,7 +1075,9 @@ describe("replacing a changed index, constraint or policy", () => {
     // is atomicity, not a guard — the pair goes out as one string and rolls back together, which
     // was measured live rather than assumed.
     expect(step?.guarded).toBe(false);
-    expect(step?.sql.indexOf("DROP CONSTRAINT")).toBeLessThan(step?.sql.indexOf("ADD CONSTRAINT") ?? -1);
+    expect(step?.sql.indexOf("DROP CONSTRAINT")).toBeLessThan(
+      step?.sql.indexOf("ADD CONSTRAINT") ?? -1,
+    );
   });
 
   it("drops the constraint when a declared index is constraint-backed in the database", () => {
@@ -1018,10 +1108,9 @@ describe("replacing a changed index, constraint or policy", () => {
         [expressionKey("widgets", "code IS NOT NULL"), "(code IS NOT NULL)"],
       ]),
     };
-    const plan = planSchemaReconciliation(
-      diffSchema([PROMOTED], live([liveWidgets()]), rendered),
-      [PROMOTED],
-    );
+    const plan = planSchemaReconciliation(diffSchema([PROMOTED], live([liveWidgets()]), rendered), [
+      PROMOTED,
+    ]);
     const step = plan.steps.find((s) => s.target === "widgets_tenant_code_key");
     expect(step?.kind).toBe("replace_index");
     expect(step?.sql).toContain("DROP CONSTRAINT");
@@ -1036,7 +1125,16 @@ describe("replacing a changed index, constraint or policy", () => {
     // A table with RLS on and no policy denies every row, so a window between the two would be an
     // outage rather than a leak — and one statement means there is no window.
     const plan = planChanged({
-      policies: [{ name: "widgets_isolation", using: "(something else)", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+      policies: [
+        {
+          name: "widgets_isolation",
+          using: "(something else)",
+          check: null,
+          command: "ALL",
+          roles: ["PUBLIC"],
+          permissive: true,
+        },
+      ],
     });
     const step = plan.steps.find((s) => s.kind === "replace_policy");
     expect(step?.target).toBe("widgets_isolation");
@@ -1245,10 +1343,9 @@ describe("replacing a changed index, constraint or policy", () => {
         ],
       }),
     ]);
-    const plan = planSchemaReconciliation(
-      diffSchema([INSERT_ONLY], liveSchema, INSERT_RENDERED),
-      [INSERT_ONLY],
-    );
+    const plan = planSchemaReconciliation(diffSchema([INSERT_ONLY], liveSchema, INSERT_RENDERED), [
+      INSERT_ONLY,
+    ]);
     expect(plan.steps).toEqual([]);
     expect(plan.unreconciled).toEqual([]);
   });
@@ -1303,7 +1400,16 @@ describe("a column arriving with the constraints ADD COLUMN carries", () => {
       name: "flags",
       columns: [{ name: "id", dataType: "uuid", isNullable: false, defaultExpr: null }],
       indexes: [
-        { name: "flags_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+        {
+          name: "flags_pkey",
+          columns: ["id"],
+          unique: true,
+          primary: true,
+          method: "btree",
+          predicate: null,
+          constraintBacked: true,
+          valid: true,
+        },
       ],
       policies: [],
       foreignKeys: [],
@@ -1363,8 +1469,14 @@ describe("a column arriving with the constraints ADD COLUMN carries", () => {
         { name: "tenant_id", dataType: "uuid", isNullable: true, defaultExpr: null },
       ],
     };
-    const p = planSchemaReconciliation(diffSchema([CARRIER], live([withColumns])), [CARRIER], probeOf(new Map([["flags", 0]])));
-    expect(p.steps.some((s) => s.kind === "add_foreign_key" && s.target === "tenant_id")).toBe(true);
+    const p = planSchemaReconciliation(
+      diffSchema([CARRIER], live([withColumns])),
+      [CARRIER],
+      probeOf(new Map([["flags", 0]])),
+    );
+    expect(p.steps.some((s) => s.kind === "add_foreign_key" && s.target === "tenant_id")).toBe(
+      true,
+    );
   });
 });
 
@@ -1416,8 +1528,26 @@ describe("table-level constraints — planning", () => {
         { name: "bounces_count", dataType: "integer", isNullable: false, defaultExpr: null },
       ],
       indexes: [
-        { name: "comms_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-        { name: "comms_pair_key", columns: ["tenant_id", "id"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
+        {
+          name: "comms_pkey",
+          columns: ["id"],
+          unique: true,
+          primary: true,
+          method: "btree",
+          predicate: null,
+          constraintBacked: true,
+          valid: true,
+        },
+        {
+          name: "comms_pair_key",
+          columns: ["tenant_id", "id"],
+          unique: true,
+          primary: false,
+          method: "btree",
+          predicate: null,
+          constraintBacked: true,
+          valid: true,
+        },
       ],
       policies: [],
       foreignKeys: [
@@ -1459,8 +1589,7 @@ describe("table-level constraints — planning", () => {
     implication: WideningImplication | null = null,
   ) {
     const key = wideningProofKey("comms", "table_constraint", "comms_bounces_check");
-    const proofs =
-      safety === null ? new Map<string, WideningSafety>() : new Map([[key, safety]]);
+    const proofs = safety === null ? new Map<string, WideningSafety>() : new Map([[key, safety]]);
     const implied: WideningImplication =
       implication ?? (safety === SAFE ? "live_implies_declared" : "not_implied");
     return planSchemaReconciliation(
@@ -1498,7 +1627,7 @@ describe("table-level constraints — planning", () => {
     // between the plan and the apply, it would refuse a statement that succeeds.
     expect(step?.sql).not.toContain("INTO _ce_existing");
     expect(step?.sql).toContain(
-      "SELECT count(*) INTO _ce_violating FROM \"meta\".\"comms\" WHERE NOT coalesce((bounces_count <= recipient_count), true)",
+      'SELECT count(*) INTO _ce_violating FROM "meta"."comms" WHERE NOT coalesce((bounces_count <= recipient_count), true)',
     );
     expect(step?.sql).toContain(
       `ADD CONSTRAINT "comms_bounces_check" CHECK (bounces_count <= recipient_count);`,
@@ -1513,7 +1642,9 @@ describe("table-level constraints — planning", () => {
     expect(sql).toContain("IF row_security_active('meta.comms'::regclass) THEN");
     // Ordering, not merely presence: a guard that counted first and asked afterwards would have
     // already acted on the number it cannot believe.
-    expect(sql?.indexOf("row_security_active")).toBeLessThan(sql?.indexOf("INTO _ce_violating") ?? -1);
+    expect(sql?.indexOf("row_security_active")).toBeLessThan(
+      sql?.indexOf("INTO _ce_violating") ?? -1,
+    );
   });
 
   // ADR-0363: a populated table is no longer a reason on its own. What refuses is the *rows*
@@ -1522,9 +1653,7 @@ describe("table-level constraints — planning", () => {
   it("refuses a missing CHECK when the rows violate it, with the SQL and the violating rows", () => {
     const plan = planWith({ checkConstraints: [] }, 4, VIOLATED);
     expect(plan.steps).toEqual([]);
-    const item = plan.unreconciled.find(
-      (u) => u.reason === "constraint_violated_by_existing_rows",
-    );
+    const item = plan.unreconciled.find((u) => u.reason === "constraint_violated_by_existing_rows");
     expect(item?.target).toBe("comms_bounces_check");
     expect(item?.detail).toContain("3 existing row(s) violate");
     expect(item?.manualSql).toContain(
@@ -1589,7 +1718,10 @@ describe("table-level constraints — planning", () => {
   });
 
   it("never plans a NOT VALID constraint, which would record an unchecked rule", () => {
-    for (const plan of [planWith({ checkConstraints: [] }), planWith({ checkConstraints: [] }, 4)]) {
+    for (const plan of [
+      planWith({ checkConstraints: [] }),
+      planWith({ checkConstraints: [] }, 4),
+    ]) {
       for (const step of plan.steps) expect(step.sql).not.toContain("NOT VALID");
       for (const item of plan.unreconciled) expect(item.manualSql).not.toContain("NOT VALID");
     }
@@ -1610,9 +1742,7 @@ describe("table-level constraints — planning", () => {
   });
 
   it("adds a missing composite foreign key, unguarded", () => {
-    const step = planWith({ foreignKeys: [] }).steps.find(
-      (s) => s.kind === "add_table_constraint",
-    );
+    const step = planWith({ foreignKeys: [] }).steps.find((s) => s.kind === "add_table_constraint");
     expect(step?.target).toBe("comms_incident_fkey");
     expect(step?.guarded).toBe(false);
     expect(step?.sql).toBe(
@@ -1637,7 +1767,10 @@ describe("table-level constraints — planning", () => {
     // a second, duplicate constraint.
     const plan = planWith({
       foreignKeys: [
-        { ...liveComms().foreignKeys[0] as NonNullable<LiveTable["foreignKeys"][number]>, name: "comms_tenant_id_id_fkey" },
+        {
+          ...(liveComms().foreignKeys[0] as NonNullable<LiveTable["foreignKeys"][number]>),
+          name: "comms_tenant_id_id_fkey",
+        },
       ],
     });
     const step = plan.steps.find((s) => s.kind === "replace_table_constraint");
@@ -1738,7 +1871,11 @@ describe("table-level constraints — planning", () => {
     const plan = planWith({
       checkConstraints: [
         ...liveComms().checkConstraints,
-        { name: "comms_adhoc_check", expression: "(recipient_count > 0)", columns: ["recipient_count"] },
+        {
+          name: "comms_adhoc_check",
+          expression: "(recipient_count > 0)",
+          columns: ["recipient_count"],
+        },
       ],
     });
     expect(plan.steps).toEqual([]);
@@ -1774,9 +1911,7 @@ describe("table-level constraints — planning", () => {
   it("drops a declared table-level foreign key that blocks a column type change, then re-adds it", () => {
     const retyped: TableDefinition = {
       ...COMMS,
-      columns: COMMS.columns.map((c) =>
-        c.name === "tenant_id" ? { ...c, type: "TEXT" } : c,
-      ),
+      columns: COMMS.columns.map((c) => (c.name === "tenant_id" ? { ...c, type: "TEXT" } : c)),
     };
     const plan = planSchemaReconciliation(
       diffSchema([retyped], live([liveComms()]), RENDERED),
@@ -1922,7 +2057,11 @@ describe("table-level constraints — planning", () => {
       const changed: LiveTable = {
         ...beforeBothColumns,
         checkConstraints: [
-          { name: "comms_bounces_check", expression: "(tenant_id IS NOT NULL)", columns: ["tenant_id"] },
+          {
+            name: "comms_bounces_check",
+            expression: "(tenant_id IS NOT NULL)",
+            columns: ["tenant_id"],
+          },
         ],
       };
       const plan = planOver(withDefaults, changed, ["recipient_count", "bounces_count"]);
@@ -1950,9 +2089,7 @@ describe("table-level constraints — planning", () => {
     expect(added).toContain("add_table_constraint comms.comms_bounces_check");
     expect(added).toContain("[guarded]");
     const refused = formatReconciliationPlan(planWith({ checkConstraints: [] }, 2, VIOLATED));
-    expect(refused).toContain(
-      "[constraint_violated_by_existing_rows] comms.comms_bounces_check",
-    );
+    expect(refused).toContain("[constraint_violated_by_existing_rows] comms.comms_bounces_check");
   });
 });
 
@@ -1975,10 +2112,37 @@ describe("allowLoosening — what it does not reach", () => {
       { name: "legacy", dataType: "text", isNullable: true, defaultExpr: null },
     ],
     indexes: [
-      { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-      { name: "idx_adhoc", columns: ["legacy"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+      {
+        name: "widgets_pkey",
+        columns: ["id"],
+        unique: true,
+        primary: true,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+      {
+        name: "idx_adhoc",
+        columns: ["legacy"],
+        unique: false,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: false,
+        valid: true,
+      },
     ],
-    policies: [{ name: "adhoc_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+    policies: [
+      {
+        name: "adhoc_policy",
+        using: "true",
+        check: null,
+        command: "ALL",
+        roles: ["PUBLIC"],
+        permissive: true,
+      },
+    ],
     foreignKeys: [],
     checkConstraints: [
       { name: "widgets_adhoc_check", expression: "(legacy <> ''::text)", columns: ["legacy"] },
@@ -1986,10 +2150,16 @@ describe("allowLoosening — what it does not reach", () => {
     rlsEnabled: true,
   };
   const loose = planSchemaReconciliation(
-    diffSchema([target, { ...target, name: "gone" }].slice(0, 1), live([drifted, {
-      ...drifted,
-      name: "orphan",
-    }])),
+    diffSchema(
+      [target, { ...target, name: "gone" }].slice(0, 1),
+      live([
+        drifted,
+        {
+          ...drifted,
+          name: "orphan",
+        },
+      ]),
+    ),
     [target],
     probeOf(new Map([["widgets", 3]])),
     { allowLoosening: true },
@@ -2024,7 +2194,13 @@ describe("adding a column filled from another (ADR-0611)", () => {
     name: "runs",
     columns: [
       { name: "id", type: "UUID", notNull: true },
-      { name: "due_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", backfillFrom: "started_at" },
+      {
+        name: "due_at",
+        type: "TIMESTAMPTZ",
+        notNull: true,
+        default: "now()",
+        backfillFrom: "started_at",
+      },
       { name: "started_at", type: "TIMESTAMPTZ" },
     ],
     primaryKey: ["id"],
@@ -2036,9 +2212,25 @@ describe("adding a column filled from another (ADR-0611)", () => {
       columns: [
         { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
         // The live source as an old binary left it: NOT NULL with a default, which the same plan relaxes.
-        { name: "started_at", dataType: "timestamp with time zone", isNullable: false, defaultExpr: "now()" },
+        {
+          name: "started_at",
+          dataType: "timestamp with time zone",
+          isNullable: false,
+          defaultExpr: "now()",
+        },
       ],
-      indexes: [{ name: "runs_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true }],
+      indexes: [
+        {
+          name: "runs_pkey",
+          columns: ["id"],
+          unique: true,
+          primary: true,
+          method: "btree",
+          predicate: null,
+          constraintBacked: true,
+          valid: true,
+        },
+      ],
       policies: [],
       foreignKeys: [],
       checkConstraints: [],
@@ -2049,7 +2241,11 @@ describe("adding a column filled from another (ADR-0611)", () => {
     const probe =
       rows === null && !confined
         ? undefined
-        : probeOf(new Map(rows === null ? [] : [["runs", rows]]), new Map(), confined ? new Set(["runs"]) : new Set());
+        : probeOf(
+            new Map(rows === null ? [] : [["runs", rows]]),
+            new Map(),
+            confined ? new Set(["runs"]) : new Set(),
+          );
     return planSchemaReconciliation(diffSchema([target], live([liveQueue()])), [target], probe);
   }
 
@@ -2062,7 +2258,9 @@ describe("adding a column filled from another (ADR-0611)", () => {
     expect(sql).toContain("row_security_active");
     expect(sql).toContain('ADD COLUMN IF NOT EXISTS "due_at" TIMESTAMPTZ;');
     expect(sql).not.toContain('"due_at" TIMESTAMPTZ NOT NULL');
-    const copy = sql.indexOf('UPDATE "meta"."runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;');
+    const copy = sql.indexOf(
+      'UPDATE "meta"."runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;',
+    );
     const dflt = sql.indexOf('ALTER COLUMN "due_at" SET DEFAULT now();');
     const notNull = sql.indexOf('ALTER COLUMN "due_at" SET NOT NULL;');
     expect(copy).toBeGreaterThan(0);
@@ -2077,7 +2275,9 @@ describe("adding a column filled from another (ADR-0611)", () => {
   });
 
   it("treats an unknown row count as populated, because the copy is right on an empty table too", () => {
-    expect(planWith(QUEUE, null).steps.find((s) => s.target === "due_at")?.kind).toBe("add_column_with_backfill");
+    expect(planWith(QUEUE, null).steps.find((s) => s.target === "due_at")?.kind).toBe(
+      "add_column_with_backfill",
+    );
   });
 
   it("adds the column plainly on a table known to be empty", () => {
@@ -2095,7 +2295,11 @@ describe("adding a column filled from another (ADR-0611)", () => {
   });
 
   it.each([
-    ["a column the table does not declare", { backfillFrom: "nowhere" }, "declares no column 'nowhere'"],
+    [
+      "a column the table does not declare",
+      { backfillFrom: "nowhere" },
+      "declares no column 'nowhere'",
+    ],
     ["the column itself", { backfillFrom: "due_at" }, "cannot be filled from itself"],
     ["a column of another type", { type: "TEXT" }, "would be a cast"],
   ])("refuses a backfill from %s", (_label, over, needle) => {
@@ -2114,7 +2318,9 @@ describe("adding a column filled from another (ADR-0611)", () => {
     const liveNullable = liveQueue();
     const nullableSource: LiveTable = {
       ...liveNullable,
-      columns: liveNullable.columns.map((c) => (c.name === "started_at" ? { ...c, isNullable: true } : c)),
+      columns: liveNullable.columns.map((c) =>
+        c.name === "started_at" ? { ...c, isNullable: true } : c,
+      ),
     };
     const plan = planSchemaReconciliation(
       diffSchema([QUEUE], live([nullableSource])),
@@ -2143,7 +2349,12 @@ describe("renaming a column", () => {
     name: "flags",
     columns: [
       { name: "id", type: "UUID", notNull: true, primaryKey: true },
-      { name: "tenant_id", type: "UUID", notNull: true, references: { schema: "meta", table: "tenants", column: "id" } },
+      {
+        name: "tenant_id",
+        type: "UUID",
+        notNull: true,
+        references: { schema: "meta", table: "tenants", column: "id" },
+      },
       { name: "default_json", type: "JSONB", notNull: true, renamedFrom: "default_value" },
     ],
     indexes: [{ name: "idx_flags_default", columns: ["default_json"] }],
@@ -2159,8 +2370,26 @@ describe("renaming a column", () => {
         { name: columnName, dataType: "jsonb", isNullable: false, defaultExpr: null },
       ],
       indexes: [
-        { name: "flags_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-        { name: "idx_flags_default", columns: [columnName], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+        {
+          name: "flags_pkey",
+          columns: ["id"],
+          unique: true,
+          primary: true,
+          method: "btree",
+          predicate: null,
+          constraintBacked: true,
+          valid: true,
+        },
+        {
+          name: "idx_flags_default",
+          columns: [columnName],
+          unique: false,
+          primary: false,
+          method: "btree",
+          predicate: null,
+          constraintBacked: false,
+          valid: true,
+        },
       ],
       policies: [],
       foreignKeys: [
@@ -2216,13 +2445,18 @@ describe("renaming a column", () => {
 
   it("refuses when both names exist, and hands over both resolutions", () => {
     const both = liveFlags("default_value");
-    const plan = planFor([RENAMED], live([{
-      ...both,
-      columns: [
-        ...both.columns,
-        { name: "default_json", dataType: "jsonb", isNullable: false, defaultExpr: null },
-      ],
-    }]));
+    const plan = planFor(
+      [RENAMED],
+      live([
+        {
+          ...both,
+          columns: [
+            ...both.columns,
+            { name: "default_json", dataType: "jsonb", isNullable: false, defaultExpr: null },
+          ],
+        },
+      ]),
+    );
     expect(plan.steps.some((s) => s.kind === "rename_column")).toBe(false);
     const item = plan.unreconciled.find((u) => u.reason === "column_rename_ambiguous");
     expect(item?.target).toBe("default_json");
@@ -2234,11 +2468,16 @@ describe("renaming a column", () => {
   it("treats a renamedFrom nobody holds as an ordinary addition", () => {
     const neither = liveFlags("default_value");
     const plan = planSchemaReconciliation(
-      diffSchema([RENAMED], live([{
-        ...neither,
-        columns: neither.columns.filter((c) => c.name !== "default_value"),
-        indexes: neither.indexes.filter((i) => i.name !== "idx_flags_default"),
-      }])),
+      diffSchema(
+        [RENAMED],
+        live([
+          {
+            ...neither,
+            columns: neither.columns.filter((c) => c.name !== "default_value"),
+            indexes: neither.indexes.filter((i) => i.name !== "idx_flags_default"),
+          },
+        ]),
+      ),
       [RENAMED],
       probeOf(new Map([["flags", 0]])),
     );
@@ -2251,10 +2490,7 @@ describe("renaming a column", () => {
     // a declared column.
     const keepsBoth: TableDefinition = {
       ...RENAMED,
-      columns: [
-        ...RENAMED.columns,
-        { name: "default_value", type: "TEXT" },
-      ],
+      columns: [...RENAMED.columns, { name: "default_value", type: "TEXT" }],
     };
     const plan = planSchemaReconciliation(
       diffSchema([keepsBoth], live([liveFlags("default_value")])),
@@ -2294,16 +2530,29 @@ describe("renaming a column", () => {
       ...RENAMED,
       columns: [
         { name: "id", type: "UUID", notNull: true, primaryKey: true },
-        { name: "owner_tenant_id", type: "UUID", notNull: true, renamedFrom: "tenant_id", references: { schema: "meta", table: "tenants", column: "id" } },
+        {
+          name: "owner_tenant_id",
+          type: "UUID",
+          notNull: true,
+          renamedFrom: "tenant_id",
+          references: { schema: "meta", table: "tenants", column: "id" },
+        },
         { name: "default_json", type: "JSONB", notNull: true },
       ],
       indexes: [],
     };
     const plan = planSchemaReconciliation(
-      diffSchema([renamedRef], live([{
-        ...liveFlags("default_json"),
-        indexes: liveFlags("default_json").indexes.filter((i) => i.name !== "idx_flags_default"),
-      }])),
+      diffSchema(
+        [renamedRef],
+        live([
+          {
+            ...liveFlags("default_json"),
+            indexes: liveFlags("default_json").indexes.filter(
+              (i) => i.name !== "idx_flags_default",
+            ),
+          },
+        ]),
+      ),
       [renamedRef],
       probeOf(new Map([["flags", 0]])),
     );
@@ -2368,7 +2617,16 @@ describe("planSchemaReconciliation — column-level CHECK expressions", () => {
             { name: "seq", dataType: "integer", isNullable: false, defaultExpr: null },
           ],
           indexes: [
-            { name: "events_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+            {
+              name: "events_pkey",
+              columns: ["id"],
+              unique: true,
+              primary: true,
+              method: "btree",
+              predicate: null,
+              constraintBacked: true,
+              valid: true,
+            },
           ],
           policies: [],
           foreignKeys: [],
@@ -2439,12 +2697,10 @@ describe("planSchemaReconciliation — column-level CHECK expressions", () => {
     expect(step?.guarded).toBe(true);
     // One statement, so the table is never committed without the rule.
     expect(step?.sql).toContain('DROP CONSTRAINT IF EXISTS "events_kind_check"');
-    expect(step?.sql).toContain('ADD CONSTRAINT "events_kind_check" CHECK (kind IN (\'a\', \'b\'))');
+    expect(step?.sql).toContain("ADD CONSTRAINT \"events_kind_check\" CHECK (kind IN ('a', 'b'))");
     // The guard counts against the **declared** expression, not the live one: the live one is what
     // the rows were written under and is satisfied by construction.
-    expect(step?.sql).toContain(
-      "WHERE NOT coalesce((kind IN ('a', 'b')), true)",
-    );
+    expect(step?.sql).toContain("WHERE NOT coalesce((kind IN ('a', 'b')), true)");
     expect(step?.sql).toContain("IF row_security_active('meta.events'::regclass) THEN");
     expect(plan.unreconciled).toEqual([]);
   });
@@ -2590,7 +2846,11 @@ describe("planSchemaReconciliation — column-level CHECK expressions", () => {
   });
 
   it("plans nothing and refuses nothing when no renderings were supplied", () => {
-    const plan = planSchemaReconciliation(diffSchema([TARGET], liveEvents(NARROWED)), [TARGET], probeOf(new Map([["events", 0]])));
+    const plan = planSchemaReconciliation(
+      diffSchema([TARGET], liveEvents(NARROWED)),
+      [TARGET],
+      probeOf(new Map([["events", 0]])),
+    );
     expect(plan.steps).toEqual([]);
     expect(plan.unreconciled).toEqual([]);
   });
@@ -2680,15 +2940,15 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
               "QUERY PLAN": !(opts.implied ?? false)
                 ? [{ Plan: { "Node Type": "Seq Scan", "Relation Name": "events" } }]
                 : [
-                      {
-                        Plan: {
-                          "Node Type": "Result",
-                          "Parallel Aware": false,
-                          "Async Capable": false,
-                          "One-Time Filter": "false",
-                        },
+                    {
+                      Plan: {
+                        "Node Type": "Result",
+                        "Parallel Aware": false,
+                        "Async Capable": false,
+                        "One-Time Filter": "false",
                       },
-                    ],
+                    },
+                  ],
             },
           ],
           rowCount: 1,
@@ -2720,8 +2980,22 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
       if (sql.includes("format_type")) {
         return {
           rows: [
-            { table_name: "events", column_name: "id", data_type: "uuid", not_null: true, default_expr: null, attnum: 1 },
-            { table_name: "events", column_name: "kind", data_type: "text", not_null: true, default_expr: null, attnum: 2 },
+            {
+              table_name: "events",
+              column_name: "id",
+              data_type: "uuid",
+              not_null: true,
+              default_expr: null,
+              attnum: 1,
+            },
+            {
+              table_name: "events",
+              column_name: "kind",
+              data_type: "text",
+              not_null: true,
+              default_expr: null,
+              attnum: 2,
+            },
           ],
           rowCount: 2,
         };
@@ -2729,7 +3003,17 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
       if (sql.includes("pg_get_indexdef")) {
         return {
           rows: [
-            { table_name: "events", index_name: "events_pkey", is_unique: true, is_primary: true, method: "btree", predicate: null, constraint_backed: true, is_valid: true, columns: ["id"] },
+            {
+              table_name: "events",
+              index_name: "events_pkey",
+              is_unique: true,
+              is_primary: true,
+              method: "btree",
+              predicate: null,
+              constraint_backed: true,
+              is_valid: true,
+              columns: ["id"],
+            },
           ],
           rowCount: 1,
         };
@@ -2739,14 +3023,21 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
       if (sql.includes("con.conbin")) {
         return {
           rows: [
-            { table_name: "events", constraint_name: "events_kind_check", expression: "(kind = 'a'::text)", columns: ["kind"] },
+            {
+              table_name: "events",
+              constraint_name: "events_kind_check",
+              expression: "(kind = 'a'::text)",
+              columns: ["kind"],
+            },
           ],
           rowCount: 1,
         };
       }
       if (sql.includes("pg_get_constraintdef")) {
         return {
-          rows: [{ def: "CHECK ((kind = ANY (ARRAY['a'::text, 'b'::text]))) NOT VALID", cols: ["kind"] }],
+          rows: [
+            { def: "CHECK ((kind = ANY (ARRAY['a'::text, 'b'::text]))) NOT VALID", cols: ["kind"] },
+          ],
           rowCount: 1,
         };
       }
@@ -2772,8 +3063,9 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
         capture.push({ sql, params });
         return respond(sql);
       }) as PgConnection["query"],
-      transaction: vi.fn(async <T>(fn: (c: PgConnection) => Promise<T>) => fn(tx)) as
-        PgConnection["transaction"],
+      transaction: vi.fn(async <T>(fn: (c: PgConnection) => Promise<T>) =>
+        fn(tx),
+      ) as PgConnection["transaction"],
       withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
       close: vi.fn() as PgConnection["close"],
     };
@@ -2793,9 +3085,11 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
   // P2.3, since `proveWideningSafe` had been complete and callerless since ADR-0352.
   it("plans a widening on a POPULATED table once the rows are asked and none violates it", async () => {
     const capture: Captured[] = [];
-    const plan = await planLiveReconciliation(fakeConnection(capture, "12", { violating: 0, implied: true }), "meta", [
-      TARGET,
-    ]);
+    const plan = await planLiveReconciliation(
+      fakeConnection(capture, "12", { violating: 0, implied: true }),
+      "meta",
+      [TARGET],
+    );
     expect(plan.unreconciled).toEqual([]);
     expect(plan.steps.map((s) => s.kind)).toEqual(["replace_column_check"]);
     // It really asked, rather than assuming: the proof's own query is in the capture.
@@ -2818,9 +3112,11 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
   });
 
   it("refuses inconclusively when the session cannot see the rows", async () => {
-    const plan = await planLiveReconciliation(fakeConnection([], "12", { confined: true }), "meta", [
-      TARGET,
-    ]);
+    const plan = await planLiveReconciliation(
+      fakeConnection([], "12", { confined: true }),
+      "meta",
+      [TARGET],
+    );
     expect(plan.steps).toEqual([]);
     expect(plan.unreconciled[0]).toMatchObject({
       reason: "constraint_needs_validation",
@@ -2864,7 +3160,9 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
     expect(capture.map((c) => c.sql)).toContain(
       'CREATE TEMP TABLE "_crossengin_probe_0" (LIKE "meta"."events")',
     );
-    const probe = capture.find((c) => c.sql.includes("_crossengin_expr_probe") && c.sql.includes("ADD CONSTRAINT"));
+    const probe = capture.find(
+      (c) => c.sql.includes("_crossengin_expr_probe") && c.sql.includes("ADD CONSTRAINT"),
+    );
     expect(probe?.sql).toContain("CHECK (kind IN ('a', 'b'))");
     expect(probe?.sql).toContain("NOT VALID");
     expect(probe?.sql).toContain('ALTER TABLE "_crossengin_probe_0"');
@@ -2891,7 +3189,9 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
       'SELECT EXISTS (SELECT 1 FROM "meta"."events") AS populated',
     );
     const step = plan.steps.find((s) => s.kind === "create_index");
-    expect(step?.sql).toBe('CREATE INDEX CONCURRENTLY "idx_events_kind" ON "meta"."events" ("kind");');
+    expect(step?.sql).toBe(
+      'CREATE INDEX CONCURRENTLY "idx_events_kind" ON "meta"."events" ("kind");',
+    );
   });
 
   it("keeps the plain, transactional form for a table seen empty", async () => {
@@ -2931,7 +3231,9 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
           ...tx,
           query: (async (sql: string, params?: readonly unknown[]) => {
             if (sql.startsWith("CREATE TEMP TABLE")) {
-              throw Object.assign(new Error("permission denied for table events"), { code: "42501" });
+              throw Object.assign(new Error("permission denied for table events"), {
+                code: "42501",
+              });
             }
             return tx.query(sql, params);
           }) as PgConnection["query"],
@@ -2939,7 +3241,11 @@ describe("planLiveReconciliation — the row count a column-check finding needs"
       )) as PgConnection["transaction"];
     const plan = await planLiveReconciliation(conn, "meta", [TARGET]);
     expect(plan.uncompared).toEqual([
-      expect.objectContaining({ table: "events", expression: "kind IN ('a', 'b')", sqlstate: "42501" }),
+      expect.objectContaining({
+        table: "events",
+        expression: "kind IN ('a', 'b')",
+        sqlstate: "42501",
+      }),
     ]);
     // Not compared means not planned: before H-23 this read as "cannot be applied" and as drift.
     expect(plan.steps).toEqual([]);
@@ -2958,7 +3264,10 @@ describe("rebuilding an invalid index (H-23)", () => {
     const plan = planFor([WIDGETS], live([stale]));
     expect(plan.steps.map((s) => [s.kind, s.sql])).toEqual([
       ["rebuild_invalid_index", 'DROP INDEX CONCURRENTLY IF EXISTS "meta"."idx_widgets_label";'],
-      ["rebuild_invalid_index", 'CREATE INDEX CONCURRENTLY "idx_widgets_label" ON "meta"."widgets" ("label");'],
+      [
+        "rebuild_invalid_index",
+        'CREATE INDEX CONCURRENTLY "idx_widgets_label" ON "meta"."widgets" ("label");',
+      ],
     ]);
     expect(plan.steps.every((s) => statementRunsOutsideTransaction(s.sql))).toBe(true);
   });
@@ -2991,7 +3300,9 @@ describe("concurrentIndexSql", () => {
 
   it("refuses a statement it does not recognise rather than passing it through blocking", () => {
     expect(() => concurrentIndexSql('CREATE INDEX IF NOT EXISTS "i" ON t (a);')).not.toThrow();
-    expect(() => concurrentIndexSql('CREATE INDEX CONCURRENTLY "i" ON t (a);')).toThrow(/not a CREATE INDEX/);
+    expect(() => concurrentIndexSql('CREATE INDEX CONCURRENTLY "i" ON t (a);')).toThrow(
+      /not a CREATE INDEX/,
+    );
     expect(() => concurrentIndexSql("ALTER TABLE t ADD c INT;")).toThrow(/not a CREATE INDEX/);
   });
 

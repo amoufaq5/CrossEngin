@@ -15,12 +15,7 @@
  * `NUMERIC(17, 3)` column reaches 1e14, so the top part of its range is not exact on the way out).
  */
 import { currencyMinorUnits, MAX_SUPPORTED_MINOR_UNITS } from "./currency-minor-units.js";
-import {
-  type ExactDecimal,
-  parseDecimal,
-  quantizeDecimal,
-  renderDecimal,
-} from "./decimal.js";
+import { type ExactDecimal, parseDecimal, quantizeDecimal, renderDecimal } from "./decimal.js";
 
 /** The fraction digits every ledger amount column declares. */
 export const LEDGER_MONEY_SCALE = 3;
@@ -33,7 +28,10 @@ const UNIT = 10n ** BigInt(LEDGER_MONEY_SCALE);
  * ledger unit — the store rounds such a figure to three decimals whatever this answers.
  */
 export function quantumOfMinorUnits(minorUnits: number): bigint {
-  const digits = Math.max(0, Math.min(MAX_SUPPORTED_MINOR_UNITS, LEDGER_MONEY_SCALE) - Math.max(0, minorUnits));
+  const digits = Math.max(
+    0,
+    Math.min(MAX_SUPPORTED_MINOR_UNITS, LEDGER_MONEY_SCALE) - Math.max(0, minorUnits),
+  );
   return 10n ** BigInt(digits);
 }
 
@@ -178,7 +176,11 @@ export interface UnitPair {
  * the exact products balance (one rate, balanced amounts), so the floors and the ceilings bracket a
  * balanced choice. Largest remainder, for the same reason an apportionment uses it.
  */
-export function convertBalanced(lines: readonly UnitPair[], rate: ExactDecimal, quantum: bigint): UnitPair[] {
+export function convertBalanced(
+  lines: readonly UnitPair[],
+  rate: ExactDecimal,
+  quantum: bigint,
+): UnitPair[] {
   if (isRateOne(rate)) return lines.map((l) => ({ d: l.d, c: l.c }));
   // Worked in whole quanta of the functional currency: a step is one of its minor units, so the
   // result is a whole number of them and the move below changes a leg by exactly one minor unit.

@@ -113,8 +113,7 @@ function describeMemberListFailure(e: unknown): {
     if (e.status === 403) {
       return {
         unmounted: false,
-        message:
-          tr("platformDetail.yourRoleDoesNotGrant"),
+        message: tr("platformDetail.yourRoleDoesNotGrant"),
       };
     }
   }
@@ -145,13 +144,9 @@ function describeGrantFailure(e: unknown): string {
   if (!(e instanceof PlatformError)) return messageOf(e);
   switch (e.status) {
     case 409:
-      return (
-        tr("platformDetail.userAlreadyHoldsMembershipTenant")
-      );
+      return tr("platformDetail.userAlreadyHoldsMembershipTenant");
     case 422:
-      return (
-        tr("platformDetail.registryHasNeverHeardId")
-      );
+      return tr("platformDetail.registryHasNeverHeardId");
     case 400:
       // The server's detail is a zod issue array, so it is described rather than shown — and this
       // sentence has to enumerate every cause, which is exactly how it went wrong once. It read
@@ -159,17 +154,13 @@ function describeGrantFailure(e: unknown): string {
       // refusal (whitespace in a role name) whose cause the enumeration therefore RULED OUT: both
       // listed clauses were satisfied, no field was highlighted, and the operator had no way to
       // learn that the space was the problem. Describing a zod issue array means owning this list.
-      return (
-        tr("platformDetail.registryRejectedTheseDetailsUser")
-      );
+      return tr("platformDetail.registryRejectedTheseDetailsUser");
     case 403:
       return tr("platformDetail.yourRoleDoesNotGrant2");
     case 404:
       return tr("common.deploymentDoesNotServeUser2");
     case 503:
-      return (
-        tr("platformDetail.grantCouldNotRecordedSo")
-      );
+      return tr("platformDetail.grantCouldNotRecordedSo");
     default:
       return e.message;
   }
@@ -186,27 +177,25 @@ function describeMembershipActionFailure(e: unknown, action: MembershipAction): 
   if (!(e instanceof PlatformError)) return messageOf(e);
   switch (e.status) {
     case 409:
-      return (
-        tr("platformDetail.membershipNoLongerStateShown", { message: e.message })
-      );
+      return tr("platformDetail.membershipNoLongerStateShown", { message: e.message });
     case 404:
       // All ten registry routes mount together, so a row cannot be clickable unless this one is
       // mounted: the only remaining reading is that the membership itself went away.
       return tr("platformDetail.membershipNoLongerExistsRefresh");
     case 403:
-      return (
-        tr("platformDetail.refusedSessionHoldsNoRole", { action })
-      );
+      return tr("platformDetail.refusedSessionHoldsNoRole", { action });
     case 503:
-      return (
-        tr("platformDetail.changeCouldNotRecordedSo")
-      );
+      return tr("platformDetail.changeCouldNotRecordedSo");
     default:
       return e.message;
   }
 }
 
-export default function TenantDetailPage({ params }: { params: Promise<{ id: string }> }): ReactElement {
+export default function TenantDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): ReactElement {
   const { id } = use(params);
   const [tenant, setTenant] = useState<Tenant | null>(null);
   const [busy, setBusy] = useState(true);
@@ -267,8 +256,7 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
           // `throwProblem` keeps `detail` over `error`, so the gateway's own
           // `no route for <method> <path>` is what arrives when nothing is mounted.
           setAbsent(detailNamesNoRoute(e.message) ? "route" : "row");
-        }
-        else setError(e instanceof Error ? e.message : String(e));
+        } else setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => setBusy(false));
   }, [id]);
@@ -323,7 +311,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       // Replaced in place rather than reloading: `(userId, tenantId)` is the natural key and this
       // panel is scoped to one tenant, so a reload would only discard the pages already loaded.
       setMembers((prev) => prev.map((m) => (m.userId === updated.userId ? updated : m)));
-      setMemberNotice(tr("platformDetail.membership", { done: MEMBERSHIP_ACTION_LABELS[action].done }));
+      setMemberNotice(
+        tr("platformDetail.membership", { done: MEMBERSHIP_ACTION_LABELS[action].done }),
+      );
     } catch (e) {
       setMembersError(describeMembershipActionFailure(e, action));
     } finally {
@@ -353,7 +343,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
     // authority (`roleNameIsScopeSafe`); this is what puts the message next to the input.
     const spacedSecondary = secondaryRolesFrom(grantSecondary).find((r) => /\s/.test(r));
     if (spacedSecondary !== undefined) {
-      errs.secondaryRoles = tr("platformDetail.secondaryRoleCannotContainSpace", { v0: JSON.stringify(spacedSecondary) });
+      errs.secondaryRoles = tr("platformDetail.secondaryRoleCannotContainSpace", {
+        v0: JSON.stringify(spacedSecondary),
+      });
     }
     if (grantStatus === "") errs.status = tr("platformDetail.chooseWhetherGrantsAccessNow");
     // The unchosen status leads the disjunction so that the body below is typed by this guard
@@ -387,7 +379,11 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       setGrantStatus("");
       setGrantOpen(false);
       setMemberNotice(
-        tr("platformDetail.granted", { primaryRole: granted.membership.primaryRole, userId: granted.membership.userId, status: granted.membership.status }),
+        tr("platformDetail.granted", {
+          primaryRole: granted.membership.primaryRole,
+          userId: granted.membership.userId,
+          status: granted.membership.status,
+        }),
       );
       // Beside the success notice and not instead of it: the grant landed either way, because the
       // fence reports and never refuses — under per-tenant manifests a role this deployment cannot
@@ -441,7 +437,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
       <Topbar title={tr("common.tenant")} subtitle={tenant?.name ?? id} />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
+          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">
+            {tr("common.platform")}
+          </Link>
           {tenant && <Badge value={tenant.status} />}
         </div>
 
@@ -461,7 +459,14 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
         ) : absent !== null ? (
           <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
             {absent === "route" ? (
-              <>{trn("platformDetail.deploymentServesNoTenantRegistry", { span: <span className="font-mono">{tr("platformDetail.platformAdmin")}</span>, span2: <span className="font-mono">{tr("platformDetail.platformAdminRole")}</span> })}</>
+              <>
+                {trn("platformDetail.deploymentServesNoTenantRegistry", {
+                  span: <span className="font-mono">{tr("platformDetail.platformAdmin")}</span>,
+                  span2: (
+                    <span className="font-mono">{tr("platformDetail.platformAdminRole")}</span>
+                  ),
+                })}
+              </>
             ) : (
               <>{tr("platformDetail.noTenantFoundId")}</>
             )}
@@ -472,7 +477,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
           <>
             {hasActions && (
               <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-                <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
+                <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+                  {tr("common.actions")}
+                </span>
                 <input
                   aria-label={tr("platformDetail.reasonChange")}
                   className="field w-72"
@@ -523,7 +530,11 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       {f.key === "id" || f.key === "schemaName" ? (
                         <span className="font-mono text-sm text-ink">{String(tenant[f.key])}</span>
                       ) : f.key === "tier" || f.key === "region" ? (
-                        <span className="text-ink">{(f.key === "tier" ? tenantTierLabel : tenantRegionLabel)(String(tenant[f.key]))}</span>
+                        <span className="text-ink">
+                          {(f.key === "tier" ? tenantTierLabel : tenantRegionLabel)(
+                            String(tenant[f.key]),
+                          )}
+                        </span>
                       ) : (
                         <span className="text-ink">{formatCell(tenant[f.key], f.kind)}</span>
                       )}
@@ -540,8 +551,12 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
             <div className="mt-5 rounded-xl border border-line bg-white p-6">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex-1">
-                  <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformDetail.members")}</h2>
-                  <p className="mt-1 text-sm text-ink-muted">{tr("platformDetail.whoHoldsAccessInsideTenant")}</p>
+                  <h2 className="text-sm font-bold tracking-tight text-ink">
+                    {tr("platformDetail.members")}
+                  </h2>
+                  <p className="mt-1 text-sm text-ink-muted">
+                    {tr("platformDetail.whoHoldsAccessInsideTenant")}
+                  </p>
                 </div>
                 <button
                   onClick={loadMembers}
@@ -576,7 +591,13 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                 <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                   {membersError}
                   {registryUnmounted && (
-                    <span>{trn("common.start", { span: <span className="font-mono">{tr("common.operateServer")}</span>, span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>, span3: <span className="font-mono">{tr("common.platformUserRole")}</span> })}</span>
+                    <span>
+                      {trn("common.start", {
+                        span: <span className="font-mono">{tr("common.operateServer")}</span>,
+                        span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>,
+                        span3: <span className="font-mono">{tr("common.platformUserRole")}</span>,
+                      })}
+                    </span>
                   )}
                 </div>
               )}
@@ -585,7 +606,11 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                 <div className="mt-4 rounded-xl border border-line bg-surface-soft p-5">
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
-                      <label htmlFor="grant-user-id" className="label">{trn("platformDetail.userId", { span: <span className="text-brand-600">*</span> })}</label>
+                      <label htmlFor="grant-user-id" className="label">
+                        {trn("platformDetail.userId", {
+                          span: <span className="text-brand-600">*</span>,
+                        })}
+                      </label>
                       <input
                         id="grant-user-id"
                         className="field font-mono"
@@ -602,14 +627,26 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       {grantFieldErrors.userId ? (
                         <p className="mt-1 text-xs text-brand-600">{grantFieldErrors.userId}</p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.principalIdExistingUserFind", { link: <Link
-                            href="/platform/users"
-                            className="font-medium text-ink hover:underline"
-                          >{tr("platformDetail.openRegistry")}</Link> })}</p>
+                        <p className="mt-1 text-xs text-ink-faint">
+                          {trn("platformDetail.principalIdExistingUserFind", {
+                            link: (
+                              <Link
+                                href="/platform/users"
+                                className="font-medium text-ink hover:underline"
+                              >
+                                {tr("platformDetail.openRegistry")}
+                              </Link>
+                            ),
+                          })}
+                        </p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-status" className="label">{trn("platformDetail.status", { span: <span className="text-brand-600">*</span> })}</label>
+                      <label htmlFor="grant-status" className="label">
+                        {trn("platformDetail.status", {
+                          span: <span className="text-brand-600">*</span>,
+                        })}
+                      </label>
                       <select
                         id="grant-status"
                         className="field"
@@ -621,7 +658,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           setGrantFieldErrors((p) => ({ ...p, status: undefined }));
                         }}
                       >
-                        <option value="" disabled>{tr("common.choose")}</option>
+                        <option value="" disabled>
+                          {tr("common.choose")}
+                        </option>
                         {MEMBERSHIP_STATUSES.map((s) => (
                           <option key={s} value={s}>
                             {codeLabel(s)}
@@ -631,11 +670,22 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       {grantFieldErrors.status ? (
                         <p className="mt-1 text-xs text-brand-600">{grantFieldErrors.status}</p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.nothingPreselectedPromisesAccessGrants", { span: <span className="font-medium">{tr("platformDetail.invited")}</span>, span2: <span className="font-medium">{tr("common.active")}</span> })}</p>
+                        <p className="mt-1 text-xs text-ink-faint">
+                          {trn("platformDetail.nothingPreselectedPromisesAccessGrants", {
+                            span: (
+                              <span className="font-medium">{tr("platformDetail.invited")}</span>
+                            ),
+                            span2: <span className="font-medium">{tr("common.active")}</span>,
+                          })}
+                        </p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-primary-role" className="label">{trn("platformDetail.primaryRole", { span: <span className="text-brand-600">*</span> })}</label>
+                      <label htmlFor="grant-primary-role" className="label">
+                        {trn("platformDetail.primaryRole", {
+                          span: <span className="text-brand-600">*</span>,
+                        })}
+                      </label>
                       <input
                         id="grant-primary-role"
                         className="field"
@@ -674,11 +724,17 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           {grantFieldErrors.primaryRole}
                         </p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">{trn("platformDetail.mustNameRoleTenantS", { em: <em>{tr("platformDetail.your")}</em> })}</p>
+                        <p className="mt-1 text-xs text-ink-faint">
+                          {trn("platformDetail.mustNameRoleTenantS", {
+                            em: <em>{tr("platformDetail.your")}</em>,
+                          })}
+                        </p>
                       )}
                     </div>
                     <div>
-                      <label htmlFor="grant-secondary-roles" className="label">{tr("platformDetail.secondaryRoles")}</label>
+                      <label htmlFor="grant-secondary-roles" className="label">
+                        {tr("platformDetail.secondaryRoles")}
+                      </label>
                       <input
                         id="grant-secondary-roles"
                         className="field"
@@ -694,7 +750,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                           {grantFieldErrors.secondaryRoles}
                         </p>
                       ) : (
-                        <p className="mt-1 text-xs text-ink-faint">{tr("platformDetail.optionalCommaSeparatedSameRule")}</p>
+                        <p className="mt-1 text-xs text-ink-faint">
+                          {tr("platformDetail.optionalCommaSeparatedSameRule")}
+                        </p>
                       )}
                     </div>
                   </div>
@@ -717,7 +775,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                       }}
                       disabled={granting}
                       className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-                    >{tr("common.cancel")}</button>
+                    >
+                      {tr("common.cancel")}
+                    </button>
                   </div>
                 </div>
               )}
@@ -728,7 +788,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                     <tr>
                       <th className="px-4 py-2.5 font-semibold">{tr("common.userId")}</th>
                       <th className="px-4 py-2.5 font-semibold">{tr("common.primaryRole")}</th>
-                      <th className="px-4 py-2.5 font-semibold">{tr("platformDetail.secondaryRoles")}</th>
+                      <th className="px-4 py-2.5 font-semibold">
+                        {tr("platformDetail.secondaryRoles")}
+                      </th>
                       <th className="px-4 py-2.5 font-semibold">{tr("common.status")}</th>
                       <th className="px-4 py-2.5 font-semibold">{tr("common.created")}</th>
                       <th className="px-4 py-2.5" />
@@ -737,14 +799,20 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                   <tbody className="divide-y divide-line">
                     {membersBusy && members.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                        <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">
+                          {tr("common.loading")}
+                        </td>
                       </tr>
                     )}
                     {!membersBusy && members.length === 0 && membersError === null && (
                       <tr>
                         <td colSpan={6} className="px-4 py-10 text-center">
-                          <p className="text-sm font-medium text-ink-muted">{tr("platformDetail.nobodyHoldsMembershipTenant")}</p>
-                          <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{tr("platformDetail.tenantCanProvisionedServedNo")}</p>
+                          <p className="text-sm font-medium text-ink-muted">
+                            {tr("platformDetail.nobodyHoldsMembershipTenant")}
+                          </p>
+                          <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
+                            {tr("platformDetail.tenantCanProvisionedServedNo")}
+                          </p>
                         </td>
                       </tr>
                     )}
@@ -798,7 +866,12 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
               </div>
 
               <div className="mt-3 flex items-center gap-3">
-                <p className="text-xs text-ink-faint">{trn("common.shown", { length: members.length, v0: memberCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+                <p className="text-xs text-ink-faint">
+                  {trn("common.shown", {
+                    length: members.length,
+                    v0: memberCursor !== null ? tr("common.moreAvailable") : "",
+                  })}
+                </p>
                 {memberCursor !== null && (
                   <button
                     onClick={loadMoreMembers}
@@ -810,7 +883,9 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
                 )}
               </div>
 
-              <p className="mt-4 max-w-2xl text-xs text-ink-faint">{tr("platformDetail.revokingNotEndMembershipThere")}</p>
+              <p className="mt-4 max-w-2xl text-xs text-ink-faint">
+                {tr("platformDetail.revokingNotEndMembershipThere")}
+              </p>
             </div>
           </>
         )}
@@ -825,7 +900,13 @@ export default function TenantDetailPage({ params }: { params: Promise<{ id: str
  * refused. Idempotent on the server, so running it on a workspace that already has the chart changes
  * nothing and says so — which is why it is always offered rather than hidden once done.
  */
-function StarterChartPanel({ tenantId, status }: { tenantId: string; status: string }): ReactElement {
+function StarterChartPanel({
+  tenantId,
+  status,
+}: {
+  tenantId: string;
+  status: string;
+}): ReactElement {
   const [running, setRunning] = useState(false);
   const [report, setReport] = useState<StarterChartReport | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -848,8 +929,12 @@ function StarterChartPanel({ tenantId, status }: { tenantId: string; status: str
     <div className="mt-5 rounded-xl border border-line bg-white p-6">
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex-1">
-          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformDetail.chartAccounts")}</h2>
-          <p className="mt-1 text-sm text-ink-muted">{tr("platformDetail.creates21StarterLedgerAccounts")}</p>
+          <h2 className="text-sm font-bold tracking-tight text-ink">
+            {tr("platformDetail.chartAccounts")}
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            {tr("platformDetail.creates21StarterLedgerAccounts")}
+          </p>
         </div>
         <button
           onClick={() => void run()}
@@ -860,10 +945,15 @@ function StarterChartPanel({ tenantId, status }: { tenantId: string; status: str
         </button>
       </div>
       {status !== "active" && (
-        <p className="mt-3 text-sm text-ink-muted">{trn("platformDetail.onlyActiveWorkspaceCanGiven", { status })}</p>
+        <p className="mt-3 text-sm text-ink-muted">
+          {trn("platformDetail.onlyActiveWorkspaceCanGiven", { status })}
+        </p>
       )}
       {failure !== null && (
-        <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700" role="alert">
+        <div
+          className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700"
+          role="alert"
+        >
           {failure}
         </div>
       )}
@@ -873,7 +963,8 @@ function StarterChartPanel({ tenantId, status }: { tenantId: string; status: str
 }
 
 function describeStarterChartFailure(e: unknown): string {
-  if (!(e instanceof PlatformError)) return tr("platformDetail.chartWasNotCreated", { v0: requestFailureSentence(e) });
+  if (!(e instanceof PlatformError))
+    return tr("platformDetail.chartWasNotCreated", { v0: requestFailureSentence(e) });
   switch (e.code) {
     case "tenant_not_active":
       return tr("platformDetail.chartWasNotCreated2", { message: e.message });
@@ -909,7 +1000,9 @@ function StarterChartReportView({ report }: { report: StarterChartReport }): Rea
           ))}
         </ul>
       )}
-      <p className="mt-1 text-xs">{trn("platformDetail.chartVersion", { version: report.version })}</p>
+      <p className="mt-1 text-xs">
+        {trn("platformDetail.chartVersion", { version: report.version })}
+      </p>
     </div>
   );
 }

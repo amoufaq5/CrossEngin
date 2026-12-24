@@ -21,7 +21,8 @@ const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 /** Days since 1970-01-01 for a real calendar date; a malformed or impossible date is refused. */
 export function epochDay(iso: string, what: string): number {
   const m = ISO_DATE.exec(iso);
-  if (m === null) throw new PayrollRefusal("facts_invalid", `${what} ${iso} is not a YYYY-MM-DD date`);
+  if (m === null)
+    throw new PayrollRefusal("facts_invalid", `${what} ${iso} is not a YYYY-MM-DD date`);
   const y = Number(m[1]);
   const mo = Number(m[2]);
   const d = Number(m[3]);
@@ -49,11 +50,17 @@ export function countedServiceDays(
   unpaidLeaveDays: number,
 ): number {
   if (!Number.isSafeInteger(unpaidLeaveDays) || unpaidLeaveDays < 0) {
-    throw new PayrollRefusal("facts_invalid", "unpaidLeaveDays must be a non-negative whole number");
+    throw new PayrollRefusal(
+      "facts_invalid",
+      "unpaidLeaveDays must be a non-negative whole number",
+    );
   }
   const total = daysInclusive(hireDate, terminationDate, "service date");
   if (total < 1) {
-    throw new PayrollRefusal("facts_invalid", `terminationDate ${terminationDate} is before hireDate ${hireDate}`);
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `terminationDate ${terminationDate} is before hireDate ${hireDate}`,
+    );
   }
   if (unpaidLeaveDays > total) {
     throw new PayrollRefusal("facts_invalid", "unpaidLeaveDays exceeds the days of service");
@@ -63,17 +70,20 @@ export function countedServiceDays(
 
 /** `numerator / denominator` rounded half up to a whole number, exactly. Both non-negative. */
 export function divideHalfUp(numerator: bigint, denominator: bigint): number {
-  if (numerator < 0n || denominator <= 0n) throw new RangeError("divideHalfUp takes non-negative operands");
+  if (numerator < 0n || denominator <= 0n)
+    throw new RangeError("divideHalfUp takes non-negative operands");
   let q = numerator / denominator;
   if ((numerator % denominator) * 2n >= denominator) q += 1n;
   const out = Number(q);
-  if (!Number.isSafeInteger(out)) throw new RangeError("payroll figure exceeds the safe integer range");
+  if (!Number.isSafeInteger(out))
+    throw new RangeError("payroll figure exceeds the safe integer range");
   return out;
 }
 
 /** A minor amount (two decimal places) as text, `1234.50`; the separator is the file format's. */
 export function amountText(minor: number, separator: "." | ","): string {
-  if (!Number.isSafeInteger(minor) || minor < 0) throw new RangeError("amountText takes a non-negative safe integer");
+  if (!Number.isSafeInteger(minor) || minor < 0)
+    throw new RangeError("amountText takes a non-negative safe integer");
   const whole = Math.trunc(minor / 100);
   const cents = String(minor % 100).padStart(2, "0");
   return `${whole}${separator}${cents}`;
@@ -125,7 +135,10 @@ export function parseFacts<T>(
     const issues = r.error.issues
       .map((i) => `${i.path.length === 0 ? "(root)" : i.path.join(".")}: ${i.message}`)
       .join("; ");
-    throw new PayrollRefusal("facts_invalid", `${jurisdiction} jurisdiction facts are invalid: ${issues}`);
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `${jurisdiction} jurisdiction facts are invalid: ${issues}`,
+    );
   }
   return r.data;
 }
@@ -154,7 +167,10 @@ export function checkGulfInput(
     );
   }
   if (input.currency !== currency) {
-    throw new PayrollRefusal("currency_mismatch", `${jurisdiction} payroll is paid in ${currency}, not ${input.currency}`);
+    throw new PayrollRefusal(
+      "currency_mismatch",
+      `${jurisdiction} payroll is paid in ${currency}, not ${input.currency}`,
+    );
   }
   checkMonthlyPeriod(input.period, jurisdiction);
   if (input.yearToDate.taxYear !== input.period.taxYear) {
@@ -169,7 +185,10 @@ export function checkGulfInput(
 
 export function checkMonthlyPeriod(period: PayPeriod, jurisdiction: PayrollJurisdiction): void {
   if (period.frequency !== "monthly") {
-    throw new PayrollRefusal("period_invalid", `${jurisdiction} payroll is monthly, not ${period.frequency}`);
+    throw new PayrollRefusal(
+      "period_invalid",
+      `${jurisdiction} payroll is monthly, not ${period.frequency}`,
+    );
   }
   let start: number;
   let end: number;
@@ -183,11 +202,17 @@ export function checkMonthlyPeriod(period: PayPeriod, jurisdiction: PayrollJuris
   }
   if (end < start) throw new PayrollRefusal("period_invalid", "periodEnd is before periodStart");
   if (period.periodStart.slice(0, 7) !== period.periodEnd.slice(0, 7)) {
-    throw new PayrollRefusal("period_invalid", `${jurisdiction} pay period must fall inside one calendar month`);
+    throw new PayrollRefusal(
+      "period_invalid",
+      `${jurisdiction} pay period must fall inside one calendar month`,
+    );
   }
   const year = period.periodStart.slice(0, 4);
   if (period.taxYear !== year) {
-    throw new PayrollRefusal("period_invalid", `${jurisdiction} tax year is the calendar year: expected ${year}`);
+    throw new PayrollRefusal(
+      "period_invalid",
+      `${jurisdiction} tax year is the calendar year: expected ${year}`,
+    );
   }
   if (period.periodNumber > 12 || period.periodNumber !== Number(period.periodStart.slice(5, 7))) {
     throw new PayrollRefusal(
@@ -220,7 +245,10 @@ export function assembleResult(
   const statutoryCodes = new Set(statutory.map((l) => l.code));
   const clash = entered.find((l) => statutoryCodes.has(l.code));
   if (clash !== undefined) {
-    throw new PayrollRefusal("facts_invalid", `pay line code ${clash.code} is reserved for a statutory line`);
+    throw new PayrollRefusal(
+      "facts_invalid",
+      `pay line code ${clash.code} is reserved for a statutory line`,
+    );
   }
   const lines = [...entered, ...statutory];
   const of = (kind: CalculatedPayLine["kind"]): number[] =>
@@ -259,7 +287,9 @@ export function assembleResult(
 
 /** Sum of entered insurable earnings: the wage social insurance is computed on. */
 export function insurableEarnings(input: PayrollCalculationInput): number {
-  return sumMinor(input.lines.filter((l) => l.kind === "earning" && l.insurable).map((l) => l.amountMinor));
+  return sumMinor(
+    input.lines.filter((l) => l.kind === "earning" && l.insurable).map((l) => l.amountMinor),
+  );
 }
 
 /** ISO 13616 check: the IBAN's mod-97 remainder is 1. Shape is the caller's to check. */

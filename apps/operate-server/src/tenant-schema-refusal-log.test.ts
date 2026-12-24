@@ -12,8 +12,22 @@ const refused: TenantSchemaApplication = {
   applied: false,
   statements: [],
   changes: [
-    { kind: "column_type_change", table: "widget", column: "sku", blocking: true, detail: "text -> integer", sql: null },
-    { kind: "not_null_tightening", table: "widget", column: "old", blocking: false, detail: "kept", sql: null },
+    {
+      kind: "column_type_change",
+      table: "widget",
+      column: "sku",
+      blocking: true,
+      detail: "text -> integer",
+      sql: null,
+    },
+    {
+      kind: "not_null_tightening",
+      table: "widget",
+      column: "old",
+      blocking: false,
+      detail: "kept",
+      sql: null,
+    },
   ],
   uniqueIndexRefusals: [],
 };
@@ -40,7 +54,9 @@ describe("formatTenantSchemaRefusal", () => {
       kind: "retained",
       retained: { manifestHash: "a".repeat(64), schema: "t_3f2a1b4c" },
     });
-    expect(line).toContain(`still serving the last applied manifest ${"a".repeat(12)} from t_3f2a1b4c`);
+    expect(line).toContain(
+      `still serving the last applied manifest ${"a".repeat(12)} from t_3f2a1b4c`,
+    );
     expect(line).not.toContain("JSONB fallback");
   });
 });

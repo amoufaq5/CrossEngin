@@ -17,9 +17,13 @@ type ScopedEffect = WriteEffect & { readonly [SCOPE]: (manifest: Manifest) => Wr
  * Called directly, without that resolution, the effect throws, because a scoped effect running
  * against a manifest nobody asked about is the condition it exists to prevent.
  */
-export function manifestScopedEffect(build: (manifest: Manifest) => WriteEffect | null): WriteEffect {
+export function manifestScopedEffect(
+  build: (manifest: Manifest) => WriteEffect | null,
+): WriteEffect {
   const unresolved = (async () => {
-    throw new Error("a manifest-scoped write effect ran without being resolved against its manifest");
+    throw new Error(
+      "a manifest-scoped write effect ran without being resolved against its manifest",
+    );
   }) as unknown as ScopedEffect;
   Object.defineProperty(unresolved, SCOPE, { value: build });
   return unresolved;
@@ -30,7 +34,10 @@ function isScoped(effect: WriteEffect): effect is ScopedEffect {
 }
 
 /** The effects to serve for `manifest`: every plain effect, and each scoped one this manifest wants. */
-export function resolveManifestScopedEffects(effects: readonly WriteEffect[], manifest: Manifest): WriteEffect[] {
+export function resolveManifestScopedEffects(
+  effects: readonly WriteEffect[],
+  manifest: Manifest,
+): WriteEffect[] {
   return effects.flatMap((e) => {
     if (!isScoped(e)) return [e];
     const built = e[SCOPE](manifest);

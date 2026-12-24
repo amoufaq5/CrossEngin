@@ -136,7 +136,10 @@ export interface CursorSealerOptions {
 }
 
 /** A ring holding one generation, for a caller with one key source. */
-export function singleGenerationKeyRing(keyFor: CursorKeySource, generation: number): CursorKeyRing {
+export function singleGenerationKeyRing(
+  keyFor: CursorKeySource,
+  generation: number,
+): CursorKeyRing {
   return {
     current: generation,
     keyFor: (tenantId, asked) => (asked === generation ? keyFor(tenantId) : null),
@@ -194,7 +197,10 @@ export function buildCursorSealer(ring: CursorKeyRing, options: CursorSealerOpti
       const key = ring.keyFor(ctx.tenantId, ring.current);
       // The current generation is always held; a ring that answers otherwise is a construction
       // fault, and sealing under nothing — or quietly under another generation — is not an option.
-      if (key === null) throw new Error(`cursor key ring holds no key for its current generation ${String(ring.current)}`);
+      if (key === null)
+        throw new Error(
+          `cursor key ring holds no key for its current generation ${String(ring.current)}`,
+        );
       const sealed = aeadSeal(key, Buffer.from(plain, "utf8"), cursorSealAadV2(ctx, ring.current));
       return `${SEALED_CURSOR_PREFIX}${String(ring.current)}.${Buffer.from(sealed).toString("base64url")}`;
     },
@@ -209,7 +215,8 @@ export function buildCursorSealer(ring: CursorKeyRing, options: CursorSealerOpti
       // An envelope this binary does not know: a later binary minted it. Refused, never read as
       // plaintext — a plaintext keyset is base64url and cannot contain the `.` that matched.
       if (SEALED_ENVELOPE_RE.test(raw)) return { kind: "refused", reason: "not_for_this_request" };
-      if (options.legacyPlaintext === "refuse") return { kind: "refused", reason: "plaintext_not_accepted" };
+      if (options.legacyPlaintext === "refuse")
+        return { kind: "refused", reason: "plaintext_not_accepted" };
       return { kind: "plain", value: raw };
     },
   };
@@ -220,7 +227,8 @@ export function buildCursorSealer(ring: CursorKeyRing, options: CursorSealerOpti
     const tag = dot === -1 ? "" : rest.slice(0, dot);
     if (!GENERATION_RE.test(tag)) return { kind: "refused", reason: "not_for_this_request" };
     const generation = Number(tag);
-    if (generation > MAX_CURSOR_KEY_GENERATION) return { kind: "refused", reason: "not_for_this_request" };
+    if (generation > MAX_CURSOR_KEY_GENERATION)
+      return { kind: "refused", reason: "not_for_this_request" };
     const key = ring.keyFor(ctx.tenantId, generation);
     if (key === null) return { kind: "refused", reason: "key_generation_not_held" };
     return openBody(key, rest.slice(dot + 1), cursorSealAadV2(ctx, generation));

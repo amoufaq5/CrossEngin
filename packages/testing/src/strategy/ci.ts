@@ -198,9 +198,7 @@ export function criticalPathMinutes(pipeline: CiPipeline): number {
     const job = byId.get(id);
     if (job === undefined) return 0;
     const depMax =
-      job.dependsOn.length === 0
-        ? 0
-        : Math.max(...job.dependsOn.map((d) => durationTo(d)));
+      job.dependsOn.length === 0 ? 0 : Math.max(...job.dependsOn.map((d) => durationTo(d)));
     const total = depMax + job.targetMinutes;
     memo.set(id, total);
     return total;
@@ -211,9 +209,7 @@ export function criticalPathMinutes(pipeline: CiPipeline): number {
 
 export function fitsBudget(pipeline: CiPipeline, trigger: CiJobTrigger): boolean {
   const budget =
-    trigger === "pull_request"
-      ? pipeline.pullRequestTargetMinutes
-      : pipeline.pushMainTargetMinutes;
+    trigger === "pull_request" ? pipeline.pullRequestTargetMinutes : pipeline.pushMainTargetMinutes;
   return criticalPathMinutes(pipeline) <= budget;
 }
 
@@ -301,9 +297,7 @@ export function measuredJobSeconds(steps: readonly CiStep[]): number {
  */
 export function measuredStepDisagreements(pipeline: CiPipeline): readonly string[] {
   const declared = new Set(
-    pipeline.jobs
-      .flatMap((j) => j.steps)
-      .flatMap((s) => (s.kind === "command" ? [s.run] : [])),
+    pipeline.jobs.flatMap((j) => j.steps).flatMap((s) => (s.kind === "command" ? [s.run] : [])),
   );
   const measured = new Set(Object.keys(CI_MEASURED_STEP_SECONDS));
   const out: string[] = [];

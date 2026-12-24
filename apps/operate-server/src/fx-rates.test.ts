@@ -50,7 +50,10 @@ describe("parseEcbDaily", () => {
   });
 
   it("accepts double quotes as well as single", () => {
-    expect(parseEcbDaily(DOC(`<Cube currency="USD" rate="1.0820"/>`)).rates.get("USD")).toEqual({ units: 10820n, scale: 4 });
+    expect(parseEcbDaily(DOC(`<Cube currency="USD" rate="1.0820"/>`)).rates.get("USD")).toEqual({
+      units: 10820n,
+      scale: 4,
+    });
   });
 
   it("refuses a document it can only read in part", () => {
@@ -70,7 +73,8 @@ describe("parseEcbDaily", () => {
 describe("parseQuotedRate", () => {
   it("is a positive decimal or nothing", () => {
     expect(parseQuotedRate("136.80")).toEqual({ units: 13680n, scale: 2 });
-    for (const bad of ["", "1e3", "1.", ".5", "0.0", "NaN", "1,2"]) expect(parseQuotedRate(bad)).toBeNull();
+    for (const bad of ["", "1e3", "1.", ".5", "0.0", "NaN", "1,2"])
+      expect(parseQuotedRate(bad)).toBeNull();
   });
 });
 
@@ -133,11 +137,16 @@ describe("buildEcbRatesSource", () => {
   });
 
   it("does not remember a failure, and calls a 5xx retryable and a 4xx not", async () => {
-    const s = server([() => new Response("down", { status: 503 }), () => new Response(USUAL, { status: 200 })]);
+    const s = server([
+      () => new Response("down", { status: 503 }),
+      () => new Response(USUAL, { status: 200 }),
+    ]);
     const src = buildEcbRatesSource({ fetch: s.fetchImpl });
     await expect(src.latest()).rejects.toMatchObject({ retryable: true });
     expect((await src.latest()).date).toBe("2026-12-11");
-    const gone = buildEcbRatesSource({ fetch: server([() => new Response("no", { status: 404 })]).fetchImpl });
+    const gone = buildEcbRatesSource({
+      fetch: server([() => new Response("no", { status: 404 })]).fetchImpl,
+    });
     await expect(gone.latest()).rejects.toMatchObject({ retryable: false });
   });
 
@@ -149,7 +158,8 @@ describe("buildEcbRatesSource", () => {
     });
     await expect(unreachable.latest()).rejects.toMatchObject({ retryable: true });
     const big = buildEcbRatesSource({
-      fetch: server([() => new Response("x".repeat(FX_RATES_MAX_BYTES + 1), { status: 200 })]).fetchImpl,
+      fetch: server([() => new Response("x".repeat(FX_RATES_MAX_BYTES + 1), { status: 200 })])
+        .fetchImpl,
     });
     await expect(big.latest()).rejects.toThrow(/larger than expected/);
   });
@@ -184,30 +194,42 @@ describe("parseJsonNumberToken", () => {
     expect(parseJsonNumberToken("1.7e-5")).toEqual({ units: 17n, scale: 6 });
     expect(parseJsonNumberToken("2E3")).toEqual({ units: 2000n, scale: 0 });
     expect(parseJsonNumberToken("1")).toEqual({ units: 1n, scale: 0 });
-    for (const bad of ["0", "-1.2", "0.0", "1e999", "x", ""]) expect(parseJsonNumberToken(bad)).toBeNull();
+    for (const bad of ["0", "-1.2", "0.0", "1e999", "x", ""])
+      expect(parseJsonNumberToken(bad)).toBeNull();
   });
 });
 
 describe("parseOpenExchangeRates", () => {
   it("reads base, the timestamp's UTC date and every quote from its source text", () => {
     const s = parseOpenExchangeRates(OXR_LIMITED);
-    expect(s).toMatchObject({ source: "openexchangerates", base: "USD", date: "2026-06-17", asOf: "2026-06-17T10:00:00.000Z" });
+    expect(s).toMatchObject({
+      source: "openexchangerates",
+      base: "USD",
+      date: "2026-06-17",
+      asOf: "2026-06-17T10:00:00.000Z",
+    });
     expect(s.rates.get("EGP")).toEqual({ units: 486125n, scale: 4 });
     // The base's own 1 is not a quote.
     expect(s.rates.has("USD")).toBe(false);
     expect(s.rates.size).toBe(3);
     // A long fraction is read as written, not through a double.
-    expect(parseOpenExchangeRates(OXR(`"BTC": 0.000017123456789012345, "USD": 1`)).rates.get("BTC")).toEqual({
+    expect(
+      parseOpenExchangeRates(OXR(`"BTC": 0.000017123456789012345, "USD": 1`)).rates.get("BTC"),
+    ).toEqual({
       units: 17123456789012345n,
       scale: 21,
     });
   });
 
   it("refuses a document it can only read in part", () => {
-    const refuse = (text: string, re: RegExp) => expect(() => parseOpenExchangeRates(text)).toThrow(re);
+    const refuse = (text: string, re: RegExp) =>
+      expect(() => parseOpenExchangeRates(text)).toThrow(re);
     refuse("not json", /not JSON/);
     refuse("[1,2]", /not an object/);
-    refuse(`{"error": true, "status": 401, "message": "invalid_app_id"}`, /refused the request \(invalid_app_id\)/);
+    refuse(
+      `{"error": true, "status": 401, "message": "invalid_app_id"}`,
+      /refused the request \(invalid_app_id\)/,
+    );
     refuse(OXR(`"EGP": 48.6, "EGP": 49.1`), /twice/);
     refuse(OXR(`"egp": 48.6`), /three-letter/);
     refuse(OXR(`"EGP": -48.6`), /EGP is not a positive number/);
@@ -217,7 +239,10 @@ describe("parseOpenExchangeRates", () => {
     refuse(OXR(``), /quotes no currency/);
     refuse(OXR_LIMITED.replace('"base": "USD"', '"base": "usd"'), /three-letter base/);
     refuse(OXR_LIMITED.replace("1781690400", "1781690400.5"), /timestamp/);
-    refuse(OXR_LIMITED.replace('"rates": {', '"rates": [').replace(/}\n}$/, "]\n}"), /rates object|not JSON/);
+    refuse(
+      OXR_LIMITED.replace('"rates": {', '"rates": [').replace(/}\n}$/, "]\n}"),
+      /rates object|not JSON/,
+    );
   });
 });
 
@@ -233,7 +258,9 @@ describe("buildOpenExchangeRatesSource", () => {
     });
     expect(src.url).toBe("https://openexchangerates.org/api/latest.json");
     expect((await src.latest()).date).toBe("2026-06-17");
-    expect(seen).toEqual([{ url: "https://openexchangerates.org/api/latest.json", auth: `Token ${"a".repeat(32)}` }]);
+    expect(seen).toEqual([
+      { url: "https://openexchangerates.org/api/latest.json", auth: `Token ${"a".repeat(32)}` },
+    ]);
     expect(src.url).not.toContain("a".repeat(32));
   });
 
@@ -241,33 +268,42 @@ describe("buildOpenExchangeRatesSource", () => {
     const answer = (status: number) =>
       buildOpenExchangeRatesSource({
         appId: "b".repeat(32),
-        fetch: (async () => new Response(`{"error":true,"status":${String(status)}}`, { status })) as unknown as typeof fetch,
+        fetch: (async () =>
+          new Response(`{"error":true,"status":${String(status)}}`, {
+            status,
+          })) as unknown as typeof fetch,
       });
     await expect(answer(401).latest()).rejects.toMatchObject({ retryable: false });
     await expect(answer(429).latest()).rejects.toMatchObject({ retryable: true });
   });
 
   it("takes the app id from the environment only, refusing an absent or malformed one by name", () => {
-    expect(readOpenExchangeRatesAppId({ [OPENEXCHANGERATES_APP_ID_VAR]: ` ${"c".repeat(32)} ` })).toBe("c".repeat(32));
+    expect(
+      readOpenExchangeRatesAppId({ [OPENEXCHANGERATES_APP_ID_VAR]: ` ${"c".repeat(32)} ` }),
+    ).toBe("c".repeat(32));
     expect(() => readOpenExchangeRatesAppId({})).toThrow(/OPENEXCHANGERATES_APP_ID/);
-    expect(() => readOpenExchangeRatesAppId({ [OPENEXCHANGERATES_APP_ID_VAR]: "has spaces and; stuff" })).toThrow(/not an app id/);
+    expect(() =>
+      readOpenExchangeRatesAppId({ [OPENEXCHANGERATES_APP_ID_VAR]: "has spaces and; stuff" }),
+    ).toThrow(/not an app id/);
     expect(() => buildOpenExchangeRatesSource({ appId: "short" })).toThrow(/not an app id/);
-    expect(() => buildOpenExchangeRatesSource({ appId: "d".repeat(32), url: "http://rates.example.com/x" })).toThrow(
-      /--fx-rates-openexchangerates-url must be https/,
-    );
+    expect(() =>
+      buildOpenExchangeRatesSource({ appId: "d".repeat(32), url: "http://rates.example.com/x" }),
+    ).toThrow(/--fx-rates-openexchangerates-url must be https/);
   });
 });
 
 describe("US-dollar pegs", () => {
   it("ship the six currencies whose central banks fix them to the dollar, and refuse KWD, EGP and USD", () => {
-    expect(Object.fromEntries([...BUILTIN_USD_PEGS.values()].map((p) => [p.code, p.text]))).toEqual({
-      AED: "3.6725",
-      SAR: "3.75",
-      QAR: "3.64",
-      BHD: "0.376",
-      OMR: "0.3845",
-      JOD: "0.709",
-    });
+    expect(Object.fromEntries([...BUILTIN_USD_PEGS.values()].map((p) => [p.code, p.text]))).toEqual(
+      {
+        AED: "3.6725",
+        SAR: "3.75",
+        QAR: "3.64",
+        BHD: "0.376",
+        OMR: "0.3845",
+        JOD: "0.709",
+      },
+    );
     for (const code of Object.keys(NOT_USD_PEGGED)) {
       expect(BUILTIN_USD_PEGS.has(code)).toBe(false);
       expect(() => parseUsdPegSpec(`${code}=1.5`)).toThrow(new RegExp(code));
@@ -275,8 +311,13 @@ describe("US-dollar pegs", () => {
   });
 
   it("parse a declared peg strictly", () => {
-    expect(parseUsdPegSpec("AED=3.6730")).toMatchObject({ code: "AED", text: "3.6730", authority: "declared by the operator" });
-    for (const bad of ["AED", "aed=3.6725", "AED=0", "AED=-1", "AED=3,67", "AEDX=3"]) expect(() => parseUsdPegSpec(bad)).toThrow();
+    expect(parseUsdPegSpec("AED=3.6730")).toMatchObject({
+      code: "AED",
+      text: "3.6730",
+      authority: "declared by the operator",
+    });
+    for (const bad of ["AED", "aed=3.6725", "AED=0", "AED=-1", "AED=3,67", "AEDX=3"])
+      expect(() => parseUsdPegSpec(bad)).toThrow();
   });
 
   it("let a declared figure override the built-in one", () => {
@@ -315,7 +356,9 @@ describe("resolveFxRate", () => {
     // 1.0820 × 3.6725
     const eur = resolveFxRate([ecb], pegs, "EUR", "AED");
     expect(eur).toMatchObject({ rate: "3.9736450000", source: "peg", market: "ecb" });
-    expect(eur?.basis).toBe("peg AED 3.6725 per USD (Central Bank of the UAE); ecb 2026-12-11 per EUR: USD 1.0820");
+    expect(eur?.basis).toBe(
+      "peg AED 3.6725 per USD (Central Bank of the UAE); ecb 2026-12-11 per EUR: USD 1.0820",
+    );
     // 1.0820 × 3.6725 / 0.83505
     expect(resolveFxRate([ecb], pegs, "GBP", "AED")?.rate).toBe("4.7585713430");
     // Two pegs: the ECB's dollar quote cancels exactly, and is not listed as an input.
@@ -329,7 +372,12 @@ describe("resolveFxRate", () => {
     expect(resolveFxRate([ecb], pegs, "BHD", "AED")?.rate).toBe("9.7672872340");
     // A peg through a dollar-based source: its base is the dollar, so no dollar quote is an input.
     const egp = resolveFxRate([oxrLimited], pegs, "AED", "EGP");
-    expect(egp).toMatchObject({ rate: "13.2368958475", source: "peg", market: "openexchangerates", date: "2026-06-17" });
+    expect(egp).toMatchObject({
+      rate: "13.2368958475",
+      source: "peg",
+      market: "openexchangerates",
+      date: "2026-06-17",
+    });
     expect(egp?.basis).toBe(
       "peg AED 3.6725 per USD (Central Bank of the UAE); openexchangerates 2026-06-17T10:00:00.000Z per USD: EGP 48.6125",
     );
@@ -339,16 +387,28 @@ describe("resolveFxRate", () => {
 
   it("serves a floating currency from the market source, crossed through its dollar base", () => {
     const r = resolveFxRate([ecb, oxrLimited], pegs, "EUR", "EGP");
-    expect(r).toMatchObject({ rate: "52.5987487746", source: "provider", market: "openexchangerates" });
-    expect(r?.basis).toBe("openexchangerates 2026-06-17T10:00:00.000Z per USD: EUR 0.924214, EGP 48.6125");
+    expect(r).toMatchObject({
+      rate: "52.5987487746",
+      source: "provider",
+      market: "openexchangerates",
+    });
+    expect(r?.basis).toBe(
+      "openexchangerates 2026-06-17T10:00:00.000Z per USD: EUR 0.924214, EGP 48.6125",
+    );
     expect(resolveFxRate([ecb, oxrLimited], pegs, "USD", "EGP")?.rate).toBe("48.6125000000");
   });
 
   it("takes a market quote over a peg, and the ECB over a later source, whatever order they come in", () => {
     // The provider quotes AED itself, so the peg is not used for it…
-    expect(resolveFxRate([ecb, oxrFull], pegs, "USD", "AED")).toMatchObject({ rate: "3.6729000000", source: "provider" });
+    expect(resolveFxRate([ecb, oxrFull], pegs, "USD", "AED")).toMatchObject({
+      rate: "3.6729000000",
+      source: "provider",
+    });
     // …and a pair the ECB quotes is the ECB's even though the provider quotes it too.
-    expect(resolveFxRate([ecb, oxrFull], pegs, "EUR", "USD")).toMatchObject({ rate: "1.0820000000", source: "ecb" });
+    expect(resolveFxRate([ecb, oxrFull], pegs, "EUR", "USD")).toMatchObject({
+      rate: "1.0820000000",
+      source: "ecb",
+    });
     // With only the ECB the peg answers, recorded as one.
     expect(resolveFxRate([ecb], pegs, "USD", "AED")).toMatchObject({ source: "peg" });
     expect(orderFxRatesSources(["openexchangerates", "ecb"])).toEqual(["ecb", "openexchangerates"]);
@@ -368,7 +428,9 @@ describe("pegDrift", () => {
   const pegs = composeUsdPegs(true, []);
   it("names a peg a market source quotes more than 1% away from it, and nothing within", () => {
     expect(pegDrift([parseOpenExchangeRates(OXR_FULL)], pegs)).toEqual([]);
-    expect(pegDrift([parseOpenExchangeRates(OXR(`"SAR": 3.95, "AED": 3.6729`))], pegs)).toEqual(["SAR"]);
+    expect(pegDrift([parseOpenExchangeRates(OXR(`"SAR": 3.95, "AED": 3.6729`))], pegs)).toEqual([
+      "SAR",
+    ]);
     expect(pegDrift([parseEcbDaily(USUAL)], pegs)).toEqual([]);
   });
 });

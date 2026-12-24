@@ -73,9 +73,7 @@ describe("aeadSeal / aeadOpen round trip", () => {
 describe("the wire format", () => {
   it("is nonce || ciphertext || tag, with GCM's ciphertext the length of the plaintext", () => {
     const sealed = aeadSeal(KEY, PLAINTEXT, AAD);
-    expect(sealed.length).toBe(
-      AEAD_NONCE_BYTES + PLAINTEXT.length + AEAD_TAG_BYTES,
-    );
+    expect(sealed.length).toBe(AEAD_NONCE_BYTES + PLAINTEXT.length + AEAD_TAG_BYTES);
   });
 
   it("uses a fresh nonce per seal", () => {

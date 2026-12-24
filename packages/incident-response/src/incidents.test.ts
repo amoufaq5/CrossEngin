@@ -212,8 +212,17 @@ describe("IncidentRecordSchema", () => {
       "PM-2026-0001",
     );
     expect(IncidentRecordSchema.parse({ ...base, postmortemId: null }).postmortemId).toBeNull();
-    for (const bad of ["anything", "PM-26-0001", "PM-2026-001", "pm-2026-0001", "PM-2026-0001x", ""]) {
-      expect(() => IncidentRecordSchema.parse({ ...base, postmortemId: bad })).toThrow(/postmortemId|PM-YYYY/);
+    for (const bad of [
+      "anything",
+      "PM-26-0001",
+      "PM-2026-001",
+      "pm-2026-0001",
+      "PM-2026-0001x",
+      "",
+    ]) {
+      expect(() => IncidentRecordSchema.parse({ ...base, postmortemId: bad })).toThrow(
+        /postmortemId|PM-YYYY/,
+      );
     }
   });
 
@@ -227,9 +236,7 @@ describe("IncidentRecordSchema", () => {
   });
 
   it("rejects malformed incident id", () => {
-    expect(() =>
-      IncidentRecordSchema.parse({ ...base, id: "INC-42" }),
-    ).toThrow();
+    expect(() => IncidentRecordSchema.parse({ ...base, id: "INC-42" })).toThrow();
   });
 
   it("rejects duplicate affected tenant ids", () => {
@@ -278,7 +285,8 @@ describe("IncidentRecordSchema", () => {
     const att = base.externalCommunication!;
     for (const reference of ["", "   ", " https://x.test", "a".repeat(501)]) {
       expect(
-        IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, reference } }).success,
+        IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, reference } })
+          .success,
       ).toBe(false);
     }
     expect(
@@ -288,7 +296,8 @@ describe("IncidentRecordSchema", () => {
       }).success,
     ).toBe(false);
     expect(
-      IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, extra: 1 } }).success,
+      IncidentRecordSchema.safeParse({ ...base, externalCommunication: { ...att, extra: 1 } })
+        .success,
     ).toBe(false);
   });
 });
@@ -342,9 +351,7 @@ describe("helpers", () => {
   });
 
   it("metAckSla false when over the SLA", () => {
-    expect(
-      metAckSla({ ...base, ackedAt: "2026-05-14T10:30:00Z" }),
-    ).toBe(false);
+    expect(metAckSla({ ...base, ackedAt: "2026-05-14T10:30:00Z" })).toBe(false);
   });
 });
 
@@ -401,7 +408,12 @@ describe("incident id vocabulary", () => {
       declaredAt: "2026-05-14T10:00:00Z",
       declaredBy: "operate-server",
       timeline: [
-        { occurredAt: "2026-05-14T10:00:00Z", actorUserId: "operate-server", kind: "declared", message: "m" },
+        {
+          occurredAt: "2026-05-14T10:00:00Z",
+          actorUserId: "operate-server",
+          kind: "declared",
+          message: "m",
+        },
       ],
     });
     expect(parseIncidentId(record.id).sequence).toBe(3);
@@ -461,9 +473,9 @@ describe("IncidentRecordSchema.autoDeclaredFor", () => {
   });
 
   it("rejects an empty signal, which would key every incident the same", () => {
-    expect(
-      IncidentRecordSchema.safeParse({ ...declared(), autoDeclaredFor: "" }).success,
-    ).toBe(false);
+    expect(IncidentRecordSchema.safeParse({ ...declared(), autoDeclaredFor: "" }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -604,9 +616,9 @@ describe("pagedTimelineMetadata", () => {
   });
 
   it("accepts an empty channel list, which is what an unroutable page looks like", () => {
-    expect(
-      pagedTimelineMetadata({ channels: [], delivered: 0, attempted: 0 })["channels"],
-    ).toEqual([]);
+    expect(pagedTimelineMetadata({ channels: [], delivered: 0, attempted: 0 })["channels"]).toEqual(
+      [],
+    );
   });
 
   it("refuses delivered above attempted, naming both numbers", () => {
@@ -619,9 +631,7 @@ describe("pagedTimelineMetadata", () => {
     expect(() => pagedTimelineMetadata({ ...FACTS, delivered: -1 })).toThrow(RangeError);
     expect(() => pagedTimelineMetadata({ ...FACTS, attempted: -1 })).toThrow(RangeError);
     expect(() => pagedTimelineMetadata({ ...FACTS, delivered: 1.5 })).toThrow(RangeError);
-    expect(() =>
-      pagedTimelineMetadata({ ...FACTS, delivered: Number.NaN }),
-    ).toThrow(RangeError);
+    expect(() => pagedTimelineMetadata({ ...FACTS, delivered: Number.NaN })).toThrow(RangeError);
   });
 
   it("refuses a blank or over-long reference", () => {
@@ -657,9 +667,9 @@ describe("pagedTimelineMessage", () => {
 
   it("shouts when a page reached nobody", () => {
     // The line an incident review looks for; a quiet "paged 0/2" reads like every other entry.
-    expect(
-      pagedTimelineMessage({ channels: ["slack", "sms"], delivered: 0, attempted: 2 }),
-    ).toBe("PAGED NOBODY — 0/2 over slack, sms");
+    expect(pagedTimelineMessage({ channels: ["slack", "sms"], delivered: 0, attempted: 2 })).toBe(
+      "PAGED NOBODY — 0/2 over slack, sms",
+    );
   });
 
   it("shouts when there was no channel to attempt at all", () => {
@@ -714,9 +724,9 @@ describe("pagedTimelineMessage", () => {
   });
 
   it("validates its facts on the same rules as the metadata builder", () => {
-    expect(() =>
-      pagedTimelineMessage({ channels: ["slack"], delivered: 3, attempted: 1 }),
-    ).toThrow(RangeError);
+    expect(() => pagedTimelineMessage({ channels: ["slack"], delivered: 3, attempted: 1 })).toThrow(
+      RangeError,
+    );
     expect(() =>
       pagedTimelineMessage({ channels: ["#incidents"], delivered: 1, attempted: 1 }),
     ).toThrow(TypeError);

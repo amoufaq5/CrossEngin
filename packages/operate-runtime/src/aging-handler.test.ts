@@ -26,12 +26,22 @@ function principal(role: string): ResolvedPrincipal {
 }
 
 const sections: Record<string, AgingSpec> = {
-  ar: { entity: "Invoice", openStates: ["sent", "overdue"], payment: declaredSettlementSpec("Invoice"), numberField: "invoice_number" },
+  ar: {
+    entity: "Invoice",
+    openStates: ["sent", "overdue"],
+    payment: declaredSettlementSpec("Invoice"),
+    numberField: "invoice_number",
+  },
 };
 
 const bothSections: Record<string, AgingSpec> = {
   ...sections,
-  ap: { entity: "Bill", openStates: ["approved"], payment: declaredSettlementSpec("Bill"), numberField: "bill_number" },
+  ap: {
+    entity: "Bill",
+    openStates: ["approved"],
+    payment: declaredSettlementSpec("Bill"),
+    numberField: "bill_number",
+  },
 };
 
 const clock = { now: () => new Date("2026-06-21T00:00:00.000Z") };
@@ -105,11 +115,16 @@ describe("buildAgingHandler — ?asOf", () => {
     const out = await invoke(buildHandler(store), { asOf: "2026-04-15" });
     expect(out).toMatchObject({ status: 400, body: { error: "as_of_not_served" } });
     // One day back is past too: the comparison is the clock's UTC date.
-    expect(await invoke(buildHandler(store), { asOf: "2026-06-20" })).toMatchObject({ status: 400, body: { error: "as_of_not_served" } });
+    expect(await invoke(buildHandler(store), { asOf: "2026-06-20" })).toMatchObject({
+      status: 400,
+      body: { error: "as_of_not_served" },
+    });
   });
 
   it("serves today and a future ?asOf, which age today's open set", async () => {
-    expect(bodyOf(await invoke(buildHandler(store), { asOf: "2026-06-21" })).asOf).toBe("2026-06-21");
+    expect(bodyOf(await invoke(buildHandler(store), { asOf: "2026-06-21" })).asOf).toBe(
+      "2026-06-21",
+    );
     const ahead = bodyOf(await invoke(buildHandler(store), { asOf: "2026-08-01" }));
     expect(ahead.asOf).toBe("2026-08-01");
     // Due 2026-05-01: 92 days past due on 2026-08-01, so the forecast ages the same document further.
@@ -118,7 +133,10 @@ describe("buildAgingHandler — ?asOf", () => {
 
   it("refuses a malformed ?asOf rather than answering for a date nobody asked about", async () => {
     for (const asOf of ["not-a-date", "2026", "2026-02-30"]) {
-      expect(await invoke(buildHandler(store), { asOf }), asOf).toMatchObject({ status: 400, body: { error: "as_of_malformed" } });
+      expect(await invoke(buildHandler(store), { asOf }), asOf).toMatchObject({
+        status: 400,
+        body: { error: "as_of_malformed" },
+      });
     }
   });
 
@@ -203,9 +221,26 @@ describe("buildAgingHandler — draining both reads", () => {
     // invoice with the bill's payment. Each section's payments are read off its own reference
     // field (`payment.refField`) in the single pass, so the two never meet.
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "Invoice", { id: "shared", invoice_number: "INV-S", state: "sent", total: 100, currency: "USD" });
-    await store.create(TENANT, "Bill", { id: "shared", bill_number: "BILL-S", state: "approved", total: 100, currency: "USD" });
-    await store.create(TENANT, "Payment", { state: "completed", direction: "outbound", amount: 40, bill_id: "shared" });
+    await store.create(TENANT, "Invoice", {
+      id: "shared",
+      invoice_number: "INV-S",
+      state: "sent",
+      total: 100,
+      currency: "USD",
+    });
+    await store.create(TENANT, "Bill", {
+      id: "shared",
+      bill_number: "BILL-S",
+      state: "approved",
+      total: 100,
+      currency: "USD",
+    });
+    await store.create(TENANT, "Payment", {
+      state: "completed",
+      direction: "outbound",
+      amount: 40,
+      bill_id: "shared",
+    });
     const body = bodyOf(await invoke(buildHandler(store, { sections: bothSections })));
     expect(body.sections["ar"]!.documents[0]).toMatchObject({ applied: 0, open: 100 });
     expect(body.sections["ap"]!.documents[0]).toMatchObject({ applied: 40, open: 60 });
@@ -217,7 +252,11 @@ describe("buildAgingHandler — draining both reads", () => {
     // the null cursor that ends the walk) — three, not six.
     class CountingStore extends InMemoryEntityStore {
       paymentPages = 0;
-      override async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
+      override async listPage(
+        tenantId: string,
+        entity: string,
+        query: ListQuery,
+      ): Promise<ListPage> {
         if (entity === "Payment") this.paymentPages += 1;
         return super.listPage(tenantId, entity, query);
       }
@@ -294,7 +333,12 @@ describe("buildAgingHandler — the applied fold is the shared reading (ADR-0391
       total: 100,
       currency: "USD",
     });
-    await store.create(TENANT, "Payment", { state: "completed", direction: "inbound", amount: 60, invoice_id: 42 });
+    await store.create(TENANT, "Payment", {
+      state: "completed",
+      direction: "inbound",
+      amount: 60,
+      invoice_id: 42,
+    });
     const body = bodyOf(await invoke(buildHandler(store)));
     expect(body.sections["ar"]!.documents[0]).toMatchObject({ applied: 0, open: 100 });
   });
@@ -304,9 +348,19 @@ describe("buildAgingHandler — the applied fold is the shared reading (ADR-0391
     // says how far it looked rather than truncating in silence. The name is the payment read's own,
     // because a dropped payment and a dropped document point opposite ways.
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-B", state: "sent", total: 10, currency: "USD" });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-B",
+      state: "sent",
+      total: 10,
+      currency: "USD",
+    });
     for (let i = 0; i < 4; i += 1) {
-      await store.create(TENANT, "Payment", { state: "completed", direction: "inbound", amount: 1, invoice_id: "x" });
+      await store.create(TENANT, "Payment", {
+        state: "completed",
+        direction: "inbound",
+        amount: 1,
+        invoice_id: "x",
+      });
     }
     const body = bodyOf(await invoke(buildHandler(store, { maxRows: 2 })));
     expect(body.complete).toBe(false);

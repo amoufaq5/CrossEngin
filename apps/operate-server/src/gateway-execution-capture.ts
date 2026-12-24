@@ -96,7 +96,9 @@ export function describeCaptureCost(config: GatewayExecutionCaptureConfig): stri
     .replace(/\.$/, "");
   const perYear = (rps: number): string => {
     const bytes = ESTIMATED_EXECUTION_ROW_BYTES * config.sampleRate * rps * 86_400 * 365;
-    return bytes >= 1e12 ? `${(bytes / 1e12).toFixed(1)} TB/yr` : `${(bytes / 1e9).toFixed(1)} GB/yr`;
+    return bytes >= 1e12
+      ? `${(bytes / 1e12).toFixed(1)} TB/yr`
+      : `${(bytes / 1e9).toFixed(1)} GB/yr`;
   };
   const scope =
     config.operations === undefined

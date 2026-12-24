@@ -67,9 +67,7 @@ describe("constants", () => {
     expect(STRONG_ATTESTATION_KINDS.has("e_signature_digital")).toBe(true);
     expect(STRONG_ATTESTATION_KINDS.has("qualified_e_signature")).toBe(true);
     expect(STRONG_ATTESTATION_KINDS.has("two_person_attestation")).toBe(true);
-    expect(STRONG_ATTESTATION_KINDS.has("click_through_acknowledgement")).toBe(
-      false,
-    );
+    expect(STRONG_ATTESTATION_KINDS.has("click_through_acknowledgement")).toBe(false);
   });
 });
 
@@ -123,12 +121,8 @@ describe("DecisionAttestationSchema", () => {
     // The same instant as baseAttestation.attestedAt, rendered at -02:00 so that it sorts
     // lexicographically *before* it ("08" < "10"). A string comparison would refuse this.
     const sameInstantEarlierSpelling = "2026-04-15T08:00:00.000-02:00";
-    expect(Date.parse(sameInstantEarlierSpelling)).toBe(
-      Date.parse(baseAttestation.attestedAt),
-    );
-    expect(
-      sameInstantEarlierSpelling < baseAttestation.attestedAt,
-    ).toBe(true);
+    expect(Date.parse(sameInstantEarlierSpelling)).toBe(Date.parse(baseAttestation.attestedAt));
+    expect(sameInstantEarlierSpelling < baseAttestation.attestedAt).toBe(true);
     expect(() =>
       DecisionAttestationSchema.parse(twoPerson(sameInstantEarlierSpelling)),
     ).not.toThrow();
@@ -140,9 +134,9 @@ describe("DecisionAttestationSchema", () => {
   });
 
   it("rejects coAttestedAt before attestedAt", () => {
-    expect(() =>
-      DecisionAttestationSchema.parse(twoPerson("2026-04-14T23:59:59.000Z")),
-    ).toThrow(/coAttestedAt cannot precede attestedAt/);
+    expect(() => DecisionAttestationSchema.parse(twoPerson("2026-04-14T23:59:59.000Z"))).toThrow(
+      /coAttestedAt cannot precede attestedAt/,
+    );
   });
 
   it("orders any present coAttestedAt, not only a two_person one", () => {
@@ -289,10 +283,7 @@ describe("AccessReviewDecisionSchema", () => {
     // accepted deliberately: the two fields are one column, so a clause here would assert an
     // equality that holds by construction on every read and would legalise a rewrite of the
     // attestation instant rather than detect it.
-    for (const attestedAt of [
-      "2026-04-15T07:00:00.000Z",
-      "2026-04-15T13:00:00.000Z",
-    ]) {
+    for (const attestedAt of ["2026-04-15T07:00:00.000Z", "2026-04-15T13:00:00.000Z"]) {
       expect(
         AccessReviewDecisionSchema.safeParse({
           ...baseDecision,
@@ -332,14 +323,10 @@ describe("requiresStrongAttestation", () => {
     expect(requiresStrongAttestation("keep", "regulatory_requirement")).toBe(true);
   });
   it("time_bound_extend requires strong", () => {
-    expect(
-      requiresStrongAttestation("time_bound_extend", "manager_attestation"),
-    ).toBe(true);
+    expect(requiresStrongAttestation("time_bound_extend", "manager_attestation")).toBe(true);
   });
   it("security_concern_revoked requires strong", () => {
-    expect(
-      requiresStrongAttestation("revoke", "security_concern_revoked"),
-    ).toBe(true);
+    expect(requiresStrongAttestation("revoke", "security_concern_revoked")).toBe(true);
   });
   it("routine keep + role_appropriate does not require strong", () => {
     expect(requiresStrongAttestation("keep", "role_appropriate")).toBe(false);

@@ -128,7 +128,9 @@ describe("surveySettlementCoverage — the return's own posting, one predicate w
     for (const field of fields) {
       const m = coreWithoutStamp(field);
       const report = surveySettlementCoverage(m, { allowUncoveredSettlement: false });
-      expect(gapsFor(report, "TaxReturn").length === 0, field).toBe(taxRemittanceWiring(m) !== null);
+      expect(gapsFor(report, "TaxReturn").length === 0, field).toBe(
+        taxRemittanceWiring(m) !== null,
+      );
       expect(gapsFor(report, "TaxReturn"), field).toEqual(["tax_remittance_unwired"]);
     }
   });
@@ -193,13 +195,18 @@ describe("surveySettlementCoverage — derived, not asserted", () => {
         stateField: "state",
         initialState: "sent",
         states: [{ name: "sent" }, { name: "paid" }],
-        transitions: [{ name: "mark_paid", from: ["sent"], to: "paid", trigger: { kind: "userAction" } }],
+        transitions: [
+          { name: "mark_paid", from: ["sent"], to: "paid", trigger: { kind: "userAction" } },
+        ],
       },
     },
   } as unknown as Manifest;
 
   function without(mutate: (m: Manifest) => Manifest): readonly SettlementCoverageGap[] {
-    return gapsFor(surveySettlementCoverage(mutate(structuredClone(BASE)), { allowUncoveredSettlement: false }), "Invoice");
+    return gapsFor(
+      surveySettlementCoverage(mutate(structuredClone(BASE)), { allowUncoveredSettlement: false }),
+      "Invoice",
+    );
   }
 
   it("covers the base fixture, so the three mutations below are not vacuous", () => {
@@ -231,11 +238,14 @@ describe("surveySettlementCoverage — derived, not asserted", () => {
       (inv as { traits?: string[] }).traits = ["billable"];
     }
     (trait as { traits?: unknown[] }).traits = [
-      { name: "billable", fields: [{ name: "total", type: { kind: "decimal", precision: 12, scale: 2 } }] },
+      {
+        name: "billable",
+        fields: [{ name: "total", type: { kind: "decimal", precision: 12, scale: 2 } }],
+      },
     ];
-    expect(gapsFor(surveySettlementCoverage(trait, { allowUncoveredSettlement: false }), "Invoice")).toEqual(
-      [],
-    );
+    expect(
+      gapsFor(surveySettlementCoverage(trait, { allowUncoveredSettlement: false }), "Invoice"),
+    ).toEqual([]);
   });
 
   it("reads the missing payment reference off the reference field's own target", () => {
@@ -246,8 +256,9 @@ describe("surveySettlementCoverage — derived, not asserted", () => {
       without((m) => {
         const pay = (m.entities ?? []).find((e) => e.name === "Payment");
         if (pay !== undefined) {
-          (pay as { fields: { name: string; type: { target?: string } }[] }).fields[0]!.type.target =
-            "Something";
+          (
+            pay as { fields: { name: string; type: { target?: string } }[] }
+          ).fields[0]!.type.target = "Something";
         }
         return m;
       }),
@@ -277,7 +288,8 @@ describe("surveySettlementCoverage — derived, not asserted", () => {
     }
     const pay = (renamed.entities ?? []).find((e) => e.name === "Payment");
     if (pay !== undefined) {
-      (pay as { fields: { name: string; type: { target?: string } }[] }).fields[0]!.type.target = "Levy";
+      (pay as { fields: { name: string; type: { target?: string } }[] }).fields[0]!.type.target =
+        "Levy";
     }
     const wf = (renamed.workflows ?? {})["invoice_lifecycle"];
     if (wf !== undefined) (wf as { entity: string }).entity = "Levy";
@@ -304,7 +316,9 @@ describe("the verdict map and the gap vocabulary", () => {
     for (const v of SETTLEMENT_COVERAGE_VERDICTS) {
       expect(SETTLEMENT_COVERAGE_MAY_SERVE[v], v).toBe(true);
     }
-    expect(Object.keys(SETTLEMENT_COVERAGE_MAY_SERVE).sort()).toEqual([...SETTLEMENT_COVERAGE_VERDICTS].sort());
+    expect(Object.keys(SETTLEMENT_COVERAGE_MAY_SERVE).sort()).toEqual(
+      [...SETTLEMENT_COVERAGE_VERDICTS].sort(),
+    );
     expect(guarded.mayServe).toBe(true);
     expect(hatched.mayServe).toBe(true);
   });
@@ -329,7 +343,8 @@ describe("the verdict map and the gap vocabulary", () => {
     // unwired posting's gaps now that the return is no longer reported for missing operands; the
     // four the fixture tests above produce are added by name, so the union is the producer census.
     const produced = new Set<SettlementCoverageGap>();
-    for (const r of [guarded, hatched, unwired]) for (const d of r.documents) for (const g of d.gaps) produced.add(g);
+    for (const r of [guarded, hatched, unwired])
+      for (const d of r.documents) for (const g of d.gaps) produced.add(g);
     produced.add("no_payment_entity");
     produced.add("no_total_field");
     produced.add("no_payment_reference");
@@ -359,7 +374,9 @@ describe("formatSettlementCoverageReport", () => {
   it("names the guarded documents and the one settled by its own posting, with the tenant condition", () => {
     const line = formatSettlementCoverageReport(guarded);
     // Per mechanism: the return is not counted among the guarded documents (ADR-0467).
-    expect(line).toContain("2 of 2 payment-settled guarded; 1 of 1 settled by its own posting wired (per tenant)");
+    expect(line).toContain(
+      "2 of 2 payment-settled guarded; 1 of 1 settled by its own posting wired (per tenant)",
+    );
     expect(line).not.toContain("3 of 3");
     expect(line).toContain("guarded: Invoice (mark_paid), Bill (mark_paid)");
     expect(line).toContain("settled by its own posting: TaxReturn (mark_paid)");
@@ -374,7 +391,9 @@ describe("formatSettlementCoverageReport", () => {
   it("names each gap and its remedy, and the payment consequence only for a payment document", () => {
     const line = formatSettlementCoverageReport(hatched);
     // The wired return does not lift the headline: no payment-settled document is guarded.
-    expect(line).toContain("0 of 2 payment-settled guarded; 1 of 1 settled by its own posting wired (per tenant)");
+    expect(line).toContain(
+      "0 of 2 payment-settled guarded; 1 of 1 settled by its own posting wired (per tenant)",
+    );
     expect(line).toContain("2 uncovered (coverage_disabled)");
     expect(line).toContain("remedy:");
     expect(line).toContain("aging report showing nothing open");
@@ -408,7 +427,9 @@ describe("formatSettlementCoverageReport", () => {
       verdict: "none_covered" as const,
     };
     const line = formatSettlementCoverageReport(many);
-    expect(line).toContain(`0 of ${(COVERAGE_DOCUMENT_LIMIT + 3).toString()} payment-settled guarded`);
+    expect(line).toContain(
+      `0 of ${(COVERAGE_DOCUMENT_LIMIT + 3).toString()} payment-settled guarded`,
+    );
     expect(line).toContain("(+3 more)");
   });
 });
@@ -424,10 +445,15 @@ describe("the [tax-remittance] boot line", () => {
 
   it("names the runtime's reasons when unwired, and warns only when a TaxReturn exists", () => {
     const line = formatTaxRemittanceWiring(unwiredCore);
-    expect(line).toBe(`[tax-remittance] unwired: ${taxRemittanceUnwiredReasons(unwiredCore).join("; ")}`);
+    expect(line).toBe(
+      `[tax-remittance] unwired: ${taxRemittanceUnwiredReasons(unwiredCore).join("; ")}`,
+    );
     expect(taxRemittanceWiringIsSuspect(unwiredCore)).toBe(true);
     // A manifest with no TaxReturn is unwired too and says so, but has nothing to warn about.
-    const none = { ...core, entities: (core.entities ?? []).filter((e) => e.name !== "TaxReturn") } as Manifest;
+    const none = {
+      ...core,
+      entities: (core.entities ?? []).filter((e) => e.name !== "TaxReturn"),
+    } as Manifest;
     expect(formatTaxRemittanceWiring(none)).toContain("the manifest declares no TaxReturn entity");
     expect(taxRemittanceWiringIsSuspect(none)).toBe(false);
   });
@@ -435,7 +461,10 @@ describe("the [tax-remittance] boot line", () => {
   it("prints a per-tenant line only for an unwired manifest that has a TaxReturn", () => {
     const tenant = "6a0f7c2e-0000-4000-8000-000000000001";
     expect(formatTenantTaxRemittanceWiring(tenant, core)).toBeNull();
-    const none = { ...core, entities: (core.entities ?? []).filter((e) => e.name !== "TaxReturn") } as Manifest;
+    const none = {
+      ...core,
+      entities: (core.entities ?? []).filter((e) => e.name !== "TaxReturn"),
+    } as Manifest;
     expect(formatTenantTaxRemittanceWiring(tenant, none)).toBeNull();
     expect(formatTenantTaxRemittanceWiring(tenant, unwiredCore)).toBe(
       `[tax-remittance] tenant ${tenant}: unwired: ${taxRemittanceUnwiredReasons(unwiredCore).join("; ")}`,
@@ -469,8 +498,13 @@ describe("the [payment-allocation] boot line", () => {
   });
 
   it("says when it is not mounted, either way", () => {
-    const noPayment = { ...core, entities: (core.entities ?? []).filter((e) => e.name !== "Payment") } as Manifest;
-    expect(formatPaymentAllocationCheck(noPayment)).toBe("[payment-allocation] not mounted: the manifest declares no Payment");
+    const noPayment = {
+      ...core,
+      entities: (core.entities ?? []).filter((e) => e.name !== "Payment"),
+    } as Manifest;
+    expect(formatPaymentAllocationCheck(noPayment)).toBe(
+      "[payment-allocation] not mounted: the manifest declares no Payment",
+    );
     const noDocs = {
       ...core,
       entities: (core.entities ?? []).filter((e) => e.name !== "Invoice" && e.name !== "Bill"),
@@ -497,7 +531,9 @@ describe("the [payment-allocation] boot line", () => {
       const prefix = "[payment-allocation] ";
       expect(line.startsWith(prefix)).toBe(true);
       const tenantLine = formatTenantPaymentAllocationCheck(tenant, manifest);
-      expect(tenantLine).toBe(`[payment-allocation] tenant ${tenant}: ` + line.slice(prefix.length));
+      expect(tenantLine).toBe(
+        `[payment-allocation] tenant ${tenant}: ` + line.slice(prefix.length),
+      );
       expect(tenantLine).toContain(tenant);
     });
   }
@@ -555,9 +591,9 @@ describe("the [payment-allocation] boot line", () => {
         e.name !== "Payment"
           ? {
               ...e,
-              fields: (e.fields as { name: string; type: { kind: string; target?: string } }[]).filter(
-                (f) => !(f.type.kind === "reference" && f.type.target === "Invoice"),
-              ),
+              fields: (
+                e.fields as { name: string; type: { kind: string; target?: string } }[]
+              ).filter((f) => !(f.type.kind === "reference" && f.type.target === "Invoice")),
             }
           : {
               ...e,

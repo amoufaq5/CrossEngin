@@ -33,9 +33,13 @@ describe("constants", () => {
     // console transitions it, so a state this enum holds and the column refuses is a state no
     // tenant can be in. Spelled here rather than imported, because importing @crossengin/kernel
     // would invert the dependency — the kernel's own test asserts the other direction.
-    expect([...TENANT_LIFECYCLE_STATES].sort()).toEqual(
-      ["active", "archived", "deleted", "pending_deletion", "suspended"],
-    );
+    expect([...TENANT_LIFECYCLE_STATES].sort()).toEqual([
+      "active",
+      "archived",
+      "deleted",
+      "pending_deletion",
+      "suspended",
+    ]);
   });
 
   it("READ_ONLY_STATES = suspended, archived, pending_deletion", () => {

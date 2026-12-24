@@ -1,7 +1,4 @@
-import {
-  type Slo,
-  type SloLatencyTarget,
-} from "@crossengin/observability";
+import { type Slo, type SloLatencyTarget } from "@crossengin/observability";
 import type { AlertPolicy } from "@crossengin/observability";
 import {
   autoDeclaredForKey,
@@ -129,9 +126,7 @@ export type LatencyEnforcementDecision =
     };
 
 function latencyTarget(slo: Slo): SloLatencyTarget | null {
-  return (
-    slo.targets.find((t): t is SloLatencyTarget => t.kind === "latency") ?? null
-  );
+  return slo.targets.find((t): t is SloLatencyTarget => t.kind === "latency") ?? null;
 }
 
 export class LatencySloEngine {
@@ -195,9 +190,7 @@ export class LatencySloEngine {
    * Async for the same reason the availability engine's pass is: declaring means asking whoever
    * stores the record for the incident's id.
    */
-  async evaluate(
-    now: Date = this.clock.now(),
-  ): Promise<readonly LatencyEnforcementDecision[]> {
+  async evaluate(now: Date = this.clock.now()): Promise<readonly LatencyEnforcementDecision[]> {
     const nowMs = now.getTime();
     const nowIso = now.toISOString();
     const decisions: LatencyEnforcementDecision[] = [];

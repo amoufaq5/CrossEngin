@@ -135,7 +135,11 @@ describe("DeletionScheduler", () => {
 
   it("is idempotent on start and stops cleanly", () => {
     const sched = fakeScheduler();
-    const s = new DeletionScheduler({ runner: runner().runner, intervalMs: 1000, scheduler: sched });
+    const s = new DeletionScheduler({
+      runner: runner().runner,
+      intervalMs: 1000,
+      scheduler: sched,
+    });
     s.start();
     s.start();
     expect(sched.intervals).toEqual([1000]);
@@ -649,9 +653,7 @@ describe("DeletionScheduler — the tombstone sweep (ADR-0327)", () => {
    * A reconciler whose sweep answers a queue of pages, the last repeating — which is what makes the
    * cursor observable across ticks rather than within one call.
    */
-  function sweeper(
-    behaviour: { throws?: boolean; pages?: readonly TombstoneSweepPage[] } = {},
-  ): {
+  function sweeper(behaviour: { throws?: boolean; pages?: readonly TombstoneSweepPage[] } = {}): {
     readonly reconciler: StrandedReconcilerLike;
     readonly calls: Array<Record<string, unknown>>;
   } {
@@ -777,7 +779,10 @@ describe("DeletionScheduler — the tombstone sweep (ADR-0327)", () => {
       runner: runner().runner,
       reconciler: sweeper({
         pages: [
-          pageOf({ examined: 2, findings: [sweepFinding(), sweepFinding("tomb_bbbbccccddddeeee")] }),
+          pageOf({
+            examined: 2,
+            findings: [sweepFinding(), sweepFinding("tomb_bbbbccccddddeeee")],
+          }),
         ],
       }).reconciler,
       intervalMs: 1000,
@@ -1218,7 +1223,11 @@ describe("DeletionScheduler — lap accounting (ADR-0328)", () => {
     for (let i = 0; i < 3; i += 1) await s.runOnce();
     // The cursor did not move, so the retried page is the same rows — and the lap's total is the
     // first page plus the retry's, with nothing counted for the attempt that failed.
-    expect(s.sweepProgress()).toMatchObject({ lapsCompleted: 1, examinedLastLap: 80, pagesSwept: 2 });
+    expect(s.sweepProgress()).toMatchObject({
+      lapsCompleted: 1,
+      examinedLastLap: 80,
+      pagesSwept: 2,
+    });
   });
 
   it("counts a page as advancing only when it moves the sweep's position", async () => {
@@ -1270,7 +1279,11 @@ describe("DeletionScheduler — lap accounting (ADR-0328)", () => {
     await s.runOnce();
     // The other stall shape: no store offers `auditTombstones`, so nothing is being verified. Equal
     // counters is what tells a caller it is this one rather than a pinned cursor.
-    expect(s.sweepProgress()).toMatchObject({ pagesSwept: 0, pagesAdvanced: 0, lastAdvanceAt: null });
+    expect(s.sweepProgress()).toMatchObject({
+      pagesSwept: 0,
+      pagesAdvanced: 0,
+      lastAdvanceAt: null,
+    });
   });
 
   it("does not advance on ticks the audit cadence skips", async () => {
@@ -1356,7 +1369,10 @@ describe("DeletionScheduler — lap accounting (ADR-0328)", () => {
 
   it("does not reset lap accounting across stop() and start()", async () => {
     const sched = fakeScheduler();
-    const s = build({ reconciler: sweeper({ pages: [pageOf({ examined: 9 })] }), scheduler: sched });
+    const s = build({
+      reconciler: sweeper({ pages: [pageOf({ examined: 9 })] }),
+      scheduler: sched,
+    });
     await s.runOnce();
     s.start();
     s.stop();

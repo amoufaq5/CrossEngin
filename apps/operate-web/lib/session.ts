@@ -40,8 +40,7 @@ export const SIGNED_OUT_PARAM = "signed_out";
 /** The one value `SIGNED_OUT_PARAM` carries: signed out here, the server session still open. */
 export const SIGNED_OUT_SESSION_OPEN = "session_open";
 
-export const SIGNED_OUT_SESSION_OPEN_NOTICE =
-  tr("session.youSignedOutBrowserBut");
+export const SIGNED_OUT_SESSION_OPEN_NOTICE = tr("session.youSignedOutBrowserBut");
 
 /**
  * Where a sign-out goes, from the logout handler's body. Only an explicit `ended: false` adds the
@@ -51,14 +50,20 @@ export const SIGNED_OUT_SESSION_OPEN_NOTICE =
  * one a person meets from the shell.
  */
 export function signOutDestination(body: unknown): string {
-  const ended = typeof body === "object" && body !== null && "ended" in body ? body.ended : undefined;
+  const ended =
+    typeof body === "object" && body !== null && "ended" in body ? body.ended : undefined;
   if (ended === true) {
     // SAML single logout (ADR-0581): the sessions ended here, and the identity provider's own sign-out
     // is a signed LogoutRequest it answers back to this app's SingleLogoutService.
-    const idp = typeof body === "object" && body !== null && "identityProviderUrl" in body ? body.identityProviderUrl : undefined;
+    const idp =
+      typeof body === "object" && body !== null && "identityProviderUrl" in body
+        ? body.identityProviderUrl
+        : undefined;
     if (typeof idp === "string" && /^https?:\/\//i.test(idp)) return idp;
   }
-  return ended === false ? `${LOGIN_PATH}?${SIGNED_OUT_PARAM}=${SIGNED_OUT_SESSION_OPEN}` : LOGIN_PATH;
+  return ended === false
+    ? `${LOGIN_PATH}?${SIGNED_OUT_PARAM}=${SIGNED_OUT_SESSION_OPEN}`
+    : LOGIN_PATH;
 }
 
 /** The notice the login page shows for a `location.search`, or `null`. */

@@ -37,11 +37,18 @@ class PastTheGate extends Error {
  * (same table, same predicate), which is what lets `--rewrap-kek --plan` complete. Anything else —
  * the write-status probe, the rotation survey — throws `PastTheGate`.
  */
-function fakeConnection(): { conn: PgConnection; statements: string[]; wrapped: Buffer; dek: Uint8Array } {
+function fakeConnection(): {
+  conn: PgConnection;
+  statements: string[];
+  wrapped: Buffer;
+  dek: Uint8Array;
+} {
   const statements: string[] = [];
   const secret = parseColumnEncryptionSecret(RIGHT);
   const dek = generateDataKey();
-  const wrapped = Buffer.from(wrapDataKey(deriveTenantKek(secret, TENANT, 1), dek, dataKeyWrapAad(TENANT, 1)));
+  const wrapped = Buffer.from(
+    wrapDataKey(deriveTenantKek(secret, TENANT, 1), dek, dataKeyWrapAad(TENANT, 1)),
+  );
   const row = {
     tenant_id: TENANT,
     generation: 1,
@@ -54,9 +61,12 @@ function fakeConnection(): { conn: PgConnection; statements: string[]; wrapped: 
     statements.push(sql);
     const answer = (rows: Record<string, unknown>[]) => ({ rows, rowCount: rows.length });
     if (sql.includes("set_config")) return answer([]);
-    if (sql.includes("has_table_privilege")) return answer([{ table_exists: true, can_select: true }]);
+    if (sql.includes("has_table_privilege"))
+      return answer([{ table_exists: true, can_select: true }]);
     if (sql.includes("crossengin.encrypt=at_rest")) return answer([]);
-    if (/FROM meta\.tenant_data_keys\s+WHERE tenant_id = \$1\s+ORDER BY generation DESC/.test(sql)) {
+    if (
+      /FROM meta\.tenant_data_keys\s+WHERE tenant_id = \$1\s+ORDER BY generation DESC/.test(sql)
+    ) {
       return answer(params[0] === TENANT ? [row] : []);
     }
     throw new PastTheGate(sql);
@@ -118,7 +128,9 @@ describe("operate-server rekey's column-key pre-flight", () => {
       const report = await runRekey(options(arm.opts), () => conn);
       expect(report.ok).toBe(false);
       expect(report.keyConsistency.verdict).toBe("refuse");
-      expect(report.keyConsistency.findings.map((f) => f.condition)).toEqual(["kek_secret_mismatch"]);
+      expect(report.keyConsistency.findings.map((f) => f.condition)).toEqual([
+        "kek_secret_mismatch",
+      ]);
       // Nothing past the pre-flight ran: no write-status probe, no rotation survey, no re-wrap.
       expect(report).toMatchObject({ writeStatus: null, survey: null, result: null, rewrap: null });
       expect(statements.some((s) => /\bUPDATE\b|\bstatus\b/.test(s))).toBe(false);

@@ -157,7 +157,11 @@ describe("scheduledJobsDue timezone", () => {
   });
 });
 
-function scheduledJob(id: string, cron: string, extra: Partial<JobDeclaration> = {}): JobDeclaration {
+function scheduledJob(
+  id: string,
+  cron: string,
+  extra: Partial<JobDeclaration> = {},
+): JobDeclaration {
   return JobDeclarationSchema.parse({
     id,
     name: id,
@@ -200,7 +204,12 @@ describe("scheduledJobsDue", () => {
  * one-step-at-a-time search it replaced, over expressions chosen to exercise every branch. This is
  * the test that makes the optimisation trustworthy; the measurements only make it worth having.
  */
-function naiveNextAfter(expr: string, after: Date, timezone?: string, maxSteps = 600_000): Date | null {
+function naiveNextAfter(
+  expr: string,
+  after: Date,
+  timezone?: string,
+  maxSteps = 600_000,
+): Date | null {
   const parsed = parseCron(expr);
   const stepMs = parsed.hasSeconds ? 1_000 : 60_000;
   const start = new Date(after.getTime());
@@ -214,7 +223,12 @@ function naiveNextAfter(expr: string, after: Date, timezone?: string, maxSteps =
   return null;
 }
 
-function naivePrevOnOrBefore(expr: string, now: Date, timezone?: string, maxSteps = 600_000): Date | null {
+function naivePrevOnOrBefore(
+  expr: string,
+  now: Date,
+  timezone?: string,
+  maxSteps = 600_000,
+): Date | null {
   const parsed = parseCron(expr);
   const stepMs = parsed.hasSeconds ? 1_000 : 60_000;
   const cursor0 = new Date(now.getTime());
@@ -247,7 +261,14 @@ describe("the day-skip is equivalent to a one-step-at-a-time search", () => {
     "0 0 1,15 * *",
     "15 3 29 * *", // the 29th, which February only has in a leap year
   ] as const;
-  const ALL_ZONES = [undefined, "UTC", "America/New_York", "Asia/Tokyo", "Asia/Kolkata", "Europe/London"] as const;
+  const ALL_ZONES = [
+    undefined,
+    "UTC",
+    "America/New_York",
+    "Asia/Tokyo",
+    "Asia/Kolkata",
+    "Europe/London",
+  ] as const;
   const SPARSE_ZONES = [undefined, "UTC", "America/New_York"] as const;
   // Starts chosen to straddle both DST transitions, a leap day, and a year end.
   const STARTS = [
@@ -259,8 +280,10 @@ describe("the day-skip is equivalent to a one-step-at-a-time search", () => {
   ] as const;
 
   const cases: { expr: string; zone: string | undefined; start: string }[] = [];
-  for (const expr of DENSE) for (const zone of ALL_ZONES) for (const start of STARTS) cases.push({ expr, zone, start });
-  for (const expr of SPARSE) for (const zone of SPARSE_ZONES) for (const start of STARTS) cases.push({ expr, zone, start });
+  for (const expr of DENSE)
+    for (const zone of ALL_ZONES) for (const start of STARTS) cases.push({ expr, zone, start });
+  for (const expr of SPARSE)
+    for (const zone of SPARSE_ZONES) for (const start of STARTS) cases.push({ expr, zone, start });
 
   it("agrees with the naive forward search on every expression x zone x start", () => {
     for (const { expr, zone, start } of cases) {
@@ -272,7 +295,10 @@ describe("the day-skip is equivalent to a one-step-at-a-time search", () => {
       );
     }
     // Guards against the suite passing vacuously if a loop bound were mistyped.
-    expect(cases.length).toBe(DENSE.length * ALL_ZONES.length * STARTS.length + SPARSE.length * SPARSE_ZONES.length * STARTS.length);
+    expect(cases.length).toBe(
+      DENSE.length * ALL_ZONES.length * STARTS.length +
+        SPARSE.length * SPARSE_ZONES.length * STARTS.length,
+    );
     expect(cases.length).toBe(270);
   });
 
@@ -315,12 +341,20 @@ describe("the day-skip is equivalent to a one-step-at-a-time search", () => {
     // `scheduledJobsDue` skipped in silence. Too expensive to compare against the naive search,
     // which is the point: the naive search cannot answer these at all.
     const from = new Date("2026-01-31T12:00:00Z");
-    expect(cronNextAfter("0 0 29 2 *", from, "UTC")?.toISOString()).toBe("2028-02-29T00:00:00.000Z");
-    expect(cronPrevOnOrBefore("0 0 29 2 *", from, "UTC")?.toISOString()).toBe("2024-02-29T00:00:00.000Z");
+    expect(cronNextAfter("0 0 29 2 *", from, "UTC")?.toISOString()).toBe(
+      "2028-02-29T00:00:00.000Z",
+    );
+    expect(cronPrevOnOrBefore("0 0 29 2 *", from, "UTC")?.toISOString()).toBe(
+      "2024-02-29T00:00:00.000Z",
+    );
     // Local midnight in Tokyo on the leap day is 15:00Z the day before.
-    expect(cronNextAfter("0 0 29 2 *", from, "Asia/Tokyo")?.toISOString()).toBe("2028-02-28T15:00:00.000Z");
+    expect(cronNextAfter("0 0 29 2 *", from, "Asia/Tokyo")?.toISOString()).toBe(
+      "2028-02-28T15:00:00.000Z",
+    );
     // An annual cron, also beyond the old reach once a zone forced the slow path.
-    expect(cronNextAfter("0 0 1 1 *", from, "America/New_York")?.toISOString()).toBe("2027-01-01T05:00:00.000Z");
+    expect(cronNextAfter("0 0 1 1 *", from, "America/New_York")?.toISOString()).toBe(
+      "2027-01-01T05:00:00.000Z",
+    );
   });
 
   it("still answers null for a date that cannot exist", () => {
@@ -352,15 +386,46 @@ describe("the day-skip lands on the day boundary across a DST transition", () =>
 
   it("does not lose last night's fire when searching back across the spring-forward day", () => {
     // Measured before the fix: the previous week's Saturday.
-    const prev = cronPrevOnOrBefore("30 23 * * 6", new Date("2026-03-08T14:00:00Z"), "America/New_York");
+    const prev = cronPrevOnOrBefore(
+      "30 23 * * 6",
+      new Date("2026-03-08T14:00:00Z"),
+      "America/New_York",
+    );
     expect(prev?.toISOString()).toBe("2026-03-08T04:30:00.000Z");
   });
 
   const EXPRS = ["15 0 * * 1", "59 23 * * 6", "30 0 1 * *", "45 23 * * 0"] as const;
   const WINDOWS: readonly { zone: string; starts: readonly string[] }[] = [
-    { zone: "America/New_York", starts: ["2026-03-07T12:00:00Z", "2026-03-08T07:30:00Z", "2026-03-09T03:00:00Z", "2026-10-31T12:00:00Z", "2026-11-01T06:30:00Z"] },
-    { zone: "Europe/Berlin", starts: ["2026-03-28T12:00:00Z", "2026-03-29T00:30:00Z", "2026-03-29T21:30:00Z", "2026-10-24T12:00:00Z", "2026-10-25T01:30:00Z"] },
-    { zone: "America/Santiago", starts: ["2026-09-05T12:00:00Z", "2026-09-06T05:30:00Z", "2026-09-07T02:00:00Z", "2026-04-04T12:00:00Z", "2026-04-05T04:30:00Z"] },
+    {
+      zone: "America/New_York",
+      starts: [
+        "2026-03-07T12:00:00Z",
+        "2026-03-08T07:30:00Z",
+        "2026-03-09T03:00:00Z",
+        "2026-10-31T12:00:00Z",
+        "2026-11-01T06:30:00Z",
+      ],
+    },
+    {
+      zone: "Europe/Berlin",
+      starts: [
+        "2026-03-28T12:00:00Z",
+        "2026-03-29T00:30:00Z",
+        "2026-03-29T21:30:00Z",
+        "2026-10-24T12:00:00Z",
+        "2026-10-25T01:30:00Z",
+      ],
+    },
+    {
+      zone: "America/Santiago",
+      starts: [
+        "2026-09-05T12:00:00Z",
+        "2026-09-06T05:30:00Z",
+        "2026-09-07T02:00:00Z",
+        "2026-04-04T12:00:00Z",
+        "2026-04-05T04:30:00Z",
+      ],
+    },
   ];
 
   it("agrees with the naive search in both directions over each zone's transitions", () => {
@@ -387,7 +452,13 @@ describe("the day-skip lands on the day boundary across a DST transition", () =>
     // 2026-09-06 in Santiago runs 01:00-23:59: a walk back toward "00:00" would re-enter the
     // skipped day and loop, so the settle test is "the neighbouring instant is in the skipped day".
     const next = cronNextAfter("0 12 * * 1", new Date("2026-09-05T15:00:00Z"), "America/Santiago");
-    expect(next?.toISOString()).toBe(naiveNextAfter("0 12 * * 1", new Date("2026-09-05T15:00:00Z"), "America/Santiago")?.toISOString());
+    expect(next?.toISOString()).toBe(
+      naiveNextAfter(
+        "0 12 * * 1",
+        new Date("2026-09-05T15:00:00Z"),
+        "America/Santiago",
+      )?.toISOString(),
+    );
   });
 });
 
@@ -395,7 +466,14 @@ describe("cronCanEverMatch", () => {
   const can = (expr: string): boolean => cronExpressionCanEverMatch(expr);
 
   it("accepts every reachable shape", () => {
-    for (const expr of ["0 * * * *", "0 0 1 * *", "0 0 31 * *", "0 0 29 2 *", "0 9 * * 1-5", "0 0 1 1 *"]) {
+    for (const expr of [
+      "0 * * * *",
+      "0 0 1 * *",
+      "0 0 31 * *",
+      "0 0 29 2 *",
+      "0 9 * * 1-5",
+      "0 0 1 1 *",
+    ]) {
       expect(can(expr), expr).toBe(true);
     }
   });
@@ -447,7 +525,14 @@ describe("cronCanEverMatch", () => {
 
 describe("isResolvableTimeZone", () => {
   it("resolves real IANA zones", () => {
-    for (const z of ["UTC", "America/New_York", "Asia/Tokyo", "Europe/London", "Asia/Kolkata", "Etc/GMT+5"]) {
+    for (const z of [
+      "UTC",
+      "America/New_York",
+      "Asia/Tokyo",
+      "Europe/London",
+      "Asia/Kolkata",
+      "Etc/GMT+5",
+    ]) {
       expect(isResolvableTimeZone(z), z).toBe(true);
     }
   });
@@ -469,7 +554,16 @@ describe("isResolvableTimeZone", () => {
     // The optimisation's only promise: it cannot change the answer, just the cost.
     const from = new Date("2026-01-31T12:00:00Z");
     const bare = cronNextAfter("0 0 31 * *", from)?.toISOString();
-    for (const z of ["UTC", "Etc/UTC", "GMT", "Etc/GMT", "Etc/GMT+0", "Etc/GMT-0", "Universal", "Zulu"]) {
+    for (const z of [
+      "UTC",
+      "Etc/UTC",
+      "GMT",
+      "Etc/GMT",
+      "Etc/GMT+0",
+      "Etc/GMT-0",
+      "Universal",
+      "Zulu",
+    ]) {
       expect(cronNextAfter("0 0 31 * *", from, z)?.toISOString(), z).toBe(bare);
     }
   });
@@ -521,10 +615,10 @@ describe("scheduledJobsDue reporting", () => {
 
   it("reports a job whose cron can never match instead of skipping it in silence", () => {
     const seen: unknown[] = [];
-    const due = scheduledJobsDue(
-      [job({ trigger: { kind: "scheduled", cron: "0 0 30 2 *" } })],
-      { now: "2026-01-31T12:00:00Z", onUnschedulable: (u) => seen.push(u) },
-    );
+    const due = scheduledJobsDue([job({ trigger: { kind: "scheduled", cron: "0 0 30 2 *" } })], {
+      now: "2026-01-31T12:00:00Z",
+      onUnschedulable: (u) => seen.push(u),
+    });
     expect(due).toEqual([]);
     expect(seen).toEqual([
       { jobId: "close-books", cron: "0 0 30 2 *", reason: "cron_never_matches" },

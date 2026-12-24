@@ -1,9 +1,5 @@
 import { signAwsV4, type AwsCredentials } from "@crossengin/crypto";
-import type {
-  DeliveryOutcome,
-  NotificationChannel,
-  ProviderKind,
-} from "@crossengin/notifications";
+import type { DeliveryOutcome, NotificationChannel, ProviderKind } from "@crossengin/notifications";
 
 /*
  * The `ChannelSender` seam is declared in apps/operate-server/src/delivery-senders.ts, which a
@@ -163,7 +159,9 @@ export function sanitizeEmailHeaders(
 
 /** A reply-to the composer gave, when it is one plain address and nothing that could add another. */
 export function usableReplyTo(replyTo: string | undefined): string | null {
-  return replyTo !== undefined && replyTo.length > 0 && !/[\r\n,;<>]/.test(replyTo) ? replyTo : null;
+  return replyTo !== undefined && replyTo.length > 0 && !/[\r\n,;<>]/.test(replyTo)
+    ? replyTo
+    : null;
 }
 
 /**
@@ -224,9 +222,7 @@ export const defaultEmailComposer: EmailComposer = (request) => ({
  * which is terminal, so the drain stops rather than burning the retry ladder on an address that
  * cannot work.
  */
-export const SES_PERMANENT_RECIPIENT_TYPES: readonly string[] = [
-  "MessageRejected",
-];
+export const SES_PERMANENT_RECIPIENT_TYPES: readonly string[] = ["MessageRejected"];
 
 /**
  * SES exception names that mean *our* configuration is wrong, not the recipient's address. These
@@ -293,11 +289,7 @@ export function classifySesFailure(
   if (SES_PERMANENT_RECIPIENT_TYPES.includes(type)) {
     return { outcome: "bounced_hard", errorCode: `ses_${snakeCode(type)}` };
   }
-  if (
-    SES_CONFIGURATION_TYPES.includes(type) ||
-    status === 401 ||
-    status === 403
-  ) {
+  if (SES_CONFIGURATION_TYPES.includes(type) || status === 401 || status === 403) {
     return {
       outcome: "failed",
       errorCode: `ses_${type === "" ? "not_authorized" : snakeCode(type)}`,
@@ -326,10 +318,7 @@ export function parseSesErrorBody(body: string): SesErrorBody {
         : null;
     return {
       type,
-      message:
-        typeof rawMessage === "string" && rawMessage.length > 0
-          ? rawMessage
-          : null,
+      message: typeof rawMessage === "string" && rawMessage.length > 0 ? rawMessage : null,
     };
   } catch {
     return { type: null, message: null };
@@ -388,9 +377,7 @@ export class SesEmailSender implements ChannelSender {
     // "AWS4" + secret — so a secret this short cannot sign anything and must fail at
     // construction rather than on the first send.
     if (opts.credentials.secretAccessKey.length < 12) {
-      throw new Error(
-        "SesEmailSender: credentials.secretAccessKey must be at least 12 characters",
-      );
+      throw new Error("SesEmailSender: credentials.secretAccessKey must be at least 12 characters");
     }
     if (opts.fromAddress.length === 0) {
       throw new Error("SesEmailSender: fromAddress is required");
@@ -400,8 +387,7 @@ export class SesEmailSender implements ChannelSender {
     this.fromAddress = opts.fromAddress;
     this.fromName = opts.fromName ?? null;
     this.configurationSetName = opts.configurationSetName ?? null;
-    this.fetchImpl =
-      opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.baseUrl = opts.baseUrl ?? `https://${sesEndpointHost(opts.region)}`;
     this.clock = opts.clock ?? ((): Date => new Date());
     this.compose = opts.compose ?? defaultEmailComposer;
@@ -459,9 +445,7 @@ export class SesEmailSender implements ChannelSender {
         httpStatus: null,
         bytesSent: null,
         errorCode: CHANNEL_MISMATCH_ERROR_CODE,
-        errorMessage: truncateErrorMessage(
-          `ses sender cannot send channel ${request.channel}`,
-        ),
+        errorMessage: truncateErrorMessage(`ses sender cannot send channel ${request.channel}`),
       };
     }
 
@@ -481,10 +465,11 @@ export class SesEmailSender implements ChannelSender {
     // A transport failure is the one case we do not classify: there is no provider verdict to
     // classify. It propagates, and the drain's `sendWithTimeout` records it as
     // `failed` / `sender_threw` and schedules a retry — the existing ladder, unextended.
-    const response = await this.fetchImpl(
-      `${this.baseUrl}${SES_SEND_EMAIL_PATH}`,
-      { method: "POST", headers, body: payload },
-    );
+    const response = await this.fetchImpl(`${this.baseUrl}${SES_SEND_EMAIL_PATH}`, {
+      method: "POST",
+      headers,
+      body: payload,
+    });
     const text = await response.text();
 
     if (!response.ok) {
@@ -498,8 +483,7 @@ export class SesEmailSender implements ChannelSender {
         bytesSent,
         errorCode: classified.errorCode,
         errorMessage: truncateErrorMessage(
-          parsed.message ??
-            `SES responded ${response.status.toString()} with no message`,
+          parsed.message ?? `SES responded ${response.status.toString()} with no message`,
         ),
       };
     }

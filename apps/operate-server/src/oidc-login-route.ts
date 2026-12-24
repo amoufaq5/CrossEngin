@@ -1,9 +1,19 @@
-import { emailDomainOf, verifiedEmailOf, verifyIdToken, type IdTokenVerification } from "@crossengin/sso";
+import {
+  emailDomainOf,
+  verifiedEmailOf,
+  verifyIdToken,
+  type IdTokenVerification,
+} from "@crossengin/sso";
 
 import type { LoginOutcome, MembershipRoleResolver, MintedToken } from "./auth-token-route.js";
 import type { TenantRef } from "./credential-store.js";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
-import { OidcProviderUnavailable, OidcTokenRefused, type OidcDiscovery, type OidcIssuerDirectory } from "./oidc-client.js";
+import {
+  OidcProviderUnavailable,
+  OidcTokenRefused,
+  type OidcDiscovery,
+  type OidcIssuerDirectory,
+} from "./oidc-client.js";
 import type { OidcProviderRecord, PostgresOidcProviderStore } from "./oidc-provider-store.js";
 import { openSealedClientSecret } from "./oidc-provider-secret.js";
 import {
@@ -161,14 +171,21 @@ export interface OidcLoginRouteContext {
    * exhaustion it exists to close.
    */
   readonly maxConcurrentExchanges: number;
-  readonly onRefusal?: (info: { readonly refusal: OidcSignInRefusal; readonly detail: string }) => void;
+  readonly onRefusal?: (info: {
+    readonly refusal: OidcSignInRefusal;
+    readonly detail: string;
+  }) => void;
   readonly onError?: (err: unknown) => void;
 }
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): RawHttpResponse {
   return {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extra,
+    },
     body: new TextEncoder().encode(JSON.stringify(body)),
   };
 }
@@ -204,7 +221,11 @@ type Decision =
   | { readonly ok: true; readonly outcome: OidcSignedIn; readonly issuer: string }
   | { readonly ok: false; readonly refusal: OidcSignInRefusal; readonly detail: string };
 
-const no = (refusal: OidcSignInRefusal, detail: string): Decision => ({ ok: false, refusal, detail });
+const no = (refusal: OidcSignInRefusal, detail: string): Decision => ({
+  ok: false,
+  refusal,
+  detail,
+});
 
 async function verifyAgainstIssuer(
   ctx: OidcLoginRouteContext,
@@ -242,7 +263,10 @@ async function decideCallback(
   if (!opened.ok) return no("state_invalid", `the state is ${opened.reason}`);
   const state = opened.payload;
   if (bindingHashOf(body.binding) !== state.bindingHash) {
-    return no("binding_mismatch", "the browser binding is not the one this sign-in was started with");
+    return no(
+      "binding_mismatch",
+      "the browser binding is not the one this sign-in was started with",
+    );
   }
   const tenant = await ctx.resolveTenant(state.tenantId);
   if (tenant === null) return no("tenant_unknown", `tenant ${state.tenantId} no longer exists`);
@@ -254,7 +278,10 @@ async function decideCallback(
     return no("provider_absent", `tenant ${tenant.tenantId} has no enabled identity provider`);
   }
   if (providerFingerprint(provider.issuer, provider.clientId) !== state.providerFingerprint) {
-    return no("provider_changed", `tenant ${tenant.tenantId}'s provider changed after this sign-in started`);
+    return no(
+      "provider_changed",
+      `tenant ${tenant.tenantId}'s provider changed after this sign-in started`,
+    );
   }
 
   const discovery = await ctx.issuers.discover(provider.issuer);
@@ -278,17 +305,32 @@ async function decideCallback(
     throw err;
   }
 
-  const verified = await verifyAgainstIssuer(ctx, discovery, provider, tokens.idToken, tokens.accessToken, state.nonce);
+  const verified = await verifyAgainstIssuer(
+    ctx,
+    discovery,
+    provider,
+    tokens.idToken,
+    tokens.accessToken,
+    state.nonce,
+  );
   if (!verified.ok) return no("id_token_refused", `${verified.refusal}: ${verified.detail}`);
 
   const email = verifiedEmailOf(verified.claims);
-  if (email === null) return no("email_unverified", "the ID token carries no address the provider says it verified");
+  if (email === null)
+    return no("email_unverified", "the ID token carries no address the provider says it verified");
   const domain = emailDomainOf(email);
   if (!provider.allowedEmailDomains.includes(domain)) {
-    return no("email_domain_not_allowed", `domain ${domain} is not in tenant ${tenant.tenantId}'s allowed domains`);
+    return no(
+      "email_domain_not_allowed",
+      `domain ${domain} is not in tenant ${tenant.tenantId}'s allowed domains`,
+    );
   }
 
-  const linkedUserId = await ctx.providers.linkedUser(tenant.tenantId, provider.issuer, verified.subject);
+  const linkedUserId = await ctx.providers.linkedUser(
+    tenant.tenantId,
+    provider.issuer,
+    verified.subject,
+  );
   const user =
     linkedUserId !== null ? await ctx.findUserById(linkedUserId) : await ctx.findUserByEmail(email);
   if (user === null) {
@@ -299,13 +341,19 @@ async function decideCallback(
         : `no user holds the verified address at domain ${domain}; nobody is provisioned by a sign-in`,
     );
   }
-  if (user.status !== "active") return no("user_not_active", `user ${user.userId} is ${user.status}`);
+  if (user.status !== "active")
+    return no("user_not_active", `user ${user.userId} is ${user.status}`);
 
   const roles = await ctx.roleFor(tenant.tenantId, user.userId);
   if (roles === null || roles.primaryRole === "") {
-    return no("no_active_membership", `user ${user.userId} has no active membership in tenant ${tenant.tenantId}`);
+    return no(
+      "no_active_membership",
+      `user ${user.userId} has no active membership in tenant ${tenant.tenantId}`,
+    );
   }
-  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find((r) => !roleNameIsScopeSafe(r));
+  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find(
+    (r) => !roleNameIsScopeSafe(r),
+  );
   if (unusable !== undefined) {
     return no(
       "membership_role_unusable",
@@ -317,7 +365,9 @@ async function decideCallback(
   // Checked on every sign-in, a linked subject included, and refused rather than stripped: a session
   // quietly missing roles the membership grants would read as a broken grant. Platform work signs in
   // with the password.
-  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) => ctx.platformAuthorityRoles.has(r));
+  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) =>
+    ctx.platformAuthorityRoles.has(r),
+  );
   if (platformRoles.length > 0) {
     return no(
       "platform_authority_not_federated",
@@ -329,7 +379,12 @@ async function decideCallback(
   // subject *is* this user here, and making it for a sign-in that was then refused would let a
   // refused attempt fix which subject the account answers to.
   if (linkedUserId === null) {
-    const link = await ctx.providers.linkSubject(tenant.tenantId, provider.issuer, verified.subject, user.userId);
+    const link = await ctx.providers.linkSubject(
+      tenant.tenantId,
+      provider.issuer,
+      verified.subject,
+      user.userId,
+    );
     if (link.kind === "user_linked_elsewhere") {
       return no(
         "subject_conflict",
@@ -380,13 +435,23 @@ export function buildOidcLoginInterceptor(
     const method = raw.method.toUpperCase();
     if (path === OIDC_START_PATH) {
       if (method !== "GET") {
-        return json(405, { type: "https://crossengin.io/errors/method-not-allowed", title: "Method not allowed", status: 405, detail: `${OIDC_START_PATH} accepts GET` });
+        return json(405, {
+          type: "https://crossengin.io/errors/method-not-allowed",
+          title: "Method not allowed",
+          status: 405,
+          detail: `${OIDC_START_PATH} accepts GET`,
+        });
       }
       return start(ctx, raw);
     }
     if (path !== OIDC_CALLBACK_PATH) return null;
     if (method !== "POST") {
-      return json(405, { type: "https://crossengin.io/errors/method-not-allowed", title: "Method not allowed", status: 405, detail: `${OIDC_CALLBACK_PATH} accepts POST` });
+      return json(405, {
+        type: "https://crossengin.io/errors/method-not-allowed",
+        title: "Method not allowed",
+        status: 405,
+        detail: `${OIDC_CALLBACK_PATH} accepts POST`,
+      });
     }
     const parsed = readCallbackBody(body);
     if (parsed === null) {
@@ -396,7 +461,12 @@ export function buildOidcLoginInterceptor(
     if (inFlight >= ctx.maxConcurrentExchanges) {
       return json(
         503,
-        { type: "https://crossengin.io/errors/sso-busy", title: "Single sign-on busy", status: 503, detail: "Too many sign-ins are being completed right now. Retry shortly." },
+        {
+          type: "https://crossengin.io/errors/sso-busy",
+          title: "Single sign-on busy",
+          status: 503,
+          detail: "Too many sign-ins are being completed right now. Retry shortly.",
+        },
         { "retry-after": "1" },
       );
     }
@@ -457,7 +527,9 @@ export function buildOidcLoginInterceptor(
 }
 
 async function start(ctx: OidcLoginRouteContext, raw: RawHttpRequest): Promise<RawHttpResponse> {
-  const query = new URLSearchParams(raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "");
+  const query = new URLSearchParams(
+    raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "",
+  );
   const tenantRef = query.get("tenant") ?? "";
   const bindingHash = query.get("binding_hash") ?? "";
   if (tenantRef.trim() === "" || tenantRef.length > 200 || !BINDING_HASH_RE.test(bindingHash)) {
@@ -468,7 +540,9 @@ async function start(ctx: OidcLoginRouteContext, raw: RawHttpRequest): Promise<R
     // One answer for an unknown tenant, a blocked one and one with no enabled provider, so the start
     // route is not a directory of which workspaces exist.
     const provider =
-      tenant === null || ctx.tenantBlocksAccess(tenant.status) ? null : await ctx.providers.get(tenant.tenantId);
+      tenant === null || ctx.tenantBlocksAccess(tenant.status)
+        ? null
+        : await ctx.providers.get(tenant.tenantId);
     if (tenant === null || provider === null || !provider.enabled) {
       return json(404, OIDC_NOT_AVAILABLE_PROBLEM);
     }
@@ -493,7 +567,10 @@ async function start(ctx: OidcLoginRouteContext, raw: RawHttpRequest): Promise<R
     url.searchParams.set("nonce", nonce);
     url.searchParams.set("code_challenge", codeChallengeOf(codeVerifier));
     url.searchParams.set("code_challenge_method", "S256");
-    return json(200, { authorizationUrl: url.toString(), expiresAt: new Date(expiresAt * 1000).toISOString() });
+    return json(200, {
+      authorizationUrl: url.toString(),
+      expiresAt: new Date(expiresAt * 1000).toISOString(),
+    });
   } catch (err) {
     ctx.onError?.(err);
     return unavailable(

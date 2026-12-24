@@ -1,6 +1,10 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
-import { compileOperateServer, InMemoryEntityStore, RECORD_QUERY_REFUSALS } from "@crossengin/operate-runtime";
+import {
+  compileOperateServer,
+  InMemoryEntityStore,
+  RECORD_QUERY_REFUSALS,
+} from "@crossengin/operate-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
@@ -21,7 +25,11 @@ const compiled = compileOperateServer(buildErpCorePack(), {
   principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: [] }),
 });
 
-function principal(role: string, kind: ResolvedPrincipal["principalKind"] = "user", id = PERSON): ResolvedPrincipal {
+function principal(
+  role: string,
+  kind: ResolvedPrincipal["principalKind"] = "user",
+  id = PERSON,
+): ResolvedPrincipal {
   return {
     principalId: id,
     tenantId: TENANT,
@@ -35,8 +43,18 @@ function principal(role: string, kind: ResolvedPrincipal["principalKind"] = "use
 
 const CANONICAL = JSON.stringify({
   entity: "Invoice",
-  params: { "state[in]": "sent,overdue", "due_date[lt]": "@today-90d", sort: "due_date", order: "desc" },
-  unapplied: [{ phrase: "from German customers", reason: "a customer's country is a field of Account, not Invoice" }],
+  params: {
+    "state[in]": "sent,overdue",
+    "due_date[lt]": "@today-90d",
+    sort: "due_date",
+    order: "desc",
+  },
+  unapplied: [
+    {
+      phrase: "from German customers",
+      reason: "a customer's country is a field of Account, not Invoice",
+    },
+  ],
 });
 
 interface Harness {
@@ -64,7 +82,15 @@ function harness(
     ceilingFor: () => 0.05,
     complete: async (req) => {
       requests.push(req);
-      return opts.answer ?? { ok: true, text: CANONICAL, usage: { inputTokens: 900, outputTokens: 80, cost: 0 }, providerLabel: "fake-local", model: "fake-model" };
+      return (
+        opts.answer ?? {
+          ok: true,
+          text: CANONICAL,
+          usage: { inputTokens: 900, outputTokens: 80, cost: 0 },
+          providerLabel: "fake-local",
+          model: "fake-model",
+        }
+      );
     },
   };
   return {
@@ -76,7 +102,8 @@ function harness(
         if (opts.recordThrows === true) throw new Error("audit down");
         events.push(event);
       },
-      surfaceFor: opts.surface ?? (async () => ({ kind: "surface", surface: compiled.recordQuery })),
+      surfaceFor:
+        opts.surface ?? (async () => ({ kind: "surface", surface: compiled.recordQuery })),
       timezoneSettingFor: async () => {
         const tz = opts.timezone === undefined ? null : opts.timezone;
         if (tz instanceof Error) throw tz;
@@ -87,7 +114,11 @@ function harness(
   };
 }
 
-async function ask(h: Harness, who: ResolvedPrincipal | null, body: unknown = { question: "unpaid invoices over 90 days from German customers" }): Promise<{ status: number; body: Record<string, unknown> }> {
+async function ask(
+  h: Harness,
+  who: ResolvedPrincipal | null,
+  body: unknown = { question: "unpaid invoices over 90 days from German customers" },
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const out: HandlerOutput = await buildRecordQueryHandler(h.ctx)({
     request: buildIncomingRequest({
       id: "req_rq0000000001",
@@ -120,9 +151,16 @@ describe("POST /v1/ai/record-query", () => {
     );
     expect(res.body["reading"]).toContain("due date is before 2026-09-14");
     expect(res.body["unapplied"]).toEqual([
-      { phrase: "from German customers", reason: "a customer's country is a field of Account, not Invoice" },
+      {
+        phrase: "from German customers",
+        reason: "a customer's country is a field of Account, not Invoice",
+      },
     ]);
-    expect(res.body["asOf"]).toEqual({ today: "2026-12-13", timezone: "UTC", timezoneSource: "unset" });
+    expect(res.body["asOf"]).toEqual({
+      today: "2026-12-13",
+      timezone: "UTC",
+      timezoneSource: "unset",
+    });
     expect(h.requests).toHaveLength(1);
     expect(h.requests[0]!.feature).toBe("record_query");
     expect(h.requests[0]!.jsonMode).toBe(true);
@@ -143,7 +181,11 @@ describe("POST /v1/ai/record-query", () => {
     const h = harness({ timezone: "Pacific/Kiritimati" });
     const res = await ask(h, principal("erp_admin"));
     // 12:00Z is already 14 December at UTC+14.
-    expect(res.body["asOf"]).toEqual({ today: "2026-12-14", timezone: "Pacific/Kiritimati", timezoneSource: "setting" });
+    expect(res.body["asOf"]).toEqual({
+      today: "2026-12-14",
+      timezone: "Pacific/Kiritimati",
+      timezoneSource: "setting",
+    });
     expect(String(res.body["href"])).toContain("due_date%5Blt%5D=2026-09-15");
   });
 
@@ -159,8 +201,12 @@ describe("POST /v1/ai/record-query", () => {
     const h = harness();
     expect((await ask(h, null)).status).toBe(401);
     expect((await ask(h, principal("erp_admin"), {})).body["error"]).toBe("question_invalid");
-    expect((await ask(h, principal("erp_admin"), { question: "x", limit: 5 })).body["error"]).toBe("question_invalid");
-    expect((await ask(h, principal("erp_admin"), { question: "x".repeat(501) })).body["error"]).toBe("question_invalid");
+    expect((await ask(h, principal("erp_admin"), { question: "x", limit: 5 })).body["error"]).toBe(
+      "question_invalid",
+    );
+    expect(
+      (await ask(h, principal("erp_admin"), { question: "x".repeat(501) })).body["error"],
+    ).toBe("question_invalid");
     expect(h.requests).toEqual([]);
   });
 
@@ -189,7 +235,15 @@ describe("POST /v1/ai/record-query", () => {
 
   it("refuses a garbage answer by name", async () => {
     const res = await ask(
-      harness({ answer: { ok: true, text: "I think you want the invoices page!", usage: null, providerLabel: "fake-local", model: "fake-model" } }),
+      harness({
+        answer: {
+          ok: true,
+          text: "I think you want the invoices page!",
+          usage: null,
+          providerLabel: "fake-local",
+          model: "fake-model",
+        },
+      }),
       principal("erp_admin"),
     );
     expect(res).toMatchObject({ status: 422, body: { error: "answer_malformed" } });
@@ -198,7 +252,9 @@ describe("POST /v1/ai/record-query", () => {
   it("refuses a hostile answer carrying a parameter the list would read", async () => {
     const text = JSON.stringify({ entity: "Invoice", params: { state: "sent", limit: "500" } });
     const res = await ask(
-      harness({ answer: { ok: true, text, usage: null, providerLabel: "fake-local", model: "fake-model" } }),
+      harness({
+        answer: { ok: true, text, usage: null, providerLabel: "fake-local", model: "fake-model" },
+      }),
       principal("erp_admin"),
     );
     expect(res).toMatchObject({ status: 422, body: { error: "param_not_allowed" } });
@@ -211,7 +267,12 @@ describe("POST /v1/ai/record-query", () => {
 
   it("records and maps a refused call", async () => {
     const h = harness({
-      answer: { ok: false, refusal: "monthly_budget_exhausted", detail: "the monthly AI budget cannot absorb this request", usage: null },
+      answer: {
+        ok: false,
+        refusal: "monthly_budget_exhausted",
+        detail: "the monthly AI budget cannot absorb this request",
+        usage: null,
+      },
     });
     const res = await ask(h, principal("erp_admin"));
     expect(res).toMatchObject({ status: 402, body: { error: "monthly_budget_exhausted" } });
@@ -219,10 +280,16 @@ describe("POST /v1/ai/record-query", () => {
   });
 
   it("answers 503 when the tenant's manifest or its timezone cannot be read, before any call", async () => {
-    const unavailable = harness({ surface: async () => ({ kind: "unavailable", detail: "refused" }) });
-    expect((await ask(unavailable, principal("erp_admin"))).body["error"]).toBe("tenant_manifest_unavailable");
+    const unavailable = harness({
+      surface: async () => ({ kind: "unavailable", detail: "refused" }),
+    });
+    expect((await ask(unavailable, principal("erp_admin"))).body["error"]).toBe(
+      "tenant_manifest_unavailable",
+    );
     const noSettings = harness({ timezone: new Error("db down") });
-    expect((await ask(noSettings, principal("erp_admin"))).body["error"]).toBe("settings_unavailable");
+    expect((await ask(noSettings, principal("erp_admin"))).body["error"]).toBe(
+      "settings_unavailable",
+    );
     expect(unavailable.requests).toEqual([]);
     expect(noSettings.requests).toEqual([]);
   });
@@ -232,11 +299,17 @@ describe("POST /v1/ai/record-query", () => {
     expect(route!.route.operationId).toBe(RECORD_QUERY_OPERATION_ID);
     expect(route!.refusals).toBe(RECORD_QUERY_ROUTE_REFUSALS);
     const byStatus = (status: string) =>
-      RECORD_QUERY_ROUTE_REFUSALS.filter((r) => r.status === status).map((r) => r.code).sort();
+      RECORD_QUERY_ROUTE_REFUSALS.filter((r) => r.status === status)
+        .map((r) => r.code)
+        .sort();
     expect(byStatus("403")).toEqual(["no_listable_entity", "principal_names_no_person"]);
-    expect(byStatus("503")).toEqual(
-      ["ai_unavailable", "audit_unavailable", "provider_unpriced", "settings_unavailable", "tenant_manifest_unavailable"],
-    );
+    expect(byStatus("503")).toEqual([
+      "ai_unavailable",
+      "audit_unavailable",
+      "provider_unpriced",
+      "settings_unavailable",
+      "tenant_manifest_unavailable",
+    ]);
     expect(byStatus("400")).toEqual(["question_invalid"]);
     // Every translation refusal, and the assist guard's ceiling, at the 422 the handler answers them with.
     expect(byStatus("422")).toEqual([...RECORD_QUERY_REFUSALS, "request_cost_ceiling"].sort());

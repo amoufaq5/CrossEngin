@@ -153,14 +153,19 @@ export type ClassifiedFieldsByEntity = ReadonlyMap<
  * entities, not trait fields on its own entities). `undefined` for a proposal that does not parse,
  * and the summary then says nothing about classification rather than something partial.
  */
-export function classifiedFieldsOf(manifest: Record<string, unknown>): ClassifiedFieldsByEntity | undefined {
+export function classifiedFieldsOf(
+  manifest: Record<string, unknown>,
+): ClassifiedFieldsByEntity | undefined {
   const parsed = ManifestSchema.safeParse(manifest);
   if (!parsed.success) return undefined;
   const traits = parsed.data.traits ?? [];
   return new Map(
     (parsed.data.entities ?? []).map((entity) => [
       entity.name,
-      resolvedClassifiedFields(entity, traits).map((f) => ({ field: f.field, classification: f.classification })),
+      resolvedClassifiedFields(entity, traits).map((f) => ({
+        field: f.field,
+        classification: f.classification,
+      })),
     ]),
   );
 }
@@ -231,7 +236,9 @@ export const WARNING_RENDERING: Readonly<Record<DiffWarningCode, "detail" | "mes
  * the summary cannot tell the two apart, and leading is the direction that costs a reader time
  * rather than a removal they were not shown.
  */
-export const FIELD_CHANGE_WEIGHT: Readonly<Record<FieldChange["change"], SummaryFactWeight | null>> = {
+export const FIELD_CHANGE_WEIGHT: Readonly<
+  Record<FieldChange["change"], SummaryFactWeight | null>
+> = {
   added: "follows",
   removed: "leads",
   type_changed: "leads",
@@ -269,7 +276,11 @@ export const SUMMARY_SECTION_DESCRIBED: Readonly<Record<ManifestSectionName, boo
  * something besides a label, and a change to one is listed as not described rather than counted as
  * covered by a sentence about labels.
  */
-const I18N_LABEL_MEMBERS: ReadonlySet<string> = new Set(["translations", "supportedLocales", "rtlLocales"]);
+const I18N_LABEL_MEMBERS: ReadonlySet<string> = new Set([
+  "translations",
+  "supportedLocales",
+  "rtlLocales",
+]);
 
 /**
  * Which `meta` keys only name the system. Every first activation changes them — a design is
@@ -290,7 +301,10 @@ export const META_KEY_IS_LABEL: Readonly<Record<keyof ManifestMeta, boolean>> = 
 };
 
 function isMetaLabel(key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(META_KEY_IS_LABEL, key) && META_KEY_IS_LABEL[key as keyof ManifestMeta];
+  return (
+    Object.prototype.hasOwnProperty.call(META_KEY_IS_LABEL, key) &&
+    META_KEY_IS_LABEL[key as keyof ManifestMeta]
+  );
 }
 
 /** A classification in plain words. Total, so a seventh class is a compile error here. */
@@ -307,12 +321,14 @@ export const BASELINE_SENTENCE: Readonly<Record<DiffBaseline, string>> = {
   active_manifest: "Compared with the system this tenant is served today.",
   deployment_manifest:
     "This tenant has no system of its own yet, so this is compared with the standard system the deployment serves it today.",
-  unreadable: "The tenant's live system could not be read, so nothing below is a comparison with it.",
+  unreadable:
+    "The tenant's live system could not be read, so nothing below is a comparison with it.",
   none: "There was no live system to compare this proposal with.",
 };
 
 export const IMPACT_SENTENCE: Readonly<Record<DiffImpact, string>> = {
-  breaking: "The comparison rates this change as one that can take away something people use today.",
+  breaking:
+    "The comparison rates this change as one that can take away something people use today.",
   additive: "The comparison rates this change as one that only adds or widens.",
   none: "The comparison finds nothing that changes.",
 };
@@ -367,7 +383,8 @@ function classificationWeight(from: string | null, to: string | null): SummaryFa
   const move = classificationMove(before, after);
   if (move === "lowered" || move === "between_sensitive") return "leads";
   if (move === "raised") {
-    const enc = (c: DataClassification | null): boolean => c !== null && requiresEncryptionAtRest(c);
+    const enc = (c: DataClassification | null): boolean =>
+      c !== null && requiresEncryptionAtRest(c);
     return enc(before) !== enc(after) ? "leads" : "follows";
   }
   return "follows";
@@ -417,7 +434,15 @@ function fact(
   removes = false,
   sentence?: string,
 ): SummaryFact {
-  return { kind, weight, clause, sentence: sentence ?? sentenceOf(clause), source, removes, sections };
+  return {
+    kind,
+    weight,
+    clause,
+    sentence: sentence ?? sentenceOf(clause),
+    source,
+    removes,
+    sections,
+  };
 }
 
 function clauseOf(message: string): string {
@@ -498,7 +523,12 @@ function describeNewEntities(
     const roles = [...change.granted].sort().join(", ");
     const groups = byEntity.get(change.entity) ?? [];
     const group = groups.find((g) => g.roles === roles);
-    if (group === undefined) groups.push({ roles, ops: [operationWords(change.operation)], sources: [`diff.permissionChanges[${String(i)}]`] });
+    if (group === undefined)
+      groups.push({
+        roles,
+        ops: [operationWords(change.operation)],
+        sources: [`diff.permissionChanges[${String(i)}]`],
+      });
     else {
       group.ops.push(operationWords(change.operation));
       group.sources.push(`diff.permissionChanges[${String(i)}]`);
@@ -541,7 +571,11 @@ function describeEntities(diff: ManifestDiffViewLike, out: SummaryFact[]): void 
   }
 }
 
-function describeFields(diff: ManifestDiffViewLike, out: SummaryFact[], unknown: NotCoveredItem[]): void {
+function describeFields(
+  diff: ManifestDiffViewLike,
+  out: SummaryFact[],
+  unknown: NotCoveredItem[],
+): void {
   const added = new Set(diff.entitiesAdded);
   const addedByEntity = new Map<string, { names: string[]; sources: string[] }>();
   diff.fieldChanges.forEach((change, i) => {
@@ -568,7 +602,16 @@ function describeFields(diff: ManifestDiffViewLike, out: SummaryFact[], unknown:
         return;
       }
       case "removed":
-        out.push(fact("field_removed", weight, `removes ${label}, and the values stored in it`, [source], ["entities"], true));
+        out.push(
+          fact(
+            "field_removed",
+            weight,
+            `removes ${label}, and the values stored in it`,
+            [source],
+            ["entities"],
+            true,
+          ),
+        );
         return;
       case "type_changed":
         out.push(
@@ -582,10 +625,14 @@ function describeFields(diff: ManifestDiffViewLike, out: SummaryFact[], unknown:
         );
         return;
       case "required_added":
-        out.push(fact("field_required_added", weight, `makes ${label} required`, [source], ["entities"]));
+        out.push(
+          fact("field_required_added", weight, `makes ${label} required`, [source], ["entities"]),
+        );
         return;
       case "required_removed":
-        out.push(fact("field_required_removed", weight, `makes ${label} optional`, [source], ["entities"]));
+        out.push(
+          fact("field_required_removed", weight, `makes ${label} optional`, [source], ["entities"]),
+        );
         return;
       case "classification_changed": {
         const clause =
@@ -610,7 +657,16 @@ function describeFields(diff: ManifestDiffViewLike, out: SummaryFact[], unknown:
           change.to === null
             ? `stops treating ${label} as identifying a person, so a subject-access request keyed on it is refused`
             : `treats ${label} as identifying a person, so a subject-access export can find people by it`;
-        out.push(fact("field_data_subject_changed", weight, clause, [source], ["entities"], change.to === null));
+        out.push(
+          fact(
+            "field_data_subject_changed",
+            weight,
+            clause,
+            [source],
+            ["entities"],
+            change.to === null,
+          ),
+        );
         return;
       }
     }
@@ -666,18 +722,45 @@ function describePermissions(diff: ManifestDiffViewLike, out: SummaryFact[]): vo
         : change.to === null
           ? `the condition ${change.from} on who may ${what} ${change.entity} is dropped, so holding the role is enough`
           : `the condition on who may ${what} ${change.entity} changes from ${change.from} to ${change.to}`;
-    out.push(fact("obligation_changed", "leads", clause, [`diff.obligationChanges[${String(i)}]`], ["permissions"]));
+    out.push(
+      fact(
+        "obligation_changed",
+        "leads",
+        clause,
+        [`diff.obligationChanges[${String(i)}]`],
+        ["permissions"],
+      ),
+    );
   });
 }
 
-function describeRelations(diff: ManifestDiffViewLike, out: SummaryFact[], unknown: NotCoveredItem[]): void {
+function describeRelations(
+  diff: ManifestDiffViewLike,
+  out: SummaryFact[],
+  unknown: NotCoveredItem[],
+): void {
   diff.relationChanges.forEach((change, i) => {
     const source = `diff.relationChanges[${String(i)}]`;
     if (change.change === "added") {
-      out.push(fact("relation_added", relationWeight("added"), `adds the link ${change.label}`, [source], ["relations"]));
+      out.push(
+        fact(
+          "relation_added",
+          relationWeight("added"),
+          `adds the link ${change.label}`,
+          [source],
+          ["relations"],
+        ),
+      );
     } else if (change.change === "removed") {
       out.push(
-        fact("relation_removed", relationWeight("removed"), `removes the link ${change.label}`, [source], ["relations"], true),
+        fact(
+          "relation_removed",
+          relationWeight("removed"),
+          `removes the link ${change.label}`,
+          [source],
+          ["relations"],
+          true,
+        ),
       );
     } else if (change.change === "modified") {
       out.push(
@@ -752,8 +835,11 @@ function describeRoles(diff: ManifestDiffViewLike, out: SummaryFact[]): void {
  */
 function describeLifecycles(diff: ManifestDiffViewLike, out: SummaryFact[]): void {
   diff.lifecycleChanges.forEach((change, i) => {
-    const warning = diff.warnings.find((w) => w.code === "lifecycle_changed" && w.entities.includes(change.entity));
-    const weight: SummaryFactWeight = warning === undefined || warning.impact === "breaking" ? "leads" : "follows";
+    const warning = diff.warnings.find(
+      (w) => w.code === "lifecycle_changed" && w.entities.includes(change.entity),
+    );
+    const weight: SummaryFactWeight =
+      warning === undefined || warning.impact === "breaking" ? "leads" : "follows";
     out.push(
       fact(
         "lifecycle_changed",
@@ -784,7 +870,11 @@ function describeWarnings(diff: ManifestDiffViewLike, out: SummaryFact[]): void 
   });
 }
 
-function describeUncovered(diff: ManifestDiffViewLike, facts: readonly SummaryFact[], out: NotCoveredItem[]): void {
+function describeUncovered(
+  diff: ManifestDiffViewLike,
+  facts: readonly SummaryFact[],
+  out: NotCoveredItem[],
+): void {
   const describedSections = new Set(facts.flatMap((f) => f.sections));
   const labelsDescribed = facts.some((f) => f.kind === "labels_changed");
   diff.sectionChanges.forEach((change, i) => {
@@ -794,7 +884,11 @@ function describeUncovered(diff: ManifestDiffViewLike, facts: readonly SummaryFa
     if (change.section === "meta" || change.section === "i18n") {
       // Member-level for meta alone, because its members are the keys `META_KEY_IS_LABEL` answers.
       if (part.added.length + part.removed.length + part.changed.length === 0) return;
-    } else if (known && SUMMARY_SECTION_DESCRIBED[change.section] && describedSections.has(change.section)) {
+    } else if (
+      known &&
+      SUMMARY_SECTION_DESCRIBED[change.section] &&
+      describedSections.has(change.section)
+    ) {
       return;
     }
     const parts: string[] = [];
@@ -863,7 +957,11 @@ function undescribedPart(
         : null;
   if (described === null) return change;
   const keep = (keys: readonly string[]): readonly string[] => keys.filter((k) => !described(k));
-  return { added: keep(change.added), removed: keep(change.removed), changed: keep(change.changed) };
+  return {
+    added: keep(change.added),
+    removed: keep(change.removed),
+    changed: keep(change.changed),
+  };
 }
 
 /**
@@ -873,7 +971,11 @@ function undescribedPart(
  * labels it still lacks — a reviewer reading in English sees that the Arabic exists and what it says.
  * Otherwise it says only that labels change, which is true and is all the census can support.
  */
-function describeLabels(diff: ManifestDiffViewLike, schema: ManifestViewLike | undefined, out: SummaryFact[]): void {
+function describeLabels(
+  diff: ManifestDiffViewLike,
+  schema: ManifestViewLike | undefined,
+  out: SummaryFact[],
+): void {
   const index = diff.sectionChanges.findIndex(
     (c) => c.section === "i18n" && [...c.added, ...c.changed].includes("translations"),
   );
@@ -885,14 +987,18 @@ function describeLabels(diff: ManifestDiffViewLike, schema: ManifestViewLike | u
   schema?.entities.forEach((entity, ei) => {
     if (!added.has(entity.name)) return;
     source.push(`schema.entities[${String(ei)}]`);
-    if (entity.arabicLabel !== undefined && entity.arabicLabel !== null) named.push(`${entity.name}: ${entity.arabicLabel}`);
+    if (entity.arabicLabel !== undefined && entity.arabicLabel !== null)
+      named.push(`${entity.name}: ${entity.arabicLabel}`);
     else lacking += 1;
-    for (const field of entity.fields) if (field.arabicLabel === undefined || field.arabicLabel === null) lacking += 1;
+    for (const field of entity.fields)
+      if (field.arabicLabel === undefined || field.arabicLabel === null) lacking += 1;
   });
   const clause =
     named.length > 0
       ? `names the new record types in Arabic (${list(named)})` +
-        (lacking > 0 ? `; ${String(lacking)} of their labels ${lacking === 1 ? "has" : "have"} no Arabic and ${lacking === 1 ? "reads" : "read"} in English in the Arabic console` : "")
+        (lacking > 0
+          ? `; ${String(lacking)} of their labels ${lacking === 1 ? "has" : "have"} no Arabic and ${lacking === 1 ? "reads" : "read"} in English in the Arabic console`
+          : "")
       : "changes the labels the console shows";
   out.push(fact("labels_changed", "follows", clause, source, ["i18n"]));
 }
@@ -905,12 +1011,19 @@ function describeLabels(diff: ManifestDiffViewLike, schema: ManifestViewLike | u
 function lenientGradings(diff: ManifestDiffViewLike): string[] {
   const added = new Set(diff.entitiesAdded);
   const out: string[] = [];
-  if (diff.permissionChanges.some((c) => added.has(c.entity) && c.granted.length > 0 && isDestructiveOperation(c.operation))) {
+  if (
+    diff.permissionChanges.some(
+      (c) => added.has(c.entity) && c.granted.length > 0 && isDestructiveOperation(c.operation),
+    )
+  ) {
     out.push("a change or delete permission on a new record type");
   }
   if (
     diff.sectionChanges.some(
-      (c) => c.section === "meta" && c.mayWithhold && [...c.added, ...c.removed, ...c.changed].every(isMetaLabel),
+      (c) =>
+        c.section === "meta" &&
+        c.mayWithhold &&
+        [...c.added, ...c.removed, ...c.changed].every(isMetaLabel),
     )
   ) {
     out.push("a change to the system's own labels");
@@ -933,12 +1046,17 @@ function headlineOf(
   }
   const ordered = [...leads, ...changes];
   if (ordered.length === 0 && notCovered === 0) {
-    return impact === "none" ? "Changes nothing the comparison can see." : sentenceOf("changes only what is listed below");
+    return impact === "none"
+      ? "Changes nothing the comparison can see."
+      : sentenceOf("changes only what is listed below");
   }
   const clauses = ordered.slice(0, HEADLINE_CLAUSES).map((f) => f.clause);
   const more = ordered.length - clauses.length;
   if (more > 0) clauses.push(`and ${String(more)} more ${plural(more, "change", "changes")}`);
-  if (notCovered > 0) clauses.push(`${String(notCovered)} ${plural(notCovered, "change this summary does not describe", "changes this summary does not describe")}`);
+  if (notCovered > 0)
+    clauses.push(
+      `${String(notCovered)} ${plural(notCovered, "change this summary does not describe", "changes this summary does not describe")}`,
+    );
   if (removesNothing) clauses.push("removes nothing");
   return sentenceOf(clauses.join("; "));
 }
@@ -1007,7 +1125,14 @@ export function summarizeDesignChanges(input: DesignChangeSummaryInput): DesignC
 
   return {
     version: 1,
-    headline: headlineOf(diff.comparable, diff.impact, leads, changes, removesNothing, notCovered.length),
+    headline: headlineOf(
+      diff.comparable,
+      diff.impact,
+      leads,
+      changes,
+      removesNothing,
+      notCovered.length,
+    ),
     basis: BASELINE_SENTENCE[diff.baseline],
     impact: diff.impact,
     impactSentence: IMPACT_SENTENCE[diff.impact],
@@ -1039,11 +1164,20 @@ export function reviewerChangeSummary(
 }
 
 /** The tenant's summary in AI Studio: the diff and the proposal's schema. */
-export function tenantChangeSummary(diff: ManifestDiffViewLike, manifest: Record<string, unknown>): DesignChangeSummary {
-  return summarizeDesignChanges({ diff, schema: projectManifestView(manifest), ...optionalClassified(manifest) });
+export function tenantChangeSummary(
+  diff: ManifestDiffViewLike,
+  manifest: Record<string, unknown>,
+): DesignChangeSummary {
+  return summarizeDesignChanges({
+    diff,
+    schema: projectManifestView(manifest),
+    ...optionalClassified(manifest),
+  });
 }
 
-function optionalClassified(manifest: Record<string, unknown>): { classified?: ClassifiedFieldsByEntity } {
+function optionalClassified(manifest: Record<string, unknown>): {
+  classified?: ClassifiedFieldsByEntity;
+} {
   const classified = classifiedFieldsOf(manifest);
   return classified === undefined ? {} : { classified };
 }

@@ -110,9 +110,14 @@ function fakeVerification(initial: PhoneVerificationRecord | null = null): FakeV
         const nowMs = now.getTime();
         if (t !== null) {
           const resendOk =
-            t.phoneE164 !== phoneE164 || t.lastSentAt === null || Date.parse(t.lastSentAt) <= nowMs - PHONE_CODE_RESEND_INTERVAL_MS;
-          const windowReset = t.sendWindowStartedAt === null || Date.parse(t.sendWindowStartedAt) <= nowMs - PHONE_CODE_WINDOW_MS;
-          if (!resendOk || (!windowReset && t.sendsInWindow >= PHONE_CODE_SENDS_PER_WINDOW)) return null;
+            t.phoneE164 !== phoneE164 ||
+            t.lastSentAt === null ||
+            Date.parse(t.lastSentAt) <= nowMs - PHONE_CODE_RESEND_INTERVAL_MS;
+          const windowReset =
+            t.sendWindowStartedAt === null ||
+            Date.parse(t.sendWindowStartedAt) <= nowMs - PHONE_CODE_WINDOW_MS;
+          if (!resendOk || (!windowReset && t.sendsInWindow >= PHONE_CODE_SENDS_PER_WINDOW))
+            return null;
           fake.row = {
             userId,
             phoneE164,
@@ -157,7 +162,13 @@ function fakeVerification(initial: PhoneVerificationRecord | null = null): FakeV
       confirm: async ({ phoneE164, codeHash, now }) => {
         const t = fake.row;
         if (t === null || t.phoneE164 !== phoneE164 || t.codeHash !== codeHash) return null;
-        fake.row = { ...t, confirmedAt: now.toISOString(), codeHash: null, codeExpiresAt: null, failedAttempts: 0 };
+        fake.row = {
+          ...t,
+          confirmedAt: now.toISOString(),
+          codeHash: null,
+          codeExpiresAt: null,
+          failedAttempts: 0,
+        };
         return fake.row;
       },
     },
@@ -166,7 +177,10 @@ function fakeVerification(initial: PhoneVerificationRecord | null = null): FakeV
 }
 
 /** An SMS sender that records what it was asked to send. */
-function fakeSms(outcome: "delivered" | "failed" = "delivered"): { sender: ChannelSender; sent: SendRequest[] } {
+function fakeSms(outcome: "delivered" | "failed" = "delivered"): {
+  sender: ChannelSender;
+  sent: SendRequest[];
+} {
   const sent: SendRequest[] = [];
   return {
     sent,
@@ -190,7 +204,10 @@ function fakeSms(outcome: "delivered" | "failed" = "delivered"): { sender: Chann
 }
 
 /** A voice sender that records what it was asked to place. */
-function fakeVoice(outcome: "delivered" | "failed" = "delivered"): { sender: ChannelSender; sent: SendRequest[] } {
+function fakeVoice(outcome: "delivered" | "failed" = "delivered"): {
+  sender: ChannelSender;
+  sent: SendRequest[];
+} {
   const sent: SendRequest[] = [];
   return {
     sent,
@@ -215,7 +232,9 @@ function fakeVoice(outcome: "delivered" | "failed" = "delivered"): { sender: Cha
 
 /** The six digits a fake call read out, from the first time the spoken text lists them. */
 function spokenCode(sent: readonly SendRequest[]): string {
-  const m = /(\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)/.exec(sent.at(-1)?.content?.body ?? "");
+  const m = /(\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)[.،] (\d)/.exec(
+    sent.at(-1)?.content?.body ?? "",
+  );
   if (m === null) throw new Error("no code was read out");
   return m.slice(1, 7).join("");
 }
@@ -338,9 +357,10 @@ describe("GET /v1/account/phone", () => {
 
   it("refuses a credential that names nobody", async () => {
     for (const kind of ["service_account", "agent"] as const) {
-      const out = await handler(ctxFor(fakeStore(user())).ctx, "account.phone.read")(
-        input({ principal: principal({ principalKind: kind }) }),
-      );
+      const out = await handler(
+        ctxFor(fakeStore(user())).ctx,
+        "account.phone.read",
+      )(input({ principal: principal({ principalKind: kind }) }));
       expect(status(out), kind).toBe(403);
       expect(body(out)["error"], kind).toBe("not_a_person");
     }
@@ -354,9 +374,10 @@ describe("GET /v1/account/phone", () => {
   });
 
   it("503s rather than answering no number when the store cannot be read", async () => {
-    const out = await handler(ctxFor(fakeStore(user(), { throws: true })).ctx, "account.phone.read")(
-      input(),
-    );
+    const out = await handler(
+      ctxFor(fakeStore(user(), { throws: true })).ctx,
+      "account.phone.read",
+    )(input());
     expect(status(out)).toBe(503);
     expect(body(out)["error"]).toBe("account_unavailable");
   });
@@ -374,9 +395,10 @@ describe("PUT /v1/account/phone", () => {
         await ctx.audit(e);
       },
     };
-    const out = await handler(wrapped, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971 50 123 4567", expected: null } }),
-    );
+    const out = await handler(
+      wrapped,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971 50 123 4567", expected: null } }));
     expect(status(out)).toBe(200);
     expect(body(out)).toMatchObject({
       phoneE164: "+971501234567",
@@ -403,9 +425,10 @@ describe("PUT /v1/account/phone", () => {
         throw new Error("audit down");
       },
     });
-    const out = await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971501234567", expected: null } }),
-    );
+    const out = await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
     expect(status(out)).toBe(503);
     expect(body(out)["error"]).toBe("audit_unavailable");
     expect(fake.writes).toEqual([]);
@@ -419,9 +442,10 @@ describe("PUT /v1/account/phone", () => {
         throw new Error("audit down");
       },
     });
-    const out = await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: null, expected: "+971501234567" } }),
-    );
+    const out = await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: null, expected: "+971501234567" } }));
     expect(status(out)).toBe(200);
     expect(body(out)).toMatchObject({ phoneE164: null, outcome: "cleared", confirmed: false });
     expect(fake.row?.phoneE164).toBeNull();
@@ -430,9 +454,10 @@ describe("PUT /v1/account/phone", () => {
   it("records a clearance after the write, naming that a number was held", async () => {
     const fake = fakeStore(user({ phoneE164: "+971501234567" }));
     const { ctx, events } = ctxFor(fake);
-    await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: null, expected: "+971501234567" } }),
-    );
+    await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: null, expected: "+971501234567" } }));
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ operation: PHONE_CLEARED_OPERATION, hadNumber: true });
   });
@@ -440,9 +465,10 @@ describe("PUT /v1/account/phone", () => {
   it("409s when the number on record is not the one the person was shown", async () => {
     const fake = fakeStore(user({ phoneE164: "+971509999999" }));
     const { ctx, events } = ctxFor(fake);
-    const out = await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971501234567", expected: null } }),
-    );
+    const out = await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
     expect(status(out)).toBe(409);
     expect(body(out)).toMatchObject({ error: "phone_number_changed", phoneE164: "+971509999999" });
     expect(fake.writes).toEqual([]);
@@ -457,9 +483,10 @@ describe("PUT /v1/account/phone", () => {
         fake.row = user({ phoneE164: "+971508888888" });
       },
     });
-    const out = await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971501234567", expected: null } }),
-    );
+    const out = await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
     expect(status(out)).toBe(409);
     expect(body(out)["phoneE164"]).toBe("+971508888888");
     expect(fake.row?.phoneE164).toBe("+971508888888");
@@ -468,9 +495,10 @@ describe("PUT /v1/account/phone", () => {
   it("answers unchanged with no write and no record when the number is already stored", async () => {
     const fake = fakeStore(user({ phoneE164: "+971501234567" }));
     const { ctx, events } = ctxFor(fake);
-    const out = await handler(ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971501234567", expected: "+971501234567" } }),
-    );
+    const out = await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: "+971501234567" } }));
     expect(body(out)).toMatchObject({ phoneE164: "+971501234567", outcome: "unchanged" });
     expect(fake.writes).toEqual([]);
     expect(events).toEqual([]);
@@ -478,27 +506,30 @@ describe("PUT /v1/account/phone", () => {
 
   it("refuses a suspended account", async () => {
     const fake = fakeStore(user({ status: "suspended" }));
-    const out = await handler(ctxFor(fake).ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "+971501234567", expected: null } }),
-    );
+    const out = await handler(
+      ctxFor(fake).ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
     expect(status(out)).toBe(403);
     expect(body(out)["error"]).toBe("user_not_active");
     expect(fake.writes).toEqual([]);
   });
 
   it("404s a credential whose user row is gone", async () => {
-    const out = await handler(ctxFor(fakeStore(null)).ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: null, expected: null } }),
-    );
+    const out = await handler(
+      ctxFor(fakeStore(null)).ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: null, expected: null } }));
     expect(status(out)).toBe(404);
     expect(body(out)["error"]).toBe("user_unknown");
   });
 
   it("400s an unusable number before reading anything", async () => {
     const fake = fakeStore(user(), { throws: true });
-    const out = await handler(ctxFor(fake).ctx, "account.phone.set")(
-      input({ parsedBody: { phoneE164: "0501234567", expected: null } }),
-    );
+    const out = await handler(
+      ctxFor(fake).ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "0501234567", expected: null } }));
     expect(status(out)).toBe(400);
     expect(body(out)["error"]).toBe("phone_number_invalid");
   });
@@ -521,7 +552,10 @@ describe("buildAccountPhoneRoutes", () => {
 
 describe("confirming a number by a code (ADR-0572)", () => {
   async function setNumber(ctx: AccountPhoneRoutesContext): Promise<HandlerOutput> {
-    return handler(ctx, "account.phone.set")(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
+    return handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971501234567", expected: null } }));
   }
 
   it("texts a six-digit code to a new number and stores only its hash", async () => {
@@ -549,10 +583,20 @@ describe("confirming a number by a code (ADR-0572)", () => {
     const sms = fakeSms();
     const { ctx, events } = ctxFor(fake, {}, v, sms.sender);
     await setNumber(ctx);
-    const out = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: lastCode(sms.sent).replace(/(\d{3})/, "$1 ") } }));
+    const out = await handler(
+      ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: lastCode(sms.sent).replace(/(\d{3})/, "$1 ") } }));
     expect(status(out)).toBe(200);
-    expect(body(out)).toMatchObject({ phoneE164: "+971501234567", confirmed: true, pendingCode: null });
-    expect(events.map((e) => e.operation)).toEqual([PHONE_SET_OPERATION, PHONE_CONFIRMED_OPERATION]);
+    expect(body(out)).toMatchObject({
+      phoneE164: "+971501234567",
+      confirmed: true,
+      pendingCode: null,
+    });
+    expect(events.map((e) => e.operation)).toEqual([
+      PHONE_SET_OPERATION,
+      PHONE_CONFIRMED_OPERATION,
+    ]);
     expect(JSON.stringify(events)).not.toContain("971");
     const read = await handler(ctx, "account.phone.read")(input());
     expect(body(read)["confirmed"]).toBe(true);
@@ -567,12 +611,21 @@ describe("confirming a number by a code (ADR-0572)", () => {
     const right = lastCode(sms.sent);
     const wrong = right === "000000" ? "111111" : "000000";
     for (let i = 1; i <= PHONE_CODE_MAX_ATTEMPTS; i += 1) {
-      const out = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: wrong } }));
+      const out = await handler(
+        ctx,
+        "account.phone.confirm",
+      )(input({ parsedBody: { code: wrong } }));
       expect(status(out), `try ${i.toString()}`).toBe(422);
-      expect(body(out)).toMatchObject({ error: "phone_code_wrong", attemptsLeft: PHONE_CODE_MAX_ATTEMPTS - i });
+      expect(body(out)).toMatchObject({
+        error: "phone_code_wrong",
+        attemptsLeft: PHONE_CODE_MAX_ATTEMPTS - i,
+      });
     }
     // The right code no longer works: every try was spent.
-    const late = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: right } }));
+    const late = await handler(
+      ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: right } }));
     expect(status(late)).toBe(409);
     expect(body(late)["error"]).toBe("phone_code_absent");
     expect(v.row?.confirmedAt).toBeNull();
@@ -586,7 +639,10 @@ describe("confirming a number by a code (ADR-0572)", () => {
     const { ctx } = ctxFor(fake, { clock: () => now }, v, sms.sender);
     await setNumber(ctx);
     now = new Date(NOW.getTime() + PHONE_CODE_TTL_MS + 1);
-    const out = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: lastCode(sms.sent) } }));
+    const out = await handler(
+      ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: lastCode(sms.sent) } }));
     expect(status(out)).toBe(409);
     expect(body(out)["error"]).toBe("phone_code_absent");
   });
@@ -622,7 +678,10 @@ describe("confirming a number by a code (ADR-0572)", () => {
     await setNumber(ctx);
     const old = lastCode(sms.sent);
     now = new Date(now.getTime() + 5_000);
-    await handler(ctx, "account.phone.set")(input({ parsedBody: { phoneE164: "+971509999999", expected: "+971501234567" } }));
+    await handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+971509999999", expected: "+971501234567" } }));
     const out = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: old } }));
     // A new number gets a new code at once (the minute applies to the same number only), so the old
     // code is simply wrong for it — unless the two happen to match, which is one in a million.
@@ -643,7 +702,10 @@ describe("confirming a number by a code (ADR-0572)", () => {
       confirmedAt: NOW.toISOString(),
     };
     const fake = fakeStore(user({ phoneE164: "+971509999999" }));
-    const out = await handler(ctxFor(fake, {}, fakeVerification(confirmed)).ctx, "account.phone.read")(input());
+    const out = await handler(
+      ctxFor(fake, {}, fakeVerification(confirmed)).ctx,
+      "account.phone.read",
+    )(input());
     expect(body(out)["confirmed"]).toBe(false);
   });
 
@@ -669,10 +731,16 @@ describe("confirming a number by a code (ADR-0572)", () => {
   it("keeps the number unconfirmed when there is no pepper to hash a code under", async () => {
     const fake = fakeStore(user({ phoneE164: "+971501234567" }));
     const base = ctxFor(fake).ctx;
-    const ctx: AccountPhoneRoutesContext = { ...base, verification: { ...base.verification, ring: null } };
+    const ctx: AccountPhoneRoutesContext = {
+      ...base,
+      verification: { ...base.verification, ring: null },
+    };
     const read = await handler(ctx, "account.phone.read")(input());
     expect(body(read)["verification"]).toBe("unavailable");
-    const out = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: "123456" } }));
+    const out = await handler(
+      ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: "123456" } }));
     expect(status(out)).toBe(503);
     expect(body(out)["error"]).toBe("phone_verification_unavailable");
   });
@@ -689,12 +757,16 @@ describe("confirming a number by a code (ADR-0572)", () => {
   });
 
   it("refuses a malformed code before reading anything, and a code with no number", async () => {
-    const malformed = await handler(ctxFor(fakeStore(user(), { throws: true })).ctx, "account.phone.confirm")(
-      input({ parsedBody: { code: "12a456" } }),
-    );
+    const malformed = await handler(
+      ctxFor(fakeStore(user(), { throws: true })).ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: "12a456" } }));
     expect(status(malformed)).toBe(400);
     expect(body(malformed)["error"]).toBe("phone_code_malformed");
-    const none = await handler(ctxFor(fakeStore(user())).ctx, "account.phone.confirm")(input({ parsedBody: { code: "123456" } }));
+    const none = await handler(
+      ctxFor(fakeStore(user())).ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: "123456" } }));
     expect(status(none)).toBe(409);
     expect(body(none)["error"]).toBe("phone_number_absent");
   });
@@ -708,7 +780,10 @@ describe("confirming a number by a code (ADR-0572)", () => {
 
 describe("confirming a number by a call that reads the code out (ADR-0583)", () => {
   async function setNumber(ctx: AccountPhoneRoutesContext): Promise<HandlerOutput> {
-    return handler(ctx, "account.phone.set")(input({ parsedBody: { phoneE164: "+97142345678", expected: null } }));
+    return handler(
+      ctx,
+      "account.phone.set",
+    )(input({ parsedBody: { phoneE164: "+97142345678", expected: null } }));
   }
 
   it("reads the channel a code request names, SMS when it names none", () => {
@@ -724,9 +799,15 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
 
   it("says which channels a code can go by", async () => {
     const fake = fakeStore(user({ phoneE164: "+97142345678" }));
-    const both = await handler(ctxFor(fake, {}, fakeVerification(), fakeSms().sender, fakeVoice().sender).ctx, "account.phone.read")(input());
+    const both = await handler(
+      ctxFor(fake, {}, fakeVerification(), fakeSms().sender, fakeVoice().sender).ctx,
+      "account.phone.read",
+    )(input());
     expect(body(both)).toMatchObject({ verification: "available", codeChannels: ["sms", "voice"] });
-    const voiceOnly = await handler(ctxFor(fake, {}, fakeVerification(), null, fakeVoice().sender).ctx, "account.phone.read")(input());
+    const voiceOnly = await handler(
+      ctxFor(fake, {}, fakeVerification(), null, fakeVoice().sender).ctx,
+      "account.phone.read",
+    )(input());
     expect(body(voiceOnly)).toMatchObject({ verification: "available", codeChannels: ["voice"] });
   });
 
@@ -756,7 +837,10 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
       verification: { ...base.verification, localeOf: async () => "ar" },
     };
     await setNumber(ctx);
-    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const out = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "voice" } }));
     expect(status(out)).toBe(202);
     expect(body(out)).toMatchObject({ state: "sent", channel: "voice" });
     expect(voice.sent).toHaveLength(1);
@@ -783,7 +867,10 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
     const { ctx } = ctxFor(fake, { clock: () => now }, v, sms.sender, voice.sender);
     await setNumber(ctx);
     expect(sms.sent).toHaveLength(1);
-    const call = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const call = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "voice" } }));
     expect(status(call)).toBe(429);
     expect(body(call)["error"]).toBe("phone_code_rate_limited");
     expect(voice.sent).toHaveLength(0);
@@ -795,7 +882,10 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
       expect(status(out), `send ${i.toString()}`).toBe(202);
     }
     now = new Date(now.getTime() + PHONE_CODE_RESEND_INTERVAL_MS);
-    const sixth = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const sixth = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "voice" } }));
     expect(status(sixth)).toBe(429);
     expect(sms.sent.length + voice.sent.length).toBe(PHONE_CODE_SENDS_PER_WINDOW);
   });
@@ -813,20 +903,32 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
     await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
     const called = spokenCode(voice.sent);
     if (texted !== called) {
-      const stale = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: texted } }));
+      const stale = await handler(
+        ctx,
+        "account.phone.confirm",
+      )(input({ parsedBody: { code: texted } }));
       expect(status(stale)).toBe(422);
     }
-    const fresh = await handler(ctx, "account.phone.confirm")(input({ parsedBody: { code: called } }));
+    const fresh = await handler(
+      ctx,
+      "account.phone.confirm",
+    )(input({ parsedBody: { code: called } }));
     expect(status(fresh)).toBe(200);
   });
 
   it("refuses a call by name when this server cannot place one, and a channel it does not know", async () => {
     const fake = fakeStore(user({ phoneE164: "+97142345678" }));
     const { ctx } = ctxFor(fake, {}, fakeVerification(), fakeSms().sender, null);
-    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const out = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "voice" } }));
     expect(status(out)).toBe(503);
     expect(body(out)["error"]).toBe("phone_voice_not_configured");
-    const bad = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "fax" } }));
+    const bad = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "fax" } }));
     expect(status(bad)).toBe(400);
     expect(body(bad)["error"]).toBe("invalid_request");
   });
@@ -835,7 +937,10 @@ describe("confirming a number by a call that reads the code out (ADR-0583)", () 
     const fake = fakeStore(user({ phoneE164: "+97142345678" }));
     const v = fakeVerification();
     const { ctx } = ctxFor(fake, {}, v, null, fakeVoice("failed").sender);
-    const out = await handler(ctx, "account.phone.code.send")(input({ parsedBody: { channel: "voice" } }));
+    const out = await handler(
+      ctx,
+      "account.phone.code.send",
+    )(input({ parsedBody: { channel: "voice" } }));
     expect(status(out)).toBe(502);
     expect(body(out)).toMatchObject({ error: "phone_code_not_sent", channel: "voice" });
     expect(v.row?.codeHash).not.toBeNull();

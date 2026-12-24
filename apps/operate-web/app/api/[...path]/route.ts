@@ -42,7 +42,10 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
 
   const refusal = crossSiteRefusal(provenanceOf(req));
   if (refusal !== null) {
-    return NextResponse.json({ error: refusal, detail: CROSS_SITE_REFUSAL_DETAIL }, { status: 403 });
+    return NextResponse.json(
+      { error: refusal, detail: CROSS_SITE_REFUSAL_DETAIL },
+      { status: 403 },
+    );
   }
 
   const search = req.nextUrl.search;
@@ -103,7 +106,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
     text = await upstream.text();
   } catch (err) {
     if (isUpstreamTimeout(err)) {
-      console.error(`[proxy] ${logTarget}: no answer within ${LIMITS.upstreamTimeoutMs.toString()} ms`);
+      console.error(
+        `[proxy] ${logTarget}: no answer within ${LIMITS.upstreamTimeoutMs.toString()} ms`,
+      );
       return NextResponse.json(
         {
           error: UPSTREAM_TIMEOUT,
@@ -112,7 +117,9 @@ async function proxy(req: NextRequest, path: string[]): Promise<Response> {
         { status: 504 },
       );
     }
-    console.error(`[proxy] ${logTarget}: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`);
+    console.error(
+      `[proxy] ${logTarget}: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`,
+    );
     return NextResponse.json(
       { error: UPSTREAM_UNREACHABLE, detail: "the API could not be reached" },
       { status: 502 },

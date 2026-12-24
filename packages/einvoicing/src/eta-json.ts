@@ -48,11 +48,15 @@ export function etaObject(entries: readonly (readonly [string, EtaJson | undefin
 }
 
 function isNumber(v: EtaJson): v is EtaNumber {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && (v as EtaNumber).kind === "number";
+  return (
+    typeof v === "object" && v !== null && !Array.isArray(v) && (v as EtaNumber).kind === "number"
+  );
 }
 
 function isObject(v: EtaJson): v is EtaObject {
-  return typeof v === "object" && v !== null && !Array.isArray(v) && (v as EtaObject).kind === "object";
+  return (
+    typeof v === "object" && v !== null && !Array.isArray(v) && (v as EtaObject).kind === "object"
+  );
 }
 
 /** The member `name` of an object, or undefined. */
@@ -111,7 +115,8 @@ function canonicalValue(v: EtaJson): string {
   if (typeof v === "boolean") return `"${v ? "true" : "false"}"`;
   if (v === null) return `""`;
   if (isNumber(v)) return `"${v.text}"`;
-  if (Array.isArray(v)) throw new Error("ETA canonical form: an array must be the value of a named member");
+  if (Array.isArray(v))
+    throw new Error("ETA canonical form: an array must be the value of a named member");
   return canonicalObject(v as EtaObject);
 }
 
@@ -140,7 +145,10 @@ export function etaCanonical(document: EtaObject): string {
 // ── Parsing (number literals kept) ───────────────────────────────────────────────────────────────
 
 export class EtaJsonSyntaxError extends Error {
-  constructor(message: string, readonly offset: number) {
+  constructor(
+    message: string,
+    readonly offset: number,
+  ) {
     super(`${message} at offset ${offset.toString()}`);
     this.name = "EtaJsonSyntaxError";
   }

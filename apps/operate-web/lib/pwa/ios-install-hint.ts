@@ -36,20 +36,27 @@ export interface InstallHintEnvironment {
 export const IOS_INSTALL_HINT_STORAGE_KEY = "crossengin.iosInstallHint.dismissed";
 
 /** Browsers on iOS that are not Safari, and in-app views that have no Add to Home Screen. */
-const NOT_SAFARI = /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|Line\/|Twitter|YaBrowser|DuckDuckGo|Snapchat/;
+const NOT_SAFARI =
+  /CriOS|FxiOS|EdgiOS|OPiOS|OPT\/|GSA\/|FBAN|FBAV|FB_IAB|Instagram|LinkedInApp|Line\/|Twitter|YaBrowser|DuckDuckGo|Snapchat/;
 
-export function isIosDevice(env: Pick<InstallHintEnvironment, "userAgent" | "maxTouchPoints">): boolean {
+export function isIosDevice(
+  env: Pick<InstallHintEnvironment, "userAgent" | "maxTouchPoints">,
+): boolean {
   if (/iPhone|iPad|iPod/.test(env.userAgent)) return true;
   return /Macintosh/.test(env.userAgent) && env.maxTouchPoints > 1;
 }
 
-export function isIosSafari(env: Pick<InstallHintEnvironment, "userAgent" | "maxTouchPoints">): boolean {
+export function isIosSafari(
+  env: Pick<InstallHintEnvironment, "userAgent" | "maxTouchPoints">,
+): boolean {
   if (!isIosDevice(env)) return false;
   if (NOT_SAFARI.test(env.userAgent)) return false;
   return /Version\/[\d.]+.*Safari\//.test(env.userAgent);
 }
 
-export function isRunningStandalone(env: Pick<InstallHintEnvironment, "navigatorStandalone" | "displayModeStandalone">): boolean {
+export function isRunningStandalone(
+  env: Pick<InstallHintEnvironment, "navigatorStandalone" | "displayModeStandalone">,
+): boolean {
   return env.navigatorStandalone === true || env.displayModeStandalone;
 }
 

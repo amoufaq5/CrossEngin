@@ -93,7 +93,10 @@ function crossColumnPair(): {
     rendered: {
       byRequest: new Map<string, string | null>([
         [expressionKey("widgets", "remaining_cents <= amount_cents"), REMAINING_RENDERING],
-        [expressionKey("widgets", "label <> amount_cents::text"), "(label <> (amount_cents)::text)"],
+        [
+          expressionKey("widgets", "label <> amount_cents::text"),
+          "(label <> (amount_cents)::text)",
+        ],
       ]),
       columnsByRequest: new Map<string, readonly string[] | null>([
         [
@@ -362,7 +365,10 @@ describe("diffColumnChecks", () => {
   it("claims a row whose stored expression could not be deparsed, without comparing it", () => {
     const out = diffColumnChecks(
       WIDGETS,
-      liveWidgets([liveCheck("widgets_kind_check", null, ["kind"]), CORRECT_CHECKS[1] as LiveCheckConstraint]),
+      liveWidgets([
+        liveCheck("widgets_kind_check", null, ["kind"]),
+        CORRECT_CHECKS[1] as LiveCheckConstraint,
+      ]),
       RENDERED,
       new Set(),
     );

@@ -18,7 +18,8 @@ function isLive(d: EinvoiceDocument): boolean {
   return d.status !== "rejected" && d.status !== "cancelled";
 }
 
-const GENESIS = "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==";
+const GENESIS =
+  "NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ==";
 
 /**
  * **Test double**: the e-invoicing store's rows in memory, with the two properties the Postgres store
@@ -63,10 +64,16 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
   }
 
   async activeUnit(tenantId: string): Promise<EinvoiceUnit | null> {
-    return [...this.units.values()].find((u) => u.tenantId === tenantId && u.status === "active") ?? null;
+    return (
+      [...this.units.values()].find((u) => u.tenantId === tenantId && u.status === "active") ?? null
+    );
   }
 
-  async updateUnitCredentials(tenantId: string, unitId: string, update: EinvoiceUnitCredentialUpdate): Promise<EinvoiceUnit | null> {
+  async updateUnitCredentials(
+    tenantId: string,
+    unitId: string,
+    update: EinvoiceUnitCredentialUpdate,
+  ): Promise<EinvoiceUnit | null> {
     const k = this.key(tenantId, unitId);
     const u = this.units.get(k);
     if (u === undefined) return null;
@@ -75,7 +82,11 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     return next;
   }
 
-  async renewUnitCredentials(tenantId: string, unitId: string, renew: (unit: EinvoiceUnit) => Promise<EinvoiceUnitRenewal>): Promise<EinvoiceUnit> {
+  async renewUnitCredentials(
+    tenantId: string,
+    unitId: string,
+    renew: (unit: EinvoiceUnit) => Promise<EinvoiceUnitRenewal>,
+  ): Promise<EinvoiceUnit> {
     const previous = this.lock;
     let release!: () => void;
     this.lock = new Promise((r) => (release = r));
@@ -93,7 +104,11 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     }
   }
 
-  async issueOnChain(tenantId: string, unitId: string, build: (unit: EinvoiceUnit, tx: PgConnection) => Promise<ChainedIssue>): Promise<EinvoiceDocument> {
+  async issueOnChain(
+    tenantId: string,
+    unitId: string,
+    build: (unit: EinvoiceUnit, tx: PgConnection) => Promise<ChainedIssue>,
+  ): Promise<EinvoiceDocument> {
     const previous = this.lock;
     let release!: () => void;
     this.lock = new Promise((r) => (release = r));
@@ -105,8 +120,14 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
       const issue = await build(unit, {} as PgConnection);
       const d: EinvoiceDocumentInsert = issue.document;
       for (const existing of this.documents.values()) {
-        if (existing.tenantId === tenantId && existing.sourceId === d.sourceId && isLive(existing)) {
-          throw Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" });
+        if (
+          existing.tenantId === tenantId &&
+          existing.sourceId === d.sourceId &&
+          isLive(existing)
+        ) {
+          throw Object.assign(new Error("duplicate key value violates unique constraint"), {
+            code: "23505",
+          });
         }
       }
       const doc: EinvoiceDocument = {
@@ -124,7 +145,12 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
         submissionId: null,
       };
       this.documents.set(this.key(tenantId, d.documentId), doc);
-      if (issue.nextHead !== null) this.units.set(k, { ...unit, lastIcv: issue.nextHead.lastIcv, lastInvoiceHash: issue.nextHead.lastInvoiceHash });
+      if (issue.nextHead !== null)
+        this.units.set(k, {
+          ...unit,
+          lastIcv: issue.nextHead.lastIcv,
+          lastInvoiceHash: issue.nextHead.lastInvoiceHash,
+        });
       return doc;
     } finally {
       release();
@@ -132,11 +158,20 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
   }
 
   async liveDocument(tenantId: string, sourceId: string): Promise<EinvoiceDocument | null> {
-    return [...this.documents.values()].find((d) => d.tenantId === tenantId && d.sourceId === sourceId && isLive(d)) ?? null;
+    return (
+      [...this.documents.values()].find(
+        (d) => d.tenantId === tenantId && d.sourceId === sourceId && isLive(d),
+      ) ?? null
+    );
   }
 
-  async documentsForSource(tenantId: string, sourceId: string): Promise<readonly EinvoiceDocument[]> {
-    return [...this.documents.values()].filter((d) => d.tenantId === tenantId && d.sourceId === sourceId).reverse();
+  async documentsForSource(
+    tenantId: string,
+    sourceId: string,
+  ): Promise<readonly EinvoiceDocument[]> {
+    return [...this.documents.values()]
+      .filter((d) => d.tenantId === tenantId && d.sourceId === sourceId)
+      .reverse();
   }
 
   async documentById(tenantId: string, documentId: string): Promise<EinvoiceDocument | null> {
@@ -144,10 +179,17 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
   }
 
   async pendingDocuments(tenantId: string, limit: number): Promise<readonly EinvoiceDocument[]> {
-    return [...this.documents.values()].filter((d) => d.tenantId === tenantId && d.status === "pending").slice(0, limit);
+    return [...this.documents.values()]
+      .filter((d) => d.tenantId === tenantId && d.status === "pending")
+      .slice(0, limit);
   }
 
-  async recordOutcome(tenantId: string, documentId: string, o: EinvoiceOutcome, from: EinvoiceDocumentStatus = "pending"): Promise<EinvoiceDocument | null> {
+  async recordOutcome(
+    tenantId: string,
+    documentId: string,
+    o: EinvoiceOutcome,
+    from: EinvoiceDocumentStatus = "pending",
+  ): Promise<EinvoiceDocument | null> {
     const k = this.key(tenantId, documentId);
     const d = this.documents.get(k);
     if (d === undefined || d.status !== from) return null;
@@ -188,8 +230,13 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     return next;
   }
 
-  async documentsAwaitingValidation(tenantId: string, limit: number): Promise<readonly EinvoiceDocument[]> {
-    return [...this.documents.values()].filter((d) => d.tenantId === tenantId && d.status === "submitted").slice(0, limit);
+  async documentsAwaitingValidation(
+    tenantId: string,
+    limit: number,
+  ): Promise<readonly EinvoiceDocument[]> {
+    return [...this.documents.values()]
+      .filter((d) => d.tenantId === tenantId && d.status === "submitted")
+      .slice(0, limit);
   }
 
   async guardFacts(tenantId: string, sourceId: string | null): Promise<EinvoiceGuardFacts> {
@@ -198,6 +245,13 @@ export class InMemoryEinvoiceStore implements EinvoiceStorePort {
     const activeJurisdiction = unit?.jurisdiction ?? null;
     if (sourceId === null) return { activeUnit, activeJurisdiction, live: null };
     const live = await this.liveDocument(tenantId, sourceId);
-    return { activeUnit, activeJurisdiction, live: live === null ? null : { documentId: live.documentId, documentKind: live.documentKind, status: live.status } };
+    return {
+      activeUnit,
+      activeJurisdiction,
+      live:
+        live === null
+          ? null
+          : { documentId: live.documentId, documentKind: live.documentKind, status: live.status },
+    };
   }
 }

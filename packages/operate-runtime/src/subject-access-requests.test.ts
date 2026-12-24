@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { RoleDefinition, RoleName } from "@crossengin/auth";
-import { SubjectAccessRequestSchema, type SubjectAccessRequest, type SubjectAccessStatus } from "@crossengin/data-lineage";
+import {
+  SubjectAccessRequestSchema,
+  type SubjectAccessRequest,
+  type SubjectAccessStatus,
+} from "@crossengin/data-lineage";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -41,7 +45,10 @@ const MANIFEST: Manifest = {
   ],
   roles: { dpo: { name: "dpo" as RoleName }, clerk: { name: "clerk" as RoleName } },
   permissions: {
-    Person: { read: { roles: ["dpo"] }, fields: { email: { read: { roles: ["dpo"] } }, full_name: { read: { roles: ["dpo"] } } } },
+    Person: {
+      read: { roles: ["dpo"] },
+      fields: { email: { read: { roles: ["dpo"] } }, full_name: { read: { roles: ["dpo"] } } },
+    },
   },
 };
 
@@ -114,7 +121,10 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
     opts: { readonly statuses: readonly SubjectAccessStatus[] | null; readonly limit: number },
   ): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: number }> {
     const records = [...this.rows.values()]
-      .filter((r) => r.tenantId === tenantId && (opts.statuses === null || opts.statuses.includes(r.status)))
+      .filter(
+        (r) =>
+          r.tenantId === tenantId && (opts.statuses === null || opts.statuses.includes(r.status)),
+      )
       .slice(0, opts.limit);
     return { records, unreadable: 0 };
   }
@@ -137,14 +147,20 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
     e: SubjectAccessRequestExtension,
   ): Promise<SubjectAccessRequest | null> {
     const r = await this.read(tenantId, requestId);
-    if (r === null || r.deadlineExtendedAt !== null || r.deadlineAt !== e.expectedDeadlineAt) return null;
+    if (r === null || r.deadlineExtendedAt !== null || r.deadlineAt !== e.expectedDeadlineAt)
+      return null;
     const { expectedDeadlineAt: _expected, ...rest } = e;
-    const queued = this.queuesNotices && r.submittedByContact !== null ? e.deadlineExtendedAt : null;
+    const queued =
+      this.queuesNotices && r.submittedByContact !== null ? e.deadlineExtendedAt : null;
     return this.put({ ...r, ...rest, extensionNoticeQueuedAt: queued });
   }
 }
 
-function principal(id: string, roles: readonly string[], kind: ResolvedPrincipal["principalKind"] = "user"): ResolvedPrincipal {
+function principal(
+  id: string,
+  roles: readonly string[],
+  kind: ResolvedPrincipal["principalKind"] = "user",
+): ResolvedPrincipal {
   return {
     principalId: id,
     tenantId: TENANT,
@@ -218,7 +234,10 @@ function harness(
     store: entities,
     permissions: MANIFEST.permissions ?? {},
     roles: new Map(Object.entries(MANIFEST.roles ?? {})) as ReadonlyMap<RoleName, RoleDefinition>,
-    principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: p?.grantedScopes.slice(1) ?? [] }),
+    principalRoles: (p) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+      secondaryRoles: p?.grantedScopes.slice(1) ?? [],
+    }),
     classifiedFields: buildClassifiedFieldIndex(MANIFEST),
     clock: h.clock,
     manifest: MANIFEST,
@@ -315,7 +334,13 @@ describe("subject access requests", () => {
 
   it("refuses a body naming the submitter or the deadline", async () => {
     const out = await h.call("submit", DPO_ALICE, {
-      body: { right: "access", entity: "Person", field: "email", value: "x", deadlineAt: "2030-01-01T00:00:00Z" },
+      body: {
+        right: "access",
+        entity: "Person",
+        field: "email",
+        value: "x",
+        deadlineAt: "2030-01-01T00:00:00Z",
+      },
     });
     expect(status(out)).toBe(400);
     expect(body(out)["error"]).toBe("subject_access_request_invalid");
@@ -330,7 +355,9 @@ describe("subject access requests", () => {
   });
 
   it("refuses a caller with no grant, and a credential naming no person", async () => {
-    const clerk = await h.call("submit", principal(ALICE, ["clerk"]), { body: { right: "access" } });
+    const clerk = await h.call("submit", principal(ALICE, ["clerk"]), {
+      body: { right: "access" },
+    });
     expect(body(clerk)["error"]).toBe("subject_access_role_required");
     for (const kind of ["service_account", "agent"] as const) {
       const out = await h.call("submit", principal(ALICE, ["dpo"], kind), {
@@ -396,11 +423,17 @@ describe("subject access requests", () => {
     expect(body(noReason)["refusal"]).toBe("reason_not_stated");
     const tooMuch = await h.call("extend", DPO_BOB, { id, body: { months: 3, reason: "complex" } });
     expect(body(tooMuch)["refusal"]).toBe("extension_out_of_range");
-    const out = await h.call("extend", DPO_BOB, { id, body: { months: 2, reason: "many systems to search" } });
+    const out = await h.call("extend", DPO_BOB, {
+      id,
+      body: { months: 2, reason: "many systems to search" },
+    });
     expect(status(out)).toBe(200);
     expect(deadline(out)["at"]).toBe("2026-04-30T23:59:59.999Z");
     expect(deadline(out)["extendable"]).toBe(false);
-    const again = await h.call("extend", DPO_BOB, { id, body: { months: 1, reason: "still more" } });
+    const again = await h.call("extend", DPO_BOB, {
+      id,
+      body: { months: 1, reason: "still more" },
+    });
     expect(status(again)).toBe(422);
     expect(body(again)["refusal"]).toBe("already_extended");
   });
@@ -425,7 +458,9 @@ describe("subject access requests", () => {
   it("records that a recorded act was not applied when the write throws", async () => {
     h.store.failNextWrite = true;
     await expect(
-      h.call("submit", DPO_ALICE, { body: { right: "access", entity: "Person", field: "email", value: "x@example.test" } }),
+      h.call("submit", DPO_ALICE, {
+        body: { right: "access", entity: "Person", field: "email", value: "x@example.test" },
+      }),
     ).rejects.toThrow("insert refused");
     expect(h.acts.map((a) => a.act)).toEqual(["submitted", "act_not_applied"]);
   });
@@ -451,7 +486,15 @@ describe("subject access requests", () => {
 
 describe("the controller's calendar and the extension notice (ADR-0600)", () => {
   const submit = (h: Harness, extra: Record<string, unknown> = {}) =>
-    h.call("submit", DPO_ALICE, { body: { right: "access", entity: "Person", field: "email", value: "ann@example.test", ...extra } });
+    h.call("submit", DPO_ALICE, {
+      body: {
+        right: "access",
+        entity: "Person",
+        field: "email",
+        value: "ann@example.test",
+        ...extra,
+      },
+    });
 
   it("counts from the receipt day in the tenant's zone, and says which zone", async () => {
     const h = harness({ timeZone: async () => "Asia/Dubai" });
@@ -460,7 +503,10 @@ describe("the controller's calendar and the extension notice (ADR-0600)", () => 
     expect(status(out)).toBe(201);
     expect(deadline(out)["at"]).toBe("2026-02-11T19:59:59.999Z");
     expect(deadline(out)["timeZone"]).toBe("Asia/Dubai");
-    expect(body(out)["deadlineZone"]).toEqual({ timeZone: "Asia/Dubai", source: "tenant_settings" });
+    expect(body(out)["deadlineZone"]).toEqual({
+      timeZone: "Asia/Dubai",
+      source: "tenant_settings",
+    });
   });
 
   it("falls back to UTC and names why: unset, unresolvable, unreadable", async () => {
@@ -486,31 +532,52 @@ describe("the controller's calendar and the extension notice (ADR-0600)", () => 
     expect(status(out)).toBe(201);
     expect(req(out)["contactAddressOnFile"]).toBe(true);
     expect(JSON.stringify(body(out))).not.toContain("ann@example.test");
-    expect((await h.store.read(TENANT, String(req(out)["id"])))?.submittedByContact).toBe("ann@example.test");
+    expect((await h.store.read(TENANT, String(req(out)["id"])))?.submittedByContact).toBe(
+      "ann@example.test",
+    );
   });
 
   it("says on the extension whether the subject was told, and why not", async () => {
     const queued = harness({ queuesNotices: true });
-    const withContact = String(req(await submit(queued, { contactEmail: "ann@example.test" }))["id"]);
-    const told = await queued.call("extend", DPO_BOB, { id: withContact, body: { months: 1, reason: "complex" } });
+    const withContact = String(
+      req(await submit(queued, { contactEmail: "ann@example.test" }))["id"],
+    );
+    const told = await queued.call("extend", DPO_BOB, {
+      id: withContact,
+      body: { months: 1, reason: "complex" },
+    });
     expect(status(told)).toBe(200);
     expect(body(told)["subjectNotice"]).toMatchObject({ queued: true, channel: "email" });
     expect(deadline(told)["extensionNoticeQueuedAt"]).not.toBeNull();
 
     const noContact = String(req(await submit(queued))["id"]);
-    const untold = await queued.call("extend", DPO_BOB, { id: noContact, body: { months: 1, reason: "complex" } });
-    expect(body(untold)["subjectNotice"]).toMatchObject({ queued: false, reason: "no_contact_address" });
+    const untold = await queued.call("extend", DPO_BOB, {
+      id: noContact,
+      body: { months: 1, reason: "complex" },
+    });
+    expect(body(untold)["subjectNotice"]).toMatchObject({
+      queued: false,
+      reason: "no_contact_address",
+    });
 
     const unwired = harness();
     const id = String(req(await submit(unwired, { contactEmail: "ann@example.test" }))["id"]);
-    const off = await unwired.call("extend", DPO_BOB, { id, body: { months: 1, reason: "complex" } });
-    expect(body(off)["subjectNotice"]).toMatchObject({ queued: false, reason: "notices_not_recorded" });
+    const off = await unwired.call("extend", DPO_BOB, {
+      id,
+      body: { months: 1, reason: "complex" },
+    });
+    expect(body(off)["subjectNotice"]).toMatchObject({
+      queued: false,
+      reason: "notices_not_recorded",
+    });
   });
 });
 
 describe("the API description", () => {
   it("declares every route's refusals and description", () => {
-    for (const route of Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as (keyof typeof SUBJECT_ACCESS_REQUEST_OPERATION_IDS)[]) {
+    for (const route of Object.keys(
+      SUBJECT_ACCESS_REQUEST_OPERATION_IDS,
+    ) as (keyof typeof SUBJECT_ACCESS_REQUEST_OPERATION_IDS)[]) {
       expect(SUBJECT_ACCESS_REQUEST_REFUSALS[route].length).toBeGreaterThan(0);
       expect(SUBJECT_ACCESS_REQUEST_DESCRIPTIONS[route]).toBeDefined();
     }

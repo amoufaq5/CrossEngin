@@ -22,7 +22,9 @@ function sinkOf(events: EntityEvent[], throwErr?: Error): EntityEventSink {
   };
 }
 
-function input(overrides: Partial<WriteEffectInput> & Pick<WriteEffectInput, "operation">): WriteEffectInput {
+function input(
+  overrides: Partial<WriteEffectInput> & Pick<WriteEffectInput, "operation">,
+): WriteEffectInput {
   return {
     entity: "SalesOrder",
     tenantId: TENANT,
@@ -76,7 +78,9 @@ describe("entityEventEffect", () => {
   it("sanitizes non-alphanumeric segments into valid dotted names", async () => {
     const events: EntityEvent[] = [];
     const effect = entityEventEffect({ sink: sinkOf(events) });
-    await effect(input({ operation: "transition", entity: "Order-Line", transitionTo: "In Progress" }));
+    await effect(
+      input({ operation: "transition", entity: "Order-Line", transitionTo: "In Progress" }),
+    );
     expect(events[0]!.name).toBe("order_line.in_progress");
   });
 
@@ -201,16 +205,18 @@ describe("entityEventEffect ↔ producibleEntityEventNames", () => {
     expect(declared.length).toBeGreaterThan(0);
     const addressable = declared.filter((name) => core.has(name));
     const unaddressable = declared.filter((name) => !core.has(name));
-    expect(addressable).toEqual(["lead.created", "quote.sent", "salesorder.fulfilled", "workorder.completed"]);
+    expect(addressable).toEqual([
+      "lead.created",
+      "quote.sent",
+      "salesorder.fulfilled",
+      "workorder.completed",
+    ]);
     // Core's two: one has a witnessing write under a different name (`payment.completed`), which is
     // a domain judgement and not a rename, and `erp.payroll_approved` names an entity no pack has.
     // (`erp.invoice_issued` was a third until ADR-0530 made the e-invoice job scheduled.) `retail.order_placed` is the third witness case and is absent
     // here because it is *retail's* declaration — which is itself worth pinning, since
     // producibility is a property of the resolved manifest and so is the declaration set.
-    expect(unaddressable).toEqual([
-      "billing.payment_received",
-      "erp.payroll_approved",
-    ]);
+    expect(unaddressable).toEqual(["billing.payment_received", "erp.payroll_approved"]);
     expect(declared).not.toContain("retail.order_placed");
   });
 });

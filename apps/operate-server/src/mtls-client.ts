@@ -134,10 +134,7 @@ export function resolveMtlsClients(
  * (`mtls_certificate_not_enrolled_<fingerprint>`, on the stage result). The count is what confirms
  * the flags were parsed.
  */
-export function formatEdgeTrustSurvey(
-  edgeTrusted: boolean,
-  clients: MtlsClientResolution,
-): string {
+export function formatEdgeTrustSurvey(edgeTrusted: boolean, clients: MtlsClientResolution): string {
   const trust = edgeTrusted
     ? "edge trust: trusted — this deployment believes the forwarded client certificate, TLS version" +
       " and x-forwarded-* headers, which is sound only while its edge overwrites them"

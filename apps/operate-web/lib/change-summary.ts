@@ -88,7 +88,9 @@ export function narrativeRefusalSentence(err: unknown): string {
     // A residency refusal is an RFC 9457 problem whose `detail` already names the rule.
     return tr("changeSummary.noAiParagraph2", { v0: err.detail.trim().replace(/[.!?\s]+$/, "") });
   }
-  return tr("changeSummary.noAiParagraph2", { v0: err instanceof Error ? err.message : String(err) });
+  return tr("changeSummary.noAiParagraph2", {
+    v0: err instanceof Error ? err.message : String(err),
+  });
 }
 
 export async function requestNarrative(

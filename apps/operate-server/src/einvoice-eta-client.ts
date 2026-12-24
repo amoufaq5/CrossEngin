@@ -16,16 +16,32 @@ import { scalarText, type EinvoiceMessage } from "./einvoice-model.js";
  */
 
 export type EtaSubmissionAnswer =
-  | { readonly kind: "accepted"; readonly uuid: string; readonly longId: string | null; readonly submissionId: string | null }
+  | {
+      readonly kind: "accepted";
+      readonly uuid: string;
+      readonly longId: string | null;
+      readonly submissionId: string | null;
+    }
   | { readonly kind: "rejected"; readonly messages: readonly EinvoiceMessage[] }
   | { readonly kind: "unreachable"; readonly failure: string; readonly retryable: boolean };
 
 /** ETA's document statuses, lower-cased: the SDK writes them both ways ("Valid", "valid"). */
-export const ETA_DOCUMENT_STATUSES = ["submitted", "valid", "invalid", "rejected", "cancelled"] as const;
+export const ETA_DOCUMENT_STATUSES = [
+  "submitted",
+  "valid",
+  "invalid",
+  "rejected",
+  "cancelled",
+] as const;
 export type EtaDocumentStatus = (typeof ETA_DOCUMENT_STATUSES)[number];
 
 export type EtaStatusAnswer =
-  | { readonly kind: "status"; readonly status: EtaDocumentStatus; readonly messages: readonly EinvoiceMessage[]; readonly longId: string | null }
+  | {
+      readonly kind: "status";
+      readonly status: EtaDocumentStatus;
+      readonly messages: readonly EinvoiceMessage[];
+      readonly longId: string | null;
+    }
   | { readonly kind: "unreachable"; readonly failure: string; readonly retryable: boolean };
 
 export type EtaCancelAnswer =
@@ -64,7 +80,9 @@ function joinUrl(base: string, path: string): string {
 function parseJson(text: string): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(text);
-    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return typeof v === "object" && v !== null && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -79,7 +97,12 @@ export function etaErrorMessages(error: unknown): EinvoiceMessage[] {
     const code = scalarText(o["code"] ?? o["errorCode"], "unstated").slice(0, 120);
     const target = scalarText(o["target"] ?? o["propertyPath"]);
     const message = scalarText(o["message"] ?? o["error"]).slice(0, 2000);
-    if (message !== "" || code !== "unstated") out.push({ level: "error", code, message: target !== "" ? `${target}: ${message}` : message });
+    if (message !== "" || code !== "unstated")
+      out.push({
+        level: "error",
+        code,
+        message: target !== "" ? `${target}: ${message}` : message,
+      });
     const details = o["details"] ?? o["innerError"];
     if (Array.isArray(details)) for (const d of details) walk(d, depth + 1);
     else if (details !== undefined) walk(details, depth + 1);
@@ -111,12 +134,16 @@ export class EtaClient {
    * id and secret are sent as the SDK's Postman collection sends them, in the form body.
    */
   async accessToken(): Promise<string> {
-    if (this.token !== null && this.token.expiresAt - TOKEN_SKEW_MS > this.now()) return this.token.value;
+    if (this.token !== null && this.token.expiresAt - TOKEN_SKEW_MS > this.now())
+      return this.token.value;
     let res;
     try {
       res = await this.fetch(joinUrl(this.identityBase, "/connect/token"), {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
         body: new URLSearchParams({
           grant_type: "client_credentials",
           client_id: this.credentials.clientId,
@@ -134,17 +161,31 @@ export class EtaClient {
       return this.token.value;
     }
     if (res.status === 400 || res.status === 401) {
-      throw new EtaIdentityRefused(`identity_${scalarText(body?.["error"], `http_${res.status.toString()}`)}`, false);
+      throw new EtaIdentityRefused(
+        `identity_${scalarText(body?.["error"], `http_${res.status.toString()}`)}`,
+        false,
+      );
     }
-    throw new EtaIdentityRefused(`identity_http_${res.status.toString()}`, res.status >= 500 || res.status === 429);
+    throw new EtaIdentityRefused(
+      `identity_http_${res.status.toString()}`,
+      res.status >= 500 || res.status === 429,
+    );
   }
 
-  private async call(method: string, path: string, body?: string): Promise<{ readonly status: number; readonly text: string } | { readonly failure: string; readonly retryable: boolean }> {
+  private async call(
+    method: string,
+    path: string,
+    body?: string,
+  ): Promise<
+    | { readonly status: number; readonly text: string }
+    | { readonly failure: string; readonly retryable: boolean }
+  > {
     let token: string;
     try {
       token = await this.accessToken();
     } catch (err) {
-      if (err instanceof EtaIdentityRefused) return { failure: err.failure, retryable: err.retryable };
+      if (err instanceof EtaIdentityRefused)
+        return { failure: err.failure, retryable: err.retryable };
       throw err;
     }
     try {
@@ -172,12 +213,19 @@ export class EtaClient {
    * re-serialised, because its signature is over the canonical form of the numbers as written.
    */
   async submit(documentJson: string, internalId: string): Promise<EtaSubmissionAnswer> {
-    const r = await this.call("POST", "/api/v1.0/documentsubmissions", `{"documents":[${documentJson}]}`);
+    const r = await this.call(
+      "POST",
+      "/api/v1.0/documentsubmissions",
+      `{"documents":[${documentJson}]}`,
+    );
     if ("failure" in r) return { kind: "unreachable", failure: r.failure, retryable: r.retryable };
     const body = parseJson(r.text);
     if (r.status === 202 || r.status === 200) {
-      const accepted = Array.isArray(body?.["acceptedDocuments"]) ? (body["acceptedDocuments"] as Record<string, unknown>[]) : [];
-      const mine = accepted.find((d) => scalarText(d?.["internalId"]) === internalId) ?? accepted[0];
+      const accepted = Array.isArray(body?.["acceptedDocuments"])
+        ? (body["acceptedDocuments"] as Record<string, unknown>[])
+        : [];
+      const mine =
+        accepted.find((d) => scalarText(d?.["internalId"]) === internalId) ?? accepted[0];
       if (mine !== undefined && scalarText(mine["uuid"]) !== "") {
         return {
           kind: "accepted",
@@ -186,20 +234,60 @@ export class EtaClient {
           submissionId: scalarText(body?.["submissionId"] ?? body?.["submissionUUID"]) || null,
         };
       }
-      const rejected = Array.isArray(body?.["rejectedDocuments"]) ? (body["rejectedDocuments"] as Record<string, unknown>[]) : [];
+      const rejected = Array.isArray(body?.["rejectedDocuments"])
+        ? (body["rejectedDocuments"] as Record<string, unknown>[])
+        : [];
       const why = rejected.flatMap((d) => etaErrorMessages(d?.["error"]));
-      return { kind: "rejected", messages: why.length > 0 ? why : [{ level: "error", code: "rejected_without_reason", message: "ETA did not accept the document and stated no reason" }] };
+      return {
+        kind: "rejected",
+        messages:
+          why.length > 0
+            ? why
+            : [
+                {
+                  level: "error",
+                  code: "rejected_without_reason",
+                  message: "ETA did not accept the document and stated no reason",
+                },
+              ],
+      };
     }
     // An identical payload within ten minutes: ETA asks the caller to wait (Retry-After), not to change it.
-    if (r.status === 422 && scalarText((body?.["error"] as Record<string, unknown> | undefined)?.["code"] ?? body?.["code"]) === "DuplicateSubmission") {
+    if (
+      r.status === 422 &&
+      scalarText(
+        (body?.["error"] as Record<string, unknown> | undefined)?.["code"] ?? body?.["code"],
+      ) === "DuplicateSubmission"
+    ) {
       return { kind: "unreachable", failure: "eta_duplicate_submission", retryable: true };
     }
     if (r.status === 400) {
       const messages = etaErrorMessages(body?.["error"] ?? body);
-      return { kind: "rejected", messages: messages.length > 0 ? messages : [{ level: "error", code: "BadStructure", message: "ETA refused the submission's structure" }] };
+      return {
+        kind: "rejected",
+        messages:
+          messages.length > 0
+            ? messages
+            : [
+                {
+                  level: "error",
+                  code: "BadStructure",
+                  message: "ETA refused the submission's structure",
+                },
+              ],
+      };
     }
-    if (r.status === 401 || r.status === 403) return { kind: "unreachable", failure: `eta_unauthorized_${r.status.toString()}`, retryable: false };
-    return { kind: "unreachable", failure: `eta_http_${r.status.toString()}`, retryable: r.status >= 500 || r.status === 429 };
+    if (r.status === 401 || r.status === 403)
+      return {
+        kind: "unreachable",
+        failure: `eta_unauthorized_${r.status.toString()}`,
+        retryable: false,
+      };
+    return {
+      kind: "unreachable",
+      failure: `eta_http_${r.status.toString()}`,
+      retryable: r.status >= 500 || r.status === 429,
+    };
   }
 
   /** A document's current status and its validation results (`GET /documents/{uuid}/raw`). */
@@ -207,36 +295,77 @@ export class EtaClient {
     const r = await this.call("GET", `/api/v1.0/documents/${encodeURIComponent(uuid)}/raw`);
     if ("failure" in r) return { kind: "unreachable", failure: r.failure, retryable: r.retryable };
     if (r.status !== 200) {
-      return { kind: "unreachable", failure: `eta_http_${r.status.toString()}`, retryable: r.status >= 500 || r.status === 429 || r.status === 404 };
+      return {
+        kind: "unreachable",
+        failure: `eta_http_${r.status.toString()}`,
+        retryable: r.status >= 500 || r.status === 429 || r.status === 404,
+      };
     }
     const body = parseJson(r.text);
     const status = statusOf(body?.["status"]);
-    if (status === null) return { kind: "unreachable", failure: "eta_status_unreadable", retryable: true };
+    if (status === null)
+      return { kind: "unreachable", failure: "eta_status_unreadable", retryable: true };
     const messages: EinvoiceMessage[] = [];
     const results = body?.["validationResults"] as Record<string, unknown> | undefined;
     const steps = results?.["validationSteps"];
     if (Array.isArray(steps)) {
       for (const step of steps as Record<string, unknown>[]) {
-        if (statusOf(step?.["status"]) !== "invalid" && scalarText(step?.["status"]).toLowerCase() !== "invalid") continue;
+        if (
+          statusOf(step?.["status"]) !== "invalid" &&
+          scalarText(step?.["status"]).toLowerCase() !== "invalid"
+        )
+          continue;
         const errs = etaErrorMessages(step?.["error"]);
-        messages.push(...(errs.length > 0 ? errs : [{ level: "error" as const, code: scalarText(step?.["name"], "validation"), message: "this validation step failed" }]));
+        messages.push(
+          ...(errs.length > 0
+            ? errs
+            : [
+                {
+                  level: "error" as const,
+                  code: scalarText(step?.["name"], "validation"),
+                  message: "this validation step failed",
+                },
+              ]),
+        );
       }
     }
-    if (status === "rejected") messages.push({ level: "error", code: "receiver_rejected", message: scalarText(body?.["documentStatusReason"], "the receiver rejected the document") });
-    return { kind: "status", status, messages, longId: scalarText(body?.["longId"]).replace(/\s+/g, "") || null };
+    if (status === "rejected")
+      messages.push({
+        level: "error",
+        code: "receiver_rejected",
+        message: scalarText(body?.["documentStatusReason"], "the receiver rejected the document"),
+      });
+    return {
+      kind: "status",
+      status,
+      messages,
+      longId: scalarText(body?.["longId"]).replace(/\s+/g, "") || null,
+    };
   }
 
   /** Cancels a document the issuer submitted (`PUT /documents/state/{uuid}/state`). */
   async cancel(uuid: string, reason: string): Promise<EtaCancelAnswer> {
-    const r = await this.call("PUT", `/api/v1.0/documents/state/${encodeURIComponent(uuid)}/state`, JSON.stringify({ status: "cancelled", reason }));
+    const r = await this.call(
+      "PUT",
+      `/api/v1.0/documents/state/${encodeURIComponent(uuid)}/state`,
+      JSON.stringify({ status: "cancelled", reason }),
+    );
     if ("failure" in r) return { kind: "unreachable", failure: r.failure, retryable: r.retryable };
     if (r.status === 200 || r.status === 204) return { kind: "cancelled" };
     const body = parseJson(r.text);
     if (r.status === 400 || r.status === 403 || r.status === 422) {
       const m = etaErrorMessages(body?.["error"] ?? body)[0];
-      return { kind: "refused", code: m?.code ?? `http_${r.status.toString()}`, message: m?.message ?? "ETA refused the cancellation" };
+      return {
+        kind: "refused",
+        code: m?.code ?? `http_${r.status.toString()}`,
+        message: m?.message ?? "ETA refused the cancellation",
+      };
     }
-    return { kind: "unreachable", failure: `eta_http_${r.status.toString()}`, retryable: r.status >= 500 || r.status === 429 };
+    return {
+      kind: "unreachable",
+      failure: `eta_http_${r.status.toString()}`,
+      retryable: r.status >= 500 || r.status === 429,
+    };
   }
 
   /**
@@ -244,7 +373,11 @@ export class EtaClient {
    * [`from`, `to`] — how a retry learns that an earlier submission whose answer was lost did arrive.
    * Null when there is none or the search could not be made (the caller then submits).
    */
-  async findSubmitted(internalId: string, from: Date, to: Date): Promise<EtaFoundDocument | null | "unreachable"> {
+  async findSubmitted(
+    internalId: string,
+    from: Date,
+    to: Date,
+  ): Promise<EtaFoundDocument | null | "unreachable"> {
     const q = new URLSearchParams({
       submissionDateFrom: from.toISOString().slice(0, 19),
       submissionDateTo: to.toISOString().slice(0, 19),
@@ -255,9 +388,13 @@ export class EtaClient {
     const r = await this.call("GET", `/api/v1.0/documents/search?${q.toString()}`);
     if ("failure" in r || r.status !== 200) return "unreachable";
     const body = parseJson(r.text);
-    const list = Array.isArray(body?.["result"]) ? (body["result"] as Record<string, unknown>[]) : [];
+    const list = Array.isArray(body?.["result"])
+      ? (body["result"] as Record<string, unknown>[])
+      : [];
     // An invalid one is not the document: a resubmission after ETA found it invalid is a new document.
-    const hit = list.find((d) => scalarText(d?.["internalId"]) === internalId && statusOf(d?.["status"]) !== "invalid");
+    const hit = list.find(
+      (d) => scalarText(d?.["internalId"]) === internalId && statusOf(d?.["status"]) !== "invalid",
+    );
     if (hit === undefined) return null;
     return {
       uuid: scalarText(hit["uuid"]),

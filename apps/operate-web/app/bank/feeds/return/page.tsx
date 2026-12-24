@@ -4,7 +4,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { completeBankFeed, connectionOfReturn, loadWidget, PLAID_SESSION_KEY, returnedFields } from "@/lib/bank-feeds";
+import {
+  completeBankFeed,
+  connectionOfReturn,
+  loadWidget,
+  PLAID_SESSION_KEY,
+  returnedFields,
+} from "@/lib/bank-feeds";
 import { explainRefusal } from "@/lib/refusal-explain";
 import { ApiError, classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { tr } from "@/lib/i18n";
@@ -49,7 +55,11 @@ export default function BankFeedReturnPage() {
           // not a failure, and the connection finishes on its own.
           if (err instanceof ApiError && err.status === 503) setPhase("later");
           else setPhase("failed");
-          setDetail(explained !== null ? `${explained.what} ${explained.fix}` : requestFailureSentence(classifyRequestFailure(err)));
+          setDetail(
+            explained !== null
+              ? `${explained.what} ${explained.fix}`
+              : requestFailureSentence(classifyRequestFailure(err)),
+          );
         });
     };
 
@@ -57,9 +67,18 @@ export default function BankFeedReturnPage() {
       const resume = plaid;
       loadWidget("plaid")
         .then(() => {
-          const global = (window as unknown as {
-            Plaid?: { create(c: { token: string; receivedRedirectUri: string; onSuccess: (t: string) => void; onExit: () => void }): { open(): void } };
-          }).Plaid;
+          const global = (
+            window as unknown as {
+              Plaid?: {
+                create(c: {
+                  token: string;
+                  receivedRedirectUri: string;
+                  onSuccess: (t: string) => void;
+                  onExit: () => void;
+                }): { open(): void };
+              };
+            }
+          ).Plaid;
           if (global === undefined) throw new Error("plaid");
           global
             .create({

@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  COMPLIANCE_FRAMEWORKS,
-  type ComplianceFramework,
-} from "@crossengin/access-reviews";
+import { COMPLIANCE_FRAMEWORKS, type ComplianceFramework } from "@crossengin/access-reviews";
 
 export { COMPLIANCE_FRAMEWORKS };
 export type { ComplianceFramework };
@@ -52,10 +49,7 @@ export const DEFAULT_CONTROL_CATALOG: readonly ControlDefinition[] = [
     frameworkRefs: {
       soc2_type2: ["CC6.1", "CC6.2", "CC6.3"],
       iso27001: ["A.5.18", "A.9.2.5"],
-      hipaa_security_rule: [
-        "164.308(a)(3)(ii)(B)",
-        "164.308(a)(4)(ii)(C)",
-      ],
+      hipaa_security_rule: ["164.308(a)(3)(ii)(B)", "164.308(a)(4)(ii)(C)"],
       pci_dss_v4: ["7.2.4", "7.2.5", "7.2.6"],
       gdpr_article_32: ["Art.32.4"],
       cfr_21_part_11: ["11.10(d)", "11.10(g)"],
@@ -124,10 +118,6 @@ export function frameworkRefsFor(
   return control.frameworkRefs[framework] ?? [];
 }
 
-export function frameworksCoveredBy(
-  control: ControlDefinition,
-): readonly ComplianceFramework[] {
-  return COMPLIANCE_FRAMEWORKS.filter(
-    (f) => control.frameworkRefs[f] !== undefined,
-  );
+export function frameworksCoveredBy(control: ControlDefinition): readonly ComplianceFramework[] {
+  return COMPLIANCE_FRAMEWORKS.filter((f) => control.frameworkRefs[f] !== undefined);
 }

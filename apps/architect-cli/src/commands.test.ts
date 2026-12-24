@@ -29,9 +29,11 @@ import { ManifestSchema } from "@crossengin/kernel/manifest";
 
 import { emptyManifest, type Manifest } from "./manifest-io.js";
 
-function buffers(
-  overrides: Partial<RunContext> = {},
-): { ctx: RunContext; out: () => string; err: () => string } {
+function buffers(overrides: Partial<RunContext> = {}): {
+  ctx: RunContext;
+  out: () => string;
+  err: () => string;
+} {
   const out: string[] = [];
   const err: string[] = [];
   const ctx: RunContext = {
@@ -209,29 +211,37 @@ describe("runDiff", () => {
     const dir = await tempDir();
     const a = join(dir, "a.json");
     const b = join(dir, "b.json");
-    const entity = { name: "Ticket", fields: [{ name: "state", type: { kind: "enum", values: ["open", "closed"] } }] };
+    const entity = {
+      name: "Ticket",
+      fields: [{ name: "state", type: { kind: "enum", values: ["open", "closed"] } }],
+    };
     const base = { ...emptyManifest({ name: "T", slug: "t" }), entities: [entity] };
     await writeManifest(a, ManifestSchema.parse(base));
-    await writeManifest(b, ManifestSchema.parse({
-      ...base,
-      workflows: {
-        ticket_lifecycle: {
-          kind: "entityLifecycle",
-          entity: "Ticket",
-          stateField: "state",
-          initialState: "open",
-          states: [{ name: "open" }, { name: "closed" }],
-          transitions: [{ name: "close", from: "open", to: "closed" }],
+    await writeManifest(
+      b,
+      ManifestSchema.parse({
+        ...base,
+        workflows: {
+          ticket_lifecycle: {
+            kind: "entityLifecycle",
+            entity: "Ticket",
+            stateField: "state",
+            initialState: "open",
+            states: [{ name: "open" }, { name: "closed" }],
+            transitions: [{ name: "close", from: "open", to: "closed" }],
+          },
         },
-      },
-    }));
+      }),
+    );
     const { ctx, out } = buffers();
     expect(await runDiff(parsed("diff", a, b), ctx)).toBe(0);
     expect(out()).not.toContain("(no changes)");
     expect(out()).toMatch(/workflows \[served\]: (section added|\+1 -0 ~0)/);
     const json = buffers();
     expect(await runDiff(parsed("diff", a, b, "--format=json"), json.ctx)).toBe(0);
-    const payload = JSON.parse(json.out()) as { sections: { section: string; reachNote: string }[] };
+    const payload = JSON.parse(json.out()) as {
+      sections: { section: string; reachNote: string }[];
+    };
     expect(payload.sections.map((s) => s.section)).toEqual(["workflows"]);
     expect(payload.sections[0]!.reachNote.length).toBeGreaterThan(0);
   });
@@ -415,10 +425,7 @@ describe("runChat", () => {
       env: { ANTHROPIC_API_KEY: "sk-test" },
       providerOverride: provider,
     });
-    const code = await runChat(
-      parsed("chat", "--prompt=hi", "--system-file", path),
-      ctx,
-    );
+    const code = await runChat(parsed("chat", "--prompt=hi", "--system-file", path), ctx);
     expect(code).toBe(0);
     expect(out()).toContain("yes");
   });
@@ -428,10 +435,7 @@ describe("runChat", () => {
       env: { ANTHROPIC_API_KEY: "sk-test" },
       providerOverride: new StubProvider([]),
     });
-    const code = await runChat(
-      parsed("chat", "--prompt=hi", "--max-tool-iterations=zero"),
-      ctx,
-    );
+    const code = await runChat(parsed("chat", "--prompt=hi", "--max-tool-iterations=zero"), ctx);
     expect(code).toBe(2);
     expect(err()).toContain("invalid --max-tool-iterations");
   });
@@ -444,10 +448,7 @@ describe("runChat", () => {
         { kind: "usage_final", usage: { inputTokens: 1, outputTokens: 1, cost: 0 } },
       ]),
     });
-    const code = await runChat(
-      parsed("chat", "--prompt=hi", "--allow-file-write"),
-      ctx,
-    );
+    const code = await runChat(parsed("chat", "--prompt=hi", "--allow-file-write"), ctx);
     expect(code).toBe(2);
     expect(err()).toContain("--auto-approve-writes");
   });
@@ -474,20 +475,38 @@ describe("runChat", () => {
       { kind: "text", text: "ack" },
       { kind: "usage_final", usage: { inputTokens: 1, outputTokens: 1, cost: 0 } },
     ]);
-    const { ctx, err } = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: provider });
+    const { ctx, err } = buffers({
+      env: { ANTHROPIC_API_KEY: "sk-test" },
+      providerOverride: provider,
+    });
     const root = await realpath(await mkdtemp(join(tmpdir(), "file-root-")));
     const code = await runChat(
-      parsed("chat", "--prompt=hi", "--allow-file-read", "--allow-file-write", "--auto-approve-writes", `--file-root=${root}`),
+      parsed(
+        "chat",
+        "--prompt=hi",
+        "--allow-file-read",
+        "--allow-file-write",
+        "--auto-approve-writes",
+        `--file-root=${root}`,
+      ),
       ctx,
     );
     expect(code).toBe(0);
-    expect(err()).toContain(`[tools] file root: ${root} (read_file; propose_manifest_edit, writes auto-approved with no review)`);
+    expect(err()).toContain(
+      `[tools] file root: ${root} (read_file; propose_manifest_edit, writes auto-approved with no review)`,
+    );
   });
 
   it("refuses --file-root=/ before any provider call, since the filesystem root confines nothing (H-29)", async () => {
     const provider = new StubProvider([]);
-    const { ctx, err } = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: provider });
-    const code = await runChat(parsed("chat", "--prompt=hi", "--allow-file-read", "--file-root=/"), ctx);
+    const { ctx, err } = buffers({
+      env: { ANTHROPIC_API_KEY: "sk-test" },
+      providerOverride: provider,
+    });
+    const code = await runChat(
+      parsed("chat", "--prompt=hi", "--allow-file-read", "--file-root=/"),
+      ctx,
+    );
     expect(code).toBe(2);
     expect(err()).toContain("is the filesystem root");
   });
@@ -497,8 +516,13 @@ describe("runChat", () => {
     const saved = process.env["HOME"];
     process.env["HOME"] = process.cwd();
     try {
-      const refused = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: new StubProvider([]) });
-      expect(await runChat(parsed("chat", "--prompt=hi", "--allow-file-read"), refused.ctx)).toBe(2);
+      const refused = buffers({
+        env: { ANTHROPIC_API_KEY: "sk-test" },
+        providerOverride: new StubProvider([]),
+      });
+      expect(await runChat(parsed("chat", "--prompt=hi", "--allow-file-read"), refused.ctx)).toBe(
+        2,
+      );
       expect(refused.err()).toContain("is your home directory");
       expect(refused.err()).toContain("--file-root");
 
@@ -508,8 +532,15 @@ describe("runChat", () => {
       ]);
       const named = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: provider });
       const home = await realpath(process.cwd());
-      expect(await runChat(parsed("chat", "--prompt=hi", "--allow-file-read", `--file-root=${process.cwd()}`), named.ctx)).toBe(0);
-      expect(named.err()).toContain(`[tools] file root: ${home} — your home directory, as --file-root asked`);
+      expect(
+        await runChat(
+          parsed("chat", "--prompt=hi", "--allow-file-read", `--file-root=${process.cwd()}`),
+          named.ctx,
+        ),
+      ).toBe(0);
+      expect(named.err()).toContain(
+        `[tools] file root: ${home} — your home directory, as --file-root asked`,
+      );
     } finally {
       if (saved === undefined) delete process.env["HOME"];
       else process.env["HOME"] = saved;
@@ -519,16 +550,28 @@ describe("runChat", () => {
   it("refuses a bare or empty --file-root rather than falling back to the working directory", async () => {
     for (const flag of [["--file-root"], ["--file-root="]]) {
       const provider = new StubProvider([]);
-      const { ctx, err } = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: provider });
-      expect(await runChat(parsed("chat", "--prompt=hi", "--allow-file-read", ...flag), ctx), flag.join("")).toBe(2);
+      const { ctx, err } = buffers({
+        env: { ANTHROPIC_API_KEY: "sk-test" },
+        providerOverride: provider,
+      });
+      expect(
+        await runChat(parsed("chat", "--prompt=hi", "--allow-file-read", ...flag), ctx),
+        flag.join(""),
+      ).toBe(2);
       expect(err()).toContain("--file-root needs a directory");
     }
   });
 
   it("refuses --file-root when no file tool is enabled, before any provider call", async () => {
     for (const extra of [[], ["--no-tools", "--allow-file-read"]]) {
-      const { ctx, err } = buffers({ env: { ANTHROPIC_API_KEY: "sk-test" }, providerOverride: new StubProvider([]) });
-      expect(await runChat(parsed("chat", "--prompt=hi", "--file-root=/tmp", ...extra), ctx), extra.join(" ")).toBe(2);
+      const { ctx, err } = buffers({
+        env: { ANTHROPIC_API_KEY: "sk-test" },
+        providerOverride: new StubProvider([]),
+      });
+      expect(
+        await runChat(parsed("chat", "--prompt=hi", "--file-root=/tmp", ...extra), ctx),
+        extra.join(" "),
+      ).toBe(2);
       expect(err()).toContain("--file-root has no effect");
     }
   });

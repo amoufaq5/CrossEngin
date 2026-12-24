@@ -27,9 +27,7 @@ describe("verifyCampaignRowShape", () => {
   it("flags a cancelled campaign missing a reason", () => {
     const c = makeCampaign({ status: "scheduled" });
     const forced = { ...c, status: "cancelled" as const, cancelledReason: null };
-    expect(verifyCampaignRowShape(forced).map((i) => i.kind)).toContain(
-      "cancelled_without_reason",
-    );
+    expect(verifyCampaignRowShape(forced).map((i) => i.kind)).toContain("cancelled_without_reason");
   });
 
   it("flags a completed campaign with open items", () => {
@@ -54,9 +52,7 @@ describe("verifyItemRowShape", () => {
 
   it("flags a decided item without a decisionId", () => {
     const forced = { ...makeItem(), status: "decided" as const, decisionId: null };
-    expect(verifyItemRowShape(forced).map((i) => i.kind)).toContain(
-      "decided_without_decision_id",
-    );
+    expect(verifyItemRowShape(forced).map((i) => i.kind)).toContain("decided_without_decision_id");
   });
 
   it("flags an item whose campaignId disagrees with its campaign", () => {
@@ -146,9 +142,9 @@ describe("auto_revoke_kind_mismatch is reachable and policy-aware", () => {
   it("flags a keep under default_revoke", () => {
     const decision = makeDecision({ ...AUTO_DEFAULT, kind: "keep" });
     const campaign = makeCampaign({ autoRevokePolicy: "default_revoke" });
-    expect(
-      verifyDecisionRowShape(decision, campaign).map((i) => i.kind),
-    ).toContain("auto_revoke_kind_mismatch");
+    expect(verifyDecisionRowShape(decision, campaign).map((i) => i.kind)).toContain(
+      "auto_revoke_kind_mismatch",
+    );
   });
 
   it("accepts a revoke under auto_revoke_on_deadline", () => {
@@ -264,7 +260,11 @@ function replayerOn(conn: FakeConn): AccessReviewReplayer {
   });
 }
 
-function stores(campaignRows: unknown[], itemRows: unknown[], decisionRows: unknown[]): AccessReviewReplayer {
+function stores(
+  campaignRows: unknown[],
+  itemRows: unknown[],
+  decisionRows: unknown[],
+): AccessReviewReplayer {
   const conn = new FakeConn((sql) => {
     if (sql.includes("FROM meta.access_review_items i")) {
       return { rows: itemRows as Record<string, unknown>[], rowCount: itemRows.length };
@@ -427,9 +427,10 @@ describe("AccessReviewReplayer", () => {
   });
 
   it("replayCampaign carries the scope it was asked for into its own report", async () => {
-    const replay = await replayerOn(
-      connFor([campaignDbRow], [itemDbRow], []),
-    ).replayCampaign(UUIDS.tenant, "arc_00000001");
+    const replay = await replayerOn(connFor([campaignDbRow], [itemDbRow], [])).replayCampaign(
+      UUIDS.tenant,
+      "arc_00000001",
+    );
     expect(replay).toMatchObject({
       tenantId: UUIDS.tenant,
       campaignId: "arc_00000001",
@@ -510,9 +511,10 @@ describe("AccessReviewReplayer", () => {
   it("reports an unreadable item and keeps the campaign's other findings", async () => {
     const broken = { ...itemDbRow, item_id: "ari_0000bad1", granted_at: null };
     const flagged = { ...itemDbRow, item_id: "ari_00000002", status: "decided", decision_id: null };
-    const replay = await replayerOn(
-      connFor([campaignDbRow], [broken, flagged], []),
-    ).replayCampaign(UUIDS.tenant, "arc_00000001");
+    const replay = await replayerOn(connFor([campaignDbRow], [broken, flagged], [])).replayCampaign(
+      UUIDS.tenant,
+      "arc_00000001",
+    );
     expect(replay.issues.map((i) => i.kind)).toEqual([
       "unreadable_item_row",
       "decided_without_decision_id",
@@ -522,9 +524,10 @@ describe("AccessReviewReplayer", () => {
 
   it("reports an unreadable decision through the same campaign replay", async () => {
     const broken = { ...decisionDbRow, decision_id: "ard_0000bad1", decided_at: null };
-    const replay = await replayerOn(
-      connFor([campaignDbRow], [itemDbRow], [broken]),
-    ).replayCampaign(UUIDS.tenant, "arc_00000001");
+    const replay = await replayerOn(connFor([campaignDbRow], [itemDbRow], [broken])).replayCampaign(
+      UUIDS.tenant,
+      "arc_00000001",
+    );
     expect(replay.issues.map((i) => i.kind)).toEqual(["unreadable_decision_row"]);
     expect(replay.issues[0]?.id).toBe("ard_0000bad1");
     expect(replay.decisions).toBe(0);
@@ -642,9 +645,9 @@ describe("AccessReviewReplayer", () => {
       c.sql.includes("FROM meta.access_review_decisions d"),
     );
     expect(decisionReads.filter((c) => !c.sql.includes("<>"))).toHaveLength(1);
-    expect(decisionReads.filter((c) => c.sql.includes("d.campaign_id <> i.campaign_id"))).toHaveLength(
-      1,
-    );
+    expect(
+      decisionReads.filter((c) => c.sql.includes("d.campaign_id <> i.campaign_id")),
+    ).toHaveLength(1);
   });
 });
 
@@ -661,10 +664,7 @@ describe("every read names its scope", () => {
 
   it("getByCampaignId pins the campaign's tenant and binds it", async () => {
     const conn = connFor([campaignDbRow], [], []);
-    await new PostgresAccessReviewCampaignStore(conn).getByCampaignId(
-      UUIDS.tenant,
-      "arc_00000001",
-    );
+    await new PostgresAccessReviewCampaignStore(conn).getByCampaignId(UUIDS.tenant, "arc_00000001");
     const read = conn.find(CAMPAIGN_READ);
     expect(read?.sql).toContain("c.tenant_id = $2");
     expect(read?.params).toEqual(["arc_00000001", UUIDS.tenant]);
@@ -691,10 +691,7 @@ describe("every read names its scope", () => {
 
   it("the decision read pins all three of its joined tables", async () => {
     const conn = connFor([], [], []);
-    await new PostgresAccessReviewDecisionStore(conn).listByCampaign(
-      UUIDS.tenant,
-      "arc_00000001",
-    );
+    await new PostgresAccessReviewDecisionStore(conn).listByCampaign(UUIDS.tenant, "arc_00000001");
     const read = conn.find("FROM meta.access_review_decisions d");
     expect(read?.sql).toContain("d.tenant_id = $2");
     expect(read?.sql).toContain("i.tenant_id = $2");

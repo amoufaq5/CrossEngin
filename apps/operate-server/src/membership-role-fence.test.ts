@@ -292,7 +292,7 @@ describe("checkMembershipRoles — an empty set is a claim, null is not", () => 
 describe("checkMembershipRoles — a directory that cannot answer", () => {
   it("yields unresolved for a throwing directory rather than rejecting", async () => {
     const ws = await checkMembershipRoles(grant(), () => {
-      throw new Error("relation \"meta.manifests\" does not exist");
+      throw new Error('relation "meta.manifests" does not exist');
     });
     expect(ws).toHaveLength(1);
     expect(ws[0]?.verdict).toBe("unresolved");

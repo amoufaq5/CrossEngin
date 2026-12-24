@@ -39,7 +39,9 @@ export default function InboxPage() {
     setNotice(null);
     try {
       await runTransition(item.entity.slug, item.id, transition);
-      setNotice(tr("inbox.applied", { singular: item.entity.singular, label: item.label, transition }));
+      setNotice(
+        tr("inbox.applied", { singular: item.entity.singular, label: item.label, transition }),
+      );
       refresh();
     } catch (e) {
       setActionError(e instanceof Error ? e.message : String(e));
@@ -54,7 +56,9 @@ export default function InboxPage() {
         title={tr("inbox.myInbox")}
         subtitle={
           viewer
-            ? tr("inbox.itemsAwaitingActionAcrossAll", { v0: roleLabel(schema, viewer.primaryRole) })
+            ? tr("inbox.itemsAwaitingActionAcrossAll", {
+                v0: roleLabel(schema, viewer.primaryRole),
+              })
             : tr("inbox.itemsAwaitingYourActionAcross")
         }
       />
@@ -66,21 +70,31 @@ export default function InboxPage() {
           <button
             onClick={refresh}
             className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
-          >{tr("common.refresh")}</button>
+          >
+            {tr("common.refresh")}
+          </button>
         </div>
 
         {notice && (
-          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</div>
+          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+            {notice}
+          </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
         )}
         {actionError && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{actionError}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {actionError}
+          </div>
         )}
 
         {!loading && items.length === 0 && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("inbox.youReAllCaughtUp")}</div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+            {tr("inbox.youReAllCaughtUp")}
+          </div>
         )}
 
         <div className="space-y-7">
@@ -88,7 +102,9 @@ export default function InboxPage() {
             <section key={module}>
               <div className="mb-3 flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{list[0]?.entity.moduleLabel ?? module}</h2>
+                <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
+                  {list[0]?.entity.moduleLabel ?? module}
+                </h2>
                 <span className="text-xs text-ink-faint">{formatCount(list.length)}</span>
               </div>
               <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -104,7 +120,9 @@ export default function InboxPage() {
                         href={`/e/${item.entity.slug}/${encodeURIComponent(item.id)}`}
                         className="min-w-0 flex-1"
                       >
-                        <div className="truncate text-sm font-medium text-ink hover:text-brand-700">{item.label}</div>
+                        <div className="truncate text-sm font-medium text-ink hover:text-brand-700">
+                          {item.label}
+                        </div>
                         <div className="text-xs text-ink-faint">{item.entity.singular}</div>
                       </Link>
                       <span

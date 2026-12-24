@@ -13,11 +13,19 @@ import {
 const USER = "22222222-2222-4222-8222-222222222222";
 const PEPPER = "a-deployment-pepper-with-plenty-of-distinct-bytes-0123456789";
 
-const opts = { userId: USER, confirmUserId: USER, schema: null, format: "human" as const, help: false };
+const opts = {
+  userId: USER,
+  confirmUserId: USER,
+  schema: null,
+  format: "human" as const,
+  help: false,
+};
 
 describe("SET_CREDENTIAL_SUCCEEDED", () => {
   it("is total and admits exactly one outcome", () => {
-    expect(Object.keys(SET_CREDENTIAL_SUCCEEDED).sort()).toEqual([...SET_CREDENTIAL_OUTCOMES].sort());
+    expect(Object.keys(SET_CREDENTIAL_SUCCEEDED).sort()).toEqual(
+      [...SET_CREDENTIAL_OUTCOMES].sort(),
+    );
     expect(SET_CREDENTIAL_OUTCOMES.filter((o) => SET_CREDENTIAL_SUCCEEDED[o])).toEqual(["set"]);
   });
 });

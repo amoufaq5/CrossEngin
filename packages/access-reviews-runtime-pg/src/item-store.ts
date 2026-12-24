@@ -7,11 +7,7 @@ import {
 } from "@crossengin/kernel-pg";
 
 import { CampaignUuidResolver, ItemUuidResolver } from "./id-mapping.js";
-import {
-  recordsOrRefuse,
-  rowToItem,
-  type ItemRow,
-} from "./records.js";
+import { recordsOrRefuse, rowToItem, type ItemRow } from "./records.js";
 import { tenantScopePredicate, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
@@ -123,10 +119,7 @@ export class PostgresAccessReviewItemStore {
    * table's own isolation policy to each table in a join. Pinning only the item would admit one
    * whose campaign belongs to another tenant — a corruption no finding in this package can see.
    */
-  async listByCampaign(
-    tenantId: string,
-    campaignId: string,
-  ): Promise<readonly AccessReviewItem[]> {
+  async listByCampaign(tenantId: string, campaignId: string): Promise<readonly AccessReviewItem[]> {
     return recordsOrRefuse(
       `items of campaign ${campaignId}`,
       await this.listByCampaignWithUnreadable(tenantId, campaignId),

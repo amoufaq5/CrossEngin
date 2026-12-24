@@ -58,7 +58,10 @@ export function refusalFacts(err: unknown): RefusalFacts | null {
  * The catalog's entry for this error, or `null` when the error names no code the catalog knows —
  * which is what decides whether a page offers to ask the model instead.
  */
-export function explainRefusal(err: unknown, locale: Locale = currentLocale()): RefusalExplanation | null {
+export function explainRefusal(
+  err: unknown,
+  locale: Locale = currentLocale(),
+): RefusalExplanation | null {
   const facts = refusalFacts(err);
   if (facts === null) return null;
   const catalog = REFUSAL_CATALOGS[locale];
@@ -66,8 +69,15 @@ export function explainRefusal(err: unknown, locale: Locale = currentLocale()): 
     if (key === null || !Object.prototype.hasOwnProperty.call(catalog, key)) continue;
     const entry = catalog[key];
     if (entry === undefined) continue;
-    const render = (t: string | ((f: RefusalFields) => string)): string => (typeof t === "string" ? t : t(facts.fields));
-    return { code: key, status: facts.status, what: render(entry.what), fix: render(entry.fix), detail: facts.detail };
+    const render = (t: string | ((f: RefusalFields) => string)): string =>
+      typeof t === "string" ? t : t(facts.fields);
+    return {
+      code: key,
+      status: facts.status,
+      what: render(entry.what),
+      fix: render(entry.fix),
+      detail: facts.detail,
+    };
   }
   return null;
 }

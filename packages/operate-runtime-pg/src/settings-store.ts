@@ -44,7 +44,10 @@ export class PostgresSettingsStore implements SettingsStore, FinanceAccountCodeF
     return this.readWithin(tx, tenantId);
   }
 
-  private async readWithin(tx: Pick<PgConnection, "query">, tenantId: string): Promise<TenantSettings> {
+  private async readWithin(
+    tx: Pick<PgConnection, "query">,
+    tenantId: string,
+  ): Promise<TenantSettings> {
     const res = await tx.query<{ settings: unknown }>(
       `SELECT settings FROM ${this.schema}.operate_tenant_settings WHERE tenant_id = $1::uuid`,
       [tenantId],
@@ -110,9 +113,12 @@ export class PostgresSettingsStore implements SettingsStore, FinanceAccountCodeF
            RETURNING tenant_id`,
           [tenantId, JSON.stringify(parsed), updatedBy],
         );
-        if (inserted.rows.length > 0) return { written: true, settings: parsed, revision: settingsRevision(parsed) };
+        if (inserted.rows.length > 0)
+          return { written: true, settings: parsed, revision: settingsRevision(parsed) };
       }
-      throw new Error(`tenant ${tenantId}'s settings row appeared and disappeared during one conditional save`);
+      throw new Error(
+        `tenant ${tenantId}'s settings row appeared and disappeared during one conditional save`,
+      );
     });
   }
 
@@ -182,7 +188,8 @@ export class PostgresSettingsStore implements SettingsStore, FinanceAccountCodeF
           current = parsed.data;
         }
         const merged = mergeUnsetFinanceAccountCodes(current, codes);
-        if (merged.filled.length > 0) await this.putWithin(tx, tenantId, merged.settings, updatedBy);
+        if (merged.filled.length > 0)
+          await this.putWithin(tx, tenantId, merged.settings, updatedBy);
         return { filled: merged.filled, inEffect: merged.inEffect };
       }
       throw new Error(`tenant ${tenantId}'s settings row appeared and disappeared during one fill`);

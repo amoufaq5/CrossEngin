@@ -33,7 +33,11 @@ export async function reaffirmClaim(
   claim: { readonly id: string; readonly workerId: string; readonly tenantId: string },
 ): Promise<boolean> {
   try {
-    return await renewer.renew({ timerId: claim.id, workerId: claim.workerId, tenantId: claim.tenantId });
+    return await renewer.renew({
+      timerId: claim.id,
+      workerId: claim.workerId,
+      tenantId: claim.tenantId,
+    });
   } catch {
     return false;
   }

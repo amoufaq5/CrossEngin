@@ -119,32 +119,38 @@ describe("assessManifestRisk — DESIGN_EXAMPLE_MANIFEST", () => {
 
 describe("assessManifestRisk — classification", () => {
   it("raises regulated_data to high", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Filing", [{ name: "tax_id", classification: "regulated" }])],
-      roles: roles("admin"),
-      permissions: { Filing: { read: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Filing", [{ name: "tax_id", classification: "regulated" }])],
+        roles: roles("admin"),
+        permissions: { Filing: { read: { roles: ["admin"] } } },
+      }),
+    );
     expect(codes(report)).toContain("regulated_data");
     expect(report.level).toBe("high");
     expect(report.counts.sensitiveFields).toBe(1);
   });
 
   it("raises phi_data to high without unaudited_sensitive on an auditable entity", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Chart", [{ name: "diagnosis", classification: "phi" }])],
-      roles: roles("clinician"),
-      permissions: { Chart: { read: { roles: ["clinician"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Chart", [{ name: "diagnosis", classification: "phi" }])],
+        roles: roles("clinician"),
+        permissions: { Chart: { read: { roles: ["clinician"] } } },
+      }),
+    );
     expect(codes(report)).toEqual(["phi_data"]);
     expect(report.level).toBe("high");
   });
 
   it("flags phi on a non-auditable entity as unaudited_sensitive", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Chart", [{ name: "diagnosis", classification: "phi" }], [])],
-      roles: roles("clinician"),
-      permissions: { Chart: { read: { roles: ["clinician"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Chart", [{ name: "diagnosis", classification: "phi" }], [])],
+        roles: roles("clinician"),
+        permissions: { Chart: { read: { roles: ["clinician"] } } },
+      }),
+    );
     expect(codes(report)).toEqual(["phi_data", "unaudited_sensitive"]);
     expect(report.findings.find((f) => f.code === "unaudited_sensitive")?.entities).toEqual([
       "Chart",
@@ -152,11 +158,13 @@ describe("assessManifestRisk — classification", () => {
   });
 
   it("counts commercial_sensitive toward sensitiveFields without emitting a finding", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Sku", [{ name: "unit_cost", classification: "commercial_sensitive" }])],
-      roles: roles("admin"),
-      permissions: { Sku: { read: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Sku", [{ name: "unit_cost", classification: "commercial_sensitive" }])],
+        roles: roles("admin"),
+        permissions: { Sku: { read: { roles: ["admin"] } } },
+      }),
+    );
     expect(report.counts.sensitiveFields).toBe(1);
     expect(codes(report)).toEqual([]);
     expect(report.level).toBe("low");
@@ -165,11 +173,13 @@ describe("assessManifestRisk — classification", () => {
 
 describe("assessManifestRisk — governance", () => {
   it("flags an entity with no permissions entry as high", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }]), entity("Ghost", [{ name: "note" }])],
-      roles: roles("admin"),
-      permissions: { Order: { read: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }]), entity("Ghost", [{ name: "note" }])],
+        roles: roles("admin"),
+        permissions: { Order: { read: { roles: ["admin"] } } },
+      }),
+    );
     const finding = report.findings.find((f) => f.code === "no_permissions");
     expect(finding?.level).toBe("high");
     expect(finding?.entities).toEqual(["Ghost"]);
@@ -177,92 +187,111 @@ describe("assessManifestRisk — governance", () => {
   });
 
   it("flags every entity when permissions is missing entirely", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("A", [{ name: "x" }]), entity("B", [{ name: "y" }])],
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("A", [{ name: "x" }]), entity("B", [{ name: "y" }])],
+      }),
+    );
     expect(report.findings.find((f) => f.code === "no_permissions")?.entities).toEqual(["A", "B"]);
   });
 
   it("flags a delete grant to three roles", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("a", "b", "c"),
-      permissions: { Order: { delete: { roles: ["a", "b", "c"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("a", "b", "c"),
+        permissions: { Order: { delete: { roles: ["a", "b", "c"] } } },
+      }),
+    );
     expect(codes(report)).toEqual(["broad_delete_grant"]);
     expect(report.level).toBe("medium");
   });
 
   it("does not flag a delete grant to two roles", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("a", "b"),
-      permissions: { Order: { delete: { roles: ["a", "b"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("a", "b"),
+        permissions: { Order: { delete: { roles: ["a", "b"] } } },
+      }),
+    );
     expect(codes(report)).toEqual([]);
   });
 
   it("flags create+update+delete granted to every declared role", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("a", "b"),
-      permissions: {
-        Order: {
-          create: { roles: ["a", "b"] },
-          update: { roles: ["a", "b"] },
-          delete: { roles: ["a", "b"] },
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("a", "b"),
+        permissions: {
+          Order: {
+            create: { roles: ["a", "b"] },
+            update: { roles: ["a", "b"] },
+            delete: { roles: ["a", "b"] },
+          },
         },
-      },
-    }));
+      }),
+    );
     expect(codes(report)).toEqual(["broad_write_grant"]);
     expect(report.findings[0]?.entities).toEqual(["Order"]);
   });
 
   it("does not flag a write grant that omits one role", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("a", "b"),
-      permissions: {
-        Order: {
-          create: { roles: ["a", "b"] },
-          update: { roles: ["a"] },
-          delete: { roles: ["a", "b"] },
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("a", "b"),
+        permissions: {
+          Order: {
+            create: { roles: ["a", "b"] },
+            update: { roles: ["a"] },
+            delete: { roles: ["a", "b"] },
+          },
         },
-      },
-    }));
+      }),
+    );
     expect(codes(report)).toEqual([]);
   });
 
   it("flags a declared role that is granted nothing as low", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("admin", "ghost"),
-      permissions: { Order: { read: { roles: ["admin"] }, delete: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("admin", "ghost"),
+        permissions: { Order: { read: { roles: ["admin"] }, delete: { roles: ["admin"] } } },
+      }),
+    );
     expect(codes(report)).toEqual(["unreferenced_role"]);
     expect(report.level).toBe("low");
     expect(report.findings[0]?.entities).toEqual([]);
   });
 
   it("treats a role granted only via a transition as referenced", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("admin", "approver"),
-      permissions: {
-        Order: { read: { roles: ["admin"] }, transitions: { submit: { roles: ["approver"] } } },
-      },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("admin", "approver"),
+        permissions: {
+          Order: { read: { roles: ["admin"] }, transitions: { submit: { roles: ["approver"] } } },
+        },
+      }),
+    );
     expect(codes(report)).toEqual([]);
   });
 
   it("treats a role granted only via a field permission as referenced", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("admin", "auditor"),
-      permissions: {
-        Order: { read: { roles: ["admin"] }, fields: { total: { read: { roles: ["auditor"] } } } },
-      },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("admin", "auditor"),
+        permissions: {
+          Order: {
+            read: { roles: ["admin"] },
+            fields: { total: { read: { roles: ["auditor"] } } },
+          },
+        },
+      }),
+    );
     expect(codes(report)).toEqual([]);
   });
 });
@@ -326,28 +355,32 @@ describe("assessManifestRisk — ordering and level", () => {
   });
 
   it("keeps emission order stable within a level", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [
-        entity("Filing", [{ name: "tax_id", classification: "regulated" }]),
-        entity("Chart", [{ name: "diagnosis", classification: "phi" }]),
-        entity("Ghost", [{ name: "note" }]),
-      ],
-      roles: roles("admin"),
-      permissions: {
-        Filing: { read: { roles: ["admin"] } },
-        Chart: { read: { roles: ["admin"] } },
-      },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [
+          entity("Filing", [{ name: "tax_id", classification: "regulated" }]),
+          entity("Chart", [{ name: "diagnosis", classification: "phi" }]),
+          entity("Ghost", [{ name: "note" }]),
+        ],
+        roles: roles("admin"),
+        permissions: {
+          Filing: { read: { roles: ["admin"] } },
+          Chart: { read: { roles: ["admin"] } },
+        },
+      }),
+    );
     expect(codes(report)).toEqual(["regulated_data", "phi_data", "no_permissions"]);
     expect(report.findings.every((f) => f.level === "high")).toBe(true);
   });
 
   it("reports low with no findings for a clean manifest", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: roles("admin"),
-      permissions: { Order: { read: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: roles("admin"),
+        permissions: { Order: { read: { roles: ["admin"] } } },
+      }),
+    );
     expect(report.findings).toEqual([]);
     expect(report.level).toBe("low");
   });
@@ -406,29 +439,33 @@ describe("assessManifestRisk — record-keyed shapes", () => {
   // its own fields with the unresolved finding, where the parsing array form is assessed over the
   // served table's fields (ADR-0470). They used to be asserted identical, which they no longer are.
   it("assesses record-keyed entities over their own fields, flagged as unresolved", () => {
-    const arrayShaped = assessManifestRisk(asManifest({
-      entities: [
-        entity("Customer", [
-          { name: "display_name" },
-          { name: "contact_email", classification: "pii" },
-        ]),
-      ],
-      roles: roles("admin"),
-      permissions: { Customer: { read: { roles: ["admin"] } } },
-    }));
-    const recordShaped = assessManifestRisk(asManifest({
-      entities: {
-        Customer: {
-          traits: ["auditable"],
-          fields: {
-            display_name: { type: { kind: "text" } },
-            contact_email: { type: { kind: "email" }, classification: "pii" },
+    const arrayShaped = assessManifestRisk(
+      asManifest({
+        entities: [
+          entity("Customer", [
+            { name: "display_name" },
+            { name: "contact_email", classification: "pii" },
+          ]),
+        ],
+        roles: roles("admin"),
+        permissions: { Customer: { read: { roles: ["admin"] } } },
+      }),
+    );
+    const recordShaped = assessManifestRisk(
+      asManifest({
+        entities: {
+          Customer: {
+            traits: ["auditable"],
+            fields: {
+              display_name: { type: { kind: "text" } },
+              contact_email: { type: { kind: "email" }, classification: "pii" },
+            },
           },
         },
-      },
-      roles: roles("admin"),
-      permissions: { Customer: { read: { roles: ["admin"] } } },
-    }));
+        roles: roles("admin"),
+        permissions: { Customer: { read: { roles: ["admin"] } } },
+      }),
+    );
     expect(recordShaped.counts.fields).toBe(2);
     expect(arrayShaped.counts.fields).toBe(6);
     expect(codes(arrayShaped)).toEqual(["pii_data"]);
@@ -438,12 +475,14 @@ describe("assessManifestRisk — record-keyed shapes", () => {
   });
 
   it("counts array-shaped roles and relations", () => {
-    const report = assessManifestRisk(asManifest({
-      entities: [entity("Order", [{ name: "total" }])],
-      roles: [{ name: "admin" }, { name: "ghost" }],
-      relations: [{ kind: "many_to_one", from: "Order", to: "Order" }],
-      permissions: { Order: { read: { roles: ["admin"] } } },
-    }));
+    const report = assessManifestRisk(
+      asManifest({
+        entities: [entity("Order", [{ name: "total" }])],
+        roles: [{ name: "admin" }, { name: "ghost" }],
+        relations: [{ kind: "many_to_one", from: "Order", to: "Order" }],
+        permissions: { Order: { read: { roles: ["admin"] } } },
+      }),
+    );
     expect(report.counts.roles).toBe(2);
     expect(report.counts.relations).toBe(1);
     // Array-shaped roles are not a manifest either, so this is the raw path.
@@ -480,7 +519,9 @@ describe("assessManifestRisk — trait-carried classification (ADR-0470)", () =>
   it("leaves the entity-declared control unchanged", () => {
     const report = assessManifestRisk(
       asManifest({
-        entities: [entity("Visit", [{ name: "notes" }, { name: "diagnosis", classification: "phi" }])],
+        entities: [
+          entity("Visit", [{ name: "notes" }, { name: "diagnosis", classification: "phi" }]),
+        ],
         roles: roles("clinician"),
         permissions: { Visit: { read: { roles: ["clinician"] } } },
       }),

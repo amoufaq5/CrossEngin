@@ -201,7 +201,9 @@ export const FinanceSettingsSchema = z
 export type FinanceSettings = z.infer<typeof FinanceSettingsSchema>;
 
 /** The tenant's remittance posting mode: absent is `manual_journal`, today's behaviour. */
-export function taxRemittancePostingMode(finance: FinanceSettings | undefined): TaxRemittancePostingMode {
+export function taxRemittancePostingMode(
+  finance: FinanceSettings | undefined,
+): TaxRemittancePostingMode {
   return finance?.taxRemittancePosting ?? "manual_journal";
 }
 
@@ -266,7 +268,10 @@ export const NotificationSettingsSchema = z
       .min(1)
       .max(100)
       // eslint-disable-next-line no-control-regex -- refusing control characters is the point
-      .regex(/^[^<>"@\\\u0000-\u001f\u007f]+$/, "a display name may not contain < > \" @ \\ or control characters")
+      .regex(
+        /^[^<>"@\\\u0000-\u001f\u007f]+$/,
+        'a display name may not contain < > " @ \\ or control characters',
+      )
       .optional(),
     /** Where a reply to an email notice goes. Unset, replies go to the platform's sending address. */
     emailReplyTo: z.string().email().max(254).optional(),
@@ -356,21 +361,36 @@ export const EinvoicingSettingsSchema = z
     /** The registered name (IBT-027). Defaults to `company.legalName`, then `company.name`. */
     sellerName: z.string().min(1).max(200).optional(),
     /** Saudi VAT number (15 digits, first and last `3`) or UAE TRN (15 digits). */
-    vatNumber: z.string().regex(/^[0-9]{15}$/).optional(),
+    vatNumber: z
+      .string()
+      .regex(/^[0-9]{15}$/)
+      .optional(),
     /** Saudi seller id scheme (CRN, MOM, MLS, 700, SAG, OTH). */
     registrationScheme: z.enum(["CRN", "MOM", "MLS", "700", "SAG", "OTH"]).optional(),
-    registrationId: z.string().regex(/^[A-Za-z0-9]{1,50}$/).optional(),
+    registrationId: z
+      .string()
+      .regex(/^[A-Za-z0-9]{1,50}$/)
+      .optional(),
     /** UAE trade licence number (BTAE-15) and its issuing authority. */
     tradeLicence: z.string().min(1).max(100).optional(),
     tradeLicenceAuthority: z.string().min(1).max(100).optional(),
     street: z.string().min(1).max(200).optional(),
-    buildingNumber: z.string().regex(/^[0-9]{4}$/).optional(),
+    buildingNumber: z
+      .string()
+      .regex(/^[0-9]{4}$/)
+      .optional(),
     district: z.string().min(1).max(127).optional(),
     city: z.string().min(1).max(127).optional(),
-    postalCode: z.string().regex(/^[0-9]{5}$/).optional(),
+    postalCode: z
+      .string()
+      .regex(/^[0-9]{5}$/)
+      .optional(),
     emirate: z.enum(["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"]).optional(),
     /** The seller's IBAN, stated on a UAE invoice paid by credit transfer (IBT-084). */
-    iban: z.string().regex(/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/).optional(),
+    iban: z
+      .string()
+      .regex(/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/)
+      .optional(),
     /** The issuer an Egyptian e-document states (ADR-0545). */
     eta: EtaIssuerSettingsSchema.optional(),
   })
@@ -385,7 +405,9 @@ export type EinvoicingSettings = z.infer<typeof EinvoicingSettingsSchema>;
  */
 export const PayrollSettingsSchema = z
   .object({
-    employerFacts: z.record(z.enum(["GB", "EG", "SA", "AE"]), z.record(z.string().max(64), z.unknown())).optional(),
+    employerFacts: z
+      .record(z.enum(["GB", "EG", "SA", "AE"]), z.record(z.string().max(64), z.unknown()))
+      .optional(),
   })
   .strict();
 
@@ -437,7 +459,9 @@ export const FINANCE_ACCOUNT_CODE_KEYS: readonly FinanceAccountCodeKey[] = Objec
  * What a provisioning asks to fill: account codes, and optionally the remittance posting mode. One
  * request, so both land in the one locked read-modify-write the settings store already performs.
  */
-export type FinanceSettingsFillRequest = Readonly<Partial<Record<FinanceAccountCodeKey, string>>> & {
+export type FinanceSettingsFillRequest = Readonly<
+  Partial<Record<FinanceAccountCodeKey, string>>
+> & {
   readonly taxRemittancePosting?: TaxRemittancePostingMode;
 };
 
@@ -467,11 +491,16 @@ export function mergeUnsetFinanceAccountCodes(
     filled.push(key);
   }
   const mode = codes.taxRemittancePosting;
-  if (mode !== undefined && finance["taxRemittancePosting"] === undefined && functionalCurrencyOf(settings) !== null) {
+  if (
+    mode !== undefined &&
+    finance["taxRemittancePosting"] === undefined &&
+    functionalCurrencyOf(settings) !== null
+  ) {
     finance["taxRemittancePosting"] = mode;
     filled.push("taxRemittancePosting");
   }
-  const merged = filled.length === 0 ? settings : TenantSettingsSchema.parse({ ...settings, finance });
+  const merged =
+    filled.length === 0 ? settings : TenantSettingsSchema.parse({ ...settings, finance });
   return { settings: merged, filled, inEffect: financeAccountCodesOf(merged) };
 }
 
@@ -486,7 +515,9 @@ export function financeAccountCodeIsSet(value: unknown): value is string {
 /** The tenant's functional currency, or null when `defaults.currency` is unset or blank. */
 export function functionalCurrencyOf(settings: TenantSettings): string | null {
   const currency = settings.defaults?.currency;
-  return typeof currency === "string" && currency.trim().length > 0 ? currency.trim().toUpperCase() : null;
+  return typeof currency === "string" && currency.trim().length > 0
+    ? currency.trim().toUpperCase()
+    : null;
 }
 
 /** The finance account codes a settings document sets, blank ones omitted. */
@@ -546,7 +577,11 @@ export type SettingsReplaceOutcome =
 /** Persists per-tenant operational settings (singleton document per tenant). */
 export interface SettingsStore {
   get(tenantId: string): Promise<TenantSettings>;
-  put(tenantId: string, settings: TenantSettings, updatedBy?: string | null): Promise<TenantSettings>;
+  put(
+    tenantId: string,
+    settings: TenantSettings,
+    updatedBy?: string | null,
+  ): Promise<TenantSettings>;
   /**
    * Replaces the document only if its current revision ({@link settingsRevision} of what `get` would
    * answer) is `expectedRevision`, deciding and writing in one step the store makes atomic. Required,
@@ -588,16 +623,27 @@ export class InMemorySettingsStore implements SettingsStore, FinanceAccountCodeF
     return Promise.resolve(parsed);
   }
 
-  replaceIfRevision(tenantId: string, settings: TenantSettings, expectedRevision: string): Promise<SettingsReplaceOutcome> {
+  replaceIfRevision(
+    tenantId: string,
+    settings: TenantSettings,
+    expectedRevision: string,
+  ): Promise<SettingsReplaceOutcome> {
     const parsed = TenantSettingsSchema.parse(settings);
     const currentRevision = settingsRevision(this.byTenant.get(tenantId) ?? EMPTY_TENANT_SETTINGS);
-    if (currentRevision !== expectedRevision) return Promise.resolve({ written: false, currentRevision });
+    if (currentRevision !== expectedRevision)
+      return Promise.resolve({ written: false, currentRevision });
     this.byTenant.set(tenantId, parsed);
     return Promise.resolve({ written: true, settings: parsed, revision: settingsRevision(parsed) });
   }
 
-  fillUnsetFinanceAccountCodes(tenantId: string, codes: FinanceSettingsFillRequest): Promise<FinanceAccountCodeFill> {
-    const merged = mergeUnsetFinanceAccountCodes(this.byTenant.get(tenantId) ?? EMPTY_TENANT_SETTINGS, codes);
+  fillUnsetFinanceAccountCodes(
+    tenantId: string,
+    codes: FinanceSettingsFillRequest,
+  ): Promise<FinanceAccountCodeFill> {
+    const merged = mergeUnsetFinanceAccountCodes(
+      this.byTenant.get(tenantId) ?? EMPTY_TENANT_SETTINGS,
+      codes,
+    );
     if (merged.filled.length > 0) this.byTenant.set(tenantId, merged.settings);
     return Promise.resolve({ filled: merged.filled, inEffect: merged.inEffect });
   }

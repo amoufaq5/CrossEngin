@@ -48,10 +48,7 @@ function pad2(n: number): string {
  * Derives the reset bucket key for a sequence at a point in time (UTC). `never`
  * shares one bucket forever; `yearly`/`monthly`/`daily` start fresh each period.
  */
-export function derivePeriodKey(
-  resetPeriod: SequenceDefault["resetPeriod"],
-  now: Date,
-): string {
+export function derivePeriodKey(resetPeriod: SequenceDefault["resetPeriod"], now: Date): string {
   const y = now.getUTCFullYear();
   const m = pad2(now.getUTCMonth() + 1);
   const d = pad2(now.getUTCDate());
@@ -73,24 +70,23 @@ export function derivePeriodKey(
  * Renders a sequence value into a document number. Supported tokens:
  * `{SEQ}` / `{SEQ:N}` (zero-padded), `{YYYY}`, `{YY}`, `{MM}`, `{DD}`.
  */
-export function formatSequenceNumber(
-  format: string,
-  value: number,
-  now: Date,
-): string {
+export function formatSequenceNumber(format: string, value: number, now: Date): string {
   const y = now.getUTCFullYear();
-  return format.replace(/\{(SEQ(?::(\d+))?|YYYY|YY|MM|DD)\}/g, (_match, token: string, width?: string) => {
-    if (token.startsWith("SEQ")) {
-      const w = width === undefined ? 0 : Number.parseInt(width, 10);
-      const s = String(value);
-      return w > 0 ? s.padStart(w, "0") : s;
-    }
-    if (token === "YYYY") return String(y);
-    if (token === "YY") return pad2(y % 100);
-    if (token === "MM") return pad2(now.getUTCMonth() + 1);
-    if (token === "DD") return pad2(now.getUTCDate());
-    return _match;
-  });
+  return format.replace(
+    /\{(SEQ(?::(\d+))?|YYYY|YY|MM|DD)\}/g,
+    (_match, token: string, width?: string) => {
+      if (token.startsWith("SEQ")) {
+        const w = width === undefined ? 0 : Number.parseInt(width, 10);
+        const s = String(value);
+        return w > 0 ? s.padStart(w, "0") : s;
+      }
+      if (token === "YYYY") return String(y);
+      if (token === "YY") return pad2(y % 100);
+      if (token === "MM") return pad2(now.getUTCMonth() + 1);
+      if (token === "DD") return pad2(now.getUTCDate());
+      return _match;
+    },
+  );
 }
 
 export interface SequenceFieldPlan {
@@ -148,7 +144,11 @@ export async function applySequenceDefaults(
       periodKey,
       ...(spec.start !== undefined ? { start: spec.start } : {}),
     });
-    out[plan.field] = formatSequenceNumber(spec.format ?? DEFAULT_SEQUENCE_FORMAT, value, input.now);
+    out[plan.field] = formatSequenceNumber(
+      spec.format ?? DEFAULT_SEQUENCE_FORMAT,
+      value,
+      input.now,
+    );
   }
   return out;
 }

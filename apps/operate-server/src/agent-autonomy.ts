@@ -100,7 +100,9 @@ export interface AgentOperation {
 }
 
 /** Every entity operation this server answers, by operation id. */
-export function agentOperationIndex(routeSpecs: readonly RouteSpec[]): ReadonlyMap<string, AgentOperation> {
+export function agentOperationIndex(
+  routeSpecs: readonly RouteSpec[],
+): ReadonlyMap<string, AgentOperation> {
   const index = new Map<string, AgentOperation>();
   for (const spec of routeSpecs) {
     index.set(spec.operationId, {
@@ -127,7 +129,10 @@ export function decideAgentAutonomy(
     return { level: "automatic", reason: "an agent may read this deployment's own description" };
   }
   if (AGENT_SELF_SERVICE_OPERATIONS.has(operationId)) {
-    return { level: "automatic", reason: "an agent may file and manage its own proposals for a person" };
+    return {
+      level: "automatic",
+      reason: "an agent may file and manage its own proposals for a person",
+    };
   }
   const op = index.get(operationId);
   if (op === undefined) {
@@ -151,7 +156,10 @@ export function decideAgentAutonomy(
   const grant = `${op.entity}.${op.action}`;
   return automaticWrites.has(grant)
     ? { level: "automatic", reason: `this agent is granted ${grant} without approval` }
-    : { level: "approval", reason: `${grant} needs a person's approval; it is not granted to this agent` };
+    : {
+        level: "approval",
+        reason: `${grant} needs a person's approval; it is not granted to this agent`,
+      };
 }
 
 export interface AgentAutonomyRow {
@@ -207,7 +215,11 @@ function refuse(
 /** Where an agent refused for approval files its request instead (ADR-0502). */
 export const AGENT_PROPOSAL_ROUTE = "POST /v1/agent/proposals";
 
-export function withAgentAutonomy(handler: Handler, operationId: string, opts: AgentAutonomyGateOptions): Handler {
+export function withAgentAutonomy(
+  handler: Handler,
+  operationId: string,
+  opts: AgentAutonomyGateOptions,
+): Handler {
   return async (input) => {
     const principal = input.principal;
     if (principal?.principalKind !== "agent") return handler(input);
@@ -225,7 +237,8 @@ export function withAgentAutonomy(handler: Handler, operationId: string, opts: A
     }
     const decision = decideAgentAutonomy(opts.index, operationId, policy.automaticWrites);
     if (decision.level === "automatic") return handler(input);
-    const code = decision.level === "approval" ? AGENT_REFUSAL_CODES.approval : AGENT_REFUSAL_CODES.personOnly;
+    const code =
+      decision.level === "approval" ? AGENT_REFUSAL_CODES.approval : AGENT_REFUSAL_CODES.personOnly;
     report(code);
     // An approval refusal says where the request goes instead, with the operation id it needs, so an
     // agent can turn it into a proposal without being told how in its prompt.
@@ -243,7 +256,10 @@ export function withAgentAutonomy(handler: Handler, operationId: string, opts: A
  * Applies the rule to **every** registered handler, in place — `applyTenantStatusGate`'s shape and for
  * its reason: a rule covering only the routes somebody remembered is not a rule.
  */
-export function applyAgentAutonomyGate(registry: HandlerRegistry, opts: AgentAutonomyGateOptions): number {
+export function applyAgentAutonomyGate(
+  registry: HandlerRegistry,
+  opts: AgentAutonomyGateOptions,
+): number {
   let wrapped = 0;
   for (const operationId of registry.operationIds()) {
     const handler = registry.resolve(operationId);

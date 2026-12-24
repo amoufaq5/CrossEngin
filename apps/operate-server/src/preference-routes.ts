@@ -129,10 +129,7 @@ export const EVERY_PERSON = "every_person" as const;
 export type PreferenceSelfGrant = ReadonlySet<string> | typeof EVERY_PERSON;
 
 /** Whether this principal passes the self-service grant. Whether it names a person is asked after. */
-export function selfGranted(
-  grant: PreferenceSelfGrant,
-  roles: readonly string[],
-): boolean {
+export function selfGranted(grant: PreferenceSelfGrant, roles: readonly string[]): boolean {
   return grant === EVERY_PERSON ? true : hasAnyRole(roles, grant);
 }
 
@@ -185,10 +182,7 @@ export interface PreferenceRoutesContext {
  *    a suppression (`regulatory_block`, which `UNCONDITIONAL_SUPPRESSION_REASONS` already handles),
  *    not a preference, and it is not a client's to declare.
  */
-export const ASSERTABLE_PREFERENCE_SOURCES: readonly PreferenceSource[] = [
-  "user_set",
-  "admin_set",
-];
+export const ASSERTABLE_PREFERENCE_SOURCES: readonly PreferenceSource[] = ["user_set", "admin_set"];
 
 /** The source whose assertion needs the admin grant. */
 export const PRIVILEGED_PREFERENCE_SOURCES: readonly PreferenceSource[] = ["admin_set"];
@@ -308,11 +302,20 @@ export type KeyDecision =
 
 /** The (category, channel) pair, from path segments, checked against the contract's own enums. */
 export function decideKey(rawCategory: unknown, rawChannel: unknown): KeyDecision {
-  if (typeof rawCategory !== "string" || !(CONTENT_CATEGORIES as readonly string[]).includes(rawCategory)) {
+  if (
+    typeof rawCategory !== "string" ||
+    !(CONTENT_CATEGORIES as readonly string[]).includes(rawCategory)
+  ) {
     return { kind: "invalid", detail: `category must be one of ${CONTENT_CATEGORIES.join(", ")}` };
   }
-  if (typeof rawChannel !== "string" || !(NOTIFICATION_CHANNELS as readonly string[]).includes(rawChannel)) {
-    return { kind: "invalid", detail: `channel must be one of ${NOTIFICATION_CHANNELS.join(", ")}` };
+  if (
+    typeof rawChannel !== "string" ||
+    !(NOTIFICATION_CHANNELS as readonly string[]).includes(rawChannel)
+  ) {
+    return {
+      kind: "invalid",
+      detail: `channel must be one of ${NOTIFICATION_CHANNELS.join(", ")}`,
+    };
   }
   return {
     kind: "ok",
@@ -393,7 +396,10 @@ export function decideExpectation(raw: unknown, optedIn: boolean): ExpectationDe
     return { kind: "ok" };
   }
   if (typeof raw !== "string" || !(PREFERENCE_EXPECTATIONS as readonly string[]).includes(raw)) {
-    return { kind: "invalid", detail: `expect must be one of ${PREFERENCE_EXPECTATIONS.join(", ")}` };
+    return {
+      kind: "invalid",
+      detail: `expect must be one of ${PREFERENCE_EXPECTATIONS.join(", ")}`,
+    };
   }
   return { kind: "ok", expect: raw as PreferenceExpectation };
 }
@@ -409,10 +415,7 @@ export function decideOptedIn(raw: unknown): boolean | null {
  * `computeDispatchEligibility` would answer `not_opted_in` for a security alert. Refused here under
  * every source — see the class comment.
  */
-export function optedOutOfNonSuppressible(
-  category: ContentCategory,
-  optedIn: boolean,
-): boolean {
+export function optedOutOfNonSuppressible(category: ContentCategory, optedIn: boolean): boolean {
   return !optedIn && !isCategorySuppressible(category);
 }
 
@@ -454,10 +457,7 @@ export function matrixResponse(
   };
 }
 
-async function record(
-  ctx: PreferenceRoutesContext,
-  event: PreferenceAuditEvent,
-): Promise<boolean> {
+async function record(ctx: PreferenceRoutesContext, event: PreferenceAuditEvent): Promise<boolean> {
   if (ctx.audit === undefined) return false;
   try {
     await ctx.audit(event);
@@ -567,7 +567,10 @@ function buildSetHandler(ctx: PreferenceRoutesContext, onBehalf: boolean): Handl
     if (optedIn === null) {
       // Required rather than defaulted, ADR-0328's rule: a default is applied to silence, and
       // silence must not decide whether somebody is subscribed.
-      return json(400, { error: "invalid_request", detail: "optedIn is required and must be a boolean" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "optedIn is required and must be a boolean",
+      });
     }
     if (optedOutOfNonSuppressible(key.category, optedIn)) {
       return json(400, {
@@ -776,9 +779,7 @@ function route(
  * account for is the state ADR-0313 refused to serve. Loud at boot beats a 503 the first time an
  * administrator uses it.
  */
-export function buildPreferenceRoutes(
-  ctx: PreferenceRoutesContext,
-): readonly ExtraGatewayRoute[] {
+export function buildPreferenceRoutes(ctx: PreferenceRoutesContext): readonly ExtraGatewayRoute[] {
   if ((ctx.adminRoles?.size ?? 0) > 0 && ctx.audit === undefined) {
     throw new Error(
       "preference admin roles are configured but no audit is wired; changing another user's consent must be recordable",
@@ -786,11 +787,7 @@ export function buildPreferenceRoutes(
   }
   const routes: ExtraGatewayRoute[] = [
     {
-      route: route("notifications.preferences.read", "GET", [
-        "v1",
-        "notifications",
-        "preferences",
-      ]),
+      route: route("notifications.preferences.read", "GET", ["v1", "notifications", "preferences"]),
       handler: buildGetHandler(ctx),
     },
     {

@@ -1,7 +1,11 @@
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
-import { currentWorkflowTenant, readInWorkflowTenant, runInWorkflowTenant } from "./workflow-tenant-scope.js";
+import {
+  currentWorkflowTenant,
+  readInWorkflowTenant,
+  runInWorkflowTenant,
+} from "./workflow-tenant-scope.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
@@ -12,7 +16,7 @@ function recording(log: string[]): PgConnection {
       log.push(sql.includes("set_config") ? `ctx ${String(params?.[0])}` : sql);
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       log.push("BEGIN");
       const out = await fn(conn);
       log.push("COMMIT");
@@ -47,7 +51,9 @@ describe("runInWorkflowTenant", () => {
   });
 
   it("refuses a malformed tenant id rather than scoping to it", () => {
-    expect(() => runInWorkflowTenant("not a tenant!", async () => undefined)).toThrow(/invalid tenantId/);
+    expect(() => runInWorkflowTenant("not a tenant!", async () => undefined)).toThrow(
+      /invalid tenantId/,
+    );
   });
 });
 

@@ -25,7 +25,8 @@ interface Captured {
  */
 function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 
@@ -35,10 +36,7 @@ const TENANT = "00000000-0000-4000-8000-000000000001";
  * Bound parameters are positional, but the position is derived from the stored column order rather
  * than written down — a column added in the middle used to shift every literal index in this file.
  */
-function bound(
-  capture: { params: readonly unknown[] | undefined },
-  column: string,
-): unknown {
+function bound(capture: { params: readonly unknown[] | undefined }, column: string): unknown {
   const index = SLO_ENFORCEMENT_ACTION_COLUMNS.indexOf(column);
   expect(index).toBeGreaterThanOrEqual(0);
   return capture.params?.[index];
@@ -63,9 +61,7 @@ function mockConnection(
   };
 }
 
-function fixture(
-  overrides: Partial<SloEnforcementActionRecord> = {},
-): SloEnforcementActionRecord {
+function fixture(overrides: Partial<SloEnforcementActionRecord> = {}): SloEnforcementActionRecord {
   return {
     actionId: "sloa_auto00000001",
     tenantId: TENANT,
@@ -188,9 +184,7 @@ describe("PostgresSloEnforcementActionStore.record", () => {
   it("refuses a recovered record with no close-out before it reaches SQL", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const store = new PostgresSloEnforcementActionStore(mockConnection(capture));
-    await expect(
-      store.record(recoveredFixture({ closeOut: null })),
-    ).rejects.toThrow();
+    await expect(store.record(recoveredFixture({ closeOut: null }))).rejects.toThrow();
     expect(capture).toHaveLength(0);
   });
 

@@ -23,20 +23,36 @@ const i18n = {
   defaultTimezone: "UTC",
   translations: {
     en: { "field.status": "Status", "entity.Invoice.field.status": "Invoice status" },
-    ar: { "field.status": "الحالة", "entity.Invoice.field.status": "حالة الفاتورة", "value.draft": "مسودة" },
+    ar: {
+      "field.status": "الحالة",
+      "entity.Invoice.field.status": "حالة الفاتورة",
+      "value.draft": "مسودة",
+    },
   },
 } as unknown as Manifest["i18n"];
 
 describe("label keys", () => {
   it("look up the entity-specific key before the generic one", () => {
-    expect(fieldLabelKeys("Invoice", "status")).toEqual(["entity.Invoice.field.status", "field.status"]);
-    expect(valueLabelKeys("Invoice", "status", "draft")).toEqual(["entity.Invoice.field.status.value.draft", "value.draft"]);
-    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Invoice", "status"), "Status")).toBe("حالة الفاتورة");
-    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "status"), "Status")).toBe("الحالة");
+    expect(fieldLabelKeys("Invoice", "status")).toEqual([
+      "entity.Invoice.field.status",
+      "field.status",
+    ]);
+    expect(valueLabelKeys("Invoice", "status", "draft")).toEqual([
+      "entity.Invoice.field.status.value.draft",
+      "value.draft",
+    ]);
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Invoice", "status"), "Status")).toBe(
+      "حالة الفاتورة",
+    );
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "status"), "Status")).toBe(
+      "الحالة",
+    );
   });
 
   it("fall back to the derived English, never another language or the key", () => {
-    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "due_date"), "Due Date")).toBe("Due Date");
+    expect(manifestLabel({ i18n }, "ar", fieldLabelKeys("Bill", "due_date"), "Due Date")).toBe(
+      "Due Date",
+    );
     expect(manifestLabel({ i18n }, "fr", ["field.status"], "Status")).toBe("Status");
     expect(manifestLabel({ i18n: undefined }, "ar", ["field.status"], "Status")).toBe("Status");
   });

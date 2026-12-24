@@ -50,8 +50,7 @@ export const isSuppressionUnconditional = (reason: SuppressionReason): boolean =
 export const SUPPRESSION_ACTOR_KINDS = ["user", "system", "provider"] as const;
 export type SuppressionActorKind = (typeof SUPPRESSION_ACTOR_KINDS)[number];
 
-const UUID_PATTERN =
-  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const ACTOR_SLUG = "[a-z][a-z0-9_-]{0,62}";
 
 /**
@@ -75,19 +74,14 @@ export interface SuppressionActor {
   readonly id: string;
 }
 
-export const parseSuppressionActor = (
-  value: string,
-): SuppressionActor | null => {
+export const parseSuppressionActor = (value: string): SuppressionActor | null => {
   if (!SUPPRESSION_ACTOR_PATTERN.test(value)) return null;
   const separator = value.indexOf(":");
   const kind = value.slice(0, separator) as SuppressionActorKind;
   return { kind, id: value.slice(separator + 1) };
 };
 
-export const suppressionActorRef = (
-  kind: SuppressionActorKind,
-  id: string,
-): string => {
+export const suppressionActorRef = (kind: SuppressionActorKind, id: string): string => {
   const ref = `${kind}:${id}`;
   if (!SUPPRESSION_ACTOR_PATTERN.test(ref)) {
     throw new RangeError(`invalid suppression actor ref: ${ref}`);
@@ -102,21 +96,18 @@ export const isHumanSuppressionActor = (value: string | null): boolean =>
  * Reasons that are a provider's or the platform's observation, never a person's decision. Nobody
  * *chooses* that an address hard-bounced.
  */
-export const OBSERVED_SUPPRESSION_REASONS: ReadonlySet<SuppressionReason> =
-  new Set(["hard_bounce", "soft_bounce_exceeded", "spam_complaint"]);
+export const OBSERVED_SUPPRESSION_REASONS: ReadonlySet<SuppressionReason> = new Set([
+  "hard_bounce",
+  "soft_bounce_exceeded",
+  "spam_complaint",
+]);
 
 export const PreferenceMatrixEntrySchema = z.object({
   category: z.enum(CONTENT_CATEGORIES),
   channel: z.enum(NOTIFICATION_CHANNELS),
   optedIn: z.boolean(),
   updatedAt: z.string().datetime({ offset: true }),
-  source: z.enum([
-    "default_policy",
-    "user_set",
-    "admin_set",
-    "regulatory_requirement",
-    "import",
-  ]),
+  source: z.enum(["default_policy", "user_set", "admin_set", "regulatory_requirement", "import"]),
 });
 export type PreferenceMatrixEntry = z.infer<typeof PreferenceMatrixEntrySchema>;
 
@@ -171,9 +162,7 @@ export const isPreferenceOptedIn = (
   category: ContentCategory,
   channel: NotificationChannel,
 ): boolean => {
-  const entry = matrix.entries.find(
-    (e) => e.category === category && e.channel === channel,
-  );
+  const entry = matrix.entries.find((e) => e.category === category && e.channel === channel);
   if (entry !== undefined) return entry.optedIn;
   return !requiresExplicitOptIn(category);
 };
@@ -216,10 +205,7 @@ export const SuppressionRecordSchema = z
         });
       }
     }
-    if (
-      OBSERVED_SUPPRESSION_REASONS.has(s.reason) &&
-      isHumanSuppressionActor(s.appliedBy)
-    ) {
+    if (OBSERVED_SUPPRESSION_REASONS.has(s.reason) && isHumanSuppressionActor(s.appliedBy)) {
       // `appliedBy` stays nullable for these: an existing deployment's bounce rows were written
       // before provenance could be expressed, and refusing to parse them would turn ADR-0289's
       // finding inside out — a contract stricter than the data it has to read back. What is
@@ -242,10 +228,7 @@ export const SuppressionRecordSchema = z
   });
 export type SuppressionRecord = z.infer<typeof SuppressionRecordSchema>;
 
-export const isSuppressionActive = (
-  suppression: SuppressionRecord,
-  now: Date,
-): boolean => {
+export const isSuppressionActive = (suppression: SuppressionRecord, now: Date): boolean => {
   if (suppression.expiresAt === null) return true;
   return now.getTime() < Date.parse(suppression.expiresAt);
 };
@@ -311,11 +294,7 @@ export const computeDispatchEligibility = (input: {
       suppressionId: active.id,
     };
   }
-  const optedIn = isPreferenceOptedIn(
-    input.preferences,
-    input.category,
-    input.channel,
-  );
+  const optedIn = isPreferenceOptedIn(input.preferences, input.category, input.channel);
   // The second layer of the rule the comment above already states: a non-suppressible category
   // "overrides consent". That override existed only on the suppression branch, so a matrix built in
   // code — or stored before the schema was tightened — could still withhold a security alert here.

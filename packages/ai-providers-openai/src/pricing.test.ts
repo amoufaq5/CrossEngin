@@ -79,7 +79,9 @@ describe("computeUsageCost", () => {
   });
 
   it("returns 0 for a self-hosted model that is not in the catalogue", () => {
-    expect(computeUsageCost("qwen2.5:14b", { inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(0);
+    expect(
+      computeUsageCost("qwen2.5:14b", { inputTokens: 1_000_000, outputTokens: 1_000_000 }),
+    ).toBe(0);
   });
 
   it("returns 0 rather than throwing for a proxied third-party model", () => {

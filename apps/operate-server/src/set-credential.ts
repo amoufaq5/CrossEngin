@@ -107,7 +107,10 @@ export async function runSetCredential(
 
   const conn = createNodePgConnection(parsePgEnvConfig());
   try {
-    const store = new PostgresCredentialStore(conn, options.schema !== null ? { schema: options.schema } : {});
+    const store = new PostgresCredentialStore(
+      conn,
+      options.schema !== null ? { schema: options.schema } : {},
+    );
     // Hashed under the deployment's current parameters, which is why there is no `--scrypt-n`:
     // a credential set under weaker parameters than the deployment serves would verify
     // (`verifyPassword` reads the hash's own) and quietly be the weakest thing in the system.

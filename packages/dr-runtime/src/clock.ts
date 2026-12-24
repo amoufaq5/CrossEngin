@@ -113,9 +113,7 @@ const UNIT_MS: Readonly<Record<string, number>> = Object.freeze({
 export function parseDurationMs(window: string): number {
   const match = window.match(DURATION_REGEX);
   if (match === null) {
-    throw new Error(
-      `invalid duration '${window}' (expected like '5m', '1h', '6h', '30d')`,
-    );
+    throw new Error(`invalid duration '${window}' (expected like '5m', '1h', '6h', '30d')`);
   }
   const amount = Number.parseInt(match[1] as string, 10);
   const unit = match[2] as string;

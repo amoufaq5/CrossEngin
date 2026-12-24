@@ -1,5 +1,13 @@
 import { add, dec, mul, parseDec, percentOf, render, rescale, sub, type Dec } from "./decimal.js";
-import { etaMember, etaNumber, etaObject, etaText, etaWith, type EtaJson, type EtaObject } from "./eta-json.js";
+import {
+  etaMember,
+  etaNumber,
+  etaObject,
+  etaText,
+  etaWith,
+  type EtaJson,
+  type EtaObject,
+} from "./eta-json.js";
 
 /**
  * An Egyptian Tax Authority e-invoice, credit note or debit note, document type version 1.0 (ADR-0545),
@@ -46,8 +54,26 @@ export type EtaComputedTaxType = (typeof ETA_COMPUTED_TAX_TYPES)[number];
 
 /** Every ETA tax type code (the SDK's tax types code table). */
 export const ETA_TAX_TYPES = [
-  "T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10",
-  "T11", "T12", "T13", "T14", "T15", "T16", "T17", "T18", "T19", "T20",
+  "T1",
+  "T2",
+  "T3",
+  "T4",
+  "T5",
+  "T6",
+  "T7",
+  "T8",
+  "T9",
+  "T10",
+  "T11",
+  "T12",
+  "T13",
+  "T14",
+  "T15",
+  "T16",
+  "T17",
+  "T18",
+  "T19",
+  "T20",
 ] as const;
 export type EtaTaxType = (typeof ETA_TAX_TYPES)[number];
 
@@ -170,7 +196,12 @@ function party(p: EtaParty): EtaObject {
 }
 
 /** One line's figures: the net, its one tax, and the line total (net + VAT − withholding). */
-export function computeEtaLine(line: EtaLine): { readonly sales: Dec; readonly net: Dec; readonly tax: Dec; readonly total: Dec } {
+export function computeEtaLine(line: EtaLine): {
+  readonly sales: Dec;
+  readonly net: Dec;
+  readonly tax: Dec;
+  readonly total: Dec;
+} {
   const q = decOf(line.quantity, "a line quantity");
   const p = decOf(line.unitPrice, "a line unit price");
   if (q.units <= 0n) throw new EtaInputRefused("a line quantity must be larger than zero");
@@ -199,23 +230,41 @@ export function computeEtaTotals(lines: readonly EtaLine[]): EtaTotals {
     if (line.tax?.taxType === "T4") withholding = add(withholding, c.tax);
   }
   const netAmount = totalSales;
-  return { totalSales, netAmount, vat, withholding, totalAmount: sub(add(netAmount, vat), withholding) };
+  return {
+    totalSales,
+    netAmount,
+    vat,
+    withholding,
+    totalAmount: sub(add(netAmount, vat), withholding),
+  };
 }
 
 const DATE_TIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 /** Builds the unsigned document. Refuses (by message) an input the structure cannot state. */
-export function buildEtaDocument(input: EtaDocumentInput): { readonly document: EtaObject; readonly totals: EtaTotals } {
+export function buildEtaDocument(input: EtaDocumentInput): {
+  readonly document: EtaObject;
+  readonly totals: EtaTotals;
+} {
   if (input.lines.length === 0) throw new EtaInputRefused("a document needs at least one line");
-  if (!DATE_TIME_RE.test(input.dateTimeIssued)) throw new EtaInputRefused("dateTimeIssued must be YYYY-MM-DDThh:mm:ssZ in UTC");
-  if (!/^[0-9]{4}$/.test(input.activityCode)) throw new EtaInputRefused("the activity code is four digits");
-  if (input.type !== "invoice" && (input.references === undefined || input.references.length === 0)) {
-    throw new EtaInputRefused("a credit or debit note references the ETA UUID of the document it adjusts");
+  if (!DATE_TIME_RE.test(input.dateTimeIssued))
+    throw new EtaInputRefused("dateTimeIssued must be YYYY-MM-DDThh:mm:ssZ in UTC");
+  if (!/^[0-9]{4}$/.test(input.activityCode))
+    throw new EtaInputRefused("the activity code is four digits");
+  if (
+    input.type !== "invoice" &&
+    (input.references === undefined || input.references.length === 0)
+  ) {
+    throw new EtaInputRefused(
+      "a credit or debit note references the ETA UUID of the document it adjusts",
+    );
   }
   const lines: EtaJson[] = input.lines.map((line, n) => {
     const where = `line ${(n + 1).toString()}`;
     if (line.tax !== null && !ETA_SUBTYPE_RE[line.tax.taxType].test(line.tax.subType)) {
-      throw new EtaInputRefused(`${where}: ${line.tax.subType} is not a subtype of ${line.tax.taxType}`);
+      throw new EtaInputRefused(
+        `${where}: ${line.tax.subType} is not a subtype of ${line.tax.taxType}`,
+      );
     }
     const c = computeEtaLine(line);
     const rate = line.tax !== null ? rescale(decOf(line.tax.rate, "a tax rate"), 2) : null;
@@ -232,20 +281,51 @@ export function buildEtaDocument(input: EtaDocumentInput): { readonly document: 
       ["totalTaxableFees", amount(dec(0))],
       ["netTotal", amount(c.net)],
       ["itemsDiscount", amount(dec(0))],
-      ["unitValue", etaObject([["currencySold", "EGP"], ["amountEGP", amount(decOf(line.unitPrice, "a line unit price"))]])],
-      ["discount", etaObject([["rate", amount(dec(0))], ["amount", amount(dec(0))]])],
+      [
+        "unitValue",
+        etaObject([
+          ["currencySold", "EGP"],
+          ["amountEGP", amount(decOf(line.unitPrice, "a line unit price"))],
+        ]),
+      ],
+      [
+        "discount",
+        etaObject([
+          ["rate", amount(dec(0))],
+          ["amount", amount(dec(0))],
+        ]),
+      ],
       [
         "taxableItems",
         line.tax === null
           ? []
-          : [etaObject([["taxType", line.tax.taxType], ["amount", amount(c.tax)], ["subType", line.tax.subType], ["rate", etaNumber(render(rate!))]])],
+          : [
+              etaObject([
+                ["taxType", line.tax.taxType],
+                ["amount", amount(c.tax)],
+                ["subType", line.tax.subType],
+                ["rate", etaNumber(render(rate!))],
+              ]),
+            ],
       ],
     ]);
   });
   const totals = computeEtaTotals(input.lines);
   const taxTotals: EtaJson[] = [];
-  if (input.lines.some((l) => l.tax?.taxType === "T1")) taxTotals.push(etaObject([["taxType", "T1"], ["amount", amount(totals.vat)]]));
-  if (input.lines.some((l) => l.tax?.taxType === "T4")) taxTotals.push(etaObject([["taxType", "T4"], ["amount", amount(totals.withholding)]]));
+  if (input.lines.some((l) => l.tax?.taxType === "T1"))
+    taxTotals.push(
+      etaObject([
+        ["taxType", "T1"],
+        ["amount", amount(totals.vat)],
+      ]),
+    );
+  if (input.lines.some((l) => l.tax?.taxType === "T4"))
+    taxTotals.push(
+      etaObject([
+        ["taxType", "T4"],
+        ["amount", amount(totals.withholding)],
+      ]),
+    );
   const document = etaObject([
     ["issuer", party(input.issuer)],
     ["receiver", party(input.receiver)],
@@ -269,14 +349,20 @@ export function buildEtaDocument(input: EtaDocumentInput): { readonly document: 
 
 /** The document with the issuer's signature attached (`signatures: [{signatureType: "I", value}]`). */
 export function etaWithSignature(document: EtaObject, cadesBase64: string): EtaObject {
-  return etaWith(document, "signatures", [etaObject([["signatureType", "I"], ["value", cadesBase64]])]);
+  return etaWith(document, "signatures", [
+    etaObject([
+      ["signatureType", "I"],
+      ["value", cadesBase64],
+    ]),
+  ]);
 }
 
 /** The issuer signature's value, or null when the document carries none. */
 export function etaIssuerSignature(document: EtaObject): string | null {
   const list = etaMember(document, "signatures");
   if (!Array.isArray(list)) return null;
-  for (const s of list as readonly EtaJson[]) if (etaText(s, "signatureType") === "I") return etaText(s, "value");
+  for (const s of list as readonly EtaJson[])
+    if (etaText(s, "signatureType") === "I") return etaText(s, "value");
   return null;
 }
 
@@ -320,24 +406,38 @@ export function validateEtaDocument(document: EtaObject): readonly EtaFinding[] 
   };
   const issuer = etaMember(document, "issuer");
   const receiver = etaMember(document, "receiver");
-  if (etaText(issuer, "type") !== "B") f("eta-issuer-business", "the issuer must be a business registered in Egypt (type B)");
-  if (etaText(etaMember(issuer, "address"), "branchID") === null) f("eta-issuer-branch", "a business issuer states its branch ID");
-  if (!/^[0-9]{9}$/.test(etaText(issuer, "id") ?? "")) f("eta-issuer-rin", "the issuer's registration number is nine digits");
+  if (etaText(issuer, "type") !== "B")
+    f("eta-issuer-business", "the issuer must be a business registered in Egypt (type B)");
+  if (etaText(etaMember(issuer, "address"), "branchID") === null)
+    f("eta-issuer-branch", "a business issuer states its branch ID");
+  if (!/^[0-9]{9}$/.test(etaText(issuer, "id") ?? ""))
+    f("eta-issuer-rin", "the issuer's registration number is nine digits");
   const rType = etaText(receiver, "type");
   const total = num(document, "totalAmount");
-  if (rType === "B" && !/^[0-9]{9}$/.test(etaText(receiver, "id") ?? "")) f("eta-receiver-identified", "a business receiver's registration number is nine digits");
-  if (rType === "F" && (etaText(receiver, "id") ?? "") === "") f("eta-receiver-identified", "a foreign receiver states its VAT or registration id");
+  if (rType === "B" && !/^[0-9]{9}$/.test(etaText(receiver, "id") ?? ""))
+    f("eta-receiver-identified", "a business receiver's registration number is nine digits");
+  if (rType === "F" && (etaText(receiver, "id") ?? "") === "")
+    f("eta-receiver-identified", "a foreign receiver states its VAT or registration id");
   if (rType === "P" && total !== null) {
     const threshold = dec(ETA_PERSON_RECEIVER_THRESHOLD_EGP, total.scale);
     if (total.units >= threshold.units && (etaText(receiver, "id") ?? "") === "") {
-      f("eta-receiver-identified", `a person receiver of a document of ${ETA_PERSON_RECEIVER_THRESHOLD_EGP} EGP or more states their national ID`);
+      f(
+        "eta-receiver-identified",
+        `a person receiver of a document of ${ETA_PERSON_RECEIVER_THRESHOLD_EGP} EGP or more states their national ID`,
+      );
     }
   }
-  if (rType !== null && etaText(receiver, "id") !== null && etaText(receiver, "id") === etaText(issuer, "id")) {
+  if (
+    rType !== null &&
+    etaText(receiver, "id") !== null &&
+    etaText(receiver, "id") === etaText(issuer, "id")
+  ) {
     f("eta-receiver-not-issuer", "the receiver and the issuer cannot be the same");
   }
-  if (!/^[0-9]{4}$/.test(etaText(document, "taxpayerActivityCode") ?? "")) f("eta-activity-code", "the activity code is four digits");
-  if ((etaText(document, "internalID") ?? "") === "") f("eta-internal-id", "the document states its internal ID");
+  if (!/^[0-9]{4}$/.test(etaText(document, "taxpayerActivityCode") ?? ""))
+    f("eta-activity-code", "the activity code is four digits");
+  if ((etaText(document, "internalID") ?? "") === "")
+    f("eta-internal-id", "the document states its internal ID");
   const lines = etaMember(document, "invoiceLines");
   if (!Array.isArray(lines) || lines.length === 0) {
     f("eta-lines", "the document needs at least one line");
@@ -348,7 +448,8 @@ export function validateEtaDocument(document: EtaObject): readonly EtaFinding[] 
   for (const [n, line] of (lines as readonly EtaJson[]).entries()) {
     const where = `line ${(n + 1).toString()}`;
     const it = etaText(line, "itemType");
-    if ((it !== "GS1" && it !== "EGS") || (etaText(line, "itemCode") ?? "") === "") f("eta-item-code", `${where} states a GS1 or EGS item code`);
+    if ((it !== "GS1" && it !== "EGS") || (etaText(line, "itemCode") ?? "") === "")
+      f("eta-item-code", `${where} states a GS1 or EGS item code`);
     const items = etaMember(line, "taxableItems");
     const seen = new Set<string>();
     if (Array.isArray(items)) {
@@ -363,7 +464,10 @@ export function validateEtaDocument(document: EtaObject): readonly EtaFinding[] 
     net = add(net, num(line, "netTotal") ?? dec(0));
   }
   const expected = add(net, taxSigned);
-  if (total === null || rescale(total, AMOUNT_SCALE).units !== rescale(expected, AMOUNT_SCALE).units) {
+  if (
+    total === null ||
+    rescale(total, AMOUNT_SCALE).units !== rescale(expected, AMOUNT_SCALE).units
+  ) {
     f("eta-total", "totalAmount is not the net amount plus the taxes (less withholding)");
   }
   return out;

@@ -33,13 +33,24 @@ export function AppChrome({ children }: { children: ReactNode }): ReactElement {
   useEffect(() => setNavOpen(false), [pathname]);
 
   // A public careers page (ADR-0564) is read by applicants who hold no account at all.
-  if (pathname === LOGIN_PATH || pathname === REQUEST_ACCESS_PATH || pathname.startsWith("/careers/")) return <>{children}</>;
+  if (
+    pathname === LOGIN_PATH ||
+    pathname === REQUEST_ACCESS_PATH ||
+    pathname.startsWith("/careers/")
+  )
+    return <>{children}</>;
 
   return (
     <div className="flex min-h-screen flex-col">
       <ShellBar navOpen={navOpen} onToggleNav={() => setNavOpen((o) => !o)} />
       <div className="flex flex-1 overflow-hidden">
-        {navOpen && <div className="fixed inset-0 top-14 z-30 bg-ink/20 md:hidden" onClick={() => setNavOpen(false)} aria-hidden="true" />}
+        {navOpen && (
+          <div
+            className="fixed inset-0 top-14 z-30 bg-ink/20 md:hidden"
+            onClick={() => setNavOpen(false)}
+            aria-hidden="true"
+          />
+        )}
         <Sidebar open={navOpen} />
         <main className="h-[calc(100vh-3.5rem)] flex-1 overflow-y-auto">
           <SubscriptionBanner />

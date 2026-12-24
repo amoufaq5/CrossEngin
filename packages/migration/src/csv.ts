@@ -89,7 +89,11 @@ export function utf8ByteLength(text: string): number {
   return bytes;
 }
 
-function refuse(refusal: CsvRefusal, detail: string, rowNumber: number | null = null): CsvParseResult {
+function refuse(
+  refusal: CsvRefusal,
+  detail: string,
+  rowNumber: number | null = null,
+): CsvParseResult {
   return { ok: false, refusal, detail, rowNumber };
 }
 
@@ -101,7 +105,10 @@ function isBlankRecord(cells: readonly string[]): boolean {
 export function parseCsv(input: string, limits: CsvLimits = DEFAULT_CSV_LIMITS): CsvParseResult {
   const bytes = utf8ByteLength(input);
   if (bytes > limits.maxBytes) {
-    return refuse("too_large", `the file is ${bytes.toString()} bytes; the limit is ${limits.maxBytes.toString()}`);
+    return refuse(
+      "too_large",
+      `the file is ${bytes.toString()} bytes; the limit is ${limits.maxBytes.toString()}`,
+    );
   }
   if (input.startsWith(ZIP_SIGNATURE)) {
     return refuse(

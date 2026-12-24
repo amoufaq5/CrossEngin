@@ -96,7 +96,9 @@ const refusalOf = (token: string, extra: Partial<VerifyIdTokenInput> = {}): stri
 
 describe("ID_TOKEN_ALGORITHM_ACCEPTED", () => {
   it("is total over the contract's algorithms and accepts exactly RS256, ES256 and EdDSA", () => {
-    expect(Object.keys(ID_TOKEN_ALGORITHM_ACCEPTED).sort()).toEqual([...ID_TOKEN_SIGN_ALGORITHMS].sort());
+    expect(Object.keys(ID_TOKEN_ALGORITHM_ACCEPTED).sort()).toEqual(
+      [...ID_TOKEN_SIGN_ALGORITHMS].sort(),
+    );
     expect(
       Object.entries(ID_TOKEN_ALGORITHM_ACCEPTED)
         .filter(([, v]) => v)
@@ -129,13 +131,21 @@ describe("verifyIdToken — accepted signatures", () => {
 
   it("checks at_hash with SHA-256 for RS256 and SHA-512 for EdDSA", () => {
     const at = "access-token-abc";
-    expect(atHashOf(at, "RS256")).toBe(createHash("sha256").update(at).digest().subarray(0, 16).toString("base64url"));
-    expect(atHashOf(at, "EdDSA")).toBe(createHash("sha512").update(at).digest().subarray(0, 32).toString("base64url"));
+    expect(atHashOf(at, "RS256")).toBe(
+      createHash("sha256").update(at).digest().subarray(0, 16).toString("base64url"),
+    );
+    expect(atHashOf(at, "EdDSA")).toBe(
+      createHash("sha512").update(at).digest().subarray(0, 32).toString("base64url"),
+    );
     for (const kp of [RSA, ED]) {
-      expect(refusalOf(mint(kp, baseClaims({ at_hash: atHashOf(at, kp.alg) })), { accessToken: at })).toBe("ok");
-      expect(refusalOf(mint(kp, baseClaims({ at_hash: atHashOf("other", kp.alg) })), { accessToken: at })).toBe(
-        "at_hash_mismatch",
-      );
+      expect(
+        refusalOf(mint(kp, baseClaims({ at_hash: atHashOf(at, kp.alg) })), { accessToken: at }),
+      ).toBe("ok");
+      expect(
+        refusalOf(mint(kp, baseClaims({ at_hash: atHashOf("other", kp.alg) })), {
+          accessToken: at,
+        }),
+      ).toBe("at_hash_mismatch");
     }
   });
 });
@@ -156,7 +166,9 @@ describe("verifyIdToken — refusals", () => {
   it("refuses a token whose claims were edited after signing", () => {
     const token = mint(RSA, baseClaims());
     const [h, , s] = token.split(".");
-    expect(refusalOf(`${h}.${b64(baseClaims({ sub: "someone-else" }))}.${s}`)).toBe("signature_invalid");
+    expect(refusalOf(`${h}.${b64(baseClaims({ sub: "someone-else" }))}.${s}`)).toBe(
+      "signature_invalid",
+    );
   });
 
   it("refuses a token signed by a key the issuer did not publish under that kid", () => {
@@ -177,7 +189,9 @@ describe("verifyIdToken — refusals", () => {
 
   it("refuses an RSA key shorter than 2048 bits", () => {
     const weak = keyPair("RS256", "weak", 1024);
-    expect(refusalOf(mint(weak, baseClaims()), { jwks: { keys: [weak.jwk] } })).toBe("key_unusable");
+    expect(refusalOf(mint(weak, baseClaims()), { jwks: { keys: [weak.jwk] } })).toBe(
+      "key_unusable",
+    );
   });
 
   it("ignores a key published for encryption", () => {
@@ -209,7 +223,9 @@ describe("verifyIdToken — refusals", () => {
 
   it("tolerates the configured skew and no more", () => {
     expect(refusalOf(mint(RSA, baseClaims({ exp: NOW_S - 30 })))).toBe("ok");
-    expect(refusalOf(mint(RSA, baseClaims({ exp: NOW_S - 30 })), { clockSkewSeconds: 0 })).toBe("expired");
+    expect(refusalOf(mint(RSA, baseClaims({ exp: NOW_S - 30 })), { clockSkewSeconds: 0 })).toBe(
+      "expired",
+    );
   });
 
   it("names no claim value, key or token in any refusal detail", () => {
@@ -234,7 +250,9 @@ describe("verifyIdToken — refusals", () => {
       refusalOf(`${b64({ alg: "HS256" })}.${b64(baseClaims())}.AAAA`),
       refusalOf(mint(RSA, baseClaims(), { crit: ["x"] })),
       refusalOf(mint(keyPair("RS256", "unknown"), baseClaims())),
-      refusalOf(mint(RSA, baseClaims(), { kid: undefined }), { jwks: { keys: [RSA.jwk, second.jwk] } }),
+      refusalOf(mint(RSA, baseClaims(), { kid: undefined }), {
+        jwks: { keys: [RSA.jwk, second.jwk] },
+      }),
       refusalOf(mint(weak, baseClaims()), { jwks: { keys: [weak.jwk] } }),
       refusalOf(`${h}.${b64(baseClaims({ sub: "x" }))}.${s}`),
       refusalOf(mint(RSA, baseClaims({ iss: "https://other.test" }))),
@@ -255,7 +273,10 @@ describe("verifyIdToken — refusals", () => {
 describe("selectSigningKey", () => {
   it("matches the key type to the algorithm", () => {
     expect(selectSigningKey(JWKS, "ES256", null)).toMatchObject({ ok: true, key: { kid: "ec-1" } });
-    expect(selectSigningKey({ keys: [RSA.jwk] }, "EdDSA", null)).toEqual({ ok: false, refusal: "key_not_found" });
+    expect(selectSigningKey({ keys: [RSA.jwk] }, "EdDSA", null)).toEqual({
+      ok: false,
+      refusal: "key_not_found",
+    });
     expect(selectSigningKey({ keys: [{ ...RSA.jwk, alg: "RS512" }] }, "RS256", "rsa-1")).toEqual({
       ok: false,
       refusal: "key_not_found",
@@ -265,7 +286,9 @@ describe("selectSigningKey", () => {
 
 describe("verifiedEmailOf / emailDomainOf", () => {
   it("returns the address only when email_verified is the boolean true", () => {
-    expect(verifiedEmailOf({ email: "ada@example.test", email_verified: true })).toBe("ada@example.test");
+    expect(verifiedEmailOf({ email: "ada@example.test", email_verified: true })).toBe(
+      "ada@example.test",
+    );
     expect(verifiedEmailOf({ email: "ada@example.test", email_verified: "true" })).toBeNull();
     expect(verifiedEmailOf({ email: "ada@example.test", email_verified: false })).toBeNull();
     expect(verifiedEmailOf({ email: "ada@example.test" })).toBeNull();

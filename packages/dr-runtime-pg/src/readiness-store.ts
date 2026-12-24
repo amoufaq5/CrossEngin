@@ -157,9 +157,7 @@ function snapshotIdentity(row: Record<string, unknown>): string | null {
   return textIdentity(row, "snapshot_id");
 }
 
-function rowToRecord(
-  row: Record<string, unknown>,
-): DrReadinessSnapshotRecord {
+function rowToRecord(row: Record<string, unknown>): DrReadinessSnapshotRecord {
   return DrReadinessSnapshotRecordSchema.parse({
     snapshotId: asString(row["snapshot_id"]),
     tenantId: asNullableString(row["tenant_id"]),

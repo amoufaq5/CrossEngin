@@ -336,7 +336,8 @@ export function formatDeadlineFinding(finding: DeadlineFinding): string {
   const facts = DEADLINE_STANDING_FACTS[a.standing];
   const days = (ms: number): string => Math.round(Math.abs(ms) / 86_400_000).toString();
   const where = `request ${finding.requestId} (tenant ${finding.tenantId}, status ${a.status})`;
-  const deadline = a.extendedAt === null ? a.deadlineAt : `${a.deadlineAt}, extended ${a.extendedAt}`;
+  const deadline =
+    a.extendedAt === null ? a.deadlineAt : `${a.deadlineAt}, extended ${a.extendedAt}`;
   if (a.msPastDeadline === null) {
     // Two standings land here and the data separates them, not their names: a deadline this runtime
     // cannot read (ADR-0477's `deadline_unstated`) and an answer instant the record does not state.
@@ -715,9 +716,7 @@ export class DeletionReconciler {
       return null;
     } catch (err) {
       if (!(err instanceof DeletionRequestCommittedUnreadable)) throw err;
-      return (
-        `recorded '${err.committedStatus}'; the request row cannot be read back: ${err.parseMessage}`
-      );
+      return `recorded '${err.committedStatus}'; the request row cannot be read back: ${err.parseMessage}`;
     }
   }
 
@@ -738,7 +737,8 @@ export class DeletionReconciler {
     // status write's row could be read back, and that ordering is the whole of why `applyStatus`
     // returns a note instead of throwing: the `completed` write committed, so the retire is still
     // owed, and the throw used to land exactly between the two.
-    const retired = this.opts.retire === undefined ? null : await this.retireQuietly(request.tenantId);
+    const retired =
+      this.opts.retire === undefined ? null : await this.retireQuietly(request.tenantId);
     return {
       ...assessed,
       applied: true,
@@ -1011,8 +1011,7 @@ export class DeletionReconciler {
       // Over every row the page held, readable or not. A page shorter than the limit is the end of
       // the table, not a boundary — and the cursor comes from the store, because the last row of a
       // page may be the refused one and the records then do not reach it.
-      nextAfterTombstoneId:
-        page.rowsRead < limit ? null : page.lastTombstoneId,
+      nextAfterTombstoneId: page.rowsRead < limit ? null : page.lastTombstoneId,
     };
   }
 
@@ -1266,7 +1265,10 @@ export async function pendingDeletionRequests(
   store: Pick<PostgresDeletionRequestStore, "unanswered">,
   opts: { readonly now: Date; readonly warningDays?: number; readonly limit?: number },
 ): Promise<PendingDeletionPage> {
-  const bounded = Math.max(1, Math.min(500, Math.trunc(opts.limit ?? DEFAULT_DEADLINE_AUDIT_LIMIT)));
+  const bounded = Math.max(
+    1,
+    Math.min(500, Math.trunc(opts.limit ?? DEFAULT_DEADLINE_AUDIT_LIMIT)),
+  );
   const warningDays = opts.warningDays ?? DEFAULT_DEADLINE_WARNING_DAYS;
   const page = await store.unanswered(bounded);
   return {

@@ -142,11 +142,7 @@ function throwUnless(condition: boolean, message: string): void {
  *   happens **in the planner**, which filters `stored` on `s.tenantId === proposed.tenantId` before
  *   deciding, and in `updateRow`'s own predicate.
  */
-export {
-  scopeFilter,
-  scopeFilterWithPlatform,
-  type ScopeFilter,
-} from "@crossengin/kernel-pg";
+export { scopeFilter, scopeFilterWithPlatform, type ScopeFilter } from "@crossengin/kernel-pg";
 
 /** Delegates to the shared guard — same regex, same message. */
 export function assertTenantId(tenantId: string): void {
@@ -331,9 +327,7 @@ export function rowToWorkflowDefinition(row: Record<string, unknown>): WorkflowD
  * after it was published compares *unequal* to the definition that produced it, instead of matching
  * a digest somebody could have edited alongside it.
  */
-export function summarizeDefinition(
-  definition: WorkflowDefinition,
-): StoredDefinitionSummary {
+export function summarizeDefinition(definition: WorkflowDefinition): StoredDefinitionSummary {
   return {
     id: definition.id,
     tenantId: definition.tenantId,
@@ -571,9 +565,7 @@ export class PostgresWorkflowDefinitionStore {
     definitionKey: string,
     tenantId: string | null = null,
   ): Promise<RowRead<StoredDefinitionSummary>> {
-    return this.scoped(tenantId, (tx, scopeOf) =>
-      this.summariesForKey(tx, definitionKey, scopeOf),
-    );
+    return this.scoped(tenantId, (tx, scopeOf) => this.summariesForKey(tx, definitionKey, scopeOf));
   }
 
   /**
@@ -646,9 +638,7 @@ export class PostgresWorkflowDefinitionStore {
     });
   }
 
-  private firstDefinition(
-    rows: readonly Record<string, unknown>[],
-  ): WorkflowDefinition | null {
+  private firstDefinition(rows: readonly Record<string, unknown>[]): WorkflowDefinition | null {
     const row = rows[0];
     if (row === undefined) return null;
     const definition = rowToWorkflowDefinition(row);
@@ -749,10 +739,7 @@ export class PostgresWorkflowDefinitionStore {
     return row.id;
   }
 
-  private async insertRow(
-    tx: PgConnection,
-    definition: WorkflowDefinition,
-  ): Promise<string> {
+  private async insertRow(tx: PgConnection, definition: WorkflowDefinition): Promise<string> {
     const result = await tx.query<{ id: string }>(
       `INSERT INTO ${this.schema}.${TABLE} (${WORKFLOW_DEFINITION_COLUMNS})
        VALUES (${this.placeholders})
@@ -798,8 +785,7 @@ export class PostgresWorkflowDefinitionStore {
       definition.status === "published" && definition.publishedBy !== null
         ? ` AND created_by <> $${this.guardParam}`
         : "";
-    const guarded =
-      fourEyes === "" ? [...values] : [...values, definition.publishedBy];
+    const guarded = fourEyes === "" ? [...values] : [...values, definition.publishedBy];
     // **Strict, where the publish *lookups* are inclusive**, and that is not a contradiction: the
     // lookups answer questions about rows this write may never touch (`definition_id_reused`,
     // `key_shadows_platform_definition`), while the statement must reach only its own scope.

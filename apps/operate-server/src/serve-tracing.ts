@@ -6,7 +6,11 @@ import {
   resolveOtlpTracesUrl,
   type OtlpExporterStats,
 } from "./otlp-exporter.js";
-import { RequestTracing, installTraceFetchPropagation, installTraceLogContext } from "./trace-context.js";
+import {
+  RequestTracing,
+  installTraceFetchPropagation,
+  installTraceLogContext,
+} from "./trace-context.js";
 
 /**
  * What `serve()` holds for tracing (ADR-0603): the request tracing, the exporter when one is
@@ -49,8 +53,15 @@ export function startServeTracing(input: StartServeTracingInput): ServeTracing {
       onError: (message) => console.warn(`[trace] span export failed: ${message}`),
     });
     exporter.start();
-    lines.push({ level: "info", text: `[trace] ${formatOtlpExporter(url, source, Object.keys(headers).length)}` });
-    if (url.protocol === "http:" && !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, "")) && source !== null) {
+    lines.push({
+      level: "info",
+      text: `[trace] ${formatOtlpExporter(url, source, Object.keys(headers).length)}`,
+    });
+    if (
+      url.protocol === "http:" &&
+      !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, "")) &&
+      source !== null
+    ) {
       lines.push({
         level: "warn",
         text:

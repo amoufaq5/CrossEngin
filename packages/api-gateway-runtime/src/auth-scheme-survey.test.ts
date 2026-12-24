@@ -151,7 +151,9 @@ describe("formatAuthSchemeSurvey", () => {
    */
   it("names a served scheme whose verifier is not configured", () => {
     const line = formatAuthSchemeSurvey(API_KEY_ONLY, "https");
-    expect(line).toContain("bearer_jwt is served by this binary and has no JWKS verifier configured");
+    expect(line).toContain(
+      "bearer_jwt is served by this binary and has no JWKS verifier configured",
+    );
   });
 
   /**
@@ -166,7 +168,9 @@ describe("formatAuthSchemeSurvey", () => {
    */
   it("names the right missing fact per scheme, with no plural-subject clause", () => {
     const line = formatAuthSchemeSurvey(NEITHER, "https");
-    expect(line).toContain("bearer_jwt is served by this binary and has no JWKS verifier configured");
+    expect(line).toContain(
+      "bearer_jwt is served by this binary and has no JWKS verifier configured",
+    );
     expect(line).toContain(
       "api_key_header is served by this binary and has no opaque-token lookup configured",
     );
@@ -279,15 +283,20 @@ describe("formatAuthSchemeSurvey", () => {
     );
     expect(formatAuthSchemeSurvey(ALL, "https")).toContain("api_key_query and basic");
     expect(
-      formatAuthSchemeSurvey({
-        jwtVerifierConfigured: true,
-        opaqueLookupConfigured: true,
-        hmacKeyLookupConfigured: false,
-        mtlsClientLookupConfigured: false,
-      }, "https"),
+      formatAuthSchemeSurvey(
+        {
+          jwtVerifierConfigured: true,
+          opaqueLookupConfigured: true,
+          hmacKeyLookupConfigured: false,
+          mtlsClientLookupConfigured: false,
+        },
+        "https",
+      ),
     ).toContain("serving bearer_jwt and api_key_header");
     // And the one-member form, which the indistinguishable clause is now the only user of.
-    expect(formatAuthSchemeSurvey(ALL, "https")).toContain("bearer_opaque names no position on the wire");
+    expect(formatAuthSchemeSurvey(ALL, "https")).toContain(
+      "bearer_opaque names no position on the wire",
+    );
     expect(formatAuthSchemeSurvey(ALL, "https")).toContain("a request in it is refused");
   });
 });

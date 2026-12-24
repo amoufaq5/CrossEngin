@@ -79,10 +79,7 @@ function stubSender(
   return { channel, provider: "webhook_http", send };
 }
 
-const HANGING_SENDER = stubSender(
-  "webhook",
-  () => new Promise<SendResult>(() => undefined),
-);
+const HANGING_SENDER = stubSender("webhook", () => new Promise<SendResult>(() => undefined));
 
 describe("module constants", () => {
   it("declares a ten-second default send budget", () => {
@@ -218,9 +215,7 @@ describe("unroutedResult", () => {
   // Retryable buys the drain's backoff ladder and no more: the delivery is recorded `dropped` once it
   // is spent (delivery-drain.test.ts walks it), so a sender configured after that delivers nothing.
   it("is a retryable outcome", () => {
-    expect(RETRYABLE_DELIVERY_OUTCOMES.has(unroutedResult("sms").outcome)).toBe(
-      true,
-    );
+    expect(RETRYABLE_DELIVERY_OUTCOMES.has(unroutedResult("sms").outcome)).toBe(true);
   });
 
   it("carries a real provider kind and no delivery metadata", () => {
@@ -244,12 +239,7 @@ describe("unroutedResult", () => {
 describe("sendWithTimeout", () => {
   it("passes a successful result straight through", async () => {
     const timer = new FakeTimer();
-    const result = await sendWithTimeout(
-      new InAppSender(),
-      IN_APP_REQUEST,
-      50,
-      timer,
-    );
+    const result = await sendWithTimeout(new InAppSender(), IN_APP_REQUEST, 50, timer);
     expect(result.outcome).toBe("delivered");
     expect(result.providerMessageId).toBe(DISPATCH_ID);
   });
@@ -269,12 +259,7 @@ describe("sendWithTimeout", () => {
 
   it("falls back to the default budget", async () => {
     const timer = new FakeTimer();
-    await sendWithTimeout(
-      new InAppSender(),
-      IN_APP_REQUEST,
-      undefined,
-      timer,
-    );
+    await sendWithTimeout(new InAppSender(), IN_APP_REQUEST, undefined, timer);
     expect(timer.scheduled[0]?.ms).toBe(DEFAULT_SEND_TIMEOUT_MS);
   });
 
@@ -317,12 +302,7 @@ describe("sendWithTimeout", () => {
           release = resolve;
         }),
     );
-    const pending = sendWithTimeout(
-      late,
-      { ...IN_APP_REQUEST, channel: "webhook" },
-      75,
-      timer,
-    );
+    const pending = sendWithTimeout(late, { ...IN_APP_REQUEST, channel: "webhook" }, 75, timer);
     timer.fireAll();
     release({ ...unroutedResult("webhook"), outcome: "delivered" });
     expect((await pending).errorCode).toBe(SEND_TIMEOUT_ERROR_CODE);
@@ -391,7 +371,6 @@ describe("sendWithTimeout", () => {
     );
     expect(result.errorMessage).toBe("socket closed");
   });
-
 });
 
 describe("every producible SendResult", () => {
@@ -414,12 +393,7 @@ describe("every producible SendResult", () => {
       await new InAppSender().send({ ...IN_APP_REQUEST, channel: "sms" }),
       unroutedResult("email"),
       unroutedResult("sms"),
-      await sendWithTimeout(
-        thrower,
-        { ...IN_APP_REQUEST, channel: "webhook" },
-        10,
-        timer,
-      ),
+      await sendWithTimeout(thrower, { ...IN_APP_REQUEST, channel: "webhook" }, 10, timer),
       await hung,
     ];
 
@@ -445,9 +419,17 @@ describe("dispatchContentOf", () => {
   it("carries a well-formed sender and headers through, and drops malformed ones", () => {
     const sender = { fromName: "Acme", replyTo: null };
     const headers = [{ name: "List-Unsubscribe", value: "<https://c.test/account/notifications>" }];
-    expect(dispatchContentOf({ content: { ...content, sender, headers } })).toEqual({ ...content, sender, headers });
-    expect(dispatchContentOf({ content: { ...content, sender: { fromName: 1, replyTo: null } } })).toEqual(content);
-    expect(dispatchContentOf({ content: { ...content, headers: [{ name: "X" }] } })).toEqual(content);
+    expect(dispatchContentOf({ content: { ...content, sender, headers } })).toEqual({
+      ...content,
+      sender,
+      headers,
+    });
+    expect(
+      dispatchContentOf({ content: { ...content, sender: { fromName: 1, replyTo: null } } }),
+    ).toEqual(content);
+    expect(dispatchContentOf({ content: { ...content, headers: [{ name: "X" }] } })).toEqual(
+      content,
+    );
   });
 
   it("answers null for a request carrying no content or a malformed one", () => {

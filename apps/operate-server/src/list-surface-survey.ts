@@ -140,7 +140,10 @@ export function surveyListSurfaces(manifest: Manifest, storeKind: StoreKind): Li
       // inexpressible the group collapses, `?q` would have matched every row, and the store refuses
       // — which belongs under `surfaces_refused` and not here.
       const inexpressibleSearch = config.searchableFields.filter((f) => classified.has(f));
-      if (inexpressibleSearch.length > 0 && inexpressibleSearch.length < config.searchableFields.length) {
+      if (
+        inexpressibleSearch.length > 0 &&
+        inexpressibleSearch.length < config.searchableFields.length
+      ) {
         narrowed.push(entity.name);
       }
     }

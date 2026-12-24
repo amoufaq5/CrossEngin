@@ -156,7 +156,11 @@ import {
   type MultiTenantSweepReport,
 } from "./link-sweep.js";
 import { formatUnevidencedAxes, formatUnreadableEvidenceAxes } from "@crossengin/dr-runtime";
-import { DrReplayer, PostgresDrDrillStore, PostgresDrFailoverStore } from "@crossengin/dr-runtime-pg";
+import {
+  DrReplayer,
+  PostgresDrDrillStore,
+  PostgresDrFailoverStore,
+} from "@crossengin/dr-runtime-pg";
 import {
   PostgresSloEnforcementActionStore,
   SloEnforcementReplayer,
@@ -290,7 +294,11 @@ import {
   type SensitiveFieldDeclaration,
 } from "./sensitive-field-policy.js";
 import { formatAdminGrant, formatPackAdminGrant } from "./admin-grant.js";
-import { formatTenantManifestSurvey, servedFromOf, surveyTenantManifest } from "./tenant-manifest-survey.js";
+import {
+  formatTenantManifestSurvey,
+  servedFromOf,
+  surveyTenantManifest,
+} from "./tenant-manifest-survey.js";
 import { readFlagJsonFile } from "./flag-json-file.js";
 import { formatModuleBillingSurvey } from "./module-billing.js";
 import { wireModuleBilling } from "./module-billing-wiring.js";
@@ -364,7 +372,11 @@ import {
 import { DeliveryScheduler } from "./delivery-scheduler.js";
 import { PostgresDeliveryStore } from "./delivery-store.js";
 import { PostgresRecipientResolver } from "./recipient-resolver.js";
-import { buildSenderRegistryFromEnv, deliverableChannels, formatProviderSelections } from "./delivery-senders-env.js";
+import {
+  buildSenderRegistryFromEnv,
+  deliverableChannels,
+  formatProviderSelections,
+} from "./delivery-senders-env.js";
 import {
   formatNotificationChannelSurvey,
   surveyNotificationChannels,
@@ -380,7 +392,11 @@ import { PostgresSuppressionStore } from "./suppression-store.js";
 import { PostgresDigestStore } from "./digest-store.js";
 import { PostgresTemplateStore } from "./template-store.js";
 import { templateContentSource } from "./delivery-content.js";
-import { builtinFirst, builtinNoticeContent, senderIdentityFrom } from "./builtin-notice-content.js";
+import {
+  builtinFirst,
+  builtinNoticeContent,
+  senderIdentityFrom,
+} from "./builtin-notice-content.js";
 import { buildChannelCopyPlanner } from "./notification-channel-copies.js";
 import { PostgresAuditEmitter, auditActor, auditEntry } from "./audit-log-store.js";
 import { AmbientTransactions } from "./ambient-transaction.js";
@@ -393,9 +409,16 @@ import {
   SUBJECT_ACCESS_SWEEP_EVERY_MS,
   formatSubjectAccessDeadlineFinding,
 } from "./subject-access-deadline-sweep.js";
-import { buildSubjectAccessSupplements, PostgresSubjectAccessSupplementReads } from "./subject-access-supplements.js";
+import {
+  buildSubjectAccessSupplements,
+  PostgresSubjectAccessSupplementReads,
+} from "./subject-access-supplements.js";
 import { formatTenantSchemaRefusal } from "./tenant-schema-refusal-log.js";
-import { buildLoginAuditRecorder, buildOidcLoginAuditRecorder, buildSamlLoginAuditRecorder } from "./login-audit.js";
+import {
+  buildLoginAuditRecorder,
+  buildOidcLoginAuditRecorder,
+  buildSamlLoginAuditRecorder,
+} from "./login-audit.js";
 import {
   TENANT_SCOPE_DENIED_OPERATION,
   TENANT_SCOPE_GRANTED_OPERATION,
@@ -464,11 +487,7 @@ import {
   stripeRequirementRefusal,
   stripeUnusedSecretWarnings,
 } from "./stripe-secret-source.js";
-import {
-  buildHealthInterceptor,
-  buildPostgresReadinessCheck,
-  HEALTH_PATHS,
-} from "./health.js";
+import { buildHealthInterceptor, buildPostgresReadinessCheck, HEALTH_PATHS } from "./health.js";
 import {
   coverageFromMountedSurfaces,
   servedSurface,
@@ -494,7 +513,11 @@ import {
   defaultLoginAdmissionPolicy,
 } from "./login-admission.js";
 import { formatCredentialAuth, resolveCredentialAuth } from "./credential-auth-env.js";
-import { ensureSearchExtension, searchExtensionLine, searchReachTable } from "@crossengin/operate-runtime-pg";
+import {
+  ensureSearchExtension,
+  searchExtensionLine,
+  searchReachTable,
+} from "@crossengin/operate-runtime-pg";
 import {
   ensureDeclaredIndexes,
   formatDeclaredIndexPlan,
@@ -519,7 +542,12 @@ import { formatOidcLogin, resolveOidcLogin } from "./oidc-env.js";
 import { buildOidcLoginInterceptor, isOidcPath, OIDC_CALLBACK_PATH } from "./oidc-login-route.js";
 import { PostgresOidcProviderStore } from "./oidc-provider-store.js";
 import { buildSamlAdminRoutes } from "./saml-admin-routes.js";
-import { formatSamlKeySealing, formatSamlLogin, resolveSamlKeySealing, resolveSamlServiceProvider } from "./saml-env.js";
+import {
+  formatSamlKeySealing,
+  formatSamlLogin,
+  resolveSamlKeySealing,
+  resolveSamlServiceProvider,
+} from "./saml-env.js";
 import { buildSamlLogoutRoutes } from "./saml-logout-route.js";
 import { buildSamlLoginInterceptor, isSamlPath, SAML_ACS_PATH } from "./saml-login-route.js";
 import { PostgresSamlProviderStore } from "./saml-provider-store.js";
@@ -546,10 +574,18 @@ import {
   cvStorageFromFileService,
   isCareersSubmissionPath,
 } from "./careers.js";
-import { careersWithdrawalLink, signConsentWithdrawalToken, verifyConsentWithdrawalToken } from "./careers-consent.js";
+import {
+  careersWithdrawalLink,
+  signConsentWithdrawalToken,
+  verifyConsentWithdrawalToken,
+} from "./careers-consent.js";
 import { applicantNoticeEffect } from "./applicant-notice-effect.js";
 import { payslipNoticeEffect } from "./payslip-notice-effect.js";
-import { APPLICANT_WITHHELD_CODES, applicantAddressOf, interviewPlaceOf } from "./applicant-notices.js";
+import {
+  APPLICANT_WITHHELD_CODES,
+  applicantAddressOf,
+  interviewPlaceOf,
+} from "./applicant-notices.js";
 import {
   buildApplicationReceivedDispatches,
   formatCareersFollowUp,
@@ -616,7 +652,10 @@ import {
   tenantSchemaDroppable,
 } from "./deletion-owner-connection.js";
 import { ensureTenantServing } from "./tenant-schema-privilege.js";
-import { formatLeftoverTenantSchemas, surveyLeftoverTenantSchemas } from "./tenant-schema-leftovers.js";
+import {
+  formatLeftoverTenantSchemas,
+  surveyLeftoverTenantSchemas,
+} from "./tenant-schema-leftovers.js";
 import {
   adoptProvisionedTenantSchemaOwner,
   formatTenantSchemaOwner,
@@ -686,7 +725,11 @@ import {
 } from "./platform-users.js";
 import { formatUserFkReadiness, surveyUserFkReadiness } from "./user-fk-readiness.js";
 import { buildIncidentRoutes } from "./incident-routes.js";
-import { buildIntegrations, formatIntegrations, producedPlatformEventsFor } from "./integrations-wiring.js";
+import {
+  buildIntegrations,
+  formatIntegrations,
+  producedPlatformEventsFor,
+} from "./integrations-wiring.js";
 import { buildIntegrationRoutes } from "./integrations-routes.js";
 import { MESSAGE_SENDER_SECRET_VAR, resolveMessageSenderSecret } from "./message-sender-model.js";
 import { SesIdentityClient, TwilioAccountChecker } from "./message-sender-providers.js";
@@ -734,7 +777,12 @@ import {
   pendingDeletionAdmissionMessage,
 } from "./pending-deletion-admission.js";
 import { PostgresTenantManifestStore, manifestSummary } from "./tenant-manifests.js";
-import { buildDesignDesigner, buildDesignProviderFromEnv, designParentPackOf, DEFAULT_DESIGN_MAX_TOKENS } from "./ai-design.js";
+import {
+  buildDesignDesigner,
+  buildDesignProviderFromEnv,
+  designParentPackOf,
+  DEFAULT_DESIGN_MAX_TOKENS,
+} from "./ai-design.js";
 import {
   formatAiTenantPseudonym,
   resolveAiTenantPseudonymSource,
@@ -752,7 +800,11 @@ import { buildDesignNarrativeRoutes, formatDesignNarrative } from "./design-chan
 import { reviewerChangeSummary, tenantChangeSummary } from "./design-change-summary.js";
 import { buildRecordQueryRoutes } from "./record-query-routes.js";
 import { buildAnomalyNarrator } from "./anomaly-narrative.js";
-import { DEFAULT_UNUSUAL_ENTRIES_CEILING, type UnusualEntriesNarrator, type UnusualEntriesOptions } from "@crossengin/operate-runtime";
+import {
+  DEFAULT_UNUSUAL_ENTRIES_CEILING,
+  type UnusualEntriesNarrator,
+  type UnusualEntriesOptions,
+} from "@crossengin/operate-runtime";
 import { buildRefusalExplanationRoutes } from "./refusal-explanation-route.js";
 import { buildImportMappingAssist } from "./import-mapping-assist.js";
 import type { ImportMappingAssist, RecordImportOptions } from "@crossengin/operate-runtime";
@@ -787,11 +839,22 @@ import {
 import { buildIndustryPackService, type IndustryPackService } from "./industry-pack-service.js";
 import { buildIndustryPackRoutes } from "./industry-pack-routes.js";
 import { buildTenantServingResolver, type TenantServingResolver } from "./tenant-serving.js";
-import { AiModelPriceInvalid, decideAiDesignPricing, parseDeclaredModelPrice } from "./ai-design-pricing.js";
-import { buildAiProviderResidencyGate, formatAiProviderResidency } from "./ai-provider-residency.js";
+import {
+  AiModelPriceInvalid,
+  decideAiDesignPricing,
+  parseDeclaredModelPrice,
+} from "./ai-design-pricing.js";
+import {
+  buildAiProviderResidencyGate,
+  formatAiProviderResidency,
+} from "./ai-provider-residency.js";
 import { PostgresDesignJobStore } from "./design-jobs.js";
 import { PostgresDesignReviewStore } from "./design-review-store.js";
-import { buildDesignReviewRoutes, diffFragment, formatFourEyesLine } from "./design-review-routes.js";
+import {
+  buildDesignReviewRoutes,
+  diffFragment,
+  formatFourEyesLine,
+} from "./design-review-routes.js";
 import { buildIntegrityVerdictRoutes } from "./integrity-verdict-routes.js";
 import { buildJobCancelRoutes } from "./job-cancel-routes.js";
 import {
@@ -913,9 +976,19 @@ import {
 } from "./metrics-listener.js";
 import { QueueGaugeScheduler } from "./metrics-queue-reader.js";
 import { startServeTracing } from "./serve-tracing.js";
-import { TRACEPARENT_HEADER, TRACERESPONSE_HEADER, traceOutboundSender, type RequestTracing } from "./trace-context.js";
+import {
+  TRACEPARENT_HEADER,
+  TRACERESPONSE_HEADER,
+  traceOutboundSender,
+  type RequestTracing,
+} from "./trace-context.js";
 import { OPERATE_SERVER_VERSION } from "./version.js";
-import { JobScheduler, PostgresTenantSource, StaticTenantSource, type TenantSource } from "./scheduler.js";
+import {
+  JobScheduler,
+  PostgresTenantSource,
+  StaticTenantSource,
+  type TenantSource,
+} from "./scheduler.js";
 import { PostgresEntityEventSink } from "./entity-events.js";
 import { buildSloEnforcement, loadSloConfig } from "./slo-config.js";
 import { formatSloRollbackSurvey, surveySloRollbacks } from "./slo-rollback-survey.js";
@@ -942,10 +1015,7 @@ import {
   loadCertificationConfig,
   type CertificationLifecycle,
 } from "./certification.js";
-import {
-  IntegrityEscalator,
-  formatIntegrityEscalation,
-} from "./integrity-escalation.js";
+import { IntegrityEscalator, formatIntegrityEscalation } from "./integrity-escalation.js";
 import {
   DEFAULT_INTEGRITY_PROOF_CONFIG,
   buildIntegrityProofLifecycle,
@@ -1070,7 +1140,12 @@ import {
   subscriptionCoverageWarrantsWarning,
   surveySubscriptionCoverage,
 } from "./entitlement-survey.js";
-import { isUnservableJobVerdict, surveyManifestJobs, type JobDeclaration, type JobProducer } from "@crossengin/jobs";
+import {
+  isUnservableJobVerdict,
+  surveyManifestJobs,
+  type JobDeclaration,
+  type JobProducer,
+} from "@crossengin/jobs";
 
 function firstHeader(v: string | readonly string[] | undefined): string | undefined {
   return v === undefined ? undefined : Array.isArray(v) ? v[0] : (v as string);
@@ -1078,7 +1153,11 @@ function firstHeader(v: string | readonly string[] | undefined): string | undefi
 
 function jsonRaw(status: number, body: unknown): RawHttpResponse {
   const bytes = new TextEncoder().encode(JSON.stringify(body));
-  return { status, headers: { "content-type": "application/json", "content-length": bytes.byteLength.toString() }, body: bytes };
+  return {
+    status,
+    headers: { "content-type": "application/json", "content-length": bytes.byteLength.toString() },
+    body: bytes,
+  };
 }
 
 /** The slice of Node's `IncomingMessage` the adapter reads. */
@@ -1196,7 +1275,12 @@ export function createNodeRequestListener(
         onUnreportedServerError: logServerError,
       });
       const finalized =
-        span === null ? outer : { ...outer, headers: { ...outer.headers, [TRACERESPONSE_HEADER]: span.responseHeader } };
+        span === null
+          ? outer
+          : {
+              ...outer,
+              headers: { ...outer.headers, [TRACERESPONSE_HEADER]: span.responseHeader },
+            };
       observation?.end(finalized.status);
       span?.end(req.method ?? "GET", finalized.status);
       return finalized;
@@ -1269,7 +1353,8 @@ async function resolveJwtConfig(
   }
   if (options.jwksFile !== null) {
     const parsed = await readFlagJsonFile("--jwks-file", options.jwksFile);
-    if (!Array.isArray(parsed)) throw new Error(`--jwks-file must be a JSON array of {kid, publicKeyBase64}`);
+    if (!Array.isArray(parsed))
+      throw new Error(`--jwks-file must be a JSON array of {kid, publicKeyBase64}`);
     for (const k of parsed as JwksKeySpec[]) {
       if (typeof k.kid !== "string" || typeof k.publicKeyBase64 !== "string") {
         throw new Error(`--jwks-file entries must be {kid, publicKeyBase64}`);
@@ -1369,7 +1454,9 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     options.store === "pg-columns" &&
     rawSecret.trim().length > 0;
   const derivedColumnKey =
-    phiDecision.verdict === "encrypted" || keptForIndustryPacks ? buildColumnKeySource(rawSecret) : undefined;
+    phiDecision.verdict === "encrypted" || keptForIndustryPacks
+      ? buildColumnKeySource(rawSecret)
+      : undefined;
   if (keptForIndustryPacks) {
     console.info(
       `[phi] ${COLUMN_ENCRYPTION_SECRET_VAR} is kept for industry packs: a company given one that declares ` +
@@ -1478,7 +1565,8 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
       if (line.level === "info") console.info(`[phi] ${line.text}`);
       else if (line.level === "warn") console.warn(`[phi] ${line.text}`);
     }
-    if (keyConsistency.verdict === "refuse") throw new ColumnKeyConfigurationRefused(keyConsistency);
+    if (keyConsistency.verdict === "refuse")
+      throw new ColumnKeyConfigurationRefused(keyConsistency);
   }
   let columnConn: PgConnection = conn;
   const columnKey = ((): ColumnEncryptionKeySource | undefined => {
@@ -1557,7 +1645,10 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   // reference picker's typeahead showed an empty dropdown. Provisioned here rather than in either
   // store because the dependency belongs to the query builder they share, which is the level at
   // which attaching it to one store's DDL is what made it absent from the other.
-  const searchExt = await ensureSearchExtension(conn, searchReachTable(options.store, manifest, options.schema));
+  const searchExt = await ensureSearchExtension(
+    conn,
+    searchReachTable(options.store, manifest, options.schema),
+  );
   console.info(searchExtensionLine(searchExt, options.store));
   if (options.store === "pg-columns") {
     // What the applying arm's unique-index build refused, so the enforcement line below counts it
@@ -1588,7 +1679,9 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     console.info(`[indexes] ${formatDeclaredIndexPlan("pg-columns", store.declaredIndexPlan())}`);
     if (ensured.mode === "verified") {
       // Nothing on this arm builds them, so their presence is the one thing to report.
-      const lookups = await ensureDeclaredIndexes(columnConn, store.declaredIndexPlan().indexes, { build: false });
+      const lookups = await ensureDeclaredIndexes(columnConn, store.declaredIndexPlan().indexes, {
+        build: false,
+      });
       console.info(
         `[indexes] ${formatDeclaredIndexResults(lookups, "run `operate-server column-schema` as the schema's owner to build them")}`,
       );
@@ -1641,15 +1734,23 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
   const deploymentPlan = store.integrityPlan() ?? emptyIntegrityPlan();
   const allIndexes = await ensureDocumentUniqueIndexes(
     conn,
-    { ...deploymentPlan, uniqueIndexes: [...deploymentPlan.uniqueIndexes, ...packIndexPlan.indexes] },
+    {
+      ...deploymentPlan,
+      uniqueIndexes: [...deploymentPlan.uniqueIndexes, ...packIndexPlan.indexes],
+    },
     options.schema ?? "meta",
     new Set((store.lookupIndexPlan()?.indexes ?? []).map((i) => i.name)),
   );
   const packNames = packUniqueIndexNames(packIndexPlan);
-  const indexes = { ...allIndexes, results: allIndexes.results.filter((r) => !packNames.has(r.index.name)) };
+  const indexes = {
+    ...allIndexes,
+    results: allIndexes.results.filter((r) => !packNames.has(r.index.name)),
+  };
   if (options.industryPacks) {
     const enforced = new Set(
-      allIndexes.results.filter((r) => packNames.has(r.index.name) && r.outcome === "enforced").map((r) => r.index.name),
+      allIndexes.results
+        .filter((r) => packNames.has(r.index.name) && r.outcome === "enforced")
+        .map((r) => r.index.name),
     );
     for (const line of formatPackUniqueIndexes(
       packIndexPlan,
@@ -1680,7 +1781,13 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
     indexes.results.flatMap((r) =>
       r.outcome === "enforced"
         ? []
-        : [{ entity: r.index.entity, field: r.index.field, reason: DOCUMENT_UNIQUE_REFUSAL_REASON[r.outcome] }],
+        : [
+            {
+              entity: r.index.entity,
+              field: r.index.field,
+              reason: DOCUMENT_UNIQUE_REFUSAL_REASON[r.outcome],
+            },
+          ],
     ),
   );
   sayReferenceIntegrity(store, options.allowDanglingReferences);
@@ -1693,7 +1800,9 @@ async function resolveStore(options: ServeOptions, manifest: Manifest): Promise<
       `[indexes] ${formatDeclaredIndexResults(lookups, "run `operate-server document-indexes` as the table's owner to build them")}`,
     );
   }
-  const documentUniqueIndexes = allIndexes.results.filter((r) => r.outcome === "enforced").map((r) => r.index);
+  const documentUniqueIndexes = allIndexes.results
+    .filter((r) => r.outcome === "enforced")
+    .map((r) => r.index);
   return { store, allocator, settingsStore, conn, ambient, documentUniqueIndexes, poolStats };
 }
 
@@ -1911,11 +2020,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
    */
   const mtlsClientSpecs = options.mtlsClients.map(parseMtlsClientSpec);
   const mtlsClients = resolveMtlsClients(mtlsClientSpecs, options.trustedEdgeClientCert);
-  console.info(
-    `[auth] ${formatEdgeTrustSurvey(options.trustedEdgeClientCert, mtlsClients)}`,
-  );
-  const { store, allocator, settingsStore, conn, columnKey, columnConn, ambient, documentUniqueIndexes = [], poolStats } =
-    await resolveStore(options, manifest);
+  console.info(`[auth] ${formatEdgeTrustSurvey(options.trustedEdgeClientCert, mtlsClients)}`);
+  const {
+    store,
+    allocator,
+    settingsStore,
+    conn,
+    columnKey,
+    columnConn,
+    ambient,
+    documentUniqueIndexes = [],
+    poolStats,
+  } = await resolveStore(options, manifest);
   // Metrics (ADR-0597): built before any observer so the execution sink and the integrity proof can
   // feed it, and served on its own listener once the gateway's operationIds are known.
   const servingMetrics =
@@ -2166,7 +2282,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
 
   const sensitiveFieldDeclaration = {
     privilegedRoles: options.sensitiveFieldRoles,
-    privilegedRolesByClass: options.sensitiveFieldClasses as SensitiveFieldDeclaration["privilegedRolesByClass"],
+    privilegedRolesByClass:
+      options.sensitiveFieldClasses as SensitiveFieldDeclaration["privilegedRolesByClass"],
   } satisfies SensitiveFieldDeclaration;
   const sensitivePolicyForEntity = buildSensitiveFieldPolicy(sensitiveFieldDeclaration);
   const writeMaskMode: WriteMaskMode = options.classifiedWriteMask ? "classified" : "explicit_only";
@@ -2243,7 +2360,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   else console.info(adminGrant.message);
   // H-14: stock accounting refuses writes a deployment made before it (a shipment below zero, a bill
   // billing past what was received), so it is announced with the tenant settings that relax it.
-  console.info(formatInventoryAccounting(inventoryShape(manifest), inventoryPostsToLedger(manifest)));
+  console.info(
+    formatInventoryAccounting(inventoryShape(manifest), inventoryPostsToLedger(manifest)),
+  );
   const apiKeys = apiKeySource.specs.map(parseApiKeySpec);
   // M-28: an api-key token is the whole credential, so a short or low-variety one is a guessable
   // one. Refused at boot rather than served, with a named hatch: a deployment running a weak key
@@ -2298,11 +2417,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // One directory per process, shared by the sign-in routes and the configuration route, so a
   // discovery document fetched to validate a PUT is the one the next sign-in uses.
   const oidcIssuers =
-    oidcLogin?.ok === true ? new OidcIssuerDirectory({ fetch: (url, init) => fetch(url, init) }) : null;
+    oidcLogin?.ok === true
+      ? new OidcIssuerDirectory({ fetch: (url, init) => fetch(url, init) })
+      : null;
   // SAML single sign-on (ADR-0576), refused at boot for OIDC's reason when its base URL cannot be
   // served. The CLI already refused `--saml-sso` without `--credential-login` and the base URL.
   const samlSp =
-    options.samlSso && options.samlSpBaseUrl !== null ? resolveSamlServiceProvider(options.samlSpBaseUrl) : null;
+    options.samlSso && options.samlSpBaseUrl !== null
+      ? resolveSamlServiceProvider(options.samlSpBaseUrl)
+      : null;
   if (samlSp !== null && !samlSp.ok) {
     console.error(`[auth] saml login: refused — ${samlSp.detail}`);
     throw new Error(`--saml-sso cannot be served: ${samlSp.detail}`);
@@ -2446,7 +2569,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let deletionPipelineConn: PgConnection | undefined;
   if (
     conn !== undefined &&
-    (options.tenantErasureRoutes || options.tenantDeletionRoutes || options.deletionRunnerMs !== null)
+    (options.tenantErasureRoutes ||
+      options.tenantDeletionRoutes ||
+      options.deletionRunnerMs !== null)
   ) {
     const ownerSource = resolveDeletionOwnerConfig(parsePgEnvConfig());
     if (ownerSource.kind === "configured") {
@@ -2596,14 +2721,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // supplied so the branch a deployment with a real batch takes is the branch this
           // deployment runs, rather than one reached only from its own tests (ADR-0336's class).
           evaluateBatch: buildAbacBatchEvaluator(abacEvaluator),
-          ...(abacAttributeDirectory !== undefined ? { attributeDirectory: abacAttributeDirectory } : {}),
+          ...(abacAttributeDirectory !== undefined
+            ? { attributeDirectory: abacAttributeDirectory }
+            : {}),
         };
   // Offline subscription entitlement: verify an Ed25519 license token against the
   // licensor's public key at boot (no cloud billing call). A lapsed/expired license
   // means the gate denies (past_due keeps read access).
   let entitlementResolver: EntitlementResolver | undefined =
     options.licenseFile !== null && options.licenseKey !== null
-      ? new LicenseEntitlementResolver((await readFile(options.licenseFile, "utf8")).trim(), options.licenseKey)
+      ? new LicenseEntitlementResolver(
+          (await readFile(options.licenseFile, "utf8")).trim(),
+          options.licenseKey,
+        )
       : undefined;
   // Cloud billing: a Stripe webhook writes subscription snapshots to billing_subscriptions.
   // Signature-authenticated, so the route runs ahead of the gateway's API-key/JWT pipeline. The
@@ -2628,13 +2758,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? new PostgresPushSubscriptionStore(conn, {
           ...schemaOpt,
           onUnreadable: (row) =>
-            console.error(`[web-push] a push subscription row could not be read and was not sent to: ${row.detail}`),
+            console.error(
+              `[web-push] a push subscription row could not be read and was not sent to: ${row.detail}`,
+            ),
         })
       : undefined;
   const senderWiring = buildSenderRegistryFromEnv(process.env, {
     ...(pushSubscriptionStore !== undefined ? { webPushSubscriptions: pushSubscriptionStore } : {}),
     onPushRemoveFailed: (err) =>
-      console.error("[web-push] a subscription its push service called gone could not be removed", err),
+      console.error(
+        "[web-push] a subscription its push service called gone could not be removed",
+        err,
+      ),
   });
   // A company's own email domain and SMS sender (ADR-0587): the email and SMS senders are replaced by
   // routing ones that pick the company's sender per dispatch, wrapping the platform's. A company with
@@ -2651,7 +2786,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           const store = new PostgresMessageSenderStore(conn, schemaOpt);
           const directory = new MessageSenderDirectory(store);
           const secret = messageSenderSecret.kind === "ok" ? messageSenderSecret.secret : null;
-          const routing = installTenantRouting(senderWiring.registry, senderWiring.platform, directory, secret);
+          const routing = installTenantRouting(
+            senderWiring.registry,
+            senderWiring.platform,
+            directory,
+            secret,
+          );
           console.info(
             `[message-senders] a company's own sender: email ${routing.email ? "routed per company (its verified domain, else the platform's address)" : senderWiring.registry.for("email") !== null ? "not routed: a company's own domain needs the platform's email to go through SES, and it goes through another provider" : "not routed: this deployment sends no email"}; ` +
               `SMS ${routing.sms ? "routed per company (an assigned number or its own Twilio account, else the platform's)" : senderWiring.registry.for("sms") !== null ? "not routed: a company's own number needs the platform's SMS to go through Twilio, and it goes through another provider" : "not routed: this deployment sends no SMS"}; ` +
@@ -2730,7 +2870,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const secret = stripeWebhookSecret;
     // Optional declarative plan catalog: a webhook event resolves its record cap + features from
     // the catalog (by plan or Stripe price id), falling back to the subscription's own metadata.
-    const planLimits: PlanLimitsLookup | undefined = planCatalog !== null ? planCatalog.toLookup() : undefined;
+    const planLimits: PlanLimitsLookup | undefined =
+      planCatalog !== null ? planCatalog.toLookup() : undefined;
     mountedOutOfRegistry.add("stripe_webhook");
     webhookRoute = {
       method: "POST",
@@ -2750,11 +2891,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // billing.subscription_changed in the row's transaction; billing.invoice_* from invoice
           // events (ADR-0574). Read at request time, after `integrations` is built further down.
           ...(integrations !== null
-            ? { onSubscriptionWritten: integrations.onSubscriptionWritten, onOtherEvent: integrations.onStripeEvent }
+            ? {
+                onSubscriptionWritten: integrations.onSubscriptionWritten,
+                onOtherEvent: integrations.onStripeEvent,
+              }
             : {}),
         });
         // A change Stripe reports may move a band or the AI ceiling; recount after it lands.
-        if (result.ok && result.applied && result.written) moduleBilling?.onCompanyChanged(result.tenantId);
+        if (result.ok && result.applied && result.written)
+          moduleBilling?.onCompanyChanged(result.tenantId);
         // The pack follows the stored snapshot, not this event, so it is reconciled even when this
         // event was older than the row (ADR-0527): it then re-reads the newer answer and changes
         // nothing. Not awaited — a relocation on the column store can outlast Stripe's timeout, and
@@ -2805,7 +2950,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // manage/fix their subscription. The subscription store resolves the tenant's Stripe customer
   // id; the Stripe client (with the secret key) creates the session. Both structural.
   let billingPortal: BillingPortalWiring | undefined;
-  if (stripeApiKey !== null && options.billingPortalReturnUrl !== null && subscriptionStore !== undefined) {
+  if (
+    stripeApiKey !== null &&
+    options.billingPortalReturnUrl !== null &&
+    subscriptionStore !== undefined
+  ) {
     billingPortal = {
       customers: subscriptionStore,
       portal: new StripeClient({ apiKey: stripeApiKey, ...stripeBaseUrlOpt }),
@@ -2829,7 +2978,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   function automationNoticeStore(): PostgresNotificationStore | null {
     if (notificationStore !== null) return notificationStore;
     if (conn === undefined) return null;
-    automationNoticeStoreMemo ??= new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies });
+    automationNoticeStoreMemo ??= new PostgresNotificationStore(conn, {
+      ...schemaOpt,
+      copies: noticeCopies,
+    });
     return automationNoticeStoreMemo;
   }
   const einvoicing = options.einvoicing
@@ -2846,7 +2998,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // ── Drug track-and-trace reporting (ADR-0543) ── begin
   // Queued in the document's own transaction (ambient), so a shipment and its report commit together.
   const trackTrace = options.trackTrace
-    ? buildTrackTrace({ conn, schemaOpt, ambient, env: process.env, drainMs: options.trackTraceDrainMs })
+    ? buildTrackTrace({
+        conn,
+        schemaOpt,
+        ambient,
+        env: process.env,
+        drainMs: options.trackTraceDrainMs,
+      })
     : null;
   if (trackTrace !== null) {
     additionalWriteEffects.push(trackTrace.effect);
@@ -2860,20 +3018,33 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const bankFeeds =
     options.bankFeeds && conn !== undefined
       ? (() => {
-          const wiring = resolveBankFeedWiring({ env: process.env, consoleUrl: options.consoleUrl });
+          const wiring = resolveBankFeedWiring({
+            env: process.env,
+            consoleUrl: options.consoleUrl,
+          });
           const store = new PostgresBankFeedStore(conn, {
             ...schemaOpt,
-            onUnreadable: (row) => console.error(`[bank-feeds] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
+            onUnreadable: (row) =>
+              console.error(
+                `[bank-feeds] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`,
+              ),
           });
           const accessFor = async (
             tenantId: string,
             origin: SystemWriteOrigin,
-          ): Promise<{ kind: "access"; access: TenantEntityAccess } | { kind: "unavailable"; reason: string }> => {
+          ): Promise<
+            { kind: "access"; access: TenantEntityAccess } | { kind: "unavailable"; reason: string }
+          > => {
             const resolved = await resolveJobAccess(tenantId);
-            if (resolved.kind === "unavailable") return { kind: "unavailable", reason: resolved.reason };
+            if (resolved.kind === "unavailable")
+              return { kind: "unavailable", reason: resolved.reason };
             return {
               kind: "access",
-              access: resolved.access.forTenant(tenantId, { roles: options.jobActorRoles, origin, standing: systemWriteStanding }),
+              access: resolved.access.forTenant(tenantId, {
+                roles: options.jobActorRoles,
+                origin,
+                standing: systemWriteStanding,
+              }),
             };
           };
           const service = new BankFeedService({
@@ -2919,10 +3090,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   if (integrations !== null) {
     additionalWriteEffects.push(integrations.effect);
     console.info(
-      formatIntegrations(options.integrationsDrainMs, options.adminRoles, options.integrationsAllowLoopback, options.consoleUrl, options.integrationsRetentionDays),
+      formatIntegrations(
+        options.integrationsDrainMs,
+        options.adminRoles,
+        options.integrationsAllowLoopback,
+        options.consoleUrl,
+        options.integrationsRetentionDays,
+      ),
     );
   }
-  const userStoreOptions = integrations !== null ? { ...schemaOpt, onMembershipWritten: integrations.onMembershipWritten } : schemaOpt;
+  const userStoreOptions =
+    integrations !== null
+      ? { ...schemaOpt, onMembershipWritten: integrations.onMembershipWritten }
+      : schemaOpt;
   // ── Outbound integrations ── end
   // ── An applicant's own emails (ADR-0571) ── begin
   // Recorded in the entity write's own transaction (ambient), and only where an email can go out: a
@@ -2937,7 +3117,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ? "no_drain"
           : "mounted";
   let applicantNoticesMounted = false;
-  if (options.careers && applicantEmailsReach === "mounted" && conn !== undefined && ambient !== undefined) {
+  if (
+    options.careers &&
+    applicantEmailsReach === "mounted" &&
+    conn !== undefined &&
+    ambient !== undefined
+  ) {
     const heldAmbient = ambient;
     const applicantSettings = new PostgresSettingsStore(conn, options.schema ?? undefined);
     // Resolved per write, not here: the shared notification store is built further down, and reading
@@ -2957,7 +3142,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           settingsWithin: (tx, tenantId) => applicantSettings.getWithin(tx, tenantId),
           settings: (tenantId) => settingsStore.get(tenantId),
           currentTransaction: () => heldAmbient.current(),
-          onRecorded: (tenantId, templateId) => console.info(`[careers] tenant ${tenantId}: applicant email ${templateId} queued`),
+          onRecorded: (tenantId, templateId) =>
+            console.info(`[careers] tenant ${tenantId}: applicant email ${templateId} queued`),
         }),
       );
       applicantNoticesMounted = true;
@@ -2982,7 +3168,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           record: (dispatch) => payslipNotices().record(dispatch),
         },
         currentTransaction: () => heldAmbient.current(),
-        onRecorded: (tenantId, count) => console.info(`[payroll] tenant ${tenantId}: ${count.toString()} payslip notice(s) queued`),
+        onRecorded: (tenantId, count) =>
+          console.info(
+            `[payroll] tenant ${tenantId}: ${count.toString()} payslip notice(s) queued`,
+          ),
       }),
     );
     payslipNoticesMounted = true;
@@ -3030,7 +3219,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // What a design does to its company's jobs, judged as the job source will judge it once active
   // (ADR-0548): read by the per-tenant survey and by the design routes, so an operator and the
   // person activating the design are told one account of which of its jobs run.
-  const designJobReportFor = (designed: Manifest, parent: Manifest, lapsed: boolean): DesignJobReport =>
+  const designJobReportFor = (
+    designed: Manifest,
+    parent: Manifest,
+    lapsed: boolean,
+  ): DesignJobReport =>
     reportDesignJobs({
       manifest: designed,
       parent,
@@ -3039,7 +3232,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       handledFor: (m) => new Set(erpJobCoverageOf(m).handled),
       registered: registeredJobDeclarations,
       knownJobIds,
-      declinedFor: (m, jobId) => erpJobCoverageOf(m).declined.find((d) => d.jobId === jobId)?.reason ?? null,
+      declinedFor: (m, jobId) =>
+        erpJobCoverageOf(m).declined.find((d) => d.jobId === jobId)?.reason ?? null,
     });
   // Built once the serving resolver exists; the producers below read it through these closures, and
   // are asked only once the listener opens.
@@ -3066,7 +3260,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ),
     });
     additionalWriteEffects.push(
-      entityEventEffect({ sink, ...(options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {}) }),
+      entityEventEffect({
+        sink,
+        ...(options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {}),
+      }),
     );
   }
   // On-demand job invocation: POST /v1/meta/jobs/invoke enqueues the caller tenant's userInvoked
@@ -3088,11 +3285,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined
       ? {
           served: options.careers,
-          resolveSlug: async (tenantId) => (await new PostgresTenantStore(conn).getById(tenantId))?.slug ?? null,
+          resolveSlug: async (tenantId) =>
+            (await new PostgresTenantStore(conn).getById(tenantId))?.slug ?? null,
           withdrawalToken:
             withdrawalPepper === null
               ? null
-              : (tenantId, candidateId) => signConsentWithdrawalToken(withdrawalPepper, tenantId, candidateId),
+              : (tenantId, candidateId) =>
+                  signConsentWithdrawalToken(withdrawalPepper, tenantId, candidateId),
         }
       : undefined;
   let systemWriteStandingReader: TenantStandingReader | null = null;
@@ -3104,28 +3303,34 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     options.enableJobInvoke && conn !== undefined
       ? new PostgresJobInvoker(
           conn,
-          (tenantId) => (tenantJobs === null ? Promise.resolve([]) : tenantJobs.declaredFor(tenantId)),
+          (tenantId) =>
+            tenantJobs === null ? Promise.resolve([]) : tenantJobs.declaredFor(tenantId),
           {
-          ...schemaOpt,
-          // Per company (ADR-0541): the jobs its own served manifest runs, within what this binary serves.
-          servedJobIds: async (tenantId) => {
-            const runs = new Set(tenantJobs === null ? [] : await tenantJobs.servedIdsFor(tenantId));
-            return servedJobIdsForInvoke.filter((id) => runs.has(id));
+            ...schemaOpt,
+            // Per company (ADR-0541): the jobs its own served manifest runs, within what this binary serves.
+            servedJobIds: async (tenantId) => {
+              const runs = new Set(
+                tenantJobs === null ? [] : await tenantJobs.servedIdsFor(tenantId),
+              );
+              return servedJobIdsForInvoke.filter((id) => runs.has(id));
+            },
+            onError: (failure) =>
+              console.error(
+                `[jobs] invoke '${failure.action}' for tenant ${failure.tenantId} could not enqueue` +
+                  ` run(s) ${failure.runIds.join(", ")}; answered 503 job_queue_unavailable. ${failure.remedy}`,
+                failure.error,
+              ),
           },
-          onError: (failure) =>
-            console.error(
-              `[jobs] invoke '${failure.action}' for tenant ${failure.tenantId} could not enqueue` +
-                ` run(s) ${failure.runIds.join(", ")}; answered 503 job_queue_unavailable. ${failure.remedy}`,
-              failure.error,
-            ),
-        })
+        )
       : undefined;
   // Per-action invoke roles: the operator's --job-invoke-action-role overrides, applied by the route.
   // A job's own declared `invokeRoles` are held per company by the invoker (ADR-0554), which reads the
   // declarations the caller's company is served — so a design narrowing who may start its job is
   // honoured for that company, where the deployment's manifest alone used to be read here at boot.
   const invokeActionRoles =
-    jobInvoker !== undefined ? buildActionRoleMap(options.jobInvokeActionRoles) : new Map<string, ReadonlySet<string>>();
+    jobInvoker !== undefined
+      ? buildActionRoleMap(options.jobInvokeActionRoles)
+      : new Map<string, ReadonlySet<string>>();
   // Marketplace admin: the /v1/admin/packs routes install/list/uninstall catalog packs per tenant via
   // the persistent install engine. Enabled by --pack-catalog over a pg store (needs the conn for the
   // installation store). Packs are verified against the --pack-publisher-key registry (the CLI refuses
@@ -3138,7 +3343,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let packTenancyRevisit: PackTenancyRevisit | null = null;
   // GET /v1/meta/billing — the company's modules, bands and AI use (ADR-0525).
   if (moduleBilling !== null) extraRouteList.push(moduleBilling.summaryRoute);
-  const packPublishers = new PackPublisherRegistry(options.packPublisherKeys.map(parsePackPublisherSpec));
+  const packPublishers = new PackPublisherRegistry(
+    options.packPublisherKeys.map(parsePackPublisherSpec),
+  );
   if (options.packCatalogFile !== null && conn !== undefined) {
     const catalog = loadPackCatalog(await readFile(options.packCatalogFile, "utf8"));
     const deploymentRegion = RegionSchema.safeParse(options.region);
@@ -3148,10 +3355,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       platformVersion: options.marketplacePlatformVersion ?? OPERATE_SERVER_VERSION,
       deploymentRegion: deploymentRegion.success ? deploymentRegion.data : null,
     };
-    const liveTenants = new PostgresTenantSource(conn, { ...schemaOpt, statuses: MARKETPLACE_LIVE_TENANT_STATUSES });
+    const liveTenants = new PostgresTenantSource(conn, {
+      ...schemaOpt,
+      statuses: MARKETPLACE_LIVE_TENANT_STATUSES,
+    });
     // Said whenever the marketplace mounts (ADR-0586): the install grant is `--pack-admin-role`,
     // and like the settings grant it had no boot line, so the first signal of who holds it was a 403.
-    const packGrant = formatPackAdminGrant({ packAdminRoles: options.packAdminRoles, manifestRoleNames });
+    const packGrant = formatPackAdminGrant({
+      packAdminRoles: options.packAdminRoles,
+      manifestRoleNames,
+    });
     if (packGrant.level === "warn") console.warn(packGrant.message);
     else console.info(packGrant.message);
     console.log(
@@ -3171,11 +3384,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const catalogFindings = surveyPackCatalog(catalog, packPublishers);
     console.log(formatPackCatalogSurvey(catalog.list().length, catalogFindings));
     for (const f of catalogFindings) {
-      console.warn(`[marketplace] catalog ${f.packId}@${f.version} will be refused at install: ${f.refusal} — ${f.detail}`);
+      console.warn(
+        `[marketplace] catalog ${f.packId}@${f.version} will be refused at install: ${f.refusal} — ${f.detail}`,
+      );
     }
     extraRouteList.push(
       ...buildMarketplaceAdminRoutes({
-        engine: new PersistentMarketplaceInstallEngine(new PostgresInstallationStore(conn, schemaOpt)),
+        engine: new PersistentMarketplaceInstallEngine(
+          new PostgresInstallationStore(conn, schemaOpt),
+        ),
         store: new PostgresInstallationStore(conn, schemaOpt),
         catalog,
         publishers: packPublishers,
@@ -3214,7 +3431,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     packTenancyRevisit = new PackTenancyRevisit({
       catalog,
       tenancy: options.marketplaceTenancy,
-      ...(options.marketplaceTenancyRevisitMs !== null ? { intervalMs: options.marketplaceTenancyRevisitMs } : {}),
+      ...(options.marketplaceTenancyRevisitMs !== null
+        ? { intervalMs: options.marketplaceTenancyRevisitMs }
+        : {}),
       liveTenantIds: () => liveTenants.activeTenantIds(),
       installations: async (tenantId) => {
         const read = await installationReader.listForTenant(tenantId);
@@ -3226,8 +3445,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         return read.records;
       },
       platformAdminAudiences: (tenantIds) =>
-        findPlatformAdminAudiences(tenantIds, options.platformAdminRoles, async (tenantId, roleSlug) =>
-          (await adminAudienceResolver.resolveAudience(tenantId, { kind: "role_in_tenant", tenantId, roleSlug })).length,
+        findPlatformAdminAudiences(
+          tenantIds,
+          options.platformAdminRoles,
+          async (tenantId, roleSlug) =>
+            (
+              await adminAudienceResolver.resolveAudience(tenantId, {
+                kind: "role_in_tenant",
+                tenantId,
+                roleSlug,
+              })
+            ).length,
         ),
       // Read late: `automationNoticeStore` reaches the shared notification store, which is built below.
       notices: automationNoticeStore,
@@ -3264,7 +3492,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // was declared in Phase 1 and its own `PLATFORM_RECORD_TABLES` comment says why it matters —
   // without it nothing in the database distinguishes a tenant that was deleted from one that never
   // existed.
-  const lifecycleEvents = conn !== undefined ? new PostgresLifecycleEventStore(conn, schemaOpt) : null;
+  const lifecycleEvents =
+    conn !== undefined ? new PostgresLifecycleEventStore(conn, schemaOpt) : null;
   if (conn !== undefined) {
     // Not a refusal: ADR-0322's rule, that a surface which degrades rather than refusing has to say
     // so out loud. The trail degrades to *no record* rather than to a wrong one, so a boot line is
@@ -3363,7 +3592,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       tenantId,
       actor: {
         roles: options.jobActorRoles,
-        origin: { kind: "provisioning", operation: "starter_chart", provisioningId: by.provisioningId },
+        origin: {
+          kind: "provisioning",
+          operation: "starter_chart",
+          provisioningId: by.provisioningId,
+        },
         standing: systemWriteStanding,
       },
       settings: settingsStore,
@@ -3379,7 +3612,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // Whether the starter chart can be written at all, said before the first approval asks
     // (ADR-0480): a `--job-actor-role` this manifest does not grant LedgerAccount create refuses
     // every chart, and before this the operator learned it from the first approval's report.
-    const starterChartActor = formatStarterChartActorCapability(starterChartActorCapability(manifest, options.jobActorRoles));
+    const starterChartActor = formatStarterChartActorCapability(
+      starterChartActorCapability(manifest, options.jobActorRoles),
+    );
     if (starterChartActor.level === "warn") console.warn(starterChartActor.line);
     else console.log(starterChartActor.line);
     extraRouteList.push(
@@ -3457,8 +3692,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The refusal sentence and the boot line are **one string**, so the two cannot disagree about why
   // a deployment was refused — `formatPhiStorageDecision`'s idiom (ADR-0338) and
   // `abac-obligations.ts`' stated reason, one surface across.
-  if (auditChainResolution.kind === "refused") throw new Error(formatAuditChain(auditChainResolution));
-  if (auditChainResolution.kind === "resolved" && KEY_SOURCE_EXPOSES_A_LAYER[auditChainResolution.material.source]) {
+  if (auditChainResolution.kind === "refused")
+    throw new Error(formatAuditChain(auditChainResolution));
+  if (
+    auditChainResolution.kind === "resolved" &&
+    KEY_SOURCE_EXPOSES_A_LAYER[auditChainResolution.material.source]
+  ) {
     console.warn(`[audit-chain] ${formatAuditChain(auditChainResolution)}`);
   } else {
     console.info(`[audit-chain] ${formatAuditChain(auditChainResolution)}`);
@@ -3505,7 +3744,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         console.error(
           `[audit] ${event.operationId} on ${event.entity}${event.recordId === null ? "" : ` ${event.recordId}`}` +
             ` (tenant ${event.tenantId}) could not be recorded: ${reason} — ` +
-            (event.inTransaction ? "the write was rolled back" : "the write stands without its record"),
+            (event.inTransaction
+              ? "the write was rolled back"
+              : "the write stands without its record"),
         ),
     });
     console.info(
@@ -3524,7 +3765,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // means for every record already in the database — none of which carries a recorded creator.
   // Said here, after the trail is built, because whether a deleted or moved line counts against its
   // approver is read from that trail and the line has to say which.
-  console.info(formatSegregationOfDuties(manifest, options.segregationOfDuties, entityAudit !== null));
+  console.info(
+    formatSegregationOfDuties(manifest, options.segregationOfDuties, entityAudit !== null),
+  );
   // The GDPR Article 15/20 export (ADR-0488). `cli.ts` refuses the role without a Postgres store and
   // without `--credential-login`, so reaching a grant here means the emitter and the pepper exist;
   // the two conditions are re-read rather than asserted because a refusal elsewhere must not turn
@@ -3536,7 +3779,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The request store (ADR-0595), built with the export so both read one grant and one pepper; the
   // deadline sweep below reads it too.
   let subjectAccessRequests: PostgresSubjectAccessRequestStore | null = null;
-  if (options.subjectAccessRoles.length > 0 && auditEmitter !== null && credentialAuth?.ok === true) {
+  if (
+    options.subjectAccessRoles.length > 0 &&
+    auditEmitter !== null &&
+    credentialAuth?.ok === true
+  ) {
     const emitter = auditEmitter;
     // The Article 12(3) notice of an extension is recorded on the extension's own transaction
     // (ADR-0600), in the tenant's language read on that same transaction — a settings read on another
@@ -3545,27 +3792,36 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // otherwise no notice is recorded and the extension's 200 says so, rather than a queued claim no
     // drain will ever deliver.
     const extensionNoticesReach =
-      conn !== undefined && senderWiring.registry.channels().includes("email") && options.notificationDrainMs !== null;
+      conn !== undefined &&
+      senderWiring.registry.channels().includes("email") &&
+      options.notificationDrainMs !== null;
     subjectAccessRequests =
       conn !== undefined
         ? new PostgresSubjectAccessRequestStore(conn, {
             ...schemaOpt,
             ...(extensionNoticesReach
               ? {
-            extensionNotice: async (tx: PgConnection, notice: { tenantId: string; requestId: string; queuedAt: string }) => {
-              const store = automationNoticeStore();
-              if (store === null) throw new Error("an extension notice needs the notification store");
-              const settings = await new PostgresSettingsStore(conn, options.schema ?? undefined).getWithin(tx, notice.tenantId);
-              return store.recordWithin(
-                tx,
-                buildExtensionNoticeDispatch({
-                  tenantId: notice.tenantId,
-                  requestId: notice.requestId,
-                  locale: noticeLanguageOf(settings.defaults?.locale) ?? "en",
-                  queuedAt: notice.queuedAt,
-                }),
-              );
-            },
+                  extensionNotice: async (
+                    tx: PgConnection,
+                    notice: { tenantId: string; requestId: string; queuedAt: string },
+                  ) => {
+                    const store = automationNoticeStore();
+                    if (store === null)
+                      throw new Error("an extension notice needs the notification store");
+                    const settings = await new PostgresSettingsStore(
+                      conn,
+                      options.schema ?? undefined,
+                    ).getWithin(tx, notice.tenantId);
+                    return store.recordWithin(
+                      tx,
+                      buildExtensionNoticeDispatch({
+                        tenantId: notice.tenantId,
+                        requestId: notice.requestId,
+                        locale: noticeLanguageOf(settings.defaults?.locale) ?? "en",
+                        queuedAt: notice.queuedAt,
+                      }),
+                    );
+                  },
                 }
               : {}),
           })
@@ -3582,11 +3838,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               warningDays: DEFAULT_DEADLINE_WARNING_DAYS,
               // The controller's calendar (ADR-0600). A settings read that fails is counted in UTC and
               // said on the answer, never a refused request.
-              timeZoneFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+              timeZoneFor: async (tenantId) =>
+                (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
               queuesExtensionNotices: subjectAccessRequests.queuesExtensionNotices,
               // A person's erasure (ADR-0615): the proof is a tombstone anchored in the tenant's chain,
               // so without a chain key there is nothing to sign it with and the right is refused.
-              ...(options.subjectErasure && auditChainProducer !== null && conn !== undefined && ambient !== undefined
+              ...(options.subjectErasure &&
+              auditChainProducer !== null &&
+              conn !== undefined &&
+              ambient !== undefined
                 ? {
                     erasure: buildSubjectErasureWiring({
                       tombstones: new PostgresTombstoneStore(conn, auditChainProducer, schemaOpt),
@@ -3610,10 +3870,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   return senderIdentityFrom({
                     emailFromName: settings.notifications?.emailFromName ?? null,
                     companyName: settings.company?.name ?? null,
-                    tenantName: (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.name ?? null,
+                    tenantName:
+                      (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.name ??
+                      null,
                   }).fromName;
                 },
-                timeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+                timeZone: async (tenantId) =>
+                  (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
               },
             }),
           }
@@ -3639,7 +3902,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     if (options.subjectErasure) {
       console.info(
         subjectAccessRequests !== null && auditChainProducer !== null
-          ? "[subject-access] erasure: a request may be right \"erasure\" (GDPR Art. 17) — the verifier plans it" +
+          ? '[subject-access] erasure: a request may be right "erasure" (GDPR Art. 17) — the verifier plans it' +
               " (POST .../{id}/erasure-plan) and executes the reviewed plan (POST .../{id}/erase); each record" +
               " is deleted, anonymised or retained as its entity declares, in one transaction, and the proof is a" +
               " data_subject_erasure tombstone anchored in the tenant's audit chain"
@@ -3761,7 +4024,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const fileStore = new PostgresFileStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.error(`[files] meta.files row unreadable (${row.identity ?? "id unreadable"}): ${row.detail}`),
+        console.error(
+          `[files] meta.files row unreadable (${row.identity ?? "id unreadable"}): ${row.detail}`,
+        ),
     });
     objectStorageEraser = buildObjectStorageEraser({
       store: fileStore,
@@ -3778,7 +4043,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         limits: {
           maxBytes: options.fileMaxBytes ?? DEFAULT_FILE_MAX_BYTES,
           contentTypes: new Set(
-            options.fileContentTypes.length > 0 ? options.fileContentTypes : DEFAULT_FILE_CONTENT_TYPES,
+            options.fileContentTypes.length > 0
+              ? options.fileContentTypes
+              : DEFAULT_FILE_CONTENT_TYPES,
           ),
         },
         urlTtlSeconds: options.fileUrlTtlSeconds ?? DEFAULT_FILE_URL_TTL_SECONDS,
@@ -3794,7 +4061,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               entity: "File",
               entityId: event.fileId,
               actor: auditActor({ userId: event.actor.userId }),
-              after: { roles: event.actor.roles, requestId: event.actor.requestId, ...event.detail },
+              after: {
+                roles: event.actor.roles,
+                requestId: event.actor.requestId,
+                ...event.detail,
+              },
             }),
           );
         },
@@ -3816,7 +4087,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // refused. Declared `erases` with no bucket: every deletion refuses before it starts
     // (`declared_subsystem_unattested`), which is loud already, so it is said here and not refused.
     const disposition = deletionCapabilities.object_storage;
-    if (objectStorageEraser !== null && (disposition === "absent" || disposition === "present_not_erased")) {
+    if (
+      objectStorageEraser !== null &&
+      (disposition === "absent" || disposition === "present_not_erased")
+    ) {
       throw new Error(
         `--deletion-capabilities declares object_storage=${disposition} while object storage is` +
           " configured, and every deletion erases the tenant's objects; declare object_storage=erases",
@@ -3937,7 +4211,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     conn !== undefined
   ) {
     // manifest.proposed / manifest.applied queued in the design's own transaction (ADR-0574).
-    manifestStore = new PostgresTenantManifestStore(conn, integrations !== null ? { ...schemaOpt, ...integrations.manifestHooks } : schemaOpt);
+    manifestStore = new PostgresTenantManifestStore(
+      conn,
+      integrations !== null ? { ...schemaOpt, ...integrations.manifestHooks } : schemaOpt,
+    );
     notificationStore = new PostgresNotificationStore(conn, { ...schemaOpt, copies: noticeCopies });
     digestReadStore = new PostgresDigestStore(conn, schemaOpt);
     templateStore = new PostgresTemplateStore(conn, schemaOpt);
@@ -3953,7 +4230,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const chatStore = new PostgresTeamChatStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.warn(`[chat] a chat row could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+        console.warn(
+          `[chat] a chat row could not be read (${row.identity ?? "unidentified"}): ${row.detail}`,
+        ),
     });
     // Messages posted before the search index existed are indexed once, in the background (ADR-0574).
     void backfillChatSearchIndex(chatStore, (line) => console.info(line));
@@ -3980,14 +4259,18 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const savedReports = new PostgresSavedReportStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.warn(`[report-builder] a saved report could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+        console.warn(
+          `[report-builder] a saved report could not be read (${row.identity ?? "unidentified"}): ${row.detail}`,
+        ),
     });
     // Scheduled runs (ADR-0582): the schedule, its runs and each person's delivery. The routes are
     // mounted with the report builder; whether anything runs them on their own is --report-schedules.
     const scheduleStore = new PostgresReportScheduleStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.warn(`[report-schedules] a schedule, run or delivery could not be read (${row.identity ?? "unidentified"}): ${row.detail}`),
+        console.warn(
+          `[report-schedules] a schedule, run or delivery could not be read (${row.identity ?? "unidentified"}): ${row.detail}`,
+        ),
     });
     const reportAudit = (e: ReportRunAuditEvent): Promise<void> =>
       requireEmitter("--report-builder")
@@ -3999,7 +4282,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             operation: e.operation,
             entity: "SavedReport",
             entityId: e.reportId,
-            actor: e.personId !== null ? auditActor({ userId: e.personId }) : auditActor({ kind: "system" }),
+            actor:
+              e.personId !== null
+                ? auditActor({ userId: e.personId })
+                : auditActor({ kind: "system" }),
             after: { ...e.after, ...(e.runId !== null ? { runId: e.runId } : {}) },
             ...(e.personId === null ? { reason: `report_schedule:${e.reportId}` } : {}),
           }),
@@ -4046,7 +4332,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? `[report-schedules] saved reports run on their schedules (checked every ${((options.reportScheduleTickMs ?? REPORT_SCHEDULE_TICK_MS) / 1000).toString()}s), each as its owner with the owner's current roles, and each recipient's result under their own access, kept ${options.reportRunRetentionDays.toString()} day(s)`
       : "[report-schedules] schedules can be saved and run by hand, and nothing runs them on their own (no --report-schedules)";
     if (options.reportSchedules && options.notificationDrainMs === null) {
-      console.warn(`${line}; no --notification-drain-ms, so the notices that announce each result are recorded and never delivered`);
+      console.warn(
+        `${line}; no --notification-drain-ms, so the notices that announce each result are recorded and never delivered`,
+      );
     } else if (options.reportSchedules) console.info(line);
     else console.warn(line);
   }
@@ -4082,7 +4370,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       })
     : null;
   const industryPackStore =
-    industryPackCatalog !== null && conn !== undefined ? new PostgresIndustryPackStore(conn, schemaOpt) : null;
+    industryPackCatalog !== null && conn !== undefined
+      ? new PostgresIndustryPackStore(conn, schemaOpt)
+      : null;
   const tenantServing: TenantServingResolver = buildTenantServingResolver({
     deploymentManifest: manifest,
     deploymentLineage: tenantLineage,
@@ -4130,7 +4420,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? {
           forTenant: async (tenantId: string): Promise<DiffLineage> => {
             const serving = await tenantServing.servingFor(tenantId);
-            const pack = serving.pack === null ? undefined : industryPackCatalog.packs.get(serving.pack.alias);
+            const pack =
+              serving.pack === null ? undefined : industryPackCatalog.packs.get(serving.pack.alias);
             return buildDiffLineage(pack?.manifest ?? manifest, serving.lineage.registry);
           },
         }
@@ -4161,8 +4452,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             kind: "column",
             heldRecords: (t, r, e) => requireColumnStorage(columnStorage()).heldRecords(t, r, e),
             prepare: (t, r) => requireColumnStorage(columnStorage()).prepare(t, r),
-            provisionWithin: (tx, t, r) => requireColumnStorage(columnStorage()).provisionWithin(tx, t, r),
-            relocateWithin: (tx, t, f, to) => requireColumnStorage(columnStorage()).relocateWithin(tx, t, f, to),
+            provisionWithin: (tx, t, r) =>
+              requireColumnStorage(columnStorage()).provisionWithin(tx, t, r),
+            relocateWithin: (tx, t, f, to) =>
+              requireColumnStorage(columnStorage()).relocateWithin(tx, t, f, to),
             sweep: (t, m) => requireColumnStorage(columnStorage()).sweep(t, m),
           }
         : documentStorage;
@@ -4173,7 +4466,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       conn: packConn,
       storage,
       tenantStatus: async (tenantId) => (await tenants.getById(tenantId))?.status ?? null,
-      activeDesign: (tenantId) => (designs === null ? Promise.resolve(null) : designs.activeManifestFor(tenantId)),
+      activeDesign: (tenantId) =>
+        designs === null ? Promise.resolve(null) : designs.activeManifestFor(tenantId),
       record: async (event) => {
         await requireEmitter("--industry-packs").emit(
           auditEntry({
@@ -4213,7 +4507,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         tenantAdminRoles: new Set(options.adminRoles),
       }),
     );
-    for (const line of formatIndustryPackCatalog(industryPackCatalog, storage.kind)) console.info(`[industry-packs] ${line}`);
+    for (const line of formatIndustryPackCatalog(industryPackCatalog, storage.kind))
+      console.info(`[industry-packs] ${line}`);
     // Billing switches the pack (ADR-0527) where module billing reads the subscription's lines.
     if (moduleBilling !== null) {
       const lastSaid = new Map<string, string>();
@@ -4554,7 +4849,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // read-only is restored here exactly as the reject route restores it.
           tenantState: buildTenantStateMover(tenantStore, {
             onNoMatch: ({ tenantId }) =>
-              console.warn(`[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`),
+              console.warn(
+                `[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`,
+              ),
           }),
           onRestoreError: (err, tenantId) =>
             console.error(
@@ -4678,7 +4975,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       actorUserId: PAGE_NOTE_ACTOR,
     });
     if (!noted.recorded) {
-      console.warn(`[${surface}] page note not added to ${incidentId}: ${noted.reason ?? "unknown"}`);
+      console.warn(
+        `[${surface}] page note not added to ${incidentId}: ${noted.reason ?? "unknown"}`,
+      );
     }
   };
   /**
@@ -4802,7 +5101,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       onError: (err, subjectId) =>
         console.error(`[deletion-evidence] escalation error for ${subjectId}`, err),
     });
-    deletionEscalation = { escalator: deletionEscalator, declarer: deletionDeclarer, config: parsed };
+    deletionEscalation = {
+      escalator: deletionEscalator,
+      declarer: deletionDeclarer,
+      config: parsed,
+    };
   }
   // The handle (ADR-0321). ADR-0320 left the deletion synchronous and named the cost: a large
   // tenant's deletion can outlast a proxy timeout, after which the client never learns the receipt it
@@ -4848,7 +5151,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 (await new PostgresTenantStore(reqConn).setStatus(tenantId, "deleted")) !== null,
               // A per-person erasure's proof names its subject access request (ADR-0615).
               subjectAccessRequestExists: async (tenantId, requestId) =>
-                (await new PostgresSubjectAccessRequestStore(reqConn, schemaOpt).read(tenantId, requestId)) !== null,
+                (await new PostgresSubjectAccessRequestStore(reqConn, schemaOpt).read(
+                  tenantId,
+                  requestId,
+                )) !== null,
               // A row the contract refused is a finding, not a row to drop: it is a completed or
               // in-flight Article 17 erasure whose request record has stopped being readable, and
               // `auditCompleted` returning nothing must not be indistinguishable from
@@ -4952,7 +5258,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ? { deadlineDays: options.deletionRequestDeadlineDays }
             : {}),
           // Counted on the subject tenant's calendar (ADR-0600).
-          tenantTimeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+          tenantTimeZone: async (tenantId) =>
+            (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
           // The tenant row moves with the request (ADR-0334): a verification makes the tenant
           // read-only and a rejection restores it. Before this, `meta.tenants.status` could not hold
           // `pending_deletion` at all and nothing on the request path read the column, so a tenant
@@ -5108,7 +5415,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // tenant-scoped instance went quiet; a session Postgres exempts gets the same map either way,
       // because each read is a subset of the whole and the merge keys by id.
       const definitionStore = new PostgresWorkflowDefinitionStore(conn, schemaOpt);
-      const onUnreadableDefinition = (row: { readonly identity: string | null; readonly detail: string }): void => {
+      const onUnreadableDefinition = (row: {
+        readonly identity: string | null;
+        readonly detail: string;
+      }): void => {
         // Required, which is what made this get written rather than remembered. A refused row costs
         // exactly the instances of that one definition — they go quiet, because a missing
         // definition makes the engine skip a due timer and decline a signal — where the throw it
@@ -5120,8 +5430,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ` its instances will report an unknown definition`,
         );
       };
-      type EngineDefinitions = Awaited<ReturnType<PostgresWorkflowDefinitionStore["loadEngineDefinitions"]>>;
-      const loadedDefinitions = new Map<string, EngineDefinitions extends ReadonlyMap<string, infer D> ? D : never>();
+      type EngineDefinitions = Awaited<
+        ReturnType<PostgresWorkflowDefinitionStore["loadEngineDefinitions"]>
+      >;
+      const loadedDefinitions = new Map<
+        string,
+        EngineDefinitions extends ReadonlyMap<string, infer D> ? D : never
+      >();
       const definitionTenants: readonly (string | null)[] = [
         null,
         ...(await listClaimTenants(conn, schemaOpt)),
@@ -5166,7 +5481,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       for (const { level, line } of formatWorkflowEngineReach({
         cancellationRoute: options.workflowCancelRoles.length > 0,
         workers: options.workflowWorkers,
-        eventsVisibility: (await probeJobQueueVisibility(conn, { table: "workflow_events" })).visibility,
+        eventsVisibility: (await probeJobQueueVisibility(conn, { table: "workflow_events" }))
+          .visibility,
       })) {
         if (level === "warn") console.warn(line);
         else console.log(line);
@@ -5345,7 +5661,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         const webPush = senderWiring.report.webPush;
         const pushUsers = new PostgresUserStore(conn, userStoreOptions);
         const pushStore = pushSubscriptionStore;
-        const testClient = webPush !== null ? new WebPushClient({ keys: webPush.keys, subject: webPush.subject }) : null;
+        const testClient =
+          webPush !== null
+            ? new WebPushClient({ keys: webPush.keys, subject: webPush.subject })
+            : null;
         extraRouteList.push(
           ...buildPushSubscriptionRoutes({
             store: pushStore,
@@ -5398,7 +5717,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // Not a refusal — the self-service surface is the point and works without it — but worth one
         // line, because a deployment expecting support staff to fix somebody's preferences gets a
         // route that is not mounted rather than a 403.
-        console.info("[preferences] no --preference-admin-role: the on-behalf route is not mounted");
+        console.info(
+          "[preferences] no --preference-admin-role: the on-behalf route is not mounted",
+        );
       }
     }
   }
@@ -5456,7 +5777,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? new PostgresAgentStore(conn, {
           ...schemaOpt,
           onUnreadable: (row) =>
-            console.error(`[agents] meta.agents row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+            console.error(
+              `[agents] meta.agents row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`,
+            ),
         })
       : undefined;
   const agentDirectory: AgentDirectory | undefined =
@@ -5479,7 +5802,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 const served = await tenantServing.effectiveManifestFor(tenantId);
                 return served === null
                   ? null
-                  : { manifest: served, operations: agentOperationIndex(manifestRouteSpecs(served)) };
+                  : {
+                      manifest: served,
+                      operations: agentOperationIndex(manifestRouteSpecs(served)),
+                    };
               },
             }
           : {}),
@@ -5500,7 +5826,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         },
       }),
     );
-    console.info(formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }));
+    console.info(
+      formatAgentSurface({ adminRoles: options.agentAdminRoles, index: agentOperations }),
+    );
   }
   // SCIM user provisioning (ADR-0575). One store for both halves: Settings → SCIM, which a company
   // administrator uses through the gateway, and the `/scim/v2` interceptor mounted further down,
@@ -5511,7 +5839,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? new PostgresScimStore(conn, new PostgresUserStore(conn, userStoreOptions), {
           ...schemaOpt,
           onUnreadable: (row) =>
-            console.error(`[scim] a member row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+            console.error(
+              `[scim] a member row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`,
+            ),
         })
       : undefined;
   // The roles a company is served — its pack's or its own design's when it has one — which is what a
@@ -5555,7 +5885,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // ADR-0602: a wide removal that stopped part-way answers 503; its cause is logged here, redacted
         // by shape (ADR-0474) so no stored value reaches the log.
         onError: (err: unknown): void => {
-          console.error(`[scim] a group mapping removal stopped part-way: ${describeFaultError(err)}`);
+          console.error(
+            `[scim] a group mapping removal stopped part-way: ${describeFaultError(err)}`,
+          );
         },
       }),
     );
@@ -5571,12 +5903,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const proposalStore = new PostgresAgentProposalStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.error(`[agents] meta.agent_proposals row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+        console.error(
+          `[agents] meta.agent_proposals row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`,
+        ),
     });
     const runStore = new PostgresAgentRunStore(conn, {
       ...schemaOpt,
       onUnreadable: (row) =>
-        console.error(`[agents] meta.agent_runs row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`),
+        console.error(
+          `[agents] meta.agent_runs row ${row.identity ?? "(no id)"} is unreadable: ${row.detail}`,
+        ),
     });
     // An act a person took is filed under them; one the agent took is filed as `system` with the
     // agent named in the reason, the shape ADR-0501 gave an agent's entity writes.
@@ -5590,24 +5926,30 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       readonly after: Readonly<Record<string, unknown>>;
       readonly at: string;
     }): Promise<void> =>
-      requireEmitter("--agent-admin-role").emit(
-        auditEntry({
-          id: randomUUID(),
-          tenantId: input.tenantId,
-          occurredAt: input.at,
-          operation: input.operation,
-          entity: input.entity,
-          entityId: input.entityId,
-          actor: input.personId !== null ? auditActor({ userId: input.personId }) : auditActor({ kind: "system" }),
-          after: { ...input.after, agentId: input.agentId },
-          ...(input.personId === null ? { reason: `agent:${input.agentId}` } : {}),
-        }),
-      ).then(() => undefined);
+      requireEmitter("--agent-admin-role")
+        .emit(
+          auditEntry({
+            id: randomUUID(),
+            tenantId: input.tenantId,
+            occurredAt: input.at,
+            operation: input.operation,
+            entity: input.entity,
+            entityId: input.entityId,
+            actor:
+              input.personId !== null
+                ? auditActor({ userId: input.personId })
+                : auditActor({ kind: "system" }),
+            after: { ...input.after, agentId: input.agentId },
+            ...(input.personId === null ? { reason: `agent:${input.agentId}` } : {}),
+          }),
+        )
+        .then(() => undefined);
     const wiringRoles = buildPrincipalWiring(apiKeys).principalRoles;
     agentProposals = {
       store: proposalStore,
       directory: agentDirectory,
-      agentNames: async (tenantId) => new Map((await agentStore.list(tenantId)).map((a) => [a.id, a.name] as const)),
+      agentNames: async (tenantId) =>
+        new Map((await agentStore.list(tenantId)).map((a) => [a.id, a.name] as const)),
       principalRoles: wiringRoles,
       adminRoles: new Set(options.agentAdminRoles),
       ttlHours: options.agentProposalTtlHours,
@@ -5640,13 +5982,20 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           const served = await cache.serverFor(tenantId);
           if (served.kind === "server") {
             const facts = served.server.agentFacts;
-            return facts === null ? { kind: "unavailable", reason: "no agent facts" } : { kind: "facts", facts };
+            return facts === null
+              ? { kind: "unavailable", reason: "no agent facts" }
+              : { kind: "facts", facts };
           }
           if (served.kind !== "none") {
-            return { kind: "unavailable", reason: `this tenant's own activated manifest cannot be served (${served.reason})` };
+            return {
+              kind: "unavailable",
+              reason: `this tenant's own activated manifest cannot be served (${served.reason})`,
+            };
           }
         }
-        return boot === null ? { kind: "unavailable", reason: "the gateway is not built yet" } : { kind: "facts", facts: boot };
+        return boot === null
+          ? { kind: "unavailable", reason: "the gateway is not built yet" }
+          : { kind: "facts", facts: boot };
       },
       proposals: proposalWiring,
       audit: (e) =>
@@ -5661,7 +6010,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           at: e.at,
         }),
       onError: (err, where) =>
-        console.error(`[agents] run ${where.runId} of agent ${where.agentId} in tenant ${where.tenantId} failed`, err),
+        console.error(
+          `[agents] run ${where.runId} of agent ${where.agentId} in tenant ${where.tenantId} failed`,
+          err,
+        ),
     };
     extraRouteList.push(
       ...buildAgentRunRoutes({
@@ -5714,7 +6066,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             userIdentity?.evict(userId);
           },
           // ADR-0525: a membership turning active may cross the company's user band; recount it.
-          ...(moduleBilling !== null ? { onMembershipActivated: moduleBilling.onCompanyChanged } : {}),
+          ...(moduleBilling !== null
+            ? { onMembershipActivated: moduleBilling.onCompanyChanged }
+            : {}),
           // Which roles the tenant being granted into actually declares. The grant boundary is the
           // only place that question has both halves in hand, and a boot census over existing
           // memberships could not stand in for it: `meta.user_tenant_membership` carries one
@@ -5807,7 +6161,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               operation: event.operation,
               // A postmortem act is about the postmortem (null for a draft whose id is not minted
               // yet); every other act, a refusal included, is about the incident.
-              entity: event.operation.startsWith("platform.postmortem") ? "IncidentPostmortem" : "Incident",
+              entity: event.operation.startsWith("platform.postmortem")
+                ? "IncidentPostmortem"
+                : "Incident",
               entityId: event.operation.startsWith("platform.postmortem")
                 ? event.postmortemId
                 : event.incidentId,
@@ -5863,7 +6219,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         adminRoles: new Set(options.bankFeedAdminRoles),
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
         readBankAccount: async (tenantId, id) => {
-          const resolved = await bankFeeds.accessFor(tenantId, { kind: "bank_feed", operation: "sync_now", syncId: randomUUID() });
+          const resolved = await bankFeeds.accessFor(tenantId, {
+            kind: "bank_feed",
+            operation: "sync_now",
+            syncId: randomUUID(),
+          });
           return resolved.kind === "access" ? resolved.access.read("BankAccount", id) : null;
         },
       }),
@@ -5918,19 +6278,36 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ses:
           ses === null
             ? null
-            : new SesIdentityClient({ region: ses.region, credentials: ses.credentials, ...(ses.baseUrl !== null ? { baseUrl: ses.baseUrl } : {}) }),
-        twilio: new TwilioAccountChecker(twilio?.baseUrl !== null && twilio?.baseUrl !== undefined ? { baseUrl: twilio.baseUrl } : {}),
+            : new SesIdentityClient({
+                region: ses.region,
+                credentials: ses.credentials,
+                ...(ses.baseUrl !== null ? { baseUrl: ses.baseUrl } : {}),
+              }),
+        twilio: new TwilioAccountChecker(
+          twilio?.baseUrl !== null && twilio?.baseUrl !== undefined
+            ? { baseUrl: twilio.baseUrl }
+            : {},
+        ),
         platformTwilio:
           twilio === null
             ? null
             : {
                 accountSid: twilio.accountSid,
-                authUser: twilio.credential.kind === "api_key" ? twilio.credential.apiKeySid : twilio.accountSid,
-                authSecret: twilio.credential.kind === "api_key" ? twilio.credential.apiKeySecret : twilio.credential.authToken,
+                authUser:
+                  twilio.credential.kind === "api_key"
+                    ? twilio.credential.apiKeySid
+                    : twilio.accountSid,
+                authSecret:
+                  twilio.credential.kind === "api_key"
+                    ? twilio.credential.apiKeySecret
+                    : twilio.credential.authToken,
               },
         platform: {
           emailConfigured: ses !== null,
-          platformEmailDomain: ses === null ? null : ses.fromAddress.slice(ses.fromAddress.lastIndexOf("@") + 1).toLowerCase(),
+          platformEmailDomain:
+            ses === null
+              ? null
+              : ses.fromAddress.slice(ses.fromAddress.lastIndexOf("@") + 1).toLowerCase(),
           smsConfigured: twilio !== null,
           subaccountSealing: messageSenders.secret !== null,
         },
@@ -6092,7 +6469,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   }
   // The single sign-on configuration route (ADR-0490). `--oidc-login` implies `--credential-login`,
   // which implies a Postgres store, so the connection and the credential store are both here.
-  if (oidcLogin?.ok === true && oidcIssuers !== null && conn !== undefined && credentialStore !== null) {
+  if (
+    oidcLogin?.ok === true &&
+    oidcIssuers !== null &&
+    conn !== undefined &&
+    credentialStore !== null
+  ) {
     const emitter = requireEmitter("--oidc-admin-role");
     const oidcSecret = oidcLogin.secret;
     extraRouteList.push(
@@ -6174,7 +6556,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // remaining guard is the credential material, which the login resolved above.
   let accessRequestIntake: ReturnType<typeof buildAccessRequestIntake> | null = null;
   let accessRequestSweeper: AccessRequestSweeper | null = null;
-  if (options.accessRequestRoutes && conn !== undefined && credentialAuth?.ok === true && credentialStore !== null) {
+  if (
+    options.accessRequestRoutes &&
+    conn !== undefined &&
+    credentialAuth?.ok === true &&
+    credentialStore !== null
+  ) {
     const resolution = resolveAccessRequestIntake(process.env);
     if (resolution.kind === "refused") {
       // Refused rather than treated as closed: an operator who set some of the three meant to open
@@ -6241,7 +6628,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // ADR-0525: an approved company starts a 30-day ERP Core trial. Never throws — Stripe being
         // down records a pending step the module-billing scheduler retries.
         ...(moduleBilling !== null
-          ? { startTrial: (input: { readonly tenantId: string; readonly userId: string }) => moduleBilling.trials.start(input) }
+          ? {
+              startTrial: (input: { readonly tenantId: string; readonly userId: string }) =>
+                moduleBilling.trials.start(input),
+            }
           : {}),
       }),
     );
@@ -6398,7 +6788,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               notifyDecision: async (notice): Promise<boolean> =>
                 notificationStore.record(buildDesignDecisionDispatch(notice)),
               onNotifyError: (err, proposalId) =>
-                console.error(`[design-review] notification failed for proposal ${proposalId}`, err),
+                console.error(
+                  `[design-review] notification failed for proposal ${proposalId}`,
+                  err,
+                ),
             }
           : {}),
       }),
@@ -6414,7 +6807,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // The own-inbox list is granted by the read-state roles — the page's badge is gated by them,
     // and the two halves of one page must not disagree about who may see it (ADR-0476). The
     // tenant-wide list keeps its own grant below.
-    const listGrant = notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson);
+    const listGrant = notificationListGrant(
+      options.readStateRoles,
+      options.aiDesignRoles,
+      options.readStateAnyPerson,
+    );
     const listGrantLine = formatNotificationListGrant(listGrant, options.notificationAuditRoles);
     if (listGrantLine.level === "warn") console.warn(listGrantLine.line);
     else console.info(listGrantLine.line);
@@ -6441,7 +6838,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         resolveAutomation: (templateId: string, correlationId: string | null) =>
           chatNoticeContent(templateId, correlationId) ??
           recruitingNoticeContent(templateId, correlationId) ??
-          automationNoticeContent(templateId, correlationId, (jobId) => manifest.jobs?.[jobId]?.name ?? null),
+          automationNoticeContent(
+            templateId,
+            correlationId,
+            (jobId) => manifest.jobs?.[jobId]?.name ?? null,
+          ),
         // Per-recipient by default: a person's inbox is what the delivery ledger actually
         // delivered to one of their addresses. An unidentifiable principal therefore sees
         // nothing, which is the safe direction — the leak this closes was seeing everything.
@@ -6565,16 +6966,23 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // free OpenAI-compatible host or a CPU-only self-hosted model is configurable from .env alone
     // (`ai-model-source.ts`). Parsed here, before anything is built, so a malformed variable
     // refuses the boot by name.
-    const aiPriceSetting = resolveAiSetting(options.aiModelPrice, process.env, AI_MODEL_PRICE_VAR, (raw, route) => {
-      try {
-        return parseDeclaredModelPrice(raw);
-      } catch (err) {
-        if (err instanceof AiModelPriceInvalid) {
-          throw new AiSettingInvalid(`invalid ${route}: ${JSON.stringify(raw)} (expected <input>:<output>[:<cachedInput>], USD per million tokens)`);
+    const aiPriceSetting = resolveAiSetting(
+      options.aiModelPrice,
+      process.env,
+      AI_MODEL_PRICE_VAR,
+      (raw, route) => {
+        try {
+          return parseDeclaredModelPrice(raw);
+        } catch (err) {
+          if (err instanceof AiModelPriceInvalid) {
+            throw new AiSettingInvalid(
+              `invalid ${route}: ${JSON.stringify(raw)} (expected <input>:<output>[:<cachedInput>], USD per million tokens)`,
+            );
+          }
+          throw err;
         }
-        throw err;
-      }
-    });
+      },
+    );
     const aiModelPrice = aiPriceSetting.value;
     const aiTimeoutSetting = resolveAiSetting(
       options.aiProviderTimeoutMs,
@@ -6605,7 +7013,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       `[ai-design] max output tokens per design attempt: ${String(aiMaxOutputSetting.value ?? DEFAULT_DESIGN_MAX_TOKENS)}` +
         (aiMaxOutputSetting.source === "none"
           ? ` (the default; set --ai-max-output-tokens or ${AI_MAX_OUTPUT_TOKENS_VAR} to change it)`
-          : aiSettingSource(aiMaxOutputSetting, "--ai-max-output-tokens", AI_MAX_OUTPUT_TOKENS_VAR)),
+          : aiSettingSource(
+              aiMaxOutputSetting,
+              "--ai-max-output-tokens",
+              AI_MAX_OUTPUT_TOKENS_VAR,
+            )),
     );
     const providerBuild = buildDesignProviderFromEnv(process.env, {
       ...(aiModel.model !== null ? { model: aiModel.model } : {}),
@@ -6658,7 +7070,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // The opaque per-tenant id the provider is sent instead of the tenant id (ADR-0456), keyed by
     // CURSOR_ENCRYPTION_SECRET through its own HKDF label; absent secret → nothing is sent, and
     // `--ai-tenant-pseudonym off` sends nothing while the secret goes on sealing cursors (ADR-0461).
-    const aiTenantPseudonym = resolveAiTenantPseudonymSource(process.env, options.aiTenantPseudonym);
+    const aiTenantPseudonym = resolveAiTenantPseudonymSource(
+      process.env,
+      options.aiTenantPseudonym,
+    );
     const designer =
       providerBuild !== null
         ? buildDesignDesigner({
@@ -6670,7 +7085,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ...(aiMaxOutputSetting.value !== null ? { maxTokens: aiMaxOutputSetting.value } : {}),
             // Until M-16 neither was passed: the shipped `--ai-max-request-dollars 2` was parsed,
             // handed to the budget and read by nothing, so no design was ever refused by it.
-            ...(options.aiMaxRequestDollars !== null ? { maxRequestDollars: options.aiMaxRequestDollars } : {}),
+            ...(options.aiMaxRequestDollars !== null
+              ? { maxRequestDollars: options.aiMaxRequestDollars }
+              : {}),
             ...(budget !== undefined ? { budget } : {}),
             // The pack every design from this deployment extends, and it is the PRODUCER half of
             // the lineage `tenantLineage` resolves. Shipping one without the other is the defect
@@ -6735,7 +7152,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       });
       for (const line of pricingDecision.info) console.log(`[ai-design] ${line}`);
       for (const line of pricingDecision.warnings) console.warn(`[ai-design] ${line}`);
-      if (pricingDecision.refusal !== null) throw new Error(`[ai-design] ${pricingDecision.refusal}`);
+      if (pricingDecision.refusal !== null)
+        throw new Error(`[ai-design] ${pricingDecision.refusal}`);
     }
     const residencyGateInput = {
       ...(residencyDirectory !== undefined ? { directory: residencyDirectory } : {}),
@@ -6759,7 +7177,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             ceilings: parseAiFeatureCeilings(options.aiFeatureCeilings),
             ...(budget !== undefined ? { budget } : {}),
             ...(providerAdmission !== undefined ? { providerAdmission } : {}),
-            onSettleError: (err) => console.warn("[ai-assist] could not settle the monthly charge; the reservation stands", err),
+            onSettleError: (err) =>
+              console.warn(
+                "[ai-assist] could not settle the monthly charge; the reservation stands",
+                err,
+              ),
           })
         : null;
     if (aiAssist !== null) console.log(`[ai-design] ${formatAiAssist(aiAssist)}`);
@@ -6780,14 +7202,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           const cache = gatewayCache;
           if (cache === null) return { kind: "surface", surface: gateway.recordQuery };
           const served = await cache.serverFor(tenantId);
-          if (served.kind === "server") return { kind: "surface", surface: served.server.recordQuery };
+          if (served.kind === "server")
+            return { kind: "surface", surface: served.server.recordQuery };
           if (served.kind === "none") return { kind: "surface", surface: gateway.recordQuery };
           return {
             kind: "unavailable",
             detail: `this tenant's own activated manifest cannot be served (${served.reason})`,
           };
         },
-        timezoneSettingFor: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+        timezoneSettingFor: async (tenantId) =>
+          (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
         now: () => new Date(),
       }),
     );
@@ -6809,7 +7233,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     extraRouteList.push(
       ...buildRefusalExplanationRoutes({
         aiAssist,
-        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+        record:
+          auditEmitter !== null
+            ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date())
+            : null,
       }),
     );
     // Every model call is recorded before its answer is served (ADR-0492). `auditEmitter` exists on
@@ -6839,7 +7266,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         if (extractionLine.level === "warn") console.warn(`[ai-assist] ${extractionLine.line}`);
         else console.log(`[ai-assist] ${extractionLine.line}`);
       } else {
-        console.warn("[ai-assist] document extraction: not mounted — no audit emitter, so no call could be recorded");
+        console.warn(
+          "[ai-assist] document extraction: not mounted — no audit emitter, so no call could be recorded",
+        );
       }
     }
     // The AI paragraph beside a design's plain-language summary (ADR-0494): written from the
@@ -6851,10 +7280,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const reviews = reviewStore;
       const narrativeContext = {
         assist: aiAssist,
-        record: auditEmitter !== null ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date()) : null,
+        record:
+          auditEmitter !== null
+            ? buildAiActionRecorder(auditEmitter, randomUUID, () => new Date())
+            : null,
         principalRoles: buildPrincipalWiring(apiKeys).principalRoles,
-        summaryFor: async (proposal: { tenantId: string; manifest: Record<string, unknown> }, audience: "reviewer" | "tenant") => {
-          const fragment = await diffFragment(diffManifests, proposals, proposal.tenantId, proposal.manifest, narrativeLineage);
+        summaryFor: async (
+          proposal: { tenantId: string; manifest: Record<string, unknown> },
+          audience: "reviewer" | "tenant",
+        ) => {
+          const fragment = await diffFragment(
+            diffManifests,
+            proposals,
+            proposal.tenantId,
+            proposal.manifest,
+            narrativeLineage,
+          );
           const diff = fragment.diff ?? diffManifests(null, proposal.manifest);
           return audience === "reviewer"
             ? reviewerChangeSummary(diff, proposal.manifest)
@@ -6865,7 +7306,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           getById: (tenantId: string, id: string) => proposals.getById(tenantId, id),
         },
         ...(reviews !== null
-          ? { reviewer: { roles: new Set(options.designReviewRoles), getById: (id: string) => reviews.getById(id) } }
+          ? {
+              reviewer: {
+                roles: new Set(options.designReviewRoles),
+                getById: (id: string) => reviews.getById(id),
+              },
+            }
           : {}),
       };
       extraRouteList.push(...buildDesignNarrativeRoutes(narrativeContext));
@@ -6879,7 +7325,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ? enrolNewProposalsForReview(manifestStore, {
             enroller: reviewStore,
             onError: (err, proposalId) =>
-              console.error(`[design-review] failed to enrol proposal ${proposalId} for review`, err),
+              console.error(
+                `[design-review] failed to enrol proposal ${proposalId} for review`,
+                err,
+              ),
           })
         : manifestStore;
     // Async design: a durable job row carries live phase/attempt/progress so the wizard polls
@@ -6925,7 +7374,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             return null;
           }
           const parent =
-            (serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest;
+            (serving.pack === null
+              ? undefined
+              : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest;
           return designJobReportFor(resolved, parent, serving.pack?.status === "lapsed");
         },
         summarize: manifestSummary,
@@ -7067,7 +7518,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         ? deriveSloConfig(
             manifest,
             options.sloDefaultsOverride !== null
-              ? sloDefaultsOptionsFromOverride(await loadSloDefaultsOverride(options.sloDefaultsOverride))
+              ? sloDefaultsOptionsFromOverride(
+                  await loadSloDefaultsOverride(options.sloDefaultsOverride),
+                )
               : {},
           )
         : null;
@@ -7082,7 +7535,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             console.info(
               `[slo] ${d.signal} ${d.kind} surface=${d.surface} slo=${d.sloId}` +
                 (d.incidentId !== null ? ` incident=${d.incidentId}` : "") +
-                (d.kind === "breach_escalated" && d.severity !== null ? ` severity=${d.severity}` : "") +
+                (d.kind === "breach_escalated" && d.severity !== null
+                  ? ` severity=${d.severity}`
+                  : "") +
                 (d.closeOut !== null ? ` closeOut=${d.closeOut}` : "") +
                 (d.killSwitchRelease !== null && d.killSwitchRelease !== "none"
                   ? ` killSwitch=${d.killSwitchRelease}`
@@ -7102,7 +7557,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           deliverPages: async (_decision, pages) => {
             let deliveredChannels = 0;
             for (const directive of pages) {
-              deliveredChannels += (await deliverAndRecord(sloPager, directive, "slo", null)).delivered;
+              deliveredChannels += (await deliverAndRecord(sloPager, directive, "slo", null))
+                .delivered;
             }
             return { deliveredChannels };
           },
@@ -7148,60 +7604,66 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     if (conn === undefined) {
       console.warn("[dr] --dr-readiness-config requires a Postgres store (--store pg); skipping");
     } else {
-      drReadiness = buildDrReadinessLifecycle(conn, await loadDrReadinessConfig(options.drReadinessConfig), {
-        // The axes are on this line because without them an operator meets `ready=false issues=0`
-        // with nothing explaining the pair — which is the exact rendering `formatDrReadiness`'
-        // own comment says must not be met unexplained, and this log line is the deployed
-        // binary's ONLY DR-readiness surface (no route serves a snapshot). Reporting the verdict
-        // and withholding its reason would have left the increment's whole new fact reachable by
-        // no deployment, which is the shape it exists to close.
-        onReport: (r) => {
-          console.info(
-            `[dr] readiness ready=${r.ready.toString()} issues=${r.counts.totalIssues.toString()}` +
-              ` unevidenced=${formatUnevidencedAxes(r.unevidencedAxes)}` +
-              // The second axis list, for the first list's reason one fact across: `ready=false
-              // issues=0 unevidenced=none` is otherwise a pair with nothing explaining it, and the
-              // explanation is that a row this pass read could not be represented. Both lists are
-              // three-valued (`null` is *nobody looked*, ADR-0331), and each formatter renders its
-              // own third state, so neither can be inferred from the other's text.
-              ` unreadable=${formatUnreadableEvidenceAxes(r.unreadableEvidenceAxes)}`,
-          );
-          // Named separately, and only when there is something to name, because the remedy is the
-          // operator's and is not guessable: three of the four axes are hand-typed
-          // `--dr-readiness-config` fields each carrying `.default([])`, so a config of `{"input":{}}`
-          // meets a permanent `ready=false` with no indication of which fields to fill. `drills` is
-          // the exception — it is read from the drill store, so an empty list there means nobody
-          // drilled rather than nobody declared.
-          const axes = r.unevidencedAxes;
-          if (axes !== null && axes.length > 0) {
-            const declarable = axes.filter((a) => a !== "drills");
-            console.warn(
-              `[dr] readiness: no record on ${axes.join(", ")}, so this control is unevidenced ` +
-                `rather than satisfied` +
-                (declarable.length > 0
-                  ? ` — supply ${declarable.join(", ")} in --dr-readiness-config`
-                  : "") +
-                (axes.includes("drills") ? "; drills come from the drill store, not the config" : ""),
+      drReadiness = buildDrReadinessLifecycle(
+        conn,
+        await loadDrReadinessConfig(options.drReadinessConfig),
+        {
+          // The axes are on this line because without them an operator meets `ready=false issues=0`
+          // with nothing explaining the pair — which is the exact rendering `formatDrReadiness`'
+          // own comment says must not be met unexplained, and this log line is the deployed
+          // binary's ONLY DR-readiness surface (no route serves a snapshot). Reporting the verdict
+          // and withholding its reason would have left the increment's whole new fact reachable by
+          // no deployment, which is the shape it exists to close.
+          onReport: (r) => {
+            console.info(
+              `[dr] readiness ready=${r.ready.toString()} issues=${r.counts.totalIssues.toString()}` +
+                ` unevidenced=${formatUnevidencedAxes(r.unevidencedAxes)}` +
+                // The second axis list, for the first list's reason one fact across: `ready=false
+                // issues=0 unevidenced=none` is otherwise a pair with nothing explaining it, and the
+                // explanation is that a row this pass read could not be represented. Both lists are
+                // three-valued (`null` is *nobody looked*, ADR-0331), and each formatter renders its
+                // own third state, so neither can be inferred from the other's text.
+                ` unreadable=${formatUnreadableEvidenceAxes(r.unreadableEvidenceAxes)}`,
             );
-          }
+            // Named separately, and only when there is something to name, because the remedy is the
+            // operator's and is not guessable: three of the four axes are hand-typed
+            // `--dr-readiness-config` fields each carrying `.default([])`, so a config of `{"input":{}}`
+            // meets a permanent `ready=false` with no indication of which fields to fill. `drills` is
+            // the exception — it is read from the drill store, so an empty list there means nobody
+            // drilled rather than nobody declared.
+            const axes = r.unevidencedAxes;
+            if (axes !== null && axes.length > 0) {
+              const declarable = axes.filter((a) => a !== "drills");
+              console.warn(
+                `[dr] readiness: no record on ${axes.join(", ")}, so this control is unevidenced ` +
+                  `rather than satisfied` +
+                  (declarable.length > 0
+                    ? ` — supply ${declarable.join(", ")} in --dr-readiness-config`
+                    : "") +
+                  (axes.includes("drills")
+                    ? "; drills come from the drill store, not the config"
+                    : ""),
+              );
+            }
+          },
+          // Required on the options rather than optional, which is what made this line get written
+          // instead of remembered (ADR-0371's `onRefused`). `unevidencedAxes` still deliberately does
+          // NOT name the axis, because "no record on drills" is false when one readable drill is
+          // sitting beside the refused one — and that sentence is rendered verbatim into a SOC 2 pack
+          // by `drAxisUnevidencedFinding`. What has changed is that this is no longer the *only*
+          // surface such a row reaches: the snapshot now names the axis on its own second list, which
+          // is what the `unreadable=` segment above renders and what stops the control certifying.
+          // This keeps the one thing that list cannot carry — WHICH row, and why — and that is the
+          // half an operator needs to go and look.
+          onUnreadableExecution: (row) => {
+            console.error(
+              `[dr] readiness: a ${row.axis} row could not be read` +
+                ` (${row.identity ?? "unidentified"}): ${row.detail}`,
+            );
+          },
+          onError: (err) => console.error("[dr] readiness error", err),
         },
-        // Required on the options rather than optional, which is what made this line get written
-        // instead of remembered (ADR-0371's `onRefused`). `unevidencedAxes` still deliberately does
-        // NOT name the axis, because "no record on drills" is false when one readable drill is
-        // sitting beside the refused one — and that sentence is rendered verbatim into a SOC 2 pack
-        // by `drAxisUnevidencedFinding`. What has changed is that this is no longer the *only*
-        // surface such a row reaches: the snapshot now names the axis on its own second list, which
-        // is what the `unreadable=` segment above renders and what stops the control certifying.
-        // This keeps the one thing that list cannot carry — WHICH row, and why — and that is the
-        // half an operator needs to go and look.
-        onUnreadableExecution: (row) => {
-          console.error(
-            `[dr] readiness: a ${row.axis} row could not be read` +
-              ` (${row.identity ?? "unidentified"}): ${row.detail}`,
-          );
-        },
-        onError: (err) => console.error("[dr] readiness error", err),
-      });
+      );
     }
   }
   // Scheduled access-review campaigns: start due campaigns, generate items from the config's live grants,
@@ -7210,18 +7672,24 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let accessReviews: AccessReviewsLifecycle | null = null;
   if (options.accessReviewsConfig !== null) {
     if (conn === undefined) {
-      console.warn("[access-reviews] --access-reviews-config requires a Postgres store (--store pg); skipping");
+      console.warn(
+        "[access-reviews] --access-reviews-config requires a Postgres store (--store pg); skipping",
+      );
     } else {
-      accessReviews = buildAccessReviewsLifecycle(conn, await loadAccessReviewsConfig(options.accessReviewsConfig), {
-        ...(options.accessReviewsLiveGrants
-          ? { grantSource: new AuthLiveGrantSource(apiKeyPrincipalProvider(apiKeys)) }
-          : {}),
-        onTick: (r) =>
-          console.info(
-            `[access-reviews] started=${r.startedCampaigns.length.toString()} items=${r.generatedItems.toString()} revoke-decisions=${r.autoRevocations.length.toString()} (recorded, not applied: the reviewed grants are read from configuration, so removing access is an operator edit)`,
-          ),
-        onError: (err) => console.error("[access-reviews] tick error", err),
-      });
+      accessReviews = buildAccessReviewsLifecycle(
+        conn,
+        await loadAccessReviewsConfig(options.accessReviewsConfig),
+        {
+          ...(options.accessReviewsLiveGrants
+            ? { grantSource: new AuthLiveGrantSource(apiKeyPrincipalProvider(apiKeys)) }
+            : {}),
+          onTick: (r) =>
+            console.info(
+              `[access-reviews] started=${r.startedCampaigns.length.toString()} items=${r.generatedItems.toString()} revoke-decisions=${r.autoRevocations.length.toString()} (recorded, not applied: the reviewed grants are read from configuration, so removing access is an operator edit)`,
+            ),
+          onError: (err) => console.error("[access-reviews] tick error", err),
+        },
+      );
     }
   }
   // Periodic compliance certification: each pass collects live control-evidence (encryption coverage,
@@ -7230,7 +7698,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let certification: CertificationLifecycle | null = null;
   if (options.certificationConfig !== null) {
     if (conn === undefined) {
-      console.warn("[certification] --certification-config requires a Postgres store (--store pg); skipping");
+      console.warn(
+        "[certification] --certification-config requires a Postgres store (--store pg); skipping",
+      );
     } else {
       certification = buildCertificationLifecycle(
         conn,
@@ -7262,7 +7732,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       console.warn("[metering] --metering-config requires a Postgres store (--store pg); skipping");
     } else {
       metering = buildRequestMetering(conn, await loadMeteringConfig(options.meteringConfig), {
-        onFlush: (written) => console.info(`[metering] flushed ${written.toString()} usage record(s)`),
+        onFlush: (written) =>
+          console.info(`[metering] flushed ${written.toString()} usage record(s)`),
         onError: (err) => console.error("[metering] flush error", err),
       });
     }
@@ -7334,7 +7805,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ...(auditPolicy !== null ? { policyCache: auditPolicy.cache } : {}),
       // A request whose entity write is already anchored with its record id, actor and redacted
       // before/after is not anchored a second time as a thinner request-level entry.
-      ...(entityAudit !== null ? { supersedes: (e: PipelineExecution) => entityAudit.supersedes(e) } : {}),
+      ...(entityAudit !== null
+        ? { supersedes: (e: PipelineExecution) => entityAudit.supersedes(e) }
+        : {}),
     });
     // Register the sealing key's public half into the platform key registry (best-effort — a registry
     // failure must not stop serving) so a chain entry's signingKeyFingerprint resolves to a known key.
@@ -7342,7 +7815,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const registered = await registerAuditChainKey(new PostgresKeyRegistry(conn), auditConfig);
       console.info(`[audit-chain] registered sealing key ${registered.keyId}`);
       if (chainTrust !== null) {
-        const untrusted = await untrustedRegisteredChainKeys(new PostgresKeyRegistry(conn), chainTrust.keys);
+        const untrusted = await untrustedRegisteredChainKeys(
+          new PostgresKeyRegistry(conn),
+          chainTrust.keys,
+        );
         if (untrusted.length > 0) {
           console.warn(
             `[audit-chain] ${untrusted.length.toString()} registered chain key(s) are not trusted by the` +
@@ -7364,9 +7840,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // Name the flag the operator passed, not the one this block was written for. A message naming
     // `--checkpoint-config` to somebody who passed `--checkpoints` is a remedy they cannot act on
     // (ADR-0334), and the boolean is the shipped default, so that is the reading an operator gets.
-    const checkpointFlag = options.checkpointConfig !== null ? "--checkpoint-config" : "--checkpoints";
+    const checkpointFlag =
+      options.checkpointConfig !== null ? "--checkpoint-config" : "--checkpoints";
     if (conn === undefined) {
-      console.warn(`[checkpoint] ${checkpointFlag} requires a Postgres store (--store pg); skipping`);
+      console.warn(
+        `[checkpoint] ${checkpointFlag} requires a Postgres store (--store pg); skipping`,
+      );
     } else if (auditConfig === null) {
       console.warn(
         `[checkpoint] ${checkpointFlag} needs the chain signing key — set` +
@@ -7400,10 +7879,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // The tenant registry (meta.tenants) is always in `meta`, independent of the chain `schema`.
       const liveScopes = checkpointConfig.allTenants
         ? {
-            tenants: tenantSourceScopes(
-              new PostgresTenantSource(conn, { statuses }),
-              { includePlatform: checkpointConfig.includePlatform },
-            ),
+            tenants: tenantSourceScopes(new PostgresTenantSource(conn, { statuses }), {
+              includePlatform: checkpointConfig.includePlatform,
+            }),
           }
         : {};
       checkpoints = buildCheckpointLifecycle(conn, checkpointConfig, {
@@ -7455,7 +7933,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const proofFlag =
       options.integrityProofConfig !== null ? "--integrity-proof-config" : "--integrity-proof";
     if (conn === undefined) {
-      console.warn(`[integrity-proof] ${proofFlag} requires a Postgres store (--store pg); skipping`);
+      console.warn(
+        `[integrity-proof] ${proofFlag} requires a Postgres store (--store pg); skipping`,
+      );
     } else if (auditConfig === null) {
       console.warn(
         `[integrity-proof] ${proofFlag} needs the chain signing key — set` +
@@ -7466,7 +7946,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         options.integrityProofConfig !== null
           ? await loadIntegrityProofConfig(options.integrityProofConfig)
           : options.integrityProofFullEvery !== null
-            ? { ...DEFAULT_INTEGRITY_PROOF_CONFIG, fullFoldEveryPasses: options.integrityProofFullEvery }
+            ? {
+                ...DEFAULT_INTEGRITY_PROOF_CONFIG,
+                fullFoldEveryPasses: options.integrityProofFullEvery,
+              }
             : DEFAULT_INTEGRITY_PROOF_CONFIG;
       const statuses = chainScopeStatuses(proofConfig.tenantStatuses);
       // The same line as the checkpoint block's, for the same reason and read off this block's own
@@ -7552,7 +8035,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           );
         },
         // A provable tamper is the one outcome worth shouting about; `unproven` is not a finding.
-        onFinding: (report) => console.error(`[integrity-proof] COMPROMISED\n${formatIntegrityProof(report)}`),
+        onFinding: (report) =>
+          console.error(`[integrity-proof] COMPROMISED\n${formatIntegrityProof(report)}`),
         ...(escalator !== null
           ? {
               escalate: async (report) => {
@@ -7765,7 +8249,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // Operational retention. Said either way: four tables grow with traffic for ever without it.
   let operationalRetention: OperationalRetentionScheduler | null = null;
   if (options.retention !== null && conn !== undefined) {
-    console.info(`[retention] ${formatRetentionPolicy(options.retention, DEFAULT_RETENTION_INTERVAL_MS)}`);
+    console.info(
+      `[retention] ${formatRetentionPolicy(options.retention, DEFAULT_RETENTION_INTERVAL_MS)}`,
+    );
     operationalRetention = new OperationalRetentionScheduler({
       conn,
       // Every status: a retired tenant's operational rows age out like anyone's.
@@ -7897,7 +8383,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...(webhookRoute !== undefined ? { webhookRoute } : {}),
     ...(billingPortal !== undefined ? { billingPortal } : {}),
     ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
-    ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
+    ...(einvoicing !== null
+      ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes }
+      : {}), // E-invoicing
     ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
     ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
     ...(jobInvoker !== undefined ? { jobInvoker } : {}),
@@ -7931,17 +8419,26 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             const served = await cache.serverFor(tenantId);
             if (served.kind === "server") {
               const runner = served.server.reportBuilderRunner;
-              return runner === null ? { kind: "unavailable", reason: "this tenant's gateway has no report builder" } : { kind: "runner", runner };
+              return runner === null
+                ? { kind: "unavailable", reason: "this tenant's gateway has no report builder" }
+                : { kind: "runner", runner };
             }
             if (served.kind !== "none") {
-              return { kind: "unavailable", reason: `this tenant's own activated manifest cannot be served (${served.reason})` };
+              return {
+                kind: "unavailable",
+                reason: `this tenant's own activated manifest cannot be served (${served.reason})`,
+              };
             }
           }
-          return bootRunner === null ? { kind: "unavailable", reason: "the gateway has no report builder" } : { kind: "runner", runner: bootRunner };
+          return bootRunner === null
+            ? { kind: "unavailable", reason: "the gateway has no report builder" }
+            : { kind: "runner", runner: bootRunner };
         },
       },
       tenants: new PostgresTenantSource(conn, schemaOpt),
-      ...(options.reportScheduleTickMs !== null ? { intervalMs: options.reportScheduleTickMs } : {}),
+      ...(options.reportScheduleTickMs !== null
+        ? { intervalMs: options.reportScheduleTickMs }
+        : {}),
       onRun: (e) =>
         console.log(
           `[report-schedules] report ${e.reportId} (tenant ${e.tenantId}): ` +
@@ -7949,7 +8446,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               ? `run ${e.outcome.runId} ${e.outcome.status}${e.outcome.code !== null ? ` (${e.outcome.code})` : ""}, ${e.outcome.delivered.toString()} delivered, ${e.outcome.skipped.toString()} skipped`
               : e.outcome.kind),
         ),
-      onSweep: (e) => console.log(`[report-schedules] tenant ${e.tenantId}: swept ${e.removed.toString()} expired run record(s)`),
+      onSweep: (e) =>
+        console.log(
+          `[report-schedules] tenant ${e.tenantId}: swept ${e.removed.toString()} expired run record(s)`,
+        ),
       onError: (err, where) =>
         console.error(
           `[report-schedules] pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}${where.reportId !== null ? ` (report ${where.reportId})` : ""}`,
@@ -7977,11 +8477,16 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ),
         onSkip: (e) => {
           if (e.refusal !== "agent_run_in_progress") {
-            console.warn(`[agents] scheduled run of agent ${e.agentId} (tenant ${e.tenantId}) not started: ${e.refusal}`);
+            console.warn(
+              `[agents] scheduled run of agent ${e.agentId} (tenant ${e.tenantId}) not started: ${e.refusal}`,
+            );
           }
         },
         onError: (err, where) =>
-          console.error(`[agents] scheduler pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`, err),
+          console.error(
+            `[agents] scheduler pass failed${where.tenantId !== null ? ` for tenant ${where.tenantId}` : ""}`,
+            err,
+          ),
       });
     }
     const model = agentRunAssist.value;
@@ -8068,15 +8573,27 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const resolveTenantServing = async (
     tenantId: string,
   ): Promise<
-    | { readonly kind: "access"; readonly access: SystemEntityAccess; readonly taxRemittance: TaxRemittanceWiring | null }
+    | {
+        readonly kind: "access";
+        readonly access: SystemEntityAccess;
+        readonly taxRemittance: TaxRemittanceWiring | null;
+      }
     | { readonly kind: "unavailable"; readonly reason: string; readonly retryable: boolean }
   > => {
     const cache = gatewayCache;
-    const boot = { kind: "access", access: gateway.systemEntityAccess, taxRemittance: gateway.taxRemittance } as const;
+    const boot = {
+      kind: "access",
+      access: gateway.systemEntityAccess,
+      taxRemittance: gateway.taxRemittance,
+    } as const;
     if (cache === null) return boot;
     const resolved = await cache.serverFor(tenantId);
     if (resolved.kind === "server") {
-      return { kind: "access", access: resolved.server.systemEntityAccess, taxRemittance: resolved.server.taxRemittance };
+      return {
+        kind: "access",
+        access: resolved.server.systemEntityAccess,
+        taxRemittance: resolved.server.taxRemittance,
+      };
     }
     if (resolved.kind === "none") return boot;
     return {
@@ -8094,15 +8611,22 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // own on the same row; and with no Postgres store there is no tenant registry to read, which the
   // [jobs] line says rather than leaving the absence implied.
   const jobStandingSource: "gate_directory" | "own_directory" | "no_registry" =
-    tenantStatusGate !== undefined ? "gate_directory" : conn !== undefined ? "own_directory" : "no_registry";
+    tenantStatusGate !== undefined
+      ? "gate_directory"
+      : conn !== undefined
+        ? "own_directory"
+        : "no_registry";
   systemWriteStandingReader =
     tenantStatusGate !== undefined
       ? tenantStandingFromDirectory(tenantStatusGate.directory)
       : conn !== undefined
         ? tenantStandingFromDirectory(
-            new CachedTenantStatusDirectory(tenantStatusDirectoryFromStore(new PostgresTenantStore(conn)), {
-              ...(options.tenantStatusTtlMs !== null ? { ttlMs: options.tenantStatusTtlMs } : {}),
-            }),
+            new CachedTenantStatusDirectory(
+              tenantStatusDirectoryFromStore(new PostgresTenantStore(conn)),
+              {
+                ...(options.tenantStatusTtlMs !== null ? { ttlMs: options.tenantStatusTtlMs } : {}),
+              },
+            ),
           )
         : NO_TENANT_REGISTRY_STANDING;
   // ---- outside exchange rates (ADR-0503, ADR-0529) ----------------------------------------------
@@ -8114,12 +8638,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? buildEcbRatesSource(options.fxRatesUrl !== null ? { url: options.fxRatesUrl } : {})
       : buildOpenExchangeRatesSource({
           appId: readOpenExchangeRatesAppId(process.env),
-          ...(options.fxRatesOpenExchangeRatesUrl !== null ? { url: options.fxRatesOpenExchangeRatesUrl } : {}),
+          ...(options.fxRatesOpenExchangeRatesUrl !== null
+            ? { url: options.fxRatesOpenExchangeRatesUrl }
+            : {}),
         }),
   );
   const fxRates: FxRatesPlan | null =
     fxRatesSources.length > 0
-      ? { sources: fxRatesSources, pegs: composeUsdPegs(options.fxUsdPegsBuiltin, options.fxUsdPegs) }
+      ? {
+          sources: fxRatesSources,
+          pegs: composeUsdPegs(options.fxUsdPegsBuiltin, options.fxUsdPegs),
+        }
       : null;
   if (fxRates !== null) {
     console.info(
@@ -8131,7 +8660,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     console.info(
       fxRates.pegs.size === 0
         ? "[fx-rates] no US-dollar pegs declared: a currency no source quotes is reported, never derived"
-        : `[fx-rates] US-dollar pegs, used only where no market source quotes the pair (source peg): ${[...fxRates.pegs.values()]
+        : `[fx-rates] US-dollar pegs, used only where no market source quotes the pair (source peg): ${[
+            ...fxRates.pegs.values(),
+          ]
             .map((p) => `${p.code} ${p.text} (${p.authority})`)
             .join(", ")}`,
     );
@@ -8146,23 +8677,38 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     paymentGateway = buildPaymentGatewaySource({
       store: new PostgresPaymentGatewayStore(conn, schemaOpt),
       secret: secret.secret,
-      reader: buildStripeChargeReader({ fetch: (url, init) => fetch(url, init), baseUrl: stripeBaseUrl }),
+      reader: buildStripeChargeReader({
+        fetch: (url, init) => fetch(url, init),
+        baseUrl: stripeBaseUrl,
+      }),
     });
     console.info(
       `[payment-gateway] Stripe charges that name an invoice are recorded as Payments every 15 minutes for each company that connected a key (operate-server payment-gateway connect), from ${stripeBaseUrl ?? "https://api.stripe.com"}; verified against a stand-in only`,
     );
   }
   // The deployment's DHL tracking key (DHL issues it to an application, not to each shipper).
-  let carrierTracking: { readonly client: ReturnType<typeof buildDhlTrackingClient>; readonly perRun: number } | null = null;
+  let carrierTracking: {
+    readonly client: ReturnType<typeof buildDhlTrackingClient>;
+    readonly perRun: number;
+  } | null = null;
   if (options.shipmentTracking === "dhl" && conn !== undefined) {
     const key = process.env[DHL_API_KEY_VAR] ?? "";
-    if (key === "") throw new Error(`[shipment-tracking] --shipment-tracking dhl needs ${DHL_API_KEY_VAR} in the environment`);
+    if (key === "")
+      throw new Error(
+        `[shipment-tracking] --shipment-tracking dhl needs ${DHL_API_KEY_VAR} in the environment`,
+      );
     const base = process.env[DHL_API_BASE_URL_VAR];
     if (base !== undefined && base !== "" && !isAcceptableCarrierBaseUrl(base)) {
-      throw new Error(`[shipment-tracking] ${DHL_API_BASE_URL_VAR} must be https, or http on a loopback host`);
+      throw new Error(
+        `[shipment-tracking] ${DHL_API_BASE_URL_VAR} must be https, or http on a loopback host`,
+      );
     }
     carrierTracking = {
-      client: buildDhlTrackingClient({ apiKey: key, fetch: (url, init) => fetch(url, init), baseUrl: base === "" ? null : (base ?? null) }),
+      client: buildDhlTrackingClient({
+        apiKey: key,
+        fetch: (url, init) => fetch(url, init),
+        baseUrl: base === "" ? null : (base ?? null),
+      }),
       perRun: options.shipmentTrackingPerRun,
     };
     console.info(
@@ -8197,7 +8743,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf)),
     admits: (tenantId, jobId) =>
       tenantJobs === null
-        ? Promise.resolve({ kind: "not_served", reason: "the per-company job source is not built", retryable: true })
+        ? Promise.resolve({
+            kind: "not_served",
+            reason: "the per-company job source is not built",
+            retryable: true,
+          })
         : tenantJobs.admits(tenantId, jobId),
     resolveAccess: resolveJobAccess,
     settings: settingsStore,
@@ -8269,7 +8819,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   const deploymentJobSurvey = surveyManifestJobs({
     jobs: manifestJobs,
     handledJobIds: manifestJobs
-      .filter((j) => erpJobs.handled.includes(j.id) && jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined)
+      .filter(
+        (j) =>
+          erpJobs.handled.includes(j.id) &&
+          jobHandlers.registry.resolve(j.id, j.trigger.kind) !== undefined,
+      )
       .map((j) => j.id),
     producibleEventNames,
     mountedProducers,
@@ -8317,11 +8871,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             " a tenant's lifecycle state — there is no state to read"
         : "[jobs] tenant standing: every job write is refused, non-retryably, for a tenant whose state" +
             " blocks writes (suspended, archived, pending_deletion, deleted), read from " +
-            (jobStandingSource === "gate_directory" ? "the request-path gate's directory" : "meta.tenants.status"),
+            (jobStandingSource === "gate_directory"
+              ? "the request-path gate's directory"
+              : "meta.tenants.status"),
     );
   }
-  for (const note of erpJobs.partial) console.warn(`[jobs] ${note.jobId} is served partly: ${note.reason}`);
-  for (const absence of erpJobs.declined) console.info(`[jobs] ${absence.jobId} has no handler: ${absence.reason}`);
+  for (const note of erpJobs.partial)
+    console.warn(`[jobs] ${note.jobId} is served partly: ${note.reason}`);
+  for (const absence of erpJobs.declined)
+    console.info(`[jobs] ${absence.jobId} has no handler: ${absence.reason}`);
   if (mountedProducers.length > 0) {
     console.info(
       `[jobs] the producers enqueue only the ${erpJobs.handled.length.toString()} declaration(s) this binary handles;` +
@@ -8337,7 +8895,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       registered: registeredJobDeclarations,
       producibleEventNames: (m) =>
         options.emitEntityEvents
-          ? producibleEntityEventNames(m, options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {})
+          ? producibleEntityEventNames(
+              m,
+              options.eventPrefix !== null ? { eventPrefix: options.eventPrefix } : {},
+            )
           : [],
       mountedProducers,
       servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route"),
@@ -8346,7 +8907,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     for (const c of packCoverage) {
       for (const finding of c.survey.findings) {
         if (isUnservableJobVerdict(finding.verdict)) {
-          console.info(`[jobs] ${c.alias}: ${finding.jobId} (${finding.verdict}): ${finding.detail}`);
+          console.info(
+            `[jobs] ${c.alias}: ${finding.jobId} (${finding.verdict}): ${finding.detail}`,
+          );
         }
       }
     }
@@ -8428,9 +8991,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       ? []
       : admissionBlocksValues(
           admission,
-          JOB_RUN_STATUSES_WRITTEN.map((value) => ({ table: `${metaSchema}.job_runs`, column: "status", value })),
+          JOB_RUN_STATUSES_WRITTEN.map((value) => ({
+            table: `${metaSchema}.job_runs`,
+            column: "status",
+            value,
+          })),
         );
-  const jobWorkerExecutes = options.workflowWorkers && conn !== undefined && executableJobIds.length > 0;
+  const jobWorkerExecutes =
+    options.workflowWorkers && conn !== undefined && executableJobIds.length > 0;
   for (const finding of jobStatusBlocking) {
     const line =
       `[jobs] meta.job_runs.status refuses ${finding.refused.map((c) => `'${c.value}'`).join(", ")}, which the` +
@@ -8482,7 +9050,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             // Each company's `concurrency` and `rateLimit` per job (ADR-0554), as its served manifest
             // declares them: a design redeclaring a limit changes it for that company alone.
             jobLimitsFor: async (tenantId: string) =>
-              companyJobClaimLimits(tenantJobs === null ? null : await tenantJobs.jobsFor(tenantId), registeredJobDeclarations),
+              companyJobClaimLimits(
+                tenantJobs === null ? null : await tenantJobs.jobsFor(tenantId),
+                registeredJobDeclarations,
+              ),
           }
         : {}),
       ...schemaOpt,
@@ -8525,7 +9096,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const notices = automationNoticeStore()!; // conn is defined here, so this is never null (ADR-0530)
       const resolver =
         recipientResolver ??
-        new PostgresRecipientResolver(conn, { ...schemaOpt, adminRoles: options.notificationAdminRoles });
+        new PostgresRecipientResolver(conn, {
+          ...schemaOpt,
+          adminRoles: options.notificationAdminRoles,
+        });
       const scanPlan: UnusualEntriesScanPlan | null =
         wantsScan && scanHours !== null
           ? {
@@ -8563,7 +9137,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : null;
       if (wantsFailures) automationProducers.push("job_failure");
       if (scanPlan !== null) automationProducers.push("unusual_entries_scan");
-      if (sarStore !== null && options.subjectAccessRoles.length > 0) automationProducers.push("subject_access_deadline");
+      if (sarStore !== null && options.subjectAccessRoles.length > 0)
+        automationProducers.push("subject_access_deadline");
       automationNotices = new AutomationNoticeScheduler({
         tenants: new PostgresTenantSource(conn, schemaOpt),
         notices: notices,
@@ -8596,7 +9171,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   usersHolding: async (tenantId, roles) => {
                     const seen = new Set<string>();
                     for (const roleSlug of roles) {
-                      for (const r of await resolver.resolveAudience(tenantId, { kind: "role_in_tenant", tenantId, roleSlug })) {
+                      for (const r of await resolver.resolveAudience(tenantId, {
+                        kind: "role_in_tenant",
+                        tenantId,
+                        roleSlug,
+                      })) {
                         seen.add(r.userId);
                       }
                     }
@@ -8616,7 +9195,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                         (report.unreadable.length > 0
                           ? ` (${report.unreadable.map((u) => `${u.identity ?? "(unidentified)"}: ${u.detail}`).join("; ")})`
                           : "") +
-                        (report.complete ? "" : "; a read reached its limit, so more requests were not examined"),
+                        (report.complete
+                          ? ""
+                          : "; a read reached its limit, so more requests were not examined"),
                     );
                   }
                 },
@@ -8630,8 +9211,7 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 : e.kind === "subject_access_deadline"
                   ? `access request ${e.subject} deadline`
                   : `unusual entries ${e.subject}`
-            }` +
-              ` → ${e.recipients.toString()} notice(s) queued`,
+            }` + ` → ${e.recipients.toString()} notice(s) queued`,
           ),
         onScan: (e) =>
           console.log(
@@ -8654,7 +9234,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
               : ""),
         );
       }
-      if (wantsFailures) parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
+      if (wantsFailures)
+        parts.push("a failed or dead-lettered job run notifies the tenant's administrators");
       if (scanPlan !== null) {
         parts.push(
           `the unusual-entries scan runs every ${(scanHours ?? 0).toString()}h as ${options.jobActorRoles.join(", ")}` +
@@ -8676,22 +9257,34 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       // warning about `tenant_admin` on an erp-core deployment, where nobody can hold it as an ERP
       // role, would teach people to ignore the line (found live).
       const declaredRoles = new Set(Object.keys(manifest.roles ?? {}));
-      const inboxRoles = notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson).roles;
+      const inboxRoles = notificationListGrant(
+        options.readStateRoles,
+        options.aiDesignRoles,
+        options.readStateAnyPerson,
+      ).roles;
       // The pharmacovigilance deadline job (ADR-0544) notifies its officers in every company that
       // runs it: the deployment's own manifest, or a sellable industry pack running per company
       // (ADR-0541). Counted when a manifest this deployment can serve declares both job and role.
-      const servesPvDeadlines = [manifest, ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest)].some(
-        (m) => m.jobs?.["erp-pharma-pv-deadlines"] !== undefined && m.roles?.[PV_NOTICE_ROLE] !== undefined,
+      const servesPvDeadlines = [
+        manifest,
+        ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest),
+      ].some(
+        (m) =>
+          m.jobs?.["erp-pharma-pv-deadlines"] !== undefined &&
+          m.roles?.[PV_NOTICE_ROLE] !== undefined,
       );
       // The batch-balance reconciliation (ADR-0549) notifies the qualified persons and inventory
       // managers of a company holding the pharma pack, the same way.
-      const servesLotDrift = [manifest, ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest)].some(
-        (m) => m.jobs?.["erp-pharma-lot-balance-reconciliation"] !== undefined,
-      );
+      const servesLotDrift = [
+        manifest,
+        ...[...(industryPackCatalog?.packs.values() ?? [])].map((p) => p.manifest),
+      ].some((m) => m.jobs?.["erp-pharma-lot-balance-reconciliation"] !== undefined);
       const unreadable = notifiedRolesWithoutInbox(
         [
           ...(scanPlan !== null ? options.unusualEntriesRoles : []),
-          ...(wantsFailures ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r)) : []),
+          ...(wantsFailures
+            ? options.notificationAdminRoles.filter((r) => declaredRoles.has(r))
+            : []),
           ...(wantsFailures && servesPvDeadlines ? [PV_NOTICE_ROLE] : []),
           ...(wantsFailures && servesLotDrift ? LOT_BALANCE_DRIFT_NOTICE_ROLES : []),
         ],
@@ -8711,7 +9304,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   for (const { level, line } of formatNotificationChannelSurvey(
     surveyNotificationChannels({
       registeredChannels: deliverableChannels(senderWiring.registry),
-      providers: Object.fromEntries(senderWiring.report.selections.map((sel) => [sel.channel, sel.provider])),
+      providers: Object.fromEntries(
+        senderWiring.report.selections.map((sel) => [sel.channel, sel.provider]),
+      ),
       // The producers that originate a dispatch: the design-review notifier, wired inside
       // `options.designReview && conn !== undefined` and only when the notification store exists,
       // and ADR-0500's two notices, exactly when their scheduler was built with them. The digest
@@ -8736,7 +9331,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // An applicant's own email (ADR-0571), whenever its effect is recorded.
         ...(applicantNoticesMounted ? (["careers_applicant"] as const) : []),
         // A data subject's extension notice (ADR-0600), whenever the access-request store records one.
-        ...(subjectAccessRequests?.queuesExtensionNotices === true ? (["subject_access_extension"] as const) : []),
+        ...(subjectAccessRequests?.queuesExtensionNotices === true
+          ? (["subject_access_extension"] as const)
+          : []),
         // A scheduled saved report's result or refusal (ADR-0582), whenever its scheduler runs.
         ...(reportScheduleScheduler !== null ? (["scheduled_report"] as const) : []),
         // A payslip ready (ADR-0606), whenever its effect is recorded.
@@ -8769,7 +9366,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   let deletionScheduler: DeletionScheduler | null = null;
   if (options.deletionRunnerMs !== null) {
     if (conn === undefined) {
-      console.warn("[platform] --deletion-runner-ms requires a Postgres store (--store pg); skipping");
+      console.warn(
+        "[platform] --deletion-runner-ms requires a Postgres store (--store pg); skipping",
+      );
     } else if (auditChainProducer === null || auditEmitter === null) {
       console.warn(
         "[platform] --deletion-runner-ms requires --audit-chain-config (the tombstone is anchored " +
@@ -8810,7 +9409,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       const tenantStore = new PostgresTenantStore(runConn);
       const runnerTenantState = buildTenantStateMover(tenantStore, {
         onNoMatch: ({ tenantId }) =>
-          console.warn(`[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`),
+          console.warn(
+            `[platform] tenant ${tenantId} was not pending_deletion; nothing to restore`,
+          ),
       });
       const registry = (): TenantColumnStoreRegistry | null => tenantStoreRegistry;
       const executedBy = options.deletionRunnerExecutedBy ?? DEFAULT_DELETION_EXECUTED_BY;
@@ -9005,7 +9606,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           tombstones,
           retire: async (tenantId) => (await tenantStore.setStatus(tenantId, "deleted")) !== null,
           subjectAccessRequestExists: async (tenantId, requestId) =>
-            (await new PostgresSubjectAccessRequestStore(runConn, schemaOpt).read(tenantId, requestId)) !== null,
+            (await new PostgresSubjectAccessRequestStore(runConn, schemaOpt).read(
+              tenantId,
+              requestId,
+            )) !== null,
           onUnreadableRequest: (row) =>
             console.error(
               `[deletion] request row unreadable (${row.requestId ?? "id unreadable"}): ${row.detail}`,
@@ -9055,7 +9659,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // findings name a *proof*, and the ones that matter most name no request at all — so the
         // episode is keyed on the evidence record: a tombstone a request names adopts that
         // request's episode, one no request names gets `tombstone:<id>`.
-        onTombstoneFindings: ((): ((page: TombstoneSweepPage, progress: TombstoneSweepProgress) => Promise<void>) => {
+        onTombstoneFindings: ((): ((
+          page: TombstoneSweepPage,
+          progress: TombstoneSweepProgress,
+        ) => Promise<void>) => {
           // Logging is deduped here rather than in the scheduler, which reports every page
           // honestly. An unproven tombstone is a *standing* fact — nothing repairs one yet, and a
           // short lap re-reads the same rows — so logging it on every tick is how an operator
@@ -9271,8 +9878,15 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             if (served.kind !== "access") {
               // A tenant whose gateway cannot be built for a reason that will pass is retried on the
               // next tick; one that will not is recorded dropped, said with the reason.
-              if (served.retryable) throw new Error(`applicant address unavailable for tenant ${tenantId}: ${served.reason}`);
-              return { kind: "withheld", code: APPLICANT_WITHHELD_CODES.lookupUnavailable, reason: served.reason };
+              if (served.retryable)
+                throw new Error(
+                  `applicant address unavailable for tenant ${tenantId}: ${served.reason}`,
+                );
+              return {
+                kind: "withheld",
+                code: APPLICANT_WITHHELD_CODES.lookupUnavailable,
+                reason: served.reason,
+              };
             }
             const access = served.access.forTenant(tenantId, {
               roles: options.jobActorRoles,
@@ -9283,7 +9897,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           },
           // A data subject's contact address, read now from the request (ADR-0600), never from the ledger.
           ...(subjectAccessRequests !== null
-            ? { requesters: (tenantId: string, requestId: string) => subjectAccessRequests!.contactFor(tenantId, requestId) }
+            ? {
+                requesters: (tenantId: string, requestId: string) =>
+                  subjectAccessRequests!.contactFor(tenantId, requestId),
+              }
             : {}),
         }),
         senders: senderWiring.registry,
@@ -9307,9 +9924,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             },
             senderIdentity: async (tenantId) => {
               const settings = await settingsStore.get(tenantId);
-              const tenant = settings.notifications?.emailFromName !== undefined || settings.company?.name !== undefined
-                ? null
-                : await new PostgresTenantStore(conn, schemaOpt).getById(tenantId);
+              const tenant =
+                settings.notifications?.emailFromName !== undefined ||
+                settings.company?.name !== undefined
+                  ? null
+                  : await new PostgresTenantStore(conn, schemaOpt).getById(tenantId);
               return senderIdentityFrom({
                 emailFromName: settings.notifications?.emailFromName ?? null,
                 emailReplyTo: settings.notifications?.emailReplyTo ?? null,
@@ -9323,11 +9942,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             applicant: {
               withdrawalLink: async (tenantId, candidateId) => {
                 if (options.consoleUrl === null || withdrawalPepper === null) return null;
-                const slug = (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.slug ?? null;
+                const slug =
+                  (await new PostgresTenantStore(conn, schemaOpt).getById(tenantId))?.slug ?? null;
                 if (slug === null) return null;
-                return careersWithdrawalLink({ origin: options.consoleUrl, slug, tenantId, candidateId, ring: withdrawalPepper });
+                return careersWithdrawalLink({
+                  origin: options.consoleUrl,
+                  slug,
+                  tenantId,
+                  candidateId,
+                  ring: withdrawalPepper,
+                });
               },
-              timeZone: async (tenantId) => (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
+              timeZone: async (tenantId) =>
+                (await settingsStore.get(tenantId)).defaults?.timezone ?? null,
               // Where an interview happens, read from its record as the message is sent (ADR-0573),
               // through the tenant's own served store like the address; a read that fails costs the
               // place and never the message.
@@ -9421,7 +10048,10 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
             // defect `onUniqueIndexRefused` exists to prevent on the boot store, one path over.
             for (const refusal of application.uniqueIndexRefusals) {
               console.error(
-                formatUniqueIndexRefusal(`tenant ${application.tenantId} (${application.schema})`, refusal),
+                formatUniqueIndexRefusal(
+                  `tenant ${application.tenantId} (${application.schema})`,
+                  refusal,
+                ),
               );
             }
             return;
@@ -9439,13 +10069,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         owner === null ? null : await probeTenantSchemaOwner(columnConn ?? conn, owner),
         {
           source: tenantSchemaOwnerSource,
-          ...(owner === null ? { servingCreates: await servingRoleCreatesSchemas(columnConn ?? conn) } : {}),
+          ...(owner === null
+            ? { servingCreates: await servingRoleCreatesSchemas(columnConn ?? conn) }
+            : {}),
         },
       );
       if (said.level === "info") console.info(`[tenant-schema] ${said.line}`);
       else console.warn(`[tenant-schema] ${said.line}`);
       // Leftover `t_<hex>` schemas an upgraded deployment holds (ADR-0561). Read-only, never throws.
-      const leftovers = formatLeftoverTenantSchemas(await surveyLeftoverTenantSchemas(columnConn ?? conn));
+      const leftovers = formatLeftoverTenantSchemas(
+        await surveyLeftoverTenantSchemas(columnConn ?? conn),
+      );
       if (leftovers.level === "info") console.info(`[tenant-schema] ${leftovers.line}`);
       else console.warn(`[tenant-schema] ${leftovers.line}`);
     }
@@ -9538,7 +10172,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         if (tenantStoreRegistry !== null) {
           // A privilege the database refuses (no owner and no CREATE, or an owner it may not SET ROLE
           // to) is thrown named, so the cache answers `tenant_schema_privilege_refused` (ADR-0561).
-          const schemaServing = await ensureTenantServing(tenantStoreRegistry, tenantId, tenantManifest);
+          const schemaServing = await ensureTenantServing(
+            tenantStoreRegistry,
+            tenantId,
+            tenantManifest,
+          );
           if (schemaServing.kind === "stranded") {
             throw new TenantSchemaStranded(tenantId, schemaServing.application.schema);
           }
@@ -9549,7 +10187,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // window before; they are moved here, before the gateway reads, rather than left where the
           // company's gateway never looks. Reported and never thrown: a refused sweep leaves those
           // rows where they are, which is no worse than not sweeping.
-          const pack = serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias);
+          const pack =
+            serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias);
           if (pack !== undefined && conn !== undefined && schemaServing.kind === "applied") {
             try {
               const swept = await columnIndustryPackStorage({
@@ -9580,7 +10219,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           store: tenantStoreFor(served),
           // A lapsed pack's contributed entities are read-only (ADR-0523).
           ...(serving.readOnlyEntities.size > 0 && serving.pack !== null
-            ? { lapsedIndustryPack: { entities: serving.readOnlyEntities, pack: serving.pack.alias } }
+            ? {
+                lapsedIndustryPack: {
+                  entities: serving.readOnlyEntities,
+                  pack: serving.pack.alias,
+                },
+              }
             : {}),
           ...(preAuthLimiter !== undefined ? { preAuthLimiter } : {}),
           ...(recruitingCareers !== undefined ? { recruitingCareers } : {}),
@@ -9701,7 +10345,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           ...(billingPortal !== undefined ? { billingPortal } : {}),
           ...(regionGuard !== undefined ? { regionGuard } : {}),
           ...(additionalWriteEffects.length > 0 ? { additionalWriteEffects } : {}),
-          ...(einvoicing !== null ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes } : {}), // E-invoicing
+          ...(einvoicing !== null
+            ? { additionalWriteGuards: [einvoicing.guard], einvoicing: einvoicing.routes }
+            : {}), // E-invoicing
           ...(teamChat !== undefined ? { teamChat } : {}), // Team chat (ADR-0566)
           ...(reportBuilder !== undefined ? { reportBuilder } : {}), // Report builder (ADR-0578)
           ...(jobInvoker !== undefined ? { jobInvoker } : {}),
@@ -9754,14 +10400,19 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                   enabled: options.segregationOfDuties,
                   removalsRead: entityAudit !== null,
                 },
-                phi: { keyConfigured: columnKey !== undefined, allowPlaintextPhi: options.allowPlaintextPhi },
+                phi: {
+                  keyConfigured: columnKey !== undefined,
+                  allowPlaintextPhi: options.allowPlaintextPhi,
+                },
                 allowDanglingReferences: options.allowDanglingReferences,
                 documentUniqueIndexes,
                 // Judged against what the company is served without its design — its pack, else
                 // the deployment's manifest — so only what the design contributes is reported.
                 designJobs: designJobReportFor(
                   served,
-                  (serving.pack === null ? undefined : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest,
+                  (serving.pack === null
+                    ? undefined
+                    : industryPackCatalog?.packs.get(serving.pack.alias)?.manifest) ?? manifest,
                   serving.pack?.status === "lapsed",
                 ),
               }),
@@ -9783,7 +10434,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         }).httpServer;
       },
       onInvalidManifest: (tenantId, issues) =>
-        console.error(`[ai-design] tenant ${tenantId} stored manifest invalid: ${issues.slice(0, 3).join("; ")}`),
+        console.error(
+          `[ai-design] tenant ${tenantId} stored manifest invalid: ${issues.slice(0, 3).join("; ")}`,
+        ),
       // A second callback and not a second message through the first, because the first one's
       // sentence is **false** here: a build refusal means the manifest passed both
       // `ManifestSchema.safeParse` and `tryValidateManifest`, so "stored manifest invalid" names
@@ -9825,8 +10478,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           industryPackStore === null
             ? new PostgresActivationWatermarkSource(conn, schemaOpt)
             : combinedWatermarkSource([
-                { label: "manifest", source: new PostgresActivationWatermarkSource(conn, schemaOpt) },
-                { label: "pack", source: { activationWatermarks: () => industryPackStore.watermarks() } },
+                {
+                  label: "manifest",
+                  source: new PostgresActivationWatermarkSource(conn, schemaOpt),
+                },
+                {
+                  label: "pack",
+                  source: { activationWatermarks: () => industryPackStore.watermarks() },
+                },
               ]),
         cache: gatewayCache,
         intervalMs: options.manifestRefreshMs,
@@ -9843,7 +10502,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           // application succeeds. `forget` also drops that store, which is right only for an erasure.
           tenantStoreRegistry?.forgetApplication(tenantId);
           tenantJobs?.invalidate(tenantId);
-          console.info(`[manifest-refresh] tenant ${tenantId} activated elsewhere; cache invalidated`);
+          console.info(
+            `[manifest-refresh] tenant ${tenantId} activated elsewhere; cache invalidated`,
+          );
         },
         onError: (err) => console.error("[manifest-refresh] poll error", err),
       });
@@ -10110,7 +10771,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // for the login's own token: the same mint, the same membership reader, the same user store.
     if (oidcLogin?.ok === true && oidcIssuers !== null) {
       const oidcProviders = new PostgresOidcProviderStore(conn, schemaOpt);
-      const userRecord = (r: { readonly userId: string; readonly status: string; readonly sessionEpoch: number } | null) =>
+      const userRecord = (
+        r: {
+          readonly userId: string;
+          readonly status: string;
+          readonly sessionEpoch: number;
+        } | null,
+      ) =>
         r === null ? null : { userId: r.userId, status: r.status, sessionEpoch: r.sessionEpoch };
       const sso = buildOidcLoginInterceptor({
         secret: oidcLogin.secret,
@@ -10132,7 +10799,8 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         clockSkewSeconds: 60,
         maxIssuedAgeSeconds: 600,
         maxConcurrentExchanges: 16,
-        onRefusal: (info) => console.info(`[auth] single sign-on refused ${info.refusal}: ${info.detail}`),
+        onRefusal: (info) =>
+          console.info(`[auth] single sign-on refused ${info.refusal}: ${info.detail}`),
         onError: (err) => console.error("[auth] single sign-on failure", err),
       });
       mountedOutOfRegistry.add("oidc_start");
@@ -10159,7 +10827,13 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     // SAML sign-in (ADR-0576), inside the login's block for OIDC's reason: the same mint, the same
     // membership reader, the same user store.
     if (samlSp?.ok === true) {
-      const samlUser = (r: { readonly userId: string; readonly status: string; readonly sessionEpoch: number } | null) =>
+      const samlUser = (
+        r: {
+          readonly userId: string;
+          readonly status: string;
+          readonly sessionEpoch: number;
+        } | null,
+      ) =>
         r === null ? null : { userId: r.userId, status: r.status, sessionEpoch: r.sessionEpoch };
       const saml = buildSamlLoginInterceptor({
         sp: samlSp.sp,
@@ -10184,9 +10858,14 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         maxAssertionAgeSeconds: 600,
         // The detail can quote the posted document (an Issuer, an Audience), so it is logged as a JSON
         // string: a newline in it cannot forge a second log line.
-        onRefusal: (info) => console.info(`[auth] saml sign-in refused ${info.refusal}: ${JSON.stringify(info.detail)}`),
+        onRefusal: (info) =>
+          console.info(
+            `[auth] saml sign-in refused ${info.refusal}: ${JSON.stringify(info.detail)}`,
+          ),
         onLogoutRefusal: (info) =>
-          console.info(`[auth] saml logout message refused ${info.refusal}: ${JSON.stringify(info.detail)}`),
+          console.info(
+            `[auth] saml logout message refused ${info.refusal}: ${JSON.stringify(info.detail)}`,
+          ),
         onError: (err) => console.error("[auth] saml sign-in failure", err),
       });
       mountedOutOfRegistry.add("saml_start");
@@ -10206,7 +10885,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           return (await saml(raw, body)) ?? (await inner.dispatch(raw, body));
         },
       };
-      console.info(`[auth] ${formatSamlLogin(samlSp.sp, options.samlAdminRoles, samlKeySealing ?? { kind: "absent" })}`);
+      console.info(
+        `[auth] ${formatSamlLogin(samlSp.sp, options.samlAdminRoles, samlKeySealing ?? { kind: "absent" })}`,
+      );
       console.info(
         `[auth] saml ${SAML_ACS_PATH}: each response answers one recorded request once, assertions` +
           " accepted within 60s of clock skew and 600s of issue",
@@ -10249,13 +10930,21 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       tenantStatus: async (tenantId) => (await scimTenants.getById(tenantId))?.status ?? null,
       // A status this build does not know blocks both, so an unrecognised state fails closed.
       blocksWrites: (status) =>
-        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status) ? blocksWrites(status as TenantLifecycleState) : true,
+        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
+          ? blocksWrites(status as TenantLifecycleState)
+          : true,
       blocksReads: (status) =>
-        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status) ? blocksReads(status as TenantLifecycleState) : true,
+        (TENANT_LIFECYCLE_STATES as readonly string[]).includes(status)
+          ? blocksReads(status as TenantLifecycleState)
+          : true,
       rolesFor: scimRolesFor,
       platformAuthorityRoles: platformAuthorityRoles(options),
       otherCompanyMemberships: async (userId, tenantId) =>
-        new Set((await scimUsers.membershipsOfUser(userId)).filter((m) => m.tenantId !== tenantId).map((m) => m.tenantId)).size,
+        new Set(
+          (await scimUsers.membershipsOfUser(userId))
+            .filter((m) => m.tenantId !== tenantId)
+            .map((m) => m.tenantId),
+        ).size,
       // At the company's scope, before the write; the actor is the system, named in the reason as the
       // company's SCIM connection, because no person made the request.
       audit: async (event): Promise<void> => {
@@ -10289,8 +10978,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         sessionStandingDirectory?.forget(userId);
       },
       onRefusal: (info) =>
-        console.info(`[scim] refused ${info.status.toString()}${info.tenantId !== null ? ` for tenant ${info.tenantId}` : ""}: ${info.detail}`),
-      onError: (err) => console.error(`[scim] failure: ${err instanceof Error ? err.message : String(err)}`),
+        console.info(
+          `[scim] refused ${info.status.toString()}${info.tenantId !== null ? ` for tenant ${info.tenantId}` : ""}: ${info.detail}`,
+        ),
+      onError: (err) =>
+        console.error(`[scim] failure: ${err instanceof Error ? err.message : String(err)}`),
     });
     mountedOutOfRegistry.add("scim");
     console.info(
@@ -10349,11 +11041,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
           : async (event) => {
               const now = new Date().toISOString();
               let queued = 0;
-              for (const dispatch of buildApplicationReceivedDispatches(event.tenantId, event, now)) {
+              for (const dispatch of buildApplicationReceivedDispatches(
+                event.tenantId,
+                event,
+                now,
+              )) {
                 if (await careersNotices.record(dispatch)) queued += 1;
               }
               if (queued > 0) {
-                console.info(`[careers] tenant ${event.tenantId}: application ${event.applicationId} → ${queued.toString()} recruiter notice(s) queued`);
+                console.info(
+                  `[careers] tenant ${event.tenantId}: application ${event.applicationId} → ${queued.toString()} recruiter notice(s) queued`,
+                );
               }
             },
       withdrawal:
@@ -10364,11 +11062,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 verifyConsentWithdrawalToken(withdrawalPepper, tenantId, candidateId, token),
             },
       onWithdrawn: (tenantId, outcome) =>
-        console.info(`[careers] consent withdrawal honoured for tenant ${tenantId}: ${outcome.replaceAll("_", " ")}`),
+        console.info(
+          `[careers] consent withdrawal honoured for tenant ${tenantId}: ${outcome.replaceAll("_", " ")}`,
+        ),
       onSubmitted: (tenantId, outcome, applicationId) =>
-        console.info(`[careers] ${outcome} for tenant ${tenantId}${applicationId !== null ? ` (${applicationId})` : ""}`),
+        console.info(
+          `[careers] ${outcome} for tenant ${tenantId}${applicationId !== null ? ` (${applicationId})` : ""}`,
+        ),
       onError: (err) =>
-        console.error(`[careers] intake failure: ${err instanceof Error ? err.message : String(err)}`),
+        console.error(
+          `[careers] intake failure: ${err instanceof Error ? err.message : String(err)}`,
+        ),
     });
     careersIntakeMounted = true;
     mountedOutOfRegistry.add("careers_listing");
@@ -10381,7 +11085,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     for (const { level, line } of formatCareersFollowUp({
       noticeStore: careersNotices !== null,
       drained: options.notificationDrainMs !== null,
-      inboxRoles: notificationListGrant(options.readStateRoles, options.aiDesignRoles, options.readStateAnyPerson).roles,
+      inboxRoles: notificationListGrant(
+        options.readStateRoles,
+        options.aiDesignRoles,
+        options.readStateAnyPerson,
+      ).roles,
       withdrawalLinks: withdrawalPepper !== null,
       perCompany: CAREERS_SUBMISSIONS_PER_MINUTE_PER_COMPANY,
       ceiling: CAREERS_SUBMISSIONS_PER_MINUTE,
@@ -10394,7 +11102,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const inner = dispatchTarget;
     dispatchTarget = {
       dispatch: async (raw, body): Promise<RawHttpResponse> => {
-        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isCareersSubmissionPath(raw.url)) {
+        if (
+          preAuthLimiter !== undefined &&
+          raw.method.toUpperCase() === "POST" &&
+          isCareersSubmissionPath(raw.url)
+        ) {
           const decision = preAuthLimiter.check(raw);
           markPreAuthCounted(raw);
           if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
@@ -10416,17 +11128,37 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
       service: bankFeeds.service,
       secret: bankFeeds.wiring.secret,
       ...(leanProvider !== null && leanWebhookSecret !== null
-        ? { lean: { webhookSecret: leanWebhookSecret, appUserIdOf: (customerId: string) => leanProvider.appUserIdOf(customerId) } }
+        ? {
+            lean: {
+              webhookSecret: leanWebhookSecret,
+              appUserIdOf: (customerId: string) => leanProvider.appUserIdOf(customerId),
+            },
+          }
         : {}),
-      ...(plaidProvider !== null ? { plaid: { verify: (jwt: string | null, body: Uint8Array) => plaidProvider.verifyWebhook(jwt, body) } } : {}),
+      ...(plaidProvider !== null
+        ? {
+            plaid: {
+              verify: (jwt: string | null, body: Uint8Array) =>
+                plaidProvider.verifyWebhook(jwt, body),
+            },
+          }
+        : {}),
       ...(tinkWebhookSecret !== null ? { tink: { webhookSecret: tinkWebhookSecret } } : {}),
-      onError: (err) => console.error("[bank-feeds] a webhook's sync failed", err instanceof Error ? err.name : err),
+      onError: (err) =>
+        console.error(
+          "[bank-feeds] a webhook's sync failed",
+          err instanceof Error ? err.name : err,
+        ),
     });
     mountedOutOfRegistry.add("bank_feed_webhook");
     const inner = dispatchTarget;
     dispatchTarget = {
       dispatch: async (raw, body): Promise<RawHttpResponse> => {
-        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && raw.url.startsWith(BANK_FEED_WEBHOOK_PREFIX)) {
+        if (
+          preAuthLimiter !== undefined &&
+          raw.method.toUpperCase() === "POST" &&
+          raw.url.startsWith(BANK_FEED_WEBHOOK_PREFIX)
+        ) {
           const decision = preAuthLimiter.check(raw);
           markPreAuthCounted(raw);
           if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
@@ -10434,7 +11166,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         return (await webhooks(raw, body)) ?? (await inner.dispatch(raw, body));
       },
     };
-    console.info(`[bank-feeds] webhooks: POST ${BANK_FEED_WEBHOOK_PREFIX}{lean,plaid/<token>,tink}, each verified by the provider's own signature`);
+    console.info(
+      `[bank-feeds] webhooks: POST ${BANK_FEED_WEBHOOK_PREFIX}{lean,plaid/<token>,tink}, each verified by the provider's own signature`,
+    );
   }
 
   // RFC 8058 one-click unsubscribe (ADR-0572), in front of the gateway: a mailbox provider POSTs the
@@ -10481,7 +11215,11 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     const inner = dispatchTarget;
     dispatchTarget = {
       dispatch: async (raw, body): Promise<RawHttpResponse> => {
-        if (preAuthLimiter !== undefined && raw.method.toUpperCase() === "POST" && isUnsubscribePath(raw.url)) {
+        if (
+          preAuthLimiter !== undefined &&
+          raw.method.toUpperCase() === "POST" &&
+          isUnsubscribePath(raw.url)
+        ) {
           const decision = preAuthLimiter.check(raw);
           markPreAuthCounted(raw);
           if (!decision.allowed) return preAuthLimitedResponse(decision.retryAfterSeconds);
@@ -10611,8 +11349,12 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The careers page's cap is its largest application (a 2 MiB CV, base64, beside the form), so an
   // anonymous caller is cut off there rather than at the deployment-wide cap (ADR-0564).
   const routeBodyLimits =
-    careersIntakeMounted && !routeBodyLimitsBeforeCareers.some((o) => o.prefix === CAREERS_PATH_PREFIX)
-      ? [...routeBodyLimitsBeforeCareers, { prefix: CAREERS_PATH_PREFIX, bytes: CAREERS_MAX_BODY_BYTES_WITH_CV }]
+    careersIntakeMounted &&
+    !routeBodyLimitsBeforeCareers.some((o) => o.prefix === CAREERS_PATH_PREFIX)
+      ? [
+          ...routeBodyLimitsBeforeCareers,
+          { prefix: CAREERS_PATH_PREFIX, bytes: CAREERS_MAX_BODY_BYTES_WITH_CV },
+        ]
       : routeBodyLimitsBeforeCareers;
   const listener = createNodeRequestListener(
     dispatchTarget,
@@ -10629,7 +11371,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
     ...gateway.routes.list().map((r) => r.operationId),
     ...(industryPackCatalog !== null
       ? [
-          ...[...industryPackCatalog.packs.values()].flatMap((p) => manifestDerivedOperationIds(p.manifest)),
+          ...[...industryPackCatalog.packs.values()].flatMap((p) =>
+            manifestDerivedOperationIds(p.manifest),
+          ),
           ...MANIFEST_REPORT_OPERATION_IDS,
         ]
       : []),
@@ -10680,7 +11424,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
   // The release this process is (ADR-0601): stamped into the build from the repository root's
   // package.json, so it needs no git and no package file at run time.
   console.info(`[server] platform version ${OPERATE_SERVER_VERSION} (stamped into this build)`);
-  console.info(`[http] ${formatHttpListenerSettings(httpListenerSettings)} — tune with --http-* flags`);
+  console.info(
+    `[http] ${formatHttpListenerSettings(httpListenerSettings)} — tune with --http-* flags`,
+  );
   await new Promise<void>((resolve) => server.listen(options.port, resolve));
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : options.port;
@@ -10724,7 +11470,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
                 `first failure: ${report.firstFailure ?? "unknown"}${released}`,
             );
           } else {
-            console.info(`[idempotency] ${String(report.persisted)} record(s) stored, 0 failed${released}`);
+            console.info(
+              `[idempotency] ${String(report.persisted)} record(s) stored, 0 failed${released}`,
+            );
           }
         };
         deletionScheduler?.stop();
@@ -10756,15 +11504,17 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
         // Drain any queued audit-chain appends too, so no request's entry is lost on shutdown.
         // The listener first: no new request may start while the drains below assume none will, and
         // the requests already running get the grace to finish before their sockets are closed.
-        const listenerClosed = closeListener(server, httpListenerSettings.shutdownGraceMs).then((outcome) => {
-          if (outcome === "grace_elapsed") {
-            console.warn(
-              `[http] shutdown grace of ${String(httpListenerSettings.shutdownGraceMs)} ms elapsed; ` +
-                "requests still running had their sockets closed",
-            );
-          }
-          reportIdempotency();
-        });
+        const listenerClosed = closeListener(server, httpListenerSettings.shutdownGraceMs).then(
+          (outcome) => {
+            if (outcome === "grace_elapsed") {
+              console.warn(
+                `[http] shutdown grace of ${String(httpListenerSettings.shutdownGraceMs)} ms elapsed; ` +
+                  "requests still running had their sockets closed",
+              );
+            }
+            reportIdempotency();
+          },
+        );
         void Promise.all([
           listenerClosed,
           auditChain?.observer.drain() ?? Promise.resolve(),
@@ -10797,7 +11547,9 @@ export async function serve(options: ServeOptions): Promise<RunningServer> {
  * whoever this connection is, which the shipped compose arranges to be the table's owner. Returns
  * the store's own report, so the one-shot and the API's boot line describe an index identically.
  */
-export async function runDocumentIndexes(options: DocumentIndexesOptions): Promise<DocumentIndexesRunReport> {
+export async function runDocumentIndexes(
+  options: DocumentIndexesOptions,
+): Promise<DocumentIndexesRunReport> {
   const manifest =
     options.manifestPath !== null
       ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
@@ -10831,7 +11583,9 @@ export async function runDocumentIndexes(options: DocumentIndexesOptions): Promi
       const lookups = await store.ensureLookupIndexes({ build: true });
       for (const r of lookups) {
         if (r.outcome !== "built" && r.outcome !== "present") {
-          console.error(`[indexes] ${r.index.entity} (${r.index.fields.join(", ")}): ${r.outcome}: ${r.detail ?? ""}`);
+          console.error(
+            `[indexes] ${r.index.entity} (${r.index.fields.join(", ")}): ${r.outcome}: ${r.detail ?? ""}`,
+          );
         }
       }
       console.info(`[indexes] ${formatDeclaredIndexResults(lookups, "see the lines above")}`);
@@ -10868,7 +11622,9 @@ function emptyIntegrityPlan(): DocumentIntegrityPlan {
  * the API would refuse for PHI still has its indexes built, which is harmless: nothing writes its
  * entities), and a deployment manifest that is not a built-in pack's simply sells none.
  */
-async function loadSellablePackManifests(manifest: Manifest): Promise<readonly SellablePackManifest[]> {
+async function loadSellablePackManifests(
+  manifest: Manifest,
+): Promise<readonly SellablePackManifest[]> {
   const catalog = await buildIndustryPackCatalog({
     deploymentManifest: manifest,
     aliases: BUILTIN_PACK_NAMES,
@@ -10892,7 +11648,9 @@ export interface ColumnSchemaRunReport {
  * each `--grant-to` role the DML the API issues. A session that may not apply it is refused by
  * `ensureSchema` itself rather than half-applying, because its verifying arm reads only the catalog.
  */
-export async function runColumnSchema(options: ColumnSchemaOptions): Promise<ColumnSchemaRunReport> {
+export async function runColumnSchema(
+  options: ColumnSchemaOptions,
+): Promise<ColumnSchemaRunReport> {
   const manifest =
     options.manifestPath !== null
       ? loadManifestFromJson(await readFile(options.manifestPath, "utf8"))
@@ -10907,9 +11665,12 @@ export async function runColumnSchema(options: ColumnSchemaOptions): Promise<Col
       encryptionKey: () => {
         throw new Error("column-schema applies DDL and reads no column-encryption key");
       },
-      onUniqueIndexRefused: (entity, sql, detail, facts) => refusals.push({ entity, detail, sql, ...facts }),
+      onUniqueIndexRefused: (entity, sql, detail, facts) =>
+        refusals.push({ entity, detail, sql, ...facts }),
       onLookupIndexRefused: (entity, sql, detail) =>
-        console.error(`[indexes] ${entity}: declared lookup index not built (${detail}). Statement: ${sql}`),
+        console.error(
+          `[indexes] ${entity}: declared lookup index not built (${detail}). Statement: ${sql}`,
+        ),
     });
     const ensured = await store.ensureSchema();
     console.info(`[indexes] ${formatDeclaredIndexPlan("pg-columns", store.declaredIndexPlan())}`);
@@ -10947,7 +11708,10 @@ export async function runPruneLinks(options: PruneOptions): Promise<MultiTenantS
       : await loadBuiltinPack(options.pack ?? "");
   const conn = createNodePgConnection(parsePgEnvConfig());
   try {
-    const store = new PostgresEntityStore(conn, options.schema !== null ? { schema: options.schema } : {});
+    const store = new PostgresEntityStore(
+      conn,
+      options.schema !== null ? { schema: options.schema } : {},
+    );
     const pairs = relationPairsFromManifest(manifest);
     const tenantIds = options.allTenants
       ? await new PostgresTenantSource(
@@ -11175,7 +11939,10 @@ function buildReplayRunners(
         // assumed: the tenant id is the only thing that makes these reads return a row at all.
         if (coverage.kind !== "tenant") throw new Error("workflow requires a tenant scope");
         const unreadableDefinitions: string[] = [];
-        const definitions = await new PostgresWorkflowDefinitionStore(conn, schemaOpt).loadEngineDefinitions({
+        const definitions = await new PostgresWorkflowDefinitionStore(
+          conn,
+          schemaOpt,
+        ).loadEngineDefinitions({
           tenantId: coverage.tenantId,
           onUnreadable: (row) =>
             unreadableDefinitions.push(
@@ -11259,7 +12026,8 @@ export async function runVerifyChain(options: VerifyChainOptions): Promise<Verif
       process.env,
       seeded.kind === "resolved" ? seeded.material.config.publicKeyBase64 : null,
     );
-    const registry = trust.keys.size > 0 ? new PinnedChainKeys(trust.keys) : new PostgresKeyRegistry(conn);
+    const registry =
+      trust.keys.size > 0 ? new PinnedChainKeys(trust.keys) : new PostgresKeyRegistry(conn);
     const trustedKeys = trust.keys.size > 0 ? trust.keys : null;
     const tenantId = options.platform ? null : options.tenantId;
     // Built in **both** modes now. It used to be built only for `--from-checkpoint`, because only a
@@ -11452,11 +12220,7 @@ export async function runRekey(
         ok: rewrap.outcome !== "no_data_key_row",
       };
     }
-    const writeStatus = await probeTenantWriteStatus(
-      conn,
-      metaSchema ?? "meta",
-      options.tenantId,
-    );
+    const writeStatus = await probeTenantWriteStatus(conn, metaSchema ?? "meta", options.tenantId);
     const survey = await surveyTenantRekey({
       conn,
       store,
@@ -11543,7 +12307,9 @@ export function backfillColumnStore(
   const plans = columnPlansForManifest(manifest, { schema: schema ?? COLUMN_STORE_DEFAULT_SCHEMA });
   const encrypted = [...plans]
     .filter(([entity]) => (BACKFILL_ENTITIES as readonly string[]).includes(entity))
-    .flatMap(([entity, plan]) => plan.columns.filter((c) => c.encryptAtRest).map((c) => `${entity}.${c.field}`));
+    .flatMap(([entity, plan]) =>
+      plan.columns.filter((c) => c.encryptAtRest).map((c) => `${entity}.${c.field}`),
+    );
   if (encrypted.length > 0) {
     return {
       kind: "refused",
@@ -11606,7 +12372,8 @@ export async function runBillWithholdingBackfill(
   }
   const auditChain = resolveAuditChain({
     env: process.env,
-    file: options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
+    file:
+      options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
   });
   if (auditChain.kind === "refused") throw new Error(formatAuditChain(auditChain));
 
@@ -11637,7 +12404,11 @@ export async function runBillWithholdingBackfill(
       }
       const built = backfillColumnStore(conn, manifest, options.schema);
       if (built.kind === "refused") {
-        return refused("encrypted_column_unsupported", built.detail, auditChain.kind === "resolved");
+        return refused(
+          "encrypted_column_unsupported",
+          built.detail,
+          auditChain.kind === "resolved",
+        );
       }
       base = built.store;
     } else {
@@ -11680,7 +12451,9 @@ export async function runBillWithholdingBackfill(
             name: f.field,
             classification: f.classification,
           }));
-    const paymentEntity = (manifest.entities ?? []).some((e) => e.name === "Payment") ? "Payment" : null;
+    const paymentEntity = (manifest.entities ?? []).some((e) => e.name === "Payment")
+      ? "Payment"
+      : null;
     const origin = { kind: "maintenance", operation: "bill_withholding_backfill", runId } as const;
     let n = 0;
     const tenants: TenantBackfillReport[] = [];

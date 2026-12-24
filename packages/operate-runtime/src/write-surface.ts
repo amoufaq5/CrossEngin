@@ -59,7 +59,8 @@ export const SERVER_OWNED_REASON_TEXT: Readonly<Record<ServerOwnedReason, string
   record_id: "the record id is chosen on create and never changed",
   implicit_column: "the server stamps this column on every write",
   actor_stamp: "the server records the authenticated principal here on every write",
-  effect_stamp: "a write effect stamps this field when the document reaches the state that posts it",
+  effect_stamp:
+    "a write effect stamps this field when the document reaches the state that posts it",
   sequence_allocated: "the number is allocated on create and an issued number is not changed",
 };
 

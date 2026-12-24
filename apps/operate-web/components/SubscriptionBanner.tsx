@@ -24,9 +24,14 @@ export function SubscriptionBanner() {
   const message = problem.detail ?? defaultDetail(problem.reason);
 
   return (
-    <div className={`flex items-center justify-between gap-4 border-b px-8 py-2 text-sm ${tone}`} role="alert">
+    <div
+      className={`flex items-center justify-between gap-4 border-b px-8 py-2 text-sm ${tone}`}
+      role="alert"
+    >
       <span>{message}</span>
-      <Link href="/admin/settings" className="shrink-0 font-medium underline underline-offset-2">{tr("common.manageBilling")}</Link>
+      <Link href="/admin/settings" className="shrink-0 font-medium underline underline-offset-2">
+        {tr("common.manageBilling")}
+      </Link>
     </div>
   );
 }

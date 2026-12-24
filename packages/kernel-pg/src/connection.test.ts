@@ -75,15 +75,15 @@ describe("parsePgEnvConfig", () => {
   });
 
   it("throws when PGHOST is missing", () => {
-    expect(() =>
-      parsePgEnvConfig({ ...baseEnv, PGHOST: undefined } as NodeJS.ProcessEnv),
-    ).toThrow(/PGHOST/);
+    expect(() => parsePgEnvConfig({ ...baseEnv, PGHOST: undefined } as NodeJS.ProcessEnv)).toThrow(
+      /PGHOST/,
+    );
   });
 
   it("throws when PGUSER is missing", () => {
-    expect(() =>
-      parsePgEnvConfig({ ...baseEnv, PGUSER: undefined } as NodeJS.ProcessEnv),
-    ).toThrow(/PGUSER/);
+    expect(() => parsePgEnvConfig({ ...baseEnv, PGUSER: undefined } as NodeJS.ProcessEnv)).toThrow(
+      /PGUSER/,
+    );
   });
 
   it("throws when PGDATABASE is missing", () => {
@@ -157,7 +157,8 @@ describe("parsePgEnvConfig", () => {
 
   it("accepts PGSSLROOTCERT=system with verify-full and refuses it with every weaker mode", () => {
     expect(
-      parsePgEnvConfig({ ...baseEnv, PGSSLMODE: "verify-full", PGSSLROOTCERT: "system" }).sslRootCert,
+      parsePgEnvConfig({ ...baseEnv, PGSSLMODE: "verify-full", PGSSLROOTCERT: "system" })
+        .sslRootCert,
     ).toEqual({ kind: "system" });
     for (const mode of PG_SSL_MODES.filter((m) => m !== "verify-full")) {
       expect(() =>
@@ -261,7 +262,9 @@ describe("sslModeValidatesCertificate and sslModeChecksHostname", () => {
   it("agrees with the assurance it is derived from, for every mode", () => {
     for (const mode of PG_SSL_MODES) {
       const a = pgChannelAssurance(mode);
-      expect(sslModeValidatesCertificate(mode)).toBe(a === "chain_validated" || a === "authenticated");
+      expect(sslModeValidatesCertificate(mode)).toBe(
+        a === "chain_validated" || a === "authenticated",
+      );
       expect(sslModeChecksHostname(mode)).toBe(a === "authenticated");
     }
   });
@@ -270,7 +273,11 @@ describe("sslModeValidatesCertificate and sslModeChecksHostname", () => {
     for (const mode of PG_SSL_MODES) {
       expect(sslModeRequiresTls(mode)).toBe(pgChannelAssurance(mode) !== "plaintext_possible");
     }
-    expect(PG_SSL_MODES.filter(sslModeRequiresTls)).toEqual(["require", "verify-ca", "verify-full"]);
+    expect(PG_SSL_MODES.filter(sslModeRequiresTls)).toEqual([
+      "require",
+      "verify-ca",
+      "verify-full",
+    ]);
   });
 
   it("answers the question sslModeValidatesCertificate does not, and require is why", () => {
@@ -297,9 +304,9 @@ describe("describePgChannel", () => {
     expect(describePgChannel({ ssl: "verify-full", sslRootCert: null }).line).toContain(
       "node's bundled CA store (PGSSLROOTCERT unset)",
     );
-    expect(describePgChannel({ ssl: "verify-full", sslRootCert: { kind: "system" } }).line).toContain(
-      "(PGSSLROOTCERT system)",
-    );
+    expect(
+      describePgChannel({ ssl: "verify-full", sslRootCert: { kind: "system" } }).line,
+    ).toContain("(PGSSLROOTCERT system)");
   });
 
   it("says a root certificate set under a non-validating mode is unused", () => {
@@ -457,11 +464,14 @@ describe("isoCalendarDate", () => {
 });
 
 /** Every policy in the catalog, with the table it sits on. */
-function allPolicies(): readonly { readonly table: string; readonly policy: (typeof META_TABLES)[number]["rls"] extends
-  | { readonly policies?: readonly (infer P)[] }
-  | undefined
-  ? P
-  : never }[] {
+function allPolicies(): readonly {
+  readonly table: string;
+  readonly policy: (typeof META_TABLES)[number]["rls"] extends
+    | { readonly policies?: readonly (infer P)[] }
+    | undefined
+    ? P
+    : never;
+}[] {
   return META_TABLES.flatMap((t) =>
     (t.rls?.policies ?? []).map((policy) => ({ table: t.name, policy })),
   );
@@ -469,12 +479,7 @@ function allPolicies(): readonly { readonly table: string; readonly policy: (typ
 
 describe("PLATFORM_WRITE_GRANTS", () => {
   it("spells four grants, all under the app.platform_ prefix", () => {
-    expect(Object.keys(PLATFORM_WRITE_GRANTS).sort()).toEqual([
-      "audit",
-      "config",
-      "key",
-      "record",
-    ]);
+    expect(Object.keys(PLATFORM_WRITE_GRANTS).sort()).toEqual(["audit", "config", "key", "record"]);
     for (const guc of Object.values(PLATFORM_WRITE_GRANTS)) {
       expect(guc.startsWith("app.platform_")).toBe(true);
       expect(guc.endsWith("_write")).toBe(true);
@@ -531,7 +536,10 @@ describe("PLATFORM_WRITE_GRANTS", () => {
     for (const { table, policy } of allPolicies()) {
       const text = `${policy.using ?? ""} ${policy.check ?? ""}`;
       if (!grants.some((guc) => text.includes(guc))) continue;
-      expect([`${table}`, policy.command]).toEqual([`${table}`, expect.stringMatching(/^(INSERT|UPDATE)$/)]);
+      expect([`${table}`, policy.command]).toEqual([
+        `${table}`,
+        expect.stringMatching(/^(INSERT|UPDATE)$/),
+      ]);
     }
   });
 
@@ -618,9 +626,7 @@ describe("scopeFilter", () => {
 
   it("keeps the message every package's tests already match on", () => {
     // Seven of the eight copies spelled this exact string; moving it must not break their asserts.
-    expect(() => assertScopeTenantId("not a tenant")).toThrow(
-      /invalid tenantId for RLS context/,
-    );
+    expect(() => assertScopeTenantId("not a tenant")).toThrow(/invalid tenantId for RLS context/);
     expect(() => assertScopeTenantId(TENANT)).not.toThrow();
   });
 });
@@ -648,9 +654,7 @@ describe("scopeFilterWithPlatform", () => {
   });
 
   it("places its parameter where the caller says", () => {
-    expect(scopeFilterWithPlatform(TENANT, 3).sql).toBe(
-      "(tenant_id = $3 OR tenant_id IS NULL)",
-    );
+    expect(scopeFilterWithPlatform(TENANT, 3).sql).toBe("(tenant_id = $3 OR tenant_id IS NULL)");
   });
 });
 

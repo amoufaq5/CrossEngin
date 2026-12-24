@@ -1,4 +1,8 @@
-import { buildIncomingRequest, type HandlerInput, type HandlerOutput } from "@crossengin/api-gateway-runtime";
+import {
+  buildIncomingRequest,
+  type HandlerInput,
+  type HandlerOutput,
+} from "@crossengin/api-gateway-runtime";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { describe, expect, it } from "vitest";
 
@@ -18,14 +22,13 @@ import { InMemoryEntityStore } from "./store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
-function invokerOf(
-  runs: readonly InvokedJobRun[],
-  captured?: JobInvocationRequest[],
-): JobInvoker {
+function invokerOf(runs: readonly InvokedJobRun[], captured?: JobInvocationRequest[]): JobInvoker {
   return {
     invoke: async (req) => {
       captured?.push(req);
-      return runs.length === 0 ? { kind: "no_listener" } : { kind: "enqueued", runs, unservedJobIds: [] };
+      return runs.length === 0
+        ? { kind: "no_listener" }
+        : { kind: "enqueued", runs, unservedJobIds: [] };
     },
   };
 }
@@ -51,9 +54,14 @@ describe("buildJobInvokeHandler", () => {
     const handler = buildJobInvokeHandler(
       invokerOf([{ jobId: "reindex", runId: "run-1", inserted: true }], captured),
     );
-    const out = await handler(input({ parsedBody: { action: "reindex-catalog", data: { scope: "all" } } }));
+    const out = await handler(
+      input({ parsedBody: { action: "reindex-catalog", data: { scope: "all" } } }),
+    );
     expect(out.status).toBe(202);
-    expect(body(out)).toEqual({ action: "reindex-catalog", runs: [{ jobId: "reindex", runId: "run-1", inserted: true }] });
+    expect(body(out)).toEqual({
+      action: "reindex-catalog",
+      runs: [{ jobId: "reindex", runId: "run-1", inserted: true }],
+    });
     expect(captured[0]).toEqual({
       tenantId: TENANT,
       action: "reindex-catalog",
@@ -65,7 +73,9 @@ describe("buildJobInvokeHandler", () => {
 
   it("passes an idempotencyKey through and defaults data to {}", async () => {
     const captured: JobInvocationRequest[] = [];
-    const handler = buildJobInvokeHandler(invokerOf([{ jobId: "j", runId: "r", inserted: true }], captured));
+    const handler = buildJobInvokeHandler(
+      invokerOf([{ jobId: "j", runId: "r", inserted: true }], captured),
+    );
     await handler(input({ parsedBody: { action: "run", idempotencyKey: "k1" } }));
     expect(captured[0]).toEqual({
       tenantId: TENANT,
@@ -92,7 +102,9 @@ describe("buildJobInvokeHandler", () => {
 
   it("401s when the principal has no tenant (tenant is authoritative, never a body field)", async () => {
     const handler = buildJobInvokeHandler(invokerOf([{ jobId: "j", runId: "r", inserted: true }]));
-    const out = await handler(input({ principal: null, parsedBody: { action: "run", tenantId: "spoofed" } }));
+    const out = await handler(
+      input({ principal: null, parsedBody: { action: "run", tenantId: "spoofed" } }),
+    );
     expect(out.status).toBe(401);
   });
 
@@ -112,7 +124,9 @@ describe("buildJobInvokeHandler", () => {
         allowedRoles: new Set(["ops_admin"]),
         principalRoles: principalRoles as never,
       });
-      const out = await handler(input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "run" } }));
+      const out = await handler(
+        input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "run" } }),
+      );
       expect(out.status).toBe(202);
     });
 
@@ -121,20 +135,28 @@ describe("buildJobInvokeHandler", () => {
         allowedRoles: new Set(["ops_admin"]),
         principalRoles: principalRoles as never,
       });
-      const out = await handler(input({ principal: principalWithRole("cashier"), parsedBody: { action: "run" } }));
+      const out = await handler(
+        input({ principal: principalWithRole("cashier"), parsedBody: { action: "run" } }),
+      );
       expect(out.status).toBe(403);
       expect(body(out)).toMatchObject({ error: "forbidden" });
     });
 
     it("is fail-closed: an allow-list with no principalRoles bridge denies everyone", async () => {
       const handler = buildJobInvokeHandler(runsInvoker, { allowedRoles: new Set(["ops_admin"]) });
-      const out = await handler(input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "run" } }));
+      const out = await handler(
+        input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "run" } }),
+      );
       expect(out.status).toBe(403);
     });
 
     it("is open when no allow-list is set (any authenticated tenant principal)", async () => {
-      const handler = buildJobInvokeHandler(runsInvoker, { principalRoles: principalRoles as never });
-      const out = await handler(input({ principal: principalWithRole("cashier"), parsedBody: { action: "run" } }));
+      const handler = buildJobInvokeHandler(runsInvoker, {
+        principalRoles: principalRoles as never,
+      });
+      const out = await handler(
+        input({ principal: principalWithRole("cashier"), parsedBody: { action: "run" } }),
+      );
       expect(out.status).toBe(202);
     });
 
@@ -145,11 +167,38 @@ describe("buildJobInvokeHandler", () => {
         principalRoles: principalRoles as never,
       });
       // catalog_admin is allowed for reindex-catalog (per-action) but NOT the default ops_admin list
-      expect((await handler(input({ principal: principalWithRole("catalog_admin"), parsedBody: { action: "reindex-catalog" } }))).status).toBe(202);
+      expect(
+        (
+          await handler(
+            input({
+              principal: principalWithRole("catalog_admin"),
+              parsedBody: { action: "reindex-catalog" },
+            }),
+          )
+        ).status,
+      ).toBe(202);
       // ops_admin (default) is NOT in the reindex-catalog override → 403
-      expect((await handler(input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "reindex-catalog" } }))).status).toBe(403);
+      expect(
+        (
+          await handler(
+            input({
+              principal: principalWithRole("ops_admin"),
+              parsedBody: { action: "reindex-catalog" },
+            }),
+          )
+        ).status,
+      ).toBe(403);
       // an action with no per-action rule falls back to the default list → ops_admin allowed
-      expect((await handler(input({ principal: principalWithRole("ops_admin"), parsedBody: { action: "other-action" } }))).status).toBe(202);
+      expect(
+        (
+          await handler(
+            input({
+              principal: principalWithRole("ops_admin"),
+              parsedBody: { action: "other-action" },
+            }),
+          )
+        ).status,
+      ).toBe(202);
     });
 
     it("a per-action rule with no default gates only that action, leaving others open", async () => {
@@ -158,9 +207,27 @@ describe("buildJobInvokeHandler", () => {
         principalRoles: principalRoles as never,
       });
       // gated action denies a non-matching role
-      expect((await handler(input({ principal: principalWithRole("cashier"), parsedBody: { action: "reindex-catalog" } }))).status).toBe(403);
+      expect(
+        (
+          await handler(
+            input({
+              principal: principalWithRole("cashier"),
+              parsedBody: { action: "reindex-catalog" },
+            }),
+          )
+        ).status,
+      ).toBe(403);
       // un-listed action is open
-      expect((await handler(input({ principal: principalWithRole("cashier"), parsedBody: { action: "free-action" } }))).status).toBe(202);
+      expect(
+        (
+          await handler(
+            input({
+              principal: principalWithRole("cashier"),
+              parsedBody: { action: "free-action" },
+            }),
+          )
+        ).status,
+      ).toBe(202);
     });
   });
 
@@ -194,28 +261,43 @@ describe("buildJobInvokeHandler", () => {
           throw new Error("planner defect");
         }),
       );
-      await expect(handler(input({ parsedBody: { action: "run" } }))).rejects.toThrow("planner defect");
+      await expect(handler(input({ parsedBody: { action: "run" } }))).rejects.toThrow(
+        "planner defect",
+      );
     });
 
     it("202s the served runs and names the unserved ones it did not enqueue", async () => {
       const handler = buildJobInvokeHandler(
-        outcomeOf({ kind: "enqueued", runs: [{ jobId: "a", runId: "r", inserted: true }], unservedJobIds: ["b"] }),
+        outcomeOf({
+          kind: "enqueued",
+          runs: [{ jobId: "a", runId: "r", inserted: true }],
+          unservedJobIds: ["b"],
+        }),
       );
       const out = await handler(input({ parsedBody: { action: "run" } }));
       expect(out.status).toBe(202);
-      expect(body(out)).toEqual({ action: "run", runs: [{ jobId: "a", runId: "r", inserted: true }], unservedJobIds: ["b"] });
+      expect(body(out)).toEqual({
+        action: "run",
+        runs: [{ jobId: "a", runId: "r", inserted: true }],
+        unservedJobIds: ["b"],
+      });
     });
   });
 });
 
 describe("buildJobInvokeHandler — a job's own invokeRoles (ADR-0554)", () => {
-  const roles = (primaryRole: string, secondaryRoles: readonly string[] = []) => () => ({ primaryRole, secondaryRoles });
+  const roles =
+    (primaryRole: string, secondaryRoles: readonly string[] = []) =>
+    () => ({ primaryRole, secondaryRoles });
 
   it("hands the invoker the caller's roles, primary first", async () => {
     const captured: JobInvocationRequest[] = [];
-    const handler = buildJobInvokeHandler(invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured), {
-      principalRoles: roles("clerk", ["catalog_admin"]),
-    });
+    const handler = buildJobInvokeHandler(
+      invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured),
+      {
+        principalRoles: roles("clerk", ["catalog_admin"]),
+      },
+    );
     await handler(input({ parsedBody: { action: "run" } }));
     expect(captured[0]?.callerRoles).toEqual(["clerk", "catalog_admin"]);
     expect(captured[0]?.invokeRolesOverridden).toBe(false);
@@ -223,17 +305,24 @@ describe("buildJobInvokeHandler — a job's own invokeRoles (ADR-0554)", () => {
 
   it("tells the invoker when the operator overrode the action's roles", async () => {
     const captured: JobInvocationRequest[] = [];
-    const handler = buildJobInvokeHandler(invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured), {
-      principalRoles: roles("ops"),
-      rolesByAction: new Map([["run", new Set(["ops"])]]),
-    });
+    const handler = buildJobInvokeHandler(
+      invokerOf([{ jobId: "a", runId: "r", inserted: true }], captured),
+      {
+        principalRoles: roles("ops"),
+        rolesByAction: new Map([["run", new Set(["ops"])]]),
+      },
+    );
     await handler(input({ parsedBody: { action: "run" } }));
     expect(captured[0]?.invokeRolesOverridden).toBe(true);
   });
 
   it("answers the invoker's role refusal as a named 403 carrying the jobs and the roles", async () => {
     const refusing: JobInvoker = {
-      invoke: async () => ({ kind: "role_required", jobIds: ["reindex"], requiredRoles: ["catalog_admin"] }),
+      invoke: async () => ({
+        kind: "role_required",
+        jobIds: ["reindex"],
+        requiredRoles: ["catalog_admin"],
+      }),
     };
     const out = await buildJobInvokeHandler(refusing, { principalRoles: roles("clerk") })(
       input({ parsedBody: { action: "run" } }),
@@ -251,7 +340,9 @@ describe("the invoke route's refusals in the API description (ADR-0554)", () => 
   const MANIFEST: Manifest = {
     manifestVersion: "1.0",
     meta: { name: "Jobs", slug: "test/jobs", version: "1.0.0" },
-    entities: [{ name: "Thing", fields: [{ name: "label", type: { kind: "text", maxLength: 50 } }] }],
+    entities: [
+      { name: "Thing", fields: [{ name: "label", type: { kind: "text", maxLength: 50 } }] },
+    ],
   };
   const compile = (withInvoker: boolean) =>
     compileOperateServer(MANIFEST, {
@@ -294,7 +385,9 @@ describe("the invoke route's refusals in the API description (ADR-0554)", () => 
     const mounted = compile(true);
     expect(mounted.routes.list().some((r) => r.operationId === JOB_INVOKE_OPERATION_ID)).toBe(true);
     expect(await documentOf(mounted)).toContain(routeRefusalComponent("job_invoke_role_required"));
-    expect(await documentOf(compile(false))).not.toContain(routeRefusalComponent("job_invoke_role_required"));
+    expect(await documentOf(compile(false))).not.toContain(
+      routeRefusalComponent("job_invoke_role_required"),
+    );
   });
 
   it("declares every code the handler answers, each at the status it answers it with (ADR-0559)", async () => {
@@ -310,7 +403,9 @@ describe("the invoke route's refusals in the API description (ADR-0554)", () => 
     const declared = new Map(JOB_INVOKE_REFUSALS.map((r) => [r.code, r.status]));
     const bodyOf = body;
     for (const [outcome, requestBody] of outcomes) {
-      const handler = buildJobInvokeHandler({ invoke: () => Promise.resolve(outcome ?? { kind: "no_listener" }) });
+      const handler = buildJobInvokeHandler({
+        invoke: () => Promise.resolve(outcome ?? { kind: "no_listener" }),
+      });
       const out = await handler(input({ parsedBody: requestBody as HandlerInput["parsedBody"] }));
       const code = (bodyOf(out) as { error: string }).error;
       expect(declared.get(code), code).toBe(String(out.status));

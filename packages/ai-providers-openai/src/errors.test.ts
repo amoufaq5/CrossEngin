@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  OpenAiError,
-  classifyHttpStatus,
-  fromHttpResponse,
-  fromNetworkError,
-} from "./errors.js";
+import { OpenAiError, classifyHttpStatus, fromHttpResponse, fromNetworkError } from "./errors.js";
 
 describe("classifyHttpStatus", () => {
   it.each([
@@ -30,8 +25,12 @@ describe("OpenAiError.isRetryable", () => {
     expect(new OpenAiError({ kind: "server_error", message: "x" }).isRetryable()).toBe(true);
     expect(new OpenAiError({ kind: "service_unavailable", message: "x" }).isRetryable()).toBe(true);
     expect(new OpenAiError({ kind: "network_error", message: "x" }).isRetryable()).toBe(true);
-    expect(new OpenAiError({ kind: "authentication_error", message: "x" }).isRetryable()).toBe(false);
-    expect(new OpenAiError({ kind: "invalid_request_error", message: "x" }).isRetryable()).toBe(false);
+    expect(new OpenAiError({ kind: "authentication_error", message: "x" }).isRetryable()).toBe(
+      false,
+    );
+    expect(new OpenAiError({ kind: "invalid_request_error", message: "x" }).isRetryable()).toBe(
+      false,
+    );
   });
 });
 

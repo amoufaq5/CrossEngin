@@ -20,7 +20,12 @@ const AAD_TAG = "crossengin.saml-sp-key.v1";
 const aadFor = (tenantId: string, use: SamlSpKeyUse): Uint8Array =>
   new TextEncoder().encode(JSON.stringify([AAD_TAG, tenantId, use]));
 
-export function sealSpPrivateKey(secret: Uint8Array, tenantId: string, use: SamlSpKeyUse, privateKeyPem: string): string {
+export function sealSpPrivateKey(
+  secret: Uint8Array,
+  tenantId: string,
+  use: SamlSpKeyUse,
+  privateKeyPem: string,
+): string {
   const sealed = aeadSeal(
     deriveSamlSpKeySealingKey(secret, tenantId),
     new TextEncoder().encode(privateKeyPem),
@@ -48,8 +53,17 @@ export class SamlSpKeyUnopenable extends Error {
   }
 }
 
-export function openSpPrivateKey(secret: Uint8Array, tenantId: string, use: SamlSpKeyUse, sealed: string): KeyObject {
-  const opened = aeadOpen(deriveSamlSpKeySealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aadFor(tenantId, use));
+export function openSpPrivateKey(
+  secret: Uint8Array,
+  tenantId: string,
+  use: SamlSpKeyUse,
+  sealed: string,
+): KeyObject {
+  const opened = aeadOpen(
+    deriveSamlSpKeySealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aadFor(tenantId, use),
+  );
   if (opened === null) throw new SamlSpKeyUnopenable(tenantId, use);
   try {
     return createPrivateKey(new TextDecoder().decode(opened));

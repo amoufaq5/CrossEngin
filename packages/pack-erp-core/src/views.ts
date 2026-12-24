@@ -355,8 +355,21 @@ export const OPPORTUNITY_PIPELINE_BOARD: KanbanView = board({
     { state: "won", en: "Won", ar: "مكسوبة" },
     { state: "lost", en: "Lost", ar: "خاسرة" },
   ],
-  cardFields: ["name", "account_id", "amount", "currency", "probability_pct", "expected_close_date"],
-  allowedTransitions: ["advance_to_qualification", "advance_to_proposal", "advance_to_negotiation", "win", "lose"],
+  cardFields: [
+    "name",
+    "account_id",
+    "amount",
+    "currency",
+    "probability_pct",
+    "expected_close_date",
+  ],
+  allowedTransitions: [
+    "advance_to_qualification",
+    "advance_to_proposal",
+    "advance_to_negotiation",
+    "win",
+    "lose",
+  ],
 });
 
 /**

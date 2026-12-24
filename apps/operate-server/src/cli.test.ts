@@ -45,7 +45,12 @@ describe("parseServeArgs", () => {
   });
 
   it("supports --flag=value form", () => {
-    const opts = parseServeArgs(["--pack=erp-core", "--port=8080", "--store=pg", "--schema=tenant_app"]);
+    const opts = parseServeArgs([
+      "--pack=erp-core",
+      "--port=8080",
+      "--store=pg",
+      "--schema=tenant_app",
+    ]);
     expect(opts.pack).toBe("erp-core");
     expect(opts.port).toBe(8080);
     expect(opts.store).toBe("pg");
@@ -53,7 +58,9 @@ describe("parseServeArgs", () => {
   });
 
   it("accepts the pg-columns store kind", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg-columns"]).store).toBe("pg-columns");
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg-columns"]).store).toBe(
+      "pg-columns",
+    );
   });
 
   it("parses --manifest as the source", () => {
@@ -69,13 +76,21 @@ describe("parseServeArgs", () => {
 
   it("requires exactly one manifest source", () => {
     expect(() => parseServeArgs([])).toThrow(CliUsageError);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--manifest", "m.json"])).toThrow(/mutually exclusive/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--manifest", "m.json"])).toThrow(
+      /mutually exclusive/,
+    );
   });
 
   it("rejects invalid values", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--port", "70000"])).toThrow(/invalid --port/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "sqlite"])).toThrow(/invalid --store/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--scheme", "ftp"])).toThrow(/invalid --scheme/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--port", "70000"])).toThrow(
+      /invalid --port/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "sqlite"])).toThrow(
+      /invalid --store/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--scheme", "ftp"])).toThrow(
+      /invalid --scheme/,
+    );
     expect(() => parseServeArgs(["--bogus"])).toThrow(/unknown argument/);
   });
 
@@ -85,8 +100,15 @@ describe("parseServeArgs", () => {
     expect(dflt.platformAdminRoles).toEqual(["platform_admin"]);
 
     const custom = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg-columns", "--platform-admin",
-      "--platform-admin-role", "super", "--platform-admin-role", "ops",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg-columns",
+      "--platform-admin",
+      "--platform-admin-role",
+      "super",
+      "--platform-admin-role",
+      "ops",
     ]);
     expect(custom.platformAdminRoles).toEqual(["super", "ops"]);
 
@@ -104,8 +126,15 @@ describe("parseServeArgs", () => {
     expect(dflt.aiModel).toBeNull();
 
     const custom = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg-columns", "--ai-design",
-      "--ai-design-role", "founder", "--ai-model", "gpt-4o",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg-columns",
+      "--ai-design",
+      "--ai-design-role",
+      "founder",
+      "--ai-model",
+      "gpt-4o",
     ]);
     expect(custom.aiDesignRoles).toEqual(["founder"]);
     expect(custom.aiModel).toBe("gpt-4o");
@@ -129,7 +158,12 @@ describe("parseServeArgs", () => {
 
   it("--require-design-review implies --design-review and defaults its role", () => {
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--ai-design",
+      "--require-design-review",
     ]);
     expect(opts.requireDesignReview).toBe(true);
     // The implication is the whole reason one flag is enough on the shipped compose: passing
@@ -137,23 +171,49 @@ describe("parseServeArgs", () => {
     expect(opts.designReview).toBe(true);
     expect(opts.designReviewRoles).toEqual(["platform_admin"]);
 
-    const bare = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--design-review"]);
+    const bare = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--ai-design",
+      "--design-review",
+    ]);
     expect(bare.designReview).toBe(true);
     expect(bare.requireDesignReview).toBe(false);
   });
 
   it("--allow-design-self-approval is off by default and refused without the review routes", () => {
-    const off = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review"]);
+    const off = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--ai-design",
+      "--require-design-review",
+    ]);
     expect(off.allowDesignSelfApproval).toBe(false);
     const on = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--ai-design", "--require-design-review",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--ai-design",
+      "--require-design-review",
       "--allow-design-self-approval",
     ]);
     expect(on.allowDesignSelfApproval).toBe(true);
     // Without the review routes nothing enforces four-eyes, so the hatch would read as a decision
     // and change nothing.
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-design", "--allow-design-self-approval"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--ai-design",
+        "--allow-design-self-approval",
+      ]),
     ).toThrow(/--allow-design-self-approval requires --design-review/);
   });
 
@@ -212,17 +272,28 @@ describe("parseServeArgs", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--jwks-key", `k:${JWKS_PUB}`])).toThrow(
       /issuer.*audience/,
     );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--jwks-url", "https://idp/jwks"])).toThrow(/issuer.*audience/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--jwks-url", "https://idp/jwks"])).toThrow(
+      /issuer.*audience/,
+    );
   });
 
   it("parses --license + --license-key for offline entitlement", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--license", "./tenant.lic", "--license-key", "PUBb64"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--license",
+      "./tenant.lic",
+      "--license-key",
+      "PUBb64",
+    ]);
     expect(opts.licenseFile).toBe("./tenant.lic");
     expect(opts.licenseKey).toBe("PUBb64");
   });
 
   it("requires --license-key with --license", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--license", "./tenant.lic"])).toThrow(/--license requires --license-key/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--license", "./tenant.lic"])).toThrow(
+      /--license requires --license-key/,
+    );
   });
 
   it("defaults license options to null", () => {
@@ -271,7 +342,15 @@ describe("parseServeArgs", () => {
   });
 
   it("parses --schedule-all-tenants (DB-backed source) with a pg store", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--schedule-ms", "60000", "--schedule-all-tenants"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--schedule-ms",
+      "60000",
+      "--schedule-all-tenants",
+    ]);
     expect(opts.scheduleMs).toBe(60000);
     expect(opts.scheduleAllTenants).toBe(true);
     expect(opts.scheduleTenants).toEqual([]);
@@ -291,9 +370,9 @@ describe("parseServeArgs", () => {
   });
 
   it("rejects --schedule-ms without a tenant source", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--schedule-ms", "60000"])).toThrow(
-      /--schedule-tenant or --schedule-all-tenants/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--schedule-ms", "60000"]),
+    ).toThrow(/--schedule-tenant or --schedule-all-tenants/);
   });
 
   it("rejects --schedule-tenant + --schedule-all-tenants together", () => {
@@ -326,12 +405,28 @@ describe("parseServeArgs", () => {
 
   it("rejects too-small --schedule-ms", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--schedule-ms", "500", "--schedule-tenant", "t"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--schedule-ms",
+        "500",
+        "--schedule-tenant",
+        "t",
+      ]),
     ).toThrow(/invalid --schedule-ms/);
   });
 
   it("parses --prune-links-ms with the JSONB pg store", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--prune-links-ms", "60000"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--prune-links-ms",
+      "60000",
+    ]);
     expect(opts.pruneLinksMs).toBe(60000);
   });
 
@@ -341,7 +436,12 @@ describe("parseServeArgs", () => {
 
   it("parses --notification-drain-ms with a pg store", () => {
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--notification-drain-ms", "30000",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--notification-drain-ms",
+      "30000",
     ]);
     expect(opts.notificationDrainMs).toBe(30000);
   });
@@ -366,24 +466,44 @@ describe("parseServeArgs", () => {
 
   it("collects repeatable --notification-admin-role", () => {
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg",
-      "--notification-drain-ms", "30000",
-      "--notification-admin-role", "ops_lead",
-      "--notification-admin-role", "billing_admin",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--notification-drain-ms",
+      "30000",
+      "--notification-admin-role",
+      "ops_lead",
+      "--notification-admin-role",
+      "billing_admin",
     ]);
     expect(opts.notificationAdminRoles).toEqual(["ops_lead", "billing_admin"]);
   });
 
   it("rejects --notification-admin-role without the drain interval", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--notification-admin-role", "ops_lead"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--notification-admin-role",
+        "ops_lead",
+      ]),
     ).toThrow(/requires --notification-drain-ms/);
   });
 
   it("parses --pack-catalog with a pg store and a registered publisher, and defaults it to null", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json", "--pack-publisher-key", key,
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--pack-catalog",
+      "./catalog.json",
+      "--pack-publisher-key",
+      key,
     ]);
     expect(opts.packCatalogFile).toBe("./catalog.json");
     expect(opts.packPublisherKeys).toEqual([key]);
@@ -393,23 +513,39 @@ describe("parseServeArgs", () => {
   });
 
   it("refuses a marketplace surface with no registered publisher key, naming the flag", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json"])).toThrow(
-      /--pack-catalog requires at least one --pack-publisher-key/,
-    );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring"])).toThrow(
-      /--marketplace-authoring requires at least one --pack-publisher-key/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--pack-catalog", "./catalog.json"]),
+    ).toThrow(/--pack-catalog requires at least one --pack-publisher-key/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring"]),
+    ).toThrow(/--marketplace-authoring requires at least one --pack-publisher-key/);
   });
 
   it("refuses a malformed publisher key, and two keys whose namespaces overlap", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", "com.acme:community"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--marketplace-authoring",
+        "--pack-publisher-key",
+        "com.acme:community",
+      ]),
     ).toThrow(/invalid --pack-publisher-key/);
     const a = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     const b = `com.acme.labs:community:${generateEd25519Keypair().publicKeyBase64}`;
     expect(() =>
       parseServeArgs([
-        "--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", a, "--pack-publisher-key", b,
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--marketplace-authoring",
+        "--pack-publisher-key",
+        a,
+        "--pack-publisher-key",
+        b,
       ]),
     ).toThrow(/invalid --pack-publisher-key set: .*overlap/);
   });
@@ -418,28 +554,52 @@ describe("parseServeArgs", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
     const opts = parseServeArgs([
-      "--pack", "erp-core", ...catalog, "--marketplace-platform-version", "1.4.0", "--pack-admin-role", "pack_admin",
+      "--pack",
+      "erp-core",
+      ...catalog,
+      "--marketplace-platform-version",
+      "1.4.0",
+      "--pack-admin-role",
+      "pack_admin",
     ]);
     expect(opts.marketplacePlatformVersion).toBe("1.4.0");
     expect(opts.packAdminRoles).toEqual(["pack_admin"]);
-    expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-platform-version", "latest"])).toThrow(
-      /invalid --marketplace-platform-version/,
-    );
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        ...catalog,
+        "--marketplace-platform-version",
+        "latest",
+      ]),
+    ).toThrow(/invalid --marketplace-platform-version/);
   });
 
   it("parses --marketplace-tenancy, refusing an unknown value, a contradiction and use with no catalog", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
     expect(parseServeArgs(["--pack", "erp-core", ...catalog]).marketplaceTenancy).toBeNull();
-    expect(parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "dedicated"]).marketplaceTenancy).toBe(
-      "dedicated",
-    );
-    expect(parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy=shared"]).marketplaceTenancy).toBe("shared");
-    expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "single"])).toThrow(
-      /invalid --marketplace-tenancy: single/,
-    );
+    expect(
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "dedicated"])
+        .marketplaceTenancy,
+    ).toBe("dedicated");
+    expect(
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy=shared"])
+        .marketplaceTenancy,
+    ).toBe("shared");
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "dedicated", "--marketplace-tenancy", "shared"]),
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy", "single"]),
+    ).toThrow(/invalid --marketplace-tenancy: single/);
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        ...catalog,
+        "--marketplace-tenancy",
+        "dedicated",
+        "--marketplace-tenancy",
+        "shared",
+      ]),
     ).toThrow(/given twice/);
     expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-tenancy", "shared"])).toThrow(
       /--marketplace-tenancy configures a marketplace surface and none is mounted/,
@@ -449,16 +609,21 @@ describe("parseServeArgs", () => {
   it("parses --marketplace-tenancy-revisit-ms within its range, and refuses it with no catalog (ADR-0601)", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     const catalog = ["--store", "pg", "--pack-catalog", "./c.json", "--pack-publisher-key", key];
-    expect(parseServeArgs(["--pack", "erp-core", ...catalog]).marketplaceTenancyRevisitMs).toBeNull();
     expect(
-      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", "5000"]).marketplaceTenancyRevisitMs,
+      parseServeArgs(["--pack", "erp-core", ...catalog]).marketplaceTenancyRevisitMs,
+    ).toBeNull();
+    expect(
+      parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", "5000"])
+        .marketplaceTenancyRevisitMs,
     ).toBe(5000);
     for (const bad of ["999", "3600001", "1.5", "soon"]) {
-      expect(() => parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", bad])).toThrow(
-        /invalid --marketplace-tenancy-revisit-ms/,
-      );
+      expect(() =>
+        parseServeArgs(["--pack", "erp-core", ...catalog, "--marketplace-tenancy-revisit-ms", bad]),
+      ).toThrow(/invalid --marketplace-tenancy-revisit-ms/);
     }
-    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-tenancy-revisit-ms", "5000"])).toThrow(
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--marketplace-tenancy-revisit-ms", "5000"]),
+    ).toThrow(
       /--marketplace-tenancy-revisit-ms configures a marketplace surface and none is mounted/,
     );
   });
@@ -468,36 +633,52 @@ describe("parseServeArgs", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--pack-admin-role", "pack_admin"])).toThrow(
       /--pack-admin-role configures a marketplace surface and none is mounted/,
     );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-platform-version", "1.4.0"])).toThrow(
-      /none is mounted/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--marketplace-platform-version", "1.4.0"]),
+    ).toThrow(/none is mounted/);
     expect(() => parseServeArgs(["--pack", "erp-core", "--pack-publisher-key", key])).toThrow(
       /--pack-publisher-key configures .* pass --pack-catalog or --marketplace-authoring/,
     );
     // Authoring reads the keys and nothing else: the platform version and the install role stay inert.
     expect(() =>
       parseServeArgs([
-        "--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", key,
-        "--pack-admin-role", "pack_admin",
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--marketplace-authoring",
+        "--pack-publisher-key",
+        key,
+        "--pack-admin-role",
+        "pack_admin",
       ]),
     ).toThrow(/--pack-admin-role configures/);
   });
 
   it("rejects --pack-catalog with the memory store", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--pack-catalog", "./catalog.json"])).toThrow(
-      /requires a Postgres store/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--pack-catalog", "./catalog.json"]),
+    ).toThrow(/requires a Postgres store/);
   });
 
   it("parses --region + --residency-file and defaults them to null", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--region", "eu-central", "--residency-file", "./r.json"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--region",
+      "eu-central",
+      "--residency-file",
+      "./r.json",
+    ]);
     expect(opts.region).toBe("eu-central");
     expect(opts.residencyFile).toBe("./r.json");
     expect(parseServeArgs(["--pack", "erp-core"]).region).toBeNull();
   });
 
   it("rejects an invalid --region", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--region", "mars-1"])).toThrow(/invalid --region/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--region", "mars-1"])).toThrow(
+      /invalid --region/,
+    );
   });
 
   it("rejects --residency-file without --region", () => {
@@ -507,18 +688,26 @@ describe("parseServeArgs", () => {
   });
 
   it("parses --residency-store with --region + a pg store", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--region", "eu-central", "--residency-store"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--region",
+      "eu-central",
+      "--residency-store",
+    ]);
     expect(opts.residencyStore).toBe(true);
     expect(parseServeArgs(["--pack", "erp-core"]).residencyStore).toBe(false);
   });
 
   it("rejects --residency-store without --region, with the memory store, or alongside --residency-file", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--residency-store"])).toThrow(
-      /--residency-store requires --region/,
-    );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--region", "eu-central", "--residency-store"])).toThrow(
-      /requires a Postgres store/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--residency-store"]),
+    ).toThrow(/--residency-store requires --region/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--region", "eu-central", "--residency-store"]),
+    ).toThrow(/requires a Postgres store/);
     expect(() =>
       parseServeArgs([
         "--pack",
@@ -619,12 +808,17 @@ describe("parseServeArgs", () => {
   });
 
   it("parses --enable-job-invoke with a pg store, defaults off", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg", "--enable-job-invoke"]).enableJobInvoke).toBe(true);
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--enable-job-invoke"])
+        .enableJobInvoke,
+    ).toBe(true);
     expect(parseServeArgs(["--pack", "erp-core"]).enableJobInvoke).toBe(false);
   });
 
   it("rejects --enable-job-invoke with the memory store", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--enable-job-invoke"])).toThrow(/requires a Postgres store/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--enable-job-invoke"])).toThrow(
+      /requires a Postgres store/,
+    );
   });
 
   it("parses repeatable --job-invoke-role with --enable-job-invoke", () => {
@@ -664,12 +858,23 @@ describe("parseServeArgs", () => {
       "--job-invoke-action-role",
       "export-report:analyst",
     ]);
-    expect(opts.jobInvokeActionRoles).toEqual(["reindex-catalog:catalog_admin", "export-report:analyst"]);
+    expect(opts.jobInvokeActionRoles).toEqual([
+      "reindex-catalog:catalog_admin",
+      "export-report:analyst",
+    ]);
   });
 
   it("rejects a malformed --job-invoke-action-role spec", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--enable-job-invoke", "--job-invoke-action-role", "noColon"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--enable-job-invoke",
+        "--job-invoke-action-role",
+        "noColon",
+      ]),
     ).toThrow(/expected action:role/);
   });
 
@@ -716,12 +921,20 @@ describe("parseServeArgs", () => {
     // The parser reads no environment, so this check moved to boot over the resolved secrets
     // (stripeRequirementRefusal); refusing here refused every environment-only deployment.
     expect(
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--plan-catalog", "./plans.json"]).planCatalogFile,
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--plan-catalog", "./plans.json"])
+        .planCatalogFile,
     ).toBe("./plans.json");
   });
 
   it("parses --stripe-webhook-secret with a pg store", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-webhook-secret", "whsec_x"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--stripe-webhook-secret",
+      "whsec_x",
+    ]);
     expect(opts.stripeWebhookSecret).toBe("whsec_x");
   });
 
@@ -729,30 +942,58 @@ describe("parseServeArgs", () => {
     const off = parseServeArgs(["--pack", "erp-core", "--store", "pg"]);
     expect(off.moduleBilling).toBe(false);
     expect(off.aiOverageCeilingUsd).toBe(200);
-    const on = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--module-billing", "--ai-overage-ceiling-usd", "50"]);
+    const on = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--module-billing",
+      "--ai-overage-ceiling-usd",
+      "50",
+    ]);
     expect(on.moduleBilling).toBe(true);
     expect(on.aiOverageCeilingUsd).toBe(50);
   });
 
   it("refuses --module-billing on the memory store and a ceiling with no module billing", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--module-billing"])).toThrow(/--module-billing requires a Postgres store/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-overage-ceiling-usd", "5"])).toThrow(
-      /requires --module-billing/,
+    expect(() => parseServeArgs(["--pack", "erp-core", "--module-billing"])).toThrow(
+      /--module-billing requires a Postgres store/,
     );
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--module-billing", "--ai-overage-ceiling-usd", "-1"]),
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--ai-overage-ceiling-usd", "5"]),
+    ).toThrow(/requires --module-billing/);
+    expect(() =>
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--module-billing",
+        "--ai-overage-ceiling-usd",
+        "-1",
+      ]),
     ).toThrow(/from 0 to 100000/);
   });
 
   it("parses --stripe-entitlement-gate as off by default and on when passed (ADR-0485)", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).stripeEntitlementGate).toBe(false);
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).stripeEntitlementGate).toBe(
+      false,
+    );
     expect(
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"]).stripeEntitlementGate,
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate"])
+        .stripeEntitlementGate,
     ).toBe(true);
   });
 
   it("does not arm the gate from the webhook secret alone (ADR-0485)", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-webhook-secret", "whsec_x"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--stripe-webhook-secret",
+      "whsec_x",
+    ]);
     expect(opts.stripeEntitlementGate).toBe(false);
   });
 
@@ -765,8 +1006,15 @@ describe("parseServeArgs", () => {
   it("refuses --stripe-entitlement-gate beside --license, which would decide instead", () => {
     expect(() =>
       parseServeArgs([
-        "--pack", "erp-core", "--store", "pg", "--stripe-entitlement-gate",
-        "--license", "./lic", "--license-key", "AAAA",
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--stripe-entitlement-gate",
+        "--license",
+        "./lic",
+        "--license-key",
+        "AAAA",
       ]),
     ).toThrow(/--stripe-entitlement-gate and --license both arm the subscription gate/);
   });
@@ -778,7 +1026,9 @@ describe("parseServeArgs", () => {
   });
 
   it("rejects --stripe-webhook-secret with the memory store", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--stripe-webhook-secret", "whsec_x"])).toThrow(/requires a Postgres store/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--stripe-webhook-secret", "whsec_x"]),
+    ).toThrow(/requires a Postgres store/);
   });
 
   it("parses --slo-config and defaults it to null", () => {
@@ -787,11 +1037,16 @@ describe("parseServeArgs", () => {
         .integrityProofConfig,
     ).toBe("./ip.json");
     expect(
-      parseServeArgs(["--pack=erp-core", "--integrity-proof-config=./ip.json"]).integrityProofConfig,
+      parseServeArgs(["--pack=erp-core", "--integrity-proof-config=./ip.json"])
+        .integrityProofConfig,
     ).toBe("./ip.json");
     expect(parseServeArgs(["--pack", "erp-core"]).integrityProofConfig).toBeNull();
-    expect(parseServeArgs(["--pack", "erp-core", "--slo-config", "./slo.json"]).sloConfig).toBe("./slo.json");
-    expect(parseServeArgs(["--pack=erp-core", "--slo-config=./slo.json"]).sloConfig).toBe("./slo.json");
+    expect(parseServeArgs(["--pack", "erp-core", "--slo-config", "./slo.json"]).sloConfig).toBe(
+      "./slo.json",
+    );
+    expect(parseServeArgs(["--pack=erp-core", "--slo-config=./slo.json"]).sloConfig).toBe(
+      "./slo.json",
+    );
     expect(parseServeArgs(["--pack", "erp-core"]).sloConfig).toBeNull();
   });
 
@@ -801,34 +1056,50 @@ describe("parseServeArgs", () => {
   });
 
   it("rejects --slo-defaults together with --slo-config", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--slo-defaults", "--slo-config", "./slo.json"])).toThrow(
-      /mutually exclusive/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--slo-defaults", "--slo-config", "./slo.json"]),
+    ).toThrow(/mutually exclusive/);
   });
 
   it("parses --slo-defaults-override only with --slo-defaults", () => {
     expect(
-      parseServeArgs(["--pack", "erp-core", "--slo-defaults", "--slo-defaults-override", "./ov.json"]).sloDefaultsOverride,
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--slo-defaults",
+        "--slo-defaults-override",
+        "./ov.json",
+      ]).sloDefaultsOverride,
     ).toBe("./ov.json");
     expect(parseServeArgs(["--pack", "erp-core"]).sloDefaultsOverride).toBeNull();
   });
 
   it("rejects --slo-defaults-override without --slo-defaults", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--slo-defaults-override", "./ov.json"])).toThrow(
-      /requires --slo-defaults/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--slo-defaults-override", "./ov.json"]),
+    ).toThrow(/requires --slo-defaults/);
   });
 
   it("parses --dr-readiness-config and defaults it to null", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--dr-readiness-config", "./dr.json"]).drReadinessConfig).toBe("./dr.json");
-    expect(parseServeArgs(["--pack=erp-core", "--dr-readiness-config=./dr.json"]).drReadinessConfig).toBe("./dr.json");
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--dr-readiness-config", "./dr.json"])
+        .drReadinessConfig,
+    ).toBe("./dr.json");
+    expect(
+      parseServeArgs(["--pack=erp-core", "--dr-readiness-config=./dr.json"]).drReadinessConfig,
+    ).toBe("./dr.json");
     expect(parseServeArgs(["--pack", "erp-core"]).drReadinessConfig).toBeNull();
   });
 
   it("parses --access-reviews-live-grants only with --access-reviews-config", () => {
     expect(
-      parseServeArgs(["--pack", "erp-core", "--access-reviews-config", "./ar.json", "--access-reviews-live-grants"])
-        .accessReviewsLiveGrants,
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--access-reviews-config",
+        "./ar.json",
+        "--access-reviews-live-grants",
+      ]).accessReviewsLiveGrants,
     ).toBe(true);
     expect(parseServeArgs(["--pack", "erp-core"]).accessReviewsLiveGrants).toBe(false);
   });
@@ -842,25 +1113,45 @@ describe("parseServeArgs", () => {
   it("parses --marketplace-authoring (needs pg) and defaults it to false", () => {
     const key = `com.acme:community:${generateEd25519Keypair().publicKeyBase64}`;
     expect(
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--marketplace-authoring", "--pack-publisher-key", key])
-        .marketplaceAuthoring,
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--marketplace-authoring",
+        "--pack-publisher-key",
+        key,
+      ]).marketplaceAuthoring,
     ).toBe(true);
     expect(parseServeArgs(["--pack", "erp-core"]).marketplaceAuthoring).toBe(false);
   });
 
   it("rejects --marketplace-authoring on a memory store", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-authoring"])).toThrow(/requires a Postgres store/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--marketplace-authoring"])).toThrow(
+      /requires a Postgres store/,
+    );
   });
 
   it("parses --metering-config and defaults it to null", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--metering-config", "./m.json"]).meteringConfig).toBe("./m.json");
-    expect(parseServeArgs(["--pack=erp-core", "--metering-config=./m.json"]).meteringConfig).toBe("./m.json");
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--metering-config", "./m.json"]).meteringConfig,
+    ).toBe("./m.json");
+    expect(parseServeArgs(["--pack=erp-core", "--metering-config=./m.json"]).meteringConfig).toBe(
+      "./m.json",
+    );
     expect(parseServeArgs(["--pack", "erp-core"]).meteringConfig).toBeNull();
   });
 
   it("parses --stripe-usage-sync-config (needs --stripe-api-key + pg)", () => {
     const ok = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--stripe-api-key", "sk_test", "--stripe-usage-sync-config", "./s.json",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--stripe-api-key",
+      "sk_test",
+      "--stripe-usage-sync-config",
+      "./s.json",
     ]);
     expect(ok.stripeUsageSyncConfig).toBe("./s.json");
     expect(parseServeArgs(["--pack", "erp-core"]).stripeUsageSyncConfig).toBeNull();
@@ -868,20 +1159,40 @@ describe("parseServeArgs", () => {
 
   it("admits --stripe-usage-sync-config without --stripe-api-key: STRIPE_API_KEY may supply it, so boot decides", () => {
     expect(
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-usage-sync-config", "./s.json"])
-        .stripeUsageSyncConfig,
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--stripe-usage-sync-config",
+        "./s.json",
+      ]).stripeUsageSyncConfig,
     ).toBe("./s.json");
   });
 
   it("allows --stripe-api-key with --stripe-usage-sync-config (no billing-portal url needed)", () => {
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--stripe-api-key", "sk_test", "--stripe-usage-sync-config", "./s.json"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--stripe-api-key",
+        "sk_test",
+        "--stripe-usage-sync-config",
+        "./s.json",
+      ]),
     ).not.toThrow();
   });
 
   it("parses --access-reviews-config and defaults it to null", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--access-reviews-config", "./ar.json"]).accessReviewsConfig).toBe("./ar.json");
-    expect(parseServeArgs(["--pack=erp-core", "--access-reviews-config=./ar.json"]).accessReviewsConfig).toBe("./ar.json");
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--access-reviews-config", "./ar.json"])
+        .accessReviewsConfig,
+    ).toBe("./ar.json");
+    expect(
+      parseServeArgs(["--pack=erp-core", "--access-reviews-config=./ar.json"]).accessReviewsConfig,
+    ).toBe("./ar.json");
     expect(parseServeArgs(["--pack", "erp-core"]).accessReviewsConfig).toBeNull();
   });
 
@@ -903,18 +1214,20 @@ describe("parseServeArgs", () => {
 describe("parseServeArgs — span export (ADR-0603)", () => {
   it("is off unless --otlp-endpoint is given, and takes an http or https URL", () => {
     expect(parseServeArgs(["--pack", "erp-core"]).otlpEndpoint).toBeNull();
-    expect(parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "http://collector:4318"]).otlpEndpoint).toBe(
-      "http://collector:4318",
-    );
-    expect(parseServeArgs(["--pack", "erp-core", "--otlp-endpoint=https://otel.example/v1/traces"]).otlpEndpoint).toBe(
-      "https://otel.example/v1/traces",
-    );
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "http://collector:4318"])
+        .otlpEndpoint,
+    ).toBe("http://collector:4318");
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint=https://otel.example/v1/traces"])
+        .otlpEndpoint,
+    ).toBe("https://otel.example/v1/traces");
   });
 
   it("refuses a non-http URL, credentials on argv and a repeat, without echoing a credential", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "grpc://collector:4317"])).toThrow(
-      /http or https/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "grpc://collector:4317"]),
+    ).toThrow(/http or https/);
     let message = "";
     try {
       parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "https://u:hunter2@otel.example"]);
@@ -924,7 +1237,14 @@ describe("parseServeArgs — span export (ADR-0603)", () => {
     expect(message).toMatch(/OTEL_EXPORTER_OTLP_HEADERS/);
     expect(message).not.toContain("hunter2");
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--otlp-endpoint", "http://a:4318", "--otlp-endpoint", "http://b:4318"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--otlp-endpoint",
+        "http://a:4318",
+        "--otlp-endpoint",
+        "http://b:4318",
+      ]),
     ).toThrow(/more than once/);
   });
 });
@@ -939,12 +1259,23 @@ describe("parseServeArgs — metrics listener (ADR-0597)", () => {
   });
 
   it("takes an address literal or localhost for --metrics-host and refuses a name to resolve", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--metrics-port=9464", "--metrics-host=::1"]).metricsHost).toBe("::1");
-    expect(parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-host", "0.0.0.0"]).metricsHost).toBe(
-      "0.0.0.0",
-    );
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--metrics-port=9464", "--metrics-host=::1"])
+        .metricsHost,
+    ).toBe("::1");
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-host", "0.0.0.0"])
+        .metricsHost,
+    ).toBe("0.0.0.0");
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-host", "metrics.example"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--metrics-port",
+        "9464",
+        "--metrics-host",
+        "metrics.example",
+      ]),
     ).toThrow(/invalid --metrics-host/);
   });
 
@@ -952,12 +1283,16 @@ describe("parseServeArgs — metrics listener (ADR-0597)", () => {
     expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-host", "127.0.0.1"])).toThrow(
       /--metrics-host needs --metrics-port/,
     );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--port", "9000", "--metrics-port", "9000"])).toThrow(
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--port", "9000", "--metrics-port", "9000"]),
+    ).toThrow(/is the API port/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", "8787"])).toThrow(
       /is the API port/,
     );
-    expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", "8787"])).toThrow(/is the API port/);
     for (const bad of ["70000", "-1", "9e3", "abc"]) {
-      expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", bad])).toThrow(/invalid --metrics-port/);
+      expect(() => parseServeArgs(["--pack", "erp-core", "--metrics-port", bad])).toThrow(
+        /invalid --metrics-port/,
+      );
     }
     expect(() =>
       parseServeArgs(["--pack", "erp-core", "--metrics-port", "9464", "--metrics-port", "9465"]),
@@ -969,7 +1304,14 @@ describe("parsePruneArgs", () => {
   const TENANT = "00000000-0000-4000-8000-000000000001";
 
   it("parses a pack + tenant + schema", () => {
-    const opts = parsePruneArgs(["--pack", "erp-retail", "--tenant", TENANT, "--schema", "tenant_app"]);
+    const opts = parsePruneArgs([
+      "--pack",
+      "erp-retail",
+      "--tenant",
+      TENANT,
+      "--schema",
+      "tenant_app",
+    ]);
     expect(opts).toEqual({
       pack: "erp-retail",
       manifestPath: null,
@@ -989,11 +1331,15 @@ describe("parsePruneArgs", () => {
   });
 
   it("requires --tenant or --all-tenants", () => {
-    expect(() => parsePruneArgs(["--pack", "erp-retail"])).toThrow(/--tenant <uuid> or --all-tenants/);
+    expect(() => parsePruneArgs(["--pack", "erp-retail"])).toThrow(
+      /--tenant <uuid> or --all-tenants/,
+    );
   });
 
   it("rejects --tenant + --all-tenants together", () => {
-    expect(() => parsePruneArgs(["--pack", "x", "--tenant", TENANT, "--all-tenants"])).toThrow(/mutually exclusive/);
+    expect(() => parsePruneArgs(["--pack", "x", "--tenant", TENANT, "--all-tenants"])).toThrow(
+      /mutually exclusive/,
+    );
   });
 
   it("parses inline --flag=value form and a manifest source", () => {
@@ -1009,17 +1355,21 @@ describe("parsePruneArgs", () => {
 
   it("requires exactly one manifest source", () => {
     expect(() => parsePruneArgs(["--tenant", TENANT])).toThrow(/--pack or --manifest is required/);
-    expect(() => parsePruneArgs(["--pack", "x", "--manifest", "m.json", "--tenant", TENANT])).toThrow(
-      /mutually exclusive/,
-    );
+    expect(() =>
+      parsePruneArgs(["--pack", "x", "--manifest", "m.json", "--tenant", TENANT]),
+    ).toThrow(/mutually exclusive/);
   });
 
   it("rejects a malformed tenant id", () => {
-    expect(() => parsePruneArgs(["--pack", "erp-retail", "--tenant", "not a uuid!"])).toThrow(/invalid --tenant/);
+    expect(() => parsePruneArgs(["--pack", "erp-retail", "--tenant", "not a uuid!"])).toThrow(
+      /invalid --tenant/,
+    );
   });
 
   it("rejects an unknown argument", () => {
-    expect(() => parsePruneArgs(["--pack", "x", "--tenant", TENANT, "--bogus"])).toThrow(CliUsageError);
+    expect(() => parsePruneArgs(["--pack", "x", "--tenant", TENANT, "--bogus"])).toThrow(
+      CliUsageError,
+    );
   });
 
   it("--help skips required-flag validation", () => {
@@ -1031,7 +1381,14 @@ describe("parseVerifyChainArgs", () => {
   const TENANT = "00000000-0000-4000-8000-000000000001";
 
   it("parses a tenant scope with schema + format", () => {
-    const opts = parseVerifyChainArgs(["--tenant", TENANT, "--schema", "tenant_app", "--format", "json"]);
+    const opts = parseVerifyChainArgs([
+      "--tenant",
+      TENANT,
+      "--schema",
+      "tenant_app",
+      "--format",
+      "json",
+    ]);
     expect(opts.tenantId).toBe(TENANT);
     expect(opts.platform).toBe(false);
     expect(opts.schema).toBe("tenant_app");
@@ -1053,12 +1410,16 @@ describe("parseVerifyChainArgs", () => {
 
   it("requires exactly one of --tenant / --platform", () => {
     expect(() => parseVerifyChainArgs([])).toThrow(/--tenant <uuid> or --platform/);
-    expect(() => parseVerifyChainArgs(["--tenant", TENANT, "--platform"])).toThrow(/mutually exclusive/);
+    expect(() => parseVerifyChainArgs(["--tenant", TENANT, "--platform"])).toThrow(
+      /mutually exclusive/,
+    );
   });
 
   it("rejects a malformed tenant, a bad format, and unknown args", () => {
     expect(() => parseVerifyChainArgs(["--tenant", "nope!"])).toThrow(/invalid --tenant/);
-    expect(() => parseVerifyChainArgs(["--platform", "--format", "yaml"])).toThrow(/invalid --format/);
+    expect(() => parseVerifyChainArgs(["--platform", "--format", "yaml"])).toThrow(
+      /invalid --format/,
+    );
     expect(() => parseVerifyChainArgs(["--platform", "--bogus"])).toThrow(CliUsageError);
   });
 
@@ -1075,7 +1436,9 @@ describe("parseDocumentIndexesArgs", () => {
       schema: null,
       help: false,
     });
-    expect(parseDocumentIndexesArgs(["--pack=erp-core", "--schema=tenants"]).schema).toBe("tenants");
+    expect(parseDocumentIndexesArgs(["--pack=erp-core", "--schema=tenants"]).schema).toBe(
+      "tenants",
+    );
   });
 
   it("takes a manifest file instead", () => {
@@ -1103,9 +1466,24 @@ describe("parseDocumentIndexesArgs", () => {
 describe("parseColumnSchemaArgs", () => {
   it("takes the pack, the schema and every role to grant, de-duplicated", () => {
     expect(
-      parseColumnSchemaArgs(["--pack", "erp-core", "--grant-to", "crossengin_app", "--grant-to=crossengin_app"]),
-    ).toEqual({ pack: "erp-core", manifestPath: null, schema: null, grantTo: ["crossengin_app"], store: null, help: false });
-    expect(parseColumnSchemaArgs(["--manifest=m.json", "--schema", "tenant_app"]).schema).toBe("tenant_app");
+      parseColumnSchemaArgs([
+        "--pack",
+        "erp-core",
+        "--grant-to",
+        "crossengin_app",
+        "--grant-to=crossengin_app",
+      ]),
+    ).toEqual({
+      pack: "erp-core",
+      manifestPath: null,
+      schema: null,
+      grantTo: ["crossengin_app"],
+      store: null,
+      help: false,
+    });
+    expect(parseColumnSchemaArgs(["--manifest=m.json", "--schema", "tenant_app"]).schema).toBe(
+      "tenant_app",
+    );
   });
 
   it("grants nothing when no role is named", () => {
@@ -1120,8 +1498,12 @@ describe("parseColumnSchemaArgs", () => {
 
   it("requires exactly one manifest source, and refuses an unknown argument", () => {
     expect(() => parseColumnSchemaArgs([])).toThrow(/one of --pack or --manifest is required/);
-    expect(() => parseColumnSchemaArgs(["--pack", "a", "--manifest", "b"])).toThrow(/mutually exclusive/);
-    expect(() => parseColumnSchemaArgs(["--pack", "a", "--stor", "pg"])).toThrow(/unknown argument: --stor/);
+    expect(() => parseColumnSchemaArgs(["--pack", "a", "--manifest", "b"])).toThrow(
+      /mutually exclusive/,
+    );
+    expect(() => parseColumnSchemaArgs(["--pack", "a", "--stor", "pg"])).toThrow(
+      /unknown argument: --stor/,
+    );
   });
 
   // ADR-0547: the compose runs the one-shot on every `up` with `--store ${OPERATE_STORE:-pg}`, so the
@@ -1132,12 +1514,12 @@ describe("parseColumnSchemaArgs", () => {
     expect(columns.store).toBe("pg-columns");
     expect(columnSchemaSkipReason(columns)).toBeNull();
     expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core"]))).toBeNull();
-    expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store=pg"]))).toMatch(
-      /no per-entity tables.*nothing done/,
-    );
-    expect(columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store", "memory"]))).toMatch(
-      /nothing done/,
-    );
+    expect(
+      columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store=pg"])),
+    ).toMatch(/no per-entity tables.*nothing done/);
+    expect(
+      columnSchemaSkipReason(parseColumnSchemaArgs(["--pack", "erp-core", "--store", "memory"])),
+    ).toMatch(/nothing done/);
     expect(() => parseColumnSchemaArgs(["--pack", "erp-core", "--store", "pg_columns"])).toThrow(
       /--store must be one of memory, pg, pg-columns.*OPERATE_STORE/,
     );
@@ -1250,12 +1632,12 @@ describe("parseRekeyArgs — --column-key-ttl-ms", () => {
   it("accepts both bounds and refuses a value outside them, naming them", () => {
     const min = COLUMN_KEY_TTL_BOUNDS.min;
     const max = COLUMN_KEY_TTL_BOUNDS.max;
-    expect(
-      parseRekeyArgs([...REQUIRED, "--column-key-ttl-ms", String(min)]).columnKeyTtlMs,
-    ).toBe(min);
-    expect(
-      parseRekeyArgs([...REQUIRED, "--column-key-ttl-ms", String(max)]).columnKeyTtlMs,
-    ).toBe(max);
+    expect(parseRekeyArgs([...REQUIRED, "--column-key-ttl-ms", String(min)]).columnKeyTtlMs).toBe(
+      min,
+    );
+    expect(parseRekeyArgs([...REQUIRED, "--column-key-ttl-ms", String(max)]).columnKeyTtlMs).toBe(
+      max,
+    );
     for (const bad of [String(min - 1), String(max + 1), "0", "-1"]) {
       const thrown = (): unknown => parseRekeyArgs([...REQUIRED, "--column-key-ttl-ms", bad]);
       expect(thrown).toThrow(CliUsageError);
@@ -1320,9 +1702,14 @@ describe("parseServeArgs — notification audit roles", () => {
 
   it("collects repeatable --notification-audit-role", () => {
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg",
-      "--notification-audit-role", "platform_admin",
-      "--notification-audit-role", "compliance_officer",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--notification-audit-role",
+      "platform_admin",
+      "--notification-audit-role",
+      "compliance_officer",
     ]);
     expect(opts.notificationAuditRoles).toEqual(["platform_admin", "compliance_officer"]);
   });
@@ -1345,8 +1732,12 @@ describe("parseServeArgs — the GDPR deletion handle", () => {
   });
 
   it("caps the deadline at Article 12(3)'s three months", () => {
-    expect(parseServeArgs([...PG, "--deletion-request-deadline-days=90"]).deletionRequestDeadlineDays).toBe(90);
-    expect(() => parseServeArgs([...PG, "--deletion-request-deadline-days", "91"])).toThrow(/Article 12\(3\)/);
+    expect(
+      parseServeArgs([...PG, "--deletion-request-deadline-days=90"]).deletionRequestDeadlineDays,
+    ).toBe(90);
+    expect(() => parseServeArgs([...PG, "--deletion-request-deadline-days", "91"])).toThrow(
+      /Article 12\(3\)/,
+    );
     expect(() => parseServeArgs([...PG, "--deletion-request-deadline-days", "0"])).toThrow();
   });
 
@@ -1357,8 +1748,12 @@ describe("parseServeArgs — the GDPR deletion handle", () => {
   });
 
   it("refuses the memory store, rather than booting a surface that cannot work", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--deletion-request-routes"])).toThrow(/Postgres/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--deletion-runner-ms", "2000"])).toThrow(/Postgres/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--deletion-request-routes"])).toThrow(
+      /Postgres/,
+    );
+    expect(() => parseServeArgs(["--pack", "erp-core", "--deletion-runner-ms", "2000"])).toThrow(
+      /Postgres/,
+    );
   });
 
   it("refuses --deletion-runner-approved-by by name: the approver is the request's verifier (H-05)", () => {
@@ -1402,7 +1797,9 @@ describe("parseServeArgs — reconciling a stranded deletion", () => {
   });
 
   it("floors the staleness window at a minute", () => {
-    expect(parseServeArgs([...PG, "--deletion-stranded-after-ms", "60000"]).deletionStrandedAfterMs).toBe(60_000);
+    expect(
+      parseServeArgs([...PG, "--deletion-stranded-after-ms", "60000"]).deletionStrandedAfterMs,
+    ).toBe(60_000);
     // The window exists to be far longer than any pipeline run; a shorter one would read "still
     // running" as "never committed".
     expect(() => parseServeArgs([...PG, "--deletion-stranded-after-ms", "5000"])).toThrow(/60000/);
@@ -1448,7 +1845,9 @@ describe("parseServeArgs — deletion-evidence escalation", () => {
   const PG = ["--pack", "erp-core", "--store", "pg"];
 
   it("is off unless a config is given, and implies the routes", () => {
-    expect(parseServeArgs([...PG, "--deletion-request-routes"]).deletionEscalationConfig).toBeNull();
+    expect(
+      parseServeArgs([...PG, "--deletion-request-routes"]).deletionEscalationConfig,
+    ).toBeNull();
     const opts = parseServeArgs([...PG, "--deletion-escalation-config=/tmp/esc.json"]);
     expect(opts.deletionEscalationConfig).toBe("/tmp/esc.json");
     expect(opts.deletionRequestRoutes).toBe(true);
@@ -1463,7 +1862,9 @@ describe("parseServeArgs — the reverse-direction audit cadence", () => {
   });
 
   it("takes a tick multiple and refuses zero or a fraction", () => {
-    expect(parseServeArgs([...PG, "--deletion-audit-every-ticks=20"]).deletionAuditEveryTicks).toBe(20);
+    expect(parseServeArgs([...PG, "--deletion-audit-every-ticks=20"]).deletionAuditEveryTicks).toBe(
+      20,
+    );
     // A multiple of the tick, not a duration: 0 would mean "every tick", which is what the flag
     // exists to avoid.
     expect(() => parseServeArgs([...PG, "--deletion-audit-every-ticks", "0"])).toThrow();
@@ -1644,30 +2045,42 @@ describe("parseServeArgs — --bounce-fax-observations", () => {
       message = err instanceof Error ? err.message : String(err);
     }
     expect(message).toContain("single detector sample");
-    expect(parseServeArgs([...PG, "--bounce-fax-observations", "--bounce-fax-suppress-after=2"])
-      .bounceFaxSuppressAfter).toBe(2);
+    expect(
+      parseServeArgs([...PG, "--bounce-fax-observations", "--bounce-fax-suppress-after=2"])
+        .bounceFaxSuppressAfter,
+    ).toBe(2);
   });
 
   it("refuses the counter without the webhook, and on the memory store", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--bounce-fax-observations"]))
-      .toThrow(/requires --bounce-webhook/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--bounce-webhook", "--bounce-fax-observations"]))
-      .toThrow(/requires a Postgres store/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--bounce-fax-observations"]),
+    ).toThrow(/requires --bounce-webhook/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--bounce-webhook", "--bounce-fax-observations"]),
+    ).toThrow(/requires a Postgres store/);
   });
 
   it("refuses a threshold or a window with no counter to configure", () => {
     // A threshold that silently counts nothing is the shape of misconfiguration this family refuses.
-    expect(() => parseServeArgs([...PG, "--bounce-fax-suppress-after=3"]))
-      .toThrow(/requires --bounce-fax-observations/);
-    expect(() => parseServeArgs([...PG, "--bounce-fax-window-hours=24"]))
-      .toThrow(/requires --bounce-fax-observations/);
+    expect(() => parseServeArgs([...PG, "--bounce-fax-suppress-after=3"])).toThrow(
+      /requires --bounce-fax-observations/,
+    );
+    expect(() => parseServeArgs([...PG, "--bounce-fax-window-hours=24"])).toThrow(
+      /requires --bounce-fax-observations/,
+    );
   });
 
   it("takes a window in hours", () => {
-    const o = parseServeArgs([...PG, "--bounce-fax-observations", "--bounce-fax-window-hours", "24"]);
+    const o = parseServeArgs([
+      ...PG,
+      "--bounce-fax-observations",
+      "--bounce-fax-window-hours",
+      "24",
+    ]);
     expect(o.bounceFaxWindowHours).toBe(24);
-    expect(() => parseServeArgs([...PG, "--bounce-fax-observations", "--bounce-fax-window-hours=0"]))
-      .toThrow(/>= 1/);
+    expect(() =>
+      parseServeArgs([...PG, "--bounce-fax-observations", "--bounce-fax-window-hours=0"]),
+    ).toThrow(/>= 1/);
   });
 });
 
@@ -1691,9 +2104,9 @@ describe("parseServeArgs — per-route body limits", () => {
   it("refuses a per-route spec that could never match", () => {
     // A relative prefix matches no request URL, so the operator would believe a limit was in force
     // and none would be.
-    expect(() =>
-      parseServeArgs([...PG, "--max-request-body-route=v1/platform=2mb"]),
-    ).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...PG, "--max-request-body-route=v1/platform=2mb"])).toThrow(
+      CliUsageError,
+    );
   });
 
   it("refuses a duplicated prefix rather than letting one silently win", () => {
@@ -1818,7 +2231,13 @@ describe("--workflow-workers", () => {
     // ADR-0329's rule, and the whole reason the per-class map exists: a class named here is
     // authoritative for it, so an empty list withholds that class from everyone including a
     // wholesale grantee. Identical to --audit-read-sensitive-class by design.
-    const o = parseServeArgs([...PG, "--sensitive-field-role", "support", "--sensitive-field-class", "phi="]);
+    const o = parseServeArgs([
+      ...PG,
+      "--sensitive-field-role",
+      "support",
+      "--sensitive-field-class",
+      "phi=",
+    ]);
     expect(o.sensitiveFieldClasses).toEqual({ phi: [] });
     expect(o.sensitiveFieldRoles).toEqual(["support"]);
   });
@@ -1873,7 +2292,10 @@ describe("--workflow-workers", () => {
   it("defaults --segregation-of-duties off, because a one-person tenant could approve nothing", () => {
     expect(parseServeArgs([...PG]).segregationOfDuties).toBe(false);
     expect(parseServeArgs([...PG, "--segregation-of-duties"]).segregationOfDuties).toBe(true);
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "memory", "--segregation-of-duties"]).segregationOfDuties).toBe(true);
+    expect(
+      parseServeArgs(["--pack", "erp-core", "--store", "memory", "--segregation-of-duties"])
+        .segregationOfDuties,
+    ).toBe(true);
   });
 
   it("parses --allow-uncovered-settlement on every store, because the question is not about one", () => {
@@ -2038,8 +2460,14 @@ describe("--tenant-status-gate", () => {
   });
 
   it("takes a TTL in both spellings", () => {
-    expect(parseServeArgs([...PG, "--tenant-status-gate", "--tenant-status-ttl-ms", "5000"]).tenantStatusTtlMs).toBe(5000);
-    expect(parseServeArgs([...PG, "--tenant-status-gate", "--tenant-status-ttl-ms=60000"]).tenantStatusTtlMs).toBe(60_000);
+    expect(
+      parseServeArgs([...PG, "--tenant-status-gate", "--tenant-status-ttl-ms", "5000"])
+        .tenantStatusTtlMs,
+    ).toBe(5000);
+    expect(
+      parseServeArgs([...PG, "--tenant-status-gate", "--tenant-status-ttl-ms=60000"])
+        .tenantStatusTtlMs,
+    ).toBe(60_000);
   });
 
   it("refuses a TTL outside the floor and the ceiling", () => {
@@ -2109,9 +2537,9 @@ describe("--rate-limit-policy", () => {
   it("refuses a default with no policy declared", () => {
     // The declaration needs a policy for the routes that name none — which today is every route —
     // so there is nothing for the named default to be.
-    expect(() =>
-      parseServeArgs([...PG, "--rate-limit-default-policy", "rlp_standard"]),
-    ).toThrow(/--rate-limit-default-policy requires at least one/);
+    expect(() => parseServeArgs([...PG, "--rate-limit-default-policy", "rlp_standard"])).toThrow(
+      /--rate-limit-default-policy requires at least one/,
+    );
   });
 
   it("refuses an unnamed default once more than one policy is declared", () => {
@@ -2297,13 +2725,14 @@ describe("--preference-routes", () => {
     expect(o.readStateAnyPerson).toBe(true);
     expect(o.readStateRoutes).toBe(true);
     expect(o.readStateRoles).toEqual([]);
-    expect(() => parseServeArgs([...PG, "--read-state-any-person", "--read-state-role", "erp_admin"])).toThrow(
-      /mutually exclusive/,
-    );
+    expect(() =>
+      parseServeArgs([...PG, "--read-state-any-person", "--read-state-role", "erp_admin"]),
+    ).toThrow(/mutually exclusive/);
     // The backfill role is additive on a role list; beside every person it needs no second grant.
-    expect(parseServeArgs([...PG, "--read-state-any-person", "--read-state-backfill-role", "erp_admin"]).readStateBackfillRoles).toEqual([
-      "erp_admin",
-    ]);
+    expect(
+      parseServeArgs([...PG, "--read-state-any-person", "--read-state-backfill-role", "erp_admin"])
+        .readStateBackfillRoles,
+    ).toEqual(["erp_admin"]);
   });
 
   it("refuses either grant with no surface mounted", () => {
@@ -2430,12 +2859,7 @@ describe("--retention-sweep / --retention", () => {
       parseServeArgs([...PG, "--retention-sweep", "--retention", "audit_log=30"]),
     ).toThrow(/the table must be one of/);
     expect(() =>
-      parseServeArgs([
-        ...PG,
-        "--retention-sweep",
-        "--retention",
-        "rate_limit_decisions=7",
-      ]),
+      parseServeArgs([...PG, "--retention-sweep", "--retention", "rate_limit_decisions=7"]),
     ).toThrow(/rate_limit_decisions/);
   });
 });
@@ -2505,7 +2929,16 @@ describe("--gateway-execution-capture", () => {
 });
 
 describe("--credential-login", () => {
-  const base = ["--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "a"];
+  const base = [
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "a",
+  ];
 
   it("parses with its three companion flags", () => {
     const opts = parseServeArgs([
@@ -2579,8 +3012,8 @@ describe("--credential-login", () => {
     // ADR-0332's rule: a threshold of 1 locks a real user out on one typo, and silently clamping
     // would leave the deployment believing it configured something it did not.
     for (const bad of ["0", "1", "2", "-1", "1.5", "x"]) {
-      expect(() =>
-        parseServeArgs([...base, "--credential-login", "--login-lockout-attempts", bad]),
+      expect(
+        () => parseServeArgs([...base, "--credential-login", "--login-lockout-attempts", bad]),
         bad,
       ).toThrow(/invalid --login-lockout-attempts/);
     }
@@ -2591,8 +3024,8 @@ describe("--credential-login", () => {
 
   it("refuses a session ttl outside the bounds", () => {
     for (const bad of ["0", "59", "86401", "1.5", "x"]) {
-      expect(() =>
-        parseServeArgs([...base, "--credential-login", "--session-token-ttl", bad]),
+      expect(
+        () => parseServeArgs([...base, "--credential-login", "--session-token-ttl", bad]),
         bad,
       ).toThrow(/invalid --session-token-ttl/);
     }
@@ -2791,7 +3224,13 @@ describe("--job-actor-role", () => {
   });
 
   it("is repeatable, primary first, and replaces the default", () => {
-    const opts = parseServeArgs(["--pack", "erp-core", "--job-actor-role", "controller", "--job-actor-role=erp_admin"]);
+    const opts = parseServeArgs([
+      "--pack",
+      "erp-core",
+      "--job-actor-role",
+      "controller",
+      "--job-actor-role=erp_admin",
+    ]);
     expect(opts.jobActorRoles).toEqual(["controller", "erp_admin"]);
   });
 
@@ -2806,24 +3245,52 @@ describe("--fx-rates-source (ADR-0503, ADR-0529)", () => {
     expect(parseServeArgs(base).fxRatesSources).toEqual([]);
     expect(parseServeArgs([...base, "--fx-rates-source", "ecb"]).fxRatesSources).toEqual(["ecb"]);
     expect(
-      parseServeArgs([...base, "--fx-rates-source", "openexchangerates", "--fx-rates-source", "ecb"]).fxRatesSources,
+      parseServeArgs([
+        ...base,
+        "--fx-rates-source",
+        "openexchangerates",
+        "--fx-rates-source",
+        "ecb",
+      ]).fxRatesSources,
     ).toEqual(["openexchangerates", "ecb"]);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "oanda"])).toThrow(/one of ecb, openexchangerates/);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-source", "ecb"])).toThrow(/twice/);
+    expect(() => parseServeArgs([...base, "--fx-rates-source", "oanda"])).toThrow(
+      /one of ecb, openexchangerates/,
+    );
+    expect(() =>
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-source", "ecb"]),
+    ).toThrow(/twice/);
   });
 
   it("takes a URL override only beside its own source, and only https or loopback http", () => {
-    const ok = parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-url", "http://127.0.0.1:8099/x.xml"]);
+    const ok = parseServeArgs([
+      ...base,
+      "--fx-rates-source",
+      "ecb",
+      "--fx-rates-url",
+      "http://127.0.0.1:8099/x.xml",
+    ]);
     expect(ok.fxRatesUrl).toBe("http://127.0.0.1:8099/x.xml");
     expect(() => parseServeArgs([...base, "--fx-rates-url", "https://rates.test/x.xml"])).toThrow(
       /requires --fx-rates-source ecb/,
     );
     expect(() =>
-      parseServeArgs([...base, "--fx-rates-source", "openexchangerates", "--fx-rates-url", "https://rates.test/x.xml"]),
+      parseServeArgs([
+        ...base,
+        "--fx-rates-source",
+        "openexchangerates",
+        "--fx-rates-url",
+        "https://rates.test/x.xml",
+      ]),
     ).toThrow(/requires --fx-rates-source ecb/);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-url", "http://rates.test/x.xml"])).toThrow(
-      /https/,
-    );
+    expect(() =>
+      parseServeArgs([
+        ...base,
+        "--fx-rates-source",
+        "ecb",
+        "--fx-rates-url",
+        "http://rates.test/x.xml",
+      ]),
+    ).toThrow(/https/);
     const oxr = parseServeArgs([
       ...base,
       "--fx-rates-source",
@@ -2833,7 +3300,13 @@ describe("--fx-rates-source (ADR-0503, ADR-0529)", () => {
     ]);
     expect(oxr.fxRatesOpenExchangeRatesUrl).toBe("http://localhost:8098/latest.json");
     expect(() =>
-      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-rates-openexchangerates-url", "https://oxr.test/x"]),
+      parseServeArgs([
+        ...base,
+        "--fx-rates-source",
+        "ecb",
+        "--fx-rates-openexchangerates-url",
+        "https://oxr.test/x",
+      ]),
     ).toThrow(/requires --fx-rates-source openexchangerates/);
   });
 
@@ -2850,12 +3323,28 @@ describe("--fx-rates-source (ADR-0503, ADR-0529)", () => {
     expect(p.fxUsdPegsBuiltin).toBe(true);
     expect(p.fxUsdPegs.map((x) => [x.code, x.text])).toEqual([["AED", "3.6730"]]);
     expect(parseServeArgs(base).fxUsdPegsBuiltin).toBe(false);
-    expect(() => parseServeArgs([...base, "--fx-usd-pegs", "builtin"])).toThrow(/require --fx-rates-source/);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-pegs", "all"])).toThrow(/'builtin'/);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "KWD=0.3"])).toThrow(/basket/);
-    expect(() => parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "EGP=48"])).toThrow(/floats/);
+    expect(() => parseServeArgs([...base, "--fx-usd-pegs", "builtin"])).toThrow(
+      /require --fx-rates-source/,
+    );
     expect(() =>
-      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "AED=3.67", "--fx-usd-peg", "AED=3.68"]),
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-pegs", "all"]),
+    ).toThrow(/'builtin'/);
+    expect(() =>
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "KWD=0.3"]),
+    ).toThrow(/basket/);
+    expect(() =>
+      parseServeArgs([...base, "--fx-rates-source", "ecb", "--fx-usd-peg", "EGP=48"]),
+    ).toThrow(/floats/);
+    expect(() =>
+      parseServeArgs([
+        ...base,
+        "--fx-rates-source",
+        "ecb",
+        "--fx-usd-peg",
+        "AED=3.67",
+        "--fx-usd-peg",
+        "AED=3.68",
+      ]),
     ).toThrow(/twice/);
   });
 });
@@ -2871,9 +3360,12 @@ describe("--admin-role", () => {
 
   it("is repeatable and replaces the default rather than adding to it", () => {
     const opts = parseServeArgs([
-      "--pack", "erp-core",
-      "--admin-role", "erp_admin",
-      "--admin-role", "platform_admin",
+      "--pack",
+      "erp-core",
+      "--admin-role",
+      "erp_admin",
+      "--admin-role",
+      "platform_admin",
     ]);
     expect(opts.adminRoles).toEqual(["erp_admin", "platform_admin"]);
   });
@@ -2891,9 +3383,7 @@ describe("--admin-role", () => {
     // because its routes would not be mounted. `/v1/admin/settings` is registered whenever a
     // settings store exists, and `ResolvedStores.settingsStore` is non-optional — so this grant is
     // never inert and has nothing to be refused against.
-    expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--admin-role", "whoever"]),
-    ).not.toThrow();
+    expect(() => parseServeArgs(["--pack", "erp-core", "--admin-role", "whoever"])).not.toThrow();
   });
 });
 
@@ -2916,7 +3406,12 @@ describe("parseSetCredentialArgs", () => {
     // both locks that person out and hands their account to whoever typed the password.
     expect(() => parseSetCredentialArgs(["--user", USER])).toThrow(/requires --confirm-user/);
     expect(() =>
-      parseSetCredentialArgs(["--user", USER, "--confirm-user", "22222222-2222-4222-8222-222222222223"]),
+      parseSetCredentialArgs([
+        "--user",
+        USER,
+        "--confirm-user",
+        "22222222-2222-4222-8222-222222222223",
+      ]),
     ).toThrow(/differ/);
   });
 
@@ -2936,9 +3431,9 @@ describe("parseSetCredentialArgs", () => {
   });
 
   it("has no --yes", () => {
-    expect(() =>
-      parseSetCredentialArgs(["--user", USER, "--confirm-user", USER, "--yes"]),
-    ).toThrow(/unknown option/);
+    expect(() => parseSetCredentialArgs(["--user", USER, "--confirm-user", USER, "--yes"])).toThrow(
+      /unknown option/,
+    );
   });
 
   it("answers --help without requiring the ids", () => {
@@ -2955,7 +3450,14 @@ describe("parseSetCredentialArgs", () => {
 
 describe("--min-password-length", () => {
   const login = [
-    "--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "a",
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "a",
     "--credential-login",
   ];
 
@@ -2982,12 +3484,18 @@ describe("--min-password-length", () => {
   it("reaches set-credential too, and is absent from its result when not passed", () => {
     const USER = "22222222-2222-4222-8222-222222222222";
     expect(
-      parseSetCredentialArgs(["--user", USER, "--confirm-user", USER, "--min-password-length", "20"])
-        .minPasswordLength,
+      parseSetCredentialArgs([
+        "--user",
+        USER,
+        "--confirm-user",
+        USER,
+        "--min-password-length",
+        "20",
+      ]).minPasswordLength,
     ).toBe(20);
-    expect("minPasswordLength" in parseSetCredentialArgs(["--user", USER, "--confirm-user", USER])).toBe(
-      false,
-    );
+    expect(
+      "minPasswordLength" in parseSetCredentialArgs(["--user", USER, "--confirm-user", USER]),
+    ).toBe(false);
   });
 });
 
@@ -3001,8 +3509,20 @@ describe("--allow-weak-api-keys and --idp-platform-roles", () => {
   });
 
   it("are booleans that take no value", () => {
-    const jwks = ["--jwks-key", `k:${JWKS_PUB}`, "--jwt-issuer", "https://idp.test", "--jwt-audience", "api"];
-    const opts = parseServeArgs([...base, ...jwks, "--allow-weak-api-keys", "--idp-platform-roles"]);
+    const jwks = [
+      "--jwks-key",
+      `k:${JWKS_PUB}`,
+      "--jwt-issuer",
+      "https://idp.test",
+      "--jwt-audience",
+      "api",
+    ];
+    const opts = parseServeArgs([
+      ...base,
+      ...jwks,
+      "--allow-weak-api-keys",
+      "--idp-platform-roles",
+    ]);
     expect(opts.allowWeakApiKeys).toBe(true);
     expect(opts.idpPlatformRoles).toBe(true);
   });
@@ -3108,7 +3628,9 @@ describe("--deletion-capability (the inline route for an Article 17 proof's reac
   });
 
   it("refuses an unknown subsystem and an unknown disposition, each against the real vocabulary", () => {
-    expect(() => parseServeArgs(argv([["backup", "absent"]]))).toThrow(/unknown subsystem 'backup'/);
+    expect(() => parseServeArgs(argv([["backup", "absent"]]))).toThrow(
+      /unknown subsystem 'backup'/,
+    );
     expect(() => parseServeArgs(argv([["backups", "presnt_not_erased"]]))).toThrow(
       /unknown disposition 'presnt_not_erased' for backups/,
     );
@@ -3244,12 +3766,15 @@ describe("--pg-* pool flags", () => {
 
 describe("parseServeArgs --allow-dangling-references", () => {
   it("is off by default, so the document store enforces references", () => {
-    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).allowDanglingReferences).toBe(false);
+    expect(parseServeArgs(["--pack", "erp-core", "--store", "pg"]).allowDanglingReferences).toBe(
+      false,
+    );
   });
 
   it("turns the document store's reference check off when asked", () => {
     expect(
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--allow-dangling-references"]).allowDanglingReferences,
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--allow-dangling-references"])
+        .allowDanglingReferences,
     ).toBe(true);
   });
 
@@ -3273,10 +3798,12 @@ describe("--integrity-proof-full-every (H-18)", () => {
 
   it("takes a non-negative integer, 0 meaning never", () => {
     expect(
-      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every", "6"]).integrityProofFullEvery,
+      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every", "6"])
+        .integrityProofFullEvery,
     ).toBe(6);
     expect(
-      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every=0"]).integrityProofFullEvery,
+      parseServeArgs([...base, "--integrity-proof", "--integrity-proof-full-every=0"])
+        .integrityProofFullEvery,
     ).toBe(0);
     for (const bad of ["-1", "1.5", "x"]) {
       expect(() =>
@@ -3290,7 +3817,13 @@ describe("--integrity-proof-full-every (H-18)", () => {
       /needs --integrity-proof/,
     );
     expect(() =>
-      parseServeArgs([...base, "--integrity-proof-config", "p.json", "--integrity-proof-full-every", "6"]),
+      parseServeArgs([
+        ...base,
+        "--integrity-proof-config",
+        "p.json",
+        "--integrity-proof-full-every",
+        "6",
+      ]),
     ).toThrow(/set fullFoldEveryPasses in the file/);
   });
 });
@@ -3317,30 +3850,49 @@ describe("parseServeArgs — AI provider timeout, price and residency (M-16, M-1
       "anthropic:us",
     ]);
     expect(o.aiProviderTimeoutMs).toBe(30_000);
-    expect(o.aiModelPrice).toEqual({ inputUsdPerMillion: 2, outputUsdPerMillion: 8, cachedInputUsdPerMillion: 0.5 });
+    expect(o.aiModelPrice).toEqual({
+      inputUsdPerMillion: 2,
+      outputUsdPerMillion: 8,
+      cachedInputUsdPerMillion: 0.5,
+    });
     expect(o.allowUnpricedModel).toBe(true);
     expect(o.aiProviderRef).toBe("anthropic:us");
   });
 
   it("reads --ai-max-output-tokens and refuses one outside 1024..32768", () => {
     expect(parseServeArgs(base).aiMaxOutputTokens).toBeNull();
-    expect(parseServeArgs([...base, "--ai-max-output-tokens", "4096"]).aiMaxOutputTokens).toBe(4096);
+    expect(parseServeArgs([...base, "--ai-max-output-tokens", "4096"]).aiMaxOutputTokens).toBe(
+      4096,
+    );
     expect(parseServeArgs([...base, "--ai-max-output-tokens=2048"]).aiMaxOutputTokens).toBe(2048);
     expect(() => parseServeArgs([...base, "--ai-max-output-tokens", "512"])).toThrow(CliUsageError);
-    expect(() => parseServeArgs([...base, "--ai-max-output-tokens", "40000"])).toThrow(/--ai-max-output-tokens/);
+    expect(() => parseServeArgs([...base, "--ai-max-output-tokens", "40000"])).toThrow(
+      /--ai-max-output-tokens/,
+    );
   });
 
   it("refuses a malformed value of each", () => {
-    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "10"])).toThrow(CliUsageError);
-    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "1.5e9"])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "10"])).toThrow(
+      CliUsageError,
+    );
+    expect(() => parseServeArgs([...base, "--ai-provider-timeout-ms", "1.5e9"])).toThrow(
+      CliUsageError,
+    );
     expect(() => parseServeArgs([...base, "--ai-model-price", "3"])).toThrow(/--ai-model-price/);
     expect(() => parseServeArgs([...base, "--ai-model-price", "-1:2"])).toThrow(CliUsageError);
-    expect(() => parseServeArgs([...base, "--ai-provider-ref", "anthropic"])).toThrow(/--ai-provider-ref/);
+    expect(() => parseServeArgs([...base, "--ai-provider-ref", "anthropic"])).toThrow(
+      /--ai-provider-ref/,
+    );
   });
 
   it("documents each flag in --help", () => {
     const help = helpText;
-    for (const flag of ["--ai-provider-timeout-ms", "--ai-model-price", "--ai-allow-unpriced-model", "--ai-provider-ref"]) {
+    for (const flag of [
+      "--ai-provider-timeout-ms",
+      "--ai-model-price",
+      "--ai-allow-unpriced-model",
+      "--ai-provider-ref",
+    ]) {
       expect(help).toContain(flag);
     }
   });
@@ -3354,7 +3906,9 @@ describe("parseServeArgs — --ai-document-extraction-vendor (ADR-0498)", () => 
   });
 
   it("reads the flag", () => {
-    expect(parseServeArgs([...base, "--ai-document-extraction-vendor"]).aiDocumentExtractionVendor).toBe(true);
+    expect(
+      parseServeArgs([...base, "--ai-document-extraction-vendor"]).aiDocumentExtractionVendor,
+    ).toBe(true);
   });
 
   it("refuses it without --ai-design, where it would acknowledge a provider nothing builds", () => {
@@ -3377,17 +3931,27 @@ describe("parseServeArgs — --column-key-survey-ceiling (ADR-0460)", () => {
   });
 
   it("parses both flag forms and accepts both bounds", () => {
-    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, "50000"]).columnKeySurveyCeiling).toBe(50_000);
-    expect(parseServeArgs([...BASE, `${COLUMN_KEY_SURVEY_CEILING_FLAG}=2500`]).columnKeySurveyCeiling).toBe(2_500);
-    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(min)]).columnKeySurveyCeiling).toBe(min);
-    expect(parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(max)]).columnKeySurveyCeiling).toBe(max);
+    expect(
+      parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, "50000"]).columnKeySurveyCeiling,
+    ).toBe(50_000);
+    expect(
+      parseServeArgs([...BASE, `${COLUMN_KEY_SURVEY_CEILING_FLAG}=2500`]).columnKeySurveyCeiling,
+    ).toBe(2_500);
+    expect(
+      parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(min)]).columnKeySurveyCeiling,
+    ).toBe(min);
+    expect(
+      parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, String(max)]).columnKeySurveyCeiling,
+    ).toBe(max);
   });
 
   it("refuses a value outside the bounds rather than clamping it, naming them", () => {
     for (const bad of [String(min - 1), String(max + 1), "0"]) {
       const thrown = (): unknown => parseServeArgs([...BASE, COLUMN_KEY_SURVEY_CEILING_FLAG, bad]);
       expect(thrown).toThrow(CliUsageError);
-      expect(thrown).toThrow(new RegExp(`must be an integer between ${String(min)} and ${String(max)} tenants`));
+      expect(thrown).toThrow(
+        new RegExp(`must be an integer between ${String(min)} and ${String(max)} tenants`),
+      );
     }
   });
 
@@ -3402,7 +3966,9 @@ describe("parseServeArgs — --column-key-survey-ceiling (ADR-0460)", () => {
 
   it("is in --help with its bounds and default", () => {
     expect(helpText).toContain(COLUMN_KEY_SURVEY_CEILING_FLAG);
-    expect(helpText).toContain(`${String(min)}..${String(max)}, default ${String(PER_TENANT_SURVEY_CEILING)}`);
+    expect(helpText).toContain(
+      `${String(min)}..${String(max)}, default ${String(PER_TENANT_SURVEY_CEILING)}`,
+    );
   });
 });
 
@@ -3458,9 +4024,11 @@ describe("--access-request-routes", () => {
       "--access-request-role",
       "erp_viewer",
     ]);
-    expect([opts.accessRequestMaxPending, opts.accessRequestTtlHours, opts.accessRequestRetentionDays]).toEqual([
-      10, 24, 7,
-    ]);
+    expect([
+      opts.accessRequestMaxPending,
+      opts.accessRequestTtlHours,
+      opts.accessRequestRetentionDays,
+    ]).toEqual([10, 24, 7]);
     expect(opts.accessRequestRole).toBe("erp_viewer");
   });
 
@@ -3473,17 +4041,22 @@ describe("--access-request-routes", () => {
     // Removing the routes flag orphans its role flag; drop that too so the refusal is the one asked.
     const cleaned =
       flag === "--platform-user-routes"
-        ? argv.filter((a, i) => a !== "--platform-user-role" && argv[i - 1] !== "--platform-user-role")
+        ? argv.filter(
+            (a, i) => a !== "--platform-user-role" && argv[i - 1] !== "--platform-user-role",
+          )
         : flag === "--credential-login"
-          ? argv.filter((a, i) => a !== "--credential-admin-role" && argv[i - 1] !== "--credential-admin-role")
+          ? argv.filter(
+              (a, i) =>
+                a !== "--credential-admin-role" && argv[i - 1] !== "--credential-admin-role",
+            )
           : argv;
     expect(() => parseServeArgs(cleaned)).toThrow(message);
   });
 
   it("refuses without --credential-admin-role", () => {
-    expect(() => parseServeArgs([...without("--credential-admin-role", true), "--access-request-routes"])).toThrow(
-      /--access-request-routes requires --credential-admin-role/,
-    );
+    expect(() =>
+      parseServeArgs([...without("--credential-admin-role", true), "--access-request-routes"]),
+    ).toThrow(/--access-request-routes requires --credential-admin-role/);
   });
 
   it("refuses the memory store", () => {
@@ -3493,12 +4066,12 @@ describe("--access-request-routes", () => {
   });
 
   it("refuses out-of-range bounds rather than clamping, and orphaned tuning flags", () => {
-    expect(() => parseServeArgs([...full, "--access-request-routes", "--access-request-max-pending", "0"])).toThrow(
-      /invalid --access-request-max-pending/,
-    );
-    expect(() => parseServeArgs([...full, "--access-request-routes", "--access-request-ttl-hours", "721"])).toThrow(
-      /invalid --access-request-ttl-hours/,
-    );
+    expect(() =>
+      parseServeArgs([...full, "--access-request-routes", "--access-request-max-pending", "0"]),
+    ).toThrow(/invalid --access-request-max-pending/);
+    expect(() =>
+      parseServeArgs([...full, "--access-request-routes", "--access-request-ttl-hours", "721"]),
+    ).toThrow(/invalid --access-request-ttl-hours/);
     expect(() => parseServeArgs([...full, "--access-request-retention-days", "5"])).toThrow(
       /--access-request-retention-days requires --access-request-routes/,
     );
@@ -3560,7 +4133,9 @@ describe("--flag-routes (ADR-0489)", () => {
     ["--flag-evaluate-role", "erp_viewer"],
     ["--flag-admin-role", "platform_admin"],
   ])("refuses %s with no surface mounted", (flag, value) => {
-    expect(() => parseServeArgs([...PG, flag, value])).toThrow(new RegExp(`${flag} requires --flag-routes`));
+    expect(() => parseServeArgs([...PG, flag, value])).toThrow(
+      new RegExp(`${flag} requires --flag-routes`),
+    );
   });
 
   it("refuses the memory store, which has no flag tables", () => {
@@ -3590,7 +4165,14 @@ describe("--subject-access-role (ADR-0488)", () => {
   });
 
   it("parses a repeatable grant and a ceiling, inline and spaced", () => {
-    const o = parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", "--subject-access-role", "dpo", "--subject-access-ceiling", "2500"]);
+    const o = parseServeArgs([
+      ...LOGIN,
+      "--subject-access-role=erp_admin",
+      "--subject-access-role",
+      "dpo",
+      "--subject-access-ceiling",
+      "2500",
+    ]);
     expect(o.subjectAccessRoles).toEqual(["erp_admin", "dpo"]);
     expect(o.subjectAccessCeiling).toBe(2500);
   });
@@ -3602,17 +4184,23 @@ describe("--subject-access-role (ADR-0488)", () => {
   });
 
   it("refuses without --credential-login, whose pepper keys the recorded digest", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--subject-access-role=erp_admin"])).toThrow(
-      /--subject-access-role requires --credential-login/,
-    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--subject-access-role=erp_admin"]),
+    ).toThrow(/--subject-access-role requires --credential-login/);
   });
 
   it("refuses a ceiling with no grant, and a ceiling out of range rather than clamping it", () => {
-    expect(() => parseServeArgs([...LOGIN, "--subject-access-ceiling=500"])).toThrow(/bounds an export no role is granted/);
+    expect(() => parseServeArgs([...LOGIN, "--subject-access-ceiling=500"])).toThrow(
+      /bounds an export no role is granted/,
+    );
     for (const v of ["99", "100001", "1.5", "lots"]) {
-      expect(() => parseServeArgs([...LOGIN, "--subject-access-role=erp_admin", `--subject-access-ceiling=${v}`])).toThrow(
-        /--subject-access-ceiling must be an integer between 100 and 100000/,
-      );
+      expect(() =>
+        parseServeArgs([
+          ...LOGIN,
+          "--subject-access-role=erp_admin",
+          `--subject-access-ceiling=${v}`,
+        ]),
+      ).toThrow(/--subject-access-ceiling must be an integer between 100 and 100000/);
     }
   });
 });
@@ -3622,17 +4210,30 @@ describe("--unusual-entries-role (ADR-0499)", () => {
 
   it("is empty by default, repeatable, and takes a ceiling", () => {
     expect(parseServeArgs(BASE).unusualEntriesRoles).toEqual([]);
-    const o = parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", "--unusual-entries-role", "controller", "--unusual-entries-ceiling", "500"]);
+    const o = parseServeArgs([
+      ...BASE,
+      "--unusual-entries-role=erp_admin",
+      "--unusual-entries-role",
+      "controller",
+      "--unusual-entries-ceiling",
+      "500",
+    ]);
     expect(o.unusualEntriesRoles).toEqual(["erp_admin", "controller"]);
     expect(o.unusualEntriesCeiling).toBe(500);
   });
 
   it("refuses a ceiling with no grant, and one out of range rather than clamping it", () => {
-    expect(() => parseServeArgs([...BASE, "--unusual-entries-ceiling=500"])).toThrow(/bounds a scan no role is granted/);
+    expect(() => parseServeArgs([...BASE, "--unusual-entries-ceiling=500"])).toThrow(
+      /bounds a scan no role is granted/,
+    );
     for (const v of ["99", "100001", "1.5", "lots"]) {
-      expect(() => parseServeArgs([...BASE, "--unusual-entries-role=erp_admin", `--unusual-entries-ceiling=${v}`])).toThrow(
-        /--unusual-entries-ceiling must be an integer between 100 and 100000/,
-      );
+      expect(() =>
+        parseServeArgs([
+          ...BASE,
+          "--unusual-entries-role=erp_admin",
+          `--unusual-entries-ceiling=${v}`,
+        ]),
+      ).toThrow(/--unusual-entries-ceiling must be an integer between 100 and 100000/);
     }
   });
 });
@@ -3642,9 +4243,18 @@ describe("--unusual-entries-scan-hours (ADR-0500)", () => {
 
   it("is off by default and takes hours with a grant on a Postgres store", () => {
     expect(parseServeArgs(PG).unusualEntriesScanHours).toBeNull();
-    const o = parseServeArgs([...PG, "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]);
+    const o = parseServeArgs([
+      ...PG,
+      "--unusual-entries-role",
+      "erp_admin",
+      "--unusual-entries-scan-hours",
+      "24",
+    ]);
     expect(o.unusualEntriesScanHours).toBe(24);
-    expect(parseServeArgs([...PG, "--unusual-entries-role=erp_admin", "--unusual-entries-scan-hours=1"]).unusualEntriesScanHours).toBe(1);
+    expect(
+      parseServeArgs([...PG, "--unusual-entries-role=erp_admin", "--unusual-entries-scan-hours=1"])
+        .unusualEntriesScanHours,
+    ).toBe(1);
   });
 
   it("refuses a schedule nobody may open, one on the memory store, and one out of range", () => {
@@ -3652,12 +4262,23 @@ describe("--unusual-entries-scan-hours (ADR-0500)", () => {
       /schedules a scan whose findings nobody may open/,
     );
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--unusual-entries-role", "erp_admin", "--unusual-entries-scan-hours", "24"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--unusual-entries-role",
+        "erp_admin",
+        "--unusual-entries-scan-hours",
+        "24",
+      ]),
     ).toThrow(/needs a Postgres store/);
     for (const v of ["0", "169", "2.5", "daily"]) {
-      expect(() => parseServeArgs([...PG, "--unusual-entries-role=erp_admin", `--unusual-entries-scan-hours=${v}`])).toThrow(
-        /--unusual-entries-scan-hours must be an integer between 1 and 168/,
-      );
+      expect(() =>
+        parseServeArgs([
+          ...PG,
+          "--unusual-entries-role=erp_admin",
+          `--unusual-entries-scan-hours=${v}`,
+        ]),
+      ).toThrow(/--unusual-entries-scan-hours must be an integer between 1 and 168/);
     }
   });
 });
@@ -3668,7 +4289,8 @@ describe("--incident-role (ADR-0486)", () => {
   it("is repeatable and empty by default, so nothing mounts unless granted", () => {
     expect(parseServeArgs([...PG]).incidentRoles).toEqual([]);
     expect(
-      parseServeArgs([...PG, "--incident-role", "platform_admin", "--incident-role=oncall"]).incidentRoles,
+      parseServeArgs([...PG, "--incident-role", "platform_admin", "--incident-role=oncall"])
+        .incidentRoles,
     ).toEqual(["platform_admin", "oncall"]);
   });
 
@@ -3690,12 +4312,25 @@ describe("--incident-role (ADR-0486)", () => {
 
 describe("--oidc-login (ADR-0490)", () => {
   const base = [
-    "--pack", "erp-core", "--store", "pg", "--jwt-issuer", "https://i.test", "--jwt-audience", "https://a.test",
+    "--pack",
+    "erp-core",
+    "--store",
+    "pg",
+    "--jwt-issuer",
+    "https://i.test",
+    "--jwt-audience",
+    "https://a.test",
   ];
   const sso = ["--oidc-login", "--oidc-redirect-uri", "https://app.test/api/auth/oidc/callback"];
 
   it("parses the three flags beside the login", () => {
-    const opts = parseServeArgs([...base, "--credential-login", ...sso, "--oidc-admin-role", "platform_admin"]);
+    const opts = parseServeArgs([
+      ...base,
+      "--credential-login",
+      ...sso,
+      "--oidc-admin-role",
+      "platform_admin",
+    ]);
     expect(opts).toMatchObject({
       oidcLogin: true,
       oidcRedirectUri: "https://app.test/api/auth/oidc/callback",
@@ -3713,12 +4348,20 @@ describe("--oidc-login (ADR-0490)", () => {
 
   it("refuses a repeated redirect URI rather than taking the last one", () => {
     expect(() =>
-      parseServeArgs([...base, "--credential-login", ...sso, "--oidc-redirect-uri", "https://other.test/cb"]),
+      parseServeArgs([
+        ...base,
+        "--credential-login",
+        ...sso,
+        "--oidc-redirect-uri",
+        "https://other.test/cb",
+      ]),
     ).toThrow(/--oidc-redirect-uri was given twice/);
   });
 
   it("refuses each inert combination by name", () => {
-    expect(() => parseServeArgs([...base, ...sso])).toThrow(/--oidc-login requires --credential-login/);
+    expect(() => parseServeArgs([...base, ...sso])).toThrow(
+      /--oidc-login requires --credential-login/,
+    );
     expect(() => parseServeArgs([...base, "--credential-login", "--oidc-login"])).toThrow(
       /--oidc-login requires --oidc-redirect-uri/,
     );
@@ -3772,12 +4415,27 @@ describe("--file-routes (ADR-0487)", () => {
   it("refuses a repeated size and a malformed type by name", () => {
     expect(() =>
       parseServeArgs([
-        "--pack", "erp-core", "--store", "pg", "--file-routes",
-        "--file-max-bytes", "1mb", "--file-max-bytes", "2mb",
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--file-routes",
+        "--file-max-bytes",
+        "1mb",
+        "--file-max-bytes",
+        "2mb",
       ]),
     ).toThrow(/more than once/);
     expect(() =>
-      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--file-routes", "--file-content-type", "pdf"]),
+      parseServeArgs([
+        "--pack",
+        "erp-core",
+        "--store",
+        "pg",
+        "--file-routes",
+        "--file-content-type",
+        "pdf",
+      ]),
     ).toThrow(/--file-content-type/);
   });
 });
@@ -3808,15 +4466,28 @@ describe("--scim (ADR-0575)", () => {
   it("is off by default and parses its admin roles", () => {
     expect(parseServeArgs(["--pack", "erp-core"]).scim).toBe(false);
     const opts = parseServeArgs([
-      "--pack", "erp-core", "--store", "pg", "--scim", "--scim-admin-role", "erp_admin", "--scim-admin-role=it_admin",
+      "--pack",
+      "erp-core",
+      "--store",
+      "pg",
+      "--scim",
+      "--scim-admin-role",
+      "erp_admin",
+      "--scim-admin-role=it_admin",
     ]);
     expect(opts.scim).toBe(true);
     expect(opts.scimAdminRoles).toEqual(["erp_admin", "it_admin"]);
   });
 
   it("refuses the memory store, a missing admin role, and an admin role with no --scim", () => {
-    expect(() => parseServeArgs(["--pack", "erp-core", "--scim", "--scim-admin-role", "erp_admin"])).toThrow(/--store pg/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim"])).toThrow(/--scim-admin-role/);
-    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim-admin-role", "erp_admin"])).toThrow(/without --scim/);
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--scim", "--scim-admin-role", "erp_admin"]),
+    ).toThrow(/--store pg/);
+    expect(() => parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim"])).toThrow(
+      /--scim-admin-role/,
+    );
+    expect(() =>
+      parseServeArgs(["--pack", "erp-core", "--store", "pg", "--scim-admin-role", "erp_admin"]),
+    ).toThrow(/without --scim/);
   });
 });

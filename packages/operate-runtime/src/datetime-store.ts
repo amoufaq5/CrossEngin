@@ -117,7 +117,10 @@ function convert(
  * which is this one. That is also what makes the ordering correct by construction rather than by
  * convention — after this, a non-canonical spelling cannot be written at all.
  */
-export function withDatetimeWireType<S extends EntityStore>(store: S, index: TemporalFieldIndex): S {
+export function withDatetimeWireType<S extends EntityStore>(
+  store: S,
+  index: TemporalFieldIndex,
+): S {
   if (index.size === 0) return store;
 
   const map = (
@@ -131,7 +134,9 @@ export function withDatetimeWireType<S extends EntityStore>(store: S, index: Tem
   // The three plain reads, and only those, may keep an unreadable stored value (ADR-0598).
   const read = (entity: string, record: EntityRecord): EntityRecord => {
     const kinds = index.get(entity);
-    return kinds === undefined ? record : convert(entity, kinds, record, "stored", unreadableStoredValuesKept());
+    return kinds === undefined
+      ? record
+      : convert(entity, kinds, record, "stored", unreadableStoredValuesKept());
   };
 
   // `Object.create` rather than a fresh object literal: a store also implements interfaces this
@@ -167,7 +172,9 @@ export function withDatetimeWireType<S extends EntityStore>(store: S, index: Tem
         map(entity, patch, "inbound"),
         map(entity, expected, "inbound"),
       );
-      return result.kind === "updated" ? { kind: "updated", record: map(entity, result.record, "stored") } : result;
+      return result.kind === "updated"
+        ? { kind: "updated", record: map(entity, result.record, "stored") }
+        : result;
     },
     remove(tenantId, entity, id) {
       return store.remove(tenantId, entity, id);

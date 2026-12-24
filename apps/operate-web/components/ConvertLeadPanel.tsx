@@ -73,25 +73,35 @@ export function ConvertLeadPanel({
         <ul className="mt-2 flex flex-wrap gap-4">
           {result.account !== null && slugForEntityName(schema, "Account") !== undefined && (
             <li>
-              <Link href={`/e/${slugForEntityName(schema, "Account")!}/${encodeURIComponent(result.account.id)}`} className="underline">
+              <Link
+                href={`/e/${slugForEntityName(schema, "Account")!}/${encodeURIComponent(result.account.id)}`}
+                className="underline"
+              >
                 {tr("crm.openAccount")}
               </Link>
             </li>
           )}
           {result.contact !== null && slugForEntityName(schema, "Contact") !== undefined && (
             <li>
-              <Link href={`/e/${slugForEntityName(schema, "Contact")!}/${encodeURIComponent(result.contact.id)}`} className="underline">
+              <Link
+                href={`/e/${slugForEntityName(schema, "Contact")!}/${encodeURIComponent(result.contact.id)}`}
+                className="underline"
+              >
                 {tr("crm.openContact")}
               </Link>
             </li>
           )}
-          {result.opportunity !== null && slugForEntityName(schema, "Opportunity") !== undefined && (
-            <li>
-              <Link href={`/e/${slugForEntityName(schema, "Opportunity")!}/${encodeURIComponent(result.opportunity.id)}`} className="underline">
-                {tr("crm.openOpportunity")}
-              </Link>
-            </li>
-          )}
+          {result.opportunity !== null &&
+            slugForEntityName(schema, "Opportunity") !== undefined && (
+              <li>
+                <Link
+                  href={`/e/${slugForEntityName(schema, "Opportunity")!}/${encodeURIComponent(result.opportunity.id)}`}
+                  className="underline"
+                >
+                  {tr("crm.openOpportunity")}
+                </Link>
+              </li>
+            )}
         </ul>
       </section>
     );
@@ -111,7 +121,10 @@ export function ConvertLeadPanel({
   }
 
   return (
-    <section className="mb-5 rounded-xl border border-line bg-white p-4 md:p-6" aria-label={tr("crm.convertLead")}>
+    <section
+      className="mb-5 rounded-xl border border-line bg-white p-4 md:p-6"
+      aria-label={tr("crm.convertLead")}
+    >
       <h2 className="mb-1 text-sm font-semibold text-ink">{tr("crm.convertLead")}</h2>
       <p className="mb-3 text-xs text-ink-muted">{tr("crm.convertExplain")}</p>
       <fieldset className="mb-3 space-y-1 text-sm">
@@ -125,16 +138,30 @@ export function ConvertLeadPanel({
         </label>
         {existing && (
           <div className="ms-6 max-w-md">
-            <ReferencePicker target="Account" value={accountId} onChange={setAccountId} schema={schema} required />
+            <ReferencePicker
+              target="Account"
+              value={accountId}
+              onChange={setAccountId}
+              schema={schema}
+              required
+            />
           </div>
         )}
       </fieldset>
       <label className="mb-2 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={withContact} onChange={(e) => setWithContact(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={withContact}
+          onChange={(e) => setWithContact(e.target.checked)}
+        />
         {tr("crm.createContact")}
       </label>
       <label className="mb-2 flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={withOpportunity} onChange={(e) => setWithOpportunity(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={withOpportunity}
+          onChange={(e) => setWithOpportunity(e.target.checked)}
+        />
         {tr("crm.createOpportunity")}
       </label>
       {withOpportunity && (
@@ -181,7 +208,10 @@ export function ConvertLeadPanel({
         >
           {busy ? tr("crm.converting") : tr("crm.convert")}
         </button>
-        <button onClick={() => setOpen(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
+        <button
+          onClick={() => setOpen(false)}
+          className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+        >
           {tr("common.cancel")}
         </button>
       </div>

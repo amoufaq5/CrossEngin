@@ -88,7 +88,9 @@ export interface PackTenancyRevisitOptions {
    * Where the platform's administrators are: each tenant whose active members hold one of the
    * platform-admin roles. Asked only when there is something to tell.
    */
-  readonly platformAdminAudiences: (tenantIds: readonly string[]) => Promise<readonly PlatformAdminAudience[]>;
+  readonly platformAdminAudiences: (
+    tenantIds: readonly string[],
+  ) => Promise<readonly PlatformAdminAudience[]>;
   /**
    * The notice store, asked when there is something to tell: read late because the store is built
    * after the marketplace. Null when this deployment writes no notice; the boot line still reports.
@@ -142,9 +144,13 @@ export function dedicatedInstallsOf(
   return installations.filter((i) => {
     if (!PACK_TENANCY_ADMITTED_STATUSES.includes(i.status)) return false;
     if (i.installedVersion !== null) {
-      return catalog.get(i.packId, i.installedVersion)?.compatibility.requiresDedicatedTenant === true;
+      return (
+        catalog.get(i.packId, i.installedVersion)?.compatibility.requiresDedicatedTenant === true
+      );
     }
-    return catalog.list().some((e) => e.pack.id === i.packId && e.compatibility.requiresDedicatedTenant);
+    return catalog
+      .list()
+      .some((e) => e.pack.id === i.packId && e.compatibility.requiresDedicatedTenant);
   });
 }
 
@@ -157,7 +163,9 @@ export class PackTenancyRevisit {
   private readonly catalogRequiresDedicated: boolean;
 
   constructor(private readonly options: PackTenancyRevisitOptions) {
-    this.catalogRequiresDedicated = options.catalog.list().some((e) => e.compatibility.requiresDedicatedTenant);
+    this.catalogRequiresDedicated = options.catalog
+      .list()
+      .some((e) => e.compatibility.requiresDedicatedTenant);
   }
 
   start(): void {
@@ -165,7 +173,10 @@ export class PackTenancyRevisit {
     void this.runOnce();
     const scheduler = this.options.scheduler ?? DEFAULT_SCHEDULER;
     this.handle = {
-      value: scheduler.setInterval(() => void this.runOnce(), this.options.intervalMs ?? PACK_TENANCY_REVISIT_INTERVAL_MS),
+      value: scheduler.setInterval(
+        () => void this.runOnce(),
+        this.options.intervalMs ?? PACK_TENANCY_REVISIT_INTERVAL_MS,
+      ),
     };
   }
 
@@ -193,7 +204,13 @@ export class PackTenancyRevisit {
     const { tenancy } = this.options;
     if (!this.catalogRequiresDedicated) {
       if (!this.first) return null;
-      return this.report({ tenantsExamined: 0, unreadableTenants: [], findings: [], audiences: 0, noticesQueued: 0 });
+      return this.report({
+        tenantsExamined: 0,
+        unreadableTenants: [],
+        findings: [],
+        audiences: 0,
+        noticesQueued: 0,
+      });
     }
     const live = (await this.options.liveTenantIds()).map((id) => id.toLowerCase());
     const key = `${tenancy ?? "-"}|${[...live].sort().join(",")}`;
@@ -203,7 +220,10 @@ export class PackTenancyRevisit {
     for (const tenantId of live) {
       let installs: readonly PackInstallation[];
       try {
-        installs = dedicatedInstallsOf(this.options.catalog, await this.options.installations(tenantId));
+        installs = dedicatedInstallsOf(
+          this.options.catalog,
+          await this.options.installations(tenantId),
+        );
       } catch {
         unreadable.push(tenantId);
         continue;
@@ -225,7 +245,8 @@ export class PackTenancyRevisit {
     // An undeclared tenancy cannot say the install is no longer admitted, only that it cannot be
     // checked; that is a boot line, not something to wake an administrator for.
     const toTell = findings.filter(
-      (f): f is DedicatedInstallFinding & { standing: PackTenancyLapsedStanding } => f.standing !== "undeclared",
+      (f): f is DedicatedInstallFinding & { standing: PackTenancyLapsedStanding } =>
+        f.standing !== "undeclared",
     );
     let audiences = 0;
     let noticesQueued = 0;
@@ -256,7 +277,13 @@ export class PackTenancyRevisit {
     // key unset; a complete pass is not repeated until the tenant set or the tenancy changes.
     if (unreadable.length === 0) this.lastKey = key;
     const changed = this.first || findings.length > 0 || unreadable.length > 0;
-    const report = { tenantsExamined: live.length, unreadableTenants: unreadable, findings, audiences, noticesQueued };
+    const report = {
+      tenantsExamined: live.length,
+      unreadableTenants: unreadable,
+      findings,
+      audiences,
+      noticesQueued,
+    };
     return changed ? this.report(report) : null;
   }
 
@@ -278,13 +305,21 @@ export class PackTenancyRevisit {
 const STANDING_WORDS: Readonly<Record<DedicatedInstallStanding, string>> = Object.freeze({
   shared_declared: "the deployment is declared shared",
   disproven: "the deployment is declared dedicated and holds another company",
-  undeclared: "no --marketplace-tenancy is declared, so whether the deployment is dedicated cannot be checked",
+  undeclared:
+    "no --marketplace-tenancy is declared, so whether the deployment is dedicated cannot be checked",
 });
 
 /** The `[marketplace]` lines a revisit prints: one headline, then one line per finding. */
-export function formatPackTenancyRevisit(report: PackTenancyRevisitReport): readonly { level: "info" | "warn"; line: string }[] {
+export function formatPackTenancyRevisit(
+  report: PackTenancyRevisitReport,
+): readonly { level: "info" | "warn"; line: string }[] {
   if (!report.catalogRequiresDedicated) {
-    return [{ level: "info", line: "[marketplace] dedicated-tenancy installs: no catalogued pack requires a dedicated tenant, so none is revisited" }];
+    return [
+      {
+        level: "info",
+        line: "[marketplace] dedicated-tenancy installs: no catalogued pack requires a dedicated tenant, so none is revisited",
+      },
+    ];
   }
   const out: { level: "info" | "warn"; line: string }[] = [];
   const unread =

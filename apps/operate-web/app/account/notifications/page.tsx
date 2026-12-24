@@ -47,7 +47,9 @@ import { ApiError, detailNamesNoRoute } from "@/lib/request-failure";
  * the defaults, so a deployment that changes them cannot leave this page describing the old ones.
  */
 
-const CATEGORY_LABEL: Readonly<Record<SettingsCategory, { readonly name: MessageKey; readonly about: MessageKey }>> = {
+const CATEGORY_LABEL: Readonly<
+  Record<SettingsCategory, { readonly name: MessageKey; readonly about: MessageKey }>
+> = {
   security_alert: {
     name: "notificationSettings.categorySecurityAlert",
     about: "notificationSettings.categorySecurityAlertHint",
@@ -112,7 +114,8 @@ function codeSendNotice(code: CodeSend | undefined, channels: readonly PhoneCode
     case "already_confirmed":
       return tr("notificationSettings.phoneConfirmed");
     case "not_available":
-      if (code.reason === "unavailable") return tr("notificationSettings.phoneVerificationUnavailable");
+      if (code.reason === "unavailable")
+        return tr("notificationSettings.phoneVerificationUnavailable");
       return channels.includes("voice")
         ? tr("notificationSettings.phoneSavedCallOffered")
         : tr("notificationSettings.phoneNoSender");
@@ -215,7 +218,9 @@ export default function NotificationSettingsPage() {
     try {
       await sendPhoneCode(channel);
       setPhoneNotice(
-        channel === "voice" ? tr("notificationSettings.phoneCallPlaced") : tr("notificationSettings.phoneCodeResent"),
+        channel === "voice"
+          ? tr("notificationSettings.phoneCallPlaced")
+          : tr("notificationSettings.phoneCodeResent"),
       );
     } catch (err) {
       setPhoneFailure({ err, operation: "POST /v1/account/phone/code" });
@@ -242,7 +247,11 @@ export default function NotificationSettingsPage() {
     }
   }
 
-  async function toggle(category: SettingsCategory, channel: SettingsChannel, cell: ResolvedPreference): Promise<void> {
+  async function toggle(
+    category: SettingsCategory,
+    channel: SettingsChannel,
+    cell: ResolvedPreference,
+  ): Promise<void> {
     setBusy(`${category}:${channel}`);
     setFailure(null);
     setNotice(null);
@@ -309,16 +318,21 @@ export default function NotificationSettingsPage() {
 
   const grid = load.kind === "loaded" ? load.grid : null;
   const channels = settingsChannelsFor(pushShown);
-  const unconfigured = grid === null ? [] : channels.filter((c) => channelConfigured(grid, c) === false);
+  const unconfigured =
+    grid === null ? [] : channels.filter((c) => channelConfigured(grid, c) === false);
   const codeChannels = phone.kind === "loaded" ? codeChannelsOf(phone.own) : [];
   const channelsUnknown = grid !== null && grid.configuredChannels === null;
   const smsWanted =
-    grid !== null && SETTINGS_CATEGORIES.some((category) => cellOf(grid, category, "sms")?.optedIn === true);
+    grid !== null &&
+    SETTINGS_CATEGORIES.some((category) => cellOf(grid, category, "sms")?.optedIn === true);
   const noPhone = phone.kind === "loaded" && phone.own.phoneE164 === null;
 
   return (
     <>
-      <Topbar title={tr("notificationSettings.title")} subtitle={tr("notificationSettings.subtitle")} />
+      <Topbar
+        title={tr("notificationSettings.title")}
+        subtitle={tr("notificationSettings.subtitle")}
+      />
       <div className="px-4 py-6 md:px-8">
         <div className="mb-4">
           <Link href="/account" className="text-sm text-ink-muted hover:text-ink">
@@ -329,7 +343,9 @@ export default function NotificationSettingsPage() {
         <div className="rounded-xl border border-line bg-white p-6">
           <p className="text-sm text-ink-muted">{tr("notificationSettings.intro")}</p>
 
-          {load.kind === "loading" && <p className="mt-4 text-sm text-ink-muted">{tr("notificationSettings.loading")}</p>}
+          {load.kind === "loading" && (
+            <p className="mt-4 text-sm text-ink-muted">{tr("notificationSettings.loading")}</p>
+          )}
           {load.kind === "not_mounted" && (
             <p className="mt-4 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
               {tr("notificationSettings.notMounted")}
@@ -351,7 +367,11 @@ export default function NotificationSettingsPage() {
                 <div className="mt-4 space-y-1 rounded-lg border border-line bg-surface-soft px-4 py-3 text-xs text-ink-muted">
                   {channelsUnknown && <p>{tr("notificationSettings.channelsUnknown")}</p>}
                   {unconfigured.map((c) => (
-                    <p key={c}>{tr("notificationSettings.channelNotConfigured", { channel: tr(CHANNEL_LABEL[c]) })}</p>
+                    <p key={c}>
+                      {tr("notificationSettings.channelNotConfigured", {
+                        channel: tr(CHANNEL_LABEL[c]),
+                      })}
+                    </p>
                   ))}
                 </div>
               )}
@@ -361,7 +381,9 @@ export default function NotificationSettingsPage() {
                 </p>
               )}
               {notice && (
-                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</p>
+                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+                  {notice}
+                </p>
               )}
               {failure && (
                 <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -373,13 +395,26 @@ export default function NotificationSettingsPage() {
                 {SETTINGS_CATEGORIES.map((category) => {
                   const locked = categoryLocked(grid, category);
                   return (
-                    <div key={category} className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+                    <div
+                      key={category}
+                      className="grid gap-3 py-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]"
+                    >
                       <div>
-                        <div className="text-sm font-semibold text-ink">{tr(CATEGORY_LABEL[category].name)}</div>
-                        <div className="mt-0.5 text-xs text-ink-muted">{tr(CATEGORY_LABEL[category].about)}</div>
-                        {locked && <div className="mt-1 text-xs text-ink-faint">{tr("notificationSettings.locked")}</div>}
+                        <div className="text-sm font-semibold text-ink">
+                          {tr(CATEGORY_LABEL[category].name)}
+                        </div>
+                        <div className="mt-0.5 text-xs text-ink-muted">
+                          {tr(CATEGORY_LABEL[category].about)}
+                        </div>
+                        {locked && (
+                          <div className="mt-1 text-xs text-ink-faint">
+                            {tr("notificationSettings.locked")}
+                          </div>
+                        )}
                       </div>
-                      <div className={`grid gap-2 ${pushShown ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}>
+                      <div
+                        className={`grid gap-2 ${pushShown ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-3"}`}
+                      >
                         {channels.map((channel) => {
                           const cell = cellOf(grid, category, channel);
                           if (cell === null) return <div key={channel} />;
@@ -387,7 +422,10 @@ export default function NotificationSettingsPage() {
                           const id = `pref-${category}-${channel}`;
                           return (
                             <div key={channel} className="rounded-lg border border-line px-3 py-2">
-                              <label htmlFor={id} className="flex items-center gap-2 text-sm text-ink">
+                              <label
+                                htmlFor={id}
+                                className="flex items-center gap-2 text-sm text-ink"
+                              >
                                 <input
                                   id={id}
                                   type="checkbox"
@@ -432,10 +470,14 @@ export default function NotificationSettingsPage() {
         <DevicePushPanel onChange={() => void reloadPush()} />
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("notificationSettings.phoneTitle")}</h2>
+          <h2 className="text-sm font-bold tracking-tight text-ink">
+            {tr("notificationSettings.phoneTitle")}
+          </h2>
           <p className="mt-1 text-sm text-ink-muted">{tr("notificationSettings.phoneIntro")}</p>
 
-          {phone.kind === "loading" && <p className="mt-3 text-sm text-ink-muted">{tr("common.loading")}</p>}
+          {phone.kind === "loading" && (
+            <p className="mt-3 text-sm text-ink-muted">{tr("common.loading")}</p>
+          )}
           {phone.kind === "failed" &&
             (isNoRoute(phone.err) ? (
               <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
@@ -456,7 +498,9 @@ export default function NotificationSettingsPage() {
                 {phone.own.phoneE164 === null ? (
                   <span className="text-ink-muted">{tr("notificationSettings.phoneNone")}</span>
                 ) : (
-                  <span dir="ltr">{tr("notificationSettings.phoneCurrent", { phone: phone.own.phoneE164 })}</span>
+                  <span dir="ltr">
+                    {tr("notificationSettings.phoneCurrent", { phone: phone.own.phoneE164 })}
+                  </span>
                 )}
               </p>
               {phone.own.phoneE164 !== null && (
@@ -477,7 +521,9 @@ export default function NotificationSettingsPage() {
                 </p>
               )}
               {phoneNotice && (
-                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{phoneNotice}</p>
+                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+                  {phoneNotice}
+                </p>
               )}
               {phoneFailure && (
                 <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -487,63 +533,69 @@ export default function NotificationSettingsPage() {
               {phone.own.phoneE164 !== null &&
                 !phone.own.confirmed &&
                 (codeChannels.length > 0 || phone.own.pendingCode !== null) && (
-                <div className="mt-4 max-w-md rounded-lg border border-line px-4 py-3">
-                  {phone.own.pendingCode !== null && (
-                    <p className="text-xs text-ink-muted">
-                      {tr("notificationSettings.phoneCodeWaiting", {
-                        time: timeOf(phone.own.pendingCode.expiresAt),
-                        attempts: phone.own.pendingCode.attemptsLeft,
-                      })}
-                    </p>
-                  )}
-                  <label className="label mt-2" htmlFor="phone-code">{tr("notificationSettings.phoneCodeLabel")}</label>
-                  <input
-                    id="phone-code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    dir="ltr"
-                    className="field"
-                    maxLength={9}
-                    value={codeInput}
-                    onChange={(e) => setCodeInput(e.target.value)}
-                    disabled={phoneBusy}
-                  />
-                  <div className="mt-3 flex flex-wrap items-center gap-3">
-                    <button
-                      onClick={() => void submitCode()}
-                      disabled={phoneBusy || codeInput.trim() === ""}
-                      className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-                    >
-                      {tr("notificationSettings.phoneCodeConfirm")}
-                    </button>
-                    {codeChannels.includes("sms") && (
-                      <button
-                        onClick={() => void resendCode("sms")}
-                        disabled={phoneBusy}
-                        className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
-                      >
-                        {tr("notificationSettings.phoneCodeResend")}
-                      </button>
+                  <div className="mt-4 max-w-md rounded-lg border border-line px-4 py-3">
+                    {phone.own.pendingCode !== null && (
+                      <p className="text-xs text-ink-muted">
+                        {tr("notificationSettings.phoneCodeWaiting", {
+                          time: timeOf(phone.own.pendingCode.expiresAt),
+                          attempts: phone.own.pendingCode.attemptsLeft,
+                        })}
+                      </p>
                     )}
-                    {codeChannels.includes("voice") && (
+                    <label className="label mt-2" htmlFor="phone-code">
+                      {tr("notificationSettings.phoneCodeLabel")}
+                    </label>
+                    <input
+                      id="phone-code"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      dir="ltr"
+                      className="field"
+                      maxLength={9}
+                      value={codeInput}
+                      onChange={(e) => setCodeInput(e.target.value)}
+                      disabled={phoneBusy}
+                    />
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
                       <button
-                        onClick={() => void resendCode("voice")}
-                        disabled={phoneBusy}
-                        className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                        onClick={() => void submitCode()}
+                        disabled={phoneBusy || codeInput.trim() === ""}
+                        className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                       >
-                        {codeChannels.includes("sms")
-                          ? tr("notificationSettings.phoneCallInstead")
-                          : tr("notificationSettings.phoneCallMe")}
+                        {tr("notificationSettings.phoneCodeConfirm")}
                       </button>
+                      {codeChannels.includes("sms") && (
+                        <button
+                          onClick={() => void resendCode("sms")}
+                          disabled={phoneBusy}
+                          className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                        >
+                          {tr("notificationSettings.phoneCodeResend")}
+                        </button>
+                      )}
+                      {codeChannels.includes("voice") && (
+                        <button
+                          onClick={() => void resendCode("voice")}
+                          disabled={phoneBusy}
+                          className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-60"
+                        >
+                          {codeChannels.includes("sms")
+                            ? tr("notificationSettings.phoneCallInstead")
+                            : tr("notificationSettings.phoneCallMe")}
+                        </button>
+                      )}
+                    </div>
+                    {codeChannels.includes("voice") && (
+                      <p className="mt-2 text-xs text-ink-faint">
+                        {tr("notificationSettings.phoneCallHint")}
+                      </p>
                     )}
                   </div>
-                  {codeChannels.includes("voice") && (
-                    <p className="mt-2 text-xs text-ink-faint">{tr("notificationSettings.phoneCallHint")}</p>
-                  )}
-                </div>
-              )}
+                )}
               <div className="mt-4 max-w-md">
-                <label className="label" htmlFor="own-phone">{tr("notificationSettings.phoneLabel")}</label>
+                <label className="label" htmlFor="own-phone">
+                  {tr("notificationSettings.phoneLabel")}
+                </label>
                 <input
                   id="own-phone"
                   type="tel"
@@ -563,7 +615,9 @@ export default function NotificationSettingsPage() {
                   disabled={phoneBusy || phoneInput.trim() === ""}
                   className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                 >
-                  {phoneBusy ? tr("notificationSettings.saving") : tr("notificationSettings.phoneSave")}
+                  {phoneBusy
+                    ? tr("notificationSettings.saving")
+                    : tr("notificationSettings.phoneSave")}
                 </button>
                 {phone.own.phoneE164 !== null && (
                   <button
@@ -575,15 +629,21 @@ export default function NotificationSettingsPage() {
                   </button>
                 )}
               </div>
-              <p className="mt-3 text-xs text-ink-faint">{tr("notificationSettings.phoneUnverified")}</p>
+              <p className="mt-3 text-xs text-ink-faint">
+                {tr("notificationSettings.phoneUnverified")}
+              </p>
             </>
           )}
         </div>
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("notificationSettings.languageTitle")}</h2>
+          <h2 className="text-sm font-bold tracking-tight text-ink">
+            {tr("notificationSettings.languageTitle")}
+          </h2>
           <p className="mt-1 text-sm text-ink-muted">{tr("notificationSettings.languageIntro")}</p>
-          {language.kind === "loading" && <p className="mt-3 text-sm text-ink-muted">{tr("common.loading")}</p>}
+          {language.kind === "loading" && (
+            <p className="mt-3 text-sm text-ink-muted">{tr("common.loading")}</p>
+          )}
           {language.kind === "failed" &&
             (isNoRoute(language.err) ? (
               <p className="mt-3 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink-muted">
@@ -600,13 +660,17 @@ export default function NotificationSettingsPage() {
             ))}
           {language.kind === "loaded" && (
             <div className="mt-4 max-w-md">
-              <label className="label" htmlFor="own-language">{tr("notificationSettings.languageLabel")}</label>
+              <label className="label" htmlFor="own-language">
+                {tr("notificationSettings.languageLabel")}
+              </label>
               <select
                 id="own-language"
                 className="field"
                 value={language.locale ?? ""}
                 disabled={languageBusy}
-                onChange={(e) => void saveLanguage(isLocale(e.target.value) ? e.target.value : null)}
+                onChange={(e) =>
+                  void saveLanguage(isLocale(e.target.value) ? e.target.value : null)
+                }
               >
                 <option value="">{tr("notificationSettings.languageWorkspace")}</option>
                 {LOCALES.map((code) => (
@@ -616,11 +680,16 @@ export default function NotificationSettingsPage() {
                 ))}
               </select>
               {languageNotice && (
-                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{languageNotice}</p>
+                <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+                  {languageNotice}
+                </p>
               )}
               {languageFailure && (
                 <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-                  <RefusalNotice error={languageFailure.err} operation={languageFailure.operation} />
+                  <RefusalNotice
+                    error={languageFailure.err}
+                    operation={languageFailure.operation}
+                  />
                 </div>
               )}
             </div>

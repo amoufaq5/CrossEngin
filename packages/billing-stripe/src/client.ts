@@ -2,7 +2,11 @@ import { mapBillingPortalSession, type StripeBillingPortalSession } from "./bill
 import { StripeError, stripeErrorFromHttpResponse, stripeErrorFromNetworkError } from "./errors.js";
 import { mapStripeCustomer, type StripeCustomer } from "./customers.js";
 import { mapStripeSubscription, type StripeSubscription } from "./subscriptions.js";
-import { mapStripeUsageRecord, type CreateUsageRecordInput, type StripeUsageRecord } from "./usage-records.js";
+import {
+  mapStripeUsageRecord,
+  type CreateUsageRecordInput,
+  type StripeUsageRecord,
+} from "./usage-records.js";
 
 export const STRIPE_API_BASE_URL = "https://api.stripe.com";
 
@@ -125,14 +129,17 @@ export function mapStripeCoupon(json: unknown): StripeCouponSummary | null {
   if (id === null) return null;
   const appliesTo = recordOf(o["applies_to"])["products"];
   const metadata: Record<string, string> = {};
-  for (const [k, v] of Object.entries(recordOf(o["metadata"]))) if (typeof v === "string") metadata[k] = v;
+  for (const [k, v] of Object.entries(recordOf(o["metadata"])))
+    if (typeof v === "string") metadata[k] = v;
   return {
     id,
     name: stringOrNull(o["name"]),
     percentOff: typeof o["percent_off"] === "number" ? o["percent_off"] : null,
     duration: stringOrNull(o["duration"]),
     durationInMonths: typeof o["duration_in_months"] === "number" ? o["duration_in_months"] : null,
-    appliesToProducts: Array.isArray(appliesTo) ? appliesTo.filter((p): p is string => typeof p === "string") : null,
+    appliesToProducts: Array.isArray(appliesTo)
+      ? appliesTo.filter((p): p is string => typeof p === "string")
+      : null,
     metadata,
   };
 }
@@ -168,7 +175,9 @@ export interface StripeMeterSummary {
 }
 
 function recordOf(json: unknown): Record<string, unknown> {
-  return json !== null && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>) : {};
+  return json !== null && typeof json === "object" && !Array.isArray(json)
+    ? (json as Record<string, unknown>)
+    : {};
 }
 
 function stringOrNull(v: unknown): string | null {
@@ -244,11 +253,16 @@ export class StripeClient {
    */
   async searchCustomersByMetadata(key: string, value: string): Promise<readonly StripeCustomer[]> {
     const query = `metadata['${key.replace(/'/g, "")}']:'${value.replace(/'/g, "")}'`;
-    const json = await this.request("GET", `/v1/customers/search?query=${encodeURIComponent(query)}&limit=10`);
+    const json = await this.request(
+      "GET",
+      `/v1/customers/search?query=${encodeURIComponent(query)}&limit=10`,
+    );
     return listData(json).map(mapStripeCustomer);
   }
 
-  async createModuleSubscription(input: CreateModuleSubscriptionInput): Promise<StripeSubscription> {
+  async createModuleSubscription(
+    input: CreateModuleSubscriptionInput,
+  ): Promise<StripeSubscription> {
     const items: Record<string, FormLike> = {};
     input.lines.forEach((line, i) => {
       items[String(i)] = { price: line.priceId, ...(line.metered === true ? {} : { quantity: 1 }) };
@@ -258,7 +272,11 @@ export class StripeClient {
       items,
       ...(input.trialPeriodDays !== undefined ? { trial_period_days: input.trialPeriodDays } : {}),
       ...(input.trialEndWithoutPaymentMethod !== undefined
-        ? { trial_settings: { end_behavior: { missing_payment_method: input.trialEndWithoutPaymentMethod } } }
+        ? {
+            trial_settings: {
+              end_behavior: { missing_payment_method: input.trialEndWithoutPaymentMethod },
+            },
+          }
         : {}),
       ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
     };
@@ -304,8 +322,17 @@ export class StripeClient {
   }
 
   /** Sets metadata keys on a subscription; keys not named are left as they are. */
-  async updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>, idempotencyKey?: string): Promise<void> {
-    await this.request("POST", `/v1/subscriptions/${encodeURIComponent(id)}`, { metadata }, idempotencyKey);
+  async updateSubscriptionMetadata(
+    id: string,
+    metadata: Readonly<Record<string, string>>,
+    idempotencyKey?: string,
+  ): Promise<void> {
+    await this.request(
+      "POST",
+      `/v1/subscriptions/${encodeURIComponent(id)}`,
+      { metadata },
+      idempotencyKey,
+    );
   }
 
   /** Active prices carrying any of these lookup keys (Stripe answers at most 100 per call). */
@@ -331,7 +358,9 @@ export class StripeClient {
   }
 
   /** A product by id, or null when Stripe has none. */
-  async retrieveProduct(id: string): Promise<{ readonly id: string; readonly name: string | null } | null> {
+  async retrieveProduct(
+    id: string,
+  ): Promise<{ readonly id: string; readonly name: string | null } | null> {
     try {
       const o = recordOf(await this.request("GET", `/v1/products/${encodeURIComponent(id)}`));
       const got = stringOrNull(o["id"]);
@@ -350,7 +379,11 @@ export class StripeClient {
     await this.request(
       "POST",
       "/v1/products",
-      { id: input.id, name: input.name, ...(input.metadata !== undefined ? { metadata: input.metadata } : {}) },
+      {
+        id: input.id,
+        name: input.name,
+        ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+      },
       `crossengin-product-${input.id}`,
     );
   }
@@ -368,7 +401,9 @@ export class StripeClient {
       ...(input.nickname !== undefined ? { nickname: input.nickname } : {}),
       ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
     };
-    return mapStripePrice(await this.request("POST", "/v1/prices", form, `crossengin-price-${input.lookupKey}`));
+    return mapStripePrice(
+      await this.request("POST", "/v1/prices", form, `crossengin-price-${input.lookupKey}`),
+    );
   }
 
   /**
@@ -397,12 +432,16 @@ export class StripeClient {
         name: input.name,
         percent_off: input.percentOff,
         duration: input.duration ?? "forever",
-        ...(input.durationInMonths !== undefined ? { duration_in_months: input.durationInMonths } : {}),
+        ...(input.durationInMonths !== undefined
+          ? { duration_in_months: input.durationInMonths }
+          : {}),
         // Indexed rather than `[]`: `encodeForm` walks an object, and Stripe reads both spellings.
         ...(products.length > 0
           ? { applies_to: { products: Object.fromEntries(products.map((p, i) => [String(i), p])) } }
           : {}),
-        ...(input.metadata !== undefined && Object.keys(input.metadata).length > 0 ? { metadata: input.metadata } : {}),
+        ...(input.metadata !== undefined && Object.keys(input.metadata).length > 0
+          ? { metadata: input.metadata }
+          : {}),
       },
       `crossengin-coupon-${input.id}`,
     );
@@ -420,7 +459,10 @@ export class StripeClient {
     });
   }
 
-  async createMeter(input: { readonly displayName: string; readonly eventName: string }): Promise<StripeMeterSummary> {
+  async createMeter(input: {
+    readonly displayName: string;
+    readonly eventName: string;
+  }): Promise<StripeMeterSummary> {
     const o = recordOf(
       await this.request(
         "POST",
@@ -435,7 +477,11 @@ export class StripeClient {
         `crossengin-meter-${input.eventName}`,
       ),
     );
-    return { id: stringOrNull(o["id"]) ?? "", eventName: stringOrNull(o["event_name"]) ?? "", status: stringOrNull(o["status"]) };
+    return {
+      id: stringOrNull(o["id"]) ?? "",
+      eventName: stringOrNull(o["event_name"]) ?? "",
+      status: stringOrNull(o["status"]),
+    };
   }
 
   async createSubscription(input: CreateSubscriptionInput): Promise<StripeSubscription> {

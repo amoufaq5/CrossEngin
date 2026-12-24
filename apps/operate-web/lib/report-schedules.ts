@@ -87,7 +87,10 @@ const BASE = "/api/v1/report-builder";
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: { accept: "application/json", ...(init?.body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: {
+      accept: "application/json",
+      ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
+    },
   });
   if (!res.ok) {
     handleUnauthorized(res);
@@ -110,16 +113,25 @@ export async function getSchedule(reportId: string): Promise<ReportSchedule | nu
   try {
     return await call<ReportSchedule>(`${reportPath(reportId)}/schedule`);
   } catch (e) {
-    if (e instanceof ApiError && e.status === 404 && e.code === "report_schedule_not_found") return null;
+    if (e instanceof ApiError && e.status === 404 && e.code === "report_schedule_not_found")
+      return null;
     throw e;
   }
 }
 
 export function saveSchedule(
   reportId: string,
-  input: { readonly rule: ScheduleRule; readonly recipients: readonly string[]; readonly enabled: boolean; readonly expectedVersion?: number },
+  input: {
+    readonly rule: ScheduleRule;
+    readonly recipients: readonly string[];
+    readonly enabled: boolean;
+    readonly expectedVersion?: number;
+  },
 ): Promise<ReportSchedule> {
-  return call<ReportSchedule>(`${reportPath(reportId)}/schedule`, { method: "PUT", body: JSON.stringify(input) });
+  return call<ReportSchedule>(`${reportPath(reportId)}/schedule`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
 }
 
 export function deleteSchedule(reportId: string): Promise<void> {
@@ -130,13 +142,17 @@ export function runScheduleNow(reportId: string): Promise<RunNowOutcome> {
   return call<RunNowOutcome>(`${reportPath(reportId)}/schedule/run`, { method: "POST" });
 }
 
-export async function scheduleCandidates(reportId: string): Promise<{ readonly data: readonly ScheduleCandidate[]; readonly truncated: boolean }> {
+export async function scheduleCandidates(
+  reportId: string,
+): Promise<{ readonly data: readonly ScheduleCandidate[]; readonly truncated: boolean }> {
   return call(`${reportPath(reportId)}/schedule/candidates`);
 }
 
-export function runHistory(
-  reportId: string,
-): Promise<{ readonly runs: readonly ReportRunView[]; readonly deliveries: readonly DeliveryView[]; readonly isOwner: boolean }> {
+export function runHistory(reportId: string): Promise<{
+  readonly runs: readonly ReportRunView[];
+  readonly deliveries: readonly DeliveryView[];
+  readonly isOwner: boolean;
+}> {
   return call(`${reportPath(reportId)}/runs`);
 }
 

@@ -1,4 +1,9 @@
-import { applyRate, PayrollRefusal, type CalculatedPayLine, type PayrollCalculationInput } from "../contract.js";
+import {
+  applyRate,
+  PayrollRefusal,
+  type CalculatedPayLine,
+  type PayrollCalculationInput,
+} from "../contract.js";
 import { type AeFacts, GCC_OTHER_THAN_AE } from "./ae-facts.js";
 import type { AeRuleSet } from "./ae-rules.js";
 import { addRates, epochDay, insurableEarnings, money, percent } from "./gulf-common.js";
@@ -19,11 +24,15 @@ export function checkAeScheme(nationality: string, facts: AeFacts): void {
   if (nationality === "AE") {
     const expected = facts.emirate === "abu_dhabi" ? "adpf" : "gpssa";
     if (facts.pensionScheme !== expected) {
-      refuse(`a UAE national employed in ${facts.emirate} is covered by ${expected}, not ${facts.pensionScheme}`);
+      refuse(
+        `a UAE national employed in ${facts.emirate} is covered by ${expected}, not ${facts.pensionScheme}`,
+      );
     }
   } else if (GCC_OTHER_THAN_AE.has(nationality)) {
     if (facts.pensionScheme !== "gcc_extension") {
-      refuse(`a national of ${nationality} is covered by the GCC extension, not ${facts.pensionScheme}`);
+      refuse(
+        `a national of ${nationality} is covered by the GCC extension, not ${facts.pensionScheme}`,
+      );
     }
     if (facts.gccEmployeeRate === undefined || facts.gccEmployerRate === undefined) {
       refuse("gccEmployeeRate and gccEmployerRate are required under the GCC extension");
@@ -31,11 +40,15 @@ export function checkAeScheme(nationality: string, facts: AeFacts): void {
   } else if (facts.pensionScheme !== "none") {
     refuse(`a national of ${nationality} has no UAE pension scheme, not ${facts.pensionScheme}`);
   }
-  if (facts.pensionScheme !== "gcc_extension" && (facts.gccEmployeeRate !== undefined || facts.gccEmployerRate !== undefined)) {
+  if (
+    facts.pensionScheme !== "gcc_extension" &&
+    (facts.gccEmployeeRate !== undefined || facts.gccEmployerRate !== undefined)
+  ) {
     refuse("gccEmployeeRate and gccEmployerRate apply only under the GCC extension");
   }
   if (facts.pensionScheme === "none") {
-    if (facts.pensionRegistrationDate !== null) refuse("pensionRegistrationDate must be null without a pension scheme");
+    if (facts.pensionRegistrationDate !== null)
+      refuse("pensionRegistrationDate must be null without a pension scheme");
     if (facts.contributionAccountSalaryMinor !== undefined) {
       refuse("contributionAccountSalaryMinor applies only to a pension member");
     }
@@ -60,11 +73,17 @@ export function aePensionContributions(
   }
   const registration = facts.pensionRegistrationDate;
   if (registration === null) {
-    throw new PayrollRefusal("facts_invalid", "pensionRegistrationDate is required for a pension member");
+    throw new PayrollRefusal(
+      "facts_invalid",
+      "pensionRegistrationDate is required for a pension member",
+    );
   }
   epochDay(registration, "pensionRegistrationDate");
   if (registration > input.period.periodEnd) {
-    throw new PayrollRefusal("facts_invalid", "pensionRegistrationDate is after the end of the pay period");
+    throw new PayrollRefusal(
+      "facts_invalid",
+      "pensionRegistrationDate is after the end of the pay period",
+    );
   }
 
   const fixed = facts.contributionAccountSalaryMinor;
@@ -90,7 +109,10 @@ export function aePensionContributions(
   ): void => {
     lines.push({ code, label, kind, amountMinor, statutory: true, basis, liability });
   };
-  const source = fixed === undefined ? "this period's insurable earnings" : "the declared annual contribution-account salary";
+  const source =
+    fixed === undefined
+      ? "this period's insurable earnings"
+      : "the declared annual contribution-account salary";
 
   if (facts.pensionScheme === "gcc_extension") {
     const employeeRate = facts.gccEmployeeRate ?? "0";
@@ -99,8 +121,22 @@ export function aePensionContributions(
       `GCC-extension contributions use the employer-supplied home-scheme rates (${percent(employeeRate)} and ${percent(employerRate)}) on ${source}, with no UAE floor or ceiling; check the home scheme's own wage definition and limits.`,
     );
     const base = `Contribution salary ${money(cur, entered)} from ${source}`;
-    push("gcc_pension_employee", "GCC extension pension (employee)", "deduction", applyRate(entered, employeeRate), `${base} × ${percent(employeeRate)} (home-scheme rate).`, "pension_employee");
-    push("gcc_pension_employer", "GCC extension pension (employer)", "employer_contribution", applyRate(entered, employerRate), `${base} × ${percent(employerRate)} (home-scheme rate).`, "pension_employer");
+    push(
+      "gcc_pension_employee",
+      "GCC extension pension (employee)",
+      "deduction",
+      applyRate(entered, employeeRate),
+      `${base} × ${percent(employeeRate)} (home-scheme rate).`,
+      "pension_employee",
+    );
+    push(
+      "gcc_pension_employer",
+      "GCC extension pension (employer)",
+      "employer_contribution",
+      applyRate(entered, employerRate),
+      `${base} × ${percent(employerRate)} (home-scheme rate).`,
+      "pension_employer",
+    );
     return { lines, warnings };
   }
 
@@ -109,7 +145,9 @@ export function aePensionContributions(
   if (salary < rules.contributionSalaryFloorMinor) {
     salary = rules.contributionSalaryFloorMinor;
     bound = ` raised to the floor of ${money(cur, salary)}`;
-    warnings.push(`The contribution-account salary ${money(cur, entered)} is below GPSSA's floor; contributions are computed on ${money(cur, salary)}.`);
+    warnings.push(
+      `The contribution-account salary ${money(cur, entered)} is below GPSSA's floor; contributions are computed on ${money(cur, salary)}.`,
+    );
   } else if (salary > rules.contributionSalaryCeilingMinor) {
     salary = rules.contributionSalaryCeilingMinor;
     bound = ` cut at the ceiling of ${money(cur, salary)}`;
@@ -120,13 +158,42 @@ export function aePensionContributions(
     ? "Federal Decree-Law 57 of 2023 (first registered on or after 31 October 2023)"
     : "Federal Law 7 of 1999 (first registered before 31 October 2023)";
   const base = `Contribution-account salary ${money(cur, entered)} from ${source}${bound}`;
-  push("gpssa_contribution_salary", "GPSSA contribution-account salary", "information", salary, `${base}; ${law}.`, null);
-  push("gpssa_pension_employee", "GPSSA pension (employee)", "deduction", applyRate(salary, rates.employee), `${base} × ${percent(rates.employee)} under ${law}.`, "pension_employee");
+  push(
+    "gpssa_contribution_salary",
+    "GPSSA contribution-account salary",
+    "information",
+    salary,
+    `${base}; ${law}.`,
+    null,
+  );
+  push(
+    "gpssa_pension_employee",
+    "GPSSA pension (employee)",
+    "deduction",
+    applyRate(salary, rates.employee),
+    `${base} × ${percent(rates.employee)} under ${law}.`,
+    "pension_employee",
+  );
 
-  const governmentPays = rates.governmentShareBelowMinor === null || salary < rates.governmentShareBelowMinor;
+  const governmentPays =
+    rates.governmentShareBelowMinor === null || salary < rates.governmentShareBelowMinor;
   if (governmentPays) {
-    push("gpssa_pension_employer", "GPSSA pension (employer)", "employer_contribution", applyRate(salary, rates.employer), `${base} × ${percent(rates.employer)} under ${law}; the government pays a further ${percent(rates.government)}.`, "pension_employer");
-    push("gpssa_pension_government", "GPSSA pension (government share, not paid by the employer)", "information", applyRate(salary, rates.government), `${base} × ${percent(rates.government)}, paid by the government.`, null);
+    push(
+      "gpssa_pension_employer",
+      "GPSSA pension (employer)",
+      "employer_contribution",
+      applyRate(salary, rates.employer),
+      `${base} × ${percent(rates.employer)} under ${law}; the government pays a further ${percent(rates.government)}.`,
+      "pension_employer",
+    );
+    push(
+      "gpssa_pension_government",
+      "GPSSA pension (government share, not paid by the employer)",
+      "information",
+      applyRate(salary, rates.government),
+      `${base} × ${percent(rates.government)}, paid by the government.`,
+      null,
+    );
   } else {
     const rate = addRates(rates.employer, rates.government);
     push(

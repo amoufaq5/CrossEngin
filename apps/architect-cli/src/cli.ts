@@ -80,7 +80,10 @@ export function parseArgs(argv: readonly string[]): ParseResult {
   }
 
   if (subcommandRaw === null) {
-    return { ok: true, command: { subcommand: "help", positional, flags, repeatedFlags, format: "human" } };
+    return {
+      ok: true,
+      command: { subcommand: "help", positional, flags, repeatedFlags, format: "human" },
+    };
   }
   if (!isSubcommand(subcommandRaw)) {
     return {
@@ -125,10 +128,7 @@ export function isSubcommand(value: unknown): value is Subcommand {
   return typeof value === "string" && (SUBCOMMANDS as readonly string[]).includes(value);
 }
 
-export function getStringFlag(
-  command: ParsedCommand,
-  name: string,
-): string | null {
+export function getStringFlag(command: ParsedCommand, name: string): string | null {
   const value = command.flags.get(name);
   if (typeof value === "string") return value;
   return null;
@@ -161,8 +161,8 @@ export function helpText(): string {
     "  --force                 With init / patch, overwrite an existing file",
     "  --output <path>         With patch, write the result to a different path",
     "  --dry-run               With apply, emit the full bootstrap SQL without executing",
-"  --plan                  With apply, introspect and print the reconciliation plan",
-"                          (including differences it will not close) without executing",
+    "  --plan                  With apply, introspect and print the reconciliation plan",
+    "                          (including differences it will not close) without executing",
     "  --confirm               Required when PGDATABASE looks like production",
     "  --allow-loosening       With apply: also DROP foreign keys the catalog no longer declares",
     "  license mint flags:     --tenant --status --plan --expires --issued",

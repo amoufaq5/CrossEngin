@@ -47,9 +47,9 @@ describe("request shape helpers", () => {
   });
 
   it("form-encodes keys and values and skips undefined", () => {
-    expect(
-      encodeTwilioForm({ To: "+1 555", Body: "a&b=c", Skip: undefined, N: 2 }),
-    ).toBe("To=%2B1%20555&Body=a%26b%3Dc&N=2");
+    expect(encodeTwilioForm({ To: "+1 555", Body: "a&b=c", Skip: undefined, N: 2 })).toBe(
+      "To=%2B1%20555&Body=a%26b%3Dc&N=2",
+    );
   });
 
   it("builds a Basic credential from a user and pass", () => {
@@ -82,9 +82,9 @@ describe("construction", () => {
   });
 
   it("rejects both sender identities, and neither", () => {
-    expect(() =>
-      sender(new FakeFetch().fn, { messagingServiceSid: "MG1" }),
-    ).toThrow(/exactly one of fromNumber or messagingServiceSid/);
+    expect(() => sender(new FakeFetch().fn, { messagingServiceSid: "MG1" })).toThrow(
+      /exactly one of fromNumber or messagingServiceSid/,
+    );
     expect(
       () =>
         new TwilioSmsSender({
@@ -124,9 +124,7 @@ describe("send", () => {
     expect(fake.only.url).toBe(
       `${TWILIO_API_BASE_URL}/2010-04-01/Accounts/${ACCOUNT_SID}/Messages.json`,
     );
-    expect(fake.only.headers["content-type"]).toBe(
-      "application/x-www-form-urlencoded",
-    );
+    expect(fake.only.headers["content-type"]).toBe("application/x-www-form-urlencoded");
     expect(fake.only.headers["accept"]).toBe("application/json");
     expect(fake.only.body).toContain("To=%2B15551234567");
     expect(fake.only.body).toContain("From=%2B15550000000");
@@ -162,9 +160,7 @@ describe("send", () => {
 
   it("treats every accepted status as provider acceptance", async () => {
     for (const status of TWILIO_ACCEPTED_STATUSES) {
-      const fake = new FakeFetch([
-        { status: 201, body: JSON.stringify({ sid: "SM1", status }) },
-      ]);
+      const fake = new FakeFetch([{ status: 201, body: JSON.stringify({ sid: "SM1", status }) }]);
       const result = await sender(fake.fn).send(smsRequest());
       expect(result.outcome).toBe("delivered");
     }
@@ -267,9 +263,7 @@ describe("send", () => {
   });
 
   it("lets a transport failure propagate to the drain", async () => {
-    await expect(sender(throwingFetch("EPIPE")).send(smsRequest())).rejects.toThrow(
-      "EPIPE",
-    );
+    await expect(sender(throwingFetch("EPIPE")).send(smsRequest())).rejects.toThrow("EPIPE");
   });
 });
 

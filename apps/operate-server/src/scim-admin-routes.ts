@@ -1,6 +1,15 @@
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { SHARED_ROUTE_REFUSALS, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
+import {
+  SHARED_ROUTE_REFUSALS,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import { roleNameIsScopeSafe } from "./platform-users.js";
@@ -73,7 +82,13 @@ export interface ScimAdminAuditEvent {
 export interface ScimAdminRoutesContext {
   readonly store: Pick<
     PostgresScimStore,
-    "connection" | "saveSettings" | "issueToken" | "revokeToken" | "linkedCount" | "inGroupTransaction" | "groupOverview"
+    | "connection"
+    | "saveSettings"
+    | "issueToken"
+    | "revokeToken"
+    | "linkedCount"
+    | "inGroupTransaction"
+    | "groupOverview"
   >;
   readonly adminRoles: ReadonlySet<string>;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
@@ -90,11 +105,22 @@ export interface ScimAdminRoutesContext {
 }
 
 type Admitted =
-  | { readonly ok: true; readonly tenantId: string; readonly personId: string; readonly roles: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly tenantId: string;
+      readonly personId: string;
+      readonly roles: readonly string[];
+    }
   | { readonly ok: false; readonly output: HandlerOutput };
 
-function json(status: number, body: unknown, headers?: Readonly<Record<string, string>>): HandlerOutput {
-  return headers === undefined ? { kind: "json", status, body } : { kind: "json", status, body, headers };
+function json(
+  status: number,
+  body: unknown,
+  headers?: Readonly<Record<string, string>>,
+): HandlerOutput {
+  return headers === undefined
+    ? { kind: "json", status, body }
+    : { kind: "json", status, body, headers };
 }
 
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -110,7 +136,10 @@ const MappingBody = z
   .strict();
 
 const UnmapBody = z
-  .object({ match: z.enum(SCIM_GROUP_MATCH_KINDS), value: z.string().trim().min(1).max(SCIM_GROUP_LIMITS.externalId) })
+  .object({
+    match: z.enum(SCIM_GROUP_MATCH_KINDS),
+    value: z.string().trim().min(1).max(SCIM_GROUP_LIMITS.externalId),
+  })
   .strict();
 
 const SCIM_ROLES_UNAVAILABLE_REFUSAL: OpenApiRouteRefusal = {
@@ -120,7 +149,10 @@ const SCIM_ROLES_UNAVAILABLE_REFUSAL: OpenApiRouteRefusal = {
 };
 
 /** The refusals the group overview answers beyond the shared auth answers: a bad page cursor or size. */
-export const SCIM_GROUP_READ_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [SHARED_ROUTE_REFUSALS.invalidRequest, SCIM_ROLES_UNAVAILABLE_REFUSAL];
+export const SCIM_GROUP_READ_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.invalidRequest,
+  SCIM_ROLES_UNAVAILABLE_REFUSAL,
+];
 
 /**
  * The refusals the two group-mapping writes answer (ADR-0580), declared in the API description.
@@ -132,17 +164,30 @@ export const SCIM_GROUP_ROLE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "409",
     code: "scim_not_configured",
-    sentence: "SCIM is not set up for this company yet: choose the default role first. Nothing was changed.",
+    sentence:
+      "SCIM is not set up for this company yet: choose the default role first. Nothing was changed.",
   },
-  { status: "422", code: "scim_role_not_declared", sentence: "The company declares no role by that name." },
-  { status: "422", code: "scim_role_platform", sentence: "That is a platform role, which no company's directory may grant." },
+  {
+    status: "422",
+    code: "scim_role_not_declared",
+    sentence: "The company declares no role by that name.",
+  },
+  {
+    status: "422",
+    code: "scim_role_platform",
+    sentence: "That is a platform role, which no company's directory may grant.",
+  },
   {
     status: "422",
     code: "scim_role_escalation",
     sentence: "The caller does not hold that role, so cannot let the directory grant it.",
   },
   SCIM_ROLES_UNAVAILABLE_REFUSAL,
-  { status: "404", code: "scim_group_mapping_absent", sentence: "No mapping names that group; nothing was changed." },
+  {
+    status: "404",
+    code: "scim_group_mapping_absent",
+    sentence: "No mapping names that group; nothing was changed.",
+  },
   {
     status: "409",
     code: "scim_group_mappings_full",
@@ -164,13 +209,19 @@ export const SCIM_GROUP_ROLE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
 function admit(ctx: ScimAdminRoutesContext, principal: ResolvedPrincipal | null): Admitted {
   const tenantId = principal?.tenantId ?? null;
   if (tenantId === null) {
-    return { ok: false, output: json(401, { error: "tenant_required", detail: "request principal has no tenant" }) };
+    return {
+      ok: false,
+      output: json(401, { error: "tenant_required", detail: "request principal has no tenant" }),
+    };
   }
   const personId = principalUserId(principal);
   if (personId === null) {
     return {
       ok: false,
-      output: json(403, { error: "principal_names_no_person", detail: "only a person may manage SCIM provisioning" }),
+      output: json(403, {
+        error: "principal_names_no_person",
+        detail: "only a person may manage SCIM provisioning",
+      }),
     };
   }
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
@@ -178,7 +229,10 @@ function admit(ctx: ScimAdminRoutesContext, principal: ResolvedPrincipal | null)
   if (!roles.some((r) => ctx.adminRoles.has(r))) {
     return {
       ok: false,
-      output: json(403, { error: "forbidden", detail: "managing SCIM provisioning needs a --scim-admin-role role" }),
+      output: json(403, {
+        error: "forbidden",
+        detail: "managing SCIM provisioning needs a --scim-admin-role role",
+      }),
     };
   }
   return { ok: true, tenantId, personId, roles };
@@ -201,7 +255,11 @@ export async function assignableScimRoles(
     .sort();
 }
 
-function view(connection: ScimConnection | null, linkedMembers: number, assignableRoles: readonly string[] | null): Record<string, unknown> {
+function view(
+  connection: ScimConnection | null,
+  linkedMembers: number,
+  assignableRoles: readonly string[] | null,
+): Record<string, unknown> {
   return {
     configured: connection !== null,
     defaultRole: connection?.defaultRole ?? null,
@@ -216,7 +274,11 @@ function view(connection: ScimConnection | null, linkedMembers: number, assignab
   };
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: readonly string[]): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: readonly string[],
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) => ({ kind: "literal", value: s }));
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -246,12 +308,17 @@ interface GroupPage {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The opaque cursor the overview hands back: the last group's display name and id. */
-export function encodeGroupCursor(at: { readonly displayName: string; readonly id: string }): string {
+export function encodeGroupCursor(at: {
+  readonly displayName: string;
+  readonly id: string;
+}): string {
   return Buffer.from(JSON.stringify([at.displayName, at.id]), "utf8").toString("base64url");
 }
 
 /** `?cursor=` and `?limit=` into a page, or the sentence a 400 carries. */
-export function readGroupPage(query: Readonly<Record<string, string | readonly string[] | undefined>> | undefined): GroupPage | string {
+export function readGroupPage(
+  query: Readonly<Record<string, string | readonly string[] | undefined>> | undefined,
+): GroupPage | string {
   const one = (name: string): string | null => {
     const v = query?.[name];
     if (v === undefined) return null;
@@ -294,10 +361,19 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     after: Readonly<Record<string, unknown>>,
   ): Promise<HandlerOutput | null> => {
     try {
-      await ctx.audit({ operation, tenantId: a.tenantId, principalId: a.personId, roles: a.roles, after });
+      await ctx.audit({
+        operation,
+        tenantId: a.tenantId,
+        principalId: a.personId,
+        roles: a.roles,
+        after,
+      });
       return null;
     } catch {
-      return json(503, { error: "audit_unavailable", detail: "the change could not be recorded, so it was not made" });
+      return json(503, {
+        error: "audit_unavailable",
+        detail: "the change could not be recorded, so it was not made",
+      });
     }
   };
 
@@ -311,10 +387,16 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
   ): Promise<HandlerOutput | null> => {
     const served = await ctx.rolesFor(a.tenantId);
     if (served === null) {
-      return json(503, { error: "scim_roles_unavailable", detail: "this company's roles cannot be read right now" });
+      return json(503, {
+        error: "scim_roles_unavailable",
+        detail: "this company's roles cannot be read right now",
+      });
     }
     if (!served.has(role) || !roleNameIsScopeSafe(role)) {
-      return json(422, { error: "scim_role_not_declared", detail: `this company declares no role ${JSON.stringify(role)}` });
+      return json(422, {
+        error: "scim_role_not_declared",
+        detail: `this company declares no role ${JSON.stringify(role)}`,
+      });
     }
     if (ctx.platformAuthorityRoles.has(role)) {
       return json(422, {
@@ -344,7 +426,10 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     if (!a.ok) return a.output;
     const body = SettingsBody.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return json(400, { error: "invalid_request", detail: body.error.issues[0]?.message ?? "invalid body" });
+      return json(400, {
+        error: "invalid_request",
+        detail: body.error.issues[0]?.message ?? "invalid body",
+      });
     }
     const role = body.data.defaultRole;
     const refusal = await roleRefusal(a, role);
@@ -372,16 +457,28 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
       });
     }
     const minted = mintScimToken(a.tenantId);
-    const refused = await audited(a, "admin.scim_token_issued", { replaced: existing.tokenSha256 !== null });
+    const refused = await audited(a, "admin.scim_token_issued", {
+      replaced: existing.tokenSha256 !== null,
+    });
     if (refused !== null) return refused;
-    const connection = await ctx.store.issueToken({ tenantId: a.tenantId, tokenSha256: minted.sha256, updatedBy: a.personId });
+    const connection = await ctx.store.issueToken({
+      tenantId: a.tenantId,
+      tokenSha256: minted.sha256,
+      updatedBy: a.personId,
+    });
     if (connection === null) {
-      return json(409, { error: "scim_not_configured", detail: "the SCIM connection was removed before the token landed" });
+      return json(409, {
+        error: "scim_not_configured",
+        detail: "the SCIM connection was removed before the token landed",
+      });
     }
     const linked = await ctx.store.linkedCount(a.tenantId);
     return json(
       200,
-      { ...view(connection, linked, await assignableScimRoles(ctx, a.tenantId, a.roles)), token: minted.token },
+      {
+        ...view(connection, linked, await assignableScimRoles(ctx, a.tenantId, a.roles)),
+        token: minted.token,
+      },
       NO_STORE,
     );
   };
@@ -391,7 +488,10 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     if (!a.ok) return a.output;
     const existing = await ctx.store.connection(a.tenantId);
     if (existing === null || existing.tokenSha256 === null) {
-      return json(409, { error: "scim_token_absent", detail: "there is no live SCIM token to revoke" });
+      return json(409, {
+        error: "scim_token_absent",
+        detail: "there is no live SCIM token to revoke",
+      });
     }
     const refused = await audited(a, "admin.scim_token_revoked", {});
     if (refused !== null) return refused;
@@ -413,9 +513,13 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
   ): Promise<Record<string, unknown> | HandlerOutput> => {
     const served = await ctx.rolesFor(tenantId);
     if (served === null) {
-      return json(503, { error: "scim_roles_unavailable", detail: "this company's roles cannot be read right now" });
+      return json(503, {
+        error: "scim_roles_unavailable",
+        detail: "this company's roles cannot be read right now",
+      });
     }
-    const grantable = (role: string): boolean => served.has(role) && !ctx.platformAuthorityRoles.has(role);
+    const grantable = (role: string): boolean =>
+      served.has(role) && !ctx.platformAuthorityRoles.has(role);
     const overview = await ctx.store.groupOverview(tenantId, page);
     // Groups inside groups (ADR-0592): a group's people also hold the role of every group it sits in.
     // An ancestor on another page is in `related` (ADR-0602), so the inherited role is resolved.
@@ -482,14 +586,24 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
   ): Promise<HandlerOutput> => {
     const served = await ctx.rolesFor(a.tenantId);
     if (served === null) {
-      return json(503, { error: "scim_roles_unavailable", detail: "this company's roles cannot be read right now" });
+      return json(503, {
+        error: "scim_roles_unavailable",
+        detail: "this company's roles cannot be read right now",
+      });
     }
     const grantable = new Set([...served].filter((r) => !ctx.platformAuthorityRoles.has(r)));
     const record = async (plan: ScimGroupAuditPlan): Promise<void> => {
       // A batch of a removal already recorded (ADR-0602) carries no event, only its role changes.
-      const op = change.kind === "unmap" ? "admin.scim_group_role_unmapped" : "admin.scim_group_role_mapped";
+      const op =
+        change.kind === "unmap" ? "admin.scim_group_role_unmapped" : "admin.scim_group_role_mapped";
       if (plan.event !== null) {
-        await ctx.audit({ operation: op, tenantId: a.tenantId, principalId: a.personId, roles: a.roles, after: plan.event.after });
+        await ctx.audit({
+          operation: op,
+          tenantId: a.tenantId,
+          principalId: a.personId,
+          roles: a.roles,
+          after: plan.event.after,
+        });
       }
       for (const c of plan.roleChanges) {
         await ctx.audit({
@@ -498,21 +612,33 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
           principalId: a.personId,
           roles: a.roles,
           subjectUserId: c.userId,
-          after: { added: c.added, removed: c.removed, sessionsEnded: c.removed.length > 0, cause: op },
+          after: {
+            added: c.added,
+            removed: c.removed,
+            sessionsEnded: c.removed.length > 0,
+            cause: op,
+          },
         });
       }
     };
     const opts = {
       grantable,
       audit: record,
-      ...(ctx.peoplePerRecalculation !== undefined ? { peoplePerRecalculation: ctx.peoplePerRecalculation } : {}),
+      ...(ctx.peoplePerRecalculation !== undefined
+        ? { peoplePerRecalculation: ctx.peoplePerRecalculation }
+        : {}),
     };
     let outcome;
     try {
-      outcome = await ctx.store.inGroupTransaction(a.tenantId, (tx) => applyGroupChange(tx, change, opts));
+      outcome = await ctx.store.inGroupTransaction(a.tenantId, (tx) =>
+        applyGroupChange(tx, change, opts),
+      );
     } catch (err) {
       if (err instanceof ScimGroupAuditRefused) {
-        return json(503, { error: "audit_unavailable", detail: "the change could not be recorded, so it was not made" });
+        return json(503, {
+          error: "audit_unavailable",
+          detail: "the change could not be recorded, so it was not made",
+        });
       }
       throw err;
     }
@@ -524,7 +650,10 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
         });
       }
       if (outcome.reason === "mapping_absent") {
-        return json(404, { error: "scim_group_mapping_absent", detail: "no mapping names that group" });
+        return json(404, {
+          error: "scim_group_mapping_absent",
+          detail: "no mapping names that group",
+        });
       }
       if (outcome.reason === "mappings_full") {
         return json(409, {
@@ -552,7 +681,11 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
         let step;
         try {
           step = await ctx.store.inGroupTransaction(a.tenantId, (tx) =>
-            continueMappingRemoval(tx, { match: removal.match, values: removal.values, after }, opts),
+            continueMappingRemoval(
+              tx,
+              { match: removal.match, values: removal.values, after },
+              opts,
+            ),
           );
         } catch (err) {
           ctx.onError?.(err);
@@ -564,11 +697,15 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
           });
         }
         if (!step.ok) {
-          return json(409, { error: "scim_not_configured", detail: "SCIM was switched off while the mapping was being removed" });
+          return json(409, {
+            error: "scim_not_configured",
+            detail: "SCIM was switched off while the mapping was being removed",
+          });
         }
         batches += 1;
         rolesChanged += step.step.roleChanges.length;
-        for (const c of step.step.roleChanges) if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
+        for (const c of step.step.roleChanges)
+          if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
         if (step.step.done) break;
         after = step.step.after;
       }
@@ -576,7 +713,13 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     const v = await groupView(a.tenantId, a.roles);
     return isOutput(v)
       ? v
-      : json(200, { ...v, rolesChanged, ...(outcome.removal !== undefined ? { batches, peopleBelow: outcome.removal.peopleBelow } : {}) });
+      : json(200, {
+          ...v,
+          rolesChanged,
+          ...(outcome.removal !== undefined
+            ? { batches, peopleBelow: outcome.removal.peopleBelow }
+            : {}),
+        });
   };
 
   const mapGroup: Handler = async ({ principal, parsedBody }) => {
@@ -584,9 +727,15 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     if (!a.ok) return a.output;
     const body = MappingBody.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return json(400, { error: "invalid_request", detail: body.error.issues[0]?.message ?? "invalid body" });
+      return json(400, {
+        error: "invalid_request",
+        detail: body.error.issues[0]?.message ?? "invalid body",
+      });
     }
-    if (body.data.match === "display_name" && body.data.value.length > SCIM_GROUP_LIMITS.displayName) {
+    if (
+      body.data.match === "display_name" &&
+      body.data.value.length > SCIM_GROUP_LIMITS.displayName
+    ) {
       return json(400, {
         error: "invalid_request",
         detail: `a group's displayName is at most ${SCIM_GROUP_LIMITS.displayName.toString()} characters`,
@@ -594,7 +743,13 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     }
     const refusal = await roleRefusal(a, body.data.role);
     if (refusal !== null) return refusal;
-    return mappingChange(a, { kind: "map", match: body.data.match, value: body.data.value, role: body.data.role, actor: a.personId });
+    return mappingChange(a, {
+      kind: "map",
+      match: body.data.match,
+      value: body.data.value,
+      role: body.data.role,
+      actor: a.personId,
+    });
   };
 
   const unmapGroup: Handler = async ({ principal, parsedBody }) => {
@@ -602,26 +757,45 @@ export function buildScimAdminRoutes(ctx: ScimAdminRoutesContext): readonly Extr
     if (!a.ok) return a.output;
     const body = UnmapBody.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return json(400, { error: "invalid_request", detail: body.error.issues[0]?.message ?? "invalid body" });
+      return json(400, {
+        error: "invalid_request",
+        detail: body.error.issues[0]?.message ?? "invalid body",
+      });
     }
     return mappingChange(a, { kind: "unmap", match: body.data.match, value: body.data.value });
   };
 
   return [
-    { route: route("admin.scim.groups.read", "GET", ["v1", "admin", "scim", "groups"]), handler: readGroups, refusals: SCIM_GROUP_READ_ROUTE_REFUSALS },
+    {
+      route: route("admin.scim.groups.read", "GET", ["v1", "admin", "scim", "groups"]),
+      handler: readGroups,
+      refusals: SCIM_GROUP_READ_ROUTE_REFUSALS,
+    },
     {
       route: route("admin.scim.group_roles.map", "POST", ["v1", "admin", "scim", "group-roles"]),
       handler: mapGroup,
       refusals: SCIM_GROUP_ROLE_ROUTE_REFUSALS,
     },
     {
-      route: route("admin.scim.group_roles.unmap", "POST", ["v1", "admin", "scim", "group-roles", "remove"]),
+      route: route("admin.scim.group_roles.unmap", "POST", [
+        "v1",
+        "admin",
+        "scim",
+        "group-roles",
+        "remove",
+      ]),
       handler: unmapGroup,
       refusals: SCIM_GROUP_ROLE_ROUTE_REFUSALS,
     },
     { route: route("admin.scim.read", "GET", ["v1", "admin", "scim"]), handler: read },
     { route: route("admin.scim.save", "PUT", ["v1", "admin", "scim"]), handler: save },
-    { route: route("admin.scim.issue_token", "POST", ["v1", "admin", "scim", "token"]), handler: issue },
-    { route: route("admin.scim.revoke_token", "POST", ["v1", "admin", "scim", "token", "revoke"]), handler: revoke },
+    {
+      route: route("admin.scim.issue_token", "POST", ["v1", "admin", "scim", "token"]),
+      handler: issue,
+    },
+    {
+      route: route("admin.scim.revoke_token", "POST", ["v1", "admin", "scim", "token", "revoke"]),
+      handler: revoke,
+    },
   ];
 }

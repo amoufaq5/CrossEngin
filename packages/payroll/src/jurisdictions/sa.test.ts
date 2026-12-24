@@ -9,7 +9,12 @@ import { PAYROLL_MODULES } from "../registry.js";
 import { saPayroll } from "./sa.js";
 import { SA_2026, saAnnuityRates } from "./sa-rules.js";
 
-function line(code: string, amountMinor: number, insurable: boolean, kind: "earning" | "deduction" = "earning"): PayLineInput {
+function line(
+  code: string,
+  amountMinor: number,
+  insurable: boolean,
+  kind: "earning" | "deduction" = "earning",
+): PayLineInput {
   return {
     code,
     label: code,
@@ -22,15 +27,21 @@ function line(code: string, amountMinor: number, insurable: boolean, kind: "earn
   };
 }
 
-const STANDARD_LINES = [line("basic", 1_000_000, true), line("housing_allowance", 250_000, true), line("transport", 50_000, false)];
+const STANDARD_LINES = [
+  line("basic", 1_000_000, true),
+  line("housing_allowance", 250_000, true),
+  line("transport", 50_000, false),
+];
 
-function input(overrides: {
-  nationality?: string;
-  facts?: Record<string, unknown>;
-  lines?: PayLineInput[];
-  month?: string;
-  currency?: string;
-} = {}): PayrollCalculationInput {
+function input(
+  overrides: {
+    nationality?: string;
+    facts?: Record<string, unknown>;
+    lines?: PayLineInput[];
+    month?: string;
+    currency?: string;
+  } = {},
+): PayrollCalculationInput {
   const month = overrides.month ?? "2026-03";
   const nationality = overrides.nationality ?? "SA";
   return {
@@ -101,7 +112,11 @@ describe("GOSI for a Saudi registered before 3 July 2024", () => {
     expect(r.netMinor).toBe(1_178_125);
     expect(r.employerCostMinor).toBe(1_446_875);
     expect(r.ruleSetId).toBe("SA-2026");
-    expect(r.yearToDate.figures).toMatchObject({ gross: 1_300_000, net: 1_178_125, gosi_annuities_employee: 112_500 });
+    expect(r.yearToDate.figures).toMatchObject({
+      gross: 1_300_000,
+      net: 1_178_125,
+      gosi_annuities_employee: 112_500,
+    });
   });
   it("names liabilities for the GL", () => {
     const liability = (code: string) => r.lines.find((l) => l.code === code)?.liability;
@@ -135,7 +150,11 @@ describe("GOSI under the 2024 Social Insurance Law", () => {
   });
   it("treats 3 July 2024 itself as the new scheme and 2 July as the old", () => {
     expect(saAnnuityRates(SA_2026, "2024-07-03", "2026-03-31").scheme).toBe("2024_law");
-    expect(saAnnuityRates(SA_2026, "2024-07-02", "2026-08-31")).toEqual({ employee: "0.09", employer: "0.09", scheme: "legacy" });
+    expect(saAnnuityRates(SA_2026, "2024-07-02", "2026-08-31")).toEqual({
+      employee: "0.09",
+      employer: "0.09",
+      scheme: "legacy",
+    });
   });
   it("walks the whole step schedule", () => {
     const rate = (end: string) => saAnnuityRates(SA_2026, "2025-01-01", end).employee;
@@ -174,13 +193,18 @@ describe("floor and ceiling", () => {
   });
   it("raises a hazards-only wage to SR 400", () => {
     const r = saPayroll.calculate(
-      input({ nationality: "IN", lines: [line("basic", 25_000, true), line("housing_allowance", 5_000, true)] }),
+      input({
+        nationality: "IN",
+        lines: [line("basic", 25_000, true), line("housing_allowance", 5_000, true)],
+      }),
     );
     expect(amount(r, "gosi_occupational_hazards_employer")).toBe(800);
   });
   it("cuts the wage at SR 45,000", () => {
     const r = saPayroll.calculate(
-      input({ lines: [line("basic", 5_000_000, true), line("housing_allowance", 1_000_000, true)] }),
+      input({
+        lines: [line("basic", 5_000_000, true), line("housing_allowance", 1_000_000, true)],
+      }),
     );
     expect(amount(r, "gosi_contributory_wage")).toBe(4_500_000);
     expect(amount(r, "gosi_annuities_employee")).toBe(405_000);
@@ -215,14 +239,29 @@ describe("refusals", () => {
     }
   });
   it("refuses an ID that disagrees with nationality", () => {
-    expect(refusal(() => saPayroll.calculate(input({ facts: { ...base, iqamaOrNationalId: "2012345678" } }))).code).toBe("facts_invalid");
     expect(
-      refusal(() => saPayroll.calculate(input({ nationality: "EG", facts: { ...base, gosiRegistrationDate: null } }))).code,
+      refusal(() =>
+        saPayroll.calculate(input({ facts: { ...base, iqamaOrNationalId: "2012345678" } })),
+      ).code,
+    ).toBe("facts_invalid");
+    expect(
+      refusal(() =>
+        saPayroll.calculate(
+          input({ nationality: "EG", facts: { ...base, gosiRegistrationDate: null } }),
+        ),
+      ).code,
     ).toBe("facts_invalid");
   });
   it("refuses a Saudi with no registration date, or one after the period", () => {
-    expect(refusal(() => saPayroll.calculate(input({ facts: { ...base, gosiRegistrationDate: null } }))).code).toBe("facts_invalid");
-    expect(refusal(() => saPayroll.calculate(input({ facts: { ...base, gosiRegistrationDate: "2026-04-01" } }))).code).toBe("facts_invalid");
+    expect(
+      refusal(() => saPayroll.calculate(input({ facts: { ...base, gosiRegistrationDate: null } })))
+        .code,
+    ).toBe("facts_invalid");
+    expect(
+      refusal(() =>
+        saPayroll.calculate(input({ facts: { ...base, gosiRegistrationDate: "2026-04-01" } })),
+      ).code,
+    ).toBe("facts_invalid");
   });
   it("refuses a housing line that disagrees with the housing declaration", () => {
     const r = refusal(() =>
@@ -232,26 +271,55 @@ describe("refusals", () => {
     expect(r.message).toContain("housing_allowance");
   });
   it("refuses a facts message that would echo an ID", () => {
-    const r = refusal(() => saPayroll.calculate(input({ facts: { ...base, iqamaOrNationalId: "9999999999" } })));
+    const r = refusal(() =>
+      saPayroll.calculate(input({ facts: { ...base, iqamaOrNationalId: "9999999999" } })),
+    );
     expect(r.message).not.toContain("9999999999");
   });
   it("refuses the wrong currency, jurisdiction, frequency and period", () => {
-    expect(refusal(() => saPayroll.calculate(input({ currency: "AED" }))).code).toBe("currency_mismatch");
+    expect(refusal(() => saPayroll.calculate(input({ currency: "AED" }))).code).toBe(
+      "currency_mismatch",
+    );
     const wrongJurisdiction = input();
     expect(
-      refusal(() => saPayroll.calculate({ ...wrongJurisdiction, employee: { ...wrongJurisdiction.employee, jurisdiction: "AE" } })).code,
+      refusal(() =>
+        saPayroll.calculate({
+          ...wrongJurisdiction,
+          employee: { ...wrongJurisdiction.employee, jurisdiction: "AE" },
+        }),
+      ).code,
     ).toBe("facts_invalid");
     const weekly = input();
-    expect(refusal(() => saPayroll.calculate({ ...weekly, period: { ...weekly.period, frequency: "weekly" } })).code).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        saPayroll.calculate({ ...weekly, period: { ...weekly.period, frequency: "weekly" } }),
+      ).code,
+    ).toBe("period_invalid");
     const spanning = input();
-    expect(refusal(() => saPayroll.calculate({ ...spanning, period: { ...spanning.period, periodEnd: "2026-04-05" } })).code).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        saPayroll.calculate({
+          ...spanning,
+          period: { ...spanning.period, periodEnd: "2026-04-05" },
+        }),
+      ).code,
+    ).toBe("period_invalid");
     const wrongNumber = input();
-    expect(refusal(() => saPayroll.calculate({ ...wrongNumber, period: { ...wrongNumber.period, periodNumber: 4 } })).code).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        saPayroll.calculate({ ...wrongNumber, period: { ...wrongNumber.period, periodNumber: 4 } }),
+      ).code,
+    ).toBe("period_invalid");
     const ytd = input();
-    expect(refusal(() => saPayroll.calculate({ ...ytd, yearToDate: { taxYear: "2025", figures: {} } })).code).toBe("period_invalid");
+    expect(
+      refusal(() => saPayroll.calculate({ ...ytd, yearToDate: { taxYear: "2025", figures: {} } }))
+        .code,
+    ).toBe("period_invalid");
   });
   it("refuses a period no rule set covers", () => {
-    expect(refusal(() => saPayroll.calculate(input({ month: "2027-01" }))).code).toBe("rule_set_not_found");
+    expect(refusal(() => saPayroll.calculate(input({ month: "2027-01" }))).code).toBe(
+      "rule_set_not_found",
+    );
   });
   it("refuses an entered line that takes a statutory code", () => {
     const lines = [...STANDARD_LINES, line("gosi_annuities_employee", 1_000, false, "deduction")];

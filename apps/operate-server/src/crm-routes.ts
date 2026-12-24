@@ -2,7 +2,12 @@ import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengi
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
-import { moneyUnits, parseDecimal, type ExtraGatewayRoute, type OpenApiRouteRefusal } from "@crossengin/operate-runtime";
+import {
+  moneyUnits,
+  parseDecimal,
+  type ExtraGatewayRoute,
+  type OpenApiRouteRefusal,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operation-dispatch.js";
@@ -63,7 +68,13 @@ const OPEN_STAGES: ReadonlySet<string> = new Set(Object.keys(STAGE_DEFAULT_PROBA
 const COPIED_LEAD_FIELDS = ["full_name", "company", "email", "phone"] as const;
 
 /** Classifications a field reads as withheld when no per-field grant names the caller (ADR-0339). */
-const SENSITIVE_CLASSES: ReadonlySet<string> = new Set(["pii", "phi", "commercial_sensitive", "regulated", "confidential"]);
+const SENSITIVE_CLASSES: ReadonlySet<string> = new Set([
+  "pii",
+  "phi",
+  "commercial_sensitive",
+  "regulated",
+  "confidential",
+]);
 
 type Rec = Readonly<Record<string, unknown>>;
 
@@ -74,9 +85,15 @@ function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -110,7 +127,9 @@ export function crmRoutesWired(manifest: Manifest): boolean {
   );
   return (
     ["Lead", "Account", "Contact", "Opportunity"].every((n) => names.has(n)) &&
-    ["converted_account_id", "converted_contact_id", "converted_opportunity_id"].every((f) => leadFields.has(f))
+    ["converted_account_id", "converted_contact_id", "converted_opportunity_id"].every((f) =>
+      leadFields.has(f),
+    )
   );
 }
 
@@ -120,20 +139,30 @@ export function crmRoutesWired(manifest: Manifest): boolean {
  * and a sensitive-classified field with no grant is withheld — the classification default with no
  * deployment policy in hand, which is the stricter of the two answers a deployment could give.
  */
-export function fieldReadableByRoles(manifest: Manifest, entity: string, field: string, roles: ReadonlySet<string>): boolean {
+export function fieldReadableByRoles(
+  manifest: Manifest,
+  entity: string,
+  field: string,
+  roles: ReadonlySet<string>,
+): boolean {
   const grant = manifest.permissions?.[entity]?.fields?.[field]?.read;
   if (grant !== undefined) {
     if (grant.abac !== undefined) return false;
     return (grant.roles ?? []).some((r) => roles.has(r));
   }
-  const declared = (manifest.entities ?? []).find((e) => e.name === entity)?.fields.find((f) => f.name === field);
+  const declared = (manifest.entities ?? [])
+    .find((e) => e.name === entity)
+    ?.fields.find((f) => f.name === field);
   const classification = declared?.classification;
   return classification === undefined || !SENSITIVE_CLASSES.has(classification);
 }
 
 /** "Mary Ann Jones" → ["Mary Ann", "Jones"]; one word is a family name with an empty given name. */
 export function splitFullName(full: string): { readonly given: string; readonly family: string } {
-  const parts = full.trim().split(/\s+/).filter((p) => p.length > 0);
+  const parts = full
+    .trim()
+    .split(/\s+/)
+    .filter((p) => p.length > 0);
   if (parts.length === 0) return { given: "", family: "" };
   if (parts.length === 1) return { given: parts[0]!, family: parts[0]! };
   return { given: parts.slice(0, -1).join(" "), family: parts[parts.length - 1]! };
@@ -191,23 +220,64 @@ class StepRefused extends Error {
 
 // `crm_unavailable` (503) is deliberately undeclared: every operation's 503 is described once, by the
 // gateway's own unavailable component, and a route-own 503 would split that description per route.
-export const CRM_ROUTE_REFUSALS: Readonly<Record<keyof typeof CRM_OPERATIONS, readonly OpenApiRouteRefusal[]>> = {
+export const CRM_ROUTE_REFUSALS: Readonly<
+  Record<keyof typeof CRM_OPERATIONS, readonly OpenApiRouteRefusal[]>
+> = {
   convertLead: [
-    { status: "400", code: "crm_convert_invalid", sentence: "The body is not a conversion request." },
-    { status: "404", code: "crm_lead_not_found", sentence: "No lead with this id is visible to the caller." },
-    { status: "404", code: "crm_account_not_found", sentence: "The account to link to is not visible to the caller." },
-    { status: "404", code: "crm_contact_not_found", sentence: "The contact to link to is not visible to the caller." },
-    { status: "409", code: "crm_lead_not_qualified", sentence: "Only a qualified lead is converted." },
-    { status: "409", code: "crm_lead_already_converted", sentence: "The lead was converted already." },
-    { status: "422", code: "crm_contact_other_account", sentence: "The contact to link to belongs to another account." },
+    {
+      status: "400",
+      code: "crm_convert_invalid",
+      sentence: "The body is not a conversion request.",
+    },
+    {
+      status: "404",
+      code: "crm_lead_not_found",
+      sentence: "No lead with this id is visible to the caller.",
+    },
+    {
+      status: "404",
+      code: "crm_account_not_found",
+      sentence: "The account to link to is not visible to the caller.",
+    },
+    {
+      status: "404",
+      code: "crm_contact_not_found",
+      sentence: "The contact to link to is not visible to the caller.",
+    },
+    {
+      status: "409",
+      code: "crm_lead_not_qualified",
+      sentence: "Only a qualified lead is converted.",
+    },
+    {
+      status: "409",
+      code: "crm_lead_already_converted",
+      sentence: "The lead was converted already.",
+    },
+    {
+      status: "422",
+      code: "crm_contact_other_account",
+      sentence: "The contact to link to belongs to another account.",
+    },
   ],
   forecast: [
-    { status: "400", code: "crm_forecast_invalid", sentence: "A query parameter is not a month or an id." },
-    { status: "403", code: "crm_forecast_amount_not_readable", sentence: "The caller may not read opportunity amounts." },
+    {
+      status: "400",
+      code: "crm_forecast_invalid",
+      sentence: "A query parameter is not a month or an id.",
+    },
+    {
+      status: "403",
+      code: "crm_forecast_amount_not_readable",
+      sentence: "The caller may not read opportunity amounts.",
+    },
   ],
 };
 
-export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => OperationDispatcher | null): readonly ExtraGatewayRoute[] {
+export function buildCrmRoutes(
+  wiring: CrmRoutesWiring,
+  dispatcherOf: () => OperationDispatcher | null,
+): readonly ExtraGatewayRoute[] {
   const now = wiring.now ?? (() => new Date());
   const manifest = wiring.manifest;
 
@@ -219,16 +289,27 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
     readonly requestId: string;
   }
 
-  const callerOf = (principal: ResolvedPrincipal | null, requestId: string): Caller | HandlerOutput => {
-    if (principal === null || principal.tenantId === null) return refuse(401, "tenant_required", "request principal has no tenant");
+  const callerOf = (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+  ): Caller | HandlerOutput => {
+    if (principal === null || principal.tenantId === null)
+      return refuse(401, "tenant_required", "request principal has no tenant");
     const dispatcher = dispatcherOf();
-    if (dispatcher === null) return refuse(503, "crm_unavailable", "this gateway is not ready to answer");
+    if (dispatcher === null)
+      return refuse(503, "crm_unavailable", "this gateway is not ready to answer");
     const r = wiring.principalRoles(principal);
     const roles = new Set<string>([r.primaryRole, ...(r.secondaryRoles ?? [])]);
     return { principal, tenantId: principal.tenantId, roles, dispatcher, requestId };
   };
 
-  const dispatch = async (c: Caller, operationId: string, params: Record<string, string>, body: Rec | null, query?: Record<string, string>) => {
+  const dispatch = async (
+    c: Caller,
+    operationId: string,
+    params: Record<string, string>,
+    body: Rec | null,
+    query?: Record<string, string>,
+  ) => {
     const r = await c.dispatcher.dispatch({
       operationId,
       principal: c.principal,
@@ -238,7 +319,10 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
       requestId: c.requestId,
       at: now(),
     });
-    if (r.kind === "not_served") throw new Answered(refuse(503, "crm_unavailable", `this deployment does not serve ${operationId}`));
+    if (r.kind === "not_served")
+      throw new Answered(
+        refuse(503, "crm_unavailable", `this deployment does not serve ${operationId}`),
+      );
     return r.output;
   };
 
@@ -251,11 +335,21 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
   };
 
   /** A write inside the conversion's transaction: its record's id, or a thrown refusal that rolls it back. */
-  const write = async (c: Caller, step: string, operationId: string, params: Record<string, string>, body: Rec | null): Promise<string> => {
+  const write = async (
+    c: Caller,
+    step: string,
+    operationId: string,
+    params: Record<string, string>,
+    body: Rec | null,
+  ): Promise<string> => {
     const out = await dispatch(c, operationId, params, body);
     if (refusalOf(out) !== null) throw new StepRefused(step, out);
     const id = writtenRecordId(out);
-    if (id === null) throw new StepRefused(step, refuse(503, "crm_unavailable", `${operationId} answered no record`));
+    if (id === null)
+      throw new StepRefused(
+        step,
+        refuse(503, "crm_unavailable", `${operationId} answered no record`),
+      );
     return id;
   };
 
@@ -294,45 +388,73 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
     if ("kind" in c) return c;
     const parsed = ConvertBody.safeParse(input.parsedBody ?? {});
     if (!parsed.success) {
-      return refuse(400, "crm_convert_invalid", parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+      return refuse(
+        400,
+        "crm_convert_invalid",
+        parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
+      );
     }
     const body = parsed.data;
     const leadId = input.params["leadId"] ?? "";
     const lead = await read(c, "lead", leadId);
-    if (lead === null) return refuse(404, "crm_lead_not_found", "no lead with this id is visible to you");
+    if (lead === null)
+      return refuse(404, "crm_lead_not_found", "no lead with this id is visible to you");
     const state = str(lead, "state");
     if (state === "converted" || str(lead, "converted_account_id") !== null) {
       return refuse(409, "crm_lead_already_converted", "this lead was converted already");
     }
     if (state !== "qualified") {
-      return refuse(409, "crm_lead_not_qualified", `only a qualified lead is converted; this one is ${state ?? "in no state"}`);
+      return refuse(
+        409,
+        "crm_lead_not_qualified",
+        `only a qualified lead is converted; this one is ${state ?? "in no state"}`,
+      );
     }
 
     // What the caller may see of the lead is what may travel into the records it creates.
     const copy = (f: (typeof COPIED_LEAD_FIELDS)[number]): string | null =>
       fieldReadableByRoles(manifest, "Lead", f, c.roles) ? str(lead, f) : null;
-    const copied = { full_name: copy("full_name"), company: copy("company"), email: copy("email"), phone: copy("phone") };
+    const copied = {
+      full_name: copy("full_name"),
+      company: copy("company"),
+      email: copy("email"),
+      phone: copy("phone"),
+    };
 
     let account: Rec | null = null;
     if (body.accountId !== undefined) {
       account = await read(c, "account", body.accountId);
-      if (account === null) return refuse(404, "crm_account_not_found", "the account to link to is not visible to you");
+      if (account === null)
+        return refuse(404, "crm_account_not_found", "the account to link to is not visible to you");
     }
     let contact: Rec | null = null;
     if (body.contactId !== undefined) {
       contact = await read(c, "contact", body.contactId);
-      if (contact === null) return refuse(404, "crm_contact_not_found", "the contact to link to is not visible to you");
+      if (contact === null)
+        return refuse(404, "crm_contact_not_found", "the contact to link to is not visible to you");
       if (account === null || str(contact, "account_id") !== str(account, "id")) {
-        return refuse(422, "crm_contact_other_account", "the contact to link to belongs to another account than the one this lead converts to");
+        return refuse(
+          422,
+          "crm_contact_other_account",
+          "the contact to link to belongs to another account than the one this lead converts to",
+        );
       }
     }
 
     const atomically = c.dispatcher.atomically;
     if (atomically === null) {
-      return refuse(503, "crm_unavailable", "this deployment's store cannot convert a lead in one transaction");
+      return refuse(
+        503,
+        "crm_unavailable",
+        "this deployment's store cannot convert a lead in one transaction",
+      );
     }
     const displayName = copied.company ?? copied.full_name ?? null;
-    const result: { account: { id: string; created: boolean } | null; contact: { id: string; created: boolean } | null; opportunity: { id: string } | null } = {
+    const result: {
+      account: { id: string; created: boolean } | null;
+      contact: { id: string; created: boolean } | null;
+      opportunity: { id: string } | null;
+    } = {
       account: null,
       contact: null,
       opportunity: null,
@@ -342,41 +464,67 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
         const accountId =
           account !== null
             ? str(account, "id")!
-            : await write(c, "the account", "account.create", {}, {
-                ...(displayName !== null ? { name: displayName } : {}),
-                ...(copied.email !== null ? { billing_email: copied.email } : {}),
-                ...body.account,
-              });
+            : await write(
+                c,
+                "the account",
+                "account.create",
+                {},
+                {
+                  ...(displayName !== null ? { name: displayName } : {}),
+                  ...(copied.email !== null ? { billing_email: copied.email } : {}),
+                  ...body.account,
+                },
+              );
         result.account = { id: accountId, created: account === null };
         if (contact !== null) {
           result.contact = { id: str(contact, "id")!, created: false };
         } else if (body.contact !== null) {
           const names = copied.full_name !== null ? splitFullName(copied.full_name) : null;
-          const contactId = await write(c, "the contact", "contact.create", {}, {
-            account_id: accountId,
-            ...(names !== null ? { given_name: names.given, family_name: names.family } : {}),
-            ...(copied.email !== null ? { email: copied.email } : {}),
-            ...(copied.phone !== null ? { phone: copied.phone } : {}),
-            is_primary: true,
-            ...(body.contact ?? {}),
-          });
+          const contactId = await write(
+            c,
+            "the contact",
+            "contact.create",
+            {},
+            {
+              account_id: accountId,
+              ...(names !== null ? { given_name: names.given, family_name: names.family } : {}),
+              ...(copied.email !== null ? { email: copied.email } : {}),
+              ...(copied.phone !== null ? { phone: copied.phone } : {}),
+              is_primary: true,
+              ...(body.contact ?? {}),
+            },
+          );
           result.contact = { id: contactId, created: true };
         }
         if (body.opportunity !== null) {
           const ownerId = str(lead, "owner_id");
-          const opportunityId = await write(c, "the opportunity", "opportunity.create", {}, {
-            ...(displayName !== null ? { name: displayName } : {}),
-            account_id: accountId,
-            ...(ownerId !== null ? { owner_id: ownerId } : {}),
-            ...(body.opportunity ?? {}),
-          });
+          const opportunityId = await write(
+            c,
+            "the opportunity",
+            "opportunity.create",
+            {},
+            {
+              ...(displayName !== null ? { name: displayName } : {}),
+              account_id: accountId,
+              ...(ownerId !== null ? { owner_id: ownerId } : {}),
+              ...(body.opportunity ?? {}),
+            },
+          );
           result.opportunity = { id: opportunityId };
         }
-        await write(c, "the lead", "lead.update", { id: leadId }, {
-          converted_account_id: accountId,
-          ...(result.contact !== null ? { converted_contact_id: result.contact.id } : {}),
-          ...(result.opportunity !== null ? { converted_opportunity_id: result.opportunity.id } : {}),
-        });
+        await write(
+          c,
+          "the lead",
+          "lead.update",
+          { id: leadId },
+          {
+            converted_account_id: accountId,
+            ...(result.contact !== null ? { converted_contact_id: result.contact.id } : {}),
+            ...(result.opportunity !== null
+              ? { converted_opportunity_id: result.opportunity.id }
+              : {}),
+          },
+        );
         await write(c, "the lead", "lead.convert", { id: leadId }, null);
       });
     } catch (err) {
@@ -384,7 +532,10 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
       const out = err.output;
       const status = out.kind === "json" ? out.status : 500;
       const refused = refusalOf(out);
-      const original = out.kind === "json" && typeof out.body === "object" && out.body !== null ? (out.body as Rec) : {};
+      const original =
+        out.kind === "json" && typeof out.body === "object" && out.body !== null
+          ? (out.body as Rec)
+          : {};
       return json(status, {
         ...original,
         detail: `creating or updating ${err.step} was refused${refused?.detail ? `: ${refused.detail}` : ""} — nothing in this conversion was recorded`,
@@ -410,21 +561,40 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
     const from = q("from");
     const to = q("to");
     const owner = q("owner");
-    if ((from !== null && !MONTH.test(from)) || (to !== null && !MONTH.test(to)) || (owner !== null && !ID.test(owner))) {
-      return refuse(400, "crm_forecast_invalid", "from and to are months (YYYY-MM) and owner is an employee id");
+    if (
+      (from !== null && !MONTH.test(from)) ||
+      (to !== null && !MONTH.test(to)) ||
+      (owner !== null && !ID.test(owner))
+    ) {
+      return refuse(
+        400,
+        "crm_forecast_invalid",
+        "from and to are months (YYYY-MM) and owner is an employee id",
+      );
     }
     if (!fieldReadableByRoles(manifest, "Opportunity", "amount", c.roles)) {
-      return refuse(403, "crm_forecast_amount_not_readable", "your roles may not read opportunity amounts, so no forecast built from them is shown");
+      return refuse(
+        403,
+        "crm_forecast_amount_not_readable",
+        "your roles may not read opportunity amounts, so no forecast built from them is shown",
+      );
     }
     const rows: Rec[] = [];
     let cursor: string | null = null;
     for (;;) {
-      const out = await dispatch(c, "opportunity.list", {}, null, { limit: "500", ...(cursor !== null ? { cursor } : {}) });
+      const out = await dispatch(c, "opportunity.list", {}, null, {
+        limit: "500",
+        ...(cursor !== null ? { cursor } : {}),
+      });
       if (out.kind !== "json" || out.status >= 400) return out;
       const page = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       rows.push(...(page.data ?? []));
       if (rows.length > CRM_FORECAST_READ_CEILING) {
-        return refuse(422, "read_ceiling_exceeded", `more than ${CRM_FORECAST_READ_CEILING.toString()} opportunities; narrow the forecast rather than be answered from part of them`);
+        return refuse(
+          422,
+          "read_ceiling_exceeded",
+          `more than ${CRM_FORECAST_READ_CEILING.toString()} opportunities; narrow the forecast rather than be answered from part of them`,
+        );
       }
       cursor = page.page?.nextCursor ?? null;
       if (cursor === null) break;
@@ -444,7 +614,8 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
       const ownerId = str(o, "owner_id");
       if (owner !== null && ownerId !== owner) continue;
       const close = str(o, "expected_close_date")?.slice(0, 7) ?? null;
-      if (close !== null && ((from !== null && close < from) || (to !== null && close > to))) continue;
+      if (close !== null && ((from !== null && close < from) || (to !== null && close > to)))
+        continue;
       if (close === null && (from !== null || to !== null)) continue;
       const amount = moneyUnits(o["amount"]);
       const currency = str(o, "currency");
@@ -489,7 +660,9 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
     return json(200, {
       // Amounts are summed per currency and never converted: a forecast at today's rate would claim
       // a precision it does not have, and a missing rate would otherwise be guessed.
-      currencies: [...totals.keys()].sort().map((currency) => ({ currency, ...render(totals.get(currency)!) })),
+      currencies: [...totals.keys()]
+        .sort()
+        .map((currency) => ({ currency, ...render(totals.get(currency)!) })),
       byMonth: [...byMonth.entries()]
         .map(([k, b]) => {
           const [currency, month] = split(k);
@@ -497,7 +670,11 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
         })
         .sort((a, b) => a.currency.localeCompare(b.currency) || a.month.localeCompare(b.month)),
       byOwner: [...byOwner.entries()]
-        .sort(([ka, a], [kb, b]) => split(ka)[0].localeCompare(split(kb)[0]) || (b.weighted > a.weighted ? 1 : b.weighted < a.weighted ? -1 : 0))
+        .sort(
+          ([ka, a], [kb, b]) =>
+            split(ka)[0].localeCompare(split(kb)[0]) ||
+            (b.weighted > a.weighted ? 1 : b.weighted < a.weighted ? -1 : 0),
+        )
         .map(([k, b]) => {
           const [currency, ownerId] = split(k);
           return { currency, ownerId: ownerId === "unassigned" ? null : ownerId, ...render(b) };
@@ -513,7 +690,13 @@ export function buildCrmRoutes(wiring: CrmRoutesWiring, dispatcherOf: () => Oper
 
   return [
     {
-      route: route(CRM_OPERATIONS.convertLead, "POST", ["v1", "crm", "leads", { param: "leadId" }, "convert"]),
+      route: route(CRM_OPERATIONS.convertLead, "POST", [
+        "v1",
+        "crm",
+        "leads",
+        { param: "leadId" },
+        "convert",
+      ]),
       handler: convertLead,
       refusals: CRM_ROUTE_REFUSALS.convertLead,
     },

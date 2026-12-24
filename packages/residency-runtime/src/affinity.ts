@@ -1,4 +1,9 @@
-import { broadRegionOf, isRegionAllowed, type Region, type ResidencyProfile } from "@crossengin/residency";
+import {
+  broadRegionOf,
+  isRegionAllowed,
+  type Region,
+  type ResidencyProfile,
+} from "@crossengin/residency";
 
 /**
  * Picks the best serving region for a tenant from the currently-available regions —
@@ -12,7 +17,10 @@ import { broadRegionOf, isRegionAllowed, type Region, type ResidencyProfile } fr
  * anywhere right now — fail-closed, never leaks to a forbidden region). Ties break
  * on the order of `available`, so the caller controls priority.
  */
-export function selectServingRegion(profile: ResidencyProfile, available: readonly Region[]): Region | null {
+export function selectServingRegion(
+  profile: ResidencyProfile,
+  available: readonly Region[],
+): Region | null {
   const allowedAvailable = available.filter((r) => isRegionAllowed(profile, r).compatible);
   if (allowedAvailable.length === 0) return null;
 

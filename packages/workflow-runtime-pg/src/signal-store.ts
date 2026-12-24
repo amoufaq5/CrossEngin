@@ -1,8 +1,5 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import type {
-  SignalDeliveryGuarantee,
-  SignalStatus,
-} from "@crossengin/workflow-engine";
+import type { SignalDeliveryGuarantee, SignalStatus } from "@crossengin/workflow-engine";
 import type {
   SignalDeduplicator,
   SignalDelivery,
@@ -16,8 +13,7 @@ const SCHEMA = "meta";
 const TABLE = "workflow_signals";
 
 /** The unique key `(tenant_id, signal_name, idempotency_key, instance_id)` is declared under. */
-export const SIGNAL_IDEMPOTENCY_CONSTRAINT =
-  "workflow_signals_tenant_name_idempotency_key";
+export const SIGNAL_IDEMPOTENCY_CONSTRAINT = "workflow_signals_tenant_name_idempotency_key";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -174,17 +170,19 @@ export class PostgresSignalDeduplicator implements SignalDeduplicator {
   async lookup(key: SignalIdempotency): Promise<readonly SignalDelivery[] | null> {
     // Under the key's own tenant: the table carries only a tenant-isolation policy, so unscoped the
     // confined serving role read 0 rows and answered "never seen" for a key it had (ADR-0611).
-    const result = await withTenantContext(this.conn, key.tenantId, (tx) => tx.query<{
-      signal_id: string;
-      instance_id: string | null;
-    }>(
-      `SELECT s.signal_id, i.instance_id
+    const result = await withTenantContext(this.conn, key.tenantId, (tx) =>
+      tx.query<{
+        signal_id: string;
+        instance_id: string | null;
+      }>(
+        `SELECT s.signal_id, i.instance_id
          FROM ${SCHEMA}.${TABLE} s
          LEFT JOIN ${SCHEMA}.workflow_instances i ON i.id = s.instance_id
         WHERE s.tenant_id = $1 AND s.signal_name = $2 AND s.idempotency_key = $3
         ORDER BY s.received_at, s.signal_id`,
-      [key.tenantId, key.signalName, key.idempotencyKey],
-    ));
+        [key.tenantId, key.signalName, key.idempotencyKey],
+      ),
+    );
     if (result.rows.length === 0) return null;
     const deliveries: SignalDelivery[] = [];
     for (const row of result.rows) {

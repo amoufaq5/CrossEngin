@@ -508,7 +508,7 @@ export function projectActivities(events: readonly WorkflowEvent[]): readonly Mu
         tenantId: event.tenantId,
         kind: asActivityKind(event.payload["kind"]),
         definitionActivityKey:
-          (asString(event.payload["definitionActivityKey"], "activity") ?? "activity"),
+          asString(event.payload["definitionActivityKey"], "activity") ?? "activity",
         status: "scheduled",
         attemptNumber:
           typeof event.payload["attemptNumber"] === "number"

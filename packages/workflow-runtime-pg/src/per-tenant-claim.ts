@@ -111,7 +111,9 @@ export async function claimAcrossTenants<T>(
     }
     let got: readonly T[];
     try {
-      got = await withTenantContext(conn, tenantId, (tx) => options.claimFor(tx, tenantId, cap, first));
+      got = await withTenantContext(conn, tenantId, (tx) =>
+        options.claimFor(tx, tenantId, cap, first),
+      );
     } catch (error) {
       failed.push(tenantId);
       options.onTenantClaimFailed({ tenantId, error, firstVisit: first });
@@ -153,7 +155,8 @@ export async function listClaimTenants(
   options: { readonly schema?: string } = {},
 ): Promise<readonly string[]> {
   const schema = options.schema ?? "meta";
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const result = await conn.query<{ id: unknown }>(
     `SELECT id FROM ${schema}.tenants WHERE status <> ALL($1::text[]) ORDER BY id`,
     [CLAIM_EXCLUDED_TENANT_STATUSES],

@@ -6,9 +6,10 @@ export const entityRecord = {
   "entityRecord.no": "No",
   "entityRecord.noLinksYet": "No links yet.",
   "entityRecord.raiseWhtCertificate": "Raise WHT certificate",
-  "entityRecord.recordWasChangedSomeoneElse": "This record was changed by someone else. Reloaded the latest — please re-apply your edits.",
+  "entityRecord.recordWasChangedSomeoneElse":
+    "This record was changed by someone else. Reloaded the latest — please re-apply your edits.",
   "entityRecord.showing": "Showing {length} of {total}.",
-  "entityRecord.transitionApplied": "Transition \"{name}\" applied.",
+  "entityRecord.transitionApplied": 'Transition "{name}" applied.',
   "entityRecord.via": "via {label}",
   "entityRecord.viewAll": "View all →",
   "entityRecord.yes": "Yes",

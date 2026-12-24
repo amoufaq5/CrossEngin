@@ -26,9 +26,7 @@ export interface BuildErpGovernmentPackOptions {
  * by name, so it cross-validates only once resolved against a registry that
  * supplies the core pack.
  */
-export function buildErpGovernmentPack(
-  opts: BuildErpGovernmentPackOptions = {},
-): Manifest {
+export function buildErpGovernmentPack(opts: BuildErpGovernmentPackOptions = {}): Manifest {
   return {
     manifestVersion: "1.0",
     meta: {
@@ -39,9 +37,7 @@ export function buildErpGovernmentPack(
         opts.description ??
         "Government vertical (Citizen, Case, Permit) extending ERP Core — ties constituent case management and permit licensing to the core Account, with regulated national identifiers and PII contact fields redacted by classification.",
       extends: [ERP_CORE_PACK_SLUG],
-      compliancePacks: [
-        ...(opts.compliancePacks ?? DEFAULT_GOVERNMENT_COMPLIANCE_PACKS),
-      ],
+      compliancePacks: [...(opts.compliancePacks ?? DEFAULT_GOVERNMENT_COMPLIANCE_PACKS)],
     },
     entities: [...ERP_GOVERNMENT_ENTITIES],
     relations: [...ERP_GOVERNMENT_RELATIONS],

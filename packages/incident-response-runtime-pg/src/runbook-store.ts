@@ -4,10 +4,7 @@ import {
   type PgConnection,
   type UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
-import {
-  RunbookExecutionSchema,
-  type RunbookExecution,
-} from "@crossengin/incident-response";
+import { RunbookExecutionSchema, type RunbookExecution } from "@crossengin/incident-response";
 
 const SCHEMA = "meta";
 const TABLE = "incident_runbook_executions";
@@ -57,8 +54,7 @@ export function runbookExecutionPlaceholders(): string {
 export function runbookExecutionUpdateAssignments(): string {
   return RUNBOOK_EXECUTION_COLUMN_NAMES.slice(1)
     .map(
-      (col, i) =>
-        `${col} = $${i + 2}${RUNBOOK_EXECUTION_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`,
+      (col, i) => `${col} = $${i + 2}${RUNBOOK_EXECUTION_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`,
     )
     .join(", ");
 }
@@ -142,9 +138,7 @@ function maybe(key: string, value: string | null): Record<string, string> {
  * database. A row edited by hand into a state the contract forbids is therefore only detectable by
  * parsing it back, and this is where that happens.
  */
-export function rowToRunbookExecution(
-  row: Record<string, unknown>,
-): StoredRunbookExecution {
+export function rowToRunbookExecution(row: Record<string, unknown>): StoredRunbookExecution {
   const record = RunbookExecutionSchema.parse({
     id: asString(row["execution_id"]),
     incidentId: asString(row["incident_id"]),
@@ -160,9 +154,7 @@ export function rowToRunbookExecution(
     abortedAt: asNullableIso(row["aborted_at"]),
     ...maybe("abortedReason", asNullableString(row["aborted_reason"])),
     pageOncallTriggered: row["page_oncall_triggered"] === true,
-    incidentCommanderApprovalUserId: asNullableString(
-      row["incident_commander_approval_user_id"],
-    ),
+    incidentCommanderApprovalUserId: asNullableString(row["incident_commander_approval_user_id"]),
     ...maybe("artifactStorageUri", asNullableString(row["artifact_storage_uri"])),
   });
   return {

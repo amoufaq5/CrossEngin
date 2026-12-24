@@ -11,7 +11,11 @@ import {
 const LIFECYCLE_MANIFEST: Record<string, unknown> = {
   meta: { name: "Retail", slug: "generated/retail", version: "1.2.0" },
   entities: [
-    { name: "SalesOrder", fields: [{ name: "state", type: { kind: "text" } }], traits: ["auditable"] },
+    {
+      name: "SalesOrder",
+      fields: [{ name: "state", type: { kind: "text" } }],
+      traits: ["auditable"],
+    },
     { name: "Product", fields: [{ name: "sku", type: { kind: "text" } }] },
   ],
   workflows: {
@@ -71,9 +75,7 @@ describe("formatFieldType", () => {
   });
 
   it("renders a reference with an arrow to its target", () => {
-    expect(formatFieldType({ kind: "reference", target: "Customer" })).toBe(
-      "reference → Customer",
-    );
+    expect(formatFieldType({ kind: "reference", target: "Customer" })).toBe("reference → Customer");
   });
 
   it("renders decimal precision and scale", () => {
@@ -297,7 +299,10 @@ describe("projectManifestView — permissions", () => {
 
   it("counts CRUD, transition and field-level grants toward grantCount", () => {
     const view = projectManifestView({
-      roles: { manager: { name: "manager", label: { en: "Manager" }, description: "d" }, clerk: { name: "clerk" } },
+      roles: {
+        manager: { name: "manager", label: { en: "Manager" }, description: "d" },
+        clerk: { name: "clerk" },
+      },
       permissions: {
         SalesOrder: {
           list: { roles: ["manager", "clerk"] },
@@ -374,7 +379,15 @@ describe("projectManifestView — defensive handling", () => {
       entities: [],
       relations: [],
       roles: [],
-      counts: { entities: 0, fields: 0, roles: 0, relations: 0, sensitiveFields: 0, lifecycles: 0, arabicLabels: 0 },
+      counts: {
+        entities: 0,
+        fields: 0,
+        roles: 0,
+        relations: 0,
+        sensitiveFields: 0,
+        lifecycles: 0,
+        arabicLabels: 0,
+      },
     });
   });
 
@@ -462,8 +475,18 @@ describe("projectManifestView — the Arabic labels a design adds (ADR-0558)", (
 
   it("reads the entity-scoped key before the generic one, as the console does", () => {
     const view2 = projectManifestView({
-      entities: [{ name: "E", fields: [{ name: "f", type: { kind: "text" } }, { name: "g", type: { kind: "text" } }] }],
-      i18n: { translations: { ar: { "field.f": "عام", "entity.E.field.f": "خاص", "field.g": "حقل" } } },
+      entities: [
+        {
+          name: "E",
+          fields: [
+            { name: "f", type: { kind: "text" } },
+            { name: "g", type: { kind: "text" } },
+          ],
+        },
+      ],
+      i18n: {
+        translations: { ar: { "field.f": "عام", "entity.E.field.f": "خاص", "field.g": "حقل" } },
+      },
     });
     expect(view2.entities[0]?.fields.map((f) => f.arabicLabel)).toEqual(["خاص", "حقل"]);
   });

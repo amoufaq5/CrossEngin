@@ -335,10 +335,7 @@ export class PostgresDeliveryStore {
       const updateSql =
         `UPDATE ${this.dispatchTable} SET status = '${CLAIM_TO_STATUS}', started_at = now()` +
         ` WHERE tenant_id = $1 AND id = ANY($2::uuid[])`;
-      await tx.query(updateSql, [
-        tenantId,
-        claimed.map((c) => c.rowId),
-      ]);
+      await tx.query(updateSql, [tenantId, claimed.map((c) => c.rowId)]);
       return claimed;
     });
   }
@@ -362,11 +359,7 @@ export class PostgresDeliveryStore {
     });
   }
 
-  async recordAttempt(
-    tenantId: string,
-    rowId: string,
-    attempt: DeliveryAttempt,
-  ): Promise<boolean> {
+  async recordAttempt(tenantId: string, rowId: string, attempt: DeliveryAttempt): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
         `INSERT INTO ${this.deliveryTable} (${DELIVERY_INSERT_COLUMNS})` +
@@ -399,11 +392,7 @@ export class PostgresDeliveryStore {
     });
   }
 
-  async advance(
-    tenantId: string,
-    rowId: string,
-    update: DispatchAdvanceUpdate,
-  ): Promise<boolean> {
+  async advance(tenantId: string, rowId: string, update: DispatchAdvanceUpdate): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
         `UPDATE ${this.dispatchTable} SET status = $3, started_at = $4, completed_at = $5,` +

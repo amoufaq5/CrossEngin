@@ -135,7 +135,9 @@ function Verdicts({ warnings }: { warnings: ReadonlyArray<RoleWarning> }): React
             // none, and the primary is always classified first — so an empty union implies an
             // empty catalog implies `primaryUndeclared`. A dead branch whose sentence is wrong is
             // the thing the message two files over has its own doc comment forbidding.
-            <p className="mt-2 text-xs font-medium">{tr("roleWarnings.primaryRoleManifestDoesNot2")}</p>
+            <p className="mt-2 text-xs font-medium">
+              {tr("roleWarnings.primaryRoleManifestDoesNot2")}
+            </p>
           )}
         </div>
       )}

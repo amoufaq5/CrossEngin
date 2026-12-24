@@ -263,10 +263,7 @@ describe("canonicalContentManifestV2", () => {
 
   it("changes when any one disposition changes", () => {
     const a = canonicalContentManifestV2(fixtureScope(), fixtureDeclaration());
-    const b = canonicalContentManifestV2(
-      fixtureScope(),
-      fixtureDeclaration({ caches: "erases" }),
-    );
+    const b = canonicalContentManifestV2(fixtureScope(), fixtureDeclaration({ caches: "erases" }));
     expect(a).not.toBe(b);
   });
 
@@ -321,9 +318,7 @@ describe("contentManifestSubjectOf", () => {
   });
 
   it("refuses v2 with no declaration", () => {
-    expect(
-      contentManifestSubjectOf({ proofVersion: "v2", scope: fixtureScope() }),
-    ).toBeNull();
+    expect(contentManifestSubjectOf({ proofVersion: "v2", scope: fixtureScope() })).toBeNull();
   });
 
   it("refuses v1 with a declaration attached", () => {
@@ -512,22 +507,14 @@ const EMPTY_CLAIM: TombstoneRetentionClaim = { obligations: [] };
 
 describe("canonicalContentManifestV3", () => {
   it("carries the retention claim into the bytes", () => {
-    const bytes = canonicalContentManifestV3(
-      fixtureScope(),
-      fixtureDeclaration(),
-      POPULATED_CLAIM,
-    );
+    const bytes = canonicalContentManifestV3(fixtureScope(), fixtureDeclaration(), POPULATED_CLAIM);
     expect(bytes).toContain('"retentionClaim":{');
     expect(bytes).toContain('"obligations":["tax_records_7y"]');
     expect(bytes).toContain('"retainedDataReference":"backup-vault://2026"');
   });
 
   it("extends the v2 body rather than replacing it", () => {
-    const bytes = canonicalContentManifestV3(
-      fixtureScope(),
-      fixtureDeclaration(),
-      POPULATED_CLAIM,
-    );
+    const bytes = canonicalContentManifestV3(fixtureScope(), fixtureDeclaration(), POPULATED_CLAIM);
     expect(bytes).toContain('"capabilityDeclaration":{');
     expect(bytes).toContain('"tables":["orders","users"]');
   });
@@ -545,11 +532,7 @@ describe("canonicalContentManifestV3", () => {
     // ADR-0317's subject is a number in a proof meaning something other than what a reader assumes,
     // and the figures in these bytes mean "destroyed". There is no field here that could hold a
     // retained row count, and the rendered claim must not acquire one.
-    const bytes = canonicalContentManifestV3(
-      fixtureScope(),
-      fixtureDeclaration(),
-      POPULATED_CLAIM,
-    );
+    const bytes = canonicalContentManifestV3(fixtureScope(), fixtureDeclaration(), POPULATED_CLAIM);
     const claim = /"retentionClaim":\{[^}]*\}/.exec(bytes)?.[0] ?? "";
     expect(claim).not.toBe("");
     expect(claim).not.toMatch(/:\s*\d/);
@@ -605,11 +588,7 @@ describe("canonicalContentManifestV3", () => {
 
 describe("computeContentManifestSha256V3", () => {
   it("collides with neither the v1 nor the v2 digest for the same scope", () => {
-    const v3 = computeContentManifestSha256V3(
-      fixtureScope(),
-      fixtureDeclaration(),
-      EMPTY_CLAIM,
-    );
+    const v3 = computeContentManifestSha256V3(fixtureScope(), fixtureDeclaration(), EMPTY_CLAIM);
     expect(v3).not.toBe(computeContentManifestSha256(fixtureScope()));
     expect(v3).not.toBe(computeContentManifestSha256V2(fixtureScope(), fixtureDeclaration()));
   });
@@ -796,9 +775,7 @@ describe("a v3 record verifies and a tampered retention claim does not", () => {
   });
 
   it("fails when relabelled to v2 with the obligations left attached", () => {
-    expect(
-      verifyTombstoneHashes({ ...stored, proofVersion: "v2" }).contentManifestOk,
-    ).toBe(false);
+    expect(verifyTombstoneHashes({ ...stored, proofVersion: "v2" }).contentManifestOk).toBe(false);
   });
 
   it("fails when relabelled to v1", () => {
@@ -946,12 +923,7 @@ function v4Digest(
   recordStorage: TombstoneRecordStorageDeclaration = fixtureRecordStorage(),
   claim: TombstoneRetentionClaim = POPULATED_CLAIM,
 ): string {
-  return computeContentManifestSha256V4(
-    fixtureScope(),
-    fixtureDeclaration(),
-    claim,
-    recordStorage,
-  );
+  return computeContentManifestSha256V4(fixtureScope(), fixtureDeclaration(), claim, recordStorage);
 }
 
 describe("v4 content manifest is frozen", () => {
@@ -1099,7 +1071,9 @@ describe("v5 content manifest (ADR-0610)", () => {
   });
 
   it("changes when the retained set changes", () => {
-    expect(v5Digest({ ...FIXTURE_COVERAGE, retainedTables: ["meta.audit_log"] })).not.toBe(v5Digest());
+    expect(v5Digest({ ...FIXTURE_COVERAGE, retainedTables: ["meta.audit_log"] })).not.toBe(
+      v5Digest(),
+    );
   });
 
   it("is hashed under its own tag", () => {
@@ -1305,8 +1279,7 @@ describe("a v4 record verifies and a tampered record-storage declaration does no
 
   it("fails verification when the storage model is rewritten", () => {
     expect(
-      verifyTombstoneHashes({ ...stored, recordStorage: DOCUMENT_ROWS_STORAGE })
-        .contentManifestOk,
+      verifyTombstoneHashes({ ...stored, recordStorage: DOCUMENT_ROWS_STORAGE }).contentManifestOk,
     ).toBe(false);
   });
 

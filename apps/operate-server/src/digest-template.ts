@@ -75,9 +75,7 @@ export const DIGEST_TEMPLATE_LABELS: Readonly<Record<string, string>> = {
   "order.shipped": "Order shipped",
 };
 
-export const DIGEST_CHANNEL_LABELS: Readonly<
-  Record<NotificationChannel, string>
-> = {
+export const DIGEST_CHANNEL_LABELS: Readonly<Record<NotificationChannel, string>> = {
   email: "Email",
   sms: "SMS",
   push_mobile: "Mobile push",
@@ -110,16 +108,11 @@ export function digestLines(summary: DigestSummary): readonly DigestLine[] {
       label: templateLabel(templateId),
     }))
     .sort((a, b) =>
-      a.count === b.count
-        ? a.templateId.localeCompare(b.templateId)
-        : b.count - a.count,
+      a.count === b.count ? a.templateId.localeCompare(b.templateId) : b.count - a.count,
     );
 }
 
-export function digestSummaryLine(
-  itemCount: number,
-  kindCount: number,
-): string {
+export function digestSummaryLine(itemCount: number, kindCount: number): string {
   const items = itemCount === 1 ? "1 notification" : `${itemCount} notifications`;
   const kinds = kindCount === 1 ? "1 kind of update" : `${kindCount} kinds of update`;
   return `${items} from ${kinds}`;
@@ -218,7 +211,10 @@ export type DigestOverrideReporter = (event: DigestOverrideRefusedEvent) => void
 const DEFAULT_SEVERITY = "info";
 
 type OverrideOutcome =
-  | { readonly kind: "applied"; readonly rendered: { title: string; body: string; severity: string } }
+  | {
+      readonly kind: "applied";
+      readonly rendered: { title: string; body: string; severity: string };
+    }
   | { readonly kind: "refused"; readonly reason: DigestOverrideRefusal; readonly missing: number };
 
 /**
@@ -251,7 +247,11 @@ export function decideDigestOverride(
   }
   const attempt = renderTemplateContent(content, context);
   if (attempt.missing.length > 0) {
-    return { kind: "refused", reason: "override_missing_variables", missing: attempt.missing.length };
+    return {
+      kind: "refused",
+      reason: "override_missing_variables",
+      missing: attempt.missing.length,
+    };
   }
   if (htmlMarkupRefusals("htmlBody", attempt.rendered.body).length > 0) {
     return { kind: "refused", reason: "override_refused_rendered", missing: 0 };

@@ -32,7 +32,8 @@ function parseField(spec: string, min: number, max: number): Set<number> {
   for (const part of spec.split(",")) {
     const [rangePart, stepPart] = part.split("/");
     const step = stepPart !== undefined ? Number(stepPart) : 1;
-    if (!Number.isInteger(step) || step < 1) throw new Error(`invalid cron step: ${JSON.stringify(part)}`);
+    if (!Number.isInteger(step) || step < 1)
+      throw new Error(`invalid cron step: ${JSON.stringify(part)}`);
     let lo: number;
     let hi: number;
     if (rangePart === "*" || rangePart === undefined) {
@@ -347,7 +348,8 @@ function settleSkip(
 ): Date {
   const f = cronFields(landing, timezone);
   if (sameLocalDate(f, skippedFrom)) return landing;
-  if (direction === 1 ? atLocalDayStart(f, hasSeconds) : atLocalDayEnd(f, hasSeconds)) return landing;
+  if (direction === 1 ? atLocalDayStart(f, hasSeconds) : atLocalDayEnd(f, hasSeconds))
+    return landing;
   let cursor = landing;
   for (let i = 0; i < MAX_SETTLE_STEPS; i += 1) {
     const neighbour = new Date(cursor.getTime() - direction * stepMs);
@@ -381,7 +383,9 @@ export function cronPrevOnOrBefore(expr: string, now: Date, timezone?: string): 
       cursor = new Date(cursor.getTime() - stepMs);
     } else {
       // The whole local day is excluded, so jump behind its first instant in one step.
-      const landing = new Date(cursor.getTime() - stepsElapsedInLocalDay(f, parsed.hasSeconds) * stepMs);
+      const landing = new Date(
+        cursor.getTime() - stepsElapsedInLocalDay(f, parsed.hasSeconds) * stepMs,
+      );
       cursor = settleSkip(landing, f, -1, stepMs, parsed.hasSeconds, timezone);
     }
   }
@@ -403,7 +407,9 @@ export function cronNextAfter(expr: string, after: Date, timezone?: string): Dat
       cursor = new Date(cursor.getTime() + stepMs);
     } else {
       // The whole local day is excluded, so jump past its last instant in one step.
-      const landing = new Date(cursor.getTime() + minutesRemainingInLocalDay(f, parsed.hasSeconds) * stepMs);
+      const landing = new Date(
+        cursor.getTime() + minutesRemainingInLocalDay(f, parsed.hasSeconds) * stepMs,
+      );
       cursor = settleSkip(landing, f, 1, stepMs, parsed.hasSeconds, timezone);
     }
   }

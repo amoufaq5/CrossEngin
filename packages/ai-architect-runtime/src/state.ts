@@ -38,7 +38,11 @@ export class SessionCostTracker {
   session(sessionId: string): SessionCostState {
     const s = this.sessions.get(sessionId);
     if (s === undefined) return { tokensUsed: 0, toolCallsThisTurn: 0, toolCallsBySession: {} };
-    return { tokensUsed: s.tokensUsed, toolCallsThisTurn: s.toolCallsThisTurn, toolCallsBySession: { ...s.toolCallsBySession } };
+    return {
+      tokensUsed: s.tokensUsed,
+      toolCallsThisTurn: s.toolCallsThisTurn,
+      toolCallsBySession: { ...s.toolCallsBySession },
+    };
   }
 
   /** The tenant's current cost state (zeroed if never seen). */

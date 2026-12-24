@@ -329,12 +329,7 @@ export const UnreachableDeclarationSchema = z
   })
   .superRefine((value, ctx) => {
     const wants = (set: readonly UnreachableReason[]): boolean => set.includes(value.reason);
-    const demand = (
-      path: string,
-      present: boolean,
-      wanted: boolean,
-      message: string,
-    ): void => {
+    const demand = (path: string, present: boolean, wanted: boolean, message: string): void => {
       if (present === wanted) return;
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
     };
@@ -1013,7 +1008,12 @@ export function exportedNames(code: string): readonly string[] {
   for (const m of code.matchAll(declared)) out.add(m[1] ?? "");
   for (const m of code.matchAll(/export\s*\{([^}]*)\}/g)) {
     for (const part of (m[1] ?? "").split(",")) {
-      const name = part.trim().split(/\s+as\s+/).pop()?.trim() ?? "";
+      const name =
+        part
+          .trim()
+          .split(/\s+as\s+/)
+          .pop()
+          ?.trim() ?? "";
       if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) out.add(name);
     }
   }
@@ -1252,7 +1252,10 @@ export function scanWorkspaceStores(
   // The same pass records the text of every module the module-level questions are asked about — the
   // declared ones and every driver-family member — because it already reads every non-test file, so
   // the exports those questions need cost no second read.
-  const declarations = new Map<string, { member: string; file: string; extendsName: string | null }>();
+  const declarations = new Map<
+    string,
+    { member: string; file: string; extendsName: string | null }
+  >();
   const copiesOf = new Map<string, string[]>();
   const memberFileLists = new Map<string, string[]>();
   const moduleCode = new Map<string, string>();
@@ -1415,7 +1418,8 @@ export function scanWorkspaceStores(
     const manifest = manifests.get(member.dir);
     const dependents = members
       .filter(
-        (m) => m.dir !== member.dir && (manifests.get(m.dir)?.dependencies.has(member.name) ?? false),
+        (m) =>
+          m.dir !== member.dir && (manifests.get(m.dir)?.dependencies.has(member.name) ?? false),
       )
       .map((m) => m.dir)
       .sort();

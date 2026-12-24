@@ -5,11 +5,7 @@ import {
   verifyCertificationReportSeal,
 } from "@crossengin/certification-runtime";
 import { buildPersistentCertificationEngine } from "./persisting-engine.js";
-import {
-  FIXTURE_TIME,
-  compliantEvidence,
-  fakeCertificationPg,
-} from "./test-fakes.js";
+import { FIXTURE_TIME, compliantEvidence, fakeCertificationPg } from "./test-fakes.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
@@ -40,10 +36,7 @@ describe("buildPersistentCertificationEngine", () => {
   it("certifyAll persists one report per framework", async () => {
     const conn = fakeCertificationPg();
     const pe = buildPersistentCertificationEngine(conn, engineOptions());
-    const reports = await pe.certifyAll(
-      ["soc2_type2", "hipaa_security_rule"],
-      compliantEvidence(),
-    );
+    const reports = await pe.certifyAll(["soc2_type2", "hipaa_security_rule"], compliantEvidence());
     expect(reports).toHaveLength(2);
 
     const persisted = (await pe.store.listRecent(100, TENANT)).records;

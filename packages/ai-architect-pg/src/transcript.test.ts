@@ -70,7 +70,7 @@ describe("PostgresTranscript", () => {
         tool_call_id: "tu_1",
         tool_name: "validate_manifest",
         input: { manifest_json: "{}" },
-        output: "{\"ok\":true}",
+        output: '{"ok":true}',
         is_error: false,
         duration_ms: 5,
         started_at: TS,
@@ -132,7 +132,7 @@ describe("PostgresTranscript", () => {
       toolCallId: "tu_1",
       toolName: "validate_manifest",
       input: { manifest_json: "{}" },
-      output: "{\"ok\":true}",
+      output: '{"ok":true}',
       isError: false,
       durationMs: 5,
     });

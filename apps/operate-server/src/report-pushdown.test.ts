@@ -36,7 +36,11 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
   calls: EntityAggregateQuery[] = [];
   declineWith: AggregateDeclined | null = null;
 
-  async aggregateRecords(tenantId: string, entity: string, q: EntityAggregateQuery): Promise<EntityAggregateResult> {
+  async aggregateRecords(
+    tenantId: string,
+    entity: string,
+    q: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
     this.calls.push(q);
     if (this.declineWith !== null) throw this.declineWith;
     const rows: EntityRecord[] = [];
@@ -55,7 +59,11 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
     }
     const present = (v: unknown): boolean => v !== null && v !== undefined && v !== "";
     const text = (v: unknown): string | null =>
-      typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : null;
+      typeof v === "string"
+        ? v
+        : typeof v === "number" || typeof v === "boolean"
+          ? String(v)
+          : null;
     const instant = (v: unknown): string | null => {
       if (typeof v !== "string") return null;
       const d = new Date(v);
@@ -69,7 +77,9 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
     };
     const timeOfDay = (v: unknown): string | null => {
       const t = text(v);
-      return t !== null && /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$/.test(t) ? t : null;
+      return t !== null && /^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?$/.test(t)
+        ? t
+        : null;
     };
     const CAL = { day: 10, month: 7, year: 4 } as const;
     const keyOf = (r: EntityRecord, g: EntityAggregateQuery["groups"][number]): string | null => {
@@ -78,20 +88,26 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
       if (g.kind === "date") {
         const t = calendarDate(raw);
         if (g.bucket === null || t === null) return t;
-        if (g.bucket === "hour" || g.bucket === "minute") throw new Error("a date is not cut by a time of day");
+        if (g.bucket === "hour" || g.bucket === "minute")
+          throw new Error("a date is not cut by a time of day");
         return t.slice(0, CAL[g.bucket]);
       }
       if (g.kind === "time") {
         const t = timeOfDay(raw);
         if (g.bucket === null || t === null) return t;
-        if (g.bucket !== "hour" && g.bucket !== "minute") throw new Error("a time of day is not cut by a date bucket");
+        if (g.bucket !== "hour" && g.bucket !== "minute")
+          throw new Error("a time of day is not cut by a date bucket");
         return t.slice(0, g.bucket === "hour" ? 2 : 5);
       }
       const i = instant(raw);
-      if (g.bucket === "hour" || g.bucket === "minute") throw new Error("an instant is not cut by a time of day");
+      if (g.bucket === "hour" || g.bucket === "minute")
+        throw new Error("an instant is not cut by a time of day");
       return i === null ? null : i.slice(0, CAL[g.bucket ?? "day"]);
     };
-    const parts = new Map<string, { keys: (string | null)[]; cur: string | null; rows: EntityRecord[] }>();
+    const parts = new Map<
+      string,
+      { keys: (string | null)[]; cur: string | null; rows: EntityRecord[] }
+    >();
     for (const r of rows) {
       const keys = q.groups.map((g) => keyOf(r, g));
       const cur = q.currencyField === null ? null : text(r[q.currencyField]);
@@ -106,7 +122,9 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
         currency: p.cur,
         count: p.rows.length,
         bucketUnreadable: q.groups.map((g) =>
-          g.kind !== "text" && g.bucket !== null ? p.rows.filter((r) => present(r[g.field]) && keyOf(r, g) === null).length : 0,
+          g.kind !== "text" && g.bucket !== null
+            ? p.rows.filter((r) => present(r[g.field]) && keyOf(r, g) === null).length
+            : 0,
         ),
         measures: q.measures.map((m) => {
           if (m.kind === "number") {
@@ -156,7 +174,11 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
     }
     // The order the store cuts in: the query's terms, then every key ascending (ADR-0598). Nulls
     // last ascending and first descending, as Postgres orders them by default.
-    const cmp = (a: string | number | null, b: string | number | null, dir: "asc" | "desc"): number => {
+    const cmp = (
+      a: string | number | null,
+      b: string | number | null,
+      dir: "asc" | "desc",
+    ): number => {
       if (a === b) return 0;
       if (a === null) return dir === "asc" ? 1 : -1;
       if (b === null) return dir === "asc" ? -1 : 1;
@@ -164,25 +186,51 @@ class ReferenceAggregatingStore extends InMemoryEntityStore implements EntityAgg
         typeof x === "number" ? x : /^-?[0-9]+(\.[0-9]+)?$/.test(x) ? Number(x) : null;
       const na = numeral(a);
       const nb = numeral(b);
-      const c = na !== null && nb !== null ? (na < nb ? -1 : na > nb ? 1 : 0) : na !== null ? -1 : nb !== null ? 1 : String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+      const c =
+        na !== null && nb !== null
+          ? na < nb
+            ? -1
+            : na > nb
+              ? 1
+              : 0
+          : na !== null
+            ? -1
+            : nb !== null
+              ? 1
+              : String(a) < String(b)
+                ? -1
+                : String(a) > String(b)
+                  ? 1
+                  : 0;
       return dir === "asc" ? c : -c;
     };
-    const figure = (g: { parts: EntityAggregatePart[] }, t: NonNullable<EntityAggregateQuery["order"]>[number]): (string | number | null)[] => {
+    const figure = (
+      g: { parts: EntityAggregatePart[] },
+      t: NonNullable<EntityAggregateQuery["order"]>[number],
+    ): (string | number | null)[] => {
       if (t.by === "count") return [g.parts.reduce((n, p) => n + p.count, 0)];
       if (t.by === "key") return [];
-      const ms = g.parts.map((p) => ({ cur: p.currency, m: p.measures[t.measure]! })).filter((x) => x.m.n > 0);
-      const units = (v: string | null): bigint | null => (v === null ? null : scaledUnits(v, q.measures[t.measure]!.scale));
-      const asNumber = (u: bigint | null, scale: number): number | null => (u === null ? null : Number(u) / 10 ** scale);
+      const ms = g.parts
+        .map((p) => ({ cur: p.currency, m: p.measures[t.measure]! }))
+        .filter((x) => x.m.n > 0);
+      const units = (v: string | null): bigint | null =>
+        v === null ? null : scaledUnits(v, q.measures[t.measure]!.scale);
+      const asNumber = (u: bigint | null, scale: number): number | null =>
+        u === null ? null : Number(u) / 10 ** scale;
       const measureScale = q.measures[t.measure]!.scale;
       const pick = (sel: typeof ms): number | null => {
         if (sel.length === 0) return t.fn === "sum" && t.emptySum === "zero" ? 0 : null;
-        if (t.fn === "min") return Math.min(...sel.map((x) => asNumber(units(x.m.min), measureScale)!));
-        if (t.fn === "max") return Math.max(...sel.map((x) => asNumber(units(x.m.max), measureScale)!));
+        if (t.fn === "min")
+          return Math.min(...sel.map((x) => asNumber(units(x.m.min), measureScale)!));
+        if (t.fn === "max")
+          return Math.max(...sel.map((x) => asNumber(units(x.m.max), measureScale)!));
         const sum = sel.reduce((acc, x) => acc + (asNumber(units(x.m.sum), measureScale) ?? 0), 0);
         return t.fn === "sum" ? sum : sum / sel.reduce((n, x) => n + x.m.n, 0);
       };
       if (t.across === "all_parts") return [pick(ms)];
-      const withCurrency = ms.filter((x) => x.cur !== null && x.cur !== "").sort((a, b) => (a.cur! < b.cur! ? -1 : 1));
+      const withCurrency = ms
+        .filter((x) => x.cur !== null && x.cur !== "")
+        .sort((a, b) => (a.cur! < b.cur! ? -1 : 1));
       const first = withCurrency[0];
       return first === undefined ? [null, null] : [first.cur, pick([first])];
     };
@@ -230,7 +278,11 @@ async function harness(opts: { readonly manifest?: Manifest } = {}) {
       now: () => NOW,
     }).httpServer;
   const seed = (entity: string, record: Record<string, unknown>, tenant = TENANT) =>
-    store.create(tenant, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
+    store.create(tenant, entity, {
+      created_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+      ...record,
+    });
   return { database: build(true), memory: build(false), store, seed, manifest };
 }
 
@@ -243,7 +295,10 @@ async function send(server: OperateHttpServer, key: string, body: unknown) {
   };
   const res = await server.dispatch(raw, new TextEncoder().encode(JSON.stringify(body)));
   const text = res.body === null ? "" : new TextDecoder().decode(res.body);
-  return { status: res.status, json: text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {} };
+  return {
+    status: res.status,
+    json: text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {},
+  };
 }
 
 /** The parts of an answer both paths must agree on: everything but where it was computed and when. */
@@ -253,9 +308,25 @@ function figures(body: Record<string, unknown>): Record<string, unknown> {
 }
 
 async function seedInvoices(seed: Awaited<ReturnType<typeof harness>>["seed"]) {
-  const acme = await seed("Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
-  const zeta = await seed("Account", { name: "Zeta", billing_email: "ap@zeta.example", status: "active" });
-  const invoice = (account: unknown, currency: string, total: string, n: string, issue: string, created: string, state = "sent") =>
+  const acme = await seed("Account", {
+    name: "Acme",
+    billing_email: "ap@acme.example",
+    status: "active",
+  });
+  const zeta = await seed("Account", {
+    name: "Zeta",
+    billing_email: "ap@zeta.example",
+    status: "active",
+  });
+  const invoice = (
+    account: unknown,
+    currency: string,
+    total: string,
+    n: string,
+    issue: string,
+    created: string,
+    state = "sent",
+  ) =>
     seed("Invoice", {
       account_id: account,
       invoice_number: n,
@@ -271,22 +342,62 @@ async function seedInvoices(seed: Awaited<ReturnType<typeof harness>>["seed"]) {
     });
   await invoice(acme.id, "USD", "100.000", "INV-1", "2026-11-03", "2026-11-03T23:30:00.000Z");
   await invoice(acme.id, "USD", "50.500", "INV-2", "2026-12-01", "2026-12-01T00:15:00.000Z");
-  await invoice(acme.id, "EUR", "10.250", "INV-3", "2026-12-04", "2026-12-04T08:00:00.000Z", "draft");
+  await invoice(
+    acme.id,
+    "EUR",
+    "10.250",
+    "INV-3",
+    "2026-12-04",
+    "2026-12-04T08:00:00.000Z",
+    "draft",
+  );
   await invoice(zeta.id, "KWD", "7.125", "INV-4", "2025-06-30", "2025-06-30T12:00:00.000Z");
   await invoice(zeta.id, "USD", "-3.333", "INV-5", "2026-12-20", "2026-12-20T10:00:00.000Z");
-  await seed("Invoice", { account_id: zeta.id, invoice_number: "INV-X", state: "draft", document_type: "invoice", currency: "USD", subtotal: "1", tax_total: "0", total: "999.000", issue_date: "2026-12-01", due_date: "2026-12-31" }, OTHER_TENANT);
+  await seed(
+    "Invoice",
+    {
+      account_id: zeta.id,
+      invoice_number: "INV-X",
+      state: "draft",
+      document_type: "invoice",
+      currency: "USD",
+      subtotal: "1",
+      tax_total: "0",
+      total: "999.000",
+      issue_date: "2026-12-01",
+      due_date: "2026-12-31",
+    },
+    OTHER_TENANT,
+  );
   return { acme, zeta };
 }
 
-const BASE = { entity: "Invoice", columns: [], filters: [], groupBy: [], aggregates: [], sort: [], limit: 100 };
+const BASE = {
+  entity: "Invoice",
+  columns: [],
+  filters: [],
+  groupBy: [],
+  aggregates: [],
+  sort: [],
+  limit: 100,
+};
 
-const PARITY_CASES: readonly { readonly name: string; readonly definition: Record<string, unknown> }[] = [
+const PARITY_CASES: readonly {
+  readonly name: string;
+  readonly definition: Record<string, unknown>;
+}[] = [
   {
     name: "grouped by customer and currency, with a label read through the reference",
     definition: {
       ...BASE,
       groupBy: [{ field: "account_id", via: "name" }, { field: "currency" }],
-      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }, { fn: "avg", field: "total" }, { fn: "min", field: "total" }, { fn: "max", field: "total" }],
+      aggregates: [
+        { fn: "count" },
+        { fn: "sum", field: "total" },
+        { fn: "avg", field: "total" },
+        { fn: "min", field: "total" },
+        { fn: "max", field: "total" },
+      ],
     },
   },
   {
@@ -294,7 +405,12 @@ const PARITY_CASES: readonly { readonly name: string; readonly definition: Recor
     definition: {
       ...BASE,
       groupBy: [{ field: "issue_date", bucket: "month" }],
-      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }, { fn: "min", field: "issue_date" }, { fn: "max", field: "created_at" }],
+      aggregates: [
+        { fn: "count" },
+        { fn: "sum", field: "total" },
+        { fn: "min", field: "issue_date" },
+        { fn: "max", field: "created_at" },
+      ],
       sort: [{ key: "count", direction: "desc" }],
     },
   },
@@ -309,15 +425,32 @@ const PARITY_CASES: readonly { readonly name: string; readonly definition: Recor
   },
   {
     name: "totals alone, filtered by a money range",
-    definition: { ...BASE, filters: [{ field: "total", op: "gt", value: "10" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }, { fn: "max", field: "issue_date" }] },
+    definition: {
+      ...BASE,
+      filters: [{ field: "total", op: "gt", value: "10" }],
+      aggregates: [
+        { fn: "count" },
+        { fn: "sum", field: "total" },
+        { fn: "max", field: "issue_date" },
+      ],
+    },
   },
   {
     name: "totals over a filter matching nothing",
-    definition: { ...BASE, filters: [{ field: "currency", op: "eq", value: "JPY" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] },
+    definition: {
+      ...BASE,
+      filters: [{ field: "currency", op: "eq", value: "JPY" }],
+      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+    },
   },
   {
     name: "grouped, cut at the row limit",
-    definition: { ...BASE, groupBy: [{ field: "invoice_number" }], aggregates: [{ fn: "sum", field: "total" }], limit: 2 },
+    definition: {
+      ...BASE,
+      groupBy: [{ field: "invoice_number" }],
+      aggregates: [{ fn: "sum", field: "total" }],
+      limit: 2,
+    },
   },
 ];
 
@@ -330,8 +463,15 @@ describe("a report computed by the database agrees with the same report computed
       const viaMemory = await send(memory, "key-acct", { definition: c.definition });
       expect(viaDatabase.status).toBe(200);
       expect(viaMemory.status).toBe(200);
-      expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database", groupsComplete: true });
-      expect(viaMemory.json["aggregation"]).toEqual({ path: "memory", reason: "pushdown_disabled", field: null });
+      expect(viaDatabase.json["aggregation"]).toMatchObject({
+        path: "database",
+        groupsComplete: true,
+      });
+      expect(viaMemory.json["aggregation"]).toEqual({
+        path: "memory",
+        reason: "pushdown_disabled",
+        field: null,
+      });
       expect(store.calls.length).toBeGreaterThan(0);
       expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
     });
@@ -340,10 +480,18 @@ describe("a report computed by the database agrees with the same report computed
   it("never totals another tenant's rows: the store is asked for the viewer's tenant", async () => {
     const { database, seed } = await harness();
     await seedInvoices(seed);
-    const res = await send(database, "key-acct", { definition: { ...BASE, aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] } });
+    const res = await send(database, "key-acct", {
+      definition: { ...BASE, aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] },
+    });
     expect(res.json["totals"]).toEqual({
       count: { count: 5 },
-      "sum:total": { byCurrency: [{ currency: "EUR", value: "10.250" }, { currency: "KWD", value: "7.125" }, { currency: "USD", value: "147.167" }] },
+      "sum:total": {
+        byCurrency: [
+          { currency: "EUR", value: "10.250" },
+          { currency: "KWD", value: "7.125" },
+          { currency: "USD", value: "147.167" },
+        ],
+      },
     });
   });
 });
@@ -352,36 +500,82 @@ describe("what the database path does not decide", () => {
   it("answers the list handler's refusal first: a viewer who may not list the entity is refused before anything is totalled", async () => {
     const { database, store, seed } = await harness();
     await seedInvoices(seed);
-    const res = await send(database, "key-hr", { definition: { ...BASE, aggregates: [{ fn: "count" }] } });
+    const res = await send(database, "key-hr", {
+      definition: { ...BASE, aggregates: [{ fn: "count" }] },
+    });
     expect([res.status, res.json["error"]]).toEqual([403, "report_entity_not_listable"]);
     expect(store.calls).toHaveLength(0);
   });
 
   it("withholds a total over a field the viewer may not read, and never asks the store for it", async () => {
     const { database, memory, store, seed } = await harness();
-    await seed("Employee", { employee_number: "E-1", given_name: "Ada", family_name: "Lovelace", work_email: "ada@corp.example", status: "active", date_of_birth: "1990-01-02" });
-    await seed("Employee", { employee_number: "E-2", given_name: "Bob", family_name: "Lee", work_email: "bob@corp.example", status: "active", date_of_birth: "1985-05-06" });
-    const definition = { ...BASE, entity: "Employee", groupBy: [{ field: "status" }], aggregates: [{ fn: "count" }, { fn: "min", field: "date_of_birth" }] };
+    await seed("Employee", {
+      employee_number: "E-1",
+      given_name: "Ada",
+      family_name: "Lovelace",
+      work_email: "ada@corp.example",
+      status: "active",
+      date_of_birth: "1990-01-02",
+    });
+    await seed("Employee", {
+      employee_number: "E-2",
+      given_name: "Bob",
+      family_name: "Lee",
+      work_email: "bob@corp.example",
+      status: "active",
+      date_of_birth: "1985-05-06",
+    });
+    const definition = {
+      ...BASE,
+      entity: "Employee",
+      groupBy: [{ field: "status" }],
+      aggregates: [{ fn: "count" }, { fn: "min", field: "date_of_birth" }],
+    };
     const viaDatabase = await send(database, "key-viewer", { definition });
     const viaMemory = await send(memory, "key-viewer", { definition });
     expect(viaDatabase.status).toBe(200);
-    expect(viaDatabase.json["withheld"]).toEqual([{ key: "min:date_of_birth", entity: "Employee", field: "date_of_birth", reason: "field_not_readable" }]);
+    expect(viaDatabase.json["withheld"]).toEqual([
+      {
+        key: "min:date_of_birth",
+        entity: "Employee",
+        field: "date_of_birth",
+        reason: "field_not_readable",
+      },
+    ]);
     expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
     expect(JSON.stringify(viaDatabase.json)).not.toContain("1985-05-06");
-    expect(store.calls.every((q) => q.measures.every((m) => m.field !== "date_of_birth"))).toBe(true);
+    expect(store.calls.every((q) => q.measures.every((m) => m.field !== "date_of_birth"))).toBe(
+      true,
+    );
     // And the administrator, who may read it, gets it from the database.
     const admin = await send(database, "key-admin", { definition });
-    expect((admin.json["totals"] as Record<string, unknown>)["min:date_of_birth"]).toEqual({ value: "1985-05-06" });
-    const grouped = await send(database, "key-viewer", { definition: { ...definition, groupBy: [{ field: "date_of_birth" }] } });
+    expect((admin.json["totals"] as Record<string, unknown>)["min:date_of_birth"]).toEqual({
+      value: "1985-05-06",
+    });
+    const grouped = await send(database, "key-viewer", {
+      definition: { ...definition, groupBy: [{ field: "date_of_birth" }] },
+    });
     expect([grouped.status, grouped.json["error"]]).toEqual([403, "report_field_not_readable"]);
   });
 
   it("reads records when a filter key is one of the list's own parameters, which the list reads otherwise", async () => {
     const manifest = await loadBuiltinPack("erp-core");
     for (const key of ["q", "limit", "sort[eq]"]) {
-      const plan = { mode: "totals", entity: "Invoice", groups: [], aggregates: [], listQuery: { [key]: "x" } } as unknown as ReportPlan;
-      const decision = pushdownFor(plan, manifest, { fields: [] } as unknown as Parameters<typeof pushdownFor>[2]);
-      expect(decision).toEqual({ kind: "memory", reason: "filter_not_expressible", field: key.replace(/\[.*$/, "") });
+      const plan = {
+        mode: "totals",
+        entity: "Invoice",
+        groups: [],
+        aggregates: [],
+        listQuery: { [key]: "x" },
+      } as unknown as ReportPlan;
+      const decision = pushdownFor(plan, manifest, { fields: [] } as unknown as Parameters<
+        typeof pushdownFor
+      >[2]);
+      expect(decision).toEqual({
+        kind: "memory",
+        reason: "filter_not_expressible",
+        field: key.replace(/\[.*$/, ""),
+      });
     }
   });
 
@@ -392,10 +586,17 @@ describe("what the database path does not decide", () => {
       definition: {
         ...BASE,
         columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }],
-        sort: [{ key: "currency", direction: "asc" }, { key: "total", direction: "desc" }],
+        sort: [
+          { key: "currency", direction: "asc" },
+          { key: "total", direction: "desc" },
+        ],
       },
     });
-    expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "sort_not_expressible", field: "total" });
+    expect(res.json["aggregation"]).toEqual({
+      path: "memory",
+      reason: "sort_not_expressible",
+      field: "total",
+    });
   });
 
   it("orders a detail report record by record when its sort is not one the list serves", async () => {
@@ -403,19 +604,35 @@ describe("what the database path does not decide", () => {
     await seedInvoices(seed);
     // `issue_date` is a column of the report and not one of the Invoice list's sortable fields.
     const res = await send(database, "key-acct", {
-      definition: { ...BASE, columns: [{ field: "invoice_number" }, { field: "issue_date" }], sort: [{ key: "issue_date", direction: "asc" }] },
+      definition: {
+        ...BASE,
+        columns: [{ field: "invoice_number" }, { field: "issue_date" }],
+        sort: [{ key: "issue_date", direction: "asc" }],
+      },
     });
-    expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "sort_not_expressible", field: "issue_date" });
+    expect(res.json["aggregation"]).toEqual({
+      path: "memory",
+      reason: "sort_not_expressible",
+      field: "issue_date",
+    });
   });
 
   it("falls back to reading records when the store declines, naming the field and the reason", async () => {
     const { database, memory, store, seed } = await harness();
     await seedInvoices(seed);
     store.declineWith = new AggregateDeclined("encrypted_at_rest", "currency");
-    const definition = { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "sum", field: "total" }] };
+    const definition = {
+      ...BASE,
+      groupBy: [{ field: "currency" }],
+      aggregates: [{ fn: "sum", field: "total" }],
+    };
     const viaDatabase = await send(database, "key-acct", { definition });
     const viaMemory = await send(memory, "key-acct", { definition });
-    expect(viaDatabase.json["aggregation"]).toEqual({ path: "memory", reason: "encrypted_at_rest", field: "currency" });
+    expect(viaDatabase.json["aggregation"]).toEqual({
+      path: "memory",
+      reason: "encrypted_at_rest",
+      field: "currency",
+    });
     expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
   });
 
@@ -424,7 +641,10 @@ describe("what the database path does not decide", () => {
     const invoice = base.permissions?.["Invoice"];
     const manifest = {
       ...base,
-      permissions: { ...base.permissions, Invoice: { ...invoice, list: { roles: invoice?.list?.roles ?? [], abac: "usd_only" } } },
+      permissions: {
+        ...base.permissions,
+        Invoice: { ...invoice, list: { roles: invoice?.list?.roles ?? [], abac: "usd_only" } },
+      },
     } as Manifest;
     const store = new ReferenceAggregatingStore();
     const server = buildOperateHttpServer({
@@ -435,7 +655,12 @@ describe("what the database path does not decide", () => {
       apiKeys: [parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`)],
       // A record policy: answerable only with the record, and admitting a USD invoice alone.
       abac: {
-        evaluator: (input) => (input.record === undefined ? "deferred" : input.record["currency"] === "USD" ? "satisfied" : "denied"),
+        evaluator: (input) =>
+          input.record === undefined
+            ? "deferred"
+            : input.record["currency"] === "USD"
+              ? "satisfied"
+              : "denied",
         answerableKeys: new Set(["usd_only"]),
         recordBearingKeys: new Set(["usd_only"]),
         attributeDirectory: { attributesFor: async () => ({}) },
@@ -445,30 +670,59 @@ describe("what the database path does not decide", () => {
       now: () => NOW,
     }).httpServer;
     const seed = (entity: string, record: Record<string, unknown>, tenant = TENANT) =>
-      store.create(tenant, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
+      store.create(tenant, entity, {
+        created_at: NOW.toISOString(),
+        updated_at: NOW.toISOString(),
+        ...record,
+      });
     await seedInvoices(seed);
-    const res = await send(server, "key-acct", { definition: { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] } });
+    const res = await send(server, "key-acct", {
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "currency" }],
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      },
+    });
     expect(res.status).toBe(200);
     expect(res.json["aggregation"]).toEqual({ path: "memory", reason: "row_policy", field: null });
     expect(store.calls).toHaveLength(0);
     // Three USD invoices are admitted; the EUR and KWD ones the policy refuses are not counted.
-    expect(res.json["totals"]).toEqual({ count: { count: 3 }, "sum:total": { byCurrency: [{ currency: "USD", value: "147.167" }] } });
+    expect(res.json["totals"]).toEqual({
+      count: { count: 3 },
+      "sum:total": { byCurrency: [{ currency: "USD", value: "147.167" }] },
+    });
   });
 });
 
-const DETAIL_CASES: readonly { readonly name: string; readonly definition: Record<string, unknown> }[] = [
+const DETAIL_CASES: readonly {
+  readonly name: string;
+  readonly definition: Record<string, unknown>;
+}[] = [
   {
     name: "sorted by a sortable money column, descending, with totals",
     definition: {
       ...BASE,
-      columns: [{ field: "invoice_number" }, { field: "currency" }, { field: "total" }, { field: "account_id", via: "name" }],
-      aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }, { fn: "max", field: "issue_date" }],
+      columns: [
+        { field: "invoice_number" },
+        { field: "currency" },
+        { field: "total" },
+        { field: "account_id", via: "name" },
+      ],
+      aggregates: [
+        { fn: "count" },
+        { fn: "sum", field: "total" },
+        { fn: "max", field: "issue_date" },
+      ],
       sort: [{ key: "total", direction: "desc" }],
     },
   },
   {
     name: "with no sort, in the list's own default order",
-    definition: { ...BASE, columns: [{ field: "invoice_number" }, { field: "due_date" }], aggregates: [{ fn: "count" }] },
+    definition: {
+      ...BASE,
+      columns: [{ field: "invoice_number" }, { field: "due_date" }],
+      aggregates: [{ fn: "count" }],
+    },
   },
   {
     name: "filtered, sorted by text ascending, and cut at its row limit",
@@ -502,25 +756,45 @@ describe("a detail report computed by the database agrees with the record path (
     const { database, seed } = await harness();
     await seedInvoices(seed);
     const res = await send(database, "key-acct", {
-      definition: { ...BASE, columns: [{ field: "invoice_number" }], aggregates: [{ fn: "count" }], sort: [{ key: "invoice_number", direction: "desc" }], limit: 2 },
+      definition: {
+        ...BASE,
+        columns: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "count" }],
+        sort: [{ key: "invoice_number", direction: "desc" }],
+        limit: 2,
+      },
     });
     expect(res.json["aggregation"]).toMatchObject({ path: "database" });
     expect(res.json["rowsTotal"]).toBe(5);
     expect(res.json["truncated"]).toBe(true);
-    expect((res.json["rows"] as { cells: Record<string, unknown> }[]).map((r) => r.cells["invoice_number"])).toEqual(["INV-5", "INV-4"]);
+    expect(
+      (res.json["rows"] as { cells: Record<string, unknown> }[]).map(
+        (r) => r.cells["invoice_number"],
+      ),
+    ).toEqual(["INV-5", "INV-4"]);
     expect(res.json["totals"]).toEqual({ count: { count: 5 } });
   });
 
   it("asks the store whether a page can be ordered by the sort field, and reads records when it cannot", async () => {
     const { database, memory, store, seed } = await harness();
     await seedInvoices(seed);
-    const definition = { ...BASE, columns: [{ field: "invoice_number" }, { field: "total" }], sort: [{ key: "total", direction: "asc" }] };
+    const definition = {
+      ...BASE,
+      columns: [{ field: "invoice_number" }, { field: "total" }],
+      sort: [{ key: "total", direction: "asc" }],
+    };
     await send(database, "key-acct", { definition });
     expect(store.calls.at(-1)?.orderableFields).toEqual(["total"]);
     store.declineWith = new AggregateDeclined("encrypted_at_rest", "total");
     const viaDatabase = await send(database, "key-acct", { definition });
-    expect(viaDatabase.json["aggregation"]).toEqual({ path: "memory", reason: "encrypted_at_rest", field: "total" });
-    expect(figures(viaDatabase.json)).toEqual(figures(await send(memory, "key-acct", { definition }).then((r) => r.json)));
+    expect(viaDatabase.json["aggregation"]).toEqual({
+      path: "memory",
+      reason: "encrypted_at_rest",
+      field: "total",
+    });
+    expect(figures(viaDatabase.json)).toEqual(
+      figures(await send(memory, "key-acct", { definition }).then((r) => r.json)),
+    );
   });
 });
 
@@ -530,7 +804,10 @@ describe("a record policy the evaluator answers without a record (ADR-0598)", ()
     const invoice = base.permissions?.["Invoice"];
     const manifest = {
       ...base,
-      permissions: { ...base.permissions, Invoice: { ...invoice, list: { roles: invoice?.list?.roles ?? [], abac: "finance_staff" } } },
+      permissions: {
+        ...base.permissions,
+        Invoice: { ...invoice, list: { roles: invoice?.list?.roles ?? [], abac: "finance_staff" } },
+      },
     } as Manifest;
     const store = new ReferenceAggregatingStore();
     const server = buildOperateHttpServer({
@@ -549,9 +826,15 @@ describe("a record policy the evaluator answers without a record (ADR-0598)", ()
       now: () => NOW,
     }).httpServer;
     const seed = (entity: string, record: Record<string, unknown>, tenant = TENANT) =>
-      store.create(tenant, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
+      store.create(tenant, entity, {
+        created_at: NOW.toISOString(),
+        updated_at: NOW.toISOString(),
+        ...record,
+      });
     await seedInvoices(seed);
-    const res = await send(server, "key-acct", { definition: { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }] } });
+    const res = await send(server, "key-acct", {
+      definition: { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }] },
+    });
     expect(res.status).toBe(200);
     expect(res.json["aggregation"]).toMatchObject({ path: "database" });
     expect(res.json["totals"]).toEqual({ count: { count: 5 } });
@@ -563,11 +846,17 @@ async function timeHarness() {
   const manifest = {
     ...base,
     entities: (base.entities ?? []).map((e) =>
-      e.name === "Invoice" ? { ...e, fields: [...e.fields, { name: "cutoff_time", type: { kind: "time" } }] } : e,
+      e.name === "Invoice"
+        ? { ...e, fields: [...e.fields, { name: "cutoff_time", type: { kind: "time" } }] }
+        : e,
     ),
   } as Manifest;
   const h = await harness({ manifest });
-  const acme = await h.seed("Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+  const acme = await h.seed("Account", {
+    name: "Acme",
+    billing_email: "ap@acme.example",
+    status: "active",
+  });
   const invoice = (n: string, cutoff: string | null, total: string) =>
     h.seed("Invoice", {
       account_id: acme.id,
@@ -595,23 +884,43 @@ describe("grouping on a time of day (ADR-0598)", () => {
   for (const bucket of ["hour", "minute"] as const) {
     it(`groups by the ${bucket}, on both paths, and counts an unreadable time once`, async () => {
       const { database, memory } = await timeHarness();
-      const definition = { ...BASE, groupBy: [{ field: "cutoff_time", bucket }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] };
+      const definition = {
+        ...BASE,
+        groupBy: [{ field: "cutoff_time", bucket }],
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      };
       const viaDatabase = await send(database, "key-acct", { definition });
       const viaMemory = await send(memory, "key-acct", { definition });
       expect(viaDatabase.status).toBe(200);
       expect(viaDatabase.json["aggregation"]).toMatchObject({ path: "database" });
       expect(viaDatabase.json["unreadableValues"]).toBe(1);
       expect(figures(viaDatabase.json)).toEqual(figures(viaMemory.json));
-      const keys = (viaDatabase.json["rows"] as { keys: Record<string, unknown> }[]).map((r) => r.keys[`cutoff_time:${bucket}`]);
-      expect(keys).toEqual(bucket === "hour" ? ["09", "17", null] : ["09:15", "09:45", "17:05", null]);
+      const keys = (viaDatabase.json["rows"] as { keys: Record<string, unknown> }[]).map(
+        (r) => r.keys[`cutoff_time:${bucket}`],
+      );
+      expect(keys).toEqual(
+        bucket === "hour" ? ["09", "17", null] : ["09:15", "09:45", "17:05", null],
+      );
     });
   }
 
   it("refuses an hour bucket on a field that is not a time of day, and a calendar bucket on one that is", async () => {
     const { database } = await timeHarness();
-    const onDate = await send(database, "key-acct", { definition: { ...BASE, groupBy: [{ field: "issue_date", bucket: "hour" }], aggregates: [{ fn: "count" }] } });
+    const onDate = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "issue_date", bucket: "hour" }],
+        aggregates: [{ fn: "count" }],
+      },
+    });
     expect([onDate.status, onDate.json["error"]]).toEqual([400, "report_field_not_reportable"]);
-    const onTime = await send(database, "key-acct", { definition: { ...BASE, groupBy: [{ field: "cutoff_time", bucket: "month" }], aggregates: [{ fn: "count" }] } });
+    const onTime = await send(database, "key-acct", {
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "cutoff_time", bucket: "month" }],
+        aggregates: [{ fn: "count" }],
+      },
+    });
     expect([onTime.status, onTime.json["error"]]).toEqual([400, "report_field_not_reportable"]);
   });
 });
@@ -620,10 +929,29 @@ describe("a stored value the serving contract cannot render (ADR-0598)", () => {
   it("is counted unreadable on both paths rather than refusing the report on one", async () => {
     const { database, memory, seed } = await harness();
     await seedInvoices(seed);
-    await seed("Invoice", { invoice_number: "INV-BAD", state: "sent", document_type: "invoice", currency: "USD", subtotal: "1", tax_total: "0", total: "not a number", issue_date: "2026-12-02", due_date: "2026-12-31" });
+    await seed("Invoice", {
+      invoice_number: "INV-BAD",
+      state: "sent",
+      document_type: "invoice",
+      currency: "USD",
+      subtotal: "1",
+      tax_total: "0",
+      total: "not a number",
+      issue_date: "2026-12-02",
+      due_date: "2026-12-31",
+    });
     for (const definition of [
-      { ...BASE, groupBy: [{ field: "currency" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] },
-      { ...BASE, columns: [{ field: "invoice_number" }], aggregates: [{ fn: "sum", field: "total" }], sort: [{ key: "invoice_number", direction: "asc" }] },
+      {
+        ...BASE,
+        groupBy: [{ field: "currency" }],
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      },
+      {
+        ...BASE,
+        columns: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "sum", field: "total" }],
+        sort: [{ key: "invoice_number", direction: "asc" }],
+      },
     ]) {
       const viaDatabase = await send(database, "key-acct", { definition });
       const viaMemory = await send(memory, "key-acct", { definition });
@@ -648,7 +976,11 @@ describe("the group ceiling", () => {
       apiKeys: [parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`)],
       now: () => NOW,
     }).httpServer;
-    const acme = await store.create(TENANT, "Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+    const acme = await store.create(TENANT, "Account", {
+      name: "Acme",
+      billing_email: "ap@acme.example",
+      status: "active",
+    });
     for (let i = 0; i < 5; i += 1) {
       await store.create(TENANT, "Invoice", {
         account_id: acme.id,
@@ -673,14 +1005,27 @@ describe("the group ceiling", () => {
       return q.groups.length === 0 ? r : { groups: r.groups.slice(0, 3), groupCount: r.groupCount };
     };
     const res = await send(server, "key-acct", {
-      definition: { ...BASE, groupBy: [{ field: "invoice_number" }], aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }] },
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "count" }, { fn: "sum", field: "total" }],
+      },
     });
     expect(res.status).toBe(200);
-    expect(res.json["aggregation"]).toEqual({ path: "database", groupsRead: 3, groupCount: 5, groupCeiling: REPORT_GROUP_CEILING, groupsComplete: false });
+    expect(res.json["aggregation"]).toEqual({
+      path: "database",
+      groupsRead: 3,
+      groupCount: 5,
+      groupCeiling: REPORT_GROUP_CEILING,
+      groupsComplete: false,
+    });
     expect(res.json["rowsTotal"]).toBe(5);
     expect(res.json["truncated"]).toBe(true);
     expect((res.json["rows"] as unknown[]).length).toBe(3);
-    expect(res.json["totals"]).toEqual({ count: { count: 5 }, "sum:total": { byCurrency: [{ currency: "USD", value: "5.000" }] } });
+    expect(res.json["totals"]).toEqual({
+      count: { count: 5 },
+      "sum:total": { byCurrency: [{ currency: "USD", value: "5.000" }] },
+    });
   });
 });
 
@@ -696,8 +1041,18 @@ describe("which groups a cut keeps (ADR-0598)", () => {
       apiKeys: [parseApiKeySpec(`key-acct:erp_accountant:${TENANT}:${ACCOUNTANT}`)],
       now: () => NOW,
     }).httpServer;
-    const acme = await store.create(TENANT, "Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
-    for (const [n, total] of [["INV-A", "1.000"], ["INV-B", "9.000"], ["INV-C", "3.000"], ["INV-D", "7.000"], ["INV-E", "5.000"]] as const) {
+    const acme = await store.create(TENANT, "Account", {
+      name: "Acme",
+      billing_email: "ap@acme.example",
+      status: "active",
+    });
+    for (const [n, total] of [
+      ["INV-A", "1.000"],
+      ["INV-B", "9.000"],
+      ["INV-C", "3.000"],
+      ["INV-D", "7.000"],
+      ["INV-E", "5.000"],
+    ] as const) {
       await store.create(TENANT, "Invoice", {
         account_id: acme.id,
         invoice_number: n,
@@ -719,10 +1074,29 @@ describe("which groups a cut keeps (ADR-0598)", () => {
       return q.groups.length === 0 ? r : { groups: r.groups.slice(0, 3), groupCount: r.groupCount };
     };
     const res = await send(server, "key-acct", {
-      definition: { ...BASE, groupBy: [{ field: "invoice_number" }], aggregates: [{ fn: "sum", field: "total" }], sort: [{ key: "sum:total", direction: "desc" }] },
+      definition: {
+        ...BASE,
+        groupBy: [{ field: "invoice_number" }],
+        aggregates: [{ fn: "sum", field: "total" }],
+        sort: [{ key: "sum:total", direction: "desc" }],
+      },
     });
-    expect(store.calls[0]?.order).toEqual([{ by: "measure", measure: 0, fn: "sum", across: "first_currency", emptySum: "null", scale: 3, direction: "desc" }]);
-    expect((res.json["rows"] as { keys: Record<string, unknown> }[]).map((r) => r.keys["invoice_number"])).toEqual(["INV-B", "INV-D", "INV-E"]);
+    expect(store.calls[0]?.order).toEqual([
+      {
+        by: "measure",
+        measure: 0,
+        fn: "sum",
+        across: "first_currency",
+        emptySum: "null",
+        scale: 3,
+        direction: "desc",
+      },
+    ]);
+    expect(
+      (res.json["rows"] as { keys: Record<string, unknown> }[]).map(
+        (r) => r.keys["invoice_number"],
+      ),
+    ).toEqual(["INV-B", "INV-D", "INV-E"]);
     expect(res.json["aggregation"]).toMatchObject({ groupsComplete: false, groupCount: 5 });
   });
 });

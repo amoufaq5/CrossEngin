@@ -32,11 +32,7 @@
  */
 
 import { dataKeyToColumnKey, deriveTenantColumnKey } from "@crossengin/crypto";
-import type {
-  DataKeyProvenance,
-  DataKeyRewrap,
-  PostgresDataKeyStore,
-} from "@crossengin/crypto-pg";
+import type { DataKeyProvenance, DataKeyRewrap, PostgresDataKeyStore } from "@crossengin/crypto-pg";
 import type { ColumnEncryptionKeySource } from "@crossengin/operate-runtime-pg";
 
 import { COLUMN_ENCRYPTION_SECRET_VAR } from "./column-encryption.js";

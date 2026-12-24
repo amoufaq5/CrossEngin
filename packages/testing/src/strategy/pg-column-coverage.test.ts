@@ -175,7 +175,10 @@ describe("auditPgColumnCoverage", () => {
   });
 
   it("reports a column the catalog does not declare", () => {
-    const v = auditPgColumnCoverage([TIMERS], [statement({ columns: ["widget_id", "kind", "colour"] })]);
+    const v = auditPgColumnCoverage(
+      [TIMERS],
+      [statement({ columns: ["widget_id", "kind", "colour"] })],
+    );
     expect(v.map((x) => x.kind)).toEqual(["unknown_column"]);
     expect(v[0]?.columns).toEqual(["colour"]);
   });
@@ -188,7 +191,9 @@ describe("auditPgColumnCoverage", () => {
   });
 
   it("does not report an omitted column that has a default, or a nullable one", () => {
-    expect(auditPgColumnCoverage([TIMERS], [statement({ columns: ["widget_id", "kind"] })])).toEqual([]);
+    expect(
+      auditPgColumnCoverage([TIMERS], [statement({ columns: ["widget_id", "kind"] })]),
+    ).toEqual([]);
   });
 
   it("holds only INSERTs to the required-column rule", () => {
@@ -212,9 +217,9 @@ describe("auditPgColumnCoverage", () => {
   it("says nothing about a schema the catalog does not describe", () => {
     // `pg_catalog`, `information_schema` and a tenant's own schema are ordinary targets; calling
     // them unknown tables would bury every real finding under dozens of them.
-    expect(auditPgColumnCoverage([TIMERS], [statement({ schema: "pg_catalog", table: "pg_class" })])).toEqual(
-      [],
-    );
+    expect(
+      auditPgColumnCoverage([TIMERS], [statement({ schema: "pg_catalog", table: "pg_class" })]),
+    ).toEqual([]);
   });
 
   it("does not stack column findings on top of an unknown table", () => {
@@ -305,15 +310,19 @@ describe("collectModuleBindings", () => {
   });
 
   it("reads a parameter property and a getter", () => {
-    expect(bind('class S { private readonly schema = "meta"; }').strings.get("this.schema")).toBe("meta");
+    expect(bind('class S { private readonly schema = "meta"; }').strings.get("this.schema")).toBe(
+      "meta",
+    );
     expect(
-      bind('const T = "widgets";\nclass S { private get table(): string { return `meta.${T}`; } }')
-        .strings.get("this.table"),
+      bind(
+        'const T = "widgets";\nclass S { private get table(): string { return `meta.${T}`; } }',
+      ).strings.get("this.table"),
     ).toBe("meta.widgets");
   });
 
   it("follows an alias through a constructor", () => {
-    const code = 'const T = "widgets";\nclass S { constructor(o) { const schema = o.schema ?? "meta"; this.schema = schema; this.table = `${this.schema}.${T}`; } }';
+    const code =
+      'const T = "widgets";\nclass S { constructor(o) { const schema = o.schema ?? "meta"; this.schema = schema; this.table = `${this.schema}.${T}`; } }';
     expect(bind(code).strings.get("this.table")).toBe("meta.widgets");
   });
 
@@ -323,7 +332,8 @@ describe("collectModuleBindings", () => {
   });
 
   it("evaluates a map over object literals", () => {
-    const code = 'const B = [{ column: "a", bind: (r) => r.a }, { column: "b", bind: (r) => r.b }];\nconst C = B.map((e) => e.column);';
+    const code =
+      'const B = [{ column: "a", bind: (r) => r.a }, { column: "b", bind: (r) => r.b }];\nconst C = B.map((e) => e.column);';
     expect(bind(code).arrays.get("C")).toEqual(["a", "b"]);
   });
 
@@ -351,9 +361,16 @@ describe("collectImportedNames and the fallback", () => {
   });
 
   it("consults a sibling's binding only for a name the module imported", () => {
-    const fallback = resolveBindings(collectModuleBindings('const SHARED = "a, b";\nconst OTHER = "x";'), new Set());
+    const fallback = resolveBindings(
+      collectModuleBindings('const SHARED = "a, b";\nconst OTHER = "x";'),
+      new Set(),
+    );
     const own = collectModuleBindings('import { SHARED } from "./records.js";');
-    const resolved = resolveBindings(own, collectImportedNames('import { SHARED } from "./records.js";'), fallback);
+    const resolved = resolveBindings(
+      own,
+      collectImportedNames('import { SHARED } from "./records.js";'),
+      fallback,
+    );
     expect(resolved.strings.get("SHARED")).toBe("a, b");
     expect(resolved.strings.has("OTHER")).toBe(false);
   });
@@ -388,7 +405,10 @@ describe("clauseOf and assignmentTargets", () => {
   });
 
   it("splits on top-level commas only", () => {
-    expect(assignmentTargets("a = coalesce(x, y), b = $1").map((s) => s.trim())).toEqual(["a", "b"]);
+    expect(assignmentTargets("a = coalesce(x, y), b = $1").map((s) => s.trim())).toEqual([
+      "a",
+      "b",
+    ]);
   });
 });
 
@@ -439,7 +459,7 @@ export class Store {
   it("reports a column list it cannot resolve rather than skipping it", () => {
     const { unresolved } = extractSqlStatements(
       "f.ts",
-      'const q = `INSERT INTO meta.widgets (${cols}) VALUES ($1)`;',
+      "const q = `INSERT INTO meta.widgets (${cols}) VALUES ($1)`;",
     );
     expect(unresolved.map((u) => u.kind)).toEqual(["unresolved_columns"]);
   });
@@ -461,8 +481,8 @@ export class Store {
 
   it("does not attribute one statement's conflict clause to another's table", () => {
     const source = [
-      'const q1 = `INSERT INTO meta.alpha (a) VALUES ($1)`;',
-      'const q2 = `INSERT INTO meta.beta (b) VALUES ($1) ON CONFLICT (b) DO UPDATE SET b = EXCLUDED.b`;',
+      "const q1 = `INSERT INTO meta.alpha (a) VALUES ($1)`;",
+      "const q2 = `INSERT INTO meta.beta (b) VALUES ($1) ON CONFLICT (b) DO UPDATE SET b = EXCLUDED.b`;",
     ].join("\n");
     const { statements } = extractSqlStatements("f.ts", source);
     const conflict = statements.find((s) => s.kind === "conflict_update");
@@ -485,7 +505,7 @@ export class Store {
     // *name*. A join and a non-bare column list are both silently skipped as statements, and both
     // still name a table — `recipient-resolver.ts` reaches `meta.users` only this way.
     const source = [
-      "const SCHEMA = \"meta\";",
+      'const SCHEMA = "meta";',
       "const q1 = `SELECT ${COLS} FROM ${SCHEMA}.alpha a JOIN ${SCHEMA}.beta b ON b.id = a.b_id`;",
       "const q2 = `DELETE FROM ${SCHEMA}.gamma WHERE id = $1`;",
       "const q3 = `TRUNCATE TABLE ${SCHEMA}.delta`;",
@@ -555,12 +575,16 @@ describe("auditScanGaps", () => {
 
   it("accounts for a declared gap and reports an undeclared one", () => {
     expect(auditScanGaps([entry()], [gap]).undeclared).toEqual([]);
-    const other = entry({ snippet: "UPDATE on meta.widgets: unresolved interpolation in `${other}`" });
+    const other = entry({
+      snippet: "UPDATE on meta.widgets: unresolved interpolation in `${other}`",
+    });
     expect(auditScanGaps([other], [gap]).undeclared).toHaveLength(1);
   });
 
   it("matches on file as well as expression", () => {
-    expect(auditScanGaps([entry({ file: "packages/y/src/store.ts" })], [gap]).undeclared).toHaveLength(1);
+    expect(
+      auditScanGaps([entry({ file: "packages/y/src/store.ts" })], [gap]).undeclared,
+    ).toHaveLength(1);
   });
 
   it("reports a gap nothing matched, because a stale exemption is a hole", () => {
@@ -588,7 +612,8 @@ describe("auditPlatformWriteArms", () => {
         name: `p${i.toString()}`,
         command,
         using: command === "INSERT" ? null : "tenant_id IS NULL",
-        check: command === "INSERT" ? "tenant_id IS NULL AND current_setting('x', true) = 'on'" : null,
+        check:
+          command === "INSERT" ? "tenant_id IS NULL AND current_setting('x', true) = 'on'" : null,
       })),
     });
 
@@ -629,9 +654,7 @@ describe("auditPlatformWriteArms", () => {
   it("says nothing about a table with no platform INSERT arm", () => {
     // Outside ADR-0332's split entirely, so nothing there was ever classified; the `ALL`-scope
     // isolation policy's USING serves the UPDATE for a tenant-scoped writer.
-    expect(
-      auditPlatformWriteArms([withPolicies(["ALL"])], [update("update")]),
-    ).toEqual([]);
+    expect(auditPlatformWriteArms([withPolicies(["ALL"])], [update("update")])).toEqual([]);
   });
 
   it("honours a table exemption", () => {
@@ -674,9 +697,8 @@ describe("the real workspace", () => {
     // The two fields `pg-value-set-domains.ts` reads, asserted here rather than only there, so one
     // parser serves both rules and a regression in it fails where the parser lives.
     expect(
-      catalog
-        .find((t) => t.name === "tenants")
-        ?.columns.find((c) => c.name === "status")?.defaultExpression,
+      catalog.find((t) => t.name === "tenants")?.columns.find((c) => c.name === "status")
+        ?.defaultExpression,
     ).toBe("'active'");
     // And the three `pg-binding-names.ts` reads. `references` matters most: 196 of the catalog's
     // 233 references are one of three shared `ColumnReference` constants, so a parser reading only
@@ -832,7 +854,9 @@ describe("the real workspace", () => {
     expect(platformUpdateArm(flags ?? ({} as never))?.name).toBe("feature_flags_platform_update");
     const split = catalog.filter((t) => platformInsertArm(t) !== undefined);
     expect(split.length).toBeGreaterThanOrEqual(30);
-    expect(split.filter((t) => platformUpdateArm(t) !== undefined).length).toBeGreaterThanOrEqual(12);
+    expect(split.filter((t) => platformUpdateArm(t) !== undefined).length).toBeGreaterThanOrEqual(
+      12,
+    );
     // A table with no platform arm at all is outside the rule, and most of the catalog is.
     expect(catalog.filter((t) => platformInsertArm(t) === undefined).length).toBeGreaterThan(100);
   });

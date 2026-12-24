@@ -156,11 +156,14 @@ describe("which grades close through the pure executor, and on what inputs", () 
     expect(drive(severity, FULL)).toEqual({ reached: "closed", blockedBy: null });
   });
 
-  it.each(SEVERITIES)("%s is refused at close without a root cause, whatever its grade", (severity) => {
-    const outcome = drive(severity, { ...FULL, rootCause: false });
-    expect(outcome.reached).toBe("resolved");
-    expect(outcome.blockedBy).toMatch(/rootCause/);
-  });
+  it.each(SEVERITIES)(
+    "%s is refused at close without a root cause, whatever its grade",
+    (severity) => {
+      const outcome = drive(severity, { ...FULL, rootCause: false });
+      expect(outcome.reached).toBe("resolved");
+      expect(outcome.blockedBy).toMatch(/rootCause/);
+    },
+  );
 
   it.each(SEVERITIES)(
     "%s needs publiclyVisible on the way out of declared exactly when its profile requires a status page",
@@ -203,7 +206,11 @@ describe("which grades close through the pure executor, and on what inputs", () 
     // table's id is `^PM-[0-9]{4}-[0-9]{4,8}$`. The contract shares that regex now (ADR-0483).
     const ex = new IncidentExecutor({ clock: new FixedClock(new Date(T0)) });
     expect(() =>
-      ex.attachPostmortem(declaredIncident(), { postmortemId: "anything", actorUserId: ACTOR, at: AFTER }),
+      ex.attachPostmortem(declaredIncident(), {
+        postmortemId: "anything",
+        actorUserId: ACTOR,
+        at: AFTER,
+      }),
     ).toThrow();
     // A well-shaped id that names no stored postmortem is still accepted here: existence is a store
     // question, which the incident routes answer before they call this (ADR-0486).
@@ -226,7 +233,9 @@ describe("cancelIfUntriaged is the only automatic exit", () => {
       // Only `declared` is attempted as itself; every other status is asked of the same record
       // with its status swapped, which is what the guard reads.
       const probe = { ...record, status };
-      return cancelIfUntriaged(probe, { at: AFTER, actorUserId: "operate-server", reason: "r" }) !== null;
+      return (
+        cancelIfUntriaged(probe, { at: AFTER, actorUserId: "operate-server", reason: "r" }) !== null
+      );
     });
     expect(acted).toEqual(["declared"]);
   });
@@ -250,9 +259,9 @@ describe("cancelIfUntriaged is the only automatic exit", () => {
         detail: "probe",
         declaredAt: T0,
       });
-      expect(() =>
-        ex.transition(declared, { to: "triaged", at: AFTER, actorUserId: "u" }),
-      ).toThrow(/roleAssignments|role/);
+      expect(() => ex.transition(declared, { to: "triaged", at: AFTER, actorUserId: "u" })).toThrow(
+        /roleAssignments|role/,
+      );
 
       let triaged = ex.attestExternalCommunication(declared, {
         reference: "TICKET-43",
@@ -264,9 +273,9 @@ describe("cancelIfUntriaged is the only automatic exit", () => {
       }
       triaged = ex.transition(triaged, { to: "triaged", at: AFTER, actorUserId: "u" });
       expect(cancelIfUntriaged(triaged, { at: AFTER, actorUserId: "x", reason: "r" })).toBeNull();
-      expect(cancelIfUntriaged(declared, { at: AFTER, actorUserId: "x", reason: "r" })?.status).toBe(
-        "cancelled",
-      );
+      expect(
+        cancelIfUntriaged(declared, { at: AFTER, actorUserId: "x", reason: "r" })?.status,
+      ).toBe("cancelled");
     },
   );
 

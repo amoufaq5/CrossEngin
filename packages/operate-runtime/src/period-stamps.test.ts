@@ -1,7 +1,11 @@
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
-import { CLOSED_PERIOD_STATES, periodClosedAtStampEffect, periodClosedAtWiring } from "./period-stamps.js";
+import {
+  CLOSED_PERIOD_STATES,
+  periodClosedAtStampEffect,
+  periodClosedAtWiring,
+} from "./period-stamps.js";
 import { InMemoryEntityStore } from "./store.js";
 import type { WriteEffectInput } from "./write-effects.js";
 
@@ -10,7 +14,11 @@ const NOW = new Date("2026-07-01T09:00:00.000Z");
 
 describe("periodClosedAtWiring", () => {
   it("is wired on erp-core over the lifecycle's own state field", () => {
-    expect(periodClosedAtWiring(buildErpCorePack())).toEqual({ entity: "FiscalPeriod", stateField: "status", field: "closed_at" });
+    expect(periodClosedAtWiring(buildErpCorePack())).toEqual({
+      entity: "FiscalPeriod",
+      stateField: "status",
+      field: "closed_at",
+    });
   });
 
   it("is absent when the period declares no closed_at", () => {
@@ -18,7 +26,9 @@ describe("periodClosedAtWiring", () => {
     const bare = {
       ...core,
       entities: (core.entities ?? []).map((e) =>
-        e.name === "FiscalPeriod" ? { ...e, fields: e.fields.filter((f) => f.name !== "closed_at") } : e,
+        e.name === "FiscalPeriod"
+          ? { ...e, fields: e.fields.filter((f) => f.name !== "closed_at") }
+          : e,
       ),
     };
     expect(periodClosedAtWiring(bare)).toBeNull();
@@ -30,11 +40,23 @@ describe("periodClosedAtWiring", () => {
 });
 
 describe("periodClosedAtStampEffect", () => {
-  const effect = periodClosedAtStampEffect({ entity: "FiscalPeriod", stateField: "status", field: "closed_at", clock: { now: () => NOW } });
+  const effect = periodClosedAtStampEffect({
+    entity: "FiscalPeriod",
+    stateField: "status",
+    field: "closed_at",
+    clock: { now: () => NOW },
+  });
 
-  async function run(beforeStatus: string, afterStatus: string, beforeClosedAt: string | null = null) {
+  async function run(
+    beforeStatus: string,
+    afterStatus: string,
+    beforeClosedAt: string | null = null,
+  ) {
     const store = new InMemoryEntityStore();
-    const row = await store.create(TENANT, "FiscalPeriod", { status: afterStatus, closed_at: beforeClosedAt });
+    const row = await store.create(TENANT, "FiscalPeriod", {
+      status: afterStatus,
+      closed_at: beforeClosedAt,
+    });
     const id = String(row["id"]);
     const input: WriteEffectInput = {
       operation: "transition",
@@ -55,7 +77,9 @@ describe("periodClosedAtStampEffect", () => {
   });
 
   it("keeps the close time across closed → locked", async () => {
-    expect(await run("closed", "locked", "2026-06-30T23:00:00.000Z")).toBe("2026-06-30T23:00:00.000Z");
+    expect(await run("closed", "locked", "2026-06-30T23:00:00.000Z")).toBe(
+      "2026-06-30T23:00:00.000Z",
+    );
   });
 
   it("clears it on the edge out of closed", async () => {
@@ -75,7 +99,13 @@ describe("periodClosedAtStampEffect", () => {
         return Promise.resolve(null);
       },
     });
-    const base = { tenantId: TENANT, id: "x", before: { status: "open" }, after: { status: "closed" }, store: spy };
+    const base = {
+      tenantId: TENANT,
+      id: "x",
+      before: { status: "open" },
+      after: { status: "closed" },
+      store: spy,
+    };
     await effect({ ...base, operation: "transition", entity: "Invoice" });
     await effect({ ...base, operation: "create", entity: "FiscalPeriod" });
     expect(wrote).toBe(false);

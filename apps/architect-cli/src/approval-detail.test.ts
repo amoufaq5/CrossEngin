@@ -12,7 +12,12 @@ function manifest(overrides: Record<string, unknown> = {}): Manifest {
         name: "Patient",
         fields: [
           { name: "email", type: { kind: "email" }, classification: "pii" },
-          { name: "status", type: { kind: "text" }, required: true, default: { kind: "literal", value: "new" } },
+          {
+            name: "status",
+            type: { kind: "text" },
+            required: true,
+            default: { kind: "literal", value: "new" },
+          },
         ],
       },
     ],
@@ -33,7 +38,14 @@ describe("approvalDetailLines", () => {
     if (patient === undefined) throw new Error("fixture");
     const moved = ManifestSchema.parse({
       ...after,
-      entities: [{ ...patient, fields: patient.fields.map((f) => (f.name === "email" ? { ...f, classification: "phi" } : f)) }],
+      entities: [
+        {
+          ...patient,
+          fields: patient.fields.map((f) =>
+            f.name === "email" ? { ...f, classification: "phi" } : f,
+          ),
+        },
+      ],
     });
     const lines = detail(manifest(), moved);
     expect(lines).toContain(
@@ -47,7 +59,14 @@ describe("approvalDetailLines", () => {
     if (patient === undefined) throw new Error("fixture");
     const after = ManifestSchema.parse({
       ...before,
-      entities: [{ ...patient, fields: patient.fields.map((f) => (f.name === "status" ? { name: "status", type: f.type, required: true } : f)) }],
+      entities: [
+        {
+          ...patient,
+          fields: patient.fields.map((f) =>
+            f.name === "status" ? { name: "status", type: f.type, required: true } : f,
+          ),
+        },
+      ],
       roles: { clerk: { name: "clerk", inherits: ["admin"] }, admin: { name: "admin" } },
       permissions: { Patient: { read: { roles: ["clerk"] } } },
     });
@@ -56,7 +75,9 @@ describe("approvalDetailLines", () => {
       '~ default Patient.status literal "new" → none; required, so a create omitting it is refused',
     );
     expect(lines).toContain("! role clerk now inherits admin");
-    expect(lines).toContain("! abac Patient read: own_rows → none (the grant becomes unconditional)");
+    expect(lines).toContain(
+      "! abac Patient read: own_rows → none (the grant becomes unconditional)",
+    );
     expect(lines.some((l) => l.startsWith("  section roles"))).toBe(true);
     expect(lines.some((l) => l.startsWith("  section permissions"))).toBe(true);
   });

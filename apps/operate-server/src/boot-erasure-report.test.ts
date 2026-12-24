@@ -206,7 +206,9 @@ describe("formatBootErasureCoverage", () => {
       // No count makes an unrunnable order runnable, so the figure cannot reach either other arm.
       for (const targetCount of [0, 1, 54]) {
         expect(
-          formatBootErasureCoverage(input({ targetCount, blockingCycle: CYCLE, relaxedCascades: [] })),
+          formatBootErasureCoverage(
+            input({ targetCount, blockingCycle: CYCLE, relaxedCascades: [] }),
+          ),
         ).toContain("order_unrunnable");
       }
     });
@@ -437,7 +439,8 @@ describe("recordStorageDeclarationFor", () => {
     for (const store of STORES) {
       const declared = recordStorageDeclarationFor({ store, schema: SCHEMA });
       expect(
-        TombstoneRecordStorageDeclarationSchema.safeParse({ ...declared, relationCount: 0 }).success,
+        TombstoneRecordStorageDeclarationSchema.safeParse({ ...declared, relationCount: 0 })
+          .success,
         store,
       ).toBe(true);
     }
@@ -455,7 +458,9 @@ describe("recordStorageDeclarationFor", () => {
     // A model no store produces is a vocabulary member no deployment can claim, which is the shape
     // of gap ADR-0350's missing declaration was. A fifth model needs a store answering it, or a
     // stated reason it is unreachable.
-    const reached = STORES.map((store) => recordStorageDeclarationFor({ store, schema: SCHEMA }).model);
+    const reached = STORES.map(
+      (store) => recordStorageDeclarationFor({ store, schema: SCHEMA }).model,
+    );
     expect([...new Set(reached)].sort()).toEqual([...RECORD_STORAGE_MODELS].sort());
   });
 });

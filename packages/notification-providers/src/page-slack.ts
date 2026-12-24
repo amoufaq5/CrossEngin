@@ -127,9 +127,7 @@ export class WebhookPageSender {
   constructor(opts: WebhookPageSenderOptions = {}) {
     this.opts = opts;
     this.key =
-      opts.signingSecret === undefined
-        ? null
-        : new TextEncoder().encode(opts.signingSecret);
+      opts.signingSecret === undefined ? null : new TextEncoder().encode(opts.signingSecret);
     if (this.key !== null && this.key.length < MIN_PAGE_SIGNING_SECRET_BYTES) {
       throw new Error(
         `a page signing secret must be at least ${MIN_PAGE_SIGNING_SECRET_BYTES.toString()} bytes`,

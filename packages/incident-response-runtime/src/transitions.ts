@@ -22,9 +22,7 @@ export class IncidentTransitionBlockedError extends Error {
     readonly to: IncidentStatus,
     readonly blockers: readonly string[],
   ) {
-    super(
-      `incident transition '${from}' -> '${to}' is blocked: ${blockers.join("; ")}`,
-    );
+    super(`incident transition '${from}' -> '${to}' is blocked: ${blockers.join("; ")}`);
     this.name = "IncidentTransitionBlockedError";
   }
 }
@@ -49,10 +47,7 @@ export interface TransitionIncidentInput {
  * answer to "may this incident move to that status?" and it is `IncidentRecordSchema`; a second
  * copy of the role/status-page/root-cause requirements here would drift from it.
  */
-export function draftTransition(
-  record: IncidentRecord,
-  input: TransitionIncidentInput,
-): unknown {
+export function draftTransition(record: IncidentRecord, input: TransitionIncidentInput): unknown {
   const stamps = stampsFor(record, input.to, input.at);
   const entry: TimelineEntry = {
     occurredAt: input.at,

@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  KEY_ALGORITHMS,
-  KEY_PURPOSES,
-  type KeyRecord,
-} from "@crossengin/crypto";
+import { KEY_ALGORITHMS, KEY_PURPOSES, type KeyRecord } from "@crossengin/crypto";
 
 const KEY_ID_REGEX = /^key_(hmac-sha256|ed25519)_[0-9A-HJKMNP-TV-Z]{26}$/;
 const FINGERPRINT_REGEX = /^[0-9a-f]{64}$/;
@@ -69,9 +65,7 @@ function asNullableHash(value: unknown): string | null {
   return String(value).trim();
 }
 
-export function rowToKeyRegistryRecord(
-  row: Record<string, unknown>,
-): KeyRegistryRecord {
+export function rowToKeyRegistryRecord(row: Record<string, unknown>): KeyRegistryRecord {
   return KeyRegistryRecordSchema.parse({
     keyId: asString(row["key_id"]),
     tenantId: asNullableString(row["tenant_id"]),

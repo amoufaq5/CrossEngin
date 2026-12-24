@@ -5,16 +5,21 @@ export const integrations: TranslationOf<typeof en> = {
   "integrations.title": "التكاملات",
   "integrations.subtitle": "أرسل أحداث مساحة العمل هذه إلى خطّاف ويب أو Slack أو Microsoft Teams",
   "integrations.notServed": "التكاملات غير مفعّلة في هذا النشر. أبلغ مشغّل المنصة.",
-  "integrations.intro": "يستقبل كل اتصال الأحداث التي تختارها لحظة وقوعها. تسمّي رسائل Slack وTeams السجلَّ برقمه وتربط إليه، ولا تحمل أبدًا قيمة مصنّفة شخصية أو صحية أو خاضعة للتنظيم أو حساسة تجاريًا. ويستقبل خطّاف الويب حقول السجل الأخرى بصيغة JSON موقّعة.",
-  "integrations.noConsoleLinks": "لم يُضبط عنوان لوحة التحكم في هذا النشر، فلا تحمل رسائل Slack وTeams رابطًا إلى السجل.",
+  "integrations.intro":
+    "يستقبل كل اتصال الأحداث التي تختارها لحظة وقوعها. تسمّي رسائل Slack وTeams السجلَّ برقمه وتربط إليه، ولا تحمل أبدًا قيمة مصنّفة شخصية أو صحية أو خاضعة للتنظيم أو حساسة تجاريًا. ويستقبل خطّاف الويب حقول السجل الأخرى بصيغة JSON موقّعة.",
+  "integrations.noConsoleLinks":
+    "لم يُضبط عنوان لوحة التحكم في هذا النشر، فلا تحمل رسائل Slack وTeams رابطًا إلى السجل.",
   "integrations.none": "لا توجد اتصالات بعد.",
   "integrations.full": "بلغت مساحة العمل هذه أقصى عدد من الاتصالات. احذف اتصالًا لتضيف آخر.",
   "integrations.kindWebhook": "خطّاف ويب",
   "integrations.kindSlack": "Slack",
   "integrations.kindTeams": "Microsoft Teams",
-  "integrations.hintWebhook": "أي عنوان https. كل طلب موقّع؛ تحقّق من الترويسة CrossEngin-Signature بالسرّ الذي يظهر مرة واحدة بعد الحفظ.",
-  "integrations.hintSlack": "أضف في Slack خطّافًا واردًا إلى القناة والصق عنوانه https://hooks.slack.com/services/….",
-  "integrations.hintTeams": "أنشئ في Teams سير عمل ينشر في القناة عند وصول طلب خطّاف ويب، والصق عنوانه.",
+  "integrations.hintWebhook":
+    "أي عنوان https. كل طلب موقّع؛ تحقّق من الترويسة CrossEngin-Signature بالسرّ الذي يظهر مرة واحدة بعد الحفظ.",
+  "integrations.hintSlack":
+    "أضف في Slack خطّافًا واردًا إلى القناة والصق عنوانه https://hooks.slack.com/services/….",
+  "integrations.hintTeams":
+    "أنشئ في Teams سير عمل ينشر في القناة عند وصول طلب خطّاف ويب، والصق عنوانه.",
   "integrations.urlPlaceholder": "https://…",
   "integrations.descriptionPlaceholder": "الغرض من هذا الاتصال (اختياري)",
   "integrations.channelPlaceholder": "اسم القناة، للرجوع إليه (اختياري)",
@@ -22,7 +27,14 @@ export const integrations: TranslationOf<typeof en> = {
   "integrations.peopleEvents": "الأشخاص",
   "integrations.recordEvents": "السجلات",
   "integrations.filterEvents": "صفِّ الأحداث، مثل invoice",
-  "integrations.chosenCount": { zero: "لم يُختر أي حدث", one: "حدث واحد مختار", two: "حدثان مختاران", few: "{count} أحداث مختارة", many: "{count} حدثًا مختارًا", other: "{count} حدث مختار" },
+  "integrations.chosenCount": {
+    zero: "لم يُختر أي حدث",
+    one: "حدث واحد مختار",
+    two: "حدثان مختاران",
+    few: "{count} أحداث مختارة",
+    many: "{count} حدثًا مختارًا",
+    other: "{count} حدث مختار",
+  },
   "integrations.save": "حفظ",
   "integrations.saving": "جارٍ الحفظ…",
   "integrations.loading": "جارٍ التحميل…",
@@ -46,7 +58,14 @@ export const integrations: TranslationOf<typeof en> = {
   "integrations.health": "آخر تسليم: {delivered}. الإخفاقات المتتالية: {failures}.",
   "integrations.secretFingerprint": "سرّ التوقيع المنتهي بـ {fingerprint}.",
   "integrations.previousSecretUntil": "يبقى السرّ السابق يوقّع حتى {until}.",
-  "integrations.eventsCount": { zero: "لا أحداث", one: "حدث واحد", two: "حدثان", few: "{count} أحداث", many: "{count} حدثًا", other: "{count} حدث" },
+  "integrations.eventsCount": {
+    zero: "لا أحداث",
+    one: "حدث واحد",
+    two: "حدثان",
+    few: "{count} أحداث",
+    many: "{count} حدثًا",
+    other: "{count} حدث",
+  },
   "integrations.sendTest": "أرسل رسالة اختبار",
   "integrations.testQueued": "أُدرجت رسالة اختبار؛ وتظهر في سجلّ الإرسال بعد إرسالها.",
   "integrations.showDeliveries": "اعرض سجلّ الإرسال",
@@ -58,6 +77,7 @@ export const integrations: TranslationOf<typeof en> = {
   "integrations.remove": "احذف",
   "integrations.confirmRemove": "أتحذف هذا الاتصال؟ يُحذف سجلّ إرساله معه.",
   "integrations.copySecretNow": "انسخ سرّ التوقيع هذا الآن. لا يظهر إلا مرة واحدة.",
-  "integrations.secretExplained": "أعطه للجهة المستقبِلة لتتحقق به من الترويسة CrossEngin-Signature في كل طلب. وبعد التبديل يبقى السرّ القديم يوقّع ترويسة ثانية، CrossEngin-Signature-Previous، مدة 24 ساعة.",
+  "integrations.secretExplained":
+    "أعطه للجهة المستقبِلة لتتحقق به من الترويسة CrossEngin-Signature في كل طلب. وبعد التبديل يبقى السرّ القديم يوقّع ترويسة ثانية، CrossEngin-Signature-Previous، مدة 24 ساعة.",
   "integrations.iHaveStored": "حفظته",
 };

@@ -119,7 +119,8 @@ export class PostgresPaymentGatewayStore {
 
   constructor(conn: PgConnection, opts: { readonly schema?: string } = {}) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.table = `${schema}.tenant_payment_gateways`;
   }
@@ -135,7 +136,15 @@ export class PostgresPaymentGatewayStore {
            status = 'active', last_sync_error = NULL,
            synced_through = COALESCE($6::timestamptz, g.synced_through), updated_at = now()
          RETURNING ${COLUMNS}`,
-        [input.tenantId, input.provider, input.environment, input.keySealed, input.keyHint, input.syncedThrough, input.createdBy],
+        [
+          input.tenantId,
+          input.provider,
+          input.environment,
+          input.keySealed,
+          input.keyHint,
+          input.syncedThrough,
+          input.createdBy,
+        ],
       );
       const row = r.rows[0];
       if (row === undefined) throw new Error("the payment gateway connection was not written");
@@ -143,7 +152,10 @@ export class PostgresPaymentGatewayStore {
     });
   }
 
-  async get(tenantId: string, provider: PaymentGatewayProvider): Promise<PaymentGatewayConnection | null> {
+  async get(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+  ): Promise<PaymentGatewayConnection | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<PaymentGatewayRow>(
         `SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1 AND provider = $2`,
@@ -154,7 +166,11 @@ export class PostgresPaymentGatewayStore {
     });
   }
 
-  async setStatus(tenantId: string, provider: PaymentGatewayProvider, status: PaymentGatewayStatus): Promise<PaymentGatewayConnection | null> {
+  async setStatus(
+    tenantId: string,
+    provider: PaymentGatewayProvider,
+    status: PaymentGatewayStatus,
+  ): Promise<PaymentGatewayConnection | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<PaymentGatewayRow>(
         `UPDATE ${this.table} SET status = $3, updated_at = now() WHERE tenant_id = $1 AND provider = $2 RETURNING ${COLUMNS}`,
@@ -196,7 +212,10 @@ export interface PaymentGatewaySource {
   /** The company's active Stripe connection with its key opened, or null when none is connected or it is disabled. */
   open(tenantId: string): Promise<OpenedPaymentGateway | null>;
   charges(key: string, createdGte: number): Promise<readonly StripeCharge[]>;
-  record(tenantId: string, outcome: { readonly syncedThrough: string | null; readonly lastSyncError: string | null }): Promise<void>;
+  record(
+    tenantId: string,
+    outcome: { readonly syncedThrough: string | null; readonly lastSyncError: string | null },
+  ): Promise<void>;
 }
 
 export function buildPaymentGatewaySource(input: {
@@ -208,9 +227,14 @@ export function buildPaymentGatewaySource(input: {
     async open(tenantId) {
       const c = await input.store.get(tenantId, "stripe");
       if (c === null || c.status !== "active") return null;
-      return { key: openGatewayKey(input.secret, tenantId, "stripe", c.keySealed), environment: c.environment, syncedThrough: c.syncedThrough };
+      return {
+        key: openGatewayKey(input.secret, tenantId, "stripe", c.keySealed),
+        environment: c.environment,
+        syncedThrough: c.syncedThrough,
+      };
     },
     charges: (key, createdGte) => input.reader.chargesSince(key, createdGte),
-    record: (tenantId, outcome) => input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
+    record: (tenantId, outcome) =>
+      input.store.recordSync({ tenantId, provider: "stripe", ...outcome }),
   };
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { columnNameForField, emitDefault } from "./column.js";
 
-
 describe("columnNameForField", () => {
   it("uses the field name for non-references", () => {
     expect(columnNameForField({ name: "first_name", type: { kind: "text" } })).toBe("first_name");
@@ -49,7 +48,9 @@ describe("emitDefault", () => {
       "E'\\\\''); CREATE TABLE public.pwned_lit(y int); --'",
     );
     expect(emitDefault({ kind: "literal", value: "a\\b" })).toBe("E'a\\\\b'");
-    expect(emitDefault({ kind: "literal", value: { p: "C:\\x" } })).toBe(`E'{"p":"C:\\\\\\\\x"}'::jsonb`);
+    expect(emitDefault({ kind: "literal", value: { p: "C:\\x" } })).toBe(
+      `E'{"p":"C:\\\\\\\\x"}'::jsonb`,
+    );
   });
 
   it("leaves a value with no backslash in the plain form, so existing DDL does not move", () => {

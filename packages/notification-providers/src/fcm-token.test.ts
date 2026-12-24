@@ -114,15 +114,15 @@ describe("credential refusals", () => {
   });
 
   it("names a client email that is not an email address", () => {
-    expect(
-      serviceAccountDefects(credentials({ clientEmail: "crossengin-prod" })),
-    ).toEqual(["clientEmail is not an email address"]);
+    expect(serviceAccountDefects(credentials({ clientEmail: "crossengin-prod" }))).toEqual([
+      "clientEmail is not an email address",
+    ]);
   });
 
   it("refuses an email with no dotted domain", () => {
-    expect(
-      serviceAccountDefects(credentials({ clientEmail: "sa@localhost" })),
-    ).toEqual(["clientEmail is not an email address"]);
+    expect(serviceAccountDefects(credentials({ clientEmail: "sa@localhost" }))).toEqual([
+      "clientEmail is not an email address",
+    ]);
   });
 
   it("names a missing private key", () => {
@@ -132,9 +132,9 @@ describe("credential refusals", () => {
   });
 
   it("recognises the public half pasted into the private key field", () => {
-    expect(
-      serviceAccountDefects(credentials({ privateKeyPem: KEYPAIR.publicKey })),
-    ).toEqual(["privateKeyPem is a public key, not a private key"]);
+    expect(serviceAccountDefects(credentials({ privateKeyPem: KEYPAIR.publicKey }))).toEqual([
+      "privateKeyPem is a public key, not a private key",
+    ]);
   });
 
   it("recognises a certificate pasted into the private key field", () => {
@@ -145,27 +145,24 @@ describe("credential refusals", () => {
   });
 
   it("recognises something that is not a PEM at all", () => {
-    expect(
-      serviceAccountDefects(credentials({ privateKeyPem: "hunter2" })),
-    ).toEqual(["privateKeyPem is not a PEM-encoded private key"]);
+    expect(serviceAccountDefects(credentials({ privateKeyPem: "hunter2" }))).toEqual([
+      "privateKeyPem is not a PEM-encoded private key",
+    ]);
   });
 
   it("reports every defect at once rather than the first", () => {
-    expect(
-      serviceAccountDefects({ clientEmail: "", privateKeyPem: "" }),
-    ).toEqual(["clientEmail is missing", "privateKeyPem is missing"]);
+    expect(serviceAccountDefects({ clientEmail: "", privateKeyPem: "" })).toEqual([
+      "clientEmail is missing",
+      "privateKeyPem is missing",
+    ]);
   });
 
   it("refuses an http token uri", () => {
-    expect(tokenUriDefect("http://oauth2.googleapis.com/token")).toBe(
-      "tokenUri must be https",
-    );
+    expect(tokenUriDefect("http://oauth2.googleapis.com/token")).toBe("tokenUri must be https");
   });
 
   it("refuses a token uri that is not a url", () => {
-    expect(tokenUriDefect("oauth2.googleapis.com/token")).toBe(
-      "tokenUri is not a URL",
-    );
+    expect(tokenUriDefect("oauth2.googleapis.com/token")).toBe("tokenUri is not a URL");
   });
 
   it("accepts an https token uri override", () => {
@@ -196,9 +193,7 @@ describe("private key type", () => {
 
   it("refuses a PEM whose body is corrupt", () => {
     const corrupt = "-----BEGIN PRIVATE KEY-----\nAAAAAAAA\n-----END PRIVATE KEY-----";
-    expect(privateKeyDefect(corrupt)).toBe(
-      "privateKeyPem could not be decoded as a private key",
-    );
+    expect(privateKeyDefect(corrupt)).toBe("privateKeyPem could not be decoded as a private key");
   });
 });
 
@@ -282,9 +277,7 @@ describe("parseServiceAccountJson", () => {
   });
 
   it("normalizePrivateKeyPem is idempotent on a real PEM", () => {
-    expect(normalizePrivateKeyPem(KEYPAIR.privateKey)).toBe(
-      KEYPAIR.privateKey.trim(),
-    );
+    expect(normalizePrivateKeyPem(KEYPAIR.privateKey)).toBe(KEYPAIR.privateKey.trim());
   });
 
   it("omits tokenUri when the file does not carry one", () => {
@@ -295,9 +288,7 @@ describe("parseServiceAccountJson", () => {
   });
 
   it("refuses text that is not JSON", () => {
-    expect(() => parseServiceAccountJson("not json")).toThrow(
-      /not valid JSON/,
-    );
+    expect(() => parseServiceAccountJson("not json")).toThrow(/not valid JSON/);
   });
 
   it("refuses JSON that is not an object", () => {
@@ -305,9 +296,9 @@ describe("parseServiceAccountJson", () => {
   });
 
   it("refuses a key file declaring another credential type", () => {
-    expect(() =>
-      parseServiceAccountJson(JSON.stringify({ type: "authorized_user" })),
-    ).toThrow(/'authorized_user' is not a service account/);
+    expect(() => parseServiceAccountJson(JSON.stringify({ type: "authorized_user" }))).toThrow(
+      /'authorized_user' is not a service account/,
+    );
   });
 
   it("refuses with kind invalid_credentials, which is not retryable", () => {
@@ -340,9 +331,7 @@ describe("the assertion", () => {
   });
 
   it("scopes the assertion to firebase.messaging and nothing wider", () => {
-    expect(FCM_MESSAGING_SCOPE).toBe(
-      "https://www.googleapis.com/auth/firebase.messaging",
-    );
+    expect(FCM_MESSAGING_SCOPE).toBe("https://www.googleapis.com/auth/firebase.messaging");
   });
 
   it("keeps the assertion short-lived", () => {
@@ -371,9 +360,10 @@ describe("the assertion", () => {
         nowMs: T0,
       }),
     ).split(".");
-    expect(
-      JSON.parse(Buffer.from(header ?? "", "base64url").toString("utf8")),
-    ).toEqual({ alg: "RS256", typ: "JWT" });
+    expect(JSON.parse(Buffer.from(header ?? "", "base64url").toString("utf8"))).toEqual({
+      alg: "RS256",
+      typ: "JWT",
+    });
   });
 
   /*
@@ -391,9 +381,7 @@ describe("the assertion", () => {
     expect(segments).toHaveLength(3);
     const verifier = createVerify("RSA-SHA256");
     verifier.update(`${segments[0] ?? ""}.${segments[1] ?? ""}`, "utf8");
-    expect(
-      verifier.verify(KEYPAIR.publicKey, segments[2] ?? "", "base64url"),
-    ).toBe(true);
+    expect(verifier.verify(KEYPAIR.publicKey, segments[2] ?? "", "base64url")).toBe(true);
   });
 
   it("does not verify once a claim is tampered with", () => {
@@ -406,9 +394,7 @@ describe("the assertion", () => {
     const forged = jwtSigningInput({ ...claims, scope: "https://example.test/all" });
     const verifier = createVerify("RSA-SHA256");
     verifier.update(forged, "utf8");
-    expect(
-      verifier.verify(KEYPAIR.publicKey, signature ?? "", "base64url"),
-    ).toBe(false);
+    expect(verifier.verify(KEYPAIR.publicKey, signature ?? "", "base64url")).toBe(false);
   });
 
   it("form-encodes the RFC 7523 grant type and the assertion", () => {
@@ -430,9 +416,7 @@ describe("the token request", () => {
     await provider.token();
     expect(fetch.only.url).toBe(GOOGLE_TOKEN_URI);
     expect(fetch.only.method).toBe("POST");
-    expect(fetch.only.headers["content-type"]).toBe(
-      "application/x-www-form-urlencoded",
-    );
+    expect(fetch.only.headers["content-type"]).toBe("application/x-www-form-urlencoded");
     expect(fetch.only.headers["accept"]).toBe("application/json");
   });
 
@@ -457,12 +441,8 @@ describe("the token request", () => {
     const [header, payload, signature] = assertion.split(".");
     const verifier = createVerify("RSA-SHA256");
     verifier.update(`${header ?? ""}.${payload ?? ""}`, "utf8");
-    expect(
-      verifier.verify(KEYPAIR.publicKey, signature ?? "", "base64url"),
-    ).toBe(true);
-    expect(
-      JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8")),
-    ).toEqual({
+    expect(verifier.verify(KEYPAIR.publicKey, signature ?? "", "base64url")).toBe(true);
+    expect(JSON.parse(Buffer.from(payload ?? "", "base64url").toString("utf8"))).toEqual({
       iss: CLIENT_EMAIL,
       sub: CLIENT_EMAIL,
       aud: GOOGLE_TOKEN_URI,
@@ -647,9 +627,7 @@ describe("concurrency", () => {
       fetch: fetch.fn,
       clock: new TestClock(T0),
     });
-    const tokens = await Promise.all(
-      Array.from({ length: 8 }, () => provider.token()),
-    );
+    const tokens = await Promise.all(Array.from({ length: 8 }, () => provider.token()));
     expect(tokens).toEqual(Array.from({ length: 8 }, () => "ya29.shared"));
     expect(fetch.requests).toHaveLength(1);
   });
@@ -688,12 +666,8 @@ describe("concurrency", () => {
 
 describe("token endpoint failures", () => {
   it("classifies 5xx as retryable", () => {
-    expect(classifyTokenEndpointFailure(503, null)).toBe(
-      "token_endpoint_unavailable",
-    );
-    expect(
-      RETRYABLE_FCM_TOKEN_ERROR_KINDS.has("token_endpoint_unavailable"),
-    ).toBe(true);
+    expect(classifyTokenEndpointFailure(503, null)).toBe("token_endpoint_unavailable");
+    expect(RETRYABLE_FCM_TOKEN_ERROR_KINDS.has("token_endpoint_unavailable")).toBe(true);
   });
 
   it("classifies 429 as rate limited and retryable", () => {
@@ -703,28 +677,20 @@ describe("token endpoint failures", () => {
 
   /* The distinction that matters: another attempt cannot fix a wrong service account. */
   it("classifies invalid_grant as terminal", () => {
-    expect(classifyTokenEndpointFailure(400, "invalid_grant")).toBe(
-      "invalid_grant",
-    );
+    expect(classifyTokenEndpointFailure(400, "invalid_grant")).toBe("invalid_grant");
     expect(RETRYABLE_FCM_TOKEN_ERROR_KINDS.has("invalid_grant")).toBe(false);
   });
 
   it("classifies unauthorized_client as terminal", () => {
-    expect(classifyTokenEndpointFailure(401, "unauthorized_client")).toBe(
-      "unauthorized_client",
-    );
+    expect(classifyTokenEndpointFailure(401, "unauthorized_client")).toBe("unauthorized_client");
   });
 
   it("falls back to a generic rejection for another 4xx", () => {
-    expect(classifyTokenEndpointFailure(400, "invalid_request")).toBe(
-      "token_endpoint_rejected",
-    );
+    expect(classifyTokenEndpointFailure(400, "invalid_request")).toBe("token_endpoint_rejected");
   });
 
   it("prefers the status over the code for a 5xx carrying one", () => {
-    expect(classifyTokenEndpointFailure(500, "invalid_grant")).toBe(
-      "token_endpoint_unavailable",
-    );
+    expect(classifyTokenEndpointFailure(500, "invalid_grant")).toBe("token_endpoint_unavailable");
   });
 
   it("parses an RFC 6749 error body", () => {
@@ -801,9 +767,7 @@ describe("token endpoint failures", () => {
     for (const kind of RETRYABLE_FCM_TOKEN_ERROR_KINDS) {
       expect(FCM_TOKEN_ERROR_KINDS).toContain(kind);
     }
-    expect(RETRYABLE_FCM_TOKEN_ERROR_KINDS.size).toBeLessThan(
-      FCM_TOKEN_ERROR_KINDS.length,
-    );
+    expect(RETRYABLE_FCM_TOKEN_ERROR_KINDS.size).toBeLessThan(FCM_TOKEN_ERROR_KINDS.length);
   });
 });
 
@@ -817,9 +781,9 @@ describe("the token response", () => {
 
   /* A response claiming a week would otherwise pin a revoked credential in the cache. */
   it("caps an implausible lifetime at an hour", () => {
-    expect(
-      parseAccessTokenResponse(tokenResponse("ya29.x", 604_800)).expiresInSeconds,
-    ).toBe(MAX_ACCESS_TOKEN_LIFETIME_SECONDS);
+    expect(parseAccessTokenResponse(tokenResponse("ya29.x", 604_800)).expiresInSeconds).toBe(
+      MAX_ACCESS_TOKEN_LIFETIME_SECONDS,
+    );
   });
 
   it("refuses a 2xx body that is not JSON", () => {
@@ -831,9 +795,7 @@ describe("the token response", () => {
   });
 
   it("refuses a response with no access token", () => {
-    expect(() => parseAccessTokenResponse('{"expires_in":3599}')).toThrow(
-      /no access_token/,
-    );
+    expect(() => parseAccessTokenResponse('{"expires_in":3599}')).toThrow(/no access_token/);
   });
 
   /* Not assumed: a guessed lifetime either re-mints every send or caches past the real expiry. */
@@ -841,12 +803,12 @@ describe("the token response", () => {
     expect(() => parseAccessTokenResponse('{"access_token":"ya29.x"}')).toThrow(
       /no positive expires_in/,
     );
-    expect(() =>
-      parseAccessTokenResponse('{"access_token":"ya29.x","expires_in":0}'),
-    ).toThrow(/no positive expires_in/);
-    expect(() =>
-      parseAccessTokenResponse('{"access_token":"ya29.x","expires_in":"3599"}'),
-    ).toThrow(/no positive expires_in/);
+    expect(() => parseAccessTokenResponse('{"access_token":"ya29.x","expires_in":0}')).toThrow(
+      /no positive expires_in/,
+    );
+    expect(() => parseAccessTokenResponse('{"access_token":"ya29.x","expires_in":"3599"}')).toThrow(
+      /no positive expires_in/,
+    );
   });
 
   it("raises a non-retryable malformed_token_response through the provider", async () => {

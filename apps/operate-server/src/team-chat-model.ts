@@ -70,7 +70,10 @@ export function decideMessageBody(raw: unknown): ChatTextDecision {
   const text = raw.trim();
   if (text.length === 0) return { kind: "invalid", detail: "body must not be empty" };
   if ([...text].length > CHAT_MESSAGE_MAX_CHARS || text.length > CHAT_MESSAGE_MAX_CHARS) {
-    return { kind: "invalid", detail: `body must be at most ${CHAT_MESSAGE_MAX_CHARS.toString()} characters` };
+    return {
+      kind: "invalid",
+      detail: `body must be at most ${CHAT_MESSAGE_MAX_CHARS.toString()} characters`,
+    };
   }
   return { kind: "ok", text };
 }
@@ -81,7 +84,10 @@ export function decideTopic(raw: unknown): ChatTextDecision | { readonly kind: "
   const text = raw.trim();
   if (text.length === 0) return { kind: "absent" };
   if (text.length > CHAT_TOPIC_MAX_CHARS) {
-    return { kind: "invalid", detail: `topic must be at most ${CHAT_TOPIC_MAX_CHARS.toString()} characters` };
+    return {
+      kind: "invalid",
+      detail: `topic must be at most ${CHAT_TOPIC_MAX_CHARS.toString()} characters`,
+    };
   }
   return { kind: "ok", text };
 }
@@ -93,7 +99,8 @@ export type MentionDecision =
 /** The people a message names, de-duplicated, as lower-case uuids. */
 export function decideMentions(raw: unknown): MentionDecision {
   if (raw === undefined || raw === null) return { kind: "ok", ids: [] };
-  if (!Array.isArray(raw)) return { kind: "invalid", detail: "mentions must be an array of user ids" };
+  if (!Array.isArray(raw))
+    return { kind: "invalid", detail: "mentions must be an array of user ids" };
   const ids: string[] = [];
   for (const value of raw) {
     if (typeof value !== "string" || !CHAT_UUID_RE.test(value.toLowerCase())) {
@@ -103,7 +110,10 @@ export function decideMentions(raw: unknown): MentionDecision {
     if (!ids.includes(id)) ids.push(id);
   }
   if (ids.length > CHAT_MENTION_LIMIT) {
-    return { kind: "invalid", detail: `a message may mention at most ${CHAT_MENTION_LIMIT.toString()} people` };
+    return {
+      kind: "invalid",
+      detail: `a message may mention at most ${CHAT_MENTION_LIMIT.toString()} people`,
+    };
   }
   return { kind: "ok", ids };
 }
@@ -191,7 +201,10 @@ export interface ChatNoticeContent {
 }
 
 /** What the inbox shows for a mention notice, from its correlation id; `null` for any other notice. */
-export function chatNoticeContent(templateId: string, correlationId: string | null): ChatNoticeContent | null {
+export function chatNoticeContent(
+  templateId: string,
+  correlationId: string | null,
+): ChatNoticeContent | null {
   if (templateId !== CHAT_MENTION_TEMPLATE || correlationId === null) return null;
   const parts = correlationId.split(":");
   if (parts.length !== 3) return null;
@@ -199,7 +212,11 @@ export function chatNoticeContent(templateId: string, correlationId: string | nu
   if (!(CHAT_CHANNEL_KINDS as readonly string[]).includes(kind)) return null;
   if (!CHAT_UUID_RE.test(channelId) || !CHAT_UUID_RE.test(messageId)) return null;
   const where =
-    kind === "direct" ? "a direct message" : kind === "record" ? "a record discussion" : "a channel";
+    kind === "direct"
+      ? "a direct message"
+      : kind === "record"
+        ? "a record discussion"
+        : "a channel";
   return {
     title: `You were mentioned in ${where}`,
     detail: "Open the conversation to read the message.",
@@ -225,7 +242,11 @@ export const CHAT_TERM_MAX_CHARS = 32;
 export function foldChatText(text: string): string {
   // Final sigma folds to sigma: JavaScript lowercases a word-final capital sigma to "ς" while a
   // lowercase prefix someone types carries "σ", and the database's ILIKE equates the two.
-  return text.normalize("NFKD").replace(/[\p{M}\u0640]/gu, "").toLowerCase().replace(/ς/gu, "σ");
+  return text
+    .normalize("NFKD")
+    .replace(/[\p{M}\u0640]/gu, "")
+    .toLowerCase()
+    .replace(/ς/gu, "σ");
 }
 
 /** The distinct folded words of a text, each truncated to {@link CHAT_TERM_MAX_CHARS} characters. */
@@ -266,7 +287,9 @@ export function chatTermRange(prefix: string): { readonly lo: Buffer; readonly h
  */
 export function chatSearchWord(term: string): string | null {
   const folded = foldChatText(term);
-  const words = [...folded.matchAll(/[\p{L}\p{N}]+/gu)].map((m) => [...m[0]].slice(0, CHAT_TERM_MAX_CHARS).join(""));
+  const words = [...folded.matchAll(/[\p{L}\p{N}]+/gu)].map((m) =>
+    [...m[0]].slice(0, CHAT_TERM_MAX_CHARS).join(""),
+  );
   if (words.length === 0) return null;
   // A term that starts with a separator puts its first word at a word boundary too.
   const firstAtBoundary = !/^[\p{L}\p{N}]/u.test(folded);

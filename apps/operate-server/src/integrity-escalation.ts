@@ -408,11 +408,7 @@ export class IntegrityEscalator {
     const declared = await this.declare(report);
     // Marked open before paging, so a failing pager cannot cause a re-declare next pass.
     this.open.set(key, declared.incident.id);
-    const audited = await this.record(
-      report,
-      declared.incident.id,
-      INTEGRITY_INCIDENT_OPERATION,
-    );
+    const audited = await this.record(report, declared.incident.id, INTEGRITY_INCIDENT_OPERATION);
     await this.emitPage({ incident: declared.incident, page: declared.page });
     return {
       scope: report.scope,
@@ -491,11 +487,7 @@ export class IntegrityEscalator {
   }
 
   private pageFor(incident: IncidentRecord): PageDirective | null {
-    return planPageDirective(
-      this.opts.config.alertPolicy,
-      this.opts.config.severity,
-      incident.id,
-    );
+    return planPageDirective(this.opts.config.alertPolicy, this.opts.config.severity, incident.id);
   }
 
   /**
@@ -725,9 +717,7 @@ export function formatIntegrityEscalation(escalation: IntegrityEscalation): stri
       : escalation.disposition === "cancelled"
         ? "cancelled"
         : "closing";
-  return (
-    `audit integrity for ${scope}: recovered, ${outcome} ${escalation.incidentId ?? "?"}`
-  );
+  return `audit integrity for ${scope}: recovered, ${outcome} ${escalation.incidentId ?? "?"}`;
 }
 
 function channelLabel(target: AlertChannelTarget): string {

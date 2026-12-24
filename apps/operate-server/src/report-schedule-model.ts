@@ -86,13 +86,25 @@ export const ReportScheduleRuleSchema = z
   .strict()
   .superRefine((v, ctx) => {
     if ((v.frequency === "weekly") !== (v.weekday !== undefined && v.weekday !== null)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["weekday"], message: "a weekday is named for a weekly schedule and only for one" });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["weekday"],
+        message: "a weekday is named for a weekly schedule and only for one",
+      });
     }
     if ((v.frequency === "monthly") !== (v.dayOfMonth !== undefined && v.dayOfMonth !== null)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["dayOfMonth"], message: "a day of the month is named for a monthly schedule and only for one" });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["dayOfMonth"],
+        message: "a day of the month is named for a monthly schedule and only for one",
+      });
     }
     if (!isResolvableTimeZone(v.timeZone)) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["timeZone"], message: "not a time zone this server knows (an IANA name such as Asia/Dubai)" });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["timeZone"],
+        message: "not a time zone this server knows (an IANA name such as Asia/Dubai)",
+      });
     }
   });
 export type ReportScheduleRule = z.infer<typeof ReportScheduleRuleSchema>;
@@ -100,7 +112,9 @@ export type ReportScheduleRule = z.infer<typeof ReportScheduleRuleSchema>;
 export const ReportScheduleBodySchema = z
   .object({
     rule: ReportScheduleRuleSchema,
-    recipients: z.array(z.string().regex(UUID, "a recipient is a person's id")).max(REPORT_SCHEDULE_MAX_RECIPIENTS),
+    recipients: z
+      .array(z.string().regex(UUID, "a recipient is a person's id"))
+      .max(REPORT_SCHEDULE_MAX_RECIPIENTS),
     enabled: z.boolean(),
     /** The schedule's version the editor loaded; absent when there is none yet. */
     expectedVersion: z.number().int().min(1).optional(),
@@ -127,7 +141,10 @@ export function nextRunAfter(rule: ReportScheduleRule, after: Date): Date | null
 }
 
 /** The recipients a schedule sends to besides its owner: each once, never the owner, in the order given. */
-export function distinctRecipients(recipients: readonly string[], ownerId: string): readonly string[] {
+export function distinctRecipients(
+  recipients: readonly string[],
+  ownerId: string,
+): readonly string[] {
   const out: string[] = [];
   const seen = new Set<string>([ownerId.toLowerCase()]);
   for (const r of recipients) {
@@ -140,7 +157,9 @@ export function distinctRecipients(recipients: readonly string[], ownerId: strin
 }
 
 export function isReportRunRetentionDaysInRange(n: number): boolean {
-  return Number.isInteger(n) && n >= MIN_REPORT_RUN_RETENTION_DAYS && n <= MAX_REPORT_RUN_RETENTION_DAYS;
+  return (
+    Number.isInteger(n) && n >= MIN_REPORT_RUN_RETENTION_DAYS && n <= MAX_REPORT_RUN_RETENTION_DAYS
+  );
 }
 
 /** A plain-text summary of a refusal's detail, bounded to what the run record stores. */

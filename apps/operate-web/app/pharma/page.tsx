@@ -54,7 +54,11 @@ function str(r: Record<string, unknown>, k: string): string {
  * An enum value as the server labels it in the page's language (the pack's `i18n` bundle), or the
  * value's derived English before the schema has loaded — never the raw identifier.
  */
-function valueText(entity: UiEntitySchema | undefined, r: Record<string, unknown>, field: string): string {
+function valueText(
+  entity: UiEntitySchema | undefined,
+  r: Record<string, unknown>,
+  field: string,
+): string {
   const value = str(r, field);
   const declared = entity?.fields.find((f) => f.name === field);
   return declared === undefined ? codeLabel(value) : enumLabel(declared, value);
@@ -118,7 +122,9 @@ export default function PharmaPage() {
 
   const day = today();
   const onHand = balances === null ? null : onHandByLot(balances.records);
-  const incomplete = [lots, recalls, impacts, recallLinks, balances].some((x) => x !== null && !x.complete);
+  const incomplete = [lots, recalls, impacts, recallLinks, balances].some(
+    (x) => x !== null && !x.complete,
+  );
 
   return (
     <>
@@ -131,7 +137,9 @@ export default function PharmaPage() {
               type="button"
               onClick={() => setTab(t.key)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-                tab === t.key ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft"
+                tab === t.key
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft"
               }`}
             >
               {tr(t.labelKey)}
@@ -145,7 +153,9 @@ export default function PharmaPage() {
           </div>
         )}
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
         )}
         {incomplete && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -159,9 +169,7 @@ export default function PharmaPage() {
           </div>
         )}
 
-        {tab === "expiry" && lots && (
-          <ExpiryTab lots={lots.records} day={day} onHand={onHand} />
-        )}
+        {tab === "expiry" && lots && <ExpiryTab lots={lots.records} day={day} onHand={onHand} />}
         {tab === "qa" && lots && (
           <QaTab lots={lots.records} acting={acting} onAct={(id, t) => void act(id, t)} />
         )}
@@ -207,7 +215,10 @@ function ExpiryTab({
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={r.bucket} className={`border-b border-line ${r.bucket === "expired" && r.lots > 0 ? "text-brand-700" : ""}`}>
+            <tr
+              key={r.bucket}
+              className={`border-b border-line ${r.bucket === "expired" && r.lots > 0 ? "text-brand-700" : ""}`}
+            >
               <td className="py-2">{expiryBucketLabel(r.bucket)}</td>
               <td className="py-2 text-right">{n(r.lots)}</td>
               <td className="py-2 text-right">{n(r.released)}</td>
@@ -218,9 +229,13 @@ function ExpiryTab({
         </tbody>
       </table>
       {unreadable > 0 && (
-        <p className="mt-3 text-xs text-ink-faint">{tr("pharma.unreadableExpiry", { count: unreadable })}</p>
+        <p className="mt-3 text-xs text-ink-faint">
+          {tr("pharma.unreadableExpiry", { count: unreadable })}
+        </p>
       )}
-      {onHand === null && <p className="mt-3 text-xs text-ink-faint">{tr("pharma.balancesUnread")}</p>}
+      {onHand === null && (
+        <p className="mt-3 text-xs text-ink-faint">{tr("pharma.balancesUnread")}</p>
+      )}
       <p className="mt-4 text-sm">
         <Link className="text-brand-700 underline" href={`/e/${PHARMA_LOT_SLUG}`}>
           {tr("pharma.allBatches")}
@@ -245,9 +260,7 @@ function QaTab({
   }
   return (
     <div>
-      <p className="mb-4 text-sm text-ink-muted">
-        {tr("pharma.qaIntro")}
-      </p>
+      <p className="mb-4 text-sm text-ink-muted">{tr("pharma.qaIntro")}</p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-line text-left text-xs uppercase tracking-wide text-ink-faint">
@@ -263,7 +276,10 @@ function QaTab({
             return (
               <tr key={id} className="border-b border-line">
                 <td className="py-2">
-                  <Link className="text-brand-700 underline" href={`/e/${PHARMA_LOT_SLUG}/${encodeURIComponent(id)}`}>
+                  <Link
+                    className="text-brand-700 underline"
+                    href={`/e/${PHARMA_LOT_SLUG}/${encodeURIComponent(id)}`}
+                  >
                     {str(l, "lot_number") || id}
                   </Link>
                 </td>
@@ -311,7 +327,8 @@ function RecallsTab({
   recallLots: ReadonlyMap<string, readonly string[]>;
   onHand: ReadonlyMap<string, bigint> | null;
 }) {
-  if (recalls.length === 0) return <p className="text-sm text-ink-muted">{tr("pharma.noRecall")}</p>;
+  if (recalls.length === 0)
+    return <p className="text-sm text-ink-muted">{tr("pharma.noRecall")}</p>;
   return (
     <div className="space-y-6">
       {recalls.map((r) => {
@@ -321,26 +338,39 @@ function RecallsTab({
         return (
           <div key={id} className="rounded-xl border border-line p-4">
             <div className="mb-2 flex items-baseline gap-3">
-              <Link className="font-semibold text-brand-700 underline" href={`/e/${RECALL_SLUG}/${encodeURIComponent(id)}`}>
+              <Link
+                className="font-semibold text-brand-700 underline"
+                href={`/e/${RECALL_SLUG}/${encodeURIComponent(id)}`}
+              >
                 {str(r, "recall_number") || id}
               </Link>
               <span className="text-xs text-ink-faint">{valueText(recallEntity, r, "state")}</span>
-              <span className="text-xs text-ink-faint">{valueText(recallEntity, r, "recall_class")}</span>
+              <span className="text-xs text-ink-faint">
+                {valueText(recallEntity, r, "recall_class")}
+              </span>
             </div>
             <p className="mb-3 text-sm text-ink-muted">{str(r, "reason")}</p>
             {onHand !== null && recallLots.has(id) && (
               <p className="mb-2 text-sm">
-                {tr("pharma.recallHeld", { quantity: localizeDigits(unitsHeld(recallLots.get(id) ?? [], onHand)) })}
+                {tr("pharma.recallHeld", {
+                  quantity: localizeDigits(unitsHeld(recallLots.get(id) ?? [], onHand)),
+                })}
               </p>
             )}
             {rows.length === 0 ? (
               <p className="text-sm text-ink-muted">
-                {str(r, "state") === "draft" ? tr("pharma.recallDraftNoImpacts") : tr("pharma.recallNoCustomer")}
+                {str(r, "state") === "draft"
+                  ? tr("pharma.recallDraftNoImpacts")
+                  : tr("pharma.recallNoCustomer")}
               </p>
             ) : (
               <>
                 <p className="mb-2 text-sm">
-                  {tr("pharma.recallSummary", { customers: s.customers, open: s.open, quantity: localizeDigits(s.quantity) })}
+                  {tr("pharma.recallSummary", {
+                    customers: s.customers,
+                    open: s.open,
+                    quantity: localizeDigits(s.quantity),
+                  })}
                 </p>
                 <table className="w-full text-sm">
                   <thead>

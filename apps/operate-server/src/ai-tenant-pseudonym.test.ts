@@ -1,8 +1,15 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { TenantPseudonymSchema, type CompletionChunk, type CompletionRequest } from "@crossengin/ai-providers";
-import { AnthropicProvider, type FetchLike as AnthropicFetch } from "@crossengin/ai-providers-anthropic";
+import {
+  TenantPseudonymSchema,
+  type CompletionChunk,
+  type CompletionRequest,
+} from "@crossengin/ai-providers";
+import {
+  AnthropicProvider,
+  type FetchLike as AnthropicFetch,
+} from "@crossengin/ai-providers-anthropic";
 import { LocalLlmProvider, type FetchLike as LocalFetch } from "@crossengin/ai-providers-local";
 import { OpenAiProvider, type FetchLike as OpenAiFetch } from "@crossengin/ai-providers-openai";
 import {
@@ -13,7 +20,11 @@ import {
 import { stripComments } from "@crossengin/testing/strategy";
 import { describe, expect, it } from "vitest";
 
-import { buildDesignDesigner, buildDesignProviderFromEnv, type DesignCompletionProvider } from "./ai-design.js";
+import {
+  buildDesignDesigner,
+  buildDesignProviderFromEnv,
+  type DesignCompletionProvider,
+} from "./ai-design.js";
 import {
   AI_TENANT_PSEUDONYM_MODES,
   AI_TENANT_PSEUDONYM_SECRET_VAR,
@@ -30,7 +41,10 @@ const TENANT_A = "0196f2a8-7c3b-7d4e-9a1b-2c3d4e5f6a7b";
 const TENANT_B = "0196f2a8-7c3b-7d4e-9a1b-2c3d4e5f6a7c";
 
 function keyed(): (tenantId: string) => string {
-  const source = resolveAiTenantPseudonymSource({ [AI_TENANT_PSEUDONYM_SECRET_VAR]: SECRET }, "keyed");
+  const source = resolveAiTenantPseudonymSource(
+    { [AI_TENANT_PSEUDONYM_SECRET_VAR]: SECRET },
+    "keyed",
+  );
   const fn = tenantPseudonymForOf(source);
   if (fn === null) throw new Error("expected a keyed source");
   return fn;
@@ -39,7 +53,9 @@ function keyed(): (tenantId: string) => string {
 describe("resolveAiTenantPseudonymSource", () => {
   it("is keyed by CURSOR_ENCRYPTION_SECRET", () => {
     expect(AI_TENANT_PSEUDONYM_SECRET_VAR).toBe("CURSOR_ENCRYPTION_SECRET");
-    expect(resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: SECRET }, "keyed").kind).toBe("keyed");
+    expect(resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: SECRET }, "keyed").kind).toBe(
+      "keyed",
+    );
   });
 
   it.each([
@@ -67,7 +83,9 @@ describe("resolveAiTenantPseudonymSource", () => {
   });
 
   it("does not parse the secret under off, so a weak one is the cursor sealer's refusal and not this", () => {
-    expect(resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: "too-short" }, "off").kind).toBe("off");
+    expect(
+      resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: "too-short" }, "off").kind,
+    ).toBe("off");
   });
 
   it("records only whether the secret is present under off, for the remedy", () => {
@@ -76,7 +94,10 @@ describe("resolveAiTenantPseudonymSource", () => {
       secretPresent: true,
     });
     for (const env of [{}, { CURSOR_ENCRYPTION_SECRET: "  " }]) {
-      expect(resolveAiTenantPseudonymSource(env, "off")).toEqual({ kind: "off", secretPresent: false });
+      expect(resolveAiTenantPseudonymSource(env, "off")).toEqual({
+        kind: "off",
+        secretPresent: false,
+      });
     }
   });
 
@@ -122,18 +143,28 @@ describe("formatAiTenantPseudonym", () => {
 
   it.each([
     ["vendor", VENDOR],
-    ["self-hosted", { providerLabel: "local/qwen2.5:14b", endpoint: "self_hosted", pseudonymField: "user" } as const],
-  ])("says keyed at info on a %s provider, naming the variable and never the secret or a pseudonym", (_l, provider) => {
-    const out = formatAiTenantPseudonym(
-      resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: SECRET }, "keyed"),
-      provider,
-    );
-    expect(out.level).toBe("info");
-    expect(out.line).toContain("keyed");
-    expect(out.line).toContain("CURSOR_ENCRYPTION_SECRET");
-    expect(out.line).not.toContain(SECRET);
-    expect(out.line).not.toMatch(/ctp_[0-9a-f]{32}/);
-  });
+    [
+      "self-hosted",
+      {
+        providerLabel: "local/qwen2.5:14b",
+        endpoint: "self_hosted",
+        pseudonymField: "user",
+      } as const,
+    ],
+  ])(
+    "says keyed at info on a %s provider, naming the variable and never the secret or a pseudonym",
+    (_l, provider) => {
+      const out = formatAiTenantPseudonym(
+        resolveAiTenantPseudonymSource({ CURSOR_ENCRYPTION_SECRET: SECRET }, "keyed"),
+        provider,
+      );
+      expect(out.level).toBe("info");
+      expect(out.line).toContain("keyed");
+      expect(out.line).toContain("CURSOR_ENCRYPTION_SECRET");
+      expect(out.line).not.toContain(SECRET);
+      expect(out.line).not.toMatch(/ctp_[0-9a-f]{32}/);
+    },
+  );
 
   it("warns when absent on a vendor, naming the key-wide consequence", () => {
     const out = formatAiTenantPseudonym({ kind: "absent" }, VENDOR);
@@ -184,11 +215,14 @@ describe("formatAiTenantPseudonym names the field and the off arm (ADR-0461)", (
   );
 
   it("says off on a vendor at warn, with the flag as the cause and no instruction to set the secret", () => {
-    const out = formatAiTenantPseudonym({ kind: "off", secretPresent: true }, {
-      providerLabel: "openai/gpt-4o",
-      endpoint: "vendor",
-      pseudonymField: "safety_identifier",
-    });
+    const out = formatAiTenantPseudonym(
+      { kind: "off", secretPresent: true },
+      {
+        providerLabel: "openai/gpt-4o",
+        endpoint: "vendor",
+        pseudonymField: "safety_identifier",
+      },
+    );
     expect(out.level).toBe("warn");
     expect(out.line).toContain("tenant pseudonym: off");
     expect(out.line).toContain("--ai-tenant-pseudonym off");
@@ -201,33 +235,44 @@ describe("formatAiTenantPseudonym names the field and the off arm (ADR-0461)", (
 
   it("says off with the secret unset names both steps of the remedy, since dropping the flag alone sends nothing", () => {
     for (const endpoint of ["vendor", "unknown"] as const) {
-      const out = formatAiTenantPseudonym({ kind: "off", secretPresent: false }, {
-        providerLabel: "openai/gpt-4o",
-        endpoint,
-        pseudonymField: "user",
-      });
-      expect(out.line).toMatch(/[Dd]rop --ai-tenant-pseudonym off and set CURSOR_ENCRYPTION_SECRET/);
+      const out = formatAiTenantPseudonym(
+        { kind: "off", secretPresent: false },
+        {
+          providerLabel: "openai/gpt-4o",
+          endpoint,
+          pseudonymField: "user",
+        },
+      );
+      expect(out.line).toMatch(
+        /[Dd]rop --ai-tenant-pseudonym off and set CURSOR_ENCRYPTION_SECRET/,
+      );
       expect(out.line).toContain("it is also unset");
       expect(out.line).not.toContain("still seals list cursors");
     }
   });
 
   it("says off at info on a self-hosted model, which has no vendor to attribute to", () => {
-    const out = formatAiTenantPseudonym({ kind: "off", secretPresent: true }, {
-      providerLabel: "local/qwen2.5:14b",
-      endpoint: "self_hosted",
-      pseudonymField: "user",
-    });
+    const out = formatAiTenantPseudonym(
+      { kind: "off", secretPresent: true },
+      {
+        providerLabel: "local/qwen2.5:14b",
+        endpoint: "self_hosted",
+        pseudonymField: "user",
+      },
+    );
     expect(out.level).toBe("info");
     expect(out.line).toContain("None is needed");
   });
 
   it("says off conditionally on a custom base URL, naming the flag as the remedy", () => {
-    const out = formatAiTenantPseudonym({ kind: "off", secretPresent: true }, {
-      providerLabel: "openai/qwen2.5:14b",
-      endpoint: "unknown",
-      pseudonymField: "user",
-    });
+    const out = formatAiTenantPseudonym(
+      { kind: "off", secretPresent: true },
+      {
+        providerLabel: "openai/qwen2.5:14b",
+        endpoint: "unknown",
+        pseudonymField: "user",
+      },
+    );
     expect(out.level).toBe("warn");
     expect(out.line).toContain("drop --ai-tenant-pseudonym off");
   });
@@ -238,7 +283,11 @@ describe("buildDesignProviderFromEnv's pseudonymField, which the boot line names
     ["the local arm", { LOCAL_LLM_BASE_URL: "http://ollama:11434/v1" }, "user"],
     ["the Anthropic arm", { ANTHROPIC_API_KEY: "sk-ant-test" }, "metadata.user_id"],
     ["api.openai.com", { OPENAI_API_KEY: "sk-test" }, "safety_identifier"],
-    ["an OpenAI custom base URL", { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://vllm:8000/v1" }, "user"],
+    [
+      "an OpenAI custom base URL",
+      { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://vllm:8000/v1" },
+      "user",
+    ],
   ])("answers %s as %s", (_l, env, field) => {
     expect(buildDesignProviderFromEnv(env)?.pseudonymField).toBe(field);
   });
@@ -249,7 +298,11 @@ describe("buildDesignProviderFromEnv's endpoint, which the boot line's consequen
     ["the local arm", { LOCAL_LLM_BASE_URL: "http://ollama:11434/v1" }, "self_hosted"],
     ["the Anthropic arm", { ANTHROPIC_API_KEY: "sk-ant-test" }, "vendor"],
     ["api.openai.com", { OPENAI_API_KEY: "sk-test" }, "vendor"],
-    ["an OpenAI custom base URL", { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://vllm:8000/v1" }, "unknown"],
+    [
+      "an OpenAI custom base URL",
+      { OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: "http://vllm:8000/v1" },
+      "unknown",
+    ],
   ])("answers %s as %s", (_l, env, endpoint) => {
     expect(buildDesignProviderFromEnv(env)?.endpoint).toBe(endpoint);
   });
@@ -258,11 +311,17 @@ describe("buildDesignProviderFromEnv's endpoint, which the boot line's consequen
     ["OPENAI_BASE_URL naming api.openai.com", "https://api.openai.com"],
     ["the same with a trailing slash and other case", "HTTPS://API.OPENAI.COM/"],
     ["OpenAI's regional host", "https://eu.api.openai.com"],
-  ])("classes %s as vendor and sends safety_identifier: one predicate for both (ADR-0461)", (_l, base) => {
-    const built = buildDesignProviderFromEnv({ OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: base });
-    expect(built?.endpoint).toBe("vendor");
-    expect(built?.pseudonymField).toBe("safety_identifier");
-  });
+  ])(
+    "classes %s as vendor and sends safety_identifier: one predicate for both (ADR-0461)",
+    (_l, base) => {
+      const built = buildDesignProviderFromEnv({
+        OPENAI_API_KEY: "sk-test",
+        OPENAI_BASE_URL: base,
+      });
+      expect(built?.endpoint).toBe("vendor");
+      expect(built?.pseudonymField).toBe("safety_identifier");
+    },
+  );
 });
 
 function capturing(): { provider: DesignCompletionProvider; requests: CompletionRequest[] } {
@@ -314,10 +373,33 @@ function refusingFetch(bodies: string[]): AnyFetch {
 }
 
 describe.each([
-  ["anthropic", (fetch: AnyFetch) => new AnthropicProvider({ apiKey: "k", defaultModel: "claude-sonnet-4-6", fetch }), (b: Record<string, unknown>) => (b["metadata"] as { user_id?: unknown } | undefined)?.user_id],
-  ["openai (api.openai.com)", (fetch: AnyFetch) => new OpenAiProvider({ apiKey: "k", defaultModel: "gpt-4o", fetch }), (b: Record<string, unknown>) => b["safety_identifier"]],
-  ["openai (custom base URL)", (fetch: AnyFetch) => new OpenAiProvider({ apiKey: "k", defaultModel: "gpt-4o", baseUrl: "http://vllm:8000", fetch }), (b: Record<string, unknown>) => b["user"]],
-  ["local", (fetch: AnyFetch) => new LocalLlmProvider({ fetch }), (b: Record<string, unknown>) => b["user"]],
+  [
+    "anthropic",
+    (fetch: AnyFetch) =>
+      new AnthropicProvider({ apiKey: "k", defaultModel: "claude-sonnet-4-6", fetch }),
+    (b: Record<string, unknown>) => (b["metadata"] as { user_id?: unknown } | undefined)?.user_id,
+  ],
+  [
+    "openai (api.openai.com)",
+    (fetch: AnyFetch) => new OpenAiProvider({ apiKey: "k", defaultModel: "gpt-4o", fetch }),
+    (b: Record<string, unknown>) => b["safety_identifier"],
+  ],
+  [
+    "openai (custom base URL)",
+    (fetch: AnyFetch) =>
+      new OpenAiProvider({
+        apiKey: "k",
+        defaultModel: "gpt-4o",
+        baseUrl: "http://vllm:8000",
+        fetch,
+      }),
+    (b: Record<string, unknown>) => b["user"],
+  ],
+  [
+    "local",
+    (fetch: AnyFetch) => new LocalLlmProvider({ fetch }),
+    (b: Record<string, unknown>) => b["user"],
+  ],
 ] as const)("the %s wire", (_name, make, field) => {
   it("carries the derived pseudonym and never the tenant id", async () => {
     const bodies: string[] = [];
@@ -361,9 +443,11 @@ describe("serve() wires the source into the designer and reports it (text fence)
   it("passes the resolved source, not null and not a literal", () => {
     expect(start).toBeGreaterThan(0);
     expect(call).toContain("tenantPseudonymFor: tenantPseudonymForOf(aiTenantPseudonym)");
-    const resolve = "resolveAiTenantPseudonymSource(process.env, options.aiTenantPseudonym)";
-    expect(src.indexOf(resolve)).toBeGreaterThan(0);
-    expect(src.indexOf(resolve)).toBeLessThan(start);
+    const resolve =
+      /resolveAiTenantPseudonymSource\(\s*process\.env,\s*options\.aiTenantPseudonym,?\s*\)/;
+    const resolvedAt = src.search(resolve);
+    expect(resolvedAt).toBeGreaterThan(0);
+    expect(resolvedAt).toBeLessThan(start);
   });
 
   it("says the source at boot", () => {

@@ -386,9 +386,10 @@ describe("securitySchemeObjectDefects fires", () => {
   });
 
   it("reports an http doc carrying a field only `apiKey` permits", () => {
-    expect(
-      securitySchemeObjectDefects({ ...bearer, in: "header", name: API_KEY_HEADER }),
-    ).toEqual(["field_not_permitted_for_http:in", "field_not_permitted_for_http:name"]);
+    expect(securitySchemeObjectDefects({ ...bearer, in: "header", name: API_KEY_HEADER })).toEqual([
+      "field_not_permitted_for_http:in",
+      "field_not_permitted_for_http:name",
+    ]);
   });
 
   it("reports an empty description", () => {

@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { LIST_FILTER_OPS, consoleListHref, describeListFilter, listFilterField } from "./record-query";
+import {
+  LIST_FILTER_OPS,
+  consoleListHref,
+  describeListFilter,
+  listFilterField,
+} from "./record-query";
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -40,9 +45,15 @@ describe("consoleListHref", () => {
         sort: { field: "due_date", order: "desc" },
         search: null,
       }),
-    ).toBe("/e/invoices?fl_state%5Bin%5D=sent%2Coverdue&fl_due_date%5Blt%5D=2026-09-14&sort=due_date&order=desc");
-    expect(consoleListHref({ slug: "accounts", filters: [], sort: null, search: "acme" })).toBe("/e/accounts?q=acme");
-    expect(consoleListHref({ slug: "accounts", filters: [], sort: null, search: null })).toBe("/e/accounts");
+    ).toBe(
+      "/e/invoices?fl_state%5Bin%5D=sent%2Coverdue&fl_due_date%5Blt%5D=2026-09-14&sort=due_date&order=desc",
+    );
+    expect(consoleListHref({ slug: "accounts", filters: [], sort: null, search: "acme" })).toBe(
+      "/e/accounts?q=acme",
+    );
+    expect(consoleListHref({ slug: "accounts", filters: [], sort: null, search: null })).toBe(
+      "/e/accounts",
+    );
   });
 
   it("round-trips through the list page's own reading of the URL", () => {
@@ -61,8 +72,12 @@ describe("consoleListHref", () => {
 describe("describeListFilter", () => {
   it("words a chip from the key, value and the field's label", () => {
     const label = (f: string): string => f.replace(/_/g, " ");
-    expect(describeListFilter("due_date[lt]", "2026-09-14", label)).toBe("due date is less than / before 2026-09-14");
-    expect(describeListFilter("state[in]", "sent,overdue", label)).toBe("state is one of sent, overdue");
+    expect(describeListFilter("due_date[lt]", "2026-09-14", label)).toBe(
+      "due date is less than / before 2026-09-14",
+    );
+    expect(describeListFilter("state[in]", "sent,overdue", label)).toBe(
+      "state is one of sent, overdue",
+    );
     expect(describeListFilter("state", "draft", label)).toBe("state is draft");
   });
 });

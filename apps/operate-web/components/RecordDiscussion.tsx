@@ -29,7 +29,8 @@ export function RecordDiscussion({ entity, recordId }: { entity: string; recordI
       })
       .catch((err: unknown) => {
         // Not mounted (404 for the route) or not for this credential: no panel, not an error page.
-        if (err instanceof ApiError && (err.status === 404 || err.status === 403)) setState("hidden");
+        if (err instanceof ApiError && (err.status === 404 || err.status === 403))
+          setState("hidden");
         else {
           setError(failureSentence(err));
           setState("ready");
@@ -50,7 +51,10 @@ export function RecordDiscussion({ entity, recordId }: { entity: string; recordI
         <h2 className="text-sm font-semibold text-ink">{tr("teamChat.discussion")}</h2>
         <span className="text-xs text-ink-muted">{tr("teamChat.discussionHint")}</span>
         {channel !== null && (
-          <Link href={`/chat?channel=${channel.id}`} className="ms-auto text-xs font-medium text-brand-700 hover:underline">
+          <Link
+            href={`/chat?channel=${channel.id}`}
+            className="ms-auto text-xs font-medium text-brand-700 hover:underline"
+          >
             {tr("teamChat.openInChat")}
           </Link>
         )}

@@ -4,7 +4,18 @@ const AUDITABLE = ["auditable"] as const;
 
 export const CITIZEN_ENTITY: Entity = {
   name: "Citizen",
-  erasure: { action: "anonymise", reason: "Cases and fee-bearing permits stay on file, so the citizen record stays and every identifying field is replaced.", anonymiseFields: ["full_name", "national_id", "contact_email", "contact_phone", "mailing_address"] },
+  erasure: {
+    action: "anonymise",
+    reason:
+      "Cases and fee-bearing permits stay on file, so the citizen record stays and every identifying field is replaced.",
+    anonymiseFields: [
+      "full_name",
+      "national_id",
+      "contact_email",
+      "contact_phone",
+      "mailing_address",
+    ],
+  },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -45,7 +56,12 @@ export const CITIZEN_ENTITY: Entity = {
 
 export const CASE_ENTITY: Entity = {
   name: "Case",
-  erasure: { action: "anonymise", reason: "A case stays on file with its anonymised citizen; the summary, which describes the person, is replaced.", anonymiseFields: ["summary"] },
+  erasure: {
+    action: "anonymise",
+    reason:
+      "A case stays on file with its anonymised citizen; the summary, which describes the person, is replaced.",
+    anonymiseFields: ["summary"],
+  },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -89,7 +105,12 @@ export const CASE_ENTITY: Entity = {
 
 export const PERMIT_ENTITY: Entity = {
   name: "Permit",
-  erasure: { action: "retain", reason: "A permit records a fee paid, which is a financial record kept for the statutory period.", obligation: "financial_transactions_7y" },
+  erasure: {
+    action: "retain",
+    reason:
+      "A permit records a fee paid, which is a financial record kept for the statutory period.",
+    obligation: "financial_transactions_7y",
+  },
   traits: [...AUDITABLE],
   fields: [
     {

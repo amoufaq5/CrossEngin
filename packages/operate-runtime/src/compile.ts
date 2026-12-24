@@ -52,7 +52,14 @@ import { approvalContentFromManifest } from "./maker-checker.js";
 import { resolveManifestScopedEffects } from "./manifest-scoped-effect.js";
 import { buildSystemEntityAccess, type SystemEntityAccess } from "./system-writer.js";
 import type { CursorSealer } from "./cursor-seal.js";
-import { manifestRouteSpecs, routeFromSpec, slugAliasMap, slugAliasRoutes, type RouteAction, type RouteSpec } from "./operations.js";
+import {
+  manifestRouteSpecs,
+  routeFromSpec,
+  slugAliasMap,
+  slugAliasRoutes,
+  type RouteAction,
+  type RouteSpec,
+} from "./operations.js";
 import {
   associationCountRouteFromSpec,
   associationRouteFromSpec,
@@ -69,7 +76,11 @@ import { debitNoteReferenceGuard } from "./debit-notes.js";
 import { precedingInvoiceGuard } from "./preceding-invoices.js";
 import { buildValidationPlans } from "./validation.js";
 import { sequenceFieldPlans, type SequenceAllocator, type SequenceFieldPlan } from "./sequences.js";
-import { planHasSettingsDefaults, settingsDefaultPlan, type SettingsDefaultPlan } from "./settings-defaults.js";
+import {
+  planHasSettingsDefaults,
+  settingsDefaultPlan,
+  type SettingsDefaultPlan,
+} from "./settings-defaults.js";
 import {
   journalPostingGuard,
   currencyPrecisionGuard,
@@ -101,7 +112,11 @@ import {
   paymentFeeGuard,
   paymentFeeWired,
 } from "./bank-line-match.js";
-import { correctionHints, lockedDocumentGuardsFor, STATE_LOCKED_ENTITIES } from "./locked-documents.js";
+import {
+  correctionHints,
+  lockedDocumentGuardsFor,
+  STATE_LOCKED_ENTITIES,
+} from "./locked-documents.js";
 import { periodClosedAtStampEffect, periodClosedAtWiring } from "./period-stamps.js";
 import {
   bookingRateStampEffect,
@@ -145,8 +160,16 @@ import {
   type InventoryConfig,
 } from "./inventory.js";
 import { custodyLocationGuard, stockMovementTraceGuard, stockTraceShape } from "./stock-trace.js";
-import { pharmaDistributionEffects, pharmaDistributionGuards, pharmaDistributionWired } from "./pharma-distribution.js";
-import { pharmaLotBalanceEffect, pharmaLotBalanceWired, pharmaStockLevelGuard } from "./pharma-lot-balance.js";
+import {
+  pharmaDistributionEffects,
+  pharmaDistributionGuards,
+  pharmaDistributionWired,
+} from "./pharma-distribution.js";
+import {
+  pharmaLotBalanceEffect,
+  pharmaLotBalanceWired,
+  pharmaStockLevelGuard,
+} from "./pharma-lot-balance.js";
 import {
   buildPharmaLotBalanceRebuildHandler,
   buildPharmaLotBalanceReconcileHandler,
@@ -155,9 +178,23 @@ import {
   PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID,
   PHARMA_LOT_BALANCE_RECONCILE_PATH_SEGMENTS,
 } from "./pharma-lot-balance-handler.js";
-import { buildPharmaScanHandler, PHARMA_SCAN_OPERATION_ID, PHARMA_SCAN_PATH_SEGMENTS } from "./pharma-scan-handler.js";
-import { pharmaSerialisationEffects, pharmaSerialisationGuards, pharmaSerialisationStamps, pharmaSerialisationWired } from "./pharma-serialisation.js";
-import { pharmaAggregationEffects, pharmaAggregationGuards, pharmaAggregationStamps, pharmaAggregationWired } from "./pharma-aggregation.js";
+import {
+  buildPharmaScanHandler,
+  PHARMA_SCAN_OPERATION_ID,
+  PHARMA_SCAN_PATH_SEGMENTS,
+} from "./pharma-scan-handler.js";
+import {
+  pharmaSerialisationEffects,
+  pharmaSerialisationGuards,
+  pharmaSerialisationStamps,
+  pharmaSerialisationWired,
+} from "./pharma-serialisation.js";
+import {
+  pharmaAggregationEffects,
+  pharmaAggregationGuards,
+  pharmaAggregationStamps,
+  pharmaAggregationWired,
+} from "./pharma-aggregation.js";
 import {
   PV_EFFECT_STAMPS,
   pharmacovigilanceEffects,
@@ -165,7 +202,12 @@ import {
   pharmacovigilanceWired,
 } from "./pharmacovigilance.js";
 import { buildPvIcsrHandler, PV_ICSR_OPERATION_ID } from "./pv-icsr.js";
-import { RECRUITING_EFFECT_STAMPS, recruitingEffects, recruitingGuards, recruitingWired } from "./recruiting.js";
+import {
+  RECRUITING_EFFECT_STAMPS,
+  recruitingEffects,
+  recruitingGuards,
+  recruitingWired,
+} from "./recruiting.js";
 import {
   PAYROLL_ACCOUNT_SETTINGS,
   PAYROLL_EFFECT_STAMPS,
@@ -213,17 +255,17 @@ import type { SettingsStore, TenantSettings } from "./settings.js";
 import { transactionSettingsScope, type TransactionSettingsScope } from "./settings-snapshot.js";
 import { withEntityUnitOfWork, type EntityUnitOfWork } from "./unit-of-work.js";
 import type { TaxDeterminationConfig } from "./tax-determination.js";
-import { TAX_RETURN_REMITTANCE_FIELDS, taxRemittanceWiring, type TaxRemittanceWiring } from "./tax-remittance.js";
+import {
+  TAX_RETURN_REMITTANCE_FIELDS,
+  taxRemittanceWiring,
+  type TaxRemittanceWiring,
+} from "./tax-remittance.js";
 import { operationId, type CrudOperation } from "./slugs.js";
 import type { EntityStore } from "./store.js";
 import { temporalFieldIndexFromManifest, withDatetimeWireType } from "./datetime-store.js";
 import { decimalFieldIndexFromManifest, withDecimalWireType } from "./decimal-store.js";
 import { listValueTypesForManifest, withListValueTypes } from "./list-value-types.js";
-import {
-  buildUiSchema,
-  buildUiSchemaHandler,
-  type UiUserIdentityResolver,
-} from "./ui-schema.js";
+import { buildUiSchema, buildUiSchemaHandler, type UiUserIdentityResolver } from "./ui-schema.js";
 import { buildClassifiedFieldIndex, type WriteMaskMode } from "./write-mask.js";
 import type { EntityWriteAuditor } from "./entity-audit.js";
 import { buildWriteSurfaces, type EffectStamp, type WriteSurface } from "./write-surface.js";
@@ -257,7 +299,11 @@ import {
   type SubjectAccessRequestRoute,
 } from "./subject-access-requests.js";
 import { auditPersonalFieldIndex } from "./subject-erasure.js";
-import { buildRecordQuerySurface, recordQueryCatalog, type RecordQuerySurface } from "./record-query.js";
+import {
+  buildRecordQuerySurface,
+  recordQueryCatalog,
+  type RecordQuerySurface,
+} from "./record-query.js";
 import {
   buildUnusualEntriesHandler,
   buildUnusualEntriesScan,
@@ -672,11 +718,17 @@ function defaultWriteGuards(
   }
   if (names.has("Currency")) guards.push(currencyPrecisionGuard());
   // A debit note names the invoice it adjusts (ADR-0539), wherever the manifest declares one.
-  if (declaresField(manifest, "Invoice", "debit_note_of") && declaresField(manifest, "Invoice", "document_type")) {
+  if (
+    declaresField(manifest, "Invoice", "debit_note_of") &&
+    declaresField(manifest, "Invoice", "document_type")
+  ) {
     guards.push(debitNoteReferenceGuard());
   }
   // An ordinary invoice may name the invoice it follows (ADR-0556), the UAE further charge's link.
-  if (declaresField(manifest, "Invoice", "preceding_invoice_id") && declaresField(manifest, "Invoice", "document_type")) {
+  if (
+    declaresField(manifest, "Invoice", "preceding_invoice_id") &&
+    declaresField(manifest, "Invoice", "document_type")
+  ) {
     guards.push(precedingInvoiceGuard());
   }
   // Every money amount a client writes is a whole minor unit of its own currency (ADR-0528), now
@@ -687,7 +739,10 @@ function defaultWriteGuards(
       moneyMinorUnitGuard({
         index: moneyIndex,
         ...(settingsStore !== undefined
-          ? { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency }
+          ? {
+              resolveFunctionalCurrency: async (tenantId: string) =>
+                (await settingsStore.get(tenantId)).defaults?.currency,
+            }
           : {}),
       }),
     );
@@ -701,7 +756,10 @@ function defaultWriteGuards(
         ...(postingPeriodsOf(manifest) !== undefined ? { postingPeriods: {} } : {}),
         // The functional currency's minor unit is the tolerance a converted line is held to (ADR-0528).
         ...(settingsStore !== undefined
-          ? { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency }
+          ? {
+              resolveFunctionalCurrency: async (tenantId: string) =>
+                (await settingsStore.get(tenantId)).defaults?.currency,
+            }
           : {}),
       }),
       // With no lifecycle the guard's own default stands: its `posted → reversed` plain update is the
@@ -709,7 +767,9 @@ function defaultWriteGuards(
       postedEntryImmutabilityGuard(
         {},
         hasLifecycle(manifest, "JournalEntry")
-          ? correctionHints(manifest, "JournalEntry", ["posted", "reversed"], { reverse: "reverse it instead" })
+          ? correctionHints(manifest, "JournalEntry", ["posted", "reversed"], {
+              reverse: "reverse it instead",
+            })
           : undefined,
       ),
     );
@@ -791,9 +851,13 @@ function defaultWriteGuards(
       // `mark_paid` through with nothing paid by typing the withholding equal to the total.
       const { withholdingField, ...rest } = doc;
       const withholding =
-        withholdingField !== undefined && isStamped(stamps, doc.entity, withholdingField) ? { withholdingField } : {};
+        withholdingField !== undefined && isStamped(stamps, doc.entity, withholdingField)
+          ? { withholdingField }
+          : {};
       const config = { ...rest, ...withholding };
-      guards.push(settlementCoverageGuard(stateField === null ? config : { ...config, stateField }));
+      guards.push(
+        settlementCoverageGuard(stateField === null ? config : { ...config, stateField }),
+      );
     }
   }
   // Stock: the movement ledger is append-only, a posted goods receipt is locked (it may only be
@@ -808,7 +872,8 @@ function defaultWriteGuards(
   // witness; and one active custody location per employee. Each group only where the manifest has
   // its fields, so a tenant's own manifest without them is not refused over them.
   const trace = stockTraceShape(manifest);
-  if (inventory.ledger && (trace.tracking || trace.pairing || trace.samples)) guards.push(stockMovementTraceGuard(trace));
+  if (inventory.ledger && (trace.tracking || trace.pairing || trace.samples))
+    guards.push(stockMovementTraceGuard(trace));
   if (trace.custody) guards.push(custodyLocationGuard());
   if (inventory.goodsReceipt) {
     guards.push(
@@ -828,7 +893,12 @@ function defaultWriteGuards(
     );
   }
   if (inventory.billMatch) {
-    guards.push(threeWayMatchGuard({ ...inventoryConfigFor(settingsStore), receiptsCreditGrni: inventory.goodsReceipt }));
+    guards.push(
+      threeWayMatchGuard({
+        ...inventoryConfigFor(settingsStore),
+        receiptsCreditGrni: inventory.goodsReceipt,
+      }),
+    );
   }
   // ── pack-erp-pharma (ADR-0533) ── Good Distribution Practice over the pack's companions: last, so
   // a write the core rules refuse (a locked document, a movement with no lot) answers that first.
@@ -836,16 +906,21 @@ function defaultWriteGuards(
     // ADR-0542: where the manifest keeps the stored batch balance, the guards read it, and a stock
     // level set by hand for a pharmaceutical item — the one batchless path left — is refused.
     const storedLotBalances = pharmaLotBalanceWired(manifest);
-    guards.push(...pharmaDistributionGuards({ ...(clock !== undefined ? { clock } : {}), storedLotBalances }));
+    guards.push(
+      ...pharmaDistributionGuards({ ...(clock !== undefined ? { clock } : {}), storedLotBalances }),
+    );
     if (storedLotBalances) guards.push(pharmaStockLevelGuard());
   }
   // Pack serialisation (ADR-0543): which packs, after ADR-0533 has decided which batch.
-  if (pharmaSerialisationWired(manifest)) guards.push(...pharmaSerialisationGuards(clock !== undefined ? { clock } : {}));
+  if (pharmaSerialisationWired(manifest))
+    guards.push(...pharmaSerialisationGuards(clock !== undefined ? { clock } : {}));
   // SSCC cases and pallets (ADR-0549): packing, stacking and loading a unit onto a shipment.
-  if (pharmaAggregationWired(manifest)) guards.push(...pharmaAggregationGuards(clock !== undefined ? { clock } : {}));
+  if (pharmaAggregationWired(manifest))
+    guards.push(...pharmaAggregationGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma ──
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ── deadlines, four eyes, lateness with a reason.
-  if (pharmacovigilanceWired(manifest)) guards.push(...pharmacovigilanceGuards(clock !== undefined ? { clock } : {}));
+  if (pharmacovigilanceWired(manifest))
+    guards.push(...pharmacovigilanceGuards(clock !== undefined ? { clock } : {}));
   // ── end pack-erp-pharma pharmacovigilance ──
   // ── recruiting (ADR-0564) ── one application per candidate per opening, open openings only,
   // readable screening rules, and the pool only with consent.
@@ -868,16 +943,23 @@ function inventoryConfigFor(settingsStore: SettingsStore | undefined): Inventory
         ...(f.inventoryAccountCode !== undefined ? { inventory: f.inventoryAccountCode } : {}),
         ...(f.cogsAccountCode !== undefined ? { cogs: f.cogsAccountCode } : {}),
         ...(f.grniAccountCode !== undefined ? { grni: f.grniAccountCode } : {}),
-        ...(f.inventoryVarianceAccountCode !== undefined ? { variance: f.inventoryVarianceAccountCode } : {}),
+        ...(f.inventoryVarianceAccountCode !== undefined
+          ? { variance: f.inventoryVarianceAccountCode }
+          : {}),
         ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
-        ...(f.sampleDisbursementAccountCode !== undefined ? { sampleDisbursement: f.sampleDisbursementAccountCode } : {}),
-        ...(f.inventoryWriteOffAccountCode !== undefined ? { writeOff: f.inventoryWriteOffAccountCode } : {}),
+        ...(f.sampleDisbursementAccountCode !== undefined
+          ? { sampleDisbursement: f.sampleDisbursementAccountCode }
+          : {}),
+        ...(f.inventoryWriteOffAccountCode !== undefined
+          ? { writeOff: f.inventoryWriteOffAccountCode }
+          : {}),
         ...(f.openingBalanceEquityAccountCode !== undefined
           ? { openingBalanceEquity: f.openingBalanceEquityAccountCode }
           : {}),
       };
     },
-    resolvePolicy: async (tenantId) => inventoryPolicyFrom((await settingsStore.get(tenantId)).inventory),
+    resolvePolicy: async (tenantId) =>
+      inventoryPolicyFrom((await settingsStore.get(tenantId)).inventory),
   };
 }
 
@@ -919,7 +1001,9 @@ function postingPeriodsOf(manifest: Manifest): Record<string, never> | undefined
  * and by which direction, is stated once. Exported so a test can hold it against the allocation
  * guard's references in both directions.
  */
-export function paymentSettlementDocuments(manifest: Manifest): readonly SettlementCoverageConfig[] {
+export function paymentSettlementDocuments(
+  manifest: Manifest,
+): readonly SettlementCoverageConfig[] {
   const names = new Set((manifest.entities ?? []).map((e) => e.name));
   return names.has("Payment") ? settlementDocumentsFor(names) : [];
 }
@@ -929,7 +1013,10 @@ export function paymentSettlementDocuments(manifest: Manifest): readonly Settlem
  * settled. Membership is the filtered list's; the projection is `paymentSettlementSpecOf`'s, so the
  * spec has one spelling.
  */
-function settlementSpecIn(documents: readonly SettlementCoverageConfig[], entity: string): PaymentSettlementSpec | null {
+function settlementSpecIn(
+  documents: readonly SettlementCoverageConfig[],
+  entity: string,
+): PaymentSettlementSpec | null {
   return documents.some((d) => d.entity === entity) ? paymentSettlementSpecOf(entity) : null;
 }
 
@@ -962,30 +1049,47 @@ const SETTLEMENT_DOCUMENT_FACTS: Readonly<
     reopenState: "sent",
     fxSide: "ar",
     // The aging report's grouping (`creditNote` on its AR section), so the two agree.
-    fxCreditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of", creditedStates: ["void"] },
+    fxCreditNote: {
+      typeField: "document_type",
+      typeValue: "credit_note",
+      refField: "credit_note_of",
+      creditedStates: ["void"],
+    },
   },
   Bill: { settleableStates: ["approved", "overdue"], reopenState: "approved", fxSide: "ap" },
 };
 
 function settlementFactsOf(entity: string): (typeof SETTLEMENT_DOCUMENT_FACTS)[string] {
   const facts = SETTLEMENT_DOCUMENT_FACTS[entity];
-  if (facts === undefined) throw new Error(`SETTLEMENT_COVERAGE_DOCUMENTS declares ${entity}, which compile.ts has no settlement facts for`);
+  if (facts === undefined)
+    throw new Error(
+      `SETTLEMENT_COVERAGE_DOCUMENTS declares ${entity}, which compile.ts has no settlement facts for`,
+    );
   return facts;
 }
 
 function declaresField(manifest: Manifest, entityName: string, field: string): boolean {
   const entity = (manifest.entities ?? []).find((e) => e.name === entityName);
-  return entity !== undefined && resolvedFields(entity, manifest.traits ?? []).some((f) => f.name === field);
+  return (
+    entity !== undefined &&
+    resolvedFields(entity, manifest.traits ?? []).some((f) => f.name === field)
+  );
 }
 
 /** The entity's lifecycle as the manifest declares it, or null when it has none (ADR-0475). */
 function lifecycleOf(
   manifest: Manifest,
   entity: string,
-): { readonly states: readonly string[]; readonly transitions: readonly { readonly name: string; readonly to: string }[] } | null {
+): {
+  readonly states: readonly string[];
+  readonly transitions: readonly { readonly name: string; readonly to: string }[];
+} | null {
   for (const wf of Object.values(manifest.workflows ?? {})) {
     if (wf.kind !== "entityLifecycle" || wf.entity !== entity) continue;
-    return { states: wf.states.map((st) => st.name), transitions: wf.transitions.map((t) => ({ name: t.name, to: t.to })) };
+    return {
+      states: wf.states.map((st) => st.name),
+      transitions: wf.transitions.map((t) => ({ name: t.name, to: t.to })),
+    };
   }
   return null;
 }
@@ -1041,12 +1145,18 @@ function defaultWriteEffectsWithStamps(
   const codeResolver = <T>(pick: (f: NonNullable<TenantSettings["finance"]>) => T) =>
     settingsStore === undefined
       ? {}
-      : { resolveAccountCodes: async (tenantId: string) => pick((await settingsStore.get(tenantId)).finance ?? {}) };
+      : {
+          resolveAccountCodes: async (tenantId: string) =>
+            pick((await settingsStore.get(tenantId)).finance ?? {}),
+        };
   // The tenant's functional (reporting) currency, from defaults.currency.
   const functionalResolver =
     settingsStore === undefined
       ? {}
-      : { resolveFunctionalCurrency: async (tenantId: string) => (await settingsStore.get(tenantId)).defaults?.currency };
+      : {
+          resolveFunctionalCurrency: async (tenantId: string) =>
+            (await settingsStore.get(tenantId)).defaults?.currency,
+        };
   // Multi-currency booking-rate capture is possible only when the rate tables exist.
   const hasFx = names.has("Currency") && names.has("ExchangeRate");
   // Line-level tax codes drive a per-code recognition split only when TaxCode exists.
@@ -1117,7 +1227,9 @@ function defaultWriteEffectsWithStamps(
   // own stamped booking rate, else the rate on its date — and refused by name, for a tenant that has
   // declared its functional currency, when there is none.
   const postingFx = (dateField: string): { fx?: PostingFxConfig } =>
-    hasFx ? { fx: { dateField, bookingRateField: STAMPED_BOOKING_RATE_FIELD, ...functionalResolver } } : {};
+    hasFx
+      ? { fx: { dateField, bookingRateField: STAMPED_BOOKING_RATE_FIELD, ...functionalResolver } }
+      : {};
 
   if (names.has("JournalEntry") && names.has("JournalLine")) {
     effects.push(
@@ -1167,7 +1279,9 @@ function defaultWriteEffectsWithStamps(
                   withholdingAccountRef: "wht_receivable",
                   ...taxDetermination("sales", "issue_date"),
                 },
-                ...(invoiceWithholdingStamped ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+                ...(invoiceWithholdingStamped
+                  ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD }
+                  : {}),
                 ...jurisdictionResolver,
               }
             : {}),
@@ -1177,7 +1291,9 @@ function defaultWriteEffectsWithStamps(
             ...(f.arAccountCode !== undefined ? { control: f.arAccountCode } : {}),
             ...(f.revenueAccountCode !== undefined ? { net: f.revenueAccountCode } : {}),
             ...(f.taxPayableAccountCode !== undefined ? { tax: f.taxPayableAccountCode } : {}),
-            ...(f.whtReceivableAccountCode !== undefined ? { withholding: f.whtReceivableAccountCode } : {}),
+            ...(f.whtReceivableAccountCode !== undefined
+              ? { withholding: f.whtReceivableAccountCode }
+              : {}),
           })),
         }),
       );
@@ -1194,7 +1310,8 @@ function defaultWriteEffectsWithStamps(
           ...periodsOpt,
         }),
       );
-      if (invoiceWithholdingStamped) stamps.push({ entity: "Invoice", field: STAMPED_WITHHOLDING_FIELD });
+      if (invoiceWithholdingStamped)
+        stamps.push({ entity: "Invoice", field: STAMPED_WITHHOLDING_FIELD });
       // Capture the booking rate at issue so period-close revaluation is exact.
       if (hasFx) {
         effects.push(
@@ -1238,7 +1355,9 @@ function defaultWriteEffectsWithStamps(
                 withholdingAccountRef: "wht_payable",
                 ...taxDetermination("purchase", "bill_date"),
               },
-              ...(billWithholdingStamped ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+              ...(billWithholdingStamped
+                ? { stampWithholdingField: STAMPED_WITHHOLDING_FIELD }
+                : {}),
               ...jurisdictionResolver,
             }
           : {}),
@@ -1248,7 +1367,9 @@ function defaultWriteEffectsWithStamps(
           ...(f.apAccountCode !== undefined ? { control: f.apAccountCode } : {}),
           ...(f.expenseAccountCode !== undefined ? { net: f.expenseAccountCode } : {}),
           ...(f.taxInputAccountCode !== undefined ? { tax: f.taxInputAccountCode } : {}),
-          ...(f.whtPayableAccountCode !== undefined ? { withholding: f.whtPayableAccountCode } : {}),
+          ...(f.whtPayableAccountCode !== undefined
+            ? { withholding: f.whtPayableAccountCode }
+            : {}),
         })),
       }),
     );
@@ -1284,13 +1405,19 @@ function defaultWriteEffectsWithStamps(
   }
   // Payment-driven settlement (supports partial payments + realized FX gain/loss).
   const shareOpt = paymentBankLinesWired(manifest) ? { shareEntity: PAYMENT_BANK_LINE_ENTITY } : {};
-  const cashCodeResolver = codeResolver((f) => (f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {}));
+  const cashCodeResolver = codeResolver((f) =>
+    f.cashAccountCode !== undefined ? { cash: f.cashAccountCode } : {},
+  );
   if (names.has("Payment") && hasGl) {
     effects.push(
       paymentSettlementGlPostingEffect({
         ...postingFx("paid_at"),
         ...shareOpt,
-        settledDocuments: settlementDocuments.map((d) => ({ refField: d.refField, entity: d.entity, settledBy: d.settledBy })),
+        settledDocuments: settlementDocuments.map((d) => ({
+          refField: d.refField,
+          entity: d.entity,
+          settledBy: d.settledBy,
+        })),
         ...clockOpt,
         ...periodsOpt,
         ...codeResolver((f) => ({
@@ -1298,7 +1425,9 @@ function defaultWriteEffectsWithStamps(
           ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
           ...(f.apAccountCode !== undefined ? { ap: f.apAccountCode } : {}),
           ...(f.fxGainLossAccountCode !== undefined ? { fx: f.fxGainLossAccountCode } : {}),
-          ...(f.bankChargesAccountCode !== undefined ? { bankCharges: f.bankChargesAccountCode } : {}),
+          ...(f.bankChargesAccountCode !== undefined
+            ? { bankCharges: f.bankChargesAccountCode }
+            : {}),
           ...(f.expenseAccountCode !== undefined ? { expense: f.expenseAccountCode } : {}),
         })),
       }),
@@ -1343,7 +1472,8 @@ function defaultWriteEffectsWithStamps(
         reopenState: states.reopenState,
         // A refund re-opens a past-due document as overdue, where its lifecycle has the state and
         // the document a due date to compare; otherwise into `reopenState` as before (ADR-0475).
-        ...(lifecycleOf(manifest, doc.entity)?.states.includes("overdue") === true && declaresField(manifest, doc.entity, "due_date")
+        ...(lifecycleOf(manifest, doc.entity)?.states.includes("overdue") === true &&
+        declaresField(manifest, doc.entity, "due_date")
           ? { overdueState: "overdue", dueDateField: "due_date" }
           : {}),
         ...clockOpt,
@@ -1374,7 +1504,9 @@ function defaultWriteEffectsWithStamps(
         openStates: facts.settleableStates,
         payment: { refField: doc.refField, settledBy: doc.settledBy },
         side: facts.fxSide,
-        ...(withholdingStampedOf(doc.entity) ? { withholdingField: STAMPED_WITHHOLDING_FIELD } : {}),
+        ...(withholdingStampedOf(doc.entity)
+          ? { withholdingField: STAMPED_WITHHOLDING_FIELD }
+          : {}),
         ...(facts.fxCreditNote !== undefined ? { creditNote: facts.fxCreditNote } : {}),
       };
     });
@@ -1390,7 +1522,9 @@ function defaultWriteEffectsWithStamps(
         ...clockOpt,
         ...periodsOpt,
         ...codeResolver((f) => ({
-          ...(f.unrealizedFxGainLossAccountCode !== undefined ? { fx: f.unrealizedFxGainLossAccountCode } : {}),
+          ...(f.unrealizedFxGainLossAccountCode !== undefined
+            ? { fx: f.unrealizedFxGainLossAccountCode }
+            : {}),
           ...(f.arAccountCode !== undefined ? { ar: f.arAccountCode } : {}),
           ...(f.apAccountCode !== undefined ? { ap: f.apAccountCode } : {}),
         })),
@@ -1436,7 +1570,8 @@ function defaultWriteEffectsWithStamps(
   // the effect's, so a client cannot send them.
   if (inventoryOpeningWired(manifest)) {
     effects.push(inventoryOpeningBalanceEffect(inventoryConfig));
-    for (const field of INVENTORY_OPENING_STAMPED_FIELDS) stamps.push({ entity: INVENTORY_OPENING_ENTITY, field });
+    for (const field of INVENTORY_OPENING_STAMPED_FIELDS)
+      stamps.push({ entity: INVENTORY_OPENING_ENTITY, field });
   }
   if (inventory.goodsReceipt && hasGl) {
     effects.push(
@@ -1487,7 +1622,8 @@ function defaultWriteEffectsWithStamps(
       taxRemittanceReversalEffect(remittanceConfig),
       taxRemittanceStampClearEffect(remittanceConfig),
     );
-    for (const field of TAX_RETURN_REMITTANCE_FIELDS.stamps) stamps.push({ entity: "TaxReturn", field });
+    for (const field of TAX_RETURN_REMITTANCE_FIELDS.stamps)
+      stamps.push({ entity: "TaxReturn", field });
   }
   if (names.has("WhtCertificate") && hasGl) {
     effects.push(
@@ -1496,8 +1632,12 @@ function defaultWriteEffectsWithStamps(
         ...clockOpt,
         ...periodsOpt,
         ...codeResolver((f) => ({
-          ...(f.whtReceivableAccountCode !== undefined ? { whtReceivable: f.whtReceivableAccountCode } : {}),
-          ...(f.taxRecoverableAccountCode !== undefined ? { taxRecoverable: f.taxRecoverableAccountCode } : {}),
+          ...(f.whtReceivableAccountCode !== undefined
+            ? { whtReceivable: f.whtReceivableAccountCode }
+            : {}),
+          ...(f.taxRecoverableAccountCode !== undefined
+            ? { taxRecoverable: f.taxRecoverableAccountCode }
+            : {}),
         })),
       }),
       // A void certificate no longer evidences the credit, so voiding it reverses its clearing.
@@ -1539,14 +1679,22 @@ function defaultWriteEffectsWithStamps(
   // ── end pack-erp-pharma pharmacovigilance ──
   // ── recruiting (ADR-0564) ── screening a new application, the talent pool, anonymisation.
   if (recruitingWired(manifest)) {
-    effects.push(...recruitingEffects({ ...clockOpt, ...(settingsStore !== undefined ? { settingsStore } : {}) }));
+    effects.push(
+      ...recruitingEffects({
+        ...clockOpt,
+        ...(settingsStore !== undefined ? { settingsStore } : {}),
+      }),
+    );
     stamps.push(...RECRUITING_EFFECT_STAMPS);
   }
   // ── end recruiting ──
   // ── payroll (ADR-0606) ── the calculation, the posting, the payment and the reversal of a run,
   // and an end of service award.
   if (payrollWired(manifest)) {
-    const accountSettings = [...Object.values(PAYROLL_ACCOUNT_SETTINGS), ...Object.values(PAYROLL_LIABILITY_SETTINGS)];
+    const accountSettings = [
+      ...Object.values(PAYROLL_ACCOUNT_SETTINGS),
+      ...Object.values(PAYROLL_LIABILITY_SETTINGS),
+    ];
     effects.push(
       ...payrollEffects({
         ...clockOpt,
@@ -1555,9 +1703,15 @@ function defaultWriteEffectsWithStamps(
         ...(settingsStore !== undefined
           ? {
               resolveAccountCodes: async (tenantId: string): Promise<PayrollAccountCodes> => {
-                const f = ((await settingsStore.get(tenantId)).finance ?? {}) as Record<string, unknown>;
+                const f = ((await settingsStore.get(tenantId)).finance ?? {}) as Record<
+                  string,
+                  unknown
+                >;
                 return Object.fromEntries(
-                  accountSettings.map((k) => [k, typeof f[k] === "string" ? (f[k] as string) : undefined]),
+                  accountSettings.map((k) => [
+                    k,
+                    typeof f[k] === "string" ? (f[k] as string) : undefined,
+                  ]),
                 );
               },
             }
@@ -1728,7 +1882,6 @@ export interface ReportSurface {
   readonly viewerRoles: ReadonlySet<RoleName>;
 }
 
-
 /**
  * The operationIds `compileOperateServer` derives from a manifest alone (ADR-0603): every entity
  * route spec and the three association families. Deprecated slug aliases share their canonical
@@ -1760,7 +1913,9 @@ export function manifestDerivedOperationIds(manifest: Manifest): readonly string
     ...manifestAssociationCountRoutes(manifest).map((s) => s.operationId),
     // Literal routes a manifest switches on by the entities it declares (ADR-0533, ADR-0606).
     ...(pharmacovigilanceWired(manifest) ? [PV_ICSR_OPERATION_ID] : []),
-    ...(payrollWired(manifest) ? [PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID] : []),
+    ...(payrollWired(manifest)
+      ? [PAYROLL_PAYMENT_FILE_OPERATION_ID, PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID]
+      : []),
   ];
 }
 
@@ -1817,7 +1972,9 @@ export function compileOperateServer(
   // The effects read tenant settings through this, never through the pool directly: see
   // `settings-snapshot.ts` for the pool deadlock a settings read inside a write transaction caused.
   const settingsScope =
-    options.settingsStore !== undefined ? transactionSettingsScope(options.settingsStore) : undefined;
+    options.settingsStore !== undefined
+      ? transactionSettingsScope(options.settingsStore)
+      : undefined;
   const effectWiring =
     options.writeEffects !== undefined
       ? { effects: options.writeEffects, stamps: [] as readonly EffectStamp[] }
@@ -1825,8 +1982,10 @@ export function compileOperateServer(
   const writeSurfaces = buildWriteSurfaces(manifest, effectWiring.stamps);
   // Decided here rather than at registration so the API description below can declare the route's
   // refusals exactly when it is mounted (ADR-0498).
-  const billExtractionMounted = options.billExtraction !== undefined && manifestServesBillExtraction(manifest);
-  const receivedEinvoicesMounted = options.receivedEinvoices !== undefined && manifestServesReceivedEinvoices(manifest);
+  const billExtractionMounted =
+    options.billExtraction !== undefined && manifestServesBillExtraction(manifest);
+  const receivedEinvoicesMounted =
+    options.receivedEinvoices !== undefined && manifestServesReceivedEinvoices(manifest);
   const ctx: HandlerContext = {
     store,
     permissions: manifest.permissions ?? {},
@@ -1851,10 +2010,19 @@ export function compileOperateServer(
     writeMaskMode: options.writeMaskMode ?? "explicit_only",
     writeGuards: [
       ...(options.writeGuards ??
-        defaultWriteGuards(manifest, options.allowUncoveredSettlement ?? false, effectWiring.stamps, settingsScope?.store, options.clock)),
+        defaultWriteGuards(
+          manifest,
+          options.allowUncoveredSettlement ?? false,
+          effectWiring.stamps,
+          settingsScope?.store,
+          options.clock,
+        )),
       ...(options.additionalWriteGuards ?? []),
     ],
-    writeEffects: [...effectWiring.effects, ...resolveManifestScopedEffects(options.additionalWriteEffects ?? [], manifest)],
+    writeEffects: [
+      ...effectWiring.effects,
+      ...resolveManifestScopedEffects(options.additionalWriteEffects ?? [], manifest),
+    ],
     writeSurfaces,
     lifecycleStateFields: lifecycleStateFieldIndex(manifest),
     ...(options.segregationOfDuties === true
@@ -1922,13 +2090,15 @@ export function compileOperateServer(
   // canonical route, and only for a spelling no entity's canonical slug takes.
   const aliasBySlug = slugAliasMap((manifest.entities ?? []).map((e) => e.name));
   if (aliasBySlug.size > 0) {
-    for (const route of slugAliasRoutes(routeSpecs.map(routeFromSpec), aliasBySlug, [1])) routes.register(route);
+    for (const route of slugAliasRoutes(routeSpecs.map(routeFromSpec), aliasBySlug, [1]))
+      routes.register(route);
     const associationRoutes = [
       ...associationListSpecs.map(associationRouteFromSpec),
       ...associationWriteSpecs.map(associationWriteRouteFromSpec),
       ...associationCountSpecs.map(associationCountRouteFromSpec),
     ];
-    for (const route of slugAliasRoutes(associationRoutes, aliasBySlug, [1, 3])) routes.register(route);
+    for (const route of slugAliasRoutes(associationRoutes, aliasBySlug, [1, 3]))
+      routes.register(route);
   }
 
   // Manifest-driven UI metadata: any authenticated principal may read the shape.
@@ -1955,7 +2125,8 @@ export function compileOperateServer(
   // them with no refusal and no note, which is the falsely-complete direction (ADR-0337).
   // Whether the settings write checks `finance.defaultTaxJurisdiction` (ADR-0480): read by the
   // handler's context and by the API description's 422, so the two cannot disagree (ADR-0553).
-  const settingsChecksJurisdictions = manifest.entities?.some((e) => e.name === "TaxJurisdiction") === true;
+  const settingsChecksJurisdictions =
+    manifest.entities?.some((e) => e.name === "TaxJurisdiction") === true;
   routes.register(literalRoute(OPENAPI_OPERATION_ID, "GET", [...OPENAPI_PATH_SEGMENTS]));
   handlers.register(
     OPENAPI_OPERATION_ID,
@@ -1981,7 +2152,11 @@ export function compileOperateServer(
         // declares it exactly when a recorder is wired; an association write has no `RouteSpec`.
         writeAudit:
           options.entityAudit !== undefined
-            ? { associationWriteOperationIds: new Set(associationWriteSpecs.map((s) => s.operationId)) }
+            ? {
+                associationWriteOperationIds: new Set(
+                  associationWriteSpecs.map((s) => s.operationId),
+                ),
+              }
             : null,
         routeRefusals: new Map([
           ...(options.extraRoutes ?? []).flatMap((extra) =>
@@ -2000,34 +2175,57 @@ export function compileOperateServer(
           ...(options.recordImport !== undefined
             ? Object.entries(RECORD_IMPORT_REFUSALS).flatMap(([step, refusals]) =>
                 refusals.length > 0
-                  ? [[RECORD_IMPORT_OPERATION_IDS[step as keyof typeof RECORD_IMPORT_OPERATION_IDS], refusals] as const]
+                  ? [
+                      [
+                        RECORD_IMPORT_OPERATION_IDS[
+                          step as keyof typeof RECORD_IMPORT_OPERATION_IDS
+                        ],
+                        refusals,
+                      ] as const,
+                    ]
                   : [],
               )
             : []),
-          ...(billExtractionMounted ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const] : []),
-          ...(receivedEinvoicesMounted ? [[RECEIVED_EINVOICE_READ_OPERATION_ID, RECEIVED_EINVOICE_READ_REFUSALS] as const] : []),
+          ...(billExtractionMounted
+            ? [[BILL_EXTRACTION_OPERATION_ID, BILL_EXTRACTION_REFUSALS] as const]
+            : []),
+          ...(receivedEinvoicesMounted
+            ? [[RECEIVED_EINVOICE_READ_OPERATION_ID, RECEIVED_EINVOICE_READ_REFUSALS] as const]
+            : []),
           // The settings write's own refusals (ADR-0553), declared exactly when the route is mounted,
           // and its 422 exactly when the handler checks jurisdictions — the same predicate below.
           ...(options.settingsStore !== undefined
             ? [
                 [
                   ADMIN_SETTINGS_UPDATE_OPERATION_ID,
-                  adminSettingsUpdateRefusals({ jurisdictionsChecked: settingsChecksJurisdictions }),
+                  adminSettingsUpdateRefusals({
+                    jurisdictionsChecked: settingsChecksJurisdictions,
+                  }),
                 ] as const,
               ]
             : []),
           // The invoke route holds each job to its declared `invokeRoles` (ADR-0554).
-          ...(options.jobInvoker !== undefined ? [[JOB_INVOKE_OPERATION_ID, JOB_INVOKE_REFUSALS] as const] : []),
+          ...(options.jobInvoker !== undefined
+            ? [[JOB_INVOKE_OPERATION_ID, JOB_INVOKE_REFUSALS] as const]
+            : []),
           // The subject-access request routes (ADR-0595), declared exactly when they are mounted.
           ...(options.subjectAccess?.requests !== undefined
-            ? (Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]).map(
-                (r) => [SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r], SUBJECT_ACCESS_REQUEST_REFUSALS[r]] as const,
+            ? (
+                Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]
+              ).map(
+                (r) =>
+                  [
+                    SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r],
+                    SUBJECT_ACCESS_REQUEST_REFUSALS[r],
+                  ] as const,
               )
             : []),
         ]),
         routeDescriptions: new Map([
           ...(options.extraRoutes ?? []).flatMap((extra) =>
-            extra.description !== undefined ? [[extra.route.operationId, extra.description] as const] : [],
+            extra.description !== undefined
+              ? [[extra.route.operationId, extra.description] as const]
+              : [],
           ),
           // The settings pair, declared exactly when the routes are mounted (ADR-0559).
           ...(options.settingsStore !== undefined
@@ -2037,8 +2235,14 @@ export function compileOperateServer(
               ] as const)
             : []),
           ...(options.subjectAccess?.requests !== undefined
-            ? (Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]).map(
-                (r) => [SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r], SUBJECT_ACCESS_REQUEST_DESCRIPTIONS[r]] as const,
+            ? (
+                Object.keys(SUBJECT_ACCESS_REQUEST_OPERATION_IDS) as SubjectAccessRequestRoute[]
+              ).map(
+                (r) =>
+                  [
+                    SUBJECT_ACCESS_REQUEST_OPERATION_IDS[r],
+                    SUBJECT_ACCESS_REQUEST_DESCRIPTIONS[r],
+                  ] as const,
               )
             : []),
         ]),
@@ -2059,12 +2263,21 @@ export function compileOperateServer(
       principalRoles: options.principalRoles,
       adminRoles: new Set(options.adminRoles ?? DEFAULT_ADMIN_ROLES),
       // Checked on save only where the manifest has jurisdictions to name (ADR-0480).
-      ...(settingsChecksJurisdictions ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } } : {}),
+      ...(settingsChecksJurisdictions
+        ? { taxJurisdictions: { store, entity: "TaxJurisdiction" } }
+        : {}),
     };
-    routes.register(literalRoute(ADMIN_SETTINGS_READ_OPERATION_ID, "GET", ["v1", "admin", "settings"]));
-    routes.register(literalRoute(ADMIN_SETTINGS_UPDATE_OPERATION_ID, "PUT", ["v1", "admin", "settings"]));
+    routes.register(
+      literalRoute(ADMIN_SETTINGS_READ_OPERATION_ID, "GET", ["v1", "admin", "settings"]),
+    );
+    routes.register(
+      literalRoute(ADMIN_SETTINGS_UPDATE_OPERATION_ID, "PUT", ["v1", "admin", "settings"]),
+    );
     handlers.register(ADMIN_SETTINGS_READ_OPERATION_ID, buildAdminSettingsReadHandler(adminCtx));
-    handlers.register(ADMIN_SETTINGS_UPDATE_OPERATION_ID, buildAdminSettingsUpdateHandler(adminCtx));
+    handlers.register(
+      ADMIN_SETTINGS_UPDATE_OPERATION_ID,
+      buildAdminSettingsUpdateHandler(adminCtx),
+    );
   }
 
   // File storage (ADR-0487). Here rather than injected as `extraRoutes`, because a file is
@@ -2111,21 +2324,32 @@ export function compileOperateServer(
     routes.register(literalRoute("meta.usage.read", "GET", ["v1", "meta", "usage"]));
     handlers.register(
       "meta.usage.read",
-      buildUsageHandler({ resolver, store, entities: (manifest.entities ?? []).map((e) => e.name) }),
+      buildUsageHandler({
+        resolver,
+        store,
+        entities: (manifest.entities ?? []).map((e) => e.name),
+      }),
     );
   }
 
   // Stripe Billing Portal (opt-in): a lapsed tenant can reach it to fix payment, so it is
   // registered UNGATED (own tenant only) even when the subscription gate is active.
   if (options.billingPortal !== undefined) {
-    routes.register(literalRoute("meta.billing-portal.create", "POST", ["v1", "meta", "billing-portal"]));
-    handlers.register("meta.billing-portal.create", buildBillingPortalHandler(options.billingPortal));
+    routes.register(
+      literalRoute("meta.billing-portal.create", "POST", ["v1", "meta", "billing-portal"]),
+    );
+    handlers.register(
+      "meta.billing-portal.create",
+      buildBillingPortalHandler(options.billingPortal),
+    );
   }
 
   // On-demand job invocation (opt-in): an authenticated caller runs a userInvoked job for their own
   // tenant, enqueuing it into job_runs for the worker fleet.
   if (options.jobInvoker !== undefined) {
-    routes.register(literalRoute(JOB_INVOKE_OPERATION_ID, "POST", ["v1", "meta", "jobs", "invoke"]));
+    routes.register(
+      literalRoute(JOB_INVOKE_OPERATION_ID, "POST", ["v1", "meta", "jobs", "invoke"]),
+    );
     handlers.register(
       JOB_INVOKE_OPERATION_ID,
       buildJobInvokeHandler(options.jobInvoker, {
@@ -2133,7 +2357,9 @@ export function compileOperateServer(
         ...(options.jobInvokeRoles !== undefined
           ? { allowedRoles: new Set<string>(options.jobInvokeRoles) }
           : {}),
-        ...(options.jobInvokeActionRoles !== undefined ? { rolesByAction: options.jobInvokeActionRoles } : {}),
+        ...(options.jobInvokeActionRoles !== undefined
+          ? { rolesByAction: options.jobInvokeActionRoles }
+          : {}),
       }),
     );
   }
@@ -2141,7 +2367,9 @@ export function compileOperateServer(
   // The subject-access export, ungated by the subscription check: a controller must be able to
   // answer an Article 15 request whatever the state of its plan.
   if (options.subjectAccess !== undefined) {
-    routes.register(literalRoute(SUBJECT_ACCESS_OPERATION_ID, "POST", [...SUBJECT_ACCESS_PATH_SEGMENTS]));
+    routes.register(
+      literalRoute(SUBJECT_ACCESS_OPERATION_ID, "POST", [...SUBJECT_ACCESS_PATH_SEGMENTS]),
+    );
     handlers.register(
       SUBJECT_ACCESS_OPERATION_ID,
       buildSubjectAccessHandler({
@@ -2150,7 +2378,9 @@ export function compileOperateServer(
         roles,
         principalRoles: options.principalRoles,
         classifiedFields: classifiedFieldIndex,
-        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.policyForEntity !== undefined
+          ? { policyForEntity: options.policyForEntity }
+          : {}),
         ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
         ...(options.abacBatchEvaluator !== undefined
           ? { abacBatchEvaluator: options.abacBatchEvaluator }
@@ -2171,9 +2401,13 @@ export function compileOperateServer(
         roles,
         principalRoles: options.principalRoles,
         classifiedFields: classifiedFieldIndex,
-        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.policyForEntity !== undefined
+          ? { policyForEntity: options.policyForEntity }
+          : {}),
         ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
-        ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+        ...(options.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: options.abacBatchEvaluator }
+          : {}),
         ...(options.clock !== undefined ? { clock: options.clock } : {}),
         manifest,
         options: options.subjectAccess,
@@ -2183,7 +2417,10 @@ export function compileOperateServer(
         // wrapped around it after compilation apply to every write the erasure makes.
         entityOps: { handlers, routeSpecs, atomically: atomicallyOver(units.unit, settingsScope) },
       })) {
-        routes.register({ ...literalRoute(r.operationId, r.method, []), pathSegments: [...r.pathSegments] });
+        routes.register({
+          ...literalRoute(r.operationId, r.method, []),
+          pathSegments: [...r.pathSegments],
+        });
         handlers.register(r.operationId, r.handler);
       }
     }
@@ -2199,22 +2436,33 @@ export function compileOperateServer(
       roles,
       principalRoles: options.principalRoles,
       classifiedFields: classifiedFieldIndex,
-      ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+      ...(options.policyForEntity !== undefined
+        ? { policyForEntity: options.policyForEntity }
+        : {}),
       ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
-      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined
+        ? { abacBatchEvaluator: options.abacBatchEvaluator }
+        : {}),
       ...(options.clock !== undefined ? { clock: options.clock } : {}),
       ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
       reportFault: ctx.reportFault,
       manifest,
       options: options.unusualEntries,
     };
-    routes.register(literalRoute(UNUSUAL_ENTRIES_OPERATION_ID, "GET", [...UNUSUAL_ENTRIES_PATH_SEGMENTS]));
-    handlers.register(UNUSUAL_ENTRIES_OPERATION_ID, gate(buildUnusualEntriesHandler(unusualCtx), "read"));
+    routes.register(
+      literalRoute(UNUSUAL_ENTRIES_OPERATION_ID, "GET", [...UNUSUAL_ENTRIES_PATH_SEGMENTS]),
+    );
+    handlers.register(
+      UNUSUAL_ENTRIES_OPERATION_ID,
+      gate(buildUnusualEntriesHandler(unusualCtx), "read"),
+    );
     // The scheduled scan (ADR-0500) reads through the same context the route does, so the two
     // cannot disagree about which rules run or which rows a role may read.
     unusualEntriesScan = buildUnusualEntriesScan(unusualCtx);
     routes.register(
-      literalRoute(UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, "POST", [...UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS]),
+      literalRoute(UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID, "POST", [
+        ...UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS,
+      ]),
     );
     handlers.register(
       UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID,
@@ -2245,7 +2493,9 @@ export function compileOperateServer(
     } as const;
     for (const step of ["analyze", "suggest", "preview"] as const) {
       routes.register(
-        literalRoute(RECORD_IMPORT_OPERATION_IDS[step], "POST", [...RECORD_IMPORT_PATH_SEGMENTS[step]]),
+        literalRoute(RECORD_IMPORT_OPERATION_IDS[step], "POST", [
+          ...RECORD_IMPORT_PATH_SEGMENTS[step],
+        ]),
       );
       handlers.register(RECORD_IMPORT_OPERATION_IDS[step], gate(importHandlers[step], "write"));
     }
@@ -2254,7 +2504,9 @@ export function compileOperateServer(
   // A supplier bill read into a proposed Bill (ADR-0498). Proposes and never writes: the person's own
   // create commits, so the bill lands in its initial state with every guard a typed bill gets.
   if (billExtractionMounted && options.billExtraction !== undefined) {
-    routes.register(literalRoute(BILL_EXTRACTION_OPERATION_ID, "POST", [...BILL_EXTRACTION_PATH_SEGMENTS]));
+    routes.register(
+      literalRoute(BILL_EXTRACTION_OPERATION_ID, "POST", [...BILL_EXTRACTION_PATH_SEGMENTS]),
+    );
     handlers.register(
       BILL_EXTRACTION_OPERATION_ID,
       buildBillExtractionHandler({
@@ -2265,7 +2517,9 @@ export function compileOperateServer(
         classifiedFields: classifiedFieldIndex,
         writeMaskMode: ctx.writeMaskMode ?? "explicit_only",
         writeSurfaces,
-        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.policyForEntity !== undefined
+          ? { policyForEntity: options.policyForEntity }
+          : {}),
         ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
         ...(options.abacBatchEvaluator !== undefined
           ? { abacBatchEvaluator: options.abacBatchEvaluator }
@@ -2278,7 +2532,11 @@ export function compileOperateServer(
 
   // A supplier's e-invoice read into a proposed draft Bill (ADR-0577). Proposes and never writes.
   if (receivedEinvoicesMounted && options.receivedEinvoices !== undefined) {
-    routes.register(literalRoute(RECEIVED_EINVOICE_READ_OPERATION_ID, "POST", [...RECEIVED_EINVOICE_READ_PATH_SEGMENTS]));
+    routes.register(
+      literalRoute(RECEIVED_EINVOICE_READ_OPERATION_ID, "POST", [
+        ...RECEIVED_EINVOICE_READ_PATH_SEGMENTS,
+      ]),
+    );
     handlers.register(
       RECEIVED_EINVOICE_READ_OPERATION_ID,
       buildReceivedEinvoiceReadHandler({
@@ -2289,7 +2547,9 @@ export function compileOperateServer(
         classifiedFields: classifiedFieldIndex,
         writeMaskMode: ctx.writeMaskMode ?? "explicit_only",
         writeSurfaces,
-        ...(options.policyForEntity !== undefined ? { policyForEntity: options.policyForEntity } : {}),
+        ...(options.policyForEntity !== undefined
+          ? { policyForEntity: options.policyForEntity }
+          : {}),
         ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
         ...(options.abacBatchEvaluator !== undefined
           ? { abacBatchEvaluator: options.abacBatchEvaluator }
@@ -2306,7 +2566,17 @@ export function compileOperateServer(
     routes.register(literalRoute(PHARMA_SCAN_OPERATION_ID, "POST", [...PHARMA_SCAN_PATH_SEGMENTS]));
     handlers.register(
       PHARMA_SCAN_OPERATION_ID,
-      gate(buildPharmaScanHandler({ store, permissions: ctx.permissions, roles, principalRoles: options.principalRoles, serials: pharmaSerialisationWired(manifest), aggregation: pharmaAggregationWired(manifest) }), "read"),
+      gate(
+        buildPharmaScanHandler({
+          store,
+          permissions: ctx.permissions,
+          roles,
+          principalRoles: options.principalRoles,
+          serials: pharmaSerialisationWired(manifest),
+          aggregation: pharmaAggregationWired(manifest),
+        }),
+        "read",
+      ),
     );
     // ADR-0542: the stored batch balance checked against the derived one, and rebuilt from it.
     if (pharmaLotBalanceWired(manifest)) {
@@ -2317,10 +2587,24 @@ export function compileOperateServer(
         principalRoles: options.principalRoles,
         ...(options.clock !== undefined ? { clock: options.clock } : {}),
       };
-      routes.register(literalRoute(PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID, "GET", [...PHARMA_LOT_BALANCE_RECONCILE_PATH_SEGMENTS]));
-      handlers.register(PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID, gate(buildPharmaLotBalanceReconcileHandler(balanceCtx), "read"));
-      routes.register(literalRoute(PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID, "POST", [...PHARMA_LOT_BALANCE_REBUILD_PATH_SEGMENTS]));
-      handlers.register(PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID, gate(buildPharmaLotBalanceRebuildHandler(balanceCtx), "write"));
+      routes.register(
+        literalRoute(PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID, "GET", [
+          ...PHARMA_LOT_BALANCE_RECONCILE_PATH_SEGMENTS,
+        ]),
+      );
+      handlers.register(
+        PHARMA_LOT_BALANCE_RECONCILE_OPERATION_ID,
+        gate(buildPharmaLotBalanceReconcileHandler(balanceCtx), "read"),
+      );
+      routes.register(
+        literalRoute(PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID, "POST", [
+          ...PHARMA_LOT_BALANCE_REBUILD_PATH_SEGMENTS,
+        ]),
+      );
+      handlers.register(
+        PHARMA_LOT_BALANCE_REBUILD_OPERATION_ID,
+        gate(buildPharmaLotBalanceRebuildHandler(balanceCtx), "write"),
+      );
     }
   }
   // ── end pack-erp-pharma ──
@@ -2328,27 +2612,62 @@ export function compileOperateServer(
   if (pharmacovigilanceWired(manifest)) {
     routes.register({
       ...literalRoute(PV_ICSR_OPERATION_ID, "GET", []),
-      pathSegments: [lit("v1"), lit("pharma"), lit("safety-submissions"), { kind: "parameter", name: "id", pattern: null }, lit("icsr")],
+      pathSegments: [
+        lit("v1"),
+        lit("pharma"),
+        lit("safety-submissions"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("icsr"),
+      ],
     });
     handlers.register(
       PV_ICSR_OPERATION_ID,
-      gate(buildPvIcsrHandler({ ctx, store, ...(options.clock !== undefined ? { clock: options.clock } : {}) }), "read"),
+      gate(
+        buildPvIcsrHandler({
+          ctx,
+          store,
+          ...(options.clock !== undefined ? { clock: options.clock } : {}),
+        }),
+        "read",
+      ),
     );
   }
   // ── end pack-erp-pharma pharmacovigilance ──
   // ── payroll (ADR-0606) ── an approved run's salary transfer file, and one payslip's document.
   if (payrollWired(manifest)) {
-    const payrollCtx = { ctx, store, ...(options.clock !== undefined ? { clock: options.clock } : {}) };
+    const payrollCtx = {
+      ctx,
+      store,
+      ...(options.clock !== undefined ? { clock: options.clock } : {}),
+    };
     routes.register({
       ...literalRoute(PAYROLL_PAYMENT_FILE_OPERATION_ID, "GET", []),
-      pathSegments: [lit("v1"), lit("payroll"), lit("runs"), { kind: "parameter", name: "id", pattern: null }, lit("payment-file")],
+      pathSegments: [
+        lit("v1"),
+        lit("payroll"),
+        lit("runs"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("payment-file"),
+      ],
     });
-    handlers.register(PAYROLL_PAYMENT_FILE_OPERATION_ID, gate(buildPayrollPaymentFileHandler(payrollCtx), "read"));
+    handlers.register(
+      PAYROLL_PAYMENT_FILE_OPERATION_ID,
+      gate(buildPayrollPaymentFileHandler(payrollCtx), "read"),
+    );
     routes.register({
       ...literalRoute(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, "GET", []),
-      pathSegments: [lit("v1"), lit("payroll"), lit("payslips"), { kind: "parameter", name: "id", pattern: null }, lit("document")],
+      pathSegments: [
+        lit("v1"),
+        lit("payroll"),
+        lit("payslips"),
+        { kind: "parameter", name: "id", pattern: null },
+        lit("document"),
+      ],
     });
-    handlers.register(PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID, gate(buildPayslipDocumentHandler(payrollCtx), "read"));
+    handlers.register(
+      PAYROLL_PAYSLIP_DOCUMENT_OPERATION_ID,
+      gate(buildPayslipDocumentHandler(payrollCtx), "read"),
+    );
   }
   // ── end payroll ──
 
@@ -2356,7 +2675,9 @@ export function compileOperateServer(
   const agingNames = new Set((manifest.entities ?? []).map((e) => e.name));
   // One set for both report handlers and for `reportSurfaces`, so what the survey says is the set
   // each handler enforces rather than a second spelling of this `??`.
-  const financeRoles: ReadonlySet<RoleName> = new Set(options.financeRoles ?? DEFAULT_FINANCE_ROLES);
+  const financeRoles: ReadonlySet<RoleName> = new Set(
+    options.financeRoles ?? DEFAULT_FINANCE_ROLES,
+  );
   const reportSurfaces: ReportSurface[] = [];
   // Passed to the handlers explicitly rather than left to their defaults, so the entities a surface
   // says it reads are the ones the handler was told to read.
@@ -2379,7 +2700,12 @@ export function compileOperateServer(
       ...(isStamped(effectWiring.stamps, invoiceEntity, STAMPED_WITHHOLDING_FIELD)
         ? { withholdingField: STAMPED_WITHHOLDING_FIELD }
         : {}),
-      creditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of", creditedStates: ["void"] },
+      creditNote: {
+        typeField: "document_type",
+        typeValue: "credit_note",
+        refField: "credit_note_of",
+        creditedStates: ["void"],
+      },
     };
   }
   if (billPayment !== null) {
@@ -2419,7 +2745,13 @@ export function compileOperateServer(
   // WHT reconciliation report: withheld (invoice withholding_total) vs certified
   // (confirmed WhtCertificate amounts), when the manifest models both.
   if (agingNames.has(invoiceEntity) && agingNames.has(certificateEntity)) {
-    routes.register(literalRoute(WHT_RECONCILIATION_REPORT_OPERATION_ID, "GET", ["v1", "meta", "wht-reconciliation"]));
+    routes.register(
+      literalRoute(WHT_RECONCILIATION_REPORT_OPERATION_ID, "GET", [
+        "v1",
+        "meta",
+        "wht-reconciliation",
+      ]),
+    );
     reportSurfaces.push({
       operationId: WHT_RECONCILIATION_REPORT_OPERATION_ID,
       reads: [invoiceEntity, certificateEntity],
@@ -2438,8 +2770,15 @@ export function compileOperateServer(
           // invoice's that reduces it rather than a second withholding (ADR-0475): both read off the
           // manifest, the credit-note shape being the aging report's.
           voidedStates: voidedStatesOf(manifest, invoiceEntity),
-          ...(declaresField(manifest, invoiceEntity, "document_type") && declaresField(manifest, invoiceEntity, "credit_note_of")
-            ? { creditNote: { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of" } }
+          ...(declaresField(manifest, invoiceEntity, "document_type") &&
+          declaresField(manifest, invoiceEntity, "credit_note_of")
+            ? {
+                creditNote: {
+                  typeField: "document_type",
+                  typeValue: "credit_note",
+                  refField: "credit_note_of",
+                },
+              }
             : {}),
         }),
         "read",
@@ -2521,7 +2860,9 @@ export function compileOperateServer(
       roles,
       principalRoles: options.principalRoles,
       ...(options.abacEvaluator !== undefined ? { abacEvaluator: options.abacEvaluator } : {}),
-      ...(options.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: options.abacBatchEvaluator } : {}),
+      ...(options.abacBatchEvaluator !== undefined
+        ? { abacBatchEvaluator: options.abacBatchEvaluator }
+        : {}),
     }),
   };
 }
@@ -2608,7 +2949,9 @@ export function buildOperateGateway(
     idempotencyStore: options.idempotencyStore ?? new InMemoryIdempotencyStore(),
     rateLimitChecker: options.rateLimitChecker ?? new InMemoryRateLimitChecker({ limit: 10_000 }),
     redactionRegistry: compiled.redactionRegistry,
-    ...(options.opaqueTokenLookup !== undefined ? { opaqueTokenLookup: options.opaqueTokenLookup } : {}),
+    ...(options.opaqueTokenLookup !== undefined
+      ? { opaqueTokenLookup: options.opaqueTokenLookup }
+      : {}),
     ...(options.hmacKeyLookup !== undefined ? { hmacKeyLookup: options.hmacKeyLookup } : {}),
     ...(options.mtlsClientLookup !== undefined
       ? { mtlsClientLookup: options.mtlsClientLookup }

@@ -40,12 +40,28 @@ export interface PayeTable {
   readonly taxPeriod: number;
 }
 
-export function payeTableFor(frequency: PayFrequency, payDate: string, taxYearStart: string): PayeTable {
+export function payeTableFor(
+  frequency: PayFrequency,
+  payDate: string,
+  taxYearStart: string,
+): PayeTable {
   if (frequency === "monthly") {
     const month = taxMonthOf(payDate);
-    return { unit: "month", cumulativeNumber: month, nonCumulativeNumber: 1, extraWeek: false, taxPeriod: month };
+    return {
+      unit: "month",
+      cumulativeNumber: month,
+      nonCumulativeNumber: 1,
+      extraWeek: false,
+      taxPeriod: month,
+    };
   }
   const week = taxWeekOf(payDate, taxYearStart);
   const k = WEEKS_PER_PERIOD[frequency];
-  return { unit: "week", cumulativeNumber: Math.min(week, 52), nonCumulativeNumber: k, extraWeek: week > 52, taxPeriod: week };
+  return {
+    unit: "week",
+    cumulativeNumber: Math.min(week, 52),
+    nonCumulativeNumber: k,
+    extraWeek: week > 52,
+    taxPeriod: week,
+  };
 }

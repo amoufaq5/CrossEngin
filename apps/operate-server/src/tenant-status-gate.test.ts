@@ -57,10 +57,7 @@ function principal(tenantId: string | null): ResolvedPrincipal {
   };
 }
 
-function input(
-  method: RouteDefinition["method"],
-  tenantId: string | null = TENANT,
-): HandlerInput {
+function input(method: RouteDefinition["method"], tenantId: string | null = TENANT): HandlerInput {
   return {
     request: {
       id: "req_1",
@@ -107,12 +104,7 @@ describe("TENANT_GATE_DECISIONS", () => {
 
 describe("blocking-state derivations", () => {
   it("blocks writes in every state but active", () => {
-    expect(WRITE_BLOCKING_STATES).toEqual([
-      "suspended",
-      "archived",
-      "pending_deletion",
-      "deleted",
-    ]);
+    expect(WRITE_BLOCKING_STATES).toEqual(["suspended", "archived", "pending_deletion", "deleted"]);
   });
 
   it("blocks reads only in deleted", () => {
@@ -137,7 +129,9 @@ describe("the subject-access obligation (ADR-0600)", () => {
         expect((await gated(input("POST"))).status, `${state} ${op}`).toBe(200);
       }
       // A neighbouring write is still refused: the exemption names operations, not a prefix.
-      const other = withTenantStatus(ok, "meta.subjectAccess.export", { directory: directoryOf(state) });
+      const other = withTenantStatus(ok, "meta.subjectAccess.export", {
+        directory: directoryOf(state),
+      });
       expect((await other(input("POST"))).status, state).toBe(403);
     }
   });
@@ -154,7 +148,9 @@ describe("the subject-access obligation (ADR-0600)", () => {
 
   it("still refuses a deleted company, an unknown one and an unreadable state", async () => {
     const op = "meta.subjectAccess.requests.fulfil";
-    expect((await withTenantStatus(ok, op, { directory: directoryOf("deleted") })(input("POST"))).status).toBe(403);
+    expect(
+      (await withTenantStatus(ok, op, { directory: directoryOf("deleted") })(input("POST"))).status,
+    ).toBe(403);
     const unknown = withTenantStatus(ok, op, {
       directory: directoryOf(null),
     });

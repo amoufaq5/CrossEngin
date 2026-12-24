@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  RequestOutcomeSchema,
-  RollingWindow,
-  failureRate,
-  percentile,
-} from "./window.js";
+import { RequestOutcomeSchema, RollingWindow, failureRate, percentile } from "./window.js";
 
 const base = Date.parse("2026-06-02T12:00:00.000Z");
 const iso = (offsetMs: number): string => new Date(base + offsetMs).toISOString();

@@ -166,7 +166,9 @@ export function planUserInvokedJobRuns(
       kind: "userInvoked",
       action: invocation.action,
       ...(invocation.occurredAt !== undefined ? { occurredAt: invocation.occurredAt } : {}),
-      ...(invocation.idempotencyKey !== undefined ? { idempotencyKey: invocation.idempotencyKey } : {}),
+      ...(invocation.idempotencyKey !== undefined
+        ? { idempotencyKey: invocation.idempotencyKey }
+        : {}),
     },
     input: invocation.data,
     inputDataClass: job.inputDataClass,

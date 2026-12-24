@@ -1,4 +1,8 @@
-import type { TimerDefinition, WorkflowDefinition, WorkflowEvent } from "@crossengin/workflow-engine";
+import type {
+  TimerDefinition,
+  WorkflowDefinition,
+  WorkflowEvent,
+} from "@crossengin/workflow-engine";
 import { WorkflowEventSchema, isHistoryDense } from "@crossengin/workflow-engine";
 import { describe, expect, it } from "vitest";
 
@@ -65,9 +69,7 @@ function cron(name: string, cronExpression: string, timezone = "UTC"): TimerDefi
   };
 }
 
-function definitionFixture(
-  overrides: Partial<WorkflowDefinition> = {},
-): WorkflowDefinition {
+function definitionFixture(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
   const base: WorkflowDefinition = {
     id: "wfd_def00001",
     tenantId: null,
@@ -77,10 +79,38 @@ function definitionFixture(
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "Draft", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting_approval", kind: "waiting", label: "Awaiting", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "Approved", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "rejected", kind: "terminal_failure", label: "Rejected", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "Draft",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting_approval",
+        kind: "waiting",
+        label: "Awaiting",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "Approved",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "rejected",
+        kind: "terminal_failure",
+        label: "Rejected",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -137,13 +167,15 @@ function definitionFixture(
   return { ...base, ...overrides };
 }
 
-function makeEngine(opts: {
-  readonly definition?: WorkflowDefinition;
-  readonly registry?: ActivityRegistry;
-  readonly clock?: FixedClock;
-  readonly deferActivities?: boolean;
-  readonly signalDeduplicator?: SignalDeduplicator;
-} = {}) {
+function makeEngine(
+  opts: {
+    readonly definition?: WorkflowDefinition;
+    readonly registry?: ActivityRegistry;
+    readonly clock?: FixedClock;
+    readonly deferActivities?: boolean;
+    readonly signalDeduplicator?: SignalDeduplicator;
+  } = {},
+) {
   const definition = opts.definition ?? definitionFixture();
   const log = new InMemoryEventLog();
   const clock = opts.clock ?? new FixedClock(new Date("2026-05-16T12:00:00.000Z"));
@@ -174,10 +206,7 @@ describe("startInstance", () => {
     expect(state.status).toBe("waiting_for_signal");
     expect(state.currentState).toBe("awaiting_approval");
     const events = await engine.listEvents(state.instanceId);
-    expect(events.map((e) => e.kind)).toEqual([
-      "instance_started",
-      "state_transitioned",
-    ]);
+    expect(events.map((e) => e.kind)).toEqual(["instance_started", "state_transitioned"]);
   });
 
   it("uses the injected clock for occurredAt", async () => {
@@ -481,9 +510,7 @@ describe("submitSignal", () => {
       tenantId: TENANT,
       idempotencyKey: "evt-inj",
     });
-    expect(asked).toEqual([
-      { tenantId: TENANT, signalName: "approve", idempotencyKey: "evt-inj" },
-    ]);
+    expect(asked).toEqual([{ tenantId: TENANT, signalName: "approve", idempotencyKey: "evt-inj" }]);
     expect(result).toEqual({
       deduplicated: true,
       deliveries: prior,
@@ -871,7 +898,14 @@ describe("tickTimers", () => {
     const def: WorkflowDefinition = {
       ...definitionFixture(),
       states: [
-        { name: "draft", kind: "initial", label: "Draft", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "draft",
+          kind: "initial",
+          label: "Draft",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
         {
           name: "awaiting_approval",
           kind: "waiting",
@@ -885,8 +919,22 @@ describe("tickTimers", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "approved", kind: "terminal_success", label: "Approved", onEntryActions: [], onExitActions: [], slaSeconds: null },
-        { name: "rejected", kind: "terminal_failure", label: "Rejected", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "approved",
+          kind: "terminal_success",
+          label: "Approved",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
+        {
+          name: "rejected",
+          kind: "terminal_failure",
+          label: "Rejected",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
     };
     const fixed = new FixedClock(new Date("2026-05-16T12:00:00.000Z"));
@@ -910,7 +958,14 @@ describe("tickTimers", () => {
       ...definitionFixture(),
       timers: [rel("deadline", 3_600)],
       states: [
-        { name: "draft", kind: "initial", label: "Draft", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "draft",
+          kind: "initial",
+          label: "Draft",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
         {
           name: "awaiting_approval",
           kind: "waiting",
@@ -924,8 +979,22 @@ describe("tickTimers", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
-        { name: "rejected", kind: "terminal_failure", label: "R", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "approved",
+          kind: "terminal_success",
+          label: "A",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
+        {
+          name: "rejected",
+          kind: "terminal_failure",
+          label: "R",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
     };
     const fixed = new FixedClock(new Date("2026-05-16T12:00:00.000Z"));
@@ -943,7 +1012,14 @@ describe("fireDueTimersForInstance (distributed firing)", () => {
       ...definitionFixture(),
       timers: [rel("deadline", relativeSeconds)],
       states: [
-        { name: "draft", kind: "initial", label: "Draft", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "draft",
+          kind: "initial",
+          label: "Draft",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
         {
           name: "awaiting_approval",
           kind: "waiting",
@@ -952,8 +1028,22 @@ describe("fireDueTimersForInstance (distributed firing)", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
-        { name: "rejected", kind: "terminal_failure", label: "R", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "approved",
+          kind: "terminal_success",
+          label: "A",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
+        {
+          name: "rejected",
+          kind: "terminal_failure",
+          label: "R",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
     };
   }
@@ -1005,7 +1095,14 @@ describe("fireDueTimersForInstance (distributed firing)", () => {
 
   it("returns empty for an unknown instance", async () => {
     const { engine } = makeEngine();
-    expect((await engine.fireDueTimersForInstance("wfi_nope0001", Date.parse("2026-05-16T12:00:00.000Z"))).firedTimerIds).toEqual([]);
+    expect(
+      (
+        await engine.fireDueTimersForInstance(
+          "wfi_nope0001",
+          Date.parse("2026-05-16T12:00:00.000Z"),
+        )
+      ).firedTimerIds,
+    ).toEqual([]);
   });
 });
 
@@ -1031,7 +1128,14 @@ describe("schedule_activity action", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "done", kind: "terminal_success", label: "Done", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "done",
+          kind: "terminal_success",
+          label: "Done",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1084,7 +1188,14 @@ describe("schedule_activity action", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "failed", kind: "terminal_failure", label: "Failed", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "failed",
+          kind: "terminal_failure",
+          label: "Failed",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1129,7 +1240,14 @@ describe("schedule_activity action", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "failed", kind: "terminal_failure", label: "F", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "failed",
+          kind: "terminal_failure",
+          label: "F",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1155,7 +1273,14 @@ describe("set_variable action", () => {
     const def: WorkflowDefinition = {
       ...definitionFixture(),
       states: [
-        { name: "draft", kind: "initial", label: "Draft", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "draft",
+          kind: "initial",
+          label: "Draft",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
         {
           name: "after_set",
           kind: "intermediate",
@@ -1166,7 +1291,14 @@ describe("set_variable action", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "done", kind: "terminal_success", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "done",
+          kind: "terminal_success",
+          label: "D",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1235,12 +1367,26 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
           kind: "initial",
           label: "Draft",
           onEntryActions: [
-            { kind: "schedule_activity", parameters: { activityKey: "process_payment", kind: "transformation", input: { amount: 100 } } },
+            {
+              kind: "schedule_activity",
+              parameters: {
+                activityKey: "process_payment",
+                kind: "transformation",
+                input: { amount: 100 },
+              },
+            },
           ],
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "done", kind: "terminal_success", label: "Done", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "done",
+          kind: "terminal_success",
+          label: "Done",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1285,7 +1431,9 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
     const def = activityDef();
     const { engine } = deferredEngine(def);
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
-    const scheduled = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "activity_scheduled")!;
+    const scheduled = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "activity_scheduled",
+    )!;
     const result = await engine.executeScheduledActivity(state.instanceId, scheduled.activityId!);
     expect(result.executed).toBe(true);
     const kinds = (await engine.listEvents(state.instanceId)).map((e) => e.kind);
@@ -1299,7 +1447,9 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
     const def = activityDef();
     const { engine } = deferredEngine(def);
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
-    const activityId = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "activity_scheduled")!.activityId!;
+    const activityId = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "activity_scheduled",
+    )!.activityId!;
     await engine.executeScheduledActivity(state.instanceId, activityId);
     const before = (await engine.listEvents(state.instanceId)).length;
     const again = await engine.executeScheduledActivity(state.instanceId, activityId);
@@ -1311,7 +1461,9 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
     const def = activityDef();
     const { engine: engineA, log } = deferredEngine(def);
     const state = await engineA.startInstance({ definitionId: def.id, tenantId: TENANT });
-    const activityId = (await engineA.listEvents(state.instanceId)).find((e) => e.kind === "activity_scheduled")!.activityId!;
+    const activityId = (await engineA.listEvents(state.instanceId)).find(
+      (e) => e.kind === "activity_scheduled",
+    )!.activityId!;
     // Engine B shares only the log — never started this instance.
     const engineB = new WorkflowEngine({
       eventLog: log,
@@ -1320,7 +1472,9 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
       clock: new FixedClock(new Date("2026-05-16T12:00:00.000Z")),
       idGenerator: new CountingIdGenerator(),
     });
-    expect((await engineB.executeScheduledActivity(state.instanceId, activityId)).executed).toBe(true);
+    expect((await engineB.executeScheduledActivity(state.instanceId, activityId)).executed).toBe(
+      true,
+    );
     expect((await engineB.getInstanceState(state.instanceId))?.status).toBe("completed");
   });
 
@@ -1328,7 +1482,9 @@ describe("deferActivities + executeScheduledActivity (distributed activities)", 
     const def = activityDef();
     const { engine } = deferredEngine(def);
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
-    expect((await engine.executeScheduledActivity(state.instanceId, "wfa_nope0001")).executed).toBe(false);
+    expect((await engine.executeScheduledActivity(state.instanceId, "wfa_nope0001")).executed).toBe(
+      false,
+    );
   });
 });
 
@@ -1342,13 +1498,30 @@ describe("activity retry + dead-letter", () => {
           kind: "initial",
           label: "Draft",
           onEntryActions: [
-            { kind: "schedule_activity", parameters: { activityKey: "do_thing", kind: "http_call", input: {}, maxAttempts } },
+            {
+              kind: "schedule_activity",
+              parameters: { activityKey: "do_thing", kind: "http_call", input: {}, maxAttempts },
+            },
           ],
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "done", kind: "terminal_success", label: "Done", onEntryActions: [], onExitActions: [], slaSeconds: null },
-        { name: "failed", kind: "terminal_failure", label: "Failed", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "done",
+          kind: "terminal_success",
+          label: "Done",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
+        {
+          name: "failed",
+          kind: "terminal_failure",
+          label: "Failed",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1394,7 +1567,11 @@ describe("activity retry + dead-letter", () => {
     expect(events.filter((e) => e.kind === "activity_started")).toHaveLength(3); // 3 attempts
     const failures = events.filter((e) => e.kind === "activity_failed");
     expect(failures).toHaveLength(3);
-    expect(failures.slice(0, 2).every((e) => e.payload["willRetry"] === true && e.payload["deadLettered"] === false)).toBe(true);
+    expect(
+      failures
+        .slice(0, 2)
+        .every((e) => e.payload["willRetry"] === true && e.payload["deadLettered"] === false),
+    ).toBe(true);
     expect(failures[2]!.payload["deadLettered"]).toBe(true);
     expect((await engine.getInstanceState(state.instanceId))?.status).toBe("failed"); // dead-letter fired the transition
   });
@@ -1415,7 +1592,12 @@ describe("activity retry + dead-letter", () => {
   });
 
   it("does not retry a non-retryable failure even with maxAttempts>1", async () => {
-    const nonRetryable: ActivityHandler = () => ({ status: "failed", errorCode: "FATAL", errorMessage: "no", retryable: false });
+    const nonRetryable: ActivityHandler = () => ({
+      status: "failed",
+      errorCode: "FATAL",
+      errorMessage: "no",
+      retryable: false,
+    });
     const def = retryDef(5);
     const registry = createDefaultRegistry().registerForKind("http_call", nonRetryable);
     const { engine } = makeEngine({ definition: def, registry });
@@ -1440,12 +1622,18 @@ describe("activity retry + dead-letter", () => {
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
     // Attempt 1 scheduled but not run (deferred). A worker executes it → it fails retryably → the
     // engine reschedules attempt 2 as a new scheduled activity (still no inline run).
-    const a1 = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "activity_scheduled")!.activityId!;
+    const a1 = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "activity_scheduled",
+    )!.activityId!;
     await engine.executeScheduledActivity(state.instanceId, a1);
-    const scheduled = (await engine.listEvents(state.instanceId)).filter((e) => e.kind === "activity_scheduled");
+    const scheduled = (await engine.listEvents(state.instanceId)).filter(
+      (e) => e.kind === "activity_scheduled",
+    );
     expect(scheduled).toHaveLength(2); // attempt 1 + rescheduled attempt 2
     expect(scheduled[1]!.payload["attemptNumber"]).toBe(2);
-    expect((await engine.listEvents(state.instanceId)).filter((e) => e.kind === "activity_started")).toHaveLength(1); // only attempt 1 ran
+    expect(
+      (await engine.listEvents(state.instanceId)).filter((e) => e.kind === "activity_started"),
+    ).toHaveLength(1); // only attempt 1 ran
   });
 });
 
@@ -1475,7 +1663,12 @@ describe("saga compensation", () => {
         onEntryActions: [
           {
             kind: "schedule_activity",
-            parameters: { activityKey: c.key, kind: "http_call", input: {}, compensationActivityKey: c.comp },
+            parameters: {
+              activityKey: c.key,
+              kind: "http_call",
+              input: {},
+              compensationActivityKey: c.comp,
+            },
           },
         ],
         onExitActions: [],
@@ -1496,7 +1689,10 @@ describe("saga compensation", () => {
       kind: completed.length === 0 ? "initial" : "intermediate",
       label: failState,
       onEntryActions: [
-        { kind: "schedule_activity", parameters: { activityKey: failingKey, kind: "http_call", input: {} } },
+        {
+          kind: "schedule_activity",
+          parameters: { activityKey: failingKey, kind: "http_call", input: {} },
+        },
       ],
       onExitActions: [],
       slaSeconds: null,
@@ -1519,11 +1715,21 @@ describe("saga compensation", () => {
       slaSeconds: null,
     });
     const initialState = completed.length > 0 ? stateNames[0]! : failState;
-    return { ...definitionFixture({ compensationStrategy: strategy }), states, transitions, initialState };
+    return {
+      ...definitionFixture({ compensationStrategy: strategy }),
+      states,
+      transitions,
+      initialState,
+    };
   }
 
   const succeed: ActivityHandler = () => ({ status: "succeeded", output: {} });
-  const fail: ActivityHandler = () => ({ status: "failed", errorCode: "BOOM", errorMessage: "boom", retryable: false });
+  const fail: ActivityHandler = () => ({
+    status: "failed",
+    errorCode: "BOOM",
+    errorMessage: "boom",
+    retryable: false,
+  });
 
   function sagaRegistry(
     def: WorkflowDefinition,
@@ -1695,7 +1901,12 @@ describe("saga compensation", () => {
               onEntryActions: [
                 {
                   kind: "schedule_activity",
-                  parameters: { activityKey: "ship", kind: "http_call", input: {}, compensationActivityKey: "unship" },
+                  parameters: {
+                    activityKey: "ship",
+                    kind: "http_call",
+                    input: {},
+                    compensationActivityKey: "unship",
+                  },
                 },
               ],
             }
@@ -1731,7 +1942,9 @@ describe("saga compensation", () => {
     expect(first.compensatedActivityIds).toEqual([]);
     expect(second.compensatedActivityIds).toEqual([]);
     expect(order).toEqual(["refund"]); // handler not invoked again
-    const compEvents = (await engine.listEvents(state.instanceId)).filter((e) => e.kind === "activity_compensated");
+    const compEvents = (await engine.listEvents(state.instanceId)).filter(
+      (e) => e.kind === "activity_compensated",
+    );
     expect(compEvents).toHaveLength(1);
     expect((await engine.listEvents(state.instanceId)).length).toBe(countAfterAuto); // no new events
   });
@@ -1750,14 +1963,25 @@ describe("activity retry backoff", () => {
     expect(activityRetryDelayMs({ kind: "constant", initialMs: 5000 }, 4)).toBe(5000);
     expect(activityRetryDelayMs({ kind: "linear", initialMs: 5000 }, 3)).toBe(15000);
     expect(activityRetryDelayMs({ kind: "exponential", initialMs: 5000 }, 3)).toBe(20000);
-    expect(activityRetryDelayMs({ kind: "exponential", initialMs: 5000, maxMs: 12000 }, 3)).toBe(12000);
+    expect(activityRetryDelayMs({ kind: "exponential", initialMs: 5000, maxMs: 12000 }, 3)).toBe(
+      12000,
+    );
   });
 
   it("parseActivityBackoff reads the schedule_activity parameters (default kind exponential)", () => {
     expect(parseActivityBackoff({})).toBeNull();
     expect(parseActivityBackoff({ retryBackoffMs: 0 })).toBeNull();
-    expect(parseActivityBackoff({ retryBackoffMs: 5000 })).toEqual({ kind: "exponential", initialMs: 5000 });
-    expect(parseActivityBackoff({ retryBackoffMs: 5000, retryBackoffKind: "linear", retryMaxBackoffMs: 60000 })).toEqual({
+    expect(parseActivityBackoff({ retryBackoffMs: 5000 })).toEqual({
+      kind: "exponential",
+      initialMs: 5000,
+    });
+    expect(
+      parseActivityBackoff({
+        retryBackoffMs: 5000,
+        retryBackoffKind: "linear",
+        retryMaxBackoffMs: 60000,
+      }),
+    ).toEqual({
       kind: "linear",
       initialMs: 5000,
       maxMs: 60000,
@@ -1788,8 +2012,22 @@ describe("activity retry backoff", () => {
           onExitActions: [],
           slaSeconds: null,
         },
-        { name: "done", kind: "terminal_success", label: "Done", onEntryActions: [], onExitActions: [], slaSeconds: null },
-        { name: "failed", kind: "terminal_failure", label: "Failed", onEntryActions: [], onExitActions: [], slaSeconds: null },
+        {
+          name: "done",
+          kind: "terminal_success",
+          label: "Done",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
+        {
+          name: "failed",
+          kind: "terminal_failure",
+          label: "Failed",
+          onEntryActions: [],
+          onExitActions: [],
+          slaSeconds: null,
+        },
       ],
       transitions: [
         {
@@ -1825,7 +2063,9 @@ describe("activity retry backoff", () => {
       deferActivities: true,
     });
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
-    const a1 = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "activity_scheduled")!.activityId!;
+    const a1 = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "activity_scheduled",
+    )!.activityId!;
     await engine.executeScheduledActivity(state.instanceId, a1);
 
     const events = await engine.listEvents(state.instanceId);
@@ -1846,7 +2086,9 @@ describe("activity retry backoff", () => {
       registry: createDefaultRegistry().registerForKind("http_call", alwaysRetryableFail),
     });
     const state = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
-    const first = (await engine.listEvents(state.instanceId)).filter((e) => e.kind === "activity_scheduled")[0]!;
+    const first = (await engine.listEvents(state.instanceId)).filter(
+      (e) => e.kind === "activity_scheduled",
+    )[0]!;
     expect(first.payload["availableAt"]).toBeUndefined();
   });
 });
@@ -1855,8 +2097,19 @@ type DefState = WorkflowDefinition["states"][number];
 type DefTransition = WorkflowDefinition["transitions"][number];
 type DefAction = DefState["onEntryActions"][number];
 
-function st(name: string, kind: DefState["kind"], onEntryActions: readonly DefAction[] = []): DefState {
-  return { name, kind, label: name, onEntryActions: [...onEntryActions], onExitActions: [], slaSeconds: null };
+function st(
+  name: string,
+  kind: DefState["kind"],
+  onEntryActions: readonly DefAction[] = [],
+): DefState {
+  return {
+    name,
+    kind,
+    label: name,
+    onEntryActions: [...onEntryActions],
+    onExitActions: [],
+    slaSeconds: null,
+  };
 }
 
 function tr(input: {
@@ -1913,7 +2166,10 @@ async function replayIn(
 function expectSchemaValid(events: readonly WorkflowEvent[]): void {
   for (const event of events) {
     const parsed = WorkflowEventSchema.safeParse(event);
-    expect(parsed.success, `${event.kind}@${event.sequenceNumber.toString()}: ${JSON.stringify(parsed.error?.issues)}`).toBe(true);
+    expect(
+      parsed.success,
+      `${event.kind}@${event.sequenceNumber.toString()}: ${JSON.stringify(parsed.error?.issues)}`,
+    ).toBe(true);
   }
   expect(isHistoryDense(events)).toBe(true);
 }
@@ -1925,7 +2181,9 @@ function expectSchemaValid(events: readonly WorkflowEvent[]): void {
  * timer_fired transition is the only reachable shape, because an instance holding a scheduled timer
  * projects as waiting_for_timer and submitSignal declines to deliver into that status.
  */
-function cancelTimerDef(cancelParams: Record<string, unknown> = { timerName: "long_deadline" }): WorkflowDefinition {
+function cancelTimerDef(
+  cancelParams: Record<string, unknown> = { timerName: "long_deadline" },
+): WorkflowDefinition {
   return definitionFixture({
     id: "wfd_cancel01",
     definitionKey: "cancel.timer",
@@ -1986,7 +2244,9 @@ describe("cancel_timer action", () => {
     const cancelled = events.find((e) => e.kind === "timer_cancelled")!;
     expect(cancelled.timerId).toBe(longTimer.timerId);
     expect(cancelled.payload["timerName"]).toBe("long_deadline");
-    expect(projectTimers(events).find((t) => t.timerName === "long_deadline")?.status).toBe("cancelled");
+    expect(projectTimers(events).find((t) => t.timerName === "long_deadline")?.status).toBe(
+      "cancelled",
+    );
   });
 
   it("is a no-op for a timer name nothing scheduled", async () => {
@@ -2054,12 +2314,18 @@ function childDef(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefiniti
   });
 }
 
-function parentDef(spawnParams: Record<string, unknown> = { definitionKey: CHILD_KEY }): WorkflowDefinition {
+function parentDef(
+  spawnParams: Record<string, unknown> = { definitionKey: CHILD_KEY },
+): WorkflowDefinition {
   return definitionFixture({
     id: "wfd_parent01",
     definitionKey: "parent.flow",
     initialState: "start",
-    states: [st("start", "initial"), st("running_child", "intermediate"), st("finished", "terminal_success")],
+    states: [
+      st("start", "initial"),
+      st("running_child", "intermediate"),
+      st("finished", "terminal_success"),
+    ],
     transitions: [
       tr({
         name: "spawn",
@@ -2101,7 +2367,9 @@ describe("spawn_child_workflow action", () => {
     const child = childDef();
     const { engine } = makeMultiEngine([parent, child]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
-    const spawned = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "child_workflow_spawned")!;
+    const spawned = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "child_workflow_spawned",
+    )!;
     expect(spawned.payload["childDefinitionKey"]).toBe(CHILD_KEY);
     expect(spawned.payload["childDefinitionId"]).toBe(child.id);
     expect(spawned.payload["childDefinitionVersion"]).toBe("1.0.0");
@@ -2113,7 +2381,9 @@ describe("spawn_child_workflow action", () => {
     const child = childDef();
     const { engine } = makeMultiEngine([parent, child]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
-    const spawned = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "child_workflow_spawned")!;
+    const spawned = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "child_workflow_spawned",
+    )!;
     const childState = await engine.getInstanceState(spawned.childInstanceId!);
     expect(childState?.parentInstanceId).toBe(state.instanceId);
     expect(childState?.tenantId).toBe(TENANT);
@@ -2142,7 +2412,9 @@ describe("spawn_child_workflow action", () => {
     const child = childDef();
     const { engine } = makeMultiEngine([parent, child]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
-    const spawned = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "child_workflow_spawned")!;
+    const spawned = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "child_workflow_spawned",
+    )!;
     const childState = await engine.getInstanceState(spawned.childInstanceId!);
     expect(childState?.variables).toEqual({ order_id: "SO-7" });
     expect(childState?.correlationKey).toBe("corr-7");
@@ -2154,13 +2426,22 @@ describe("spawn_child_workflow action", () => {
     const waitingChild = childDef({
       states: [st("begin", "waiting"), st("end", "terminal_success")],
       transitions: [
-        tr({ name: "finish", from: "begin", to: "end", trigger: { kind: "signal_received", signalName: "go" } }),
+        tr({
+          name: "finish",
+          from: "begin",
+          to: "end",
+          trigger: { kind: "signal_received", signalName: "go" },
+        }),
       ],
     });
     const { engine } = makeMultiEngine([parent, waitingChild]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
     const events = await engine.listEvents(state.instanceId);
-    expect(events.map((e) => e.kind)).toEqual(["instance_started", "state_transitioned", "child_workflow_spawned"]);
+    expect(events.map((e) => e.kind)).toEqual([
+      "instance_started",
+      "state_transitioned",
+      "child_workflow_spawned",
+    ]);
     expect(state.currentState).toBe("running_child");
     expect(events.find((e) => e.kind === "child_workflow_spawned")!.payload["childStatus"]).toBe(
       "waiting_for_signal",
@@ -2174,7 +2455,9 @@ describe("spawn_child_workflow action", () => {
     // Registered lowest-first, so insertion order alone would pick the wrong one.
     const { engine } = makeMultiEngine([parent, v1, v2]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
-    const spawned = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "child_workflow_spawned")!;
+    const spawned = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "child_workflow_spawned",
+    )!;
     expect(spawned.payload["childDefinitionVersion"]).toBe("2.1.0");
     expect(spawned.payload["childDefinitionId"]).toBe("wfd_child002");
   });
@@ -2185,7 +2468,9 @@ describe("spawn_child_workflow action", () => {
     const draft = childDef({ id: "wfd_child002", version: "9.0.0", status: "draft" });
     const { engine } = makeMultiEngine([parent, published, draft]);
     const state = await engine.startInstance({ definitionId: parent.id, tenantId: TENANT });
-    const spawned = (await engine.listEvents(state.instanceId)).find((e) => e.kind === "child_workflow_spawned")!;
+    const spawned = (await engine.listEvents(state.instanceId)).find(
+      (e) => e.kind === "child_workflow_spawned",
+    )!;
     expect(spawned.payload["childDefinitionVersion"]).toBe("1.0.0");
   });
 
@@ -2204,9 +2489,9 @@ describe("spawn_child_workflow action", () => {
   it("refuses an unknown definitionId with unknown_child_definition", async () => {
     const parent = parentDef({ definitionId: "wfd_missing1" });
     const { engine } = makeMultiEngine([parent, childDef()]);
-    await expect(engine.startInstance({ definitionId: parent.id, tenantId: TENANT })).rejects.toThrow(
-      /no workflow definition with id wfd_missing1/,
-    );
+    await expect(
+      engine.startInstance({ definitionId: parent.id, tenantId: TENANT }),
+    ).rejects.toThrow(/no workflow definition with id wfd_missing1/);
   });
 
   it("refuses an action naming neither definitionKey nor definitionId", async () => {
@@ -2256,21 +2541,33 @@ describe("spawn_child_workflow action", () => {
     const childId = parentEvents.find((e) => e.kind === "child_workflow_spawned")!.childInstanceId!;
     expectSchemaValid(await engine.listEvents(childId));
     expect(await replayIn([parent, child], log, state.instanceId)).toEqual(state);
-    expect(await replayIn([parent, child], log, childId)).toEqual(await engine.getInstanceState(childId));
+    expect(await replayIn([parent, child], log, childId)).toEqual(
+      await engine.getInstanceState(childId),
+    );
   });
 });
 
 // ── send_signal ────────────────────────────────────────────────────────────────
 
-function senderDef(sendParams: Record<string, unknown>, variables: Record<string, unknown> = {}): WorkflowDefinition {
+function senderDef(
+  sendParams: Record<string, unknown>,
+  variables: Record<string, unknown> = {},
+): WorkflowDefinition {
   return definitionFixture({
     id: "wfd_sender01",
     definitionKey: "sender.flow",
     initialState: "start",
     states: [
-      st("start", "initial", Object.entries(variables).map(
-        ([name, value]): DefAction => ({ kind: "set_variable", parameters: { variableName: name, value } }),
-      )),
+      st(
+        "start",
+        "initial",
+        Object.entries(variables).map(
+          ([name, value]): DefAction => ({
+            kind: "set_variable",
+            parameters: { variableName: name, value },
+          }),
+        ),
+      ),
       st("sent", "terminal_success"),
     ],
     transitions: [
@@ -2285,7 +2582,11 @@ function senderDef(sendParams: Record<string, unknown>, variables: Record<string
   });
 }
 
-async function startReceiver(engine: WorkflowEngine, receiver: WorkflowDefinition, correlationKey: string) {
+async function startReceiver(
+  engine: WorkflowEngine,
+  receiver: WorkflowDefinition,
+  correlationKey: string,
+) {
   return engine.startInstance({ definitionId: receiver.id, tenantId: TENANT, correlationKey });
 }
 
@@ -2313,18 +2614,27 @@ describe("send_signal action", () => {
 
   it("threads the action payload into the delivered signal", async () => {
     const receiver = definitionFixture();
-    const sender = senderDef({ signalName: "approve", correlationKey: "po-1", payload: { approver: "ops" } });
+    const sender = senderDef({
+      signalName: "approve",
+      correlationKey: "po-1",
+      payload: { approver: "ops" },
+    });
     const { engine } = makeMultiEngine([receiver, sender]);
     const waiting = await startReceiver(engine, receiver, "po-1");
     await engine.startInstance({ definitionId: sender.id, tenantId: TENANT });
-    const signal = (await engine.listEvents(waiting.instanceId)).find((e) => e.kind === "signal_received")!;
+    const signal = (await engine.listEvents(waiting.instanceId)).find(
+      (e) => e.kind === "signal_received",
+    )!;
     expect(signal.payload["payload"]).toEqual({ approver: "ops" });
     expect(signal.payload["signalName"]).toBe("approve");
   });
 
   it("reads the correlation key from an instance variable", async () => {
     const receiver = definitionFixture();
-    const sender = senderDef({ signalName: "approve", correlationVariable: "target_key" }, { target_key: "po-2" });
+    const sender = senderDef(
+      { signalName: "approve", correlationVariable: "target_key" },
+      { target_key: "po-2" },
+    );
     const { engine } = makeMultiEngine([receiver, sender]);
     const waiting = await startReceiver(engine, receiver, "po-2");
     await engine.startInstance({ definitionId: sender.id, tenantId: TENANT });
@@ -2333,7 +2643,10 @@ describe("send_signal action", () => {
 
   it("stringifies a numeric correlation variable", async () => {
     const receiver = definitionFixture();
-    const sender = senderDef({ signalName: "approve", correlationVariable: "target_key" }, { target_key: 42 });
+    const sender = senderDef(
+      { signalName: "approve", correlationVariable: "target_key" },
+      { target_key: 42 },
+    );
     const { engine } = makeMultiEngine([receiver, sender]);
     const waiting = await startReceiver(engine, receiver, "42");
     await engine.startInstance({ definitionId: sender.id, tenantId: TENANT });
@@ -2395,7 +2708,10 @@ describe("send_signal action", () => {
   });
 
   it("refuses a correlationVariable holding no usable key rather than correlating to nothing", async () => {
-    const sender = senderDef({ signalName: "approve", correlationVariable: "target_key" }, { target_key: null });
+    const sender = senderDef(
+      { signalName: "approve", correlationVariable: "target_key" },
+      { target_key: null },
+    );
     const { engine } = makeMultiEngine([sender]);
     const err = await engine
       .startInstance({ definitionId: sender.id, tenantId: TENANT })
@@ -2418,7 +2734,9 @@ describe("send_signal action", () => {
           from: "a",
           to: "b",
           trigger: { kind: "signal_received", signalName: "ping" },
-          pre: [{ kind: "send_signal", parameters: { signalName: "ping", correlationKey: "echo" } }],
+          pre: [
+            { kind: "send_signal", parameters: { signalName: "ping", correlationKey: "echo" } },
+          ],
         }),
       ],
     });
@@ -2502,9 +2820,7 @@ describe("send_signal action", () => {
     await expect(
       engine.startInstance({ definitionId: sender.id, tenantId: TENANT }),
     ).rejects.toThrow(SignalIdempotencyRequired);
-    expect((await engine.getInstanceState(waiting.instanceId))?.status).toBe(
-      "waiting_for_signal",
-    );
+    expect((await engine.getInstanceState(waiting.instanceId))?.status).toBe("waiting_for_signal");
   });
 
   it("replays sender and receiver identically in a second engine", async () => {
@@ -2558,9 +2874,7 @@ describe("cancelInstance — the guarantee", () => {
    * A definition with a timer, a compensatable side-effect activity and a terminal state, so one
    * fixture exercises every kind of outstanding work a cancellation has to answer for.
    */
-  function sagaDef(
-    over: Partial<WorkflowDefinition> = {},
-  ): WorkflowDefinition {
+  function sagaDef(over: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
     return {
       ...definitionFixture(),
       compensationStrategy: "immediate_reverse_order",
@@ -2636,9 +2950,7 @@ describe("cancelInstance — the guarantee", () => {
     };
   }
 
-  function sideEffectRegistry(
-    refunds: string[] = [],
-  ): ActivityRegistry {
+  function sideEffectRegistry(refunds: string[] = []): ActivityRegistry {
     const r = createDefaultRegistry();
     r.registerForKind("http_call", () => ({ status: "succeeded", output: { charged: true } }));
     r.registerForActivity("wfd_def00001", "refund_card", (inv) => {
@@ -2648,8 +2960,16 @@ describe("cancelInstance — the guarantee", () => {
     return r;
   }
 
-  const abandon = { disposition: "abandon" as const, reason: "buyer withdrew", requestedByUserId: USER };
-  const compensate = { disposition: "compensate" as const, reason: "buyer withdrew", requestedByUserId: USER };
+  const abandon = {
+    disposition: "abandon" as const,
+    reason: "buyer withdrew",
+    requestedByUserId: USER,
+  };
+  const compensate = {
+    disposition: "compensate" as const,
+    reason: "buyer withdrew",
+    requestedByUserId: USER,
+  };
 
   it("records the fence first and the terminal event last", async () => {
     const { engine, definition } = makeEngine({
@@ -3146,9 +3466,7 @@ describe("cancelInstance — the guarantee", () => {
           name: "draft",
           kind: "initial",
           label: "Draft",
-          onEntryActions: [
-            { kind: "schedule_timer", parameters: { timerName: "child_deadline" } },
-          ],
+          onEntryActions: [{ kind: "schedule_timer", parameters: { timerName: "child_deadline" } }],
           onExitActions: [],
           slaSeconds: null,
         },
@@ -3198,9 +3516,9 @@ describe("cancelInstance — the guarantee", () => {
     expect(child?.status).not.toBe("cancelled");
     expect(child?.cancellationRequestedAt).toBeNull();
     // Cancelling it is a separate request, by its own id — and it then works.
-    expect(
-      (await engine.cancelInstance({ ...abandon, instanceId: childId! })).outcome,
-    ).toBe("cancelled");
+    expect((await engine.cancelInstance({ ...abandon, instanceId: childId! })).outcome).toBe(
+      "cancelled",
+    );
   });
 });
 
@@ -3212,17 +3530,31 @@ describe("cancelInstance — the guarantee", () => {
 // said `cron_schedule`; the behaviour was a fire-once timer at `now + 60s`.
 
 describe("applyScheduleTimer — per-kind scheduling", () => {
-  function timerOnlyDef(timers: readonly TimerDefinition[], over: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
+  function timerOnlyDef(
+    timers: readonly TimerDefinition[],
+    over: Partial<WorkflowDefinition> = {},
+  ): WorkflowDefinition {
     return definitionFixture({
       id: "wfd_timerkd1",
       definitionKey: "timer.kinds",
       initialState: "armed",
       timers: [...timers],
       states: [
-        st("armed", "initial", timers.map((t) => ({ kind: "schedule_timer", parameters: { timerName: t.name } }))),
+        st(
+          "armed",
+          "initial",
+          timers.map((t) => ({ kind: "schedule_timer", parameters: { timerName: t.name } })),
+        ),
         st("done", "terminal_success"),
       ],
-      transitions: [tr({ name: "settle", from: "armed", to: "done", trigger: { kind: "signal_received", signalName: "go" } })],
+      transitions: [
+        tr({
+          name: "settle",
+          from: "armed",
+          to: "done",
+          trigger: { kind: "signal_received", signalName: "go" },
+        }),
+      ],
       signals: [
         {
           name: "go",
@@ -3268,7 +3600,10 @@ describe("applyScheduleTimer — per-kind scheduling", () => {
         variables: [{ name: "due_at", type: "date", required: false, defaultValueJson: null }],
         states: [
           st("armed", "initial", [
-            { kind: "set_variable", parameters: { variableName: "due_at", value: "2026-07-04T08:00:00.000Z" } },
+            {
+              kind: "set_variable",
+              parameters: { variableName: "due_at", value: "2026-07-04T08:00:00.000Z" },
+            },
             { kind: "schedule_timer", parameters: { timerName: "wait" } },
           ]),
           st("done", "terminal_success"),
@@ -3337,7 +3672,9 @@ describe("applyScheduleTimer — per-kind scheduling", () => {
         st("armed", "initial", [{ kind: "schedule_timer", parameters: { timerName: "ghost" } }]),
         st("done", "terminal_success"),
       ],
-      transitions: [tr({ name: "settle", from: "armed", to: "done", trigger: { kind: "automatic" } })],
+      transitions: [
+        tr({ name: "settle", from: "armed", to: "done", trigger: { kind: "automatic" } }),
+      ],
     });
     const { engine } = makeMultiEngine([def]);
     const err = await engine
@@ -3384,10 +3721,19 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
       initialState: "ticking",
       timers: [cron("heartbeat", expression, timezone)],
       states: [
-        st("ticking", "initial", [{ kind: "schedule_timer", parameters: { timerName: "heartbeat" } }]),
+        st("ticking", "initial", [
+          { kind: "schedule_timer", parameters: { timerName: "heartbeat" } },
+        ]),
         st("done", "terminal_success"),
       ],
-      transitions: [tr({ name: "settle", from: "ticking", to: "done", trigger: { kind: "signal_received", signalName: "stop" } })],
+      transitions: [
+        tr({
+          name: "settle",
+          from: "ticking",
+          to: "done",
+          trigger: { kind: "signal_received", signalName: "stop" },
+        }),
+      ],
       signals: [
         {
           name: "stop",
@@ -3412,10 +3758,20 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     };
     const timerId = await timerIdOf();
 
-    const projectionNow = async (): Promise<{ fireCount: number; nextFireAt: string | null; fireAt: string; status: string }> => {
+    const projectionNow = async (): Promise<{
+      fireCount: number;
+      nextFireAt: string | null;
+      fireAt: string;
+      status: string;
+    }> => {
       const events = await engine.listEvents(started.instanceId);
       const t = projectTimers(events).find((x) => x.id === timerId)!;
-      return { fireCount: t.fireCount, nextFireAt: t.nextFireAt, fireAt: t.fireAt, status: t.status };
+      return {
+        fireCount: t.fireCount,
+        nextFireAt: t.nextFireAt,
+        fireAt: t.fireAt,
+        status: t.status,
+      };
     };
 
     expect(await projectionNow()).toMatchObject({
@@ -3462,7 +3818,9 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     const started = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
     clock.advance(70 * 60_000);
     await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime());
-    const fired = (await engine.listEvents(started.instanceId)).find((e) => e.kind === "timer_fired");
+    const fired = (await engine.listEvents(started.instanceId)).find(
+      (e) => e.kind === "timer_fired",
+    );
     expect(fired?.payload["nextFireAt"]).toBe("2026-05-16T14:00:00.000Z");
   });
 
@@ -3473,11 +3831,18 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
       initialState: "ticking",
       timers: [rel("heartbeat", 60)],
       states: [
-        st("ticking", "initial", [{ kind: "schedule_timer", parameters: { timerName: "heartbeat" } }]),
+        st("ticking", "initial", [
+          { kind: "schedule_timer", parameters: { timerName: "heartbeat" } },
+        ]),
         st("done", "terminal_success"),
       ],
       transitions: [
-        tr({ name: "settle", from: "ticking", to: "done", trigger: { kind: "signal_received", signalName: "stop" } }),
+        tr({
+          name: "settle",
+          from: "ticking",
+          to: "done",
+          trigger: { kind: "signal_received", signalName: "stop" },
+        }),
       ],
       signals: [
         {
@@ -3493,7 +3858,9 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     const started = await engine.startInstance({ definitionId: def.id, tenantId: TENANT });
     clock.advance(120_000);
     await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime());
-    const fired = (await engine.listEvents(started.instanceId)).find((e) => e.kind === "timer_fired");
+    const fired = (await engine.listEvents(started.instanceId)).find(
+      (e) => e.kind === "timer_fired",
+    );
     expect(fired?.payload["nextFireAt"]).toBeUndefined();
     const timer = projectTimers(await engine.listEvents(started.instanceId))[0];
     expect(timer?.fireCount).toBe(1);
@@ -3507,7 +3874,9 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     const started = await engine.startInstance({ definitionId: "wfd_recur001", tenantId: TENANT });
     clock.advance(70 * 60_000);
     await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime());
-    const armings = (await engine.listEvents(started.instanceId)).filter((e) => e.kind === "timer_scheduled");
+    const armings = (await engine.listEvents(started.instanceId)).filter(
+      (e) => e.kind === "timer_scheduled",
+    );
     expect(armings[0]?.payload["rearm"]).toBeUndefined();
     expect(armings[1]?.payload["rearm"]).toBe(true);
   });
@@ -3522,11 +3891,18 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
       initialState: "ticking",
       timers: [cron("heartbeat", "0 * * * *")],
       states: [
-        st("ticking", "initial", [{ kind: "schedule_timer", parameters: { timerName: "heartbeat" } }]),
+        st("ticking", "initial", [
+          { kind: "schedule_timer", parameters: { timerName: "heartbeat" } },
+        ]),
         st("done", "terminal_success"),
       ],
       transitions: [
-        tr({ name: "settle", from: "ticking", to: "done", trigger: { kind: "timer_fired", timerName: "heartbeat" } }),
+        tr({
+          name: "settle",
+          from: "ticking",
+          to: "done",
+          trigger: { kind: "timer_fired", timerName: "heartbeat" },
+        }),
       ],
     });
     const clock = new FixedClock(new Date("2026-05-16T12:00:00.000Z"));
@@ -3556,7 +3932,8 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     expect(Date.parse(timer!.fireAt)).toBeGreaterThan(clock.now().getTime());
     // And a second pass at the same instant fires nothing.
     expect(
-      (await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime())).firedTimerIds,
+      (await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime()))
+        .firedTimerIds,
     ).toEqual([]);
   });
 
@@ -3573,7 +3950,10 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     expect(replayed).toEqual(await engine.getInstanceState(started.instanceId));
     const events = await engine.listEvents(started.instanceId);
     for (const event of events) {
-      expect(WorkflowEventSchema.safeParse(event).success, `${event.kind}@${String(event.sequenceNumber)}`).toBe(true);
+      expect(
+        WorkflowEventSchema.safeParse(event).success,
+        `${event.kind}@${String(event.sequenceNumber)}`,
+      ).toBe(true);
     }
     expect(isHistoryDense(events)).toBe(true);
   });
@@ -3590,7 +3970,8 @@ describe("fireDueTimersForInstance — a cron timer recurs", () => {
     });
     clock.advance(70 * 60_000);
     expect(
-      (await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime())).firedTimerIds,
+      (await engine.fireDueTimersForInstance(started.instanceId, clock.now().getTime()))
+        .firedTimerIds,
     ).toEqual([]);
   });
 });

@@ -43,8 +43,10 @@ function fakePg(failInserts: (params: readonly unknown[]) => boolean | Error = (
       }
       return { rows: [], rowCount: 0 } as PgQueryResult;
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => {}) as PgConnection["close"],
   };
   return { conn, calls };
@@ -125,12 +127,17 @@ describe("meteredEventFromExecution", () => {
 
   it("skips a tenant with no mapped subscription", () => {
     expect(
-      meteredEventFromExecution(execution({ tenantId: "99999999-9999-9999-9999-999999999999" }), policy),
+      meteredEventFromExecution(
+        execution({ tenantId: "99999999-9999-9999-9999-999999999999" }),
+        policy,
+      ),
     ).toBeNull();
   });
 
   it("honours an explicit countStatuses list", () => {
-    const p = policyFromConfig(parseMeteringConfig({ tenantSubscriptions: { [TENANT]: SUB }, countStatuses: [201] }));
+    const p = policyFromConfig(
+      parseMeteringConfig({ tenantSubscriptions: { [TENANT]: SUB }, countStatuses: [201] }),
+    );
     expect(meteredEventFromExecution(execution({ status: 200 }), p)).toBeNull();
     expect(meteredEventFromExecution(execution({ status: 201 }), p)).not.toBeNull();
   });
@@ -278,7 +285,8 @@ describe("MeteringFlushScheduler", () => {
     const original = built.engine.usageStore.recordWindow.bind(built.engine.usageStore);
     built.engine.usageStore.recordWindow = async (records) => {
       const n = await original(records);
-      for (const r of records) periods.push(`${r.period.start}>${r.period.end}:${r.quantity.toString()}`);
+      for (const r of records)
+        periods.push(`${r.period.start}>${r.period.end}:${r.quantity.toString()}`);
       return n;
     };
     let t = new Date("2026-06-15T12:00:00.000Z");
@@ -286,7 +294,11 @@ describe("MeteringFlushScheduler", () => {
     built.observer.observe(execution({ requestId: "req_out00001" }));
     t = new Date("2026-06-15T12:01:00.000Z");
     await s.flushOnce();
-    for (const [i, minute] of [[2, "02"], [3, "03"], [4, "04"]] as const) {
+    for (const [i, minute] of [
+      [2, "02"],
+      [3, "03"],
+      [4, "04"],
+    ] as const) {
       built.observer.observe(execution({ requestId: `req_out0000${i.toString()}` }));
       t = new Date(`2026-06-15T12:${minute}:00.000Z`);
       await s.flushOnce();
@@ -349,7 +361,9 @@ describe("MeteringFlushScheduler", () => {
   it("drops a refused record from pending, reports it, and writes the rest", async () => {
     const OTHER = "44444444-4444-4444-4444-444444444444";
     const OTHER_SUB = "55555555-5555-5555-5555-555555555555";
-    const twoTenants = parseMeteringConfig({ tenantSubscriptions: { [TENANT]: SUB, [OTHER]: OTHER_SUB } });
+    const twoTenants = parseMeteringConfig({
+      tenantSubscriptions: { [TENANT]: SUB, [OTHER]: OTHER_SUB },
+    });
     const fk = Object.assign(new Error(`insert violates fk (tenant ${OTHER})`), {
       code: "23503",
       constraint: "billing_usage_records_tenant_id_fkey",
@@ -374,7 +388,10 @@ describe("MeteringFlushScheduler", () => {
     const twoTenants = parseMeteringConfig({
       tenantSubscriptions: { [TENANT]: SUB, [OTHER]: "55555555-5555-5555-5555-555555555555" },
     });
-    const fk = Object.assign(new Error("fk"), { code: "23503", constraint: "billing_usage_records_tenant_id_fkey" });
+    const fk = Object.assign(new Error("fk"), {
+      code: "23503",
+      constraint: "billing_usage_records_tenant_id_fkey",
+    });
     const { conn } = fakePg((params) => (params[1] === OTHER ? fk : false));
     const errors: unknown[] = [];
     const logged: unknown[][] = [];
@@ -404,7 +421,11 @@ describe("MeteringFlushScheduler", () => {
     const OTHER = "44444444-4444-4444-4444-444444444444";
     const refused = [
       {
-        record: { tenantId: OTHER, meter: "ai_call", quantity: 7 } as unknown as RefusedUsageRecord["record"],
+        record: {
+          tenantId: OTHER,
+          meter: "ai_call",
+          quantity: 7,
+        } as unknown as RefusedUsageRecord["record"],
         sqlstate: "23503",
         constraint: "c",
         detail: "SQLSTATE 23503 on c",

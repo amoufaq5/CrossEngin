@@ -41,7 +41,10 @@ function rep(n: number, row: LineAmounts): LineAmounts[] {
 }
 
 async function seedWith(store: InMemoryEntityStore, rows: readonly LineAmounts[]): Promise<string> {
-  const entry = await store.create(TENANT, "JournalEntry", { state: "draft", fiscal_period_id: "p_open" });
+  const entry = await store.create(TENANT, "JournalEntry", {
+    state: "draft",
+    fiscal_period_id: "p_open",
+  });
   await store.create(TENANT, "FiscalPeriod", { id: "p_open", status: "open" });
   const entryId = String(entry.id);
   for (const [debit, credit] of rows) {
@@ -57,7 +60,11 @@ async function seed() {
   return { store, entryId };
 }
 
-function postInput(store: InMemoryEntityStore, entryId: string, after: Record<string, unknown>): WriteGuardInput {
+function postInput(
+  store: InMemoryEntityStore,
+  entryId: string,
+  after: Record<string, unknown>,
+): WriteGuardInput {
   return {
     operation: "update",
     entity: "JournalEntry",
@@ -89,7 +96,15 @@ describe("journalPostingGuard", () => {
   it("ignores entities other than JournalEntry", async () => {
     const { store } = await seed();
     expect(
-      await guard({ operation: "create", entity: "Invoice", tenantId: TENANT, id: null, before: null, after: { state: "posted" }, store }),
+      await guard({
+        operation: "create",
+        entity: "Invoice",
+        tenantId: TENANT,
+        id: null,
+        before: null,
+        after: { state: "posted" },
+        store,
+      }),
     ).toBeNull();
   });
 
@@ -117,7 +132,11 @@ describe("journalPostingGuard", () => {
 
   it("blocks posting into a locked period before checking balance", async () => {
     const { store, entryId } = await seed();
-    await store.create(TENANT, "JournalLine", { journal_entry_id: entryId, debit: 100, credit: 100 });
+    await store.create(TENANT, "JournalLine", {
+      journal_entry_id: entryId,
+      debit: 100,
+      credit: 100,
+    });
     const r = await guard(postInput(store, entryId, { fiscal_period_id: "p_locked" }));
     expect(r?.error).toBe("period_locked");
   });
@@ -127,7 +146,11 @@ describe("journalPostingGuard", () => {
     // 100.004. The totals are exact now, so any difference is an imbalance.
     const { store, entryId } = await seed();
     await store.create(TENANT, "JournalLine", { journal_entry_id: entryId, debit: 100, credit: 0 });
-    await store.create(TENANT, "JournalLine", { journal_entry_id: entryId, debit: 0, credit: 100.004 });
+    await store.create(TENANT, "JournalLine", {
+      journal_entry_id: entryId,
+      debit: 0,
+      credit: 100.004,
+    });
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toEqual({
       status: 422,
       error: "unbalanced_journal_entry",
@@ -138,7 +161,11 @@ describe("journalPostingGuard", () => {
   it("balances amounts a double cannot add exactly", async () => {
     // 0.1 + 0.2 is 0.30000000000000004 in binary floating point; exact decimals make it 0.3.
     const store = new InMemoryEntityStore();
-    const entryId = await seedWith(store, [[0.1, 0], [0.2, 0], [0, 0.3]]);
+    const entryId = await seedWith(store, [
+      [0.1, 0],
+      [0.2, 0],
+      [0, 0.3],
+    ]);
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toBeNull();
   });
 
@@ -146,7 +173,10 @@ describe("journalPostingGuard", () => {
     // As doubles these two are the same number, so the float comparison posted an entry out by a
     // cent. Strings, because that is the wire form a decimal arrives in (ADR-0332).
     const store = new InMemoryEntityStore();
-    const entryId = await seedWith(store, [["99999999999999.99", "0"], ["0", "99999999999999.98"]]);
+    const entryId = await seedWith(store, [
+      ["99999999999999.99", "0"],
+      ["0", "99999999999999.98"],
+    ]);
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toEqual({
       status: 422,
       error: "unbalanced_journal_entry",
@@ -167,10 +197,20 @@ describe("journalPostingGuard", () => {
     const store = new InMemoryEntityStore();
     const entryId = await seedWith(store, []);
     await store.create(TENANT, "JournalLine", {
-      journal_entry_id: entryId, currency: "EUR", debit: "100.00", credit: "0.00", functional_debit: "100.00", functional_credit: "0.00",
+      journal_entry_id: entryId,
+      currency: "EUR",
+      debit: "100.00",
+      credit: "0.00",
+      functional_debit: "100.00",
+      functional_credit: "0.00",
     });
     await store.create(TENANT, "JournalLine", {
-      journal_entry_id: entryId, currency: "EUR", debit: "0.00", credit: "100.00", functional_debit: "0.00", functional_credit: "7.00",
+      journal_entry_id: entryId,
+      currency: "EUR",
+      debit: "0.00",
+      credit: "100.00",
+      functional_debit: "0.00",
+      functional_credit: "7.00",
     });
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toEqual({
       status: 422,
@@ -184,10 +224,20 @@ describe("journalPostingGuard", () => {
     const store = new InMemoryEntityStore();
     const entryId = await seedWith(store, []);
     await store.create(TENANT, "JournalLine", {
-      journal_entry_id: entryId, currency: "EUR", debit: 100, credit: 0, functional_debit: 110, functional_credit: 0,
+      journal_entry_id: entryId,
+      currency: "EUR",
+      debit: 100,
+      credit: 0,
+      functional_debit: 110,
+      functional_credit: 0,
     });
     await store.create(TENANT, "JournalLine", {
-      journal_entry_id: entryId, currency: "USD", debit: 0, credit: 100, functional_debit: 0, functional_credit: 110,
+      journal_entry_id: entryId,
+      currency: "USD",
+      debit: 0,
+      credit: 100,
+      functional_debit: 0,
+      functional_credit: 110,
     });
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toEqual({
       status: 422,
@@ -209,7 +259,13 @@ describe("journalPostingGuard", () => {
       ["USD", 0, 110, 0, 110, "1"],
     ] as const) {
       await store.create(TENANT, "JournalLine", {
-        journal_entry_id: entryId, currency, debit, credit, functional_debit: fd, functional_credit: fc, fx_rate: rate,
+        journal_entry_id: entryId,
+        currency,
+        debit,
+        credit,
+        functional_debit: fd,
+        functional_credit: fc,
+        fx_rate: rate,
       });
     }
     expect(await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toBeNull();
@@ -217,13 +273,24 @@ describe("journalPostingGuard", () => {
 
   describe("functional amount = amount × fx_rate", () => {
     async function twoLines(
-      lines: readonly [debit: string, credit: string, fd: string, fc: string, rate: string | null][],
+      lines: readonly [
+        debit: string,
+        credit: string,
+        fd: string,
+        fc: string,
+        rate: string | null,
+      ][],
     ): Promise<WriteGuardResult> {
       const store = new InMemoryEntityStore();
       const entryId = await seedWith(store, []);
       for (const [debit, credit, fd, fc, rate] of lines) {
         await store.create(TENANT, "JournalLine", {
-          journal_entry_id: entryId, currency: "AED", debit, credit, functional_debit: fd, functional_credit: fc,
+          journal_entry_id: entryId,
+          currency: "AED",
+          debit,
+          credit,
+          functional_debit: fd,
+          functional_credit: fc,
           ...(rate === null ? {} : { fx_rate: rate }),
         });
       }
@@ -330,8 +397,15 @@ describe("journalPostingGuard", () => {
     // `Number("n/a")` read as 0, so these three lines balanced at 0/0 and posted with an amount
     // nobody could read. The value itself is not repeated in the refusal.
     const store = new InMemoryEntityStore();
-    const entryId = await seedWith(store, [[0, 0], [0, 0]]);
-    await store.create(TENANT, "JournalLine", { journal_entry_id: entryId, debit: "n/a", credit: 0 });
+    const entryId = await seedWith(store, [
+      [0, 0],
+      [0, 0],
+    ]);
+    await store.create(TENANT, "JournalLine", {
+      journal_entry_id: entryId,
+      debit: "n/a",
+      credit: 0,
+    });
     const r = await guard(postInput(store, entryId, { fiscal_period_id: "p_open" }));
     expect(r?.error).toBe("unverifiable_journal_entry");
     expect(r?.detail).toContain("not decimals");
@@ -346,7 +420,11 @@ describe("journalPostingGuard", () => {
     // entry posted unbalanced — a balancing prefix is the ordinary shape, because every GL posting
     // effect writes its lines as a balanced group.
     const store = new InMemoryEntityStore();
-    const entryId = await seedWith(store, [...rep(500, [100, 0]), ...rep(500, [0, 100]), [9999, 0]]);
+    const entryId = await seedWith(store, [
+      ...rep(500, [100, 0]),
+      ...rep(500, [0, 100]),
+      [9999, 0],
+    ]);
     const post = postInput(store, entryId, { fiscal_period_id: "p_open" });
     expect(await journalPostingGuard({ maxLines: 1000 })(post)).toEqual({
       status: 422,
@@ -368,13 +446,17 @@ describe("journalPostingGuard", () => {
     const entryId = await seedWith(store, [...rep(1000, [10, 0]), [0, 10_000]]);
     const post = postInput(store, entryId, { fiscal_period_id: "p_open" });
     expect(await guard(post)).toBeNull();
-    expect((await journalPostingGuard({ maxLines: 1000 })(post))?.error).toBe("unverifiable_journal_entry");
+    expect((await journalPostingGuard({ maxLines: 1000 })(post))?.error).toBe(
+      "unverifiable_journal_entry",
+    );
   });
 
   it("names the ceiling and no remedy when the line set exceeds it", async () => {
     const store = new InMemoryEntityStore();
     const entryId = await seedWith(store, rep(12, [10, 10]));
-    const r = await journalPostingGuard({ maxLines: 4 })(postInput(store, entryId, { fiscal_period_id: "p_open" }));
+    const r = await journalPostingGuard({ maxLines: 4 })(
+      postInput(store, entryId, { fiscal_period_id: "p_open" }),
+    );
     expect(r?.status).toBe(422);
     expect(r?.error).toBe("unverifiable_journal_entry");
     expect(r?.detail).toContain("more than 4 lines");
@@ -389,7 +471,9 @@ describe("journalPostingGuard", () => {
     // the entry's: the first four lines are 10/10 pairs and the fifth is a bare debit of 500.
     const store = new InMemoryEntityStore();
     const entryId = await seedWith(store, [...rep(4, [10, 10]), [500, 0]]);
-    const r = await journalPostingGuard({ maxLines: 4 })(postInput(store, entryId, { fiscal_period_id: "p_open" }));
+    const r = await journalPostingGuard({ maxLines: 4 })(
+      postInput(store, entryId, { fiscal_period_id: "p_open" }),
+    );
     expect(r?.error).toBe("unverifiable_journal_entry");
   });
 
@@ -397,7 +481,9 @@ describe("journalPostingGuard", () => {
     // Zero matched lines with nothing left to read is a complete read of an empty set, so the
     // ceiling refusal must not swallow the message that names what to fix.
     const { store, entryId } = await seed();
-    const r = await journalPostingGuard({ maxLines: 1 })(postInput(store, entryId, { fiscal_period_id: "p_open" }));
+    const r = await journalPostingGuard({ maxLines: 1 })(
+      postInput(store, entryId, { fiscal_period_id: "p_open" }),
+    );
     expect(r?.error).toBe("empty_journal_entry");
   });
 
@@ -406,14 +492,20 @@ describe("journalPostingGuard", () => {
     // and without the completeness conjunct on the empty check, nothing distinguishes the two.
     const store = new InMemoryEntityStore();
     const entryId = await seedWith(store, rep(2, [10, 10]));
-    const r = await journalPostingGuard({ maxLines: 0 })(postInput(store, entryId, { fiscal_period_id: "p_open" }));
+    const r = await journalPostingGuard({ maxLines: 0 })(
+      postInput(store, entryId, { fiscal_period_id: "p_open" }),
+    );
     expect(r?.error).toBe("unverifiable_journal_entry");
   });
 
   it("totals a balanced entry that spans several pages", async () => {
     class CountingStore extends InMemoryEntityStore {
       linePages = 0;
-      override async listPage(tenantId: string, entity: string, query: ListQuery): Promise<ListPage> {
+      override async listPage(
+        tenantId: string,
+        entity: string,
+        query: ListQuery,
+      ): Promise<ListPage> {
         if (entity === "JournalLine") this.linePages += 1;
         return super.listPage(tenantId, entity, query);
       }
@@ -464,12 +556,26 @@ describe("postedEntryImmutabilityGuard", () => {
   const guard = postedEntryImmutabilityGuard();
   const store = new InMemoryEntityStore();
 
-  function entryInput(op: WriteGuardInput["operation"], before: Record<string, unknown>, after: Record<string, unknown>): WriteGuardInput {
-    return { operation: op, entity: "JournalEntry", tenantId: TENANT, id: "e1", before, after, store };
+  function entryInput(
+    op: WriteGuardInput["operation"],
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): WriteGuardInput {
+    return {
+      operation: op,
+      entity: "JournalEntry",
+      tenantId: TENANT,
+      id: "e1",
+      before,
+      after,
+      store,
+    };
   }
 
   it("ignores entries that aren't posted", async () => {
-    expect(await guard(entryInput("update", { state: "draft" }, { state: "draft", memo: "x" }))).toBeNull();
+    expect(
+      await guard(entryInput("update", { state: "draft" }, { state: "draft", memo: "x" })),
+    ).toBeNull();
   });
 
   it("blocks deleting a posted entry", async () => {
@@ -478,16 +584,32 @@ describe("postedEntryImmutabilityGuard", () => {
   });
 
   it("blocks editing a posted entry's fields", async () => {
-    const r = await guard(entryInput("update", { state: "posted", memo: "a" }, { state: "posted", memo: "b", updated_at: "t" }));
+    const r = await guard(
+      entryInput(
+        "update",
+        { state: "posted", memo: "a" },
+        { state: "posted", memo: "b", updated_at: "t" },
+      ),
+    );
     expect(r?.error).toBe("posted_entry_immutable");
   });
 
   it("allows reversing a posted entry (state -> reversed, nothing else)", async () => {
-    expect(await guard(entryInput("update", { state: "posted", memo: "a" }, { state: "reversed", memo: "a", updated_at: "t" }))).toBeNull();
+    expect(
+      await guard(
+        entryInput(
+          "update",
+          { state: "posted", memo: "a" },
+          { state: "reversed", memo: "a", updated_at: "t" },
+        ),
+      ),
+    ).toBeNull();
   });
 
   it("blocks a reversal that also edits other fields", async () => {
-    const r = await guard(entryInput("update", { state: "posted", memo: "a" }, { state: "reversed", memo: "b" }));
+    const r = await guard(
+      entryInput("update", { state: "posted", memo: "a" }, { state: "reversed", memo: "b" }),
+    );
     expect(r?.error).toBe("posted_entry_immutable");
   });
 
@@ -504,7 +626,9 @@ describe("postedEntryImmutabilityGuard", () => {
       after: { journal_entry_id: entryId, debit: 10, credit: 0 },
       store: s,
     });
-    expect((await postedEntryImmutabilityGuard()(lineInput(String(posted.id))))?.error).toBe("posted_entry_locked_lines");
+    expect((await postedEntryImmutabilityGuard()(lineInput(String(posted.id))))?.error).toBe(
+      "posted_entry_locked_lines",
+    );
     expect(await postedEntryImmutabilityGuard()(lineInput(String(draft.id)))).toBeNull();
   });
 });
@@ -520,19 +644,34 @@ describe("lockedDocumentGuard — issued invoice", () => {
     noun: "issued invoice",
   });
   const store = new InMemoryEntityStore();
-  const inv = (op: WriteGuardInput["operation"], before: Record<string, unknown>, after: Record<string, unknown>): WriteGuardInput =>
-    ({ operation: op, entity: "Invoice", tenantId: TENANT, id: "i1", before, after, store });
+  const inv = (
+    op: WriteGuardInput["operation"],
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): WriteGuardInput => ({
+    operation: op,
+    entity: "Invoice",
+    tenantId: TENANT,
+    id: "i1",
+    before,
+    after,
+    store,
+  });
 
   it("allows editing a draft invoice", async () => {
     expect(await guard(inv("update", { state: "draft" }, { state: "draft", total: 9 }))).toBeNull();
   });
 
   it("blocks editing a sent invoice", async () => {
-    expect((await guard(inv("update", { state: "sent", total: 5 }, { state: "sent", total: 9 })))?.error).toBe("invoice_locked");
+    expect(
+      (await guard(inv("update", { state: "sent", total: 5 }, { state: "sent", total: 9 })))?.error,
+    ).toBe("invoice_locked");
   });
 
   it("blocks deleting a paid invoice", async () => {
-    expect((await guard(inv("delete", { state: "paid" }, { state: "paid" })))?.error).toBe("invoice_locked");
+    expect((await guard(inv("delete", { state: "paid" }, { state: "paid" })))?.error).toBe(
+      "invoice_locked",
+    );
   });
 
   it("allows a lifecycle transition on a sent invoice (e.g. void/mark_paid)", async () => {
@@ -558,21 +697,43 @@ describe("lockedDocumentGuard — issued invoice", () => {
 });
 
 describe("lockedDocumentGuard — filed tax return", () => {
-  const guard = lockedDocumentGuard({ entity: "TaxReturn", lockedStates: ["filed", "paid"], lockedError: "tax_return_locked", noun: "filed tax return" });
+  const guard = lockedDocumentGuard({
+    entity: "TaxReturn",
+    lockedStates: ["filed", "paid"],
+    lockedError: "tax_return_locked",
+    noun: "filed tax return",
+  });
   const store = new InMemoryEntityStore();
-  const tr = (op: WriteGuardInput["operation"], before: Record<string, unknown>, after: Record<string, unknown>): WriteGuardInput =>
-    ({ operation: op, entity: "TaxReturn", tenantId: TENANT, id: "t1", before, after, store });
+  const tr = (
+    op: WriteGuardInput["operation"],
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): WriteGuardInput => ({
+    operation: op,
+    entity: "TaxReturn",
+    tenantId: TENANT,
+    id: "t1",
+    before,
+    after,
+    store,
+  });
 
   it("allows editing a draft/ready return", async () => {
-    expect(await guard(tr("update", { state: "ready" }, { state: "ready", net_payable: 5 }))).toBeNull();
+    expect(
+      await guard(tr("update", { state: "ready" }, { state: "ready", net_payable: 5 })),
+    ).toBeNull();
   });
 
   it("blocks editing a filed return", async () => {
-    expect((await guard(tr("update", { state: "filed" }, { state: "filed", net_payable: 9 })))?.error).toBe("tax_return_locked");
+    expect(
+      (await guard(tr("update", { state: "filed" }, { state: "filed", net_payable: 9 })))?.error,
+    ).toBe("tax_return_locked");
   });
 
   it("blocks deleting a filed return", async () => {
-    expect((await guard(tr("delete", { state: "filed" }, { state: "filed" })))?.error).toBe("tax_return_locked");
+    expect((await guard(tr("delete", { state: "filed" }, { state: "filed" })))?.error).toBe(
+      "tax_return_locked",
+    );
   });
 
   it("allows the amend transition on a filed return", async () => {
@@ -598,18 +759,45 @@ describe("lockedDocumentGuard — committed sales / purchase orders", () => {
     lockedError: "purchase_order_locked",
     childLockedError: "purchase_order_locked_lines",
   });
-  const inp = (entity: string, op: WriteGuardInput["operation"], before: Record<string, unknown>, after: Record<string, unknown>): WriteGuardInput =>
-    ({ operation: op, entity, tenantId: TENANT, id: "x1", before, after, store });
+  const inp = (
+    entity: string,
+    op: WriteGuardInput["operation"],
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+  ): WriteGuardInput => ({
+    operation: op,
+    entity,
+    tenantId: TENANT,
+    id: "x1",
+    before,
+    after,
+    store,
+  });
 
   it("allows editing a draft order, blocks editing/deleting a committed one", async () => {
-    expect(await so(inp("SalesOrder", "update", { state: "draft" }, { state: "draft", total: 5 }))).toBeNull();
-    expect((await so(inp("SalesOrder", "update", { state: "confirmed" }, { state: "confirmed", total: 9 })))?.error).toBe("sales_order_locked");
-    expect((await po(inp("PurchaseOrder", "delete", { state: "approved" }, { state: "approved" })))?.error).toBe("purchase_order_locked");
+    expect(
+      await so(inp("SalesOrder", "update", { state: "draft" }, { state: "draft", total: 5 })),
+    ).toBeNull();
+    expect(
+      (
+        await so(
+          inp("SalesOrder", "update", { state: "confirmed" }, { state: "confirmed", total: 9 }),
+        )
+      )?.error,
+    ).toBe("sales_order_locked");
+    expect(
+      (await po(inp("PurchaseOrder", "delete", { state: "approved" }, { state: "approved" })))
+        ?.error,
+    ).toBe("purchase_order_locked");
   });
 
   it("allows lifecycle transitions (e.g. cancel) on a committed order", async () => {
-    expect(await so(inp("SalesOrder", "transition", { state: "confirmed" }, { state: "cancelled" }))).toBeNull();
-    expect(await po(inp("PurchaseOrder", "transition", { state: "approved" }, { state: "cancelled" }))).toBeNull();
+    expect(
+      await so(inp("SalesOrder", "transition", { state: "confirmed" }, { state: "cancelled" })),
+    ).toBeNull();
+    expect(
+      await po(inp("PurchaseOrder", "transition", { state: "approved" }, { state: "cancelled" })),
+    ).toBeNull();
   });
 
   it("locks the lines of a committed order", async () => {
@@ -651,44 +839,77 @@ describe("lockedDocumentGuard — every parent a child write touches", () => {
     op: WriteGuardInput["operation"],
     before: Record<string, unknown> | null,
     after: Record<string, unknown>,
-  ): WriteGuardInput => ({ operation: op, entity: "JournalLine", tenantId: TENANT, id: op === "create" ? null : "l1", before, after, store: s });
+  ): WriteGuardInput => ({
+    operation: op,
+    entity: "JournalLine",
+    tenantId: TENANT,
+    id: op === "create" ? null : "l1",
+    before,
+    after,
+    store: s,
+  });
 
   it("refuses moving a line out of a posted entry, which reading only the new parent allowed", async () => {
     const { s, posted, draft } = await seedParents();
-    const r = await guard(line(s, "update", { journal_entry_id: posted, credit: 500 }, { journal_entry_id: draft, credit: 500 }));
+    const r = await guard(
+      line(
+        s,
+        "update",
+        { journal_entry_id: posted, credit: 500 },
+        { journal_entry_id: draft, credit: 500 },
+      ),
+    );
     expect(r?.error).toBe("posted_entry_locked_lines");
     expect(r?.detail).toBe("cannot move a line out of a posted journal entry");
   });
 
   it("refuses moving a line into a posted entry", async () => {
     const { s, posted, draft } = await seedParents();
-    const r = await guard(line(s, "update", { journal_entry_id: draft }, { journal_entry_id: posted }));
+    const r = await guard(
+      line(s, "update", { journal_entry_id: draft }, { journal_entry_id: posted }),
+    );
     expect(r?.detail).toBe("cannot modify the lines of a posted journal entry");
   });
 
   it("refuses deleting a line of a posted entry and creating one under it", async () => {
     const { s, posted } = await seedParents();
-    expect((await guard(line(s, "delete", { journal_entry_id: posted }, { journal_entry_id: posted })))?.error).toBe(
+    expect(
+      (await guard(line(s, "delete", { journal_entry_id: posted }, { journal_entry_id: posted })))
+        ?.error,
+    ).toBe("posted_entry_locked_lines");
+    expect((await guard(line(s, "create", null, { journal_entry_id: posted })))?.error).toBe(
       "posted_entry_locked_lines",
     );
-    expect((await guard(line(s, "create", null, { journal_entry_id: posted })))?.error).toBe("posted_entry_locked_lines");
   });
 
   it("refuses unsetting the parent of a line in a posted entry", async () => {
     const { s, posted } = await seedParents();
-    expect((await guard(line(s, "update", { journal_entry_id: posted }, { journal_entry_id: null })))?.error).toBe(
-      "posted_entry_locked_lines",
-    );
+    expect(
+      (await guard(line(s, "update", { journal_entry_id: posted }, { journal_entry_id: null })))
+        ?.error,
+    ).toBe("posted_entry_locked_lines");
   });
 
   it("allows moving a line between two draft entries", async () => {
     const { s, draft, draft2 } = await seedParents();
-    expect(await guard(line(s, "update", { journal_entry_id: draft }, { journal_entry_id: draft2 }))).toBeNull();
+    expect(
+      await guard(line(s, "update", { journal_entry_id: draft }, { journal_entry_id: draft2 })),
+    ).toBeNull();
   });
 
   it("childParentRefs answers the stored parent then the written one, de-duplicated", () => {
-    const input = (before: Record<string, unknown> | null, after: Record<string, unknown>): WriteGuardInput =>
-      ({ operation: "update", entity: "L", tenantId: TENANT, id: "x", before, after, store: new InMemoryEntityStore() });
+    const input = (
+      before: Record<string, unknown> | null,
+      after: Record<string, unknown>,
+    ): WriteGuardInput => ({
+      operation: "update",
+      entity: "L",
+      tenantId: TENANT,
+      id: "x",
+      before,
+      after,
+      store: new InMemoryEntityStore(),
+    });
     expect(childParentRefs(input({ p: "a" }, { p: "b" }), "p")).toEqual(["a", "b"]);
     expect(childParentRefs(input({ p: "a" }, { p: "a" }), "p")).toEqual(["a"]);
     expect(childParentRefs(input(null, { p: "b" }), "p")).toEqual(["b"]);
@@ -714,7 +935,15 @@ describe("lifecycleStateGuard", () => {
     before: Record<string, unknown> | null,
     after: Record<string, unknown>,
     entity = "Bill",
-  ): WriteGuardInput => ({ operation: op, entity, tenantId: TENANT, id: op === "create" ? null : "b1", before, after, store });
+  ): WriteGuardInput => ({
+    operation: op,
+    entity,
+    tenantId: TENANT,
+    id: op === "create" ? null : "b1",
+    before,
+    after,
+    store,
+  });
 
   it("admits a create in the initial state or with the field unset", async () => {
     expect(await guard(inp("create", null, { state: "draft" }))).toBeNull();
@@ -735,7 +964,9 @@ describe("lifecycleStateGuard", () => {
   });
 
   it("admits an update that does not change the state, named or not", async () => {
-    expect(await guard(inp("update", { state: "approved", total: 1 }, { state: "approved", total: 2 }))).toBeNull();
+    expect(
+      await guard(inp("update", { state: "approved", total: 1 }, { state: "approved", total: 2 })),
+    ).toBeNull();
     expect(await guard(inp("update", { state: "draft" }, { state: "draft" }))).toBeNull();
   });
 
@@ -748,7 +979,9 @@ describe("lifecycleStateGuard", () => {
   });
 
   it("refuses a state it is handed when the stored record was not loaded", async () => {
-    expect((await guard(inp("update", null, { state: "approved" })))?.error).toBe(LIFECYCLE_STATE_ERRORS.update);
+    expect((await guard(inp("update", null, { state: "approved" })))?.error).toBe(
+      LIFECYCLE_STATE_ERRORS.update,
+    );
     expect(await guard(inp("update", null, { total: 3 }))).toBeNull();
   });
 
@@ -762,15 +995,21 @@ describe("lifecycleStateGuard", () => {
     });
     const r = await invoiceGuard(inp("create", null, { state: "sent" }, "Invoice"));
     expect(r?.detail).toMatch(/^an Invoice is created in 'draft'/);
-    expect((await guard(inp("create", null, { state: "approved" })))?.detail).toMatch(/^a Bill is created/);
+    expect((await guard(inp("create", null, { state: "approved" })))?.detail).toMatch(
+      /^a Bill is created/,
+    );
     expect(withArticle("approved bill")).toBe("an approved bill");
     expect(withArticle("paid bill")).toBe("a paid bill");
   });
 
   it("reads a loaded record with no state as the initial state, and an unloaded one as nothing", async () => {
     expect(await guard(inp("update", { total: 1 }, { state: "draft" }))).toBeNull();
-    expect((await guard(inp("update", { total: 1 }, { state: "approved" })))?.detail).toContain("from 'draft' fire 'approve'");
-    expect((await guard(inp("update", null, { state: "draft" })))?.error).toBe(LIFECYCLE_STATE_ERRORS.update);
+    expect((await guard(inp("update", { total: 1 }, { state: "approved" })))?.detail).toContain(
+      "from 'draft' fire 'approve'",
+    );
+    expect((await guard(inp("update", null, { state: "draft" })))?.error).toBe(
+      LIFECYCLE_STATE_ERRORS.update,
+    );
   });
 
   it("admits an ordinary edit of a stateless record, whose merged `after` carries no state either", async () => {
@@ -778,16 +1017,22 @@ describe("lifecycleStateGuard", () => {
     // leaves it unset on both sides. Reading only `before` as `initialState` compared 'draft' against
     // `undefined` and refused every edit of such a record, a field nobody had touched.
     expect(await guard(inp("update", { total: 1 }, { total: 2 }))).toBeNull();
-    expect(await guard(inp("update", { total: 1, state: null }, { total: 2, state: null }))).toBeNull();
+    expect(
+      await guard(inp("update", { total: 1, state: null }, { total: 2, state: null })),
+    ).toBeNull();
     expect(await guard(inp("update", { total: 1 }, { total: 2, state: null }))).toBeNull();
     // Clearing a set state is still a change.
-    expect((await guard(inp("update", { state: "approved" }, { state: null })))?.error).toBe(LIFECYCLE_STATE_ERRORS.update);
+    expect((await guard(inp("update", { state: "approved" }, { state: null })))?.error).toBe(
+      LIFECYCLE_STATE_ERRORS.update,
+    );
   });
 
   it("leaves a transition, a delete and another entity alone", async () => {
     expect(await guard(inp("transition", { state: "draft" }, { state: "approved" }))).toBeNull();
     expect(await guard(inp("delete", { state: "approved" }, { state: "approved" }))).toBeNull();
-    expect(await guard(inp("update", { state: "draft" }, { state: "approved" }, "Invoice"))).toBeNull();
+    expect(
+      await guard(inp("update", { state: "draft" }, { state: "approved" }, "Invoice")),
+    ).toBeNull();
   });
 });
 
@@ -821,10 +1066,7 @@ const DOC = "doc-1";
 const INVOICE_SPEC = declaredSettlementSpec("Invoice");
 const BILL_SPEC = declaredSettlementSpec("Bill");
 
-async function payment(
-  store: InMemoryEntityStore,
-  row: Record<string, unknown>,
-): Promise<void> {
+async function payment(store: InMemoryEntityStore, row: Record<string, unknown>): Promise<void> {
   await store.create(TENANT, "Payment", { state: "completed", amount: 0, ...row });
 }
 
@@ -859,7 +1101,8 @@ describe("readAppliedPayments / readAppliedToDocument", () => {
     // report prints, so a read must cover every page. 1100 payments forces three pages at the 500
     // default, so the total genuinely spans pages after the one that crossed 400.
     const store = new InMemoryEntityStore();
-    for (let i = 0; i < 1100; i += 1) await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
+    for (let i = 0; i < 1100; i += 1)
+      await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
     const read = await readAppliedToDocument(store, TENANT, INVOICE_SPEC, DOC, { ceiling: 5000 });
     expect(read.applied).toBe(1100);
     expect(read.complete).toBe(true);
@@ -883,7 +1126,9 @@ describe("readAppliedPayments / readAppliedToDocument", () => {
   it("counts a row naming two documents only on the side its direction settles", async () => {
     const store = new InMemoryEntityStore();
     await payment(store, { amount: 70, direction: "inbound", invoice_id: "i", bill_id: "b" });
-    const read = await readAppliedPayments(store, TENANT, [INVOICE_SPEC, BILL_SPEC], { ceiling: 9 });
+    const read = await readAppliedPayments(store, TENANT, [INVOICE_SPEC, BILL_SPEC], {
+      ceiling: 9,
+    });
     expect(read.applied[0]!.get("i")).toBe(70);
     expect(read.applied[1]!.get("b")).toBeUndefined();
   });
@@ -904,7 +1149,9 @@ describe("readAppliedPayments / readAppliedToDocument", () => {
   it("answers positionally, one map per requested ref field", async () => {
     const store = new InMemoryEntityStore();
     await payment(store, { amount: 5, direction: "inbound", invoice_id: "i" });
-    const read = await readAppliedPayments(store, TENANT, [BILL_SPEC, INVOICE_SPEC], { ceiling: 9 });
+    const read = await readAppliedPayments(store, TENANT, [BILL_SPEC, INVOICE_SPEC], {
+      ceiling: 9,
+    });
     expect(read.applied).toHaveLength(2);
     expect(read.applied[0]!.size).toBe(0);
     expect(read.applied[1]!.get("i")).toBe(5);
@@ -924,7 +1171,8 @@ describe("readAppliedPayments / readAppliedToDocument", () => {
 
   it("reports an exceeded ceiling rather than truncating in silence", async () => {
     const store = new InMemoryEntityStore();
-    for (let i = 0; i < 5; i += 1) await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
+    for (let i = 0; i < 5; i += 1)
+      await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
     const read = await readAppliedToDocument(store, TENANT, INVOICE_SPEC, DOC, { ceiling: 2 });
     expect(read.complete).toBe(false);
   });
@@ -957,7 +1205,12 @@ describe("settlementIsCovered", () => {
 });
 
 describe("settlementCoverageGuard", () => {
-  const guard = settlementCoverageGuard({ entity: "Invoice", refField: "invoice_id", settledBy: "inbound", noun: "an invoice" });
+  const guard = settlementCoverageGuard({
+    entity: "Invoice",
+    refField: "invoice_id",
+    settledBy: "inbound",
+    noun: "an invoice",
+  });
 
   it("blocks a transition into paid while payments fall short", async () => {
     const store = new InMemoryEntityStore();
@@ -1009,7 +1262,9 @@ describe("settlementCoverageGuard", () => {
 
   it("passes a write that is not entering the settled state", async () => {
     const store = new InMemoryEntityStore();
-    expect(await guard(coverageInput(store, { after: { state: "overdue", total: 120 } }))).toBeNull();
+    expect(
+      await guard(coverageInput(store, { after: { state: "overdue", total: 120 } })),
+    ).toBeNull();
   });
 
   it("passes a write of an already-settled document", async () => {
@@ -1067,7 +1322,12 @@ describe("settlementCoverageGuard", () => {
   it("blocks lowering the withholding of a settled document, which raises what it owes", async () => {
     // What a payer owes is total less withholding, so dropping the withholding raises the debt as
     // surely as raising the total does — and the total-only comparison saw no change at all.
-    const wht = settlementCoverageGuard({ entity: "Invoice", refField: "invoice_id", settledBy: "inbound", withholdingField: "withholding_total" });
+    const wht = settlementCoverageGuard({
+      entity: "Invoice",
+      refField: "invoice_id",
+      settledBy: "inbound",
+      withholdingField: "withholding_total",
+    });
     const store = new InMemoryEntityStore();
     await payment(store, { amount: 95, direction: "inbound", invoice_id: DOC });
     const settled = { state: "paid", total: 100 };
@@ -1136,7 +1396,9 @@ describe("settlementCoverageGuard", () => {
 
   it("ignores another entity", async () => {
     const store = new InMemoryEntityStore();
-    const r = await guard(coverageInput(store, { entity: "Bill", after: { state: "paid", total: 120 } }));
+    const r = await guard(
+      coverageInput(store, { entity: "Bill", after: { state: "paid", total: 120 } }),
+    );
     expect(r).toBeNull();
   });
 
@@ -1158,8 +1420,14 @@ describe("settlementCoverageGuard", () => {
     // negative amount no longer counts (ADR-0468), so a dropped tail can only understate the figure —
     // and understating is how a covered document is wrongly refused, so the prefix is still refused.
     const store = new InMemoryEntityStore();
-    for (let i = 0; i < 4; i += 1) await payment(store, { amount: 1000, direction: "inbound", invoice_id: DOC });
-    const tight = settlementCoverageGuard({ entity: "Invoice", refField: "invoice_id", settledBy: "inbound", maxPayments: 2 });
+    for (let i = 0; i < 4; i += 1)
+      await payment(store, { amount: 1000, direction: "inbound", invoice_id: DOC });
+    const tight = settlementCoverageGuard({
+      entity: "Invoice",
+      refField: "invoice_id",
+      settledBy: "inbound",
+      maxPayments: 2,
+    });
     const r = await tight(coverageInput(store, { after: { state: "paid", total: 120 } }));
     expect(r?.error).toBe("settlement_coverage_unverifiable");
     // Would have been *covered* over the whole set (4000 >= 120), so this is not the shortfall
@@ -1169,8 +1437,14 @@ describe("settlementCoverageGuard", () => {
 
   it("names no remedy for an exceeded ceiling, because maxPayments reaches no flag", async () => {
     const store = new InMemoryEntityStore();
-    for (let i = 0; i < 4; i += 1) await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
-    const tight = settlementCoverageGuard({ entity: "Invoice", refField: "invoice_id", settledBy: "inbound", maxPayments: 2 });
+    for (let i = 0; i < 4; i += 1)
+      await payment(store, { amount: 1, direction: "inbound", invoice_id: DOC });
+    const tight = settlementCoverageGuard({
+      entity: "Invoice",
+      refField: "invoice_id",
+      settledBy: "inbound",
+      maxPayments: 2,
+    });
     const r = await tight(coverageInput(store, { after: { state: "paid", total: 120 } }));
     expect(r?.detail).not.toContain("remedy");
     expect(r?.detail).not.toContain("--");
@@ -1181,7 +1455,12 @@ describe("settlementCoverageGuard", () => {
     // decides — rather than an absent id falling through to an allow.
     const store = new InMemoryEntityStore();
     const r = await guard(
-      coverageInput(store, { operation: "create", id: null, before: null, after: { state: "paid", total: 1 } }),
+      coverageInput(store, {
+        operation: "create",
+        id: null,
+        before: null,
+        after: { state: "paid", total: 1 },
+      }),
     );
     expect(r?.error).toBe("uncovered_settlement");
   });
@@ -1203,7 +1482,11 @@ describe("SETTLEMENT_COVERAGE_DOCUMENTS", () => {
     // mutation leaves `compile.test.ts` entirely green, because a 200 cannot tell *no guard* from
     // *a guard that checks nothing*. The declaration tests below are what catch it.
     const store = new InMemoryEntityStore();
-    const vacuous = settlementCoverageGuard({ entity: "TaxReturn", refField: "tax_return_id", settledBy: "outbound" });
+    const vacuous = settlementCoverageGuard({
+      entity: "TaxReturn",
+      refField: "tax_return_id",
+      settledBy: "outbound",
+    });
     const r = await vacuous({
       operation: "transition",
       entity: "TaxReturn",
@@ -1242,7 +1525,9 @@ describe("SETTLEMENT_COVERAGE_DOCUMENTS", () => {
     // would be well-directed for both and settle two documents with one posting — the P2.21 defect.
     const directions = SETTLEMENT_COVERAGE_DOCUMENTS.map((d) => d.settledBy);
     expect(new Set(directions).size).toBe(directions.length);
-    expect(Object.fromEntries(SETTLEMENT_COVERAGE_DOCUMENTS.map((d) => [d.entity, d.settledBy]))).toEqual({
+    expect(
+      Object.fromEntries(SETTLEMENT_COVERAGE_DOCUMENTS.map((d) => [d.entity, d.settledBy])),
+    ).toEqual({
       Invoice: "inbound",
       Bill: "outbound",
     });
@@ -1252,7 +1537,9 @@ describe("SETTLEMENT_COVERAGE_DOCUMENTS", () => {
   });
 
   it("filters to the documents a manifest declares, in declaration order", () => {
-    expect(settlementDocumentsFor(new Set(["Bill", "Invoice", "Payment"])).map((d) => d.entity)).toEqual(["Invoice", "Bill"]);
+    expect(
+      settlementDocumentsFor(new Set(["Bill", "Invoice", "Payment"])).map((d) => d.entity),
+    ).toEqual(["Invoice", "Bill"]);
     expect(settlementDocumentsFor(new Set(["Invoice"])).map((d) => d.entity)).toEqual(["Invoice"]);
     expect(settlementDocumentsFor(new Set())).toEqual([]);
     expect(declaredSettlementSpec("Bill")).toEqual({ refField: "bill_id", settledBy: "outbound" });
@@ -1290,13 +1577,20 @@ describe("amountOwed", () => {
     expect(amountOwed({ total: 100, withholding_total: 5 }, "total", "withholding_total")).toBe(95);
     expect(amountOwed({ total: 100 }, "total", "withholding_total")).toBe(100);
     expect(amountOwed({ total: 100, withholding_total: 5 }, "total", undefined)).toBe(100);
-    expect(amountOwed({ total: 0.3, withholding_total: 0.1 }, "total", "withholding_total")).toBe(0.2);
+    expect(amountOwed({ total: 0.3, withholding_total: 0.1 }, "total", "withholding_total")).toBe(
+      0.2,
+    );
   });
 });
 
 describe("currencyPrecisionGuard", () => {
   const store = new InMemoryEntityStore();
-  const input = (operation: "create" | "update" | "delete", after: number, before?: number, code = "USD") => ({
+  const input = (
+    operation: "create" | "update" | "delete",
+    after: number,
+    before?: number,
+    code = "USD",
+  ) => ({
     operation,
     entity: "Currency",
     tenantId: "t",
@@ -1317,22 +1611,34 @@ describe("currencyPrecisionGuard", () => {
   });
 
   it("refuses a row whose decimal places disagree with ISO, on create and on a change", async () => {
-    expect((await guard(input("create", 2, undefined, "KWD")))?.error).toBe("currency_precision_mismatch");
-    expect((await guard(input("create", 3, undefined, "USD")))?.error).toBe("currency_precision_mismatch");
-    expect((await guard(input("create", 2, undefined, "JPY")))?.error).toBe("currency_precision_mismatch");
+    expect((await guard(input("create", 2, undefined, "KWD")))?.error).toBe(
+      "currency_precision_mismatch",
+    );
+    expect((await guard(input("create", 3, undefined, "USD")))?.error).toBe(
+      "currency_precision_mismatch",
+    );
+    expect((await guard(input("create", 2, undefined, "JPY")))?.error).toBe(
+      "currency_precision_mismatch",
+    );
     const changed = await guard(input("update", 2, 3, "KWD"));
     expect(changed?.error).toBe("currency_precision_mismatch");
     expect(changed?.detail).toContain("set decimal_places to 3");
   });
 
   it("refuses a currency the ledger cannot hold: four decimals, or no minor unit at all", async () => {
-    expect((await guard(input("create", 4, undefined, "CLF")))?.error).toBe("currency_precision_unsupported");
-    expect((await guard(input("create", 2, undefined, "XAU")))?.error).toBe("currency_precision_unsupported");
+    expect((await guard(input("create", 4, undefined, "CLF")))?.error).toBe(
+      "currency_precision_unsupported",
+    );
+    expect((await guard(input("create", 2, undefined, "XAU")))?.error).toBe(
+      "currency_precision_unsupported",
+    );
   });
 
   it("holds a code ISO does not list to two decimals", async () => {
     expect(await guard(input("create", 2, undefined, "XBT"))).toBeNull();
-    expect((await guard(input("create", 3, undefined, "XBT")))?.error).toBe("currency_precision_unsupported");
+    expect((await guard(input("create", 3, undefined, "XBT")))?.error).toBe(
+      "currency_precision_unsupported",
+    );
   });
 
   it("leaves an unchanged row editable and any row deletable", async () => {
@@ -1350,7 +1656,10 @@ describe("taxRemittanceJournalReverseGuard", () => {
     wiring: { entity: "TaxReturn", stateField: "state", reverseTransition: "reverse_payment" },
   });
   const entry = { id: "je1", entry_number: "TR-1-REMIT-1", state: "posted" };
-  const reverse = (store: InMemoryEntityStore, op: "update" | "transition" = "transition"): WriteGuardInput => ({
+  const reverse = (
+    store: InMemoryEntityStore,
+    op: "update" | "transition" = "transition",
+  ): WriteGuardInput => ({
     operation: op,
     entity: "JournalEntry",
     tenantId: TENANT,
@@ -1362,36 +1671,57 @@ describe("taxRemittanceJournalReverseGuard", () => {
 
   it("refuses reversing a paid return's remittance entry, by transition or by update", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "TaxReturn", { return_number: "TR-1", state: "paid", remittance_entry_number: "TR-1-REMIT-1" });
+    await store.create(TENANT, "TaxReturn", {
+      return_number: "TR-1",
+      state: "paid",
+      remittance_entry_number: "TR-1-REMIT-1",
+    });
     for (const op of ["transition", "update"] as const) {
       expect(await guard(reverse(store, op))).toEqual({
         status: 409,
         error: "tax_remittance_reverse_via_return",
-        detail: "this entry is a paid tax return's remittance; reverse it with the return's reverse_payment transition",
+        detail:
+          "this entry is a paid tax return's remittance; reverse it with the return's reverse_payment transition",
       });
     }
   });
 
   it("lets the entry be reversed once its return is no longer paid, and leaves other entries alone", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "TaxReturn", { return_number: "TR-1", state: "filed", remittance_entry_number: "TR-1-REMIT-1" });
+    await store.create(TENANT, "TaxReturn", {
+      return_number: "TR-1",
+      state: "filed",
+      remittance_entry_number: "TR-1-REMIT-1",
+    });
     expect(await guard(reverse(store))).toBeNull();
     // A return naming another entry does not lock this one.
-    await store.create(TENANT, "TaxReturn", { return_number: "TR-2", state: "paid", remittance_entry_number: "TR-2-REMIT-1" });
+    await store.create(TENANT, "TaxReturn", {
+      return_number: "TR-2",
+      state: "paid",
+      remittance_entry_number: "TR-2-REMIT-1",
+    });
     expect(await guard(reverse(store))).toBeNull();
   });
 
   it("refuses when more than one return names the entry and none of the first two is paid", async () => {
     const store = new InMemoryEntityStore();
     for (const n of ["TR-1", "TR-1b", "TR-1c"]) {
-      await store.create(TENANT, "TaxReturn", { return_number: n, state: "filed", remittance_entry_number: "TR-1-REMIT-1" });
+      await store.create(TENANT, "TaxReturn", {
+        return_number: n,
+        state: "filed",
+        remittance_entry_number: "TR-1-REMIT-1",
+      });
     }
     expect((await guard(reverse(store)))?.error).toBe("posting_ambiguous");
   });
 
   it("asks nothing of a write that does not take an entry from posted to reversed", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "TaxReturn", { return_number: "TR-1", state: "paid", remittance_entry_number: "TR-1-REMIT-1" });
+    await store.create(TENANT, "TaxReturn", {
+      return_number: "TR-1",
+      state: "paid",
+      remittance_entry_number: "TR-1-REMIT-1",
+    });
     expect(await guard({ ...reverse(store), after: { ...entry, memo: "x" } })).toBeNull();
     expect(await guard({ ...reverse(store), entity: "TaxReturn" })).toBeNull();
   });
@@ -1411,7 +1741,9 @@ describe("journalPostingGuard reads its named period under a share lock (ADR-048
       [100, 0],
       [0, 100],
     ]);
-    expect(await journalPostingGuard()(postInput(store, entryId, { fiscal_period_id: "p_open" }))).toBeNull();
+    expect(
+      await journalPostingGuard()(postInput(store, entryId, { fiscal_period_id: "p_open" })),
+    ).toBeNull();
     expect(store.locked).toContain("FiscalPeriod:p_open:share");
   });
 });
@@ -1430,17 +1762,35 @@ describe("reservedRemittanceEntryNumberGuard (ADR-0480)", () => {
   });
 
   it("recognises the remittance form and its reversals, and nothing near it", () => {
-    for (const n of ["TR-2026-Q2-REMIT-1", "TR-2026-Q2-REMIT-12", "TR-2026-Q2-REMIT-1-REV", "TR-REMIT-3-REV-REV"]) {
+    for (const n of [
+      "TR-2026-Q2-REMIT-1",
+      "TR-2026-Q2-REMIT-12",
+      "TR-2026-Q2-REMIT-1-REV",
+      "TR-REMIT-3-REV-REV",
+    ]) {
       expect(isReservedRemittanceEntryNumber(n)).toBe(true);
     }
-    for (const n of ["-REMIT-1", "TR-REMIT-0", "TR-REMIT-01", "TR-REMIT-", "TR-REMIT-x", "JE-100", "TR-REMIT-1-REVX", "REMIT-1"]) {
+    for (const n of [
+      "-REMIT-1",
+      "TR-REMIT-0",
+      "TR-REMIT-01",
+      "TR-REMIT-",
+      "TR-REMIT-x",
+      "JE-100",
+      "TR-REMIT-1-REVX",
+      "REMIT-1",
+    ]) {
       expect(isReservedRemittanceEntryNumber(n)).toBe(false);
     }
   });
 
   it("refuses a create naming a reserved number, with a detail that names no value", async () => {
     for (const n of ["TR-1-REMIT-1", "TR-1-REMIT-1-REV"]) {
-      expect(await guard(create(n))).toEqual({ status: 422, error: "entry_number_reserved", detail: ENTRY_NUMBER_RESERVED_DETAIL });
+      expect(await guard(create(n))).toEqual({
+        status: 422,
+        error: "entry_number_reserved",
+        detail: ENTRY_NUMBER_RESERVED_DETAIL,
+      });
     }
     expect(ENTRY_NUMBER_RESERVED_DETAIL).not.toContain("TR-1");
     expect(await guard(create("JE-7"))).toBeNull();

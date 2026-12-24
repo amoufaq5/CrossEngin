@@ -22,7 +22,8 @@ function coreRegistry(): ManifestRegistry {
   };
 }
 
-const resolved = (): Promise<Manifest> => resolveManifest(buildErpPharmaPack(), { registry: coreRegistry() });
+const resolved = (): Promise<Manifest> =>
+  resolveManifest(buildErpPharmaPack(), { registry: coreRegistry() });
 
 describe("buildErpPharmaPack — shape", () => {
   it("parses against the kernel ManifestSchema", () => {
@@ -68,14 +69,17 @@ describe("buildErpPharmaPack — resolved against core", () => {
     // logistic unit of ADR-0549) and the three pharmacovigilance entities of ADR-0544.
     expect(added.sort()).toEqual((buildErpPharmaPack().entities ?? []).map((e) => e.name).sort());
     expect(added).toContain("PharmaLotBalance");
-    expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_SERIALISATION_ENTITIES.map((e) => e.name)));
+    expect(added).toEqual(
+      expect.arrayContaining(ERP_PHARMA_SERIALISATION_ENTITIES.map((e) => e.name)),
+    );
     expect(added).toEqual(expect.arrayContaining(ERP_PHARMA_PV_ENTITIES.map((e) => e.name)));
     expect(added).toHaveLength(24);
   });
 
   it("keeps every core role and adds the qualified person and regulatory affairs", async () => {
     const roles = Object.keys((await resolved()).roles ?? {});
-    for (const r of ["erp_admin", "warehouse_clerk", "sales_manager", "controller"]) expect(roles).toContain(r);
+    for (const r of ["erp_admin", "warehouse_clerk", "sales_manager", "controller"])
+      expect(roles).toContain(r);
     expect(roles).toContain("qualified_person");
     expect(roles).toContain("regulatory_affairs");
   });
@@ -86,15 +90,24 @@ describe("buildErpPharmaPack — resolved against core", () => {
     const classified = manifestClassifiedFields(m).filter((f) => own.has(f.entity));
     // The distribution entities classify nothing; pharmacovigilance holds personal data as `pii`
     // and identifies no patient (ADR-0544), so nothing here needs a column-encryption key.
-    expect(classified.filter((f) => !ERP_PHARMA_PV_ENTITIES.some((e) => e.name === f.entity))).toEqual([]);
-    expect(classified.filter((f) => f.classification === "phi" || f.classification === "regulated")).toEqual([]);
+    expect(
+      classified.filter((f) => !ERP_PHARMA_PV_ENTITIES.some((e) => e.name === f.entity)),
+    ).toEqual([]);
+    expect(
+      classified.filter((f) => f.classification === "phi" || f.classification === "regulated"),
+    ).toEqual([]);
   });
 
   it("gives every entity it adds a permission set, and every lifecycle transition a grant", async () => {
     const m = await resolved();
-    for (const e of buildErpPharmaPack().entities ?? []) expect(m.permissions?.[e.name]).toBeDefined();
+    for (const e of buildErpPharmaPack().entities ?? [])
+      expect(m.permissions?.[e.name]).toBeDefined();
     for (const wf of Object.values(m.workflows ?? {})) {
-      if (wf.kind !== "entityLifecycle" || !(buildErpPharmaPack().entities ?? []).some((e) => e.name === wf.entity)) continue;
+      if (
+        wf.kind !== "entityLifecycle" ||
+        !(buildErpPharmaPack().entities ?? []).some((e) => e.name === wf.entity)
+      )
+        continue;
       const granted = m.permissions?.[wf.entity]?.transitions ?? {};
       for (const t of wf.transitions) expect(Object.keys(granted)).toContain(t.name);
     }
@@ -106,7 +119,9 @@ describe("buildErpPharmaPack — resolved against core", () => {
   });
 
   it("declares five alerts, a batch-balance reconciliation and three track-and-trace reports", async () => {
-    const ids = Object.keys((await resolved()).jobs ?? {}).filter((id) => id.startsWith("erp-pharma-")).sort();
+    const ids = Object.keys((await resolved()).jobs ?? {})
+      .filter((id) => id.startsWith("erp-pharma-"))
+      .sort();
     expect(ids).toEqual([
       "erp-pharma-eda-reporting",
       "erp-pharma-licence-expiry-alert",

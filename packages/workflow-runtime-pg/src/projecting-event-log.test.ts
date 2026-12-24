@@ -4,10 +4,7 @@ import { InMemoryEventLog, projectInstance } from "@crossengin/workflow-runtime"
 import { describe, expect, it, vi } from "vitest";
 
 import { PostgresActivityStore } from "./activity-store.js";
-import {
-  WorkflowDefinitionIdResolver,
-  WorkflowInstanceIdResolver,
-} from "./id-mapping.js";
+import { WorkflowDefinitionIdResolver, WorkflowInstanceIdResolver } from "./id-mapping.js";
 import { PostgresInstanceStore } from "./instance-store.js";
 import { PostgresSignalStore } from "./signal-store.js";
 import { PostgresTimerStore } from "./timer-store.js";
@@ -32,9 +29,30 @@ function fixtureDefinition(): WorkflowDefinition {
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting", kind: "waiting", label: "W", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting",
+        kind: "waiting",
+        label: "W",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -191,7 +209,13 @@ function buildSuite(
     appendUnit: opts.appendUnit ?? null,
     instanceResolver,
   });
-  return { projecting, inner, capture, instanceResolver, scope: { inner, instanceStore, activityStore, signalStore, timerStore } };
+  return {
+    projecting,
+    inner,
+    capture,
+    instanceResolver,
+    scope: { inner, instanceStore, activityStore, signalStore, timerStore },
+  };
 }
 
 describe("ProjectingEventLog.append — instance_started", () => {
@@ -240,9 +264,7 @@ describe("ProjectingEventLog.append — subsequent events", () => {
       correlationId: null,
       causationEventId: null,
     });
-    const updateInstance = capture.find((c) =>
-      c.sql.includes("UPDATE meta.workflow_instances"),
-    );
+    const updateInstance = capture.find((c) => c.sql.includes("UPDATE meta.workflow_instances"));
     expect(updateInstance).toBeDefined();
   });
 
@@ -284,9 +306,7 @@ describe("ProjectingEventLog.append — subsequent events", () => {
     await projecting.append(startedEvent());
     capture.length = 0;
     await projecting.append(signalReceivedEvent());
-    const signalInsert = capture.find((c) =>
-      c.sql.includes("INSERT INTO meta.workflow_signals"),
-    );
+    const signalInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.workflow_signals"));
     expect(signalInsert).toBeDefined();
     expect(signalInsert?.params?.[0]).toBe("wfs_sig00001");
     // The two NOT NULL columns with no default: without them the INSERT could never commit, which
@@ -304,9 +324,7 @@ describe("ProjectingEventLog.append — subsequent events", () => {
     await expect(projecting.append(signalReceivedEvent())).rejects.toThrow(
       /definition_unavailable/,
     );
-    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.workflow_signals"))).toBe(
-      false,
-    );
+    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.workflow_signals"))).toBe(false);
   });
 
   it("refuses a signal the definition does not declare", async () => {
@@ -315,9 +333,7 @@ describe("ProjectingEventLog.append — subsequent events", () => {
       definitions: new Map([[undeclared.id, undeclared]]),
     });
     await projecting.append(startedEvent());
-    await expect(projecting.append(signalReceivedEvent())).rejects.toThrow(
-      /signal_undeclared/,
-    );
+    await expect(projecting.append(signalReceivedEvent())).rejects.toThrow(/signal_undeclared/);
   });
 
   it("persists timer projections on timer_scheduled", async () => {
@@ -344,9 +360,7 @@ describe("ProjectingEventLog.append — subsequent events", () => {
       correlationId: null,
       causationEventId: null,
     });
-    const timerInsert = capture.find((c) =>
-      c.sql.includes("INSERT INTO meta.workflow_timers"),
-    );
+    const timerInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.workflow_timers"));
     expect(timerInsert).toBeDefined();
     expect(timerInsert?.params?.[0]).toBe("wft_tim00001");
   });
@@ -398,9 +412,7 @@ describe("ProjectingEventLog — read-through helpers", () => {
         causationEventId: null,
       },
     ]);
-    const updates = capture.filter((c) =>
-      c.sql.includes("UPDATE meta.workflow_instances"),
-    );
+    const updates = capture.filter((c) => c.sql.includes("UPDATE meta.workflow_instances"));
     expect(updates.length).toBeGreaterThan(0);
   });
 });
@@ -435,8 +447,10 @@ function txConnection(opts: { failOn?: string } = {}) {
   const pool: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
   const tx: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
   const answer = (sql: string): PgQueryResult => {
-    if (opts.failOn !== undefined && sql.includes(opts.failOn)) throw new Error("projection refused");
-    if (sql.includes("INSERT INTO meta.workflow_instances")) return { rows: [{ id: INSTANCE_UUID }], rowCount: 1 };
+    if (opts.failOn !== undefined && sql.includes(opts.failOn))
+      throw new Error("projection refused");
+    if (sql.includes("INSERT INTO meta.workflow_instances"))
+      return { rows: [{ id: INSTANCE_UUID }], rowCount: 1 };
     return { rows: [], rowCount: 1 };
   };
   const txConn: PgConnection = {
@@ -456,7 +470,7 @@ function txConnection(opts: { failOn?: string } = {}) {
       pool.push({ sql, params });
       return answer(sql);
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (c: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: (async <T>(fn: (c: PgConnection) => Promise<T>): Promise<T> => {
       transactions += 1;
       return fn(txConn);
     }) as PgConnection["transaction"],
@@ -479,7 +493,10 @@ describe("transactionalAppendUnit", () => {
     stores.definitionResolver.register("wfd_def00001", DEF_UUID);
     const unit = transactionalAppendUnit(conn, stores);
     await unit(TENANT, async (scope) => {
-      await scope.instanceStore.create({ projection: initialProjection(), definitionId: "wfd_def00001" });
+      await scope.instanceStore.create({
+        projection: initialProjection(),
+        definitionId: "wfd_def00001",
+      });
       await scope.inner.append(startedEvent());
     });
     expect(transactions()).toBe(1);
@@ -501,7 +518,10 @@ describe("transactionalAppendUnit", () => {
     const unit = transactionalAppendUnit(conn, stores);
     await expect(
       unit(TENANT, async (scope) => {
-        await scope.instanceStore.create({ projection: initialProjection(), definitionId: "wfd_def00001" });
+        await scope.instanceStore.create({
+          projection: initialProjection(),
+          definitionId: "wfd_def00001",
+        });
         await scope.inner.append(startedEvent());
       }),
     ).rejects.toThrow("projection refused");
@@ -551,7 +571,9 @@ describe("ProjectingEventLog.append — atomic with its projections", () => {
     fail = false;
     built.capture.length = 0;
     await built.projecting.append(startedEvent());
-    expect(built.capture.some((c) => c.sql.includes("INSERT INTO meta.workflow_instances"))).toBe(true);
+    expect(built.capture.some((c) => c.sql.includes("INSERT INTO meta.workflow_instances"))).toBe(
+      true,
+    );
   });
 
   it("does not forget an instance when a later event's transaction fails", async () => {

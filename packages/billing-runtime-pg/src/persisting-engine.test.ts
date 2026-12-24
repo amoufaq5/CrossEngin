@@ -59,7 +59,13 @@ describe("buildPersistentBillingEngine", () => {
         occurredAt: "2026-06-15T12:00:00.000Z",
       });
     }
-    const result = await e.closePeriod({ subscription, plan, period, number: "INV-2026-06-0001", source: "ai_provider_calls" });
+    const result = await e.closePeriod({
+      subscription,
+      plan,
+      period,
+      number: "INV-2026-06-0001",
+      source: "ai_provider_calls",
+    });
 
     expect(result.usageRecords).toHaveLength(1);
     expect(result.invoice?.totalCents).toBe(21500);
@@ -83,7 +89,12 @@ describe("buildPersistentBillingEngine", () => {
       source: "ai_provider_calls",
       occurredAt: "2026-06-15T12:00:00.000Z",
     });
-    const result = await e.closePeriod({ subscription, plan: zeroBasePlan, period, number: "INV-A" });
+    const result = await e.closePeriod({
+      subscription,
+      plan: zeroBasePlan,
+      period,
+      number: "INV-A",
+    });
     expect(result.invoice).toBeNull();
     expect(result.usageRecords).toHaveLength(1);
     expect(calls.some((c) => c.sql.includes("billing_usage_records"))).toBe(true);

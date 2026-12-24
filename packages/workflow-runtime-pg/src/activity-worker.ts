@@ -9,7 +9,11 @@ import {
   type ClaimedActivity,
 } from "@crossengin/workflow-worker";
 
-import { claimDueActivitiesPerTenant, releaseActivityClaim, renewActivityClaim } from "./activity-claim.js";
+import {
+  claimDueActivitiesPerTenant,
+  releaseActivityClaim,
+  renewActivityClaim,
+} from "./activity-claim.js";
 import { listClaimTenants, type TenantClaimFailure } from "./per-tenant-claim.js";
 import { runInWorkflowTenant } from "./workflow-tenant-scope.js";
 
@@ -36,7 +40,10 @@ export interface BuildActivityClaimerOptions {
  * role (ADR-0424). Per tenant works for that role and for an exempt one alike, so there is one path.
  * The rotation index lives here, so successive polls start with successive tenants.
  */
-export function buildActivityClaimer(conn: PgConnection, opts: BuildActivityClaimerOptions): ActivityClaimer {
+export function buildActivityClaimer(
+  conn: PgConnection,
+  opts: BuildActivityClaimerOptions,
+): ActivityClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
   let startIndex = 0;
   return {
@@ -104,7 +111,9 @@ export function buildActivityProcessor(
   const renewal = opts.renewal;
   return {
     process: async (activity: ClaimedActivity) => {
-      const execute = runInWorkflowTenant(activity.tenantId, () => engine.executeScheduledActivity(activity.instanceId, activity.activityId));
+      const execute = runInWorkflowTenant(activity.tenantId, () =>
+        engine.executeScheduledActivity(activity.instanceId, activity.activityId),
+      );
       if (renewal === undefined) {
         await execute;
         return;
@@ -148,7 +157,9 @@ export interface BuildWorkflowActivityWorkerInput {
  * `ActivityProcessor`, and the poll loop. Many of these run against one queue; each claims a disjoint
  * batch and executes its activities. `now` drives the claim's due-check.
  */
-export function buildWorkflowActivityWorker(input: BuildWorkflowActivityWorkerInput): WorkflowActivityWorker {
+export function buildWorkflowActivityWorker(
+  input: BuildWorkflowActivityWorkerInput,
+): WorkflowActivityWorker {
   const claimer = buildActivityClaimer(input.conn, {
     ...(input.schema !== undefined ? { schema: input.schema } : {}),
     onTenantClaimFailed: input.onTenantClaimFailed,

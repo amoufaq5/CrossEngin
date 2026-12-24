@@ -9,8 +9,7 @@ export const ROLE_CLINICAL_ADMIN: RoleDefinition = {
 export const ROLE_CLINICIAN: RoleDefinition = {
   name: "clinician",
   label: { en: "Clinician", ar: "الممارس الصحي" },
-  description:
-    "Reads patients, runs encounters, and records observations (PHI).",
+  description: "Reads patients, runs encounters, and records observations (PHI).",
 };
 
 export const ROLE_FRONT_DESK: RoleDefinition = {

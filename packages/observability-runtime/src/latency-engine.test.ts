@@ -247,14 +247,17 @@ describe("LatencySloEngine — a restart adopts the incident it already opened",
     // Two signals can breach one surface at once; an unnamespaced key would let one swallow the
     // other's incident and leave the second breach silently unreported.
     const declarer = new StubDeclarer();
-    declarer.open.set(`availability:${SURFACE}`, await declarer.declare({
-      title: "availability breach elsewhere in the stack",
-      severity: "sev2",
-      category: "availability",
-      declaredBy: "system-slo-enforcer",
-      detail: "burn",
-      declaredAt: BASE.toISOString(),
-    }));
+    declarer.open.set(
+      `availability:${SURFACE}`,
+      await declarer.declare({
+        title: "availability breach elsewhere in the stack",
+        severity: "sev2",
+        category: "availability",
+        declaredBy: "system-slo-enforcer",
+        detail: "burn",
+        declaredAt: BASE.toISOString(),
+      }),
+    );
     const engine = engineWith(new FixedClock(BASE), declarer);
     recordLatencies(engine, 700, 30, BASE.getTime());
     expect((await engine.evaluate())[0]?.kind).toBe("breach_opened");

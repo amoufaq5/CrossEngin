@@ -64,7 +64,12 @@ export interface IndustryPackChangeEvent {
  * names that same pack (ADR-0527): nothing the company is served changes, only who owns the
  * assignment — so the line's later disappearance removes it.
  */
-export type IndustryPackChangeOutcome = "assigned" | "reactivated" | "adopted" | "detached" | "retained_read_only";
+export type IndustryPackChangeOutcome =
+  | "assigned"
+  | "reactivated"
+  | "adopted"
+  | "detached"
+  | "retained_read_only";
 
 export type IndustryPackChangeResult =
   | {
@@ -106,7 +111,11 @@ export interface IndustryPackServiceDeps {
 export interface IndustryPackService {
   readonly catalog: IndustryPackCatalog;
   current(tenantId: string): Promise<IndustryPackAssignment | null>;
-  assign(tenantId: string, pack: string, actor: IndustryPackActor): Promise<IndustryPackChangeResult>;
+  assign(
+    tenantId: string,
+    pack: string,
+    actor: IndustryPackActor,
+  ): Promise<IndustryPackChangeResult>;
   remove(tenantId: string, actor: IndustryPackActor): Promise<IndustryPackChangeResult>;
 }
 
@@ -115,7 +124,10 @@ function refusal(error: IndustryPackRefusal["error"], detail: string): IndustryP
 }
 
 /** Where the company keeps its records today, given what it is served. */
-function residenceOf(catalog: IndustryPackCatalog, current: IndustryPackAssignment | null): Residence {
+function residenceOf(
+  catalog: IndustryPackCatalog,
+  current: IndustryPackAssignment | null,
+): Residence {
   if (current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status]) {
     const pack = catalog.packs.get(current.pack);
     if (pack !== undefined) return { kind: "own", manifest: pack.manifest };
@@ -135,7 +147,10 @@ function residenceOf(catalog: IndustryPackCatalog, current: IndustryPackAssignme
  * under its request id; the body names the remedy and no table.
  */
 export function privilegeRefusal(err: unknown): IndustryPackRefusal | null {
-  if (err instanceof IndustryPackStoragePrivilegeRefused && err.reason === "tenant_schema_owner_unset") {
+  if (
+    err instanceof IndustryPackStoragePrivilegeRefused &&
+    err.reason === "tenant_schema_owner_unset"
+  ) {
     return {
       kind: "refused",
       error: "tenant_schema_owner_unset",
@@ -146,7 +161,10 @@ export function privilegeRefusal(err: unknown): IndustryPackRefusal | null {
       cause: privilegeCause(err.error),
     };
   }
-  if (err instanceof IndustryPackStoragePrivilegeRefused || sqlstateOf(err) === INSUFFICIENT_PRIVILEGE) {
+  if (
+    err instanceof IndustryPackStoragePrivilegeRefused ||
+    sqlstateOf(err) === INSUFFICIENT_PRIVILEGE
+  ) {
     return {
       kind: "refused",
       error: "industry_pack_storage_not_permitted",
@@ -166,8 +184,11 @@ export function privilegeRefusal(err: unknown): IndustryPackRefusal | null {
  * class carries values there).
  */
 function privilegeCause(err: unknown): string {
-  const message = sqlstateOf(err) === INSUFFICIENT_PRIVILEGE && err instanceof Error ? err.message : "";
-  return message.length > 0 ? `${describeFaultError(err)} (${message.slice(0, 200)})` : describeFaultError(err);
+  const message =
+    sqlstateOf(err) === INSUFFICIENT_PRIVILEGE && err instanceof Error ? err.message : "";
+  return message.length > 0
+    ? `${describeFaultError(err)} (${message.slice(0, 200)})`
+    : describeFaultError(err);
 }
 
 class ChangeRaced extends Error {
@@ -196,13 +217,15 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       // Re-read under a row lock and compare revisions: two writers (a console and billing) cannot
       // both act on the state they each read.
       const locked = await deps.store.getWithin(tx, input.tenantId, true);
-      if ((locked?.revision ?? null) !== (input.expected?.revision ?? null)) throw new ChangeRaced();
+      if ((locked?.revision ?? null) !== (input.expected?.revision ?? null))
+        throw new ChangeRaced();
       // The company's own schema is created here, by the transaction that records the assignment,
       // and not before it in one of its own (ADR-0557): every refusal from here to the commit — a
       // row that cannot move, a privilege withheld on the assignment row, a raced revision below —
       // then rolls the schema back with the rest, so a refused assignment leaves the database as it
       // found it. Created before the relocation reads its target's shape, which it must exist for.
-      if (input.provision !== null) await deps.storage.provisionWithin(tx, input.tenantId, input.provision);
+      if (input.provision !== null)
+        await deps.storage.provisionWithin(tx, input.tenantId, input.provision);
       const relocated =
         input.from !== null && input.to !== null
           ? await deps.storage.relocateWithin(tx, input.tenantId, input.from, input.to)
@@ -227,12 +250,17 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
   /** Runs the write, turning the failures a caller can act on into refusals. */
   async function guarded(
     run: () => Promise<{ assignment: IndustryPackAssignment; relocated: RelocationReport | null }>,
-  ): Promise<{ assignment: IndustryPackAssignment; relocated: RelocationReport | null } | IndustryPackRefusal> {
+  ): Promise<
+    { assignment: IndustryPackAssignment; relocated: RelocationReport | null } | IndustryPackRefusal
+  > {
     try {
       return await run();
     } catch (err) {
       if (err instanceof ChangeRaced) {
-        return refusal("concurrent_change", "the tenant's pack changed while this request ran; nothing was changed");
+        return refusal(
+          "concurrent_change",
+          "the tenant's pack changed while this request ran; nothing was changed",
+        );
       }
       if (err instanceof RelocationRefused) {
         return {
@@ -259,12 +287,17 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       return null;
     } catch (err) {
       console.error("[industry-pack] change not recorded, so not made:", err);
-      return refusal("audit_unavailable", "an industry-pack change cannot be made while it cannot be recorded");
+      return refusal(
+        "audit_unavailable",
+        "an industry-pack change cannot be made while it cannot be recorded",
+      );
     }
   }
 
   /** Answers a withheld privilege as a named refusal instead of letting it escape as a 500. */
-  async function classified(run: () => Promise<IndustryPackChangeResult>): Promise<IndustryPackChangeResult> {
+  async function classified(
+    run: () => Promise<IndustryPackChangeResult>,
+  ): Promise<IndustryPackChangeResult> {
     try {
       return await run();
     } catch (err) {
@@ -291,7 +324,11 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       const servesNow = current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status];
       const heldInOverridden =
         pack !== undefined && !servesNow && design === null && tenantStatus !== null
-          ? await deps.storage.heldRecords(tenantId, residenceOf(deps.catalog, current), pack.overriddenEntities)
+          ? await deps.storage.heldRecords(
+              tenantId,
+              residenceOf(deps.catalog, current),
+              pack.overriddenEntities,
+            )
           : new Map<string, number>();
       const decision = decideAssignment({
         catalog: deps.catalog,
@@ -304,10 +341,19 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       if (decision.kind === "refused") return decision;
       // Billing naming the pack an operator assigned adopts it (ADR-0527): the paid line now governs
       // it. An operator re-asserting a billed pack changes nothing — the line still governs.
-      const adopt = decision.kind === "unchanged" && actor.source === "billing" && current !== null && current.source !== "billing";
-      if (decision.kind === "unchanged" && !adopt) return { kind: "unchanged", outcome: "already_assigned", assignment: current };
+      const adopt =
+        decision.kind === "unchanged" &&
+        actor.source === "billing" &&
+        current !== null &&
+        current.source !== "billing";
+      if (decision.kind === "unchanged" && !adopt)
+        return { kind: "unchanged", outcome: "already_assigned", assignment: current };
       const outcome: IndustryPackChangeOutcome =
-        decision.kind === "assign" ? "assigned" : decision.kind === "reactivate" ? "reactivated" : "adopted";
+        decision.kind === "assign"
+          ? "assigned"
+          : decision.kind === "reactivate"
+            ? "reactivated"
+            : "adopted";
       const refusedToRecord = await record({
         tenantId,
         at: now(),
@@ -336,16 +382,27 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       });
       if ("kind" in result) return result;
       deps.onChanged(tenantId);
-      return { kind: "changed", outcome, assignment: result.assignment, relocated: result.relocated, held: {} };
+      return {
+        kind: "changed",
+        outcome,
+        assignment: result.assignment,
+        relocated: result.relocated,
+        held: {},
+      };
     },
 
     async remove(tenantId, actor) {
-      const [current, design] = await Promise.all([deps.store.get(tenantId), deps.activeDesign(tenantId)]);
+      const [current, design] = await Promise.all([
+        deps.store.get(tenantId),
+        deps.activeDesign(tenantId),
+      ]);
       const pack = current === null ? undefined : deps.catalog.packs.get(current.pack);
       const servesNow = current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status];
       const heldInContributed =
         pack !== undefined && servesNow
-          ? await deps.storage.heldRecords(tenantId, { kind: "own", manifest: pack.manifest }, [...contributedEntities(pack)])
+          ? await deps.storage.heldRecords(tenantId, { kind: "own", manifest: pack.manifest }, [
+              ...contributedEntities(pack),
+            ])
           : new Map<string, number>();
       const decision = decideRemoval({
         catalog: deps.catalog,
@@ -354,7 +411,8 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
         heldInContributed,
       });
       if (decision.kind === "refused") return decision;
-      if (decision.kind === "not_assigned") return { kind: "unchanged", outcome: "not_assigned", assignment: current };
+      if (decision.kind === "not_assigned")
+        return { kind: "unchanged", outcome: "not_assigned", assignment: current };
       if (decision.kind === "retain_read_only" && current?.status === "lapsed") {
         return { kind: "unchanged", outcome: "already_retained", assignment: current };
       }
@@ -387,12 +445,19 @@ export function buildIndustryPackService(deps: IndustryPackServiceDeps): Industr
       );
       if ("kind" in result) return result;
       deps.onChanged(tenantId);
-      return { kind: "changed", outcome, assignment: result.assignment, relocated: result.relocated, held };
+      return {
+        kind: "changed",
+        outcome,
+        assignment: result.assignment,
+        relocated: result.relocated,
+        held,
+      };
     },
   };
   return {
     ...service,
-    assign: (tenantId, packAlias, actor) => classified(() => service.assign(tenantId, packAlias, actor)),
+    assign: (tenantId, packAlias, actor) =>
+      classified(() => service.assign(tenantId, packAlias, actor)),
     remove: (tenantId, actor) => classified(() => service.remove(tenantId, actor)),
   };
 }

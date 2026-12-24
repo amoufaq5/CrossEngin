@@ -50,11 +50,10 @@ describe("applySettingsDefaults", () => {
   const plan = settingsDefaultPlan(INVOICE);
 
   it("fills currency from defaults and due_date from payment terms", () => {
-    const out = applySettingsDefaults(
-      { issue_date: "2026-03-01", total: 100 },
-      plan,
-      { defaults: { currency: "AED" }, finance: { defaultPaymentTermsDays: 30 } },
-    );
+    const out = applySettingsDefaults({ issue_date: "2026-03-01", total: 100 }, plan, {
+      defaults: { currency: "AED" },
+      finance: { defaultPaymentTermsDays: 30 },
+    });
     expect(out.currency).toBe("AED");
     expect(out.due_date).toBe("2026-03-31");
   });

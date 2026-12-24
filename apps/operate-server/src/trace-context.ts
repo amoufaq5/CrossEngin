@@ -56,16 +56,26 @@ export interface ParsedTraceparent {
  * joined with a comma and fails the pattern, which is what the spec asks (restart the trace). Any
  * failure answers `null`, so the caller starts a new trace rather than refusing the request.
  */
-export function parseTraceparent(value: string | readonly string[] | undefined | null): ParsedTraceparent | null {
+export function parseTraceparent(
+  value: string | readonly string[] | undefined | null,
+): ParsedTraceparent | null {
   if (typeof value !== "string") return null;
   if (value.length > 512) return null;
-  const m = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-[^\s]*)?$/.exec(value.trim());
+  const m = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-[^\s]*)?$/.exec(
+    value.trim(),
+  );
   if (m === null) return null;
   const version = m[1];
   const traceId = m[2];
   const parentSpanId = m[3];
   const flags = m[4];
-  if (version === undefined || traceId === undefined || parentSpanId === undefined || flags === undefined) return null;
+  if (
+    version === undefined ||
+    traceId === undefined ||
+    parentSpanId === undefined ||
+    flags === undefined
+  )
+    return null;
   if (version === "ff") return null;
   if (version === "00" && m[5] !== undefined) return null;
   if (traceId === HEX32_ZERO || parentSpanId === HEX16_ZERO) return null;
@@ -126,7 +136,17 @@ export interface RequestSpan {
   readonly responseHeader: string;
 }
 
-const KNOWN_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE"]);
+const KNOWN_METHODS = new Set([
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "OPTIONS",
+  "CONNECT",
+  "TRACE",
+]);
 
 /** An HTTP method as a span attribute: the method if it is a standard one, else `_OTHER` (semconv). */
 export function spanMethod(method: string | undefined): string {
@@ -220,7 +240,10 @@ export class RequestTracing {
    * The `traceparent` for one outbound call, and a function that finishes its client span. Inside a
    * request it is a child of the request's server span; outside one it is a new root trace.
    */
-  beginClientCall(method: string | undefined): { header: string; end: (status: number | null) => void } {
+  beginClientCall(method: string | undefined): {
+    header: string;
+    end: (status: number | null) => void;
+  } {
     const ctx = this.slot.getStore();
     const traceId = ctx?.traceId ?? newTraceId();
     const sampled = ctx !== undefined ? ctx.sampled : this.exporting;
@@ -269,7 +292,10 @@ const INSTALLED = Symbol.for("crossengin.trace-log-context");
  * Returns the function that restores the originals. Installing twice is a no-op that returns a
  * no-op, so two `serve()` calls in one process (tests) do not stack decorations.
  */
-export function installTraceLogContext(tracing: RequestTracing, target: Console = console): () => void {
+export function installTraceLogContext(
+  tracing: RequestTracing,
+  target: Console = console,
+): () => void {
   const marked = target as Console & { [INSTALLED]?: true };
   if (marked[INSTALLED] === true) return () => undefined;
   const originals = new Map<(typeof LOG_METHODS)[number], (...args: unknown[]) => void>();
@@ -314,7 +340,8 @@ export function installTraceFetchPropagation(
     const headers = headersOf(input, init);
     if (headers.has(TRACEPARENT_HEADER)) return original(input, init);
     const method =
-      init?.method ?? (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET");
+      init?.method ??
+      (typeof Request !== "undefined" && input instanceof Request ? input.method : "GET");
     const call = tracing.beginClientCall(method);
     headers.set(TRACEPARENT_HEADER, call.header);
     try {
@@ -343,9 +370,13 @@ export function installTraceFetchPropagation(
  */
 export function traceOutboundSender(tracing: RequestTracing, send: OutboundSender): OutboundSender {
   return async (req) => {
-    if (Object.keys(req.headers).some((k) => k.toLowerCase() === TRACEPARENT_HEADER)) return send(req);
+    if (Object.keys(req.headers).some((k) => k.toLowerCase() === TRACEPARENT_HEADER))
+      return send(req);
     const call = tracing.beginClientCall("POST");
-    const result = await send({ ...req, headers: { ...req.headers, [TRACEPARENT_HEADER]: call.header } });
+    const result = await send({
+      ...req,
+      headers: { ...req.headers, [TRACEPARENT_HEADER]: call.header },
+    });
     call.end(result.kind === "answered" ? result.status : null);
     return result;
   };

@@ -102,9 +102,7 @@ describe("DATA_KEY_TENANT_FK", () => {
     expect(column?.references?.schema).toBe("meta");
     expect(column?.references?.table).toBe("tenants");
     expect(column?.references?.column).toBe("id");
-    expect(DATA_KEY_TENANT_FK).toBe(
-      `${String(table?.name)}_${String(column?.name)}_fkey`,
-    );
+    expect(DATA_KEY_TENANT_FK).toBe(`${String(table?.name)}_${String(column?.name)}_fkey`);
   });
 
   it("is a reference whose ON DELETE is the CASCADE that made it deliberate", () => {
@@ -294,7 +292,8 @@ describe("formatEnvelopeTenantReadiness", () => {
 
   it("names the constraint, the consequence and both remedies", async () => {
     const { conn } = fakeDb({ present: [] });
-    const line = formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A])) ?? "";
+    const line =
+      formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A])) ?? "";
     expect(line).toContain(DATA_KEY_TENANT_FK);
     // The consequence, in the four parts an operator cannot guess: reads as well as writes, the
     // status they will actually see, where the constraint name is (the recorded stage reason, since
@@ -314,9 +313,8 @@ describe("formatEnvelopeTenantReadiness", () => {
 
   it("names each unprovisioned tenant", async () => {
     const { conn } = fakeDb({ present: [A] });
-    const line = formatEnvelopeTenantReadiness(
-      await surveyEnvelopeTenantReadiness(conn, [A, B]),
-    ) ?? "";
+    const line =
+      formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A, B])) ?? "";
     expect(line).toContain(`unprovisioned tenant: ${B}`);
     expect(line).not.toContain(`unprovisioned tenant: ${A}`);
     expect(line).toMatch(/1 of 2 named tenants/);
@@ -324,9 +322,8 @@ describe("formatEnvelopeTenantReadiness", () => {
 
   it("gives a malformed id its own remedy, since correcting a spec is not provisioning a tenant", async () => {
     const { conn } = fakeDb({ present: [] });
-    const line = formatEnvelopeTenantReadiness(
-      await surveyEnvelopeTenantReadiness(conn, ["acme"]),
-    ) ?? "";
+    const line =
+      formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, ["acme"])) ?? "";
     expect(line).toMatch(/malformed tenant id/);
     expect(line).toMatch(/meta\.tenants\.id is UUID/);
     expect(line).not.toContain("unprovisioned tenant: acme");
@@ -334,9 +331,8 @@ describe("formatEnvelopeTenantReadiness", () => {
 
   it("reports an unreadable probe without claiming any tenant is missing", async () => {
     const { conn } = fakeDb({ canSelect: false });
-    const line = formatEnvelopeTenantReadiness(
-      await surveyEnvelopeTenantReadiness(conn, [A, B]),
-    ) ?? "";
+    const line =
+      formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A, B])) ?? "";
     expect(line).toMatch(/^envelope tenant readiness: unknown —/);
     expect(line).toContain(`undetermined tenant: ${A}`);
     // Per-id and not merely per-phrase: the `unknown` arm's own prose explains that a zero-row
@@ -350,9 +346,8 @@ describe("formatEnvelopeTenantReadiness", () => {
 
   it("says nothing about an undetermined tenant when the verdicts mean something", async () => {
     const { conn } = fakeDb({ present: [A] });
-    const line = formatEnvelopeTenantReadiness(
-      await surveyEnvelopeTenantReadiness(conn, [A, B]),
-    ) ?? "";
+    const line =
+      formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A, B])) ?? "";
     expect(line).not.toMatch(/undetermined tenant/);
     expect(line).not.toMatch(/no tenant was found missing/);
   });
@@ -363,9 +358,8 @@ describe("formatEnvelopeTenantReadiness", () => {
     const missing = fakeDb({ present: [] });
     const unreadable = fakeDb({ canSelect: false });
     for (const { conn } of [missing, unreadable]) {
-      const line = formatEnvelopeTenantReadiness(
-        await surveyEnvelopeTenantReadiness(conn, [A]),
-      ) ?? "";
+      const line =
+        formatEnvelopeTenantReadiness(await surveyEnvelopeTenantReadiness(conn, [A])) ?? "";
       expect(line).toMatch(/not surveyed: tenants arriving over JWT/);
       expect(line).toMatch(/lower bound/);
     }

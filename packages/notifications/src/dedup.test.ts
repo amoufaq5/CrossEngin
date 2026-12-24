@@ -20,9 +20,7 @@ const TENANT = "11111111-1111-4111-8111-111111111111";
 const OTHER_TENANT = "99999999-9999-4999-8999-999999999999";
 const USER = "22222222-2222-4222-8222-222222222222";
 
-const dedupInput = (
-  overrides: Partial<DispatchDedupInput> = {},
-): DispatchDedupInput => ({
+const dedupInput = (overrides: Partial<DispatchDedupInput> = {}): DispatchDedupInput => ({
   tenantId: TENANT,
   templateId: "invoice_posted",
   locale: "en-US",
@@ -33,9 +31,7 @@ const dedupInput = (
   ...overrides,
 });
 
-const dispatch = (
-  overrides: Partial<NotificationDispatch> = {},
-): NotificationDispatch => ({
+const dispatch = (overrides: Partial<NotificationDispatch> = {}): NotificationDispatch => ({
   id: "disp_dedup_000001",
   tenantId: TENANT,
   templateId: "invoice_posted",
@@ -68,16 +64,14 @@ const fakeSha256 = (payload: string): string => {
   let h1 = 0x811c9dc5;
   let h2 = 0x01000193;
   for (let i = 0; i < payload.length; i += 1) {
-    h1 = (h1 ^ payload.charCodeAt(i)) * 16777619 >>> 0;
+    h1 = ((h1 ^ payload.charCodeAt(i)) * 16777619) >>> 0;
     h2 = (h2 + payload.charCodeAt(i) * (i + 7)) >>> 0;
   }
   const part = (n: number): string => n.toString(16).padStart(8, "0");
   return (part(h1) + part(h2)).repeat(4);
 };
 
-const digestInput = (
-  overrides: Partial<DigestDedupInput> = {},
-): DigestDedupInput => ({
+const digestInput = (overrides: Partial<DigestDedupInput> = {}): DigestDedupInput => ({
   tenantId: TENANT,
   userId: USER,
   channel: "email",
@@ -135,19 +129,19 @@ describe("canonicalDispatchDedupPayload — round-trip stability", () => {
     );
   });
   it("sorts nested audience keys too", () => {
-    expect(
-      canonicalDispatchDedupPayload(dedupInput({ audience: { o: { z: 1, a: 2 } } })),
-    ).toBe(canonicalDispatchDedupPayload(dedupInput({ audience: { o: { a: 2, z: 1 } } })));
+    expect(canonicalDispatchDedupPayload(dedupInput({ audience: { o: { z: 1, a: 2 } } }))).toBe(
+      canonicalDispatchDedupPayload(dedupInput({ audience: { o: { a: 2, z: 1 } } })),
+    );
   });
   it("drops an undefined audience member, matching an absent JSONB key", () => {
-    expect(
-      canonicalDispatchDedupPayload(dedupInput({ audience: { a: 1, b: undefined } })),
-    ).toBe(canonicalDispatchDedupPayload(dedupInput({ audience: { a: 1 } })));
+    expect(canonicalDispatchDedupPayload(dedupInput({ audience: { a: 1, b: undefined } }))).toBe(
+      canonicalDispatchDedupPayload(dedupInput({ audience: { a: 1 } })),
+    );
   });
   it("keeps audience array order significant, as canonicalAuditEntryPayload does", () => {
-    expect(
-      canonicalDispatchDedupPayload(dedupInput({ audience: { ids: ["a", "b"] } })),
-    ).not.toBe(canonicalDispatchDedupPayload(dedupInput({ audience: { ids: ["b", "a"] } })));
+    expect(canonicalDispatchDedupPayload(dedupInput({ audience: { ids: ["a", "b"] } }))).not.toBe(
+      canonicalDispatchDedupPayload(dedupInput({ audience: { ids: ["b", "a"] } })),
+    );
   });
 });
 
@@ -170,9 +164,9 @@ describe("canonicalDispatchDedupPayload — what is in", () => {
     expect(canonicalDispatchDedupPayload(dedupInput({ category: "marketing" }))).not.toBe(base);
   });
   it("separates variable content", () => {
-    expect(
-      canonicalDispatchDedupPayload(dedupInput({ variablesSha256: "b".repeat(64) })),
-    ).not.toBe(base);
+    expect(canonicalDispatchDedupPayload(dedupInput({ variablesSha256: "b".repeat(64) }))).not.toBe(
+      base,
+    );
   });
   it("separates audiences", () => {
     expect(canonicalDispatchDedupPayload(dedupInput({ audience: {} }))).not.toBe(base);
@@ -240,17 +234,17 @@ describe("computeDispatchDedupSha256", () => {
     );
   });
   it("refuses an uppercase digest, which would never match a stored one", () => {
-    expect(() =>
-      computeDispatchDedupSha256(dedupInput(), () => "A".repeat(64)),
-    ).toThrow(/lowercase 64-hex/);
+    expect(() => computeDispatchDedupSha256(dedupInput(), () => "A".repeat(64))).toThrow(
+      /lowercase 64-hex/,
+    );
   });
   it("refuses a short digest", () => {
     expect(() => computeDispatchDedupSha256(dedupInput(), () => "abc")).toThrow(RangeError);
   });
   it("refuses a base64 digest", () => {
-    expect(() =>
-      computeDispatchDedupSha256(dedupInput(), () => "Zm9vYmFyYmF6".repeat(5)),
-    ).toThrow(/lowercase 64-hex/);
+    expect(() => computeDispatchDedupSha256(dedupInput(), () => "Zm9vYmFyYmF6".repeat(5))).toThrow(
+      /lowercase 64-hex/,
+    );
   });
 });
 
@@ -276,9 +270,7 @@ describe("digest dedup payload", () => {
   });
   it("separates users, so two people's identical pools are two digests", () => {
     expect(
-      canonicalDigestDedupPayload(
-        digestInput({ userId: "33333333-3333-4333-8333-333333333333" }),
-      ),
+      canonicalDigestDedupPayload(digestInput({ userId: "33333333-3333-4333-8333-333333333333" })),
     ).not.toBe(canonicalDigestDedupPayload(digestInput()));
   });
   it("separates frequencies", () => {

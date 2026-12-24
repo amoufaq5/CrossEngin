@@ -37,7 +37,9 @@ describe("TenantRecordSchema", () => {
 
   it("rejects a non-uuid id and a non-iso timestamp", () => {
     expect(TenantRecordSchema.safeParse({ ...VALID_TENANT, id: "nope" }).success).toBe(false);
-    expect(TenantRecordSchema.safeParse({ ...VALID_TENANT, createdAt: "2026-06-01" }).success).toBe(false);
+    expect(TenantRecordSchema.safeParse({ ...VALID_TENANT, createdAt: "2026-06-01" }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -71,7 +73,9 @@ describe("CreateTenantInputSchema", () => {
 
   it("rejects an empty name and an unknown key (strict)", () => {
     expect(CreateTenantInputSchema.safeParse({ slug: "acme", name: "" }).success).toBe(false);
-    expect(CreateTenantInputSchema.safeParse({ slug: "acme", name: "x", nope: 1 }).success).toBe(false);
+    expect(CreateTenantInputSchema.safeParse({ slug: "acme", name: "x", nope: 1 }).success).toBe(
+      false,
+    );
   });
 });
 

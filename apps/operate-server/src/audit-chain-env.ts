@@ -351,7 +351,9 @@ export function formatChainTrust(trust: ChainTrust): string {
   const fingerprints = [...trust.keys.keys()].map((f) => f.slice(0, 16)).join(", ");
   return (
     `chain trust: pinned to ${trust.keys.size.toString()} key(s) [${fingerprints}]` +
-    (trust.declared > 0 ? ` (${trust.declared.toString()} from ${AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR})` : "") +
+    (trust.declared > 0
+      ? ` (${trust.declared.toString()} from ${AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR})`
+      : "") +
     " — an entry or checkpoint signed by any other key is a finding, whatever the registry holds"
   );
 }

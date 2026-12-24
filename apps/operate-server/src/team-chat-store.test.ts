@@ -21,11 +21,18 @@ const M = "0190f3a2-0000-7000-8000-0000000000dd";
 type Row = Record<string, unknown>;
 
 /** Records every statement, checks its bind arity, and answers from a script of row pages. */
-function fakeDb(responses: readonly Row[][]): { conn: PgConnection; captured: { sql: string; params: readonly unknown[] }[]; tenants: string[] } {
+function fakeDb(responses: readonly Row[][]): {
+  conn: PgConnection;
+  captured: { sql: string; params: readonly unknown[] }[];
+  tenants: string[];
+} {
   const captured: { sql: string; params: readonly unknown[] }[] = [];
   const tenants: string[] = [];
   let next = 0;
-  const run = async (sql: string, params?: readonly unknown[]): Promise<{ rows: Row[]; rowCount: number }> => {
+  const run = async (
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<{ rows: Row[]; rowCount: number }> => {
     const p = params ?? [];
     assertBindArity(sql, p);
     captured.push({ sql, params: p });
@@ -39,8 +46,9 @@ function fakeDb(responses: readonly Row[][]): { conn: PgConnection; captured: { 
   };
   const conn = {
     query: run,
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn as unknown as PgConnection),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      fn(conn as unknown as PgConnection),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
     close: async (): Promise<undefined> => undefined,
   };
   return { conn: conn as unknown as PgConnection, captured, tenants };
@@ -118,7 +126,13 @@ describe("statements", () => {
   it("numbers a post from the channel's counter in the same transaction", async () => {
     const db = fakeDb([[{ last_seq: "5" }], [messageRow({ seq: "5", change_seq: "5" })]]);
     const store = new PostgresTeamChatStore(db.conn, { onUnreadable: silent });
-    const posted = await store.postMessage(T, { channelId: C, authorId: U, body: "hello", threadParentId: null, mentions: [] });
+    const posted = await store.postMessage(T, {
+      channelId: C,
+      authorId: U,
+      body: "hello",
+      threadParentId: null,
+      mentions: [],
+    });
     expect("kind" in posted).toBe(false);
     const sqls = db.captured.map((c) => c.sql);
     expect(sqls[1]).toMatch(/UPDATE "meta"\."chat_channels" c SET last_seq = c\.last_seq \+ 1/);
@@ -129,13 +143,23 @@ describe("statements", () => {
   it("refuses a reply whose parent is not a top-level message in the channel", async () => {
     const db = fakeDb([[{ last_seq: "6" }], []]);
     const store = new PostgresTeamChatStore(db.conn, { onUnreadable: silent });
-    const posted = await store.postMessage(T, { channelId: C, authorId: U, body: "re", threadParentId: M, mentions: [] });
+    const posted = await store.postMessage(T, {
+      channelId: C,
+      authorId: U,
+      body: "re",
+      threadParentId: M,
+      mentions: [],
+    });
     expect(posted).toEqual({ kind: "parent_invalid" });
     expect(db.captured.some((c) => c.sql.includes("INSERT INTO"))).toBe(false);
   });
 
   it("deletes softly: the text and mentions go, the row stays", async () => {
-    const db = fakeDb([[messageRow()], [{ last_seq: "7" }], [messageRow({ body: null, deleted_at: new Date() })]]);
+    const db = fakeDb([
+      [messageRow()],
+      [{ last_seq: "7" }],
+      [messageRow({ body: null, deleted_at: new Date() })],
+    ]);
     const store = new PostgresTeamChatStore(db.conn, { onUnreadable: silent });
     const r = await store.editMessage(T, { messageId: M, authorId: U, body: null, mentions: [] });
     expect(r.kind).toBe("edited");
@@ -153,7 +177,9 @@ describe("statements", () => {
   it("reports an unreadable row in a page rather than losing the page", async () => {
     const reported: string[] = [];
     const db = fakeDb([[messageRow(), messageRow({ id: "x", seq: "not a number" })]]);
-    const store = new PostgresTeamChatStore(db.conn, { onUnreadable: (r) => reported.push(r.identity ?? "?") });
+    const store = new PostgresTeamChatStore(db.conn, {
+      onUnreadable: (r) => reported.push(r.identity ?? "?"),
+    });
     const page = await store.topLevelPage(T, C, { beforeSeq: null, limit: 10 });
     expect(page).toHaveLength(1);
     expect(reported).toEqual(["x"]);
@@ -163,11 +189,15 @@ describe("statements", () => {
     const db = fakeDb([[{ last_read_seq: "3" }]]);
     const store = new PostgresTeamChatStore(db.conn, { onUnreadable: silent });
     expect(await store.markRead(T, C, U, null)).toBe(3);
-    expect(db.captured[1]?.sql).toMatch(/GREATEST\(m\.last_read_seq, LEAST\(COALESCE\(\$4::bigint, c\.last_seq\), c\.last_seq\)\)/);
+    expect(db.captured[1]?.sql).toMatch(
+      /GREATEST\(m\.last_read_seq, LEAST\(COALESCE\(\$4::bigint, c\.last_seq\), c\.last_seq\)\)/,
+    );
   });
 
   it("refuses an unsafe schema identifier", () => {
-    expect(() => new PostgresTeamChatStore(fakeDb([]).conn, { schema: "x; drop", onUnreadable: silent })).toThrow();
+    expect(
+      () => new PostgresTeamChatStore(fakeDb([]).conn, { schema: "x; drop", onUnreadable: silent }),
+    ).toThrow();
   });
 });
 
@@ -202,21 +232,50 @@ describe("the search index (ADR-0574)", () => {
   });
 
   it("writes a posted message's words in the post's own transaction", async () => {
-    const db = fakeDb([[{ last_seq: "5" }], [messageRow({ seq: "5", change_seq: "5", body: "Budget budget review" })]]);
+    const db = fakeDb([
+      [{ last_seq: "5" }],
+      [messageRow({ seq: "5", change_seq: "5", body: "Budget budget review" })],
+    ]);
     const store = new PostgresTeamChatStore(db.conn, { onUnreadable: silent });
-    await store.postMessage(T, { channelId: C, authorId: U, body: "Budget budget review", threadParentId: null, mentions: [] });
-    const insert = db.captured.find((c) => c.sql.includes('INSERT INTO "meta"."chat_message_terms"'));
-    expect(insert?.params).toEqual([T, M, [Buffer.from("budget").toString("hex"), Buffer.from("review").toString("hex")]]);
+    await store.postMessage(T, {
+      channelId: C,
+      authorId: U,
+      body: "Budget budget review",
+      threadParentId: null,
+      mentions: [],
+    });
+    const insert = db.captured.find((c) =>
+      c.sql.includes('INSERT INTO "meta"."chat_message_terms"'),
+    );
+    expect(insert?.params).toEqual([
+      T,
+      M,
+      [Buffer.from("budget").toString("hex"), Buffer.from("review").toString("hex")],
+    ]);
   });
 
   it("replaces the words on an edit and empties them on a delete", async () => {
     const edit = fakeDb([[messageRow()], [{ last_seq: "7" }], [messageRow({ body: "new words" })]]);
-    await new PostgresTeamChatStore(edit.conn, { onUnreadable: silent }).editMessage(T, { messageId: M, authorId: U, body: "new words", mentions: [] });
+    await new PostgresTeamChatStore(edit.conn, { onUnreadable: silent }).editMessage(T, {
+      messageId: M,
+      authorId: U,
+      body: "new words",
+      mentions: [],
+    });
     const editSql = edit.captured.map((c) => c.sql);
     expect(editSql.some((q) => q.startsWith('DELETE FROM "meta"."chat_message_terms"'))).toBe(true);
     expect(editSql.some((q) => q.includes('INSERT INTO "meta"."chat_message_terms"'))).toBe(true);
-    const del = fakeDb([[messageRow()], [{ last_seq: "8" }], [messageRow({ body: null, deleted_at: new Date() })]]);
-    await new PostgresTeamChatStore(del.conn, { onUnreadable: silent }).editMessage(T, { messageId: M, authorId: U, body: null, mentions: [] });
+    const del = fakeDb([
+      [messageRow()],
+      [{ last_seq: "8" }],
+      [messageRow({ body: null, deleted_at: new Date() })],
+    ]);
+    await new PostgresTeamChatStore(del.conn, { onUnreadable: silent }).editMessage(T, {
+      messageId: M,
+      authorId: U,
+      body: null,
+      mentions: [],
+    });
     const delSql = del.captured.map((c) => c.sql);
     expect(delSql.some((q) => q.startsWith('DELETE FROM "meta"."chat_message_terms"'))).toBe(true);
     expect(delSql.some((q) => q.includes('INSERT INTO "meta"."chat_message_terms"'))).toBe(false);
@@ -295,12 +354,25 @@ describe("the search index (ADR-0574)", () => {
 
 describe("the search index backfill statement (ADR-0574)", () => {
   it("walks by id after the cursor and writes a batch's words in one statement", async () => {
-    const db = fakeDb([[{ id: M, body: "Hello hello world" }, { id: C, body: "!!!" }]]);
-    const r = await new PostgresTeamChatStore(db.conn, { onUnreadable: silent }).indexUnindexed(T, 500, U);
+    const db = fakeDb([
+      [
+        { id: M, body: "Hello hello world" },
+        { id: C, body: "!!!" },
+      ],
+    ]);
+    const r = await new PostgresTeamChatStore(db.conn, { onUnreadable: silent }).indexUnindexed(
+      T,
+      500,
+      U,
+    );
     expect(r).toEqual({ visited: 2, indexed: 1, next: C });
     expect(db.captured[1]?.sql).toMatch(/msg\.id > \$3::uuid/);
     const insert = db.captured.filter((c) => c.sql.includes("INSERT INTO"));
     expect(insert).toHaveLength(1);
-    expect(insert[0]?.params).toEqual([T, [M, M], [Buffer.from("hello").toString("hex"), Buffer.from("world").toString("hex")]]);
+    expect(insert[0]?.params).toEqual([
+      T,
+      [M, M],
+      [Buffer.from("hello").toString("hex"), Buffer.from("world").toString("hex")],
+    ]);
   });
 });

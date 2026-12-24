@@ -12,7 +12,9 @@ import {
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
-function event(o: Partial<WorkflowEvent> & { kind: WorkflowEvent["kind"]; sequenceNumber: number }): WorkflowEvent {
+function event(
+  o: Partial<WorkflowEvent> & { kind: WorkflowEvent["kind"]; sequenceNumber: number },
+): WorkflowEvent {
   return {
     id: o.id ?? `wfe_${o.sequenceNumber.toString().padStart(8, "0")}`,
     instanceId: o.instanceId ?? "wfi_00000001",
@@ -111,10 +113,7 @@ describe("projectInstance — transitions", () => {
 
   it("rejects a duplicate instance_started", () => {
     expect(() =>
-      projectInstance([
-        startEvent(),
-        { ...startEvent(), id: "wfe_00000002", sequenceNumber: 1 },
-      ]),
+      projectInstance([startEvent(), { ...startEvent(), id: "wfe_00000002", sequenceNumber: 1 }]),
     ).toThrow(/duplicate instance_started/);
   });
 });
@@ -610,7 +609,11 @@ describe("projectInstance — cancellation", () => {
   it("fences an instance_cancelled that arrived with no request event", () => {
     const p = projectInstance([
       startEvent(),
-      event({ kind: "instance_cancelled", sequenceNumber: 1, payload: { reason: "terminal state" } }),
+      event({
+        kind: "instance_cancelled",
+        sequenceNumber: 1,
+        payload: { reason: "terminal state" },
+      }),
     ])!;
     expect(p.cancellationRequestedAt).toBeNull();
     expect(isInstanceCancellationRequested(p)).toBe(true);
@@ -620,10 +623,24 @@ describe("projectInstance — cancellation", () => {
   it("collects the activities told to stop, and only those", () => {
     const p = projectInstance([
       startEvent(),
-      event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
-      event({ kind: "activity_scheduled", sequenceNumber: 2, activityId: "wfa_00000002", payload: {} }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 1,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 2,
+        activityId: "wfa_00000002",
+        payload: {},
+      }),
       event({ kind: "activity_started", sequenceNumber: 3, activityId: "wfa_00000002" }),
-      event({ kind: "instance_cancellation_requested", sequenceNumber: 4, payload: CANCEL_REQUEST }),
+      event({
+        kind: "instance_cancellation_requested",
+        sequenceNumber: 4,
+        payload: CANCEL_REQUEST,
+      }),
       event({
         kind: "activity_cancelled",
         sequenceNumber: 5,
@@ -645,9 +662,18 @@ describe("projectInstance — cancellation", () => {
   it("seals the status: a late activity_completed does not resurrect the instance", () => {
     const p = projectInstance([
       startEvent(),
-      event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 1,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
       event({ kind: "activity_started", sequenceNumber: 2, activityId: "wfa_00000001" }),
-      event({ kind: "instance_cancellation_requested", sequenceNumber: 3, payload: CANCEL_REQUEST }),
+      event({
+        kind: "instance_cancellation_requested",
+        sequenceNumber: 3,
+        payload: CANCEL_REQUEST,
+      }),
       event({
         kind: "activity_cancelled",
         sequenceNumber: 4,
@@ -668,15 +694,35 @@ describe("projectInstance — cancellation", () => {
 
   it("seals the status against every later status-moving event kind", () => {
     const later: readonly WorkflowEvent[] = [
-      event({ kind: "state_transitioned", sequenceNumber: 2, previousState: "draft", newState: "next", payload: {} }),
+      event({
+        kind: "state_transitioned",
+        sequenceNumber: 2,
+        previousState: "draft",
+        newState: "next",
+        payload: {},
+      }),
       event({ kind: "instance_completed", sequenceNumber: 3, payload: {} }),
       event({ kind: "instance_resumed", sequenceNumber: 4, payload: {} }),
       event({ kind: "instance_suspended", sequenceNumber: 5, payload: { reason: "r" } }),
-      event({ kind: "instance_failed", sequenceNumber: 6, payload: { errorCode: "E", errorMessage: "m" } }),
+      event({
+        kind: "instance_failed",
+        sequenceNumber: 6,
+        payload: { errorCode: "E", errorMessage: "m" },
+      }),
       event({ kind: "compensation_started", sequenceNumber: 7, payload: {} }),
       event({ kind: "compensation_completed", sequenceNumber: 8, payload: {} }),
-      event({ kind: "timer_scheduled", sequenceNumber: 9, timerId: "wft_00000001", payload: { timerName: "t" } }),
-      event({ kind: "activity_scheduled", sequenceNumber: 10, activityId: "wfa_00000009", payload: {} }),
+      event({
+        kind: "timer_scheduled",
+        sequenceNumber: 9,
+        timerId: "wft_00000001",
+        payload: { timerName: "t" },
+      }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 10,
+        activityId: "wfa_00000009",
+        payload: {},
+      }),
     ];
     const p = projectInstance([
       startEvent(),
@@ -689,7 +735,11 @@ describe("projectInstance — cancellation", () => {
   it("re-folds to the same answer from the same log", () => {
     const events = [
       startEvent(),
-      event({ kind: "instance_cancellation_requested", sequenceNumber: 1, payload: CANCEL_REQUEST }),
+      event({
+        kind: "instance_cancellation_requested",
+        sequenceNumber: 1,
+        payload: CANCEL_REQUEST,
+      }),
       event({ kind: "instance_cancelled", sequenceNumber: 2, payload: CANCEL_REQUEST }),
     ];
     expect(projectInstance(events)).toEqual(projectInstance([...events]));
@@ -699,7 +749,12 @@ describe("projectInstance — cancellation", () => {
 describe("projectActivities — cancellation", () => {
   it("marks an activity cancelled", () => {
     const acts = projectActivities([
-      event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 1,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
       event({
         kind: "activity_cancelled",
         sequenceNumber: 2,
@@ -714,7 +769,12 @@ describe("projectActivities — cancellation", () => {
     // ADR-0315's promise verbatim: a handler which ignores the signal still lands as `cancelled`
     // rather than `completed` — while the output it produced is still recorded.
     const acts = projectActivities([
-      event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 1,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
       event({ kind: "activity_started", sequenceNumber: 2, activityId: "wfa_00000001" }),
       event({
         kind: "activity_cancelled",
@@ -737,7 +797,12 @@ describe("projectActivities — cancellation", () => {
   it("keeps a cancelled activity cancelled when its handler fails or times out instead", () => {
     for (const kind of ["activity_failed", "activity_timed_out"] as const) {
       const acts = projectActivities([
-        event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
+        event({
+          kind: "activity_scheduled",
+          sequenceNumber: 1,
+          activityId: "wfa_00000001",
+          payload: {},
+        }),
         event({ kind: "activity_started", sequenceNumber: 2, activityId: "wfa_00000001" }),
         event({
           kind: "activity_cancelled",
@@ -745,7 +810,12 @@ describe("projectActivities — cancellation", () => {
           activityId: "wfa_00000001",
           payload: { checkpoint: "cooperative_abort", signalDelivered: true },
         }),
-        event({ kind, sequenceNumber: 4, activityId: "wfa_00000001", payload: { errorCode: "E", errorMessage: "m" } }),
+        event({
+          kind,
+          sequenceNumber: 4,
+          activityId: "wfa_00000001",
+          payload: { errorCode: "E", errorMessage: "m" },
+        }),
       ]);
       expect(acts[0]?.status, kind).toBe("cancelled");
     }
@@ -753,14 +823,24 @@ describe("projectActivities — cancellation", () => {
 
   it("still lets a cancelled activity be compensated, which the saga planner depends on", () => {
     const acts = projectActivities([
-      event({ kind: "activity_scheduled", sequenceNumber: 1, activityId: "wfa_00000001", payload: {} }),
+      event({
+        kind: "activity_scheduled",
+        sequenceNumber: 1,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
       event({
         kind: "activity_cancelled",
         sequenceNumber: 2,
         activityId: "wfa_00000001",
         payload: { checkpoint: "cooperative_abort", signalDelivered: true },
       }),
-      event({ kind: "activity_compensated", sequenceNumber: 3, activityId: "wfa_00000001", payload: {} }),
+      event({
+        kind: "activity_compensated",
+        sequenceNumber: 3,
+        activityId: "wfa_00000001",
+        payload: {},
+      }),
     ]);
     expect(acts[0]?.status).toBe("compensated");
   });
@@ -773,7 +853,12 @@ describe("projectTimers — a recurring timer re-armed on its own id", () => {
       sequenceNumber: seq,
       timerId: "wft_cron0001",
       occurredAt: "2026-05-16T12:00:00.000Z",
-      payload: { timerName: "heartbeat", fireAt, timerKind: "cron_schedule", ...(rearm ? { rearm: true } : {}) },
+      payload: {
+        timerName: "heartbeat",
+        fireAt,
+        timerKind: "cron_schedule",
+        ...(rearm ? { rearm: true } : {}),
+      },
     });
   const fired = (seq: number, at: string, nextFireAt: string) =>
     event({

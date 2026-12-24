@@ -33,7 +33,11 @@ describe("libuvPoolSize", () => {
 
 describe("defaultLoginAdmissionPolicy", () => {
   it("leaves one pool thread for fs and dns", () => {
-    expect(defaultLoginAdmissionPolicy(4)).toMatchObject({ concurrency: 3, queue: 12, perAccount: 2 });
+    expect(defaultLoginAdmissionPolicy(4)).toMatchObject({
+      concurrency: 3,
+      queue: 12,
+      perAccount: 2,
+    });
     expect(defaultLoginAdmissionPolicy(16).concurrency).toBe(15);
   });
 
@@ -44,7 +48,9 @@ describe("defaultLoginAdmissionPolicy", () => {
 
 describe("LOGIN_ADMISSION_REFUSAL_STATUS", () => {
   it("is total, and neither status is the login's 401", () => {
-    expect(Object.keys(LOGIN_ADMISSION_REFUSAL_STATUS).sort()).toEqual([...LOGIN_ADMISSION_REFUSALS].sort());
+    expect(Object.keys(LOGIN_ADMISSION_REFUSAL_STATUS).sort()).toEqual(
+      [...LOGIN_ADMISSION_REFUSALS].sort(),
+    );
     expect(LOGIN_ADMISSION_REFUSAL_STATUS.saturated).toBe(503);
     expect(LOGIN_ADMISSION_REFUSAL_STATUS.account_busy).toBe(429);
   });
@@ -65,7 +71,11 @@ describe("LoginAdmission", () => {
     admitted(await a.enter("b"));
     const queued = a.enter("c");
     expect(a.snapshot()).toEqual({ active: 2, queued: 1 });
-    expect(await a.enter("d")).toEqual({ admitted: false, refusal: "saturated", retryAfterSeconds: 2 });
+    expect(await a.enter("d")).toEqual({
+      admitted: false,
+      refusal: "saturated",
+      retryAfterSeconds: 2,
+    });
     r1();
     admitted(await queued);
     expect(a.snapshot()).toEqual({ active: 2, queued: 0 });
@@ -75,8 +85,14 @@ describe("LoginAdmission", () => {
     const a = new LoginAdmission({ concurrency: 1, queue: 5, perAccount: 9, retryAfterSeconds: 1 });
     const first = admitted(await a.enter("x"));
     const order: string[] = [];
-    const w1 = a.enter("w1").then((r) => { order.push("w1"); return r; });
-    const w2 = a.enter("w2").then((r) => { order.push("w2"); return r; });
+    const w1 = a.enter("w1").then((r) => {
+      order.push("w1");
+      return r;
+    });
+    const w2 = a.enter("w2").then((r) => {
+      order.push("w2");
+      return r;
+    });
     first();
     admitted(await w1)();
     admitted(await w2)();
@@ -85,7 +101,12 @@ describe("LoginAdmission", () => {
   });
 
   it("counts an account's queued requests toward its cap, not only its running ones", async () => {
-    const a = new LoginAdmission({ concurrency: 1, queue: 10, perAccount: 2, retryAfterSeconds: 1 });
+    const a = new LoginAdmission({
+      concurrency: 1,
+      queue: 10,
+      perAccount: 2,
+      retryAfterSeconds: 1,
+    });
     const running = admitted(await a.enter("k"));
     const queued = a.enter("k");
     expect(await a.enter("k")).toMatchObject({ admitted: false, refusal: "account_busy" });
@@ -114,7 +135,12 @@ describe("buildShedReporter", () => {
     const a = new LoginAdmission({ concurrency: 1, queue: 0, perAccount: 1, retryAfterSeconds: 1 });
     const lines: string[] = [];
     let now = 0;
-    const report = buildShedReporter(a, (l) => lines.push(l), 1000, () => now);
+    const report = buildShedReporter(
+      a,
+      (l) => lines.push(l),
+      1000,
+      () => now,
+    );
     report();
     report();
     report();

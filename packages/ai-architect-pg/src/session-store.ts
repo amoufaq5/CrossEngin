@@ -101,7 +101,10 @@ export class PostgresArchitectSessionStore {
 
   async getById(tenantId: string, id: string): Promise<ArchitectSessionRecord | null> {
     const result = await withTenantContext(this.conn, tenantId, (tx) =>
-      tx.query<Row>(`SELECT * FROM ${SCHEMA}.${TABLE} WHERE id = $1 AND tenant_id = $2`, [id, tenantId]),
+      tx.query<Row>(`SELECT * FROM ${SCHEMA}.${TABLE} WHERE id = $1 AND tenant_id = $2`, [
+        id,
+        tenantId,
+      ]),
     );
     const row = result.rows[0];
     return row !== undefined ? rowToRecord(row) : null;

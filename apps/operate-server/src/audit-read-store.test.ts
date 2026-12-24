@@ -35,7 +35,13 @@ function auditRow(overrides: Record<string, unknown> = {}): Record<string, unkno
     id: ENTRY_1,
     tenant_id: TENANT_A,
     occurred_at: new Date("2026-09-01T00:00:00.000Z"),
-    actor: { kind: "user", userId: ACTOR, sessionId: "sess-1", ip: "203.0.113.9", userAgent: "curl" },
+    actor: {
+      kind: "user",
+      userId: ACTOR,
+      sessionId: "sess-1",
+      ip: "203.0.113.9",
+      userAgent: "curl",
+    },
     operation: "patient.update",
     entity: "Patient",
     entity_id: "pat-1",
@@ -97,18 +103,14 @@ function fakeAuditDb(): FakeDb {
     if (entityId !== undefined) list = list.filter((r) => r["entity_id"] === entityId);
     const actorUserId = bound(/actor->>'userId' = \$(\d+)/);
     if (actorUserId !== undefined) {
-      list = list.filter(
-        (r) => (r["actor"] as { userId?: string } | null)?.userId === actorUserId,
-      );
+      list = list.filter((r) => (r["actor"] as { userId?: string } | null)?.userId === actorUserId);
     }
     if (sql.includes("chain_entry_hash IS NOT NULL")) {
       list = list.filter((r) => r["chain_entry_hash"] !== null);
     }
     const from = bound(/occurred_at >= \$(\d+)/);
     if (from !== undefined) {
-      list = list.filter(
-        (r) => (r["occurred_at"] as Date).getTime() >= Date.parse(String(from)),
-      );
+      list = list.filter((r) => (r["occurred_at"] as Date).getTime() >= Date.parse(String(from)));
     }
     const to = bound(/occurred_at < \$(\d+)::timestamptz(?! OR)/);
     if (to !== undefined) {
@@ -137,7 +139,8 @@ function fakeAuditDb(): FakeDb {
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
@@ -146,7 +149,8 @@ function fakeAuditDb(): FakeDb {
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -182,9 +186,13 @@ describe("audit read cursors", () => {
 
   it("refuses anything it did not issue instead of rewinding", () => {
     expect(decodeAuditReadCursor("!!!")).toBeNull();
-    expect(decodeAuditReadCursor(Buffer.from(`v1:nope:${ENTRY_1}`).toString("base64url"))).toBeNull();
     expect(
-      decodeAuditReadCursor(Buffer.from("v1:2026-09-01T00:00:00.000Z:not-a-uuid").toString("base64url")),
+      decodeAuditReadCursor(Buffer.from(`v1:nope:${ENTRY_1}`).toString("base64url")),
+    ).toBeNull();
+    expect(
+      decodeAuditReadCursor(
+        Buffer.from("v1:2026-09-01T00:00:00.000Z:not-a-uuid").toString("base64url"),
+      ),
     ).toBeNull();
     expect(decodeAuditReadCursor(undefined)).toBeNull();
   });
@@ -228,7 +236,9 @@ describe("PostgresAuditReadStore scoping", () => {
 
   it("rejects an invalid schema identifier", () => {
     const db = fakeAuditDb();
-    expect(() => new PostgresAuditReadStore(db.conn, { schema: "me ta" })).toThrow(/invalid schema/);
+    expect(() => new PostgresAuditReadStore(db.conn, { schema: "me ta" })).toThrow(
+      /invalid schema/,
+    );
   });
 });
 
@@ -301,7 +311,11 @@ describe("PostgresAuditReadStore.list", () => {
   it("carries each row's chain coordinates, and reports a half anchor as none", async () => {
     const db = fakeAuditDb();
     db.seed();
-    db.seed({ id: ENTRY_2, chain_entry_hash: null, occurred_at: new Date("2026-09-02T00:00:00.000Z") });
+    db.seed({
+      id: ENTRY_2,
+      chain_entry_hash: null,
+      occurred_at: new Date("2026-09-02T00:00:00.000Z"),
+    });
     const store = new PostgresAuditReadStore(db.conn);
     const page = await store.list({ scope: { kind: "tenant", tenantId: TENANT_A } });
     expect(page.data[0]?.anchor).toBeNull();
@@ -313,7 +327,10 @@ describe("PostgresAuditReadStore.list", () => {
     db.seed();
     // An entry whose actor was edited into a shape the contract has no room for. The emitter's own
     // listing drops such a row; a reader must not be handed a shorter list that looks complete.
-    db.seed({ id: ENTRY_2, actor: { kind: "wizard", userId: null, sessionId: null, ip: null, userAgent: null } });
+    db.seed({
+      id: ENTRY_2,
+      actor: { kind: "wizard", userId: null, sessionId: null, ip: null, userAgent: null },
+    });
     const store = new PostgresAuditReadStore(db.conn);
     await expect(store.list({ scope: { kind: "tenant", tenantId: TENANT_A } })).rejects.toThrow();
   });
@@ -363,7 +380,12 @@ describe("PostgresAuditReadStore — platform-scope rows", () => {
   it("does not return a platform row to a tenant-scoped read", async () => {
     const db = fakeAuditDb();
     db.seed();
-    db.seed({ id: ENTRY_2, tenant_id: null, entity: "incident", operation: "platform.page_undelivered" });
+    db.seed({
+      id: ENTRY_2,
+      tenant_id: null,
+      entity: "incident",
+      operation: "platform.page_undelivered",
+    });
     const store = new PostgresAuditReadStore(db.conn);
     const page = await store.list({ scope: { kind: "tenant", tenantId: TENANT_A } });
     expect(page.data.map((d) => d.entry.id)).toEqual([ENTRY_1]);
@@ -399,7 +421,12 @@ describe("PostgresAuditReadStore — platform-scope rows", () => {
 
   it("keeps a platform row's chain coordinates", async () => {
     const db = fakeAuditDb();
-    db.seed({ id: ENTRY_2, tenant_id: null, chain_sequence_number: 4, chain_entry_hash: "a".repeat(64) });
+    db.seed({
+      id: ENTRY_2,
+      tenant_id: null,
+      chain_sequence_number: 4,
+      chain_entry_hash: "a".repeat(64),
+    });
     const store = new PostgresAuditReadStore(db.conn);
     const page = await store.list({ scope: { kind: "all" } });
     expect(page.data[0]?.anchor).toEqual({ sequenceNumber: 4, entryHash: "a".repeat(64) });

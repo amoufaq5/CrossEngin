@@ -1,7 +1,25 @@
-import { createHash, createPrivateKey, sign as cryptoSign, verify as cryptoVerify, X509Certificate, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPrivateKey,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  X509Certificate,
+  type KeyObject,
+} from "node:crypto";
 
 import { certificateSignature } from "./der.js";
-import { at, attr, canonicalize, childElements, el, leaf, namespaceScopes, textOf, without, type XmlElement } from "./xml.js";
+import {
+  at,
+  attr,
+  canonicalize,
+  childElements,
+  el,
+  leaf,
+  namespaceScopes,
+  textOf,
+  without,
+  type XmlElement,
+} from "./xml.js";
 
 /**
  * The cryptographic stamp, the invoice hash and the QR code of a ZATCA Phase 2 document.
@@ -42,7 +60,8 @@ export const ZATCA_SIGNATURE_METHOD = "urn:oasis:names:specification:ubl:dsig:en
 export function isExcludedFromInvoiceHash(node: XmlElement, parent: XmlElement): boolean {
   if (parent.name !== "Invoice") return false;
   if (node.name === "ext:UBLExtensions" || node.name === "cac:Signature") return true;
-  if (node.name === "cac:AdditionalDocumentReference") return textOf(at(node, "cbc:ID"))?.trim() === "QR";
+  if (node.name === "cac:AdditionalDocumentReference")
+    return textOf(at(node, "cbc:ID"))?.trim() === "QR";
   return false;
 }
 
@@ -61,18 +80,31 @@ export function loadEcPrivateKey(pem: string): KeyObject {
   const key = createPrivateKey(pem);
   const curve = key.asymmetricKeyDetails?.namedCurve;
   if (key.asymmetricKeyType !== "ec" || curve !== "secp256k1") {
-    throw new Error(`the stamp key must be an EC key on secp256k1 (got ${key.asymmetricKeyType ?? "?"} ${curve ?? ""})`);
+    throw new Error(
+      `the stamp key must be an EC key on secp256k1 (got ${key.asymmetricKeyType ?? "?"} ${curve ?? ""})`,
+    );
   }
   return key;
 }
 
 /** DTG §5.2 step 2: ECDSA (SHA-256) over the invoice hash's 32 bytes; base64 DER signature. */
 export function signInvoiceHash(invoiceHashBase64: string, privateKey: KeyObject): string {
-  return cryptoSign("sha256", Buffer.from(invoiceHashBase64, "base64"), privateKey).toString("base64");
+  return cryptoSign("sha256", Buffer.from(invoiceHashBase64, "base64"), privateKey).toString(
+    "base64",
+  );
 }
 
-export function verifyInvoiceHashSignature(invoiceHashBase64: string, signatureBase64: string, publicKey: KeyObject): boolean {
-  return cryptoVerify("sha256", Buffer.from(invoiceHashBase64, "base64"), publicKey, Buffer.from(signatureBase64, "base64"));
+export function verifyInvoiceHashSignature(
+  invoiceHashBase64: string,
+  signatureBase64: string,
+  publicKey: KeyObject,
+): boolean {
+  return cryptoVerify(
+    "sha256",
+    Buffer.from(invoiceHashBase64, "base64"),
+    publicKey,
+    Buffer.from(signatureBase64, "base64"),
+  );
 }
 
 /** What the stamp and the QR code take out of a certificate. */
@@ -98,7 +130,11 @@ export function readStampCertificate(certificate: string): StampCertificate {
     .replace(/\s+/g, "");
   const der = Buffer.from(body, "base64");
   const x509 = new X509Certificate(der);
-  const issuerName = x509.issuer.split("\n").filter((l) => l.length > 0).reverse().join(", ");
+  const issuerName = x509.issuer
+    .split("\n")
+    .filter((l) => l.length > 0)
+    .reverse()
+    .join(", ");
   const publicKey = x509.publicKey;
   return {
     base64: body,
@@ -200,7 +236,10 @@ export const ZATCA_QR_MAX_LENGTH = 700;
 export function encodeTlv(entries: readonly (readonly [number, Uint8Array])[]): string {
   const parts: Uint8Array[] = [];
   for (const [tag, value] of entries) {
-    if (value.length > 255) throw new Error(`QR tag ${tag.toString()} is ${value.length.toString()} bytes; one length byte holds 255`);
+    if (value.length > 255)
+      throw new Error(
+        `QR tag ${tag.toString()} is ${value.length.toString()} bytes; one length byte holds 255`,
+      );
     parts.push(Uint8Array.of(tag, value.length), value);
   }
   return Buffer.concat(parts.map((p) => Buffer.from(p))).toString("base64");
@@ -220,7 +259,10 @@ export function encodeZatcaQr(fields: ZatcaQrFields): string {
   ];
   if (fields.certificateSignature !== undefined) entries.push([9, fields.certificateSignature]);
   const b64 = encodeTlv(entries);
-  if (b64.length > ZATCA_QR_MAX_LENGTH) throw new Error(`the QR payload is ${b64.length.toString()} characters; SFIS §4.1 allows ${ZATCA_QR_MAX_LENGTH.toString()}`);
+  if (b64.length > ZATCA_QR_MAX_LENGTH)
+    throw new Error(
+      `the QR payload is ${b64.length.toString()} characters; SFIS §4.1 allows ${ZATCA_QR_MAX_LENGTH.toString()}`,
+    );
   return b64;
 }
 
@@ -232,7 +274,8 @@ export function decodeZatcaQr(base64: string): Map<number, Uint8Array> {
   while (i < buf.length) {
     const tag = buf[i];
     const len = buf[i + 1];
-    if (tag === undefined || len === undefined || i + 2 + len > buf.length) throw new Error("malformed QR TLV");
+    if (tag === undefined || len === undefined || i + 2 + len > buf.length)
+      throw new Error("malformed QR TLV");
     out.set(tag, new Uint8Array(buf.subarray(i + 2, i + 2 + len)));
     i += 2 + len;
   }
@@ -263,7 +306,9 @@ function invoiceTimestamp(document: XmlElement): string {
 }
 
 /** Reads the figures the QR states **from the document**, so the two cannot disagree. */
-function qrFieldsFrom(document: XmlElement): Pick<ZatcaQrFields, "sellerName" | "vatNumber" | "timestamp" | "total" | "vatTotal"> {
+function qrFieldsFrom(
+  document: XmlElement,
+): Pick<ZatcaQrFields, "sellerName" | "vatNumber" | "timestamp" | "total" | "vatTotal"> {
   const seller = at(document, "cac:AccountingSupplierParty/cac:Party");
   const totals = at(document, "cac:LegalMonetaryTotal");
   const currency = textOf(at(document, "cbc:DocumentCurrencyCode"));
@@ -291,7 +336,10 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
   if (document.name !== "Invoice") throw new Error("not a UBL Invoice");
   const invoiceHash = zatcaInvoiceHash(document);
   const signatureValue = signInvoiceHash(invoiceHash, input.privateKey);
-  const signedProperties = signedPropertiesElement({ signingTime: input.signingTime, certificate: input.certificate });
+  const signedProperties = signedPropertiesElement({
+    signingTime: input.signingTime,
+    certificate: input.certificate,
+  });
   const qr = encodeZatcaQr({
     ...qrFieldsFrom(document),
     invoiceHash,
@@ -300,7 +348,11 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
     ...(input.simplified ? { certificateSignature: input.certificate.signature } : {}),
   });
   const transform = (xpath: string): XmlElement =>
-    el("ds:Transform", { Algorithm: "http://www.w3.org/TR/1999/REC-xpath-19991116" }, leaf("ds:XPath", xpath));
+    el(
+      "ds:Transform",
+      { Algorithm: "http://www.w3.org/TR/1999/REC-xpath-19991116" },
+      leaf("ds:XPath", xpath),
+    );
   const extensions = el(
     "ext:UBLExtensions",
     null,
@@ -325,8 +377,12 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
               el(
                 "ds:SignedInfo",
                 null,
-                el("ds:CanonicalizationMethod", { Algorithm: "http://www.w3.org/2006/12/xml-c14n11" }),
-                el("ds:SignatureMethod", { Algorithm: "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256" }),
+                el("ds:CanonicalizationMethod", {
+                  Algorithm: "http://www.w3.org/2006/12/xml-c14n11",
+                }),
+                el("ds:SignatureMethod", {
+                  Algorithm: "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+                }),
                 el(
                   "ds:Reference",
                   { Id: "invoiceSignedData", URI: "" },
@@ -335,7 +391,9 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
                     null,
                     transform("not(//ancestor-or-self::ext:UBLExtensions)"),
                     transform("not(//ancestor-or-self::cac:Signature)"),
-                    transform("not(//ancestor-or-self::cac:AdditionalDocumentReference[cbc:ID='QR'])"),
+                    transform(
+                      "not(//ancestor-or-self::cac:AdditionalDocumentReference[cbc:ID='QR'])",
+                    ),
                     el("ds:Transform", { Algorithm: "http://www.w3.org/2006/12/xml-c14n11" }),
                   ),
                   el("ds:DigestMethod", { Algorithm: "http://www.w3.org/2001/04/xmlenc#sha256" }),
@@ -343,17 +401,28 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
                 ),
                 el(
                   "ds:Reference",
-                  { Type: "http://www.w3.org/2000/09/xmldsig#SignatureProperties", URI: "#xadesSignedProperties" },
+                  {
+                    Type: "http://www.w3.org/2000/09/xmldsig#SignatureProperties",
+                    URI: "#xadesSignedProperties",
+                  },
                   el("ds:DigestMethod", { Algorithm: "http://www.w3.org/2001/04/xmlenc#sha256" }),
                   leaf("ds:DigestValue", signedPropertiesDigest(signedProperties)),
                 ),
               ),
               leaf("ds:SignatureValue", signatureValue),
-              el("ds:KeyInfo", null, el("ds:X509Data", null, leaf("ds:X509Certificate", input.certificate.base64))),
+              el(
+                "ds:KeyInfo",
+                null,
+                el("ds:X509Data", null, leaf("ds:X509Certificate", input.certificate.base64)),
+              ),
               el(
                 "ds:Object",
                 null,
-                el("xades:QualifyingProperties", { "xmlns:xades": XADES_NS, Target: "signature" }, signedProperties),
+                el(
+                  "xades:QualifyingProperties",
+                  { "xmlns:xades": XADES_NS, Target: "signature" },
+                  signedProperties,
+                ),
               ),
             ),
           ),
@@ -365,7 +434,11 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
     "cac:AdditionalDocumentReference",
     null,
     leaf("cbc:ID", "QR"),
-    el("cac:Attachment", null, el("cbc:EmbeddedDocumentBinaryObject", { mimeCode: "text/plain" }, qr)),
+    el(
+      "cac:Attachment",
+      null,
+      el("cbc:EmbeddedDocumentBinaryObject", { mimeCode: "text/plain" }, qr),
+    ),
   );
   const signatureMarker = el(
     "cac:Signature",
@@ -373,7 +446,9 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
     leaf("cbc:ID", ZATCA_REFERENCED_SIGNATURE_ID),
     leaf("cbc:SignatureMethod", ZATCA_SIGNATURE_METHOD),
   );
-  const kids = document.children.filter((c) => c.kind === "text" || !isExcludedFromInvoiceHash(c, document));
+  const kids = document.children.filter(
+    (c) => c.kind === "text" || !isExcludedFromInvoiceHash(c, document),
+  );
   const out: (typeof kids)[number][] = [extensions];
   let placedQr = false;
   let placedSig = false;
@@ -388,7 +463,8 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
     }
     out.push(c);
   }
-  if (!placedQr || !placedSig) throw new Error("the document has no AccountingSupplierParty to place the stamp before");
+  if (!placedQr || !placedSig)
+    throw new Error("the document has no AccountingSupplierParty to place the stamp before");
   const stamped: XmlElement = { ...document, children: out };
   return { document: stamped, invoiceHash, signatureValue, qr };
 }
@@ -399,28 +475,41 @@ export function stampZatcaInvoice(input: StampInput): StampedInvoice {
  * state the same hash and signature. Used on this platform's own output and on a cleared document
  * ZATCA returns, whose own stamp is a second `ds:Signature`-bearing extension only when ZATCA adds one.
  */
-export function verifyZatcaStamp(document: XmlElement): { readonly ok: boolean; readonly problems: readonly string[] } {
+export function verifyZatcaStamp(document: XmlElement): {
+  readonly ok: boolean;
+  readonly problems: readonly string[];
+} {
   const problems: string[] = [];
   const hash = zatcaInvoiceHash(document);
-  const sig = at(document, "ext:UBLExtensions/ext:UBLExtension/ext:ExtensionContent/sig:UBLDocumentSignatures/sac:SignatureInformation/ds:Signature");
+  const sig = at(
+    document,
+    "ext:UBLExtensions/ext:UBLExtension/ext:ExtensionContent/sig:UBLDocumentSignatures/sac:SignatureInformation/ds:Signature",
+  );
   if (sig === null) return { ok: false, problems: ["no stamp"] };
-  const digest = childElements(at(sig, "ds:SignedInfo") ?? sig, "ds:Reference")
-    .find((r) => attr(r, "Id") === "invoiceSignedData");
-  if (textOf(at(digest ?? null, "ds:DigestValue")) !== hash) problems.push("invoice digest does not match the document");
+  const digest = childElements(at(sig, "ds:SignedInfo") ?? sig, "ds:Reference").find(
+    (r) => attr(r, "Id") === "invoiceSignedData",
+  );
+  if (textOf(at(digest ?? null, "ds:DigestValue")) !== hash)
+    problems.push("invoice digest does not match the document");
   const certText = textOf(at(sig, "ds:KeyInfo/ds:X509Data/ds:X509Certificate"));
   const sigValue = textOf(at(sig, "ds:SignatureValue"));
   if (certText === null || sigValue === null) {
     problems.push("stamp is missing its certificate or signature");
   } else {
     const cert = readStampCertificate(certText);
-    if (!verifyInvoiceHashSignature(hash, sigValue, cert.publicKey)) problems.push("signature does not verify");
-    const qrRef = childElements(document, "cac:AdditionalDocumentReference").find((r) => textOf(at(r, "cbc:ID")) === "QR");
+    if (!verifyInvoiceHashSignature(hash, sigValue, cert.publicKey))
+      problems.push("signature does not verify");
+    const qrRef = childElements(document, "cac:AdditionalDocumentReference").find(
+      (r) => textOf(at(r, "cbc:ID")) === "QR",
+    );
     const qrText = textOf(at(qrRef ?? null, "cac:Attachment/cbc:EmbeddedDocumentBinaryObject"));
     if (qrText === null) problems.push("no QR code");
     else {
       const tlv = decodeZatcaQr(qrText);
-      if (new TextDecoder().decode(tlv.get(6) ?? new Uint8Array()) !== hash) problems.push("QR hash differs from the document");
-      if (new TextDecoder().decode(tlv.get(7) ?? new Uint8Array()) !== sigValue) problems.push("QR signature differs from the stamp");
+      if (new TextDecoder().decode(tlv.get(6) ?? new Uint8Array()) !== hash)
+        problems.push("QR hash differs from the document");
+      if (new TextDecoder().decode(tlv.get(7) ?? new Uint8Array()) !== sigValue)
+        problems.push("QR signature differs from the stamp");
     }
   }
   // Every prefix used in the stamp must resolve (a namespace error makes the document unreadable).

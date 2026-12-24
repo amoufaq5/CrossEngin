@@ -64,7 +64,10 @@ function documentRefusal(document: unknown): HandlerOutput | null {
     });
   }
   if (issues.some((i) => i.code === "too_big" || /decodes to more than/.test(i.message))) {
-    return json(413, { error: "document_too_large", detail: "the document is over the size one read accepts" });
+    return json(413, {
+      error: "document_too_large",
+      detail: "the document is over the size one read accepts",
+    });
   }
   return json(400, {
     error: "document_invalid",
@@ -94,7 +97,10 @@ export function buildBillDocumentReader(opts: BillDocumentReaderOptions): BillEx
     if (assist === null) {
       return {
         ok: false,
-        output: json(503, { error: BILL_EXTRACTION_AI_UNAVAILABLE, detail: "no AI provider is configured on this deployment" }),
+        output: json(503, {
+          error: BILL_EXTRACTION_AI_UNAVAILABLE,
+          detail: "no AI provider is configured on this deployment",
+        }),
       };
     }
     // A whole document carries everything printed on it — a tax id, a bank account — and none of it
@@ -141,7 +147,8 @@ export function buildBillDocumentReader(opts: BillDocumentReaderOptions): BillEx
         ok: false,
         output: json(503, {
           error: BILL_EXTRACTION_UNRECORDED,
-          detail: "the document was read but the call could not be recorded, so the answer is withheld",
+          detail:
+            "the document was read but the call could not be recorded, so the answer is withheld",
         }),
       };
     }
@@ -176,13 +183,16 @@ export function formatDocumentExtraction(input: {
     return { level: "warn", line: `document extraction: ${route} answers 503 (no AI provider)` };
   }
   const types = input.support === undefined ? [] : acceptedMediaTypes(input.support);
-  const formats = types.length === 0 ? "no document format (the provider takes text only)" : types.join(", ");
+  const formats =
+    types.length === 0 ? "no document format (the provider takes text only)" : types.join(", ");
   if (input.assist.mayReceiveClassifiedValues) {
     return {
       level: "info",
       line:
         `document extraction: ${route} reads ${formats} with ${input.assist.providerLabel} on this deployment's own hardware` +
-        (input.vendorAcknowledged ? ` (${DOCUMENT_EXTRACTION_VENDOR_FLAG} has no effect here)` : ""),
+        (input.vendorAcknowledged
+          ? ` (${DOCUMENT_EXTRACTION_VENDOR_FLAG} has no effect here)`
+          : ""),
     };
   }
   if (!input.vendorAcknowledged) {

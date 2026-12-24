@@ -21,9 +21,30 @@ function definition(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefini
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting", kind: "waiting", label: "W", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting",
+        kind: "waiting",
+        label: "W",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -329,10 +350,7 @@ describe("resolveSignalProvenance", () => {
 
 describe("projectPersistableSignals", () => {
   it("produces a row carrying every column the table requires", () => {
-    const rows = projectPersistableSignals(
-      [startedEvent(), receivedEvent()],
-      definition(),
-    );
+    const rows = projectPersistableSignals([startedEvent(), receivedEvent()], definition());
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual({
       id: "wfs_sig00001",
@@ -367,10 +385,7 @@ describe("projectPersistableSignals", () => {
 
   it("refuses the whole batch when one signal's guarantee is unreadable", () => {
     expect(() =>
-      projectPersistableSignals(
-        [startedEvent(), receivedEvent()],
-        definition({ signals: [] }),
-      ),
+      projectPersistableSignals([startedEvent(), receivedEvent()], definition({ signals: [] })),
     ).toThrow(SignalProvenanceUnresolved);
   });
 

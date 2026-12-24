@@ -71,7 +71,9 @@ export interface StripeSubscriptionItem {
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 /** A metadata object's string values; anything else Stripe never sends there is dropped. */
@@ -87,7 +89,9 @@ export function stringMetadata(value: unknown): Readonly<Record<string, string>>
  * Maps every line of a subscription. A line with no id is dropped rather than invented: a
  * subscription item always has one, so its absence is a payload this binary does not understand.
  */
-export function mapStripeSubscriptionItems(json: Record<string, unknown>): readonly StripeSubscriptionItem[] {
+export function mapStripeSubscriptionItems(
+  json: Record<string, unknown>,
+): readonly StripeSubscriptionItem[] {
   const items = asRecord(json["items"]);
   const data = items?.["data"];
   if (!Array.isArray(data)) return [];
@@ -107,7 +111,8 @@ export function mapStripeSubscriptionItems(json: Record<string, unknown>): reado
       priceMetadata: stringMetadata(price?.["metadata"]),
       metadata: stringMetadata(item["metadata"]),
       quantity: asNumber(item["quantity"]),
-      currentPeriodEnd: asNumber(item["current_period_end"]) ?? asNumber(json["current_period_end"]),
+      currentPeriodEnd:
+        asNumber(item["current_period_end"]) ?? asNumber(json["current_period_end"]),
     });
   }
   return out;

@@ -508,7 +508,8 @@ export const META_USERS: TableDefinition = {
       // written in, and a tag this build does not write reads as English at send time.
       name: "preferred_locale",
       type: "TEXT",
-      check: "preferred_locale IS NULL OR preferred_locale ~ '^[a-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$'",
+      check:
+        "preferred_locale IS NULL OR preferred_locale ~ '^[a-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$'",
     },
   ],
   primaryKey: ["id"],
@@ -2441,7 +2442,11 @@ export const META_WEBHOOK_ENDPOINTS: TableDefinition = {
       check: "signing_secret_sha256 ~ '^[0-9a-f]{64}$'",
     },
     { name: "secret_sealed", type: "TEXT", check: "char_length(secret_sealed) >= 1" },
-    { name: "previous_secret_sealed", type: "TEXT", check: "char_length(previous_secret_sealed) >= 1" },
+    {
+      name: "previous_secret_sealed",
+      type: "TEXT",
+      check: "char_length(previous_secret_sealed) >= 1",
+    },
     { name: "previous_secret_until", type: "TIMESTAMPTZ" },
     { name: "secret_rotated_at", type: "TIMESTAMPTZ" },
     {
@@ -4133,7 +4138,12 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
       check: instantRangeCheck("submitted_at"),
     },
     { name: "submitted_by", type: "TEXT", notNull: true },
-    { name: "deadline_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("deadline_at") },
+    {
+      name: "deadline_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("deadline_at"),
+    },
     {
       name: "verification_method",
       type: "TEXT",
@@ -4170,8 +4180,16 @@ export const META_GDPR_DELETION_REQUESTS: TableDefinition = {
      * inform them of the extension and its reasons within one month of receipt, and this platform
      * has no mail channel, so nothing here can carry that fact.
      */
-    { name: "deadline_extended_at", type: "TIMESTAMPTZ", check: instantRangeCheck("deadline_extended_at") },
-    { name: "deadline_extension_reason", type: "TEXT", check: "char_length(deadline_extension_reason) >= 1" },
+    {
+      name: "deadline_extended_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("deadline_extended_at"),
+    },
+    {
+      name: "deadline_extension_reason",
+      type: "TEXT",
+      check: "char_length(deadline_extension_reason) >= 1",
+    },
     {
       name: "retention_obligations",
       type: "JSONB",
@@ -9386,7 +9404,8 @@ export const META_SUBJECT_ACCESS_REQUESTS: TableDefinition = {
       // A request past `verified` was verified first.
       kind: "check",
       name: "subject_access_requests_verified_first_check",
-      expression: "status NOT IN ('in_progress', 'partial_complete', 'complete') OR verified_at IS NOT NULL",
+      expression:
+        "status NOT IN ('in_progress', 'partial_complete', 'complete') OR verified_at IS NOT NULL",
     },
     {
       // What each answer records: a complete export its completion and digest, a partial one its
@@ -13864,13 +13883,22 @@ export const META_AGENT_PROPOSALS: TableDefinition = {
       notNull: true,
       check: "status IN ('pending', 'approved', 'failed', 'rejected', 'withdrawn', 'expired')",
     },
-    { name: "expires_at", type: "TIMESTAMPTZ", notNull: true, check: instantRangeCheck("expires_at") },
+    {
+      name: "expires_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      check: instantRangeCheck("expires_at"),
+    },
     { name: "decided_by", type: "TEXT", check: "char_length(decided_by) BETWEEN 1 AND 200" },
     { name: "decided_at", type: "TIMESTAMPTZ", check: instantRangeCheck("decided_at") },
     { name: "decision_note", type: "TEXT", check: "char_length(decision_note) BETWEEN 1 AND 2000" },
     { name: "result_status", type: "INTEGER", check: "result_status BETWEEN 100 AND 599" },
     { name: "result_error", type: "TEXT", check: "char_length(result_error) BETWEEN 1 AND 200" },
-    { name: "result_record_id", type: "TEXT", check: "char_length(result_record_id) BETWEEN 1 AND 200" },
+    {
+      name: "result_record_id",
+      type: "TEXT",
+      check: "char_length(result_record_id) BETWEEN 1 AND 200",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
@@ -13923,7 +13951,13 @@ export const META_AGENT_RUNS: TableDefinition = {
     { name: "stop_reason", type: "TEXT", check: "char_length(stop_reason) BETWEEN 1 AND 200" },
     { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "finished_at", type: "TIMESTAMPTZ", check: instantRangeCheck("finished_at") },
-    { name: "steps", type: "INTEGER", notNull: true, default: "0", check: "steps BETWEEN 0 AND 100" },
+    {
+      name: "steps",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "steps BETWEEN 0 AND 100",
+    },
     { name: "writes", type: "INTEGER", notNull: true, default: "0", check: "writes >= 0" },
     { name: "proposals", type: "INTEGER", notNull: true, default: "0", check: "proposals >= 0" },
     {
@@ -13984,7 +14018,12 @@ export const META_TENANT_INDUSTRY_PACKS: TableDefinition = {
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     { name: "pack", type: "TEXT", notNull: true, check: "pack ~ '^[a-z][a-z0-9-]{0,62}$'" },
-    { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'lapsed', 'removed')" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('active', 'lapsed', 'removed')",
+    },
     { name: "source", type: "TEXT", notNull: true, check: "source IN ('operator', 'billing')" },
     { name: "changed_by", type: "TEXT", check: "char_length(changed_by) BETWEEN 1 AND 200" },
     { name: "reason", type: "TEXT", check: "char_length(reason) BETWEEN 1 AND 500" },
@@ -14059,8 +14098,20 @@ export const META_BILLING_TRIAL_STARTS: TableDefinition = {
       default: "now()",
       check: instantRangeCheck("next_attempt_at"),
     },
-    { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", check: instantRangeCheck("created_at") },
-    { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()", check: instantRangeCheck("updated_at") },
+    {
+      name: "created_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("created_at"),
+    },
+    {
+      name: "updated_at",
+      type: "TIMESTAMPTZ",
+      notNull: true,
+      default: "now()",
+      check: instantRangeCheck("updated_at"),
+    },
   ],
   primaryKey: ["erp_tenant_id"],
   indexes: [{ name: "idx_billing_trial_starts_due", columns: ["status", "next_attempt_at"] }],
@@ -14101,16 +14152,36 @@ export const META_EINVOICE_UNITS: TableDefinition = {
   name: "einvoice_units",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "unit_id", type: "TEXT", notNull: true, check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'" },
-    { name: "jurisdiction", type: "TEXT", notNull: true, check: "jurisdiction IN ('SA', 'AE', 'EG')" },
+    {
+      name: "unit_id",
+      type: "TEXT",
+      notNull: true,
+      check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'",
+    },
+    {
+      name: "jurisdiction",
+      type: "TEXT",
+      notNull: true,
+      check: "jurisdiction IN ('SA', 'AE', 'EG')",
+    },
     {
       name: "environment",
       type: "TEXT",
       notNull: true,
       check: "environment IN ('sandbox', 'simulation', 'production')",
     },
-    { name: "status", type: "TEXT", notNull: true, check: "status IN ('onboarding', 'active', 'retired')" },
-    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 500" },
+    {
+      name: "status",
+      type: "TEXT",
+      notNull: true,
+      check: "status IN ('onboarding', 'active', 'retired')",
+    },
+    {
+      name: "endpoint",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(endpoint) BETWEEN 1 AND 500",
+    },
     { name: "egs_serial", type: "TEXT", check: "char_length(egs_serial) BETWEEN 1 AND 200" },
     { name: "certificate", type: "TEXT", check: "certificate ~ '^[A-Za-z0-9+/=]+$'" },
     { name: "private_key_sealed", type: "TEXT", check: "private_key_sealed ~ '^[A-Za-z0-9_-]+$'" },
@@ -14135,7 +14206,8 @@ export const META_EINVOICE_UNITS: TableDefinition = {
       type: "TEXT",
       notNull: true,
       // base64(hex(sha256("0"))): ZATCA's stated previous-invoice hash for a unit's first document.
-      default: "'NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ=='",
+      default:
+        "'NWZlY2ViNjZmZmM4NmYzOGQ5NTI3ODZjNmQ2OTZjNzljMmRiYzIzOWRkNGU5MWI0NjcyOWQ3M2EyN2ZiNTdlOQ=='",
       check: "last_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'",
     },
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
@@ -14172,10 +14244,30 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
   name: "einvoice_documents",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "document_id", type: "TEXT", notNull: true, check: "document_id ~ '^edoc_[0-9a-f]{32}$'" },
-    { name: "unit_id", type: "TEXT", notNull: true, check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'" },
-    { name: "source_id", type: "TEXT", notNull: true, check: "char_length(source_id) BETWEEN 1 AND 200" },
-    { name: "source_number", type: "TEXT", notNull: true, check: "char_length(source_number) BETWEEN 1 AND 200" },
+    {
+      name: "document_id",
+      type: "TEXT",
+      notNull: true,
+      check: "document_id ~ '^edoc_[0-9a-f]{32}$'",
+    },
+    {
+      name: "unit_id",
+      type: "TEXT",
+      notNull: true,
+      check: "unit_id ~ '^[a-z0-9][a-z0-9-]{0,62}$'",
+    },
+    {
+      name: "source_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(source_id) BETWEEN 1 AND 200",
+    },
+    {
+      name: "source_number",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(source_number) BETWEEN 1 AND 200",
+    },
     {
       name: "document_kind",
       type: "TEXT",
@@ -14193,7 +14285,11 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
     },
     { name: "icv", type: "BIGINT", check: "icv >= 1" },
     { name: "document_uuid", type: "UUID", notNull: true },
-    { name: "previous_invoice_hash", type: "TEXT", check: "previous_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'" },
+    {
+      name: "previous_invoice_hash",
+      type: "TEXT",
+      check: "previous_invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'",
+    },
     { name: "invoice_hash", type: "TEXT", check: "invoice_hash ~ '^[A-Za-z0-9+/=]{1,200}$'" },
     { name: "document_xml", type: "TEXT", notNull: true, check: "char_length(document_xml) >= 1" },
     { name: "authority_xml", type: "TEXT", check: "char_length(authority_xml) >= 1" },
@@ -14202,7 +14298,8 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       name: "status",
       type: "TEXT",
       notNull: true,
-      check: "status IN ('pending', 'cleared', 'reported', 'accepted', 'rejected', 'submitted', 'valid', 'cancelled')",
+      check:
+        "status IN ('pending', 'cleared', 'reported', 'accepted', 'rejected', 'submitted', 'valid', 'cancelled')",
     },
     {
       name: "messages",
@@ -14222,7 +14319,11 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
     // (26 characters), the long ID a printout and the public share link carry, and the submission it
     // arrived in. Null until ETA has accepted the document, and for every other jurisdiction.
     { name: "authority_uuid", type: "TEXT", check: "authority_uuid ~ '^[A-Za-z0-9]{1,64}$'" },
-    { name: "authority_long_id", type: "TEXT", check: "authority_long_id ~ '^[A-Za-z0-9]{1,100}$'" },
+    {
+      name: "authority_long_id",
+      type: "TEXT",
+      check: "authority_long_id ~ '^[A-Za-z0-9]{1,100}$'",
+    },
     { name: "submission_id", type: "TEXT", check: "submission_id ~ '^[A-Za-z0-9]{1,64}$'" },
   ],
   primaryKey: ["tenant_id", "document_id"],
@@ -14241,7 +14342,11 @@ export const META_EINVOICE_DOCUMENTS: TableDefinition = {
       // remedy for wrong buyer or invoice details is to cancel, correct and issue again.
       where: "status NOT IN ('rejected', 'cancelled')",
     },
-    { name: "idx_einvoice_documents_pending", columns: ["tenant_id", "created_at"], where: "status = 'pending'" },
+    {
+      name: "idx_einvoice_documents_pending",
+      columns: ["tenant_id", "created_at"],
+      where: "status = 'pending'",
+    },
   ],
   rls: {
     enabled: true,
@@ -14274,21 +14379,51 @@ export const META_RECEIVED_EINVOICES: TableDefinition = {
   name: "received_einvoices",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "received_id", type: "TEXT", notNull: true, check: "received_id ~ '^rein_[0-9a-f]{32}$'" },
-    { name: "document_format", type: "TEXT", notNull: true, check: "document_format IN ('zatca', 'pint_ae', 'eta')" },
+    {
+      name: "received_id",
+      type: "TEXT",
+      notNull: true,
+      check: "received_id ~ '^rein_[0-9a-f]{32}$'",
+    },
+    {
+      name: "document_format",
+      type: "TEXT",
+      notNull: true,
+      check: "document_format IN ('zatca', 'pint_ae', 'eta')",
+    },
     {
       name: "document_type",
       type: "TEXT",
       notNull: true,
       check: "document_type IN ('invoice', 'credit_note', 'debit_note')",
     },
-    { name: "supplier_tax_id", type: "TEXT", notNull: true, check: "char_length(supplier_tax_id) BETWEEN 1 AND 64" },
+    {
+      name: "supplier_tax_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(supplier_tax_id) BETWEEN 1 AND 64",
+    },
     { name: "supplier_name", type: "TEXT", check: "char_length(supplier_name) BETWEEN 1 AND 500" },
-    { name: "document_number", type: "TEXT", notNull: true, check: "char_length(document_number) BETWEEN 1 AND 200" },
+    {
+      name: "document_number",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(document_number) BETWEEN 1 AND 200",
+    },
     { name: "document_uuid", type: "TEXT", check: "char_length(document_uuid) BETWEEN 1 AND 64" },
-    { name: "issue_date", type: "TEXT", notNull: true, check: "issue_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'" },
+    {
+      name: "issue_date",
+      type: "TEXT",
+      notNull: true,
+      check: "issue_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'",
+    },
     { name: "currency", type: "TEXT", notNull: true, check: "currency ~ '^[A-Z]{3}$'" },
-    { name: "content_sha256", type: "TEXT", notNull: true, check: "content_sha256 ~ '^[0-9a-f]{64}$'" },
+    {
+      name: "content_sha256",
+      type: "TEXT",
+      notNull: true,
+      check: "content_sha256 ~ '^[0-9a-f]{64}$'",
+    },
     { name: "content", type: "TEXT", notNull: true, check: "char_length(content) >= 1" },
     {
       name: "content_media_type",
@@ -14303,16 +14438,32 @@ export const META_RECEIVED_EINVOICES: TableDefinition = {
       default: "'[]'::jsonb",
       check: "jsonb_typeof(checks) = 'array'",
     },
-    { name: "bill_id", type: "TEXT", notNull: true, check: "char_length(bill_id) BETWEEN 1 AND 200" },
+    {
+      name: "bill_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(bill_id) BETWEEN 1 AND 200",
+    },
     // Who recorded it: a record of the past, so no foreign key (ADR-0335).
-    { name: "received_by", type: "TEXT", notNull: true, check: "char_length(received_by) BETWEEN 1 AND 200" },
+    {
+      name: "received_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(received_by) BETWEEN 1 AND 200",
+    },
     { name: "received_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["tenant_id", "received_id"],
   indexes: [
     {
       name: "uq_received_einvoices_document",
-      columns: ["tenant_id", "document_format", "supplier_tax_id", "document_type", "document_number"],
+      columns: [
+        "tenant_id",
+        "document_format",
+        "supplier_tax_id",
+        "document_type",
+        "document_number",
+      ],
       unique: true,
     },
     { name: "idx_received_einvoices_bill", columns: ["tenant_id", "bill_id"] },
@@ -14347,11 +14498,31 @@ export const META_TRACK_TRACE_CONNECTIONS: TableDefinition = {
   name: "track_trace_connections",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "authority", type: "TEXT", notNull: true, check: "authority IN ('rsd', 'tatmeen', 'eda')" },
-    { name: "environment", type: "TEXT", notNull: true, check: "environment IN ('test', 'production')" },
-    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 500" },
+    {
+      name: "authority",
+      type: "TEXT",
+      notNull: true,
+      check: "authority IN ('rsd', 'tatmeen', 'eda')",
+    },
+    {
+      name: "environment",
+      type: "TEXT",
+      notNull: true,
+      check: "environment IN ('test', 'production')",
+    },
+    {
+      name: "endpoint",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(endpoint) BETWEEN 1 AND 500",
+    },
     { name: "sender_gln", type: "TEXT", notNull: true, check: "sender_gln ~ '^[0-9]{13}$'" },
-    { name: "credentials_sealed", type: "TEXT", notNull: true, check: "credentials_sealed ~ '^[A-Za-z0-9_-]+$'" },
+    {
+      name: "credentials_sealed",
+      type: "TEXT",
+      notNull: true,
+      check: "credentials_sealed ~ '^[A-Za-z0-9_-]+$'",
+    },
     { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'disabled')" },
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -14383,20 +14554,46 @@ export const META_TRACK_TRACE_EVENTS: TableDefinition = {
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     { name: "event_id", type: "TEXT", notNull: true, check: "event_id ~ '^tte_[0-9a-f]{32}$'" },
-    { name: "authority", type: "TEXT", notNull: true, check: "authority IN ('rsd', 'tatmeen', 'eda')" },
+    {
+      name: "authority",
+      type: "TEXT",
+      notNull: true,
+      check: "authority IN ('rsd', 'tatmeen', 'eda')",
+    },
     {
       name: "event_kind",
       type: "TEXT",
       notNull: true,
-      check: "event_kind IN ('receive', 'dispatch', 'return_receive', 'return_dispatch', 'decommission', 'aggregate', 'disaggregate')",
+      check:
+        "event_kind IN ('receive', 'dispatch', 'return_receive', 'return_dispatch', 'decommission', 'aggregate', 'disaggregate')",
     },
-    { name: "dedupe_key", type: "TEXT", notNull: true, check: "char_length(dedupe_key) BETWEEN 1 AND 300" },
-    { name: "source_entity", type: "TEXT", notNull: true, check: "char_length(source_entity) BETWEEN 1 AND 100" },
-    { name: "source_id", type: "TEXT", notNull: true, check: "char_length(source_id) BETWEEN 1 AND 200" },
+    {
+      name: "dedupe_key",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(dedupe_key) BETWEEN 1 AND 300",
+    },
+    {
+      name: "source_entity",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(source_entity) BETWEEN 1 AND 100",
+    },
+    {
+      name: "source_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(source_id) BETWEEN 1 AND 200",
+    },
     { name: "occurred_at", type: "TIMESTAMPTZ", notNull: true },
     { name: "pack_count", type: "INTEGER", notNull: true, check: "pack_count >= 1" },
     { name: "payload", type: "TEXT", notNull: true, check: "char_length(payload) >= 1" },
-    { name: "content_type", type: "TEXT", notNull: true, check: "char_length(content_type) BETWEEN 1 AND 100" },
+    {
+      name: "content_type",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(content_type) BETWEEN 1 AND 100",
+    },
     {
       name: "status",
       type: "TEXT",
@@ -14408,7 +14605,11 @@ export const META_TRACK_TRACE_EVENTS: TableDefinition = {
     { name: "claim_token", type: "TEXT", check: "claim_token ~ '^[0-9a-f]{32}$'" },
     { name: "claimed_until", type: "TIMESTAMPTZ" },
     { name: "last_attempt_at", type: "TIMESTAMPTZ" },
-    { name: "authority_reference", type: "TEXT", check: "char_length(authority_reference) BETWEEN 1 AND 200" },
+    {
+      name: "authority_reference",
+      type: "TEXT",
+      check: "char_length(authority_reference) BETWEEN 1 AND 200",
+    },
     {
       name: "messages",
       type: "JSONB",
@@ -14425,7 +14626,11 @@ export const META_TRACK_TRACE_EVENTS: TableDefinition = {
       columns: ["tenant_id", "authority", "dedupe_key"],
       unique: true,
     },
-    { name: "idx_track_trace_events_due", columns: ["tenant_id", "next_attempt_at"], where: "status = 'pending'" },
+    {
+      name: "idx_track_trace_events_due",
+      columns: ["tenant_id", "next_attempt_at"],
+      where: "status = 'pending'",
+    },
     { name: "idx_track_trace_events_status", columns: ["tenant_id", "status", "created_at"] },
   ],
   rls: {
@@ -14576,7 +14781,13 @@ export const META_CHAT_MESSAGES: TableDefinition = {
     { name: "author_id", type: "UUID", notNull: true },
     { name: "body", type: "TEXT", check: "char_length(body) BETWEEN 1 AND 4000" },
     { name: "thread_parent_id", type: "UUID" },
-    { name: "reply_count", type: "INTEGER", notNull: true, default: "0", check: "reply_count >= 0" },
+    {
+      name: "reply_count",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "reply_count >= 0",
+    },
     { name: "last_reply_at", type: "TIMESTAMPTZ" },
     {
       name: "mentions",
@@ -14600,7 +14811,11 @@ export const META_CHAT_MESSAGES: TableDefinition = {
   indexes: [
     { name: "idx_chat_messages_channel_seq", columns: ["channel_id", "seq"], unique: true },
     { name: "idx_chat_messages_channel_change", columns: ["channel_id", "change_seq"] },
-    { name: "idx_chat_messages_thread", columns: ["thread_parent_id", "seq"], where: "thread_parent_id IS NOT NULL" },
+    {
+      name: "idx_chat_messages_thread",
+      columns: ["thread_parent_id", "seq"],
+      where: "thread_parent_id IS NOT NULL",
+    },
   ],
   rls: {
     enabled: true,
@@ -14665,15 +14880,28 @@ export const META_NOTIFICATION_PUSH_SUBSCRIPTIONS: TableDefinition = {
       notNull: true,
       references: USER_OWNED_FK,
     },
-    { name: "endpoint", type: "TEXT", notNull: true, check: "char_length(endpoint) BETWEEN 1 AND 2048" },
+    {
+      name: "endpoint",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(endpoint) BETWEEN 1 AND 2048",
+    },
     { name: "p256dh", type: "TEXT", notNull: true, check: "p256dh ~ '^[A-Za-z0-9_-]{87}$'" },
-    { name: "auth_secret", type: "TEXT", notNull: true, check: "auth_secret ~ '^[A-Za-z0-9_-]{22}$'" },
+    {
+      name: "auth_secret",
+      type: "TEXT",
+      notNull: true,
+      check: "auth_secret ~ '^[A-Za-z0-9_-]{22}$'",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
-    { name: "notification_push_subscriptions_tenant_endpoint_key", columns: ["tenant_id", "endpoint"] },
+    {
+      name: "notification_push_subscriptions_tenant_endpoint_key",
+      columns: ["tenant_id", "endpoint"],
+    },
   ],
   indexes: [
     { name: "idx_notification_push_subscriptions_person", columns: ["tenant_id", "user_id"] },
@@ -14688,8 +14916,6 @@ export const META_NOTIFICATION_PUSH_SUBSCRIPTIONS: TableDefinition = {
 };
 
 // ── Web Push ── end ─────────────────────────────────────────────────────────────────────────────────
-
-
 
 /**
  * A person's phone-number confirmation (ADR-0572): the code a text carried, how often it has been
@@ -14746,7 +14972,11 @@ export const META_USER_PHONE_VERIFICATIONS: TableDefinition = {
       default: "0",
       check: "sends_in_window >= 0",
     },
-    { name: "send_window_started_at", type: "TIMESTAMPTZ", check: instantRangeCheck("send_window_started_at") },
+    {
+      name: "send_window_started_at",
+      type: "TIMESTAMPTZ",
+      check: instantRangeCheck("send_window_started_at"),
+    },
     { name: "confirmed_at", type: "TIMESTAMPTZ", check: instantRangeCheck("confirmed_at") },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -14849,7 +15079,9 @@ export const META_SCIM_USERS: TableDefinition = {
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["tenant_id", "user_id"],
-  uniqueConstraints: [{ name: "scim_users_tenant_user_name_key", columns: ["tenant_id", "user_name"] }],
+  uniqueConstraints: [
+    { name: "scim_users_tenant_user_name_key", columns: ["tenant_id", "user_name"] },
+  ],
   indexes: [{ name: "idx_scim_users_external_id", columns: ["tenant_id", "external_id"] }],
   rls: {
     enabled: true,
@@ -14893,7 +15125,10 @@ export const META_SCIM_GROUPS: TableDefinition = {
   primaryKey: ["id"],
   uniqueConstraints: [
     { name: "scim_groups_tenant_display_name_key", columns: ["tenant_id", "display_name"] },
-    { name: "scim_groups_tenant_display_name_folded_key", columns: ["tenant_id", "display_name_key"] },
+    {
+      name: "scim_groups_tenant_display_name_folded_key",
+      columns: ["tenant_id", "display_name_key"],
+    },
   ],
   indexes: [{ name: "idx_scim_groups_external_id", columns: ["tenant_id", "external_id"] }],
   rls: {
@@ -14960,7 +15195,11 @@ export const META_SCIM_GROUP_CHILDREN: TableDefinition = {
   ],
   primaryKey: ["tenant_id", "parent_group_id", "child_group_id"],
   constraints: [
-    { kind: "check", name: "scim_group_children_not_self_check", expression: "parent_group_id <> child_group_id" },
+    {
+      kind: "check",
+      name: "scim_group_children_not_self_check",
+      expression: "parent_group_id <> child_group_id",
+    },
   ],
   indexes: [
     { name: "idx_scim_group_children_parent", columns: ["parent_group_id"] },
@@ -15019,7 +15258,10 @@ export const META_SCIM_GROUP_ROLES: TableDefinition = {
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
-    { name: "scim_group_roles_tenant_match_key", columns: ["tenant_id", "match_kind", "match_value"] },
+    {
+      name: "scim_group_roles_tenant_match_key",
+      columns: ["tenant_id", "match_kind", "match_value"],
+    },
   ],
   rls: {
     enabled: true,
@@ -15046,7 +15288,12 @@ export const META_SAVED_REPORTS: TableDefinition = {
     { name: "name", type: "TEXT", notNull: true, check: "char_length(name) BETWEEN 1 AND 200" },
     { name: "description", type: "TEXT", check: "char_length(description) BETWEEN 1 AND 2000" },
     { name: "entity", type: "TEXT", notNull: true, check: "entity ~ '^[A-Z][A-Za-z0-9]{0,99}$'" },
-    { name: "owner_id", type: "TEXT", notNull: true, check: "char_length(owner_id) BETWEEN 1 AND 200" },
+    {
+      name: "owner_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_id) BETWEEN 1 AND 200",
+    },
     {
       name: "sharing",
       type: "TEXT",
@@ -15160,12 +15407,14 @@ export const META_TENANT_SAML_PROVIDERS: TableDefinition = {
     {
       name: "sp_signing_certificate",
       type: "TEXT",
-      check: "char_length(sp_signing_certificate) BETWEEN 100 AND 16384 AND sp_signing_certificate ~ '^[A-Za-z0-9+/]+={0,2}$'",
+      check:
+        "char_length(sp_signing_certificate) BETWEEN 100 AND 16384 AND sp_signing_certificate ~ '^[A-Za-z0-9+/]+={0,2}$'",
     },
     {
       name: "sp_signing_key_sealed",
       type: "TEXT",
-      check: "char_length(sp_signing_key_sealed) BETWEEN 100 AND 16384 AND sp_signing_key_sealed ~ '^[A-Za-z0-9_-]+$'",
+      check:
+        "char_length(sp_signing_key_sealed) BETWEEN 100 AND 16384 AND sp_signing_key_sealed ~ '^[A-Za-z0-9_-]+$'",
     },
     {
       name: "sp_encryption_certificate",
@@ -15176,7 +15425,8 @@ export const META_TENANT_SAML_PROVIDERS: TableDefinition = {
     {
       name: "sp_encryption_key_sealed",
       type: "TEXT",
-      check: "char_length(sp_encryption_key_sealed) BETWEEN 100 AND 16384 AND sp_encryption_key_sealed ~ '^[A-Za-z0-9_-]+$'",
+      check:
+        "char_length(sp_encryption_key_sealed) BETWEEN 100 AND 16384 AND sp_encryption_key_sealed ~ '^[A-Za-z0-9_-]+$'",
     },
     {
       name: "sp_previous_encryption_certificate",
@@ -15249,13 +15499,20 @@ export const META_TENANT_SAML_SUBJECTS: TableDefinition = {
     { name: "user_id", type: "UUID", notNull: true, references: USER_OWNED_FK },
     { name: "linked_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     // ADR-0581: what the latest sign-in asserted, which a LogoutRequest to the IdP must name.
-    { name: "name_id_format", type: "TEXT", check: "char_length(name_id_format) BETWEEN 1 AND 1024" },
+    {
+      name: "name_id_format",
+      type: "TEXT",
+      check: "char_length(name_id_format) BETWEEN 1 AND 1024",
+    },
     { name: "session_index", type: "TEXT", check: "char_length(session_index) BETWEEN 1 AND 1024" },
     { name: "last_signed_in_at", type: "TIMESTAMPTZ" },
   ],
   primaryKey: ["id"],
   uniqueConstraints: [
-    { name: "tenant_saml_subjects_name_id_key", columns: ["tenant_id", "idp_entity_id", "name_id"] },
+    {
+      name: "tenant_saml_subjects_name_id_key",
+      columns: ["tenant_id", "idp_entity_id", "name_id"],
+    },
     { name: "tenant_saml_subjects_user_key", columns: ["tenant_id", "idp_entity_id", "user_id"] },
   ],
   indexes: [{ name: "idx_tenant_saml_subjects_user", columns: ["user_id"] }],
@@ -15302,7 +15559,9 @@ export const META_TENANT_SAML_REQUESTS: TableDefinition = {
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
   primaryKey: ["id"],
-  uniqueConstraints: [{ name: "tenant_saml_requests_request_key", columns: ["tenant_id", "request_id"] }],
+  uniqueConstraints: [
+    { name: "tenant_saml_requests_request_key", columns: ["tenant_id", "request_id"] },
+  ],
   indexes: [{ name: "idx_tenant_saml_requests_expiry", columns: ["tenant_id", "expires_at"] }],
   rls: {
     enabled: true,
@@ -15346,7 +15605,12 @@ export const META_SAVED_REPORT_SCHEDULES: TableDefinition = {
       notNull: true,
       check: "local_time ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'",
     },
-    { name: "time_zone", type: "TEXT", notNull: true, check: "char_length(time_zone) BETWEEN 1 AND 64" },
+    {
+      name: "time_zone",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(time_zone) BETWEEN 1 AND 64",
+    },
     {
       name: "recipients",
       type: "TEXT[]",
@@ -15358,8 +15622,18 @@ export const META_SAVED_REPORT_SCHEDULES: TableDefinition = {
     { name: "next_run_at", type: "TIMESTAMPTZ" },
     { name: "last_run_at", type: "TIMESTAMPTZ" },
     { name: "version", type: "INTEGER", notNull: true, default: "1", check: "version >= 1" },
-    { name: "created_by", type: "TEXT", notNull: true, check: "char_length(created_by) BETWEEN 1 AND 200" },
-    { name: "updated_by", type: "TEXT", notNull: true, check: "char_length(updated_by) BETWEEN 1 AND 200" },
+    {
+      name: "created_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(created_by) BETWEEN 1 AND 200",
+    },
+    {
+      name: "updated_by",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(updated_by) BETWEEN 1 AND 200",
+    },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
   ],
@@ -15411,7 +15685,12 @@ export const META_SAVED_REPORT_RUNS: TableDefinition = {
     },
     { name: "trigger", type: "TEXT", notNull: true, check: "trigger IN ('schedule', 'manual')" },
     { name: "scheduled_for", type: "TIMESTAMPTZ", notNull: true },
-    { name: "owner_id", type: "TEXT", notNull: true, check: "char_length(owner_id) BETWEEN 1 AND 200" },
+    {
+      name: "owner_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(owner_id) BETWEEN 1 AND 200",
+    },
     { name: "requested_by", type: "TEXT", check: "char_length(requested_by) BETWEEN 1 AND 200" },
     {
       name: "status",
@@ -15420,9 +15699,25 @@ export const META_SAVED_REPORT_RUNS: TableDefinition = {
       check: "status IN ('running', 'delivered', 'refused', 'failed')",
     },
     { name: "refusal_code", type: "TEXT", check: "refusal_code ~ '^[a-z][a-z0-9_]{0,63}$'" },
-    { name: "refusal_detail", type: "TEXT", check: "char_length(refusal_detail) BETWEEN 1 AND 500" },
-    { name: "recipients_delivered", type: "INTEGER", notNull: true, default: "0", check: "recipients_delivered >= 0" },
-    { name: "recipients_skipped", type: "INTEGER", notNull: true, default: "0", check: "recipients_skipped >= 0" },
+    {
+      name: "refusal_detail",
+      type: "TEXT",
+      check: "char_length(refusal_detail) BETWEEN 1 AND 500",
+    },
+    {
+      name: "recipients_delivered",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "recipients_delivered >= 0",
+    },
+    {
+      name: "recipients_skipped",
+      type: "INTEGER",
+      notNull: true,
+      default: "0",
+      check: "recipients_skipped >= 0",
+    },
     { name: "started_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "finished_at", type: "TIMESTAMPTZ" },
   ],
@@ -15475,7 +15770,12 @@ export const META_SAVED_REPORT_DELIVERIES: TableDefinition = {
       notNull: true,
       references: { schema: "meta", table: "saved_reports", column: "id", onDelete: "CASCADE" },
     },
-    { name: "recipient_id", type: "TEXT", notNull: true, check: "char_length(recipient_id) BETWEEN 1 AND 200" },
+    {
+      name: "recipient_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(recipient_id) BETWEEN 1 AND 200",
+    },
     {
       name: "status",
       type: "TEXT",
@@ -15506,9 +15806,14 @@ export const META_SAVED_REPORT_DELIVERIES: TableDefinition = {
       expression: "(status = 'skipped') = (skip_reason IS NOT NULL)",
     },
   ],
-  uniqueConstraints: [{ name: "saved_report_deliveries_run_recipient_key", columns: ["run_id", "recipient_id"] }],
+  uniqueConstraints: [
+    { name: "saved_report_deliveries_run_recipient_key", columns: ["run_id", "recipient_id"] },
+  ],
   indexes: [
-    { name: "idx_saved_report_deliveries_recipient", columns: ["tenant_id", "recipient_id", "created_at"] },
+    {
+      name: "idx_saved_report_deliveries_recipient",
+      columns: ["tenant_id", "recipient_id", "created_at"],
+    },
     { name: "idx_saved_report_deliveries_expiry", columns: ["tenant_id", "expires_at"] },
   ],
   rls: {
@@ -15553,15 +15858,29 @@ export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
     {
       name: "email_domain",
       type: "TEXT",
-      check: "email_domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$' AND char_length(email_domain) <= 253",
+      check:
+        "email_domain ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$' AND char_length(email_domain) <= 253",
     },
-    { name: "email_from_address", type: "TEXT", check: "char_length(email_from_address) BETWEEN 3 AND 320" },
-    { name: "email_from_name", type: "TEXT", check: "char_length(email_from_name) BETWEEN 1 AND 120" },
-    { name: "email_reply_to", type: "TEXT", check: "char_length(email_reply_to) BETWEEN 3 AND 320" },
+    {
+      name: "email_from_address",
+      type: "TEXT",
+      check: "char_length(email_from_address) BETWEEN 3 AND 320",
+    },
+    {
+      name: "email_from_name",
+      type: "TEXT",
+      check: "char_length(email_from_name) BETWEEN 1 AND 120",
+    },
+    {
+      name: "email_reply_to",
+      type: "TEXT",
+      check: "char_length(email_reply_to) BETWEEN 3 AND 320",
+    },
     {
       name: "email_identity_status",
       type: "TEXT",
-      check: "email_identity_status IN ('pending', 'verified', 'failed', 'temporary_failure', 'not_started')",
+      check:
+        "email_identity_status IN ('pending', 'verified', 'failed', 'temporary_failure', 'not_started')",
     },
     // The three DKIM tokens SES issued; the console turns each into a CNAME record to add.
     { name: "email_dkim_tokens", type: "JSONB" },
@@ -15575,9 +15894,17 @@ export const META_TENANT_MESSAGE_SENDERS: TableDefinition = {
       check: "sms_mode IN ('platform', 'assigned_number', 'subaccount')",
     },
     // Set by the platform operator only: a number the platform's own Twilio account owns.
-    { name: "sms_assigned_number", type: "TEXT", check: "sms_assigned_number ~ '^\\+[1-9][0-9]{6,14}$'" },
+    {
+      name: "sms_assigned_number",
+      type: "TEXT",
+      check: "sms_assigned_number ~ '^\\+[1-9][0-9]{6,14}$'",
+    },
     { name: "sms_subaccount_sid", type: "TEXT", check: "sms_subaccount_sid ~ '^AC[0-9a-f]{32}$'" },
-    { name: "sms_subaccount_token_sealed", type: "TEXT", check: "char_length(sms_subaccount_token_sealed) BETWEEN 1 AND 512" },
+    {
+      name: "sms_subaccount_token_sealed",
+      type: "TEXT",
+      check: "char_length(sms_subaccount_token_sealed) BETWEEN 1 AND 512",
+    },
     {
       name: "sms_subaccount_from_number",
       type: "TEXT",
@@ -15634,7 +15961,11 @@ export const META_TENANT_PAYMENT_GATEWAYS: TableDefinition = {
     { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'disabled')" },
     { name: "synced_through", type: "TIMESTAMPTZ" },
     { name: "last_synced_at", type: "TIMESTAMPTZ" },
-    { name: "last_sync_error", type: "TEXT", check: "char_length(last_sync_error) BETWEEN 1 AND 500" },
+    {
+      name: "last_sync_error",
+      type: "TEXT",
+      check: "char_length(last_sync_error) BETWEEN 1 AND 500",
+    },
     { name: "created_by", type: "TEXT", check: "char_length(created_by) BETWEEN 1 AND 200" },
     { name: "created_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
     { name: "updated_at", type: "TIMESTAMPTZ", notNull: true, default: "now()" },
@@ -15669,7 +16000,12 @@ export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
   name: "bank_feed_connections",
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
-    { name: "connection_id", type: "TEXT", notNull: true, check: "connection_id ~ '^bfc_[0-9a-f]{32}$'" },
+    {
+      name: "connection_id",
+      type: "TEXT",
+      notNull: true,
+      check: "connection_id ~ '^bfc_[0-9a-f]{32}$'",
+    },
     {
       name: "provider",
       type: "TEXT",
@@ -15686,7 +16022,8 @@ export const META_BANK_FEED_CONNECTIONS: TableDefinition = {
       name: "credentials_sealed",
       type: "TEXT",
       notNull: true,
-      check: "char_length(credentials_sealed) BETWEEN 1 AND 32768 AND credentials_sealed ~ '^[A-Za-z0-9_-]+$'",
+      check:
+        "char_length(credentials_sealed) BETWEEN 1 AND 32768 AND credentials_sealed ~ '^[A-Za-z0-9_-]+$'",
     },
     { name: "lookup_digest", type: "TEXT", check: "lookup_digest ~ '^[0-9a-f]{64}$'" },
     { name: "consent_expires_at", type: "TIMESTAMPTZ" },
@@ -15728,8 +16065,18 @@ export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
   columns: [
     { name: "tenant_id", type: "UUID", notNull: true, references: TENANT_FK },
     { name: "link_id", type: "TEXT", notNull: true, check: "link_id ~ '^bfl_[0-9a-f]{32}$'" },
-    { name: "connection_id", type: "TEXT", notNull: true, check: "connection_id ~ '^bfc_[0-9a-f]{32}$'" },
-    { name: "bank_account_id", type: "TEXT", notNull: true, check: "char_length(bank_account_id) BETWEEN 1 AND 200" },
+    {
+      name: "connection_id",
+      type: "TEXT",
+      notNull: true,
+      check: "connection_id ~ '^bfc_[0-9a-f]{32}$'",
+    },
+    {
+      name: "bank_account_id",
+      type: "TEXT",
+      notNull: true,
+      check: "char_length(bank_account_id) BETWEEN 1 AND 200",
+    },
     {
       name: "provider_account_digest",
       type: "TEXT",
@@ -15740,7 +16087,8 @@ export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
       name: "provider_account_sealed",
       type: "TEXT",
       notNull: true,
-      check: "char_length(provider_account_sealed) BETWEEN 1 AND 4096 AND provider_account_sealed ~ '^[A-Za-z0-9_-]+$'",
+      check:
+        "char_length(provider_account_sealed) BETWEEN 1 AND 4096 AND provider_account_sealed ~ '^[A-Za-z0-9_-]+$'",
     },
     { name: "currency", type: "TEXT", notNull: true, check: "currency ~ '^[A-Z]{3}$'" },
     { name: "status", type: "TEXT", notNull: true, check: "status IN ('active', 'stopped')" },
@@ -15756,7 +16104,10 @@ export const META_BANK_FEED_ACCOUNTS: TableDefinition = {
   primaryKey: ["tenant_id", "link_id"],
   uniqueConstraints: [
     { name: "bank_feed_accounts_bank_account_key", columns: ["tenant_id", "bank_account_id"] },
-    { name: "bank_feed_accounts_provider_account_key", columns: ["tenant_id", "provider_account_digest"] },
+    {
+      name: "bank_feed_accounts_provider_account_key",
+      columns: ["tenant_id", "provider_account_digest"],
+    },
   ],
   indexes: [{ name: "idx_bank_feed_accounts_connection", columns: ["tenant_id", "connection_id"] }],
   rls: {

@@ -94,37 +94,31 @@ describe("planAutoRevocations", () => {
 
   it("also revokes under default_revoke", () => {
     const campaign = makeCampaign({ autoRevokePolicy: "default_revoke" });
-    expect(
-      planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE)),
-    ).toHaveLength(2);
+    expect(planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE))).toHaveLength(
+      2,
+    );
   });
 
   it("produces nothing under default_keep", () => {
     const campaign = makeCampaign({ autoRevokePolicy: "default_keep" });
-    expect(
-      planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE)),
-    ).toEqual([]);
+    expect(planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE))).toEqual([]);
   });
 
   it("produces nothing under escalate_to_manager", () => {
     const campaign = makeCampaign({ autoRevokePolicy: "escalate_to_manager" });
-    expect(
-      planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE)),
-    ).toEqual([]);
+    expect(planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE))).toEqual([]);
   });
 
   it("produces nothing before the deadline", () => {
     const campaign = makeCampaign({ autoRevokePolicy: "auto_revoke_on_deadline" });
-    expect(
-      planAutoRevocations(pendingItems(), campaign, revokeOpts(BEFORE_DEADLINE)),
-    ).toEqual([]);
+    expect(planAutoRevocations(pendingItems(), campaign, revokeOpts(BEFORE_DEADLINE))).toEqual([]);
   });
 
   it("respects grace-period gating", () => {
     const campaign = makeCampaign({ autoRevokePolicy: "auto_revoke_on_deadline" });
-    expect(
-      planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE, true)),
-    ).toEqual([]);
+    expect(planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_DEADLINE, true))).toEqual(
+      [],
+    );
     expect(
       planAutoRevocations(pendingItems(), campaign, revokeOpts(AFTER_GRACE, true)),
     ).toHaveLength(2);

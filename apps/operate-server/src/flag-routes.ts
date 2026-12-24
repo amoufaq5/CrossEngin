@@ -219,7 +219,10 @@ function buildEvaluateHandler(ctx: FlagRoutesContext): Handler {
     const principal = input.principal;
     if (principal === null) return json(401, { error: "authentication_required" });
     if (!holds(rolesOf(ctx, principal), ctx.evaluateRoles)) {
-      return json(403, { error: "forbidden", detail: "flag evaluation is not granted to this role" });
+      return json(403, {
+        error: "forbidden",
+        detail: "flag evaluation is not granted to this role",
+      });
     }
     const tenantId = principal.tenantId ?? "";
     if (!UUID_RE.test(tenantId)) {
@@ -274,15 +277,24 @@ interface Actor {
   readonly roles: readonly string[];
 }
 
-type ActorResolution = { readonly ok: true; readonly actor: Actor } | { readonly ok: false; readonly denial: HandlerOutput };
+type ActorResolution =
+  | { readonly ok: true; readonly actor: Actor }
+  | { readonly ok: false; readonly denial: HandlerOutput };
 
-function resolveActor(ctx: FlagRoutesContext, principal: ResolvedPrincipal | null): ActorResolution {
-  if (principal === null) return { ok: false, denial: json(401, { error: "authentication_required" }) };
+function resolveActor(
+  ctx: FlagRoutesContext,
+  principal: ResolvedPrincipal | null,
+): ActorResolution {
+  if (principal === null)
+    return { ok: false, denial: json(401, { error: "authentication_required" }) };
   const roles = rolesOf(ctx, principal);
   if (!holds(roles, ctx.adminRoles)) {
     return {
       ok: false,
-      denial: json(403, { error: "forbidden", detail: "flag authoring is not granted to this role" }),
+      denial: json(403, {
+        error: "forbidden",
+        detail: "flag authoring is not granted to this role",
+      }),
     };
   }
   const userId = principalUserId(principal);
@@ -307,7 +319,10 @@ function scopeOf(query: Readonly<Record<string, string | readonly string[]>>): S
   const raw = query["tenantId"];
   if (raw === undefined || raw === "") return { ok: true, tenantId: null };
   if (typeof raw !== "string" || !UUID_RE.test(raw)) {
-    return { ok: false, denial: json(400, { error: "invalid_request", detail: "tenantId must be a uuid" }) };
+    return {
+      ok: false,
+      denial: json(400, { error: "invalid_request", detail: "tenantId must be a uuid" }),
+    };
   }
   return { ok: true, tenantId: raw.toLowerCase() };
 }
@@ -329,20 +344,30 @@ async function recordOr503(
   event: FlagAuditEvent,
 ): Promise<HandlerOutput | null> {
   if (ctx.audit === null) {
-    return json(503, { error: "audit_unavailable", detail: "a flag change cannot land unrecorded" });
+    return json(503, {
+      error: "audit_unavailable",
+      detail: "a flag change cannot land unrecorded",
+    });
   }
   try {
     await ctx.audit(event);
     return null;
   } catch {
-    return json(503, { error: "audit_unavailable", detail: "a flag change cannot land unrecorded" });
+    return json(503, {
+      error: "audit_unavailable",
+      detail: "a flag change cannot land unrecorded",
+    });
   }
 }
 
 const isUniqueViolation = (err: unknown): boolean =>
   typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505";
 
-function valueKindIssue(flag: Pick<FlagDefinition, "kind">, json: string, path: string): string | null {
+function valueKindIssue(
+  flag: Pick<FlagDefinition, "kind">,
+  json: string,
+  path: string,
+): string | null {
   try {
     return servesKind(flag.kind, JSON.parse(json))
       ? null
@@ -369,7 +394,8 @@ async function loadFlag(
   flagId: string,
   tenantId: string | null,
 ): Promise<{ readonly flag: FlagDefinition } | { readonly denial: HandlerOutput }> {
-  if (!FLAG_ID_RE.test(flagId)) return { denial: json(400, { error: "invalid_request", detail: "invalid flag id" }) };
+  if (!FLAG_ID_RE.test(flagId))
+    return { denial: json(400, { error: "invalid_request", detail: "invalid flag id" }) };
   try {
     const flag = await ctx.source.flags.load(flagId, tenantId);
     if (flag === null || flag.tenantId !== tenantId) {
@@ -456,7 +482,12 @@ function buildCreateHandler(ctx: FlagRoutesContext): Handler {
       entityId: flag.id,
       principalId: who.actor.userId,
       roles: who.actor.roles,
-      after: { key: flag.key, kind: flag.kind, status: flag.status, environments: flag.environments },
+      after: {
+        key: flag.key,
+        kind: flag.kind,
+        status: flag.status,
+        environments: flag.environments,
+      },
       at: now,
     });
     if (refused !== null) return refused;
@@ -495,9 +526,7 @@ const UpdateBodySchema = z
   })
   .strict();
 
-async function guardedFlagWrite(
-  write: () => Promise<void>,
-): Promise<HandlerOutput | null> {
+async function guardedFlagWrite(write: () => Promise<void>): Promise<HandlerOutput | null> {
   try {
     await write();
     return null;
@@ -527,7 +556,8 @@ function buildUpdateHandler(ctx: FlagRoutesContext): Handler {
     if (current.requiresFourEyesToToggle && changes.requiresFourEyesToToggle === false) {
       return json(409, {
         error: "four_eyes_ratchet",
-        detail: "requiresFourEyesToToggle cannot be turned off: the declaration exists to need two people",
+        detail:
+          "requiresFourEyesToToggle cannot be turned off: the declaration exists to need two people",
       });
     }
     const now = (ctx.clock ?? ((): Date => new Date()))();
@@ -552,11 +582,15 @@ function buildUpdateHandler(ctx: FlagRoutesContext): Handler {
       } catch {
         return unavailable("the flag's targeting could not be read");
       }
-      const serving = rules.filter((r) => r.servedVariantKey !== null && removed.includes(r.servedVariantKey));
+      const serving = rules.filter(
+        (r) => r.servedVariantKey !== null && removed.includes(r.servedVariantKey),
+      );
       if (serving.length > 0) {
         return json(422, {
           error: "invalid_flag",
-          issues: serving.map((r) => `variants: rule ${r.id} serves ${String(r.servedVariantKey)}; detach it first`),
+          issues: serving.map(
+            (r) => `variants: rule ${r.id} serves ${String(r.servedVariantKey)}; detach it first`,
+          ),
         });
       }
     }
@@ -697,7 +731,10 @@ function buildAddRuleHandler(ctx: FlagRoutesContext): Handler {
     if (!rule.success) return invalid(rule.error);
     const r: TargetingRule = rule.data;
     if (r.servedVariantKey !== null && !flag.variants.some((v) => v.key === r.servedVariantKey)) {
-      return json(422, { error: "invalid_flag", issues: [`servedVariantKey: the flag declares no variant ${r.servedVariantKey}`] });
+      return json(422, {
+        error: "invalid_flag",
+        issues: [`servedVariantKey: the flag declares no variant ${r.servedVariantKey}`],
+      });
     }
     if (r.servedValueJson !== null) {
       const issue = valueKindIssue(flag, r.servedValueJson, "servedValueJson");
@@ -716,7 +753,12 @@ function buildAddRuleHandler(ctx: FlagRoutesContext): Handler {
       entityId: flag.id,
       principalId: who.actor.userId,
       roles: who.actor.roles,
-      after: { ruleId: r.id, priority: r.priority, conditionKind: r.condition.kind, isExclusion: r.isExclusion },
+      after: {
+        ruleId: r.id,
+        priority: r.priority,
+        conditionKind: r.condition.kind,
+        isExclusion: r.isExclusion,
+      },
       at: now.toISOString(),
     });
     if (refused !== null) return refused;
@@ -749,7 +791,8 @@ function buildDetachRuleHandler(ctx: FlagRoutesContext): Handler {
     const body = DetachBodySchema.safeParse(input.parsedBody ?? {});
     if (!body.success) return invalid(body.error);
     const ruleId = input.params["ruleId"] ?? "";
-    if (!RULE_ID_RE.test(ruleId)) return json(400, { error: "invalid_request", detail: "invalid rule id" });
+    if (!RULE_ID_RE.test(ruleId))
+      return json(400, { error: "invalid_request", detail: "invalid rule id" });
     const loaded = await loadFlag(ctx, input.params["flagId"] ?? "", scope.tenantId);
     if ("denial" in loaded) return loaded.denial;
     const flag = loaded.flag;
@@ -822,19 +865,36 @@ function buildArmHandler(ctx: FlagRoutesContext): Handler {
     const flag = loaded.flag;
     const b = body.data;
     const switchTenant =
-      flag.tenantId !== null ? flag.tenantId : b.scopeTenantId === undefined || b.scopeTenantId === null ? null : b.scopeTenantId.toLowerCase();
-    if (flag.tenantId !== null && b.scopeTenantId !== undefined && b.scopeTenantId !== null && b.scopeTenantId.toLowerCase() !== flag.tenantId) {
-      return json(422, { error: "invalid_kill_switch", issues: ["scopeTenantId: a tenant flag's switch is that tenant's"] });
+      flag.tenantId !== null
+        ? flag.tenantId
+        : b.scopeTenantId === undefined || b.scopeTenantId === null
+          ? null
+          : b.scopeTenantId.toLowerCase();
+    if (
+      flag.tenantId !== null &&
+      b.scopeTenantId !== undefined &&
+      b.scopeTenantId !== null &&
+      b.scopeTenantId.toLowerCase() !== flag.tenantId
+    ) {
+      return json(422, {
+        error: "invalid_kill_switch",
+        issues: ["scopeTenantId: a tenant flag's switch is that tenant's"],
+      });
     }
     const valueJson = b.overriddenValueJson ?? flag.killedValueJson;
     if (valueJson === null) {
       return json(422, {
         error: "invalid_kill_switch",
-        issues: ["overriddenValueJson: the flag declares no killedValueJson, so name the value to serve"],
+        issues: [
+          "overriddenValueJson: the flag declares no killedValueJson, so name the value to serve",
+        ],
       });
     }
     if (flag.requiresIncidentToKill && (b.relatedIncidentId ?? null) === null) {
-      return json(422, { error: "invalid_kill_switch", issues: ["relatedIncidentId: this flag requires an incident to kill"] });
+      return json(422, {
+        error: "invalid_kill_switch",
+        issues: ["relatedIncidentId: this flag requires an incident to kill"],
+      });
     }
     const triggerKind = b.triggerKind as KillSwitch["triggerKind"];
     const twoPeople = requiresFourEyes(triggerKind) || flag.requiresFourEyesToToggle;
@@ -883,7 +943,10 @@ function buildArmHandler(ctx: FlagRoutesContext): Handler {
     return json(201, {
       killSwitch: k,
       ...(twoPeople
-        ? { pending: "armed — a second person must trigger it at /v1/platform/kill-switches/{id}/trigger" }
+        ? {
+            pending:
+              "armed — a second person must trigger it at /v1/platform/kill-switches/{id}/trigger",
+          }
         : {}),
     });
   };
@@ -899,7 +962,8 @@ async function loadKillSwitch(
   }
   try {
     const k = await ctx.source.killSwitches.load(killSwitchId, tenantId);
-    if (k === null || k.tenantId !== tenantId) return { denial: json(404, { error: "kill_switch_not_found" }) };
+    if (k === null || k.tenantId !== tenantId)
+      return { denial: json(404, { error: "kill_switch_not_found" }) };
     return { killSwitch: k };
   } catch {
     return { denial: unavailable("the kill switch could not be read") };
@@ -973,7 +1037,10 @@ function buildReleaseHandler(ctx: FlagRoutesContext): Handler {
     if ("denial" in loaded) return loaded.denial;
     const current = loaded.killSwitch;
     if (current.status !== "triggered_active") {
-      return json(409, { error: "kill_switch_not_active", detail: `the switch is ${current.status}` });
+      return json(409, {
+        error: "kill_switch_not_active",
+        detail: `the switch is ${current.status}`,
+      });
     }
     const now = (ctx.clock ?? ((): Date => new Date()))().toISOString();
     const refused = await recordOr503(ctx, {
@@ -998,7 +1065,10 @@ function buildReleaseHandler(ctx: FlagRoutesContext): Handler {
       return unavailable("the kill switch could not be written");
     }
     if (!released) {
-      return json(409, { error: "kill_switch_not_active", detail: "released or expired by somebody else first" });
+      return json(409, {
+        error: "kill_switch_not_active",
+        detail: "released or expired by somebody else first",
+      });
     }
     return json(200, { killSwitchId: current.id, status: "released" });
   };
@@ -1034,7 +1104,11 @@ function buildReadHandler(ctx: FlagRoutesContext): Handler {
     if ("denial" in loaded) return loaded.denial;
     try {
       const targeting = await ctx.source.rules.surveyFor(loaded.flag, scope.tenantId);
-      const switches = await ctx.source.killSwitches.listActiveForFlag(loaded.flag.id, 100, scope.tenantId);
+      const switches = await ctx.source.killSwitches.listActiveForFlag(
+        loaded.flag.id,
+        100,
+        scope.tenantId,
+      );
       return json(200, {
         flag: loaded.flag,
         rules: targeting.rules,
@@ -1087,7 +1161,9 @@ function route(
  */
 export function buildFlagRoutes(ctx: FlagRoutesContext): readonly ExtraGatewayRoute[] {
   if (ctx.adminRoles.size > 0 && ctx.audit === null) {
-    throw new Error("flag admin roles are configured but no audit is wired; a flag change must be recordable");
+    throw new Error(
+      "flag admin roles are configured but no audit is wired; a flag change must be recordable",
+    );
   }
   const routes: ExtraGatewayRoute[] = [
     {
@@ -1099,10 +1175,22 @@ export function buildFlagRoutes(ctx: FlagRoutesContext): readonly ExtraGatewayRo
   const flag = { param: "flagId" } as const;
   const ks = { param: "killSwitchId" } as const;
   routes.push(
-    { route: route("platform.flags.list", "GET", ["v1", "platform", "flags"]), handler: buildListHandler(ctx) },
-    { route: route("platform.flags.create", "POST", ["v1", "platform", "flags"]), handler: buildCreateHandler(ctx) },
-    { route: route("platform.flags.read", "GET", ["v1", "platform", "flags", flag]), handler: buildReadHandler(ctx) },
-    { route: route("platform.flags.update", "PATCH", ["v1", "platform", "flags", flag]), handler: buildUpdateHandler(ctx) },
+    {
+      route: route("platform.flags.list", "GET", ["v1", "platform", "flags"]),
+      handler: buildListHandler(ctx),
+    },
+    {
+      route: route("platform.flags.create", "POST", ["v1", "platform", "flags"]),
+      handler: buildCreateHandler(ctx),
+    },
+    {
+      route: route("platform.flags.read", "GET", ["v1", "platform", "flags", flag]),
+      handler: buildReadHandler(ctx),
+    },
+    {
+      route: route("platform.flags.update", "PATCH", ["v1", "platform", "flags", flag]),
+      handler: buildUpdateHandler(ctx),
+    },
     {
       route: route("platform.flags.status", "POST", ["v1", "platform", "flags", flag, "status"]),
       handler: buildStatusHandler(ctx),
@@ -1124,15 +1212,33 @@ export function buildFlagRoutes(ctx: FlagRoutesContext): readonly ExtraGatewayRo
       handler: buildDetachRuleHandler(ctx),
     },
     {
-      route: route("platform.flags.kill_switches.arm", "POST", ["v1", "platform", "flags", flag, "kill-switches"]),
+      route: route("platform.flags.kill_switches.arm", "POST", [
+        "v1",
+        "platform",
+        "flags",
+        flag,
+        "kill-switches",
+      ]),
       handler: buildArmHandler(ctx),
     },
     {
-      route: route("platform.kill_switches.trigger", "POST", ["v1", "platform", "kill-switches", ks, "trigger"]),
+      route: route("platform.kill_switches.trigger", "POST", [
+        "v1",
+        "platform",
+        "kill-switches",
+        ks,
+        "trigger",
+      ]),
       handler: buildTriggerHandler(ctx),
     },
     {
-      route: route("platform.kill_switches.release", "POST", ["v1", "platform", "kill-switches", ks, "release"]),
+      route: route("platform.kill_switches.release", "POST", [
+        "v1",
+        "platform",
+        "kill-switches",
+        ks,
+        "release",
+      ]),
       handler: buildReleaseHandler(ctx),
     },
   );

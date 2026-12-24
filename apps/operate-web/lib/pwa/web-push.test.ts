@@ -6,10 +6,16 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 
 import { SERVICE_WORKER_PATH } from "./app-manifest";
-import { base64UrlToBytes, pushSupport, sameApplicationServerKey, type PushEnvironment } from "./web-push";
+import {
+  base64UrlToBytes,
+  pushSupport,
+  sameApplicationServerKey,
+  type PushEnvironment,
+} from "./web-push";
 
 const DESKTOP: PushEnvironment = {
-  userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+  userAgent:
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
   maxTouchPoints: 0,
   navigatorStandalone: undefined,
   displayModeStandalone: false,
@@ -26,8 +32,12 @@ describe("pushSupport", () => {
   });
 
   it("asks an iPhone or iPad tab to install the console first, and supports it once installed", () => {
-    expect(pushSupport({ ...DESKTOP, userAgent: IPHONE_UA, hasPushManager: false })).toBe("needs_install");
-    expect(pushSupport({ ...DESKTOP, userAgent: IPHONE_UA, navigatorStandalone: true })).toBe("supported");
+    expect(pushSupport({ ...DESKTOP, userAgent: IPHONE_UA, hasPushManager: false })).toBe(
+      "needs_install",
+    );
+    expect(pushSupport({ ...DESKTOP, userAgent: IPHONE_UA, navigatorStandalone: true })).toBe(
+      "supported",
+    );
   });
 
   it("is unsupported without the Push API, a service worker or notifications", () => {
@@ -38,7 +48,8 @@ describe("pushSupport", () => {
 });
 
 describe("the server key", () => {
-  const KEY = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
+  const KEY =
+    "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4";
 
   it("decodes base64url to the 65-byte point a browser's applicationServerKey takes", () => {
     const bytes = base64UrlToBytes(KEY);
@@ -67,7 +78,10 @@ function loadWorker() {
     },
     location: { origin: "https://erp.example.test" },
     registration: {
-      showNotification: (title: string, options: Record<string, unknown>) => (shown.push({ title, options }), Promise.resolve()),
+      showNotification: (title: string, options: Record<string, unknown>) => (
+        shown.push({ title, options }),
+        Promise.resolve()
+      ),
     },
     clients: {
       claim: () => Promise.resolve(),
@@ -75,12 +89,31 @@ function loadWorker() {
       openWindow: (url: string) => (opened.push(url), Promise.resolve(null)),
     },
   };
-  const context = vm.createContext({ self, caches: {}, fetch: () => Promise.resolve(), Response: {}, URL });
-  vm.runInContext(readFileSync(join(fileURLToPath(new URL("../../", import.meta.url)), "public", SERVICE_WORKER_PATH.slice(1)), "utf8"), context);
+  const context = vm.createContext({
+    self,
+    caches: {},
+    fetch: () => Promise.resolve(),
+    Response: {},
+    URL,
+  });
+  vm.runInContext(
+    readFileSync(
+      join(
+        fileURLToPath(new URL("../../", import.meta.url)),
+        "public",
+        SERVICE_WORKER_PATH.slice(1),
+      ),
+      "utf8",
+    ),
+    context,
+  );
   return { listeners, shown, opened };
 }
 
-async function dispatch(listener: (event: unknown) => void, event: Record<string, unknown>): Promise<void> {
+async function dispatch(
+  listener: (event: unknown) => void,
+  event: Record<string, unknown>,
+): Promise<void> {
   let waited: Promise<unknown> | undefined;
   listener({ ...event, waitUntil: (p: Promise<unknown>) => (waited = p) });
   await waited;
@@ -89,23 +122,42 @@ async function dispatch(listener: (event: unknown) => void, event: Record<string
 describe("the service worker's push handlers", () => {
   it("shows the fixed line in the payload's language, never the payload's own words", async () => {
     const w = loadWorker();
-    const payload = { v: 1, title: "Invoice INV-7 rejected", body: "Customer Acme owes 400.00", path: "/e/invoices/7", lang: "ar" };
+    const payload = {
+      v: 1,
+      title: "Invoice INV-7 rejected",
+      body: "Customer Acme owes 400.00",
+      path: "/e/invoices/7",
+      lang: "ar",
+    };
     await dispatch(w.listeners.push!, { data: { json: () => payload } });
     expect(w.shown).toHaveLength(1);
     expect(w.shown[0]?.title).toBe("CrossEngin");
-    expect(w.shown[0]?.options).toMatchObject({ body: "لديك إشعار جديد في CrossEngin.", dir: "rtl", tag: "crossengin-notice", data: { path: "/e/invoices/7" } });
+    expect(w.shown[0]?.options).toMatchObject({
+      body: "لديك إشعار جديد في CrossEngin.",
+      dir: "rtl",
+      tag: "crossengin-notice",
+      data: { path: "/e/invoices/7" },
+    });
     expect(JSON.stringify(w.shown)).not.toContain("Acme");
   });
 
   it("still shows the fixed line for a push it cannot read, opening the inbox", async () => {
     const w = loadWorker();
-    await dispatch(w.listeners.push!, { data: { json: () => { throw new Error("not json"); } } });
+    await dispatch(w.listeners.push!, {
+      data: {
+        json: () => {
+          throw new Error("not json");
+        },
+      },
+    });
     await dispatch(w.listeners.push!, { data: null });
     expect(w.shown.map((s) => s.options["body"])).toEqual([
       "You have a new notification in CrossEngin.",
       "You have a new notification in CrossEngin.",
     ]);
-    expect(w.shown.every((s) => (s.options["data"] as { path: string }).path === "/notifications")).toBe(true);
+    expect(
+      w.shown.every((s) => (s.options["data"] as { path: string }).path === "/notifications"),
+    ).toBe(true);
   });
 
   it("opens only a path in this console when a notification is tapped", async () => {
@@ -115,7 +167,9 @@ describe("the service worker's push handlers", () => {
       ["//evil.test/x", "https://erp.example.test/notifications"],
       ["https://evil.test/", "https://erp.example.test/notifications"],
     ] as const) {
-      await dispatch(w.listeners.notificationclick!, { notification: { close: () => undefined, data: { path } } });
+      await dispatch(w.listeners.notificationclick!, {
+        notification: { close: () => undefined, data: { path } },
+      });
       expect(w.opened.at(-1)).toBe(expected);
     }
   });

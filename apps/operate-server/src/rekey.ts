@@ -41,7 +41,11 @@
  */
 
 import type { KeyRotationPlan, PgConnection } from "@crossengin/kernel-pg";
-import type { DataKeyProvenance, TenantRekeyResult, TenantRekeySurvey } from "@crossengin/crypto-pg";
+import type {
+  DataKeyProvenance,
+  TenantRekeyResult,
+  TenantRekeySurvey,
+} from "@crossengin/crypto-pg";
 import {
   TenantLifecycleStateSchema,
   blocksWrites,
@@ -353,7 +357,7 @@ export function formatRekeySurvey(survey: TenantRekeySurvey, status: TenantWrite
     lines.push(
       uncounted
         ? `${total} — excluding every column above whose rows were not counted, so it is a lower ` +
-          `bound and not a measurement`
+            `bound and not a measurement`
         : total,
     );
   }
@@ -390,7 +394,9 @@ export function formatRekeyResult(
       `${PROVENANCE_AFTER_REKEY}`,
   ];
   for (const column of result.columns) {
-    lines.push(`  ${columnLabel(column)} — ${column.rowsReencrypted.toString()} row(s) re-encrypted`);
+    lines.push(
+      `  ${columnLabel(column)} — ${column.rowsReencrypted.toString()} row(s) re-encrypted`,
+    );
   }
   // Both totals, because their agreement is what licensed the commit: every rewritten row was
   // decrypted again under the new key before the transaction ended, and a disagreement would have
@@ -408,7 +414,6 @@ export function formatRekeyResult(
   lines.push(formatStaleKeyWindow(staleKeyWindowMs, stated));
   return lines.join("\n");
 }
-
 
 /**
  * The sentence an operator has to read, because the hazard outlives the transaction.

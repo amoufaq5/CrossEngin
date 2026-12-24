@@ -111,7 +111,10 @@ export function manifestSummary(manifest: Record<string, unknown>): ManifestSumm
   const entries: readonly [string, unknown][] = Array.isArray(rawEntities)
     ? rawEntities.map((value, index): [string, unknown] => {
         const name = recordOf(value)?.["name"];
-        return [typeof name === "string" && name.length > 0 ? name : `entity_${index.toString()}`, value];
+        return [
+          typeof name === "string" && name.length > 0 ? name : `entity_${index.toString()}`,
+          value,
+        ];
       })
     : Object.entries(recordOf(rawEntities) ?? {});
   const entities = entries.map(([name, value]) => {
@@ -254,7 +257,10 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
     });
   }
 
-  async create(tenantId: string, input: CreateManifestProposalInput): Promise<TenantManifestRecord> {
+  async create(
+    tenantId: string,
+    input: CreateManifestProposalInput,
+  ): Promise<TenantManifestRecord> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
         `INSERT INTO ${this.table}` +
@@ -279,7 +285,10 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
     });
   }
 
-  async list(tenantId: string, query: TenantManifestListQuery = {}): Promise<TenantManifestListPage> {
+  async list(
+    tenantId: string,
+    query: TenantManifestListQuery = {},
+  ): Promise<TenantManifestListPage> {
     const limit = clampLimit(query.limit);
     const offset = decodeCursor(query.cursor);
     return withTenantContext(this.conn, tenantId, async (tx) => {
@@ -340,9 +349,10 @@ export class PostgresTenantManifestStore implements TenantManifestSource {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       // Serialize activations per tenant: under READ COMMITTED, two concurrent activates of
       // different drafts would each see zero rows to demote and commit two 'active' rows.
-      await tx.query("SELECT pg_advisory_xact_lock(hashtext('operate_tenant_manifests'), hashtext($1))", [
-        tenantId,
-      ]);
+      await tx.query(
+        "SELECT pg_advisory_xact_lock(hashtext('operate_tenant_manifests'), hashtext($1))",
+        [tenantId],
+      );
       await tx.query(
         `UPDATE ${this.table} SET status = 'archived', updated_at = now()` +
           ` WHERE tenant_id = $1 AND status = 'active' AND id <> $2`,

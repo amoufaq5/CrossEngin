@@ -185,9 +185,7 @@ export class CachedAbacAttributeDirectory implements AbacAttributeDirectory {
   private readonly absenceTtlMs: number;
   private readonly maxStaleMs: number;
   private readonly now: () => Date;
-  private readonly onRefreshError:
-    | ((t: string, u: string, e: unknown, s: boolean) => void)
-    | null;
+  private readonly onRefreshError: ((t: string, u: string, e: unknown, s: boolean) => void) | null;
 
   constructor(inner: AbacAttributeDirectory, opts: CachedAbacAttributeDirectoryOptions = {}) {
     this.inner = inner;
@@ -244,7 +242,9 @@ export class CachedAbacAttributeDirectory implements AbacAttributeDirectory {
       // is ADR-0334's could-not-establish status, while the cause stays in the log and out of the
       // body. Covers the first lookup and a refresh past `maxStaleMs` alike, since both are the
       // same fact — no answer this directory may serve.
-      throw isPrincipalDirectoryUnavailable(err) ? err : new PrincipalDirectoryUnavailable("membership directory", err);
+      throw isPrincipalDirectoryUnavailable(err)
+        ? err
+        : new PrincipalDirectoryUnavailable("membership directory", err);
     }
   }
 

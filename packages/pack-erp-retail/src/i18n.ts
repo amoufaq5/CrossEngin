@@ -57,9 +57,11 @@ export const ERP_RETAIL_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.Product.field.sku": "رمز المنتج",
 
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
-  "role.retail_admin.description": "صلاحيات كاملة على المنتجات والمتاجر وأوامر البيع، بما في ذلك التكاليف.",
+  "role.retail_admin.description":
+    "صلاحيات كاملة على المنتجات والمتاجر وأوامر البيع، بما في ذلك التكاليف.",
   "role.store_manager.description": "يدير طلبات المتجر ومنتجاته، ويطّلع على تكاليف الشراء بالجملة.",
-  "role.cashier.description": "يسجّل أوامر البيع عند نقطة البيع، ويطّلع على المنتجات دون تكلفة شرائها بالجملة.",
+  "role.cashier.description":
+    "يسجّل أوامر البيع عند نقطة البيع، ويطّلع على المنتجات دون تكلفة شرائها بالجملة.",
   "role.retail_analyst.description": "اطلاع فقط على المنتجات والمتاجر والطلبات لأغراض التقارير.",
 };
 
@@ -68,7 +70,10 @@ function englishFor(key: string): string {
   const derived = derivedEnglishLabel(key);
   if (derived !== null) return derived;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_RETAIL_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_RETAIL_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-retail i18n: no English for '${key}'`);
 }

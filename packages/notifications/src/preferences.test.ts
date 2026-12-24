@@ -146,9 +146,7 @@ describe("SuppressionRecordSchema", () => {
 
 describe("isSuppressionActive", () => {
   it("returns true for permanent suppression", () => {
-    expect(
-      isSuppressionActive(baseSuppression, new Date("2050-01-01T00:00:00Z")),
-    ).toBe(true);
+    expect(isSuppressionActive(baseSuppression, new Date("2050-01-01T00:00:00Z"))).toBe(true);
   });
 
   it("returns true within expiry window", () => {
@@ -260,7 +258,11 @@ describe("computeDispatchEligibility", () => {
   });
 
   it("refuses a security alert over a complaint and a regulatory block too", () => {
-    for (const reason of ["spam_complaint", "regulatory_block", "do_not_contact_register"] as const) {
+    for (const reason of [
+      "spam_complaint",
+      "regulatory_block",
+      "do_not_contact_register",
+    ] as const) {
       const r = computeDispatchEligibility({
         category: "security_alert",
         channel: "email",
@@ -548,7 +550,13 @@ describe("a non-suppressible category cannot be opted out of, by anyone", () => 
       tenantId: TENANT,
       updatedAt: AT,
       entries: [
-        { category: "security_alert", channel: "email", optedIn: false, source: "admin_set", updatedAt: AT },
+        {
+          category: "security_alert",
+          channel: "email",
+          optedIn: false,
+          source: "admin_set",
+          updatedAt: AT,
+        },
       ],
     } as never;
     expect(
@@ -570,7 +578,13 @@ describe("a non-suppressible category cannot be opted out of, by anyone", () => 
       tenantId: TENANT,
       updatedAt: AT,
       entries: [
-        { category: "marketing", channel: "email", optedIn: false, source: "user_set", updatedAt: AT },
+        {
+          category: "marketing",
+          channel: "email",
+          optedIn: false,
+          source: "user_set",
+          updatedAt: AT,
+        },
       ],
     });
     expect(

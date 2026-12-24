@@ -25,7 +25,9 @@ describe("retail entities", () => {
       "commercial_sensitive",
     );
     // the public price is NOT sensitive
-    expect(PRODUCT_ENTITY.fields.find((f) => f.name === "unit_price")?.classification).toBeUndefined();
+    expect(
+      PRODUCT_ENTITY.fields.find((f) => f.name === "unit_price")?.classification,
+    ).toBeUndefined();
   });
 
   it("classifies the customer email as PII", () => {

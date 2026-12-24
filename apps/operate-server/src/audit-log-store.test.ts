@@ -125,10 +125,10 @@ function fakeAuditDb(): FakeDb {
 
     if (sql.startsWith("INSERT INTO")) {
       if (p[0] == null && !platformWrite) {
-        throw new Error("new row violates row-level security policy for table \"audit_log\"");
+        throw new Error('new row violates row-level security policy for table "audit_log"');
       }
       if (p[0] != null && String(p[0]) !== currentTenant) {
-        throw new Error("new row violates row-level security policy for table \"audit_log\"");
+        throw new Error('new row violates row-level security policy for table "audit_log"');
       }
       rows.push({
         tenant_id: p[0],
@@ -486,7 +486,13 @@ describe("audit-log-store — childDetachments", () => {
   const PARENT = "bill_parent_1";
   const removal = (over: Row): Row =>
     storedRow({ entity: "BillLine", occurred_at: "2026-08-02T09:00:00.000Z", ...over });
-  const actor = (userId: string | null): Row => ({ kind: userId === null ? "system" : "user", userId, sessionId: null, ip: null, userAgent: null });
+  const actor = (userId: string | null): Row => ({
+    kind: userId === null ? "system" : "user",
+    userId,
+    sessionId: null,
+    ip: null,
+    userAgent: null,
+  });
   const query = (parentCreatedAt: string | null = "2026-08-01T00:00:00.000Z") => ({
     tenantId: TENANT_A,
     childEntity: "BillLine",
@@ -499,17 +505,43 @@ describe("audit-log-store — childDetachments", () => {
     const db = fakeAuditDb();
     db.rows.push(
       removal({ id: ENTRY_1, actor: actor(USER_A), before: { bill_id: PARENT }, after: null }),
-      removal({ id: ENTRY_2, actor: actor("u-mover"), before: { bill_id: PARENT }, after: { bill_id: "bill_other" } }),
-      removal({ id: ENTRY_3, actor: actor("u-editor"), before: { bill_id: PARENT }, after: { bill_id: PARENT } }),
+      removal({
+        id: ENTRY_2,
+        actor: actor("u-mover"),
+        before: { bill_id: PARENT },
+        after: { bill_id: "bill_other" },
+      }),
+      removal({
+        id: ENTRY_3,
+        actor: actor("u-editor"),
+        before: { bill_id: PARENT },
+        after: { bill_id: PARENT },
+      }),
       removal({ actor: actor("u-elsewhere"), before: { bill_id: "bill_other" }, after: null }),
-      removal({ tenant_id: TENANT_B, actor: actor("u-other-tenant"), before: { bill_id: PARENT }, after: null }),
-      removal({ actor: actor("u-before-parent"), occurred_at: "2026-07-01T00:00:00.000Z", before: { bill_id: PARENT }, after: null }),
+      removal({
+        tenant_id: TENANT_B,
+        actor: actor("u-other-tenant"),
+        before: { bill_id: PARENT },
+        after: null,
+      }),
+      removal({
+        actor: actor("u-before-parent"),
+        occurred_at: "2026-07-01T00:00:00.000Z",
+        before: { bill_id: PARENT },
+        after: null,
+      }),
     );
     const out = await new PostgresAuditEmitter(db.conn).childDetachments(query());
     expect(out).toEqual({ removers: [USER_A, "u-mover"], withheld: false });
     const stmt = statements(db.captured)[0]!;
     expect(db.captured[0]?.sql).toContain("set_config('app.current_tenant_id'");
-    expect(stmt.params).toEqual([TENANT_A, "BillLine", "bill_id", PARENT, "2026-08-01T00:00:00.000Z"]);
+    expect(stmt.params).toEqual([
+      TENANT_A,
+      "BillLine",
+      "bill_id",
+      PARENT,
+      "2026-08-01T00:00:00.000Z",
+    ]);
     expect(stmt.sql).toContain("tenant_id = $1::uuid");
     expect(stmt.sql).toContain("interval '1 hour'");
   });
@@ -527,7 +559,10 @@ describe("audit-log-store — childDetachments", () => {
   it("says the trail is withheld when a candidate row's parent reference is a redaction marker", async () => {
     const db = fakeAuditDb();
     db.rows.push(removal({ before: { bill_id: { $redacted: "pii" } }, after: null }));
-    expect(await new PostgresAuditEmitter(db.conn).childDetachments(query())).toEqual({ removers: [], withheld: true });
+    expect(await new PostgresAuditEmitter(db.conn).childDetachments(query())).toEqual({
+      removers: [],
+      withheld: true,
+    });
   });
 
   it("reads inside a caller's transaction without setting a context of its own", async () => {
@@ -544,11 +579,14 @@ describe("audit-log-store — childDetachments", () => {
 
   it("refuses a removers column that is not a text array rather than reading it as nobody", async () => {
     const tx = {
-      query: (async () => ({ rows: [{ removers: "{a}", withheld: false }], rowCount: 1 })) as PgConnection["query"],
+      query: (async () => ({
+        rows: [{ removers: "{a}", withheld: false }],
+        rowCount: 1,
+      })) as PgConnection["query"],
     } as PgConnection;
-    await expect(new PostgresAuditEmitter(fakeAuditDb().conn).childDetachmentsWithin(tx, query())).rejects.toThrow(
-      /not a text array/,
-    );
+    await expect(
+      new PostgresAuditEmitter(fakeAuditDb().conn).childDetachmentsWithin(tx, query()),
+    ).rejects.toThrow(/not a text array/);
   });
 });
 
@@ -1319,13 +1357,18 @@ describe("audit-log-store — platform scope", () => {
 
   function platformChain(seq = 0): {
     readonly appends: { tenantId: string | null }[];
-    readonly chain: { appendWithin: (tx: PgConnection, i: ChainAppendInput) => Promise<ChainedLogEntry> };
+    readonly chain: {
+      appendWithin: (tx: PgConnection, i: ChainAppendInput) => Promise<ChainedLogEntry>;
+    };
   } {
     const appends: { tenantId: string | null }[] = [];
     return {
       appends,
       chain: {
-        appendWithin: async (_tx: PgConnection, input: ChainAppendInput): Promise<ChainedLogEntry> => {
+        appendWithin: async (
+          _tx: PgConnection,
+          input: ChainAppendInput,
+        ): Promise<ChainedLogEntry> => {
           appends.push({ tenantId: input.tenantId });
           return {
             sequenceNumber: seq,

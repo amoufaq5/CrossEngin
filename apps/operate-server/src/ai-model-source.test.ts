@@ -126,15 +126,38 @@ describe("the overlay this exists for", () => {
 describe("resolveAiSetting — the price, output budget and timeout environment routes", () => {
   it("reads absent, env, argv and both, and treats an empty variable as absent", () => {
     const parse = (raw: string, route: string) => parseAiMaxOutputTokens(raw, route);
-    expect(resolveAiSetting(null, {}, AI_MAX_OUTPUT_TOKENS_VAR, parse)).toEqual({ value: null, source: "none", ignored: null });
-    expect(resolveAiSetting(null, { [AI_MAX_OUTPUT_TOKENS_VAR]: "  " }, AI_MAX_OUTPUT_TOKENS_VAR, parse).source).toBe("none");
-    expect(resolveAiSetting(null, { [AI_MAX_OUTPUT_TOKENS_VAR]: "4096" }, AI_MAX_OUTPUT_TOKENS_VAR, parse)).toEqual({
+    expect(resolveAiSetting(null, {}, AI_MAX_OUTPUT_TOKENS_VAR, parse)).toEqual({
+      value: null,
+      source: "none",
+      ignored: null,
+    });
+    expect(
+      resolveAiSetting(null, { [AI_MAX_OUTPUT_TOKENS_VAR]: "  " }, AI_MAX_OUTPUT_TOKENS_VAR, parse)
+        .source,
+    ).toBe("none");
+    expect(
+      resolveAiSetting(
+        null,
+        { [AI_MAX_OUTPUT_TOKENS_VAR]: "4096" },
+        AI_MAX_OUTPUT_TOKENS_VAR,
+        parse,
+      ),
+    ).toEqual({
       value: 4096,
       source: "env",
       ignored: null,
     });
-    expect(resolveAiSetting(2048, {}, AI_MAX_OUTPUT_TOKENS_VAR, parse)).toEqual({ value: 2048, source: "argv", ignored: null });
-    const both = resolveAiSetting(2048, { [AI_MAX_OUTPUT_TOKENS_VAR]: "4096" }, AI_MAX_OUTPUT_TOKENS_VAR, parse);
+    expect(resolveAiSetting(2048, {}, AI_MAX_OUTPUT_TOKENS_VAR, parse)).toEqual({
+      value: 2048,
+      source: "argv",
+      ignored: null,
+    });
+    const both = resolveAiSetting(
+      2048,
+      { [AI_MAX_OUTPUT_TOKENS_VAR]: "4096" },
+      AI_MAX_OUTPUT_TOKENS_VAR,
+      parse,
+    );
     expect(both).toEqual({ value: 2048, source: "both", ignored: "4096" });
     expect(aiSettingSource(both, "--ai-max-output-tokens", AI_MAX_OUTPUT_TOKENS_VAR)).toContain(
       `${AI_MAX_OUTPUT_TOKENS_VAR}=4096 is ignored`,
@@ -143,10 +166,20 @@ describe("resolveAiSetting — the price, output budget and timeout environment 
 
   it("refuses a malformed variable by name even when the flag would win", () => {
     expect(() =>
-      resolveAiSetting(2048, { [AI_MAX_OUTPUT_TOKENS_VAR]: "lots" }, AI_MAX_OUTPUT_TOKENS_VAR, parseAiMaxOutputTokens),
+      resolveAiSetting(
+        2048,
+        { [AI_MAX_OUTPUT_TOKENS_VAR]: "lots" },
+        AI_MAX_OUTPUT_TOKENS_VAR,
+        parseAiMaxOutputTokens,
+      ),
     ).toThrow(new RegExp(`invalid ${AI_MAX_OUTPUT_TOKENS_VAR}: lots`));
     expect(() =>
-      resolveAiSetting(null, { [AI_PROVIDER_TIMEOUT_VAR]: "999" }, AI_PROVIDER_TIMEOUT_VAR, parseAiProviderTimeoutMs),
+      resolveAiSetting(
+        null,
+        { [AI_PROVIDER_TIMEOUT_VAR]: "999" },
+        AI_PROVIDER_TIMEOUT_VAR,
+        parseAiProviderTimeoutMs,
+      ),
     ).toThrow(AiSettingInvalid);
   });
 

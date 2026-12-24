@@ -47,7 +47,9 @@ export interface Review {
  */
 export function designedByLabel(review: Pick<Review, "designedBy">): string | null {
   if (!("designedBy" in review) || review.designedBy === undefined) return null;
-  return review.designedBy === null || review.designedBy.trim() === "" ? tr("reviews.notRecorded") : review.designedBy;
+  return review.designedBy === null || review.designedBy.trim() === ""
+    ? tr("reviews.notRecorded")
+    : review.designedBy;
 }
 
 /** The detail endpoint is the only one that ships the manifest document. */
@@ -160,8 +162,7 @@ export class ReviewConflictError extends ReviewError {
 }
 
 const CODE_MESSAGES: Record<string, string> = {
-  illegal_transition:
-    tr("reviews.proposalHasAlreadyBeenReviewed"),
+  illegal_transition: tr("reviews.proposalHasAlreadyBeenReviewed"),
   not_found: tr("reviews.proposalNoLongerExists"),
 };
 
@@ -239,11 +240,7 @@ export async function getReview(id: string): Promise<ReviewDetail> {
   return getJson<ReviewDetail>(`/${encodeURIComponent(id)}`);
 }
 
-async function postDecision(
-  id: string,
-  decision: ReviewDecision,
-  notes?: string,
-): Promise<Review> {
+async function postDecision(id: string, decision: ReviewDecision, notes?: string): Promise<Review> {
   const trimmed = notes?.trim() ?? "";
   const res = await fetch(apiPath(`/${encodeURIComponent(id)}/${decision}`), {
     method: "POST",

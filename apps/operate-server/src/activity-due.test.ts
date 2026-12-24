@@ -23,7 +23,12 @@ describe("activityDueStage (ADR-0565)", () => {
 });
 
 describe("the activity due notice", () => {
-  const notice = { stage: "due_today" as const, activityId: "rec_abc", dueAt: "2026-12-13T15:00:00.000Z", ownerUserId: OWNER };
+  const notice = {
+    stage: "due_today" as const,
+    activityId: "rec_abc",
+    dueAt: "2026-12-13T15:00:00.000Z",
+    ownerUserId: OWNER,
+  };
 
   it("is addressed to the owner alone, once per activity and due time", () => {
     const d = buildActivityDueDispatch(TENANT, notice, AT.toISOString());
@@ -31,17 +36,30 @@ describe("the activity due notice", () => {
     expect(d.audienceJson).toEqual({ kind: "specific_user", userId: OWNER });
     expect(d.idempotencyKey).toBe("automation.activity_due:rec_abc:2026-12-13T15:00:00.000Z");
     // The overdue stage of the same due time is the same notice, so it is not raised twice.
-    expect(buildActivityDueDispatch(TENANT, { ...notice, stage: "overdue" }, AT.toISOString()).idempotencyKey).toBe(d.idempotencyKey);
+    expect(
+      buildActivityDueDispatch(TENANT, { ...notice, stage: "overdue" }, AT.toISOString())
+        .idempotencyKey,
+    ).toBe(d.idempotencyKey);
     // A rescheduled activity is a new reminder.
-    expect(buildActivityDueDispatch(TENANT, { ...notice, dueAt: "2026-12-14T09:00:00.000Z" }, AT.toISOString()).idempotencyKey).not.toBe(d.idempotencyKey);
+    expect(
+      buildActivityDueDispatch(
+        TENANT,
+        { ...notice, dueAt: "2026-12-14T09:00:00.000Z" },
+        AT.toISOString(),
+      ).idempotencyKey,
+    ).not.toBe(d.idempotencyKey);
   });
 
   it("carries no subject, only the stage, the id and the day", () => {
-    expect(buildActivityDueDispatch(TENANT, notice, AT.toISOString()).correlationId).toBe("due_today:rec_abc:2026-12-13");
+    expect(buildActivityDueDispatch(TENANT, notice, AT.toISOString()).correlationId).toBe(
+      "due_today:rec_abc:2026-12-13",
+    );
   });
 
   it("refuses an owner that is not a user id, rather than addressing nobody", () => {
-    expect(() => buildActivityDueDispatch(TENANT, { ...notice, ownerUserId: "emp_1" }, AT.toISOString())).toThrow();
+    expect(() =>
+      buildActivityDueDispatch(TENANT, { ...notice, ownerUserId: "emp_1" }, AT.toISOString()),
+    ).toThrow();
   });
 
   it("reads back as a sentence linking to the activity, for both stages", () => {
@@ -51,6 +69,12 @@ describe("the activity due notice", () => {
       expect(content?.href).toBe("/e/activities/rec_abc");
       expect(content?.title).toBe(stage === "overdue" ? "Activity overdue" : "Activity due today");
     }
-    expect(automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.activityDue, "due_today:rec:abc:x", () => null)).toBeNull();
+    expect(
+      automationNoticeContent(
+        AUTOMATION_NOTICE_TEMPLATES.activityDue,
+        "due_today:rec:abc:x",
+        () => null,
+      ),
+    ).toBeNull();
   });
 });

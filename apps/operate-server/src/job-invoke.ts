@@ -1,18 +1,26 @@
 import { invokeRoleRefusal, planUserInvokedJobRuns, type JobDeclaration } from "@crossengin/jobs";
 import type { PgConnection } from "@crossengin/kernel-pg";
-import type { JobInvocationOutcome, JobInvocationRequest, JobInvoker } from "@crossengin/operate-runtime";
+import type {
+  JobInvocationOutcome,
+  JobInvocationRequest,
+  JobInvoker,
+} from "@crossengin/operate-runtime";
 import { deterministicRunId, enqueueUserInvokedJob } from "@crossengin/workflow-runtime-pg";
 
 /**
  * Parses repeatable `action:role` specs into a per-action role map (`{action → {role, …}}`). An
  * action may repeat to accumulate roles. A spec without a non-empty action and role throws.
  */
-export function buildActionRoleMap(specs: readonly string[]): ReadonlyMap<string, ReadonlySet<string>> {
+export function buildActionRoleMap(
+  specs: readonly string[],
+): ReadonlyMap<string, ReadonlySet<string>> {
   const map = new Map<string, Set<string>>();
   for (const spec of specs) {
     const idx = spec.indexOf(":");
     if (idx <= 0 || idx === spec.length - 1) {
-      throw new Error(`invalid job-invoke action role spec: ${JSON.stringify(spec)} (expected action:role)`);
+      throw new Error(
+        `invalid job-invoke action role spec: ${JSON.stringify(spec)} (expected action:role)`,
+      );
     }
     const action = spec.slice(0, idx);
     const role = spec.slice(idx + 1);
@@ -81,7 +89,9 @@ export class PostgresJobInvoker implements JobInvoker {
   constructor(
     private readonly conn: PgConnection,
     /** Fixed, or asked per invoking tenant (ADR-0541): a company's served manifest decides its jobs. */
-    private readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
+    private readonly jobs:
+      | readonly JobDeclaration[]
+      | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
     private readonly options: PostgresJobInvokerOptions,
   ) {}
 
@@ -108,7 +118,12 @@ export class PostgresJobInvoker implements JobInvoker {
         jobs.filter((j) => matchedIds.has(j.id)),
         request.callerRoles,
       );
-      if (refusal !== null) return { kind: "role_required", jobIds: refusal.jobIds, requiredRoles: refusal.requiredRoles };
+      if (refusal !== null)
+        return {
+          kind: "role_required",
+          jobIds: refusal.jobIds,
+          requiredRoles: refusal.requiredRoles,
+        };
     }
     const servedPlan = matching.filter((p) => served.has(p.jobId));
     const unservedJobIds = matching.filter((p) => !served.has(p.jobId)).map((p) => p.jobId);

@@ -379,7 +379,7 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "superseded",
     owner: "api-gateway",
     supersededBy: ["meta.gateway_idempotency_records"],
-    note: "packages/api-gateway-pg/src/idempotency-store.ts binds `TABLE = \"gateway_idempotency_records\"`, whose key is `(tenant_id, operation_id, idempotency_key)`; this table keys on `(tenant_id, method, path)`, which cannot distinguish two operations on one path.",
+    note: 'packages/api-gateway-pg/src/idempotency-store.ts binds `TABLE = "gateway_idempotency_records"`, whose key is `(tenant_id, operation_id, idempotency_key)`; this table keys on `(tenant_id, method, path)`, which cannot distinguish two operations on one path.',
   },
   {
     table: "meta.failover_records",
@@ -557,7 +557,8 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     table: "meta.billing_events",
     reason: "unwritten_table",
     owner: "billing",
-    consequence: "The billing engine's operational log is empty, so a rating or close is not replayable.",
+    consequence:
+      "The billing engine's operational log is empty, so a rating or close is not replayable.",
     note: "In DELIBERATELY_ERASED_BILLING_TABLES with a stated Art 5(1)(c) reason, beside a live billing store.",
   },
   {
@@ -647,16 +648,14 @@ export const STORELESS_TABLES: readonly StorelessDeclaration[] = Object.freeze([
     reason: "superseded",
     owner: "sso",
     supersededBy: ["meta.scim_connections"],
-    note:
-      "ADR-0575's provisioning stores a company's token digest and default role in meta.scim_connections. This Phase-1 shape cannot serve it: `provider_id` is NOT NULL and references meta.sso_providers, which nothing writes (OIDC sign-in uses meta.tenant_oidc_providers, ADR-0490), so a company could not provision without a provider row nobody creates; and `created_by`/`revoked_by` reference meta.users RESTRICT, ADR-0335's actor class.",
+    note: "ADR-0575's provisioning stores a company's token digest and default role in meta.scim_connections. This Phase-1 shape cannot serve it: `provider_id` is NOT NULL and references meta.sso_providers, which nothing writes (OIDC sign-in uses meta.tenant_oidc_providers, ADR-0490), so a company could not provision without a provider row nobody creates; and `created_by`/`revoked_by` reference meta.users RESTRICT, ADR-0335's actor class.",
   },
   {
     table: "meta.scim_provisioning",
     reason: "superseded",
     owner: "sso",
     supersededBy: ["meta.scim_users", "meta.audit_log"],
-    note:
-      "ADR-0575 records the provider's link to each member in meta.scim_users and every provisioning write as a meta.audit_log row at the company's scope; this per-request log references both unwritten SSO tables through NOT NULL keys, so it could not be written without them.",
+    note: "ADR-0575 records the provider's link to each member in meta.scim_users and every provisioning write as a meta.audit_log row at the company's scope; this per-request log references both unwritten SSO tables through NOT NULL keys, so it could not be written without them.",
   },
   {
     table: "meta.ml_consent",

@@ -1,13 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { parseXml, validatePintAeDocument, verifyZatcaStamp, decodeZatcaQr } from "@crossengin/einvoicing";
+import {
+  parseXml,
+  validatePintAeDocument,
+  verifyZatcaStamp,
+  decodeZatcaQr,
+} from "@crossengin/einvoicing";
 import type { TenantSettings } from "@crossengin/operate-runtime";
 
 import type { FetchLike } from "./einvoice-clients.js";
-import { startFakeAsp, startFakeZatca, type FakeAspState, type FakeZatcaState, type RunningFake } from "./einvoice-fakes.js";
+import {
+  startFakeAsp,
+  startFakeZatca,
+  type FakeAspState,
+  type FakeZatcaState,
+  type RunningFake,
+} from "./einvoice-fakes.js";
 import { EinvoiceRefused } from "./einvoice-mapping.js";
 import { openEinvoiceSecret } from "./einvoice-model.js";
-import { complianceSamples, EinvoiceService, qrModuleRows, ZATCA_REPORTING_WINDOW_MS } from "./einvoice-service.js";
+import {
+  complianceSamples,
+  EinvoiceService,
+  qrModuleRows,
+  ZATCA_REPORTING_WINDOW_MS,
+} from "./einvoice-service.js";
 import { InMemoryEinvoiceStore } from "./test-einvoice-store.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
@@ -59,8 +75,30 @@ function invoice(id: string, extra: Record<string, unknown> = {}): Record<string
 }
 
 const LINES = [
-  { id: "l1", invoice_id: "x", position: 1, description: "Widget", quantity: "2", unit_price: "50.0000", tax_rate_pct: "15.00", line_total: "100.00", item_type: "goods", classification_code: "84713000" },
-  { id: "l2", invoice_id: "x", position: 2, description: "Support", quantity: "1", unit_price: "100.0000", tax_rate_pct: "15.00", line_total: "100.00", item_type: "services", classification_code: "998313" },
+  {
+    id: "l1",
+    invoice_id: "x",
+    position: 1,
+    description: "Widget",
+    quantity: "2",
+    unit_price: "50.0000",
+    tax_rate_pct: "15.00",
+    line_total: "100.00",
+    item_type: "goods",
+    classification_code: "84713000",
+  },
+  {
+    id: "l2",
+    invoice_id: "x",
+    position: 2,
+    description: "Support",
+    quantity: "1",
+    unit_price: "100.0000",
+    tax_rate_pct: "15.00",
+    line_total: "100.00",
+    item_type: "services",
+    classification_code: "998313",
+  },
 ];
 
 const B2B_ACCOUNT = {
@@ -75,7 +113,15 @@ const B2B_ACCOUNT = {
   country: "SA",
 };
 
-const AE_ACCOUNT = { id: "acc2", name: "Buyer Trading LLC", vat_number: "100000000100003", street: "Corniche", city: "Abu Dhabi", emirate: "AUH", country: "AE" };
+const AE_ACCOUNT = {
+  id: "acc2",
+  name: "Buyer Trading LLC",
+  vat_number: "100000000100003",
+  street: "Corniche",
+  city: "Abu Dhabi",
+  emirate: "AUH",
+  country: "AE",
+};
 
 const csr = {
   commonName: "EGS-1",
@@ -97,7 +143,12 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     zatca = await startFakeZatca();
     asp = await startFakeAsp();
     store = new InMemoryEinvoiceStore();
-    service = new EinvoiceService({ store, secret: SECRET, fetch: fetchLike, onRejected: (d) => rejected.push(d.documentId) });
+    service = new EinvoiceService({
+      store,
+      secret: SECRET,
+      fetch: fetchLike,
+      onRejected: (d) => rejected.push(d.documentId),
+    });
   });
   afterAll(async () => {
     await zatca.close();
@@ -106,12 +157,25 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
 
   it("lists the six compliance samples for a standard-and-simplified unit", () => {
     expect(complianceSamples("1100")).toHaveLength(6);
-    expect(complianceSamples("0100").map((s) => s.kind)).toEqual(["simplified", "simplified", "simplified"]);
+    expect(complianceSamples("0100").map((s) => s.kind)).toEqual([
+      "simplified",
+      "simplified",
+      "simplified",
+    ]);
   });
 
   it("refuses a wrong OTP and leaves the unit onboarding", async () => {
     await expect(
-      service.onboardZatcaUnit({ tenantId: TENANT, unitId: "egs-1", environment: "sandbox", endpoint: zatca.url, otp: "000000", settings: SA_SETTINGS, csr, createdBy: null }),
+      service.onboardZatcaUnit({
+        tenantId: TENANT,
+        unitId: "egs-1",
+        environment: "sandbox",
+        endpoint: zatca.url,
+        otp: "000000",
+        settings: SA_SETTINGS,
+        csr,
+        createdBy: null,
+      }),
     ).rejects.toThrow(/Invalid-OTP/);
     expect((await store.getUnit(TENANT, "egs-1"))?.status).toBe("onboarding");
   });
@@ -130,9 +194,13 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     expect(out.unit.status).toBe("active");
     expect(out.checks.map((c) => c.result)).toEqual(Array(6).fill("accepted"));
     expect(out.unit.privateKeySealed).not.toContain("PRIVATE");
-    expect(openEinvoiceSecret(SECRET, TENANT, "egs-1", "private_key", out.unit.privateKeySealed!)).toContain("BEGIN EC PRIVATE KEY");
+    expect(
+      openEinvoiceSecret(SECRET, TENANT, "egs-1", "private_key", out.unit.privateKeySealed!),
+    ).toContain("BEGIN EC PRIVATE KEY");
     // Sealed under its own field: the private key's ciphertext does not open as the token.
-    expect(() => openEinvoiceSecret(SECRET, TENANT, "egs-1", "production_token", out.unit.privateKeySealed!)).toThrow(/does not open/);
+    expect(() =>
+      openEinvoiceSecret(SECRET, TENANT, "egs-1", "production_token", out.unit.privateKeySealed!),
+    ).toThrow(/does not open/);
     expect(out.unit.lastIcv).toBe(0);
   });
 
@@ -140,7 +208,15 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     const doc = await service.issue({
       tenantId: TENANT,
       sourceId: "inv1",
-      records: { invoice: invoice("inv1"), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T09:00:00Z") },
+      records: {
+        invoice: invoice("inv1"),
+        lines: LINES,
+        account: B2B_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: SA_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
       createdBy: "u1",
     });
     expect(doc.documentKind).toBe("zatca_standard");
@@ -161,7 +237,15 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
     const doc = await service.issue({
       tenantId: TENANT,
       sourceId: "inv2",
-      records: { invoice: invoice("inv2"), lines: LINES, account: { id: "acc3", name: "Walk-in" }, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at },
+      records: {
+        invoice: invoice("inv2"),
+        lines: LINES,
+        account: { id: "acc3", name: "Walk-in" },
+        taxCodes: new Map(),
+        original: null,
+        settings: SA_SETTINGS,
+        at,
+      },
       createdBy: null,
     });
     expect(doc.documentKind).toBe("zatca_simplified");
@@ -171,23 +255,45 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
   });
 
   it("records a rejection with the authority's messages and tells the administrators, and the chain keeps the link", async () => {
-    await fetch(`${zatca.url}/__control`, { method: "POST", body: JSON.stringify({ clearance: "reject" }) });
+    await fetch(`${zatca.url}/__control`, {
+      method: "POST",
+      body: JSON.stringify({ clearance: "reject" }),
+    });
     const doc = await service.issue({
       tenantId: TENANT,
       sourceId: "inv3",
-      records: { invoice: invoice("inv3"), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T11:00:00Z") },
+      records: {
+        invoice: invoice("inv3"),
+        lines: LINES,
+        account: B2B_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: SA_SETTINGS,
+        at: new Date("2026-12-16T11:00:00Z"),
+      },
       createdBy: null,
     });
     const out = await service.submit(doc);
     expect(out.status).toBe("rejected");
     expect(out.messages.some((m) => m.code === "BR-KSA-FAKE" && m.level === "error")).toBe(true);
     expect(rejected).toContain(doc.documentId);
-    await fetch(`${zatca.url}/__control`, { method: "POST", body: JSON.stringify({ clearance: "ok" }) });
+    await fetch(`${zatca.url}/__control`, {
+      method: "POST",
+      body: JSON.stringify({ clearance: "ok" }),
+    });
     // Re-issuing the invoice is a new document on the next link.
     const again = await service.issue({
       tenantId: TENANT,
       sourceId: "inv3",
-      records: { invoice: invoice("inv3"), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T11:05:00Z") },
+      records: {
+        invoice: invoice("inv3"),
+        lines: LINES,
+        account: B2B_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: SA_SETTINGS,
+        at: new Date("2026-12-16T11:05:00Z"),
+      },
       createdBy: null,
     });
     expect(again.icv).toBe((doc.icv ?? 0) + 1);
@@ -196,17 +302,31 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
   });
 
   it("leaves a document pending while ZATCA is down and resubmits it unchanged", async () => {
-    await fetch(`${zatca.url}/__control`, { method: "POST", body: JSON.stringify({ reporting: "down" }) });
+    await fetch(`${zatca.url}/__control`, {
+      method: "POST",
+      body: JSON.stringify({ reporting: "down" }),
+    });
     const doc = await service.issue({
       tenantId: TENANT,
       sourceId: "inv4",
-      records: { invoice: invoice("inv4"), lines: LINES, account: { id: "acc3", name: "Walk-in" }, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T12:00:00Z") },
+      records: {
+        invoice: invoice("inv4"),
+        lines: LINES,
+        account: { id: "acc3", name: "Walk-in" },
+        taxCodes: new Map(),
+        original: null,
+        settings: SA_SETTINGS,
+        at: new Date("2026-12-16T12:00:00Z"),
+      },
       createdBy: null,
     });
     const first = await service.submit(doc);
     expect(first.status).toBe("pending");
     expect(first.lastFailure).toBe("authority_http_503");
-    await fetch(`${zatca.url}/__control`, { method: "POST", body: JSON.stringify({ reporting: "ok" }) });
+    await fetch(`${zatca.url}/__control`, {
+      method: "POST",
+      body: JSON.stringify({ reporting: "ok" }),
+    });
     const run = await service.submitPending(TENANT);
     expect(run.byStatus["reported"]).toBe(1);
     const after = await store.documentById(TENANT, doc.documentId);
@@ -221,12 +341,22 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
         service.issue({
           tenantId: TENANT,
           sourceId: `conc${i.toString()}`,
-          records: { invoice: invoice(`conc${i.toString()}`), lines: LINES, account: { id: "acc3", name: "Walk-in" }, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T13:00:00Z") },
+          records: {
+            invoice: invoice(`conc${i.toString()}`),
+            lines: LINES,
+            account: { id: "acc3", name: "Walk-in" },
+            taxCodes: new Map(),
+            original: null,
+            settings: SA_SETTINGS,
+            at: new Date("2026-12-16T13:00:00Z"),
+          },
           createdBy: null,
         }),
       ),
     );
-    expect(docs.map((d) => d.icv).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(Array.from({ length: 8 }, (_, i) => before + i + 1));
+    expect(docs.map((d) => d.icv).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual(
+      Array.from({ length: 8 }, (_, i) => before + i + 1),
+    );
     // Submit in chain order (the job's oldest-first order), then the fake has seen one unbroken chain.
     const ordered = [...docs].sort((a, b) => (a.icv ?? 0) - (b.icv ?? 0));
     for (const d of ordered) expect((await service.submit(d)).status).toBe("reported");
@@ -239,7 +369,15 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       service.issue({
         tenantId: TENANT,
         sourceId: "bad",
-        records: { invoice: invoice("bad", { total: "231.00" }), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date("2026-12-16T14:00:00Z") },
+        records: {
+          invoice: invoice("bad", { total: "231.00" }),
+          lines: LINES,
+          account: B2B_ACCOUNT,
+          taxCodes: new Map(),
+          original: null,
+          settings: SA_SETTINGS,
+          at: new Date("2026-12-16T14:00:00Z"),
+        },
         createdBy: null,
       }),
     ).rejects.toMatchObject({ code: "einvoice_totals_mismatch" });
@@ -251,7 +389,11 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       tenantId: TENANT,
       sourceId: "cn1",
       records: {
-        invoice: invoice("cn1", { document_type: "credit_note", credit_note_of: "inv1", notes: "Returned goods" }),
+        invoice: invoice("cn1", {
+          document_type: "credit_note",
+          credit_note_of: "inv1",
+          notes: "Returned goods",
+        }),
         lines: LINES,
         account: B2B_ACCOUNT,
         taxCodes: new Map(),
@@ -272,7 +414,15 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       service.issue({
         tenantId: TENANT,
         sourceId: "cn2",
-        records: { invoice: invoice("cn2", { document_type: "credit_note", credit_note_of: "inv1" }), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: invoice("inv1"), settings: SA_SETTINGS, at: new Date() },
+        records: {
+          invoice: invoice("cn2", { document_type: "credit_note", credit_note_of: "inv1" }),
+          lines: LINES,
+          account: B2B_ACCOUNT,
+          taxCodes: new Map(),
+          original: invoice("inv1"),
+          settings: SA_SETTINGS,
+          at: new Date(),
+        },
         createdBy: null,
       }),
     ).rejects.toBeInstanceOf(EinvoiceRefused);
@@ -280,18 +430,35 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
 
   it("sends a UAE invoice to the ASP, and a retry carries the same idempotency key", async () => {
     const T2 = "22222222-2222-4222-8222-222222222222";
-    await service.registerAspUnit({ tenantId: T2, unitId: "asp-1", environment: "sandbox", endpoint: asp.url, token: "fake-asp-token", createdBy: null });
+    await service.registerAspUnit({
+      tenantId: T2,
+      unitId: "asp-1",
+      environment: "sandbox",
+      endpoint: asp.url,
+      token: "fake-asp-token",
+      createdBy: null,
+    });
     await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "down" }) });
     const doc = await service.issue({
       tenantId: T2,
       sourceId: "ae1",
-      records: { invoice: invoice("ae1", { currency: "AED" }), lines: LINES, account: AE_ACCOUNT, taxCodes: new Map(), original: null, settings: AE_SETTINGS, at: new Date("2026-12-16T09:00:00Z") },
+      records: {
+        invoice: invoice("ae1", { currency: "AED" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
       createdBy: null,
     });
     expect(doc.documentKind).toBe("pint_ae");
     expect((await service.submit(doc)).status).toBe("pending");
     await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "ok" }) });
-    expect((await service.submit((await store.documentById(T2, doc.documentId))!)).status).toBe("accepted");
+    expect((await service.submit((await store.documentById(T2, doc.documentId))!)).status).toBe(
+      "accepted",
+    );
     expect(asp.state.received.filter((r) => r.status === 202)).toHaveLength(1);
   });
 
@@ -301,7 +468,10 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       tenantId: T2,
       sourceId: "ae-further",
       records: {
-        invoice: invoice("ae-further", { currency: "AED", notes: "Further charge on INV-2026-ae1: freight" }),
+        invoice: invoice("ae-further", {
+          currency: "AED",
+          notes: "Further charge on INV-2026-ae1: freight",
+        }),
         lines: LINES,
         account: AE_ACCOUNT,
         taxCodes: new Map(),
@@ -312,8 +482,12 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       createdBy: null,
     });
     expect(doc.documentType).toBe("invoice");
-    expect(doc.documentXml).toContain("<cbc:Note>Further charge on INV-2026-ae1: freight</cbc:Note>");
-    expect(doc.documentXml.indexOf("<cbc:InvoiceTypeCode>380<")).toBeLessThan(doc.documentXml.indexOf("<cbc:Note>"));
+    expect(doc.documentXml).toContain(
+      "<cbc:Note>Further charge on INV-2026-ae1: freight</cbc:Note>",
+    );
+    expect(doc.documentXml.indexOf("<cbc:InvoiceTypeCode>380<")).toBeLessThan(
+      doc.documentXml.indexOf("<cbc:Note>"),
+    );
     expect(validatePintAeDocument(parseXml(doc.documentXml))).toEqual([]);
   });
 
@@ -323,7 +497,11 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       tenantId: T2,
       sourceId: "ae-follow",
       records: {
-        invoice: invoice("ae-follow", { currency: "AED", preceding_invoice_id: "ae1", notes: "Freight" }),
+        invoice: invoice("ae-follow", {
+          currency: "AED",
+          preceding_invoice_id: "ae1",
+          notes: "Freight",
+        }),
         lines: LINES,
         account: AE_ACCOUNT,
         taxCodes: new Map(),
@@ -382,26 +560,44 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
         createdBy: null,
       });
     for (const state of ["draft", "void"]) {
-      await expect(follow(`ae-f-${state}`, invoice("p-draft", { currency: "AED", state })), state).rejects.toMatchObject({
+      await expect(
+        follow(`ae-f-${state}`, invoice("p-draft", { currency: "AED", state })),
+        state,
+      ).rejects.toMatchObject({
         code: "einvoice_preceding_invoice_not_issued",
         status: 409,
       });
     }
     // An invoice whose one e-invoice the ASP rejected.
-    await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "reject" }) });
+    await fetch(`${asp.url}/__control`, {
+      method: "POST",
+      body: JSON.stringify({ mode: "reject" }),
+    });
     const refused = await service.issue({
       tenantId: T2,
       sourceId: "ae-rej",
-      records: { invoice: invoice("ae-rej", { currency: "AED" }), lines: LINES, account: AE_ACCOUNT, taxCodes: new Map(), original: null, settings: AE_SETTINGS, at: new Date("2026-12-16T09:00:00Z") },
+      records: {
+        invoice: invoice("ae-rej", { currency: "AED" }),
+        lines: LINES,
+        account: AE_ACCOUNT,
+        taxCodes: new Map(),
+        original: null,
+        settings: AE_SETTINGS,
+        at: new Date("2026-12-16T09:00:00Z"),
+      },
       createdBy: null,
     });
     expect((await service.submit(refused)).status).toBe("rejected");
     await fetch(`${asp.url}/__control`, { method: "POST", body: JSON.stringify({ mode: "ok" }) });
-    await expect(follow("ae-f-rej", invoice("ae-rej", { currency: "AED", state: "sent" }))).rejects.toMatchObject({
+    await expect(
+      follow("ae-f-rej", invoice("ae-rej", { currency: "AED", state: "sent" })),
+    ).rejects.toMatchObject({
       code: "einvoice_preceding_invoice_not_issued",
     });
     // The same original with a document that stands is admitted.
-    expect((await follow("ae-f-ok", invoice("ae1", { currency: "AED", state: "sent" }))).documentXml).toContain("<cbc:ID>INV-2026-ae1</cbc:ID>");
+    expect(
+      (await follow("ae-f-ok", invoice("ae1", { currency: "AED", state: "sent" }))).documentXml,
+    ).toContain("<cbc:ID>INV-2026-ae1</cbc:ID>");
   });
 
   it("leaves a UAE credit note's reference to the invoice it credits alone, even a voided one", async () => {
@@ -412,7 +608,12 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       tenantId: T2,
       sourceId: "ae-cn",
       records: {
-        invoice: invoice("ae-cn", { currency: "AED", document_type: "credit_note", credit_note_of: "ae-void", notes: "Cancelled order" }),
+        invoice: invoice("ae-cn", {
+          currency: "AED",
+          document_type: "credit_note",
+          credit_note_of: "ae-void",
+          notes: "Cancelled order",
+        }),
         lines: LINES,
         account: AE_ACCOUNT,
         taxCodes: new Map(),
@@ -450,7 +651,15 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
       service.issue({
         tenantId: T2,
         sourceId: "ae2",
-        records: { invoice: invoice("ae2", { currency: "AED" }), lines: LINES.map((l) => ({ ...l, item_type: null })), account: AE_ACCOUNT, taxCodes: new Map(), original: null, settings: AE_SETTINGS, at: new Date() },
+        records: {
+          invoice: invoice("ae2", { currency: "AED" }),
+          lines: LINES.map((l) => ({ ...l, item_type: null })),
+          account: AE_ACCOUNT,
+          taxCodes: new Map(),
+          original: null,
+          settings: AE_SETTINGS,
+          at: new Date(),
+        },
         createdBy: null,
       }),
     ).rejects.toMatchObject({ code: "einvoice_line_classification_required" });
@@ -458,7 +667,20 @@ describe("e-invoicing against the local fake ZATCA and fake ASP (ADR-0530, ADR-0
 
   it("refuses to issue with no active unit", async () => {
     await expect(
-      service.issue({ tenantId: "33333333-3333-4333-8333-333333333333", sourceId: "x", records: { invoice: invoice("x"), lines: LINES, account: B2B_ACCOUNT, taxCodes: new Map(), original: null, settings: SA_SETTINGS, at: new Date() }, createdBy: null }),
+      service.issue({
+        tenantId: "33333333-3333-4333-8333-333333333333",
+        sourceId: "x",
+        records: {
+          invoice: invoice("x"),
+          lines: LINES,
+          account: B2B_ACCOUNT,
+          taxCodes: new Map(),
+          original: null,
+          settings: SA_SETTINGS,
+          at: new Date(),
+        },
+        createdBy: null,
+      }),
     ).rejects.toMatchObject({ code: "einvoice_unit_absent" });
   });
 });

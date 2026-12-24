@@ -56,7 +56,7 @@ const MICRO_PER_PENNY = 100n;
 
 function floorDiv(a: bigint, b: bigint): bigint {
   const q = a / b;
-  return (a % b !== 0n && (a < 0n) !== (b < 0n)) ? q - 1n : q;
+  return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
 }
 
 function ceilDiv(a: bigint, b: bigint): bigint {
@@ -73,7 +73,8 @@ function divisorFor(unit: PayePeriodUnit): bigint {
  * remainder of 1..500 calculated as `ceil((remainder × £10 + £9) / divisor)`.
  */
 export function periodOnePayAdjustmentPence(codeNumber: number, unit: PayePeriodUnit): number {
-  if (!Number.isSafeInteger(codeNumber) || codeNumber < 0) throw new RangeError("code number must be a non-negative integer");
+  if (!Number.isSafeInteger(codeNumber) || codeNumber < 0)
+    throw new RangeError("code number must be a non-negative integer");
   if (codeNumber === 0) return 0;
   const quotient = Math.floor((codeNumber - 1) / 500);
   const remainder = ((codeNumber - 1) % 500) + 1;
@@ -104,14 +105,23 @@ export function cumulativeAnnualTaxPence(schedule: PayeBandSchedule): number[] {
 }
 
 /** Tax due on taxable pay `un` (pence, before rounding) for table number n (spec 4.4). */
-export function taxDueToDatePence(unPence: number, schedule: PayeBandSchedule, unit: PayePeriodUnit, n: number): number {
+export function taxDueToDatePence(
+  unPence: number,
+  schedule: PayeBandSchedule,
+  unit: PayePeriodUnit,
+  n: number,
+): number {
   if (unPence <= 0) return 0;
   const un = BigInt(unPence);
   const divisor = divisorFor(unit);
   const nn = BigInt(n);
-  const thresholdsMicro = schedule.cumulativeBandwidthsPounds.map((c) => floorDiv(BigInt(c) * MICRO_PER_POUND * nn, divisor));
+  const thresholdsMicro = schedule.cumulativeBandwidthsPounds.map((c) =>
+    floorDiv(BigInt(c) * MICRO_PER_POUND * nn, divisor),
+  );
   const cvaluesPence = thresholdsMicro.map((c) => ceilDiv(c, MICRO_PER_POUND) * 100n);
-  const thresholdTaxMicro = cumulativeAnnualTaxMicro(schedule).map((k) => floorDiv(k * nn, divisor));
+  const thresholdTaxMicro = cumulativeAnnualTaxMicro(schedule).map((k) =>
+    floorDiv(k * nn, divisor),
+  );
   // Income tests: the first j (1-based) with Un <= Cvalue j picks Tax Formula j; else the last formula.
   let formula = schedule.ratesBp.length;
   for (let j = 0; j < cvaluesPence.length; j += 1) {

@@ -191,7 +191,12 @@ describe("constants", () => {
   });
 
   it("names the four baselines a diff can have been taken against", () => {
-    expect(DIFF_BASELINES).toEqual(["active_manifest", "deployment_manifest", "unreadable", "none"]);
+    expect(DIFF_BASELINES).toEqual([
+      "active_manifest",
+      "deployment_manifest",
+      "unreadable",
+      "none",
+    ]);
   });
 });
 
@@ -238,7 +243,10 @@ describe("unchanged manifests", () => {
       meta: { name: "Minimal", slug: "generated/minimal", version: "0.1.0" },
       entities: [{ name: "Thing", fields: [{ name: "label", type: { kind: "text" } }] }],
     };
-    const view = diffManifests(minimal, JSON.parse(JSON.stringify(minimal)) as Record<string, unknown>);
+    const view = diffManifests(
+      minimal,
+      JSON.parse(JSON.stringify(minimal)) as Record<string, unknown>,
+    );
     expect(view.comparable).toBe(true);
     expect(view.impact).toBe("none");
   });
@@ -579,7 +587,9 @@ describe("permissions", () => {
 
   it("treats a widened field-level update grant as breaking", () => {
     const next = base();
-    permissions(next, "Customer")["fields"] = { contact_email: { update: { roles: ["app_user"] } } };
+    permissions(next, "Customer")["fields"] = {
+      contact_email: { update: { roles: ["app_user"] } },
+    };
     const view = diffManifests(base(), next);
     expect(permissionChange(view, "Customer", "fields.contact_email.update").granted).toEqual([
       "app_user",
@@ -592,7 +602,9 @@ describe("permissions", () => {
     // a value already knows it, so widening who may *set* a field discloses nothing, while widening
     // who may *change* one lets a value be destroyed by someone who cannot read it.
     const next = base();
-    permissions(next, "Customer")["fields"] = { contact_email: { create: { roles: ["app_user"] } } };
+    permissions(next, "Customer")["fields"] = {
+      contact_email: { create: { roles: ["app_user"] } },
+    };
     const view = diffManifests(base(), next);
     expect(permissionChange(view, "Customer", "fields.contact_email.create").granted).toEqual([
       "app_user",
@@ -628,7 +640,9 @@ describe("permissions", () => {
     // inherited `update` grant twice and a declared `create` grant not at all. A field declaring
     // only `update` must therefore produce exactly one change, named `.update`.
     const next = base();
-    permissions(next, "Customer")["fields"] = { contact_email: { update: { roles: ["app_user"] } } };
+    permissions(next, "Customer")["fields"] = {
+      contact_email: { update: { roles: ["app_user"] } },
+    };
     const view = diffManifests(base(), next);
     const operations = view.permissionChanges
       .filter((change) => change.operation.startsWith("fields."))
@@ -826,11 +840,7 @@ describe("ordering and counts", () => {
     expect(impacts).toEqual([...impacts].sort((a, b) => (a === b ? 0 : a === "breaking" ? -1 : 1)));
     expect(impacts[0]).toBe("breaking");
     expect(view.impact).toBe("breaking");
-    expect(codes(view)).toEqual([
-      "field_removed",
-      "classification_raised",
-      "permission_granted",
-    ]);
+    expect(codes(view)).toEqual(["field_removed", "classification_raised", "permission_granted"]);
   });
 
   it("counts added, removed, modified entities and warnings", () => {
@@ -902,7 +912,12 @@ describe("changes the kernel diff refuses", () => {
       m["traits"] = [
         {
           name: "referenced",
-          fields: [{ name: "ref_code", type: kind === "text" ? { kind: "text", maxLength: 40 } : { kind } }],
+          fields: [
+            {
+              name: "ref_code",
+              type: kind === "text" ? { kind: "text", maxLength: 40 } : { kind },
+            },
+          ],
         },
       ];
       (entity(m, "Customer")["traits"] as string[]).push("referenced");
@@ -922,7 +937,9 @@ describe("changes the kernel diff refuses", () => {
   it("reports a trait field removed on the fallback path by its field name", () => {
     const active = base();
     field(active, "WorkOrder", "title")["type"] = { kind: "enum", values: ["a", "b"] };
-    active["traits"] = [{ name: "referenced", fields: [{ name: "ref_code", type: { kind: "text" } }] }];
+    active["traits"] = [
+      { name: "referenced", fields: [{ name: "ref_code", type: { kind: "text" } }] },
+    ];
     (entity(active, "Customer")["traits"] as string[]).push("referenced");
     const next = base();
     field(next, "WorkOrder", "title")["type"] = { kind: "enum", values: ["a", "b", "c"] };
@@ -976,9 +993,9 @@ function sectionChange(view: ManifestDiffView, section: ManifestSectionName): Se
 
 describe("the section census", () => {
   it("names no section for an identical pair", () => {
-    expect(diffManifests(baseWithUnreadSections(), baseWithUnreadSections()).sectionChanges).toEqual(
-      [],
-    );
+    expect(
+      diffManifests(baseWithUnreadSections(), baseWithUnreadSections()).sectionChanges,
+    ).toEqual([]);
   });
 
   it("reports a removed job as breaking, which no detail layer can see", () => {
@@ -1186,7 +1203,9 @@ describe("SECTION_DETAIL_LAYER", () => {
     const covered = MANIFEST_SECTION_NAMES.filter(
       (section) => SECTION_DETAIL_LAYER[section] !== null,
     );
-    expect([...covered].sort()).toEqual(COVERED_SECTION_PROBES.map((probe) => probe.section).sort());
+    expect([...covered].sort()).toEqual(
+      COVERED_SECTION_PROBES.map((probe) => probe.section).sort(),
+    );
   });
 
   it("counts what its layer reported for every section it covers", () => {
@@ -1318,7 +1337,10 @@ describe("the two detail layers that used to be silent", () => {
 
   it("names an obligation removed, which widens the grant to every holder of the role", () => {
     const active = base();
-    permissions(active, "Customer")["read"] = { roles: ["app_admin", "app_user"], abac: "own_rows" };
+    permissions(active, "Customer")["read"] = {
+      roles: ["app_admin", "app_user"],
+      abac: "own_rows",
+    };
     const view = diffManifests(active, base());
     expect(view.obligationChanges).toEqual([
       { entity: "Customer", operation: "read", from: "own_rows", to: null },
@@ -1346,7 +1368,9 @@ describe("the two detail layers that used to be silent", () => {
       inherits: ["app_admin"],
     };
     const lost = diffManifests(active, base());
-    expect(lost.roleChanges).toEqual([{ role: "app_user", inheritsGained: [], inheritsLost: ["app_admin"] }]);
+    expect(lost.roleChanges).toEqual([
+      { role: "app_user", inheritsGained: [], inheritsLost: ["app_admin"] },
+    ]);
     expect(layerCount(lost, "roles")).toBe(1);
     expect(lost.warnings.find((w) => w.code === "role_inherits_changed")?.message).toContain(
       "no longer inherits app_admin",
@@ -1354,9 +1378,13 @@ describe("the two detail layers that used to be silent", () => {
     expect(lost.impact).toBe("breaking");
 
     const gained = diffManifests(base(), active);
-    expect(gained.roleChanges).toEqual([{ role: "app_user", inheritsGained: ["app_admin"], inheritsLost: [] }]);
+    expect(gained.roleChanges).toEqual([
+      { role: "app_user", inheritsGained: ["app_admin"], inheritsLost: [] },
+    ]);
     // Gaining a parent is an escalation as wide as that parent's grants, delete included.
-    expect(gained.warnings.find((w) => w.code === "role_inherits_changed")?.impact).toBe("breaking");
+    expect(gained.warnings.find((w) => w.code === "role_inherits_changed")?.impact).toBe(
+      "breaking",
+    );
   });
 });
 
@@ -1456,9 +1484,10 @@ describe("a silent layer is not a verdict", () => {
       // that section saw nothing.
       expect(view.comparable, "the mutated manifest must still parse").toBe(true);
       expect(sectionChange(view, probe.section).mayWithhold).toBe(true);
-      expect(layerCount(view, probe.section), "the layer must be silent for this to be the case").toBe(
-        0,
-      );
+      expect(
+        layerCount(view, probe.section),
+        "the layer must be silent for this to be the case",
+      ).toBe(0);
 
       expect(view.impact).toBe("breaking");
       // And no detail layer produced a warning either, so `breaking` here is the census's verdict
@@ -1504,7 +1533,9 @@ describe("a dataSubject marker (ADR-0488)", () => {
     expect(view.comparable).toBe(true);
     expect(view.impact).toBe("additive");
     expect(codes(view)).toContain("data_subject_changed");
-    expect(view.warnings.find((w) => w.code === "data_subject_changed")?.message).toContain("can now find a person");
+    expect(view.warnings.find((w) => w.code === "data_subject_changed")?.message).toContain(
+      "can now find a person",
+    );
     expect(fieldChange(view, "Customer", "contact_email")).toEqual({
       entity: "Customer",
       field: "contact_email",

@@ -1,7 +1,4 @@
-import {
-  findActiveSuppression,
-  NOTIFICATION_CHANNELS,
-} from "@crossengin/notifications";
+import { findActiveSuppression, NOTIFICATION_CHANNELS } from "@crossengin/notifications";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -51,10 +48,7 @@ const NOW_SECONDS = Math.floor(NOW.getTime() / 1000);
 
 const OPTIONS: BounceWebhookOptions = { secretBytes: TEST_WEBHOOK_SECRET };
 
-function signed(
-  body: string,
-  overrides: Partial<BounceWebhookRequest> = {},
-): BounceWebhookRequest {
+function signed(body: string, overrides: Partial<BounceWebhookRequest> = {}): BounceWebhookRequest {
   return {
     source: "ses",
     tenantId: TEST_TENANT_ID,
@@ -132,10 +126,7 @@ describe("the signature gate", () => {
     const body = sesBounceEvent({});
     const stale = NOW_SECONDS - DEFAULT_BOUNCE_TOLERANCE_SECONDS - 1;
     expectRefusal(
-      handleBounceWebhook(
-        { ...signed(body), signatureHeader: signBody(body, stale) },
-        OPTIONS,
-      ),
+      handleBounceWebhook({ ...signed(body), signatureHeader: signBody(body, stale) }, OPTIONS),
       "timestamp_outside_tolerance",
     );
   });
@@ -144,10 +135,7 @@ describe("the signature gate", () => {
     const body = sesBounceEvent({});
     const ahead = NOW_SECONDS + DEFAULT_BOUNCE_TOLERANCE_SECONDS + 1;
     expectRefusal(
-      handleBounceWebhook(
-        { ...signed(body), signatureHeader: signBody(body, ahead) },
-        OPTIONS,
-      ),
+      handleBounceWebhook({ ...signed(body), signatureHeader: signBody(body, ahead) }, OPTIONS),
       "timestamp_outside_tolerance",
     );
   });
@@ -156,10 +144,8 @@ describe("the signature gate", () => {
     const body = sesBounceEvent({});
     const edge = NOW_SECONDS - DEFAULT_BOUNCE_TOLERANCE_SECONDS;
     expect(
-      handleBounceWebhook(
-        { ...signed(body), signatureHeader: signBody(body, edge) },
-        OPTIONS,
-      ).accepted,
+      handleBounceWebhook({ ...signed(body), signatureHeader: signBody(body, edge) }, OPTIONS)
+        .accepted,
     ).toBe(true);
     expectRefusal(
       handleBounceWebhook(
@@ -176,10 +162,7 @@ describe("the signature gate", () => {
 
   it("never plans a suppression from any refusal", () => {
     const body = sesBounceEvent({});
-    const result = handleBounceWebhook(
-      { ...signed(body), signatureHeader: "garbage" },
-      OPTIONS,
-    );
+    const result = handleBounceWebhook({ ...signed(body), signatureHeader: "garbage" }, OPTIONS);
     expect(result.accepted).toBe(false);
     expect(Object.keys(result)).not.toContain("suppressions");
   });
@@ -294,7 +277,6 @@ describe("SES payload recognition", () => {
       expectRefusal(handleBounceWebhook(signed(body), OPTIONS), "event_not_suppressible");
     }
   });
-
 });
 
 describe("Twilio status callbacks", () => {
@@ -377,10 +359,7 @@ describe("Twilio status callbacks", () => {
   });
 
   it("refuses a callback carrying no destination", () => {
-    expectRefusal(
-      twilio({ MessageStatus: "failed", ErrorCode: "21211" }),
-      "recipient_missing",
-    );
+    expectRefusal(twilio({ MessageStatus: "failed", ErrorCode: "21211" }), "recipient_missing");
   });
 
   it("refuses a body that is not a status callback at all", () => {
@@ -426,10 +405,7 @@ describe("Twilio voice status callbacks", () => {
     options: BounceWebhookOptions = OPTIONS,
   ): BounceWebhookResult {
     const body = twilioStatusCallback(params);
-    return handleBounceWebhook(
-      signed(body, { source: "twilio_voice" }),
-      options,
-    );
+    return handleBounceWebhook(signed(body, { source: "twilio_voice" }), options);
   }
 
   /** A `failed` callback carrying one code, with everything else Twilio really sends. */
@@ -464,9 +440,7 @@ describe("Twilio voice status callbacks", () => {
     expect(result.event.channel).toBe("voice_call");
     expect(result.event.kind).toBe("voice_failure");
     expect(result.event.providerCode).toBe("21214");
-    expect(result.event.providerMessageId).toBe(
-      "CA0123456789abcdef0123456789abcdef",
-    );
+    expect(result.event.providerMessageId).toBe("CA0123456789abcdef0123456789abcdef");
     expect(result.suppressions).toHaveLength(1);
     const suppression = result.suppressions[0];
     expect(suppression?.channel).toBe("voice_call");
@@ -535,10 +509,7 @@ describe("Twilio voice status callbacks", () => {
   });
 
   it("holds the never-suppress set to exactly the two reachable-but-unanswered statuses", () => {
-    expect([...VOICE_NEVER_SUPPRESSIBLE_STATUSES].sort()).toEqual([
-      "busy",
-      "no-answer",
-    ]);
+    expect([...VOICE_NEVER_SUPPRESSIBLE_STATUSES].sort()).toEqual(["busy", "no-answer"]);
     // A tripwire on the sender, not a coupling: a status the sender decides is worth *retrying* is
     // by construction not evidence to suppress on, so one appearing there and not here is a bug.
     for (const status of Object.keys(TWILIO_CALL_RETRYABLE_STATUSES)) {
@@ -575,9 +546,7 @@ describe("Twilio voice status callbacks", () => {
   });
 
   it("suppresses on every permanent code in the table", () => {
-    for (const [code, reason] of Object.entries(
-      TWILIO_VOICE_SUPPRESSION_REASONS,
-    )) {
+    for (const [code, reason] of Object.entries(TWILIO_VOICE_SUPPRESSION_REASONS)) {
       const result = failedWith(code);
       expect(result.accepted).toBe(true);
       if (!result.accepted) continue;
@@ -611,12 +580,8 @@ describe("Twilio voice status callbacks", () => {
     }
     // SMS 21610 (replied STOP) has no voice analogue: inline TwiML cannot gather a keypress.
     expect(TWILIO_SUPPRESSION_REASONS["21610"]).toBe("unsubscribe");
-    expect(Object.values(TWILIO_VOICE_SUPPRESSION_REASONS)).not.toContain(
-      "unsubscribe",
-    );
-    expect(Object.values(TWILIO_VOICE_SUPPRESSION_REASONS)).not.toContain(
-      "spam_complaint",
-    );
+    expect(Object.values(TWILIO_VOICE_SUPPRESSION_REASONS)).not.toContain("unsubscribe");
+    expect(Object.values(TWILIO_VOICE_SUPPRESSION_REASONS)).not.toContain("spam_complaint");
   });
 
   it("refuses a failure whose code is in neither table", () => {
@@ -736,10 +701,7 @@ describe("Twilio voice status callbacks", () => {
   });
 
   it("refuses a body carrying no CallStatus", () => {
-    expectRefusal(
-      voice({ To: VOICE_NUMBER, CallSid: "CA1" }),
-      "payload_unrecognized",
-    );
+    expectRefusal(voice({ To: VOICE_NUMBER, CallSid: "CA1" }), "payload_unrecognized");
     expect(recognizeTwilioVoiceStatusCallback("").ok).toBe(false);
     expect(recognizeTwilioVoiceStatusCallback("garbage").ok).toBe(false);
   });
@@ -786,21 +748,12 @@ describe("Twilio voice status callbacks", () => {
     expect(result.reason).toContain("16 chars");
     expect(result.reason).not.toContain("ops@example.test");
     // A SIP or Client destination lands here too: no code in the table describes one.
-    expectRefusal(
-      failedWith("21214", { To: "client:alice" }),
-      "recipient_missing",
-    );
-    expectRefusal(
-      failedWith("21214", { To: "sip:alice@example.test" }),
-      "recipient_missing",
-    );
+    expectRefusal(failedWith("21214", { To: "client:alice" }), "recipient_missing");
+    expectRefusal(failedWith("21214", { To: "sip:alice@example.test" }), "recipient_missing");
   });
 
   it("refuses a destination longer than the column allows", () => {
-    expectRefusal(
-      failedWith("21214", { To: `+1${"5".repeat(600)}` }),
-      "recipient_missing",
-    );
+    expectRefusal(failedWith("21214", { To: `+1${"5".repeat(600)}` }), "recipient_missing");
   });
 
   it("carries the CallSid as the provider message id, and nothing else, into the note", () => {
@@ -870,9 +823,7 @@ describe("Twilio voice status callbacks", () => {
     expect(
       findActiveSuppression(result.suppressions, "voice_call", VOICE_NUMBER, NOW),
     ).not.toBeNull();
-    expect(
-      findActiveSuppression(result.suppressions, "sms", VOICE_NUMBER, NOW),
-    ).toBeNull();
+    expect(findActiveSuppression(result.suppressions, "sms", VOICE_NUMBER, NOW)).toBeNull();
     // And the two channels' ids differ, so neither row can stand in for the other.
     expect(result.suppressions[0]?.id).not.toBe(
       suppressionIdFor({
@@ -913,12 +864,8 @@ describe("planning a suppression", () => {
       reason: "hard_bounce" as const,
     };
     expect(suppressionIdFor(key)).toBe(suppressionIdFor(key));
-    expect(suppressionIdFor({ ...key, reason: "spam_complaint" })).not.toBe(
-      suppressionIdFor(key),
-    );
-    expect(suppressionIdFor({ ...key, channel: "sms" })).not.toBe(
-      suppressionIdFor(key),
-    );
+    expect(suppressionIdFor({ ...key, reason: "spam_complaint" })).not.toBe(suppressionIdFor(key));
+    expect(suppressionIdFor({ ...key, channel: "sms" })).not.toBe(suppressionIdFor(key));
   });
 
   it("plans the identical record for a replayed webhook", () => {
@@ -957,10 +904,7 @@ describe("planning a suppression", () => {
 
   it("refuses the whole webhook when a record cannot be built", () => {
     expectRefusal(
-      handleBounceWebhook(
-        signed(sesBounceEvent({}), { tenantId: "not-a-uuid" }),
-        OPTIONS,
-      ),
+      handleBounceWebhook(signed(sesBounceEvent({}), { tenantId: "not-a-uuid" }), OPTIONS),
       "invalid_suppression",
     );
   });
@@ -992,9 +936,7 @@ describe("planning a suppression", () => {
 describe("address normalization", () => {
   it("maps every channel to a rule", () => {
     for (const channel of NOTIFICATION_CHANNELS) {
-      expect(ADDRESS_NORMALIZATION_RULES).toContain(
-        CHANNEL_ADDRESS_NORMALIZATION[channel],
-      );
+      expect(ADDRESS_NORMALIZATION_RULES).toContain(CHANNEL_ADDRESS_NORMALIZATION[channel]);
     }
   });
 
@@ -1025,24 +967,20 @@ describe("address normalization", () => {
   it("never lengthens an address, so the column bound still holds", () => {
     for (const channel of NOTIFICATION_CHANNELS) {
       for (const sample of ["  A@B.test ", "+1 555 123 4567", "<x@y.test>"]) {
-        expect(
-          normalizeRecipientAddress(channel, sample).length,
-        ).toBeLessThanOrEqual(sample.length);
+        expect(normalizeRecipientAddress(channel, sample).length).toBeLessThanOrEqual(
+          sample.length,
+        );
       }
     }
   });
 
   describe("email", () => {
     it("folds case across the whole address", () => {
-      expect(normalizeEmailAddress("Bounced@Example.test")).toBe(
-        "bounced@example.test",
-      );
+      expect(normalizeEmailAddress("Bounced@Example.test")).toBe("bounced@example.test");
     });
 
     it("strips one surrounding pair of angle brackets", () => {
-      expect(normalizeEmailAddress(" <Gone@Example.test> ")).toBe(
-        "gone@example.test",
-      );
+      expect(normalizeEmailAddress(" <Gone@Example.test> ")).toBe("gone@example.test");
     });
 
     it("leaves a display form alone rather than parsing an address out of it", () => {
@@ -1050,9 +988,7 @@ describe("address normalization", () => {
     });
 
     it("keeps subaddressing, which would otherwise widen one bounce into many", () => {
-      expect(normalizeEmailAddress("Ops+Alerts@Example.test")).toBe(
-        "ops+alerts@example.test",
-      );
+      expect(normalizeEmailAddress("Ops+Alerts@Example.test")).toBe("ops+alerts@example.test");
       expect(normalizeEmailAddress("ops+alerts@example.test")).not.toBe(
         normalizeEmailAddress("ops@example.test"),
       );
@@ -1069,9 +1005,7 @@ describe("address normalization", () => {
     it("neither adds nor removes the leading plus", () => {
       expect(normalizePhoneAddress("15551234567")).toBe("15551234567");
       expect(normalizePhoneAddress("+15551234567")).toBe("+15551234567");
-      expect(normalizePhoneAddress("15551234567")).not.toBe(
-        normalizePhoneAddress("+15551234567"),
-      );
+      expect(normalizePhoneAddress("15551234567")).not.toBe(normalizePhoneAddress("+15551234567"));
     });
 
     it("leaves a value that is not a phone number untouched beyond trimming", () => {
@@ -1170,12 +1104,7 @@ describe("planSuppression normalizes before deriving the id", () => {
     // The event keeps the provider's verbatim claim; only the planned row is canonical.
     expect(result.event.addresses).toEqual(["Bounced@Example.test"]);
     expect(
-      findActiveSuppression(
-        result.suppressions,
-        "email",
-        "bounced@example.test",
-        NOW,
-      ),
+      findActiveSuppression(result.suppressions, "email", "bounced@example.test", NOW),
     ).not.toBeNull();
   });
 
@@ -1194,8 +1123,6 @@ describe("planSuppression normalizes before deriving the id", () => {
     );
     expect(result.accepted).toBe(true);
     if (!result.accepted) return;
-    expect(
-      findActiveSuppression(result.suppressions, "sms", "+15551234567", NOW),
-    ).not.toBeNull();
+    expect(findActiveSuppression(result.suppressions, "sms", "+15551234567", NOW)).not.toBeNull();
   });
 });

@@ -67,9 +67,9 @@ describe("CostAttributionRecordSchema", () => {
   });
 
   it("rejects tenant-attributable category without tenantId", () => {
-    expect(() =>
-      CostAttributionRecordSchema.parse({ ...base, tenantId: null }),
-    ).toThrow(/attribute to a tenant/);
+    expect(() => CostAttributionRecordSchema.parse({ ...base, tenantId: null })).toThrow(
+      /attribute to a tenant/,
+    );
   });
 
   it("accepts ai_training without tenantId (non-tenant-attributable)", () => {
@@ -86,9 +86,9 @@ describe("CostAttributionRecordSchema", () => {
   });
 
   it("rejects isEstimated without estimatedConfidence", () => {
-    expect(() =>
-      CostAttributionRecordSchema.parse({ ...base, isEstimated: true }),
-    ).toThrow(/estimatedConfidence/);
+    expect(() => CostAttributionRecordSchema.parse({ ...base, isEstimated: true })).toThrow(
+      /estimatedConfidence/,
+    );
   });
 
   it("rejects allocationMethod='estimated' without isEstimated=true", () => {
@@ -101,9 +101,9 @@ describe("CostAttributionRecordSchema", () => {
   });
 
   it("rejects non-zero cost with zero usage", () => {
-    expect(() =>
-      CostAttributionRecordSchema.parse({ ...base, usageQuantity: 0 }),
-    ).toThrow(/zero usage/);
+    expect(() => CostAttributionRecordSchema.parse({ ...base, usageQuantity: 0 })).toThrow(
+      /zero usage/,
+    );
   });
 
   it("rejects provider cost > 2x attributed cost", () => {
@@ -194,7 +194,11 @@ describe("COST_ENVIRONMENTS (ADR-0613)", () => {
   it("names, for every member, the vocabularies that declare it", () => {
     for (const env of COST_ENVIRONMENTS) {
       const expected =
-        deploy.has(env) && flags.has(env) ? "both" : deploy.has(env) ? "deployment" : "flag_evaluation";
+        deploy.has(env) && flags.has(env)
+          ? "both"
+          : deploy.has(env)
+            ? "deployment"
+            : "flag_evaluation";
       expect(COST_ENVIRONMENT_ORIGIN[env]).toBe(expected);
     }
   });

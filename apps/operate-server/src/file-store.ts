@@ -75,8 +75,10 @@ const COLUMNS =
 /** Parses a row, throwing on a value this binary cannot represent (ADR-0289). */
 function rowToFile(row: FileRow): StoredFile {
   const size = typeof row.size_bytes === "number" ? row.size_bytes : Number(row.size_bytes);
-  if (!Number.isSafeInteger(size) || size < 0) throw new Error("size_bytes is not a non-negative integer");
-  if (!(FILE_STATUSES as readonly string[]).includes(row.status)) throw new Error("status is not a file status");
+  if (!Number.isSafeInteger(size) || size < 0)
+    throw new Error("size_bytes is not a non-negative integer");
+  if (!(FILE_STATUSES as readonly string[]).includes(row.status))
+    throw new Error("status is not a file status");
   return {
     id: row.id,
     tenantId: row.tenant_id,

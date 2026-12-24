@@ -47,11 +47,15 @@ function* finalize(state: StreamState): Generator<CompletionChunk, void, void> {
   state.openToolIds.clear();
   yield {
     kind: "usage_final",
-    usage: normalizeUsage(state.model, {
-      prompt_tokens: state.promptTokens,
-      completion_tokens: state.completionTokens,
-      prompt_tokens_details: { cached_tokens: state.cachedTokens },
-    }, state.pricing),
+    usage: normalizeUsage(
+      state.model,
+      {
+        prompt_tokens: state.promptTokens,
+        completion_tokens: state.completionTokens,
+        prompt_tokens_details: { cached_tokens: state.cachedTokens },
+      },
+      state.pricing,
+    ),
   };
 }
 
@@ -123,9 +127,10 @@ function* handleDelta(
     const index = typeof tc["index"] === "number" ? (tc["index"] as number) : null;
     if (index === null) continue;
     const fn = tc["function"];
-    const fnObj = fn !== null && typeof fn === "object" && !Array.isArray(fn)
-      ? (fn as Record<string, unknown>)
-      : {};
+    const fnObj =
+      fn !== null && typeof fn === "object" && !Array.isArray(fn)
+        ? (fn as Record<string, unknown>)
+        : {};
     if (!state.toolIdsByIndex.has(index)) {
       const id = typeof tc["id"] === "string" ? (tc["id"] as string) : "";
       const name = typeof fnObj["name"] === "string" ? (fnObj["name"] as string) : "";
@@ -136,7 +141,11 @@ function* handleDelta(
       }
     }
     const id = state.toolIdsByIndex.get(index);
-    if (id !== undefined && typeof fnObj["arguments"] === "string" && (fnObj["arguments"] as string).length > 0) {
+    if (
+      id !== undefined &&
+      typeof fnObj["arguments"] === "string" &&
+      (fnObj["arguments"] as string).length > 0
+    ) {
       yield { kind: "tool_call_arg_delta", id, delta: fnObj["arguments"] as string };
     }
   }

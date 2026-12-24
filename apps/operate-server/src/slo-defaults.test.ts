@@ -54,7 +54,9 @@ describe("deriveSloConfig", () => {
 
   it("produces an availability + latency SLO per entity operation surface", () => {
     expect(registrations(config, "availability").length).toBeGreaterThan(0);
-    expect(registrations(config, "latency").length).toBe(registrations(config, "availability").length);
+    expect(registrations(config, "latency").length).toBe(
+      registrations(config, "availability").length,
+    );
     // Every SLO id is a valid kebab slug; the surface is the dotted operationId.
     for (const reg of registrations(config, "availability")) {
       expect(reg.slo.id).toMatch(/^[a-z][a-z0-9-]*[a-z0-9]-availability$/);
@@ -64,7 +66,9 @@ describe("deriveSloConfig", () => {
 
   it("tunes read surfaces tighter (higher availability) than writes", () => {
     const list = registrations(config, "availability").find((r) => r.slo.surface.endsWith(".list"));
-    const create = registrations(config, "availability").find((r) => r.slo.surface.endsWith(".create"));
+    const create = registrations(config, "availability").find((r) =>
+      r.slo.surface.endsWith(".create"),
+    );
     const listTarget = list?.slo.targets.find((t) => t.kind === "availability");
     const createTarget = create?.slo.targets.find((t) => t.kind === "availability");
     expect(listTarget?.kind).toBe("availability");
@@ -112,7 +116,10 @@ describe("deriveSloConfig", () => {
 
 describe("SloDefaultsOverride", () => {
   it("parses a partial override and rejects unknown keys", () => {
-    const override = parseSloDefaultsOverride({ alertPolicy: realPolicy, readAvailability: 0.9995 });
+    const override = parseSloDefaultsOverride({
+      alertPolicy: realPolicy,
+      readAvailability: 0.9995,
+    });
     expect(override.alertPolicy?.id).toBe("prod-oncall");
     expect(() => parseSloDefaultsOverride({ bogus: 1 })).toThrow();
   });
@@ -134,7 +141,10 @@ describe("SloDefaultsOverride", () => {
   });
 
   it("keeps the derived defaults for omitted fields", () => {
-    const config = deriveSloConfig(manifest, sloDefaultsOptionsFromOverride(parseSloDefaultsOverride({})));
+    const config = deriveSloConfig(
+      manifest,
+      sloDefaultsOptionsFromOverride(parseSloDefaultsOverride({})),
+    );
     expect(config.alertPolicy.id).toBe(DEFAULT_SLO_ALERT_POLICY.id);
     expect(config.systemActorUserId).toBe(DEFAULT_SLO_SYSTEM_ACTOR);
   });
@@ -154,8 +164,12 @@ describe("SloDefaultsOverride", () => {
       ],
     });
     const config = deriveSloConfig(manifest, sloDefaultsOptionsFromOverride(override));
-    expect(registrations(config, "availability").length).toBe(registrations(base, "availability").length + 1);
-    expect(registrations(config, "availability").some((r) => r.slo.surface === "health.check")).toBe(true);
+    expect(registrations(config, "availability").length).toBe(
+      registrations(base, "availability").length + 1,
+    );
+    expect(
+      registrations(config, "availability").some((r) => r.slo.surface === "health.check"),
+    ).toBe(true);
   });
 
   it("loads an override from a file", async () => {

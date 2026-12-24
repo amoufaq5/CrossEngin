@@ -60,7 +60,9 @@ describe("emitEntityTableDdl", () => {
     expect(sql).toContain("ENABLE ROW LEVEL SECURITY");
     expect(sql).toContain('DROP POLICY IF EXISTS "widget_tenant_isolation"');
     // One statement, so no transaction boundary falls between the drop and the create.
-    const policy = emitEntityTableDdl(columnPlanForEntity(WIDGET, { schema: "tenant_app" })).filter((s) => s.includes("widget_tenant_isolation"));
+    const policy = emitEntityTableDdl(columnPlanForEntity(WIDGET, { schema: "tenant_app" })).filter(
+      (s) => s.includes("widget_tenant_isolation"),
+    );
     expect(policy).toHaveLength(1);
     expect(policy[0]).toMatch(/^DO \$ce_policy\$ BEGIN\n/);
     // NULLIF, not the bare cast: on a pooled connection whose tenant GUC has been reset to the empty
@@ -69,7 +71,8 @@ describe("emitEntityTableDdl", () => {
   });
 
   it("keeps a policy that already says what the server renders, and replaces any other", () => {
-    const rendering = "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
+    const rendering =
+      "(tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)";
     const [policy] = emitEntityTableDdl(columnPlanForEntity(WIDGET, { schema: "tenant_app" }), {
       isolationQualRendering: rendering,
     }).filter((s) => s.includes("widget_tenant_isolation"));
@@ -78,7 +81,9 @@ describe("emitEntityTableDdl", () => {
     expect(policy).toContain("p.polroles = ARRAY[0]::oid[]");
     expect(policy).toContain("p.polwithcheck IS NULL");
     // Quoted as a literal, so the rendering's own quotes are doubled rather than ending it.
-    expect(policy).toContain(`pg_get_expr(p.polqual, p.polrelid) = '${rendering.replace(/'/g, "''")}'`);
+    expect(policy).toContain(
+      `pg_get_expr(p.polqual, p.polrelid) = '${rendering.replace(/'/g, "''")}'`,
+    );
     expect(policy!.indexOf("CREATE POLICY")).toBeGreaterThan(policy!.indexOf("THEN"));
   });
 
@@ -202,7 +207,9 @@ describe("emitForeignKeyDdl", () => {
     const stmts = emitForeignKeyDdl(plan, new Set(["Account", "Order"]));
     expect(stmts).toHaveLength(1);
     const [stmt] = stmts;
-    expect(stmt).toMatch(/^DO \$ce_fk\$ BEGIN\n  IF NOT EXISTS \(SELECT 1 FROM pg_constraint c WHERE /);
+    expect(stmt).toMatch(
+      /^DO \$ce_fk\$ BEGIN\n  IF NOT EXISTS \(SELECT 1 FROM pg_constraint c WHERE /,
+    );
     expect(stmt).toContain(`c.conname = 'fk_order_account_id'`);
     expect(stmt).toContain(`c.confrelid = '"tenant_app"."account"'::regclass`);
     expect(stmt).toContain("c.confdeltype = 'r'");
@@ -772,9 +779,13 @@ describe("emitEntityTableDdl — catalog guards", () => {
   // still takes a table lock before deciding so — measured on PG 16, `ADD COLUMN IF NOT EXISTS` and
   // an already-on `ENABLE ROW LEVEL SECURITY` time out behind a plain open `SELECT`. Guarded, an
   // unchanged schema's boot issues none of them.
-  const plan = columnPlanForEntity({ ...WIDGET, traits: ["auditable"] } as Entity, { schema: "tenant_app" });
+  const plan = columnPlanForEntity({ ...WIDGET, traits: ["auditable"] } as Entity, {
+    schema: "tenant_app",
+  });
   const rendering = "date_trunc('milliseconds'::text, now())";
-  const guarded = emitEntityTableDdl(plan, { catalogGuards: { millisecondNowRendering: rendering } });
+  const guarded = emitEntityTableDdl(plan, {
+    catalogGuards: { millisecondNowRendering: rendering },
+  });
   const bare = emitEntityTableDdl(plan);
 
   it("guards each ADD COLUMN by the column's presence in pg_attribute", () => {
@@ -796,22 +807,33 @@ describe("emitEntityTableDdl — catalog guards", () => {
   it("guards each trigram index by its name resolving", () => {
     const trigram = guarded.filter((s) => s.includes(TRIGRAM_INDEX_SUFFIX));
     expect(trigram.length).toBeGreaterThan(0);
-    for (const s of trigram) expect(s).toMatch(/IF to_regclass\('"tenant_app"\."widget_[a-z_]+_utrgm"'\) IS NULL THEN/);
+    for (const s of trigram)
+      expect(s).toMatch(/IF to_regclass\('"tenant_app"\."widget_[a-z_]+_utrgm"'\) IS NULL THEN/);
   });
 
   it("guards the millisecond SET DEFAULT by the stored default's deparse, and only given one", () => {
     const set = guarded.filter((s) => s.includes("SET DEFAULT"));
     expect(set).toHaveLength(2);
-    expect(set[0]).toContain(`pg_get_expr(d.adbin, d.adrelid) = '${rendering.replace(/'/g, "''")}'`);
+    expect(set[0]).toContain(
+      `pg_get_expr(d.adbin, d.adrelid) = '${rendering.replace(/'/g, "''")}'`,
+    );
     expect(set[0]).toContain("a.attname = 'created_at'");
     expect(set[1]).toContain("a.attname = 'updated_at'");
-    const unrendered = emitEntityTableDdl(plan, { catalogGuards: { millisecondNowRendering: null } });
-    expect(unrendered.filter((s) => s.includes("SET DEFAULT")).every((s) => s.startsWith("ALTER TABLE"))).toBe(true);
+    const unrendered = emitEntityTableDdl(plan, {
+      catalogGuards: { millisecondNowRendering: null },
+    });
+    expect(
+      unrendered.filter((s) => s.includes("SET DEFAULT")).every((s) => s.startsWith("ALTER TABLE")),
+    ).toBe(true);
   });
 
   it("issues the same statements unguarded when not asked — the per-tenant applier's form", () => {
     expect(bare.filter((s) => s.startsWith("DO $ce_guard")).length).toBe(0);
-    expect(bare.filter((s) => s.includes("ADD COLUMN IF NOT EXISTS")).every((s) => s.startsWith("ALTER TABLE"))).toBe(true);
+    expect(
+      bare
+        .filter((s) => s.includes("ADD COLUMN IF NOT EXISTS"))
+        .every((s) => s.startsWith("ALTER TABLE")),
+    ).toBe(true);
     // Same statement count either way: guarding wraps, it never drops a statement.
     expect(guarded).toHaveLength(bare.length);
   });
@@ -820,13 +842,19 @@ describe("emitEntityTableDdl — catalog guards", () => {
     const hostile = columnPlanForEntity(
       {
         name: "Note",
-        fields: [{ name: "body", type: { kind: "text" }, default: { kind: "literal", value: "x$ce_guard$y" } }],
+        fields: [
+          {
+            name: "body",
+            type: { kind: "text" },
+            default: { kind: "literal", value: "x$ce_guard$y" },
+          },
+        ],
       } as Entity,
       { schema: "tenant_app" },
     );
-    const [add] = emitEntityTableDdl(hostile, { catalogGuards: { millisecondNowRendering: null } }).filter((s) =>
-      s.includes('ADD COLUMN IF NOT EXISTS "body"'),
-    );
+    const [add] = emitEntityTableDdl(hostile, {
+      catalogGuards: { millisecondNowRendering: null },
+    }).filter((s) => s.includes('ADD COLUMN IF NOT EXISTS "body"'));
     expect(add).toContain("$ce_guard$");
     expect(add).toMatch(/^DO \$ce_guard1\$ BEGIN/);
     expect(add!.endsWith("END $ce_guard1$;")).toBe(true);

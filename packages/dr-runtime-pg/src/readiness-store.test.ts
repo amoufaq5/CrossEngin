@@ -29,7 +29,8 @@ const FORBIDDEN_AXIS = "zzz-not-an-axis";
  */
 function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 
@@ -103,12 +104,7 @@ describe("PostgresDrReadinessStore.record", () => {
     });
     const a: Captured[] = [];
     await new PostgresDrReadinessStore(mockConnection(a)).record(unevidenced);
-    expect(written(a).params?.[11]).toEqual([
-      "drills",
-      "runbooks",
-      "backups",
-      "replication",
-    ]);
+    expect(written(a).params?.[11]).toEqual(["drills", "runbooks", "backups", "replication"]);
 
     const predating: Record<string, unknown> = { ...assessDrReadiness({}) };
     delete predating["unevidencedAxes"];

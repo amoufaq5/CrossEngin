@@ -271,9 +271,19 @@ describe("notification-store — record", () => {
       copies: async (primary) => {
         copiesAsked.push(primary.idempotencyKey);
         return [
-          { ...primary, id: "disp_copy_email_00000001", channel: "email", idempotencyKey: `${primary.idempotencyKey}#email` },
+          {
+            ...primary,
+            id: "disp_copy_email_00000001",
+            channel: "email",
+            idempotencyKey: `${primary.idempotencyKey}#email`,
+          },
           // A copy naming another tenant is never written into this one's transaction.
-          { ...primary, id: "disp_copy_other_00000001", tenantId: TENANT_B, idempotencyKey: "other" },
+          {
+            ...primary,
+            id: "disp_copy_other_00000001",
+            tenantId: TENANT_B,
+            idempotencyKey: "other",
+          },
         ];
       },
     });
@@ -430,9 +440,7 @@ describe("notification-store — idempotency", () => {
     await store.record(dispatchInput());
     const inserts = captured.filter((c) => c.sql.startsWith("INSERT INTO"));
     expect(inserts).toHaveLength(1);
-    expect(captured.some((c) => isSelect(c))).toBe(
-      false,
-    );
+    expect(captured.some((c) => isSelect(c))).toBe(false);
   });
 
   it("scopes the idempotency key per tenant, so another tenant's identical key inserts", async () => {
@@ -440,9 +448,7 @@ describe("notification-store — idempotency", () => {
     const store = new PostgresNotificationStore(conn);
     expect(await store.record(dispatchInput())).toBe(true);
     expect(
-      await store.record(
-        dispatchInput({ tenantId: TENANT_B, id: "disp_review_decision_0002" }),
-      ),
+      await store.record(dispatchInput({ tenantId: TENANT_B, id: "disp_review_decision_0002" })),
     ).toBe(true);
     expect(all()).toHaveLength(2);
   });
@@ -453,7 +459,10 @@ describe("notification-store — idempotency", () => {
     await store.record(dispatchInput());
     expect(
       await store.record(
-        dispatchInput({ id: "disp_review_decision_0002", idempotencyKey: "review:prop-2:rejected" }),
+        dispatchInput({
+          id: "disp_review_decision_0002",
+          idempotencyKey: "review:prop-2:rejected",
+        }),
       ),
     ).toBe(true);
     expect(all()).toHaveLength(2);
@@ -622,10 +631,7 @@ describe("notification-store — listForTenant", () => {
   it("filters by templateId with the value bound", async () => {
     const { conn, captured } = fakeNotificationDb();
     const store = new PostgresNotificationStore(conn);
-    await seed(store, [
-      { templateId: "manifest_review_decided" },
-      { templateId: "quota_warning" },
-    ]);
+    await seed(store, [{ templateId: "manifest_review_decided" }, { templateId: "quota_warning" }]);
     const page = await store.listForTenant(TENANT_A, { templateId: "quota_warning" });
     expect(page.data.map((r) => r.templateId)).toEqual(["quota_warning"]);
     const select = captured.find((c) => isSelect(c));
@@ -1053,10 +1059,26 @@ describe("notification-store — listForTenant recipient scoping", () => {
     const { conn, captured, addDelivery } = fakeNotificationDb();
     const store = new PostgresNotificationStore(conn);
     await seed(store, [
-      { channel: "email", templateId: "manifest_review_decided", queuedAt: "2026-08-01T00:00:00.000Z" },
-      { channel: "email", templateId: "manifest_review_decided", queuedAt: "2026-08-02T00:00:00.000Z" },
-      { channel: "email", templateId: "manifest_review_decided", queuedAt: "2026-08-03T00:00:00.000Z" },
-      { channel: "in_app", templateId: "manifest_review_decided", queuedAt: "2026-08-04T00:00:00.000Z" },
+      {
+        channel: "email",
+        templateId: "manifest_review_decided",
+        queuedAt: "2026-08-01T00:00:00.000Z",
+      },
+      {
+        channel: "email",
+        templateId: "manifest_review_decided",
+        queuedAt: "2026-08-02T00:00:00.000Z",
+      },
+      {
+        channel: "email",
+        templateId: "manifest_review_decided",
+        queuedAt: "2026-08-03T00:00:00.000Z",
+      },
+      {
+        channel: "in_app",
+        templateId: "manifest_review_decided",
+        queuedAt: "2026-08-04T00:00:00.000Z",
+      },
       { channel: "email", templateId: "quota_warning", queuedAt: "2026-08-05T00:00:00.000Z" },
     ]);
     for (const rowId of ["uuid-1", "uuid-2", "uuid-3", "uuid-4", "uuid-5"]) {
@@ -1172,9 +1194,7 @@ describe("notification-store — store construction", () => {
     expect(captured.find((c) => c.sql.startsWith("INSERT INTO"))?.sql).toContain(
       "INSERT INTO ops.notification_dispatches",
     );
-    expect(captured.find((c) => isSelect(c))?.sql).toContain(
-      "FROM ops.notification_dispatches",
-    );
+    expect(captured.find((c) => isSelect(c))?.sql).toContain("FROM ops.notification_dispatches");
   });
 
   it("rejects a malformed tenant id before any SQL is issued", async () => {
@@ -1194,7 +1214,10 @@ describe("notification-store — unreadCountFor (ADR-0476)", () => {
   const USER = "00000000-0000-4000-8000-0000000000bb";
 
   /** Answers the tenant-context statement and the count; anything else is a test asserting the wrong thing. */
-  function countDb(answer: Record<string, unknown> | null): { conn: PgConnection; captured: Captured[] } {
+  function countDb(answer: Record<string, unknown> | null): {
+    conn: PgConnection;
+    captured: Captured[];
+  } {
     const captured: Captured[] = [];
     let inTx = false;
     const query = async (sql: string, params?: readonly unknown[]) => {
@@ -1209,7 +1232,7 @@ describe("notification-store — unreadCountFor (ADR-0476)", () => {
     };
     const conn = {
       query,
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         inTx = true;
         try {
           return await fn(conn);
@@ -1230,7 +1253,10 @@ describe("notification-store — unreadCountFor (ADR-0476)", () => {
 
   it("is one statement over the whole set — no LIMIT, no OFFSET — under the viewer's tenant", async () => {
     const { conn, captured } = countDb({ unread: "253", read_through_at: null });
-    const out = await new PostgresNotificationStore(conn).unreadCountFor({ tenantId: TENANT_A, userId: USER });
+    const out = await new PostgresNotificationStore(conn).unreadCountFor({
+      tenantId: TENANT_A,
+      userId: USER,
+    });
     expect(out).toEqual({ unread: 253, readThroughAt: null });
     const stmt = countStatement(captured);
     expect(stmt.inTx).toBe(true);
@@ -1282,7 +1308,10 @@ describe("notification-store — unreadCountFor (ADR-0476)", () => {
 
   it("reads the watermark back as an ISO instant", async () => {
     const { conn } = countDb({ unread: 7, read_through_at: new Date("2026-08-01T00:00:00.123Z") });
-    const out = await new PostgresNotificationStore(conn).unreadCountFor({ tenantId: TENANT_A, userId: USER });
+    const out = await new PostgresNotificationStore(conn).unreadCountFor({
+      tenantId: TENANT_A,
+      userId: USER,
+    });
     expect(out).toEqual({ unread: 7, readThroughAt: "2026-08-01T00:00:00.123Z" });
   });
 
@@ -1302,7 +1331,9 @@ describe("notification-store — unreadCountFor (ADR-0476)", () => {
     const { conn, captured } = countDb({ unread: "0", read_through_at: null });
     const store = new PostgresNotificationStore(conn);
     await expect(store.unreadCountFor({ tenantId: "t", userId: USER })).rejects.toThrow(/tenantId/);
-    await expect(store.unreadCountFor({ tenantId: TENANT_A, userId: "u" })).rejects.toThrow(/userId/);
+    await expect(store.unreadCountFor({ tenantId: TENANT_A, userId: "u" })).rejects.toThrow(
+      /userId/,
+    );
     expect(captured).toEqual([]);
   });
 

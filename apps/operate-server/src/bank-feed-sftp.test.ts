@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { type BankFeedConnectContext, type CredentialHolder } from "./bank-feed-model.js";
-import { globToRegExp, parseSftpSourceInput, SftpProvider, sshFingerprint, type SftpConnectSettings, type SftpSession } from "./bank-feed-sftp.js";
+import {
+  globToRegExp,
+  parseSftpSourceInput,
+  SftpProvider,
+  sshFingerprint,
+  type SftpConnectSettings,
+  type SftpSession,
+} from "./bank-feed-sftp.js";
 
 const FP = `SHA256:${"A".repeat(43)}`;
 
@@ -39,7 +46,12 @@ function fakeServer(files: Map<string, FakeFile>) {
       list: async (dir) =>
         [...files.entries()]
           .filter(([p]) => p.startsWith(`${dir}/`) && !p.slice(dir.length + 1).includes("/"))
-          .map(([p, f]) => ({ name: p.slice(dir.length + 1), size: Buffer.byteLength(f.content), mtime: f.mtime, isFile: true })),
+          .map(([p, f]) => ({
+            name: p.slice(dir.length + 1),
+            size: Buffer.byteLength(f.content),
+            mtime: f.mtime,
+            isFile: true,
+          })),
       read: async (path) => Buffer.from(files.get(path)?.content ?? ""),
       rename: async (from, to) => {
         const f = files.get(from);
@@ -64,13 +76,27 @@ const account = { providerAccountId: "sftp:x", currency: "USD", bankAccountIdent
 describe("parseSftpSourceInput", () => {
   it("normalises a source and refuses one with no pinned host key", () => {
     const s = parseSftpSourceInput(INPUT, "bfc_x");
-    expect(s).toMatchObject({ remoteDir: "/out", currency: "USD", port: 22, password: "pw", privateKey: null });
+    expect(s).toMatchObject({
+      remoteDir: "/out",
+      currency: "USD",
+      port: 22,
+      password: "pw",
+      privateKey: null,
+    });
     const { hostKeyFingerprint: _omit, ...unpinned } = INPUT;
     expect(() => parseSftpSourceInput(unpinned, "bfc_x")).toThrow(/hostKeyFingerprint is required/);
-    expect(() => parseSftpSourceInput({ ...INPUT, hostKeyFingerprint: "MD5:aa:bb" }, "bfc_x")).toThrow(/SHA256/);
-    expect(() => parseSftpSourceInput({ ...INPUT, password: undefined }, "bfc_x")).toThrow(/privateKey or password/);
-    expect(() => parseSftpSourceInput({ ...INPUT, remoteDir: "/out/../etc" }, "bfc_x")).toThrow(/without '\.\.'/);
-    expect(() => parseSftpSourceInput({ ...INPUT, filenamePattern: "a/b" }, "bfc_x")).toThrow(/filenamePattern/);
+    expect(() =>
+      parseSftpSourceInput({ ...INPUT, hostKeyFingerprint: "MD5:aa:bb" }, "bfc_x"),
+    ).toThrow(/SHA256/);
+    expect(() => parseSftpSourceInput({ ...INPUT, password: undefined }, "bfc_x")).toThrow(
+      /privateKey or password/,
+    );
+    expect(() => parseSftpSourceInput({ ...INPUT, remoteDir: "/out/../etc" }, "bfc_x")).toThrow(
+      /without '\.\.'/,
+    );
+    expect(() => parseSftpSourceInput({ ...INPUT, filenamePattern: "a/b" }, "bfc_x")).toThrow(
+      /filenamePattern/,
+    );
   });
 
   it("matches globs literally apart from * and ?", () => {
@@ -98,7 +124,15 @@ describe("SftpProvider", () => {
     const creds = holderOf(start.credentials);
     const first = await p.sync(creds, account, null);
     expect(first.transactions.map((t) => t.externalId)).toEqual(["A1"]);
-    expect(first.files).toEqual([{ name: "a.csv", size: files.get("/out/a.csv")!.content.length, mtime: 100, outcome: "imported", detail: null }]);
+    expect(first.files).toEqual([
+      {
+        name: "a.csv",
+        size: files.get("/out/a.csv")!.content.length,
+        mtime: 100,
+        outcome: "imported",
+        detail: null,
+      },
+    ]);
     const second = await p.sync(creds, account, first.state);
     expect(second.transactions.map((t) => t.amount)).toEqual(["-4.50"]);
     const third = await p.sync(creds, account, second.state);
@@ -108,7 +142,9 @@ describe("SftpProvider", () => {
   });
 
   it("refuses an unparseable file whole, records it, and does not retry it until it changes", async () => {
-    const files = new Map<string, FakeFile>([["/out/bad.csv", { content: "date,amount\n03/04/2026,10\n", mtime: 100 }]]);
+    const files = new Map<string, FakeFile>([
+      ["/out/bad.csv", { content: "date,amount\n03/04/2026,10\n", mtime: 100 }],
+    ]);
     const p = new SftpProvider({ connect: fakeServer(files).connect });
     const creds = holderOf((await p.start(ctx(INPUT))).credentials);
     const refused = await p.sync(creds, account, null);
@@ -117,13 +153,18 @@ describe("SftpProvider", () => {
     expect(refused.files?.[0]?.detail).toMatch(/YYYY-MM-DD/);
     const again = await p.sync(creds, account, refused.state);
     expect(again).toMatchObject({ transactions: [], more: false });
-    files.set("/out/bad.csv", { content: "date,amount,currency\n2026-04-03,10.00,USD\n", mtime: 300 });
+    files.set("/out/bad.csv", {
+      content: "date,amount,currency\n2026-04-03,10.00,USD\n",
+      mtime: 300,
+    });
     const changed = await p.sync(creds, account, refused.state);
     expect(changed.transactions).toHaveLength(1);
   });
 
   it("refuses a file whose currency is not the account's", async () => {
-    const files = new Map<string, FakeFile>([["/out/eur.csv", { content: "date,amount,currency\n2026-04-03,10.00,EUR\n", mtime: 1 }]]);
+    const files = new Map<string, FakeFile>([
+      ["/out/eur.csv", { content: "date,amount,currency\n2026-04-03,10.00,EUR\n", mtime: 1 }],
+    ]);
     const p = new SftpProvider({ connect: fakeServer(files).connect });
     const creds = holderOf((await p.start(ctx(INPUT))).credentials);
     const page = await p.sync(creds, account, null);
@@ -132,7 +173,9 @@ describe("SftpProvider", () => {
   });
 
   it("moves an imported file to processed/ only after it is written", async () => {
-    const files = new Map<string, FakeFile>([["/out/a.csv", { content: "date,amount,currency\n2026-04-03,10.00,USD\n", mtime: 1 }]]);
+    const files = new Map<string, FakeFile>([
+      ["/out/a.csv", { content: "date,amount,currency\n2026-04-03,10.00,USD\n", mtime: 1 }],
+    ]);
     const p = new SftpProvider({ connect: fakeServer(files).connect });
     const creds = holderOf((await p.start(ctx({ ...INPUT, moveToProcessed: true }))).credentials);
     const page = await p.sync(creds, account, null);

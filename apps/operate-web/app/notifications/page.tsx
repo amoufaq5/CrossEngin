@@ -86,7 +86,9 @@ function summarise(n: TenantNotification): string {
   if (name !== "") return name;
   // The template id is the only thing every dispatch carries. Rendered rather than hidden: a notice
   // this build has no copy for is still a notice the viewer received.
-  return n.templateId === "" ? tr("notifications.notice") : codeLabel(n.templateId.replace(/[._]/g, " "));
+  return n.templateId === ""
+    ? tr("notifications.notice")
+    : codeLabel(n.templateId.replace(/[._]/g, " "));
 }
 
 function timeLabel(at: string): string {
@@ -240,7 +242,11 @@ export default function NotificationsPage(): ReactElement {
       if (from.examined >= atLeast || from.nextCursor === null) return;
       const mine = partitionGeneration.current;
       try {
-        const added = await fetchUnreadPartitionCovering(CHANNEL, atLeast - from.examined, partitionPagesAfter(from));
+        const added = await fetchUnreadPartitionCovering(
+          CHANNEL,
+          atLeast - from.examined,
+          partitionPagesAfter(from),
+        );
         if (partitionGeneration.current !== mine) return;
         commitPartition(extendPartitionOnto(partitionRef.current, from, added));
       } catch {
@@ -278,7 +284,9 @@ export default function NotificationsPage(): ReactElement {
       );
       setNotice(
         result.outcome === "already_read"
-          ? tr("notifications.alreadyRead", { v0: result.readAt === null ? "" : ` — ${timeLabel(result.readAt)}` })
+          ? tr("notifications.alreadyRead", {
+              v0: result.readAt === null ? "" : ` — ${timeLabel(result.readAt)}`,
+            })
           : tr("notifications.markedRead"),
       );
     } catch (e) {
@@ -343,7 +351,9 @@ export default function NotificationsPage(): ReactElement {
                 loadPartition(PAGE_LIMIT);
               }}
               className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
-            >{tr("common.refresh")}</button>
+            >
+              {tr("common.refresh")}
+            </button>
           </div>
         </div>
 
@@ -358,18 +368,29 @@ export default function NotificationsPage(): ReactElement {
           </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("notifications.couldNotLoadYourNotifications", { error })}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {trn("notifications.couldNotLoadYourNotifications", { error })}
+          </div>
         )}
 
         {/* The degraded arm. The list above renders either way — `listNotifications` needs no
             read-state route — so this says what is missing and names the flag, rather than leaving
             an operator with an inert page or twenty disabled buttons each repeating one sentence. */}
         {readStateFailure !== null && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("notifications.yourNoticesListedBelowNothing", { span: <span className="font-semibold">{readStateFailureHeading(readStateFailure)}</span>, detail: readStateFailure.detail })}</div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {trn("notifications.yourNoticesListedBelowNothing", {
+              span: (
+                <span className="font-semibold">{readStateFailureHeading(readStateFailure)}</span>
+              ),
+              detail: readStateFailure.detail,
+            })}
+          </div>
         )}
 
         {!busy && notices.length === 0 && error === null && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("notifications.nothingHasBeenDeliveredYou")}</div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+            {tr("notifications.nothingHasBeenDeliveredYou")}
+          </div>
         )}
 
         {notices.length > 0 && (
@@ -391,9 +412,16 @@ export default function NotificationsPage(): ReactElement {
               // review page), and says it in a sentence of its own under the title.
               const automation = n.automation ?? null;
               const detailHref =
-                automation !== null ? automation.href : decision !== null || digest != null ? STUDIO_PATH : null;
+                automation !== null
+                  ? automation.href
+                  : decision !== null || digest != null
+                    ? STUDIO_PATH
+                    : null;
               return (
-                <div key={n.dispatchId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+                <div
+                  key={n.dispatchId}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3"
+                >
                   <span
                     role="img"
                     title={title}
@@ -408,10 +436,14 @@ export default function NotificationsPage(): ReactElement {
                     {summarise(n)}
                   </span>
                   {automation !== null && automation.detail !== "" && (
-                    <p className="order-last w-full ps-5 text-sm text-ink-muted">{automation.detail}</p>
+                    <p className="order-last w-full ps-5 text-sm text-ink-muted">
+                      {automation.detail}
+                    </p>
                   )}
                   {digest != null && (
-                    <span className="chip">{trn("notifications.grouped", { v0: digest.itemCount.toString() })}</span>
+                    <span className="chip">
+                      {trn("notifications.grouped", { v0: digest.itemCount.toString() })}
+                    </span>
                   )}
                   {decision !== null && <span className="chip">{decision}</span>}
                   {n.category !== "" && <span className="chip">{codeLabel(n.category)}</span>}
@@ -425,7 +457,9 @@ export default function NotificationsPage(): ReactElement {
                     <Link
                       href={detailHref}
                       className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                    >{tr("common.open2")}</Link>
+                    >
+                      {tr("common.open2")}
+                    </Link>
                   )}
                   {/* Offered for `unexamined` as well as `unread`: the POST is per dispatch id and
                       independent of the examined window, it is idempotent, and its `already_read`

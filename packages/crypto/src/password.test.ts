@@ -136,7 +136,9 @@ describe("scryptMaxmem", () => {
       [4194304, 1, 1],
     ] as const) {
       expect(passwordParamsAreDerivable({ n, r, p }), `refuses ${n}/${r}/${p}`).toBe(false);
-      expect(parsePasswordHash(`scrypt$${n}$${r}$${p}$${"a".repeat(32)}$${"b".repeat(128)}`)).toBeNull();
+      expect(
+        parsePasswordHash(`scrypt$${n}$${r}$${p}$${"a".repeat(32)}$${"b".repeat(128)}`),
+      ).toBeNull();
     }
     // And the clause is not a blanket ban on those `n`: the same sizes are fine at `r >= 2`, where
     // the bound is 2^32 and the work ceiling is what decides.
@@ -293,13 +295,13 @@ describe("encode / parse", () => {
     await expect(
       hashPassword("pw", PEPPER, { params: { n: 32768, r: 8, p: 512 } }),
     ).rejects.toThrow(/outside this build's bounds: n=32768 r=8 p=512/);
-    await expect(hashPassword("pw", PEPPER, { params: { n: 32768, r: 1024, p: 1 } })).rejects.toThrow(
-      /outside this build's bounds/,
-    );
-    // The shipped defaults are not refused, which is the non-vacuity floor for the two above.
     await expect(
-      hashPassword("pw", PEPPER, { params: PASSWORD_SCRYPT_DEFAULTS }),
-    ).resolves.toMatch(/^scrypt\$32768\$8\$3\$/);
+      hashPassword("pw", PEPPER, { params: { n: 32768, r: 1024, p: 1 } }),
+    ).rejects.toThrow(/outside this build's bounds/);
+    // The shipped defaults are not refused, which is the non-vacuity floor for the two above.
+    await expect(hashPassword("pw", PEPPER, { params: PASSWORD_SCRYPT_DEFAULTS })).resolves.toMatch(
+      /^scrypt\$32768\$8\$3\$/,
+    );
   });
 
   it("the write path and the read path refuse the same parameter sets", () => {
@@ -364,9 +366,7 @@ describe("hashPassword / verifyPassword", () => {
     // The point of the pepper: a stolen `meta.users` row is not enough, because the deployment
     // secret is not in the database.
     const hash = await hashPassword(PASSWORD, PEPPER, { params: CHEAP });
-    await expect(
-      verifyPassword(PASSWORD, hash, `${PEPPER}-different`),
-    ).resolves.toBe("mismatched");
+    await expect(verifyPassword(PASSWORD, hash, `${PEPPER}-different`)).resolves.toBe("mismatched");
   });
 
   it("answers unreadable_hash rather than mismatched for a foreign format", async () => {

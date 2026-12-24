@@ -94,8 +94,7 @@ function audit(
     domains: over.domains ?? [domain()],
     declarations: over.declarations ?? [declaration()],
     symbols: over.symbols ?? [],
-    checkedColumns:
-      over.checkedColumns ?? new Set(valueSets.map((v) => `${v.table}.${v.column}`)),
+    checkedColumns: over.checkedColumns ?? new Set(valueSets.map((v) => `${v.table}.${v.column}`)),
   }).map((f) => f.kind);
 }
 
@@ -287,7 +286,10 @@ describe("catalogValueSets", () => {
 describe("collectWorkspaceDomains", () => {
   it("reads an exported as-const array", () => {
     const { domains } = collectWorkspaceDomains([
-      source("packages/widgets/src/a.ts", `export const WIDGET_STATUSES = ["open", "closed"] as const;`),
+      source(
+        "packages/widgets/src/a.ts",
+        `export const WIDGET_STATUSES = ["open", "closed"] as const;`,
+      ),
     ]);
     expect(domains).toEqual([
       {
@@ -452,7 +454,11 @@ describe("collectWorkspaceDomains", () => {
     // `DATA_CLASSES` is declared in three packages. Without the import step every field typed with
     // it resolves to nothing, and four catalogued columns read as undeclarable.
     const files = [
-      source("packages/dr/src/a.ts", `export const DATA_CLASSES = ["public"] as const;`, "@crossengin/dr"),
+      source(
+        "packages/dr/src/a.ts",
+        `export const DATA_CLASSES = ["public"] as const;`,
+        "@crossengin/dr",
+      ),
       source(
         "packages/jobs/src/a.ts",
         `export const DATA_CLASSES = ["public", "pii"] as const;`,
@@ -556,9 +562,9 @@ describe("the declaration shape", () => {
   it("refuses a narrows link missing any of except, guardedBy or because", () => {
     const base = { ...declaration({ link: "narrows" }) };
     expect(ValueSetDomainDeclarationSchema.safeParse(base).success).toBe(false);
-    expect(
-      ValueSetDomainDeclarationSchema.safeParse({ ...base, except: ["x"] }).success,
-    ).toBe(false);
+    expect(ValueSetDomainDeclarationSchema.safeParse({ ...base, except: ["x"] }).success).toBe(
+      false,
+    );
     expect(
       ValueSetDomainDeclarationSchema.safeParse({
         ...base,
@@ -577,9 +583,9 @@ describe("the declaration shape", () => {
   });
 
   it("refuses except or guardedBy on a link that is not narrows", () => {
-    expect(
-      ValueSetDomainDeclarationSchema.safeParse(declaration({ except: ["x"] })).success,
-    ).toBe(false);
+    expect(ValueSetDomainDeclarationSchema.safeParse(declaration({ except: ["x"] })).success).toBe(
+      false,
+    );
   });
 });
 
@@ -635,12 +641,10 @@ describe("auditValueSetDomains", () => {
     expect(audit({ declarations: [declaration({ ref: "@crossengin/widgets:GONE" })] })).toEqual([
       "ref_unresolved",
     ]);
-    expect(audit({ declarations: [declaration({ ref: "no-colon" })] })).toEqual([
-      "ref_unresolved",
+    expect(audit({ declarations: [declaration({ ref: "no-colon" })] })).toEqual(["ref_unresolved"]);
+    expect(audit({ domains: [domain(), domain({ file: "packages/widgets/src/b.ts" })] })).toEqual([
+      "ref_ambiguous",
     ]);
-    expect(
-      audit({ domains: [domain(), domain({ file: "packages/widgets/src/b.ts" })] }),
-    ).toEqual(["ref_ambiguous"]);
   });
 
   it("reports a narrowing whose except names members the domain does not have", () => {
@@ -938,9 +942,7 @@ describe("the real workspace", () => {
       symbols,
       checkedColumns,
     });
-    expect(
-      findings.map((f) => `${f.kind} ${f.table}.${f.column}`).sort(),
-    ).toEqual([
+    expect(findings.map((f) => `${f.kind} ${f.table}.${f.column}`).sort()).toEqual([
       "catalog_exceeds_contract deployments.app_kind",
       "catalog_exceeds_contract deployments.environment",
       "catalog_exceeds_contract deployments.strategy",
@@ -996,9 +998,7 @@ describe("the real workspace", () => {
     const writerless = new Set(STORELESS_TABLES.map((t) => t.table));
     const catalogOnly = VALUE_SET_DOMAINS.filter((d) => d.link === "catalog_only");
     expect(catalogOnly.length).toBeGreaterThan(0);
-    expect(
-      catalogOnly.map((d) => `meta.${d.table}`).filter((t) => !writerless.has(t)),
-    ).toEqual([]);
+    expect(catalogOnly.map((d) => `meta.${d.table}`).filter((t) => !writerless.has(t))).toEqual([]);
   });
 
   it("resolves the one narrowing against the guard that enforces it", () => {

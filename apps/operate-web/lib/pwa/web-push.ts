@@ -34,7 +34,9 @@ export interface PushEnvironment extends InstallHintEnvironment {
 
 export function pushSupport(env: PushEnvironment): PushSupport {
   if (isIosDevice(env) && !isRunningStandalone(env)) return "needs_install";
-  return env.hasServiceWorker && env.hasPushManager && env.hasNotification ? "supported" : "unsupported";
+  return env.hasServiceWorker && env.hasPushManager && env.hasNotification
+    ? "supported"
+    : "unsupported";
 }
 
 export function readPushEnvironment(): PushEnvironment {
@@ -43,7 +45,9 @@ export function readPushEnvironment(): PushEnvironment {
     userAgent: nav.userAgent,
     maxTouchPoints: nav.maxTouchPoints ?? 0,
     navigatorStandalone: nav.standalone,
-    displayModeStandalone: typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches,
+    displayModeStandalone:
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(display-mode: standalone)").matches,
     hasServiceWorker: "serviceWorker" in nav,
     hasPushManager: typeof window !== "undefined" && "PushManager" in window,
     hasNotification: typeof window !== "undefined" && "Notification" in window,
@@ -52,7 +56,10 @@ export function readPushEnvironment(): PushEnvironment {
 
 /** A base64url key as the bytes `applicationServerKey` takes. */
 export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  const padded = value
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .padEnd(Math.ceil(value.length / 4) * 4, "=");
   const binary = atob(padded);
   const out = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
@@ -60,7 +67,10 @@ export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
 }
 
 /** Whether a subscription was made with this server key — after a key rotation it was not, and must be redone. */
-export function sameApplicationServerKey(existing: ArrayBuffer | null | undefined, serverKey: string): boolean {
+export function sameApplicationServerKey(
+  existing: ArrayBuffer | null | undefined,
+  serverKey: string,
+): boolean {
   if (existing === null || existing === undefined) return false;
   const a = new Uint8Array(existing);
   const b = base64UrlToBytes(serverKey);
@@ -127,7 +137,10 @@ export async function subscribeThisDevice(applicationServerKey: string): Promise
   if (permission !== "granted") return { kind: "permission_denied" };
   const reg = await registration();
   let sub = await reg.pushManager.getSubscription();
-  if (sub !== null && !sameApplicationServerKey(sub.options.applicationServerKey, applicationServerKey)) {
+  if (
+    sub !== null &&
+    !sameApplicationServerKey(sub.options.applicationServerKey, applicationServerKey)
+  ) {
     await sub.unsubscribe();
     sub = null;
   }
@@ -136,10 +149,14 @@ export async function subscribeThisDevice(applicationServerKey: string): Promise
     applicationServerKey: base64UrlToBytes(applicationServerKey),
   });
   const json = sub.toJSON();
-  const result = await call<{ readonly outcome: string; readonly evicted: number }>("PUT", `${PUSH}/subscription`, {
-    endpoint: json.endpoint,
-    keys: { p256dh: json.keys?.["p256dh"], auth: json.keys?.["auth"] },
-  });
+  const result = await call<{ readonly outcome: string; readonly evicted: number }>(
+    "PUT",
+    `${PUSH}/subscription`,
+    {
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys?.["p256dh"], auth: json.keys?.["auth"] },
+    },
+  );
   return { kind: "subscribed", outcome: result.outcome, evicted: result.evicted };
 }
 

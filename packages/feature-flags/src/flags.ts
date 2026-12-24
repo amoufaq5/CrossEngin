@@ -11,27 +11,18 @@ export const FLAG_KINDS = [
 ] as const;
 export type FlagKind = (typeof FLAG_KINDS)[number];
 
-export const FLAG_STATUSES = [
-  "draft",
-  "active",
-  "paused",
-  "archived",
-] as const;
+export const FLAG_STATUSES = ["draft", "active", "paused", "archived"] as const;
 export type FlagStatus = (typeof FLAG_STATUSES)[number];
 
-export const FLAG_STATUS_TRANSITIONS: Readonly<
-  Record<FlagStatus, readonly FlagStatus[]>
-> = {
+export const FLAG_STATUS_TRANSITIONS: Readonly<Record<FlagStatus, readonly FlagStatus[]>> = {
   draft: ["active", "archived"],
   active: ["paused", "archived"],
   paused: ["active", "archived"],
   archived: [],
 };
 
-export const canTransitionFlag = (
-  from: FlagStatus,
-  to: FlagStatus,
-): boolean => FLAG_STATUS_TRANSITIONS[from].includes(to);
+export const canTransitionFlag = (from: FlagStatus, to: FlagStatus): boolean =>
+  FLAG_STATUS_TRANSITIONS[from].includes(to);
 
 export const FLAG_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
 export type FlagRiskLevel = (typeof FLAG_RISK_LEVELS)[number];
@@ -46,12 +37,13 @@ export type FlagRiskLevel = (typeof FLAG_RISK_LEVELS)[number];
 export const FLAG_ENVIRONMENTS = ["preview", "staging", "production", "sandbox"] as const;
 export type FlagEnvironment = (typeof FLAG_ENVIRONMENTS)[number];
 
-export const HIGH_RISK_FLAG_KINDS: ReadonlySet<FlagKind> = new Set([
-  "kill_switch",
-]);
+export const HIGH_RISK_FLAG_KINDS: ReadonlySet<FlagKind> = new Set(["kill_switch"]);
 
 export const FlagVariantSchema = z.object({
-  key: z.string().regex(/^[a-z][a-z0-9_]*$/).max(80),
+  key: z
+    .string()
+    .regex(/^[a-z][a-z0-9_]*$/)
+    .max(80),
   label: z.string().min(1).max(120),
   value: z.union([z.string(), z.number(), z.boolean(), z.record(z.string(), z.unknown())]),
   weight: z.number().int().min(0).max(10_000),
@@ -145,11 +137,7 @@ export const FlagDefinitionSchema = z
         });
       }
     }
-    if (
-      f.kind !== "multivariate" &&
-      f.kind !== "percentage_rollout" &&
-      f.variants.length > 0
-    ) {
+    if (f.kind !== "multivariate" && f.kind !== "percentage_rollout" && f.variants.length > 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["variants"],
@@ -157,11 +145,7 @@ export const FlagDefinitionSchema = z
       });
     }
     if (f.status === "archived") {
-      if (
-        f.archivedAt === null ||
-        f.archivedBy === null ||
-        f.archivedReason === null
-      ) {
+      if (f.archivedAt === null || f.archivedBy === null || f.archivedReason === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["archivedReason"],
@@ -169,10 +153,7 @@ export const FlagDefinitionSchema = z
         });
       }
     }
-    if (
-      f.expiresAt !== null &&
-      Date.parse(f.expiresAt) <= Date.parse(f.createdAt)
-    ) {
+    if (f.expiresAt !== null && Date.parse(f.expiresAt) <= Date.parse(f.createdAt)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["expiresAt"],
@@ -202,10 +183,7 @@ export const FlagDefinitionSchema = z
   });
 export type FlagDefinition = z.infer<typeof FlagDefinitionSchema>;
 
-export const isFlagActive = (
-  flag: FlagDefinition,
-  now: Date,
-): boolean => {
+export const isFlagActive = (flag: FlagDefinition, now: Date): boolean => {
   if (flag.status !== "active") return false;
   if (flag.expiresAt !== null) {
     if (now.getTime() >= Date.parse(flag.expiresAt)) return false;
@@ -213,15 +191,11 @@ export const isFlagActive = (
   return true;
 };
 
-export const isFlagInEnvironment = (
-  flag: FlagDefinition,
-  environment: FlagEnvironment,
-): boolean => flag.environments.includes(environment);
+export const isFlagInEnvironment = (flag: FlagDefinition, environment: FlagEnvironment): boolean =>
+  flag.environments.includes(environment);
 
 export const isHighRiskFlag = (flag: FlagDefinition): boolean =>
-  HIGH_RISK_FLAG_KINDS.has(flag.kind) ||
-  flag.riskLevel === "high" ||
-  flag.riskLevel === "critical";
+  HIGH_RISK_FLAG_KINDS.has(flag.kind) || flag.riskLevel === "high" || flag.riskLevel === "critical";
 
 export const parseDefaultValue = (flag: FlagDefinition): unknown =>
   JSON.parse(flag.defaultValueJson);

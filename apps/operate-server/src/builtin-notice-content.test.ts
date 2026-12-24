@@ -18,7 +18,10 @@ import {
   buildSubjectAccessDeadlineDispatch,
   buildUnusualEntriesDispatch,
 } from "./automation-notices.js";
-import { SUBJECT_ACCESS_NOTICE_TEMPLATES, buildExtensionNoticeDispatch } from "./subject-access-notices.js";
+import {
+  SUBJECT_ACCESS_NOTICE_TEMPLATES,
+  buildExtensionNoticeDispatch,
+} from "./subject-access-notices.js";
 import {
   BUILTIN_NOTICE_KINDS,
   BUILTIN_NOTICE_LANGUAGES,
@@ -38,8 +41,14 @@ import {
   type BuiltinNoticeLanguage,
 } from "./builtin-notice-content.js";
 import type { DispatchInput } from "./notification-store.js";
-import { DESIGN_NOTIFICATION_TEMPLATES, buildDesignDecisionDispatch } from "./design-notifications.js";
-import { RECRUITING_NOTICE_TEMPLATES, buildApplicationReceivedDispatches } from "./recruiting-notices.js";
+import {
+  DESIGN_NOTIFICATION_TEMPLATES,
+  buildDesignDecisionDispatch,
+} from "./design-notifications.js";
+import {
+  RECRUITING_NOTICE_TEMPLATES,
+  buildApplicationReceivedDispatches,
+} from "./recruiting-notices.js";
 import {
   APPLICANT_NOTICE_TEMPLATES,
   acknowledgementCorrelation,
@@ -91,7 +100,13 @@ function samples(): Record<string, DispatchInput> {
     }),
     [AUTOMATION_NOTICE_TEMPLATES.jobFailed]: buildJobFailureDispatch(
       TENANT,
-      { runId: RUN, jobId: "erp-core-sales-order-invoice", status: "failed", code: "payment_terms_unconfigured", completedAt: NOW },
+      {
+        runId: RUN,
+        jobId: "erp-core-sales-order-invoice",
+        status: "failed",
+        code: "payment_terms_unconfigured",
+        completedAt: NOW,
+      },
       NOW,
     ),
     [AUTOMATION_NOTICE_TEMPLATES.unusualEntries]: buildUnusualEntriesDispatch(
@@ -99,14 +114,26 @@ function samples(): Record<string, DispatchInput> {
       USER,
       {
         findings: [
-          { detector: "duplicate_bills", summary: "s", records: [{ entity: "Bill", id: "bill_1" }], facts: [] },
+          {
+            detector: "duplicate_bills",
+            summary: "s",
+            records: [{ entity: "Bill", id: "bill_1" }],
+            facts: [],
+          },
         ] as unknown as Parameters<typeof buildUnusualEntriesDispatch>[2]["findings"],
       },
       NOW,
     ),
     [AUTOMATION_NOTICE_TEMPLATES.billingBand]: buildBillingBandDispatch(
       TENANT,
-      { event: "moved_up", module: "erp_core", itemId: "si_1", fromBand: "u10", toBand: "u25", users: 12 },
+      {
+        event: "moved_up",
+        module: "erp_core",
+        itemId: "si_1",
+        fromBand: "u10",
+        toBand: "u25",
+        users: 12,
+      },
       NOW,
     ),
     [AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected]: buildEinvoiceRejectionDispatch(
@@ -116,12 +143,25 @@ function samples(): Record<string, DispatchInput> {
     ),
     [AUTOMATION_NOTICE_TEMPLATES.pvDeadline]: buildPvDeadlineDispatches(
       TENANT,
-      { stage: "overdue", subject: "submission", subjectId: "sub_1", caseId: "case_1", dueOn: "2026-12-20" },
+      {
+        stage: "overdue",
+        subject: "submission",
+        subjectId: "sub_1",
+        caseId: "case_1",
+        dueOn: "2026-12-20",
+      },
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.lotBalanceDrift]: buildLotBalanceDriftDispatches(
       TENANT,
-      [{ lotId: "lot_1", warehouseId: "wh_1", stored: null, derived: { onHand: "1", allocated: "0" } }],
+      [
+        {
+          lotId: "lot_1",
+          warehouseId: "wh_1",
+          stored: null,
+          derived: { onHand: "1", allocated: "0" },
+        },
+      ],
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.packReminder]: buildPackReminderDispatches(
@@ -132,13 +172,23 @@ function samples(): Record<string, DispatchInput> {
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.bankFeed]: buildBankFeedDispatches(
       TENANT,
-      { provider: "truelayer", event: "consent_ended", connectionId: "bfc_0123456789abcdef0123456789abcdef", discriminator: NOW },
+      {
+        provider: "truelayer",
+        event: "consent_ended",
+        connectionId: "bfc_0123456789abcdef0123456789abcdef",
+        discriminator: NOW,
+      },
       ["erp_admin"],
       NOW,
     )[0] as DispatchInput,
     [AUTOMATION_NOTICE_TEMPLATES.activityDue]: buildActivityDueDispatch(
       TENANT,
-      { stage: "overdue", activityId: "act_1", dueAt: "2026-12-20T10:00:00.000Z", ownerUserId: USER },
+      {
+        stage: "overdue",
+        activityId: "act_1",
+        dueAt: "2026-12-20T10:00:00.000Z",
+        ownerUserId: USER,
+      },
       NOW,
     ),
     [AUTOMATION_NOTICE_TEMPLATES.reportDelivered]: buildReportDeliveredDispatch(
@@ -179,15 +229,32 @@ function samples(): Record<string, DispatchInput> {
     ),
     [APPLICANT_NOTICE_TEMPLATES.interview]: applicantSample(
       APPLICANT_NOTICE_TEMPLATES.interview,
-      interviewCorrelation({ interviewId: "int_1", stage: "invited", mode: "video", at: "2026-12-24T10:00:00.000Z", openingTitle: null }),
+      interviewCorrelation({
+        interviewId: "int_1",
+        stage: "invited",
+        mode: "video",
+        at: "2026-12-24T10:00:00.000Z",
+        openingTitle: null,
+      }),
     ),
     [APPLICANT_NOTICE_TEMPLATES.decision]: applicantSample(
       APPLICANT_NOTICE_TEMPLATES.decision,
-      decisionCorrelation({ applicationId: "app_1", decision: "pooled", keptUntil: "2027-12-21", openingTitle: "Driver" }),
+      decisionCorrelation({
+        applicationId: "app_1",
+        decision: "pooled",
+        keptUntil: "2027-12-21",
+        openingTitle: "Driver",
+      }),
     ),
     [AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline]: buildSubjectAccessDeadlineDispatch(
       TENANT,
-      { stage: "approaching", requestId: "sar_test00000001", deadlineAt: "2027-01-20T19:59:59.999Z", deadlineTimeZone: "Asia/Dubai", userId: USER },
+      {
+        stage: "approaching",
+        requestId: "sar_test00000001",
+        deadlineAt: "2027-01-20T19:59:59.999Z",
+        deadlineTimeZone: "Asia/Dubai",
+        userId: USER,
+      },
       NOW,
     ),
     [SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice]: buildExtensionNoticeDispatch({
@@ -215,12 +282,16 @@ function applicantSample(
   });
 }
 
-function asDispatch(input: DispatchInput, overrides: Partial<NotificationDispatch> = {}): NotificationDispatch {
+function asDispatch(
+  input: DispatchInput,
+  overrides: Partial<NotificationDispatch> = {},
+): NotificationDispatch {
   return { ...(input as unknown as NotificationDispatch), ...overrides };
 }
 
 const ctx = {
-  jobName: (id: string): string | null => (id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null),
+  jobName: (id: string): string | null =>
+    id === "erp-core-sales-order-invoice" ? "Invoice fulfilled orders" : null,
   companyName: "Acme Trading",
   timeZone: "Asia/Dubai",
   extension: {
@@ -234,7 +305,9 @@ const ctx = {
 describe("the built-in notice kinds", () => {
   it("covers every template a producer in this binary writes, with a real sample for each", () => {
     expect(Object.keys(samples()).sort()).toEqual([...BUILTIN_NOTICE_TEMPLATE_IDS].sort());
-    expect(Object.keys(BUILTIN_NOTICE_KINDS).sort()).toEqual([...BUILTIN_NOTICE_TEMPLATE_IDS].sort());
+    expect(Object.keys(BUILTIN_NOTICE_KINDS).sort()).toEqual(
+      [...BUILTIN_NOTICE_TEMPLATE_IDS].sort(),
+    );
     // The spelled-out design ids agree with the producer's constants.
     expect(isBuiltinNoticeTemplate(DESIGN_NOTIFICATION_TEMPLATES.approved)).toBe(true);
     expect(isBuiltinNoticeTemplate(DESIGN_NOTIFICATION_TEMPLATES.rejected)).toBe(true);
@@ -258,23 +331,37 @@ describe("the built-in notice kinds", () => {
   it("answers null for a correlation id it cannot read, in both languages", () => {
     for (const id of BUILTIN_NOTICE_TEMPLATE_IDS) {
       for (const language of BUILTIN_NOTICE_LANGUAGES) {
-        expect(BUILTIN_NOTICE_KINDS[id].read(id.startsWith("design") ? null : "garbage", language, ctx)).toBeNull();
+        expect(
+          BUILTIN_NOTICE_KINDS[id].read(id.startsWith("design") ? null : "garbage", language, ctx),
+        ).toBeNull();
       }
     }
   });
 
   it("copies every member kind to email and only the time-critical ones to sms", () => {
-    const sms = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].copies.sms).sort();
-    expect(sms).toEqual([AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, AUTOMATION_NOTICE_TEMPLATES.pvDeadline].sort());
-    const members = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "member");
+    const sms = BUILTIN_NOTICE_TEMPLATE_IDS.filter(
+      (id) => BUILTIN_NOTICE_KINDS[id].copies.sms,
+    ).sort();
+    expect(sms).toEqual(
+      [AUTOMATION_NOTICE_TEMPLATES.einvoiceRejected, AUTOMATION_NOTICE_TEMPLATES.pvDeadline].sort(),
+    );
+    const members = BUILTIN_NOTICE_TEMPLATE_IDS.filter(
+      (id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "member",
+    );
     expect(members.every((id) => BUILTIN_NOTICE_KINDS[id].copies.email)).toBe(true);
   });
 
   it("writes an applicant's kinds straight to them and copies none: an applicant has no inbox", () => {
-    const applicant = BUILTIN_NOTICE_TEMPLATE_IDS.filter((id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "applicant").sort();
+    const applicant = BUILTIN_NOTICE_TEMPLATE_IDS.filter(
+      (id) => BUILTIN_NOTICE_KINDS[id].reader.kind === "applicant",
+    ).sort();
     expect(applicant).toEqual(Object.values(APPLICANT_NOTICE_TEMPLATES).sort());
     for (const id of applicant) {
-      expect(BUILTIN_NOTICE_KINDS[id].copies).toEqual({ email: false, sms: false, push_mobile: false });
+      expect(BUILTIN_NOTICE_KINDS[id].copies).toEqual({
+        email: false,
+        sms: false,
+        push_mobile: false,
+      });
       expect(BUILTIN_NOTICE_KINDS[id].producer).toBe("careers_applicant");
     }
   });
@@ -298,50 +385,92 @@ describe("noticeLanguageOf", () => {
 });
 
 describe("composing", () => {
-  const text = { title: "Title <b>&", detail: "Detail \"quoted\" <script>", href: "/e/invoices/inv_1" };
+  const text = {
+    title: "Title <b>&",
+    detail: 'Detail "quoted" <script>',
+    href: "/e/invoices/inv_1",
+  };
   const sender = { fromName: "Acme <Trading>", replyTo: null };
 
   it("escapes every value in the HTML body and leaves the plain body raw", () => {
-    const email = composeNoticeEmail({ text, language: "en", category: "system_notice", consoleUrl: CONSOLE, sender });
+    const email = composeNoticeEmail({
+      text,
+      language: "en",
+      category: "system_notice",
+      consoleUrl: CONSOLE,
+      sender,
+    });
     expect(email.subject).toBe("Title <b>&");
-    expect(email.body).toContain("Detail \"quoted\" <script>");
+    expect(email.body).toContain('Detail "quoted" <script>');
     expect(email.htmlBody).not.toContain("<script>");
     expect(email.htmlBody).toContain("&lt;script&gt;");
     expect(email.htmlBody).toContain("Acme &lt;Trading&gt;");
     expect(email.htmlBody).toContain('href="https://cloud.example.test/e/invoices/inv_1"');
     expect(email.body).toContain("https://cloud.example.test/account/notifications");
-    expect(email.headers).toEqual([{ name: "List-Unsubscribe", value: "<https://cloud.example.test/account/notifications>" }]);
+    expect(email.headers).toEqual([
+      { name: "List-Unsubscribe", value: "<https://cloud.example.test/account/notifications>" },
+    ]);
     expect(email.sender).toEqual(sender);
   });
 
   it("offers no way out of a category nobody may opt out of", () => {
-    const email = composeNoticeEmail({ text, language: "en", category: "transactional", consoleUrl: CONSOLE, sender });
+    const email = composeNoticeEmail({
+      text,
+      language: "en",
+      category: "transactional",
+      consoleUrl: CONSOLE,
+      sender,
+    });
     expect(email.headers).toBeUndefined();
     expect(email.body).not.toContain("/account/notifications");
     expect(email.body).toContain("always sent");
   });
 
   it("leaves links out, rather than broken, with no console URL", () => {
-    const email = composeNoticeEmail({ text, language: "en", category: "system_notice", consoleUrl: null, sender: NO_SENDER_IDENTITY });
+    const email = composeNoticeEmail({
+      text,
+      language: "en",
+      category: "system_notice",
+      consoleUrl: null,
+      sender: NO_SENDER_IDENTITY,
+    });
     expect(email.body).not.toMatch(/https?:/);
     expect(email.htmlBody).not.toContain("href=");
     expect(email.headers).toBeUndefined();
     expect(email.body).toContain("Open the console to read it.");
-    expect(composeNoticeSms({ text, language: "en", category: "system_notice", consoleUrl: null, sender: NO_SENDER_IDENTITY }).body).toBe(
-      "Title <b>&",
-    );
+    expect(
+      composeNoticeSms({
+        text,
+        language: "en",
+        category: "system_notice",
+        consoleUrl: null,
+        sender: NO_SENDER_IDENTITY,
+      }).body,
+    ).toBe("Title <b>&");
   });
 
   it("writes an Arabic email right to left", () => {
-    const email = composeNoticeEmail({ text, language: "ar", category: "system_notice", consoleUrl: CONSOLE, sender });
+    const email = composeNoticeEmail({
+      text,
+      language: "ar",
+      category: "system_notice",
+      consoleUrl: CONSOLE,
+      sender,
+    });
     expect(email.htmlBody).toContain('lang="ar" dir="rtl"');
     expect(email.body).toContain("افتحه في وحدة التحكم");
   });
 
   it("keeps a text message to the company, the title and one link", () => {
-    expect(composeNoticeSms({ text, language: "en", category: "system_notice", consoleUrl: CONSOLE, sender }).body).toBe(
-      "Acme <Trading>: Title <b>& https://cloud.example.test/e/invoices/inv_1",
-    );
+    expect(
+      composeNoticeSms({
+        text,
+        language: "en",
+        category: "system_notice",
+        consoleUrl: CONSOLE,
+        sender,
+      }).body,
+    ).toBe("Acme <Trading>: Title <b>& https://cloud.example.test/e/invoices/inv_1");
   });
 
   it("refuses a link that is not a console path", () => {
@@ -360,7 +489,9 @@ describe("builtinNoticeContent", () => {
   });
 
   it("renders a job failure email from the dispatch fields, with the remedy the inbox shows", async () => {
-    const d = asDispatch(samples()[AUTOMATION_NOTICE_TEMPLATES.jobFailed] as DispatchInput, { channel: "email" });
+    const d = asDispatch(samples()[AUTOMATION_NOTICE_TEMPLATES.jobFailed] as DispatchInput, {
+      channel: "email",
+    });
     const r = await source(d);
     expect(r?.kind).toBe("rendered");
     if (r?.kind !== "rendered") return;
@@ -371,24 +502,45 @@ describe("builtinNoticeContent", () => {
   });
 
   it("renders in the dispatch's locale", async () => {
-    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms", locale: "ar" });
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, {
+      channel: "sms",
+      locale: "ar",
+    });
     const r = await source(d);
     expect(r?.kind === "rendered" ? r.content.body : "").toContain("ورد ذكرك في رسالة مباشرة");
   });
 
   it("falls through for a template it does not know, and declines a channel it does not render", async () => {
-    const tenant = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { templateId: "tenant.welcome", channel: "email" });
+    const tenant = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, {
+      templateId: "tenant.welcome",
+      channel: "email",
+    });
     expect(await source(tenant)).toBeNull();
-    const voice = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "voice_call" });
-    expect(await source(voice)).toEqual({ kind: "not_rendered", reason: "channel_not_rendered_here" });
+    const voice = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, {
+      channel: "voice_call",
+    });
+    expect(await source(voice)).toEqual({
+      kind: "not_rendered",
+      reason: "channel_not_rendered_here",
+    });
     // A push copy renders as the fixed notice (ADR-0579), never the mention's own text.
-    const push = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "push_mobile" });
+    const push = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, {
+      channel: "push_mobile",
+    });
     const pushed = await source(push);
     expect(pushed?.kind).toBe("rendered");
-    expect(pushed?.kind === "rendered" ? pushed.content.body : "").toBe("You have a new notification in CrossEngin.");
+    expect(pushed?.kind === "rendered" ? pushed.content.body : "").toBe(
+      "You have a new notification in CrossEngin.",
+    );
     expect(pushed?.kind === "rendered" ? pushed.content.push?.openPath : null).toMatch(/^\/chat/);
-    const combined = builtinFirst(source, async () => ({ kind: "not_rendered", reason: "no_approved_template" }));
-    expect(await combined(tenant)).toEqual({ kind: "not_rendered", reason: "no_approved_template" });
+    const combined = builtinFirst(source, async () => ({
+      kind: "not_rendered",
+      reason: "no_approved_template",
+    }));
+    expect(await combined(tenant)).toEqual({
+      kind: "not_rendered",
+      reason: "no_approved_template",
+    });
   });
 
   it("sends under the sender's own name when the identity lookup fails", async () => {
@@ -417,7 +569,10 @@ describe("per recipient (ADR-0572)", () => {
   });
 
   it("writes in the recipient's own language before the dispatch's", async () => {
-    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms", locale: "en" });
+    const d = asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, {
+      channel: "sms",
+      locale: "en",
+    });
     const ar = await source(d, { userId: USER, locale: "ar" });
     expect(ar?.kind === "rendered" ? ar.content.body : "").toContain("ورد ذكرك في رسالة مباشرة");
     const none = await source(d, { userId: USER, locale: null });
@@ -445,12 +600,17 @@ describe("per recipient (ADR-0572)", () => {
     expect(r?.kind === "rendered" ? r.content.headers : undefined).toEqual([
       { name: "List-Unsubscribe", value: `<${CONSOLE}/account/notifications>` },
     ]);
-    await source(asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms" }), { userId: USER, locale: null });
+    await source(
+      asDispatch(samples()[CHAT_MENTION_TEMPLATE] as DispatchInput, { channel: "sms" }),
+      { userId: USER, locale: null },
+    );
     expect(links.length).toBe(before);
   });
 
   it("names only an https link in the header, never a plain-http one", () => {
-    expect(unsubscribeHeaders("http://insecure.test/x", `${CONSOLE}/account/notifications`)).toEqual({
+    expect(
+      unsubscribeHeaders("http://insecure.test/x", `${CONSOLE}/account/notifications`),
+    ).toEqual({
       headers: [{ name: "List-Unsubscribe", value: `<${CONSOLE}/account/notifications>` }],
     });
     expect(unsubscribeHeaders(null, null)).toEqual({});
@@ -459,11 +619,15 @@ describe("per recipient (ADR-0572)", () => {
 
 describe("senderIdentityFrom", () => {
   it("prefers the configured name, then the company profile, then the tenant's name", () => {
-    expect(senderIdentityFrom({ emailFromName: " Ops ", companyName: "Acme", tenantName: "acme" })).toEqual({
+    expect(
+      senderIdentityFrom({ emailFromName: " Ops ", companyName: "Acme", tenantName: "acme" }),
+    ).toEqual({
       fromName: "Ops",
       replyTo: null,
     });
-    expect(senderIdentityFrom({ companyName: "Acme", tenantName: "acme", emailReplyTo: "r@a.test" })).toEqual({
+    expect(
+      senderIdentityFrom({ companyName: "Acme", tenantName: "acme", emailReplyTo: "r@a.test" }),
+    ).toEqual({
       fromName: "Acme",
       replyTo: "r@a.test",
     });
@@ -480,7 +644,8 @@ describe("type", () => {
 });
 
 describe("a data subject's extension notice (ADR-0600)", () => {
-  const sample = (): NotificationDispatch => asDispatch(samples()[SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice] as DispatchInput);
+  const sample = (): NotificationDispatch =>
+    asDispatch(samples()[SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice] as DispatchInput);
   const facts = ctx.extension;
 
   it("tells the requester the reason and the new deadline, on the controller's calendar, with no console link", async () => {
@@ -533,7 +698,9 @@ describe("an applicant's email (ADR-0571)", () => {
   });
 
   it("acknowledges an application in the company's name, with the withdrawal link and no console link", async () => {
-    const r = await source(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput));
+    const r = await source(
+      asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput),
+    );
     expect(r?.kind).toBe("rendered");
     if (r?.kind !== "rendered") return;
     expect(r.content.subject).toBe("We received your application: Warehouse supervisor");
@@ -549,7 +716,9 @@ describe("an applicant's email (ADR-0571)", () => {
 
   it("writes an interview's time in the company's zone, naming the zone, and offers no withdrawal", async () => {
     withdrawalCalls.length = 0;
-    const r = await source(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.interview] as DispatchInput));
+    const r = await source(
+      asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.interview] as DispatchInput),
+    );
     if (r?.kind !== "rendered") throw new Error("not rendered");
     expect(r.content.body).toContain("14:00");
     expect(r.content.body).toContain("(Asia/Dubai)");
@@ -558,7 +727,11 @@ describe("an applicant's email (ADR-0571)", () => {
   });
 
   it("writes Arabic right to left when the company writes in Arabic", async () => {
-    const d = applicantSample(APPLICANT_NOTICE_TEMPLATES.decision, samples()[APPLICANT_NOTICE_TEMPLATES.decision]?.correlationId ?? "", "ar");
+    const d = applicantSample(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      samples()[APPLICANT_NOTICE_TEMPLATES.decision]?.correlationId ?? "",
+      "ar",
+    );
     const r = await source(asDispatch(d));
     if (r?.kind !== "rendered") throw new Error("not rendered");
     expect(/[\u0600-\u06ff]/.test(r.content.subject)).toBe(true);
@@ -571,12 +744,19 @@ describe("an applicant's email (ADR-0571)", () => {
       jobName: ctx.jobName,
       applicant: { withdrawalLink: async () => null, timeZone: async () => null },
     });
-    const r = await noLink(asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput));
+    const r = await noLink(
+      asDispatch(samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput),
+    );
     if (r?.kind !== "rendered") throw new Error("not rendered");
     expect(r.content.body).toContain("write to the company and ask for them to be removed");
     const offer = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.decision,
-      decisionCorrelation({ applicationId: "app_1", decision: "offer", keptUntil: null, openingTitle: null }),
+      decisionCorrelation({
+        applicationId: "app_1",
+        decision: "offer",
+        keptUntil: null,
+        openingTitle: null,
+      }),
     );
     const o = await source(asDispatch(offer));
     if (o?.kind !== "rendered") throw new Error("not rendered");
@@ -588,7 +768,10 @@ describe("an applicant's email (ADR-0571)", () => {
     const d = samples()[APPLICANT_NOTICE_TEMPLATES.acknowledgement] as DispatchInput;
     expect((await without(asDispatch(d)))?.kind).toBe("not_rendered");
     expect((await source(asDispatch(d, { channel: "sms" })))?.kind).toBe("not_rendered");
-    expect((await source(asDispatch(d, { audienceJson: { kind: "tenant_admins", tenantId: TENANT } })))?.kind).toBe("not_rendered");
+    expect(
+      (await source(asDispatch(d, { audienceJson: { kind: "tenant_admins", tenantId: TENANT } })))
+        ?.kind,
+    ).toBe("not_rendered");
   });
 
   it("writes where the interview is, read from its record when sent, and the link only for a video call (ADR-0573)", async () => {
@@ -608,7 +791,13 @@ describe("an applicant's email (ADR-0571)", () => {
     });
     const video = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.interview,
-      interviewCorrelation({ interviewId: "int_1", stage: "invited", mode: "video", at: "2026-12-24T10:00:00.000Z", openingTitle: null }),
+      interviewCorrelation({
+        interviewId: "int_1",
+        stage: "invited",
+        mode: "video",
+        at: "2026-12-24T10:00:00.000Z",
+        openingTitle: null,
+      }),
     );
     const v = await withPlace(asDispatch(video));
     if (v?.kind !== "rendered") throw new Error("not rendered");
@@ -618,7 +807,13 @@ describe("an applicant's email (ADR-0571)", () => {
     expect(places).toEqual([`${TENANT}:int_1`]);
     const inPerson = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.interview,
-      interviewCorrelation({ interviewId: "int_1", stage: "updated", mode: "in_person", at: "2026-12-24T10:00:00.000Z", openingTitle: "Clerk" }),
+      interviewCorrelation({
+        interviewId: "int_1",
+        stage: "updated",
+        mode: "in_person",
+        at: "2026-12-24T10:00:00.000Z",
+        openingTitle: "Clerk",
+      }),
     );
     const i = await withPlace(asDispatch(inPerson));
     if (i?.kind !== "rendered") throw new Error("not rendered");
@@ -645,14 +840,28 @@ describe("an applicant's email (ADR-0571)", () => {
   it("folds the interviews a decision cancelled into the decision, in both languages (ADR-0573)", async () => {
     const one = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.decision,
-      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 1 }),
+      decisionCorrelation({
+        applicationId: "app_1",
+        decision: "not_selected",
+        keptUntil: null,
+        openingTitle: "Clerk",
+        interviewsCancelled: 1,
+      }),
     );
     const r = await source(asDispatch(one));
     if (r?.kind !== "rendered") throw new Error("not rendered");
-    expect(r.content.body).toContain("The interview that was booked with you for this role is cancelled.");
+    expect(r.content.body).toContain(
+      "The interview that was booked with you for this role is cancelled.",
+    );
     const two = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.decision,
-      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 2 }),
+      decisionCorrelation({
+        applicationId: "app_1",
+        decision: "not_selected",
+        keptUntil: null,
+        openingTitle: "Clerk",
+        interviewsCancelled: 2,
+      }),
       "ar",
     );
     const a = await source(asDispatch(two));
@@ -660,7 +869,12 @@ describe("an applicant's email (ADR-0571)", () => {
     expect(a.content.body).toContain("المقابلات التي كانت محجوزة");
     const none = applicantSample(
       APPLICANT_NOTICE_TEMPLATES.decision,
-      decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk" }),
+      decisionCorrelation({
+        applicationId: "app_1",
+        decision: "not_selected",
+        keptUntil: null,
+        openingTitle: "Clerk",
+      }),
     );
     const n = await source(asDispatch(none));
     if (n?.kind !== "rendered") throw new Error("not rendered");

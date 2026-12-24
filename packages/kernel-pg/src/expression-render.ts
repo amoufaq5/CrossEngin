@@ -74,7 +74,11 @@ export interface RenderExpressionsOptions {
 
 /** One expression as Postgres renders and parses it. */
 type ProbeResult =
-  | { readonly kind: "rendered"; readonly rendering: string | null; readonly columns: readonly string[] | null }
+  | {
+      readonly kind: "rendered";
+      readonly rendering: string | null;
+      readonly columns: readonly string[] | null;
+    }
   | { readonly kind: "uncompared"; readonly uncompared: UncomparedExpression };
 
 /** Thrown to force the probe transaction to roll back; never escapes `renderExpressions`. */
@@ -136,7 +140,14 @@ export async function renderExpressions(
       const rendered = new Map<string, ProbeResult>();
       let copy = 0;
       for (const [table, forTable] of byTable) {
-        await probeTable(tx, schema, table, `_crossengin_probe_${String(copy++)}`, forTable, rendered);
+        await probeTable(
+          tx,
+          schema,
+          table,
+          `_crossengin_probe_${String(copy++)}`,
+          forTable,
+          rendered,
+        );
       }
       // The probes are a read dressed up as DDL; nothing here may survive.
       throw new RollbackProbe(rendered);
@@ -357,10 +368,10 @@ async function probeOne(
     await tx.query(
       `ALTER TABLE ${quoteIdent(copyName)} ADD CONSTRAINT ${probe} CHECK (${req.expr}) NOT VALID`,
     );
-    const result = await tx.query<{ def: string; cols: readonly string[] | null }>(
-      PROBE_QUERY,
-      [PROBE_CONSTRAINT, `pg_temp.${copyName}`],
-    );
+    const result = await tx.query<{ def: string; cols: readonly string[] | null }>(PROBE_QUERY, [
+      PROBE_CONSTRAINT,
+      `pg_temp.${copyName}`,
+    ]);
     const row = result.rows[0];
     if (row === undefined) return UNRENDERABLE;
     return {

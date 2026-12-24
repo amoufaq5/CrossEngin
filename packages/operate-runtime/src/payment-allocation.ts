@@ -74,8 +74,13 @@ export function paymentAllocationShape(manifest: Manifest): PaymentAllocationSha
   const fields = resolvedFields(payment, manifest.traits ?? []);
   const fieldNames = new Set(fields.map((f) => f.name));
   const direction = fields.find((f) => f.name === PAYMENT_DIRECTION.field);
-  const directionExpressible = direction !== undefined && fieldAdmitsValue(direction, PAYMENT_DIRECTION.inboundValue);
-  return { documents, references: documents.filter((doc) => fieldNames.has(doc.refField)), directionExpressible };
+  const directionExpressible =
+    direction !== undefined && fieldAdmitsValue(direction, PAYMENT_DIRECTION.inboundValue);
+  return {
+    documents,
+    references: documents.filter((doc) => fieldNames.has(doc.refField)),
+    directionExpressible,
+  };
 }
 
 /** The refusals, in the order the guard checks them: the first that holds is the answer. */
@@ -101,8 +106,9 @@ export const PAYMENT_ALLOCATION_REFUSAL_CASES = {
   payment_currency_mismatch: ["currency_differs"],
 } as const satisfies Readonly<Record<PaymentAllocationRefusalCode, readonly string[]>>;
 
-export type PaymentAllocationRefusalCase<C extends PaymentAllocationRefusalCode = PaymentAllocationRefusalCode> =
-  (typeof PAYMENT_ALLOCATION_REFUSAL_CASES)[C][number];
+export type PaymentAllocationRefusalCase<
+  C extends PaymentAllocationRefusalCode = PaymentAllocationRefusalCode,
+> = (typeof PAYMENT_ALLOCATION_REFUSAL_CASES)[C][number];
 
 /**
  * Every refusal's status and sentences. Each detail is a literal: no record value is interpolated
@@ -142,7 +148,8 @@ export const PAYMENT_ALLOCATION_REFUSALS: {
   payment_amount_negative: {
     status: 422,
     details: {
-      amount_negative: "a payment amount cannot be negative: to take money back, refund the payment it reverses",
+      amount_negative:
+        "a payment amount cannot be negative: to take money back, refund the payment it reverses",
     },
   },
   payment_currency_mismatch: {
@@ -155,16 +162,21 @@ export const PAYMENT_ALLOCATION_REFUSALS: {
 });
 
 /** Appended to a refusal met on the way into `completed`, where the payment can still be corrected. */
-export const PAYMENT_ALLOCATION_COMPLETION_SUFFIX = " — correct it by an update before completing it";
+export const PAYMENT_ALLOCATION_COMPLETION_SUFFIX =
+  " — correct it by an update before completing it";
 
 /** A refusal: the code, and which of its sentences applies. */
 export type PaymentAllocationViolation = {
-  readonly [C in PaymentAllocationRefusalCode]: { readonly code: C; readonly case: PaymentAllocationRefusalCase<C> };
+  readonly [C in PaymentAllocationRefusalCode]: {
+    readonly code: C;
+    readonly case: PaymentAllocationRefusalCase<C>;
+  };
 }[PaymentAllocationRefusalCode];
 
 /** The sentence a violation is answered with. */
 export function paymentAllocationDetail(violation: PaymentAllocationViolation): string {
-  const details: Readonly<Record<string, string>> = PAYMENT_ALLOCATION_REFUSALS[violation.code].details;
+  const details: Readonly<Record<string, string>> =
+    PAYMENT_ALLOCATION_REFUSALS[violation.code].details;
   return details[violation.case]!;
 }
 
@@ -181,11 +193,14 @@ export function paymentAllocationViolation(
   shape: PaymentAllocationShape,
 ): PaymentAllocationViolation | null {
   const named = shape.references.filter((doc) => paymentNamesDocument(record[doc.refField]));
-  if (named.length > 1) return { code: "payment_names_several_documents", case: "several_documents" };
+  if (named.length > 1)
+    return { code: "payment_names_several_documents", case: "several_documents" };
   const doc = named[0];
   if (doc !== undefined && paymentDirectionOf(record, PAYMENT_DIRECTION) !== doc.settledBy) {
-    if (doc.settledBy === "outbound") return { code: "payment_direction_mismatch", case: "inbound_names_outbound_document" };
-    if (!shape.directionExpressible) return { code: "payment_direction_mismatch", case: "inbound_inexpressible" };
+    if (doc.settledBy === "outbound")
+      return { code: "payment_direction_mismatch", case: "inbound_names_outbound_document" };
+    if (!shape.directionExpressible)
+      return { code: "payment_direction_mismatch", case: "inbound_inexpressible" };
     // Absent reads outbound (the posting's reading), but the caller never said outbound, so the
     // sentence says what they did send.
     const stated = record[PAYMENT_DIRECTION.field];
@@ -194,14 +209,17 @@ export function paymentAllocationViolation(
       : { code: "payment_direction_mismatch", case: "outbound_names_inbound_document" };
   }
   const amount = moneyUnits(record[APPLIED_PAYMENT_FALLBACKS.amountField]);
-  if (amount !== null && amount < 0n) return { code: "payment_amount_negative", case: "amount_negative" };
+  if (amount !== null && amount < 0n)
+    return { code: "payment_amount_negative", case: "amount_negative" };
   return null;
 }
 
 /** Whether a write moves the payment into `completed` from anything else. */
 function entersCompleted(input: WriteGuardInput): boolean {
   const { stateField, completedState } = APPLIED_PAYMENT_FALLBACKS;
-  return input.before?.[stateField] !== completedState && input.after[stateField] === completedState;
+  return (
+    input.before?.[stateField] !== completedState && input.after[stateField] === completedState
+  );
 }
 
 /**
@@ -229,12 +247,19 @@ function changesAllocation(input: WriteGuardInput, shape: PaymentAllocationShape
  * (a dangling reference is the store's to refuse, H-09). Case-insensitive, as `settledDocumentRate`
  * compares. Runs after {@link paymentAllocationViolation}, so at most one reference is named here.
  */
-async function currencyViolation(input: WriteGuardInput, shape: PaymentAllocationShape): Promise<PaymentAllocationViolation | null> {
+async function currencyViolation(
+  input: WriteGuardInput,
+  shape: PaymentAllocationShape,
+): Promise<PaymentAllocationViolation | null> {
   const doc = shape.references.find((d) => paymentNamesDocument(input.after[d.refField]));
   if (doc === undefined) return null;
   const paymentCurrency = input.after[CURRENCY_FIELD];
   if (typeof paymentCurrency !== "string" || paymentCurrency.length === 0) return null;
-  const named = await input.store.get(input.tenantId, doc.entity, input.after[doc.refField] as string);
+  const named = await input.store.get(
+    input.tenantId,
+    doc.entity,
+    input.after[doc.refField] as string,
+  );
   if (named === null) return null;
   const documentCurrency = named[CURRENCY_FIELD];
   if (typeof documentCurrency !== "string" || documentCurrency.length === 0) return null;
@@ -268,14 +293,18 @@ export function paymentAllocationGuard(shape: PaymentAllocationShape): WriteGuar
     if (input.entity !== APPLIED_PAYMENT_FALLBACKS.paymentEntity) return null;
     const completing = entersCompleted(input);
     const checked =
-      input.operation === "create" || completing || (input.operation === "update" && changesAllocation(input, shape));
+      input.operation === "create" ||
+      completing ||
+      (input.operation === "update" && changesAllocation(input, shape));
     if (!checked) return null;
-    const violation = paymentAllocationViolation(input.after, shape) ?? (await currencyViolation(input, shape));
+    const violation =
+      paymentAllocationViolation(input.after, shape) ?? (await currencyViolation(input, shape));
     if (violation === null) return null;
     // A create landing in `completed` has nothing to correct by an update first. On the compiled path
     // it cannot reach here at all — `lifecycleStateGuard` runs earlier and refuses a create outside
     // the initial state — so the clause matters to a caller that runs this guard on its own.
-    const suffix = completing && input.operation !== "create" ? PAYMENT_ALLOCATION_COMPLETION_SUFFIX : "";
+    const suffix =
+      completing && input.operation !== "create" ? PAYMENT_ALLOCATION_COMPLETION_SUFFIX : "";
     return {
       status: PAYMENT_ALLOCATION_REFUSALS[violation.code].status,
       error: violation.code,

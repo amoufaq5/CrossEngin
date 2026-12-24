@@ -28,10 +28,9 @@ export interface EnrolReviewOptions {
  * Returns a store whose `create` also enrols the new proposal into the review
  * queue. Every other method is passed through untouched.
  */
-export function enrolNewProposalsForReview<S extends { create(tenantId: string, input: never): Promise<EnrolmentProposal> }>(
-  store: S,
-  opts: EnrolReviewOptions,
-): S {
+export function enrolNewProposalsForReview<
+  S extends { create(tenantId: string, input: never): Promise<EnrolmentProposal> },
+>(store: S, opts: EnrolReviewOptions): S {
   const wrapped: S = Object.create(store) as S;
   const create = store.create.bind(store) as S["create"];
   Object.defineProperty(wrapped, "create", {

@@ -36,11 +36,7 @@ import {
   isInstanceCancellationRequested,
   projectInstance,
 } from "./projection.js";
-import {
-  type CompensationStep,
-  compensationKindByActivityId,
-  planCompensation,
-} from "./saga.js";
+import { type CompensationStep, compensationKindByActivityId, planCompensation } from "./saga.js";
 import {
   type GuardEvaluator,
   defaultGuardEvaluator,
@@ -177,9 +173,11 @@ export interface CancelInstanceResult {
  * A retry backoff for a scheduled activity, in milliseconds (durations stay ms here to avoid an ISO
  * dependency in the core runtime). `null` ⇒ no backoff ⇒ immediate reschedule (the ADR-0184 behavior).
  */
-export type ActivityRetryBackoff =
-  | { readonly kind: "exponential" | "linear" | "constant"; readonly initialMs: number; readonly maxMs?: number }
-  | null;
+export type ActivityRetryBackoff = {
+  readonly kind: "exponential" | "linear" | "constant";
+  readonly initialMs: number;
+  readonly maxMs?: number;
+} | null;
 
 /** The delay (ms) before the next attempt of an activity that just failed on `attemptNumber` (1-based). */
 export function activityRetryDelayMs(backoff: ActivityRetryBackoff, attemptNumber: number): number {
@@ -312,10 +310,7 @@ export class InMemorySignalDeduplicator implements SignalDeduplicator {
     return this.seen.get(signalIdempotencyCacheKey(key)) ?? null;
   }
 
-  async remember(
-    key: SignalIdempotency,
-    deliveries: readonly SignalDelivery[],
-  ): Promise<void> {
+  async remember(key: SignalIdempotency, deliveries: readonly SignalDelivery[]): Promise<void> {
     if (deliveries.length === 0) return;
     this.seen.set(signalIdempotencyCacheKey(key), deliveries);
   }
@@ -539,12 +534,7 @@ export class WorkflowEngine {
       if (definition === undefined) continue;
       // Before this instance's own append, so the refusal is what stops the unparseable row rather
       // than something downstream noticing it after the fact.
-      this.assertIdempotencyKeyStorable(
-        definition,
-        input.signalName,
-        instanceId,
-        idempotency,
-      );
+      this.assertIdempotencyKeyStorable(definition, input.signalName, instanceId, idempotency);
       if (idempotency !== null) {
         const already = priorReceiptSignalId(
           await this.eventLog.listByInstance(instanceId),
@@ -748,7 +738,10 @@ export class WorkflowEngine {
       // That is the hot loop ADR-0333 found on the UUID/TEXT mismatch, rebuilt deliberately.
       if (declared !== null && declared !== undefined && nextFireAt !== null) {
         const after = await this.getInstanceState(instanceId);
-        if (after !== null && (after.status === "running" || after.status === "waiting_for_timer")) {
+        if (
+          after !== null &&
+          (after.status === "running" || after.status === "waiting_for_timer")
+        ) {
           await this.appendTimerRearm(
             instanceId,
             state.tenantId,
@@ -786,14 +779,11 @@ export class WorkflowEngine {
   async cancelInstance(input: InstanceCancellationRequestInput): Promise<CancelInstanceResult> {
     const request = InstanceCancellationRequestSchema.parse(input);
     const state = await this.getInstanceState(request.instanceId);
-    const events =
-      state === null ? [] : await this.eventLog.listByInstance(request.instanceId);
-    const definition =
-      state === null ? undefined : this.definitions.get(state.definitionId);
+    const events = state === null ? [] : await this.eventLog.listByInstance(request.instanceId);
+    const definition = state === null ? undefined : this.definitions.get(state.definitionId);
     const plan = planInstanceCancellation({
       status: state?.status ?? null,
-      cancellationAlreadyRequested:
-        state !== null && isInstanceCancellationRequested(state),
+      cancellationAlreadyRequested: state !== null && isInstanceCancellationRequested(state),
       disposition: request.disposition,
       // An unregistered definition cannot name a rollback strategy, so the honest reading is that no
       // compensation is available here — not that the caller's `compensate` silently did nothing.
@@ -1023,10 +1013,7 @@ export class WorkflowEngine {
     return event;
   }
 
-  private async runStepLoop(
-    instanceId: string,
-    definition: WorkflowDefinition,
-  ): Promise<void> {
+  private async runStepLoop(instanceId: string, definition: WorkflowDefinition): Promise<void> {
     for (let i = 0; i < MAX_STEP_ITERATIONS; i++) {
       const state = await this.getInstanceState(instanceId);
       if (state === null) return;
@@ -1044,7 +1031,11 @@ export class WorkflowEngine {
       const stateDef = definition.states.find((s) => s.name === state.currentState);
       if (stateDef !== undefined && TERMINAL_STATE_KINDS.has(stateDef.kind)) {
         const kind = stateDef.kind;
-        if (kind === "terminal_success" || kind === "terminal_failure" || kind === "terminal_cancelled") {
+        if (
+          kind === "terminal_success" ||
+          kind === "terminal_failure" ||
+          kind === "terminal_cancelled"
+        ) {
           await this.emitTerminalForStateKind(instanceId, state, kind);
         }
         return;
@@ -1113,7 +1104,14 @@ export class WorkflowEngine {
     const newStateDef = definition.states.find((s) => s.name === transition.toState);
     if (newStateDef !== undefined) {
       for (const action of newStateDef.onEntryActions) {
-        await this.applyAction(instanceId, definition, action, fromState.tenantId, signalId, timerId);
+        await this.applyAction(
+          instanceId,
+          definition,
+          action,
+          fromState.tenantId,
+          signalId,
+          timerId,
+        );
       }
     }
   }
@@ -1515,7 +1513,19 @@ export class WorkflowEngine {
       typeof action.parameters["compensationActivityKey"] === "string"
         ? (action.parameters["compensationActivityKey"] as string)
         : null;
-    await this.scheduleActivity(instanceId, definition, activityKey, kind, inputData, 1, maxAttempts, tenantId, backoff, null, compensationActivityKey);
+    await this.scheduleActivity(
+      instanceId,
+      definition,
+      activityKey,
+      kind,
+      inputData,
+      1,
+      maxAttempts,
+      tenantId,
+      backoff,
+      null,
+      compensationActivityKey,
+    );
   }
 
   /**
@@ -1578,7 +1588,19 @@ export class WorkflowEngine {
 
     // Deferred mode: leave the activity `scheduled` for a distributed worker to claim + execute.
     if (this.deferActivities) return;
-    await this.runActivityHandler(instanceId, definition, activityId, activityKey, kind, inputData, attemptNumber, maxAttempts, tenantId, backoff, compensationActivityKey);
+    await this.runActivityHandler(
+      instanceId,
+      definition,
+      activityId,
+      activityKey,
+      kind,
+      inputData,
+      attemptNumber,
+      maxAttempts,
+      tenantId,
+      backoff,
+      compensationActivityKey,
+    );
   }
 
   /** Registers a running handler's abort channel, so a cancellation can tell it. */
@@ -1757,8 +1779,22 @@ export class WorkflowEngine {
         // A backoff defers the next attempt's availableAt (deferred mode); absent ⇒ immediate.
         const delayMs = activityRetryDelayMs(backoff, attemptNumber);
         const availableAt =
-          delayMs > 0 ? new Date(new Date(this.clock.nowIso()).getTime() + delayMs).toISOString() : null;
-        await this.scheduleActivity(instanceId, definition, activityKey, kind, inputData, attemptNumber + 1, maxAttempts, tenantId, backoff, availableAt, compensationActivityKey);
+          delayMs > 0
+            ? new Date(new Date(this.clock.nowIso()).getTime() + delayMs).toISOString()
+            : null;
+        await this.scheduleActivity(
+          instanceId,
+          definition,
+          activityKey,
+          kind,
+          inputData,
+          attemptNumber + 1,
+          maxAttempts,
+          tenantId,
+          backoff,
+          availableAt,
+          compensationActivityKey,
+        );
       } else {
         const liveState = await this.getInstanceState(instanceId);
         if (liveState !== null && !isInstanceCancellationRequested(liveState)) {
@@ -1826,13 +1862,18 @@ export class WorkflowEngine {
         const p = e.payload;
         scheduled = {
           kind: typeof p["kind"] === "string" ? (p["kind"] as string) : "transformation",
-          key: typeof p["definitionActivityKey"] === "string" ? (p["definitionActivityKey"] as string) : "default_activity",
+          key:
+            typeof p["definitionActivityKey"] === "string"
+              ? (p["definitionActivityKey"] as string)
+              : "default_activity",
           input: (p["input"] as Record<string, unknown> | undefined) ?? {},
           attempt: typeof p["attemptNumber"] === "number" ? (p["attemptNumber"] as number) : 1,
           maxAttempts: typeof p["maxAttempts"] === "number" ? (p["maxAttempts"] as number) : 1,
           backoff: (p["retryBackoff"] as ActivityRetryBackoff) ?? null,
           compensationActivityKey:
-            typeof p["compensationActivityKey"] === "string" ? (p["compensationActivityKey"] as string) : null,
+            typeof p["compensationActivityKey"] === "string"
+              ? (p["compensationActivityKey"] as string)
+              : null,
         };
       } else if (
         e.kind === "activity_started" ||
@@ -1959,7 +2000,8 @@ export class WorkflowEngine {
       instanceId,
       tenantId: state.tenantId,
       sequenceNumber: doneSeq + 1,
-      kind: failedCompensationActivityIds.length === 0 ? "compensation_completed" : "instance_failed",
+      kind:
+        failedCompensationActivityIds.length === 0 ? "compensation_completed" : "instance_failed",
       occurredAt: this.clock.nowIso(),
       actorPrincipalId: null,
       actorSystemId: this.systemActorId,

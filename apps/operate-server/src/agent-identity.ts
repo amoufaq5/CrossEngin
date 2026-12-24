@@ -80,7 +80,9 @@ export function mintAgentToken(tenantId: string, agentId: string): AgentToken {
 }
 
 /** The ids a token names, or `null` when it is not a well-formed agent token. */
-export function parseAgentToken(token: string): { readonly tenantId: string; readonly agentId: string } | null {
+export function parseAgentToken(
+  token: string,
+): { readonly tenantId: string; readonly agentId: string } | null {
   const m = TOKEN_RE.exec(token);
   return m === null ? null : { tenantId: m[1] as string, agentId: m[2] as string };
 }
@@ -180,7 +182,9 @@ function isAgentStatus(value: unknown): value is AgentStatus {
 }
 
 function textArray(value: unknown): readonly string[] | null {
-  return Array.isArray(value) && value.every((v): v is string => typeof v === "string") ? value : null;
+  return Array.isArray(value) && value.every((v): v is string => typeof v === "string")
+    ? value
+    : null;
 }
 
 /**
@@ -271,7 +275,8 @@ export class PostgresAgentStore {
     private readonly options: PostgresAgentStoreOptions,
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `${schema}.agents`;
   }
 
@@ -391,21 +396,41 @@ export class PostgresAgentStore {
           " automatic_writes = $5::text[], updated_by = $6, updated_at = now()" +
           " WHERE tenant_id = $1::uuid AND id = $2::uuid AND status <> 'revoked'" +
           ` RETURNING ${AGENT_COLUMNS}`,
-        [tenantId, id, policy.primaryRole, policy.secondaryRoles, policy.automaticWrites, updatedBy],
+        [
+          tenantId,
+          id,
+          policy.primaryRole,
+          policy.secondaryRoles,
+          policy.automaticWrites,
+          updatedBy,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToAgent(row).record;
     });
   }
 
-  async updateTask(tenantId: string, id: string, task: AgentTaskWrite, updatedBy: string): Promise<AgentRecord | null> {
+  async updateTask(
+    tenantId: string,
+    id: string,
+    task: AgentTaskWrite,
+    updatedBy: string,
+  ): Promise<AgentRecord | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<AgentRow>(
         `UPDATE ${this.table} SET instructions = $3, run_every_minutes = $4, max_steps_per_run = $5,` +
           " monthly_budget_usd = $6, updated_by = $7, updated_at = now()" +
           " WHERE tenant_id = $1::uuid AND id = $2::uuid AND status <> 'revoked'" +
           ` RETURNING ${AGENT_COLUMNS}`,
-        [tenantId, id, task.instructions, task.runEveryMinutes, task.maxStepsPerRun, task.monthlyBudgetUsd, updatedBy],
+        [
+          tenantId,
+          id,
+          task.instructions,
+          task.runEveryMinutes,
+          task.maxStepsPerRun,
+          task.monthlyBudgetUsd,
+          updatedBy,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToAgent(row).record;
@@ -477,7 +502,10 @@ export class AgentDirectory {
               agentId: row.record.id,
               tenantId: row.record.tenantId,
               name: row.record.name,
-              roles: [row.record.primaryRole, ...row.record.secondaryRoles.filter((r) => r !== row.record.primaryRole)],
+              roles: [
+                row.record.primaryRole,
+                ...row.record.secondaryRoles.filter((r) => r !== row.record.primaryRole),
+              ],
               automaticWrites: new Set(row.record.automaticWrites),
             },
           };
@@ -516,11 +544,15 @@ const AGENT_REF_PREFIX = "agent:";
  * accepted by any other route through the resolver.
  */
 export function withAgentCredentials<
-  W extends { readonly principalResolver: PrincipalResolver; readonly opaqueTokenLookup: OpaqueTokenLookup },
+  W extends {
+    readonly principalResolver: PrincipalResolver;
+    readonly opaqueTokenLookup: OpaqueTokenLookup;
+  },
 >(wiring: W, directory: AgentDirectory, now: () => Date = () => new Date()): W {
   const opaqueTokenLookup: OpaqueTokenLookup = {
     async lookup(request, token) {
-      if (!token.startsWith(AGENT_TOKEN_PREFIX)) return wiring.opaqueTokenLookup.lookup(request, token);
+      if (!token.startsWith(AGENT_TOKEN_PREFIX))
+        return wiring.opaqueTokenLookup.lookup(request, token);
       const policy = await directory.authenticate(token);
       if (policy === null) return null;
       return {
@@ -532,7 +564,8 @@ export function withAgentCredentials<
   };
   const principalResolver: PrincipalResolver = {
     async resolve(input: PrincipalResolverInput) {
-      if (!input.principalRef.startsWith(AGENT_REF_PREFIX)) return wiring.principalResolver.resolve(input);
+      if (!input.principalRef.startsWith(AGENT_REF_PREFIX))
+        return wiring.principalResolver.resolve(input);
       const [tenantId, agentId] = input.principalRef.slice(AGENT_REF_PREFIX.length).split(":");
       if (tenantId === undefined || agentId === undefined) return null;
       const policy = await directory.policy(tenantId, agentId);

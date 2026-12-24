@@ -67,15 +67,25 @@ export type IdempotencyReservation =
   | { readonly reserved: false; readonly existing: IdempotencyLookup };
 
 export interface IdempotencyStore {
-  get(input: { readonly tenantId: string; readonly key: string }): Promise<IdempotencyLookup | null>;
+  get(input: {
+    readonly tenantId: string;
+    readonly key: string;
+  }): Promise<IdempotencyLookup | null>;
   put(input: { readonly tenantId: string; readonly record: IdempotencyRecord }): Promise<void>;
-  update(input: { readonly tenantId: string; readonly key: string; readonly mutate: (rec: IdempotencyRecord) => IdempotencyRecord }): Promise<IdempotencyRecord>;
+  update(input: {
+    readonly tenantId: string;
+    readonly key: string;
+    readonly mutate: (rec: IdempotencyRecord) => IdempotencyRecord;
+  }): Promise<IdempotencyRecord>;
   /**
    * Claims the key with an `in_progress` row **atomically**, so of two concurrent requests carrying
    * one key exactly one executes. A row whose `expiresAt` has passed — a completed record past its
    * TTL, or a reservation whose holder died before finishing — is replaced rather than honoured.
    */
-  reserve(input: { readonly tenantId: string; readonly record: IdempotencyRecord }): Promise<IdempotencyReservation>;
+  reserve(input: {
+    readonly tenantId: string;
+    readonly record: IdempotencyRecord;
+  }): Promise<IdempotencyReservation>;
   /** Turns this request's reservation into the completed record, with the response to replay. */
   complete(input: {
     readonly tenantId: string;
@@ -86,7 +96,11 @@ export interface IdempotencyStore {
    * Drops this request's reservation, so a retry executes. Matched on the request hash as well as
    * the key, so a request cannot release a reservation another request holds.
    */
-  release(input: { readonly tenantId: string; readonly key: string; readonly requestHashSha256: string }): Promise<void>;
+  release(input: {
+    readonly tenantId: string;
+    readonly key: string;
+    readonly requestHashSha256: string;
+  }): Promise<void>;
 }
 
 export interface RateLimitDecision {
@@ -153,10 +167,16 @@ export class InMemoryIdempotencyStore implements IdempotencyStore {
   }
 
   // Atomic by construction: nothing between the read and the write yields the event loop.
-  async reserve(input: { tenantId: string; record: IdempotencyRecord }): Promise<IdempotencyReservation> {
+  async reserve(input: {
+    tenantId: string;
+    record: IdempotencyRecord;
+  }): Promise<IdempotencyReservation> {
     const k = this.keyFor(input.tenantId, input.record.idempotencyKey);
     const existing = this.records.get(k);
-    if (existing !== undefined && Date.parse(existing.expiresAt) > Date.parse(input.record.receivedAt)) {
+    if (
+      existing !== undefined &&
+      Date.parse(existing.expiresAt) > Date.parse(input.record.receivedAt)
+    ) {
       return { reserved: false, existing };
     }
     this.records.set(k, input.record);
@@ -170,11 +190,19 @@ export class InMemoryIdempotencyStore implements IdempotencyStore {
   }): Promise<void> {
     const k = this.keyFor(input.tenantId, input.record.idempotencyKey);
     const existing = this.records.get(k);
-    if (existing !== undefined && existing.requestHashSha256 !== input.record.requestHashSha256) return;
-    this.records.set(k, input.replay === null ? input.record : { ...input.record, replay: input.replay });
+    if (existing !== undefined && existing.requestHashSha256 !== input.record.requestHashSha256)
+      return;
+    this.records.set(
+      k,
+      input.replay === null ? input.record : { ...input.record, replay: input.replay },
+    );
   }
 
-  async release(input: { tenantId: string; key: string; requestHashSha256: string }): Promise<void> {
+  async release(input: {
+    tenantId: string;
+    key: string;
+    requestHashSha256: string;
+  }): Promise<void> {
     const k = this.keyFor(input.tenantId, input.key);
     const existing = this.records.get(k);
     if (
@@ -250,7 +278,9 @@ export class InMemoryRateLimitChecker implements RateLimitChecker {
     this.windowSeconds = opts.windowSeconds ?? 60;
     const instanceId = opts.instanceId ?? randomDecisionInstanceId();
     if (!/^[a-z0-9]{12}$/.test(instanceId)) {
-      throw new Error(`instanceId must be 12 lowercase alphanumeric characters, got ${JSON.stringify(instanceId)}`);
+      throw new Error(
+        `instanceId must be 12 lowercase alphanumeric characters, got ${JSON.stringify(instanceId)}`,
+      );
     }
     this.instanceId = instanceId;
   }
@@ -301,14 +331,24 @@ export class InMemoryRateLimitChecker implements RateLimitChecker {
     };
   }
 
-  setLimitForKey(opts: { tenantId: string | null; principalId: string | null; operationId: string; count: number }): void {
+  setLimitForKey(opts: {
+    tenantId: string | null;
+    principalId: string | null;
+    operationId: string;
+    count: number;
+  }): void {
     const bucketKey = `${opts.tenantId ?? "anon"}|${opts.principalId ?? "anon"}|${opts.operationId}`;
-    this.buckets.set(bucketKey, { count: opts.count, resetAtMs: Date.now() + this.windowSeconds * 1000 });
+    this.buckets.set(bucketKey, {
+      count: opts.count,
+      resetAtMs: Date.now() + this.windowSeconds * 1000,
+    });
   }
 }
 
 export class InMemoryRouteRegistry implements RouteRegistry {
-  private readonly routes: Array<RouteDefinition & { readonly pathRegex: RegExp; readonly paramNames: readonly string[] }> = [];
+  private readonly routes: Array<
+    RouteDefinition & { readonly pathRegex: RegExp; readonly paramNames: readonly string[] }
+  > = [];
 
   register(route: RouteDefinition): this {
     const { regex, paramNames } = compileRoutePattern(route);

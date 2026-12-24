@@ -20,8 +20,14 @@ const SP = "https://app.example.test/api/auth/saml/metadata/t1";
 const ACS = "https://app.example.test/api/auth/saml/acs/t1";
 const REQ = `_${"b".repeat(40)}`;
 
-const keys = createTestIdpKeys({ notBefore: new Date("2026-01-01T00:00:00Z"), notAfter: new Date("2030-01-01T00:00:00Z") });
-const otherKeys = createTestIdpKeys({ notBefore: new Date("2026-01-01T00:00:00Z"), notAfter: new Date("2030-01-01T00:00:00Z") });
+const keys = createTestIdpKeys({
+  notBefore: new Date("2026-01-01T00:00:00Z"),
+  notAfter: new Date("2030-01-01T00:00:00Z"),
+});
+const otherKeys = createTestIdpKeys({
+  notBefore: new Date("2026-01-01T00:00:00Z"),
+  notAfter: new Date("2030-01-01T00:00:00Z"),
+});
 const cert = new X509Certificate(Buffer.from(keys.certificate, "base64"));
 const otherCert = new X509Certificate(Buffer.from(otherKeys.certificate, "base64"));
 
@@ -41,7 +47,10 @@ function response(overrides: Partial<Parameters<typeof buildTestResponse>[0]> = 
   });
 }
 
-function verify(xml: string, extra: Partial<SamlVerifyInput> = {}): ReturnType<typeof verifySamlResponse> {
+function verify(
+  xml: string,
+  extra: Partial<SamlVerifyInput> = {},
+): ReturnType<typeof verifySamlResponse> {
   return verifySamlResponse({
     xml,
     certificates: [cert],
@@ -143,7 +152,10 @@ describe("verifySamlResponse — accepted", () => {
         decryptionKeys: [],
         requireEncryptedAssertion: false,
       });
-      expect([label, result.ok ? "ok" : `${result.refusal}: ${result.detail}`]).toEqual([label, "ok"]);
+      expect([label, result.ok ? "ok" : `${result.refusal}: ${result.detail}`]).toEqual([
+        label,
+        "ok",
+      ]);
       // The KeyInfo in the fixture names a nonsense certificate; it is never read.
       expect(result.ok && result.email).toBe("ada@example.test");
     }
@@ -151,7 +163,16 @@ describe("verifySamlResponse — accepted", () => {
     const tampered = (fixture.documents["assertion_sha256"] ?? "").replace("u-7f3a9c", "u-7f3a9d");
     expect(
       refusalOf(
-        verifySamlResponse({ xml: tampered, certificates, expected, now: new Date(fixture.now), clockSkewSeconds: 60, maxAssertionAgeSeconds: 600, decryptionKeys: [], requireEncryptedAssertion: false }),
+        verifySamlResponse({
+          xml: tampered,
+          certificates,
+          expected,
+          now: new Date(fixture.now),
+          clockSkewSeconds: 60,
+          maxAssertionAgeSeconds: 600,
+          decryptionKeys: [],
+          requireEncryptedAssertion: false,
+        }),
       ),
     ).toBe("digest_mismatch");
   });
@@ -163,13 +184,17 @@ describe("verifySamlResponse — signatures", () => {
   });
 
   it("refuses a signature by a key that is not configured", () => {
-    const xml = serializeTestResponse(signTestElement(response(), isAssertion, otherKeys.privateKey));
+    const xml = serializeTestResponse(
+      signTestElement(response(), isAssertion, otherKeys.privateKey),
+    );
     expect(refusalOf(verify(xml))).toBe("signature_invalid");
   });
 
   it("refuses a changed assertion under a valid signature", () => {
     const signed = signTestElement(response(), isAssertion, keys.privateKey);
-    expect(refusalOf(verify(serializeTestResponse(replaceText(signed, "u-1001", "u-admin"))))).toBe("digest_mismatch");
+    expect(refusalOf(verify(serializeTestResponse(replaceText(signed, "u-1001", "u-admin"))))).toBe(
+      "digest_mismatch",
+    );
   });
 
   it("refuses SHA-1 for the signature and for the digest", () => {
@@ -193,7 +218,11 @@ describe("verifySamlResponse — signatures", () => {
     const weak = createTestIdpKeys({ modulusLength: 1024 });
     const xml = serializeTestResponse(signTestElement(response(), isAssertion, weak.privateKey));
     expect(
-      refusalOf(verify(xml, { certificates: [new X509Certificate(Buffer.from(weak.certificate, "base64"))] })),
+      refusalOf(
+        verify(xml, {
+          certificates: [new X509Certificate(Buffer.from(weak.certificate, "base64"))],
+        }),
+      ),
     ).toBe("no_usable_certificate");
   });
 
@@ -209,9 +238,11 @@ describe("verifySamlResponse — signature wrapping", () => {
   /** A signed assertion, plus a forged unsigned one beside it — the shape of XSW-1/2/3. */
   function withForgedSibling(position: "before" | "after"): string {
     const signed = signTestElement(response(), isAssertion, keys.privateKey);
-    const forged = response({ nameId: "u-admin", email: "boss@example.test", assertionId: "_forged" }).children.find(
-      (c): c is XmlElement => c.kind === "element" && c.name === "saml:Assertion",
-    );
+    const forged = response({
+      nameId: "u-admin",
+      email: "boss@example.test",
+      assertionId: "_forged",
+    }).children.find((c): c is XmlElement => c.kind === "element" && c.name === "saml:Assertion");
     if (forged === undefined) throw new Error("fixture");
     const kids = [...signed.children];
     const at = kids.findIndex((c) => c.kind === "element" && c.name === "saml:Assertion");
@@ -226,7 +257,9 @@ describe("verifySamlResponse — signature wrapping", () => {
 
   it("refuses the signed assertion moved into an Extensions element with a forged one in its place", () => {
     const signed = signTestElement(response(), isAssertion, keys.privateKey);
-    const original = signed.children.find((c): c is XmlElement => c.kind === "element" && c.name === "saml:Assertion");
+    const original = signed.children.find(
+      (c): c is XmlElement => c.kind === "element" && c.name === "saml:Assertion",
+    );
     const forged = response({ nameId: "u-admin" }).children.find(
       (c): c is XmlElement => c.kind === "element" && c.name === "saml:Assertion",
     );
@@ -234,31 +267,46 @@ describe("verifySamlResponse — signature wrapping", () => {
     const kids = signed.children.map((c) => (c === original ? forged : c));
     kids.splice(1, 0, el("samlp:Extensions", null, original));
     // The forged copy and the wrapped original share the ID `_assert1` here as well.
-    expect(["assertion_count", "duplicate_id"]).toContain(refusalOf(verify(serializeTestResponse({ ...signed, children: kids }))));
+    expect(["assertion_count", "duplicate_id"]).toContain(
+      refusalOf(verify(serializeTestResponse({ ...signed, children: kids }))),
+    );
   });
 
   it("refuses a duplicate ID even when the assertion count is one", () => {
     const signed = signTestElement(response(), isAssertion, keys.privateKey);
     const kids = [...signed.children];
     kids.splice(1, 0, el("samlp:Extensions", null, el("saml:Advice", { ID: "_assert1" })));
-    expect(refusalOf(verify(serializeTestResponse({ ...signed, children: kids })))).toBe("duplicate_id");
+    expect(refusalOf(verify(serializeTestResponse({ ...signed, children: kids })))).toBe(
+      "duplicate_id",
+    );
   });
 
   it("refuses a signature placed anywhere but the Response or its assertion", () => {
     const signedResponse = signTestElement(response(), isResponse, keys.privateKey);
     // Move the Response's signature into the Status element.
-    const sig = signedResponse.children.find((c): c is XmlElement => c.kind === "element" && c.name === "ds:Signature");
+    const sig = signedResponse.children.find(
+      (c): c is XmlElement => c.kind === "element" && c.name === "ds:Signature",
+    );
     if (sig === undefined) throw new Error("fixture");
     const kids = signedResponse.children
       .filter((c) => c !== sig)
-      .map((c) => (c.kind === "element" && c.name === "samlp:Status" ? { ...c, children: [...c.children, sig] } : c));
-    expect(refusalOf(verify(serializeTestResponse({ ...signedResponse, children: kids })))).toBe("signature_misplaced");
+      .map((c) =>
+        c.kind === "element" && c.name === "samlp:Status"
+          ? { ...c, children: [...c.children, sig] }
+          : c,
+      );
+    expect(refusalOf(verify(serializeTestResponse({ ...signedResponse, children: kids })))).toBe(
+      "signature_misplaced",
+    );
   });
 
   it("refuses a Signature carrying a ds:Object, where wrapped content would hide", () => {
     const signed = signTestElement(response(), isAssertion, keys.privateKey);
     const withObject = parseXml(
-      serializeTestResponse(signed).replace("</ds:SignatureValue>", "</ds:SignatureValue><ds:Object><x/></ds:Object>"),
+      serializeTestResponse(signed).replace(
+        "</ds:SignatureValue>",
+        "</ds:SignatureValue><ds:Object><x/></ds:Object>",
+      ),
     );
     expect(refusalOf(verify(serializeTestResponse(withObject)))).toBe("signature_malformed");
   });
@@ -266,20 +314,28 @@ describe("verifySamlResponse — signature wrapping", () => {
   it("refuses an EncryptedAssertion riding beside a plaintext Assertion (ADR-0581: one assertion, either kind)", () => {
     const tree = signTestElement(response(), isAssertion, keys.privateKey);
     const kids = [...tree.children, el("saml:EncryptedAssertion", null)];
-    expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe("assertion_count");
+    expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe(
+      "assertion_count",
+    );
   });
 
   it("refuses an encrypted assertion by name when the workspace holds no decryption key", () => {
     const tree = response();
-    const kids = tree.children.map((c) => (c.kind === "element" && c.name === "saml:Assertion" ? el("saml:EncryptedAssertion", null) : c));
-    expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe("assertion_encrypted");
+    const kids = tree.children.map((c) =>
+      c.kind === "element" && c.name === "saml:Assertion" ? el("saml:EncryptedAssertion", null) : c,
+    );
+    expect(refusalOf(verify(serializeTestResponse({ ...tree, children: kids })))).toBe(
+      "assertion_encrypted",
+    );
   });
 });
 
 describe("verifySamlResponse — the parser", () => {
   it("refuses a DOCTYPE, a comment, an external entity and malformed XML", () => {
     const good = signedAssertion();
-    expect(refusalOf(verify(`<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]>${good}`))).toBe("xml_malformed");
+    expect(refusalOf(verify(`<!DOCTYPE r [<!ENTITY x SYSTEM "file:///etc/passwd">]>${good}`))).toBe(
+      "xml_malformed",
+    );
     expect(refusalOf(verify(good.replace("u-1001", "u-1001<!-- -->")))).toBe("xml_malformed");
     expect(refusalOf(verify(good.replace("u-1001", "&x;")))).toBe("xml_malformed");
     expect(refusalOf(verify("<samlp:Response"))).toBe("xml_malformed");
@@ -287,51 +343,82 @@ describe("verifySamlResponse — the parser", () => {
 
   it("refuses an undeclared prefix and a document that is not a Response", () => {
     expect(refusalOf(verify("<q:Response/>"))).toBe("xml_malformed");
-    expect(refusalOf(verify(`<samlp:AuthnRequest xmlns:samlp="${TEST_NS.samlp}"/>`))).toBe("not_a_response");
+    expect(refusalOf(verify(`<samlp:AuthnRequest xmlns:samlp="${TEST_NS.samlp}"/>`))).toBe(
+      "not_a_response",
+    );
   });
 });
 
 describe("verifySamlResponse — the assertion's claims", () => {
   it("refuses the wrong audience", () => {
-    expect(refusalOf(verify(signedAssertion(response({ spEntityId: "https://other.example/sp" }))))).toBe("audience_mismatch");
+    expect(
+      refusalOf(verify(signedAssertion(response({ spEntityId: "https://other.example/sp" })))),
+    ).toBe("audience_mismatch");
   });
 
   it("refuses an answer to another request", () => {
-    expect(refusalOf(verify(signedAssertion(), { expected: { idpEntityId: IDP, spEntityId: SP, acsUrl: ACS, requestId: `_${"c".repeat(40)}` } }))).toBe(
-      "in_response_to_mismatch",
-    );
+    expect(
+      refusalOf(
+        verify(signedAssertion(), {
+          expected: {
+            idpEntityId: IDP,
+            spEntityId: SP,
+            acsUrl: ACS,
+            requestId: `_${"c".repeat(40)}`,
+          },
+        }),
+      ),
+    ).toBe("in_response_to_mismatch");
   });
 
   it("refuses a response addressed to another ACS URL", () => {
-    expect(refusalOf(verify(signedAssertion(response({ acsUrl: "https://evil.example/acs" }))))).toBe("destination_mismatch");
+    expect(
+      refusalOf(verify(signedAssertion(response({ acsUrl: "https://evil.example/acs" })))),
+    ).toBe("destination_mismatch");
   });
 
   it("refuses another issuer", () => {
-    expect(refusalOf(verify(signedAssertion(response({ idpEntityId: "https://evil.example/idp" }))))).toBe("issuer_mismatch");
+    expect(
+      refusalOf(verify(signedAssertion(response({ idpEntityId: "https://evil.example/idp" })))),
+    ).toBe("issuer_mismatch");
   });
 
   it("refuses an expired assertion and one not yet valid, inside the skew either way", () => {
     const xml = signedAssertion();
-    expect(refusalOf(verify(xml, { now: new Date(NOW.getTime() + 300_000 + 60_000) }))).toBe("expired");
+    expect(refusalOf(verify(xml, { now: new Date(NOW.getTime() + 300_000 + 60_000) }))).toBe(
+      "expired",
+    );
     expect(verify(xml, { now: new Date(NOW.getTime() + 300_000 + 59_000) }).ok).toBe(true);
     expect(refusalOf(verify(xml, { now: new Date(NOW.getTime() - 61_000) }))).toBe("not_yet_valid");
   });
 
   it("refuses an assertion issued too long ago even if its conditions are still open", () => {
     const xml = signedAssertion(response({ validSeconds: 7200 }));
-    expect(refusalOf(verify(xml, { now: new Date(NOW.getTime() + 3_600_000) }))).toBe("assertion_too_old");
+    expect(refusalOf(verify(xml, { now: new Date(NOW.getTime() + 3_600_000) }))).toBe(
+      "assertion_too_old",
+    );
   });
 
   it("refuses a transient NameID", () => {
     expect(
-      refusalOf(verify(signedAssertion(response({ nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" })))),
+      refusalOf(
+        verify(
+          signedAssertion(
+            response({ nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" }),
+          ),
+        ),
+      ),
     ).toBe("name_id_transient");
   });
 
   it("takes the address from an emailAddress NameID, and returns null when there is none", () => {
     const viaNameId = verify(
       signedAssertion(
-        response({ nameId: "Bo@Example.test", nameIdFormat: "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress", email: null }),
+        response({
+          nameId: "Bo@Example.test",
+          nameIdFormat: "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress",
+          email: null,
+        }),
       ),
     );
     expect(viaNameId.ok && viaNameId.email).toBe("bo@example.test");

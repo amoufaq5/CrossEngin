@@ -174,7 +174,9 @@ export const DELETION_REFUSAL_VOCABULARY: {
   connect: PIPELINE_CONNECT_REFUSAL_REASONS,
   preflight: PIPELINE_PREFLIGHT_REFUSAL_REASONS,
   objects: PIPELINE_OBJECTS_REFUSAL_REASONS,
-  erase: [...new Set<string>([...SHARED_TABLE_ERASURE_REFUSAL_REASONS, ...SCHEMA_ERASER_REFUSAL_REASONS])],
+  erase: [
+    ...new Set<string>([...SHARED_TABLE_ERASURE_REFUSAL_REASONS, ...SCHEMA_ERASER_REFUSAL_REASONS]),
+  ],
   assemble: ASSEMBLY_REFUSAL_REASONS,
 });
 
@@ -189,7 +191,8 @@ function dispositionOf(stage: string, reason: string): DeletionRefusalDispositio
       ? DELETION_REFUSAL_RETRYABILITY[stage]
       : undefined;
   // An own-property test, so a reason named `constructor` is unknown rather than a prototype member.
-  if (byStage === undefined || !Object.prototype.hasOwnProperty.call(byStage, reason)) return "final";
+  if (byStage === undefined || !Object.prototype.hasOwnProperty.call(byStage, reason))
+    return "final";
   return byStage[reason] ?? "final";
 }
 

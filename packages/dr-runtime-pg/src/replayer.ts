@@ -1,9 +1,6 @@
 import { isoInstant, type UnreadableRow } from "@crossengin/kernel-pg";
 
-import type {
-  DrDrillExecutionRecord,
-  DrFailoverExecutionRecord,
-} from "./records.js";
+import type { DrDrillExecutionRecord, DrFailoverExecutionRecord } from "./records.js";
 import { PostgresDrFailoverStore } from "./failover-store.js";
 import { PostgresDrDrillStore } from "./drill-store.js";
 import type { DrReadScope } from "./tenant-context.js";
@@ -98,16 +95,10 @@ export function verifyFailoverExecutionShape(
     }
   }
   if (record.rpoBreached === true && record.actualRpoSeconds === null) {
-    at(
-      "rpo_breach_without_measurement",
-      "rpoBreached is true but actualRpoSeconds is null",
-    );
+    at("rpo_breach_without_measurement", "rpoBreached is true but actualRpoSeconds is null");
   }
   if (record.rtoBreached === true && record.actualRtoSeconds === null) {
-    at(
-      "rto_breach_without_measurement",
-      "rtoBreached is true but actualRtoSeconds is null",
-    );
+    at("rto_breach_without_measurement", "rtoBreached is true but actualRtoSeconds is null");
   }
   if (INCIDENT_TRIGGERS.has(record.trigger) && record.incidentTicketId === null) {
     at(
@@ -169,9 +160,7 @@ function divergesAt(pair: DivergentField): boolean {
  * comparison normalises that one direction rather than reporting a difference that is only a
  * representation.
  */
-function divergentFailoverFields(
-  record: DrFailoverExecutionRecord,
-): readonly DivergentField[] {
+function divergentFailoverFields(record: DrFailoverExecutionRecord): readonly DivergentField[] {
   const pairs: readonly DivergentField[] = [
     { column: "execution_id", projected: record.executionId, inRecord: record.record.id },
     { column: "tier", projected: record.tier, inRecord: record.record.tier },
@@ -210,9 +199,7 @@ function divergentFailoverFields(
   return pairs.filter(divergesAt);
 }
 
-function divergentDrillFields(
-  record: DrDrillExecutionRecord,
-): readonly DivergentField[] {
+function divergentDrillFields(record: DrDrillExecutionRecord): readonly DivergentField[] {
   const pairs: readonly DivergentField[] = [
     { column: "execution_id", projected: record.executionId, inRecord: record.record.id },
     { column: "kind", projected: record.kind, inRecord: record.record.kind },
@@ -234,9 +221,7 @@ function divergentDrillFields(
   return pairs.filter(divergesAt);
 }
 
-export function verifyDrillExecutionShape(
-  record: DrDrillExecutionRecord,
-): readonly DrDriftIssue[] {
+export function verifyDrillExecutionShape(record: DrDrillExecutionRecord): readonly DrDriftIssue[] {
   const issues: DrDriftIssue[] = [];
   const at = (kind: DrDriftIssueKind, detail: string): void => {
     issues.push({ kind, executionId: record.executionId, detail });
@@ -244,16 +229,10 @@ export function verifyDrillExecutionShape(
 
   if (record.outcome !== null && record.outcome !== "not_executed") {
     if (record.executedAt === null) {
-      at(
-        "executed_without_timestamp",
-        `outcome '${record.outcome}' has no executedAt`,
-      );
+      at("executed_without_timestamp", `outcome '${record.outcome}' has no executedAt`);
     }
   }
-  if (
-    record.rpoBreached === true &&
-    record.record.measuredRpoSeconds === null
-  ) {
+  if (record.rpoBreached === true && record.record.measuredRpoSeconds === null) {
     at(
       "drill_breach_without_measurement",
       "rpoBreached is true but the drill records no measuredRpoSeconds",
@@ -293,10 +272,7 @@ export class DrReplayer {
   private readonly failoverStore: PostgresDrFailoverStore;
   private readonly drillStore: PostgresDrDrillStore;
 
-  constructor(
-    failoverStore: PostgresDrFailoverStore,
-    drillStore: PostgresDrDrillStore,
-  ) {
+  constructor(failoverStore: PostgresDrFailoverStore, drillStore: PostgresDrDrillStore) {
     this.failoverStore = failoverStore;
     this.drillStore = drillStore;
   }
@@ -339,19 +315,13 @@ export class DrReplayer {
    * layer out: a real finding beside a row that could not be examined must not bury the one fact
    * saying part of the page was never checked.
    */
-  async verifyRecentFailovers(
-    scope: DrReadScope,
-    limit = 100,
-  ): Promise<readonly DrDriftIssue[]> {
+  async verifyRecentFailovers(scope: DrReadScope, limit = 100): Promise<readonly DrDriftIssue[]> {
     const page = await this.readFailovers(scope, limit);
     const shape = page.records.flatMap((row) => verifyFailoverExecutionShape(row));
     return [...page.unreadable, ...shape];
   }
 
-  async verifyRecentDrills(
-    scope: DrReadScope,
-    limit = 100,
-  ): Promise<readonly DrDriftIssue[]> {
+  async verifyRecentDrills(scope: DrReadScope, limit = 100): Promise<readonly DrDriftIssue[]> {
     const page = await this.readDrills(scope, limit);
     const shape = page.records.flatMap((row) => verifyDrillExecutionShape(row));
     return [...page.unreadable, ...shape];

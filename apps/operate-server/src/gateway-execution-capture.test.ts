@@ -119,8 +119,12 @@ describe("shouldCaptureExecution", () => {
 
   it("honours an operations allowlist", () => {
     const cfg = { sampleRate: 1, operations: ["tenants.delete"] };
-    expect(shouldCaptureExecution(execution({ routeOperationId: "tenants.delete" }), cfg)).toBe(true);
-    expect(shouldCaptureExecution(execution({ routeOperationId: "invoice.create" }), cfg)).toBe(false);
+    expect(shouldCaptureExecution(execution({ routeOperationId: "tenants.delete" }), cfg)).toBe(
+      true,
+    );
+    expect(shouldCaptureExecution(execution({ routeOperationId: "invoice.create" }), cfg)).toBe(
+      false,
+    );
   });
 
   it("excludes an unmatched request when an allowlist is set", () => {
@@ -222,7 +226,10 @@ describe("describeCaptureCost", () => {
 describe("GatewayExecutionCaptureObserver", () => {
   it("records a captured execution through the store", async () => {
     const record = vi.fn(async () => undefined);
-    const obs = new GatewayExecutionCaptureObserver({ store: { record }, config: { sampleRate: 1 } });
+    const obs = new GatewayExecutionCaptureObserver({
+      store: { record },
+      config: { sampleRate: 1 },
+    });
     obs.record(execution());
     await obs.drain();
     expect(record).toHaveBeenCalledTimes(1);
@@ -303,7 +310,8 @@ describe("GatewayExecutionCaptureObserver", () => {
       config: { sampleRate: 1 },
       maxInFlight: 2,
     });
-    for (let i = 0; i < 5; i++) obs.record(execution({ requestId: `req_shed${i.toString().padStart(8, "0")}` }));
+    for (let i = 0; i < 5; i++)
+      obs.record(execution({ requestId: `req_shed${i.toString().padStart(8, "0")}` }));
     expect(obs.pending()).toBe(2);
     expect(obs.report().shed).toBe(3);
     gateControl.release();
@@ -334,7 +342,10 @@ describe("GatewayExecutionCaptureObserver", () => {
 
   it("asExecutionSink is a void callback that does not throw", async () => {
     const record = vi.fn(async () => undefined);
-    const obs = new GatewayExecutionCaptureObserver({ store: { record }, config: { sampleRate: 1 } });
+    const obs = new GatewayExecutionCaptureObserver({
+      store: { record },
+      config: { sampleRate: 1 },
+    });
     const sink = obs.asExecutionSink();
     expect(sink(execution())).toBeUndefined();
     await obs.drain();

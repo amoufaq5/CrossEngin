@@ -17,12 +17,7 @@ export const TaskKindSchema = z.enum([
 ]);
 export type TaskKind = z.infer<typeof TaskKindSchema>;
 
-export const TenantResidencySchema = z.enum([
-  "unrestricted",
-  "eu-only",
-  "us-only",
-  "me-only",
-]);
+export const TenantResidencySchema = z.enum(["unrestricted", "eu-only", "us-only", "me-only"]);
 export type TenantResidency = z.infer<typeof TenantResidencySchema>;
 
 export const ProviderCapabilitiesSchema = z.object({

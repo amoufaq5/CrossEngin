@@ -21,18 +21,30 @@ function fakeChainPg(): PgConnection {
     let tenant: string | null = null;
     const query = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       const p = params ?? [];
-      if (sql.includes("set_config")) { tenant = (p[0] as string | null) ?? null; return { rows: [], rowCount: 0 }; }
+      if (sql.includes("set_config")) {
+        tenant = (p[0] as string | null) ?? null;
+        return { rows: [], rowCount: 0 };
+      }
       if (sql.includes("pg_advisory_xact_lock")) return { rows: [], rowCount: 0 };
       if (sql.includes("INSERT INTO")) {
         rows.push({
-          tenant_id: p[0] ?? null, sequence_number: p[1], kind: p[2], recorded_at: p[3], actor_reference: p[4],
-          payload_sha256: p[5], payload_size_bytes: p[6], prior_entry_hash: p[7], entry_hash: p[8],
-          signing_key_fingerprint: p[9], signature: p[10],
+          tenant_id: p[0] ?? null,
+          sequence_number: p[1],
+          kind: p[2],
+          recorded_at: p[3],
+          actor_reference: p[4],
+          payload_sha256: p[5],
+          payload_size_bytes: p[6],
+          prior_entry_hash: p[7],
+          entry_hash: p[8],
+          signing_key_fingerprint: p[9],
+          signature: p[10],
         });
         return { rows: [], rowCount: 1 };
       }
       if (sql.includes("SELECT")) {
-        let visible = rows.filter((r) => (r["tenant_id"] ?? null) === tenant)
+        let visible = rows
+          .filter((r) => (r["tenant_id"] ?? null) === tenant)
           .sort((a, b) => Number(a["sequence_number"]) - Number(b["sequence_number"]));
         if (sql.includes("ORDER BY sequence_number DESC")) visible = visible.slice(-1);
         return { rows: visible, rowCount: visible.length };
@@ -41,8 +53,10 @@ function fakeChainPg(): PgConnection {
     };
     const c: PgConnection = {
       query: query as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(client())) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(client())) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
     return c;
@@ -87,7 +101,15 @@ function execution(overrides: Partial<PipelineExecution> = {}): PipelineExecutio
     finalStage: "emit_audit",
     finalOutcome: "pass",
     finalResponseStatus: 200,
-    stages: [{ stage: "receive", outcome: "pass", startedAt: "2026-06-01T00:00:00.000Z", durationMs: 1, problemTypeUri: null }],
+    stages: [
+      {
+        stage: "receive",
+        outcome: "pass",
+        startedAt: "2026-06-01T00:00:00.000Z",
+        durationMs: 1,
+        problemTypeUri: null,
+      },
+    ],
     authOutcome: "authenticated",
     routeMatchOutcome: "matched",
     idempotencyOutcome: null,
@@ -159,14 +181,19 @@ describe("ed25519ChainSigner + auditAppendInputFrom", () => {
   });
 
   it("falls back to the configured actor for an anonymous request", () => {
-    const input = auditAppendInputFrom(execution({ principalId: null }), { actorReference: "operate-server" });
+    const input = auditAppendInputFrom(execution({ principalId: null }), {
+      actorReference: "operate-server",
+    });
     expect(input.actorReference).toBe("operate-server");
   });
 });
 
 describe("ed25519ChainSigner key-pair agreement", () => {
   const other = generateEd25519Keypair();
-  const crossed = { privateKeyBase64: keypair.privateKeyBase64, publicKeyBase64: other.publicKeyBase64 };
+  const crossed = {
+    privateKeyBase64: keypair.privateKeyBase64,
+    publicKeyBase64: other.publicKeyBase64,
+  };
 
   /** The refusal message, or a failure if the call did not refuse. */
   function refusalOf(fn: () => unknown): string {
@@ -219,7 +246,10 @@ describe("ed25519ChainSigner key-pair agreement", () => {
   // neither — and this refusal lands long before `server.listen`, so it is the whole boot failure.
   it("refuses a private key that is not base64, naming the flag and the field", () => {
     const message = refusalOf(() =>
-      ed25519ChainSigner({ privateKeyBase64: "not base64!", publicKeyBase64: keypair.publicKeyBase64 }),
+      ed25519ChainSigner({
+        privateKeyBase64: "not base64!",
+        publicKeyBase64: keypair.publicKeyBase64,
+      }),
     );
     expect(message).toContain("--audit-chain-config:");
     expect(message).toContain("privateKeyBase64");
@@ -261,9 +291,15 @@ describe("shouldRecordAudit", () => {
 
   it("outcomes allowlist skips a passing request but records a failure", () => {
     const c = config({ outcomes: ["deny", "error"] });
-    expect(shouldRecordAudit(execution({ finalOutcome: "pass", finalResponseStatus: 200 }), c)).toBe(false);
-    expect(shouldRecordAudit(execution({ finalOutcome: "deny", finalResponseStatus: 403 }), c)).toBe(true);
-    expect(shouldRecordAudit(execution({ finalOutcome: "error", finalResponseStatus: 500 }), c)).toBe(true);
+    expect(
+      shouldRecordAudit(execution({ finalOutcome: "pass", finalResponseStatus: 200 }), c),
+    ).toBe(false);
+    expect(
+      shouldRecordAudit(execution({ finalOutcome: "deny", finalResponseStatus: 403 }), c),
+    ).toBe(true);
+    expect(
+      shouldRecordAudit(execution({ finalOutcome: "error", finalResponseStatus: 500 }), c),
+    ).toBe(true);
   });
 
   it("operations allowlist skips a non-listed operation and excludes a null operation", () => {
@@ -293,11 +329,20 @@ describe("shouldRecordAudit", () => {
     expect(shouldRecordAudit(over, half)).toBe(false);
 
     const ids = [
-      "req_abcdefgh12345678", "req_aaaaaaaa11111111", "req_bbbbbbbb22222222",
-      "req_cccccccc33333333", "req_lowsample0001", "req_highsample999",
-      "req_sample00000001", "req_sample00000002", "req_sample00000003", "req_sample00000004",
+      "req_abcdefgh12345678",
+      "req_aaaaaaaa11111111",
+      "req_bbbbbbbb22222222",
+      "req_cccccccc33333333",
+      "req_lowsample0001",
+      "req_highsample999",
+      "req_sample00000001",
+      "req_sample00000002",
+      "req_sample00000003",
+      "req_sample00000004",
     ];
-    const recorded = ids.filter((id) => shouldRecordAudit(execution({ requestId: id }), half)).length;
+    const recorded = ids.filter((id) =>
+      shouldRecordAudit(execution({ requestId: id }), half),
+    ).length;
     expect(recorded).toBeGreaterThan(0);
     expect(recorded).toBeLessThan(ids.length);
   });
@@ -309,9 +354,15 @@ describe("resolveAuditPolicy", () => {
       outcomes: ["pass"],
       operations: ["product.list"],
       sampleRate: 1,
-      tenantOverrides: { [TENANT]: { outcomes: ["deny", "error"], operations: ["product.get"], sampleRate: 0.1 } },
+      tenantOverrides: {
+        [TENANT]: { outcomes: ["deny", "error"], operations: ["product.get"], sampleRate: 0.1 },
+      },
     });
-    expect(resolveAuditPolicy(TENANT, c)).toEqual({ outcomes: ["deny", "error"], operations: ["product.get"], sampleRate: 0.1 });
+    expect(resolveAuditPolicy(TENANT, c)).toEqual({
+      outcomes: ["deny", "error"],
+      operations: ["product.get"],
+      sampleRate: 0.1,
+    });
   });
 
   it("inherits unset override fields from the base (partial override)", () => {
@@ -321,7 +372,11 @@ describe("resolveAuditPolicy", () => {
       sampleRate: 1,
       tenantOverrides: { [TENANT]: { sampleRate: 0.01 } },
     });
-    expect(resolveAuditPolicy(TENANT, c)).toEqual({ outcomes: ["pass"], operations: ["product.list"], sampleRate: 0.01 });
+    expect(resolveAuditPolicy(TENANT, c)).toEqual({
+      outcomes: ["pass"],
+      operations: ["product.list"],
+      sampleRate: 0.01,
+    });
   });
 
   it("uses the base for a tenant with no override and for a null (platform) tenant", () => {
@@ -330,8 +385,16 @@ describe("resolveAuditPolicy", () => {
       sampleRate: 0.5,
       tenantOverrides: { [TENANT]: { sampleRate: 0 } },
     });
-    expect(resolveAuditPolicy(TENANT_B, c)).toEqual({ outcomes: ["pass"], operations: undefined, sampleRate: 0.5 });
-    expect(resolveAuditPolicy(null, c)).toEqual({ outcomes: ["pass"], operations: undefined, sampleRate: 0.5 });
+    expect(resolveAuditPolicy(TENANT_B, c)).toEqual({
+      outcomes: ["pass"],
+      operations: undefined,
+      sampleRate: 0.5,
+    });
+    expect(resolveAuditPolicy(null, c)).toEqual({
+      outcomes: ["pass"],
+      operations: undefined,
+      sampleRate: 0.5,
+    });
   });
 });
 
@@ -344,9 +407,24 @@ describe("shouldRecordAudit with tenantOverrides", () => {
 
   it("a per-tenant outcomes allowlist skips that tenant's pass while the base tenant still records", () => {
     const c = config({ tenantOverrides: { [TENANT]: { outcomes: ["deny", "error"] } } });
-    expect(shouldRecordAudit(execution({ tenantId: TENANT, finalOutcome: "pass", finalResponseStatus: 200 }), c)).toBe(false);
-    expect(shouldRecordAudit(execution({ tenantId: TENANT, finalOutcome: "deny", finalResponseStatus: 403 }), c)).toBe(true);
-    expect(shouldRecordAudit(execution({ tenantId: TENANT_B, finalOutcome: "pass", finalResponseStatus: 200 }), c)).toBe(true);
+    expect(
+      shouldRecordAudit(
+        execution({ tenantId: TENANT, finalOutcome: "pass", finalResponseStatus: 200 }),
+        c,
+      ),
+    ).toBe(false);
+    expect(
+      shouldRecordAudit(
+        execution({ tenantId: TENANT, finalOutcome: "deny", finalResponseStatus: 403 }),
+        c,
+      ),
+    ).toBe(true);
+    expect(
+      shouldRecordAudit(
+        execution({ tenantId: TENANT_B, finalOutcome: "pass", finalResponseStatus: 200 }),
+        c,
+      ),
+    ).toBe(true);
   });
 
   it("a null (platform) tenant is unaffected by a tenant override map", () => {
@@ -416,14 +494,23 @@ describe("AuditChainObserver", () => {
     expect((await store.loadChain(TENANT)).entries).toHaveLength(0);
 
     // A passing (matching) request still appends as before.
-    observer.record(execution({ finalOutcome: "deny", finalResponseStatus: 403, requestId: "req_bbbbbbbb22222222" }));
+    observer.record(
+      execution({
+        finalOutcome: "deny",
+        finalResponseStatus: 403,
+        requestId: "req_bbbbbbbb22222222",
+      }),
+    );
     await observer.drain();
     expect((await store.loadChain(TENANT)).entries).toHaveLength(1);
   });
 
   it("a per-tenant override that filters out a tenant appends nothing while another tenant still appends", async () => {
     const store = new PostgresChainLogStore(fakeChainPg(), ed25519ChainSigner(keypair));
-    const observer = new AuditChainObserver(store, config({ tenantOverrides: { [TENANT]: { sampleRate: 0 } } }));
+    const observer = new AuditChainObserver(
+      store,
+      config({ tenantOverrides: { [TENANT]: { sampleRate: 0 } } }),
+    );
 
     observer.record(execution({ tenantId: TENANT, requestId: "req_aaaaaaaa11111111" }));
     expect(observer.pending()).toBe(0);
@@ -511,14 +598,22 @@ describe("AuditChainObserver", () => {
   it("a tenant with no live policy falls back to the config path", async () => {
     const store = new PostgresChainLogStore(fakeChainPg(), ed25519ChainSigner(keypair));
     const policyCache = { get: (_t: string) => undefined };
-    const observer = new AuditChainObserver(store, config({ outcomes: ["deny", "error"] }), { policyCache });
+    const observer = new AuditChainObserver(store, config({ outcomes: ["deny", "error"] }), {
+      policyCache,
+    });
 
     // config's outcomes allowlist still applies when the cache has nothing for this tenant.
     observer.record(execution({ finalOutcome: "pass", requestId: "req_aaaaaaaa11111111" }));
     await observer.drain();
     expect((await store.loadChain(TENANT)).entries).toHaveLength(0);
 
-    observer.record(execution({ finalOutcome: "deny", finalResponseStatus: 403, requestId: "req_bbbbbbbb22222222" }));
+    observer.record(
+      execution({
+        finalOutcome: "deny",
+        finalResponseStatus: 403,
+        requestId: "req_bbbbbbbb22222222",
+      }),
+    );
     await observer.drain();
     expect((await store.loadChain(TENANT)).entries).toHaveLength(1);
   });
@@ -547,8 +642,22 @@ describe("AuditChainObserver", () => {
     };
     const observer = new AuditChainObserver(store, config(), { policyCache });
 
-    observer.record(execution({ tenantId: TENANT, finalOutcome: "pass", finalResponseStatus: 200, requestId: "req_aaaaaaaa11111111" }));
-    observer.record(execution({ tenantId: TENANT_B, finalOutcome: "pass", finalResponseStatus: 200, requestId: "req_bbbbbbbb22222222" }));
+    observer.record(
+      execution({
+        tenantId: TENANT,
+        finalOutcome: "pass",
+        finalResponseStatus: 200,
+        requestId: "req_aaaaaaaa11111111",
+      }),
+    );
+    observer.record(
+      execution({
+        tenantId: TENANT_B,
+        finalOutcome: "pass",
+        finalResponseStatus: 200,
+        requestId: "req_bbbbbbbb22222222",
+      }),
+    );
     await observer.drain();
     expect((await store.loadChain(TENANT)).entries).toHaveLength(1);
     expect((await store.loadChain(TENANT_B)).entries).toHaveLength(1);
@@ -560,9 +669,30 @@ describe("AuditChainObserver", () => {
       get: (t) => (t === TENANT ? { outcomes: ["pass"] } : undefined),
     };
     const observer = new AuditChainObserver(store, config({ outcomes: ["deny"] }), { policyCache });
-    observer.record(execution({ tenantId: TENANT, finalOutcome: "pass", finalResponseStatus: 200, requestId: "req_aaaaaaaa11111111" }));
-    observer.record(execution({ tenantId: TENANT, finalOutcome: "deny", finalResponseStatus: 403, requestId: "req_cccccccc33333333" }));
-    observer.record(execution({ tenantId: TENANT_B, finalOutcome: "pass", finalResponseStatus: 200, requestId: "req_bbbbbbbb22222222" }));
+    observer.record(
+      execution({
+        tenantId: TENANT,
+        finalOutcome: "pass",
+        finalResponseStatus: 200,
+        requestId: "req_aaaaaaaa11111111",
+      }),
+    );
+    observer.record(
+      execution({
+        tenantId: TENANT,
+        finalOutcome: "deny",
+        finalResponseStatus: 403,
+        requestId: "req_cccccccc33333333",
+      }),
+    );
+    observer.record(
+      execution({
+        tenantId: TENANT_B,
+        finalOutcome: "pass",
+        finalResponseStatus: 200,
+        requestId: "req_bbbbbbbb22222222",
+      }),
+    );
     await observer.drain();
     expect((await store.loadChain(TENANT)).entries).toHaveLength(2);
     expect((await store.loadChain(TENANT_B)).entries).toHaveLength(0);
@@ -589,7 +719,6 @@ describe("AuditChainObserver", () => {
   });
 });
 
-
 describe("widenWithLivePolicy — a tenant's live policy is floored at the deployment's (M-19)", () => {
   it("takes the higher sample rate and names a lower one as ignored", async () => {
     const { widenWithLivePolicy } = await import("./audit-chain.js");
@@ -597,8 +726,12 @@ describe("widenWithLivePolicy — a tenant's live policy is floored at the deplo
       effective: { sampleRate: 0.5, outcomes: undefined, operations: undefined },
       narrowingIgnored: ["sampleRate"],
     });
-    expect(widenWithLivePolicy({ sampleRate: 0.5 }, { sampleRate: 0.9 }).effective.sampleRate).toBe(0.9);
-    expect(widenWithLivePolicy({ sampleRate: 0.5 }, { sampleRate: 0.9 }).narrowingIgnored).toEqual([]);
+    expect(widenWithLivePolicy({ sampleRate: 0.5 }, { sampleRate: 0.9 }).effective.sampleRate).toBe(
+      0.9,
+    );
+    expect(widenWithLivePolicy({ sampleRate: 0.5 }, { sampleRate: 0.9 }).narrowingIgnored).toEqual(
+      [],
+    );
   });
 
   it("ignores a live allowlist where the deployment records everything, and unions otherwise", async () => {

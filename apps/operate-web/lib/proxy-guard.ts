@@ -128,7 +128,9 @@ export const DEFAULT_PROXY_LIMITS: ProxyLimits = {
   upstreamTimeoutMs: 60_000,
 };
 
-const LIMIT_BOUNDS: Readonly<Record<keyof ProxyLimits, { readonly min: number; readonly max: number }>> = {
+const LIMIT_BOUNDS: Readonly<
+  Record<keyof ProxyLimits, { readonly min: number; readonly max: number }>
+> = {
   maxRequestBodyBytes: { min: 1024, max: 1024 * 1024 * 1024 },
   upstreamTimeoutMs: { min: 1000, max: 600_000 },
 };
@@ -146,7 +148,9 @@ export function proxyLimitsFromEnv(env: Readonly<Record<string, string | undefin
     if (raw === undefined || raw.trim() === "") return DEFAULT_PROXY_LIMITS[key];
     const { min, max } = LIMIT_BOUNDS[key];
     if (!/^\d+$/.test(raw.trim())) {
-      throw new Error(`${name} must be a whole number between ${min.toString()} and ${max.toString()}`);
+      throw new Error(
+        `${name} must be a whole number between ${min.toString()} and ${max.toString()}`,
+      );
     }
     const value = Number(raw.trim());
     if (value < min || value > max) {
@@ -154,7 +158,10 @@ export function proxyLimitsFromEnv(env: Readonly<Record<string, string | undefin
     }
     return value;
   };
-  return { maxRequestBodyBytes: read("maxRequestBodyBytes"), upstreamTimeoutMs: read("upstreamTimeoutMs") };
+  return {
+    maxRequestBodyBytes: read("maxRequestBodyBytes"),
+    upstreamTimeoutMs: read("upstreamTimeoutMs"),
+  };
 }
 
 export type CappedBody =

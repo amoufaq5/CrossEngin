@@ -40,7 +40,9 @@ describe("describeStatus", () => {
   });
 
   it("reads a company with no row, and a removed one, as served ERP Core", () => {
-    expect(describeStatus({ assignment: null, served: served({ pack: null }) })).toMatch(/ERP Core/);
+    expect(describeStatus({ assignment: null, served: served({ pack: null }) })).toMatch(
+      /ERP Core/,
+    );
     expect(
       describeStatus({
         assignment: { pack: "erp-retail", status: "removed", source: "operator", updatedAt: "x" },

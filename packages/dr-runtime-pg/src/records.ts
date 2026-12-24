@@ -1,10 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import {
-  assertScopeTenantId,
-  setPlatformWriteSql,
-  type PgConnection,
-} from "@crossengin/kernel-pg";
+import { assertScopeTenantId, setPlatformWriteSql, type PgConnection } from "@crossengin/kernel-pg";
 import {
   DrillRecordSchema,
   FailoverRecordSchema,
@@ -64,9 +60,7 @@ export const DrFailoverExecutionRecordSchema = z
     recordedAt: Iso8601,
   })
   .strict();
-export type DrFailoverExecutionRecord = z.infer<
-  typeof DrFailoverExecutionRecordSchema
->;
+export type DrFailoverExecutionRecord = z.infer<typeof DrFailoverExecutionRecordSchema>;
 
 export const DrDrillExecutionRecordSchema = z
   .object({
@@ -84,9 +78,7 @@ export const DrDrillExecutionRecordSchema = z
     recordedAt: Iso8601,
   })
   .strict();
-export type DrDrillExecutionRecord = z.infer<
-  typeof DrDrillExecutionRecordSchema
->;
+export type DrDrillExecutionRecord = z.infer<typeof DrDrillExecutionRecordSchema>;
 
 export const DrReadinessSnapshotRecordSchema = z
   .object({
@@ -119,9 +111,7 @@ export const DrReadinessSnapshotRecordSchema = z
     generatedAt: Iso8601,
   })
   .strict();
-export type DrReadinessSnapshotRecord = z.infer<
-  typeof DrReadinessSnapshotRecordSchema
->;
+export type DrReadinessSnapshotRecord = z.infer<typeof DrReadinessSnapshotRecordSchema>;
 
 export interface FailoverExecutionRecordInput {
   readonly tenantId: string | null;
@@ -229,8 +219,7 @@ export function readinessSnapshotRecordFrom(
  * platform read policy is `SELECT`-scoped on `tenant_id IS NULL` and demands no grant — so scoping
  * them is a separate change about owner-independence, not part of closing this hole.
  */
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 export const SET_PLATFORM_RECORD_WRITE_SQL = setPlatformWriteSql("record");
 

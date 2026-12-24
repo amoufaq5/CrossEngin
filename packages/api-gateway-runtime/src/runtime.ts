@@ -22,10 +22,7 @@ import {
 } from "@crossengin/crypto";
 
 import { type OutgoingResponse, outgoingResponseFromJson } from "./adapters.js";
-import {
-  servedAuthSchemesFor,
-  type AuthSchemeServingInput,
-} from "./auth-scheme-survey.js";
+import { servedAuthSchemesFor, type AuthSchemeServingInput } from "./auth-scheme-survey.js";
 import {
   computeResponseRedaction,
   computeResponseRedactionForRecords,
@@ -44,11 +41,7 @@ import {
   resolvePrincipalForCredential,
   verifyBearerJwt,
 } from "./auth.js";
-import {
-  HandlerRegistry,
-  handlerOutputToResponse,
-  type HandlerOutput,
-} from "./dispatcher.js";
+import { HandlerRegistry, handlerOutputToResponse, type HandlerOutput } from "./dispatcher.js";
 import { PipelineRecorder } from "./pipeline-runner.js";
 import {
   authenticationRequired,
@@ -284,7 +277,11 @@ export const DEFAULT_IDEMPOTENCY_MAX_STORED_BODY_BYTES = 262_144;
 export const IDEMPOTENT_REPLAY_BODY_HEADER = "x-idempotent-replay-body";
 
 /** Response headers a replay sets itself, so a stored copy of them is never replayed. */
-const UNSTORED_RESPONSE_HEADERS = new Set(["content-length", "x-request-id", "x-idempotent-replay"]);
+const UNSTORED_RESPONSE_HEADERS = new Set([
+  "content-length",
+  "x-request-id",
+  "x-idempotent-replay",
+]);
 
 /**
  * The longest `retry-after` an in-progress answer gives. The holder's lease end is when the key is
@@ -306,12 +303,16 @@ function retryAfterFor(expiresAtIso: string, now: Date): number {
 /** The six default security headers merged under whatever the response already set. */
 export function withDefaultSecurityHeaders(resp: OutgoingResponse): OutgoingResponse {
   const merged = { ...resp.headers };
-  merged["strict-transport-security"] = merged["strict-transport-security"] ?? DEFAULT_SECURITY_HEADERS.strict_transport_security;
-  merged["content-security-policy"] = merged["content-security-policy"] ?? DEFAULT_SECURITY_HEADERS.content_security_policy;
-  merged["x-content-type-options"] = merged["x-content-type-options"] ?? DEFAULT_SECURITY_HEADERS.x_content_type_options;
+  merged["strict-transport-security"] =
+    merged["strict-transport-security"] ?? DEFAULT_SECURITY_HEADERS.strict_transport_security;
+  merged["content-security-policy"] =
+    merged["content-security-policy"] ?? DEFAULT_SECURITY_HEADERS.content_security_policy;
+  merged["x-content-type-options"] =
+    merged["x-content-type-options"] ?? DEFAULT_SECURITY_HEADERS.x_content_type_options;
   merged["x-frame-options"] = merged["x-frame-options"] ?? DEFAULT_SECURITY_HEADERS.x_frame_options;
   merged["referrer-policy"] = merged["referrer-policy"] ?? DEFAULT_SECURITY_HEADERS.referrer_policy;
-  merged["permissions-policy"] = merged["permissions-policy"] ?? DEFAULT_SECURITY_HEADERS.permissions_policy;
+  merged["permissions-policy"] =
+    merged["permissions-policy"] ?? DEFAULT_SECURITY_HEADERS.permissions_policy;
   return { ...resp, headers: merged };
 }
 
@@ -325,13 +326,19 @@ export function withDefaultSecurityHeaders(resp: OutgoingResponse): OutgoingResp
  */
 export function withDeprecationHeader(
   resp: OutgoingResponse,
-  route: Pick<import("@crossengin/api-gateway").RouteDefinition, "isDeprecated" | "deprecatedSince"> | null,
+  route: Pick<
+    import("@crossengin/api-gateway").RouteDefinition,
+    "isDeprecated" | "deprecatedSince"
+  > | null,
 ): OutgoingResponse {
   if (route === null || !route.isDeprecated || route.deprecatedSince === null) return resp;
   const at = Date.parse(route.deprecatedSince);
   if (!Number.isFinite(at)) return resp;
   if (resp.headers["deprecation"] !== undefined) return resp;
-  return { ...resp, headers: { ...resp.headers, deprecation: `@${String(Math.floor(at / 1000))}` } };
+  return {
+    ...resp,
+    headers: { ...resp.headers, deprecation: `@${String(Math.floor(at / 1000))}` },
+  };
 }
 
 export class GatewayRuntime {
@@ -376,7 +383,8 @@ export class GatewayRuntime {
     this.clock = opts.clock ?? { now: () => new Date() };
     this.defaultApiVersion = opts.defaultApiVersion ?? "v1";
     this.idempotencyTtlSeconds = opts.idempotencyTtlSeconds ?? 86_400;
-    this.idempotencyLeaseSeconds = opts.idempotencyLeaseSeconds ?? DEFAULT_IDEMPOTENCY_LEASE_SECONDS;
+    this.idempotencyLeaseSeconds =
+      opts.idempotencyLeaseSeconds ?? DEFAULT_IDEMPOTENCY_LEASE_SECONDS;
     this.idempotencyMaxStoredBodyBytes =
       opts.idempotencyMaxStoredBodyBytes ?? DEFAULT_IDEMPOTENCY_MAX_STORED_BODY_BYTES;
     this.redactionRegistry = opts.redactionRegistry ?? null;
@@ -549,7 +557,10 @@ export class GatewayRuntime {
     return this.clock.now();
   }
 
-  private async stageReceive(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageReceive(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     rec.record({
       stage: "receive",
@@ -561,7 +572,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageParseRequest(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageParseRequest(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     let reason = ctx.request.bodySha256 === null ? "no_body" : "body_hashed";
     const raw = (ctx.request as { rawBody?: Uint8Array | null }).rawBody ?? null;
@@ -587,10 +601,16 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageValidateTls(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageValidateTls(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     if (ctx.request.tlsVersion === "tls_1_0" || ctx.request.tlsVersion === "tls_1_1") {
-      const env = weakTlsRejected({ tlsVersion: ctx.request.tlsVersion, correlationId: ctx.request.correlationId ?? undefined });
+      const env = weakTlsRejected({
+        tlsVersion: ctx.request.tlsVersion,
+        correlationId: ctx.request.correlationId ?? undefined,
+      });
       rec.record({
         stage: "validate_tls",
         outcome: "deny",
@@ -607,12 +627,16 @@ export class GatewayRuntime {
       outcome: "pass",
       startedAt,
       completedAt: this.now(),
-      reason: ctx.request.tlsVersion === null ? "tls_not_reported" : `tls_${ctx.request.tlsVersion}`,
+      reason:
+        ctx.request.tlsVersion === null ? "tls_not_reported" : `tls_${ctx.request.tlsVersion}`,
     });
     return null;
   }
 
-  private async stageParseAuthCredential(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageParseAuthCredential(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const parsed = parseAuthHeader(ctx.request);
     ctx.parsedAuth = parsed;
@@ -690,7 +714,10 @@ export class GatewayRuntime {
     return served.length === 0 ? "no credential scheme" : served.join(", ");
   }
 
-  private async stageAuthenticate(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageAuthenticate(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const parsed = ctx.parsedAuth;
     if (parsed === undefined || parsed.kind === "absent") {
@@ -1145,7 +1172,10 @@ export class GatewayRuntime {
     return env;
   }
 
-  private async stageResolvePrincipal(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageResolvePrincipal(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     if (ctx.authOutcome !== "authenticated" || ctx.authPrincipalRef === undefined) {
       rec.record({
@@ -1189,7 +1219,8 @@ export class GatewayRuntime {
     // store lookup, the tenant-status gate, the audit row) keys on this one value, which the
     // per-tenant router derived with the same function (ADR-0473).
     const tenantId = canonicalTenantId(result.principal.tenantId);
-    ctx.principal = tenantId === result.principal.tenantId ? result.principal : { ...result.principal, tenantId };
+    ctx.principal =
+      tenantId === result.principal.tenantId ? result.principal : { ...result.principal, tenantId };
     ctx.tenantId = tenantId;
     rec.record({
       stage: "resolve_principal",
@@ -1201,11 +1232,21 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageMatchRoute(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageMatchRoute(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const headerVersion = ctx.request.headers[HEADER_API_VERSION];
-    const apiVersion = typeof headerVersion === "string" && /^v\d+$/.test(headerVersion) ? headerVersion : this.defaultApiVersion;
-    const match = this.routes.lookup({ method: ctx.request.method, path: ctx.request.path, apiVersion });
+    const apiVersion =
+      typeof headerVersion === "string" && /^v\d+$/.test(headerVersion)
+        ? headerVersion
+        : this.defaultApiVersion;
+    const match = this.routes.lookup({
+      method: ctx.request.method,
+      path: ctx.request.path,
+      apiVersion,
+    });
     if (match === null) {
       const versions = this.routes.listVersionsFor(ctx.request.method, ctx.request.path);
       if (versions.length > 0) {
@@ -1256,7 +1297,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageNegotiateVersion(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageNegotiateVersion(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     rec.record({
       stage: "negotiate_version",
@@ -1268,7 +1312,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageNegotiateContent(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageNegotiateContent(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     if (ctx.request.method === "OPTIONS") {
       // Deliberately no `Access-Control-Allow-Origin`, here or on any response: with none, a browser
@@ -1284,7 +1331,8 @@ export class GatewayRuntime {
         status: 204,
         headers: {
           "access-control-allow-methods": ctx.routeMatch?.route.method ?? "GET, POST, OPTIONS",
-          "access-control-allow-headers": "authorization, content-type, idempotency-key, x-api-version",
+          "access-control-allow-headers":
+            "authorization, content-type, idempotency-key, x-api-version",
           "content-length": "0",
         },
         bodyBytes: null,
@@ -1309,7 +1357,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageCheckIdempotency(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageCheckIdempotency(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const route = ctx.routeMatch?.route ?? null;
     const headerKey = ctx.request.headers[HEADER_IDEMPOTENCY_KEY];
@@ -1336,7 +1387,8 @@ export class GatewayRuntime {
       // a method the key applies to: on a GET it is ignored, as it always was, so a client that
       // sends the header on every request is not refused a read over a header nothing reads.
       const env = unprocessableEntity({
-        reason: "Idempotency-Key must be 8 to 255 characters of letters, digits, '_', '.', ':' or '-'",
+        reason:
+          "Idempotency-Key must be 8 to 255 characters of letters, digits, '_', '.', ':' or '-'",
         correlationId: ctx.request.correlationId ?? undefined,
       });
       rec.record({
@@ -1397,7 +1449,7 @@ export class GatewayRuntime {
     if (decision.outcome === "no_key_provided") {
       const env = authenticationRequired({
         reason: "operation requires Idempotency-Key header",
-        wwwAuthenticate: 'Idempotency-Key required',
+        wwwAuthenticate: "Idempotency-Key required",
         correlationId: ctx.request.correlationId ?? undefined,
       });
       rec.record({
@@ -1429,7 +1481,13 @@ export class GatewayRuntime {
       });
       return env;
     }
-    if (decision.outcome === "replay_in_progress" || (decision.outcome === "first_seen" && !ctx.idempotencyReserved && ctx.idempotencyKey !== null) || (decision.outcome === "replay_expired" && !ctx.idempotencyReserved)) {
+    if (
+      decision.outcome === "replay_in_progress" ||
+      (decision.outcome === "first_seen" &&
+        !ctx.idempotencyReserved &&
+        ctx.idempotencyKey !== null) ||
+      (decision.outcome === "replay_expired" && !ctx.idempotencyReserved)
+    ) {
       // The last two arms are a reservation that lost to a row the re-read then could not show as
       // live — a holder that finished and was pruned in between. Answered as in progress rather than
       // executed, because the one thing this stage must not do is run the handler unreserved.
@@ -1469,7 +1527,10 @@ export class GatewayRuntime {
         outcome: "short_circuit_replay",
         startedAt,
         completedAt: this.now(),
-        reason: replay === undefined ? "served_from_idempotency_cache_body_not_retained" : "served_from_idempotency_cache",
+        reason:
+          replay === undefined
+            ? "served_from_idempotency_cache_body_not_retained"
+            : "served_from_idempotency_cache",
         responseStatus: status,
       });
       return { response: replayResponse, body: serviceUnavailable({ reason: "unused" }).body };
@@ -1512,7 +1573,12 @@ export class GatewayRuntime {
    * A failure here is the store's to report; the reservation then lapses with its lease.
    */
   private async abandonReservation(ctx: PipelineState): Promise<void> {
-    if (!ctx.idempotencyReserved || ctx.tenantId === null || ctx.idempotencyKey === null || ctx.requestHash === null) {
+    if (
+      !ctx.idempotencyReserved ||
+      ctx.tenantId === null ||
+      ctx.idempotencyKey === null ||
+      ctx.requestHash === null
+    ) {
       return;
     }
     ctx.idempotencyReserved = false;
@@ -1541,7 +1607,10 @@ export class GatewayRuntime {
     }
   }
 
-  private async stageCheckRateLimit(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageCheckRateLimit(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const decision = await this.rateLimitChecker.check({
       tenantId: ctx.tenantId,
@@ -1584,7 +1653,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageValidateRequestSignature(_ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageValidateRequestSignature(
+    _ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     rec.record({
       stage: "validate_request_signature",
@@ -1596,7 +1668,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageValidateRequestSchema(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageValidateRequestSchema(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     rec.record({
       stage: "validate_request_schema",
@@ -1608,11 +1683,17 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageDispatchHandler(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageDispatchHandler(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const route = ctx.routeMatch?.route ?? null;
     if (route === null) {
-      const env = serviceUnavailable({ reason: "no_route_dispatch_called_without_match", correlationId: ctx.request.correlationId ?? undefined });
+      const env = serviceUnavailable({
+        reason: "no_route_dispatch_called_without_match",
+        correlationId: ctx.request.correlationId ?? undefined,
+      });
       rec.record({
         stage: "dispatch_handler",
         outcome: "error",
@@ -1785,7 +1866,12 @@ export class GatewayRuntime {
    * committed, and a 500 for a mutation that succeeded is what a client retries into a second one.
    */
   private async completeReservation(ctx: PipelineState, status: number): Promise<void> {
-    if (!ctx.idempotencyReserved || ctx.tenantId === null || ctx.idempotencyKey === null || ctx.requestHash === null) {
+    if (
+      !ctx.idempotencyReserved ||
+      ctx.tenantId === null ||
+      ctx.idempotencyKey === null ||
+      ctx.requestHash === null
+    ) {
       return;
     }
     const route = ctx.routeMatch?.route ?? null;
@@ -1802,7 +1888,8 @@ export class GatewayRuntime {
       responseSha256: bodyBytes !== null && bodyBytes.byteLength > 0 ? sha256(bodyBytes) : null,
       completedAt: now.toISOString(),
     };
-    const retained = bodyBytes === null || bodyBytes.byteLength <= this.idempotencyMaxStoredBodyBytes;
+    const retained =
+      bodyBytes === null || bodyBytes.byteLength <= this.idempotencyMaxStoredBodyBytes;
     const responseHeaders: Record<string, string> = {};
     for (const [name, value] of Object.entries(response?.headers ?? {})) {
       if (!UNSTORED_RESPONSE_HEADERS.has(name.toLowerCase())) responseHeaders[name] = value;
@@ -1821,7 +1908,10 @@ export class GatewayRuntime {
     }
   }
 
-  private async stageTransformResponse(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageTransformResponse(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     const redactedCount = ctx.redactionApplied ?? this.applyResponseRedaction(ctx);
     rec.record({
@@ -1916,10 +2006,16 @@ export class GatewayRuntime {
     return base.redacted.length;
   }
 
-  private async stageApplySecurityHeaders(ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageApplySecurityHeaders(
+    ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     if (ctx.finalResponse !== null) {
-      ctx.finalResponse = withDeprecationHeader(withDefaultSecurityHeaders(ctx.finalResponse), ctx.routeMatch?.route ?? null);
+      ctx.finalResponse = withDeprecationHeader(
+        withDefaultSecurityHeaders(ctx.finalResponse),
+        ctx.routeMatch?.route ?? null,
+      );
     }
     rec.record({
       stage: "apply_security_headers",
@@ -1931,7 +2027,10 @@ export class GatewayRuntime {
     return null;
   }
 
-  private async stageEmitAudit(_ctx: PipelineState, rec: PipelineRecorder): Promise<ProblemEnvelope | null> {
+  private async stageEmitAudit(
+    _ctx: PipelineState,
+    rec: PipelineRecorder,
+  ): Promise<ProblemEnvelope | null> {
     const startedAt = this.now();
     rec.record({
       stage: "emit_audit",
@@ -1968,6 +2067,9 @@ interface PipelineState {
   rateLimitDecisionId: string | null;
   parsedBody: Record<string, unknown> | null;
   params: Readonly<Record<string, string>>;
-  routeMatch: { readonly route: import("@crossengin/api-gateway").RouteDefinition; readonly params: Readonly<Record<string, string>> } | null;
+  routeMatch: {
+    readonly route: import("@crossengin/api-gateway").RouteDefinition;
+    readonly params: Readonly<Record<string, string>>;
+  } | null;
   finalResponse: OutgoingResponse | null;
 }

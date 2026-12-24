@@ -2,7 +2,15 @@
 
 import type { ReactElement } from "react";
 
-import { currentDigits, currentLocale, DIGIT_SYSTEMS, LOCALE_INFO, LOCALES, localizeDigits, tr } from "@/lib/i18n";
+import {
+  currentDigits,
+  currentLocale,
+  DIGIT_SYSTEMS,
+  LOCALE_INFO,
+  LOCALES,
+  localizeDigits,
+  tr,
+} from "@/lib/i18n";
 import { chooseDigits, chooseLocale } from "@/lib/i18n/preferences";
 import { isDigitSystem, isLocale } from "@/lib/i18n/locale";
 
@@ -17,7 +25,9 @@ export function DisplayPreferences(): ReactElement {
   const digits = currentDigits();
   return (
     <div className="mb-4 rounded-xl border border-line bg-white p-6">
-      <h2 className="text-sm font-bold tracking-tight text-ink">{tr("displayPreferences.title")}</h2>
+      <h2 className="text-sm font-bold tracking-tight text-ink">
+        {tr("displayPreferences.title")}
+      </h2>
       <p className="mt-1 text-xs text-ink-faint">{tr("displayPreferences.storedInBrowser")}</p>
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
         <label className="block">
@@ -47,9 +57,14 @@ export function DisplayPreferences(): ReactElement {
           >
             {DIGIT_SYSTEMS.map((d) => (
               <option key={d} value={d}>
-                {tr(d === "latn" ? "displayPreferences.digitsLatin" : "displayPreferences.digitsArabicIndic", {
-                  sample: localizeDigits("0123456789", d),
-                })}
+                {tr(
+                  d === "latn"
+                    ? "displayPreferences.digitsLatin"
+                    : "displayPreferences.digitsArabicIndic",
+                  {
+                    sample: localizeDigits("0123456789", d),
+                  },
+                )}
               </option>
             ))}
           </select>

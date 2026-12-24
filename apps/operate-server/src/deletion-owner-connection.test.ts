@@ -1,6 +1,9 @@
 import type { PgConfig, PgConnection } from "@crossengin/kernel-pg";
 import { ERASURE_REFUSAL_REASONS } from "@crossengin/operate-runtime-pg";
-import { RETAINED_SHARED_TABLES, SCHEMA_ERASER_REFUSAL_REASONS } from "@crossengin/tenant-lifecycle-pg";
+import {
+  RETAINED_SHARED_TABLES,
+  SCHEMA_ERASER_REFUSAL_REASONS,
+} from "@crossengin/tenant-lifecycle-pg";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -30,7 +33,10 @@ describe("resolveDeletionOwnerConfig", () => {
   it("is absent with neither variable, so behaviour is unchanged", () => {
     expect(resolveDeletionOwnerConfig(SERVING, {})).toEqual({ kind: "absent" });
     expect(
-      resolveDeletionOwnerConfig(SERVING, { [DELETION_PGUSER_VAR]: "", [DELETION_PGPASSWORD_VAR]: "" }),
+      resolveDeletionOwnerConfig(SERVING, {
+        [DELETION_PGUSER_VAR]: "",
+        [DELETION_PGPASSWORD_VAR]: "",
+      }),
     ).toEqual({ kind: "absent" });
   });
 
@@ -57,9 +63,9 @@ describe("resolveDeletionOwnerConfig", () => {
   });
 
   it("refuses a password with no role, naming both variables and printing neither value", () => {
-    expect(() => resolveDeletionOwnerConfig(SERVING, { [DELETION_PGPASSWORD_VAR]: "owner-secret" })).toThrow(
-      /DELETION_PGPASSWORD is set and DELETION_PGUSER is not/,
-    );
+    expect(() =>
+      resolveDeletionOwnerConfig(SERVING, { [DELETION_PGPASSWORD_VAR]: "owner-secret" }),
+    ).toThrow(/DELETION_PGPASSWORD is set and DELETION_PGUSER is not/);
     try {
       resolveDeletionOwnerConfig(SERVING, { [DELETION_PGPASSWORD_VAR]: "owner-secret" });
     } catch (err) {
@@ -179,8 +185,10 @@ function probeConn(opts: {
       }
       throw new Error(`unmodelled statement: ${text}`);
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };
@@ -209,7 +217,10 @@ describe("probeDeletionConnection", () => {
   });
 
   it("reports a confined role with the tables it is confined on", async () => {
-    const p = probeConn({ role: "crossengin_app", confined: ["meta.audit_log", "meta.operate_entity_records"] });
+    const p = probeConn({
+      role: "crossengin_app",
+      confined: ["meta.audit_log", "meta.operate_entity_records"],
+    });
     const probe = await probeDeletionConnection(p.conn);
     expect(probe).toMatchObject({
       kind: "will_refuse",
@@ -225,17 +236,30 @@ describe("probeDeletionConnection", () => {
     const missing = await probeDeletionConnection(
       probeConn({ role: "crossengin", missing: ["meta.operate_entity_records"] }).conn,
     );
-    expect(missing).toMatchObject({ kind: "will_refuse", missing: ["meta.operate_entity_records"], confined: [] });
+    expect(missing).toMatchObject({
+      kind: "will_refuse",
+      missing: ["meta.operate_entity_records"],
+      confined: [],
+    });
     const unscoped = await probeDeletionConnection(
       probeConn({ role: "crossengin", unscoped: ["meta.operate_entity_records"] }).conn,
     );
-    expect(unscoped).toMatchObject({ kind: "will_refuse", unscoped: ["meta.operate_entity_records"] });
+    expect(unscoped).toMatchObject({
+      kind: "will_refuse",
+      unscoped: ["meta.operate_entity_records"],
+    });
   });
 
   it("tells a dedicated role from a superuser and from a member of one (ADR-0458)", async () => {
     const dedicated = await probeDeletionConnection(probeConn({ role: "crossengin_eraser" }).conn);
-    expect(dedicated).toMatchObject({ kind: "can_complete", posture: "dedicated", superuser: false });
-    const owner = await probeDeletionConnection(probeConn({ role: "crossengin", superuser: true }).conn);
+    expect(dedicated).toMatchObject({
+      kind: "can_complete",
+      posture: "dedicated",
+      superuser: false,
+    });
+    const owner = await probeDeletionConnection(
+      probeConn({ role: "crossengin", superuser: true }).conn,
+    );
     expect(owner).toMatchObject({ posture: "superuser", superuser: true });
     // Attributes are not inherited, but a member may SET ROLE to the superuser, so it is one.
     const member = await probeDeletionConnection(
@@ -299,12 +323,17 @@ describe("probeDeletionConnection", () => {
     // only protection the retained audit trail has — each breadth is a route around it.
     for (const [opts, phrase] of [
       [{ memberships: ["pg_write_all_data"] }, "a member of pg_write_all_data"],
-      [{ memberships: ["crossengin_app", "pg_execute_server_program"] }, "a member of crossengin_app, pg_execute_server_program"],
+      [
+        { memberships: ["crossengin_app", "pg_execute_server_program"] },
+        "a member of crossengin_app, pg_execute_server_program",
+      ],
       [{ ownsMeta: 146 }, "owns 146 meta table(s)"],
       [{ updatableMeta: 3 }, "may UPDATE 3 meta table(s)"],
       [{ deletableRetained: 1 }, "may DELETE from 1 retained table(s)"],
     ] as const) {
-      const probe = await probeDeletionConnection(probeConn({ role: "crossengin_eraser", ...opts }).conn);
+      const probe = await probeDeletionConnection(
+        probeConn({ role: "crossengin_eraser", ...opts }).conn,
+      );
       expect(probe, phrase).toMatchObject({ posture: "broader", superuser: false });
       if (probe.kind === "unreachable") throw new Error("unreachable");
       expect(probe.breadth).toContain(phrase);
@@ -324,9 +353,12 @@ describe("probeDeletionConnection", () => {
     const creator = probeConn({ role: "crossengin" });
     const none = await probeDeletionConnection(probeConn({ role: "crossengin_eraser" }).conn);
     expect(none).toMatchObject({ futureSchemas: { kind: "not_applicable" } });
-    const undroppable = await probeDeletionConnection(probeConn({ role: "crossengin_eraser" }).conn, {
-      futureSchemaCreator: creator.conn,
-    });
+    const undroppable = await probeDeletionConnection(
+      probeConn({ role: "crossengin_eraser" }).conn,
+      {
+        futureSchemaCreator: creator.conn,
+      },
+    );
     expect(undroppable).toMatchObject({
       kind: "can_complete",
       undroppableSchemas: [],
@@ -365,7 +397,9 @@ describe("probeDeletionConnection", () => {
       futureSchemas: { kind: "droppable", owner: "crossengin_tenant_schemas" },
     });
     // The owner is the role it asks about, not the serving role that only SET ROLEs to it.
-    const future = p.calls.find((c) => c.text.includes("AS droppable") && c.text.includes("pg_roles"));
+    const future = p.calls.find(
+      (c) => c.text.includes("AS droppable") && c.text.includes("pg_roles"),
+    );
     expect(future?.params).toEqual(["crossengin_tenant_schemas"]);
     expect(creator.calls).toEqual([]);
     if (probe.kind === "unreachable") throw new Error("unreachable");
@@ -377,10 +411,17 @@ describe("probeDeletionConnection", () => {
 
   it("counts that membership as breadth once the owner holds more than the per-tenant schemas, and any other membership always", async () => {
     const widened = await probeDeletionConnection(
-      probeConn({ role: "crossengin_eraser", memberships: ["crossengin_tenant_schemas"], narrowOwner: false }).conn,
+      probeConn({
+        role: "crossengin_eraser",
+        memberships: ["crossengin_tenant_schemas"],
+        narrowOwner: false,
+      }).conn,
       { tenantSchemaOwner: "crossengin_tenant_schemas" },
     );
-    expect(widened).toMatchObject({ posture: "broader", breadth: ["a member of crossengin_tenant_schemas"] });
+    expect(widened).toMatchObject({
+      posture: "broader",
+      breadth: ["a member of crossengin_tenant_schemas"],
+    });
     const other = await probeDeletionConnection(
       probeConn({
         role: "crossengin_eraser",
@@ -392,16 +433,26 @@ describe("probeDeletionConnection", () => {
     expect(other).toMatchObject({ posture: "broader", breadth: ["a member of crossengin_app"] });
     // Undeclared, the same membership is breadth: the exemption is the declaration, never the name.
     const undeclared = await probeDeletionConnection(
-      probeConn({ role: "crossengin_eraser", memberships: ["crossengin_tenant_schemas"], narrowOwner: true }).conn,
+      probeConn({
+        role: "crossengin_eraser",
+        memberships: ["crossengin_tenant_schemas"],
+        narrowOwner: true,
+      }).conn,
     );
     expect(undeclared).toMatchObject({ posture: "broader" });
   });
 
   it("names a missing INSERT on a table the pipeline appends to as a missing grant (ADR-0458)", async () => {
     const probe = await probeDeletionConnection(
-      probeConn({ role: "crossengin_eraser", pipelineUngranted: ["meta.tenant_tombstones (INSERT)"] }).conn,
+      probeConn({
+        role: "crossengin_eraser",
+        pipelineUngranted: ["meta.tenant_tombstones (INSERT)"],
+      }).conn,
     );
-    expect(probe).toMatchObject({ kind: "will_refuse", unprivileged: ["meta.tenant_tombstones (INSERT)"] });
+    expect(probe).toMatchObject({
+      kind: "will_refuse",
+      unprivileged: ["meta.tenant_tombstones (INSERT)"],
+    });
   });
 
   it("answers unreachable rather than throwing when the connection fails", async () => {
@@ -413,12 +464,20 @@ describe("probeDeletionConnection", () => {
 describe("tenantSchemaDroppable", () => {
   const TENANT = "01234567-89ab-cdef-0123-456789abcdef";
   it("answers per tenant from the schema's owner, and true when there is no schema to drop", async () => {
-    const undroppable = probeConn({ role: "crossengin_eraser", schemas: { t_0123456789abcdef0123456789abcdef: false } });
+    const undroppable = probeConn({
+      role: "crossengin_eraser",
+      schemas: { t_0123456789abcdef0123456789abcdef: false },
+    });
     expect(await tenantSchemaDroppable(undroppable.conn, TENANT)).toBe(false);
     expect(undroppable.calls[0]?.params).toEqual(["t_0123456789abcdef0123456789abcdef"]);
-    const owned = probeConn({ role: "crossengin", schemas: { t_0123456789abcdef0123456789abcdef: true } });
+    const owned = probeConn({
+      role: "crossengin",
+      schemas: { t_0123456789abcdef0123456789abcdef: true },
+    });
     expect(await tenantSchemaDroppable(owned.conn, TENANT)).toBe(true);
-    expect(await tenantSchemaDroppable(probeConn({ role: "crossengin_eraser" }).conn, TENANT)).toBe(true);
+    expect(await tenantSchemaDroppable(probeConn({ role: "crossengin_eraser" }).conn, TENANT)).toBe(
+      true,
+    );
   });
 });
 
@@ -437,7 +496,9 @@ describe("formatDeletionConnectionLine", () => {
     expect(out.level).toBe("info");
     expect(out.line).toContain("runs as crossengin_eraser on its own connection (DELETION_PGUSER)");
     expect(out.line).toContain("a dedicated role");
-    expect(out.line).toContain("every one of its 97 target tables is present, scoped, granted and unconfined");
+    expect(out.line).toContain(
+      "every one of its 97 target tables is present, scoped, granted and unconfined",
+    );
     expect(out.line).not.toContain("SUPERUSER");
   });
 
@@ -545,7 +606,9 @@ describe("formatDeletionConnectionLine", () => {
       unprivileged: [],
     });
     expect(out.level).toBe("warn");
-    expect(out.line).toContain("runs as crossengin_app on the serving connection (DELETION_PGUSER unset)");
+    expect(out.line).toContain(
+      "runs as crossengin_app on the serving connection (DELETION_PGUSER unset)",
+    );
     expect(out.line).toContain("confines 4 (meta.a, meta.b, meta.c and 1 more)");
     expect(out.line).toContain("refused rls_would_confine_this_session");
     expect(out.line).toContain(DELETION_PGUSER_VAR);
@@ -576,7 +639,10 @@ describe("formatDeletionConnectionLine", () => {
   });
 
   it("warns, rather than claiming either answer, when nothing could be asked", () => {
-    const out = formatDeletionConnectionLine("configured", { kind: "unreachable", detail: "timeout" });
+    const out = formatDeletionConnectionLine("configured", {
+      kind: "unreachable",
+      detail: "timeout",
+    });
     expect(out.level).toBe("warn");
     expect(out.line).toContain("could not be checked at boot (timeout)");
     expect(out.line).not.toContain("unconfined");
@@ -613,17 +679,29 @@ describe("buildDeletionPreflight (ADR-0477)", () => {
         if (text.includes("pg_advisory_xact_lock")) return { rows: [], rowCount: 1 };
         if (text.includes("pg_has_role")) {
           const s = opts.schema ?? null;
-          return { rows: s === null ? [] : [{ droppable: s.droppable }], rowCount: s === null ? 0 : 1 };
+          return {
+            rows: s === null ? [] : [{ droppable: s.droppable }],
+            rowCount: s === null ? 0 : 1,
+          };
         }
         if (text.includes("n.nspname || '.' || c.relname")) {
           externalReads += 1;
-          const n = externalReads === 1 ? (opts.externalBefore ?? 0) : (opts.externalAfter ?? opts.externalBefore ?? 0);
+          const n =
+            externalReads === 1
+              ? (opts.externalBefore ?? 0)
+              : (opts.externalAfter ?? opts.externalBefore ?? 0);
           return {
-            rows: Array.from({ length: n }, (_v, i) => ({ oid: String(1000 + i), nspname: "public", ident: `public.v${i}`, relkind: "v" })),
+            rows: Array.from({ length: n }, (_v, i) => ({
+              oid: String(1000 + i),
+              nspname: "public",
+              ident: `public.v${i}`,
+              relkind: "v",
+            })),
             rowCount: n,
           };
         }
-        if (/^(SAVEPOINT|ROLLBACK TO|RELEASE|DROP SCHEMA)/.test(text.trim())) return { rows: [], rowCount: 0 };
+        if (/^(SAVEPOINT|ROLLBACK TO|RELEASE|DROP SCHEMA)/.test(text.trim()))
+          return { rows: [], rowCount: 0 };
         throw new Error(`unexpected statement: ${text}`);
       },
     } as unknown as PgConnection;
@@ -674,18 +752,42 @@ describe("buildDeletionPreflight (ADR-0477)", () => {
 // they are created. Measured: on `--store pg` it named schemas that deployment never creates.
 describe("createsTenantSchemasAfterBoot", () => {
   it("is true only on --store pg-columns with a design or an industry pack", () => {
-    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: true, industryPacks: false })).toBe(true);
-    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: false, industryPacks: true })).toBe(true);
-    expect(createsTenantSchemasAfterBoot({ store: "pg-columns", perTenantManifests: false, industryPacks: false })).toBe(false);
+    expect(
+      createsTenantSchemasAfterBoot({
+        store: "pg-columns",
+        perTenantManifests: true,
+        industryPacks: false,
+      }),
+    ).toBe(true);
+    expect(
+      createsTenantSchemasAfterBoot({
+        store: "pg-columns",
+        perTenantManifests: false,
+        industryPacks: true,
+      }),
+    ).toBe(true);
+    expect(
+      createsTenantSchemasAfterBoot({
+        store: "pg-columns",
+        perTenantManifests: false,
+        industryPacks: false,
+      }),
+    ).toBe(false);
     for (const store of ["pg", "memory"]) {
-      expect(createsTenantSchemasAfterBoot({ store, perTenantManifests: true, industryPacks: true })).toBe(false);
+      expect(
+        createsTenantSchemasAfterBoot({ store, perTenantManifests: true, industryPacks: true }),
+      ).toBe(false);
     }
   });
 
   it("is what node.ts asks before passing the serving connection as the future schema creator", async () => {
     const { readFileSync } = await import("node:fs");
     const node = readFileSync(new URL("./node.ts", import.meta.url), "utf8");
-    expect(node).toContain("...(createsTenantSchemasAfterBoot(options) ? { futureSchemaCreator: conn } : {}),");
-    expect(node).not.toMatch(/options\.perTenantManifests \|\| options\.tenantErasureRoutes\s*\?\s*\{ futureSchemaCreator/);
+    expect(node).toContain(
+      "...(createsTenantSchemasAfterBoot(options) ? { futureSchemaCreator: conn } : {}),",
+    );
+    expect(node).not.toMatch(
+      /options\.perTenantManifests \|\| options\.tenantErasureRoutes\s*\?\s*\{ futureSchemaCreator/,
+    );
   });
 });

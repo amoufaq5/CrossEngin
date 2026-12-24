@@ -59,7 +59,9 @@ export function ReadBillPanel({
   return (
     <div className="mb-5 rounded-xl border border-line bg-white p-5">
       <h3 className="mb-1 text-sm font-semibold text-ink">{tr("common.readBill")}</h3>
-      <p className="mb-3 text-xs text-ink-muted">{tr("readBillPanel.uploadSupplierBillReceiptAi")}</p>
+      <p className="mb-3 text-xs text-ink-muted">
+        {tr("readBillPanel.uploadSupplierBillReceiptAi")}
+      </p>
       <input
         type="file"
         accept={DOCUMENT_MEDIA_TYPES.join(",")}
@@ -76,7 +78,11 @@ export function ReadBillPanel({
         <div className="mt-4 space-y-2 text-sm">
           <p className="text-ink">{vendorSentence(result.vendor)}</p>
           {result.documentReference !== null && (
-            <p className="text-ink-muted">{trn("readBillPanel.supplierSDocumentNumber", { documentReference: result.documentReference })}</p>
+            <p className="text-ink-muted">
+              {trn("readBillPanel.supplierSDocumentNumber", {
+                documentReference: result.documentReference,
+              })}
+            </p>
           )}
           {disagreements.length > 0 && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
@@ -89,31 +95,55 @@ export function ReadBillPanel({
             </div>
           )}
           {result.issues.length > 0 && (
-            <p className="text-amber-800">{trn("readBillPanel.notFilledBecauseValueRead", { v0: result.issues.map((i) => `${i.field}${i.line !== undefined ? tr("readBillPanel.line2", { v0: String(i.line + 1) }) : ""} “${i.read}”`).join(", ") })}</p>
+            <p className="text-amber-800">
+              {trn("readBillPanel.notFilledBecauseValueRead", {
+                v0: result.issues
+                  .map(
+                    (i) =>
+                      `${i.field}${i.line !== undefined ? tr("readBillPanel.line2", { v0: String(i.line + 1) }) : ""} “${i.read}”`,
+                  )
+                  .join(", "),
+              })}
+            </p>
           )}
           {result.withheld.length > 0 && (
-            <p className="text-ink-muted">{trn("readBillPanel.notFilledBecauseYouMay", { v0: [...new Set(result.withheld.map((w) => `${w.entity}.${w.field}`))].join(", ") })}</p>
+            <p className="text-ink-muted">
+              {trn("readBillPanel.notFilledBecauseYouMay", {
+                v0: [...new Set(result.withheld.map((w) => `${w.entity}.${w.field}`))].join(", "),
+              })}
+            </p>
           )}
           {result.bill.stillRequired.length > 0 && (
-            <p className="text-ink-muted">{trn("readBillPanel.stillFill", { v0: result.bill.stillRequired.join(", ") })}</p>
+            <p className="text-ink-muted">
+              {trn("readBillPanel.stillFill", { v0: result.bill.stillRequired.join(", ") })}
+            </p>
           )}
           {result.lines !== null && result.lines.length > 0 && lineSlug !== undefined && (
             <div>
-              <p className="font-medium text-ink">{trn("readBillPanel.linesReadAddEachOnce", { v0: result.lines.length.toString() })}</p>
+              <p className="font-medium text-ink">
+                {trn("readBillPanel.linesReadAddEachOnce", { v0: result.lines.length.toString() })}
+              </p>
               <ul className="list-disc ps-5">
                 {result.lines.map((line, i) => (
                   <li key={`line-${i.toString()}`}>
                     <a className="text-brand-700 underline" href={lineCreateHref(lineSlug, line)}>
-                      {line.fields["description"] ?? tr("readBillPanel.line", { v0: String(i + 1) })}
+                      {line.fields["description"] ??
+                        tr("readBillPanel.line", { v0: String(i + 1) })}
                     </a>{" "}
-                    {line.fields["amount"] !== undefined && <span className="text-ink-muted">{line.fields["amount"]}</span>}
+                    {line.fields["amount"] !== undefined && (
+                      <span className="text-ink-muted">{line.fields["amount"]}</span>
+                    )}
                   </li>
                 ))}
               </ul>
             </div>
           )}
-          {result.linesWithheld !== null && <p className="text-ink-muted">{result.linesWithheld}</p>}
-          <p className="text-xs text-ink-faint">{trn("readBillPanel.read", { provider: result.provider })}</p>
+          {result.linesWithheld !== null && (
+            <p className="text-ink-muted">{result.linesWithheld}</p>
+          )}
+          <p className="text-xs text-ink-faint">
+            {trn("readBillPanel.read", { provider: result.provider })}
+          </p>
         </div>
       )}
     </div>

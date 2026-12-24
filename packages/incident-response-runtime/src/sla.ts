@@ -1,8 +1,4 @@
-import {
-  profileFor,
-  type IncidentRecord,
-  type Severity,
-} from "@crossengin/incident-response";
+import { profileFor, type IncidentRecord, type Severity } from "@crossengin/incident-response";
 
 export const SLA_TARGETS = ["ack", "mitigate", "resolve"] as const;
 export type SlaTarget = (typeof SLA_TARGETS)[number];
@@ -49,8 +45,7 @@ function clockFor(
     elapsedMinutes,
     reachedAt,
     breached,
-    minutesRemaining:
-      reachedAt !== null || breached ? null : targetMinutes - elapsedMinutes,
+    minutesRemaining: reachedAt !== null || breached ? null : targetMinutes - elapsedMinutes,
   };
 }
 
@@ -68,30 +63,15 @@ function clockFor(
  * failure out of a correct decision — and every incident an automated declarer cancels on
  * recovery would count against the on-call.
  */
-export function assessIncidentSla(
-  record: IncidentRecord,
-  nowIso: string,
-): IncidentSlaAssessment {
+export function assessIncidentSla(record: IncidentRecord, nowIso: string): IncidentSlaAssessment {
   const profile = profileFor(record.severity);
   const applicable = record.status !== "cancelled";
   // A terminal incident's clocks stop at its own timestamps rather than running forever.
   const horizon = record.resolvedAt ?? nowIso;
   const clocks: readonly IncidentSlaClock[] = [
     clockFor("ack", profile.ackMinutes, record.declaredAt, record.ackedAt, horizon),
-    clockFor(
-      "mitigate",
-      profile.mitigateMinutes,
-      record.declaredAt,
-      record.mitigatedAt,
-      horizon,
-    ),
-    clockFor(
-      "resolve",
-      profile.resolveMinutes,
-      record.declaredAt,
-      record.resolvedAt,
-      nowIso,
-    ),
+    clockFor("mitigate", profile.mitigateMinutes, record.declaredAt, record.mitigatedAt, horizon),
+    clockFor("resolve", profile.resolveMinutes, record.declaredAt, record.resolvedAt, nowIso),
   ];
   return {
     incidentId: record.id,
@@ -99,9 +79,7 @@ export function assessIncidentSla(
     assessedAt: nowIso,
     applicable,
     clocks,
-    breachedTargets: applicable
-      ? clocks.filter((c) => c.breached).map((c) => c.target)
-      : [],
+    breachedTargets: applicable ? clocks.filter((c) => c.breached).map((c) => c.target) : [],
   };
 }
 

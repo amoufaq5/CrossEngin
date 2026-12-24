@@ -39,7 +39,6 @@ export class PostgresSloEvaluationStore {
           JSON.stringify(valid.evaluations),
           valid.evaluatedAt,
         ],
-    
       ),
     );
   }

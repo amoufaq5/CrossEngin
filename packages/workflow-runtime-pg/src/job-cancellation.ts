@@ -14,7 +14,8 @@ const DEFAULT_REAP_LIMIT = 50;
 
 function checkSchema(schema: string | undefined): string {
   const resolved = schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(resolved)) throw new Error(`invalid schema identifier: ${JSON.stringify(resolved)}`);
+  if (!SCHEMA_RE.test(resolved))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(resolved)}`);
   return resolved;
 }
 

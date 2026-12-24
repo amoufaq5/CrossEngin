@@ -25,7 +25,11 @@ import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { describe, expect, it } from "vitest";
 
 import { compileOperateServer, type CompiledOperateServer } from "./compile.js";
-import { EntityAuditUnrecorded, auditUnavailable, type EntityWriteAuditor } from "./entity-audit.js";
+import {
+  EntityAuditUnrecorded,
+  auditUnavailable,
+  type EntityWriteAuditor,
+} from "./entity-audit.js";
 import {
   ACTION_HANDLER_REFUSALS,
   OPENAPI_COVERAGE_KINDS,
@@ -58,7 +62,9 @@ const CORE = buildErpCorePack();
 /** The entities with an `entityLifecycle` workflow — the state-conditioned set on a plain compile. */
 const lifecycleEntities = (manifest: Manifest): ReadonlySet<string> =>
   new Set(
-    Object.values(manifest.workflows ?? {}).flatMap((w) => (w.kind === "entityLifecycle" ? [w.entity] : [])),
+    Object.values(manifest.workflows ?? {}).flatMap((w) =>
+      w.kind === "entityLifecycle" ? [w.entity] : [],
+    ),
   );
 
 /** No tenant-status gate, no write audit, no write checks: the claim each field's `null` makes. */
@@ -73,7 +79,11 @@ const UNGATED = {
   "tenantStatus" | "writeAudit" | "writeRefusals" | "routeRefusals" | "routeDescriptions"
 >;
 
-const emitFor = (manifest: Manifest, role: string, coverage: readonly OpenApiCoverageGap[] = []) => {
+const emitFor = (
+  manifest: Manifest,
+  role: string,
+  coverage: readonly OpenApiCoverageGap[] = [],
+) => {
   const compiled = compileOperateServer(manifest, {
     store: new InMemoryEntityStore(),
     principalRoles: () => ({ primaryRole: role }),
@@ -100,7 +110,8 @@ const emitFor = (manifest: Manifest, role: string, coverage: readonly OpenApiCov
 const CORE_EMIT = emitFor(CORE, "erp_admin");
 const DOC = (() => {
   const d = CORE_EMIT.emit.document;
-  if (d === null) throw new Error(`erp-core was refused: ${JSON.stringify(CORE_EMIT.emit.refused)}`);
+  if (d === null)
+    throw new Error(`erp-core was refused: ${JSON.stringify(CORE_EMIT.emit.refused)}`);
   return d;
 })();
 const PATHS = DOC["paths"] as Record<string, Record<string, unknown>>;
@@ -143,7 +154,9 @@ const resolveResponse = (
   const target = entry["$ref"];
   if (typeof target !== "string") return entry;
   const name = target.replace("#/components/responses/", "");
-  const responses = (doc["components"] as Record<string, Record<string, Record<string, unknown>>>)["responses"];
+  const responses = (doc["components"] as Record<string, Record<string, Record<string, unknown>>>)[
+    "responses"
+  ];
   const found = responses?.[name];
   if (found === undefined) throw new Error(`unresolvable response reference ${target}`);
   return found;
@@ -354,7 +367,10 @@ describe("buildOpenApiDocument — refusals", () => {
     );
     expect(emit.document).toBeNull();
     expect(emit.refused?.kind).toBe("path_collision");
-    expect([...(emit.refused?.operationIds ?? [])].sort()).toEqual(["widget.bySlug", "widget.read"]);
+    expect([...(emit.refused?.operationIds ?? [])].sort()).toEqual([
+      "widget.bySlug",
+      "widget.read",
+    ]);
     expect(emit.refused?.detail).toContain("/v1/widgets/{}");
   });
 
@@ -402,13 +418,18 @@ describe("buildOpenApiDocument — the refusals have no member on a real pack", 
   };
 
   it("declares which packs this package can reach, so the measurement states its own bound", () => {
-    const pkg = JSON.parse(
-      readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-    ) as { devDependencies?: Record<string, string>; dependencies?: Record<string, string> };
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      devDependencies?: Record<string, string>;
+      dependencies?: Record<string, string>;
+    };
     const reachable = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
       .filter((d) => d.startsWith("@crossengin/pack-erp-"))
       .sort();
-    expect(reachable).toEqual(["@crossengin/pack-erp-core", "@crossengin/pack-erp-pharma", "@crossengin/pack-erp-retail"]);
+    expect(reachable).toEqual([
+      "@crossengin/pack-erp-core",
+      "@crossengin/pack-erp-pharma",
+      "@crossengin/pack-erp-retail",
+    ]);
   });
 
   it("refuses none of erp-core standalone and erp-retail and erp-pharma resolved against it", async () => {
@@ -529,7 +550,9 @@ describe("buildOpenApiDocument — path parameters", () => {
         .filter((p) => p["in"] === "path")
         .map((p) => String(p["name"]));
       if (JSON.stringify(declared) !== JSON.stringify(described)) {
-        mismatched.push(`${route.operationId}: ${JSON.stringify(declared)} vs ${JSON.stringify(described)}`);
+        mismatched.push(
+          `${route.operationId}: ${JSON.stringify(declared)} vs ${JSON.stringify(described)}`,
+        );
       }
     }
     expect(mismatched).toEqual([]);
@@ -633,7 +656,9 @@ describe("buildOpenApiDocument — what each action takes", () => {
     expect(withBody).toEqual([]);
     // And it still describes what comes back, which is the record after the transition.
     expect(operationFor("invoice.send")["responses"]).toMatchObject({
-      "200": { content: { "application/json": { schema: { $ref: "#/components/schemas/Invoice" } } } },
+      "200": {
+        content: { "application/json": { schema: { $ref: "#/components/schemas/Invoice" } } },
+      },
     });
   });
 
@@ -653,7 +678,9 @@ describe("buildOpenApiDocument — what each action takes", () => {
     for (const o of documentOperations(PATHS)) {
       const r = o.operation["responses"] as Record<string, Record<string, unknown>>;
       for (const status of ["401", "403"]) {
-        const content = resolveResponse(DOC, r[status])?.["content"] as Record<string, unknown> | undefined;
+        const content = resolveResponse(DOC, r[status])?.["content"] as
+          | Record<string, unknown>
+          | undefined;
         // Two producers answer these statuses with two shapes: a gateway denial goes through
         // `problems.ts` as `application/problem+json`, and a handler refusal is preserved verbatim
         // as `application/json` with `{error, detail}`. This used to declare `problem+json` alone
@@ -661,8 +688,10 @@ describe("buildOpenApiDocument — what each action takes", () => {
         // `401 {"error":"tenant_required",…}` and an ungranted role `403 {"error":"forbidden",…}`,
         // both `application/json`. Declaring only the handler's shape would have been the same
         // defect reversed, because the gateway's 401 is reachable from eleven sites.
-        if (content?.["application/problem+json"] === undefined) wrong.push(`${o.operation["operationId"]}:${status}:problem`);
-        if (content?.["application/json"] === undefined) wrong.push(`${o.operation["operationId"]}:${status}:json`);
+        if (content?.["application/problem+json"] === undefined)
+          wrong.push(`${o.operation["operationId"]}:${status}:problem`);
+        if (content?.["application/json"] === undefined)
+          wrong.push(`${o.operation["operationId"]}:${status}:json`);
       }
     }
     expect(wrong).toEqual([]);
@@ -695,12 +724,11 @@ describe("buildOpenApiDocument — what each action takes", () => {
 
 describe("buildOpenApiDocument — a page is not described as a record", () => {
   const schemaOf = (operationId: string, status: string): Record<string, unknown> =>
-    ((operationFor(operationId)["responses"] as Record<string, Record<string, unknown>>)[status]![
-      "content"
-    ] as Record<string, Record<string, unknown>>)["application/json"]!["schema"] as Record<
-      string,
-      unknown
-    >;
+    (
+      (operationFor(operationId)["responses"] as Record<string, Record<string, unknown>>)[status]![
+        "content"
+      ] as Record<string, Record<string, unknown>>
+    )["application/json"]!["schema"] as Record<string, unknown>;
 
   it("describes a list 200 as {data, page} with data an array of the entity", () => {
     const schema = schemaOf("payment.list", "200");
@@ -726,7 +754,10 @@ describe("buildOpenApiDocument — a page is not described as a record", () => {
     expect(pageProps["limit"]!["type"]).toBe("integer");
     expect(page["required"]).toEqual(["limit", "nextCursor"]);
     // A narrowed search is declared and optional: the handler omits it unless a field was left out.
-    expect(pageProps["searchNarrowedBy"]).toMatchObject({ type: "array", items: { type: "string" } });
+    expect(pageProps["searchNarrowedBy"]).toMatchObject({
+      type: "array",
+      items: { type: "string" },
+    });
     expect(String(pageProps["searchNarrowedBy"]!["description"])).toContain("was not looked for");
   });
 
@@ -837,7 +868,10 @@ describe("buildOpenApiDocument — x-crossengin-coverage", () => {
     for (const route of expected) {
       const op = operationFor(route.operationId);
       const codes = Object.keys(op["responses"] as Record<string, unknown>);
-      expect(codes.filter((c) => c.startsWith("2")), route.operationId).toEqual([]);
+      expect(
+        codes.filter((c) => c.startsWith("2")),
+        route.operationId,
+      ).toEqual([]);
     }
   });
 
@@ -865,7 +899,7 @@ describe("buildOpenApiDocument — the document frame", () => {
   });
 
   it("carries no OpenAPI 3.0 `nullable`, which a 3.1 document expresses as a type union", () => {
-    expect(JSON.stringify(DOC)).not.toContain("\"nullable\"");
+    expect(JSON.stringify(DOC)).not.toContain('"nullable"');
   });
 
   it("resolves every internal $ref it emits", () => {
@@ -944,7 +978,9 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
       const r = responsesOf(operation);
       expect(r["421"], id).toEqual({ $ref: "#/components/responses/ResidencyMisdirected" });
       if (gated.has(id)) {
-        expect(r["503"], id).toEqual({ $ref: "#/components/responses/UnavailableOrResidencyUnresolved" });
+        expect(r["503"], id).toEqual({
+          $ref: "#/components/responses/UnavailableOrResidencyUnresolved",
+        });
         with503 += 1;
       } else {
         expect(r["503"], id).toBeUndefined();
@@ -962,12 +998,17 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
     expect(misdirected["content"]).toEqual({
       "application/problem+json": { schema: { $ref: "#/components/schemas/ResidencyProblem" } },
     });
-    expect((misdirected["headers"] as Record<string, unknown>)["x-crossengin-region"]).toMatchObject({
+    expect(
+      (misdirected["headers"] as Record<string, unknown>)["x-crossengin-region"],
+    ).toMatchObject({
       required: true,
     });
     expect(String(misdirected["description"])).toContain("x-tenant-id");
     const schema = components["schemas"]!["ResidencyProblem"] as {
-      properties: Record<string, { enum?: unknown[]; properties?: Record<string, { enum?: unknown[] }> }>;
+      properties: Record<
+        string,
+        { enum?: unknown[]; properties?: Record<string, { enum?: unknown[] }> }
+      >;
     };
     expect(schema.properties["type"]!.enum).toEqual([
       "https://crossengin.io/errors/residency-misdirected",
@@ -985,20 +1026,34 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
   it("declares the gated 503 as one producer among several, so the audit refusal still parses", () => {
     // A gated write can answer `auditUnavailable` (application/json {error, detail}), the
     // tenant-status gate's problem, or the region gate's — the 403's treatment, not a residency-only one.
-    const op = opsOf(gatedDoc).find((o) => o.operation["operationId"] === "invoice.create")!.operation;
-    expect(responsesOf(op)["503"]).toEqual({ $ref: "#/components/responses/UnavailableOrResidencyUnresolved" });
+    const op = opsOf(gatedDoc).find(
+      (o) => o.operation["operationId"] === "invoice.create",
+    )!.operation;
+    expect(responsesOf(op)["503"]).toEqual({
+      $ref: "#/components/responses/UnavailableOrResidencyUnresolved",
+    });
     const components = gatedDoc["components"] as Record<string, Record<string, unknown>>;
-    const unavailable = (components["responses"] as Record<string, unknown>)["UnavailableOrResidencyUnresolved"] as {
+    const unavailable = (components["responses"] as Record<string, unknown>)[
+      "UnavailableOrResidencyUnresolved"
+    ] as {
       description: string;
       headers: Record<string, { required: boolean }>;
       content: Record<string, { schema: unknown }>;
     };
     expect(unavailable.content["application/problem+json"]!.schema).toEqual({
-      anyOf: [{ $ref: "#/components/schemas/Problem" }, { $ref: "#/components/schemas/ResidencyProblem" }],
+      anyOf: [
+        { $ref: "#/components/schemas/Problem" },
+        { $ref: "#/components/schemas/ResidencyProblem" },
+      ],
     });
-    expect(unavailable.content["application/json"]!.schema).toEqual({ $ref: "#/components/schemas/HandlerError" });
+    expect(unavailable.content["application/json"]!.schema).toEqual({
+      $ref: "#/components/schemas/HandlerError",
+    });
     // The audit refusal's real body satisfies the declared application/json arm.
-    const handlerError = components["schemas"]!["HandlerError"] as { required: string[]; properties: Record<string, unknown> };
+    const handlerError = components["schemas"]!["HandlerError"] as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
     const out = auditUnavailable(false);
     if (out.kind !== "json") throw new Error("auditUnavailable is a json output");
     expect(out.status).toBe(503);
@@ -1012,22 +1067,35 @@ describe("buildOpenApiDocument — the residency gate's responses", () => {
   });
 
   it("folds the residency 403 into the declared 403 rather than adding a status", () => {
-    const op = opsOf(gatedDoc).find((o) => o.operation["operationId"] === "invoice.list")!.operation;
-    expect(responsesOf(op)["403"]).toEqual({ $ref: "#/components/responses/ForbiddenOrResidencyViolation" });
+    const op = opsOf(gatedDoc).find(
+      (o) => o.operation["operationId"] === "invoice.list",
+    )!.operation;
+    expect(responsesOf(op)["403"]).toEqual({
+      $ref: "#/components/responses/ForbiddenOrResidencyViolation",
+    });
     const components = gatedDoc["components"] as Record<string, Record<string, unknown>>;
-    const forbidden = (components["responses"] as Record<string, unknown>)["ForbiddenOrResidencyViolation"] as {
+    const forbidden = (components["responses"] as Record<string, unknown>)[
+      "ForbiddenOrResidencyViolation"
+    ] as {
       content: Record<string, { schema: unknown }>;
     };
     expect(forbidden.content["application/problem+json"]!.schema).toEqual({
-      anyOf: [{ $ref: "#/components/schemas/Problem" }, { $ref: "#/components/schemas/ResidencyProblem" }],
+      anyOf: [
+        { $ref: "#/components/schemas/Problem" },
+        { $ref: "#/components/schemas/ResidencyProblem" },
+      ],
     });
-    expect(forbidden.content["application/json"]!.schema).toEqual({ $ref: "#/components/schemas/HandlerError" });
+    expect(forbidden.content["application/json"]!.schema).toEqual({
+      $ref: "#/components/schemas/HandlerError",
+    });
   });
 
   it("resolves every component reference it adds", () => {
     const text = JSON.stringify(gatedDoc);
     const components = gatedDoc["components"] as Record<string, Record<string, unknown>>;
-    for (const [, kind, name] of text.matchAll(/#\/components\/(schemas|responses)\/([A-Za-z0-9_]+)/g)) {
+    for (const [, kind, name] of text.matchAll(
+      /#\/components\/(schemas|responses)\/([A-Za-z0-9_]+)/g,
+    )) {
       expect(components[kind!]![name!], `${kind!}/${name!}`).toBeDefined();
     }
   });
@@ -1082,7 +1150,12 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
       [
         "meta.schema.read",
         [
-          { status: "403", code: "fixture_refused", sentence: "A fixture.", properties: { roles: { type: "array" } } },
+          {
+            status: "403",
+            code: "fixture_refused",
+            sentence: "A fixture.",
+            properties: { roles: { type: "array" } },
+          },
           { status: "503", code: "fixture_unresolved", sentence: "A fixture." },
         ],
       ],
@@ -1094,7 +1167,9 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
     const text = JSON.stringify(doc);
     const components = doc["components"] as Record<string, Record<string, unknown>>;
     const referenced = new Set<string>();
-    for (const [, kind, name] of text.matchAll(/#\/components\/(schemas|responses)\/([A-Za-z0-9_.]+)/g)) {
+    for (const [, kind, name] of text.matchAll(
+      /#\/components\/(schemas|responses)\/([A-Za-z0-9_.]+)/g,
+    )) {
       expect(components[kind!]![name!], `${kind!}/${name!}`).toBeDefined();
       referenced.add(`${kind!}/${name!}`);
     }
@@ -1102,13 +1177,22 @@ describe("buildOpenApiDocument — every refusal declared resolves, and every co
     expect(responseNames.length).toBeGreaterThan(8);
     expect(responseNames.filter((n) => !referenced.has(`responses/${n}`))).toEqual([]);
     // Every refusal-body schema is referenced by some response; the entity schemas by operations.
-    for (const name of ["Problem", "HandlerError", "ResidencyProblem", "TenantStateProblem", "TenantStatusUnavailableProblem", "ValidationFailed"]) {
+    for (const name of [
+      "Problem",
+      "HandlerError",
+      "ResidencyProblem",
+      "TenantStateProblem",
+      "TenantStatusUnavailableProblem",
+      "ValidationFailed",
+    ]) {
       expect(referenced.has(`schemas/${name}`), name).toBe(true);
     }
   });
 
   it("keeps every (name, in) parameter pair unique on every operation", () => {
-    for (const { operation } of documentOperations(doc["paths"] as Record<string, Record<string, unknown>>)) {
+    for (const { operation } of documentOperations(
+      doc["paths"] as Record<string, Record<string, unknown>>,
+    )) {
       const params = (operation["parameters"] ?? []) as { name: string; in: string }[];
       const keys = params.map((p) => `${p.in}:${p.name}`);
       expect(new Set(keys).size, String(operation["operationId"])).toBe(keys.length);
@@ -1161,7 +1245,9 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
       const r = responsesOf(operation);
       if (gated.has(id)) {
         gatedSeen += 1;
-        expect(r["403"], id).toEqual({ $ref: "#/components/responses/ForbiddenOrTenantStateRefused" });
+        expect(r["403"], id).toEqual({
+          $ref: "#/components/responses/ForbiddenOrTenantStateRefused",
+        });
         // A route that is not the entity handler answers 503s of its own (ADR-0471's review), so
         // its entry admits that shape too and is a different component.
         expect(r["503"], id).toEqual({
@@ -1191,9 +1277,14 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
 
   it("describes the gate's bodies with its own types, reasons and states, top-level as sent", () => {
     const decl = tenantStatusFixture(gated);
-    const schemas = (gatedDoc["components"] as Record<string, Record<string, Record<string, unknown>>>)["schemas"]!;
+    const schemas = (
+      gatedDoc["components"] as Record<string, Record<string, Record<string, unknown>>>
+    )["schemas"]!;
     const refused = schemas["TenantStateProblem"] as {
-      properties: Record<string, { enum?: unknown[]; oneOf?: { enum?: unknown[]; type?: string }[] }>;
+      properties: Record<
+        string,
+        { enum?: unknown[]; oneOf?: { enum?: unknown[]; type?: string }[] }
+      >;
       required: string[];
     };
     expect(refused.properties["type"]!.enum).toEqual([decl.refused.type]);
@@ -1204,14 +1295,23 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
       { type: "null" },
     ]);
     // `tenantStatus` and `reason` are top-level, because that is where the gate puts them.
-    expect(refused.required).toEqual(["type", "title", "status", "detail", "tenantStatus", "reason"]);
+    expect(refused.required).toEqual([
+      "type",
+      "title",
+      "status",
+      "detail",
+      "tenantStatus",
+      "reason",
+    ]);
     expect(refused.properties["extensions"]).toBeUndefined();
     const unavailable = schemas["TenantStatusUnavailableProblem"] as {
       properties: Record<string, { enum?: unknown[] }>;
     };
     expect(unavailable.properties["reason"]!.enum).toEqual([decl.unavailable.reason]);
     expect(unavailable.properties["status"]!.enum).toEqual([503]);
-    const responses = (gatedDoc["components"] as Record<string, Record<string, Record<string, unknown>>>)["responses"]!;
+    const responses = (
+      gatedDoc["components"] as Record<string, Record<string, Record<string, unknown>>>
+    )["responses"]!;
     const u = responses["UnavailableOrTenantStatusUnresolved"] as {
       headers: Record<string, { required: boolean; description: string }>;
       content: Record<string, { schema: unknown }>;
@@ -1234,11 +1334,16 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
     const own = responses["UnavailableOrTenantStatusUnresolvedOrRouteOwn"] as {
       content: Record<string, { schema: unknown }>;
     };
-    expect(own.content["application/json"]!.schema).toEqual({ $ref: "#/components/schemas/HandlerError" });
+    expect(own.content["application/json"]!.schema).toEqual({
+      $ref: "#/components/schemas/HandlerError",
+    });
   });
 
   it("composes with the region gate into one 403 and one 503 admitting both bodies", () => {
-    const both = emit(tenantStatusFixture(gated), { gatedOperationIds: gated, tenantHintHeader: "x-tenant-id" });
+    const both = emit(tenantStatusFixture(gated), {
+      gatedOperationIds: gated,
+      tenantHintHeader: "x-tenant-id",
+    });
     const op = opsOf(both).find((o) => o.operation["operationId"] === "invoice.create")!.operation;
     expect(responsesOf(op)["403"]).toEqual({
       $ref: "#/components/responses/ForbiddenOrResidencyViolationOrTenantStateRefused",
@@ -1246,7 +1351,9 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
     expect(responsesOf(op)["503"]).toEqual({
       $ref: "#/components/responses/UnavailableOrResidencyUnresolvedOrTenantStatusUnresolved",
     });
-    const responses = (both["components"] as Record<string, Record<string, Record<string, unknown>>>)["responses"]!;
+    const responses = (
+      both["components"] as Record<string, Record<string, Record<string, unknown>>>
+    )["responses"]!;
     const forbidden = responses["ForbiddenOrResidencyViolationOrTenantStateRefused"] as {
       content: Record<string, { schema: unknown }>;
     };
@@ -1265,7 +1372,9 @@ describe("buildOpenApiDocument — the tenant-status gate's responses (ADR-0471)
     // And the exempt operation keeps only the residency 403 arm, since the region's pre-auth check
     // reaches every routed operation while the tenant gate does not reach this one.
     const exempt = opsOf(both).find((o) => o.operation["operationId"] === EXEMPT)!.operation;
-    expect(responsesOf(exempt)["403"]).toEqual({ $ref: "#/components/responses/ForbiddenOrResidencyViolation" });
+    expect(responsesOf(exempt)["403"]).toEqual({
+      $ref: "#/components/responses/ForbiddenOrResidencyViolation",
+    });
     expect(responsesOf(exempt)["503"]).toBeUndefined();
   });
 });
@@ -1278,7 +1387,11 @@ describe("buildOpenApiDocument — the write audit's 503 (ADR-0471)", () => {
   // `erp-core` declares no many-to-many relation, so the association half is exercised on a
   // fixture route the registry would serve beside the entity routes.
   const LINK = fixtureRoute("rt_fixturelink1", "widget.gadgets.link", "PUT", [
-    lit("v1"), lit("widgets"), param("id"), lit("gadgets"), param("relatedId"),
+    lit("v1"),
+    lit("widgets"),
+    param("id"),
+    lit("gadgets"),
+    param("relatedId"),
   ]);
   const routes = [...compiled.routes.list(), LINK];
   const actionOf = new Map(compiled.routeSpecs.map((s) => [s.operationId, s.action]));
@@ -1300,13 +1413,17 @@ describe("buildOpenApiDocument — the write audit's 503 (ADR-0471)", () => {
   it("declares the 503 on exactly the entity writes and the association writes when a recorder is wired", () => {
     const d = emit({ associationWriteOperationIds: new Set([LINK.operationId]) });
     const counts = { audited: 0, other: 0 };
-    for (const { operation } of documentOperations(d["paths"] as Record<string, Record<string, unknown>>)) {
+    for (const { operation } of documentOperations(
+      d["paths"] as Record<string, Record<string, unknown>>,
+    )) {
       const id = servedOperationId(operation);
       const r = operation["responses"] as Record<string, unknown>;
       const action = actionOf.get(id);
       if ((action !== undefined && AUDITED.includes(action)) || id === LINK.operationId) {
         counts.audited += 1;
-        expect(r["503"], id).toEqual({ $ref: "#/components/responses/UnavailableOrAuditUnrecorded" });
+        expect(r["503"], id).toEqual({
+          $ref: "#/components/responses/UnavailableOrAuditUnrecorded",
+        });
       } else {
         counts.other += 1;
         expect(r["503"], id).toBeUndefined();
@@ -1318,7 +1435,9 @@ describe("buildOpenApiDocument — the write audit's 503 (ADR-0471)", () => {
 
   it("declares no write-audit 503 anywhere when nothing records the write", () => {
     const d = emit(null);
-    for (const { operation } of documentOperations(d["paths"] as Record<string, Record<string, unknown>>)) {
+    for (const { operation } of documentOperations(
+      d["paths"] as Record<string, Record<string, unknown>>,
+    )) {
       expect((operation["responses"] as Record<string, unknown>)["503"]).toBeUndefined();
     }
     expect(JSON.stringify(d)).not.toContain("audit_unavailable");
@@ -1341,7 +1460,10 @@ describe("buildOpenApiDocument — the write audit's 503 (ADR-0471)", () => {
     expect(response.headers).toBeUndefined();
     expect(response.description).toContain("rolled back");
     expect(response.description).toContain("the write was made");
-    const handlerError = components["schemas"]!["HandlerError"] as { required: string[]; properties: Record<string, unknown> };
+    const handlerError = components["schemas"]!["HandlerError"] as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
     for (const rolledBack of [true, false]) {
       const out = auditUnavailable(rolledBack);
       if (out.kind !== "json") throw new Error("auditUnavailable is a json output");
@@ -1393,20 +1515,28 @@ describe("buildOpenApiDocument — the handler's 404, 409 and 422 (ADR-0471)", (
       if (has !== expected) wrong.push(`${route.operationId}:${has ? "declared" : "absent"}`);
     }
     expect(wrong).toEqual([]);
-    expect(statuses(checked, "invoice.read")["404"]).toEqual({ $ref: "#/components/responses/NotFound" });
+    expect(statuses(checked, "invoice.read")["404"]).toEqual({
+      $ref: "#/components/responses/NotFound",
+    });
   });
 
   it("declares 422 on every create and update, on delete and transition only with write checks, never on read or list", () => {
     for (const [id, spec] of specOf) {
-      for (const [doc, checks] of [[checked, true], [unchecked, false]] as const) {
+      for (const [doc, checks] of [
+        [checked, true],
+        [unchecked, false],
+      ] as const) {
         const has = statuses(doc, id)["422"] !== undefined;
         const expected =
-          spec.action === "create" || spec.action === "update" ||
+          spec.action === "create" ||
+          spec.action === "update" ||
           ((spec.action === "delete" || spec.action === "transition") && checks);
         expect(has, `${id}:${String(checks)}`).toBe(expected);
       }
     }
-    expect(statuses(checked, "invoice.create")["422"]).toEqual({ $ref: "#/components/responses/UnprocessableCreate" });
+    expect(statuses(checked, "invoice.create")["422"]).toEqual({
+      $ref: "#/components/responses/UnprocessableCreate",
+    });
     // A non-spec route carries none: its handler is not the entity handler.
     expect(statuses(checked, OPENAPI_OPERATION_ID)["422"]).toBeUndefined();
   });
@@ -1418,7 +1548,9 @@ describe("buildOpenApiDocument — the handler's 404, 409 and 422 (ADR-0471)", (
       if (spec.action === "list" || spec.action === "read") expect(has, id).toBe(false);
       else if (spec.action === "delete") {
         const referenced = (CORE.entities ?? []).some((e) =>
-          resolvedFields(e, CORE.traits ?? []).some((f) => f.type.kind === "reference" && f.type.target === spec.entity),
+          resolvedFields(e, CORE.traits ?? []).some(
+            (f) => f.type.kind === "reference" && f.type.target === spec.entity,
+          ),
         );
         // Both directions (ADR-0471's review): with no write checks, a delete of an entity nothing
         // references and no lifecycle conditions has no 409 producer, so none is declared.
@@ -1435,15 +1567,29 @@ describe("buildOpenApiDocument — the handler's 404, 409 and 422 (ADR-0471)", (
   });
 
   it("lets the validation body be told from a coded refusal on the 422", () => {
-    const components = checked["components"] as Record<string, Record<string, Record<string, unknown>>>;
-    const create = components["responses"]!["UnprocessableCreate"] as { content: Record<string, { schema: unknown }>; description: string };
+    const components = checked["components"] as Record<
+      string,
+      Record<string, Record<string, unknown>>
+    >;
+    const create = components["responses"]!["UnprocessableCreate"] as {
+      content: Record<string, { schema: unknown }>;
+      description: string;
+    };
     expect(create.content["application/json"]!.schema).toEqual({
-      anyOf: [{ $ref: "#/components/schemas/HandlerError" }, { $ref: "#/components/schemas/ValidationFailed" }],
+      anyOf: [
+        { $ref: "#/components/schemas/HandlerError" },
+        { $ref: "#/components/schemas/ValidationFailed" },
+      ],
     });
-    for (const code of ACTION_HANDLER_REFUSALS.create.unprocessable) expect(create.description).toContain(`\`${code}\``);
+    for (const code of ACTION_HANDLER_REFUSALS.create.unprocessable)
+      expect(create.description).toContain(`\`${code}\``);
     // The transition 422 has no validation body: a transition takes none.
-    const transition = components["responses"]!["UnprocessableTransition"] as { content: Record<string, { schema: unknown }> };
-    expect(transition.content["application/json"]!.schema).toEqual({ $ref: "#/components/schemas/HandlerError" });
+    const transition = components["responses"]!["UnprocessableTransition"] as {
+      content: Record<string, { schema: unknown }>;
+    };
+    expect(transition.content["application/json"]!.schema).toEqual({
+      $ref: "#/components/schemas/HandlerError",
+    });
   });
 });
 
@@ -1481,7 +1627,10 @@ describe("the compiled server's own document declares the refusals its handlers 
     body: Record<string, unknown> | null = null,
   ): Promise<HandlerOutput> => {
     const spec = server.routeSpecs.find((s) => s.operationId === opId);
-    const route = spec !== undefined ? routeFromSpec(spec) : server.routes.list().find((r) => r.operationId === opId)!;
+    const route =
+      spec !== undefined
+        ? routeFromSpec(spec)
+        : server.routes.list().find((r) => r.operationId === opId)!;
     const handler = server.handlers.resolve(opId);
     if (handler === null) throw new Error(`no handler ${opId}`);
     const request = buildIncomingRequest({
@@ -1498,34 +1647,65 @@ describe("the compiled server's own document declares the refusals its handlers 
     });
     return handler({ request, route, principal, params, parsedBody: body });
   };
-  const documentOf = async (server: CompiledOperateServer): Promise<Readonly<Record<string, unknown>>> => {
+  const documentOf = async (
+    server: CompiledOperateServer,
+  ): Promise<Readonly<Record<string, unknown>>> => {
     const out = await invoke(server, OPENAPI_OPERATION_ID);
-    if (out.kind !== "json" || out.status !== 200) throw new Error(`document refused: ${JSON.stringify(out)}`);
+    if (out.kind !== "json" || out.status !== 200)
+      throw new Error(`document refused: ${JSON.stringify(out)}`);
     return out.body as Readonly<Record<string, unknown>>;
   };
   /** The declared status's schema names for the body's media type. */
-  const declaredSchemas = (doc: Readonly<Record<string, unknown>>, opId: string, status: number): string[] => {
+  const declaredSchemas = (
+    doc: Readonly<Record<string, unknown>>,
+    opId: string,
+    status: number,
+  ): string[] => {
     const op = documentOperations(doc["paths"] as Record<string, Record<string, unknown>>).find(
       (o) => o.operation["operationId"] === opId,
     )!.operation;
-    const entry = resolveResponse(doc, (op["responses"] as Record<string, Record<string, unknown>>)[String(status)]);
+    const entry = resolveResponse(
+      doc,
+      (op["responses"] as Record<string, Record<string, unknown>>)[String(status)],
+    );
     if (entry === undefined) return [];
-    const schema = (entry["content"] as Record<string, { schema: Record<string, unknown> }>)["application/json"]?.schema;
+    const schema = (entry["content"] as Record<string, { schema: Record<string, unknown> }>)[
+      "application/json"
+    ]?.schema;
     if (schema === undefined) return [];
-    const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [schema as { $ref: string }];
+    const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [
+      schema as { $ref: string },
+    ];
     return refs.map((r) => r.$ref.replace("#/components/schemas/", ""));
   };
-  const admits = (doc: Readonly<Record<string, unknown>>, schemaName: string, body: Record<string, unknown>): boolean => {
-    const schema = (doc["components"] as Record<string, Record<string, { required?: string[]; properties: Record<string, unknown> }>>)["schemas"]![schemaName]!;
+  const admits = (
+    doc: Readonly<Record<string, unknown>>,
+    schemaName: string,
+    body: Record<string, unknown>,
+  ): boolean => {
+    const schema = (
+      doc["components"] as Record<
+        string,
+        Record<string, { required?: string[]; properties: Record<string, unknown> }>
+      >
+    )["schemas"]![schemaName]!;
     return (schema.required ?? []).every((k) => body[k] !== undefined);
   };
-  const expectDeclared = (doc: Readonly<Record<string, unknown>>, opId: string, out: HandlerOutput, status: number) => {
+  const expectDeclared = (
+    doc: Readonly<Record<string, unknown>>,
+    opId: string,
+    out: HandlerOutput,
+    status: number,
+  ) => {
     expect(out.kind).toBe("json");
     if (out.kind !== "json") return;
     expect(out.status, `${opId} answered ${JSON.stringify(out.body)}`).toBe(status);
     const names = declaredSchemas(doc, opId, status);
     expect(names.length, `${opId} declares no ${String(status)}`).toBeGreaterThan(0);
-    expect(names.some((n) => admits(doc, n, out.body as Record<string, unknown>)), `${opId}:${String(status)}`).toBe(true);
+    expect(
+      names.some((n) => admits(doc, n, out.body as Record<string, unknown>)),
+      `${opId}:${String(status)}`,
+    ).toBe(true);
   };
 
   it("declares the 404, 409 and 422 the entity handlers answer", async () => {
@@ -1533,22 +1713,47 @@ describe("the compiled server's own document declares the refusals its handlers 
     const doc = await documentOf(server);
     expectDeclared(doc, "lead.read", await invoke(server, "lead.read", { id: "rec_missing" }), 404);
     expectDeclared(doc, "lead.create", await invoke(server, "lead.create", {}, {}), 422);
-    expectDeclared(doc, "lead.create", await invoke(server, "lead.create", {}, { full_name: "A", nonsense: 1 }), 422);
+    expectDeclared(
+      doc,
+      "lead.create",
+      await invoke(server, "lead.create", {}, { full_name: "A", nonsense: 1 }),
+      422,
+    );
     const created = await invoke(server, "lead.create", {}, { id: "lead_fixed_1", full_name: "A" });
     expect(created.status).toBe(201);
-    expectDeclared(doc, "lead.create", await invoke(server, "lead.create", {}, { id: "lead_fixed_1", full_name: "B" }), 409);
+    expectDeclared(
+      doc,
+      "lead.create",
+      await invoke(server, "lead.create", {}, { id: "lead_fixed_1", full_name: "B" }),
+      409,
+    );
     // A transition whose from-states exclude the record's state: the 409 the arm answers itself.
-    const leadInitial = server.routeSpecs.find((s) => s.entity === "Lead" && s.action === "transition")!.transition!.initialState;
+    const leadInitial = server.routeSpecs.find(
+      (s) => s.entity === "Lead" && s.action === "transition",
+    )!.transition!.initialState;
     const illegal = server.routeSpecs.find(
-      (s) => s.entity === "Lead" && s.action === "transition" && !s.transition!.fromStates.includes(leadInitial),
+      (s) =>
+        s.entity === "Lead" &&
+        s.action === "transition" &&
+        !s.transition!.fromStates.includes(leadInitial),
     )!;
-    expectDeclared(doc, illegal.operationId, await invoke(server, illegal.operationId, { id: "lead_fixed_1" }), 409);
+    expectDeclared(
+      doc,
+      illegal.operationId,
+      await invoke(server, illegal.operationId, { id: "lead_fixed_1" }),
+      409,
+    );
   });
 
   it("declares the write audit's 503 on the compiled server's own document only when a recorder is wired", async () => {
     const audited = build(refusingAuditor);
     const doc = await documentOf(audited);
-    expectDeclared(doc, "lead.create", await invoke(audited, "lead.create", {}, { full_name: "A" }), 503);
+    expectDeclared(
+      doc,
+      "lead.create",
+      await invoke(audited, "lead.create", {}, { full_name: "A" }),
+      503,
+    );
     // The same server without a recorder: the write succeeds and the document declares no 503.
     const plain = build(undefined);
     const plainDoc = await documentOf(plain);
@@ -1577,10 +1782,14 @@ describe("the compiled server's own document declares the refusals its handlers 
 
 describe("buildOpenApiDocument — the 401 and 403 are components (ADR-0471, ADR-0462 open question 5)", () => {
   it("references one shared entry per status, which is smaller than inlining it per operation", () => {
-    const responses = (DOC["components"] as Record<string, Record<string, unknown>>)["responses"] as Record<string, unknown>;
+    const responses = (DOC["components"] as Record<string, Record<string, unknown>>)[
+      "responses"
+    ] as Record<string, unknown>;
     const inlined = JSON.parse(JSON.stringify(DOC)) as Record<string, unknown>;
     let operations = 0;
-    for (const item of Object.values(inlined["paths"] as Record<string, Record<string, Record<string, unknown>>>)) {
+    for (const item of Object.values(
+      inlined["paths"] as Record<string, Record<string, Record<string, unknown>>>,
+    )) {
       for (const op of Object.values(item)) {
         operations += 1;
         const r = op["responses"] as Record<string, unknown>;
@@ -1625,8 +1834,15 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     sentence: "The fixture refuses a takeover.",
     properties: { roles: { type: "array", items: { type: "string" } } },
   };
-  const UNRESOLVED: OpenApiRouteRefusal = { status: "503", code: "fixture_unresolved", sentence: "Not established." };
-  const compileWith = (refusals: readonly OpenApiRouteRefusal[] | undefined, second?: readonly OpenApiRouteRefusal[]) =>
+  const UNRESOLVED: OpenApiRouteRefusal = {
+    status: "503",
+    code: "fixture_unresolved",
+    sentence: "Not established.",
+  };
+  const compileWith = (
+    refusals: readonly OpenApiRouteRefusal[] | undefined,
+    second?: readonly OpenApiRouteRefusal[],
+  ) =>
     compileOperateServer(CORE, {
       store: new InMemoryEntityStore(),
       principalRoles: () => ({ primaryRole: "erp_admin" }),
@@ -1643,7 +1859,9 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
         },
       ],
     });
-  const servedDocument = async (server: CompiledOperateServer): Promise<Readonly<Record<string, unknown>>> => {
+  const servedDocument = async (
+    server: CompiledOperateServer,
+  ): Promise<Readonly<Record<string, unknown>>> => {
     const route = server.routes.list().find((r) => r.operationId === OPENAPI_OPERATION_ID)!;
     const handler = server.handlers.resolve(OPENAPI_OPERATION_ID)!;
     const out = await handler({
@@ -1672,7 +1890,8 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       params: {},
       parsedBody: null,
     });
-    if (out.kind !== "json" || out.status !== 200) throw new Error(`document refused: ${JSON.stringify(out)}`);
+    if (out.kind !== "json" || out.status !== 200)
+      throw new Error(`document refused: ${JSON.stringify(out)}`);
     return out.body as Readonly<Record<string, unknown>>;
   };
   const responsesOf = (doc: Readonly<Record<string, unknown>>, opId: string) =>
@@ -1680,11 +1899,13 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       (o) => o.operation["operationId"] === opId,
     )!.operation["responses"] as Record<string, Record<string, unknown>>;
   const jsonSchemas = (entry: Record<string, unknown> | undefined): string[] => {
-    const schema = (entry?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined)?.[
-      "application/json"
-    ]?.schema;
+    const schema = (
+      entry?.["content"] as Record<string, { schema: Record<string, unknown> }> | undefined
+    )?.["application/json"]?.schema;
     if (schema === undefined) return [];
-    const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [schema as { $ref: string }];
+    const refs = (schema["anyOf"] as { $ref: string }[] | undefined) ?? [
+      schema as { $ref: string },
+    ];
     return refs.map((r) => r.$ref.replace("#/components/schemas/", ""));
   };
 
@@ -1692,12 +1913,18 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     const doc = await servedDocument(compileWith([ESCALATION, UNRESOLVED]));
     const declared = responsesOf(doc, "fixture.declared");
     const forbidden = resolveResponse(doc, declared["403"]);
-    expect(jsonSchemas(forbidden)).toEqual(["HandlerError", routeRefusalComponent("fixture_escalation")]);
+    expect(jsonSchemas(forbidden)).toEqual([
+      "HandlerError",
+      routeRefusalComponent("fixture_escalation"),
+    ]);
     expect(String(forbidden?.["description"])).toContain("`fixture_escalation`");
     const unavailable = resolveResponse(doc, declared["503"]);
     // The route's own and the gateway's 503 are still admitted: a declared code names one producer
     // and does not claim to be the only one.
-    expect(jsonSchemas(unavailable)).toEqual([routeRefusalComponent("fixture_unresolved"), "HandlerError"]);
+    expect(jsonSchemas(unavailable)).toEqual([
+      routeRefusalComponent("fixture_unresolved"),
+      "HandlerError",
+    ]);
     expect(String(unavailable?.["description"])).toContain("does not enumerate");
     // The sibling route declares nothing and is described exactly as before.
     const other = responsesOf(doc, "fixture.other");
@@ -1707,12 +1934,21 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
 
   it("describes the body each declared code sends, with its extra members required", async () => {
     const doc = await servedDocument(compileWith([ESCALATION, UNRESOLVED]));
-    const schemas = (doc["components"] as { schemas: Record<string, { properties: Record<string, unknown>; required: string[] }> })
-      .schemas;
+    const schemas = (
+      doc["components"] as {
+        schemas: Record<string, { properties: Record<string, unknown>; required: string[] }>;
+      }
+    ).schemas;
     const escalation = schemas[routeRefusalComponent("fixture_escalation")]!;
-    expect(escalation.properties["error"]).toEqual({ type: "string", enum: ["fixture_escalation"] });
+    expect(escalation.properties["error"]).toEqual({
+      type: "string",
+      enum: ["fixture_escalation"],
+    });
     expect(escalation.required).toEqual(["error", "detail", "roles"]);
-    expect(schemas[routeRefusalComponent("fixture_unresolved")]!.required).toEqual(["error", "detail"]);
+    expect(schemas[routeRefusalComponent("fixture_unresolved")]!.required).toEqual([
+      "error",
+      "detail",
+    ]);
   });
 
   it("emits no refusal component when no route declares one", async () => {
@@ -1762,20 +1998,32 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
   });
 
   // ADR-0553: the statuses only a declaration builds.
-  const MISSING: OpenApiRouteRefusal = { status: "428", code: "fixture_precondition_missing", sentence: "No If-Match." };
+  const MISSING: OpenApiRouteRefusal = {
+    status: "428",
+    code: "fixture_precondition_missing",
+    sentence: "No If-Match.",
+  };
   const STALE: OpenApiRouteRefusal = {
     status: "412",
     code: "fixture_stale",
     sentence: "Changed since read.",
     properties: { currentRevision: { type: "string" } },
   };
-  const MALFORMED: OpenApiRouteRefusal = { status: "400", code: "fixture_malformed", sentence: "Malformed header." };
+  const MALFORMED: OpenApiRouteRefusal = {
+    status: "400",
+    code: "fixture_malformed",
+    sentence: "Malformed header.",
+  };
 
   it("builds a 400, 412 and 428 entry from declarations alone, the 400 beside the gateway's own", async () => {
     const doc = await servedDocument(compileWith([MISSING, STALE, MALFORMED]));
     const declared = responsesOf(doc, "fixture.declared");
-    expect(jsonSchemas(resolveResponse(doc, declared["428"]))).toEqual([routeRefusalComponent("fixture_precondition_missing")]);
-    expect(jsonSchemas(resolveResponse(doc, declared["412"]))).toEqual([routeRefusalComponent("fixture_stale")]);
+    expect(jsonSchemas(resolveResponse(doc, declared["428"]))).toEqual([
+      routeRefusalComponent("fixture_precondition_missing"),
+    ]);
+    expect(jsonSchemas(resolveResponse(doc, declared["412"]))).toEqual([
+      routeRefusalComponent("fixture_stale"),
+    ]);
     const badRequest = resolveResponse(doc, declared["400"]);
     expect(jsonSchemas(badRequest)).toEqual([routeRefusalComponent("fixture_malformed")]);
     const content = badRequest?.["content"] as Record<string, { schema: { $ref?: string } }>;
@@ -1811,18 +2059,33 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     });
     const doc = await servedDocument(server);
     const update = responsesOf(doc, "admin.settings.update");
-    expect(jsonSchemas(resolveResponse(doc, update["428"]))).toEqual([routeRefusalComponent("if_match_required")]);
-    expect(jsonSchemas(resolveResponse(doc, update["412"]))).toEqual([routeRefusalComponent("settings_changed")]);
+    expect(jsonSchemas(resolveResponse(doc, update["428"]))).toEqual([
+      routeRefusalComponent("if_match_required"),
+    ]);
+    expect(jsonSchemas(resolveResponse(doc, update["412"]))).toEqual([
+      routeRefusalComponent("settings_changed"),
+    ]);
     expect(jsonSchemas(resolveResponse(doc, update["400"]))).toEqual([
       routeRefusalComponent("invalid_if_match"),
       routeRefusalComponent("invalid_settings"),
     ]);
     const hasJurisdictions = (CORE.entities ?? []).some((e) => e.name === "TaxJurisdiction");
     expect(update["422"] !== undefined).toBe(hasJurisdictions);
-    const schemas = (doc["components"] as { schemas: Record<string, { required: string[]; properties: Record<string, unknown> }> }).schemas;
-    expect(schemas[routeRefusalComponent("settings_changed")]!.required).toEqual(["error", "detail", "currentRevision"]);
+    const schemas = (
+      doc["components"] as {
+        schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>;
+      }
+    ).schemas;
+    expect(schemas[routeRefusalComponent("settings_changed")]!.required).toEqual([
+      "error",
+      "detail",
+      "currentRevision",
+    ]);
     // `invalid_settings` restates `detail` as the issue list, named once in `required`.
-    expect(schemas[routeRefusalComponent("invalid_settings")]!.required).toEqual(["error", "detail"]);
+    expect(schemas[routeRefusalComponent("invalid_settings")]!.required).toEqual([
+      "error",
+      "detail",
+    ]);
     expect(schemas[routeRefusalComponent("invalid_settings")]!.properties["detail"]).toEqual({
       type: "array",
       items: { type: "object" },
@@ -1842,13 +2105,18 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     const doc = await servedDocument(server);
     const ops = documentOperations(doc["paths"] as Record<string, Record<string, unknown>>);
     const read = ops.find((o) => o.operation["operationId"] === "admin.settings.read")!.operation;
-    const update = ops.find((o) => o.operation["operationId"] === "admin.settings.update")!.operation;
+    const update = ops.find(
+      (o) => o.operation["operationId"] === "admin.settings.update",
+    )!.operation;
     for (const op of [read, update]) {
       const ok = (op["responses"] as Record<string, Record<string, unknown>>)["200"]!;
-      const etag = (ok["headers"] as Record<string, { required: boolean; schema: { pattern: string } }>)["ETag"]!;
+      const etag = (
+        ok["headers"] as Record<string, { required: boolean; schema: { pattern: string } }>
+      )["ETag"]!;
       expect(etag.required).toBe(true);
-      const schema = (ok["content"] as Record<string, { schema: { properties: Record<string, unknown> } }>)["application/json"]!
-        .schema;
+      const schema = (
+        ok["content"] as Record<string, { schema: { properties: Record<string, unknown> } }>
+      )["application/json"]!.schema;
       expect(Object.keys(schema.properties)).toContain("finance");
       // The pattern the document publishes admits the tag the handler really sends.
       const served = await server.handlers.resolve("admin.settings.read")!({
@@ -1863,9 +2131,9 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
     }
     expect(read["parameters"]).toBeUndefined();
     expect(read["requestBody"]).toBeUndefined();
-    const ifMatch = (update["parameters"] as { name: string; in: string; required: boolean }[]).find(
-      (p) => p.name === "If-Match",
-    );
+    const ifMatch = (
+      update["parameters"] as { name: string; in: string; required: boolean }[]
+    ).find((p) => p.name === "If-Match");
     expect(ifMatch).toMatchObject({ in: "header", required: true });
     expect((update["requestBody"] as { required: boolean }).required).toBe(true);
     // Neither is named as described by its denials alone any more.
@@ -1876,12 +2144,24 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
   });
 
   it("builds a 404 and a 409 entry from declarations alone on a route with no spec (ADR-0559)", async () => {
-    const GONE: OpenApiRouteRefusal = { status: "404", code: "fixture_gone", sentence: "Not there." };
-    const CLASH: OpenApiRouteRefusal = { status: "409", code: "fixture_clash", sentence: "Clashes." };
+    const GONE: OpenApiRouteRefusal = {
+      status: "404",
+      code: "fixture_gone",
+      sentence: "Not there.",
+    };
+    const CLASH: OpenApiRouteRefusal = {
+      status: "409",
+      code: "fixture_clash",
+      sentence: "Clashes.",
+    };
     const doc = await servedDocument(compileWith([GONE, CLASH]));
     const declared = responsesOf(doc, "fixture.declared");
-    expect(jsonSchemas(resolveResponse(doc, declared["404"]))).toEqual([routeRefusalComponent("fixture_gone")]);
-    expect(jsonSchemas(resolveResponse(doc, declared["409"]))).toEqual([routeRefusalComponent("fixture_clash")]);
+    expect(jsonSchemas(resolveResponse(doc, declared["404"]))).toEqual([
+      routeRefusalComponent("fixture_gone"),
+    ]);
+    expect(jsonSchemas(resolveResponse(doc, declared["409"]))).toEqual([
+      routeRefusalComponent("fixture_clash"),
+    ]);
     const other = responsesOf(doc, "fixture.other");
     expect([other["404"], other["409"]]).toEqual([undefined, undefined]);
   });
@@ -1898,16 +2178,26 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       writeSurfaces: server.writeSurfaces,
       residency: null,
       ...UNGATED,
-      routeRefusals: new Map([["payment.read", [{ status: "404", code: "fixture_gone", sentence: "Not there." }]]]),
+      routeRefusals: new Map([
+        ["payment.read", [{ status: "404", code: "fixture_gone", sentence: "Not there." }]],
+      ]),
     });
     expect(out.refused?.kind).toBe("declared_refusal_conflict");
   });
 
   it("describes a declared body with no detail without requiring one", async () => {
-    const BARE: OpenApiRouteRefusal = { status: "400", code: "fixture_bare", sentence: "Bare.", withoutDetail: true };
+    const BARE: OpenApiRouteRefusal = {
+      status: "400",
+      code: "fixture_bare",
+      sentence: "Bare.",
+      withoutDetail: true,
+    };
     const doc = await servedDocument(compileWith([BARE]));
-    const schema = (doc["components"] as { schemas: Record<string, { required: string[]; properties: Record<string, unknown> }> })
-      .schemas[routeRefusalComponent("fixture_bare")]!;
+    const schema = (
+      doc["components"] as {
+        schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>;
+      }
+    ).schemas[routeRefusalComponent("fixture_bare")]!;
     expect(schema.required).toEqual(["error"]);
     expect(schema.properties["detail"]).toBeUndefined();
   });
@@ -1927,10 +2217,21 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
         ...UNGATED,
         routeDescriptions,
       });
-    const ok = { status: "200", description: "ok", content: { mediaType: "application/json", schema: { type: "object" } } } as const;
-    const header = (name: string) => ({ name, description: "h", required: false, schema: { type: "string" as const } });
+    const ok = {
+      status: "200",
+      description: "ok",
+      content: { mediaType: "application/json", schema: { type: "object" } },
+    } as const;
+    const header = (name: string) => ({
+      name,
+      description: "h",
+      required: false,
+      schema: { type: "string" as const },
+    });
     expect(emit(new Map([["fixture.declared", { success: ok }]])).refused).toBeNull();
-    expect(emit(new Map([["payment.read", { success: ok }]])).refused?.kind).toBe("route_description_conflict");
+    expect(emit(new Map([["payment.read", { success: ok }]])).refused?.kind).toBe(
+      "route_description_conflict",
+    );
     for (const description of [
       { success: { ...ok, status: "204" as const } },
       { success: { status: "200" as const, description: "no body" } },
@@ -1939,9 +2240,10 @@ describe("buildOpenApiDocument — a deployment-injected route declares its own 
       { success: { ...ok, headers: [header("Content-Type")] } },
       { success: ok, requestHeaders: [header("Bad Header")] },
     ]) {
-      expect(emit(new Map([["fixture.declared", description]])).refused?.kind, JSON.stringify(description)).toBe(
-        "route_description_invalid",
-      );
+      expect(
+        emit(new Map([["fixture.declared", description]])).refused?.kind,
+        JSON.stringify(description),
+      ).toBe("route_description_invalid");
     }
   });
 });
@@ -1961,13 +2263,19 @@ describe("buildOpenApiDocument — deprecated slug aliases (ADR-0546)", () => {
     // The alias answers what the canonical path answers, so a client still on it is told the same —
     // plus the `Deprecation` header on its success (ADR-0559), which the canonical path never sends.
     const aliasResponses = alias.operation["responses"] as Record<string, Record<string, unknown>>;
-    const canonicalResponses = canonical.operation["responses"] as Record<string, Record<string, unknown>>;
+    const canonicalResponses = canonical.operation["responses"] as Record<
+      string,
+      Record<string, unknown>
+    >;
     expect(Object.keys(aliasResponses)).toEqual(Object.keys(canonicalResponses));
     const { headers: aliasHeaders, ...aliasSuccess } = aliasResponses["200"]!;
     expect(aliasSuccess).toEqual(canonicalResponses["200"]);
     expect(canonicalResponses["200"]!["headers"]).toBeUndefined();
     expect(aliasHeaders).toEqual({
-      Deprecation: expect.objectContaining({ required: true, schema: expect.objectContaining({ examples: ["@1797552000"] }) }),
+      Deprecation: expect.objectContaining({
+        required: true,
+        schema: expect.objectContaining({ examples: ["@1797552000"] }),
+      }),
     });
     for (const status of Object.keys(canonicalResponses).filter((s) => s !== "200")) {
       expect(aliasResponses[status]).toEqual(canonicalResponses[status]);

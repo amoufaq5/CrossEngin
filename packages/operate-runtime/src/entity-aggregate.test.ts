@@ -1,7 +1,12 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { describe, expect, it } from "vitest";
 
-import { AggregateDeclined, entityAggregatorFor, isEntityAggregator, type EntityAggregateQuery } from "./entity-aggregate.js";
+import {
+  AggregateDeclined,
+  entityAggregatorFor,
+  isEntityAggregator,
+  type EntityAggregateQuery,
+} from "./entity-aggregate.js";
 
 const MANIFEST = {
   entities: [
@@ -15,7 +20,13 @@ const MANIFEST = {
   ],
 } as unknown as Manifest;
 
-const QUERY: EntityAggregateQuery = { filters: [], groups: [], measures: [], currencyField: null, groupCeiling: 10 };
+const QUERY: EntityAggregateQuery = {
+  filters: [],
+  groups: [],
+  measures: [],
+  currencyField: null,
+  groupCeiling: 10,
+};
 
 describe("entityAggregatorFor", () => {
   it("offers nothing for a store that does not aggregate", () => {

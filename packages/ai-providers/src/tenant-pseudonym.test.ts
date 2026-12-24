@@ -41,18 +41,28 @@ describe("TenantPseudonymSchema", () => {
       sessionId: "s1",
     };
     expect(CompletionRequestSchema.safeParse(base).success).toBe(true);
-    expect(CompletionRequestSchema.safeParse({ ...base, tenantPseudonym: GOOD }).success).toBe(true);
-    expect(CompletionRequestSchema.safeParse({ ...base, tenantPseudonym: TENANT }).success).toBe(false);
+    expect(CompletionRequestSchema.safeParse({ ...base, tenantPseudonym: GOOD }).success).toBe(
+      true,
+    );
+    expect(CompletionRequestSchema.safeParse({ ...base, tenantPseudonym: TENANT }).success).toBe(
+      false,
+    );
     const embed = { texts: ["a"], tenantId: TENANT };
-    expect(EmbeddingRequestSchema.safeParse({ ...embed, tenantPseudonym: GOOD }).success).toBe(true);
-    expect(EmbeddingRequestSchema.safeParse({ ...embed, tenantPseudonym: TENANT }).success).toBe(false);
+    expect(EmbeddingRequestSchema.safeParse({ ...embed, tenantPseudonym: GOOD }).success).toBe(
+      true,
+    );
+    expect(EmbeddingRequestSchema.safeParse({ ...embed, tenantPseudonym: TENANT }).success).toBe(
+      false,
+    );
   });
 });
 
 describe("tenantPseudonymForWire", () => {
   it("answers undefined when no pseudonym is configured, never a fallback", () => {
     expect(tenantPseudonymForWire({ tenantId: TENANT })).toBeUndefined();
-    expect(tenantPseudonymForWire({ tenantId: TENANT, tenantPseudonym: undefined })).toBeUndefined();
+    expect(
+      tenantPseudonymForWire({ tenantId: TENANT, tenantPseudonym: undefined }),
+    ).toBeUndefined();
   });
 
   it("passes a well-formed pseudonym through", () => {

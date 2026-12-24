@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  assertScopeTenantId,
-  setPlatformWriteSql,
-  type PgConnection,
-} from "@crossengin/kernel-pg";
+import { assertScopeTenantId, setPlatformWriteSql, type PgConnection } from "@crossengin/kernel-pg";
 import {
   CertificationReportSchema,
   COMPLIANCE_FRAMEWORKS,
@@ -27,9 +23,7 @@ export const CertificationReportRecordSchema = z
     generatedAt: Iso8601,
   })
   .strict();
-export type CertificationReportRecord = z.infer<
-  typeof CertificationReportRecordSchema
->;
+export type CertificationReportRecord = z.infer<typeof CertificationReportRecordSchema>;
 
 export interface CertificationReportRecordInput {
   readonly tenantId?: string | null;
@@ -69,8 +63,7 @@ export function certificationReportRecordFrom(
  * Reads were left unwrapped when this comment was written, on the ground that scoping them is "a
  * separate change about owner-independence". That change is `scopeFilter` + `scopedRead` below.
  */
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 export const SET_PLATFORM_RECORD_WRITE_SQL = setPlatformWriteSql("record");
 

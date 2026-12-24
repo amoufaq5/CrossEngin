@@ -41,10 +41,12 @@ export const payroll = {
   "payroll.refusedBecause": "Refused: {code}",
   "payroll.unverifiedWarning":
     "This run used a rule set marked unverified: its figures follow the published rules as built but have not been checked against the authority's own calculator. Check them before approving.",
-  "payroll.refusedWarning": "Some payslips were refused. Fix each employee's details and calculate again; the run cannot be approved until none is refused.",
+  "payroll.refusedWarning":
+    "Some payslips were refused. Fix each employee's details and calculate again; the run cannot be approved until none is refused.",
   "payroll.fourEyesHint": "The person who calculated a run may not approve it.",
   "payroll.done": "Done.",
-  "payroll.fileDownloaded": "The salary transfer file was downloaded. Upload it to your bank, then record the payment with Pay.",
+  "payroll.fileDownloaded":
+    "The salary transfer file was downloaded. Upload it to your bank, then record the payment with Pay.",
   "payroll.payslipTitle": "Payslip",
   "payroll.payslipSubtitle": "Pay date {date}",
   "payroll.print": "Print",

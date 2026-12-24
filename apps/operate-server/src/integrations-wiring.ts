@@ -1,10 +1,18 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { WriteEffect } from "@crossengin/operate-runtime";
-import { SUBSCRIPTION_TENANT_METADATA_KEYS, type SubscriptionUpsertRow } from "@crossengin/operate-runtime-pg";
+import {
+  SUBSCRIPTION_TENANT_METADATA_KEYS,
+  type SubscriptionUpsertRow,
+} from "@crossengin/operate-runtime-pg";
 
 import type { AmbientTransactions } from "./ambient-transaction.js";
 import { integrationsEffect } from "./integrations-effect.js";
-import { INTEGRATIONS_SECRET_VAR, PRODUCED_PLATFORM_EVENTS, resolveIntegrationsSecret, type UrlPolicy } from "./integrations-model.js";
+import {
+  INTEGRATIONS_SECRET_VAR,
+  PRODUCED_PLATFORM_EVENTS,
+  resolveIntegrationsSecret,
+  type UrlPolicy,
+} from "./integrations-model.js";
 import {
   manifestEventPublishers,
   membershipEventPublisher,
@@ -41,9 +49,15 @@ export interface IntegrationsWiring {
   /** The console transition hook: `tenant.suspended` / `tenant.updated` (ADR-0574). */
   readonly onTenantStatusChanged: NonNullable<PlatformAdminContext["onStatusChanged"]>;
   /** The design store's hooks: `manifest.proposed` / `manifest.applied` (ADR-0574). */
-  readonly manifestHooks: Required<Pick<PostgresTenantManifestStoreOptions, "onProposed" | "onActivated">>;
+  readonly manifestHooks: Required<
+    Pick<PostgresTenantManifestStoreOptions, "onProposed" | "onActivated">
+  >;
   /** In the Stripe webhook's subscription transaction: `billing.subscription_changed` (ADR-0574). */
-  readonly onSubscriptionWritten: (tx: PgConnection, row: SubscriptionUpsertRow, eventId: string | null) => Promise<void>;
+  readonly onSubscriptionWritten: (
+    tx: PgConnection,
+    row: SubscriptionUpsertRow,
+    eventId: string | null,
+  ) => Promise<void>;
   /** A verified Stripe event that is not a subscription event: the three `billing.invoice_*` (ADR-0574). */
   readonly onStripeEvent: (event: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly scheduler: IntegrationsDrainScheduler;
@@ -80,9 +94,18 @@ export function buildIntegrations(deps: {
   const policy: UrlPolicy = { allowLoopback: deps.allowLoopback };
   const store = new PostgresIntegrationStore(deps.conn, {
     ...deps.schemaOpt,
-    onUnreadable: (row) => log(`[integrations] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
+    onUnreadable: (row) =>
+      log(
+        `[integrations] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`,
+      ),
   });
-  const service = new IntegrationService({ store, secret: secret.secret, send: (deps.wrapSend ?? ((x: OutboundSender) => x))(deps.send ?? nodeOutboundSender(policy)), policy, consoleUrl: deps.consoleUrl });
+  const service = new IntegrationService({
+    store,
+    secret: secret.secret,
+    send: (deps.wrapSend ?? ((x: OutboundSender) => x))(deps.send ?? nodeOutboundSender(policy)),
+    policy,
+    consoleUrl: deps.consoleUrl,
+  });
   const ambient = deps.ambient;
   return {
     store,
@@ -100,7 +123,12 @@ export function buildIntegrations(deps: {
       const outbound = stripeInvoiceEvent(event, SUBSCRIPTION_TENANT_METADATA_KEYS, new Date());
       if (outbound !== null) await service.publish(outbound, undefined);
     },
-    scheduler: new IntegrationsDrainScheduler(service, deps.drainMs, log, deps.retentionDays ?? DEFAULT_DELIVERY_RETENTION_DAYS),
+    scheduler: new IntegrationsDrainScheduler(
+      service,
+      deps.drainMs,
+      log,
+      deps.retentionDays ?? DEFAULT_DELIVERY_RETENTION_DAYS,
+    ),
   };
 }
 
@@ -130,7 +158,9 @@ export class IntegrationsDrainScheduler {
     this.sweeping = true;
     try {
       const reports = await this.service.sweepAll(this.retentionDays, (tenantId, err) =>
-        this.log(`[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`),
+        this.log(
+          `[integrations] delivery-log sweep failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
       );
       for (const r of reports) {
         console.info(
@@ -139,7 +169,9 @@ export class IntegrationsDrainScheduler {
       }
       return reports;
     } catch (err) {
-      this.log(`[integrations] delivery-log sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(
+        `[integrations] delivery-log sweep failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return [];
     } finally {
       this.sweeping = false;
@@ -151,17 +183,23 @@ export class IntegrationsDrainScheduler {
     this.running = true;
     try {
       const reports = await this.service.drainAll((tenantId, err) =>
-        this.log(`[integrations] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`),
+        this.log(
+          `[integrations] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
       );
       for (const r of reports) {
         console.info(
           `[integrations] tenant ${r.tenantId}: ${String(r.claimed - r.held)} sent — delivered ${String(r.delivered)}, retrying ${String(r.retrying)}, failed ${String(r.failed)}, dropped ${String(r.dropped)}` +
-            (r.held > 0 ? `; ${String(r.held)} held back behind an earlier delivery to the same endpoint` : ""),
+            (r.held > 0
+              ? `; ${String(r.held)} held back behind an earlier delivery to the same endpoint`
+              : ""),
         );
       }
       return reports;
     } catch (err) {
-      this.log(`[integrations] drain pass failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(
+        `[integrations] drain pass failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return [];
     } finally {
       this.running = false;
@@ -196,7 +234,13 @@ export function producedPlatformEventsFor(mounted: {
 }): ReadonlySet<string> {
   return new Set(
     PRODUCED_PLATFORM_EVENTS.filter((e) =>
-      e.startsWith("tenant.") ? mounted.tenantConsole : e.startsWith("manifest.") ? mounted.designs : e.startsWith("billing.") ? mounted.stripeWebhook : true,
+      e.startsWith("tenant.")
+        ? mounted.tenantConsole
+        : e.startsWith("manifest.")
+          ? mounted.designs
+          : e.startsWith("billing.")
+            ? mounted.stripeWebhook
+            : true,
     ),
   );
 }
@@ -213,7 +257,11 @@ export function formatIntegrations(
     `[integrations] outbound webhooks, Slack and Microsoft Teams on: record events and the platform events of the mounted surfaces (user, tenant status, designs, Stripe billing) are queued in the act's own transaction, drained every ${String(drainMs)} ms, in order per endpoint;` +
     ` finished deliveries kept ${String(retentionDays)} days;` +
     ` routes /v1/admin/integrations for ${roles.join(", ")}; secrets sealed by ${INTEGRATIONS_SECRET_VAR}.` +
-    (consoleUrl === null ? " No --console-url, so Slack and Teams messages carry no link back to the record." : ` Links point at ${consoleUrl}.`) +
-    (allowLoopback ? " --integrations-allow-loopback is ON: http and loopback receivers are admitted — development only." : "")
+    (consoleUrl === null
+      ? " No --console-url, so Slack and Teams messages carry no link back to the record."
+      : ` Links point at ${consoleUrl}.`) +
+    (allowLoopback
+      ? " --integrations-allow-loopback is ON: http and loopback receivers are admitted — development only."
+      : "")
   );
 }

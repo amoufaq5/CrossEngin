@@ -5,8 +5,17 @@ import { JOB_CLAIM_EXCLUDED_TENANT_STATUSES } from "@crossengin/workflow-runtime
 import { describe, expect, it } from "vitest";
 
 import { ERP_KNOWN_JOB_IDS, erpJobCoverage, unionErpJobCoverage } from "./erp-job-handlers.js";
-import { buildIndustryPackCatalog, type IndustryPackAssignment, type IndustryPackCatalog } from "./industry-packs.js";
-import { BUILTIN_PACK_NAMES, builtinPackAncestry, builtinPackSlug, loadBuiltinPack } from "./manifest-source.js";
+import {
+  buildIndustryPackCatalog,
+  type IndustryPackAssignment,
+  type IndustryPackCatalog,
+} from "./industry-packs.js";
+import {
+  BUILTIN_PACK_NAMES,
+  builtinPackAncestry,
+  builtinPackSlug,
+  loadBuiltinPack,
+} from "./manifest-source.js";
 import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import { buildTenantServingResolver } from "./tenant-serving.js";
 import {
@@ -32,8 +41,16 @@ const PHARMA_ALERTS = [
 ];
 // ADR-0544's safety-report deadline job is the pack's fifth served job, and ADR-0549's batch-balance
 // reconciliation its sixth; both run per company too.
-const PHARMA_SERVED = [...PHARMA_ALERTS, "erp-pharma-lot-balance-reconciliation", "erp-pharma-pv-deadlines"].sort();
-const COVERAGE_OPTIONS = { segregationOfDuties: false, fxRatesSources: [], einvoicing: false } as const;
+const PHARMA_SERVED = [
+  ...PHARMA_ALERTS,
+  "erp-pharma-lot-balance-reconciliation",
+  "erp-pharma-pv-deadlines",
+].sort();
+const COVERAGE_OPTIONS = {
+  segregationOfDuties: false,
+  fxRatesSources: [],
+  einvoicing: false,
+} as const;
 
 let catalogMemo: { core: Manifest; catalog: IndustryPackCatalog } | null = null;
 async function deployment(): Promise<{ core: Manifest; catalog: IndustryPackCatalog }> {
@@ -50,7 +67,11 @@ async function deployment(): Promise<{ core: Manifest; catalog: IndustryPackCata
   return catalogMemo;
 }
 
-function assignment(tenantId: string, pack: string, status: IndustryPackAssignment["status"]): IndustryPackAssignment {
+function assignment(
+  tenantId: string,
+  pack: string,
+  status: IndustryPackAssignment["status"],
+): IndustryPackAssignment {
   return {
     tenantId,
     pack,
@@ -66,21 +87,28 @@ function assignment(tenantId: string, pack: string, status: IndustryPackAssignme
 
 /** The registered declarations a binary on this deployment would hold: every handled job of every servable manifest. */
 function registeredFor(manifests: readonly Manifest[]): Map<string, JobDeclaration> {
-  const union = unionErpJobCoverage(manifests.map((m) => erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS)));
+  const union = unionErpJobCoverage(
+    manifests.map((m) => erpJobCoverage(m, ["erp_admin"], COVERAGE_OPTIONS)),
+  );
   const out = new Map<string, JobDeclaration>();
-  for (const m of manifests) for (const j of Object.values(m.jobs ?? {})) if (union.handled.includes(j.id)) out.set(j.id, j);
+  for (const m of manifests)
+    for (const j of Object.values(m.jobs ?? {})) if (union.handled.includes(j.id)) out.set(j.id, j);
   return out;
 }
 
-async function source(opts: {
-  pharmaStatus?: IndustryPackAssignment["status"];
-  design?: Record<string, unknown> | null;
-  ttlMs?: number;
-  now?: () => number;
-  failingReads?: { count: number };
-} = {}) {
+async function source(
+  opts: {
+    pharmaStatus?: IndustryPackAssignment["status"];
+    design?: Record<string, unknown> | null;
+    ttlMs?: number;
+    now?: () => number;
+    failingReads?: { count: number };
+  } = {},
+) {
   const { core, catalog } = await deployment();
-  const rows = new Map<string, IndustryPackAssignment>([[PHARMA, assignment(PHARMA, "erp-pharma", opts.pharmaStatus ?? "active")]]);
+  const rows = new Map<string, IndustryPackAssignment>([
+    [PHARMA, assignment(PHARMA, "erp-pharma", opts.pharmaStatus ?? "active")],
+  ]);
   const resolver = buildTenantServingResolver({
     deploymentManifest: core,
     deploymentLineage: buildTenantManifestLineage({ slug: core.meta.slug, manifest: core }),
@@ -139,7 +167,8 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
     const ids = a.jobs.map((j) => j.id);
     for (const id of PHARMA_ALERTS) expect(ids).not.toContain(id);
     expect(ids).toContain("erp-core-overdue-invoice-reminder");
-    for (const id of PHARMA_ALERTS) expect(a.withheld).toContainEqual({ jobId: id, reason: "pack_lapsed" });
+    for (const id of PHARMA_ALERTS)
+      expect(a.withheld).toContainEqual({ jobId: id, reason: "pack_lapsed" });
     // The declined reporting jobs are the pack's too, so they are withheld as lapsed, not as unhandled.
     expect(a.withheld).toContainEqual({ jobId: "erp-pharma-rsd-reporting", reason: "pack_lapsed" });
     expect(a.declared.map((j) => j.id)).not.toContain("erp-pharma-lot-expiry-alert");
@@ -198,10 +227,18 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
       adapted: ["description", "retry", "trigger.cron", "trigger.timezone"].sort(),
     });
     const ran = a.jobs.find((j) => j.id === "erp-core-overdue-invoice-reminder");
-    expect(ran?.trigger).toEqual({ kind: "scheduled", cron: "*/5 * * * *", timezone: "Asia/Dubai" });
+    expect(ran?.trigger).toEqual({
+      kind: "scheduled",
+      cron: "*/5 * * * *",
+      timezone: "Asia/Dubai",
+    });
     // What each run is governed by is the design's declaration, and another company keeps the registered one.
-    expect((await src.declarationFor(DESIGNED, "erp-core-overdue-invoice-reminder"))?.retry).toEqual({ maxAttempts: 7 });
-    expect((await src.declarationFor(CORE, "erp-core-overdue-invoice-reminder"))?.retry).toEqual(original.retry);
+    expect(
+      (await src.declarationFor(DESIGNED, "erp-core-overdue-invoice-reminder"))?.retry,
+    ).toEqual({ maxAttempts: 7 });
+    expect((await src.declarationFor(CORE, "erp-core-overdue-invoice-reminder"))?.retry).toEqual(
+      original.retry,
+    );
     expect(await src.declarationFor(CORE, "erp-pharma-lot-expiry-alert")).toBeNull();
   });
 
@@ -210,22 +247,35 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
     const overdue = core.jobs!["erp-core-overdue-invoice-reminder"]!;
     const s2i = core.jobs!["erp-core-sales-order-to-invoice"]!;
     const design = designOver(core, {
-      "erp-core-overdue-invoice-reminder": { ...overdue, trigger: { kind: "event", eventName: "invoice.sent" } },
+      "erp-core-overdue-invoice-reminder": {
+        ...overdue,
+        trigger: { kind: "event", eventName: "invoice.sent" },
+      },
       "erp-core-sales-order-to-invoice": { ...s2i, inputDataClass: "public" },
       "acme-nightly-export": { ...overdue, id: "acme-nightly-export", name: "Nightly export" },
     });
     const { src } = await source({ design });
     const a = await src.jobsFor(DESIGNED);
     if (a.kind !== "served") throw new Error("expected served");
-    expect(a.withheld).toContainEqual({ jobId: "erp-core-overdue-invoice-reminder", reason: "trigger_differs" });
-    expect(a.withheld).toContainEqual({ jobId: "erp-core-sales-order-to-invoice", reason: "data_class_lowered" });
+    expect(a.withheld).toContainEqual({
+      jobId: "erp-core-overdue-invoice-reminder",
+      reason: "trigger_differs",
+    });
+    expect(a.withheld).toContainEqual({
+      jobId: "erp-core-sales-order-to-invoice",
+      reason: "data_class_lowered",
+    });
     expect(a.withheld).toContainEqual({ jobId: "acme-nightly-export", reason: "unknown_job" });
     const admission = await src.admits(DESIGNED, "acme-nightly-export");
-    expect(admission.kind === "not_served" && admission.reason).toContain("names its work by id alone");
+    expect(admission.kind === "not_served" && admission.reason).toContain(
+      "names its work by id alone",
+    );
   });
 
   it("answers unservable for a design that cannot resolve, and runs nothing for it", async () => {
-    const { src, withheldSeen } = await source({ design: { manifestVersion: "1.0", meta: { slug: "x" } } });
+    const { src, withheldSeen } = await source({
+      design: { manifestVersion: "1.0", meta: { slug: "x" } },
+    });
     const a = await src.jobsFor(DESIGNED);
     expect(a.kind).toBe("unservable");
     if (a.kind === "unservable") expect(a.retryable).toBe(false);
@@ -245,15 +295,23 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
   it("reuses an answer within the TTL and sees a pack change after it, or at once when forgotten", async () => {
     let t = 0;
     const { src, rows } = await source({ ttlMs: 1000, now: () => t });
-    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain("erp-pharma-lot-expiry-alert");
+    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain(
+      "erp-pharma-lot-expiry-alert",
+    );
     rows.set(PHARMA, assignment(PHARMA, "erp-pharma", "lapsed"));
     t = 500;
-    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain("erp-pharma-lot-expiry-alert");
+    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain(
+      "erp-pharma-lot-expiry-alert",
+    );
     src.invalidate(PHARMA);
-    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).not.toContain("erp-pharma-lot-expiry-alert");
+    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).not.toContain(
+      "erp-pharma-lot-expiry-alert",
+    );
     rows.set(PHARMA, assignment(PHARMA, "erp-pharma", "active"));
     t = 2000;
-    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain("erp-pharma-lot-expiry-alert");
+    expect((await src.declarationsFor(PHARMA)).map((j) => j.id)).toContain(
+      "erp-pharma-lot-expiry-alert",
+    );
   });
 
   it("serves nothing until handlers are registered", async () => {
@@ -278,7 +336,8 @@ describe("buildTenantJobSource — a job runs for a company iff its served manif
   });
 
   it("explains every withheld reason", () => {
-    for (const r of TENANT_JOB_WITHHELD_REASONS) expect(TENANT_JOB_WITHHELD_DETAIL[r].length).toBeGreaterThan(20);
+    for (const r of TENANT_JOB_WITHHELD_REASONS)
+      expect(TENANT_JOB_WITHHELD_DETAIL[r].length).toBeGreaterThan(20);
   });
 });
 
@@ -317,25 +376,47 @@ describe("compareJobDeclaration — what a company may change about a job (ADR-0
     });
     expect(c).toEqual({
       kind: "runs",
-      adapted: ["concurrency", "invokeRoles", "onFailure", "outputDataClass", "trigger.cron", "trigger.timezone"].sort(),
+      adapted: [
+        "concurrency",
+        "invokeRoles",
+        "onFailure",
+        "outputDataClass",
+        "trigger.cron",
+        "trigger.timezone",
+      ].sort(),
     });
   });
 
   it("withholds a changed event, action or trigger kind, and names the field", () => {
     const ev: JobDeclaration = { ...base, trigger: { kind: "event", eventName: "invoice.sent" } };
-    expect(compareJobDeclaration(ev, { ...ev, trigger: { kind: "event", eventName: "invoice.paid" } })).toEqual({
+    expect(
+      compareJobDeclaration(ev, { ...ev, trigger: { kind: "event", eventName: "invoice.paid" } }),
+    ).toEqual({
       kind: "withheld",
       reason: "trigger_differs",
       fields: ["trigger.eventName"],
     });
     const inv: JobDeclaration = { ...base, trigger: { kind: "userInvoked", action: "run" } };
-    expect(compareJobDeclaration(inv, { ...inv, trigger: { kind: "userInvoked", action: "go" } })).toMatchObject({
+    expect(
+      compareJobDeclaration(inv, { ...inv, trigger: { kind: "userInvoked", action: "go" } }),
+    ).toMatchObject({
       reason: "trigger_differs",
       fields: ["trigger.action"],
     });
-    expect(compareJobDeclaration(base, ev)).toMatchObject({ reason: "trigger_differs", fields: ["trigger.kind"] });
-    const delayed: JobDeclaration = { ...base, trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT5M" } };
-    expect(compareJobDeclaration(delayed, { ...delayed, trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT1H" } })).toEqual({
+    expect(compareJobDeclaration(base, ev)).toMatchObject({
+      reason: "trigger_differs",
+      fields: ["trigger.kind"],
+    });
+    const delayed: JobDeclaration = {
+      ...base,
+      trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT5M" },
+    };
+    expect(
+      compareJobDeclaration(delayed, {
+        ...delayed,
+        trigger: { kind: "delayed", afterEvent: "a.b", delay: "PT1H" },
+      }),
+    ).toEqual({
       kind: "runs",
       adapted: ["trigger.delay"],
     });
@@ -359,7 +440,10 @@ describe("reportDesignJobs — what a design does to its company's jobs (ADR-054
       ...core,
       jobs: {
         ...core.jobs,
-        "erp-core-overdue-invoice-reminder": { ...overdue, trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" } },
+        "erp-core-overdue-invoice-reminder": {
+          ...overdue,
+          trigger: { kind: "scheduled", cron: "0 4 * * *", timezone: "UTC" },
+        },
         "acme-nightly-export": { ...overdue, id: "acme-nightly-export" },
       },
     } as Manifest;
@@ -373,11 +457,17 @@ describe("reportDesignJobs — what a design does to its company's jobs (ADR-054
       knownJobIds: ERP_KNOWN_JOB_IDS,
       declinedFor: () => null,
     });
-    expect(report.runs).toEqual([{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"] }]);
-    expect(report.withheld.map((w) => [w.jobId, w.reason])).toEqual([["acme-nightly-export", "unknown_job"]]);
+    expect(report.runs).toEqual([
+      { jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"] },
+    ]);
+    expect(report.withheld.map((w) => [w.jobId, w.reason])).toEqual([
+      ["acme-nightly-export", "unknown_job"],
+    ]);
     const lines = formatDesignJobReport(report);
     expect(lines).toContain("erp-core-overdue-invoice-reminder runs on its own trigger.cron");
-    expect(lines.find((l) => l.startsWith("acme-nightly-export will not run (unknown_job)"))).toBeDefined();
+    expect(
+      lines.find((l) => l.startsWith("acme-nightly-export will not run (unknown_job)")),
+    ).toBeDefined();
     // The inherited jobs the design does not touch — including ones this binary declines — are not its to report.
     expect(report.withheld.map((w) => w.jobId)).not.toContain("erp-core-payment-gateway-sync");
   });
@@ -400,12 +490,18 @@ describe("surveySellablePackJobs — each sold pack's own jobs at boot (ADR-0541
     expect([...(pharma?.survey.served ?? [])].sort()).toEqual(PHARMA_SERVED);
     expect(pharma?.survey.unservable.length).toBe(3);
     const lines = formatPackJobCoverage(coverage);
-    expect(lines.find((l) => l.startsWith("erp-pharma "))).toContain("6 run for each company holding it");
+    expect(lines.find((l) => l.startsWith("erp-pharma "))).toContain(
+      "6 run for each company holding it",
+    );
     // Retail's low-stock reminder reads core entities erp_admin is granted, so it runs (ADR-0604).
-    expect(lines.find((l) => l.startsWith("erp-retail "))).toContain("1 run for each company holding it");
+    expect(lines.find((l) => l.startsWith("erp-retail "))).toContain(
+      "1 run for each company holding it",
+    );
     // A pack whose own jobs this actor role cannot reach still gets a line saying none of them run:
     // construction's milestone reminder reads entities only that pack's own roles are granted.
-    expect(lines.find((l) => l.startsWith("erp-construction "))).toContain("0 run for each company holding it");
+    expect(lines.find((l) => l.startsWith("erp-construction "))).toContain(
+      "0 run for each company holding it",
+    );
   });
 
   it("says no pack job runs when no producer is mounted", async () => {

@@ -51,9 +51,11 @@ export type LeftoverTenantSchemaSurvey =
     }
   | { readonly kind: "unreadable"; readonly detail: string };
 
-const SET_MANIFEST_ACTIVATION_SQL = "SELECT set_config('app.platform_manifest_activation', 'on', true)";
+const SET_MANIFEST_ACTIVATION_SQL =
+  "SELECT set_config('app.platform_manifest_activation', 'on', true)";
 
-const SCHEMAS_SQL = "SELECT n.nspname AS schema_name FROM pg_catalog.pg_namespace n WHERE n.nspname ~ $1 ORDER BY 1";
+const SCHEMAS_SQL =
+  "SELECT n.nspname AS schema_name FROM pg_catalog.pg_namespace n WHERE n.nspname ~ $1 ORDER BY 1";
 
 const SERVED_TENANTS_SQL = `SELECT tenant_id::text AS tenant_id FROM meta.tenant_industry_packs WHERE status IN ('active', 'lapsed')
   UNION SELECT tenant_id::text FROM meta.operate_tenant_manifests WHERE status = 'active'`;
@@ -67,7 +69,10 @@ function escapeRegex(text: string): string {
 }
 
 /** The tenant id a `<prefix><32 hex>` schema name was derived from, or `null`. */
-export function tenantIdOfSchema(schema: string, prefix: string = DEFAULT_TENANT_SCHEMA_PREFIX): string | null {
+export function tenantIdOfSchema(
+  schema: string,
+  prefix: string = DEFAULT_TENANT_SCHEMA_PREFIX,
+): string | null {
   if (!schema.startsWith(prefix)) return null;
   const hex = schema.slice(prefix.length);
   if (!/^[0-9a-f]{32}$/.test(hex)) return null;
@@ -87,9 +92,12 @@ export async function surveyLeftoverTenantSchemas(
   let schemas: string[];
   let served: Set<string>;
   try {
-    const listed = await conn.query<{ schema_name: unknown }>(SCHEMAS_SQL, [`^${escapeRegex(prefix)}[0-9a-f]{32}$`]);
+    const listed = await conn.query<{ schema_name: unknown }>(SCHEMAS_SQL, [
+      `^${escapeRegex(prefix)}[0-9a-f]{32}$`,
+    ]);
     schemas = listed.rows.map((r) => String(r.schema_name));
-    if (schemas.length === 0) return { kind: "surveyed", schemas: 0, leftovers: [], unreadable: [], notExamined: 0 };
+    if (schemas.length === 0)
+      return { kind: "surveyed", schemas: 0, leftovers: [], unreadable: [], notExamined: 0 };
     served = await conn.transaction(async (tx) => {
       await tx.query(SET_MANIFEST_ACTIVATION_SQL);
       const rows = await tx.query<{ tenant_id: unknown }>(SERVED_TENANTS_SQL);
@@ -144,9 +152,10 @@ function sample(names: readonly string[]): string {
  * The `[tenant-schema]` leftover line, said either way: one line per boot, independent of the tenant
  * count, so a clean answer costs nothing to read and is the record that the question was asked.
  */
-export function formatLeftoverTenantSchemas(
-  survey: LeftoverTenantSchemaSurvey,
-): { readonly level: "info" | "warn"; readonly line: string } {
+export function formatLeftoverTenantSchemas(survey: LeftoverTenantSchemaSurvey): {
+  readonly level: "info" | "warn";
+  readonly line: string;
+} {
   if (survey.kind === "unreadable") {
     return {
       level: "warn",
@@ -155,7 +164,9 @@ export function formatLeftoverTenantSchemas(
   }
   const tail: string[] = [];
   if (survey.unreadable.length > 0) {
-    tail.push(`${survey.unreadable.length.toString()} could not be read by this session (${sample(survey.unreadable)})`);
+    tail.push(
+      `${survey.unreadable.length.toString()} could not be read by this session (${sample(survey.unreadable)})`,
+    );
   }
   if (survey.notExamined > 0) {
     tail.push(`${survey.notExamined.toString()} more unassigned schema(s) were not examined`);
@@ -174,6 +185,6 @@ export function formatLeftoverTenantSchemas(
       `no active or lapsed industry pack, no activated design, and no row in any table (${sample(survey.leftovers)})` +
       `${extra}. Harmless to serving, but a later design for that company reads as stranded if it redefines an ` +
       'entity a leftover table carries; nothing was dropped — as the database owner, DROP SCHEMA "t_<hex>" CASCADE ' +
-      "after checking its tables are empty (deploy/README.md, \"The database roles\")",
+      'after checking its tables are empty (deploy/README.md, "The database roles")',
   };
 }

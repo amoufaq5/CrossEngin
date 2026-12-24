@@ -32,7 +32,11 @@ describe("validateManifest: expression defaults", () => {
    */
   it("refuses the L31 payload on an own field, which the schema itself accepts", () => {
     const m = ManifestSchema.parse(
-      ownField({ name: "label", type: { kind: "text" }, default: { kind: "expression", expression: L31 } }),
+      ownField({
+        name: "label",
+        type: { kind: "text" },
+        default: { kind: "expression", expression: L31 },
+      }),
     );
     const err = refusal(m);
     expect(err.path).toBe("entities[0].fields[1].default");
@@ -47,10 +51,18 @@ describe("validateManifest: expression defaults", () => {
       traits: [
         {
           name: "stamped",
-          fields: [{ name: "label", type: { kind: "text" }, default: { kind: "expression", expression: L31 } }],
+          fields: [
+            {
+              name: "label",
+              type: { kind: "text" },
+              default: { kind: "expression", expression: L31 },
+            },
+          ],
         },
       ],
-      entities: [{ name: "Note", traits: ["stamped"], fields: [{ name: "title", type: { kind: "text" } }] }],
+      entities: [
+        { name: "Note", traits: ["stamped"], fields: [{ name: "title", type: { kind: "text" } }] },
+      ],
     };
     const err = refusal(m);
     expect(err.path).toBe("traits[0].fields[0].default");
@@ -64,7 +76,13 @@ describe("validateManifest: expression defaults", () => {
       traits: [
         {
           name: "stamped",
-          fields: [{ name: "at", type: { kind: "datetime" }, default: { kind: "expression", expression: "now() --" } }],
+          fields: [
+            {
+              name: "at",
+              type: { kind: "datetime" },
+              default: { kind: "expression", expression: "now() --" },
+            },
+          ],
         },
       ],
       entities: [{ name: "Note", fields: [{ name: "title", type: { kind: "text" } }] }],
@@ -81,14 +99,22 @@ describe("validateManifest: expression defaults", () => {
     "current_date",
   ])("refuses %j on a datetime field", (expression) => {
     const err = refusal(
-      ownField({ name: "at", type: { kind: "datetime" }, default: { kind: "expression", expression } }),
+      ownField({
+        name: "at",
+        type: { kind: "datetime" },
+        default: { kind: "expression", expression },
+      }),
     );
     expect(err.path).toBe("entities[0].fields[1].default");
   });
 
   it("refuses an admitted expression on a field whose column cannot take its result", () => {
     const err = refusal(
-      ownField({ name: "label", type: { kind: "text" }, default: { kind: "expression", expression: "now()" } }),
+      ownField({
+        name: "label",
+        type: { kind: "text" },
+        default: { kind: "expression", expression: "now()" },
+      }),
     );
     expect(err.message).toMatch(/datetime field, not a text one/);
   });
@@ -124,7 +150,11 @@ describe("validateManifest: expression defaults", () => {
           name: "Note",
           traits: ["auditable"],
           fields: [
-            { name: "stamped_at", type: { kind: "datetime" }, default: { kind: "expression", expression: "now()" } },
+            {
+              name: "stamped_at",
+              type: { kind: "datetime" },
+              default: { kind: "expression", expression: "now()" },
+            },
             {
               name: "token",
               type: { kind: "uuid" },

@@ -96,9 +96,11 @@ describe("the patterns", () => {
     expect(upper).toHaveLength(40);
     expect(scanText("src/a.ts", `"sk-${upper}"`).findings).toEqual([]);
     expect(scanText("src/a.ts", `"sk-proj-${upper}"`).findings).toEqual([]);
-    expect(scanText("src/a.ts", `"sk-${upper.slice(0, 20)}q${upper.slice(20)}"`).findings.map((f) => f.kind)).toEqual([
-      "openai_api_key",
-    ]);
+    expect(
+      scanText("src/a.ts", `"sk-${upper.slice(0, 20)}q${upper.slice(20)}"`).findings.map(
+        (f) => f.kind,
+      ),
+    ).toEqual(["openai_api_key"]);
   });
 
   it("reads an AWS secret only beside its own name, in each assignment spelling", () => {
@@ -112,14 +114,19 @@ describe("the patterns", () => {
       `TF_VAR_aws_secret_access_key=${secret}`,
       `S3_AWS_SECRET_ACCESS_KEY: "${secret}"`,
     ]) {
-      expect(scanText("src/a.ts", text).findings.map((f) => f.kind), text).toEqual(["aws_secret_access_key"]);
+      expect(
+        scanText("src/a.ts", text).findings.map((f) => f.kind),
+        text,
+      ).toEqual(["aws_secret_access_key"]);
     }
     // No name, a 41-character run, and AWS's own published example under another name are not findings.
     expect(scanText("src/a.ts", `const s = "${secret}";`).findings).toEqual([]);
     // A name that merely ends in the AWS one, inside a longer word, is not it.
     expect(scanText("src/a.ts", `notaws_secret_access_key = "${secret}"`).findings).toEqual([]);
     expect(scanText("src/a.ts", `AWS_SECRET_ACCESS_KEY=${secret}Z`).findings).toEqual([]);
-    expect(scanText("src/a.ts", 'secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"').findings).toEqual([]);
+    expect(
+      scanText("src/a.ts", 'secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"').findings,
+    ).toEqual([]);
   });
 
   it("reads a PEM body across a real newline as well as across the escape", () => {
@@ -152,10 +159,20 @@ describe("assignments in env and YAML files", () => {
   });
 
   it("treats a credential variable as secret-named and an identifier or endpoint as not", () => {
-    for (const n of ["POSTGRES_PASSWORD", "CREDENTIAL_PEPPER", "OPERATE_API_KEY_SPECS", "TWILIO_AUTH_TOKEN"]) {
+    for (const n of [
+      "POSTGRES_PASSWORD",
+      "CREDENTIAL_PEPPER",
+      "OPERATE_API_KEY_SPECS",
+      "TWILIO_AUTH_TOKEN",
+    ]) {
       expect(isSecretName(n), n).toBe(true);
     }
-    for (const n of ["POSTGRES_USER", "TWILIO_API_KEY_SID", "AWS_ACCESS_KEY_ID", "SES_ENDPOINT_URL"]) {
+    for (const n of [
+      "POSTGRES_USER",
+      "TWILIO_API_KEY_SID",
+      "AWS_ACCESS_KEY_ID",
+      "SES_ENDPOINT_URL",
+    ]) {
       expect(isSecretName(n), n).toBe(false);
     }
   });
@@ -214,9 +231,18 @@ describe("assignments in env and YAML files", () => {
       `KEY_J: \${KEY_J:-\${KEY_K:-${hex}}}`,
     ];
     const scan = scanText("deploy/docker-compose.yml", [...accepted, ...refused].join("\n"));
-    expect(scan.findings.map((f) => f.variable)).toEqual(["KEY_F", "KEY_G", "KEY_H", "KEY_I", "KEY_J"]);
+    expect(scan.findings.map((f) => f.variable)).toEqual([
+      "KEY_F",
+      "KEY_G",
+      "KEY_H",
+      "KEY_I",
+      "KEY_J",
+    ]);
     expect(scan.placeholdersAccepted).toBe(accepted.length);
-    const env = scanText("x/.env", [`DB_PASSWORD=\${X:-${PREFIX}LATER}`, `API_TOKEN=\${X:-${hex}}`].join("\n"));
+    const env = scanText(
+      "x/.env",
+      [`DB_PASSWORD=\${X:-${PREFIX}LATER}`, `API_TOKEN=\${X:-${hex}}`].join("\n"),
+    );
     expect(env.findings.map((f) => f.variable)).toEqual(["API_TOKEN"]);
   });
 
@@ -228,7 +254,10 @@ describe("assignments in env and YAML files", () => {
     }
     expect(scanText("x/.env", `## DB_PASSWORD=${hex}`).findings).toHaveLength(1);
     expect(scanText("x/.env", `db_password=${hex}`).findings).toHaveLength(1);
-    const yaml = scanText("deploy/values.yaml", [`  password: ${hex}`, `  apiKey: ${hex}`].join("\n"));
+    const yaml = scanText(
+      "deploy/values.yaml",
+      [`  password: ${hex}`, `  apiKey: ${hex}`].join("\n"),
+    );
     expect(yaml.findings.map((f) => f.variable)).toEqual(["password", "apiKey"]);
   });
 
@@ -253,16 +282,30 @@ describe("assignments in env and YAML files", () => {
         `ROUTE_SECRET=${PREFIX}`,
       ].join("\n"),
     );
-    expect(scan.findings.map((f) => f.variable)).toEqual(["API_TOKEN", "DB_PASSWORD", "ROUTE_SECRET"]);
+    expect(scan.findings.map((f) => f.variable)).toEqual([
+      "API_TOKEN",
+      "DB_PASSWORD",
+      "ROUTE_SECRET",
+    ]);
     expect(scan.placeholdersAccepted).toBe(1);
   });
 
   it("reads ENV and ARG in a Dockerfile with the env file's grammar", () => {
     const hex = randomBytes(16).toString("hex");
-    for (const p of ["Dockerfile", "deploy/Dockerfile", "deploy/postgres/Dockerfile", "api.Dockerfile", "Dockerfile.prod"]) {
+    for (const p of [
+      "Dockerfile",
+      "deploy/Dockerfile",
+      "deploy/postgres/Dockerfile",
+      "api.Dockerfile",
+      "Dockerfile.prod",
+    ]) {
       expect(isDockerfile(p), p).toBe(true);
     }
-    for (const p of ["docs/dockerfile-notes.md", "src/Dockerfile.ts.bak/x.ts", "Dockerfiles/README"]) {
+    for (const p of [
+      "docs/dockerfile-notes.md",
+      "src/Dockerfile.ts.bak/x.ts",
+      "Dockerfiles/README",
+    ]) {
       expect(isDockerfile(p), p).toBe(false);
     }
     const text = [
@@ -314,16 +357,22 @@ describe("assignments in env and YAML files", () => {
       [{ path: declared.path, text: `DB_PASSWORD=${randomBytes(16).toString("hex")}` }],
       { placeholderPrefix: PREFIX, placeholders: [declared] },
     );
-    expect(auditSecretValues(real, [], [declared]).map((v) => v.kind).sort()).toEqual([
-      "placeholder_overtaken",
-      "secret_value",
-    ]);
+    expect(
+      auditSecretValues(real, [], [declared])
+        .map((v) => v.kind)
+        .sort(),
+    ).toEqual(["placeholder_overtaken", "secret_value"]);
   });
 });
 
 describe("the audit", () => {
   const fake = SAMPLES.aws_access_key_id;
-  const exemption = { path: "src/fake.test.ts", kind: "aws_access_key_id" as const, count: 1, reason: "r" };
+  const exemption = {
+    path: "src/fake.test.ts",
+    kind: "aws_access_key_id" as const,
+    count: 1,
+    reason: "r",
+  };
 
   it("gives every violation kind a producer", () => {
     // A kind no input can reach reads as a judgement the rule makes and does not (ADR-0375).
@@ -344,14 +393,20 @@ describe("the audit", () => {
     const one = scanText("src/fake.test.ts", fake);
     expect(auditSecretValues(one, [exemption], [])).toEqual([]);
     // A second match in the same file is not covered by a declaration counted at one.
-    const two = scanText("src/fake.test.ts", `${fake}\n${SAMPLES.aws_access_key_id.replace("Q", "Z")}`);
-    expect(auditSecretValues(two, [exemption], []).map((v) => v.kind)).toEqual(["exemption_count_changed"]);
+    const two = scanText(
+      "src/fake.test.ts",
+      `${fake}\n${SAMPLES.aws_access_key_id.replace("Q", "Z")}`,
+    );
+    expect(auditSecretValues(two, [exemption], []).map((v) => v.kind)).toEqual([
+      "exemption_count_changed",
+    ]);
     // The same value in another file is a finding: an exemption is per file.
     const other = scanText("src/other.ts", fake);
-    expect(auditSecretValues(other, [exemption], []).map((v) => v.kind).sort()).toEqual([
-      "exemption_overtaken",
-      "secret_value",
-    ]);
+    expect(
+      auditSecretValues(other, [exemption], [])
+        .map((v) => v.kind)
+        .sort(),
+    ).toEqual(["exemption_overtaken", "secret_value"]);
   });
 
   it("refuses to run without the placeholder prefix rather than guessing one", () => {
@@ -382,7 +437,10 @@ describe("reading the index", () => {
       git("add", ".env.example");
       writeFileSync(join(dir, ".env.example"), "DB_PASSWORD=\n");
       const tracked = readTrackedTextFiles(dir);
-      const scan = scanForSecretValues(tracked.files, { placeholderPrefix: PREFIX, placeholders: [] });
+      const scan = scanForSecretValues(tracked.files, {
+        placeholderPrefix: PREFIX,
+        placeholders: [],
+      });
       expect(scan.findings.map((f) => f.variable)).toEqual(["DB_PASSWORD"]);
       // And the converse: an unstaged edit is not what the commit publishes.
       git("add", ".env.example");
@@ -466,10 +524,9 @@ describe("reading the index", () => {
   it("refuses an object git reports missing rather than reading it as empty", () => {
     const sha = "b".repeat(40);
     expect(() => splitCatFileBatch(Buffer.from(`${sha} missing\n`), 1)).toThrow(/could not read/);
-    expect(splitCatFileBatch(Buffer.from(`${sha} blob 2\nhi\n${sha} blob 0\n\n`), 2).map(String)).toEqual([
-      "hi",
-      "",
-    ]);
+    expect(
+      splitCatFileBatch(Buffer.from(`${sha} blob 2\nhi\n${sha} blob 0\n\n`), 2).map(String),
+    ).toEqual(["hi", ""]);
     expect(() => splitCatFileBatch(Buffer.from(`${sha} blob 2\nhi\n`), 2)).toThrow(/answered 1/);
   });
 });
@@ -486,7 +543,11 @@ describe("the real tracked tree", () => {
     expect(paths.has("deploy/docker-compose.yml")).toBe(true);
     expect(paths.has("packages/testing/src/strategy/ci.ts")).toBe(true);
     // A tracked workbook is read through its entries (ADR-0585), not left unread as a binary.
-    expect(paths.has("packages/migration/test-fixtures/libreoffice-two-sheets.xlsx!/xl/sharedStrings.xml")).toBe(true);
+    expect(
+      paths.has(
+        "packages/migration/test-fixtures/libreoffice-two-sheets.xlsx!/xl/sharedStrings.xml",
+      ),
+    ).toBe(true);
     // deploy/.env.example's prefixed placeholders, its one declared placeholder and the compose
     // files' interpolations: if these stop being counted the assignment arm has stopped reading.
     // Floors below the measured 32 and 25, so removing one compose variable is not a red build.
@@ -511,7 +572,9 @@ describe("the real tracked tree", () => {
   it("reaches every exemption, so none excuses something already gone", () => {
     for (const e of SECRET_SCAN_EXEMPTIONS) {
       expect(e.reason.length, `${e.path} states no reason`).toBeGreaterThan(40);
-      expect(scan.findings.filter((f) => f.path === e.path && f.kind === e.kind)).toHaveLength(e.count);
+      expect(scan.findings.filter((f) => f.path === e.path && f.kind === e.kind)).toHaveLength(
+        e.count,
+      );
     }
   });
 
@@ -538,7 +601,9 @@ describe("the real tracked tree", () => {
   it("would refuse a real value in place of any prefixed placeholder", () => {
     const example = tracked.files.find((f) => f.path === "deploy/.env.example");
     const text = example?.text ?? "";
-    const names = [...text.matchAll(new RegExp(`^#?([A-Z_]+)=${PREFIX}`, "gm"))].map((m) => m[1] ?? "");
+    const names = [...text.matchAll(new RegExp(`^#?([A-Z_]+)=${PREFIX}`, "gm"))].map(
+      (m) => m[1] ?? "",
+    );
     expect(names.length).toBeGreaterThanOrEqual(6);
     for (const name of names) {
       const swapped = text.replace(
@@ -548,7 +613,10 @@ describe("the real tracked tree", () => {
       const scan = scanForSecretValues([{ path: "deploy/.env.example", text: swapped }], {
         placeholderPrefix: PREFIX,
       });
-      expect(scan.findings.map((f) => f.variable), name).toEqual([name]);
+      expect(
+        scan.findings.map((f) => f.variable),
+        name,
+      ).toEqual([name]);
     }
   });
 

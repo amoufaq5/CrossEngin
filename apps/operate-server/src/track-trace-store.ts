@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 
-import { readRows, requireIsoInstant, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import {
@@ -74,7 +80,12 @@ export class TrackTraceRowUnreadable extends Error {
   }
 }
 
-function member<T extends string>(table: string, field: string, domain: readonly T[], value: unknown): T {
+function member<T extends string>(
+  table: string,
+  field: string,
+  domain: readonly T[],
+  value: unknown,
+): T {
   if (typeof value === "string" && (domain as readonly string[]).includes(value)) return value as T;
   throw new TrackTraceRowUnreadable(table, field);
 }
@@ -102,7 +113,10 @@ function messagesOf(value: unknown): readonly TrackTraceMessage[] {
   if (!Array.isArray(value)) throw new TrackTraceRowUnreadable("track_trace_events", "messages");
   return value.map((m: unknown) => {
     const o = (m ?? {}) as Record<string, unknown>;
-    const level = o["level"] === "error" || o["level"] === "warning" || o["level"] === "info" ? o["level"] : "info";
+    const level =
+      o["level"] === "error" || o["level"] === "warning" || o["level"] === "info"
+        ? o["level"]
+        : "info";
     return { level, code: scalar(o["code"]), message: scalar(o["message"]) };
   });
 }
@@ -140,7 +154,10 @@ function rowToEvent(row: TrackTraceEventRow): TrackTraceEvent {
     status: member(t, "status", TRACK_TRACE_EVENT_STATUSES, row.status),
     attempts: integer(t, "attempts", row.attempts),
     nextAttemptAt: requireIsoInstant(row.next_attempt_at, "next_attempt_at"),
-    lastAttemptAt: row.last_attempt_at === null || row.last_attempt_at === undefined ? null : requireIsoInstant(row.last_attempt_at, "last_attempt_at"),
+    lastAttemptAt:
+      row.last_attempt_at === null || row.last_attempt_at === undefined
+        ? null
+        : requireIsoInstant(row.last_attempt_at, "last_attempt_at"),
     authorityReference: optionalText(row.authority_reference),
     messages: messagesOf(row.messages),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
@@ -230,7 +247,9 @@ export type TrackTraceStorePort = Pick<
  */
 export function submissionRankSql(alias: string): string {
   if (!/^[a-z]$/.test(alias)) throw new Error(`invalid alias: ${alias}`);
-  const arms = Object.entries(TRACK_TRACE_SUBMISSION_RANK).map(([kind, rank]) => `WHEN '${kind}' THEN ${rank.toString()}`);
+  const arms = Object.entries(TRACK_TRACE_SUBMISSION_RANK).map(
+    ([kind, rank]) => `WHEN '${kind}' THEN ${rank.toString()}`,
+  );
   return `(CASE ${alias}.event_kind ${arms.join(" ")} ELSE 9 END)`;
 }
 
@@ -240,7 +259,8 @@ export function submissionRankSql(alias: string): string {
  * through recording could take a later event of that authority while the earlier one goes back to
  * waiting — the out-of-order submission this exists to prevent. Transaction-scoped, so a crash frees it.
  */
-const CLAIM_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtextextended('crossengin.track_trace.claim:' || $1::text, 0))";
+const CLAIM_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtextextended('crossengin.track_trace.claim:' || $1::text, 0))";
 
 export function newTrackTraceEventId(): string {
   return `tte_${randomBytes(16).toString("hex")}`;
@@ -259,9 +279,13 @@ export class PostgresTrackTraceStore {
   private readonly schema: string;
   private readonly onUnreadable: UnreadableRowReporter;
 
-  constructor(conn: PgConnection, opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter }) {
+  constructor(
+    conn: PgConnection,
+    opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter },
+  ) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.schema = schema;
     this.onUnreadable = opts.onUnreadable;
@@ -289,7 +313,15 @@ export class PostgresTrackTraceStore {
            environment = EXCLUDED.environment, endpoint = EXCLUDED.endpoint, sender_gln = EXCLUDED.sender_gln,
            credentials_sealed = EXCLUDED.credentials_sealed, status = 'active', updated_at = now()
          RETURNING ${CONNECTION_COLUMNS}`,
-        [input.tenantId, input.authority, input.environment, input.endpoint, input.senderGln, input.credentialsSealed, input.createdBy],
+        [
+          input.tenantId,
+          input.authority,
+          input.environment,
+          input.endpoint,
+          input.senderGln,
+          input.credentialsSealed,
+          input.createdBy,
+        ],
       );
       const row = r.rows[0];
       if (row === undefined) throw new Error("connecting the authority wrote no row");
@@ -297,7 +329,10 @@ export class PostgresTrackTraceStore {
     });
   }
 
-  async connection(tenantId: string, authority: TrackTraceAuthority): Promise<TrackTraceConnection | null> {
+  async connection(
+    tenantId: string,
+    authority: TrackTraceAuthority,
+  ): Promise<TrackTraceConnection | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<TrackTraceConnectionRow>(
         `SELECT ${CONNECTION_COLUMNS} FROM ${this.connectionsTable} WHERE tenant_id = $1 AND authority = $2`,
@@ -315,7 +350,12 @@ export class PostgresTrackTraceStore {
         [tenantId],
       ),
     );
-    return readRows(result.rows, rowToConnection, (r) => textIdentity(r, "authority"), this.onUnreadable);
+    return readRows(
+      result.rows,
+      rowToConnection,
+      (r) => textIdentity(r, "authority"),
+      this.onUnreadable,
+    );
   }
 
   async setConnectionStatus(
@@ -339,7 +379,10 @@ export class PostgresTrackTraceStore {
    * given — the write effect asks this in the entity write's own transaction, so a second pooled
    * connection is never opened while that one holds locks (ADR-0422's deadlock).
    */
-  async activeConnections(tenantId: string, tx: PgConnection | undefined): Promise<ReadonlyMap<TrackTraceAuthority, string>> {
+  async activeConnections(
+    tenantId: string,
+    tx: PgConnection | undefined,
+  ): Promise<ReadonlyMap<TrackTraceAuthority, string>> {
     const read = async (c: PgConnection): Promise<ReadonlyMap<TrackTraceAuthority, string>> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
       const r = await c.query<{ authority: unknown; sender_gln: unknown }>(
@@ -365,7 +408,11 @@ export class PostgresTrackTraceStore {
    * Queues events, in the caller's transaction when one is given. A replay of the same document's
    * same event is absorbed by the dedupe key, so this answers the rows it actually inserted.
    */
-  async enqueue(tenantId: string, events: readonly TrackTraceEventInsert[], tx: PgConnection | undefined): Promise<number> {
+  async enqueue(
+    tenantId: string,
+    events: readonly TrackTraceEventInsert[],
+    tx: PgConnection | undefined,
+  ): Promise<number> {
     const write = async (c: PgConnection): Promise<number> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
       let inserted = 0;
@@ -415,7 +462,11 @@ export class PostgresTrackTraceStore {
    * claims, and a claim and an outcome being recorded, take turns, so the blocking rule always reads
    * what the other committed.
    */
-  async claimDue(tenantId: string, limit: number, leaseMs: number): Promise<readonly TrackTraceClaim[]> {
+  async claimDue(
+    tenantId: string,
+    limit: number,
+    leaseMs: number,
+  ): Promise<readonly TrackTraceClaim[]> {
     const claimToken = randomBytes(16).toString("hex");
     const result = await withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(CLAIM_LOCK_SQL, [tenantId]);
@@ -439,7 +490,12 @@ export class PostgresTrackTraceStore {
         [tenantId, claimToken, leaseMs, limit],
       );
     });
-    const events = readRows(result.rows, rowToEvent, (r) => textIdentity(r, "event_id"), this.onUnreadable);
+    const events = readRows(
+      result.rows,
+      rowToEvent,
+      (r) => textIdentity(r, "event_id"),
+      this.onUnreadable,
+    );
     return events.map((event) => ({ event, claimToken }));
   }
 
@@ -448,7 +504,11 @@ export class PostgresTrackTraceStore {
    * and an earlier one went back to waiting, so the later ones are not submitted this pass. No attempt
    * is counted. Guarded by the claim token, so a row another drainer has since taken is not touched.
    */
-  async releaseClaims(tenantId: string, eventIds: readonly string[], claimToken: string): Promise<number> {
+  async releaseClaims(
+    tenantId: string,
+    eventIds: readonly string[],
+    claimToken: string,
+  ): Promise<number> {
     if (eventIds.length === 0) return 0;
     const r = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query(
@@ -464,7 +524,12 @@ export class PostgresTrackTraceStore {
    * Records an attempt, guarded by the claim token so a drainer whose lease lapsed cannot overwrite
    * the answer another one got. Answers null when the claim was lost.
    */
-  async recordOutcome(tenantId: string, eventId: string, claimToken: string, outcome: TrackTraceOutcome): Promise<TrackTraceEvent | null> {
+  async recordOutcome(
+    tenantId: string,
+    eventId: string,
+    claimToken: string,
+    outcome: TrackTraceOutcome,
+  ): Promise<TrackTraceEvent | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(CLAIM_LOCK_SQL, [tenantId]);
       const r = await tx.query<TrackTraceEventRow>(
@@ -491,7 +556,10 @@ export class PostgresTrackTraceStore {
     });
   }
 
-  async events(tenantId: string, filter: TrackTraceEventFilter): Promise<readonly TrackTraceEvent[]> {
+  async events(
+    tenantId: string,
+    filter: TrackTraceEventFilter,
+  ): Promise<readonly TrackTraceEvent[]> {
     const where = ["tenant_id = $1"];
     const params: unknown[] = [tenantId];
     if (filter.status !== undefined) {
@@ -573,7 +641,10 @@ export class PostgresTrackTraceStore {
    * included: their outbox still owes the authority what happened before retirement.
    */
   async tenantIds(): Promise<readonly string[]> {
-    const r = await this.conn.query<{ id: unknown }>(`SELECT id FROM ${this.tenantsTable} ORDER BY id`, []);
+    const r = await this.conn.query<{ id: unknown }>(
+      `SELECT id FROM ${this.tenantsTable} ORDER BY id`,
+      [],
+    );
     return r.rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
   }
 }

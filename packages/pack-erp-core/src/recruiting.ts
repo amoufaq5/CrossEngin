@@ -23,8 +23,20 @@ import { ListViewSchema, type ListView, type ViewDeclaration } from "@crossengin
 const AUDITABLE = ["auditable"] as const;
 export const RECRUITING_MODULE = "recruiting";
 
-export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contractor", "intern", "temporary"] as const;
-export const APPLICATION_SOURCES = ["careers_page", "referral", "agency", "manual", "talent_pool"] as const;
+export const EMPLOYMENT_TYPES = [
+  "full_time",
+  "part_time",
+  "contractor",
+  "intern",
+  "temporary",
+] as const;
+export const APPLICATION_SOURCES = [
+  "careers_page",
+  "referral",
+  "agency",
+  "manual",
+  "talent_pool",
+] as const;
 export const APPLICATION_STAGES = [
   "new",
   "screening",
@@ -70,7 +82,12 @@ export const JOB_OPENING_ENTITY: Entity = {
     },
     { name: "closes_on", type: { kind: "date" } },
     // The screening rules (ADR-0564), read by the screening effect and never by a model.
-    { name: "auto_screening", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+    {
+      name: "auto_screening",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
     { name: "min_years_experience", type: { kind: "integer", min: 0, max: 60 } },
     { name: "required_skills", type: { kind: "long_text" } },
     { name: "accepted_locations", type: { kind: "long_text" } },
@@ -89,13 +106,34 @@ export const JOB_OPENING_ENTITY: Entity = {
 
 export const CANDIDATE_ENTITY: Entity = {
   name: "Candidate",
-  erasure: { action: "delete", reason: "An applicant's record exists only for recruiting; nothing obliges keeping it once they ask for it to be erased." },
+  erasure: {
+    action: "delete",
+    reason:
+      "An applicant's record exists only for recruiting; nothing obliges keeping it once they ask for it to be erased.",
+  },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "given_name", type: { kind: "text", maxLength: 100 }, required: true, classification: "pii" },
-    { name: "family_name", type: { kind: "text", maxLength: 100 }, required: true, indexed: true, classification: "pii" },
-    { name: "email", type: { kind: "email" }, indexed: true, classification: "pii", dataSubject: true },
+    {
+      name: "given_name",
+      type: { kind: "text", maxLength: 100 },
+      required: true,
+      classification: "pii",
+    },
+    {
+      name: "family_name",
+      type: { kind: "text", maxLength: 100 },
+      required: true,
+      indexed: true,
+      classification: "pii",
+    },
+    {
+      name: "email",
+      type: { kind: "email" },
+      indexed: true,
+      classification: "pii",
+      dataSubject: true,
+    },
     { name: "phone", type: { kind: "phone" }, classification: "pii" },
     { name: "location", type: { kind: "text", maxLength: 200 }, classification: "pii" },
     { name: "headline", type: { kind: "text", maxLength: 200 } },
@@ -111,7 +149,12 @@ export const CANDIDATE_ENTITY: Entity = {
       indexed: true,
     },
     // What the person agreed to: being kept for other roles, which is what puts them in the pool.
-    { name: "pool_consent", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "pool_consent",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     { name: "pool_consent_expires_on", type: { kind: "date" }, indexed: true },
     { name: "pooled_at", type: { kind: "datetime" } },
     { name: "anonymised_at", type: { kind: "datetime" } },
@@ -121,12 +164,25 @@ export const CANDIDATE_ENTITY: Entity = {
 
 export const JOB_APPLICATION_ENTITY: Entity = {
   name: "JobApplication",
-  erasure: { action: "delete", reason: "An application is the applicant's own record and goes with them." },
+  erasure: {
+    action: "delete",
+    reason: "An application is the applicant's own record and goes with them.",
+  },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "opening_id", type: { kind: "reference", target: "JobOpening" }, required: true, indexed: true },
-    { name: "candidate_id", type: { kind: "reference", target: "Candidate" }, required: true, indexed: true },
+    {
+      name: "opening_id",
+      type: { kind: "reference", target: "JobOpening" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "candidate_id",
+      type: { kind: "reference", target: "Candidate" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "stage",
       type: { kind: "enum", values: [...APPLICATION_STAGES] },
@@ -149,7 +205,12 @@ export const JOB_APPLICATION_ENTITY: Entity = {
     { name: "cover_letter", type: { kind: "long_text" }, classification: "pii" },
     { name: "cv_text", type: { kind: "long_text" }, classification: "pii" },
     { name: "cv_file", type: { kind: "file" }, classification: "pii" },
-    { name: "consent_to_process", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "consent_to_process",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     // The screening outcome, stamped by the screening effect and refused from a client.
     { name: "fit_result", type: { kind: "enum", values: [...FIT_RESULTS] }, indexed: true },
     { name: "fit_score", type: { kind: "integer", min: 0, max: 100 } },
@@ -165,11 +226,19 @@ export const JOB_APPLICATION_ENTITY: Entity = {
 
 export const INTERVIEW_ENTITY: Entity = {
   name: "Interview",
-  erasure: { action: "delete", reason: "An interview belongs to the application it was held for and goes with it." },
+  erasure: {
+    action: "delete",
+    reason: "An interview belongs to the application it was held for and goes with it.",
+  },
   module: RECRUITING_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "application_id", type: { kind: "reference", target: "JobApplication" }, required: true, indexed: true },
+    {
+      name: "application_id",
+      type: { kind: "reference", target: "JobApplication" },
+      required: true,
+      indexed: true,
+    },
     { name: "interview_at", type: { kind: "datetime" }, required: true, indexed: true },
     { name: "interviewer_id", type: { kind: "reference", target: "Employee" }, indexed: true },
     {
@@ -203,7 +272,12 @@ export const ERP_CORE_RECRUITING_ENTITIES: readonly Entity[] = [
   INTERVIEW_ENTITY,
 ];
 
-function m2o(from: string, field: string, to: string, onDelete: "restrict" | "cascade" | "set_null"): Relation {
+function m2o(
+  from: string,
+  field: string,
+  to: string,
+  onDelete: "restrict" | "cascade" | "set_null",
+): Relation {
   return { kind: "many_to_one", from, field, to, onDelete };
 }
 
@@ -221,7 +295,8 @@ export const ERP_CORE_RECRUITING_RELATIONS: readonly Relation[] = [
 export const ROLE_RECRUITER: RoleDefinition = {
   name: "recruiter",
   label: { en: "Recruiter", ar: "مسؤول التوظيف" },
-  description: "Publishes job openings, screens applicants, runs interviews and keeps the talent pool.",
+  description:
+    "Publishes job openings, screens applicants, runs interviews and keeps the talent pool.",
 };
 
 // ---- permissions ------------------------------------------------------------------------------
@@ -334,11 +409,41 @@ export const JOB_OPENING_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
     { name: "closed", label: { en: "Closed" }, category: "active" },
   ],
   transitions: [
-    { name: "publish", from: "draft", to: "open", trigger: { kind: "userAction" }, guards: permit("JobOpening", "publish") },
-    { name: "pause", from: "open", to: "paused", trigger: { kind: "userAction" }, guards: permit("JobOpening", "pause") },
-    { name: "resume", from: "paused", to: "open", trigger: { kind: "userAction" }, guards: permit("JobOpening", "resume") },
-    { name: "close", from: ["open", "paused"], to: "closed", trigger: { kind: "userAction" }, guards: permit("JobOpening", "close") },
-    { name: "reopen", from: "closed", to: "open", trigger: { kind: "userAction" }, guards: permit("JobOpening", "reopen") },
+    {
+      name: "publish",
+      from: "draft",
+      to: "open",
+      trigger: { kind: "userAction" },
+      guards: permit("JobOpening", "publish"),
+    },
+    {
+      name: "pause",
+      from: "open",
+      to: "paused",
+      trigger: { kind: "userAction" },
+      guards: permit("JobOpening", "pause"),
+    },
+    {
+      name: "resume",
+      from: "paused",
+      to: "open",
+      trigger: { kind: "userAction" },
+      guards: permit("JobOpening", "resume"),
+    },
+    {
+      name: "close",
+      from: ["open", "paused"],
+      to: "closed",
+      trigger: { kind: "userAction" },
+      guards: permit("JobOpening", "close"),
+    },
+    {
+      name: "reopen",
+      from: "closed",
+      to: "open",
+      trigger: { kind: "userAction" },
+      guards: permit("JobOpening", "reopen"),
+    },
   ],
 };
 
@@ -387,7 +492,13 @@ export const JOB_APPLICATION_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       trigger: { kind: "userAction" },
       guards: permit("JobApplication", "make_offer"),
     },
-    { name: "hire", from: "offer", to: "hired", trigger: { kind: "userAction" }, guards: permit("JobApplication", "hire") },
+    {
+      name: "hire",
+      from: "offer",
+      to: "hired",
+      trigger: { kind: "userAction" },
+      guards: permit("JobApplication", "hire"),
+    },
     {
       name: "reject",
       from: ["new", "screening", "shortlisted", "interview", "offer", "talent_pool"],
@@ -417,11 +528,29 @@ export const CANDIDATE_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
     { name: "anonymised", label: { en: "Anonymised" }, category: "terminal" },
   ],
   transitions: [
-    { name: "add_to_pool", from: "active", to: "pooled", trigger: { kind: "userAction" }, guards: permit("Candidate", "add_to_pool") },
-    { name: "remove_from_pool", from: "pooled", to: "active", trigger: { kind: "userAction" }, guards: permit("Candidate", "remove_from_pool") },
+    {
+      name: "add_to_pool",
+      from: "active",
+      to: "pooled",
+      trigger: { kind: "userAction" },
+      guards: permit("Candidate", "add_to_pool"),
+    },
+    {
+      name: "remove_from_pool",
+      from: "pooled",
+      to: "active",
+      trigger: { kind: "userAction" },
+      guards: permit("Candidate", "remove_from_pool"),
+    },
     // The hire effect moves a candidate here when one of their applications is hired; the
     // transition is the same move made by hand, for a person hired outside an application.
-    { name: "mark_hired", from: ["active", "pooled"], to: "hired", trigger: { kind: "userAction" }, guards: permit("Candidate", "mark_hired") },
+    {
+      name: "mark_hired",
+      from: ["active", "pooled"],
+      to: "hired",
+      trigger: { kind: "userAction" },
+      guards: permit("Candidate", "mark_hired"),
+    },
     {
       name: "anonymise",
       from: ["active", "pooled", "hired"],
@@ -562,7 +691,8 @@ export const RECRUITING_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.Interview": "المقابلات",
   "entity.Interview.singular": "مقابلة",
   "module.recruiting": "التوظيف",
-  "role.recruiter.description": "ينشر الوظائف الشاغرة، ويفرز المتقدمين، ويجري المقابلات، ويحتفظ بمجموعة المواهب.",
+  "role.recruiter.description":
+    "ينشر الوظائف الشاغرة، ويفرز المتقدمين، ويجري المقابلات، ويحتفظ بمجموعة المواهب.",
   // fields
   "field.hiring_manager_id": "مدير التوظيف",
   "field.location": "الموقع",

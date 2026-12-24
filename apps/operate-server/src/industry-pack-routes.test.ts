@@ -1,5 +1,10 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
-import { HandlerRegistry, InMemoryRouteRegistry, type HandlerInput, type HandlerOutput } from "@crossengin/api-gateway-runtime";
+import {
+  HandlerRegistry,
+  InMemoryRouteRegistry,
+  type HandlerInput,
+  type HandlerOutput,
+} from "@crossengin/api-gateway-runtime";
 import type { RouteSpec } from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
@@ -7,12 +12,20 @@ import { INDUSTRY_PACK_LAPSED_ERROR, applyLapsedPackGate } from "./industry-pack
 import { buildIndustryPackRoutes } from "./industry-pack-routes.js";
 import type { IndustryPackChangeResult, IndustryPackService } from "./industry-pack-service.js";
 import { buildIndustryPackCatalog, type IndustryPackAssignment } from "./industry-packs.js";
-import { BUILTIN_PACK_NAMES, builtinPackAncestry, builtinPackSlug, loadBuiltinPack } from "./manifest-source.js";
+import {
+  BUILTIN_PACK_NAMES,
+  builtinPackAncestry,
+  builtinPackSlug,
+  loadBuiltinPack,
+} from "./manifest-source.js";
 
 const TENANT = "44444444-4444-4444-8444-444444444444";
 const OPERATOR = "55555555-5555-4555-8555-555555555555";
 
-function principal(role: string, kind: ResolvedPrincipal["principalKind"] = "user"): ResolvedPrincipal {
+function principal(
+  role: string,
+  kind: ResolvedPrincipal["principalKind"] = "user",
+): ResolvedPrincipal {
   return {
     principalId: OPERATOR,
     principalKind: kind,
@@ -60,7 +73,12 @@ async function routes(opts: { current?: IndustryPackAssignment | null } = {}) {
               detail: "set TENANT_SCHEMA_OWNER=crossengin_tenant_schemas; nothing was changed",
               cause: "Error sqlstate=42501 (permission denied for database crossengin)",
             }
-          : { kind: "refused", error: "industry_pack_replaces_held_records", detail: "held", held: { SalesOrder: 2 } };
+          : {
+              kind: "refused",
+              error: "industry_pack_replaces_held_records",
+              detail: "held",
+              held: { SalesOrder: 2 },
+            };
     },
     remove: async (tenantId, actor) => {
       calls.push({ op: "remove", tenantId, args: [actor] });
@@ -114,18 +132,34 @@ describe("industry-pack routes", () => {
     const look = (method: "GET" | "PUT" | "POST", path: string): string | null =>
       registry.lookup({ method, path, apiVersion: "v1" })?.route.operationId ?? null;
     expect(look("GET", "/v1/platform/industry-packs")).toBe("platform.industry_packs.list");
-    expect(look("GET", `/v1/platform/tenants/${id}/industry-pack`)).toBe("platform.tenants.industry_pack.get");
-    expect(look("PUT", `/v1/platform/tenants/${id}/industry-pack`)).toBe("platform.tenants.industry_pack.assign");
-    expect(look("POST", `/v1/platform/tenants/${id}/industry-pack/remove`)).toBe("platform.tenants.industry_pack.remove");
+    expect(look("GET", `/v1/platform/tenants/${id}/industry-pack`)).toBe(
+      "platform.tenants.industry_pack.get",
+    );
+    expect(look("PUT", `/v1/platform/tenants/${id}/industry-pack`)).toBe(
+      "platform.tenants.industry_pack.assign",
+    );
+    expect(look("POST", `/v1/platform/tenants/${id}/industry-pack/remove`)).toBe(
+      "platform.tenants.industry_pack.remove",
+    );
     expect(look("GET", "/v1/platform/tenants/not-a-uuid/industry-pack")).toBeNull();
-    expect(registry.lookup({ method: "GET", path: `/v1/platform/tenants/${id}/industry-pack`, apiVersion: "v1" })?.params).toEqual({ id });
+    expect(
+      registry.lookup({
+        method: "GET",
+        path: `/v1/platform/tenants/${id}/industry-pack`,
+        apiVersion: "v1",
+      })?.params,
+    ).toEqual({ id });
   });
 
   it("refuses an anonymous caller and one without the operator grant", async () => {
     const { call } = await routes();
     expect(await call("platform.industry_packs.list", {})).toMatchObject({ status: 401 });
-    expect(await call("platform.industry_packs.list", { principal: principal("erp_admin") })).toMatchObject({ status: 403 });
-    const ok = await call("platform.industry_packs.list", { principal: principal("platform_admin") });
+    expect(
+      await call("platform.industry_packs.list", { principal: principal("erp_admin") }),
+    ).toMatchObject({ status: 403 });
+    const ok = await call("platform.industry_packs.list", {
+      principal: principal("platform_admin"),
+    });
     expect(ok).toMatchObject({ status: 200 });
   });
 
@@ -136,14 +170,20 @@ describe("industry-pack routes", () => {
       params: { id: TENANT },
       parsedBody: { pack: "erp-retail", reason: "sold" },
     });
-    expect(ok).toMatchObject({ status: 200, body: { outcome: "assigned", served: { pack: "erp-retail", slug: "operate-erp/retail" } } });
+    expect(ok).toMatchObject({
+      status: 200,
+      body: { outcome: "assigned", served: { pack: "erp-retail", slug: "operate-erp/retail" } },
+    });
     expect(calls[0]?.args[1]).toEqual({ source: "operator", personId: OPERATOR, reason: "sold" });
     const refused = await call("platform.tenants.industry_pack.assign", {
       principal: principal("platform_admin"),
       params: { id: TENANT },
       parsedBody: { pack: "erp-construction", reason: "sold" },
     });
-    expect(refused).toMatchObject({ status: 409, body: { error: "industry_pack_replaces_held_records", held: { SalesOrder: 2 } } });
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: "industry_pack_replaces_held_records", held: { SalesOrder: 2 } },
+    });
   });
 
   // ADR-0547: a refusal carrying a cause (a withheld privilege) logs it under the request id the caller
@@ -183,8 +223,16 @@ describe("industry-pack routes", () => {
   it("refuses a malformed body, a non-uuid id and a credential naming no person", async () => {
     const { call } = await routes();
     const p = principal("platform_admin");
-    expect(await call("platform.tenants.industry_pack.assign", { principal: p, params: { id: TENANT }, parsedBody: { pack: "erp-retail" } })).toMatchObject({ status: 400 });
-    expect(await call("platform.tenants.industry_pack.get", { principal: p, params: { id: "nope" } })).toMatchObject({ status: 400 });
+    expect(
+      await call("platform.tenants.industry_pack.assign", {
+        principal: p,
+        params: { id: TENANT },
+        parsedBody: { pack: "erp-retail" },
+      }),
+    ).toMatchObject({ status: 400 });
+    expect(
+      await call("platform.tenants.industry_pack.get", { principal: p, params: { id: "nope" } }),
+    ).toMatchObject({ status: 400 });
     expect(
       await call("platform.tenants.industry_pack.remove", {
         principal: principal("platform_admin", "service_account"),
@@ -208,16 +256,23 @@ describe("industry-pack routes", () => {
         revision: 2,
       },
     });
-    expect(await call("admin.industry_pack.get", { principal: principal("platform_admin") })).toMatchObject({ status: 403 });
+    expect(
+      await call("admin.industry_pack.get", { principal: principal("platform_admin") }),
+    ).toMatchObject({ status: 403 });
     const own = await call("admin.industry_pack.get", { principal: principal("erp_admin") });
     expect(own).toMatchObject({
       status: 200,
       body: {
         assignment: { pack: "erp-retail", status: "lapsed", source: "billing" },
-        served: { pack: "erp-retail", readOnlyEntities: ["OrderLine", "Product", "SalesOrder", "Store"] },
+        served: {
+          pack: "erp-retail",
+          readOnlyEntities: ["OrderLine", "Product", "SalesOrder", "Store"],
+        },
       },
     });
-    expect((own as { body: { assignment: Record<string, unknown> } }).body.assignment).not.toHaveProperty("changedBy");
+    expect(
+      (own as { body: { assignment: Record<string, unknown> } }).body.assignment,
+    ).not.toHaveProperty("changedBy");
   });
 });
 
@@ -231,17 +286,34 @@ describe("applyLapsedPackGate", () => {
 
   it("refuses writes to the lapsed pack's entities and leaves reads and other entities alone", async () => {
     const registry = new HandlerRegistry();
-    for (const s of specs) registry.register(s.operationId, async () => ({ kind: "json", status: 200, body: { op: s.operationId } }));
-    const gated = applyLapsedPackGate(registry, specs, { entities: new Set(["Product"]), pack: "erp-retail" });
+    for (const s of specs)
+      registry.register(s.operationId, async () => ({
+        kind: "json",
+        status: 200,
+        body: { op: s.operationId },
+      }));
+    const gated = applyLapsedPackGate(registry, specs, {
+      entities: new Set(["Product"]),
+      pack: "erp-retail",
+    });
     expect([...gated].sort()).toEqual(["product.create", "product.transition.archive"]);
     const refused = await registry.resolve("product.create")?.({} as HandlerInput);
-    expect(refused).toMatchObject({ status: 409, body: { error: INDUSTRY_PACK_LAPSED_ERROR, entity: "Product", pack: "erp-retail" } });
-    expect(await registry.resolve("product.list")?.({} as HandlerInput)).toMatchObject({ status: 200 });
-    expect(await registry.resolve("account.create")?.({} as HandlerInput)).toMatchObject({ status: 200 });
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: INDUSTRY_PACK_LAPSED_ERROR, entity: "Product", pack: "erp-retail" },
+    });
+    expect(await registry.resolve("product.list")?.({} as HandlerInput)).toMatchObject({
+      status: 200,
+    });
+    expect(await registry.resolve("account.create")?.({} as HandlerInput)).toMatchObject({
+      status: 200,
+    });
   });
 
   it("wraps nothing when no entity is read-only", () => {
     const registry = new HandlerRegistry();
-    expect(applyLapsedPackGate(registry, specs, { entities: new Set(), pack: "erp-retail" }).size).toBe(0);
+    expect(
+      applyLapsedPackGate(registry, specs, { entities: new Set(), pack: "erp-retail" }).size,
+    ).toBe(0);
   });
 });

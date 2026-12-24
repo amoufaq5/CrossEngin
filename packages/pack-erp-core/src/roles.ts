@@ -12,8 +12,7 @@ export const ROLE_ADMIN: RoleDefinition = {
 export const ROLE_ACCOUNTANT: RoleDefinition = {
   name: "erp_accountant",
   label: { en: "Accountant", ar: "محاسب" },
-  description:
-    "Creates and sends invoices, marks them paid, reads accounts and contacts.",
+  description: "Creates and sends invoices, marks them paid, reads accounts and contacts.",
 };
 
 export const ROLE_VIEWER: RoleDefinition = {
@@ -61,7 +60,8 @@ export const ROLE_HR_MANAGER: RoleDefinition = {
 export const ROLE_SALES_MANAGER: RoleDefinition = {
   name: "sales_manager",
   label: { en: "Sales Manager", ar: "مدير المبيعات" },
-  description: "Owns the sales pipeline — leads, opportunities, quotes, sales orders, and shipments.",
+  description:
+    "Owns the sales pipeline — leads, opportunities, quotes, sales orders, and shipments.",
 };
 
 export const ROLE_SALES_REP: RoleDefinition = {

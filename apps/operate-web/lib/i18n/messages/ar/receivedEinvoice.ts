@@ -7,7 +7,8 @@ export const receivedEinvoice: TranslationOf<typeof en> = {
   "receivedEinvoice.title": "استلام فاتورة إلكترونية من مورّد",
   "receivedEinvoice.intro":
     "ارفع ملف الفاتورة الإلكترونية الذي أصدره المورّد (ملف XML سعودي من زاتكا، أو XML إماراتي بصيغة PINT AE، أو JSON مصري من منظومة الفاتورة الإلكترونية). يُفحص الملف، ثم يُسجَّل فاتورةَ مشتريات مسودة باسمك عند إرساله، وتُحفظ النسخة الأصلية مع الفاتورة.",
-  "receivedEinvoice.fileTooLarge": "هذا الملف أكبر من {v0} ميغابايت، وهو أكبر مما يمكن أن تكون عليه فاتورة إلكترونية.",
+  "receivedEinvoice.fileTooLarge":
+    "هذا الملف أكبر من {v0} ميغابايت، وهو أكبر مما يمكن أن تكون عليه فاتورة إلكترونية.",
   "receivedEinvoice.format": "الصيغة",
   "receivedEinvoice.formatZatca": "فاتورة إلكترونية سعودية (زاتكا)",
   "receivedEinvoice.formatPintAe": "فاتورة إلكترونية إماراتية (PINT AE)",
@@ -34,10 +35,12 @@ export const receivedEinvoice: TranslationOf<typeof en> = {
   "receivedEinvoice.outcomeNotApplicable": "لا ينطبق",
   "receivedEinvoice.outcomeNotChecked": "لم يُفحص",
   "receivedEinvoice.adjusts": "يعدّل هذا المستند الفاتورة {v0}.",
-  "receivedEinvoice.finerThanCurrency": "مبالغ بكسور أدق مما تُدفع به العملة، ولا تقرّبها فاتورة المشتريات بعيدًا عن الأصل الموقّع: {v0}. سجّل هذه الفاتورة يدويًا بالمبالغ المدفوعة.",
+  "receivedEinvoice.finerThanCurrency":
+    "مبالغ بكسور أدق مما تُدفع به العملة، ولا تقرّبها فاتورة المشتريات بعيدًا عن الأصل الموقّع: {v0}. سجّل هذه الفاتورة يدويًا بالمبالغ المدفوعة.",
   "receivedEinvoice.vendorMatched": "المورّد {v0} يحمل الرقم الضريبي لهذا المورّد.",
   "receivedEinvoice.vendorAmbiguous": "يطابق هذا المورّدَ {v0} من المورّدين؛ اختر واحدًا.",
-  "receivedEinvoice.vendorNew": "لا يحمل أي مورّد الرقم الضريبي لهذا المورّد ({v0}، {v1}). أضف المورّد أولًا ثم اختره.",
+  "receivedEinvoice.vendorNew":
+    "لا يحمل أي مورّد الرقم الضريبي لهذا المورّد ({v0}، {v1}). أضف المورّد أولًا ثم اختره.",
   "receivedEinvoice.vendorNotSearched": "لم يُبحث في المورّدين: {reason}.",
   "receivedEinvoice.dueDate": "تاريخ الاستحقاق (لا يذكره المستند)",
   "receivedEinvoice.lines": "الأسطر ({v0})",
@@ -49,7 +52,8 @@ export const receivedEinvoice: TranslationOf<typeof en> = {
   "receivedEinvoice.lineNone": "لا تطابق؛ اختر واحدًا أو اتركه فارغًا",
   "receivedEinvoice.lineNotSearched": "لم يُبحث",
   "receivedEinvoice.withheld": "لم تُملأ لأنه لا يحق لك ضبطها: {v0}",
-  "receivedEinvoice.fixedNote": "المبالغ والتواريخ والعملة وأوصاف الأسطر مأخوذة من الفاتورة الإلكترونية ولا يمكن تغييرها هنا.",
+  "receivedEinvoice.fixedNote":
+    "المبالغ والتواريخ والعملة وأوصاف الأسطر مأخوذة من الفاتورة الإلكترونية ولا يمكن تغييرها هنا.",
   "receivedEinvoice.submit": "تسجيلها فاتورةَ مشتريات مسودة",
   "receivedEinvoice.recorded": "سُجّلت فاتورةَ مشتريات مسودة.",
   "receivedEinvoice.openBill": "فتح الفاتورة",

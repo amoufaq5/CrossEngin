@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@crossengin/operate-runtime";
+import type {
+  UnusualEntriesReport,
+  UnusualEntriesScan,
+  UnusualFinding,
+} from "@crossengin/operate-runtime";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import {
   AUTOMATION_NOTICE_TEMPLATES,
@@ -60,7 +64,9 @@ describe("buildJobFailureDispatch", () => {
     expect(d.requestedBy).toBeNull();
     expect(d.audienceJson).toEqual({ kind: "tenant_admins", tenantId: TENANT });
     expect(d.idempotencyKey).toBe(jobFailureIdempotencyKey(RUN));
-    expect(d.correlationId).toBe(`erp-core-sales-order-to-invoice:payment_terms_unconfigured:${RUN}`);
+    expect(d.correlationId).toBe(
+      `erp-core-sales-order-to-invoice:payment_terms_unconfigured:${RUN}`,
+    );
   });
 
   it("is deterministic per run, so a second sweep is a no-op on the ledger's unique key", () => {
@@ -92,7 +98,9 @@ describe("findingsFingerprint", () => {
   it("changes when a finding is added or a record changes", () => {
     const base = findingsFingerprint([finding("dup", ["b1", "b2"])]);
     expect(findingsFingerprint([finding("dup", ["b1", "b3"])])).not.toBe(base);
-    expect(findingsFingerprint([finding("dup", ["b1", "b2"]), finding("over", ["i1"])])).not.toBe(base);
+    expect(findingsFingerprint([finding("dup", ["b1", "b2"]), finding("over", ["i1"])])).not.toBe(
+      base,
+    );
   });
 });
 
@@ -103,12 +111,15 @@ describe("buildUnusualEntriesDispatch", () => {
     expect(d.audienceJson).toEqual({ kind: "specific_user", userId: USER_A });
     expect(d.id).toMatch(DISPATCH_ID);
     expect(d.correlationId).toBe(`1:${findingsFingerprint(report.findings)}`);
-    expect(buildUnusualEntriesDispatch(TENANT, USER_B, report, NOW).idempotencyKey).not.toBe(d.idempotencyKey);
+    expect(buildUnusualEntriesDispatch(TENANT, USER_B, report, NOW).idempotencyKey).not.toBe(
+      d.idempotencyKey,
+    );
   });
 });
 
 describe("automationNoticeContent", () => {
-  const names = (id: string): string | null => (id === "erp-core-sales-order-to-invoice" ? "Sales order to invoice" : null);
+  const names = (id: string): string | null =>
+    id === "erp-core-sales-order-to-invoice" ? "Sales order to invoice" : null;
 
   it("reads its own job-failure correlation id back into a title, a remedy and a link", () => {
     const d = buildJobFailureDispatch(TENANT, run(), NOW);
@@ -131,12 +142,24 @@ describe("automationNoticeContent", () => {
   });
 
   it("reads a scan notice as a count and a link to the review page", () => {
-    const d = buildUnusualEntriesDispatch(TENANT, USER_A, { findings: [finding("a", ["1"]), finding("b", ["2"])] }, NOW);
+    const d = buildUnusualEntriesDispatch(
+      TENANT,
+      USER_A,
+      { findings: [finding("a", ["1"]), finding("b", ["2"])] },
+      NOW,
+    );
     const c = automationNoticeContent(d.templateId, d.correlationId, names);
     expect(c?.title).toBe("Unusual entries: 2 findings to review");
     expect(c?.href).toBe("/review");
-    const one = buildUnusualEntriesDispatch(TENANT, USER_A, { findings: [finding("a", ["1"])] }, NOW);
-    expect(automationNoticeContent(one.templateId, one.correlationId, names)?.title).toBe("Unusual entries: 1 finding to review");
+    const one = buildUnusualEntriesDispatch(
+      TENANT,
+      USER_A,
+      { findings: [finding("a", ["1"])] },
+      NOW,
+    );
+    expect(automationNoticeContent(one.templateId, one.correlationId, names)?.title).toBe(
+      "Unusual entries: 1 finding to review",
+    );
   });
 
   it("answers null for anything it did not write, rather than guessing", () => {
@@ -164,9 +187,12 @@ describe("automationNoticeContent", () => {
 
 describe("notifiedRolesWithoutInbox", () => {
   it("names each notified role the inbox does not grant, once", () => {
-    expect(notifiedRolesWithoutInbox(["erp_admin", "controller", "controller"], ["erp_admin", "platform_admin"])).toEqual([
-      "controller",
-    ]);
+    expect(
+      notifiedRolesWithoutInbox(
+        ["erp_admin", "controller", "controller"],
+        ["erp_admin", "platform_admin"],
+      ),
+    ).toEqual(["controller"]);
     expect(notifiedRolesWithoutInbox(["erp_admin"], ["erp_admin"])).toEqual([]);
     expect(notifiedRolesWithoutInbox(["x"], [])).toEqual(["x"]);
   });
@@ -176,12 +202,16 @@ describe("isUnusualEntriesScanHoursInRange", () => {
   it("admits 1..168 integers", () => {
     expect(isUnusualEntriesScanHoursInRange(1)).toBe(true);
     expect(isUnusualEntriesScanHoursInRange(168)).toBe(true);
-    for (const n of [0, 169, 1.5, Number.NaN]) expect(isUnusualEntriesScanHoursInRange(n)).toBe(false);
+    for (const n of [0, 169, 1.5, Number.NaN])
+      expect(isUnusualEntriesScanHoursInRange(n)).toBe(false);
   });
 });
 
 describe("PostgresFailedJobRunSource", () => {
-  function fakeConn(rows: readonly Record<string, unknown>[]): { conn: PgConnection; calls: { sql: string; params: readonly unknown[] }[] } {
+  function fakeConn(rows: readonly Record<string, unknown>[]): {
+    conn: PgConnection;
+    calls: { sql: string; params: readonly unknown[] }[];
+  } {
     const calls: { sql: string; params: readonly unknown[] }[] = [];
     const conn: PgConnection = {
       query: async <T>(sql: string, params: readonly unknown[] = []): Promise<PgQueryResult<T>> => {
@@ -189,7 +219,7 @@ describe("PostgresFailedJobRunSource", () => {
         if (sql.includes("set_config")) return { rows: [] as T[], rowCount: 1 };
         return { rows: rows as T[], rowCount: rows.length };
       },
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
       close: async () => undefined,
     } as unknown as PgConnection;
     return { conn, calls };
@@ -197,11 +227,27 @@ describe("PostgresFailedJobRunSource", () => {
 
   it("reads under the tenant's own context and excludes runs already announced", async () => {
     const { conn, calls } = fakeConn([
-      { run_id: RUN, job_id: "erp-core-x", status: "failed", code: "nothing_fulfilled", completed_at: new Date(NOW) },
+      {
+        run_id: RUN,
+        job_id: "erp-core-x",
+        status: "failed",
+        code: "nothing_fulfilled",
+        completed_at: new Date(NOW),
+      },
     ]);
-    const out = await new PostgresFailedJobRunSource(conn, () => undefined).unannounced(TENANT, NOW, 100);
+    const out = await new PostgresFailedJobRunSource(conn, () => undefined).unannounced(
+      TENANT,
+      NOW,
+      100,
+    );
     expect(out).toEqual([
-      { runId: RUN, jobId: "erp-core-x", status: "failed", code: "nothing_fulfilled", completedAt: NOW },
+      {
+        runId: RUN,
+        jobId: "erp-core-x",
+        status: "failed",
+        code: "nothing_fulfilled",
+        completedAt: NOW,
+      },
     ]);
     expect(calls[0]?.sql).toContain("set_config");
     const select = calls[1];
@@ -217,13 +263,17 @@ describe("PostgresFailedJobRunSource", () => {
       { run_id: USER_B, job_id: "j", status: "dead-lettered", code: null, completed_at: NOW },
     ]);
     const reported: (string | null)[] = [];
-    const out = await new PostgresFailedJobRunSource(conn, (r) => reported.push(r.identity)).unannounced(TENANT, NOW, 10);
+    const out = await new PostgresFailedJobRunSource(conn, (r) =>
+      reported.push(r.identity),
+    ).unannounced(TENANT, NOW, 10);
     expect(out.map((r) => r.runId)).toEqual([USER_B]);
     expect(reported).toEqual([RUN, USER_A]);
   });
 
   it("refuses an unsafe schema identifier", () => {
-    expect(() => new PostgresFailedJobRunSource(fakeConn([]).conn, () => undefined, "meta; drop")).toThrow(/schema/);
+    expect(
+      () => new PostgresFailedJobRunSource(fakeConn([]).conn, () => undefined, "meta; drop"),
+    ).toThrow(/schema/);
   });
 });
 
@@ -242,7 +292,11 @@ describe("AutomationNoticeScheduler", () => {
   const report = (findings: readonly UnusualFinding[]): UnusualEntriesReport =>
     ({ findings, complete: true }) as unknown as UnusualEntriesReport;
 
-  function plan(scan: UnusualEntriesScan, users: readonly string[], everyMs = 3_600_000): UnusualEntriesScanPlan {
+  function plan(
+    scan: UnusualEntriesScan,
+    users: readonly string[],
+    everyMs = 3_600_000,
+  ): UnusualEntriesScanPlan {
     return {
       resolve: async () => scan,
       actorRoles: ["erp_admin"],
@@ -439,7 +493,8 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
         everyMs: 60 * 60 * 1000,
         notifyRoles: [],
         recipients: { usersHolding: async () => [] },
-        onReport: (r) => reports.push(`${r.tenantId}:${r.examined.toString()}:${String(r.complete)}`),
+        onReport: (r) =>
+          reports.push(`${r.tenantId}:${r.examined.toString()}:${String(r.complete)}`),
       },
       onError: () => undefined,
     });
@@ -524,7 +579,10 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
         bundleEncryptionKeyFingerprint: null,
         deliveredAt: null,
       }) as never;
-    const holders = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+    const holders = [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ];
     const asked: string[][] = [];
     const s = new AutomationNoticeScheduler({
       tenants: { activeTenantIds: () => [] },
@@ -543,7 +601,10 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
       subjectAccessDeadlines: {
         tenants: { activeTenantIds: () => [TENANT] },
         source: {
-          unanswered: async () => ({ records: [request("2026-02-28T19:59:59.999Z")], unreadable: [] }),
+          unanswered: async () => ({
+            records: [request("2026-02-28T19:59:59.999Z")],
+            unreadable: [],
+          }),
           answeredLate: async () => ({ records: [], unreadable: [] }),
         },
         warningDays: 7,
@@ -581,13 +642,22 @@ describe("the access-request deadline sweep on the scheduler (ADR-0595)", () => 
 });
 
 describe("the billing band notice (ADR-0525)", () => {
-  const notice = { event: "moved_up" as const, module: "erp_core", itemId: "si_core", fromBand: "u10", toBand: "u25", users: 11 };
+  const notice = {
+    event: "moved_up" as const,
+    module: "erp_core",
+    itemId: "si_core",
+    fromBand: "u10",
+    toBand: "u25",
+    users: 11,
+  };
 
   it("goes to the company's administrators once per band reached", () => {
     const d = buildBillingBandDispatch(TENANT, notice, NOW);
     expect(d.audienceJson).toEqual({ kind: "tenant_admins", tenantId: TENANT });
     expect(d.idempotencyKey).toBe("automation.billing_band:si_core:moved_up:u25");
-    expect(buildBillingBandDispatch(TENANT, notice, "2026-12-20T00:00:00.000Z").idempotencyKey).toBe(d.idempotencyKey);
+    expect(
+      buildBillingBandDispatch(TENANT, notice, "2026-12-20T00:00:00.000Z").idempotencyKey,
+    ).toBe(d.idempotencyKey);
   });
 
   it("reads each event back into a title, a sentence and the billing page", () => {
@@ -597,17 +667,35 @@ describe("the billing band notice (ADR-0525)", () => {
     expect(c?.detail).toContain("11 active users");
     expect(c?.href).toBe("/admin/billing");
 
-    const quote = buildBillingBandDispatch(TENANT, { ...notice, event: "needs_quote", fromBand: "u200", toBand: "quoted", users: 240 }, NOW);
-    expect(automationNoticeContent(quote.templateId, quote.correlationId, () => null)?.detail).toContain("Nobody was refused");
+    const quote = buildBillingBandDispatch(
+      TENANT,
+      { ...notice, event: "needs_quote", fromBand: "u200", toBand: "quoted", users: 240 },
+      NOW,
+    );
+    expect(
+      automationNoticeContent(quote.templateId, quote.correlationId, () => null)?.detail,
+    ).toContain("Nobody was refused");
 
     const trial = buildBillingBandDispatch(TENANT, { ...notice, event: "over_trial_cap" }, NOW);
-    expect(automationNoticeContent(trial.templateId, trial.correlationId, () => null)?.title).toContain("trial");
+    expect(
+      automationNoticeContent(trial.templateId, trial.correlationId, () => null)?.title,
+    ).toContain("trial");
   });
 
   it("refuses a correlation id it did not write", () => {
-    expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:u25", () => null)).toBeNull();
-    expect(automationNoticeContent("automation.billing_band", "deleted:erp_core:u10:u25:11", () => null)).toBeNull();
-    expect(automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:huge:11", () => null)).toBeNull();
+    expect(
+      automationNoticeContent("automation.billing_band", "moved_up:erp_core:u10:u25", () => null),
+    ).toBeNull();
+    expect(
+      automationNoticeContent("automation.billing_band", "deleted:erp_core:u10:u25:11", () => null),
+    ).toBeNull();
+    expect(
+      automationNoticeContent(
+        "automation.billing_band",
+        "moved_up:erp_core:u10:huge:11",
+        () => null,
+      ),
+    ).toBeNull();
   });
 });
 
@@ -615,33 +703,78 @@ describe("the billing band notice (ADR-0525)", () => {
 describe("pharmacovigilance deadline notices", () => {
   const T = "11111111-1111-4111-8111-111111111111";
   it("tells the officers when a deadline is near, and the administrators too once it is missed", () => {
-    const soon = buildPvDeadlineDispatches(T, { stage: "due_soon", subject: "submission", subjectId: "s1", caseId: "c1", dueOn: "2026-03-02" }, NOW);
+    const soon = buildPvDeadlineDispatches(
+      T,
+      {
+        stage: "due_soon",
+        subject: "submission",
+        subjectId: "s1",
+        caseId: "c1",
+        dueOn: "2026-03-02",
+      },
+      NOW,
+    );
     expect(soon.map((d) => (d.audienceJson as { kind: string }).kind)).toEqual(["role_in_tenant"]);
-    expect(soon[0]?.audienceJson).toMatchObject({ roleSlug: "pharmacovigilance_officer", tenantId: T });
-    const late = buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-25" }, NOW);
-    expect(late.map((d) => (d.audienceJson as { kind: string }).kind)).toEqual(["role_in_tenant", "tenant_admins"]);
+    expect(soon[0]?.audienceJson).toMatchObject({
+      roleSlug: "pharmacovigilance_officer",
+      tenantId: T,
+    });
+    const late = buildPvDeadlineDispatches(
+      T,
+      { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-25" },
+      NOW,
+    );
+    expect(late.map((d) => (d.audienceJson as { kind: string }).kind)).toEqual([
+      "role_in_tenant",
+      "tenant_admins",
+    ]);
     expect(new Set(late.map((d) => d.idempotencyKey)).size).toBe(2);
     // A recomputed deadline is a new notice, not a duplicate the ledger swallows.
-    const moved = buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-26" }, NOW);
+    const moved = buildPvDeadlineDispatches(
+      T,
+      { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "2026-02-26" },
+      NOW,
+    );
     expect(moved[0]?.idempotencyKey).not.toBe(late[0]?.idempotencyKey);
   });
 
   it("refuses an id or date the grammar cannot carry", () => {
     expect(() =>
-      buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c:1", caseId: "c1", dueOn: "2026-02-25" }, NOW),
+      buildPvDeadlineDispatches(
+        T,
+        { stage: "overdue", subject: "case", subjectId: "c:1", caseId: "c1", dueOn: "2026-02-25" },
+        NOW,
+      ),
     ).toThrow();
     expect(() =>
-      buildPvDeadlineDispatches(T, { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "25/02/2026" }, NOW),
+      buildPvDeadlineDispatches(
+        T,
+        { stage: "overdue", subject: "case", subjectId: "c1", caseId: "c1", dueOn: "25/02/2026" },
+        NOW,
+      ),
     ).toThrow();
   });
 
   it("shows each stage and subject with a link to the case, and nothing it cannot parse", () => {
-    const show = (c: string) => automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.pvDeadline, c, () => null);
-    expect(show("overdue:submission:s1:c1:2026-02-25")).toMatchObject({ title: "Safety report submission is late", href: "/pharmacovigilance?case=c1" });
-    expect(show("due_soon:submission:s1:c1:2026-03-02")?.title).toBe("Safety report submission due soon");
-    expect(show("overdue:case:c1:c1:2026-02-25")?.detail).toContain("late report is still accepted");
+    const show = (c: string) =>
+      automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.pvDeadline, c, () => null);
+    expect(show("overdue:submission:s1:c1:2026-02-25")).toMatchObject({
+      title: "Safety report submission is late",
+      href: "/pharmacovigilance?case=c1",
+    });
+    expect(show("due_soon:submission:s1:c1:2026-03-02")?.title).toBe(
+      "Safety report submission due soon",
+    );
+    expect(show("overdue:case:c1:c1:2026-02-25")?.detail).toContain(
+      "late report is still accepted",
+    );
     expect(show("due_soon:case:c1:c1:2026-03-02")?.title).toContain("no submission planned");
-    for (const bad of ["late:case:c1:c1:2026-02-25", "overdue:case:c1:c1", "overdue:thing:c1:c1:2026-02-25", "overdue:case:c1:c1:tomorrow"]) {
+    for (const bad of [
+      "late:case:c1:c1:2026-02-25",
+      "overdue:case:c1:c1",
+      "overdue:thing:c1:c1:2026-02-25",
+      "overdue:case:c1:c1:tomorrow",
+    ]) {
       expect(show(bad)).toBeNull();
     }
   });

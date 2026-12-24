@@ -1,12 +1,19 @@
 import type { RoleName } from "@crossengin/auth";
 import type { Manifest } from "@crossengin/kernel/manifest";
-import { compileOperateServer, InMemoryEntityStore, type ReportSurface } from "@crossengin/operate-runtime";
+import {
+  compileOperateServer,
+  InMemoryEntityStore,
+  type ReportSurface,
+} from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import { BUILTIN_PACK_NAMES, loadBuiltinPack } from "./manifest-source.js";
 import { formatReportSurfaceSurvey, surveyReportSurfaces } from "./report-surface-survey.js";
 
-function surfacesOf(manifest: Manifest, financeRoles?: readonly RoleName[]): readonly ReportSurface[] {
+function surfacesOf(
+  manifest: Manifest,
+  financeRoles?: readonly RoleName[],
+): readonly ReportSurface[] {
   return compileOperateServer(manifest, {
     store: new InMemoryEntityStore(),
     principalRoles: () => ({ primaryRole: "erp_admin" }),
@@ -19,7 +26,11 @@ describe("surveyReportSurfaces — over the shipped erp-core", () => {
     const core = await loadBuiltinPack("erp-core");
     const survey = surveyReportSurfaces(surfacesOf(core), core);
     expect(survey.reports.map((r) => [r.operationId, r.reads, r.admittedRoles])).toEqual([
-      ["meta.aging.read", ["Invoice", "Bill", "Payment"], ["ap_clerk", "controller", "erp_accountant", "erp_admin"]],
+      [
+        "meta.aging.read",
+        ["Invoice", "Bill", "Payment"],
+        ["ap_clerk", "controller", "erp_accountant", "erp_admin"],
+      ],
       [
         "meta.whtReconciliation.read",
         ["Invoice", "WhtCertificate"],

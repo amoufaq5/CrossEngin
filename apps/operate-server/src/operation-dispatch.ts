@@ -59,13 +59,21 @@ export function buildOperationDispatcher(input: {
     async dispatch(req) {
       const spec = specs.get(req.operationId);
       const handler = spec === undefined ? null : input.handlers.resolve(spec.operationId);
-      if (spec === undefined || handler === null) return { kind: "not_served", operationId: req.operationId };
+      if (spec === undefined || handler === null)
+        return { kind: "not_served", operationId: req.operationId };
       const route = routeFromSpec(spec);
       const path = `/${route.pathSegments
-        .map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? (req.params[s.name] ?? "") : "*"))
+        .map((s) =>
+          s.kind === "literal"
+            ? s.value
+            : s.kind === "parameter"
+              ? (req.params[s.name] ?? "")
+              : "*",
+        )
         .join("/")}`;
       const query: Record<string, string | string[]> = {};
-      for (const [k, v] of Object.entries(req.query ?? {})) query[k] = typeof v === "string" ? v : [...v];
+      for (const [k, v] of Object.entries(req.query ?? {}))
+        query[k] = typeof v === "string" ? v : [...v];
       const request: IncomingRequest = {
         id: req.requestId,
         receivedAt: req.at.toISOString(),
@@ -103,12 +111,18 @@ export function buildOperationDispatcher(input: {
 }
 
 /** The code (`error`) and detail a handler's JSON refusal carries, read rather than served. */
-export function refusalOf(output: HandlerOutput): { readonly code: string; readonly detail: string | null } | null {
+export function refusalOf(
+  output: HandlerOutput,
+): { readonly code: string; readonly detail: string | null } | null {
   if (output.kind !== "json" || output.status < 400) return null;
   const body = output.body;
   const fallback = `http_${output.status.toString()}`;
   if (typeof body !== "object" || body === null) return { code: fallback, detail: null };
-  const b = body as { readonly error?: unknown; readonly detail?: unknown; readonly title?: unknown };
+  const b = body as {
+    readonly error?: unknown;
+    readonly detail?: unknown;
+    readonly title?: unknown;
+  };
   return {
     code: typeof b.error === "string" ? b.error : fallback,
     detail: typeof b.detail === "string" ? b.detail : typeof b.title === "string" ? b.title : null,

@@ -20,10 +20,20 @@ function handler() {
   }).fetch;
 }
 
-const PRODUCT = { sku: "SKU-1", name: "Milk", unit_price: 2, unit_cost: 1.1, status: "active", category: "grocery" };
+const PRODUCT = {
+  sku: "SKU-1",
+  name: "Milk",
+  unit_price: 2,
+  unit_cost: 1.1,
+  status: "active",
+  category: "grocery",
+};
 
 function getReq(path: string, key: string): Request {
-  return new Request(`https://api.example.com${path}`, { method: "GET", headers: { "x-api-key": key } });
+  return new Request(`https://api.example.com${path}`, {
+    method: "GET",
+    headers: { "x-api-key": key },
+  });
 }
 
 function postReq(path: string, key: string, body: unknown): Request {
@@ -164,7 +174,13 @@ describe("fetchToRaw", () => {
     const requestId = res.headers.get("x-request-id");
     expect(requestId).toMatch(/^req_/);
     expect(text).toContain(requestId);
-    expect(logged.some((line) => String(line[0]).includes(requestId ?? "?") && String(line[0]).includes("db-internal-host"))).toBe(true);
+    expect(
+      logged.some(
+        (line) =>
+          String(line[0]).includes(requestId ?? "?") &&
+          String(line[0]).includes("db-internal-host"),
+      ),
+    ).toBe(true);
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     // Reported once, by the read path, under the id it minted — the finalizer saw the id and did
     // not report it a second time.
@@ -206,12 +222,16 @@ describe("createFetchHandler — serving over the Fetch API", () => {
     // A 405 for an unknown method is answered by `dispatchUnguarded`, ahead of the gateway, so it
     // never passed the security-header stage — the outer finalizer is the only thing adding them.
     const fetch = handler();
-    const res = await fetch(new Request("https://api.example.com/v1/products", { method: "PROPFIND" }));
+    const res = await fetch(
+      new Request("https://api.example.com/v1/products", { method: "PROPFIND" }),
+    );
     expect(res.status).toBe(405);
     expect(res.headers.get("x-frame-options")).toBe("DENY");
     expect(res.headers.get("x-request-id")).toMatch(/^req_/);
     // On the registry's base, as the login's 405 already was (the review's finding).
-    expect(((await res.json()) as { type: string }).type).toBe("https://crossengin.io/errors/method-not-allowed");
+    expect(((await res.json()) as { type: string }).type).toBe(
+      "https://crossengin.io/errors/method-not-allowed",
+    );
   });
 
   it("401s an unknown API key (fail-closed)", async () => {
@@ -221,8 +241,20 @@ describe("createFetchHandler — serving over the Fetch API", () => {
 
   it("paginates with ?limit and an opaque cursor", async () => {
     const fetch = handler();
-    for (const p of [{ sku: "A", name: "Apple" }, { sku: "B", name: "Banana" }, { sku: "C", name: "Cherry" }]) {
-      await fetch(postReq("/v1/products", "key-manager", { ...p, unit_price: 1, unit_cost: 0.5, status: "active", category: "grocery" }));
+    for (const p of [
+      { sku: "A", name: "Apple" },
+      { sku: "B", name: "Banana" },
+      { sku: "C", name: "Cherry" },
+    ]) {
+      await fetch(
+        postReq("/v1/products", "key-manager", {
+          ...p,
+          unit_price: 1,
+          unit_cost: 0.5,
+          status: "active",
+          category: "grocery",
+        }),
+      );
     }
     const first = await fetch(getReq("/v1/products?limit=2", "key-manager"));
     const body = (await first.json()) as { data: unknown[]; page: { nextCursor: string | null } };

@@ -33,14 +33,23 @@ export function trackTraceEffect(
   service: TrackTraceService,
   currentTransaction: () => PgConnection | undefined,
 ): WriteEffect {
-  const effect = (aggregation: boolean): WriteEffect => async (input) => {
-    if (input.id === null) return;
-    const read = [...(await pharmaSupplyChainEvents(input)), ...(aggregation ? await pharmaAggregationEvents(input) : [])];
-    if (read.length === 0) return;
-    // A receipt carries the supplier's units it received and a dispatch the units loaded while still open
-    // (ADR-0549, ADR-0555), read in the same transaction, after the runtime's effects moved them.
-    const events = aggregation ? await withLogisticUnits(input.store, input.tenantId, read) : read;
-    await service.queue(input.tenantId, events, currentTransaction());
-  };
-  return manifestScopedEffect((manifest) => (pharmaSerialisationWired(manifest) ? effect(pharmaAggregationWired(manifest)) : null));
+  const effect =
+    (aggregation: boolean): WriteEffect =>
+    async (input) => {
+      if (input.id === null) return;
+      const read = [
+        ...(await pharmaSupplyChainEvents(input)),
+        ...(aggregation ? await pharmaAggregationEvents(input) : []),
+      ];
+      if (read.length === 0) return;
+      // A receipt carries the supplier's units it received and a dispatch the units loaded while still open
+      // (ADR-0549, ADR-0555), read in the same transaction, after the runtime's effects moved them.
+      const events = aggregation
+        ? await withLogisticUnits(input.store, input.tenantId, read)
+        : read;
+      await service.queue(input.tenantId, events, currentTransaction());
+    };
+  return manifestScopedEffect((manifest) =>
+    pharmaSerialisationWired(manifest) ? effect(pharmaAggregationWired(manifest)) : null,
+  );
 }

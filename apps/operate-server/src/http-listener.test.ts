@@ -51,9 +51,9 @@ describe("listener settings", () => {
   });
 
   it("refuses a headers timeout longer than the request timeout, which Node would accept", () => {
-    expect(() => resolveHttpListenerSettings({ headersTimeoutMs: 90_000, requestTimeoutMs: 60_000 })).toThrow(
-      /must not exceed/,
-    );
+    expect(() =>
+      resolveHttpListenerSettings({ headersTimeoutMs: 90_000, requestTimeoutMs: 60_000 }),
+    ).toThrow(/must not exceed/);
     expect(resolveHttpListenerSettings({ requestTimeoutMs: 60_000 }).requestTimeoutMs).toBe(60_000);
   });
 
@@ -63,7 +63,13 @@ describe("listener settings", () => {
     expect(server.keepAliveTimeout).toBe(125_000);
     expect(server.maxConnections).toBe(4_096);
     const line = formatHttpListenerSettings(DEFAULT_HTTP_LISTENER_SETTINGS);
-    for (const fragment of ["headers 60000", "request 300000", "keep-alive 125000", "max 4096", "grace 8000"]) {
+    for (const fragment of [
+      "headers 60000",
+      "request 300000",
+      "keep-alive 125000",
+      "max 4096",
+      "grace 8000",
+    ]) {
       expect(line).toContain(fragment);
     }
   });
@@ -72,8 +78,18 @@ describe("listener settings", () => {
 describe("connectionsCheckingIntervalFor", () => {
   it("keeps Node's 30 s sweep for the defaults and halves a short timeout", () => {
     expect(connectionsCheckingIntervalFor(DEFAULT_HTTP_LISTENER_SETTINGS)).toBe(30_000);
-    expect(connectionsCheckingIntervalFor({ ...DEFAULT_HTTP_LISTENER_SETTINGS, headersTimeoutMs: 2_000 })).toBe(1_000);
-    expect(connectionsCheckingIntervalFor({ ...DEFAULT_HTTP_LISTENER_SETTINGS, headersTimeoutMs: 1_000 })).toBe(1_000);
+    expect(
+      connectionsCheckingIntervalFor({
+        ...DEFAULT_HTTP_LISTENER_SETTINGS,
+        headersTimeoutMs: 2_000,
+      }),
+    ).toBe(1_000);
+    expect(
+      connectionsCheckingIntervalFor({
+        ...DEFAULT_HTTP_LISTENER_SETTINGS,
+        headersTimeoutMs: 1_000,
+      }),
+    ).toBe(1_000);
   });
 
   it("answers a stalled header within the timeout plus the sweep, not after Node's 30 s", async () => {

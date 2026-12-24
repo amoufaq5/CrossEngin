@@ -958,21 +958,27 @@ describe("emitAddColumnWithBackfill (ADR-0611)", () => {
     expect(sql).toContain(
       `ALTER TABLE "meta"."job_runs" ADD COLUMN IF NOT EXISTS "due_at" TIMESTAMPTZ CHECK (due_at > '1970-01-01');`,
     );
-    const copy = sql.indexOf(`UPDATE "meta"."job_runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;`);
+    const copy = sql.indexOf(
+      `UPDATE "meta"."job_runs" SET "due_at" = "started_at" WHERE "due_at" IS NULL;`,
+    );
     expect(copy).toBeGreaterThan(0);
     expect(sql.indexOf("SET DEFAULT now()")).toBeGreaterThan(copy);
     expect(sql.indexOf("SET NOT NULL")).toBeGreaterThan(sql.indexOf("SET DEFAULT now()"));
   });
 
   it("omits the default and NOT NULL when the column declares neither", () => {
-    const loose = emitAddColumnWithBackfill(table, { name: "due_at", type: "TIMESTAMPTZ" }, "started_at");
+    const loose = emitAddColumnWithBackfill(
+      table,
+      { name: "due_at", type: "TIMESTAMPTZ" },
+      "started_at",
+    );
     expect(loose).not.toContain("SET DEFAULT");
     expect(loose).not.toContain("SET NOT NULL");
   });
 
   it("leaves emission alone — backfillFrom is history, not DDL", () => {
     expect(emitCreateTable(table)).toContain(`"due_at" TIMESTAMPTZ NOT NULL DEFAULT now()`);
-    expect(emitCreateTable(table)).not.toContain("started_at\" =");
+    expect(emitCreateTable(table)).not.toContain('started_at" =');
   });
 });
 

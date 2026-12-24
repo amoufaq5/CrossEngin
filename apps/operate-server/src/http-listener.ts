@@ -48,13 +48,14 @@ interface SettingSpec {
   readonly max: number;
 }
 
-export const HTTP_LISTENER_SETTING_SPECS: { readonly [K in HttpListenerSettingKey]: SettingSpec } = {
-  headersTimeoutMs: { flag: "--http-headers-timeout-ms", min: 1_000, max: 600_000 },
-  requestTimeoutMs: { flag: "--http-request-timeout-ms", min: 1_000, max: 3_600_000 },
-  keepAliveTimeoutMs: { flag: "--http-keep-alive-timeout-ms", min: 1_000, max: 600_000 },
-  maxConnections: { flag: "--http-max-connections", min: 1, max: 1_000_000 },
-  shutdownGraceMs: { flag: "--shutdown-grace-ms", min: 0, max: 300_000 },
-};
+export const HTTP_LISTENER_SETTING_SPECS: { readonly [K in HttpListenerSettingKey]: SettingSpec } =
+  {
+    headersTimeoutMs: { flag: "--http-headers-timeout-ms", min: 1_000, max: 600_000 },
+    requestTimeoutMs: { flag: "--http-request-timeout-ms", min: 1_000, max: 3_600_000 },
+    keepAliveTimeoutMs: { flag: "--http-keep-alive-timeout-ms", min: 1_000, max: 600_000 },
+    maxConnections: { flag: "--http-max-connections", min: 1, max: 1_000_000 },
+    shutdownGraceMs: { flag: "--shutdown-grace-ms", min: 0, max: 300_000 },
+  };
 
 export function httpListenerSettingForFlag(flag: string): HttpListenerSettingKey | undefined {
   for (const [key, spec] of Object.entries(HTTP_LISTENER_SETTING_SPECS)) {
@@ -71,7 +72,9 @@ export function parseHttpListenerSetting(key: HttpListenerSettingKey, raw: strin
   }
   const value = Number(raw);
   if (value < spec.min || value > spec.max) {
-    throw new Error(`${spec.flag} must be between ${String(spec.min)} and ${String(spec.max)}, got ${raw}`);
+    throw new Error(
+      `${spec.flag} must be between ${String(spec.min)} and ${String(spec.max)}, got ${raw}`,
+    );
   }
   return value;
 }
@@ -110,7 +113,10 @@ export interface ListenerServerLike {
   closeAllConnections(): void;
 }
 
-export function applyHttpListenerSettings(server: ListenerServerLike, settings: HttpListenerSettings): void {
+export function applyHttpListenerSettings(
+  server: ListenerServerLike,
+  settings: HttpListenerSettings,
+): void {
   server.headersTimeout = settings.headersTimeoutMs;
   server.requestTimeout = settings.requestTimeoutMs;
   server.keepAliveTimeout = settings.keepAliveTimeoutMs;

@@ -71,7 +71,11 @@ export const CHAT_MESSAGE_MAX_CHARS = 4000;
 
 const BASE = "/api/v1/chat";
 
-async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(path, {
     method,
     headers:
@@ -89,7 +93,10 @@ async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string
 
 const enc = encodeURIComponent;
 
-export function fetchChannels(): Promise<{ channels: ChatChannel[]; publicChannels: ChatChannel[] }> {
+export function fetchChannels(): Promise<{
+  channels: ChatChannel[];
+  publicChannels: ChatChannel[];
+}> {
   return call("GET", `${BASE}/channels`);
 }
 
@@ -102,7 +109,10 @@ export function createChannel(input: {
   return call("POST", `${BASE}/channels`, input);
 }
 
-export function updateChannel(id: string, input: { name?: string; topic?: string | null }): Promise<{ channel: ChatChannel }> {
+export function updateChannel(
+  id: string,
+  input: { name?: string; topic?: string | null },
+): Promise<{ channel: ChatChannel }> {
   return call("PATCH", `${BASE}/channels/${enc(id)}`, input);
 }
 
@@ -145,11 +155,18 @@ export interface PostInput {
   readonly threadParentId?: string;
 }
 
-export function postMessage(channelId: string, input: PostInput): Promise<{ message: ChatMessage; notified: number }> {
+export function postMessage(
+  channelId: string,
+  input: PostInput,
+): Promise<{ message: ChatMessage; notified: number }> {
   return call("POST", `${BASE}/channels/${enc(channelId)}/messages`, input);
 }
 
-export function editMessage(messageId: string, body: string, mentions: readonly string[]): Promise<{ message: ChatMessage }> {
+export function editMessage(
+  messageId: string,
+  body: string,
+  mentions: readonly string[],
+): Promise<{ message: ChatMessage }> {
   return call("PATCH", `${BASE}/messages/${enc(messageId)}`, { body, mentions });
 }
 
@@ -161,11 +178,16 @@ export function markRead(channelId: string, seq?: number): Promise<{ lastReadSeq
   return call("POST", `${BASE}/channels/${enc(channelId)}/read`, seq === undefined ? {} : { seq });
 }
 
-export function fetchUnread(): Promise<{ total: number; channels: { channelId: string; unread: number }[] }> {
+export function fetchUnread(): Promise<{
+  total: number;
+  channels: { channelId: string; unread: number }[];
+}> {
   return call("GET", `${BASE}/unread`);
 }
 
-export function searchMessages(q: string): Promise<{ results: { message: ChatMessage; channel: ChatChannel }[] }> {
+export function searchMessages(
+  q: string,
+): Promise<{ results: { message: ChatMessage; channel: ChatChannel }[] }> {
   return call("GET", `${BASE}/search?q=${enc(q)}`);
 }
 
@@ -173,7 +195,10 @@ export function searchPeople(q: string): Promise<{ people: ChatPerson[] }> {
   return call("GET", `${BASE}/people${q === "" ? "" : `?q=${enc(q)}`}`);
 }
 
-export function recordDiscussion(entity: string, recordId: string): Promise<{ channel: ChatChannel | null }> {
+export function recordDiscussion(
+  entity: string,
+  recordId: string,
+): Promise<{ channel: ChatChannel | null }> {
   return call("GET", `${BASE}/records/${enc(entity)}/${enc(recordId)}`);
 }
 
@@ -197,7 +222,10 @@ export function personLabel(p: ChatPerson): string {
  * replaced by its newer version (an edit, a delete, a reply count), a new one is added, and the list
  * stays in posting order.
  */
-export function mergeMessages(current: readonly ChatMessage[], incoming: readonly ChatMessage[]): ChatMessage[] {
+export function mergeMessages(
+  current: readonly ChatMessage[],
+  incoming: readonly ChatMessage[],
+): ChatMessage[] {
   const byId = new Map(current.map((m) => [m.id, m] as const));
   for (const m of incoming) {
     const existing = byId.get(m.id);
@@ -207,7 +235,10 @@ export function mergeMessages(current: readonly ChatMessage[], incoming: readonl
 }
 
 /** The `@term` being typed just before the caret, or `null` when the caret is not in one. */
-export function mentionAt(text: string, caret: number): { readonly start: number; readonly term: string } | null {
+export function mentionAt(
+  text: string,
+  caret: number,
+): { readonly start: number; readonly term: string } | null {
   const before = text.slice(0, caret);
   const at = before.lastIndexOf("@");
   if (at < 0) return null;
@@ -225,7 +256,10 @@ export function applyMention(
   label: string,
 ): { readonly text: string; readonly caret: number } {
   const inserted = `@${label} `;
-  return { text: text.slice(0, start) + inserted + text.slice(caret), caret: start + inserted.length };
+  return {
+    text: text.slice(0, start) + inserted + text.slice(caret),
+    caret: start + inserted.length,
+  };
 }
 
 /**

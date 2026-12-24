@@ -73,10 +73,12 @@ function reservingStore(
     findByEmail: async () => ({
       ...record,
       failedAttempts: state.count,
-      lockedUntil: state.lockedUntilMs === null ? null : new Date(state.lockedUntilMs).toISOString(),
+      lockedUntil:
+        state.lockedUntilMs === null ? null : new Date(state.lockedUntilMs).toISOString(),
     }),
     reserveAttempt: async (_u: string, attempts: number, seconds: number) => {
-      if (state.lockedUntilMs !== null && state.lockedUntilMs > clock.ms) return { reserved: false };
+      if (state.lockedUntilMs !== null && state.lockedUntilMs > clock.ms)
+        return { reserved: false };
       state.count = state.lockedUntilMs === null ? state.count + 1 : 1;
       state.lockedUntilMs = state.count >= attempts ? clock.ms + seconds * 1000 : null;
       return { reserved: true, failedAttempts: state.count, lockedUntil: null };
@@ -310,7 +312,10 @@ describe("verifyLogin", () => {
       refusal: "tenant_unknown",
     });
     expect(
-      await run({ tenant: { tenantId: TENANT, status: "suspended" }, record: await activeRecord() }),
+      await run({
+        tenant: { tenantId: TENANT, status: "suspended" },
+        record: await activeRecord(),
+      }),
     ).toMatchObject({ refusal: "tenant_blocks_access" });
   });
 
@@ -376,8 +381,16 @@ describe("verifyLogin", () => {
       // `credential_unreadable`, both causes. The first is a shape the parse has always refused
       // (N is not a power of two); the second is one ADR-0398 added to that arm, which is why the
       // oracle had to close in the same change rather than be left wider than it was found.
-      { record: await activeRecord({ credentialHash: `scrypt$1000$8$1$${"a".repeat(32)}$${"b".repeat(128)}` }) },
-      { record: await activeRecord({ credentialHash: `scrypt$32768$8$512$${"a".repeat(32)}$${"b".repeat(128)}` }) },
+      {
+        record: await activeRecord({
+          credentialHash: `scrypt$1000$8$1$${"a".repeat(32)}$${"b".repeat(128)}`,
+        }),
+      },
+      {
+        record: await activeRecord({
+          credentialHash: `scrypt$32768$8$512$${"a".repeat(32)}$${"b".repeat(128)}`,
+        }),
+      },
       // Locked by a concurrent attempt between the read and the reservation.
       { record: await activeRecord(), reserve: false },
     ];
@@ -391,8 +404,10 @@ describe("verifyLogin", () => {
       const t = process.hrtime.bigint();
       await run(state);
       const ms = Number(process.hrtime.bigint() - t) / 1e6;
-      expect(ms, `case ${i.toString()} answered in ${ms.toFixed(2)}ms vs ${verifyMs.toFixed(2)}ms`)
-        .toBeGreaterThan(verifyMs / 10);
+      expect(
+        ms,
+        `case ${i.toString()} answered in ${ms.toFixed(2)}ms vs ${verifyMs.toFixed(2)}ms`,
+      ).toBeGreaterThan(verifyMs / 10);
     }
   });
 
@@ -423,7 +438,11 @@ describe("verifyLogin", () => {
     it("is never taken for an unreadable hash, a locked account or an unknown user", async () => {
       for (const state of [
         { record: await activeRecord({ credentialHash: "a".repeat(64) }) },
-        { record: await activeRecord({ lockedUntil: new Date(NOW.getTime() + 60_000).toISOString() }) },
+        {
+          record: await activeRecord({
+            lockedUntil: new Date(NOW.getTime() + 60_000).toISOString(),
+          }),
+        },
         { record: null },
         { record: await activeRecord({ status: "suspended" }) },
       ] as const) {
@@ -556,7 +575,12 @@ describe("buildAuthTokenInterceptor", () => {
       }),
       mint: () => minted,
       onSuccess: async () => undefined,
-      admission: new LoginAdmission({ concurrency: 4, queue: 4, perAccount: 4, retryAfterSeconds: 1 }),
+      admission: new LoginAdmission({
+        concurrency: 4,
+        queue: 4,
+        perAccount: 4,
+        retryAfterSeconds: 1,
+      }),
       audit: null,
       ...over,
     });
@@ -683,11 +707,15 @@ describe("buildAuthTokenInterceptor", () => {
     const shedSeen: string[] = [];
     const icpt = interceptor({
       verify,
-      admission: new LoginAdmission({ concurrency: 1, queue: 1, perAccount: 2, retryAfterSeconds: 3 }),
+      admission: new LoginAdmission({
+        concurrency: 1,
+        queue: 1,
+        perAccount: 2,
+        retryAfterSeconds: 3,
+      }),
       onShed: (r) => shedSeen.push(r),
     });
-    const send = (email: string) =>
-      icpt(req, body({ tenant: "acme", email, password: "x" }));
+    const send = (email: string) => icpt(req, body({ tenant: "acme", email, password: "x" }));
     const running = send("one@b.test");
     const queued = send("two@b.test");
     const shedRes = await send("three@b.test");
@@ -713,10 +741,18 @@ describe("buildAuthTokenInterceptor", () => {
     });
     const icpt = interceptor({
       verify,
-      admission: new LoginAdmission({ concurrency: 8, queue: 8, perAccount: 1, retryAfterSeconds: 1 }),
+      admission: new LoginAdmission({
+        concurrency: 8,
+        queue: 8,
+        perAccount: 1,
+        retryAfterSeconds: 1,
+      }),
     });
     const first = icpt(req, body({ tenant: "acme", email: "Ann@Example.test", password: "x" }));
-    const second = await icpt(req, body({ tenant: "acme", email: " ann@example.TEST ", password: "x" }));
+    const second = await icpt(
+      req,
+      body({ tenant: "acme", email: " ann@example.TEST ", password: "x" }),
+    );
     expect(second?.status).toBe(429);
     expect(second?.headers["retry-after"]).toBe("1");
     const other = icpt(req, body({ tenant: "acme", email: "bob@example.test", password: "x" }));
@@ -727,20 +763,34 @@ describe("buildAuthTokenInterceptor", () => {
   });
 
   it("gives the slot back when verify throws", async () => {
-    const admission = new LoginAdmission({ concurrency: 1, queue: 0, perAccount: 1, retryAfterSeconds: 1 });
+    const admission = new LoginAdmission({
+      concurrency: 1,
+      queue: 0,
+      perAccount: 1,
+      retryAfterSeconds: 1,
+    });
     const icpt = interceptor({
       admission,
       verify: async () => {
         throw new Error("db down");
       },
     });
-    expect((await icpt(req, body({ tenant: "acme", email: "a@b.test", password: "x" })))?.status).toBe(503);
+    expect(
+      (await icpt(req, body({ tenant: "acme", email: "a@b.test", password: "x" })))?.status,
+    ).toBe(503);
     expect(admission.snapshot()).toEqual({ active: 0, queued: 0 });
-    expect((await icpt(req, body({ tenant: "acme", email: "a@b.test", password: "x" })))?.status).toBe(503);
+    expect(
+      (await icpt(req, body({ tenant: "acme", email: "a@b.test", password: "x" })))?.status,
+    ).toBe(503);
   });
 
   it("does not admit a malformed body at all", async () => {
-    const admission = new LoginAdmission({ concurrency: 1, queue: 0, perAccount: 1, retryAfterSeconds: 1 });
+    const admission = new LoginAdmission({
+      concurrency: 1,
+      queue: 0,
+      perAccount: 1,
+      retryAfterSeconds: 1,
+    });
     const enter = vi.spyOn(admission, "enter");
     expect((await interceptor({ admission })(req, body({ tenant: "acme" })))?.status).toBe(400);
     expect(enter).not.toHaveBeenCalled();
@@ -760,7 +810,10 @@ describe("buildAuthTokenInterceptor", () => {
     expect(text).not.toContain("Required");
     expect(text).not.toContain("issues");
     // And the same body for two different malformations, so neither can be told from the other.
-    const other = await interceptor()(req, body({ tenant: "a", email: "b@c.test", password: "x".repeat(2000) }));
+    const other = await interceptor()(
+      req,
+      body({ tenant: "a", email: "b@c.test", password: "x".repeat(2000) }),
+    );
     expect(new TextDecoder().decode(other?.body ?? new Uint8Array())).toBe(text);
   });
 
@@ -799,7 +852,11 @@ describe("buildAuthTokenInterceptor", () => {
       },
     })(req, body({ tenant: "acme", email: "a@b.test", password: "correct horse" }));
     expect(res?.status).toBe(200);
-    expect(succeeded).toHaveBeenCalledWith({ userId: USER, tenantId: TENANT, roles: ["erp_admin"] });
+    expect(succeeded).toHaveBeenCalledWith({
+      userId: USER,
+      tenantId: TENANT,
+      roles: ["erp_admin"],
+    });
     expect(order).toEqual(["audit", "onSuccess"]);
     expect(JSON.stringify(succeeded.mock.calls)).not.toContain("correct horse");
   });
@@ -854,7 +911,12 @@ describe("buildAuthTokenInterceptor", () => {
     const failed = vi.fn(async () => undefined);
     for (const refusal of ["user_unknown", "account_locked", "tenant_unknown"] as const) {
       await interceptor({
-        verify: async () => ({ ok: false, refusal, userId: refusal === "account_locked" ? USER : null, detail: "d" }),
+        verify: async () => ({
+          ok: false,
+          refusal,
+          userId: refusal === "account_locked" ? USER : null,
+          detail: "d",
+        }),
         audit: { succeeded: vi.fn(), failed },
       })(req, body({ tenant: "acme", email: "a@b.test", password: "nope" }));
     }

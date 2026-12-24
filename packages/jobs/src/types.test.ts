@@ -383,9 +383,15 @@ describe("JobTriggerSchema refuses a schedule it cannot serve", () => {
   });
 
   it("leaves every other trigger kind untouched", () => {
-    expect(JobTriggerSchema.safeParse({ kind: "event", eventName: "invoice.posted" }).success).toBe(true);
-    expect(JobTriggerSchema.safeParse({ kind: "userInvoked", action: "recalc" }).success).toBe(true);
-    expect(JobTriggerSchema.safeParse({ kind: "cdc", table: "t", operation: "any" }).success).toBe(true);
+    expect(JobTriggerSchema.safeParse({ kind: "event", eventName: "invoice.posted" }).success).toBe(
+      true,
+    );
+    expect(JobTriggerSchema.safeParse({ kind: "userInvoked", action: "recalc" }).success).toBe(
+      true,
+    );
+    expect(JobTriggerSchema.safeParse({ kind: "cdc", table: "t", operation: "any" }).success).toBe(
+      true,
+    );
   });
 
   it("keeps the discriminated union's narrowing, which a ZodEffects member would have destroyed", () => {

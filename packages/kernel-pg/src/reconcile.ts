@@ -576,18 +576,18 @@ function planTable(
   planForeignKeyDrops(table, tableDiff, retypedColumns, options, steps, unreconciled);
 
   for (const delta of tableDiff.changedColumns) {
-    planChangedColumn(table, delta, columns.get(delta.column), steps, unreconciled, rowCount, probe);
+    planChangedColumn(
+      table,
+      delta,
+      columns.get(delta.column),
+      steps,
+      unreconciled,
+      rowCount,
+      probe,
+    );
   }
 
-  planForeignKeyAdds(
-    table,
-    tableDiff,
-    columns,
-    refusedColumns,
-    addedColumns,
-    steps,
-    unreconciled,
-  );
+  planForeignKeyAdds(table, tableDiff, columns, refusedColumns, addedColumns, steps, unreconciled);
   // After the column additions, so a table-level constraint over a column this plan is adding is
   // created once the column exists. Nothing `ADD COLUMN` writes can be a table-level constraint —
   // `emitColumn` has no spelling for one — so there is nothing to subsume here.
@@ -618,7 +618,8 @@ function planTable(
   for (const name of tableDiff.addedIndexes) {
     const idx = declaredIndexes.get(name);
     if (idx !== undefined) {
-      if (refuseIfBlocked(table, "index", name, idx.columns, refusedColumns, unreconciled)) continue;
+      if (refuseIfBlocked(table, "index", name, idx.columns, refusedColumns, unreconciled))
+        continue;
       const plain = emitIndex(table, idx);
       steps.push({
         kind: "create_index",
@@ -688,7 +689,9 @@ function planTable(
       // it"), breaking the plan's one invariant. Measured against a live cluster.
       const declared = declaredIndexes.get(delta.name);
       if (declared === undefined) continue;
-      if (refuseIfBlocked(table, "index", delta.name, declared.columns, refusedColumns, unreconciled)) {
+      if (
+        refuseIfBlocked(table, "index", delta.name, declared.columns, refusedColumns, unreconciled)
+      ) {
         continue;
       }
       steps.push({
@@ -808,8 +811,7 @@ function planTable(
     });
   }
   for (const removed of tableDiff.removedConstraints) {
-    const over =
-      removed.columns.length > 0 ? ` over (${removed.columns.join(", ")})` : "";
+    const over = removed.columns.length > 0 ? ` over (${removed.columns.join(", ")})` : "";
     unreconciled.push({
       reason: "constraint_removed",
       table: table.name,
@@ -846,12 +848,14 @@ function backfillSourceProblem(
   if (from === col.name) return "a column cannot be filled from itself";
   const source = columns.get(from);
   if (source === undefined) return `the catalog declares no column '${from}' on this table`;
-  if (addedColumns.includes(from)) return `'${from}' is being added by this same plan, so it holds nothing to copy`;
+  if (addedColumns.includes(from))
+    return `'${from}' is being added by this same plan, so it holds nothing to copy`;
   if (source.type.toUpperCase() !== col.type.toUpperCase()) {
     return `'${from}' is ${source.type} and '${col.name}' is ${col.type}, so the copy would be a cast the catalog does not declare`;
   }
   const liveNullable =
-    tableDiff.changedColumns.find((d) => d.column === from)?.live.nullable ?? source.notNull !== true;
+    tableDiff.changedColumns.find((d) => d.column === from)?.live.nullable ??
+    source.notNull !== true;
   if (col.notNull === true && liveNullable) {
     return `'${from}' is nullable and '${col.name}' is NOT NULL, so a row whose source is NULL could not be filled`;
   }
@@ -934,9 +938,7 @@ function planTableConstraints(
   steps: ReconcileStep[],
   unreconciled: UnreconciledItem[],
 ): void {
-  const declared = new Map(
-    (table.constraints ?? []).map((c) => [c.name, c] as const),
-  );
+  const declared = new Map((table.constraints ?? []).map((c) => [c.name, c] as const));
   const changed = new Map(tableDiff.changedConstraints.map((c) => [c.name, c] as const));
 
   type Pending = { readonly constraint: TableConstraint; readonly replacing: boolean };
@@ -1371,9 +1373,7 @@ function manualConstraintSql(
   replacing: boolean,
 ): string {
   const fq = quoted(table.schema, table.name);
-  const drop = replacing
-    ? `ALTER TABLE ${fq} DROP CONSTRAINT "${constraint.name}";\n`
-    : "";
+  const drop = replacing ? `ALTER TABLE ${fq} DROP CONSTRAINT "${constraint.name}";\n` : "";
   const violators =
     constraint.kind === "check"
       ? `-- rows that would refuse it:\n-- SELECT * FROM ${fq} WHERE NOT (${constraint.expression});\n`
@@ -1383,9 +1383,7 @@ function manualConstraintSql(
         : `-- rows that would refuse it: duplicates over (${constraint.columns.join(", ")}).\n`;
   // One transaction, for `manualColumnCheckSql`'s measured reason: pasted unwrapped, the DROP
   // succeeds and the ADD fails, which leaves the table with no rule at all.
-  return (
-    `${violators}BEGIN;\n${drop}ALTER TABLE ${fq} ADD ${emitTableConstraint(constraint)};\nCOMMIT;`
-  );
+  return `${violators}BEGIN;\n${drop}ALTER TABLE ${fq} ADD ${emitTableConstraint(constraint)};\nCOMMIT;`;
 }
 
 /**
@@ -1649,9 +1647,7 @@ function refuseIfBlocked(
   return true;
 }
 
-function uniqueConstraintColumns(
-  table: TableDefinition,
-): ReadonlyMap<string, readonly string[]> {
+function uniqueConstraintColumns(table: TableDefinition): ReadonlyMap<string, readonly string[]> {
   const out = new Map<string, readonly string[]>();
   // Both spellings of the same object — see `declaredUniqueConstraints`. A `kind: "unique"` table
   // constraint is repaired through `ADD CONSTRAINT … UNIQUE` like any other, not through the guarded
@@ -1692,7 +1688,10 @@ export function driftExitCode(
  * it, ADR-0363) the usual cause here is transient and a re-run is the remedy.
  */
 export function applyExitCode(
-  report: { readonly preconditions: Pick<ApplyReport["preconditions"], "ok">; readonly failed: number },
+  report: {
+    readonly preconditions: Pick<ApplyReport["preconditions"], "ok">;
+    readonly failed: number;
+  },
   uncompared: readonly UncomparedExpression[],
 ): 0 | 1 {
   if (!report.preconditions.ok || report.failed > 0) return 1;
@@ -1700,7 +1699,9 @@ export function applyExitCode(
 }
 
 /** The line `apply` prints after its report when it exits 1 for `applyExitCode`'s second reason. */
-export function formatUncomparedApplyOutcome(uncompared: readonly UncomparedExpression[]): string | null {
+export function formatUncomparedApplyOutcome(
+  uncompared: readonly UncomparedExpression[],
+): string | null {
   if (uncompared.length === 0) return null;
   return (
     `  ${String(uncompared.length)} declared expression(s) were not compared, so any change to them ` +
@@ -1983,12 +1984,24 @@ async function proveWidenings(
   for (const m of diff.modifiedTables) {
     const table = byName.get(m.table);
     if (table === undefined) continue;
-    const subjects: { readonly subject: WideningProofSubject; readonly target: string; readonly expression: string }[] = [];
+    const subjects: {
+      readonly subject: WideningProofSubject;
+      readonly target: string;
+      readonly expression: string;
+    }[] = [];
     for (const missing of m.missingColumnChecks) {
-      subjects.push({ subject: "column_check", target: missing.column, expression: missing.expression });
+      subjects.push({
+        subject: "column_check",
+        target: missing.column,
+        expression: missing.expression,
+      });
     }
     for (const delta of m.changedColumnChecks) {
-      subjects.push({ subject: "column_check", target: delta.column, expression: delta.expression });
+      subjects.push({
+        subject: "column_check",
+        target: delta.column,
+        expression: delta.expression,
+      });
     }
     // Table-level CHECKs only, matching the one kind `planTableConstraints` routes to the proof.
     const declared = new Map((table.constraints ?? []).map((c) => [c.name, c] as const));

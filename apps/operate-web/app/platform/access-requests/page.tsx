@@ -34,11 +34,9 @@ const SLUG_RE = /^[a-z][a-z0-9-]{1,48}$/;
 const CURRENCY_RE = /^[A-Z]{3}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const PASSWORD_HANDOVER =
-  tr("platformAccessRequests.passwordShownOnceSendCustomer");
+const PASSWORD_HANDOVER = tr("platformAccessRequests.passwordShownOnceSendCustomer");
 
-const ATTACH_OWNER_WARNING =
-  tr("platformAccessRequests.onlyAttachIfYouHave");
+const ATTACH_OWNER_WARNING = tr("platformAccessRequests.onlyAttachIfYouHave");
 
 /**
  * One sentence per approval refusal, keyed on the server's `error` code. A code this table does not
@@ -46,12 +44,11 @@ const ATTACH_OWNER_WARNING =
  * from being reported as an outage.
  */
 function describeApproveFailure(e: unknown): string {
-  if (!(e instanceof PlatformError)) return tr("platformAccessRequests.approvalFailed", { v0: requestFailureSentence(e) });
+  if (!(e instanceof PlatformError))
+    return tr("platformAccessRequests.approvalFailed", { v0: requestFailureSentence(e) });
   switch (e.code) {
     case "forbidden":
-      return (
-        tr("platformAccessRequests.approvingNeedsThreeGrantsOnce")
-      );
+      return tr("platformAccessRequests.approvingNeedsThreeGrantsOnce");
     case "access_request_not_found":
       return tr("platformAccessRequests.requestNoLongerExistsMay");
     case "not_pending":
@@ -110,7 +107,9 @@ function sinceNow(iso: string, now: number): number | null {
 /** `formatAge` answers "just now" under a minute, which " ago" would turn into "just now ago". */
 function askedAgo(ms: number | null): string {
   const age = formatAge(ms);
-  return age === tr("format.justNow") || age === "—" ? age : tr("platformAccessRequests.ago", { age });
+  return age === tr("format.justNow") || age === "—"
+    ? age
+    : tr("platformAccessRequests.ago", { age });
 }
 
 function untilNow(iso: string, now: number): number | null {
@@ -129,9 +128,10 @@ export default function AccessRequestsPage(): ReactElement {
   const [approving, setApproving] = useState<AccessRequest | null>(null);
   const [rejecting, setRejecting] = useState<AccessRequest | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [approved, setApproved] = useState<{ result: ApproveAccessRequestResult; password: string | null } | null>(
-    null,
-  );
+  const [approved, setApproved] = useState<{
+    result: ApproveAccessRequestResult;
+    password: string | null;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -194,10 +194,15 @@ export default function AccessRequestsPage(): ReactElement {
 
   return (
     <>
-      <Topbar title={tr("common.accessRequests")} subtitle={tr("platformAccessRequests.workspacesCustomersHaveAskedSuper")} />
+      <Topbar
+        title={tr("common.accessRequests")}
+        subtitle={tr("platformAccessRequests.workspacesCustomersHaveAskedSuper")}
+      />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
+          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">
+            {tr("common.platform")}
+          </Link>
         </div>
 
         {approved !== null && (
@@ -214,7 +219,9 @@ export default function AccessRequestsPage(): ReactElement {
             <button
               onClick={() => setNotice(null)}
               className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-            >{tr("common.dismiss")}</button>
+            >
+              {tr("common.dismiss")}
+            </button>
           </div>
         )}
 
@@ -231,7 +238,9 @@ export default function AccessRequestsPage(): ReactElement {
                 aria-selected={status === s}
                 onClick={() => setStatus(s)}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
-                  status === s ? "bg-brand text-white" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+                  status === s
+                    ? "bg-brand text-white"
+                    : "text-ink-muted hover:bg-surface-soft hover:text-ink"
                 }`}
               >
                 {codeLabel(s)}
@@ -242,7 +251,9 @@ export default function AccessRequestsPage(): ReactElement {
           <button
             onClick={refresh}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >{tr("common.refresh")}</button>
+          >
+            {tr("common.refresh")}
+          </button>
           {status === "pending" && (
             <button
               onClick={() => setBulkOpen((o) => !o)}
@@ -273,9 +284,13 @@ export default function AccessRequestsPage(): ReactElement {
         )}
 
         <div className="space-y-3">
-          {busy && rows.length === 0 && <p className="py-8 text-center text-sm text-ink-faint">{tr("common.loading")}</p>}
+          {busy && rows.length === 0 && (
+            <p className="py-8 text-center text-sm text-ink-faint">{tr("common.loading")}</p>
+          )}
           {!busy && rows.length === 0 && error === null && (
-            <p className="py-10 text-center text-sm text-ink-faint">{trn("platformAccessRequests.noRequests", { status })}</p>
+            <p className="py-10 text-center text-sm text-ink-faint">
+              {trn("platformAccessRequests.noRequests", { status })}
+            </p>
           )}
           {rows.map((r) => (
             <div key={r.id} className="card p-4">
@@ -288,22 +303,48 @@ export default function AccessRequestsPage(): ReactElement {
                   <p className="mt-1 text-sm text-ink-muted">
                     {r.contactName} · <span className="font-mono">{r.email}</span>
                   </p>
-                  <p className="mt-1 text-xs text-ink-faint">{trn("platformAccessRequests.slugTermsVAsked", { span: <span className="font-mono">{r.requestedSlug ?? tr("platformAccessRequests.noneRequested")}</span>, termsVersion: r.termsVersion, v0: askedAgo(sinceNow(r.createdAt, now)), v1: r.status === "pending" && <ExpiresIn expiresAt={r.expiresAt} now={now} /> })}</p>
+                  <p className="mt-1 text-xs text-ink-faint">
+                    {trn("platformAccessRequests.slugTermsVAsked", {
+                      span: (
+                        <span className="font-mono">
+                          {r.requestedSlug ?? tr("platformAccessRequests.noneRequested")}
+                        </span>
+                      ),
+                      termsVersion: r.termsVersion,
+                      v0: askedAgo(sinceNow(r.createdAt, now)),
+                      v1: r.status === "pending" && <ExpiresIn expiresAt={r.expiresAt} now={now} />,
+                    })}
+                  </p>
                   {r.message !== null && (
                     <p className="mt-2 whitespace-pre-wrap rounded-lg bg-surface-soft px-3 py-2 text-sm text-ink">
                       {r.message}
                     </p>
                   )}
                   {r.status !== "pending" && (
-                    <p className="mt-2 text-xs text-ink-faint">{trn("platformAccessRequests.decided", { v0: formatCell(r.decidedAt, "date"), v1: r.decisionReason !== null && <>{trn("platformAccessRequests.reason2", { decisionReason: r.decisionReason })}</>, v2: r.approvedTenantId !== null && (
-                        <>
-                          {" "}·{" "}
-                          <Link
-                            href={`/platform/${encodeURIComponent(r.approvedTenantId)}`}
-                            className="font-medium text-brand-600 hover:text-brand-700"
-                          >{tr("platformAccessRequests.openWorkspace2")}</Link>
-                        </>
-                      ) })}</p>
+                    <p className="mt-2 text-xs text-ink-faint">
+                      {trn("platformAccessRequests.decided", {
+                        v0: formatCell(r.decidedAt, "date"),
+                        v1: r.decisionReason !== null && (
+                          <>
+                            {trn("platformAccessRequests.reason2", {
+                              decisionReason: r.decisionReason,
+                            })}
+                          </>
+                        ),
+                        v2: r.approvedTenantId !== null && (
+                          <>
+                            {" "}
+                            ·{" "}
+                            <Link
+                              href={`/platform/${encodeURIComponent(r.approvedTenantId)}`}
+                              className="font-medium text-brand-600 hover:text-brand-700"
+                            >
+                              {tr("platformAccessRequests.openWorkspace2")}
+                            </Link>
+                          </>
+                        ),
+                      })}
+                    </p>
                   )}
                 </div>
                 {r.status === "pending" && (
@@ -314,14 +355,18 @@ export default function AccessRequestsPage(): ReactElement {
                         setApproving(approving?.id === r.id ? null : r);
                       }}
                       className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"
-                    >{tr("common.approve")}</button>
+                    >
+                      {tr("common.approve")}
+                    </button>
                     <button
                       onClick={() => {
                         setApproving(null);
                         setRejecting(rejecting?.id === r.id ? null : r);
                       }}
                       className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft"
-                    >{tr("common.reject")}</button>
+                    >
+                      {tr("common.reject")}
+                    </button>
                   </div>
                 )}
               </div>
@@ -343,7 +388,11 @@ export default function AccessRequestsPage(): ReactElement {
                   onCancel={() => setRejecting(null)}
                   onRejected={() => {
                     setRejecting(null);
-                    setNotice(tr("platformAccessRequests.rejectedRequestFrom", { companyName: r.companyName }));
+                    setNotice(
+                      tr("platformAccessRequests.rejectedRequestFrom", {
+                        companyName: r.companyName,
+                      }),
+                    );
                     refresh();
                   }}
                 />
@@ -353,7 +402,12 @@ export default function AccessRequestsPage(): ReactElement {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">{trn("common.shown", { length: rows.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+          <p className="text-xs text-ink-faint">
+            {trn("common.shown", {
+              length: rows.length,
+              v0: nextCursor !== null ? tr("common.moreAvailable") : "",
+            })}
+          </p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
@@ -365,7 +419,9 @@ export default function AccessRequestsPage(): ReactElement {
           )}
         </div>
 
-        <p className="mt-4 max-w-2xl text-xs text-ink-faint">{tr("platformAccessRequests.approvingCreatesWorkspaceItsFirst")}</p>
+        <p className="mt-4 max-w-2xl text-xs text-ink-faint">
+          {tr("platformAccessRequests.approvingCreatesWorkspaceItsFirst")}
+        </p>
       </div>
     </>
   );
@@ -374,9 +430,16 @@ export default function AccessRequestsPage(): ReactElement {
 function ExpiresIn({ expiresAt, now }: { expiresAt: string; now: number }): ReactElement {
   const left = untilNow(expiresAt, now);
   if (left === null) return <></>;
-  if (left <= 0) return <span className="text-brand-700">{tr("platformAccessRequests.expired")}</span>;
+  if (left <= 0)
+    return <span className="text-brand-700">{tr("platformAccessRequests.expired")}</span>;
   const age = formatAge(left);
-  return <>{trn("platformAccessRequests.expires", { v0: age === "just now" ? tr("platformAccessRequests.underMinute") : age })}</>;
+  return (
+    <>
+      {trn("platformAccessRequests.expires", {
+        v0: age === "just now" ? tr("platformAccessRequests.underMinute") : age,
+      })}
+    </>
+  );
 }
 
 function ApprovedBanner({
@@ -392,23 +455,47 @@ function ApprovedBanner({
     <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
       <div className="flex items-start gap-3">
         <div className="flex-1">
-          <p className="font-medium">{trn("platformAccessRequests.createdWorkspace", { span: <span className="font-mono">{result.tenant.slug}</span>, span2: <span className="font-mono">{result.user.email}</span>, v0: result.attachedExistingUser ? tr("platformAccessRequests.existingUserWhoKeepsTheir") : "" })}</p>
+          <p className="font-medium">
+            {trn("platformAccessRequests.createdWorkspace", {
+              span: <span className="font-mono">{result.tenant.slug}</span>,
+              span2: <span className="font-mono">{result.user.email}</span>,
+              v0: result.attachedExistingUser
+                ? tr("platformAccessRequests.existingUserWhoKeepsTheir")
+                : "",
+            })}
+          </p>
           {password !== null && result.passwordSet && (
             <>
-              <p className="mt-2">{trn("platformAccessRequests.password", { span: <span className="select-all font-mono">{password}</span>, copybutton: <CopyButton text={password} /> })}</p>
+              <p className="mt-2">
+                {trn("platformAccessRequests.password", {
+                  span: <span className="select-all font-mono">{password}</span>,
+                  copybutton: <CopyButton text={password} />,
+                })}
+              </p>
               <p className="mt-1 text-xs">{PASSWORD_HANDOVER}</p>
             </>
           )}
           <StarterChartOutcome answer={result.starterChart} />
-          <p className="mt-2 text-xs">{trn("platformAccessRequests.customerSignsWorkspace", { span: <span className="font-mono">{result.tenant.slug}</span>, link: <Link
-              href={`/platform/${encodeURIComponent(result.tenant.id)}`}
-              className="font-medium text-emerald-800 underline"
-            >{tr("platformAccessRequests.openWorkspace")}</Link> })}</p>
+          <p className="mt-2 text-xs">
+            {trn("platformAccessRequests.customerSignsWorkspace", {
+              span: <span className="font-mono">{result.tenant.slug}</span>,
+              link: (
+                <Link
+                  href={`/platform/${encodeURIComponent(result.tenant.id)}`}
+                  className="font-medium text-emerald-800 underline"
+                >
+                  {tr("platformAccessRequests.openWorkspace")}
+                </Link>
+              ),
+            })}
+          </p>
         </div>
         <button
           onClick={onDismiss}
           className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-        >{tr("common.dismiss")}</button>
+        >
+          {tr("common.dismiss")}
+        </button>
       </div>
     </div>
   );
@@ -429,14 +516,18 @@ function StarterChartOutcome({ answer }: { answer: StarterChartAnswer | undefine
   }
   if (answer.outcome === "failed") {
     return (
-      <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">{trn("platformAccessRequests.chartAccountsNotFinishedWorkspace", { error: answer.error })}</p>
+      <p className="mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800">
+        {trn("platformAccessRequests.chartAccountsNotFinishedWorkspace", { error: answer.error })}
+      </p>
     );
   }
   const d = describeStarterChart(answer);
   return (
     <div
       className={
-        d.complete ? "mt-2" : "mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800"
+        d.complete
+          ? "mt-2"
+          : "mt-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800"
       }
     >
       <p>{trn("platformAccessRequests.chartAccounts", { headline: d.headline })}</p>
@@ -508,10 +599,13 @@ function ApprovePanel({
     if (n === "") return tr("platformAccessRequests.enterWorkspaceName");
     if (!EMAIL_RE.test(m)) return tr("platformAccessRequests.doesNotLookLikeEmail");
     if (/\s/.test(r)) return tr("platformAccessRequests.roleNameHasNoSpaces");
-    if (c !== "" && !CURRENCY_RE.test(c)) return tr("platformAccessRequests.currencyThreeLettersSuchUsd");
-    if (d !== "" && (!/^\d{1,3}$/.test(d) || Number(d) > 365)) return tr("platformAccessRequests.paymentTermsWholeNumberDays");
+    if (c !== "" && !CURRENCY_RE.test(c))
+      return tr("platformAccessRequests.currencyThreeLettersSuchUsd");
+    if (d !== "" && (!/^\d{1,3}$/.test(d) || Number(d) > 365))
+      return tr("platformAccessRequests.paymentTermsWholeNumberDays");
     if (!attach && password === "") return tr("platformAccessRequests.generateEnterFirstPassword");
-    if (attach && !ownerConfirmed) return tr("platformAccessRequests.confirmExistingAccountBelongsRequester");
+    if (attach && !ownerConfirmed)
+      return tr("platformAccessRequests.confirmExistingAccountBelongsRequester");
 
     // Built up rather than sent with `undefined` holes: the server parses the body `.strict()`, and
     // a field equal to what the request already carries is left for the server to take from it.
@@ -545,7 +639,11 @@ function ApprovePanel({
       const result = await approveAccessRequest(request.id, built);
       onApproved(result, attach ? null : password);
     } catch (e) {
-      if (e instanceof AccessRequestApproveError && e.code === "user_exists" && e.existingUser !== null) {
+      if (
+        e instanceof AccessRequestApproveError &&
+        e.code === "user_exists" &&
+        e.existingUser !== null
+      ) {
         setExisting(e.existingUser);
         setOwnerConfirmed(false);
         setError(null);
@@ -566,7 +664,11 @@ function ApprovePanel({
     <div className="mt-4 rounded-xl border border-line bg-white p-4">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div>
-          <label htmlFor={`ap-slug-${request.id}`} className="label">{trn("platformAccessRequests.workspaceSlug", { span: <span className="text-brand-600">*</span> })}</label>
+          <label htmlFor={`ap-slug-${request.id}`} className="label">
+            {trn("platformAccessRequests.workspaceSlug", {
+              span: <span className="text-brand-600">*</span>,
+            })}
+          </label>
           <input
             id={`ap-slug-${request.id}`}
             className="field font-mono"
@@ -576,7 +678,11 @@ function ApprovePanel({
           />
         </div>
         <div>
-          <label htmlFor={`ap-name-${request.id}`} className="label">{trn("platformAccessRequests.workspaceName", { span: <span className="text-brand-600">*</span> })}</label>
+          <label htmlFor={`ap-name-${request.id}`} className="label">
+            {trn("platformAccessRequests.workspaceName", {
+              span: <span className="text-brand-600">*</span>,
+            })}
+          </label>
           <input
             id={`ap-name-${request.id}`}
             className="field"
@@ -587,7 +693,11 @@ function ApprovePanel({
           />
         </div>
         <div>
-          <label htmlFor={`ap-email-${request.id}`} className="label">{trn("platformAccessRequests.adminEmail", { span: <span className="text-brand-600">*</span> })}</label>
+          <label htmlFor={`ap-email-${request.id}`} className="label">
+            {trn("platformAccessRequests.adminEmail", {
+              span: <span className="text-brand-600">*</span>,
+            })}
+          </label>
           <input
             id={`ap-email-${request.id}`}
             type="email"
@@ -602,7 +712,9 @@ function ApprovePanel({
           />
         </div>
         <div>
-          <label htmlFor={`ap-role-${request.id}`} className="label">{tr("common.role")}</label>
+          <label htmlFor={`ap-role-${request.id}`} className="label">
+            {tr("common.role")}
+          </label>
           <input
             id={`ap-role-${request.id}`}
             className="field font-mono"
@@ -611,10 +723,14 @@ function ApprovePanel({
             disabled={submitting}
             onChange={(e) => setRole(e.target.value)}
           />
-          <p className="mt-1 text-xs text-ink-faint">{tr("platformAccessRequests.blankUsesDeploymentSDefault")}</p>
+          <p className="mt-1 text-xs text-ink-faint">
+            {tr("platformAccessRequests.blankUsesDeploymentSDefault")}
+          </p>
         </div>
         <div>
-          <label htmlFor={`ap-currency-${request.id}`} className="label">{tr("platformAccessRequests.defaultCurrency")}</label>
+          <label htmlFor={`ap-currency-${request.id}`} className="label">
+            {tr("platformAccessRequests.defaultCurrency")}
+          </label>
           <input
             id={`ap-currency-${request.id}`}
             className="field font-mono uppercase"
@@ -624,10 +740,14 @@ function ApprovePanel({
             disabled={submitting}
             onChange={(e) => setCurrency(e.target.value)}
           />
-          <p className="mt-1 text-xs text-ink-faint">{tr("platformAccessRequests.optionalThreeLetters")}</p>
+          <p className="mt-1 text-xs text-ink-faint">
+            {tr("platformAccessRequests.optionalThreeLetters")}
+          </p>
         </div>
         <div>
-          <label htmlFor={`ap-terms-${request.id}`} className="label">{tr("common.paymentTermsDays")}</label>
+          <label htmlFor={`ap-terms-${request.id}`} className="label">
+            {tr("common.paymentTermsDays")}
+          </label>
           <input
             id={`ap-terms-${request.id}`}
             inputMode="numeric"
@@ -649,12 +769,24 @@ function ApprovePanel({
           disabled={submitting}
           onChange={(e) => setStarterChart(e.target.checked)}
         />
-        <span>{trn("platformAccessRequests.createStarterChartAccounts", { span: <span className="block text-xs text-ink-faint">{tr("platformAccessRequests.n27LedgerAccountsWorkspaceS")}</span> })}</span>
+        <span>
+          {trn("platformAccessRequests.createStarterChartAccounts", {
+            span: (
+              <span className="block text-xs text-ink-faint">
+                {tr("platformAccessRequests.n27LedgerAccountsWorkspaceS")}
+              </span>
+            ),
+          })}
+        </span>
       </label>
 
       {existing === null ? (
         <div className="mt-4">
-          <label htmlFor={`ap-password-${request.id}`} className="label">{trn("platformAccessRequests.firstPassword", { span: <span className="text-brand-600">*</span> })}</label>
+          <label htmlFor={`ap-password-${request.id}`} className="label">
+            {trn("platformAccessRequests.firstPassword", {
+              span: <span className="text-brand-600">*</span>,
+            })}
+          </label>
           <div className="flex items-center gap-2">
             <input
               id={`ap-password-${request.id}`}
@@ -670,14 +802,18 @@ function ApprovePanel({
               onClick={() => setPassword(generatePassword())}
               disabled={submitting}
               className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-            >{tr("platformAccessRequests.generate")}</button>
+            >
+              {tr("platformAccessRequests.generate")}
+            </button>
             {password !== "" && <CopyButton text={password} />}
           </div>
           <p className="mt-1 text-xs text-ink-faint">{PASSWORD_HANDOVER}</p>
         </div>
       ) : (
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          <p>{trn("platformAccessRequests.emailAlreadyHasUserStatus", { status: existing.status })}</p>
+          <p>
+            {trn("platformAccessRequests.emailAlreadyHasUserStatus", { status: existing.status })}
+          </p>
           {existing.status === "active" ? (
             <>
               <p className="mt-2 font-semibold">{ATTACH_OWNER_WARNING}</p>
@@ -694,7 +830,11 @@ function ApprovePanel({
               </label>
             </>
           ) : (
-            <p className="mt-2">{trn("platformAccessRequests.cannotAttachedAccountOnlyActive", { status: existing.status })}</p>
+            <p className="mt-2">
+              {trn("platformAccessRequests.cannotAttachedAccountOnlyActive", {
+                status: existing.status,
+              })}
+            </p>
           )}
           <div className="mt-3 flex gap-2">
             {existing.status === "active" && (
@@ -703,7 +843,9 @@ function ApprovePanel({
                 disabled={submitting || !ownerConfirmed}
                 className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
               >
-                {submitting ? tr("platformAccessRequests.attaching") : tr("platformAccessRequests.attachApprove")}
+                {submitting
+                  ? tr("platformAccessRequests.attaching")
+                  : tr("platformAccessRequests.attachApprove")}
               </button>
             )}
             <button
@@ -713,7 +855,9 @@ function ApprovePanel({
               }}
               disabled={submitting}
               className="rounded-lg border border-line bg-white px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-            >{tr("platformAccessRequests.changeEmailInstead")}</button>
+            >
+              {tr("platformAccessRequests.changeEmailInstead")}
+            </button>
           </div>
         </div>
       )}
@@ -731,13 +875,17 @@ function ApprovePanel({
             disabled={submitting}
             className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
           >
-            {submitting ? tr("common.approving") : tr("platformAccessRequests.approveCreateWorkspace")}
+            {submitting
+              ? tr("common.approving")
+              : tr("platformAccessRequests.approveCreateWorkspace")}
           </button>
           <button
             onClick={onCancel}
             disabled={submitting}
             className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-          >{tr("common.cancel")}</button>
+          >
+            {tr("common.cancel")}
+          </button>
         </div>
       )}
     </div>
@@ -783,7 +931,9 @@ function RejectPanel({
 
   return (
     <div className="mt-4 rounded-xl border border-line bg-white p-4">
-      <label htmlFor={`rj-reason-${request.id}`} className="label">{trn("platformAccessRequests.reason", { span: <span className="text-brand-600">*</span> })}</label>
+      <label htmlFor={`rj-reason-${request.id}`} className="label">
+        {trn("platformAccessRequests.reason", { span: <span className="text-brand-600">*</span> })}
+      </label>
       <input
         id={`rj-reason-${request.id}`}
         className="field"
@@ -792,7 +942,9 @@ function RejectPanel({
         disabled={submitting}
         onChange={(e) => setReason(e.target.value)}
       />
-      <p className="mt-1 text-xs text-ink-faint">{tr("platformAccessRequests.recordedDecisionCustomerNotNotified")}</p>
+      <p className="mt-1 text-xs text-ink-faint">
+        {tr("platformAccessRequests.recordedDecisionCustomerNotNotified")}
+      </p>
       {error !== null && (
         <p className="mt-3 text-sm text-brand-600" role="alert">
           {error}
@@ -810,7 +962,9 @@ function RejectPanel({
           onClick={onCancel}
           disabled={submitting}
           className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-        >{tr("common.cancel")}</button>
+        >
+          {tr("common.cancel")}
+        </button>
       </div>
     </div>
   );
@@ -856,8 +1010,17 @@ function RejectAllPanel({
 
   return (
     <div className="mb-5 rounded-xl border border-brand-200 bg-white p-5">
-      <p className="text-sm text-ink">{trn("platformAccessRequests.rejectsEveryPendingRequestOnce", { v0: pending !== null ? tr("platformAccessRequests.lastCount", { v0: pending.toString() }) : "" })}</p>
-      <label htmlFor="rj-all-reason" className="label mt-4">{trn("platformAccessRequests.reason", { span: <span className="text-brand-600">*</span> })}</label>
+      <p className="text-sm text-ink">
+        {trn("platformAccessRequests.rejectsEveryPendingRequestOnce", {
+          v0:
+            pending !== null
+              ? tr("platformAccessRequests.lastCount", { v0: pending.toString() })
+              : "",
+        })}
+      </p>
+      <label htmlFor="rj-all-reason" className="label mt-4">
+        {trn("platformAccessRequests.reason", { span: <span className="text-brand-600">*</span> })}
+      </label>
       <input
         id="rj-all-reason"
         className="field"
@@ -866,7 +1029,17 @@ function RejectAllPanel({
         disabled={submitting}
         onChange={(e) => setReason(e.target.value)}
       />
-      <label className="mt-3 flex items-center gap-2 text-sm text-ink">{trn("platformAccessRequests.iUnderstandEveryPendingRequest", { input: <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} /> })}</label>
+      <label className="mt-3 flex items-center gap-2 text-sm text-ink">
+        {trn("platformAccessRequests.iUnderstandEveryPendingRequest", {
+          input: (
+            <input
+              type="checkbox"
+              checked={confirmed}
+              onChange={(e) => setConfirmed(e.target.checked)}
+            />
+          ),
+        })}
+      </label>
       {error !== null && (
         <p className="mt-3 text-sm text-brand-600" role="alert">
           {error}

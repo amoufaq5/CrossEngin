@@ -191,7 +191,8 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
     options: { readonly schema?: string; readonly extensionNotice?: ExtensionNoticeRecorder } = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `"${schema}"."subject_access_requests"`;
     this.cols = columns(`"${schema}"."data_subjects"`);
     this.extensionNotice = options.extensionNotice ?? null;
@@ -249,7 +250,12 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
     tenantId: string,
     opts: { readonly statuses: readonly SubjectAccessStatus[] | null; readonly limit: number },
   ): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: number }> {
-    const page = await this.page(tenantId, opts.statuses, opts.limit, "submitted_at DESC, request_id DESC");
+    const page = await this.page(
+      tenantId,
+      opts.statuses,
+      opts.limit,
+      "submitted_at DESC, request_id DESC",
+    );
     return { records: page.records, unreadable: page.unreadable.length };
   }
 
@@ -310,7 +316,9 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
     from: readonly SubjectAccessStatus[],
     change: SubjectAccessRequestChange,
   ): Promise<SubjectAccessRequest | null> {
-    return withTenantContext(this.conn, tenantId, (tx) => this.transitionOn(tx, tenantId, requestId, from, change));
+    return withTenantContext(this.conn, tenantId, (tx) =>
+      this.transitionOn(tx, tenantId, requestId, from, change),
+    );
   }
 
   /**
@@ -356,7 +364,14 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
                 SET status = 'complete', completed_at = $4::timestamptz, completed_by = $5, bundle_sha256 = $6
               WHERE tenant_id = $1::uuid AND request_id = $2 AND status = ANY($3::text[])
               RETURNING ${this.cols}`,
-            [tenantId, requestId, [...from], change.completedAt, change.completedBy, change.bundleSha256],
+            [
+              tenantId,
+              requestId,
+              [...from],
+              change.completedAt,
+              change.completedBy,
+              change.bundleSha256,
+            ],
           );
           break;
         case "partial_complete":
@@ -374,7 +389,14 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
                 SET status = 'rejected', rejected_at = $4::timestamptz, rejected_by = $5, rejected_reason = $6
               WHERE tenant_id = $1::uuid AND request_id = $2 AND status = ANY($3::text[])
               RETURNING ${this.cols}`,
-            [tenantId, requestId, [...from], change.rejectedAt, change.rejectedBy, change.rejectedReason],
+            [
+              tenantId,
+              requestId,
+              [...from],
+              change.rejectedAt,
+              change.rejectedBy,
+              change.rejectedReason,
+            ],
           );
           break;
       }
@@ -426,7 +448,11 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
       // crash between the two, and a failure here rolls the extension back rather than leaving an
       // extension the subject is never told of under a row that claims a notice was queued.
       if (request.extensionNoticeQueuedAt !== null && this.extensionNotice !== null) {
-        await this.extensionNotice(tx, { tenantId, requestId, queuedAt: request.extensionNoticeQueuedAt });
+        await this.extensionNotice(tx, {
+          tenantId,
+          requestId,
+          queuedAt: request.extensionNoticeQueuedAt,
+        });
       }
       return request;
     });
@@ -448,7 +474,10 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
   }
 
   /** What the extension notice says, read when it is sent; `null` when the request carries no extension. */
-  async extensionNoticeFacts(tenantId: string, requestId: string): Promise<ExtensionNoticeFacts | null> {
+  async extensionNoticeFacts(
+    tenantId: string,
+    requestId: string,
+  ): Promise<ExtensionNoticeFacts | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<{
         readonly deadline_extension_reason: string | null;
@@ -463,7 +492,12 @@ export class PostgresSubjectAccessRequestStore implements SubjectAccessRequestSt
       const row = res.rows[0];
       const deadlineAt = isoInstant(row?.deadline_at);
       const submittedAt = isoInstant(row?.submitted_at);
-      if (row === undefined || row.deadline_extension_reason === null || deadlineAt === null || submittedAt === null) {
+      if (
+        row === undefined ||
+        row.deadline_extension_reason === null ||
+        deadlineAt === null ||
+        submittedAt === null
+      ) {
         return null;
       }
       return {

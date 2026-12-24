@@ -138,7 +138,11 @@ export interface EntityAggregateResult {
 }
 
 export interface EntityAggregator {
-  aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult>;
+  aggregateRecords(
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult>;
 }
 
 /** Why a store did not answer an aggregate, which sends the caller back to reading records. */
@@ -192,7 +196,11 @@ export function entityAggregatorFor(store: unknown, manifest: Manifest): EntityA
   return {
     aggregateRecords: (tenantId, entity, query) => {
       const types = query.valueTypes ?? index.get(entity);
-      return store.aggregateRecords(tenantId, entity, types === undefined ? query : { ...query, valueTypes: types });
+      return store.aggregateRecords(
+        tenantId,
+        entity,
+        types === undefined ? query : { ...query, valueTypes: types },
+      );
     },
   };
 }

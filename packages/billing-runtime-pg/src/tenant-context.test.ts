@@ -16,7 +16,9 @@ describe("withTenantContext", () => {
 
   it("rejects a malformed tenant id before any SQL", async () => {
     const { conn, calls } = fakePg();
-    await expect(withTenantContext(conn, "nope; DROP", async () => "x")).rejects.toThrow(/invalid tenantId/);
+    await expect(withTenantContext(conn, "nope; DROP", async () => "x")).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(calls).toHaveLength(0);
   });
 });

@@ -52,7 +52,13 @@ function provisioned(manifest: Manifest, schema: string): CatalogState {
   const tables = new Map<string, TableState>();
   for (const plan of columnPlansForManifest(manifest, { schema }).values()) {
     tables.set(plan.table, {
-      columns: ["id", "tenant_id", "created_at", "updated_at", ...plan.columns.map((c) => c.column)],
+      columns: [
+        "id",
+        "tenant_id",
+        "created_at",
+        "updated_at",
+        ...plan.columns.map((c) => c.column),
+      ],
       rls: true,
       grants: { select: true, insert: true, update: true, delete: true },
     });
@@ -138,8 +144,10 @@ function catalogPg(state: CatalogState): { conn: PgConnection; issued: string[] 
   }) as PgConnection["query"];
   const conn: PgConnection = {
     query,
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, issued };
@@ -232,7 +240,12 @@ describe("verifyColumnSchema", () => {
   it("names each missing DML privilege rather than one of them", async () => {
     const { plans, joins } = plansOf(MANIFEST);
     const state = provisioned(MANIFEST, "public");
-    state.tables.get("widget")!.grants = { select: true, insert: false, update: true, delete: false };
+    state.tables.get("widget")!.grants = {
+      select: true,
+      insert: false,
+      update: true,
+      delete: false,
+    };
     const { conn } = catalogPg(state);
     expect(await verifyColumnSchema(conn, plans, joins)).toEqual([
       { kind: "privilege_absent", object: "public.widget (INSERT, DELETE)" },
@@ -282,7 +295,9 @@ describe("ColumnMappedEntityStore.ensureSchema as a role that cannot apply DDL",
       schema: "public",
       uniqueIndexes: [],
     });
-    expect(issued.some((s) => /\b(CREATE|ALTER|GRANT)\b/.test(s) && !s.includes("SELECT"))).toBe(false);
+    expect(issued.some((s) => /\b(CREATE|ALTER|GRANT)\b/.test(s) && !s.includes("SELECT"))).toBe(
+      false,
+    );
   });
 
   it("reports a declared unique index the verified schema lacks or holds invalid, without refusing", async () => {
@@ -311,14 +326,18 @@ describe("ColumnMappedEntityStore.ensureSchema as a role that cannot apply DDL",
     ]);
     state.indexes.set("item_ean_uniq", true);
     state.indexes.set("item_sku_uniq", true);
-    expect((await new ColumnMappedEntityStore(conn, manifest).ensureSchema()).uniqueIndexes).toEqual([]);
+    expect(
+      (await new ColumnMappedEntityStore(conn, manifest).ensureSchema()).uniqueIndexes,
+    ).toEqual([]);
   });
 
   it("refuses an unprovisioned schema by name, with the remedy, before issuing any DDL", async () => {
     const state = provisioned(MANIFEST, "public");
     state.tables.clear();
     const { conn, issued } = catalogPg(state);
-    const err = await new ColumnMappedEntityStore(conn, MANIFEST).ensureSchema().catch((e: unknown) => e);
+    const err = await new ColumnMappedEntityStore(conn, MANIFEST)
+      .ensureSchema()
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ColumnSchemaNotProvisioned);
     const message = (err as Error).message;
     expect(message).toContain("role 'crossengin_app'");

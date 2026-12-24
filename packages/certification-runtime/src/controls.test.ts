@@ -58,9 +58,7 @@ describe("control catalog", () => {
   });
 
   it("frameworkRefsFor + frameworksCoveredBy agree", () => {
-    const enc = DEFAULT_CONTROL_CATALOG.find(
-      (c) => c.id === "data.encryption_at_rest",
-    );
+    const enc = DEFAULT_CONTROL_CATALOG.find((c) => c.id === "data.encryption_at_rest");
     expect(enc).toBeDefined();
     if (enc === undefined) return;
     expect(frameworkRefsFor(enc, "soc2_type2")).toContain("CC6.7");

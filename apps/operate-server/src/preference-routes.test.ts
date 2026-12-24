@@ -1,6 +1,10 @@
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
-import { CONTENT_CATEGORIES, NOTIFICATION_CHANNELS, type UserPreferenceMatrix } from "@crossengin/notifications";
+import {
+  CONTENT_CATEGORIES,
+  NOTIFICATION_CHANNELS,
+  type UserPreferenceMatrix,
+} from "@crossengin/notifications";
 import { describe, expect, it } from "vitest";
 
 import { PreferenceRowUnreadableError } from "./preference-store.js";
@@ -171,9 +175,9 @@ describe("preference-routes — constants and route shape", () => {
   });
 
   it("refuses to construct an admin grant with no auditor", () => {
-    expect(() => buildPreferenceRoutes(ctxFor({ adminRoles: new Set(["platform_admin"]) }))).toThrow(
-      /must be recordable/,
-    );
+    expect(() =>
+      buildPreferenceRoutes(ctxFor({ adminRoles: new Set(["platform_admin"]) })),
+    ).toThrow(/must be recordable/);
   });
 
   it("requires no idempotency key, because the natural key makes a retry a restatement", () => {
@@ -216,10 +220,7 @@ describe("preference-routes — resolveSubject", () => {
   });
 
   it("403s a service account, because user_id is a NOT NULL FK into meta.users", () => {
-    const resolved = resolveSubject(
-      ctxFor(),
-      principal({ principalKind: "service_account" }),
-    );
+    const resolved = resolveSubject(ctxFor(), principal({ principalKind: "service_account" }));
     expect(status(resolved.denial!)).toBe(403);
     expect(body(resolved.denial!)["detail"]).toMatch(/a preference is per user/);
   });
@@ -447,9 +448,7 @@ describe("preference-routes — set", () => {
         ctxFor({ store: recorder.store }),
         "notifications.preferences.set",
       );
-      const out = await handler(
-        inputFor({ parsedBody: { optedIn: false, [key]: OTHER_USER } }),
-      );
+      const out = await handler(inputFor({ parsedBody: { optedIn: false, [key]: OTHER_USER } }));
       expect(status(out)).toBe(400);
       expect(body(out)["detail"]).toContain(key);
       expect(recorder.puts).toHaveLength(0);
@@ -499,9 +498,7 @@ describe("preference-routes — set", () => {
   it("409s a conflict and hands back the stored entry", async () => {
     const recorder = recordingStore({ outcome: "conflict" });
     const handler = handlerFor(ctxFor({ store: recorder.store }), "notifications.preferences.set");
-    const out = await handler(
-      inputFor({ parsedBody: { optedIn: true, expect: "opted_out" } }),
-    );
+    const out = await handler(inputFor({ parsedBody: { optedIn: true, expect: "opted_out" } }));
     expect(status(out)).toBe(409);
     expect(body(out)["outcome"]).toBe("conflict");
     expect(body(out)["entry"]).toBeDefined();
@@ -540,10 +537,7 @@ describe("preference-routes — set", () => {
 
   it("records the self-service write after it lands", async () => {
     const audit = auditing();
-    const handler = handlerFor(
-      ctxFor({ audit: audit.audit }),
-      "notifications.preferences.set",
-    );
+    const handler = handlerFor(ctxFor({ audit: audit.audit }), "notifications.preferences.set");
     await handler(inputFor({ parsedBody: { optedIn: false } }));
     expect(audit.events).toHaveLength(1);
     expect(audit.events[0]).toMatchObject({
@@ -574,9 +568,7 @@ describe("preference-routes — set", () => {
       ctxFor({ store: recorder.store, audit: audit.audit }),
       "notifications.preferences.set",
     );
-    const out = await handler(
-      inputFor({ parsedBody: { optedIn: false, source: "admin_set" } }),
-    );
+    const out = await handler(inputFor({ parsedBody: { optedIn: false, source: "admin_set" } }));
     expect(status(out)).toBe(403);
     expect(audit.events[0]).toMatchObject({
       outcome: PREFERENCE_DENIED_OPERATION,
@@ -731,7 +723,9 @@ describe("preference-routes — read", () => {
 
   it("lists configured channels in the contract's order, dropping anything it does not know", () => {
     expect(
-      matrixResponse(matrix(), ["in_app", "email", "carrier_pigeon" as never])["configuredChannels"],
+      matrixResponse(matrix(), ["in_app", "email", "carrier_pigeon" as never])[
+        "configuredChannels"
+      ],
     ).toEqual(["email", "in_app"]);
   });
 
@@ -823,10 +817,7 @@ describe("preference-routes — clear", () => {
 
   it("records the clear with a null optedIn, because a clear sets no value", async () => {
     const audit = auditing();
-    const handler = handlerFor(
-      ctxFor({ audit: audit.audit }),
-      "notifications.preferences.clear",
-    );
+    const handler = handlerFor(ctxFor({ audit: audit.audit }), "notifications.preferences.clear");
     await handler(inputFor());
     expect(audit.events[0]).toMatchObject({
       outcome: PREFERENCE_CLEARED_OPERATION,

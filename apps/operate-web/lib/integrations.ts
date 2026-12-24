@@ -52,10 +52,17 @@ export interface IntegrationDelivery {
 
 const BASE = "/api/v1/admin/integrations";
 
-async function call<T>(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
@@ -82,7 +89,11 @@ export function createIntegration(body: {
 
 export function updateIntegration(
   id: string,
-  body: { readonly events?: readonly string[]; readonly enabled?: boolean; readonly description?: string | null },
+  body: {
+    readonly events?: readonly string[];
+    readonly enabled?: boolean;
+    readonly description?: string | null;
+  },
 ): Promise<IntegrationEndpoint> {
   return call("PATCH", `${BASE}/${encodeURIComponent(id)}`, body);
 }
@@ -91,7 +102,9 @@ export function deleteIntegration(id: string): Promise<void> {
   return call("DELETE", `${BASE}/${encodeURIComponent(id)}`);
 }
 
-export function rotateIntegrationSecret(id: string): Promise<IntegrationEndpoint & { readonly signingSecret: string }> {
+export function rotateIntegrationSecret(
+  id: string,
+): Promise<IntegrationEndpoint & { readonly signingSecret: string }> {
   return call("POST", `${BASE}/${encodeURIComponent(id)}/rotate-secret`, {});
 }
 
@@ -99,8 +112,15 @@ export function testIntegration(id: string): Promise<{ readonly deliveryId: stri
   return call("POST", `${BASE}/${encodeURIComponent(id)}/test`, {});
 }
 
-export async function listIntegrationDeliveries(id: string): Promise<readonly IntegrationDelivery[]> {
-  return (await call<{ data: IntegrationDelivery[] }>("GET", `${BASE}/${encodeURIComponent(id)}/deliveries`)).data;
+export async function listIntegrationDeliveries(
+  id: string,
+): Promise<readonly IntegrationDelivery[]> {
+  return (
+    await call<{ data: IntegrationDelivery[] }>(
+      "GET",
+      `${BASE}/${encodeURIComponent(id)}/deliveries`,
+    )
+  ).data;
 }
 
 export function requeueIntegrationDelivery(deliveryId: string): Promise<IntegrationDelivery> {

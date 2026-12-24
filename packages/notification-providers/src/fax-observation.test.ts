@@ -155,14 +155,17 @@ describe("recognizeTwilioVoiceStatusCallback — the observation", () => {
     expect(result.ok).toBe(true);
   });
 
-  it.each(["busy", "no-answer"])("emits nothing for %s even with a fax verdict attached", (status) => {
-    // The status is checked before anything else, so a verdict riding along cannot route around it.
-    const result = recognizeTwilioVoiceStatusCallback(
-      completedCall("fax", { CallStatus: status }),
-    );
-    if (result.ok) throw new Error("unreachable");
-    expect(result.observation).toBeUndefined();
-  });
+  it.each(["busy", "no-answer"])(
+    "emits nothing for %s even with a fax verdict attached",
+    (status) => {
+      // The status is checked before anything else, so a verdict riding along cannot route around it.
+      const result = recognizeTwilioVoiceStatusCallback(
+        completedCall("fax", { CallStatus: status }),
+      );
+      if (result.ok) throw new Error("unreachable");
+      expect(result.observation).toBeUndefined();
+    },
+  );
 });
 
 describe("handleBounceWebhook carries the observation out", () => {
@@ -235,14 +238,19 @@ describe("applyFaxObservation", () => {
   });
 
   it("starts a run when none exists", () => {
-    expect(
-      applyFaxObservation({ existing: null, observedAt: NOW, callSid: "CA_NEW" }),
-    ).toEqual({ consecutiveCount: 1, disposition: "started" });
+    expect(applyFaxObservation({ existing: null, observedAt: NOW, callSid: "CA_NEW" })).toEqual({
+      consecutiveCount: 1,
+      disposition: "started",
+    });
   });
 
   it("advances a run inside the window", () => {
     expect(
-      applyFaxObservation({ existing: state({ consecutiveCount: 2 }), observedAt: NOW, callSid: "CA_NEW" }),
+      applyFaxObservation({
+        existing: state({ consecutiveCount: 2 }),
+        observedAt: NOW,
+        callSid: "CA_NEW",
+      }),
     ).toEqual({ consecutiveCount: 3, disposition: "advanced" });
   });
 

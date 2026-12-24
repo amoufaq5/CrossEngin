@@ -43,7 +43,8 @@ const DecimalFieldSchema = z
     message: "decimal field: min must be <= max",
   })
   .refine((v) => v.money === undefined || v.scale >= 3, {
-    message: "decimal field: a money field must have scale of at least 3, the widest ISO 4217 minor unit",
+    message:
+      "decimal field: a money field must have scale of at least 3, the widest ISO 4217 minor unit",
   });
 
 const BooleanFieldSchema = z.object({ kind: z.literal("boolean") });

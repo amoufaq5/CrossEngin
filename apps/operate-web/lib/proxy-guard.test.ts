@@ -49,7 +49,9 @@ describe("operate-web proxy: cross-site refusal on a write (M-07)", () => {
   });
 
   it("refuses when there is no Host to compare against", () => {
-    expect(crossSiteRefusal({ ...base, origin: "https://erp.example.test", host: null })).toBe("origin_mismatch");
+    expect(crossSiteRefusal({ ...base, origin: "https://erp.example.test", host: null })).toBe(
+      "origin_mismatch",
+    );
   });
 
   it("trusts Sec-Fetch-Site over a matching Origin, since the header a page cannot forge decides", () => {
@@ -77,12 +79,16 @@ describe("operate-web proxy: provenance on a read (ADR-0478, closing ADR-0447 Q5
     ["cross-site", "another site"],
   ])("refuses a %s read (%s)", (site) => {
     expect(crossSiteRefusal({ ...base, secFetchSite: site })).toBe("cross_site_request");
-    expect(crossSiteRefusal({ ...base, method: "HEAD", secFetchSite: site })).toBe("cross_site_request");
+    expect(crossSiteRefusal({ ...base, method: "HEAD", secFetchSite: site })).toBe(
+      "cross_site_request",
+    );
   });
 
   it("keeps the Origin fallback on a read: a matching Origin admits, a foreign one refuses", () => {
     expect(crossSiteRefusal({ ...base, origin: "https://erp.example.test" })).toBeNull();
-    expect(crossSiteRefusal({ ...base, origin: "https://api.erp.example.test" })).toBe("origin_mismatch");
+    expect(crossSiteRefusal({ ...base, origin: "https://api.erp.example.test" })).toBe(
+      "origin_mismatch",
+    );
   });
 
   it("admits a read stating neither header, the one residual, where a write is refused", () => {
@@ -94,13 +100,22 @@ describe("operate-web proxy: provenance on a read (ADR-0478, closing ADR-0447 Q5
 
   it("leaves OPTIONS unchecked, since a browser attaches no cookie to a preflight", () => {
     expect(
-      crossSiteRefusal({ ...base, method: "OPTIONS", secFetchSite: "cross-site", origin: "https://evil.test" }),
+      crossSiteRefusal({
+        ...base,
+        method: "OPTIONS",
+        secFetchSite: "cross-site",
+        origin: "https://evil.test",
+      }),
     ).toBeNull();
   });
 
   it("reads the four facts off a real Request", () => {
     const req = new Request("http://erp.example.test/api/v1/meta/audit", {
-      headers: { "sec-fetch-site": "same-site", origin: "https://api.erp.example.test", host: "erp.example.test" },
+      headers: {
+        "sec-fetch-site": "same-site",
+        origin: "https://api.erp.example.test",
+        host: "erp.example.test",
+      },
     });
     const provenance = provenanceOf(req);
     expect(provenance.method).toBe("GET");
@@ -113,7 +128,12 @@ describe("operate-web proxy: provenance on a read (ADR-0478, closing ADR-0447 Q5
     for (const site of [null, "same-origin", "same-site", "cross-site", "none"]) {
       for (const origin of [null, "https://erp.example.test", "https://evil.test", "null"]) {
         for (const method of ["GET", "POST"]) {
-          const r = crossSiteRefusal({ method, secFetchSite: site, origin, host: "erp.example.test" });
+          const r = crossSiteRefusal({
+            method,
+            secFetchSite: site,
+            origin,
+            host: "erp.example.test",
+          });
           if (r !== null) seen.add(r);
         }
       }
@@ -124,13 +144,21 @@ describe("operate-web proxy: provenance on a read (ADR-0478, closing ADR-0447 Q5
 
 describe("operate-web proxy: declared limits (M-07)", () => {
   it("defaults to the API's own body cap and a 60 s timeout", () => {
-    expect(proxyLimitsFromEnv({})).toEqual({ maxRequestBodyBytes: 10 * 1024 * 1024, upstreamTimeoutMs: 60_000 });
-    expect(proxyLimitsFromEnv({ OPERATE_WEB_UPSTREAM_TIMEOUT_MS: "  " }).upstreamTimeoutMs).toBe(60_000);
+    expect(proxyLimitsFromEnv({})).toEqual({
+      maxRequestBodyBytes: 10 * 1024 * 1024,
+      upstreamTimeoutMs: 60_000,
+    });
+    expect(proxyLimitsFromEnv({ OPERATE_WEB_UPSTREAM_TIMEOUT_MS: "  " }).upstreamTimeoutMs).toBe(
+      60_000,
+    );
   });
 
   it("reads a declared value", () => {
     expect(
-      proxyLimitsFromEnv({ OPERATE_WEB_MAX_REQUEST_BODY_BYTES: "2048", OPERATE_WEB_UPSTREAM_TIMEOUT_MS: "5000" }),
+      proxyLimitsFromEnv({
+        OPERATE_WEB_MAX_REQUEST_BODY_BYTES: "2048",
+        OPERATE_WEB_UPSTREAM_TIMEOUT_MS: "5000",
+      }),
     ).toEqual({ maxRequestBodyBytes: 2048, upstreamTimeoutMs: 5000 });
   });
 
@@ -149,7 +177,12 @@ describe("operate-web proxy: declared limits (M-07)", () => {
 describe("operate-web proxy: capped body (M-07)", () => {
   type Body = NonNullable<ConstructorParameters<typeof Request>[1]>["body"];
   const post = (body: Body, headers: Record<string, string> = {}): Request =>
-    new Request("http://web.test/api/x", { method: "POST", body, headers, duplex: "half" } as RequestInit);
+    new Request("http://web.test/api/x", {
+      method: "POST",
+      body,
+      headers,
+      duplex: "half",
+    } as RequestInit);
 
   it("returns the body's exact bytes under the cap", async () => {
     const out = await readCappedBody(post(new Uint8Array([0xff, 0x00, 0x7b])), 16);
@@ -198,4 +231,3 @@ describe("operate-web proxy: timeout classification (M-07)", () => {
     expect(isUpstreamTimeout(new DOMException("aborted", "AbortError"))).toBe(false);
   });
 });
-

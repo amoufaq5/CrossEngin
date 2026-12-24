@@ -59,12 +59,15 @@ describe("operate-web route handlers call the guards (M-07)", () => {
     },
   );
 
-  it.each([PROXY, LOGIN, REQUEST_ACCESS, CAREERS])("%s caps the body it reads and bounds the upstream wait", (file) => {
-    const text = source(file);
-    expect(text).toContain("readCappedBody(req, ");
-    expect(text).not.toMatch(/req\.(?:text|json|arrayBuffer)\(\)/);
-    expect(text).toContain("AbortSignal.timeout(");
-  });
+  it.each([PROXY, LOGIN, REQUEST_ACCESS, CAREERS])(
+    "%s caps the body it reads and bounds the upstream wait",
+    (file) => {
+      const text = source(file);
+      expect(text).toMatch(/readCappedBody\(\s*req,/);
+      expect(text).not.toMatch(/req\.(?:text|json|arrayBuffer)\(\)/);
+      expect(text).toContain("AbortSignal.timeout(");
+    },
+  );
 
   it("names neither the upstream address nor the caught error in any body the proxy returns", () => {
     const bodies = jsonBodies(source(PROXY));

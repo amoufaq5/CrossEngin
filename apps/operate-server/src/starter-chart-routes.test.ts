@@ -47,16 +47,28 @@ interface Harness {
   readonly ctx: StarterChartRoutesContext;
   readonly acts: string[];
   readonly records: StarterChartProvisioningEvent[];
-  readonly provisions: { tenantId: string; provisioningId: string; principalId: string; newWorkspace: boolean }[];
+  readonly provisions: {
+    tenantId: string;
+    provisioningId: string;
+    principalId: string;
+    newWorkspace: boolean;
+  }[];
 }
 
-function harness(opts: {
-  roles?: readonly string[];
-  tenant?: TenantRecord | null;
-  recordThrows?: boolean;
-  provisionThrows?: unknown;
-} = {}): Harness {
-  const h: Harness = { ctx: undefined as unknown as StarterChartRoutesContext, acts: [], records: [], provisions: [] };
+function harness(
+  opts: {
+    roles?: readonly string[];
+    tenant?: TenantRecord | null;
+    recordThrows?: boolean;
+    provisionThrows?: unknown;
+  } = {},
+): Harness {
+  const h: Harness = {
+    ctx: undefined as unknown as StarterChartRoutesContext,
+    acts: [],
+    records: [],
+    provisions: [],
+  };
   const ctx: StarterChartRoutesContext = {
     tenants: {
       getById: async (id) => {
@@ -90,7 +102,10 @@ function harness(opts: {
 
 type Out = { status: number; body: unknown };
 
-function call(h: Harness, input: { principal?: unknown; id?: string; body?: unknown } = {}): Promise<Out> {
+function call(
+  h: Harness,
+  input: { principal?: unknown; id?: string; body?: unknown } = {},
+): Promise<Out> {
   const [route] = buildStarterChartRoutes(h.ctx);
   if (route === undefined) throw new Error("no route");
   const handler = route.handler as unknown as (input: Record<string, unknown>) => Promise<Out>;
@@ -109,13 +124,11 @@ describe("buildStarterChartRoutes", () => {
     const route = routes[0]?.route;
     expect(route?.operationId).toBe("platform.tenants.starter_chart");
     expect(route?.method).toBe("POST");
-    expect(route?.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*"))).toEqual([
-      "v1",
-      "platform",
-      "tenants",
-      "{id}",
-      "starter-chart",
-    ]);
+    expect(
+      route?.pathSegments.map((s) =>
+        s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*",
+      ),
+    ).toEqual(["v1", "platform", "tenants", "{id}", "starter-chart"]);
   });
 
   it("names the audit operation", () => {
@@ -200,13 +213,22 @@ describe("the starter-chart route", () => {
     ]);
     // An existing tenant: the console's run never switches its remittance posting on (ADR-0467).
     expect(h.provisions).toEqual([
-      { tenantId: TENANT, provisioningId: PROVISIONING, principalId: OPERATOR, newWorkspace: false },
+      {
+        tenantId: TENANT,
+        provisioningId: PROVISIONING,
+        principalId: OPERATOR,
+        newWorkspace: false,
+      },
     ]);
   });
 
   it("answers the report with the tenant and the provisioning id", async () => {
     const out = await call(harness());
-    expect(out.body).toEqual({ tenantId: TENANT, provisioningId: PROVISIONING, starterChart: REPORT });
+    expect(out.body).toEqual({
+      tenantId: TENANT,
+      provisioningId: PROVISIONING,
+      starterChart: REPORT,
+    });
   });
 
   it("is 503 and provisions nothing when the act cannot be recorded", async () => {
@@ -246,7 +268,12 @@ describe("the starter-chart route", () => {
     const ctx: StarterChartRoutesContext = { ...h.ctx, actingRoles: ["erp_admin", "controller"] };
     const route = buildStarterChartRoutes(ctx)[0];
     const handler = route?.handler as unknown as (input: Record<string, unknown>) => Promise<Out>;
-    await handler({ principal: { principalId: OPERATOR }, params: { id: TENANT }, request: {}, parsedBody: {} });
+    await handler({
+      principal: { principalId: OPERATOR },
+      params: { id: TENANT },
+      request: {},
+      parsedBody: {},
+    });
     expect(h.records[0]?.roles).toEqual(["platform_admin"]);
     expect(h.records[0]?.actingRoles).toEqual(["erp_admin", "controller"]);
     expect(h.records[0]?.chartVersion).toBe(STARTER_CHART_VERSION);
@@ -261,10 +288,18 @@ describe("the starter-chart route", () => {
   it("mints a fresh provisioning id per call", async () => {
     let n = 0;
     const h = harness();
-    const ctx: StarterChartRoutesContext = { ...h.ctx, newProvisioningId: () => `p-${(++n).toString()}` };
+    const ctx: StarterChartRoutesContext = {
+      ...h.ctx,
+      newProvisioningId: () => `p-${(++n).toString()}`,
+    };
     const route = buildStarterChartRoutes(ctx)[0];
     const handler = route?.handler as unknown as (input: Record<string, unknown>) => Promise<Out>;
-    const input = { principal: { principalId: OPERATOR }, params: { id: TENANT }, request: {}, parsedBody: {} };
+    const input = {
+      principal: { principalId: OPERATOR },
+      params: { id: TENANT },
+      request: {},
+      parsedBody: {},
+    };
     const a = await handler(input);
     const b = await handler(input);
     expect((a.body as { provisioningId: string }).provisioningId).toBe("p-1");

@@ -100,7 +100,10 @@ export function isNegative(a: Dec): boolean {
 export function render(d: Dec): string {
   const negative = d.units < 0n;
   const abs = (negative ? -d.units : d.units).toString().padStart(d.scale + 1, "0");
-  const body = d.scale === 0 ? abs : `${abs.slice(0, abs.length - d.scale)}.${abs.slice(abs.length - d.scale)}`;
+  const body =
+    d.scale === 0
+      ? abs
+      : `${abs.slice(0, abs.length - d.scale)}.${abs.slice(abs.length - d.scale)}`;
   return negative ? `-${body}` : body;
 }
 

@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  RunbookExecutionSchema,
-  type RunbookExecution,
-} from "@crossengin/incident-response";
+import { RunbookExecutionSchema, type RunbookExecution } from "@crossengin/incident-response";
 
 import {
   PostgresRunbookExecutionStore,
@@ -231,9 +228,9 @@ describe("listForIncident", () => {
   it("rejects a non-positive limit before querying", async () => {
     const capture: Captured[] = [];
     const store = new PostgresRunbookExecutionStore(mockConnection(capture));
-    await expect(
-      store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0),
-    ).rejects.toThrow(/positive/);
+    await expect(store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0)).rejects.toThrow(
+      /positive/,
+    );
     expect(capture).toHaveLength(0);
   });
 
@@ -241,7 +238,9 @@ describe("listForIncident", () => {
     const record = succeeded();
     const conn = mockConnection(
       undefined,
-      respondTo([["SELECT", { rows: [executionRow(record), executionRow(execution())], rowCount: 2 }]]),
+      respondTo([
+        ["SELECT", { rows: [executionRow(record), executionRow(execution())], rowCount: 2 }],
+      ]),
     );
     const rows = await new PostgresRunbookExecutionStore(conn).listForIncident(
       "INC-2026-0007",
@@ -291,10 +290,7 @@ describe("listUnfinished", () => {
     // load-bearing against a real database rather than defensive.
     const bad = executionRow(execution());
     bad["execution_id"] = "";
-    const conn = mockConnection(
-      undefined,
-      respondTo([["SELECT", { rows: [bad], rowCount: 1 }]]),
-    );
+    const conn = mockConnection(undefined, respondTo([["SELECT", { rows: [bad], rowCount: 1 }]]));
     const seen = collectUnreadable();
 
     const rows = await new PostgresRunbookExecutionStore(conn).listUnfinished(seen.report);
@@ -368,12 +364,14 @@ describe("rowToRunbookExecution re-validation", () => {
 
   it("refuses a failed row with no durationSeconds", () => {
     const row = {
-      ...executionRow(execution({
-        status: "failed",
-        startedAt: T1,
-        completedAt: T2,
-        durationSeconds: 240,
-      })),
+      ...executionRow(
+        execution({
+          status: "failed",
+          startedAt: T1,
+          completedAt: T2,
+          durationSeconds: 240,
+        }),
+      ),
       duration_seconds: null,
     };
     expect(() => rowToRunbookExecution(row)).toThrow(/durationSeconds/);

@@ -236,9 +236,7 @@ describe("the request", () => {
       `${TWILIO_API_BASE_URL}/2010-04-01/Accounts/${ACCOUNT_SID}/Messages.json`,
     );
     expect(fetchImpl.only.method).toBe("POST");
-    expect(fetchImpl.only.headers["content-type"]).toBe(
-      "application/x-www-form-urlencoded",
-    );
+    expect(fetchImpl.only.headers["content-type"]).toBe("application/x-www-form-urlencoded");
   });
 
   it("authenticates with the API key pair when one is configured", async () => {
@@ -280,9 +278,7 @@ describe("the request", () => {
       fromNumber: undefined,
       messagingServiceSid: "MG0000000000000000000000000000001",
     }).send(CONTENT, TEST_E164_NUMBER);
-    expect(fetchImpl.form.get("MessagingServiceSid")).toBe(
-      "MG0000000000000000000000000000001",
-    );
+    expect(fetchImpl.form.get("MessagingServiceSid")).toBe("MG0000000000000000000000000000001");
     expect(fetchImpl.form.get("From")).toBeNull();
   });
 
@@ -310,10 +306,7 @@ describe("the request", () => {
 
 describe("mapping the response", () => {
   it("reports delivered with the message sid as the reference", async () => {
-    const result = await sender(new SignalFetch(201, ACCEPTED).fn).send(
-      CONTENT,
-      TEST_E164_NUMBER,
-    );
+    const result = await sender(new SignalFetch(201, ACCEPTED).fn).send(CONTENT, TEST_E164_NUMBER);
     expect(result).toEqual({
       outcome: "delivered",
       provider: "twilio",

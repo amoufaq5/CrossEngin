@@ -82,7 +82,9 @@ function ruleOf(f: FieldLike): FieldRule {
 }
 
 /** Derives a per-entity validation plan from the manifest field schemas (keyed by entity name). */
-export function buildValidationPlans(manifest: Manifest): ReadonlyMap<string, EntityValidationPlan> {
+export function buildValidationPlans(
+  manifest: Manifest,
+): ReadonlyMap<string, EntityValidationPlan> {
   const out = new Map<string, EntityValidationPlan>();
   for (const e of (manifest.entities ?? []) as ReadonlyArray<EntityLike>) {
     out.set(e.name, (e.fields ?? []).map(ruleOf));
@@ -360,7 +362,9 @@ function checkArray(rule: FieldRule, value: unknown): FieldError | null {
  */
 function checkType(rule: FieldRule, value: unknown): FieldError | null {
   if (rule.kind === "array") return checkArray(rule, value);
-  const check = FIELD_TYPE_CHECKS[rule.kind as PrimitiveFieldType["kind"]] as FieldCheck | undefined;
+  const check = FIELD_TYPE_CHECKS[rule.kind as PrimitiveFieldType["kind"]] as
+    | FieldCheck
+    | undefined;
   return check === undefined ? null : check(rule, value);
 }
 
@@ -381,7 +385,10 @@ export function validateBody(
     const present = Object.prototype.hasOwnProperty.call(body, rule.name);
     const value = body[rule.name];
     const empty = isEmpty(value);
-    if (rule.required && ((mode === "create" && (!present || empty)) || (mode === "update" && present && empty))) {
+    if (
+      rule.required &&
+      ((mode === "create" && (!present || empty)) || (mode === "update" && present && empty))
+    ) {
       errors.push({ field: rule.name, code: "required", message: `${rule.name} is required` });
       continue;
     }

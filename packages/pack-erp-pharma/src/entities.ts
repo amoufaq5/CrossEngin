@@ -14,16 +14,34 @@ import type { Entity } from "@crossengin/types/meta-schema";
 const AUDITABLE = ["auditable"] as const;
 
 /** The authorities a registration or a licence is issued by, in the markets this pack serves first. */
-export const PHARMA_AUTHORITIES = ["sfda", "mohap", "dha", "doh_abu_dhabi", "eda", "other"] as const;
+export const PHARMA_AUTHORITIES = [
+  "sfda",
+  "mohap",
+  "dha",
+  "doh_abu_dhabi",
+  "eda",
+  "other",
+] as const;
 
 /** How a product must be stored. GDP storage conditions, in the order a label states them. */
-export const PHARMA_STORAGE_CLASSES = ["ambient", "controlled_room", "cold_chain", "frozen"] as const;
+export const PHARMA_STORAGE_CLASSES = [
+  "ambient",
+  "controlled_room",
+  "cold_chain",
+  "frozen",
+] as const;
 
 /** A controlled drug's schedule; `none` for an ordinary medicine. */
 export const CONTROLLED_SCHEDULES = ["none", "narcotic", "psychotropic", "precursor"] as const;
 
 /** A batch's quality status. Only `released` stock may be sold or moved to a sellable location. */
-export const PHARMA_LOT_QA_STATUSES = ["quarantine", "released", "rejected", "recalled", "expired"] as const;
+export const PHARMA_LOT_QA_STATUSES = [
+  "quarantine",
+  "released",
+  "rejected",
+  "recalled",
+  "expired",
+] as const;
 
 /** Why stock came back from a customer. */
 export const PHARMA_RETURN_REASONS = [
@@ -106,7 +124,12 @@ export const PRODUCT_REGISTRATION_ENTITY: Entity = {
   name: "ProductRegistration",
   traits: [...AUDITABLE],
   fields: [
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
     authority("authority", true),
     // The market the marketing authorisation is valid in; one registration per product per market.
     {
@@ -115,7 +138,12 @@ export const PRODUCT_REGISTRATION_ENTITY: Entity = {
       required: true,
       unique: { scope: ["pharma_product_id"] },
     },
-    { name: "registration_number", type: { kind: "text", maxLength: 64 }, required: true, unique: { scope: ["authority"] } },
+    {
+      name: "registration_number",
+      type: { kind: "text", maxLength: 64 },
+      required: true,
+      unique: { scope: ["authority"] },
+    },
     { name: "registered_on", type: { kind: "date" } },
     { name: "expires_on", type: { kind: "date" }, required: true, indexed: true },
     // The regulated public (consumer) price for one pack in this market, in `currency`. A
@@ -123,8 +151,14 @@ export const PRODUCT_REGISTRATION_ENTITY: Entity = {
     // record's own currency (ADR-0528), so a Kuwaiti or Bahraini price is held in fils; the field
     // is named `currency` because that is the one name the money guard reads an amount's currency
     // from on every pack entity.
-    { name: "public_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
-    { name: "wholesale_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
+    {
+      name: "public_price",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+    },
+    {
+      name: "wholesale_price",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 } },
     // The market mandates pack-level serialisation for this product (Saudi RSD, UAE Tatmeen, Egypt's
     // track-and-trace): the product must then be serial-tracked, and every pack received, shipped,
@@ -149,7 +183,12 @@ export const PHARMA_LOT_ENTITY: Entity = {
   name: "PharmaLot",
   traits: [...AUDITABLE],
   fields: [
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
     // The product's item, held here too so a lot can be listed by item; the guard holds it equal to
     // the product's.
     { name: "item_id", type: { kind: "reference", target: "Item" }, required: true, indexed: true },
@@ -181,10 +220,18 @@ export const PHARMA_CUSTOMER_ENTITY: Entity = {
   name: "PharmaCustomer",
   traits: [...AUDITABLE],
   fields: [
-    { name: "account_id", type: { kind: "reference", target: "Account" }, required: true, unique: true },
+    {
+      name: "account_id",
+      type: { kind: "reference", target: "Account" },
+      required: true,
+      unique: true,
+    },
     {
       name: "customer_type",
-      type: { kind: "enum", values: ["pharmacy", "hospital", "clinic", "wholesaler", "government", "other"] },
+      type: {
+        kind: "enum",
+        values: ["pharmacy", "hospital", "clinic", "wholesaler", "government", "other"],
+      },
       required: true,
       indexed: true,
     },
@@ -205,20 +252,48 @@ export const CUSTOMER_LICENCE_ENTITY: Entity = {
   name: "CustomerLicence",
   traits: [...AUDITABLE],
   fields: [
-    { name: "account_id", type: { kind: "reference", target: "Account" }, required: true, indexed: true },
+    {
+      name: "account_id",
+      type: { kind: "reference", target: "Account" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "licence_type",
-      type: { kind: "enum", values: ["pharmacy", "hospital", "clinic", "wholesale", "controlled_substances"] },
+      type: {
+        kind: "enum",
+        values: ["pharmacy", "hospital", "clinic", "wholesale", "controlled_substances"],
+      },
       required: true,
     },
-    { name: "licence_number", type: { kind: "text", maxLength: 64 }, required: true, indexed: true },
+    {
+      name: "licence_number",
+      type: { kind: "text", maxLength: 64 },
+      required: true,
+      indexed: true,
+    },
     authority("authority", true),
     { name: "valid_from", type: { kind: "date" } },
     { name: "expires_on", type: { kind: "date" }, required: true, indexed: true },
     // Which controlled schedules this licence authorises the holder to buy.
-    { name: "authorises_narcotics", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "authorises_psychotropics", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "authorises_precursors", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "authorises_narcotics",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "authorises_psychotropics",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "authorises_precursors",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "suspended", "revoked"] },
@@ -234,15 +309,50 @@ export const PHARMA_STORAGE_PROFILE_ENTITY: Entity = {
   name: "PharmaStorageProfile",
   traits: [...AUDITABLE],
   fields: [
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, unique: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      unique: true,
+    },
     // A quarantine area: returns go here, and nothing is sold or issued from it.
-    { name: "is_quarantine", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "supports_ambient", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
-    { name: "supports_controlled_room", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
-    { name: "supports_cold_chain", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "supports_frozen", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "is_quarantine",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "supports_ambient",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
+    {
+      name: "supports_controlled_room",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
+    {
+      name: "supports_cold_chain",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "supports_frozen",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     // A locked controlled-drug store; a controlled product is received only into one.
-    { name: "controlled_drug_vault", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "controlled_drug_vault",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
   ],
 };
 
@@ -250,10 +360,29 @@ export const SHIPMENT_LOT_ENTITY: Entity = {
   name: "ShipmentLot",
   traits: [...AUDITABLE],
   fields: [
-    { name: "shipment_id", type: { kind: "reference", target: "Shipment" }, required: true, indexed: true },
-    { name: "sales_order_line_id", type: { kind: "reference", target: "SalesOrderLine" }, required: true, indexed: true },
-    { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, required: true, indexed: true },
-    { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true },
+    {
+      name: "shipment_id",
+      type: { kind: "reference", target: "Shipment" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "sales_order_line_id",
+      type: { kind: "reference", target: "SalesOrderLine" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "pharma_lot_id",
+      type: { kind: "reference", target: "PharmaLot" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "quantity",
+      type: { kind: "decimal", precision: 16, scale: 3, min: 0 },
+      required: true,
+    },
   ],
 };
 
@@ -261,15 +390,29 @@ export const RECEIPT_LOT_ENTITY: Entity = {
   name: "ReceiptLot",
   traits: [...AUDITABLE],
   fields: [
-    { name: "goods_receipt_id", type: { kind: "reference", target: "GoodsReceipt" }, required: true, indexed: true },
+    {
+      name: "goods_receipt_id",
+      type: { kind: "reference", target: "GoodsReceipt" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "purchase_order_line_id",
       type: { kind: "reference", target: "PurchaseOrderLine" },
       required: true,
       indexed: true,
     },
-    { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, required: true, indexed: true },
-    { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true },
+    {
+      name: "pharma_lot_id",
+      type: { kind: "reference", target: "PharmaLot" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "quantity",
+      type: { kind: "decimal", precision: 16, scale: 3, min: 0 },
+      required: true,
+    },
   ],
 };
 
@@ -277,7 +420,12 @@ export const CONTROLLED_DRUG_APPROVAL_ENTITY: Entity = {
   name: "ControlledDrugApproval",
   traits: [...AUDITABLE],
   fields: [
-    { name: "sales_order_id", type: { kind: "reference", target: "SalesOrder" }, required: true, unique: true },
+    {
+      name: "sales_order_id",
+      type: { kind: "reference", target: "SalesOrder" },
+      required: true,
+      unique: true,
+    },
     { name: "justification", type: { kind: "text", maxLength: 500 }, required: true },
     {
       name: "state",
@@ -294,9 +442,23 @@ export const PRICE_EXCEPTION_ENTITY: Entity = {
   name: "PriceException",
   traits: [...AUDITABLE],
   fields: [
-    { name: "account_id", type: { kind: "reference", target: "Account" }, required: true, indexed: true },
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
-    { name: "max_unit_price", type: { kind: "decimal", precision: 14, scale: 4, min: 0 }, required: true },
+    {
+      name: "account_id",
+      type: { kind: "reference", target: "Account" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "max_unit_price",
+      type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
+      required: true,
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     { name: "reason", type: { kind: "text", maxLength: 500 }, required: true },
     { name: "valid_until", type: { kind: "date" }, required: true },
@@ -319,9 +481,18 @@ export const RECALL_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.pharma_recall", format: "RCL-{YYYY}-{SEQ:4}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.pharma_recall",
+        format: "RCL-{YYYY}-{SEQ:4}",
+        resetPeriod: "yearly",
+      },
     },
-    { name: "recall_class", type: { kind: "enum", values: ["class_i", "class_ii", "class_iii"] }, required: true },
+    {
+      name: "recall_class",
+      type: { kind: "enum", values: ["class_i", "class_ii", "class_iii"] },
+      required: true,
+    },
     {
       name: "depth",
       type: { kind: "enum", values: ["wholesale", "retail", "patient"] },
@@ -345,7 +516,12 @@ export const RECALL_LOT_ENTITY: Entity = {
   name: "RecallLot",
   traits: [...AUDITABLE],
   fields: [
-    { name: "recall_id", type: { kind: "reference", target: "Recall" }, required: true, indexed: true },
+    {
+      name: "recall_id",
+      type: { kind: "reference", target: "Recall" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "pharma_lot_id",
       type: { kind: "reference", target: "PharmaLot" },
@@ -360,11 +536,35 @@ export const RECALL_IMPACT_ENTITY: Entity = {
   name: "RecallImpact",
   traits: [...AUDITABLE],
   fields: [
-    { name: "recall_id", type: { kind: "reference", target: "Recall" }, required: true, indexed: true },
-    { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, required: true, indexed: true },
-    { name: "account_id", type: { kind: "reference", target: "Account" }, required: true, indexed: true },
-    { name: "shipment_id", type: { kind: "reference", target: "Shipment" }, required: true, indexed: true },
-    { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true },
+    {
+      name: "recall_id",
+      type: { kind: "reference", target: "Recall" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "pharma_lot_id",
+      type: { kind: "reference", target: "PharmaLot" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "account_id",
+      type: { kind: "reference", target: "Account" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "shipment_id",
+      type: { kind: "reference", target: "Shipment" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "quantity",
+      type: { kind: "decimal", precision: 16, scale: 3, min: 0 },
+      required: true,
+    },
     {
       name: "status",
       type: { kind: "enum", values: ["open", "returned", "closed"] },
@@ -384,18 +584,45 @@ export const PHARMA_RETURN_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.pharma_return", format: "PRT-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.pharma_return",
+        format: "PRT-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
-    { name: "account_id", type: { kind: "reference", target: "Account" }, required: true, indexed: true },
-    { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, required: true, indexed: true },
-    { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true },
+    {
+      name: "account_id",
+      type: { kind: "reference", target: "Account" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "pharma_lot_id",
+      type: { kind: "reference", target: "PharmaLot" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "quantity",
+      type: { kind: "decimal", precision: 16, scale: 3, min: 0 },
+      required: true,
+    },
     { name: "reason", type: { kind: "enum", values: [...PHARMA_RETURN_REASONS] }, required: true },
     { name: "reason_detail", type: { kind: "text", maxLength: 500 } },
-    { name: "quarantine_warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    {
+      name: "quarantine_warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+    },
     { name: "recall_id", type: { kind: "reference", target: "Recall" }, indexed: true },
     {
       name: "state",
-      type: { kind: "enum", values: ["quarantined", "restocked", "destroyed", "returned_to_supplier"] },
+      type: {
+        kind: "enum",
+        values: ["quarantined", "restocked", "destroyed", "returned_to_supplier"],
+      },
       required: true,
       default: { kind: "literal", value: "quarantined" },
       indexed: true,
@@ -409,7 +636,11 @@ export const TEMPERATURE_EXCURSION_ENTITY: Entity = {
   fields: [
     { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, indexed: true },
     { name: "shipment_id", type: { kind: "reference", target: "Shipment" }, indexed: true },
-    { name: "storage_class", type: { kind: "enum", values: [...PHARMA_STORAGE_CLASSES] }, required: true },
+    {
+      name: "storage_class",
+      type: { kind: "enum", values: [...PHARMA_STORAGE_CLASSES] },
+      required: true,
+    },
     { name: "min_recorded_c", type: { kind: "decimal", precision: 6, scale: 2 } },
     { name: "max_recorded_c", type: { kind: "decimal", precision: 6, scale: 2 } },
     { name: "started_at", type: { kind: "datetime" }, required: true, indexed: true },
@@ -430,7 +661,10 @@ export const TEMPERATURE_EXCURSION_ENTITY: Entity = {
     },
     {
       name: "disposition",
-      type: { kind: "enum", values: ["no_impact", "lots_quarantined", "lots_rejected", "lots_destroyed"] },
+      type: {
+        kind: "enum",
+        values: ["no_impact", "lots_quarantined", "lots_rejected", "lots_destroyed"],
+      },
     },
     { name: "assessment_note", type: { kind: "text", maxLength: 500 } },
   ],
@@ -440,7 +674,12 @@ export const EXCURSION_LOT_ENTITY: Entity = {
   name: "ExcursionLot",
   traits: [...AUDITABLE],
   fields: [
-    { name: "excursion_id", type: { kind: "reference", target: "TemperatureExcursion" }, required: true, indexed: true },
+    {
+      name: "excursion_id",
+      type: { kind: "reference", target: "TemperatureExcursion" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "pharma_lot_id",
       type: { kind: "reference", target: "PharmaLot" },

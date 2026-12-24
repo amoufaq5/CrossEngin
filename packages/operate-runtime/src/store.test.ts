@@ -24,7 +24,10 @@ function query(overrides: Partial<ListQuery> = {}): ListQuery {
 
 describe("keyset cursor encoding", () => {
   it("round-trips a keyset position", () => {
-    expect(decodeKeyset(encodeKeyset({ k: ["Apple"], id: "b" }))).toEqual({ k: ["Apple"], id: "b" });
+    expect(decodeKeyset(encodeKeyset({ k: ["Apple"], id: "b" }))).toEqual({
+      k: ["Apple"],
+      id: "b",
+    });
   });
   it("reads a malformed or null cursor as null", () => {
     expect(decodeKeyset(null)).toBeNull();
@@ -78,16 +81,28 @@ describe("applyListQuery", () => {
   ];
 
   it("sorts ascending and descending", () => {
-    const asc = applyListQuery(rows, query({ limit: 10, sort: [{ field: "name", direction: "asc" }] }));
+    const asc = applyListQuery(
+      rows,
+      query({ limit: 10, sort: [{ field: "name", direction: "asc" }] }),
+    );
     expect(asc.records.map((r) => r["name"])).toEqual(["Apple", "Banana", "Cherry"]);
-    const desc = applyListQuery(rows, query({ limit: 10, sort: [{ field: "name", direction: "desc" }] }));
+    const desc = applyListQuery(
+      rows,
+      query({ limit: 10, sort: [{ field: "name", direction: "desc" }] }),
+    );
     expect(desc.records.map((r) => r["name"])).toEqual(["Cherry", "Banana", "Apple"]);
   });
 
   it("filters by equality and by a typed operator", () => {
-    const eq = applyListQuery(rows, query({ limit: 10, filters: [{ field: "status", value: "active" }] }));
+    const eq = applyListQuery(
+      rows,
+      query({ limit: 10, filters: [{ field: "status", value: "active" }] }),
+    );
     expect(eq.records).toHaveLength(2);
-    const gt = applyListQuery(rows, query({ limit: 10, filters: [{ field: "price", op: "gt", value: "15" }] }));
+    const gt = applyListQuery(
+      rows,
+      query({ limit: 10, filters: [{ field: "price", op: "gt", value: "15" }] }),
+    );
     expect(gt.records.map((r) => r["id"]).sort()).toEqual(["a", "c"]);
   });
 
@@ -113,7 +128,11 @@ describe("applyListQuery", () => {
     ];
     const hits = applyListQuery(
       searchRows,
-      query({ limit: 10, filters: [{ field: "status", value: "active" }], search: { term: "milk", fields: ["name"] } }),
+      query({
+        limit: 10,
+        filters: [{ field: "status", value: "active" }],
+        search: { term: "milk", fields: ["name"] },
+      }),
     );
     expect(hits.records.map((r) => r["id"])).toEqual(["a"]);
   });
@@ -136,7 +155,10 @@ describe("applyListQuery", () => {
     // a new row "0" sorts before the cursor ("a"); keyset (unlike offset) skips
     // it and doesn't repeat "b" on the next page
     const withInserted = [...rows, { id: "0", name: "Z", status: "active", price: 1 }];
-    const second = applyListQuery(withInserted, query({ limit: 1, cursor: first.nextCursor, sort }));
+    const second = applyListQuery(
+      withInserted,
+      query({ limit: 1, cursor: first.nextCursor, sort }),
+    );
     expect(second.records[0]!["id"]).toBe("b");
   });
 });
@@ -145,7 +167,11 @@ describe("InMemoryEntityStore.listPage", () => {
   it("returns a paginated page scoped to the (tenant, entity)", async () => {
     const store = new InMemoryEntityStore();
     for (const id of ["a", "b", "c"]) await store.create(TENANT, "Product", { id, n: id });
-    const page = await store.listPage(TENANT, "Product", query({ limit: 2, sort: [{ field: "id", direction: "asc" }] }));
+    const page = await store.listPage(
+      TENANT,
+      "Product",
+      query({ limit: 2, sort: [{ field: "id", direction: "asc" }] }),
+    );
     expect(page.records.map((r) => r["id"])).toEqual(["a", "b"]);
     expect(page.nextCursor).not.toBeNull();
   });
@@ -311,7 +337,10 @@ describe("two spellings of one instant compare as one instant", () => {
   });
 
   it("leaves a text field that is not an instant on localeCompare", () => {
-    const rows: EntityRecord[] = [{ id: "a", name: "beta" }, { id: "b", name: "alpha" }];
+    const rows: EntityRecord[] = [
+      { id: "a", name: "beta" },
+      { id: "b", name: "alpha" },
+    ];
     const page = applyListQuery(rows, {
       limit: 10,
       cursor: null,
@@ -476,7 +505,7 @@ describe("one comparator orders the ids, so a keyset walk visits every row once"
 describe("an ordered filter excludes a missing value, as SQL does", () => {
   const rows: EntityRecord[] = [{ id: "a", n: "5" }, { id: "b" }, { id: "c", n: null }];
 
-  it("matches no row with a missing value on lt, which `\"\"` used to", () => {
+  it('matches no row with a missing value on lt, which `""` used to', () => {
     // `document ->> 'f' < $1` is NULL for an absent key, and NULL is not true. Rendering it `""`
     // made `lt` match every row with no value, so the in-memory store returned rows both
     // Postgres stores filtered out.
@@ -520,13 +549,15 @@ describe("preconditionHolds", () => {
 
 describe("a field with no value is absent on every binding (ADR-0414 Q4)", () => {
   it("withoutNullFields drops a top-level null and keeps a null inside a value", () => {
-    expect(withoutNullFields({ id: "a", x: null, y: 0, z: "", j: { k: null }, l: [null] })).toEqual({
-      id: "a",
-      y: 0,
-      z: "",
-      j: { k: null },
-      l: [null],
-    });
+    expect(withoutNullFields({ id: "a", x: null, y: 0, z: "", j: { k: null }, l: [null] })).toEqual(
+      {
+        id: "a",
+        y: 0,
+        z: "",
+        j: { k: null },
+        l: [null],
+      },
+    );
   });
 
   it("withoutNullFields returns the same object when there is nothing to drop", () => {

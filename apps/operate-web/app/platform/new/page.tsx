@@ -32,8 +32,7 @@ export default function NewTenantPage() {
     const s = slug.trim();
     const n = name.trim();
     if (s === "") errs.slug = tr("platformNew.slugRequired");
-    else if (!SLUG_RE.test(s))
-      errs.slug = tr("platformNew.n249CharactersLowercaseLetter");
+    else if (!SLUG_RE.test(s)) errs.slug = tr("platformNew.n249CharactersLowercaseLetter");
     if (n === "") errs.name = tr("platformNew.nameRequired");
     if (Object.keys(errs).length > 0) {
       setFieldErrors(errs);
@@ -65,12 +64,16 @@ export default function NewTenantPage() {
     <>
       <Topbar title={tr("common.newTenant")} subtitle={tr("platformNew.provisionWorkspace")} />
       <div className="mx-auto max-w-xl px-8 py-6">
-        <Link href="/platform" className="mb-4 inline-block text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
+        <Link href="/platform" className="mb-4 inline-block text-sm text-ink-muted hover:text-ink">
+          {tr("common.platform")}
+        </Link>
 
         <div className="card p-6">
           <div className="space-y-5">
             <div>
-              <label htmlFor="tenant-slug" className="label">{trn("platformNew.slug", { span: <span className="text-brand-600">*</span> })}</label>
+              <label htmlFor="tenant-slug" className="label">
+                {trn("platformNew.slug", { span: <span className="text-brand-600">*</span> })}
+              </label>
               <input
                 id="tenant-slug"
                 className="field"
@@ -85,12 +88,16 @@ export default function NewTenantPage() {
               {fieldErrors.slug ? (
                 <p className="mt-1 text-xs text-red-600">{fieldErrors.slug}</p>
               ) : (
-                <p className="mt-1 text-xs text-ink-faint">{tr("platformNew.uniqueUrlSafeIdentifierUsed")}</p>
+                <p className="mt-1 text-xs text-ink-faint">
+                  {tr("platformNew.uniqueUrlSafeIdentifierUsed")}
+                </p>
               )}
             </div>
 
             <div>
-              <label htmlFor="tenant-name" className="label">{trn("platformNew.name", { span: <span className="text-brand-600">*</span> })}</label>
+              <label htmlFor="tenant-name" className="label">
+                {trn("platformNew.name", { span: <span className="text-brand-600">*</span> })}
+              </label>
               <input
                 id="tenant-name"
                 className="field"
@@ -107,7 +114,9 @@ export default function NewTenantPage() {
 
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label htmlFor="tenant-tier" className="label">{tr("common.tier")}</label>
+                <label htmlFor="tenant-tier" className="label">
+                  {tr("common.tier")}
+                </label>
                 <select
                   id="tenant-tier"
                   className="field"
@@ -122,7 +131,9 @@ export default function NewTenantPage() {
                 </select>
               </div>
               <div>
-                <label htmlFor="tenant-region" className="label">{tr("common.region")}</label>
+                <label htmlFor="tenant-region" className="label">
+                  {tr("common.region")}
+                </label>
                 <select
                   id="tenant-region"
                   className="field"
@@ -145,7 +156,9 @@ export default function NewTenantPage() {
             <button onClick={() => void submit()} disabled={busy} className="btn-primary">
               {busy ? tr("common.creating") : tr("platformNew.createTenant")}
             </button>
-            <Link href="/platform" className="btn-ghost">{tr("common.cancel")}</Link>
+            <Link href="/platform" className="btn-ghost">
+              {tr("common.cancel")}
+            </Link>
           </div>
         </div>
       </div>

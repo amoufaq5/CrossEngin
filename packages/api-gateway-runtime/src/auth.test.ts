@@ -43,7 +43,11 @@ const TENANT = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-000000000010";
 
 function base64UrlEncode(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function buildJwt(opts: {
@@ -197,7 +201,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token,
       jwks,
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("expired_token");
   });
@@ -207,7 +217,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token,
       jwks,
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("not_yet_valid_token");
   });
@@ -217,7 +233,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token,
       jwks,
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("audience_mismatch");
   });
@@ -227,7 +249,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token,
       jwks,
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("issuer_mismatch");
   });
@@ -238,7 +266,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token: tampered,
       jwks,
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("invalid_signature");
   });
@@ -254,7 +288,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token: fake,
       jwks: new InMemoryJwksProvider({ keys: [] }),
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("credential_malformed");
   });
@@ -264,7 +304,13 @@ describe("verifyBearerJwt", () => {
     const result = await verifyBearerJwt({
       token,
       jwks: new InMemoryJwksProvider({ keys: [] }),
-      opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+      opts: {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        requiredClaims: ALL_CLAIMS,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      },
     });
     expect(result.outcome).toBe("credential_not_found");
   });
@@ -283,13 +329,26 @@ describe("verifyBearerJwt", () => {
     for (const claim of REQUIRED_JWT_CLAIMS) {
       it(`refuses required_claim_absent when ${claim} is missing, and authenticates when not required`, async () => {
         const { jwks, token } = await makeJwksAndToken({ omit: [claim] });
-        const base = { expectedIssuer: issuer, expectedAudience: audience, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS };
+        const base = {
+          expectedIssuer: issuer,
+          expectedAudience: audience,
+          clockSkewSeconds: 30,
+          nowSeconds: NOW_SECONDS,
+        };
 
-        const strict = await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: ALL_CLAIMS } });
+        const strict = await verifyBearerJwt({
+          token,
+          jwks,
+          opts: { ...base, requiredClaims: ALL_CLAIMS },
+        });
         expect(strict.outcome).toBe("required_claim_absent");
         expect(strict.reason).toBe(`${claim} is absent or not usable`);
 
-        const relaxed = await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: NO_CLAIMS } });
+        const relaxed = await verifyBearerJwt({
+          token,
+          jwks,
+          opts: { ...base, requiredClaims: NO_CLAIMS },
+        });
         expect(relaxed.outcome).toBe("authenticated");
       });
     }
@@ -299,7 +358,13 @@ describe("verifyBearerJwt", () => {
       const result = await verifyBearerJwt({
         token,
         jwks,
-        opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+        opts: {
+          expectedIssuer: issuer,
+          expectedAudience: audience,
+          requiredClaims: ALL_CLAIMS,
+          clockSkewSeconds: 30,
+          nowSeconds: NOW_SECONDS,
+        },
       });
       expect(result.outcome).toBe("required_claim_absent");
       // Reported in `REQUIRED_JWT_CLAIMS` order rather than the payload's, so the reason is stable
@@ -308,16 +373,25 @@ describe("verifyBearerJwt", () => {
     });
 
     it("relaxes per claim, so accepting one absence does not accept the others", async () => {
-      const base = { expectedIssuer: issuer, expectedAudience: audience, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS };
+      const base = {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      };
       const only = new Set<RequiredJwtClaim>(["aud"]);
 
       const { jwks: j1, token: noExp } = await makeJwksAndToken({ omit: ["exp"] });
-      expect((await verifyBearerJwt({ token: noExp, jwks: j1, opts: { ...base, requiredClaims: only } })).outcome)
-        .toBe("authenticated");
+      expect(
+        (await verifyBearerJwt({ token: noExp, jwks: j1, opts: { ...base, requiredClaims: only } }))
+          .outcome,
+      ).toBe("authenticated");
 
       const { jwks: j2, token: noAud } = await makeJwksAndToken({ omit: ["aud"] });
-      expect((await verifyBearerJwt({ token: noAud, jwks: j2, opts: { ...base, requiredClaims: only } })).outcome)
-        .toBe("required_claim_absent");
+      expect(
+        (await verifyBearerJwt({ token: noAud, jwks: j2, opts: { ...base, requiredClaims: only } }))
+          .outcome,
+      ).toBe("required_claim_absent");
     });
 
     /**
@@ -328,21 +402,39 @@ describe("verifyBearerJwt", () => {
      */
     it("refuses a required claim present in a form its own guard cannot use", async () => {
       const { jwks, token } = await makeJwksAndToken({ exp: "soon" });
-      const base = { expectedIssuer: issuer, expectedAudience: audience, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS };
+      const base = {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      };
 
-      expect((await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: ALL_CLAIMS } })).outcome)
-        .toBe("required_claim_absent");
+      expect(
+        (await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: ALL_CLAIMS } }))
+          .outcome,
+      ).toBe("required_claim_absent");
       // This pinned the hazard as the behaviour — unrequired, a string `exp` was simply never
       // compared, so the token never expired — and it was the defect (ADR-0473's review): a
       // relaxation admits an *absent* claim, not one present in a form no guard can read.
-      expect((await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: NO_CLAIMS } })).outcome)
-        .toBe("credential_malformed");
+      expect(
+        (await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: NO_CLAIMS } }))
+          .outcome,
+      ).toBe("credential_malformed");
     });
 
     it("refuses an empty sub, which every such token would share as one principal id", async () => {
       const { jwks, token } = await makeJwksAndToken({ sub: "" });
-      const base = { expectedIssuer: issuer, expectedAudience: audience, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS };
-      const strict = await verifyBearerJwt({ token, jwks, opts: { ...base, requiredClaims: ALL_CLAIMS } });
+      const base = {
+        expectedIssuer: issuer,
+        expectedAudience: audience,
+        clockSkewSeconds: 30,
+        nowSeconds: NOW_SECONDS,
+      };
+      const strict = await verifyBearerJwt({
+        token,
+        jwks,
+        opts: { ...base, requiredClaims: ALL_CLAIMS },
+      });
       expect(strict.outcome).toBe("required_claim_absent");
       expect(strict.reason).toBe("sub is absent or not usable");
     });
@@ -352,7 +444,13 @@ describe("verifyBearerJwt", () => {
       const result = await verifyBearerJwt({
         token,
         jwks,
-        opts: { expectedIssuer: issuer, expectedAudience: audience, requiredClaims: ALL_CLAIMS, clockSkewSeconds: 30, nowSeconds: NOW_SECONDS },
+        opts: {
+          expectedIssuer: issuer,
+          expectedAudience: audience,
+          requiredClaims: ALL_CLAIMS,
+          clockSkewSeconds: 30,
+          nowSeconds: NOW_SECONDS,
+        },
       });
       expect(result.reason).not.toContain("tell-nobody");
     });
@@ -373,18 +471,26 @@ describe("verifyBearerJwt", () => {
 
 describe("parseAuthHeader", () => {
   it("recognizes Bearer", () => {
-    const result = parseAuthHeader(fixtureRequest({ headers: { authorization: "Bearer abc.def.ghi" } }));
+    const result = parseAuthHeader(
+      fixtureRequest({ headers: { authorization: "Bearer abc.def.ghi" } }),
+    );
     expect(result).toEqual({ kind: "credential", scheme: "bearer_jwt", token: "abc.def.ghi" });
   });
 
   it("recognizes Basic", () => {
-    const result = parseAuthHeader(fixtureRequest({ headers: { authorization: "Basic Zm9vOmJhcg==" } }));
+    const result = parseAuthHeader(
+      fixtureRequest({ headers: { authorization: "Basic Zm9vOmJhcg==" } }),
+    );
     expect(result).toEqual({ kind: "credential", scheme: "basic", token: "Zm9vOmJhcg==" });
   });
 
   it("recognizes x-api-key", () => {
     const result = parseAuthHeader(fixtureRequest({ headers: { "x-api-key": "ce_live_abcdef" } }));
-    expect(result).toEqual({ kind: "credential", scheme: "api_key_header", token: "ce_live_abcdef" });
+    expect(result).toEqual({
+      kind: "credential",
+      scheme: "api_key_header",
+      token: "ce_live_abcdef",
+    });
   });
 
   it("answers absent when no credential is present anywhere", () => {
@@ -428,9 +534,11 @@ describe("parseAuthHeader", () => {
   // The complement, and the reason the array arm tests `some((v) => v.length > 0)`: two empty
   // repeats are two unfilled form fields, not two credentials.
   it("ignores a repeated api_key parameter whose values are all empty", () => {
-    expect(parseAuthHeader(fixtureRequest({ query: { [API_KEY_QUERY_PARAM]: ["", ""] } }))).toEqual({
-      kind: "absent",
-    });
+    expect(parseAuthHeader(fixtureRequest({ query: { [API_KEY_QUERY_PARAM]: ["", ""] } }))).toEqual(
+      {
+        kind: "absent",
+      },
+    );
   });
 
   it("recognizes a forwarded client certificate as mtls", () => {
@@ -608,7 +716,9 @@ describe("parseAuthHeader", () => {
         if (r.kind === "credential") expect(r.scheme).toBe(scheme);
       }
       // And an unrecognised scheme still reaches the residual with its token reported.
-      const residual = parseAuthHeader(fixtureRequest({ headers: { authorization: "Negotiate x" } }));
+      const residual = parseAuthHeader(
+        fixtureRequest({ headers: { authorization: "Negotiate x" } }),
+      );
       expect(residual.kind).toBe("unrecognized");
       if (residual.kind === "unrecognized") expect(residual.schemeToken).toBe("Negotiate");
     });
@@ -968,9 +1078,15 @@ describe("the published bearer_jwt description names the claims this build requi
 function signRawPayload(rawJson: string): { token: string; jwks: InMemoryJwksProvider } {
   const kp = generateEd25519Keypair();
   const kid = "raw-k1";
-  const header = base64UrlEncode(new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })));
+  const header = base64UrlEncode(
+    new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })),
+  );
   const payload = base64UrlEncode(new TextEncoder().encode(rawJson));
-  const sig = signEd25519(kp.privateKeyBase64, kp.publicKeyBase64, new TextEncoder().encode(`${header}.${payload}`))
+  const sig = signEd25519(
+    kp.privateKeyBase64,
+    kp.publicKeyBase64,
+    new TextEncoder().encode(`${header}.${payload}`),
+  )
     .replace(/\+/g, "-")
     .replace(/\//g, "_")
     .replace(/=+$/, "");
@@ -1005,11 +1121,15 @@ describe("verifyBearerJwt: a present time claim must be a NumericDate (ADR-0473)
   });
 
   it("accepts a numeric nbf in the past, so the control arm is not vacuous", async () => {
-    expect((await verify(base(`,"nbf":${(NOW_SECONDS - 60).toString()}`))).outcome).toBe("authenticated");
+    expect((await verify(base(`,"nbf":${(NOW_SECONDS - 60).toString()}`))).outcome).toBe(
+      "authenticated",
+    );
   });
 
   it("still refuses a numeric nbf in the future", async () => {
-    expect((await verify(base(`,"nbf":${(NOW_SECONDS + 3_600).toString()}`))).outcome).toBe("not_yet_valid_token");
+    expect((await verify(base(`,"nbf":${(NOW_SECONDS + 3_600).toString()}`))).outcome).toBe(
+      "not_yet_valid_token",
+    );
   });
 
   it.each([
@@ -1018,11 +1138,14 @@ describe("verifyBearerJwt: a present time claim must be a NumericDate (ADR-0473)
     ["null", "an explicit null"],
     ["1e400", "a number JSON parses to Infinity"],
     ["{}", "an object"],
-  ])("refuses nbf %s (%s) as credential_malformed rather than skipping the comparison", async (nbf) => {
-    const result = await verify(base(`,"nbf":${nbf}`));
-    expect(result.outcome).toBe("credential_malformed");
-    expect(result.reason).toBe("nbf is present and is not a NumericDate");
-  });
+  ])(
+    "refuses nbf %s (%s) as credential_malformed rather than skipping the comparison",
+    async (nbf) => {
+      const result = await verify(base(`,"nbf":${nbf}`));
+      expect(result.outcome).toBe("credential_malformed");
+      expect(result.reason).toBe("nbf is present and is not a NumericDate");
+    },
+  );
 
   it("refuses an exp that JSON parses to Infinity, which used to never expire", async () => {
     const raw = `{"iss":"${iss}","aud":"${aud}","sub":"${USER}","tenant_id":"${TENANT}","exp":1e400}`;
@@ -1075,11 +1198,14 @@ describe("verifyBearerJwt: a present time claim must be a NumericDate (ADR-0473)
     ["aud", "{}"],
     ["sub", '""'],
     ["tenant_id", '""'],
-  ] as const)("refuses a relaxed %s that is present and unusable (%s) as credential_malformed", async (claim, value) => {
-    const result = await relaxed(withClaim(claim, value), claim);
-    expect(result.outcome).toBe("credential_malformed");
-    expect(result.reason).toBe(`${claim} is present and not usable`);
-  });
+  ] as const)(
+    "refuses a relaxed %s that is present and unusable (%s) as credential_malformed",
+    async (claim, value) => {
+      const result = await relaxed(withClaim(claim, value), claim);
+      expect(result.outcome).toBe("credential_malformed");
+      expect(result.reason).toBe(`${claim} is present and not usable`);
+    },
+  );
 
   it.each(REQUIRED_JWT_CLAIMS.map((c) => [c] as const))(
     "still accepts a token that omits a relaxed %s, which is what the relaxation declares",
@@ -1091,7 +1217,9 @@ describe("verifyBearerJwt: a present time claim must be a NumericDate (ADR-0473)
 
 describe("canonicalTenantId (ADR-0473)", () => {
   it("lowercases a uuid-shaped id, so every string-keyed reader agrees with Postgres", () => {
-    expect(canonicalTenantId("00000000-0000-4000-8000-0000000000AB")).toBe("00000000-0000-4000-8000-0000000000ab");
+    expect(canonicalTenantId("00000000-0000-4000-8000-0000000000AB")).toBe(
+      "00000000-0000-4000-8000-0000000000ab",
+    );
   });
 
   it("leaves a lowercase uuid and a non-uuid id unchanged", () => {
@@ -1140,7 +1268,10 @@ describe("canonicalTenantId (ADR-0473)", () => {
 
 describe("PrincipalDirectoryUnavailable (ADR-0473)", () => {
   it("is recognised by instanceof and by name, so a second copy of the module through dist still maps to 503", () => {
-    const real = new PrincipalDirectoryUnavailable("membership directory", new Error("connection refused"));
+    const real = new PrincipalDirectoryUnavailable(
+      "membership directory",
+      new Error("connection refused"),
+    );
     expect(isPrincipalDirectoryUnavailable(real)).toBe(true);
     expect(real.cause).toBeInstanceOf(Error);
     const lookalike = new Error("x");

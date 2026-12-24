@@ -82,7 +82,10 @@ function rowToRecord(row: PackVersionRow): PackVersionRecord {
     status: row.status,
     channel: row.channel,
     bundleSha256: row.bundle_sha256,
-    bundleSizeBytes: typeof row.bundle_size_bytes === "string" ? Number.parseInt(row.bundle_size_bytes, 10) : row.bundle_size_bytes,
+    bundleSizeBytes:
+      typeof row.bundle_size_bytes === "string"
+        ? Number.parseInt(row.bundle_size_bytes, 10)
+        : row.bundle_size_bytes,
     manifestSha256: row.manifest_sha256,
     signature,
     changelog: row.changelog,

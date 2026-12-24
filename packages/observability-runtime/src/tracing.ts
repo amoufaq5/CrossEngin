@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  SpanContextSchema,
-  SpanKindSchema,
-  type SpanContext,
-} from "@crossengin/observability";
+import { SpanContextSchema, SpanKindSchema, type SpanContext } from "@crossengin/observability";
 
 export const SPAN_STATUSES = ["unset", "ok", "error"] as const;
 export type SpanStatus = (typeof SPAN_STATUSES)[number];

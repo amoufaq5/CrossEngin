@@ -20,7 +20,12 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
-import { columnKeyRefFor, createNodePgConnection, parsePgEnvConfig, type PgConnection } from "@crossengin/kernel-pg";
+import {
+  columnKeyRefFor,
+  createNodePgConnection,
+  parsePgEnvConfig,
+  type PgConnection,
+} from "@crossengin/kernel-pg";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import {
   compileOperateServer,
@@ -140,7 +145,8 @@ export function parseFxBackfillArgs(argv: readonly string[], today: string): FxB
     const value = (): string => {
       if (inline !== null) return inline;
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith("--")) throw new CliUsageError(`${flag} requires a value`);
+      if (next === undefined || next.startsWith("--"))
+        throw new CliUsageError(`${flag} requires a value`);
       i += 1;
       return next;
     };
@@ -150,7 +156,9 @@ export function parseFxBackfillArgs(argv: readonly string[], today: string): FxB
     else if (flag === "--store") {
       const raw = value();
       if (raw !== "pg" && raw !== "pg-columns") {
-        throw new CliUsageError(`invalid --store: ${raw} (pg|pg-columns; the in-memory store holds no rate)`);
+        throw new CliUsageError(
+          `invalid --store: ${raw} (pg|pg-columns; the in-memory store holds no rate)`,
+        );
       }
       store = raw;
     } else if (flag === "--schema") schema = value();
@@ -177,25 +185,40 @@ export function parseFxBackfillArgs(argv: readonly string[], today: string): FxB
     } else if (flag === "--audit-chain-config") auditChainConfig = value();
     else if (flag === "--format") {
       const raw = value();
-      if (raw !== "human" && raw !== "json") throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
+      if (raw !== "human" && raw !== "json")
+        throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
       format = raw;
     } else throw new CliUsageError(`fx-backfill: unknown argument '${arg}'`);
   }
 
   if (!help) {
     if ((pack === null) === (manifestPath === null)) {
-      throw new CliUsageError("exactly one of --pack or --manifest is required: the pack the serving API runs");
+      throw new CliUsageError(
+        "exactly one of --pack or --manifest is required: the pack the serving API runs",
+      );
     }
-    if (store === null) throw new CliUsageError("fx-backfill requires --store pg|pg-columns: the store the API serves from");
+    if (store === null)
+      throw new CliUsageError(
+        "fx-backfill requires --store pg|pg-columns: the store the API serves from",
+      );
     if ((tenantId === null) === !allTenants) {
-      throw new CliUsageError("fx-backfill requires exactly one of --tenant <uuid> or --all-tenants");
+      throw new CliUsageError(
+        "fx-backfill requires exactly one of --tenant <uuid> or --all-tenants",
+      );
     }
-    if (tenantId !== null && !TENANT_UUID_RE.test(tenantId)) throw new CliUsageError(`invalid --tenant: ${tenantId}`);
-    if (from === null || to === null) throw new CliUsageError("fx-backfill requires --from YYYY-MM-DD and --to YYYY-MM-DD");
-    if (!isCalendarDate(from)) throw new CliUsageError(`invalid --from: ${from} (a calendar date, YYYY-MM-DD)`);
-    if (!isCalendarDate(to)) throw new CliUsageError(`invalid --to: ${to} (a calendar date, YYYY-MM-DD)`);
+    if (tenantId !== null && !TENANT_UUID_RE.test(tenantId))
+      throw new CliUsageError(`invalid --tenant: ${tenantId}`);
+    if (from === null || to === null)
+      throw new CliUsageError("fx-backfill requires --from YYYY-MM-DD and --to YYYY-MM-DD");
+    if (!isCalendarDate(from))
+      throw new CliUsageError(`invalid --from: ${from} (a calendar date, YYYY-MM-DD)`);
+    if (!isCalendarDate(to))
+      throw new CliUsageError(`invalid --to: ${to} (a calendar date, YYYY-MM-DD)`);
     if (from > to) throw new CliUsageError(`--from ${from} is after --to ${to}`);
-    if (to > today) throw new CliUsageError(`--to ${to} is after today (${today}); no rate is published for a future day`);
+    if (to > today)
+      throw new CliUsageError(
+        `--to ${to} is after today (${today}); no rate is published for a future day`,
+      );
   }
   return {
     pack,
@@ -219,7 +242,9 @@ export function parseFxBackfillArgs(argv: readonly string[], today: string): FxB
 
 /** The ninety-day document for a range starting within its reach, else the full history. */
 export function ecbHistoryUrlFor(from: string, today: string): string {
-  return from >= addDays(today, -ECB_HISTORY_90D_REACH_DAYS) ? ECB_HISTORY_90D_URL : ECB_HISTORY_FULL_URL;
+  return from >= addDays(today, -ECB_HISTORY_90D_REACH_DAYS)
+    ? ECB_HISTORY_90D_URL
+    : ECB_HISTORY_FULL_URL;
 }
 
 /** The ECB dates in `[from, to]`, oldest first. Weekends and TARGET holidays have no set. */
@@ -228,7 +253,9 @@ export function snapshotsInRange(
   from: string,
   to: string,
 ): readonly FxRatesSnapshot[] {
-  return history.filter((s) => s.date >= from && s.date <= to).sort((a, b) => a.date.localeCompare(b.date));
+  return history
+    .filter((s) => s.date >= from && s.date <= to)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export const FX_BACKFILL_RUN_REFUSALS = [
@@ -262,7 +289,11 @@ export interface FxBackfillDateReport {
   /** Set when nothing quotes the tenant's functional currency on that date; nothing was written then. */
   readonly functionalUnquoted: boolean;
   /** Writes the gateway refused, by pair and code — never by value. */
-  readonly refused: readonly { readonly where: string; readonly status: number; readonly error: string }[];
+  readonly refused: readonly {
+    readonly where: string;
+    readonly status: number;
+    readonly error: string;
+  }[];
 }
 
 export interface FxBackfillTenantReport {
@@ -325,7 +356,10 @@ export interface FxBackfillDeps {
  * served by, and records each tenant's dates in turn. Nothing is written under `--plan`; nothing at all
  * is written when the history document cannot be read in full.
  */
-export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfillDeps = {}): Promise<FxBackfillReport> {
+export async function runFxBackfill(
+  options: FxBackfillOptions,
+  deps: FxBackfillDeps = {},
+): Promise<FxBackfillReport> {
   const runId = randomUUID();
   const today = deps.today ?? new Date().toISOString().slice(0, 10);
   const pegs = composeUsdPegs(options.usdPegsBuiltin, options.usdPegs);
@@ -341,15 +375,26 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
     detail: string,
     document: FxBackfillReport["document"],
     anchored = false,
-  ): FxBackfillReport => ({ ...base, anchored, document, refusal: { reason, detail }, tenants: [], ok: false });
+  ): FxBackfillReport => ({
+    ...base,
+    anchored,
+    document,
+    refusal: { reason, detail },
+    tenants: [],
+    ok: false,
+  });
 
   // The history first: no connection is opened, and nothing written, for a document that cannot be read.
   const url = options.historyUrl ?? ecbHistoryUrlFor(options.from, today);
   let history: readonly FxRatesSnapshot[];
   try {
-    history = await fetchEcbHistory({ url, ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}) });
+    history = await fetchEcbHistory({
+      url,
+      ...(deps.fetch !== undefined ? { fetch: deps.fetch } : {}),
+    });
   } catch (err) {
-    if (err instanceof FxRatesUnavailable || err instanceof Error) return refused("history_unavailable", err.message, null);
+    if (err instanceof FxRatesUnavailable || err instanceof Error)
+      return refused("history_unavailable", err.message, null);
     throw err;
   }
   const firstDate = history[0]?.date ?? null;
@@ -373,7 +418,8 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
   const env = deps.env ?? process.env;
   const auditChain = resolveAuditChain({
     env,
-    file: options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
+    file:
+      options.auditChainConfig !== null ? await loadAuditChainFile(options.auditChainConfig) : null,
   });
   if (auditChain.kind === "refused") throw new Error(formatAuditChain(auditChain));
   const anchored = auditChain.kind === "resolved";
@@ -385,8 +431,14 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
     const conn = ambient.wrap(pooled);
     let store: TransactionalEntityStore;
     if (options.store === "pg-columns") {
-      const plans = columnPlansForManifest(manifest, { schema: options.schema ?? COLUMN_STORE_DEFAULT_SCHEMA });
-      const wanted = new Map([...plans].filter(([entity]) => (FX_BACKFILL_ENTITIES as readonly string[]).includes(entity)));
+      const plans = columnPlansForManifest(manifest, {
+        schema: options.schema ?? COLUMN_STORE_DEFAULT_SCHEMA,
+      });
+      const wanted = new Map(
+        [...plans].filter(([entity]) =>
+          (FX_BACKFILL_ENTITIES as readonly string[]).includes(entity),
+        ),
+      );
       const encrypted = [...wanted].flatMap(([entity, plan]) =>
         plan.columns.filter((c) => c.encryptAtRest).map((c) => `${entity}.${c.field}`),
       );
@@ -444,13 +496,23 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
     });
     const access = compiled.systemEntityAccess;
     if (!access.serves("ExchangeRate", "create")) {
-      return refused("exchange_rate_not_served", "this manifest declares no ExchangeRate a rate could be written to", document, anchored);
+      return refused(
+        "exchange_rate_not_served",
+        "this manifest declares no ExchangeRate a rate could be written to",
+        document,
+        anchored,
+      );
     }
-    const standing = tenantStandingFromDirectory(tenantStatusDirectoryFromStore(new PostgresTenantStore(conn, schemaOpt)));
+    const standing = tenantStandingFromDirectory(
+      tenantStatusDirectoryFromStore(new PostgresTenantStore(conn, schemaOpt)),
+    );
     const tenantIds =
       options.tenantId !== null
         ? [options.tenantId]
-        : await new PostgresTenantSource(conn, { ...schemaOpt, statuses: ["active"] }).activeTenantIds();
+        : await new PostgresTenantSource(conn, {
+            ...schemaOpt,
+            statuses: ["active"],
+          }).activeTenantIds();
     const ownManifests = new PostgresTenantManifestStore(conn, schemaOpt);
     const packs = new PostgresIndustryPackStore(conn, schemaOpt);
     const origin = { kind: "maintenance", operation: "fx_rate_backfill", runId } as const;
@@ -465,11 +527,17 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
       // manifest's rules to its rows.
       try {
         if ((await ownManifests.activeManifestFor(tenantId)) !== null) {
-          tenantRefused("tenant_manifest_unsupported", "this tenant serves its own activated manifest");
+          tenantRefused(
+            "tenant_manifest_unsupported",
+            "this tenant serves its own activated manifest",
+          );
           continue;
         }
       } catch (err) {
-        tenantRefused("tenant_manifest_unreadable", err instanceof Error ? err.name : "unknown error");
+        tenantRefused(
+          "tenant_manifest_unreadable",
+          err instanceof Error ? err.name : "unknown error",
+        );
         continue;
       }
       // On the column store a company holding an industry pack has its records in its own schema
@@ -486,16 +554,27 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
             continue;
           }
         } catch (err) {
-          tenantRefused("tenant_manifest_unreadable", err instanceof Error ? err.name : "unknown error");
+          tenantRefused(
+            "tenant_manifest_unreadable",
+            err instanceof Error ? err.name : "unknown error",
+          );
           continue;
         }
       }
-      const tenantAccess = access.forTenant(tenantId, { roles: [options.actorRole], origin, standing });
+      const tenantAccess = access.forTenant(tenantId, {
+        roles: [options.actorRole],
+        origin,
+        standing,
+      });
       try {
         await tenantAccess.assertWritable();
       } catch (err) {
         if (err instanceof TenantNotWritable) tenantRefused("tenant_not_writable", err.message);
-        else if (err instanceof TenantStandingUnknown) tenantRefused("tenant_standing_unknown", "the tenant's lifecycle state could not be read");
+        else if (err instanceof TenantStandingUnknown)
+          tenantRefused(
+            "tenant_standing_unknown",
+            "the tenant's lifecycle state could not be read",
+          );
         else throw err;
         continue;
       }
@@ -513,7 +592,14 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
         const tally = new DateTally();
         let outcome;
         try {
-          outcome = await recordFxRates({ access: tenantAccess, targets, snapshots: [snapshot], pegs, plan: options.plan, tally });
+          outcome = await recordFxRates({
+            access: tenantAccess,
+            targets,
+            snapshots: [snapshot],
+            pegs,
+            plan: options.plan,
+            tally,
+          });
         } catch (err) {
           if (err instanceof TenantNotWritable) {
             tenantRefused("tenant_not_writable", err.message);
@@ -536,7 +622,14 @@ export async function runFxBackfill(options: FxBackfillOptions, deps: FxBackfill
       if (tenants.some((t) => t.tenantId === tenantId)) continue;
       tenants.push({ tenantId, refusal: null, functional: targets.functional, dates });
     }
-    const report: FxBackfillReport = { ...base, anchored, document, refusal: null, tenants, ok: true };
+    const report: FxBackfillReport = {
+      ...base,
+      anchored,
+      document,
+      refusal: null,
+      tenants,
+      ok: true,
+    };
     return { ...report, ok: !fxBackfillFailed(report) };
   } finally {
     await pooled.close();
@@ -553,7 +646,10 @@ export function formatFxBackfill(report: FxBackfillReport): string {
       : `  history: ${report.document.url} (${report.document.firstDate ?? "?"}..${report.document.lastDate ?? "?"}), ${report.document.datesInRange.toString()} ECB date(s) in range`,
     `  pegs: ${report.pegs.length === 0 ? "none (a currency the ECB does not quote is reported, never derived)" : report.pegs.join(", ")}`,
   ];
-  if (!report.plan) lines.push(`  audit rows: ${report.anchored ? "anchored in the chain" : "written unanchored (no chain key configured)"}`);
+  if (!report.plan)
+    lines.push(
+      `  audit rows: ${report.anchored ? "anchored in the chain" : "written unanchored (no chain key configured)"}`,
+    );
   if (report.refusal !== null) {
     lines.push(`  REFUSED ${report.refusal.reason}: ${report.refusal.detail}`);
     return lines.join("\n");
@@ -567,8 +663,9 @@ export function formatFxBackfill(report: FxBackfillReport): string {
       lines.push(`  tenant ${t.tenantId}: nothing to rate (one currency or none)`);
       continue;
     }
-    const sum = (k: keyof Pick<FxBackfillDateReport, "recorded" | "wouldRecord" | "alreadyRecorded">): number =>
-      t.dates.reduce((n, d) => n + d[k], 0);
+    const sum = (
+      k: keyof Pick<FxBackfillDateReport, "recorded" | "wouldRecord" | "alreadyRecorded">,
+    ): number => t.dates.reduce((n, d) => n + d[k], 0);
     const unquoted = [...new Set(t.dates.flatMap((d) => d.unquoted))].sort();
     lines.push(
       `  tenant ${t.tenantId} (into ${t.functional}): ${report.plan ? `${sum("wouldRecord").toString()} would be recorded` : `${sum("recorded").toString()} recorded`}, ${sum("alreadyRecorded").toString()} already recorded over ${t.dates.length.toString()} date(s)` +
@@ -576,9 +673,13 @@ export function formatFxBackfill(report: FxBackfillReport): string {
     );
     const noFunctional = t.dates.filter((d) => d.functionalUnquoted).map((d) => d.date);
     if (noFunctional.length > 0) {
-      lines.push(`    ${t.functional} is not quoted on ${noFunctional.length.toString()} date(s) (first ${noFunctional[0] ?? ""}): nothing written for those`);
+      lines.push(
+        `    ${t.functional} is not quoted on ${noFunctional.length.toString()} date(s) (first ${noFunctional[0] ?? ""}): nothing written for those`,
+      );
     }
-    for (const d of t.dates) for (const r of d.refused) lines.push(`    refused ${r.where}: ${r.status.toString()} ${r.error}`);
+    for (const d of t.dates)
+      for (const r of d.refused)
+        lines.push(`    refused ${r.where}: ${r.status.toString()} ${r.error}`);
   }
   lines.push(report.ok ? "  ok" : "  NOT ok: see the refusals above");
   return lines.join("\n");
@@ -645,7 +746,10 @@ export interface FxBackfillCommandDeps {
 }
 
 /** The subcommand from argv to exit code, with the runner injected so the mapping is testable. */
-export async function fxBackfillCommand(argv: readonly string[], deps: FxBackfillCommandDeps): Promise<number> {
+export async function fxBackfillCommand(
+  argv: readonly string[],
+  deps: FxBackfillCommandDeps,
+): Promise<number> {
   let options: FxBackfillOptions;
   try {
     options = parseFxBackfillArgs(argv, deps.today ?? new Date().toISOString().slice(0, 10));
@@ -661,6 +765,10 @@ export async function fxBackfillCommand(argv: readonly string[], deps: FxBackfil
     return 0;
   }
   const report = await deps.run(options);
-  deps.stdout(options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : `${formatFxBackfill(report)}\n`);
+  deps.stdout(
+    options.format === "json"
+      ? `${JSON.stringify(report, null, 2)}\n`
+      : `${formatFxBackfill(report)}\n`,
+  );
   return report.ok ? 0 : 1;
 }

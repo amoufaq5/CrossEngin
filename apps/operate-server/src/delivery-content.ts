@@ -105,7 +105,11 @@ export function templateContentSource(templates: ApprovedTemplateLookup): Dispat
       case "email":
         return {
           kind: "rendered",
-          content: { subject: rendered.title, body: rendered.plainBody ?? "", htmlBody: rendered.body },
+          content: {
+            subject: rendered.title,
+            body: rendered.plainBody ?? "",
+            htmlBody: rendered.body,
+          },
         };
       case "sms":
         return { kind: "rendered", content: { subject: "", body: rendered.body, htmlBody: null } };

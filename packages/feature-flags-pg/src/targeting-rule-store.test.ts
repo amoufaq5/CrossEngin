@@ -8,11 +8,12 @@ import {
   type TargetingRule,
 } from "@crossengin/feature-flags";
 
-import { PostgresFeatureFlagStore, flagRowValues, FEATURE_FLAG_COLUMN_NAMES } from "./flag-store.js";
 import {
-  SET_PLATFORM_CONFIG_WRITE_SQL,
-  SET_TENANT_CONTEXT_SQL,
-} from "./kill-switch-store.js";
+  PostgresFeatureFlagStore,
+  flagRowValues,
+  FEATURE_FLAG_COLUMN_NAMES,
+} from "./flag-store.js";
+import { SET_PLATFORM_CONFIG_WRITE_SQL, SET_TENANT_CONTEXT_SQL } from "./kill-switch-store.js";
 import {
   BLOCKING_TARGETING_RULE_SET_DEFECTS,
   MAX_TARGETING_RULES_PER_FLAG,
@@ -187,9 +188,7 @@ describe("TARGETING_RULE_COLUMN_NAMES", () => {
 
 describe("targetingRuleRowValues", () => {
   it("validates through the contract before binding anything", () => {
-    expect(() =>
-      targetingRuleRowValues({ ...rule(), priority: 5000 } as TargetingRule),
-    ).toThrow();
+    expect(() => targetingRuleRowValues({ ...rule(), priority: 5000 } as TargetingRule)).toThrow();
   });
 
   it("serialises the condition to JSON text for the ::jsonb cast", () => {
@@ -260,9 +259,12 @@ describe("PostgresTargetingRuleStore construction", () => {
 
   it("honours an override schema", async () => {
     const capture: Captured[] = [];
-    await new PostgresTargetingRuleStore(mockConnection(capture, () => EMPTY), {
-      schema: "other_meta",
-    }).load(RULE_ID);
+    await new PostgresTargetingRuleStore(
+      mockConnection(capture, () => EMPTY),
+      {
+        schema: "other_meta",
+      },
+    ).load(RULE_ID);
     expect(capture[0]?.sql).toContain("other_meta.feature_flag_targeting_rules");
   });
 
@@ -278,7 +280,9 @@ describe("insert", () => {
     const capture: Captured[] = [];
     await new PostgresTargetingRuleStore(mockConnection(capture)).insert(rule());
     const stmt = written(capture);
-    expect(stmt.sql).toContain(`INSERT INTO meta.feature_flag_targeting_rules (${TARGETING_RULE_COLUMNS})`);
+    expect(stmt.sql).toContain(
+      `INSERT INTO meta.feature_flag_targeting_rules (${TARGETING_RULE_COLUMNS})`,
+    );
     expect(stmt.params).toEqual(targetingRuleRowValues(rule()));
   });
 
@@ -343,9 +347,7 @@ describe("load", () => {
   });
 
   it("re-parses the row it found", async () => {
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(rule())),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(rule())));
     await expect(store.load(RULE_ID)).resolves.toEqual(rule());
   });
 });
@@ -435,9 +437,7 @@ describe("TARGETING_RULE_SET_DEFECTS", () => {
 
 describe("surveyFor", () => {
   it("resolves a clean flag with no findings", async () => {
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(rule())),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(rule())));
     const survey = await store.surveyFor(flag());
     expect(survey.rules.map((r) => r.id)).toEqual([RULE_ID]);
     expect(survey.findings).toEqual([]);
@@ -454,9 +454,7 @@ describe("surveyFor", () => {
 
   it("reports a declared rule whose row belongs to another flag", async () => {
     const stray = rule({ flagId: "ff_otherflag" });
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(stray)),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(stray)));
     const survey = await store.surveyFor(flag());
     expect(survey.findings).toEqual([
       { defect: "rule_wrong_flag", ruleId: RULE_ID, storedFlagId: "ff_otherflag", detail: null },
@@ -505,10 +503,7 @@ describe("surveyFor", () => {
     const extra = rule({ id: "ftr_second01", priority: 20 });
     const store = new PostgresTargetingRuleStore(
       mockConnection(undefined, () => ({
-        rows: [
-          { ...ruleRow(extra), rule_id: "ftr_broken01", priority: 5000 },
-          ruleRow(rule()),
-        ],
+        rows: [{ ...ruleRow(extra), rule_id: "ftr_broken01", priority: 5000 }, ruleRow(rule())],
         rowCount: 2,
       })),
     );
@@ -561,9 +556,7 @@ describe("surveyFor", () => {
   it("returns the resolved rules in priority order, not in the declared list's order", async () => {
     const lo = rule({ id: "ftr_zlowpri0", priority: 5 });
     const hi = rule({ id: "ftr_ahighpri", priority: 50 });
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(lo, hi)),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(lo, hi)));
     const survey = await store.surveyFor(
       flag({ targetingRuleIds: ["ftr_ahighpri", "ftr_zlowpri0"] }),
     );
@@ -573,9 +566,7 @@ describe("surveyFor", () => {
   it("breaks a priority tie by rule_id", async () => {
     const b = rule({ id: "ftr_bbbbbbb1", priority: 10 });
     const a = rule({ id: "ftr_aaaaaaa1", priority: 10 });
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(b, a)),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(b, a)));
     const survey = await store.surveyFor(
       flag({ targetingRuleIds: ["ftr_bbbbbbb1", "ftr_aaaaaaa1"] }),
     );
@@ -585,9 +576,7 @@ describe("surveyFor", () => {
 
 describe("loadFor", () => {
   it("returns the set with an empty unreferenced list when clean", async () => {
-    const store = new PostgresTargetingRuleStore(
-      mockConnection(undefined, () => ruleRows(rule())),
-    );
+    const store = new PostgresTargetingRuleStore(mockConnection(undefined, () => ruleRows(rule())));
     const set = await store.loadFor(flag());
     expect(set.flagId).toBe(FLAG_ID);
     expect(set.rules.map((r) => r.id)).toEqual([RULE_ID]);

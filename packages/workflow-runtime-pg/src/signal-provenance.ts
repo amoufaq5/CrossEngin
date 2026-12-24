@@ -73,9 +73,7 @@ function recordedIdempotencyKey(receipt: WorkflowEvent): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function receiptEvents(
-  events: readonly WorkflowEvent[],
-): ReadonlyMap<string, WorkflowEvent> {
+function receiptEvents(events: readonly WorkflowEvent[]): ReadonlyMap<string, WorkflowEvent> {
   const byId = new Map<string, WorkflowEvent>();
   for (const event of events) {
     if (event.kind !== "signal_received") continue;

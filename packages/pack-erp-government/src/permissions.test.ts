@@ -46,11 +46,7 @@ function grantedFields(): readonly GrantedField[] {
 
 describe("government permissions", () => {
   it("covers exactly the three government entities", () => {
-    expect(Object.keys(ERP_GOVERNMENT_PERMISSIONS).sort()).toEqual([
-      "Case",
-      "Citizen",
-      "Permit",
-    ]);
+    expect(Object.keys(ERP_GOVERNMENT_PERMISSIONS).sort()).toEqual(["Case", "Citizen", "Permit"]);
   });
 
   it("only grants roles declared in the pack", () => {

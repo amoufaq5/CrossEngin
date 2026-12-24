@@ -8,7 +8,8 @@ export const login = {
   "login.signing": "Signing in…",
   "login.signSingleSign": "Sign in with single sign-on",
   "login.singleSignCouldNotStarted": "Single sign-on could not be started.",
-  "login.thoseCredentialsWereNotAccepted": "Those credentials were not accepted. Check the workspace, email and password.",
+  "login.thoseCredentialsWereNotAccepted":
+    "Those credentials were not accepted. Check the workspace, email and password.",
   "login.usesOnlyWorkspaceAbove": "Uses only the workspace above.",
   "login.useYourWorkspaceCredentials": "Use your workspace credentials.",
   "login.workspace": "Workspace {span}",

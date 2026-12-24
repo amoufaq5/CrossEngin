@@ -68,10 +68,8 @@ const SES_DELIVERY = JSON.stringify({
   delivery: { recipients: [BOUNCED] },
 });
 
-const TWILIO_UNSUBSCRIBED =
-  "MessageStatus=failed&To=%2B15550001111&ErrorCode=21610&MessageSid=SM1";
-const TWILIO_UNKNOWN_CODE =
-  "MessageStatus=failed&To=%2B15550001111&ErrorCode=30003&MessageSid=SM2";
+const TWILIO_UNSUBSCRIBED = "MessageStatus=failed&To=%2B15550001111&ErrorCode=21610&MessageSid=SM1";
+const TWILIO_UNKNOWN_CODE = "MessageStatus=failed&To=%2B15550001111&ErrorCode=30003&MessageSid=SM2";
 
 function sign(secret: Uint8Array, body: string, at: Date = NOW): string {
   return signWebhookPayload(secret, body, Math.floor(at.getTime() / 1000)).header;
@@ -184,7 +182,8 @@ function fakeConn(): { conn: PgConnection; rows: Record<string, unknown>[] } {
     return { rows: [], rowCount: 0 };
   };
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
@@ -254,9 +253,9 @@ describe("bounce-webhook-routes — path", () => {
   });
 
   it("parses the tenant and source out of the path", () => {
-    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/twilio?x=1`)).toEqual(
-      { tenantId: TENANT_A, source: "twilio" },
-    );
+    expect(
+      parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/twilio?x=1`),
+    ).toEqual({ tenantId: TENANT_A, source: "twilio" });
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/ses/`)).toEqual({
       tenantId: TENANT_A,
       source: "ses",
@@ -266,10 +265,16 @@ describe("bounce-webhook-routes — path", () => {
   it("refuses a target it cannot read as {tenantId}/{source}", () => {
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}`)).toBeNull();
     expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/not-a-uuid/ses`)).toBeNull();
-    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sparkpost`)).toBeNull();
+    expect(
+      parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sparkpost`),
+    ).toBeNull();
     // A source ADR-0605 added is read like the others.
-    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sendgrid`)?.source).toBe("sendgrid");
-    expect(parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/ses/extra`)).toBeNull();
+    expect(
+      parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/sendgrid`)?.source,
+    ).toBe("sendgrid");
+    expect(
+      parseBounceWebhookTarget(`${BOUNCE_WEBHOOK_PATH_PREFIX}/${TENANT_A}/ses/extra`),
+    ).toBeNull();
   });
 
   it("404s a path that is not ours and 405s a method that is not POST", async () => {
@@ -469,7 +474,11 @@ describe("bounce-webhook-routes — verification is the authorisation", () => {
   it("writes nothing for an unknown tenant, and is indistinguishable from a bad signature", async () => {
     const { writer, rows } = recordingWriter();
     const unknownTenant = await handleBounceWebhookRequest(
-      post({ body: SES_HARD_BOUNCE, tenantId: TENANT_B, signature: sign(SECRET_B, SES_HARD_BOUNCE) }),
+      post({
+        body: SES_HARD_BOUNCE,
+        tenantId: TENANT_B,
+        signature: sign(SECRET_B, SES_HARD_BOUNCE),
+      }),
       ctxWith(writer),
     );
     const badSignature = await handleBounceWebhookRequest(
@@ -484,7 +493,11 @@ describe("bounce-webhook-routes — verification is the authorisation", () => {
   it("will not let one tenant's secret sign another tenant's bounces", async () => {
     const { writer, rows } = recordingWriter();
     const result = await handleBounceWebhookRequest(
-      post({ body: SES_HARD_BOUNCE, tenantId: TENANT_B, signature: sign(SECRET_A, SES_HARD_BOUNCE) }),
+      post({
+        body: SES_HARD_BOUNCE,
+        tenantId: TENANT_B,
+        signature: sign(SECRET_A, SES_HARD_BOUNCE),
+      }),
       ctxWith(writer, {
         secretForTenant: (tenantId) => (tenantId === TENANT_A ? SECRET_A : SECRET_B),
       }),
@@ -569,7 +582,11 @@ describe("bounce-webhook-routes — verification is the authorisation", () => {
     const { writer } = recordingWriter();
     const seen: BounceWebhookRefusalInfo[] = [];
     await handleBounceWebhookRequest(
-      post({ body: SES_HARD_BOUNCE, tenantId: TENANT_B, signature: sign(SECRET_B, SES_HARD_BOUNCE) }),
+      post({
+        body: SES_HARD_BOUNCE,
+        tenantId: TENANT_B,
+        signature: sign(SECRET_B, SES_HARD_BOUNCE),
+      }),
       ctxWith(writer, { onRefusal: (info) => seen.push(info) }),
     );
     expect(seen).toEqual([
@@ -682,7 +699,9 @@ describe("bounce-webhook-routes — node adapter", () => {
   it("returns null for a request that is not a bounce webhook, so the gateway sees it", async () => {
     const { writer } = recordingWriter();
     const intercept = buildBounceWebhookInterceptor(ctxWith(writer));
-    expect(await intercept({ method: "GET", url: "/v1/entities/Invoice", headers: {} }, null)).toBeNull();
+    expect(
+      await intercept({ method: "GET", url: "/v1/entities/Invoice", headers: {} }, null),
+    ).toBeNull();
   });
 
   it("decodes the raw body and answers with JSON bytes", async () => {
@@ -826,9 +845,7 @@ async function postVoice(
 }
 
 describe("fax observations", () => {
-  function context(
-    over: Partial<BounceWebhookRoutesContext> = {},
-  ): {
+  function context(over: Partial<BounceWebhookRoutesContext> = {}): {
     ctx: BounceWebhookRoutesContext;
     writer: ReturnType<typeof recordingWriter>;
     counter: ReturnType<typeof recordingCounter>;

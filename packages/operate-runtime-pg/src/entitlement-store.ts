@@ -99,8 +99,10 @@ export class PostgresEntitlementResolver implements EntitlementResolver {
       if (row === undefined) return null;
       return {
         entitlement: rowToEntitlement(row),
-        stripeSubscriptionId: typeof row.stripe_subscription_id === "string" ? row.stripe_subscription_id : null,
-        stripeCustomerId: typeof row.stripe_customer_id === "string" ? row.stripe_customer_id : null,
+        stripeSubscriptionId:
+          typeof row.stripe_subscription_id === "string" ? row.stripe_subscription_id : null,
+        stripeCustomerId:
+          typeof row.stripe_customer_id === "string" ? row.stripe_customer_id : null,
       };
     });
   }

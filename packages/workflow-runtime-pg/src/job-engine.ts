@@ -81,7 +81,10 @@ export interface JobHandlerRegistration {
 }
 
 /** The part of a registration a company's own declaration decides (ADR-0548). */
-export type JobRunGovernance = Pick<JobHandlerRegistration, "maxAttempts" | "retry" | "jitterRng" | "onFailure">;
+export type JobRunGovernance = Pick<
+  JobHandlerRegistration,
+  "maxAttempts" | "retry" | "jitterRng" | "onFailure"
+>;
 
 /**
  * Resolves a job run to a handler: an exact `job_id` (definition) match wins, else a per-`job_kind`
@@ -328,10 +331,18 @@ export class PostgresJobRunEngine {
       // is exactly what the dead-letter queue is for, and the declaration that would have asked for
       // silence is the thing that is missing. With `claimDueJobs`' `serves` filter in place this is
       // reachable only when a handler is deregistered between the claim and the execute.
-      return this.finalizeFailure(runId, tenantId, claimedBy, execStart, "failed", {
-        code: "handler_not_found",
-        message: `no handler for job ${jobDefinitionId} (kind ${jobKind})`,
-      }, { jobDefinitionId, attempts, input: row.input_redacted });
+      return this.finalizeFailure(
+        runId,
+        tenantId,
+        claimedBy,
+        execStart,
+        "failed",
+        {
+          code: "handler_not_found",
+          message: `no handler for job ${jobDefinitionId} (kind ${jobKind})`,
+        },
+        { jobDefinitionId, attempts, input: row.input_redacted },
+      );
     }
 
     // The company's own governance, when the registration varies it per company (ADR-0548). Asked
@@ -357,7 +368,8 @@ export class PostgresJobRunEngine {
           retryable: true,
           error: {
             code: "job_governance_unresolved",
-            message: "the retry policy this company declares for the job could not be read; the handler was not run",
+            message:
+              "the retry policy this company declares for the job could not be read; the handler was not run",
           },
         },
       };
@@ -376,7 +388,8 @@ export class PostgresJobRunEngine {
           [runId, tenantId, startedAt, ...fenceParam(claimedBy)],
         ),
       );
-      if ((stamped.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };
+      if ((stamped.rowCount ?? 0) === 0)
+        return { runId, executed: false, disposition: "not_claimable" };
       try {
         const handled = await governed.handler({
           runId,
@@ -388,7 +401,10 @@ export class PostgresJobRunEngine {
           input: parseJson(row.input_redacted),
           signal,
         });
-        settlement = { outcome: handled.status === "completed" ? "completed" : "failed", result: handled };
+        settlement = {
+          outcome: handled.status === "completed" ? "completed" : "failed",
+          result: handled,
+        };
       } catch (err) {
         // An aborted throw is a cancellation, and it is terminal: re-claiming it would restart the
         // work someone stopped. An *unaborted* throw used to propagate and leave the run `pending`
@@ -397,7 +413,14 @@ export class PostgresJobRunEngine {
         // with nothing recorded on the row. It is a retryable failure now, under the declared ceiling
         // and backoff, so a transient fault is retried and a permanent one is dead-lettered.
         if (signal.aborted) {
-          return this.finalizeCancellation(runId, tenantId, claimedBy, "cooperative_abort", execStart, attempts);
+          return this.finalizeCancellation(
+            runId,
+            tenantId,
+            claimedBy,
+            "cooperative_abort",
+            execStart,
+            attempts,
+          );
         }
         const message = err instanceof Error ? err.message : String(err);
         settlement = {
@@ -417,7 +440,14 @@ export class PostgresJobRunEngine {
         cancelRequested: signal.aborted,
       }) === "cancelled"
     ) {
-      return this.finalizeCancellation(runId, tenantId, claimedBy, "cooperative_abort", execStart, attempts);
+      return this.finalizeCancellation(
+        runId,
+        tenantId,
+        claimedBy,
+        "cooperative_abort",
+        execStart,
+        attempts,
+      );
     }
 
     const result = settlement.result;
@@ -443,18 +473,25 @@ export class PostgresJobRunEngine {
           ],
         ),
       );
-      if ((updated.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };
+      if ((updated.rowCount ?? 0) === 0)
+        return { runId, executed: false, disposition: "not_claimable" };
       return { runId, executed: true, disposition: "completed", attempts };
     }
 
     const ceiling =
-      governed.retry?.maxAttempts ?? (governed.maxAttempts !== undefined ? governed.maxAttempts : 1);
+      governed.retry?.maxAttempts ??
+      (governed.maxAttempts !== undefined ? governed.maxAttempts : 1);
     const maxAttempts = ceiling >= 1 ? Math.floor(ceiling) : 1;
     const willRetry = result.retryable === true && attempts < maxAttempts;
 
     if (willRetry) {
       // Defer the re-claim by the policy's backoff: due_at = now + delay (>= now = immediate).
-      const dueAt = nextRetryAt(governed.retry, attempts, this.now().toISOString(), governed.jitterRng);
+      const dueAt = nextRetryAt(
+        governed.retry,
+        attempts,
+        this.now().toISOString(),
+        governed.jitterRng,
+      );
       const updated = await withTenantContext(this.conn, tenantId, async (tx) =>
         tx.query(
           `UPDATE ${this.schema}.job_runs
@@ -464,11 +501,13 @@ export class PostgresJobRunEngine {
           [runId, tenantId, JSON.stringify(result.error), dueAt, ...fenceParam(claimedBy)],
         ),
       );
-      if ((updated.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };
+      if ((updated.rowCount ?? 0) === 0)
+        return { runId, executed: false, disposition: "not_claimable" };
       return { runId, executed: true, disposition: "retry_scheduled", attempts: attempts + 1 };
     }
 
-    const disposition: "failed" | "dead-lettered" = result.retryable === true ? "dead-lettered" : "failed";
+    const disposition: "failed" | "dead-lettered" =
+      result.retryable === true ? "dead-lettered" : "failed";
     return this.finalizeFailure(runId, tenantId, claimedBy, execStart, disposition, result.error, {
       jobDefinitionId,
       attempts,
@@ -519,7 +558,10 @@ export class PostgresJobRunEngine {
     // retryable error, `failed` only from a non-retryable one.
     const finalError = {
       kind: input.disposition === "dead-lettered" ? "retryable" : "permanent",
-      message: input.error.message !== undefined && input.error.message !== "" ? input.error.message : input.error.code,
+      message:
+        input.error.message !== undefined && input.error.message !== ""
+          ? input.error.message
+          : input.error.code,
       code: input.error.code,
     };
     try {
@@ -619,7 +661,8 @@ export class PostgresJobRunEngine {
     // A lost guard means another worker already finalized this run — and wrote (or suppressed) its
     // own dead letter. Writing one here would attribute the failure to an execution that did not
     // settle it, so the row is left alone exactly as the status is.
-    if ((updated.rowCount ?? 0) === 0) return { runId, executed: false, disposition: "not_claimable" };
+    if ((updated.rowCount ?? 0) === 0)
+      return { runId, executed: false, disposition: "not_claimable" };
     const recorded = await this.recordDeadLetter({
       runId,
       tenantId,

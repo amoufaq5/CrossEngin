@@ -45,11 +45,7 @@ import { decideRegionRouting, type TenantResidencyDirectory } from "@crossengin/
  */
 export const DEFAULT_RESIDENCY_EXEMPT_PREFIXES: readonly string[] = ["platform."];
 
-export const RESIDENCY_GATE_DECISIONS = [
-  "misdirected",
-  "forbidden",
-  "unresolved",
-] as const;
+export const RESIDENCY_GATE_DECISIONS = ["misdirected", "forbidden", "unresolved"] as const;
 export type ResidencyGateDecision = (typeof RESIDENCY_GATE_DECISIONS)[number];
 
 export interface ResidencyGateRefusal {

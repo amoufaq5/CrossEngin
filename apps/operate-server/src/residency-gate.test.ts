@@ -38,7 +38,9 @@ const directory = new InMemoryTenantResidencyDirectory([[EU, euOnly]]);
 describe("residency-gate — the decision on the authenticated tenant", () => {
   it("serves a tenant whose profile allows this region", async () => {
     const inner = counting();
-    const out = await withResidency(inner, "products.list", { region: "eu-central", directory })(input(EU));
+    const out = await withResidency(inner, "products.list", { region: "eu-central", directory })(
+      input(EU),
+    );
     expect(out.status).toBe(200);
     expect(inner.calls).toBe(1);
   });
@@ -66,7 +68,10 @@ describe("residency-gate — the decision on the authenticated tenant", () => {
       principal: { tenantId: EU, principalKind: "user" },
       route: { method: "POST" },
     } as unknown as HandlerInput;
-    expect((await withResidency(inner, "invoices.create", { region: "us-east", directory })(user)).status).toBe(421);
+    expect(
+      (await withResidency(inner, "invoices.create", { region: "us-east", directory })(user))
+        .status,
+    ).toBe(421);
   });
 
   it("refuses 421 naming the home region, without calling the handler", async () => {
@@ -84,9 +89,16 @@ describe("residency-gate — the decision on the authenticated tenant", () => {
     if (out.kind !== "json") throw new Error("expected a json refusal");
     const body = out.body as { detail: string; type: string; extensions: unknown };
     expect(body.type).toBe("https://crossengin.io/errors/residency-misdirected");
-    expect(body.extensions).toEqual({ reason: "residency_misdirected", correctRegion: "eu-central" });
+    expect(body.extensions).toEqual({
+      reason: "residency_misdirected",
+      correctRegion: "eu-central",
+    });
     expect(body).toEqual(
-      residencyRefusal({ decision: "misdirected", detail: body.detail, correctRegion: "eu-central" }).body,
+      residencyRefusal({
+        decision: "misdirected",
+        detail: body.detail,
+        correctRegion: "eu-central",
+      }).body,
     );
     expect(inner.calls).toBe(0);
     expect(refusals).toEqual([
@@ -97,9 +109,15 @@ describe("residency-gate — the decision on the authenticated tenant", () => {
   it("refuses 403 when the profile allows no region it can name", async () => {
     const inner = counting();
     // The home region itself is outside the allowed set, so there is nowhere to redirect to.
-    const profile = { ...euOnly, allowedRegions: euOnly.allowedRegions.filter((r) => r !== euOnly.primaryRegion) };
+    const profile = {
+      ...euOnly,
+      allowedRegions: euOnly.allowedRegions.filter((r) => r !== euOnly.primaryRegion),
+    };
     const strict = new InMemoryTenantResidencyDirectory([[EU, profile]]);
-    const out = await withResidency(inner, "products.list", { region: "us-east", directory: strict })(input(EU));
+    const out = await withResidency(inner, "products.list", {
+      region: "us-east",
+      directory: strict,
+    })(input(EU));
     expect(out.status).toBe(403);
     expect(out.headers?.["x-crossengin-region"]).toBeUndefined();
     expect(inner.calls).toBe(0);
@@ -122,7 +140,9 @@ describe("residency-gate — the decision on the authenticated tenant", () => {
 
   it("serves a tenant with no profile, which is the stated choice for an unprofiled tenant", async () => {
     const inner = counting();
-    const out = await withResidency(inner, "products.list", { region: "us-east", directory })(input(NONE));
+    const out = await withResidency(inner, "products.list", { region: "us-east", directory })(
+      input(NONE),
+    );
     expect(out.status).toBe(200);
     expect(inner.calls).toBe(1);
   });

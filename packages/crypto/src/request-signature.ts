@@ -31,8 +31,7 @@ export const REQUEST_SIGNATURE_DOMAIN_V1 = "crossengin.request-signature.v1";
  * the parser silently. A second message ships as a `.v2` tag plus a map from version to tag
  * (`PROOF_VERSION_COVERAGE`'s shape) rather than as a second independent constant.
  */
-export const REQUEST_SIGNATURE_WIRE_VERSION =
-  REQUEST_SIGNATURE_DOMAIN_V1.split(".").pop() ?? "";
+export const REQUEST_SIGNATURE_WIRE_VERSION = REQUEST_SIGNATURE_DOMAIN_V1.split(".").pop() ?? "";
 
 if (!/^v\d+$/.test(REQUEST_SIGNATURE_WIRE_VERSION)) {
   throw new Error(

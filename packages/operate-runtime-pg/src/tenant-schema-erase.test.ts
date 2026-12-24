@@ -33,7 +33,12 @@ interface FakeOptions {
    * The external-relation census the probe diffs: rows before the trial cascade, then rows after.
    * Anything in the first and not the second is collateral.
    */
-  readonly censusBefore?: ReadonlyArray<{ oid: string; nspname: string; ident: string; relkind: string }>;
+  readonly censusBefore?: ReadonlyArray<{
+    oid: string;
+    nspname: string;
+    ident: string;
+    relkind: string;
+  }>;
   readonly censusAfter?: ReadonlyArray<{ oid: string }>;
 }
 
@@ -64,7 +69,10 @@ function fakePg(opts: FakeOptions = {}): Fake {
         return { rows: [{ exists: answer }], rowCount: 1 };
       }
       if (sql.includes("pg_total_relation_size")) {
-        const rows = (opts.tables ?? []).map(([table_name, total_bytes]) => ({ table_name, total_bytes }));
+        const rows = (opts.tables ?? []).map(([table_name, total_bytes]) => ({
+          table_name,
+          total_bytes,
+        }));
         return { rows, rowCount: rows.length };
       }
       if (sql.includes("count(*) AS n")) {
@@ -75,7 +83,10 @@ function fakePg(opts: FakeOptions = {}): Fake {
       if (sql.includes("FROM pg_class c")) {
         // The census runs twice: before the trial cascade and after it.
         censusCalls += 1;
-        const rows = censusCalls === 1 ? (opts.censusBefore ?? []) : (opts.censusAfter ?? opts.censusBefore ?? []);
+        const rows =
+          censusCalls === 1
+            ? (opts.censusBefore ?? [])
+            : (opts.censusAfter ?? opts.censusBefore ?? []);
         return { rows, rowCount: rows.length };
       }
       return { rows: [], rowCount: 0 };
@@ -86,7 +97,8 @@ function fakePg(opts: FakeOptions = {}): Fake {
       calls.push({ sql: "COMMIT", params: [] });
       return out;
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls, sql: () => calls.map((c) => c.sql) };
@@ -122,7 +134,10 @@ describe("surveyTenantSchema", () => {
 
   it("counts rows exactly rather than reading an estimate", async () => {
     const { conn, sql } = fakePg({
-      tables: [["invoice", 8192], ["line", 4096]],
+      tables: [
+        ["invoice", 8192],
+        ["line", 4096],
+      ],
       counts: { invoice: 12, line: 40 },
     });
     const survey = await surveyTenantSchema(conn, TENANT);
@@ -216,8 +231,10 @@ describe("probeCascadeCollateral", () => {
         if (sql.startsWith("DROP SCHEMA")) throw new Error("dependent objects still exist");
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
     await expect(probeCascadeCollateral(conn, SCHEMA)).rejects.toThrow(/dependent objects/);
@@ -238,7 +255,10 @@ describe("planTenantSchemaErasure", () => {
     for (const schema of ["meta", "public", "t_notahex", "operate"]) {
       const plan = planTenantSchemaErasure(surveyOf({ schema }), [], AUTHORITY);
       expect(plan.erasable, schema).toBe(false);
-      expect(plan.refusals.map((r) => r.reason), schema).toContain("not_a_tenant_schema");
+      expect(
+        plan.refusals.map((r) => r.reason),
+        schema,
+      ).toContain("not_a_tenant_schema");
       expect(plan.statements, schema).toEqual([]);
     }
   });
@@ -347,7 +367,10 @@ describe("eraseTenantSchema", () => {
   it("drops and confirms absence, reporting what it destroyed", async () => {
     const { conn, sql } = fakePg({
       exists: [true, false],
-      tables: [["invoice", 8192], ["line", 4096]],
+      tables: [
+        ["invoice", 8192],
+        ["line", 4096],
+      ],
       counts: { invoice: 12, line: 40 },
     });
     const result = await eraseTenantSchema(conn, TENANT, AUTHORITY);
@@ -377,7 +400,11 @@ describe("eraseTenantSchema", () => {
   it("throws rather than reporting success when the schema is still there afterwards", async () => {
     // The whole point: a DROP that reported success over live data would produce a signed tombstone
     // for data that still exists.
-    const { conn } = fakePg({ exists: [true, true], tables: [["invoice", 1]], counts: { invoice: 1 } });
+    const { conn } = fakePg({
+      exists: [true, true],
+      tables: [["invoice", 1]],
+      counts: { invoice: 1 },
+    });
     await expect(eraseTenantSchema(conn, TENANT, AUTHORITY)).rejects.toThrow(
       /did not remove the schema; rolling back/,
     );
@@ -439,7 +466,9 @@ describe("eraseTenantSchema", () => {
 
   it("throws on a non-UUID tenant id before touching the database", async () => {
     const { conn, sql } = fakePg();
-    await expect(eraseTenantSchema(conn, "not-a-uuid", AUTHORITY)).rejects.toThrow(/canonical UUID/);
+    await expect(eraseTenantSchema(conn, "not-a-uuid", AUTHORITY)).rejects.toThrow(
+      /canonical UUID/,
+    );
     expect(sql()).toEqual([]);
   });
 });
@@ -473,7 +502,10 @@ describe("erasureDeletionScope", () => {
   });
 
   it("claims nothing when nothing was erased", () => {
-    for (const erasure of [erasureOf({ erased: false }), erasureOf({ erased: false, alreadyAbsent: true })]) {
+    for (const erasure of [
+      erasureOf({ erased: false }),
+      erasureOf({ erased: false, alreadyAbsent: true }),
+    ]) {
       expect(erasureDeletionScope(erasure)).toEqual({
         schemas: [],
         tables: [],

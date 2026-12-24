@@ -106,9 +106,7 @@ export function buildPageSendersFromEnv(env: NodeJS.ProcessEnv = process.env): B
 
   // Needs nothing: the routing key is in the policy.
   const pdEndpoint = value(env, PAGE_PAGERDUTY_ENDPOINT_VAR);
-  const pagerduty = new PagerDutyPageSender(
-    pdEndpoint === null ? {} : { endpoint: pdEndpoint },
-  );
+  const pagerduty = new PagerDutyPageSender(pdEndpoint === null ? {} : { endpoint: pdEndpoint });
   senders["pagerduty_phone"] = pagerduty;
   senders["pagerduty_business_hours"] = pagerduty;
 
@@ -159,8 +157,7 @@ export function buildPageSendersFromEnv(env: NodeJS.ProcessEnv = process.env): B
       if (region === null) throw new Error("PAGE_EMAIL_REGION is required");
       const fromAddress = value(env, "PAGE_EMAIL_FROM_ADDRESS");
       if (fromAddress === null) throw new Error("PAGE_EMAIL_FROM_ADDRESS is required");
-      const accessKeyId =
-        value(env, "PAGE_EMAIL_ACCESS_KEY_ID") ?? value(env, "AWS_ACCESS_KEY_ID");
+      const accessKeyId = value(env, "PAGE_EMAIL_ACCESS_KEY_ID") ?? value(env, "AWS_ACCESS_KEY_ID");
       const secretAccessKey =
         value(env, "PAGE_EMAIL_SECRET_ACCESS_KEY") ?? value(env, "AWS_SECRET_ACCESS_KEY");
       if (accessKeyId === null || secretAccessKey === null) {
@@ -201,7 +198,9 @@ export function buildPageSendersFromEnv(env: NodeJS.ProcessEnv = process.env): B
   // unconditional for the opposite reason, that it needs no credential at all.
   const webhookSecret = value(env, PAGE_WEBHOOK_SECRET_VAR);
   if (webhookSecret === null) {
-    skipped.push(`webhook (${PAGE_WEBHOOK_SECRET_VAR} is not set, so a page could only be sent unsigned)`);
+    skipped.push(
+      `webhook (${PAGE_WEBHOOK_SECRET_VAR} is not set, so a page could only be sent unsigned)`,
+    );
   } else {
     try {
       senders["webhook"] = new WebhookPageSender({ signingSecret: webhookSecret });
@@ -282,7 +281,12 @@ export function pageRetryFromEnv(env: NodeJS.ProcessEnv = process.env): PageRetr
   // is sized against. Overridable, and clamped by `pageRetryBudgetMs` to a ceiling the override
   // cannot cross (ADR-0328).
   const totalBudgetMs = pageRetryBudgetMs(
-    clampedInt(env[PAGE_RETRY_BUDGET_MS_VAR], DEFAULT_PAGE_RETRY_BUDGET_MS, 0, MAX_PAGE_RETRY_BUDGET_MS),
+    clampedInt(
+      env[PAGE_RETRY_BUDGET_MS_VAR],
+      DEFAULT_PAGE_RETRY_BUDGET_MS,
+      0,
+      MAX_PAGE_RETRY_BUDGET_MS,
+    ),
   );
   return {
     attempts,

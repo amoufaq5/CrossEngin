@@ -31,10 +31,18 @@ export interface MetricsResponse {
   readonly body: string;
 }
 
-export function handleMetricsRequest(method: string, url: string, render: () => string): MetricsResponse {
+export function handleMetricsRequest(
+  method: string,
+  url: string,
+  render: () => string,
+): MetricsResponse {
   const path = url.split("?")[0] ?? url;
   if (path !== METRICS_PATH) {
-    return { status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: "not found\n" };
+    return {
+      status: 404,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: "not found\n",
+    };
   }
   const m = method.toUpperCase();
   if (m !== "GET" && m !== "HEAD") {
@@ -48,7 +56,11 @@ export function handleMetricsRequest(method: string, url: string, render: () => 
   try {
     body = render();
   } catch {
-    return { status: 500, headers: { "content-type": "text/plain; charset=utf-8" }, body: "render failed\n" };
+    return {
+      status: 500,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+      body: "render failed\n",
+    };
   }
   return {
     status: 200,
@@ -109,7 +121,10 @@ export async function startMetricsListener(input: {
   };
 }
 
-export function formatMetricsListener(listener: { host: string; port: number }, declaredOperations: number): string {
+export function formatMetricsListener(
+  listener: { host: string; port: number },
+  declaredOperations: number,
+): string {
   const where = `${listener.host.includes(":") ? `[${listener.host}]` : listener.host}:${String(listener.port)}`;
   return (
     `serving ${METRICS_PATH} on ${where} (separate from the API port, no credential), ` +

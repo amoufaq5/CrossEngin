@@ -71,9 +71,7 @@ const TRAIT_MANIFEST: {
   traits: [
     {
       name: "discharge_audited",
-      fields: [
-        { name: "discharge_note", type: { kind: "long_text" }, classification: "phi" },
-      ],
+      fields: [{ name: "discharge_note", type: { kind: "long_text" }, classification: "phi" }],
     },
   ],
   entities: [
@@ -230,9 +228,7 @@ async function call(
 
 function pathOf(segments: readonly PathSegment[]): string {
   return segments
-    .map((s) =>
-      s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*",
-    )
+    .map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*"))
     .join("/");
 }
 
@@ -458,10 +454,7 @@ describe("entityFieldLookupFrom", () => {
         },
       ],
     });
-    expect(lookup("Patient")).toEqual([
-      { name: "mrn", classification: "phi" },
-      { name: "status" },
-    ]);
+    expect(lookup("Patient")).toEqual([{ name: "mrn", classification: "phi" }, { name: "status" }]);
     // An entity the manifest does not have is unknown, which is not "has nothing sensitive".
     expect(lookup("Ledger")).toBeNull();
   });
@@ -478,10 +471,7 @@ describe("entityFieldLookupFrom", () => {
    */
   it("omits a trait-contributed field, classified or not", () => {
     const lookup = entityFieldLookupFrom(TRAIT_MANIFEST);
-    expect(lookup("Patient")).toEqual([
-      { name: "mrn", classification: "phi" },
-      { name: "status" },
-    ]);
+    expect(lookup("Patient")).toEqual([{ name: "mrn", classification: "phi" }, { name: "status" }]);
   });
 
   it("drops a trait-contributed classified field from the payload, for every reader", () => {
@@ -532,7 +522,11 @@ describe("entityFieldLookupFrom", () => {
           ]
         : null;
     const { ctx } = makeCtx({
-      classification: { fieldsFor: halfFixed, roles: ROLES, policy: { privilegedRoles: [PHI_ROLE] } },
+      classification: {
+        fieldsFor: halfFixed,
+        roles: ROLES,
+        policy: { privilegedRoles: [PHI_ROLE] },
+      },
     });
     const payloads = redactAuditPayloads(
       ctx,

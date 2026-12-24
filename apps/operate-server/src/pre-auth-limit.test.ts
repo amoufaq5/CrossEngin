@@ -9,7 +9,10 @@ import {
   parsePreAuthLimitPolicy,
 } from "./pre-auth-limit.js";
 
-function req(headers: Record<string, string | string[]>, remoteAddress: string | null = "10.0.0.9"): RawHttpRequest {
+function req(
+  headers: Record<string, string | string[]>,
+  remoteAddress: string | null = "10.0.0.9",
+): RawHttpRequest {
   return { method: "GET", url: "/v1/vendors", headers, remoteAddress };
 }
 
@@ -19,7 +22,16 @@ describe("parsePreAuthLimitPolicy", () => {
   });
 
   it("refuses rather than clamps", () => {
-    for (const bad of ["0/60", "10/0", "10/3601", "1000001/60", "ten/60", "10", "10/60/1", "-1/60"]) {
+    for (const bad of [
+      "0/60",
+      "10/0",
+      "10/3601",
+      "1000001/60",
+      "ten/60",
+      "10",
+      "10/60/1",
+      "-1/60",
+    ]) {
       expect(() => parsePreAuthLimitPolicy(bad)).toThrow(/--pre-auth-rate-limit/);
     }
   });
@@ -112,8 +124,12 @@ describe("PreAuthLimiter", () => {
     // The shipped stack's shape: every caller arrives from the proxy's address, each with its own
     // forwarded entry, and none of those entries is believed.
     const limiter = new PreAuthLimiter({ limit: 1, windowSeconds: 60 }, "untrusted", () => 0);
-    expect(limiter.check(req({ "x-forwarded-for": "198.51.100.1" }, "172.18.0.5")).allowed).toBe(true);
-    expect(limiter.check(req({ "x-forwarded-for": "198.51.100.2" }, "172.18.0.5")).allowed).toBe(false);
+    expect(limiter.check(req({ "x-forwarded-for": "198.51.100.1" }, "172.18.0.5")).allowed).toBe(
+      true,
+    );
+    expect(limiter.check(req({ "x-forwarded-for": "198.51.100.2" }, "172.18.0.5")).allowed).toBe(
+      false,
+    );
   });
 
   it("bounds the number of keys it holds", () => {
@@ -132,6 +148,8 @@ describe("formatPreAuthLimit", () => {
 
   it("names the address source when on", () => {
     expect(formatPreAuthLimit({ limit: 5, windowSeconds: 1 }, "trusted")).toContain("rightmost");
-    expect(formatPreAuthLimit({ limit: 5, windowSeconds: 1 }, "untrusted")).toContain("socket peer");
+    expect(formatPreAuthLimit({ limit: 5, windowSeconds: 1 }, "untrusted")).toContain(
+      "socket peer",
+    );
   });
 });

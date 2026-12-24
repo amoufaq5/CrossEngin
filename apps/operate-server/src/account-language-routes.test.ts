@@ -24,7 +24,11 @@ function principal(over: Partial<ResolvedPrincipal> = {}): ResolvedPrincipal {
   };
 }
 
-function ctxFor(state: { locale: string | null | undefined; active: boolean; throws?: boolean }): AccountLanguageRoutesContext {
+function ctxFor(state: {
+  locale: string | null | undefined;
+  active: boolean;
+  throws?: boolean;
+}): AccountLanguageRoutesContext {
   return {
     store: {
       preferredLocaleOf: async () => {
@@ -42,7 +46,11 @@ function ctxFor(state: { locale: string | null | undefined; active: boolean; thr
   };
 }
 
-async function call(ctx: AccountLanguageRoutesContext, op: string, over: Partial<HandlerInput> = {}): Promise<HandlerOutput> {
+async function call(
+  ctx: AccountLanguageRoutesContext,
+  op: string,
+  over: Partial<HandlerInput> = {},
+): Promise<HandlerOutput> {
   const route = buildAccountLanguageRoutes(ctx).find((r) => r.route.operationId === op);
   if (route === undefined) throw new Error(op);
   return route.handler({
@@ -56,7 +64,8 @@ async function call(ctx: AccountLanguageRoutesContext, op: string, over: Partial
 }
 
 const status = (o: HandlerOutput): number => (o as { status: number }).status;
-const body = (o: HandlerOutput): Record<string, unknown> => (o as { body: Record<string, unknown> }).body;
+const body = (o: HandlerOutput): Record<string, unknown> =>
+  (o as { body: Record<string, unknown> }).body;
 
 describe("decideLanguageBody", () => {
   it("admits the languages a notice is written in, and null for the workspace's", () => {
@@ -66,12 +75,20 @@ describe("decideLanguageBody", () => {
   });
 
   it("refuses a language no notice is written in, rather than storing a choice it cannot honour", () => {
-    expect(decideLanguageBody({ locale: "fr" })).toMatchObject({ kind: "invalid", code: "language_unsupported" });
-    expect(decideLanguageBody({ locale: "ar-EG" })).toMatchObject({ kind: "invalid", code: "language_unsupported" });
+    expect(decideLanguageBody({ locale: "fr" })).toMatchObject({
+      kind: "invalid",
+      code: "language_unsupported",
+    });
+    expect(decideLanguageBody({ locale: "ar-EG" })).toMatchObject({
+      kind: "invalid",
+      code: "language_unsupported",
+    });
   });
 
   it("refuses a body naming a subject, and a body with no locale", () => {
-    expect(decideLanguageBody({ locale: "ar", userId: USER })).toMatchObject({ code: "invalid_request" });
+    expect(decideLanguageBody({ locale: "ar", userId: USER })).toMatchObject({
+      code: "invalid_request",
+    });
     expect(decideLanguageBody({})).toMatchObject({ code: "invalid_request" });
     expect(decideLanguageBody(null)).toMatchObject({ code: "invalid_request" });
   });
@@ -81,7 +98,10 @@ describe("/v1/account/language", () => {
   it("reads and writes the caller's own language", async () => {
     const state = { locale: null as string | null | undefined, active: true };
     const ctx = ctxFor(state);
-    expect(body(await call(ctx, "account.language.read"))).toMatchObject({ locale: null, languages: ["en", "ar"] });
+    expect(body(await call(ctx, "account.language.read"))).toMatchObject({
+      locale: null,
+      languages: ["en", "ar"],
+    });
     const put = await call(ctx, "account.language.set", { parsedBody: { locale: "ar" } });
     expect(status(put)).toBe(200);
     expect(state.locale).toBe("ar");
@@ -94,18 +114,28 @@ describe("/v1/account/language", () => {
       parsedBody: { locale: "ar" },
     });
     expect(body(out)["error"]).toBe("not_a_person");
-    const inactive = await call(ctxFor({ locale: null, active: false }), "account.language.set", { parsedBody: { locale: "ar" } });
+    const inactive = await call(ctxFor({ locale: null, active: false }), "account.language.set", {
+      parsedBody: { locale: "ar" },
+    });
     expect(status(inactive)).toBe(403);
     expect(body(inactive)["error"]).toBe("user_not_active");
   });
 
   it("404s a credential whose user is gone and 503s an unreadable store", async () => {
-    expect(status(await call(ctxFor({ locale: undefined, active: true }), "account.language.read"))).toBe(404);
-    expect(status(await call(ctxFor({ locale: null, active: true, throws: true }), "account.language.read"))).toBe(503);
+    expect(
+      status(await call(ctxFor({ locale: undefined, active: true }), "account.language.read")),
+    ).toBe(404);
+    expect(
+      status(
+        await call(ctxFor({ locale: null, active: true, throws: true }), "account.language.read"),
+      ),
+    ).toBe(503);
   });
 
   it("400s an unsupported language by its own code", async () => {
-    const out = await call(ctxFor({ locale: null, active: true }), "account.language.set", { parsedBody: { locale: "de" } });
+    const out = await call(ctxFor({ locale: null, active: true }), "account.language.set", {
+      parsedBody: { locale: "de" },
+    });
     expect(status(out)).toBe(400);
     expect(body(out)["error"]).toBe("language_unsupported");
   });

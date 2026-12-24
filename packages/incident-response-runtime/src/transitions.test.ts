@@ -36,10 +36,7 @@ function declared(severity: Severity = "sev3"): IncidentRecord {
   });
 }
 
-function roles(
-  list: readonly IncidentRole[],
-  at = T0,
-): ReadonlyArray<Record<string, unknown>> {
+function roles(list: readonly IncidentRole[], at = T0): ReadonlyArray<Record<string, unknown>> {
   return list.map((role, i) => ({
     role,
     userId: `u${i}`,
@@ -60,7 +57,11 @@ function triaged(severity: Severity = "sev3"): IncidentRecord {
       ...(severity === "sev1" || severity === "sev2"
         ? {
             publiclyVisible: true,
-            externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
+            externalCommunication: {
+              reference: "https://status.example.test/1",
+              attestedBy: "u0",
+              attestedAt: T0,
+            },
           }
         : {}),
     }),
@@ -129,9 +130,7 @@ describe("timestamp stamping", () => {
       roleAssignments: roles(SEV3_ROLES),
       ackedAt: T0,
     });
-    expect(transitionIncident(base, { to: "triaged", at: T2, actorUserId: "u0" }).ackedAt).toBe(
-      T0,
-    );
+    expect(transitionIncident(base, { to: "triaged", at: T2, actorUserId: "u0" }).ackedAt).toBe(T0);
   });
 
   it("stamps mitigatedAt on the move to mitigated", () => {
@@ -244,7 +243,11 @@ describe("incidentTransitionBlockers", () => {
       ...declared("sev1"),
       roleAssignments: roles(SEV3_ROLES),
       publiclyVisible: true,
-      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
+      externalCommunication: {
+        reference: "https://status.example.test/1",
+        attestedBy: "u0",
+        attestedAt: T0,
+      },
     });
     const blockers = incidentTransitionBlockers(sev1, {
       to: "triaged",
@@ -286,9 +289,15 @@ describe("incidentTransitionBlockers", () => {
         "executive_sponsor",
       ]),
       publiclyVisible: true,
-      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
+      externalCommunication: {
+        reference: "https://status.example.test/1",
+        attestedBy: "u0",
+        attestedAt: T0,
+      },
     });
-    expect(incidentTransitionBlockers(sev1, { to: "triaged", at: T1, actorUserId: "u0" })).toEqual([]);
+    expect(incidentTransitionBlockers(sev1, { to: "triaged", at: T1, actorUserId: "u0" })).toEqual(
+      [],
+    );
   });
 
   it("reports a missing rootCause on close", () => {
@@ -306,7 +315,11 @@ describe("incidentTransitionBlockers", () => {
       ...declared("sev2"),
       roleAssignments: roles(sev2Roles),
       publiclyVisible: true,
-      externalCommunication: { reference: "https://status.example.test/1", attestedBy: "u0", attestedAt: T0 },
+      externalCommunication: {
+        reference: "https://status.example.test/1",
+        attestedBy: "u0",
+        attestedAt: T0,
+      },
       status: "resolved",
       ackedAt: T1,
       mitigatedAt: T2,

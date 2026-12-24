@@ -56,8 +56,14 @@ describe("matchEventJobs", () => {
 
   it("also matches delayed-trigger jobs by their afterEvent", () => {
     const jobs = [
-      job({ id: "review-request", trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "P1D" } }),
-      job({ id: "other", trigger: { kind: "delayed", afterEvent: "retail.order_shipped", delay: "PT1H" } }),
+      job({
+        id: "review-request",
+        trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "P1D" },
+      }),
+      job({
+        id: "other",
+        trigger: { kind: "delayed", afterEvent: "retail.order_shipped", delay: "PT1H" },
+      }),
     ];
     expect(matchEventJobs(EVENT, jobs).map((j) => j.id)).toEqual(["review-request"]);
   });
@@ -105,16 +111,27 @@ describe("planJobRunsForEvent", () => {
 
   it("plans a delayed run with delayMs from the trigger's ISO duration", () => {
     const jobs = [
-      job({ id: "send-review-request", trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "PT1H" } }),
+      job({
+        id: "send-review-request",
+        trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "PT1H" },
+      }),
     ];
     const [plan] = planJobRunsForEvent(EVENT, jobs);
     expect(plan?.jobKind).toBe("delayed");
     expect(plan?.delayMs).toBe(3_600_000);
-    expect(plan?.trigger).toMatchObject({ kind: "delayed", eventName: "retail.order_placed", delay: "PT1H" });
+    expect(plan?.trigger).toMatchObject({
+      kind: "delayed",
+      eventName: "retail.order_placed",
+      delay: "PT1H",
+    });
   });
 
   it("returns an empty plan when nothing matches", () => {
-    expect(planJobRunsForEvent(EVENT, [job({ id: "j", trigger: { kind: "scheduled", cron: "* * * * *" } })])).toEqual([]);
+    expect(
+      planJobRunsForEvent(EVENT, [
+        job({ id: "j", trigger: { kind: "scheduled", cron: "* * * * *" } }),
+      ]),
+    ).toEqual([]);
   });
 });
 
@@ -144,7 +161,11 @@ describe("matchUserInvokedJobs", () => {
       job({ id: "reindex", trigger: { kind: "userInvoked", action: "reindex-catalog" } }),
       job({ id: "export", trigger: { kind: "userInvoked", action: "export-report" } }),
       job({ id: "on-order", trigger: { kind: "event", eventName: "retail.order_placed" } }),
-      job({ id: "legacy", trigger: { kind: "userInvoked", action: "reindex-catalog" }, deprecated: true }),
+      job({
+        id: "legacy",
+        trigger: { kind: "userInvoked", action: "reindex-catalog" },
+        deprecated: true,
+      }),
     ];
     expect(matchUserInvokedJobs(INVOCATION, jobs).map((j) => j.id)).toEqual(["reindex"]);
   });
@@ -166,8 +187,18 @@ describe("enqueueKeyForUserInvocation", () => {
   });
 
   it("stays distinct from an event key of the same name", () => {
-    const event: DomainEvent = { name: "reindex.catalog", tenantId: "t", data: {}, idempotencyKey: "k" };
-    const invocation: UserInvocation = { tenantId: "t", action: "reindex.catalog", data: {}, idempotencyKey: "k" };
+    const event: DomainEvent = {
+      name: "reindex.catalog",
+      tenantId: "t",
+      data: {},
+      idempotencyKey: "k",
+    };
+    const invocation: UserInvocation = {
+      tenantId: "t",
+      action: "reindex.catalog",
+      data: {},
+      idempotencyKey: "k",
+    };
     expect(enqueueKeyForUserInvocation(invocation, "j")).not.toBe(enqueueKeyForEvent(event, "j"));
   });
 });

@@ -134,11 +134,7 @@ export function buildTenantCiphertextProbe(
  * Boot first because it is where a deployment following the documented compose path keeps its
  * ciphertext, so the common case short-circuits before the second catalog read.
  */
-function schemasToAsk(
-  bootSchema: string,
-  tenantId: string,
-  prefix: string,
-): readonly string[] {
+function schemasToAsk(bootSchema: string, tenantId: string, prefix: string): readonly string[] {
   const own = perTenantSchema(tenantId, prefix);
   return own === null || own === bootSchema ? [bootSchema] : [bootSchema, own];
 }

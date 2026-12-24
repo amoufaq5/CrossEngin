@@ -64,7 +64,10 @@ const PAGE_LIMIT = 50;
  * A 404 on *this* route cannot mean "no such user": the path carries no id. It means the route
  * family was never mounted, which is a deployment flag and not something to retry.
  */
-function describeListFailure(e: unknown): { readonly unmounted: boolean; readonly message: string } {
+function describeListFailure(e: unknown): {
+  readonly unmounted: boolean;
+  readonly message: string;
+} {
   if (e instanceof PlatformError) {
     if (e.status === 404) {
       return {
@@ -75,8 +78,7 @@ function describeListFailure(e: unknown): { readonly unmounted: boolean; readonl
     if (e.status === 403) {
       return {
         unmounted: false,
-        message:
-          tr("platformUsers.yourRoleDoesNotGrant"),
+        message: tr("platformUsers.yourRoleDoesNotGrant"),
       };
     }
   }
@@ -91,22 +93,16 @@ function describeProvisionFailure(e: unknown): string {
   if (!(e instanceof PlatformError)) return e instanceof Error ? e.message : String(e);
   switch (e.status) {
     case 409:
-      return (
-        tr("platformUsers.userAlreadyHoldsEmailAddress")
-      );
+      return tr("platformUsers.userAlreadyHoldsEmailAddress");
     case 400:
       // The server's detail is a zod issue array, so it is described rather than shown.
-      return (
-        tr("platformUsers.registryRejectedTheseDetailsCheck")
-      );
+      return tr("platformUsers.registryRejectedTheseDetailsCheck");
     case 403:
       return tr("platformUsers.yourRoleDoesNotGrant2");
     case 404:
       return tr("common.deploymentDoesNotServeUser2");
     case 503:
-      return (
-        tr("platformUsers.provisioningCouldNotRecordedSo")
-      );
+      return tr("platformUsers.provisioningCouldNotRecordedSo");
     default:
       return e.message;
   }
@@ -265,10 +261,15 @@ export default function PlatformUsersPage(): ReactElement {
 
   return (
     <>
-      <Topbar title={tr("common.users")} subtitle={tr("platformUsers.platformIdentityRegistrySuperAdmin")} />
+      <Topbar
+        title={tr("common.users")}
+        subtitle={tr("platformUsers.platformIdentityRegistrySuperAdmin")}
+      />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">{tr("common.platform")}</Link>
+          <Link href="/platform" className="text-sm text-ink-muted hover:text-ink">
+            {tr("common.platform")}
+          </Link>
         </div>
 
         {/* The per-status tiles are derived from `USER_STATUSES` for `STATUS_FILTERS`' reason one
@@ -278,7 +279,11 @@ export default function PlatformUsersPage(): ReactElement {
             Total, Active, Suspended, Deleted — and the accent names `active` rather than a position,
             because what it marks is the figure that means the registry is being used. */}
         <section className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <Stat label={tr("platformUsers.totalUsers")} value={counts ? counts.total : null} accent />
+          <Stat
+            label={tr("platformUsers.totalUsers")}
+            value={counts ? counts.total : null}
+            accent
+          />
           {USER_STATUSES.map((s) => (
             <Stat
               key={s}
@@ -293,14 +298,34 @@ export default function PlatformUsersPage(): ReactElement {
           <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
             <div className="flex items-start gap-3">
               <div className="flex-1">
-                <p className="font-medium">{trn("platformUsers.provisioned", { email: provisioned.user.email })}</p>
-                <p className="mt-1.5">{trn("platformUsers.principalId", { span: <span className="select-all font-mono text-sm">{provisioned.user.id}</span> })}</p>
-                <p className="mt-1.5 text-xs">{trn("platformUsers.idSpecNamesIdPassword", { span: <span className="font-mono">{tr("platformUsers.apiKey")}</span>, span2: <span className="font-mono">{tr("platformUsers.keyRoleTenantPrincipal")}</span>, span3: <span className="font-medium">{tr("common.userId")}</span> })}</p>
+                <p className="font-medium">
+                  {trn("platformUsers.provisioned", { email: provisioned.user.email })}
+                </p>
+                <p className="mt-1.5">
+                  {trn("platformUsers.principalId", {
+                    span: (
+                      <span className="select-all font-mono text-sm">{provisioned.user.id}</span>
+                    ),
+                  })}
+                </p>
+                <p className="mt-1.5 text-xs">
+                  {trn("platformUsers.idSpecNamesIdPassword", {
+                    span: <span className="font-mono">{tr("platformUsers.apiKey")}</span>,
+                    span2: (
+                      <span className="font-mono">
+                        {tr("platformUsers.keyRoleTenantPrincipal")}
+                      </span>
+                    ),
+                    span3: <span className="font-medium">{tr("common.userId")}</span>,
+                  })}
+                </p>
               </div>
               <button
                 onClick={() => setProvisioned(null)}
                 className="rounded-lg px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-              >{tr("common.dismiss")}</button>
+              >
+                {tr("common.dismiss")}
+              </button>
             </div>
           </div>
         )}
@@ -344,7 +369,9 @@ export default function PlatformUsersPage(): ReactElement {
             }}
             className="flex items-center gap-2"
           >
-            <label htmlFor="user-email-filter" className="sr-only">{tr("platformUsers.filterEmailAddress")}</label>
+            <label htmlFor="user-email-filter" className="sr-only">
+              {tr("platformUsers.filterEmailAddress")}
+            </label>
             <input
               id="user-email-filter"
               type="email"
@@ -357,7 +384,9 @@ export default function PlatformUsersPage(): ReactElement {
             <button
               type="submit"
               className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-            >{tr("platformUsers.find")}</button>
+            >
+              {tr("platformUsers.find")}
+            </button>
             {emailFilter !== "" && (
               <button
                 type="button"
@@ -366,7 +395,9 @@ export default function PlatformUsersPage(): ReactElement {
                   setEmailFilter("");
                 }}
                 className="rounded-lg px-2 py-1 text-xs font-medium text-ink-muted hover:bg-surface-soft"
-              >{tr("common.clear")}</button>
+              >
+                {tr("common.clear")}
+              </button>
             )}
           </form>
           <button
@@ -375,7 +406,9 @@ export default function PlatformUsersPage(): ReactElement {
               loadCounts();
             }}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >{tr("common.refresh")}</button>
+          >
+            {tr("common.refresh")}
+          </button>
           <button
             onClick={() => {
               setFormOpen((open) => !open);
@@ -392,10 +425,16 @@ export default function PlatformUsersPage(): ReactElement {
 
         {formOpen && (
           <div className="mb-5 rounded-xl border border-line bg-white p-5">
-            <p className="mb-4 text-xs text-ink-faint">{trn("platformUsers.createsRowAccessInsideTenant", { span: <span className="font-mono">{tr("platformUsers.metaUsers")}</span> })}</p>
+            <p className="mb-4 text-xs text-ink-faint">
+              {trn("platformUsers.createsRowAccessInsideTenant", {
+                span: <span className="font-mono">{tr("platformUsers.metaUsers")}</span>,
+              })}
+            </p>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div>
-                <label htmlFor="user-email" className="label">{trn("common.email2", { span: <span className="text-brand-600">*</span> })}</label>
+                <label htmlFor="user-email" className="label">
+                  {trn("common.email2", { span: <span className="text-brand-600">*</span> })}
+                </label>
                 <input
                   id="user-email"
                   type="email"
@@ -412,11 +451,15 @@ export default function PlatformUsersPage(): ReactElement {
                 {fieldErrors.email ? (
                   <p className="mt-1 text-xs text-brand-600">{fieldErrors.email}</p>
                 ) : (
-                  <p className="mt-1 text-xs text-ink-faint">{tr("platformUsers.identityFoldedLowerCaseBefore")}</p>
+                  <p className="mt-1 text-xs text-ink-faint">
+                    {tr("platformUsers.identityFoldedLowerCaseBefore")}
+                  </p>
                 )}
               </div>
               <div>
-                <label htmlFor="user-display-name" className="label">{tr("common.displayName")}</label>
+                <label htmlFor="user-display-name" className="label">
+                  {tr("common.displayName")}
+                </label>
                 <input
                   id="user-display-name"
                   className="field"
@@ -428,7 +471,9 @@ export default function PlatformUsersPage(): ReactElement {
                 <p className="mt-1 text-xs text-ink-faint">{tr("common.optional")}</p>
               </div>
               <div>
-                <label htmlFor="user-phone" className="label">{tr("common.phone")}</label>
+                <label htmlFor="user-phone" className="label">
+                  {tr("common.phone")}
+                </label>
                 <input
                   id="user-phone"
                   className="field"
@@ -444,7 +489,9 @@ export default function PlatformUsersPage(): ReactElement {
                 {fieldErrors.phone ? (
                   <p className="mt-1 text-xs text-brand-600">{fieldErrors.phone}</p>
                 ) : (
-                  <p className="mt-1 text-xs text-ink-faint">{tr("platformUsers.optionalE164SoLeading")}</p>
+                  <p className="mt-1 text-xs text-ink-faint">
+                    {tr("platformUsers.optionalE164SoLeading")}
+                  </p>
                 )}
               </div>
             </div>
@@ -467,7 +514,9 @@ export default function PlatformUsersPage(): ReactElement {
                 }}
                 disabled={submitting}
                 className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink-muted hover:bg-surface-soft disabled:opacity-60"
-              >{tr("common.cancel")}</button>
+              >
+                {tr("common.cancel")}
+              </button>
             </div>
           </div>
         )}
@@ -476,7 +525,13 @@ export default function PlatformUsersPage(): ReactElement {
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
             {error}
             {unmounted && (
-              <span>{trn("common.start", { span: <span className="font-mono">{tr("common.operateServer")}</span>, span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>, span3: <span className="font-mono">{tr("common.platformUserRole")}</span> })}</span>
+              <span>
+                {trn("common.start", {
+                  span: <span className="font-mono">{tr("common.operateServer")}</span>,
+                  span2: <span className="font-mono">{tr("common.platformUserRoutes")}</span>,
+                  span3: <span className="font-mono">{tr("common.platformUserRole")}</span>,
+                })}
+              </span>
             )}
           </div>
         )}
@@ -496,7 +551,9 @@ export default function PlatformUsersPage(): ReactElement {
             <tbody className="divide-y divide-line">
               {busy && users.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                  <td colSpan={6} className="px-4 py-8 text-center text-ink-faint">
+                    {tr("common.loading")}
+                  </td>
                 </tr>
               )}
               {!busy && users.length === 0 && error === null && (
@@ -508,16 +565,35 @@ export default function PlatformUsersPage(): ReactElement {
                         nothing to do with. */}
                     {emailFilter !== "" ? (
                       <>
-                        <p className="text-sm font-medium text-ink-muted">{trn("platformUsers.noUserHolds", { span: <span className="font-mono">{emailFilter}</span>, v0: status === "all" ? "" : tr("platformUsers.status", { status }) })}</p>
-                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{tr("platformUsers.matchWholeAddressNotPrefix")}</p>
+                        <p className="text-sm font-medium text-ink-muted">
+                          {trn("platformUsers.noUserHolds", {
+                            span: <span className="font-mono">{emailFilter}</span>,
+                            v0: status === "all" ? "" : tr("platformUsers.status", { status }),
+                          })}
+                        </p>
+                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
+                          {tr("platformUsers.matchWholeAddressNotPrefix")}
+                        </p>
                       </>
                     ) : status === "all" ? (
                       <>
-                        <p className="text-sm font-medium text-ink-muted">{tr("platformUsers.noUsersYet")}</p>
-                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">{trn("platformUsers.provisioningOneHowPrincipalId", { span: <span className="font-mono">{tr("platformUsers.apiKeyKeyRoleTenant")}</span> })}</p>
+                        <p className="text-sm font-medium text-ink-muted">
+                          {tr("platformUsers.noUsersYet")}
+                        </p>
+                        <p className="mx-auto mt-1.5 max-w-lg text-xs text-ink-faint">
+                          {trn("platformUsers.provisioningOneHowPrincipalId", {
+                            span: (
+                              <span className="font-mono">
+                                {tr("platformUsers.apiKeyKeyRoleTenant")}
+                              </span>
+                            ),
+                          })}
+                        </p>
                       </>
                     ) : (
-                      <p className="text-sm text-ink-faint">{trn("platformUsers.noUsersStatus", { status })}</p>
+                      <p className="text-sm text-ink-faint">
+                        {trn("platformUsers.noUsersStatus", { status })}
+                      </p>
                     )}
                   </td>
                 </tr>
@@ -537,7 +613,9 @@ export default function PlatformUsersPage(): ReactElement {
                     <div className="flex items-center gap-2">
                       <Badge value={u.status} />
                       {TERMINAL_STATUSES.has(u.status) && (
-                        <span className="text-xs text-ink-faint">{tr("platformUsers.terminal")}</span>
+                        <span className="text-xs text-ink-faint">
+                          {tr("platformUsers.terminal")}
+                        </span>
                       )}
                     </div>
                   </td>
@@ -549,7 +627,9 @@ export default function PlatformUsersPage(): ReactElement {
                     <Link
                       href={`/platform/users/${encodeURIComponent(u.id)}`}
                       className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                    >{tr("common.open")}</Link>
+                    >
+                      {tr("common.open")}
+                    </Link>
                   </td>
                 </tr>
               ))}
@@ -558,7 +638,12 @@ export default function PlatformUsersPage(): ReactElement {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">{trn("common.shown", { length: users.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+          <p className="text-xs text-ink-faint">
+            {trn("common.shown", {
+              length: users.length,
+              v0: nextCursor !== null ? tr("common.moreAvailable") : "",
+            })}
+          </p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
@@ -573,10 +658,20 @@ export default function PlatformUsersPage(): ReactElement {
         {/* A legend, so it is shown only when a marked row is on screen rather than explaining a
             marker nobody can see. */}
         {users.some((u) => TERMINAL_STATUSES.has(u.status)) && (
-          <p className="mt-4 max-w-2xl text-xs text-ink-faint">{trn("platformUsers.statusMarkedHasNoTransition", { span: <span className="text-ink-muted">{tr("platformUsers.terminal")}</span>, span2: <span className="font-mono">{tr("platformUsers.metaUsers")}</span> })}</p>
+          <p className="mt-4 max-w-2xl text-xs text-ink-faint">
+            {trn("platformUsers.statusMarkedHasNoTransition", {
+              span: <span className="text-ink-muted">{tr("platformUsers.terminal")}</span>,
+              span2: <span className="font-mono">{tr("platformUsers.metaUsers")}</span>,
+            })}
+          </p>
         )}
 
-        <p className="mt-4 max-w-2xl text-xs text-ink-faint">{trn("platformUsers.emailFilterAppliedRegistryNot", { span: <span className="font-medium">{tr("platformUsers.wholeAddress")}</span>, span2: <span className="font-mono">{tr("platformUsers.usersEmailKey")}</span> })}</p>
+        <p className="mt-4 max-w-2xl text-xs text-ink-faint">
+          {trn("platformUsers.emailFilterAppliedRegistryNot", {
+            span: <span className="font-medium">{tr("platformUsers.wholeAddress")}</span>,
+            span2: <span className="font-mono">{tr("platformUsers.usersEmailKey")}</span>,
+          })}
+        </p>
       </div>
     </>
   );

@@ -62,7 +62,11 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : v instanceof Date ? v.toISOString() : String(v ?? "");
 }
 function int(v: unknown, fallback: number): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : fallback;
+  return typeof v === "number" && Number.isFinite(v)
+    ? v
+    : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))
+      ? Number(v)
+      : fallback;
 }
 
 /**
@@ -81,11 +85,13 @@ export async function claimDueActivities(
   options: ClaimDueActivitiesOptions,
 ): Promise<readonly ClaimedActivity[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
 
   let tenantPredicate = "";
@@ -141,7 +147,8 @@ export async function releaseActivityClaim(
   },
 ): Promise<void> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(
       `UPDATE ${schema}.workflow_activities
@@ -168,9 +175,11 @@ export async function renewActivityClaim(
   },
 ): Promise<boolean> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
   const result = await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(
@@ -183,7 +192,10 @@ export async function renewActivityClaim(
   return (result.rowCount ?? 0) > 0;
 }
 
-export interface ClaimDueActivitiesPerTenantOptions extends Omit<ClaimDueActivitiesOptions, "tenantId"> {
+export interface ClaimDueActivitiesPerTenantOptions extends Omit<
+  ClaimDueActivitiesOptions,
+  "tenantId"
+> {
   /** The tenants to visit — `listClaimTenants`, read once per poll. */
   readonly tenantIds: readonly string[];
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
@@ -215,4 +227,3 @@ export async function claimDueActivitiesPerTenant(
     claimFor: (tx, tenantId, cap) => claimDueActivities(tx, { ...claimOpts, limit: cap, tenantId }),
   });
 }
-

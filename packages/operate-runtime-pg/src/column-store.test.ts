@@ -1922,7 +1922,9 @@ describe("ColumnMappedEntityStore — a caller id the tenant already holds", () 
   });
 
   it("leaves a 23505 on any other constraint to the unique-violation path", async () => {
-    const cap = capturePg([], (sql) => (sql.startsWith("INSERT") ? pkey("something_else_key") : null));
+    const cap = capturePg([], (sql) =>
+      sql.startsWith("INSERT") ? pkey("something_else_key") : null,
+    );
     const err = await store(cap)
       .create(TENANT, "Widget", { id: "w-1", sku: "A" })
       .catch((e: unknown) => e);
@@ -1972,7 +1974,9 @@ describe("ColumnMappedEntityStore — a page holding a row the store cannot repr
       raising("ev-bad"),
       raising("ev-bad-2"),
     ]);
-    const err = await eventStore(cap).listPage(TENANT, "Event", query).catch((e: unknown) => e);
+    const err = await eventStore(cap)
+      .listPage(TENANT, "Event", query)
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ListRowUnreadable);
     const refused = err as ListRowUnreadable;
     expect(refused.entity).toBe("Event");
@@ -1981,7 +1985,9 @@ describe("ColumnMappedEntityStore — a page holding a row the store cannot repr
   });
 
   it("serves a page whose rows all read, which is the control", async () => {
-    const cap = capturePg([{ id: "ev-ok", title: "fine", at: new Date("2026-01-01T00:00:00.000Z") }]);
+    const cap = capturePg([
+      { id: "ev-ok", title: "fine", at: new Date("2026-01-01T00:00:00.000Z") },
+    ]);
     const page = await eventStore(cap).listPage(TENANT, "Event", query);
     expect(page.records.map((r) => r["id"])).toEqual(["ev-ok"]);
     expect(page.records[0]!["at"]).toBe("2026-01-01T00:00:00.000Z");
@@ -2019,7 +2025,9 @@ describe("ColumnMappedEntityStore — a boot DDL statement stopped by a lock", (
     // `applyBootStatement` sets its `statement_timeout` with `SET LOCAL`, which overrides the
     // session's `--pg-statement-timeout-ms` and which no flag reaches; the first draft said "raise it
     // for this boot", a remedy that could not be followed (found in review).
-    const timeout = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+    const timeout = Object.assign(new Error("canceling statement due to statement timeout"), {
+      code: "57014",
+    });
     const cap = capturePg([], (sql) =>
       sql.includes('CREATE TABLE IF NOT EXISTS "tenant_app"."widget"') ? timeout : null,
     );
@@ -2039,7 +2047,9 @@ describe("ColumnMappedEntityStore — a boot DDL statement stopped by a lock", (
   });
 
   it("leaves every other DDL failure as it was", async () => {
-    const denied = Object.assign(new Error("permission denied for schema tenant_app"), { code: "42501" });
+    const denied = Object.assign(new Error("permission denied for schema tenant_app"), {
+      code: "42501",
+    });
     const cap = capturePg([], (sql) => (sql.includes("CREATE TABLE") ? denied : null));
     const s = new ColumnMappedEntityStore(cap.conn, MANIFEST, {
       schema: "tenant_app",
@@ -2060,7 +2070,11 @@ describe("ColumnMappedEntityStore — a boot DDL statement stopped by a lock", (
     });
     // An index name that merely starts with a table's name is not a table this store plans.
     expect(
-      describeBootDdlStatement(`SELECT to_regclass('"s"."order_title_utrgm"')`, "s", new Set(["order"])).tables,
+      describeBootDdlStatement(
+        `SELECT to_regclass('"s"."order_title_utrgm"')`,
+        "s",
+        new Set(["order"]),
+      ).tables,
     ).toEqual([]);
   });
 });
@@ -2074,8 +2088,14 @@ describe("ColumnMappedEntityStore — why a unique index was refused", () => {
   it("tells the reporter the field and the cause, and calls only a 23505 duplicates", async () => {
     for (const [err, cause] of [
       [Object.assign(new Error("could not create unique index"), { code: "23505" }), "duplicates"],
-      [Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }), "timed_out"],
-      [Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }), "timed_out"],
+      [
+        Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }),
+        "timed_out",
+      ],
+      [
+        Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }),
+        "timed_out",
+      ],
       [new Error("out of disk"), "other"],
     ] as const) {
       const seen: unknown[] = [];
@@ -2099,11 +2119,17 @@ describe("ColumnMappedEntityStore — a money column at a coarser scale than pla
     const inner = cap.conn.query;
     cap.conn.query = (async (sql: string, params?: readonly unknown[]) => {
       if (sql.includes(COLUMN_SCHEMA_AUTHORITY_PROBE_MATCH) && !owner) {
-        return { rows: [{ ...COLUMN_SCHEMA_OWNER_AUTHORITY_ROW, role: "app", may_apply: false }], rowCount: 1 };
+        return {
+          rows: [{ ...COLUMN_SCHEMA_OWNER_AUTHORITY_ROW, role: "app", may_apply: false }],
+          rowCount: 1,
+        };
       }
       if (sql === NUMERIC_COLUMN_TYPE_SQL) {
         cap.calls.push({ sql, params: params ?? [] });
-        return { rows: [{ table_name: "widget", column_name: "price", column_type: "numeric(11,1)" }], rowCount: 1 };
+        return {
+          rows: [{ table_name: "widget", column_name: "price", column_type: "numeric(11,1)" }],
+          rowCount: 1,
+        };
       }
       return inner(sql, params);
     }) as PgConnection["query"];
@@ -2113,9 +2139,13 @@ describe("ColumnMappedEntityStore — a money column at a coarser scale than pla
   it("widens it as the owner, before any other DDL, and leaves a matching column alone", async () => {
     const cap = narrowPrice(true);
     await store(cap).ensureSchema();
-    const alter = cap.calls.findIndex((c) => c.sql.includes('ALTER COLUMN "price" TYPE NUMERIC(12, 2)'));
+    const alter = cap.calls.findIndex((c) =>
+      c.sql.includes('ALTER COLUMN "price" TYPE NUMERIC(12, 2)'),
+    );
     expect(alter).toBeGreaterThanOrEqual(0);
-    expect(cap.calls[alter]!.sql).toBe('ALTER TABLE "tenant_app"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);');
+    expect(cap.calls[alter]!.sql).toBe(
+      'ALTER TABLE "tenant_app"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);',
+    );
     expect(cap.calls.findIndex((c) => /CREATE TABLE/.test(c.sql))).toBeGreaterThan(alter);
   });
 
@@ -2127,16 +2157,26 @@ describe("ColumnMappedEntityStore — a money column at a coarser scale than pla
         (e: unknown) => e,
       );
     expect(err).toBeInstanceOf(NumericColumnsNarrowerThanPlanned);
-    expect((err as NumericColumnsNarrowerThanPlanned).columns).toEqual(["tenant_app.widget.price (numeric(11,1) → NUMERIC(12, 2))"]);
+    expect((err as NumericColumnsNarrowerThanPlanned).columns).toEqual([
+      "tenant_app.widget.price (numeric(11,1) → NUMERIC(12, 2))",
+    ]);
     expect((err as Error).message).toContain("operate-server column-schema");
   });
 });
 
 describe("ColumnMappedEntityStore — aggregateRecords (ADR-0591)", () => {
-  const base = { filters: [], groups: [], measures: [], currencyField: null, groupCeiling: 100 } as const;
+  const base = {
+    filters: [],
+    groups: [],
+    measures: [],
+    currencyField: null,
+    groupCeiling: 100,
+  } as const;
 
   it("totals typed columns under the tenant's context, scoped by tenant_id in the statement", async () => {
-    const cap = capturePg([{ parts: [{ c: null, n: 2, m: [["10.50", "3.00", "7.50", 2, 0]], b: [] }], group_count: 1 }]);
+    const cap = capturePg([
+      { parts: [{ c: null, n: 2, m: [["10.50", "3.00", "7.50", 2, 0]], b: [] }], group_count: 1 },
+    ]);
     const result = await store(cap).aggregateRecords(TENANT, "Widget", {
       ...base,
       groups: [{ field: "status", kind: "text", bucket: null }],
@@ -2167,7 +2207,10 @@ describe("ColumnMappedEntityStore — aggregateRecords (ADR-0591)", () => {
   it("declines a group on an encrypted column and a filter on one", async () => {
     const cap = capturePg();
     await expect(
-      store(cap).aggregateRecords(TENANT, "Widget", { ...base, groups: [{ field: "mrn", kind: "text", bucket: null }] }),
+      store(cap).aggregateRecords(TENANT, "Widget", {
+        ...base,
+        groups: [{ field: "mrn", kind: "text", bucket: null }],
+      }),
     ).rejects.toMatchObject({ reason: "encrypted_at_rest", field: "mrn" });
     await expect(
       store(cap).aggregateRecords(TENANT, "Widget", {
@@ -2181,7 +2224,10 @@ describe("ColumnMappedEntityStore — aggregateRecords (ADR-0591)", () => {
   it("declines a field the entity has no column for", async () => {
     const cap = capturePg();
     await expect(
-      store(cap).aggregateRecords(TENANT, "Widget", { ...base, measures: [{ field: "ghost", kind: "number", scale: 0 }] }),
+      store(cap).aggregateRecords(TENANT, "Widget", {
+        ...base,
+        measures: [{ field: "ghost", kind: "number", scale: 0 }],
+      }),
     ).rejects.toMatchObject({ reason: "not_a_column", field: "ghost" });
   });
 });

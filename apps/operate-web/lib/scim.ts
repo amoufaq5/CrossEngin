@@ -25,7 +25,10 @@ const BASE = "/api/v1/admin/scim";
 async function call<T>(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
@@ -100,10 +103,17 @@ export interface ScimGroupsView {
 }
 
 export function readScimGroups(cursor?: string): Promise<ScimGroupsView> {
-  return call("GET", cursor === undefined ? `${BASE}/groups` : `${BASE}/groups?cursor=${encodeURIComponent(cursor)}`);
+  return call(
+    "GET",
+    cursor === undefined ? `${BASE}/groups` : `${BASE}/groups?cursor=${encodeURIComponent(cursor)}`,
+  );
 }
 
-export function mapScimGroup(match: ScimGroupMatch, value: string, role: string): Promise<ScimGroupsView> {
+export function mapScimGroup(
+  match: ScimGroupMatch,
+  value: string,
+  role: string,
+): Promise<ScimGroupsView> {
   return call("POST", `${BASE}/group-roles`, { match, value, role });
 }
 

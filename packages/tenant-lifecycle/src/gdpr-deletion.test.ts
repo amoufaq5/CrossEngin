@@ -151,7 +151,9 @@ describe("GdprDeletionRequestSchema", () => {
     }
     const { lastAttemptRefusal: _l, ...noRefusal } = released;
     expect(GdprDeletionRequestSchema.safeParse(noRefusal).success).toBe(false);
-    expect(GdprDeletionRequestSchema.safeParse({ ...released, releaseCount: 0 }).success).toBe(false);
+    expect(GdprDeletionRequestSchema.safeParse({ ...released, releaseCount: 0 }).success).toBe(
+      false,
+    );
     // A re-claimed row: the claim re-stamped inProgressAt past the previous release's backoff.
     expect(
       GdprDeletionRequestSchema.safeParse({
@@ -175,7 +177,13 @@ describe("GdprDeletionRequestSchema", () => {
   });
 
   it("refuses a tombstone on a request that is not completed", () => {
-    for (const status of ["submitted", "verified", "in_progress", "rejected", "deferred"] as const) {
+    for (const status of [
+      "submitted",
+      "verified",
+      "in_progress",
+      "rejected",
+      "deferred",
+    ] as const) {
       // Naming a proof it has not been completed by is claiming a proof it does not have.
       expect(() =>
         GdprDeletionRequestSchema.parse({ ...base, status, tombstoneId: "tomb_aaaabbbbccccdddd" }),
@@ -213,9 +221,9 @@ describe("GdprDeletionRequestSchema", () => {
   });
 
   it("rejects completed without completionSha256", () => {
-    expect(() =>
-      GdprDeletionRequestSchema.parse({ ...base, completionSha256: null }),
-    ).toThrow(/completionSha256/);
+    expect(() => GdprDeletionRequestSchema.parse({ ...base, completionSha256: null })).toThrow(
+      /completionSha256/,
+    );
   });
 
   it("accepts a completion after the deadline, because the breach is a fact that happened", () => {
@@ -250,9 +258,9 @@ describe("GdprDeletionRequestSchema", () => {
   });
 
   it("rejects verified without verifiedBy", () => {
-    expect(() =>
-      GdprDeletionRequestSchema.parse({ ...base, verifiedBy: null }),
-    ).toThrow(/verifiedBy/);
+    expect(() => GdprDeletionRequestSchema.parse({ ...base, verifiedBy: null })).toThrow(
+      /verifiedBy/,
+    );
   });
 
   it("rejects rejected without rejectedReason", () => {
@@ -555,23 +563,24 @@ describe("answeredAfterDeadline", () => {
   it("reports a late rejection, which nothing in the workspace could see", () => {
     // Article 12(4) puts a refusal under the same clock as an erasure, and `isOverdue` excused
     // `rejected` on the ground that a refused request "was answered rather than answered late".
-    expect(answeredAfterDeadline(requestIn("rejected", { rejectedAt: "2026-06-15T00:00:00.000Z" })))
-      .toBe(true);
+    expect(
+      answeredAfterDeadline(requestIn("rejected", { rejectedAt: "2026-06-15T00:00:00.000Z" })),
+    ).toBe(true);
     expect(answeredAfterDeadline(requestIn("rejected"))).toBe(false);
   });
 
   it("is null when there is no comparison to make", () => {
     expect(answeredAfterDeadline(requestIn("verified"))).toBeNull();
-    expect(
-      answeredAfterDeadline({ ...requestIn("rejected"), rejectedAt: null }),
-    ).toBeNull();
+    expect(answeredAfterDeadline({ ...requestIn("rejected"), rejectedAt: null })).toBeNull();
   });
 
   it("is on time exactly at the deadline", () => {
-    expect(answeredAfterDeadline(requestIn("completed", { completedAt: "2026-05-31T00:00:00.000Z" })))
-      .toBe(false);
-    expect(answeredAfterDeadline(requestIn("completed", { completedAt: "2026-05-31T00:00:01.000Z" })))
-      .toBe(true);
+    expect(
+      answeredAfterDeadline(requestIn("completed", { completedAt: "2026-05-31T00:00:00.000Z" })),
+    ).toBe(false);
+    expect(
+      answeredAfterDeadline(requestIn("completed", { completedAt: "2026-05-31T00:00:01.000Z" })),
+    ).toBe(true);
   });
 
   it("answers for both terminal statuses and for neither waiting one", () => {
@@ -610,7 +619,8 @@ describe("DEADLINE_STANDING_FACTS", () => {
 
   it("every breach is reported, and two standings are not findings", () => {
     for (const standing of DEADLINE_STANDINGS) {
-      if (DEADLINE_STANDING_FACTS[standing].breached) expect(isDeadlineFinding(standing)).toBe(true);
+      if (DEADLINE_STANDING_FACTS[standing].breached)
+        expect(isDeadlineFinding(standing)).toBe(true);
     }
     const quiet = DEADLINE_STANDINGS.filter((s) => !isDeadlineFinding(s));
     expect([...quiet].sort()).toEqual(["answered_in_time", "within_deadline"]);
@@ -736,10 +746,10 @@ describe("assessDeadline", () => {
   });
 
   it("reads an unreadable answer instant as unstated rather than in time", () => {
-    const a = assessDeadline(
-      requestIn("completed", { completedAt: "2026-06-15T00:00:00+99:00" }),
-      { now: new Date("2030-01-01T00:00:00Z"), warningDays },
-    );
+    const a = assessDeadline(requestIn("completed", { completedAt: "2026-06-15T00:00:00+99:00" }), {
+      now: new Date("2030-01-01T00:00:00Z"),
+      warningDays,
+    });
     expect(a.standing).toBe("answer_time_unstated");
     expect(a.msPastDeadline).toBeNull();
   });
@@ -793,9 +803,21 @@ describe("the extension", () => {
     const atCap = new Date(
       new Date("2026-05-01T00:00:00.000Z").getTime() + ARTICLE_12_MAX_DEADLINE_MS,
     ).toISOString();
-    expect(planDeadlineExtension(requestIn("verified"), { deadlineAt: atCap, deadlineExtendedAt: at, deadlineExtensionReason: reason }).ok).toBe(true);
+    expect(
+      planDeadlineExtension(requestIn("verified"), {
+        deadlineAt: atCap,
+        deadlineExtendedAt: at,
+        deadlineExtensionReason: reason,
+      }).ok,
+    ).toBe(true);
     const past = new Date(Date.parse(atCap) + 1).toISOString();
-    expect(planDeadlineExtension(requestIn("verified"), { deadlineAt: past, deadlineExtendedAt: at, deadlineExtensionReason: reason })).toEqual({
+    expect(
+      planDeadlineExtension(requestIn("verified"), {
+        deadlineAt: past,
+        deadlineExtendedAt: at,
+        deadlineExtensionReason: reason,
+      }),
+    ).toEqual({
       ok: false,
       refusal: "exceeds_article_12_cap",
       detail: "GDPR Article 12(3) caps the deadline at 3 months from submission",
@@ -968,7 +990,11 @@ describe("the extension", () => {
         deadlineExtendedAt: at,
         deadlineExtensionReason: reason,
       }),
-      { deadlineAt: "2026-07-20T00:00:00.000Z", deadlineExtendedAt: at, deadlineExtensionReason: reason },
+      {
+        deadlineAt: "2026-07-20T00:00:00.000Z",
+        deadlineExtendedAt: at,
+        deadlineExtensionReason: reason,
+      },
     );
     expect(plan).toMatchObject({ refusal: "request_already_answered" });
   });
@@ -995,8 +1021,16 @@ describe("the extension", () => {
       },
       { request: requestIn("verified"), to: "2026-05-20T00:00:00.000Z", at },
       { request: requestIn("verified"), to: "2027-01-01T00:00:00.000Z", at },
-      { request: requestIn("verified"), to: "2026-07-20T00:00:00.000Z", at: "2026-04-01T00:00:00.000Z" },
-      { request: requestIn("verified"), to: "2026-07-20T00:00:00.000Z", at: "2026-06-01T00:00:00.000Z" },
+      {
+        request: requestIn("verified"),
+        to: "2026-07-20T00:00:00.000Z",
+        at: "2026-04-01T00:00:00.000Z",
+      },
+      {
+        request: requestIn("verified"),
+        to: "2026-07-20T00:00:00.000Z",
+        at: "2026-06-01T00:00:00.000Z",
+      },
     ];
     for (const c of cases) {
       const plan = planDeadlineExtension(c.request, {

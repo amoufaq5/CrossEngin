@@ -7,10 +7,7 @@ import {
   type CertificationReport,
   type ControlEvidence,
 } from "@crossengin/certification-runtime";
-import {
-  CertificationReportRecordSchema,
-  certificationReportRecordFrom,
-} from "./records.js";
+import { CertificationReportRecordSchema, certificationReportRecordFrom } from "./records.js";
 import { FIXTURE_TIME, compliantEvidence } from "./test-fakes.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -52,9 +49,7 @@ describe("certificationReportRecordFrom", () => {
   });
 
   it("defaults tenantId to the report's tenant, overridable", () => {
-    expect(
-      certificationReportRecordFrom(buildReport("soc2_type2", null)).tenantId,
-    ).toBeNull();
+    expect(certificationReportRecordFrom(buildReport("soc2_type2", null)).tenantId).toBeNull();
     const overridden = certificationReportRecordFrom(buildReport(), {
       tenantId: null,
     });
@@ -74,9 +69,7 @@ describe("certificationReportRecordFrom", () => {
       },
       FIXTURE_TIME,
     );
-    const record = certificationReportRecordFrom(
-      buildReport("soc2_type2", TENANT, evidence),
-    );
+    const record = certificationReportRecordFrom(buildReport("soc2_type2", TENANT, evidence));
     expect(record.certifiable).toBe(false);
     expect(record.controlsDeficient).toBe(1);
   });

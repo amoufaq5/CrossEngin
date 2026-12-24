@@ -75,20 +75,31 @@ describe("unifiedDiff", () => {
   });
 
   it("counts what it cuts rather than dropping it", () => {
-    const after = Array.from({ length: MAX_DIFF_LINES * 2 }, (_, i) => i.toString()).join("\n") + "\n";
+    const after =
+      Array.from({ length: MAX_DIFF_LINES * 2 }, (_, i) => i.toString()).join("\n") + "\n";
     const out = unifiedDiff("", after, L);
     expect(out).toHaveLength(MAX_DIFF_LINES);
-    expect(out[out.length - 1]).toMatch(/^… \d+ more diff lines not shown; the file is written in full$/);
+    expect(out[out.length - 1]).toMatch(
+      /^… \d+ more diff lines not shown; the file is written in full$/,
+    );
   });
 
   it("gives the uncut diff to a caller deciding whether a person may approve it", () => {
-    const after = Array.from({ length: MAX_DIFF_LINES * 2 }, (_, i) => i.toString()).join("\n") + "\n";
+    const after =
+      Array.from({ length: MAX_DIFF_LINES * 2 }, (_, i) => i.toString()).join("\n") + "\n";
     const full = fullUnifiedDiff("", after, L);
     expect(full).toHaveLength(MAX_DIFF_LINES * 2 + 3);
     expect(diffExceedsCap(full)).toBe(true);
-    expect(unifiedDiff("", after, L)).toEqual([...full.slice(0, MAX_DIFF_LINES - 1), expect.stringMatching(/more diff lines/)]);
+    expect(unifiedDiff("", after, L)).toEqual([
+      ...full.slice(0, MAX_DIFF_LINES - 1),
+      expect.stringMatching(/more diff lines/),
+    ]);
     // At the cap exactly, nothing is cut, so nothing is refused.
-    const exact = fullUnifiedDiff("", Array.from({ length: MAX_DIFF_LINES - 3 }, (_, i) => i.toString()).join("\n") + "\n", L);
+    const exact = fullUnifiedDiff(
+      "",
+      Array.from({ length: MAX_DIFF_LINES - 3 }, (_, i) => i.toString()).join("\n") + "\n",
+      L,
+    );
     expect(exact).toHaveLength(MAX_DIFF_LINES);
     expect(diffExceedsCap(exact)).toBe(false);
   });
@@ -112,7 +123,10 @@ describe("containsTerminalUnsafe and the diff labels", () => {
   });
 
   it("escapes the labels too, since a label is a file name", () => {
-    const out = unifiedDiff("a\n", "b\n", { oldLabel: "a/x\u001b[2K.json", newLabel: "b/x\u001b[2K.json" });
+    const out = unifiedDiff("a\n", "b\n", {
+      oldLabel: "a/x\u001b[2K.json",
+      newLabel: "b/x\u001b[2K.json",
+    });
     expect(out.slice(0, 2)).toEqual(["--- a/x\\u{1b}[2K.json", "+++ b/x\\u{1b}[2K.json"]);
   });
 });

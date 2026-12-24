@@ -1,6 +1,10 @@
 import { graceEndsAt, type Entitlement } from "@crossengin/operate-runtime";
 
-import type { IndustryPackActor, IndustryPackChangeResult, IndustryPackService } from "./industry-pack-service.js";
+import type {
+  IndustryPackActor,
+  IndustryPackChangeResult,
+  IndustryPackService,
+} from "./industry-pack-service.js";
 import { INDUSTRY_PACK_STATUS_SERVES_PACK, type IndustryPackAssignment } from "./industry-packs.js";
 
 /*
@@ -30,18 +34,24 @@ export type BilledPack =
   | { readonly kind: "names"; readonly pack: string }
   | { readonly kind: "none"; readonly reason: "no_pack_line" | "canceled_past_grace" }
   /** A pack line billing cannot act on: it names no pack, or two lines name different packs. */
-  | { readonly kind: "unclear"; readonly reason: "pack_line_names_no_pack" | "pack_lines_disagree"; readonly packs: readonly string[] };
+  | {
+      readonly kind: "unclear";
+      readonly reason: "pack_line_names_no_pack" | "pack_lines_disagree";
+      readonly packs: readonly string[];
+    };
 
 /** What the stored subscription says the company's pack is. Pure. */
 export function billedPackOf(entitlement: Entitlement | null, now: Date): BilledPack {
   if (entitlement === null) return { kind: "silent", reason: "no_subscription" };
   const lines = entitlement.lines ?? [];
-  if (!lines.some((l) => l.kind === "module")) return { kind: "silent", reason: "not_module_priced" };
+  if (!lines.some((l) => l.kind === "module"))
+    return { kind: "silent", reason: "not_module_priced" };
   if (entitlement.status === "canceled") {
     // Removed at the end of the read-only grace (ADR-0524). A canceled row with no lapse instant was
     // written before the grace existed, and the old rule blocked it at once, so it is past grace.
     const end = graceEndsAt(entitlement);
-    if (end !== null && now.getTime() < Date.parse(end)) return { kind: "hold", reason: "canceled_within_grace" };
+    if (end !== null && now.getTime() < Date.parse(end))
+      return { kind: "hold", reason: "canceled_within_grace" };
     return { kind: "none", reason: "canceled_past_grace" };
   }
   const packLines = lines.filter((l) => l.kind === "module" && l.module === "erp_industry_pack");
@@ -72,8 +82,12 @@ export type PackBillingNoAction =
   | "operator_assignment_differs";
 
 /** What to do about a company's pack, given what billing says and what it holds. Pure. */
-export function planPackBillingAction(billed: BilledPack, current: IndustryPackAssignment | null): PackBillingAction {
-  const serving = current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status] ? current : null;
+export function planPackBillingAction(
+  billed: BilledPack,
+  current: IndustryPackAssignment | null,
+): PackBillingAction {
+  const serving =
+    current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status] ? current : null;
   const billingOwns = serving !== null && serving.source === "billing";
   switch (billed.kind) {
     case "silent":
@@ -98,7 +112,9 @@ export function planPackBillingAction(billed: BilledPack, current: IndustryPackA
     case "none":
       if (serving === null) return { kind: "none", reason: "nothing_assigned" };
       // A lapsed billing pack is removed again each pass, so it detaches once its records are gone.
-      return billingOwns ? { kind: "remove", pack: serving.pack } : { kind: "none", reason: "operator_assignment_kept" };
+      return billingOwns
+        ? { kind: "remove", pack: serving.pack }
+        : { kind: "none", reason: "operator_assignment_kept" };
   }
 }
 
@@ -120,7 +136,8 @@ export function packBillingChanged(report: PackBillingReport): boolean {
 }
 
 function describeResult(r: IndustryPackChangeResult): string {
-  if (r.kind === "refused") return `refused ${r.error} (${r.detail})${r.cause !== undefined ? ` [cause: ${r.cause}]` : ""}`;
+  if (r.kind === "refused")
+    return `refused ${r.error} (${r.detail})${r.cause !== undefined ? ` [cause: ${r.cause}]` : ""}`;
   if (r.kind === "unchanged") return r.outcome;
   const pack = r.assignment.pack;
   const held = Object.entries(r.held)
@@ -145,9 +162,12 @@ const NO_ACTION_SENTENCE: Readonly<Record<PackBillingNoAction, string | null>> =
  * The `[billing]` line for one company's reconcile, or null when there is nothing to say. Warns on
  * every refusal, every unclear line and every operator conflict — the cases a person must act on.
  */
-export function formatPackBillingReport(report: PackBillingReport): { readonly level: "info" | "warn"; readonly line: string } | null {
+export function formatPackBillingReport(
+  report: PackBillingReport,
+): { readonly level: "info" | "warn"; readonly line: string } | null {
   const head = `[billing] industry pack for tenant ${report.tenantId}`;
-  if (report.kind === "failed") return { level: "warn", line: `${head}: not reconciled (${report.reason}); retried next hour` };
+  if (report.kind === "failed")
+    return { level: "warn", line: `${head}: not reconciled (${report.reason}); retried next hour` };
   const { billed, action, results } = report;
   if (billed.kind === "unclear") {
     const what =
@@ -162,10 +182,16 @@ export function formatPackBillingReport(report: PackBillingReport): { readonly l
   }
   const refused = results.some((r) => r.kind === "refused");
   const said = results.map(describeResult).join("; then ");
-  const why = billed.kind === "names" ? `the line names ${billed.pack}` : billed.kind === "none" ? billed.reason.replace(/_/g, " ") : "";
+  const why =
+    billed.kind === "names"
+      ? `the line names ${billed.pack}`
+      : billed.kind === "none"
+        ? billed.reason.replace(/_/g, " ")
+        : "";
   // A removal that lapses rather than detaches, and a replacement stopped by it, are said at warning:
   // the company is still served a pack it no longer pays for, read-only, until its records go.
-  const retained = results.some((r) => r.kind === "changed" && r.outcome === "retained_read_only") ||
+  const retained =
+    results.some((r) => r.kind === "changed" && r.outcome === "retained_read_only") ||
     results.some((r) => r.kind === "unchanged" && r.outcome === "already_retained");
   const stopped = action.kind === "replace" && results.length < 2;
   const line = `${head}: ${why} — ${said}${stopped ? `; ${action.to} not assigned while ${action.from} is retained` : ""}`;
@@ -175,7 +201,9 @@ export function formatPackBillingReport(report: PackBillingReport): { readonly l
 
 export interface IndustryPackBillingDeps {
   /** The stored subscription snapshot (the newest event's), or null when the company has none. */
-  readonly snapshots: { snapshot(tenantId: string): Promise<{ readonly entitlement: Entitlement } | null> };
+  readonly snapshots: {
+    snapshot(tenantId: string): Promise<{ readonly entitlement: Entitlement } | null>;
+  };
   readonly service: Pick<IndustryPackService, "current" | "assign" | "remove">;
   readonly onReport: (report: PackBillingReport) => void;
   readonly clock?: () => Date;
@@ -187,7 +215,10 @@ export interface IndustryPackBillingDeps {
  * lands mid-pass is still read.
  */
 export class IndustryPackBilling {
-  private readonly inFlight = new Map<string, { again: boolean; done: Promise<PackBillingReport> }>();
+  private readonly inFlight = new Map<
+    string,
+    { again: boolean; done: Promise<PackBillingReport> }
+  >();
 
   constructor(private readonly deps: IndustryPackBillingDeps) {}
 
@@ -224,7 +255,11 @@ export class IndustryPackBilling {
     try {
       report = await this.decideAndApply(tenantId);
     } catch (err) {
-      report = { kind: "failed", tenantId, reason: err instanceof Error ? err.message : String(err) };
+      report = {
+        kind: "failed",
+        tenantId,
+        reason: err instanceof Error ? err.message : String(err),
+      };
     }
     this.deps.onReport(report);
     return report;
@@ -232,30 +267,54 @@ export class IndustryPackBilling {
 
   private async decideAndApply(tenantId: string): Promise<PackBillingReport> {
     const now = (this.deps.clock ?? ((): Date => new Date()))();
-    const [snap, current] = await Promise.all([this.deps.snapshots.snapshot(tenantId), this.deps.service.current(tenantId)]);
+    const [snap, current] = await Promise.all([
+      this.deps.snapshots.snapshot(tenantId),
+      this.deps.service.current(tenantId),
+    ]);
     const billed = billedPackOf(snap?.entitlement ?? null, now);
     const action = planPackBillingAction(billed, current);
     const results: IndustryPackChangeResult[] = [];
-    const actor = (reason: string): IndustryPackActor => ({ source: "billing", personId: null, reason });
+    const actor = (reason: string): IndustryPackActor => ({
+      source: "billing",
+      personId: null,
+      reason,
+    });
     switch (action.kind) {
       case "assign":
-        results.push(await this.deps.service.assign(tenantId, action.pack, actor(`the subscription's industry-pack line names ${action.pack}`)));
+        results.push(
+          await this.deps.service.assign(
+            tenantId,
+            action.pack,
+            actor(`the subscription's industry-pack line names ${action.pack}`),
+          ),
+        );
         break;
       case "remove":
         results.push(
           await this.deps.service.remove(
             tenantId,
-            actor(billed.kind === "none" && billed.reason === "canceled_past_grace"
-              ? "the subscription was canceled and its read-only grace has ended"
-              : "the subscription no longer has an industry-pack line"),
+            actor(
+              billed.kind === "none" && billed.reason === "canceled_past_grace"
+                ? "the subscription was canceled and its read-only grace has ended"
+                : "the subscription no longer has an industry-pack line",
+            ),
           ),
         );
         break;
       case "replace": {
-        const removed = await this.deps.service.remove(tenantId, actor(`the subscription's industry-pack line now names ${action.to}`));
+        const removed = await this.deps.service.remove(
+          tenantId,
+          actor(`the subscription's industry-pack line now names ${action.to}`),
+        );
         results.push(removed);
         if (removed.kind === "changed" && removed.outcome === "detached") {
-          results.push(await this.deps.service.assign(tenantId, action.to, actor(`the subscription's industry-pack line names ${action.to}`)));
+          results.push(
+            await this.deps.service.assign(
+              tenantId,
+              action.to,
+              actor(`the subscription's industry-pack line names ${action.to}`),
+            ),
+          );
         }
         break;
       }
@@ -271,7 +330,10 @@ export class IndustryPackBilling {
  * `--module-billing` (a line is read as a module only there), and a pack is switched only where
  * packs are sold per company (`--industry-packs`).
  */
-export function formatPackBillingSurvey(input: { readonly moduleBilling: boolean; readonly industryPacks: boolean }): string | null {
+export function formatPackBillingSurvey(input: {
+  readonly moduleBilling: boolean;
+  readonly industryPacks: boolean;
+}): string | null {
   if (input.moduleBilling && input.industryPacks) {
     return (
       "[billing] industry packs follow the subscription: an erp_industry_pack line whose item metadata " +

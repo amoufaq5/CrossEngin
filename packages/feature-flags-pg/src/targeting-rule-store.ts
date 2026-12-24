@@ -454,10 +454,7 @@ export class PostgresTargetingRuleStore {
     );
   }
 
-  async load(
-    ruleId: string,
-    tenantId: string | null = null,
-  ): Promise<TargetingRule | null> {
+  async load(ruleId: string, tenantId: string | null = null): Promise<TargetingRule | null> {
     const scope = scopeFilterWithPlatform(tenantId, 2);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -592,10 +589,7 @@ export class PostgresTargetingRuleStore {
    * Refuses `rule_missing`, `rule_wrong_flag` and `rule_unreadable`, carries `rule_unreferenced`
    * through in the set — see `TARGETING_RULE_SET_DEFECTS` for why the four are not treated alike.
    */
-  async loadFor(
-    flag: FlagDefinition,
-    tenantId: string | null = null,
-  ): Promise<TargetingRuleSet> {
+  async loadFor(flag: FlagDefinition, tenantId: string | null = null): Promise<TargetingRuleSet> {
     const survey = await this.surveyFor(flag, tenantId);
     const blocking = survey.findings.filter((f) =>
       BLOCKING_TARGETING_RULE_SET_DEFECTS.has(f.defect),
@@ -655,10 +649,7 @@ export class PostgresTargetingRuleStore {
   }
 
   /** A read's scope: a tenant context, or nothing — `PostgresKillSwitchStore.scoped`'s reasoning. */
-  private scoped<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  private scoped<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       if (tenantId !== null) await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);

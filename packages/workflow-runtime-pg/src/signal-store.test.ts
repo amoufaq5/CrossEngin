@@ -45,7 +45,7 @@ function mockConnection(
       return { rows: [...rows], rowCount: rows.length };
     }) as PgConnection["query"],
     // Runs its callback, so a statement issued inside a transaction is observable (ADR-0389).
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
@@ -55,7 +55,7 @@ function mockConnection(
 
 /** A node-postgres unique violation, as the driver shapes it. */
 function uniqueViolation(constraint: string): Error & { code: string; constraint: string } {
-  return Object.assign(new Error('duplicate key value violates unique constraint'), {
+  return Object.assign(new Error("duplicate key value violates unique constraint"), {
     code: "23505",
     constraint,
   });
@@ -162,8 +162,14 @@ describe("PostgresSignalStore.upsert", () => {
     const sql = capture[0]?.sql ?? "";
     const columnList = /INSERT INTO meta\.workflow_signals \(([\s\S]*?)\)\s*VALUES/.exec(sql)?.[1];
     const placeholders = /VALUES \(([^)]*)\)/.exec(sql)?.[1];
-    const columns = (columnList ?? "").split(",").map((c) => c.trim()).filter((c) => c.length > 0);
-    const bound = (placeholders ?? "").split(",").map((p) => p.trim()).filter((p) => p.length > 0);
+    const columns = (columnList ?? "")
+      .split(",")
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0);
+    const bound = (placeholders ?? "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
     expect(columns).toHaveLength(bound.length);
     expect(columns).toHaveLength(capture[0]?.params?.length ?? 0);
     expect(bound).toEqual(columns.map((_, i) => `$${i + 1}`));
@@ -190,9 +196,9 @@ describe("PostgresSignalStore.upsert", () => {
     const resolver = new WorkflowInstanceIdResolver(conn);
     resolver.register("wfi_inst0001", INSTANCE_UUID);
     const store = new PostgresSignalStore({ conn, instanceResolver: resolver });
-    await expect(
-      store.upsert(fixtureSignal({ idempotencyKey: "evt-42" })),
-    ).rejects.toThrow(SignalIdempotencyConflict);
+    await expect(store.upsert(fixtureSignal({ idempotencyKey: "evt-42" }))).rejects.toThrow(
+      SignalIdempotencyConflict,
+    );
   });
 
   it("re-raises a unique violation on any other constraint unchanged", async () => {
@@ -200,7 +206,9 @@ describe("PostgresSignalStore.upsert", () => {
     const resolver = new WorkflowInstanceIdResolver(conn);
     resolver.register("wfi_inst0001", INSTANCE_UUID);
     const store = new PostgresSignalStore({ conn, instanceResolver: resolver });
-    const err = await store.upsert(fixtureSignal({ idempotencyKey: "evt-42" })).catch((e: unknown) => e);
+    const err = await store
+      .upsert(fixtureSignal({ idempotencyKey: "evt-42" }))
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).name).not.toBe("SignalIdempotencyConflict");
   });
@@ -210,7 +218,9 @@ describe("PostgresSignalStore.upsert", () => {
     const resolver = new WorkflowInstanceIdResolver(conn);
     resolver.register("wfi_inst0001", INSTANCE_UUID);
     const store = new PostgresSignalStore({ conn, instanceResolver: resolver });
-    const err = await store.upsert(fixtureSignal({ idempotencyKey: null })).catch((e: unknown) => e);
+    const err = await store
+      .upsert(fixtureSignal({ idempotencyKey: null }))
+      .catch((e: unknown) => e);
     expect((err as Error).name).not.toBe("SignalIdempotencyConflict");
   });
 
@@ -233,14 +243,22 @@ describe("PostgresSignalDeduplicator", () => {
   it("answers null for an unseen key", async () => {
     const dedup = new PostgresSignalDeduplicator(mockConnection(undefined, []));
     expect(
-      await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" }),
+      await dedup.lookup({
+        tenantId: TENANT,
+        signalName: "external.approve",
+        idempotencyKey: "evt-1",
+      }),
     ).toBeNull();
   });
 
   it("binds the three columns of the unique key", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const dedup = new PostgresSignalDeduplicator(mockConnection(capture, []));
-    await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" });
+    await dedup.lookup({
+      tenantId: TENANT,
+      signalName: "external.approve",
+      idempotencyKey: "evt-1",
+    });
     const sql = capture[1]?.sql ?? "";
     expect(sql).toContain("s.tenant_id = $1");
     expect(sql).toContain("s.signal_name = $2");
@@ -253,7 +271,11 @@ describe("PostgresSignalDeduplicator", () => {
     // confined role for a key it had — which lets a retried webhook deliver twice.
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const dedup = new PostgresSignalDeduplicator(mockConnection(capture, []));
-    await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" });
+    await dedup.lookup({
+      tenantId: TENANT,
+      signalName: "external.approve",
+      idempotencyKey: "evt-1",
+    });
     expect(capture[0]?.sql).toContain("set_config('app.current_tenant_id'");
     expect(capture[0]?.params).toEqual([TENANT]);
     expect(capture).toHaveLength(2);
@@ -267,7 +289,11 @@ describe("PostgresSignalDeduplicator", () => {
       ]),
     );
     expect(
-      await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" }),
+      await dedup.lookup({
+        tenantId: TENANT,
+        signalName: "external.approve",
+        idempotencyKey: "evt-1",
+      }),
     ).toEqual([
       { instanceId: "wfi_a", signalId: "wfs_one" },
       { instanceId: "wfi_b", signalId: "wfs_two" },
@@ -279,7 +305,11 @@ describe("PostgresSignalDeduplicator", () => {
       mockConnection(undefined, [{ signal_id: "wfs_one", instance_id: null }]),
     );
     expect(
-      await dedup.lookup({ tenantId: TENANT, signalName: "external.approve", idempotencyKey: "evt-1" }),
+      await dedup.lookup({
+        tenantId: TENANT,
+        signalName: "external.approve",
+        idempotencyKey: "evt-1",
+      }),
     ).toEqual([]);
   });
 

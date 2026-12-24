@@ -40,9 +40,7 @@ const finished = () =>
     completedAt: PERIOD_END,
   });
 
-function compile(
-  overrides: Partial<Parameters<typeof compileCampaignEvidence>[0]> = {},
-) {
+function compile(overrides: Partial<Parameters<typeof compileCampaignEvidence>[0]> = {}) {
   return compileCampaignEvidence({
     tenantId: UUID.tenant,
     framework: "soc2_type2",
@@ -100,9 +98,10 @@ describe("quantizeEvidenceRate", () => {
   });
 
   it("unquantizedEvidenceRates reports each offending field", () => {
-    const base = Object.fromEntries(
-      EVIDENCE_RATE_FIELDS.map((f) => [f, 0.5]),
-    ) as Record<(typeof EVIDENCE_RATE_FIELDS)[number], number>;
+    const base = Object.fromEntries(EVIDENCE_RATE_FIELDS.map((f) => [f, 0.5])) as Record<
+      (typeof EVIDENCE_RATE_FIELDS)[number],
+      number
+    >;
     expect(unquantizedEvidenceRates(base)).toEqual([]);
     expect(unquantizedEvidenceRates({ ...base, keepRate: 1 / 3 })).toEqual(["keepRate"]);
   });
@@ -171,7 +170,12 @@ describe("compileCampaignEvidence", () => {
     const { evidence } = compile({
       items,
       decisions: [
-        makeDecision({ id: "ard_first001", itemId: "ari_00000001", kind: "keep", reason: "role_appropriate" }),
+        makeDecision({
+          id: "ard_first001",
+          itemId: "ari_00000001",
+          kind: "keep",
+          reason: "role_appropriate",
+        }),
         makeDecision({
           id: "ard_second01",
           itemId: "ari_00000001",
@@ -211,7 +215,9 @@ describe("compileCampaignEvidence", () => {
 
   it("measures overdue-ness at the period end by default", () => {
     const { evidence } = compile({
-      items: [makeItem({ id: "ari_00000001", status: "pending", dueAt: "2026-02-01T00:00:00.000Z" })],
+      items: [
+        makeItem({ id: "ari_00000001", status: "pending", dueAt: "2026-02-01T00:00:00.000Z" }),
+      ],
     });
     expect(evidence.overdueRate).toBe(1);
   });
@@ -289,9 +295,7 @@ describe("compileCampaignEvidence", () => {
   });
 
   it("names every refusal exactly once", () => {
-    expect(new Set(EVIDENCE_COMPILATION_REFUSALS).size).toBe(
-      EVIDENCE_COMPILATION_REFUSALS.length,
-    );
+    expect(new Set(EVIDENCE_COMPILATION_REFUSALS).size).toBe(EVIDENCE_COMPILATION_REFUSALS.length);
   });
 });
 

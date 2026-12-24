@@ -108,7 +108,9 @@ export function ChatComposer({
                 className={`block w-full px-3 py-1.5 text-start text-sm ${i === active ? "bg-brand-50 text-brand-700" : "text-ink hover:bg-surface-soft"}`}
               >
                 <span className="font-medium">{personLabel(p)}</span>
-                {p.displayName !== null && <span className="ms-2 text-xs text-ink-faint">{p.email}</span>}
+                {p.displayName !== null && (
+                  <span className="ms-2 text-xs text-ink-faint">{p.email}</span>
+                )}
               </button>
             </li>
           ))}
@@ -123,7 +125,9 @@ export function ChatComposer({
           placeholder={placeholder ?? tr("teamChat.writeMessage")}
           aria-label={placeholder ?? tr("teamChat.writeMessage")}
           className="field min-h-[2.5rem] flex-1 resize-y"
-          onChange={(e) => onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+          onChange={(e) =>
+            onChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
+          }
           onKeyDown={(e) => {
             if (suggestions.length > 0) {
               if (e.key === "ArrowDown") {
@@ -157,7 +161,12 @@ export function ChatComposer({
           }}
         />
         <div className="flex flex-col gap-1">
-          <button type="button" className="btn-primary" disabled={busy || text.trim() === ""} onClick={() => void send()}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={busy || text.trim() === ""}
+            onClick={() => void send()}
+          >
             {submitLabel ?? tr("teamChat.send")}
           </button>
           {onCancel !== undefined && (

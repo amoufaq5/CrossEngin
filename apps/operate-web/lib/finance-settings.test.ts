@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { ACCOUNT_CODE_FIELDS, FORM_FINANCE_KEYS, buildFinance, unmanagedFinance } from "./finance-settings";
+import {
+  ACCOUNT_CODE_FIELDS,
+  FORM_FINANCE_KEYS,
+  buildFinance,
+  unmanagedFinance,
+} from "./finance-settings";
 
 // The six codes the depreciation, inventory and receiving postings read (ADR-0430, ADR-0431), which
 // the form used to neither show nor set.
@@ -50,7 +55,10 @@ describe("a save keeps what the form does not edit", () => {
 
   it("composes to the document a save sends: unmanaged keys plus the form's", () => {
     const loaded = { someFutureKey: 7, cogsAccountCode: "5000" };
-    const saved = { ...unmanagedFinance(loaded), ...buildFinance({ cogsAccountCode: "5010", arAccountCode: "1100" }) };
+    const saved = {
+      ...unmanagedFinance(loaded),
+      ...buildFinance({ cogsAccountCode: "5010", arAccountCode: "1100" }),
+    };
     expect(saved).toEqual({ someFutureKey: 7, cogsAccountCode: "5010", arAccountCode: "1100" });
   });
 
@@ -80,7 +88,13 @@ describe("a save keeps what the form does not edit", () => {
       multiCurrencyEnabled: true,
       taxRemittancePosting: "on_mark_paid",
     });
-    expect(buildFinance({ defaultPaymentTermsDays: "soon", bankSpreadWindowDays: " ", taxRemittancePosting: "bogus" })).toEqual({});
+    expect(
+      buildFinance({
+        defaultPaymentTermsDays: "soon",
+        bankSpreadWindowDays: " ",
+        taxRemittancePosting: "bogus",
+      }),
+    ).toEqual({});
   });
 });
 
@@ -92,7 +106,9 @@ describe("the form and the server agree on which account codes exist", () => {
     fileURLToPath(new URL("../../../packages/operate-runtime/src/settings.ts", import.meta.url)),
     "utf8",
   );
-  const serverCodes = [...settingsSource.matchAll(/^ {4}(\w+AccountCode): z\./gm)].map((m) => m[1] ?? "");
+  const serverCodes = [...settingsSource.matchAll(/^ {4}(\w+AccountCode): z\./gm)].map(
+    (m) => m[1] ?? "",
+  );
 
   it("finds the server's finance account codes (a floor, so a moved schema cannot pass empty)", () => {
     expect(serverCodes.length).toBeGreaterThanOrEqual(18);

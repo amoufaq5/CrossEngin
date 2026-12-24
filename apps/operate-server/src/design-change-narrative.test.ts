@@ -48,7 +48,10 @@ const text = (t: string): CompletionChunk => ({ kind: "text", text: t }) as Comp
 const usageFinal = (cost: number): CompletionChunk =>
   ({ kind: "usage_final", usage: { inputTokens: 10, outputTokens: 20, cost } }) as CompletionChunk;
 
-function provider(chunks: readonly CompletionChunk[], seen: CompletionRequest[]): DesignCompletionProvider {
+function provider(
+  chunks: readonly CompletionChunk[],
+  seen: CompletionRequest[],
+): DesignCompletionProvider {
   return {
     pricing: PRICING,
     async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -79,7 +82,10 @@ function harness(
     over.assist === null
       ? null
       : buildAiAssist({
-          provider: provider(over.chunks ?? [text("Removes Asset and adds Rental."), usageFinal(0.0001)], seen),
+          provider: provider(
+            over.chunks ?? [text("Removes Asset and adds Rental."), usageFinal(0.0001)],
+            seen,
+          ),
           providerLabel: "local",
           model: "test-model",
           endpoint: "self_hosted",
@@ -96,15 +102,21 @@ function harness(
   const ctx: DesignNarrativeContext = {
     assist,
     record,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     summaryFor: async (_proposal, audience) => {
       audiences.push(audience);
       return SUMMARY;
     },
-    reviewer: { roles: new Set(["platform_admin"]), getById: async (id) => (id === PROPOSAL.id ? PROPOSAL : null) },
+    reviewer: {
+      roles: new Set(["platform_admin"]),
+      getById: async (id) => (id === PROPOSAL.id ? PROPOSAL : null),
+    },
     tenant: {
       roles: new Set(["erp_admin"]),
-      getById: async (tenantId, id) => (tenantId === TENANT && id === PROPOSAL.id ? { ...PROPOSAL, tenantId } : null),
+      getById: async (tenantId, id) =>
+        tenantId === TENANT && id === PROPOSAL.id ? { ...PROPOSAL, tenantId } : null,
     },
   };
   return { ctx, seen, recorded, audiences };
@@ -122,7 +134,12 @@ function principal(role: string, kind: "user" | "service_account" = "user"): Res
   } as ResolvedPrincipal;
 }
 
-function call(h: Harness, op: string, who: ResolvedPrincipal | null, id = PROPOSAL.id): Promise<HandlerOutput> {
+function call(
+  h: Harness,
+  op: string,
+  who: ResolvedPrincipal | null,
+  id = PROPOSAL.id,
+): Promise<HandlerOutput> {
   const route = buildDesignNarrativeRoutes(h.ctx).find((r) => r.route.operationId === op);
   if (route === undefined) throw new Error(`no route ${op}`);
   const handler: Handler = route.handler;
@@ -182,7 +199,11 @@ describe("design narrative routes", () => {
   });
 
   it("refuses to serve an answer it could not record", async () => {
-    const out = (await call(harness({ record: "throws" }), TENANT_OP, principal("erp_admin"))) as Json;
+    const out = (await call(
+      harness({ record: "throws" }),
+      TENANT_OP,
+      principal("erp_admin"),
+    )) as Json;
     expect(out).toMatchObject({ status: 503, body: { error: "ai_action_unrecorded" } });
   });
 
@@ -216,14 +237,23 @@ describe("design narrative routes", () => {
 
   it("answers a missing proposal with 404 and asks nothing", async () => {
     const h = harness();
-    expect(await call(h, TENANT_OP, principal("erp_admin"), "prop_missing")).toMatchObject({ status: 404 });
-    expect(await call(h, REVIEWER, principal("platform_admin"), "prop_missing")).toMatchObject({ status: 404 });
+    expect(await call(h, TENANT_OP, principal("erp_admin"), "prop_missing")).toMatchObject({
+      status: 404,
+    });
+    expect(await call(h, REVIEWER, principal("platform_admin"), "prop_missing")).toMatchObject({
+      status: 404,
+    });
     expect(h.seen).toHaveLength(0);
   });
 
   it("turns a refused call into its named refusal and still records it", async () => {
     const h = harness({
-      assist: { providerAdmission: async () => ({ allowed: false, refusal: { decision: "forbidden", detail: "EU only" } }) },
+      assist: {
+        providerAdmission: async () => ({
+          allowed: false,
+          refusal: { decision: "forbidden", detail: "EU only" },
+        }),
+      },
     });
     const out = (await call(h, TENANT_OP, principal("erp_admin"))) as Json;
     expect(out.status).toBe(403);
@@ -237,26 +267,40 @@ describe("design narrative routes", () => {
   });
 
   it("refuses an empty answer rather than serving a blank paragraph", async () => {
-    const out = (await call(harness({ chunks: [text("   "), usageFinal(0.0001)] }), TENANT_OP, principal("erp_admin"))) as Json;
+    const out = (await call(
+      harness({ chunks: [text("   "), usageFinal(0.0001)] }),
+      TENANT_OP,
+      principal("erp_admin"),
+    )) as Json;
     expect(out).toMatchObject({ status: 502, body: { error: "narrative_empty" } });
   });
 
   it("declares each route's refusals, the tenant route's 400 and 404 and the reviewer's own 404 (ADR-0559)", () => {
-    for (const refusal of DESIGN_NARRATIVE_REFUSALS) expect(["403", "422", "503"]).toContain(refusal.status);
+    for (const refusal of DESIGN_NARRATIVE_REFUSALS)
+      expect(["403", "422", "503"]).toContain(refusal.status);
     const routes = buildDesignNarrativeRoutes(harness().ctx);
     expect(routes.map((r) => r.route.operationId)).toEqual([REVIEWER, TENANT_OP]);
     expect(routes[0]!.refusals).toBe(REVIEWER_NARRATIVE_REFUSALS);
     expect(routes[1]!.refusals).toBe(TENANT_NARRATIVE_REFUSALS);
     const own = (list: readonly { status: string; code: string }[]) =>
-      list.filter((r) => !DESIGN_NARRATIVE_REFUSALS.some((d) => d.code === r.code)).map((r) => `${r.status} ${r.code}`);
+      list
+        .filter((r) => !DESIGN_NARRATIVE_REFUSALS.some((d) => d.code === r.code))
+        .map((r) => `${r.status} ${r.code}`);
     expect(own(REVIEWER_NARRATIVE_REFUSALS)).toEqual(["404 review_not_found"]);
-    expect(own(TENANT_NARRATIVE_REFUSALS)).toEqual(["400 tenant_required", "404 proposal_not_found"]);
+    expect(own(TENANT_NARRATIVE_REFUSALS)).toEqual([
+      "400 tenant_required",
+      "404 proposal_not_found",
+    ]);
   });
 
   it("mounts only the halves it is given and says which at boot", () => {
     const { reviewer: _r, ...tenantOnly } = harness().ctx;
-    expect(buildDesignNarrativeRoutes(tenantOnly).map((r) => r.route.operationId)).toEqual([TENANT_OP]);
-    expect(formatDesignNarrative(tenantOnly)).toContain("AI paragraph (tenant): on request, at most $0.100 a call");
+    expect(buildDesignNarrativeRoutes(tenantOnly).map((r) => r.route.operationId)).toEqual([
+      TENANT_OP,
+    ]);
+    expect(formatDesignNarrative(tenantOnly)).toContain(
+      "AI paragraph (tenant): on request, at most $0.100 a call",
+    );
     expect(formatDesignNarrative({ ...tenantOnly, assist: null })).toContain("503 ai_unavailable");
   });
 });
@@ -281,7 +325,9 @@ describe("designNarrativeFacts", () => {
     });
     const facts = designNarrativeFacts(many);
     expect(facts.length).toBeLessThanOrEqual(DESIGN_NARRATIVE_MAX_FACT_CHARS + 200);
-    expect(facts).toContain("Facts that take something away or need care:\n- Removes 1 record type (Asset)");
+    expect(facts).toContain(
+      "Facts that take something away or need care:\n- Removes 1 record type (Asset)",
+    );
     expect(facts).toMatch(/\(\d+ further facts are not listed here; say that there are more\.\)$/);
   });
 });

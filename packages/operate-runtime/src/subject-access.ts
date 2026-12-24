@@ -117,7 +117,12 @@ export interface SubjectAccessExport {
   readonly format: typeof SUBJECT_ACCESS_EXPORT_FORMAT;
   readonly generatedAt: string;
   readonly tenantId: string;
-  readonly manifest: { readonly name: string; readonly slug: string; readonly version: string; readonly hash: string };
+  readonly manifest: {
+    readonly name: string;
+    readonly slug: string;
+    readonly version: string;
+    readonly hash: string;
+  };
   readonly subject: {
     readonly entity: string;
     readonly field: string;
@@ -164,9 +169,17 @@ export interface SubjectAccessExportEvent {
   readonly identifierDigest: string;
   readonly recordCount: number;
   readonly complete: boolean;
-  readonly sections: readonly { readonly entity: string; readonly relation: SubjectAccessRelation; readonly records: number }[];
+  readonly sections: readonly {
+    readonly entity: string;
+    readonly relation: SubjectAccessRelation;
+    readonly records: number;
+  }[];
   /** Items per supplement kind, so the record says what else was disclosed and not only the records. */
-  readonly supplements?: readonly { readonly kind: string; readonly items: number; readonly complete: boolean }[];
+  readonly supplements?: readonly {
+    readonly kind: string;
+    readonly items: number;
+    readonly complete: boolean;
+  }[];
 }
 
 export interface SubjectAccessOptions {
@@ -178,7 +191,12 @@ export interface SubjectAccessOptions {
    * outlives an Article 17 erasure, and an unkeyed digest of an email is confirmable by anyone who
    * holds the log and a candidate address (ADR-0464's reason).
    */
-  readonly digestIdentifier: (tenantId: string, entity: string, field: string, value: string) => string;
+  readonly digestIdentifier: (
+    tenantId: string,
+    entity: string,
+    field: string,
+    value: string,
+  ) => string;
   /**
    * Records the export **before** it is served; a throw answers 503 and serves nothing, because an
    * unrecordable disclosure of personal data is refused rather than served unaccounted (ADR-0313).
@@ -226,9 +244,15 @@ function json(status: number, body: unknown): HandlerOutput {
 function sameIdentifier(stored: unknown, value: string, matching: SubjectMatching): boolean {
   // An identifier kind is text or an integer; any other stored shape names nobody by equality.
   const text =
-    typeof stored === "string" ? stored : typeof stored === "number" || typeof stored === "bigint" ? stored.toString() : null;
+    typeof stored === "string"
+      ? stored
+      : typeof stored === "number" || typeof stored === "bigint"
+        ? stored.toString()
+        : null;
   if (text === null) return false;
-  return matching === "case_insensitive" ? text.toLowerCase() === value.toLowerCase() : text === value;
+  return matching === "case_insensitive"
+    ? text.toLowerCase() === value.toLowerCase()
+    : text === value;
 }
 
 /**
@@ -288,7 +312,15 @@ async function readSubjectRecords(
       ? { field: identifier.field, op: "contains", value }
       : { field: identifier.field, op: "eq", value };
   try {
-    const complete = await boundedRead(ctx, tenantId, identifier.entity, [filter], budget, keep, records);
+    const complete = await boundedRead(
+      ctx,
+      tenantId,
+      identifier.entity,
+      [filter],
+      budget,
+      keep,
+      records,
+    );
     return { records, complete };
   } catch (err) {
     if (!(err instanceof ListSurfaceUnserveable)) throw err;
@@ -325,7 +357,9 @@ async function walk(
   const sections: SubjectAccessSection[] = [subject];
   const unreached: string[] = [];
   const seen = new Set<string>(subject.records.map((r) => `${subject.entity}:${String(r.id)}`));
-  let frontier = new Map<string, string[]>([[subject.entity, subject.records.map((r) => String(r.id))]]);
+  let frontier = new Map<string, string[]>([
+    [subject.entity, subject.records.map((r) => String(r.id))],
+  ]);
   const owned = new Map<string, string[]>(frontier);
 
   // Owned closure.
@@ -335,7 +369,16 @@ async function walk(
       if (edge.kind !== "owned") continue;
       const ids = frontier.get(edge.target);
       if (ids === undefined || ids.length === 0) continue;
-      const section = await readEdge(ctx, tenantId, edge, ids, budget, seen, subjectEntities, "owned");
+      const section = await readEdge(
+        ctx,
+        tenantId,
+        edge,
+        ids,
+        budget,
+        seen,
+        subjectEntities,
+        "owned",
+      );
       if (section === null) {
         unreached.push(edgeLabel(edge));
         continue;
@@ -354,7 +397,16 @@ async function walk(
     if (edge.kind !== "references") continue;
     const ids = owned.get(edge.target);
     if (ids === undefined || ids.length === 0) continue;
-    const section = await readEdge(ctx, tenantId, edge, ids, budget, seen, subjectEntities, "references");
+    const section = await readEdge(
+      ctx,
+      tenantId,
+      edge,
+      ids,
+      budget,
+      seen,
+      subjectEntities,
+      "references",
+    );
     if (section === null) {
       unreached.push(edgeLabel(edge));
       continue;
@@ -436,7 +488,9 @@ export function subjectAccessGrantRefusals(
         entity,
         operation: "read",
         ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
-        ...(ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: ctx.abacBatchEvaluator } : {}),
+        ...(ctx.abacBatchEvaluator !== undefined
+          ? { abacBatchEvaluator: ctx.abacBatchEvaluator }
+          : {}),
       },
       records,
     );
@@ -484,7 +538,10 @@ export async function collectSubjectSections(
   identifiers: readonly DataSubjectIdentifier[],
   value: string,
   budget: ReadBudget,
-): Promise<{ readonly sections: readonly SubjectAccessSection[]; readonly unreached: readonly string[] }> {
+): Promise<{
+  readonly sections: readonly SubjectAccessSection[];
+  readonly unreached: readonly string[];
+}> {
   const subjectEntities = new Set(dataSubjectIdentifiers(ctx.manifest).map((i) => i.entity));
   const walkedAll: SubjectAccessSection[] = [];
   const unreached: string[] = [];
@@ -546,7 +603,8 @@ function parseRequest(body: Record<string, unknown> | null): ParsedRequest | str
   const { entity, field, value } = body;
   if (typeof entity !== "string" || entity.length === 0) return "entity must be a non-empty string";
   if (typeof field !== "string" || field.length === 0) return "field must be a non-empty string";
-  if (typeof value !== "string" || value.trim().length === 0) return "value must be a non-empty string";
+  if (typeof value !== "string" || value.trim().length === 0)
+    return "value must be a non-empty string";
   if (value.length > MAX_IDENTIFIER_LENGTH) {
     return `value must be at most ${MAX_IDENTIFIER_LENGTH.toString()} characters`;
   }
@@ -579,7 +637,8 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
     if (actorUserId === null) {
       return json(403, {
         error: "principal_names_no_person",
-        detail: "a subject-access export must be run by a person's session, not a shared credential",
+        detail:
+          "a subject-access export must be run by a person's session, not a shared credential",
       });
     }
     const request = parseRequest(parsedBody);
@@ -588,7 +647,12 @@ export function buildSubjectAccessHandler(ctx: SubjectAccessContext): Handler {
     }
     const exported = await exportSubjectAccess(ctx, principal, tenantId, actorUserId, request);
     if (exported.kind === "refused") return exported.output;
-    return { kind: "json", status: 200, headers: { "cache-control": "no-store" }, body: exported.body };
+    return {
+      kind: "json",
+      status: 200,
+      headers: { "cache-control": "no-store" },
+      body: exported.body,
+    };
   };
 }
 
@@ -620,7 +684,10 @@ export async function exportSubjectAccess(
 ): Promise<SubjectAccessExportOutcome> {
   const identifiers = dataSubjectIdentifiers(ctx.manifest);
   const meta = ctx.manifest.meta;
-  const refused = (output: HandlerOutput): SubjectAccessExportOutcome => ({ kind: "refused", output });
+  const refused = (output: HandlerOutput): SubjectAccessExportOutcome => ({
+    kind: "refused",
+    output,
+  });
   const declaringEntity = (ctx.manifest.entities ?? []).find((e) => e.name === request.entity);
   const known =
     declaringEntity === undefined
@@ -634,7 +701,9 @@ export async function exportSubjectAccess(
       }),
     );
   }
-  const identifier = identifiers.find((i) => i.entity === request.entity && i.field === request.field);
+  const identifier = identifiers.find(
+    (i) => i.entity === request.entity && i.field === request.field,
+  );
   if (identifier === undefined) {
     return refused(
       json(422, {
@@ -649,9 +718,19 @@ export async function exportSubjectAccess(
 
   const matching: SubjectMatching = identifier.kind === "email" ? "case_insensitive" : "exact";
   const budget: ReadBudget = { remaining: ctx.options.ceiling, rowsRead: 0 };
-  const { sections, unreached } = await collectSubjectSections(ctx, tenantId, [identifier], request.value, budget);
+  const { sections, unreached } = await collectSubjectSections(
+    ctx,
+    tenantId,
+    [identifier],
+    request.value,
+    budget,
+  );
 
-  const refusals = subjectAccessGrantRefusals(ctx, authPrincipal(principal, ctx.principalRoles), sections);
+  const refusals = subjectAccessGrantRefusals(
+    ctx,
+    authPrincipal(principal, ctx.principalRoles),
+    sections,
+  );
   if (refusals.length > 0) {
     return refused(
       json(403, {
@@ -666,7 +745,10 @@ export async function exportSubjectAccess(
 
   const supplements = await readSupplements(ctx.options.supplements, tenantId, sections);
   const at = (ctx.clock?.now() ?? new Date()).toISOString();
-  const complete = sections.every((s) => s.complete) && unreached.length === 0 && supplements.every((s) => s.complete);
+  const complete =
+    sections.every((s) => s.complete) &&
+    unreached.length === 0 &&
+    supplements.every((s) => s.complete);
   const recordCount = sections.reduce((n, s) => n + s.records.length, 0);
   try {
     await ctx.options.record({
@@ -684,9 +766,19 @@ export async function exportSubjectAccess(
       ),
       recordCount,
       complete,
-      sections: sections.map((s) => ({ entity: s.entity, relation: s.relation, records: s.records.length })),
+      sections: sections.map((s) => ({
+        entity: s.entity,
+        relation: s.relation,
+        records: s.records.length,
+      })),
       ...(supplements.length > 0
-        ? { supplements: supplements.map((s) => ({ kind: s.kind, items: s.items.length, complete: s.complete })) }
+        ? {
+            supplements: supplements.map((s) => ({
+              kind: s.kind,
+              items: s.items.length,
+              complete: s.complete,
+            })),
+          }
         : {}),
     });
   } catch {
@@ -704,8 +796,18 @@ export async function exportSubjectAccess(
       format: SUBJECT_ACCESS_EXPORT_FORMAT,
       generatedAt: at,
       tenantId,
-      manifest: { name: meta.name, slug: meta.slug, version: meta.version, hash: manifestHash(ctx.manifest) },
-      subject: { entity: identifier.entity, field: identifier.field, value: request.value, matching },
+      manifest: {
+        name: meta.name,
+        slug: meta.slug,
+        version: meta.version,
+        hash: manifestHash(ctx.manifest),
+      },
+      subject: {
+        entity: identifier.entity,
+        field: identifier.field,
+        value: request.value,
+        matching,
+      },
       ceiling: ctx.options.ceiling,
       rowsRead: budget.rowsRead,
       recordCount,
@@ -739,7 +841,8 @@ async function readSupplements(
     return [
       {
         kind: "supplements_unavailable",
-        description: "the messages and discussions this deployment holds beside the records could not be read",
+        description:
+          "the messages and discussions this deployment holds beside the records could not be read",
         complete: false,
         containsOtherDataSubjects: false,
         unavailable: "the supplement read failed; run the export again",

@@ -29,7 +29,9 @@ import {
   RELEASER as RELEASER_ID,
 } from "./test-fakes.js";
 
-const rows = (...records: ReturnType<typeof killSwitch>[]): {
+const rows = (
+  ...records: ReturnType<typeof killSwitch>[]
+): {
   rows: Record<string, unknown>[];
   rowCount: number;
 } => ({ rows: records.map((r) => killSwitchRow(r)), rowCount: records.length });
@@ -63,9 +65,9 @@ describe("PostgresKillSwitchStore construction", () => {
   });
 
   it("refuses a schema name that is not a bare identifier", () => {
-    expect(
-      () => new PostgresKillSwitchStore(mockConnection(), { schema: 'meta"; DROP' }),
-    ).toThrow(/invalid schema identifier/);
+    expect(() => new PostgresKillSwitchStore(mockConnection(), { schema: 'meta"; DROP' })).toThrow(
+      /invalid schema identifier/,
+    );
   });
 });
 
@@ -204,9 +206,7 @@ describe("loadForIncident", () => {
 describe("load", () => {
   it("selects the stored columns by kill switch id", async () => {
     const capture: Captured[] = [];
-    await new PostgresKillSwitchStore(mockConnection(capture, () => EMPTY)).load(
-      KILL_SWITCH_ID,
-    );
+    await new PostgresKillSwitchStore(mockConnection(capture, () => EMPTY)).load(KILL_SWITCH_ID);
     expect(capture[0]?.sql).toContain(`SELECT ${KILL_SWITCH_COLUMNS}`);
     expect(capture[0]?.sql).toContain("WHERE kill_switch_id = $1");
     expect(capture[0]?.params).toEqual([KILL_SWITCH_ID]);
@@ -386,14 +386,20 @@ describe("release", () => {
     it("names `row_absent` when nothing anywhere carries the id", async () => {
       const err = await new PostgresKillSwitchStore(refusing([]))
         .release(releasedKillSwitch())
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
       expect((err as KillSwitchNotFoundError).reason).toBe("row_absent");
     });
 
     it("names `wrong_scope` when the switch belongs to a tenant and the write named the platform", async () => {
       const err = await new PostgresKillSwitchStore(refusing([{ tenant_id: TENANT }]))
         .release(releasedKillSwitch())
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
       expect((err as KillSwitchNotFoundError).reason).toBe("wrong_scope");
       expect((err as KillSwitchNotFoundError).scopeTenantId).toBeNull();
       expect((err as KillSwitchNotFoundError).storedTenantId).toBe(TENANT);
@@ -402,7 +408,10 @@ describe("release", () => {
     it("names `guard_refused` — already released — when the row is in scope", async () => {
       const err = await new PostgresKillSwitchStore(refusing([{ tenant_id: null }]))
         .release(releasedKillSwitch())
-        .then(() => null, (e: unknown) => e);
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
       expect((err as KillSwitchNotFoundError).reason).toBe("guard_refused");
       expect((err as Error).message).toContain("triggered_active");
     });
@@ -518,12 +527,21 @@ describe("the scope predicate every read carries beside RLS", () => {
 });
 
 describe("releaseActive — the SLO recovery path (ADR-0415)", () => {
-  const input = { at: "2026-09-30T12:00:00.000Z", actorUserId: RELEASER_ID, reason: "burn recovered" };
+  const input = {
+    at: "2026-09-30T12:00:00.000Z",
+    actorUserId: RELEASER_ID,
+    reason: "burn recovered",
+  };
 
-  function store(loaded: ReturnType<typeof killSwitch> | null, updateRows = 1, diagnose: readonly Record<string, unknown>[] = []) {
+  function store(
+    loaded: ReturnType<typeof killSwitch> | null,
+    updateRows = 1,
+    diagnose: readonly Record<string, unknown>[] = [],
+  ) {
     const capture: Captured[] = [];
     const conn = mockConnection(capture, (sql) => {
-      if (sql.includes("SELECT tenant_id FROM")) return { rows: diagnose, rowCount: diagnose.length };
+      if (sql.includes("SELECT tenant_id FROM"))
+        return { rows: diagnose, rowCount: diagnose.length };
       if (sql.trimStart().startsWith("SELECT")) return loaded === null ? EMPTY : rows(loaded);
       if (sql.trimStart().startsWith("UPDATE")) return { rows: [], rowCount: updateRows };
       return { rows: [], rowCount: 1 };
@@ -571,7 +589,9 @@ describe("releaseActive — the SLO recovery path (ADR-0415)", () => {
 describe("trigger", () => {
   it("refuses a record that is not triggered_active", async () => {
     const store = new PostgresKillSwitchStore(mockConnection());
-    await expect(store.trigger(releasedKillSwitch())).rejects.toThrow(/needs a triggered_active record/);
+    await expect(store.trigger(releasedKillSwitch())).rejects.toThrow(
+      /needs a triggered_active record/,
+    );
   });
 
   it("guards on armed, the only status a trigger may leave", async () => {

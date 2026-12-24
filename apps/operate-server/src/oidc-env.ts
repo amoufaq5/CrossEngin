@@ -34,7 +34,8 @@ export function resolveOidcLogin(input: {
     return {
       ok: false,
       refusal: "redirect_uri_not_acceptable",
-      detail: "--oidc-redirect-uri must be an https URL (http only to a loopback host), with no fragment",
+      detail:
+        "--oidc-redirect-uri must be an https URL (http only to a loopback host), with no fragment",
     };
   }
   const raw = input.env[OIDC_SSO_SECRET_VAR];

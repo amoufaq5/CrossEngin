@@ -1,4 +1,10 @@
-import { aeadOpen, aeadSeal, ColumnSecretRefused, derivePaymentGatewaySealingKey, parsePaymentGatewaySecret } from "@crossengin/crypto";
+import {
+  aeadOpen,
+  aeadSeal,
+  ColumnSecretRefused,
+  derivePaymentGatewaySealingKey,
+  parsePaymentGatewaySecret,
+} from "@crossengin/crypto";
 import { isoMinorUnits } from "@crossengin/operate-runtime";
 
 /**
@@ -52,10 +58,16 @@ export function checkRestrictedKey(key: string): RestrictedKeyCheck {
 
 export type PaymentGatewaySecretResolution =
   | { readonly ok: true; readonly secret: Uint8Array }
-  | { readonly ok: false; readonly refusal: "secret_absent" | "secret_refused"; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly refusal: "secret_absent" | "secret_refused";
+      readonly detail: string;
+    };
 
 /** `PAYMENT_GATEWAY_SECRET` from the environment only (ADR-0301), required by `--payment-gateway-sync`. */
-export function resolvePaymentGatewaySecret(env: Readonly<Record<string, string | undefined>>): PaymentGatewaySecretResolution {
+export function resolvePaymentGatewaySecret(
+  env: Readonly<Record<string, string | undefined>>,
+): PaymentGatewaySecretResolution {
   const raw = env[PAYMENT_GATEWAY_SECRET_VAR];
   if (raw === undefined || raw === "") {
     return {
@@ -67,7 +79,8 @@ export function resolvePaymentGatewaySecret(env: Readonly<Record<string, string 
   try {
     return { ok: true, secret: parsePaymentGatewaySecret(raw) };
   } catch (err) {
-    if (err instanceof ColumnSecretRefused) return { ok: false, refusal: "secret_refused", detail: err.message };
+    if (err instanceof ColumnSecretRefused)
+      return { ok: false, refusal: "secret_refused", detail: err.message };
     throw err;
   }
 }
@@ -79,8 +92,17 @@ function aadFor(tenantId: string, provider: PaymentGatewayProvider): Uint8Array 
   return new TextEncoder().encode(JSON.stringify([AAD_TAG, tenantId, provider, "key"]));
 }
 
-export function sealGatewayKey(secret: Uint8Array, tenantId: string, provider: PaymentGatewayProvider, key: string): string {
-  const sealed = aeadSeal(derivePaymentGatewaySealingKey(secret, tenantId), new TextEncoder().encode(key), aadFor(tenantId, provider));
+export function sealGatewayKey(
+  secret: Uint8Array,
+  tenantId: string,
+  provider: PaymentGatewayProvider,
+  key: string,
+): string {
+  const sealed = aeadSeal(
+    derivePaymentGatewaySealingKey(secret, tenantId),
+    new TextEncoder().encode(key),
+    aadFor(tenantId, provider),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
@@ -95,8 +117,17 @@ export class GatewayKeyUnopenable extends Error {
   }
 }
 
-export function openGatewayKey(secret: Uint8Array, tenantId: string, provider: PaymentGatewayProvider, sealed: string): string {
-  const opened = aeadOpen(derivePaymentGatewaySealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aadFor(tenantId, provider));
+export function openGatewayKey(
+  secret: Uint8Array,
+  tenantId: string,
+  provider: PaymentGatewayProvider,
+  sealed: string,
+): string {
+  const opened = aeadOpen(
+    derivePaymentGatewaySealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aadFor(tenantId, provider),
+  );
   if (opened === null) throw new GatewayKeyUnopenable(provider);
   return new TextDecoder().decode(opened);
 }
@@ -133,7 +164,10 @@ export class StripeUnavailable extends Error {
 export const STRIPE_CHARGE_CEILING = 10_000;
 const STRIPE_PAGE = 100;
 
-export type StripeFetch = (url: string, init: { method: string; headers: Record<string, string>; signal?: AbortSignal }) => Promise<{
+export type StripeFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; signal?: AbortSignal },
+) => Promise<{
   readonly ok: boolean;
   readonly status: number;
   text(): Promise<string>;
@@ -153,14 +187,20 @@ const DEFAULT_STRIPE_BASE = "https://api.stripe.com";
  * hand back its newest part — acting on a prefix would leave the older charges unrecorded with the
  * watermark already past them. `baseUrl` is `STRIPE_API_BASE_URL`'s, so a stand-in can answer.
  */
-export function buildStripeChargeReader(opts: { readonly fetch: StripeFetch; readonly baseUrl?: string | null }): StripeChargeReader {
+export function buildStripeChargeReader(opts: {
+  readonly fetch: StripeFetch;
+  readonly baseUrl?: string | null;
+}): StripeChargeReader {
   const base = (opts.baseUrl ?? DEFAULT_STRIPE_BASE).replace(/\/+$/, "");
   return {
     async chargesSince(key, createdGte) {
       const out: StripeCharge[] = [];
       let startingAfter: string | null = null;
       for (;;) {
-        const q = new URLSearchParams({ "created[gte]": String(createdGte), limit: String(STRIPE_PAGE) });
+        const q = new URLSearchParams({
+          "created[gte]": String(createdGte),
+          limit: String(STRIPE_PAGE),
+        });
         q.append("expand[]", "data.balance_transaction");
         if (startingAfter !== null) q.set("starting_after", startingAfter);
         let res: Awaited<ReturnType<StripeFetch>>;
@@ -173,9 +213,13 @@ export function buildStripeChargeReader(opts: { readonly fetch: StripeFetch; rea
           throw new StripeUnavailable("Stripe could not be reached", true);
         }
         if (res.status === 401 || res.status === 403) {
-          throw new StripeUnavailable(`Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to charges`, false);
+          throw new StripeUnavailable(
+            `Stripe refused the key (${res.status.toString()}): it may be revoked, or lack read access to charges`,
+            false,
+          );
         }
-        if (res.status === 429 || res.status >= 500) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
+        if (res.status === 429 || res.status >= 500)
+          throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, true);
         if (!res.ok) throw new StripeUnavailable(`Stripe answered ${res.status.toString()}`, false);
         let body: unknown;
         try {
@@ -184,13 +228,18 @@ export function buildStripeChargeReader(opts: { readonly fetch: StripeFetch; rea
           throw new StripeUnavailable("Stripe's answer was not JSON", true);
         }
         const page = body as { data?: unknown; has_more?: unknown };
-        if (!Array.isArray(page.data) || typeof page.has_more !== "boolean") throw new StripeUnavailable("Stripe's answer was not a list", false);
+        if (!Array.isArray(page.data) || typeof page.has_more !== "boolean")
+          throw new StripeUnavailable("Stripe's answer was not a list", false);
         for (const raw of page.data) {
           const c = parseCharge(raw);
-          if (c === null) throw new StripeUnavailable("Stripe returned a charge this binary cannot read", false);
+          if (c === null)
+            throw new StripeUnavailable("Stripe returned a charge this binary cannot read", false);
           out.push(c);
           if (out.length > STRIPE_CHARGE_CEILING) {
-            throw new StripeUnavailable(`more than ${STRIPE_CHARGE_CEILING.toString()} charges since the watermark; nothing was recorded`, false);
+            throw new StripeUnavailable(
+              `more than ${STRIPE_CHARGE_CEILING.toString()} charges since the watermark; nothing was recorded`,
+              false,
+            );
           }
         }
         if (!page.has_more || page.data.length === 0) break;
@@ -204,16 +253,20 @@ export function buildStripeChargeReader(opts: { readonly fetch: StripeFetch; rea
 function parseCharge(raw: unknown): StripeCharge | null {
   if (raw === null || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const int = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
-  const id = typeof o["id"] === "string" && /^ch_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
+  const int = (v: unknown): number | null =>
+    typeof v === "number" && Number.isSafeInteger(v) ? v : null;
+  const id =
+    typeof o["id"] === "string" && /^ch_[A-Za-z0-9]{1,200}$/.test(o["id"]) ? o["id"] : null;
   const created = int(o["created"]);
   const amount = int(o["amount"]);
-  const currency = typeof o["currency"] === "string" && /^[a-z]{3}$/.test(o["currency"]) ? o["currency"] : null;
+  const currency =
+    typeof o["currency"] === "string" && /^[a-z]{3}$/.test(o["currency"]) ? o["currency"] : null;
   if (id === null || created === null || amount === null || currency === null) return null;
   const metadata: Record<string, string> = {};
   const m = o["metadata"];
   if (m !== null && typeof m === "object") {
-    for (const [k, v] of Object.entries(m as Record<string, unknown>)) if (typeof v === "string") metadata[k] = v;
+    for (const [k, v] of Object.entries(m as Record<string, unknown>))
+      if (typeof v === "string") metadata[k] = v;
   }
   let fee: number | null = null;
   const bt = o["balance_transaction"];
@@ -252,16 +305,20 @@ export function stripeAmountToDecimal(minorUnits: number, currency: string): str
   const code = currency.toUpperCase();
   if (STRIPE_EXPONENT_AMBIGUOUS.has(code)) return null;
   const places = isoMinorUnits(code);
-  if (places === null || places > 3 || !Number.isSafeInteger(minorUnits) || minorUnits < 0) return null;
+  if (places === null || places > 3 || !Number.isSafeInteger(minorUnits) || minorUnits < 0)
+    return null;
   const digits = String(minorUnits).padStart(places + 1, "0");
   return places === 0 ? digits : `${digits.slice(0, -places)}.${digits.slice(-places)}`;
 }
 
 /** The invoice a charge names in its metadata: an id, else an invoice number. */
-export function chargeInvoiceRef(c: StripeCharge): { readonly kind: "id" | "number"; readonly value: string } | null {
+export function chargeInvoiceRef(
+  c: StripeCharge,
+): { readonly kind: "id" | "number"; readonly value: string } | null {
   const id = c.metadata["crossengin_invoice_id"];
   if (typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id)) return { kind: "id", value: id };
   const number = c.metadata["crossengin_invoice_number"] ?? c.metadata["invoice_number"];
-  if (typeof number === "string" && number.length > 0 && number.length <= 50) return { kind: "number", value: number };
+  if (typeof number === "string" && number.length > 0 && number.length <= 50)
+    return { kind: "number", value: number };
   return null;
 }

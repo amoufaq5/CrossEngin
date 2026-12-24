@@ -96,7 +96,9 @@ describe("formatSloRollbackSurvey", () => {
     expect(line).toContain("[slo] 2 SLO registration(s) declare a flag rollback");
     expect(line).toContain("availability orders-create → ff_checkout01");
     expect(line).toContain("latency catalog-list → ff_catalogv2");
-    expect(line).toContain("records a kill switch for that flag in meta.feature_flag_kill_switches");
+    expect(line).toContain(
+      "records a kill switch for that flag in meta.feature_flag_kill_switches",
+    );
     expect(line).toContain("evaluates no flags (--flag-routes is not mounted)");
     expect(line).toContain("nothing here withholds traffic");
     expect(line).toContain("costs neither the incident nor its page");
@@ -136,18 +138,18 @@ describe("the sentence the line ends on", () => {
     });
     const config = {
       ...parsed,
-      availability: (parsed.availability ?? []).map((r) => ({ ...r, tenantId: tenantId as string })),
+      availability: (parsed.availability ?? []).map((r) => ({
+        ...r,
+        tenantId: tenantId as string,
+      })),
     };
-    const enforcement = buildSloEnforcement(
-      config,
-      {
-        onDeclarationError: () => undefined,
-        clock,
-        onPage: async (): Promise<void> => {
-          pages += 1;
-        },
+    const enforcement = buildSloEnforcement(config, {
+      onDeclarationError: () => undefined,
+      clock,
+      onPage: async (): Promise<void> => {
+        pages += 1;
       },
-    );
+    });
     const engine = enforcement.engines.availability;
     if (engine === null) throw new Error("expected an availability engine");
     for (let i = 0; i < 25; i += 1) {
@@ -167,7 +169,9 @@ describe("the sentence the line ends on", () => {
       parseSloConfig({
         alertPolicy: policy,
         systemActorUserId: SYSTEM_ACTOR,
-        availability: [{ slo: slo("orders.create", "orders-create", "availability"), tenantId: "acme" }],
+        availability: [
+          { slo: slo("orders.create", "orders-create", "availability"), tenantId: "acme" },
+        ],
       }),
     ).toThrow(/tenantId must be a tenant uuid/);
   });

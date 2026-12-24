@@ -59,7 +59,11 @@ function refusalOf(overrides: Readonly<Record<string, unknown>>): TaxRemittanceR
 }
 
 /** In cents, for readability; a leg carries ledger units, thousandths (ADR-0528). */
-const leg = (role: TaxRemittanceLeg["role"], side: TaxRemittanceLeg["side"], cents: bigint): TaxRemittanceLeg => ({
+const leg = (
+  role: TaxRemittanceLeg["role"],
+  side: TaxRemittanceLeg["side"],
+  cents: bigint,
+): TaxRemittanceLeg => ({
   role,
   side,
   units: cents * 10n,
@@ -98,12 +102,17 @@ describe("the shape map and the field contract", () => {
       "currency",
       "credit_disposition",
     ]);
-    expect(TAX_RETURN_REMITTANCE_FIELDS.stamps).toEqual(["remitted_at", "remittance_entry_number", "remittance_count"]);
+    expect(TAX_RETURN_REMITTANCE_FIELDS.stamps).toEqual([
+      "remitted_at",
+      "remittance_entry_number",
+      "remittance_count",
+    ]);
     expect(TAX_CREDIT_DISPOSITIONS).toEqual(["refund_received", "carried_forward"]);
   });
 
   it("maps every leg role to a finance account setting that exists", () => {
-    for (const key of Object.values(TAX_REMITTANCE_ACCOUNT_SETTINGS)) expect(FINANCE_ACCOUNT_CODE_KEYS).toContain(key);
+    for (const key of Object.values(TAX_REMITTANCE_ACCOUNT_SETTINGS))
+      expect(FINANCE_ACCOUNT_CODE_KEYS).toContain(key);
     expect(TAX_REMITTANCE_ACCOUNT_SETTINGS).toEqual({
       output: "taxPayableAccountCode",
       input: "taxInputAccountCode",
@@ -132,7 +141,11 @@ describe("planTaxRemittance: the postings", () => {
   it("credit invoice, net payable: Dr output O, Cr input I, Cr cash N", () => {
     expect(plan()).toEqual({
       shape: "credit_invoice",
-      legs: [leg("output", "debit", 12000n), leg("input", "credit", 2000n), leg("cash", "credit", 10000n)],
+      legs: [
+        leg("output", "debit", 12000n),
+        leg("input", "credit", 2000n),
+        leg("cash", "credit", 10000n),
+      ],
     });
   });
 
@@ -143,16 +156,30 @@ describe("planTaxRemittance: the postings", () => {
 
   it("credit invoice, refund received: Dr output O, Dr cash |N|, Cr input I", () => {
     expect(
-      plan({ output_tax: "30.00", input_tax: "80.00", net_payable: "-50.00", credit_disposition: "refund_received" }),
+      plan({
+        output_tax: "30.00",
+        input_tax: "80.00",
+        net_payable: "-50.00",
+        credit_disposition: "refund_received",
+      }),
     ).toEqual({
       shape: "credit_invoice",
-      legs: [leg("output", "debit", 3000n), leg("cash", "debit", 5000n), leg("input", "credit", 8000n)],
+      legs: [
+        leg("output", "debit", 3000n),
+        leg("cash", "debit", 5000n),
+        leg("input", "credit", 8000n),
+      ],
     });
   });
 
   it("credit invoice, carried forward: Dr output O, Cr input O, leaving the credit in the input account", () => {
     expect(
-      plan({ output_tax: "30.00", input_tax: "80.00", net_payable: "-50.00", credit_disposition: "carried_forward" }),
+      plan({
+        output_tax: "30.00",
+        input_tax: "80.00",
+        net_payable: "-50.00",
+        credit_disposition: "carried_forward",
+      }),
     ).toEqual({
       shape: "credit_invoice",
       legs: [leg("output", "debit", 3000n), leg("input", "credit", 3000n)],
@@ -160,14 +187,18 @@ describe("planTaxRemittance: the postings", () => {
   });
 
   it("sales tax: Dr output O, Cr cash O", () => {
-    expect(plan({ return_type: "sales_tax", output_tax: "45.10", input_tax: "0", net_payable: "45.10" })).toEqual({
+    expect(
+      plan({ return_type: "sales_tax", output_tax: "45.10", input_tax: "0", net_payable: "45.10" }),
+    ).toEqual({
       shape: "sales_tax",
       legs: [leg("output", "debit", 4510n), leg("cash", "credit", 4510n)],
     });
   });
 
   it("withholding: Dr withholding N, Cr cash N", () => {
-    expect(plan({ return_type: "withholding", output_tax: "0", input_tax: "0", net_payable: "30.00" })).toEqual({
+    expect(
+      plan({ return_type: "withholding", output_tax: "0", input_tax: "0", net_payable: "30.00" }),
+    ).toEqual({
       shape: "withholding",
       legs: [leg("withholding", "debit", 3000n), leg("cash", "credit", 3000n)],
     });
@@ -186,10 +217,20 @@ describe("planTaxRemittance: the postings", () => {
   });
 
   it("plans no legs for a nil return", () => {
-    expect(plan({ output_tax: "0", input_tax: "0", net_payable: "0" })).toEqual({ shape: "credit_invoice", legs: [] });
-    expect(plan({ return_type: "withholding", output_tax: 0, input_tax: 0, net_payable: 0 }).legs).toEqual([]);
+    expect(plan({ output_tax: "0", input_tax: "0", net_payable: "0" })).toEqual({
+      shape: "credit_invoice",
+      legs: [],
+    });
     expect(
-      plan({ output_tax: "0", input_tax: "50.00", net_payable: "-50.00", credit_disposition: "carried_forward" }).legs,
+      plan({ return_type: "withholding", output_tax: 0, input_tax: 0, net_payable: 0 }).legs,
+    ).toEqual([]);
+    expect(
+      plan({
+        output_tax: "0",
+        input_tax: "50.00",
+        net_payable: "-50.00",
+        credit_disposition: "carried_forward",
+      }).legs,
     ).toEqual([]);
   });
 
@@ -231,8 +272,12 @@ describe("planTaxRemittance: the refusals, each beside a passing control", () =>
   it("tax_return_figures_invalid: unreadable or negative output or input", () => {
     expect(refusalOf({ output_tax: "abc" })).toBe("tax_return_figures_invalid");
     expect(refusalOf({ net_payable: undefined })).toBe("tax_return_figures_invalid");
-    expect(refusalOf({ output_tax: "-1.00", net_payable: "-21.00" })).toBe("tax_return_figures_invalid");
-    expect(refusalOf({ input_tax: "-1.00", net_payable: "121.00" })).toBe("tax_return_figures_invalid");
+    expect(refusalOf({ output_tax: "-1.00", net_payable: "-21.00" })).toBe(
+      "tax_return_figures_invalid",
+    );
+    expect(refusalOf({ input_tax: "-1.00", net_payable: "121.00" })).toBe(
+      "tax_return_figures_invalid",
+    );
     expect(refusalOf({})).toBeNull();
   });
 
@@ -242,14 +287,26 @@ describe("planTaxRemittance: the refusals, each beside a passing control", () =>
   });
 
   it("tax_return_figures_disagree: sales tax needs I = 0 and N = O", () => {
-    const sales = { return_type: "sales_tax", output_tax: "50.00", input_tax: "0", net_payable: "50.00" };
-    expect(refusalOf({ ...sales, input_tax: "5.00", net_payable: "45.00" })).toBe("tax_return_figures_disagree");
+    const sales = {
+      return_type: "sales_tax",
+      output_tax: "50.00",
+      input_tax: "0",
+      net_payable: "50.00",
+    };
+    expect(refusalOf({ ...sales, input_tax: "5.00", net_payable: "45.00" })).toBe(
+      "tax_return_figures_disagree",
+    );
     expect(refusalOf({ ...sales, net_payable: "40.00" })).toBe("tax_return_figures_disagree");
     expect(refusalOf(sales)).toBeNull();
   });
 
   it("tax_return_figures_disagree: withholding needs O = 0 and I = 0", () => {
-    const wht = { return_type: "withholding", output_tax: "0", input_tax: "0", net_payable: "30.00" };
+    const wht = {
+      return_type: "withholding",
+      output_tax: "0",
+      input_tax: "0",
+      net_payable: "30.00",
+    };
     expect(refusalOf({ ...wht, output_tax: "30.00" })).toBe("tax_return_figures_disagree");
     expect(refusalOf({ ...wht, input_tax: "1.00" })).toBe("tax_return_figures_disagree");
     expect(refusalOf(wht)).toBeNull();
@@ -264,14 +321,23 @@ describe("planTaxRemittance: the refusals, each beside a passing control", () =>
   it("tax_return_credit_disposition_required: a negative net with no disposition", () => {
     const credit = { output_tax: "30.00", input_tax: "80.00", net_payable: "-50.00" };
     expect(refusalOf(credit)).toBe("tax_return_credit_disposition_required");
-    expect(refusalOf({ ...credit, credit_disposition: "" })).toBe("tax_return_credit_disposition_required");
+    expect(refusalOf({ ...credit, credit_disposition: "" })).toBe(
+      "tax_return_credit_disposition_required",
+    );
     expect(refusalOf({ ...credit, credit_disposition: "refund_received" })).toBeNull();
   });
 
   it("tax_return_credit_disposition_unexpected: set on a payable return, on another shape, or out of the enum", () => {
-    expect(refusalOf({ credit_disposition: "refund_received" })).toBe("tax_return_credit_disposition_unexpected");
+    expect(refusalOf({ credit_disposition: "refund_received" })).toBe(
+      "tax_return_credit_disposition_unexpected",
+    );
     expect(
-      refusalOf({ return_type: "sales_tax", input_tax: "0", net_payable: "120.00", credit_disposition: "carried_forward" }),
+      refusalOf({
+        return_type: "sales_tax",
+        input_tax: "0",
+        net_payable: "120.00",
+        credit_disposition: "carried_forward",
+      }),
     ).toBe("tax_return_credit_disposition_unexpected");
     expect(
       refusalOf({
@@ -283,13 +349,20 @@ describe("planTaxRemittance: the refusals, each beside a passing control", () =>
       }),
     ).toBe("tax_return_credit_disposition_unexpected");
     expect(
-      refusalOf({ output_tax: "30.00", input_tax: "80.00", net_payable: "-50.00", credit_disposition: "refund_pending" }),
+      refusalOf({
+        output_tax: "30.00",
+        input_tax: "80.00",
+        net_payable: "-50.00",
+        credit_disposition: "refund_pending",
+      }),
     ).toBe("tax_return_credit_disposition_unexpected");
     expect(refusalOf({})).toBeNull();
   });
 
   it("tax_return_period_invalid: start after end, or not a real date", () => {
-    expect(refusalOf({ period_start: "2026-04-01", period_end: "2026-03-31" })).toBe("tax_return_period_invalid");
+    expect(refusalOf({ period_start: "2026-04-01", period_end: "2026-03-31" })).toBe(
+      "tax_return_period_invalid",
+    );
     expect(refusalOf({ period_end: "2026-02-30" })).toBe("tax_return_period_invalid");
     expect(refusalOf({ period_start: undefined })).toBe("tax_return_period_invalid");
     expect(refusalOf({ period_start: "2026-03-31", period_end: "2026-03-31" })).toBeNull();
@@ -316,7 +389,9 @@ describe("planTaxRemittance: the refusals, each beside a passing control", () =>
 
 describe("the refusal map", () => {
   it("is total over the codes, with a status and a non-empty literal detail each", () => {
-    expect(Object.keys(TAX_REMITTANCE_REFUSALS).sort()).toEqual([...TAX_REMITTANCE_REFUSAL_CODES].sort());
+    expect(Object.keys(TAX_REMITTANCE_REFUSALS).sort()).toEqual(
+      [...TAX_REMITTANCE_REFUSAL_CODES].sort(),
+    );
     for (const code of TAX_REMITTANCE_REFUSAL_CODES) {
       const { status, detail } = TAX_REMITTANCE_REFUSALS[code];
       expect([409, 422]).toContain(status);
@@ -326,7 +401,8 @@ describe("the refusal map", () => {
   });
 
   it("answers a return that is wrong in itself with 422 and one its configuration cannot serve with 409", () => {
-    for (const code of TAX_REMITTANCE_FIGURE_REFUSAL_CODES) expect(TAX_REMITTANCE_REFUSALS[code].status).toBe(422);
+    for (const code of TAX_REMITTANCE_FIGURE_REFUSAL_CODES)
+      expect(TAX_REMITTANCE_REFUSALS[code].status).toBe(422);
     const configuration = TAX_REMITTANCE_REFUSAL_CODES.filter(
       (c) => !(TAX_REMITTANCE_FIGURE_REFUSAL_CODES as readonly string[]).includes(c),
     );
@@ -335,9 +411,10 @@ describe("the refusal map", () => {
 
   it("names the setting in the account-unresolved detail and nothing a record carries", () => {
     expect(taxRemittanceAccountUnresolvedDetail("cash")).toMatch(/set finance\.cashAccountCode$/);
-    expect(taxRemittanceAccountUnresolvedDetail("withholding")).toMatch(/finance\.whtPayableAccountCode$/);
+    expect(taxRemittanceAccountUnresolvedDetail("withholding")).toMatch(
+      /finance\.whtPayableAccountCode$/,
+    );
   });
-
 });
 
 describe("no admitted return posts legs that do not balance", () => {
@@ -374,15 +451,24 @@ describe("no admitted return posts legs that do not balance", () => {
 function wiredManifest(): Manifest {
   const base = buildErpCorePack();
   const extra: Readonly<Record<string, Field>> = {
-    credit_disposition: { name: "credit_disposition", type: { kind: "enum", values: ["refund_received", "carried_forward"] } },
+    credit_disposition: {
+      name: "credit_disposition",
+      type: { kind: "enum", values: ["refund_received", "carried_forward"] },
+    },
     remitted_at: { name: "remitted_at", type: { kind: "datetime" } },
-    remittance_entry_number: { name: "remittance_entry_number", type: { kind: "text", maxLength: 64 } },
+    remittance_entry_number: {
+      name: "remittance_entry_number",
+      type: { kind: "text", maxLength: 64 },
+    },
     remittance_count: { name: "remittance_count", type: { kind: "integer" } },
   };
   const entities = (base.entities ?? []).map((e): Entity => {
     if (e.name !== "TaxReturn") return e;
     const names = new Set(e.fields.map((f) => f.name));
-    return { ...e, fields: [...e.fields, ...Object.values(extra).filter((f) => !names.has(f.name))] };
+    return {
+      ...e,
+      fields: [...e.fields, ...Object.values(extra).filter((f) => !names.has(f.name))],
+    };
   });
   const workflows = Object.fromEntries(
     Object.entries(base.workflows ?? {}).map(([key, wf]) => {
@@ -390,7 +476,15 @@ function wiredManifest(): Manifest {
       const has = wf.transitions.some((t) => t.name === "reverse_payment");
       return [
         key,
-        has ? wf : { ...wf, transitions: [...wf.transitions, { name: "reverse_payment", from: "paid", to: "filed" }] },
+        has
+          ? wf
+          : {
+              ...wf,
+              transitions: [
+                ...wf.transitions,
+                { name: "reverse_payment", from: "paid", to: "filed" },
+              ],
+            },
       ];
     }),
   );
@@ -418,7 +512,9 @@ function withTaxReturnTransitions(
     ...manifest,
     workflows: Object.fromEntries(
       Object.entries(manifest.workflows ?? {}).map(([key, wf]) =>
-        wf.kind === "entityLifecycle" && wf.entity === "TaxReturn" ? [key, { ...wf, transitions: edit(wf.transitions) }] : [key, wf],
+        wf.kind === "entityLifecycle" && wf.entity === "TaxReturn"
+          ? [key, { ...wf, transitions: edit(wf.transitions) }]
+          : [key, wf],
       ),
     ),
   };
@@ -428,11 +524,18 @@ describe("taxRemittanceWiring", () => {
   it("is non-null for a manifest carrying every field, entity and transition, and names the state field", () => {
     const m = wiredManifest();
     expect(taxRemittanceUnwiredReasons(m)).toEqual([]);
-    expect(taxRemittanceWiring(m)).toEqual({ entity: "TaxReturn", stateField: "state", reverseTransition: "reverse_payment" });
+    expect(taxRemittanceWiring(m)).toEqual({
+      entity: "TaxReturn",
+      stateField: "state",
+      reverseTransition: "reverse_payment",
+    });
   });
 
   it("is null when any single required field or stamp is missing, and the reason names it", () => {
-    for (const field of [...TAX_RETURN_REMITTANCE_FIELDS.required, ...TAX_RETURN_REMITTANCE_FIELDS.stamps]) {
+    for (const field of [
+      ...TAX_RETURN_REMITTANCE_FIELDS.required,
+      ...TAX_RETURN_REMITTANCE_FIELDS.stamps,
+    ]) {
       const m = withoutTaxReturnField(wiredManifest(), field);
       expect(taxRemittanceWiring(m)).toBeNull();
       expect(taxRemittanceUnwiredReasons(m)).toEqual([`TaxReturn declares no field '${field}'`]);
@@ -440,8 +543,18 @@ describe("taxRemittanceWiring", () => {
   });
 
   it("is null when any entity the posting touches is missing", () => {
-    for (const name of ["TaxReturn", "JournalEntry", "JournalLine", "LedgerAccount", "TaxJurisdiction", "FiscalPeriod"]) {
-      const m = { ...wiredManifest(), entities: (wiredManifest().entities ?? []).filter((e) => e.name !== name) };
+    for (const name of [
+      "TaxReturn",
+      "JournalEntry",
+      "JournalLine",
+      "LedgerAccount",
+      "TaxJurisdiction",
+      "FiscalPeriod",
+    ]) {
+      const m = {
+        ...wiredManifest(),
+        entities: (wiredManifest().entities ?? []).filter((e) => e.name !== name),
+      };
       expect(taxRemittanceWiring(m)).toBeNull();
       expect(taxRemittanceUnwiredReasons(m)).toContain(`the manifest declares no ${name} entity`);
     }
@@ -451,26 +564,41 @@ describe("taxRemittanceWiring", () => {
     const noLifecycle = {
       ...wiredManifest(),
       workflows: Object.fromEntries(
-        Object.entries(wiredManifest().workflows ?? {}).filter(([, wf]) => !(wf.kind === "entityLifecycle" && wf.entity === "TaxReturn")),
+        Object.entries(wiredManifest().workflows ?? {}).filter(
+          ([, wf]) => !(wf.kind === "entityLifecycle" && wf.entity === "TaxReturn"),
+        ),
       ),
     };
     expect(taxRemittanceWiring(noLifecycle)).toBeNull();
-    expect(taxRemittanceUnwiredReasons(noLifecycle)).toEqual(["TaxReturn has no entityLifecycle workflow"]);
+    expect(taxRemittanceUnwiredReasons(noLifecycle)).toEqual([
+      "TaxReturn has no entityLifecycle workflow",
+    ]);
 
-    const noPaid = withTaxReturnTransitions(wiredManifest(), (ts) => ts.filter((t) => t.to !== "paid"));
+    const noPaid = withTaxReturnTransitions(wiredManifest(), (ts) =>
+      ts.filter((t) => t.to !== "paid"),
+    );
     expect(taxRemittanceWiring(noPaid)).toBeNull();
-    expect(taxRemittanceUnwiredReasons(noPaid)).toEqual(["TaxReturn's lifecycle has no transition into 'paid'"]);
+    expect(taxRemittanceUnwiredReasons(noPaid)).toEqual([
+      "TaxReturn's lifecycle has no transition into 'paid'",
+    ]);
 
-    const noFiled = withTaxReturnTransitions(wiredManifest(), (ts) => ts.filter((t) => t.to !== "filed"));
+    const noFiled = withTaxReturnTransitions(wiredManifest(), (ts) =>
+      ts.filter((t) => t.to !== "filed"),
+    );
     expect(taxRemittanceWiring(noFiled)).toBeNull();
-    expect(taxRemittanceUnwiredReasons(noFiled)).toContain("TaxReturn's lifecycle has no transition into 'filed'");
+    expect(taxRemittanceUnwiredReasons(noFiled)).toContain(
+      "TaxReturn's lifecycle has no transition into 'filed'",
+    );
   });
 
   // A remittance it could not undo would be refused from the journal and from the return alike.
-  const NO_REVERSE = "TaxReturn's lifecycle has no 'reverse_payment' transition from 'paid' to 'filed'";
+  const NO_REVERSE =
+    "TaxReturn's lifecycle has no 'reverse_payment' transition from 'paid' to 'filed'";
 
   it("is null without reverse_payment, so nothing posts that could not be undone", () => {
-    const m = withTaxReturnTransitions(wiredManifest(), (ts) => ts.filter((t) => t.name !== "reverse_payment"));
+    const m = withTaxReturnTransitions(wiredManifest(), (ts) =>
+      ts.filter((t) => t.name !== "reverse_payment"),
+    );
     expect(taxRemittanceWiring(m)).toBeNull();
     expect(taxRemittanceUnwiredReasons(m)).toEqual([NO_REVERSE]);
   });

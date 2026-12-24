@@ -10,10 +10,7 @@ export interface Captured {
   params: readonly unknown[] | undefined;
 }
 
-export type QueryResponder = (
-  sql: string,
-  params: readonly unknown[] | undefined,
-) => PgQueryResult;
+export type QueryResponder = (sql: string, params: readonly unknown[] | undefined) => PgQueryResult;
 
 export const EMPTY: PgQueryResult = { rows: [], rowCount: 0 };
 
@@ -66,10 +63,12 @@ export function mockConnection(
       assertBindArity(sql, params);
       return respond(sql, params);
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-      PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) => fn()) as
-      PgConnection["withAdvisoryLock"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
+    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) =>
+      fn(),
+    ) as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return conn;
@@ -160,6 +159,7 @@ export function killSwitchRow(record: KillSwitch): Record<string, unknown> {
  */
 export function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }

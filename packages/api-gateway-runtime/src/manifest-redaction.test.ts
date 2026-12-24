@@ -481,7 +481,9 @@ describe("redactionRegistryFromManifest", () => {
     it("asks the evaluator about the right entity, operation and field", () => {
       const seen: string[] = [];
       const spec = specOf(OBLIGATED, (input) => {
-        seen.push(`${input.policyKey}|${input.entity}|${String(input.operation)}|${input.field ?? "-"}`);
+        seen.push(
+          `${input.policyKey}|${input.entity}|${String(input.operation)}|${input.field ?? "-"}`,
+        );
         return "satisfied";
       });
       if (spec === null) throw new Error("expected spec");
@@ -525,8 +527,9 @@ describe("redactionRegistryFromManifest", () => {
       });
 
       it("rides onto the spec beside the single evaluator when supplied", () => {
-        expect(specWith({ abacEvaluator: evaluator, abacBatchEvaluator: evaluateBatch })?.abac)
-          .toEqual({ entity: "Patient", evaluator, evaluateBatch });
+        expect(
+          specWith({ abacEvaluator: evaluator, abacBatchEvaluator: evaluateBatch })?.abac,
+        ).toEqual({ entity: "Patient", evaluator, evaluateBatch });
       });
 
       it("rides on alone, and leaves an obligated field redacted", () => {

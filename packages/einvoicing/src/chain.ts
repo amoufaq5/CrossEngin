@@ -18,7 +18,10 @@ export interface ChainHead {
   readonly lastHash: string;
 }
 
-export const GENESIS_CHAIN_HEAD: ChainHead = { lastIcv: 0, lastHash: ZATCA_FIRST_PREVIOUS_INVOICE_HASH };
+export const GENESIS_CHAIN_HEAD: ChainHead = {
+  lastIcv: 0,
+  lastHash: ZATCA_FIRST_PREVIOUS_INVOICE_HASH,
+};
 
 export interface ChainLink {
   readonly icv: number;
@@ -26,7 +29,8 @@ export interface ChainLink {
 }
 
 export function nextLink(head: ChainHead): ChainLink {
-  if (!Number.isSafeInteger(head.lastIcv) || head.lastIcv < 0) throw new Error("chain head counter is not a non-negative integer");
+  if (!Number.isSafeInteger(head.lastIcv) || head.lastIcv < 0)
+    throw new Error("chain head counter is not a non-negative integer");
   return { icv: head.lastIcv + 1, previousInvoiceHash: head.lastHash };
 }
 
@@ -40,11 +44,16 @@ export function advance(head: ChainHead, link: ChainLink, invoiceHash: string): 
 /** Checks a sequence of stamped documents forms one unbroken chain from `from`. */
 export function verifyChain(
   from: ChainHead,
-  documents: readonly { readonly icv: number; readonly previousInvoiceHash: string; readonly invoiceHash: string }[],
+  documents: readonly {
+    readonly icv: number;
+    readonly previousInvoiceHash: string;
+    readonly invoiceHash: string;
+  }[],
 ): { readonly ok: boolean; readonly brokenAt: number | null } {
   let head = from;
   for (const [i, d] of documents.entries()) {
-    if (d.icv !== head.lastIcv + 1 || d.previousInvoiceHash !== head.lastHash) return { ok: false, brokenAt: i };
+    if (d.icv !== head.lastIcv + 1 || d.previousInvoiceHash !== head.lastHash)
+      return { ok: false, brokenAt: i };
     head = { lastIcv: d.icv, lastHash: d.invoiceHash };
   }
   return { ok: true, brokenAt: null };

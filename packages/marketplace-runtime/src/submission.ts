@@ -56,7 +56,10 @@ export type PackSubmissionRefusal = (typeof PACK_SUBMISSION_REFUSALS)[number];
  * true for an untrusted author, so the row was edited (or its namespace re-registered) after
  * submission. It is the only review-status edit a stored row lets the platform prove incoherent.
  */
-export const STORED_VERSION_REFUSALS = [...STORED_RELEASE_REFUSALS, "review_exemption_unsupported"] as const;
+export const STORED_VERSION_REFUSALS = [
+  ...STORED_RELEASE_REFUSALS,
+  "review_exemption_unsupported",
+] as const;
 export type StoredVersionRefusal = (typeof STORED_VERSION_REFUSALS)[number];
 
 export type StoredVersionVerification =
@@ -205,7 +208,10 @@ export class PackSubmissionEngine {
   verifyStored(version: PackVersionRecord): StoredVersionVerification {
     const release = verifyStoredRelease({ stored: version, registry: this.publishers });
     if (!release.ok) return release;
-    if (version.securityReviewStatus === "exempt" && !packAuthorKindTrusted(release.publisher.authorKind)) {
+    if (
+      version.securityReviewStatus === "exempt" &&
+      !packAuthorKindTrusted(release.publisher.authorKind)
+    ) {
       return {
         ok: false,
         refusal: "review_exemption_unsupported",

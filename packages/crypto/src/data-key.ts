@@ -86,11 +86,7 @@ export function dataKeyWrapAad(tenantId: string, generation: number): Uint8Array
  *
  * @throws Error when `dek` is not `DATA_KEY_BYTES` long, or `kek` not `AEAD_KEY_BYTES`.
  */
-export function wrapDataKey(
-  kek: Uint8Array,
-  dek: Uint8Array,
-  aad: Uint8Array,
-): Uint8Array {
+export function wrapDataKey(kek: Uint8Array, dek: Uint8Array, aad: Uint8Array): Uint8Array {
   requireDataKey(dek);
   return aeadSeal(kek, dek, aad);
 }

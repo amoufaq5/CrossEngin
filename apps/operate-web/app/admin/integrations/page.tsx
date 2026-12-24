@@ -63,8 +63,14 @@ function SecretNotice({ secret, onDone }: { secret: string; onDone: () => void }
     <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
       <div className="text-sm font-semibold text-amber-900">{tr("integrations.copySecretNow")}</div>
       <p className="mt-1 text-sm text-amber-900">{tr("integrations.secretExplained")}</p>
-      <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-xs text-ink">{secret}</code>
-      <button type="button" className="mt-3 text-sm font-medium text-amber-900 underline" onClick={onDone}>
+      <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-xs text-ink">
+        {secret}
+      </code>
+      <button
+        type="button"
+        className="mt-3 text-sm font-medium text-amber-900 underline"
+        onClick={onDone}
+      >
         {tr("integrations.iHaveStored")}
       </button>
     </div>
@@ -96,22 +102,36 @@ function EventPicker({
   );
   return (
     <div className="space-y-2">
-      <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">{tr("integrations.peopleEvents")}</div>
+      <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
+        {tr("integrations.peopleEvents")}
+      </div>
       <div className="grid grid-cols-1 gap-1 sm:grid-cols-3">{events.platform.map(box)}</div>
-      <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">{tr("integrations.recordEvents")}</div>
+      <div className="text-xs font-semibold uppercase tracking-wider text-ink-faint">
+        {tr("integrations.recordEvents")}
+      </div>
       <input
         className="w-full rounded-lg border border-line px-3 py-1.5 text-sm"
         placeholder={tr("integrations.filterEvents")}
         value={filter}
         onChange={(ev) => setFilter(ev.target.value)}
       />
-      <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">{records.map(box)}</div>
-      <div className="text-xs text-ink-muted">{tr("integrations.chosenCount", { count: chosen.size })}</div>
+      <div className="grid max-h-56 grid-cols-1 gap-1 overflow-y-auto sm:grid-cols-2">
+        {records.map(box)}
+      </div>
+      <div className="text-xs text-ink-muted">
+        {tr("integrations.chosenCount", { count: chosen.size })}
+      </div>
     </div>
   );
 }
 
-function NewConnection({ list, onCreated }: { list: IntegrationList; onCreated: (secret: string | null) => void }) {
+function NewConnection({
+  list,
+  onCreated,
+}: {
+  list: IntegrationList;
+  onCreated: (secret: string | null) => void;
+}) {
   const [kind, setKind] = useState<IntegrationKind>("webhook");
   const [url, setUrl] = useState("");
   const [description, setDescription] = useState("");
@@ -122,7 +142,12 @@ function NewConnection({ list, onCreated }: { list: IntegrationList; onCreated: 
   const submit = (): void => {
     setBusy(true);
     setError(null);
-    createIntegration({ kind, url: url.trim(), events: [...events], description: description.trim() === "" ? null : description.trim() })
+    createIntegration({
+      kind,
+      url: url.trim(),
+      events: [...events],
+      description: description.trim() === "" ? null : description.trim(),
+    })
       .then((created) => {
         setUrl("");
         setDescription("");
@@ -153,7 +178,11 @@ function NewConnection({ list, onCreated }: { list: IntegrationList; onCreated: 
       />
       <input
         className="w-full rounded-lg border border-line px-3 py-1.5 text-sm"
-        placeholder={kind === "webhook" ? tr("integrations.descriptionPlaceholder") : tr("integrations.channelPlaceholder")}
+        placeholder={
+          kind === "webhook"
+            ? tr("integrations.descriptionPlaceholder")
+            : tr("integrations.channelPlaceholder")
+        }
         value={description}
         maxLength={200}
         onChange={(ev) => setDescription(ev.target.value)}
@@ -183,7 +212,8 @@ function Deliveries({ endpointId }: { endpointId: string }) {
   useEffect(load, [load]);
   if (error !== null) return <p className="text-sm text-red-700">{error}</p>;
   if (rows === null) return <p className="text-sm text-ink-muted">{tr("integrations.loading")}</p>;
-  if (rows.length === 0) return <p className="text-sm text-ink-muted">{tr("integrations.noDeliveries")}</p>;
+  if (rows.length === 0)
+    return <p className="text-sm text-ink-muted">{tr("integrations.noDeliveries")}</p>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-start text-xs">
@@ -203,9 +233,12 @@ function Deliveries({ endpointId }: { endpointId: string }) {
               <td className="py-1">{when(d.createdAt)}</td>
               <td className="py-1 font-mono">{d.event}</td>
               <td className="py-1">{STATUS_LABEL[d.status]}</td>
-              <td className="py-1">{tr("integrations.attemptsOf", { attempt: d.attempt, max: d.maxAttempts })}</td>
               <td className="py-1">
-                {d.responseStatus !== null ? <code>{d.responseStatus}</code> : null} {d.failureReason ?? d.droppedReason ?? ""}
+                {tr("integrations.attemptsOf", { attempt: d.attempt, max: d.maxAttempts })}
+              </td>
+              <td className="py-1">
+                {d.responseStatus !== null ? <code>{d.responseStatus}</code> : null}{" "}
+                {d.failureReason ?? d.droppedReason ?? ""}
               </td>
               <td className="py-1">
                 {d.requeueable && (
@@ -213,7 +246,9 @@ function Deliveries({ endpointId }: { endpointId: string }) {
                     type="button"
                     className="text-brand-700 underline"
                     onClick={() => {
-                      requeueIntegrationDelivery(d.deliveryId).then(load, (e: unknown) => setError(sentence(e)));
+                      requeueIntegrationDelivery(d.deliveryId).then(load, (e: unknown) =>
+                        setError(sentence(e)),
+                      );
                     }}
                   >
                     {tr("integrations.sendAgain")}
@@ -255,11 +290,14 @@ function ConnectionCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-sm font-semibold text-ink">
-            {KIND_LABEL[endpoint.kind]} {endpoint.description !== null ? `· ${endpoint.description}` : ""}
+            {KIND_LABEL[endpoint.kind]}{" "}
+            {endpoint.description !== null ? `· ${endpoint.description}` : ""}
           </div>
           <code className="font-mono text-xs text-ink-muted">{endpoint.url}</code>
         </div>
-        <span className={`rounded-full px-2 py-0.5 text-xs ${endpoint.enabled ? "bg-emerald-50 text-emerald-700" : "bg-surface-soft text-ink-muted"}`}>
+        <span
+          className={`rounded-full px-2 py-0.5 text-xs ${endpoint.enabled ? "bg-emerald-50 text-emerald-700" : "bg-surface-soft text-ink-muted"}`}
+        >
           {endpoint.enabled ? tr("integrations.enabled") : tr("integrations.disabled")}
         </span>
       </div>
@@ -272,10 +310,13 @@ function ConnectionCard({
       {endpoint.signingSecretFingerprint !== null && (
         <div className="text-xs text-ink-muted">
           {tr("integrations.secretFingerprint", { fingerprint: endpoint.signingSecretFingerprint })}
-          {endpoint.previousSecretValidUntil !== null && ` ${tr("integrations.previousSecretUntil", { until: when(endpoint.previousSecretValidUntil) })}`}
+          {endpoint.previousSecretValidUntil !== null &&
+            ` ${tr("integrations.previousSecretUntil", { until: when(endpoint.previousSecretValidUntil) })}`}
         </div>
       )}
-      <div className="text-xs text-ink-muted">{tr("integrations.eventsCount", { count: endpoint.events.length })}</div>
+      <div className="text-xs text-ink-muted">
+        {tr("integrations.eventsCount", { count: endpoint.events.length })}
+      </div>
       {editing && (
         <div className="space-y-2">
           <EventPicker events={list.events} chosen={events} onChange={setEvents} />
@@ -293,13 +334,21 @@ function ConnectionCard({
         </div>
       )}
       <div className="flex flex-wrap gap-3 text-sm">
-        <button type="button" className="text-brand-700 underline" onClick={() => act(testIntegration(endpoint.endpointId), tr("integrations.testQueued"))}>
+        <button
+          type="button"
+          className="text-brand-700 underline"
+          onClick={() => act(testIntegration(endpoint.endpointId), tr("integrations.testQueued"))}
+        >
           {tr("integrations.sendTest")}
         </button>
         <button type="button" className="text-brand-700 underline" onClick={() => setOpen(!open)}>
           {open ? tr("integrations.hideDeliveries") : tr("integrations.showDeliveries")}
         </button>
-        <button type="button" className="text-brand-700 underline" onClick={() => setEditing(!editing)}>
+        <button
+          type="button"
+          className="text-brand-700 underline"
+          onClick={() => setEditing(!editing)}
+        >
           {tr("integrations.editEvents")}
         </button>
         {endpoint.kind === "webhook" && (
@@ -322,7 +371,9 @@ function ConnectionCard({
         <button
           type="button"
           className="text-brand-700 underline"
-          onClick={() => act(updateIntegration(endpoint.endpointId, { enabled: !endpoint.enabled }))}
+          onClick={() =>
+            act(updateIntegration(endpoint.endpointId, { enabled: !endpoint.enabled }))
+          }
         >
           {endpoint.enabled ? tr("integrations.disable") : tr("integrations.enable")}
         </button>
@@ -330,7 +381,8 @@ function ConnectionCard({
           type="button"
           className="text-red-700 underline"
           onClick={() => {
-            if (window.confirm(tr("integrations.confirmRemove"))) act(deleteIntegration(endpoint.endpointId));
+            if (window.confirm(tr("integrations.confirmRemove")))
+              act(deleteIntegration(endpoint.endpointId));
           }}
         >
           {tr("integrations.remove")}
@@ -371,10 +423,20 @@ export default function IntegrationsPage() {
         {list !== null && (
           <>
             <p className="text-sm text-ink-muted">{tr("integrations.intro")}</p>
-            {!list.consoleLinks && <p className="text-xs text-ink-muted">{tr("integrations.noConsoleLinks")}</p>}
-            {list.data.length === 0 && <p className="text-sm text-ink-muted">{tr("integrations.none")}</p>}
+            {!list.consoleLinks && (
+              <p className="text-xs text-ink-muted">{tr("integrations.noConsoleLinks")}</p>
+            )}
+            {list.data.length === 0 && (
+              <p className="text-sm text-ink-muted">{tr("integrations.none")}</p>
+            )}
             {list.data.map((e) => (
-              <ConnectionCard key={e.endpointId} endpoint={e} list={list} onChanged={load} onSecret={setSecret} />
+              <ConnectionCard
+                key={e.endpointId}
+                endpoint={e}
+                list={list}
+                onChanged={load}
+                onSecret={setSecret}
+              />
             ))}
             {full ? (
               <p className="text-sm text-ink-muted">{tr("integrations.full")}</p>

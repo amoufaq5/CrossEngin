@@ -15,7 +15,12 @@ import {
   type TrackTraceEvent,
   type TrackTraceMessage,
 } from "./track-trace-model.js";
-import { newTrackTraceEventId, type TrackTraceEventInsert, type TrackTraceOutcome, type TrackTraceStorePort } from "./track-trace-store.js";
+import {
+  newTrackTraceEventId,
+  type TrackTraceEventInsert,
+  type TrackTraceOutcome,
+  type TrackTraceStorePort,
+} from "./track-trace-store.js";
 import type { TrackTraceSubmission, TrackTraceTransport } from "./track-trace-transports.js";
 
 /**
@@ -71,11 +76,17 @@ export class TrackTraceService {
    * connected, or that this authority is not told (packing, to RSD — ADR-0555), owes nothing and is not
    * queued.
    */
-  async queue(tenantId: string, events: readonly SupplyChainEvent[], tx: PgConnection | undefined): Promise<number> {
+  async queue(
+    tenantId: string,
+    events: readonly SupplyChainEvent[],
+    tx: PgConnection | undefined,
+  ): Promise<number> {
     if (events.length === 0) return 0;
     const owed = events.flatMap((e) => {
       const authority = e.location === null ? undefined : AUTHORITY_FOR_MARKET[e.location.market];
-      return authority === undefined || !AUTHORITY_REPORTS_KIND[authority][e.kind] ? [] : [{ event: e, authority }];
+      return authority === undefined || !AUTHORITY_REPORTS_KIND[authority][e.kind]
+        ? []
+        : [{ event: e, authority }];
     });
     if (owed.length === 0) return 0;
     const active = await this.deps.store.activeConnections(tenantId, tx);
@@ -88,7 +99,12 @@ export class TrackTraceService {
     return rows.length === 0 ? 0 : this.deps.store.enqueue(tenantId, rows, tx);
   }
 
-  private row(tenantId: string, authority: TrackTraceAuthority, event: SupplyChainEvent, senderGln: string): TrackTraceEventInsert {
+  private row(
+    tenantId: string,
+    authority: TrackTraceAuthority,
+    event: SupplyChainEvent,
+    senderGln: string,
+  ): TrackTraceEventInsert {
     const eventId = newTrackTraceEventId();
     const base = {
       tenantId,
@@ -103,7 +119,13 @@ export class TrackTraceService {
     };
     try {
       const message = PAYLOAD_FOR_AUTHORITY[authority](event, eventId, senderGln);
-      return { ...base, payload: message.body, contentType: message.contentType, status: "pending", messages: [] };
+      return {
+        ...base,
+        payload: message.body,
+        contentType: message.contentType,
+        status: "pending",
+        messages: [],
+      };
     } catch (err) {
       if (!(err instanceof EpcUnencodable)) throw err;
       return {
@@ -111,7 +133,13 @@ export class TrackTraceService {
         payload: JSON.stringify(event),
         contentType: UNENCODABLE_CONTENT_TYPE,
         status: "rejected",
-        messages: [{ level: "error", code: "payload_unencodable", message: `the event could not be written as the authority's message: ${err.message}` }],
+        messages: [
+          {
+            level: "error",
+            code: "payload_unencodable",
+            message: `the event could not be written as the authority's message: ${err.message}`,
+          },
+        ],
       };
     }
   }
@@ -130,9 +158,23 @@ export class TrackTraceService {
   async drainTenant(tenantId: string): Promise<DrainReport> {
     // The store answers in submission order; the sort is kept so a store that does not (a test's, or a
     // future one) still submits in the order the claim decided by.
-    const claims = [...(await this.deps.store.claimDue(tenantId, this.batchSize, this.leaseMs))].sort((x, y) => trackTraceSubmissionOrder(x.event, y.event));
-    const report = { tenantId, claimed: claims.length, accepted: 0, rejected: 0, retried: 0, dead: 0, lost: 0, held: 0 };
-    const credentials = new Map<TrackTraceAuthority, TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }>();
+    const claims = [
+      ...(await this.deps.store.claimDue(tenantId, this.batchSize, this.leaseMs)),
+    ].sort((x, y) => trackTraceSubmissionOrder(x.event, y.event));
+    const report = {
+      tenantId,
+      claimed: claims.length,
+      accepted: 0,
+      rejected: 0,
+      retried: 0,
+      dead: 0,
+      lost: 0,
+      held: 0,
+    };
+    const credentials = new Map<
+      TrackTraceAuthority,
+      TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }
+    >();
     const waiting = new Set<TrackTraceAuthority>();
     const giveBack = new Map<string, string[]>();
     for (const { event, claimToken } of claims) {
@@ -143,7 +185,12 @@ export class TrackTraceService {
       }
       const submission = await this.submit(tenantId, event, credentials);
       const outcome = this.outcomeOf(event, submission);
-      const stored = await this.deps.store.recordOutcome(tenantId, event.eventId, claimToken, outcome);
+      const stored = await this.deps.store.recordOutcome(
+        tenantId,
+        event.eventId,
+        claimToken,
+        outcome,
+      );
       if (stored === null) {
         report.lost += 1;
         waiting.add(event.authority);
@@ -157,29 +204,46 @@ export class TrackTraceService {
         waiting.add(event.authority);
       }
     }
-    for (const [claimToken, eventIds] of giveBack) await this.deps.store.releaseClaims(tenantId, eventIds, claimToken);
+    for (const [claimToken, eventIds] of giveBack)
+      await this.deps.store.releaseClaims(tenantId, eventIds, claimToken);
     return report;
   }
 
   private async submit(
     tenantId: string,
     event: TrackTraceEvent,
-    cache: Map<TrackTraceAuthority, TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }>,
+    cache: Map<
+      TrackTraceAuthority,
+      TrackTraceCredentials | { readonly unavailable: readonly TrackTraceMessage[] }
+    >,
   ): Promise<TrackTraceSubmission> {
     const connection = await this.deps.store.connection(tenantId, event.authority);
     if (connection === null || connection.status !== "active") {
       return {
         kind: "retry",
-        messages: [{ level: "warning", code: "connection_inactive", message: `the ${event.authority} connection is ${connection === null ? "absent" : "disabled"}; the event waits` }],
+        messages: [
+          {
+            level: "warning",
+            code: "connection_inactive",
+            message: `the ${event.authority} connection is ${connection === null ? "absent" : "disabled"}; the event waits`,
+          },
+        ],
       };
     }
     let creds = cache.get(event.authority);
     if (creds === undefined) {
       try {
-        creds = openTrackTraceCredentials(this.deps.secret, tenantId, event.authority, connection.credentialsSealed);
+        creds = openTrackTraceCredentials(
+          this.deps.secret,
+          tenantId,
+          event.authority,
+          connection.credentialsSealed,
+        );
       } catch (err) {
         if (!(err instanceof TrackTraceCredentialsUnopenable)) throw err;
-        creds = { unavailable: [{ level: "error", code: "credentials_unopenable", message: err.message }] };
+        creds = {
+          unavailable: [{ level: "error", code: "credentials_unopenable", message: err.message }],
+        };
       }
       cache.set(event.authority, creds);
     }
@@ -190,10 +254,22 @@ export class TrackTraceService {
   private outcomeOf(event: TrackTraceEvent, submission: TrackTraceSubmission): TrackTraceOutcome {
     const attempts = event.attempts + 1;
     if (submission.kind === "accepted") {
-      return { status: "accepted", attempts, nextAttemptInMs: 0, authorityReference: submission.reference, messages: submission.messages };
+      return {
+        status: "accepted",
+        attempts,
+        nextAttemptInMs: 0,
+        authorityReference: submission.reference,
+        messages: submission.messages,
+      };
     }
     if (submission.kind === "rejected") {
-      return { status: "rejected", attempts, nextAttemptInMs: 0, authorityReference: null, messages: submission.messages };
+      return {
+        status: "rejected",
+        attempts,
+        nextAttemptInMs: 0,
+        authorityReference: null,
+        messages: submission.messages,
+      };
     }
     if (attempts >= TRACK_TRACE_MAX_ATTEMPTS) {
       return {
@@ -203,15 +279,27 @@ export class TrackTraceService {
         authorityReference: null,
         messages: [
           ...submission.messages,
-          { level: "error", code: "retries_exhausted", message: `no answer from the authority after ${attempts} attempts; queue it again once the cause is fixed` },
+          {
+            level: "error",
+            code: "retries_exhausted",
+            message: `no answer from the authority after ${attempts} attempts; queue it again once the cause is fixed`,
+          },
         ],
       };
     }
-    return { status: "pending", attempts, nextAttemptInMs: trackTraceBackoffMs(attempts), authorityReference: null, messages: submission.messages };
+    return {
+      status: "pending",
+      attempts,
+      nextAttemptInMs: trackTraceBackoffMs(attempts),
+      authorityReference: null,
+      messages: submission.messages,
+    };
   }
 
   /** One pass over every tenant. A tenant whose pass throws is reported and does not stop the rest. */
-  async drainAll(onTenantError: (tenantId: string, err: unknown) => void): Promise<readonly DrainReport[]> {
+  async drainAll(
+    onTenantError: (tenantId: string, err: unknown) => void,
+  ): Promise<readonly DrainReport[]> {
     const out: DrainReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
       try {

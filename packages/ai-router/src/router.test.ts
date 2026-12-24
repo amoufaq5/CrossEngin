@@ -15,11 +15,7 @@ import { describe, expect, it } from "vitest";
 import { CostCeilingExceededError, InMemoryCostTracker } from "./cost-tracker.js";
 import { InMemoryLatencyTracker } from "./latency-tracker.js";
 import { ProviderResolutionError } from "./resolve.js";
-import {
-  AllProvidersExhaustedError,
-  DefaultLlmRouter,
-  type RouterResolution,
-} from "./router.js";
+import { AllProvidersExhaustedError, DefaultLlmRouter, type RouterResolution } from "./router.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
@@ -142,9 +138,7 @@ describe("DefaultLlmRouter.resolveProvider", () => {
   });
 
   it("skips a missing primary and uses the fallback", async () => {
-    const providers = new Map<string, LlmProvider>([
-      ["openai", new StubProvider("openai", "ok")],
-    ]);
+    const providers = new Map<string, LlmProvider>([["openai", new StubProvider("openai", "ok")]]);
     const router = buildRouter({ providers });
     const resolved = await router.resolveProvider("executor", TENANT);
     expect(resolved.providerId).toBe("openai");

@@ -62,8 +62,19 @@ export interface SubjectErasureManifest {
   readonly referencing: readonly SubjectErasureReference[];
 }
 
-function byKey<T extends { readonly entity: string; readonly recordId: string }>(a: T, b: T): number {
-  return a.entity === b.entity ? (a.recordId < b.recordId ? -1 : a.recordId > b.recordId ? 1 : 0) : a.entity < b.entity ? -1 : 1;
+function byKey<T extends { readonly entity: string; readonly recordId: string }>(
+  a: T,
+  b: T,
+): number {
+  return a.entity === b.entity
+    ? a.recordId < b.recordId
+      ? -1
+      : a.recordId > b.recordId
+        ? 1
+        : 0
+    : a.entity < b.entity
+      ? -1
+      : 1;
 }
 
 /** The manifest with every list in a fixed order, so equal manifests digest equally. */
@@ -137,11 +148,17 @@ export function buildSubjectErasureTombstone(input: SubjectErasureTombstoneInput
     // Always set: it is where the manifest is named, retained records or not.
     retainedDataReference: `subject-erasure-manifest:sha256:${manifestSha256}`,
     ...(retained.length > 0
-      ? { retainedReason: `${retained.length.toString()} record(s) kept under ${obligations.join(", ")}` }
+      ? {
+          retainedReason: `${retained.length.toString()} record(s) kept under ${obligations.join(", ")}`,
+        }
       : {}),
     anchors: [
       // A placeholder the store replaces with the chain entry it appends; the contract needs one.
-      { kind: "internal_audit_log" as const, reference: `pending:${manifestSha256}`, anchoredAt: m.executedAt },
+      {
+        kind: "internal_audit_log" as const,
+        reference: `pending:${manifestSha256}`,
+        anchoredAt: m.executedAt,
+      },
     ],
     invalidationOfPriorTombstoneId: null,
   });

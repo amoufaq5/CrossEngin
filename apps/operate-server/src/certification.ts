@@ -16,11 +16,7 @@ import {
   type IdGenerator,
 } from "@crossengin/certification-runtime";
 import { buildPersistentCertificationEngine } from "@crossengin/certification-runtime-pg";
-import {
-  EncryptionApplier,
-  scopeFilter,
-  type PgConnection,
-} from "@crossengin/kernel-pg";
+import { EncryptionApplier, scopeFilter, type PgConnection } from "@crossengin/kernel-pg";
 import { PostgresDrReadinessStore } from "@crossengin/dr-runtime-pg";
 import { withTenantContext } from "@crossengin/access-reviews-runtime-pg";
 import {
@@ -61,9 +57,7 @@ export function parseCertificationConfig(json: unknown): CertificationConfig {
   return CertificationConfigSchema.parse(json);
 }
 
-export async function loadCertificationConfig(
-  path: string,
-): Promise<CertificationConfig> {
+export async function loadCertificationConfig(path: string): Promise<CertificationConfig> {
   let text: string;
   try {
     text = await readFile(path, "utf8");
@@ -85,10 +79,7 @@ export async function loadCertificationConfig(
  * a source that yields nothing leaves its control `not_assessed`, so the certification stays fail-closed.
  */
 export interface EvidenceSource {
-  collect(
-    framework: ComplianceFramework,
-    at: string,
-  ): Promise<readonly ControlEvidence[]>;
+  collect(framework: ComplianceFramework, at: string): Promise<readonly ControlEvidence[]>;
 }
 
 export interface EncryptionCoverageProvider {
@@ -173,9 +164,7 @@ export type AccessReviewEvidenceLookup =
   | { readonly kind: "unscoped"; readonly detail: string };
 
 export interface AccessReviewEvidenceReader {
-  latestSealed(
-    framework: ComplianceFramework,
-  ): Promise<AccessReviewEvidenceLookup>;
+  latestSealed(framework: ComplianceFramework): Promise<AccessReviewEvidenceLookup>;
 }
 
 /** Raised when the access-review signal could not be gathered at all, as opposed to gathered empty. */
@@ -231,9 +220,7 @@ export function accessReviewSource(
  * filtered to the three `SEALED_EVIDENCE_STATUSES` the assessor accepts, and `evidence_id` is the
  * tiebreak so the ordering is total.
  */
-export class PostgresAccessReviewEvidenceReader
-  implements AccessReviewEvidenceReader
-{
+export class PostgresAccessReviewEvidenceReader implements AccessReviewEvidenceReader {
   private readonly schema: string;
 
   constructor(
@@ -247,9 +234,7 @@ export class PostgresAccessReviewEvidenceReader
     this.schema = schema;
   }
 
-  async latestSealed(
-    framework: ComplianceFramework,
-  ): Promise<AccessReviewEvidenceLookup> {
+  async latestSealed(framework: ComplianceFramework): Promise<AccessReviewEvidenceLookup> {
     const tenantId = this.tenantId;
     if (tenantId === null) {
       return {
@@ -281,8 +266,7 @@ export class PostgresAccessReviewEvidenceReader
       evidence: {
         framework,
         status: String(row["status"]),
-        sealedSha256:
-          row["sealed_sha256"] === null ? null : String(row["sealed_sha256"]),
+        sealedSha256: row["sealed_sha256"] === null ? null : String(row["sealed_sha256"]),
         // `NUMERIC` arrives from node-postgres as a **string** (ADR-0331), so these two have always
         // needed the coercion; what changed is that a non-finite column now refuses rather than
         // becoming `0`, which would have read as a 0% completion rate.
@@ -333,7 +317,9 @@ export function forensicChainSource(
       // The content fold and not the bare link fold (H-18): the links compare stored column
       // against stored column, so an `entry_hash` rewritten at the tail read as an intact log.
       const fold = unreadableEntryVerdict(read.unreadable) ?? foldWithContent(read.entries);
-      return [evidenceFromForensicChain(controlId, await withSignatures(fold, read, signatures), at)];
+      return [
+        evidenceFromForensicChain(controlId, await withSignatures(fold, read, signatures), at),
+      ];
     },
   };
 }
@@ -349,10 +335,18 @@ export const CHAIN_SIGNATURES_UNVERIFIED_REASON =
  * absence is an unsatisfied control and never a quiet pass.
  */
 async function withSignatures(
-  fold: { readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string | null },
+  fold: {
+    readonly valid: boolean;
+    readonly brokenAt: number | null;
+    readonly reason?: string | null;
+  },
   read: ChainRead,
   resolver: PublicKeyResolver | null,
-): Promise<{ readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string | null }> {
+): Promise<{
+  readonly valid: boolean;
+  readonly brokenAt: number | null;
+  readonly reason?: string | null;
+}> {
   if (!fold.valid) return fold;
   if (resolver === null) {
     return { valid: false, brokenAt: null, reason: CHAIN_SIGNATURES_UNVERIFIED_REASON };
@@ -482,10 +476,7 @@ export function buildCertificationLifecycle(
   const sources = opts.sources ?? defaultLiveSources(conn, config, opts.chainSignatures ?? null);
   const now = opts.now ?? (() => new Date());
 
-  async function collect(
-    framework: ComplianceFramework,
-    at: string,
-  ): Promise<ControlEvidence[]> {
+  async function collect(framework: ComplianceFramework, at: string): Promise<ControlEvidence[]> {
     const all: ControlEvidence[] = [];
     for (const source of sources) {
       try {

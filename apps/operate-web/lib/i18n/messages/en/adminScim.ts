@@ -1,11 +1,14 @@
 export const adminScim = {
   "adminScim.title": "SCIM provisioning",
-  "adminScim.subtitle": "Let your identity provider create, update and deactivate this workspace's people",
-  "adminScim.notServed": "SCIM provisioning is not switched on for this deployment. Tell a platform operator.",
+  "adminScim.subtitle":
+    "Let your identity provider create, update and deactivate this workspace's people",
+  "adminScim.notServed":
+    "SCIM provisioning is not switched on for this deployment. Tell a platform operator.",
   "adminScim.intro":
     "Microsoft Entra ID, Okta, Google and other identity providers can keep this workspace's people in step with your directory. A person the provider creates gets the role you choose below; turning them off in the provider (or deleting them) removes their access to this workspace only. Their password is not set here: they sign in with single sign-on, or with a password an operator sets.",
   "adminScim.endpointLabel": "Tenant URL",
-  "adminScim.endpointHint": "Give your provider this deployment's API address followed by {path}, for example https://api.example.com{path}.",
+  "adminScim.endpointHint":
+    "Give your provider this deployment's API address followed by {path}, for example https://api.example.com{path}.",
   "adminScim.roleLabel": "Role a provisioned person is granted",
   "adminScim.roleHint": "Only roles you hold yourself, and never a platform role.",
   "adminScim.noRoles": "You hold no role this workspace lets a directory grant.",
@@ -19,10 +22,12 @@ export const adminScim = {
   "adminScim.issue": "Generate token",
   "adminScim.rotate": "Replace token",
   "adminScim.revoke": "Revoke token",
-  "adminScim.confirmRotate": "Replace the token? The provider stops working until you give it the new one.",
+  "adminScim.confirmRotate":
+    "Replace the token? The provider stops working until you give it the new one.",
   "adminScim.confirmRevoke": "Revoke the token? The provider stops provisioning at once.",
   "adminScim.copyTokenNow": "Copy this token now",
-  "adminScim.tokenExplained": "Paste it into your provider's Secret Token field. It is shown once and cannot be read back; if you lose it, replace it.",
+  "adminScim.tokenExplained":
+    "Paste it into your provider's Secret Token field. It is shown once and cannot be read back; if you lose it, replace it.",
   "adminScim.iHaveStored": "I have stored it",
   "adminScim.lastUsed": "The provider last connected {when}.",
   "adminScim.neverUsed": "The provider has not connected yet.",
@@ -42,7 +47,8 @@ export const adminScim = {
   "adminScim.mapping": "Mapping…",
   "adminScim.mapped": "Saved. {count} people's roles changed.",
   "adminScim.unmap": "Remove",
-  "adminScim.confirmUnmap": "Remove this mapping? Everyone it gives the role to loses it now and is signed out.",
+  "adminScim.confirmUnmap":
+    "Remove this mapping? Everyone it gives the role to loses it now and is signed out.",
   "adminScim.unmapped": "Removed. {count} people's roles changed.",
   "adminScim.mappingsTitle": "Mappings",
   "adminScim.noMappings": "No group is mapped to a role yet.",
@@ -50,7 +56,8 @@ export const adminScim = {
   "adminScim.mappingKindExternalId": "Group ID",
   "adminScim.mappingKindDisplayName": "Group name",
   "adminScim.mappingMatches": "Matches {count} group(s) the provider has sent.",
-  "adminScim.mappingNotGrantable": "This workspace no longer has this role, so this mapping grants nothing.",
+  "adminScim.mappingNotGrantable":
+    "This workspace no longer has this role, so this mapping grants nothing.",
   "adminScim.mappingLimit": "{count} of {limit} mappings used.",
   "adminScim.providerGroupsTitle": "Groups the provider has sent",
   "adminScim.noProviderGroups": "The provider has not sent any groups yet.",
@@ -64,7 +71,8 @@ export const adminScim = {
   "adminScim.loading": "Loading…",
   "adminScim.loadMoreGroups": "Show more groups",
   "adminScim.loadingMoreGroups": "Loading more groups…",
-  "adminScim.mappingRemoving": "Being removed: it grants nothing to anyone already recalculated. Remove it again to finish.",
+  "adminScim.mappingRemoving":
+    "Being removed: it grants nothing to anyone already recalculated. Remove it again to finish.",
   "adminScim.unmappedInSteps": "Removed in {batches} step(s). {count} people's roles changed.",
   "adminScim.nameMatchIgnoresCase": "A group name matches whatever its capitalisation.",
 } as const;

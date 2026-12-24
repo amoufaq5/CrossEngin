@@ -72,7 +72,10 @@ describe("principalsToLiveGrants", () => {
   it("flattens many principals into one snapshot", () => {
     const snap = principalsToLiveGrants([
       principal({ userId: "33333333-3333-3333-3333-333333333333" as Principal["userId"] }),
-      principal({ userId: "44444444-4444-4444-4444-444444444444" as Principal["userId"], primaryRole: "cashier" }),
+      principal({
+        userId: "44444444-4444-4444-4444-444444444444" as Principal["userId"],
+        primaryRole: "cashier",
+      }),
     ]);
     expect(snap.principals).toHaveLength(2);
     expect(snap.grants).toHaveLength(2);

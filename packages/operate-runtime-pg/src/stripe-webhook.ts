@@ -5,7 +5,12 @@ import {
   type StripeWebhookReason,
 } from "@crossengin/billing-stripe";
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { industryPackNamedBy, type ModuleCatalog, type PlanLimitsLookup, type SubscriptionLine } from "@crossengin/operate-runtime";
+import {
+  industryPackNamedBy,
+  type ModuleCatalog,
+  type PlanLimitsLookup,
+  type SubscriptionLine,
+} from "@crossengin/operate-runtime";
 
 import type { PostgresSubscriptionStore, SubscriptionUpsertRow } from "./subscription-store.js";
 
@@ -55,7 +60,10 @@ export function lapseInstant(sub: StripeSubscription, observedAt: Date): string 
 }
 
 /** Each line of the subscription as the catalog reads it, in Stripe's order. */
-export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCatalog | undefined): SubscriptionLine[] {
+export function subscriptionLinesOf(
+  sub: StripeSubscription,
+  catalog: ModuleCatalog | undefined,
+): SubscriptionLine[] {
   return sub.items.map((item): SubscriptionLine => {
     const resolved =
       catalog === undefined
@@ -67,7 +75,9 @@ export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCata
             metadata: item.priceMetadata,
           });
     const quantity =
-      item.quantity !== null && Number.isInteger(item.quantity) && item.quantity >= 0 ? item.quantity : null;
+      item.quantity !== null && Number.isInteger(item.quantity) && item.quantity >= 0
+        ? item.quantity
+        : null;
     const base = {
       itemId: item.id,
       priceId: item.priceId,
@@ -84,7 +94,9 @@ export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCata
         interval: resolved.interval,
         maxUsers: resolved.maxUsers,
         // The industry-pack line names its pack on the line itself (ADR-0527).
-        ...(resolved.module === "erp_industry_pack" ? { pack: industryPackNamedBy(item.metadata) } : {}),
+        ...(resolved.module === "erp_industry_pack"
+          ? { pack: industryPackNamedBy(item.metadata) }
+          : {}),
       };
     }
     return {
@@ -104,7 +116,11 @@ export function subscriptionLinesOf(sub: StripeSubscription, catalog: ModuleCata
  * `crm_tenant_id` — every CRM tenant id is the ERP tenant id, and a subscription made by hand in the
  * dashboard may carry only one of them.
  */
-export const SUBSCRIPTION_TENANT_METADATA_KEYS = ["tenant_id", "erp_tenant_id", "crm_tenant_id"] as const;
+export const SUBSCRIPTION_TENANT_METADATA_KEYS = [
+  "tenant_id",
+  "erp_tenant_id",
+  "crm_tenant_id",
+] as const;
 
 export type SubscriptionTenantAttribution =
   | { readonly kind: "tenant"; readonly tenantId: string }
@@ -122,7 +138,13 @@ export function subscriptionTenantAttribution(
     const v = asString(metadata[tenantMetadataKey]);
     return v === null ? { kind: "none" } : { kind: "tenant", tenantId: v };
   }
-  const values = [...new Set(SUBSCRIPTION_TENANT_METADATA_KEYS.map((k) => asString(metadata[k])).filter((v): v is string => v !== null))];
+  const values = [
+    ...new Set(
+      SUBSCRIPTION_TENANT_METADATA_KEYS.map((k) => asString(metadata[k])).filter(
+        (v): v is string => v !== null,
+      ),
+    ),
+  ];
   if (values.length === 0) return { kind: "none" };
   if (values.length > 1) return { kind: "disagrees", values };
   return { kind: "tenant", tenantId: values[0] as string };
@@ -145,7 +167,8 @@ export function subscriptionRowFromSubscription(
   const tenantId = attribution.tenantId;
 
   const planId = sub.priceId ?? asString(metadata["plan_id"]);
-  const limits = planId !== null && opts.planLimits !== undefined ? opts.planLimits(planId) : undefined;
+  const limits =
+    planId !== null && opts.planLimits !== undefined ? opts.planLimits(planId) : undefined;
   const lines = subscriptionLinesOf(sub, opts.moduleCatalog);
 
   const metaCap = coerceInt(metadata["max_records_per_entity"]);
@@ -158,7 +181,9 @@ export function subscriptionRowFromSubscription(
     l.module === null ? [] : (opts.moduleCatalog?.module(l.module)?.features ?? []),
   );
   const features =
-    moduleFeatures.length === 0 ? planFeatures : [...new Set([...(planFeatures ?? []), ...moduleFeatures])];
+    moduleFeatures.length === 0
+      ? planFeatures
+      : [...new Set([...(planFeatures ?? []), ...moduleFeatures])];
 
   return {
     tenantId,
@@ -205,7 +230,9 @@ export function subscriptionRowFromStripeEvent(
   }
   const created = event["created"];
   const observedAt =
-    typeof created === "number" && Number.isFinite(created) && created > 0 ? new Date(created * 1000) : now;
+    typeof created === "number" && Number.isFinite(created) && created > 0
+      ? new Date(created * 1000)
+      : now;
   return subscriptionRowFromSubscription(mapped, observedAt, opts);
 }
 
@@ -229,7 +256,10 @@ function coerceInt(v: unknown): number | undefined {
 function coerceFeatures(v: unknown): readonly string[] | undefined {
   if (Array.isArray(v)) return v.filter((x): x is string => typeof x === "string");
   if (typeof v === "string" && v.trim() !== "") {
-    return v.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
+    return v
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
   }
   return undefined;
 }
@@ -250,7 +280,11 @@ export interface IngestStripeWebhookInput {
    * stored subscription changed (ADR-0574). A throw rolls the row back and the webhook answers an
    * error, so Stripe retries.
    */
-  readonly onSubscriptionWritten?: (tx: PgConnection, row: SubscriptionUpsertRow, eventId: string | null) => Promise<void>;
+  readonly onSubscriptionWritten?: (
+    tx: PgConnection,
+    row: SubscriptionUpsertRow,
+    eventId: string | null,
+  ) => Promise<void>;
   /**
    * Called with a verified event that is not a subscription event (an `invoice.*`, say), before the
    * answer is given. A throw is an error answer, so Stripe retries the event (ADR-0574).
@@ -282,7 +316,9 @@ export type IngestStripeWebhookResult =
  * `PostgresEntitlementResolver` will read (closing the Stripe → row → gate loop). A verified
  * event that isn't a subscription event, or one with no tenant attribution, is `applied:false`.
  */
-export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Promise<IngestStripeWebhookResult> {
+export async function ingestStripeWebhook(
+  input: IngestStripeWebhookInput,
+): Promise<IngestStripeWebhookResult> {
   const verified = verifyStripeWebhook(input.payload, input.signatureHeader, input.secret, {
     ...(input.now !== undefined ? { now: input.now } : {}),
     ...(input.toleranceSeconds !== undefined ? { toleranceSeconds: input.toleranceSeconds } : {}),
@@ -293,7 +329,9 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
     verified.event,
     {
       ...(input.planLimits !== undefined ? { planLimits: input.planLimits } : {}),
-      ...(input.tenantMetadataKey !== undefined ? { tenantMetadataKey: input.tenantMetadataKey } : {}),
+      ...(input.tenantMetadataKey !== undefined
+        ? { tenantMetadataKey: input.tenantMetadataKey }
+        : {}),
       ...(input.moduleCatalog !== undefined ? { moduleCatalog: input.moduleCatalog } : {}),
     },
     input.now ?? new Date(),
@@ -301,10 +339,12 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
   if (row === null) {
     if (input.onOtherEvent !== undefined && isRecord(verified.event)) {
       const type = asString(verified.event["type"]);
-      if (type === null || !type.startsWith("customer.subscription.")) await input.onOtherEvent(verified.event);
+      if (type === null || !type.startsWith("customer.subscription."))
+        await input.onOtherEvent(verified.event);
     }
     const meta = subscriptionMetadataOf(verified.event);
-    const attribution = meta === null ? null : subscriptionTenantAttribution(meta, input.tenantMetadataKey);
+    const attribution =
+      meta === null ? null : subscriptionTenantAttribution(meta, input.tenantMetadataKey);
     return attribution?.kind === "disagrees"
       ? { ok: true, applied: false, attributionDisagrees: attribution.values }
       : { ok: true, applied: false };
@@ -313,6 +353,15 @@ export async function ingestStripeWebhook(input: IngestStripeWebhookInput): Prom
   const onWritten = input.onSubscriptionWritten;
   const eventId = isRecord(verified.event) ? asString(verified.event["id"]) : null;
   const written =
-    onWritten === undefined ? await input.store.insert(row) : await input.store.insert(row, (tx) => onWritten(tx, row, eventId));
-  return { ok: true, applied: true, tenantId: row.tenantId, status: row.status, written, lines: row.lines ?? [] };
+    onWritten === undefined
+      ? await input.store.insert(row)
+      : await input.store.insert(row, (tx) => onWritten(tx, row, eventId));
+  return {
+    ok: true,
+    applied: true,
+    tenantId: row.tenantId,
+    status: row.status,
+    written,
+    lines: row.lines ?? [],
+  };
 }

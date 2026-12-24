@@ -74,7 +74,6 @@ describe("operate-web safeNextPath (M-06)", () => {
   });
 });
 
-
 describe("sign-out outcome (ADR-0478)", () => {
   it("warns only when the server says it could not end the session", () => {
     expect(signOutDestination({ ok: true, ended: false })).toBe(
@@ -89,8 +88,12 @@ describe("sign-out outcome (ADR-0478)", () => {
     const url = "https://idp.example.test/slo?SAMLRequest=abc&SigAlg=x&Signature=y";
     expect(signOutDestination({ ok: true, ended: true, identityProviderUrl: url })).toBe(url);
     // Not without `ended: true`, and never a non-web scheme.
-    expect(signOutDestination({ ok: true, ended: false, identityProviderUrl: url })).toContain(LOGIN_PATH);
-    expect(signOutDestination({ ok: true, ended: true, identityProviderUrl: "javascript:alert(1)" })).toBe(LOGIN_PATH);
+    expect(signOutDestination({ ok: true, ended: false, identityProviderUrl: url })).toContain(
+      LOGIN_PATH,
+    );
+    expect(
+      signOutDestination({ ok: true, ended: true, identityProviderUrl: "javascript:alert(1)" }),
+    ).toBe(LOGIN_PATH);
   });
 
   it("claims nothing from a body it cannot read", () => {

@@ -61,10 +61,7 @@ describe("parseDurationMs", () => {
     expect(parseDurationMs(input)).toBe(expected);
   });
 
-  it.each(["", "5", "m", "0h", "-3m", "5x", "1.5h", "5 m"])(
-    "rejects %s",
-    (input) => {
-      expect(() => parseDurationMs(input)).toThrow();
-    },
-  );
+  it.each(["", "5", "m", "0h", "-3m", "5x", "1.5h", "5 m"])("rejects %s", (input) => {
+    expect(() => parseDurationMs(input)).toThrow();
+  });
 });

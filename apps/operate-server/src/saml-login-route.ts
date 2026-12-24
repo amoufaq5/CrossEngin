@@ -159,7 +159,13 @@ export interface SamlLoginRouteContext {
   readonly tenantBlocksAccess: (status: string) => boolean;
   readonly providers: Pick<
     PostgresSamlProviderStore,
-    "get" | "linkedUser" | "linkSubject" | "recordRequest" | "issuedRequest" | "consumeRequest" | "recordSubjectSession"
+    | "get"
+    | "linkedUser"
+    | "linkSubject"
+    | "recordRequest"
+    | "issuedRequest"
+    | "consumeRequest"
+    | "recordSubjectSession"
   >;
   /**
    * `SAML_SSO_SECRET`, validated, or `null` when the deployment has none (ADR-0581): without it no
@@ -192,15 +198,25 @@ export interface SamlLoginRouteContext {
   readonly clockSkewSeconds: number;
   readonly maxAssertionAgeSeconds: number;
   readonly newRequestId?: () => string;
-  readonly onRefusal?: (info: { readonly refusal: SamlSignInRefusal; readonly detail: string }) => void;
-  readonly onLogoutRefusal?: (info: { readonly refusal: SamlLogoutRouteRefusal; readonly detail: string }) => void;
+  readonly onRefusal?: (info: {
+    readonly refusal: SamlSignInRefusal;
+    readonly detail: string;
+  }) => void;
+  readonly onLogoutRefusal?: (info: {
+    readonly refusal: SamlLogoutRouteRefusal;
+    readonly detail: string;
+  }) => void;
   readonly onError?: (err: unknown) => void;
 }
 
 function json(status: number, body: unknown, extra: Record<string, string> = {}): RawHttpResponse {
   return {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extra,
+    },
     body: new TextEncoder().encode(JSON.stringify(body)),
   };
 }
@@ -208,12 +224,22 @@ function json(status: number, body: unknown, extra: Record<string, string> = {})
 const unavailable = (detail: string): RawHttpResponse =>
   json(
     503,
-    { type: "https://crossengin.io/errors/sso-unavailable", title: "Single sign-on unavailable", status: 503, detail },
+    {
+      type: "https://crossengin.io/errors/sso-unavailable",
+      title: "Single sign-on unavailable",
+      status: 503,
+      detail,
+    },
     { "retry-after": "5" },
   );
 
 const malformed = (detail: string): RawHttpResponse =>
-  json(400, { type: "https://crossengin.io/errors/malformed-request", title: "Malformed request", status: 400, detail });
+  json(400, {
+    type: "https://crossengin.io/errors/malformed-request",
+    title: "Malformed request",
+    status: 400,
+    detail,
+  });
 
 const methodNotAllowed = (path: string, method: string): RawHttpResponse =>
   json(405, {
@@ -241,7 +267,11 @@ type Decision =
   | { readonly ok: true; readonly outcome: SamlSignedIn; readonly idpEntityId: string }
   | { readonly ok: false; readonly refusal: SamlSignInRefusal; readonly detail: string };
 
-const no = (refusal: SamlSignInRefusal, detail: string): Decision => ({ ok: false, refusal, detail });
+const no = (refusal: SamlSignInRefusal, detail: string): Decision => ({
+  ok: false,
+  refusal,
+  detail,
+});
 
 interface AcsBody {
   readonly tenantId: string;
@@ -261,7 +291,11 @@ function readAcsBody(body: Uint8Array | null): AcsBody | null {
     if (typeof tenantId !== "string" || !UUID_RE.test(tenantId)) return null;
     if (typeof relayState !== "string" || !SAML_REQUEST_ID_RE.test(relayState)) return null;
     if (typeof binding !== "string" || !BINDING_RE.test(binding)) return null;
-    if (typeof samlResponse !== "string" || samlResponse.length === 0 || samlResponse.length > SAML_RESPONSE_MAX_BASE64) {
+    if (
+      typeof samlResponse !== "string" ||
+      samlResponse.length === 0 ||
+      samlResponse.length > SAML_RESPONSE_MAX_BASE64
+    ) {
       return null;
     }
     const raw = strictBase64(samlResponse);
@@ -283,7 +317,11 @@ function usableCertificates(provider: SamlProviderRecord, now: Date): X509Certif
       // to store one, and one that expired since is skipped here.
       const notAfter = Date.parse(cert.validTo);
       const notBefore = Date.parse(cert.validFrom);
-      if (Number.isFinite(notAfter) && notAfter > now.getTime() && (!Number.isFinite(notBefore) || notBefore <= now.getTime() + 300_000)) {
+      if (
+        Number.isFinite(notAfter) &&
+        notAfter > now.getTime() &&
+        (!Number.isFinite(notBefore) || notBefore <= now.getTime() + 300_000)
+      ) {
         out.push(cert);
       }
     } catch {
@@ -296,7 +334,8 @@ function usableCertificates(provider: SamlProviderRecord, now: Date): X509Certif
 async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Decision> {
   const tenant = await ctx.resolveTenant(body.tenantId);
   if (tenant === null) return no("tenant_unknown", `tenant ${body.tenantId} does not exist`);
-  if (ctx.tenantBlocksAccess(tenant.status)) return no("tenant_blocks_access", `tenant ${tenant.tenantId} is ${tenant.status}`);
+  if (ctx.tenantBlocksAccess(tenant.status))
+    return no("tenant_blocks_access", `tenant ${tenant.tenantId} is ${tenant.status}`);
   const provider = await ctx.providers.get(tenant.tenantId);
   if (provider === null || !provider.enabled) {
     return no("provider_absent", `tenant ${tenant.tenantId} has no enabled SAML identity provider`);
@@ -304,18 +343,35 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
 
   const now = ctx.clock();
   const issued = await ctx.providers.issuedRequest(tenant.tenantId, body.relayState);
-  if (issued === null) return no("request_unknown", `no request ${body.relayState} was issued for tenant ${tenant.tenantId}`);
-  if (issued.consumedAt !== null) return no("request_used", `request ${body.relayState} was already answered`);
-  if (Date.parse(issued.expiresAt) <= now.getTime()) return no("request_expired", `request ${body.relayState} expired`);
+  if (issued === null)
+    return no(
+      "request_unknown",
+      `no request ${body.relayState} was issued for tenant ${tenant.tenantId}`,
+    );
+  if (issued.consumedAt !== null)
+    return no("request_used", `request ${body.relayState} was already answered`);
+  if (Date.parse(issued.expiresAt) <= now.getTime())
+    return no("request_expired", `request ${body.relayState} expired`);
   if (bindingHashOf(body.binding) !== issued.bindingHash) {
-    return no("binding_mismatch", "the browser binding is not the one this sign-in was started with");
+    return no(
+      "binding_mismatch",
+      "the browser binding is not the one this sign-in was started with",
+    );
   }
-  if (samlProviderFingerprint(provider.idpEntityId, provider.ssoUrl) !== issued.providerFingerprint) {
-    return no("provider_changed", `tenant ${tenant.tenantId}'s identity provider changed after this sign-in started`);
+  if (
+    samlProviderFingerprint(provider.idpEntityId, provider.ssoUrl) !== issued.providerFingerprint
+  ) {
+    return no(
+      "provider_changed",
+      `tenant ${tenant.tenantId}'s identity provider changed after this sign-in started`,
+    );
   }
   const certificates = usableCertificates(provider, now);
   if (certificates.length === 0) {
-    return no("certificate_unusable", `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`);
+    return no(
+      "certificate_unusable",
+      `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`,
+    );
   }
 
   const decryptionKeys = decryptionKeysOf(ctx, provider);
@@ -346,11 +402,19 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
   if (email === null) return no("email_absent", "the assertion carries no address");
   const domain = email.slice(email.lastIndexOf("@") + 1);
   if (!provider.allowedEmailDomains.includes(domain)) {
-    return no("email_domain_not_allowed", `domain ${domain} is not in tenant ${tenant.tenantId}'s allowed domains`);
+    return no(
+      "email_domain_not_allowed",
+      `domain ${domain} is not in tenant ${tenant.tenantId}'s allowed domains`,
+    );
   }
 
-  const linkedUserId = await ctx.providers.linkedUser(tenant.tenantId, provider.idpEntityId, verified.nameId);
-  const user = linkedUserId !== null ? await ctx.findUserById(linkedUserId) : await ctx.findUserByEmail(email);
+  const linkedUserId = await ctx.providers.linkedUser(
+    tenant.tenantId,
+    provider.idpEntityId,
+    verified.nameId,
+  );
+  const user =
+    linkedUserId !== null ? await ctx.findUserById(linkedUserId) : await ctx.findUserByEmail(email);
   if (user === null) {
     return no(
       "user_unknown",
@@ -359,21 +423,32 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
         : `no user holds the asserted address at domain ${domain}; nobody is provisioned by a sign-in`,
     );
   }
-  if (user.status !== "active") return no("user_not_active", `user ${user.userId} is ${user.status}`);
+  if (user.status !== "active")
+    return no("user_not_active", `user ${user.userId} is ${user.status}`);
   const roles = await ctx.roleFor(tenant.tenantId, user.userId);
   if (roles === null || roles.primaryRole === "") {
-    return no("no_active_membership", `user ${user.userId} has no active membership in tenant ${tenant.tenantId}`);
+    return no(
+      "no_active_membership",
+      `user ${user.userId} has no active membership in tenant ${tenant.tenantId}`,
+    );
   }
-  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find((r) => !roleNameIsScopeSafe(r));
+  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find(
+    (r) => !roleNameIsScopeSafe(r),
+  );
   if (unusable !== undefined) {
-    return no("membership_role_unusable", `user ${user.userId}'s membership names role ${JSON.stringify(unusable)}`);
+    return no(
+      "membership_role_unusable",
+      `user ${user.userId}'s membership names role ${JSON.stringify(unusable)}`,
+    );
   }
   // A tenant-configured identity provider vouches only for tenant authority (ADR-0589). Checked on
   // every sign-in, a linked NameID included: whoever controls the provider can assert the NameID a
   // member linked earlier as easily as their address. Refused rather than stripped, because a session
   // quietly missing roles the membership grants would look like a broken grant; the person signs in
   // with their password for platform work.
-  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) => ctx.platformAuthorityRoles.has(r));
+  const platformRoles = [roles.primaryRole, ...roles.secondaryRoles].filter((r) =>
+    ctx.platformAuthorityRoles.has(r),
+  );
   if (platformRoles.length > 0) {
     return no(
       "platform_authority_not_federated",
@@ -383,7 +458,12 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
   }
   // Enrolled last, once everything else admitted the person (ADR-0490's ordering).
   if (linkedUserId === null) {
-    const link = await ctx.providers.linkSubject(tenant.tenantId, provider.idpEntityId, verified.nameId, user.userId);
+    const link = await ctx.providers.linkSubject(
+      tenant.tenantId,
+      provider.idpEntityId,
+      verified.nameId,
+      user.userId,
+    );
     if (link.kind === "user_linked_elsewhere") {
       return no(
         "subject_conflict",
@@ -409,7 +489,14 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
   return {
     ok: true,
     idpEntityId: provider.idpEntityId,
-    outcome: { ok: true, userId: user.userId, tenantId: tenant.tenantId, roles, rehash: null, sessionEpoch: user.sessionEpoch },
+    outcome: {
+      ok: true,
+      userId: user.userId,
+      tenantId: tenant.tenantId,
+      roles,
+      rehash: null,
+      sessionEpoch: user.sessionEpoch,
+    },
   };
 }
 
@@ -421,7 +508,9 @@ async function decideAcs(ctx: SamlLoginRouteContext, body: AcsBody): Promise<Dec
 function decryptionKeysOf(ctx: SamlLoginRouteContext, provider: SamlProviderRecord): KeyObject[] {
   const keys = provider.spKeys;
   if (keys === null || ctx.keySealing === null) return [];
-  const sealed = [keys.spEncryptionKeySealed, keys.spPreviousEncryptionKeySealed].filter((k): k is string => k !== null);
+  const sealed = [keys.spEncryptionKeySealed, keys.spPreviousEncryptionKeySealed].filter(
+    (k): k is string => k !== null,
+  );
   const out: KeyObject[] = [];
   for (const value of sealed) {
     try {
@@ -435,7 +524,9 @@ function decryptionKeysOf(ctx: SamlLoginRouteContext, provider: SamlProviderReco
 }
 
 async function start(ctx: SamlLoginRouteContext, raw: RawHttpRequest): Promise<RawHttpResponse> {
-  const query = new URLSearchParams(raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "");
+  const query = new URLSearchParams(
+    raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "",
+  );
   const tenantRef = query.get("tenant") ?? "";
   const bindingHash = query.get("binding_hash") ?? "";
   if (tenantRef.trim() === "" || tenantRef.length > 200 || !BINDING_HASH_RE.test(bindingHash)) {
@@ -445,8 +536,11 @@ async function start(ctx: SamlLoginRouteContext, raw: RawHttpRequest): Promise<R
     const tenant = await ctx.resolveTenant(tenantRef);
     // One answer for an unknown tenant, a blocked one and one with no enabled provider.
     const provider =
-      tenant === null || ctx.tenantBlocksAccess(tenant.status) ? null : await ctx.providers.get(tenant.tenantId);
-    if (tenant === null || provider === null || !provider.enabled) return json(404, SAML_NOT_AVAILABLE_PROBLEM);
+      tenant === null || ctx.tenantBlocksAccess(tenant.status)
+        ? null
+        : await ctx.providers.get(tenant.tenantId);
+    if (tenant === null || provider === null || !provider.enabled)
+      return json(404, SAML_NOT_AVAILABLE_PROBLEM);
     const now = ctx.clock();
     const requestId = (ctx.newRequestId ?? newSamlRequestId)();
     const expiresAt = new Date(now.getTime() + SAML_REQUEST_TTL_SECONDS * 1000);
@@ -465,7 +559,11 @@ async function start(ctx: SamlLoginRouteContext, raw: RawHttpRequest): Promise<R
       idpSsoUrl: provider.ssoUrl,
       relayState: requestId,
     });
-    return json(200, { redirectUrl, tenantId: tenant.tenantId, expiresAt: expiresAt.toISOString() });
+    return json(200, {
+      redirectUrl,
+      tenantId: tenant.tenantId,
+      expiresAt: expiresAt.toISOString(),
+    });
   } catch (err) {
     ctx.onError?.(err);
     return unavailable("SAML single sign-on could not be started. Retry shortly.");
@@ -479,7 +577,8 @@ async function metadata(ctx: SamlLoginRouteContext, path: string): Promise<RawHt
     const tenant = await ctx.resolveTenant(tenantId);
     // Served for any tenant that exists and is not deleted, provider or not: an administrator imports
     // the SP into their identity provider before they can upload that provider's metadata here.
-    if (tenant === null || ctx.tenantBlocksAccess(tenant.status)) return json(404, SAML_NOT_AVAILABLE_PROBLEM);
+    if (tenant === null || ctx.tenantBlocksAccess(tenant.status))
+      return json(404, SAML_NOT_AVAILABLE_PROBLEM);
     const provider = await ctx.providers.get(tenant.tenantId);
     const keys = provider?.spKeys ?? null;
     const xml = buildSamlSpMetadata({
@@ -489,13 +588,21 @@ async function metadata(ctx: SamlLoginRouteContext, path: string): Promise<RawHt
       encryptionCertificates:
         keys === null
           ? []
-          : [keys.spEncryptionCertificate, ...(keys.spPreviousEncryptionCertificate === null ? [] : [keys.spPreviousEncryptionCertificate])],
+          : [
+              keys.spEncryptionCertificate,
+              ...(keys.spPreviousEncryptionCertificate === null
+                ? []
+                : [keys.spPreviousEncryptionCertificate]),
+            ],
       // Logout is offered only where this server can sign its answer: keys, and the secret to open them.
       sloUrl: keys !== null && ctx.keySealing !== null ? ctx.sp.sloUrlFor(tenant.tenantId) : null,
     });
     return {
       status: 200,
-      headers: { "content-type": "application/samlmetadata+xml; charset=utf-8", "cache-control": "public, max-age=300" },
+      headers: {
+        "content-type": "application/samlmetadata+xml; charset=utf-8",
+        "cache-control": "public, max-age=300",
+      },
       body: new TextEncoder().encode(xml),
     };
   } catch (err) {
@@ -506,10 +613,23 @@ async function metadata(ctx: SamlLoginRouteContext, path: string): Promise<RawHt
 
 type LogoutDecision =
   | { readonly ok: true; readonly body: Record<string, unknown> }
-  | { readonly ok: false; readonly status: 401 | 404; readonly refusal: SamlLogoutRouteRefusal; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly status: 401 | 404;
+      readonly refusal: SamlLogoutRouteRefusal;
+      readonly detail: string;
+    };
 
-async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQuery: string): Promise<LogoutDecision> {
-  const refused = (refusal: SamlLogoutRouteRefusal, detail: string, status: 401 | 404 = 401): LogoutDecision => ({
+async function decideLogout(
+  ctx: SamlLoginRouteContext,
+  tenantId: string,
+  rawQuery: string,
+): Promise<LogoutDecision> {
+  const refused = (
+    refusal: SamlLogoutRouteRefusal,
+    detail: string,
+    status: 401 | 404 = 401,
+  ): LogoutDecision => ({
     ok: false,
     status,
     refusal,
@@ -532,7 +652,10 @@ async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQue
   if (!read.ok) return refused("message_refused", `${read.refusal}: ${read.detail}`);
   const certificates = usableCertificates(provider, now);
   if (certificates.length === 0) {
-    return refused("certificate_unusable", `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`);
+    return refused(
+      "certificate_unusable",
+      `every signing certificate configured for tenant ${tenant.tenantId} has expired or does not parse`,
+    );
   }
   const signature = verifyRedirectSignature(read.message, certificates);
   if (!signature.ok) return refused("message_refused", `${signature.refusal}: ${signature.detail}`);
@@ -545,17 +668,36 @@ async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQue
   };
 
   if (read.message.parameter === "SAMLResponse") {
-    const response = readSamlLogoutResponse(read.message.xml, { ...expected, inResponseToPattern: SAML_REQUEST_ID_RE });
+    const response = readSamlLogoutResponse(read.message.xml, {
+      ...expected,
+      inResponseToPattern: SAML_REQUEST_ID_RE,
+    });
     if (!response.ok) return refused("message_refused", `${response.refusal}: ${response.detail}`);
-    return { ok: true, body: { kind: "logout_response", completed: response.success, statusCode: response.statusCode } };
+    return {
+      ok: true,
+      body: {
+        kind: "logout_response",
+        completed: response.success,
+        statusCode: response.statusCode,
+      },
+    };
   }
 
   const request = readSamlLogoutRequest(read.message.xml, expected);
   if (!request.ok) return refused("message_refused", `${request.refusal}: ${request.detail}`);
   // Opened before anything is ended, so an unopenable key cannot leave sessions ended with no answer
   // the identity provider would recognise; it surfaces as unavailable (`SamlSpKeyUnopenable` thrown).
-  const signingKey = openSpPrivateKey(ctx.keySealing, tenant.tenantId, "signing", keys.spSigningKeySealed);
-  const userId = await ctx.providers.linkedUser(tenant.tenantId, provider.idpEntityId, request.nameId);
+  const signingKey = openSpPrivateKey(
+    ctx.keySealing,
+    tenant.tenantId,
+    "signing",
+    keys.spSigningKeySealed,
+  );
+  const userId = await ctx.providers.linkedUser(
+    tenant.tenantId,
+    provider.idpEntityId,
+    request.nameId,
+  );
   let sessionsEnded = false;
   if (userId !== null) {
     // Every session the person holds ends (`session_epoch`), not only this tenant's or this
@@ -563,7 +705,12 @@ async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQue
     sessionsEnded = await ctx.endSessions(userId);
     if (sessionsEnded && ctx.audit !== null) {
       try {
-        await ctx.audit.loggedOut({ userId, tenantId: tenant.tenantId, idpEntityId: provider.idpEntityId, initiatedBy: "identity_provider" });
+        await ctx.audit.loggedOut({
+          userId,
+          tenantId: tenant.tenantId,
+          idpEntityId: provider.idpEntityId,
+          initiatedBy: "identity_provider",
+        });
       } catch (err) {
         // The sessions have ended; a lost record must not turn that into a failure (the logout route's rule).
         ctx.onError?.(err);
@@ -590,7 +737,11 @@ async function decideLogout(ctx: SamlLoginRouteContext, tenantId: string, rawQue
   return { ok: true, body: { kind: "logout_request", redirectUrl, sessionsEnded } };
 }
 
-async function slo(ctx: SamlLoginRouteContext, raw: RawHttpRequest, path: string): Promise<RawHttpResponse> {
+async function slo(
+  ctx: SamlLoginRouteContext,
+  raw: RawHttpRequest,
+  path: string,
+): Promise<RawHttpResponse> {
   const tenantId = path.slice(SAML_SLO_PATH_PREFIX.length);
   if (!UUID_RE.test(tenantId)) return json(404, SAML_NOT_AVAILABLE_PROBLEM);
   const rawQuery = raw.url.includes("?") ? raw.url.slice(raw.url.indexOf("?") + 1) : "";
@@ -603,7 +754,10 @@ async function slo(ctx: SamlLoginRouteContext, raw: RawHttpRequest, path: string
   }
   if (!decision.ok) {
     ctx.onLogoutRefusal?.({ refusal: decision.refusal, detail: decision.detail });
-    return json(decision.status, decision.status === 404 ? SAML_NOT_AVAILABLE_PROBLEM : SAML_SIGNIN_REFUSED_PROBLEM);
+    return json(
+      decision.status,
+      decision.status === 404 ? SAML_NOT_AVAILABLE_PROBLEM : SAML_SIGNIN_REFUSED_PROBLEM,
+    );
   }
   return json(200, decision.body);
 }
@@ -615,7 +769,8 @@ export function buildSamlLoginInterceptor(
   return async (raw, body) => {
     const path = pathOf(raw.url);
     const method = raw.method.toUpperCase();
-    if (path === SAML_START_PATH) return method === "GET" ? start(ctx, raw) : methodNotAllowed(path, "GET");
+    if (path === SAML_START_PATH)
+      return method === "GET" ? start(ctx, raw) : methodNotAllowed(path, "GET");
     if (path.startsWith(SAML_METADATA_PATH_PREFIX)) {
       return method === "GET" ? metadata(ctx, path) : methodNotAllowed(path, "GET");
     }
@@ -627,7 +782,9 @@ export function buildSamlLoginInterceptor(
     const parsed = readAcsBody(body);
     if (parsed === null) {
       ctx.onRefusal?.({ refusal: "malformed_request", detail: "ACS body did not parse" });
-      return malformed(`${SAML_ACS_PATH} expects {tenantId, samlResponse (base64), relayState, binding}`);
+      return malformed(
+        `${SAML_ACS_PATH} expects {tenantId, samlResponse (base64), relayState, binding}`,
+      );
     }
     let decision: Decision;
     try {

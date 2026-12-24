@@ -37,8 +37,14 @@ import { CliUsageError } from "./cli.js";
 import { readFlagJsonFile } from "./flag-json-file.js";
 
 export interface StripeCatalogClient {
-  retrieveProduct(id: string): Promise<{ readonly id: string; readonly name: string | null } | null>;
-  createProduct(input: { readonly id: string; readonly name: string; readonly metadata?: Readonly<Record<string, string>> }): Promise<void>;
+  retrieveProduct(
+    id: string,
+  ): Promise<{ readonly id: string; readonly name: string | null } | null>;
+  createProduct(input: {
+    readonly id: string;
+    readonly name: string;
+    readonly metadata?: Readonly<Record<string, string>>;
+  }): Promise<void>;
   listPricesByLookupKeys(keys: readonly string[]): Promise<readonly StripePriceSummary[]>;
   createPrice(input: {
     readonly productId: string;
@@ -53,7 +59,10 @@ export interface StripeCatalogClient {
   retrieveCoupon(id: string): Promise<StripeCouponSummary | null>;
   createCoupon(input: CreateCouponInput): Promise<void>;
   listMeters(): Promise<readonly StripeMeterSummary[]>;
-  createMeter(input: { readonly displayName: string; readonly eventName: string }): Promise<StripeMeterSummary>;
+  createMeter(input: {
+    readonly displayName: string;
+    readonly eventName: string;
+  }): Promise<StripeMeterSummary>;
 }
 
 export const CATALOG_ACTION_STATES = ["exists", "created", "would_create", "mismatch"] as const;
@@ -89,12 +98,17 @@ export async function setUpStripeCatalog(
     actions.push(a);
   };
 
-  const products: { id: string; name: string; metadata: Record<string, string> }[] = catalog.modules.map((m) => ({
-    id: catalog.productId(m.id),
-    name: m.name,
-    metadata: { crossengin_module: m.id },
-  }));
-  products.push({ id: catalog.aiOverageProductId(), name: "AI use past the allowance", metadata: { crossengin_kind: "ai_overage" } });
+  const products: { id: string; name: string; metadata: Record<string, string> }[] =
+    catalog.modules.map((m) => ({
+      id: catalog.productId(m.id),
+      name: m.name,
+      metadata: { crossengin_module: m.id },
+    }));
+  products.push({
+    id: catalog.aiOverageProductId(),
+    name: "AI use past the allowance",
+    metadata: { crossengin_kind: "ai_overage" },
+  });
   for (const p of products) {
     if ((await client.retrieveProduct(p.id)) !== null) {
       add({ kind: "product", key: p.id, state: "exists", detail: null });
@@ -107,11 +121,17 @@ export async function setUpStripeCatalog(
   }
 
   const meters = await client.listMeters();
-  let meterId: string | null = meters.find((m) => m.eventName === AI_OVERAGE_METER_EVENT_NAME)?.id ?? null;
+  let meterId: string | null =
+    meters.find((m) => m.eventName === AI_OVERAGE_METER_EVENT_NAME)?.id ?? null;
   if (meterId !== null) {
     add({ kind: "meter", key: AI_OVERAGE_METER_EVENT_NAME, state: "exists", detail: meterId });
   } else if (opts.apply) {
-    meterId = (await client.createMeter({ displayName: "AI use past the allowance (cents)", eventName: AI_OVERAGE_METER_EVENT_NAME })).id;
+    meterId = (
+      await client.createMeter({
+        displayName: "AI use past the allowance (cents)",
+        eventName: AI_OVERAGE_METER_EVENT_NAME,
+      })
+    ).id;
     add({ kind: "meter", key: AI_OVERAGE_METER_EVENT_NAME, state: "created", detail: meterId });
   } else {
     add({ kind: "meter", key: AI_OVERAGE_METER_EVENT_NAME, state: "would_create", detail: null });
@@ -168,19 +188,33 @@ export async function setUpStripeCatalog(
     const found = existing.get(w.lookupKey);
     if (found !== undefined) {
       const differences: string[] = [];
-      if (found.unitAmount !== w.unitAmount) differences.push(`amount ${String(found.unitAmount)} ≠ ${w.unitAmount.toString()}`);
-      if (found.currency !== STRIPE_CATALOG_CURRENCY) differences.push(`currency ${String(found.currency)}`);
-      if (found.recurringInterval !== w.interval) differences.push(`interval ${String(found.recurringInterval)}`);
-      if ((found.usageType === "metered") !== w.metered) differences.push(`usage ${String(found.usageType)}`);
+      if (found.unitAmount !== w.unitAmount)
+        differences.push(`amount ${String(found.unitAmount)} ≠ ${w.unitAmount.toString()}`);
+      if (found.currency !== STRIPE_CATALOG_CURRENCY)
+        differences.push(`currency ${String(found.currency)}`);
+      if (found.recurringInterval !== w.interval)
+        differences.push(`interval ${String(found.recurringInterval)}`);
+      if ((found.usageType === "metered") !== w.metered)
+        differences.push(`usage ${String(found.usageType)}`);
       add(
         differences.length === 0
           ? { kind: "price", key: w.lookupKey, state: "exists", detail: found.id }
-          : { kind: "price", key: w.lookupKey, state: "mismatch", detail: `${found.id}: ${differences.join(", ")}` },
+          : {
+              kind: "price",
+              key: w.lookupKey,
+              state: "mismatch",
+              detail: `${found.id}: ${differences.join(", ")}`,
+            },
       );
       continue;
     }
     if (!opts.apply || (w.metered && meterId === null)) {
-      add({ kind: "price", key: w.lookupKey, state: "would_create", detail: `${w.unitAmount.toString()} cents per ${w.interval}` });
+      add({
+        kind: "price",
+        key: w.lookupKey,
+        state: "would_create",
+        detail: `${w.unitAmount.toString()} cents per ${w.interval}`,
+      });
       continue;
     }
     const created = await client.createPrice({
@@ -212,13 +246,20 @@ export async function setUpStripeCatalog(
         name: coupon.name,
         percentOff: coupon.percentOff,
         duration: coupon.duration,
-        ...(coupon.durationInMonths !== undefined ? { durationInMonths: coupon.durationInMonths } : {}),
+        ...(coupon.durationInMonths !== undefined
+          ? { durationInMonths: coupon.durationInMonths }
+          : {}),
         ...(products !== null ? { appliesToProducts: products } : {}),
         ...(Object.keys(coupon.metadata).length > 0 ? { metadata: coupon.metadata } : {}),
       });
       add({ kind: "coupon", key: coupon.id, state: "created", detail: null });
     } else {
-      add({ kind: "coupon", key: coupon.id, state: "would_create", detail: describeCoupon(coupon, products) });
+      add({
+        kind: "coupon",
+        key: coupon.id,
+        state: "would_create",
+        detail: describeCoupon(coupon, products),
+      });
     }
   }
 
@@ -228,7 +269,9 @@ export async function setUpStripeCatalog(
 /** What a coupon gives, as the plan prints it: `100% off, once, on crossengin_crm_pharma`. */
 function describeCoupon(coupon: CatalogCoupon, products: readonly string[] | null): string {
   const duration =
-    coupon.duration === "repeating" ? `for ${String(coupon.durationInMonths)} months` : coupon.duration;
+    coupon.duration === "repeating"
+      ? `for ${String(coupon.durationInMonths)} months`
+      : coupon.duration;
   return `${coupon.percentOff.toString()}% off, ${duration}${products === null ? "" : `, on ${products.join(" ")}`}`;
 }
 
@@ -251,7 +294,8 @@ export function couponDifferences(
   if (found.percentOff !== coupon.percentOff) {
     differences.push(`percent off ${String(found.percentOff)} ≠ ${coupon.percentOff.toString()}`);
   }
-  if (found.duration !== coupon.duration) differences.push(`duration ${String(found.duration)} ≠ ${coupon.duration}`);
+  if (found.duration !== coupon.duration)
+    differences.push(`duration ${String(found.duration)} ≠ ${coupon.duration}`);
   const months = coupon.durationInMonths ?? null;
   if (found.durationInMonths !== months) {
     differences.push(`duration in months ${String(found.durationInMonths)} ≠ ${String(months)}`);
@@ -262,12 +306,15 @@ export function couponDifferences(
       : found.appliesToProducts.length === products.length &&
         [...found.appliesToProducts].sort().join(" ") === [...products].sort().join(" ");
   if (!sameProducts) {
-    const shown = (p: readonly string[] | null): string => (p === null ? "every product" : p.join(" "));
+    const shown = (p: readonly string[] | null): string =>
+      p === null ? "every product" : p.join(" ");
     differences.push(`applies to ${shown(found.appliesToProducts)} ≠ ${shown(products)}`);
   }
   for (const [key, value] of Object.entries(coupon.metadata)) {
     if (found.metadata[key] !== value) {
-      differences.push(`metadata ${key} ${JSON.stringify(found.metadata[key] ?? null)} ≠ ${JSON.stringify(value)}`);
+      differences.push(
+        `metadata ${key} ${JSON.stringify(found.metadata[key] ?? null)} ≠ ${JSON.stringify(value)}`,
+      );
     }
   }
   return differences;
@@ -278,9 +325,16 @@ export function formatCatalogSetupReport(report: CatalogSetupReport): string {
   for (const a of report.actions) counts.set(a.state, (counts.get(a.state) ?? 0) + 1);
   const lines = report.actions
     .filter((a) => a.state !== "exists")
-    .map((a) => `  ${a.state.padEnd(12)} ${a.kind.padEnd(7)} ${a.key}${a.detail !== null ? `  (${a.detail})` : ""}`);
-  const summary = CATALOG_ACTION_STATES.map((s) => `${(counts.get(s) ?? 0).toString()} ${s}`).join(", ");
-  const head = report.applied ? "stripe-catalog --apply" : "stripe-catalog (plan only; pass --apply to create)";
+    .map(
+      (a) =>
+        `  ${a.state.padEnd(12)} ${a.kind.padEnd(7)} ${a.key}${a.detail !== null ? `  (${a.detail})` : ""}`,
+    );
+  const summary = CATALOG_ACTION_STATES.map((s) => `${(counts.get(s) ?? 0).toString()} ${s}`).join(
+    ", ",
+  );
+  const head = report.applied
+    ? "stripe-catalog --apply"
+    : "stripe-catalog (plan only; pass --apply to create)";
   const tail = report.ok
     ? ""
     : "\nA mismatched object was left alone: a Stripe price's amount and a coupon's terms cannot be changed. Archive the price and run again, delete the coupon or give the catalog's coupon a new id, or keep it deliberately.";
@@ -305,7 +359,8 @@ export function parseStripeCatalogArgs(argv: readonly string[]): StripeCatalogCo
     else if (arg === "--apply") apply = true;
     else if (arg === "--plan-catalog") {
       const v = argv[i + 1];
-      if (v === undefined || v.startsWith("--")) throw new CliUsageError("--plan-catalog requires a file");
+      if (v === undefined || v.startsWith("--"))
+        throw new CliUsageError("--plan-catalog requires a file");
       planCatalogFile = v;
       i += 1;
     } else if (arg === "--format") {
@@ -341,10 +396,15 @@ export function resolveStripeCatalogKey(env: Readonly<Record<string, string | un
   const a = env["STRIPE_API_KEY"]?.trim() ?? "";
   const b = env["STRIPE_SECRET_KEY"]?.trim() ?? "";
   if (a !== "" && b !== "" && a !== b) {
-    throw new CliUsageError("STRIPE_API_KEY and STRIPE_SECRET_KEY are both set and differ; set one");
+    throw new CliUsageError(
+      "STRIPE_API_KEY and STRIPE_SECRET_KEY are both set and differ; set one",
+    );
   }
   const key = a !== "" ? a : b;
-  if (key === "") throw new CliUsageError("stripe-catalog needs STRIPE_API_KEY (or STRIPE_SECRET_KEY) in the environment");
+  if (key === "")
+    throw new CliUsageError(
+      "stripe-catalog needs STRIPE_API_KEY (or STRIPE_SECRET_KEY) in the environment",
+    );
   return key;
 }
 
@@ -361,7 +421,8 @@ export function resolveStripeApiBaseUrl(raw: string | undefined): string | null 
   } catch {
     throw new Error(`STRIPE_API_BASE_URL is not a URL: ${raw}`);
   }
-  const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
+  const loopback =
+    url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
   if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
     throw new Error("STRIPE_API_BASE_URL must be https, or http on a loopback host");
   }
@@ -381,7 +442,10 @@ export interface StripeCatalogCommandIo {
  * catalog, set up. Exit 0 when every object matches, 1 on a mismatch or a Stripe failure, 2 on a
  * usage error. The key is never printed.
  */
-export async function runStripeCatalogCommand(argv: readonly string[], io: StripeCatalogCommandIo): Promise<number> {
+export async function runStripeCatalogCommand(
+  argv: readonly string[],
+  io: StripeCatalogCommandIo,
+): Promise<number> {
   let options: StripeCatalogCommandOptions;
   let apiKey: string;
   let baseUrl: string | null;
@@ -402,7 +466,8 @@ export async function runStripeCatalogCommand(argv: readonly string[], io: Strip
   }
   const catalog =
     options.planCatalogFile !== null
-      ? (buildPlanCatalog(await readFlagJsonFile("--plan-catalog", options.planCatalogFile)).modules ?? ACCEPTED_MODULE_CATALOG)
+      ? (buildPlanCatalog(await readFlagJsonFile("--plan-catalog", options.planCatalogFile))
+          .modules ?? ACCEPTED_MODULE_CATALOG)
       : ACCEPTED_MODULE_CATALOG;
   const client = new StripeClient({
     apiKey,
@@ -416,6 +481,10 @@ export async function runStripeCatalogCommand(argv: readonly string[], io: Strip
     io.stderr(`stripe-catalog: ${err instanceof Error ? err.message : String(err)}\n`);
     return 1;
   }
-  io.stdout(options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatCatalogSetupReport(report));
+  io.stdout(
+    options.format === "json"
+      ? `${JSON.stringify(report, null, 2)}\n`
+      : formatCatalogSetupReport(report),
+  );
   return report.ok ? 0 : 1;
 }

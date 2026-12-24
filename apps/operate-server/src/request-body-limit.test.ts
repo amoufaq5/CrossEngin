@@ -106,7 +106,17 @@ describe("parseRequestBodyLimit", () => {
   });
 
   it("refuses shapes that are not a size", () => {
-    for (const raw of ["", "none", "unlimited", "-1", "10 mb", "1.5mb", "10tb", "1e9", "Infinity"]) {
+    for (const raw of [
+      "",
+      "none",
+      "unlimited",
+      "-1",
+      "10 mb",
+      "1.5mb",
+      "10tb",
+      "1e9",
+      "Infinity",
+    ]) {
       expect(parseRequestBodyLimit(raw).ok, raw).toBe(false);
     }
   });
@@ -208,9 +218,9 @@ describe("routeBodyLimitFor", () => {
     expect(routeBodyLimitFor("/v1/platform/deletion-requests/abc", overrides, D)).toBe(200);
     expect(routeBodyLimitFor("/v1/platform/tenants", overrides, D)).toBe(100);
     // Order of declaration must not matter, or the behaviour would depend on argv order.
-    expect(routeBodyLimitFor("/v1/platform/deletion-requests/abc", [...overrides].reverse(), D)).toBe(
-      200,
-    );
+    expect(
+      routeBodyLimitFor("/v1/platform/deletion-requests/abc", [...overrides].reverse(), D),
+    ).toBe(200);
   });
 
   it("cuts the query before matching, so a limit cannot be changed by appending one", () => {

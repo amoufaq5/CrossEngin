@@ -61,7 +61,10 @@ export function decodedBase64Length(base64: string): number {
 }
 
 /** Whether the content's leading bytes are the signature its declared media type starts with. */
-export function attachmentContentMatches(mediaType: AttachmentMediaType, dataBase64: string): boolean {
+export function attachmentContentMatches(
+  mediaType: AttachmentMediaType,
+  dataBase64: string,
+): boolean {
   const signature = MEDIA_SIGNATURES[mediaType];
   const head = leadingBytes(dataBase64, signature.length);
   return head.length === signature.length && signature.every((b, i) => head[i] === b);
@@ -173,11 +176,19 @@ export function assertAttachmentsAccepted(
 ): void {
   if (attachments === undefined || attachments.length === 0) return;
   if (role !== "user") {
-    throw new AttachmentNotAccepted(provider, null, `an attachment rides on a user message, not a ${role} one`);
+    throw new AttachmentNotAccepted(
+      provider,
+      null,
+      `an attachment rides on a user message, not a ${role} one`,
+    );
   }
   const refused = attachmentRefusal(support, attachments);
   if (refused !== null) {
-    throw new AttachmentNotAccepted(provider, refused.mediaType, `${refused.mediaType} is not accepted: ${refused.reason}`);
+    throw new AttachmentNotAccepted(
+      provider,
+      refused.mediaType,
+      `${refused.mediaType} is not accepted: ${refused.reason}`,
+    );
   }
 }
 
@@ -207,7 +218,10 @@ export function attachmentInputTokenBound(
   for (const att of attachments) {
     const acceptance = support[att.mediaType];
     if (!acceptance.accepted) {
-      return { kind: "unbounded", reason: `${att.mediaType} is not accepted: ${acceptance.reason}` };
+      return {
+        kind: "unbounded",
+        reason: `${att.mediaType} is not accepted: ${acceptance.reason}`,
+      };
     }
     if (acceptance.inputTokenBound === "context_window") {
       windowed = true;
@@ -219,7 +233,8 @@ export function attachmentInputTokenBound(
     if (maxContextTokens === undefined) {
       return {
         kind: "unbounded",
-        reason: "an attachment's input can be bounded only by the model's context window, which this provider does not declare",
+        reason:
+          "an attachment's input can be bounded only by the model's context window, which this provider does not declare",
       };
     }
     // Once: the whole request's input cannot exceed one window however many such attachments it has.

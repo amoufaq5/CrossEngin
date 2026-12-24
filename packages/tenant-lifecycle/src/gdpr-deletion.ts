@@ -130,10 +130,9 @@ export const ARTICLE_12_ANSWER_INSTANT: Readonly<
  * joins only if somebody remembers, which is how `submitted` and `deferred` came to be read by no
  * query in the workspace.
  */
-export const UNANSWERED_DELETION_REQUEST_STATUSES: readonly DeletionRequestStatus[] =
-  Object.freeze(
-    DELETION_REQUEST_STATUSES.filter((s) => ARTICLE_12_ANSWER_INSTANT[s] === "unanswered"),
-  );
+export const UNANSWERED_DELETION_REQUEST_STATUSES: readonly DeletionRequestStatus[] = Object.freeze(
+  DELETION_REQUEST_STATUSES.filter((s) => ARTICLE_12_ANSWER_INSTANT[s] === "unanswered"),
+);
 
 /**
  * Article 12(3)'s outer bound: one month, extendable by two further months.
@@ -269,7 +268,8 @@ export const GdprDeletionRequestSchema = z
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["deadlineExtendedAt"],
-        message: "a deadline extension reason without an extension instant states a reason for nothing",
+        message:
+          "a deadline extension reason without an extension instant states a reason for nothing",
       });
     }
     // An extension recorded before the request arrived is an impossibility rather than an awkward
@@ -286,7 +286,12 @@ export const GdprDeletionRequestSchema = z
         });
       }
     }
-    if (v.status === "verified" || v.status === "in_progress" || v.status === "completed" || v.status === "deferred") {
+    if (
+      v.status === "verified" ||
+      v.status === "in_progress" ||
+      v.status === "completed" ||
+      v.status === "deferred"
+    ) {
       if (v.verifiedAt === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -507,18 +512,12 @@ export function answeredAfterDeadline(request: GdprDeletionRequest): boolean | n
  * why the answer was late. It answers `false` here because such a request **is** answered — that is
  * this function's whole subject — and `answeredAfterDeadline` is what reports the lateness.
  */
-export function isOverdue(
-  request: GdprDeletionRequest,
-  now: Date = new Date(),
-): boolean {
+export function isOverdue(request: GdprDeletionRequest, now: Date = new Date()): boolean {
   if (ARTICLE_12_ANSWER_INSTANT[request.status] !== "unanswered") return false;
   return now.getTime() > new Date(request.deadlineAt).getTime();
 }
 
-export function daysUntilDeadline(
-  request: GdprDeletionRequest,
-  now: Date = new Date(),
-): number {
+export function daysUntilDeadline(request: GdprDeletionRequest, now: Date = new Date()): number {
   const ms = new Date(request.deadlineAt).getTime() - now.getTime();
   return Math.floor(ms / 1000 / 86_400);
 }

@@ -23,7 +23,10 @@ import {
 } from "@crossengin/kernel-pg";
 import type { EntitlementResolver } from "@crossengin/operate-runtime";
 import { LicenseEntitlementResolver } from "@crossengin/operate-runtime";
-import { PostgresEntitlementResolver, setTenantContextWithin } from "@crossengin/operate-runtime-pg";
+import {
+  PostgresEntitlementResolver,
+  setTenantContextWithin,
+} from "@crossengin/operate-runtime-pg";
 import { blocksReads } from "@crossengin/tenant-lifecycle";
 
 import { TENANT_STATUSES } from "./platform-tenants.js";
@@ -36,7 +39,9 @@ export type EntitlementGateSource = (typeof ENTITLEMENT_GATE_SOURCES)[number];
  * construct: it is reported as gating, because it does, and as of unknown policy, because this
  * module cannot see what it answers.
  */
-export function entitlementGateSourceOf(resolver: EntitlementResolver | undefined): EntitlementGateSource {
+export function entitlementGateSourceOf(
+  resolver: EntitlementResolver | undefined,
+): EntitlementGateSource {
   if (resolver === undefined) return "none";
   if (resolver instanceof LicenseEntitlementResolver) return "license";
   if (resolver instanceof PostgresEntitlementResolver) return "stripe_snapshots";
@@ -58,12 +63,13 @@ export interface EntitlementSurveyInput {
  * Whether the source refuses entity requests for some tenant. A total map, so a fifth source is a
  * compile error here rather than a sentence nobody wrote.
  */
-export const ENTITLEMENT_SOURCE_GATES: Readonly<Record<EntitlementGateSource, boolean>> = Object.freeze({
-  none: false,
-  license: true,
-  stripe_snapshots: true,
-  custom: true,
-});
+export const ENTITLEMENT_SOURCE_GATES: Readonly<Record<EntitlementGateSource, boolean>> =
+  Object.freeze({
+    none: false,
+    license: true,
+    stripe_snapshots: true,
+    custom: true,
+  });
 
 const SOURCE_SENTENCE: Readonly<Record<EntitlementGateSource, string>> = Object.freeze({
   none:
@@ -87,7 +93,8 @@ const SOURCE_SENTENCE: Readonly<Record<EntitlementGateSource, string>> = Object.
 /** The `[entitlement]` boot line. Names sources and codes, never a key or a tenant id. */
 export function formatEntitlementSurvey(input: EntitlementSurveyInput): string {
   const head = SOURCE_SENTENCE[input.source];
-  const tail = input.coverage === null ? "" : `. ${formatSubscriptionCoverage(input.coverage, input.source)}`;
+  const tail =
+    input.coverage === null ? "" : `. ${formatSubscriptionCoverage(input.coverage, input.source)}`;
   if (input.source === "license" && input.stripeWebhookMounted) {
     return (
       `${head}. The Stripe webhook is mounted too and still writes snapshots, but they do not gate` +
@@ -158,7 +165,8 @@ interface CatalogRow {
 
 function asCount(value: unknown): number {
   // node-postgres returns count(*) (BIGINT) as a string.
-  const n = typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
+  const n =
+    typeof value === "number" ? value : typeof value === "string" ? Number(value) : Number.NaN;
   if (!Number.isInteger(n) || n < 0) throw new Error(`unreadable count ${JSON.stringify(value)}`);
   return n;
 }
@@ -202,17 +210,27 @@ export async function surveySubscriptionCoverage(
       return { kind: "unknown", reason: `${tenants} or ${subscriptions} does not exist` };
     }
     if (row.can_select_tenants !== true || row.can_select_subscriptions !== true) {
-      return { kind: "unknown", reason: `this role may not SELECT ${tenants} and ${subscriptions}` };
+      return {
+        kind: "unknown",
+        reason: `this role may not SELECT ${tenants} and ${subscriptions}`,
+      };
     }
     // The tenant list must be complete for either route to mean anything, so a confined read of it
     // is `unknown` rather than a count over the tenants this session happens to see.
     const tenantVisibility = await probeSessionPolicyVisibility(conn, schema, "tenants");
-    const subscriptionVisibility = await probeSessionPolicyVisibility(conn, schema, "billing_subscriptions");
+    const subscriptionVisibility = await probeSessionPolicyVisibility(
+      conn,
+      schema,
+      "billing_subscriptions",
+    );
     if (tenantVisibility === null || subscriptionVisibility === null) {
       return { kind: "unknown", reason: "a table vanished between two catalog reads" };
     }
     if (sessionWouldBeConfined(tenantVisibility)) {
-      return { kind: "unknown", reason: `row-level security confines this session's read of ${tenants}` };
+      return {
+        kind: "unknown",
+        reason: `row-level security confines this session's read of ${tenants}`,
+      };
     }
     if (!sessionWouldBeConfined(subscriptionVisibility)) {
       const counted = await conn.query<{ tenants: unknown; without_subscription: unknown }>(
@@ -258,11 +276,18 @@ export async function surveySubscriptionCoverage(
           [tenantId],
         );
         const answer = present.rows[0]?.present;
-        if (typeof answer !== "boolean") throw new Error(`unreadable EXISTS answer ${JSON.stringify(answer)}`);
+        if (typeof answer !== "boolean")
+          throw new Error(`unreadable EXISTS answer ${JSON.stringify(answer)}`);
         if (!answer) without += 1;
       }
     });
-    return { kind: "counted", route: "per_tenant", tenants: examined.length, withoutSubscription: without, unexamined };
+    return {
+      kind: "counted",
+      route: "per_tenant",
+      tenants: examined.length,
+      withoutSubscription: without,
+      unexamined,
+    };
   } catch (err) {
     return { kind: "unknown", reason: message(err) };
   }
@@ -273,7 +298,10 @@ export async function surveySubscriptionCoverage(
  * zero**: zero is the condition for arming the gate, and a line that went quiet at zero could not be
  * told from one that never ran.
  */
-export function formatSubscriptionCoverage(coverage: SubscriptionCoverage, source: EntitlementGateSource): string {
+export function formatSubscriptionCoverage(
+  coverage: SubscriptionCoverage,
+  source: EntitlementGateSource,
+): string {
   if (coverage.kind === "unknown") {
     return (
       "Tenants without a subscription row: UNKNOWN — the count could not be read" +

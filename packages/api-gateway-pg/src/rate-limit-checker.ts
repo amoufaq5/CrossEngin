@@ -219,10 +219,7 @@ export class PostgresRateLimitChecker implements RateLimitChecker {
     const remaining = Math.max(0, policy.limit - bucket.count);
     const retryAfterSeconds = allowed
       ? 0
-      : Math.max(
-          1,
-          Math.ceil((bucket.windowStartMs + policy.windowSeconds * 1000 - nowMs) / 1000),
-        );
+      : Math.max(1, Math.ceil((bucket.windowStartMs + policy.windowSeconds * 1000 - nowMs) / 1000));
     const decision: RateLimitDecision = {
       allowed,
       retryAfterSeconds,

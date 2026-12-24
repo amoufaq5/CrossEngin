@@ -18,7 +18,13 @@ import {
   type UpdatePrecondition,
 } from "@crossengin/operate-runtime";
 
-import { buildAggregateSql, guardedDateText, guardedTimeText, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
+import {
+  buildAggregateSql,
+  guardedDateText,
+  guardedTimeText,
+  runAggregateSql,
+  type AggregateFieldSqlAdapter,
+} from "./aggregate-sql.js";
 import {
   buildListSql,
   columnUnavailable,
@@ -137,7 +143,9 @@ export function documentListAdapter(valueTypes: ListQuery["valueTypes"]): ListSq
  */
 export function documentAggregateFields(): AggregateFieldSqlAdapter {
   const raw = (field: string): ColumnExpr =>
-    FIELD_RE.test(field) ? sqlColumn(`(document ->> '${field}')`) : columnUnavailable("unsafe_field_name");
+    FIELD_RE.test(field)
+      ? sqlColumn(`(document ->> '${field}')`)
+      : columnUnavailable("unsafe_field_name");
   const map = (field: string, f: (json: string) => string): ColumnExpr => {
     const r = raw(field);
     return r.kind === "sql" ? sqlColumn(f(r.sql)) : r;
@@ -203,7 +211,8 @@ export async function listPageOp(
   const hasMore = rows.length > query.limit;
   const records = hasMore ? rows.slice(0, query.limit) : rows;
   const last = records[records.length - 1];
-  const nextCursor = hasMore && last !== undefined ? encodeKeyset(keysetOf(last, query.sort)) : null;
+  const nextCursor =
+    hasMore && last !== undefined ? encodeKeyset(keysetOf(last, query.sort)) : null;
   return { records, nextCursor };
 }
 
@@ -335,7 +344,10 @@ export async function updateIfOp(
   const current = existing.rows[0]?.document;
   if (current === undefined) return { kind: "not_found" };
   if (!preconditionHolds(current, expected)) return { kind: "precondition_failed" };
-  return { kind: "updated", record: await writeMerged(tx, table, tenantId, entity, id, current, patch, integrity) };
+  return {
+    kind: "updated",
+    record: await writeMerged(tx, table, tenantId, entity, id, current, patch, integrity),
+  };
 }
 
 async function writeMerged(

@@ -1,6 +1,12 @@
 import { X509Certificate } from "node:crypto";
 
-import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveEinvoiceSealingKey, parseEinvoiceSecret } from "@crossengin/crypto";
+import {
+  aeadOpen,
+  aeadSeal,
+  ColumnSecretRefused,
+  deriveEinvoiceSealingKey,
+  parseEinvoiceSecret,
+} from "@crossengin/crypto";
 
 /**
  * The vocabulary of e-invoicing (ADR-0530 for Saudi Arabia, ADR-0531 for the UAE), shared by the
@@ -25,7 +31,12 @@ export const EINVOICE_UNIT_STATUSES = ["onboarding", "active", "retired"] as con
 export type EinvoiceUnitStatus = (typeof EINVOICE_UNIT_STATUSES)[number];
 
 /** `eta` is an Egyptian Tax Authority e-document (ADR-0545). */
-export const EINVOICE_DOCUMENT_KINDS = ["zatca_standard", "zatca_simplified", "pint_ae", "eta"] as const;
+export const EINVOICE_DOCUMENT_KINDS = [
+  "zatca_standard",
+  "zatca_simplified",
+  "pint_ae",
+  "eta",
+] as const;
 export type EinvoiceDocumentKind = (typeof EINVOICE_DOCUMENT_KINDS)[number];
 
 /** `debit_note`: ZATCA type 383 (ADR-0539) and ETA type D (ADR-0545), both from `Invoice.document_type`. */
@@ -44,7 +55,16 @@ export type EinvoiceDocumentType = (typeof EINVOICE_DOCUMENT_TYPES)[number];
  * at ETA inside the cancellation window). ETA's `invalid`, and a submission ETA refused outright, are
  * `rejected`, as an authority's refusal is everywhere else.
  */
-export const EINVOICE_DOCUMENT_STATUSES = ["pending", "cleared", "reported", "accepted", "rejected", "submitted", "valid", "cancelled"] as const;
+export const EINVOICE_DOCUMENT_STATUSES = [
+  "pending",
+  "cleared",
+  "reported",
+  "accepted",
+  "rejected",
+  "submitted",
+  "valid",
+  "cancelled",
+] as const;
 export type EinvoiceDocumentStatus = (typeof EINVOICE_DOCUMENT_STATUSES)[number];
 
 /**
@@ -53,7 +73,10 @@ export type EinvoiceDocumentStatus = (typeof EINVOICE_DOCUMENT_STATUSES)[number]
  * admits one; a simplified invoice is issued at signing and reported afterwards, and a UAE invoice is
  * issued and then transmitted, so every status but `rejected` admits those.
  */
-export function statusAdmitsSending(kind: EinvoiceDocumentKind, status: EinvoiceDocumentStatus): boolean {
+export function statusAdmitsSending(
+  kind: EinvoiceDocumentKind,
+  status: EinvoiceDocumentStatus,
+): boolean {
   if (status === "rejected") return false;
   if (kind === "zatca_standard") return status === "cleared";
   // An Egyptian document is an invoice once ETA has validated it (ADR-0545); `submitted` is ETA's
@@ -169,7 +192,8 @@ export function einvoiceCertificateStanding(
   }
   if (!Number.isFinite(notAfterMs)) return null;
   const daysLeft = Math.floor((notAfterMs - now.getTime()) / 86_400_000);
-  const state: EinvoiceCertificateState = notAfterMs <= now.getTime() ? "expired" : daysLeft < warnDays ? "expiring" : "valid";
+  const state: EinvoiceCertificateState =
+    notAfterMs <= now.getTime() ? "expired" : daysLeft < warnDays ? "expiring" : "valid";
   return { notAfter: new Date(notAfterMs).toISOString(), daysLeft, state };
 }
 
@@ -178,7 +202,12 @@ export function einvoiceCertificateStanding(
 export const EINVOICE_SECRET_VAR = "EINVOICE_SECRET";
 
 /** The fields that are sealed, each its own associated-data label. */
-export const EINVOICE_SEALED_FIELDS = ["private_key", "compliance_token", "production_token", "asp_credentials"] as const;
+export const EINVOICE_SEALED_FIELDS = [
+  "private_key",
+  "compliance_token",
+  "production_token",
+  "asp_credentials",
+] as const;
 export type EinvoiceSealedField = (typeof EINVOICE_SEALED_FIELDS)[number];
 
 const AAD_TAG = "crossengin.einvoice-secret.v1";
@@ -198,7 +227,11 @@ export function sealEinvoiceSecret(
   field: EinvoiceSealedField,
   plaintext: string,
 ): string {
-  const sealed = aeadSeal(deriveEinvoiceSealingKey(secret, tenantId), new TextEncoder().encode(plaintext), aadFor(tenantId, unitId, field));
+  const sealed = aeadSeal(
+    deriveEinvoiceSealingKey(secret, tenantId),
+    new TextEncoder().encode(plaintext),
+    aadFor(tenantId, unitId, field),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
@@ -228,20 +261,30 @@ export function openEinvoiceSecret(
   field: EinvoiceSealedField,
   sealed: string,
 ): string {
-  const opened = aeadOpen(deriveEinvoiceSealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aadFor(tenantId, unitId, field));
+  const opened = aeadOpen(
+    deriveEinvoiceSealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aadFor(tenantId, unitId, field),
+  );
   if (opened === null) throw new EinvoiceSecretUnopenable(tenantId, unitId, field);
   return new TextDecoder().decode(opened);
 }
 
 export type EinvoiceSecretResolution =
   | { readonly ok: true; readonly secret: Uint8Array }
-  | { readonly ok: false; readonly refusal: "secret_absent" | "secret_refused"; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly refusal: "secret_absent" | "secret_refused";
+      readonly detail: string;
+    };
 
 /**
  * `EINVOICE_SECRET` from the environment only (ADR-0301: argv is readable by anyone who can run
  * `ps`). Required whenever `--einvoicing` is passed, because without it no signing key can be opened.
  */
-export function resolveEinvoiceSecret(env: Readonly<Record<string, string | undefined>>): EinvoiceSecretResolution {
+export function resolveEinvoiceSecret(
+  env: Readonly<Record<string, string | undefined>>,
+): EinvoiceSecretResolution {
   const raw = env[EINVOICE_SECRET_VAR];
   if (raw === undefined || raw === "") {
     return {
@@ -255,7 +298,8 @@ export function resolveEinvoiceSecret(env: Readonly<Record<string, string | unde
   try {
     return { ok: true, secret: parseEinvoiceSecret(raw) };
   } catch (err) {
-    if (err instanceof ColumnSecretRefused) return { ok: false, refusal: "secret_refused", detail: err.message };
+    if (err instanceof ColumnSecretRefused)
+      return { ok: false, refusal: "secret_refused", detail: err.message };
     throw err;
   }
 }

@@ -1,11 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 
-import type {
-  LlmProvider,
-  TaskPolicyMap,
-  TenantResidency,
-} from "@crossengin/ai-providers";
+import type { LlmProvider, TaskPolicyMap, TenantResidency } from "@crossengin/ai-providers";
 import {
   AnthropicProvider,
   isAnthropicModel,
@@ -29,7 +25,11 @@ import {
 
 import { PostgresTranscript, type Transcript } from "@crossengin/ai-architect-pg";
 import { ArchitectGuardRuntime } from "@crossengin/ai-architect-runtime";
-import { PostgresTenantCostStore, monthlyPeriodKey, seedTenantMonthlyCost } from "@crossengin/ai-architect-runtime-pg";
+import {
+  PostgresTenantCostStore,
+  monthlyPeriodKey,
+  seedTenantMonthlyCost,
+} from "@crossengin/ai-architect-runtime-pg";
 import { createNodePgConnection, parsePgEnvConfig, type PgConnection } from "@crossengin/kernel-pg";
 
 import {
@@ -80,10 +80,7 @@ export interface RunContext {
   readonly transcriptOverride?: Transcript;
 }
 
-export async function runInit(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runInit(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const [outputPath] = command.positional;
   if (outputPath === undefined) {
     printError(ctx.io, "init: missing output path. usage: crossengin init <path>");
@@ -114,10 +111,7 @@ export async function runInit(
   return 0;
 }
 
-export async function runValidate(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runValidate(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const [path] = command.positional;
   if (path === undefined) {
     printError(ctx.io, "validate: missing path. usage: crossengin validate <path>");
@@ -162,10 +156,7 @@ export async function runValidate(
   return 0;
 }
 
-export async function runDiff(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runDiff(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const [oldPath, newPath] = command.positional;
   if (oldPath === undefined || newPath === undefined) {
     printError(ctx.io, "diff: missing path. usage: crossengin diff <old> <new>");
@@ -190,10 +181,7 @@ export async function runDiff(
   return 0;
 }
 
-export async function runHash(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runHash(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const [path] = command.positional;
   if (path === undefined) {
     printError(ctx.io, "hash: missing path. usage: crossengin hash <path>");
@@ -215,10 +203,7 @@ export async function runHash(
   return 0;
 }
 
-export async function runPatch(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runPatch(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const [basePath, patchPath] = command.positional;
   if (basePath === undefined || patchPath === undefined) {
     printError(ctx.io, "patch: missing path. usage: crossengin patch <base> <patch>");
@@ -345,11 +330,14 @@ export function buildChatProvider(
     new OpenAiProvider({
       apiKey: openaiKey as string,
       defaultModel: opts.openaiModel,
-      ...(openaiBaseUrl !== undefined && openaiBaseUrl.length > 0 ? { baseUrl: openaiBaseUrl } : {}),
+      ...(openaiBaseUrl !== undefined && openaiBaseUrl.length > 0
+        ? { baseUrl: openaiBaseUrl }
+        : {}),
     });
 
   if (opts.choice === "anthropic") {
-    if (!hasAnthropic) return { error: "chat: --provider anthropic requires ANTHROPIC_API_KEY.", code: 1 };
+    if (!hasAnthropic)
+      return { error: "chat: --provider anthropic requires ANTHROPIC_API_KEY.", code: 1 };
     return { provider: makeAnthropic(), describeLastTurn: () => `anthropic/${opts.model}` };
   }
   if (opts.choice === "openai") {
@@ -358,23 +346,28 @@ export function buildChatProvider(
   }
   if (hasAnthropic && hasOpenai) {
     let lastResolution: RouterResolution | null = null;
-    const router = buildChatRouter(makeAnthropic(), makeOpenai(), opts.model, opts.openaiModel, (r) => {
-      lastResolution = r;
-    });
+    const router = buildChatRouter(
+      makeAnthropic(),
+      makeOpenai(),
+      opts.model,
+      opts.openaiModel,
+      (r) => {
+        lastResolution = r;
+      },
+    );
     return { provider: router, describeLastTurn: () => describeResolution(lastResolution) };
   }
-  if (hasAnthropic) return { provider: makeAnthropic(), describeLastTurn: () => `anthropic/${opts.model}` };
-  if (hasOpenai) return { provider: makeOpenai(), describeLastTurn: () => `openai/${opts.openaiModel}` };
+  if (hasAnthropic)
+    return { provider: makeAnthropic(), describeLastTurn: () => `anthropic/${opts.model}` };
+  if (hasOpenai)
+    return { provider: makeOpenai(), describeLastTurn: () => `openai/${opts.openaiModel}` };
   return {
     error: "chat: set ANTHROPIC_API_KEY and/or OPENAI_API_KEY before running 'crossengin chat'.",
     code: 1,
   };
 }
 
-export async function runChat(
-  command: ParsedCommand,
-  ctx: RunContext,
-): Promise<number> {
+export async function runChat(command: ParsedCommand, ctx: RunContext): Promise<number> {
   const modelFlag = getStringFlag(command, "model") ?? DEFAULT_CHAT_MODEL;
   if (!isAnthropicModel(modelFlag)) {
     printError(ctx.io, `chat: unsupported model: ${modelFlag}`);
@@ -396,13 +389,15 @@ export async function runChat(
     try {
       systemPrompt = await readFile(systemFile, "utf8");
     } catch (err) {
-      printError(ctx.io, `chat: failed to read --system-file: ${err instanceof Error ? err.message : String(err)}`);
+      printError(
+        ctx.io,
+        `chat: failed to read --system-file: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return 1;
     }
   }
   const tenantId = getStringFlag(command, "tenant-id") ?? DEFAULT_TENANT_ID;
-  const sessionId =
-    getStringFlag(command, "session-id") ?? `cli-${Date.now().toString(36)}`;
+  const sessionId = getStringFlag(command, "session-id") ?? `cli-${Date.now().toString(36)}`;
   const prompt = getStringFlag(command, "prompt") ?? undefined;
   const oneShot = prompt !== undefined || getBooleanFlag(command, "one-shot");
   const toolsDisabled = getBooleanFlag(command, "no-tools");
@@ -455,7 +450,9 @@ export async function runChat(
       return 2;
     }
     try {
-      fileRootDir = await resolveFileRoot(fileRootFlag ?? process.cwd(), { implicit: fileRootFlag === null });
+      fileRootDir = await resolveFileRoot(fileRootFlag ?? process.cwd(), {
+        implicit: fileRootFlag === null,
+      });
     } catch (err) {
       printError(ctx.io, `chat: ${err instanceof Error ? err.message : String(err)}`);
       return 2;
@@ -465,7 +462,9 @@ export async function runChat(
       ctx.io,
       `[tools] file root: ${fileRootDir}${(await isHomeDirectory(fileRootDir, homedir())) ? " — your home directory, as --file-root asked" : ""} (${[
         allowFileRead ? "read_file" : null,
-        allowFileWrite ? `propose_manifest_edit, ${autoApprove ? "writes auto-approved with no review" : "each write shown as a diff for y/N"}` : null,
+        allowFileWrite
+          ? `propose_manifest_edit, ${autoApprove ? "writes auto-approved with no review" : "each write shown as a diff for y/N"}`
+          : null,
       ]
         .filter((x) => x !== null)
         .join("; ")})`,
@@ -548,7 +547,10 @@ export async function runChat(
       };
       durableCost = true;
     } catch (err) {
-      printError(ctx.io, `chat: failed to load durable cost state: ${err instanceof Error ? err.message : String(err)}`);
+      printError(
+        ctx.io,
+        `chat: failed to load durable cost state: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return 1;
     }
   }
@@ -608,11 +610,7 @@ export interface VersionInfo {
   readonly metaTablesCount: number;
 }
 
-export function runVersion(
-  command: ParsedCommand,
-  ctx: RunContext,
-  info: VersionInfo,
-): number {
+export function runVersion(command: ParsedCommand, ctx: RunContext, info: VersionInfo): number {
   if (command.format === "json") {
     printJson(ctx.io, info);
   } else {

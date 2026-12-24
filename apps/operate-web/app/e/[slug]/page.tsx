@@ -16,7 +16,20 @@ import { toCsv } from "@/lib/csv";
 import { formatCell, isMoneyField, moneyFieldCurrency } from "@/lib/format";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
 import { describeListFilter, listFilterField } from "@/lib/record-query";
-import { canAccess, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, slugForEntityName, useSchema, viewerRoles, type UiEntitySchema, type UiFieldSchema, type UiTransitionSchema, enumLabel } from "@/lib/schema";
+import {
+  canAccess,
+  entityBySlug,
+  fieldErrorMap,
+  parseValidationErrors,
+  postsAsNumber,
+  slugForEntityName,
+  useSchema,
+  viewerRoles,
+  type UiEntitySchema,
+  type UiFieldSchema,
+  type UiTransitionSchema,
+  enumLabel,
+} from "@/lib/schema";
 import { tr, trn } from "@/lib/i18n";
 
 function cellKind(field: UiFieldSchema | undefined): string | undefined {
@@ -34,7 +47,8 @@ export default function EntityListPage({ params }: { params: Promise<{ slug: str
   const entity = entityBySlug(schema, slug);
 
   if (loading) return <Shell title={tr("common.loading")} />;
-  if (entity === undefined) return <Shell title={tr("common.unknownEntity")} note={tr("common.noEntityE", { slug })} />;
+  if (entity === undefined)
+    return <Shell title={tr("common.unknownEntity")} note={tr("common.noEntityE", { slug })} />;
   return <EntityList key={entity.slug} entity={entity} />;
 }
 
@@ -156,7 +170,11 @@ function readInitialListState(entity: UiEntitySchema): ListUrlState {
   // `fl_<field>` is an equality filter and `fl_<field>[op]` one of the API's operators — what a
   // record question opens (ADR-0496). Forwarded only for a filterable field and a served operator.
   for (const [k, v] of p.entries()) {
-    if (k.startsWith("fl_") && v !== "" && listFilterField(k.slice(3), entity.filterableFields) !== null) {
+    if (
+      k.startsWith("fl_") &&
+      v !== "" &&
+      listFilterField(k.slice(3), entity.filterableFields) !== null
+    ) {
       filters[k.slice(3)] = v;
     }
   }
@@ -169,14 +187,20 @@ const COLUMNS_STORAGE_PREFIX = "operate-web:columns:";
  * Restores the per-slug column choice from localStorage, dropping any stored name that no longer
  * exists on the entity (schema drift). Falls back to the entity's default `listColumns`.
  */
-function loadStoredColumns(slug: string, validNames: readonly string[], fallback: readonly string[]): string[] {
+function loadStoredColumns(
+  slug: string,
+  validNames: readonly string[],
+  fallback: readonly string[],
+): string[] {
   if (typeof window === "undefined") return [...fallback];
   try {
     const raw = window.localStorage.getItem(COLUMNS_STORAGE_PREFIX + slug);
     if (raw === null) return [...fallback];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...fallback];
-    const valid = parsed.filter((c): c is string => typeof c === "string" && validNames.includes(c));
+    const valid = parsed.filter(
+      (c): c is string => typeof c === "string" && validNames.includes(c),
+    );
     return valid.length > 0 ? valid : [...fallback];
   } catch {
     return [...fallback];
@@ -229,7 +253,9 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
     const stored = loadStoredColumns(entity.slug, validNames, entity.listColumns);
     const wanted = new Set([
       ...stored,
-      ...Object.keys(initialState.filters).map((k) => listFilterField(k, entity.filterableFields) ?? k),
+      ...Object.keys(initialState.filters).map(
+        (k) => listFilterField(k, entity.filterableFields) ?? k,
+      ),
     ]);
     return entity.fields.filter((f) => wanted.has(f.name)).map((f) => f.name);
   });
@@ -251,14 +277,20 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
     }
     for (const [k, v] of Object.entries(filters)) if (v.trim() !== "") p.set(`fl_${k}`, v.trim());
     const qs = p.toString();
-    window.history.replaceState(null, "", qs === "" ? window.location.pathname : `${window.location.pathname}?${qs}`);
+    window.history.replaceState(
+      null,
+      "",
+      qs === "" ? window.location.pathname : `${window.location.pathname}?${qs}`,
+    );
   }, [debouncedQ, sort, filters]);
   const canCreate = canAccess(schema, entity, "create");
   const canDelete = canAccess(schema, entity, "delete");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [exporting, setExporting] = useState(false);
   /** What the last export left behind, or null when it read the whole set. */
-  const [exportTruncated, setExportTruncated] = useState<{ rows: number; filename: string } | null>(null);
+  const [exportTruncated, setExportTruncated] = useState<{ rows: number; filename: string } | null>(
+    null,
+  );
   const [bulkBusy, setBulkBusy] = useState(false);
   const [transitionBusy, setTransitionBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -278,14 +310,19 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
     return out;
   }, [entity, schema]);
   const [showNew, setShowNew] = useState(
-    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("new") === "1",
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("new") === "1",
   );
   // "Read a bill" (ADR-0498): the AI proposes, the create form below is where the person commits.
   // `key` remounts the form so a second document replaces the first proposal rather than merging.
   const readsBills = entity.name === "Bill" && canCreate;
   const [showReadBill, setShowReadBill] = useState(false);
   const [showReceiveEinvoice, setShowReceiveEinvoice] = useState(false);
-  const [proposal, setProposal] = useState<{ readonly values: Record<string, string>; readonly n: number } | null>(null);
+  const [proposal, setProposal] = useState<{
+    readonly values: Record<string, string>;
+    readonly n: number;
+  } | null>(null);
   // Seed the create form from query params matching field names (e.g. a "Raise WHT
   // certificate" link prefills invoice_id/account_id/currency). Generic across entities.
   const initialValues = useMemo(() => {
@@ -306,10 +343,16 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   }, [entity]);
 
   const search = serverSearch && debouncedQ.trim() !== "" ? debouncedQ.trim() : null;
-  const baseQuery = useMemo(() => listQueryString(LIST_PAGE_SIZE, sort, filters, search), [sort, filters, search]);
+  const baseQuery = useMemo(
+    () => listQueryString(LIST_PAGE_SIZE, sort, filters, search),
+    [sort, filters, search],
+  );
   // The same filter/sort/search without column projection, at the export's page size — the CSV
   // carries every field regardless of which columns the table shows.
-  const exportQuery = useMemo(() => listQueryString(CSV_EXPORT_PAGE_SIZE, sort, filters, search), [sort, filters, search]);
+  const exportQuery = useMemo(
+    () => listQueryString(CSV_EXPORT_PAGE_SIZE, sort, filters, search),
+    [sort, filters, search],
+  );
 
   // Server-side projection to just the columns the table needs. `id` keeps rows navigable and the
   // state field keeps bulk-transition eligibility computable even when neither is a visible column.
@@ -319,7 +362,10 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
     return [...cols].join(",");
   }, [visibleColumns, entity.stateField]);
 
-  const query = useMemo(() => `${baseQuery}&fields=${encodeURIComponent(projection)}`, [baseQuery, projection]);
+  const query = useMemo(
+    () => `${baseQuery}&fields=${encodeURIComponent(projection)}`,
+    [baseQuery, projection],
+  );
 
   // First page (and reload on query change): replaces the accumulated rows.
   const load = useCallback(() => {
@@ -358,14 +404,20 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
     const needle = q.trim().toLowerCase();
     if (needle === "") return data;
     return data.filter((row) =>
-      visibleColumns.some((c) => String(row[c] ?? "").toLowerCase().includes(needle)),
+      visibleColumns.some((c) =>
+        String(row[c] ?? "")
+          .toLowerCase()
+          .includes(needle),
+      ),
     );
   }, [data, q, visibleColumns, serverSearch]);
 
   function toggleSort(field: string) {
     if (!entity.sortableFields.includes(field)) return;
     setSort((prev) =>
-      prev?.field === field ? { field, order: prev.order === "asc" ? "desc" : "asc" } : { field, order: "asc" },
+      prev?.field === field
+        ? { field, order: prev.order === "asc" ? "desc" : "asc" }
+        : { field, order: "asc" },
     );
   }
 
@@ -430,7 +482,15 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
   async function bulkDelete() {
     const ids = [...selected];
     if (ids.length === 0) return;
-    if (!confirm(tr("entityList.deleteCannotUndone", { length: ids.length, v0: ids.length === 1 ? entity.singular : entity.label }))) return;
+    if (
+      !confirm(
+        tr("entityList.deleteCannotUndone", {
+          length: ids.length,
+          v0: ids.length === 1 ? entity.singular : entity.label,
+        }),
+      )
+    )
+      return;
     setBulkBusy(true);
     setError(null);
     setNotice(null);
@@ -470,7 +530,13 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
       setSelected(new Set());
       load();
       const skipped = ids.length - eligible.length;
-      setNotice(tr("entityList.applied", { name, length: eligible.length, v0: skipped > 0 ? tr("entityList.skippedNotValidState", { skipped }) : "" }));
+      setNotice(
+        tr("entityList.applied", {
+          name,
+          length: eligible.length,
+          v0: skipped > 0 ? tr("entityList.skippedNotValidState", { skipped }) : "",
+        }),
+      );
     } catch (e) {
       fail(e, `POST /v1/${entity.slug}/{id}/${name}`);
     } finally {
@@ -480,7 +546,13 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
 
   return (
     <>
-      <Topbar title={entity.label} subtitle={tr("entityList.fields", { module: entity.moduleLabel ?? entity.module, count: entity.fields.length })} />
+      <Topbar
+        title={entity.label}
+        subtitle={tr("entityList.fields", {
+          module: entity.moduleLabel ?? entity.module,
+          count: entity.fields.length,
+        })}
+      />
       <div className="px-8 py-6">
         <div className="mb-4 flex flex-wrap items-center gap-3">
           <input
@@ -495,7 +567,12 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             onChange={setVisibleColumns}
             onReset={() => setVisibleColumns([...entity.listColumns])}
           />
-          <button onClick={load} className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.refresh")}</button>
+          <button
+            onClick={load}
+            className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
+          >
+            {tr("common.refresh")}
+          </button>
           {(entity.boards ?? []).map((b) => (
             <Link
               key={b.key}
@@ -510,7 +587,11 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             disabled={exporting}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft disabled:opacity-60"
           >
-            {exporting ? tr("entityList.exporting") : selected.size > 0 ? tr("entityList.export", { size: selected.size }) : tr("entityList.exportCsv")}
+            {exporting
+              ? tr("entityList.exporting")
+              : selected.size > 0
+                ? tr("entityList.export", { size: selected.size })
+                : tr("entityList.exportCsv")}
           </button>
           {selected.size > 0 &&
             bulkTransitions.map((t) => (
@@ -530,7 +611,9 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
               disabled={bulkBusy}
               className="rounded-lg border border-brand-200 px-3 py-2 text-sm font-medium text-brand-600 hover:bg-brand-50 disabled:opacity-60"
             >
-              {bulkBusy ? tr("entityList.deleting") : tr("entityList.delete", { size: selected.size })}
+              {bulkBusy
+                ? tr("entityList.deleting")
+                : tr("entityList.delete", { size: selected.size })}
             </button>
           )}
           {readsBills && (
@@ -569,7 +652,9 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
           />
         )}
 
-        {showReceiveEinvoice && readsBills && <ReceiveEinvoicePanel schema={schema} onRecorded={load} />}
+        {showReceiveEinvoice && readsBills && (
+          <ReceiveEinvoicePanel schema={schema} onRecorded={load} />
+        )}
 
         {showNew && canCreate && (
           <CreateForm
@@ -585,13 +670,22 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
         )}
 
         {notice && (
-          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</div>
+          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+            {notice}
+          </div>
         )}
         {/* Amber rather than the emerald `notice` or the brand `error` above it: the export
             succeeded, so it is not a failure, and it is not the confirmation an emerald banner
             reads as either. */}
         {exportTruncated !== null && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("entityList.holdsFirstRowsMoreMatch", { span: <span className="font-semibold">{exportTruncated.filename}</span>, rows: exportTruncated.rows, v0: entity.label.toLowerCase(), CSV_EXPORT_MAX })}</div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {trn("entityList.holdsFirstRowsMoreMatch", {
+              span: <span className="font-semibold">{exportTruncated.filename}</span>,
+              rows: exportTruncated.rows,
+              v0: entity.label.toLowerCase(),
+              CSV_EXPORT_MAX,
+            })}
+          </div>
         )}
         {error && (
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -610,7 +704,10 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             {Object.entries(filters)
               .filter(([k]) => k.includes("["))
               .map(([k, v]) => (
-                <span key={k} className="inline-flex items-center gap-1 rounded-full bg-surface-sunken px-2.5 py-1 text-ink">
+                <span
+                  key={k}
+                  className="inline-flex items-center gap-1 rounded-full bg-surface-sunken px-2.5 py-1 text-ink"
+                >
                   {describeListFilter(k, v, (f) => fieldByName.get(f)?.label ?? f)}
                   <button
                     onClick={() =>
@@ -681,19 +778,32 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
             <tbody className="divide-y divide-line">
               {busy && rows.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                  <td
+                    colSpan={visibleColumns.length + 2}
+                    className="px-4 py-8 text-center text-ink-faint"
+                  >
+                    {tr("common.loading")}
+                  </td>
                 </tr>
               )}
               {!busy && rows.length === 0 && (
                 <tr>
-                  <td colSpan={visibleColumns.length + 2} className="px-4 py-8 text-center text-ink-faint">{tr("entityList.noRecords")}</td>
+                  <td
+                    colSpan={visibleColumns.length + 2}
+                    className="px-4 py-8 text-center text-ink-faint"
+                  >
+                    {tr("entityList.noRecords")}
+                  </td>
                 </tr>
               )}
               {rows.map((row) => {
                 const id = String(row["id"] ?? "");
                 const isSelected = selected.has(id);
                 return (
-                  <tr key={id} className={`transition ${isSelected ? "bg-brand-50/60" : "hover:bg-surface-soft/60"}`}>
+                  <tr
+                    key={id}
+                    className={`transition ${isSelected ? "bg-brand-50/60" : "hover:bg-surface-soft/60"}`}
+                  >
                     <td className="px-4 py-2.5">
                       <input
                         type="checkbox"
@@ -705,11 +815,21 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
                     </td>
                     {visibleColumns.map((c) => (
                       <td key={c} className="px-4 py-2.5 text-ink">
-                        <Cell field={fieldByName.get(c)} value={row[c]} currency={moneyFieldCurrency(c, row["currency"], fieldByName.get(c))} schema={schema} />
+                        <Cell
+                          field={fieldByName.get(c)}
+                          value={row[c]}
+                          currency={moneyFieldCurrency(c, row["currency"], fieldByName.get(c))}
+                          schema={schema}
+                        />
                       </td>
                     ))}
                     <td className="px-4 py-2.5 text-end">
-                      <Link href={`/e/${entity.slug}/${encodeURIComponent(id)}`} className="text-sm font-medium text-brand-600 hover:text-brand-700">{tr("common.open")}</Link>
+                      <Link
+                        href={`/e/${entity.slug}/${encodeURIComponent(id)}`}
+                        className="text-sm font-medium text-brand-600 hover:text-brand-700"
+                      >
+                        {tr("common.open")}
+                      </Link>
                     </td>
                   </tr>
                 );
@@ -718,7 +838,16 @@ function EntityList({ entity }: { entity: UiEntitySchema }) {
           </table>
         </div>
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">{trn("entityList.shown", { length: rows.length, v0: q.trim() !== "" && data.length !== rows.length ? tr("entityList.loaded", { length: data.length }) : "", v1: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+          <p className="text-xs text-ink-faint">
+            {trn("entityList.shown", {
+              length: rows.length,
+              v0:
+                q.trim() !== "" && data.length !== rows.length
+                  ? tr("entityList.loaded", { length: data.length })
+                  : "",
+              v1: nextCursor !== null ? tr("common.moreAvailable") : "",
+            })}
+          </p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
@@ -746,14 +875,19 @@ function Cell({
   currency: string | null;
   schema: ReturnType<typeof useSchema>["schema"];
 }) {
-  if (value === null || value === undefined || value === "") return <span className="text-ink-faint">—</span>;
+  if (value === null || value === undefined || value === "")
+    return <span className="text-ink-faint">—</span>;
   const kind = cellKind(field);
-  if (kind === "badge") return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
+  if (kind === "badge")
+    return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
   if (field?.input === "reference" && field.referenceTarget) {
     const slug = slugForEntityName(schema, field.referenceTarget);
     if (slug) {
       return (
-        <Link href={`/e/${slug}/${encodeURIComponent(String(value))}`} className="text-brand-600 hover:text-brand-700">
+        <Link
+          href={`/e/${slug}/${encodeURIComponent(String(value))}`}
+          className="text-brand-600 hover:text-brand-700"
+        >
           <ReferenceLabel schema={schema} target={field.referenceTarget} id={String(value)} />
         </Link>
       );
@@ -782,7 +916,9 @@ function FilterControl({
   if (field.input === "select") {
     return (
       <select value={value} onChange={(e) => onChange(e.target.value)} className={base}>
-        <option value="">{cell ? tr("common.all") : tr("entityList.fieldAll", { label: field.label })}</option>
+        <option value="">
+          {cell ? tr("common.all") : tr("entityList.fieldAll", { label: field.label })}
+        </option>
         {(field.enumValues ?? []).map((o) => (
           <option key={o} value={o}>
             {enumLabel(field, o)}
@@ -813,7 +949,9 @@ function CreateForm({
   onDone: () => void;
 }) {
   const editable = entity.fields.filter((f) => f.readOnly !== true);
-  const [values, setValues] = useState<Record<string, string | boolean>>(() => ({ ...initialValues }));
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => ({
+    ...initialValues,
+  }));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<RefusalFailure | null>(null);
@@ -835,11 +973,19 @@ function CreateForm({
     // `defaulted` fields (the server fills them) + booleans (false is a valid value), avoiding a
     // round-trip for the obvious case; the server still validates as the backstop.
     const missing = editable.filter(
-      (f) => f.required && f.defaulted !== true && f.input !== "boolean" && (values[f.name] === undefined || values[f.name] === ""),
+      (f) =>
+        f.required &&
+        f.defaulted !== true &&
+        f.input !== "boolean" &&
+        (values[f.name] === undefined || values[f.name] === ""),
     );
     if (missing.length > 0) {
       setError(tr("common.pleaseFixHighlightedFields"));
-      setFieldErrors(Object.fromEntries(missing.map((f) => [f.name, tr("entityList.required", { label: f.label })])));
+      setFieldErrors(
+        Object.fromEntries(
+          missing.map((f) => [f.name, tr("entityList.required", { label: f.label })]),
+        ),
+      );
       focusFirstInvalid(fieldsRef.current);
       return;
     }
@@ -874,39 +1020,43 @@ function CreateForm({
 
   return (
     <div className="mb-5 rounded-xl border border-line bg-white p-5">
-      <h3 className="mb-4 text-sm font-semibold text-ink">{trn("entityList.new", { singular: entity.singular })}</h3>
+      <h3 className="mb-4 text-sm font-semibold text-ink">
+        {trn("entityList.new", { singular: entity.singular })}
+      </h3>
       <div ref={fieldsRef} className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         {editable.map((f) => {
           // A file field's control holds buttons of its own; wrapped in a <label>, a click on its
           // caption would open the file chooser through the hidden input. So it gets a plain wrapper.
           const Wrap = f.input === "file" ? "div" : "label";
           return (
-          <Wrap key={f.name} className="block">
-            <span className="mb-1 flex items-center gap-1 text-xs font-medium text-ink-muted">
-              {f.label}
-              {f.required && <span className="text-brand-600">*</span>}
-              {f.classification && (
-                <span className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700">{f.classification}</span>
-              )}
-            </span>
-            <FieldInput
-              field={f}
-              value={values[f.name] ?? (f.input === "boolean" ? false : "")}
-              schema={schema}
-              entityName={entity.name}
-              invalid={fieldErrors[f.name] !== undefined}
-              describedById={errId(f.name)}
-              onChange={(v) => {
-                setValues((p) => ({ ...p, [f.name]: v }));
-                clearFieldError(f.name);
-              }}
-            />
-            {fieldErrors[f.name] && (
-              <span id={errId(f.name)} className="mt-1 block text-xs text-red-600">
-                {fieldErrors[f.name]}
+            <Wrap key={f.name} className="block">
+              <span className="mb-1 flex items-center gap-1 text-xs font-medium text-ink-muted">
+                {f.label}
+                {f.required && <span className="text-brand-600">*</span>}
+                {f.classification && (
+                  <span className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700">
+                    {f.classification}
+                  </span>
+                )}
               </span>
-            )}
-          </Wrap>
+              <FieldInput
+                field={f}
+                value={values[f.name] ?? (f.input === "boolean" ? false : "")}
+                schema={schema}
+                entityName={entity.name}
+                invalid={fieldErrors[f.name] !== undefined}
+                describedById={errId(f.name)}
+                onChange={(v) => {
+                  setValues((p) => ({ ...p, [f.name]: v }));
+                  clearFieldError(f.name);
+                }}
+              />
+              {fieldErrors[f.name] && (
+                <span id={errId(f.name)} className="mt-1 block text-xs text-red-600">
+                  {fieldErrors[f.name]}
+                </span>
+              )}
+            </Wrap>
           );
         })}
       </div>
@@ -920,7 +1070,11 @@ function CreateForm({
         </div>
       )}
       <div className="mt-4 flex gap-3">
-        <button onClick={() => void submit()} disabled={busy} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">
+        <button
+          onClick={() => void submit()}
+          disabled={busy}
+          className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60"
+        >
           {busy ? tr("common.creating") : tr("common.create")}
         </button>
       </div>

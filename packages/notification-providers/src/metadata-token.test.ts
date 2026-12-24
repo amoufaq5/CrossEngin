@@ -140,9 +140,7 @@ describe("the endpoint", () => {
   });
 
   it("refuses something that is not a URL", () => {
-    expect(metadataEndpointDefect("metadata.google.internal/token")).toBe(
-      "endpoint is not a URL",
-    );
+    expect(metadataEndpointDefect("metadata.google.internal/token")).toBe("endpoint is not a URL");
   });
 });
 
@@ -154,9 +152,7 @@ describe("the mandatory Metadata-Flavor header", () => {
    * optional and there is no code path that builds a header set without it.
    */
   it("is present in the only function that builds a header set", () => {
-    expect(metadataRequestHeaders()[METADATA_FLAVOR_HEADER]).toBe(
-      METADATA_FLAVOR_VALUE,
-    );
+    expect(metadataRequestHeaders()[METADATA_FLAVOR_HEADER]).toBe(METADATA_FLAVOR_VALUE);
     expect(METADATA_FLAVOR_VALUE).toBe("Google");
   });
 
@@ -226,9 +222,7 @@ describe("the request", () => {
     const subject = provider(fetch, new TestClock(T0), {
       endpoint: "https://metadata-proxy.internal.example/token",
     });
-    expect(subject.tokenEndpoint()).toBe(
-      "https://metadata-proxy.internal.example/token",
-    );
+    expect(subject.tokenEndpoint()).toBe("https://metadata-proxy.internal.example/token");
     await subject.token();
     expect(fetch.only.url).toBe("https://metadata-proxy.internal.example/token");
   });
@@ -278,15 +272,15 @@ describe("construction refusals", () => {
   });
 
   it("refuses a negative expiry skew", () => {
-    expect(
-      () => new MetadataServerFcmTokenProvider({ expirySkewSeconds: -1 }),
-    ).toThrow(/must not be negative/);
+    expect(() => new MetadataServerFcmTokenProvider({ expirySkewSeconds: -1 })).toThrow(
+      /must not be negative/,
+    );
   });
 
   it("refuses an empty service account name", () => {
-    expect(
-      () => new MetadataServerFcmTokenProvider({ serviceAccount: "" }),
-    ).toThrow(/must not be empty/);
+    expect(() => new MetadataServerFcmTokenProvider({ serviceAccount: "" })).toThrow(
+      /must not be empty/,
+    );
   });
 
   /* Constructing must not touch the network: boot cannot depend on a link-local request. */
@@ -295,7 +289,6 @@ describe("construction refusals", () => {
     provider(fetch);
     expect(fetch.requests).toEqual([]);
   });
-
 });
 
 describe("the cache", () => {
@@ -310,9 +303,7 @@ describe("the cache", () => {
 
   it("keeps serving the cached token right up to the skew window", async () => {
     const clock = new TestClock(T0);
-    const fetch = new FakeFetch([
-      { status: 200, body: tokenResponse("ya29.cached", 3600) },
-    ]);
+    const fetch = new FakeFetch([{ status: 200, body: tokenResponse("ya29.cached", 3600) }]);
     const subject = provider(fetch, clock);
     await subject.token();
     clock.advanceSeconds(3600 - TOKEN_EXPIRY_SKEW_SECONDS - 1);
@@ -370,8 +361,7 @@ describe("the cache", () => {
     );
     await subject.token();
     expect(subject.cachedTokenServableUntilMs()).toBe(
-      T0 +
-        (MAX_ACCESS_TOKEN_LIFETIME_SECONDS - TOKEN_EXPIRY_SKEW_SECONDS) * 1000,
+      T0 + (MAX_ACCESS_TOKEN_LIFETIME_SECONDS - TOKEN_EXPIRY_SKEW_SECONDS) * 1000,
     );
   });
 
@@ -400,9 +390,7 @@ describe("concurrency", () => {
   it("makes one request for many concurrent callers", async () => {
     const fetch = new FakeFetch([{ status: 200, body: tokenResponse("ya29.shared") }]);
     const subject = provider(fetch);
-    const tokens = await Promise.all(
-      Array.from({ length: 8 }, () => subject.token()),
-    );
+    const tokens = await Promise.all(Array.from({ length: 8 }, () => subject.token()));
     expect(tokens).toEqual(Array.from({ length: 8 }, () => "ya29.shared"));
     expect(fetch.requests).toHaveLength(1);
   });
@@ -472,9 +460,7 @@ describe("not on GCE versus on GCE and refused", () => {
 
   it("treats a temporary resolver failure as transient rather than as not-on-GCE", () => {
     // EAI_AGAIN is a DNS blip, not evidence about where this process is running.
-    expect(classifyMetadataTransportFailure(nodeError("EAI_AGAIN"))).toBe(
-      "network_error",
-    );
+    expect(classifyMetadataTransportFailure(nodeError("EAI_AGAIN"))).toBe("network_error");
   });
 
   it("falls back to a retryable network error for an unrecognised throw", async () => {
@@ -499,9 +485,7 @@ describe("not on GCE versus on GCE and refused", () => {
   it("classifies 5xx and 429 as retryable, because the server is plainly there", () => {
     expect(classifyMetadataResponse(503)).toBe("metadata_server_unavailable");
     expect(classifyMetadataResponse(429)).toBe("rate_limited");
-    expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("metadata_server_unavailable")).toBe(
-      true,
-    );
+    expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("metadata_server_unavailable")).toBe(true);
     expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("rate_limited")).toBe(true);
   });
 
@@ -523,9 +507,7 @@ describe("not on GCE versus on GCE and refused", () => {
       expect(METADATA_TOKEN_ERROR_KINDS).toContain(kind);
     }
     expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("invalid_configuration")).toBe(false);
-    expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("malformed_token_response")).toBe(
-      false,
-    );
+    expect(RETRYABLE_METADATA_TOKEN_ERROR_KINDS.has("malformed_token_response")).toBe(false);
   });
 });
 
@@ -538,9 +520,7 @@ describe("the token response", () => {
   });
 
   it("refuses a 2xx body that is not JSON, and does not retry it", async () => {
-    const error = await kindOf(
-      new FakeFetch([{ status: 200, body: "<html>proxy</html>" }]).fn,
-    );
+    const error = await kindOf(new FakeFetch([{ status: 200, body: "<html>proxy</html>" }]).fn);
     expect(error.kind).toBe("malformed_token_response");
     expect(error.isRetryable()).toBe(false);
   });
@@ -552,21 +532,17 @@ describe("the token response", () => {
    */
   it("names every way a 2xx body can be unusable rather than assuming a default", () => {
     expect(() => parseMetadataTokenResponse("[1,2]")).toThrow(/not an object/);
-    expect(() => parseMetadataTokenResponse('{"expires_in":60}')).toThrow(
-      /no access_token/,
-    );
-    expect(() => parseMetadataTokenResponse('{"access_token":""}')).toThrow(
-      /no access_token/,
-    );
+    expect(() => parseMetadataTokenResponse('{"expires_in":60}')).toThrow(/no access_token/);
+    expect(() => parseMetadataTokenResponse('{"access_token":""}')).toThrow(/no access_token/);
     expect(() => parseMetadataTokenResponse('{"access_token":"a"}')).toThrow(
       /no positive expires_in/,
     );
-    expect(() =>
-      parseMetadataTokenResponse('{"access_token":"a","expires_in":0}'),
-    ).toThrow(/no positive expires_in/);
-    expect(() =>
-      parseMetadataTokenResponse('{"access_token":"a","expires_in":"3599"}'),
-    ).toThrow(/no positive expires_in/);
+    expect(() => parseMetadataTokenResponse('{"access_token":"a","expires_in":0}')).toThrow(
+      /no positive expires_in/,
+    );
+    expect(() => parseMetadataTokenResponse('{"access_token":"a","expires_in":"3599"}')).toThrow(
+      /no positive expires_in/,
+    );
   });
 });
 
@@ -585,9 +561,7 @@ describe("what an error message may carry", () => {
 
   it("never echoes a non-2xx body", async () => {
     const error = await kindOf(
-      new FakeFetch([
-        { status: 403, body: "Forbidden: token ya29.leaked-access-token" },
-      ]).fn,
+      new FakeFetch([{ status: 403, body: "Forbidden: token ya29.leaked-access-token" }]).fn,
     );
     expect(error.message).toBe("the metadata server answered 403");
   });

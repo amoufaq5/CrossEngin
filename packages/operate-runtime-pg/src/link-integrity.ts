@@ -33,7 +33,8 @@ export function planLinkPrune(input: LinkPruneInput): LinkPrunePlan {
   const keep: LinkPair[] = [];
   const drop: LinkPair[] = [];
   for (const link of input.links) {
-    const dangling = !input.existingLeftIds.has(link.leftId) || !input.existingRightIds.has(link.rightId);
+    const dangling =
+      !input.existingLeftIds.has(link.leftId) || !input.existingRightIds.has(link.rightId);
     (dangling ? drop : keep).push(link);
   }
   return { keep, drop };

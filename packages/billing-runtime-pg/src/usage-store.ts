@@ -1,8 +1,4 @@
-import {
-  UsageRecordSchema,
-  type MeterId,
-  type UsageRecord,
-} from "@crossengin/billing";
+import { UsageRecordSchema, type MeterId, type UsageRecord } from "@crossengin/billing";
 import {
   readRows,
   readRowsWithUnreadable,
@@ -52,7 +48,9 @@ function usageIdentity(row: UsageRow): string | null {
  */
 export class UsageAlreadyReported extends Error {
   constructor(readonly idempotencyKey: string) {
-    super(`usage record ${idempotencyKey} was already reported to Stripe with a different quantity`);
+    super(
+      `usage record ${idempotencyKey} was already reported to Stripe with a different quantity`,
+    );
     this.name = "UsageAlreadyReported";
   }
 }

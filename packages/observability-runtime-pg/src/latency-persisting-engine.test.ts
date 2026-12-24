@@ -53,10 +53,12 @@ function mockConnection(
       }
       return affected;
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-      PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) => fn()) as
-      PgConnection["withAdvisoryLock"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
+    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) =>
+      fn(),
+    ) as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return conn;
@@ -71,7 +73,10 @@ const slo = {
 const policy = {
   id: "default",
   routes: [
-    { severity: "P1" as const, channels: [{ kind: "pagerduty_phone" as const, serviceKey: "svc" }] },
+    {
+      severity: "P1" as const,
+      channels: [{ kind: "pagerduty_phone" as const, serviceKey: "svc" }],
+    },
   ],
 };
 
@@ -84,7 +89,9 @@ function build(
     onDeclarationError: recordDeclarationError,
     alertPolicy: policy,
     systemActorUserId: SYSTEM_ACTOR,
-    registrations: [{ slo, tenantId: TENANT, rollback: { flagId: "ff_catalogv2", safeValueJson: "false" } }],
+    registrations: [
+      { slo, tenantId: TENANT, rollback: { flagId: "ff_catalogv2", safeValueJson: "false" } },
+    ],
     clock,
     ...(declarer === undefined ? {} : { declarer }),
   });
@@ -122,7 +129,9 @@ describe("buildPersistentLatencySloEngine", () => {
     expect(bound(actionInsert, "signal")).toBe("latency");
     expect(bound(actionInsert, "tenant_id")).toBe(TENANT);
     expect(bound(actionInsert, "close_out")).toBeNull();
-    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.slo_latency_evaluations"))).toBe(true);
+    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.slo_latency_evaluations"))).toBe(
+      true,
+    );
   });
 
   it("records an action but no latency snapshot while ongoing", async () => {
@@ -350,8 +359,8 @@ describe("buildPersistentLatencySloEngine — a write that fails never costs the
         if (sql.includes("feature_flag_kill_switches")) throw new Error("refused");
         return inner.query(sql, params);
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-        PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
     };
     const phases: string[] = [];
     const persistent = buildPersistentLatencySloEngine(conn, {
@@ -382,8 +391,8 @@ describe("buildPersistentLatencySloEngine — a write that fails never costs the
         if (sql.includes("slo_enforcement_actions")) throw new Error("refused");
         return inner.query(sql, params);
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-        PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
     };
     const phases: string[] = [];
     const persistent = buildPersistentLatencySloEngine(conn, {

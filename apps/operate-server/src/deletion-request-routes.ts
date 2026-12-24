@@ -452,7 +452,10 @@ export const PRINCIPAL_NAMES_NO_PERSON_DETAIL =
   "this route records who acted, and this credential names no person; sign in, or use an api-key spec of the form key:role:tenant:<principal-uuid> naming a provisioned meta.users id";
 
 function principalNamesNoPerson(): HandlerOutput {
-  return json(403, { error: "principal_names_no_person", detail: PRINCIPAL_NAMES_NO_PERSON_DETAIL });
+  return json(403, {
+    error: "principal_names_no_person",
+    detail: PRINCIPAL_NAMES_NO_PERSON_DETAIL,
+  });
 }
 
 function invalidBody(issues: readonly z.ZodIssue[]): HandlerOutput {
@@ -626,7 +629,9 @@ function buildSubmitHandler(ctx: DeletionRequestRoutesContext): Handler {
     // mid-day and read the receipt day in no zone at all.
     let zone: DeadlineZone;
     try {
-      zone = deadlineZoneOf(ctx.tenantTimeZone === undefined ? null : await ctx.tenantTimeZone(parsed.data.tenantId));
+      zone = deadlineZoneOf(
+        ctx.tenantTimeZone === undefined ? null : await ctx.tenantTimeZone(parsed.data.tenantId),
+      );
     } catch {
       zone = { timeZone: "UTC", source: "utc_unreadable" };
     }
@@ -773,9 +778,7 @@ async function moveTenant(
     // no-match does change is the trail, which has nothing to record — hence `fromState: null`.
     return { claim: true, fromState: outcome.fromState };
   } catch (err) {
-    console.error(
-      `[deletion-request] tenant ${method} failed for ${tenantId}: ${messageOf(err)}`,
-    );
+    console.error(`[deletion-request] tenant ${method} failed for ${tenantId}: ${messageOf(err)}`);
     return { claim: false, fromState: null };
   }
 }
@@ -1462,7 +1465,8 @@ function buildExtendDeadlineHandler(ctx: DeletionRequestRoutesContext): Handler 
       }
       return json(503, {
         error: "request_unreadable",
-        detail: "the deletion request could not be read or written; do not treat this as an absence",
+        detail:
+          "the deletion request could not be read or written; do not treat this as an absence",
       });
     }
     if (moved === null) {
@@ -1524,7 +1528,12 @@ export function buildDeletionRequestRoutes(
        * reason: the id is generated here, so a retry without a key would open a *second* request for
        * the same subject — and both would run.
        */
-      route: route("platform.deletion_requests.submit", "POST", ["v1", "platform", "deletion-requests"], true),
+      route: route(
+        "platform.deletion_requests.submit",
+        "POST",
+        ["v1", "platform", "deletion-requests"],
+        true,
+      ),
       handler: buildSubmitHandler(ctx),
     },
     {

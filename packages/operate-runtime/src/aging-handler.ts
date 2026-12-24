@@ -149,7 +149,10 @@ export function buildAgingHandler(ctx: AgingHandlerContext): Handler {
         Number.isNaN(parsed) ||
         new Date(parsed).toISOString().slice(0, 10) !== asOfParam
       ) {
-        return json(400, { error: "as_of_malformed", detail: "asOf must be a date in the form YYYY-MM-DD" });
+        return json(400, {
+          error: "as_of_malformed",
+          detail: "asOf must be a date in the form YYYY-MM-DD",
+        });
       }
       if (asOfParam < now.slice(0, 10)) {
         return json(400, {
@@ -231,12 +234,25 @@ export function buildAgingHandler(ctx: AgingHandlerContext): Handler {
         numberField: spec.numberField,
         ...(spec.dueDateField !== undefined ? { dueDateField: spec.dueDateField } : {}),
         ...(spec.withholdingField !== undefined ? { withholdingField: spec.withholdingField } : {}),
-        ...(cn !== undefined ? { creditNote: { typeField: cn.typeField, typeValue: cn.typeValue, refField: cn.refField } } : {}),
+        ...(cn !== undefined
+          ? {
+              creditNote: {
+                typeField: cn.typeField,
+                typeValue: cn.typeValue,
+                refField: cn.refField,
+              },
+            }
+          : {}),
       });
     }
     // `complete` is derived from the one list rather than accumulated beside it, so the claim and
     // the names it is made of cannot disagree.
-    const body: AgingResponse = { asOf: asOf.slice(0, 10), sections: report, complete: bounded.length === 0, bounded };
+    const body: AgingResponse = {
+      asOf: asOf.slice(0, 10),
+      sections: report,
+      complete: bounded.length === 0,
+      bounded,
+    };
     return json(200, body);
   };
 }

@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { activityLinkFor, activityLinksFrom, decideMove, groupIntoColumns, localInputToIso, moveTargets } from "@/lib/crm";
+import {
+  activityLinkFor,
+  activityLinksFrom,
+  decideMove,
+  groupIntoColumns,
+  localInputToIso,
+  moveTargets,
+} from "@/lib/crm";
 import type { UiBoardSchema, UiEntitySchema, UiSchema } from "@/lib/schema";
 
 const t = (name: string, from: string[], to: string, roles: string[]) => ({
@@ -49,14 +56,22 @@ const board: UiBoardSchema = {
 
 describe("the pipeline board (ADR-0565)", () => {
   it("groups records by column and counts those in no column", () => {
-    const g = groupIntoColumns(board, [{ stage: "won" }, { stage: "proposal" }, { stage: "lost" }, { stage: "won" }]);
+    const g = groupIntoColumns(board, [
+      { stage: "won" },
+      { stage: "proposal" },
+      { stage: "lost" },
+      { stage: "won" },
+    ]);
     expect(g.columns.get("won")?.length).toBe(2);
     expect(g.columns.get("prospecting")).toEqual([]);
     expect(g.outside).toBe(1);
   });
 
   it("finds the transition between two columns that the viewer may run", () => {
-    expect(decideMove(entity, board, "prospecting", "proposal", ["sales_rep"])).toMatchObject({ kind: "transition", transition: { name: "advance" } });
+    expect(decideMove(entity, board, "prospecting", "proposal", ["sales_rep"])).toMatchObject({
+      kind: "transition",
+      transition: { name: "advance" },
+    });
     expect(decideMove(entity, board, "proposal", "proposal", ["sales_rep"]).kind).toBe("same");
   });
 
@@ -74,12 +89,20 @@ describe("the pipeline board (ADR-0565)", () => {
 
 describe("activity links", () => {
   it("logs an activity on a quote against its account and opportunity too", () => {
-    expect(activityLinksFrom("Quote", "q1", { account_id: "a1", opportunity_id: "o1" })).toEqual({ quote_id: "q1", account_id: "a1", opportunity_id: "o1" });
+    expect(activityLinksFrom("Quote", "q1", { account_id: "a1", opportunity_id: "o1" })).toEqual({
+      quote_id: "q1",
+      account_id: "a1",
+      opportunity_id: "o1",
+    });
     expect(activityLinksFrom("Lead", "l1", { account_id: "a1" })).toEqual({ lead_id: "l1" });
   });
 
   it("finds the link field only when the deployment serves Activity with it", () => {
-    const activity = { ...entity, name: "Activity", fields: [{ name: "lead_id" }] } as unknown as UiEntitySchema;
+    const activity = {
+      ...entity,
+      name: "Activity",
+      fields: [{ name: "lead_id" }],
+    } as unknown as UiEntitySchema;
     const schema = { entities: [activity] } as unknown as UiSchema;
     expect(activityLinkFor(schema, "Lead")?.field).toBe("lead_id");
     expect(activityLinkFor(schema, "Contact")).toBeNull();

@@ -133,7 +133,9 @@ export type EntityRedactionSpec = Omit<ResponseRedactionSpec, "recordShape">;
  */
 export class RedactionCoverageError extends Error {
   constructor(readonly entity: string) {
-    super(`${entity}: declares classified fields but no operationId serves it, so no redaction spec could be registered`);
+    super(
+      `${entity}: declares classified fields but no operationId serves it, so no redaction spec could be registered`,
+    );
     this.name = "RedactionCoverageError";
   }
 }

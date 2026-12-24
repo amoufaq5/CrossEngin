@@ -39,30 +39,37 @@ export type DispatchProducer = NoticeProducer;
 const PRODUCER_DESCRIPTION: Readonly<Record<DispatchProducer, string>> = {
   design_review_decision:
     "a design-review decision, mounted by --design-review or --require-design-review",
-  job_failure: "a failed background job run, mounted by --workflow-workers when a job has a handler (ADR-0500)",
-  unusual_entries_scan: "the scheduled unusual-entries review, mounted by --unusual-entries-scan-hours (ADR-0500)",
+  job_failure:
+    "a failed background job run, mounted by --workflow-workers when a job has a handler (ADR-0500)",
+  unusual_entries_scan:
+    "the scheduled unusual-entries review, mounted by --unusual-entries-scan-hours (ADR-0500)",
   team_chat_mention: "an @mention in team chat, mounted by --team-chat (ADR-0566)",
   billing_band: "a billing band change, mounted by --module-billing (ADR-0525)",
   einvoice_rejection: "a tax authority's e-invoice rejection, mounted by --einvoicing (ADR-0530)",
-  careers_application: "a new application through the public careers page, mounted by --careers (ADR-0570)",
+  careers_application:
+    "a new application through the public careers page, mounted by --careers (ADR-0570)",
   careers_applicant:
     "an applicant's own email (acknowledgement, interview, decision), mounted by --careers for a company that turns on recruiting.applicantEmails (ADR-0571)",
   scheduled_job_notice:
     "a job that raises a notice (a pharmacovigilance deadline, a batch-balance drift, an activity due), mounted by --workflow-workers",
-  scheduled_report: "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
+  scheduled_report:
+    "a scheduled saved report's result or refusal, mounted by --report-schedules (ADR-0582)",
   marketplace_tenancy_revisit:
     "an installed pack the deployment's tenancy no longer admits, mounted by --pack-catalog when a catalogued pack requires a dedicated tenant (ADR-0601)",
   subject_access_deadline:
     "a data subject's access request close to or past its Article 12(3) deadline, mounted by --subject-access-role (ADR-0600)",
   subject_access_extension:
     "the Article 12(3) notice of an extension, emailed to the requester's contact address, mounted by --subject-access-role (ADR-0600)",
-  payroll_paid: "a payslip ready when a payroll run is paid, for an employee whose profile names a user (ADR-0606)",
+  payroll_paid:
+    "a payslip ready when a payroll run is paid, for an employee whose profile names a user (ADR-0606)",
 };
 
 /** The channels a notice is copied to, rather than originally written on (ADR-0568). */
 const COPY_CHANNELS: ReadonlySet<NotificationChannel> = new Set(NOTICE_COPY_CHANNELS);
 
-function producersOf(predicate: (kind: (typeof BUILTIN_NOTICE_KINDS)[BuiltinNoticeTemplateId]) => boolean): readonly DispatchProducer[] {
+function producersOf(
+  predicate: (kind: (typeof BUILTIN_NOTICE_KINDS)[BuiltinNoticeTemplateId]) => boolean,
+): readonly DispatchProducer[] {
   const out = new Set<DispatchProducer>();
   for (const id of BUILTIN_NOTICE_TEMPLATE_IDS) {
     const kind = BUILTIN_NOTICE_KINDS[id];
@@ -81,7 +88,9 @@ const CHANNEL_DISPATCH_PRODUCERS: Readonly<
   Record<NotificationChannel, readonly DispatchProducer[]>
 > = {
   in_app: producersOf((k) => k.reader.kind === "member"),
-  email: producersOf((k) => k.copies.email || k.reader.kind === "applicant" || k.reader.kind === "requester"),
+  email: producersOf(
+    (k) => k.copies.email || k.reader.kind === "applicant" || k.reader.kind === "requester",
+  ),
   sms: producersOf((k) => k.copies.sms),
   push_mobile: producersOf((k) => k.copies.push_mobile),
   webhook: [],
@@ -100,7 +109,8 @@ export const CHANNEL_ADDRESS_SOURCE: Readonly<Record<NotificationChannel, string
   email: "meta.users.email",
   sms: "meta.users.phone_e164",
   voice_call: "meta.users.phone_e164",
-  push_mobile: "meta.notification_push_subscriptions (each browser a person turned notifications on in)",
+  push_mobile:
+    "meta.notification_push_subscriptions (each browser a person turned notifications on in)",
   webhook: null,
 };
 
@@ -312,7 +322,10 @@ export function formatNotificationChannelSurvey(
   // Push is said on its own line: it carries no message text and opens a console path, which needs no
   // --console-url, so the sentence below would be wrong about it either way (ADR-0579).
   const copied = survey.channels
-    .filter((c) => COPY_CHANNELS.has(c.channel) && c.channel !== "push_mobile" && c.verdict === "delivers")
+    .filter(
+      (c) =>
+        COPY_CHANNELS.has(c.channel) && c.channel !== "push_mobile" && c.verdict === "delivers",
+    )
     .map((c) => c.channel);
   if (copied.length > 0) {
     lines.push({
@@ -331,7 +344,7 @@ export function formatNotificationChannelSurvey(
       level: "info",
       line:
         "[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed, to every browser" +
-        " they turned notifications on in, as one fixed line (\"You have a new notification in CrossEngin.\") that" +
+        ' they turned notifications on in, as one fixed line ("You have a new notification in CrossEngin.") that' +
         " opens the console page it is about — never the notice's own text",
     });
   }

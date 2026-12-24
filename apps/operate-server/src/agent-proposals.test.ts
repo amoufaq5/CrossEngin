@@ -29,10 +29,13 @@ class MemoryProposals implements AgentProposalStorePort {
   readonly rows = new Map<string, AgentProposal>();
   async file(input: AgentProposalFile): Promise<AgentProposalFiled> {
     const sha = proposalRequestDigest(input.operationId, input.params, input.body);
-    const pending = [...this.rows.values()].filter((p) => p.agentId === input.agentId && p.status === "pending");
+    const pending = [...this.rows.values()].filter(
+      (p) => p.agentId === input.agentId && p.status === "pending",
+    );
     const same = pending.find((p) => p.requestSha256 === sha);
     if (same !== undefined) return { kind: "existing", proposal: same };
-    if (pending.length >= MAX_PENDING_PER_AGENT) return { kind: "queue_full", pending: pending.length };
+    if (pending.length >= MAX_PENDING_PER_AGENT)
+      return { kind: "queue_full", pending: pending.length };
     const proposal: AgentProposal = {
       id: input.id,
       tenantId: input.tenantId,
@@ -62,9 +65,14 @@ class MemoryProposals implements AgentProposalStorePort {
   async get(_t: string, id: string): Promise<AgentProposal | null> {
     return this.rows.get(id) ?? null;
   }
-  async list(_t: string, q: { readonly pending: boolean; readonly agentId?: string }): Promise<readonly AgentProposal[]> {
+  async list(
+    _t: string,
+    q: { readonly pending: boolean; readonly agentId?: string },
+  ): Promise<readonly AgentProposal[]> {
     return [...this.rows.values()].filter(
-      (p) => (q.pending ? p.status === "pending" : p.status !== "pending") && (q.agentId === undefined || p.agentId === q.agentId),
+      (p) =>
+        (q.pending ? p.status === "pending" : p.status !== "pending") &&
+        (q.agentId === undefined || p.agentId === q.agentId),
     );
   }
   async expirePending(): Promise<number> {
@@ -83,16 +91,30 @@ class MemoryProposals implements AgentProposalStorePort {
     this.rows.set(id, next);
     return next;
   }
-  async recordResult(_t: string, id: string, r: AgentProposalResult): Promise<AgentProposal | null> {
+  async recordResult(
+    _t: string,
+    id: string,
+    r: AgentProposalResult,
+  ): Promise<AgentProposal | null> {
     const p = this.rows.get(id);
     if (p === undefined || p.status !== "approved") return null;
-    const next = { ...p, status: r.status, resultStatus: r.resultStatus, resultError: r.resultError, resultRecordId: r.resultRecordId };
+    const next = {
+      ...p,
+      status: r.status,
+      resultStatus: r.resultStatus,
+      resultError: r.resultError,
+      resultRecordId: r.resultRecordId,
+    };
     this.rows.set(id, next);
     return next;
   }
 }
 
-function agentRecord(status: AgentRecord["status"], roles: readonly string[], writes: readonly string[] = []): AgentRecord {
+function agentRecord(
+  status: AgentRecord["status"],
+  roles: readonly string[],
+  writes: readonly string[] = [],
+): AgentRecord {
   return {
     id: AGENT,
     tenantId: TENANT,
@@ -126,7 +148,10 @@ async function harness(agentRoles: readonly string[] = ["erp_admin"]): Promise<H
   const minted = mintAgentToken(TENANT, AGENT);
   const agent = { record: agentRecord("active", agentRoles) };
   const directory = new AgentDirectory(
-    { getWithDigest: async (_t, id) => (id === AGENT ? { record: agent.record, tokenSha256: minted.sha256 } : null) },
+    {
+      getWithDigest: async (_t, id) =>
+        id === AGENT ? { record: agent.record, tokenSha256: minted.sha256 } : null,
+    },
     { ttlMs: 0 },
   );
   const proposals = new MemoryProposals();
@@ -147,7 +172,10 @@ async function harness(agentRoles: readonly string[] = ["erp_admin"]): Promise<H
       store: proposals,
       directory,
       agentNames: async () => new Map([[AGENT, "lead-intake"]]),
-      principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: p?.grantedScopes.slice(1) ?? [] }),
+      principalRoles: (p) => ({
+        primaryRole: p?.grantedScopes[0] ?? "anonymous",
+        secondaryRoles: p?.grantedScopes.slice(1) ?? [],
+      }),
       adminRoles: new Set(["erp_admin"]),
       audit: async (e) => {
         audits.push(e);
@@ -160,18 +188,31 @@ async function harness(agentRoles: readonly string[] = ["erp_admin"]): Promise<H
   return { server: httpServer, token: minted.token, proposals, audits, store, agent, directory };
 }
 
-function send(server: OperateHttpServer, method: string, url: string, key: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+function send(
+  server: OperateHttpServer,
+  method: string,
+  url: string,
+  key: string,
+  body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
   const raw: RawHttpRequest = {
     method,
     url,
-    headers: { "x-api-key": key, host: "api.example.com", ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: {
+      "x-api-key": key,
+      host: "api.example.com",
+      ...(body !== undefined ? { "content-type": "application/json" } : {}),
+    },
     remoteAddress: "203.0.113.1",
   };
   return server
     .dispatch(raw, body === undefined ? null : new TextEncoder().encode(JSON.stringify(body)))
     .then((res) => ({
       status: res.status,
-      json: res.body === null || res.body.length === 0 ? {} : (JSON.parse(new TextDecoder().decode(res.body)) as Record<string, unknown>),
+      json:
+        res.body === null || res.body.length === 0
+          ? {}
+          : (JSON.parse(new TextDecoder().decode(res.body)) as Record<string, unknown>),
     }));
 }
 
@@ -182,7 +223,10 @@ describe("the approval inbox", () => {
     const h = await harness();
     const res = await send(h.server, "POST", "/v1/leads", h.token, LEAD);
     expect(res.status).toBe(403);
-    expect(res.json).toMatchObject({ error: "agent_approval_required", propose: "POST /v1/agent/proposals" });
+    expect(res.json).toMatchObject({
+      error: "agent_approval_required",
+      propose: "POST /v1/agent/proposals",
+    });
   });
 
   it("files an agent's request, dedupes a second copy, and a person's approval runs it as that person", async () => {
@@ -208,17 +252,26 @@ describe("the approval inbox", () => {
     expect(inbox.status).toBe(200);
     const data = inbox.json["data"] as Array<Record<string, unknown>>;
     expect(data).toHaveLength(1);
-    expect(data[0]).toMatchObject({ agentName: "lead-intake", mayApprove: true, status: "pending" });
+    expect(data[0]).toMatchObject({
+      agentName: "lead-intake",
+      mayApprove: true,
+      status: "pending",
+    });
 
     const id = data[0]?.["id"] as string;
-    const approved = await send(h.server, "POST", `/v1/approvals/${id}/approve`, "key-admin", { note: "fine" });
+    const approved = await send(h.server, "POST", `/v1/approvals/${id}/approve`, "key-admin", {
+      note: "fine",
+    });
     expect(approved.status).toBe(200);
     expect(approved.json["outcome"]).toBe("approved");
     const recordId = (approved.json["proposal"] as AgentProposal).resultRecordId;
     expect(typeof recordId).toBe("string");
     const lead = await h.store.get(TENANT, "Lead", recordId as string);
     expect(lead).toMatchObject({ full_name: "Ada Lovelace", created_by: ADMIN });
-    expect(h.audits.map((a) => a.operation)).toEqual(["agent.proposal_filed", "agent.proposal_approved"]);
+    expect(h.audits.map((a) => a.operation)).toEqual([
+      "agent.proposal_filed",
+      "agent.proposal_approved",
+    ]);
 
     const second = await send(h.server, "POST", `/v1/approvals/${id}/approve`, "key-admin", {});
     expect(second.status).toBe(409);
@@ -311,9 +364,15 @@ describe("the approval inbox", () => {
     const approve = await send(h.server, "POST", `/v1/approvals/${id}/approve`, "key-admin", {});
     expect(approve.status).toBe(409);
     expect(approve.json["error"]).toBe("proposal_agent_inactive");
-    const reject = await send(h.server, "POST", `/v1/approvals/${id}/reject`, "key-admin", { note: "agent stopped" });
+    const reject = await send(h.server, "POST", `/v1/approvals/${id}/reject`, "key-admin", {
+      note: "agent stopped",
+    });
     expect(reject.status).toBe(200);
-    expect(h.proposals.rows.get(id)).toMatchObject({ status: "rejected", decidedBy: ADMIN, decisionNote: "agent stopped" });
+    expect(h.proposals.rows.get(id)).toMatchObject({
+      status: "rejected",
+      decidedBy: ADMIN,
+      decisionNote: "agent stopped",
+    });
   });
 
   it("lets an agent list and withdraw its own proposals", async () => {
@@ -326,9 +385,18 @@ describe("the approval inbox", () => {
     const id = (filed.json["proposal"] as AgentProposal).id;
     const own = await send(h.server, "GET", "/v1/agent/proposals", h.token);
     expect((own.json["pending"] as unknown[]).length).toBe(1);
-    const withdrawn = await send(h.server, "POST", `/v1/agent/proposals/${id}/withdraw`, h.token, {});
+    const withdrawn = await send(
+      h.server,
+      "POST",
+      `/v1/agent/proposals/${id}/withdraw`,
+      h.token,
+      {},
+    );
     expect(withdrawn.status).toBe(200);
-    expect(h.proposals.rows.get(id)).toMatchObject({ status: "withdrawn", decidedBy: `agent:${AGENT}` });
+    expect(h.proposals.rows.get(id)).toMatchObject({
+      status: "withdrawn",
+      decidedBy: `agent:${AGENT}`,
+    });
   });
 
   it("withholds a body field the viewer's roles may not read", async () => {

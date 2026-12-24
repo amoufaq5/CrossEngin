@@ -310,7 +310,12 @@ describe("GatewayRuntime — per-record redaction (ADR-0342's field_read closure
 
     const rows = parseBody(response.bodyBytes)["data"] as Array<Record<string, unknown>>;
     // Two records in one response, two answers — the whole point of the increment.
-    expect(rows[0]).toEqual({ id: "p1", department: "clinical", mrn: "MRN-001", given_name: "Ada" });
+    expect(rows[0]).toEqual({
+      id: "p1",
+      department: "clinical",
+      mrn: "MRN-001",
+      given_name: "Ada",
+    });
     expect(rows[1]).toEqual({ id: "p2", department: "billing", given_name: "Linus" });
     expect(rows[2]).toEqual({
       id: "p3",
@@ -516,14 +521,7 @@ describe("GatewayRuntime — the per-record pass is one evaluator call", () => {
       [...(counts.batch[1] ?? [])]
         .map((input) => `${String(input.record?.["id"])}|${input.field ?? "-"}`)
         .sort(),
-    ).toEqual([
-      "p1|given_name",
-      "p1|mrn",
-      "p2|given_name",
-      "p2|mrn",
-      "p3|given_name",
-      "p3|mrn",
-    ]);
+    ).toEqual(["p1|given_name", "p1|mrn", "p2|given_name", "p2|mrn", "p3|given_name", "p3|mrn"]);
   });
 
   it("costs F + N × F single calls with no batch evaluator, and answers identically", async () => {
@@ -586,9 +584,17 @@ describe("GatewayRuntime — the per-record pass is one evaluator call", () => {
   });
 });
 
-function erroringRuntime(spec: ResponseRedactionSpec, status: number, body: unknown): GatewayRuntime {
+function erroringRuntime(
+  spec: ResponseRedactionSpec,
+  status: number,
+  body: unknown,
+): GatewayRuntime {
   const routes = new InMemoryRouteRegistry().register(publicRoute());
-  const handlers = new HandlerRegistry().register("patients.list", () => ({ kind: "json", status, body }));
+  const handlers = new HandlerRegistry().register("patients.list", () => ({
+    kind: "json",
+    status,
+    body,
+  }));
   return new GatewayRuntime({
     requiredJwtClaims: new Set(REQUIRED_JWT_CLAIMS),
     routes,
@@ -610,12 +616,16 @@ describe("GatewayRuntime — a handler's own error body is redacted too", () => 
 
   it("strips classified fields from a 409 body for a non-privileged principal", async () => {
     const spec = { ...specForRole("front_desk"), recordShape: "record" as const };
-    const { response, execution } = await erroringRuntime(spec, 409, conflict).handleRequest(getRequest());
+    const { response, execution } = await erroringRuntime(spec, 409, conflict).handleRequest(
+      getRequest(),
+    );
     expect(response.status).toBe(409);
     const body = parseBody(response.bodyBytes);
     expect(body["record"]).toEqual({ id: "p1", status: "active" });
     expect(body["error"]).toBe("conflict");
-    expect(Number(response.headers["content-length"])).toBe((response.bodyBytes ?? new Uint8Array()).byteLength);
+    expect(Number(response.headers["content-length"])).toBe(
+      (response.bodyBytes ?? new Uint8Array()).byteLength,
+    );
     const dispatch = execution.stages.find((s) => s.stage === "dispatch_handler");
     expect(dispatch?.outcome).toBe("deny");
     expect(dispatch?.reason).toBe("handler_returned_409_redacted_2_fields");
@@ -623,9 +633,13 @@ describe("GatewayRuntime — a handler's own error body is redacted too", () => 
 
   it("leaves the error body whole for a privileged principal, and the reason unchanged", async () => {
     const spec = { ...specForRole("clinician"), recordShape: "record" as const };
-    const { response, execution } = await erroringRuntime(spec, 422, conflict).handleRequest(getRequest());
+    const { response, execution } = await erroringRuntime(spec, 422, conflict).handleRequest(
+      getRequest(),
+    );
     expect(parseBody(response.bodyBytes)["record"]).toEqual(conflict.record);
-    expect(execution.stages.find((s) => s.stage === "dispatch_handler")?.reason).toBe("handler_returned_422");
+    expect(execution.stages.find((s) => s.stage === "dispatch_handler")?.reason).toBe(
+      "handler_returned_422",
+    );
   });
 
   it("redacts a 5xx body the same way", async () => {

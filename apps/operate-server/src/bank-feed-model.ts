@@ -21,7 +21,14 @@ import {
  * writes nothing twice and the matching that follows (ADR-0505 – ADR-0510) is the matching a file gets.
  */
 
-export const BANK_FEED_PROVIDERS = ["lean", "truelayer", "yapily", "plaid", "tink", "sftp"] as const;
+export const BANK_FEED_PROVIDERS = [
+  "lean",
+  "truelayer",
+  "yapily",
+  "plaid",
+  "tink",
+  "sftp",
+] as const;
 export type BankFeedProviderName = (typeof BANK_FEED_PROVIDERS)[number];
 
 /**
@@ -30,7 +37,12 @@ export type BankFeedProviderName = (typeof BANK_FEED_PROVIDERS)[number];
  * person to sign in to their bank again — sync stops and a person is told to reconnect; `disabled`
  * is a person disconnecting it.
  */
-export const BANK_FEED_CONNECTION_STATUSES = ["pending", "active", "consent_ended", "disabled"] as const;
+export const BANK_FEED_CONNECTION_STATUSES = [
+  "pending",
+  "active",
+  "consent_ended",
+  "disabled",
+] as const;
 export type BankFeedConnectionStatus = (typeof BANK_FEED_CONNECTION_STATUSES)[number];
 
 export const BANK_FEED_LINK_STATUSES = ["active", "stopped"] as const;
@@ -217,9 +229,15 @@ export interface BankFeedProvider {
 
 export type BankFeedSecretResolution =
   | { readonly ok: true; readonly secret: Uint8Array }
-  | { readonly ok: false; readonly refusal: "secret_absent" | "secret_refused"; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly refusal: "secret_absent" | "secret_refused";
+      readonly detail: string;
+    };
 
-export function resolveBankFeedSecret(env: Readonly<Record<string, string | undefined>>): BankFeedSecretResolution {
+export function resolveBankFeedSecret(
+  env: Readonly<Record<string, string | undefined>>,
+): BankFeedSecretResolution {
   const raw = env[BANK_FEED_SECRET_VAR];
   if (raw === undefined || raw === "") {
     return {
@@ -233,7 +251,8 @@ export function resolveBankFeedSecret(env: Readonly<Record<string, string | unde
   try {
     return { ok: true, secret: parseBankFeedSecret(raw) };
   } catch (err) {
-    if (err instanceof ColumnSecretRefused) return { ok: false, refusal: "secret_refused", detail: err.message };
+    if (err instanceof ColumnSecretRefused)
+      return { ok: false, refusal: "secret_refused", detail: err.message };
     throw err;
   }
 }
@@ -253,7 +272,11 @@ export function sealBankFeedValue(
   field: string,
   value: unknown,
 ): string {
-  const sealed = aeadSeal(deriveBankFeedSealingKey(secret, tenantId), enc.encode(JSON.stringify(value)), aad(tenantId, connectionId, field));
+  const sealed = aeadSeal(
+    deriveBankFeedSealingKey(secret, tenantId),
+    enc.encode(JSON.stringify(value)),
+    aad(tenantId, connectionId, field),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
@@ -265,7 +288,11 @@ export function openBankFeedValue(
   field: string,
   sealed: string,
 ): unknown {
-  const opened = aeadOpen(deriveBankFeedSealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aad(tenantId, connectionId, field));
+  const opened = aeadOpen(
+    deriveBankFeedSealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aad(tenantId, connectionId, field),
+  );
   if (opened === null) return null;
   try {
     return JSON.parse(dec.decode(opened));
@@ -283,20 +310,32 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * Random nonce: two tokens for one company differ, which is fine because only this deployment opens one.
  */
 export function sealTenantToken(secret: Uint8Array, tenantId: string): string {
-  return Buffer.from(aeadSeal(deriveBankFeedRoutingKey(secret), enc.encode(tenantId), TENANT_TOKEN_AAD)).toString("base64url");
+  return Buffer.from(
+    aeadSeal(deriveBankFeedRoutingKey(secret), enc.encode(tenantId), TENANT_TOKEN_AAD),
+  ).toString("base64url");
 }
 
 export function openTenantToken(secret: Uint8Array, token: string): string | null {
   if (!/^[A-Za-z0-9_-]{20,200}$/.test(token)) return null;
-  const opened = aeadOpen(deriveBankFeedRoutingKey(secret), Buffer.from(token, "base64url"), TENANT_TOKEN_AAD);
+  const opened = aeadOpen(
+    deriveBankFeedRoutingKey(secret),
+    Buffer.from(token, "base64url"),
+    TENANT_TOKEN_AAD,
+  );
   if (opened === null) return null;
   const tenantId = dec.decode(opened);
   return UUID_RE.test(tenantId) ? tenantId.toLowerCase() : null;
 }
 
 /** A keyed digest of a provider's handle, compared inside the company once a webhook names it. */
-export function bankFeedDigest(secret: Uint8Array, provider: BankFeedProviderName, handle: string): string {
-  return createHmac("sha256", deriveBankFeedRoutingKey(secret)).update(`${provider}\u0000${handle}`).digest("hex");
+export function bankFeedDigest(
+  secret: Uint8Array,
+  provider: BankFeedProviderName,
+  handle: string,
+): string {
+  return createHmac("sha256", deriveBankFeedRoutingKey(secret))
+    .update(`${provider}\u0000${handle}`)
+    .digest("hex");
 }
 
 // ── Values from a provider ──────────────────────────────────────────────────────────────────────────
@@ -349,7 +388,9 @@ export function clip(value: unknown, max: number): string | null {
 /** The start of a date-cursor sync window: the stored cursor less the overlap, or the initial history. */
 export function windowStart(state: string | null, now: Date): string {
   const cursor = state !== null && /^\d{4}-\d{2}-\d{2}$/.test(state) ? state : null;
-  return cursor === null ? addDays(todayOf(now), -BANK_FEED_INITIAL_HISTORY_DAYS) : addDays(cursor, -BANK_FEED_OVERLAP_DAYS);
+  return cursor === null
+    ? addDays(todayOf(now), -BANK_FEED_INITIAL_HISTORY_DAYS)
+    : addDays(cursor, -BANK_FEED_OVERLAP_DAYS);
 }
 
 /** An https base URL, or http to loopback (the local stand-ins). */
@@ -364,7 +405,10 @@ export function isAcceptableBankFeedUrl(url: string): boolean {
 }
 
 /** A fetch, injectable so the providers are tested without a network. */
-export type BankFeedFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
+export type BankFeedFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+) => Promise<{
   readonly status: number;
   text(): Promise<string>;
 }>;
@@ -387,7 +431,11 @@ export async function requestJson(
   try {
     res = await fetchFn(url, init);
   } catch (err) {
-    throw new BankFeedError("retryable", "provider_unreachable", `${provider} could not be reached: ${err instanceof Error ? err.name : "error"}`);
+    throw new BankFeedError(
+      "retryable",
+      "provider_unreachable",
+      `${provider} could not be reached: ${err instanceof Error ? err.name : "error"}`,
+    );
   }
   const text = await res.text().catch(() => "");
   let body: unknown = null;
@@ -399,13 +447,19 @@ export async function requestJson(
     }
   }
   if (res.status === 429 || res.status >= 500) {
-    throw new BankFeedError("retryable", `provider_http_${res.status.toString()}`, `${provider} answered ${res.status.toString()}`);
+    throw new BankFeedError(
+      "retryable",
+      `provider_http_${res.status.toString()}`,
+      `${provider} answered ${res.status.toString()}`,
+    );
   }
   return { status: res.status, body };
 }
 
 export function rec(value: unknown): Readonly<Record<string, unknown>> {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 export function str(value: unknown): string | null {

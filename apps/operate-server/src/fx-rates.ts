@@ -102,7 +102,10 @@ export function parseQuotedRate(text: string): QuotedRate | null {
 export function parseEcbDaily(xml: string): FxRatesSnapshot {
   const times = [...xml.matchAll(TIME_CUBE_RE)].map((m) => m[2] ?? "");
   if (times.length !== 1) {
-    throw new FxRatesUnavailable(`the ECB document carries ${times.length.toString()} dated rate sets, not one`, true);
+    throw new FxRatesUnavailable(
+      `the ECB document carries ${times.length.toString()} dated rate sets, not one`,
+      true,
+    );
   }
   const date = times[0] ?? "";
   if (!isCalendarDate(date)) {
@@ -128,18 +131,25 @@ function readEcbRateCubes(text: string, label: string): Map<string, QuotedRate> 
   for (const m of text.matchAll(RATE_CUBE_RE)) {
     const code = m[2] ?? "";
     const raw = m[4] ?? "";
-    if (!CODE_RE.test(code)) throw new FxRatesUnavailable(`${label} names a currency that is not a three-letter code`, false);
-    if (code === "EUR") throw new FxRatesUnavailable(`${label} quotes the euro against itself`, false);
+    if (!CODE_RE.test(code))
+      throw new FxRatesUnavailable(
+        `${label} names a currency that is not a three-letter code`,
+        false,
+      );
+    if (code === "EUR")
+      throw new FxRatesUnavailable(`${label} quotes the euro against itself`, false);
     if (rates.has(code)) throw new FxRatesUnavailable(`${label} quotes ${code} twice`, false);
     const rate = parseQuotedRate(raw);
-    if (rate === null) throw new FxRatesUnavailable(`${label}'s rate for ${code} is not a positive decimal`, false);
+    if (rate === null)
+      throw new FxRatesUnavailable(`${label}'s rate for ${code} is not a positive decimal`, false);
     rates.set(code, rate);
   }
   return rates;
 }
 
 /** The ECB's history documents (ADR-0537): the last ninety days, and every day since 4 January 1999. */
-export const ECB_HISTORY_90D_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml";
+export const ECB_HISTORY_90D_URL =
+  "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml";
 export const ECB_HISTORY_FULL_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.xml";
 
 /**
@@ -162,7 +172,8 @@ const ANY_CUBE_OPEN_RE = /<Cube\b/g;
  */
 export function parseEcbHistory(xml: string): readonly FxRatesSnapshot[] {
   const times = [...xml.matchAll(TIME_CUBE_RE)];
-  if (times.length === 0) throw new FxRatesUnavailable("the ECB history document carries no dated rate set", true);
+  if (times.length === 0)
+    throw new FxRatesUnavailable("the ECB history document carries no dated rate set", true);
   const rateCubes = [...xml.matchAll(RATE_CUBE_RE)].length;
   const anyCubes = [...xml.matchAll(ANY_CUBE_OPEN_RE)].length;
   // The one envelope `<Cube>` around the dated sets, plus every set and every rate: nothing else.
@@ -173,7 +184,10 @@ export function parseEcbHistory(xml: string): readonly FxRatesSnapshot[] {
     );
   }
   if ([...xml.slice(0, times[0]?.index ?? 0).matchAll(RATE_CUBE_RE)].length > 0) {
-    throw new FxRatesUnavailable("the ECB history document quotes a rate before its first date", false);
+    throw new FxRatesUnavailable(
+      "the ECB history document quotes a rate before its first date",
+      false,
+    );
   }
   const seen = new Set<string>();
   const out: FxRatesSnapshot[] = [];
@@ -181,14 +195,22 @@ export function parseEcbHistory(xml: string): readonly FxRatesSnapshot[] {
     const m = times[i] as RegExpMatchArray;
     const date = m[2] ?? "";
     if (!isCalendarDate(date)) {
-      throw new FxRatesUnavailable(`the ECB history document's date ${JSON.stringify(date.slice(0, 20))} is not a calendar date`, false);
+      throw new FxRatesUnavailable(
+        `the ECB history document's date ${JSON.stringify(date.slice(0, 20))} is not a calendar date`,
+        false,
+      );
     }
-    if (seen.has(date)) throw new FxRatesUnavailable(`the ECB history document carries ${date} twice`, false);
+    if (seen.has(date))
+      throw new FxRatesUnavailable(`the ECB history document carries ${date} twice`, false);
     seen.add(date);
     const start = (m.index ?? 0) + m[0].length;
     const end = times[i + 1]?.index ?? xml.length;
     const rates = readEcbRateCubes(xml.slice(start, end), `the ECB history document's ${date} set`);
-    if (rates.size === 0) throw new FxRatesUnavailable(`the ECB history document's ${date} set quotes no currency`, false);
+    if (rates.size === 0)
+      throw new FxRatesUnavailable(
+        `the ECB history document's ${date} set quotes no currency`,
+        false,
+      );
     out.push({ source: "ecb", base: "EUR", date, rates });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -210,7 +232,8 @@ export function crossRate(
   scale: number = EXCHANGE_RATE_SCALE,
 ): string | null {
   const one: QuotedRate = { units: 1n, scale: 0 };
-  const quote = (code: string): QuotedRate | null => (code === snapshot.base ? one : (snapshot.rates.get(code) ?? null));
+  const quote = (code: string): QuotedRate | null =>
+    code === snapshot.base ? one : (snapshot.rates.get(code) ?? null);
   const f = quote(from);
   const t = quote(to);
   if (f === null || t === null) return null;
@@ -221,7 +244,9 @@ export function crossRate(
   const units = (num % den) * 2n >= den ? q + 1n : q;
   if (units <= 0n) return null;
   const text = units.toString().padStart(scale + 1, "0");
-  return scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
+  return scale === 0
+    ? text
+    : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
 }
 
 /** Largest response read before refusing: the ECB document is about 1.5 KB, Open Exchange Rates' about 4 KB. */
@@ -251,7 +276,8 @@ export function validateFxRatesUrl(raw: string, flag = "--fx-rates-url"): URL {
   } catch {
     throw new Error(`${flag} is not a URL: ${raw}`);
   }
-  const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+  const loopback =
+    url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
   if (url.protocol === "https:") return url;
   if (url.protocol === "http:" && loopback) return url;
   throw new Error(`${flag} must be https (plain http is accepted for a loopback host only)`);
@@ -293,12 +319,17 @@ async function fetchRatesText(input: {
     throw new FxRatesUnavailable(`${input.noun} could not be reached`, true);
   }
   if (!res.ok) {
-    throw new FxRatesUnavailable(`${input.noun} answered HTTP ${res.status.toString()}`, res.status >= 500 || res.status === 429);
+    throw new FxRatesUnavailable(
+      `${input.noun} answered HTTP ${res.status.toString()}`,
+      res.status >= 500 || res.status === 429,
+    );
   }
   const declared = Number(res.headers.get("content-length") ?? "0");
-  if (declared > input.maxBytes) throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
+  if (declared > input.maxBytes)
+    throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
   const text = await res.text();
-  if (text.length > input.maxBytes) throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
+  if (text.length > input.maxBytes)
+    throw new FxRatesUnavailable(`${input.noun} is larger than expected`, false);
   return text;
 }
 
@@ -325,7 +356,10 @@ export async function fetchEcbHistory(input: {
  * a failure is not remembered, so the next run asks again rather than being refused by a fault that
  * may have passed. No redirect is followed: a rates document that moved is a configuration change.
  */
-function buildHttpRatesSource(spec: HttpRatesSourceSpec, options: HttpRatesSourceOptions): FxRatesSource {
+function buildHttpRatesSource(
+  spec: HttpRatesSourceSpec,
+  options: HttpRatesSourceOptions,
+): FxRatesSource {
   const doFetch = options.fetch ?? fetch;
   const cacheMs = options.cacheMs ?? 60 * 60 * 1000;
   const timeoutMs = options.timeoutMs ?? 15_000;
@@ -396,7 +430,9 @@ const APP_ID_RE = /^[A-Za-z0-9]{16,64}$/;
  * every run would fail, so the deployment is refused at boot naming the variable. The value is never
  * printed.
  */
-export function readOpenExchangeRatesAppId(env: Readonly<Record<string, string | undefined>>): string {
+export function readOpenExchangeRatesAppId(
+  env: Readonly<Record<string, string | undefined>>,
+): string {
   const raw = env[OPENEXCHANGERATES_APP_ID_VAR]?.trim() ?? "";
   if (raw === "") {
     throw new Error(
@@ -404,7 +440,9 @@ export function readOpenExchangeRatesAppId(env: Readonly<Record<string, string |
     );
   }
   if (!APP_ID_RE.test(raw)) {
-    throw new Error(`${OPENEXCHANGERATES_APP_ID_VAR} is not an app id (16 to 64 letters and digits)`);
+    throw new Error(
+      `${OPENEXCHANGERATES_APP_ID_VAR} is not an app id (16 to 64 letters and digits)`,
+    );
   }
   return raw;
 }
@@ -419,7 +457,8 @@ export function parseJsonNumberToken(token: string): QuotedRate | null {
   const intPart = m[2] ?? "";
   const frac = m[3] ?? "";
   const exp = m[4] === undefined ? 0 : Number(m[4]);
-  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 30 || intPart.length + frac.length > 40) return null;
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > 30 || intPart.length + frac.length > 40)
+    return null;
   let units = BigInt(`${intPart}${frac}`);
   let scale = frac.length - exp;
   if (scale < 0) {
@@ -435,7 +474,9 @@ interface RawNumber {
 }
 
 function isRawNumber(v: unknown): v is RawNumber {
-  return typeof v === "object" && v !== null && typeof (v as { __raw?: unknown }).__raw === "string";
+  return (
+    typeof v === "object" && v !== null && typeof (v as { __raw?: unknown }).__raw === "string"
+  );
 }
 
 /**
@@ -450,11 +491,19 @@ function isRawNumber(v: unknown): v is RawNumber {
 export function parseOpenExchangeRates(text: string): FxRatesSnapshot {
   let doc: unknown;
   try {
-    doc = JSON.parse(text, function reviver(this: unknown, _key: string, value: unknown, ...rest: unknown[]) {
+    doc = JSON.parse(text, function reviver(
+      this: unknown,
+      _key: string,
+      value: unknown,
+      ...rest: unknown[]
+    ) {
       const context = rest[0] as { source?: unknown } | undefined;
       if (typeof value !== "number") return value;
       if (context === undefined || typeof context.source !== "string") {
-        throw new FxRatesUnavailable("this runtime cannot read a JSON number's source text, so rates cannot be read exactly", false);
+        throw new FxRatesUnavailable(
+          "this runtime cannot read a JSON number's source text, so rates cannot be read exactly",
+          false,
+        );
       }
       return { __raw: context.source } satisfies RawNumber;
     } as (this: unknown, key: string, value: unknown) => unknown);
@@ -472,12 +521,18 @@ export function parseOpenExchangeRates(text: string): FxRatesSnapshot {
   }
   const base = o["base"];
   if (typeof base !== "string" || !CODE_RE.test(base)) {
-    throw new FxRatesUnavailable("the Open Exchange Rates document has no three-letter base", false);
+    throw new FxRatesUnavailable(
+      "the Open Exchange Rates document has no three-letter base",
+      false,
+    );
   }
   const tsRaw = o["timestamp"];
   const ts = isRawNumber(tsRaw) && /^\d{1,12}$/.test(tsRaw.__raw) ? Number(tsRaw.__raw) : NaN;
   if (!Number.isSafeInteger(ts) || ts <= 0) {
-    throw new FxRatesUnavailable("the Open Exchange Rates document's timestamp is not a whole number of seconds", false);
+    throw new FxRatesUnavailable(
+      "the Open Exchange Rates document's timestamp is not a whole number of seconds",
+      false,
+    );
   }
   const asOf = new Date(ts * 1000).toISOString();
   const rawRates = o["rates"];
@@ -488,13 +543,23 @@ export function parseOpenExchangeRates(text: string): FxRatesSnapshot {
   const rates = new Map<string, QuotedRate>();
   for (const [code, raw] of entries) {
     if (!CODE_RE.test(code)) {
-      throw new FxRatesUnavailable("the Open Exchange Rates document names a currency that is not a three-letter code", false);
+      throw new FxRatesUnavailable(
+        "the Open Exchange Rates document names a currency that is not a three-letter code",
+        false,
+      );
     }
     const rate = isRawNumber(raw) ? parseJsonNumberToken(raw.__raw) : null;
-    if (rate === null) throw new FxRatesUnavailable(`the Open Exchange Rates rate for ${code} is not a positive number`, false);
+    if (rate === null)
+      throw new FxRatesUnavailable(
+        `the Open Exchange Rates rate for ${code} is not a positive number`,
+        false,
+      );
     if (code === base) {
       if (rate.units !== 10n ** BigInt(rate.scale)) {
-        throw new FxRatesUnavailable(`the Open Exchange Rates document quotes its base ${base} at other than 1`, false);
+        throw new FxRatesUnavailable(
+          `the Open Exchange Rates document quotes its base ${base} at other than 1`,
+          false,
+        );
       }
       continue;
     }
@@ -506,7 +571,8 @@ export function parseOpenExchangeRates(text: string): FxRatesSnapshot {
   if (keysInText !== entries.length) {
     throw new FxRatesUnavailable("the Open Exchange Rates document quotes a currency twice", false);
   }
-  if (rates.size === 0) throw new FxRatesUnavailable("the Open Exchange Rates document quotes no currency", true);
+  if (rates.size === 0)
+    throw new FxRatesUnavailable("the Open Exchange Rates document quotes no currency", true);
   return { source: "openexchangerates", base, date: asOf.slice(0, 10), asOf, rates };
 }
 
@@ -518,13 +584,19 @@ export interface OpenExchangeRatesSourceOptions extends HttpRatesSourceOptions {
  * The app id travels in `Authorization: Token …`, which Open Exchange Rates accepts in place of the
  * `app_id` query parameter, so it is in no URL, no access log and no boot line.
  */
-export function buildOpenExchangeRatesSource(options: OpenExchangeRatesSourceOptions): FxRatesSource {
-  if (!APP_ID_RE.test(options.appId)) throw new Error(`${OPENEXCHANGERATES_APP_ID_VAR} is not an app id`);
+export function buildOpenExchangeRatesSource(
+  options: OpenExchangeRatesSourceOptions,
+): FxRatesSource {
+  if (!APP_ID_RE.test(options.appId))
+    throw new Error(`${OPENEXCHANGERATES_APP_ID_VAR} is not an app id`);
   return buildHttpRatesSource(
     {
       name: "openexchangerates",
       noun: "the Open Exchange Rates document",
-      url: validateFxRatesUrl(options.url ?? OPENEXCHANGERATES_LATEST_URL, "--fx-rates-openexchangerates-url").toString(),
+      url: validateFxRatesUrl(
+        options.url ?? OPENEXCHANGERATES_LATEST_URL,
+        "--fx-rates-openexchangerates-url",
+      ).toString(),
       accept: "application/json",
       headers: { authorization: `Token ${options.appId}` },
       parse: parseOpenExchangeRates,
@@ -585,7 +657,9 @@ export function parseUsdPegSpec(raw: string): UsdPeg {
   const code = (eq < 0 ? raw : raw.slice(0, eq)).trim();
   const text = eq < 0 ? "" : raw.slice(eq + 1).trim();
   if (eq < 0 || !CODE_RE.test(code)) {
-    throw new Error(`--fx-usd-peg must be <CODE>=<units per US dollar> with a three-letter code, got '${raw}'`);
+    throw new Error(
+      `--fx-usd-peg must be <CODE>=<units per US dollar> with a three-letter code, got '${raw}'`,
+    );
   }
   const notPegged = NOT_USD_PEGGED[code];
   if (notPegged !== undefined) throw new Error(`--fx-usd-peg ${code}: ${code} ${notPegged}`);
@@ -595,7 +669,10 @@ export function parseUsdPegSpec(raw: string): UsdPeg {
 }
 
 /** The built-in table if adopted, then each `--fx-usd-peg`, which replaces a built-in figure. */
-export function composeUsdPegs(builtin: boolean, declared: readonly UsdPeg[]): ReadonlyMap<string, UsdPeg> {
+export function composeUsdPegs(
+  builtin: boolean,
+  declared: readonly UsdPeg[],
+): ReadonlyMap<string, UsdPeg> {
   const pegs = new Map<string, UsdPeg>(builtin ? BUILTIN_USD_PEGS : []);
   for (const p of declared) pegs.set(p.code, p);
   return pegs;
@@ -628,7 +705,9 @@ function snapshotStamp(s: FxRatesSnapshot): string {
 
 function quoteText(q: QuotedRate): string {
   const text = q.units.toString().padStart(q.scale + 1, "0");
-  return q.scale === 0 ? text : `${text.slice(0, text.length - q.scale)}.${text.slice(text.length - q.scale)}`;
+  return q.scale === 0
+    ? text
+    : `${text.slice(0, text.length - q.scale)}.${text.slice(text.length - q.scale)}`;
 }
 
 /**
@@ -684,9 +763,14 @@ export function resolveFxRate(
     const rate = crossRate(augmented, from, to, scale);
     if (rate === null) continue;
     const pegLegs = [from, to].filter((c, i, a) => native(s, c) === null && a.indexOf(c) === i);
-    const marketLegs = [from, to].filter((c, i, a) => native(s, c) !== null && c !== s.base && a.indexOf(c) === i);
+    const marketLegs = [from, to].filter(
+      (c, i, a) => native(s, c) !== null && c !== s.base && a.indexOf(c) === i,
+    );
     // Two pegged currencies cancel the source's dollar quote exactly, so it is not one of the inputs.
-    const marketQuotes = [...marketLegs, ...(marketLegs.length === 0 && pegLegs.length === 2 ? [] : s.base === "USD" ? [] : ["USD"])]
+    const marketQuotes = [
+      ...marketLegs,
+      ...(marketLegs.length === 0 && pegLegs.length === 2 ? [] : s.base === "USD" ? [] : ["USD"]),
+    ]
       .filter((c, i, a) => a.indexOf(c) === i)
       .map((c) => `${c} ${quoteText(native(s, c) as QuotedRate)}`);
     const pegText = pegLegs

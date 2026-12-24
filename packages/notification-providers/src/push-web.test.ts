@@ -25,13 +25,14 @@ import {
 const VECTOR = {
   plaintext: "When I grow up, I want to be a watermelon",
   asPrivate: "yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw",
-  asPublic: "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
+  asPublic:
+    "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8",
   uaPrivate: "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94",
-  uaPublic: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+  uaPublic:
+    "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
   salt: "DGv6ra1nlYgDCS1FRnbzlw",
   authSecret: "BTBZMqHH6r4Tts7J_aSIgg",
-  body:
-    "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
+  body: "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN",
 };
 
 function b(value: string): Buffer {
@@ -95,18 +96,28 @@ describe("RFC 8291 Appendix A", () => {
   it("is refused by the wrong authentication secret or the wrong private key", () => {
     const body = b(VECTOR.body);
     const otherAuth = Buffer.alloc(16, 7);
-    expect(decryptWebPushPayload({ body, uaPrivateKey: b(VECTOR.uaPrivate), authSecret: otherAuth })).toBeNull();
+    expect(
+      decryptWebPushPayload({ body, uaPrivateKey: b(VECTOR.uaPrivate), authSecret: otherAuth }),
+    ).toBeNull();
     const other = createECDH("prime256v1");
     other.generateKeys();
-    expect(decryptWebPushPayload({ body, uaPrivateKey: other.getPrivateKey(), authSecret: b(VECTOR.authSecret) })).toBeNull();
+    expect(
+      decryptWebPushPayload({
+        body,
+        uaPrivateKey: other.getPrivateKey(),
+        authSecret: b(VECTOR.authSecret),
+      }),
+    ).toBeNull();
   });
 
   it("refuses a payload that would not fit one record", () => {
     const recipient = { uaPublic: b(VECTOR.uaPublic), authSecret: b(VECTOR.authSecret) };
-    expect(() => encryptWebPushPayload({ plaintext: Buffer.alloc(MAX_WEB_PUSH_PLAINTEXT + 1), recipient })).toThrow(
-      WebPushPayloadTooLarge,
+    expect(() =>
+      encryptWebPushPayload({ plaintext: Buffer.alloc(MAX_WEB_PUSH_PLAINTEXT + 1), recipient }),
+    ).toThrow(WebPushPayloadTooLarge);
+    const largest = Buffer.from(
+      encryptWebPushPayload({ plaintext: Buffer.alloc(MAX_WEB_PUSH_PLAINTEXT), recipient }),
     );
-    const largest = Buffer.from(encryptWebPushPayload({ plaintext: Buffer.alloc(MAX_WEB_PUSH_PLAINTEXT), recipient }));
     expect(largest.length).toBeLessThanOrEqual(4096);
   });
 });
@@ -120,7 +131,9 @@ describe("decodeWebPushKeys", () => {
 
   it("refuses a short secret, a compressed or truncated key, and a point that is not on the curve", () => {
     expect(decodeWebPushKeys(VECTOR.uaPublic, encodeBase64Url(Buffer.alloc(15)))).toBeNull();
-    expect(decodeWebPushKeys(encodeBase64Url(b(VECTOR.uaPublic).subarray(0, 64)), VECTOR.authSecret)).toBeNull();
+    expect(
+      decodeWebPushKeys(encodeBase64Url(b(VECTOR.uaPublic).subarray(0, 64)), VECTOR.authSecret),
+    ).toBeNull();
     const offCurve = Buffer.from(b(VECTOR.uaPublic));
     offCurve[64] = (offCurve[64] ?? 0) ^ 0x01;
     expect(decodeWebPushKeys(encodeBase64Url(offCurve), VECTOR.authSecret)).toBeNull();
@@ -137,7 +150,12 @@ describe("VAPID", () => {
   });
 
   it("refuses a value that is not a 32-byte scalar, without echoing it", () => {
-    for (const bad of ["", "!!!", encodeBase64Url(Buffer.alloc(31, 1)), encodeBase64Url(Buffer.alloc(32, 0))]) {
+    for (const bad of [
+      "",
+      "!!!",
+      encodeBase64Url(Buffer.alloc(31, 1)),
+      encodeBase64Url(Buffer.alloc(32, 0)),
+    ]) {
       let caught: unknown = null;
       try {
         vapidKeysFromPrivateKey(bad);
@@ -152,10 +170,21 @@ describe("VAPID", () => {
   it("signs an ES256 JWT for the push service origin that verifies under the public key", () => {
     const keys = vapidKeysFromPrivateKey(D);
     const now = new Date("2026-12-23T10:00:00Z");
-    const jwt = signVapidJwt({ keys, audience: "https://fcm.googleapis.com", subject: "mailto:ops@example.test", now });
+    const jwt = signVapidJwt({
+      keys,
+      audience: "https://fcm.googleapis.com",
+      subject: "mailto:ops@example.test",
+      now,
+    });
     const [h, c, s] = jwt.split(".");
-    expect(JSON.parse(Buffer.from(h ?? "", "base64url").toString())).toEqual({ typ: "JWT", alg: "ES256" });
-    const claims = JSON.parse(Buffer.from(c ?? "", "base64url").toString()) as Record<string, unknown>;
+    expect(JSON.parse(Buffer.from(h ?? "", "base64url").toString())).toEqual({
+      typ: "JWT",
+      alg: "ES256",
+    });
+    const claims = JSON.parse(Buffer.from(c ?? "", "base64url").toString()) as Record<
+      string,
+      unknown
+    >;
     expect(claims).toEqual({
       aud: "https://fcm.googleapis.com",
       exp: Math.floor(now.getTime() / 1000) + 12 * 3600,
@@ -163,12 +192,24 @@ describe("VAPID", () => {
     });
     const pub = b(keys.publicKey);
     const publicKey = createPublicKey({
-      key: { kty: "EC", crv: "P-256", x: encodeBase64Url(pub.subarray(1, 33)), y: encodeBase64Url(pub.subarray(33)) },
+      key: {
+        kty: "EC",
+        crv: "P-256",
+        x: encodeBase64Url(pub.subarray(1, 33)),
+        y: encodeBase64Url(pub.subarray(33)),
+      },
       format: "jwk",
     });
     const signature = Buffer.from(s ?? "", "base64url");
     expect(signature.length).toBe(64);
-    expect(cryptoVerify("sha256", Buffer.from(`${h}.${c}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, signature)).toBe(true);
+    expect(
+      cryptoVerify(
+        "sha256",
+        Buffer.from(`${h}.${c}`),
+        { key: publicKey, dsaEncoding: "ieee-p1363" },
+        signature,
+      ),
+    ).toBe(true);
     expect(vapidAuthorization(jwt, keys.publicKey)).toBe(`vapid t=${jwt}, k=${keys.publicKey}`);
   });
 
@@ -228,21 +269,42 @@ describe("checkPushEndpoint", () => {
   });
 
   it("admits a loopback stand-in only in development", () => {
-    expect(checkPushEndpoint("http://127.0.0.1:46888/push/1", { allowLoopback: true }).ok).toBe(true);
-    expect(checkPushEndpoint("http://127.0.0.1:46888/push/1", { allowLoopback: false }).ok).toBe(false);
+    expect(checkPushEndpoint("http://127.0.0.1:46888/push/1", { allowLoopback: true }).ok).toBe(
+      true,
+    );
+    expect(checkPushEndpoint("http://127.0.0.1:46888/push/1", { allowLoopback: false }).ok).toBe(
+      false,
+    );
     expect(checkPushEndpoint("http://10.0.0.1/push", { allowLoopback: true }).ok).toBe(false);
   });
 });
 
 describe("WebPushClient.send", () => {
   const keys = vapidKeysFromPrivateKey(VECTOR.asPrivate);
-  const target = { endpoint: "https://fcm.googleapis.com/fcm/send/xyz", p256dh: VECTOR.uaPublic, auth: VECTOR.authSecret };
+  const target = {
+    endpoint: "https://fcm.googleapis.com/fcm/send/xyz",
+    p256dh: VECTOR.uaPublic,
+    auth: VECTOR.authSecret,
+  };
 
   function capture(status: number, location: string | null = null) {
-    const calls: { url: string; headers: Record<string, string>; body: Uint8Array; redirect?: string }[] = [];
+    const calls: {
+      url: string;
+      headers: Record<string, string>;
+      body: Uint8Array;
+      redirect?: string;
+    }[] = [];
     const fetchImpl: WebPushFetch = async (url, init) => {
-      calls.push({ url, headers: init.headers, body: init.body, ...(init.redirect !== undefined ? { redirect: init.redirect } : {}) });
-      return { status, headers: { get: (name: string) => (name.toLowerCase() === "location" ? location : null) } };
+      calls.push({
+        url,
+        headers: init.headers,
+        body: init.body,
+        ...(init.redirect !== undefined ? { redirect: init.redirect } : {}),
+      });
+      return {
+        status,
+        headers: { get: (name: string) => (name.toLowerCase() === "location" ? location : null) },
+      };
     };
     return { calls, fetchImpl };
   }
@@ -250,8 +312,15 @@ describe("WebPushClient.send", () => {
   it("posts an encrypted body the subscription's key opens, with the VAPID, TTL and Urgency headers", async () => {
     const { calls, fetchImpl } = capture(201, "https://fcm.googleapis.com/m/1");
     const client = new WebPushClient({ keys, subject: "mailto:ops@example.test", fetchImpl });
-    const outcome = await client.send(target, Buffer.from('{"title":"hi"}'), { ttlSeconds: 60, urgency: "high" });
-    expect(outcome).toEqual({ kind: "delivered", status: 201, messageId: "https://fcm.googleapis.com/m/1" });
+    const outcome = await client.send(target, Buffer.from('{"title":"hi"}'), {
+      ttlSeconds: 60,
+      urgency: "high",
+    });
+    expect(outcome).toEqual({
+      kind: "delivered",
+      status: 201,
+      messageId: "https://fcm.googleapis.com/m/1",
+    });
     const call = calls[0];
     expect(call?.url).toBe(target.endpoint);
     expect(call?.redirect).toBe("manual");
@@ -278,7 +347,11 @@ describe("WebPushClient.send", () => {
       [429, "retryable"],
       [502, "retryable"],
     ] as const) {
-      const client = new WebPushClient({ keys, subject: "mailto:ops@example.test", fetchImpl: capture(status).fetchImpl });
+      const client = new WebPushClient({
+        keys,
+        subject: "mailto:ops@example.test",
+        fetchImpl: capture(status).fetchImpl,
+      });
       expect((await client.send(target, Buffer.from("x"))).kind, String(status)).toBe(kind);
     }
     const throwing = new WebPushClient({
@@ -288,7 +361,10 @@ describe("WebPushClient.send", () => {
         throw new Error("ECONNRESET");
       },
     });
-    expect(await throwing.send(target, Buffer.from("x"))).toMatchObject({ kind: "retryable", code: "web_push_network_error" });
+    expect(await throwing.send(target, Buffer.from("x"))).toMatchObject({
+      kind: "retryable",
+      code: "web_push_network_error",
+    });
   });
 
   it("refuses keys it cannot encrypt to without calling the push service", async () => {

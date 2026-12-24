@@ -238,9 +238,7 @@ describe("sealEvidence + verifyEvidenceSeal", () => {
       publicKeyBase64: kp.publicKeyBase64,
       sealedAt: "2026-05-16T12:00:00.000Z",
     });
-    expect(verifyEvidenceSeal({ bytes, seal, publicKeyBase64: kp.publicKeyBase64 })).toBe(
-      true,
-    );
+    expect(verifyEvidenceSeal({ bytes, seal, publicKeyBase64: kp.publicKeyBase64 })).toBe(true);
   });
 
   it("rejects a tampered payload", () => {
@@ -367,7 +365,12 @@ describe("recomputeEntryHash + verifyChainEntryHashes", () => {
     const { entries } = await realChain(4);
     const edited = { ...entries[1]!, actorReference: "forger" };
     const relinked = { ...edited, entryHash: recomputeEntryHash(edited) };
-    const tampered = [entries[0]!, relinked, { ...entries[2]!, priorEntryHash: relinked.entryHash }, entries[3]!];
+    const tampered = [
+      entries[0]!,
+      relinked,
+      { ...entries[2]!, priorEntryHash: relinked.entryHash },
+      entries[3]!,
+    ];
     // The link fold breaks only at 3 (entry 2's stored hash no longer follows from its new prior);
     // the content check names entry 2, whose own hash its content no longer produces.
     expect(verifyChainEntryHashes(tampered).brokenAt).toBe(2);
@@ -415,11 +418,18 @@ describe("checkpoint signatures", () => {
   }
 
   it("signs and verifies under a trusted key, and the standings are the declared four", async () => {
-    expect(CHECKPOINT_SIGNATURE_STANDINGS).toEqual(["signed", "unsigned", "untrusted_key", "bad_signature"]);
+    expect(CHECKPOINT_SIGNATURE_STANDINGS).toEqual([
+      "signed",
+      "unsigned",
+      "untrusted_key",
+      "bad_signature",
+    ]);
     const kp = generateEd25519Keypair();
     const signed = await signCheckpoint(SCOPE, base, signerFor(kp));
     expect(signed.signingKeyFingerprint).toBe(ed25519PublicKeyFingerprint(kp.publicKeyBase64));
-    expect(checkpointSignatureStanding(SCOPE, signed, trustedChainKeys([kp.publicKeyBase64]))).toBe("signed");
+    expect(checkpointSignatureStanding(SCOPE, signed, trustedChainKeys([kp.publicKeyBase64]))).toBe(
+      "signed",
+    );
   });
 
   it("reads a row with no signature as unsigned, which is a gap and not a forgery", () => {
@@ -445,13 +455,16 @@ describe("checkpoint signatures", () => {
       { ...signed, provenance: "verified_suffix" },
       { ...signed, checkpointedAt: "2026-05-16T12:00:01.000Z" },
     ];
-    for (const e of edits) expect(checkpointSignatureStanding(SCOPE, e, trusted)).toBe("bad_signature");
+    for (const e of edits)
+      expect(checkpointSignatureStanding(SCOPE, e, trusted)).toBe("bad_signature");
     expect(checkpointSignatureStanding(null, signed, trusted)).toBe("bad_signature");
     expect(
       checkpointSignatureStanding("00000000-0000-4000-8000-0000000000bb", signed, trusted),
     ).toBe("bad_signature");
     // Outside the bytes on purpose: none decides what a verifier does with the anchor.
-    expect(checkpointSignatureStanding(SCOPE, { ...signed, checkpointedBy: "x" }, trusted)).toBe("signed");
+    expect(checkpointSignatureStanding(SCOPE, { ...signed, checkpointedBy: "x" }, trusted)).toBe(
+      "signed",
+    );
   });
 
   it("treats the scope as the UUID it is, so a case difference is not a forgery", async () => {

@@ -3,7 +3,12 @@
 import { useEffect, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
-import { createBillingPortalSession, fetchEntitlement, fetchModuleBilling, fetchUsage } from "@/lib/api";
+import {
+  createBillingPortalSession,
+  fetchEntitlement,
+  fetchModuleBilling,
+  fetchUsage,
+} from "@/lib/api";
 import type { EntityUsage, TenantEntitlement, TenantUsage } from "@/lib/entitlement";
 import {
   accessSentence,
@@ -24,7 +29,11 @@ import { localizeDigits, tr, trn, uiIntlTag } from "@/lib/i18n";
 type Badge = { label: string; className: string };
 
 function statusBadge(status: string | null): Badge {
-  if (status === null) return { label: tr("adminBilling.noSubscription"), className: "bg-surface-soft text-ink-muted" };
+  if (status === null)
+    return {
+      label: tr("adminBilling.noSubscription"),
+      className: "bg-surface-soft text-ink-muted",
+    };
   switch (status) {
     case "active":
     case "trialing":
@@ -38,7 +47,9 @@ function statusBadge(status: string | null): Badge {
 
 function usageLabel(u: EntityUsage, cap: number | null): string {
   const used = u.overflow ? `${formatCount(u.used)}+` : formatCount(u.used);
-  return cap === null ? tr("adminBilling.usedRecords", { used }) : tr("adminBilling.usedOfCap", { used, cap: formatCount(cap) });
+  return cap === null
+    ? tr("adminBilling.usedRecords", { used })
+    : tr("adminBilling.usedOfCap", { used, cap: formatCount(cap) });
 }
 
 function UsageMeter({ usage }: { usage: TenantUsage }) {
@@ -46,14 +57,21 @@ function UsageMeter({ usage }: { usage: TenantUsage }) {
   const rows = [...usage.entities].sort((a, b) => b.used - a.used);
   return (
     <div className="rounded-xl border border-line bg-white p-5">
-      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.usage")}</div>
+      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+        {tr("adminBilling.usage")}
+      </div>
       {rows.length === 0 ? (
         <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noEntitiesReport")}</div>
       ) : (
         <div className="mt-3 space-y-3">
           {rows.map((u) => {
-            const pct = cap !== null && cap > 0 ? Math.min(100, Math.round((u.used / cap) * 100)) : null;
-            const barColor = u.atLimit ? "bg-red-500" : pct !== null && pct >= 80 ? "bg-amber-500" : "bg-brand-500";
+            const pct =
+              cap !== null && cap > 0 ? Math.min(100, Math.round((u.used / cap) * 100)) : null;
+            const barColor = u.atLimit
+              ? "bg-red-500"
+              : pct !== null && pct >= 80
+                ? "bg-amber-500"
+                : "bg-brand-500";
             return (
               <div key={u.entity}>
                 <div className="flex items-center justify-between text-sm">
@@ -64,7 +82,10 @@ function UsageMeter({ usage }: { usage: TenantUsage }) {
                 </div>
                 {pct !== null && (
                   <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-surface-soft">
-                    <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                    <div
+                      className={`h-full rounded-full ${barColor}`}
+                      style={{ width: `${pct}%` }}
+                    />
                   </div>
                 )}
               </div>
@@ -83,15 +104,23 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
   const trialStart = trialStartSentence(summary.trialStart);
   return (
     <div className="rounded-xl border border-line bg-white p-5">
-      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.modules")}</div>
+      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+        {tr("adminBilling.modules")}
+      </div>
       {access !== null && (
-        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{access}</div>
+        <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          {access}
+        </div>
       )}
       {trialStart !== null && (
-        <div className="mt-2 rounded-lg border border-line bg-surface-soft px-3 py-2 text-sm text-ink-muted">{trialStart}</div>
+        <div className="mt-2 rounded-lg border border-line bg-surface-soft px-3 py-2 text-sm text-ink-muted">
+          {trialStart}
+        </div>
       )}
       {summary.modules.length === 0 ? (
-        <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noModuleOnSubscription")}</div>
+        <div className="mt-2 text-sm text-ink-muted">
+          {tr("adminBilling.noModuleOnSubscription")}
+        </div>
       ) : (
         <div className="mt-3 divide-y divide-line">
           {summary.modules.map((m) => {
@@ -100,12 +129,16 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
               <div key={`${m.module ?? m.name}`} className="py-3">
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium text-ink">{m.name}</span>
-                  <span className={m.overBand ? "font-medium text-amber-700" : "text-ink-muted"}>{userCountLabel(m)}</span>
+                  <span className={m.overBand ? "font-medium text-amber-700" : "text-ink-muted"}>
+                    {userCountLabel(m)}
+                  </span>
                 </div>
                 <div className="mt-0.5 text-xs text-ink-muted">
                   {bandLabel(m.band, m.maxUsers)}
                   {intervalLabel(m.interval) !== "" ? ` · ${intervalLabel(m.interval)}` : ""}
-                  {m.currentPeriodEnd !== null ? tr("adminBilling.renewsOn", { date: formatDate(m.currentPeriodEnd) }) : ""}
+                  {m.currentPeriodEnd !== null
+                    ? tr("adminBilling.renewsOn", { date: formatDate(m.currentPeriodEnd) })
+                    : ""}
                 </div>
                 {industryPackLineSentence(m) !== null && (
                   <div className="mt-1 text-xs text-ink-muted">{industryPackLineSentence(m)}</div>
@@ -119,15 +152,21 @@ function ModuleSubscription({ summary }: { summary: ModuleBillingSummary }) {
       <div className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
         <div>
           <div className="text-xs text-ink-faint">{tr("adminBilling.trialEnds")}</div>
-          <div className="text-ink">{summary.status === "trialing" ? formatDate(summary.trialEnd) : "—"}</div>
+          <div className="text-ink">
+            {summary.status === "trialing" ? formatDate(summary.trialEnd) : "—"}
+          </div>
         </div>
         <div>
           <div className="text-xs text-ink-faint">{tr("adminBilling.activeErpUsers")}</div>
-          <div className="text-ink">{localizeDigits(summary.activeUsers.toLocaleString("en-US"))}</div>
+          <div className="text-ink">
+            {localizeDigits(summary.activeUsers.toLocaleString("en-US"))}
+          </div>
         </div>
       </div>
       <div className="mt-3 border-t border-line pt-3 text-sm text-ink-muted">
-        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.ai")}</span>
+        <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+          {tr("adminBilling.ai")}
+        </span>
         <div className="mt-1">{aiSentence(summary.ai, summary.status)}</div>
       </div>
     </div>
@@ -209,19 +248,28 @@ export default function BillingPage() {
 
   return (
     <>
-      <Topbar title={tr("adminBilling.billingPlan")} subtitle={tr("adminBilling.yourWorkspaceSubscription")} />
+      <Topbar
+        title={tr("adminBilling.billingPlan")}
+        subtitle={tr("adminBilling.yourWorkspaceSubscription")}
+      />
       <div className="px-8 py-6">
-        {loading && <p className="text-sm text-ink-muted">{tr("adminBilling.loadingSubscription")}</p>}
+        {loading && (
+          <p className="text-sm text-ink-muted">{tr("adminBilling.loadingSubscription")}</p>
+        )}
 
         {inactive && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("adminBilling.workspaceSSubscriptionInactiveContact")}</div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+            {tr("adminBilling.workspaceSSubscriptionInactiveContact")}
+          </div>
         )}
 
         {/* Names no flag on purpose: this page is shown to every signed-in user, none of whom can
             act on one, and the Stripe source gates every request of a tenant with no subscription
             row — a remedy this sentence must not invite. */}
         {unserved && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("adminBilling.deploymentHasNoSubscriptionSource")}</div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+            {tr("adminBilling.deploymentHasNoSubscriptionSource")}
+          </div>
         )}
 
         {moduleSummary !== null && (
@@ -236,7 +284,9 @@ export default function BillingPage() {
         )}
 
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("adminBilling.couldNotLoadYourSubscription", { error })}</div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {trn("adminBilling.couldNotLoadYourSubscription", { error })}
+          </div>
         )}
 
         {data && !inactive && !error && badge && (
@@ -244,7 +294,9 @@ export default function BillingPage() {
             <div className="rounded-xl border border-line bg-white p-5">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.status")}</div>
+                  <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                    {tr("common.status")}
+                  </div>
                   <span
                     className={`mt-1 inline-block rounded-full px-2.5 py-0.5 text-sm font-medium capitalize ${badge.className}`}
                   >
@@ -267,13 +319,19 @@ export default function BillingPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-xl border border-line bg-white p-5">
-                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.plan")}</div>
+                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                  {tr("adminBilling.plan")}
+                </div>
                 <div className="mt-1 text-base font-bold text-ink">{data.planId ?? "—"}</div>
               </div>
               <div className="rounded-xl border border-line bg-white p-5">
-                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.recordsPerEntity")}</div>
+                <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                  {tr("adminBilling.recordsPerEntity")}
+                </div>
                 <div className="mt-1 text-base font-bold text-ink">
-                  {data.maxRecordsPerEntity === null ? tr("adminBilling.unlimited") : data.maxRecordsPerEntity.toLocaleString(uiIntlTag())}
+                  {data.maxRecordsPerEntity === null
+                    ? tr("adminBilling.unlimited")
+                    : data.maxRecordsPerEntity.toLocaleString(uiIntlTag())}
                 </div>
               </div>
             </div>
@@ -281,9 +339,13 @@ export default function BillingPage() {
             {usage && <UsageMeter usage={usage} />}
 
             <div className="rounded-xl border border-line bg-white p-5">
-              <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("adminBilling.features")}</div>
+              <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                {tr("adminBilling.features")}
+              </div>
               {data.features.length === 0 ? (
-                <div className="mt-2 text-sm text-ink-muted">{tr("adminBilling.noPlanFeaturesListed")}</div>
+                <div className="mt-2 text-sm text-ink-muted">
+                  {tr("adminBilling.noPlanFeaturesListed")}
+                </div>
               ) : (
                 <div className="mt-2 flex flex-wrap gap-2">
                   {data.features.map((f) => (

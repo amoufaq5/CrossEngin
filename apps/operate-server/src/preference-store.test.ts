@@ -321,7 +321,15 @@ describe("preference-store — put", () => {
 
   it("reports conflict and returns the STORED row when the premise no longer held", async () => {
     const db = fakeDb([
-      [prefRow({ written: false, existed: true, prior_opted_in: true, opted_in: true, source: "admin_set" })],
+      [
+        prefRow({
+          written: false,
+          existed: true,
+          prior_opted_in: true,
+          opted_in: true,
+          source: "admin_set",
+        }),
+      ],
     ]);
     const result = await new PostgresNotificationPreferenceStore(db.conn).put(SUBJECT, {
       ...OPT_OUT,

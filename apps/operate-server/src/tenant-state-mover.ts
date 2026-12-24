@@ -25,7 +25,9 @@ export interface TenantStatusWriter {
  * against an already-deleted tenant is not something to quietly re-queue.
  */
 export const PENDING_DELETION_SOURCES: readonly TenantLifecycleState[] =
-  TENANT_LIFECYCLE_STATES.filter((s) => TENANT_LIFECYCLE_TRANSITIONS[s].includes("pending_deletion"));
+  TENANT_LIFECYCLE_STATES.filter((s) =>
+    TENANT_LIFECYCLE_TRANSITIONS[s].includes("pending_deletion"),
+  );
 
 /**
  * Where a rejected request restores a tenant to, and the only state it restores *from*.

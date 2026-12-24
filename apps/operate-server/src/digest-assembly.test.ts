@@ -60,7 +60,7 @@ const member = (n: number, overrides: Partial<DigestMember> = {}): DigestMember 
   ...overrides,
 });
 
-const shuffle = <T,>(items: readonly T[], seed: number): readonly T[] => {
+const shuffle = <T>(items: readonly T[], seed: number): readonly T[] => {
   const out = [...items];
   let state = seed;
   for (let i = out.length - 1; i > 0; i--) {
@@ -87,13 +87,7 @@ describe("precedence tables", () => {
   });
 
   it("orders every priority level most to least urgent", () => {
-    expect(PRIORITY_PRECEDENCE).toEqual([
-      "critical",
-      "high",
-      "normal",
-      "low",
-      "background",
-    ]);
+    expect(PRIORITY_PRECEDENCE).toEqual(["critical", "high", "normal", "low", "background"]);
     expect([...PRIORITY_PRECEDENCE].sort()).toEqual([...PRIORITY_LEVELS].sort());
   });
 });
@@ -120,10 +114,7 @@ describe("digestCategory", () => {
     const cases: readonly (readonly [readonly ContentCategory[], ContentCategory])[] = [
       [["marketing", "operational_digest"], "operational_digest"],
       [["marketing", "system_notice", "operational_digest"], "system_notice"],
-      [
-        ["marketing", "operational_digest", "system_notice", "transactional"],
-        "transactional",
-      ],
+      [["marketing", "operational_digest", "system_notice", "transactional"], "transactional"],
       [["marketing", "marketing"], "marketing"],
     ];
     for (const [categories, expected] of cases) {
@@ -256,9 +247,7 @@ describe("summarizeDigest", () => {
     expect(summary.earliestQueuedAt).toBe("2026-08-24T22:05:00.000Z");
     expect(summary.latestQueuedAt).toBe("2026-08-24T22:30:00.000Z");
 
-    const single = summarizeDigest(digest(), [
-      member(1, { queuedAt: "2026-08-24T22:07:00.000Z" }),
-    ]);
+    const single = summarizeDigest(digest(), [member(1, { queuedAt: "2026-08-24T22:07:00.000Z" })]);
     expect(single.earliestQueuedAt).toBe("2026-08-24T22:07:00.000Z");
     expect(single.latestQueuedAt).toBe("2026-08-24T22:07:00.000Z");
   });
@@ -296,9 +285,7 @@ describe("digestVariablesSha256", () => {
     ];
     const base = digestVariablesSha256(summarizeDigest(digest(), members));
     for (const seed of [1, 2, 5, 9, 42]) {
-      const shuffled = digestVariablesSha256(
-        summarizeDigest(digest(), shuffle(members, seed)),
-      );
+      const shuffled = digestVariablesSha256(summarizeDigest(digest(), shuffle(members, seed)));
       expect(shuffled).toBe(base);
     }
   });
@@ -336,9 +323,9 @@ describe("buildDigestDispatch", () => {
   const assembledAt = "2026-08-25T07:00:00.000Z";
 
   it("throws when the pool is empty", () => {
-    expect(() =>
-      buildDigestDispatch({ digest: digest(), members: [], assembledAt }),
-    ).toThrow(/no members/);
+    expect(() => buildDigestDispatch({ digest: digest(), members: [], assembledAt })).toThrow(
+      /no members/,
+    );
   });
 
   it("passes NotificationDispatchSchema for a plain pool", () => {
@@ -373,9 +360,7 @@ describe("buildDigestDispatch", () => {
       members: [member(1)],
       assembledAt,
     });
-    expect(dispatch.id).toBe(
-      `disp_${sha256(digestIdempotencyKey(batch.id)).slice(0, 32)}`,
-    );
+    expect(dispatch.id).toBe(`disp_${sha256(digestIdempotencyKey(batch.id)).slice(0, 32)}`);
   });
 
   it("names the same dispatch on a repeat assembly of the same digest", () => {
@@ -463,18 +448,13 @@ describe("buildDigestDispatch", () => {
     const batch = digest();
     const members = [member(1), member(2, { templateId: "order.shipped" })];
     const dispatch = buildDigestDispatch({ digest: batch, members, assembledAt });
-    expect(dispatch.variablesSha256).toBe(
-      digestVariablesSha256(summarizeDigest(batch, members)),
-    );
+    expect(dispatch.variablesSha256).toBe(digestVariablesSha256(summarizeDigest(batch, members)));
   });
 
   it("remains non-suppressible when a transactional notice was pooled", () => {
     const dispatch = buildDigestDispatch({
       digest: digest(),
-      members: [
-        member(1, { category: "marketing" }),
-        member(2, { category: "transactional" }),
-      ],
+      members: [member(1, { category: "marketing" }), member(2, { category: "transactional" })],
       assembledAt,
     });
     expect(isCategorySuppressible(dispatch.category as ContentCategory)).toBe(false);

@@ -11,11 +11,7 @@ import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core"
 import { ERP_RETAIL_PACK_SLUG, buildErpRetailPack } from "@crossengin/pack-erp-retail";
 import { describe, expect, it } from "vitest";
 
-import {
-  ERP_GROCERY_PACK_SLUG,
-  ERP_GROCERY_PACK_VERSION,
-  buildErpGroceryPack,
-} from "./pack.js";
+import { ERP_GROCERY_PACK_SLUG, ERP_GROCERY_PACK_VERSION, buildErpGroceryPack } from "./pack.js";
 
 // Registry for the whole lineage: grocery -> retail -> core.
 function chainRegistry(): ManifestRegistry {
@@ -74,7 +70,8 @@ describe("buildErpGroceryPack — transitive resolution (grocery -> retail -> co
   it("merges all three packs' entities (grocery adds Supplier + PerishableLot)", async () => {
     const resolved = await resolveManifest(buildErpGroceryPack(), { registry: chainRegistry() });
     const names = (resolved.entities ?? []).map((e) => e.name);
-    for (const inherited of ["Account", "Invoice", "Item", "Product", "Store"]) expect(names).toContain(inherited);
+    for (const inherited of ["Account", "Invoice", "Item", "Product", "Store"])
+      expect(names).toContain(inherited);
     const baseNames = new Set([
       ...(buildErpCorePack().entities ?? []).map((e) => e.name),
       ...(buildErpRetailPack().entities ?? []).map((e) => e.name),
@@ -89,7 +86,9 @@ describe("buildErpGroceryPack — transitive resolution (grocery -> retail -> co
       ...Object.keys(buildErpCorePack().roles ?? {}),
       ...Object.keys(buildErpRetailPack().roles ?? {}),
     ]);
-    const own = Object.keys(resolved.roles ?? {}).filter((r) => !baseRoles.has(r)).sort();
+    const own = Object.keys(resolved.roles ?? {})
+      .filter((r) => !baseRoles.has(r))
+      .sort();
     expect(own).toEqual(["grocery_admin", "receiving_clerk"]);
     expect(Object.keys(resolved.roles ?? {})).toEqual(
       expect.arrayContaining(["erp_admin", "store_manager", "controller"]),

@@ -98,14 +98,17 @@ function readRecordedBackoff(event: WorkflowEvent | undefined): RecordedBackoff 
         ? "exponential"
         : null;
   if (kind === null) return null;
-  const maxMs = typeof bag["maxMs"] === "number" && Number.isFinite(bag["maxMs"]) ? bag["maxMs"] : null;
-  return { kind, initialMs: Math.floor(initialMs), maxMs: maxMs === null ? null : Math.floor(maxMs) };
+  const maxMs =
+    typeof bag["maxMs"] === "number" && Number.isFinite(bag["maxMs"]) ? bag["maxMs"] : null;
+  return {
+    kind,
+    initialMs: Math.floor(initialMs),
+    maxMs: maxMs === null ? null : Math.floor(maxMs),
+  };
 }
 
 /** The scheduling event per activity id — the one place the engine's retry parameters are recorded. */
-function schedulingEvents(
-  events: readonly WorkflowEvent[],
-): ReadonlyMap<string, WorkflowEvent> {
+function schedulingEvents(events: readonly WorkflowEvent[]): ReadonlyMap<string, WorkflowEvent> {
   const byId = new Map<string, WorkflowEvent>();
   for (const event of events) {
     if (event.kind !== "activity_scheduled") continue;
@@ -171,7 +174,10 @@ export function renderRetryPolicy(input: {
   const cap =
     input.backoff.maxMs === null
       ? MAX_DELAY_SECONDS
-      : Math.min(MAX_DELAY_SECONDS, Math.max(MIN_DELAY_SECONDS, Math.round(input.backoff.maxMs / 1000)));
+      : Math.min(
+          MAX_DELAY_SECONDS,
+          Math.max(MIN_DELAY_SECONDS, Math.round(input.backoff.maxMs / 1000)),
+        );
   return {
     strategy: BACKOFF_STRATEGY[input.backoff.kind],
     maxAttempts,
@@ -205,7 +211,10 @@ export function resolveActivityProvenance(input: {
   const { activityId, definitionActivityKey } = input;
   // Built rather than called, so every `throw` below narrows at the throw site — the alternative is
   // a `(): never` helper whose call TS does not treat as terminal, which costs three casts.
-  const refusal = (defect: ActivityProvenanceDefect, detail: string): ActivityProvenanceUnresolved =>
+  const refusal = (
+    defect: ActivityProvenanceDefect,
+    detail: string,
+  ): ActivityProvenanceUnresolved =>
     new ActivityProvenanceUnresolved({ defect, activityId, definitionActivityKey, detail });
 
   const definition = input.definition;

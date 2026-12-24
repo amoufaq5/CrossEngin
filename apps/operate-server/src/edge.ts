@@ -1,5 +1,9 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
-import { InMemoryEntityStore, type EntityStore, type OperateServer } from "@crossengin/operate-runtime";
+import {
+  InMemoryEntityStore,
+  type EntityStore,
+  type OperateServer,
+} from "@crossengin/operate-runtime";
 
 import type { EdgeTrust } from "@crossengin/api-gateway-runtime";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
@@ -67,7 +71,8 @@ export async function fetchToRaw(
     method: request.method,
     url: request.url,
     headers,
-    remoteAddress: request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for"),
+    remoteAddress:
+      request.headers.get("cf-connecting-ip") ?? request.headers.get("x-forwarded-for"),
   };
   return { raw, body };
 }
@@ -212,15 +217,16 @@ export const EDGE_OBSERVABILITY = {
  * but the default is in-memory for socket-less runtimes.
  */
 export function buildEdgeFetchHandler(options: BuildEdgeFetchHandlerOptions): EdgeFetchHandler {
-  const { httpServer, gateway }: { httpServer: OperateHttpServer; gateway: OperateServer } = buildOperateHttpServer({
-    manifest: options.manifest,
-    store: options.store ?? new InMemoryEntityStore(),
-    apiKeys: options.apiKeys,
-    defaultScheme: "https",
-    edgeTrust: options.edgeTrust,
-    ...(options.jwt !== undefined ? { jwt: options.jwt } : {}),
-    ...(options.now !== undefined ? { now: options.now } : {}),
-  });
+  const { httpServer, gateway }: { httpServer: OperateHttpServer; gateway: OperateServer } =
+    buildOperateHttpServer({
+      manifest: options.manifest,
+      store: options.store ?? new InMemoryEntityStore(),
+      apiKeys: options.apiKeys,
+      defaultScheme: "https",
+      edgeTrust: options.edgeTrust,
+      ...(options.jwt !== undefined ? { jwt: options.jwt } : {}),
+      ...(options.now !== undefined ? { now: options.now } : {}),
+    });
   console.info(
     `[edge] metrics ${EDGE_OBSERVABILITY.metrics}, spans ${EDGE_OBSERVABILITY.tracing}: ${EDGE_OBSERVABILITY.reason}`,
   );

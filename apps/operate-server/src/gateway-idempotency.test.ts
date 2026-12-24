@@ -35,19 +35,23 @@ function record(overrides: Partial<IdempotencyRecord> = {}): IdempotencyRecord {
   };
 }
 
-function innerStore(overrides: {
-  get?: () => Promise<IdempotencyRecord | null>;
-  put?: () => Promise<void>;
-  update?: () => Promise<IdempotencyRecord>;
-  reserve?: () => Promise<IdempotencyReservation>;
-  complete?: () => Promise<void>;
-  release?: () => Promise<void>;
-} = {}) {
+function innerStore(
+  overrides: {
+    get?: () => Promise<IdempotencyRecord | null>;
+    put?: () => Promise<void>;
+    update?: () => Promise<IdempotencyRecord>;
+    reserve?: () => Promise<IdempotencyReservation>;
+    complete?: () => Promise<void>;
+    release?: () => Promise<void>;
+  } = {},
+) {
   return {
     get: vi.fn(overrides.get ?? (async () => null)),
     put: vi.fn(overrides.put ?? (async () => undefined)),
     update: vi.fn(overrides.update ?? (async () => record())),
-    reserve: vi.fn(overrides.reserve ?? (async (): Promise<IdempotencyReservation> => ({ reserved: true }))),
+    reserve: vi.fn(
+      overrides.reserve ?? (async (): Promise<IdempotencyReservation> => ({ reserved: true })),
+    ),
     complete: vi.fn(overrides.complete ?? (async () => undefined)),
     release: vi.fn(overrides.release ?? (async () => undefined)),
   };
@@ -139,7 +143,11 @@ describe("ReportingIdempotencyStore.put — report, never throw", () => {
     const store = new ReportingIdempotencyStore(inner, { onPersistError });
     await store.put({ tenantId: TENANT, record: record() });
     expect(onPersistError).toHaveBeenCalledTimes(1);
-    expect(onPersistError.mock.calls[0]?.[1]).toEqual({ tenantId: TENANT, key: "key-delete-1", operation: "put" });
+    expect(onPersistError.mock.calls[0]?.[1]).toEqual({
+      tenantId: TENANT,
+      key: "key-delete-1",
+      operation: "put",
+    });
   });
 
   it("mixes successes and failures in one report", async () => {
@@ -175,9 +183,9 @@ describe("ReportingIdempotencyStore.update", () => {
       },
     });
     const store = new ReportingIdempotencyStore(inner);
-    await expect(
-      store.update({ tenantId: TENANT, key: "k", mutate: (r) => r }),
-    ).rejects.toThrow(/no idempotency record/);
+    await expect(store.update({ tenantId: TENANT, key: "k", mutate: (r) => r })).rejects.toThrow(
+      /no idempotency record/,
+    );
     expect(store.report().failed).toBe(0);
   });
 });
@@ -191,9 +199,9 @@ describe("ReportingIdempotencyStore — reserve, complete and release", () => {
         },
       }),
     );
-    await expect(store.reserve({ tenantId: TENANT, record: record({ status: "in_progress" }) })).rejects.toThrow(
-      /statement timeout/,
-    );
+    await expect(
+      store.reserve({ tenantId: TENANT, record: record({ status: "in_progress" }) }),
+    ).rejects.toThrow(/statement timeout/);
   });
 
   it("lets a tenant with no meta.tenants row through unguarded and reported, rather than 500ing it", async () => {
@@ -209,7 +217,9 @@ describe("ReportingIdempotencyStore — reserve, complete and release", () => {
       { onPersistError: (_err, where) => reported.push(where.key) },
     );
     const r = record({ status: "in_progress" });
-    await expect(store.reserve({ tenantId: TENANT, record: r })).resolves.toEqual({ reserved: true });
+    await expect(store.reserve({ tenantId: TENANT, record: r })).resolves.toEqual({
+      reserved: true,
+    });
     expect(reported).toEqual([r.idempotencyKey]);
   });
 
@@ -221,9 +231,9 @@ describe("ReportingIdempotencyStore — reserve, complete and release", () => {
         },
       }),
     );
-    await expect(store.reserve({ tenantId: TENANT, record: record({ status: "in_progress" }) })).rejects.toThrow(
-      /connection reset/,
-    );
+    await expect(
+      store.reserve({ tenantId: TENANT, record: record({ status: "in_progress" }) }),
+    ).rejects.toThrow(/connection reset/);
   });
 
   it("swallows and reports a completion failure, since the handler has committed", async () => {
@@ -253,14 +263,22 @@ describe("ReportingIdempotencyStore — reserve, complete and release", () => {
       }),
       { onPersistError: (_err, at) => seen.push(at.operation) },
     );
-    await store.release({ tenantId: TENANT, key: "key-delete-1", requestHashSha256: "a".repeat(64) });
+    await store.release({
+      tenantId: TENANT,
+      key: "key-delete-1",
+      requestHashSha256: "a".repeat(64),
+    });
     expect(store.report()).toMatchObject({ persisted: 0, failed: 0, releaseFailed: 1 });
     expect(seen).toEqual(["release"]);
   });
 
   it("does not count a successful release as a stored record", async () => {
     const store = new ReportingIdempotencyStore(innerStore({}));
-    await store.release({ tenantId: TENANT, key: "key-delete-1", requestHashSha256: "a".repeat(64) });
+    await store.release({
+      tenantId: TENANT,
+      key: "key-delete-1",
+      requestHashSha256: "a".repeat(64),
+    });
     await store.complete({ tenantId: TENANT, record: record(), replay: null });
     expect(store.report()).toMatchObject({ persisted: 1, failed: 0, releaseFailed: 0 });
   });

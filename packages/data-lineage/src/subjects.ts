@@ -34,12 +34,15 @@ export const SUBJECT_IDENTIFIER_KINDS = [
   "ip_address",
   "pseudonymous_id",
 ] as const;
-export type SubjectIdentifierKind =
-  (typeof SUBJECT_IDENTIFIER_KINDS)[number];
+export type SubjectIdentifierKind = (typeof SUBJECT_IDENTIFIER_KINDS)[number];
 
-export const STRONG_SUBJECT_IDENTIFIERS: ReadonlySet<SubjectIdentifierKind> = new Set(
-  ["email_address", "user_id", "patient_mrn", "national_id", "tax_id"],
-);
+export const STRONG_SUBJECT_IDENTIFIERS: ReadonlySet<SubjectIdentifierKind> = new Set([
+  "email_address",
+  "user_id",
+  "patient_mrn",
+  "national_id",
+  "tax_id",
+]);
 
 export const SUBJECT_ACCESS_STATUSES = [
   "submitted",
@@ -94,8 +97,7 @@ export const SUBJECT_ACCESS_LEGAL_BASES = [
   "uae_data_protection_law",
   "custom_contract_obligation",
 ] as const;
-export type SubjectAccessLegalBasis =
-  (typeof SUBJECT_ACCESS_LEGAL_BASES)[number];
+export type SubjectAccessLegalBasis = (typeof SUBJECT_ACCESS_LEGAL_BASES)[number];
 
 export const DELIVERY_FORMATS = [
   "json",
@@ -197,8 +199,7 @@ export const DataSubjectSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["verifiedAt"],
-          message:
-            "verified subject requires verifiedAt + verificationMethod",
+          message: "verified subject requires verifiedAt + verificationMethod",
         });
       }
     }
@@ -233,13 +234,9 @@ export const SubjectNodeOccurrenceSchema = z.object({
   lastObservedAt: z.string().datetime({ offset: true }),
   occurrenceCount: z.number().int().min(1),
   columnsContaining: z.array(z.string().max(120)).default([]),
-  derivedThroughEdgeIds: z
-    .array(z.string().regex(/^lne_[a-z0-9]{8,40}$/))
-    .default([]),
+  derivedThroughEdgeIds: z.array(z.string().regex(/^lne_[a-z0-9]{8,40}$/)).default([]),
 });
-export type SubjectNodeOccurrence = z.infer<
-  typeof SubjectNodeOccurrenceSchema
->;
+export type SubjectNodeOccurrence = z.infer<typeof SubjectNodeOccurrenceSchema>;
 
 const Instant = z.string().datetime({ offset: true });
 const Hex64 = z.string().regex(/^[0-9a-f]{64}$/);
@@ -263,7 +260,10 @@ export const SubjectAccessRequestSchema = z
   .object({
     id: z.string().regex(/^sar_[a-z0-9]{8,40}$/),
     tenantId: z.string().uuid(),
-    subjectId: z.string().regex(/^ds_[a-z0-9]{8,40}$/).nullable(),
+    subjectId: z
+      .string()
+      .regex(/^ds_[a-z0-9]{8,40}$/)
+      .nullable(),
     subjectEntity: z.string().min(1).max(120).nullable(),
     subjectField: z.string().min(1).max(120).nullable(),
     subjectIdentifierDigest: Hex64.nullable(),
@@ -368,7 +368,12 @@ export const SubjectAccessRequestSchema = z
       });
     }
     // A subject named by digest is named by all four facts, or the digest cannot be recomputed.
-    const digestFacts = [r.subjectEntity, r.subjectField, r.subjectIdentifierDigest, r.digestKeyVersion];
+    const digestFacts = [
+      r.subjectEntity,
+      r.subjectField,
+      r.subjectIdentifierDigest,
+      r.digestKeyVersion,
+    ];
     const named = digestFacts.filter((f) => f !== null).length;
     if (named !== 0 && named !== digestFacts.length) {
       ctx.addIssue({
@@ -405,7 +410,11 @@ export const SubjectAccessRequestSchema = z
       });
     }
     if (r.status === "rejected") {
-      if (r.rejectedAt === null || r.rejectedReason === null || r.rejectedReason.trim().length === 0) {
+      if (
+        r.rejectedAt === null ||
+        r.rejectedReason === null ||
+        r.rejectedReason.trim().length === 0
+      ) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["rejectedReason"],
@@ -455,10 +464,7 @@ export const SubjectAccessRequestSchema = z
   });
 export type SubjectAccessRequest = z.infer<typeof SubjectAccessRequestSchema>;
 
-export const isRequestOverdue = (
-  request: SubjectAccessRequest,
-  now: Date,
-): boolean => {
+export const isRequestOverdue = (request: SubjectAccessRequest, now: Date): boolean => {
   if (SUBJECT_ACCESS_ANSWER_INSTANT[request.status] !== "unanswered") return false;
   return now.getTime() > Date.parse(request.deadlineAt);
 };
@@ -530,13 +536,19 @@ export function assessSubjectAccessDeadline(
   };
   const deadlineMs = Date.parse(request.deadlineAt);
   const from = SUBJECT_ACCESS_ANSWER_INSTANT[request.status];
-  const at = from === "completed_at" ? request.completedAt : from === "rejected_at" ? request.rejectedAt : null;
+  const at =
+    from === "completed_at"
+      ? request.completedAt
+      : from === "rejected_at"
+        ? request.rejectedAt
+        : null;
   if (!Number.isFinite(deadlineMs)) {
     return { ...base, standing: "deadline_unstated", answeredAt: at, msPastDeadline: null };
   }
   if (from === "unanswered") {
     const msPastDeadline = opts.now.getTime() - deadlineMs;
-    if (msPastDeadline > 0) return { ...base, standing: "breached", answeredAt: null, msPastDeadline };
+    if (msPastDeadline > 0)
+      return { ...base, standing: "breached", answeredAt: null, msPastDeadline };
     const daysLeft = Math.floor(-msPastDeadline / 86_400_000);
     return {
       ...base,
@@ -583,7 +595,11 @@ export type SubjectAccessExtensionRefusal = (typeof SUBJECT_ACCESS_EXTENSION_REF
 
 export type SubjectAccessExtensionPlan =
   | { readonly ok: true; readonly deadlineAt: string }
-  | { readonly ok: false; readonly refusal: SubjectAccessExtensionRefusal; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly refusal: SubjectAccessExtensionRefusal;
+      readonly detail: string;
+    };
 
 /**
  * Whether Article 12(3)'s extension may be applied, and the deadline it produces.
@@ -626,7 +642,11 @@ export function planSubjectAccessExtension(
       detail: `legal basis ${request.legalBasis} grants no extension (${rule.source})`,
     };
   }
-  if (!Number.isInteger(input.extendBy) || input.extendBy < 1 || input.extendBy > rule.extension.amount) {
+  if (
+    !Number.isInteger(input.extendBy) ||
+    input.extendBy < 1 ||
+    input.extendBy > rule.extension.amount
+  ) {
     return {
       ok: false,
       refusal: "extension_out_of_range",
@@ -649,10 +669,14 @@ export function planSubjectAccessExtension(
   // calendar rather than re-reading receipt on another one (ADR-0600).
   return {
     ok: true,
-    deadlineAt: deadlineFor(request.submittedAt, rule, input.extendBy, request.deadlineTimeZone ?? "UTC"),
+    deadlineAt: deadlineFor(
+      request.submittedAt,
+      rule,
+      input.extendBy,
+      request.deadlineTimeZone ?? "UTC",
+    ),
   };
 }
 
-export const isStrongIdentifier = (
-  kind: SubjectIdentifierKind,
-): boolean => STRONG_SUBJECT_IDENTIFIERS.has(kind);
+export const isStrongIdentifier = (kind: SubjectIdentifierKind): boolean =>
+  STRONG_SUBJECT_IDENTIFIERS.has(kind);

@@ -381,7 +381,9 @@ describe("PostgresCredentialStore", () => {
       const { conn, captured } = fakeDb([[]]);
       await new PostgresCredentialStore(conn).releaseAttempt(USER, 10);
       const sql = captured[0]!.sql;
-      expect(sql).toContain("credential_failed_attempts = GREATEST(credential_failed_attempts - 1, 0)");
+      expect(sql).toContain(
+        "credential_failed_attempts = GREATEST(credential_failed_attempts - 1, 0)",
+      );
       expect(sql).toContain(
         "credential_locked_until = CASE WHEN credential_failed_attempts - 1 < $2 THEN NULL ELSE credential_locked_until END",
       );
@@ -449,7 +451,9 @@ describe("PostgresCredentialStore", () => {
       // A password change that landed between the login's verification and this write: the
       // re-hash of the old password must not overwrite the new one.
       const { conn } = fakeDb([[]]);
-      expect(await new PostgresCredentialStore(conn).rehashCredential(USER, HASH, HASH)).toBe(false);
+      expect(await new PostgresCredentialStore(conn).rehashCredential(USER, HASH, HASH)).toBe(
+        false,
+      );
     });
   });
 
@@ -475,7 +479,9 @@ describe("PostgresCredentialStore", () => {
         status: "suspended",
         sessionEpoch: 2,
       });
-      expect(captured[0]!.sql).toBe("SELECT status, session_epoch FROM meta.users WHERE id = $1::uuid");
+      expect(captured[0]!.sql).toBe(
+        "SELECT status, session_epoch FROM meta.users WHERE id = $1::uuid",
+      );
     });
 
     it("answers null for a non-uuid without a statement, and for no row", async () => {

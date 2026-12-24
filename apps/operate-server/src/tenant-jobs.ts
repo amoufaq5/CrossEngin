@@ -12,7 +12,12 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 import { TENANT_LIFECYCLE_STATES } from "@crossengin/tenant-lifecycle";
 import { JOB_CLAIM_EXCLUDED_TENANT_STATUSES } from "@crossengin/workflow-runtime-pg";
 
-import { IndustryPackUnservable, type IndustryPackCatalog, type IndustryPackStatus, type TenantServing } from "./industry-packs.js";
+import {
+  IndustryPackUnservable,
+  type IndustryPackCatalog,
+  type IndustryPackStatus,
+  type TenantServing,
+} from "./industry-packs.js";
 
 /**
  * Which job declarations run **for one company** (ADR-0541).
@@ -45,18 +50,19 @@ export const TENANT_JOB_WITHHELD_REASONS = [
 export type TenantJobWithheldReason = (typeof TENANT_JOB_WITHHELD_REASONS)[number];
 
 /** What each reason means, said where the withheld job is reported. A total map. */
-export const TENANT_JOB_WITHHELD_DETAIL: Readonly<Record<TenantJobWithheldReason, string>> = Object.freeze({
-  pack_lapsed:
-    "the company's industry pack is lapsed (removed while it still holds the pack's records), so the pack's jobs stop with its writes",
-  unknown_job:
-    "this binary neither implements nor declines a job by this id: a job declaration names its work by id alone and carries no description of it, so a new id in a design has nothing to run",
-  not_handled:
-    "this binary has a handler for the id but does not serve it under the company's manifest, or registers none for it on this deployment",
-  trigger_differs:
-    "the company's manifest changes what triggers it (its trigger kind, its event, or its invoke action) — the handler is written for the input that trigger produces, so it would be handed one it was not written for",
-  data_class_lowered:
-    "the company's manifest labels its input or output as less sensitive than the declaration this binary registered its handler under, and a run's data class is a label nothing downgrades",
-});
+export const TENANT_JOB_WITHHELD_DETAIL: Readonly<Record<TenantJobWithheldReason, string>> =
+  Object.freeze({
+    pack_lapsed:
+      "the company's industry pack is lapsed (removed while it still holds the pack's records), so the pack's jobs stop with its writes",
+    unknown_job:
+      "this binary neither implements nor declines a job by this id: a job declaration names its work by id alone and carries no description of it, so a new id in a design has nothing to run",
+    not_handled:
+      "this binary has a handler for the id but does not serve it under the company's manifest, or registers none for it on this deployment",
+    trigger_differs:
+      "the company's manifest changes what triggers it (its trigger kind, its event, or its invoke action) — the handler is written for the input that trigger produces, so it would be handed one it was not written for",
+    data_class_lowered:
+      "the company's manifest labels its input or output as less sensitive than the declaration this binary registered its handler under, and a run's data class is a label nothing downgrades",
+  });
 
 /**
  * How one company declares one job this binary registered a handler for (ADR-0548).
@@ -107,7 +113,9 @@ function dataClassRank(c: DataClass | undefined): number {
 }
 
 /** Every `JobDeclaration` key, said once each — a total map, so a new field must say which side it is on. */
-const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigger" | "adapted" | "data_class">> = {
+const JOB_FIELD_SIDE: Readonly<
+  Record<keyof JobDeclaration, "identity" | "trigger" | "adapted" | "data_class">
+> = {
   id: "identity",
   trigger: "trigger",
   name: "adapted",
@@ -124,7 +132,10 @@ const JOB_FIELD_SIDE: Readonly<Record<keyof JobDeclaration, "identity" | "trigge
 };
 
 /** Pure: how `declared` (a company's) stands against `registered` (the handler's). */
-export function compareJobDeclaration(registered: JobDeclaration, declared: JobDeclaration): JobDeclarationComparison {
+export function compareJobDeclaration(
+  registered: JobDeclaration,
+  declared: JobDeclaration,
+): JobDeclarationComparison {
   const adapted: string[] = [];
   const triggerDiffs: string[] = [];
   const lowered: string[] = [];
@@ -136,7 +147,10 @@ export function compareJobDeclaration(registered: JobDeclaration, declared: JobD
         adapted.push(key);
         break;
       case "data_class":
-        if (dataClassRank(declared[key] as DataClass | undefined) < dataClassRank(registered[key] as DataClass | undefined)) {
+        if (
+          dataClassRank(declared[key] as DataClass | undefined) <
+          dataClassRank(registered[key] as DataClass | undefined)
+        ) {
           lowered.push(key);
         } else {
           adapted.push(key);
@@ -164,8 +178,10 @@ export function compareJobDeclaration(registered: JobDeclaration, declared: JobD
       }
     }
   }
-  if (triggerDiffs.length > 0) return { kind: "withheld", reason: "trigger_differs", fields: triggerDiffs };
-  if (lowered.length > 0) return { kind: "withheld", reason: "data_class_lowered", fields: lowered };
+  if (triggerDiffs.length > 0)
+    return { kind: "withheld", reason: "trigger_differs", fields: triggerDiffs };
+  if (lowered.length > 0)
+    return { kind: "withheld", reason: "data_class_lowered", fields: lowered };
   return { kind: "runs", adapted: adapted.sort() };
 }
 
@@ -294,13 +310,19 @@ export function decideTenantJobs(input: DecideTenantJobsInput): TenantJobs {
     return {
       kind: "unservable",
       tenantId: input.tenantId,
-      reason: "the company's activated design cannot be resolved, so no manifest says which jobs it declares",
+      reason:
+        "the company's activated design cannot be resolved, so no manifest says which jobs it declares",
       retryable: false,
     };
   }
-  const pack = serving.pack === null ? null : input.catalog?.packs.get(serving.pack.alias) ?? null;
+  const pack =
+    serving.pack === null ? null : (input.catalog?.packs.get(serving.pack.alias) ?? null);
   const source: "deployment" | "pack" | "design" =
-    serving.stored === null ? "deployment" : pack !== null && serving.stored === pack.manifest ? "pack" : "design";
+    serving.stored === null
+      ? "deployment"
+      : pack !== null && serving.stored === pack.manifest
+        ? "pack"
+        : "design";
   const judged = judgeDeclaredJobs({
     manifest,
     deploymentManifest: input.deploymentManifest,
@@ -410,7 +432,9 @@ export interface TenantJobSource {
 
 export interface TenantJobSourceInput {
   /** The company's serving and resolved manifest — `TenantServingResolver.servedManifestFor`. */
-  readonly served: (tenantId: string) => Promise<{ readonly serving: TenantServing; readonly manifest: Manifest | null }>;
+  readonly served: (
+    tenantId: string,
+  ) => Promise<{ readonly serving: TenantServing; readonly manifest: Manifest | null }>;
   readonly deploymentManifest: Manifest;
   readonly catalog: IndustryPackCatalog | null;
   readonly handledFor: (manifest: Manifest) => ReadonlySet<string>;
@@ -437,7 +461,10 @@ export const DEFAULT_TENANT_JOBS_TTL_MS = 30_000;
 export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSource {
   const ttl = input.ttlMs ?? DEFAULT_TENANT_JOBS_TTL_MS;
   const now = input.now ?? (() => Date.now());
-  const cache = new Map<string, { readonly expires: number; readonly answer: Promise<TenantJobs> }>();
+  const cache = new Map<
+    string,
+    { readonly expires: number; readonly answer: Promise<TenantJobs> }
+  >();
 
   const compute = async (tenantId: string): Promise<TenantJobs> => {
     let served: { readonly serving: TenantServing; readonly manifest: Manifest | null };
@@ -475,7 +502,9 @@ export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSour
       if (a.kind === "unservable" && a.retryable) cache.delete(tenantId);
       if (
         input.onWithheld !== undefined &&
-        (a.kind === "unservable" || a.withheld.some((w) => w.reason !== "not_handled") || a.adapted.length > 0)
+        (a.kind === "unservable" ||
+          a.withheld.some((w) => w.reason !== "not_handled") ||
+          a.adapted.length > 0)
       ) {
         input.onWithheld(a);
       }
@@ -501,7 +530,8 @@ export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSour
     },
     async admits(tenantId, jobId) {
       const a = await jobsFor(tenantId);
-      if (a.kind === "unservable") return { kind: "not_served", reason: a.reason, retryable: a.retryable };
+      if (a.kind === "unservable")
+        return { kind: "not_served", reason: a.reason, retryable: a.retryable };
       if (a.jobs.some((j) => j.id === jobId)) return { kind: "served" };
       const w = a.withheld.find((x) => x.jobId === jobId);
       return {
@@ -518,7 +548,8 @@ export function buildTenantJobSource(input: TenantJobSourceInput): TenantJobSour
       // A read that may heal is a throw, so the engine retries the run rather than running it under
       // the registered policy on a guess; an answer that will not heal runs nothing, so `null` serves.
       if (a.kind === "unservable") {
-        if (a.retryable) throw new Error(`which jobs this company runs could not be read: ${a.reason}`);
+        if (a.retryable)
+          throw new Error(`which jobs this company runs could not be read: ${a.reason}`);
         return null;
       }
       return a.jobs.find((j) => j.id === jobId) ?? null;
@@ -553,8 +584,12 @@ export function surveySellablePackJobs(input: {
 }): readonly PackJobCoverage[] {
   const deploymentJobs = input.catalog.deploymentManifest.jobs ?? {};
   const out: PackJobCoverage[] = [];
-  for (const pack of [...input.catalog.packs.values()].sort((a, b) => a.alias.localeCompare(b.alias))) {
-    const added = Object.values(pack.manifest.jobs ?? {}).filter((j) => deploymentJobs[j.id] === undefined);
+  for (const pack of [...input.catalog.packs.values()].sort((a, b) =>
+    a.alias.localeCompare(b.alias),
+  )) {
+    const added = Object.values(pack.manifest.jobs ?? {}).filter(
+      (j) => deploymentJobs[j.id] === undefined,
+    );
     if (added.length === 0) continue;
     const handled = input.handledFor(pack.manifest);
     out.push({
@@ -562,7 +597,9 @@ export function surveySellablePackJobs(input: {
       added: added.map((j) => j.id),
       survey: surveyManifestJobs({
         jobs: added,
-        handledJobIds: added.filter((j) => handled.has(j.id) && input.registered.has(j.id)).map((j) => j.id),
+        handledJobIds: added
+          .filter((j) => handled.has(j.id) && input.registered.has(j.id))
+          .map((j) => j.id),
         producibleEventNames: input.producibleEventNames(pack.manifest),
         mountedProducers: input.mountedProducers,
         servedOnlyProducers: input.servedOnlyProducers,
@@ -602,7 +639,8 @@ export function companyJobClaimLimits(
   registered: ReadonlyMap<string, JobDeclaration>,
 ): readonly JobClaimLimit[] {
   const byId = new Map<string, JobDeclaration>(registered);
-  if (answer !== null && answer.kind === "served") for (const job of answer.jobs) byId.set(job.id, job);
+  if (answer !== null && answer.kind === "served")
+    for (const job of answer.jobs) byId.set(job.id, job);
   return jobClaimLimits(byId.values());
 }
 
@@ -616,7 +654,9 @@ export function companyJobClaimLimits(
  */
 export function formatConfinedJobClaimLine(role: string): string {
   const excluded: readonly string[] = JOB_CLAIM_EXCLUDED_TENANT_STATUSES;
-  const claimedInactive = TENANT_LIFECYCLE_STATES.filter((s) => s !== "active" && !excluded.includes(s));
+  const claimedInactive = TENANT_LIFECYCLE_STATES.filter(
+    (s) => s !== "active" && !excluded.includes(s),
+  );
   const list =
     claimedInactive.length <= 1
       ? claimedInactive.join("")
@@ -635,8 +675,12 @@ export function formatConfinedJobClaimLine(role: string): string {
 /** The boot line naming what the claim enforces for the registered declarations, said either way. */
 export function formatJobClaimLimits(registered: Iterable<JobDeclaration>): string {
   const limits = jobClaimLimits(registered);
-  const concurrent = limits.filter((l) => l.concurrency !== null).map((l) => `${l.jobId}=${String(l.concurrency)}`);
-  const rated = limits.filter((l) => l.rate !== null).map((l) => `${l.jobId}=${String(l.rate?.limit)}/${String(l.rate?.windowMs)}ms`);
+  const concurrent = limits
+    .filter((l) => l.concurrency !== null)
+    .map((l) => `${l.jobId}=${String(l.concurrency)}`);
+  const rated = limits
+    .filter((l) => l.rate !== null)
+    .map((l) => `${l.jobId}=${String(l.rate?.limit)}/${String(l.rate?.windowMs)}ms`);
   const finer = limits.filter((l) => l.keyFinerThanCompany).map((l) => l.jobId);
   return (
     "[jobs] claim limits, per company and per job, enforced in the claim under an advisory lock so " +

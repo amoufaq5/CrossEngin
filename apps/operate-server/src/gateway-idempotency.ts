@@ -51,7 +51,11 @@ export interface ReportingIdempotencyStoreOptions {
   /** Receives every persist failure. The first is logged in full by the default wiring. */
   readonly onPersistError?: (
     err: unknown,
-    input: { readonly tenantId: string; readonly key: string; readonly operation: IdempotencyPersistOperation },
+    input: {
+      readonly tenantId: string;
+      readonly key: string;
+      readonly operation: IdempotencyPersistOperation;
+    },
   ) => void;
 }
 
@@ -84,7 +88,10 @@ export class ReportingIdempotencyStore implements IdempotencyStore {
   ) {}
 
   /** Propagates. Not knowing whether this is a replay must not admit the request. */
-  async get(input: { readonly tenantId: string; readonly key: string }): Promise<IdempotencyLookup | null> {
+  async get(input: {
+    readonly tenantId: string;
+    readonly key: string;
+  }): Promise<IdempotencyLookup | null> {
     return this.inner.get(input);
   }
 
@@ -148,11 +155,18 @@ export class ReportingIdempotencyStore implements IdempotencyStore {
       await this.inner.release(input);
     } catch (err) {
       this.releaseFailed += 1;
-      this.opts.onPersistError?.(err, { tenantId: input.tenantId, key: input.key, operation: "release" });
+      this.opts.onPersistError?.(err, {
+        tenantId: input.tenantId,
+        key: input.key,
+        operation: "release",
+      });
     }
   }
 
-  async put(input: { readonly tenantId: string; readonly record: IdempotencyRecord }): Promise<void> {
+  async put(input: {
+    readonly tenantId: string;
+    readonly record: IdempotencyRecord;
+  }): Promise<void> {
     try {
       await this.inner.put(input);
       this.persisted += 1;

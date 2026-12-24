@@ -108,18 +108,24 @@ export function RefusalNotice({
   return (
     <div className="space-y-2">
       <p>{fallback ?? requestFailureSentence(error)}</p>
-      {facts?.code !== null && facts?.code !== undefined && <p className="font-mono text-xs opacity-80">{facts.code}</p>}
+      {facts?.code !== null && facts?.code !== undefined && (
+        <p className="font-mono text-xs opacity-80">{facts.code}</p>
+      )}
       {ask !== null && ai.kind === "idle" && (
         <button
           type="button"
           onClick={() => void askAi()}
           className="rounded-md border border-current px-2 py-0.5 text-xs font-medium hover:opacity-80"
-        >{tr("refusalNotice.explainAi")}</button>
+        >
+          {tr("refusalNotice.explainAi")}
+        </button>
       )}
       {ai.kind === "asking" && <p className="text-xs">{tr("refusalNotice.askingAi")}</p>}
       {ai.kind === "answered" && (
         <div className="rounded-md border border-current/30 bg-white/60 p-2 text-ink">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("refusalNotice.writtenAiMayWrong")}</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("refusalNotice.writtenAiMayWrong")}
+          </p>
           <p className="mt-1 whitespace-pre-line">{ai.text}</p>
         </div>
       )}

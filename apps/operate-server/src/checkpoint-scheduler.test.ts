@@ -272,7 +272,8 @@ function fakeChainPg(
       query: query as PgConnection["query"],
       transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
         fn(makeClient())) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
   }
@@ -560,7 +561,10 @@ describe("loadCheckpointConfig", () => {
   it("reads + parses a config file", async () => {
     const dir = await mkdtemp(join(tmpdir(), "ckpt-"));
     const path = join(dir, "checkpoint.json");
-    await writeFile(path, JSON.stringify({ tenants: [TENANT_A], includePlatform: true, intervalMs: 60_000 }));
+    await writeFile(
+      path,
+      JSON.stringify({ tenants: [TENANT_A], includePlatform: true, intervalMs: 60_000 }),
+    );
     try {
       const cfg = await loadCheckpointConfig(path);
       expect(cfg.tenants).toEqual([TENANT_A]);
@@ -624,13 +628,17 @@ describe("allTenants config + tenantSourceScopes", () => {
     await seed(conn, signer, TENANT_A, 2);
     await seed(conn, signer, TENANT_B, 4);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, allTenants: true }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      tenants: tenantSourceScopes({ activeTenantIds: () => [TENANT_A, TENANT_B] }),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, allTenants: true },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        tenants: tenantSourceScopes({ activeTenantIds: () => [TENANT_A, TENANT_B] }),
+      },
+    );
     const results = await runOnce();
 
     expect(results.map((r) => r.outcome)).toEqual(["recorded", "recorded"]);
@@ -664,13 +672,17 @@ describe("CheckpointScheduler.runOnce", () => {
     const { conn, signer, registry, checkpointStore } = await newChainFixture();
     const tailHash = await seed(conn, signer, TENANT_A, 3);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      now: () => new Date(AT),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        now: () => new Date(AT),
+      },
+    );
     const results = await runOnce();
 
     expect(results).toHaveLength(1);
@@ -687,13 +699,17 @@ describe("CheckpointScheduler.runOnce", () => {
     const { conn, signer, registry, checkpointStore } = await newChainFixture();
     const errors: unknown[] = [];
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      onError: (err) => errors.push(err),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        onError: (err) => errors.push(err),
+      },
+    );
     const results = await runOnce();
 
     expect(results[0]?.outcome).toBe("skipped_empty");
@@ -706,12 +722,16 @@ describe("CheckpointScheduler.runOnce", () => {
     await seed(conn, signer, TENANT_A, 2);
     await seed(conn, signer, TENANT_B, 5);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A, TENANT_B] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A, TENANT_B] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+      },
+    );
     const results = await runOnce();
 
     expect(results.map((r) => r.outcome)).toEqual(["recorded", "recorded"]);
@@ -723,12 +743,16 @@ describe("CheckpointScheduler.runOnce", () => {
     const { conn, signer, registry, checkpointStore } = await newChainFixture();
     await seed(conn, signer, null, 2);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, includePlatform: true }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, includePlatform: true },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+      },
+    );
     const results = await runOnce();
 
     expect(results).toHaveLength(1);
@@ -766,13 +790,17 @@ describe("CheckpointScheduler.runOnce", () => {
     await seed(conn, signer, TENANT_A, 1);
     const seen: Array<{ scope: string | null; seq: number }> = [];
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      onCheckpoint: (scope, checkpoint) => seen.push({ scope, seq: checkpoint.sequenceNumber }),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        onCheckpoint: (scope, checkpoint) => seen.push({ scope, seq: checkpoint.sequenceNumber }),
+      },
+    );
     await runOnce();
 
     expect(seen).toEqual([{ scope: TENANT_A, seq: 0 }]);
@@ -782,13 +810,17 @@ describe("CheckpointScheduler.runOnce", () => {
     const { conn, signer, registry, checkpointStore } = await newChainFixture();
     await seed(conn, signer, TENANT_B, 1);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      tenants: () => [TENANT_B],
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        tenants: () => [TENANT_B],
+      },
+    );
     const results = await runOnce();
 
     expect(results[0]?.scope).toBe(TENANT_B);
@@ -820,12 +852,16 @@ describe("CheckpointScheduler.runOnce", () => {
     const { conn, signer, registry, checkpointStore } = await newChainFixture();
     await seed(conn, signer, TENANT_A, 3);
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+      },
+    );
     const results = await runOnce();
 
     // No checkpoint exists yet, so the composed `verifyChainFromCheckpoint` has nothing to anchor a
@@ -845,13 +881,17 @@ describe("CheckpointScheduler.runOnce", () => {
     const errors: unknown[] = [];
     const refused: Array<string | null> = [];
 
-    const { runOnce } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: (scope) => refused.push(scope),
-      onAnchorFindings: () => undefined,
-      onError: (err) => errors.push(err),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: (scope) => refused.push(scope),
+        onAnchorFindings: () => undefined,
+        onError: (err) => errors.push(err),
+      },
+    );
     const results = await runOnce();
 
     expect(results[0]?.outcome).toBe("refused_unverified");
@@ -1404,14 +1444,18 @@ describe("CheckpointScheduler lifecycle", () => {
       resolveDone = resolve;
     });
 
-    const { scheduler } = buildCheckpointLifecycle(conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer,
-      registry,
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      scheduler: manual.scheduler,
-      onCheckpoint: () => resolveDone(),
-    });
+    const { scheduler } = buildCheckpointLifecycle(
+      conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer,
+        registry,
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        scheduler: manual.scheduler,
+        onCheckpoint: () => resolveDone(),
+      },
+    );
 
     scheduler.start();
     expect(manual.handlerCount()).toBe(1);
@@ -1462,8 +1506,7 @@ describe("DEFAULT_CHECKPOINT_CONFIG", () => {
     // arriving; a *second* departure fails here.
     const empty = CheckpointConfigSchema.parse({});
     const differing = (Object.keys(DEFAULT_CHECKPOINT_CONFIG) as (keyof CheckpointConfig)[]).filter(
-      (k) =>
-        JSON.stringify(DEFAULT_CHECKPOINT_CONFIG[k]) !== JSON.stringify(empty[k]),
+      (k) => JSON.stringify(DEFAULT_CHECKPOINT_CONFIG[k]) !== JSON.stringify(empty[k]),
     );
     expect(differing).toEqual(["allTenants"]);
     expect(DEFAULT_CHECKPOINT_CONFIG.allTenants).toBe(true);
@@ -1493,13 +1536,17 @@ describe("checkpoint signing (H-18)", () => {
     const fx = await newChainFixture();
     await seed(fx.conn, fx.signer, TENANT_A, 3);
     const pin = trustedChainKeys([fx.publicKeyBase64]);
-    const { runOnce } = buildCheckpointLifecycle(fx.conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer: fx.signer,
-      registry: new PinnedChainKeys(pin),
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-      now: () => new Date(AT),
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      fx.conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer: fx.signer,
+        registry: new PinnedChainKeys(pin),
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+        now: () => new Date(AT),
+      },
+    );
     expect((await runOnce())[0]?.outcome).toBe("recorded");
     const stored = await fx.checkpointStore.latest(TENANT_A);
     expect(stored?.signingKeyFingerprint).toBe(fx.signer.fingerprint);
@@ -1510,12 +1557,16 @@ describe("checkpoint signing (H-18)", () => {
   it("anchors again on the next pass over its own signed anchor, staying bounded", async () => {
     const fx = await newChainFixture();
     await seed(fx.conn, fx.signer, TENANT_A, 3);
-    const { runOnce } = buildCheckpointLifecycle(fx.conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer: fx.signer,
-      registry: new PinnedChainKeys(trustedChainKeys([fx.publicKeyBase64])),
-      onRefused: () => undefined,
-      onAnchorFindings: () => undefined,
-    });
+    const { runOnce } = buildCheckpointLifecycle(
+      fx.conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer: fx.signer,
+        registry: new PinnedChainKeys(trustedChainKeys([fx.publicKeyBase64])),
+        onRefused: () => undefined,
+        onAnchorFindings: () => undefined,
+      },
+    );
     await runOnce();
     await seed(fx.conn, fx.signer, TENANT_A, 2);
     const second = await runOnce();
@@ -1527,12 +1578,16 @@ describe("checkpoint signing (H-18)", () => {
     const fx = await newChainFixture();
     const other = await newChainFixture();
     expect(() =>
-      buildCheckpointLifecycle(fx.conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-        signer: fx.signer,
-        registry: new PinnedChainKeys(trustedChainKeys([other.publicKeyBase64])),
-        onRefused: () => undefined,
-        onAnchorFindings: () => undefined,
-      }),
+      buildCheckpointLifecycle(
+        fx.conn,
+        { ...BASE_CONFIG, tenants: [TENANT_A] },
+        {
+          signer: fx.signer,
+          registry: new PinnedChainKeys(trustedChainKeys([other.publicKeyBase64])),
+          onRefused: () => undefined,
+          onAnchorFindings: () => undefined,
+        },
+      ),
     ).toThrow("is not in the pinned chain trust set");
   });
 
@@ -1546,19 +1601,32 @@ describe("checkpoint signing (H-18)", () => {
     const store = new PostgresChainCheckpointStore(fx.conn, {});
     const cp = await signCheckpoint(
       TENANT_A,
-      { sequenceNumber: 1, rootHash: "e".repeat(64), checkpointedAt: AT, checkpointedBy: "x", algorithm: "sha256", provenance: "verified_full" },
+      {
+        sequenceNumber: 1,
+        rootHash: "e".repeat(64),
+        checkpointedAt: AT,
+        checkpointedBy: "x",
+        algorithm: "sha256",
+        provenance: "verified_full",
+      },
       other.signer,
     );
     await store.record(TENANT_A, cp);
-    await buildCheckpointLifecycle(fx.conn, { ...BASE_CONFIG, tenants: [TENANT_A] }, {
-      signer: fx.signer,
-      registry: new PinnedChainKeys(trustedChainKeys([fx.publicKeyBase64])),
-      onRefused: () => undefined,
-      onAnchorFindings: (_scope, audit) => findings.push(audit),
-      onCheckpoint: (_scope, checkpoint) => recorded.push(checkpoint),
-    }).runOnce();
+    await buildCheckpointLifecycle(
+      fx.conn,
+      { ...BASE_CONFIG, tenants: [TENANT_A] },
+      {
+        signer: fx.signer,
+        registry: new PinnedChainKeys(trustedChainKeys([fx.publicKeyBase64])),
+        onRefused: () => undefined,
+        onAnchorFindings: (_scope, audit) => findings.push(audit),
+        onCheckpoint: (_scope, checkpoint) => recorded.push(checkpoint),
+      },
+    ).runOnce();
     expect(findings).toHaveLength(1);
-    expect(findings[0]?.signatures?.missigned).toEqual([{ kind: "untrusted_key", sequenceNumber: 1 }]);
+    expect(findings[0]?.signatures?.missigned).toEqual([
+      { kind: "untrusted_key", sequenceNumber: 1 },
+    ]);
     // The forged row claimed `verified_full` at sequence 1; the pass folds from genesis instead and
     // anchors the real tail under its own key, so the next bounded pass stands on that.
     expect(recorded).toHaveLength(1);

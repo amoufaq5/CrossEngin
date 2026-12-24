@@ -17,15 +17,9 @@ import {
   type ReadStateSource,
 } from "@crossengin/notifications";
 
-import type {
-  ReadStateWriteResult,
-  WatermarkWriteResult,
-} from "./read-state-store.js";
+import type { ReadStateWriteResult, WatermarkWriteResult } from "./read-state-store.js";
 import type { NotificationIdentityResolver } from "./notification-routes.js";
-import {
-  NOTIFICATION_LIST_MAX_LIMIT,
-  parseNotificationListCursor,
-} from "./notification-store.js";
+import { NOTIFICATION_LIST_MAX_LIMIT, parseNotificationListCursor } from "./notification-store.js";
 import { selfGranted, type PreferenceSelfGrant } from "./preference-routes.js";
 
 /**
@@ -204,7 +198,9 @@ export const VIEWER_BODY_KEYS = ["userId", "tenantId", "viewer", "user_id", "ten
  * `system_backfill` is watermark-only by nature: ADR-0309's whole reason for a watermark is that the
  * backfill is unbounded as rows, so a per-notice backfill is not a thing to permit.
  */
-export const ASSERTABLE_READ_SOURCES: Readonly<Record<ReadStateRouteKind, readonly ReadStateSource[]>> = {
+export const ASSERTABLE_READ_SOURCES: Readonly<
+  Record<ReadStateRouteKind, readonly ReadStateSource[]>
+> = {
   one: ["user_action"],
   through: ["bulk_mark_read", "system_backfill"],
 };
@@ -261,7 +257,10 @@ export function resolveViewer(
   if (!selfGranted(ctx.allowedRoles, rolesOf(ctx, principal))) {
     return {
       ok: false,
-      denial: json(403, { error: "forbidden", detail: "notification read state is not granted to this role" }),
+      denial: json(403, {
+        error: "forbidden",
+        detail: "notification read state is not granted to this role",
+      }),
     };
   }
   const tenantId = principal.tenantId ?? "";
@@ -412,12 +411,17 @@ function buildMarkReadHandler(ctx: ReadStateRoutesContext): Handler {
     }
     const dispatchId = input.params["dispatchId"] ?? "";
     if (!DISPATCH_ID_RE.test(dispatchId)) {
-      return json(400, { error: "invalid_request", detail: "dispatchId must be a disp_… identifier" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "dispatchId must be a disp_… identifier",
+      });
     }
     const mayBackfill = hasAnyRole(rolesOf(ctx, input.principal), ctx.backfillRoles);
     const source = decideSource(input.parsedBody?.["source"], "one", mayBackfill);
-    if (source.kind === "invalid") return json(400, { error: "invalid_request", detail: source.detail });
-    if (source.kind === "ungranted") return json(403, { error: "forbidden", detail: source.detail });
+    if (source.kind === "invalid")
+      return json(400, { error: "invalid_request", detail: source.detail });
+    if (source.kind === "ungranted")
+      return json(403, { error: "forbidden", detail: source.detail });
 
     const hashes = await selfNoticeFilter(ctx, input.principal, viewer.tenantId);
     let notice: InboxNoticeLike | undefined;
@@ -482,7 +486,8 @@ function buildReadThroughHandler(ctx: ReadStateRoutesContext): Handler {
     const roles = rolesOf(ctx, input.principal);
     const mayBackfill = hasAnyRole(roles, ctx.backfillRoles);
     const source = decideSource(input.parsedBody?.["source"], "through", mayBackfill);
-    if (source.kind === "invalid") return json(400, { error: "invalid_request", detail: source.detail });
+    if (source.kind === "invalid")
+      return json(400, { error: "invalid_request", detail: source.detail });
     const position = decidePosition(input.parsedBody?.["readThroughAt"]);
     if (position.kind === "invalid") {
       return json(400, { error: "invalid_request", detail: position.detail });
@@ -607,7 +612,10 @@ export function decidePartitionWindow(
   let limit = UNREAD_PARTITION_WINDOW_MAX;
   if (limitRaw !== undefined && limitRaw.length > 0) {
     if (!/^\d{1,4}$/.test(limitRaw)) {
-      return { kind: "invalid", detail: `limit must be an integer 1-${UNREAD_PARTITION_WINDOW_MAX}` };
+      return {
+        kind: "invalid",
+        detail: `limit must be an integer 1-${UNREAD_PARTITION_WINDOW_MAX}`,
+      };
     }
     limit = Number.parseInt(limitRaw, 10);
     if (limit < 1 || limit > UNREAD_PARTITION_WINDOW_MAX) {
@@ -617,7 +625,8 @@ export function decidePartitionWindow(
       };
     }
   }
-  if (cursorRaw === undefined || cursorRaw.length === 0) return { kind: "ok", limit, cursor: undefined };
+  if (cursorRaw === undefined || cursorRaw.length === 0)
+    return { kind: "ok", limit, cursor: undefined };
   if (parseNotificationListCursor(cursorRaw) === null) {
     return { kind: "invalid", detail: "cursor is not a notification list cursor" };
   }
@@ -644,8 +653,12 @@ function buildUnreadHandler(ctx: ReadStateRoutesContext): Handler {
     );
     // Refused for the count detail too: a parameter the count cannot use is still a parameter the
     // caller believes did something.
-    if (window.kind === "invalid") return json(400, { error: "invalid_request", detail: window.detail });
-    if (detail === "count" && (window.cursor !== undefined || firstQueryValue(query["limit"]) !== undefined)) {
+    if (window.kind === "invalid")
+      return json(400, { error: "invalid_request", detail: window.detail });
+    if (
+      detail === "count" &&
+      (window.cursor !== undefined || firstQueryValue(query["limit"]) !== undefined)
+    ) {
       return json(400, {
         error: "invalid_request",
         detail: "limit and cursor page the partition; the count is exact and takes neither",
@@ -661,7 +674,10 @@ function buildUnreadHandler(ctx: ReadStateRoutesContext): Handler {
     try {
       count = await ctx.notices.unreadCountFor(viewer, scopeQuery);
     } catch {
-      return json(503, { error: "read_state_unavailable", detail: "the unread count could not be read" });
+      return json(503, {
+        error: "read_state_unavailable",
+        detail: "the unread count could not be read",
+      });
     }
 
     const body: Record<string, unknown> = {
@@ -692,7 +708,10 @@ function buildUnreadHandler(ctx: ReadStateRoutesContext): Handler {
         notices = page.data;
         nextCursor = page.nextCursor;
       } catch {
-        return json(503, { error: "read_state_unavailable", detail: "the partition could not be read" });
+        return json(503, {
+          error: "read_state_unavailable",
+          detail: "the partition could not be read",
+        });
       }
       const probes = notices.map((n) => ({ id: n.dispatchId, queuedAt: n.queuedAt }));
       const split = partitionByRead(probes, index);
@@ -750,9 +769,7 @@ function route(
  * whole backlog read, and a privileged write that nothing can account for is the state ADR-0313
  * refused to serve. Loud at boot beats a 503 at the moment somebody uses it.
  */
-export function buildReadStateRoutes(
-  ctx: ReadStateRoutesContext,
-): readonly ExtraGatewayRoute[] {
+export function buildReadStateRoutes(ctx: ReadStateRoutesContext): readonly ExtraGatewayRoute[] {
   if ((ctx.backfillRoles?.size ?? 0) > 0 && ctx.auditBackfill === undefined) {
     throw new Error(
       "read-state backfill roles are configured but no auditBackfill is wired; a bulk read-state write must be recordable",

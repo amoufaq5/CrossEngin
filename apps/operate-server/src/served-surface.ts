@@ -10,7 +10,12 @@ import { HEALTH_PATHS } from "./health.js";
 import { UNSUBSCRIBE_PATH } from "./notification-unsubscribe.js";
 import { OIDC_CALLBACK_PATH, OIDC_START_PATH } from "./oidc-login-route.js";
 import { SCIM_BASE_PATH } from "./scim-protocol.js";
-import { SAML_ACS_PATH, SAML_METADATA_PATH_PREFIX, SAML_SLO_PATH_PREFIX, SAML_START_PATH } from "./saml-login-route.js";
+import {
+  SAML_ACS_PATH,
+  SAML_METADATA_PATH_PREFIX,
+  SAML_SLO_PATH_PREFIX,
+  SAML_START_PATH,
+} from "./saml-login-route.js";
 
 /**
  * `POST /v1/webhooks/stripe`.
@@ -327,7 +332,11 @@ export const OUT_OF_REGISTRY_SURFACES: Readonly<
 /** Every out-of-registry surface the deployment mounted, as `(method, path)` pairs. */
 export const mountedOutOfRegistryPaths = (
   mounted: ReadonlySet<OutOfRegistrySurfaceKind>,
-): readonly { readonly method: HttpMethod; readonly path: string; readonly kind: OutOfRegistrySurfaceKind }[] => {
+): readonly {
+  readonly method: HttpMethod;
+  readonly path: string;
+  readonly kind: OutOfRegistrySurfaceKind;
+}[] => {
   const out: { method: HttpMethod; path: string; kind: OutOfRegistrySurfaceKind }[] = [];
   for (const kind of OUT_OF_REGISTRY_SURFACE_KINDS) {
     if (!mounted.has(kind)) continue;

@@ -21,14 +21,13 @@ import {
 } from "@crossengin/observability";
 import { KillSwitchSchema, type KillSwitch } from "@crossengin/feature-flags";
 
-export const SEVERITY_TO_ALERT_SEVERITY: Readonly<Record<Severity, AlertSeverity>> =
-  Object.freeze({
-    sev1: "P0",
-    sev2: "P1",
-    sev3: "P2",
-    sev4: "P3",
-    sev5: "P3",
-  });
+export const SEVERITY_TO_ALERT_SEVERITY: Readonly<Record<Severity, AlertSeverity>> = Object.freeze({
+  sev1: "P0",
+  sev2: "P1",
+  sev3: "P2",
+  sev4: "P3",
+  sev5: "P3",
+});
 
 export function alertSeverityFor(severity: Severity): AlertSeverity {
   return SEVERITY_TO_ALERT_SEVERITY[severity];

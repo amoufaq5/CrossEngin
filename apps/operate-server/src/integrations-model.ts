@@ -1,7 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 
-import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveWebhookSealingKey, parseWebhookSecret } from "@crossengin/crypto";
+import {
+  aeadOpen,
+  aeadSeal,
+  ColumnSecretRefused,
+  deriveWebhookSealingKey,
+  parseWebhookSecret,
+} from "@crossengin/crypto";
 import { type WebhookEvent } from "@crossengin/sdk";
 
 /**
@@ -15,7 +21,9 @@ export const INTEGRATION_ENDPOINT_KINDS = ["webhook", "slack", "teams"] as const
 export type IntegrationEndpointKind = (typeof INTEGRATION_ENDPOINT_KINDS)[number];
 
 export function isIntegrationEndpointKind(value: unknown): value is IntegrationEndpointKind {
-  return typeof value === "string" && (INTEGRATION_ENDPOINT_KINDS as readonly string[]).includes(value);
+  return (
+    typeof value === "string" && (INTEGRATION_ENDPOINT_KINDS as readonly string[]).includes(value)
+  );
 }
 
 /**
@@ -65,10 +73,15 @@ export type IntegrationsSecretResolution =
   | { readonly ok: true; readonly secret: Uint8Array }
   | { readonly ok: false; readonly detail: string };
 
-export function resolveIntegrationsSecret(env: Readonly<Record<string, string | undefined>>): IntegrationsSecretResolution {
+export function resolveIntegrationsSecret(
+  env: Readonly<Record<string, string | undefined>>,
+): IntegrationsSecretResolution {
   const raw = env[INTEGRATIONS_SECRET_VAR];
   if (raw === undefined || raw === "") {
-    return { ok: false, detail: `${INTEGRATIONS_SECRET_VAR} is not set; it seals every endpoint's signing secret and every Slack or Teams URL at rest` };
+    return {
+      ok: false,
+      detail: `${INTEGRATIONS_SECRET_VAR} is not set; it seals every endpoint's signing secret and every Slack or Teams URL at rest`,
+    };
   }
   try {
     return { ok: true, secret: parseWebhookSecret(raw) };
@@ -86,18 +99,40 @@ export function resolveIntegrationsSecret(env: Readonly<Record<string, string | 
 export type SealedField = "url" | "secret";
 
 function aad(tenantId: string, endpointId: string, field: SealedField): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify(["crossengin.integration.v1", tenantId, endpointId, field]));
+  return new TextEncoder().encode(
+    JSON.stringify(["crossengin.integration.v1", tenantId, endpointId, field]),
+  );
 }
 
 /** Seals under the tenant's key, bound to the endpoint and the column, so a copied row does not open. */
-export function sealIntegrationValue(secret: Uint8Array, tenantId: string, endpointId: string, field: SealedField, value: string): string {
-  const sealed = aeadSeal(deriveWebhookSealingKey(secret, tenantId), new TextEncoder().encode(value), aad(tenantId, endpointId, field));
+export function sealIntegrationValue(
+  secret: Uint8Array,
+  tenantId: string,
+  endpointId: string,
+  field: SealedField,
+  value: string,
+): string {
+  const sealed = aeadSeal(
+    deriveWebhookSealingKey(secret, tenantId),
+    new TextEncoder().encode(value),
+    aad(tenantId, endpointId, field),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
 /** `null` when the value does not open — a rotated `WEBHOOK_SECRET`, or a row copied from elsewhere. */
-export function openIntegrationValue(secret: Uint8Array, tenantId: string, endpointId: string, field: SealedField, sealed: string): string | null {
-  const opened = aeadOpen(deriveWebhookSealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aad(tenantId, endpointId, field));
+export function openIntegrationValue(
+  secret: Uint8Array,
+  tenantId: string,
+  endpointId: string,
+  field: SealedField,
+  sealed: string,
+): string | null {
+  const opened = aeadOpen(
+    deriveWebhookSealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aad(tenantId, endpointId, field),
+  );
   return opened === null ? null : new TextDecoder().decode(opened);
 }
 
@@ -119,8 +154,23 @@ export function newDeliveryId(): string {
  * the tenant, the endpoint, the event name and the source's own idempotency key, so the second arrival
  * names the row the first one wrote and `ON CONFLICT (delivery_id) DO NOTHING` keeps one (ADR-0574).
  */
-export function idempotentDeliveryId(tenantId: string, endpointId: string, event: string, idempotencyKey: string): string {
-  const digest = createHash("sha256").update(JSON.stringify(["crossengin.webhook-delivery.v1", tenantId, endpointId, event, idempotencyKey])).digest("hex");
+export function idempotentDeliveryId(
+  tenantId: string,
+  endpointId: string,
+  event: string,
+  idempotencyKey: string,
+): string {
+  const digest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "crossengin.webhook-delivery.v1",
+        tenantId,
+        endpointId,
+        event,
+        idempotencyKey,
+      ]),
+    )
+    .digest("hex");
   return `whd_${digest.slice(0, 32)}`;
 }
 
@@ -204,8 +254,11 @@ function expandIpv6(ip: string): readonly number[] | null {
   const rest = halves.length === 2 ? (halves[1] === "" ? [] : (halves[1] ?? "").split(":")) : [];
   const missing = 8 - head.length - rest.length;
   if (halves.length === 1 && missing !== 0) return null;
-  const groups = [...head, ...Array<string>(Math.max(0, missing)).fill("0"), ...rest].map((g) => parseInt(g, 16));
-  if (groups.length !== 8 || groups.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff)) return null;
+  const groups = [...head, ...Array<string>(Math.max(0, missing)).fill("0"), ...rest].map((g) =>
+    parseInt(g, 16),
+  );
+  if (groups.length !== 8 || groups.some((g) => !Number.isInteger(g) || g < 0 || g > 0xffff))
+    return null;
   if (tail.length === 2) {
     groups[6] = tail[0] ?? 0;
     groups[7] = tail[1] ?? 0;
@@ -230,7 +283,8 @@ export function isForbiddenAddress(ip: string, policy: UrlPolicy): boolean {
   const [g0 = 0, g1 = 0, g2 = 0, g3 = 0, g4 = 0, g5 = 0, g6 = 0, g7 = 0] = g;
   const embeddedV4 = (): readonly number[] => [g6 >> 8, g6 & 0xff, g7 >> 8, g7 & 0xff];
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && (g5 === 0xffff || g5 === 0)) {
-    if (g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return g7 === 1 ? !policy.allowLoopback : true; // :: and ::1
+    if (g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1))
+      return g7 === 1 ? !policy.allowLoopback : true; // :: and ::1
     return ipv4Blocked(embeddedV4(), policy.allowLoopback);
   }
   if (g0 === 0x64 && g1 === 0xff9b) return ipv4Blocked(embeddedV4(), policy.allowLoopback); // NAT64
@@ -252,20 +306,34 @@ function hostIsLoopbackName(host: string): boolean {
  * The dynamic half — every address the name resolves to — is checked at connection time by
  * `safeLookup`, so a name that resolves somewhere forbidden *later* is refused then.
  */
-export function checkEndpointUrl(kind: IntegrationEndpointKind, raw: string, policy: UrlPolicy): UrlCheck {
+export function checkEndpointUrl(
+  kind: IntegrationEndpointKind,
+  raw: string,
+  policy: UrlPolicy,
+): UrlCheck {
   let url: URL;
   try {
     url = new URL(raw);
   } catch {
     return { ok: false, code: "url_malformed", detail: "the URL could not be parsed" };
   }
-  if (raw.length > 2048) return { ok: false, code: "url_malformed", detail: "the URL is longer than 2048 characters" };
+  if (raw.length > 2048)
+    return { ok: false, code: "url_malformed", detail: "the URL is longer than 2048 characters" };
   if (url.username !== "" || url.password !== "") {
-    return { ok: false, code: "url_has_credentials", detail: "a URL carrying a user name or password is refused; put credentials in the receiver, not the URL" };
+    return {
+      ok: false,
+      code: "url_has_credentials",
+      detail:
+        "a URL carrying a user name or password is refused; put credentials in the receiver, not the URL",
+    };
   }
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   const literal = isIP(host) !== 0;
-  const loopbackTarget = hostIsLoopbackName(host) || (literal && !isForbiddenAddress(host, { allowLoopback: true }) && isForbiddenAddress(host, { allowLoopback: false }));
+  const loopbackTarget =
+    hostIsLoopbackName(host) ||
+    (literal &&
+      !isForbiddenAddress(host, { allowLoopback: true }) &&
+      isForbiddenAddress(host, { allowLoopback: false }));
   if (url.protocol !== "https:") {
     if (!(url.protocol === "http:" && policy.allowLoopback && loopbackTarget)) {
       return { ok: false, code: "url_not_https", detail: "only https URLs are accepted" };
@@ -273,16 +341,38 @@ export function checkEndpointUrl(kind: IntegrationEndpointKind, raw: string, pol
   }
   if (!literal) {
     if (hostIsLoopbackName(host)) {
-      if (!policy.allowLoopback) return { ok: false, code: "url_host_forbidden", detail: `the host ${host} names this machine` };
-    } else if (!host.includes(".") || FORBIDDEN_HOST_SUFFIXES.some((s) => host.endsWith(s)) || host === "metadata.google.internal") {
-      return { ok: false, code: "url_host_forbidden", detail: `the host ${host} is not a public name` };
+      if (!policy.allowLoopback)
+        return {
+          ok: false,
+          code: "url_host_forbidden",
+          detail: `the host ${host} names this machine`,
+        };
+    } else if (
+      !host.includes(".") ||
+      FORBIDDEN_HOST_SUFFIXES.some((s) => host.endsWith(s)) ||
+      host === "metadata.google.internal"
+    ) {
+      return {
+        ok: false,
+        code: "url_host_forbidden",
+        detail: `the host ${host} is not a public name`,
+      };
     }
   } else if (isForbiddenAddress(host, policy)) {
-    return { ok: false, code: "url_address_forbidden", detail: `the address ${host} is private, loopback, link-local or reserved` };
+    return {
+      ok: false,
+      code: "url_address_forbidden",
+      detail: `the address ${host} is private, loopback, link-local or reserved`,
+    };
   }
   if (kind === "slack" && !(policy.allowLoopback && loopbackTarget)) {
     if (host !== "hooks.slack.com" || !/^\/(services|workflows|triggers)\//.test(url.pathname)) {
-      return { ok: false, code: "url_not_slack_webhook", detail: "a Slack connection takes an incoming-webhook URL on https://hooks.slack.com/services/…" };
+      return {
+        ok: false,
+        code: "url_not_slack_webhook",
+        detail:
+          "a Slack connection takes an incoming-webhook URL on https://hooks.slack.com/services/…",
+      };
     }
   }
   if (kind === "teams" && !(policy.allowLoopback && loopbackTarget)) {
@@ -295,7 +385,8 @@ export function checkEndpointUrl(kind: IntegrationEndpointKind, raw: string, pol
       return {
         ok: false,
         code: "url_not_teams_webhook",
-        detail: "a Microsoft Teams connection takes a Workflows (Power Automate) webhook URL on *.logic.azure.com or *.powerplatform.com, or a legacy *.webhook.office.com connector URL",
+        detail:
+          "a Microsoft Teams connection takes a Workflows (Power Automate) webhook URL on *.logic.azure.com or *.powerplatform.com, or a legacy *.webhook.office.com connector URL",
       };
     }
   }
@@ -323,11 +414,15 @@ export type MessageLanguage = (typeof MESSAGE_LANGUAGES)[number];
 export function messageLanguageOf(locale: string | null | undefined): MessageLanguage {
   if (typeof locale !== "string") return "en";
   const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "";
-  return (MESSAGE_LANGUAGES as readonly string[]).includes(primary) ? (primary as MessageLanguage) : "en";
+  return (MESSAGE_LANGUAGES as readonly string[]).includes(primary)
+    ? (primary as MessageLanguage)
+    : "en";
 }
 
 /** The fixed words a message carries besides the event's own summary, in both languages. */
-export const INTEGRATION_MESSAGE_COPY: Readonly<Record<MessageLanguage, { readonly open: string }>> = Object.freeze({
+export const INTEGRATION_MESSAGE_COPY: Readonly<
+  Record<MessageLanguage, { readonly open: string }>
+> = Object.freeze({
   en: { open: "Open in CrossEngin" },
   ar: { open: "افتح في CrossEngin" },
 });
@@ -365,7 +460,10 @@ export interface EventSummary {
 }
 
 /** The summary's text in one language. */
-export function summaryText(s: EventSummary, language: MessageLanguage): { readonly title: string; readonly what: string } {
+export function summaryText(
+  s: EventSummary,
+  language: MessageLanguage,
+): { readonly title: string; readonly what: string } {
   return language === "ar" ? s.ar : { title: s.title, what: s.what };
 }
 
@@ -411,7 +509,12 @@ function headline(title: string, recordLabel: string | null): string {
  * Every value is escaped for mrkdwn, and the record label is a number or name the classification marks
  * as nothing.
  */
-export function slackMessage(summary: EventSummary, event: string, consoleUrl: string | null, language: MessageLanguage = "en"): Record<string, unknown> {
+export function slackMessage(
+  summary: EventSummary,
+  event: string,
+  consoleUrl: string | null,
+  language: MessageLanguage = "en",
+): Record<string, unknown> {
   const href = link(consoleUrl, summary.path);
   const text = summaryText(summary, language);
   const head = slackEscape(headline(text.title, summary.recordLabel));
@@ -430,7 +533,12 @@ export function slackMessage(summary: EventSummary, event: string, consoleUrl: s
  * is received" flow: an `attachments` array carrying one Adaptive Card. The legacy Office 365
  * connector accepts the same envelope.
  */
-export function teamsMessage(summary: EventSummary, event: string, consoleUrl: string | null, language: MessageLanguage = "en"): Record<string, unknown> {
+export function teamsMessage(
+  summary: EventSummary,
+  event: string,
+  consoleUrl: string | null,
+  language: MessageLanguage = "en",
+): Record<string, unknown> {
   const href = link(consoleUrl, summary.path);
   const text = summaryText(summary, language);
   // Arabic is laid out right to left: `rtl` is an Adaptive Card 1.5 property, which Teams renders.
@@ -445,11 +553,27 @@ export function teamsMessage(summary: EventSummary, event: string, consoleUrl: s
           type: "AdaptiveCard",
           ...direction,
           body: [
-            { type: "TextBlock", text: headline(text.title, summary.recordLabel), weight: "Bolder", size: "Medium", wrap: true },
+            {
+              type: "TextBlock",
+              text: headline(text.title, summary.recordLabel),
+              weight: "Bolder",
+              size: "Medium",
+              wrap: true,
+            },
             { type: "TextBlock", text: text.what, wrap: true },
             { type: "TextBlock", text: event, isSubtle: true, size: "Small", wrap: true },
           ],
-          ...(href !== null ? { actions: [{ type: "Action.OpenUrl", title: INTEGRATION_MESSAGE_COPY[language].open, url: href }] } : {}),
+          ...(href !== null
+            ? {
+                actions: [
+                  {
+                    type: "Action.OpenUrl",
+                    title: INTEGRATION_MESSAGE_COPY[language].open,
+                    url: href,
+                  },
+                ],
+              }
+            : {}),
         },
       },
     ],

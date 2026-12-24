@@ -97,13 +97,17 @@ describe("ArchitectGuardRuntime.evaluate", () => {
 
   it("allows a bulk operation under threshold", () => {
     const g = new ArchitectGuardRuntime();
-    expect(g.evaluate({ tenantId: TENANT, sessionId: SESSION, bulk: { deleteRecords: 10 } }).outcome).toBe("allow");
+    expect(
+      g.evaluate({ tenantId: TENANT, sessionId: SESSION, bulk: { deleteRecords: 10 } }).outcome,
+    ).toBe("allow");
   });
 
   it("a cost block beats a bulk confirm", () => {
     const g = new ArchitectGuardRuntime();
     g.recordTokens(SESSION, 50_000);
-    expect(g.evaluate({ tenantId: TENANT, sessionId: SESSION, bulk: { deleteRecords: 101 } }).outcome).toBe("block");
+    expect(
+      g.evaluate({ tenantId: TENANT, sessionId: SESSION, bulk: { deleteRecords: 101 } }).outcome,
+    ).toBe("block");
   });
 });
 
@@ -242,8 +246,18 @@ describe("ArchitectGuardRuntime.recordActualCost", () => {
 
   it("keeps the worst observed ratio, not the latest", () => {
     const g = new ArchitectGuardRuntime({ perRequestCeiling: { maxDollars: 10 } });
-    g.recordActualCost({ tenantId: TENANT, sessionId: SESSION, estimatedDollars: 1, actualDollars: 4 });
-    g.recordActualCost({ tenantId: TENANT, sessionId: SESSION, estimatedDollars: 1, actualDollars: 2 });
+    g.recordActualCost({
+      tenantId: TENANT,
+      sessionId: SESSION,
+      estimatedDollars: 1,
+      actualDollars: 4,
+    });
+    g.recordActualCost({
+      tenantId: TENANT,
+      sessionId: SESSION,
+      estimatedDollars: 1,
+      actualDollars: 2,
+    });
     expect(g.tracker.estimateInflation(SESSION)).toBeCloseTo(4, 10);
   });
 

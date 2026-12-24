@@ -88,7 +88,8 @@ export class PlanCatalog {
     const plan = this.resolve(planId);
     if (plan === undefined) return undefined;
     const limits: { maxRecordsPerEntity?: number; features?: readonly string[] } = {};
-    if (plan.maxRecordsPerEntity !== undefined) limits.maxRecordsPerEntity = plan.maxRecordsPerEntity;
+    if (plan.maxRecordsPerEntity !== undefined)
+      limits.maxRecordsPerEntity = plan.maxRecordsPerEntity;
     if (plan.features.length > 0) limits.features = plan.features;
     return limits;
   }
@@ -102,7 +103,10 @@ export class PlanCatalog {
 /** Parses + validates a `{plans:[...]}` document into a `PlanCatalog`. */
 export function buildPlanCatalog(doc: unknown): PlanCatalog {
   const parsed = PlanCatalogDocumentSchema.parse(doc);
-  return new PlanCatalog(parsed.plans, parsed.modules === undefined ? null : new ModuleCatalog(parsed.modules));
+  return new PlanCatalog(
+    parsed.plans,
+    parsed.modules === undefined ? null : new ModuleCatalog(parsed.modules),
+  );
 }
 
 /**

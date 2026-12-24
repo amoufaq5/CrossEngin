@@ -8,14 +8,9 @@ import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
  * a hash chain is the archetypal closed set — a scope's entries are its own, and the defect was
  * precisely a platform read being handed a tenant's tail.
  */
-export {
-  scopeFilter,
-  scopeFilterWithPlatform,
-  type ScopeFilter,
-} from "@crossengin/kernel-pg";
+export { scopeFilter, scopeFilterWithPlatform, type ScopeFilter } from "@crossengin/kernel-pg";
 
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 /**
  * The elevation a **platform-scope** write needs: the `INSERT`-scoped policies on

@@ -552,14 +552,18 @@ function classificationLayer(
 }
 
 function traitClause(source: "own" | "trait"): string {
-  return source === "trait" ? " (contributed by a trait, so every entity carrying it moves too)" : "";
+  return source === "trait"
+    ? " (contributed by a trait, so every entity carrying it moves too)"
+    : "";
 }
 
 function grantRoles(grant: RoleGrant | undefined): readonly string[] {
   return grant?.roles ?? [];
 }
 
-function grantMap(permissions: EntityPermissionSet | undefined): ReadonlyMap<string, readonly string[]> {
+function grantMap(
+  permissions: EntityPermissionSet | undefined,
+): ReadonlyMap<string, readonly string[]> {
   const map = new Map<string, readonly string[]>();
   if (permissions === undefined) return map;
 
@@ -736,7 +740,8 @@ function lifecycleLayer(
     if (removedTransitions.length > 0) {
       parts.push(`transitions removed: ${removedTransitions.join(", ")}`);
     }
-    if (addedTransitions.length > 0) parts.push(`transitions added: ${addedTransitions.join(", ")}`);
+    if (addedTransitions.length > 0)
+      parts.push(`transitions added: ${addedTransitions.join(", ")}`);
     if (previous.initialState !== current.initialState) {
       parts.push(`initial state ${previous.initialState} → ${current.initialState}`);
     }
@@ -1043,7 +1048,9 @@ function compare(active: Manifest, next: Manifest): ManifestDiffView {
       parts.push(`now inherits ${change.inheritsGained.join(", ")} and gains every grant it holds`);
     }
     if (change.inheritsLost.length > 0) {
-      parts.push(`no longer inherits ${change.inheritsLost.join(", ")} and loses every grant it held only through it`);
+      parts.push(
+        `no longer inherits ${change.inheritsLost.join(", ")} and loses every grant it held only through it`,
+      );
     }
     breaking.push({
       code: "role_inherits_changed",

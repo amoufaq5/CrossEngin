@@ -212,7 +212,8 @@ export async function verifyColumnSchema(
     const ext = await conn.query<{ present: unknown }>(
       "SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') AS present",
     );
-    if (ext.rows[0]?.present !== true) shortfalls.push({ kind: "extension_absent", object: "pgcrypto" });
+    if (ext.rows[0]?.present !== true)
+      shortfalls.push({ kind: "extension_absent", object: "pgcrypto" });
   }
   return shortfalls;
 }
@@ -247,7 +248,8 @@ export async function verifyUniqueIndexes(
   let schema: string | undefined;
   for (const plan of plans.values()) {
     schema ??= plan.schema;
-    for (const [index, field] of uniqueIndexFields(plan)) wanted.push({ entity: plan.entity, field, index });
+    for (const [index, field] of uniqueIndexFields(plan))
+      wanted.push({ entity: plan.entity, field, index });
   }
   if (schema === undefined || wanted.length === 0) return [];
   const result = await conn.query<{ index_name: unknown; valid: unknown }>(UNIQUE_INDEXES_SQL, [
@@ -279,7 +281,10 @@ export class ColumnSchemaNotProvisioned extends Error {
     readonly shortfalls: readonly ColumnSchemaShortfall[],
   ) {
     const shown = shortfalls.slice(0, 8).map((s) => `${s.kind} ${s.object}`);
-    const more = shortfalls.length > shown.length ? `, and ${(shortfalls.length - shown.length).toString()} more` : "";
+    const more =
+      shortfalls.length > shown.length
+        ? `, and ${(shortfalls.length - shown.length).toString()} more`
+        : "";
     super(
       `--store pg-columns: role '${probe.role}' cannot apply the column store's DDL to schema ` +
         `'${schema}' (${probe.schemaExists ? `owned by '${probe.schemaOwner ?? "?"}'` : "the schema does not exist and this role may not create it"}), ` +

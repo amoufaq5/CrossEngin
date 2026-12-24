@@ -43,7 +43,8 @@ const MULTIPLIER: Readonly<Record<string, number>> = {
 /** A size like `25mb` (binary units), from 1 byte to the single-PUT ceiling of 5 GiB. */
 export function parseFileMaxBytes(raw: string): number {
   const match = SIZE_RE.exec(raw.trim().toLowerCase());
-  if (match === null) throw new Error(`--file-max-bytes expects bytes or a size like 25mb, got '${raw}'`);
+  if (match === null)
+    throw new Error(`--file-max-bytes expects bytes or a size like 25mb, got '${raw}'`);
   const bytes = Number(match[1]) * (MULTIPLIER[match[2] ?? "b"] ?? 1);
   if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > S3_SINGLE_PUT_MAX_BYTES) {
     throw new Error(

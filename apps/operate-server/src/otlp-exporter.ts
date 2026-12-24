@@ -126,7 +126,13 @@ export function resolveOtlpTracesUrl(endpoint: string): URL {
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Headers the exporter sets itself, or that would change how the request is framed. */
-const RESERVED_HEADERS = new Set(["content-type", "content-length", "host", "transfer-encoding", "connection"]);
+const RESERVED_HEADERS = new Set([
+  "content-type",
+  "content-length",
+  "host",
+  "transfer-encoding",
+  "connection",
+]);
 
 /**
  * Parses the OpenTelemetry headers variable: `key=value` pairs separated by commas, each part
@@ -159,11 +165,17 @@ export function parseOtlpHeaders(env: Readonly<Record<string, string | undefined
     } catch {
       throw new OtlpConfigError(`${source} entry ${String(i + 1)} is not valid percent-encoding`);
     }
-    if (!HEADER_NAME.test(key)) throw new OtlpConfigError(`${source} entry ${String(i + 1)} has an invalid header name`);
+    if (!HEADER_NAME.test(key))
+      throw new OtlpConfigError(`${source} entry ${String(i + 1)} has an invalid header name`);
     if (RESERVED_HEADERS.has(key.toLowerCase())) {
-      throw new OtlpConfigError(`${source} entry ${String(i + 1)} names a header the exporter sets itself`);
+      throw new OtlpConfigError(
+        `${source} entry ${String(i + 1)} names a header the exporter sets itself`,
+      );
     }
-    if (/[\r\n\0]/.test(value)) throw new OtlpConfigError(`${source} entry ${String(i + 1)} has a control character in its value`);
+    if (/[\r\n\0]/.test(value))
+      throw new OtlpConfigError(
+        `${source} entry ${String(i + 1)} has a control character in its value`,
+      );
     headers[key.toLowerCase()] = value;
   });
   return { headers, source };
@@ -176,7 +188,10 @@ export interface OtlpExporterStats {
   readonly queued: number;
 }
 
-export type ExportFetch = (url: string, init: RequestInit) => Promise<{ readonly ok: boolean; readonly status: number }>;
+export type ExportFetch = (
+  url: string,
+  init: RequestInit,
+) => Promise<{ readonly ok: boolean; readonly status: number }>;
 
 export interface OtlpHttpSpanExporterOptions {
   readonly url: URL;
@@ -231,12 +246,20 @@ export class OtlpHttpSpanExporter implements SpanSink {
   }
 
   stats(): OtlpExporterStats {
-    return { exported: this.exported, dropped: this.dropped, failedBatches: this.failedBatches, queued: this.queue.length };
+    return {
+      exported: this.exported,
+      dropped: this.dropped,
+      failedBatches: this.failedBatches,
+      queued: this.queue.length,
+    };
   }
 
   start(): void {
     if (this.timer !== null) return;
-    this.timer = setInterval(() => void this.flush(), this.opts.intervalMs ?? DEFAULT_OTLP_INTERVAL_MS);
+    this.timer = setInterval(
+      () => void this.flush(),
+      this.opts.intervalMs ?? DEFAULT_OTLP_INTERVAL_MS,
+    );
     this.timer.unref?.();
   }
 
@@ -285,7 +308,9 @@ export class OtlpHttpSpanExporter implements SpanSink {
         headers: { ...this.opts.headers, "content-type": "application/json" },
         body: encodeOtlpTraces(batch, this.opts.resource),
         signal: AbortSignal.timeout(
-          this.deadlineMs === null ? this.timeoutMs : Math.max(1, Math.min(this.timeoutMs, this.deadlineMs - this.nowMs())),
+          this.deadlineMs === null
+            ? this.timeoutMs
+            : Math.max(1, Math.min(this.timeoutMs, this.deadlineMs - this.nowMs())),
         ),
       });
       if (res.ok) {
@@ -306,13 +331,20 @@ export class OtlpHttpSpanExporter implements SpanSink {
     const now = this.nowMs();
     if (this.lastErrorReportMs === null || now - this.lastErrorReportMs >= ERROR_REPORT_EVERY_MS) {
       this.lastErrorReportMs = now;
-      this.opts.onError?.(`${message}; ${String(n)} span(s) dropped (${String(this.dropped)} in all)`);
+      this.opts.onError?.(
+        `${message}; ${String(n)} span(s) dropped (${String(this.dropped)} in all)`,
+      );
     }
   }
 }
 
 /** The boot line for the exporter. Names the host, never a header value. */
-export function formatOtlpExporter(url: URL, headerSource: string | null, headerCount: number): string {
-  const headers = headerSource === null ? "no headers" : `${String(headerCount)} header(s) from ${headerSource}`;
+export function formatOtlpExporter(
+  url: URL,
+  headerSource: string | null,
+  headerCount: number,
+): string {
+  const headers =
+    headerSource === null ? "no headers" : `${String(headerCount)} header(s) from ${headerSource}`;
   return `exporting sampled spans to ${url.origin}${url.pathname} (OTLP/HTTP JSON, ${headers}); queue ${String(DEFAULT_OTLP_MAX_QUEUE)}, dropped spans are counted, never awaited`;
 }

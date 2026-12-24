@@ -26,9 +26,7 @@ const OTHER_USER = "33333333-3333-4333-8333-333333333333";
 
 const viewer: InboxViewer = { tenantId: TENANT, userId: USER };
 
-const dispatch = (
-  overrides: Partial<NotificationDispatch> = {},
-): NotificationDispatch => ({
+const dispatch = (overrides: Partial<NotificationDispatch> = {}): NotificationDispatch => ({
   id: "disp_inbox_0001",
   tenantId: TENANT,
   templateId: "invoice_posted",
@@ -55,9 +53,7 @@ const dispatch = (
   ...overrides,
 });
 
-const state = (
-  overrides: Partial<NotificationReadState> = {},
-): NotificationReadState => ({
+const state = (overrides: Partial<NotificationReadState> = {}): NotificationReadState => ({
   id: "nrs_read_0001",
   tenantId: TENANT,
   userId: USER,
@@ -101,9 +97,7 @@ describe("NotificationReadStateSchema", () => {
     }
   });
   it("rejects a wrong id prefix", () => {
-    expect(() =>
-      NotificationReadStateSchema.parse(state({ id: "read_0001xxxx" })),
-    ).toThrow();
+    expect(() => NotificationReadStateSchema.parse(state({ id: "read_0001xxxx" }))).toThrow();
   });
   it("rejects a dispatch id that is not a disp_ ref", () => {
     expect(() =>
@@ -111,19 +105,13 @@ describe("NotificationReadStateSchema", () => {
     ).toThrow();
   });
   it("rejects a non-uuid user", () => {
-    expect(() =>
-      NotificationReadStateSchema.parse(state({ userId: "me" })),
-    ).toThrow();
+    expect(() => NotificationReadStateSchema.parse(state({ userId: "me" }))).toThrow();
   });
   it("rejects a readAt without an offset", () => {
-    expect(() =>
-      NotificationReadStateSchema.parse(state({ readAt: "2026-09-01" })),
-    ).toThrow();
+    expect(() => NotificationReadStateSchema.parse(state({ readAt: "2026-09-01" }))).toThrow();
   });
   it("rejects an unknown source", () => {
-    expect(() =>
-      NotificationReadStateSchema.parse({ ...state(), source: "guessed" }),
-    ).toThrow();
+    expect(() => NotificationReadStateSchema.parse({ ...state(), source: "guessed" })).toThrow();
   });
 });
 
@@ -153,9 +141,7 @@ describe("NotificationReadWatermarkSchema", () => {
 
 describe("readStateKey", () => {
   it("keys on all three parts", () => {
-    expect(readStateKey(TENANT, USER, "disp_inbox_0001")).toBe(
-      `${TENANT}|${USER}|disp_inbox_0001`,
-    );
+    expect(readStateKey(TENANT, USER, "disp_inbox_0001")).toBe(`${TENANT}|${USER}|disp_inbox_0001`);
   });
   it("distinguishes the same user and notice in two tenants", () => {
     expect(readStateKey(TENANT, USER, "disp_x_00000001")).not.toBe(
@@ -178,11 +164,15 @@ describe("indexReadState", () => {
     expect(index.readDispatchIds.size).toBe(0);
   });
   it("takes the latest of several watermarks", () => {
-    const index = indexReadState(viewer, [], [
-      watermark({ readThroughAt: "2026-09-01T06:00:00.000Z" }),
-      watermark({ readThroughAt: "2026-09-01T12:00:00.000Z" }),
-      watermark({ readThroughAt: "2026-09-01T09:00:00.000Z" }),
-    ]);
+    const index = indexReadState(
+      viewer,
+      [],
+      [
+        watermark({ readThroughAt: "2026-09-01T06:00:00.000Z" }),
+        watermark({ readThroughAt: "2026-09-01T12:00:00.000Z" }),
+        watermark({ readThroughAt: "2026-09-01T09:00:00.000Z" }),
+      ],
+    );
     expect(index.readThroughMs).toBe(Date.parse("2026-09-01T12:00:00.000Z"));
   });
   it("ignores another tenant's watermark", () => {
@@ -190,9 +180,7 @@ describe("indexReadState", () => {
     expect(index.readThroughMs).toBeNull();
   });
   it("skips an unparseable watermark instead of throwing", () => {
-    const index = indexReadState(viewer, [], [
-      { ...watermark(), readThroughAt: "whenever" },
-    ]);
+    const index = indexReadState(viewer, [], [{ ...watermark(), readThroughAt: "whenever" }]);
     expect(index.readThroughMs).toBeNull();
   });
   it("returns a null watermark when there are none", () => {
@@ -209,21 +197,15 @@ describe("isUnread", () => {
   });
   it("is false for a notice queued before the watermark", () => {
     const index = indexReadState(viewer, [], [watermark()]);
-    expect(isUnread(dispatch({ queuedAt: "2026-09-01T10:00:00.000Z" }), index)).toBe(
-      false,
-    );
+    expect(isUnread(dispatch({ queuedAt: "2026-09-01T10:00:00.000Z" }), index)).toBe(false);
   });
   it("is true for a notice queued after the watermark", () => {
     const index = indexReadState(viewer, [], [watermark()]);
-    expect(isUnread(dispatch({ queuedAt: "2026-09-01T13:00:00.000Z" }), index)).toBe(
-      true,
-    );
+    expect(isUnread(dispatch({ queuedAt: "2026-09-01T13:00:00.000Z" }), index)).toBe(true);
   });
   it("treats a notice queued exactly at the watermark as read", () => {
     const index = indexReadState(viewer, [], [watermark()]);
-    expect(isUnread(dispatch({ queuedAt: "2026-09-01T12:00:00.000Z" }), index)).toBe(
-      false,
-    );
+    expect(isUnread(dispatch({ queuedAt: "2026-09-01T12:00:00.000Z" }), index)).toBe(false);
   });
   it("shows a notice whose queuedAt cannot be parsed rather than hiding it", () => {
     const index = indexReadState(viewer, [], [watermark()]);
@@ -256,16 +238,11 @@ describe("partitionByRead / countUnread", () => {
   });
   it("preserves the caller's order within each side", () => {
     const part = partitionByRead([c, b, a], indexReadState(viewer, [], [watermark()]));
-    expect(part.unread.map((d) => d.id)).toEqual([
-      "disp_ccc_00000001",
-      "disp_bbb_00000001",
-    ]);
+    expect(part.unread.map((d) => d.id)).toEqual(["disp_ccc_00000001", "disp_bbb_00000001"]);
   });
   it("counts unread consistently with the partition", () => {
     const index = indexReadState(viewer, [], [watermark()]);
-    expect(countUnread([a, b, c], index)).toBe(
-      partitionByRead([a, b, c], index).unread.length,
-    );
+    expect(countUnread([a, b, c], index)).toBe(partitionByRead([a, b, c], index).unread.length);
   });
   it("counts nothing for an empty inbox", () => {
     expect(countUnread([], EMPTY_READ_STATE_INDEX)).toBe(0);
@@ -396,23 +373,15 @@ describe("readStateBlockers", () => {
     expect(readStateBlockers(state(), dispatch())).toEqual([]);
   });
   it("reports a row naming another notice", () => {
-    const blockers = readStateBlockers(
-      state({ dispatchId: "disp_other_00001" }),
-      dispatch(),
-    );
+    const blockers = readStateBlockers(state({ dispatchId: "disp_other_00001" }), dispatch());
     expect(blockers).toHaveLength(1);
     expect(blockers[0]).toContain("disp_other_00001");
   });
   it("reports a tenant mismatch", () => {
-    expect(
-      readStateBlockers(state({ tenantId: OTHER_TENANT }), dispatch()),
-    ).toHaveLength(1);
+    expect(readStateBlockers(state({ tenantId: OTHER_TENANT }), dispatch())).toHaveLength(1);
   });
   it("reports a read that predates the notice", () => {
-    const blockers = readStateBlockers(
-      state({ readAt: "2026-08-01T00:00:00.000Z" }),
-      dispatch(),
-    );
+    const blockers = readStateBlockers(state({ readAt: "2026-08-01T00:00:00.000Z" }), dispatch());
     expect(blockers[0]).toContain("precedes queuedAt");
   });
   it("accumulates several blockers", () => {
@@ -439,9 +408,9 @@ describe("supersededReadStates", () => {
       state({ id: "nrs_a_00000001", dispatchId: "disp_old_00000001" }),
       state({ id: "nrs_b_00000001", dispatchId: "disp_new_00000001" }),
     ];
-    expect(
-      supersededReadStates(rows, watermark(), positions).map((r) => r.dispatchId),
-    ).toEqual(["disp_old_00000001"]);
+    expect(supersededReadStates(rows, watermark(), positions).map((r) => r.dispatchId)).toEqual([
+      "disp_old_00000001",
+    ]);
   });
   it("keeps a row whose position the caller could not supply", () => {
     const rows = [state({ dispatchId: "disp_unknown_0001" })];
@@ -456,9 +425,9 @@ describe("supersededReadStates", () => {
   });
   it("returns nothing for an unparseable watermark", () => {
     const rows = [state({ dispatchId: "disp_old_00000001" })];
-    expect(
-      supersededReadStates(rows, { ...watermark(), readThroughAt: "x" }, positions),
-    ).toEqual([]);
+    expect(supersededReadStates(rows, { ...watermark(), readThroughAt: "x" }, positions)).toEqual(
+      [],
+    );
   });
   it("leaves the read answer unchanged when the rows are dropped", () => {
     const rows = [state({ dispatchId: "disp_old_00000001" })];

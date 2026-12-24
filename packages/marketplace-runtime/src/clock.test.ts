@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { CountingIdGenerator, FixedClock, RandomIdGenerator, formatInstallationId } from "./clock.js";
+import {
+  CountingIdGenerator,
+  FixedClock,
+  RandomIdGenerator,
+  formatInstallationId,
+} from "./clock.js";
 
 describe("FixedClock", () => {
   it("returns its instant and advances", () => {

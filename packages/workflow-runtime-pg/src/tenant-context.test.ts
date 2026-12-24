@@ -101,7 +101,9 @@ describe("withTenantContext", () => {
 
   it("refuses an empty tenant id", async () => {
     const m = mockConn();
-    await expect(withTenantContext(m.conn, "", async () => "x")).rejects.toThrow(/invalid tenantId/);
+    await expect(withTenantContext(m.conn, "", async () => "x")).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(m.calls).toHaveLength(0);
   });
 

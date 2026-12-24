@@ -360,8 +360,7 @@ export const AUTH_SCHEME_SUPPORT: Readonly<Record<AuthScheme, AuthSchemeSupport>
     treatment: "served",
     recognisedFrom: `a ${REQUEST_SIGNATURE_HEADER} header`,
     authSchemeToken: null,
-    reason:
-      `verified here at authenticate: the key id names the signing key, the timestamp is checked against a symmetric tolerance, and the HMAC-SHA256 is compared in constant time against a canonical message covering the method, path, sorted query, body digest, host and scheme. Reserving its own header rather than an Authorization auth-scheme token is why it did not need one chosen: ${REQUEST_SIGNATURE_HEADER} is distinct from CrossEngin-Signature, the payload-authenticity format, so no verifier has to guess which canonical message a value is over`,
+    reason: `verified here at authenticate: the key id names the signing key, the timestamp is checked against a symmetric tolerance, and the HMAC-SHA256 is compared in constant time against a canonical message covering the method, path, sorted query, body digest, host and scheme. Reserving its own header rather than an Authorization auth-scheme token is why it did not need one chosen: ${REQUEST_SIGNATURE_HEADER} is distinct from CrossEngin-Signature, the payload-authenticity format, so no verifier has to guess which canonical message a value is over`,
   },
   api_key_query: {
     treatment: "refused",
@@ -372,15 +371,13 @@ export const AUTH_SCHEME_SUPPORT: Readonly<Record<AuthScheme, AuthSchemeSupport>
     // reading it. The *rule* it referenced is restated in one clause instead, which is the half that
     // travels — a credential must not go where it will be copied — and the comparison to the argv
     // rule belongs here in the source rather than in the response.
-    reason:
-      `refused deliberately and not merely unbuilt: a credential in a URL is copied into access logs, proxy logs and Referer, and a credential must not travel where it will be copied — present the key in ${API_KEY_HEADER} instead`,
+    reason: `refused deliberately and not merely unbuilt: a credential in a URL is copied into access logs, proxy logs and Referer, and a credential must not travel where it will be copied — present the key in ${API_KEY_HEADER} instead`,
   },
   mtls: {
     treatment: "served",
     recognisedFrom: `a ${CLIENT_CERT_FINGERPRINT_HEADER} header from a trusted edge`,
     authSchemeToken: null,
-    reason:
-      `resolved here against the deployment's client-certificate registry — and it is the one served scheme this gateway does not *verify*. The other three establish the fact from bytes plus a key they hold: bearer_jwt checks a signature, api_key_header looks the token up, hmac_signature recomputes the MAC. A TLS handshake happens at the edge, so what arrives is the edge's assertion in ${CLIENT_CERT_FINGERPRINT_HEADER}, and the only decision available here is whether to believe it. So the scheme is reachable exactly when a deployment declares that its edge performs mutual TLS and overwrites that header, which is what makes the fingerprint the edge's statement rather than the caller's`,
+    reason: `resolved here against the deployment's client-certificate registry — and it is the one served scheme this gateway does not *verify*. The other three establish the fact from bytes plus a key they hold: bearer_jwt checks a signature, api_key_header looks the token up, hmac_signature recomputes the MAC. A TLS handshake happens at the edge, so what arrives is the edge's assertion in ${CLIENT_CERT_FINGERPRINT_HEADER}, and the only decision available here is whether to believe it. So the scheme is reachable exactly when a deployment declares that its edge performs mutual TLS and overwrites that header, which is what makes the fingerprint the edge's statement rather than the caller's`,
   },
   bearer_opaque: {
     treatment: "indistinguishable",
@@ -685,15 +682,27 @@ export const ParsedAuthCredentialSchema = z
   .object({
     scheme: z.enum(AUTH_SCHEMES),
     presentedAt: z.string().datetime({ offset: true }),
-    tokenSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    tokenSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     apiKeyPrefix: z
       .string()
       .regex(/^ce_(live|test)_[A-Za-z0-9]{8}$/)
       .nullable(),
-    apiKeySecretSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    apiKeySecretSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     basicUsername: z.string().max(200).nullable(),
-    basicPasswordSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
-    clientCertSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    basicPasswordSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
+    clientCertSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     hmacKeyId: z.string().max(120).nullable(),
     /**
      * `sha256` of the **lower-case hex signature as the header carries it**, which is a digest of a
@@ -710,7 +719,10 @@ export const ParsedAuthCredentialSchema = z
      * the header carries and what a log line would otherwise hold, so the two cannot be confused
      * when a reader checks one against a captured header.
      */
-    hmacSignatureSha256: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+    hmacSignatureSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
     hmacSignedAt: z.string().datetime({ offset: true }).nullable(),
     jwtIssuer: z.string().max(500).nullable(),
     jwtAudience: z.array(z.string().max(500)).default([]),
@@ -741,8 +753,7 @@ export const ParsedAuthCredentialSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["basicUsername"],
-          message:
-            "basic auth requires basicUsername + basicPasswordSha256",
+          message: "basic auth requires basicUsername + basicPasswordSha256",
         });
       }
     }
@@ -754,16 +765,11 @@ export const ParsedAuthCredentialSchema = z
       });
     }
     if (c.scheme === "hmac_signature") {
-      if (
-        c.hmacKeyId === null ||
-        c.hmacSignatureSha256 === null ||
-        c.hmacSignedAt === null
-      ) {
+      if (c.hmacKeyId === null || c.hmacSignatureSha256 === null || c.hmacSignedAt === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["hmacSignatureSha256"],
-          message:
-            "hmac_signature requires hmacKeyId + hmacSignatureSha256 + hmacSignedAt",
+          message: "hmac_signature requires hmacKeyId + hmacSignatureSha256 + hmacSignedAt",
         });
       }
     }
@@ -835,9 +841,7 @@ export interface AuthResolutionResult {
  * rather than documenting it: the unsafe call no longer typechecks without stating the premise, and
  * stating it falsely answers `invalid_signature`.
  */
-export const resolveAuth = (
-  input: AuthResolutionInput,
-): AuthResolutionResult => {
+export const resolveAuth = (input: AuthResolutionInput): AuthResolutionResult => {
   if (!input.tlsAcceptable) {
     return {
       outcome: "weak_tls_rejected",
@@ -886,10 +890,7 @@ export const resolveAuth = (
         };
       }
     }
-    if (
-      input.expectedIssuer !== null &&
-      input.credential.jwtIssuer !== input.expectedIssuer
-    ) {
+    if (input.expectedIssuer !== null && input.credential.jwtIssuer !== input.expectedIssuer) {
       return { outcome: "issuer_mismatch", reason: "jwt_iss_mismatch" };
     }
     if (
@@ -1023,13 +1024,7 @@ export interface ResolvedPrincipal {
 export const ResolvedPrincipalSchema = z.object({
   principalId: z.string().uuid(),
   tenantId: z.string().uuid().nullable(),
-  principalKind: z.enum([
-    "user",
-    "service_account",
-    "ai_architect",
-    "system",
-    "agent",
-  ]),
+  principalKind: z.enum(["user", "service_account", "ai_architect", "system", "agent"]),
   authScheme: z.enum(AUTH_SCHEMES),
   grantedScopes: z.array(z.string().max(200)),
   mfaProofAgeSeconds: z.number().int().min(0).nullable(),
@@ -1089,7 +1084,8 @@ export function principalNamesAPerson(principal: ResolvedPrincipal): boolean {
   return PRINCIPAL_KIND_NAMES_A_PERSON[principal.principalKind];
 }
 
-const PRINCIPAL_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const PRINCIPAL_UUID_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 /**
  * This principal's id **as a user id**, or `null` when it does not name one.
@@ -1126,11 +1122,9 @@ export function principalActorId(principal: ResolvedPrincipal | null): string | 
   return principalUserId(principal);
 }
 
-export const isStrongAuthScheme = (scheme: AuthScheme): boolean =>
-  STRONG_AUTH_SCHEMES.has(scheme);
+export const isStrongAuthScheme = (scheme: AuthScheme): boolean => STRONG_AUTH_SCHEMES.has(scheme);
 
 export const schemeRequiresHttps = (scheme: AuthScheme): boolean =>
   SCHEMES_REQUIRING_HTTPS.has(scheme);
 
-export const isAuthSuccess = (outcome: AuthOutcome): boolean =>
-  AUTH_SUCCESS_OUTCOMES.has(outcome);
+export const isAuthSuccess = (outcome: AuthOutcome): boolean => AUTH_SUCCESS_OUTCOMES.has(outcome);

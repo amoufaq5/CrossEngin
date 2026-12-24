@@ -1,8 +1,4 @@
-import {
-  FlagEvaluationSchema,
-  type EvaluationReason,
-  type FlagEvaluation,
-} from "./evaluations.js";
+import { FlagEvaluationSchema, type EvaluationReason, type FlagEvaluation } from "./evaluations.js";
 import {
   isFlagActive,
   isFlagInEnvironment,
@@ -163,17 +159,16 @@ export const RULE_MATCH_REASON: Readonly<Record<TargetingRuleKind, EvaluationRea
  * mismatch rather than serve it. A kill switch's value is deliberately **not** checked: the
  * emergency stop must not be withheld by a type check, and an operator arming one names the value.
  */
-export const FLAG_KIND_SERVES: Readonly<
-  Record<FlagKind, "boolean" | "string" | "number" | "any">
-> = Object.freeze({
-  boolean: "boolean",
-  string: "string",
-  number: "number",
-  json: "any",
-  multivariate: "any",
-  percentage_rollout: "any",
-  kill_switch: "any",
-});
+export const FLAG_KIND_SERVES: Readonly<Record<FlagKind, "boolean" | "string" | "number" | "any">> =
+  Object.freeze({
+    boolean: "boolean",
+    string: "string",
+    number: "number",
+    json: "any",
+    multivariate: "any",
+    percentage_rollout: "any",
+    kill_switch: "any",
+  });
 
 /** Whether `value` is something a flag of `kind` may serve. */
 export const servesKind = (kind: FlagKind, value: unknown): boolean => {
@@ -274,12 +269,16 @@ export function evaluateFlag(
   }
 
   const statusReason = FLAG_STATUS_EVALUATION[flag.status];
-  if (statusReason !== null) return decide(key, flag.id, { reason: statusReason, valueJson: defaultJson });
+  if (statusReason !== null)
+    return decide(key, flag.id, { reason: statusReason, valueJson: defaultJson });
   if (!isFlagActive(flag, options.now)) {
     return decide(key, flag.id, { reason: "expired_returned_default", valueJson: defaultJson });
   }
   if (!isFlagInEnvironment(flag, context.environment)) {
-    return decide(key, flag.id, { reason: "flag_disabled_for_environment", valueJson: defaultJson });
+    return decide(key, flag.id, {
+      reason: "flag_disabled_for_environment",
+      valueJson: defaultJson,
+    });
   }
 
   if (isFlagInputFault(options.rules)) return error(options.rules);

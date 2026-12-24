@@ -663,7 +663,9 @@ export class PostgresDeletionRequestStore {
         return readRequestRows(result.rows, onUnreadable);
       }
       if (!Number.isFinite(grace.graceMs) || grace.graceMs < 0) {
-        throw new Error(`deletion grace must be a non-negative number of ms, got ${String(grace.graceMs)}`);
+        throw new Error(
+          `deletion grace must be a non-negative number of ms, got ${String(grace.graceMs)}`,
+        );
       }
       // `deletionExecuteNotBefore` in SQL: the grace end, pulled in to one day before the deadline,
       // never before verification. Compared against the caller's clock rather than `now()` so the
@@ -1055,11 +1057,7 @@ export class PostgresDeletionRequestStore {
     try {
       return rowToDeletionRequest(row);
     } catch (err) {
-      throw new DeletionRequestCommittedUnreadable(
-        requestId,
-        to,
-        unreadableDetail(err),
-      );
+      throw new DeletionRequestCommittedUnreadable(requestId, to, unreadableDetail(err));
     }
   }
 

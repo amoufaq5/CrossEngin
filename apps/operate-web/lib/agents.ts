@@ -160,7 +160,9 @@ export function grantKey(entity: string, action: "create" | "update"): string {
 }
 
 /** How many operations sit at each level, for a one-line summary of an agent's table. */
-export function summariseAutonomy(rows: readonly AgentAutonomyRow[]): Readonly<Record<AgentAutonomyLevel, number>> {
+export function summariseAutonomy(
+  rows: readonly AgentAutonomyRow[],
+): Readonly<Record<AgentAutonomyLevel, number>> {
   const out: Record<AgentAutonomyLevel, number> = { automatic: 0, approval: 0, person_only: 0 };
   for (const r of rows) out[r.level] += 1;
   return out;

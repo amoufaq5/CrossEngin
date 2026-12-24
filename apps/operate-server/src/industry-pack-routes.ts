@@ -69,7 +69,10 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function rolesOf(ctx: IndustryPackRoutesContext, principal: ResolvedPrincipal | null): readonly string[] {
+function rolesOf(
+  ctx: IndustryPackRoutesContext,
+  principal: ResolvedPrincipal | null,
+): readonly string[] {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
@@ -82,7 +85,10 @@ function guard(
 ): HandlerOutput | null {
   if (principal === null) return json(401, { error: "authentication_required" });
   if (!rolesOf(ctx, principal).some((r) => roles.has(r))) {
-    return json(403, { error: "forbidden", detail: `${what} needs a role this deployment grants it to` });
+    return json(403, {
+      error: "forbidden",
+      detail: `${what} needs a role this deployment grants it to`,
+    });
   }
   return null;
 }
@@ -97,7 +103,11 @@ function catalogView(catalog: IndustryPackCatalog): Record<string, unknown> {
       overriddenEntities: p.overriddenEntities,
       addedRoles: p.addedRoles,
     })),
-    unassignable: catalog.unassignable.map((p) => ({ pack: p.alias, slug: p.slug, reason: p.reason })),
+    unassignable: catalog.unassignable.map((p) => ({
+      pack: p.alias,
+      slug: p.slug,
+      reason: p.reason,
+    })),
   };
 }
 
@@ -107,7 +117,10 @@ export function assignmentView(
   assignment: IndustryPackAssignment | null,
 ): Record<string, unknown> {
   if (assignment === null) {
-    return { assignment: null, served: { pack: null, slug: catalog.deploymentSlug, readOnlyEntities: [] } };
+    return {
+      assignment: null,
+      served: { pack: null, slug: catalog.deploymentSlug, readOnlyEntities: [] },
+    };
   }
   const pack = catalog.packs.get(assignment.pack);
   const serves = INDUSTRY_PACK_STATUS_SERVES_PACK[assignment.status];
@@ -117,7 +130,9 @@ export function assignmentView(
       pack: serves ? assignment.pack : null,
       slug: serves && pack !== undefined ? pack.slug : catalog.deploymentSlug,
       readOnlyEntities:
-        assignment.status === "lapsed" && pack !== undefined ? [...contributedEntities(pack)].sort() : [],
+        assignment.status === "lapsed" && pack !== undefined
+          ? [...contributedEntities(pack)].sort()
+          : [],
       ...(serves && pack === undefined ? { unservable: true } : {}),
     },
   };
@@ -163,7 +178,9 @@ function invalid(error: z.ZodError): HandlerOutput {
   });
 }
 
-export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildIndustryPackRoutes(
+  ctx: IndustryPackRoutesContext,
+): readonly ExtraGatewayRoute[] {
   const catalog = ctx.service.catalog;
 
   const list: Handler = ({ principal }) => {
@@ -175,7 +192,8 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
     const denial = guard(ctx, principal, ctx.operatorRoles, "reading a company's industry pack");
     if (denial !== null) return denial;
     const tenantId = tenantIdParam(params);
-    if (tenantId === null) return json(400, { error: "invalid_request", detail: "id must be a uuid" });
+    if (tenantId === null)
+      return json(400, { error: "invalid_request", detail: "id must be a uuid" });
     return json(200, assignmentView(catalog, await ctx.service.current(tenantId)));
   };
 
@@ -184,10 +202,14 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
     if (denial !== null) return denial;
     const person = principalUserId(principal);
     if (person === null) {
-      return json(403, { error: "principal_names_no_person", detail: "an operator change must name the person making it" });
+      return json(403, {
+        error: "principal_names_no_person",
+        detail: "an operator change must name the person making it",
+      });
     }
     const tenantId = tenantIdParam(params);
-    if (tenantId === null) return json(400, { error: "invalid_request", detail: "id must be a uuid" });
+    if (tenantId === null)
+      return json(400, { error: "invalid_request", detail: "id must be a uuid" });
     const body = AssignBody.safeParse(parsedBody ?? {});
     if (!body.success) return invalid(body.error);
     const result = await ctx.service.assign(tenantId, body.data.pack, {
@@ -203,24 +225,38 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
     if (denial !== null) return denial;
     const person = principalUserId(principal);
     if (person === null) {
-      return json(403, { error: "principal_names_no_person", detail: "an operator change must name the person making it" });
+      return json(403, {
+        error: "principal_names_no_person",
+        detail: "an operator change must name the person making it",
+      });
     }
     const tenantId = tenantIdParam(params);
-    if (tenantId === null) return json(400, { error: "invalid_request", detail: "id must be a uuid" });
+    if (tenantId === null)
+      return json(400, { error: "invalid_request", detail: "id must be a uuid" });
     const body = RemoveBody.safeParse(parsedBody ?? {});
     if (!body.success) return invalid(body.error);
     return resultOutput(
       catalog,
-      await ctx.service.remove(tenantId, { source: "operator", personId: person, reason: body.data.reason }),
+      await ctx.service.remove(tenantId, {
+        source: "operator",
+        personId: person,
+        reason: body.data.reason,
+      }),
       request.id,
     );
   };
 
   const own: Handler = async ({ principal }) => {
-    const denial = guard(ctx, principal, ctx.tenantAdminRoles, "reading this company's industry pack");
+    const denial = guard(
+      ctx,
+      principal,
+      ctx.tenantAdminRoles,
+      "reading this company's industry pack",
+    );
     if (denial !== null) return denial;
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
     const view = assignmentView(catalog, await ctx.service.current(tenantId));
     const assignment = view["assignment"] as IndustryPackAssignment | null;
     // The company's own view omits who changed it: the operator's person id is the platform's record.
@@ -229,13 +265,27 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
       assignment:
         assignment === null
           ? null
-          : { pack: assignment.pack, status: assignment.status, source: assignment.source, updatedAt: assignment.updatedAt },
+          : {
+              pack: assignment.pack,
+              status: assignment.status,
+              source: assignment.source,
+              updatedAt: assignment.updatedAt,
+            },
     });
   };
 
-  const tenantSegments = ["v1", "platform", "tenants", { param: "id", pattern: UUID_PATTERN }, "industry-pack"] as const;
+  const tenantSegments = [
+    "v1",
+    "platform",
+    "tenants",
+    { param: "id", pattern: UUID_PATTERN },
+    "industry-pack",
+  ] as const;
   return [
-    { route: route("platform.industry_packs.list", "GET", ["v1", "platform", "industry-packs"]), handler: list },
+    {
+      route: route("platform.industry_packs.list", "GET", ["v1", "platform", "industry-packs"]),
+      handler: list,
+    },
     { route: route("platform.tenants.industry_pack.get", "GET", tenantSegments), handler: get },
     {
       route: route("platform.tenants.industry_pack.assign", "PUT", tenantSegments),
@@ -247,7 +297,10 @@ export function buildIndustryPackRoutes(ctx: IndustryPackRoutesContext): readonl
       handler: remove,
       refusals: INDUSTRY_PACK_ROUTE_REFUSALS,
     },
-    { route: route("admin.industry_pack.get", "GET", ["v1", "admin", "industry-pack"]), handler: own },
+    {
+      route: route("admin.industry_pack.get", "GET", ["v1", "admin", "industry-pack"]),
+      handler: own,
+    },
   ];
 }
 

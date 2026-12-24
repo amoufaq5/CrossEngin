@@ -1,10 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import {
-  isTransactional,
-  type EntityStore,
-  type TransactionalEntityStore,
-} from "./store.js";
+import { isTransactional, type EntityStore, type TransactionalEntityStore } from "./store.js";
 
 /**
  * Several handler writes that must commit together or not at all (ADR-0511).
@@ -82,7 +78,8 @@ export function withEntityUnitOfWork<S extends EntityStore>(
     getLocked: (t, e, id, l) => target(t).getLocked(t, e, id, l),
     async withTransaction<T>(tenantId: string, fn: (tx: EntityStore) => Promise<T>): Promise<T> {
       const held = scope.getStore();
-      if (held === undefined || held.tenantId !== tenantId) return base.withTransaction(tenantId, fn);
+      if (held === undefined || held.tenantId !== tenantId)
+        return base.withTransaction(tenantId, fn);
       try {
         return await fn(held.tx);
       } catch (err) {

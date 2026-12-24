@@ -25,7 +25,11 @@ function fakeConn(opts: {
   counts: Readonly<Record<string, readonly { kind: string; status: string; n: string }[]>>;
 }): { conn: PgConnection; recorded: Recorded[] } {
   const recorded: Recorded[] = [];
-  const answer = (sql: string, params: readonly unknown[], tenant: string | null): { rows: unknown[]; rowCount: number } => {
+  const answer = (
+    sql: string,
+    params: readonly unknown[],
+    tenant: string | null,
+  ): { rows: unknown[]; rowCount: number } => {
     assertBindArity(sql, params);
     recorded.push({ sql, params, tenant });
     if (sql.includes("row_security_active")) {
@@ -44,10 +48,18 @@ function fakeConn(opts: {
         // Unconfined: one aggregate over every tenant.
         const merged = new Map<string, number>();
         for (const rows of Object.values(opts.counts)) {
-          for (const r of rows) merged.set(`${r.kind}|${r.status}`, (merged.get(`${r.kind}|${r.status}`) ?? 0) + Number(r.n));
+          for (const r of rows)
+            merged.set(
+              `${r.kind}|${r.status}`,
+              (merged.get(`${r.kind}|${r.status}`) ?? 0) + Number(r.n),
+            );
         }
         return {
-          rows: [...merged].map(([k, n]) => ({ kind: k.split("|")[0], status: k.split("|")[1], n: String(n) })),
+          rows: [...merged].map(([k, n]) => ({
+            kind: k.split("|")[0],
+            status: k.split("|")[1],
+            n: String(n),
+          })),
           rowCount: 0,
         };
       }
@@ -121,8 +133,13 @@ describe("readQueueSnapshot", () => {
   });
 
   it("walks every tenant in keyset pages, one transaction per page, with no ceiling by default", async () => {
-    const many = Array.from({ length: 7 }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
-    const counts = Object.fromEntries(many.map((id) => [id, [{ kind: "job", status: "pending", n: "1" }]]));
+    const many = Array.from(
+      { length: 7 },
+      (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+    );
+    const counts = Object.fromEntries(
+      many.map((id) => [id, [{ kind: "job", status: "pending", n: "1" }]]),
+    );
     const { conn, recorded } = fakeConn({ confined: true, tenants: many, counts });
     let transactions = 0;
     const counting: PgConnection = {
@@ -158,10 +175,18 @@ describe("readQueueSnapshot", () => {
     expect(s.complete).toBe(false);
     expect(s.tenantsRead).toBe(2);
     // A ceiling met exactly at a page boundary still learns there is more.
-    const exact = await readQueueSnapshot({ conn: fakeConn({ confined: true, tenants: [T1, T2, T3], counts: COUNTS }).conn, maxTenants: 2, pageSize: 2 });
+    const exact = await readQueueSnapshot({
+      conn: fakeConn({ confined: true, tenants: [T1, T2, T3], counts: COUNTS }).conn,
+      maxTenants: 2,
+      pageSize: 2,
+    });
     expect(exact.complete).toBe(false);
     expect(exact.tenantsRead).toBe(2);
-    const enough = await readQueueSnapshot({ conn: fakeConn({ confined: true, tenants: [T1, T2], counts: COUNTS }).conn, maxTenants: 2, pageSize: 2 });
+    const enough = await readQueueSnapshot({
+      conn: fakeConn({ confined: true, tenants: [T1, T2], counts: COUNTS }).conn,
+      maxTenants: 2,
+      pageSize: 2,
+    });
     expect(enough.complete).toBe(true);
   });
 
@@ -177,7 +202,9 @@ describe("readQueueSnapshot", () => {
 
   it("refuses a schema that is not an identifier", async () => {
     const { conn } = fakeConn({ confined: false, tenants: [], counts: {} });
-    await expect(readQueueSnapshot({ conn, schema: "meta; drop" })).rejects.toThrow(/invalid schema/);
+    await expect(readQueueSnapshot({ conn, schema: "meta; drop" })).rejects.toThrow(
+      /invalid schema/,
+    );
   });
 });
 

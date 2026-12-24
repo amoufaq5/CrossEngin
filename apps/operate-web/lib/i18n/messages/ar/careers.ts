@@ -42,7 +42,8 @@ export const careers: TranslationOf<typeof en> = {
   "careers.choose": "اختر",
   "careers.cvFile": "ملف السيرة الذاتية",
   "careers.cvFileHint": "ملف PDF أو Word أو صورة، حتى {mb} ميغابايت.",
-  "careers.cvFileNotAccepted": "لا تقبل هذه الصفحة ملفات السيرة الذاتية. الصق سيرتك الذاتية أدناه بدلًا من ذلك.",
+  "careers.cvFileNotAccepted":
+    "لا تقبل هذه الصفحة ملفات السيرة الذاتية. الصق سيرتك الذاتية أدناه بدلًا من ذلك.",
   "careers.cvText": "سيرتك الذاتية نصًا",
   "careers.coverLetter": "خطاب التقديم",
   "careers.consentToProcess": "أوافق على أن تعالج {company} بياناتي للنظر في هذا الطلب.",
@@ -59,7 +60,8 @@ export const careers: TranslationOf<typeof en> = {
   "careers.fixHighlighted": "تحتاج بعض البيانات إلى تصحيح. راجع الحقول المحددة.",
   "careers.tooMany": "تصل طلبات كثيرة الآن. حاول مجددًا بعد دقيقة.",
   "careers.tooLarge": "الطلب كبير جدًا. استخدم ملف سيرة ذاتية أصغر.",
-  "careers.cvNotAccepted": "لا تقبل هذه الصفحة ملفات السيرة الذاتية. الصق سيرتك الذاتية نصًا بدلًا من ذلك.",
+  "careers.cvNotAccepted":
+    "لا تقبل هذه الصفحة ملفات السيرة الذاتية. الصق سيرتك الذاتية نصًا بدلًا من ذلك.",
   "careers.crossSite": "لا يمكن إرسال هذا النموذج إلا من هذه الصفحة.",
   "careers.withdrawTitle": "سحب موافقتك",
   "careers.withdrawIntro":
@@ -70,10 +72,13 @@ export const careers: TranslationOf<typeof en> = {
   "careers.withdrawSubmit": "اسحب موافقتي",
   "careers.withdrawSending": "جارٍ الإرسال…",
   "careers.withdrawDone": "استُلم طلبك.",
-  "careers.withdrawDoneDetail": "إن كان هذا الرابط قد أُرسل إليك، فقد حُذفت بياناتك. لا يلزمك فعل شيء آخر.",
-  "careers.withdrawLinkIncomplete": "هذا الرابط ناقص. افتحه مجددًا من الرسالة التي وصل فيها، أو راسل الشركة.",
+  "careers.withdrawDoneDetail":
+    "إن كان هذا الرابط قد أُرسل إليك، فقد حُذفت بياناتك. لا يلزمك فعل شيء آخر.",
+  "careers.withdrawLinkIncomplete":
+    "هذا الرابط ناقص. افتحه مجددًا من الرسالة التي وصل فيها، أو راسل الشركة.",
   "careers.withdrawIncomplete": "الرابط ناقص. افتحه مجددًا من الرسالة التي وصل فيها.",
   "careers.withdrawTooMany": "تصل طلبات كثيرة الآن. حاول مجددًا بعد دقيقة.",
-  "careers.withdrawUnavailable": "لا يستطيع هذا الخادم التحقق من روابط السحب. راسل الشركة واطلب منها حذف بياناتك.",
+  "careers.withdrawUnavailable":
+    "لا يستطيع هذا الخادم التحقق من روابط السحب. راسل الشركة واطلب منها حذف بياناتك.",
   "careers.withdrawTryAgain": "تعذّر استلام طلبك الآن. حاول لاحقًا، أو راسل الشركة.",
 };

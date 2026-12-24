@@ -86,7 +86,11 @@ export function ActivityTimeline({
         kind,
         subject: subject.trim(),
         ...(notes.trim() !== "" ? { notes: notes.trim() } : {}),
-        ...(dueIso !== null ? { due_at: dueIso } : done ? { due_at: new Date().toISOString() } : {}),
+        ...(dueIso !== null
+          ? { due_at: dueIso }
+          : done
+            ? { due_at: new Date().toISOString() }
+            : {}),
         ...(typeof userId === "string" ? { owner_user_id: userId } : {}),
         ...activityLinksFrom(entityName, recordId, record),
       });
@@ -118,7 +122,10 @@ export function ActivityTimeline({
   const canComplete = activity.transitions.some((t) => t.name === "complete");
 
   return (
-    <section className="mt-6 rounded-xl border border-line bg-white p-4 md:p-6" aria-label={tr("crm.activities")}>
+    <section
+      className="mt-6 rounded-xl border border-line bg-white p-4 md:p-6"
+      aria-label={tr("crm.activities")}
+    >
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-semibold text-ink">{tr("crm.activities")}</h2>
         <Link
@@ -214,20 +221,30 @@ export function ActivityTimeline({
             const state = String(row["state"] ?? "");
             const rowKind = String(row["kind"] ?? "");
             return (
-              <li key={id} className="flex flex-wrap items-start gap-2 border-b border-line/60 pb-2 last:border-0">
+              <li
+                key={id}
+                className="flex flex-wrap items-start gap-2 border-b border-line/60 pb-2 last:border-0"
+              >
                 <Badge value={rowKind} label={enumLabel(kindField, rowKind)} />
                 <div className="min-w-0 flex-1">
-                  <Link href={`/e/${activity.slug}/${encodeURIComponent(id)}`} className="text-sm font-medium text-brand-600 hover:text-brand-700">
+                  <Link
+                    href={`/e/${activity.slug}/${encodeURIComponent(id)}`}
+                    className="text-sm font-medium text-brand-600 hover:text-brand-700"
+                  >
                     {formatCell(row["subject"]) || id}
                   </Link>
                   {typeof row["notes"] === "string" && row["notes"] !== "" && (
                     <p className="whitespace-pre-line text-xs text-ink-muted">{row["notes"]}</p>
                   )}
                   {typeof row["outcome"] === "string" && row["outcome"] !== "" && (
-                    <p className="text-xs text-ink">{tr("crm.outcome", { outcome: row["outcome"] })}</p>
+                    <p className="text-xs text-ink">
+                      {tr("crm.outcome", { outcome: row["outcome"] })}
+                    </p>
                   )}
                 </div>
-                <span className="text-xs tabular-nums text-ink-faint">{formatCell(row["due_at"], "date")}</span>
+                <span className="text-xs tabular-nums text-ink-faint">
+                  {formatCell(row["due_at"], "date")}
+                </span>
                 <Badge value={state} label={stateLabel(activity, state)} />
                 {state === "open" && canComplete && (
                   <button
@@ -242,7 +259,9 @@ export function ActivityTimeline({
           })}
         </ol>
       )}
-      {more && <p className="mt-2 text-xs text-ink-faint">{tr("crm.moreActivities", { count: PAGE })}</p>}
+      {more && (
+        <p className="mt-2 text-xs text-ink-faint">{tr("crm.moreActivities", { count: PAGE })}</p>
+      )}
     </section>
   );
 }

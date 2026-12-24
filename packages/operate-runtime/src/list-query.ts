@@ -116,7 +116,14 @@ export function parseFields(
   const raw = query["fields"];
   if (raw === undefined) return null;
   const joined = Array.isArray(raw) ? raw.join(",") : (raw as string);
-  const fields = [...new Set(joined.split(",").map((s) => s.trim()).filter((s) => s.length > 0))];
+  const fields = [
+    ...new Set(
+      joined
+        .split(",")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0),
+    ),
+  ];
   return fields.length > 0 ? fields : null;
 }
 
@@ -125,7 +132,12 @@ interface ListViewLike {
   readonly entity: string;
   readonly pageSize?: number;
   readonly sort?: ReadonlyArray<{ field: string; direction?: "asc" | "desc" }>;
-  readonly columns?: ReadonlyArray<{ field: string; sortable?: boolean; filterable?: boolean; hidden?: boolean }>;
+  readonly columns?: ReadonlyArray<{
+    field: string;
+    sortable?: boolean;
+    filterable?: boolean;
+    hidden?: boolean;
+  }>;
 }
 
 interface LifecycleLike {
@@ -261,7 +273,10 @@ function listViewFor(manifest: Manifest, entity: string): ListViewLike | undefin
  * into `ListConfig`, because the config is constructed by hand in many places and only the UI
  * schema asks this.
  */
-export function listViewVisibleColumns(manifest: Manifest, entity: string): readonly string[] | null {
+export function listViewVisibleColumns(
+  manifest: Manifest,
+  entity: string,
+): readonly string[] | null {
   const view = listViewFor(manifest, entity);
   if (view === undefined) return null;
   return (view.columns ?? []).filter((c) => c.hidden !== true).map((c) => c.field);
@@ -284,22 +299,37 @@ export function listConfigForEntity(manifest: Manifest, entity: string): ListCon
       maxLimit: MAX_PAGE_SIZE,
       defaultSort: [],
       sortableFields: [],
-      filterableFields: withReferenceFilters(manifest, entity, withLifecycleStateFilter(manifest, entity, [])),
+      filterableFields: withReferenceFilters(
+        manifest,
+        entity,
+        withLifecycleStateFilter(manifest, entity, []),
+      ),
       searchableFields: searchableFieldsFor(manifest, entity, null),
       fields,
     };
   }
   const columns = view.columns ?? [];
   const visibleColumns = columns.filter((c) => c.hidden !== true).map((c) => c.field);
-  const sortableFields = columns.filter((c) => c.hidden !== true && c.sortable !== false).map((c) => c.field);
-  const filterableFields = columns.filter((c) => c.hidden !== true && c.filterable !== false).map((c) => c.field);
-  const defaultSort: ListSort[] = (view.sort ?? []).map((s) => ({ field: s.field, direction: s.direction ?? "asc" }));
+  const sortableFields = columns
+    .filter((c) => c.hidden !== true && c.sortable !== false)
+    .map((c) => c.field);
+  const filterableFields = columns
+    .filter((c) => c.hidden !== true && c.filterable !== false)
+    .map((c) => c.field);
+  const defaultSort: ListSort[] = (view.sort ?? []).map((s) => ({
+    field: s.field,
+    direction: s.direction ?? "asc",
+  }));
   return {
     defaultLimit: view.pageSize ?? DEFAULT_PAGE_SIZE,
     maxLimit: MAX_PAGE_SIZE,
     defaultSort,
     sortableFields,
-    filterableFields: withReferenceFilters(manifest, entity, withLifecycleStateFilter(manifest, entity, filterableFields)),
+    filterableFields: withReferenceFilters(
+      manifest,
+      entity,
+      withLifecycleStateFilter(manifest, entity, filterableFields),
+    ),
     searchableFields: searchableFieldsFor(manifest, entity, visibleColumns),
     fields,
   };
@@ -395,7 +425,12 @@ export function parseListQuery(
       // The record's own id (ADR-0599): served on every entity with `eq` and `in`, and any other
       // operator refused by name rather than dropped, so `?id[gt]=x` cannot answer every row.
       if (parsed.op === null || !ID_FILTER_OP_SET.has(parsed.op)) {
-        unserved.push({ surface: "filter", reason: "operator_not_served", field: "id", servedOperators: ID_FILTER_OPS });
+        unserved.push({
+          surface: "filter",
+          reason: "operator_not_served",
+          field: "id",
+          servedOperators: ID_FILTER_OPS,
+        });
         continue;
       }
       if (parsed.op === "in") {

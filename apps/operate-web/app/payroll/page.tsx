@@ -30,7 +30,10 @@ import { listAllRecords, text, type BoundedRecords } from "@/lib/recruiting";
 import { classifyRequestFailure, requestFailureSentence } from "@/lib/request-failure";
 import { entityBySlug, enumLabel, useSchema, type UiEntitySchema } from "@/lib/schema";
 
-const n = (value: unknown): string => localizeDigits(typeof value === "number" ? String(value) : typeof value === "string" ? value : "");
+const n = (value: unknown): string =>
+  localizeDigits(
+    typeof value === "number" ? String(value) : typeof value === "string" ? value : "",
+  );
 
 function fieldOf(entity: UiEntitySchema | undefined, name: string) {
   return entity?.fields.find((f) => f.name === name);
@@ -46,7 +49,13 @@ export default function PayrollPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const [form, setForm] = useState({ jurisdiction: "GB", pay_frequency: "monthly", period_start: "", period_end: "", pay_date: "" });
+  const [form, setForm] = useState({
+    jurisdiction: "GB",
+    pay_frequency: "monthly",
+    period_start: "",
+    period_end: "",
+    pay_date: "",
+  });
 
   const load = useCallback(async () => {
     setError(null);
@@ -54,7 +63,9 @@ export default function PayrollPage() {
       setRuns(await listAllRecords(PAYROLL_RUN_SLUG, "sort=-period_start"));
     } catch (e: unknown) {
       const failure = classifyRequestFailure(e);
-      setError(failure.kind === "role_refused" ? tr("payroll.noAccess") : requestFailureSentence(e));
+      setError(
+        failure.kind === "role_refused" ? tr("payroll.noAccess") : requestFailureSentence(e),
+      );
     }
   }, []);
 
@@ -119,52 +130,101 @@ export default function PayrollPage() {
           <h2 className="mb-2 text-sm font-semibold text-ink">{tr("payroll.setupHeading")}</h2>
           <p className="mb-3 text-sm text-ink-muted">{tr("payroll.setupHint")}</p>
           <div className="flex flex-wrap gap-3 text-sm">
-            <Link className="text-brand-700 underline" href={`/e/${PAYROLL_PROFILE_SLUG}`}>{tr("payroll.setupProfiles")}</Link>
-            <Link className="text-brand-700 underline" href={`/e/${PAY_COMPONENT_SLUG}`}>{tr("payroll.setupComponents")}</Link>
-            <Link className="text-brand-700 underline" href={`/e/${EMPLOYEE_PAY_COMPONENT_SLUG}`}>{tr("payroll.setupEmployeeComponents")}</Link>
-            <Link className="text-brand-700 underline" href={`/e/${GRATUITY_SETTLEMENT_SLUG}`}>{tr("payroll.setupGratuity")}</Link>
+            <Link className="text-brand-700 underline" href={`/e/${PAYROLL_PROFILE_SLUG}`}>
+              {tr("payroll.setupProfiles")}
+            </Link>
+            <Link className="text-brand-700 underline" href={`/e/${PAY_COMPONENT_SLUG}`}>
+              {tr("payroll.setupComponents")}
+            </Link>
+            <Link className="text-brand-700 underline" href={`/e/${EMPLOYEE_PAY_COMPONENT_SLUG}`}>
+              {tr("payroll.setupEmployeeComponents")}
+            </Link>
+            <Link className="text-brand-700 underline" href={`/e/${GRATUITY_SETTLEMENT_SLUG}`}>
+              {tr("payroll.setupGratuity")}
+            </Link>
           </div>
         </section>
 
-        <form onSubmit={(e) => void create(e)} className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-white p-4">
+        <form
+          onSubmit={(e) => void create(e)}
+          className="flex flex-wrap items-end gap-3 rounded-xl border border-line bg-white p-4"
+        >
           <h2 className="w-full text-sm font-semibold text-ink">{tr("payroll.newRunHeading")}</h2>
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium text-ink">{tr("payroll.country")}</span>
-            <select value={form.jurisdiction} onChange={(e) => set("jurisdiction")(e.target.value)} className="rounded-lg border border-line px-3 py-2">
+            <select
+              value={form.jurisdiction}
+              onChange={(e) => set("jurisdiction")(e.target.value)}
+              className="rounded-lg border border-line px-3 py-2"
+            >
               {PAYROLL_JURISDICTIONS.map((j) => (
-                <option key={j} value={j}>{enumLabel(fieldOf(runEntity, "jurisdiction"), j)}</option>
+                <option key={j} value={j}>
+                  {enumLabel(fieldOf(runEntity, "jurisdiction"), j)}
+                </option>
               ))}
             </select>
           </label>
           <label className="flex flex-col text-sm">
             <span className="mb-1 font-medium text-ink">{tr("payroll.frequency")}</span>
-            <select value={form.pay_frequency} onChange={(e) => set("pay_frequency")(e.target.value)} className="rounded-lg border border-line px-3 py-2">
+            <select
+              value={form.pay_frequency}
+              onChange={(e) => set("pay_frequency")(e.target.value)}
+              className="rounded-lg border border-line px-3 py-2"
+            >
               {(fieldOf(runEntity, "pay_frequency")?.enumValues ?? ["monthly"]).map((v) => (
-                <option key={v} value={v}>{enumLabel(fieldOf(runEntity, "pay_frequency"), v)}</option>
+                <option key={v} value={v}>
+                  {enumLabel(fieldOf(runEntity, "pay_frequency"), v)}
+                </option>
               ))}
             </select>
           </label>
           {(["period_start", "period_end", "pay_date"] as const).map((key) => (
             <label key={key} className="flex flex-col text-sm">
               <span className="mb-1 font-medium text-ink">
-                {tr(key === "period_start" ? "payroll.periodStart" : key === "period_end" ? "payroll.periodEnd" : "payroll.payDate")}
+                {tr(
+                  key === "period_start"
+                    ? "payroll.periodStart"
+                    : key === "period_end"
+                      ? "payroll.periodEnd"
+                      : "payroll.payDate",
+                )}
               </span>
-              <input type="date" required value={form[key]} onChange={(e) => set(key)(e.target.value)} className="rounded-lg border border-line px-3 py-2" />
+              <input
+                type="date"
+                required
+                value={form[key]}
+                onChange={(e) => set(key)(e.target.value)}
+                className="rounded-lg border border-line px-3 py-2"
+              />
             </label>
           ))}
-          <button type="submit" disabled={busy === "create"} className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+          <button
+            type="submit"
+            disabled={busy === "create"}
+            className="rounded-lg bg-brand px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+          >
             {tr("payroll.createRun")}
           </button>
         </form>
 
         {refusal && <RefusalNotice error={refusal.err} operation={refusal.operation} />}
-        {notice && <div className="rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink">{notice}</div>}
-        {error && <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
+        {notice && (
+          <div className="rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm text-ink">
+            {notice}
+          </div>
+        )}
+        {error && (
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
+        )}
 
         <section>
           <h2 className="mb-2 text-sm font-semibold text-ink">{tr("payroll.runsHeading")}</h2>
           <p className="mb-3 text-xs text-ink-faint">{tr("payroll.fourEyesHint")}</p>
-          {runs && runs.records.length === 0 && <p className="text-sm text-ink-muted">{tr("payroll.noRuns")}</p>}
+          {runs && runs.records.length === 0 && (
+            <p className="text-sm text-ink-muted">{tr("payroll.noRuns")}</p>
+          )}
           {runs && runs.records.length > 0 && (
             <div className="overflow-x-auto rounded-xl border border-line bg-white">
               <table className="min-w-full text-sm">
@@ -197,7 +257,9 @@ export default function PayrollPage() {
                         transitionLabel={transitionLabel}
                         busy={busy}
                         onAct={(a) => void act(id, a)}
-                        onDownload={PAYMENT_FILE_STATES.includes(status) ? () => void download(id) : null}
+                        onDownload={
+                          PAYMENT_FILE_STATES.includes(status) ? () => void download(id) : null
+                        }
                       />
                     );
                   })}
@@ -228,14 +290,26 @@ function RunRow(props: {
   return (
     <>
       <tr className="border-t border-line align-top">
-        <td className="px-3 py-2 font-medium text-ink">{localizeDigits(text(run, "run_number") || id)}</td>
-        <td className="px-3 py-2">{enumLabel(fieldOf(runEntity, "jurisdiction"), text(run, "jurisdiction"))}</td>
-        <td className="px-3 py-2">{localizeDigits(`${text(run, "period_start").slice(0, 10)} – ${text(run, "period_end").slice(0, 10)}`)}</td>
+        <td className="px-3 py-2 font-medium text-ink">
+          {localizeDigits(text(run, "run_number") || id)}
+        </td>
+        <td className="px-3 py-2">
+          {enumLabel(fieldOf(runEntity, "jurisdiction"), text(run, "jurisdiction"))}
+        </td>
+        <td className="px-3 py-2">
+          {localizeDigits(
+            `${text(run, "period_start").slice(0, 10)} – ${text(run, "period_end").slice(0, 10)}`,
+          )}
+        </td>
         <td className="px-3 py-2">{localizeDigits(text(run, "pay_date").slice(0, 10))}</td>
-        <td className="px-3 py-2">{enumLabel(fieldOf(runEntity, "status"), text(run, "status"))}</td>
+        <td className="px-3 py-2">
+          {enumLabel(fieldOf(runEntity, "status"), text(run, "status"))}
+        </td>
         <td className="px-3 py-2">{n(run["payslip_count"])}</td>
         <td className="px-3 py-2">{n(run["refused_count"])}</td>
-        <td className="px-3 py-2">{localizeDigits(`${money(run["net_total"])} ${text(run, "currency")}`.trim())}</td>
+        <td className="px-3 py-2">
+          {localizeDigits(`${money(run["net_total"])} ${text(run, "currency")}`.trim())}
+        </td>
         <td className="px-3 py-2">
           <div className="flex flex-wrap gap-2">
             {props.actions.map((a) => (
@@ -250,11 +324,20 @@ function RunRow(props: {
               </button>
             ))}
             {props.onDownload !== null && (
-              <button type="button" disabled={props.busy !== null} onClick={props.onDownload} className="rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft disabled:opacity-50">
+              <button
+                type="button"
+                disabled={props.busy !== null}
+                onClick={props.onDownload}
+                className="rounded-lg border border-line px-2 py-1 text-xs hover:bg-surface-soft disabled:opacity-50"
+              >
                 {tr("payroll.downloadFile")}
               </button>
             )}
-            <button type="button" onClick={props.onToggle} className="rounded-lg px-2 py-1 text-xs text-brand-700 underline">
+            <button
+              type="button"
+              onClick={props.onToggle}
+              className="rounded-lg px-2 py-1 text-xs text-brand-700 underline"
+            >
               {props.open ? tr("payroll.hidePayslips") : tr("payroll.showPayslips")}
             </button>
           </div>
@@ -271,7 +354,13 @@ function RunRow(props: {
   );
 }
 
-function Payslips({ runId, slipEntity }: { runId: string; slipEntity: UiEntitySchema | undefined }) {
+function Payslips({
+  runId,
+  slipEntity,
+}: {
+  runId: string;
+  slipEntity: UiEntitySchema | undefined;
+}) {
   const [slips, setSlips] = useState<BoundedRecords | null>(null);
   const [employees, setEmployees] = useState<Map<string, string>>(new Map());
   const [error, setError] = useState<string | null>(null);
@@ -284,7 +373,11 @@ function Payslips({ runId, slipEntity }: { runId: string; slipEntity: UiEntitySc
         const people = await listAllRecords("employees", "").catch(() => null);
         const names = new Map<string, string>();
         for (const e of people?.records ?? []) {
-          names.set(text(e, "id"), [text(e, "given_name"), text(e, "family_name")].filter((s) => s !== "").join(" ") || text(e, "employee_number"));
+          names.set(
+            text(e, "id"),
+            [text(e, "given_name"), text(e, "family_name")].filter((s) => s !== "").join(" ") ||
+              text(e, "employee_number"),
+          );
         }
         setEmployees(names);
       } catch (e: unknown) {
@@ -295,14 +388,23 @@ function Payslips({ runId, slipEntity }: { runId: string; slipEntity: UiEntitySc
 
   if (error !== null) return <p className="text-sm text-brand-700">{error}</p>;
   if (slips === null) return null;
-  if (slips.records.length === 0) return <p className="text-sm text-ink-muted">{tr("payroll.noPayslips")}</p>;
+  if (slips.records.length === 0)
+    return <p className="text-sm text-ink-muted">{tr("payroll.noPayslips")}</p>;
   const anyUnverified = slips.records.some((s) => s["rule_set_verified"] === false);
   const anyRefused = slips.records.some((s) => text(s, "status") === "refused");
   return (
     <div className="space-y-2">
       <h3 className="text-xs font-semibold text-ink">{tr("payroll.payslipsHeading")}</h3>
-      {anyUnverified && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">{tr("payroll.unverifiedWarning")}</p>}
-      {anyRefused && <p className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">{tr("payroll.refusedWarning")}</p>}
+      {anyUnverified && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          {tr("payroll.unverifiedWarning")}
+        </p>
+      )}
+      {anyRefused && (
+        <p className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">
+          {tr("payroll.refusedWarning")}
+        </p>
+      )}
       <table className="min-w-full text-xs">
         <thead className="text-ink-muted">
           <tr>
@@ -320,24 +422,41 @@ function Payslips({ runId, slipEntity }: { runId: string; slipEntity: UiEntitySc
             const status = text(s, "status");
             return (
               <tr key={id} className="border-t border-line">
-                <td className="px-2 py-1">{employees.get(text(s, "employee_id")) ?? localizeDigits(text(s, "employee_id"))}</td>
+                <td className="px-2 py-1">
+                  {employees.get(text(s, "employee_id")) ?? localizeDigits(text(s, "employee_id"))}
+                </td>
                 <td className="px-2 py-1">
                   {enumLabel(fieldOf(slipEntity, "status"), status)}
                   {status === "refused" && (
-                    <span className="block text-brand-700">{tr("payroll.refusedBecause", { code: text(s, "refusal_code") })}</span>
+                    <span className="block text-brand-700">
+                      {tr("payroll.refusedBecause", { code: text(s, "refusal_code") })}
+                    </span>
                   )}
                 </td>
                 <td className="px-2 py-1">{localizeDigits(money(s["gross"]))}</td>
                 <td className="px-2 py-1">{localizeDigits(money(s["net"]))}</td>
                 <td className="px-2 py-1">
                   {localizeDigits(text(s, "rule_set_id"))}{" "}
-                  <span className={s["rule_set_verified"] === false ? "text-amber-700" : "text-ink-muted"}>
-                    {s["rule_set_verified"] === false ? tr("payroll.unverified") : s["rule_set_verified"] === true ? tr("payroll.verified") : ""}
+                  <span
+                    className={
+                      s["rule_set_verified"] === false ? "text-amber-700" : "text-ink-muted"
+                    }
+                  >
+                    {s["rule_set_verified"] === false
+                      ? tr("payroll.unverified")
+                      : s["rule_set_verified"] === true
+                        ? tr("payroll.verified")
+                        : ""}
                   </span>
                 </td>
                 <td className="px-2 py-1">
                   {status !== "refused" && (
-                    <Link className="text-brand-700 underline" href={`/payroll/payslips/${encodeURIComponent(id)}`}>{tr("payroll.open")}</Link>
+                    <Link
+                      className="text-brand-700 underline"
+                      href={`/payroll/payslips/${encodeURIComponent(id)}`}
+                    >
+                      {tr("payroll.open")}
+                    </Link>
                   )}
                 </td>
               </tr>

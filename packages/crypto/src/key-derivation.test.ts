@@ -77,11 +77,8 @@ describe("key-derivation constants", () => {
   it("pins the key-encryption info string, and that all three are distinct", () => {
     expect(KEK_KEY_DERIVATION_INFO).toBe("crossengin.key-encryption.v1");
     expect(
-      new Set([
-        COLUMN_KEY_DERIVATION_INFO,
-        CURSOR_KEY_DERIVATION_INFO,
-        KEK_KEY_DERIVATION_INFO,
-      ]).size,
+      new Set([COLUMN_KEY_DERIVATION_INFO, CURSOR_KEY_DERIVATION_INFO, KEK_KEY_DERIVATION_INFO])
+        .size,
     ).toBe(3);
   });
 
@@ -141,12 +138,10 @@ describe("parseColumnEncryptionSecret", () => {
   });
 
   it("accepts the minimum length and refuses one byte below it", () => {
-    expect(parseColumnEncryptionSecret("crossengin-column-secret-0123456").length).toBe(
-      32,
+    expect(parseColumnEncryptionSecret("crossengin-column-secret-0123456").length).toBe(32);
+    expect(() => parseColumnEncryptionSecret("crossengin-column-secret-012345")).toThrow(
+      ColumnSecretRefused,
     );
-    expect(() =>
-      parseColumnEncryptionSecret("crossengin-column-secret-012345"),
-    ).toThrow(ColumnSecretRefused);
   });
 
   it("measures UTF-8 bytes rather than characters", () => {
@@ -266,9 +261,7 @@ describe("deriveTenantColumnKey", () => {
   });
 
   it("is stable across calls", () => {
-    expect(deriveTenantColumnKey(SECRET, TENANT)).toBe(
-      deriveTenantColumnKey(SECRET, TENANT),
-    );
+    expect(deriveTenantColumnKey(SECRET, TENANT)).toBe(deriveTenantColumnKey(SECRET, TENANT));
   });
 
   it("is distinct per tenant", () => {
@@ -285,9 +278,7 @@ describe("deriveTenantColumnKey", () => {
 
   it("is distinct per secret", () => {
     const other = parseColumnEncryptionSecret("a-different-deployment-secret-0123456789");
-    expect(deriveTenantColumnKey(SECRET, TENANT)).not.toBe(
-      deriveTenantColumnKey(other, TENANT),
-    );
+    expect(deriveTenantColumnKey(SECRET, TENANT)).not.toBe(deriveTenantColumnKey(other, TENANT));
   });
 
   it("defaults the generation to DEFAULT_KEY_GENERATION", () => {
@@ -366,9 +357,7 @@ describe("parseCursorEncryptionSecret", () => {
   });
 
   it("applies the same floors as the column parser, through the same validator", () => {
-    expect(parseCursorEncryptionSecret("crossengin-cursor-secret-0123456").length).toBe(
-      32,
-    );
+    expect(parseCursorEncryptionSecret("crossengin-cursor-secret-0123456").length).toBe(32);
     expect(() => parseCursorEncryptionSecret("crossengin-cursor-secret-012345")).toThrow(
       ColumnSecretRefused,
     );
@@ -506,9 +495,7 @@ describe("deriveTenantCursorKey", () => {
     expect(() => deriveTenantCursorKey(CURSOR_SECRET, TENANT, 0)).toThrow(/generation/);
     expect(() => deriveTenantCursorKey(CURSOR_SECRET, TENANT, -1)).toThrow(/generation/);
     expect(() => deriveTenantCursorKey(CURSOR_SECRET, TENANT, 1.5)).toThrow(/generation/);
-    expect(() => deriveTenantCursorKey(CURSOR_SECRET, TENANT, Number.NaN)).toThrow(
-      /generation/,
-    );
+    expect(() => deriveTenantCursorKey(CURSOR_SECRET, TENANT, Number.NaN)).toThrow(/generation/);
   });
 
   it("refuses a weak secret handed in directly, bypassing the parser", () => {
@@ -546,9 +533,7 @@ describe("deriveTenantKek", () => {
         32,
       ),
     );
-    expect(Buffer.from(deriveTenantKek(SECRET, TENANT, 1))).toEqual(
-      Buffer.from(expected),
-    );
+    expect(Buffer.from(deriveTenantKek(SECRET, TENANT, 1))).toEqual(Buffer.from(expected));
   });
 
   it("matches pinned known-answer vectors", () => {
@@ -656,9 +641,7 @@ describe("deriveTenantKek", () => {
 
 describe("columnKeyFingerprint", () => {
   it("returns 16 lowercase hex characters", () => {
-    expect(columnKeyFingerprint(deriveTenantColumnKey(SECRET, TENANT))).toMatch(
-      /^[0-9a-f]{16}$/,
-    );
+    expect(columnKeyFingerprint(deriveTenantColumnKey(SECRET, TENANT))).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it("is the sha256 prefix of the key", () => {
@@ -684,12 +667,10 @@ describe("no module error leaks secret or key material", () => {
     const validMarkerSecretText = `${marker}-0123456789-xyzwq!`;
     const validSecret = parseColumnEncryptionSecret(validMarkerSecretText);
     const derivedKey = deriveTenantColumnKey(validSecret, TENANT);
-    const derivedCursorKeyHex = Buffer.from(
-      deriveTenantCursorKey(validSecret, TENANT),
-    ).toString("hex");
-    const derivedKekHex = Buffer.from(deriveTenantKek(validSecret, TENANT)).toString(
+    const derivedCursorKeyHex = Buffer.from(deriveTenantCursorKey(validSecret, TENANT)).toString(
       "hex",
     );
+    const derivedKekHex = Buffer.from(deriveTenantKek(validSecret, TENANT)).toString("hex");
 
     const attempts: readonly (() => unknown)[] = [
       // too_short, with the marker inside the refused secret
@@ -698,11 +679,7 @@ describe("no module error leaks secret or key material", () => {
       () => parseColumnEncryptionSecret(`${marker}${"A".repeat(30)}`),
       // the same two reached through the derivation, bypassing the parser
       () => deriveTenantColumnKey(new TextEncoder().encode(marker), TENANT),
-      () =>
-        deriveTenantColumnKey(
-          new TextEncoder().encode(`${marker}${"A".repeat(30)}`),
-          TENANT,
-        ),
+      () => deriveTenantColumnKey(new TextEncoder().encode(`${marker}${"A".repeat(30)}`), TENANT),
       // argument refusals, taken with a valid marker-bearing secret in hand
       () => deriveTenantColumnKey(validSecret, ""),
       () => deriveTenantColumnKey(validSecret, TENANT, 0),
@@ -798,7 +775,9 @@ describe("the unreplaced-placeholder refusal", () => {
   it("accepts a real secret that merely contains the marker away from the start", () => {
     // Anchored at the start, so a generated secret is not refused for a coincidence. A secret that
     // *begins* with it is refused, deliberately: the remedy is to generate one.
-    expect(() => parseColumnEncryptionSecret(`x-REPLACE_WITH_but-not-a-placeholder-at-all`)).not.toThrow();
+    expect(() =>
+      parseColumnEncryptionSecret(`x-REPLACE_WITH_but-not-a-placeholder-at-all`),
+    ).not.toThrow();
   });
 });
 
@@ -835,7 +814,9 @@ describe("deriveAccessRequestContactKey", () => {
   });
 
   it("is not the pepper itself, so it is unrelated to the password HMAC's key", () => {
-    expect(Buffer.from(deriveAccessRequestContactKey(PEPPER)).equals(Buffer.from(PEPPER))).toBe(false);
+    expect(Buffer.from(deriveAccessRequestContactKey(PEPPER)).equals(Buffer.from(PEPPER))).toBe(
+      false,
+    );
   });
 
   it("changes with the pepper", () => {
@@ -856,7 +837,9 @@ describe("deriveSubjectAccessIdentifierKey", () => {
   const TENANT_B = "01890a5d-ac96-774b-bcce-b302099a8058";
 
   it("pins the info string, distinct from every other derivation label", () => {
-    expect(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO).toBe("crossengin.subject-access.identifier.v1");
+    expect(SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO).toBe(
+      "crossengin.subject-access.identifier.v1",
+    );
     expect(
       new Set([
         SUBJECT_ACCESS_IDENTIFIER_DERIVATION_INFO,
@@ -888,13 +871,15 @@ describe("deriveSubjectAccessIdentifierKey", () => {
   });
 
   it("is not the access-request contact key derived from the same pepper", () => {
-    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(deriveAccessRequestContactKey(PEPPER));
+    expect(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A)).not.toEqual(
+      deriveAccessRequestContactKey(PEPPER),
+    );
   });
 
   it("refuses a weak pepper and an empty tenant", () => {
-    expect(() => deriveSubjectAccessIdentifierKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(
-      ColumnSecretRefused,
-    );
+    expect(() =>
+      deriveSubjectAccessIdentifierKey(new TextEncoder().encode("short"), TENANT_A),
+    ).toThrow(ColumnSecretRefused);
     expect(() => deriveSubjectAccessIdentifierKey(PEPPER, "")).toThrow();
   });
 });
@@ -908,9 +893,17 @@ describe("OIDC single sign-on derivations (ADR-0490)", () => {
     // Known-answer computed independently with node's hkdfSync, so a silent change to either
     // derivation (which would orphan every sealed client secret) fails here.
     const expected = (info: string): Buffer =>
-      Buffer.from(hkdfSync("sha256", SSO, new TextEncoder().encode(T1), new TextEncoder().encode(info), 32));
-    expect(Buffer.from(deriveOidcClientSecretKey(SSO, T1)).equals(expected(OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO))).toBe(true);
-    expect(Buffer.from(deriveOidcStateKey(SSO, T1)).equals(expected(OIDC_STATE_KEY_DERIVATION_INFO))).toBe(true);
+      Buffer.from(
+        hkdfSync("sha256", SSO, new TextEncoder().encode(T1), new TextEncoder().encode(info), 32),
+      );
+    expect(
+      Buffer.from(deriveOidcClientSecretKey(SSO, T1)).equals(
+        expected(OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO),
+      ),
+    ).toBe(true);
+    expect(
+      Buffer.from(deriveOidcStateKey(SSO, T1)).equals(expected(OIDC_STATE_KEY_DERIVATION_INFO)),
+    ).toBe(true);
     expect(deriveOidcStateKey(SSO, T1)).toHaveLength(AEAD_KEY_BYTES);
   });
 
@@ -922,20 +915,26 @@ describe("OIDC single sign-on derivations (ADR-0490)", () => {
     expect(Buffer.from(deriveOidcClientSecretKey(SSO, T2)).equals(secretKey)).toBe(false);
     // Same secret bytes under the cursor label must not collide with either.
     expect(Buffer.from(deriveTenantCursorKey(SSO, T1)).equals(stateKey)).toBe(false);
-    expect(new Set([
-      OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
-      OIDC_STATE_KEY_DERIVATION_INFO,
-      COLUMN_KEY_DERIVATION_INFO,
-      CURSOR_KEY_DERIVATION_INFO,
-      KEK_KEY_DERIVATION_INFO,
-      ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
-    ]).size).toBe(6);
+    expect(
+      new Set([
+        OIDC_CLIENT_SECRET_KEY_DERIVATION_INFO,
+        OIDC_STATE_KEY_DERIVATION_INFO,
+        COLUMN_KEY_DERIVATION_INFO,
+        CURSOR_KEY_DERIVATION_INFO,
+        KEK_KEY_DERIVATION_INFO,
+        ACCESS_REQUEST_CONTACT_EMAIL_DERIVATION_INFO,
+      ]).size,
+    ).toBe(6);
   });
 
   it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", () => {
     expect(() => parseOidcSsoSecret("short")).toThrow(/OIDC_SSO_SECRET.*too_short/);
-    expect(() => parseOidcSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
-    expect(() => deriveOidcStateKey(new TextEncoder().encode("a".repeat(40)), T1)).toThrow(/too_uniform/);
+    expect(() => parseOidcSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(
+      /unreplaced_placeholder/,
+    );
+    expect(() => deriveOidcStateKey(new TextEncoder().encode("a".repeat(40)), T1)).toThrow(
+      /too_uniform/,
+    );
     expect(() => deriveOidcStateKey(SSO, "")).toThrow(/non-empty/);
     expect(parseOidcSsoSecret(new TextDecoder().decode(SSO))).toEqual(SSO);
   });
@@ -948,7 +947,13 @@ describe("e-invoicing sealing derivation (ADR-0530)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label as info", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_E, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.einvoice-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_E,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.einvoice-sealing.v1"),
+        32,
+      ),
     );
     expect(EINVOICE_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.einvoice-sealing.v1");
     expect(Buffer.from(deriveEinvoiceSealingKey(SECRET_E, T1)).equals(expected)).toBe(true);
@@ -975,7 +980,9 @@ describe("e-invoicing sealing derivation (ADR-0530)", () => {
 
   it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", () => {
     expect(() => parseEinvoiceSecret("short")).toThrow(/EINVOICE_SECRET.*too_short/);
-    expect(() => parseEinvoiceSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => parseEinvoiceSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(
+      /unreplaced_placeholder/,
+    );
     expect(() => deriveEinvoiceSealingKey(SECRET_E, "")).toThrow(/non-empty/);
   });
 });
@@ -986,7 +993,13 @@ describe("track-and-trace sealing derivation (ADR-0543)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label as info, apart from e-invoicing's", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_T, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.track-trace-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_T,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.track-trace-sealing.v1"),
+        32,
+      ),
     );
     expect(TRACK_TRACE_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.track-trace-sealing.v1");
     expect(Buffer.from(deriveTrackTraceSealingKey(SECRET_T, T1)).equals(expected)).toBe(true);
@@ -1004,7 +1017,13 @@ describe("outbound integration sealing derivation (ADR-0567)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label, apart from track-and-trace's", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_W, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.webhook-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_W,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.webhook-sealing.v1"),
+        32,
+      ),
     );
     expect(WEBHOOK_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.webhook-sealing.v1");
     expect(Buffer.from(deriveWebhookSealingKey(SECRET_W, T1)).equals(expected)).toBe(true);
@@ -1022,7 +1041,13 @@ describe("message sender sealing derivation (ADR-0587)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label, apart from the webhook key's", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_M, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.message-sender-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_M,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.message-sender-sealing.v1"),
+        32,
+      ),
     );
     expect(MESSAGE_SENDER_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.message-sender-sealing.v1");
     expect(Buffer.from(deriveMessageSenderSealingKey(SECRET_M, T1)).equals(expected)).toBe(true);
@@ -1041,7 +1066,9 @@ describe("deriveCareersConsentWithdrawalKey (ADR-0570)", () => {
   const TENANT_B = "01890a5d-ac96-774b-bcce-b302099a8058";
 
   it("pins the info string, distinct from the pepper's other labels", () => {
-    expect(CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO).toBe("crossengin.careers.consent-withdrawal.v1");
+    expect(CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO).toBe(
+      "crossengin.careers.consent-withdrawal.v1",
+    );
     expect(
       new Set([
         CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO,
@@ -1065,12 +1092,18 @@ describe("deriveCareersConsentWithdrawalKey (ADR-0570)", () => {
   });
 
   it("differs per tenant and from the subject-access key over the same pepper and tenant", () => {
-    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_B));
-    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A));
+    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(
+      deriveCareersConsentWithdrawalKey(PEPPER, TENANT_B),
+    );
+    expect(deriveCareersConsentWithdrawalKey(PEPPER, TENANT_A)).not.toEqual(
+      deriveSubjectAccessIdentifierKey(PEPPER, TENANT_A),
+    );
   });
 
   it("refuses a weak pepper and an empty tenant", () => {
-    expect(() => deriveCareersConsentWithdrawalKey(new TextEncoder().encode("short"), TENANT_A)).toThrow(ColumnSecretRefused);
+    expect(() =>
+      deriveCareersConsentWithdrawalKey(new TextEncoder().encode("short"), TENANT_A),
+    ).toThrow(ColumnSecretRefused);
     expect(() => deriveCareersConsentWithdrawalKey(PEPPER, "")).toThrow();
   });
 });
@@ -1118,12 +1151,18 @@ describe("notification unsubscribe and phone verification keys (ADR-0572)", () =
       ),
     );
     expect(derivePhoneVerificationKey(PEPPER, USER_A)).toEqual(expected);
-    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(derivePhoneVerificationKey(PEPPER, USER_B));
-    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(deriveCareersConsentWithdrawalKey(PEPPER, USER_A));
+    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(
+      derivePhoneVerificationKey(PEPPER, USER_B),
+    );
+    expect(derivePhoneVerificationKey(PEPPER, USER_A)).not.toEqual(
+      deriveCareersConsentWithdrawalKey(PEPPER, USER_A),
+    );
   });
 
   it("refuses a weak pepper and an empty person", () => {
-    expect(() => deriveNotificationUnsubscribeKey(new TextEncoder().encode("short"))).toThrow(ColumnSecretRefused);
+    expect(() => deriveNotificationUnsubscribeKey(new TextEncoder().encode("short"))).toThrow(
+      ColumnSecretRefused,
+    );
     expect(() => derivePhoneVerificationKey(PEPPER, "")).toThrow();
   });
 });
@@ -1135,9 +1174,16 @@ describe("SAML service-provider key sealing derivation (ADR-0581)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label as info", async () => {
     const { hkdfSync: hkdf } = await import("node:crypto");
-    const { deriveSamlSpKeySealingKey, SAML_SP_KEY_SEALING_DERIVATION_INFO } = await import("./key-derivation.js");
+    const { deriveSamlSpKeySealingKey, SAML_SP_KEY_SEALING_DERIVATION_INFO } =
+      await import("./key-derivation.js");
     const expected = Buffer.from(
-      hkdf("sha256", SECRET_S, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.saml-sp-key.v1"), 32),
+      hkdf(
+        "sha256",
+        SECRET_S,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.saml-sp-key.v1"),
+        32,
+      ),
     );
     expect(SAML_SP_KEY_SEALING_DERIVATION_INFO).toBe("crossengin.saml-sp-key.v1");
     expect(Buffer.from(deriveSamlSpKeySealingKey(SECRET_S, T1)).equals(expected)).toBe(true);
@@ -1147,7 +1193,9 @@ describe("SAML service-provider key sealing derivation (ADR-0581)", () => {
   it("refuses a weak or placeholder secret by the variable's name, and an empty tenant", async () => {
     const { parseSamlSsoSecret, deriveSamlSpKeySealingKey } = await import("./key-derivation.js");
     expect(() => parseSamlSsoSecret("short")).toThrow(/SAML_SSO_SECRET.*too_short/);
-    expect(() => parseSamlSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(/unreplaced_placeholder/);
+    expect(() => parseSamlSsoSecret("REPLACE_WITH_32_PLUS_RANDOM_CHARS_xxxxx")).toThrow(
+      /unreplaced_placeholder/,
+    );
     expect(() => deriveSamlSpKeySealingKey(SECRET_S, "")).toThrow(/non-empty/);
   });
 });
@@ -1158,9 +1206,17 @@ describe("payment gateway sealing derivation (ADR-0604)", () => {
 
   it("is HKDF-SHA256 with the tenant as salt and its own label, apart from the webhook secret's", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_P, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.payment-gateway-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_P,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.payment-gateway-sealing.v1"),
+        32,
+      ),
     );
-    expect(PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.payment-gateway-sealing.v1");
+    expect(PAYMENT_GATEWAY_SEALING_KEY_DERIVATION_INFO).toBe(
+      "crossengin.payment-gateway-sealing.v1",
+    );
     expect(Buffer.from(derivePaymentGatewaySealingKey(SECRET_P, T1)).equals(expected)).toBe(true);
     expect(Buffer.from(deriveWebhookSealingKey(SECRET_P, T1)).equals(expected)).toBe(false);
   });
@@ -1176,7 +1232,13 @@ describe("bank-feed sealing and routing derivations (ADR-0616)", () => {
 
   it("seals with the tenant as salt and its own label, apart from track-and-trace's", () => {
     const expected = Buffer.from(
-      hkdfSync("sha256", SECRET_B, new TextEncoder().encode(T1), new TextEncoder().encode("crossengin.bank-feed-sealing.v1"), 32),
+      hkdfSync(
+        "sha256",
+        SECRET_B,
+        new TextEncoder().encode(T1),
+        new TextEncoder().encode("crossengin.bank-feed-sealing.v1"),
+        32,
+      ),
     );
     expect(BANK_FEED_SEALING_KEY_DERIVATION_INFO).toBe("crossengin.bank-feed-sealing.v1");
     expect(Buffer.from(deriveBankFeedSealingKey(SECRET_B, T1)).equals(expected)).toBe(true);
@@ -1187,7 +1249,9 @@ describe("bank-feed sealing and routing derivations (ADR-0616)", () => {
     const routing = Buffer.from(deriveBankFeedRoutingKey(SECRET_B));
     expect(routing).toHaveLength(32);
     expect(routing.equals(Buffer.from(deriveBankFeedSealingKey(SECRET_B, T1)))).toBe(false);
-    expect(routing.equals(Buffer.from(deriveBankFeedSealingKey(SECRET_B, "crossengin.bank-feed")))).toBe(false);
+    expect(
+      routing.equals(Buffer.from(deriveBankFeedSealingKey(SECRET_B, "crossengin.bank-feed"))),
+    ).toBe(false);
   });
 
   it("refuses a weak secret by its own variable's name", () => {

@@ -30,12 +30,28 @@ export type OpenAiModel = OpenAiChatModel | OpenAiEmbeddingModel;
 
 export const OPENAI_PRICING: Readonly<Record<OpenAiModel, OpenAiModelPricing>> = {
   "gpt-4.1": { inputUsdPerMillion: 2, cachedInputUsdPerMillion: 0.5, outputUsdPerMillion: 8 },
-  "gpt-4.1-mini": { inputUsdPerMillion: 0.4, cachedInputUsdPerMillion: 0.1, outputUsdPerMillion: 1.6 },
+  "gpt-4.1-mini": {
+    inputUsdPerMillion: 0.4,
+    cachedInputUsdPerMillion: 0.1,
+    outputUsdPerMillion: 1.6,
+  },
   "gpt-4o": { inputUsdPerMillion: 2.5, cachedInputUsdPerMillion: 1.25, outputUsdPerMillion: 10 },
-  "gpt-4o-mini": { inputUsdPerMillion: 0.15, cachedInputUsdPerMillion: 0.075, outputUsdPerMillion: 0.6 },
+  "gpt-4o-mini": {
+    inputUsdPerMillion: 0.15,
+    cachedInputUsdPerMillion: 0.075,
+    outputUsdPerMillion: 0.6,
+  },
   "o4-mini": { inputUsdPerMillion: 1.1, cachedInputUsdPerMillion: 0.275, outputUsdPerMillion: 4.4 },
-  "text-embedding-3-small": { inputUsdPerMillion: 0.02, cachedInputUsdPerMillion: 0.02, outputUsdPerMillion: 0 },
-  "text-embedding-3-large": { inputUsdPerMillion: 0.13, cachedInputUsdPerMillion: 0.13, outputUsdPerMillion: 0 },
+  "text-embedding-3-small": {
+    inputUsdPerMillion: 0.02,
+    cachedInputUsdPerMillion: 0.02,
+    outputUsdPerMillion: 0,
+  },
+  "text-embedding-3-large": {
+    inputUsdPerMillion: 0.13,
+    cachedInputUsdPerMillion: 0.13,
+    outputUsdPerMillion: 0,
+  },
 };
 
 export const OPENAI_EMBEDDING_DIMENSIONS: Readonly<Record<OpenAiEmbeddingModel, number>> = {
@@ -48,7 +64,9 @@ export function isOpenAiChatModel(value: unknown): value is OpenAiChatModel {
 }
 
 export function isOpenAiEmbeddingModel(value: unknown): value is OpenAiEmbeddingModel {
-  return typeof value === "string" && (OPENAI_EMBEDDING_MODELS as readonly string[]).includes(value);
+  return (
+    typeof value === "string" && (OPENAI_EMBEDDING_MODELS as readonly string[]).includes(value)
+  );
 }
 
 /** INVARIANT: `OPENAI_PRICING` describes `api.openai.com` only. A model served

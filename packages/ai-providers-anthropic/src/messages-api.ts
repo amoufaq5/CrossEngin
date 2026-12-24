@@ -42,11 +42,19 @@ export type AnthropicContentBlock =
   | { readonly type: "text"; readonly text: string }
   | {
       readonly type: "image";
-      readonly source: { readonly type: "base64"; readonly media_type: "image/png" | "image/jpeg"; readonly data: string };
+      readonly source: {
+        readonly type: "base64";
+        readonly media_type: "image/png" | "image/jpeg";
+        readonly data: string;
+      };
     }
   | {
       readonly type: "document";
-      readonly source: { readonly type: "base64"; readonly media_type: "application/pdf"; readonly data: string };
+      readonly source: {
+        readonly type: "base64";
+        readonly media_type: "application/pdf";
+        readonly data: string;
+      };
     }
   | {
       readonly type: "tool_use";
@@ -119,9 +127,15 @@ const PROVIDER_LABEL = "anthropic";
 
 function attachmentBlock(att: LlmAttachment): AnthropicContentBlock {
   if (att.mediaType === "application/pdf") {
-    return { type: "document", source: { type: "base64", media_type: att.mediaType, data: att.dataBase64 } };
+    return {
+      type: "document",
+      source: { type: "base64", media_type: att.mediaType, data: att.dataBase64 },
+    };
   }
-  return { type: "image", source: { type: "base64", media_type: att.mediaType, data: att.dataBase64 } };
+  return {
+    type: "image",
+    source: { type: "base64", media_type: att.mediaType, data: att.dataBase64 },
+  };
 }
 
 export interface BuildRequestOptions {
@@ -236,12 +250,16 @@ export function normalizeUsage(
   const cacheWrite = usage.cache_creation_input_tokens ?? 0;
   const baseInput = usage.input_tokens;
   const inputTokens = opts.cacheWriteAsInput === true ? baseInput + cacheWrite : baseInput;
-  const cost = computeUsageCost(model, {
-    inputTokens: baseInput + cachedInput,
-    cachedInputTokens: cachedInput,
-    cacheWriteTokens: cacheWrite,
-    outputTokens: usage.output_tokens,
-  }, opts.pricing);
+  const cost = computeUsageCost(
+    model,
+    {
+      inputTokens: baseInput + cachedInput,
+      cachedInputTokens: cachedInput,
+      cacheWriteTokens: cacheWrite,
+      outputTokens: usage.output_tokens,
+    },
+    opts.pricing,
+  );
   return {
     inputTokens,
     outputTokens: usage.output_tokens,

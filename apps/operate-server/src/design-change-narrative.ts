@@ -69,7 +69,10 @@ export function designNarrativeFacts(summary: DesignChangeSummary): string {
     { title: "Changes these facts do not describe", lines: bullets(summary.notCovered) },
     { title: "About the proposal as a whole", lines: bullets(summary.risks) },
   ];
-  const header = [`Overall: ${summary.impactSentence} ${summary.basis}`, `Summary line: ${summary.headline}`];
+  const header = [
+    `Overall: ${summary.impactSentence} ${summary.basis}`,
+    `Summary line: ${summary.headline}`,
+  ];
   const out: string[] = [...header];
   let used = header.join("\n").length;
   let omitted = 0;
@@ -91,7 +94,8 @@ export function designNarrativeFacts(summary: DesignChangeSummary): string {
       used += line.length + 1;
     }
   }
-  if (omitted > 0) out.push(`(${String(omitted)} further facts are not listed here; say that there are more.)`);
+  if (omitted > 0)
+    out.push(`(${String(omitted)} further facts are not listed here; say that there are more.)`);
   return out.join("\n");
 }
 
@@ -122,7 +126,10 @@ export interface DesignNarrativeContext {
    * The summary the page shows, computed now for this proposal: the reviewer's carries the risk
    * report, the tenant's does not, so each paragraph is written from the facts its reader sees.
    */
-  readonly summaryFor: (proposal: NarrativeProposal, audience: NarrativeAudience) => Promise<DesignChangeSummary>;
+  readonly summaryFor: (
+    proposal: NarrativeProposal,
+    audience: NarrativeAudience,
+  ) => Promise<DesignChangeSummary>;
   /** The platform reviewer's route, over the review queue. Absent: not mounted. */
   readonly reviewer?: {
     readonly roles: ReadonlySet<string>;
@@ -174,7 +181,11 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function hasRole(ctx: DesignNarrativeContext, principal: ResolvedPrincipal | null, roles: ReadonlySet<string>): boolean {
+function hasRole(
+  ctx: DesignNarrativeContext,
+  principal: ResolvedPrincipal | null,
+  roles: ReadonlySet<string>,
+): boolean {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])].some((r) => roles.has(r));
 }
@@ -247,15 +258,22 @@ function admit(
   roles: ReadonlySet<string>,
 ): HandlerOutput | string {
   if (principal === null) return json(401, { error: "authentication_required" });
-  if (!hasRole(ctx, principal, roles)) return json(403, { error: "forbidden", detail: "insufficient role" });
+  if (!hasRole(ctx, principal, roles))
+    return json(403, { error: "forbidden", detail: "insufficient role" });
   const person = principalUserId(principal);
   if (person === null) {
-    return json(403, { error: "principal_names_no_person", detail: PRINCIPAL_NAMES_NO_PERSON_DETAIL });
+    return json(403, {
+      error: "principal_names_no_person",
+      detail: PRINCIPAL_NAMES_NO_PERSON_DETAIL,
+    });
   }
   return person;
 }
 
-function buildReviewerHandler(ctx: DesignNarrativeContext, reviewer: NonNullable<DesignNarrativeContext["reviewer"]>): Handler {
+function buildReviewerHandler(
+  ctx: DesignNarrativeContext,
+  reviewer: NonNullable<DesignNarrativeContext["reviewer"]>,
+): Handler {
   return async ({ principal, params }) => {
     const admitted = admit(ctx, principal, reviewer.roles);
     if (typeof admitted !== "string") return admitted;
@@ -268,7 +286,10 @@ function buildReviewerHandler(ctx: DesignNarrativeContext, reviewer: NonNullable
   };
 }
 
-function buildTenantHandler(ctx: DesignNarrativeContext, tenant: NonNullable<DesignNarrativeContext["tenant"]>): Handler {
+function buildTenantHandler(
+  ctx: DesignNarrativeContext,
+  tenant: NonNullable<DesignNarrativeContext["tenant"]>,
+): Handler {
   return async ({ principal, params }) => {
     const admitted = admit(ctx, principal, tenant.roles);
     if (typeof admitted !== "string") return admitted;
@@ -283,10 +304,13 @@ function buildTenantHandler(ctx: DesignNarrativeContext, tenant: NonNullable<Des
 
 /** The ceiling this feature's calls are held to, for the boot line. */
 export function formatDesignNarrative(ctx: DesignNarrativeContext): string {
-  const mounted = [ctx.reviewer !== undefined ? "reviewer" : null, ctx.tenant !== undefined ? "tenant" : null].filter(
-    (m): m is string => m !== null,
-  );
-  const ceiling = ctx.assist?.ceilingFor("design_summary") ?? AI_ASSIST_DEFAULT_MAX_REQUEST_DOLLARS.design_summary;
+  const mounted = [
+    ctx.reviewer !== undefined ? "reviewer" : null,
+    ctx.tenant !== undefined ? "tenant" : null,
+  ].filter((m): m is string => m !== null);
+  const ceiling =
+    ctx.assist?.ceilingFor("design_summary") ??
+    AI_ASSIST_DEFAULT_MAX_REQUEST_DOLLARS.design_summary;
   const state =
     ctx.assist === null
       ? "no AI provider, so every ask answers 503 ai_unavailable"
@@ -296,18 +320,32 @@ export function formatDesignNarrative(ctx: DesignNarrativeContext): string {
   return `[design-summary] plain-language design summaries on every proposal read; AI paragraph (${mounted.join(", ") || "no route"}): ${state}`;
 }
 
-export function buildDesignNarrativeRoutes(ctx: DesignNarrativeContext): readonly ExtraGatewayRoute[] {
+export function buildDesignNarrativeRoutes(
+  ctx: DesignNarrativeContext,
+): readonly ExtraGatewayRoute[] {
   const routes: ExtraGatewayRoute[] = [];
   if (ctx.reviewer !== undefined) {
     routes.push({
-      route: route("platform.designReviews.narrative", "POST", ["v1", "platform", "design-reviews", { param: "id" }, "narrative"]),
+      route: route("platform.designReviews.narrative", "POST", [
+        "v1",
+        "platform",
+        "design-reviews",
+        { param: "id" },
+        "narrative",
+      ]),
       handler: buildReviewerHandler(ctx, ctx.reviewer),
       refusals: REVIEWER_NARRATIVE_REFUSALS,
     });
   }
   if (ctx.tenant !== undefined) {
     routes.push({
-      route: route("ai.manifests.narrative", "POST", ["v1", "ai", "manifests", { param: "id" }, "narrative"]),
+      route: route("ai.manifests.narrative", "POST", [
+        "v1",
+        "ai",
+        "manifests",
+        { param: "id" },
+        "narrative",
+      ]),
       handler: buildTenantHandler(ctx, ctx.tenant),
       refusals: TENANT_NARRATIVE_REFUSALS,
     });
@@ -321,7 +359,9 @@ function route(
   segments: ReadonlyArray<string | { param: string }>,
 ): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -340,4 +380,3 @@ function route(
     responseSchemaSha256: null,
   };
 }
-

@@ -13,7 +13,8 @@ export const reportBuilder = {
   "reportBuilder.bucketLabel": "Group dates by",
   "reportBuilder.byBucket": "{field} by {bucket}",
   "reportBuilder.columns": "Columns",
-  "reportBuilder.confirmDelete": "Delete the report “{name}”? People it is shared with lose it too.",
+  "reportBuilder.confirmDelete":
+    "Delete the report “{name}”? People it is shared with lose it too.",
   "reportBuilder.copyName": "Copy of {name}",
   "reportBuilder.defaultOrder": "Default order",
   "reportBuilder.delete": "Delete",
@@ -31,10 +32,13 @@ export const reportBuilder = {
   "reportBuilder.fnMin": "Lowest {field}",
   "reportBuilder.fnSum": "Sum of {field}",
   "reportBuilder.groups": "Group by",
-  "reportBuilder.groupsHint": "Group rows to show one line per value with totals, or leave empty to list records.",
-  "reportBuilder.hopsUnread": "{count} referenced records were not looked up, so their names are not shown.",
+  "reportBuilder.groupsHint":
+    "Group rows to show one line per value with totals, or leave empty to list records.",
+  "reportBuilder.hopsUnread":
+    "{count} referenced records were not looked up, so their names are not shown.",
   "reportBuilder.idField": "ID",
-  "reportBuilder.intro": "Build a report over one kind of record: choose columns, filters, groups and totals, preview it, then save it and share it. Every report runs under the reader's own permissions.",
+  "reportBuilder.intro":
+    "Build a report over one kind of record: choose columns, filters, groups and totals, preview it, then save it and share it. Every report runs under the reader's own permissions.",
   "reportBuilder.moneyNote": "Amounts are totalled per currency and never converted.",
   "reportBuilder.name": "Name",
   "reportBuilder.navLink": "Report builder",
@@ -56,8 +60,10 @@ export const reportBuilder = {
   "reportBuilder.op.ne": "is not",
   "reportBuilder.preview": "Preview",
   "reportBuilder.readNote": "Read under your own permissions: {count} records.",
-  "reportBuilder.readInDatabase": "Totalled by the database under your own permissions: {count} records.",
-  "reportBuilder.groupsIncomplete": "This report has {count} groups and reads at most {ceiling}; the rows shown are the first {ceiling} in this report's order, and the totals cover every record.",
+  "reportBuilder.readInDatabase":
+    "Totalled by the database under your own permissions: {count} records.",
+  "reportBuilder.groupsIncomplete":
+    "This report has {count} groups and reads at most {ceiling}; the rows shown are the first {ceiling} in this report's order, and the totals cover every record.",
   "reportBuilder.recordType": "Records",
   "reportBuilder.remove": "Remove",
   "reportBuilder.rowLimit": "Most rows to show",
@@ -66,15 +72,18 @@ export const reportBuilder = {
   "reportBuilder.saveCopy": "Save a copy",
   "reportBuilder.saveSection": "Save and share",
   "reportBuilder.saved": "Saved.",
-  "reportBuilder.scanIncomplete": "This report read the first {count} records and stopped at its limit of {ceiling}; its figures do not cover the rest. Add a filter to narrow it.",
-  "reportBuilder.sharedNote": "Shared with you. It runs under your own permissions, so you may see less than its owner does. Save a copy to change it.",
+  "reportBuilder.scanIncomplete":
+    "This report read the first {count} records and stopped at its limit of {ceiling}; its figures do not cover the rest. Add a filter to narrow it.",
+  "reportBuilder.sharedNote":
+    "Shared with you. It runs under your own permissions, so you may see less than its owner does. Save a copy to change it.",
   "reportBuilder.sharedRoles": "Roles",
   "reportBuilder.sharedWithYou": "shared with you",
   "reportBuilder.sharing": "Shared with",
   "reportBuilder.sharing.entity_readers": "Everyone who can see these records",
   "reportBuilder.sharing.private": "Only me",
   "reportBuilder.sharing.roles": "People with chosen roles",
-  "reportBuilder.sharingNote": "Sharing never widens what anyone may see: each person runs the report under their own permissions.",
+  "reportBuilder.sharingNote":
+    "Sharing never widens what anyone may see: each person runs the report under their own permissions.",
   "reportBuilder.showAs": "Show as",
   "reportBuilder.showField": "Show its {field}",
   "reportBuilder.showReference": "Show the record",
@@ -88,10 +97,13 @@ export const reportBuilder = {
   "reportBuilder.truncated": "Showing {shown} of {total} rows; the totals cover them all.",
   "reportBuilder.unreadable": "{count} values could not be read and were left out of the totals.",
   "reportBuilder.updated": "Updated",
-  "reportBuilder.withheld.currency_not_readable": "Totals kept by currency — your role may not read the currency.",
+  "reportBuilder.withheld.currency_not_readable":
+    "Totals kept by currency — your role may not read the currency.",
   "reportBuilder.withheld.field_not_readable": "{field} — your role may not read it.",
-  "reportBuilder.withheld.target_field_not_readable": "{field} of {entity} — your role may not read it.",
-  "reportBuilder.withheld.target_not_readable": "{field} of {entity} — your role may not read {entity}.",
+  "reportBuilder.withheld.target_field_not_readable":
+    "{field} of {entity} — your role may not read it.",
+  "reportBuilder.withheld.target_not_readable":
+    "{field} of {entity} — your role may not read {entity}.",
   "reportBuilder.withheldTitle": "Not shown to you",
   "reportBuilder.yes": "Yes",
   "reportBuilder.bucket.hour": "hour",
@@ -99,19 +111,29 @@ export const reportBuilder = {
   "reportBuilder.bucket.exactTime": "exact time",
   "reportBuilder.timeBucketLabel": "Group times by",
   "reportBuilder.builtInTitle": "Built-in reports",
-  "reportBuilder.builtInHint": "Reports this system's design declares. Each runs under your own permissions and cannot be edited here.",
+  "reportBuilder.builtInHint":
+    "Reports this system's design declares. Each runs under your own permissions and cannot be edited here.",
   "reportBuilder.builtIn": "built in",
-  "reportBuilder.builtInNote": "A built-in report from this system's design. It runs under your own permissions and cannot be edited here.",
+  "reportBuilder.builtInNote":
+    "A built-in report from this system's design. It runs under your own permissions and cannot be edited here.",
   "reportBuilder.notRunnable": "Not run here",
-  "reportBuilder.notRunnableReason.kind_not_runnable": "This kind of report is not computed by the report builder.",
-  "reportBuilder.notRunnableReason.filter_not_runnable": "It filters in a way the records' list does not serve.",
-  "reportBuilder.notRunnableReason.aggregation_not_runnable": "It takes a total the report builder does not compute.",
-  "reportBuilder.notRunnableReason.bucket_not_runnable": "It groups dates or times in a way the report builder does not.",
-  "reportBuilder.notRunnableReason.field_path_not_runnable": "It reads a field more than one step through a reference.",
-  "reportBuilder.notRunnableReason.shape_not_runnable": "Its columns, groups and totals do not fit one report.",
+  "reportBuilder.notRunnableReason.kind_not_runnable":
+    "This kind of report is not computed by the report builder.",
+  "reportBuilder.notRunnableReason.filter_not_runnable":
+    "It filters in a way the records' list does not serve.",
+  "reportBuilder.notRunnableReason.aggregation_not_runnable":
+    "It takes a total the report builder does not compute.",
+  "reportBuilder.notRunnableReason.bucket_not_runnable":
+    "It groups dates or times in a way the report builder does not.",
+  "reportBuilder.notRunnableReason.field_path_not_runnable":
+    "It reads a field more than one step through a reference.",
+  "reportBuilder.notRunnableReason.shape_not_runnable":
+    "Its columns, groups and totals do not fit one report.",
   "reportBuilder.notRunnableReason.limit_not_runnable": "It shows more rows than a report may.",
-  "reportBuilder.notRunnableReason.obligation_not_discharged": "Its sharing carries a policy that nothing here checks, so it is not run.",
-  "reportBuilder.notRunnableReason.definition_invalid": "It does not translate into a report the builder can run.",
+  "reportBuilder.notRunnableReason.obligation_not_discharged":
+    "Its sharing carries a policy that nothing here checks, so it is not run.",
+  "reportBuilder.notRunnableReason.definition_invalid":
+    "It does not translate into a report the builder can run.",
   "reportBuilder.omitted": "Not computed here: {parts}.",
   "reportBuilder.omittedPart.comparison": "the comparison with an earlier period",
   "reportBuilder.omittedPart.sparkline": "the trend line",

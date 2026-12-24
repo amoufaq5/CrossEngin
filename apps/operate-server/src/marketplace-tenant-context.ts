@@ -1,4 +1,11 @@
-import { COMPLIANCE_PACKS, TENANT_FACTS, type CompliancePackId, type PlanTier, type TenantContext, type TenantFact } from "@crossengin/marketplace";
+import {
+  COMPLIANCE_PACKS,
+  TENANT_FACTS,
+  type CompliancePackId,
+  type PlanTier,
+  type TenantContext,
+  type TenantFact,
+} from "@crossengin/marketplace";
 import type { EntitlementStatus, SubscriptionLine, UserBandId } from "@crossengin/operate-runtime";
 import type { Region } from "@crossengin/residency";
 import type { TenantResidencyDirectory } from "@crossengin/residency-runtime";
@@ -10,7 +17,9 @@ import { TENANT_STATUSES } from "./platform-tenants.js";
  * the Article 17 erasure has destroyed. An archived or pending-deletion company is still another
  * company on the deployment, so it still disproves a `dedicated` declaration.
  */
-export const MARKETPLACE_LIVE_TENANT_STATUSES: readonly string[] = TENANT_STATUSES.filter((s) => s !== "deleted");
+export const MARKETPLACE_LIVE_TENANT_STATUSES: readonly string[] = TENANT_STATUSES.filter(
+  (s) => s !== "deleted",
+);
 
 /**
  * Where each fact a pack's compatibility envelope can constrain comes from, for one deployment
@@ -51,9 +60,10 @@ export interface MarketplaceTenantFactSources {
 }
 
 export interface MarketplaceEntitlementSource {
-  readonly resolve: (
-    tenantId: string,
-  ) => Promise<{ readonly status: EntitlementStatus; readonly lines?: readonly SubscriptionLine[] | undefined } | null>;
+  readonly resolve: (tenantId: string) => Promise<{
+    readonly status: EntitlementStatus;
+    readonly lines?: readonly SubscriptionLine[] | undefined;
+  } | null>;
   /** The marketplace plan tier the module catalog says an ERP Core band grants. */
   readonly planTierForBand: (band: UserBandId) => PlanTier;
 }
@@ -80,7 +90,9 @@ export type MarketplaceTenancy = (typeof MARKETPLACE_TENANCIES)[number];
  * path (applying them was measured to add inert, unprotected entities — ADR-0337, register P0.8), so
  * a match is not evidence that the regime's controls are installed or enforced.
  */
-export const MARKETPLACE_COMPLIANCE_MANIFEST_IDS: Readonly<Record<CompliancePackId, readonly string[]>> = Object.freeze({
+export const MARKETPLACE_COMPLIANCE_MANIFEST_IDS: Readonly<
+  Record<CompliancePackId, readonly string[]>
+> = Object.freeze({
   hipaa: ["hipaa"],
   gdpr: ["gdpr"],
   uae_moh: ["uae_moh", "uae-moh"],
@@ -94,9 +106,13 @@ export const MARKETPLACE_COMPLIANCE_MANIFEST_IDS: Readonly<Record<CompliancePack
 });
 
 /** The marketplace compliance ids a served manifest declares, in the marketplace's order. */
-export function marketplaceCompliancePacksOf(declaration: ServedComplianceDeclaration): readonly CompliancePackId[] {
+export function marketplaceCompliancePacksOf(
+  declaration: ServedComplianceDeclaration,
+): readonly CompliancePackId[] {
   const declared = new Set(declaration.meta.compliancePacks ?? []);
-  return COMPLIANCE_PACKS.filter((id) => MARKETPLACE_COMPLIANCE_MANIFEST_IDS[id].some((spelling) => declared.has(spelling)));
+  return COMPLIANCE_PACKS.filter((id) =>
+    MARKETPLACE_COMPLIANCE_MANIFEST_IDS[id].some((spelling) => declared.has(spelling)),
+  );
 }
 
 /**
@@ -115,16 +131,17 @@ export function marketplaceCompliancePacksOf(declaration: ServedComplianceDeclar
  * it below `base`, so reading the coupon as the tier would refuse a non-profit company paying for 200
  * users a pack a 10-user company installs.
  */
-export const ENTITLEMENT_STATUS_PLAN_TIER_SOURCE: Readonly<Record<EntitlementStatus, "trial" | "erp_core_band" | null>> =
-  Object.freeze({
-    trialing: "trial",
-    active: "erp_core_band",
-    past_due: "erp_core_band",
-    paused: null,
-    canceled: null,
-    unpaid: null,
-    incomplete: null,
-  });
+export const ENTITLEMENT_STATUS_PLAN_TIER_SOURCE: Readonly<
+  Record<EntitlementStatus, "trial" | "erp_core_band" | null>
+> = Object.freeze({
+  trialing: "trial",
+  active: "erp_core_band",
+  past_due: "erp_core_band",
+  paused: null,
+  canceled: null,
+  unpaid: null,
+  incomplete: null,
+});
 
 /**
  * What an operator does about each fact being unknown, sent beside a `compatibility_fact_unknown`
@@ -152,7 +169,13 @@ export function buildMarketplaceTenantContext(
       planTierFor(sources, tenantId),
       dedicatedFor(sources, tenantId),
     ]);
-    return { platformVersion: sources.platformVersion, region, planTier, compliancePacks, isDedicatedTenant };
+    return {
+      platformVersion: sources.platformVersion,
+      region,
+      planTier,
+      compliancePacks,
+      isDedicatedTenant,
+    };
   };
 }
 
@@ -160,7 +183,10 @@ export function buildMarketplaceTenantContext(
 // refuse a pack that constrains it, and an install that fails with a 500 for a fact the pack may not
 // even constrain would refuse more than the honest answer does.
 
-async function regionFor(sources: MarketplaceTenantFactSources, tenantId: string): Promise<Region | null> {
+async function regionFor(
+  sources: MarketplaceTenantFactSources,
+  tenantId: string,
+): Promise<Region | null> {
   const directory = sources.residency();
   if (directory !== undefined) {
     // A lookup that fails reads as *not known*, which can only refuse a region-constrained pack; it
@@ -187,7 +213,10 @@ async function compliancePacksFor(
   }
 }
 
-async function planTierFor(sources: MarketplaceTenantFactSources, tenantId: string): Promise<PlanTier | null> {
+async function planTierFor(
+  sources: MarketplaceTenantFactSources,
+  tenantId: string,
+): Promise<PlanTier | null> {
   const source = sources.entitlement;
   if (source === null) return null;
   try {
@@ -198,7 +227,9 @@ async function planTierFor(sources: MarketplaceTenantFactSources, tenantId: stri
     if (from === "trial") return "trial";
     // The first ERP Core line, as the AI allowance reads it (`aiBillingTerms`): one subscription
     // carries one ERP Core line, and a second spelling of "which line" would be two answers.
-    const core = (entitlement.lines ?? []).find((l) => l.kind === "module" && l.module === "erp_core");
+    const core = (entitlement.lines ?? []).find(
+      (l) => l.kind === "module" && l.module === "erp_core",
+    );
     return core === undefined || core.band === null ? null : source.planTierForBand(core.band);
   } catch {
     return null;
@@ -221,7 +252,10 @@ export function dedicatedTenantFact(
   return liveTenantIds.every((id) => id.toLowerCase() === self);
 }
 
-async function dedicatedFor(sources: MarketplaceTenantFactSources, tenantId: string): Promise<boolean | null> {
+async function dedicatedFor(
+  sources: MarketplaceTenantFactSources,
+  tenantId: string,
+): Promise<boolean | null> {
   if (sources.tenancy !== "dedicated") return dedicatedTenantFact(sources.tenancy, [], tenantId);
   // A dedicated declaration is a claim the deployment can partly check: another live tenant on it
   // proves the claim false, so the measurement wins. No other tenant does not prove it true — only the
@@ -245,10 +279,16 @@ export interface MarketplaceTenantFactSummary {
   readonly tenancy: MarketplaceTenancy | null;
 }
 
-type FactStanding = { readonly fact: TenantFact; readonly known: "yes" | "per_company" | "no"; readonly detail: string };
+type FactStanding = {
+  readonly fact: TenantFact;
+  readonly known: "yes" | "per_company" | "no";
+  readonly detail: string;
+};
 
 /** How each fact stands on this deployment, in `TENANT_FACTS` order. */
-export function marketplaceFactStandings(summary: MarketplaceTenantFactSummary): readonly FactStanding[] {
+export function marketplaceFactStandings(
+  summary: MarketplaceTenantFactSummary,
+): readonly FactStanding[] {
   const standing: Record<TenantFact, FactStanding> = {
     platformVersion:
       summary.platformVersionOverride !== null
@@ -256,13 +296,22 @@ export function marketplaceFactStandings(summary: MarketplaceTenantFactSummary):
             fact: "platformVersion",
             known: "yes",
             detail:
-              summary.buildVersion !== null && summary.buildVersion !== summary.platformVersionOverride
+              summary.buildVersion !== null &&
+              summary.buildVersion !== summary.platformVersionOverride
                 ? `${summary.platformVersionOverride} from --marketplace-platform-version, overriding this build's ${summary.buildVersion}`
                 : `${summary.platformVersionOverride} from --marketplace-platform-version`,
           }
         : summary.buildVersion !== null
-          ? { fact: "platformVersion", known: "yes", detail: `${summary.buildVersion}, this build's version` }
-          : { fact: "platformVersion", known: "no", detail: "no --marketplace-platform-version and no build version" },
+          ? {
+              fact: "platformVersion",
+              known: "yes",
+              detail: `${summary.buildVersion}, this build's version`,
+            }
+          : {
+              fact: "platformVersion",
+              known: "no",
+              detail: "no --marketplace-platform-version and no build version",
+            },
     region: summary.residencyConfigured
       ? {
           fact: "region",
@@ -276,13 +325,15 @@ export function marketplaceFactStandings(summary: MarketplaceTenantFactSummary):
       ? {
           fact: "planTier",
           known: "per_company",
-          detail: "trial while trialing, else the tier the module catalog grants the company's ERP Core band",
+          detail:
+            "trial while trialing, else the tier the module catalog grants the company's ERP Core band",
         }
       : { fact: "planTier", known: "no", detail: "no --module-billing" },
     compliancePacks: {
       fact: "compliancePacks",
       known: "per_company",
-      detail: "the company's served manifest's meta.compliancePacks (a declaration; nothing applies a compliance pack's contributions)",
+      detail:
+        "the company's served manifest's meta.compliancePacks (a declaration; nothing applies a compliance pack's contributions)",
     },
     isDedicatedTenant:
       summary.tenancy === null
@@ -318,7 +369,9 @@ export function formatMarketplaceTenantFacts(
   const outside = declaredCompliancePacks.filter((id) => !spellings.has(id));
   return [
     `[marketplace] tenant facts for pack compatibility — known: ${part("yes")}; known per company: ${part("per_company")}; unknown: ${part("no")}` +
-      (unknown.length > 0 ? `. A pack constraining an unknown fact is refused compatibility_fact_unknown` : ""),
+      (unknown.length > 0
+        ? `. A pack constraining an unknown fact is refused compatibility_fact_unknown`
+        : ""),
     `[marketplace]   deployment manifest declares compliance packs: ${declaredCompliancePacks.length === 0 ? "none" : declaredCompliancePacks.join(", ")}` +
       (outside.length > 0
         ? ` (${outside.length.toString()} the marketplace vocabulary cannot name, so they satisfy no requirement: ${outside.join(", ")})`

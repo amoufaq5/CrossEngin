@@ -232,7 +232,13 @@ export function sessionWouldBeConfined(v: SessionPolicyVisibility): boolean {
  */
 export function sessionPolicyVisibilityReason(
   v: SessionPolicyVisibility,
-): "rls_disabled" | "role_bypasses_rls" | "owner_exempt" | "forced_on_owner" | "policies_apply" | "role_is_exempt" {
+):
+  | "rls_disabled"
+  | "role_bypasses_rls"
+  | "owner_exempt"
+  | "forced_on_owner"
+  | "policies_apply"
+  | "role_is_exempt" {
   if (!v.rlsEnabled) return "rls_disabled";
   if (v.policiesActive) return v.rlsForced && v.isOwner ? "forced_on_owner" : "policies_apply";
   if (v.bypassesRls) return "role_bypasses_rls";
@@ -603,7 +609,7 @@ export function parseLiveSchema(
       onUpdate:
         row.on_update === undefined
           ? "NO ACTION"
-          : CONFUPDTYPE_TO_ACTION[row.on_update] ?? "NO ACTION",
+          : (CONFUPDTYPE_TO_ACTION[row.on_update] ?? "NO ACTION"),
     };
     if (existing === undefined) {
       foreignKeysByTable.set(row.table_name, [fk]);
@@ -641,10 +647,7 @@ export function parseLiveSchema(
   return { schema, tables: liveTables };
 }
 
-export async function introspectSchema(
-  conn: PgConnection,
-  schema: string,
-): Promise<LiveSchema> {
+export async function introspectSchema(conn: PgConnection, schema: string): Promise<LiveSchema> {
   const [tables, columns, indexes, policies, foreignKeys, checks] = await Promise.all([
     conn.query<TableRow>(TABLE_QUERY, [schema]),
     conn.query<ColumnRow>(COLUMN_QUERY, [schema]),

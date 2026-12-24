@@ -71,8 +71,10 @@ function capturePg(rows: Record<string, unknown>[] = []): Captured {
   }) as PgConnection["query"];
   const conn: PgConnection = {
     query,
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };
@@ -161,8 +163,9 @@ describe("the two Postgres stores agree about ordering", () => {
       const jsonbSeek = await listSqlFor(jsonb, jsonbCap, withCursor);
       // Both bind the component, or neither does: a component one store compares and the other
       // reads as the NULL tail is precisely the page-boundary skip this file exists for.
-      expect(colSeek.includes("IS NULL") && !colSeek.includes("= $"))
-        .toBe(jsonbSeek.includes("IS NULL") && !jsonbSeek.includes("= $"));
+      expect(colSeek.includes("IS NULL") && !colSeek.includes("= $")).toBe(
+        jsonbSeek.includes("IS NULL") && !jsonbSeek.includes("= $"),
+      );
     }
   });
 
@@ -282,7 +285,9 @@ describe("the two Postgres stores agree about ordering", () => {
  * listed, so a fourth JSONB-typed kind lands here when the kernel maps one.
  */
 describe("the two Postgres stores agree about what a JSONB-typed field stores", () => {
-  const JSONB_FIELDS = (columnPlansForManifest(MANIFEST, { schema: "tenant_app" }).get("Probe")?.columns ?? [])
+  const JSONB_FIELDS = (
+    columnPlansForManifest(MANIFEST, { schema: "tenant_app" }).get("Probe")?.columns ?? []
+  )
     .filter((c) => c.sqlType === "JSONB")
     .map((c) => c.field);
 
@@ -347,7 +352,12 @@ describe("the two Postgres stores hold the same tax remittance", () => {
       if (this.armed) this.written.push({ entity, keys: Object.keys(data) });
       return super.create(tenantId, entity, data);
     }
-    override update(tenantId: string, entity: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+    override update(
+      tenantId: string,
+      entity: string,
+      id: string,
+      patch: EntityRecord,
+    ): Promise<EntityRecord | null> {
       if (this.armed) this.written.push({ entity, keys: Object.keys(patch) });
       return super.update(tenantId, entity, id, patch);
     }
@@ -360,7 +370,10 @@ describe("the two Postgres stores hold the same tax remittance", () => {
       ids[code] = String((await store.create(T, "LedgerAccount", { account_code: code }))["id"]);
     }
     const seed = await store.create(T, "JournalEntry", { entry_number: "SEED", state: "posted" });
-    for (const [code, d, c] of [["2200", 0, 1000], ["1400", 300, 0]] as const) {
+    for (const [code, d, c] of [
+      ["2200", 0, 1000],
+      ["1400", 300, 0],
+    ] as const) {
       await store.create(T, "JournalLine", {
         journal_entry_id: String(seed["id"]),
         ledger_account_id: ids[code],

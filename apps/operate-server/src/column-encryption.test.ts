@@ -547,9 +547,7 @@ describe("buildColumnKeySource", () => {
 });
 
 describe("formatAtRestHonesty", () => {
-  const PII = [
-    { entity: "Employee", field: "work_email", classification: "pii" as const },
-  ];
+  const PII = [{ entity: "Employee", field: "work_email", classification: "pii" as const }];
 
   it("says the document store encrypts nothing at rest", () => {
     const line = formatAtRestHonesty({ store: "pg", encryptedFields: 0, plaintextSensitive: [] });
@@ -558,7 +556,11 @@ describe("formatAtRestHonesty", () => {
   });
 
   it("names the cipher on the column store, and that it is not an AEAD", () => {
-    const line = formatAtRestHonesty({ store: "pg-columns", encryptedFields: 2, plaintextSensitive: [] });
+    const line = formatAtRestHonesty({
+      store: "pg-columns",
+      encryptedFields: 2,
+      plaintextSensitive: [],
+    });
     expect(line).toMatch(/encrypts 2 phi\/regulated column/);
     expect(line).toMatch(/cipher-algo=aes256/);
     expect(line).toMatch(/not an AEAD/);

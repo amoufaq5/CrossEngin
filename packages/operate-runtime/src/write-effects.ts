@@ -27,8 +27,17 @@ import {
   PAYMENT_BANK_LINE_PAYMENT_FIELD,
   shareCents,
 } from "./bank-line-match.js";
-import { functionalCurrencyOf, taxRemittancePostingMode, type SettingsStore, type TenantSettings } from "./settings.js";
-import { determineDocumentTax, type DocumentTaxDetermination, type TaxDeterminationConfig } from "./tax-determination.js";
+import {
+  functionalCurrencyOf,
+  taxRemittancePostingMode,
+  type SettingsStore,
+  type TenantSettings,
+} from "./settings.js";
+import {
+  determineDocumentTax,
+  type DocumentTaxDetermination,
+  type TaxDeterminationConfig,
+} from "./tax-determination.js";
 import {
   isTaxRemittanceRefusal,
   planTaxRemittance,
@@ -67,7 +76,10 @@ export type WriteEffectInput = WriteGuardInput & { readonly transitionTo?: strin
 export type WriteEffect = (input: WriteEffectInput) => Promise<void>;
 
 /** Runs effects in order; an effect that throws aborts the chain (caller maps it to 500). */
-export async function runWriteEffects(effects: readonly WriteEffect[], input: WriteEffectInput): Promise<void> {
+export async function runWriteEffects(
+  effects: readonly WriteEffect[],
+  input: WriteEffectInput,
+): Promise<void> {
   for (const effect of effects) {
     await effect(input);
   }
@@ -105,7 +117,10 @@ export interface JournalReversalConfig {
    * part of it reversed by `<base><reversalSuffix>`, which leaves it `posted` because the rest still
    * stands. Reversing it then reverses only what still stands.
    */
-  readonly partialReversals?: readonly { readonly sourceSuffix: string; readonly reversalSuffix: string }[];
+  readonly partialReversals?: readonly {
+    readonly sourceSuffix: string;
+    readonly reversalSuffix: string;
+  }[];
   readonly clock?: { now(): Date };
 }
 
@@ -194,7 +209,8 @@ export async function createPostedEntry(
     if (periodOverride !== null) record["fiscal_period_id"] = periodOverride;
   } else {
     const date = typeof header["entry_date"] === "string" ? (header["entry_date"] as string) : "";
-    const periodId = date === "" ? null : await postingPeriodFor(input.store, input.tenantId, date, periods);
+    const periodId =
+      date === "" ? null : await postingPeriodFor(input.store, input.tenantId, date, periods);
     if (periodId !== null) record["fiscal_period_id"] = periodId;
   }
   return input.store.create(input.tenantId, entryEntity, record);
@@ -247,10 +263,12 @@ async function readEntryLines(
     { sort: [], filters: [{ field: c.lineEntryRefField, op: "eq", value: entryId }] },
     { ceiling: c.maxLines },
     (rows) => {
-      for (const line of rows) if (String(line[c.lineEntryRefField] ?? "") === entryId) lines.push(line);
+      for (const line of rows)
+        if (String(line[c.lineEntryRefField] ?? "") === entryId) lines.push(line);
     },
   );
-  if (!outcome.complete) throw new ReadCeilingExceeded(c.lineEntity, c.maxLines, "a journal entry's reversal");
+  if (!outcome.complete)
+    throw new ReadCeilingExceeded(c.lineEntity, c.maxLines, "a journal entry's reversal");
   return lines;
 }
 
@@ -294,7 +312,12 @@ function lineCents(line: EntityRecord): { d: bigint; c: bigint; fd: bigint; fc: 
  * `units × num / den`, rounded half away from zero to a whole number of `quantum` (the minor unit of
  * the currency the amount is in), exact for any magnitude a ledger holds. Non-negative inputs only.
  */
-function scaleCents(units: bigint, numerator: bigint, denominator: bigint, quantum: bigint): bigint {
+function scaleCents(
+  units: bigint,
+  numerator: bigint,
+  denominator: bigint,
+  quantum: bigint,
+): bigint {
   if (denominator === 0n) return 0n;
   const d = denominator * quantum;
   return ((units * numerator * 2n + d) / (2n * d)) * quantum;
@@ -411,7 +434,11 @@ function mirrorLines(
     // are re-derived from the scaled transaction amounts at that rate, balanced, so each stays a
     // rounding of its own product — scaling the source's functional legs and dumping the residual
     // on one line would leave that line further than a cent from `amount × rate`.
-    const converted = convertBalanced(shaped.map((s) => ({ d: s.d, c: s.c })), commonRate, functionalQuantum);
+    const converted = convertBalanced(
+      shaped.map((s) => ({ d: s.d, c: s.c })),
+      commonRate,
+      functionalQuantum,
+    );
     shaped.forEach((s, i) => {
       s.fd = converted[i]!.d;
       s.fc = converted[i]!.c;
@@ -422,7 +449,10 @@ function mirrorLines(
     shaped[creditAnchor]!.fc += fd - fc;
   }
   const money = unitsToNumber;
-  const kept = part === null ? shaped : shaped.filter((s) => s.d !== 0n || s.c !== 0n || s.fd !== 0n || s.fc !== 0n);
+  const kept =
+    part === null
+      ? shaped
+      : shaped.filter((s) => s.d !== 0n || s.c !== 0n || s.fd !== 0n || s.fc !== 0n);
   return kept.map((s) => {
     const out: EntityRecord = {};
     for (const [k, v] of Object.entries(s.line)) if (!LINE_COPY_SKIP.has(k)) out[k] = v;
@@ -479,7 +509,10 @@ async function reverseEntry(input: WriteEffectInput, o: ReverseEntryOptions): Pr
   const sourceId = String(o.source["id"]);
   const lines = await readEntryLines(input, sourceId, o);
   const debitCents = lines.reduce((a, l) => a + lineCents(l).d, 0n);
-  const part = o.partCents === null || o.partCents >= debitCents ? null : { cents: o.partCents, whole: debitCents };
+  const part =
+    o.partCents === null || o.partCents >= debitCents
+      ? null
+      : { cents: o.partCents, whole: debitCents };
   const mirrored = mirrorLines(
     lines,
     part,
@@ -506,7 +539,10 @@ async function reverseEntry(input: WriteEffectInput, o: ReverseEntryOptions): Pr
   const created = await createPostedEntry(input, o.entryEntity, header, o.periods);
   const newId = String(created["id"]);
   for (const line of mirrored) {
-    await input.store.create(input.tenantId, o.lineEntity, { ...line, [o.lineEntryRefField]: newId });
+    await input.store.create(input.tenantId, o.lineEntity, {
+      ...line,
+      [o.lineEntryRefField]: newId,
+    });
   }
   if (part === null) {
     await input.store.update(input.tenantId, o.entryEntity, sourceId, {
@@ -579,14 +615,27 @@ export function postingReversalEffect(config: PostingReversalConfig): WriteEffec
     if (input.after[c.stateField] !== c.toState) return;
     const docId = input.id;
     if (docId === null) return;
-    const docNumber = typeof input.after[c.numberField] === "string" ? (input.after[c.numberField] as string) : docId;
+    const docNumber =
+      typeof input.after[c.numberField] === "string"
+        ? (input.after[c.numberField] as string)
+        : docId;
     if (c.refuseWhileSettledBy !== undefined) {
       // One document's instalments, `paymentApplicationEffect`'s ceiling for the same read.
-      const settled = await readAppliedToDocument(input.store, input.tenantId, c.refuseWhileSettledBy, docId, {
-        ceiling: 10_000,
-      });
+      const settled = await readAppliedToDocument(
+        input.store,
+        input.tenantId,
+        c.refuseWhileSettledBy,
+        docId,
+        {
+          ceiling: 10_000,
+        },
+      );
       if (!settled.complete) {
-        throw new ReadCeilingExceeded("Payment", 10_000, "the payments applied to a document being voided");
+        throw new ReadCeilingExceeded(
+          "Payment",
+          10_000,
+          "the payments applied to a document being voided",
+        );
       }
       if (settled.applied !== 0) {
         throw new PostingRefused(
@@ -639,7 +688,10 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const origNumber = typeof original[c.numberField] === "string" ? (original[c.numberField] as string) : originalId;
+    const origNumber =
+      typeof original[c.numberField] === "string"
+        ? (original[c.numberField] as string)
+        : originalId;
 
     // A part-reversal whose source is itself reversed has nothing left to undo: the source was
     // either reversed whole by this entry (a full credit marks it `reversed`) or reversed net of it
@@ -719,7 +771,8 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
       { sort: [], filters: [{ field: c.lineEntryRefField, op: "eq", value: originalId }] },
       { ceiling: c.maxLines },
       (rows) => {
-        for (const line of rows) if (String(line[c.lineEntryRefField] ?? "") === originalId) sourceLines.push(line);
+        for (const line of rows)
+          if (String(line[c.lineEntryRefField] ?? "") === originalId) sourceLines.push(line);
       },
     );
     if (!outcome.complete) {
@@ -729,7 +782,11 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
     for (const pair of config.partialReversals ?? []) {
       if (!origNumber.endsWith(pair.sourceSuffix)) continue;
       const base = origNumber.slice(0, origNumber.length - pair.sourceSuffix.length);
-      const partial = await findEntryByNumber(input, c.entryEntity, `${base}${pair.reversalSuffix}`);
+      const partial = await findEntryByNumber(
+        input,
+        c.entryEntity,
+        `${base}${pair.reversalSuffix}`,
+      );
       if (partial === null || partial[c.stateField] !== c.postedState) continue;
       partialLines.push(
         ...(await readEntryLines(input, String(partial["id"]), {
@@ -739,7 +796,12 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
         })),
       );
     }
-    const amountFields = [c.debitField, c.creditField, c.functionalDebitField, c.functionalCreditField];
+    const amountFields = [
+      c.debitField,
+      c.creditField,
+      c.functionalDebitField,
+      c.functionalCreditField,
+    ];
     const dimensionKey = (line: EntityRecord): string =>
       JSON.stringify(
         Object.keys(line)
@@ -754,7 +816,11 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
       const tx = unitsOf(line[c.debitField]) - unitsOf(line[c.creditField]);
       const fn = unitsOf(line[c.functionalDebitField]) - unitsOf(line[c.functionalCreditField]);
       const was = standing.get(k);
-      standing.set(k, { line: was?.line ?? line, tx: (was?.tx ?? 0n) + sign * tx, fn: (was?.fn ?? 0n) + sign * fn });
+      standing.set(k, {
+        line: was?.line ?? line,
+        tx: (was?.tx ?? 0n) + sign * tx,
+        fn: (was?.fn ?? 0n) + sign * fn,
+      });
     };
     // With nothing partly reversed, every line is mirrored as it stands, one for one — two lines on
     // one account are two lines of the reversal, as they were of the entry. Only a partial reversal
@@ -785,11 +851,16 @@ export function journalReversalEffect(config: JournalReversalConfig = {}): Write
       reversed[c.creditField] = unitsToNumber(tx > 0n ? tx : 0n);
       // A line that stated no functional pair gets none: the guard reads an absent pair as "the
       // transaction amount is the functional one", and a stated zero would say otherwise.
-      if (line[c.functionalDebitField] !== undefined || line[c.functionalCreditField] !== undefined || fn !== 0n) {
+      if (
+        line[c.functionalDebitField] !== undefined ||
+        line[c.functionalCreditField] !== undefined ||
+        fn !== 0n
+      ) {
         reversed[c.functionalDebitField] = unitsToNumber(fn < 0n ? -fn : 0n);
         reversed[c.functionalCreditField] = unitsToNumber(fn > 0n ? fn : 0n);
       }
-      const desc = typeof line[c.descriptionField] === "string" ? (line[c.descriptionField] as string) : "";
+      const desc =
+        typeof line[c.descriptionField] === "string" ? (line[c.descriptionField] as string) : "";
       reversed[c.descriptionField] = `Reversal: ${desc}`.trim();
       reversed.created_at = nowIso;
       reversed.updated_at = nowIso;
@@ -910,7 +981,10 @@ export function invoiceVoidCreditNoteEffect(config: InvoiceCreditNoteConfig = {}
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const origNumber = typeof original[c.numberField] === "string" ? (original[c.numberField] as string) : originalId;
+    const origNumber =
+      typeof original[c.numberField] === "string"
+        ? (original[c.numberField] as string)
+        : originalId;
 
     const headerSkip = new Set([
       "id",
@@ -955,14 +1029,20 @@ export function invoiceVoidCreditNoteEffect(config: InvoiceCreditNoteConfig = {}
     if (isPartial) {
       // In the invoice's own minor unit: a KWD credit note is split to the fils, a JPY one to the yen.
       const docQuantum = quantumOfCurrency(original["currency"]);
-      const scaled = (units: bigint): bigint => scaleCents(units, amountUnits, totalUnits, docQuantum);
+      const scaled = (units: bigint): bigint =>
+        scaleCents(units, amountUnits, totalUnits, docQuantum);
       const originalSubtotal = moneyUnits(original[c.subtotalField]);
       partialSubtotal = originalSubtotal === null ? amountUnits : scaled(originalSubtotal);
       creditNote[c.totalField] = unitsToNumber(amountUnits);
       creditNote[c.subtotalField] = unitsToNumber(partialSubtotal);
       creditNote[c.taxTotalField] = unitsToNumber(amountUnits - partialSubtotal);
-      if (config.withholdingField !== undefined && moneyUnits(original[config.withholdingField]) !== null) {
-        creditNote[config.withholdingField] = unitsToNumber(scaled(unitsOf(original[config.withholdingField])));
+      if (
+        config.withholdingField !== undefined &&
+        moneyUnits(original[config.withholdingField]) !== null
+      ) {
+        creditNote[config.withholdingField] = unitsToNumber(
+          scaled(unitsOf(original[config.withholdingField])),
+        );
       }
       creditNote[c.notesField] = `Partial credit note for ${origNumber}`;
     } else {
@@ -1032,7 +1112,10 @@ export function invoiceVoidCreditNoteEffect(config: InvoiceCreditNoteConfig = {}
           for (const [k, v] of Object.entries(line)) {
             if (!lineSkip.has(k)) cnLine[k] = v;
           }
-          const desc = typeof line[c.descriptionField] === "string" ? (line[c.descriptionField] as string) : "";
+          const desc =
+            typeof line[c.descriptionField] === "string"
+              ? (line[c.descriptionField] as string)
+              : "";
           cnLine[c.descriptionField] = `Credit: ${desc}`.trim();
           cnLine.created_at = nowIso;
           cnLine.updated_at = nowIso;
@@ -1116,7 +1199,12 @@ export function creditNoteGlPostingEffect(config: CreditNoteGlConfig): WriteEffe
     const nowVoid = input.after[c.stateField] === c.voidState;
     if (!wasIssued || !nowVoid) return;
     if (input.before?.[c.documentTypeField] === c.creditNoteType) {
-      await voidCreditNote(input, { ...c, recognitionEntrySuffix: config.recognitionEntrySuffix, periods: config.periods, maxLines: config.maxLines });
+      await voidCreditNote(input, {
+        ...c,
+        recognitionEntrySuffix: config.recognitionEntrySuffix,
+        periods: config.periods,
+        maxLines: config.maxLines,
+      });
       return;
     }
 
@@ -1126,11 +1214,16 @@ export function creditNoteGlPostingEffect(config: CreditNoteGlConfig): WriteEffe
     const totalUnits = unitsOf(original[c.totalField]);
     const requestedUnits = moneyUnits(original[c.creditAmountField]);
     const amountUnits =
-      requestedUnits !== null && requestedUnits > 0n && requestedUnits < totalUnits ? requestedUnits : totalUnits;
+      requestedUnits !== null && requestedUnits > 0n && requestedUnits < totalUnits
+        ? requestedUnits
+        : totalUnits;
     if (amountUnits <= 0n) return;
 
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
-    const origNumber = typeof original[c.numberField] === "string" ? (original[c.numberField] as string) : originalId;
+    const origNumber =
+      typeof original[c.numberField] === "string"
+        ? (original[c.numberField] as string)
+        : originalId;
 
     // The credit reverses what recognition posted, line for line: revenue, each tax code's line,
     // withholding and the control account, in the proportion credited. The two-line pair this
@@ -1139,7 +1232,11 @@ export function creditNoteGlPostingEffect(config: CreditNoteGlConfig): WriteEffe
     // reversed at all: `{AR 0, revenue +10, tax_payable −10}`, an entry that balanced. Mirroring the
     // posted entry reuses recognition's own split rather than re-deriving it, so the two cannot
     // disagree about a rate, a code's account or a rounding.
-    const recognition = await findEntryByNumber(input, c.entryEntity, `${origNumber}${config.recognitionEntrySuffix}`);
+    const recognition = await findEntryByNumber(
+      input,
+      c.entryEntity,
+      `${origNumber}${config.recognitionEntrySuffix}`,
+    );
     if (recognition === null || recognition[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
     await reverseEntry(input, {
       entryEntity: c.entryEntity,
@@ -1192,7 +1289,11 @@ async function voidCreditNote(
   const cnId = input.id;
   if (cnId === null) return;
   const cnNumber = typeof cn[c.numberField] === "string" ? (cn[c.numberField] as string) : cnId;
-  const own = await findEntryByNumber(input, c.entryEntity, `${cnNumber}${c.recognitionEntrySuffix}`);
+  const own = await findEntryByNumber(
+    input,
+    c.entryEntity,
+    `${cnNumber}${c.recognitionEntrySuffix}`,
+  );
   if (own !== null) {
     if (own[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
@@ -1218,7 +1319,8 @@ async function voidCreditNote(
   const of = cn["credit_note_of"];
   if (typeof of !== "string" || of.length === 0) return;
   const invoice = await input.store.get(input.tenantId, c.invoiceEntity, of);
-  const invoiceNumber = typeof invoice?.[c.numberField] === "string" ? (invoice[c.numberField] as string) : of;
+  const invoiceNumber =
+    typeof invoice?.[c.numberField] === "string" ? (invoice[c.numberField] as string) : of;
   if ((await findEntryByNumber(input, c.entryEntity, `${invoiceNumber}-CN-GL`)) !== null) {
     throw new PostingRefused(
       409,
@@ -1282,7 +1384,9 @@ function convertedLines(
   conversion: PostingConversion,
 ): Record<string, unknown>[] {
   const kept = planned.filter((p) => p.units !== 0n);
-  const pairs = kept.map((p) => (p.side === "debit" ? { d: p.units, c: 0n } : { d: 0n, c: p.units }));
+  const pairs = kept.map((p) =>
+    p.side === "debit" ? { d: p.units, c: 0n } : { d: 0n, c: p.units },
+  );
   const functional = convertBalanced(pairs, conversion.rate, conversion.quantum);
   return kept.map((p, i) => ({
     ...base,
@@ -1397,7 +1501,9 @@ export async function postingFunctionalCurrency(
 ): Promise<string> {
   const ownCode = typeof own === "string" && own.length > 0 ? own.toUpperCase() : null;
   if (fx === undefined) return ownCode ?? FX_LOOKUP_DEFAULTS.functionalCurrency;
-  const declared = fx.resolveFunctionalCurrency ? await fx.resolveFunctionalCurrency(input.tenantId) : undefined;
+  const declared = fx.resolveFunctionalCurrency
+    ? await fx.resolveFunctionalCurrency(input.tenantId)
+    : undefined;
   return (declared ?? fx.functionalCurrency ?? FX_LOOKUP_DEFAULTS.functionalCurrency).toUpperCase();
 }
 
@@ -1421,7 +1527,9 @@ export async function resolvePostingConversion(
 ): Promise<PostingConversion> {
   if (fx === undefined) return identityConversion(currency);
   const c = { ...FX_LOOKUP_DEFAULTS, ...fx };
-  const declared = fx.resolveFunctionalCurrency ? await fx.resolveFunctionalCurrency(input.tenantId) : undefined;
+  const declared = fx.resolveFunctionalCurrency
+    ? await fx.resolveFunctionalCurrency(input.tenantId)
+    : undefined;
   const functional = (declared ?? c.functionalCurrency).toUpperCase();
   const own = (currency ?? functional).toUpperCase();
   if (own === functional) return identityConversion(own);
@@ -1434,7 +1542,8 @@ export async function resolvePostingConversion(
   const dateRaw = fx.dateField !== undefined ? record[fx.dateField] : undefined;
   const date = typeof dateRaw === "string" && dateRaw.length >= 10 ? dateRaw.slice(0, 10) : today;
   const functionalId = await resolveCurrencyId(input, c, functional);
-  const rate = functionalId === null ? null : await lookupPeriodEndRate(input, c, own, functionalId, date);
+  const rate =
+    functionalId === null ? null : await lookupPeriodEndRate(input, c, own, functionalId, date);
   if (rate !== null) return converting(rate);
   if (declared === undefined) return identityConversion(own);
   throw new PostingRefused(
@@ -1753,8 +1862,14 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     if (input.entity !== c.entity) return;
     if (!entersState(input, c.stateField, c.triggerState)) return;
     const contra =
-      c.contraDocumentType !== undefined && input.after[c.contraDocumentType.field] === c.contraDocumentType.value;
-    if (!contra && c.skipDocumentType !== undefined && input.after[c.skipDocumentType.field] === c.skipDocumentType.value) return;
+      c.contraDocumentType !== undefined &&
+      input.after[c.contraDocumentType.field] === c.contraDocumentType.value;
+    if (
+      !contra &&
+      c.skipDocumentType !== undefined &&
+      input.after[c.skipDocumentType.field] === c.skipDocumentType.value
+    )
+      return;
     // A contra document posts the mirror: the control account on the other side, and everything
     // that sits opposite it on recognition's control side.
     const controlSide: GlSide = contra ? flip(c.controlSide) : c.controlSide;
@@ -1770,7 +1885,8 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     if (totalUnits <= 0n) return;
     // The document's own currency, whose minor unit every figure below is rounded to (ADR-0528) — and
     // which its amounts must already be whole numbers of: a USD total of 10.005 is refused, not rounded.
-    const currency = typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string) : "USD";
+    const currency =
+      typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string) : "USD";
     requireWholeMinorUnits(`this ${c.entity}`, currency, {
       [c.totalField]: doc[c.totalField],
       [c.subtotalField]: doc[c.subtotalField],
@@ -1783,7 +1899,8 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
       subtotalUnits = totalUnits;
       taxUnits = 0n;
     }
-    const docNumber = typeof doc[c.numberField] === "string" ? (doc[c.numberField] as string) : docId;
+    const docNumber =
+      typeof doc[c.numberField] === "string" ? (doc[c.numberField] as string) : docId;
 
     // Line-level tax codes: when configured and the line-derived split reconciles to
     // the document total, post one tax line per TaxCode instead of one aggregate line.
@@ -1812,7 +1929,9 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
             const codeId = r[tc.taxCodeField];
             const taxCodeId = typeof codeId === "string" && codeId.length > 0 ? codeId : null;
             if (taxCodeId !== null) codeIds.add(taxCodeId);
-            requireWholeMinorUnits(`a line of this ${c.entity}`, currency, { [tc.netField]: r[tc.netField] });
+            requireWholeMinorUnits(`a line of this ${c.entity}`, currency, {
+              [tc.netField]: r[tc.netField],
+            });
             breakdownLines.push({
               net: num(r[tc.netField]),
               taxCodeId,
@@ -1835,7 +1954,8 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
         });
         if (determination.kind === "determined") {
           breakdownLines.splice(0, breakdownLines.length, ...determination.lines);
-          for (const line of determination.lines) if (line.taxCodeId !== null) codeIds.add(line.taxCodeId);
+          for (const line of determination.lines)
+            if (line.taxCodeId !== null) codeIds.add(line.taxCodeId);
         }
       }
       if (breakdownLines.length > 0) {
@@ -1854,12 +1974,16 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
         for (const id of codeIds) {
           const code = await input.store.get(input.tenantId, tc.codeEntity, id);
           if (code !== null) {
-            const label = typeof code[tc.codeLabelField] === "string" ? (code[tc.codeLabelField] as string) : id;
+            const label =
+              typeof code[tc.codeLabelField] === "string"
+                ? (code[tc.codeLabelField] as string)
+                : id;
             const acct = code[tc.codeAccountField];
             const juris = code[tc.codeJurisdictionField];
             // A determined rate is the jurisdiction's rule in force on the document's date, which is
             // the dated statement; the code's own rate is used only when nothing was determined.
-            const determined = determination.kind === "determined" ? determination.rates.get(id) : undefined;
+            const determined =
+              determination.kind === "determined" ? determination.rates.get(id) : undefined;
             rateByCode.set(id, {
               rate: determined !== undefined ? determined.rate : num(code[tc.codeRateField]),
               label,
@@ -1870,7 +1994,11 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
             });
           }
         }
-        const breakdown = computeLineTaxBreakdown(breakdownLines, rateByCode, currencyMinorUnits(currency));
+        const breakdown = computeLineTaxBreakdown(
+          breakdownLines,
+          rateByCode,
+          currencyMinorUnits(currency),
+        );
         // Accept the line-derived split only when its regular (non-withholding) tax
         // reconciles to the document total — withholding is a contra, not part of total.
         const netUnits = moneyUnits(breakdown.netTotal) ?? 0n;
@@ -1883,7 +2011,10 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
           // Before anything is written: a self-assessed pair credited to the same account it debits
           // would post nothing a reader could see, so a config that names no liability account for it
           // refuses here rather than after the entry exists.
-          if (breakdown.selfAssessedTotal > 0 && tc.determination?.selfAssessedAccountRef === undefined) {
+          if (
+            breakdown.selfAssessedTotal > 0 &&
+            tc.determination?.selfAssessedAccountRef === undefined
+          ) {
             throw new PostingRefused(
               409,
               "tax_reverse_charge_unposted",
@@ -1921,9 +2052,18 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
     // Before anything is written: a refusal for a missing rate must leave nothing behind.
-    const rate = await resolvePostingConversion(input, config.fx, doc, currency, today, `this ${c.entity}`);
+    const rate = await resolvePostingConversion(
+      input,
+      config.fx,
+      doc,
+      currency,
+      today,
+      `this ${c.entity}`,
+    );
 
-    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
     const controlAccount = (await resolveAccountId(input, c, codes.control)) ?? c.controlAccountRef;
     const netAccount = (await resolveAccountId(input, c, codes.net)) ?? c.netAccountRef;
     const taxAccount = (await resolveAccountId(input, c, codes.tax)) ?? c.taxAccountRef;
@@ -1932,7 +2072,12 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     // less), so the control line is the total net of withholding; the withheld amount goes
     // to the WHT account on the *same* side as the control.
     const planned: PlannedLine[] = [
-      { account: controlAccount, description: c.controlDescription, side: controlSide, units: totalUnits - withholdingUnits },
+      {
+        account: controlAccount,
+        description: c.controlDescription,
+        side: controlSide,
+        units: totalUnits - withholdingUnits,
+      },
       { account: netAccount, description: c.netDescription, side: opposite, units: subtotalUnits },
     ];
     const taxLinesConfig = config.taxLines;
@@ -1962,8 +2107,12 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
           // per-jurisdiction map (it names output/input tax accounts) nor the document's tax account
           // is consulted: the code's own account, else the withholding default.
           withholdingAccount ??=
-            (await resolveAccountId(input, c, codes.withholding)) ?? taxLinesConfig.withholdingAccountRef;
-          const own = group.accountCode !== null && group.accountCode.length > 0 ? await resolveCode(group.accountCode) : null;
+            (await resolveAccountId(input, c, codes.withholding)) ??
+            taxLinesConfig.withholdingAccountRef;
+          const own =
+            group.accountCode !== null && group.accountCode.length > 0
+              ? await resolveCode(group.accountCode)
+              : null;
           planned.push({
             account: own ?? withholdingAccount,
             description: withholdingLineDescription(group.label),
@@ -1973,9 +2122,12 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
           continue;
         }
         const accountCode =
-          group.accountCode ?? (group.jurisdiction !== null ? jurisdictionAccounts[group.jurisdiction] : undefined);
+          group.accountCode ??
+          (group.jurisdiction !== null ? jurisdictionAccounts[group.jurisdiction] : undefined);
         const account =
-          accountCode !== undefined && accountCode.length > 0 ? ((await resolveCode(accountCode)) ?? taxAccount) : taxAccount;
+          accountCode !== undefined && accountCode.length > 0
+            ? ((await resolveCode(accountCode)) ?? taxAccount)
+            : taxAccount;
         if (group.selfAssessed) {
           // Reverse charge: the buyer accounts for the tax the seller did not charge, as input tax on
           // the expense side and an equal output-tax liability on the control side. The pair nets to
@@ -1985,9 +2137,16 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
               ? await determinationConfig.resolveSelfAssessedAccountCode(input.tenantId)
               : undefined;
             selfAssessedAccount =
-              (await resolveAccountId(input, c, code)) ?? determinationConfig?.selfAssessedAccountRef ?? taxAccount;
+              (await resolveAccountId(input, c, code)) ??
+              determinationConfig?.selfAssessedAccountRef ??
+              taxAccount;
           }
-          planned.push({ account, description: `${c.taxDescription} (${group.label})`, side: opposite, units: groupUnits });
+          planned.push({
+            account,
+            description: `${c.taxDescription} (${group.label})`,
+            side: opposite,
+            units: groupUnits,
+          });
           planned.push({
             account: selfAssessedAccount,
             description: `Self-assessed tax payable (${group.label})`,
@@ -1996,23 +2155,43 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
           });
           continue;
         }
-        planned.push({ account, description: `${c.taxDescription} (${group.label})`, side: opposite, units: groupUnits });
+        planned.push({
+          account,
+          description: `${c.taxDescription} (${group.label})`,
+          side: opposite,
+          units: groupUnits,
+        });
       }
     } else if (taxUnits > 0n) {
-      planned.push({ account: taxAccount, description: c.taxDescription, side: opposite, units: taxUnits });
+      planned.push({
+        account: taxAccount,
+        description: c.taxDescription,
+        side: opposite,
+        units: taxUnits,
+      });
     }
 
-    const entry = await createPostedEntry(input, c.entryEntity, {
-      entry_number: `${docNumber}${c.entrySuffix}`,
-      entry_date: today,
-      source: c.sourceValue,
-      state: "posted",
-      memo: contra ? `Credit note GL posting for ${docNumber}` : `GL posting for ${docNumber}`,
-      posted_at: nowIso,
+    const entry = await createPostedEntry(
+      input,
+      c.entryEntity,
+      {
+        entry_number: `${docNumber}${c.entrySuffix}`,
+        entry_date: today,
+        source: c.sourceValue,
+        state: "posted",
+        memo: contra ? `Credit note GL posting for ${docNumber}` : `GL posting for ${docNumber}`,
+        posted_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      },
+      config.periods,
+    );
+    const base = {
+      journal_entry_id: String(entry["id"]),
+      currency,
       created_at: nowIso,
       updated_at: nowIso,
-    }, config.periods);
-    const base = { journal_entry_id: String(entry["id"]), currency, created_at: nowIso, updated_at: nowIso };
+    };
     for (const line of convertedLines(base, planned, rate)) {
       await input.store.create(input.tenantId, c.lineEntity, line);
     }
@@ -2027,7 +2206,9 @@ export function recognitionGlPostingEffect(config: RecognitionGlConfig): WriteEf
     if (
       stampField !== undefined &&
       (withholdingUnits > 0n ||
-        (storedStamp !== undefined && storedStamp !== null && moneyUnits(storedStamp) !== withholdingUnits))
+        (storedStamp !== undefined &&
+          storedStamp !== null &&
+          moneyUnits(storedStamp) !== withholdingUnits))
     ) {
       await input.store.update(input.tenantId, c.entity, docId, {
         [stampField]: unitsToNumber(withholdingUnits),
@@ -2065,9 +2246,14 @@ export interface PaymentSettlementGlConfig {
   readonly entrySuffix?: string;
   readonly ledgerAccountEntity?: string;
   readonly accountCodeField?: string;
-  readonly resolveAccountCodes?: (
-    tenantId: string,
-  ) => Promise<{ cash?: string; ar?: string; ap?: string; fx?: string; bankCharges?: string; expense?: string }>;
+  readonly resolveAccountCodes?: (tenantId: string) => Promise<{
+    cash?: string;
+    ar?: string;
+    ap?: string;
+    fx?: string;
+    bankCharges?: string;
+    expense?: string;
+  }>;
   readonly cashAccountRef?: string;
   readonly arAccountRef?: string;
   readonly apAccountRef?: string;
@@ -2197,7 +2383,9 @@ export function entersState(input: WriteEffectInput, stateField: string, state: 
  * entry stays balanced — realized FX on settlement. Account codes resolve to real
  * `LedgerAccount` ids; runs inside the completion transaction.
  */
-export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConfig = {}): WriteEffect {
+export function paymentSettlementGlPostingEffect(
+  config: PaymentSettlementGlConfig = {},
+): WriteEffect {
   const c = { ...SETTLEMENT_FALLBACKS, ...config };
   return async (input) => {
     if (input.entity !== c.paymentEntity) return;
@@ -2217,7 +2405,8 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     // completion; a stored row that got past it is refused here rather than posted as a negative
     // charge or a negative receipt.
     const feeRaw = pay[c.feeAmountField];
-    const feeUnits = feeRaw === undefined || feeRaw === null || feeRaw === "" ? 0n : moneyUnits(feeRaw);
+    const feeUnits =
+      feeRaw === undefined || feeRaw === null || feeRaw === "" ? 0n : moneyUnits(feeRaw);
     if (feeUnits === null || feeUnits < 0n || (inbound && feeUnits >= amountUnits)) {
       throw new PostingRefused(
         422,
@@ -2230,8 +2419,10 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const payNumber = typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
-    const currency = typeof pay[c.currencyField] === "string" ? (pay[c.currencyField] as string) : "USD";
+    const payNumber =
+      typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
+    const currency =
+      typeof pay[c.currencyField] === "string" ? (pay[c.currencyField] as string) : "USD";
 
     // Two rates, both resolved before anything is written. The control account is cleared at the
     // rate its document was **booked** at, because that is what the ledger carries it at — clearing
@@ -2244,14 +2435,20 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
     const functionalCurrency = await postingFunctionalCurrency(input, config.fx, currency);
     // A posting at rate 1 copies its amounts, so they are in the payment's currency whatever the
     // tenant declared; only a converted figure is in the functional one.
-    requireWholeMinorUnits("this payment", currency, { [c.amountField]: pay[c.amountField], [c.feeAmountField]: feeRaw });
+    requireWholeMinorUnits("this payment", currency, {
+      [c.amountField]: pay[c.amountField],
+      [c.feeAmountField]: feeRaw,
+    });
     const cashUnitsStated = moneyUnits(pay[c.cashAmountField]);
     if (cashUnitsStated !== null) {
-      requireWholeMinorUnits("this payment", functionalCurrency, { [c.cashAmountField]: pay[c.cashAmountField] });
+      requireWholeMinorUnits("this payment", functionalCurrency, {
+        [c.cashAmountField]: pay[c.cashAmountField],
+      });
     }
-    const cashRate = cashUnitsStated === null
-      ? await resolvePostingConversion(input, config.fx, pay, currency, today, "this payment")
-      : null;
+    const cashRate =
+      cashUnitsStated === null
+        ? await resolvePostingConversion(input, config.fx, pay, currency, today, "this payment")
+        : null;
     let controlRate = cashRate ?? identityConversion(currency);
     let settled: Awaited<ReturnType<typeof settledDocumentRate>> = null;
     if (config.fx !== undefined) {
@@ -2261,16 +2458,25 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
           ? identityConversion(currency)
           : { rate: settled.rate, quantum: quantumOfCurrency(functionalCurrency) };
       } else if (cashRate === null) {
-        controlRate = await resolvePostingConversion(input, config.fx, pay, currency, today, "this payment");
+        controlRate = await resolvePostingConversion(
+          input,
+          config.fx,
+          pay,
+          currency,
+          today,
+          "this payment",
+        );
       }
     }
     // What every functional figure of this entry is rounded to: the functional currency's minor unit
     // when anything converts, else the payment's own (the amounts are copied and nothing rounds).
-    const fq = cashUnitsStated !== null || !isRateOne(controlRate.rate)
-      ? quantumOfCurrency(functionalCurrency)
-      : quantumOfCurrency(currency);
+    const fq =
+      cashUnitsStated !== null || !isRateOne(controlRate.rate)
+        ? quantumOfCurrency(functionalCurrency)
+        : quantumOfCurrency(currency);
     const cashConversion = cashRate ?? identityConversion(currency);
-    const cashFunctional = cashUnitsStated ?? convertUnits(cashUnits, cashConversion.rate, cashConversion.quantum);
+    const cashFunctional =
+      cashUnitsStated ?? convertUnits(cashUnits, cashConversion.rate, cashConversion.quantum);
     // The fee moved at the cash's rate: today's, or the one `cash_amount` implies for the net cash.
     const feeFunctional =
       feeUnits === 0n
@@ -2283,7 +2489,9 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
         ? await clearedAtBookingRate(input, settled, amountUnits, controlRate.quantum)
         : convertUnits(amountUnits, controlRate.rate, controlRate.quantum);
 
-    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
     const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
@@ -2296,17 +2504,27 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
           (await resolveAccountId(input, c, codes.expense)) ??
           c.bankChargesAccountRef);
 
-    const entry = await createPostedEntry(input, c.entryEntity, {
-      entry_number: `${payNumber}${c.entrySuffix}`,
-      entry_date: today,
-      source: "payment",
-      state: "posted",
-      memo: `Settlement GL posting for ${payNumber}`,
-      posted_at: nowIso,
+    const entry = await createPostedEntry(
+      input,
+      c.entryEntity,
+      {
+        entry_number: `${payNumber}${c.entrySuffix}`,
+        entry_date: today,
+        source: "payment",
+        state: "posted",
+        memo: `Settlement GL posting for ${payNumber}`,
+        posted_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      },
+      config.periods,
+    );
+    const base = {
+      journal_entry_id: String(entry["id"]),
+      currency,
       created_at: nowIso,
       updated_at: nowIso,
-    }, config.periods);
-    const base = { journal_entry_id: String(entry["id"]), currency, created_at: nowIso, updated_at: nowIso };
+    };
     const money = unitsToNumber;
     // One line of `units` in the payment's currency, its functional value stated and its rate the
     // exact quotient — so `functional = units × rate` holds for it by construction.
@@ -2333,20 +2551,34 @@ export function paymentSettlementGlPostingEffect(config: PaymentSettlementGlConf
       for (const p of splitPlacement(placement, cashFunctional, fq)) {
         lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "debit", p.units, p.functional));
       }
-      if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
-      lines.push(line(arAccount, "Settlement — accounts receivable", "credit", amountUnits, controlFunctional));
+      if (feeAccount !== null)
+        lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
+      lines.push(
+        line(
+          arAccount,
+          "Settlement — accounts receivable",
+          "credit",
+          amountUnits,
+          controlFunctional,
+        ),
+      );
       // more received than AR carried → FX gain (credit); less → FX loss (debit)
-      if (fxDiff !== 0n) lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", -fxDiff));
+      if (fxDiff !== 0n)
+        lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", -fxDiff));
     } else {
       // Positive when more base currency left than AP carried plus the bank's charge.
       const fxDiff = cashFunctional - controlFunctional - feeFunctional;
-      lines.push(line(apAccount, "Settlement — accounts payable", "debit", amountUnits, controlFunctional));
-      if (feeAccount !== null) lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
+      lines.push(
+        line(apAccount, "Settlement — accounts payable", "debit", amountUnits, controlFunctional),
+      );
+      if (feeAccount !== null)
+        lines.push(line(feeAccount, "Settlement — bank charges", "debit", feeUnits, feeFunctional));
       for (const p of splitPlacement(placement, cashFunctional, fq)) {
         lines.push(line(p.account, SETTLEMENT_CASH_DESCRIPTION, "credit", p.units, p.functional));
       }
       // more paid than AP carried → FX loss (debit); less → FX gain (credit)
-      if (fxDiff !== 0n) lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", fxDiff));
+      if (fxDiff !== 0n)
+        lines.push(functionalOnlyLine(base, fxAccount, "Realized FX gain/loss", fxDiff));
     }
     for (const l of lines) await input.store.create(input.tenantId, c.lineEntity, l);
   };
@@ -2363,13 +2595,19 @@ const BANK_LINK_ENTRY_LIMIT = 100;
 
 /** The `n`th cash-move entry of a payment: `PAY-1-BANK`, then `PAY-1-BANK-2`, `PAY-1-BANK-3`. */
 export function bankLinkEntryNumber(payNumber: string, n: number): string {
-  return n === 1 ? `${payNumber}${BANK_LINK_ENTRY_SUFFIX}` : `${payNumber}${BANK_LINK_ENTRY_SUFFIX}-${n.toString()}`;
+  return n === 1
+    ? `${payNumber}${BANK_LINK_ENTRY_SUFFIX}`
+    : `${payNumber}${BANK_LINK_ENTRY_SUFFIX}-${n.toString()}`;
 }
 
 type PlacementConfig = Required<
   Pick<
     PaymentSettlementGlConfig,
-    "paymentBankLineField" | "bankLineEntity" | "bankLineAccountField" | "bankAccountEntity" | "bankAccountLedgerField"
+    | "paymentBankLineField"
+    | "bankLineEntity"
+    | "bankLineAccountField"
+    | "bankAccountEntity"
+    | "bankAccountLedgerField"
   >
 > & { readonly ledgerAccountEntity: string; readonly shareEntity?: string };
 
@@ -2406,13 +2644,22 @@ async function desiredCashPlacement(
         for (const r of page) if (r[PAYMENT_BANK_LINE_PAYMENT_FIELD] === payId) shares.push(r);
       },
     );
-    if (!outcome.complete) throw new ReadCeilingExceeded(c.shareEntity, 1_000, "the bank line shares of a payment being posted");
+    if (!outcome.complete)
+      throw new ReadCeilingExceeded(
+        c.shareEntity,
+        1_000,
+        "the bank line shares of a payment being posted",
+      );
     shares.sort((a, b) => String(a["id"]).localeCompare(String(b["id"])));
     for (const sh of shares) {
       const units = shareCents(sh) ?? 0n;
       if (units <= 0n) continue;
       shared += units;
-      parts.push({ account: (await bankLedgerAccountOfLine(input, c, sh[c.paymentBankLineField])) ?? defaultCash, units });
+      parts.push({
+        account:
+          (await bankLedgerAccountOfLine(input, c, sh[c.paymentBankLineField])) ?? defaultCash,
+        units,
+      });
     }
   }
   if (shared > cashUnits) {
@@ -2424,7 +2671,8 @@ async function desiredCashPlacement(
   }
   if (cashUnits - shared > 0n) {
     parts.push({
-      account: (await bankLedgerAccountOfLine(input, c, pay[c.paymentBankLineField])) ?? defaultCash,
+      account:
+        (await bankLedgerAccountOfLine(input, c, pay[c.paymentBankLineField])) ?? defaultCash,
       units: cashUnits - shared,
     });
   }
@@ -2446,7 +2694,10 @@ function splitPlacement(
   if (total === 0n) return [];
   // Each part truncated to a whole minor unit of the functional currency, so the residual handed to
   // the largest part is whole minor units too and every part is an amount that currency can carry.
-  const out = placement.map((p) => ({ ...p, functional: ((functional * p.units) / (total * quantum)) * quantum }));
+  const out = placement.map((p) => ({
+    ...p,
+    functional: ((functional * p.units) / (total * quantum)) * quantum,
+  }));
   const residual = functional - out.reduce((a, p) => a + p.functional, 0n);
   let largest = 0;
   out.forEach((p, i) => {
@@ -2481,25 +2732,56 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
     if (input.entity === c.paymentEntity && input.operation === "update") {
       const before = input.before;
       if (before === null) return;
-      if (before[c.stateField] !== c.completedState || input.after[c.stateField] !== c.completedState) return;
+      if (
+        before[c.stateField] !== c.completedState ||
+        input.after[c.stateField] !== c.completedState
+      )
+        return;
       const was = before[c.paymentBankLineField];
       const now = input.after[c.paymentBankLineField];
-      if ((typeof was === "string" && was.length > 0) || typeof now !== "string" || now.length === 0) return;
+      if (
+        (typeof was === "string" && was.length > 0) ||
+        typeof now !== "string" ||
+        now.length === 0
+      )
+        return;
       payId = input.id;
-    } else if (c.shareEntity !== undefined && input.entity === c.shareEntity && input.operation === "create") {
+    } else if (
+      c.shareEntity !== undefined &&
+      input.entity === c.shareEntity &&
+      input.operation === "create"
+    ) {
       const ref = input.after[PAYMENT_BANK_LINE_PAYMENT_FIELD];
       payId = typeof ref === "string" && ref.length > 0 ? ref : null;
     } else {
       return;
     }
     if (payId === null) return;
-    const pay = input.entity === c.paymentEntity ? input.after : await input.store.get(input.tenantId, c.paymentEntity, payId);
+    const pay =
+      input.entity === c.paymentEntity
+        ? input.after
+        : await input.store.get(input.tenantId, c.paymentEntity, payId);
     if (pay === null || pay[c.stateField] !== c.completedState) return;
-    if (input.entity !== c.paymentEntity) actorSource = { ...input.after, ...(input.after["updated_by"] === undefined ? { updated_by: input.after["created_by"] } : {}) };
-    const payNumber = typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
-    const settlement = await findEntryByNumber(input, c.entryEntity, `${payNumber}${c.entrySuffix}`);
+    if (input.entity !== c.paymentEntity)
+      actorSource = {
+        ...input.after,
+        ...(input.after["updated_by"] === undefined
+          ? { updated_by: input.after["created_by"] }
+          : {}),
+      };
+    const payNumber =
+      typeof pay[c.numberField] === "string" ? (pay[c.numberField] as string) : payId;
+    const settlement = await findEntryByNumber(
+      input,
+      c.entryEntity,
+      `${payNumber}${c.entrySuffix}`,
+    );
     if (settlement === null || settlement[DEFAULTS.stateField] !== DEFAULTS.postedState) return;
-    const shape = { lineEntity: c.lineEntity, lineEntryRefField: DEFAULTS.lineEntryRefField, maxLines: DEFAULTS.maxLines };
+    const shape = {
+      lineEntity: c.lineEntity,
+      lineEntryRefField: DEFAULTS.lineEntryRefField,
+      maxLines: DEFAULTS.maxLines,
+    };
 
     // Where the cash is now: the settlement's cash lines and every earlier move, signed debit − credit.
     const current = new Map<string, { units: bigint; functional: bigint }>();
@@ -2508,7 +2790,8 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
       const was = current.get(account) ?? { units: 0n, functional: 0n };
       current.set(account, {
         units: was.units + unitsOf(l["debit"]) - unitsOf(l["credit"]),
-        functional: was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
+        functional:
+          was.functional + unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]),
       });
     };
     for (const l of await readEntryLines(input, String(settlement["id"]), shape)) {
@@ -2516,12 +2799,20 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
     }
     let next = 1;
     for (; next <= BANK_LINK_ENTRY_LIMIT; next++) {
-      const moved = await findEntryByNumber(input, c.entryEntity, bankLinkEntryNumber(payNumber, next));
+      const moved = await findEntryByNumber(
+        input,
+        c.entryEntity,
+        bankLinkEntryNumber(payNumber, next),
+      );
       if (moved === null) break;
       for (const l of await readEntryLines(input, String(moved["id"]), shape)) add(l);
     }
     if (next > BANK_LINK_ENTRY_LIMIT) {
-      throw new PostingRefused(409, "settlement_cash_unidentified", `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`);
+      throw new PostingRefused(
+        409,
+        "settlement_cash_unidentified",
+        `payment ${payNumber} already carries ${BANK_LINK_ENTRY_LIMIT.toString()} cash moves`,
+      );
     }
     let units = 0n;
     let functional = 0n;
@@ -2539,25 +2830,37 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
       );
     }
     // The same default the settlement resolved: the tenant's cash account.
-    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
     const defaultCash = (await resolveAccountId(input, c, codes.cash)) ?? c.cashAccountRef;
     const placement = await desiredCashPlacement(input, c, pay, payId, cashUnits, defaultCash);
     const desired = new Map<string, { units: bigint; functional: bigint }>();
     // The cash was posted at rate 1 (its functional figures are its own) or converted into the
     // functional currency; either way the split is rounded to the minor unit those figures are in.
     const payCurrency = pay[c.currencyField];
-    const fq = units === functional
-      ? quantumOfCurrency(payCurrency)
-      : await postingFunctionalQuantum(input, config.fx, payCurrency);
+    const fq =
+      units === functional
+        ? quantumOfCurrency(payCurrency)
+        : await postingFunctionalQuantum(input, config.fx, payCurrency);
     for (const p of splitPlacement(placement, inbound ? functional : -functional, fq)) {
-      desired.set(p.account, inbound ? { units: p.units, functional: p.functional } : { units: -p.units, functional: -p.functional });
+      desired.set(
+        p.account,
+        inbound
+          ? { units: p.units, functional: p.functional }
+          : { units: -p.units, functional: -p.functional },
+      );
     }
     const accounts = [...new Set([...current.keys(), ...desired.keys()])];
     const diffs = accounts
       .map((account) => {
         const cur = current.get(account) ?? { units: 0n, functional: 0n };
         const want = desired.get(account) ?? { units: 0n, functional: 0n };
-        return { account, units: want.units - cur.units, functional: want.functional - cur.functional };
+        return {
+          account,
+          units: want.units - cur.units,
+          functional: want.functional - cur.functional,
+        };
       })
       .filter((d) => d.units !== 0n || d.functional !== 0n);
     if (diffs.length === 0) return;
@@ -2588,7 +2891,10 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
       await input.store.create(input.tenantId, c.lineEntity, {
         journal_entry_id: String(entry["id"]),
         ledger_account_id: d.account,
-        description: d.units > 0n || (d.units === 0n && d.functional > 0n) ? "Bank link — cash in" : "Bank link — cash out",
+        description:
+          d.units > 0n || (d.units === 0n && d.functional > 0n)
+            ? "Bank link — cash in"
+            : "Bank link — cash out",
         currency,
         fx_rate: u === 0n || f === u ? 1 : quotientRate(f, u),
         debit: unitsToNumber(d.units > 0n ? d.units : 0n),
@@ -2604,15 +2910,24 @@ export function bankCashPlacementEffect(config: BankCashPlacementConfig = {}): W
 }
 
 /** When a payment is refunded, reverses every cash move its bank lines caused, beside the settlement's own reversal. */
-export function bankCashPlacementReversalEffect(config: PaymentSettlementGlConfig = {}): WriteEffect {
+export function bankCashPlacementReversalEffect(
+  config: PaymentSettlementGlConfig = {},
+): WriteEffect {
   const c = { ...SETTLEMENT_FALLBACKS, ...config };
   return async (input) => {
     if (input.entity !== c.paymentEntity) return;
     if (input.operation !== "update" && input.operation !== "transition") return;
-    if (input.before?.[c.stateField] !== c.completedState || input.after[c.stateField] !== "refunded") return;
+    if (
+      input.before?.[c.stateField] !== c.completedState ||
+      input.after[c.stateField] !== "refunded"
+    )
+      return;
     const payId = input.id;
     if (payId === null) return;
-    const payNumber = typeof input.after[c.numberField] === "string" ? (input.after[c.numberField] as string) : payId;
+    const payNumber =
+      typeof input.after[c.numberField] === "string"
+        ? (input.after[c.numberField] as string)
+        : payId;
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
     for (let n = 1; n <= BANK_LINK_ENTRY_LIMIT; n++) {
       const number = bankLinkEntryNumber(payNumber, n);
@@ -2661,7 +2976,9 @@ async function bankLedgerAccountOfLine(
   if (typeof ledgerId !== "string" || ledgerId.length === 0) return null;
   const account = await input.store.get(input.tenantId, c.ledgerAccountEntity, ledgerId);
   const why =
-    account === null ? `the ledger account the bank account names does not exist` : cashLedgerAccountUnusable(account);
+    account === null
+      ? `the ledger account the bank account names does not exist`
+      : cashLedgerAccountUnusable(account);
   if (why !== null) {
     throw new PostingRefused(
       409,
@@ -2699,7 +3016,11 @@ async function settledDocumentRate(
   pay: EntityRecord,
   currency: string,
   direction: PaymentDirection,
-): Promise<{ readonly rate: ExactDecimal; readonly spec: PaymentSettlementSpec; readonly documentId: string } | null> {
+): Promise<{
+  readonly rate: ExactDecimal;
+  readonly spec: PaymentSettlementSpec;
+  readonly documentId: string;
+} | null> {
   const bookingField = config.fx?.bookingRateField;
   if (bookingField === undefined) return null;
   for (const doc of config.settledDocuments ?? []) {
@@ -2708,11 +3029,16 @@ async function settledDocumentRate(
     if (!paymentNamesDocument(ref)) continue;
     const settled = await input.store.get(input.tenantId, doc.entity, ref);
     if (settled === null) continue;
-    const docCurrency = typeof settled["currency"] === "string" ? (settled["currency"] as string) : null;
+    const docCurrency =
+      typeof settled["currency"] === "string" ? (settled["currency"] as string) : null;
     if (docCurrency !== null && docCurrency.toUpperCase() !== currency.toUpperCase()) continue;
     const stamped = positiveRate(settled[bookingField]);
     if (stamped !== null) {
-      return { rate: stamped, spec: { refField: doc.refField, settledBy: doc.settledBy }, documentId: ref };
+      return {
+        rate: stamped,
+        spec: { refField: doc.refField, settledBy: doc.settledBy },
+        documentId: ref,
+      };
     }
   }
   return null;
@@ -2735,15 +3061,29 @@ async function settledDocumentRate(
  */
 async function clearedAtBookingRate(
   input: WriteEffectInput,
-  settled: { readonly rate: ExactDecimal; readonly spec: PaymentSettlementSpec; readonly documentId: string },
+  settled: {
+    readonly rate: ExactDecimal;
+    readonly spec: PaymentSettlementSpec;
+    readonly documentId: string;
+  },
   amountUnits: bigint,
   quantum: bigint,
 ): Promise<bigint> {
-  const read = await readAppliedToDocument(input.store, input.tenantId, settled.spec, settled.documentId, {
-    ceiling: 10_000,
-  });
+  const read = await readAppliedToDocument(
+    input.store,
+    input.tenantId,
+    settled.spec,
+    settled.documentId,
+    {
+      ceiling: 10_000,
+    },
+  );
   if (!read.complete) {
-    throw new ReadCeilingExceeded("Payment", 10_000, "the payments applied to a document being settled");
+    throw new ReadCeilingExceeded(
+      "Payment",
+      10_000,
+      "the payments applied to a document being settled",
+    );
   }
   // This payment is already `completed` in the store, so the read includes it.
   const through = moneyUnits(read.applied) ?? 0n;
@@ -2827,12 +3167,17 @@ export function paymentApplicationEffect(config: PaymentApplicationConfig): Writ
   // Both or neither: an `overdueState` with no due date to compare would be ignored in silence, and
   // a refund would go on re-opening a past-due document as not yet due under a config that says not.
   if ((config.overdueState === undefined) !== (config.dueDateField === undefined)) {
-    throw new Error("paymentApplicationEffect: overdueState and dueDateField are configured together or not at all");
+    throw new Error(
+      "paymentApplicationEffect: overdueState and dueDateField are configured together or not at all",
+    );
   }
   return async (input) => {
     if (input.entity !== c.paymentEntity) return;
     if (c.refundedState !== undefined && c.reopenState !== undefined) {
-      if (input.before?.[c.stateField] === c.completedState && input.after[c.stateField] === c.refundedState) {
+      if (
+        input.before?.[c.stateField] === c.completedState &&
+        input.after[c.stateField] === c.refundedState
+      ) {
         await reopenUncovered(input, c, c.reopenState);
         return;
       }
@@ -2850,7 +3195,10 @@ export function paymentApplicationEffect(config: PaymentApplicationConfig): Writ
     if (doc === null) return;
     const docState = doc[c.documentStateField];
     if (docState === c.paidState) return; // already settled
-    if (c.settleableStates !== undefined && (typeof docState !== "string" || !c.settleableStates.includes(docState))) {
+    if (
+      c.settleableStates !== undefined &&
+      (typeof docState !== "string" || !c.settleableStates.includes(docState))
+    ) {
       return;
     }
     const total = amountOwed(doc, c.documentTotalField, c.withholdingField);
@@ -2863,15 +3211,25 @@ export function paymentApplicationEffect(config: PaymentApplicationConfig): Writ
     // row count nothing, which is what the posting clears for it). Only payments of this document's
     // `settledBy` direction count. The `eq` filter on the reference is the shape that keeps this one
     // index lookup rather than a tenant-wide drain.
-    const read = await readAppliedToDocument(input.store, input.tenantId, { refField: c.refField, settledBy: c.settledBy }, docId, {
-      paymentEntity: c.paymentEntity,
-      stateField: c.stateField,
-      completedState: c.completedState,
-      amountField: c.amountField,
-      ceiling: c.maxPayments,
-    });
+    const read = await readAppliedToDocument(
+      input.store,
+      input.tenantId,
+      { refField: c.refField, settledBy: c.settledBy },
+      docId,
+      {
+        paymentEntity: c.paymentEntity,
+        stateField: c.stateField,
+        completedState: c.completedState,
+        amountField: c.amountField,
+        ceiling: c.maxPayments,
+      },
+    );
     if (!read.complete) {
-      throw new ReadCeilingExceeded(c.paymentEntity, c.maxPayments, "the amount applied to a document");
+      throw new ReadCeilingExceeded(
+        c.paymentEntity,
+        c.maxPayments,
+        "the amount applied to a document",
+      );
     }
     // `settlementIsCovered` rather than the comparison written out, so this effect and
     // `settlementCoverageGuard` cannot come to disagree about whether a document is covered —
@@ -2899,7 +3257,9 @@ export function paymentApplicationEffect(config: PaymentApplicationConfig): Writ
  */
 function actedBy(trigger: EntityRecord): EntityRecord {
   const actor = attributedToTrigger(trigger);
-  return Object.prototype.hasOwnProperty.call(actor, "updated_by") ? { updated_by: actor["updated_by"] ?? null } : {};
+  return Object.prototype.hasOwnProperty.call(actor, "updated_by")
+    ? { updated_by: actor["updated_by"] ?? null }
+    : {};
 }
 
 /**
@@ -2910,7 +3270,11 @@ function actedBy(trigger: EntityRecord): EntityRecord {
 export function reopenStateFor(
   doc: EntityRecord,
   today: string,
-  c: { readonly reopenState: string; readonly overdueState?: string; readonly dueDateField?: string },
+  c: {
+    readonly reopenState: string;
+    readonly overdueState?: string;
+    readonly dueDateField?: string;
+  },
 ): string {
   if (c.overdueState === undefined || c.dueDateField === undefined) return c.reopenState;
   const raw = doc[c.dueDateField];
@@ -2962,15 +3326,25 @@ async function reopenUncovered(
   const doc = await input.store.getLocked(input.tenantId, c.documentEntity, docId, "exclusive");
   if (doc === null || doc[c.documentStateField] !== c.paidState) return;
   const owed = amountOwed(doc, c.documentTotalField, c.withholdingField);
-  const read = await readAppliedToDocument(input.store, input.tenantId, { refField: c.refField, settledBy: c.settledBy }, docId, {
-    paymentEntity: c.paymentEntity,
-    stateField: c.stateField,
-    completedState: c.completedState,
-    amountField: c.amountField,
-    ceiling: c.maxPayments,
-  });
+  const read = await readAppliedToDocument(
+    input.store,
+    input.tenantId,
+    { refField: c.refField, settledBy: c.settledBy },
+    docId,
+    {
+      paymentEntity: c.paymentEntity,
+      stateField: c.stateField,
+      completedState: c.completedState,
+      amountField: c.amountField,
+      ceiling: c.maxPayments,
+    },
+  );
   if (!read.complete) {
-    throw new ReadCeilingExceeded(c.paymentEntity, c.maxPayments, "the amount applied to a document");
+    throw new ReadCeilingExceeded(
+      c.paymentEntity,
+      c.maxPayments,
+      "the amount applied to a document",
+    );
   }
   if (settlementIsCovered(owed, read.applied)) return;
   const nowIso = (c.clock?.now() ?? new Date()).toISOString();
@@ -3051,7 +3425,9 @@ export interface UnrealizedFxRevaluationConfig {
   readonly ledgerAccountEntity?: string;
   readonly accountCodeField?: string;
   /** Resolves the unrealized-FX + AR + AP LedgerAccount codes (typically from settings). */
-  readonly resolveAccountCodes?: (tenantId: string) => Promise<{ fx?: string; ar?: string; ap?: string }>;
+  readonly resolveAccountCodes?: (
+    tenantId: string,
+  ) => Promise<{ fx?: string; ar?: string; ap?: string }>;
   readonly fxAccountRef?: string;
   readonly arAccountRef?: string;
   readonly apAccountRef?: string;
@@ -3078,8 +3454,18 @@ const FX_REVAL_FALLBACKS = {
   lineEntity: "JournalLine",
   functionalCurrency: "USD",
   documents: [
-    { entity: "Invoice", openStates: ["sent", "overdue"], payment: declaredSettlementSpec("Invoice"), side: "ar" },
-    { entity: "Bill", openStates: ["approved", "overdue"], payment: declaredSettlementSpec("Bill"), side: "ap" },
+    {
+      entity: "Invoice",
+      openStates: ["sent", "overdue"],
+      payment: declaredSettlementSpec("Invoice"),
+      side: "ar",
+    },
+    {
+      entity: "Bill",
+      openStates: ["approved", "overdue"],
+      payment: declaredSettlementSpec("Bill"),
+      side: "ap",
+    },
   ] as readonly FxRevalDocSpec[],
   paymentEntity: "Payment",
   paymentStateField: "state",
@@ -3136,7 +3522,9 @@ const FX_REVAL_FALLBACKS = {
  * currency/side, so total debits == total credits by construction. Written directly through
  * the store (bypasses guards/effects) inside the close transaction (atomic with the close).
  */
-export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationConfig = {}): WriteEffect {
+export function unrealizedFxRevaluationEffect(
+  config: UnrealizedFxRevaluationConfig = {},
+): WriteEffect {
   const c = { ...FX_REVAL_FALLBACKS, ...config };
   return async (input) => {
     if (input.entity !== c.periodEntity) return;
@@ -3151,7 +3539,8 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
       : undefined;
     const functional = (resolvedFunctional ?? c.functionalCurrency).toUpperCase();
     const endDateRaw = period[c.periodEndDateField];
-    const endDate = typeof endDateRaw === "string" && endDateRaw.length > 0 ? endDateRaw.slice(0, 10) : null;
+    const endDate =
+      typeof endDateRaw === "string" && endDateRaw.length > 0 ? endDateRaw.slice(0, 10) : null;
     if (endDate === null) return;
 
     // Every revalued figure is in the functional currency and is rounded to its minor unit (ADR-0528).
@@ -3160,12 +3549,17 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     const functionalCurrencyId = await resolveCurrencyId(input, c, functional);
     if (functionalCurrencyId === null) return; // can't revalue without a functional currency record
 
-    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
     const fxAccount = (await resolveAccountId(input, c, codes.fx)) ?? c.fxAccountRef;
     const arAccount = (await resolveAccountId(input, c, codes.ar)) ?? c.arAccountRef;
     const apAccount = (await resolveAccountId(input, c, codes.ap)) ?? c.apAccountRef;
 
-    const periodLabel = typeof period[c.periodNumberField] === "string" ? (period[c.periodNumberField] as string) : periodId;
+    const periodLabel =
+      typeof period[c.periodNumberField] === "string"
+        ? (period[c.periodNumberField] as string)
+        : periodId;
 
     // Every document side's applied-payment map is filled in ONE pass over the payment pages,
     // before the document loop — the one-pass property and the per-side keying both live in
@@ -3175,13 +3569,18 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     // Zipped back onto the specs by **position**, which is what `AppliedPaymentsRead` guarantees:
     // index *i* answers for `specs[i]`, so the side a map belongs to is the index it was asked
     // for and never a key a reader could mistype.
-    const paymentRead = await readAppliedPayments(input.store, input.tenantId, c.documents.map((spec) => spec.payment), {
-      paymentEntity: c.paymentEntity,
-      stateField: c.paymentStateField,
-      completedState: c.paymentCompletedState,
-      amountField: c.paymentAmountField,
-      ceiling: c.maxRows,
-    });
+    const paymentRead = await readAppliedPayments(
+      input.store,
+      input.tenantId,
+      c.documents.map((spec) => spec.payment),
+      {
+        paymentEntity: c.paymentEntity,
+        stateField: c.paymentStateField,
+        completedState: c.paymentCompletedState,
+        amountField: c.paymentAmountField,
+        ceiling: c.maxRows,
+      },
+    );
     if (!paymentRead.complete) {
       throw new ReadCeilingExceeded(c.paymentEntity, c.maxRows, "an unrealized FX revaluation");
     }
@@ -3208,7 +3607,10 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
       const fold = (record: EntityRecord, sign: bigint): void => {
         const docId = String(record["id"] ?? "");
         if (docId === "") return;
-        const currency = typeof record[c.currencyField] === "string" ? (record[c.currencyField] as string).toUpperCase() : functional;
+        const currency =
+          typeof record[c.currencyField] === "string"
+            ? (record[c.currencyField] as string).toUpperCase()
+            : functional;
         if (currency === functional) return; // only foreign-currency documents are revalued
         const owed = moneyUnits(amountOwed(record, c.totalField, doc.withholdingField)) ?? 0n;
         const open = owed - (moneyUnits(applied.get(docId) ?? 0) ?? 0n);
@@ -3218,10 +3620,15 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
         const bookingRate = positiveRate(record[c.bookingRateField]) ?? RATE_ONE;
         const key = `${currency}|${doc.side}`;
         openByCurrencySide.set(key, (openByCurrencySide.get(key) ?? 0n) + sign * open);
-        bookedByCurrencySide.set(key, (bookedByCurrencySide.get(key) ?? 0n) + sign * convertUnits(open, bookingRate, functionalQuantum));
+        bookedByCurrencySide.set(
+          key,
+          (bookedByCurrencySide.get(key) ?? 0n) +
+            sign * convertUnits(open, bookingRate, functionalQuantum),
+        );
       };
       const cn = doc.creditNote;
-      const isCreditNote = (record: EntityRecord): boolean => cn !== undefined && record[cn.typeField] === cn.typeValue;
+      const isCreditNote = (record: EntityRecord): boolean =>
+        cn !== undefined && record[cn.typeField] === cn.typeValue;
       // Only the references of open credit notes are held, never the open set itself.
       const creditedRefs = new Set<string>();
       // The documents fold straight into the two per-(currency, side) maps, so this read needs no
@@ -3285,11 +3692,18 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
       if (delta === 0n) continue;
 
       const controlAccount = side === "ar" ? arAccount : apAccount;
-      const controlDesc = side === "ar"
-        ? `Unrealized FX revaluation — AR ${currency}`
-        : `Unrealized FX revaluation — AP ${currency}`;
+      const controlDesc =
+        side === "ar"
+          ? `Unrealized FX revaluation — AR ${currency}`
+          : `Unrealized FX revaluation — AP ${currency}`;
       const fxDesc = `Unrealized FX gain/loss — ${currency}`;
-      const base = { journal_entry_id: "", currency, fx_rate: rateWire(rate), created_at: nowIso, updated_at: nowIso };
+      const base = {
+        journal_entry_id: "",
+        currency,
+        fx_rate: rateWire(rate),
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
       // A higher rate raises a foreign asset (AR: debit it, credit the unrealized account) and a
       // foreign liability alike (AP: credit it, debit the unrealized account).
       const controlUnits = side === "ar" ? delta : -delta;
@@ -3306,7 +3720,8 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     // before this change carried them equal to its transaction amounts, so it nets the same.
     const prior = await readPriorRevaluations(input, c, periodId, periodLabel);
     const net = new Map<string, { line: Record<string, unknown>; cents: bigint }>();
-    const keyOf = (l: Record<string, unknown>): string => `${String(l["ledger_account_id"])}|${String(l["currency"])}`;
+    const keyOf = (l: Record<string, unknown>): string =>
+      `${String(l["ledger_account_id"])}|${String(l["currency"])}`;
     for (const l of lines) {
       const k = keyOf(l);
       const cents = unitsOf(l["functional_debit"]) - unitsOf(l["functional_credit"]);
@@ -3314,7 +3729,12 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     }
     for (const [k, p] of prior.byKey) {
       const entry = net.get(k) ?? {
-        line: { ledger_account_id: p.account, currency: p.currency, fx_rate: p.fxRate, description: p.description },
+        line: {
+          ledger_account_id: p.account,
+          currency: p.currency,
+          fx_rate: p.fxRate,
+          description: p.description,
+        },
         cents: 0n,
       };
       net.set(k, { line: entry.line, cents: entry.cents - p.cents });
@@ -3339,7 +3759,12 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     // store (ADR-0367): resolved after, a refusal left the revaluation itself behind on any store
     // that does not roll the close back.
     const reversalDate = addDays(endDate, 1);
-    const reversalPeriodId = await postingPeriodFor(input.store, input.tenantId, reversalDate, config.periods);
+    const reversalPeriodId = await postingPeriodFor(
+      input.store,
+      input.tenantId,
+      reversalDate,
+      config.periods,
+    );
     // Into the period being closed, which is `closed` by now: the close is the act the lock exists
     // for, so it is the one posting that cannot be refused for it.
     const entry = await createPostedEntry(
@@ -3360,7 +3785,10 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     );
     const entryId = String(entry["id"]);
     for (const line of posting) {
-      await input.store.create(input.tenantId, c.lineEntity, { ...line, journal_entry_id: entryId });
+      await input.store.create(input.tenantId, c.lineEntity, {
+        ...line,
+        journal_entry_id: entryId,
+      });
     }
 
     // **And it reverses itself on the first day of the next period** — the standard treatment for
@@ -3387,9 +3815,18 @@ export function unrealizedFxRevaluationEffect(config: UnrealizedFxRevaluationCon
     );
     const reversalId = String(reversal["id"]);
     // Whole: nothing is scaled, so no amount is rounded and the quantum is never read.
-    const mirrored = mirrorLines(posting, null, (d) => `Reversal: ${d}`.trim(), { created_at: nowIso, updated_at: nowIso }, 1n);
+    const mirrored = mirrorLines(
+      posting,
+      null,
+      (d) => `Reversal: ${d}`.trim(),
+      { created_at: nowIso, updated_at: nowIso },
+      1n,
+    );
     for (const line of mirrored) {
-      await input.store.create(input.tenantId, c.lineEntity, { ...line, journal_entry_id: reversalId });
+      await input.store.create(input.tenantId, c.lineEntity, {
+        ...line,
+        journal_entry_id: reversalId,
+      });
     }
   };
 }
@@ -3437,20 +3874,25 @@ async function readPriorRevaluations(
     { ceiling: c.maxRows },
     (rows) => {
       for (const e of rows) {
-        if (e["fiscal_period_id"] === periodId && e["source"] === "fx_revaluation" && pattern.test(String(e["entry_number"] ?? ""))) {
+        if (
+          e["fiscal_period_id"] === periodId &&
+          e["source"] === "fx_revaluation" &&
+          pattern.test(String(e["entry_number"] ?? ""))
+        ) {
           entries.push(e);
         }
       }
     },
   );
-  if (!outcome.complete) throw new ReadCeilingExceeded(c.entryEntity, c.maxRows, "an unrealized FX revaluation");
+  if (!outcome.complete)
+    throw new ReadCeilingExceeded(c.entryEntity, c.maxRows, "an unrealized FX revaluation");
   const byKey = new Map<string, PriorRevaluation>();
   for (const e of entries) {
-    const lines = await readEntryLines(
-      input,
-      String(e["id"]),
-      { lineEntity: c.lineEntity, lineEntryRefField: DEFAULTS.lineEntryRefField, maxLines: DEFAULTS.maxLines },
-    );
+    const lines = await readEntryLines(input, String(e["id"]), {
+      lineEntity: c.lineEntity,
+      lineEntryRefField: DEFAULTS.lineEntryRefField,
+      maxLines: DEFAULTS.maxLines,
+    });
     for (const l of lines) {
       const k = `${String(l["ledger_account_id"])}|${String(l["currency"])}`;
       const amounts = lineCents(l);
@@ -3459,7 +3901,10 @@ async function readPriorRevaluations(
         account: String(l["ledger_account_id"]),
         currency: String(l["currency"]),
         fxRate: l["fx_rate"] ?? 1,
-        description: typeof l["description"] === "string" ? (l["description"] as string) : "Unrealized FX revaluation",
+        description:
+          typeof l["description"] === "string"
+            ? (l["description"] as string)
+            : "Unrealized FX revaluation",
         cents: (was?.cents ?? 0n) + amounts.fd - amounts.fc,
       });
     }
@@ -3521,9 +3966,14 @@ export function bookingRateStampEffect(config: BookingRateStampConfig): WriteEff
     if (docId === null) return;
     if (positiveRate(doc[c.bookingRateField]) !== null) return; // already stamped
 
-    const resolved = config.resolveFunctionalCurrency ? await config.resolveFunctionalCurrency(input.tenantId) : undefined;
+    const resolved = config.resolveFunctionalCurrency
+      ? await config.resolveFunctionalCurrency(input.tenantId)
+      : undefined;
     const functional = (resolved ?? c.functionalCurrency).toUpperCase();
-    const currency = typeof doc[c.currencyField] === "string" ? (doc[c.currencyField] as string).toUpperCase() : functional;
+    const currency =
+      typeof doc[c.currencyField] === "string"
+        ? (doc[c.currencyField] as string).toUpperCase()
+        : functional;
     if (currency === functional) return; // functional-currency document → rate 1, nothing to stamp
 
     const nowIso = (c.clock?.now() ?? new Date()).toISOString();
@@ -3531,7 +3981,10 @@ export function bookingRateStampEffect(config: BookingRateStampConfig): WriteEff
     // recognition's rate on too: the stamp and the posting must name one rate, or a later
     // revaluation measures the difference from a rate the ledger was never booked at.
     const dateRaw = doc[c.dateField];
-    const date = typeof dateRaw === "string" && dateRaw.length >= 10 ? dateRaw.slice(0, 10) : nowIso.slice(0, 10);
+    const date =
+      typeof dateRaw === "string" && dateRaw.length >= 10
+        ? dateRaw.slice(0, 10)
+        : nowIso.slice(0, 10);
 
     const functionalCurrencyId = await resolveCurrencyId(input, c, functional);
     if (functionalCurrencyId === null) return;
@@ -3558,7 +4011,8 @@ async function resolveCurrencyId(
     filters: [{ field: c.currencyCodeField, op: "eq", value: code }],
   });
   const rec =
-    page.records.find((r) => String(r[c.currencyCodeField] ?? "").toUpperCase() === code) ?? undefined;
+    page.records.find((r) => String(r[c.currencyCodeField] ?? "").toUpperCase() === code) ??
+    undefined;
   return rec !== undefined ? String(rec["id"]) : null;
 }
 
@@ -3671,7 +4125,8 @@ async function lookupPeriodEndRate(
         `so which one applies cannot be decided; remove the duplicates and retry`,
     );
   }
-  let best: { readonly rank: number; readonly id: string; readonly rate: ExactDecimal } | null = null;
+  let best: { readonly rank: number; readonly id: string; readonly rate: ExactDecimal } | null =
+    null;
   for (const r of sameDate.records) {
     if (eligible(r) !== date) continue;
     // Exact, and only a positive one: a zero or negative stored rate is no rate, not a rate of zero
@@ -3680,7 +4135,8 @@ async function lookupPeriodEndRate(
     if (rate === null) continue;
     const rank = exchangeRateSourceRank(r[sourceField]);
     const id = String(r["id"] ?? "");
-    if (best === null || rank > best.rank || (rank === best.rank && id > best.id)) best = { rank, id, rate };
+    if (best === null || rank > best.rank || (rank === best.rank && id > best.id))
+      best = { rank, id, rate };
   }
   if (best !== null) return best.rate;
   // The latest row's own date held no usable rate (every row there zero or negative): as before, that
@@ -3700,7 +4156,9 @@ export interface WhtCertificateClearingConfig {
   readonly ledgerAccountEntity?: string;
   readonly accountCodeField?: string;
   /** Resolves the WHT-receivable (credit) + tax-recoverable (debit) account codes. */
-  readonly resolveAccountCodes?: (tenantId: string) => Promise<{ whtReceivable?: string; taxRecoverable?: string }>;
+  readonly resolveAccountCodes?: (
+    tenantId: string,
+  ) => Promise<{ whtReceivable?: string; taxRecoverable?: string }>;
   readonly whtReceivableAccountRef?: string;
   readonly taxRecoverableAccountRef?: string;
   /**
@@ -3739,7 +4197,9 @@ const WHT_CLEARING_FALLBACKS = {
  * configured codes (else placeholder refs). Fires once on the edge, written through the
  * store inside the confirming transaction (atomic, balanced by construction).
  */
-export function whtCertificateClearingEffect(config: WhtCertificateClearingConfig = {}): WriteEffect {
+export function whtCertificateClearingEffect(
+  config: WhtCertificateClearingConfig = {},
+): WriteEffect {
   const c = { ...WHT_CLEARING_FALLBACKS, ...config };
   return async (input) => {
     if (input.entity !== c.entity) return;
@@ -3754,17 +4214,34 @@ export function whtCertificateClearingEffect(config: WhtCertificateClearingConfi
     const now = c.clock?.now() ?? new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const certNumber = typeof cert[c.numberField] === "string" ? (cert[c.numberField] as string) : certId;
-    const currency = typeof cert[c.currencyField] === "string" ? (cert[c.currencyField] as string) : "USD";
+    const certNumber =
+      typeof cert[c.numberField] === "string" ? (cert[c.numberField] as string) : certId;
+    const currency =
+      typeof cert[c.currencyField] === "string" ? (cert[c.currencyField] as string) : "USD";
     // The withholding was booked at the invoice's rate, so that is the rate it is reclassed at —
     // reclassing it at today's would leave a residue in the receivable the recognition debited.
-    requireWholeMinorUnits("this WHT certificate", currency, { [c.amountField]: cert[c.amountField] });
+    requireWholeMinorUnits("this WHT certificate", currency, {
+      [c.amountField]: cert[c.amountField],
+    });
     let rate: PostingConversion | null = null;
     const invoiceRef = cert[c.invoiceRefField ?? "invoice_id"];
-    if (config.fx?.bookingRateField !== undefined && typeof invoiceRef === "string" && invoiceRef.length > 0) {
-      const invoice = await input.store.get(input.tenantId, c.invoiceEntity ?? "Invoice", invoiceRef);
-      const invoiceCurrency = typeof invoice?.["currency"] === "string" ? (invoice["currency"] as string) : null;
-      if (invoice !== null && invoiceCurrency !== null && invoiceCurrency.toUpperCase() === currency.toUpperCase()) {
+    if (
+      config.fx?.bookingRateField !== undefined &&
+      typeof invoiceRef === "string" &&
+      invoiceRef.length > 0
+    ) {
+      const invoice = await input.store.get(
+        input.tenantId,
+        c.invoiceEntity ?? "Invoice",
+        invoiceRef,
+      );
+      const invoiceCurrency =
+        typeof invoice?.["currency"] === "string" ? (invoice["currency"] as string) : null;
+      if (
+        invoice !== null &&
+        invoiceCurrency !== null &&
+        invoiceCurrency.toUpperCase() === currency.toUpperCase()
+      ) {
         const booked = positiveRate(invoice[config.fx.bookingRateField]);
         if (booked !== null) {
           rate = isRateOne(booked)
@@ -3773,27 +4250,58 @@ export function whtCertificateClearingEffect(config: WhtCertificateClearingConfi
         }
       }
     }
-    rate ??= await resolvePostingConversion(input, config.fx, cert, currency, today, "this WHT certificate");
+    rate ??= await resolvePostingConversion(
+      input,
+      config.fx,
+      cert,
+      currency,
+      today,
+      "this WHT certificate",
+    );
 
-    const codes = config.resolveAccountCodes ? await config.resolveAccountCodes(input.tenantId) : {};
-    const recoverableAccount = (await resolveAccountId(input, c, codes.taxRecoverable)) ?? c.taxRecoverableAccountRef;
-    const whtAccount = (await resolveAccountId(input, c, codes.whtReceivable)) ?? c.whtReceivableAccountRef;
+    const codes = config.resolveAccountCodes
+      ? await config.resolveAccountCodes(input.tenantId)
+      : {};
+    const recoverableAccount =
+      (await resolveAccountId(input, c, codes.taxRecoverable)) ?? c.taxRecoverableAccountRef;
+    const whtAccount =
+      (await resolveAccountId(input, c, codes.whtReceivable)) ?? c.whtReceivableAccountRef;
 
-    const entry = await createPostedEntry(input, c.entryEntity, {
-      entry_number: `${certNumber}-WHT`,
-      entry_date: today,
-      source: "system",
-      state: "posted",
-      memo: `WHT certificate clearing for ${certNumber}`,
-      posted_at: nowIso,
+    const entry = await createPostedEntry(
+      input,
+      c.entryEntity,
+      {
+        entry_number: `${certNumber}-WHT`,
+        entry_date: today,
+        source: "system",
+        state: "posted",
+        memo: `WHT certificate clearing for ${certNumber}`,
+        posted_at: nowIso,
+        created_at: nowIso,
+        updated_at: nowIso,
+      },
+      config.periods,
+    );
+    const base = {
+      journal_entry_id: String(entry["id"]),
+      currency,
       created_at: nowIso,
       updated_at: nowIso,
-    }, config.periods);
-    const base = { journal_entry_id: String(entry["id"]), currency, created_at: nowIso, updated_at: nowIso };
+    };
     // Reclass the withheld tax: debit income-tax-recoverable, credit WHT-receivable.
     const planned: PlannedLine[] = [
-      { account: recoverableAccount, description: "WHT — income tax recoverable", side: "debit", units: amountUnits },
-      { account: whtAccount, description: "WHT — receivable cleared", side: "credit", units: amountUnits },
+      {
+        account: recoverableAccount,
+        description: "WHT — income tax recoverable",
+        side: "debit",
+        units: amountUnits,
+      },
+      {
+        account: whtAccount,
+        description: "WHT — receivable cleared",
+        side: "credit",
+        units: amountUnits,
+      },
     ];
     for (const line of convertedLines(base, planned, rate)) {
       await input.store.create(input.tenantId, c.lineEntity, line);
@@ -3828,7 +4336,10 @@ export const TAX_CODE_ROUTING_CEILING = 10_000;
 /** One tax account's whole history; past it the balance cannot be read and posting mode is refused. */
 export const TAX_REMITTANCE_BALANCE_LINE_CEILING = 200_000;
 const ENTRY_ID_CHUNK = 500;
-const LEDGER_ACCOUNT_LOOKUP = { ledgerAccountEntity: "LedgerAccount", accountCodeField: "account_code" } as const;
+const LEDGER_ACCOUNT_LOOKUP = {
+  ledgerAccountEntity: "LedgerAccount",
+  accountCodeField: "account_code",
+} as const;
 
 const TAX_REMITTANCE_LINE_DESCRIPTIONS: Readonly<Record<TaxRemittanceRole, string>> = {
   output: "Tax remittance — output tax",
@@ -3843,14 +4354,22 @@ function refuseRemittance(code: TaxRemittanceRefusalCode, detail?: string): neve
 }
 
 /** The tenant's settings, or null when posting mode is not `on_mark_paid` — the only gate a tenant has. */
-async function remittingSettings(c: TaxRemittanceEffectConfig, tenantId: string): Promise<TenantSettings | null> {
+async function remittingSettings(
+  c: TaxRemittanceEffectConfig,
+  tenantId: string,
+): Promise<TenantSettings | null> {
   if (c.settingsStore === undefined) return null;
   const settings = await c.settingsStore.get(tenantId);
   return taxRemittancePostingMode(settings.finance) === "on_mark_paid" ? settings : null;
 }
 
 /** The state edge between two states, by prior state; a create has none and so is never one. */
-function movesBetween(input: WriteEffectInput, stateField: string, from: string, to: string): boolean {
+function movesBetween(
+  input: WriteEffectInput,
+  stateField: string,
+  from: string,
+  to: string,
+): boolean {
   if (input.operation !== "update" && input.operation !== "transition") return false;
   return input.before?.[stateField] === from && input.after[stateField] === to;
 }
@@ -3892,20 +4411,34 @@ async function refuseOverlappingReturn(
     (rows) => {
       for (const other of rows) {
         if (String(other["id"]) === input.id) continue;
-        if (other["jurisdiction_id"] !== jurisdiction || other["return_type"] !== returnType) continue;
+        if (other["jurisdiction_id"] !== jurisdiction || other["return_type"] !== returnType)
+          continue;
         const state = other[stateField];
-        if (typeof state !== "string" || !(TAX_RETURN_PERIOD_HOLDING_STATES as readonly string[]).includes(state)) {
+        if (
+          typeof state !== "string" ||
+          !(TAX_RETURN_PERIOD_HOLDING_STATES as readonly string[]).includes(state)
+        ) {
           continue;
         }
-        const s = typeof other["period_start"] === "string" ? (other["period_start"] as string).slice(0, 10) : null;
-        const e = typeof other["period_end"] === "string" ? (other["period_end"] as string).slice(0, 10) : null;
+        const s =
+          typeof other["period_start"] === "string"
+            ? (other["period_start"] as string).slice(0, 10)
+            : null;
+        const e =
+          typeof other["period_end"] === "string"
+            ? (other["period_end"] as string).slice(0, 10)
+            : null;
         // A period that cannot be read is taken to overlap: it may cover anything.
         if (s === null || e === null || (s <= end && start <= e)) overlaps = true;
       }
     },
   );
   if (!outcome.complete) {
-    throw new ReadCeilingExceeded(TAX_RETURN, TAX_RETURN_OVERLAP_CEILING, "whether this return overlaps another");
+    throw new ReadCeilingExceeded(
+      TAX_RETURN,
+      TAX_RETURN_OVERLAP_CEILING,
+      "whether this return overlaps another",
+    );
   }
   if (overlaps) refuseRemittance("tax_return_period_overlaps");
 }
@@ -3926,7 +4459,10 @@ async function checkRemittableReturn(
   if (isTaxRemittanceRefusal(planned)) refuseRemittance(planned.refusal);
   const functional = functionalCurrencyOf(settings);
   if (functional === null) refuseRemittance("functional_currency_undeclared");
-  const currency = typeof record["currency"] === "string" ? (record["currency"] as string).trim().toUpperCase() : "";
+  const currency =
+    typeof record["currency"] === "string"
+      ? (record["currency"] as string).trim().toUpperCase()
+      : "";
   if (currency !== functional) refuseRemittance("tax_return_currency_not_functional");
   requireWholeMinorUnits("the tax return", functional, {
     output_tax: record["output_tax"],
@@ -3966,7 +4502,10 @@ async function refuseRoutedTax(
     { ceiling: TAX_CODE_ROUTING_CEILING },
     (rows) => {
       for (const code of rows) {
-        const gl = typeof code["gl_account_code"] === "string" ? (code["gl_account_code"] as string).trim() : "";
+        const gl =
+          typeof code["gl_account_code"] === "string"
+            ? (code["gl_account_code"] as string).trim()
+            : "";
         if (gl === "") continue;
         const withholding = code["kind"] === "withholding";
         if (shape === "withholding" ? withholding && gl !== wht : !withholding) routed = true;
@@ -3974,7 +4513,11 @@ async function refuseRoutedTax(
     },
   );
   if (!outcome.complete) {
-    throw new ReadCeilingExceeded("TaxCode", TAX_CODE_ROUTING_CEILING, "whether this tenant routes tax by code");
+    throw new ReadCeilingExceeded(
+      "TaxCode",
+      TAX_CODE_ROUTING_CEILING,
+      "whether this tenant routes tax by code",
+    );
   }
   if (routed) refuseRemittance("tax_remittance_routing_unsupported");
 }
@@ -3985,8 +4528,16 @@ async function refuseRoutedTax(
  * functional currency is read at its transaction amounts and any other line at its functional ones;
  * a foreign line moving an amount with no functional amount cannot be read and refuses.
  */
-async function ledgerAccountBalance(input: WriteEffectInput, accountId: string, functional: string): Promise<bigint> {
-  const lines: { readonly entryId: string; readonly units: bigint; readonly unconverted: boolean }[] = [];
+async function ledgerAccountBalance(
+  input: WriteEffectInput,
+  accountId: string,
+  functional: string,
+): Promise<bigint> {
+  const lines: {
+    readonly entryId: string;
+    readonly units: bigint;
+    readonly unconverted: boolean;
+  }[] = [];
   const read = await drainList(
     input.store,
     input.tenantId,
@@ -3996,17 +4547,25 @@ async function ledgerAccountBalance(input: WriteEffectInput, accountId: string, 
     (rows) => {
       for (const line of rows) {
         if (String(line["ledger_account_id"] ?? "") !== accountId) continue;
-        const raw = typeof line["currency"] === "string" ? (line["currency"] as string).trim().toUpperCase() : "";
+        const raw =
+          typeof line["currency"] === "string"
+            ? (line["currency"] as string).trim().toUpperCase()
+            : "";
         const own = raw === "" || raw === functional;
         const amounts = lineCents(line);
         const units = own ? amounts.d - amounts.c : amounts.fd - amounts.fc;
-        const unconverted = !own && (amounts.d !== 0n || amounts.c !== 0n) && amounts.fd === 0n && amounts.fc === 0n;
+        const unconverted =
+          !own && (amounts.d !== 0n || amounts.c !== 0n) && amounts.fd === 0n && amounts.fc === 0n;
         lines.push({ entryId: String(line["journal_entry_id"] ?? ""), units, unconverted });
       }
     },
   );
   if (!read.complete) {
-    throw new ReadCeilingExceeded("JournalLine", TAX_REMITTANCE_BALANCE_LINE_CEILING, "a tax account's balance");
+    throw new ReadCeilingExceeded(
+      "JournalLine",
+      TAX_REMITTANCE_BALANCE_LINE_CEILING,
+      "a tax account's balance",
+    );
   }
   const entryIds = [...new Set(lines.map((l) => l.entryId))];
   const standing = new Set<string>();
@@ -4020,19 +4579,28 @@ async function ledgerAccountBalance(input: WriteEffectInput, accountId: string, 
         sort: [],
         filters: [
           { field: "id", op: "in", value: chunk },
-          { field: DEFAULTS.stateField, op: "in", value: [DEFAULTS.postedState, DEFAULTS.reversedState] },
+          {
+            field: DEFAULTS.stateField,
+            op: "in",
+            value: [DEFAULTS.postedState, DEFAULTS.reversedState],
+          },
         ],
       },
       { ceiling: ENTRY_ID_CHUNK },
       (rows) => {
         for (const entry of rows) {
           const state = entry[DEFAULTS.stateField];
-          if (state === DEFAULTS.postedState || state === DEFAULTS.reversedState) standing.add(String(entry["id"]));
+          if (state === DEFAULTS.postedState || state === DEFAULTS.reversedState)
+            standing.add(String(entry["id"]));
         }
       },
     );
     if (!entries.complete) {
-      throw new ReadCeilingExceeded(DEFAULTS.entryEntity, ENTRY_ID_CHUNK, "a tax account's balance");
+      throw new ReadCeilingExceeded(
+        DEFAULTS.entryEntity,
+        ENTRY_ID_CHUNK,
+        "a tax account's balance",
+      );
     }
   }
   let balance = 0n;
@@ -4066,11 +4634,21 @@ async function refuseBeyondLedger(
   for (const leg of plan.legs) {
     if (leg.role === "cash") continue;
     const account = accounts.get(leg.role)!;
-    movement.set(account, (movement.get(account) ?? 0n) + (leg.side === "debit" ? leg.units : -leg.units));
+    movement.set(
+      account,
+      (movement.get(account) ?? 0n) + (leg.side === "debit" ? leg.units : -leg.units),
+    );
   }
-  const bounded = [...movement].filter(([, moved]) => moved !== 0n).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const bounded = [...movement]
+    .filter(([, moved]) => moved !== 0n)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [account] of bounded) {
-    await input.store.getLocked(input.tenantId, LEDGER_ACCOUNT_LOOKUP.ledgerAccountEntity, account, "exclusive");
+    await input.store.getLocked(
+      input.tenantId,
+      LEDGER_ACCOUNT_LOOKUP.ledgerAccountEntity,
+      account,
+      "exclusive",
+    );
   }
   for (const [account, moved] of bounded) {
     const balance = await ledgerAccountBalance(input, account, functional);
@@ -4085,9 +4663,16 @@ async function refuseBeyondLedger(
 function remittanceCountOf(record: EntityRecord): number {
   const raw = record["remittance_count"];
   if (raw === undefined || raw === null) return 0;
-  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  const n =
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && /^\d+$/.test(raw)
+        ? Number(raw)
+        : Number.NaN;
   if (!Number.isSafeInteger(n) || n < 0) {
-    throw new Error("a tax return's remittance_count is not a count, so its next entry number cannot be chosen");
+    throw new Error(
+      "a tax return's remittance_count is not a count, so its next entry number cannot be chosen",
+    );
   }
   return n;
 }
@@ -4150,14 +4735,23 @@ export function taxRemittanceGlPostingEffect(config: TaxRemittanceEffectConfig):
     for (const leg of plan.legs) {
       if (accounts.has(leg.role)) continue;
       const code = finance[TAX_REMITTANCE_ACCOUNT_SETTINGS[leg.role]];
-      const id = await resolveAccountId(input, LEDGER_ACCOUNT_LOOKUP, typeof code === "string" ? code : undefined);
-      if (id === null) refuseRemittance("tax_remittance_account_unresolved", taxRemittanceAccountUnresolvedDetail(leg.role));
+      const id = await resolveAccountId(
+        input,
+        LEDGER_ACCOUNT_LOOKUP,
+        typeof code === "string" ? code : undefined,
+      );
+      if (id === null)
+        refuseRemittance(
+          "tax_remittance_account_unresolved",
+          taxRemittanceAccountUnresolvedDetail(leg.role),
+        );
       accounts.set(leg.role, id);
     }
     await refuseRoutedTax(input, config, plan.shape, settings);
     await refuseBeyondLedger(input, plan, accounts, functional);
 
-    const returnNumber = typeof record["return_number"] === "string" ? (record["return_number"] as string) : returnId;
+    const returnNumber =
+      typeof record["return_number"] === "string" ? (record["return_number"] as string) : returnId;
     const priorCount = remittanceCountOf(record);
     const number = taxRemittanceEntryNumber(returnNumber, priorCount);
     if ((await findEntryByNumber(input, DEFAULTS.entryEntity, number)) !== null) {
@@ -4182,7 +4776,12 @@ export function taxRemittanceGlPostingEffect(config: TaxRemittanceEffectConfig):
       },
       config.periods,
     );
-    const base = { journal_entry_id: String(entry["id"]), currency: functional, created_at: nowIso, updated_at: nowIso };
+    const base = {
+      journal_entry_id: String(entry["id"]),
+      currency: functional,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
     const planned: PlannedLine[] = plan.legs.map((leg) => ({
       account: accounts.get(leg.role)!,
       description: TAX_REMITTANCE_LINE_DESCRIPTIONS[leg.role],
@@ -4230,12 +4829,15 @@ export function taxRemittanceReversalCheckEffect(config: TaxRemittanceEffectConf
     }
     const stamped = input.after["remitted_at"];
     if (stamped !== undefined && stamped !== null) return;
-    if ((await remittingSettings(config, input.tenantId)) !== null) refuseRemittance("tax_remittance_paid_outside_posting");
+    if ((await remittingSettings(config, input.tenantId)) !== null)
+      refuseRemittance("tax_remittance_paid_outside_posting");
   };
 }
 
 /** The reversal of a return's remittance entry, which is numbered `<entry>-REV`. */
-export function taxRemittanceReversalEffect(config: Omit<TaxRemittanceEffectConfig, "settingsStore" | "taxCodes">): WriteEffect {
+export function taxRemittanceReversalEffect(
+  config: Omit<TaxRemittanceEffectConfig, "settingsStore" | "taxCodes">,
+): WriteEffect {
   return postingReversalEffect({
     entity: TAX_RETURN,
     stateField: config.wiring.stateField,

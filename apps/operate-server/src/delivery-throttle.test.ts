@@ -33,9 +33,10 @@ const quiet = (overrides: Partial<QuietHoursConfig> = {}): QuietHoursConfig => (
   ...overrides,
 });
 
-const policy = (
-  overrides: Partial<NotificationPolicy> = {},
-): NotificationPolicy => ({ ...DEFAULT_NOTIFICATION_POLICY, ...overrides });
+const policy = (overrides: Partial<NotificationPolicy> = {}): NotificationPolicy => ({
+  ...DEFAULT_NOTIFICATION_POLICY,
+  ...overrides,
+});
 
 const localAt = (config: QuietHoursConfig, iso: string): number =>
   localMinutesSinceMidnight(new Date(iso), config.timezone);
@@ -163,15 +164,15 @@ describe("localMinutesSinceMidnight", () => {
   });
 
   it("shifts into a fixed-offset zone", () => {
-    expect(
-      localMinutesSinceMidnight(new Date("2026-08-23T13:45:00.000Z"), "Asia/Dubai"),
-    ).toBe(17 * 60 + 45);
+    expect(localMinutesSinceMidnight(new Date("2026-08-23T13:45:00.000Z"), "Asia/Dubai")).toBe(
+      17 * 60 + 45,
+    );
   });
 
   it("wraps across midnight in a fixed-offset zone", () => {
-    expect(
-      localMinutesSinceMidnight(new Date("2026-08-23T21:30:00.000Z"), "Asia/Dubai"),
-    ).toBe(60 + 30);
+    expect(localMinutesSinceMidnight(new Date("2026-08-23T21:30:00.000Z"), "Asia/Dubai")).toBe(
+      60 + 30,
+    );
   });
 
   it("falls back to UTC for an unknown timezone instead of throwing", () => {
@@ -261,9 +262,7 @@ describe("nextQuietHoursEnd", () => {
     const onEnd = new Date("2026-08-24T07:00:00.000Z");
     expect(nextQuietHoursEnd(config, onEnd)).toBe("2026-08-25T07:00:00.000Z");
     const justPast = new Date("2026-08-24T07:00:00.500Z");
-    expect(Date.parse(nextQuietHoursEnd(config, justPast))).toBeGreaterThan(
-      justPast.getTime(),
-    );
+    expect(Date.parse(nextQuietHoursEnd(config, justPast))).toBeGreaterThan(justPast.getTime());
   });
 
   it("resolves endTime in the config zone, not in UTC, from every hour of a day", () => {
@@ -509,9 +508,7 @@ describe("buildDigestBatch", () => {
     expect(() => buildDigestBatch({ ...input, frequency: "immediate" })).toThrow(
       /frequency immediate/,
     );
-    expect(() => buildDigestBatch({ ...input, frequency: "never" })).toThrow(
-      /frequency never/,
-    );
+    expect(() => buildDigestBatch({ ...input, frequency: "never" })).toThrow(/frequency never/);
   });
 
   it("builds a schema-valid batch for every batchable frequency", () => {

@@ -5,7 +5,10 @@ export const home = {
   "home.couldNotLoadSchema": "Could not load schema: {error}",
   "home.departments": "Departments",
   "home.fields": "{length} fields{v0}{v1}",
-  "home.itemAwaitingYourAction": { one: "{count} item awaiting your action", other: "{count} items awaiting your action" },
+  "home.itemAwaitingYourAction": {
+    one: "{count} item awaiting your action",
+    other: "{count} items awaiting your action",
+  },
   "home.loadingSchema": "Loading schema…",
   "home.manifestDrivenEnterpriseErpConsole": "Manifest-driven enterprise ERP console",
   "home.quickCreate": "Quick create",
@@ -17,5 +20,6 @@ export const home = {
   "home.yourDepartments": "Your departments",
   "home.yourRoleHasNoAssigned": "Your role has no assigned areas yet. Contact an administrator.",
   "home.yourWorkflows": "Your workflows",
-  "home.yourWorkspaceDepartmentsAreasYou": "Your workspace · {length} departments · {length2} areas you can access",
+  "home.yourWorkspaceDepartmentsAreasYou":
+    "Your workspace · {length} departments · {length2} areas you can access",
 } as const;

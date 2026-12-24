@@ -32,7 +32,23 @@ import { formatCell } from "@/lib/format";
 import { activityLinkFor } from "@/lib/crm";
 import { furtherChargeHref } from "@/lib/further-charge";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
-import { canAccess, entityByName, entityBySlug, fieldErrorMap, parseValidationErrors, postsAsNumber, reverseReferences, slugForEntityName, useSchema, type ReverseReference, type UiAssociationSchema, type UiEntitySchema, type UiFieldSchema, enumLabel, stateLabel } from "@/lib/schema";
+import {
+  canAccess,
+  entityByName,
+  entityBySlug,
+  fieldErrorMap,
+  parseValidationErrors,
+  postsAsNumber,
+  reverseReferences,
+  slugForEntityName,
+  useSchema,
+  type ReverseReference,
+  type UiAssociationSchema,
+  type UiEntitySchema,
+  type UiFieldSchema,
+  enumLabel,
+  stateLabel,
+} from "@/lib/schema";
 import { backArrow, forwardArrow, tr, trn } from "@/lib/i18n";
 
 /** Moves keyboard focus to the first invalid input inside a container, scrolling it into view. */
@@ -115,7 +131,8 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
     const d: Record<string, string | boolean> = {};
     for (const f of entity.fields) {
       const v = record[f.name];
-      d[f.name] = f.input === "boolean" ? v === true : v === null || v === undefined ? "" : String(v);
+      d[f.name] =
+        f.input === "boolean" ? v === true : v === null || v === undefined ? "" : String(v);
     }
     setDraft(d);
     setEditing(true);
@@ -216,7 +233,8 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
   // One-click WHT certificate from an issued invoice: prefill the certificate's create
   // form (invoice / customer / currency) from this invoice. Amount is entered from the
   // physical certificate. Shown only when the manifest models WhtCertificate.
-  const whtSlug = entity.name === "Invoice" ? slugForEntityName(schema, "WhtCertificate") : undefined;
+  const whtSlug =
+    entity.name === "Invoice" ? slugForEntityName(schema, "WhtCertificate") : undefined;
   const whtAmount = record !== null ? String(record["withholding_total"] ?? "") : "";
   const whtHref =
     whtSlug !== undefined && record !== null
@@ -238,28 +256,65 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           <Link href={`/e/${entity.slug}`} className="text-sm text-ink-muted hover:text-ink">
             {backArrow()} {entity.label}
           </Link>
-          {entity.stateField && currentState && <Badge value={currentState} label={stateLabel(entity, currentState)} />}
+          {entity.stateField && currentState && (
+            <Badge value={currentState} label={stateLabel(entity, currentState)} />
+          )}
           <div className="ms-auto flex gap-2">
             {!editing && furtherHref !== null && (
-              <Link href={furtherHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("entityRecord.addFurtherCharge")}</Link>
+              <Link
+                href={furtherHref}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+              >
+                {tr("entityRecord.addFurtherCharge")}
+              </Link>
             )}
             {!editing && whtHref !== undefined && (
-              <Link href={whtHref} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("entityRecord.raiseWhtCertificate")}</Link>
+              <Link
+                href={whtHref}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+              >
+                {tr("entityRecord.raiseWhtCertificate")}
+              </Link>
             )}
             {!editing && (
-              <button onClick={startEdit} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.edit")}</button>
+              <button
+                onClick={startEdit}
+                className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+              >
+                {tr("common.edit")}
+              </button>
             )}
             {editing && (
               <>
-                <button onClick={() => setEditing(false)} className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">{tr("common.cancel")}</button>
-                <button onClick={() => void save()} disabled={busy} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60">{tr("common.save")}</button>
+                <button
+                  onClick={() => setEditing(false)}
+                  className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+                >
+                  {tr("common.cancel")}
+                </button>
+                <button
+                  onClick={() => void save()}
+                  disabled={busy}
+                  className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-600 disabled:opacity-60"
+                >
+                  {tr("common.save")}
+                </button>
               </>
             )}
-            <button onClick={() => void remove()} className="rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-600 hover:bg-brand-50">{tr("entityRecord.delete2")}</button>
+            <button
+              onClick={() => void remove()}
+              className="rounded-lg border border-brand-200 px-3 py-1.5 text-sm font-medium text-brand-600 hover:bg-brand-50"
+            >
+              {tr("entityRecord.delete2")}
+            </button>
           </div>
         </div>
 
-        {notice && <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">{notice}</div>}
+        {notice && (
+          <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-700">
+            {notice}
+          </div>
+        )}
         {error && (
           <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
             {failure !== null && failure.message === error ? (
@@ -272,7 +327,9 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
 
         {available.length > 0 && !editing && (
           <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+              {tr("common.actions")}
+            </span>
             {available.map((t) => (
               <button
                 key={t.name}
@@ -289,7 +346,10 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
         {converts && !editing && (
           <ConvertLeadPanel
             leadId={id}
-            initiallyOpen={typeof window !== "undefined" && new URLSearchParams(window.location.search).get("convert") === "1"}
+            initiallyOpen={
+              typeof window !== "undefined" &&
+              new URLSearchParams(window.location.search).get("convert") === "1"
+            }
             onConverted={load}
           />
         )}
@@ -306,7 +366,9 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
                   <dt className="mb-1 flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
                     {f.label}
                     {f.classification && (
-                      <span className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700">{f.classification}</span>
+                      <span className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700">
+                        {f.classification}
+                      </span>
                     )}
                   </dt>
                   <dd>
@@ -349,21 +411,37 @@ function RecordDetail({ entity, id }: { entity: UiEntitySchema; id: string }) {
           <EinvoicePanel invoiceId={id} invoiceState={currentState} onChanged={load} />
         )}
 
-        {record !== null && !editing && entity.name === "Bill" && <ReceivedEinvoiceRecord billId={id} />}
+        {record !== null && !editing && entity.name === "Bill" && (
+          <ReceivedEinvoiceRecord billId={id} />
+        )}
 
         {record !== null && !editing && activityField !== undefined && (
           <ActivityTimeline entityName={entity.name} recordId={id} record={record} />
         )}
 
-        {record !== null && !editing && reverseReferences(schema, entity.name)
-          .filter((rel) => !(rel.entity.name === "Activity" && rel.field.name === activityField))
-          .map((rel) => (
-          <RelatedRecords key={`${rel.entity.name}.${rel.field.name}`} rel={rel} parentId={id} />
-        ))}
+        {record !== null &&
+          !editing &&
+          reverseReferences(schema, entity.name)
+            .filter((rel) => !(rel.entity.name === "Activity" && rel.field.name === activityField))
+            .map((rel) => (
+              <RelatedRecords
+                key={`${rel.entity.name}.${rel.field.name}`}
+                rel={rel}
+                parentId={id}
+              />
+            ))}
 
-        {record !== null && !editing && (entity.associations ?? []).map((assoc) => (
-          <AssociatedRecords key={assoc.relatedEntity} owner={entity} assoc={assoc} parentId={id} schema={schema} />
-        ))}
+        {record !== null &&
+          !editing &&
+          (entity.associations ?? []).map((assoc) => (
+            <AssociatedRecords
+              key={assoc.relatedEntity}
+              owner={entity}
+              assoc={assoc}
+              parentId={id}
+              schema={schema}
+            />
+          ))}
 
         {record !== null && !editing && <RecordDiscussion entity={entity.name} recordId={id} />}
       </div>
@@ -385,13 +463,7 @@ function CountBadge({ label }: { label: string }) {
  * `?<field>=<id>` (server-side filtered — reference fields are always filterable), shows a compact
  * table over the child's list columns, and deep-links each row + a "View all" pre-filtered list.
  */
-function RelatedRecords({
-  rel,
-  parentId,
-}: {
-  rel: ReverseReference;
-  parentId: string;
-}) {
+function RelatedRecords({ rel, parentId }: { rel: ReverseReference; parentId: string }) {
   const { entity: child, field } = rel;
   const [rows, setRows] = useState<ReadonlyArray<Record<string, unknown>>>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -400,7 +472,8 @@ function RelatedRecords({
 
   const PAGE = 6;
   const columns = child.listColumns.filter((c) => c !== field.name).slice(0, 4);
-  const columnLabel = (name: string): string => child.fields.find((f) => f.name === name)?.label ?? name;
+  const columnLabel = (name: string): string =>
+    child.fields.find((f) => f.name === name)?.label ?? name;
 
   useEffect(() => {
     let cancelled = false;
@@ -435,14 +508,19 @@ function RelatedRecords({
       <div className="mb-3 flex items-center justify-between">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
           <span>
-            {child.label} <span className="font-normal text-ink-faint">{trn("entityRecord.via", { label: field.label })}</span>
+            {child.label}{" "}
+            <span className="font-normal text-ink-faint">
+              {trn("entityRecord.via", { label: field.label })}
+            </span>
           </span>
           {countLabel !== "" && <CountBadge label={countLabel} />}
         </h2>
         <Link
           href={`/e/${child.slug}?fl_${encodeURIComponent(field.name)}=${encodeURIComponent(parentId)}`}
           className="text-xs text-brand-600 hover:text-brand-700"
-        >{tr("entityRecord.viewAll")}</Link>
+        >
+          {tr("entityRecord.viewAll")}
+        </Link>
       </div>
       {busy ? (
         <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
@@ -464,7 +542,10 @@ function RelatedRecords({
               {rows.map((row) => {
                 const rowId = String(row["id"] ?? "");
                 return (
-                  <tr key={rowId} className="border-b border-line/60 last:border-0 hover:bg-surface">
+                  <tr
+                    key={rowId}
+                    className="border-b border-line/60 last:border-0 hover:bg-surface"
+                  >
                     {columns.map((c, idx) => (
                       <td key={c} className="py-2 pe-4">
                         {idx === 0 ? (
@@ -522,7 +603,8 @@ function AssociatedRecords({
 
   const PAGE = 8;
   const columns = (related?.listColumns ?? ["id"]).slice(0, 4);
-  const columnLabel = (name: string): string => related?.fields.find((f) => f.name === name)?.label ?? name;
+  const columnLabel = (name: string): string =>
+    related?.fields.find((f) => f.name === name)?.label ?? name;
 
   const reload = useCallback(async () => {
     try {
@@ -547,7 +629,10 @@ function AssociatedRecords({
     if (cursor === null || loadingMore) return;
     setLoadingMore(true);
     try {
-      const page = await listAssociations(owner.slug, parentId, assoc.relatedSlug, { limit: PAGE, cursor });
+      const page = await listAssociations(owner.slug, parentId, assoc.relatedSlug, {
+        limit: PAGE,
+        cursor,
+      });
       setRows((rs) => [...rs, ...page.data]);
       setCursor(page.nextCursor);
     } catch (e) {
@@ -611,7 +696,8 @@ function AssociatedRecords({
     <section className="mt-6 rounded-xl border border-line bg-white p-6">
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-ink">
         <span>
-          {assoc.relatedLabel} <span className="font-normal text-ink-faint">{tr("entityRecord.linked")}</span>
+          {assoc.relatedLabel}{" "}
+          <span className="font-normal text-ink-faint">{tr("entityRecord.linked")}</span>
         </span>
         {!busy && total > 0 && <CountBadge label={String(total)} />}
       </h2>
@@ -633,13 +719,18 @@ function AssociatedRecords({
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={columns.length + (canWrite ? 1 : 0)} className="py-2 text-ink-faint">{tr("entityRecord.noLinksYet")}</td>
+                  <td colSpan={columns.length + (canWrite ? 1 : 0)} className="py-2 text-ink-faint">
+                    {tr("entityRecord.noLinksYet")}
+                  </td>
                 </tr>
               )}
               {rows.map((row) => {
                 const rowId = String(row["id"] ?? "");
                 return (
-                  <tr key={rowId} className="border-b border-line/60 last:border-0 hover:bg-surface">
+                  <tr
+                    key={rowId}
+                    className="border-b border-line/60 last:border-0 hover:bg-surface"
+                  >
                     {columns.map((c, idx) => (
                       <td key={c} className="py-2 pe-4">
                         {idx === 0 && related !== undefined ? (
@@ -660,7 +751,9 @@ function AssociatedRecords({
                           onClick={() => void unlink(rowId)}
                           disabled={writing}
                           className="text-xs text-ink-muted hover:text-red-600 disabled:opacity-50"
-                        >{tr("common.remove")}</button>
+                        >
+                          {tr("common.remove")}
+                        </button>
                       </td>
                     )}
                   </tr>
@@ -679,19 +772,28 @@ function AssociatedRecords({
           >
             {loadingMore ? tr("common.loading") : tr("common.loadMore")}
           </button>
-          <span className="text-xs text-ink-faint">{trn("entityRecord.showing", { length: rows.length, total })}</span>
+          <span className="text-xs text-ink-faint">
+            {trn("entityRecord.showing", { length: rows.length, total })}
+          </span>
         </div>
       )}
       {canWrite && !busy && (
         <div className="mt-4 flex items-end gap-2">
           <div className="w-72">
-            <ReferencePicker target={assoc.relatedEntity} value={picked} onChange={setPicked} schema={schema} />
+            <ReferencePicker
+              target={assoc.relatedEntity}
+              value={picked}
+              onChange={setPicked}
+              schema={schema}
+            />
           </div>
           <button
             onClick={() => void link()}
             disabled={picked === "" || writing}
             className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm text-white hover:bg-brand-700 disabled:opacity-50"
-          >{tr("common.link")}</button>
+          >
+            {tr("common.link")}
+          </button>
         </div>
       )}
       {writeError !== null && <p className="mt-2 text-xs text-red-600">{writeError}</p>}
@@ -708,15 +810,25 @@ function ReadValue({
   value: unknown;
   schema: ReturnType<typeof useSchema>["schema"];
 }) {
-  if (value === null || value === undefined || value === "") return <span className="text-ink-faint">—</span>;
-  if (field.input === "select") return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
-  if (field.input === "boolean") return <span className="text-ink">{value === true ? tr("entityRecord.yes") : tr("entityRecord.no")}</span>;
+  if (value === null || value === undefined || value === "")
+    return <span className="text-ink-faint">—</span>;
+  if (field.input === "select")
+    return <Badge value={String(value)} label={enumLabel(field, String(value))} />;
+  if (field.input === "boolean")
+    return (
+      <span className="text-ink">
+        {value === true ? tr("entityRecord.yes") : tr("entityRecord.no")}
+      </span>
+    );
   if (field.input === "file") return <FileValue value={value} />;
   if (field.input === "reference" && field.referenceTarget) {
     const slug = slugForEntityName(schema, field.referenceTarget);
     if (slug) {
       return (
-        <Link href={`/e/${slug}/${encodeURIComponent(String(value))}`} className="text-brand-600 hover:text-brand-700">
+        <Link
+          href={`/e/${slug}/${encodeURIComponent(String(value))}`}
+          className="text-brand-600 hover:text-brand-700"
+        >
           <ReferenceLabel schema={schema} target={field.referenceTarget} id={String(value)} />
         </Link>
       );

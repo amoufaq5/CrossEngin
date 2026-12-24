@@ -13,7 +13,9 @@ describe("aging asOf refusals (ADR-0475's 400s, rendered by ADR-0478)", () => {
       expect(agingAsOfRefusal({ status: 400, code })).toBe(AGING_AS_OF_REFUSAL_MEANING[code]);
     }
     expect(AGING_AS_OF_REFUSAL_MEANING.as_of_not_served).toContain("today or a later date");
-    expect(AGING_AS_OF_REFUSAL_MEANING.as_of_malformed).not.toBe(AGING_AS_OF_REFUSAL_MEANING.as_of_not_served);
+    expect(AGING_AS_OF_REFUSAL_MEANING.as_of_malformed).not.toBe(
+      AGING_AS_OF_REFUSAL_MEANING.as_of_not_served,
+    );
   });
 
   it("answers null for any other failure, so the page's other arms still run", () => {

@@ -67,11 +67,7 @@ function published(over: Record<string, unknown> = {}): Postmortem {
 }
 
 /** The row a stored postmortem comes back as, built through the projection the store writes. */
-function postmortemRow(
-  record: Postmortem,
-  revision = 1,
-  updatedAt = T0,
-): Record<string, unknown> {
+function postmortemRow(record: Postmortem, revision = 1, updatedAt = T0): Record<string, unknown> {
   const values = postmortemRowValues(record, revision, updatedAt);
   const row: Record<string, unknown> = {};
   POSTMORTEM_COLUMN_NAMES.forEach((col, i) => {
@@ -173,9 +169,7 @@ describe("update", () => {
   it("raises a conflict when a second editor saved first", async () => {
     const conn = mockConnection(undefined, respondTo([["UPDATE", EMPTY]]));
     const store = new PostgresPostmortemStore(conn);
-    await expect(store.update(published(), 6, T1)).rejects.toThrow(
-      PostmortemRevisionConflictError,
-    );
+    await expect(store.update(published(), 6, T1)).rejects.toThrow(PostmortemRevisionConflictError);
     await expect(store.update(published(), 6, T1)).rejects.toThrow(
       /'PM-2026-0007' was not at revision 6/,
     );
@@ -226,19 +220,16 @@ describe("listForIncident", () => {
   it("defaults the limit to 100", async () => {
     const capture: Captured[] = [];
     const conn = mockConnection(capture, respondTo([["SELECT", EMPTY]]));
-    await new PostgresPostmortemStore(conn).listForIncident(
-      "INC-2026-0007",
-      EXPECT_ALL_READABLE,
-    );
+    await new PostgresPostmortemStore(conn).listForIncident("INC-2026-0007", EXPECT_ALL_READABLE);
     expect(capture[0]?.params?.[1]).toBe(100);
   });
 
   it("rejects a non-positive limit before querying", async () => {
     const capture: Captured[] = [];
     const store = new PostgresPostmortemStore(mockConnection(capture));
-    await expect(
-      store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0),
-    ).rejects.toThrow(/positive/);
+    await expect(store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0)).rejects.toThrow(
+      /positive/,
+    );
     expect(capture).toHaveLength(0);
   });
 
@@ -352,7 +343,10 @@ describe("rowToPostmortem re-validation", () => {
   });
 
   it("refuses an amended row with no amendedAt", () => {
-    const row = { ...postmortemRow(published({ status: "amended", amendedAt: T1 })), amended_at: null };
+    const row = {
+      ...postmortemRow(published({ status: "amended", amendedAt: T1 })),
+      amended_at: null,
+    };
     expect(() => rowToPostmortem(row)).toThrow(/amended status requires amendedAt/);
   });
 
@@ -383,7 +377,10 @@ describe("insertAllocated (ADR-0486)", () => {
   it("allocates the next PM-YYYY sequence under its lock and writes the record it names", async () => {
     const capture: Captured[] = [];
     const store = new PostgresPostmortemStore(
-      mockConnection(capture, respondTo([["split_part(postmortem_id", { rows: [{ next: "12" }], rowCount: 1 }]])),
+      mockConnection(
+        capture,
+        respondTo([["split_part(postmortem_id", { rows: [{ next: "12" }], rowCount: 1 }]]),
+      ),
     );
     const stored = await store.insertAllocated(2026, (id) => postmortem({ id }), T0);
     expect(stored.record.id).toBe("PM-2026-0012");
@@ -393,11 +390,16 @@ describe("insertAllocated (ADR-0486)", () => {
 
   it("starts a year at 0001 and refuses a builder that ignores the allocated id", async () => {
     const store = new PostgresPostmortemStore(
-      mockConnection(undefined, respondTo([["split_part(postmortem_id", { rows: [{ next: "1" }], rowCount: 1 }]])),
+      mockConnection(
+        undefined,
+        respondTo([["split_part(postmortem_id", { rows: [{ next: "1" }], rowCount: 1 }]]),
+      ),
     );
     expect((await store.insertAllocated(2027, (id) => postmortem({ id }), T0)).record.id).toBe(
       "PM-2027-0001",
     );
-    await expect(store.insertAllocated(2027, () => postmortem(), T0)).rejects.toThrow(/allocated id/);
+    await expect(store.insertAllocated(2027, () => postmortem(), T0)).rejects.toThrow(
+      /allocated id/,
+    );
   });
 });

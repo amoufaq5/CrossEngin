@@ -33,22 +33,32 @@ describe("buildOpenAiRequest", () => {
   });
 
   it("honours an explicit model + maxTokens + temperature", () => {
-    const built = buildOpenAiRequest(req({ model: "gpt-4.1-mini", maxTokens: 256, temperature: 0.2 }), {
-      defaultModel: "gpt-4o",
-      endUserField: "user",
-    });
+    const built = buildOpenAiRequest(
+      req({ model: "gpt-4.1-mini", maxTokens: 256, temperature: 0.2 }),
+      {
+        defaultModel: "gpt-4o",
+        endUserField: "user",
+      },
+    );
     expect(built.model).toBe("gpt-4.1-mini");
     expect(built.max_completion_tokens).toBe(256);
     expect(built.temperature).toBe(0.2);
   });
 
   it("sets response_format on jsonMode", () => {
-    const built = buildOpenAiRequest(req({ jsonMode: true }), { defaultModel: "gpt-4o", endUserField: "user" });
+    const built = buildOpenAiRequest(req({ jsonMode: true }), {
+      defaultModel: "gpt-4o",
+      endUserField: "user",
+    });
     expect(built.response_format).toEqual({ type: "json_object" });
   });
 
   it("requests usage in the stream when streaming", () => {
-    const built = buildOpenAiRequest(req(), { defaultModel: "gpt-4o", stream: true, endUserField: "user" });
+    const built = buildOpenAiRequest(req(), {
+      defaultModel: "gpt-4o",
+      stream: true,
+      endUserField: "user",
+    });
     expect(built.stream).toBe(true);
     expect(built.stream_options).toEqual({ include_usage: true });
   });
@@ -123,7 +133,11 @@ describe("extractText / extractToolCalls", () => {
           role: "assistant",
           content: "partial",
           tool_calls: [
-            { id: "call_9", type: "function", function: { name: "lookup", arguments: '{"q":"y"}' } },
+            {
+              id: "call_9",
+              type: "function",
+              function: { name: "lookup", arguments: '{"q":"y"}' },
+            },
           ],
         },
       },
@@ -160,12 +174,21 @@ describe("extractText / extractToolCalls", () => {
 });
 
 describe("attachments (ADR-0498)", () => {
-  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   const PDF = "JVBERi0xLjcKJeLj";
 
   it("sends an image as an image_url part carrying a data uri at high detail, after the text", () => {
     const built = buildOpenAiRequest(
-      req({ messages: [{ role: "user", content: "Read this bill", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+      req({
+        messages: [
+          {
+            role: "user",
+            content: "Read this bill",
+            attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+          },
+        ],
+      }),
       { defaultModel: "fixture-model", endUserField: "user" },
     );
     expect(built.messages[0]).toEqual({
@@ -178,14 +201,25 @@ describe("attachments (ADR-0498)", () => {
   });
 
   it("keeps a message with no attachment as a plain string", () => {
-    const built = buildOpenAiRequest(req(), { defaultModel: "fixture-model", endUserField: "user" });
+    const built = buildOpenAiRequest(req(), {
+      defaultModel: "fixture-model",
+      endUserField: "user",
+    });
     expect(typeof built.messages[1]?.content).toBe("string");
   });
 
   it("refuses a PDF before building the body, naming why", () => {
     expect(() =>
       buildOpenAiRequest(
-        req({ messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: PDF }] }] }),
+        req({
+          messages: [
+            {
+              role: "user",
+              content: "x",
+              attachments: [{ mediaType: "application/pdf", dataBase64: PDF }],
+            },
+          ],
+        }),
         { defaultModel: "fixture-model", endUserField: "user" },
       ),
     ).toThrow(/application\/pdf is not accepted/);
@@ -195,7 +229,15 @@ describe("attachments (ADR-0498)", () => {
   it("refuses an attachment on a non-user message", () => {
     expect(() =>
       buildOpenAiRequest(
-        req({ messages: [{ role: "assistant", content: "x", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+        req({
+          messages: [
+            {
+              role: "assistant",
+              content: "x",
+              attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+            },
+          ],
+        }),
         { defaultModel: "fixture-model", endUserField: "user" },
       ),
     ).toThrow(/user message/);

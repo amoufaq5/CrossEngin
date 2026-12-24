@@ -150,7 +150,8 @@ export const ERP_PHARMA_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "field.submitted_on": "تاريخ الإرسال",
   "field.triaged_by": "فرزها",
   "module.pharmacovigilance": "اليقظة الدوائية",
-  "role.pharmacovigilance_officer.description": "مسؤول السلامة المحلي (الشخص المؤهل المحلي لليقظة الدوائية لدى هيئة الغذاء والدواء وهيئة الدواء المصرية): يفرز بلاغات الأحداث الضائرة وشكاوى الجودة ويراجعها، ويخطط لإرسالها إلى حامل الترخيص التسويقي والجهة التنظيمية ويسجّلها، ويُنبَّه قبل فوات الموعد النهائي.",
+  "role.pharmacovigilance_officer.description":
+    "مسؤول السلامة المحلي (الشخص المؤهل المحلي لليقظة الدوائية لدى هيئة الغذاء والدواء وهيئة الدواء المصرية): يفرز بلاغات الأحداث الضائرة وشكاوى الجودة ويراجعها، ويخطط لإرسالها إلى حامل الترخيص التسويقي والجهة التنظيمية ويسجّلها، ويُنبَّه قبل فوات الموعد النهائي.",
   "transition.acknowledge": "تسجيل الإقرار بالاستلام",
   "transition.invalidate": "اعتبارها غير صالحة",
   "transition.record_submission": "تسجيل الإرسال",
@@ -365,7 +366,12 @@ function englishFor(key: string): string {
   const module = MODULE_ENGLISH[key];
   if (module !== undefined) return module;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : [...Object.values(ERP_PHARMA_ROLES), ...Object.values(ERP_PHARMA_PV_ROLES)].find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : [...Object.values(ERP_PHARMA_ROLES), ...Object.values(ERP_PHARMA_PV_ROLES)].find(
+          (r) => r.name === role,
+        )?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-pharma i18n: no English for '${key}'`);
 }

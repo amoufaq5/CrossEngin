@@ -27,12 +27,13 @@ import type { JobDeclaration, RateLimitDeclaration } from "./types.js";
 export const COMPANY_LIMIT_KEY = "event.data.tenant_id";
 
 /** A rate-limit period as a window length. A total map, so a fifth period is a compile error here. */
-export const RATE_LIMIT_PERIOD_MS: Readonly<Record<RateLimitDeclaration["period"], number>> = Object.freeze({
-  sec: 1_000,
-  min: 60_000,
-  hour: 3_600_000,
-  day: 86_400_000,
-});
+export const RATE_LIMIT_PERIOD_MS: Readonly<Record<RateLimitDeclaration["period"], number>> =
+  Object.freeze({
+    sec: 1_000,
+    min: 60_000,
+    hour: 3_600_000,
+    day: 86_400_000,
+  });
 
 /** What the claim enforces for one job in one company. */
 export interface JobClaimLimit {

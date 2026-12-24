@@ -1,6 +1,11 @@
 import { randomBytes } from "node:crypto";
 
-import { formatFromHeader, sanitizeEmailHeaders, usableReplyTo, type ComposedEmail } from "./email-ses.js";
+import {
+  formatFromHeader,
+  sanitizeEmailHeaders,
+  usableReplyTo,
+  type ComposedEmail,
+} from "./email-ses.js";
 
 /*
  * An RFC 5322 / MIME message for the SMTP provider (ADR-0605). The HTTP providers take structured
@@ -64,7 +69,8 @@ export interface MimeMessage {
 
 export function buildMimeMessage(input: MimeMessageInput): MimeMessage {
   const random = input.random ?? ((n: number): Buffer => randomBytes(n));
-  const domain = input.messageIdDomain ?? input.fromAddress.slice(input.fromAddress.lastIndexOf("@") + 1);
+  const domain =
+    input.messageIdDomain ?? input.fromAddress.slice(input.fromAddress.lastIndexOf("@") + 1);
   const messageId = `<${random(12).toString("hex")}@${domain}>`;
   const fromName = input.composed.fromName ?? input.defaultFromName;
   const headers: string[] = [
@@ -78,13 +84,19 @@ export function buildMimeMessage(input: MimeMessageInput): MimeMessage {
   const replyTo = usableReplyTo(input.composed.replyTo);
   if (replyTo !== null) headers.push(`Reply-To: ${replyTo}`);
   for (const [name, value] of Object.entries(input.correlation ?? {})) {
-    if (/^[A-Za-z0-9-]{1,64}$/.test(name) && /^[\u0020-\u007e]{1,200}$/.test(value)) headers.push(`${name}: ${value}`);
+    if (/^[A-Za-z0-9-]{1,64}$/.test(name) && /^[\u0020-\u007e]{1,200}$/.test(value))
+      headers.push(`${name}: ${value}`);
   }
   for (const h of sanitizeEmailHeaders(input.composed.headers)) {
     if (/^[\u0020-\u007e]+$/.test(h.value)) headers.push(`${h.name}: ${h.value}`);
   }
 
-  const textPart = ["Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", base64Lines(input.composed.textBody)];
+  const textPart = [
+    "Content-Type: text/plain; charset=UTF-8",
+    "Content-Transfer-Encoding: base64",
+    "",
+    base64Lines(input.composed.textBody),
+  ];
   let body: string[];
   if (input.composed.htmlBody === undefined) {
     body = textPart;

@@ -195,7 +195,14 @@ describe("confirmColumnKeySql", () => {
 describe("planColumnKeyRotation + formatKeyRotationPlan", () => {
   it("builds a plan from an introspected ciphertext column", () => {
     const plan = planColumnKeyRotation(
-      { schema: "s", table: "t", column: "c", dataType: "bytea", dataClass: "phi", encryptedStorage: true },
+      {
+        schema: "s",
+        table: "t",
+        column: "c",
+        dataType: "bytea",
+        dataClass: "phi",
+        encryptedStorage: true,
+      },
       OLD_KEY,
       NEW_KEY,
       EVERY_ROW,
@@ -217,7 +224,14 @@ describe("planColumnKeyRotation + formatKeyRotationPlan", () => {
 
   it("lists each column header + its statement", () => {
     const plan = planColumnKeyRotation(
-      { schema: "t", table: "patient", column: "mrn", dataType: "bytea", dataClass: "phi", encryptedStorage: true },
+      {
+        schema: "t",
+        table: "patient",
+        column: "mrn",
+        dataType: "bytea",
+        dataClass: "phi",
+        encryptedStorage: true,
+      },
       OLD_KEY,
       NEW_KEY,
       EVERY_ROW,
@@ -286,7 +300,9 @@ describe("emitEncryptingViewTriggersSql", () => {
 
   it("encrypts on UPDATE and matches the row by its key columns", () => {
     const fn = sql[1]!;
-    expect(fn).toContain(`"mrn" = CASE WHEN NEW."mrn" IS NULL THEN NULL ELSE pgp_sym_encrypt(NEW."mrn"::text, ${NEW_KEY}, '${PGP_SYM_ENCRYPT_OPTIONS}') END`);
+    expect(fn).toContain(
+      `"mrn" = CASE WHEN NEW."mrn" IS NULL THEN NULL ELSE pgp_sym_encrypt(NEW."mrn"::text, ${NEW_KEY}, '${PGP_SYM_ENCRYPT_OPTIONS}') END`,
+    );
     expect(fn).toContain(`WHERE "tenant_id" = OLD."tenant_id" AND "id" = OLD."id"`);
   });
 
@@ -412,11 +428,17 @@ function mockConn(
     query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
       observed.push({ sql, params: params ?? [] });
       if (sql.includes("relrowsecurity")) {
-        return { rows: visibility, rowCount: visibility.length } as unknown as PgQueryResult<EncryptedColumnRow>;
+        return {
+          rows: visibility,
+          rowCount: visibility.length,
+        } as unknown as PgQueryResult<EncryptedColumnRow>;
       }
       if (sql.includes("relkind = 'p'")) {
         const partitioned = opts.partitioned ?? [];
-        return { rows: partitioned, rowCount: partitioned.length } satisfies PgQueryResult<EncryptedColumnRow>;
+        return {
+          rows: partitioned,
+          rowCount: partitioned.length,
+        } satisfies PgQueryResult<EncryptedColumnRow>;
       }
       if (sql.includes("col_description")) {
         return { rows, rowCount: rows.length } satisfies PgQueryResult<EncryptedColumnRow>;
@@ -438,7 +460,9 @@ function mockConn(
       }
       return { rows: [], rowCount: 0 } satisfies PgQueryResult<EncryptedColumnRow>;
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -600,9 +624,7 @@ describe("KeyRotationMigrator", () => {
   it("formats the survey with the skipped and refused parts the plan cannot carry", async () => {
     const observed: Recorded[] = [];
     const migrator = new KeyRotationMigrator(mockConn([ciphertextRow, plaintextRow], observed));
-    const text = formatKeyRotationSurvey(
-      await migrator.surveySchema("t_clinic", OLD_KEY, NEW_KEY),
-    );
+    const text = formatKeyRotationSurvey(await migrator.surveySchema("t_clinic", OLD_KEY, NEW_KEY));
     expect(text).toContain("SKIPPED note.body");
     expect(text).toContain("hinted encrypt=at_rest but stored as text");
   });
@@ -783,13 +805,7 @@ describe("KeyRotationMigrator.rotateTenantWithin", () => {
     const observed: Recorded[] = [];
     const conn = mockConn([ciphertextRow], observed, { updatedRows: 7, readable: 6 });
     await expect(
-      new KeyRotationMigrator(conn).rotateTenantWithin(
-        conn,
-        "public",
-        TENANT,
-        OLD_KEY,
-        NEW_KEY,
-      ),
+      new KeyRotationMigrator(conn).rotateTenantWithin(conn, "public", TENANT, OLD_KEY, NEW_KEY),
     ).rejects.toThrow(/7 row\(s\) were re-encrypted but 6 read back under the new key/);
   });
 
@@ -797,13 +813,7 @@ describe("KeyRotationMigrator.rotateTenantWithin", () => {
     const observed: Recorded[] = [];
     const conn = mockConn([ciphertextRow], observed, { owner: false });
     await expect(
-      new KeyRotationMigrator(conn).rotateTenantWithin(
-        conn,
-        "public",
-        TENANT,
-        OLD_KEY,
-        NEW_KEY,
-      ),
+      new KeyRotationMigrator(conn).rotateTenantWithin(conn, "public", TENANT, OLD_KEY, NEW_KEY),
     ).rejects.toThrow(/rls_would_confine_this_session/);
     expect(sqlTexts(observed).some((s) => s.startsWith("UPDATE"))).toBe(false);
   });
@@ -812,13 +822,7 @@ describe("KeyRotationMigrator.rotateTenantWithin", () => {
     const observed: Recorded[] = [];
     const conn = mockConn([ciphertextRow], observed, { hasScopeColumn: false });
     await expect(
-      new KeyRotationMigrator(conn).rotateTenantWithin(
-        conn,
-        "public",
-        TENANT,
-        OLD_KEY,
-        NEW_KEY,
-      ),
+      new KeyRotationMigrator(conn).rotateTenantWithin(conn, "public", TENANT, OLD_KEY, NEW_KEY),
     ).rejects.toThrow(/tenant_column_missing/);
     expect(sqlTexts(observed).some((s) => s.startsWith("UPDATE"))).toBe(false);
   });

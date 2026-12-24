@@ -26,7 +26,11 @@ const roles = new Map<RoleName, RoleDefinition>([
   ["cashier", { name: "cashier", label: { en: "Cashier" }, inherits: [] }],
 ]);
 
-async function scan(store: InMemoryEntityStore, body: Record<string, unknown> | null, role = "warehouse_manager"): Promise<HandlerOutput> {
+async function scan(
+  store: InMemoryEntityStore,
+  body: Record<string, unknown> | null,
+  role = "warehouse_manager",
+): Promise<HandlerOutput> {
   const handler = buildPharmaScanHandler({
     store,
     permissions,
@@ -45,7 +49,13 @@ async function scan(store: InMemoryEntityStore, body: Record<string, unknown> | 
     clientIp: "203.0.113.1",
     edgeTrust: "untrusted",
   });
-  return handler({ request, route: {} as never, principal: principal(role), params: {}, parsedBody: body });
+  return handler({
+    request,
+    route: {} as never,
+    principal: principal(role),
+    params: {},
+    parsedBody: body,
+  });
 }
 
 function body(out: HandlerOutput): Record<string, unknown> {
@@ -58,26 +68,53 @@ const GTIN = "06291100012343";
 describe("pharma.scan", () => {
   it("reads a scan into the product, the registered batch and a receipt, writing nothing", async () => {
     const store = new InMemoryEntityStore();
-    const product = await store.create(TENANT, "PharmaProduct", { gtin: GTIN, item_id: "item-1", tracking_level: "serial" });
-    await store.create(TENANT, "PharmaLot", { pharma_product_id: product["id"], lot_number: "B1", expires_on: "2027-06-30", qa_status: "released" });
+    const product = await store.create(TENANT, "PharmaProduct", {
+      gtin: GTIN,
+      item_id: "item-1",
+      tracking_level: "serial",
+    });
+    await store.create(TENANT, "PharmaLot", {
+      pharma_product_id: product["id"],
+      lot_number: "B1",
+      expires_on: "2027-06-30",
+      qa_status: "released",
+    });
     const out = await scan(store, { code: `(01)${GTIN}(17)270630(10)B1(21)SN9` });
     expect(out.kind === "json" && out.status).toBe(200);
     expect(body(out)).toMatchObject({
       product: { itemId: "item-1" },
       lot: { lotNumber: "B1", expiresOn: "2027-06-30", qaStatus: "released" },
       warnings: [],
-      receipt: { item_id: "item-1", movement_type: "receipt", lot_number: "B1", expiry_date: "2027-06-30", serial_numbers: ["SN9"] },
+      receipt: {
+        item_id: "item-1",
+        movement_type: "receipt",
+        lot_number: "B1",
+        expiry_date: "2027-06-30",
+        serial_numbers: ["SN9"],
+      },
     });
   });
 
   it("says what the scan disagrees with rather than resolving it", async () => {
     const store = new InMemoryEntityStore();
     const product = await store.create(TENANT, "PharmaProduct", { gtin: GTIN, item_id: "item-1" });
-    await store.create(TENANT, "PharmaLot", { pharma_product_id: product["id"], lot_number: "B1", expires_on: "2027-05-31", qa_status: "quarantine" });
+    await store.create(TENANT, "PharmaLot", {
+      pharma_product_id: product["id"],
+      lot_number: "B1",
+      expires_on: "2027-05-31",
+      qa_status: "quarantine",
+    });
     const out = await scan(store, { code: `(01)${GTIN}(17)270600(10)B1` });
-    expect(body(out)["warnings"]).toEqual(["expiry_day_unspecified", "expiry_differs_from_registered_lot"]);
+    expect(body(out)["warnings"]).toEqual([
+      "expiry_day_unspecified",
+      "expiry_differs_from_registered_lot",
+    ]);
     const unknown = await scan(new InMemoryEntityStore(), { code: `(01)${GTIN}(10)B1` });
-    expect(body(unknown)).toMatchObject({ product: null, receipt: null, warnings: ["product_unknown"] });
+    expect(body(unknown)).toMatchObject({
+      product: null,
+      receipt: null,
+      warnings: ["product_unknown"],
+    });
   });
 
   it("refuses a malformed scan by its GS1 code, a missing body, and a reader without the grant", async () => {

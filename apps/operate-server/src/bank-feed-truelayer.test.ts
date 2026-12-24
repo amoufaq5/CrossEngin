@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { type BankFeedConnectContext, type BankFeedFetch, type CredentialHolder, type ProviderCredentials } from "./bank-feed-model.js";
+import {
+  type BankFeedConnectContext,
+  type BankFeedFetch,
+  type CredentialHolder,
+  type ProviderCredentials,
+} from "./bank-feed-model.js";
 import { TrueLayerProvider } from "./bank-feed-truelayer.js";
 
 const NOW = new Date("2026-12-10T12:00:00Z");
@@ -15,24 +20,36 @@ const ctx: BankFeedConnectContext = {
 };
 
 /** A TrueLayer-shaped stand-in that rotates the refresh token on every refresh. */
-function standIn(opts: { dataStatus?: number; dataError?: string; rejectFirstAccess?: boolean } = {}) {
+function standIn(
+  opts: { dataStatus?: number; dataError?: string; rejectFirstAccess?: boolean } = {},
+) {
   let generation = 0;
   const tokenForms: URLSearchParams[] = [];
   const valid = new Set<string>();
   let rejected = false;
   const fetch: BankFeedFetch = async (url, init) => {
     const u = new URL(url);
-    const reply = (status: number, body: unknown) => ({ status, text: async () => JSON.stringify(body) });
+    const reply = (status: number, body: unknown) => ({
+      status,
+      text: async () => JSON.stringify(body),
+    });
     if (u.pathname === "/connect/token") {
       const form = new URLSearchParams(init.body);
       tokenForms.push(form);
-      if (form.get("grant_type") === "refresh_token" && form.get("refresh_token") !== `refresh-${generation.toString()}`) {
+      if (
+        form.get("grant_type") === "refresh_token" &&
+        form.get("refresh_token") !== `refresh-${generation.toString()}`
+      ) {
         return reply(400, { error: "invalid_grant" });
       }
       generation += 1;
       const access = `access-${generation.toString()}`;
       valid.add(access);
-      return reply(200, { access_token: access, refresh_token: `refresh-${generation.toString()}`, expires_in: 3600 });
+      return reply(200, {
+        access_token: access,
+        refresh_token: `refresh-${generation.toString()}`,
+        expires_in: 3600,
+      });
     }
     const auth = init.headers["authorization"]?.replace(/^Bearer /, "") ?? "";
     if (opts.rejectFirstAccess === true && !rejected) {
@@ -41,15 +58,40 @@ function standIn(opts: { dataStatus?: number; dataError?: string; rejectFirstAcc
     }
     if (!valid.has(auth)) return reply(401, { error: "invalid_token" });
     if (opts.dataStatus !== undefined) return reply(opts.dataStatus, { error: opts.dataError });
-    if (u.pathname === "/data/v1/me") return reply(200, { results: [{ consent_expires_at: "2027-03-01T00:00:00Z" }] });
+    if (u.pathname === "/data/v1/me")
+      return reply(200, { results: [{ consent_expires_at: "2027-03-01T00:00:00Z" }] });
     if (u.pathname === "/data/v1/accounts") {
-      return reply(200, { results: [{ account_id: "a1", display_name: "Current", currency: "gbp", account_number: { iban: "GB33BUKB20201555555555" } }] });
+      return reply(200, {
+        results: [
+          {
+            account_id: "a1",
+            display_name: "Current",
+            currency: "gbp",
+            account_number: { iban: "GB33BUKB20201555555555" },
+          },
+        ],
+      });
     }
     if (u.pathname.endsWith("/transactions")) {
       return reply(200, {
         results: [
-          { transaction_id: "volatile-1", normalised_provider_transaction_id: "np-1", timestamp: "2026-12-08T00:00:00+00:00", amount: -12.5, currency: "GBP", description: "Coffee", merchant_name: "Cafe" },
-          { transaction_id: "volatile-2", provider_transaction_id: "pp-2", timestamp: "2026-12-09T00:00:00+00:00", amount: 300, currency: "GBP", description: "Invoice 42" },
+          {
+            transaction_id: "volatile-1",
+            normalised_provider_transaction_id: "np-1",
+            timestamp: "2026-12-08T00:00:00+00:00",
+            amount: -12.5,
+            currency: "GBP",
+            description: "Coffee",
+            merchant_name: "Cafe",
+          },
+          {
+            transaction_id: "volatile-2",
+            provider_transaction_id: "pp-2",
+            timestamp: "2026-12-09T00:00:00+00:00",
+            amount: 300,
+            currency: "GBP",
+            description: "Invoice 42",
+          },
         ],
       });
     }
@@ -58,7 +100,9 @@ function standIn(opts: { dataStatus?: number; dataError?: string; rejectFirstAcc
   return { fetch, tokenForms, generation: () => generation };
 }
 
-function holder(initial: ProviderCredentials): CredentialHolder & { stored: ProviderCredentials[] } {
+function holder(
+  initial: ProviderCredentials,
+): CredentialHolder & { stored: ProviderCredentials[] } {
   let cur = initial;
   const stored: ProviderCredentials[] = [];
   return {
@@ -71,7 +115,14 @@ function holder(initial: ProviderCredentials): CredentialHolder & { stored: Prov
   };
 }
 
-const opts = { clientId: "cid", clientSecret: "secret", environment: "sandbox" as const, authUrl: "http://auth.test", apiUrl: "http://api.test", now: () => NOW };
+const opts = {
+  clientId: "cid",
+  clientSecret: "secret",
+  environment: "sandbox" as const,
+  authUrl: "http://auth.test",
+  apiUrl: "http://api.test",
+  now: () => NOW,
+};
 
 describe("TrueLayerProvider", () => {
   it("builds an auth link whose state names the connection and keeps only the state's digest", async () => {
@@ -92,8 +143,13 @@ describe("TrueLayerProvider", () => {
     const s = standIn();
     const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
     const start = await p.start(ctx);
-    const state = start.action.kind === "redirect" ? (new URL(start.action.url).searchParams.get("state") ?? "") : "";
-    await expect(p.complete(start.credentials, { code: "c", state: `${ctx.connectionId}.forged` }, ctx)).rejects.toMatchObject({ code: "truelayer_state_mismatch" });
+    const state =
+      start.action.kind === "redirect"
+        ? (new URL(start.action.url).searchParams.get("state") ?? "")
+        : "";
+    await expect(
+      p.complete(start.credentials, { code: "c", state: `${ctx.connectionId}.forged` }, ctx),
+    ).rejects.toMatchObject({ code: "truelayer_state_mismatch" });
     const done = await p.complete(start.credentials, { code: "c", state }, ctx);
     expect(done.consentExpiresAt).toBe("2027-03-01T00:00:00Z");
     expect(done.credentials["refreshToken"]).toBe("refresh-1");
@@ -103,7 +159,10 @@ describe("TrueLayerProvider", () => {
     const s = standIn({ rejectFirstAccess: true });
     const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
     const start = await p.start(ctx);
-    const state = start.action.kind === "redirect" ? (new URL(start.action.url).searchParams.get("state") ?? "") : "";
+    const state =
+      start.action.kind === "redirect"
+        ? (new URL(start.action.url).searchParams.get("state") ?? "")
+        : "";
     const done = await p.complete(start.credentials, { code: "c", state }, ctx);
     // The code gave refresh-1; the rejected /me forced a refresh, which TrueLayer rotated to refresh-2.
     expect(s.generation()).toBe(2);
@@ -117,9 +176,22 @@ describe("TrueLayerProvider", () => {
     const s = standIn();
     const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
     // Generation 1 issued; its access token has expired.
-    await s.fetch("http://auth.test/connect/token", { method: "POST", headers: {}, body: "grant_type=authorization_code&code=x" });
-    const h = holder({ accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: NOW.getTime() - 1 });
-    const page = await p.sync(h, { providerAccountId: "a1", currency: "GBP", bankAccountIdentifier: null }, null, NOW);
+    await s.fetch("http://auth.test/connect/token", {
+      method: "POST",
+      headers: {},
+      body: "grant_type=authorization_code&code=x",
+    });
+    const h = holder({
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      accessExpiresAt: NOW.getTime() - 1,
+    });
+    const page = await p.sync(
+      h,
+      { providerAccountId: "a1", currency: "GBP", bankAccountIdentifier: null },
+      null,
+      NOW,
+    );
     expect(h.stored.map((c) => c["refreshToken"])).toEqual(["refresh-2"]);
     expect(page.transactions.map((t) => [t.externalId, t.amount])).toEqual([
       ["tl:np-1", "-12.5"],
@@ -129,16 +201,34 @@ describe("TrueLayerProvider", () => {
     expect(page.balances).toEqual([]);
     // The old refresh token is spent: using it again is an ended consent, not a silent success.
     const stale = holder({ accessToken: "x", refreshToken: "refresh-1", accessExpiresAt: 0 });
-    await expect(p.accounts(stale)).rejects.toMatchObject({ kind: "consent_ended", code: "truelayer_invalid_grant" });
+    await expect(p.accounts(stale)).rejects.toMatchObject({
+      kind: "consent_ended",
+      code: "truelayer_invalid_grant",
+    });
   });
 
   it("refreshes once when an access token is rejected early", async () => {
     const s = standIn({ rejectFirstAccess: true });
     const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
-    await s.fetch("http://auth.test/connect/token", { method: "POST", headers: {}, body: "grant_type=authorization_code&code=x" });
-    const h = holder({ accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: NOW.getTime() + 3_600_000 });
+    await s.fetch("http://auth.test/connect/token", {
+      method: "POST",
+      headers: {},
+      body: "grant_type=authorization_code&code=x",
+    });
+    const h = holder({
+      accessToken: "access-1",
+      refreshToken: "refresh-1",
+      accessExpiresAt: NOW.getTime() + 3_600_000,
+    });
     const accounts = await p.accounts(h);
-    expect(accounts).toEqual([{ providerAccountId: "a1", name: "Current", currency: "GBP", identifiers: { iban: "GB33BUKB20201555555555" } }]);
+    expect(accounts).toEqual([
+      {
+        providerAccountId: "a1",
+        name: "Current",
+        currency: "GBP",
+        identifiers: { iban: "GB33BUKB20201555555555" },
+      },
+    ]);
     expect(h.stored).toHaveLength(1);
   });
 
@@ -149,8 +239,20 @@ describe("TrueLayerProvider", () => {
     ] as const) {
       const s = standIn({ dataStatus: status, dataError: error });
       const p = new TrueLayerProvider({ ...opts, fetch: s.fetch });
-      await s.fetch("http://auth.test/connect/token", { method: "POST", headers: {}, body: "grant_type=authorization_code&code=x" });
-      await expect(p.accounts(holder({ accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: NOW.getTime() + 3_600_000 }))).rejects.toMatchObject({
+      await s.fetch("http://auth.test/connect/token", {
+        method: "POST",
+        headers: {},
+        body: "grant_type=authorization_code&code=x",
+      });
+      await expect(
+        p.accounts(
+          holder({
+            accessToken: "access-1",
+            refreshToken: "refresh-1",
+            accessExpiresAt: NOW.getTime() + 3_600_000,
+          }),
+        ),
+      ).rejects.toMatchObject({
         kind: "consent_ended",
       });
     }

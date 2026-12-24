@@ -126,7 +126,10 @@ export type CheckShape = (typeof CHECK_SHAPES)[number];
  * 101 and admits 1, and this survey would call that `admits`.
  */
 export const CHECK_SHAPE_COVERAGE: Readonly<
-  Record<CheckShape, { readonly candidates: "complete" | "probe" | "none"; readonly reason: string }>
+  Record<
+    CheckShape,
+    { readonly candidates: "complete" | "probe" | "none"; readonly reason: string }
+  >
 > = Object.freeze({
   value_set: {
     candidates: "complete",
@@ -150,7 +153,8 @@ export const CHECK_SHAPE_COVERAGE: Readonly<
   },
   unclassified: {
     candidates: "none",
-    reason: "the declared expression is in no shape this survey knows how to derive a candidate from",
+    reason:
+      "the declared expression is in no shape this survey knows how to derive a candidate from",
   },
 });
 
@@ -197,8 +201,7 @@ function firstLine(err: unknown): string {
 
 const VALUE_SET_RE = /^\s*(?:(\w+)\s+IS\s+NULL\s+OR\s+)?(\w+)\s+IN\s*\(([^()]*)\)\s*$/i;
 const ITEM_RE = /^\s*(?:'((?:[^']|'')*)'|(-?\d+(?:\.\d+)?))\s*$/;
-const SINGLE_VALUE_RE =
-  /^\s*(?:(\w+)\s+IS\s+NULL\s+OR\s+)?(\w+)\s*=\s*'((?:[^']|'')*)'\s*$/i;
+const SINGLE_VALUE_RE = /^\s*(?:(\w+)\s+IS\s+NULL\s+OR\s+)?(\w+)\s*=\s*'((?:[^']|'')*)'\s*$/i;
 const BOUND_RE = /^\s*(?:(\w+)\s+IS\s+NULL\s+OR\s+)?(\w+)\s*(>=|<=|>|<)\s*(-?\d+(?:\.\d+)?)\s*$/i;
 const BETWEEN_RE =
   /^\s*(?:(\w+)\s+IS\s+NULL\s+OR\s+)?(\w+)\s+BETWEEN\s+(-?\d+(?:\.\d+)?)\s+AND\s+(-?\d+(?:\.\d+)?)\s*$/i;
@@ -238,7 +241,9 @@ export const UNCONSTRAINED_WITHOUT_MODIFIER = Object.freeze([
 export function admissionCastType(declaredType: string): string | null {
   const plain = /^\s*([A-Za-z][A-Za-z ]*)\s*$/.exec(declaredType);
   if (plain?.[1] !== undefined) return plain[1];
-  const modified = /^\s*([A-Za-z][A-Za-z ]*?)\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\)\s*$/.exec(declaredType);
+  const modified = /^\s*([A-Za-z][A-Za-z ]*?)\s*\(\s*\d+\s*(?:,\s*\d+\s*)?\)\s*$/.exec(
+    declaredType,
+  );
   const base = modified?.[1];
   if (base === undefined) return null;
   return UNCONSTRAINED_WITHOUT_MODIFIER.includes(base.toLowerCase()) ? base : null;
@@ -307,7 +312,12 @@ export function classifyDeclaredCheck(
   // the catalog today (`webhook_endpoints.signing_algorithm`), and it was the only one of the 14
   // unclassified expressions that this survey could answer for.
   const eq = SINGLE_VALUE_RE.exec(expression);
-  if (eq?.[2] !== undefined && sameColumn(eq[1], eq[2]) && eq[3] !== undefined && castType !== null) {
+  if (
+    eq?.[2] !== undefined &&
+    sameColumn(eq[1], eq[2]) &&
+    eq[3] !== undefined &&
+    castType !== null
+  ) {
     return {
       ...base,
       shape: "value_set",
@@ -355,9 +365,7 @@ export function classifyDeclaredCheck(
 }
 
 /** Every declared column CHECK on a table, classified. */
-export function declaredAdmissionChecks(
-  table: TableDefinition,
-): readonly DeclaredAdmissionCheck[] {
+export function declaredAdmissionChecks(table: TableDefinition): readonly DeclaredAdmissionCheck[] {
   const name = `${table.schema}.${table.name}`;
   const out: DeclaredAdmissionCheck[] = [];
   for (const column of table.columns) {
@@ -467,7 +475,8 @@ export async function surveyCheckAdmission(
   input: { readonly schema: string; readonly tables: readonly TableDefinition[] },
 ): Promise<CheckAdmissionSurvey> {
   const { schema } = input;
-  if (!IDENT_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!IDENT_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const declared = input.tables
     .filter((t) => (t.schema ?? schema) === schema)
     .flatMap((t) => declaredAdmissionChecks(t));
@@ -496,7 +505,9 @@ export async function surveyCheckAdmission(
         liveChecks.set(key, list);
       }
     }
-    liveColumns = new Set(columns.rows.map((r) => `${String(r.table_name)}.${String(r.column_name)}`));
+    liveColumns = new Set(
+      columns.rows.map((r) => `${String(r.table_name)}.${String(r.column_name)}`),
+    );
     liveTables = new Set(columns.rows.map((r) => String(r.table_name)));
   } catch (err) {
     const detail = firstLine(err);
@@ -519,7 +530,8 @@ export async function surveyCheckAdmission(
     // legitimate evaluation unchanged.
     await tx.query("SET TRANSACTION READ ONLY");
     const out: AdmissionFinding[] = [];
-    for (const d of declared) out.push(await evaluateOne(tx, schema, d, liveChecks, liveColumns, liveTables));
+    for (const d of declared)
+      out.push(await evaluateOne(tx, schema, d, liveChecks, liveColumns, liveTables));
     return out;
   });
 
@@ -616,9 +628,7 @@ async function evaluateOne(
       // would otherwise abort the whole batch. Reported as unevaluated, which is weaker than
       // `admits` by construction.
       await tx.query("ROLLBACK TO SAVEPOINT admission_probe");
-      unevaluated.push(
-        `${live.name} (${firstLine(err)})`,
-      );
+      unevaluated.push(`${live.name} (${firstLine(err)})`);
     }
   }
 
@@ -1014,7 +1024,6 @@ export function formatCheckAdmissionSurvey(survey: CheckAdmissionSurvey): string
     .slice(0, 8)
     .map((f) => `  ${f.table}.${f.column}: ${f.detail}`)
     .join("\n");
-  const more =
-    survey.refusing.length > 8 ? `\n  … and ${survey.refusing.length - 8} more` : "";
+  const more = survey.refusing.length > 8 ? `\n  … and ${survey.refusing.length - 8} more` : "";
   return `${head}\n${lines}${more}`;
 }

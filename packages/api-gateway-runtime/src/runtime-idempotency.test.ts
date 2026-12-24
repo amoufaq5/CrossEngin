@@ -1,4 +1,8 @@
-import { ed25519PublicKeyFingerprint, generateEd25519Keypair, signEd25519 } from "@crossengin/crypto";
+import {
+  ed25519PublicKeyFingerprint,
+  generateEd25519Keypair,
+  signEd25519,
+} from "@crossengin/crypto";
 import { type IdempotencyRecord, type RouteDefinition } from "@crossengin/api-gateway";
 import { describe, expect, it } from "vitest";
 
@@ -25,11 +29,17 @@ const T0 = "2026-05-16T12:00:00.000Z";
 const KEY = "order-key-000001";
 
 function b64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function token(kp: { privateKeyBase64: string; publicKeyBase64: string }, kid: string): string {
-  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })));
+  const header = b64url(
+    new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })),
+  );
   const payload = b64url(
     new TextEncoder().encode(
       JSON.stringify({
@@ -42,7 +52,11 @@ function token(kp: { privateKeyBase64: string; publicKeyBase64: string }, kid: s
       }),
     ),
   );
-  const sig = signEd25519(kp.privateKeyBase64, kp.publicKeyBase64, new TextEncoder().encode(`${header}.${payload}`));
+  const sig = signEd25519(
+    kp.privateKeyBase64,
+    kp.publicKeyBase64,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
   return `${header}.${payload}.${sig.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
@@ -74,13 +88,15 @@ interface Rig {
   readonly bearer: string;
 }
 
-function rig(opts: {
-  readonly handler?: () => HandlerOutput | Promise<HandlerOutput>;
-  readonly store?: IdempotencyStore;
-  readonly maxStoredBodyBytes?: number;
-  readonly principalThrows?: boolean;
-  readonly rateLimit?: number;
-} = {}): Rig {
+function rig(
+  opts: {
+    readonly handler?: () => HandlerOutput | Promise<HandlerOutput>;
+    readonly store?: IdempotencyStore;
+    readonly maxStoredBodyBytes?: number;
+    readonly principalThrows?: boolean;
+    readonly rateLimit?: number;
+  } = {},
+): Rig {
   const kp = generateEd25519Keypair();
   const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
   const calls = { count: 0 };
@@ -106,24 +122,34 @@ function rig(opts: {
     opts.principalThrows === true
       ? {
           resolve: async (): Promise<never> => {
-            throw new Error("connect ECONNREFUSED 10.0.0.7:5432 tenant 00000000-0000-4000-8000-000000000001");
+            throw new Error(
+              "connect ECONNREFUSED 10.0.0.7:5432 tenant 00000000-0000-4000-8000-000000000001",
+            );
           },
         }
       : principals;
   const runtime = new GatewayRuntime({
     requiredJwtClaims: new Set(REQUIRED_JWT_CLAIMS),
-    routes: new InMemoryRouteRegistry()
-      .register(route)
-      .register({ ...route, id: "rt_route0002", operationId: "tenants.list", method: "GET", idempotencyRequired: false }),
+    routes: new InMemoryRouteRegistry().register(route).register({
+      ...route,
+      id: "rt_route0002",
+      operationId: "tenants.list",
+      method: "GET",
+      idempotencyRequired: false,
+    }),
     handlers,
     principalResolver,
     idempotencyStore: opts.store ?? new InMemoryIdempotencyStore(),
     rateLimitChecker: new InMemoryRateLimitChecker({ limit: opts.rateLimit ?? 1000 }),
-    jwksProvider: new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] }),
+    jwksProvider: new InMemoryJwksProvider({
+      keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }],
+    }),
     jwtIssuer: ISSUER,
     jwtAudience: AUDIENCE,
     clock: { now: () => clock.at },
-    ...(opts.maxStoredBodyBytes !== undefined ? { idempotencyMaxStoredBodyBytes: opts.maxStoredBodyBytes } : {}),
+    ...(opts.maxStoredBodyBytes !== undefined
+      ? { idempotencyMaxStoredBodyBytes: opts.maxStoredBodyBytes }
+      : {}),
     onInternalError: (err, at) =>
       internal.push({ err, requestId: at.requestId, stage: at.stage, answered: at.answered }),
   });
@@ -162,7 +188,9 @@ describe("idempotent replay serves the stored body", () => {
     expect(second.response.status).toBe(201);
     expect(text(second.response.bodyBytes)).toBe(text(first.response.bodyBytes));
     expect(text(second.response.bodyBytes)).toContain("tenant_1");
-    expect(second.response.headers["content-length"]).toBe(first.response.bodyBytes!.byteLength.toString());
+    expect(second.response.headers["content-length"]).toBe(
+      first.response.bodyBytes!.byteLength.toString(),
+    );
     expect(second.response.headers["x-idempotent-replay"]).toBe("true");
     expect(second.response.headers[IDEMPOTENT_REPLAY_BODY_HEADER]).toBeUndefined();
     expect(second.response.headers["x-request-id"]).toBe("req_secnd00000002");
@@ -172,7 +200,9 @@ describe("idempotent replay serves the stored body", () => {
   it("does not replay a body for a different request under the same key", async () => {
     const r = rig();
     await r.runtime.handleRequest(request(r, "req_first00000001"));
-    const other = await r.runtime.handleRequest(request(r, "req_secnd00000002", KEY, '{"name":"other"}'));
+    const other = await r.runtime.handleRequest(
+      request(r, "req_secnd00000002", KEY, '{"name":"other"}'),
+    );
     expect(other.response.status).toBe(409);
     expect(text(other.response.bodyBytes)).not.toContain("tenant_1");
     expect(r.calls.count).toBe(1);
@@ -207,7 +237,7 @@ describe("a refusal or a fault is not cached", () => {
     let fail = true;
     const r = rig({
       handler: () => {
-        if (fail) throw new Error("relation \"public.secret_table\" does not exist");
+        if (fail) throw new Error('relation "public.secret_table" does not exist');
         return { kind: "json", status: 201, body: { ok: true } };
       },
     });
@@ -261,7 +291,9 @@ describe("a concurrent retry is answered in progress", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     const concurrent = await r.runtime.handleRequest(request(r, "req_secnd00000002"));
     expect(concurrent.response.status).toBe(409);
-    const problem = JSON.parse(text(concurrent.response.bodyBytes)) as { extensions: Record<string, unknown> };
+    const problem = JSON.parse(text(concurrent.response.bodyBytes)) as {
+      extensions: Record<string, unknown>;
+    };
     expect(problem.extensions["idempotencyState"]).toBe("in_progress");
     expect(Number(concurrent.response.headers["retry-after"])).toBeGreaterThan(0);
     // Not the holder's five-minute lease: the holder is likely done long before that.
@@ -336,12 +368,15 @@ describe("a concurrent retry is answered in progress", () => {
 });
 
 describe("the key's shape is refused, not ignored", () => {
-  it.each(["short", "has space here", "x".repeat(256)])("refuses %j with 422 before the handler", async (key) => {
-    const r = rig();
-    const result = await r.runtime.handleRequest(request(r, "req_first00000001", key));
-    expect(result.response.status).toBe(422);
-    expect(r.calls.count).toBe(0);
-  });
+  it.each(["short", "has space here", "x".repeat(256)])(
+    "refuses %j with 422 before the handler",
+    async (key) => {
+      const r = rig();
+      const result = await r.runtime.handleRequest(request(r, "req_first00000001", key));
+      expect(result.response.status).toBe(422);
+      expect(r.calls.count).toBe(0);
+    },
+  );
 
   it("ignores a malformed key on a method the key does not apply to", async () => {
     const r = rig();

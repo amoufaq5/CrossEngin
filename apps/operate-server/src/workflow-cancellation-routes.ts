@@ -109,7 +109,11 @@ export interface WorkflowCancellationRoutesContext {
    */
   readonly allowedRoles: ReadonlySet<string>;
   /** Observes each decided request, for a log line. Never handed the reason text. */
-  readonly onDecided?: (result: InstanceCancelResultLike, tenantId: string, instanceId: string) => void;
+  readonly onDecided?: (
+    result: InstanceCancelResultLike,
+    tenantId: string,
+    instanceId: string,
+  ) => void;
   /**
    * Runs the canceller's work as the credential's tenant, so the engine's reads set that tenant's
    * context (`runInWorkflowTenant`, ADR-0611). **Required**: the workflow tables carry only a
@@ -325,7 +329,10 @@ function buildCancelHandler(ctx: WorkflowCancellationRoutesContext): Handler {
     }
     const instanceId = input.params["instanceId"] ?? "";
     if (!INSTANCE_ID_RE.test(instanceId)) {
-      return json(400, { error: "invalid_request", detail: "instanceId must match ^wfi_[a-z0-9]{8,40}$" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "instanceId must match ^wfi_[a-z0-9]{8,40}$",
+      });
     }
     const read = readInstanceCancelBody(input.parsedBody);
     if (!read.ok) return json(400, { error: "invalid_request", detail: read.detail });

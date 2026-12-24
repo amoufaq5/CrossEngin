@@ -37,25 +37,40 @@ class ForbiddenAddressError extends Error {
 }
 
 /** A `lookup` that resolves every address and refuses the connection if **any** is forbidden. */
-export function safeLookup(policy: UrlPolicy, resolve: typeof dnsLookup = dnsLookup): LookupFunction {
-  return ((hostname: string, options: { all?: boolean; family?: number }, callback: (...args: unknown[]) => void) => {
-    resolve(hostname, { all: true, verbatim: true }, (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => {
-      if (err !== null) {
-        callback(err);
-        return;
-      }
-      if (addresses.length === 0) {
-        callback(new ForbiddenAddressError(`${hostname} resolved to no address`));
-        return;
-      }
-      const bad = addresses.find((a) => isForbiddenAddress(a.address, policy));
-      if (bad !== undefined) {
-        callback(new ForbiddenAddressError(`${hostname} resolves to ${bad.address}, a private, loopback, link-local or reserved address`));
-        return;
-      }
-      if (options.all === true) callback(null, addresses);
-      else callback(null, addresses[0]?.address, addresses[0]?.family);
-    });
+export function safeLookup(
+  policy: UrlPolicy,
+  resolve: typeof dnsLookup = dnsLookup,
+): LookupFunction {
+  return ((
+    hostname: string,
+    options: { all?: boolean; family?: number },
+    callback: (...args: unknown[]) => void,
+  ) => {
+    resolve(
+      hostname,
+      { all: true, verbatim: true },
+      (err: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => {
+        if (err !== null) {
+          callback(err);
+          return;
+        }
+        if (addresses.length === 0) {
+          callback(new ForbiddenAddressError(`${hostname} resolved to no address`));
+          return;
+        }
+        const bad = addresses.find((a) => isForbiddenAddress(a.address, policy));
+        if (bad !== undefined) {
+          callback(
+            new ForbiddenAddressError(
+              `${hostname} resolves to ${bad.address}, a private, loopback, link-local or reserved address`,
+            ),
+          );
+          return;
+        }
+        if (options.all === true) callback(null, addresses);
+        else callback(null, addresses[0]?.address, addresses[0]?.family);
+      },
+    );
   }) as unknown as LookupFunction;
 }
 
@@ -93,7 +108,11 @@ export function nodeOutboundSender(policy: UrlPolicy, timeoutMs = 10_000): Outbo
           // promise, and takes the process down (found live).
           const done = (): void => {
             if (settled) return;
-            settle({ kind: "answered", status: res.statusCode ?? 0, bodySha256: hash.digest("hex") });
+            settle({
+              kind: "answered",
+              status: res.statusCode ?? 0,
+              bodySha256: hash.digest("hex"),
+            });
           };
           res.on("end", done);
           res.on("close", done);
@@ -113,4 +132,3 @@ export function nodeOutboundSender(policy: UrlPolicy, timeoutMs = 10_000): Outbo
       r.end(req.body);
     });
 }
-

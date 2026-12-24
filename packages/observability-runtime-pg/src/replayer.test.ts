@@ -186,31 +186,72 @@ describe("verifyEnforcementActionShape", () => {
 describe("verifyEnforcementHistory", () => {
   it("accepts a well-ordered open -> ongoing -> recovered lifecycle", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000001", incidentId: "INC-2026-0001", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_b0000002", incidentId: "INC-2026-0001", decision: "breach_ongoing", occurredAt: iso(1_000) }),
-      action({ actionId: "sloa_b0000003", incidentId: "INC-2026-0001", decision: "recovered", occurredAt: iso(2_000) }),
+      action({
+        actionId: "sloa_b0000001",
+        incidentId: "INC-2026-0001",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_b0000002",
+        incidentId: "INC-2026-0001",
+        decision: "breach_ongoing",
+        occurredAt: iso(1_000),
+      }),
+      action({
+        actionId: "sloa_b0000003",
+        incidentId: "INC-2026-0001",
+        decision: "recovered",
+        occurredAt: iso(2_000),
+      }),
     ]);
     expect(issues).toHaveLength(0);
   });
 
   it("flags an ongoing with no prior open", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000004", incidentId: "INC-2026-0002", decision: "breach_ongoing", occurredAt: iso(0) }),
+      action({
+        actionId: "sloa_b0000004",
+        incidentId: "INC-2026-0002",
+        decision: "breach_ongoing",
+        occurredAt: iso(0),
+      }),
     ]);
     expect(issues.map((i) => i.kind)).toContain("ongoing_without_open");
   });
 
   it("flags a recovered with no prior open", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000005", incidentId: "INC-2026-0003", decision: "recovered", occurredAt: iso(0) }),
+      action({
+        actionId: "sloa_b0000005",
+        incidentId: "INC-2026-0003",
+        decision: "recovered",
+        occurredAt: iso(0),
+      }),
     ]);
     expect(issues.map((i) => i.kind)).toContain("recovered_without_open");
   });
 
   it("flags a duplicate open for the same incident", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000006", incidentId: "INC-2026-0004", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_b0000007", incidentId: "INC-2026-0004", decision: "breach_opened", occurredAt: iso(1_000), paged: true, pageChannelCount: 1 }),
+      action({
+        actionId: "sloa_b0000006",
+        incidentId: "INC-2026-0004",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_b0000007",
+        incidentId: "INC-2026-0004",
+        decision: "breach_opened",
+        occurredAt: iso(1_000),
+        paged: true,
+        pageChannelCount: 1,
+      }),
     ]);
     expect(issues.map((i) => i.kind)).toContain("duplicate_open");
   });
@@ -218,8 +259,21 @@ describe("verifyEnforcementHistory", () => {
   it("surfaces a failed close-out inside a well-ordered lifecycle", () => {
     // The whole point of the column: without it this history is indistinguishable from a clean one.
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000011", incidentId: "INC-2026-0006", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_b0000012", incidentId: "INC-2026-0006", decision: "recovered", occurredAt: iso(1_000), closeOut: "failed" }),
+      action({
+        actionId: "sloa_b0000011",
+        incidentId: "INC-2026-0006",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_b0000012",
+        incidentId: "INC-2026-0006",
+        decision: "recovered",
+        occurredAt: iso(1_000),
+        closeOut: "failed",
+      }),
     ]);
     expect(issues).toHaveLength(1);
     expect(issues[0]?.kind).toBe("recovered_close_out_failed");
@@ -228,7 +282,13 @@ describe("verifyEnforcementHistory", () => {
 
   it("reports both a failed close-out and a missing open", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000013", incidentId: "INC-2026-0007", decision: "recovered", occurredAt: iso(0), closeOut: "failed" }),
+      action({
+        actionId: "sloa_b0000013",
+        incidentId: "INC-2026-0007",
+        decision: "recovered",
+        occurredAt: iso(0),
+        closeOut: "failed",
+      }),
     ]);
     expect(issues.map((i) => i.kind).sort()).toEqual([
       "recovered_close_out_failed",
@@ -238,9 +298,28 @@ describe("verifyEnforcementHistory", () => {
 
   it("allows reopening an incident after it recovered", () => {
     const issues = verifyEnforcementHistory([
-      action({ actionId: "sloa_b0000008", incidentId: "INC-2026-0005", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_b0000009", incidentId: "INC-2026-0005", decision: "recovered", occurredAt: iso(1_000) }),
-      action({ actionId: "sloa_b0000010", incidentId: "INC-2026-0005", decision: "breach_opened", occurredAt: iso(2_000), paged: true, pageChannelCount: 1 }),
+      action({
+        actionId: "sloa_b0000008",
+        incidentId: "INC-2026-0005",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_b0000009",
+        incidentId: "INC-2026-0005",
+        decision: "recovered",
+        occurredAt: iso(1_000),
+      }),
+      action({
+        actionId: "sloa_b0000010",
+        incidentId: "INC-2026-0005",
+        decision: "breach_opened",
+        occurredAt: iso(2_000),
+        paged: true,
+        pageChannelCount: 1,
+      }),
     ]);
     expect(issues).toHaveLength(0);
   });
@@ -255,13 +334,30 @@ describe("verifyEnforcementHistory", () => {
  */
 describe("verifyEnforcementHistory over a window", () => {
   const MID_EPISODE = [
-    action({ actionId: "sloa_e0000001", incidentId: "INC-2026-0010", decision: "breach_ongoing", occurredAt: iso(0) }),
-    action({ actionId: "sloa_e0000002", incidentId: "INC-2026-0010", decision: "breach_ongoing", occurredAt: iso(1_000) }),
-    action({ actionId: "sloa_e0000003", incidentId: "INC-2026-0010", decision: "recovered", occurredAt: iso(2_000) }),
+    action({
+      actionId: "sloa_e0000001",
+      incidentId: "INC-2026-0010",
+      decision: "breach_ongoing",
+      occurredAt: iso(0),
+    }),
+    action({
+      actionId: "sloa_e0000002",
+      incidentId: "INC-2026-0010",
+      decision: "breach_ongoing",
+      occurredAt: iso(1_000),
+    }),
+    action({
+      actionId: "sloa_e0000003",
+      incidentId: "INC-2026-0010",
+      decision: "recovered",
+      occurredAt: iso(2_000),
+    }),
   ];
 
   it("reports a missing open when the set is the whole history", () => {
-    const kinds = verifyEnforcementHistory(MID_EPISODE, { historyIsComplete: true }).map((i) => i.kind);
+    const kinds = verifyEnforcementHistory(MID_EPISODE, { historyIsComplete: true }).map(
+      (i) => i.kind,
+    );
     expect(kinds).toContain("ongoing_without_open");
     expect(kinds).toContain("recovered_without_open");
   });
@@ -281,8 +377,22 @@ describe("verifyEnforcementHistory over a window", () => {
     // away — while an absence is only ever an inference.
     const issues = verifyEnforcementHistory(
       [
-        action({ actionId: "sloa_e0000004", incidentId: "INC-2026-0011", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-        action({ actionId: "sloa_e0000005", incidentId: "INC-2026-0011", decision: "breach_opened", occurredAt: iso(1_000), paged: true, pageChannelCount: 1 }),
+        action({
+          actionId: "sloa_e0000004",
+          incidentId: "INC-2026-0011",
+          decision: "breach_opened",
+          occurredAt: iso(0),
+          paged: true,
+          pageChannelCount: 1,
+        }),
+        action({
+          actionId: "sloa_e0000005",
+          incidentId: "INC-2026-0011",
+          decision: "breach_opened",
+          occurredAt: iso(1_000),
+          paged: true,
+          pageChannelCount: 1,
+        }),
       ],
       { historyIsComplete: false },
     );
@@ -293,7 +403,13 @@ describe("verifyEnforcementHistory over a window", () => {
     // The intra-row checks never depended on the set, so a window must not weaken them.
     const issues = verifyEnforcementHistory(
       [
-        action({ actionId: "sloa_e0000006", incidentId: "INC-2026-0012", decision: "recovered", occurredAt: iso(0), closeOut: "failed" }),
+        action({
+          actionId: "sloa_e0000006",
+          incidentId: "INC-2026-0012",
+          decision: "recovered",
+          occurredAt: iso(0),
+          closeOut: "failed",
+        }),
       ],
       { historyIsComplete: false },
     );
@@ -306,9 +422,26 @@ describe("verifyEnforcementHistory over a window", () => {
     // Recorded as the cost: inside a window the two kinds are off, not merely relaxed.
     const issues = verifyEnforcementHistory(
       [
-        action({ actionId: "sloa_e0000007", incidentId: "INC-2026-0013", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-        action({ actionId: "sloa_e0000008", incidentId: "INC-2026-0013", decision: "recovered", occurredAt: iso(1_000) }),
-        action({ actionId: "sloa_e0000009", incidentId: "INC-2026-0013", decision: "recovered", occurredAt: iso(2_000) }),
+        action({
+          actionId: "sloa_e0000007",
+          incidentId: "INC-2026-0013",
+          decision: "breach_opened",
+          occurredAt: iso(0),
+          paged: true,
+          pageChannelCount: 1,
+        }),
+        action({
+          actionId: "sloa_e0000008",
+          incidentId: "INC-2026-0013",
+          decision: "recovered",
+          occurredAt: iso(1_000),
+        }),
+        action({
+          actionId: "sloa_e0000009",
+          incidentId: "INC-2026-0013",
+          decision: "recovered",
+          occurredAt: iso(2_000),
+        }),
       ],
       { historyIsComplete: false },
     );
@@ -316,9 +449,26 @@ describe("verifyEnforcementHistory over a window", () => {
     expect(
       verifyEnforcementHistory(
         [
-          action({ actionId: "sloa_e0000007", incidentId: "INC-2026-0013", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-          action({ actionId: "sloa_e0000008", incidentId: "INC-2026-0013", decision: "recovered", occurredAt: iso(1_000) }),
-          action({ actionId: "sloa_e0000009", incidentId: "INC-2026-0013", decision: "recovered", occurredAt: iso(2_000) }),
+          action({
+            actionId: "sloa_e0000007",
+            incidentId: "INC-2026-0013",
+            decision: "breach_opened",
+            occurredAt: iso(0),
+            paged: true,
+            pageChannelCount: 1,
+          }),
+          action({
+            actionId: "sloa_e0000008",
+            incidentId: "INC-2026-0013",
+            decision: "recovered",
+            occurredAt: iso(1_000),
+          }),
+          action({
+            actionId: "sloa_e0000009",
+            incidentId: "INC-2026-0013",
+            decision: "recovered",
+            occurredAt: iso(2_000),
+          }),
         ],
         { historyIsComplete: true },
       ).map((i) => i.kind),
@@ -328,7 +478,12 @@ describe("verifyEnforcementHistory over a window", () => {
 
 describe("SloEnforcementReplayer declares which of its reads is a window", () => {
   const MID_EPISODE = [
-    action({ actionId: "sloa_f0000001", incidentId: "INC-2026-0014", decision: "breach_ongoing", occurredAt: iso(0) }),
+    action({
+      actionId: "sloa_f0000001",
+      incidentId: "INC-2026-0014",
+      decision: "breach_ongoing",
+      occurredAt: iso(0),
+    }),
   ];
 
   function store(): PostgresSloEnforcementActionStore {
@@ -350,11 +505,31 @@ describe("SloEnforcementReplayer declares which of its reads is a window", () =>
 
 describe("summarizeEnforcement", () => {
   it("counts decisions and the paged ratio", () => {
-    const summary = summarizeEnforcement([
-      action({ actionId: "sloa_c0000001", incidentId: "INC-2026-0001", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 2 }),
-      action({ actionId: "sloa_c0000002", incidentId: "INC-2026-0001", decision: "breach_ongoing", occurredAt: iso(1_000) }),
-      action({ actionId: "sloa_c0000003", incidentId: "INC-2026-0001", decision: "recovered", occurredAt: iso(2_000) }),
-    ], 0);
+    const summary = summarizeEnforcement(
+      [
+        action({
+          actionId: "sloa_c0000001",
+          incidentId: "INC-2026-0001",
+          decision: "breach_opened",
+          occurredAt: iso(0),
+          paged: true,
+          pageChannelCount: 2,
+        }),
+        action({
+          actionId: "sloa_c0000002",
+          incidentId: "INC-2026-0001",
+          decision: "breach_ongoing",
+          occurredAt: iso(1_000),
+        }),
+        action({
+          actionId: "sloa_c0000003",
+          incidentId: "INC-2026-0001",
+          decision: "recovered",
+          occurredAt: iso(2_000),
+        }),
+      ],
+      0,
+    );
     expect(summary).toMatchObject({
       total: 3,
       opened: 1,
@@ -375,7 +550,14 @@ describe("summarizeEnforcement", () => {
     // a ratio over the rows on disk. Reporting the second as the first is how a page that paged
     // comes back as 0 — so the figure is published next to the count that qualifies it.
     const summary = summarizeEnforcement(
-      [action({ actionId: "sloa_c0000004", incidentId: "INC-2026-0001", decision: "breach_ongoing", occurredAt: iso(0) })],
+      [
+        action({
+          actionId: "sloa_c0000004",
+          incidentId: "INC-2026-0001",
+          decision: "breach_ongoing",
+          occurredAt: iso(0),
+        }),
+      ],
       2,
     );
     expect(summary).toMatchObject({ total: 1, unreadable: 2 });
@@ -386,8 +568,20 @@ describe("summarizeEnforcement", () => {
 describe("SloEnforcementReplayer", () => {
   it("verifies an incident's actions via the store", async () => {
     const rows = [
-      action({ actionId: "sloa_d0000001", incidentId: "INC-2026-0001", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_d0000002", incidentId: "INC-2026-0001", decision: "recovered", occurredAt: iso(1_000) }),
+      action({
+        actionId: "sloa_d0000001",
+        incidentId: "INC-2026-0001",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_d0000002",
+        incidentId: "INC-2026-0001",
+        decision: "recovered",
+        occurredAt: iso(1_000),
+      }),
     ];
     const store = {
       listForIncident: async () => read(rows),
@@ -400,8 +594,21 @@ describe("SloEnforcementReplayer", () => {
 
   it("reports a failed close-out through verifyRecent", async () => {
     const rows = [
-      action({ actionId: "sloa_d0000003", incidentId: "INC-2026-0002", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-      action({ actionId: "sloa_d0000004", incidentId: "INC-2026-0002", decision: "recovered", occurredAt: iso(1_000), closeOut: "failed" }),
+      action({
+        actionId: "sloa_d0000003",
+        incidentId: "INC-2026-0002",
+        decision: "breach_opened",
+        occurredAt: iso(0),
+        paged: true,
+        pageChannelCount: 1,
+      }),
+      action({
+        actionId: "sloa_d0000004",
+        incidentId: "INC-2026-0002",
+        decision: "recovered",
+        occurredAt: iso(1_000),
+        closeOut: "failed",
+      }),
     ];
     const store = {
       listForIncident: async () => read(rows),
@@ -430,7 +637,13 @@ describe("SloEnforcementReplayer reports an unreadable row rather than losing th
   }
 
   const HEALTHY = [
-    action({ actionId: "sloa_g0000002", incidentId: "INC-2026-0020", decision: "recovered", occurredAt: iso(1_000), closeOut: "failed" }),
+    action({
+      actionId: "sloa_g0000002",
+      incidentId: "INC-2026-0020",
+      decision: "recovered",
+      occurredAt: iso(1_000),
+      closeOut: "failed",
+    }),
   ];
 
   it("keeps every other row's findings, which a thrown read took with it", async () => {
@@ -480,7 +693,12 @@ describe("SloEnforcementReplayer reports an unreadable row rather than losing th
     // rejected, so `ongoing_without_open` would be a finding manufactured out of the detector's own
     // blind spot.
     const midEpisode = [
-      action({ actionId: "sloa_g0000004", incidentId: "INC-2026-0021", decision: "breach_ongoing", occurredAt: iso(0) }),
+      action({
+        actionId: "sloa_g0000004",
+        incidentId: "INC-2026-0021",
+        decision: "breach_ongoing",
+        occurredAt: iso(0),
+      }),
     ];
     expect(
       (await new SloEnforcementReplayer(store(midEpisode, [])).verifyIncident("INC-2026-0021")).map(
@@ -504,8 +722,22 @@ describe("SloEnforcementReplayer reports an unreadable row rather than losing th
     expect(
       verifyEnforcementHistory(
         [
-          action({ actionId: "sloa_g0000005", incidentId: "INC-2026-0022", decision: "breach_opened", occurredAt: iso(0), paged: true, pageChannelCount: 1 }),
-          action({ actionId: "sloa_g0000006", incidentId: "INC-2026-0022", decision: "breach_opened", occurredAt: iso(1_000), paged: true, pageChannelCount: 1 }),
+          action({
+            actionId: "sloa_g0000005",
+            incidentId: "INC-2026-0022",
+            decision: "breach_opened",
+            occurredAt: iso(0),
+            paged: true,
+            pageChannelCount: 1,
+          }),
+          action({
+            actionId: "sloa_g0000006",
+            incidentId: "INC-2026-0022",
+            decision: "breach_opened",
+            occurredAt: iso(1_000),
+            paged: true,
+            pageChannelCount: 1,
+          }),
         ],
         { historyIsComplete: false },
       ).map((i) => i.kind),

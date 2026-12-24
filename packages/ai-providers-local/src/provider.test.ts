@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { CompletionChunk, CompletionRequest, EmbeddingRequest } from "@crossengin/ai-providers";
+import type {
+  CompletionChunk,
+  CompletionRequest,
+  EmbeddingRequest,
+} from "@crossengin/ai-providers";
 
 import { LocalProviderError } from "./errors.js";
 import {
@@ -29,7 +33,12 @@ function streamResponse(raw: string): ReturnType<FetchLike> {
 
 function jsonResponse(obj: unknown, status = 200): ReturnType<FetchLike> {
   const text = JSON.stringify(obj);
-  return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(text), body: null });
+  return Promise.resolve({
+    ok: status < 400,
+    status,
+    text: () => Promise.resolve(text),
+    body: null,
+  });
 }
 
 function req(overrides: Partial<CompletionRequest> = {}): CompletionRequest {
@@ -116,8 +125,7 @@ describe("complete()", () => {
   });
 
   it("throws a classified error on a non-ok response", async () => {
-    const fetchImpl: FetchLike = () =>
-      jsonResponse({ error: 'model "x" not found, pulling' }, 404);
+    const fetchImpl: FetchLike = () => jsonResponse({ error: 'model "x" not found, pulling' }, 404);
     const p = new LocalLlmProvider({ fetch: fetchImpl });
     await expect(async () => {
       for await (const _ of p.complete(req())) void _;
@@ -168,7 +176,9 @@ describe("completeNonStreaming()", () => {
   it("returns the parsed response", async () => {
     const fetchImpl: FetchLike = () =>
       jsonResponse({
-        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } }],
+        choices: [
+          { index: 0, finish_reason: "stop", message: { role: "assistant", content: "ok" } },
+        ],
         usage: { prompt_tokens: 1, completion_tokens: 1 },
       });
     const p = new LocalLlmProvider({ fetch: fetchImpl });
@@ -186,7 +196,8 @@ describe("declared price and inactivity timeout", () => {
 
   async function finalCost(p: LocalLlmProvider): Promise<number> {
     let cost = -1;
-    for await (const chunk of p.complete(req())) if (chunk.kind === "usage_final") cost = chunk.usage.cost;
+    for await (const chunk of p.complete(req()))
+      if (chunk.kind === "usage_final") cost = chunk.usage.cost;
     return cost;
   }
 
@@ -222,7 +233,9 @@ describe("declared price and inactivity timeout", () => {
     expect(err).toBeInstanceOf(LocalProviderError);
     expect((err as LocalProviderError).kind).toBe("timeout_error");
     expect(seen?.aborted).toBe(true);
-    await expect(p.embed({ texts: ["a"], tenantId: "00000000-0000-4000-8000-000000000001" })).rejects.toMatchObject({
+    await expect(
+      p.embed({ texts: ["a"], tenantId: "00000000-0000-4000-8000-000000000001" }),
+    ).rejects.toMatchObject({
       kind: "timeout_error",
     });
   });
@@ -237,7 +250,13 @@ describe("LocalLlmProvider attachments (ADR-0498)", () => {
     };
     const p = new LocalLlmProvider({ fetch: fetchImpl });
     const pdf: CompletionRequest = req({
-      messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: "JVBERi0xLjcK" }] }],
+      messages: [
+        {
+          role: "user",
+          content: "x",
+          attachments: [{ mediaType: "application/pdf", dataBase64: "JVBERi0xLjcK" }],
+        },
+      ],
     });
     await expect(async () => {
       for await (const _ of p.complete(pdf)) void _;
@@ -252,7 +271,8 @@ describe("LocalLlmProvider attachments (ADR-0498)", () => {
           attachments: [
             {
               mediaType: "image/png",
-              dataBase64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+              dataBase64:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
             },
           ],
         },

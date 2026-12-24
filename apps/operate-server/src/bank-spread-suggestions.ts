@@ -151,7 +151,9 @@ function paymentNamedBy(narrative: string, p: SpreadPayment): boolean {
   );
 }
 
-export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): SuggestPaymentSpreadsResult {
+export function suggestPaymentSpreads(
+  input: SuggestPaymentSpreadsInput,
+): SuggestPaymentSpreadsResult {
   const here = input.line;
   if (here.remainingCents <= 0n) return { suggestions: [], searchExhausted: false, poolCuts: [] };
   const windowDays = input.windowDays ?? BANK_SPREAD_LINE_WINDOW_DAYS;
@@ -191,8 +193,10 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
       .filter((l) => !p.recordsLines.has(l.lineId) && l.remainingCents <= target)
       .sort(
         (a, b) =>
-          Number(b.bankAccountId === here.bankAccountId) - Number(a.bankAccountId === here.bankAccountId) ||
-          (daysApart(here.bookingDate, a.bookingDate) ?? 0) - (daysApart(here.bookingDate, b.bookingDate) ?? 0) ||
+          Number(b.bankAccountId === here.bankAccountId) -
+            Number(a.bankAccountId === here.bankAccountId) ||
+          (daysApart(here.bookingDate, a.bookingDate) ?? 0) -
+            (daysApart(here.bookingDate, b.bookingDate) ?? 0) ||
           a.lineId.localeCompare(b.lineId),
       );
     const pool = eligible.slice(0, limits.linePool);
@@ -211,12 +215,16 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
       if (stopped) return;
       if (left === 0n && chosen.length > 0) {
         const others = [...chosen].sort(
-          (a, b) => String(a.bookingDate).localeCompare(String(b.bookingDate)) || a.lineId.localeCompare(b.lineId),
+          (a, b) =>
+            String(a.bookingDate).localeCompare(String(b.bookingDate)) ||
+            a.lineId.localeCompare(b.lineId),
         );
         const all = [here, ...others];
         const named = all.some((l) => paymentNamedBy(l.narrative, p));
         const sameAccount = all.every((l) => l.bankAccountId === here.bankAccountId);
-        const spanDays = Math.max(...others.map((l) => daysApart(here.bookingDate, l.bookingDate) ?? 0));
+        const spanDays = Math.max(
+          ...others.map((l) => daysApart(here.bookingDate, l.bookingDate) ?? 0),
+        );
         found.push({
           spanDays,
           s: {
@@ -263,7 +271,9 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
   // A spread across bank accounts is offered for a payment only when none on one account is: a
   // set of lines on other accounts that happens to add up beside a same-account spread is a
   // coincidence of open lines, not evidence of how the bank booked this payment.
-  const sameAccountFor = new Set(found.filter((f) => f.s.sameBankAccount).map((f) => f.s.paymentId));
+  const sameAccountFor = new Set(
+    found.filter((f) => f.s.sameBankAccount).map((f) => f.s.paymentId),
+  );
   const ranked = found
     .filter((f) => f.s.sameBankAccount || !sameAccountFor.has(f.s.paymentId))
     .sort(
@@ -275,5 +285,9 @@ export function suggestPaymentSpreads(input: SuggestPaymentSpreadsInput): Sugges
         a.s.paymentId.localeCompare(b.s.paymentId),
     )
     .map((f) => f.s);
-  return { suggestions: ranked.slice(0, BANK_SPREAD_SUGGESTION_LIMIT), searchExhausted: exhausted, poolCuts };
+  return {
+    suggestions: ranked.slice(0, BANK_SPREAD_SUGGESTION_LIMIT),
+    searchExhausted: exhausted,
+    poolCuts,
+  };
 }

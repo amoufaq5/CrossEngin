@@ -63,13 +63,15 @@ const PATCHED_COLUMNS = [
  * identical to one issued correctly — and a table's owner bypasses RLS, so only a non-owner
  * deployment would ever have found out.
  */
-function mockConnection(opts: {
-  readonly capture?: Captured[];
-  readonly columns?: readonly Record<string, unknown>[];
-  readonly failInsert?: Error;
-  readonly failProbe?: Error;
-  readonly scoped?: { value: boolean };
-} = {}): PgConnection {
+function mockConnection(
+  opts: {
+    readonly capture?: Captured[];
+    readonly columns?: readonly Record<string, unknown>[];
+    readonly failInsert?: Error;
+    readonly failProbe?: Error;
+    readonly scoped?: { value: boolean };
+  } = {},
+): PgConnection {
   const scoped = opts.scoped ?? { value: false };
   const self = (): PgConnection => ({
     query: vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
@@ -98,7 +100,9 @@ function mockConnection(opts: {
     // `scopedWrite` runs its write inside a transaction, so a fake whose `transaction` returns
     // undefined silently drops the statement under test. The scope flag is shared with the outer
     // connection so the elevation set inside the transaction is visible to the INSERT's check.
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(self())) as PgConnection["transaction"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(self()),
+    ) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   });
@@ -145,7 +149,13 @@ describe("PostgresRateLimitChecker.check — allow vs deny", () => {
     });
     const route = fixtureRoute();
     await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
-    const d = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
+    const d = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: NOW,
+    });
     expect(d.allowed).toBe(false);
     expect(d.retryAfterSeconds).toBeGreaterThan(0);
     expect(d.decisionId).toMatch(/^rld_[0-9a-z]{20}$/);
@@ -160,9 +170,27 @@ describe("PostgresRateLimitChecker.check — allow vs deny", () => {
     });
     const route = fixtureRoute();
     const later = new Date("2026-05-16T12:02:00.000Z");
-    const a = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
-    const b = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
-    const c = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: later });
+    const a = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: NOW,
+    });
+    const b = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: NOW,
+    });
+    const c = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: later,
+    });
     expect([a.allowed, b.allowed, c.allowed]).toEqual([true, false, true]);
   });
 
@@ -175,8 +203,20 @@ describe("PostgresRateLimitChecker.check — allow vs deny", () => {
     });
     const r1 = fixtureRoute();
     const r2 = fixtureRoute({ id: "rt_route0002", operationId: "tenants.list" });
-    const a = await checker.check({ tenantId: TENANT, principalId: USER, route: r1, request: REQ, now: NOW });
-    const b = await checker.check({ tenantId: TENANT, principalId: USER, route: r2, request: REQ, now: NOW });
+    const a = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: r1,
+      request: REQ,
+      now: NOW,
+    });
+    const b = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: r2,
+      request: REQ,
+      now: NOW,
+    });
     expect([a.allowed, b.allowed]).toEqual([true, true]);
   });
 });
@@ -197,12 +237,24 @@ describe("PostgresRateLimitChecker — what the window is", () => {
     });
     const route = fixtureRoute();
     for (let i = 0; i < RATE_LIMIT_SWEEP_THRESHOLD; i += 1) {
-      await checker.check({ tenantId: TENANT, principalId: `p-${String(i)}`, route, request: REQ, now: NOW });
+      await checker.check({
+        tenantId: TENANT,
+        principalId: `p-${String(i)}`,
+        route,
+        request: REQ,
+        now: NOW,
+      });
     }
     expect(checker.windowCount()).toBe(RATE_LIMIT_SWEEP_THRESHOLD);
     // Every window above has passed by now, so adding one more sweeps them all.
     const later = new Date(NOW.getTime() + 61_000);
-    await checker.check({ tenantId: TENANT, principalId: "fresh", route, request: REQ, now: later });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: "fresh",
+      route,
+      request: REQ,
+      now: later,
+    });
     expect(checker.windowCount()).toBe(1);
   });
 
@@ -218,13 +270,31 @@ describe("PostgresRateLimitChecker — what the window is", () => {
     const live = new Date(NOW.getTime() + 30_000);
     await checker.check({ tenantId: TENANT, principalId: "live", route, request: REQ, now: live });
     for (let i = 1; i < RATE_LIMIT_SWEEP_THRESHOLD; i += 1) {
-      await checker.check({ tenantId: TENANT, principalId: `p-${String(i)}`, route, request: REQ, now: NOW });
+      await checker.check({
+        tenantId: TENANT,
+        principalId: `p-${String(i)}`,
+        route,
+        request: REQ,
+        now: NOW,
+      });
     }
     const later = new Date(NOW.getTime() + 61_000);
-    await checker.check({ tenantId: TENANT, principalId: "fresh", route, request: REQ, now: later });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: "fresh",
+      route,
+      request: REQ,
+      now: later,
+    });
     expect(checker.windowCount()).toBe(2);
     // And the surviving window still refuses: the sweep forgot nothing it should have kept.
-    const again = await checker.check({ tenantId: TENANT, principalId: "live", route, request: REQ, now: later });
+    const again = await checker.check({
+      tenantId: TENANT,
+      principalId: "live",
+      route,
+      request: REQ,
+      now: later,
+    });
     expect(again.allowed).toBe(false);
   });
 });
@@ -233,8 +303,20 @@ describe("PostgresRateLimitChecker — the declared policy", () => {
   it("applies the policy a route names in preference to the default", async () => {
     const checker = new PostgresRateLimitChecker({ conn: mockConnection(), policies: POLICIES });
     const route = fixtureRoute({ rateLimitPolicyId: "rlp_strictwrites" });
-    const a = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
-    const b = await checker.check({ tenantId: TENANT, principalId: USER, route, request: REQ, now: NOW });
+    const a = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: NOW,
+    });
+    const b = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route,
+      request: REQ,
+      now: NOW,
+    });
     expect(a.limit).toBe(1);
     expect(b.allowed).toBe(false);
   });
@@ -264,7 +346,13 @@ describe("PostgresRateLimitChecker — the declared policy", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     const insert = capture.find((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"));
     expect(insert?.params?.[2]).toBe("rlp_defaultpolicy");
   });
@@ -276,7 +364,13 @@ describe("PostgresRateLimitChecker — the declared policy", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     const insert = capture.find((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"));
     expect(insert?.sql).not.toContain("quota_definition_id");
   });
@@ -285,8 +379,20 @@ describe("PostgresRateLimitChecker — the declared policy", () => {
     const checker = new PostgresRateLimitChecker({ conn: mockConnection(), policies: POLICIES });
     const strict = fixtureRoute({ rateLimitPolicyId: "rlp_strictwrites" });
     const plain = fixtureRoute();
-    await checker.check({ tenantId: TENANT, principalId: USER, route: strict, request: REQ, now: NOW });
-    const d = await checker.check({ tenantId: TENANT, principalId: USER, route: plain, request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: strict,
+      request: REQ,
+      now: NOW,
+    });
+    const d = await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: plain,
+      request: REQ,
+      now: NOW,
+    });
     expect(d.allowed).toBe(true);
     expect(d.remaining).toBe(2);
   });
@@ -295,7 +401,9 @@ describe("PostgresRateLimitChecker — the declared policy", () => {
     const checker = new PostgresRateLimitChecker({ conn: mockConnection(), policies: POLICIES });
     expect(checker.policyFor({ route: fixtureRoute() })?.policyId).toBe("rlp_defaultpolicy");
     expect(checker.policyFor({ route: null })?.policyId).toBe("rlp_defaultpolicy");
-    expect(checker.policyFor({ route: fixtureRoute({ rateLimitPolicyId: "rlp_nosuchpolicy" }) })).toBeNull();
+    expect(
+      checker.policyFor({ route: fixtureRoute({ rateLimitPolicyId: "rlp_nosuchpolicy" }) }),
+    ).toBeNull();
   });
 });
 
@@ -362,7 +470,13 @@ describe("PostgresRateLimitChecker — decision persistence", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     const insert = capture.find((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"));
     expect(insert).toBeDefined();
     expect(insert?.params?.[1]).toBe(TENANT);
@@ -400,7 +514,13 @@ describe("PostgresRateLimitChecker — decision persistence", () => {
       policies: POLICIES,
       persistDecisions: false,
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     expect(capture).toHaveLength(0);
   });
 
@@ -477,8 +597,20 @@ describe("PostgresRateLimitChecker — a failed write is reported, never thrown"
       policies: POLICIES,
       onPersistFailure: () => undefined,
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     expect(capture.filter((c) => c.sql.includes("information_schema.columns"))).toHaveLength(2);
   });
 });
@@ -486,9 +618,18 @@ describe("PostgresRateLimitChecker — a failed write is reported, never thrown"
 describe("PostgresRateLimitChecker — the schema probe", () => {
   it("probes once and reuses the answer, so the request path pays one round trip", async () => {
     const capture: Captured[] = [];
-    const checker = new PostgresRateLimitChecker({ conn: mockConnection({ capture }), policies: POLICIES });
+    const checker = new PostgresRateLimitChecker({
+      conn: mockConnection({ capture }),
+      policies: POLICIES,
+    });
     for (let i = 0; i < 3; i++) {
-      await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+      await checker.check({
+        tenantId: TENANT,
+        principalId: USER,
+        route: fixtureRoute(),
+        request: REQ,
+        now: NOW,
+      });
     }
     expect(capture.filter((c) => c.sql.includes("information_schema.columns"))).toHaveLength(1);
   });
@@ -500,7 +641,13 @@ describe("PostgresRateLimitChecker — the schema probe", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     expect(capture.some((c) => c.sql.includes("information_schema.columns"))).toBe(false);
   });
 
@@ -526,9 +673,13 @@ describe("PostgresRateLimitChecker — the schema probe", () => {
       now: NOW,
     });
     expect(d.allowed).toBe(true);
-    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"))).toBe(false);
+    expect(capture.some((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"))).toBe(
+      false,
+    );
     expect(failures[0]?.defect).toBe("schema_unready");
-    expect(failures[0]?.detail).toMatch(/ALTER TABLE meta\.rate_limit_decisions ALTER COLUMN policy_id TYPE TEXT/);
+    expect(failures[0]?.detail).toMatch(
+      /ALTER TABLE meta\.rate_limit_decisions ALTER COLUMN policy_id TYPE TEXT/,
+    );
   });
 
   it("drops the principal and says so once when only principal_id lags", async () => {
@@ -546,7 +697,13 @@ describe("PostgresRateLimitChecker — the schema probe", () => {
       onPersistFailure: (f) => failures.push(f),
     });
     for (let i = 0; i < 3; i++) {
-      await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+      await checker.check({
+        tenantId: TENANT,
+        principalId: USER,
+        route: fixtureRoute(),
+        request: REQ,
+        now: NOW,
+      });
     }
     const inserts = capture.filter((c) => c.sql.includes("INSERT INTO meta.rate_limit_decisions"));
     expect(inserts).toHaveLength(3);
@@ -567,7 +724,13 @@ describe("PostgresRateLimitChecker — the schema probe", () => {
       policies: POLICIES,
       onPersistFailure: (f) => failures.push(f),
     });
-    await checker.check({ tenantId: null, principalId: null, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: null,
+      principalId: null,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     expect(failures).toHaveLength(0);
   });
 });
@@ -583,7 +746,13 @@ describe("PostgresRateLimitChecker — the platform write arm", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: null, principalId: null, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: null,
+      principalId: null,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     const settings = capture.filter((c) => c.sql.includes("set_config"));
     expect(settings).toHaveLength(1);
     expect(settings[0]?.sql).toBe(SET_PLATFORM_RECORD_WRITE_SQL);
@@ -597,7 +766,13 @@ describe("PostgresRateLimitChecker — the platform write arm", () => {
       policies: POLICIES,
       schema: readyProbe(),
     });
-    await checker.check({ tenantId: TENANT, principalId: USER, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: TENANT,
+      principalId: USER,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     const settings = capture.filter((c) => c.sql.includes("set_config"));
     expect(settings).toHaveLength(1);
     expect(settings[0]?.sql).toBe(SET_TENANT_CONTEXT_SQL);
@@ -613,7 +788,13 @@ describe("PostgresRateLimitChecker — the platform write arm", () => {
       policies: POLICIES,
       persistDecisions: false,
     });
-    await checker.check({ tenantId: null, principalId: null, route: fixtureRoute(), request: REQ, now: NOW });
+    await checker.check({
+      tenantId: null,
+      principalId: null,
+      route: fixtureRoute(),
+      request: REQ,
+      now: NOW,
+    });
     expect(capture.some((c) => c.sql.includes("set_config"))).toBe(false);
   });
 });

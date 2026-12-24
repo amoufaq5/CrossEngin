@@ -476,7 +476,8 @@ describe("every in-repo refusal carries a literal, not a record value", () => {
     for (const args of sites) {
       // The third argument begins after the entity and the ceiling. A template literal is what
       // interpolation needs, so its absence is the checkable form of "carries no record value".
-      const third = args.split(",").slice(2).join(",").trim();
+      // A trailing comma after the last argument (Prettier's, P3.7) is not part of it.
+      const third = args.split(",").slice(2).join(",").trim().replace(/,$/, "").trim();
       expect(third, `computing argument: ${third}`).toMatch(/^(["'])(?:(?!\1).)*\1$/);
     }
   });

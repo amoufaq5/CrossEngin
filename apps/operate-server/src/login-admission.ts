@@ -64,7 +64,9 @@ const MAX_UV_THREADPOOL_SIZE = 1024;
  * `UV_THREADPOOL_SIZE`, which is the resource, rather than a second knob that could disagree with
  * it. A value that does not parse as a positive integer reads as 1, the conservative answer.
  */
-export function libuvPoolSize(env: Readonly<Record<string, string | undefined>> = process.env): number {
+export function libuvPoolSize(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): number {
   const raw = env["UV_THREADPOOL_SIZE"];
   if (raw === undefined || raw.trim() === "") return DEFAULT_UV_THREADPOOL_SIZE;
   const n = Number.parseInt(raw, 10);
@@ -73,9 +75,16 @@ export function libuvPoolSize(env: Readonly<Record<string, string | undefined>> 
 }
 
 /** One thread is left for `fs` and `dns`; a pool of one has nothing to leave. */
-export function defaultLoginAdmissionPolicy(poolSize: number = libuvPoolSize()): LoginAdmissionPolicy {
+export function defaultLoginAdmissionPolicy(
+  poolSize: number = libuvPoolSize(),
+): LoginAdmissionPolicy {
   const concurrency = Math.max(1, poolSize - 1);
-  return Object.freeze({ concurrency, queue: concurrency * 4, perAccount: 2, retryAfterSeconds: 1 });
+  return Object.freeze({
+    concurrency,
+    queue: concurrency * 4,
+    perAccount: 2,
+    retryAfterSeconds: 1,
+  });
 }
 
 export type Admission =
@@ -93,16 +102,22 @@ export class LoginAdmission {
 
   constructor(readonly policy: LoginAdmissionPolicy) {
     if (!Number.isInteger(policy.concurrency) || policy.concurrency < 1) {
-      throw new Error(`login admission concurrency must be an integer >= 1, got ${String(policy.concurrency)}`);
+      throw new Error(
+        `login admission concurrency must be an integer >= 1, got ${String(policy.concurrency)}`,
+      );
     }
     if (!Number.isInteger(policy.queue) || policy.queue < 0) {
       throw new Error(`login admission queue must be an integer >= 0, got ${String(policy.queue)}`);
     }
     if (!Number.isInteger(policy.perAccount) || policy.perAccount < 1) {
-      throw new Error(`login admission per-account cap must be an integer >= 1, got ${String(policy.perAccount)}`);
+      throw new Error(
+        `login admission per-account cap must be an integer >= 1, got ${String(policy.perAccount)}`,
+      );
     }
     if (!Number.isInteger(policy.retryAfterSeconds) || policy.retryAfterSeconds < 1) {
-      throw new Error(`login admission Retry-After must be an integer >= 1, got ${String(policy.retryAfterSeconds)}`);
+      throw new Error(
+        `login admission Retry-After must be an integer >= 1, got ${String(policy.retryAfterSeconds)}`,
+      );
     }
   }
 

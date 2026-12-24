@@ -1,4 +1,9 @@
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
@@ -31,7 +36,10 @@ export interface BankFeedRoutesContext {
   readonly adminRoles: ReadonlySet<string>;
   readonly principalRoles: (principal: ResolvedPrincipal | null) => PrincipalRoles;
   /** The bank account as the system reads it, for comparing its identifier with the provider's. */
-  readonly readBankAccount: (tenantId: string, id: string) => Promise<Readonly<Record<string, unknown>> | null>;
+  readonly readBankAccount: (
+    tenantId: string,
+    id: string,
+  ) => Promise<Readonly<Record<string, unknown>> | null>;
 }
 
 function json(status: number, body: unknown): HandlerOutput {
@@ -41,9 +49,15 @@ function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-z0-9_]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-z0-9_]{1,64}" },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -81,11 +95,15 @@ const LinkBody = z
   .strict();
 
 export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraGatewayRoute[] {
-  const admit = (principal: ResolvedPrincipal | null): { tenantId: string; personId: string } | HandlerOutput => {
+  const admit = (
+    principal: ResolvedPrincipal | null,
+  ): { tenantId: string; personId: string } | HandlerOutput => {
     const tenantId = principal?.tenantId ?? null;
-    if (principal === null || tenantId === null) return refuse(401, "tenant_required", "request principal has no tenant");
+    if (principal === null || tenantId === null)
+      return refuse(401, "tenant_required", "request principal has no tenant");
     const personId = principalUserId(principal);
-    if (personId === null) return refuse(403, "principal_names_no_person", "only a person may manage bank feeds");
+    if (personId === null)
+      return refuse(403, "principal_names_no_person", "only a person may manage bank feeds");
     const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
     if (![primaryRole, ...(secondaryRoles ?? [])].some((r) => ctx.adminRoles.has(r))) {
       return refuse(403, "forbidden", "managing bank feeds needs a --bank-feed-admin-role role");
@@ -94,7 +112,12 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
   };
 
   const handle =
-    (fn: (input: Parameters<Handler>[0], who: { tenantId: string; personId: string }) => Promise<HandlerOutput>): Handler =>
+    (
+      fn: (
+        input: Parameters<Handler>[0],
+        who: { tenantId: string; personId: string },
+      ) => Promise<HandlerOutput>,
+    ): Handler =>
     async (input) => {
       const who = admit(input.principal);
       if ("kind" in who) return who;
@@ -117,27 +140,48 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
 
   const connect = handle(async (input, who) => {
     const body = ConnectBody.safeParse(input.parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
-    return json(201, await ctx.service.connect(who.tenantId, body.data.provider, body.data.input, who.personId));
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    return json(
+      201,
+      await ctx.service.connect(who.tenantId, body.data.provider, body.data.input, who.personId),
+    );
   });
 
   const complete = handle(async (input, who) => {
     const body = CompleteBody.safeParse(input.parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
-    return json(200, { connection: await ctx.service.complete(who.tenantId, param(input, "connectionId"), body.data.returned) });
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    return json(200, {
+      connection: await ctx.service.complete(
+        who.tenantId,
+        param(input, "connectionId"),
+        body.data.returned,
+      ),
+    });
   });
 
-  const accounts = handle(async (input, who) => json(200, { accounts: await ctx.service.accounts(who.tenantId, param(input, "connectionId")) }));
+  const accounts = handle(async (input, who) =>
+    json(200, { accounts: await ctx.service.accounts(who.tenantId, param(input, "connectionId")) }),
+  );
 
-  const reconnect = handle(async (input, who) => json(200, await ctx.service.reconnect(who.tenantId, param(input, "connectionId"))));
+  const reconnect = handle(async (input, who) =>
+    json(200, await ctx.service.reconnect(who.tenantId, param(input, "connectionId"))),
+  );
 
-  const disconnect = handle(async (input, who) => json(200, { connection: await ctx.service.disconnect(who.tenantId, param(input, "connectionId")) }));
+  const disconnect = handle(async (input, who) =>
+    json(200, {
+      connection: await ctx.service.disconnect(who.tenantId, param(input, "connectionId")),
+    }),
+  );
 
   const link = handle(async (input, who) => {
     const body = LinkBody.safeParse(input.parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const bankAccount = await ctx.readBankAccount(who.tenantId, body.data.bankAccountId);
-    if (bankAccount === null) return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
+    if (bankAccount === null)
+      return refuse(404, "bank_account_unknown", "no bank account with that id is visible to you");
     const view = await ctx.service.link({
       tenantId: who.tenantId,
       connectionId: body.data.connectionId,
@@ -154,7 +198,9 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
     return json(200, { unlinked: true });
   });
 
-  const sync = handle(async (input, who) => json(200, { link: await ctx.service.syncNow(who.tenantId, param(input, "linkId")) }));
+  const sync = handle(async (input, who) =>
+    json(200, { link: await ctx.service.syncNow(who.tenantId, param(input, "linkId")) }),
+  );
 
   const O = BANK_FEED_OPERATIONS;
   const conn = { param: "connectionId" } as const;
@@ -162,12 +208,27 @@ export function buildBankFeedRoutes(ctx: BankFeedRoutesContext): readonly ExtraG
   return [
     { route: route(O.overview, "GET", ["v1", "bank-feeds"]), handler: overview },
     { route: route(O.connect, "POST", ["v1", "bank-feeds", "connections"]), handler: connect },
-    { route: route(O.complete, "POST", ["v1", "bank-feeds", "connections", conn, "complete"]), handler: complete },
-    { route: route(O.accounts, "GET", ["v1", "bank-feeds", "connections", conn, "accounts"]), handler: accounts },
-    { route: route(O.reconnect, "POST", ["v1", "bank-feeds", "connections", conn, "reconnect"]), handler: reconnect },
-    { route: route(O.disconnect, "POST", ["v1", "bank-feeds", "connections", conn, "disconnect"]), handler: disconnect },
+    {
+      route: route(O.complete, "POST", ["v1", "bank-feeds", "connections", conn, "complete"]),
+      handler: complete,
+    },
+    {
+      route: route(O.accounts, "GET", ["v1", "bank-feeds", "connections", conn, "accounts"]),
+      handler: accounts,
+    },
+    {
+      route: route(O.reconnect, "POST", ["v1", "bank-feeds", "connections", conn, "reconnect"]),
+      handler: reconnect,
+    },
+    {
+      route: route(O.disconnect, "POST", ["v1", "bank-feeds", "connections", conn, "disconnect"]),
+      handler: disconnect,
+    },
     { route: route(O.link, "POST", ["v1", "bank-feeds", "links"]), handler: link },
-    { route: route(O.unlink, "POST", ["v1", "bank-feeds", "links", lnk, "unlink"]), handler: unlink },
+    {
+      route: route(O.unlink, "POST", ["v1", "bank-feeds", "links", lnk, "unlink"]),
+      handler: unlink,
+    },
     { route: route(O.sync, "POST", ["v1", "bank-feeds", "links", lnk, "sync"]), handler: sync },
   ];
 }

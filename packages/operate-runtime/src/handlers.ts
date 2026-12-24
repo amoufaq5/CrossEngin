@@ -322,7 +322,8 @@ function entityForbidden(action: RouteAction, decision: AuthorizationDecision): 
       : null;
   return json(403, {
     error: "forbidden",
-    detail: structural === null ? decision.reason : `${decision.reason ?? "refused"}: ${structural}`,
+    detail:
+      structural === null ? decision.reason : `${decision.reason ?? "refused"}: ${structural}`,
     ...(decision.abac !== undefined
       ? { abacPolicyKey: decision.abac.policyKey, abacOutcome: decision.abac.outcome }
       : {}),
@@ -384,7 +385,9 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
       entity: spec.entity,
       operation: spec.authOperation,
       ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
-      ...(ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: ctx.abacBatchEvaluator } : {}),
+      ...(ctx.abacBatchEvaluator !== undefined
+        ? { abacBatchEvaluator: ctx.abacBatchEvaluator }
+        : {}),
     };
     const askEntity = (record?: Readonly<Record<string, unknown>>): AuthorizationDecision =>
       rbacCheck({ ...entityCheck, ...(record !== undefined ? { record } : {}) });
@@ -446,7 +449,9 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // Before the store call and before the addressing guard: a cursor that is not for this
         // request is answered without reading anything.
         const opened =
-          sealing !== null && asked.cursor !== null ? sealing.sealer.open(asked.cursor, sealing.context) : null;
+          sealing !== null && asked.cursor !== null
+            ? sealing.sealer.open(asked.cursor, sealing.context)
+            : null;
         if (opened?.kind === "refused") return cursorRefused(opened.reason);
         const query = opened === null ? asked : { ...asked, cursor: opened.value };
         if (obligationOutstanding) {
@@ -510,7 +515,9 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // Deliberately **not** `resolveObligation`: that helper turns a refusal into a 403, which is
         // right where the act decides about one named record and wrong here — the whole point of
         // this position is that a denial is not an error, it is a row the caller is not shown.
-        const visible = obligationOutstanding ? admittedRecords(entityCheck, page.records) : page.records;
+        const visible = obligationOutstanding
+          ? admittedRecords(entityCheck, page.records)
+          : page.records;
         const data = fields === null ? visible : visible.map((r) => projectRecord(r, fields));
         return json(200, {
           data,
@@ -579,7 +586,10 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // unique violation), a throwing effect or a failed commit — and a draft deleted later.
         const callerId = createKeys.includes("id") ? (parsedBody?.["id"] as string) : null;
         if (sequenceAllocationPending(ctx, spec.entity, body)) {
-          if (callerId !== null && (await ctx.store.get(tenantId, spec.entity, callerId)) !== null) {
+          if (
+            callerId !== null &&
+            (await ctx.store.get(tenantId, spec.entity, callerId)) !== null
+          ) {
             return idConflict(spec.entity);
           }
           const early = await guard(ctx, {
@@ -594,46 +604,53 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
           if (early !== null) return early;
         }
         body = await applyEntitySequences(ctx, spec.entity, tenantId, body, settings);
-        return writeTxn(ctx, writeIdentity, tenantId, async (store) => {
-          // A caller-supplied id that already exists in this tenant is a 409 rather than whatever
-          // the store does with it: the in-memory store overwrote the record and the Postgres stores
-          // raised an unattributed key violation answered as a 500. Asked inside the transaction;
-          // a concurrent insert of the same id can still reach the store's own refusal.
-          if (callerId !== null && (await store.get(tenantId, spec.entity, callerId)) !== null) {
-            return idConflict(spec.entity);
-          }
-          const block = await guard(ctx, {
-            operation: "create",
-            entity: spec.entity,
-            tenantId,
-            id: null,
-            before: null,
-            after: body,
-            store,
-          });
-          if (block !== null) return block;
-          const created = await store.create(tenantId, spec.entity, body);
-          const createdId = typeof created["id"] === "string" ? (created["id"] as string) : null;
-          await runEffects(ctx, {
-            operation: "create",
-            entity: spec.entity,
-            tenantId,
-            id: createdId,
-            before: null,
-            after: created,
-            store,
-          });
-          await recordEntityWrite(ctx, {
-            ...writeIdentity,
-            action: "create",
-            recordId: createdId,
-            detail: null,
-            before: null,
-            after: created,
-            store,
-          });
-          return json(201, created);
-        }, createKeys, callerId);
+        return writeTxn(
+          ctx,
+          writeIdentity,
+          tenantId,
+          async (store) => {
+            // A caller-supplied id that already exists in this tenant is a 409 rather than whatever
+            // the store does with it: the in-memory store overwrote the record and the Postgres stores
+            // raised an unattributed key violation answered as a 500. Asked inside the transaction;
+            // a concurrent insert of the same id can still reach the store's own refusal.
+            if (callerId !== null && (await store.get(tenantId, spec.entity, callerId)) !== null) {
+              return idConflict(spec.entity);
+            }
+            const block = await guard(ctx, {
+              operation: "create",
+              entity: spec.entity,
+              tenantId,
+              id: null,
+              before: null,
+              after: body,
+              store,
+            });
+            if (block !== null) return block;
+            const created = await store.create(tenantId, spec.entity, body);
+            const createdId = typeof created["id"] === "string" ? (created["id"] as string) : null;
+            await runEffects(ctx, {
+              operation: "create",
+              entity: spec.entity,
+              tenantId,
+              id: createdId,
+              before: null,
+              after: created,
+              store,
+            });
+            await recordEntityWrite(ctx, {
+              ...writeIdentity,
+              action: "create",
+              recordId: createdId,
+              detail: null,
+              before: null,
+              after: created,
+              store,
+            });
+            return json(201, created);
+          },
+          createKeys,
+          callerId,
+        );
       }
       case "update": {
         // Optimistic concurrency: a client MAY send the `updated_at` it last read as a reserved
@@ -641,7 +658,9 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // rejected 409 (a lost-update guard for the generic editor). Absent → unconditional.
         const raw = { ...(parsedBody ?? {}) };
         const expectedUpdatedAt =
-          typeof raw[EXPECTED_UPDATED_AT_KEY] === "string" ? (raw[EXPECTED_UPDATED_AT_KEY] as string) : null;
+          typeof raw[EXPECTED_UPDATED_AT_KEY] === "string"
+            ? (raw[EXPECTED_UPDATED_AT_KEY] as string)
+            : null;
         delete raw[EXPECTED_UPDATED_AT_KEY];
         // `raw` with the concurrency token removed is exactly the caller's field set, and
         // `updated_at` is merged below rather than above for that reason. Before `validateEntity`,
@@ -678,105 +697,123 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
           updated_at: nowIso(ctx),
           ...(updateSurface?.stampsActor === true ? { [UPDATED_BY_FIELD]: actorId } : {}),
         };
-        return writeTxn(ctx, writeIdentity, tenantId, async (store) => {
-          // An outstanding obligation — entity-level or field-level — forces the load, on top of
-          // the three reasons that already did. Without it the record is never fetched for a plain
-          // patch and the obligation could only refuse.
-          // A recorder forces it too: a record of an update with no `before` is a record that cannot
-          // say what changed, which is most of what an audit of an update is for.
-          const needsBefore =
-            hasGuards(ctx) ||
-            hasEffects(ctx) ||
-            expectedUpdatedAt !== null ||
-            obligationOutstanding ||
-            maskDeferred ||
-            ctx.entityAudit !== undefined;
-          const before = needsBefore ? await store.get(tenantId, spec.entity, id) : null;
-          if (needsBefore && before === null) return json(404, { error: "not_found" });
-          // Authorization precedes business logic: both obligations are discharged here, after the
-          // load and the 404 and **before** the 409, the guard and every write. A 409 is a
-          // lost-update report about a record this caller may turn out not to be allowed to touch,
-          // so answering it first would disclose that the record had been modified.
-          if (obligationOutstanding && before !== null) {
-            const refused = resolveObligation(before);
-            if (refused !== null) return refused;
-          }
-          if (maskDeferred && before !== null) {
-            // A second `deferred` with the record supplied is an evaluator that cannot be satisfied
-            // on this path, so it is refused like any other non-allowing outcome — and with no
-            // structural reason appended, because the position *can* supply a record and did.
-            const again = evaluateMask(ctx, spec.entity, auth, "update", Object.keys(raw), before);
-            if (again !== null) return maskForbidden(spec.entity, again.refusal);
-          }
-          // The comparison answers "was it modified before this transaction read it"; the
-          // precondition handed to the store answers "since", which the comparison alone could not —
-          // two requests carrying the same token both passed it and the second overwrote the first.
-          let readUpdatedAt: string | null = null;
-          if (expectedUpdatedAt !== null && before !== null) {
-            const current = typeof before["updated_at"] === "string" ? (before["updated_at"] as string) : null;
-            if (current !== null && current !== expectedUpdatedAt) {
-              return modifiedSinceLoaded(current);
+        return writeTxn(
+          ctx,
+          writeIdentity,
+          tenantId,
+          async (store) => {
+            // An outstanding obligation — entity-level or field-level — forces the load, on top of
+            // the three reasons that already did. Without it the record is never fetched for a plain
+            // patch and the obligation could only refuse.
+            // A recorder forces it too: a record of an update with no `before` is a record that cannot
+            // say what changed, which is most of what an audit of an update is for.
+            const needsBefore =
+              hasGuards(ctx) ||
+              hasEffects(ctx) ||
+              expectedUpdatedAt !== null ||
+              obligationOutstanding ||
+              maskDeferred ||
+              ctx.entityAudit !== undefined;
+            const before = needsBefore ? await store.get(tenantId, spec.entity, id) : null;
+            if (needsBefore && before === null) return json(404, { error: "not_found" });
+            // Authorization precedes business logic: both obligations are discharged here, after the
+            // load and the 404 and **before** the 409, the guard and every write. A 409 is a
+            // lost-update report about a record this caller may turn out not to be allowed to touch,
+            // so answering it first would disclose that the record had been modified.
+            if (obligationOutstanding && before !== null) {
+              const refused = resolveObligation(before);
+              if (refused !== null) return refused;
             }
-            readUpdatedAt = current;
-          }
-          const block = await guard(ctx, {
-            operation: "update",
-            entity: spec.entity,
-            tenantId,
-            id,
-            before,
-            after: { ...(before ?? {}), ...patch },
-            store,
-          });
-          if (block !== null) return block;
-          // The guards just decided from `before`'s state — a document lock above all — so the write
-          // holds only while that state does. Without it a PATCH that read `draft` landed on an
-          // invoice a concurrent `send` had posted, editing a locked document after its GL entry.
-          // The state alone and not `updated_at`, so two untokened edits that move no state still
-          // both land, as they always have.
-          const stateField = ctx.lifecycleStateFields?.get(spec.entity);
-          const expected: Record<string, unknown> = {};
-          if (readUpdatedAt !== null) expected["updated_at"] = readUpdatedAt;
-          if (stateField !== undefined && before !== null) expected[stateField] = before[stateField];
-          let record: EntityRecord | null;
-          if (Object.keys(expected).length === 0) {
-            record = await store.update(tenantId, spec.entity, id, patch);
-          } else {
-            const written = await store.updateIf(tenantId, spec.entity, id, patch, expected);
-            if (written.kind === "precondition_failed") {
-              if (readUpdatedAt === null) {
-                return json(409, {
-                  error: "state_changed",
-                  detail: `another request moved this ${spec.entity} to a different state while this update was in flight; nothing was written — re-read it`,
-                });
+            if (maskDeferred && before !== null) {
+              // A second `deferred` with the record supplied is an evaluator that cannot be satisfied
+              // on this path, so it is refused like any other non-allowing outcome — and with no
+              // structural reason appended, because the position *can* supply a record and did.
+              const again = evaluateMask(
+                ctx,
+                spec.entity,
+                auth,
+                "update",
+                Object.keys(raw),
+                before,
+              );
+              if (again !== null) return maskForbidden(spec.entity, again.refusal);
+            }
+            // The comparison answers "was it modified before this transaction read it"; the
+            // precondition handed to the store answers "since", which the comparison alone could not —
+            // two requests carrying the same token both passed it and the second overwrote the first.
+            let readUpdatedAt: string | null = null;
+            if (expectedUpdatedAt !== null && before !== null) {
+              const current =
+                typeof before["updated_at"] === "string" ? (before["updated_at"] as string) : null;
+              if (current !== null && current !== expectedUpdatedAt) {
+                return modifiedSinceLoaded(current);
               }
-              const now = await store.get(tenantId, spec.entity, id);
-              const at = now !== null && typeof now["updated_at"] === "string" ? (now["updated_at"] as string) : null;
-              return modifiedSinceLoaded(at);
+              readUpdatedAt = current;
             }
-            record = written.kind === "updated" ? written.record : null;
-          }
-          if (record === null) return json(404, { error: "not_found" });
-          await runEffects(ctx, {
-            operation: "update",
-            entity: spec.entity,
-            tenantId,
-            id,
-            before,
-            after: record,
-            store,
-          });
-          await recordEntityWrite(ctx, {
-            ...writeIdentity,
-            action: "update",
-            recordId: id,
-            detail: null,
-            before,
-            after: record,
-            store,
-          });
-          return json(200, record);
-        }, Object.keys(raw));
+            const block = await guard(ctx, {
+              operation: "update",
+              entity: spec.entity,
+              tenantId,
+              id,
+              before,
+              after: { ...(before ?? {}), ...patch },
+              store,
+            });
+            if (block !== null) return block;
+            // The guards just decided from `before`'s state — a document lock above all — so the write
+            // holds only while that state does. Without it a PATCH that read `draft` landed on an
+            // invoice a concurrent `send` had posted, editing a locked document after its GL entry.
+            // The state alone and not `updated_at`, so two untokened edits that move no state still
+            // both land, as they always have.
+            const stateField = ctx.lifecycleStateFields?.get(spec.entity);
+            const expected: Record<string, unknown> = {};
+            if (readUpdatedAt !== null) expected["updated_at"] = readUpdatedAt;
+            if (stateField !== undefined && before !== null)
+              expected[stateField] = before[stateField];
+            let record: EntityRecord | null;
+            if (Object.keys(expected).length === 0) {
+              record = await store.update(tenantId, spec.entity, id, patch);
+            } else {
+              const written = await store.updateIf(tenantId, spec.entity, id, patch, expected);
+              if (written.kind === "precondition_failed") {
+                if (readUpdatedAt === null) {
+                  return json(409, {
+                    error: "state_changed",
+                    detail: `another request moved this ${spec.entity} to a different state while this update was in flight; nothing was written — re-read it`,
+                  });
+                }
+                const now = await store.get(tenantId, spec.entity, id);
+                const at =
+                  now !== null && typeof now["updated_at"] === "string"
+                    ? (now["updated_at"] as string)
+                    : null;
+                return modifiedSinceLoaded(at);
+              }
+              record = written.kind === "updated" ? written.record : null;
+            }
+            if (record === null) return json(404, { error: "not_found" });
+            await runEffects(ctx, {
+              operation: "update",
+              entity: spec.entity,
+              tenantId,
+              id,
+              before,
+              after: record,
+              store,
+            });
+            await recordEntityWrite(ctx, {
+              ...writeIdentity,
+              action: "update",
+              recordId: id,
+              detail: null,
+              before,
+              after: record,
+              store,
+            });
+            return json(200, record);
+          },
+          Object.keys(raw),
+        );
       }
       case "delete": {
         // No write mask: a delete carries no body, so there is no caller-supplied field to mask.
@@ -785,74 +822,82 @@ export function buildSpecHandler(spec: RouteSpec, ctx: HandlerContext): Handler 
         // a delete can still raise `23505`, through an `ON DELETE SET NULL` cascade that collides
         // two siblings on a unique column, which is a consequence of the schema and not of
         // anything this caller typed.
-        return writeTxn(ctx, writeIdentity, tenantId, async (store) => {
-          // An outstanding obligation forces the load: the record is what the policy is about.
-          // A recorder forces the load: a record of a delete that does not hold what was deleted
-          // records only that something with this id is gone.
-          // A lifecycle forces it too: the delete is then decided on the state it read, and the
-          // removal below is conditional on that state.
-          const stateField = ctx.lifecycleStateFields?.get(spec.entity);
-          const needsBefore =
-            hasGuards(ctx) ||
-            hasEffects(ctx) ||
-            obligationOutstanding ||
-            ctx.entityAudit !== undefined ||
-            stateField !== undefined;
-          const before = needsBefore ? await store.get(tenantId, spec.entity, id) : null;
-          if (needsBefore && before === null) return json(404, { error: "not_found" });
-          // Before the guard and before `remove`: a destroyed record is not recoverable by a later
-          // refusal, which is the whole of the "nothing is written before the obligation is
-          // discharged" invariant on this action.
-          if (obligationOutstanding && before !== null) {
-            const refused = resolveObligation(before);
-            if (refused !== null) return refused;
-          }
-          const block = await guard(ctx, {
-            operation: "delete",
-            entity: spec.entity,
-            tenantId,
-            id,
-            before,
-            after: before ?? {},
-            store,
-          });
-          if (block !== null) return block;
-          // Conditional on the state the guards just decided from, as the update path is. Measured
-          // before: a delete that read `cart` and a concurrent `place` both succeeded — 204 and 200,
-          // the placement's posting fired, and the order it posted for was gone.
-          if (stateField !== undefined && before !== null) {
-            const removal = await store.removeIf(tenantId, spec.entity, id, { [stateField]: before[stateField] });
-            if (removal.kind === "not_found") return json(404, { error: "not_found" });
-            if (removal.kind === "precondition_failed") {
-              return json(409, {
-                error: "state_changed",
-                detail: `another request moved this ${spec.entity} to a different state while this delete was in flight; nothing was deleted — re-read it`,
-              });
+        return writeTxn(
+          ctx,
+          writeIdentity,
+          tenantId,
+          async (store) => {
+            // An outstanding obligation forces the load: the record is what the policy is about.
+            // A recorder forces the load: a record of a delete that does not hold what was deleted
+            // records only that something with this id is gone.
+            // A lifecycle forces it too: the delete is then decided on the state it read, and the
+            // removal below is conditional on that state.
+            const stateField = ctx.lifecycleStateFields?.get(spec.entity);
+            const needsBefore =
+              hasGuards(ctx) ||
+              hasEffects(ctx) ||
+              obligationOutstanding ||
+              ctx.entityAudit !== undefined ||
+              stateField !== undefined;
+            const before = needsBefore ? await store.get(tenantId, spec.entity, id) : null;
+            if (needsBefore && before === null) return json(404, { error: "not_found" });
+            // Before the guard and before `remove`: a destroyed record is not recoverable by a later
+            // refusal, which is the whole of the "nothing is written before the obligation is
+            // discharged" invariant on this action.
+            if (obligationOutstanding && before !== null) {
+              const refused = resolveObligation(before);
+              if (refused !== null) return refused;
             }
-          } else {
-            const removed = await store.remove(tenantId, spec.entity, id);
-            if (!removed) return json(404, { error: "not_found" });
-          }
-          await runEffects(ctx, {
-            operation: "delete",
-            entity: spec.entity,
-            tenantId,
-            id,
-            before,
-            after: before ?? {},
-            store,
-          });
-          await recordEntityWrite(ctx, {
-            ...writeIdentity,
-            action: "delete",
-            recordId: id,
-            detail: null,
-            before,
-            after: null,
-            store,
-          });
-          return { kind: "empty", status: 204 };
-        }, NO_CALLER_SUPPLIED_FIELD);
+            const block = await guard(ctx, {
+              operation: "delete",
+              entity: spec.entity,
+              tenantId,
+              id,
+              before,
+              after: before ?? {},
+              store,
+            });
+            if (block !== null) return block;
+            // Conditional on the state the guards just decided from, as the update path is. Measured
+            // before: a delete that read `cart` and a concurrent `place` both succeeded — 204 and 200,
+            // the placement's posting fired, and the order it posted for was gone.
+            if (stateField !== undefined && before !== null) {
+              const removal = await store.removeIf(tenantId, spec.entity, id, {
+                [stateField]: before[stateField],
+              });
+              if (removal.kind === "not_found") return json(404, { error: "not_found" });
+              if (removal.kind === "precondition_failed") {
+                return json(409, {
+                  error: "state_changed",
+                  detail: `another request moved this ${spec.entity} to a different state while this delete was in flight; nothing was deleted — re-read it`,
+                });
+              }
+            } else {
+              const removed = await store.remove(tenantId, spec.entity, id);
+              if (!removed) return json(404, { error: "not_found" });
+            }
+            await runEffects(ctx, {
+              operation: "delete",
+              entity: spec.entity,
+              tenantId,
+              id,
+              before,
+              after: before ?? {},
+              store,
+            });
+            await recordEntityWrite(ctx, {
+              ...writeIdentity,
+              action: "delete",
+              recordId: id,
+              detail: null,
+              before,
+              after: null,
+              store,
+            });
+            return { kind: "empty", status: 204 };
+          },
+          NO_CALLER_SUPPLIED_FIELD,
+        );
       }
       case "transition":
         // No write mask: a transition takes no body and writes `{[stateField]: toState,
@@ -1017,7 +1062,11 @@ function idConflict(entity: string): HandlerOutput {
 }
 
 /** Whether a create of `entity` with this body would spend a sequence number. */
-function sequenceAllocationPending(ctx: HandlerContext, entity: string, body: Record<string, unknown>): boolean {
+function sequenceAllocationPending(
+  ctx: HandlerContext,
+  entity: string,
+  body: Record<string, unknown>,
+): boolean {
   const plans = ctx.sequencePlans?.get(entity);
   if (ctx.allocator === undefined || plans === undefined) return false;
   return plans.some((p) => isSequenceFieldBlank(body[p.field]));
@@ -1061,130 +1110,140 @@ async function applyTransition(
   const t = spec.transition;
   if (t === undefined) return json(500, { error: "missing_transition_spec" });
   const site: WriteSite = { operationId: spec.operationId, entity: spec.entity, requestId };
-  return writeTxn(ctx, site, tenantId, async (store) => {
-    // Locked before anything is decided from it, and that is the half of serialising a line write
-    // with its parent's transition that the line's own lock cannot supply: the transition's guards
-    // read the lines (the journal balance, a recognition's tax split), and a line written by a
-    // transaction this one did not wait for is a line those reads never saw — measured as a draft
-    // entry posted Dr 1009 / Cr 10 because a line committed between the balance read and the write.
-    // Holding the record exclusively while the lines are read makes a line writer, which takes the
-    // parent `share` (`lockedDocumentGuard`), either finish first — so the read sees its line — or
-    // wait and then read the parent's new state.
-    const record = await store.getLocked(tenantId, spec.entity, id, "exclusive");
-    if (record === null) return json(404, { error: "not_found" });
-    // Right after the load and the 404, and **before** the from-state 409: authorization precedes
-    // business logic. The record is already loaded unconditionally on this action, so there is
-    // nothing to force — only a place to ask. A 409 names the state the record is in, which is a
-    // fact about a record this caller may turn out not to be allowed to move at all.
-    if (resolveObligation !== null) {
-      const refused = resolveObligation(record);
-      if (refused !== null) return refused;
-    }
-    // An unset state is the lifecycle's initial state — the create guard admits an omitted state as
-    // exactly that — so it is checked like any other. It used to skip the check (`typeof current ===
-    // "string" && …`), which let a stateless record fire any transition from anywhere. A stored value
-    // that is set and is not a string is no state of this lifecycle at all, so it is refused rather
-    // than read as either.
-    const stored = record[t.stateField];
-    const current = stored === undefined || stored === null ? t.initialState : stored;
-    if (typeof current !== "string" || !t.fromStates.includes(current)) {
-      return json(409, {
-        error: "invalid_transition",
-        detail:
-          typeof current === "string"
-            ? `'${t.name}' cannot fire from '${current}'`
-            : `'${t.name}' cannot fire: '${t.stateField}' holds no state of this lifecycle`,
-        allowedFrom: t.fromStates,
-      });
-    }
-    // After the from-state 409, because "this transition cannot fire from here" is true whoever
-    // asks, and before the guard and every write. Keyed on the transition and not the entity: the
-    // same Bill is created by a clerk and edited by them freely; it is approving it that needs a
-    // second person.
-    if (ctx.segregationOfDuties === true && isApproveClassTransition(spec.entity, t.name)) {
-      const refused = makerCheckerRefusal(
-        spec.entity,
-        t.name,
-        record,
-        actorId,
-        ctx.writeSurfaces?.get(spec.entity)?.stampsActor === true,
-      );
-      if (refused !== null) return json(422, { error: refused.error, detail: refused.detail });
-      // Asked after the record lock: a line writer holds the parent `share`, so the line set this
-      // reads cannot gain a row before the transition commits.
-      if (ctx.approvalContent !== undefined && actorId !== null) {
-        const content = await approvalContentRefusal({
-          content: ctx.approvalContent,
-          store,
-          tenantId,
-          entity: spec.entity,
-          transition: t.name,
-          id,
-          record,
-          fromState: current,
-          actorId,
-          stampsActor: (entity) => ctx.writeSurfaces?.get(entity)?.stampsActor === true,
-          childRemovers: ctx.entityAudit?.childRemovers?.bind(ctx.entityAudit) ?? null,
-        });
-        if (content !== null) return json(422, { error: content.error, detail: content.detail });
+  return writeTxn(
+    ctx,
+    site,
+    tenantId,
+    async (store) => {
+      // Locked before anything is decided from it, and that is the half of serialising a line write
+      // with its parent's transition that the line's own lock cannot supply: the transition's guards
+      // read the lines (the journal balance, a recognition's tax split), and a line written by a
+      // transaction this one did not wait for is a line those reads never saw — measured as a draft
+      // entry posted Dr 1009 / Cr 10 because a line committed between the balance read and the write.
+      // Holding the record exclusively while the lines are read makes a line writer, which takes the
+      // parent `share` (`lockedDocumentGuard`), either finish first — so the read sees its line — or
+      // wait and then read the parent's new state.
+      const record = await store.getLocked(tenantId, spec.entity, id, "exclusive");
+      if (record === null) return json(404, { error: "not_found" });
+      // Right after the load and the 404, and **before** the from-state 409: authorization precedes
+      // business logic. The record is already loaded unconditionally on this action, so there is
+      // nothing to force — only a place to ask. A 409 names the state the record is in, which is a
+      // fact about a record this caller may turn out not to be allowed to move at all.
+      if (resolveObligation !== null) {
+        const refused = resolveObligation(record);
+        if (refused !== null) return refused;
       }
-    }
-    const patch = {
-      [t.stateField]: t.toState,
-      updated_at: nowIso(ctx),
-      ...(ctx.writeSurfaces?.get(spec.entity)?.stampsActor === true ? { [UPDATED_BY_FIELD]: actorId } : {}),
-    };
-    const block = await guard(ctx, {
-      operation: "transition",
-      entity: spec.entity,
-      tenantId,
-      id,
-      before: record,
-      after: { ...record, ...patch },
-      store,
-    });
-    if (block !== null) return block;
-    // Conditional on the state this transaction read, so two concurrent requests for one transition
-    // cannot both fire it: the loser's write is refused after the winner commits and **its effects
-    // never run** — which is what stopped a raced `send` posting the invoice to the GL twice. The
-    // raw stored value and not `current`, because an unset state reads as the initial one above and
-    // the store compares what it holds.
-    const written = await store.updateIf(tenantId, spec.entity, id, patch, { [t.stateField]: stored });
-    if (written.kind === "not_found") return json(404, { error: "not_found" });
-    if (written.kind === "precondition_failed") {
-      return json(409, {
-        error: "transition_conflict",
-        detail: `another request moved this ${spec.entity} out of '${current}' while '${t.name}' was in flight; nothing was written — re-read it`,
+      // An unset state is the lifecycle's initial state — the create guard admits an omitted state as
+      // exactly that — so it is checked like any other. It used to skip the check (`typeof current ===
+      // "string" && …`), which let a stateless record fire any transition from anywhere. A stored value
+      // that is set and is not a string is no state of this lifecycle at all, so it is refused rather
+      // than read as either.
+      const stored = record[t.stateField];
+      const current = stored === undefined || stored === null ? t.initialState : stored;
+      if (typeof current !== "string" || !t.fromStates.includes(current)) {
+        return json(409, {
+          error: "invalid_transition",
+          detail:
+            typeof current === "string"
+              ? `'${t.name}' cannot fire from '${current}'`
+              : `'${t.name}' cannot fire: '${t.stateField}' holds no state of this lifecycle`,
+          allowedFrom: t.fromStates,
+        });
+      }
+      // After the from-state 409, because "this transition cannot fire from here" is true whoever
+      // asks, and before the guard and every write. Keyed on the transition and not the entity: the
+      // same Bill is created by a clerk and edited by them freely; it is approving it that needs a
+      // second person.
+      if (ctx.segregationOfDuties === true && isApproveClassTransition(spec.entity, t.name)) {
+        const refused = makerCheckerRefusal(
+          spec.entity,
+          t.name,
+          record,
+          actorId,
+          ctx.writeSurfaces?.get(spec.entity)?.stampsActor === true,
+        );
+        if (refused !== null) return json(422, { error: refused.error, detail: refused.detail });
+        // Asked after the record lock: a line writer holds the parent `share`, so the line set this
+        // reads cannot gain a row before the transition commits.
+        if (ctx.approvalContent !== undefined && actorId !== null) {
+          const content = await approvalContentRefusal({
+            content: ctx.approvalContent,
+            store,
+            tenantId,
+            entity: spec.entity,
+            transition: t.name,
+            id,
+            record,
+            fromState: current,
+            actorId,
+            stampsActor: (entity) => ctx.writeSurfaces?.get(entity)?.stampsActor === true,
+            childRemovers: ctx.entityAudit?.childRemovers?.bind(ctx.entityAudit) ?? null,
+          });
+          if (content !== null) return json(422, { error: content.error, detail: content.detail });
+        }
+      }
+      const patch = {
+        [t.stateField]: t.toState,
+        updated_at: nowIso(ctx),
+        ...(ctx.writeSurfaces?.get(spec.entity)?.stampsActor === true
+          ? { [UPDATED_BY_FIELD]: actorId }
+          : {}),
+      };
+      const block = await guard(ctx, {
+        operation: "transition",
+        entity: spec.entity,
+        tenantId,
+        id,
+        before: record,
+        after: { ...record, ...patch },
+        store,
       });
-    }
-    const after = written.record;
-    await runEffects(ctx, {
-      operation: "transition",
-      entity: spec.entity,
-      tenantId,
-      id,
-      before: record,
-      after,
-      store,
-      transitionTo: t.toState,
-    });
-    await recordEntityWrite(ctx, {
-      operationId: spec.operationId,
-      requestId,
-      action: "transition",
-      entity: spec.entity,
-      tenantId,
-      recordId: id,
-      actorUserId: agentId === null ? actorId : null,
-      agentId,
-      origin,
-      detail: t.name,
-      before: record,
-      after,
-      store,
-    });
-    return json(200, after);
-  }, NO_CALLER_SUPPLIED_FIELD);
+      if (block !== null) return block;
+      // Conditional on the state this transaction read, so two concurrent requests for one transition
+      // cannot both fire it: the loser's write is refused after the winner commits and **its effects
+      // never run** — which is what stopped a raced `send` posting the invoice to the GL twice. The
+      // raw stored value and not `current`, because an unset state reads as the initial one above and
+      // the store compares what it holds.
+      const written = await store.updateIf(tenantId, spec.entity, id, patch, {
+        [t.stateField]: stored,
+      });
+      if (written.kind === "not_found") return json(404, { error: "not_found" });
+      if (written.kind === "precondition_failed") {
+        return json(409, {
+          error: "transition_conflict",
+          detail: `another request moved this ${spec.entity} out of '${current}' while '${t.name}' was in flight; nothing was written — re-read it`,
+        });
+      }
+      const after = written.record;
+      await runEffects(ctx, {
+        operation: "transition",
+        entity: spec.entity,
+        tenantId,
+        id,
+        before: record,
+        after,
+        store,
+        transitionTo: t.toState,
+      });
+      await recordEntityWrite(ctx, {
+        operationId: spec.operationId,
+        requestId,
+        action: "transition",
+        entity: spec.entity,
+        tenantId,
+        recordId: id,
+        actorUserId: agentId === null ? actorId : null,
+        agentId,
+        origin,
+        detail: t.name,
+        before: record,
+        after,
+        store,
+      });
+      return json(200, after);
+    },
+    NO_CALLER_SUPPLIED_FIELD,
+  );
 }
 
 /**
@@ -1260,7 +1319,10 @@ function addressingRefused(entity: string, addressing: WithheldAddressing): Hand
  * serve the surface, because the caller cannot fix any of these and the operator can.
  */
 const UNSERVED_LIST_OUTPUTS: Readonly<
-  Record<UnservedListReason, { readonly error: string; readonly reason: string; readonly remedy: string }>
+  Record<
+    UnservedListReason,
+    { readonly error: string; readonly reason: string; readonly remedy: string }
+  >
 > = {
   not_filterable: {
     error: "filter_not_served",
@@ -1330,7 +1392,8 @@ function unservedRefused(entity: string, unserved: UnservedListSurface): Handler
     unserved.servedOperators !== undefined
       ? `this field serves only ${unserved.servedOperators.join(" and ")}, and a bare \`?${unserved.field ?? ""}=value\` means eq`
       : UNSERVED_LIST_OUTPUTS[unserved.reason].remedy;
-  const subject = unserved.field === null ? `'?q' on '${entity}'` : `'${unserved.field}' on '${entity}'`;
+  const subject =
+    unserved.field === null ? `'?q' on '${entity}'` : `'${unserved.field}' on '${entity}'`;
   return json(400, {
     error,
     detail: `${subject}: ${reason}. ${remedy}`,
@@ -1389,7 +1452,8 @@ function cursorRefused(reason: CursorRefusal): HandlerOutput {
  */
 function isStoredRowUnreadable(err: unknown): boolean {
   if (err instanceof ListRowUnreadable) return true;
-  if (err instanceof DatetimeWireError || err instanceof DecimalWireError) return err.direction === "stored";
+  if (err instanceof DatetimeWireError || err instanceof DecimalWireError)
+    return err.direction === "stored";
   return false;
 }
 
@@ -1557,7 +1621,9 @@ async function writeTxn(
       return await body(store);
     };
     // The settings read happens here, before the transaction takes its connection.
-    return ctx.settingsScope !== undefined ? await ctx.settingsScope.run(tenantId, run) : await run();
+    return ctx.settingsScope !== undefined
+      ? await ctx.settingsScope.run(tenantId, run)
+      : await run();
   } catch (err) {
     // First, because it is the one failure that is about the *record of* the write rather than the
     // write: inside a transaction the rollback has already undone the write, so the honest answer is

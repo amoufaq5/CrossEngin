@@ -217,9 +217,7 @@ export type AttestedWitnessRead =
  * clean answer (ADR-0386's trap: an optional field whose default makes its own omission
  * unobservable — here the omission is on the report and on the boot line).
  */
-export type WitnessMemorySource = (
-  scope: string | null,
-) => Promise<AttestedWitnessRead>;
+export type WitnessMemorySource = (scope: string | null) => Promise<AttestedWitnessRead>;
 
 /** What the newest baseline attested, and whether this pass agrees with it. */
 interface BaselineCheck {
@@ -470,13 +468,15 @@ const OUTCOME_PHRASES: Readonly<Record<WitnessMemoryOutcome, string>> = {
   not_recorded: "no verdict is recorded, so there is no prior reading to compare against",
   no_prior_verdict: "no prior verdict for this scope yet",
   prior_unreadable: "the newest stored verdict could not be read or disagrees with itself",
-  prior_unanchored: "the newest stored verdict carries no chain anchor, so nothing pins its figures",
+  prior_unanchored:
+    "the newest stored verdict carries no chain anchor, so nothing pins its figures",
   unverifiable_here: "the newest stored verdict is outside this pass's window",
   witness_not_comparable:
     "this pass's anchor scan did not finish, so its witness is a lower bound and a drop cannot be read from it",
   prior_verdict_contradicted: "the chain contradicts a prior verdict's own anchor",
   consistent: "consistent with the newest stored verdict",
-  witness_regressed: "ANCHORS LOST: a prior verdict attested more history than this table now holds",
+  witness_regressed:
+    "ANCHORS LOST: a prior verdict attested more history than this table now holds",
 };
 
 /**

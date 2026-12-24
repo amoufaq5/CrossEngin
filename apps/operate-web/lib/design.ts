@@ -56,13 +56,7 @@ export interface DesignResult {
 
 export type DesignJobStatus = "queued" | "running" | "succeeded" | "failed";
 
-export type DesignJobPhase =
-  | "queued"
-  | "generating"
-  | "validating"
-  | "retrying"
-  | "done"
-  | "error";
+export type DesignJobPhase = "queued" | "generating" | "validating" | "retrying" | "done" | "error";
 
 export interface DesignJob {
   readonly id: string;
@@ -179,7 +173,9 @@ async function throwDesignError(res: Response): Promise<never> {
         // A residency refusal is an RFC 9457 problem whose code is `extensions.error` (ADR-0462);
         // every other refusal on these routes carries it at the top level.
         const extensionCode =
-          typeof body.extensions === "object" && body.extensions !== null && "error" in body.extensions
+          typeof body.extensions === "object" &&
+          body.extensions !== null &&
+          "error" in body.extensions
             ? body.extensions.error
             : undefined;
         const rawCode = typeof body.error === "string" ? body.error : extensionCode;

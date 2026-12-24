@@ -4,16 +4,13 @@ export type CrudOperation = "list" | "read" | "create" | "update" | "delete";
 
 /** `Product` → `product`, `SalesOrder` → `salesOrder` (operationId-safe, no hyphens). */
 export function entityCamel(entityName: string): string {
-  return entityName.length === 0
-    ? entityName
-    : entityName[0]!.toLowerCase() + entityName.slice(1);
+  return entityName.length === 0 ? entityName : entityName[0]!.toLowerCase() + entityName.slice(1);
 }
 
 /** `SalesOrder` → `sales-order`: the entity name as the words of a path segment. */
 function kebabOf(entityName: string): string {
   return entityName.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
 }
-
 
 /**
  * The collection path segment an entity is served at, pluralised by the regular English rules

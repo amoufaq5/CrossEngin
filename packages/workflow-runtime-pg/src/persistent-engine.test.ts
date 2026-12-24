@@ -20,9 +20,30 @@ function fixtureDefinition(): WorkflowDefinition {
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting", kind: "waiting", label: "W", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting",
+        kind: "waiting",
+        label: "W",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -133,7 +154,7 @@ function mockConnection(
     }) as PgConnection["query"],
     // Runs its callback: every append is one transaction now, and a fake that discarded the callback
     // would make every write in it unobservable (ADR-0389).
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
@@ -173,9 +194,7 @@ describe("buildPersistentEngine", () => {
       c.sql.includes("INSERT INTO meta.workflow_instances"),
     );
     expect(instanceInserts.length).toBeGreaterThan(0);
-    const eventInserts = capture.filter((c) =>
-      c.sql.includes("INSERT INTO meta.workflow_events"),
-    );
+    const eventInserts = capture.filter((c) => c.sql.includes("INSERT INTO meta.workflow_events"));
     expect(eventInserts.length).toBeGreaterThan(0);
     // One transaction per append, each opened under the event's tenant: as many context statements
     // as events, the first of them ahead of the first write.
@@ -233,9 +252,7 @@ describe("buildPersistentEngine", () => {
       correlationKey: "po-x",
       tenantId: TENANT,
     });
-    const updates = capture.filter((c) =>
-      c.sql.includes("UPDATE meta.workflow_instances"),
-    );
+    const updates = capture.filter((c) => c.sql.includes("UPDATE meta.workflow_instances"));
     expect(updates.length).toBeGreaterThan(0);
   });
 });

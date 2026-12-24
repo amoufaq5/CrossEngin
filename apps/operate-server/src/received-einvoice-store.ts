@@ -80,7 +80,10 @@ export function newReceivedEinvoiceId(): string {
 export interface ReceivedEinvoiceStorePort {
   find(tenantId: string, key: ReceivedEinvoiceKey): Promise<ReceivedEinvoiceRecordRef | null>;
   forBill(tenantId: string, billId: string): Promise<ReceivedEinvoiceRecord | null>;
-  byId(tenantId: string, receivedId: string): Promise<(ReceivedEinvoiceRecord & { readonly content: string }) | null>;
+  byId(
+    tenantId: string,
+    receivedId: string,
+  ): Promise<(ReceivedEinvoiceRecord & { readonly content: string }) | null>;
   /** Inserts on `tx` (the bill's own transaction) when given, else on a transaction of its own. */
   insertWithin(tx: PgConnection | undefined, row: ReceivedEinvoiceInsert): Promise<void>;
 }
@@ -106,7 +109,8 @@ interface Row {
 
 function text(row: Row, column: keyof Row): string {
   const v = row[column];
-  if (typeof v !== "string" || v.length === 0) throw new Error(`received_einvoices.${String(column)} is not text`);
+  if (typeof v !== "string" || v.length === 0)
+    throw new Error(`received_einvoices.${String(column)} is not text`);
   return v;
 }
 
@@ -132,7 +136,11 @@ function rowToRecord(row: Row): ReceivedEinvoiceRecord {
     issueDate: text(row, "issue_date"),
     currency: text(row, "currency"),
     contentSha256: text(row, "content_sha256"),
-    contentMediaType: member("content_media_type", RECEIVED_EINVOICE_MEDIA_TYPES, row.content_media_type),
+    contentMediaType: member(
+      "content_media_type",
+      RECEIVED_EINVOICE_MEDIA_TYPES,
+      row.content_media_type,
+    ),
     checks: Array.isArray(row.checks) ? (row.checks as ReceivedEinvoiceCheck[]) : [],
     billId: text(row, "bill_id"),
     receivedBy: text(row, "received_by"),
@@ -146,7 +154,8 @@ export class PostgresReceivedEinvoiceStore implements ReceivedEinvoiceStorePort 
 
   constructor(conn: PgConnection, opts: { readonly schema?: string } = {}) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.schema = schema;
   }
@@ -155,7 +164,10 @@ export class PostgresReceivedEinvoiceStore implements ReceivedEinvoiceStorePort 
     return `${this.schema}.received_einvoices`;
   }
 
-  async find(tenantId: string, key: ReceivedEinvoiceKey): Promise<ReceivedEinvoiceRecordRef | null> {
+  async find(
+    tenantId: string,
+    key: ReceivedEinvoiceKey,
+  ): Promise<ReceivedEinvoiceRecordRef | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<{ readonly received_id: unknown; readonly bill_id: unknown }>(
         `SELECT received_id, bill_id FROM ${this.table}` +
@@ -179,7 +191,10 @@ export class PostgresReceivedEinvoiceStore implements ReceivedEinvoiceStorePort 
     });
   }
 
-  async byId(tenantId: string, receivedId: string): Promise<(ReceivedEinvoiceRecord & { readonly content: string }) | null> {
+  async byId(
+    tenantId: string,
+    receivedId: string,
+  ): Promise<(ReceivedEinvoiceRecord & { readonly content: string }) | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<Row>(
         `SELECT ${SUMMARY_COLUMNS}, content FROM ${this.table} WHERE tenant_id = $1 AND received_id = $2`,
@@ -220,7 +235,8 @@ export class PostgresReceivedEinvoiceStore implements ReceivedEinvoiceStorePort 
           ],
         );
       } catch (err) {
-        if ((err as { readonly code?: unknown }).code === "23505") throw new ReceivedEinvoiceDuplicate();
+        if ((err as { readonly code?: unknown }).code === "23505")
+          throw new ReceivedEinvoiceDuplicate();
         throw err;
       }
     };

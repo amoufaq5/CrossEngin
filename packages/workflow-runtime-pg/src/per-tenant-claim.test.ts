@@ -25,7 +25,7 @@ function txConnection(log: string[]): PgConnection {
       }
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       if (depth !== 0) throw new Error("nested transactions are not supported");
       depth += 1;
       log.push("BEGIN");
@@ -61,9 +61,15 @@ describe("claimAcrossTenants", () => {
     });
     expect(result.claimed).toEqual([T(1), T(2), T(3)]);
     expect(log).toEqual([
-      "BEGIN", `ctx ${T(1)}`, "COMMIT",
-      "BEGIN", `ctx ${T(2)}`, "COMMIT",
-      "BEGIN", `ctx ${T(3)}`, "COMMIT",
+      "BEGIN",
+      `ctx ${T(1)}`,
+      "COMMIT",
+      "BEGIN",
+      `ctx ${T(2)}`,
+      "COMMIT",
+      "BEGIN",
+      `ctx ${T(3)}`,
+      "COMMIT",
     ]);
     expect(result.tenantsVisited).toBe(3);
   });
@@ -108,9 +114,15 @@ describe("claimAcrossTenants", () => {
     expect(result.failedTenants).toEqual([T(2)]);
     expect(failures.map((f) => [f.tenantId, f.firstVisit])).toEqual([[T(2), true]]);
     expect(log).toEqual([
-      "BEGIN", `ctx ${T(1)}`, "COMMIT",
-      "BEGIN", `ctx ${T(2)}`, "ROLLBACK",
-      "BEGIN", `ctx ${T(3)}`, "COMMIT",
+      "BEGIN",
+      `ctx ${T(1)}`,
+      "COMMIT",
+      "BEGIN",
+      `ctx ${T(2)}`,
+      "ROLLBACK",
+      "BEGIN",
+      `ctx ${T(3)}`,
+      "COMMIT",
     ]);
   });
 
@@ -171,7 +183,12 @@ describe("claimAcrossTenants", () => {
       claimFor: async () => ["x"],
       onTenantClaimFailed: neverFails,
     });
-    expect(result).toEqual({ claimed: [], failedTenants: [], nextStartIndex: 0, tenantsVisited: 0 });
+    expect(result).toEqual({
+      claimed: [],
+      failedTenants: [],
+      nextStartIndex: 0,
+      tenantsVisited: 0,
+    });
     expect(log).toEqual([]);
   });
 
@@ -207,14 +224,20 @@ describe("listClaimTenants", () => {
       }) as PgConnection["query"],
     } as PgConnection;
     expect(await listClaimTenants(conn, { schema: "tenant_wf" })).toEqual([T(1), T(2)]);
-    expect(calls[0]!.sql).toContain("FROM tenant_wf.tenants WHERE status <> ALL($1::text[]) ORDER BY id");
+    expect(calls[0]!.sql).toContain(
+      "FROM tenant_wf.tenants WHERE status <> ALL($1::text[]) ORDER BY id",
+    );
     expect(calls[0]!.params).toEqual([CLAIM_EXCLUDED_TENANT_STATUSES]);
     // A retired tenant's queued work is still claimed: only a deleted tenant is skipped.
     expect([...CLAIM_EXCLUDED_TENANT_STATUSES]).toEqual(["deleted"]);
   });
 
   it("refuses a schema that is not a plain identifier", async () => {
-    const conn = { query: (async () => ({ rows: [], rowCount: 0 })) as PgConnection["query"] } as PgConnection;
-    await expect(listClaimTenants(conn, { schema: "meta; DROP" })).rejects.toThrow(/invalid schema/);
+    const conn = {
+      query: (async () => ({ rows: [], rowCount: 0 })) as PgConnection["query"],
+    } as PgConnection;
+    await expect(listClaimTenants(conn, { schema: "meta; DROP" })).rejects.toThrow(
+      /invalid schema/,
+    );
   });
 });

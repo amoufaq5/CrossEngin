@@ -266,7 +266,9 @@ export class PostgresDesignReviewStore {
 
   async getById(id: string): Promise<DesignReviewRecord | null> {
     return withPlatformReview(this.conn, async (tx) => {
-      const result = await tx.query(`SELECT ${SELECT_COLUMNS} FROM ${this.table} WHERE id = $1`, [id]);
+      const result = await tx.query(`SELECT ${SELECT_COLUMNS} FROM ${this.table} WHERE id = $1`, [
+        id,
+      ]);
       const row = result.rows[0];
       return row === undefined ? null : this.rowToRecord(row);
     });
@@ -401,7 +403,11 @@ export class PostgresDesignReviewStore {
       const standing = now.rows[0];
       if (standing === undefined) return { kind: "not_found" };
       const current = ReviewStatusSchema.parse(String(standing["review_status"]));
-      if (refuseActive && allowedFrom.includes(current) && String(standing["status"]) === "active") {
+      if (
+        refuseActive &&
+        allowedFrom.includes(current) &&
+        String(standing["status"]) === "active"
+      ) {
         return { kind: "manifest_active" };
       }
       // Either the status moved out of the allowed set, or it moved and moved back between the two

@@ -94,41 +94,39 @@ export const DERIVATION_RULES: Readonly<Record<NameDerivation, DerivationRule>> 
  * Kept as data rather than as prose in an ADR because each one is the *obvious* generalisation of a
  * rule that is here, and the counts are what separate them.
  */
-export const REFUSED_DERIVATIONS: readonly { readonly rule: string; readonly refutation: string }[] =
-  Object.freeze([
-    {
-      rule: "`*_id` <- `id` for any column with no foreign key",
-      refutation:
-        "72 of 146 tables have more than one non-FK `*_id` column — `meta.tenant_tombstones` has " +
-        "four and one table has eight — so it would admit a record's own id into any of them. " +
-        "`business_key` is this rule plus the column-level UNIQUE the catalog already declares.",
-    },
-    {
-      rule: "the property is a camel-boundary suffix of the column name",
-      refutation:
-        "`id` is a suffix of 11 columns of `meta.workflow_events` (`event_id`, `instance_id`, " +
-        "`causation_event_id`, …) and `at` of 4 of `meta.notification_deliveries`, so it admits " +
-        "exactly the transposition this rule exists to catch.",
-    },
-    {
-      rule: "the property and the column share a leading token of four characters or more",
-      refutation:
-        "138 bound properties are admitted into more than one column of their own table.",
-    },
-    {
-      rule: "the property names a different column of the same table (as a *detector* rather than a derivation)",
-      refutation:
-        "it fires on 17 bindings of which 16 are `business_key`, because every catalogued table " +
-        "carries both a UUID `id` surrogate and a TEXT business key; the declared **type** is what " +
-        "separates them, which is why `property_names_sibling_column` requires the types to match.",
-    },
-  ]);
+export const REFUSED_DERIVATIONS: readonly {
+  readonly rule: string;
+  readonly refutation: string;
+}[] = Object.freeze([
+  {
+    rule: "`*_id` <- `id` for any column with no foreign key",
+    refutation:
+      "72 of 146 tables have more than one non-FK `*_id` column — `meta.tenant_tombstones` has " +
+      "four and one table has eight — so it would admit a record's own id into any of them. " +
+      "`business_key` is this rule plus the column-level UNIQUE the catalog already declares.",
+  },
+  {
+    rule: "the property is a camel-boundary suffix of the column name",
+    refutation:
+      "`id` is a suffix of 11 columns of `meta.workflow_events` (`event_id`, `instance_id`, " +
+      "`causation_event_id`, …) and `at` of 4 of `meta.notification_deliveries`, so it admits " +
+      "exactly the transposition this rule exists to catch.",
+  },
+  {
+    rule: "the property and the column share a leading token of four characters or more",
+    refutation: "138 bound properties are admitted into more than one column of their own table.",
+  },
+  {
+    rule: "the property names a different column of the same table (as a *detector* rather than a derivation)",
+    refutation:
+      "it fires on 17 bindings of which 16 are `business_key`, because every catalogued table " +
+      "carries both a UUID `id` surrogate and a TEXT business key; the declared **type** is what " +
+      "separates them, which is why `property_names_sibling_column` requires the types to match.",
+  },
+]);
 
 /** The derivation that explains this binding, or `null`. */
-export function derivationFor(
-  binding: ColumnBinding,
-  table: CatalogTable,
-): NameDerivation | null {
+export function derivationFor(binding: ColumnBinding, table: CatalogTable): NameDerivation | null {
   const column = table.columns.find((c) => c.name === binding.column);
   if (column === undefined || binding.property === null) return null;
   for (const name of NAME_DERIVATIONS) {
@@ -296,7 +294,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     note:
       "The column's CHECK is `REVIEWER_KINDS` exactly (items.ts:39) and the field is " +
       "`z.enum(REVIEWER_KINDS)`; `records.ts` even types the row field as " +
-      "`NonNullable<AccessReviewItem[\"currentReviewer\"]>[\"reviewerKind\"] | null`. The " +
+      '`NonNullable<AccessReviewItem["currentReviewer"]>["reviewerKind"] | null`. The ' +
       "`IS NULL OR IN (…)` form admits the cleared case an unassigned item needs.",
   },
   {
@@ -336,7 +334,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     property: "disposition",
     kind: "act_parameter",
     note:
-      "`finalizeFailure`'s `disposition` is the two-member union `\"failed\" | \"dead-lettered\"`, " +
+      '`finalizeFailure`\'s `disposition` is the two-member union `"failed" | "dead-lettered"`, ' +
       "both members of this column's six-value CHECK; the sibling terminal paths write the others " +
       "(`status = 'completed'`, `status = 'cancelled'`). A single write path need not cover the " +
       "domain — this is `pg-column-bindings.ts`' legitimate inline-literal-subset case. The local " +
@@ -396,7 +394,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     kind: "act_parameter",
     note:
       "`transitionStatus(id, to, from)` writes `SET status = $2` while `from` populates only the " +
-      "`WHERE … status IN (…)` candidate list (ADR-0321's \"the row is the lock\"), so `to` is the " +
+      '`WHERE … status IN (…)` candidate list (ADR-0321\'s "the row is the lock"), so `to` is the ' +
       "destination state and is typed `TenantStatus` against the same five-value CHECK. The names " +
       "differ because `to`/`from` name the edge and the column names the state.",
   },
@@ -420,7 +418,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
       "`SET claimed_by = $3, claim_expires_at = $4::timestamptz` against " +
       "`[options.now, limit, options.workerId, claimExpiresAt]`, so the lease owner and the lease " +
       "expiry are not transposed. `workerId` is `hostname():pid` precisely so an operator can " +
-      "answer \"which process holds this lease\" from the row alone; TEXT rather than a " +
+      'answer "which process holds this lease" from the row alone; TEXT rather than a ' +
       "`meta.users` FK because a worker process is not a user, and nullable because NULL is the " +
       "unclaimed state the claim predicate tests.",
   },
@@ -431,8 +429,8 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     kind: "act_parameter",
     note:
       "Identical shape to the activity claim, and `ClaimDueTimersOptions.workerId` carries the doc " +
-      "comment that settles it — \"Stable id of the claiming worker (recorded on the row for " +
-      "observability + lease ownership)\". Nullable so NULL means unclaimed for the " +
+      'comment that settles it — "Stable id of the claiming worker (recorded on the row for ' +
+      'observability + lease ownership)". Nullable so NULL means unclaimed for the ' +
       "`claimed_by IS NULL OR claim_expires_at < $1` predicate.",
   },
 
@@ -470,8 +468,8 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     kind: "qualifier_differs",
     note:
       "The catalog's own comment on this column names this binding: TEXT and unreferenced because " +
-      "it records who did a thing, which must outlive the actor (ADR-0335), and \"a route is " +
-      "registered by the *process* at boot … there is no person in this story at any point\". So " +
+      'it records who did a thing, which must outlive the actor (ADR-0335), and "a route is ' +
+      'registered by the *process* at boot … there is no person in this story at any point". So ' +
       "the column is the actor id, the parameter is the actor id, and the names differ by the " +
       "`UserId` suffix alone — which is also why a non-UUID process identity is acceptable here.",
   },
@@ -481,7 +479,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     property: "delivered",
     kind: "qualifier_differs",
     note:
-      "The local is `Number(counts[\"delivered_count\"])`, read **by alias name** from the " +
+      'The local is `Number(counts["delivered_count"])`, read **by alias name** from the ' +
       "aggregate's `COUNT(*) FILTER (WHERE latest.outcome = 'delivered') AS delivered_count`: " +
       "alias, local and column are one name with the suffix dropped only in the local.",
   },
@@ -491,7 +489,7 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
     property: "failed",
     kind: "qualifier_differs",
     note:
-      "`Number(counts[\"failed_count\"])` against the aggregate alias for outcomes that are " +
+      '`Number(counts["failed_count"])` against the aggregate alias for outcomes that are ' +
       "neither delivered nor suppressed and are not awaiting retry. The check matters here because " +
       "`failed_count` and `suppressed_count` are both `INTEGER >= 0` and a swap would pass every " +
       "CHECK: the aggregate declares its aliases in the order delivered, suppressed, failed, " +
@@ -567,7 +565,6 @@ export const BINDING_NAME_DIVERGENCES: readonly BindingNameDivergence[] = Object
       "— `rolled_into_digest` is a policy reason, not an error — but deliberate, documented, and " +
       "with no alternative column to carry it.",
   },
-
 ]);
 
 /* --------------------------------------------------------------- findings */
@@ -647,9 +644,7 @@ function comparable(
   return out;
 }
 
-export function auditBindingNames(
-  input: BindingNameAuditInput,
-): readonly BindingNameFinding[] {
+export function auditBindingNames(input: BindingNameAuditInput): readonly BindingNameFinding[] {
   const findings: BindingNameFinding[] = [];
   const declared = input.divergences ?? [];
   const byKey = new Map<string, BindingNameDivergence>();

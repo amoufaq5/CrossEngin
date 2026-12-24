@@ -16,7 +16,13 @@ const plan: EntityValidationPlan = [
   { name: "price", required: true, kind: "decimal", serverManaged: false },
   { name: "active", required: false, kind: "boolean", serverManaged: false },
   { name: "email", required: false, kind: "email", serverManaged: false },
-  { name: "status", required: true, kind: "enum", enumValues: ["open", "closed"], serverManaged: false },
+  {
+    name: "status",
+    required: true,
+    kind: "enum",
+    enumValues: ["open", "closed"],
+    serverManaged: false,
+  },
   { name: "doc_no", required: true, kind: "text", serverManaged: true },
 ];
 
@@ -44,12 +50,18 @@ describe("validateBody — create", () => {
 
   it("rejects a bad enum value", () => {
     const errs = validateBody(plan, { ...good, status: "pending" }, "create");
-    expect(errs).toEqual([{ field: "status", code: "enum", message: "status must be one of: open, closed" }]);
+    expect(errs).toEqual([
+      { field: "status", code: "enum", message: "status must be one of: open, closed" },
+    ]);
   });
 
   it("rejects a non-numeric number and a non-integer integer", () => {
-    expect(validateBody(plan, { ...good, price: "abc" }, "create").map((e) => e.code)).toEqual(["type"]);
-    expect(validateBody(plan, { ...good, qty: 1.5 }, "create")[0]?.message).toContain("whole number");
+    expect(validateBody(plan, { ...good, price: "abc" }, "create").map((e) => e.code)).toEqual([
+      "type",
+    ]);
+    expect(validateBody(plan, { ...good, qty: 1.5 }, "create")[0]?.message).toContain(
+      "whole number",
+    );
   });
 
   it("accepts a numeric string for a number field", () => {
@@ -57,13 +69,19 @@ describe("validateBody — create", () => {
   });
 
   it("rejects a non-boolean boolean and a malformed email", () => {
-    expect(validateBody(plan, { ...good, active: "yes" }, "create").map((e) => e.field)).toEqual(["active"]);
-    expect(validateBody(plan, { ...good, email: "nope" }, "create").map((e) => e.field)).toEqual(["email"]);
+    expect(validateBody(plan, { ...good, active: "yes" }, "create").map((e) => e.field)).toEqual([
+      "active",
+    ]);
+    expect(validateBody(plan, { ...good, email: "nope" }, "create").map((e) => e.field)).toEqual([
+      "email",
+    ]);
   });
 
   it("enforces maxLength", () => {
     const errs = validateBody(plan, { ...good, sku: "TOOLONGSKU" }, "create");
-    expect(errs).toEqual([{ field: "sku", code: "maxLength", message: "sku must be at most 8 characters" }]);
+    expect(errs).toEqual([
+      { field: "sku", code: "maxLength", message: "sku must be at most 8 characters" },
+    ]);
   });
 });
 
@@ -98,7 +116,11 @@ describe("buildValidationPlans", () => {
       ],
     } as unknown as Manifest;
     const rules = buildValidationPlans(manifest).get("Widget")!;
-    expect(rules.find((r) => r.name === "code")).toMatchObject({ required: true, kind: "text", maxLength: 10 });
+    expect(rules.find((r) => r.name === "code")).toMatchObject({
+      required: true,
+      kind: "text",
+      maxLength: 10,
+    });
     expect(rules.find((r) => r.name === "state")).toMatchObject({ enumValues: ["a", "b"] });
     expect(rules.find((r) => r.name === "seq")?.serverManaged).toBe(true);
   });
@@ -119,7 +141,9 @@ describe("decimal precision", () => {
   } as unknown as Manifest).get("Invoice")!;
 
   it("carries the declaration onto the rule", () => {
-    expect(plan.find((r) => r.name === "total")).toMatchObject({ decimal: { precision: 16, scale: 2 } });
+    expect(plan.find((r) => r.name === "total")).toMatchObject({
+      decimal: { precision: 16, scale: 2 },
+    });
     expect(plan.find((r) => r.name === "qty")?.decimal).toBeUndefined();
   });
 
@@ -200,7 +224,13 @@ describe("checkType is a total map over the field-type enum", () => {
     for (const bad of [id.toUpperCase(), "t_1/receipt.pdf", 42, { url: "x" }]) {
       expect(validateBody([rule], { f: bad }, "update")[0]?.code).toBe("type");
     }
-    const array = { name: "fs", required: false, kind: "array", serverManaged: false, element: { ...rule, name: "fs" } };
+    const array = {
+      name: "fs",
+      required: false,
+      kind: "array",
+      serverManaged: false,
+      element: { ...rule, name: "fs" },
+    };
     expect(validateBody([array], { fs: [id] }, "update")).toEqual([]);
     expect(validateBody([array], { fs: [id, "nope"] }, "update")[0]?.code).toBe("type");
   });
@@ -216,28 +246,33 @@ describe("checkType is a total map over the field-type enum", () => {
     "language_code",
     "timezone",
     "enum",
-  ])("refuses a JSON number, boolean or object for the string kind %s and accepts a string", (kind) => {
-    const rule = {
-      name: "f",
-      required: false,
-      kind,
-      serverManaged: false,
-      ...(kind === "enum" ? { enumValues: ["42", "x"] } : {}),
-    };
-    // An enum is a string kind, so a non-string is a `type` refusal before membership is asked
-    // (ADR-0480, ADR-0443 Q6): the old `enum` code told a caller sending the JSON number 42 that
-    // 42 was not among ["42", "x"], which is true of neither reading.
-    for (const v of [42, true, { a: 1 }, ["x"]]) {
-      expect(validateBody([rule], { f: v }, "update")).toEqual([
-        { field: "f", code: "type", message: expect.any(String) as string },
-      ]);
-    }
-    expect(validateBody([rule], { f: kind === "enum" ? "42" : "x" }, "update")).toEqual([]);
-  });
+  ])(
+    "refuses a JSON number, boolean or object for the string kind %s and accepts a string",
+    (kind) => {
+      const rule = {
+        name: "f",
+        required: false,
+        kind,
+        serverManaged: false,
+        ...(kind === "enum" ? { enumValues: ["42", "x"] } : {}),
+      };
+      // An enum is a string kind, so a non-string is a `type` refusal before membership is asked
+      // (ADR-0480, ADR-0443 Q6): the old `enum` code told a caller sending the JSON number 42 that
+      // 42 was not among ["42", "x"], which is true of neither reading.
+      for (const v of [42, true, { a: 1 }, ["x"]]) {
+        expect(validateBody([rule], { f: v }, "update")).toEqual([
+          { field: "f", code: "type", message: expect.any(String) as string },
+        ]);
+      }
+      expect(validateBody([rule], { f: kind === "enum" ? "42" : "x" }, "update")).toEqual([]);
+    },
+  );
 
   it("still applies a string kind's own rule after the type check", () => {
     const rule = { name: "f", required: false, kind: "phone", maxLength: 3, serverManaged: false };
-    expect(validateBody([rule], { f: "12345" }, "update").map((e) => e.code)).toEqual(["maxLength"]);
+    expect(validateBody([rule], { f: "12345" }, "update").map((e) => e.code)).toEqual([
+      "maxLength",
+    ]);
     expect(validateBody([rule], { f: 12345 }, "update").map((e) => e.code)).toEqual(["type"]);
   });
 
@@ -257,13 +292,21 @@ describe("checkType is a total map over the field-type enum", () => {
     };
     expect(validateBody([rule], { qty: [1, 2, 3] }, "update")).toEqual([]);
     const bad = validateBody([rule], { qty: [1, "two", 3] }, "update");
-    expect(bad).toEqual([{ field: "qty", code: "type", message: expect.stringContaining("qty[1]") as string }]);
+    expect(bad).toEqual([
+      { field: "qty", code: "type", message: expect.stringContaining("qty[1]") as string },
+    ]);
     const nul = validateBody([rule], { qty: [1, null] }, "update");
     expect(nul).toEqual([{ field: "qty", code: "type", message: "qty[1] must not be null" }]);
     const en = {
       ...rule,
       name: "tags",
-      element: { name: "tags", required: false, kind: "enum", enumValues: ["a", "b"], serverManaged: false },
+      element: {
+        name: "tags",
+        required: false,
+        kind: "enum",
+        enumValues: ["a", "b"],
+        serverManaged: false,
+      },
     };
     expect(validateBody([en], { tags: ["a", "c"] }, "update").map((e) => e.code)).toEqual(["enum"]);
     expect(validateBody([en], { tags: ["a", 7] }, "update").map((e) => e.code)).toEqual(["type"]);
@@ -402,9 +445,9 @@ describe("validateBody — a client numeral is a 422 and never a 500", () => {
   it("still tells a whole number from a fractional one, exactly", () => {
     expect(validateBody(plan, { qty: "10" }, "update")).toEqual([]);
     expect(validateBody(plan, { qty: "10.0" }, "update")).toEqual([]);
-    expect(validateBody(plan, { qty: "10.000000000000000000001" }, "update").map((e) => e.code)).toEqual(
-      ["type"],
-    );
+    expect(
+      validateBody(plan, { qty: "10.000000000000000000001" }, "update").map((e) => e.code),
+    ).toEqual(["type"]);
     expect(validateBody(plan, { qty: 10.5 }, "update")[0]?.message).toContain("whole number");
   });
 
@@ -437,8 +480,11 @@ describe("the shipped packs under the element and enum-order checks (ADR-0480)",
           if (rule.kind === "array") arrays++;
           if (rule.kind !== "enum" || rule.enumValues === undefined) continue;
           enums++;
-          for (const v of rule.enumValues) expect(validateBody([rule], { [rule.name]: v }, "update")).toEqual([]);
-          expect(validateBody([rule], { [rule.name]: 7 }, "update").map((e) => e.code)).toEqual(["type"]);
+          for (const v of rule.enumValues)
+            expect(validateBody([rule], { [rule.name]: v }, "update")).toEqual([]);
+          expect(validateBody([rule], { [rule.name]: 7 }, "update").map((e) => e.code)).toEqual([
+            "type",
+          ]);
         }
       }
     }

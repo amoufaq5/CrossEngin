@@ -9,11 +9,7 @@ import {
   scopedWrite,
   type DrDrillExecutionRecord,
 } from "./records.js";
-import {
-  drillUpsertGuard,
-  excludedSetClause,
-  refuseUnlessWritten,
-} from "./upsert-guard.js";
+import { drillUpsertGuard, excludedSetClause, refuseUnlessWritten } from "./upsert-guard.js";
 import { scopeFilter, type DrReadScope } from "./tenant-context.js";
 
 const SCHEMA = "meta";
@@ -180,9 +176,7 @@ function drillIdentity(row: Record<string, unknown>): string | null {
   return textIdentity(row, "execution_id");
 }
 
-function rowToRecord(
-  row: Record<string, unknown>,
-): DrDrillExecutionRecord {
+function rowToRecord(row: Record<string, unknown>): DrDrillExecutionRecord {
   return DrDrillExecutionRecordSchema.parse({
     executionId: asString(row["execution_id"]),
     tenantId: asNullableString(row["tenant_id"]),

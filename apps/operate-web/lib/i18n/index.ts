@@ -26,7 +26,14 @@ import { createElement, Fragment, type ReactNode } from "react";
 
 import { AR } from "./messages/ar";
 import { EN } from "./messages/en";
-import { intlTag, isLocale, LOCALE_INFO, resolveDigits, type DigitSystem, type Locale } from "./locale";
+import {
+  intlTag,
+  isLocale,
+  LOCALE_INFO,
+  resolveDigits,
+  type DigitSystem,
+  type Locale,
+} from "./locale";
 
 export type { DigitSystem, Locale } from "./locale";
 export { LOCALE_INFO, LOCALES, DIGIT_SYSTEMS } from "./locale";
@@ -102,7 +109,11 @@ export function localizeDigits(text: string, digits: DigitSystem = currentDigits
 
 const pluralRules = new Map<Locale, Intl.PluralRules>();
 
-function pick(message: Message, locale: Locale, params: Readonly<Record<string, unknown>> | undefined): string {
+function pick(
+  message: Message,
+  locale: Locale,
+  params: Readonly<Record<string, unknown>> | undefined,
+): string {
   if (typeof message === "string") return message;
   const count = params?.["count"];
   if (typeof count !== "number") return message.other;
@@ -115,7 +126,11 @@ function pick(message: Message, locale: Locale, params: Readonly<Record<string, 
   return message[category] ?? message.other;
 }
 
-function lookup(key: MessageKey, locale: Locale, params: Readonly<Record<string, unknown>> | undefined): string {
+function lookup(
+  key: MessageKey,
+  locale: Locale,
+  params: Readonly<Record<string, unknown>> | undefined,
+): string {
   const own = CATALOGS[locale][key];
   if (own !== undefined) {
     const text = pick(own, locale, params);
@@ -125,7 +140,10 @@ function lookup(key: MessageKey, locale: Locale, params: Readonly<Record<string,
 }
 
 function textParam(value: string | number, locale: Locale): string {
-  const text = typeof value === "number" ? new Intl.NumberFormat(intlTag(locale, currentDigits())).format(value) : value;
+  const text =
+    typeof value === "number"
+      ? new Intl.NumberFormat(intlTag(locale, currentDigits())).format(value)
+      : value;
   return isRtl(locale) && text !== "" ? `${FSI}${text}${PDI}` : text;
 }
 
@@ -161,14 +179,19 @@ export function trn(key: MessageKey, params: NodeParams): ReactNode {
       continue;
     }
     const value = params[name];
-    nodes.push(typeof value === "string" || typeof value === "number" ? textParam(value, locale) : value);
+    nodes.push(
+      typeof value === "string" || typeof value === "number" ? textParam(value, locale) : value,
+    );
   }
   return createElement(Fragment, null, ...nodes);
 }
 
 /** The placeholders a message names, for the catalog parity test. */
 export function placeholders(message: Message): readonly string[] {
-  const texts = typeof message === "string" ? [message] : Object.values(message).filter((v): v is string => typeof v === "string");
+  const texts =
+    typeof message === "string"
+      ? [message]
+      : Object.values(message).filter((v): v is string => typeof v === "string");
   const names = new Set<string>();
   for (const text of texts) for (const m of text.matchAll(/\{([A-Za-z0-9_]+)\}/g)) names.add(m[1]!);
   return [...names].sort();

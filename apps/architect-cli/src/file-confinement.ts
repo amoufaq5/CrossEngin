@@ -235,7 +235,10 @@ export async function confinePath(
     }
   } else {
     if (mode === "read") {
-      throw new FileToolRefusal("not_found", `path ${lexicalRel} does not exist under the file root`);
+      throw new FileToolRefusal(
+        "not_found",
+        `path ${lexicalRel} does not exist under the file root`,
+      );
     }
     let realParent: string;
     try {
@@ -280,13 +283,16 @@ export const CONTENT_SECRET_PATTERNS: Readonly<
     requires: [/[0-9]/, /[A-Z]/, /[a-z]/],
   },
   aws_access_key_id: { pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
-  pem_private_key: { pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/=]{64,}/g },
+  pem_private_key: {
+    pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\n|\s)*[A-Za-z0-9+/=]{64,}/g,
+  },
   slack_token: { pattern: /\bxox[abposr]-[0-9]+-[0-9A-Za-z-]{10,}/g },
   github_token: { pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})/g },
   stripe_live_key: { pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{20,}/g },
   stripe_webhook_secret: { pattern: /\bwhsec_[A-Za-z0-9]{24,}/g },
   aws_secret_access_key: {
-    pattern: /(?<![A-Za-z0-9])aws_?secret_?access_?key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gi,
+    pattern:
+      /(?<![A-Za-z0-9])aws_?secret_?access_?key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gi,
     requires: [/[0-9]/, /[A-Z]/, /[a-z]/],
   },
 };

@@ -7,7 +7,8 @@ import { describe, expect, it } from "vitest";
 import { OPERATE_SERVER_VERSION } from "./version.js";
 
 const readVersion = (relative: string): string =>
-  (JSON.parse(readFileSync(new URL(relative, import.meta.url), "utf8")) as { version: string }).version;
+  (JSON.parse(readFileSync(new URL(relative, import.meta.url), "utf8")) as { version: string })
+    .version;
 
 describe("OPERATE_SERVER_VERSION", () => {
   it("is the repository root's version, which is where a release states it (ADR-0601)", () => {
@@ -25,7 +26,9 @@ describe("OPERATE_SERVER_VERSION", () => {
 
   it("is what the build stamps: the generator's --check agrees with the committed file", () => {
     const script = fileURLToPath(new URL("../scripts/stamp-version.mjs", import.meta.url));
-    expect(() => execFileSync(process.execPath, [script, "--check"], { stdio: "pipe" })).not.toThrow();
+    expect(() =>
+      execFileSync(process.execPath, [script, "--check"], { stdio: "pipe" }),
+    ).not.toThrow();
   });
 
   it("is stamped before tsc on every build", () => {

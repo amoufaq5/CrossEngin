@@ -133,12 +133,7 @@ describe("buildCompletionRequest", () => {
       tenantId: TENANT,
       sessionId: SESSION,
     });
-    expect(req.messages.map((m) => m.role)).toEqual([
-      "system",
-      "user",
-      "assistant",
-      "user",
-    ]);
+    expect(req.messages.map((m) => m.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(req.messages[3]?.content).toBe("Tell me more.");
   });
 
@@ -229,7 +224,7 @@ describe("runChatTurn", () => {
       responses: [
         [
           { kind: "tool_call_start", id: "tc-1", name: "lookup" },
-          { kind: "tool_call_arg_delta", id: "tc-1", delta: "{\"a\":" },
+          { kind: "tool_call_arg_delta", id: "tc-1", delta: '{"a":' },
           { kind: "tool_call_arg_delta", id: "tc-1", delta: "1}" },
           { kind: "tool_call_end", id: "tc-1" },
           {
@@ -251,9 +246,7 @@ describe("runChatTurn", () => {
       },
       plainTextRenderer(io),
     );
-    expect(result.record.toolCalls).toEqual([
-      { id: "tc-1", name: "lookup", input: { a: 1 } },
-    ]);
+    expect(result.record.toolCalls).toEqual([{ id: "tc-1", name: "lookup", input: { a: 1 } }]);
   });
 });
 
@@ -305,12 +298,17 @@ describe("formatUsageLine", () => {
   });
 
   it("appends the provider label when supplied", () => {
-    const line = formatUsageLine({ inputTokens: 10, outputTokens: 5, cost: 0.0001 }, "openai/gpt-4o");
+    const line = formatUsageLine(
+      { inputTokens: 10, outputTokens: 5, cost: 0.0001 },
+      "openai/gpt-4o",
+    );
     expect(line).toContain("via openai/gpt-4o");
   });
 
   it("omits the provider label when null/empty", () => {
-    expect(formatUsageLine({ inputTokens: 1, outputTokens: 1, cost: 0 }, null)).not.toContain("via");
+    expect(formatUsageLine({ inputTokens: 1, outputTokens: 1, cost: 0 }, null)).not.toContain(
+      "via",
+    );
     expect(formatUsageLine({ inputTokens: 1, outputTokens: 1, cost: 0 }, "")).not.toContain("via");
   });
 });
@@ -668,7 +666,10 @@ describe("runChatExchange — tool dispatch", () => {
       sessionId: SESSION,
       toolCatalog: buildToolCatalog(),
     });
-    const lines = out().trim().split("\n").map((l) => JSON.parse(l) as { kind: string });
+    const lines = out()
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { kind: string });
     expect(lines.some((l) => l.kind === "tool_result")).toBe(true);
   });
 });
@@ -713,7 +714,10 @@ describe("lineReaderFromIterable + interactiveApprover", () => {
       isNew: false,
       newHash: "h",
       diffSummary: { entitiesAdded: 0, entitiesRemoved: 0, entitiesModified: 1 },
-      details: ["! classification Patient.email pii → phi (between sensitive)", "  section entities: ~Patient"],
+      details: [
+        "! classification Patient.email pii → phi (between sensitive)",
+        "  section entities: ~Patient",
+      ],
       unifiedDiff: [],
     });
     const printed = out();
@@ -733,7 +737,13 @@ describe("lineReaderFromIterable + interactiveApprover", () => {
       newHash: "h",
       diffSummary: { entitiesAdded: 0, entitiesRemoved: 0, entitiesModified: 0 },
       details: ["  section meta: ~name\u001b[2K"],
-      unifiedDiff: ["--- a/m.json", "+++ b/m.json", "@@ -1,1 +1,1 @@", '-  "name": "A"', '+  "name": "B"\u009b2K'],
+      unifiedDiff: [
+        "--- a/m.json",
+        "+++ b/m.json",
+        "@@ -1,1 +1,1 @@",
+        '-  "name": "A"',
+        '+  "name": "B"\u009b2K',
+      ],
     });
     const printed = out();
     // Escaped here as well as where the diff is built, so no producer of a request can reach the terminal raw.
@@ -884,7 +894,12 @@ function recordingTranscript(): { transcript: Transcript; calls: TranscriptCall[
         role: input.role,
         content: input.content,
         toolCallId: input.toolCallId ?? null,
-        toolUses: input.toolUses === undefined ? null : input.toolUses === null ? null : [...input.toolUses],
+        toolUses:
+          input.toolUses === undefined
+            ? null
+            : input.toolUses === null
+              ? null
+              : [...input.toolUses],
         inputTokens: input.inputTokens ?? null,
         outputTokens: input.outputTokens ?? null,
         cachedInputTokens: input.cachedInputTokens ?? null,
@@ -1078,7 +1093,11 @@ describe("runChatExchange — transcript wiring", () => {
     // Use an approver that records but DENIES so we don't actually write to disk
     const tools = buildToolCatalog({
       allowFileWrite: true,
-      approver: { async approve() { return false; } },
+      approver: {
+        async approve() {
+          return false;
+        },
+      },
       fileRootDir: await mkdtemp(join(tmpdir(), "chat-proposal-")),
     });
     await runChatExchange({
@@ -1245,7 +1264,11 @@ describe("runChatExchange — cost guard", () => {
         [
           { kind: "text", text: "validating" },
           { kind: "tool_call_start", id: "tu_1", name: "validate_manifest" },
-          { kind: "tool_call_arg_delta", id: "tu_1", delta: JSON.stringify({ manifest_json: validJson }) },
+          {
+            kind: "tool_call_arg_delta",
+            id: "tu_1",
+            delta: JSON.stringify({ manifest_json: validJson }),
+          },
           { kind: "tool_call_end", id: "tu_1" },
           { kind: "usage_final", usage: { inputTokens: 10, outputTokens: 5, cost: 0.00002 } },
         ],
@@ -1289,7 +1312,11 @@ describe("runChatExchange — durable cost sink", () => {
         [
           { kind: "text", text: "validating" },
           { kind: "tool_call_start", id: "tu_1", name: "validate_manifest" },
-          { kind: "tool_call_arg_delta", id: "tu_1", delta: JSON.stringify({ manifest_json: validJson }) },
+          {
+            kind: "tool_call_arg_delta",
+            id: "tu_1",
+            delta: JSON.stringify({ manifest_json: validJson }),
+          },
           { kind: "tool_call_end", id: "tu_1" },
           { kind: "usage_final", usage: { inputTokens: 10, outputTokens: 5, cost: 0.02 } },
         ],
@@ -1322,7 +1349,12 @@ describe("runChatExchange — durable cost sink", () => {
 
   it("skips zero-cost turns", async () => {
     const provider = new FakeProvider({
-      responses: [[{ kind: "text", text: "hi" }, { kind: "usage_final", usage: { inputTokens: 1, outputTokens: 1, cost: 0 } }]],
+      responses: [
+        [
+          { kind: "text", text: "hi" },
+          { kind: "usage_final", usage: { inputTokens: 1, outputTokens: 1, cost: 0 } },
+        ],
+      ],
     });
     const persisted: number[] = [];
     const { io } = buffers();
@@ -1390,11 +1422,19 @@ describe("toolResultLine — a manifest edit the tool did not write (ADR-0485)",
 
   it("keeps OK for an applied edit and for every other tool, and ERROR for an error", () => {
     const applied = JSON.stringify({ applied: true, path: "m.json" });
-    expect(toolResultLine("propose_manifest_edit", { output: applied, isError: false })).toMatch(/ OK\] /);
+    expect(toolResultLine("propose_manifest_edit", { output: applied, isError: false })).toMatch(
+      / OK\] /,
+    );
     const notApplied = JSON.stringify({ applied: false, reason: "refused" });
     // Only the manifest-edit tool's results carry this shape; another tool's look-alike is not read.
-    expect(toolResultLine("validate_manifest", { output: notApplied, isError: false })).toMatch(/ OK\] /);
-    expect(toolResultLine("propose_manifest_edit", { output: '{"error":"x"}', isError: true })).toMatch(/ ERROR\] /);
-    expect(toolResultLine("propose_manifest_edit", { output: "not json", isError: false })).toMatch(/ OK\] /);
+    expect(toolResultLine("validate_manifest", { output: notApplied, isError: false })).toMatch(
+      / OK\] /,
+    );
+    expect(
+      toolResultLine("propose_manifest_edit", { output: '{"error":"x"}', isError: true }),
+    ).toMatch(/ ERROR\] /);
+    expect(toolResultLine("propose_manifest_edit", { output: "not json", isError: false })).toMatch(
+      / OK\] /,
+    );
   });
 });

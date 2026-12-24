@@ -72,8 +72,10 @@ function capturePg(): Captured {
       }
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, sqls, calls, setLive: (rows) => (live = rows) };
@@ -99,13 +101,17 @@ describe("TenantColumnStoreRegistry", () => {
     const registry = new TenantColumnStoreRegistry(cap.conn);
     const application = await registry.ensure(TENANT, V1);
     expect(application.applied).toBe(true);
-    expect(cap.sqls.join("\n")).toContain(`CREATE TABLE IF NOT EXISTS "${tenantSchemaName(TENANT)}"."widget"`);
+    expect(cap.sqls.join("\n")).toContain(
+      `CREATE TABLE IF NOT EXISTS "${tenantSchemaName(TENANT)}"."widget"`,
+    );
     expect(registry.storeFor(TENANT)).toBeInstanceOf(ColumnMappedEntityStore);
   });
 
   it("creates the schema as a declared owner and says so, and as itself when none is (ADR-0491)", async () => {
     const owned = capturePg();
-    const registry = new TenantColumnStoreRegistry(owned.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    const registry = new TenantColumnStoreRegistry(owned.conn, {
+      schemaOwnerRole: "crossengin_tenant_schemas",
+    });
     expect(registry.schemaOwnerRole).toBe("crossengin_tenant_schemas");
     await registry.ensure(TENANT, V1);
     expect(owned.sqls).toContain('SET LOCAL ROLE "crossengin_tenant_schemas"');
@@ -159,7 +165,9 @@ describe("TenantColumnStoreRegistry", () => {
     const cap = capturePg();
     cap.setLive(driftedWidget());
     const seen: TenantSchemaApplication[] = [];
-    const registry = new TenantColumnStoreRegistry(cap.conn, { onApplication: (a) => seen.push(a) });
+    const registry = new TenantColumnStoreRegistry(cap.conn, {
+      onApplication: (a) => seen.push(a),
+    });
     const application = await registry.ensure(TENANT, V1);
     expect(application.applied).toBe(false);
     expect(registry.storeFor(TENANT)).toBeNull();
@@ -195,7 +203,10 @@ describe("TenantColumnStoreRegistry", () => {
     const cap = capturePg();
     cap.setLive(driftedWidget());
     let now = 1_000;
-    const registry = new TenantColumnStoreRegistry(cap.conn, { refusalRetryMs: 500, now: () => now });
+    const registry = new TenantColumnStoreRegistry(cap.conn, {
+      refusalRetryMs: 500,
+      now: () => now,
+    });
     await registry.ensure(TENANT, V1);
     now = 2_000;
     expect(registry.storeFor(TENANT)).toBeNull();
@@ -274,7 +285,9 @@ describe("TenantColumnStoreRegistry", () => {
 describe("TenantColumnStoreRegistry — prepare and applyWithin remember nothing (ADR-0557)", () => {
   it("prepare creates nothing in the schema and memoises nothing", async () => {
     const cap = capturePg();
-    const registry = new TenantColumnStoreRegistry(cap.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    const registry = new TenantColumnStoreRegistry(cap.conn, {
+      schemaOwnerRole: "crossengin_tenant_schemas",
+    });
     expect(await registry.prepare(TENANT, V1)).toBeNull();
     expect(cap.sqls.some((s) => s.includes(tenantSchemaName(TENANT)))).toBe(false);
     expect(registry.applicationFor(TENANT)).toBeNull();
@@ -283,7 +296,9 @@ describe("TenantColumnStoreRegistry — prepare and applyWithin remember nothing
 
   it("applyWithin applies into the registry's schema as its owner, on the given transaction, and memoises nothing", async () => {
     const cap = capturePg();
-    const registry = new TenantColumnStoreRegistry(cap.conn, { schemaOwnerRole: "crossengin_tenant_schemas" });
+    const registry = new TenantColumnStoreRegistry(cap.conn, {
+      schemaOwnerRole: "crossengin_tenant_schemas",
+    });
     const tx = capturePg();
     const application = await registry.applyWithin(tx.conn, TENANT, V1);
     expect(application.applied).toBe(true);
@@ -325,7 +340,10 @@ describe("TenantColumnStoreRegistry — a refused re-activation keeps the last a
     const seen: { applied: boolean; retained: string | null }[] = [];
     const registry = new TenantColumnStoreRegistry(cap.conn, {
       onApplication: (a, refusal) =>
-        seen.push({ applied: a.applied, retained: refusal?.kind === "retained" ? refusal.retained.manifestHash : null }),
+        seen.push({
+          applied: a.applied,
+          retained: refusal?.kind === "retained" ? refusal.retained.manifestHash : null,
+        }),
     });
     expect((await registry.ensure(TENANT, V1)).applied).toBe(true);
     const first = registry.storeFor(TENANT);
@@ -393,7 +411,9 @@ describe("TenantColumnStoreRegistry — a refused re-activation keeps the last a
           : cap.conn.query(sql, params as unknown[])) as PgConnection["query"],
     };
     const told: (RefusedServing | null)[] = [];
-    const registry = new TenantColumnStoreRegistry(conn, { onApplication: (_a, refusal) => told.push(refusal) });
+    const registry = new TenantColumnStoreRegistry(conn, {
+      onApplication: (_a, refusal) => told.push(refusal),
+    });
     const serving = await registry.ensureServing(TENANT, V1);
     expect(serving.kind).toBe("stranded");
     expect(registry.storeFor(TENANT)).toBeNull();
@@ -418,7 +438,9 @@ describe("TenantColumnStoreRegistry — a refused re-activation keeps the last a
       }) as PgConnection["query"],
     };
     const told: (RefusedServing | null)[] = [];
-    const registry = new TenantColumnStoreRegistry(conn, { onApplication: (_a, refusal) => told.push(refusal) });
+    const registry = new TenantColumnStoreRegistry(conn, {
+      onApplication: (_a, refusal) => told.push(refusal),
+    });
     expect((await registry.ensureServing(TENANT, V1)).kind).toBe("stranded");
     expect((await registry.ensureServing(TENANT, V1)).kind).toBe("stranded");
     expect(probes).toBe(1);
@@ -646,17 +668,27 @@ describe("TenantColumnStoreRouter", () => {
   it("refuses an association call the serving store cannot answer, instead of answering wrongly", async () => {
     const { router } = await routed();
     await expect(router.listLinks(OTHER, "Widget", "Gadget")).rejects.toThrow(/association reads/);
-    await expect(router.countLinks(OTHER, "Widget", "Gadget")).rejects.toThrow(/association counts/);
-    await expect(router.link(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(/association writes/);
-    await expect(router.unlink(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(/association writes/);
-    await expect(router.isLinked(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(/association checks/);
+    await expect(router.countLinks(OTHER, "Widget", "Gadget")).rejects.toThrow(
+      /association counts/,
+    );
+    await expect(router.link(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(
+      /association writes/,
+    );
+    await expect(router.unlink(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(
+      /association writes/,
+    );
+    await expect(router.isLinked(OTHER, "Widget", "Gadget", "a", "b")).rejects.toThrow(
+      /association checks/,
+    );
   });
 
   it("refuses an unensured tenant outright when there is no fallback", async () => {
     const cap = capturePg();
     const registry = new TenantColumnStoreRegistry(cap.conn);
     const router = new TenantColumnStoreRouter({ registry });
-    await expect(router.get(TENANT, "Widget", "w")).rejects.toThrow(/no fallback store is configured/);
+    await expect(router.get(TENANT, "Widget", "w")).rejects.toThrow(
+      /no fallback store is configured/,
+    );
   });
 });
 
@@ -702,7 +734,9 @@ describe("TenantColumnStoreRegistry — the per-tenant column key", () => {
     await registry.storeFor(TENANT)?.get(TENANT, "Widget", "w1");
     await registry.storeFor(OTHER)?.get(OTHER, "Widget", "w1");
     expect(
-      cap.calls.filter((c) => c.params[0] === COLUMN_ENCRYPTION_KEY_SETTING).map((c) => c.params[1]),
+      cap.calls
+        .filter((c) => c.params[0] === COLUMN_ENCRYPTION_KEY_SETTING)
+        .map((c) => c.params[1]),
     ).toEqual([`key-${TENANT}`, `key-${OTHER}`]);
   });
 
@@ -743,7 +777,9 @@ describe("TenantColumnStoreRegistry — the per-tenant column key", () => {
     // picked up anyway. What `forget` buys is a store built around a *different resolver*.
     await registry.ensure(TENANT, PHI_V1);
     await registry.storeFor(TENANT)?.get(TENANT, "Widget", "w1");
-    expect(cap.calls.find((c) => c.params[0] === COLUMN_ENCRYPTION_KEY_SETTING)?.params[1]).toBe("gen-2");
+    expect(cap.calls.find((c) => c.params[0] === COLUMN_ENCRYPTION_KEY_SETTING)?.params[1]).toBe(
+      "gen-2",
+    );
   });
 });
 
@@ -761,7 +797,13 @@ describe("encryptedEntityNames", () => {
       entities: [
         {
           name: "Product",
-          fields: [{ name: "unit_cost", type: { kind: "decimal", precision: 12, scale: 2 }, classification: "commercial_sensitive" }],
+          fields: [
+            {
+              name: "unit_cost",
+              type: { kind: "decimal", precision: 12, scale: 2 },
+              classification: "commercial_sensitive",
+            },
+          ],
         },
       ],
     } as unknown as Manifest;
@@ -825,15 +867,21 @@ describe("TenantColumnStoreRouter — the plaintext fallback and PHI", () => {
     await expect(router.update(OTHER, "Widget", "w1", { mrn: "x" })).rejects.toThrow(
       PlaintextFallbackRefused,
     );
-    await expect(router.updateIf(OTHER, "Widget", "w1", { mrn: "x" }, { mrn: "y" })).rejects.toThrow(
-      PlaintextFallbackRefused,
-    );
     await expect(
-      router.withTransaction(OTHER, async (tx) => tx.updateIf(OTHER, "Widget", "w1", { mrn: "x" }, {})),
+      router.updateIf(OTHER, "Widget", "w1", { mrn: "x" }, { mrn: "y" }),
+    ).rejects.toThrow(PlaintextFallbackRefused);
+    await expect(
+      router.withTransaction(OTHER, async (tx) =>
+        tx.updateIf(OTHER, "Widget", "w1", { mrn: "x" }, {}),
+      ),
     ).rejects.toThrow(PlaintextFallbackRefused);
     await expect(router.remove(OTHER, "Widget", "w1")).rejects.toThrow(PlaintextFallbackRefused);
-    await expect(router.removeIf(OTHER, "Widget", "w1", {})).rejects.toThrow(PlaintextFallbackRefused);
-    await expect(router.getLocked(OTHER, "Widget", "w1", "exclusive")).rejects.toThrow(PlaintextFallbackRefused);
+    await expect(router.removeIf(OTHER, "Widget", "w1", {})).rejects.toThrow(
+      PlaintextFallbackRefused,
+    );
+    await expect(router.getLocked(OTHER, "Widget", "w1", "exclusive")).rejects.toThrow(
+      PlaintextFallbackRefused,
+    );
     await expect(
       router.withTransaction(OTHER, async (tx) => tx.removeIf(OTHER, "Widget", "w1", {})),
     ).rejects.toThrow(PlaintextFallbackRefused);
@@ -845,7 +893,9 @@ describe("TenantColumnStoreRouter — the plaintext fallback and PHI", () => {
 
   it("routes updateIf to the fallback for an entity with no encrypted column", async () => {
     const { router, fallback } = await phiRouted({ declare: true });
-    expect(await router.updateIf(OTHER, "Gadget", "g1", { label: "x" }, {})).toEqual({ kind: "not_found" });
+    expect(await router.updateIf(OTHER, "Gadget", "g1", { label: "x" }, {})).toEqual({
+      kind: "not_found",
+    });
     expect(fallback.calls).toEqual(["fallback:updateIf"]);
   });
 
@@ -874,7 +924,10 @@ describe("TenantColumnStoreRouter — the plaintext fallback and PHI", () => {
     const registry = new TenantColumnStoreRegistry(cap.conn, { encryptionKey: () => "k" });
     const fallback = new RecordingStore("fallback");
     const mixed = {
-      entities: [PHI_WIDGET, { name: "Gadget", fields: [{ name: "label", type: { kind: "text" } }] }],
+      entities: [
+        PHI_WIDGET,
+        { name: "Gadget", fields: [{ name: "label", type: { kind: "text" } }] },
+      ],
     } as unknown as Manifest;
     await registry.ensure(TENANT, mixed);
     const router = new TenantColumnStoreRouter({
@@ -910,7 +963,9 @@ describe("TenantColumnStoreRouter — the plaintext fallback and PHI", () => {
     // router — a guard only on the router's own seven methods would be bypassed by every handler
     // running its guard → write → effect unit in a transaction, i.e. the ordinary write path.
     await expect(
-      router.withTransaction(OTHER, async (tx) => tx.create(OTHER, "Widget", { id: "w1", mrn: "x" })),
+      router.withTransaction(OTHER, async (tx) =>
+        tx.create(OTHER, "Widget", { id: "w1", mrn: "x" }),
+      ),
     ).rejects.toThrow(PlaintextFallbackRefused);
     expect(fallback.calls).toEqual([]);
   });

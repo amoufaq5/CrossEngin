@@ -108,7 +108,8 @@ export function currencyPrecisionGuard(config: CurrencyPrecisionGuardConfig = {}
     // As a number whatever its spelling: an `integer` field admits the string `"3"`, which the
     // document store keeps as a string — a `typeof … === "number"` test let it through.
     const places = (v: unknown): number | null => {
-      const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+      const n =
+        typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
       return Number.isFinite(n) ? n : null;
     };
     const declared = places(input.after[field]);
@@ -117,7 +118,9 @@ export function currencyPrecisionGuard(config: CurrencyPrecisionGuardConfig = {}
     if (
       input.operation === "update" &&
       places(input.before?.[field]) === declared &&
-      String(input.before?.[codeField] ?? "").trim().toUpperCase() === code
+      String(input.before?.[codeField] ?? "")
+        .trim()
+        .toUpperCase() === code
     ) {
       return null;
     }
@@ -229,7 +232,6 @@ const DEFAULTS = {
   maxLines: 50_000,
 } as const;
 
-
 // ---- Applied payments, read once ---------------------------------------------
 
 /**
@@ -263,7 +265,10 @@ export interface PaymentDirectionReading {
  * does — the fold, the allocation guard and the effect all take it from here. Two spellings would let a
  * payment count toward an invoice while its money cleared the payable.
  */
-export const PAYMENT_DIRECTION = { field: "direction", inboundValue: "inbound" } as const satisfies PaymentDirectionReading;
+export const PAYMENT_DIRECTION = {
+  field: "direction",
+  inboundValue: "inbound",
+} as const satisfies PaymentDirectionReading;
 
 /**
  * The direction a payment record posts as: `inbound` iff its direction field holds the inbound value,
@@ -273,7 +278,10 @@ export const PAYMENT_DIRECTION = { field: "direction", inboundValue: "inbound" }
  * Both arguments are required: a default reading would let a caller read a payment by a spelling it
  * never chose.
  */
-export function paymentDirectionOf(record: Record<string, unknown>, direction: PaymentDirectionReading): PaymentDirection {
+export function paymentDirectionOf(
+  record: Record<string, unknown>,
+  direction: PaymentDirectionReading,
+): PaymentDirection {
   return record[direction.field] === direction.inboundValue ? "inbound" : "outbound";
 }
 
@@ -373,7 +381,10 @@ async function foldCompletedPayments(
   specs: readonly PaymentSettlementSpec[],
   filters: readonly ListFilter[],
   config: AppliedPaymentsConfig,
-): Promise<{ readonly applied: readonly ReadonlyMap<string, number>[]; readonly complete: boolean }> {
+): Promise<{
+  readonly applied: readonly ReadonlyMap<string, number>[];
+  readonly complete: boolean;
+}> {
   const c = { ...APPLIED_PAYMENT_FALLBACKS, ...config };
   // Summed in exact ledger units and handed back as numbers only at the end: a double running total
   // over a tenant's whole payment history drifts by the representation error of every addend.
@@ -407,7 +418,9 @@ async function foldCompletedPayments(
       }
     },
   );
-  const applied = units.map((bucket) => new Map([...bucket].map(([k, v]) => [k, unitsToNumber(v)] as const)));
+  const applied = units.map(
+    (bucket) => new Map([...bucket].map(([k, v]) => [k, unitsToNumber(v)] as const)),
+  );
   return { applied, complete: outcome.complete };
 }
 
@@ -500,7 +513,11 @@ export function settlementIsCovered(total: number, applied: number): boolean {
  * customer could ever finish paying it. `withholdingField` absent, or the field absent on the
  * record, owes the total.
  */
-export function amountOwed(document: EntityRecord, totalField: string, withholdingField: string | undefined): number {
+export function amountOwed(
+  document: EntityRecord,
+  totalField: string,
+  withholdingField: string | undefined,
+): number {
   const total = unitsOf(document[totalField]);
   if (withholdingField === undefined) return unitsToNumber(total);
   const withheld = unitsOf(document[withholdingField]);
@@ -565,9 +582,18 @@ export function journalPostingGuard(config: JournalPostingGuardConfig = {}): Wri
         date.length >= 10 &&
         !(named !== null && isAdjustmentPeriodCovering(named, date, config.postingPeriods))
       ) {
-        const period = await resolvePostingPeriod(input.store, input.tenantId, date, config.postingPeriods);
+        const period = await resolvePostingPeriod(
+          input.store,
+          input.tenantId,
+          date,
+          config.postingPeriods,
+        );
         if (period.kind === "locked") {
-          return { status: 422, error: "period_locked", detail: periodLockedDetail(period.status, date) };
+          return {
+            status: 422,
+            error: "period_locked",
+            detail: periodLockedDetail(period.status, date),
+          };
         }
       }
     }
@@ -586,14 +612,17 @@ export function journalPostingGuard(config: JournalPostingGuardConfig = {}): Wri
     // An entry with no id yet — a create that names none — can have no line referencing it, so it
     // is the empty entry. This arm used to return `null`, which let `POST {state: "posted"}` with
     // no lines through (live L12).
-    const entryId = input.id ?? (typeof input.after["id"] === "string" ? (input.after["id"] as string) : null);
+    const entryId =
+      input.id ?? (typeof input.after["id"] === "string" ? (input.after["id"] as string) : null);
     if (entryId === null) return EMPTY_ENTRY;
     const filter: ListFilter = { field: c.lineEntryRefField, op: "eq", value: entryId };
     const declaredFunctional = config.resolveFunctionalCurrency
       ? await config.resolveFunctionalCurrency(input.tenantId)
       : undefined;
     const totals = new JournalTotals(
-      declaredFunctional === undefined ? UNKNOWN_CURRENCY_MINOR_UNITS : currencyMinorUnits(declaredFunctional),
+      declaredFunctional === undefined
+        ? UNKNOWN_CURRENCY_MINOR_UNITS
+        : currencyMinorUnits(declaredFunctional),
     );
     // Folded page by page, so the guard holds running totals rather than the entry's rows: a
     // depreciation or payroll entry costs O(currencies) here whatever its size.
@@ -685,10 +714,21 @@ class JournalTotals {
   unreadable = 0;
   private readonly byCurrency = new Map<string, DebitCredit>();
   private readonly functional: DebitCredit = { debit: DECIMAL_ZERO, credit: DECIMAL_ZERO };
-  private misconversion: { amount: ExactDecimal; rate: ExactDecimal; functional: ExactDecimal; count: number } | null =
-    null;
+  private misconversion: {
+    amount: ExactDecimal;
+    rate: ExactDecimal;
+    functional: ExactDecimal;
+    count: number;
+  } | null = null;
 
-  add(currency: unknown, debit: unknown, credit: unknown, fDebit: unknown, fCredit: unknown, fxRate: unknown): void {
+  add(
+    currency: unknown,
+    debit: unknown,
+    credit: unknown,
+    fDebit: unknown,
+    fCredit: unknown,
+    fxRate: unknown,
+  ): void {
     this.lines += 1;
     this.checkConversion(debit, credit, fDebit, fCredit, fxRate);
     const key = typeof currency === "string" ? currency : "";
@@ -715,7 +755,13 @@ class JournalTotals {
    * deployment makes today, which ADR-0338's rule forbids. A stated figure must be the right one; an
    * unstated one is reported as unstated by nothing here, and the base ledger carries zero for it.
    */
-  private checkConversion(debit: unknown, credit: unknown, fDebit: unknown, fCredit: unknown, fxRate: unknown): void {
+  private checkConversion(
+    debit: unknown,
+    credit: unknown,
+    fDebit: unknown,
+    fCredit: unknown,
+    fxRate: unknown,
+  ): void {
     const stated = (v: unknown): boolean => {
       if (v === undefined || v === null) return false;
       const parsed = parseDecimal(v);
@@ -730,7 +776,10 @@ class JournalTotals {
     // unrealized FX inexpressible except by stating the difference as a transaction amount, which is
     // the `amount = functional` lie the revaluation posted (ADR-0429's open question).
     if (!stated(debit) && !stated(credit)) return;
-    const rate = fxRate === undefined || fxRate === null ? { negative: false, units: 1n, scale: 0 } : parseDecimal(fxRate);
+    const rate =
+      fxRate === undefined || fxRate === null
+        ? { negative: false, units: 1n, scale: 0 }
+        : parseDecimal(fxRate);
     if (rate === null) {
       // A stated functional amount beside a rate that is not a decimal cannot be shown right or
       // wrong, so the entry is refused as unverifiable rather than passed.
@@ -742,10 +791,12 @@ class JournalTotals {
       [credit, fCredit],
     ] as const) {
       const a = amount === undefined || amount === null ? DECIMAL_ZERO : parseDecimal(amount);
-      const f = functional === undefined || functional === null ? DECIMAL_ZERO : parseDecimal(functional);
+      const f =
+        functional === undefined || functional === null ? DECIMAL_ZERO : parseDecimal(functional);
       if (a === null || f === null) continue; // `plus` counts these as unreadable and the entry is refused
       if (withinOneUnitAtScale(f, multiplyDecimal(a, rate), this.functionalPlaces)) continue;
-      if (this.misconversion === null) this.misconversion = { amount: a, rate, functional: f, count: 0 };
+      if (this.misconversion === null)
+        this.misconversion = { amount: a, rate, functional: f, count: 0 };
       this.misconversion.count += 1;
     }
   }
@@ -754,7 +805,8 @@ class JournalTotals {
     const m = this.misconversion;
     if (m === null) return null;
     const product = multiplyDecimal(m.amount, m.rate);
-    const others = m.count > 1 ? ` (and ${(m.count - 1).toString()} more line amount(s) like it)` : "";
+    const others =
+      m.count > 1 ? ` (and ${(m.count - 1).toString()} more line amount(s) like it)` : "";
     return {
       status: 422,
       error: "functional_amount_mismatch",
@@ -776,9 +828,13 @@ class JournalTotals {
 
   imbalance(): WriteGuardBlock | null {
     const several = this.byCurrency.size > 1;
-    for (const [currency, { debit, credit }] of [...this.byCurrency].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [currency, { debit, credit }] of [...this.byCurrency].sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
       if (compareDecimal(debit, credit) !== 0) {
-        const where = several ? `in ${currency === "" ? "lines with no currency" : currency}: ` : "";
+        const where = several
+          ? `in ${currency === "" ? "lines with no currency" : currency}: `
+          : "";
         return {
           status: 422,
           error: "unbalanced_journal_entry",
@@ -958,7 +1014,11 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
   };
 
   return async (input) => {
-    if (config.childEntity !== undefined && config.childParentField !== undefined && input.entity === config.childEntity) {
+    if (
+      config.childEntity !== undefined &&
+      config.childParentField !== undefined &&
+      input.entity === config.childEntity
+    ) {
       // Every parent the write touches, not only the one the line ends up under. `after` is the
       // merged record on an update, so reading it alone checked only the *new* parent and a line
       // could be moved out of a posted entry by re-pointing its reference — the entry it left then
@@ -972,7 +1032,9 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
         const parent = await input.store.getLocked(input.tenantId, config.entity, ref, "share");
         const parentState = parent?.[stateField];
         if (typeof parentState === "string" && lockedStates.has(parentState)) {
-          const leaving = ref === input.before?.[config.childParentField] && ref !== input.after[config.childParentField];
+          const leaving =
+            ref === input.before?.[config.childParentField] &&
+            ref !== input.after[config.childParentField];
           return {
             status: 422,
             error: childLockedError,
@@ -993,7 +1055,11 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
     if (input.operation === "transition") return null;
 
     if (input.operation === "delete") {
-      return { status: 422, error: lockedError, detail: `${nounFor(beforeState)} cannot be deleted${hintFor(beforeState)}` };
+      return {
+        status: 422,
+        error: lockedError,
+        detail: `${nounFor(beforeState)} cannot be deleted${hintFor(beforeState)}`,
+      };
     }
 
     if (input.operation === "update") {
@@ -1002,7 +1068,11 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
       if (
         typeof target === "string" &&
         allowed.includes(target) &&
-        onlyChange(input.before ?? {}, input.after, new Set([stateField, ...(config.ignoredFields ?? [])]))
+        onlyChange(
+          input.before ?? {},
+          input.after,
+          new Set([stateField, ...(config.ignoredFields ?? [])]),
+        )
       ) {
         return null;
       }
@@ -1015,7 +1085,8 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
           onlyChange(before, input.after, new Set([...fillable, ...SERVER_STAMPED_ON_UPDATE]))
         ) {
           const refilled = touched.filter((f) => !isEmptyValue(before[f]));
-          if (refilled.length === 0 && touched.every((f) => !isEmptyValue(input.after[f]))) return null;
+          if (refilled.length === 0 && touched.every((f) => !isEmptyValue(input.after[f])))
+            return null;
           return {
             status: 422,
             error: lockedError,
@@ -1026,7 +1097,11 @@ export function lockedDocumentGuard(config: LockedDocumentConfig): WriteGuard {
           };
         }
       }
-      return { status: 422, error: lockedError, detail: `${nounFor(beforeState)} cannot be edited${hintFor(beforeState)}` };
+      return {
+        status: 422,
+        error: lockedError,
+        detail: `${nounFor(beforeState)} cannot be edited${hintFor(beforeState)}`,
+      };
     }
 
     return null;
@@ -1061,7 +1136,9 @@ function transitionRoute(
   to: string,
 ): readonly string[] | null {
   const seen = new Set([from]);
-  let frontier: { readonly state: string; readonly path: readonly string[] }[] = [{ state: from, path: [] }];
+  let frontier: { readonly state: string; readonly path: readonly string[] }[] = [
+    { state: from, path: [] },
+  ];
   while (frontier.length > 0) {
     const next: { readonly state: string; readonly path: readonly string[] }[] = [];
     for (const { state, path } of frontier) {
@@ -1129,7 +1206,8 @@ export function lifecycleStateGuard(config: LifecycleStateConfig): WriteGuard {
     // only the stored side as `initialState` compared 'draft' against `undefined` and refused every
     // ordinary edit of a stateless record.
     const loaded = input.before !== null && input.before !== undefined;
-    const asState = (v: unknown): unknown => (loaded && (v === undefined || v === null) ? initialState : v);
+    const asState = (v: unknown): unknown =>
+      loaded && (v === undefined || v === null) ? initialState : v;
     const from = asState(input.before?.[stateField]);
     const to = asState(input.after[stateField]);
     if (to === from) return null;
@@ -1250,7 +1328,9 @@ export const SETTLEMENT_COVERAGE_DOCUMENTS: readonly SettlementCoverageConfig[] 
  * The declaration's entries for the documents a manifest declares, in declaration order — the
  * filter every reader of {@link SETTLEMENT_COVERAGE_DOCUMENTS} applies, written once.
  */
-export function settlementDocumentsFor(entityNames: ReadonlySet<string>): readonly SettlementCoverageConfig[] {
+export function settlementDocumentsFor(
+  entityNames: ReadonlySet<string>,
+): readonly SettlementCoverageConfig[] {
   return SETTLEMENT_COVERAGE_DOCUMENTS.filter((doc) => entityNames.has(doc.entity));
 }
 
@@ -1418,13 +1498,19 @@ export function settlementCoverageGuard(config: SettlementCoverageConfig): Write
     const read =
       documentId === null
         ? { applied: 0, complete: true }
-        : await readAppliedToDocument(input.store, input.tenantId, { refField: c.refField, settledBy: c.settledBy }, documentId, {
-            paymentEntity: c.paymentEntity,
-            stateField: c.paymentStateField,
-            completedState: c.paymentCompletedState,
-            amountField: c.paymentAmountField,
-            ceiling: c.maxPayments,
-          });
+        : await readAppliedToDocument(
+            input.store,
+            input.tenantId,
+            { refField: c.refField, settledBy: c.settledBy },
+            documentId,
+            {
+              paymentEntity: c.paymentEntity,
+              stateField: c.paymentStateField,
+              completedState: c.paymentCompletedState,
+              amountField: c.paymentAmountField,
+              ceiling: c.maxPayments,
+            },
+          );
 
     if (!read.complete) {
       // No remedy named, `unverifiable_journal_entry`'s reason: `maxPayments` is reachable by no CLI
@@ -1468,7 +1554,9 @@ export function settlementCoverageGuard(config: SettlementCoverageConfig): Write
  * is matched by its number, because `reverse_payment` clears its `remittance_entry_number`; the
  * remedy is the return's `mark_paid`, which posts a new numbered entry.
  */
-export function taxRemittanceJournalReverseGuard(config: { readonly wiring: TaxRemittanceWiring }): WriteGuard {
+export function taxRemittanceJournalReverseGuard(config: {
+  readonly wiring: TaxRemittanceWiring;
+}): WriteGuard {
   const returnState = config.wiring.stateField;
   return async (input) => {
     if (input.entity !== "JournalEntry") return null;
@@ -1505,7 +1593,8 @@ export function taxRemittanceJournalReverseGuard(config: { readonly wiring: TaxR
       // The number is the return's own and its next is always new, so more than one is a fault.
       { ceiling: 2 },
       (rows) => {
-        for (const r of rows) if (r["remittance_entry_number"] === number && r[returnState] === "paid") paid = true;
+        for (const r of rows)
+          if (r["remittance_entry_number"] === number && r[returnState] === "paid") paid = true;
       },
     );
     if (paid) {
@@ -1516,7 +1605,8 @@ export function taxRemittanceJournalReverseGuard(config: { readonly wiring: TaxR
       return {
         status: 409,
         error: "posting_ambiguous",
-        detail: "more than one tax return names this journal entry as its remittance, so whether one is paid is not established",
+        detail:
+          "more than one tax return names this journal entry as its remittance, so whether one is paid is not established",
       };
     }
     return null;
@@ -1531,7 +1621,8 @@ export function taxRemittanceJournalReverseGuard(config: { readonly wiring: TaxR
  */
 export function isReservedRemittanceEntryNumber(entryNumber: string): boolean {
   let base = entryNumber;
-  while (base.endsWith(TAX_REMITTANCE_REVERSAL_SUFFIX)) base = base.slice(0, -TAX_REMITTANCE_REVERSAL_SUFFIX.length);
+  while (base.endsWith(TAX_REMITTANCE_REVERSAL_SUFFIX))
+    base = base.slice(0, -TAX_REMITTANCE_REVERSAL_SUFFIX.length);
   const at = base.lastIndexOf(TAX_REMITTANCE_ENTRY_INFIX);
   return at > 0 && /^[1-9]\d*$/.test(base.slice(at + TAX_REMITTANCE_ENTRY_INFIX.length));
 }
@@ -1552,7 +1643,9 @@ export const ENTRY_NUMBER_RESERVED_DETAIL =
  * and the reversal effect write through the store and never through `runWriteGuards` (an HTTP-path
  * caller), so they are unaffected by construction; a test asserts it.
  */
-export function reservedRemittanceEntryNumberGuard(config: { readonly entryEntity?: string; readonly numberField?: string } = {}): WriteGuard {
+export function reservedRemittanceEntryNumberGuard(
+  config: { readonly entryEntity?: string; readonly numberField?: string } = {},
+): WriteGuard {
   const entity = config.entryEntity ?? "JournalEntry";
   const field = config.numberField ?? "entry_number";
   return async (input) => {

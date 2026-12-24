@@ -21,7 +21,8 @@ function written(capture: readonly { sql: string; params: readonly unknown[] | u
   params: readonly unknown[] | undefined;
 } {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 

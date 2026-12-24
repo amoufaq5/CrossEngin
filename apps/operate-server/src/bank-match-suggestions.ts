@@ -96,11 +96,18 @@ function dueKey(d: OpenDocument): string {
 
 /** Earliest due first, then by number, so one set is always listed the same way. */
 function byDue(a: OpenDocument, b: OpenDocument): number {
-  return dueKey(a).localeCompare(dueKey(b)) || String(a.number ?? a.documentId).localeCompare(String(b.number ?? b.documentId));
+  return (
+    dueKey(a).localeCompare(dueKey(b)) ||
+    String(a.number ?? a.documentId).localeCompare(String(b.number ?? b.documentId))
+  );
 }
 
 export function documentNamedBy(narrative: string, d: OpenDocument): boolean {
-  return d.number !== null && d.number.length >= 3 && narrative.toUpperCase().includes(d.number.toUpperCase());
+  return (
+    d.number !== null &&
+    d.number.length >= 3 &&
+    narrative.toUpperCase().includes(d.number.toUpperCase())
+  );
 }
 
 export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankMatchesResult {
@@ -125,7 +132,10 @@ export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankM
     leftOver: bigint,
     reason: string,
   ) => {
-    const key = `${set.map((s) => `${s.d.documentId}=${s.amount.toString()}`).sort().join(",")}|${fee.toString()}`;
+    const key = `${set
+      .map((s) => `${s.d.documentId}=${s.amount.toString()}`)
+      .sort()
+      .join(",")}|${fee.toString()}`;
     if (seen.has(key)) return;
     seen.add(key);
     found.push({
@@ -154,7 +164,13 @@ export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankM
     if (sum === R) {
       // One named document owing exactly the line is an exact candidate, answered elsewhere.
       if (namedDocs.length > 1) {
-        add("split", whole(namedDocs), 0n, 0n, "the line names these documents and they add up to it exactly");
+        add(
+          "split",
+          whole(namedDocs),
+          0n,
+          0n,
+          "the line names these documents and they add up to it exactly",
+        );
       }
     } else if (fee !== null) {
       add(
@@ -195,7 +211,13 @@ export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankM
   for (const d of docs) {
     const fee = feeOf(d.outstandingCents);
     if (fee !== null) {
-      add("fee_netted", whole([d]), fee, 0n, `one document, with ${renderCents(fee)} that ${feeWord}`);
+      add(
+        "fee_netted",
+        whole([d]),
+        fee,
+        0n,
+        `one document, with ${renderCents(fee)} that ${feeWord}`,
+      );
     }
   }
 
@@ -216,17 +238,36 @@ export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankM
     const pool = partyDocs
       .sort(byDue)
       .slice(0, BANK_SPLIT_PARTY_DOCUMENT_LIMIT)
-      .sort((a, b) => (a.outstandingCents > b.outstandingCents ? -1 : a.outstandingCents < b.outstandingCents ? 1 : 0));
+      .sort((a, b) =>
+        a.outstandingCents > b.outstandingCents
+          ? -1
+          : a.outstandingCents < b.outstandingCents
+            ? 1
+            : 0,
+      );
     const chosen: OpenDocument[] = [];
     const walk = (start: number, sum: bigint): void => {
       if (exhausted) return;
       if (chosen.length >= 2 && sum >= lo && sum <= hi) {
         const set = [...chosen].sort(byDue);
-        if (sum === R) add("split", whole(set), 0n, 0n, "these documents of one party add up to the line exactly");
+        if (sum === R)
+          add(
+            "split",
+            whole(set),
+            0n,
+            0n,
+            "these documents of one party add up to the line exactly",
+          );
         else {
           const fee = feeOf(sum);
           if (fee !== null) {
-            add("fee_netted", whole(set), fee, 0n, `these documents of one party, with ${renderCents(fee)} that ${feeWord}`);
+            add(
+              "fee_netted",
+              whole(set),
+              fee,
+              0n,
+              `these documents of one party, with ${renderCents(fee)} that ${feeWord}`,
+            );
           }
         }
       }
@@ -248,9 +289,17 @@ export function suggestBankMatches(input: SuggestBankMatchesInput): SuggestBankM
     walk(0, 0n);
   }
 
-  const kindRank: Record<BankMatchSuggestionKind, number> = { split: 0, fee_netted: 1, part_payment: 2 };
+  const kindRank: Record<BankMatchSuggestionKind, number> = {
+    split: 0,
+    fee_netted: 1,
+    part_payment: 2,
+  };
   const ranked = found
-    .map((s) => ({ s, fee: BigInt(s.fee.replace(".", "")), left: BigInt(s.leftOver.replace(".", "")) }))
+    .map((s) => ({
+      s,
+      fee: BigInt(s.fee.replace(".", "")),
+      left: BigInt(s.leftOver.replace(".", "")),
+    }))
     .sort(
       (a, b) =>
         Number(b.s.namedByLine) - Number(a.s.namedByLine) ||

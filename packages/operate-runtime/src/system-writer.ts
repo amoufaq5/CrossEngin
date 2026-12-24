@@ -243,7 +243,11 @@ export interface TenantEntityAccess {
    */
   assertWritable(): Promise<void>;
   create(entity: string, body: Readonly<Record<string, unknown>>): Promise<SystemWriteResult>;
-  update(entity: string, id: string, patch: Readonly<Record<string, unknown>>): Promise<SystemWriteResult>;
+  update(
+    entity: string,
+    id: string,
+    patch: Readonly<Record<string, unknown>>,
+  ): Promise<SystemWriteResult>;
   transition(entity: string, id: string, transition: string): Promise<SystemWriteResult>;
   read(entity: string, id: string): Promise<EntityRecord | null>;
   /**
@@ -328,7 +332,9 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
     serves: (entity, operation) => find(entity, operation) !== undefined,
     forTenant(tenantId, actor) {
       if (actor.roles.length === 0) {
-        throw new Error("a system actor needs at least one role: authorization is the manifest's grants");
+        throw new Error(
+          "a system actor needs at least one role: authorization is the manifest's grants",
+        );
       }
       const dispatch = async (
         spec: RouteSpec | undefined,
@@ -363,7 +369,9 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
         const at = now().toISOString();
         const route = routeFromSpec(spec);
         const path = `/${route.pathSegments
-          .map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? (params[s.name] ?? "") : "*"))
+          .map((s) =>
+            s.kind === "literal" ? s.value : s.kind === "parameter" ? (params[s.name] ?? "") : "*",
+          )
           .join("/")}`;
         // A fresh principal per call, so the origin map holds nothing a later call could reuse and the
         // weak entry dies with the request.
@@ -418,9 +426,15 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
         tenantId,
         assertWritable: () => assertTenantWritable(actor.standing, tenantId),
         create: (entity, body) => dispatch(find(entity, "create"), `create on ${entity}`, {}, body),
-        update: (entity, id, patch) => dispatch(find(entity, "update"), `update on ${entity}`, { id }, patch),
+        update: (entity, id, patch) =>
+          dispatch(find(entity, "update"), `update on ${entity}`, { id }, patch),
         transition: (entity, id, transition) =>
-          dispatch(find(entity, { transition }), `transition '${transition}' on ${entity}`, { id }, null),
+          dispatch(
+            find(entity, { transition }),
+            `transition '${transition}' on ${entity}`,
+            { id },
+            null,
+          ),
         read: (entity, id) => input.store.get(tenantId, entity, id),
         async readAll(entity, query, bounds) {
           const out: EntityRecord[] = [];
@@ -434,7 +448,8 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
               out.push(...records);
             },
           );
-          if (!outcome.complete) throw new ReadCeilingExceeded(entity, bounds.ceiling, bounds.computing);
+          if (!outcome.complete)
+            throw new ReadCeilingExceeded(entity, bounds.ceiling, bounds.computing);
           return out;
         },
       };
@@ -445,12 +460,18 @@ export function buildSystemEntityAccess(input: SystemEntityAccessInput): SystemE
 function resultOf(output: HandlerOutput, operationId: string): SystemWriteResult {
   if (output.status >= 200 && output.status < 300) {
     const record =
-      output.kind === "json" && output.body !== null && typeof output.body === "object" && !Array.isArray(output.body)
+      output.kind === "json" &&
+      output.body !== null &&
+      typeof output.body === "object" &&
+      !Array.isArray(output.body)
         ? (output.body as EntityRecord)
         : null;
     return { kind: "written", status: output.status, record };
   }
-  const body = output.kind === "json" && output.body !== null && typeof output.body === "object" ? output.body : {};
+  const body =
+    output.kind === "json" && output.body !== null && typeof output.body === "object"
+      ? output.body
+      : {};
   const error = (body as { error?: unknown }).error;
   const detail = (body as { detail?: unknown }).detail;
   return {

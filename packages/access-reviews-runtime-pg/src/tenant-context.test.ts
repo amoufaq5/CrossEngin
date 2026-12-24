@@ -45,9 +45,9 @@ describe("withTenantContext", () => {
 
   it("rejects a malformed tenant id before opening a transaction", async () => {
     const { conn, calls } = mockConn();
-    await expect(
-      withTenantContext(conn, "'; DROP TABLE x; --", async () => "x"),
-    ).rejects.toThrow(/invalid tenantId/);
+    await expect(withTenantContext(conn, "'; DROP TABLE x; --", async () => "x")).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(calls).toHaveLength(0);
   });
 

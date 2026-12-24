@@ -31,12 +31,17 @@ function principal(): ResolvedPrincipal {
   };
 }
 
-type Opts = { params?: Record<string, string>; body?: Record<string, unknown>; query?: Record<string, string> };
+type Opts = {
+  params?: Record<string, string>;
+  body?: Record<string, unknown>;
+  query?: Record<string, string>;
+};
 
 function harness(opts: { functional?: string } = {}) {
   const store = new InMemoryEntityStore();
   const settingsStore = new InMemorySettingsStore();
-  if (opts.functional !== undefined) void settingsStore.put(TENANT, { defaults: { currency: opts.functional } });
+  if (opts.functional !== undefined)
+    void settingsStore.put(TENANT, { defaults: { currency: opts.functional } });
   const server = compileOperateServer(manifest, {
     store,
     settingsStore,
@@ -60,13 +65,24 @@ function harness(opts: { functional?: string } = {}) {
       clientIp: "203.0.113.1",
       edgeTrust: "untrusted",
     });
-    const route = spec === undefined ? routeFromSpec({ ...server.routeSpecs[0]!, operationId: opId, method: "GET" }) : routeFromSpec(spec);
-    return handler({ request, route, principal: principal(), params: o.params ?? {}, parsedBody: o.body ?? null });
+    const route =
+      spec === undefined
+        ? routeFromSpec({ ...server.routeSpecs[0]!, operationId: opId, method: "GET" })
+        : routeFromSpec(spec);
+    return handler({
+      request,
+      route,
+      principal: principal(),
+      params: o.params ?? {},
+      parsedBody: o.body ?? null,
+    });
   };
   const ok = async (opId: string, o?: Opts): Promise<EntityRecord> => {
     const out = await call(opId, o);
     if (out.kind !== "json" || out.status >= 300) {
-      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+      throw new Error(
+        `${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`,
+      );
     }
     return out.body as EntityRecord;
   };
@@ -84,7 +100,15 @@ async function pay(h: H, body: Record<string, unknown>): Promise<string> {
 
 async function sentInvoice(h: H, dueDate: string): Promise<string> {
   const inv = await h.ok("invoice.create", {
-    body: { account_id: ACCOUNT, currency: "USD", subtotal: "100.00", tax_total: "0.00", total: "100.00", issue_date: "2026-05-01", due_date: dueDate },
+    body: {
+      account_id: ACCOUNT,
+      currency: "USD",
+      subtotal: "100.00",
+      tax_total: "0.00",
+      total: "100.00",
+      issue_date: "2026-05-01",
+      due_date: dueDate,
+    },
   });
   const id = String(inv["id"]);
   await h.ok("invoice.send", { params: { id } });
@@ -93,7 +117,15 @@ async function sentInvoice(h: H, dueDate: string): Promise<string> {
 
 async function approvedBill(h: H, dueDate: string, currency = "USD"): Promise<string> {
   const bill = await h.ok("bill.create", {
-    body: { vendor_id: ACCOUNT, currency, bill_date: "2026-06-05", due_date: dueDate, subtotal: "100.00", tax_total: "0.00", total: "100.00" },
+    body: {
+      vendor_id: ACCOUNT,
+      currency,
+      bill_date: "2026-06-05",
+      due_date: dueDate,
+      subtotal: "100.00",
+      tax_total: "0.00",
+      total: "100.00",
+    },
   });
   const id = String(bill["id"]);
   await h.ok("bill.approve", { params: { id } });
@@ -104,7 +136,12 @@ describe("a refund re-opens a document into the state its due date says (ADR-047
   it("a past-due invoice re-opens overdue, not sent", async () => {
     const h = harness();
     const inv = await sentInvoice(h, "2026-06-10");
-    const p = await pay(h, { currency: "USD", direction: "inbound", invoice_id: inv, amount: "100.00" });
+    const p = await pay(h, {
+      currency: "USD",
+      direction: "inbound",
+      invoice_id: inv,
+      amount: "100.00",
+    });
     expect((await h.store.get(TENANT, "Invoice", inv))?.["state"]).toBe("paid");
     await h.ok("payment.refund", { params: { id: p } });
     // Before this, `sent` — a document 5 days past due reported as not yet due, until the nightly job.
@@ -114,7 +151,12 @@ describe("a refund re-opens a document into the state its due date says (ADR-047
   it("an invoice not yet due re-opens sent — the control", async () => {
     const h = harness();
     const inv = await sentInvoice(h, "2026-07-15");
-    const p = await pay(h, { currency: "USD", direction: "inbound", invoice_id: inv, amount: "100.00" });
+    const p = await pay(h, {
+      currency: "USD",
+      direction: "inbound",
+      invoice_id: inv,
+      amount: "100.00",
+    });
     await h.ok("payment.refund", { params: { id: p } });
     expect((await h.store.get(TENANT, "Invoice", inv))?.["state"]).toBe("sent");
   });
@@ -123,8 +165,18 @@ describe("a refund re-opens a document into the state its due date says (ADR-047
     const h = harness();
     const late = await approvedBill(h, "2026-06-01");
     const early = await approvedBill(h, "2026-07-15");
-    const pl = await pay(h, { currency: "USD", direction: "outbound", bill_id: late, amount: "100.00" });
-    const pe = await pay(h, { currency: "USD", direction: "outbound", bill_id: early, amount: "100.00" });
+    const pl = await pay(h, {
+      currency: "USD",
+      direction: "outbound",
+      bill_id: late,
+      amount: "100.00",
+    });
+    const pe = await pay(h, {
+      currency: "USD",
+      direction: "outbound",
+      bill_id: early,
+      amount: "100.00",
+    });
     await h.ok("payment.refund", { params: { id: pl } });
     await h.ok("payment.refund", { params: { id: pe } });
     expect((await h.store.get(TENANT, "Bill", late))?.["state"]).toBe("overdue");
@@ -136,7 +188,12 @@ describe("a refund re-opens a document into the state its due date says (ADR-047
     const inv = await sentInvoice(h, "2026-07-15");
     // Somebody else touched it last; the settlement is this principal's act, not theirs.
     await h.store.update(TENANT, "Invoice", inv, { updated_by: SOMEONE_ELSE });
-    const p = await pay(h, { currency: "USD", direction: "inbound", invoice_id: inv, amount: "100.00" });
+    const p = await pay(h, {
+      currency: "USD",
+      direction: "inbound",
+      invoice_id: inv,
+      amount: "100.00",
+    });
     expect((await h.store.get(TENANT, "Invoice", inv))?.["updated_by"]).toBe(ACTOR);
     await h.store.update(TENANT, "Invoice", inv, { updated_by: SOMEONE_ELSE });
     await h.ok("payment.refund", { params: { id: p } });
@@ -146,24 +203,48 @@ describe("a refund re-opens a document into the state its due date says (ADR-047
 
 describe("the period-close revaluation of a bill (ADR-0441 Q5)", () => {
   async function closeJune(h: H): Promise<EntityRecord[]> {
-    const fy = await h.ok("fiscalYear.create", { body: { code: "FY26", name: "FY26", start_date: "2026-01-01", end_date: "2026-12-31" } });
+    const fy = await h.ok("fiscalYear.create", {
+      body: { code: "FY26", name: "FY26", start_date: "2026-01-01", end_date: "2026-12-31" },
+    });
     const per = await h.ok("fiscalPeriod.create", {
-      body: { fiscal_year_id: fy["id"], period_number: 6, name: "2026-06", start_date: "2026-06-01", end_date: "2026-06-30" },
+      body: {
+        fiscal_year_id: fy["id"],
+        period_number: 6,
+        name: "2026-06",
+        start_date: "2026-06-01",
+        end_date: "2026-06-30",
+      },
     });
     await h.ok("fiscalPeriod.close", { params: { id: String(per["id"]) } });
-    const reval = (await h.store.list(TENANT, "JournalEntry")).find((e) => e["entry_number"] === "2026-06-FXREVAL");
-    return reval === undefined ? [] : (await h.store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === reval["id"]);
+    const reval = (await h.store.list(TENANT, "JournalEntry")).find(
+      (e) => e["entry_number"] === "2026-06-FXREVAL",
+    );
+    return reval === undefined
+      ? []
+      : (await h.store.list(TENANT, "JournalLine")).filter(
+          (l) => l["journal_entry_id"] === reval["id"],
+        );
   }
 
   async function eurRates(h: H): Promise<void> {
-    const usd = await h.ok("currency.create", { body: { code: "USD", name: "US Dollar", decimal_places: 2 } });
-    const eur = await h.ok("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: 2 } });
-    for (const [date, rate] of [["2026-06-01", "1.1000000000"], ["2026-06-30", "1.2000000000"]] as const) {
-      await h.ok("exchangeRate.create", { body: { from_currency_id: eur["id"], to_currency_id: usd["id"], rate_date: date, rate } });
+    const usd = await h.ok("currency.create", {
+      body: { code: "USD", name: "US Dollar", decimal_places: 2 },
+    });
+    const eur = await h.ok("currency.create", {
+      body: { code: "EUR", name: "Euro", decimal_places: 2 },
+    });
+    for (const [date, rate] of [
+      ["2026-06-01", "1.1000000000"],
+      ["2026-06-30", "1.2000000000"],
+    ] as const) {
+      await h.ok("exchangeRate.create", {
+        body: { from_currency_id: eur["id"], to_currency_id: usd["id"], rate_date: date, rate },
+      });
     }
   }
 
-  const net = (l: EntityRecord): bigint => (moneyUnits(l["functional_debit"]) ?? 0n) - (moneyUnits(l["functional_credit"]) ?? 0n);
+  const net = (l: EntityRecord): bigint =>
+    (moneyUnits(l["functional_debit"]) ?? 0n) - (moneyUnits(l["functional_credit"]) ?? 0n);
 
   it("revalues an open EUR bill on its whole payable — the control", async () => {
     const h = harness({ functional: "USD" });
@@ -172,7 +253,10 @@ describe("the period-close revaluation of a bill (ADR-0441 Q5)", () => {
     const lines = await closeJune(h);
     // EUR 100 carried at 110.00 and owed at 120.00: a loss of 10.00 on the payable.
     expect(lines.map((l) => [l["ledger_account_id"], net(l)]).sort()).toEqual(
-      [["accounts_payable", -10000n], ["unrealized_fx_gain_loss", 10000n]].sort(), // thousandths
+      [
+        ["accounts_payable", -10000n],
+        ["unrealized_fx_gain_loss", 10000n],
+      ].sort(), // thousandths
     );
   });
 
@@ -190,14 +274,29 @@ describe("the WHT reconciliation as the compiled server wires it (ADR-0475)", ()
   // which credit-note shape compile.ts hands it, read off the pack rather than written as literals.
   async function seed(h: H, state: string, creditNote: boolean): Promise<void> {
     const inv = await h.store.create(TENANT, "Invoice", {
-      account_id: ACCOUNT, currency: "USD", subtotal: "100.00", tax_total: "0.00", total: "100.00",
-      issue_date: "2026-06-05", due_date: "2026-07-15", state, withholding_total: "5.00",
+      account_id: ACCOUNT,
+      currency: "USD",
+      subtotal: "100.00",
+      tax_total: "0.00",
+      total: "100.00",
+      issue_date: "2026-06-05",
+      due_date: "2026-07-15",
+      state,
+      withholding_total: "5.00",
     });
     if (creditNote) {
       await h.store.create(TENANT, "Invoice", {
-        account_id: ACCOUNT, currency: "USD", subtotal: "100.00", tax_total: "0.00", total: "100.00",
-        issue_date: "2026-06-06", due_date: "2026-07-15", state: "sent", withholding_total: "5.00",
-        document_type: "credit_note", credit_note_of: String(inv["id"]),
+        account_id: ACCOUNT,
+        currency: "USD",
+        subtotal: "100.00",
+        tax_total: "0.00",
+        total: "100.00",
+        issue_date: "2026-06-06",
+        due_date: "2026-07-15",
+        state: "sent",
+        withholding_total: "5.00",
+        document_type: "credit_note",
+        credit_note_of: String(inv["id"]),
       });
     }
   }

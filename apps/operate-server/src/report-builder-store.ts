@@ -7,7 +7,12 @@ import {
 } from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
-import { ReportDefinitionSchema, SAVED_REPORT_SHARINGS, type ReportDefinition, type SavedReportSharing } from "./report-builder-model.js";
+import {
+  ReportDefinitionSchema,
+  SAVED_REPORT_SHARINGS,
+  type ReportDefinition,
+  type SavedReportSharing,
+} from "./report-builder-model.js";
 
 /**
  * Saved reports (ADR-0578), over `meta.saved_reports`. One row per report, per company: its name,
@@ -59,7 +64,13 @@ export interface SavedReportStorePort {
   get(tenantId: string, id: string): Promise<SavedReport | null>;
   count(tenantId: string): Promise<number>;
   create(tenantId: string, ownerId: string, input: SavedReportInput): Promise<SavedReport>;
-  update(tenantId: string, id: string, expectedVersion: number, actor: string, input: SavedReportInput): Promise<SavedReportUpdate>;
+  update(
+    tenantId: string,
+    id: string,
+    expectedVersion: number,
+    actor: string,
+    input: SavedReportInput,
+  ): Promise<SavedReportUpdate>;
   remove(tenantId: string, id: string): Promise<boolean>;
 }
 
@@ -91,7 +102,8 @@ export function rowToSavedReport(row: Record<string, unknown>): SavedReport {
     throw new Error("saved report row carries an unknown sharing");
   }
   const version = typeof row["version"] === "number" ? row["version"] : Number(row["version"]);
-  if (!Number.isSafeInteger(version) || version < 1) throw new Error("saved report row carries an unreadable version");
+  if (!Number.isSafeInteger(version) || version < 1)
+    throw new Error("saved report row carries an unreadable version");
   const definition = ReportDefinitionSchema.parse(row["definition"]);
   return {
     id: str(row, "id"),
@@ -129,7 +141,8 @@ export class PostgresSavedReportStore implements SavedReportStorePort {
     options: PostgresSavedReportStoreOptions,
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `"${schema}"."saved_reports"`;
     this.onUnreadable = options.onUnreadable;
   }
@@ -226,14 +239,19 @@ export class PostgresSavedReportStore implements SavedReportStorePort {
         [tenantId, id],
       );
       const found = current.rows[0];
-      return found === undefined ? { kind: "not_found" } : { kind: "version_conflict", currentVersion: Number(found.version) };
+      return found === undefined
+        ? { kind: "not_found" }
+        : { kind: "version_conflict", currentVersion: Number(found.version) };
     });
   }
 
   async remove(tenantId: string, id: string): Promise<boolean> {
     if (!isSavedReportId(id)) return false;
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const res = await tx.query(`DELETE FROM ${this.table} WHERE tenant_id = $1 AND id = $2::uuid`, [tenantId, id]);
+      const res = await tx.query(
+        `DELETE FROM ${this.table} WHERE tenant_id = $1 AND id = $2::uuid`,
+        [tenantId, id],
+      );
       return (res.rowCount ?? 0) > 0;
     });
   }
@@ -250,7 +268,9 @@ export class InMemorySavedReportStore implements SavedReportStorePort {
     return Promise.resolve(
       [...this.rows.values()]
         .filter((r) => r.tenantId === tenantId)
-        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id.localeCompare(b.id)))
+        .sort((a, b) =>
+          a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : a.id.localeCompare(b.id),
+        )
         .slice(0, SAVED_REPORT_CATALOG_LIMIT),
     );
   }
@@ -292,7 +312,8 @@ export class InMemorySavedReportStore implements SavedReportStorePort {
   ): Promise<SavedReportUpdate> {
     const r = this.rows.get(id);
     if (r === undefined || r.tenantId !== tenantId) return Promise.resolve({ kind: "not_found" });
-    if (r.version !== expectedVersion) return Promise.resolve({ kind: "version_conflict", currentVersion: r.version });
+    if (r.version !== expectedVersion)
+      return Promise.resolve({ kind: "version_conflict", currentVersion: r.version });
     const next: SavedReport = {
       ...r,
       ...input,

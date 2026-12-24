@@ -17,7 +17,13 @@ export const DESIGN_JOB_MAX_ATTEMPTS = 3;
 
 export type DesignJobStatusLike = "queued" | "running" | "succeeded" | "failed";
 
-export type DesignJobPhaseLike = "queued" | "generating" | "validating" | "retrying" | "done" | "error";
+export type DesignJobPhaseLike =
+  | "queued"
+  | "generating"
+  | "validating"
+  | "retrying"
+  | "done"
+  | "error";
 
 export interface DesignJobRecordLike {
   readonly id: string;
@@ -177,7 +183,9 @@ export async function runDesignJob(
     }
   };
 
-  enqueue(async () => jobs.updateProgress(tenantId, jobId, { status: "running", phase: "generating" }));
+  enqueue(async () =>
+    jobs.updateProgress(tenantId, jobId, { status: "running", phase: "generating" }),
+  );
 
   try {
     const revision = input.revision;
@@ -226,7 +234,10 @@ export async function runDesignJob(
       revisesId: revision?.revisesId ?? null,
     });
     await settle(async () =>
-      jobs.succeed(tenantId, jobId, { proposalId: proposal.id, providerLabel: result.providerLabel }),
+      jobs.succeed(tenantId, jobId, {
+        proposalId: proposal.id,
+        providerLabel: result.providerLabel,
+      }),
     );
   } catch (err: unknown) {
     onError?.(err);

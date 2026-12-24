@@ -141,7 +141,9 @@ function sanitizeSpend(value: number): number {
 export function buildAiDesignBudget(opts: AiDesignBudgetOptions): AiDesignBudget {
   const limitUsd = opts.maxUsdPerMonth;
   if (!Number.isFinite(limitUsd) || limitUsd <= 0) {
-    throw new Error(`maxUsdPerMonth must be a finite number > 0, got ${String(opts.maxUsdPerMonth)}`);
+    throw new Error(
+      `maxUsdPerMonth must be a finite number > 0, got ${String(opts.maxUsdPerMonth)}`,
+    );
   }
   const now = opts.now ?? ((): Date => new Date());
   const periodKeyFor = opts.periodKeyFor ?? defaultPeriodKey;
@@ -150,8 +152,14 @@ export function buildAiDesignBudget(opts: AiDesignBudgetOptions): AiDesignBudget
     const own = await opts.limitFor(tenantId);
     return own !== null && Number.isFinite(own) && own >= 0 ? own : limitUsd;
   };
-  const { store, onDenied, onUnavailable, onReservationRefused, inflationStore, onInflationFallback } =
-    opts;
+  const {
+    store,
+    onDenied,
+    onUnavailable,
+    onReservationRefused,
+    inflationStore,
+    onInflationFallback,
+  } = opts;
 
   return {
     ...(inflationStore === undefined

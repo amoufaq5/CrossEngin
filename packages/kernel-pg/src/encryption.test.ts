@@ -29,10 +29,15 @@ import {
 } from "./encryption.js";
 
 function mockConn(
-  handler: (sql: string, params?: readonly unknown[]) => { rows: readonly unknown[]; rowCount: number },
+  handler: (
+    sql: string,
+    params?: readonly unknown[],
+  ) => { rows: readonly unknown[]; rowCount: number },
 ): PgConnection {
   return {
-    query: vi.fn(async (sql: string, params?: readonly unknown[]) => handler(sql, params)) as PgConnection["query"],
+    query: vi.fn(async (sql: string, params?: readonly unknown[]) =>
+      handler(sql, params),
+    ) as PgConnection["query"],
     transaction: vi.fn() as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
@@ -174,7 +179,10 @@ describe("introspectPartitionedEncryptedTables", () => {
   const rows = [
     { table_name: "observation", comment: "crossengin.encrypt=at_rest" },
     { table_name: "observation", comment: "crossengin.data_class=phi; crossengin.encrypt=at_rest" },
-    { table_name: "ledger_entry", comment: "crossengin.data_class=phi; crossengin.encrypt=at_rest" },
+    {
+      table_name: "ledger_entry",
+      comment: "crossengin.data_class=phi; crossengin.encrypt=at_rest",
+    },
   ];
 
   it("asks for partitioned parents only, and binds the schema", async () => {
@@ -330,8 +338,22 @@ describe("pgcrypto expression builders", () => {
 
 describe("summarizeEncryptionCoverage", () => {
   const columns: EncryptedColumn[] = [
-    { schema: "t", table: "patient", column: "mrn", dataType: "text", dataClass: "phi", encryptedStorage: false },
-    { schema: "t", table: "observation", column: "value_text", dataType: "bytea", dataClass: "phi", encryptedStorage: true },
+    {
+      schema: "t",
+      table: "patient",
+      column: "mrn",
+      dataType: "text",
+      dataClass: "phi",
+      encryptedStorage: false,
+    },
+    {
+      schema: "t",
+      table: "observation",
+      column: "value_text",
+      dataType: "bytea",
+      dataClass: "phi",
+      encryptedStorage: true,
+    },
   ];
 
   it("flags plaintext-at-rest columns as drift", () => {
@@ -362,7 +384,14 @@ describe("summarizeEncryptionCoverage", () => {
 
 describe("formatEncryptionCoverage", () => {
   const columns: EncryptedColumn[] = [
-    { schema: "t", table: "patient", column: "mrn", dataType: "text", dataClass: "phi", encryptedStorage: false },
+    {
+      schema: "t",
+      table: "patient",
+      column: "mrn",
+      dataType: "text",
+      dataClass: "phi",
+      encryptedStorage: false,
+    },
   ];
 
   it("renders coverage counts + drift issues", () => {
@@ -408,6 +437,9 @@ describe("EncryptionApplier", () => {
     const report = await new EncryptionApplier(conn).coverage("t_clinic");
     expect(report.total).toBe(1);
     expect(report.pgcryptoInstalled).toBe(false);
-    expect(report.issues.map((i) => i.kind).sort()).toEqual(["pgcrypto_missing", "plaintext_at_rest"]);
+    expect(report.issues.map((i) => i.kind).sort()).toEqual([
+      "pgcrypto_missing",
+      "plaintext_at_rest",
+    ]);
   });
 });

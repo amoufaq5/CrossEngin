@@ -71,11 +71,17 @@ function addressed(name: string): { readonly field: string; readonly op: string 
   return { field: m![1]!, op: m![2] ?? "eq" };
 }
 
-const filterParams = (params: readonly ParameterDoc[], config: ListConfig): readonly ParameterDoc[] =>
+const filterParams = (
+  params: readonly ParameterDoc[],
+  config: ListConfig,
+): readonly ParameterDoc[] =>
   params.filter((p) => config.filterableFields.includes(addressed(p.name).field));
 
 // The record's own `id` filter (ADR-0599) is a filter on every entity, not a fixed parameter.
-const fixedParams = (params: readonly ParameterDoc[], config: ListConfig): readonly ParameterDoc[] =>
+const fixedParams = (
+  params: readonly ParameterDoc[],
+  config: ListConfig,
+): readonly ParameterDoc[] =>
   params.filter((p) => {
     const field = addressed(p.name).field;
     return !config.filterableFields.includes(field) && field !== "id";
@@ -197,7 +203,9 @@ describe("listQueryParameters — the complement is omitted and refused, not omi
   it("omits a declared field this entity declines to filter, and the parser refuses it", () => {
     // `id` is filtered on every entity since ADR-0599 (with `eq` and `in` only), so it is not
     // among the declined.
-    const declined = config.fields.filter((f) => !config.filterableFields.includes(f) && f !== "id");
+    const declined = config.fields.filter(
+      (f) => !config.filterableFields.includes(f) && f !== "id",
+    );
     expect(declined.length).toBeGreaterThan(5);
     expect(names.has("id")).toBe(true);
     expect(names.has("id[in]")).toBe(true);
@@ -363,7 +371,9 @@ describe("a filterable field gets the bare form plus one parameter per served op
       const idParams = params.filter((p) => addressed(p.name).field === "id").map((p) => p.name);
       expect(idParams, entity).toEqual(["id", ...ID_FILTER_OPS.map((op) => `id[${op}]`)]);
       expect(params.length, entity).toBe(
-        fixedParams(params, config).length + config.filterableFields.length * perField + idParams.length,
+        fixedParams(params, config).length +
+          config.filterableFields.length * perField +
+          idParams.length,
       );
     }
   });
@@ -595,8 +605,24 @@ describe("the two limit parameters are not interchangeable", () => {
     expect(await assocLimit("0x10")).toBe(16);
 
     const probes: ReadonlyArray<string | undefined> = [
-      "1e2", "0x10", "10", "10.9", " 7 ", "7abc", "abc", "", "0",
-      "-3", "1e-2", "600", "Infinity", "0b101", "1_000", "+5", "0o17", undefined,
+      "1e2",
+      "0x10",
+      "10",
+      "10.9",
+      " 7 ",
+      "7abc",
+      "abc",
+      "",
+      "0",
+      "-3",
+      "1e-2",
+      "600",
+      "Infinity",
+      "0b101",
+      "1_000",
+      "+5",
+      "0o17",
+      undefined,
     ];
     let differ = 0;
     for (const probe of probes) {
@@ -645,7 +671,10 @@ describe("LIST_PARAMETER_COMPLEMENT_NOTE — each clause against the parser and 
   it("names the operators an `id` filter serves, and refuses the rest by name (ADR-0599)", () => {
     expect(LIST_PARAMETER_COMPLEMENT_NOTE).toContain("`id` with any operator but `eq` and `in`");
     expect(parseListQuery({ "id[in]": "a,b" }, config).unserved).toEqual([]);
-    expect(parseListQuery({ "id[gt]": "a" }, config).unserved[0]).toMatchObject({ reason: "operator_not_served", field: "id" });
+    expect(parseListQuery({ "id[gt]": "a" }, config).unserved[0]).toMatchObject({
+      reason: "operator_not_served",
+      field: "id",
+    });
   });
 
   it("names the error code `handlers.ts` really emits for an unserved operator", () => {
@@ -703,7 +732,12 @@ describe("LIST_PARAMETER_COMPLEMENT_NOTE — each clause against the parser and 
   it("counts the served operators correctly, and the count is a word that can go stale", () => {
     // "an operator outside the eight listed" — a ninth `FILTER_OPS` member makes the sentence false
     // with nothing else failing, so the number word is fenced against the constant here.
-    const WORDS: Readonly<Record<number, string>> = { 7: "seven", 8: "eight", 9: "nine", 10: "ten" };
+    const WORDS: Readonly<Record<number, string>> = {
+      7: "seven",
+      8: "eight",
+      9: "nine",
+      10: "ten",
+    };
     const word = WORDS[FILTER_OPS.length];
     expect(word, `no word for ${String(FILTER_OPS.length)} operators`).toBeDefined();
     expect(LIST_PARAMETER_COMPLEMENT_NOTE).toContain(`the ${word!} listed`);
@@ -790,7 +824,8 @@ describe("a filterable field named like a fixed parameter", () => {
     const hits: string[] = [];
     for (const [name, config] of CONFIGS) {
       for (const field of config.filterableFields) {
-        if ((RESERVED_LIST_PARAMS as readonly string[]).includes(field)) hits.push(`${name}.${field}`);
+        if ((RESERVED_LIST_PARAMS as readonly string[]).includes(field))
+          hits.push(`${name}.${field}`);
       }
     }
     expect(hits).toEqual([]);

@@ -63,7 +63,8 @@ export function paymentFeeWired(manifest: Manifest): boolean {
 function paymentHasField(manifest: Manifest, field: string): boolean {
   const payment = (manifest.entities ?? []).find((e) => e.name === PAYMENT_ENTITY);
   return (
-    payment !== undefined && resolvedFields(payment, manifest.traits ?? []).some((f) => f.name === field)
+    payment !== undefined &&
+    resolvedFields(payment, manifest.traits ?? []).some((f) => f.name === field)
   );
 }
 
@@ -146,7 +147,11 @@ export function paymentBankLinesWired(manifest: Manifest): boolean {
   const share = (manifest.entities ?? []).find((e) => e.name === PAYMENT_BANK_LINE_ENTITY);
   if (share === undefined) return false;
   const names = new Set(resolvedFields(share, manifest.traits ?? []).map((f) => f.name));
-  return names.has(PAYMENT_BANK_LINE_PAYMENT_FIELD) && names.has(BANK_LINE_REF_FIELD) && names.has("amount");
+  return (
+    names.has(PAYMENT_BANK_LINE_PAYMENT_FIELD) &&
+    names.has(BANK_LINE_REF_FIELD) &&
+    names.has("amount")
+  );
 }
 
 /** A share's cash in 1/100, or null when its amount is unreadable or not positive. */
@@ -249,14 +254,19 @@ async function lineHeldByOthers(
       for (const s of page) {
         if (s[BANK_LINE_REF_FIELD] !== lineId) continue;
         if (exclude.shareId !== null && s["id"] === exclude.shareId) continue;
-        if (exclude.paymentId !== null && s[PAYMENT_BANK_LINE_PAYMENT_FIELD] === exclude.paymentId) continue;
+        if (exclude.paymentId !== null && s[PAYMENT_BANK_LINE_PAYMENT_FIELD] === exclude.paymentId)
+          continue;
         shares.push(s);
       }
     },
   );
   if (!byShare.complete) return ceiling("bank line shares name this bank statement line");
   for (const s of shares) {
-    const payment = await input.store.get(input.tenantId, PAYMENT_ENTITY, String(s[PAYMENT_BANK_LINE_PAYMENT_FIELD]));
+    const payment = await input.store.get(
+      input.tenantId,
+      PAYMENT_ENTITY,
+      String(s[PAYMENT_BANK_LINE_PAYMENT_FIELD]),
+    );
     if (payment !== null && holds(payment)) held += shareCents(s) ?? 0n;
   }
   return held;
@@ -277,7 +287,11 @@ async function lineAdmits(
 ): Promise<Block | null> {
   const line = await input.store.getLocked(input.tenantId, BANK_LINE_ENTITY, lineId, "exclusive");
   if (line === null) {
-    return { status: 422, error: "bank_line_unknown", detail: "the bank statement line named does not exist" };
+    return {
+      status: 422,
+      error: "bank_line_unknown",
+      detail: "the bank statement line named does not exist",
+    };
   }
   const lineCents = cents(line["amount"]);
   if (lineCents === null || lineCents === 0n) {
@@ -335,7 +349,13 @@ export function bankLineMatchGuard(options: BankLineMatchOptions = {}): WriteGua
     const lineId = input.after[BANK_LINE_REF_FIELD];
     const hasLine = typeof lineId === "string" && lineId.length > 0;
     const revived = input.before !== null && !holds(input.before);
-    const moved = changed(input, [BANK_LINE_REF_FIELD, "amount", PAYMENT_FEE_FIELD, "currency", "direction"]);
+    const moved = changed(input, [
+      BANK_LINE_REF_FIELD,
+      "amount",
+      PAYMENT_FEE_FIELD,
+      "currency",
+      "direction",
+    ]);
     if (input.operation !== "create" && !moved && !revived) return null;
     let shares: Rec[] = [];
     if (sharesWired && input.operation !== "create" && input.id !== null) {
@@ -371,11 +391,19 @@ export function bankLineMatchGuard(options: BankLineMatchOptions = {}): WriteGua
     const recheckShares =
       revived || changed(input, ["currency", "direction"]) || input.operation === "create";
     if (recheckShares) {
-      for (const sh of shares) checks.push({ lineId: String(sh[BANK_LINE_REF_FIELD]), want: shareCents(sh) ?? 0n });
+      for (const sh of shares)
+        checks.push({ lineId: String(sh[BANK_LINE_REF_FIELD]), want: shareCents(sh) ?? 0n });
     }
     checks.sort((a, b) => (a.lineId < b.lineId ? -1 : a.lineId > b.lineId ? 1 : 0));
     for (const c of checks) {
-      const refused = await lineAdmits(input, c.lineId, input.after, c.want, { paymentId: input.id, shareId: null }, sharesWired);
+      const refused = await lineAdmits(
+        input,
+        c.lineId,
+        input.after,
+        c.want,
+        { paymentId: input.id, shareId: null },
+        sharesWired,
+      );
       if (refused !== null) return refused;
     }
     return null;
@@ -393,7 +421,11 @@ const PAYMENT_FIXED_STATES: readonly unknown[] = ["completed", "refunded"];
  * itself cannot be.
  */
 export function paymentBankLineGuard(): WriteGuard {
-  const invalid = (detail: string): Block => ({ status: 422, error: "payment_bank_line_invalid", detail });
+  const invalid = (detail: string): Block => ({
+    status: 422,
+    error: "payment_bank_line_invalid",
+    detail,
+  });
   const fixed = (state: unknown): Block => ({
     status: 422,
     error: "payment_bank_line_fixed",
@@ -404,14 +436,20 @@ export function paymentBankLineGuard(): WriteGuard {
     const subject = input.operation === "delete" ? input.before : input.after;
     if (subject === null) return null;
     const paymentId = subject[PAYMENT_BANK_LINE_PAYMENT_FIELD];
-    if (typeof paymentId !== "string" || paymentId.length === 0) return invalid("a share names the payment it is part of");
+    if (typeof paymentId !== "string" || paymentId.length === 0)
+      return invalid("a share names the payment it is part of");
     if (
       input.operation === "update" &&
       changed(input, [PAYMENT_BANK_LINE_PAYMENT_FIELD, BANK_LINE_REF_FIELD])
     ) {
       return invalid("a share's payment and line cannot be changed; record a new share instead");
     }
-    const payment = await input.store.getLocked(input.tenantId, PAYMENT_ENTITY, paymentId, "exclusive");
+    const payment = await input.store.getLocked(
+      input.tenantId,
+      PAYMENT_ENTITY,
+      paymentId,
+      "exclusive",
+    );
     if (payment === null) return invalid("the payment this share names does not exist");
     const state = payment["state"];
 
@@ -430,15 +468,23 @@ export function paymentBankLineGuard(): WriteGuard {
 
     if (input.operation === "update" && PAYMENT_FIXED_STATES.includes(state)) return fixed(state);
     if (!holds(payment)) {
-      return invalid(`a ${String(state)} payment moved no money, so it cannot record a bank statement line`);
+      return invalid(
+        `a ${String(state)} payment moved no money, so it cannot record a bank statement line`,
+      );
     }
     const lineId = input.after[BANK_LINE_REF_FIELD];
-    if (typeof lineId !== "string" || lineId.length === 0) return invalid("a share names the bank statement line it records");
+    if (typeof lineId !== "string" || lineId.length === 0)
+      return invalid("a share names the bank statement line it records");
     if (payment[BANK_LINE_REF_FIELD] === lineId) {
-      return invalid("the payment already names this line itself; a share records a different line");
+      return invalid(
+        "the payment already names this line itself; a share records a different line",
+      );
     }
     const amount = shareCents(input.after);
-    if (amount === null) return invalid("a share's amount is the cash this line records of the payment: positive, to the cent");
+    if (amount === null)
+      return invalid(
+        "a share's amount is the cash this line records of the payment: positive, to the cent",
+      );
     const net = paymentNetCents(payment);
     if (net === null) return mismatch("the payment moves no cash a statement line could record");
     const read = await sharesOfPayment(input.store, input.tenantId, paymentId);
@@ -601,7 +647,9 @@ const LEDGER_ACCOUNT_ENTITY = "LedgerAccount";
  * One predicate for the bank account's write guard and the settlement posting, so the account a
  * person was allowed to choose is the account the posting accepts.
  */
-export function cashLedgerAccountUnusable(account: Readonly<Record<string, unknown>>): string | null {
+export function cashLedgerAccountUnusable(
+  account: Readonly<Record<string, unknown>>,
+): string | null {
   const code = String(account["account_code"] ?? account["id"] ?? "");
   if (account["account_type"] !== "asset") {
     return `ledger account ${code} is ${String(account["account_type"] ?? "untyped")}, and a bank account's cash is an asset`;

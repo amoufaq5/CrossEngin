@@ -83,7 +83,9 @@ describe("UNIQUE_ENFORCEMENT_REASONS", () => {
     const src = readFileSync(emitter, "utf8");
     const DECL = "export const UNIQUE_WITHHELD_REASONS = {";
     const start = src.indexOf(DECL);
-    expect(start, `${emitter} no longer declares UNIQUE_WITHHELD_REASONS`).toBeGreaterThanOrEqual(0);
+    expect(start, `${emitter} no longer declares UNIQUE_WITHHELD_REASONS`).toBeGreaterThanOrEqual(
+      0,
+    );
     const body = src.slice(start + DECL.length);
     const end = body.indexOf("\n} as const;");
     expect(end, "UNIQUE_WITHHELD_REASONS is not a closed `as const` object").toBeGreaterThan(0);
@@ -151,7 +153,11 @@ describe("surveyUniqueEnforcement — what each store enforces", () => {
 
   it("enforces a pii or commercial_sensitive column: classified is not encrypted-at-rest", () => {
     for (const classification of ["pii", "commercial_sensitive", "internal", "public"]) {
-      const r = surveyUniqueEnforcement(oneField({ unique: true, classification }), "pg-columns", []);
+      const r = surveyUniqueEnforcement(
+        oneField({ unique: true, classification }),
+        "pg-columns",
+        [],
+      );
       expect(r.verdict, classification).toBe("all_enforced");
     }
   });
@@ -218,7 +224,11 @@ describe("surveyUniqueEnforcement — reading the declaration", () => {
   });
 
   it("counts a scoped declaration as enforced on the column store", () => {
-    const r = surveyUniqueEnforcement(oneField({ unique: { scope: ["warehouse_id"] } }), "pg-columns", []);
+    const r = surveyUniqueEnforcement(
+      oneField({ unique: { scope: ["warehouse_id"] } }),
+      "pg-columns",
+      [],
+    );
     expect(r).toMatchObject({ verdict: "all_enforced", declaredCount: 1, enforcedCount: 1 });
   });
 
@@ -247,7 +257,8 @@ describe("surveyUniqueEnforcement — reading the declaration", () => {
       verdict: "all_enforced",
     });
     expect(
-      surveyUniqueEnforcement(m, "pg", [{ entity: "Item", field: "code", reason: "index_failed" }]).withheld,
+      surveyUniqueEnforcement(m, "pg", [{ entity: "Item", field: "code", reason: "index_failed" }])
+        .withheld,
     ).toEqual([{ entity: "Item", field: "code", reason: "index_failed", scope: [] }]);
   });
 
@@ -307,18 +318,24 @@ describe("uniqueEnforcementIsSuspect", () => {
   it("is false when nothing is withheld, in both zero directions", () => {
     expect(uniqueEnforcementIsSuspect(surveyUniqueEnforcement(oneField({}), "pg", []))).toBe(false);
     expect(
-      uniqueEnforcementIsSuspect(surveyUniqueEnforcement(oneField({ unique: true }), "pg-columns", [])),
+      uniqueEnforcementIsSuspect(
+        surveyUniqueEnforcement(oneField({ unique: true }), "pg-columns", []),
+      ),
     ).toBe(false);
   });
 
   it("is true wherever anything is withheld", () => {
     for (const store of ["memory", "pg-columns"] as const) {
-      expect(uniqueEnforcementIsSuspect(surveyUniqueEnforcement(MIXED, store, [])), store).toBe(true);
+      expect(uniqueEnforcementIsSuspect(surveyUniqueEnforcement(MIXED, store, [])), store).toBe(
+        true,
+      );
     }
     expect(uniqueEnforcementIsSuspect(surveyUniqueEnforcement(MIXED, "pg", []))).toBe(false);
     expect(
       uniqueEnforcementIsSuspect(
-        surveyUniqueEnforcement(MIXED, "pg", [{ entity: "Patient", field: "mrn", reason: "index_invalid" }]),
+        surveyUniqueEnforcement(MIXED, "pg", [
+          { entity: "Patient", field: "mrn", reason: "index_invalid" },
+        ]),
       ),
     ).toBe(true);
   });
@@ -356,7 +373,9 @@ describe("formatUniqueEnforcementReport", () => {
         { entity: "Patient", field: "chart_no", reason: "existing_duplicates" },
       ]),
     );
-    expect(line.split("\n")[0]).toBe("[unique] declared unique fields: 1 of 2 enforced on --store pg");
+    expect(line.split("\n")[0]).toBe(
+      "[unique] declared unique fields: 1 of 2 enforced on --store pg",
+    );
     expect(line).toContain("1 withheld (existing_duplicates)");
     expect(line).toContain("Patient.chart_no");
     expect(line).toContain("remedy: deduplicate those records");

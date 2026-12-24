@@ -476,12 +476,14 @@ export class GatewayReplayer {
    * scope's rows do not merely join this page, they *displace* the asked-for ones, and the caller
    * sees a short page rather than a wrong one.
    */
-  async listRecentExecutions(opts: {
-    readonly since?: Date;
-    readonly tenantId?: ReadScope;
-    readonly limit?: number;
-    readonly offset?: number;
-  } = {}): Promise<readonly string[]> {
+  async listRecentExecutions(
+    opts: {
+      readonly since?: Date;
+      readonly tenantId?: ReadScope;
+      readonly limit?: number;
+      readonly offset?: number;
+    } = {},
+  ): Promise<readonly string[]> {
     const limit = opts.limit ?? 1000;
     const offset = opts.offset ?? 0;
     const filters: string[] = [];
@@ -562,10 +564,12 @@ export class GatewayReplayer {
    * `successRate: 0.75, p95: 900`; as a non-owner, `successRate: 0, p95: 900`. Both are honest
    * answers to "every scope you can see", and neither is the platform's.
    */
-  async summarize(opts: {
-    readonly since?: Date;
-    readonly tenantId?: ReadScope;
-  } = {}): Promise<ExecutionSummary> {
+  async summarize(
+    opts: {
+      readonly since?: Date;
+      readonly tenantId?: ReadScope;
+    } = {},
+  ): Promise<ExecutionSummary> {
     const filters: string[] = [];
     const params: unknown[] = [];
     if (opts.since !== undefined) {

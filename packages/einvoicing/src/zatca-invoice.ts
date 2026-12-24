@@ -1,4 +1,15 @@
-import { add, dec, eq, isNegative, parseDec, percentOf, render, renderTrimmed, rescale, type Dec } from "./decimal.js";
+import {
+  add,
+  dec,
+  eq,
+  isNegative,
+  parseDec,
+  percentOf,
+  render,
+  renderTrimmed,
+  rescale,
+  type Dec,
+} from "./decimal.js";
 import { el, leaf, type XmlElement } from "./xml.js";
 
 /**
@@ -19,15 +30,20 @@ import { el, leaf, type XmlElement } from "./xml.js";
  */
 
 export const UBL_INVOICE_NS = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2";
-export const UBL_CAC_NS = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
+export const UBL_CAC_NS =
+  "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
 export const UBL_CBC_NS = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
-export const UBL_EXT_NS = "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
+export const UBL_EXT_NS =
+  "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2";
 
 /** XIS §5.2: the two subtypes of KSA-2, positions 1–2. Standard = B2B (cleared), simplified = B2C (reported). */
 export const ZATCA_INVOICE_KINDS = ["standard", "simplified"] as const;
 export type ZatcaInvoiceKind = (typeof ZATCA_INVOICE_KINDS)[number];
 
-export const ZATCA_KIND_SUBTYPE: Readonly<Record<ZatcaInvoiceKind, string>> = { standard: "01", simplified: "02" };
+export const ZATCA_KIND_SUBTYPE: Readonly<Record<ZatcaInvoiceKind, string>> = {
+  standard: "01",
+  simplified: "02",
+};
 
 /** XIS §11.2.1: the document types this platform issues (prepayment, 386, is not issued). */
 export const ZATCA_DOCUMENT_TYPES = ["invoice", "debit_note", "credit_note"] as const;
@@ -48,10 +64,21 @@ export type ZatcaVatCategory = (typeof ZATCA_VAT_CATEGORIES)[number];
  * the English text the document carries in `TaxExemptionReason` (BR-KSA-83). `VATEX-SA-OOS`'s text is
  * free and supplied by the taxpayer.
  */
-export const ZATCA_EXEMPTION_REASONS: Readonly<Record<string, { readonly category: ZatcaVatCategory; readonly text: string | null }>> = {
-  "VATEX-SA-29": { category: "E", text: "Financial services mentioned in Article 29 of the VAT Regulations" },
-  "VATEX-SA-29-7": { category: "E", text: "Life insurance services mentioned in Article 29 of the VAT Regulations" },
-  "VATEX-SA-30": { category: "E", text: "Real estate transactions mentioned in Article 30 of the VAT Regulations" },
+export const ZATCA_EXEMPTION_REASONS: Readonly<
+  Record<string, { readonly category: ZatcaVatCategory; readonly text: string | null }>
+> = {
+  "VATEX-SA-29": {
+    category: "E",
+    text: "Financial services mentioned in Article 29 of the VAT Regulations",
+  },
+  "VATEX-SA-29-7": {
+    category: "E",
+    text: "Life insurance services mentioned in Article 29 of the VAT Regulations",
+  },
+  "VATEX-SA-30": {
+    category: "E",
+    text: "Real estate transactions mentioned in Article 30 of the VAT Regulations",
+  },
   "VATEX-SA-32": { category: "Z", text: "Export of goods" },
   "VATEX-SA-33": { category: "Z", text: "Export of services" },
   "VATEX-SA-34-1": { category: "Z", text: "The international transport of Goods" },
@@ -76,7 +103,19 @@ export const ZATCA_EXEMPTION_REASONS: Readonly<Record<string, { readonly categor
 /** XIS BR-KSA-08: seller identification schemes, in the order the standard says to prefer them. */
 export const ZATCA_SELLER_ID_SCHEMES = ["CRN", "MOM", "MLS", "700", "SAG", "OTH"] as const;
 /** XIS BR-KSA-14: buyer identification schemes. */
-export const ZATCA_BUYER_ID_SCHEMES = ["TIN", "CRN", "MOM", "MLS", "700", "SAG", "NAT", "GCC", "IQA", "PAS", "OTH"] as const;
+export const ZATCA_BUYER_ID_SCHEMES = [
+  "TIN",
+  "CRN",
+  "MOM",
+  "MLS",
+  "700",
+  "SAG",
+  "NAT",
+  "GCC",
+  "IQA",
+  "PAS",
+  "OTH",
+] as const;
 
 /**
  * XIS BR-KSA-26: the previous-invoice hash for the first document an EGS unit issues — the base64 of
@@ -204,8 +243,11 @@ export class ZatcaInputRefused extends Error {
   }
 }
 
-const cbc = (name: string, value: string | null | undefined, attrs?: Readonly<Record<string, string | undefined>>) =>
-  leaf(`cbc:${name}`, value, attrs);
+const cbc = (
+  name: string,
+  value: string | null | undefined,
+  attrs?: Readonly<Record<string, string | undefined>>,
+) => leaf(`cbc:${name}`, value, attrs);
 
 function amount(name: string, d: Dec, currency: string): XmlElement {
   return el(`cbc:${name}`, { currencyID: currency }, render(rescale(d, 2)));
@@ -219,10 +261,18 @@ export function zatcaTransactionCode(kind: ZatcaInvoiceKind): string {
 function lineNet(line: ZatcaLine): Dec {
   const q = parseDec(line.quantity);
   const p = parseDec(line.unitPrice);
-  if (q === null || p === null) throw new ZatcaInputRefused("line_amount_unreadable", `line ${line.id} has an unreadable quantity or price`);
+  if (q === null || p === null)
+    throw new ZatcaInputRefused(
+      "line_amount_unreadable",
+      `line ${line.id} has an unreadable quantity or price`,
+    );
   const computed = rescale({ units: q.units * p.units, scale: q.scale + p.scale }, 2);
   const stated = parseDec(line.netAmount);
-  if (stated === null) throw new ZatcaInputRefused("line_amount_unreadable", `line ${line.id} has an unreadable net amount`);
+  if (stated === null)
+    throw new ZatcaInputRefused(
+      "line_amount_unreadable",
+      `line ${line.id} has an unreadable net amount`,
+    );
   if (!eq(computed, rescale(stated, 2))) {
     throw new ZatcaInputRefused(
       "line_amount_disagrees",
@@ -245,16 +295,29 @@ export function computeZatcaTotals(lines: readonly ZatcaLine[]): ZatcaTotals {
     const net = lineNet(line);
     lineExtension = add(lineExtension, net);
     const rate = parseDec(line.vat.rate);
-    if (rate === null) throw new ZatcaInputRefused("vat_rate_unreadable", `line ${line.id} has an unreadable VAT rate`);
+    if (rate === null)
+      throw new ZatcaInputRefused(
+        "vat_rate_unreadable",
+        `line ${line.id} has an unreadable VAT rate`,
+      );
     const code = line.vat.exemptionCode ?? null;
     const key = `${line.vat.category}|${render(rescale(rate, 2))}|${code ?? ""}`;
     const existing = groups.get(key);
     const text =
-      code === null ? null : (ZATCA_EXEMPTION_REASONS[code]?.text ?? null) ?? line.vat.exemptionText ?? null;
+      code === null
+        ? null
+        : (ZATCA_EXEMPTION_REASONS[code]?.text ?? line.vat.exemptionText ?? null);
     if (existing === undefined) {
       groups.set(key, {
         taxable: net,
-        cat: { category: line.vat.category, rate: rescale(rate, 2), exemptionCode: code, exemptionText: text, taxable: net, tax: dec(0) },
+        cat: {
+          category: line.vat.category,
+          rate: rescale(rate, 2),
+          exemptionCode: code,
+          exemptionText: text,
+          taxable: net,
+          tax: dec(0),
+        },
       });
     } else {
       existing.taxable = add(existing.taxable, net);
@@ -268,7 +331,14 @@ export function computeZatcaTotals(lines: readonly ZatcaLine[]): ZatcaTotals {
     categories.push({ ...cat, taxable, tax: t });
   }
   const taxInclusive = add(lineExtension, tax);
-  return { lineExtension, taxExclusive: lineExtension, tax, taxInclusive, payable: taxInclusive, categories };
+  return {
+    lineExtension,
+    taxExclusive: lineExtension,
+    tax,
+    taxInclusive,
+    payable: taxInclusive,
+    categories,
+  };
 }
 
 function address(a: Partial<ZatcaAddress> & { readonly country: string }): XmlElement {
@@ -294,11 +364,19 @@ function taxScheme(): XmlElement {
  * the QR reference, which are exactly the three parts the invoice hash excludes (XIS BR-KSA-26).
  * `signZatcaInvoice` adds them.
  */
-export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document: XmlElement; readonly totals: ZatcaTotals } {
-  if (input.lines.length === 0) throw new ZatcaInputRefused("no_lines", "an invoice needs at least one line");
+export function buildZatcaInvoice(input: ZatcaInvoiceInput): {
+  readonly document: XmlElement;
+  readonly totals: ZatcaTotals;
+} {
+  if (input.lines.length === 0)
+    throw new ZatcaInputRefused("no_lines", "an invoice needs at least one line");
   const totals = computeZatcaTotals(input.lines);
   for (const c of [totals.lineExtension, totals.tax, totals.taxInclusive]) {
-    if (isNegative(c)) throw new ZatcaInputRefused("negative_amount", "document amounts must be positive (BR-KSA-F-04)");
+    if (isNegative(c))
+      throw new ZatcaInputRefused(
+        "negative_amount",
+        "document amounts must be positive (BR-KSA-F-04)",
+      );
   }
   const cur = input.currency;
   const isNote = input.type !== "invoice";
@@ -312,9 +390,18 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
       "cac:InvoiceLine",
       null,
       cbc("ID", line.id),
-      el("cbc:InvoicedQuantity", { unitCode: line.unitCode ?? "PCE" }, renderTrimmed(parseDec(line.quantity) ?? dec(0))),
+      el(
+        "cbc:InvoicedQuantity",
+        { unitCode: line.unitCode ?? "PCE" },
+        renderTrimmed(parseDec(line.quantity) ?? dec(0)),
+      ),
       amount("LineExtensionAmount", net, cur),
-      el("cac:TaxTotal", null, amount("TaxAmount", lineVat, cur), amount("RoundingAmount", add(net, lineVat), cur)),
+      el(
+        "cac:TaxTotal",
+        null,
+        amount("TaxAmount", lineVat, cur),
+        amount("RoundingAmount", add(net, lineVat), cur),
+      ),
       el(
         "cac:Item",
         null,
@@ -327,30 +414,59 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
           taxScheme(),
         ),
       ),
-      el("cac:Price", null, el("cbc:PriceAmount", { currencyID: cur }, renderTrimmed(parseDec(line.unitPrice) ?? dec(0)))),
+      el(
+        "cac:Price",
+        null,
+        el(
+          "cbc:PriceAmount",
+          { currencyID: cur },
+          renderTrimmed(parseDec(line.unitPrice) ?? dec(0)),
+        ),
+      ),
     );
   });
 
   const document = el(
     "Invoice",
-    { xmlns: UBL_INVOICE_NS, "xmlns:cac": UBL_CAC_NS, "xmlns:cbc": UBL_CBC_NS, "xmlns:ext": UBL_EXT_NS },
+    {
+      xmlns: UBL_INVOICE_NS,
+      "xmlns:cac": UBL_CAC_NS,
+      "xmlns:cbc": UBL_CBC_NS,
+      "xmlns:ext": UBL_EXT_NS,
+    },
     cbc("ProfileID", "reporting:1.0"),
     cbc("ID", input.id),
     cbc("UUID", input.uuid),
     cbc("IssueDate", input.issueDate),
     cbc("IssueTime", input.issueTime),
-    el("cbc:InvoiceTypeCode", { name: zatcaTransactionCode(input.kind) }, ZATCA_TYPE_CODE[input.type]),
+    el(
+      "cbc:InvoiceTypeCode",
+      { name: zatcaTransactionCode(input.kind) },
+      ZATCA_TYPE_CODE[input.type],
+    ),
     cbc("DocumentCurrencyCode", cur),
     cbc("TaxCurrencyCode", "SAR"),
     isNote && input.billingReference !== undefined
-      ? el("cac:BillingReference", null, el("cac:InvoiceDocumentReference", null, cbc("ID", input.billingReference)))
+      ? el(
+          "cac:BillingReference",
+          null,
+          el("cac:InvoiceDocumentReference", null, cbc("ID", input.billingReference)),
+        )
       : null,
     el("cac:AdditionalDocumentReference", null, cbc("ID", "ICV"), cbc("UUID", String(input.icv))),
     el(
       "cac:AdditionalDocumentReference",
       null,
       cbc("ID", "PIH"),
-      el("cac:Attachment", null, el("cbc:EmbeddedDocumentBinaryObject", { mimeCode: "text/plain" }, input.previousInvoiceHash)),
+      el(
+        "cac:Attachment",
+        null,
+        el(
+          "cbc:EmbeddedDocumentBinaryObject",
+          { mimeCode: "text/plain" },
+          input.previousInvoiceHash,
+        ),
+      ),
     ),
     el(
       "cac:AccountingSupplierParty",
@@ -361,7 +477,11 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
         el(
           "cac:PartyIdentification",
           null,
-          el("cbc:ID", { schemeID: input.seller.identification.scheme }, input.seller.identification.id),
+          el(
+            "cbc:ID",
+            { schemeID: input.seller.identification.scheme },
+            input.seller.identification.id,
+          ),
         ),
         address(input.seller.address),
         el("cac:PartyTaxScheme", null, cbc("CompanyID", input.seller.vatNumber), taxScheme()),
@@ -375,21 +495,39 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
         "cac:Party",
         null,
         buyer.identification !== undefined
-          ? el("cac:PartyIdentification", null, el("cbc:ID", { schemeID: buyer.identification.scheme }, buyer.identification.id))
+          ? el(
+              "cac:PartyIdentification",
+              null,
+              el("cbc:ID", { schemeID: buyer.identification.scheme }, buyer.identification.id),
+            )
           : null,
         buyer.address !== undefined ? address(buyer.address) : null,
-        buyer.vatNumber !== undefined ? el("cac:PartyTaxScheme", null, cbc("CompanyID", buyer.vatNumber), taxScheme()) : null,
-        buyer.name !== undefined ? el("cac:PartyLegalEntity", null, cbc("RegistrationName", buyer.name)) : null,
+        buyer.vatNumber !== undefined
+          ? el("cac:PartyTaxScheme", null, cbc("CompanyID", buyer.vatNumber), taxScheme())
+          : null,
+        buyer.name !== undefined
+          ? el("cac:PartyLegalEntity", null, cbc("RegistrationName", buyer.name))
+          : null,
         // A simplified invoice to an anonymous consumer names no buyer, while UBL 2.1 requires the
         // party element and BR-KSA-F-03 forbids it empty: the tax scheme alone is the least the party
         // can say. Unverified against ZATCA's samples (ADR-0530, open questions).
-        buyer.identification === undefined && buyer.address === undefined && buyer.vatNumber === undefined && buyer.name === undefined
+        buyer.identification === undefined &&
+          buyer.address === undefined &&
+          buyer.vatNumber === undefined &&
+          buyer.name === undefined
           ? el("cac:PartyTaxScheme", null, taxScheme())
           : null,
       ),
     ),
-    input.supplyDate !== undefined ? el("cac:Delivery", null, cbc("ActualDeliveryDate", input.supplyDate)) : null,
-    el("cac:PaymentMeans", null, cbc("PaymentMeansCode", input.paymentMeansCode ?? "10"), isNote ? cbc("InstructionNote", input.reason) : null),
+    input.supplyDate !== undefined
+      ? el("cac:Delivery", null, cbc("ActualDeliveryDate", input.supplyDate))
+      : null,
+    el(
+      "cac:PaymentMeans",
+      null,
+      cbc("PaymentMeansCode", input.paymentMeansCode ?? "10"),
+      isNote ? cbc("InstructionNote", input.reason) : null,
+    ),
     // BT-111, the VAT total in the tax currency, then BT-110 with the breakdown. With the document in
     // SAR the two state one figure (BR-KSA-68 makes the tax currency mandatory).
     el("cac:TaxTotal", null, amount("TaxAmount", totals.tax, "SAR")),
@@ -431,6 +569,11 @@ export function buildZatcaInvoice(input: ZatcaInvoiceInput): { readonly document
 }
 
 /** XIS §14: `<seller VAT>_<date without dashes>T<time without colons>_<invoice number, non-alphanumerics as ->.xml`. */
-export function zatcaFileName(input: { readonly sellerVat: string; readonly issueDate: string; readonly issueTime: string; readonly id: string }): string {
+export function zatcaFileName(input: {
+  readonly sellerVat: string;
+  readonly issueDate: string;
+  readonly issueTime: string;
+  readonly id: string;
+}): string {
   return `${input.sellerVat}_${input.issueDate.replace(/-/g, "")}T${input.issueTime.replace(/:/g, "")}_${input.id.replace(/[^A-Za-z0-9]/g, "-")}.xml`;
 }

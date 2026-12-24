@@ -31,7 +31,8 @@ import {
  */
 function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 
@@ -163,7 +164,9 @@ describe("DRILL_MUTABLE_COLUMNS is derived from the outcomes the executor can re
       outcome: "failed",
       executedBy: "operator-1",
       executedAt: LATER,
-      findings: [{ id: "down", severity: "critical", description: "promote failed", resolvedAt: null }],
+      findings: [
+        { id: "down", severity: "critical", description: "promote failed", resolvedAt: null },
+      ],
     },
     aborted: { outcome: "aborted", executedBy: "operator-1", executedAt: LATER },
   };
@@ -204,9 +207,7 @@ describe("DRILL_MUTABLE_COLUMNS is derived from the outcomes the executor can re
   }
 
   it("names exactly the columns an amendment moves", () => {
-    expect([...DRILL_MUTABLE_COLUMNS].sort()).toEqual(
-      [...contractMutableKeys()].map(snake).sort(),
-    );
+    expect([...DRILL_MUTABLE_COLUMNS].sort()).toEqual([...contractMutableKeys()].map(snake).sort());
   });
 
   it("names none of the drill's booking, which recordDrillResult cannot change", () => {
@@ -250,9 +251,7 @@ describe("PostgresDrDrillStore.listRecent", () => {
 
   it("orders DESC with a LIMIT bind and maps rows", async () => {
     const capture: Captured[] = [];
-    const store = new PostgresDrDrillStore(
-      mockConnection(capture, { rows: [dbRow], rowCount: 1 }),
-    );
+    const store = new PostgresDrDrillStore(mockConnection(capture, { rows: [dbRow], rowCount: 1 }));
     const rows = await store.listRecent(null, EXPECT_ALL_READABLE, 10);
     expect(capture[0]?.sql).toContain("ORDER BY recorded_at DESC");
     expect(capture[0]?.params?.[0]).toBe(10);

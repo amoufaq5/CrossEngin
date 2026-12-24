@@ -15,7 +15,8 @@ export const financeSettings = {
   "financeSettings.inventoryWriteOffCodeStock": "Inventory write-off code (stock destroyed)",
   "financeSettings.openingBalanceEquityCode": "Opening balance equity code (opening stock)",
   "financeSettings.revenueAccountCode": "Revenue account code",
-  "financeSettings.sampleDisbursementCodeSamplesPrescribers": "Sample disbursement code (samples to prescribers)",
+  "financeSettings.sampleDisbursementCodeSamplesPrescribers":
+    "Sample disbursement code (samples to prescribers)",
   "financeSettings.taxPayableOutputCode": "Tax payable (output) code",
   "financeSettings.taxRecoverableCode": "Tax recoverable code",
   "financeSettings.unrealizedFxCode": "Unrealized FX code",

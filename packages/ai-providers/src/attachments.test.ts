@@ -51,9 +51,15 @@ describe("attachment vocabulary", () => {
 
 describe("LlmAttachmentSchema", () => {
   it("accepts each media type whose bytes carry its signature", () => {
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: PNG_1X1 }).success).toBe(true);
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/jpeg", dataBase64: JPEG }).success).toBe(true);
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "application/pdf", dataBase64: PDF }).success).toBe(true);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: PNG_1X1 }).success,
+    ).toBe(true);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/jpeg", dataBase64: JPEG }).success,
+    ).toBe(true);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "application/pdf", dataBase64: PDF }).success,
+    ).toBe(true);
   });
 
   it("refuses a label the content contradicts", () => {
@@ -63,11 +69,18 @@ describe("LlmAttachmentSchema", () => {
   });
 
   it("refuses an unlisted media type, malformed base64 and an unknown key", () => {
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/gif", dataBase64: PNG_1X1 }).success).toBe(false);
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: "iVBO!w0K" }).success).toBe(false);
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: "iVBORw0" }).success).toBe(false);
     expect(
-      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: PNG_1X1, url: "x" }).success,
+      LlmAttachmentSchema.safeParse({ mediaType: "image/gif", dataBase64: PNG_1X1 }).success,
+    ).toBe(false);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: "iVBO!w0K" }).success,
+    ).toBe(false);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: "iVBORw0" }).success,
+    ).toBe(false);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: PNG_1X1, url: "x" })
+        .success,
     ).toBe(false);
   });
 
@@ -76,14 +89,19 @@ describe("LlmAttachmentSchema", () => {
     // The encoded length is exactly the cap, which decodes to at most the cap: admitted by size.
     expect(decodedBase64Length(over)).toBeLessThanOrEqual(MAX_ATTACHMENT_BYTES);
     const tooLong = over + "AAAA";
-    expect(LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: tooLong }).success).toBe(false);
+    expect(
+      LlmAttachmentSchema.safeParse({ mediaType: "image/png", dataBase64: tooLong }).success,
+    ).toBe(false);
   });
 
   it("rides on a message, at most four", () => {
     const att = { mediaType: "image/png", dataBase64: PNG_1X1 };
     const base = { task: "planner", tenantId: "t", sessionId: "s" };
     expect(
-      CompletionRequestSchema.safeParse({ ...base, messages: [{ role: "user", content: "", attachments: [att] }] }).success,
+      CompletionRequestSchema.safeParse({
+        ...base,
+        messages: [{ role: "user", content: "", attachments: [att] }],
+      }).success,
     ).toBe(true);
     expect(
       CompletionRequestSchema.safeParse({
@@ -97,13 +115,20 @@ describe("LlmAttachmentSchema", () => {
 describe("support maps", () => {
   it("the empty declaration accepts nothing", () => {
     expect(acceptedMediaTypes(NO_ATTACHMENT_SUPPORT)).toEqual([]);
-    expect(attachmentRefusal(NO_ATTACHMENT_SUPPORT, [{ mediaType: "image/png" }])?.mediaType).toBe("image/png");
+    expect(attachmentRefusal(NO_ATTACHMENT_SUPPORT, [{ mediaType: "image/png" }])?.mediaType).toBe(
+      "image/png",
+    );
   });
 
   it("names the first refused attachment", () => {
-    const partial: AttachmentSupport = { ...SUPPORT, "application/pdf": { accepted: false, reason: "no pdf" } };
+    const partial: AttachmentSupport = {
+      ...SUPPORT,
+      "application/pdf": { accepted: false, reason: "no pdf" },
+    };
     expect(attachmentRefusal(partial, [{ mediaType: "image/png" }])).toBeNull();
-    expect(attachmentRefusal(partial, [{ mediaType: "image/png" }, { mediaType: "application/pdf" }])).toEqual({
+    expect(
+      attachmentRefusal(partial, [{ mediaType: "image/png" }, { mediaType: "application/pdf" }]),
+    ).toEqual({
       mediaType: "application/pdf",
       reason: "no pdf",
     });
@@ -113,18 +138,30 @@ describe("support maps", () => {
     const att = { mediaType: "image/png" as const, dataBase64: PNG_1X1 };
     expect(() => assertAttachmentsAccepted("p", SUPPORT, "user", [att])).not.toThrow();
     expect(() => assertAttachmentsAccepted("p", SUPPORT, "user", undefined)).not.toThrow();
-    expect(() => assertAttachmentsAccepted("p", NO_ATTACHMENT_SUPPORT, "user", [att])).toThrow(AttachmentNotAccepted);
-    expect(() => assertAttachmentsAccepted("p", SUPPORT, "assistant", [att])).toThrow(/user message/);
+    expect(() => assertAttachmentsAccepted("p", NO_ATTACHMENT_SUPPORT, "user", [att])).toThrow(
+      AttachmentNotAccepted,
+    );
+    expect(() => assertAttachmentsAccepted("p", SUPPORT, "assistant", [att])).toThrow(
+      /user message/,
+    );
   });
 
   it("renders a data uri", () => {
-    expect(attachmentDataUri({ mediaType: "image/png", dataBase64: PNG_1X1 })).toBe(`data:image/png;base64,${PNG_1X1}`);
+    expect(attachmentDataUri({ mediaType: "image/png", dataBase64: PNG_1X1 })).toBe(
+      `data:image/png;base64,${PNG_1X1}`,
+    );
   });
 });
 
 describe("attachmentInputTokenBound", () => {
   it("sums declared per-attachment bounds", () => {
-    expect(attachmentInputTokenBound(SUPPORT, [{ mediaType: "image/png" }, { mediaType: "image/jpeg" }], 8_000)).toEqual({
+    expect(
+      attachmentInputTokenBound(
+        SUPPORT,
+        [{ mediaType: "image/png" }, { mediaType: "image/jpeg" }],
+        8_000,
+      ),
+    ).toEqual({
       kind: "bounded",
       tokens: 300,
       contextWindowBound: false,
@@ -135,17 +172,25 @@ describe("attachmentInputTokenBound", () => {
     expect(
       attachmentInputTokenBound(
         SUPPORT,
-        [{ mediaType: "application/pdf" }, { mediaType: "application/pdf" }, { mediaType: "image/png" }],
+        [
+          { mediaType: "application/pdf" },
+          { mediaType: "application/pdf" },
+          { mediaType: "image/png" },
+        ],
         8_000,
       ),
     ).toEqual({ kind: "bounded", tokens: 8_100, contextWindowBound: true });
   });
 
   it("refuses to bound a context-window attachment with no window", () => {
-    expect(attachmentInputTokenBound(SUPPORT, [{ mediaType: "application/pdf" }], undefined).kind).toBe("unbounded");
+    expect(
+      attachmentInputTokenBound(SUPPORT, [{ mediaType: "application/pdf" }], undefined).kind,
+    ).toBe("unbounded");
   });
 
   it("refuses to bound a refused attachment", () => {
-    expect(attachmentInputTokenBound(NO_ATTACHMENT_SUPPORT, [{ mediaType: "image/png" }], 8_000).kind).toBe("unbounded");
+    expect(
+      attachmentInputTokenBound(NO_ATTACHMENT_SUPPORT, [{ mediaType: "image/png" }], 8_000).kind,
+    ).toBe("unbounded");
   });
 });

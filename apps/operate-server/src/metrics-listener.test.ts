@@ -47,15 +47,29 @@ describe("handleMetricsRequest", () => {
 
 describe("isLoopbackHost", () => {
   it("knows the loopback addresses and nothing else", () => {
-    expect(["127.0.0.1", "127.1.2.3", "::1", "localhost"].map(isLoopbackHost)).toEqual([true, true, true, true]);
-    expect(["0.0.0.0", "::", "10.0.0.5", "192.168.1.2"].map(isLoopbackHost)).toEqual([false, false, false, false]);
+    expect(["127.0.0.1", "127.1.2.3", "::1", "localhost"].map(isLoopbackHost)).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(["0.0.0.0", "::", "10.0.0.5", "192.168.1.2"].map(isLoopbackHost)).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
 
 describe("formatMetricsListener", () => {
   it("says the listener is separate and warns by name about a non-loopback bind", () => {
-    expect(formatMetricsListener({ host: "127.0.0.1", port: 9464 }, 340)).toContain("127.0.0.1:9464");
-    expect(formatMetricsListener({ host: "127.0.0.1", port: 9464 }, 340)).not.toContain("NOT a loopback");
+    expect(formatMetricsListener({ host: "127.0.0.1", port: 9464 }, 340)).toContain(
+      "127.0.0.1:9464",
+    );
+    expect(formatMetricsListener({ host: "127.0.0.1", port: 9464 }, 340)).not.toContain(
+      "NOT a loopback",
+    );
     expect(formatMetricsListener({ host: "0.0.0.0", port: 9464 }, 340)).toContain("NOT a loopback");
     expect(formatMetricsListener({ host: "::1", port: 9464 }, 1)).toContain("[::1]:9464");
   });
@@ -63,10 +77,16 @@ describe("formatMetricsListener", () => {
 
 describe("startMetricsListener", () => {
   it("binds the address it is given and serves the rendered text", async () => {
-    const running = await startMetricsListener({ host: "127.0.0.1", port: 0, render: () => "up 1\n" });
+    const running = await startMetricsListener({
+      host: "127.0.0.1",
+      port: 0,
+      render: () => "up 1\n",
+    });
     try {
       const address = running.server.address();
-      expect(typeof address === "object" && address !== null ? address.address : null).toBe("127.0.0.1");
+      expect(typeof address === "object" && address !== null ? address.address : null).toBe(
+        "127.0.0.1",
+      );
       const body = await new Promise<{ status: number; text: string }>((resolve, reject) => {
         const req = request({ host: "127.0.0.1", port: running.port, path: "/metrics" }, (res) => {
           let text = "";

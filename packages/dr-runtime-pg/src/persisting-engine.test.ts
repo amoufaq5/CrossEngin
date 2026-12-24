@@ -52,9 +52,7 @@ describe("buildPersistentDrRuntime.completeFailover", () => {
       actualRtoSeconds: 300,
     });
     expect(done.status).toBe("succeeded");
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_failover_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_failover_executions"));
     expect(row).toBeDefined();
     expect(row?.params?.[1]).toBe(TENANT);
     expect(row?.params?.[4]).toBe("succeeded");
@@ -68,9 +66,7 @@ describe("buildPersistentDrRuntime.completeFailover", () => {
       actualRpoSeconds: 5000,
       actualRtoSeconds: 5000,
     });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_failover_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_failover_executions"));
     expect(row?.params?.[11]).toBe(true);
     expect(row?.params?.[12]).toBe(true);
   });
@@ -83,9 +79,7 @@ describe("buildPersistentDrRuntime.completeFailover", () => {
       actualRpoSeconds: 30,
       actualRtoSeconds: 300,
     });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_failover_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_failover_executions"));
     expect(row?.params?.[11]).toBe(false);
     expect(row?.params?.[12]).toBe(false);
   });
@@ -98,9 +92,7 @@ describe("buildPersistentDrRuntime.recordFailover", () => {
     const started = inProgressFailover(rt);
     const aborted = rt.runtime.abortFailover(started);
     await rt.recordFailover(aborted);
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_failover_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_failover_executions"));
     expect(row?.params?.[4]).toBe("aborted");
   });
 
@@ -113,9 +105,7 @@ describe("buildPersistentDrRuntime.recordFailover", () => {
       actualRtoSeconds: 300,
     });
     await rt.recordFailover(done, { tenantId: null });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_failover_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_failover_executions"));
     expect(row?.params?.[1]).toBeNull();
   });
 });
@@ -132,9 +122,7 @@ describe("buildPersistentDrRuntime.recordDrillResult", () => {
       measuredRtoSeconds: 200,
     });
     expect(executed.outcome).toBe("passed");
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_drill_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_drill_executions"));
     expect(row).toBeDefined();
     expect(row?.params?.[1]).toBe(TENANT);
     expect(row?.params?.[4]).toBe("passed");
@@ -151,9 +139,7 @@ describe("buildPersistentDrRuntime.recordDrillResult", () => {
       measuredRpoSeconds: 9000,
       measuredRtoSeconds: 9000,
     });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_drill_executions"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_drill_executions"));
     expect(row?.params?.[6]).toBe(true);
   });
 });
@@ -167,9 +153,7 @@ describe("buildPersistentDrRuntime.assess", () => {
     // of them — so `ready: true` here was asserting that defect through the persisting engine.
     expect(report.ready).toBe(false);
     expect(report.unevidencedAxes).toEqual(["drills", "runbooks", "backups", "replication"]);
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_readiness_snapshots"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_readiness_snapshots"));
     expect(row).toBeDefined();
     expect(row?.params?.[1]).toBe(TENANT);
     expect(row?.params?.[2]).toBe(false);
@@ -187,9 +171,7 @@ describe("buildPersistentDrRuntime.assess", () => {
       actualRtoSeconds: 9000,
     });
     await rt.assess({ failovers: [breached] });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_readiness_snapshots"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_readiness_snapshots"));
     expect(row?.params?.[2]).toBe(false);
     expect(row?.params?.[9]).toBe(1);
   });
@@ -198,9 +180,7 @@ describe("buildPersistentDrRuntime.assess", () => {
     const capture: Captured[] = [];
     const rt = build(capture);
     await rt.assess({}, { snapshotId: "drr_fixedaa" });
-    const row = inserts(capture).find((c) =>
-      c.sql.includes("dr_readiness_snapshots"),
-    );
+    const row = inserts(capture).find((c) => c.sql.includes("dr_readiness_snapshots"));
     expect(row?.params?.[0]).toBe("drr_fixedaa");
   });
 });

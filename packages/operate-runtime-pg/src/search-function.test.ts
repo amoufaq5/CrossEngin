@@ -63,7 +63,8 @@ function mockConn(opts: {
       if (opts.createThrows !== undefined) throw new Error(opts.createThrows);
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -134,7 +135,9 @@ describe("searchFunctionCall", () => {
 
 describe("SEARCH_FUNCTION_ANSWERS_TRUSTED", () => {
   it("is total over the state enum", () => {
-    expect(Object.keys(SEARCH_FUNCTION_ANSWERS_TRUSTED).sort()).toEqual([...SEARCH_FUNCTION_STATES].sort());
+    expect(Object.keys(SEARCH_FUNCTION_ANSWERS_TRUSTED).sort()).toEqual(
+      [...SEARCH_FUNCTION_STATES].sort(),
+    );
   });
 
   it("distinguishes not-trusted from nothing-established", () => {
@@ -159,7 +162,9 @@ describe("SEARCH_FUNCTION_ANSWERS_TRUSTED", () => {
 
 describe("SEARCH_FUNCTION_ADMITS_INDEX", () => {
   it("is total over the state enum and frozen", () => {
-    expect(Object.keys(SEARCH_FUNCTION_ADMITS_INDEX).sort()).toEqual([...SEARCH_FUNCTION_STATES].sort());
+    expect(Object.keys(SEARCH_FUNCTION_ADMITS_INDEX).sort()).toEqual(
+      [...SEARCH_FUNCTION_STATES].sort(),
+    );
     expect(Object.isFrozen(SEARCH_FUNCTION_ADMITS_INDEX)).toBe(true);
   });
 
@@ -218,12 +223,15 @@ describe("probeSearchFunction", () => {
   });
 
   it("does NOT normalise whitespace inside the statement, where a real difference could hide", async () => {
-    const { conn } = mockConn({ row: { ...GOOD, prosrc: SEARCH_FUNCTION_BODY.replace("SELECT ", "SELECT  ") } });
+    const { conn } = mockConn({
+      row: { ...GOOD, prosrc: SEARCH_FUNCTION_BODY.replace("SELECT ", "SELECT  ") },
+    });
     expect((await probeSearchFunction(conn)).state).toBe("body_differs");
   });
 
   it("answers body_differs and hands back the live body", async () => {
-    const live = "SELECT translate(public.unaccent('public.unaccent'::regdictionary, $1), 'S', 'Z')";
+    const live =
+      "SELECT translate(public.unaccent('public.unaccent'::regdictionary, $1), 'S', 'Z')";
     const { conn } = mockConn({ row: { ...GOOD, prosrc: live } });
     expect(await probeSearchFunction(conn)).toEqual({ state: "body_differs", detail: live });
   });
@@ -234,7 +242,9 @@ describe("probeSearchFunction", () => {
   });
 
   it("reports the dictionary before the body, because only that one has a CREATE EXTENSION remedy", async () => {
-    const { conn } = mockConn({ row: { prosrc: "SELECT $1", provolatile: "s", dictionary_present: false } });
+    const { conn } = mockConn({
+      row: { prosrc: "SELECT $1", provolatile: "s", dictionary_present: false },
+    });
     expect(await probeSearchFunction(conn)).toEqual({
       state: "dictionary_absent",
       detail: SEARCH_DICTIONARY,
@@ -289,7 +299,10 @@ describe("ensureSearchFunction", () => {
   });
 
   it("reports rather than throwing when the create is refused, and names the driver's reason", async () => {
-    const { conn } = mockConn({ row: undefined, createThrows: "permission denied for schema public" });
+    const { conn } = mockConn({
+      row: undefined,
+      createThrows: "permission denied for schema public",
+    });
     const probe = await ensureSearchFunction(conn);
     expect(probe.state).toBe("absent");
     expect(probe.detail).toContain("permission denied for schema public");
@@ -315,7 +328,8 @@ describe("searchFunctionLine", () => {
 
   it("prints a runnable remedy in every state that is not already working", () => {
     for (const state of STATES) {
-      if (SEARCH_FUNCTION_ANSWERS_TRUSTED[state] === true && state !== "volatility_differs") continue;
+      if (SEARCH_FUNCTION_ANSWERS_TRUSTED[state] === true && state !== "volatility_differs")
+        continue;
       const line = searchFunctionLine({ state, detail: "x" }, "pg-columns");
       // `unreadable` is the one state with nothing to name: the read failed, so the finding is that
       // nothing was established rather than a statement to run (ADR-0334 — a remedy that cannot
@@ -357,10 +371,12 @@ describe("searchFunctionLine", () => {
   });
 
   it("names the refusal when an absent function could not be created", () => {
-    expect(searchFunctionLine({ state: "absent", detail: "permission denied" }, "pg-columns")).toContain(
-      "creating it was refused: permission denied",
+    expect(
+      searchFunctionLine({ state: "absent", detail: "permission denied" }, "pg-columns"),
+    ).toContain("creating it was refused: permission denied");
+    expect(searchFunctionLine({ state: "absent", detail: null }, "pg-columns")).not.toContain(
+      "refused",
     );
-    expect(searchFunctionLine({ state: "absent", detail: null }, "pg-columns")).not.toContain("refused");
   });
 
   it("names the privilege and a remedy the refused role can act on, and only when one was refused", () => {
@@ -369,7 +385,10 @@ describe("searchFunctionLine", () => {
     // `CREATE EXTENSION`s beside it establish no such floor: `IF NOT EXISTS` short-circuits on an
     // already-installed extension before any privilege check, measured as the non-superuser
     // `serving` role, which holds neither CREATE on the database nor CREATE on `public`.
-    const refused = searchFunctionLine({ state: "absent", detail: "permission denied for schema public" }, "pg-columns");
+    const refused = searchFunctionLine(
+      { state: "absent", detail: "permission denied for schema public" },
+      "pg-columns",
+    );
     expect(refused).toContain(`CREATE on schema ${SEARCH_FUNCTION_SCHEMA}`);
     expect(refused).toContain("IF NOT EXISTS short-circuits");
     expect(refused).toContain(CREATE_SEARCH_FUNCTION_SQL);
@@ -420,7 +439,9 @@ describe("searchFunctionLine — what the state reaches", () => {
     // trigram index can be created from it *either*" — there is nothing else broken for it to be
     // additional to. Two sentences in one line disagreeing is the same two-spellings hazard one
     // register down.
-    expect(searchFunctionLine({ state: "volatility_differs", detail: "s" }, "pg-columns")).not.toContain("either");
+    expect(
+      searchFunctionLine({ state: "volatility_differs", detail: "s" }, "pg-columns"),
+    ).not.toContain("either");
     expect(searchFunctionLine({ state: "absent", detail: null }, "pg-columns")).toContain("either");
   });
 
@@ -433,7 +454,11 @@ describe("searchFunctionLine — what the state reaches", () => {
 
   it("adds no clause to a healthy column-store line, so the normal boot says one sentence", () => {
     for (const state of ["created", "matches"] as const) {
-      const line = searchFunctionLine({ state, detail: null }, "pg-columns", { reach: "rls_exempt", table: "public.employee", detail: null });
+      const line = searchFunctionLine({ state, detail: null }, "pg-columns", {
+        reach: "rls_exempt",
+        table: "public.employee",
+        detail: null,
+      });
       expect(line).not.toContain("--store");
       expect(line).toContain("RLS-exempt");
     }
@@ -447,7 +472,11 @@ describe("searchFunctionLine — on --store pg, whose predicate does not call th
     // `rawFoldCall`, no trigram index exists for it, and `pg_trgm` is never created for it.
     for (const state of ["created", "matches"] as const) {
       for (const reach of SEARCH_INDEX_REACHES) {
-        const line = searchFunctionLine({ state, detail: null }, "pg", { reach, table: "meta.operate_entity_records", detail: null });
+        const line = searchFunctionLine({ state, detail: null }, "pg", {
+          reach,
+          table: "meta.operate_entity_records",
+          detail: null,
+        });
         expect(line).not.toContain("trigram index are one expression");
         expect(line).not.toContain("RLS-exempt");
         expect(line).not.toContain("LEAKPROOF");
@@ -458,8 +487,16 @@ describe("searchFunctionLine — on --store pg, whose predicate does not call th
   });
 
   it("differs from the column store's healthy line, so the store argument is not decorative", () => {
-    const pg = searchFunctionLine({ state: "matches", detail: null }, "pg", { reach: "rls_exempt", table: "public.employee", detail: null });
-    const columns = searchFunctionLine({ state: "matches", detail: null }, "pg-columns", { reach: "rls_exempt", table: "public.employee", detail: null });
+    const pg = searchFunctionLine({ state: "matches", detail: null }, "pg", {
+      reach: "rls_exempt",
+      table: "public.employee",
+      detail: null,
+    });
+    const columns = searchFunctionLine({ state: "matches", detail: null }, "pg-columns", {
+      reach: "rls_exempt",
+      table: "public.employee",
+      detail: null,
+    });
     expect(pg).not.toBe(columns);
     expect(columns).toContain("trigram index are one expression");
   });
@@ -475,7 +512,10 @@ describe("searchFunctionLine — on --store pg, whose predicate does not call th
   });
 
   it("says dictionary_absent breaks this store too, because its fold pins the same dictionary", () => {
-    const line = searchFunctionLine({ state: "dictionary_absent", detail: SEARCH_DICTIONARY }, "pg");
+    const line = searchFunctionLine(
+      { state: "dictionary_absent", detail: SEARCH_DICTIONARY },
+      "pg",
+    );
     expect(line).toContain("will answer 500");
     expect(line).toContain("That includes --store pg");
     expect(line).not.toContain("unused by --store pg");
@@ -487,8 +527,13 @@ describe("searchFunctionLine — on --store pg, whose predicate does not call th
     // `NOTICE: extension "unaccent" already exists, skipping`, dictionary still absent, while
     // `ALTER EXTENSION unaccent SET SCHEMA public` restored the fold on the same cluster.
     for (const store of ["pg", "pg-columns"] as const) {
-      const line = searchFunctionLine({ state: "dictionary_absent", detail: SEARCH_DICTIONARY }, store);
-      expect(line).toContain(`CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA ${SEARCH_FUNCTION_SCHEMA};`);
+      const line = searchFunctionLine(
+        { state: "dictionary_absent", detail: SEARCH_DICTIONARY },
+        store,
+      );
+      expect(line).toContain(
+        `CREATE EXTENSION IF NOT EXISTS unaccent SCHEMA ${SEARCH_FUNCTION_SCHEMA};`,
+      );
       expect(line).toContain(`ALTER EXTENSION unaccent SET SCHEMA ${SEARCH_FUNCTION_SCHEMA};`);
     }
   });
@@ -526,7 +571,8 @@ describe("the store map against the SQL each store really issues", () => {
         seen = sql;
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (t: PgConnection) => Promise<T>) => fn(tx)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+        fn(tx)) as PgConnection["transaction"],
       withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
       close: vi.fn() as PgConnection["close"],
     };
@@ -568,9 +614,13 @@ describe("probeSearchIndexReach", () => {
         if (opts.rows === 0) return { rows: [], rowCount: 0 };
         const table = params?.[0] ?? null;
         const confined = table === null ? null : opts.confined === undefined ? true : opts.confined;
-        return { rows: [{ exempt: opts.exempt ?? false, present: confined !== null, confined }], rowCount: 1 };
+        return {
+          rows: [{ exempt: opts.exempt ?? false, present: confined !== null, confined }],
+          rowCount: 1,
+        };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
       close: vi.fn() as PgConnection["close"],
     };
@@ -578,7 +628,9 @@ describe("probeSearchIndexReach", () => {
   }
 
   it("answers rls_exempt for a superuser or BYPASSRLS role, which is conclusive", async () => {
-    expect((await probeSearchIndexReach(roleConn({ exempt: true }).conn, TABLE)).reach).toBe("rls_exempt");
+    expect((await probeSearchIndexReach(roleConn({ exempt: true }).conn, TABLE)).reach).toBe(
+      "rls_exempt",
+    );
   });
 
   it("answers confined when Postgres says RLS applies on the served table — the shipped crossengin_app", async () => {
@@ -590,7 +642,9 @@ describe("probeSearchIndexReach", () => {
   });
 
   it("answers not_confined when Postgres says RLS does not apply there", async () => {
-    expect((await probeSearchIndexReach(roleConn({ confined: false }).conn, TABLE)).reach).toBe("not_confined");
+    expect((await probeSearchIndexReach(roleConn({ confined: false }).conn, TABLE)).reach).toBe(
+      "not_confined",
+    );
   });
 
   it("answers unknown with its reason for an absent table, no table, a missing role row or a failed read", async () => {
@@ -608,19 +662,26 @@ describe("probeSearchIndexReach", () => {
 
   it("refuses a table name that is not a plain schema.table without issuing a statement", async () => {
     const { conn, asked } = roleConn({});
-    expect((await probeSearchIndexReach(conn, "public.employee; DROP TABLE x")).reach).toBe("unknown");
+    expect((await probeSearchIndexReach(conn, "public.employee; DROP TABLE x")).reach).toBe(
+      "unknown",
+    );
     expect(asked).toEqual([]);
   });
 
   it("is total over the reach enum", () => {
-    expect([...SEARCH_INDEX_REACHES].sort()).toEqual(["confined", "not_confined", "rls_exempt", "unknown"]);
+    expect([...SEARCH_INDEX_REACHES].sort()).toEqual([
+      "confined",
+      "not_confined",
+      "rls_exempt",
+      "unknown",
+    ]);
   });
 });
 
 describe("searchReachTable", () => {
-  const manifest = { entities: [{ name: "Employee" }, { name: "Vendor" }] } as unknown as Parameters<
-    typeof searchReachTable
-  >[1];
+  const manifest = {
+    entities: [{ name: "Employee" }, { name: "Vendor" }],
+  } as unknown as Parameters<typeof searchReachTable>[1];
   it("names the document table on --store pg and the first entity table on --store pg-columns", () => {
     expect(searchReachTable("pg", manifest, null)).toBe("meta.operate_entity_records");
     expect(searchReachTable("pg", manifest, "tenant_s")).toBe("tenant_s.operate_entity_records");
@@ -628,7 +689,9 @@ describe("searchReachTable", () => {
     expect(searchReachTable("pg-columns", manifest, "app")).toBe("app.employee");
   });
   it("names nothing for a manifest declaring no entity", () => {
-    expect(searchReachTable("pg-columns", { entities: [] } as unknown as typeof manifest, null)).toBeNull();
+    expect(
+      searchReachTable("pg-columns", { entities: [] } as unknown as typeof manifest, null),
+    ).toBeNull();
   });
 });
 
@@ -675,7 +738,10 @@ describe("the probe row and matcher the fakes share", () => {
 
   it("models a state the probe reads as matches, which is what the fakes mean", async () => {
     const conn = {
-      query: (async () => ({ rows: [SEARCH_FUNCTION_PRESENT_ROW], rowCount: 1 })) as PgConnection["query"],
+      query: (async () => ({
+        rows: [SEARCH_FUNCTION_PRESENT_ROW],
+        rowCount: 1,
+      })) as PgConnection["query"],
       transaction: vi.fn() as PgConnection["transaction"],
       withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
       close: vi.fn() as PgConnection["close"],

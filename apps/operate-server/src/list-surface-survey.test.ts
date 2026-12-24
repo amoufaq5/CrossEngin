@@ -270,7 +270,10 @@ describe("formatListSurfaceReport", () => {
 
   it("says a narrowed search is missed rather than refused", () => {
     const line = formatListSurfaceReport(
-      surveyListSurfaces(manifest({ filterable: false, sortable: false, extraText: true }), "pg-columns"),
+      surveyListSurfaces(
+        manifest({ filterable: false, sortable: false, extraText: true }),
+        "pg-columns",
+      ),
     );
     expect(line).toContain("?q is narrower than declared");
     expect(line).toContain("page.searchNarrowedBy");

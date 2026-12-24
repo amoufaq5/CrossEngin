@@ -4,7 +4,14 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { codeLabel, localizeDigits, placeholders, translate, type Message, type MessageKey } from "./index";
+import {
+  codeLabel,
+  localizeDigits,
+  placeholders,
+  translate,
+  type Message,
+  type MessageKey,
+} from "./index";
 import { scanSource } from "./literal-scan";
 import { AR } from "./messages/ar";
 import { EN, EN_AREAS } from "./messages/en";
@@ -13,7 +20,9 @@ const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const ARABIC_LETTER = /[\u0600-\u06FF]/;
 
 function texts(message: Message): string[] {
-  return typeof message === "string" ? [message] : Object.values(message).filter((v): v is string => typeof v === "string");
+  return typeof message === "string"
+    ? [message]
+    : Object.values(message).filter((v): v is string => typeof v === "string");
 }
 
 function edges(message: Message): [number, number] {
@@ -57,7 +66,8 @@ describe("the two catalogs", () => {
     // Product names, flags, env keys, CSS and paths: a short list, and every member a code.
     expect(unchanged.length).toBeLessThan(40);
     for (const key of unchanged) {
-      for (const t of texts(AR[key])) expect(t, key).not.toMatch(/\b[a-z]{4,} [a-z]{4,} [a-z]{4,}\b/);
+      for (const t of texts(AR[key]))
+        expect(t, key).not.toMatch(/\b[a-z]{4,} [a-z]{4,} [a-z]{4,}\b/);
     }
   });
 
@@ -65,7 +75,9 @@ describe("the two catalogs", () => {
     for (const key of Object.keys(AR) as MessageKey[]) {
       for (const t of texts(AR[key])) {
         if (!ARABIC_LETTER.test(t)) continue;
-        expect(t.replace(/`[^`]*`/g, ""), key).not.toMatch(/\b[A-Za-z]{3,} [A-Za-z]{3,} [A-Za-z]{3,}\b/);
+        expect(t.replace(/`[^`]*`/g, ""), key).not.toMatch(
+          /\b[A-Za-z]{3,} [A-Za-z]{3,} [A-Za-z]{3,}\b/,
+        );
       }
     }
   });
@@ -80,7 +92,9 @@ describe("the two catalogs", () => {
 
 describe("translate", () => {
   it("substitutes params and isolates them in Arabic so a Latin value keeps its direction", () => {
-    expect(translate("en", "entityRecord.showing", { length: 2, total: 9 })).toBe("Showing 2 of 9.");
+    expect(translate("en", "entityRecord.showing", { length: 2, total: 9 })).toBe(
+      "Showing 2 of 9.",
+    );
     const ar = translate("ar", "entityRecord.transitionApplied", { name: "send" });
     expect(ar).toContain("\u2068send\u2069");
   });
@@ -118,7 +132,9 @@ describe("Arabic pages", () => {
   });
 
   it("read the language and digits off the document", async () => {
-    (globalThis as { document?: unknown }).document = { documentElement: { lang: "ar", dataset: { digits: "arab" } } };
+    (globalThis as { document?: unknown }).document = {
+      documentElement: { lang: "ar", dataset: { digits: "arab" } },
+    };
     const { tr, currentDigits, uiIntlTag } = await import("./index");
     expect(tr("common.save")).toBe("حفظ");
     expect(currentDigits()).toBe("arab");
@@ -149,7 +165,13 @@ describe("console sources", () => {
     rel.startsWith("app/api/") ||
     rel.includes(".test.") ||
     rel.startsWith("lib/i18n/") ||
-    ["lib/refusal-catalog.ts", "lib/refusal-catalog-ar.ts", "lib/upstream.ts", "lib/proxy-guard.ts", "lib/oidc.ts"].includes(rel) ||
+    [
+      "lib/refusal-catalog.ts",
+      "lib/refusal-catalog-ar.ts",
+      "lib/upstream.ts",
+      "lib/proxy-guard.ts",
+      "lib/oidc.ts",
+    ].includes(rel) ||
     !/\.(ts|tsx)$/.test(rel);
   const scanned = files.map((f) => relative(ROOT, f)).filter((r) => !skipped(r));
 

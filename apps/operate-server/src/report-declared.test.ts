@@ -121,7 +121,11 @@ describe("declaredReports translates a manifest's own reports (ADR-0598)", () =>
   it("turns a list into a detail report, reads one step through a reference, and splits a between", async () => {
     const r = find(declaredReports(await withReports(REPORTS)), "invoiceList");
     if (!r.runnable) throw new Error(r.detail);
-    expect(r.definition.columns).toEqual([{ field: "invoice_number" }, { field: "account_id", via: "name" }, { field: "total" }]);
+    expect(r.definition.columns).toEqual([
+      { field: "invoice_number" },
+      { field: "account_id", via: "name" },
+      { field: "total" },
+    ]);
     expect(r.definition.filters).toEqual([
       { field: "total", op: "gte", value: "10" },
       { field: "total", op: "lte", value: "1000" },
@@ -142,7 +146,9 @@ describe("declaredReports translates a manifest's own reports (ADR-0598)", () =>
 
   it("lists what the engine cannot compute as not runnable, with the reason, and never approximates it", async () => {
     const all = declaredReports(await withReports(REPORTS));
-    const reasons = Object.fromEntries(all.filter((r) => !r.runnable).map((r) => [r.id, r.runnable ? null : r.reason]));
+    const reasons = Object.fromEntries(
+      all.filter((r) => !r.runnable).map((r) => [r.id, r.runnable ? null : r.reason]),
+    );
     expect(reasons).toEqual({
       weeklyBilling: "bucket_not_runnable",
       pivotByState: "kind_not_runnable",
@@ -154,14 +160,23 @@ describe("declaredReports translates a manifest's own reports (ADR-0598)", () =>
 
   it("refuses a list longer than a report shows rather than cutting it silently", async () => {
     const all = declaredReports(
-      await withReports({ big: { kind: "tabular", entity: "Invoice", columns: ["invoice_number"], limit: 10_000 } }),
+      await withReports({
+        big: { kind: "tabular", entity: "Invoice", columns: ["invoice_number"], limit: 10_000 },
+      }),
     );
     expect(find(all, "big")).toMatchObject({ runnable: false, reason: "limit_not_runnable" });
   });
 
   it("refuses a column beside a grouping that is not one of the groups", async () => {
     const all = declaredReports(
-      await withReports({ mixed: { kind: "tabular", entity: "Invoice", groupBy: ["currency"], columns: ["invoice_number"] } }),
+      await withReports({
+        mixed: {
+          kind: "tabular",
+          entity: "Invoice",
+          groupBy: ["currency"],
+          columns: ["invoice_number"],
+        },
+      }),
     );
     expect(find(all, "mixed")).toMatchObject({ runnable: false, reason: "shape_not_runnable" });
   });
@@ -175,7 +190,9 @@ describe("declaredReportAdmits", () => {
   it("admits every role when no grant is declared, and follows inheritance when one is", async () => {
     const manifest = await withReports(REPORTS);
     const all = declaredReports(manifest);
-    expect(declaredReportAdmits(manifest, find(all, "invoiceList"), new Set(["anyone"]))).toBe(true);
+    expect(declaredReportAdmits(manifest, find(all, "invoiceList"), new Set(["anyone"]))).toBe(
+      true,
+    );
     const granted = find(all, "invoicesByCurrency");
     expect(declaredReportAdmits(manifest, granted, new Set(["erp_accountant"]))).toBe(true);
     expect(declaredReportAdmits(manifest, granted, new Set(["hr_manager"]))).toBe(false);
@@ -200,8 +217,16 @@ async function harness() {
     now: () => NOW,
   });
   const seed = (entity: string, record: Record<string, unknown>) =>
-    store.create(TENANT, entity, { created_at: NOW.toISOString(), updated_at: NOW.toISOString(), ...record });
-  const acme = await seed("Account", { name: "Acme", billing_email: "ap@acme.example", status: "active" });
+    store.create(TENANT, entity, {
+      created_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+      ...record,
+    });
+  const acme = await seed("Account", {
+    name: "Acme",
+    billing_email: "ap@acme.example",
+    status: "active",
+  });
   const invoice = (n: string, currency: string, total: string, state = "sent") =>
     seed("Invoice", {
       account_id: acme.id,
@@ -223,10 +248,18 @@ async function harness() {
 }
 
 async function get(server: OperateHttpServer, url: string, key: string) {
-  const raw: RawHttpRequest = { method: "GET", url, headers: { "x-api-key": key, host: "api.example.com" }, remoteAddress: "203.0.113.1" };
+  const raw: RawHttpRequest = {
+    method: "GET",
+    url,
+    headers: { "x-api-key": key, host: "api.example.com" },
+    remoteAddress: "203.0.113.1",
+  };
   const res = await server.dispatch(raw, null);
   const text = res.body === null ? "" : new TextDecoder().decode(res.body);
-  const json = String(res.headers["content-type"] ?? "").includes("json") && text.length > 0 ? (JSON.parse(text) as Record<string, unknown>) : {};
+  const json =
+    String(res.headers["content-type"] ?? "").includes("json") && text.length > 0
+      ? (JSON.parse(text) as Record<string, unknown>)
+      : {};
   return { status: res.status, text, json };
 }
 
@@ -235,9 +268,18 @@ describe("the declared reports' routes (ADR-0598)", () => {
     const { server } = await harness();
     const res = await get(server, "/v1/report-builder/reports", "key-acct");
     expect(res.status).toBe(200);
-    const declared = res.json["declared"] as { id: string; builtIn: boolean; canEdit: boolean; runnable: boolean; reason?: string }[];
+    const declared = res.json["declared"] as {
+      id: string;
+      builtIn: boolean;
+      canEdit: boolean;
+      runnable: boolean;
+      reason?: string;
+    }[];
     expect(declared.every((d) => d.builtIn && !d.canEdit)).toBe(true);
-    expect(declared.find((d) => d.id === "pivotByState")).toMatchObject({ runnable: false, reason: "kind_not_runnable" });
+    expect(declared.find((d) => d.id === "pivotByState")).toMatchObject({
+      runnable: false,
+      reason: "kind_not_runnable",
+    });
     expect(declared.find((d) => d.id === "invoicesByCurrency")).toMatchObject({ runnable: true });
   });
 
@@ -256,17 +298,25 @@ describe("the declared reports' routes (ADR-0598)", () => {
   it("enforces the report's own grant: a role it does not name sees it nowhere and is told it does not exist", async () => {
     const { server } = await harness();
     // The administrator holds a role the grant names; the HR manager neither holds one nor may list invoices.
-    expect((await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-admin")).status).toBe(200);
+    expect(
+      (await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-admin")).status,
+    ).toBe(200);
     const hr = await get(server, "/v1/report-builder/declared/invoicesByCurrency/run", "key-hr");
     expect([hr.status, hr.json["error"]]).toEqual([404, "report_not_found"]);
     const listed = await get(server, "/v1/report-builder/reports", "key-hr");
-    expect((listed.json["declared"] as { id: string }[]).map((d) => d.id)).not.toContain("invoicesByCurrency");
+    expect((listed.json["declared"] as { id: string }[]).map((d) => d.id)).not.toContain(
+      "invoicesByCurrency",
+    );
   });
 
   it("refuses to run a report it lists as not runnable, naming why", async () => {
     const { server } = await harness();
     const res = await get(server, "/v1/report-builder/declared/medianInvoice/run", "key-acct");
-    expect([res.status, res.json["error"], res.json["reason"]]).toEqual([409, "report_not_runnable", "aggregation_not_runnable"]);
+    expect([res.status, res.json["error"], res.json["reason"]]).toEqual([
+      409,
+      "report_not_runnable",
+      "aggregation_not_runnable",
+    ]);
     const unknown = await get(server, "/v1/report-builder/declared/noSuchReport/run", "key-acct");
     expect([unknown.status, unknown.json["error"]]).toEqual([404, "report_not_found"]);
   });

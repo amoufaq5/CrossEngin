@@ -1,19 +1,11 @@
 import { ERP_CORE_PAYROLL_PERMISSIONS } from "./payroll.js";
 import { ERP_CORE_RECRUITING_PERMISSIONS } from "./recruiting.js";
-import {
-  EntityPermissionsSchema,
-  fieldWriteGrant,
-  type EntityPermissions,
-} from "@crossengin/auth";
+import { EntityPermissionsSchema, fieldWriteGrant, type EntityPermissions } from "@crossengin/auth";
 import { isSensitiveDataClass } from "@crossengin/types/meta-schema";
 import { describe, expect, it } from "vitest";
 
 import { buildErpCorePack } from "./pack.js";
-import {
-  ACCOUNT_PERMISSIONS,
-  ERP_CORE_PERMISSIONS,
-  INVOICE_PERMISSIONS,
-} from "./permissions.js";
+import { ACCOUNT_PERMISSIONS, ERP_CORE_PERMISSIONS, INVOICE_PERMISSIONS } from "./permissions.js";
 import { ERP_EXT_PERMISSIONS } from "./permissions-ext.js";
 
 describe("ACCOUNT_PERMISSIONS", () => {
@@ -40,18 +32,11 @@ describe("ACCOUNT_PERMISSIONS", () => {
 describe("INVOICE_PERMISSIONS", () => {
   it("has transitions for send / mark_paid / mark_overdue / void", () => {
     const t = INVOICE_PERMISSIONS.transitions;
-    expect(Object.keys(t ?? {}).sort()).toEqual([
-      "mark_overdue",
-      "mark_paid",
-      "send",
-      "void",
-    ]);
+    expect(Object.keys(t ?? {}).sort()).toEqual(["mark_overdue", "mark_paid", "send", "void"]);
   });
 
   it("void is admin-only", () => {
-    expect(INVOICE_PERMISSIONS.transitions?.["void"]?.roles).toEqual([
-      "erp_admin",
-    ]);
+    expect(INVOICE_PERMISSIONS.transitions?.["void"]?.roles).toEqual(["erp_admin"]);
   });
 });
 
@@ -172,7 +157,11 @@ describe("sensitive-classified field grants", () => {
     // pre-revaluation standard cost, and ADR-0606 23 payroll fields (salary figures and an
     // employee's payroll facts).
     expect(SENSITIVE.length).toBe(71);
-    expect(SENSITIVE.filter((s) => s.required).map((s) => `${s.entity}.${s.field}`).sort()).toEqual([
+    expect(
+      SENSITIVE.filter((s) => s.required)
+        .map((s) => `${s.entity}.${s.field}`)
+        .sort(),
+    ).toEqual([
       "Account.billing_email",
       "Candidate.family_name",
       "Candidate.given_name",
@@ -199,9 +188,17 @@ describe("sensitive-classified field grants", () => {
       const fp = perms.fields?.[field];
       if (COMPUTED_ONLY_ENTITIES.has(entity)) {
         expect(roles(fp?.read), `${entity}.${field} read`).not.toEqual([]);
-        expect(roles(fp?.update), `${entity}.${field} is written by the calculation alone`).toEqual([]);
-        expect(fp?.create, `${entity}.${field} is written by the calculation alone`).toBeUndefined();
-        expect(perms.create ?? perms.update ?? perms.delete, `${entity} is written by the calculation alone`).toBeUndefined();
+        expect(roles(fp?.update), `${entity}.${field} is written by the calculation alone`).toEqual(
+          [],
+        );
+        expect(
+          fp?.create,
+          `${entity}.${field} is written by the calculation alone`,
+        ).toBeUndefined();
+        expect(
+          perms.create ?? perms.update ?? perms.delete,
+          `${entity} is written by the calculation alone`,
+        ).toBeUndefined();
         continue;
       }
       expect(fp, `${entity}.${field} has no field grant`).toBeDefined();

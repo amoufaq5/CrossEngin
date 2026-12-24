@@ -53,10 +53,24 @@ const ACTION_LABEL: Readonly<Record<AgentStatus, string>> = {
 function TokenNotice({ token, onDone }: { token: string; onDone: () => void }) {
   return (
     <div className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-      <div className="text-sm font-semibold text-amber-900">{tr("adminAgents.copyTokenNowShownOnly")}</div>
-      <p className="mt-1 text-sm text-amber-900">{trn("adminAgents.giveAutomatedWorkerHeaderCannot", { code: <code>{tr("adminAgents.xApiKey")}</code> })}</p>
-      <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-xs text-ink">{token}</code>
-      <button type="button" className="mt-3 text-sm font-medium text-amber-900 underline" onClick={onDone}>{tr("adminAgents.iHaveStored")}</button>
+      <div className="text-sm font-semibold text-amber-900">
+        {tr("adminAgents.copyTokenNowShownOnly")}
+      </div>
+      <p className="mt-1 text-sm text-amber-900">
+        {trn("adminAgents.giveAutomatedWorkerHeaderCannot", {
+          code: <code>{tr("adminAgents.xApiKey")}</code>,
+        })}
+      </p>
+      <code className="mt-3 block break-all rounded-lg bg-white p-3 font-mono text-xs text-ink">
+        {token}
+      </code>
+      <button
+        type="button"
+        className="mt-3 text-sm font-medium text-amber-900 underline"
+        onClick={onDone}
+      >
+        {tr("adminAgents.iHaveStored")}
+      </button>
     </div>
   );
 }
@@ -167,7 +181,11 @@ function NewAgentForm({
               .filter((r) => r !== primaryRole)
               .map((r) => (
                 <label key={r} className="flex items-center gap-1">
-                  <input type="checkbox" checked={secondary.has(r)} onChange={() => setSecondary(toggle(secondary, r))} />
+                  <input
+                    type="checkbox"
+                    checked={secondary.has(r)}
+                    onChange={() => setSecondary(toggle(secondary, r))}
+                  />
                   {r}
                 </label>
               ))}
@@ -178,7 +196,9 @@ function NewAgentForm({
         <div className="font-medium text-ink">{tr("adminAgents.mayDoWithoutPersonS")}</div>
         <p className="text-ink-muted">{tr("adminAgents.readsAlwaysAllowedAnythingYou")}</p>
         {offered.length === 0 ? (
-          <div className="mt-2 text-ink-muted">{tr("adminAgents.chosenRolesCannotCreateUpdate")}</div>
+          <div className="mt-2 text-ink-muted">
+            {tr("adminAgents.chosenRolesCannotCreateUpdate")}
+          </div>
         ) : (
           <div className="mt-2 max-h-64 overflow-auto rounded-lg border border-line">
             <table className="w-full text-sm">
@@ -200,7 +220,9 @@ function NewAgentForm({
                             type="checkbox"
                             aria-label={`${entity.label} ${action}`}
                             checked={writes.has(grantKey(entity.name, action))}
-                            onChange={() => setWrites(toggle(writes, grantKey(entity.name, action)))}
+                            onChange={() =>
+                              setWrites(toggle(writes, grantKey(entity.name, action)))
+                            }
                           />
                         )}
                       </td>
@@ -218,7 +240,9 @@ function NewAgentForm({
         disabled={busy || name.trim() === "" || primaryRole === ""}
         onClick={submit}
         className="mt-4 rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-      >{tr("adminAgents.createAgent")}</button>
+      >
+        {tr("adminAgents.createAgent")}
+      </button>
     </div>
   );
 }
@@ -361,33 +385,48 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
           </label>
         </div>
       </div>
-      <div className="text-xs text-ink-muted">{trn("adminAgents.shortestScheduleEveryMinutesLeave", { min: B.runEveryMinutes.min, min2: B.maxStepsPerRun.min, max: B.maxStepsPerRun.max, v0: schedulerRunning === false && (
-          <span className="text-amber-700">{tr("adminAgents.deploymentDoesNotRunAgents")}</span>
-        ) })}</div>
+      <div className="text-xs text-ink-muted">
+        {trn("adminAgents.shortestScheduleEveryMinutesLeave", {
+          min: B.runEveryMinutes.min,
+          min2: B.maxStepsPerRun.min,
+          max: B.maxStepsPerRun.max,
+          v0: schedulerRunning === false && (
+            <span className="text-amber-700">{tr("adminAgents.deploymentDoesNotRunAgents")}</span>
+          ),
+        })}
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           disabled={busy || invalid}
           onClick={save}
           className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-        >{tr("common.save")}</button>
+        >
+          {tr("common.save")}
+        </button>
         {agent.status === "active" && (
           <button
             type="button"
             disabled={busy || running || t.instructions === null}
             onClick={runNow}
             className="rounded-lg border border-line bg-white px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
-          >{tr("adminAgents.runNow")}</button>
+          >
+            {tr("adminAgents.runNow")}
+          </button>
         )}
         {saved && <span className="text-sm text-emerald-700">{tr("common.saved")}</span>}
         {invalid && (
-          <span className="text-sm text-amber-700">{tr("adminAgents.checkNumbersTheyOutsideLimits")}</span>
+          <span className="text-sm text-amber-700">
+            {tr("adminAgents.checkNumbersTheyOutsideLimits")}
+          </span>
         )}
         {error !== null && <span className="text-sm text-red-600">{error}</span>}
       </div>
       {runs !== null && (
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("adminAgents.recentRuns")}</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("adminAgents.recentRuns")}
+          </div>
           {runs.length === 0 ? (
             <div className="mt-1 text-sm text-ink-muted">{tr("adminAgents.noRunsYet")}</div>
           ) : (
@@ -400,7 +439,19 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
                     >
                       {r.status}
                     </span>
-                    <span className="text-ink-muted">{trn("adminAgents.stepsWrittenSentApproval", { v0: r.trigger === "schedule" ? tr("adminAgents.scheduled") : tr("adminAgents.runNow"), v1: new Date(r.startedAt).toLocaleString(uiIntlTag()), steps: r.steps, writes: r.writes, proposals: r.proposals, v2: r.costUsd.toFixed(4) })}</span>
+                    <span className="text-ink-muted">
+                      {trn("adminAgents.stepsWrittenSentApproval", {
+                        v0:
+                          r.trigger === "schedule"
+                            ? tr("adminAgents.scheduled")
+                            : tr("adminAgents.runNow"),
+                        v1: new Date(r.startedAt).toLocaleString(uiIntlTag()),
+                        steps: r.steps,
+                        writes: r.writes,
+                        proposals: r.proposals,
+                        v2: r.costUsd.toFixed(4),
+                      })}
+                    </span>
                     {r.stopReason !== null && (
                       <span className="text-xs text-ink-faint">({r.stopReason})</span>
                     )}
@@ -408,7 +459,9 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
                       <Link
                         href="/agent-requests"
                         className="text-xs text-brand-700 hover:underline"
-                      >{tr("adminAgents.reviewRequests")}</Link>
+                      >
+                        {tr("adminAgents.reviewRequests")}
+                      </Link>
                     )}
                   </div>
                   {r.summary !== null && <div className="mt-1 text-ink">{r.summary}</div>}
@@ -422,7 +475,15 @@ function TaskPanel({ agent, onChanged }: { agent: Agent; onChanged: () => void }
   );
 }
 
-function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () => void; onToken: (t: string) => void }) {
+function AgentRow({
+  agent,
+  onChanged,
+  onToken,
+}: {
+  agent: Agent;
+  onChanged: () => void;
+  onToken: (t: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [table, setTable] = useState<readonly AgentAutonomyRow[] | null>(null);
@@ -439,82 +500,107 @@ function AgentRow({ agent, onChanged, onToken }: { agent: Agent; onChanged: () =
   const summary = table === null ? null : summariseAutonomy(table);
   return (
     <Fragment>
-    <tr className="border-t border-line align-top">
-      <td className="px-4 py-3">
-        <div className="font-medium text-ink">{agent.name}</div>
-        {agent.description !== null && <div className="text-xs text-ink-muted">{agent.description}</div>}
-        {error !== null && <div className="mt-1 text-xs text-red-600">{error}</div>}
-      </td>
-      <td className="px-4 py-3 text-sm">{[agent.primaryRole, ...agent.secondaryRoles].join(", ")}</td>
-      <td className="px-4 py-3 text-sm">
-        {agent.automaticWrites.length === 0 ? (
-          <span className="text-ink-muted">{tr("adminAgents.noneEveryWriteNeedsPerson")}</span>
-        ) : (
-          agent.automaticWrites.join(", ")
-        )}
-        {summary !== null && (
-          <div className="mt-1 text-xs text-ink-muted">{trn("adminAgents.operationsItsOwnNeedPerson", { automatic: summary.automatic, approval: summary.approval })}</div>
-        )}
-      </td>
-      <td className="px-4 py-3">
-        <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[agent.status]}`}>
-          {agent.status}
-        </span>
-      </td>
-      <td className="space-x-2 rtl:space-x-reverse whitespace-nowrap px-4 py-3 text-end text-sm">
-        {table === null && (
-          <button
-            type="button"
-            className="text-brand-700 hover:underline"
-            onClick={() => {
-              void getAgent(agent.id)
-                .then((r) => setTable(r.autonomy))
-                .catch((e: unknown) => setError(sentence(e)));
-            }}
-          >{tr("adminAgents.whatMayDo")}</button>
-        )}
-        {agent.status !== "revoked" && (
-          <button type="button" className="text-brand-700 hover:underline" onClick={() => setOpen((o) => !o)}>
-            {open ? tr("adminAgents.hideTask") : tr("adminAgents.taskRuns")}
-          </button>
-        )}
-        {AGENT_STATUS_TRANSITIONS[agent.status].map((to) => (
-          <button
-            key={to}
-            type="button"
-            disabled={busy}
-            className={to === "revoked" ? "text-red-600 hover:underline" : "text-brand-700 hover:underline"}
-            onClick={() => {
-              if (to === "revoked" && !window.confirm(tr("adminAgents.revokeCannotUndone", { name: agent.name }))) return;
-              run(setAgentStatus(agent.id, to));
-            }}
+      <tr className="border-t border-line align-top">
+        <td className="px-4 py-3">
+          <div className="font-medium text-ink">{agent.name}</div>
+          {agent.description !== null && (
+            <div className="text-xs text-ink-muted">{agent.description}</div>
+          )}
+          {error !== null && <div className="mt-1 text-xs text-red-600">{error}</div>}
+        </td>
+        <td className="px-4 py-3 text-sm">
+          {[agent.primaryRole, ...agent.secondaryRoles].join(", ")}
+        </td>
+        <td className="px-4 py-3 text-sm">
+          {agent.automaticWrites.length === 0 ? (
+            <span className="text-ink-muted">{tr("adminAgents.noneEveryWriteNeedsPerson")}</span>
+          ) : (
+            agent.automaticWrites.join(", ")
+          )}
+          {summary !== null && (
+            <div className="mt-1 text-xs text-ink-muted">
+              {trn("adminAgents.operationsItsOwnNeedPerson", {
+                automatic: summary.automatic,
+                approval: summary.approval,
+              })}
+            </div>
+          )}
+        </td>
+        <td className="px-4 py-3">
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[agent.status]}`}
           >
-            {ACTION_LABEL[to]}
-          </button>
-        ))}
-        {agent.status !== "revoked" && (
-          <button
-            type="button"
-            disabled={busy}
-            className="text-brand-700 hover:underline"
-            onClick={() =>
-              run(
-                rotateAgentToken(agent.id).then((r) => {
-                  onToken(r.token);
-                }),
-              )
-            }
-          >{tr("adminAgents.newToken")}</button>
-        )}
-      </td>
-    </tr>
-    {open && (
-      <tr className="border-t border-line">
-        <td colSpan={5} className="p-0">
-          <TaskPanel agent={agent} onChanged={onChanged} />
+            {agent.status}
+          </span>
+        </td>
+        <td className="space-x-2 rtl:space-x-reverse whitespace-nowrap px-4 py-3 text-end text-sm">
+          {table === null && (
+            <button
+              type="button"
+              className="text-brand-700 hover:underline"
+              onClick={() => {
+                void getAgent(agent.id)
+                  .then((r) => setTable(r.autonomy))
+                  .catch((e: unknown) => setError(sentence(e)));
+              }}
+            >
+              {tr("adminAgents.whatMayDo")}
+            </button>
+          )}
+          {agent.status !== "revoked" && (
+            <button
+              type="button"
+              className="text-brand-700 hover:underline"
+              onClick={() => setOpen((o) => !o)}
+            >
+              {open ? tr("adminAgents.hideTask") : tr("adminAgents.taskRuns")}
+            </button>
+          )}
+          {AGENT_STATUS_TRANSITIONS[agent.status].map((to) => (
+            <button
+              key={to}
+              type="button"
+              disabled={busy}
+              className={
+                to === "revoked" ? "text-red-600 hover:underline" : "text-brand-700 hover:underline"
+              }
+              onClick={() => {
+                if (
+                  to === "revoked" &&
+                  !window.confirm(tr("adminAgents.revokeCannotUndone", { name: agent.name }))
+                )
+                  return;
+                run(setAgentStatus(agent.id, to));
+              }}
+            >
+              {ACTION_LABEL[to]}
+            </button>
+          ))}
+          {agent.status !== "revoked" && (
+            <button
+              type="button"
+              disabled={busy}
+              className="text-brand-700 hover:underline"
+              onClick={() =>
+                run(
+                  rotateAgentToken(agent.id).then((r) => {
+                    onToken(r.token);
+                  }),
+                )
+              }
+            >
+              {tr("adminAgents.newToken")}
+            </button>
+          )}
         </td>
       </tr>
-    )}
+      {open && (
+        <tr className="border-t border-line">
+          <td colSpan={5} className="p-0">
+            <TaskPanel agent={agent} onChanged={onChanged} />
+          </td>
+        </tr>
+      )}
     </Fragment>
   );
 }
@@ -543,7 +629,9 @@ export default function AgentsPage() {
     <div>
       <Topbar title={tr("common.agents")} subtitle={tr("adminAgents.automatedWorkersEachItsOwn")} />
       <div className="space-y-5 p-6">
-        <p className="max-w-3xl text-sm text-ink-muted">{tr("adminAgents.agentSignsItsOwnToken")}</p>
+        <p className="max-w-3xl text-sm text-ink-muted">
+          {tr("adminAgents.agentSignsItsOwnToken")}
+        </p>
         {token !== null && <TokenNotice token={token} onDone={() => setToken(null)} />}
         {schema !== null && roles.length === 0 && (
           <div className="text-sm text-ink-muted">{tr("adminAgents.youHoldNoRoleWorkspace")}</div>
@@ -574,10 +662,14 @@ export default function AgentsPage() {
               <tbody>
                 {agents.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-ink-muted">{tr("adminAgents.noAgentsYet")}</td>
+                    <td colSpan={5} className="px-4 py-6 text-center text-sm text-ink-muted">
+                      {tr("adminAgents.noAgentsYet")}
+                    </td>
                   </tr>
                 ) : (
-                  agents.map((a) => <AgentRow key={a.id} agent={a} onChanged={load} onToken={setToken} />)
+                  agents.map((a) => (
+                    <AgentRow key={a.id} agent={a} onChanged={load} onToken={setToken} />
+                  ))
                 )}
               </tbody>
             </table>

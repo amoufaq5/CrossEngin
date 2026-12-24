@@ -40,10 +40,12 @@ export function concat(...parts: readonly Uint8Array[]): Uint8Array {
 
 export const sequence = (...items: readonly Der[]): Der => tlv(0x30, concat(...items));
 export const set = (...items: readonly Der[]): Der => tlv(0x31, concat(...items));
-export const contextConstructed = (n: number, ...items: readonly Der[]): Der => tlv(0xa0 | n, concat(...items));
+export const contextConstructed = (n: number, ...items: readonly Der[]): Der =>
+  tlv(0xa0 | n, concat(...items));
 
 export function integer(n: number): Der {
-  if (!Number.isInteger(n) || n < 0 || n > 0x7fffffff) throw new Error("integer out of the range this encoder covers");
+  if (!Number.isInteger(n) || n < 0 || n > 0x7fffffff)
+    throw new Error("integer out of the range this encoder covers");
   const bytes: number[] = [];
   let v = n;
   do {
@@ -56,7 +58,8 @@ export function integer(n: number): Der {
 
 export function oid(dotted: string): Der {
   const parts = dotted.split(".").map((p) => Number(p));
-  if (parts.length < 2 || parts.some((p) => !Number.isInteger(p) || p < 0)) throw new Error(`bad OID ${dotted}`);
+  if (parts.length < 2 || parts.some((p) => !Number.isInteger(p) || p < 0))
+    throw new Error(`bad OID ${dotted}`);
   const bytes: number[] = [40 * (parts[0] ?? 0) + (parts[1] ?? 0)];
   for (const p of parts.slice(2)) {
     const chunk: number[] = [p & 0x7f];
@@ -111,7 +114,10 @@ export function readTlv(buf: Uint8Array, offset = 0): { node: DerNode; next: num
   }
   const end = i + len;
   if (end > buf.length) throw new Error("DER: length past the end");
-  return { node: { tag, content: buf.subarray(i, end), raw: buf.subarray(offset, end) }, next: end };
+  return {
+    node: { tag, content: buf.subarray(i, end), raw: buf.subarray(offset, end) },
+    next: end,
+  };
 }
 
 /** The children of a constructed node. */
@@ -134,6 +140,7 @@ export function children(node: DerNode): DerNode[] {
 export function certificateSignature(certDer: Uint8Array): Uint8Array {
   const top = children(readTlv(certDer).node);
   const sig = top[2];
-  if (top.length !== 3 || sig === undefined || sig.tag !== 0x03) throw new Error("not an X.509 certificate");
+  if (top.length !== 3 || sig === undefined || sig.tag !== 0x03)
+    throw new Error("not an X.509 certificate");
   return sig.content.subarray(1);
 }

@@ -94,17 +94,41 @@ export const ssh2Connect: SftpConnect = (s) =>
     };
     client.on("error", (err: Error & { level?: string }) => {
       if (keyRefused) {
-        fail(new BankFeedError("consent_ended", "sftp_host_key_mismatch", "the SFTP server's host key does not match the pinned fingerprint"));
+        fail(
+          new BankFeedError(
+            "consent_ended",
+            "sftp_host_key_mismatch",
+            "the SFTP server's host key does not match the pinned fingerprint",
+          ),
+        );
       } else if (err.level === "client-authentication") {
-        fail(new BankFeedError("consent_ended", "sftp_authentication_failed", "the SFTP server refused the source's credential"));
+        fail(
+          new BankFeedError(
+            "consent_ended",
+            "sftp_authentication_failed",
+            "the SFTP server refused the source's credential",
+          ),
+        );
       } else {
-        fail(new BankFeedError("retryable", "sftp_unreachable", `the SFTP server could not be reached (${err.name})`));
+        fail(
+          new BankFeedError(
+            "retryable",
+            "sftp_unreachable",
+            `the SFTP server could not be reached (${err.name})`,
+          ),
+        );
       }
     });
     client.on("ready", () => {
       client.sftp((err, sftp) => {
         if (err !== undefined && err !== null) {
-          fail(new BankFeedError("retryable", "sftp_subsystem_refused", "the server did not open an SFTP session"));
+          fail(
+            new BankFeedError(
+              "retryable",
+              "sftp_subsystem_refused",
+              "the server did not open an SFTP session",
+            ),
+          );
           return;
         }
         settled = true;
@@ -127,13 +151,24 @@ export const ssh2Connect: SftpConnect = (s) =>
   });
 
 function sessionOf(client: Client, sftp: SFTPWrapper): SftpSession {
-  const io = (what: string) => (err: unknown) => new BankFeedError("retryable", "sftp_io_failed", `${what} failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`);
+  const io = (what: string) => (err: unknown) =>
+    new BankFeedError(
+      "retryable",
+      "sftp_io_failed",
+      `${what} failed (${err instanceof Error ? err.message.slice(0, 80) : "error"})`,
+    );
   return {
     list: (dir) =>
       new Promise((resolve, reject) => {
         sftp.readdir(dir, (err, list: FileEntry[]) => {
           if (err !== undefined && err !== null) {
-            reject(new BankFeedError("rejected", "sftp_directory_unreadable", "the source's remote directory could not be listed"));
+            reject(
+              new BankFeedError(
+                "rejected",
+                "sftp_directory_unreadable",
+                "the source's remote directory could not be listed",
+              ),
+            );
             return;
           }
           resolve(
@@ -155,7 +190,13 @@ function sessionOf(client: Client, sftp: SFTPWrapper): SftpSession {
           total += chunk.length;
           if (total > maxBytes) {
             stream.destroy();
-            reject(new BankFeedError("rejected", "sftp_file_too_large", "the file grew past the largest statement read"));
+            reject(
+              new BankFeedError(
+                "rejected",
+                "sftp_file_too_large",
+                "the file grew past the largest statement read",
+              ),
+            );
             return;
           }
           chunks.push(chunk);
@@ -165,7 +206,9 @@ function sessionOf(client: Client, sftp: SFTPWrapper): SftpSession {
       }),
     rename: (from, to) =>
       new Promise((resolve, reject) => {
-        sftp.rename(from, to, (err) => (err !== undefined && err !== null ? reject(io("moving the file")(err)) : resolve()));
+        sftp.rename(from, to, (err) =>
+          err !== undefined && err !== null ? reject(io("moving the file")(err)) : resolve(),
+        );
       }),
     mkdir: (dir) =>
       new Promise((resolve) => {
@@ -186,31 +229,46 @@ export interface SftpSourceSettings extends SftpConnectSettings {
 }
 
 /** What a person typed, checked; each refusal names the field and never echoes a credential. */
-export function parseSftpSourceInput(input: Readonly<Record<string, unknown>>, connectionId: string): SftpSourceSettings {
+export function parseSftpSourceInput(
+  input: Readonly<Record<string, unknown>>,
+  connectionId: string,
+): SftpSourceSettings {
   const bad = (field: string, why: string): never => {
     throw new BankFeedError("rejected", "bank_feed_source_invalid", `${field} ${why}`);
   };
   const host = str(input["host"]);
-  if (host === null || host.length > 253 || !/^[A-Za-z0-9.:[\]-]+$/.test(host)) bad("host", "must be a host name or address");
+  if (host === null || host.length > 253 || !/^[A-Za-z0-9.:[\]-]+$/.test(host))
+    bad("host", "must be a host name or address");
   const portRaw = input["port"] ?? 22;
   const port = typeof portRaw === "number" ? portRaw : Number(portRaw);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) bad("port", "must be 1 to 65535");
   const username = str(input["username"]);
-  if (username === null || username.length > 128) bad("username", "is required (at most 128 characters)");
+  if (username === null || username.length > 128)
+    bad("username", "is required (at most 128 characters)");
   const privateKey = str(input["privateKey"]);
   const password = str(input["password"]);
-  if (privateKey === null && password === null) bad("privateKey", "or password is required (a key is preferred)");
-  if (privateKey !== null && (privateKey.length > 16_384 || !privateKey.includes("PRIVATE KEY"))) bad("privateKey", "must be a PEM or OpenSSH private key");
+  if (privateKey === null && password === null)
+    bad("privateKey", "or password is required (a key is preferred)");
+  if (privateKey !== null && (privateKey.length > 16_384 || !privateKey.includes("PRIVATE KEY")))
+    bad("privateKey", "must be a PEM or OpenSSH private key");
   if (password !== null && password.length > 512) bad("password", "is too long");
   const fingerprint = str(input["hostKeyFingerprint"]);
-  if (fingerprint === null) bad("hostKeyFingerprint", "is required: a source is never connected without the server's pinned host key (ssh-keyscan host | ssh-keygen -lf -)");
-  if (!SFTP_FINGERPRINT_RE.test(fingerprint as string)) bad("hostKeyFingerprint", "must be OpenSSH's SHA256:<base64> form");
+  if (fingerprint === null)
+    bad(
+      "hostKeyFingerprint",
+      "is required: a source is never connected without the server's pinned host key (ssh-keyscan host | ssh-keygen -lf -)",
+    );
+  if (!SFTP_FINGERPRINT_RE.test(fingerprint as string))
+    bad("hostKeyFingerprint", "must be OpenSSH's SHA256:<base64> form");
   const remoteDir = str(input["remoteDir"]) ?? ".";
-  if (remoteDir.length > 500 || remoteDir.includes("\u0000") || remoteDir.split("/").includes("..")) bad("remoteDir", "must be a directory path without '..'");
+  if (remoteDir.length > 500 || remoteDir.includes("\u0000") || remoteDir.split("/").includes(".."))
+    bad("remoteDir", "must be a directory path without '..'");
   const filenamePattern = str(input["filenamePattern"]) ?? "*";
-  if (filenamePattern.length > 100 || !/^[A-Za-z0-9._*?-]+$/.test(filenamePattern)) bad("filenamePattern", "may hold letters, digits, '.', '_', '-', '*' and '?'");
+  if (filenamePattern.length > 100 || !/^[A-Za-z0-9._*?-]+$/.test(filenamePattern))
+    bad("filenamePattern", "may hold letters, digits, '.', '_', '-', '*' and '?'");
   const format = str(input["format"]);
-  if (format === null || !(BANK_STATEMENT_FORMATS as readonly string[]).includes(format)) bad("format", `must be one of ${BANK_STATEMENT_FORMATS.join(", ")}`);
+  if (format === null || !(BANK_STATEMENT_FORMATS as readonly string[]).includes(format))
+    bad("format", `must be one of ${BANK_STATEMENT_FORMATS.join(", ")}`);
   const currency = (str(input["currency"]) ?? "").toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) bad("currency", "must be the account's three-letter currency");
   return {
@@ -232,13 +290,21 @@ export function parseSftpSourceInput(input: Readonly<Record<string, unknown>>, c
 function settingsOf(creds: ProviderCredentials): SftpSourceSettings {
   const c = rec(creds);
   const settings = rec(c["settings"]);
-  if (str(settings["host"]) === null) throw new BankFeedError("rejected", "sftp_source_unreadable", "the source's stored settings are unreadable");
+  if (str(settings["host"]) === null)
+    throw new BankFeedError(
+      "rejected",
+      "sftp_source_unreadable",
+      "the source's stored settings are unreadable",
+    );
   return settings as unknown as SftpSourceSettings;
 }
 
 /** A filename glob as an anchored regular expression; only `*` and `?` are special. */
 export function globToRegExp(glob: string): RegExp {
-  const body = glob.replace(/[.+^${}()|[\]\\-]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const body = glob
+    .replace(/[.+^${}()|[\]\\-]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
   return new RegExp(`^${body}$`);
 }
 
@@ -260,7 +326,9 @@ function seenOf(state: string | null): SeenFile[] {
 }
 
 function stateOf(seen: readonly SeenFile[]): string {
-  const kept = [...seen].sort((a, b) => b.m - a.m || a.n.localeCompare(b.n)).slice(0, SFTP_REMEMBERED_FILES);
+  const kept = [...seen]
+    .sort((a, b) => b.m - a.m || a.n.localeCompare(b.n))
+    .slice(0, SFTP_REMEMBERED_FILES);
   return JSON.stringify({ files: kept });
 }
 
@@ -275,10 +343,13 @@ function fileMismatch(parsed: ParsedStatement, account: BankFeedSyncAccount): st
   ) {
     return "the statement names a different account from the one it is linked to";
   }
-  const wrong = [parsed.currency, ...parsed.lines.map((l) => l.currency), ...parsed.balances.map((b) => b.currency)].filter(
-    (x): x is string => x !== null && x.toUpperCase() !== account.currency,
-  );
-  if (wrong.length > 0) return `the account is in ${account.currency} and the statement has lines in ${[...new Set(wrong)].join(", ")}`;
+  const wrong = [
+    parsed.currency,
+    ...parsed.lines.map((l) => l.currency),
+    ...parsed.balances.map((b) => b.currency),
+  ].filter((x): x is string => x !== null && x.toUpperCase() !== account.currency);
+  if (wrong.length > 0)
+    return `the account is in ${account.currency} and the statement has lines in ${[...new Set(wrong)].join(", ")}`;
   return null;
 }
 
@@ -298,7 +369,11 @@ export class SftpProvider implements BankFeedProvider {
 
   start(ctx: BankFeedConnectContext): Promise<BankFeedConnectStart> {
     const settings = parseSftpSourceInput(ctx.input, ctx.connectionId);
-    return Promise.resolve({ credentials: { settings }, lookupHandle: null, action: { kind: "none" } });
+    return Promise.resolve({
+      credentials: { settings },
+      lookupHandle: null,
+      action: { kind: "none" },
+    });
   }
 
   /** Proves the source works before it is kept: the host key matches, the credential is accepted, the directory lists. */
@@ -325,7 +400,11 @@ export class SftpProvider implements BankFeedProvider {
     ]);
   }
 
-  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null): Promise<BankFeedSyncPage> {
+  async sync(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    state: string | null,
+  ): Promise<BankFeedSyncPage> {
     const s = settingsOf(creds.current());
     const seen = seenOf(state);
     const known = new Set(seen.map((f) => `${f.n}\u0000${f.s.toString()}\u0000${f.m.toString()}`));
@@ -335,19 +414,36 @@ export class SftpProvider implements BankFeedProvider {
       const entries = (await session.list(s.remoteDir))
         .filter((e) => e.isFile && pattern.test(e.name))
         .sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
-      const next = entries.find((e) => !known.has(`${e.name}\u0000${e.size.toString()}\u0000${e.mtime.toString()}`));
+      const next = entries.find(
+        (e) => !known.has(`${e.name}\u0000${e.size.toString()}\u0000${e.mtime.toString()}`),
+      );
       if (next === undefined) return { transactions: [], balances: [], state: null, more: false };
       const path = `${s.remoteDir}/${next.name}`;
-      const record = (outcome: "imported" | "refused", detail: string | null): { state: string; files: FeedFileOutcome[] } => ({
-        state: stateOf([...seen.filter((f) => f.n !== next.name), { n: next.name, s: next.size, m: next.mtime, o: outcome }]),
+      const record = (
+        outcome: "imported" | "refused",
+        detail: string | null,
+      ): { state: string; files: FeedFileOutcome[] } => ({
+        state: stateOf([
+          ...seen.filter((f) => f.n !== next.name),
+          { n: next.name, s: next.size, m: next.mtime, o: outcome },
+        ]),
         files: [{ name: next.name, size: next.size, mtime: next.mtime, outcome, detail }],
       });
-      const refuse = (detail: string): BankFeedSyncPage => ({ transactions: [], balances: [], more: true, ...record("refused", detail) });
-      if (next.size > BANK_STATEMENT_MAX_BYTES) return refuse(`the file is larger than ${BANK_STATEMENT_MAX_BYTES.toString()} bytes`);
+      const refuse = (detail: string): BankFeedSyncPage => ({
+        transactions: [],
+        balances: [],
+        more: true,
+        ...record("refused", detail),
+      });
+      if (next.size > BANK_STATEMENT_MAX_BYTES)
+        return refuse(`the file is larger than ${BANK_STATEMENT_MAX_BYTES.toString()} bytes`);
       const bytes = await session.read(path, BANK_STATEMENT_MAX_BYTES);
       let parsed: ParsedStatement;
       try {
-        parsed = parseBankStatement(s.format, new TextDecoder("utf-8", { fatal: false }).decode(bytes));
+        parsed = parseBankStatement(
+          s.format,
+          new TextDecoder("utf-8", { fatal: false }).decode(bytes),
+        );
       } catch (err) {
         if (err instanceof BankStatementUnreadable) return refuse(err.message.slice(0, 280));
         throw err;

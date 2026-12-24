@@ -82,7 +82,11 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
     const filtered =
       needle === ""
         ? all
-        : all.filter((e) => e.label.toLowerCase().includes(needle) || (e.moduleLabel ?? e.module).toLowerCase().includes(needle));
+        : all.filter(
+            (e) =>
+              e.label.toLowerCase().includes(needle) ||
+              (e.moduleLabel ?? e.module).toLowerCase().includes(needle),
+          );
     return groupByModule(filtered);
   }, [schema, q]);
 
@@ -93,7 +97,8 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
   // `viewerRoleList === undefined ||` arm was labelled "no viewer (dev) → show", but
   // `roles === undefined` is exactly the unauthenticated state — so the one browser holding no
   // session at all was the one shown the finance navigation. Absent roles hide.
-  const showReports = viewerRoleList !== undefined && viewerRoleList.some((r) => FINANCE_ROLES.includes(r));
+  const showReports =
+    viewerRoleList !== undefined && viewerRoleList.some((r) => FINANCE_ROLES.includes(r));
   const hasWht = entityByName(schema, "WhtCertificate") !== undefined;
   const inboxEnabled = featureEnabled(schema, "approvals_inbox", true);
   const { items: inboxItems } = useInbox(inboxEnabled ? schema : null);
@@ -184,10 +189,14 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
   }, []);
 
   return (
-    <aside className={`${open ? "fixed inset-y-0 start-0 top-14 z-40 flex bg-white shadow-xl" : "hidden"} h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-e border-line md:sticky md:top-14 md:z-auto md:flex md:bg-white/60 md:shadow-none md:backdrop-blur`}>
+    <aside
+      className={`${open ? "fixed inset-y-0 start-0 top-14 z-40 flex bg-white shadow-xl" : "hidden"} h-[calc(100vh-3.5rem)] w-64 shrink-0 flex-col border-e border-line md:sticky md:top-14 md:z-auto md:flex md:bg-white/60 md:shadow-none md:backdrop-blur`}
+    >
       {primaryRole ? (
         <div className="px-5 pt-4 pb-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("common.signed")}</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("common.signed")}
+          </div>
           {/*
             The person when the server resolves one, else the role — which is what this showed
             before `UiViewer` carried an identity, and is still the right answer for a machine
@@ -210,7 +219,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
             <Link
               href="/account/notifications"
               className={`mt-1 block text-[11px] font-medium transition ${
-                pathname === "/account/notifications" ? "text-brand-700" : "text-ink-faint hover:text-brand-700"
+                pathname === "/account/notifications"
+                  ? "text-brand-700"
+                  : "text-ink-faint hover:text-brand-700"
               }`}
             >
               {tr("sidebar.notificationSettings")}
@@ -218,27 +229,39 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
           )}
         </div>
       ) : (
-        <div className="px-5 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("sidebar.navigation")}</div>
+        <div className="px-5 pt-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+          {tr("sidebar.navigation")}
+        </div>
       )}
 
       <div className="px-3 pt-2 pb-2">
         <Link
           href="/"
           className={`mb-1 block rounded-lg px-3 py-2 text-sm font-semibold transition ${
-            pathname === "/" ? "border-s-2 border-brand bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+            pathname === "/"
+              ? "border-s-2 border-brand bg-brand-50 text-brand-700"
+              : "text-ink-muted hover:bg-surface-soft hover:text-ink"
           }`}
-        >{tr("common.dashboard")}</Link>
+        >
+          {tr("common.dashboard")}
+        </Link>
         {inboxEnabled && (
           <Link
             href="/inbox"
             className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
-              pathname === "/inbox" ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+              pathname === "/inbox"
+                ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{trn("sidebar.myInbox", { v0: inboxCount > 0 && (
-              <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
-                {formatCount(inboxCount)}
-              </span>
-            ) })}</Link>
+          >
+            {trn("sidebar.myInbox", {
+              v0: inboxCount > 0 && (
+                <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+                  {formatCount(inboxCount)}
+                </span>
+              ),
+            })}
+          </Link>
         )}
         {/* Not behind `inboxEnabled`: that flag gates the APPROVALS inbox, which is entity records
             awaiting a workflow transition — a different subject that shares no code and no table
@@ -251,11 +274,15 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
               : "text-ink-muted hover:bg-surface-soft hover:text-ink"
           }`}
-        >{trn("sidebar.notifications", { v0: unreadCount > 0 && (
-            <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
-              {formatCount(unreadCount)}
-            </span>
-          ) })}</Link>
+        >
+          {trn("sidebar.notifications", {
+            v0: unreadCount > 0 && (
+              <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+                {formatCount(unreadCount)}
+              </span>
+            ),
+          })}
+        </Link>
         {agentRequests !== null && (
           <Link
             href="/agent-requests"
@@ -264,17 +291,23 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{trn("sidebar.agentRequests", { v0: agentRequests > 0 && (
-              <span className="ms-auto rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">
-                {formatCount(agentRequests)}
-              </span>
-            ) })}</Link>
+          >
+            {trn("sidebar.agentRequests", {
+              v0: agentRequests > 0 && (
+                <span className="ms-auto rounded-full bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white">
+                  {formatCount(agentRequests)}
+                </span>
+              ),
+            })}
+          </Link>
         )}
         <ChatNavLink pathname={pathname} />
         {/* Bank statements (ADR-0504): offered when this workspace's manifest has statement lines
             and the viewer may list them. */}
         {schema !== null &&
-          schema.entities.some((e) => e.name === "BankStatementLine" && canAccess(schema, e, "list")) && (
+          schema.entities.some(
+            (e) => e.name === "BankStatementLine" && canAccess(schema, e, "list"),
+          ) && (
             <Link
               href="/bank"
               className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
@@ -282,7 +315,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >{tr("common.bankStatements")}</Link>
+            >
+              {tr("common.bankStatements")}
+            </Link>
           )}
         {/* Sales forecast (ADR-0565): offered when the viewer may list opportunities; the page says
             so when their role may not see the amounts it is built from. */}
@@ -295,7 +330,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >{tr("crm.salesForecast")}</Link>
+            >
+              {tr("crm.salesForecast")}
+            </Link>
           )}
         {/* Recruiting (ADR-0564): offered when this workspace has job openings and the viewer may list them. */}
         {schema !== null &&
@@ -307,7 +344,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >{tr("recruiting.navLabel")}</Link>
+            >
+              {tr("recruiting.navLabel")}
+            </Link>
           )}
         {/* Payroll (ADR-0606): offered when the viewer may list payroll runs. */}
         {schema !== null &&
@@ -319,7 +358,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >{tr("payroll.navLabel")}</Link>
+            >
+              {tr("payroll.navLabel")}
+            </Link>
           )}
         {/* Pharma distribution (ADR-0533): offered when this workspace holds the pharma pack's
             batches and the viewer may list them. */}
@@ -376,7 +417,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("common.import")}</Link>
+          >
+            {tr("common.import")}
+          </Link>
         )}
         <input
           value={q}
@@ -392,12 +435,16 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
           return (
             <div key={group.module} className="mt-3">
               <button
-                onClick={() => setCollapsed((c) => ({ ...c, [group.module]: !(c[group.module] !== true) }))}
+                onClick={() =>
+                  setCollapsed((c) => ({ ...c, [group.module]: !(c[group.module] !== true) }))
+                }
                 className="flex w-full items-center gap-1.5 px-2 py-1 text-start text-[11px] font-semibold uppercase tracking-wider text-ink-faint hover:text-ink-muted"
               >
                 <span className={`transition ${open ? "rotate-90" : ""}`}>›</span>
                 <span>{group.label}</span>
-                <span className="ms-auto text-ink-faint/70">{formatCount(group.entities.length)}</span>
+                <span className="ms-auto text-ink-faint/70">
+                  {formatCount(group.entities.length)}
+                </span>
               </button>
               {open &&
                 group.entities.map((e) => {
@@ -423,7 +470,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
 
         {(showReports || viewerRoleList !== undefined) && (
           <div className="mt-5 border-t border-line pt-3">
-            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("sidebar.reports")}</div>
+            <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+              {tr("sidebar.reports")}
+            </div>
             {/* The report builder (ADR-0578) is for anyone signed in: a report runs under the reader's
                 own grants, so the link widens nothing. The finance reports below stay finance's. */}
             <Link
@@ -433,50 +482,64 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                   ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                   : "text-ink-muted hover:bg-surface-soft hover:text-ink"
               }`}
-            >{tr("reportBuilder.navLink")}</Link>
-            {showReports && (<>
-            <Link
-              href="/reports/aging"
-              className={`block rounded-lg px-3 py-1.5 text-sm transition ${
-                pathname === "/reports/aging"
-                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
-                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
-              }`}
-            >{tr("common.aging")}</Link>
-            <Link
-              href="/reports/period-close"
-              className={`block rounded-lg px-3 py-1.5 text-sm transition ${
-                pathname === "/reports/period-close"
-                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
-                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
-              }`}
-            >{tr("common.periodClose")}</Link>
-            {/* Shown to the finance roles beside the reports; the scan itself reads through the viewer's
+            >
+              {tr("reportBuilder.navLink")}
+            </Link>
+            {showReports && (
+              <>
+                <Link
+                  href="/reports/aging"
+                  className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                    pathname === "/reports/aging"
+                      ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                      : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+                  }`}
+                >
+                  {tr("common.aging")}
+                </Link>
+                <Link
+                  href="/reports/period-close"
+                  className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                    pathname === "/reports/period-close"
+                      ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                      : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+                  }`}
+                >
+                  {tr("common.periodClose")}
+                </Link>
+                {/* Shown to the finance roles beside the reports; the scan itself reads through the viewer's
                 own grants, and a role the deployment did not grant it is told so on the page. */}
-            <Link
-              href="/review"
-              className={`block rounded-lg px-3 py-1.5 text-sm transition ${
-                pathname === "/review"
-                  ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
-                  : "text-ink-muted hover:bg-surface-soft hover:text-ink"
-              }`}
-            >{tr("common.unusualEntries")}</Link>
-            {hasWht && (
-              <Link
-                href="/reports/wht"
-                className={`block rounded-lg px-3 py-1.5 text-sm transition ${
-                  pathname === "/reports/wht"
-                    ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
-                    : "text-ink-muted hover:bg-surface-soft hover:text-ink"
-                }`}
-              >{tr("sidebar.withholdingTax")}</Link>
+                <Link
+                  href="/review"
+                  className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                    pathname === "/review"
+                      ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                      : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+                  }`}
+                >
+                  {tr("common.unusualEntries")}
+                </Link>
+                {hasWht && (
+                  <Link
+                    href="/reports/wht"
+                    className={`block rounded-lg px-3 py-1.5 text-sm transition ${
+                      pathname === "/reports/wht"
+                        ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+                        : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+                    }`}
+                  >
+                    {tr("sidebar.withholdingTax")}
+                  </Link>
+                )}
+              </>
             )}
-            </>)}
           </div>
         )}
 
         <div className="mt-5 border-t border-line pt-3">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("sidebar.administration")}</div>
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+            {tr("sidebar.administration")}
+          </div>
           <Link
             href="/admin/settings"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -484,7 +547,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("sidebar.settings")}</Link>
+          >
+            {tr("sidebar.settings")}
+          </Link>
           <Link
             href="/admin/billing"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -492,7 +557,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("sidebar.billing")}</Link>
+          >
+            {tr("sidebar.billing")}
+          </Link>
           <Link
             href="/admin/agents"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -500,7 +567,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("common.agents")}</Link>
+          >
+            {tr("common.agents")}
+          </Link>
           <Link
             href="/admin/integrations"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -508,7 +577,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("integrations.title")}</Link>
+          >
+            {tr("integrations.title")}
+          </Link>
           <Link
             href="/admin/message-sender"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -516,7 +587,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("adminMessageSender.title")}</Link>
+          >
+            {tr("adminMessageSender.title")}
+          </Link>
           <Link
             href="/admin/scim"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -524,7 +597,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("adminScim.title")}</Link>
+          >
+            {tr("adminScim.title")}
+          </Link>
           <Link
             href="/admin/saml"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -532,7 +607,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("adminSaml.title")}</Link>
+          >
+            {tr("adminSaml.title")}
+          </Link>
           <Link
             href="/admin/subject-access"
             className={`block rounded-lg px-3 py-1.5 text-sm transition ${
@@ -540,7 +617,9 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("subjectAccess.nav")}</Link>
+          >
+            {tr("subjectAccess.nav")}
+          </Link>
           {/* No badge here any more. /setup renders review decisions and digests — its own
               content — and a count of every unread in-app notice was never a count of those. */}
           <Link
@@ -550,12 +629,18 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
                 ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
                 : "text-ink-muted hover:bg-surface-soft hover:text-ink"
             }`}
-          >{tr("common.aiStudio")}</Link>
+          >
+            {tr("common.aiStudio")}
+          </Link>
         </div>
 
         <div className="mt-5 border-t border-line pt-3">
-          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">{tr("common.platform2")}</div>
-          {PLATFORM_LINKS.filter((link) => link.href !== DELETION_REQUESTS_HREF || deletionRequestsShown).map((link) => (
+          <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-faint">
+            {tr("common.platform2")}
+          </div>
+          {PLATFORM_LINKS.filter(
+            (link) => link.href !== DELETION_REQUESTS_HREF || deletionRequestsShown,
+          ).map((link) => (
             <Link
               key={link.href}
               href={link.href}
@@ -566,11 +651,13 @@ export function Sidebar({ open = false }: { open?: boolean } = {}) {
               }`}
             >
               {link.label}
-              {link.href === ACCESS_REQUESTS_HREF && pendingRequests !== null && pendingRequests > 0 && (
-                <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
-                  {pendingRequests}
-                </span>
-              )}
+              {link.href === ACCESS_REQUESTS_HREF &&
+                pendingRequests !== null &&
+                pendingRequests > 0 && (
+                  <span className="ms-auto rounded-full bg-ink px-2 py-0.5 text-[11px] font-semibold text-white">
+                    {pendingRequests}
+                  </span>
+                )}
             </Link>
           ))}
         </div>

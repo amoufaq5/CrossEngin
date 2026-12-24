@@ -3,7 +3,11 @@ import type { SubjectAccessSection } from "@crossengin/operate-runtime";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
-import { APPLICANT_NOTICE_TEMPLATES, decisionCorrelation, interviewCorrelation } from "./applicant-notices.js";
+import {
+  APPLICANT_NOTICE_TEMPLATES,
+  decisionCorrelation,
+  interviewCorrelation,
+} from "./applicant-notices.js";
 import {
   buildSubjectAccessSupplements,
   ownRecordIds,
@@ -19,7 +23,11 @@ import {
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const AUTHOR = "22222222-2222-4222-8222-222222222222";
 
-function section(entity: string, relation: SubjectAccessSection["relation"], ids: readonly string[]): SubjectAccessSection {
+function section(
+  entity: string,
+  relation: SubjectAccessSection["relation"],
+  ids: readonly string[],
+): SubjectAccessSection {
   return {
     entity,
     relation,
@@ -38,7 +46,12 @@ const SECTIONS: readonly SubjectAccessSection[] = [
   section("Employee", "references", ["emp_9"]),
 ];
 
-function dispatch(id: string, templateId: string, correlationId: string, extra: Partial<ApplicantDispatch> = {}): ApplicantDispatch {
+function dispatch(
+  id: string,
+  templateId: string,
+  correlationId: string,
+  extra: Partial<ApplicantDispatch> = {},
+): ApplicantDispatch {
   return {
     id,
     dispatchId: `disp_${id}`,
@@ -66,15 +79,25 @@ function reads(input: {
   return {
     applicantDispatches: async (_t, candidateIds, limit) => {
       input.calls?.push(`dispatches:${candidateIds.join(",")}`);
-      return ok((input.dispatches ?? []).filter((d) => candidateIds.includes(d.candidateId)).slice(0, limit));
+      return ok(
+        (input.dispatches ?? [])
+          .filter((d) => candidateIds.includes(d.candidateId))
+          .slice(0, limit),
+      );
     },
-    deliveryAttempts: async (_t, ids) => ok((input.attempts ?? []).filter((a) => ids.includes(a.dispatchId))),
+    deliveryAttempts: async (_t, ids) =>
+      ok((input.attempts ?? []).filter((a) => ids.includes(a.dispatchId))),
     discussionChannels: async (_t, entity, ids) => {
       input.calls?.push(`channels:${entity}:${ids.join(",")}`);
-      return ok((input.channels ?? []).filter((c) => c.recordEntity === entity && ids.includes(c.recordId)));
+      return ok(
+        (input.channels ?? []).filter((c) => c.recordEntity === entity && ids.includes(c.recordId)),
+      );
     },
     discussionMessages: async (_t, ids, limit) =>
-      ok((input.messages ?? []).filter((m) => ids.includes(m.channelId)).slice(0, limit), input.unreadableMessages ?? 0),
+      ok(
+        (input.messages ?? []).filter((m) => ids.includes(m.channelId)).slice(0, limit),
+        input.unreadableMessages ?? 0,
+      ),
   };
 }
 
@@ -82,7 +105,11 @@ const RENDER = { companyName: async () => "Acme Trading", timeZone: async () => 
 
 describe("the subject's own records", () => {
   it("are the subject and owned sections, never a reference", () => {
-    expect(Object.fromEntries(ownRecordIds(SECTIONS))).toEqual({ Candidate: ["cand_1"], JobApplication: ["app_1"], Interview: ["int_1"] });
+    expect(Object.fromEntries(ownRecordIds(SECTIONS))).toEqual({
+      Candidate: ["cand_1"],
+      JobApplication: ["app_1"],
+      Interview: ["int_1"],
+    });
   });
 
   it("reach an applicant's applications and interviews on ERP Core, as owned edges (ADR-0573)", () => {
@@ -102,19 +129,43 @@ describe("applicant messages", () => {
           dispatch(
             "d1",
             APPLICANT_NOTICE_TEMPLATES.interview,
-            interviewCorrelation({ interviewId: "int_1", stage: "invited", mode: "video", at: "2026-12-24T10:00:00.000Z", openingTitle: "Clerk" }),
+            interviewCorrelation({
+              interviewId: "int_1",
+              stage: "invited",
+              mode: "video",
+              at: "2026-12-24T10:00:00.000Z",
+              openingTitle: "Clerk",
+            }),
           ),
           dispatch(
             "d2",
             APPLICANT_NOTICE_TEMPLATES.decision,
-            decisionCorrelation({ applicationId: "app_1", decision: "not_selected", keptUntil: null, openingTitle: "Clerk", interviewsCancelled: 1 }),
+            decisionCorrelation({
+              applicationId: "app_1",
+              decision: "not_selected",
+              keptUntil: null,
+              openingTitle: "Clerk",
+              interviewsCancelled: 1,
+            }),
             { status: "failed" },
           ),
         ],
         attempts: [
-          { dispatchId: "d1", attemptNumber: 1, outcome: "delivered", errorCode: null, sentAt: "2026-12-21T09:00:04.000Z" },
+          {
+            dispatchId: "d1",
+            attemptNumber: 1,
+            outcome: "delivered",
+            errorCode: null,
+            sentAt: "2026-12-21T09:00:04.000Z",
+          },
           { dispatchId: "d2", attemptNumber: 1, outcome: "failed", errorCode: "x", sentAt: null },
-          { dispatchId: "d2", attemptNumber: 2, outcome: "dropped", errorCode: "applicant_anonymised", sentAt: null },
+          {
+            dispatchId: "d2",
+            attemptNumber: 2,
+            outcome: "dropped",
+            errorCode: "applicant_anonymised",
+            sentAt: null,
+          },
         ],
       }),
       render: RENDER,
@@ -123,8 +174,16 @@ describe("applicant messages", () => {
     const out = await source({ tenantId: TENANT, sections: SECTIONS });
     expect(out).toHaveLength(1);
     const [messages] = out;
-    expect(messages).toMatchObject({ kind: "applicant_messages", complete: true, containsOtherDataSubjects: false });
-    expect(messages?.items[0]).toMatchObject({ message: "interview", subject: "Interview invitation: Clerk", candidateId: "cand_1" });
+    expect(messages).toMatchObject({
+      kind: "applicant_messages",
+      complete: true,
+      containsOtherDataSubjects: false,
+    });
+    expect(messages?.items[0]).toMatchObject({
+      message: "interview",
+      subject: "Interview invitation: Clerk",
+      candidateId: "cand_1",
+    });
     expect(String(messages?.items[0]?.["body"])).toContain("(Asia/Dubai)");
     expect(messages?.items[1]).toMatchObject({
       message: "decision",
@@ -138,11 +197,19 @@ describe("applicant messages", () => {
 
   it("is absent without a candidate, and incomplete for an id it cannot read", async () => {
     const calls: string[] = [];
-    const none = buildSubjectAccessSupplements({ reads: reads({ calls }), render: RENDER, chat: false });
-    expect(await none({ tenantId: TENANT, sections: [section("Employee", "subject", ["emp_1"])] })).toEqual([]);
+    const none = buildSubjectAccessSupplements({
+      reads: reads({ calls }),
+      render: RENDER,
+      chat: false,
+    });
+    expect(
+      await none({ tenantId: TENANT, sections: [section("Employee", "subject", ["emp_1"])] }),
+    ).toEqual([]);
     expect(calls).toEqual([]);
     const unreadable = buildSubjectAccessSupplements({
-      reads: reads({ dispatches: [dispatch("d1", APPLICANT_NOTICE_TEMPLATES.decision, "garbage")] }),
+      reads: reads({
+        dispatches: [dispatch("d1", APPLICANT_NOTICE_TEMPLATES.decision, "garbage")],
+      }),
       render: RENDER,
       chat: false,
     });
@@ -153,9 +220,22 @@ describe("applicant messages", () => {
 
   it("stops at its cap and says so", async () => {
     const many = Array.from({ length: SUBJECT_ACCESS_SUPPLEMENT_ITEM_CAP + 5 }, (_, i) =>
-      dispatch(`d${i.toString()}`, APPLICANT_NOTICE_TEMPLATES.decision, decisionCorrelation({ applicationId: "app_1", decision: "offer", keptUntil: null, openingTitle: null })),
+      dispatch(
+        `d${i.toString()}`,
+        APPLICANT_NOTICE_TEMPLATES.decision,
+        decisionCorrelation({
+          applicationId: "app_1",
+          decision: "offer",
+          keptUntil: null,
+          openingTitle: null,
+        }),
+      ),
     );
-    const [m] = await buildSubjectAccessSupplements({ reads: reads({ dispatches: many }), render: RENDER, chat: false })({
+    const [m] = await buildSubjectAccessSupplements({
+      reads: reads({ dispatches: many }),
+      render: RENDER,
+      chat: false,
+    })({
       tenantId: TENANT,
       sections: SECTIONS,
     });
@@ -170,21 +250,58 @@ describe("record discussions", () => {
     { id: "ch_9", recordEntity: "Employee", recordId: "emp_9" },
   ];
   const messages: DiscussionMessage[] = [
-    { id: "m1", channelId: "ch_1", authorId: AUTHOR, body: "Strong portfolio", threadParentId: null, editedAt: null, deletedAt: null, createdAt: "2026-12-20T10:00:00.000Z" },
-    { id: "m2", channelId: "ch_1", authorId: AUTHOR, body: null, threadParentId: "m1", editedAt: null, deletedAt: "2026-12-20T11:00:00.000Z", createdAt: "2026-12-20T10:30:00.000Z" },
-    { id: "m9", channelId: "ch_9", authorId: AUTHOR, body: "about someone else", threadParentId: null, editedAt: null, deletedAt: null, createdAt: "2026-12-20T10:00:00.000Z" },
+    {
+      id: "m1",
+      channelId: "ch_1",
+      authorId: AUTHOR,
+      body: "Strong portfolio",
+      threadParentId: null,
+      editedAt: null,
+      deletedAt: null,
+      createdAt: "2026-12-20T10:00:00.000Z",
+    },
+    {
+      id: "m2",
+      channelId: "ch_1",
+      authorId: AUTHOR,
+      body: null,
+      threadParentId: "m1",
+      editedAt: null,
+      deletedAt: "2026-12-20T11:00:00.000Z",
+      createdAt: "2026-12-20T10:30:00.000Z",
+    },
+    {
+      id: "m9",
+      channelId: "ch_9",
+      authorId: AUTHOR,
+      body: "about someone else",
+      threadParentId: null,
+      editedAt: null,
+      deletedAt: null,
+      createdAt: "2026-12-20T10:00:00.000Z",
+    },
   ];
 
   it("carries what staff wrote on the subject's own records, flagged as others' data too", async () => {
     const calls: string[] = [];
-    const out = await buildSubjectAccessSupplements({ reads: reads({ channels, messages, calls }), render: RENDER, chat: true })({
+    const out = await buildSubjectAccessSupplements({
+      reads: reads({ channels, messages, calls }),
+      render: RENDER,
+      chat: true,
+    })({
       tenantId: TENANT,
       sections: SECTIONS,
     });
     const discussions = out.find((s) => s.kind === "record_discussions");
     expect(discussions).toMatchObject({ complete: true, containsOtherDataSubjects: true });
     expect(discussions?.items).toEqual([
-      expect.objectContaining({ recordEntity: "JobApplication", recordId: "app_1", messageId: "m1", authorUserId: AUTHOR, body: "Strong portfolio" }),
+      expect.objectContaining({
+        recordEntity: "JobApplication",
+        recordId: "app_1",
+        messageId: "m1",
+        authorUserId: AUTHOR,
+        body: "Strong portfolio",
+      }),
       expect.objectContaining({ messageId: "m2", deleted: true, body: null, inReplyTo: "m1" }),
     ]);
     expect(JSON.stringify(out)).not.toContain("about someone else");
@@ -193,7 +310,11 @@ describe("record discussions", () => {
 
   it("is not read where team chat is not mounted, and is incomplete over an unreadable row", async () => {
     const calls: string[] = [];
-    await buildSubjectAccessSupplements({ reads: reads({ channels, messages, calls }), render: RENDER, chat: false })({
+    await buildSubjectAccessSupplements({
+      reads: reads({ channels, messages, calls }),
+      render: RENDER,
+      chat: false,
+    })({
       tenantId: TENANT,
       sections: SECTIONS,
     });

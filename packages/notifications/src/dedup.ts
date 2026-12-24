@@ -18,9 +18,7 @@ const canonicalJson = (value: unknown): string => {
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries
-    .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
-    .join(",")}}`;
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 };
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -66,9 +64,7 @@ export interface DispatchDedupInput {
  *   by two schedulers is one notice.
  * - `id`, `status` and the counters — identity and progress, not content.
  */
-export const canonicalDispatchDedupPayload = (
-  input: DispatchDedupInput,
-): string =>
+export const canonicalDispatchDedupPayload = (input: DispatchDedupInput): string =>
   canonicalJson({
     audience: input.audience,
     category: input.category,
@@ -79,9 +75,7 @@ export const canonicalDispatchDedupPayload = (
     variablesSha256: input.variablesSha256,
   });
 
-export const dispatchDedupInputFrom = (
-  dispatch: NotificationDispatch,
-): DispatchDedupInput => ({
+export const dispatchDedupInputFrom = (dispatch: NotificationDispatch): DispatchDedupInput => ({
   tenantId: dispatch.tenantId,
   templateId: dispatch.templateId,
   locale: dispatch.locale,
@@ -95,17 +89,12 @@ const checkedDigest = (digest: string, what: string): string => {
   if (!SHA256_HEX.test(digest)) {
     // The column's CHECK constraint should not be the first thing to notice a hasher returning
     // base64, or an uppercase hex digest that would never match a stored lowercase one.
-    throw new RangeError(
-      `${what} hasher must return lowercase 64-hex SHA-256, got: ${digest}`,
-    );
+    throw new RangeError(`${what} hasher must return lowercase 64-hex SHA-256, got: ${digest}`);
   }
   return digest;
 };
 
-export const computeDispatchDedupSha256 = (
-  input: DispatchDedupInput,
-  hash: DedupHasher,
-): string =>
+export const computeDispatchDedupSha256 = (input: DispatchDedupInput, hash: DedupHasher): string =>
   checkedDigest(hash(canonicalDispatchDedupPayload(input)), "dispatch dedup");
 
 export interface DigestDedupInput {
@@ -135,10 +124,7 @@ export const canonicalDigestDedupPayload = (input: DigestDedupInput): string =>
     userId: input.userId,
   });
 
-export const computeDigestDedupSha256 = (
-  input: DigestDedupInput,
-  hash: DedupHasher,
-): string =>
+export const computeDigestDedupSha256 = (input: DigestDedupInput, hash: DedupHasher): string =>
   checkedDigest(hash(canonicalDigestDedupPayload(input)), "digest dedup");
 
 export const DEDUP_REASONS = [

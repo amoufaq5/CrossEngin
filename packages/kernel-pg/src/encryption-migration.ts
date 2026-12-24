@@ -92,10 +92,7 @@ export interface ColumnMigrationPlan {
   readonly statements: readonly string[];
 }
 
-export function planColumnEncryption(
-  column: EncryptedColumn,
-  keyRef: string,
-): ColumnMigrationPlan {
+export function planColumnEncryption(column: EncryptedColumn, keyRef: string): ColumnMigrationPlan {
   return {
     schema: column.schema,
     table: column.table,
@@ -166,9 +163,7 @@ export class EncryptionMigrator {
   /** Plans encrypt-in-place migrations for every plaintext (non-bytea) hinted column. */
   async planSchema(schema: string, keyRef: string): Promise<readonly ColumnMigrationPlan[]> {
     const columns = await introspectEncryptedColumns(this.conn, schema);
-    return columns
-      .filter((c) => !c.encryptedStorage)
-      .map((c) => planColumnEncryption(c, keyRef));
+    return columns.filter((c) => !c.encryptedStorage).map((c) => planColumnEncryption(c, keyRef));
   }
 
   /** Plans + executes the migration. Each plan runs in its own transaction. */

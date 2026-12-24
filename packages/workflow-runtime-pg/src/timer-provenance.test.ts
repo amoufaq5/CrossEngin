@@ -1,4 +1,8 @@
-import { TIMER_KINDS, type WorkflowDefinition, type WorkflowEvent } from "@crossengin/workflow-engine";
+import {
+  TIMER_KINDS,
+  type WorkflowDefinition,
+  type WorkflowEvent,
+} from "@crossengin/workflow-engine";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,9 +24,30 @@ function definition(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefini
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting", kind: "waiting", label: "W", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting",
+        kind: "waiting",
+        label: "W",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -217,24 +242,29 @@ describe("resolveTimerProvenance", () => {
   });
 
   it("names the transition whose timer_fired trigger owns the timer", () => {
-    expect(
-      resolveTimerProvenance({ ...base, definition: definition() }).transitionToTrigger,
-    ).toBe("expire");
+    expect(resolveTimerProvenance({ ...base, definition: definition() }).transitionToTrigger).toBe(
+      "expire",
+    );
   });
 
   it("answers null when no transition waits on the timer", () => {
     expect(
-      resolveTimerProvenance({ ...base, definition: definition({ transitions: [
-        {
-          name: "submit",
-          fromState: "draft",
-          toState: "approved",
-          trigger: { kind: "automatic" },
-          guards: [],
-          preTransitionActions: [],
-          postTransitionActions: [],
-        },
-      ] }) }).transitionToTrigger,
+      resolveTimerProvenance({
+        ...base,
+        definition: definition({
+          transitions: [
+            {
+              name: "submit",
+              fromState: "draft",
+              toState: "approved",
+              trigger: { kind: "automatic" },
+              guards: [],
+              preTransitionActions: [],
+              postTransitionActions: [],
+            },
+          ],
+        }),
+      }).transitionToTrigger,
     ).toBeNull();
   });
 
@@ -261,7 +291,9 @@ describe("resolveTimerProvenance", () => {
         },
       ],
     });
-    expect(resolveTimerProvenance({ ...base, definition: twoWaiters }).transitionToTrigger).toBeNull();
+    expect(
+      resolveTimerProvenance({ ...base, definition: twoWaiters }).transitionToTrigger,
+    ).toBeNull();
   });
 
   it("ignores a transition waiting on a different timer", () => {
@@ -427,18 +459,15 @@ describe("resolveTimerProvenance", () => {
         },
       ],
     });
-    expect(
-      resolveTimerProvenance({ ...base, status: "cancelled", definition: cron }).kind,
-    ).toBe("cron_schedule");
+    expect(resolveTimerProvenance({ ...base, status: "cancelled", definition: cron }).kind).toBe(
+      "cron_schedule",
+    );
   });
 });
 
 describe("projectPersistableTimers", () => {
   it("produces a complete projection for a scheduled timer", () => {
-    const [timer] = projectPersistableTimers(
-      [startedEvent(), scheduledTimer()],
-      definition(),
-    );
+    const [timer] = projectPersistableTimers([startedEvent(), scheduledTimer()], definition());
     expect(timer).toMatchObject({
       id: "wft_tim00001",
       timerName: "approval_deadline",

@@ -23,17 +23,29 @@ describe("InMemorySequenceAllocator", () => {
 
   it("respects a custom start", async () => {
     const a = new InMemorySequenceAllocator();
-    expect(await a.allocate({ tenantId: "t1", sequenceName: "po", periodKey: "all", start: 1000 })).toBe(1000);
-    expect(await a.allocate({ tenantId: "t1", sequenceName: "po", periodKey: "all", start: 1000 })).toBe(1001);
+    expect(
+      await a.allocate({ tenantId: "t1", sequenceName: "po", periodKey: "all", start: 1000 }),
+    ).toBe(1000);
+    expect(
+      await a.allocate({ tenantId: "t1", sequenceName: "po", periodKey: "all", start: 1000 }),
+    ).toBe(1001);
   });
 
   it("isolates counters by tenant, name, and period", async () => {
     const a = new InMemorySequenceAllocator();
-    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2026" })).toBe(1);
-    expect(await a.allocate({ tenantId: "t2", sequenceName: "invoice", periodKey: "2026" })).toBe(1);
+    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2026" })).toBe(
+      1,
+    );
+    expect(await a.allocate({ tenantId: "t2", sequenceName: "invoice", periodKey: "2026" })).toBe(
+      1,
+    );
     expect(await a.allocate({ tenantId: "t1", sequenceName: "bill", periodKey: "2026" })).toBe(1);
-    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2027" })).toBe(1);
-    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2026" })).toBe(2);
+    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2027" })).toBe(
+      1,
+    );
+    expect(await a.allocate({ tenantId: "t1", sequenceName: "invoice", periodKey: "2026" })).toBe(
+      2,
+    );
   });
 });
 
@@ -68,7 +80,12 @@ const ENTITY: Entity = {
       name: "invoice_number",
       type: { kind: "text", maxLength: 50 },
       required: true,
-      default: { kind: "sequence", sequence: "erp.invoice", format: "INV-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.invoice",
+        format: "INV-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
   ],
@@ -87,9 +104,21 @@ describe("applySequenceDefaults", () => {
   it("fills a blank sequence field with a formatted value", async () => {
     const allocator = new InMemorySequenceAllocator();
     const plans = sequenceFieldPlans(ENTITY);
-    const out = await applySequenceDefaults({ record: { currency: "USD" }, plans, allocator, tenantId: "t1", now: NOW });
+    const out = await applySequenceDefaults({
+      record: { currency: "USD" },
+      plans,
+      allocator,
+      tenantId: "t1",
+      now: NOW,
+    });
     expect(out["invoice_number"]).toBe("INV-2026-00001");
-    const out2 = await applySequenceDefaults({ record: { currency: "USD" }, plans, allocator, tenantId: "t1", now: NOW });
+    const out2 = await applySequenceDefaults({
+      record: { currency: "USD" },
+      plans,
+      allocator,
+      tenantId: "t1",
+      now: NOW,
+    });
     expect(out2["invoice_number"]).toBe("INV-2026-00002");
   });
 
@@ -122,7 +151,13 @@ describe("applySequenceDefaults", () => {
 
   it("is a no-op when there are no plans", async () => {
     const allocator = new InMemorySequenceAllocator();
-    const out = await applySequenceDefaults({ record: { a: 1 }, plans: [], allocator, tenantId: "t1", now: NOW });
+    const out = await applySequenceDefaults({
+      record: { a: 1 },
+      plans: [],
+      allocator,
+      tenantId: "t1",
+      now: NOW,
+    });
     expect(out).toEqual({ a: 1 });
   });
 });

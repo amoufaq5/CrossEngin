@@ -73,7 +73,14 @@ export const PV_OUTCOMES = [
 export const PV_AUTHORITIES = ["sfda", "ede", "eda", "other"] as const;
 
 /** A case's states. `invalid` is a case that never met the minimum criteria for an ICSR. */
-export const PV_CASE_STATES = ["received", "triaged", "reviewed", "submitted", "closed", "invalid"] as const;
+export const PV_CASE_STATES = [
+  "received",
+  "triaged",
+  "reviewed",
+  "submitted",
+  "closed",
+  "invalid",
+] as const;
 
 /** A submission's states. */
 export const PV_SUBMISSION_STATES = ["due", "submitted", "acknowledged", "cancelled"] as const;
@@ -82,7 +89,13 @@ const PII = "pii" as const;
 
 export const SAFETY_CASE_ENTITY: Entity = {
   name: "SafetyCase",
-  erasure: { action: "anonymise", reason: "A safety case is a regulatory record kept for the medicine; the reporter's name and contact are cleared, which ICH E2B allows.", obligation: "pharmacovigilance_records", anonymiseFields: ["reporter_name", "reporter_contact"] },
+  erasure: {
+    action: "anonymise",
+    reason:
+      "A safety case is a regulatory record kept for the medicine; the reporter's name and contact are cleared, which ICH E2B allows.",
+    obligation: "pharmacovigilance_records",
+    anonymiseFields: ["reporter_name", "reporter_contact"],
+  },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -90,25 +103,70 @@ export const SAFETY_CASE_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.pharma_safety_case", format: "PV-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.pharma_safety_case",
+        format: "PV-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
-    { name: "case_kind", type: { kind: "enum", values: [...PV_CASE_KINDS] }, required: true, indexed: true },
+    {
+      name: "case_kind",
+      type: { kind: "enum", values: [...PV_CASE_KINDS] },
+      required: true,
+      indexed: true,
+    },
     // The first day anybody in the company — a sales rep, a warehouse clerk, the switchboard — had
     // the minimum information. Every deadline counts from it.
     { name: "day_zero", type: { kind: "date" }, required: true, indexed: true },
     {
       name: "received_via",
-      type: { kind: "enum", values: ["phone", "email", "field_representative", "customer", "website", "literature", "other"] },
+      type: {
+        kind: "enum",
+        values: [
+          "phone",
+          "email",
+          "field_representative",
+          "customer",
+          "website",
+          "literature",
+          "other",
+        ],
+      },
       required: true,
       default: { kind: "literal", value: "phone" },
     },
-    { name: "country_of_occurrence", type: { kind: "country_code" }, required: true, indexed: true },
-    { name: "reporter_qualification", type: { kind: "enum", values: [...PV_REPORTER_QUALIFICATIONS] }, required: true },
+    {
+      name: "country_of_occurrence",
+      type: { kind: "country_code" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "reporter_qualification",
+      type: { kind: "enum", values: [...PV_REPORTER_QUALIFICATIONS] },
+      required: true,
+    },
     // A consumer reporting their own reaction: their name and contact would identify the patient,
     // so the guard refuses both and the case keeps the qualification and country only.
-    { name: "reporter_is_patient", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "reporter_name", type: { kind: "text", maxLength: 200 }, classification: PII, dataSubject: true },
-    { name: "reporter_contact", type: { kind: "text", maxLength: 200 }, classification: PII, dataSubject: true },
+    {
+      name: "reporter_is_patient",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "reporter_name",
+      type: { kind: "text", maxLength: 200 },
+      classification: PII,
+      dataSubject: true,
+    },
+    {
+      name: "reporter_contact",
+      type: { kind: "text", maxLength: 200 },
+      classification: PII,
+      dataSubject: true,
+    },
     { name: "reporter_country", type: { kind: "country_code" } },
     {
       name: "patient_sex",
@@ -124,12 +182,22 @@ export const SAFETY_CASE_ENTITY: Entity = {
       default: { kind: "literal", value: "unknown" },
       classification: PII,
     },
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
     { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, indexed: true },
     // The batch number as the reporter gave it, when it names no batch this distributor holds.
     { name: "reported_lot_number", type: { kind: "text", maxLength: 64 } },
     // E2B(R3) E.i.1.1a, the reaction (or the complaint) as reported.
-    { name: "event_description", type: { kind: "text", maxLength: 2000 }, required: true, classification: PII },
+    {
+      name: "event_description",
+      type: { kind: "text", maxLength: 2000 },
+      required: true,
+      classification: PII,
+    },
     // E2B(R3) H.1. Never the patient's identity: the console says so beside the field.
     { name: "narrative", type: { kind: "text", maxLength: 10000 }, classification: PII },
     { name: "event_onset_on", type: { kind: "date" } },
@@ -138,12 +206,42 @@ export const SAFETY_CASE_ENTITY: Entity = {
     { name: "meddra_version", type: { kind: "text", maxLength: 8 } },
     { name: "meddra_llt_code", type: { kind: "text", maxLength: 8 } },
     // E2B(R3) E.i.3.2a–f. A case is serious when any of them holds.
-    { name: "results_in_death", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "life_threatening", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "hospitalisation", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "disability", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "congenital_anomaly", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "other_medically_important", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "results_in_death",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "life_threatening",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "hospitalisation",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "disability",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "congenital_anomaly",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "other_medically_important",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     // Unknown is read as unexpected wherever a deadline turns on it.
     {
       name: "expectedness",
@@ -151,16 +249,27 @@ export const SAFETY_CASE_ENTITY: Entity = {
       required: true,
       default: { kind: "literal", value: "unknown" },
     },
-    { name: "outcome", type: { kind: "enum", values: [...PV_OUTCOMES] }, required: true, default: { kind: "literal", value: "unknown" } },
+    {
+      name: "outcome",
+      type: { kind: "enum", values: [...PV_OUTCOMES] },
+      required: true,
+      default: { kind: "literal", value: "unknown" },
+    },
     // A qualified person's assessment of a quality complaint. `recall_required` raises a draft recall
     // of the case's batch through the distribution pack's own recall flow.
     {
       name: "quality_assessment",
-      type: { kind: "enum", values: ["not_assessed", "no_defect", "defect_confirmed", "recall_required"] },
+      type: {
+        kind: "enum",
+        values: ["not_assessed", "no_defect", "defect_confirmed", "recall_required"],
+      },
       default: { kind: "literal", value: "not_assessed" },
       indexed: true,
     },
-    { name: "proposed_recall_class", type: { kind: "enum", values: ["class_i", "class_ii", "class_iii"] } },
+    {
+      name: "proposed_recall_class",
+      type: { kind: "enum", values: ["class_i", "class_ii", "class_iii"] },
+    },
     // Stamped by the server, never by a client: who triaged and who reviewed, which the four-eyes
     // rule reads, and the recall a quality complaint raised.
     { name: "triaged_by", type: { kind: "uuid" } },
@@ -179,27 +288,58 @@ export const SAFETY_CASE_ENTITY: Entity = {
 
 export const SAFETY_CASE_FOLLOW_UP_ENTITY: Entity = {
   name: "SafetyCaseFollowUp",
-  erasure: { action: "retain", reason: "Follow-up information is part of the safety case and is kept with it.", obligation: "pharmacovigilance_records" },
+  erasure: {
+    action: "retain",
+    reason: "Follow-up information is part of the safety case and is kept with it.",
+    obligation: "pharmacovigilance_records",
+  },
   traits: [...AUDITABLE],
   fields: [
-    { name: "case_id", type: { kind: "reference", target: "SafetyCase" }, required: true, indexed: true },
+    {
+      name: "case_id",
+      type: { kind: "reference", target: "SafetyCase" },
+      required: true,
+      indexed: true,
+    },
     // A significant follow-up starts the clock again for a follow-up report (SFDA GVP VI.B.6).
     { name: "received_on", type: { kind: "date" }, required: true },
     { name: "significant", type: { kind: "boolean" }, required: true },
-    { name: "information", type: { kind: "text", maxLength: 5000 }, required: true, classification: PII },
+    {
+      name: "information",
+      type: { kind: "text", maxLength: 5000 },
+      required: true,
+      classification: PII,
+    },
     { name: "source", type: { kind: "text", maxLength: 200 } },
   ],
 };
 
 export const SAFETY_CASE_SUBMISSION_ENTITY: Entity = {
   name: "SafetyCaseSubmission",
-  erasure: { action: "retain", reason: "A submission to an authority is a regulatory record kept with its safety case.", obligation: "pharmacovigilance_records" },
+  erasure: {
+    action: "retain",
+    reason: "A submission to an authority is a regulatory record kept with its safety case.",
+    obligation: "pharmacovigilance_records",
+  },
   traits: [...AUDITABLE],
   fields: [
-    { name: "case_id", type: { kind: "reference", target: "SafetyCase" }, required: true, indexed: true },
+    {
+      name: "case_id",
+      type: { kind: "reference", target: "SafetyCase" },
+      required: true,
+      indexed: true,
+    },
     // Absent for the initial report; set for a follow-up report, whose clock starts at its receipt.
-    { name: "follow_up_id", type: { kind: "reference", target: "SafetyCaseFollowUp" }, indexed: true },
-    { name: "recipient_kind", type: { kind: "enum", values: ["marketing_authorisation_holder", "authority"] }, required: true },
+    {
+      name: "follow_up_id",
+      type: { kind: "reference", target: "SafetyCaseFollowUp" },
+      indexed: true,
+    },
+    {
+      name: "recipient_kind",
+      type: { kind: "enum", values: ["marketing_authorisation_holder", "authority"] },
+      required: true,
+    },
     { name: "authority", type: { kind: "enum", values: [...PV_AUTHORITIES] } },
     { name: "mah_name", type: { kind: "text", maxLength: 200 } },
     // The safety data exchange agreement's forwarding time to the MAH, in calendar days.
@@ -244,8 +384,20 @@ export const ERP_PHARMA_PV_ENTITIES: readonly Entity[] = [
 export const ERP_PHARMA_PV_RELATIONS: readonly Relation[] = [
   // A follow-up and a submission mean nothing without their case; a case is never deleted (it is
   // invalidated), so the cascade is for an administrator removing test data.
-  { kind: "one_to_many", from: "SafetyCase", field: "pv_follow_ups", to: "SafetyCaseFollowUp", onDelete: "cascade" },
-  { kind: "one_to_many", from: "SafetyCase", field: "pv_submissions", to: "SafetyCaseSubmission", onDelete: "cascade" },
+  {
+    kind: "one_to_many",
+    from: "SafetyCase",
+    field: "pv_follow_ups",
+    to: "SafetyCaseFollowUp",
+    onDelete: "cascade",
+  },
+  {
+    kind: "one_to_many",
+    from: "SafetyCase",
+    field: "pv_submissions",
+    to: "SafetyCaseSubmission",
+    onDelete: "cascade",
+  },
 ];
 
 // ---- roles and permissions ------------------------------------------------------------------------
@@ -268,7 +420,16 @@ const ADMIN = "erp_admin";
 /** Who may read the case's health facts and the reporter's identity. */
 export const PV_SAFETY_READERS = [PVO, QP, ADMIN];
 /** Who may take a report in: anybody a report reaches first. */
-export const PV_INTAKE = [PVO, QP, ADMIN, "sales_rep", "sales_manager", "warehouse_clerk", "inventory_manager", "regulatory_affairs"];
+export const PV_INTAKE = [
+  PVO,
+  QP,
+  ADMIN,
+  "sales_rep",
+  "sales_manager",
+  "warehouse_clerk",
+  "inventory_manager",
+  "regulatory_affairs",
+];
 /** Who may see that a case exists and where it stands, without its personal data. */
 const CASE_LISTERS = [...new Set([...PV_INTAKE, "regulatory_affairs"])];
 
@@ -391,7 +552,10 @@ export const PHARMA_PV_DEADLINES_JOB: JobDeclaration = {
     "Hourly: raises an inbox notice when a safety report to the marketing authorisation holder or an authority is due within two days or overdue, and when a case has no submission planned as its earliest deadline nears.",
   trigger: { kind: "scheduled", cron: "20 * * * *", timezone: "UTC" },
   concurrency: { limit: 1, key: "event.data.tenant_id" },
-  retry: { maxAttempts: 3, backoff: { kind: "exponential", initialDelay: "PT1M", maxDelay: "PT30M", jitter: true } },
+  retry: {
+    maxAttempts: 3,
+    backoff: { kind: "exponential", initialDelay: "PT1M", maxDelay: "PT30M", jitter: true },
+  },
   onFailure: { strategy: "alert-and-dead-letter", alertChannel: "pharma-pv" },
   idempotent: true,
   inputDataClass: "internal",

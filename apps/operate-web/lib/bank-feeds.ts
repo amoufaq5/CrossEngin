@@ -46,7 +46,10 @@ export interface BankFeedSyncResult {
 }
 
 export interface BankFeedOverview {
-  readonly providers: readonly { readonly name: BankFeedProviderName; readonly environment: string }[];
+  readonly providers: readonly {
+    readonly name: BankFeedProviderName;
+    readonly environment: string;
+  }[];
   readonly connections: readonly BankFeedConnection[];
   readonly links: readonly BankFeedLink[];
 }
@@ -55,7 +58,11 @@ export interface BankFeedAccount {
   readonly providerAccountId: string;
   readonly name: string | null;
   readonly currency: string;
-  readonly identifiers: { readonly iban?: string; readonly accountNumber?: string; readonly mask?: string };
+  readonly identifiers: {
+    readonly iban?: string;
+    readonly accountNumber?: string;
+    readonly mask?: string;
+  };
   readonly linkedTo: string | null;
 }
 
@@ -70,7 +77,10 @@ const BASE = "/api/v1/bank-feeds";
 async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
@@ -91,23 +101,38 @@ export function connectBankFeed(
   return call("POST", `${BASE}/connections`, { provider, input });
 }
 
-export function completeBankFeed(connectionId: string, returned: Readonly<Record<string, string>>): Promise<{ readonly connection: BankFeedConnection }> {
-  return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/complete`, { returned });
+export function completeBankFeed(
+  connectionId: string,
+  returned: Readonly<Record<string, string>>,
+): Promise<{ readonly connection: BankFeedConnection }> {
+  return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/complete`, {
+    returned,
+  });
 }
 
-export function reconnectBankFeed(connectionId: string): Promise<{ readonly connection: BankFeedConnection; readonly action: BankFeedAction }> {
+export function reconnectBankFeed(
+  connectionId: string,
+): Promise<{ readonly connection: BankFeedConnection; readonly action: BankFeedAction }> {
   return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/reconnect`, {});
 }
 
-export function disconnectBankFeed(connectionId: string): Promise<{ readonly connection: BankFeedConnection }> {
+export function disconnectBankFeed(
+  connectionId: string,
+): Promise<{ readonly connection: BankFeedConnection }> {
   return call("POST", `${BASE}/connections/${encodeURIComponent(connectionId)}/disconnect`, {});
 }
 
-export function bankFeedAccounts(connectionId: string): Promise<{ readonly accounts: readonly BankFeedAccount[] }> {
+export function bankFeedAccounts(
+  connectionId: string,
+): Promise<{ readonly accounts: readonly BankFeedAccount[] }> {
   return call("GET", `${BASE}/connections/${encodeURIComponent(connectionId)}/accounts`);
 }
 
-export function linkBankFeed(body: { connectionId: string; providerAccountId: string; bankAccountId: string }): Promise<{ readonly link: BankFeedLink }> {
+export function linkBankFeed(body: {
+  connectionId: string;
+  providerAccountId: string;
+  bankAccountId: string;
+}): Promise<{ readonly link: BankFeedLink }> {
   return call("POST", `${BASE}/links`, body);
 }
 
@@ -124,7 +149,10 @@ export function syncBankFeed(linkId: string): Promise<{ readonly link: BankFeedL
  * (`<connectionId>.<nonce>`); Lean and Yapily in `connection`; a Plaid OAuth return in the session
  * this page stored before opening Link.
  */
-export function connectionOfReturn(params: Readonly<Record<string, string>>, stored: string | null): string | null {
+export function connectionOfReturn(
+  params: Readonly<Record<string, string>>,
+  stored: string | null,
+): string | null {
   const direct = params["connection"];
   if (direct !== undefined && /^bfc_[0-9a-f]{32}$/.test(direct)) return direct;
   const state = params["state"];
@@ -159,7 +187,7 @@ export function loadWidget(name: "lean" | "plaid"): Promise<void> {
     el.src = src;
     el.async = true;
     el.onload = () => resolve();
-    el.onerror = () => reject(new Error(name)) // i18n-exempt: the provider name, never shown; the caller renders its own sentence;
+    el.onerror = () => reject(new Error(name)); // i18n-exempt: the provider name, never shown; the caller renders its own sentence;
     document.head.appendChild(el);
   });
 }
@@ -168,16 +196,22 @@ export function loadWidget(name: "lean" | "plaid"): Promise<void> {
 export function resultSentence(r: BankFeedSyncResult | null): string {
   if (r === null) return "";
   if (r.outcome === "consent_ended") return tr("bankFeeds.resultConsentEnded");
-  if (r.outcome === "failed") return tr("bankFeeds.resultFailed", { message: r.error?.message ?? r.detail ?? "" });
+  if (r.outcome === "failed")
+    return tr("bankFeeds.resultFailed", { message: r.error?.message ?? r.detail ?? "" });
   if (r.outcome === "skipped") return tr("bankFeeds.resultSkipped", { message: r.detail ?? "" });
   const parts: string[] = [];
   if ((r.imported ?? 0) > 0) parts.push(tr("bankFeeds.resultImported", { count: r.imported ?? 0 }));
-  if ((r.alreadyImported ?? 0) > 0) parts.push(tr("bankFeeds.resultAlready", { count: r.alreadyImported ?? 0 }));
-  if ((r.refused?.length ?? 0) > 0) parts.push(tr("bankFeeds.resultRefused", { count: r.refused?.length ?? 0 }));
-  if ((r.balancesRecorded ?? 0) > 0) parts.push(tr("bankFeeds.resultBalances", { count: r.balancesRecorded ?? 0 }));
-  if ((r.filesRefused?.length ?? 0) > 0) parts.push(tr("bankFeeds.resultFilesRefused", { count: r.filesRefused?.length ?? 0 }));
-  if ((r.removedReported?.length ?? 0) > 0) parts.push(tr("bankFeeds.resultRemoved", { count: r.removedReported?.length ?? 0 }));
-  if ((r.modifiedReported?.length ?? 0) > 0) parts.push(tr("bankFeeds.resultModified", { count: r.modifiedReported?.length ?? 0 }));
+  if ((r.alreadyImported ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultAlready", { count: r.alreadyImported ?? 0 }));
+  if ((r.refused?.length ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultRefused", { count: r.refused?.length ?? 0 }));
+  if ((r.balancesRecorded ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultBalances", { count: r.balancesRecorded ?? 0 }));
+  if ((r.filesRefused?.length ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultFilesRefused", { count: r.filesRefused?.length ?? 0 }));
+  if ((r.removedReported?.length ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultRemoved", { count: r.removedReported?.length ?? 0 }));
+  if ((r.modifiedReported?.length ?? 0) > 0)
+    parts.push(tr("bankFeeds.resultModified", { count: r.modifiedReported?.length ?? 0 }));
   return parts.length === 0 ? tr("bankFeeds.resultNoChange") : parts.join(" · ");
 }
-

@@ -164,9 +164,7 @@ export class PostgresKeyRegistry {
     });
   }
 
-  async listActive(
-    filter: ListKeyRegistryFilter = {},
-  ): Promise<RowRead<KeyRegistryRecord>> {
+  async listActive(filter: ListKeyRegistryFilter = {}): Promise<RowRead<KeyRegistryRecord>> {
     return this.listKeys({ ...filter, status: "active" });
   }
 
@@ -285,10 +283,7 @@ export class PostgresKeyRegistry {
    * `tenant_id IS NULL` and demands no grant — a public key is readable by anyone, which is the
    * point of a public key. A read does not claim the write elevation because it does not need it.
    */
-  private scoped<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  private scoped<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       if (tenantId !== null) await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);

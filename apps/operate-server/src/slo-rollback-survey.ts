@@ -40,7 +40,9 @@ export function surveySloRollbacks(
     regs: readonly SloRegistrationConfig[] | undefined,
   ): SloRollbackDeclaration[] =>
     (regs ?? []).flatMap((reg) =>
-      reg.rollback === undefined ? [] : [{ signal, sloId: reg.slo.id, flagId: reg.rollback.flagId }],
+      reg.rollback === undefined
+        ? []
+        : [{ signal, sloId: reg.slo.id, flagId: reg.rollback.flagId }],
     );
   return {
     declarations: [...of("availability", config.availability), ...of("latency", config.latency)],

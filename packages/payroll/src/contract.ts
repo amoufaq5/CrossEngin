@@ -102,7 +102,12 @@ export const PayrollCalculationInputSchema = z
   .strict();
 export type PayrollCalculationInput = z.infer<typeof PayrollCalculationInputSchema>;
 
-export const PAY_LINE_KINDS = ["earning", "deduction", "employer_contribution", "information"] as const;
+export const PAY_LINE_KINDS = [
+  "earning",
+  "deduction",
+  "employer_contribution",
+  "information",
+] as const;
 export type PayLineKind = (typeof PAY_LINE_KINDS)[number];
 
 /** The liability a deduction or employer contribution is owed to, which decides its GL account. */
@@ -279,8 +284,13 @@ export type RoundingMode = (typeof ROUNDING_MODES)[number];
  * `amountMinor × rate` rounded to a whole minor unit, exactly. `rate` is a decimal string such as
  * `"0.0975"` (9.75 %) or `"0.2"`, so no binary floating point touches a statutory figure.
  */
-export function applyRate(amountMinor: number, rate: string, mode: RoundingMode = "half_up"): number {
-  if (!Number.isSafeInteger(amountMinor)) throw new RangeError("amountMinor must be a safe integer");
+export function applyRate(
+  amountMinor: number,
+  rate: string,
+  mode: RoundingMode = "half_up",
+): number {
+  if (!Number.isSafeInteger(amountMinor))
+    throw new RangeError("amountMinor must be a safe integer");
   const m = /^(\d+)(?:\.(\d+))?$/.exec(rate);
   if (m === null) throw new RangeError(`rate ${rate} is not a non-negative decimal`);
   const fraction = m[2] ?? "";
@@ -303,7 +313,8 @@ export function sumMinor(values: readonly number[]): number {
   let total = 0;
   for (const v of values) {
     total += v;
-    if (!Number.isSafeInteger(total)) throw new RangeError("payroll sum exceeds the safe integer range");
+    if (!Number.isSafeInteger(total))
+      throw new RangeError("payroll sum exceeds the safe integer range");
   }
   return total;
 }

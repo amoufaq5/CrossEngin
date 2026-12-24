@@ -9,7 +9,8 @@ export const entityRecord: TranslationOf<typeof en> = {
   "entityRecord.no": "لا",
   "entityRecord.noLinksYet": "لا توجد روابط بعد.",
   "entityRecord.raiseWhtCertificate": "إصدار شهادة استقطاع",
-  "entityRecord.recordWasChangedSomeoneElse": "غيّر شخص آخر هذا السجل. أُعيد تحميل أحدث نسخة، فأعد تطبيق تعديلاتك.",
+  "entityRecord.recordWasChangedSomeoneElse":
+    "غيّر شخص آخر هذا السجل. أُعيد تحميل أحدث نسخة، فأعد تطبيق تعديلاتك.",
   "entityRecord.showing": "عرض {length} من {total}.",
   "entityRecord.transitionApplied": "طُبّق الإجراء «{name}».",
   "entityRecord.via": "عبر {label}",

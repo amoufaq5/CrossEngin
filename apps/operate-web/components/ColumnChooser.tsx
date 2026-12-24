@@ -51,12 +51,21 @@ export function ColumnChooser({
       <button
         onClick={() => setOpen((o) => !o)}
         className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-      >{trn("columnChooser.columns", { length: visible.length })}</button>
+      >
+        {trn("columnChooser.columns", { length: visible.length })}
+      </button>
       {open && (
         <div className="absolute start-0 z-20 mt-1 max-h-80 w-60 overflow-auto rounded-lg border border-line bg-white p-2 shadow-lg">
           <div className="mb-1 flex items-center justify-between px-1">
-            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("columnChooser.columns2")}</span>
-            <button onClick={onReset} className="text-xs font-medium text-brand-600 hover:text-brand-700">{tr("common.reset")}</button>
+            <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+              {tr("columnChooser.columns2")}
+            </span>
+            <button
+              onClick={onReset}
+              className="text-xs font-medium text-brand-600 hover:text-brand-700"
+            >
+              {tr("common.reset")}
+            </button>
           </div>
           {fields.map((f) => (
             <label

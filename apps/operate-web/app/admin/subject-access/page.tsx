@@ -49,7 +49,13 @@ const STANDING_KEYS: Readonly<Record<string, MessageKey>> = {
   deadline_unstated: "subjectAccess.standing.unstated",
 };
 
-const UNANSWERED = new Set(["submitted", "verified", "in_progress", "partial_complete", "deferred"]);
+const UNANSWERED = new Set([
+  "submitted",
+  "verified",
+  "in_progress",
+  "partial_complete",
+  "deferred",
+]);
 
 function sentence(err: unknown): string {
   const explained = explainRefusal(err);
@@ -118,13 +124,19 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
                 <td className="p-1" dir="ltr">
                   {e.entity} <code className="font-mono">{e.recordId}</code>
                 </td>
-                <td className="p-1">{tr(OUTCOME_KEYS[e.outcome] ?? "subjectAccess.erasure.outcome.retained")}</td>
+                <td className="p-1">
+                  {tr(OUTCOME_KEYS[e.outcome] ?? "subjectAccess.erasure.outcome.retained")}
+                </td>
                 <td className="p-1">
                   {e.fields !== undefined && (
-                    <span className="block">{tr("subjectAccess.erasure.fields", { fields: e.fields.join(", ") })}</span>
+                    <span className="block">
+                      {tr("subjectAccess.erasure.fields", { fields: e.fields.join(", ") })}
+                    </span>
                   )}
                   {e.obligation !== undefined && (
-                    <span className="block">{tr("subjectAccess.erasure.obligation", { obligation: e.obligation })}</span>
+                    <span className="block">
+                      {tr("subjectAccess.erasure.obligation", { obligation: e.obligation })}
+                    </span>
                   )}
                   <span className="block text-ink-muted">{e.reason}</span>
                 </td>
@@ -140,7 +152,9 @@ function PlanView({ plan }: { plan: ErasurePlan }) {
             {plan.referencing.map((x) => (
               <li key={`${x.entity}:${x.recordId}:${x.via}`}>
                 {x.entity} <code className="font-mono">{x.recordId}</code> ({x.via})
-                {x.afterErasure === "reference_cleared" ? ` — ${tr("subjectAccess.erasure.referenceCleared")}` : ""}
+                {x.afterErasure === "reference_cleared"
+                  ? ` — ${tr("subjectAccess.erasure.referenceCleared")}`
+                  : ""}
               </li>
             ))}
           </ul>
@@ -168,7 +182,10 @@ function ErasurePanel({
   const [done, setDone] = useState<ErasureDone["erasure"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const others = identifiers.filter((i) => r.subject === null || `${i.entity}.${i.field}` !== `${r.subject.entity}.${r.subject.field}`);
+  const others = identifiers.filter(
+    (i) =>
+      r.subject === null || `${i.entity}.${i.field}` !== `${r.subject.entity}.${r.subject.field}`,
+  );
   const alsoIdentifiers = (): Identifier[] =>
     also.map((k) => {
       const [entity = "", field = ""] = k.split(".");
@@ -197,7 +214,9 @@ function ErasurePanel({
           </label>
           {others.length > 0 && (
             <fieldset className="text-sm">
-              <legend className="font-medium text-ink">{tr("subjectAccess.erasure.alsoIdentifiedBy")}</legend>
+              <legend className="font-medium text-ink">
+                {tr("subjectAccess.erasure.alsoIdentifiedBy")}
+              </legend>
               <p className="text-xs text-ink-muted">{tr("subjectAccess.erasure.alsoHelp")}</p>
               {others.map((i) => {
                 const key = `${i.entity}.${i.field}`;
@@ -207,7 +226,9 @@ function ErasurePanel({
                       type="checkbox"
                       checked={also.includes(key)}
                       onChange={(ev) => {
-                        setAlso((cur) => (ev.target.checked ? [...cur, key] : cur.filter((k) => k !== key)));
+                        setAlso((cur) =>
+                          ev.target.checked ? [...cur, key] : cur.filter((k) => k !== key),
+                        );
                         reset();
                       }}
                     />
@@ -266,9 +287,13 @@ function ErasurePanel({
       {done !== null && (
         <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
           <dt className="text-ink-muted">{tr("subjectAccess.erasure.proof")}</dt>
-          <dd dir="ltr" className="break-all font-mono text-xs">{done.tombstoneId}</dd>
+          <dd dir="ltr" className="break-all font-mono text-xs">
+            {done.tombstoneId}
+          </dd>
           <dt className="text-ink-muted">{tr("subjectAccess.erasure.manifestDigest")}</dt>
-          <dd dir="ltr" className="break-all font-mono text-xs">{done.manifestSha256}</dd>
+          <dd dir="ltr" className="break-all font-mono text-xs">
+            {done.manifestSha256}
+          </dd>
           <dt className="text-ink-muted">{tr("subjectAccess.erasure.chainSequence")}</dt>
           <dd dir="ltr">{String(done.chainSequenceNumber)}</dd>
         </dl>
@@ -309,8 +334,12 @@ function RequestCard({
   return (
     <div className="space-y-3 rounded-xl border border-line bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <code dir="ltr" className="font-mono text-xs text-ink">{r.id}</code>
-        <span className="text-sm font-semibold text-ink">{tr(STATUS_KEYS[r.status] ?? "subjectAccess.status.unknown")}</span>
+        <code dir="ltr" className="font-mono text-xs text-ink">
+          {r.id}
+        </code>
+        <span className="text-sm font-semibold text-ink">
+          {tr(STATUS_KEYS[r.status] ?? "subjectAccess.status.unknown")}
+        </span>
       </div>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
         <dt className="text-ink-muted">{tr("subjectAccess.right")}</dt>
@@ -322,7 +351,9 @@ function RequestCard({
         <dt className="text-ink-muted">{tr("subjectAccess.deadline")}</dt>
         <dd>
           {when(r.deadline.at)}{" "}
-          <span className={standingTone(r.deadline.standing)}>({tr(STANDING_KEYS[r.deadline.standing] ?? "subjectAccess.standing.unstated")})</span>
+          <span className={standingTone(r.deadline.standing)}>
+            ({tr(STANDING_KEYS[r.deadline.standing] ?? "subjectAccess.standing.unstated")})
+          </span>
           {r.deadline.timeZone !== null && (
             <span className="block text-xs text-ink-muted">
               {tr("subjectAccess.deadlineZone", { zone: r.deadline.timeZone })}
@@ -330,15 +361,24 @@ function RequestCard({
           )}
         </dd>
         <dt className="text-ink-muted">{tr("subjectAccess.contact")}</dt>
-        <dd>{r.contactAddressOnFile ? tr("subjectAccess.contactOnFile") : tr("subjectAccess.contactNone")}</dd>
+        <dd>
+          {r.contactAddressOnFile
+            ? tr("subjectAccess.contactOnFile")
+            : tr("subjectAccess.contactNone")}
+        </dd>
         {r.deadline.extendedAt !== null && (
           <>
             <dt className="text-ink-muted">{tr("subjectAccess.extended")}</dt>
             <dd>
-              {tr("subjectAccess.extendedOn", { at: when(r.deadline.extendedAt), reason: r.deadline.extensionReason ?? "" })}
+              {tr("subjectAccess.extendedOn", {
+                at: when(r.deadline.extendedAt),
+                reason: r.deadline.extensionReason ?? "",
+              })}
               <span className="block text-xs text-ink-muted">
                 {r.deadline.extensionNoticeQueuedAt !== null
-                  ? tr("subjectAccess.extensionNoticeQueued", { at: when(r.deadline.extensionNoticeQueuedAt) })
+                  ? tr("subjectAccess.extensionNoticeQueued", {
+                      at: when(r.deadline.extensionNoticeQueuedAt),
+                    })
                   : tr("subjectAccess.extensionNoticeNotQueued")}
               </span>
             </dd>
@@ -352,8 +392,12 @@ function RequestCard({
         )}
         {r.exportSha256 !== null && (
           <>
-            <dt className="text-ink-muted">{tr(erasure ? "subjectAccess.erasure.manifestDigest" : "subjectAccess.exportDigest")}</dt>
-            <dd dir="ltr" className="break-all font-mono text-xs">{r.exportSha256}</dd>
+            <dt className="text-ink-muted">
+              {tr(erasure ? "subjectAccess.erasure.manifestDigest" : "subjectAccess.exportDigest")}
+            </dt>
+            <dd dir="ltr" className="break-all font-mono text-xs">
+              {r.exportSha256}
+            </dd>
           </>
         )}
         {r.rejectedReason !== null && (
@@ -365,7 +409,11 @@ function RequestCard({
       </dl>
       {error !== null && <p className="text-sm text-red-700">{error}</p>}
       {exported !== null && (
-        <button type="button" className="text-sm font-medium text-brand underline" onClick={() => downloadJson(exported, r.id)}>
+        <button
+          type="button"
+          className="text-sm font-medium text-brand underline"
+          onClick={() => downloadJson(exported, r.id)}
+        >
           {tr("subjectAccess.downloadExport")}
         </button>
       )}
@@ -377,7 +425,11 @@ function RequestCard({
             type="button"
             disabled={busy}
             className="rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
-            onClick={() => act(verifySubjectAccessRequest(r.id), () => tr("subjectAccess.verifiedNotice", { id: r.id }))}
+            onClick={() =>
+              act(verifySubjectAccessRequest(r.id), () =>
+                tr("subjectAccess.verifiedNotice", { id: r.id }),
+              )
+            }
           >
             {tr("subjectAccess.verify")}
           </button>
@@ -414,7 +466,9 @@ function RequestCard({
         </div>
       )}
 
-      {erasure && r.status === "verified" && <ErasurePanel r={r} identifiers={identifiers} onChanged={onChanged} />}
+      {erasure && r.status === "verified" && (
+        <ErasurePanel r={r} identifiers={identifiers} onChanged={onChanged} />
+      )}
 
       {open && (
         <div className="grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
@@ -435,7 +489,9 @@ function RequestCard({
               className="rounded-lg border border-line px-4 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
               onClick={() =>
                 act(rejectSubjectAccessRequest(r.id, reason.trim()), (v) =>
-                  v.answeredLate ? tr("subjectAccess.rejectedLateNotice", { id: r.id }) : tr("subjectAccess.rejectedNotice", { id: r.id }),
+                  v.answeredLate
+                    ? tr("subjectAccess.rejectedLateNotice", { id: r.id })
+                    : tr("subjectAccess.rejectedNotice", { id: r.id }),
                 )
               }
             >
@@ -456,7 +512,9 @@ function RequestCard({
                 </select>
               </label>
               <label className="block text-sm">
-                <span className="block font-medium text-ink">{tr("subjectAccess.extensionReason")}</span>
+                <span className="block font-medium text-ink">
+                  {tr("subjectAccess.extensionReason")}
+                </span>
                 <input
                   className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
                   value={extensionReason}
@@ -472,8 +530,14 @@ function RequestCard({
                 onClick={() =>
                   act(extendSubjectAccessRequest(r.id, months, extensionReason.trim()), (v) =>
                     v.subjectNotice?.queued === true
-                      ? tr("subjectAccess.extendedNoticeSent", { id: r.id, at: when(v.request.deadline.at) })
-                      : tr("subjectAccess.extendedNoticeNotSent", { id: r.id, at: when(v.request.deadline.at) }),
+                      ? tr("subjectAccess.extendedNoticeSent", {
+                          id: r.id,
+                          at: when(v.request.deadline.at),
+                        })
+                      : tr("subjectAccess.extendedNoticeNotSent", {
+                          id: r.id,
+                          at: when(v.request.deadline.at),
+                        }),
                   )
                 }
               >
@@ -506,7 +570,13 @@ export default function SubjectAccessPage() {
     listSubjectAccessRequests(filter)
       .then((l) => {
         setList(l);
-        setIdentifier((current) => (current !== "" ? current : l.identifiers[0] !== undefined ? `${l.identifiers[0].entity}.${l.identifiers[0].field}` : ""));
+        setIdentifier((current) =>
+          current !== ""
+            ? current
+            : l.identifiers[0] !== undefined
+              ? `${l.identifiers[0].entity}.${l.identifiers[0].field}`
+              : "",
+        );
       })
       .catch((e: unknown) => {
         if (e instanceof ApiError && e.status === 404) setNotServed(true);
@@ -540,7 +610,12 @@ export default function SubjectAccessPage() {
         setValue("");
         setNotes("");
         setContactEmail("");
-        changed(tr("subjectAccess.submittedNotice", { id: v.request.id, at: when(v.request.deadline.at) }));
+        changed(
+          tr("subjectAccess.submittedNotice", {
+            id: v.request.id,
+            at: when(v.request.deadline.at),
+          }),
+        );
       })
       .catch((e: unknown) => setError(sentence(e)))
       .finally(() => setBusy(false));
@@ -553,11 +628,15 @@ export default function SubjectAccessPage() {
         {notServed && <p className="text-sm text-ink-muted">{tr("subjectAccess.notServed")}</p>}
         {error !== null && <p className="text-sm text-red-700">{error}</p>}
         {message !== null && <p className="text-sm text-green-800">{message}</p>}
-        {list === null && !notServed && error === null && <p className="text-sm text-ink-muted">{tr("subjectAccess.loading")}</p>}
+        {list === null && !notServed && error === null && (
+          <p className="text-sm text-ink-muted">{tr("subjectAccess.loading")}</p>
+        )}
         {list !== null && (
           <>
             <div className="space-y-3 rounded-xl border border-line bg-white p-4">
-              <div className="text-sm font-semibold text-ink">{tr("subjectAccess.submitTitle")}</div>
+              <div className="text-sm font-semibold text-ink">
+                {tr("subjectAccess.submitTitle")}
+              </div>
               <p className="text-sm text-ink-muted">{tr("subjectAccess.submitHelp")}</p>
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="block text-sm">
@@ -566,7 +645,13 @@ export default function SubjectAccessPage() {
                     className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
                     value={right}
                     onChange={(ev) =>
-                      setRight(ev.target.value === "portability" ? "portability" : ev.target.value === "erasure" ? "erasure" : "access")
+                      setRight(
+                        ev.target.value === "portability"
+                          ? "portability"
+                          : ev.target.value === "erasure"
+                            ? "erasure"
+                            : "access",
+                      )
                     }
                   >
                     <option value="access">{tr("subjectAccess.rightAccess")}</option>
@@ -575,7 +660,9 @@ export default function SubjectAccessPage() {
                   </select>
                 </label>
                 <label className="block text-sm">
-                  <span className="block font-medium text-ink">{tr("subjectAccess.identifiedBy")}</span>
+                  <span className="block font-medium text-ink">
+                    {tr("subjectAccess.identifiedBy")}
+                  </span>
                   <select
                     dir="ltr"
                     className="mt-1 w-full rounded-lg border border-line px-3 py-1.5 text-sm"
@@ -610,7 +697,9 @@ export default function SubjectAccessPage() {
                 />
               </label>
               <label className="block text-sm">
-                <span className="block font-medium text-ink">{tr("subjectAccess.contactEmail")}</span>
+                <span className="block font-medium text-ink">
+                  {tr("subjectAccess.contactEmail")}
+                </span>
                 <input
                   type="email"
                   dir="ltr"
@@ -619,9 +708,13 @@ export default function SubjectAccessPage() {
                   maxLength={200}
                   onChange={(ev) => setContactEmail(ev.target.value)}
                 />
-                <span className="mt-1 block text-xs text-ink-muted">{tr("subjectAccess.contactEmailHelp")}</span>
+                <span className="mt-1 block text-xs text-ink-muted">
+                  {tr("subjectAccess.contactEmailHelp")}
+                </span>
               </label>
-              {list.identifiers.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.noIdentifiers")}</p>}
+              {list.identifiers.length === 0 && (
+                <p className="text-sm text-ink-muted">{tr("subjectAccess.noIdentifiers")}</p>
+              )}
               <button
                 type="button"
                 disabled={busy || identifier === "" || value.trim() === ""}
@@ -644,12 +737,18 @@ export default function SubjectAccessPage() {
                   <option value="">{tr("subjectAccess.filterAll")}</option>
                 </select>
               </label>
-              <span className="text-xs text-ink-muted">{tr("subjectAccess.warningDays", { days: String(list.warningDays) })}</span>
+              <span className="text-xs text-ink-muted">
+                {tr("subjectAccess.warningDays", { days: String(list.warningDays) })}
+              </span>
             </div>
             {list.unreadable > 0 && (
-              <p className="text-sm text-red-700">{tr("subjectAccess.unreadable", { count: String(list.unreadable) })}</p>
+              <p className="text-sm text-red-700">
+                {tr("subjectAccess.unreadable", { count: String(list.unreadable) })}
+              </p>
             )}
-            {list.data.length === 0 && <p className="text-sm text-ink-muted">{tr("subjectAccess.none")}</p>}
+            {list.data.length === 0 && (
+              <p className="text-sm text-ink-muted">{tr("subjectAccess.none")}</p>
+            )}
             {list.data.map((r) => (
               <RequestCard key={r.id} r={r} identifiers={list.identifiers} onChanged={changed} />
             ))}

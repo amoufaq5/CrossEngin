@@ -18,7 +18,11 @@ type State =
   | { readonly kind: "idle" }
   | { readonly kind: "asking" }
   | { readonly kind: "answered"; readonly answer: RecordQueryAnswer }
-  | { readonly kind: "refused"; readonly sentence: string; readonly unapplied: readonly RecordQueryUnapplied[] };
+  | {
+      readonly kind: "refused";
+      readonly sentence: string;
+      readonly unapplied: readonly RecordQueryUnapplied[];
+    };
 
 /**
  * "Ask about your records" (ADR-0496). The answer is a reading of the list it will open and a link
@@ -45,7 +49,11 @@ export function RecordQuestionBox(): ReactElement {
         (failure.kind === "refused" && err instanceof RecordQueryRefused && err.status === 422
           ? tr("recordQuestionBox.questionCouldNotTurnedInto", { detail: failure.detail })
           : tr("recordQuestionBox.couldNotAsk", { v0: requestFailureSentence(err) }));
-      setState({ kind: "refused", sentence, unapplied: err instanceof RecordQueryRefused ? err.unapplied : [] });
+      setState({
+        kind: "refused",
+        sentence,
+        unapplied: err instanceof RecordQueryRefused ? err.unapplied : [],
+      });
     }
   }
 
@@ -75,21 +83,35 @@ export function RecordQuestionBox(): ReactElement {
               <p className="font-semibold text-ink">{tr("recordQuestionBox.willOpen")}</p>
               <p className="mt-1 text-ink-muted">{state.answer.reading}</p>
               <Unapplied items={state.answer.unapplied} />
-              <p className="mt-2 text-ink-faint">{tr("recordQuestionBox.listFetchedYourOwnAccess")}</p>
+              <p className="mt-2 text-ink-faint">
+                {tr("recordQuestionBox.listFetchedYourOwnAccess")}
+              </p>
               <div className="mt-3 flex items-center gap-3">
                 <Link
                   href={consoleListHref(state.answer)}
                   onClick={() => setState({ kind: "idle" })}
                   className="rounded-lg bg-brand px-3 py-1.5 font-semibold text-white"
-                >{tr("recordQuestionBox.openList")}</Link>
-                <button onClick={() => setState({ kind: "idle" })} className="font-semibold text-ink-faint hover:text-ink">{tr("common.dismiss")}</button>
+                >
+                  {tr("recordQuestionBox.openList")}
+                </Link>
+                <button
+                  onClick={() => setState({ kind: "idle" })}
+                  className="font-semibold text-ink-faint hover:text-ink"
+                >
+                  {tr("common.dismiss")}
+                </button>
               </div>
             </>
           ) : (
             <>
               <p className="text-ink">{state.sentence}</p>
               <Unapplied items={state.unapplied} />
-              <button onClick={() => setState({ kind: "idle" })} className="mt-3 font-semibold text-ink-faint hover:text-ink">{tr("common.dismiss")}</button>
+              <button
+                onClick={() => setState({ kind: "idle" })}
+                className="mt-3 font-semibold text-ink-faint hover:text-ink"
+              >
+                {tr("common.dismiss")}
+              </button>
             </>
           )}
         </div>
@@ -98,7 +120,11 @@ export function RecordQuestionBox(): ReactElement {
   );
 }
 
-function Unapplied({ items }: { readonly items: readonly RecordQueryUnapplied[] }): ReactElement | null {
+function Unapplied({
+  items,
+}: {
+  readonly items: readonly RecordQueryUnapplied[];
+}): ReactElement | null {
   if (items.length === 0) return null;
   return (
     <div className="mt-2 rounded-lg bg-amber-50 p-2 text-amber-900">

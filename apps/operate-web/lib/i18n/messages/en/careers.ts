@@ -39,10 +39,12 @@ export const careers = {
   "careers.cvFileNotAccepted": "This page does not take CV files. Paste your CV below instead.",
   "careers.cvText": "Your CV, as text",
   "careers.coverLetter": "Cover letter",
-  "careers.consentToProcess": "I agree that {company} may process my details to consider this application.",
+  "careers.consentToProcess":
+    "I agree that {company} may process my details to consider this application.",
   "careers.keepInPool": {
     one: "Keep my details for other suitable jobs for {count} month. I can withdraw this at any time.",
-    other: "Keep my details for other suitable jobs for {count} months. I can withdraw this at any time.",
+    other:
+      "Keep my details for other suitable jobs for {count} months. I can withdraw this at any time.",
   },
   "careers.sending": "Sending…",
   "careers.submit": "Send application",
@@ -64,9 +66,11 @@ export const careers = {
     "If this link was issued to you, your details have been removed. Nothing more is needed from you.",
   "careers.withdrawLinkIncomplete":
     "This link is incomplete. Open it again from the message it came in, or write to the company.",
-  "careers.withdrawIncomplete": "The link is incomplete. Open it again from the message it came in.",
+  "careers.withdrawIncomplete":
+    "The link is incomplete. Open it again from the message it came in.",
   "careers.withdrawTooMany": "Too many requests are arriving right now. Try again in a minute.",
   "careers.withdrawUnavailable":
     "This server cannot check withdrawal links. Write to the company and ask them to remove your details.",
-  "careers.withdrawTryAgain": "Your request could not be taken just now. Try again later, or write to the company.",
+  "careers.withdrawTryAgain":
+    "Your request could not be taken just now. Try again later, or write to the company.",
 } as const;

@@ -29,9 +29,10 @@ function fakePg(): PgConnection {
   };
 
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
     close: async () => undefined,
   };
   return conn;
@@ -48,13 +49,19 @@ describe("PostgresSequenceAllocator", () => {
 
   it("honors a custom start", async () => {
     const a = new PostgresSequenceAllocator(fakePg());
-    expect(await a.allocate({ tenantId: TENANT, sequenceName: "erp.po", periodKey: "all", start: 1000 })).toBe(1000);
+    expect(
+      await a.allocate({ tenantId: TENANT, sequenceName: "erp.po", periodKey: "all", start: 1000 }),
+    ).toBe(1000);
   });
 
   it("rejects an invalid sequence name or period key", async () => {
     const a = new PostgresSequenceAllocator(fakePg());
-    await expect(a.allocate({ tenantId: TENANT, sequenceName: "bad name;DROP", periodKey: "all" })).rejects.toThrow();
-    await expect(a.allocate({ tenantId: TENANT, sequenceName: "ok", periodKey: "../etc" })).rejects.toThrow();
+    await expect(
+      a.allocate({ tenantId: TENANT, sequenceName: "bad name;DROP", periodKey: "all" }),
+    ).rejects.toThrow();
+    await expect(
+      a.allocate({ tenantId: TENANT, sequenceName: "ok", periodKey: "../etc" }),
+    ).rejects.toThrow();
   });
 
   it("rejects an invalid schema identifier", () => {

@@ -5,7 +5,8 @@ export const platformNew = {
   "platformNew.enterprise": "Enterprise",
   "platformNew.europe": "Europe",
   "platformNew.middleEast": "Middle East",
-  "platformNew.n249CharactersLowercaseLetter": "2–49 characters: a lowercase letter first, then lowercase letters, digits or hyphens",
+  "platformNew.n249CharactersLowercaseLetter":
+    "2–49 characters: a lowercase letter first, then lowercase letters, digits or hyphens",
   "platformNew.name": "Name {span}",
   "platformNew.nameRequired": "Name is required",
   "platformNew.prem": "On-prem",
@@ -17,6 +18,7 @@ export const platformNew = {
   "platformNew.southAmerica": "South America",
   "platformNew.tenantDetailsWereRejected": "The tenant details were rejected.",
   "platformNew.tenantSlugAlreadyExists": "A tenant with that slug already exists.",
-  "platformNew.uniqueUrlSafeIdentifierUsed": "Unique, URL-safe identifier, used as the workspace name at sign-in. Starts with a letter.",
+  "platformNew.uniqueUrlSafeIdentifierUsed":
+    "Unique, URL-safe identifier, used as the workspace name at sign-in. Starts with a letter.",
   "platformNew.unitedStates": "United States",
 } as const;

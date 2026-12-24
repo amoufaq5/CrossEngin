@@ -72,12 +72,20 @@ export const ReportDefinitionSchema = z
       .array(z.object({ field: FieldName, via: FieldName.optional() }).strict())
       .max(REPORT_MAX_COLUMNS),
     filters: z
-      .array(z.object({ field: FieldName, op: z.enum(FILTER_OPS), value: z.string().min(1).max(500) }).strict())
+      .array(
+        z
+          .object({ field: FieldName, op: z.enum(FILTER_OPS), value: z.string().min(1).max(500) })
+          .strict(),
+      )
       .max(REPORT_MAX_FILTERS),
     groupBy: z
       .array(
         z
-          .object({ field: FieldName, via: FieldName.optional(), bucket: z.enum(REPORT_BUCKETS).optional() })
+          .object({
+            field: FieldName,
+            via: FieldName.optional(),
+            bucket: z.enum(REPORT_BUCKETS).optional(),
+          })
           .strict(),
       )
       .max(REPORT_MAX_GROUPS),
@@ -85,7 +93,9 @@ export const ReportDefinitionSchema = z
       .array(z.object({ fn: z.enum(REPORT_AGGREGATE_FNS), field: FieldName.optional() }).strict())
       .max(REPORT_MAX_AGGREGATES),
     sort: z
-      .array(z.object({ key: z.string().min(1).max(220), direction: z.enum(["asc", "desc"]) }).strict())
+      .array(
+        z.object({ key: z.string().min(1).max(220), direction: z.enum(["asc", "desc"]) }).strict(),
+      )
       .max(REPORT_MAX_SORTS),
     limit: z.number().int().min(1).max(REPORT_ROW_LIMIT_MAX),
   })
@@ -144,7 +154,16 @@ export interface ReportWithheld {
 }
 
 /** What a field is, for deciding what a report may do with it. A total map over the field kinds. */
-type FieldUse = "text" | "integer" | "decimal" | "boolean" | "date" | "datetime" | "time" | "reference" | "opaque";
+type FieldUse =
+  | "text"
+  | "integer"
+  | "decimal"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "time"
+  | "reference"
+  | "opaque";
 
 const FIELD_USE: { readonly [K in PrimitiveFieldType["kind"] | "array"]: FieldUse } = {
   text: "text",
@@ -183,13 +202,21 @@ export interface ReportFieldInfo {
 }
 
 /** The fields an entity resolves to, as a report sees them, plus the implicit `id`. */
-export function reportFields(manifest: Manifest, entity: string): ReadonlyMap<string, ReportFieldInfo> | null {
+export function reportFields(
+  manifest: Manifest,
+  entity: string,
+): ReadonlyMap<string, ReportFieldInfo> | null {
   const declared = (manifest.entities ?? []).find((e) => e.name === entity);
   if (declared === undefined) return null;
   const out = new Map<string, ReportFieldInfo>();
   out.set("id", { name: "id", kind: "text", use: "text", scale: 0, money: null, target: null });
   for (const f of resolvedFields(declared, manifest.traits ?? [])) {
-    const t = f.type as { kind: string; scale?: number; money?: "transaction" | "functional"; target?: string };
+    const t = f.type as {
+      kind: string;
+      scale?: number;
+      money?: "transaction" | "functional";
+      target?: string;
+    };
     out.set(f.name, {
       name: f.name,
       kind: t.kind,
@@ -267,7 +294,11 @@ export function columnKey(field: string, via: string | null | undefined): string
   return via === undefined || via === null ? field : `${field}.${via}`;
 }
 
-export function groupKey(field: string, via: string | null | undefined, bucket: ReportDateBucket | null | undefined): string {
+export function groupKey(
+  field: string,
+  via: string | null | undefined,
+  bucket: ReportDateBucket | null | undefined,
+): string {
   return `${columnKey(field, via)}${bucket === undefined || bucket === null ? "" : `:${bucket}`}`;
 }
 
@@ -304,7 +335,10 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     via: string,
   ): { readonly target: string; readonly info: ReportFieldInfo } | ReportPlanRefused => {
     if (own.target === null) {
-      return refused("report_field_not_reportable", `${d.entity}.${own.name} is not a reference, so nothing is read through it`);
+      return refused(
+        "report_field_not_reportable",
+        `${d.entity}.${own.name} is not a reference, so nothing is read through it`,
+      );
     }
     const targetFields = reportFields(manifest, own.target);
     const info = targetFields?.get(via);
@@ -312,18 +346,28 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
       return refused("report_field_unknown", `${own.target} has no field ${via}`);
     }
     if (info.use === "opaque") {
-      return refused("report_field_not_reportable", `${own.target}.${via} is a ${info.kind} field, which a report cannot show`);
+      return refused(
+        "report_field_not_reportable",
+        `${own.target}.${via} is a ${info.kind} field, which a report cannot show`,
+      );
     }
     return { target: own.target, info };
   };
 
   // ---- mode ----
-  const mode: ReportMode = d.groupBy.length > 0 ? "grouped" : d.columns.length > 0 ? "detail" : "totals";
+  const mode: ReportMode =
+    d.groupBy.length > 0 ? "grouped" : d.columns.length > 0 ? "detail" : "totals";
   if (mode === "grouped" && d.columns.length > 0) {
-    return refused("report_definition_invalid", "a grouped report shows its groups and totals, not columns; remove the columns or the grouping");
+    return refused(
+      "report_definition_invalid",
+      "a grouped report shows its groups and totals, not columns; remove the columns or the grouping",
+    );
   }
   if (mode !== "detail" && d.aggregates.length === 0) {
-    return refused("report_definition_invalid", "a report needs at least one column, or at least one total");
+    return refused(
+      "report_definition_invalid",
+      "a report needs at least one column, or at least one total",
+    );
   }
 
   // ---- filters ----
@@ -332,9 +376,13 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     const info = field(f.field);
     if ("ok" in info) return info;
     const key = filterQueryKey(f.field, f.op);
-    if (key in listQuery) return refused("report_definition_invalid", `${f.field} is filtered twice with ${f.op}`);
+    if (key in listQuery)
+      return refused("report_definition_invalid", `${f.field} is filtered twice with ${f.op}`);
     if (withheld.has(f.field)) {
-      return refused("report_field_not_readable", `you may not read ${d.entity}.${f.field}, so a report cannot filter by it for you`);
+      return refused(
+        "report_field_not_readable",
+        `you may not read ${d.entity}.${f.field}, so a report cannot filter by it for you`,
+      );
     }
     listQuery[key] = f.value;
   }
@@ -358,11 +406,15 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     const own = field(c.field);
     if ("ok" in own) return own;
     const key = columnKey(c.field, c.via);
-    if (columnKeys.has(key)) return refused("report_definition_invalid", `the column ${key} is listed twice`);
+    if (columnKeys.has(key))
+      return refused("report_definition_invalid", `the column ${key} is listed twice`);
     columnKeys.add(key);
     if (c.via === undefined) {
       if (own.use === "opaque") {
-        return refused("report_field_not_reportable", `${d.entity}.${c.field} is a ${own.kind} field, which a report cannot show`);
+        return refused(
+          "report_field_not_reportable",
+          `${d.entity}.${c.field} is a ${own.kind} field, which a report cannot show`,
+        );
       }
       const w: ReportWithheldReason | null = withheld.has(c.field) ? "field_not_readable" : null;
       if (w !== null) shownWithheld.push({ key, entity: d.entity, field: c.field, reason: w });
@@ -383,7 +435,14 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
           reason: w,
         });
       }
-      columns.push({ key, field: c.field, via: c.via, kind: h.info.kind, target: h.target, withheld: w });
+      columns.push({
+        key,
+        field: c.field,
+        via: c.via,
+        kind: h.info.kind,
+        target: h.target,
+        withheld: w,
+      });
     }
   }
 
@@ -394,23 +453,39 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
     const own = field(g.field);
     if ("ok" in own) return own;
     if (own.use === "opaque" || own.use === "decimal") {
-      return refused("report_field_not_reportable", `a report does not group by ${d.entity}.${g.field}, a ${own.kind} field`);
+      return refused(
+        "report_field_not_reportable",
+        `a report does not group by ${d.entity}.${g.field}, a ${own.kind} field`,
+      );
     }
     const timeBucket = g.bucket === "hour" || g.bucket === "minute";
     if (g.bucket !== undefined && !timeBucket && own.use !== "date" && own.use !== "datetime") {
-      return refused("report_field_not_reportable", `${d.entity}.${g.field} is not a date, so it is not grouped by ${g.bucket}`);
+      return refused(
+        "report_field_not_reportable",
+        `${d.entity}.${g.field} is not a date, so it is not grouped by ${g.bucket}`,
+      );
     }
     if (timeBucket && own.use !== "time") {
-      return refused("report_field_not_reportable", `${d.entity}.${g.field} is not a time of day, so it is not grouped by ${g.bucket}`);
+      return refused(
+        "report_field_not_reportable",
+        `${d.entity}.${g.field} is not a time of day, so it is not grouped by ${g.bucket}`,
+      );
     }
     if (own.use === "datetime" && g.bucket === undefined) {
-      return refused("report_field_not_reportable", `group ${d.entity}.${g.field} by day, month or year: an instant is not a group`);
+      return refused(
+        "report_field_not_reportable",
+        `group ${d.entity}.${g.field} by day, month or year: an instant is not a group`,
+      );
     }
     if (withheld.has(g.field)) {
-      return refused("report_field_not_readable", `you may not read ${d.entity}.${g.field}, so a report cannot group by it for you`);
+      return refused(
+        "report_field_not_readable",
+        `you may not read ${d.entity}.${g.field}, so a report cannot group by it for you`,
+      );
     }
     const key = groupKey(g.field, g.via, g.bucket);
-    if (groupKeys.has(key)) return refused("report_definition_invalid", `the group ${key} is listed twice`);
+    if (groupKeys.has(key))
+      return refused("report_definition_invalid", `the group ${key} is listed twice`);
     groupKeys.add(key);
     let target: string | null = null;
     let labelWithheld: ReportWithheldReason | null = null;
@@ -423,7 +498,15 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
         shownWithheld.push({ key, entity: h.target, field: g.via, reason: labelWithheld });
       }
     }
-    groups.push({ key, field: g.field, via: g.via ?? null, bucket: g.bucket ?? null, kind: own.kind, target, labelWithheld });
+    groups.push({
+      key,
+      field: g.field,
+      via: g.via ?? null,
+      bucket: g.bucket ?? null,
+      kind: own.kind,
+      target,
+      labelWithheld,
+    });
   }
 
   // ---- aggregates ----
@@ -432,20 +515,34 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
   let currencyField: string | null = null;
   for (const a of d.aggregates) {
     const key = aggregateKey(a.fn, a.field);
-    if (aggregateKeys.has(key)) return refused("report_definition_invalid", `the total ${key} is listed twice`);
+    if (aggregateKeys.has(key))
+      return refused("report_definition_invalid", `the total ${key} is listed twice`);
     aggregateKeys.add(key);
     if (a.fn === "count") {
-      if (a.field !== undefined) return refused("report_definition_invalid", "a count counts records and names no field");
-      aggregates.push({ key, fn: "count", field: null, measure: "count", scale: 0, money: null, withheld: null });
+      if (a.field !== undefined)
+        return refused("report_definition_invalid", "a count counts records and names no field");
+      aggregates.push({
+        key,
+        fn: "count",
+        field: null,
+        measure: "count",
+        scale: 0,
+        money: null,
+        withheld: null,
+      });
       continue;
     }
-    if (a.field === undefined) return refused("report_definition_invalid", `${a.fn} names the field it is taken over`);
+    if (a.field === undefined)
+      return refused("report_definition_invalid", `${a.fn} names the field it is taken over`);
     const own = field(a.field);
     if ("ok" in own) return own;
     const numeric = own.use === "integer" || own.use === "decimal";
     const temporal = own.use === "date" || own.use === "datetime";
     if (!numeric && !(temporal && (a.fn === "min" || a.fn === "max"))) {
-      return refused("report_field_not_reportable", `${a.fn} is not taken over ${d.entity}.${a.field}, a ${own.kind} field`);
+      return refused(
+        "report_field_not_reportable",
+        `${a.fn} is not taken over ${d.entity}.${a.field}, a ${own.kind} field`,
+      );
     }
     let w: ReportWithheldReason | null = withheld.has(a.field) ? "field_not_readable" : null;
     if (own.money === "transaction") {
@@ -459,7 +556,12 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
       if (w === null && withheld.has("currency")) w = "currency_not_readable";
     }
     if (w !== null) {
-      shownWithheld.push({ key, entity: d.entity, field: w === "currency_not_readable" ? "currency" : a.field, reason: w });
+      shownWithheld.push({
+        key,
+        entity: d.entity,
+        field: w === "currency_not_readable" ? "currency" : a.field,
+        reason: w,
+      });
     }
     aggregates.push({
       key,
@@ -490,11 +592,18 @@ export function planReport(input: ReportPlanInput): ReportPlan | ReportPlanRefus
           : `${s.key} is not one of this report's ${mode === "detail" ? "own columns" : "groups or totals"}; a column read through a reference is not sorted`,
       );
     }
-    const blocked = mode === "detail" ? columns.find((c) => c.key === s.key)?.withheld : aggregates.find((a) => a.key === s.key)?.withheld;
+    const blocked =
+      mode === "detail"
+        ? columns.find((c) => c.key === s.key)?.withheld
+        : aggregates.find((a) => a.key === s.key)?.withheld;
     if (blocked !== null && blocked !== undefined) {
-      return refused("report_field_not_readable", `you may not read what ${s.key} is taken from, so a report cannot be sorted by it for you`);
+      return refused(
+        "report_field_not_readable",
+        `you may not read what ${s.key} is taken from, so a report cannot be sorted by it for you`,
+      );
     }
-    if (sort.some((x) => x.key === s.key)) return refused("report_definition_invalid", `${s.key} is sorted twice`);
+    if (sort.some((x) => x.key === s.key))
+      return refused("report_definition_invalid", `${s.key} is sorted twice`);
     sort.push({ key: s.key, direction: s.direction });
   }
   // A detail report that names no order shows its rows in the entity list's own default order, on
@@ -539,7 +648,8 @@ export function scaledUnits(value: unknown, scale: number): bigint | null {
 export function renderUnits(units: bigint, scale: number): string {
   const negative = units < 0n;
   const text = (negative ? -units : units).toString().padStart(scale + 1, "0");
-  const body = scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
+  const body =
+    scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
   return `${negative ? "-" : ""}${body}`;
 }
 
@@ -557,7 +667,9 @@ export function averageUnits(sum: bigint, count: number, scale: number): string 
 export type AggregateValue =
   | { readonly count: number }
   | { readonly value: string | null }
-  | { readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[] };
+  | {
+      readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[];
+    };
 
 /**
  * An accumulator for one aggregate over one group. Exported so the database path (ADR-0591) fills the
@@ -602,8 +714,10 @@ export function mergeAccBucket(acc: ReportAcc, key: string, from: ReportAccBucke
 export function mergeAcc(into: ReportAcc, from: ReportAcc): void {
   into.count += from.count;
   for (const [key, b] of from.buckets) mergeAccBucket(into, key, b);
-  if (from.minText !== null && (into.minText === null || from.minText < into.minText)) into.minText = from.minText;
-  if (from.maxText !== null && (into.maxText === null || from.maxText > into.maxText)) into.maxText = from.maxText;
+  if (from.minText !== null && (into.minText === null || from.minText < into.minText))
+    into.minText = from.minText;
+  if (from.maxText !== null && (into.maxText === null || from.maxText > into.maxText))
+    into.maxText = from.maxText;
 }
 
 /** The bucket a functional-currency money total is kept in; it carries no currency code. */
@@ -643,7 +757,12 @@ function finish(acc: Acc, a: PlannedAggregate): AggregateValue {
   if (a.measure === "count") return { count: acc.count };
   if (a.withheld !== null) return { value: null };
   if (a.measure === "temporal") return { value: a.fn === "min" ? acc.minText : acc.maxText };
-  const pick = (b: { sum: bigint; min: bigint | null; max: bigint | null; n: number }): string | null => {
+  const pick = (b: {
+    sum: bigint;
+    min: bigint | null;
+    max: bigint | null;
+    n: number;
+  }): string | null => {
     if (a.fn === "sum") return renderUnits(b.sum, a.scale);
     if (a.fn === "avg") return b.n === 0 ? null : averageUnits(b.sum, b.n, a.scale);
     if (a.fn === "min") return b.min === null ? null : renderUnits(b.min, a.scale);
@@ -673,7 +792,11 @@ export function bucketValue(raw: unknown, bucket: ReportDateBucket): string | nu
     return raw.slice(0, bucket === "hour" ? 2 : 5);
   }
   if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return null;
-  return bucket === "day" ? raw.slice(0, 10) : bucket === "month" ? raw.slice(0, 7) : raw.slice(0, 4);
+  return bucket === "day"
+    ? raw.slice(0, 10)
+    : bucket === "month"
+      ? raw.slice(0, 7)
+      : raw.slice(0, 4);
 }
 
 export type Scalar = string | number | boolean | null;
@@ -737,7 +860,8 @@ function compareAggregate(a: AggregateValue | undefined, b: AggregateValue | und
   if ("byCurrency" in a && "byCurrency" in b) {
     const fa = a.byCurrency[0];
     const fb = b.byCurrency[0];
-    if (fa === undefined || fb === undefined) return fa === undefined ? (fb === undefined ? 0 : 1) : -1;
+    if (fa === undefined || fb === undefined)
+      return fa === undefined ? (fb === undefined ? 0 : 1) : -1;
     const byCurrency = compareScalar(fa.currency, fb.currency);
     return byCurrency !== 0 ? byCurrency : compareScalar(fa.value, fb.value);
   }
@@ -775,7 +899,8 @@ export function finishGroupedReport(
   let totals = extra.totals;
   if (totals === undefined) {
     totals = new Map(plan.aggregates.map((a) => [a.key, newAcc()]));
-    for (const g of all) for (const a of plan.aggregates) mergeAcc(totals.get(a.key)!, g.accs.get(a.key)!);
+    for (const g of all)
+      for (const a of plan.aggregates) mergeAcc(totals.get(a.key)!, g.accs.get(a.key)!);
   }
   const hopIds = new Map<string, Set<string>>();
   const wantHop = (target: string | null, id: Scalar): void => {
@@ -788,18 +913,27 @@ export function finishGroupedReport(
     keys: g.keys,
     values: Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(g.accs.get(a.key)!, a)])),
   }));
-  const order = plan.sort.length > 0 ? plan.sort : plan.groups.map((g) => ({ key: g.key, direction: "asc" as const }));
+  const order =
+    plan.sort.length > 0
+      ? plan.sort
+      : plan.groups.map((g) => ({ key: g.key, direction: "asc" as const }));
   rows.sort((x, y) => {
     for (const s of order) {
       const isGroup = plan.groups.some((g) => g.key === s.key);
-      const c = isGroup ? compareScalar(x.keys[s.key] ?? null, y.keys[s.key] ?? null) : compareAggregate(x.values[s.key], y.values[s.key]);
+      const c = isGroup
+        ? compareScalar(x.keys[s.key] ?? null, y.keys[s.key] ?? null)
+        : compareAggregate(x.values[s.key], y.values[s.key]);
       if (c !== 0) return s.direction === "asc" ? c : -c;
     }
-    return compareScalar(JSON.stringify(plan.groups.map((g) => x.keys[g.key])), JSON.stringify(plan.groups.map((g) => y.keys[g.key])));
+    return compareScalar(
+      JSON.stringify(plan.groups.map((g) => x.keys[g.key])),
+      JSON.stringify(plan.groups.map((g) => y.keys[g.key])),
+    );
   });
   const shown = rows.slice(0, plan.limit);
   for (const row of shown) {
-    for (const g of plan.groups) if (g.via !== null && g.labelWithheld === null) wantHop(g.target, row.keys[g.key] ?? null);
+    for (const g of plan.groups)
+      if (g.via !== null && g.labelWithheld === null) wantHop(g.target, row.keys[g.key] ?? null);
   }
   const rowsTotal = Math.max(extra.groupCount ?? rows.length, rows.length);
   return {
@@ -815,7 +949,12 @@ export function finishGroupedReport(
 }
 
 /** A report of totals alone, from accumulators over every record. */
-export function finishTotalsReport(plan: ReportPlan, totals: Map<string, ReportAcc>, unreadable: number, recordCount: number): ComputedReport {
+export function finishTotalsReport(
+  plan: ReportPlan,
+  totals: Map<string, ReportAcc>,
+  unreadable: number,
+  recordCount: number,
+): ComputedReport {
   return {
     mode: plan.mode,
     detailRows: [],
@@ -906,7 +1045,9 @@ export function finishDetailReport(
   unreadable: number,
   recordCount: number,
 ): ComputedReport {
-  const finishedTotals = Object.fromEntries(plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)]));
+  const finishedTotals = Object.fromEntries(
+    plan.aggregates.map((a) => [a.key, finish(totals.get(a.key)!, a)]),
+  );
   const hopIds = new Map<string, Set<string>>();
   const wantHop = (target: string | null, id: Scalar): void => {
     if (target === null || typeof id !== "string" || id.length === 0) return;
@@ -941,7 +1082,10 @@ export function finishDetailReport(
 }
 
 /** What a hop read answered for one referenced record: its row, absent, or not readable by the viewer at all. */
-export type HopAnswer = { readonly kind: "found"; readonly record: Rec } | { readonly kind: "absent" } | { readonly kind: "refused" };
+export type HopAnswer =
+  | { readonly kind: "found"; readonly record: Rec }
+  | { readonly kind: "absent" }
+  | { readonly kind: "refused" };
 
 export interface HopLabels {
   /** Per target entity, per referenced id. An id outside the map was not read (the hop ceiling). */
@@ -958,7 +1102,11 @@ export interface FinishedReport {
 }
 
 /** Puts the read-through values into the rows; a value that could not be read is left null. */
-export function attachHops(plan: ReportPlan, computed: ComputedReport, labels: HopLabels): FinishedReport {
+export function attachHops(
+  plan: ReportPlan,
+  computed: ComputedReport,
+  labels: HopLabels,
+): FinishedReport {
   const refusedTargets = new Set<string>();
   let unread = 0;
   const look = (target: string | null, via: string | null, id: Scalar): Scalar => {
@@ -977,18 +1125,25 @@ export function attachHops(plan: ReportPlan, computed: ComputedReport, labels: H
   const detailRows = computed.detailRows.map((row) => {
     const cells: Record<string, Scalar> = { ...row.cells };
     for (const c of plan.columns) {
-      if (c.via !== null && c.withheld === null) cells[c.key] = look(c.target, c.via, row.cells[c.key] ?? null);
+      if (c.via !== null && c.withheld === null)
+        cells[c.key] = look(c.target, c.via, row.cells[c.key] ?? null);
     }
     return { id: row.id, cells };
   });
   const groupedRows = computed.groupedRows.map((row) => {
     const out: Record<string, Scalar> = {};
     for (const g of plan.groups) {
-      if (g.via !== null && g.labelWithheld === null) out[g.key] = look(g.target, g.via, row.keys[g.key] ?? null);
+      if (g.via !== null && g.labelWithheld === null)
+        out[g.key] = look(g.target, g.via, row.keys[g.key] ?? null);
     }
     return { keys: row.keys, labels: out, values: row.values };
   });
-  return { detailRows, groupedRows, targetsRefused: [...refusedTargets].sort(), hopsUnread: unread };
+  return {
+    detailRows,
+    groupedRows,
+    targetsRefused: [...refusedTargets].sort(),
+    hopsUnread: unread,
+  };
 }
 
 // ---- CSV -------------------------------------------------------------------------------------------
@@ -1002,7 +1157,13 @@ const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 export function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
   const raw =
-    typeof value === "boolean" ? (value ? "true" : "false") : typeof value === "string" || typeof value === "number" ? String(value) : JSON.stringify(value);
+    typeof value === "boolean"
+      ? value
+        ? "true"
+        : "false"
+      : typeof value === "string" || typeof value === "number"
+        ? String(value)
+        : JSON.stringify(value);
   const s = FORMULA_LEAD.test(raw) && !PLAIN_NUMBER.test(raw) ? `'${raw}` : raw;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
@@ -1023,11 +1184,19 @@ export interface CsvHeadings {
  * — and a money total is written one line per currency, with a currency column, so a spreadsheet can
  * filter or sum one currency without parsing a cell.
  */
-export function reportCsv(plan: ReportPlan, finished: FinishedReport, totals: Readonly<Record<string, AggregateValue>>, h: CsvHeadings): string {
+export function reportCsv(
+  plan: ReportPlan,
+  finished: FinishedReport,
+  totals: Readonly<Record<string, AggregateValue>>,
+  h: CsvHeadings,
+): string {
   const lines: string[][] = [];
   const aggs = plan.aggregates.filter((a) => a.withheld === null);
   const hasMoney = aggs.some((a) => a.measure === "money");
-  const aggCells = (values: Readonly<Record<string, AggregateValue>>, currency: string | null): string[] =>
+  const aggCells = (
+    values: Readonly<Record<string, AggregateValue>>,
+    currency: string | null,
+  ): string[] =>
     aggs.map((a) => {
       const v = values[a.key];
       if (v === undefined) return "";
@@ -1045,13 +1214,18 @@ export function reportCsv(plan: ReportPlan, finished: FinishedReport, totals: Re
   };
   const moneyLines = (prefix: string[], values: Readonly<Record<string, AggregateValue>>): void => {
     for (const currency of hasMoney ? currenciesOf(values) : [null]) {
-      lines.push([...prefix, ...(hasMoney ? [currency ?? h.functionalCurrency] : []), ...aggCells(values, currency)]);
+      lines.push([
+        ...prefix,
+        ...(hasMoney ? [currency ?? h.functionalCurrency] : []),
+        ...aggCells(values, currency),
+      ]);
     }
   };
   if (plan.mode === "detail") {
     const cols = plan.columns.filter((c) => c.withheld === null);
     lines.push(cols.map(h.column));
-    for (const row of finished.detailRows) lines.push(cols.map((c) => String(row.cells[c.key] ?? "")));
+    for (const row of finished.detailRows)
+      lines.push(cols.map((c) => String(row.cells[c.key] ?? "")));
     if (aggs.length > 0) {
       lines.push([]);
       lines.push([h.total, ...(hasMoney ? [h.currency] : []), ...aggs.map(h.aggregate)]);

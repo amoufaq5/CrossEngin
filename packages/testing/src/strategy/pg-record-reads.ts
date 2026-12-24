@@ -64,7 +64,12 @@ export function blankStringBodies(source: string): string {
   let i = 0;
   while (i < source.length) {
     const ch = source[i] ?? "";
-    if (ch === "/" && source[i + 1] !== "/" && source[i + 1] !== "*" && opensRegexLiteral(source, i)) {
+    if (
+      ch === "/" &&
+      source[i + 1] !== "/" &&
+      source[i + 1] !== "*" &&
+      opensRegexLiteral(source, i)
+    ) {
       // Copied verbatim and bounded by the line: a pattern is code, and an unterminated one must
       // not swallow the rest of the file the way the quote it contains would.
       out += ch;
@@ -114,8 +119,7 @@ export function blankStringBodies(source: string): string {
 }
 
 /** `row.some_column` and `row["some_column"]`, the two spellings this repo reads a column by. */
-const COLUMN_ACCESS =
-  /\b([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*)\b|\[\s*"([^"]+)"\s*\])/g;
+const COLUMN_ACCESS = /\b([A-Za-z_$][\w$]*)(?:\.([A-Za-z_$][\w$]*)\b|\[\s*"([^"]+)"\s*\])/g;
 
 /** `some_column`: the marker a read carries when nothing else says it is a column. */
 function looksLikeColumn(name: string): boolean {
@@ -253,7 +257,9 @@ export type RecordRead = z.infer<typeof RecordReadSchema>;
 export interface RecordReadExtraction {
   readonly reads: readonly RecordRead[];
   /** Fields whose expression reads **several** columns: derived, with no single name to compare. */
-  readonly derived: readonly (Omit<RecordRead, "column"> & { readonly columns: readonly string[] })[];
+  readonly derived: readonly (Omit<RecordRead, "column"> & {
+    readonly columns: readonly string[];
+  })[];
 }
 
 interface KeyedValue {
@@ -360,9 +366,9 @@ export function scanRecordReads(
     // `\w*Row` and not `\w+Row`: four stores name the interface plainly `Row`, and requiring a
     // prefix left exactly those four unresolvable — which cost the `business_key` derivation 4 of
     // its 9 members while `resolveRowShapes` had resolved their tables perfectly well.
-    const annotations = [
-      ...code.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)\s*:\s*(\w*Row)\b/g),
-    ].map((m) => ({ offset: m.index, receiver: m[1] ?? "", type: m[2] ?? "" }));
+    const annotations = [...code.matchAll(/[(,]\s*([A-Za-z_$][\w$]*)\s*:\s*(\w*Row)\b/g)].map(
+      (m) => ({ offset: m.index, receiver: m[1] ?? "", type: m[2] ?? "" }),
+    );
     // A generic names no receiver, so attributing it is a guess bounded by **every** `query<…>`
     // and not only the named ones. Measured: `job-cancellation.ts` issues
     // `query<{run_id: unknown; tenant_id: unknown}>` inline, so matching named generics alone
@@ -409,7 +415,9 @@ export function scanRecordReads(
       if (hits.length === 0) continue;
       const columns = [...new Set(hits.map((h) => h.column))];
       const receiver = hits[0]?.receiver ?? "";
-      const annotated = annotations.filter((a) => a.offset < offset && a.receiver === receiver).pop();
+      const annotated = annotations
+        .filter((a) => a.offset < offset && a.receiver === receiver)
+        .pop();
       const generic = generics.filter((g) => g.offset < offset).pop();
       const base = {
         file: source.file,
@@ -770,7 +778,7 @@ export const RECORD_READ_DIVERGENCES: readonly RecordReadDivergence[] = Object.f
       "The enclosing record *is* the cancellation (`{requestedAt, requestedBy, reason}` on a " +
       "`JobCancellationRecord`), so the field drops the `cancel_` qualifier the column needs to " +
       "distinguish it from `started_at` and `completed_at` on the same row. The column is " +
-      "ADR-0315's \"the cancellation is the column\" and the claim predicate excludes on it.",
+      'ADR-0315\'s "the cancellation is the column" and the claim predicate excludes on it.',
   },
   {
     file: JOB_CANCEL,
@@ -1022,10 +1030,7 @@ function divergenceKey(d: { field: string; column: string }): string {
  * campaign_natural_id` resolves to `access_review_campaigns.campaign_id`, whose camel form *is*
  * `campaignId`, so the declaration moves the read into the checked set and it agrees.
  */
-export function effectiveColumn(
-  column: string,
-  aliases: readonly RowFieldAlias[],
-): string | null {
+export function effectiveColumn(column: string, aliases: readonly RowFieldAlias[]): string | null {
   const alias = aliases.find((a) => a.alias === column);
   if (alias === undefined) return column;
   if (alias.provenance === "parameter_echo") return null;

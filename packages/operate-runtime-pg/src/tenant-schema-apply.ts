@@ -318,9 +318,19 @@ function planTenantManifestSchema(
     // An unadmitted expression default is the same situation one field property over: a stored
     // manifest that skipped validation, refused here so the tenant degrades to the JSONB store,
     // which never evaluates an expression default, instead of the throw escaping `ensure`.
-    let refused: { kind: TenantSchemaChange["kind"]; entity: string; field: string; reason: string };
+    let refused: {
+      kind: TenantSchemaChange["kind"];
+      entity: string;
+      field: string;
+      reason: string;
+    };
     if (error instanceof UndecidedColumnTypeError) {
-      refused = { kind: "unservable_field_type", entity: error.entity, field: error.field, reason: error.reason };
+      refused = {
+        kind: "unservable_field_type",
+        entity: error.entity,
+        field: error.field,
+        reason: error.reason,
+      };
     } else if (error instanceof UnadmittedDefaultError) {
       refused = {
         kind: "unadmitted_expression_default",

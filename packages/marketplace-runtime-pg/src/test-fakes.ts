@@ -49,13 +49,20 @@ export function fakePg(): { conn: PgConnection; rows: Map<string, InstallationRo
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("SELECT")) {
-      let visible = [...rows.values()].filter((r) => tenantCtx !== null && r.tenant_id === tenantCtx);
+      let visible = [...rows.values()].filter(
+        (r) => tenantCtx !== null && r.tenant_id === tenantCtx,
+      );
       visible = visible.filter((r) => r.tenant_id === p[0]);
       if (sql.includes("AND id = $2")) visible = visible.filter((r) => r.id === p[1]);
       if (sql.includes("AND pack_id = $2")) {
-        visible = visible.filter((r) => r.pack_id === p[1] && r.status !== "uninstalled" && r.status !== "failed");
+        visible = visible.filter(
+          (r) => r.pack_id === p[1] && r.status !== "uninstalled" && r.status !== "failed",
+        );
       }
-      visible.sort((a, b) => String(a.requested_at).localeCompare(String(b.requested_at)) || a.id.localeCompare(b.id));
+      visible.sort(
+        (a, b) =>
+          String(a.requested_at).localeCompare(String(b.requested_at)) || a.id.localeCompare(b.id),
+      );
       return { rows: visible, rowCount: visible.length };
     }
     return { rows: [], rowCount: 0 };
@@ -71,7 +78,8 @@ export function fakePg(): { conn: PgConnection; rows: Map<string, InstallationRo
         tenantCtx = before;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, rows };
@@ -200,8 +208,10 @@ export function fakeVersionPg(): {
 
   const conn: PgConnection = {
     query: run as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };

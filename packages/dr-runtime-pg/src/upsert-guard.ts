@@ -1,9 +1,5 @@
 import { isoInstant, type PgConnection } from "@crossengin/kernel-pg";
-import {
-  DRILL_OUTCOMES,
-  FAILOVER_TRANSITIONS,
-  type DrillOutcome,
-} from "@crossengin/dr";
+import { DRILL_OUTCOMES, FAILOVER_TRANSITIONS, type DrillOutcome } from "@crossengin/dr";
 
 /**
  * The write rules for a DR execution row, performed **in SQL** rather than decided in process.
@@ -46,7 +42,9 @@ const STATUS_LITERAL_RE = /^[a-z][a-z0-9_]*$/;
 
 function literal(value: string, what: string): string {
   if (!STATUS_LITERAL_RE.test(value)) {
-    throw new Error(`${what} is not a bare identifier and cannot be rendered: ${JSON.stringify(value)}`);
+    throw new Error(
+      `${what} is not a bare identifier and cannot be rendered: ${JSON.stringify(value)}`,
+    );
   }
   return `'${value}'`;
 }
@@ -230,9 +228,7 @@ export async function refuseUnlessWritten(
   // `recorded_at` and status belong to a row this write was never entitled to move, so naming
   // either of those rules would report a real conflict with a row the caller cannot see.
   const storedTenant =
-    row["tenant_id"] === null || row["tenant_id"] === undefined
-      ? null
-      : String(row["tenant_id"]);
+    row["tenant_id"] === null || row["tenant_id"] === undefined ? null : String(row["tenant_id"]);
   if (storedTenant !== d.tenantId) {
     throw new DrExecutionWriteRefusedError(
       `${d.schema}.${d.table}`,

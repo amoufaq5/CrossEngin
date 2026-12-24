@@ -131,7 +131,10 @@ describe("computeResponseRedaction", () => {
     // `front_desk` fails the grant's role check, so the obligation is never asked and re-asking
     // with a record could not help.
     const s = departmentSpec("record");
-    const result = computeResponseRedaction(s, resolvedPrincipal("front_desk", { department: "a" }));
+    const result = computeResponseRedaction(
+      s,
+      resolvedPrincipal("front_desk", { department: "a" }),
+    );
     expect(result.redacted).toContain("mrn");
     expect(result.deferred).toEqual([]);
   });
@@ -223,7 +226,11 @@ describe("redactRecords", () => {
   });
 
   it("leaves the page wrapper's own keys untouched", () => {
-    const out = redactRecords("page", { data: [], page: { limit: 50, nextCursor: null } }, () => base);
+    const out = redactRecords(
+      "page",
+      { data: [], page: { limit: 50, nextCursor: null } },
+      () => base,
+    );
     expect(out).toEqual({ data: [], page: { limit: 50, nextCursor: null } });
   });
 
@@ -263,9 +270,9 @@ describe("redactRecords", () => {
     });
 
     it("falls back to the base set for a page with no `data` array", () => {
-      expect(
-        redactRecords("page", { department: "clinical", mrn: "MRN-1" }, byDepartment),
-      ).toEqual({ department: "clinical" });
+      expect(redactRecords("page", { department: "clinical", mrn: "MRN-1" }, byDepartment)).toEqual(
+        { department: "clinical" },
+      );
       expect(
         redactRecords("page", { data: { department: "clinical", mrn: "MRN-1" } }, byDepartment),
       ).toEqual({ data: { department: "clinical" } });
@@ -392,22 +399,18 @@ describe("computeResponseRedactionForRecords", () => {
     const single: AbacEvaluationInput[] = [];
     const batchCalls: (readonly AbacEvaluationInput[])[] = [];
     expect(
-      computeResponseRedactionForRecords(
-        twoFieldSpec("page", single, batchCalls),
-        clinician(),
-        [],
-      ),
+      computeResponseRedactionForRecords(twoFieldSpec("page", single, batchCalls), clinician(), []),
     ).toEqual([]);
     expect(single).toEqual([]);
     expect(batchCalls).toEqual([]);
   });
 
   it("is positionally aligned with its records", () => {
-    const results = computeResponseRedactionForRecords(
-      twoFieldSpec("page", []),
-      clinician(),
-      [CLINICAL, BILLING, CLINICAL],
-    );
+    const results = computeResponseRedactionForRecords(twoFieldSpec("page", []), clinician(), [
+      CLINICAL,
+      BILLING,
+      CLINICAL,
+    ]);
     expect(results).toHaveLength(3);
     expect(results[0]?.redacted).toEqual([]);
     expect([...(results[1]?.redacted ?? [])].sort()).toEqual(["given_name", "mrn"]);
@@ -430,11 +433,10 @@ describe("computeResponseRedactionForRecords", () => {
   });
 
   it("treats a `null` element exactly as an absent record", () => {
-    const plural = computeResponseRedactionForRecords(
-      twoFieldSpec("page", []),
-      clinician(),
-      [null, CLINICAL],
-    );
+    const plural = computeResponseRedactionForRecords(twoFieldSpec("page", []), clinician(), [
+      null,
+      CLINICAL,
+    ]);
     // A deferral, not a denial: nothing was decided, so the record-free pass's own answer.
     expect(plural[0]).toEqual(computeResponseRedaction(twoFieldSpec("page", []), clinician()));
     expect(plural[0]?.deferred.length).toBeGreaterThan(0);
@@ -461,14 +463,7 @@ describe("computeResponseRedactionForRecords", () => {
       [...(batchCalls[0] ?? [])]
         .map((input) => `${String(input.record?.["id"])}|${input.field ?? "-"}`)
         .sort(),
-    ).toEqual([
-      "p1|given_name",
-      "p1|mrn",
-      "p2|given_name",
-      "p2|mrn",
-      "p3|given_name",
-      "p3|mrn",
-    ]);
+    ).toEqual(["p1|given_name", "p1|mrn", "p2|given_name", "p2|mrn", "p3|given_name", "p3|mrn"]);
   });
 
   it("falls back to the single evaluator once per request when no batch is supplied", () => {

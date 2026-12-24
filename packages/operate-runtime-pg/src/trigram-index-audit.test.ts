@@ -29,14 +29,19 @@ function mockConn(opts: { readonly rows?: readonly IdxRow[]; readonly throws?: s
       const rows = opts.rows ?? [];
       return { rows, rowCount: rows.length };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return { conn, calls };
 }
 
-const ONE: SupersededTrigramIndex = { schema: "public", table: "employee", index: "employee_work_email_trgm" };
+const ONE: SupersededTrigramIndex = {
+  schema: "public",
+  table: "employee",
+  index: "employee_work_email_trgm",
+};
 
 describe("auditSupersededTrigramIndexes — the query's shape", () => {
   it("asks pg_opclass for the operator class rather than reading pg_get_indexdef's text", async () => {
@@ -88,7 +93,9 @@ describe("auditSupersededTrigramIndexes — the query's shape", () => {
   });
 
   it("issues no write", async () => {
-    const { conn, calls } = mockConn({ rows: [{ nspname: "public", table_name: "e", index_name: "e_x_trgm" }] });
+    const { conn, calls } = mockConn({
+      rows: [{ nspname: "public", table_name: "e", index_name: "e_x_trgm" }],
+    });
     await auditSupersededTrigramIndexes(conn);
     expect(calls.every((c) => c.sql.trimStart().toUpperCase().startsWith("SELECT"))).toBe(true);
   });
@@ -122,7 +129,9 @@ describe("auditSupersededTrigramIndexes — what it establishes", () => {
 
 describe("supersededTrigramDropSql", () => {
   it("qualifies the index, so the statement runs from any search_path", () => {
-    expect(supersededTrigramDropSql(ONE)).toBe('DROP INDEX IF EXISTS "public"."employee_work_email_trgm";');
+    expect(supersededTrigramDropSql(ONE)).toBe(
+      'DROP INDEX IF EXISTS "public"."employee_work_email_trgm";',
+    );
   });
 
   it("doubles an embedded quote, so a hostile identifier cannot break out", () => {
@@ -144,7 +153,10 @@ describe("supersededTrigramLine", () => {
   });
 
   it("names the count and every drop statement", () => {
-    const line = supersededTrigramLine({ indexes: [ONE, { ...ONE, index: "employee_job_title_trgm" }], detail: null });
+    const line = supersededTrigramLine({
+      indexes: [ONE, { ...ONE, index: "employee_job_title_trgm" }],
+      detail: null,
+    });
     expect(line).not.toBeNull();
     expect(line).toContain("2 superseded");
     expect(line).toContain('"employee_work_email_trgm"');

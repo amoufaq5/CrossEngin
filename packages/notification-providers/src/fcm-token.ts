@@ -30,14 +30,12 @@ import { truncateErrorMessage, type FetchLike } from "./email-ses.js";
  */
 
 /** The narrowest scope that can send a message. `cloud-platform` also works and grants far more. */
-export const FCM_MESSAGING_SCOPE =
-  "https://www.googleapis.com/auth/firebase.messaging";
+export const FCM_MESSAGING_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 
 export const GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token";
 
 /** RFC 7523's grant type. Google accepts no other for a service-account assertion. */
-export const JWT_BEARER_GRANT_TYPE =
-  "urn:ietf:params:oauth:grant-type:jwt-bearer";
+export const JWT_BEARER_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /**
  * How long the signed assertion is valid.
@@ -123,8 +121,11 @@ export type FcmTokenErrorKind = (typeof FCM_TOKEN_ERROR_KINDS)[number];
  * endpoint. Retrying a misconfiguration only collects it again — the same reason the page
  * dispatcher retries `failed` and never `rejected`.
  */
-export const RETRYABLE_FCM_TOKEN_ERROR_KINDS: ReadonlySet<FcmTokenErrorKind> =
-  new Set(["token_endpoint_unavailable", "rate_limited", "network_error"]);
+export const RETRYABLE_FCM_TOKEN_ERROR_KINDS: ReadonlySet<FcmTokenErrorKind> = new Set([
+  "token_endpoint_unavailable",
+  "rate_limited",
+  "network_error",
+]);
 
 export class FcmTokenError extends Error {
   readonly kind: FcmTokenErrorKind;
@@ -182,10 +183,7 @@ export function parseTokenEndpointError(body: string): TokenEndpointError {
     const description = record["error_description"];
     return {
       code: typeof code === "string" && code.length > 0 ? code : null,
-      description:
-        typeof description === "string" && description.length > 0
-          ? description
-          : null,
+      description: typeof description === "string" && description.length > 0 ? description : null,
     };
   } catch {
     return { code: null, description: null };
@@ -364,11 +362,8 @@ export function parseServiceAccountJson(raw: string): ServiceAccountCredentials 
 
   const candidate: Partial<ServiceAccountCredentials> = {
     clientEmail: typeof clientEmail === "string" ? clientEmail.trim() : "",
-    privateKeyPem:
-      typeof privateKey === "string" ? normalizePrivateKeyPem(privateKey) : "",
-    ...(typeof tokenUri === "string" && tokenUri.length > 0
-      ? { tokenUri }
-      : {}),
+    privateKeyPem: typeof privateKey === "string" ? normalizePrivateKeyPem(privateKey) : "",
+    ...(typeof tokenUri === "string" && tokenUri.length > 0 ? { tokenUri } : {}),
   };
 
   const defects = serviceAccountDefects(candidate);
@@ -449,10 +444,7 @@ export function jwtSigningInput(claims: JwtAssertionClaims): string {
  * fragment of it, and the two causes worth naming — an EC or Ed25519 key where RSA is required, and
  * a PEM whose body is corrupt — are named here without reading anything out of the key.
  */
-export function signJwtAssertion(
-  claims: JwtAssertionClaims,
-  privateKeyPem: string,
-): string {
+export function signJwtAssertion(claims: JwtAssertionClaims, privateKeyPem: string): string {
   const signingInput = jwtSigningInput(claims);
   let signature: Buffer;
   try {
@@ -519,11 +511,7 @@ export function parseAccessTokenResponse(body: string): AccessTokenResponse {
     });
   }
   const expiresIn = record["expires_in"];
-  if (
-    typeof expiresIn !== "number" ||
-    !Number.isFinite(expiresIn) ||
-    expiresIn <= 0
-  ) {
+  if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
     throw new FcmTokenError({
       kind: "malformed_token_response",
       message: "the token endpoint response carries no positive expires_in",
@@ -629,9 +617,7 @@ export class ServiceAccountFcmTokenProvider {
    * the next send mint?" rather than a figure a caller has to adjust. `null` means nothing cached.
    */
   cachedTokenServableUntilMs(): number | null {
-    return this.cached === null
-      ? null
-      : this.cached.expiresAtMs - this.expirySkewMs;
+    return this.cached === null ? null : this.cached.expiresAtMs - this.expirySkewMs;
   }
 
   /** Drops the cache, e.g. after FCM answered 401 — the next call mints. */

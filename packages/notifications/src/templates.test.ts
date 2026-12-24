@@ -81,9 +81,7 @@ describe("canTransitionTemplate", () => {
 
 describe("NotificationTemplateSchema", () => {
   it("accepts a valid approved email template", () => {
-    expect(() =>
-      NotificationTemplateSchema.parse(baseEmailTemplate),
-    ).not.toThrow();
+    expect(() => NotificationTemplateSchema.parse(baseEmailTemplate)).not.toThrow();
   });
 
   it("rejects content channel mismatch (template=email, content=sms)", () => {
@@ -147,9 +145,7 @@ describe("NotificationTemplateSchema", () => {
           channel: "sms",
           body: "Your code is {code}",
         },
-        variables: [
-          { name: "code", type: "string", required: true, redactInLogs: true },
-        ],
+        variables: [{ name: "code", type: "string", required: true, redactInLogs: true }],
         bodySizeBytes: 30,
       }),
     ).not.toThrow();
@@ -241,9 +237,7 @@ describe("validateRenderInput", () => {
     const urlTemplate: NotificationTemplate = {
       ...baseEmailTemplate,
       id: "ntpl_resetlink",
-      variables: [
-        { name: "link", type: "url", required: true, redactInLogs: false },
-      ],
+      variables: [{ name: "link", type: "url", required: true, redactInLogs: false }],
     };
     expect(
       validateRenderInput(urlTemplate, {
@@ -295,7 +289,9 @@ const ctx = (
   locale,
 });
 
-const emailContent = (over: Partial<Extract<TemplateContent, { channel: "email" }>> = {}): TemplateContent => ({
+const emailContent = (
+  over: Partial<Extract<TemplateContent, { channel: "email" }>> = {},
+): TemplateContent => ({
   channel: "email",
   subject: "Hello {{firstName}}",
   htmlBody: "<p>Hello {{firstName}}</p>",
@@ -320,10 +316,7 @@ const webhookContent = (payloadJsonTemplate: string): TemplateContent => ({
   signatureAlgorithm: "hmac-sha256",
 });
 
-const voiceContent = (
-  ssmlBody: string,
-  fallbackTextBody: string,
-): TemplateContent => ({
+const voiceContent = (ssmlBody: string, fallbackTextBody: string): TemplateContent => ({
   channel: "voice_call",
   ssmlBody,
   fallbackTextBody,
@@ -332,10 +325,7 @@ const voiceContent = (
 
 describe("renderTemplateContent — channel mapping", () => {
   it("renders email: subject → title, htmlBody → body, plaintextBody → plainBody", () => {
-    const { rendered, missing } = renderTemplateContent(
-      emailContent(),
-      ctx({ firstName: "Ada" }),
-    );
+    const { rendered, missing } = renderTemplateContent(emailContent(), ctx({ firstName: "Ada" }));
     expect(rendered).toEqual({
       channel: "email",
       title: "Hello Ada",
@@ -395,10 +385,7 @@ describe("renderTemplateContent — channel mapping", () => {
 
   it("renders voice_call: ssmlBody → body, fallbackTextBody → plainBody", () => {
     const { rendered } = renderTemplateContent(
-      voiceContent(
-        "<speak>Hello {{firstName}}</speak>",
-        "Hello {{firstName}}",
-      ),
+      voiceContent("<speak>Hello {{firstName}}</speak>", "Hello {{firstName}}"),
       ctx({ firstName: "Ada" }),
     );
     expect(rendered.title).toBe("");
@@ -542,19 +529,13 @@ describe("renderTemplateContent — missing variables", () => {
   });
 
   it("returns an empty missing list for a template with no placeholders", () => {
-    const { missing } = renderTemplateContent(
-      { channel: "sms", body: "static text" },
-      ctx({}),
-    );
+    const { missing } = renderTemplateContent({ channel: "sms", body: "static text" }, ctx({}));
     expect(missing).toEqual([]);
   });
 
   it("does not throw on any value type", () => {
     expect(() =>
-      renderTemplateContent(
-        { channel: "sms", body: "{{v}}" },
-        ctx({ v: Symbol("x") }),
-      ),
+      renderTemplateContent({ channel: "sms", body: "{{v}}" }, ctx({ v: Symbol("x") })),
     ).not.toThrow();
   });
 });
@@ -568,9 +549,7 @@ describe("renderTemplateContent — HTML escaping invariant", () => {
       }),
       ctx({ firstName: "<script>alert(1)</script>" }),
     );
-    expect(rendered.body).toBe(
-      "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>",
-    );
+    expect(rendered.body).toBe("<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
   });
 
   it("leaves the same payload verbatim in the plaintext body", () => {
@@ -589,9 +568,7 @@ describe("renderTemplateContent — HTML escaping invariant", () => {
       inAppContent({ title: "t", htmlBody: "<div>{{message}}</div>" }),
       ctx({ message: '<img src=x onerror="alert(1)">' }),
     );
-    expect(rendered.body).toBe(
-      "<div>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</div>",
-    );
+    expect(rendered.body).toBe("<div>&lt;img src=x onerror=&quot;alert(1)&quot;&gt;</div>");
   });
 
   it("escapes the ampersand first — no double escaping", () => {
@@ -675,24 +652,19 @@ describe("templatePlaceholders", () => {
   });
 
   it("returns an empty list when there are no placeholders", () => {
-    expect(
-      templatePlaceholders({ channel: "sms", body: "no vars here" }),
-    ).toEqual([]);
+    expect(templatePlaceholders({ channel: "sms", body: "no vars here" })).toEqual([]);
   });
 
   it("covers webhook eventName and payload template", () => {
-    expect(
-      templatePlaceholders(
-        webhookContent('{"a":"{{beta}}","b":"{{alpha}}"}'),
-      ),
-    ).toEqual(["alpha", "beta"]);
+    expect(templatePlaceholders(webhookContent('{"a":"{{beta}}","b":"{{alpha}}"}'))).toEqual([
+      "alpha",
+      "beta",
+    ]);
   });
 
   it("covers both voice_call bodies", () => {
     expect(
-      templatePlaceholders(
-        voiceContent("<speak>{{ssmlVar}}</speak>", "{{fallbackVar}}"),
-      ),
+      templatePlaceholders(voiceContent("<speak>{{ssmlVar}}</speak>", "{{fallbackVar}}")),
     ).toEqual(["fallbackVar", "ssmlVar"]);
   });
 });
@@ -711,18 +683,12 @@ describe("renderedSizeBytes", () => {
   });
 
   it("counts multi-byte characters by UTF-8 length", () => {
-    const { rendered } = renderTemplateContent(
-      { channel: "sms", body: "é😀" },
-      ctx({}),
-    );
+    const { rendered } = renderTemplateContent({ channel: "sms", body: "é😀" }, ctx({}));
     expect(renderedSizeBytes(rendered)).toBe(6);
   });
 
   it("treats a null plainBody as empty", () => {
-    const { rendered } = renderTemplateContent(
-      { channel: "sms", body: "12345" },
-      ctx({}),
-    );
+    const { rendered } = renderTemplateContent({ channel: "sms", body: "12345" }, ctx({}));
     expect(rendered.plainBody).toBeNull();
     expect(renderedSizeBytes(rendered)).toBe(5);
   });
@@ -741,19 +707,12 @@ describe("renderTemplateContent — round trip with a real template", () => {
     };
     const context = ctx({ invoiceNumber: "INV-2026-001" });
     expect(validateRenderInput(template, context).ok).toBe(true);
-    expect(templatePlaceholders(template.content)).toEqual(
-      template.variables.map((v) => v.name),
-    );
+    expect(templatePlaceholders(template.content)).toEqual(template.variables.map((v) => v.name));
 
-    const { rendered, missing } = renderTemplateContent(
-      template.content,
-      context,
-    );
+    const { rendered, missing } = renderTemplateContent(template.content, context);
     expect(missing).toEqual([]);
     expect(rendered.title).toBe("Invoice INV-2026-001 paid");
-    expect(rendered.body).toBe(
-      "<p>Thanks for paying invoice INV-2026-001.</p>",
-    );
+    expect(rendered.body).toBe("<p>Thanks for paying invoice INV-2026-001.</p>");
     expect(rendered.plainBody).toBe("Thanks for paying invoice INV-2026-001.");
     expect(renderedSizeBytes(rendered)).toBeLessThan(5_000_000);
   });

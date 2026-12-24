@@ -1,4 +1,9 @@
-import { rbacCheck, type PermissionMap, type RoleDefinition, type RoleName } from "@crossengin/auth";
+import {
+  rbacCheck,
+  type PermissionMap,
+  type RoleDefinition,
+  type RoleName,
+} from "@crossengin/auth";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
@@ -43,7 +48,12 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-async function first(store: EntityStore, tenantId: string, entity: string, filters: { field: string; value: string }[]): Promise<EntityRecord | null> {
+async function first(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: { field: string; value: string }[],
+): Promise<EntityRecord | null> {
   const page = await store.listPage(tenantId, entity, {
     limit: 1,
     cursor: null,
@@ -54,11 +64,22 @@ async function first(store: EntityStore, tenantId: string, entity: string, filte
 }
 
 /** How many rows name one value, paged to the end (a pallet's count is a fact, not a prefix). */
-async function count(store: EntityStore, tenantId: string, entity: string, field: string, value: string): Promise<number> {
+async function count(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  field: string,
+  value: string,
+): Promise<number> {
   let n = 0;
   let cursor: string | null = null;
   for (let pages = 0; pages < 200; pages++) {
-    const page = await store.listPage(tenantId, entity, { limit: 200, cursor, sort: [], filters: [{ field, op: "eq", value }] });
+    const page = await store.listPage(tenantId, entity, {
+      limit: 200,
+      cursor,
+      sort: [],
+      filters: [{ field, op: "eq", value }],
+    });
     n += page.records.length;
     if (page.nextCursor === null || page.nextCursor === cursor) return n;
     cursor = page.nextCursor;
@@ -69,7 +90,8 @@ async function count(store: EntityStore, tenantId: string, entity: string, field
 export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
   return async ({ principal, parsedBody }) => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+    if (tenantId === null)
+      return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
     const decision = rbacCheck({
       principal: authPrincipal(principal, ctx.principalRoles),
       permissions: ctx.permissions,
@@ -77,13 +99,26 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
       entity: PHARMA_ENTITY.product,
       operation: "read",
     });
-    if (!decision.allowed) return json(403, { error: "forbidden", detail: "reading a scan needs the right to read pharmaceutical products" });
+    if (!decision.allowed)
+      return json(403, {
+        error: "forbidden",
+        detail: "reading a scan needs the right to read pharmaceutical products",
+      });
     const code = (parsedBody as { code?: unknown } | null)?.code;
-    if (typeof code !== "string") return json(400, { error: "invalid_request", detail: "the body is {\"code\": \"<scanned GS1 string>\"}" });
+    if (typeof code !== "string")
+      return json(400, {
+        error: "invalid_request",
+        detail: 'the body is {"code": "<scanned GS1 string>"}',
+      });
     const parsed = parseGs1(code);
     if (!parsed.ok) return json(422, { error: parsed.refusal, detail: parsed.detail });
     const e = parsed.element;
-    const product = e.gtin === null ? null : await first(ctx.store, tenantId, PHARMA_ENTITY.product, [{ field: "gtin", value: normaliseGtin(e.gtin) }]);
+    const product =
+      e.gtin === null
+        ? null
+        : await first(ctx.store, tenantId, PHARMA_ENTITY.product, [
+            { field: "gtin", value: normaliseGtin(e.gtin) },
+          ]);
     const lot =
       product === null || e.batch === null
         ? null
@@ -99,22 +134,62 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
           ])
         : null;
     const unit =
-      ctx.aggregation === true && e.sscc !== null ? await first(ctx.store, tenantId, "LogisticUnit", [{ field: "sscc", value: e.sscc }]) : null;
+      ctx.aggregation === true && e.sscc !== null
+        ? await first(ctx.store, tenantId, "LogisticUnit", [{ field: "sscc", value: e.sscc }])
+        : null;
     const contents =
       unit === null
         ? null
         : {
-            packs: await count(ctx.store, tenantId, "PackSerial", "logistic_unit_id", String(unit["id"])),
-            cases: await count(ctx.store, tenantId, "LogisticUnit", "parent_unit_id", String(unit["id"])),
+            packs: await count(
+              ctx.store,
+              tenantId,
+              "PackSerial",
+              "logistic_unit_id",
+              String(unit["id"]),
+            ),
+            cases: await count(
+              ctx.store,
+              tenantId,
+              "LogisticUnit",
+              "parent_unit_id",
+              String(unit["id"]),
+            ),
           };
     const rawExpiry = lot?.["expires_on"];
-    const lotExpiry = typeof rawExpiry === "string" && rawExpiry.length >= 10 ? rawExpiry.slice(0, 10) : null;
+    const lotExpiry =
+      typeof rawExpiry === "string" && rawExpiry.length >= 10 ? rawExpiry.slice(0, 10) : null;
     return json(200, {
       parsed: e,
-      product: product === null ? null : { id: product["id"], itemId: product["item_id"], trackingLevel: product["tracking_level"] },
-      lot: lot === null ? null : { id: lot["id"], lotNumber: lot["lot_number"], expiresOn: lotExpiry, qaStatus: lot["qa_status"] },
+      product:
+        product === null
+          ? null
+          : {
+              id: product["id"],
+              itemId: product["item_id"],
+              trackingLevel: product["tracking_level"],
+            },
+      lot:
+        lot === null
+          ? null
+          : {
+              id: lot["id"],
+              lotNumber: lot["lot_number"],
+              expiresOn: lotExpiry,
+              qaStatus: lot["qa_status"],
+            },
       ...(ctx.serials === true
-        ? { pack: pack === null ? null : { id: pack["id"], status: pack["status"], pharmaLotId: pack["pharma_lot_id"], warehouseId: pack["warehouse_id"] ?? null } }
+        ? {
+            pack:
+              pack === null
+                ? null
+                : {
+                    id: pack["id"],
+                    status: pack["status"],
+                    pharmaLotId: pack["pharma_lot_id"],
+                    warehouseId: pack["warehouse_id"] ?? null,
+                  },
+          }
         : {}),
       // A case or pallet label: the unit on record and how many packs and cases it directly holds.
       ...(ctx.aggregation === true
@@ -146,7 +221,9 @@ export function buildPharmaScanHandler(ctx: PharmaScanHandlerContext): Handler {
         ...(ctx.aggregation === true && e.sscc !== null && unit === null ? ["unit_unknown"] : []),
         ...(e.gtin !== null && product === null ? ["product_unknown"] : []),
         ...(product !== null && e.batch !== null && lot === null ? ["lot_unregistered"] : []),
-        ...(lotExpiry !== null && e.expiry !== null && lotExpiry !== e.expiry ? ["expiry_differs_from_registered_lot"] : []),
+        ...(lotExpiry !== null && e.expiry !== null && lotExpiry !== e.expiry
+          ? ["expiry_differs_from_registered_lot"]
+          : []),
       ],
       receipt:
         product === null

@@ -51,29 +51,50 @@ describe("which role a group carries", () => {
       { match: "display_name" as const, value: "Finance", role: "accountant" },
       { match: "external_id" as const, value: "aad-1", role: "controller" },
     ];
-    expect(mappedRoleOf(group({ externalId: "aad-1" }), mappings)).toEqual({ role: "controller", match: "external_id" });
+    expect(mappedRoleOf(group({ externalId: "aad-1" }), mappings)).toEqual({
+      role: "controller",
+      match: "external_id",
+    });
     expect(mappedRoleOf(group(), mappings)).toEqual({ role: "accountant", match: "display_name" });
-    expect(mappedRoleOf(group({ displayName: "FINANCE" }), mappings)).toEqual({ role: "accountant", match: "display_name" });
+    expect(mappedRoleOf(group({ displayName: "FINANCE" }), mappings)).toEqual({
+      role: "accountant",
+      match: "display_name",
+    });
     // An externalId stays an exact identifier.
     expect(mappedRoleOf(group({ displayName: "Other", externalId: "AAD-1" }), mappings)).toBe(null);
     expect(mappedRoleOf(group({ displayName: "Other", externalId: "aad-2" }), mappings)).toBe(null);
   });
 
   it("grants only a role that can still be granted, and unions over a person's groups", () => {
-    const groups = [group(), group({ id: "g2", displayName: "Root" }), group({ id: "g3", displayName: "Fin2" })];
+    const groups = [
+      group(),
+      group({ id: "g2", displayName: "Root" }),
+      group({ id: "g3", displayName: "Fin2" }),
+    ];
     const mappings = [
       { match: "display_name" as const, value: "Finance", role: "accountant" },
       { match: "display_name" as const, value: "Root", role: "platform_admin" },
       { match: "display_name" as const, value: "Fin2", role: "accountant" },
     ];
-    const granted = grantedRolesFor([U1], new Map([[U1, ["g1", "g2", "g3"]]]), groups, mappings, new Set(["accountant"]));
+    const granted = grantedRolesFor(
+      [U1],
+      new Map([[U1, ["g1", "g2", "g3"]]]),
+      groups,
+      mappings,
+      new Set(["accountant"]),
+    );
     expect([...(granted.get(U1) ?? [])]).toEqual(["accountant"]);
   });
 });
 
 describe("recalculateRoles", () => {
   it("adds a granted role and records that groups own it", () => {
-    expect(recalculateRoles({ primaryRole: "employee", secondaryRoles: [], groupRoles: [] }, new Set(["controller"]))).toEqual({
+    expect(
+      recalculateRoles(
+        { primaryRole: "employee", secondaryRoles: [], groupRoles: [] },
+        new Set(["controller"]),
+      ),
+    ).toEqual({
       added: ["controller"],
       removed: [],
       secondaryRoles: ["controller"],
@@ -83,21 +104,44 @@ describe("recalculateRoles", () => {
 
   it("removes only what groups gave, and never the primary role", () => {
     const next = recalculateRoles(
-      { primaryRole: "employee", secondaryRoles: ["hand", "controller"], groupRoles: ["controller"] },
+      {
+        primaryRole: "employee",
+        secondaryRoles: ["hand", "controller"],
+        groupRoles: ["controller"],
+      },
       new Set(["employee"]),
     );
-    expect(next).toEqual({ added: [], removed: ["controller"], secondaryRoles: ["hand"], groupRoles: [] });
+    expect(next).toEqual({
+      added: [],
+      removed: ["controller"],
+      secondaryRoles: ["hand"],
+      groupRoles: [],
+    });
   });
 
   it("does not take ownership of a role somebody granted by hand", () => {
-    const next = recalculateRoles({ primaryRole: "employee", secondaryRoles: ["controller"], groupRoles: [] }, new Set(["controller"]));
-    expect(next).toEqual({ added: [], removed: [], secondaryRoles: ["controller"], groupRoles: [] });
+    const next = recalculateRoles(
+      { primaryRole: "employee", secondaryRoles: ["controller"], groupRoles: [] },
+      new Set(["controller"]),
+    );
+    expect(next).toEqual({
+      added: [],
+      removed: [],
+      secondaryRoles: ["controller"],
+      groupRoles: [],
+    });
   });
 });
 
 describe("reading a group request", () => {
   it("reads a body, refusing a missing name and a non-uuid member", () => {
-    expect(readGroupBody({ displayName: " Sales ", externalId: "x", members: [{ value: U1.toUpperCase() }, { value: U1 }] })).toEqual({
+    expect(
+      readGroupBody({
+        displayName: " Sales ",
+        externalId: "x",
+        members: [{ value: U1.toUpperCase() }, { value: U1 }],
+      }),
+    ).toEqual({
       displayName: "Sales",
       externalId: "x",
       members: [{ id: U1, type: null }],
@@ -121,13 +165,33 @@ describe("reading a group request", () => {
       { id: G2, type: "Group" },
     ]);
     // A declared type wins over an earlier undeclared mention of the same id.
-    expect(readMemberRefs([{ value: G1 }, { value: G1, type: "group" }])).toEqual([{ id: G1, type: "Group" }]);
+    expect(readMemberRefs([{ value: G1 }, { value: G1, type: "group" }])).toEqual([
+      { id: G1, type: "Group" },
+    ]);
     // An unrecognised type is resolved by id (ADR-0602), unless a $ref already names the kind.
-    expect(readMemberRefs([{ value: G1, type: "Device" }])).toEqual([{ id: G1, type: null, unrecognisedType: true }]);
-    expect(readMemberRefs([{ value: G1, type: "Device", $ref: `https://x/Groups/${G1}` }])).toEqual([{ id: G1, type: "Group" }]);
-    expect(readMemberRefs([{ value: G1, type: "Device" }, { value: G1, type: "User" }])).toEqual([{ id: G1, type: "User" }]);
-    expect(isError(readMemberRefs([{ value: G1, type: "User", $ref: `https://x/Groups/${G1}` }]))).toBe(true);
-    expect(isError(readMemberRefs([{ value: G1, type: "User" }, { value: G1, type: "Group" }]))).toBe(true);
+    expect(readMemberRefs([{ value: G1, type: "Device" }])).toEqual([
+      { id: G1, type: null, unrecognisedType: true },
+    ]);
+    expect(readMemberRefs([{ value: G1, type: "Device", $ref: `https://x/Groups/${G1}` }])).toEqual(
+      [{ id: G1, type: "Group" }],
+    );
+    expect(
+      readMemberRefs([
+        { value: G1, type: "Device" },
+        { value: G1, type: "User" },
+      ]),
+    ).toEqual([{ id: G1, type: "User" }]);
+    expect(
+      isError(readMemberRefs([{ value: G1, type: "User", $ref: `https://x/Groups/${G1}` }])),
+    ).toBe(true);
+    expect(
+      isError(
+        readMemberRefs([
+          { value: G1, type: "User" },
+          { value: G1, type: "Group" },
+        ]),
+      ),
+    ).toBe(true);
   });
 
   it("reads Entra's and Okta's PATCH shapes", () => {
@@ -159,17 +223,35 @@ describe("reading a group request", () => {
       { kind: "replace_members", refs: [{ id: U2, type: null }] },
       { kind: "remove_members", ids: null },
     ]);
-    expect(isError(readGroupPatch({ schemas: [PATCH], Operations: [{ op: "add", path: `members[value eq "${U1}"]` }] }))).toBe(true);
-    expect(isError(readGroupPatch({ schemas: [PATCH], Operations: [{ op: "remove", path: "displayName" }] }))).toBe(true);
+    expect(
+      isError(
+        readGroupPatch({
+          schemas: [PATCH],
+          Operations: [{ op: "add", path: `members[value eq "${U1}"]` }],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      isError(
+        readGroupPatch({ schemas: [PATCH], Operations: [{ op: "remove", path: "displayName" }] }),
+      ),
+    ).toBe(true);
     expect(isError(readGroupPatch({ Operations: [] }))).toBe(true);
   });
 
   it("applies operations in order, sorting people from groups and removing an id of either kind", () => {
-    const kindOf = (r: { id: string; type: "User" | "Group" | null }) => r.type ?? (r.id === G1 ? "Group" : "User");
+    const kindOf = (r: { id: string; type: "User" | "Group" | null }) =>
+      r.type ?? (r.id === G1 ? "Group" : "User");
     const next = applyGroupPatch(
       { displayName: "A", externalId: null, members: new Set([U1]), groups: new Set([G2]) },
       [
-        { kind: "add_members", refs: [{ id: U2, type: null }, { id: G1, type: null }] },
+        {
+          kind: "add_members",
+          refs: [
+            { id: U2, type: null },
+            { id: G1, type: null },
+          ],
+        },
         { kind: "remove_members", ids: [U1, G2] },
         { kind: "set_external_id", value: "e" },
       ],
@@ -181,7 +263,10 @@ describe("reading a group request", () => {
   });
 
   it("answers the three lookup filters and refuses anything else", () => {
-    expect(readGroupFilter('displayName eq "Sales \\"EU\\""')).toEqual({ attribute: "displayName", value: 'Sales "EU"' });
+    expect(readGroupFilter('displayName eq "Sales \\"EU\\""')).toEqual({
+      attribute: "displayName",
+      value: 'Sales "EU"',
+    });
     expect(readGroupFilter('externalId eq "x"')).toEqual({ attribute: "externalId", value: "x" });
     expect(readGroupFilter('id eq "nope"')).toEqual({ attribute: "id", value: "" });
     expect(isError(readGroupFilter('displayName sw "S"'))).toBe(true);
@@ -199,7 +284,11 @@ describe("reading a group request", () => {
 
 describe("rendering", () => {
   it("renders members with references, or leaves them out", () => {
-    const g = renderScimGroup(group({ externalId: "e" }), { users: [U1], groups: [G1] }, "https://api.example.com");
+    const g = renderScimGroup(
+      group({ externalId: "e" }),
+      { users: [U1], groups: [G1] },
+      "https://api.example.com",
+    );
     expect(g["members"]).toEqual([
       { value: U1, $ref: `https://api.example.com/scim/v2/Users/${U1}`, type: "User" },
       { value: G1, $ref: `https://api.example.com/scim/v2/Groups/${G1}`, type: "Group" },
@@ -214,7 +303,10 @@ describe("rendering", () => {
 
 describe("groups inside groups (ADR-0592)", () => {
   const chain = (n: number) => Array.from({ length: n }, (_, i) => `g${i.toString()}`);
-  const linear = (ids: readonly string[]) => GroupGraph.of(ids.slice(1).map((child, i) => ({ parentGroupId: ids[i] as string, childGroupId: child })));
+  const linear = (ids: readonly string[]) =>
+    GroupGraph.of(
+      ids.slice(1).map((child, i) => ({ parentGroupId: ids[i] as string, childGroupId: child })),
+    );
 
   it("walks a cycle once instead of looping", () => {
     const g = GroupGraph.of([
@@ -225,7 +317,11 @@ describe("groups inside groups (ADR-0592)", () => {
     expect([...g.descendants(["a"])].sort()).toEqual(["a", "b", "c"]);
     expect([...g.ancestors(["a"])].sort()).toEqual(["a", "b", "c"]);
     expect(g.heightBelow("a")).toBe(null);
-    expect(expandMembership(new Map([[U1, ["b"]]]), g).get(U1)?.sort()).toEqual(["a", "b", "c"]);
+    expect(
+      expandMembership(new Map([[U1, ["b"]]]), g)
+        .get(U1)
+        ?.sort(),
+    ).toEqual(["a", "b", "c"]);
   });
 
   it("expands a person's groups to every group above them, and grants every carried role", () => {
@@ -241,7 +337,13 @@ describe("groups inside groups (ADR-0592)", () => {
       { match: "display_name" as const, value: "sales", role: "sales_rep" },
     ];
     const membership = expandMembership(new Map([[U1, ["backend"]]]), g);
-    const granted = grantedRolesFor([U1], membership, groups, mappings, new Set(["employee", "engineer", "sales_rep"]));
+    const granted = grantedRolesFor(
+      [U1],
+      membership,
+      groups,
+      mappings,
+      new Set(["employee", "engineer", "sales_rep"]),
+    );
     expect([...(granted.get(U1) ?? [])].sort()).toEqual(["employee", "engineer"]);
   });
 
@@ -263,31 +365,62 @@ describe("groups inside groups (ADR-0592)", () => {
   it("allows a chain of exactly the depth bound and refuses one link more", async () => {
     const depth = SCIM_GROUP_LIMITS.nestingDepth;
     const ok = chain(depth + 1);
-    expect(await checkNesting(ok[depth - 1] as string, [ok[depth] as string], linear(ok), async () => 0)).toBe(null);
+    expect(
+      await checkNesting(ok[depth - 1] as string, [ok[depth] as string], linear(ok), async () => 0),
+    ).toBe(null);
     const deep = chain(depth + 2);
-    const refused = await checkNesting(deep[depth] as string, [deep[depth + 1] as string], linear(deep), async () => 0);
+    const refused = await checkNesting(
+      deep[depth] as string,
+      [deep[depth + 1] as string],
+      linear(deep),
+      async () => 0,
+    );
     expect(refused?.refusal).toBe("too_deep");
     expect(refused?.error.detail).toContain(`${(depth + 1).toString()} links`);
   });
 
   it("refuses a nesting that reaches too many groups or too many people", async () => {
-    const wide = Array.from({ length: SCIM_GROUP_LIMITS.nestedGroupsReached }, (_, i) => ({ parentGroupId: "inner", childGroupId: `leaf${i.toString()}` }));
+    const wide = Array.from({ length: SCIM_GROUP_LIMITS.nestedGroupsReached }, (_, i) => ({
+      parentGroupId: "inner",
+      childGroupId: `leaf${i.toString()}`,
+    }));
     const graph = GroupGraph.of([...wide, { parentGroupId: "outer", childGroupId: "inner" }]);
-    expect((await checkNesting("outer", ["inner"], graph, async () => 0))?.refusal).toBe("too_wide");
+    expect((await checkNesting("outer", ["inner"], graph, async () => 0))?.refusal).toBe(
+      "too_wide",
+    );
     const small = GroupGraph.of([{ parentGroupId: "outer", childGroupId: "inner" }]);
-    const crowd = await checkNesting("outer", ["inner"], small, async () => SCIM_GROUP_LIMITS.nestedPeopleReached + 1);
+    const crowd = await checkNesting(
+      "outer",
+      ["inner"],
+      small,
+      async () => SCIM_GROUP_LIMITS.nestedPeopleReached + 1,
+    );
     expect(crowd?.refusal).toBe("too_wide");
     expect(crowd?.error.detail).toContain("people");
-    expect(await checkNesting("outer", ["inner"], small, async () => SCIM_GROUP_LIMITS.nestedPeopleReached)).toBe(null);
+    expect(
+      await checkNesting(
+        "outer",
+        ["inner"],
+        small,
+        async () => SCIM_GROUP_LIMITS.nestedPeopleReached,
+      ),
+    ).toBe(null);
   });
 });
 
 describe("applyGroupChange with nested groups (ADR-0592)", () => {
   const roles = new Map<string, MemberRoles>();
   const people = {
-    visible: (ids: readonly string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, { linked: true, email: `${id}@x` }])),
-    roles: (ids: readonly string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id) as MemberRoles])),
-    setRoles: (id: string, r: { secondaryRoles: readonly string[]; groupRoles: readonly string[] }) => {
+    visible: (ids: readonly string[]) =>
+      new Map(
+        ids.filter((id) => roles.has(id)).map((id) => [id, { linked: true, email: `${id}@x` }]),
+      ),
+    roles: (ids: readonly string[]) =>
+      new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id) as MemberRoles])),
+    setRoles: (
+      id: string,
+      r: { secondaryRoles: readonly string[]; groupRoles: readonly string[] },
+    ) => {
       roles.set(id, { primaryRole: "employee", ...r });
     },
     link: () => undefined,
@@ -299,15 +432,34 @@ describe("applyGroupChange with nested groups (ADR-0592)", () => {
     roles.clear();
     roles.set(U1, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
     const store = memoryScimGroupStore(people);
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "map", match: "display_name", value: "Outer", role: "controller", actor: "admin" });
-    const inner = await run({ kind: "create", id: G1, desired: { displayName: "Inner", externalId: null, members: [{ id: U1, type: null }] } });
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "map",
+      match: "display_name",
+      value: "Outer",
+      role: "controller",
+      actor: "admin",
+    });
+    const inner = await run({
+      kind: "create",
+      id: G1,
+      desired: { displayName: "Inner", externalId: null, members: [{ id: U1, type: null }] },
+    });
     expect(inner.ok).toBe(true);
     expect(roles.get(U1)?.secondaryRoles).toEqual([]);
-    const outer = await run({ kind: "create", id: G2, desired: { displayName: "Outer", externalId: null, members: [{ id: G1, type: null }] } });
+    const outer = await run({
+      kind: "create",
+      id: G2,
+      desired: { displayName: "Outer", externalId: null, members: [{ id: G1, type: null }] },
+    });
     expect(outer.ok && outer.members).toEqual({ users: [], groups: [G1] });
     expect(roles.get(U1)?.secondaryRoles).toEqual(["controller"]);
-    const removed = await run({ kind: "patch", groupId: G2, ops: [{ kind: "remove_members", ids: [G1] }] });
+    const removed = await run({
+      kind: "patch",
+      groupId: G2,
+      ops: [{ kind: "remove_members", ids: [G1] }],
+    });
     expect(removed.ok && removed.roleChanges.map((c) => c.removed)).toEqual([["controller"]]);
     expect(roles.get(U1)?.secondaryRoles).toEqual([]);
   });
@@ -315,10 +467,23 @@ describe("applyGroupChange with nested groups (ADR-0592)", () => {
   it("refuses a cycle and writes nothing", async () => {
     roles.clear();
     const store = memoryScimGroupStore(people);
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "create", id: G1, desired: { displayName: "A", externalId: null, members: [] } });
-    await run({ kind: "create", id: G2, desired: { displayName: "B", externalId: null, members: [{ id: G1, type: "Group" }] } });
-    const loop = await run({ kind: "patch", groupId: G1, ops: [{ kind: "add_members", refs: [{ id: G2, type: null }] }] });
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "create",
+      id: G1,
+      desired: { displayName: "A", externalId: null, members: [] },
+    });
+    await run({
+      kind: "create",
+      id: G2,
+      desired: { displayName: "B", externalId: null, members: [{ id: G1, type: "Group" }] },
+    });
+    const loop = await run({
+      kind: "patch",
+      groupId: G1,
+      ops: [{ kind: "add_members", refs: [{ id: G2, type: null }] }],
+    });
     expect(loop.ok).toBe(false);
     expect(!loop.ok && loop.reason).toBe("nesting");
     expect(store.state.children.get(G1)?.size ?? 0).toBe(0);
@@ -333,9 +498,21 @@ describe("display names compared ignoring case (ADR-0602)", () => {
     // NFC: a precomposed and a decomposed letter are one name.
     expect(displayNameKey("\u00e9quipe")).toBe(displayNameKey("e\u0301quipe"));
     expect(displayNameKey("Finance")).not.toBe(displayNameKey("Finances"));
-    expect(sameMappingTarget({ match: "display_name", value: "Ops" }, { match: "display_name", value: "OPS" })).toBe(true);
-    expect(sameMappingTarget({ match: "external_id", value: "a" }, { match: "external_id", value: "A" })).toBe(false);
-    expect(sameMappingTarget({ match: "external_id", value: "Ops" }, { match: "display_name", value: "Ops" })).toBe(false);
+    expect(
+      sameMappingTarget(
+        { match: "display_name", value: "Ops" },
+        { match: "display_name", value: "OPS" },
+      ),
+    ).toBe(true);
+    expect(
+      sameMappingTarget({ match: "external_id", value: "a" }, { match: "external_id", value: "A" }),
+    ).toBe(false);
+    expect(
+      sameMappingTarget(
+        { match: "external_id", value: "Ops" },
+        { match: "display_name", value: "Ops" },
+      ),
+    ).toBe(false);
   });
 
   it("refuses a second group whose name differs only in case, and lets a group change its own case", async () => {
@@ -347,11 +524,29 @@ describe("display names compared ignoring case (ADR-0602)", () => {
       endSessions: () => undefined,
     });
     const run = (change: Parameters<typeof applyGroupChange>[1]) =>
-      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, { grantable: new Set(), audit: async () => undefined }));
-    expect((await run({ kind: "create", id: G1, desired: { displayName: "Finance", externalId: null, members: [] } })).ok).toBe(true);
-    const twin = await run({ kind: "create", id: G2, desired: { displayName: "FINANCE", externalId: null, members: [] } });
+      store.inGroupTransaction("t", (tx) =>
+        applyGroupChange(tx, change, { grantable: new Set(), audit: async () => undefined }),
+      );
+    expect(
+      (
+        await run({
+          kind: "create",
+          id: G1,
+          desired: { displayName: "Finance", externalId: null, members: [] },
+        })
+      ).ok,
+    ).toBe(true);
+    const twin = await run({
+      kind: "create",
+      id: G2,
+      desired: { displayName: "FINANCE", externalId: null, members: [] },
+    });
     expect(!twin.ok && twin.error.status).toBe(409);
-    const recase = await run({ kind: "patch", groupId: G1, ops: [{ kind: "set_display_name", value: "FINANCE" }] });
+    const recase = await run({
+      kind: "patch",
+      groupId: G1,
+      ops: [{ kind: "set_display_name", value: "FINANCE" }],
+    });
     expect(recase.ok && recase.group?.displayName).toBe("FINANCE");
   });
 });
@@ -368,7 +563,15 @@ describe("a person's groups, direct and indirect (ADR-0602)", () => {
       ["top", "Top"],
       ["side", "A side group"],
     ]);
-    const out = userGroupsOf(new Map([[U1, ["inner", "side"]], [U2, []], ["u3", ["gone"]]]), graph, names);
+    const out = userGroupsOf(
+      new Map([
+        [U1, ["inner", "side"]],
+        [U2, []],
+        ["u3", ["gone"]],
+      ]),
+      graph,
+      names,
+    );
     expect(out.get(U1)).toEqual([
       { id: "side", display: "A side group", type: "direct" },
       { id: "inner", display: "Inner", type: "direct" },
@@ -382,7 +585,8 @@ describe("a person's groups, direct and indirect (ADR-0602)", () => {
 
 describe("member types a provider names some other way (ADR-0602)", () => {
   const people = {
-    visible: (ids: readonly string[]) => new Map(ids.filter((id) => id === U1).map((id) => [id, { linked: true, email: "u1@x" }])),
+    visible: (ids: readonly string[]) =>
+      new Map(ids.filter((id) => id === U1).map((id) => [id, { linked: true, email: "u1@x" }])),
     roles: () => new Map<string, MemberRoles>(),
     setRoles: () => undefined,
     link: () => undefined,
@@ -392,8 +596,13 @@ describe("member types a provider names some other way (ADR-0602)", () => {
 
   it("resolves an unrecognised type as a person, then a group, and refuses an id that is neither", async () => {
     const store = memoryScimGroupStore(people);
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "create", id: G1, desired: { displayName: "Inner", externalId: null, members: [] } });
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "create",
+      id: G1,
+      desired: { displayName: "Inner", externalId: null, members: [] },
+    });
     const outer = await run({
       kind: "create",
       id: G2,
@@ -419,24 +628,54 @@ describe("member types a provider names some other way (ADR-0602)", () => {
 describe("bounded mapping changes (ADR-0602)", () => {
   const roles = new Map<string, MemberRoles>();
   const people = {
-    visible: (ids: readonly string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, { linked: true, email: `${id}@x` }])),
-    roles: (ids: readonly string[]) => new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id) as MemberRoles])),
-    setRoles: (id: string, r: { secondaryRoles: readonly string[]; groupRoles: readonly string[] }) => {
+    visible: (ids: readonly string[]) =>
+      new Map(
+        ids.filter((id) => roles.has(id)).map((id) => [id, { linked: true, email: `${id}@x` }]),
+      ),
+    roles: (ids: readonly string[]) =>
+      new Map(ids.filter((id) => roles.has(id)).map((id) => [id, roles.get(id) as MemberRoles])),
+    setRoles: (
+      id: string,
+      r: { secondaryRoles: readonly string[]; groupRoles: readonly string[] },
+    ) => {
       roles.set(id, { primaryRole: "employee", ...r });
     },
     link: () => undefined,
     endSessions: () => undefined,
   };
-  const ids = Array.from({ length: 7 }, (_, i) => `00000000-0000-4000-8000-00000000000${i.toString()}`);
+  const ids = Array.from(
+    { length: 7 },
+    (_, i) => `00000000-0000-4000-8000-00000000000${i.toString()}`,
+  );
 
   it("refuses a mapping that would recalculate more people than the ceiling, writing nothing", async () => {
     roles.clear();
-    for (const id of ids) roles.set(id, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
+    for (const id of ids)
+      roles.set(id, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
     const store = memoryScimGroupStore(people);
-    const opts = { grantable: new Set(["controller"]), audit: async () => undefined, peoplePerRecalculation: 3 };
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "create", id: G1, desired: { displayName: "Big", externalId: null, members: ids.map((id) => ({ id, type: "User" as const })) } });
-    const refused = await run({ kind: "map", match: "display_name", value: "big", role: "controller", actor: "admin" });
+    const opts = {
+      grantable: new Set(["controller"]),
+      audit: async () => undefined,
+      peoplePerRecalculation: 3,
+    };
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "create",
+      id: G1,
+      desired: {
+        displayName: "Big",
+        externalId: null,
+        members: ids.map((id) => ({ id, type: "User" as const })),
+      },
+    });
+    const refused = await run({
+      kind: "map",
+      match: "display_name",
+      value: "big",
+      role: "controller",
+      actor: "admin",
+    });
     expect(!refused.ok && refused.reason).toBe("mapping_too_wide");
     expect(store.state.mappings).toEqual([]);
     expect([...roles.values()].every((r) => r.secondaryRoles.length === 0)).toBe(true);
@@ -444,13 +683,38 @@ describe("bounded mapping changes (ADR-0602)", () => {
 
   it("removes a wide mapping in bounded batches, never re-granting meanwhile, and deletes it at the end", async () => {
     roles.clear();
-    for (const id of ids) roles.set(id, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
+    for (const id of ids)
+      roles.set(id, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
     const store = memoryScimGroupStore(people);
-    const wide = { grantable: new Set(["controller"]), audit: async () => undefined, peoplePerRecalculation: 10 };
-    const run = (change: Parameters<typeof applyGroupChange>[1], o: ApplyGroupChangeOptions = wide) =>
-      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, o));
-    await run({ kind: "create", id: G1, desired: { displayName: "Big", externalId: null, members: ids.map((id) => ({ id, type: "User" as const })) } });
-    expect((await run({ kind: "map", match: "display_name", value: "Big", role: "controller", actor: "admin" })).ok).toBe(true);
+    const wide = {
+      grantable: new Set(["controller"]),
+      audit: async () => undefined,
+      peoplePerRecalculation: 10,
+    };
+    const run = (
+      change: Parameters<typeof applyGroupChange>[1],
+      o: ApplyGroupChangeOptions = wide,
+    ) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, o));
+    await run({
+      kind: "create",
+      id: G1,
+      desired: {
+        displayName: "Big",
+        externalId: null,
+        members: ids.map((id) => ({ id, type: "User" as const })),
+      },
+    });
+    expect(
+      (
+        await run({
+          kind: "map",
+          match: "display_name",
+          value: "Big",
+          role: "controller",
+          actor: "admin",
+        })
+      ).ok,
+    ).toBe(true);
     expect([...roles.values()].every((r) => r.secondaryRoles.includes("controller"))).toBe(true);
 
     const plans: { event: unknown; people: number }[] = [];
@@ -462,11 +726,18 @@ describe("bounded mapping changes (ADR-0602)", () => {
       peoplePerRecalculation: 3,
     };
     const started = await run({ kind: "unmap", match: "display_name", value: "BIG" }, narrow);
-    expect(started.ok && started.removal).toEqual({ match: "display_name", values: ["Big"], peopleBelow: 7 });
+    expect(started.ok && started.removal).toEqual({
+      match: "display_name",
+      values: ["Big"],
+      peopleBelow: 7,
+    });
     expect(store.state.mappings[0]?.removingSince).not.toBe(null);
     // While the removal is in progress, a change that recalculates a person does not re-grant.
     const someone = ids[6] as string;
-    await run({ kind: "patch", groupId: G1, ops: [{ kind: "set_external_id", value: "ext-1" }] }, narrow);
+    await run(
+      { kind: "patch", groupId: G1, ops: [{ kind: "set_external_id", value: "ext-1" }] },
+      narrow,
+    );
     expect(roles.get(someone)?.secondaryRoles).toEqual([]);
 
     let after: string | null = null;
@@ -483,17 +754,39 @@ describe("bounded mapping changes (ADR-0602)", () => {
     expect(steps.every((n) => n <= 3)).toBe(true);
     expect(store.state.mappings).toEqual([]);
     expect([...roles.values()].every((r) => r.secondaryRoles.length === 0)).toBe(true);
-    expect(plans[0]?.event).toMatchObject({ kind: "admin.scim_group_role_unmapped", after: { batched: true } });
+    expect(plans[0]?.event).toMatchObject({
+      kind: "admin.scim_group_role_unmapped",
+      after: { batched: true },
+    });
   });
 
   it("removes a narrow mapping in one transaction, as before", async () => {
     roles.clear();
     roles.set(ids[0] as string, { primaryRole: "employee", secondaryRoles: [], groupRoles: [] });
     const store = memoryScimGroupStore(people);
-    const opts = { grantable: new Set(["controller"]), audit: async () => undefined, peoplePerRecalculation: 3 };
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "create", id: G1, desired: { displayName: "Small", externalId: null, members: [{ id: ids[0] as string, type: "User" }] } });
-    await run({ kind: "map", match: "display_name", value: "Small", role: "controller", actor: "admin" });
+    const opts = {
+      grantable: new Set(["controller"]),
+      audit: async () => undefined,
+      peoplePerRecalculation: 3,
+    };
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "create",
+      id: G1,
+      desired: {
+        displayName: "Small",
+        externalId: null,
+        members: [{ id: ids[0] as string, type: "User" }],
+      },
+    });
+    await run({
+      kind: "map",
+      match: "display_name",
+      value: "Small",
+      role: "controller",
+      actor: "admin",
+    });
     const removed = await run({ kind: "unmap", match: "display_name", value: "small" });
     expect(removed.ok && removed.removal).toBe(undefined);
     expect(store.state.mappings).toEqual([]);
@@ -504,9 +797,22 @@ describe("bounded mapping changes (ADR-0602)", () => {
     roles.clear();
     const store = memoryScimGroupStore(people);
     const opts = { grantable: new Set(["controller", "engineer"]), audit: async () => undefined };
-    const run = (change: Parameters<typeof applyGroupChange>[1]) => store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
-    await run({ kind: "map", match: "display_name", value: "Ops", role: "controller", actor: "admin" });
-    await run({ kind: "map", match: "display_name", value: "OPS", role: "engineer", actor: "admin" });
+    const run = (change: Parameters<typeof applyGroupChange>[1]) =>
+      store.inGroupTransaction("t", (tx) => applyGroupChange(tx, change, opts));
+    await run({
+      kind: "map",
+      match: "display_name",
+      value: "Ops",
+      role: "controller",
+      actor: "admin",
+    });
+    await run({
+      kind: "map",
+      match: "display_name",
+      value: "OPS",
+      role: "engineer",
+      actor: "admin",
+    });
     expect(store.state.mappings.map((m) => [m.value, m.role])).toEqual([["OPS", "engineer"]]);
   });
 });

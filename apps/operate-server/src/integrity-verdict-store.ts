@@ -844,7 +844,11 @@ export class PostgresIntegrityVerdictStore {
       );
       return [
         ...read.records,
-        ...read.unreadable.map((u) => ({ verdictId: u.identity, recordedDigest: null, reportDigest: null })),
+        ...read.unreadable.map((u) => ({
+          verdictId: u.identity,
+          recordedDigest: null,
+          reportDigest: null,
+        })),
       ];
     });
   }
@@ -908,7 +912,8 @@ export function storedReportMismatches(record: IntegrityVerdictRecord): readonly
   if (!sameInstant(r.verifiedAt, record.verifiedAt)) {
     issues.push(`verifiedAt ${record.verifiedAt} vs ${r.verifiedAt}`);
   }
-  if ((r.scope ?? null) !== record.scope) issues.push(`scope ${String(record.scope)} vs ${String(r.scope)}`);
+  if ((r.scope ?? null) !== record.scope)
+    issues.push(`scope ${String(record.scope)} vs ${String(r.scope)}`);
   if (r.truncation.truncated !== record.truncated) {
     issues.push(`truncated ${String(record.truncated)} vs ${String(r.truncation.truncated)}`);
   }
@@ -920,11 +925,16 @@ export function storedReportMismatches(record: IntegrityVerdictRecord): readonly
   const verified = r.anchors?.verified ?? 0;
   const tampered = r.anchors?.tampered.length ?? 0;
   const unanchored = r.anchors?.unanchored ?? 0;
-  if (checked !== record.anchorsChecked) issues.push(`anchorsChecked ${record.anchorsChecked.toString()} vs ${checked.toString()}`);
-  if (verified !== record.anchorsVerified) issues.push(`anchorsVerified ${record.anchorsVerified.toString()} vs ${verified.toString()}`);
-  if (tampered !== record.anchorsTampered) issues.push(`anchorsTampered ${record.anchorsTampered.toString()} vs ${tampered.toString()}`);
+  if (checked !== record.anchorsChecked)
+    issues.push(`anchorsChecked ${record.anchorsChecked.toString()} vs ${checked.toString()}`);
+  if (verified !== record.anchorsVerified)
+    issues.push(`anchorsVerified ${record.anchorsVerified.toString()} vs ${verified.toString()}`);
+  if (tampered !== record.anchorsTampered)
+    issues.push(`anchorsTampered ${record.anchorsTampered.toString()} vs ${tampered.toString()}`);
   if (unanchored !== record.anchorsUnanchored) {
-    issues.push(`anchorsUnanchored ${record.anchorsUnanchored.toString()} vs ${unanchored.toString()}`);
+    issues.push(
+      `anchorsUnanchored ${record.anchorsUnanchored.toString()} vs ${unanchored.toString()}`,
+    );
   }
   // The strongest of these checks: `payload_sha256` is the digest the chain entry committed to, and
   // it is derived from `report` at write time, so the two agree unless one of them was edited
@@ -940,7 +950,8 @@ export function storedReportMismatches(record: IntegrityVerdictRecord): readonly
   // The verdict id is a prefix of that same digest, so a row whose id does not match its report is
   // claiming to be a different verdict than the one it carries.
   const expectedId = integrityVerdictIdFor(r);
-  if (expectedId !== record.verdictId) issues.push(`verdictId ${record.verdictId} vs ${expectedId}`);
+  if (expectedId !== record.verdictId)
+    issues.push(`verdictId ${record.verdictId} vs ${expectedId}`);
   // A two-column rule with nowhere else to live: `TableDefinition` has no table-level CHECK, so
   // nothing in the database refuses a hash with no sequence or a sequence with no hash.
   if ((record.chainEntryHash === null) !== (record.chainSequenceNumber === null)) {

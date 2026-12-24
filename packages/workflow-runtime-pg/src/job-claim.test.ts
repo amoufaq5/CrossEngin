@@ -32,7 +32,7 @@ function mockConnection(
     }) as PgConnection["query"],
     // Runs the callback: a fake that discards it makes every statement inside a transaction
     // unobservable (ADR-0389), which is exactly where the scoped release and renew now live.
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
@@ -65,7 +65,9 @@ describe("claimDueJobs", () => {
     expect(sql).toContain("due_at <= $1::timestamptz");
     expect(sql).toContain("ORDER BY due_at ASC");
     expect(sql).not.toContain("started_at");
-    expect(sql).toContain("claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1");
+    expect(sql).toContain(
+      "claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1",
+    );
     expect(params).toEqual([NOW, 8, "worker-A", "2026-05-17T12:00:30.000Z", NOW]);
     // Every claim stamps when it was made — the start a rate limit counts (ADR-0554).
     expect(sql).toContain("claimed_at = $5::timestamptz");
@@ -87,9 +89,15 @@ describe("claimDueJobs", () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     await claimDueJobs(mockConnection([], capture), { workerId: "w", now: NOW });
     expect(capture[0]!.params?.[1]).toBe(20);
-    await expect(claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, limit: 0 })).rejects.toThrow(/invalid limit/);
-    await expect(claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, leaseMs: 0 })).rejects.toThrow(/invalid leaseMs/);
-    await expect(claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, schema: "x;y" })).rejects.toThrow(/invalid schema/);
+    await expect(
+      claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, limit: 0 }),
+    ).rejects.toThrow(/invalid limit/);
+    await expect(
+      claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, leaseMs: 0 }),
+    ).rejects.toThrow(/invalid leaseMs/);
+    await expect(
+      claimDueJobs(mockConnection([]), { workerId: "w", now: NOW, schema: "x;y" }),
+    ).rejects.toThrow(/invalid schema/);
   });
 });
 
@@ -113,7 +121,11 @@ describe("releaseJobClaim", () => {
   it("refuses a malformed tenant before any statement", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     await expect(
-      releaseJobClaim(mockConnection([], capture), { jobId: "r", workerId: "w", tenantId: "x'; --" }),
+      releaseJobClaim(mockConnection([], capture), {
+        jobId: "r",
+        workerId: "w",
+        tenantId: "x'; --",
+      }),
     ).rejects.toThrow(/invalid tenantId/);
     expect(capture).toEqual([]);
   });
@@ -121,7 +133,12 @@ describe("releaseJobClaim", () => {
 
 describe("renewJobClaim", () => {
   it("extends the lease, returning true on a row update and false when lost", async () => {
-    const ids = { jobId: "00000000-0000-4000-8000-0000000009a1", workerId: "w", tenantId: TENANT, now: NOW };
+    const ids = {
+      jobId: "00000000-0000-4000-8000-0000000009a1",
+      workerId: "w",
+      tenantId: TENANT,
+      now: NOW,
+    };
     expect(await renewJobClaim(mockConnection([{}]), ids)).toBe(true);
     expect(await renewJobClaim(mockConnection([]), ids)).toBe(false);
   });
@@ -167,7 +184,9 @@ describe("listJobClaimTenants", () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const ids = await listJobClaimTenants(mockConnection([{ id: TENANT }], capture));
     expect(ids).toEqual([TENANT]);
-    expect(capture[0]!.sql).toContain("FROM meta.tenants WHERE status <> ALL($1::text[]) ORDER BY id");
+    expect(capture[0]!.sql).toContain(
+      "FROM meta.tenants WHERE status <> ALL($1::text[]) ORDER BY id",
+    );
     expect(capture[0]!.params).toEqual([JOB_CLAIM_EXCLUDED_TENANT_STATUSES]);
     expect(JOB_CLAIM_EXCLUDED_TENANT_STATUSES).toEqual(["deleted"]);
   });
@@ -204,10 +223,12 @@ describe("claimDueJobsPerTenant", () => {
           log.push(`ctx ${current}`);
           return { rows: [], rowCount: 1 };
         }
-        if (!sql.includes("FOR UPDATE SKIP LOCKED")) throw new Error(`unexpected statement: ${sql}`);
+        if (!sql.includes("FOR UPDATE SKIP LOCKED"))
+          throw new Error(`unexpected statement: ${sql}`);
         const limit = Number(params?.[1]);
         const tenant = String(params?.[5]);
-        if (tenant !== current) throw new Error(`claim for ${tenant} under context ${String(current)}`);
+        if (tenant !== current)
+          throw new Error(`claim for ${tenant} under context ${String(current)}`);
         if (failing.has(tenant)) {
           aborted = true;
           log.push(`claim ${tenant} raised`);
@@ -216,10 +237,14 @@ describe("claimDueJobsPerTenant", () => {
         const take = Math.min(limit, due[tenant] ?? 0);
         due[tenant] = (due[tenant] ?? 0) - take;
         log.push(`claim ${tenant} ${limit.toString()} -> ${take.toString()}`);
-        const rows = Array.from({ length: take }, () => ({ ...jobRow, run_id: `r${(seq += 1).toString()}`, tenant_id: tenant }));
+        const rows = Array.from({ length: take }, () => ({
+          ...jobRow,
+          run_id: `r${(seq += 1).toString()}`,
+          tenant_id: tenant,
+        }));
         return { rows, rowCount: rows.length };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         log.push("BEGIN");
         try {
           const out = await fn(conn);
@@ -273,19 +298,25 @@ describe("claimDueJobsPerTenant", () => {
       limit: 4,
       tenantIds: [T(1), T(2)],
     });
-    const counts = result.claimed.reduce<Record<string, number>>((m, j) => ({ ...m, [j.tenantId]: (m[j.tenantId] ?? 0) + 1 }), {});
+    const counts = result.claimed.reduce<Record<string, number>>(
+      (m, j) => ({ ...m, [j.tenantId]: (m[j.tenantId] ?? 0) + 1 }),
+      {},
+    );
     expect(counts).toEqual({ [T(1)]: 2, [T(2)]: 2 });
   });
 
   it("gives leftover capacity to the tenants that filled their share", async () => {
     const log: string[] = [];
-    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 0, [T(3)]: 0 }, log), {
-      onTenantClaimFailed: unexpected,
-      workerId: "w",
-      now: NOW,
-      limit: 9,
-      tenantIds: [T(1), T(2), T(3)],
-    });
+    const result = await claimDueJobsPerTenant(
+      queueConnection({ [T(1)]: 100, [T(2)]: 0, [T(3)]: 0 }, log),
+      {
+        onTenantClaimFailed: unexpected,
+        workerId: "w",
+        now: NOW,
+        limit: 9,
+        tenantIds: [T(1), T(2), T(3)],
+      },
+    );
     expect(result.claimed).toHaveLength(9);
     expect(result.claimed.every((j) => j.tenantId === T(1))).toBe(true);
   });
@@ -322,7 +353,12 @@ describe("claimDueJobsPerTenant", () => {
       now: NOW,
       tenantIds: [],
     });
-    expect(result).toEqual({ claimed: [], failedTenants: [], nextStartIndex: 0, tenantsVisited: 0 });
+    expect(result).toEqual({
+      claimed: [],
+      failedTenants: [],
+      nextStartIndex: 0,
+      tenantsVisited: 0,
+    });
     expect(log).toEqual([]);
   });
 
@@ -357,7 +393,12 @@ describe("claimDueJobsPerTenant", () => {
     expect(failures.map((f) => f.tenantId)).toEqual([T(2)]);
     expect(String(failures[0]?.error)).toContain(`claim refused for ${T(2)}`);
     const b = log.indexOf(`claim ${T(2)} raised`);
-    expect(log.slice(b, b + 4)).toEqual([`claim ${T(2)} raised`, "ROLLBACK", "BEGIN", `ctx ${T(3)}`]);
+    expect(log.slice(b, b + 4)).toEqual([
+      `claim ${T(2)} raised`,
+      "ROLLBACK",
+      "BEGIN",
+      `ctx ${T(3)}`,
+    ]);
     expect(log.at(-1)).toBe("COMMIT");
   });
 
@@ -366,15 +407,19 @@ describe("claimDueJobsPerTenant", () => {
     const failures: TenantClaimFailure[] = [];
     // T1 fills its share in pass one and raises only when pass two asks it again.
     const failing = {
-      has: (t: string) => t === T(1) && log.some((l) => l.startsWith(`claim ${T(1)} `) && l.includes("->")),
+      has: (t: string) =>
+        t === T(1) && log.some((l) => l.startsWith(`claim ${T(1)} `) && l.includes("->")),
     } as unknown as ReadonlySet<string>;
-    const result = await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 0 }, log, failing), {
-      onTenantClaimFailed: (f) => failures.push(f),
-      workerId: "w",
-      now: NOW,
-      limit: 4,
-      tenantIds: [T(1), T(2)],
-    });
+    const result = await claimDueJobsPerTenant(
+      queueConnection({ [T(1)]: 100, [T(2)]: 0 }, log, failing),
+      {
+        onTenantClaimFailed: (f) => failures.push(f),
+        workerId: "w",
+        now: NOW,
+        limit: 4,
+        tenantIds: [T(1), T(2)],
+      },
+    );
     expect(failures.map((f) => [f.tenantId, f.firstVisit])).toEqual([[T(1), false]]);
     expect(result.claimed.filter((j) => j.tenantId === T(1))).toHaveLength(2);
   });
@@ -382,13 +427,16 @@ describe("claimDueJobsPerTenant", () => {
   it("does not ask a failed tenant again in the second pass", async () => {
     const log: string[] = [];
     const failures: TenantClaimFailure[] = [];
-    await claimDueJobsPerTenant(queueConnection({ [T(1)]: 100, [T(2)]: 100 }, log, new Set([T(1)])), {
-      onTenantClaimFailed: (f) => failures.push(f),
-      workerId: "w",
-      now: NOW,
-      limit: 4,
-      tenantIds: [T(1), T(2)],
-    });
+    await claimDueJobsPerTenant(
+      queueConnection({ [T(1)]: 100, [T(2)]: 100 }, log, new Set([T(1)])),
+      {
+        onTenantClaimFailed: (f) => failures.push(f),
+        workerId: "w",
+        now: NOW,
+        limit: 4,
+        tenantIds: [T(1), T(2)],
+      },
+    );
     expect(failures).toHaveLength(1);
     expect(log.filter((l) => l === `claim ${T(1)} raised`)).toHaveLength(1);
   });
@@ -421,9 +469,13 @@ describe("JOB_RUN_STATUSES_WRITTEN", () => {
       read("job-cancellation.ts"),
       read("job-enqueue.ts"),
     ]);
-    const literal = [...`${engine}\n${cancellation}`.matchAll(/SET status = '([a-z-]+)'/g)].map((m) => m[1]);
+    const literal = [...`${engine}\n${cancellation}`.matchAll(/SET status = '([a-z-]+)'/g)].map(
+      (m) => m[1],
+    );
     // `finalizeFailure` binds its status as a parameter, from this one union.
-    const bound = /disposition: "failed" \| "dead-lettered"/.test(engine) ? ["failed", "dead-lettered"] : [];
+    const bound = /disposition: "failed" \| "dead-lettered"/.test(engine)
+      ? ["failed", "dead-lettered"]
+      : [];
     const inserted = [...enqueue.matchAll(/'(pending)',\s*\n/g)].map((m) => m[1]);
     expect(literal.length).toBeGreaterThan(0);
     expect(bound).toHaveLength(2);
@@ -549,12 +601,18 @@ describe("probeJobQueueVisibility", () => {
     return { rls_forced: forced, ...row, policies_active: derived };
   }
 
-  function catalogConnection(row: Record<string, unknown> | undefined, capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>): PgConnection {
+  function catalogConnection(
+    row: Record<string, unknown> | undefined,
+    capture?: Array<{ sql: string; params: readonly unknown[] | undefined }>,
+  ): PgConnection {
     const completed = row === undefined ? undefined : withVerdict(row);
     return {
       query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
         if (capture !== undefined) capture.push({ sql, params });
-        return { rows: completed === undefined ? [] : [completed], rowCount: completed === undefined ? 0 : 1 };
+        return {
+          rows: completed === undefined ? [] : [completed],
+          rowCount: completed === undefined ? 0 : 1,
+        };
       }) as PgConnection["query"],
       transaction: (async () => undefined) as unknown as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
@@ -565,7 +623,10 @@ describe("probeJobQueueVisibility", () => {
   it("asks the catalog rather than counting rows", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     await probeJobQueueVisibility(
-      catalogConnection({ role: "app", bypasses_rls: false, is_owner: true, rls_enabled: true }, capture),
+      catalogConnection(
+        { role: "app", bypasses_rls: false, is_owner: true, rls_enabled: true },
+        capture,
+      ),
     );
     const { sql, params } = capture[0]!;
     expect(sql).toContain("pg_class");
@@ -578,7 +639,12 @@ describe("probeJobQueueVisibility", () => {
 
   it("answers visible for the table's owner", async () => {
     const report = await probeJobQueueVisibility(
-      catalogConnection({ role: "postgres", bypasses_rls: false, is_owner: true, rls_enabled: true }),
+      catalogConnection({
+        role: "postgres",
+        bypasses_rls: false,
+        is_owner: true,
+        rls_enabled: true,
+      }),
     );
     expect(report.visibility).toBe("visible");
     expect(report.isOwner).toBe(true);
@@ -667,7 +733,10 @@ describe("probeJobQueueVisibility", () => {
   it("probes a named table and schema, both validated as identifiers", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     await probeJobQueueVisibility(
-      catalogConnection({ role: "a", bypasses_rls: true, is_owner: false, rls_enabled: true }, capture),
+      catalogConnection(
+        { role: "a", bypasses_rls: true, is_owner: false, rls_enabled: true },
+        capture,
+      ),
       { schema: "other", table: "dead_letter_jobs" },
     );
     expect(capture[0]!.params).toEqual(["other", "dead_letter_jobs"]);
@@ -704,22 +773,36 @@ describe("claimDueJobs and a company's declared limits (ADR-0554)", () => {
         capture.push({ sql, params });
         if (sql === JOB_CLAIM_LOCK_SQL) {
           const ids = (params?.[1] ?? []) as string[];
-          return { rows: ids.map((job_id) => ({ job_id, locked: held.has(job_id) })), rowCount: ids.length };
+          return {
+            rows: ids.map((job_id) => ({ job_id, locked: held.has(job_id) })),
+            rowCount: ids.length,
+          };
         }
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+        fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
     return conn;
   }
   const one = { jobId: "sweep", concurrency: 1, rate: null, keyFinerThanCompany: false } as const;
-  const rated = { jobId: "export", concurrency: null, rate: { limit: 2, windowMs: 60_000 }, keyFinerThanCompany: false } as const;
+  const rated = {
+    jobId: "export",
+    concurrency: null,
+    rate: { limit: 2, windowMs: 60_000 },
+    keyFinerThanCompany: false,
+  } as const;
 
   it("claims with one statement and takes no lock when nothing is limited", async () => {
     const capture: Captured[] = [];
-    await claimDueJobs(lockingConnection(new Set(), capture), { workerId: "w", now: NOW, tenantId: TENANT, limits: [] });
+    await claimDueJobs(lockingConnection(new Set(), capture), {
+      workerId: "w",
+      now: NOW,
+      tenantId: TENANT,
+      limits: [],
+    });
     expect(capture).toHaveLength(1);
     expect(capture[0]!.sql).not.toContain("pg_try_advisory_xact_lock");
   });
@@ -740,7 +823,9 @@ describe("claimDueJobs and a company's declared limits (ADR-0554)", () => {
     // The count reads the in-flight runs (live lease) and the starts within the window, per company.
     expect(claim).toContain("r.claimed_by IS NOT NULL");
     expect(claim).toContain("r.claim_expires_at >= $1::timestamptz");
-    expect(claim).toContain("r.claimed_at > $1::timestamptz - l.window_ms * interval '1 millisecond'");
+    expect(claim).toContain(
+      "r.claimed_at > $1::timestamptz - l.window_ms * interval '1 millisecond'",
+    );
     expect(claim).toContain("r.tenant_id = $6::uuid");
     expect(claim).toContain("LIMIT GREATEST(c.cap, 0)");
     expect(claim).toContain("job_id <> ALL($7::text[])");
@@ -779,9 +864,13 @@ describe("claimDueJobs and a company's declared limits (ADR-0554)", () => {
 
   it("refuses limits without a tenant, and malformed limits, before any statement", async () => {
     const capture: Captured[] = [];
-    await expect(claimDueJobs(lockingConnection(new Set(), capture), { workerId: "w", now: NOW, limits: [one] })).rejects.toThrow(
-      /needs tenantId/,
-    );
+    await expect(
+      claimDueJobs(lockingConnection(new Set(), capture), {
+        workerId: "w",
+        now: NOW,
+        limits: [one],
+      }),
+    ).rejects.toThrow(/needs tenantId/);
     await expect(
       claimDueJobs(lockingConnection(new Set(), capture), {
         workerId: "w",
@@ -817,7 +906,7 @@ describe("claimDueJobsPerTenant and per-company limits (ADR-0554)", () => {
         if (sql.includes("FOR UPDATE SKIP LOCKED")) log.push("claim");
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         log.push("BEGIN");
         try {
           const out = await fn(conn);
@@ -842,7 +931,9 @@ describe("claimDueJobsPerTenant and per-company limits (ADR-0554)", () => {
       tenantIds: [T1, T2],
       limitsFor: async (t) => {
         log.push(`limits ${t}`);
-        return t === T1 ? [{ jobId: "sweep", concurrency: 1, rate: null, keyFinerThanCompany: false }] : [];
+        return t === T1
+          ? [{ jobId: "sweep", concurrency: 1, rate: null, keyFinerThanCompany: false }]
+          : [];
       },
       onTenantClaimFailed: (f) => {
         throw new Error(String(f.error));
@@ -870,8 +961,14 @@ describe("claimDueJobsPerTenant and per-company limits (ADR-0554)", () => {
     });
     const txLog = log.filter((l) => !l.startsWith("limits"));
     expect(txLog).toEqual([
-      "BEGIN", `lock ${T1} ["sweep"]`, "claim", "COMMIT",
-      "BEGIN", `lock ${T2} ["sweep"]`, "claim", "COMMIT",
+      "BEGIN",
+      `lock ${T1} ["sweep"]`,
+      "claim",
+      "COMMIT",
+      "BEGIN",
+      `lock ${T2} ["sweep"]`,
+      "claim",
+      "COMMIT",
     ]);
   });
 

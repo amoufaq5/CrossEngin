@@ -18,7 +18,9 @@ describe("parseServeArgs — --ai-tenant-pseudonym (ADR-0461)", () => {
   });
 
   it.each(["absent", "OFF", "none", ""])("refuses %j, naming both modes", (value) => {
-    expect(() => parseServeArgs([...base, `--ai-tenant-pseudonym=${value}`])).toThrow(CliUsageError);
+    expect(() => parseServeArgs([...base, `--ai-tenant-pseudonym=${value}`])).toThrow(
+      CliUsageError,
+    );
     if (value !== "") {
       expect(() => parseServeArgs([...base, "--ai-tenant-pseudonym", value])).toThrow(/keyed\|off/);
     }

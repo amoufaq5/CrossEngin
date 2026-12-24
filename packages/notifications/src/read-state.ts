@@ -58,9 +58,7 @@ export const NotificationReadWatermarkSchema = z
       });
     }
   });
-export type NotificationReadWatermark = z.infer<
-  typeof NotificationReadWatermarkSchema
->;
+export type NotificationReadWatermark = z.infer<typeof NotificationReadWatermarkSchema>;
 
 export interface InboxViewer {
   readonly tenantId: string;
@@ -77,11 +75,8 @@ export const EMPTY_READ_STATE_INDEX: ReadStateIndex = {
   readThroughMs: null,
 };
 
-export const readStateKey = (
-  tenantId: string,
-  userId: string,
-  dispatchId: string,
-): string => `${tenantId}|${userId}|${dispatchId}`;
+export const readStateKey = (tenantId: string, userId: string, dispatchId: string): string =>
+  `${tenantId}|${userId}|${dispatchId}`;
 
 export const indexReadState = (
   viewer: InboxViewer,
@@ -118,10 +113,7 @@ export const indexReadState = (
  */
 export type ReadStateProbe = Pick<NotificationDispatch, "id" | "queuedAt">;
 
-export const isUnread = (
-  dispatch: ReadStateProbe,
-  index: ReadStateIndex,
-): boolean => {
+export const isUnread = (dispatch: ReadStateProbe, index: ReadStateIndex): boolean => {
   if (index.readDispatchIds.has(dispatch.id)) return false;
   if (index.readThroughMs === null) return true;
   const queuedMs = Date.parse(dispatch.queuedAt);
@@ -193,21 +185,15 @@ export interface MarkAllReadInput {
   readonly existing?: NotificationReadWatermark | undefined;
 }
 
-export const markAllReadUpTo = (
-  input: MarkAllReadInput,
-): NotificationReadWatermark => {
+export const markAllReadUpTo = (input: MarkAllReadInput): NotificationReadWatermark => {
   // Clamped to `now`, because a reader cannot have read a notice that has not been queued yet, and
   // never moved backwards, because a stale client replaying an older position would otherwise
   // un-read everything between the two.
   const requestedMs = Math.min(input.upTo.getTime(), input.now.getTime());
   const existingMs =
-    input.existing === undefined
-      ? Number.NaN
-      : Date.parse(input.existing.readThroughAt);
+    input.existing === undefined ? Number.NaN : Date.parse(input.existing.readThroughAt);
   const resolvedMs =
-    !Number.isNaN(existingMs) && existingMs > requestedMs
-      ? existingMs
-      : requestedMs;
+    !Number.isNaN(existingMs) && existingMs > requestedMs ? existingMs : requestedMs;
   return NotificationReadWatermarkSchema.parse({
     tenantId: input.viewer.tenantId,
     userId: input.viewer.userId,
@@ -227,9 +213,7 @@ export const readStateBlockers = (
 ): readonly string[] => {
   const blockers: string[] = [];
   if (state.dispatchId !== dispatch.id) {
-    blockers.push(
-      `read state names dispatch ${state.dispatchId}, not ${dispatch.id}`,
-    );
+    blockers.push(`read state names dispatch ${state.dispatchId}, not ${dispatch.id}`);
   }
   if (state.tenantId !== dispatch.tenantId) {
     blockers.push(

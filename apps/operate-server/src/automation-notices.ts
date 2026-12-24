@@ -1,7 +1,16 @@
 import { sha256 } from "@crossengin/crypto";
 import { formatCalendarDay, localDayOf } from "@crossengin/tenant-lifecycle";
-import { readRows, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
-import type { UnusualEntriesReport, UnusualEntriesScan, UnusualFinding } from "@crossengin/operate-runtime";
+import {
+  readRows,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
+import type {
+  UnusualEntriesReport,
+  UnusualEntriesScan,
+  UnusualFinding,
+} from "@crossengin/operate-runtime";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 import type { IntervalHandle, IntervalScheduler } from "./jwks.js";
 import type { DispatchInput } from "./notification-store.js";
@@ -79,7 +88,11 @@ const FINGERPRINT = new RegExp(`^[0-9a-f]{${FINGERPRINT_HEX.toString()}}$`);
 export const UNSTATED_FAILURE_CODE = "unstated";
 
 export function isUnusualEntriesScanHoursInRange(n: number): boolean {
-  return Number.isInteger(n) && n >= MIN_UNUSUAL_ENTRIES_SCAN_HOURS && n <= MAX_UNUSUAL_ENTRIES_SCAN_HOURS;
+  return (
+    Number.isInteger(n) &&
+    n >= MIN_UNUSUAL_ENTRIES_SCAN_HOURS &&
+    n <= MAX_UNUSUAL_ENTRIES_SCAN_HOURS
+  );
 }
 
 /**
@@ -161,7 +174,11 @@ export function displayableFailureCode(code: string | null): string {
  * most of these failures name. `tenant_admins` rather than the job role's holders, because the job
  * role is what the work ran *as*, and fixing a tenant's settings is an administrator's act.
  */
-export function buildJobFailureDispatch(tenantId: string, run: FailedJobRun, now: string): DispatchInput {
+export function buildJobFailureDispatch(
+  tenantId: string,
+  run: FailedJobRun,
+  now: string,
+): DispatchInput {
   return baseDispatch({
     tenantId,
     templateId: AUTOMATION_NOTICE_TEMPLATES.jobFailed,
@@ -180,7 +197,13 @@ export function buildJobFailureDispatch(tenantId: string, run: FailedJobRun, now
  */
 export function findingsFingerprint(findings: readonly UnusualFinding[]): string {
   const lines = findings
-    .map((f) => `${f.detector}|${f.records.map((r) => `${r.entity}/${r.id}`).sort().join(",")}`)
+    .map(
+      (f) =>
+        `${f.detector}|${f.records
+          .map((r) => `${r.entity}/${r.id}`)
+          .sort()
+          .join(",")}`,
+    )
     .sort();
   return sha256(lines.join("\n")).slice(0, FINGERPRINT_HEX);
 }
@@ -229,7 +252,11 @@ export interface BillingBandNotice {
  * One notice per line per band reached, to the company's administrators: a second reconciliation
  * of the same move is a no-op on the ledger's idempotency key.
  */
-export function buildBillingBandDispatch(tenantId: string, notice: BillingBandNotice, now: string): DispatchInput {
+export function buildBillingBandDispatch(
+  tenantId: string,
+  notice: BillingBandNotice,
+  now: string,
+): DispatchInput {
   return baseDispatch({
     tenantId,
     templateId: AUTOMATION_NOTICE_TEMPLATES.billingBand,
@@ -292,9 +319,19 @@ export interface PvDeadlineNotice {
  * finding rather than a reminder. The due date is in the key, so a deadline recomputed after a
  * seriousness change is a new notice rather than a duplicate swallowed by the ledger.
  */
-export function buildPvDeadlineDispatches(tenantId: string, notice: PvDeadlineNotice, now: string): readonly DispatchInput[] {
-  if (!RECORD_ID.test(notice.subjectId) || !RECORD_ID.test(notice.caseId) || !DAY.test(notice.dueOn)) {
-    throw new Error("a pharmacovigilance deadline notice needs record ids and a YYYY-MM-DD due date");
+export function buildPvDeadlineDispatches(
+  tenantId: string,
+  notice: PvDeadlineNotice,
+  now: string,
+): readonly DispatchInput[] {
+  if (
+    !RECORD_ID.test(notice.subjectId) ||
+    !RECORD_ID.test(notice.caseId) ||
+    !DAY.test(notice.dueOn)
+  ) {
+    throw new Error(
+      "a pharmacovigilance deadline notice needs record ids and a YYYY-MM-DD due date",
+    );
   }
   const correlationId = `${notice.stage}:${notice.subject}:${notice.subjectId}:${notice.caseId}:${notice.dueOn}`;
   const key = (audience: string): string =>
@@ -344,9 +381,19 @@ export interface ActivityDueNotice {
 
 const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T[0-9:.]+Z$/;
 
-export function buildActivityDueDispatch(tenantId: string, notice: ActivityDueNotice, now: string): DispatchInput {
-  if (!RECORD_ID.test(notice.activityId) || !RUN_ID.test(notice.ownerUserId) || !ISO_INSTANT.test(notice.dueAt)) {
-    throw new Error("an activity due notice needs a record id, an owner's user id and an ISO due time");
+export function buildActivityDueDispatch(
+  tenantId: string,
+  notice: ActivityDueNotice,
+  now: string,
+): DispatchInput {
+  if (
+    !RECORD_ID.test(notice.activityId) ||
+    !RUN_ID.test(notice.ownerUserId) ||
+    !ISO_INSTANT.test(notice.dueAt)
+  ) {
+    throw new Error(
+      "an activity due notice needs a record id, an owner's user id and an ISO due time",
+    );
   }
   return baseDispatch({
     tenantId,
@@ -418,7 +465,9 @@ export function isPackReminderKey(value: string): value is PackReminderKey {
 }
 
 /** Which records were found, independent of order: the same set on the next run is the same notice. */
-export function packReminderFingerprint(found: readonly { readonly id: string; readonly stage: string }[]): string {
+export function packReminderFingerprint(
+  found: readonly { readonly id: string; readonly stage: string }[],
+): string {
   return sha256(
     found
       .map((f) => `${f.stage}|${f.id}`)
@@ -463,8 +512,16 @@ export interface PayslipReadyNotice {
   readonly userId: string;
 }
 
-export function buildPayslipReadyDispatch(tenantId: string, notice: PayslipReadyNotice, now: string): DispatchInput {
-  if (!RECORD_ID.test(notice.payslipId) || !RUN_ID.test(notice.userId) || !DAY.test(notice.payDate)) {
+export function buildPayslipReadyDispatch(
+  tenantId: string,
+  notice: PayslipReadyNotice,
+  now: string,
+): DispatchInput {
+  if (
+    !RECORD_ID.test(notice.payslipId) ||
+    !RUN_ID.test(notice.userId) ||
+    !DAY.test(notice.payDate)
+  ) {
     throw new Error("a payslip notice needs a payslip id, the employee's user id and a pay date");
   }
   return baseDispatch({
@@ -497,13 +554,20 @@ export interface LotBalanceDrift {
 /** Which pairs disagree and by what, independent of order: the same drift on the next run is the same set. */
 export function lotBalanceDriftFingerprint(drift: readonly LotBalanceDrift[]): string {
   const lines = drift
-    .map((d) => `${d.lotId}|${d.warehouseId}|${d.stored?.onHand ?? "-"}/${d.stored?.allocated ?? "-"}|${d.derived.onHand}/${d.derived.allocated}`)
+    .map(
+      (d) =>
+        `${d.lotId}|${d.warehouseId}|${d.stored?.onHand ?? "-"}/${d.stored?.allocated ?? "-"}|${d.derived.onHand}/${d.derived.allocated}`,
+    )
     .sort();
   return sha256(lines.join("\n")).slice(0, FINGERPRINT_HEX);
 }
 
 /** One notice per role per set of disagreements: a drift that persists is told once, a change in it again. */
-export function buildLotBalanceDriftDispatches(tenantId: string, drift: readonly LotBalanceDrift[], now: string): readonly DispatchInput[] {
+export function buildLotBalanceDriftDispatches(
+  tenantId: string,
+  drift: readonly LotBalanceDrift[],
+  now: string,
+): readonly DispatchInput[] {
   if (drift.length === 0) return [];
   const fingerprint = lotBalanceDriftFingerprint(drift);
   return LOT_BALANCE_DRIFT_NOTICE_ROLES.map((roleSlug) =>
@@ -612,7 +676,11 @@ export function buildPackTenancyLapsedDispatch(
     templateId: template,
     idempotencyKey: `${template}:${recipient.roleSlug}:${notice.affectedTenantId}:${notice.installationId}:${notice.installedAt ?? "-"}`,
     correlationId: `${notice.affectedTenantId}:${notice.packId}:${notice.version ?? UNRECORDED_PACK_VERSION}:${notice.standing}`,
-    audience: { kind: "role_in_tenant", tenantId: recipient.tenantId, roleSlug: recipient.roleSlug },
+    audience: {
+      kind: "role_in_tenant",
+      tenantId: recipient.tenantId,
+      roleSlug: recipient.roleSlug,
+    },
     priority: "high",
     queuedAt: now,
   });
@@ -634,11 +702,22 @@ export type ReportDeliveryNoticeState = (typeof REPORT_DELIVERY_NOTICE_STATES)[n
 
 export function buildReportDeliveredDispatch(
   tenantId: string,
-  notice: { readonly reportId: string; readonly deliveryId: string; readonly recipientId: string; readonly state: ReportDeliveryNoticeState },
+  notice: {
+    readonly reportId: string;
+    readonly deliveryId: string;
+    readonly recipientId: string;
+    readonly state: ReportDeliveryNoticeState;
+  },
   now: string,
 ): DispatchInput {
-  if (!RUN_ID.test(notice.reportId) || !RUN_ID.test(notice.deliveryId) || !RUN_ID.test(notice.recipientId)) {
-    throw new Error("a report delivery notice needs the report's, the delivery's and the recipient's ids");
+  if (
+    !RUN_ID.test(notice.reportId) ||
+    !RUN_ID.test(notice.deliveryId) ||
+    !RUN_ID.test(notice.recipientId)
+  ) {
+    throw new Error(
+      "a report delivery notice needs the report's, the delivery's and the recipient's ids",
+    );
   }
   return baseDispatch({
     tenantId,
@@ -654,7 +733,12 @@ export function buildReportDeliveredDispatch(
 /** A scheduled run its owner's authority did not carry, or that failed: told to the owner only. */
 export function buildReportRunRefusedDispatch(
   tenantId: string,
-  notice: { readonly reportId: string; readonly runId: string; readonly ownerId: string; readonly code: string },
+  notice: {
+    readonly reportId: string;
+    readonly runId: string;
+    readonly ownerId: string;
+    readonly code: string;
+  },
   now: string,
 ): DispatchInput {
   if (!RUN_ID.test(notice.reportId) || !RUN_ID.test(notice.runId) || !RUN_ID.test(notice.ownerId)) {
@@ -698,8 +782,14 @@ export function buildSubjectAccessDeadlineDispatch(
   notice: SubjectAccessDeadlineNotice,
   now: string,
 ): DispatchInput {
-  if (!SUBJECT_ACCESS_REQUEST_ID.test(notice.requestId) || !RUN_ID.test(notice.userId) || !ISO_INSTANT.test(notice.deadlineAt)) {
-    throw new Error("a subject-access deadline notice needs a sar_ request id, a user id and an ISO deadline");
+  if (
+    !SUBJECT_ACCESS_REQUEST_ID.test(notice.requestId) ||
+    !RUN_ID.test(notice.userId) ||
+    !ISO_INSTANT.test(notice.deadlineAt)
+  ) {
+    throw new Error(
+      "a subject-access deadline notice needs a sar_ request id, a user id and an ISO deadline",
+    );
   }
   const dueOn = formatCalendarDay(localDayOf(notice.deadlineAt, notice.deadlineTimeZone ?? "UTC"));
   return baseDispatch({
@@ -742,92 +832,95 @@ export interface AutomationNoticeContent {
  * (ADR-0334). Each entry says whether the work will be retried, because a reader who fixes the
  * setting will otherwise wait for a retry that never comes.
  */
-export const JOB_FAILURE_REMEDIES: Readonly<Record<string, { readonly detail: string; readonly href: string | null }>> =
-  Object.freeze({
-    payment_terms_unconfigured: {
-      detail:
-        "A fulfilled sales order was not invoiced because no default payment terms are set, and an invoice needs a due date. Set them under Settings → Finance. This order will not be retried: raise its invoice by hand.",
-      href: "/admin/settings",
-    },
-    nothing_fulfilled: {
-      detail:
-        "A sales order was marked fulfilled with no delivered quantity on any line, so there was nothing to invoice. Record what was delivered through a shipment, or raise the invoice by hand.",
-      href: null,
-    },
-    partial_fulfilment_tax_unallocable: {
-      detail:
-        "A partly fulfilled sales order carries an order-level tax that cannot be split across the delivered lines, so no invoice was raised. Raise it by hand.",
-      href: null,
-    },
-    depreciation_accounts_unconfigured: {
-      detail:
-        "Depreciation was not posted because the depreciation expense and accumulated depreciation account settings do not name real accounts. Set them under Settings → Finance; the next monthly run posts the missed month.",
-      href: "/admin/settings",
-    },
-    no_completed_quantity: {
-      detail:
-        "A work order was completed with no completed quantity recorded, so no stock was moved. Record the quantity and move the stock by hand.",
-      href: null,
-    },
-    work_order_has_no_warehouse: {
-      detail: "A completed work order names no warehouse, so no stock was moved. Set its warehouse and move the stock by hand.",
-      href: null,
-    },
-    work_order_has_no_bom: {
-      detail:
-        "A completed work order names no bill of materials, so no components were consumed. Set it and move the stock by hand.",
-      href: null,
-    },
-    bom_unusable: {
-      detail:
-        "A completed work order's bill of materials is missing or has no output quantity, so no stock was moved. Fix the bill of materials and move the stock by hand.",
-      href: null,
-    },
-    writes_refused: {
-      detail:
-        "The job did part of its work and some records refused a write. What was written stays written, and the run is not retried. The run's record in meta.job_runs names each refused record and its reason.",
-      href: null,
-    },
-    writes_failed: {
-      detail:
-        "The job did part of its work and some writes failed on the server's side; it was retried and gave up. What was written stays written. The run's record in meta.job_runs names each failed record.",
-      href: null,
-    },
-    einvoice_reporting_overdue: {
-      detail:
-        "A simplified e-invoice is still unreported to ZATCA past the 24-hour window, usually because ZATCA could not be reached or the unit's credentials were refused. The job keeps submitting it; check the unit and the invoice's e-invoice panel.",
-      href: null,
-    },
-    payment_gateway_refused: {
-      detail:
-        "Stripe charges were not recorded because Stripe refused this company's restricted key: it was revoked, or it lacks read access to charges. Connect a working key with operate-server payment-gateway connect; the next run picks up from where the last one stopped.",
-      href: null,
-    },
-    payment_gateway_unavailable: {
-      detail:
-        "Stripe charges were not recorded because Stripe could not be reached or was busy. Nothing is lost: the next run reads from where the last one stopped.",
-      href: null,
-    },
-    payment_gateway_key_unopenable: {
-      detail:
-        "Stripe charges were not recorded because the stored key cannot be opened with this server's PAYMENT_GATEWAY_SECRET, usually because the secret was changed. Connect the key again with operate-server payment-gateway connect.",
-      href: null,
-    },
-    carrier_refused: {
-      detail:
-        "Shipment tracking was not updated because the carrier refused the deployment's API key. The operator must replace DHL_API_KEY; shipments are asked again on the next run after that.",
-      href: null,
-    },
-    carrier_unavailable: {
-      detail:
-        "Shipment tracking was not updated because the carrier could not be reached or its daily quota was spent. What was already written stays written, and the next run asks again.",
-      href: null,
-    },
-    tenant_not_writable: {
-      detail: "The job did not run because this workspace is suspended, archived or being deleted, and nothing may write to it.",
-      href: null,
-    },
-  });
+export const JOB_FAILURE_REMEDIES: Readonly<
+  Record<string, { readonly detail: string; readonly href: string | null }>
+> = Object.freeze({
+  payment_terms_unconfigured: {
+    detail:
+      "A fulfilled sales order was not invoiced because no default payment terms are set, and an invoice needs a due date. Set them under Settings → Finance. This order will not be retried: raise its invoice by hand.",
+    href: "/admin/settings",
+  },
+  nothing_fulfilled: {
+    detail:
+      "A sales order was marked fulfilled with no delivered quantity on any line, so there was nothing to invoice. Record what was delivered through a shipment, or raise the invoice by hand.",
+    href: null,
+  },
+  partial_fulfilment_tax_unallocable: {
+    detail:
+      "A partly fulfilled sales order carries an order-level tax that cannot be split across the delivered lines, so no invoice was raised. Raise it by hand.",
+    href: null,
+  },
+  depreciation_accounts_unconfigured: {
+    detail:
+      "Depreciation was not posted because the depreciation expense and accumulated depreciation account settings do not name real accounts. Set them under Settings → Finance; the next monthly run posts the missed month.",
+    href: "/admin/settings",
+  },
+  no_completed_quantity: {
+    detail:
+      "A work order was completed with no completed quantity recorded, so no stock was moved. Record the quantity and move the stock by hand.",
+    href: null,
+  },
+  work_order_has_no_warehouse: {
+    detail:
+      "A completed work order names no warehouse, so no stock was moved. Set its warehouse and move the stock by hand.",
+    href: null,
+  },
+  work_order_has_no_bom: {
+    detail:
+      "A completed work order names no bill of materials, so no components were consumed. Set it and move the stock by hand.",
+    href: null,
+  },
+  bom_unusable: {
+    detail:
+      "A completed work order's bill of materials is missing or has no output quantity, so no stock was moved. Fix the bill of materials and move the stock by hand.",
+    href: null,
+  },
+  writes_refused: {
+    detail:
+      "The job did part of its work and some records refused a write. What was written stays written, and the run is not retried. The run's record in meta.job_runs names each refused record and its reason.",
+    href: null,
+  },
+  writes_failed: {
+    detail:
+      "The job did part of its work and some writes failed on the server's side; it was retried and gave up. What was written stays written. The run's record in meta.job_runs names each failed record.",
+    href: null,
+  },
+  einvoice_reporting_overdue: {
+    detail:
+      "A simplified e-invoice is still unreported to ZATCA past the 24-hour window, usually because ZATCA could not be reached or the unit's credentials were refused. The job keeps submitting it; check the unit and the invoice's e-invoice panel.",
+    href: null,
+  },
+  payment_gateway_refused: {
+    detail:
+      "Stripe charges were not recorded because Stripe refused this company's restricted key: it was revoked, or it lacks read access to charges. Connect a working key with operate-server payment-gateway connect; the next run picks up from where the last one stopped.",
+    href: null,
+  },
+  payment_gateway_unavailable: {
+    detail:
+      "Stripe charges were not recorded because Stripe could not be reached or was busy. Nothing is lost: the next run reads from where the last one stopped.",
+    href: null,
+  },
+  payment_gateway_key_unopenable: {
+    detail:
+      "Stripe charges were not recorded because the stored key cannot be opened with this server's PAYMENT_GATEWAY_SECRET, usually because the secret was changed. Connect the key again with operate-server payment-gateway connect.",
+    href: null,
+  },
+  carrier_refused: {
+    detail:
+      "Shipment tracking was not updated because the carrier refused the deployment's API key. The operator must replace DHL_API_KEY; shipments are asked again on the next run after that.",
+    href: null,
+  },
+  carrier_unavailable: {
+    detail:
+      "Shipment tracking was not updated because the carrier could not be reached or its daily quota was spent. What was already written stays written, and the next run asks again.",
+    href: null,
+  },
+  tenant_not_writable: {
+    detail:
+      "The job did not run because this workspace is suspended, archived or being deleted, and nothing may write to it.",
+    href: null,
+  },
+});
 
 /**
  * Turns a notice's template and correlation id into what the inbox shows, or null when the id does
@@ -867,7 +960,13 @@ export function automationNoticeContent(
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.pvDeadline) {
     if (parts.length !== 5) return null;
-    const [stage, subject, subjectId, caseId, dueOn] = parts as [string, string, string, string, string];
+    const [stage, subject, subjectId, caseId, dueOn] = parts as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
     if (
       !(PV_DEADLINE_STAGES as readonly string[]).includes(stage) ||
       !(PV_DEADLINE_SUBJECTS as readonly string[]).includes(subject) ||
@@ -906,7 +1005,11 @@ export function automationNoticeContent(
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.activityDue) {
     if (parts.length !== 3) return null;
     const [stage, activityId, dueOn] = parts as [string, string, string];
-    if (!(ACTIVITY_DUE_STAGES as readonly string[]).includes(stage) || !RECORD_ID.test(activityId) || !DAY.test(dueOn)) {
+    if (
+      !(ACTIVITY_DUE_STAGES as readonly string[]).includes(stage) ||
+      !RECORD_ID.test(activityId) ||
+      !DAY.test(dueOn)
+    ) {
       return null;
     }
     const href = `/e/activities/${activityId}`;
@@ -935,14 +1038,19 @@ export function automationNoticeContent(
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.reportDelivered) {
     if (parts.length !== 3) return null;
     const [reportId, deliveryId, state] = parts as [string, string, string];
-    if (!RUN_ID.test(reportId) || !RUN_ID.test(deliveryId) || !(REPORT_DELIVERY_NOTICE_STATES as readonly string[]).includes(state)) {
+    if (
+      !RUN_ID.test(reportId) ||
+      !RUN_ID.test(deliveryId) ||
+      !(REPORT_DELIVERY_NOTICE_STATES as readonly string[]).includes(state)
+    ) {
       return null;
     }
     const href = `/reports/builder/${reportId}?delivery=${deliveryId}`;
     return state === "too_large"
       ? {
           title: "A scheduled report ran, and its result is too large to keep",
-          detail: "A saved report you receive on a schedule ran, and its result was larger than a delivery keeps. Open the report to run it yourself.",
+          detail:
+            "A saved report you receive on a schedule ran, and its result was larger than a delivery keeps. Open the report to run it yourself.",
           href,
         }
       : {
@@ -990,7 +1098,8 @@ export function automationNoticeContent(
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.packReminder) {
     if (parts.length !== 3) return null;
     const [key, count, fingerprint] = parts as [string, string, string];
-    if (!isPackReminderKey(key) || !COUNT.test(count) || !FINGERPRINT.test(fingerprint)) return null;
+    if (!isPackReminderKey(key) || !COUNT.test(count) || !FINGERPRINT.test(fingerprint))
+      return null;
     const reminder = PACK_REMINDERS[key];
     const n = Number(count);
     return {
@@ -1025,7 +1134,8 @@ export function automationNoticeContent(
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.bankFeed) {
     if (parts.length !== 3) return null;
     const [provider, event, connectionId] = parts as [string, string, string];
-    if (!BANK_FEED_PROVIDER.test(provider) || !BANK_FEED_CONNECTION_ID.test(connectionId)) return null;
+    if (!BANK_FEED_PROVIDER.test(provider) || !BANK_FEED_CONNECTION_ID.test(connectionId))
+      return null;
     const name = BANK_FEED_PROVIDER_NAMES[provider] ?? provider;
     if (event === "consent_ended") {
       return {
@@ -1079,7 +1189,13 @@ export function automationNoticeContent(
   }
   if (templateId === AUTOMATION_NOTICE_TEMPLATES.billingBand) {
     if (parts.length !== 5) return null;
-    const [event, module, fromBand, toBand, users] = parts as [string, string, string, string, string];
+    const [event, module, fromBand, toBand, users] = parts as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
     if (
       !(BILLING_BAND_NOTICE_EVENTS as readonly string[]).includes(event) ||
       !BILLING_MODULE.test(module) ||
@@ -1138,7 +1254,9 @@ interface FailedRunRow {
 
 function instant(value: unknown): string | null {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
-  return typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null;
+  return typeof value === "string" && !Number.isNaN(Date.parse(value))
+    ? new Date(value).toISOString()
+    : null;
 }
 
 /** Throws on a row it cannot represent, so `readRows` reports it rather than announcing a malformed run. */
@@ -1150,7 +1268,8 @@ function rowToFailedRun(row: FailedRunRow): FailedJobRun {
   if (row.status !== "failed" && row.status !== "dead-lettered") {
     throw new Error("a failed job run row carries a status outside failed and dead-lettered");
   }
-  if (completedAt === null) throw new Error("a failed job run row carries no readable completed_at");
+  if (completedAt === null)
+    throw new Error("a failed job run row carries no readable completed_at");
   return {
     runId: row.run_id,
     jobId: row.job_id,
@@ -1176,10 +1295,15 @@ export class PostgresFailedJobRunSource implements FailedJobRunSource {
     private readonly onUnreadable: UnreadableRowReporter,
     private readonly schema = "meta",
   ) {
-    if (!/^[a-z_][a-z0-9_]*$/.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!/^[a-z_][a-z0-9_]*$/.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   }
 
-  async unannounced(tenantId: string, since: string, limit: number): Promise<readonly FailedJobRun[]> {
+  async unannounced(
+    tenantId: string,
+    since: string,
+    limit: number,
+  ): Promise<readonly FailedJobRun[]> {
     const sql =
       `SELECT r.run_id, r.job_id, r.status, r.error ->> 'code' AS code, r.completed_at` +
       ` FROM ${this.schema}.job_runs r` +
@@ -1194,7 +1318,12 @@ export class PostgresFailedJobRunSource implements FailedJobRunSource {
         `${AUTOMATION_NOTICE_TEMPLATES.jobFailed}:`,
         limit,
       ]);
-      return readRows(result.rows, rowToFailedRun, (row) => textIdentity(row, "run_id"), this.onUnreadable);
+      return readRows(
+        result.rows,
+        rowToFailedRun,
+        (row) => textIdentity(row, "run_id"),
+        this.onUnreadable,
+      );
     });
   }
 }
@@ -1262,9 +1391,16 @@ export interface AutomationNoticeSchedulerOptions {
   readonly now?: () => Date;
   readonly scheduler?: IntervalScheduler;
   readonly onNotice?: (event: AutomationNoticeEvent) => void;
-  readonly onScan?: (event: { readonly tenantId: string; readonly findings: number; readonly complete: boolean }) => void;
+  readonly onScan?: (event: {
+    readonly tenantId: string;
+    readonly findings: number;
+    readonly complete: boolean;
+  }) => void;
   /** Required: a sweep that fails in silence is the defect this module exists to end. */
-  readonly onError: (err: unknown, where: { readonly tenantId: string | null; readonly pass: string }) => void;
+  readonly onError: (
+    err: unknown,
+    where: { readonly tenantId: string | null; readonly pass: string },
+  ) => void;
 }
 
 const DEFAULT_SCHEDULER: IntervalScheduler = {
@@ -1339,8 +1475,11 @@ export class AutomationNoticeScheduler {
       const since = new Date(now.getTime() - JOB_FAILURE_LOOKBACK_MS).toISOString();
       const runs = await failures.unannounced(tenantId, since, JOB_FAILURE_BATCH);
       for (const run of runs) {
-        const recorded = await this.opts.notices.record(buildJobFailureDispatch(tenantId, run, now.toISOString()));
-        if (recorded) this.opts.onNotice?.({ tenantId, kind: "job_failed", subject: run.runId, recipients: 1 });
+        const recorded = await this.opts.notices.record(
+          buildJobFailureDispatch(tenantId, run, now.toISOString()),
+        );
+        if (recorded)
+          this.opts.onNotice?.({ tenantId, kind: "job_failed", subject: run.runId, recipients: 1 });
       }
     } catch (err) {
       this.opts.onError(err, { tenantId, pass: "job_failures" });
@@ -1368,7 +1507,11 @@ export class AutomationNoticeScheduler {
       const users = await plan.reviewers.usersHolding(tenantId, plan.reviewerRoles);
       let recorded = 0;
       for (const userId of users) {
-        if (await this.opts.notices.record(buildUnusualEntriesDispatch(tenantId, userId, report, now.toISOString()))) {
+        if (
+          await this.opts.notices.record(
+            buildUnusualEntriesDispatch(tenantId, userId, report, now.toISOString()),
+          )
+        ) {
           recorded += 1;
         }
       }
@@ -1401,7 +1544,10 @@ export class AutomationNoticeScheduler {
       this.lastDeadlineSweep.set(tenantId, now.getTime());
       let report: SubjectAccessDeadlineReport;
       try {
-        report = await sweepSubjectAccessDeadlines(tenantId, plan.source, { now, warningDays: plan.warningDays });
+        report = await sweepSubjectAccessDeadlines(tenantId, plan.source, {
+          now,
+          warningDays: plan.warningDays,
+        });
         plan.onReport(report);
       } catch (err) {
         this.opts.onError(err, { tenantId, pass: "subject_access_deadlines" });
@@ -1422,13 +1568,24 @@ export class AutomationNoticeScheduler {
           for (const userId of users) {
             const dispatch = buildSubjectAccessDeadlineDispatch(
               tenantId,
-              { stage: f.standing, requestId: f.requestId, deadlineAt: f.deadlineAt, deadlineTimeZone: f.deadlineTimeZone, userId },
+              {
+                stage: f.standing,
+                requestId: f.requestId,
+                deadlineAt: f.deadlineAt,
+                deadlineTimeZone: f.deadlineTimeZone,
+                userId,
+              },
               now.toISOString(),
             );
             if (await this.opts.notices.record(dispatch)) recorded += 1;
           }
           if (recorded > 0) {
-            this.opts.onNotice?.({ tenantId, kind: "subject_access_deadline", subject: f.requestId, recipients: recorded });
+            this.opts.onNotice?.({
+              tenantId,
+              kind: "subject_access_deadline",
+              subject: f.requestId,
+              recipients: recorded,
+            });
           }
         }
       } catch (err) {

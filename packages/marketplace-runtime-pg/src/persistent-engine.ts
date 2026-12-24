@@ -90,14 +90,21 @@ export class PersistentMarketplaceInstallEngine {
     installation: PackInstallation,
     scopes: readonly string[],
     grantedBy: string,
-  ): Promise<{ readonly installation: PackInstallation; readonly resolution: PermissionResolution }> {
+  ): Promise<{
+    readonly installation: PackInstallation;
+    readonly resolution: PermissionResolution;
+  }> {
     const result = this.engine.grant(installation, scopes, grantedBy);
     await this.store.upsert(result.installation);
     return result;
   }
 
   /** Completes an install and persists it. */
-  async complete(installation: PackInstallation, version: string, installedBy: string): Promise<PackInstallation> {
+  async complete(
+    installation: PackInstallation,
+    version: string,
+    installedBy: string,
+  ): Promise<PackInstallation> {
     return this.persist(this.engine.complete(installation, version, installedBy));
   }
 
@@ -112,7 +119,10 @@ export class PersistentMarketplaceInstallEngine {
   }
 
   /** Completes an uninstall and persists it. */
-  async completeUninstall(installation: PackInstallation, uninstalledBy: string): Promise<PackInstallation> {
+  async completeUninstall(
+    installation: PackInstallation,
+    uninstalledBy: string,
+  ): Promise<PackInstallation> {
     return this.persist(this.engine.completeUninstall(installation, uninstalledBy));
   }
 
@@ -121,13 +131,19 @@ export class PersistentMarketplaceInstallEngine {
    * each step so the trail records a withdrawn install as failed-then-uninstalled rather than as
    * having been installed.
    */
-  async uninstall(installation: PackInstallation, uninstalledBy: string): Promise<PackInstallation> {
+  async uninstall(
+    installation: PackInstallation,
+    uninstalledBy: string,
+  ): Promise<PackInstallation> {
     const path = UNINSTALL_PATH[installation.status];
     switch (path) {
       case "begin_then_complete":
         return this.completeUninstall(await this.beginUninstall(installation), uninstalledBy);
       case "fail_then_complete":
-        return this.completeUninstall(await this.fail(installation, INSTALL_WITHDRAWN_REASON), uninstalledBy);
+        return this.completeUninstall(
+          await this.fail(installation, INSTALL_WITHDRAWN_REASON),
+          uninstalledBy,
+        );
       case "complete":
         return this.completeUninstall(installation, uninstalledBy);
       case null:

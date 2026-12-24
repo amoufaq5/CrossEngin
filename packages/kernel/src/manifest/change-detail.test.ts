@@ -46,15 +46,40 @@ describe("fieldDefaultChanges", () => {
       ],
     });
     expect(fieldDefaultChanges(before, after)).toEqual([
-      { entity: "Vendor", field: "a", source: "own", from: null, to: 'literal "new"', requiredLosesDefault: false },
-      { entity: "Vendor", field: "b", source: "own", from: 'literal "x"', to: 'literal "z"', requiredLosesDefault: false },
-      { entity: "Vendor", field: "c", source: "own", from: 'literal "y"', to: null, requiredLosesDefault: false },
+      {
+        entity: "Vendor",
+        field: "a",
+        source: "own",
+        from: null,
+        to: 'literal "new"',
+        requiredLosesDefault: false,
+      },
+      {
+        entity: "Vendor",
+        field: "b",
+        source: "own",
+        from: 'literal "x"',
+        to: 'literal "z"',
+        requiredLosesDefault: false,
+      },
+      {
+        entity: "Vendor",
+        field: "c",
+        source: "own",
+        from: 'literal "y"',
+        to: null,
+        requiredLosesDefault: false,
+      },
     ]);
   });
 
   it("flags a required field that loses its default, and only that", () => {
     const before = manifest({
-      entities: [entity([{ name: "a", type: text, required: true, default: { kind: "literal", value: "x" } }])],
+      entities: [
+        entity([
+          { name: "a", type: text, required: true, default: { kind: "literal", value: "x" } },
+        ]),
+      ],
     });
     const after = manifest({ entities: [entity([{ name: "a", type: text, required: true }])] });
     expect(fieldDefaultChanges(before, after)[0]?.requiredLosesDefault).toBe(true);
@@ -63,29 +88,54 @@ describe("fieldDefaultChanges", () => {
 
   it("compares canonically, so key order inside a literal is not a change", () => {
     const before = manifest({
-      entities: [entity([{ name: "a", type: text, default: { kind: "literal", value: { p: 1, q: 2 } } }])],
+      entities: [
+        entity([{ name: "a", type: text, default: { kind: "literal", value: { p: 1, q: 2 } } }]),
+      ],
     });
     const after = manifest({
-      entities: [entity([{ name: "a", type: text, default: { kind: "literal", value: { q: 2, p: 1 } } }])],
+      entities: [
+        entity([{ name: "a", type: text, default: { kind: "literal", value: { q: 2, p: 1 } } }]),
+      ],
     });
     expect(fieldDefaultChanges(before, after)).toEqual([]);
   });
 
   it("sees a default contributed by a trait, each side against its own traits", () => {
     const traits = (value: string): Trait[] => [
-      { name: "stamped", fields: [{ name: "origin", type: text, default: { kind: "literal", value } }] },
+      {
+        name: "stamped",
+        fields: [{ name: "origin", type: text, default: { kind: "literal", value } }],
+      },
     ];
-    const before = manifest({ entities: [entity([{ name: "a", type: text }], ["stamped"])], traits: traits("x") });
-    const after = manifest({ entities: [entity([{ name: "a", type: text }], ["stamped"])], traits: traits("y") });
+    const before = manifest({
+      entities: [entity([{ name: "a", type: text }], ["stamped"])],
+      traits: traits("x"),
+    });
+    const after = manifest({
+      entities: [entity([{ name: "a", type: text }], ["stamped"])],
+      traits: traits("y"),
+    });
     expect(fieldDefaultChanges(before, after)).toEqual([
-      { entity: "Vendor", field: "origin", source: "trait", from: 'literal "x"', to: 'literal "y"', requiredLosesDefault: false },
+      {
+        entity: "Vendor",
+        field: "origin",
+        source: "trait",
+        from: 'literal "x"',
+        to: 'literal "y"',
+        requiredLosesDefault: false,
+      },
     ]);
   });
 
   it("ignores a field present on one side only", () => {
     const before = manifest({ entities: [entity([{ name: "a", type: text }])] });
     const after = manifest({
-      entities: [entity([{ name: "a", type: text }, { name: "b", type: text, default: { kind: "literal", value: 1 } }])],
+      entities: [
+        entity([
+          { name: "a", type: text },
+          { name: "b", type: text, default: { kind: "literal", value: 1 } },
+        ]),
+      ],
     });
     expect(fieldDefaultChanges(before, after)).toEqual([]);
   });
@@ -94,7 +144,9 @@ describe("fieldDefaultChanges", () => {
 describe("renderFieldDefault", () => {
   it("renders each kind and truncates a long literal", () => {
     expect(renderFieldDefault(undefined)).toBeNull();
-    expect(renderFieldDefault({ kind: "expression", expression: "now()" })).toBe("expression now()");
+    expect(renderFieldDefault({ kind: "expression", expression: "now()" })).toBe(
+      "expression now()",
+    );
     expect(renderFieldDefault({ kind: "sequence", sequence: "inv", format: "INV-{n}" })).toBe(
       "sequence inv (INV-{n})",
     );
@@ -117,15 +169,29 @@ describe("classificationMove", () => {
 
 describe("fieldClassificationChanges", () => {
   it("reports a move between two sensitive classes, with the encryption change", () => {
-    const before = manifest({ entities: [entity([{ name: "email", type: text, classification: "pii" }])] });
-    const after = manifest({ entities: [entity([{ name: "email", type: text, classification: "phi" }])] });
+    const before = manifest({
+      entities: [entity([{ name: "email", type: text, classification: "pii" }])],
+    });
+    const after = manifest({
+      entities: [entity([{ name: "email", type: text, classification: "phi" }])],
+    });
     expect(fieldClassificationChanges(before, after)).toEqual([
-      { entity: "Vendor", field: "email", source: "own", from: "pii", to: "phi", move: "between_sensitive", encryptionChanged: true },
+      {
+        entity: "Vendor",
+        field: "email",
+        source: "own",
+        from: "pii",
+        to: "phi",
+        move: "between_sensitive",
+        encryptionChanged: true,
+      },
     ]);
   });
 
   it("does not claim an encryption change between two non-encrypted sensitive classes", () => {
-    const before = manifest({ entities: [entity([{ name: "email", type: text, classification: "pii" }])] });
+    const before = manifest({
+      entities: [entity([{ name: "email", type: text, classification: "pii" }])],
+    });
     const after = manifest({
       entities: [entity([{ name: "email", type: text, classification: "commercial_sensitive" }])],
     });
@@ -134,17 +200,30 @@ describe("fieldClassificationChanges", () => {
 
   it("reports a trait-contributed field's classification, which an entity.fields reader misses", () => {
     const traits = (classification: Field["classification"]): Trait[] => [
-      { name: "contactable", fields: [{ name: "mail", type: text, ...(classification ? { classification } : {}) }] },
+      {
+        name: "contactable",
+        fields: [{ name: "mail", type: text, ...(classification ? { classification } : {}) }],
+      },
     ];
     const before = manifest({ entities: [entity([], ["contactable"])], traits: traits("pii") });
     const after = manifest({ entities: [entity([], ["contactable"])], traits: traits(undefined) });
     expect(fieldClassificationChanges(before, after)).toEqual([
-      { entity: "Vendor", field: "mail", source: "trait", from: "pii", to: null, move: "lowered", encryptionChanged: false },
+      {
+        entity: "Vendor",
+        field: "mail",
+        source: "trait",
+        from: "pii",
+        to: null,
+        move: "lowered",
+        encryptionChanged: false,
+      },
     ]);
   });
 
   it("is empty for an unchanged manifest", () => {
-    const m = manifest({ entities: [entity([{ name: "email", type: text, classification: "pii" }])] });
+    const m = manifest({
+      entities: [entity([{ name: "email", type: text, classification: "pii" }])],
+    });
     expect(fieldClassificationChanges(m, m)).toEqual([]);
   });
 });
@@ -155,7 +234,10 @@ describe("roleInheritanceChanges", () => {
       roles: { viewer: { name: "viewer", inherits: ["reader"] }, gone: { name: "gone" } },
     });
     const after = manifest({
-      roles: { viewer: { name: "viewer", inherits: ["admin"] }, fresh: { name: "fresh", inherits: ["admin"] } },
+      roles: {
+        viewer: { name: "viewer", inherits: ["admin"] },
+        fresh: { name: "fresh", inherits: ["admin"] },
+      },
     });
     expect(roleInheritanceChanges(before, after)).toEqual([
       { role: "viewer", gained: ["admin"], lost: ["reader"] },
@@ -223,8 +305,12 @@ describe("fieldDefaultChanges — array order", () => {
       kind: "literal",
       value: names.map((name) => ({ name })),
     });
-    const before = manifest({ entities: [entity([{ name: "a", type: { kind: "json" }, default: value(["x", "y"]) }])] });
-    const after = manifest({ entities: [entity([{ name: "a", type: { kind: "json" }, default: value(["y", "x"]) }])] });
+    const before = manifest({
+      entities: [entity([{ name: "a", type: { kind: "json" }, default: value(["x", "y"]) }])],
+    });
+    const after = manifest({
+      entities: [entity([{ name: "a", type: { kind: "json" }, default: value(["y", "x"]) }])],
+    });
     expect(fieldDefaultChanges(before, after)).toHaveLength(1);
   });
 });

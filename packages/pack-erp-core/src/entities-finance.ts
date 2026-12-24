@@ -14,8 +14,18 @@ export const LEDGER_ACCOUNT_ENTITY: Entity = {
       required: true,
       indexed: true,
     },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
-    { name: "is_postable", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
+    {
+      name: "is_postable",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "archived"] },
@@ -35,14 +45,35 @@ export const JOURNAL_ENTRY_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.journal_entry", format: "JE-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.journal_entry",
+        format: "JE-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
     { name: "entry_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "book_id", type: { kind: "reference", target: "AccountingBook" }, indexed: true },
-    { name: "fiscal_period_id", type: { kind: "reference", target: "FiscalPeriod" }, indexed: true },
+    {
+      name: "fiscal_period_id",
+      type: { kind: "reference", target: "FiscalPeriod" },
+      indexed: true,
+    },
     {
       name: "source",
-      type: { kind: "enum", values: ["manual", "invoice", "bill", "payment", "payroll", "fx_revaluation", "depreciation", "system"] },
+      type: {
+        kind: "enum",
+        values: [
+          "manual",
+          "invoice",
+          "bill",
+          "payment",
+          "payroll",
+          "fx_revaluation",
+          "depreciation",
+          "system",
+        ],
+      },
       required: true,
       default: { kind: "literal", value: "manual" },
     },
@@ -63,16 +94,56 @@ export const JOURNAL_LINE_ENTITY: Entity = {
   name: "JournalLine",
   traits: [...AUDITABLE],
   fields: [
-    { name: "journal_entry_id", type: { kind: "reference", target: "JournalEntry" }, required: true, indexed: true },
-    { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, required: true, indexed: true },
+    {
+      name: "journal_entry_id",
+      type: { kind: "reference", target: "JournalEntry" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "ledger_account_id",
+      type: { kind: "reference", target: "LedgerAccount" },
+      required: true,
+      indexed: true,
+    },
     { name: "cost_center_id", type: { kind: "reference", target: "CostCenter" }, indexed: true },
     { name: "description", type: { kind: "text", maxLength: 300 } },
-    { name: "debit", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "credit", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
-    { name: "fx_rate", type: { kind: "decimal", precision: 20, scale: 10, min: 0 }, required: true, default: { kind: "literal", value: 1 } },
-    { name: "functional_debit", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "functional_credit", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    {
+      name: "debit",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "credit",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
+    {
+      name: "fx_rate",
+      type: { kind: "decimal", precision: 20, scale: 10, min: 0 },
+      required: true,
+      default: { kind: "literal", value: 1 },
+    },
+    {
+      name: "functional_debit",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "functional_credit",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
   ],
   indexes: [{ fields: ["journal_entry_id"] }, { fields: ["cost_center_id"] }],
 };
@@ -84,16 +155,35 @@ export const BANK_ACCOUNT_ENTITY: Entity = {
   name: "BankAccount",
   traits: [...AUDITABLE],
   fields: [
-    { name: "name", type: { kind: "text", maxLength: 80 }, required: true, unique: true, indexed: true },
+    {
+      name: "name",
+      type: { kind: "text", maxLength: 80 },
+      required: true,
+      unique: true,
+      indexed: true,
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     // The IBAN or account number a statement file names, compared on import so a statement for one
     // account cannot be loaded into another. A bank handle, not a person's data.
-    { name: "account_identifier", type: { kind: "text", maxLength: 34 }, classification: "commercial_sensitive" },
+    {
+      name: "account_identifier",
+      type: { kind: "text", maxLength: 34 },
+      classification: "commercial_sensitive",
+    },
     // The asset account this bank's cash is posted to when a payment records one of its lines
     // (ADR-0506); unset, it goes to the tenant's cash account. `bankAccountLedgerGuard` refuses an
     // account that is not an active, postable asset.
-    { name: "ledger_account_id", type: { kind: "reference", target: "LedgerAccount" }, indexed: true },
-    { name: "is_active", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: true } },
+    {
+      name: "ledger_account_id",
+      type: { kind: "reference", target: "LedgerAccount" },
+      indexed: true,
+    },
+    {
+      name: "is_active",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: true },
+    },
   ],
 };
 
@@ -108,7 +198,12 @@ export const BANK_STATEMENT_LINE_ENTITY: Entity = {
   name: "BankStatementLine",
   traits: [...AUDITABLE],
   fields: [
-    { name: "bank_account_id", type: { kind: "reference", target: "BankAccount" }, required: true, indexed: true },
+    {
+      name: "bank_account_id",
+      type: { kind: "reference", target: "BankAccount" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "external_id",
       type: { kind: "text", maxLength: 120 },
@@ -117,7 +212,11 @@ export const BANK_STATEMENT_LINE_ENTITY: Entity = {
     },
     { name: "booking_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "value_date", type: { kind: "date" } },
-    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" }, required: true },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" },
+      required: true,
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     { name: "description", type: { kind: "text", maxLength: 500 } },
     // Who paid or was paid. Often a company, and sometimes a person, so it is read by the roles
@@ -139,7 +238,12 @@ export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
   name: "BankStatementBalance",
   traits: [...AUDITABLE],
   fields: [
-    { name: "bank_account_id", type: { kind: "reference", target: "BankAccount" }, required: true, indexed: true },
+    {
+      name: "bank_account_id",
+      type: { kind: "reference", target: "BankAccount" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "statement_reference",
       type: { kind: "text", maxLength: 120 },
@@ -153,9 +257,16 @@ export const BANK_STATEMENT_BALANCE_ENTITY: Entity = {
       default: { kind: "literal", value: "manual" },
     },
     { name: "opening_date", type: { kind: "date" } },
-    { name: "opening_balance", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" } },
+    {
+      name: "opening_balance",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" },
+    },
     { name: "closing_date", type: { kind: "date" }, required: true, indexed: true },
-    { name: "closing_balance", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" }, required: true },
+    {
+      name: "closing_balance",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction" },
+      required: true,
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     // Whether the statement's own booked lines carried its opening balance to its closing one, as
     // the import read them; unset when no opening balance was stated.
@@ -173,7 +284,12 @@ export const PAYMENT_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.payment", format: "PAY-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.payment",
+        format: "PAY-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
     {
       name: "direction",
@@ -194,15 +310,30 @@ export const PAYMENT_ENTITY: Entity = {
     // `paymentAllocationGuard` (ADR-0468), which also refuses a negative `amount`.
     { name: "invoice_id", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "bill_id", type: { kind: "reference", target: "Bill" }, indexed: true },
-    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+    },
     // Cash actually moved (reporting currency). When it differs from `amount`, the
     // gap is booked as realized FX gain/loss on settlement.
-    { name: "cash_amount", type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 } },
+    {
+      name: "cash_amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "functional", min: 0 },
+    },
     // What the bank took (ADR-0505): kept from a receipt, or charged on top of a transfer out. The
     // `amount` still settles the document; the settlement posts the fee to bank charges and the net
     // to cash, so a fee-netted transfer clears its whole invoice and cash moves by what the bank says.
-    { name: "fee_amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 } },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    {
+      name: "fee_amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
     {
       name: "state",
       type: { kind: "enum", values: ["draft", "pending", "completed", "failed", "refunded"] },
@@ -212,7 +343,11 @@ export const PAYMENT_ENTITY: Entity = {
     },
     { name: "paid_at", type: { kind: "datetime" } },
     { name: "reference", type: { kind: "text", maxLength: 120 } },
-    { name: "bank_reference", type: { kind: "text", maxLength: 120 }, classification: "commercial_sensitive" },
+    {
+      name: "bank_reference",
+      type: { kind: "text", maxLength: 120 },
+      classification: "commercial_sensitive",
+    },
     // The bank statement line this payment records (ADR-0504). Several payments may record one line
     // when one transfer settled several documents (ADR-0505); `bankLineMatchGuard` holds them to the
     // line's currency and direction, and their net cash between them to no more than its amount.
@@ -236,7 +371,12 @@ export const PAYMENT_BANK_LINE_ENTITY: Entity = {
   name: "PaymentBankLine",
   traits: [...AUDITABLE],
   fields: [
-    { name: "payment_id", type: { kind: "reference", target: "Payment" }, required: true, indexed: true },
+    {
+      name: "payment_id",
+      type: { kind: "reference", target: "Payment" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "bank_statement_line_id",
       type: { kind: "reference", target: "BankStatementLine" },
@@ -244,7 +384,11 @@ export const PAYMENT_BANK_LINE_ENTITY: Entity = {
       indexed: true,
       unique: { scope: ["payment_id"] },
     },
-    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+    },
   ],
 };
 
@@ -257,17 +401,39 @@ export const EXPENSE_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.expense", format: "EXP-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.expense",
+        format: "EXP-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
-    { name: "employee_id", type: { kind: "reference", target: "Employee" }, required: true, indexed: true },
+    {
+      name: "employee_id",
+      type: { kind: "reference", target: "Employee" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "category",
-      type: { kind: "enum", values: ["travel", "meals", "lodging", "supplies", "software", "training", "other"] },
+      type: {
+        kind: "enum",
+        values: ["travel", "meals", "lodging", "supplies", "software", "training", "other"],
+      },
       required: true,
       default: { kind: "literal", value: "other" },
     },
-    { name: "amount", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 }, required: true },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+      required: true,
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
     {
       name: "state",
       type: { kind: "enum", values: ["draft", "submitted", "approved", "reimbursed", "rejected"] },
@@ -291,10 +457,24 @@ export const BILL_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.bill", format: "BILL-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.bill",
+        format: "BILL-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
-    { name: "vendor_id", type: { kind: "reference", target: "Vendor" }, required: true, indexed: true },
-    { name: "purchase_order_id", type: { kind: "reference", target: "PurchaseOrder" }, indexed: true },
+    {
+      name: "vendor_id",
+      type: { kind: "reference", target: "Vendor" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "purchase_order_id",
+      type: { kind: "reference", target: "PurchaseOrder" },
+      indexed: true,
+    },
     { name: "bill_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "due_date", type: { kind: "date" }, required: true, indexed: true },
     {
@@ -304,15 +484,38 @@ export const BILL_ENTITY: Entity = {
       default: { kind: "literal", value: "draft" },
       indexed: true,
     },
-    { name: "subtotal", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "tax_total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    {
+      name: "subtotal",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "tax_total",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "total",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
     // Tax this business withholds from the vendor at recognition (credited to the
     // withholding-payable account; not part of `total`). Stamped by the recognition effect
     // from the lines' withholding TaxCodes; settlement and AP aging subtract it from `total`.
     // The same precision as `total`, because the stamp is written without validation.
-    { name: "withholding_total", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 } },
+    {
+      name: "withholding_total",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+    },
     // Stamped by payment application when payments first cover the bill.
     { name: "paid_at", type: { kind: "datetime" } },
     // Foreign→functional rate captured at approval; period-close revaluation compares the
@@ -329,16 +532,34 @@ export const BILL_LINE_ENTITY: Entity = {
     { name: "bill_id", type: { kind: "reference", target: "Bill" }, required: true, indexed: true },
     { name: "item_id", type: { kind: "reference", target: "Item" }, indexed: true },
     { name: "description", type: { kind: "text", maxLength: 300 }, required: true },
-    { name: "quantity", type: { kind: "decimal", precision: 16, scale: 3, min: 0 }, required: true, default: { kind: "literal", value: 1 } },
-    { name: "unit_price", type: { kind: "decimal", precision: 14, scale: 4, min: 0 }, required: true },
-    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    {
+      name: "quantity",
+      type: { kind: "decimal", precision: 16, scale: 3, min: 0 },
+      required: true,
+      default: { kind: "literal", value: 1 },
+    },
+    {
+      name: "unit_price",
+      type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
+      required: true,
+    },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
     // Optional per-line TaxCode: drives a per-code input-tax line in the bill's
     // recognition GL posting (VAT/GST breakdown).
     { name: "tax_code_id", type: { kind: "reference", target: "TaxCode" }, indexed: true },
     // Optional: the purchase order line this bill line invoices. When set, approving the bill
     // matches the line against the order's price and its received quantity (three-way match), and
     // clears the receipt's received-not-invoiced credit.
-    { name: "purchase_order_line_id", type: { kind: "reference", target: "PurchaseOrderLine" }, indexed: true },
+    {
+      name: "purchase_order_line_id",
+      type: { kind: "reference", target: "PurchaseOrderLine" },
+      indexed: true,
+    },
   ],
   indexes: [{ fields: ["bill_id"] }],
 };
@@ -352,15 +573,29 @@ export const WHT_CERTIFICATE_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.wht_certificate", format: "WHT-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.wht_certificate",
+        format: "WHT-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
     // The sale the tax was withheld on, and the customer who withheld it.
     { name: "invoice_id", type: { kind: "reference", target: "Invoice" }, indexed: true },
     { name: "account_id", type: { kind: "reference", target: "Account" }, indexed: true },
     // The authority/customer's certificate reference proving remittance.
     { name: "certificate_ref", type: { kind: "text", maxLength: 120 } },
-    { name: "amount", type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 }, required: true },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    {
+      name: "amount",
+      type: { kind: "decimal", precision: 17, scale: 3, money: "transaction", min: 0 },
+      required: true,
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
     { name: "issue_date", type: { kind: "date" }, required: true, indexed: true },
     {
       name: "state",

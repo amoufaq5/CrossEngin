@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { CHANNEL_CAPABILITIES, NOTIFICATION_CHANNELS, type NotificationChannel } from "./channels.js";
+import {
+  CHANNEL_CAPABILITIES,
+  NOTIFICATION_CHANNELS,
+  type NotificationChannel,
+} from "./channels.js";
 
 export const CONTENT_CATEGORIES = [
   "transactional",
@@ -15,9 +19,7 @@ export const NON_SUPPRESSIBLE_CATEGORIES: ReadonlySet<ContentCategory> = new Set
   "transactional",
 ]);
 
-export const REQUIRES_EXPLICIT_OPT_IN: ReadonlySet<ContentCategory> = new Set([
-  "marketing",
-]);
+export const REQUIRES_EXPLICIT_OPT_IN: ReadonlySet<ContentCategory> = new Set(["marketing"]);
 
 export const TEMPLATE_STATUSES = [
   "draft",
@@ -28,9 +30,7 @@ export const TEMPLATE_STATUSES = [
 ] as const;
 export type TemplateStatus = (typeof TEMPLATE_STATUSES)[number];
 
-export const TEMPLATE_TRANSITIONS: Readonly<
-  Record<TemplateStatus, readonly TemplateStatus[]>
-> = {
+export const TEMPLATE_TRANSITIONS: Readonly<Record<TemplateStatus, readonly TemplateStatus[]>> = {
   draft: ["in_review", "retired"],
   in_review: ["draft", "approved", "retired"],
   approved: ["deprecated", "retired"],
@@ -38,19 +38,10 @@ export const TEMPLATE_TRANSITIONS: Readonly<
   retired: [],
 };
 
-export const canTransitionTemplate = (
-  from: TemplateStatus,
-  to: TemplateStatus,
-): boolean => TEMPLATE_TRANSITIONS[from].includes(to);
+export const canTransitionTemplate = (from: TemplateStatus, to: TemplateStatus): boolean =>
+  TEMPLATE_TRANSITIONS[from].includes(to);
 
-export const VARIABLE_TYPES = [
-  "string",
-  "number",
-  "boolean",
-  "date",
-  "url",
-  "currency",
-] as const;
+export const VARIABLE_TYPES = ["string", "number", "boolean", "date", "url", "currency"] as const;
 export type VariableType = (typeof VARIABLE_TYPES)[number];
 
 export const TemplateVariableSchema = z.object({
@@ -97,7 +88,10 @@ const InAppContentSchema = z.object({
 
 const WebhookContentSchema = z.object({
   channel: z.literal("webhook"),
-  eventName: z.string().regex(/^[a-z][a-z0-9_.-]*$/).max(80),
+  eventName: z
+    .string()
+    .regex(/^[a-z][a-z0-9_.-]*$/)
+    .max(80),
   payloadJsonTemplate: z.string().min(1).max(65_536),
   signatureAlgorithm: z.literal("hmac-sha256"),
 });
@@ -243,9 +237,7 @@ const matchesVariableType = (value: unknown, type: VariableType): boolean => {
     case "boolean":
       return typeof value === "boolean";
     case "date":
-      return (
-        typeof value === "string" && !Number.isNaN(Date.parse(value))
-      );
+      return typeof value === "string" && !Number.isNaN(Date.parse(value));
     case "url":
       if (typeof value !== "string") return false;
       return z.string().url().safeParse(value).success;
@@ -288,8 +280,7 @@ const escapeMarkupValue: ValueEscaper = (value) =>
 
 // INVARIANT: a value substituted into a JSON payload template is JSON-escaped,
 // never HTML-escaped, so a quote or backslash cannot break the payload.
-const escapeJsonValue: ValueEscaper = (value) =>
-  JSON.stringify(value).slice(1, -1);
+const escapeJsonValue: ValueEscaper = (value) => JSON.stringify(value).slice(1, -1);
 
 const stringifyValue = (value: unknown): string => {
   try {
@@ -304,9 +295,7 @@ const formatValue = (value: unknown, locale: string): string | null => {
   if (value === null || value === undefined) return null;
   if (typeof value === "string") return value;
   if (typeof value === "number") {
-    return Number.isFinite(value)
-      ? value.toLocaleString(locale)
-      : stringifyValue(value);
+    return Number.isFinite(value) ? value.toLocaleString(locale) : stringifyValue(value);
   }
   if (typeof value === "boolean") return value ? "true" : "false";
   return stringifyValue(value);
@@ -346,17 +335,8 @@ const renderChannelContent = (
     case "email": {
       const title = substitute(content.subject, context, escapePlainValue, missing);
       const body = substitute(content.htmlBody, context, escapeMarkupValue, missing);
-      const plainBody = substitute(
-        content.plaintextBody,
-        context,
-        escapePlainValue,
-        missing,
-      );
-      collectOptional(
-        [content.preheader, content.fromName, content.replyTo],
-        context,
-        missing,
-      );
+      const plainBody = substitute(content.plaintextBody, context, escapePlainValue, missing);
+      collectOptional([content.preheader, content.fromName, content.replyTo], context, missing);
       return { channel: "email", title, body, plainBody, severity: null };
     }
     case "sms":
@@ -389,12 +369,7 @@ const renderChannelContent = (
       return {
         channel: "webhook",
         title: substitute(content.eventName, context, escapePlainValue, missing),
-        body: substitute(
-          content.payloadJsonTemplate,
-          context,
-          escapeJsonValue,
-          missing,
-        ),
+        body: substitute(content.payloadJsonTemplate, context, escapeJsonValue, missing),
         plainBody: null,
         severity: null,
       };
@@ -403,12 +378,7 @@ const renderChannelContent = (
         channel: "voice_call",
         title: "",
         body: substitute(content.ssmlBody, context, escapeMarkupValue, missing),
-        plainBody: substitute(
-          content.fallbackTextBody,
-          context,
-          escapePlainValue,
-          missing,
-        ),
+        plainBody: substitute(content.fallbackTextBody, context, escapePlainValue, missing),
         severity: null,
       };
   }
@@ -423,9 +393,8 @@ export function renderTemplateContent(
   return { rendered, missing: Array.from(missing).sort() };
 }
 
-const definedStrings = (
-  values: readonly (string | undefined)[],
-): readonly string[] => values.filter((v): v is string => v !== undefined);
+const definedStrings = (values: readonly (string | undefined)[]): readonly string[] =>
+  values.filter((v): v is string => v !== undefined);
 
 const contentTextFields = (content: TemplateContent): readonly string[] => {
   switch (content.channel) {
@@ -441,12 +410,7 @@ const contentTextFields = (content: TemplateContent): readonly string[] => {
     case "sms":
       return [content.body];
     case "push_mobile":
-      return definedStrings([
-        content.title,
-        content.body,
-        content.deepLink,
-        content.iconAsset,
-      ]);
+      return definedStrings([content.title, content.body, content.deepLink, content.iconAsset]);
     case "in_app":
       return definedStrings([
         content.title,
@@ -487,9 +451,7 @@ function utf8ByteLength(text: string): number {
 }
 
 export function renderedSizeBytes(rendered: RenderedContent): number {
-  return utf8ByteLength(
-    `${rendered.title}${rendered.body}${rendered.plainBody ?? ""}`,
-  );
+  return utf8ByteLength(`${rendered.title}${rendered.body}${rendered.plainBody ?? ""}`);
 }
 
 export const isCategorySuppressible = (category: ContentCategory): boolean =>
@@ -503,7 +465,7 @@ export const channelSupportsCategory = (
   category: ContentCategory,
 ): boolean => {
   if (category === "marketing" && channel === "voice_call") return false;
-  if (category === "security_alert" && channel === "marketing_only_channel" as never)
+  if (category === "security_alert" && channel === ("marketing_only_channel" as never))
     return false;
   return true;
 };

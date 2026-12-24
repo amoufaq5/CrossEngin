@@ -122,7 +122,11 @@ function str(v: unknown): string {
   return typeof v === "string" ? v : v instanceof Date ? v.toISOString() : String(v ?? "");
 }
 function int(v: unknown, fallback: number): number {
-  return typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : fallback;
+  return typeof v === "number" && Number.isFinite(v)
+    ? v
+    : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v))
+      ? Number(v)
+      : fallback;
 }
 
 /**
@@ -147,11 +151,13 @@ export async function claimDueJobs(
   options: ClaimDueJobsOptions,
 ): Promise<readonly ClaimedJob[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
   // The start a rate limit counts (ADR-0554), stamped on every claim whether or not this claimer was
   // handed limits, so a replica that claims without them still counts toward one that claims with.
@@ -166,7 +172,10 @@ export async function claimDueJobs(
     }
     if (
       l.rate !== null &&
-      (!Number.isInteger(l.rate.limit) || l.rate.limit < 1 || !Number.isInteger(l.rate.windowMs) || l.rate.windowMs < 1)
+      (!Number.isInteger(l.rate.limit) ||
+        l.rate.limit < 1 ||
+        !Number.isInteger(l.rate.windowMs) ||
+        l.rate.windowMs < 1)
     ) {
       throw new Error(`invalid rate limit for ${l.jobId}`);
     }
@@ -314,7 +323,13 @@ export async function claimDueJobs(
  * re-executes its handler and is refused again — a run that can never terminate while boot was quiet.
  * A workspace test reads the three modules as text and asserts this list is exactly what they write.
  */
-export const JOB_RUN_STATUSES_WRITTEN = ["pending", "completed", "failed", "dead-lettered", "cancelled"] as const;
+export const JOB_RUN_STATUSES_WRITTEN = [
+  "pending",
+  "completed",
+  "failed",
+  "dead-lettered",
+  "cancelled",
+] as const;
 
 /**
  * The tenants whose queues a per-tenant claim visits. Every status but `deleted`: a suspended or
@@ -334,7 +349,10 @@ export async function listJobClaimTenants(
   return listClaimTenants(conn, options);
 }
 
-export interface ClaimDueJobsPerTenantOptions extends Omit<ClaimDueJobsOptions, "tenantId" | "limits"> {
+export interface ClaimDueJobsPerTenantOptions extends Omit<
+  ClaimDueJobsOptions,
+  "tenantId" | "limits"
+> {
   /**
    * Each company's declared claim limits (ADR-0554) — a company's own design may change them, so they
    * are asked per company rather than fixed for the fleet. Asked for every tenant in `tenantIds`
@@ -344,7 +362,9 @@ export interface ClaimDueJobsPerTenantOptions extends Omit<ClaimDueJobsOptions, 
    * claim made without the limits it should have honoured is the defect this exists to end. Absent,
    * no job is limited.
    */
-  readonly limitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
+  readonly limitsFor?: (
+    tenantId: string,
+  ) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /** The tenants to visit — `listJobClaimTenants`, read once per poll. */
   readonly tenantIds: readonly string[];
   /** Where in `tenantIds` this poll starts; the caller carries `nextStartIndex` between polls. */
@@ -395,14 +415,8 @@ export async function claimDueJobsPerTenant(
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
   for (const t of options.tenantIds) assertScopeTenantId(t);
-  const {
-    tenantIds,
-    startIndex,
-    beforeClaim,
-    onTenantClaimFailed,
-    limitsFor,
-    ...claimOpts
-  } = options;
+  const { tenantIds, startIndex, beforeClaim, onTenantClaimFailed, limitsFor, ...claimOpts } =
+    options;
 
   const limitsByTenant = new Map<string, readonly JobClaimLimit[]>();
   const unresolved = new Map<string, unknown>();
@@ -425,7 +439,8 @@ export async function claimDueJobsPerTenant(
     onTenantClaimFailed,
     admit: (tenantId, first) => {
       if (!unresolved.has(tenantId)) return true;
-      if (first) onTenantClaimFailed({ tenantId, error: unresolved.get(tenantId), firstVisit: true });
+      if (first)
+        onTenantClaimFailed({ tenantId, error: unresolved.get(tenantId), firstVisit: true });
       return false;
     },
     claimFor: async (tx, tenantId, cap, first) => {
@@ -538,7 +553,8 @@ export async function probeJobQueueVisibility(
 ): Promise<JobQueueVisibilityReport> {
   const subject = options.subject ?? JOB_WORKER_VISIBILITY_SUBJECT;
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const table = options.table ?? "job_runs";
   if (!SCHEMA_RE.test(table)) throw new Error(`invalid table identifier: ${JSON.stringify(table)}`);
 
@@ -614,7 +630,8 @@ export async function releaseJobClaim(
   },
 ): Promise<void> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(
       `UPDATE ${schema}.job_runs
@@ -645,9 +662,11 @@ export async function renewJobClaim(
   },
 ): Promise<boolean> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
   const result = await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(

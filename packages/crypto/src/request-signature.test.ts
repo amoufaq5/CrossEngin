@@ -75,7 +75,10 @@ function signatureHexOf(header: string): string {
   return parsed.signatureHex;
 }
 
-function at(nowSeconds: number, toleranceSeconds = 300): {
+function at(
+  nowSeconds: number,
+  toleranceSeconds = 300,
+): {
   readonly toleranceSeconds: number;
   readonly nowSeconds: number;
 } {
@@ -347,9 +350,10 @@ describe("verifyRequestSignature", () => {
     // The timestamp is inside the signed message, so a stale credential under the wrong key could
     // honestly be called either. Freshness is checked first so the reason is the first true thing
     // about the request, and an operator is not sent looking for a key problem.
-    expect(
-      verifyRequestSignature(OTHER_KEY, HEADER, VERIFY_FACTS, at(TS + 3_600, 60)),
-    ).toEqual({ ok: false, reason: "timestamp_outside_tolerance" });
+    expect(verifyRequestSignature(OTHER_KEY, HEADER, VERIFY_FACTS, at(TS + 3_600, 60))).toEqual({
+      ok: false,
+      reason: "timestamp_outside_tolerance",
+    });
   });
 });
 
@@ -413,7 +417,9 @@ describe("parseRequestSignatureHeader", () => {
     for (const keyId of ["k 1", "a,b", "a=b", "", "a".repeat(121)]) {
       expect(parseRequestSignatureHeader(`k=${keyId},t=1700000000,v1=${SIG}`)).toBeNull();
     }
-    expect(parseRequestSignatureHeader(`k=${"a".repeat(120)},t=1700000000,v1=${SIG}`)).not.toBeNull();
+    expect(
+      parseRequestSignatureHeader(`k=${"a".repeat(120)},t=1700000000,v1=${SIG}`),
+    ).not.toBeNull();
   });
 });
 
@@ -473,7 +479,7 @@ describe("the header grammar has one spelling of each of its three patterns", ()
     // `k=k1,t=1800000000,v2=db2206dc…`, byte-identical to the v1 signature, so a captured v1 header
     // relabelled `v2=` verified. Derived, the two cannot disagree.
     expect(REQUEST_SIGNATURE_WIRE_VERSION).toBe(REQUEST_SIGNATURE_DOMAIN_V1.split(".").pop());
-    expect(SOURCE).toContain("REQUEST_SIGNATURE_DOMAIN_V1.split(\".\").pop()");
+    expect(SOURCE).toContain('REQUEST_SIGNATURE_DOMAIN_V1.split(".").pop()');
 
     // Non-vacuity: the tag really does end in the version, so the derivation is not matching "".
     expect(REQUEST_SIGNATURE_WIRE_VERSION).toBe("v1");

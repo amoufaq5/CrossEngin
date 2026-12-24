@@ -100,18 +100,27 @@ const CRC_TABLE: Uint32Array = (() => {
 /** The CRC-32 a ZIP entry records (IEEE 802.3, reflected). */
 export function crc32(bytes: Uint8Array): number {
   let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) c = (CRC_TABLE[(c ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
+  for (let i = 0; i < bytes.length; i++)
+    c = (CRC_TABLE[(c ^ (bytes[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
 function u16(b: Uint8Array, at: number): number {
-  if (at + 2 > b.length) throw new ZipRefused("zip_malformed", "a header runs past the end of the file");
+  if (at + 2 > b.length)
+    throw new ZipRefused("zip_malformed", "a header runs past the end of the file");
   return (b[at] ?? 0) | ((b[at + 1] ?? 0) << 8);
 }
 
 function u32(b: Uint8Array, at: number): number {
-  if (at + 4 > b.length) throw new ZipRefused("zip_malformed", "a header runs past the end of the file");
-  return ((b[at] ?? 0) | ((b[at + 1] ?? 0) << 8) | ((b[at + 2] ?? 0) << 16) | ((b[at + 3] ?? 0) << 24)) >>> 0;
+  if (at + 4 > b.length)
+    throw new ZipRefused("zip_malformed", "a header runs past the end of the file");
+  return (
+    ((b[at] ?? 0) |
+      ((b[at + 1] ?? 0) << 8) |
+      ((b[at + 2] ?? 0) << 16) |
+      ((b[at + 3] ?? 0) << 24)) >>>
+    0
+  );
 }
 
 /**
@@ -122,7 +131,12 @@ function u32(b: Uint8Array, at: number): number {
 export function isSafeEntryName(name: string): boolean {
   if (name.length === 0 || name.includes("\\") || name.includes("\u0000")) return false;
   if (name.startsWith("/") || /^[A-Za-z]:/.test(name)) return false;
-  return name.split("/").every((segment, i, all) => segment !== ".." && segment !== "." && (segment !== "" || i === all.length - 1));
+  return name
+    .split("/")
+    .every(
+      (segment, i, all) =>
+        segment !== ".." && segment !== "." && (segment !== "" || i === all.length - 1),
+    );
 }
 
 function findEndOfCentralDirectory(b: Uint8Array): number {
@@ -145,9 +159,13 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
     throw new ZipRefused("not_a_zip", "the file does not start with a ZIP local header");
   }
   const eocd = findEndOfCentralDirectory(bytes);
-  if (eocd < 0) throw new ZipRefused("zip_malformed", "the file has no end-of-central-directory record");
+  if (eocd < 0)
+    throw new ZipRefused("zip_malformed", "the file has no end-of-central-directory record");
   if (eocd >= 20 && u32(bytes, eocd - 20) === ZIP64_LOCATOR_SIGNATURE) {
-    throw new ZipRefused("zip64_not_supported", "the archive is written as ZIP64, which this import does not read");
+    throw new ZipRefused(
+      "zip64_not_supported",
+      "the archive is written as ZIP64, which this import does not read",
+    );
   }
   const disk = u16(bytes, eocd + 4);
   const directoryDisk = u16(bytes, eocd + 6);
@@ -156,7 +174,10 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
   const directorySize = u32(bytes, eocd + 12);
   const directoryOffset = u32(bytes, eocd + 16);
   if (totalEntries === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff) {
-    throw new ZipRefused("zip64_not_supported", "the archive's directory is written as ZIP64, which this import does not read");
+    throw new ZipRefused(
+      "zip64_not_supported",
+      "the archive's directory is written as ZIP64, which this import does not read",
+    );
   }
   if (disk !== 0 || directoryDisk !== 0 || entriesOnDisk !== totalEntries) {
     throw new ZipRefused("zip_multipart_not_supported", "the archive is split over several files");
@@ -175,7 +196,10 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
   let at = directoryOffset;
   for (let n = 0; n < totalEntries; n++) {
     if (u32(bytes, at) !== CENTRAL_SIGNATURE) {
-      throw new ZipRefused("zip_malformed", `central directory entry ${(n + 1).toString()} has no signature`);
+      throw new ZipRefused(
+        "zip_malformed",
+        `central directory entry ${(n + 1).toString()} has no signature`,
+      );
     }
     const flags = u16(bytes, at + 8);
     const method = u16(bytes, at + 10);
@@ -186,16 +210,31 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
     const extraLength = u16(bytes, at + 30);
     const commentLength = u16(bytes, at + 32);
     const localHeaderOffset = u32(bytes, at + 42);
-    if (at + 46 + nameLength > bytes.length) throw new ZipRefused("zip_malformed", "an entry name runs past the end of the file");
+    if (at + 46 + nameLength > bytes.length)
+      throw new ZipRefused("zip_malformed", "an entry name runs past the end of the file");
     const rawName = bytes.subarray(at + 46, at + 46 + nameLength);
     const name = Buffer.from(rawName).toString(flags & FLAG_UTF8 ? "utf8" : "latin1");
-    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localHeaderOffset === 0xffffffff) {
-      throw new ZipRefused("zip64_not_supported", `entry ${JSON.stringify(name)} is written as ZIP64`);
+    if (
+      compressedSize === 0xffffffff ||
+      uncompressedSize === 0xffffffff ||
+      localHeaderOffset === 0xffffffff
+    ) {
+      throw new ZipRefused(
+        "zip64_not_supported",
+        `entry ${JSON.stringify(name)} is written as ZIP64`,
+      );
     }
     if (!isSafeEntryName(name)) {
-      throw new ZipRefused("zip_path_unsafe", `entry ${JSON.stringify(name)} is not a plain relative path inside the archive`);
+      throw new ZipRefused(
+        "zip_path_unsafe",
+        `entry ${JSON.stringify(name)} is not a plain relative path inside the archive`,
+      );
     }
-    if (entries.has(name)) throw new ZipRefused("zip_duplicate_entry", `the archive names ${JSON.stringify(name)} twice`);
+    if (entries.has(name))
+      throw new ZipRefused(
+        "zip_duplicate_entry",
+        `the archive names ${JSON.stringify(name)} twice`,
+      );
     if (flags & (FLAG_ENCRYPTED | FLAG_STRONG_ENCRYPTION)) {
       throw new ZipRefused("zip_encrypted", `entry ${JSON.stringify(name)} is encrypted`);
     }
@@ -205,7 +244,14 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
         `entry ${JSON.stringify(name)} is compressed with method ${method.toString()}; only stored and deflate are read`,
       );
     }
-    entries.set(name, { name, method, crc32: crc, compressedSize, uncompressedSize, localHeaderOffset });
+    entries.set(name, {
+      name,
+      method,
+      crc32: crc,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
     at += 46 + nameLength + extraLength + commentLength;
   }
 
@@ -229,16 +275,26 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
       }
       const local = entry.localHeaderOffset;
       if (u32(bytes, local) !== LOCAL_SIGNATURE) {
-        throw new ZipRefused("zip_malformed", `entry ${JSON.stringify(name)} has no local header where the directory says`);
+        throw new ZipRefused(
+          "zip_malformed",
+          `entry ${JSON.stringify(name)} has no local header where the directory says`,
+        );
       }
       const start = local + 30 + u16(bytes, local + 26) + u16(bytes, local + 28);
       const end = start + entry.compressedSize;
-      if (end > bytes.length) throw new ZipRefused("zip_malformed", `entry ${JSON.stringify(name)} runs past the end of the file`);
+      if (end > bytes.length)
+        throw new ZipRefused(
+          "zip_malformed",
+          `entry ${JSON.stringify(name)} runs past the end of the file`,
+        );
       const data = bytes.subarray(start, end);
       let out: Uint8Array;
       if (entry.method === METHOD_STORED) {
         if (entry.compressedSize !== entry.uncompressedSize) {
-          throw new ZipRefused("zip_malformed", `stored entry ${JSON.stringify(name)} declares two different sizes`);
+          throw new ZipRefused(
+            "zip_malformed",
+            `stored entry ${JSON.stringify(name)} declares two different sizes`,
+          );
         }
         out = data;
       } else {
@@ -247,13 +303,19 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
           // after at most that many bytes, rather than trusted for an allocation.
           out = inflateRawSync(data, { maxOutputLength: Math.max(1, entry.uncompressedSize) });
         } catch (err) {
-          if (err instanceof RangeError || (err as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE") {
+          if (
+            err instanceof RangeError ||
+            (err as { code?: unknown }).code === "ERR_BUFFER_TOO_LARGE"
+          ) {
             throw new ZipRefused(
               "zip_entry_too_large",
               `entry ${JSON.stringify(name)} inflates to more than the ${entry.uncompressedSize.toString()} bytes it declares`,
             );
           }
-          throw new ZipRefused("zip_malformed", `entry ${JSON.stringify(name)} is not a readable deflate stream`);
+          throw new ZipRefused(
+            "zip_malformed",
+            `entry ${JSON.stringify(name)} is not a readable deflate stream`,
+          );
         }
         if (out.length !== entry.uncompressedSize) {
           throw new ZipRefused(
@@ -263,7 +325,10 @@ export function openZip(bytes: Uint8Array, limits: ZipLimits): ZipArchive {
         }
       }
       if (crc32(out) !== entry.crc32) {
-        throw new ZipRefused("zip_crc_mismatch", `entry ${JSON.stringify(name)} does not match its recorded checksum`);
+        throw new ZipRefused(
+          "zip_crc_mismatch",
+          `entry ${JSON.stringify(name)} does not match its recorded checksum`,
+        );
       }
       inflatedSoFar += out.length;
       return out;

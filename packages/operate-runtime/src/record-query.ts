@@ -1,4 +1,12 @@
-import { isAbacDeferred, rbacCheck, type AbacBatchEvaluator, type AbacEvaluator, type PermissionMap, type RoleDefinition, type RoleName } from "@crossengin/auth";
+import {
+  isAbacDeferred,
+  rbacCheck,
+  type AbacBatchEvaluator,
+  type AbacEvaluator,
+  type PermissionMap,
+  type RoleDefinition,
+  type RoleName,
+} from "@crossengin/auth";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import { resolvedFields } from "@crossengin/kernel/ddl";
@@ -59,7 +67,17 @@ export const RECORD_QUERY_MAX_QUESTION_CHARS = 500;
  * defaulted to free text. `null` means the field cannot be addressed by a translated query at all:
  * a JSON document, a file, a geography or a duration has no value a person's sentence names.
  */
-type ValueClass = "text" | "integer" | "decimal" | "boolean" | "date" | "datetime" | "time" | "enum" | "identifier" | "code";
+type ValueClass =
+  | "text"
+  | "integer"
+  | "decimal"
+  | "boolean"
+  | "date"
+  | "datetime"
+  | "time"
+  | "enum"
+  | "identifier"
+  | "code";
 
 const VALUE_CLASS: { readonly [K in PrimitiveFieldType["kind"]]: ValueClass | null } = {
   text: "text",
@@ -216,7 +234,9 @@ export function buildRecordQuerySurface(input: RecordQuerySurfaceInput): RecordQ
       entity: entry.entity,
       operation: entry.listOperation,
       ...(input.abacEvaluator !== undefined ? { abacEvaluator: input.abacEvaluator } : {}),
-      ...(input.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: input.abacBatchEvaluator } : {}),
+      ...(input.abacBatchEvaluator !== undefined
+        ? { abacBatchEvaluator: input.abacBatchEvaluator }
+        : {}),
     });
   return {
     catalog: input.catalog,
@@ -255,9 +275,14 @@ export interface ResolvedRecordQueryClock {
 
 export function resolveRecordQueryClock(clock: RecordQueryClock): ResolvedRecordQueryClock {
   const setting = clock.timezoneSetting?.trim() ?? "";
-  if (setting === "") return { today: ymdIn(clock.now, "UTC"), timezone: "UTC", timezoneSource: "unset" };
+  if (setting === "")
+    return { today: ymdIn(clock.now, "UTC"), timezone: "UTC", timezoneSource: "unset" };
   if (!timezoneResolves(setting)) {
-    return { today: ymdIn(clock.now, "UTC"), timezone: "UTC", timezoneSource: "setting_unresolvable" };
+    return {
+      today: ymdIn(clock.now, "UTC"),
+      timezone: "UTC",
+      timezoneSource: "setting_unresolvable",
+    };
   }
   return { today: ymdIn(clock.now, setting), timezone: setting, timezoneSource: "setting" };
 }
@@ -341,8 +366,12 @@ export function resolveRelativeDate(token: string, today: string): string | null
   } else {
     const months = unit === "m" ? n : n * 12;
     const firstOfTarget = new Date(Date.UTC(y, mo - 1 + months, 1));
-    const lastDay = new Date(Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth() + 1, 0)).getUTCDate();
-    out = new Date(Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth(), Math.min(d, lastDay)));
+    const lastDay = new Date(
+      Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    out = new Date(
+      Date.UTC(firstOfTarget.getUTCFullYear(), firstOfTarget.getUTCMonth(), Math.min(d, lastDay)),
+    );
   }
   const year = out.getUTCFullYear();
   if (year < 1 || year > 9999) return null;
@@ -397,7 +426,9 @@ function describeEntity(e: RecordQueryEntity): string {
   const filterable = fields.filter((f) => f.filterable).map(describeField);
   const sortable = fields.filter((f) => f.sortable).map((f) => f.name);
   const searchable = fields.filter((f) => f.searchable).map((f) => f.name);
-  const order = e.listConfig.defaultSort.map((s) => `${s.field} ${s.direction ?? "asc"}`).join(", ");
+  const order = e.listConfig.defaultSort
+    .map((s) => `${s.field} ${s.direction ?? "asc"}`)
+    .join(", ");
   return [
     `- ${e.entity}:`,
     `filterable: ${filterable.length > 0 ? filterable.join(", ") : "none"};`,
@@ -411,9 +442,18 @@ const ScalarValue = z.union([z.string().max(400), z.number().finite(), z.boolean
 const AnswerSchema = z
   .object({
     entity: z.string().min(1).max(80).nullable(),
-    params: z.record(z.string().min(1).max(80), z.union([ScalarValue, z.array(ScalarValue).min(1).max(50)])).optional(),
+    params: z
+      .record(
+        z.string().min(1).max(80),
+        z.union([ScalarValue, z.array(ScalarValue).min(1).max(50)]),
+      )
+      .optional(),
     unapplied: z
-      .array(z.object({ phrase: z.string().min(1).max(200), reason: z.string().min(1).max(300) }).strict())
+      .array(
+        z
+          .object({ phrase: z.string().min(1).max(200), reason: z.string().min(1).max(300) })
+          .strict(),
+      )
       .max(8)
       .optional(),
   })
@@ -514,11 +554,17 @@ export function validateRecordQueryAnswer(input: {
   if (typeof rawParams === "object" && rawParams !== null) {
     const kept = new Set(Object.keys(answer.params ?? {}));
     const dropped = Object.keys(rawParams).find((k) => !kept.has(k));
-    if (dropped !== undefined) return refused("param_not_allowed", `'${dropped.slice(0, 80)}' is not a list query key`);
+    if (dropped !== undefined)
+      return refused("param_not_allowed", `'${dropped.slice(0, 80)}' is not a list query key`);
   }
   const unapplied = answer.unapplied ?? [];
   if (answer.entity === null) {
-    return { ok: false, refusal: "question_not_expressible", detail: "no entity you may list answers this question", unapplied };
+    return {
+      ok: false,
+      refusal: "question_not_expressible",
+      detail: "no entity you may list answers this question",
+      unapplied,
+    };
   }
   const offer = input.offers.find((o) => o.entity === answer.entity);
   if (offer === undefined) {
@@ -526,7 +572,10 @@ export function validateRecordQueryAnswer(input: {
   }
   const entries = Object.entries(answer.params ?? {});
   if (entries.length > RECORD_QUERY_MAX_PARAMS) {
-    return refused("too_many_params", `the translation used ${String(entries.length)} keys; at most ${String(RECORD_QUERY_MAX_PARAMS)} are accepted`);
+    return refused(
+      "too_many_params",
+      `the translation used ${String(entries.length)} keys; at most ${String(RECORD_QUERY_MAX_PARAMS)} are accepted`,
+    );
   }
 
   const filters: RecordQueryFilter[] = [];
@@ -545,11 +594,15 @@ export function validateRecordQueryAnswer(input: {
       if (key === "sort") {
         const field = offer.fields.get(value);
         if (field === undefined || !field.sortable) {
-          return refused("sort_not_served", `${offer.entity} cannot be sorted by '${value.slice(0, 80)}'`);
+          return refused(
+            "sort_not_served",
+            `${offer.entity} cannot be sorted by '${value.slice(0, 80)}'`,
+          );
         }
         sortField = value;
       } else if (key === "order") {
-        if (value !== "asc" && value !== "desc") return refused("order_invalid", "'order' must be asc or desc");
+        if (value !== "asc" && value !== "desc")
+          return refused("order_invalid", "'order' must be asc or desc");
         order = value;
       } else {
         if (config.searchableFields.length === 0) {
@@ -563,7 +616,8 @@ export function validateRecordQueryAnswer(input: {
       continue;
     }
     const m = FILTER_KEY_RE.exec(key);
-    if (m === null) return refused("param_not_allowed", `'${key.slice(0, 80)}' is not a list query key`);
+    if (m === null)
+      return refused("param_not_allowed", `'${key.slice(0, 80)}' is not a list query key`);
     const fieldName = m[1]!;
     const opRaw = m[2];
     if ((RESERVED_LIST_KEYS as readonly string[]).includes(fieldName) && opRaw === undefined) {
@@ -574,17 +628,27 @@ export function validateRecordQueryAnswer(input: {
     }
     const field = offer.fields.get(fieldName);
     if (field === undefined || !field.filterable) {
-      return refused("filter_not_served", `${offer.entity} does not serve a filter on '${fieldName}'`);
+      return refused(
+        "filter_not_served",
+        `${offer.entity} does not serve a filter on '${fieldName}'`,
+      );
     }
     if (opRaw !== undefined && !SERVED_OPS.has(opRaw)) {
       return refused("filter_operator_not_served", `'${opRaw}' is not an operator this API serves`);
     }
     const op = (opRaw ?? "eq") as FilterOp;
     if (!OPS_FOR_CLASS[field.valueClass].has(op)) {
-      return refused("operator_not_for_field", `'${op}' does not apply to ${fieldName} (${field.kind})`);
+      return refused(
+        "operator_not_for_field",
+        `'${op}' does not apply to ${fieldName} (${field.kind})`,
+      );
     }
     if (isArray && op !== "in") return refused("value_invalid", `'${key}' takes one value`);
-    const parts = isArray ? raw.map(stringOf) : op === "in" ? stringOf(raw).split(",") : [stringOf(raw)];
+    const parts = isArray
+      ? raw.map(stringOf)
+      : op === "in"
+        ? stringOf(raw).split(",")
+        : [stringOf(raw)];
     const values = parts.map((v) => v.trim());
     if (values.length === 0 || values.some((v) => v === "")) {
       return refused("value_invalid", `'${key}' has an empty value`);
@@ -592,14 +656,18 @@ export function validateRecordQueryAnswer(input: {
     const outValues: string[] = [];
     for (const v of values) {
       const checked = checkValue(field, v, input.question, input.clock);
-      if (checked.kind === "refused") return refused(checked.refusal, `'${key}': ${checked.detail}`);
-      if (checked.token !== null) resolvedDates.push({ field: fieldName, token: checked.token, value: checked.value });
+      if (checked.kind === "refused")
+        return refused(checked.refusal, `'${key}': ${checked.detail}`);
+      if (checked.token !== null)
+        resolvedDates.push({ field: fieldName, token: checked.token, value: checked.value });
       outValues.push(checked.value);
     }
-    if (filters.some((f) => f.key === key)) return refused("param_not_allowed", `'${key}' is given twice`);
+    if (filters.some((f) => f.key === key))
+      return refused("param_not_allowed", `'${key}' is given twice`);
     filters.push({ key, field: fieldName, op, value: outValues.join(",") });
   }
-  if (order !== null && sortField === null) return refused("order_invalid", "'order' was given without 'sort'");
+  if (order !== null && sortField === null)
+    return refused("order_invalid", "'order' was given without 'sort'");
 
   const params: Array<[string, string]> = filters.map((f) => [f.key, f.value]);
   if (search !== null) params.push(["q", search]);
@@ -625,10 +693,16 @@ export function validateRecordQueryAnswer(input: {
     );
   }
   if (reparsed.query.filters.length !== filters.length) {
-    return refused("parse_disagreement", "the list parser read a different number of filters than were validated");
+    return refused(
+      "parse_disagreement",
+      "the list parser read a different number of filters than were validated",
+    );
   }
   if (sortField !== null && !sortMatches(reparsed.query.sort, sortField, order ?? "asc")) {
-    return refused("parse_disagreement", "the list parser read a different sort than was validated");
+    return refused(
+      "parse_disagreement",
+      "the list parser read a different sort than was validated",
+    );
   }
 
   const sort = sortField !== null ? { field: sortField, order: order ?? ("asc" as const) } : null;
@@ -673,15 +747,27 @@ function checkValue(
   question: string,
   clock: ResolvedRecordQueryClock,
 ): CheckedValue {
-  const bad = (detail: string): CheckedValue => ({ kind: "refused", refusal: "value_invalid", detail });
-  const ok = (v: string, token: string | null = null): CheckedValue => ({ kind: "ok", value: v, token });
-  if (value.length > 200 || hasControl(value)) return bad("a value must be 1 to 200 printable characters");
+  const bad = (detail: string): CheckedValue => ({
+    kind: "refused",
+    refusal: "value_invalid",
+    detail,
+  });
+  const ok = (v: string, token: string | null = null): CheckedValue => ({
+    kind: "ok",
+    value: v,
+    token,
+  });
+  if (value.length > 200 || hasControl(value))
+    return bad("a value must be 1 to 200 printable characters");
   if (value.startsWith("@")) {
     if (field.valueClass !== "date" && field.valueClass !== "datetime") {
       return bad(`a relative date applies only to a date or datetime field, not ${field.kind}`);
     }
     const day = resolveRelativeDate(value, clock.today);
-    if (day === null) return bad("not a relative date this server resolves (@today, @today-90d, @today+2w, @today-3m, @today-1y)");
+    if (day === null)
+      return bad(
+        "not a relative date this server resolves (@today, @today-90d, @today+2w, @today-3m, @today-1y)",
+      );
     return ok(field.valueClass === "date" ? day : startOfDayInstant(day, clock.timezone), value);
   }
   switch (field.valueClass) {
@@ -703,7 +789,9 @@ function checkValue(
     case "time":
       return TIME_RE.test(value) ? ok(value) : bad("not a time of day (HH:MM or HH:MM:SS)");
     case "enum":
-      return (field.enumValues ?? []).includes(value) ? ok(value) : bad(`not one of ${field.name}'s values`);
+      return (field.enumValues ?? []).includes(value)
+        ? ok(value)
+        : bad(`not one of ${field.name}'s values`);
     case "code":
       if (!/^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,8})?$/.test(value)) return bad("not a code");
       // A country code is stored upper-case (ISO 3166-1); a model writing "de" is not asking a different question.
@@ -712,20 +800,25 @@ function checkValue(
       // The model never sees a record, so the only id it can know is one the person typed.
       return question.includes(value)
         ? ok(value)
-        : { kind: "refused", refusal: "value_not_in_question", detail: "an id must appear in the question itself" };
+        : {
+            kind: "refused",
+            refusal: "value_not_in_question",
+            detail: "an id must appear in the question itself",
+          };
   }
 }
 
-const OP_PHRASE: Readonly<Record<FilterOp, { readonly ordered: string; readonly plain: string }>> = {
-  eq: { ordered: "is", plain: "is" },
-  ne: { ordered: "is not", plain: "is not" },
-  gt: { ordered: "is after", plain: "is greater than" },
-  gte: { ordered: "is on or after", plain: "is at least" },
-  lt: { ordered: "is before", plain: "is less than" },
-  lte: { ordered: "is on or before", plain: "is at most" },
-  in: { ordered: "is one of", plain: "is one of" },
-  contains: { ordered: "contains", plain: "contains" },
-};
+const OP_PHRASE: Readonly<Record<FilterOp, { readonly ordered: string; readonly plain: string }>> =
+  {
+    eq: { ordered: "is", plain: "is" },
+    ne: { ordered: "is not", plain: "is not" },
+    gt: { ordered: "is after", plain: "is greater than" },
+    gte: { ordered: "is on or after", plain: "is at least" },
+    lt: { ordered: "is before", plain: "is less than" },
+    lte: { ordered: "is on or before", plain: "is at most" },
+    in: { ordered: "is one of", plain: "is one of" },
+    contains: { ordered: "contains", plain: "contains" },
+  };
 
 function label(field: string): string {
   return field.replace(/_/g, " ");
@@ -742,7 +835,10 @@ function readingOf(
 ): string {
   const clauses = filters.map((f) => {
     const field = offer.fields.get(f.field);
-    const temporal = field?.valueClass === "date" || field?.valueClass === "datetime" || field?.valueClass === "time";
+    const temporal =
+      field?.valueClass === "date" ||
+      field?.valueClass === "datetime" ||
+      field?.valueClass === "time";
     const phrase = temporal ? OP_PHRASE[f.op].ordered : OP_PHRASE[f.op].plain;
     const value = f.op === "in" ? f.value.split(",").join(" or ") : f.value;
     return `${label(f.field)} ${phrase} ${value}`;
@@ -756,7 +852,9 @@ function readingOf(
   if (sort !== null) {
     out += `, sorted by ${label(sort.field)} ${sort.order === "desc" ? "descending" : "ascending"}`;
   } else if (offer.listConfig.defaultSort.length > 0) {
-    const d = offer.listConfig.defaultSort.map((s) => `${label(s.field)} ${s.direction === "desc" ? "descending" : "ascending"}`);
+    const d = offer.listConfig.defaultSort.map(
+      (s) => `${label(s.field)} ${s.direction === "desc" ? "descending" : "ascending"}`,
+    );
     out += `, in the list's default order (${d.join(", ")})`;
   }
   out += ".";

@@ -26,8 +26,19 @@ import {
   tenantStatusEvent,
 } from "./integrations-platform-events.js";
 import { buildIntegrationRoutes, INTEGRATION_ROUTE_REFUSALS } from "./integrations-routes.js";
-import { IntegrationService, PREVIOUS_SIGNATURE_HEADER_NAME, SWEEP_BATCH, SWEEP_MAX_BATCHES_PER_TENANT } from "./integrations-service.js";
-import type { WebhookClaim, WebhookDelivery, WebhookDeliveryInsert, WebhookDeliveryOutcome, WebhookEndpoint } from "./integrations-store.js";
+import {
+  IntegrationService,
+  PREVIOUS_SIGNATURE_HEADER_NAME,
+  SWEEP_BATCH,
+  SWEEP_MAX_BATCHES_PER_TENANT,
+} from "./integrations-service.js";
+import type {
+  WebhookClaim,
+  WebhookDelivery,
+  WebhookDeliveryInsert,
+  WebhookDeliveryOutcome,
+  WebhookEndpoint,
+} from "./integrations-store.js";
 import { producedPlatformEventsFor } from "./integrations-wiring.js";
 import { safeLookup, type OutboundRequest, type OutboundResult } from "./integrations-transport.js";
 
@@ -67,7 +78,11 @@ describe("the SSRF fence", () => {
   });
 
   it("refuses non-https, credentials, private literals and internal names", () => {
-    const code = (u: string, kind: "webhook" | "slack" | "teams" = "webhook", p = STRICT): string => {
+    const code = (
+      u: string,
+      kind: "webhook" | "slack" | "teams" = "webhook",
+      p = STRICT,
+    ): string => {
       const r = checkEndpointUrl(kind, u, p);
       return r.ok ? "ok" : r.code;
     };
@@ -85,22 +100,40 @@ describe("the SSRF fence", () => {
   });
 
   it("holds Slack and Teams to their own hosts", () => {
-    expect(checkEndpointUrl("slack", "https://hooks.slack.com/services/T0/B0/xyz", STRICT).ok).toBe(true);
-    expect(checkEndpointUrl("slack", "https://example.com/services/T0", STRICT)).toMatchObject({ code: "url_not_slack_webhook" });
-    expect(checkEndpointUrl("teams", "https://prod-01.westus.logic.azure.com/workflows/abc", STRICT).ok).toBe(true);
-    expect(checkEndpointUrl("teams", "https://acme.webhook.office.com/webhookb2/x", STRICT).ok).toBe(true);
-    expect(checkEndpointUrl("teams", "https://hooks.slack.com/services/x", STRICT)).toMatchObject({ code: "url_not_teams_webhook" });
+    expect(checkEndpointUrl("slack", "https://hooks.slack.com/services/T0/B0/xyz", STRICT).ok).toBe(
+      true,
+    );
+    expect(checkEndpointUrl("slack", "https://example.com/services/T0", STRICT)).toMatchObject({
+      code: "url_not_slack_webhook",
+    });
+    expect(
+      checkEndpointUrl("teams", "https://prod-01.westus.logic.azure.com/workflows/abc", STRICT).ok,
+    ).toBe(true);
+    expect(
+      checkEndpointUrl("teams", "https://acme.webhook.office.com/webhookb2/x", STRICT).ok,
+    ).toBe(true);
+    expect(checkEndpointUrl("teams", "https://hooks.slack.com/services/x", STRICT)).toMatchObject({
+      code: "url_not_teams_webhook",
+    });
   });
 
   it("refuses a name when any address it resolves to is forbidden, at connection time", async () => {
-    const fakeResolve = ((_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) =>
+    const fakeResolve = ((
+      _h: string,
+      _o: unknown,
+      cb: (e: null, a: { address: string; family: number }[]) => void,
+    ) =>
       cb(null, [
         { address: "93.184.216.34", family: 4 },
         { address: "10.0.0.7", family: 4 },
       ])) as unknown as Parameters<typeof safeLookup>[1];
     const lookup = safeLookup(STRICT, fakeResolve);
     const err = await new Promise<Error | null>((resolve) =>
-      (lookup as unknown as (h: string, o: object, cb: (e: Error | null) => void) => void)("rebind.example", {}, (e) => resolve(e)),
+      (lookup as unknown as (h: string, o: object, cb: (e: Error | null) => void) => void)(
+        "rebind.example",
+        {},
+        (e) => resolve(e),
+      ),
     );
     expect(err?.message).toMatch(/10\.0\.0\.7/);
   });
@@ -108,18 +141,38 @@ describe("the SSRF fence", () => {
 
 describe("sealing", () => {
   it("round-trips under the tenant and endpoint it was sealed for, and nowhere else", () => {
-    const sealed = sealIntegrationValue(SECRET, T, "whk_abcdefgh", "url", "https://hooks.slack.com/services/x");
+    const sealed = sealIntegrationValue(
+      SECRET,
+      T,
+      "whk_abcdefgh",
+      "url",
+      "https://hooks.slack.com/services/x",
+    );
     expect(sealed).not.toContain("hooks.slack.com");
-    expect(openIntegrationValue(SECRET, T, "whk_abcdefgh", "url", sealed)).toBe("https://hooks.slack.com/services/x");
+    expect(openIntegrationValue(SECRET, T, "whk_abcdefgh", "url", sealed)).toBe(
+      "https://hooks.slack.com/services/x",
+    );
     expect(openIntegrationValue(SECRET, T, "whk_other000", "url", sealed)).toBeNull();
     expect(openIntegrationValue(SECRET, T, "whk_abcdefgh", "secret", sealed)).toBeNull();
-    expect(openIntegrationValue(SECRET, "00000000-0000-4000-8000-000000000002", "whk_abcdefgh", "url", sealed)).toBeNull();
+    expect(
+      openIntegrationValue(
+        SECRET,
+        "00000000-0000-4000-8000-000000000002",
+        "whk_abcdefgh",
+        "url",
+        sealed,
+      ),
+    ).toBeNull();
   });
 
   it("refuses to build with no or a weak WEBHOOK_SECRET", () => {
     expect(resolveIntegrationsSecret({}).ok).toBe(false);
     expect(resolveIntegrationsSecret({ WEBHOOK_SECRET: "short" }).ok).toBe(false);
-    expect(resolveIntegrationsSecret({ WEBHOOK_SECRET: "integration-test-deployment-secret-0123456789abcdefXYZ" }).ok).toBe(true);
+    expect(
+      resolveIntegrationsSecret({
+        WEBHOOK_SECRET: "integration-test-deployment-secret-0123456789abcdefXYZ",
+      }).ok,
+    ).toBe(true);
   });
 });
 
@@ -149,14 +202,24 @@ describe("a record event carries no sensitive value", () => {
         tenantId: T,
         id: "inv_1",
         before: null,
-        after: { id: "inv_1", invoice_number: "INV-0042", customer_tax_id: "123-45", margin: "0.4", total: "100.000" },
+        after: {
+          id: "inv_1",
+          invoice_number: "INV-0042",
+          customer_tax_id: "123-45",
+          margin: "0.4",
+          total: "100.000",
+        },
         store: {} as never,
       },
       shapes.get("Invoice"),
       "2026-12-21T00:00:00.000Z",
     );
     expect(e.event).toBe("invoice.sent");
-    expect(e.summary).toMatchObject({ title: "Invoice", recordLabel: "INV-0042", path: "/e/invoices/inv_1" });
+    expect(e.summary).toMatchObject({
+      title: "Invoice",
+      recordLabel: "INV-0042",
+      path: "/e/invoices/inv_1",
+    });
     const text = JSON.stringify(e);
     expect(text).not.toContain("123-45");
     expect(text).not.toContain("0.4");
@@ -165,7 +228,15 @@ describe("a record event carries no sensitive value", () => {
 
   it("never labels a record by a classified field", () => {
     const e = recordEvent(
-      { operation: "create", entity: "Patient", tenantId: T, id: null, before: null, after: { id: "p1", name: "Jane Roe" }, store: {} as never },
+      {
+        operation: "create",
+        entity: "Patient",
+        tenantId: T,
+        id: null,
+        before: null,
+        after: { id: "p1", name: "Jane Roe" },
+        store: {} as never,
+      },
       shapes.get("Patient"),
       "2026-12-21T00:00:00.000Z",
     );
@@ -175,19 +246,30 @@ describe("a record event carries no sensitive value", () => {
 });
 
 describe("the three platform events", () => {
-  const m = (status: string) => ({ userId: "u1", tenantId: T, primaryRole: "ap_clerk", secondaryRoles: [], status }) as never;
+  const m = (status: string) =>
+    ({ userId: "u1", tenantId: T, primaryRole: "ap_clerk", secondaryRoles: [], status }) as never;
   it("maps a membership write to the event a subscriber acts on", () => {
     expect(membershipEvent(m("invited"), "granted", "x")?.event).toBe("user.invited");
     expect(membershipEvent(m("active"), "granted", "x")?.event).toBe("user.activated");
     expect(membershipEvent(m("active"), "transitioned", "x")?.event).toBe("user.activated");
     expect(membershipEvent(m("revoked"), "transitioned", "x")?.event).toBe("user.deactivated");
     expect(membershipEvent(m("revoked"), "granted", "x")).toBeNull();
-    expect([...PRODUCED_PLATFORM_EVENTS].filter((e) => e.startsWith("user."))).toEqual(["user.invited", "user.activated", "user.deactivated"]);
+    expect([...PRODUCED_PLATFORM_EVENTS].filter((e) => e.startsWith("user."))).toEqual([
+      "user.invited",
+      "user.activated",
+      "user.deactivated",
+    ]);
   });
 });
 
 describe("Slack and Teams messages", () => {
-  const summary = { title: "Invoice", recordLabel: "INV-<42>&", what: "moved to sent", path: "/e/invoices/inv_1", ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } };
+  const summary = {
+    title: "Invoice",
+    recordLabel: "INV-<42>&",
+    what: "moved to sent",
+    path: "/e/invoices/inv_1",
+    ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" },
+  };
   it("escapes mrkdwn and links back to the console", () => {
     const s = slackMessage(summary, "invoice.sent", "https://app.example.com/");
     const text = JSON.stringify(s);
@@ -195,7 +277,9 @@ describe("Slack and Teams messages", () => {
     expect(text).toContain("<https://app.example.com/e/invoices/inv_1|Open in CrossEngin>");
   });
   it("is an Adaptive Card envelope for Teams, with no link when no console URL is set", () => {
-    const t = teamsMessage(summary, "invoice.sent", null) as { attachments: { contentType: string; content: Record<string, unknown> }[] };
+    const t = teamsMessage(summary, "invoice.sent", null) as {
+      attachments: { contentType: string; content: Record<string, unknown> }[];
+    };
     expect(t.attachments[0]?.contentType).toBe("application/vnd.microsoft.card.adaptive");
     expect(t.attachments[0]?.content["actions"]).toBeUndefined();
   });
@@ -255,7 +339,10 @@ function delivery(over: Partial<WebhookDelivery> = {}): WebhookDelivery {
   };
 }
 
-function service(answer: OutboundResult | ((req: OutboundRequest) => OutboundResult), seen: OutboundRequest[] = []): IntegrationService {
+function service(
+  answer: OutboundResult | ((req: OutboundRequest) => OutboundResult),
+  seen: OutboundRequest[] = [],
+): IntegrationService {
   return new IntegrationService({
     store: {} as never,
     secret: SECRET,
@@ -272,23 +359,46 @@ function service(answer: OutboundResult | ((req: OutboundRequest) => OutboundRes
 describe("one delivery attempt", () => {
   it("signs the canonical body with the sdk header the receiver verifies", async () => {
     const seen: OutboundRequest[] = [];
-    const out = await service({ kind: "answered", status: 204, bodySha256: "b".repeat(64) }, seen).attempt(delivery(), endpoint());
+    const out = await service(
+      { kind: "answered", status: 204, bodySha256: "b".repeat(64) },
+      seen,
+    ).attempt(delivery(), endpoint());
     expect(out.status).toBe("delivered");
     const req = seen[0];
     expect(req?.body).toBe(canonicalJson({ b: 1, a: 2 }));
     const header = req?.headers["CrossEngin-Signature"] ?? "";
     const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header) ?? [];
-    expect(createHmac("sha256", "ce_whs_current_0123456789").update(`${t ?? ""}.${req?.body ?? ""}`).digest("hex")).toBe(v1);
+    expect(
+      createHmac("sha256", "ce_whs_current_0123456789")
+        .update(`${t ?? ""}.${req?.body ?? ""}`)
+        .digest("hex"),
+    ).toBe(v1);
     expect(req?.headers[PREVIOUS_SIGNATURE_HEADER_NAME]).toBeUndefined();
   });
 
   it("signs with the previous secret too during a rotation's overlap", async () => {
     const seen: OutboundRequest[] = [];
-    const ep = endpoint({ previousSecretSealed: sealIntegrationValue(SECRET, T, "whk_abcdefgh", "secret", "ce_whs_previous_0123456789"), previousSecretUntil: "2026-12-22T00:00:00.000Z" });
-    await service({ kind: "answered", status: 200, bodySha256: "b".repeat(64) }, seen).attempt(delivery(), ep);
+    const ep = endpoint({
+      previousSecretSealed: sealIntegrationValue(
+        SECRET,
+        T,
+        "whk_abcdefgh",
+        "secret",
+        "ce_whs_previous_0123456789",
+      ),
+      previousSecretUntil: "2026-12-22T00:00:00.000Z",
+    });
+    await service({ kind: "answered", status: 200, bodySha256: "b".repeat(64) }, seen).attempt(
+      delivery(),
+      ep,
+    );
     const prev = seen[0]?.headers[PREVIOUS_SIGNATURE_HEADER_NAME] ?? "";
     const [, t, v1] = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(prev) ?? [];
-    expect(createHmac("sha256", "ce_whs_previous_0123456789").update(`${t ?? ""}.${seen[0]?.body ?? ""}`).digest("hex")).toBe(v1);
+    expect(
+      createHmac("sha256", "ce_whs_previous_0123456789")
+        .update(`${t ?? ""}.${seen[0]?.body ?? ""}`)
+        .digest("hex"),
+    ).toBe(v1);
   });
 
   it("retries a 5xx, then fails once the attempts are spent", async () => {
@@ -301,9 +411,26 @@ describe("one delivery attempt", () => {
   });
 
   it("does not retry a 4xx, follows no redirect, and refuses a forbidden address", async () => {
-    expect((await service({ kind: "answered", status: 400, bodySha256: "" }).attempt(delivery(), endpoint())).status).toBe("failed");
-    expect((await service({ kind: "answered", status: 302, bodySha256: "" }).attempt(delivery(), endpoint())).failureReason).toMatch(/redirect/);
-    const refused = await service({ kind: "refused_address", detail: "resolves to 10.0.0.1" }).attempt(delivery(), endpoint());
+    expect(
+      (
+        await service({ kind: "answered", status: 400, bodySha256: "" }).attempt(
+          delivery(),
+          endpoint(),
+        )
+      ).status,
+    ).toBe("failed");
+    expect(
+      (
+        await service({ kind: "answered", status: 302, bodySha256: "" }).attempt(
+          delivery(),
+          endpoint(),
+        )
+      ).failureReason,
+    ).toMatch(/redirect/);
+    const refused = await service({
+      kind: "refused_address",
+      detail: "resolves to 10.0.0.1",
+    }).attempt(delivery(), endpoint());
     expect(refused).toMatchObject({ status: "failed" });
   });
 
@@ -318,7 +445,12 @@ describe("one delivery attempt", () => {
   it("opens a Slack URL from its seal and sends the stored message unsigned", async () => {
     const seen: OutboundRequest[] = [];
     const url = "https://hooks.slack.com/services/T0/B0/xyz";
-    const ep = endpoint({ kind: "slack", url: "https://hooks.slack.com/…", urlSealed: sealIntegrationValue(SECRET, T, "whk_abcdefgh", "url", url), secretSealed: null });
+    const ep = endpoint({
+      kind: "slack",
+      url: "https://hooks.slack.com/…",
+      urlSealed: sealIntegrationValue(SECRET, T, "whk_abcdefgh", "url", url),
+      secretSealed: null,
+    });
     await service({ kind: "answered", status: 200, bodySha256: "" }, seen).attempt(delivery(), ep);
     expect(seen[0]?.url.toString()).toBe(url);
     expect(seen[0]?.headers["CrossEngin-Signature"]).toBeUndefined();
@@ -345,7 +477,12 @@ describe("the routes", () => {
     };
   }
   const principal = (userId: string | null) =>
-    ({ principalId: userId ?? "00000000-0000-0000-0000-000000000000", principalKind: userId === null ? "service_account" : "user", tenantId: T, grantedScopes: ["erp_admin"] }) as never;
+    ({
+      principalId: userId ?? "00000000-0000-0000-0000-000000000000",
+      principalKind: userId === null ? "service_account" : "user",
+      tenantId: T,
+      grantedScopes: ["erp_admin"],
+    }) as never;
   const routes = (store = fakeStore(), audit: () => Promise<void> = async () => undefined) =>
     buildIntegrationRoutes({
       store: store as never,
@@ -358,37 +495,80 @@ describe("the routes", () => {
       roles: new Set(["erp_admin"]),
       audit,
     });
-  const call = async (r: ReturnType<typeof routes>, op: string, body: unknown, p = principal("11111111-1111-4111-8111-111111111111")) => {
+  const call = async (
+    r: ReturnType<typeof routes>,
+    op: string,
+    body: unknown,
+    p = principal("11111111-1111-4111-8111-111111111111"),
+  ) => {
     const route = r.find((x) => x.route.operationId === op);
-    return route?.handler({ principal: p, parsedBody: body, params: {}, request: { query: {} } } as never);
+    return route?.handler({
+      principal: p,
+      parsedBody: body,
+      params: {},
+      request: { query: {} },
+    } as never);
   };
 
   it("returns a webhook's signing secret once and a Slack URL never", async () => {
     const store = fakeStore();
     const r = routes(store);
-    const web = (await call(r, "admin.integrations.create", { kind: "webhook", url: "https://receiver.example.com/h", events: ["invoice.sent"] })) as { status: number; body: Record<string, unknown> };
+    const web = (await call(r, "admin.integrations.create", {
+      kind: "webhook",
+      url: "https://receiver.example.com/h",
+      events: ["invoice.sent"],
+    })) as { status: number; body: Record<string, unknown> };
     expect(web.status).toBe(201);
     expect(String(web.body["signingSecret"])).toMatch(/^ce_whs_/);
-    const slack = (await call(r, "admin.integrations.create", { kind: "slack", url: "https://hooks.slack.com/services/T/B/secret-token", events: ["user.invited"] })) as { body: Record<string, unknown> };
+    const slack = (await call(r, "admin.integrations.create", {
+      kind: "slack",
+      url: "https://hooks.slack.com/services/T/B/secret-token",
+      events: ["user.invited"],
+    })) as { body: Record<string, unknown> };
     expect(JSON.stringify(slack.body)).not.toContain("secret-token");
-    const list = (await call(r, "admin.integrations.list", undefined)) as { body: Record<string, unknown> };
+    const list = (await call(r, "admin.integrations.list", undefined)) as {
+      body: Record<string, unknown>;
+    };
     expect(JSON.stringify(list.body)).not.toContain("secret-token");
     expect(JSON.stringify(list.body)).not.toContain("ce_whs_");
   });
 
   it("refuses an event no producer makes, a credential naming nobody, and an unrecordable change", async () => {
     const r = routes();
-    expect(await call(r, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["deployment.succeeded"] })).toMatchObject({ status: 422, body: { error: "integration_events_invalid" } });
-    expect(await call(r, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["invoice.sent"] }, principal(null))).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
+    expect(
+      await call(r, "admin.integrations.create", {
+        kind: "webhook",
+        url: "https://r.example.com/h",
+        events: ["deployment.succeeded"],
+      }),
+    ).toMatchObject({ status: 422, body: { error: "integration_events_invalid" } });
+    expect(
+      await call(
+        r,
+        "admin.integrations.create",
+        { kind: "webhook", url: "https://r.example.com/h", events: ["invoice.sent"] },
+        principal(null),
+      ),
+    ).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
     const failing = routes(fakeStore(), async () => {
       throw new Error("down");
     });
-    expect(await call(failing, "admin.integrations.create", { kind: "webhook", url: "https://r.example.com/h", events: ["invoice.sent"] })).toMatchObject({ status: 503 });
+    expect(
+      await call(failing, "admin.integrations.create", {
+        kind: "webhook",
+        url: "https://r.example.com/h",
+        events: ["invoice.sent"],
+      }),
+    ).toMatchObject({ status: 503 });
   });
 
   it("answers every URL refusal with a declared status", async () => {
     const r = routes();
-    const out = (await call(r, "admin.integrations.create", { kind: "webhook", url: "https://10.0.0.1/h", events: ["invoice.sent"] })) as { status: number; body: { error: string } };
+    const out = (await call(r, "admin.integrations.create", {
+      kind: "webhook",
+      url: "https://10.0.0.1/h",
+      events: ["invoice.sent"],
+    })) as { status: number; body: { error: string } };
     expect(out.body.error).toBe("url_address_forbidden");
     expect(out.status).toBe(INTEGRATION_ROUTE_REFUSALS.url_address_forbidden);
   });
@@ -403,10 +583,19 @@ describe("fan-out", () => {
       tenantId: T,
       sourceEntity: "Invoice",
       sourceId: "inv_1",
-      summary: { title: "Invoice", recordLabel: "INV-1", what: "moved to sent", path: null, ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } },
+      summary: {
+        title: "Invoice",
+        recordLabel: "INV-1",
+        what: "moved to sent",
+        path: null,
+        ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" },
+      },
       data: {},
     };
-    const rows = s.rowsFor(e, [endpoint(), endpoint({ endpointId: "whk_slack000", kind: "slack" })]);
+    const rows = s.rowsFor(e, [
+      endpoint(),
+      endpoint({ endpointId: "whk_slack000", kind: "slack" }),
+    ]);
     expect(rows).toHaveLength(2);
     expect(rows[0]?.payload).toMatchObject({ event: "invoice.sent", id: rows[0]?.deliveryId });
     expect(rows[1]?.payload).toHaveProperty("blocks");
@@ -424,13 +613,25 @@ describe("the node sender", () => {
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     const port = (server.address() as { port: number }).port;
     const send = nodeOutboundSender({ allowLoopback: true });
-    const first = await send({ url: new URL(`http://127.0.0.1:${String(port)}/x`), headers: {}, body: "{}" });
-    const second = await send({ url: new URL(`http://127.0.0.1:${String(port)}/x`), headers: {}, body: "{}" });
+    const first = await send({
+      url: new URL(`http://127.0.0.1:${String(port)}/x`),
+      headers: {},
+      body: "{}",
+    });
+    const second = await send({
+      url: new URL(`http://127.0.0.1:${String(port)}/x`),
+      headers: {},
+      body: "{}",
+    });
     await new Promise((r) => setTimeout(r, 50));
     server.close();
     expect(first).toMatchObject({ kind: "answered", status: 202 });
     expect(second).toMatchObject({ kind: "answered", status: 202 });
-    const refused = await nodeOutboundSender({ allowLoopback: false })({ url: new URL(`http://localhost:${String(port)}/x`), headers: {}, body: "{}" });
+    const refused = await nodeOutboundSender({ allowLoopback: false })({
+      url: new URL(`http://localhost:${String(port)}/x`),
+      headers: {},
+      body: "{}",
+    });
     expect(refused.kind).toBe("refused_address");
   });
 });
@@ -456,13 +657,30 @@ describe("the platform events produced beyond the user events (ADR-0574)", () =>
   });
 
   it("tells a company its own status change, without the operator's note", () => {
-    const suspended = tenantStatusEvent({ tenant, previousStatus: "active" } as never, "2026-12-21T00:00:00.000Z");
+    const suspended = tenantStatusEvent(
+      { tenant, previousStatus: "active" } as never,
+      "2026-12-21T00:00:00.000Z",
+    );
     expect(suspended.event).toBe("tenant.suspended");
     expect(suspended.tenantId).toBe(T);
-    expect(suspended.data).toEqual({ tenantId: T, slug: "acme", name: "Acme Ltd", status: "suspended", previousStatus: "active" });
-    const archived = tenantStatusEvent({ tenant: { ...tenant, status: "archived" }, previousStatus: "suspended" } as never, "x");
+    expect(suspended.data).toEqual({
+      tenantId: T,
+      slug: "acme",
+      name: "Acme Ltd",
+      status: "suspended",
+      previousStatus: "active",
+    });
+    const archived = tenantStatusEvent(
+      { tenant: { ...tenant, status: "archived" }, previousStatus: "suspended" } as never,
+      "x",
+    );
     expect(archived.event).toBe("tenant.updated");
-    expect(tenantStatusEvent({ tenant: { ...tenant, status: "active" }, previousStatus: "archived" } as never, "x").event).toBe("tenant.updated");
+    expect(
+      tenantStatusEvent(
+        { tenant: { ...tenant, status: "active" }, previousStatus: "archived" } as never,
+        "x",
+      ).event,
+    ).toBe("tenant.updated");
     expect(archived.summary.ar.title).toBe("مساحة العمل");
   });
 
@@ -493,23 +711,46 @@ describe("the platform events produced beyond the user events (ADR-0574)", () =>
   });
 
   it("keys a Stripe-derived event on the Stripe event id, so a retried event names the same delivery", () => {
-    const row = { tenantId: T, planId: "p", status: "active", currentPeriodEnd: null, trialEnd: null, maxRecordsPerEntity: null, features: null, stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_1", lines: null, lapsedAt: null, stripeEventAt: null, aiByok: false } as never;
+    const row = {
+      tenantId: T,
+      planId: "p",
+      status: "active",
+      currentPeriodEnd: null,
+      trialEnd: null,
+      maxRecordsPerEntity: null,
+      features: null,
+      stripeSubscriptionId: "sub_1",
+      stripeCustomerId: "cus_1",
+      lines: null,
+      lapsedAt: null,
+      stripeEventAt: null,
+      aiByok: false,
+    } as never;
     const a = subscriptionChangedEvent(row, "evt_1", "x");
     expect(a.idempotencyKey).toBe("stripe:evt_1");
     expect(JSON.stringify(a.data)).not.toContain("cus_1");
     expect(subscriptionChangedEvent(row, null, "x").idempotencyKey).toBeUndefined();
-    expect(idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1")).toMatch(/^whd_[0-9a-f]{32}$/);
-    expect(idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1")).toBe(
+    expect(
       idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"),
-    );
-    expect(idempotentDeliveryId(T, "whk_other000", "billing.subscription_changed", "stripe:evt_1")).not.toBe(
+    ).toMatch(/^whd_[0-9a-f]{32}$/);
+    expect(
+      idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"),
+    ).toBe(idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"));
+    expect(
+      idempotentDeliveryId(T, "whk_other000", "billing.subscription_changed", "stripe:evt_1"),
+    ).not.toBe(
       idempotentDeliveryId(T, "whk_abcdefgh", "billing.subscription_changed", "stripe:evt_1"),
     );
   });
 
   it("maps Stripe's invoice events, attributed by the subscription metadata, without the hosted link", () => {
     const keys = ["tenant_id", "erp_tenant_id", "crm_tenant_id"];
-    const evt = (type: string, invoice: Record<string, unknown>) => ({ id: "evt_9", type, created: 1766300000, data: { object: invoice } });
+    const evt = (type: string, invoice: Record<string, unknown>) => ({
+      id: "evt_9",
+      type,
+      created: 1766300000,
+      data: { object: invoice },
+    });
     const invoice = {
       id: "in_1",
       number: "CE-0001",
@@ -523,28 +764,58 @@ describe("the platform events produced beyond the user events (ADR-0574)", () =>
     const paid = stripeInvoiceEvent(evt("invoice.paid", invoice), keys, new Date());
     expect(paid?.event).toBe("billing.invoice_paid");
     expect(paid?.tenantId).toBe(T);
-    expect(paid?.data).toMatchObject({ invoiceId: "in_1", number: "CE-0001", amountPaid: 4900, subscriptionId: "sub_1" });
+    expect(paid?.data).toMatchObject({
+      invoiceId: "in_1",
+      number: "CE-0001",
+      amountPaid: 4900,
+      subscriptionId: "sub_1",
+    });
     expect(JSON.stringify(paid)).not.toContain("invoice.stripe.com");
     expect(paid?.idempotencyKey).toBe("stripe:evt_9");
-    expect(stripeInvoiceEvent(evt("invoice.payment_failed", invoice), keys, new Date())?.event).toBe("billing.invoice_failed");
-    expect(stripeInvoiceEvent(evt("invoice.finalized", invoice), keys, new Date())?.event).toBe("billing.invoice_issued");
+    expect(
+      stripeInvoiceEvent(evt("invoice.payment_failed", invoice), keys, new Date())?.event,
+    ).toBe("billing.invoice_failed");
+    expect(stripeInvoiceEvent(evt("invoice.finalized", invoice), keys, new Date())?.event).toBe(
+      "billing.invoice_issued",
+    );
     expect(stripeInvoiceEvent(evt("invoice.voided", invoice), keys, new Date())).toBeNull();
-    expect(stripeInvoiceEvent(evt("invoice.paid", { ...invoice, parent: null }), keys, new Date())).toBeNull();
+    expect(
+      stripeInvoiceEvent(evt("invoice.paid", { ...invoice, parent: null }), keys, new Date()),
+    ).toBeNull();
     // The older placement, and two keys naming different companies: nobody is told.
-    expect(invoiceTenantId({ subscription_details: { metadata: { erp_tenant_id: T } } }, keys)).toBe(T);
-    expect(invoiceTenantId({ metadata: { tenant_id: T, crm_tenant_id: "00000000-0000-4000-8000-000000000002" } }, keys)).toBeNull();
+    expect(
+      invoiceTenantId({ subscription_details: { metadata: { erp_tenant_id: T } } }, keys),
+    ).toBe(T);
+    expect(
+      invoiceTenantId(
+        { metadata: { tenant_id: T, crm_tenant_id: "00000000-0000-4000-8000-000000000002" } },
+        keys,
+      ),
+    ).toBeNull();
     expect(invoiceTenantId({ metadata: { tenant_id: "not-a-uuid" } }, keys)).toBeNull();
   });
 
   it("narrows what a tenant may subscribe to to the surfaces mounted", () => {
-    const none = producedPlatformEventsFor({ tenantConsole: false, designs: false, stripeWebhook: false });
+    const none = producedPlatformEventsFor({
+      tenantConsole: false,
+      designs: false,
+      stripeWebhook: false,
+    });
     expect([...none]).toEqual(["user.invited", "user.activated", "user.deactivated"]);
-    expect(producedPlatformEventsFor({ tenantConsole: true, designs: true, stripeWebhook: true }).size).toBe(11);
+    expect(
+      producedPlatformEventsFor({ tenantConsole: true, designs: true, stripeWebhook: true }).size,
+    ).toBe(11);
   });
 });
 
 describe("Slack and Teams in the tenant's language (ADR-0574)", () => {
-  const summary = { title: "Invoice", recordLabel: "INV-1", what: "moved to sent", path: "/e/invoices/inv_1", ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" } };
+  const summary = {
+    title: "Invoice",
+    recordLabel: "INV-1",
+    what: "moved to sent",
+    path: "/e/invoices/inv_1",
+    ar: { title: "فاتورة", what: "— انتقل إلى مرسلة" },
+  };
   it("reads a locale's language, English for anything but Arabic", () => {
     expect(messageLanguageOf("ar")).toBe("ar");
     expect(messageLanguageOf("ar-AE")).toBe("ar");
@@ -553,35 +824,64 @@ describe("Slack and Teams in the tenant's language (ADR-0574)", () => {
     expect(messageLanguageOf(null)).toBe("en");
   });
   it("writes the Slack message and its link in Arabic", () => {
-    const text = JSON.stringify(slackMessage(summary, "invoice.sent", "https://app.example.com", "ar"));
+    const text = JSON.stringify(
+      slackMessage(summary, "invoice.sent", "https://app.example.com", "ar"),
+    );
     expect(text).toContain("فاتورة INV-1");
     expect(text).toContain("افتح في CrossEngin");
     expect(text).not.toContain("Open in CrossEngin");
     expect(text).toContain("invoice.sent");
   });
   it("lays a Teams card out right to left in Arabic, and keeps English at 1.4", () => {
-    const ar = teamsMessage(summary, "invoice.sent", "https://app.example.com", "ar") as { attachments: { content: Record<string, unknown> }[] };
+    const ar = teamsMessage(summary, "invoice.sent", "https://app.example.com", "ar") as {
+      attachments: { content: Record<string, unknown> }[];
+    };
     expect(ar.attachments[0]?.content).toMatchObject({ version: "1.5", rtl: true });
     expect(JSON.stringify(ar)).toContain("افتح في CrossEngin");
-    const en = teamsMessage(summary, "invoice.sent", null) as { attachments: { content: Record<string, unknown> }[] };
+    const en = teamsMessage(summary, "invoice.sent", null) as {
+      attachments: { content: Record<string, unknown> }[];
+    };
     expect(en.attachments[0]?.content["version"]).toBe("1.4");
     expect(en.attachments[0]?.content["rtl"]).toBeUndefined();
   });
   it("labels a record event in Arabic from the manifest's bundle, falling back to the English words", () => {
     const withAr = {
       entities: (manifest as { entities: unknown[] }).entities,
-      i18n: { defaultLocale: "en", translations: { en: {}, ar: { "entity.Invoice.singular": "فاتورة", "value.sent": "مرسلة" } } },
+      i18n: {
+        defaultLocale: "en",
+        translations: {
+          en: {},
+          ar: { "entity.Invoice.singular": "فاتورة", "value.sent": "مرسلة" },
+        },
+      },
       workflows: { inv: { kind: "entityLifecycle", entity: "Invoice", stateField: "state" } },
     } as never;
     const shapes = entityEventShapes(withAr);
     const e = recordEvent(
-      { operation: "transition", transitionTo: "sent", entity: "Invoice", tenantId: T, id: "inv_1", before: null, after: { id: "inv_1" }, store: {} as never },
+      {
+        operation: "transition",
+        transitionTo: "sent",
+        entity: "Invoice",
+        tenantId: T,
+        id: "inv_1",
+        before: null,
+        after: { id: "inv_1" },
+        store: {} as never,
+      },
       shapes.get("Invoice"),
       "x",
     );
     expect(e.summary.ar).toEqual({ title: "فاتورة", what: "— انتقل إلى مرسلة" });
     const plain = recordEvent(
-      { operation: "create", entity: "Invoice", tenantId: T, id: "inv_1", before: null, after: { id: "inv_1" }, store: {} as never },
+      {
+        operation: "create",
+        entity: "Invoice",
+        tenantId: T,
+        id: "inv_1",
+        before: null,
+        after: { id: "inv_1" },
+        store: {} as never,
+      },
       entityEventShapes(manifest).get("Invoice"),
       "x",
     );
@@ -608,7 +908,15 @@ describe("Slack and Teams in the tenant's language (ADR-0574)", () => {
         policy: STRICT,
         consoleUrl: null,
       });
-    const e: OutboundEvent = { event: "invoice.sent", occurredAt: "x", tenantId: T, sourceEntity: null, sourceId: null, summary, data: {} };
+    const e: OutboundEvent = {
+      event: "invoice.sent",
+      occurredAt: "x",
+      tenantId: T,
+      sourceEntity: null,
+      sourceId: null,
+      summary,
+      data: {},
+    };
     await make([endpoint()]).publish(e, undefined);
     expect(asked).toBe(0);
     await make([endpoint({ endpointId: "whk_slack000", kind: "slack" })]).publish(e, undefined);
@@ -619,13 +927,21 @@ describe("Slack and Teams in the tenant's language (ADR-0574)", () => {
 
 describe("delivery in order per endpoint (ADR-0574)", () => {
   function claim(id: string, endpointId: string, token = "tok1"): WebhookClaim {
-    return { delivery: delivery({ deliveryId: `whd_${id.padStart(32, "0")}`, endpointId }), claimToken: token };
+    return {
+      delivery: delivery({ deliveryId: `whd_${id.padStart(32, "0")}`, endpointId }),
+      claimToken: token,
+    };
   }
   it("gives back a later delivery to an endpoint whose earlier one went back to waiting, unattempted", async () => {
     const sent: string[] = [];
     const released: { ids: readonly string[]; token: string }[] = [];
     const recorded: { id: string; status: string }[] = [];
-    const claims = [claim("1", "whk_aaaaaaaa"), claim("2", "whk_bbbbbbbb"), claim("3", "whk_aaaaaaaa"), claim("4", "whk_bbbbbbbb")];
+    const claims = [
+      claim("1", "whk_aaaaaaaa"),
+      claim("2", "whk_bbbbbbbb"),
+      claim("3", "whk_aaaaaaaa"),
+      claim("4", "whk_bbbbbbbb"),
+    ];
     const svc = new IntegrationService({
       store: {
         claimDue: async () => claims,
@@ -666,7 +982,9 @@ describe("delivery in order per endpoint (ADR-0574)", () => {
       } as never,
       secret: SECRET,
       send: async (req) =>
-        req.headers["CrossEngin-Delivery"]?.endsWith("1") === true ? { kind: "answered", status: 400, bodySha256: "" } : { kind: "answered", status: 200, bodySha256: "" },
+        req.headers["CrossEngin-Delivery"]?.endsWith("1") === true
+          ? { kind: "answered", status: 400, bodySha256: "" }
+          : { kind: "answered", status: 200, bodySha256: "" },
       policy: STRICT,
       consoleUrl: null,
     });
@@ -693,9 +1011,16 @@ describe("the delivery-log retention (ADR-0574)", () => {
       consoleUrl: null,
       now: () => new Date("2026-12-31T00:00:00.000Z"),
     });
-    expect(await svc.sweepTenant(T, 30)).toEqual({ tenantId: T, deleted: SWEEP_BATCH * 2 + 7, more: false });
+    expect(await svc.sweepTenant(T, 30)).toEqual({
+      tenantId: T,
+      deleted: SWEEP_BATCH * 2 + 7,
+      more: false,
+    });
     expect(cutoffs[0]).toBe("2026-12-01T00:00:00.000Z");
     left = SWEEP_BATCH * (SWEEP_MAX_BATCHES_PER_TENANT + 1);
-    expect(await svc.sweepTenant(T, 30)).toMatchObject({ deleted: SWEEP_BATCH * SWEEP_MAX_BATCHES_PER_TENANT, more: true });
+    expect(await svc.sweepTenant(T, 30)).toMatchObject({
+      deleted: SWEEP_BATCH * SWEEP_MAX_BATCHES_PER_TENANT,
+      more: true,
+    });
   });
 });

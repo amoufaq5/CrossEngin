@@ -72,7 +72,11 @@ export async function processTimerBatch(
 
   const release = async (timer: ClaimedTimer): Promise<void> => {
     try {
-      await claimer.release({ timerId: timer.timerId, workerId: opts.workerId, tenantId: timer.tenantId });
+      await claimer.release({
+        timerId: timer.timerId,
+        workerId: opts.workerId,
+        tenantId: timer.tenantId,
+      });
     } catch {
       // The lease will lapse and recover the timer regardless.
     }
@@ -103,7 +107,10 @@ export async function processTimerBatch(
       await processor.process(timer);
       succeeded.push(timer.timerId);
     } catch (err) {
-      failed.push({ timerId: timer.timerId, error: err instanceof Error ? err.message : String(err) });
+      failed.push({
+        timerId: timer.timerId,
+        error: err instanceof Error ? err.message : String(err),
+      });
       await release(timer);
     }
   }

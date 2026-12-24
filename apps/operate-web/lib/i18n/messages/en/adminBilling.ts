@@ -2,7 +2,8 @@ export const adminBilling = {
   "adminBilling.billingPlan": "Billing & plan",
   "adminBilling.couldNotLoadYourSubscription": "Could not load your subscription: {error}",
   "adminBilling.couldNotOpenBillingPortal": "Could not open the billing portal. Try again shortly.",
-  "adminBilling.deploymentHasNoSubscriptionSource": "This deployment has no subscription source configured, so no plan applies to this workspace and nothing is limited by one. There is no plan or usage to show.",
+  "adminBilling.deploymentHasNoSubscriptionSource":
+    "This deployment has no subscription source configured, so no plan applies to this workspace and nothing is limited by one. There is no plan or usage to show.",
   "adminBilling.features": "Features",
   "adminBilling.loadingSubscription": "Loading subscription…",
   "adminBilling.noBillingAccountLinkedWorkspace": "No billing account is linked to this workspace.",
@@ -14,7 +15,8 @@ export const adminBilling = {
   "adminBilling.recordsPerEntity": "Records per entity",
   "adminBilling.unlimited": "Unlimited",
   "adminBilling.usage": "Usage",
-  "adminBilling.workspaceSSubscriptionInactiveContact": "This workspace's subscription is inactive. Contact an administrator to restore access.",
+  "adminBilling.workspaceSSubscriptionInactiveContact":
+    "This workspace's subscription is inactive. Contact an administrator to restore access.",
   "adminBilling.yourWorkspaceSubscription": "Your workspace subscription",
   "adminBilling.usedRecords": "{used} records",
   "adminBilling.usedOfCap": "{used} of {cap}",

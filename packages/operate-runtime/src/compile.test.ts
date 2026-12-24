@@ -21,7 +21,11 @@ import {
   manifestDerivedOperationIds,
 } from "./compile.js";
 import { isApproveClassTransition } from "./maker-checker.js";
-import { InMemorySettingsStore, type FinanceSettings, type OperationalDefaults } from "./settings.js";
+import {
+  InMemorySettingsStore,
+  type FinanceSettings,
+  type OperationalDefaults,
+} from "./settings.js";
 import { InMemoryEntityStore, type EntityRecord } from "./store.js";
 import { TAX_REMITTANCE_REFUSALS, taxRemittanceWiring } from "./tax-remittance.js";
 import { buildClassifiedFieldIndex } from "./write-mask.js";
@@ -139,7 +143,9 @@ function makeServer(manifest: Manifest = CLINIC) {
   };
   const server = buildOperateGateway(manifest, {
     store,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+    }),
     principalResolver,
     opaqueTokenLookup,
     clock: { now: () => new Date("2026-06-03T12:00:00.000Z") },
@@ -184,7 +190,11 @@ const PATIENT = {
 describe("compileOperateServer — write responses are redacted per caller", () => {
   it("redacts phi/pii from a create response for an ungranted writer and returns it for a granted one", async () => {
     const asClerk = await makeServer().server.runtime.handleRequest(
-      req("POST", "/v1/patients", "key-clerk", { mrn: "MRN-9", given_name: "Grace", status: "registered" }),
+      req("POST", "/v1/patients", "key-clerk", {
+        mrn: "MRN-9",
+        given_name: "Grace",
+        status: "registered",
+      }),
     );
     expect(asClerk.response.status).toBe(201);
     expect(asClerk.execution.routeOperationId).toBe("patient.create");
@@ -194,10 +204,17 @@ describe("compileOperateServer — write responses are redacted per caller", () 
     expect(clerkBody).toHaveProperty("status", "registered");
 
     const asClinician = await makeServer().server.runtime.handleRequest(
-      req("POST", "/v1/patients", "key-clinician", { mrn: "MRN-9", given_name: "Grace", status: "registered" }),
+      req("POST", "/v1/patients", "key-clinician", {
+        mrn: "MRN-9",
+        given_name: "Grace",
+        status: "registered",
+      }),
     );
     expect(asClinician.response.status).toBe(201);
-    expect(bodyOf(asClinician.response.bodyBytes)).toMatchObject({ mrn: "MRN-9", given_name: "Grace" });
+    expect(bodyOf(asClinician.response.bodyBytes)).toMatchObject({
+      mrn: "MRN-9",
+      given_name: "Grace",
+    });
   });
 
   it("redacts phi/pii from an update response — the no-op PATCH that used to read any record's MRN", async () => {
@@ -214,7 +231,9 @@ describe("compileOperateServer — write responses are redacted per caller", () 
     expect(clerkBody).not.toHaveProperty("mrn");
     expect(clerkBody).not.toHaveProperty("given_name");
     // …and the read path still agrees, which is the invariant the write path used to break.
-    const read = await clerkServer.server.runtime.handleRequest(req("GET", "/v1/patients/pat-1", "key-clerk"));
+    const read = await clerkServer.server.runtime.handleRequest(
+      req("GET", "/v1/patients/pat-1", "key-clerk"),
+    );
     expect(Object.keys(bodyOf(read.response.bodyBytes)).sort()).toEqual(
       Object.keys(clerkBody).sort(),
     );
@@ -224,7 +243,10 @@ describe("compileOperateServer — write responses are redacted per caller", () 
     const asClinician = await clinicianServer.server.runtime.handleRequest(
       req("PATCH", "/v1/patients/pat-1", "key-clinician", { status: "registered" }),
     );
-    expect(bodyOf(asClinician.response.bodyBytes)).toMatchObject({ mrn: "MRN-1", given_name: "Ada" });
+    expect(bodyOf(asClinician.response.bodyBytes)).toMatchObject({
+      mrn: "MRN-1",
+      given_name: "Ada",
+    });
   });
 
   it("redacts phi/pii from a lifecycle transition response — the id no name-derived mapping can know", async () => {
@@ -255,7 +277,9 @@ describe("compileOperateServer — write responses are redacted per caller", () 
   it("leaves a 204 delete alone (redaction is a no-op on a body with no such key)", async () => {
     const { server, store } = makeServer();
     await store.create(TENANT, "Patient", PATIENT);
-    const deleted = await server.runtime.handleRequest(req("DELETE", "/v1/patients/pat-1", "key-clinician"));
+    const deleted = await server.runtime.handleRequest(
+      req("DELETE", "/v1/patients/pat-1", "key-clinician"),
+    );
     expect(deleted.response.status).toBe(204);
     expect(deleted.execution.routeOperationId).toBe("patient.delete");
   });
@@ -377,10 +401,16 @@ describe("manifestDerivedOperationIds", () => {
   // function derives from the manifest, one of the fixed report ids, or one the same options register
   // for a manifest with no entities at all — so a new manifest-derived route family cannot be missed
   // silently.
-  const options = { store: new InMemoryEntityStore(), principalRoles: () => ({ primaryRole: "cashier" }) };
+  const options = {
+    store: new InMemoryEntityStore(),
+    principalRoles: () => ({ primaryRole: "cashier" }),
+  };
   const derived = new Set(manifestDerivedOperationIds(resolved));
   const baseline = new Set(
-    compileOperateServer({ ...resolved, entities: [], relations: [], workflows: {}, permissions: {} }, options)
+    compileOperateServer(
+      { ...resolved, entities: [], relations: [], workflows: {}, permissions: {} },
+      options,
+    )
       .routes.list()
       .map((r) => r.operationId),
   );
@@ -390,13 +420,20 @@ describe("manifestDerivedOperationIds", () => {
     const missing = compiled.routes
       .list()
       .map((r) => r.operationId)
-      .filter((id) => !derived.has(id) && !baseline.has(id) && !MANIFEST_REPORT_OPERATION_IDS.includes(id));
+      .filter(
+        (id) =>
+          !derived.has(id) && !baseline.has(id) && !MANIFEST_REPORT_OPERATION_IDS.includes(id),
+      );
     expect(missing).toEqual([]);
     expect(derived.size).toBeGreaterThan(100);
   });
 
   it("derives nothing the compiled registry does not serve", () => {
-    const served = new Set(compileOperateServer(resolved, options).routes.list().map((r) => r.operationId));
+    const served = new Set(
+      compileOperateServer(resolved, options)
+        .routes.list()
+        .map((r) => r.operationId),
+    );
     expect([...derived].filter((id) => !served.has(id))).toEqual([]);
   });
 });
@@ -469,7 +506,12 @@ const GOV = {
       name: "Citizen",
       fields: [
         { name: "id", type: { kind: "uuid" } },
-        { name: "full_name", type: { kind: "text", maxLength: 100 }, required: true, classification: "pii" },
+        {
+          name: "full_name",
+          type: { kind: "text", maxLength: 100 },
+          required: true,
+          classification: "pii",
+        },
         { name: "national_id", type: { kind: "text", maxLength: 32 }, classification: "regulated" },
       ],
     },
@@ -512,7 +554,9 @@ function govServer(options: Partial<Parameters<typeof buildOperateGateway>[1]> =
   };
   const server = buildOperateGateway(GOV, {
     store,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+    }),
     principalResolver,
     opaqueTokenLookup,
     clock: { now: () => new Date("2026-06-03T12:00:00.000Z") },
@@ -542,7 +586,10 @@ describe("compileOperateServer — the write mask is reached through the real ga
   it("403s the POST that wrote a regulated field the caller can never read back", async () => {
     const { server, store } = govServer();
     const out = await server.runtime.handleRequest(
-      req("POST", "/v1/citizens", "key-case", { full_name: "Grace", national_id: "NID-BY-CASE-WORKER" }),
+      req("POST", "/v1/citizens", "key-case", {
+        full_name: "Grace",
+        national_id: "NID-BY-CASE-WORKER",
+      }),
     );
     expect(out.response.status).toBe(403);
     expect((await store.list(TENANT, "Citizen")).length).toBe(0);
@@ -600,7 +647,11 @@ describe("buildClassifiedFieldIndex — over the real packs", () => {
     const expected = new Map<string, readonly string[]>();
     for (const entity of resolved.entities ?? []) {
       const classified = resolvedClassifiedFields(entity, resolved.traits ?? []);
-      if (classified.length > 0) expected.set(entity.name, classified.map((c) => c.field));
+      if (classified.length > 0)
+        expected.set(
+          entity.name,
+          classified.map((c) => c.field),
+        );
     }
     expect(expected.size).toBeGreaterThan(0);
     expect([...index.keys()].sort()).toEqual([...expected.keys()].sort());
@@ -1048,8 +1099,18 @@ describe("compileOperateServer — settlement coverage is wired for the real pac
       total: 90,
       currency: "USD",
     });
-    await store.create(COVERAGE_TENANT, "Payment", { state: "completed", direction: "outbound", amount: 90, bill_id: String(bill["id"]) });
-    const r = await callOperation(compiled, "bill.update", { id: String(bill["id"]) }, { total: 120 });
+    await store.create(COVERAGE_TENANT, "Payment", {
+      state: "completed",
+      direction: "outbound",
+      amount: 90,
+      bill_id: String(bill["id"]),
+    });
+    const r = await callOperation(
+      compiled,
+      "bill.update",
+      { id: String(bill["id"]) },
+      { total: 120 },
+    );
     expect(r.status).toBe(422);
     expect(r.body["error"]).toBe("bill_locked");
     expect(r.body["detail"]).toBe("a paid bill cannot be edited");
@@ -1066,7 +1127,12 @@ describe("compileOperateServer — settlement coverage is wired for the real pac
       total: 120,
       currency: "USD",
     });
-    await store.create(COVERAGE_TENANT, "Payment", { state: "completed", direction: "outbound", amount: 90, bill_id: String(bill["id"]) });
+    await store.create(COVERAGE_TENANT, "Payment", {
+      state: "completed",
+      direction: "outbound",
+      amount: 90,
+      bill_id: String(bill["id"]),
+    });
     const r = await callOperation(compiled, "bill.mark_paid", { id: String(bill["id"]) }, null);
     expect(r.status).toBe(422);
     expect(r.body["error"]).toBe("uncovered_settlement");
@@ -1100,7 +1166,12 @@ describe("compileOperateServer — settlement coverage is wired for the real pac
     expect(after?.["state"]).toBe("paid");
     expect(after?.["remitted_at"]).toBeUndefined();
     expect(after?.["remittance_entry_number"]).toBeUndefined();
-    const entries = await store.listPage(COVERAGE_TENANT, "JournalEntry", { limit: 10, cursor: null, sort: [], filters: [] });
+    const entries = await store.listPage(COVERAGE_TENANT, "JournalEntry", {
+      limit: 10,
+      cursor: null,
+      sort: [],
+      filters: [],
+    });
     expect(entries.records).toEqual([]);
   });
 
@@ -1207,9 +1278,12 @@ describe("compileOperateServer — report surfaces are the handlers' own", () =>
       ["meta.aging.read", ["Invoice", "Bill", "Payment"]],
       ["meta.whtReconciliation.read", ["Invoice", "WhtCertificate"]],
     ]);
-    expect([...(surfaces[0]?.viewerRoles ?? [])].sort()).toEqual(
-      ["ap_clerk", "controller", "erp_accountant", "erp_admin"],
-    );
+    expect([...(surfaces[0]?.viewerRoles ?? [])].sort()).toEqual([
+      "ap_clerk",
+      "controller",
+      "erp_accountant",
+      "erp_admin",
+    ]);
   });
 
   it("says only what is registered: every surface is a route and a handler", () => {
@@ -1262,10 +1336,34 @@ describe("compileOperateServer — report surfaces are the handlers' own", () =>
 // ---------------------------------------------------------------------------
 
 const LOCKED_PARENTS = [
-  { parent: "JournalEntry", child: "JournalLine", ref: "journal_entry_id", locked: "posted", error: "posted_entry_locked_lines" },
-  { parent: "Invoice", child: "InvoiceLine", ref: "invoice_id", locked: "sent", error: "invoice_locked_lines" },
-  { parent: "SalesOrder", child: "SalesOrderLine", ref: "sales_order_id", locked: "confirmed", error: "sales_order_locked_lines" },
-  { parent: "PurchaseOrder", child: "PurchaseOrderLine", ref: "purchase_order_id", locked: "approved", error: "purchase_order_locked_lines" },
+  {
+    parent: "JournalEntry",
+    child: "JournalLine",
+    ref: "journal_entry_id",
+    locked: "posted",
+    error: "posted_entry_locked_lines",
+  },
+  {
+    parent: "Invoice",
+    child: "InvoiceLine",
+    ref: "invoice_id",
+    locked: "sent",
+    error: "invoice_locked_lines",
+  },
+  {
+    parent: "SalesOrder",
+    child: "SalesOrderLine",
+    ref: "sales_order_id",
+    locked: "confirmed",
+    error: "sales_order_locked_lines",
+  },
+  {
+    parent: "PurchaseOrder",
+    child: "PurchaseOrderLine",
+    ref: "purchase_order_id",
+    locked: "approved",
+    error: "purchase_order_locked_lines",
+  },
 ] as const;
 
 function camelOf(entity: string): string {
@@ -1288,7 +1386,9 @@ describe("compileOperateServer — a line cannot be re-parented out of a locked 
       expect(r.status).toBe(422);
       expect(r.body["error"]).toBe(c.error);
       expect(r.body["detail"]).toContain("cannot move a line out of");
-      expect((await store.get(COVERAGE_TENANT, c.child, String(line["id"])))?.[c.ref]).toBe(String(locked["id"]));
+      expect((await store.get(COVERAGE_TENANT, c.child, String(line["id"])))?.[c.ref]).toBe(
+        String(locked["id"]),
+      );
     });
 
     it(`still moves a ${c.child} between two unlocked ${c.parent}s`, async () => {
@@ -1296,7 +1396,12 @@ describe("compileOperateServer — a line cannot be re-parented out of a locked 
       const a = await store.create(COVERAGE_TENANT, c.parent, { state: "draft" });
       const b = await store.create(COVERAGE_TENANT, c.parent, { state: "draft" });
       const line = await store.create(COVERAGE_TENANT, c.child, { [c.ref]: String(a["id"]) });
-      const r = await callOperation(compiled, `${camelOf(c.child)}.update`, { id: String(line["id"]) }, { [c.ref]: String(b["id"]) });
+      const r = await callOperation(
+        compiled,
+        `${camelOf(c.child)}.update`,
+        { id: String(line["id"]) },
+        { [c.ref]: String(b["id"]) },
+      );
       expect(r.status).toBe(200);
       expect(r.body[c.ref]).toBe(String(b["id"]));
     });
@@ -1306,7 +1411,11 @@ describe("compileOperateServer — a line cannot be re-parented out of a locked 
     const { store, compiled } = coverageServer();
     const posted = await store.create(COVERAGE_TENANT, "JournalEntry", { state: "posted" });
     const draft = await store.create(COVERAGE_TENANT, "JournalEntry", { state: "draft" });
-    await store.create(COVERAGE_TENANT, "JournalLine", { journal_entry_id: String(posted["id"]), debit: 500, credit: 0 });
+    await store.create(COVERAGE_TENANT, "JournalLine", {
+      journal_entry_id: String(posted["id"]),
+      debit: 500,
+      credit: 0,
+    });
     const credit = await store.create(COVERAGE_TENANT, "JournalLine", {
       journal_entry_id: String(posted["id"]),
       debit: 0,
@@ -1334,19 +1443,49 @@ describe("compileOperateServer — a line cannot be re-parented out of a locked 
 
   it("locks retail's own OrderLine with a placed SalesOrder, beside core's SalesOrderLine", async () => {
     const store = new InMemoryEntityStore();
-    const compiled = compileOperateServer(resolved, { store, principalRoles: () => ({ primaryRole: "cashier" }) });
+    const compiled = compileOperateServer(resolved, {
+      store,
+      principalRoles: () => ({ primaryRole: "cashier" }),
+    });
     const placed = await store.create(COVERAGE_TENANT, "SalesOrder", { state: "placed" });
     const cart = await store.create(COVERAGE_TENANT, "SalesOrder", { state: "cart" });
-    const line = await store.create(COVERAGE_TENANT, "OrderLine", { sales_order_id: String(placed["id"]), quantity: 2 });
-    const moved = await callOperation(compiled, "orderLine.update", { id: String(line["id"]) }, { sales_order_id: String(cart["id"]) });
+    const line = await store.create(COVERAGE_TENANT, "OrderLine", {
+      sales_order_id: String(placed["id"]),
+      quantity: 2,
+    });
+    const moved = await callOperation(
+      compiled,
+      "orderLine.update",
+      { id: String(line["id"]) },
+      { sales_order_id: String(cart["id"]) },
+    );
     expect(moved.status).toBe(422);
     expect(moved.body["error"]).toBe("sales_order_locked_lines");
-    const edited = await callOperation(compiled, "orderLine.update", { id: String(line["id"]) }, { quantity: 9 });
+    const edited = await callOperation(
+      compiled,
+      "orderLine.update",
+      { id: String(line["id"]) },
+      { quantity: 9 },
+    );
     expect(edited.body["error"]).toBe("sales_order_locked_lines");
     // The control: a cart's lines stay editable.
-    const cartLine = await store.create(COVERAGE_TENANT, "OrderLine", { sales_order_id: String(cart["id"]), quantity: 1 });
-    expect((await callOperation(compiled, "orderLine.update", { id: String(cartLine["id"]) }, { quantity: 3 })).status).toBe(200);
-    expect((await store.get(COVERAGE_TENANT, "OrderLine", String(line["id"])))?.["quantity"]).toBe(2);
+    const cartLine = await store.create(COVERAGE_TENANT, "OrderLine", {
+      sales_order_id: String(cart["id"]),
+      quantity: 1,
+    });
+    expect(
+      (
+        await callOperation(
+          compiled,
+          "orderLine.update",
+          { id: String(cartLine["id"]) },
+          { quantity: 3 },
+        )
+      ).status,
+    ).toBe(200);
+    expect((await store.get(COVERAGE_TENANT, "OrderLine", String(line["id"])))?.["quantity"]).toBe(
+      2,
+    );
   });
 
   it("keeps a reversed entry's lines where they are, since its mirror offsets exactly those", async () => {
@@ -1362,21 +1501,43 @@ describe("compileOperateServer — a line cannot be re-parented out of a locked 
       debit: 0,
       credit: 500,
     });
-    const moved = await callOperation(compiled, "journalLine.update", { id: String(line["id"]) }, { journal_entry_id: String(draft["id"]) });
+    const moved = await callOperation(
+      compiled,
+      "journalLine.update",
+      { id: String(line["id"]) },
+      { journal_entry_id: String(draft["id"]) },
+    );
     expect(moved.status).toBe(422);
     expect(moved.body["error"]).toBe("posted_entry_locked_lines");
-    const edited = await callOperation(compiled, "journalLine.update", { id: String(line["id"]) }, { credit: 1 });
+    const edited = await callOperation(
+      compiled,
+      "journalLine.update",
+      { id: String(line["id"]) },
+      { credit: 1 },
+    );
     expect(edited.body["error"]).toBe("posted_entry_locked_lines");
-    const added = await callOperation(compiled, "journalLine.create", {}, {
-      journal_entry_id: String(reversed["id"]),
-      ledger_account_id: "00000000-0000-4000-8000-0000000000a1",
-      debit: 1,
-      credit: 0,
-    });
+    const added = await callOperation(
+      compiled,
+      "journalLine.create",
+      {},
+      {
+        journal_entry_id: String(reversed["id"]),
+        ledger_account_id: "00000000-0000-4000-8000-0000000000a1",
+        debit: 1,
+        credit: 0,
+      },
+    );
     expect(added.body["error"]).toBe("posted_entry_locked_lines");
-    const deleted = await callOperation(compiled, "journalEntry.delete", { id: String(reversed["id"]) }, null);
+    const deleted = await callOperation(
+      compiled,
+      "journalEntry.delete",
+      { id: String(reversed["id"]) },
+      null,
+    );
     expect(deleted.body["error"]).toBe("posted_entry_immutable");
-    expect((await store.get(COVERAGE_TENANT, "JournalLine", String(line["id"])))?.["credit"]).toBe(500);
+    expect((await store.get(COVERAGE_TENANT, "JournalLine", String(line["id"])))?.["credit"]).toBe(
+      500,
+    );
   });
 });
 
@@ -1399,7 +1560,12 @@ const BILL_BODY = {
 };
 
 async function journalEntryCount(store: InMemoryEntityStore): Promise<number> {
-  const page = await store.listPage(COVERAGE_TENANT, "JournalEntry", { sort: [], filters: [], limit: 100, cursor: null });
+  const page = await store.listPage(COVERAGE_TENANT, "JournalEntry", {
+    sort: [],
+    filters: [],
+    limit: 100,
+    cursor: null,
+  });
   return page.records.length;
 }
 
@@ -1425,7 +1591,9 @@ describe("compileOperateServer — lifecycle state moves only through transition
     // And the way back that re-entered the posting state is closed.
     const back = await callOperation(compiled, "bill.update", { id }, { state: "draft" });
     expect(back.status).toBe(422);
-    expect(back.body["detail"]).toContain("no declared transition leads from 'approved' to 'draft'");
+    expect(back.body["detail"]).toContain(
+      "no declared transition leads from 'approved' to 'draft'",
+    );
     expect(await journalEntryCount(store)).toBe(1);
   });
 
@@ -1444,7 +1612,12 @@ describe("compileOperateServer — lifecycle state moves only through transition
     const r = await callOperation(compiled, "bill.create", {}, { ...BILL_BODY, state: "draft" });
     expect(r.status).toBe(201);
     const id = String(r.body["id"]);
-    const same = await callOperation(compiled, "bill.update", { id }, { state: "draft", total: "110.00", subtotal: "110.00" });
+    const same = await callOperation(
+      compiled,
+      "bill.update",
+      { id },
+      { state: "draft", total: "110.00", subtotal: "110.00" },
+    );
     expect(same.status).toBe(200);
     expect(same.body["total"]).toBe("110.000"); // money is stored to three decimals (ADR-0528)
   });
@@ -1474,7 +1647,12 @@ describe("compileOperateServer — lifecycle state moves only through transition
   it("guards a lifecycle on a field other than `state`", async () => {
     const { store, compiled } = coverageServer();
     const opp = await store.create(COVERAGE_TENANT, "Opportunity", { stage: "prospecting" });
-    const r = await callOperation(compiled, "opportunity.update", { id: String(opp["id"]) }, { stage: "won" });
+    const r = await callOperation(
+      compiled,
+      "opportunity.update",
+      { id: String(opp["id"]) },
+      { stage: "won" },
+    );
     expect(r.status).toBe(422);
     expect(r.body["detail"]).toContain("'stage' on Opportunity");
     expect(r.body["detail"]).toContain(
@@ -1484,15 +1662,33 @@ describe("compileOperateServer — lifecycle state moves only through transition
 
   it("posts and reverses a journal entry through its transitions, not by PATCH", async () => {
     const { store, compiled } = coverageServer();
-    const entry = await store.create(COVERAGE_TENANT, "JournalEntry", { state: "draft", entry_number: "JE-1" });
+    const entry = await store.create(COVERAGE_TENANT, "JournalEntry", {
+      state: "draft",
+      entry_number: "JE-1",
+    });
     const id = String(entry["id"]);
-    await store.create(COVERAGE_TENANT, "JournalLine", { journal_entry_id: id, debit: 10, credit: 0 });
-    await store.create(COVERAGE_TENANT, "JournalLine", { journal_entry_id: id, debit: 0, credit: 10 });
-    const patched = await callOperation(compiled, "journalEntry.update", { id }, { state: "posted" });
+    await store.create(COVERAGE_TENANT, "JournalLine", {
+      journal_entry_id: id,
+      debit: 10,
+      credit: 0,
+    });
+    await store.create(COVERAGE_TENANT, "JournalLine", {
+      journal_entry_id: id,
+      debit: 0,
+      credit: 10,
+    });
+    const patched = await callOperation(
+      compiled,
+      "journalEntry.update",
+      { id },
+      { state: "posted" },
+    );
     expect(patched.status).toBe(422);
     expect(patched.body["detail"]).toContain("fire 'post'");
     expect((await callOperation(compiled, "journalEntry.post", { id }, null)).status).toBe(200);
-    expect((await callOperation(compiled, "journalEntry.update", { id }, { state: "reversed" })).status).toBe(422);
+    expect(
+      (await callOperation(compiled, "journalEntry.update", { id }, { state: "reversed" })).status,
+    ).toBe(422);
     expect((await callOperation(compiled, "journalEntry.reverse", { id }, null)).status).toBe(200);
     expect(await journalEntryCount(store)).toBe(2);
   });
@@ -1510,7 +1706,12 @@ describe("compileOperateServer — lifecycle state moves only through transition
 describe("compileOperateServer — a posted document is locked", () => {
   it("refuses deleting an approved Bill, which is what made delete-and-recreate double-post", async () => {
     const { store, compiled } = coverageServer();
-    const created = await callOperation(compiled, "bill.create", {}, { ...BILL_BODY, bill_number: "B-DEL" });
+    const created = await callOperation(
+      compiled,
+      "bill.create",
+      {},
+      { ...BILL_BODY, bill_number: "B-DEL" },
+    );
     const id = String(created.body["id"]);
     expect((await callOperation(compiled, "bill.approve", { id }, null)).status).toBe(200);
     expect(await journalEntryCount(store)).toBe(1);
@@ -1530,7 +1731,12 @@ describe("compileOperateServer — a posted document is locked", () => {
   it("keeps a voided bill locked, so it cannot be deleted and recreated either", async () => {
     // A void bill's posting has been reversed, and the record is the evidence the pair belongs to.
     const { store, compiled } = coverageServer();
-    const created = await callOperation(compiled, "bill.create", {}, { ...BILL_BODY, bill_number: "B-VOID" });
+    const created = await callOperation(
+      compiled,
+      "bill.create",
+      {},
+      { ...BILL_BODY, bill_number: "B-VOID" },
+    );
     const id = String(created.body["id"]);
     await callOperation(compiled, "bill.approve", { id }, null);
     expect((await callOperation(compiled, "bill.void", { id }, null)).status).toBe(200);
@@ -1544,23 +1750,55 @@ describe("compileOperateServer — a posted document is locked", () => {
 
   it("locks an approved bill's lines, including moving one out", async () => {
     const { store, compiled } = coverageServer();
-    const approved = await store.create(COVERAGE_TENANT, "Bill", { bill_number: "B-L1", state: "approved", total: 100 });
-    const draft = await store.create(COVERAGE_TENANT, "Bill", { bill_number: "B-L2", state: "draft", total: 0 });
-    const line = await store.create(COVERAGE_TENANT, "BillLine", { bill_id: String(approved["id"]), amount: 100 });
+    const approved = await store.create(COVERAGE_TENANT, "Bill", {
+      bill_number: "B-L1",
+      state: "approved",
+      total: 100,
+    });
+    const draft = await store.create(COVERAGE_TENANT, "Bill", {
+      bill_number: "B-L2",
+      state: "draft",
+      total: 0,
+    });
+    const line = await store.create(COVERAGE_TENANT, "BillLine", {
+      bill_id: String(approved["id"]),
+      amount: 100,
+    });
     const lineId = String(line["id"]);
 
-    const moved = await callOperation(compiled, "billLine.update", { id: lineId }, { bill_id: String(draft["id"]) });
+    const moved = await callOperation(
+      compiled,
+      "billLine.update",
+      { id: lineId },
+      { bill_id: String(draft["id"]) },
+    );
     expect(moved.status).toBe(422);
     expect(moved.body["error"]).toBe("bill_locked_lines");
     expect(moved.body["detail"]).toBe("cannot move a line out of an approved bill");
     const edited = await callOperation(compiled, "billLine.update", { id: lineId }, { amount: 1 });
     expect(edited.body["error"]).toBe("bill_locked_lines");
-    expect((await callOperation(compiled, "billLine.delete", { id: lineId }, null)).body["error"]).toBe("bill_locked_lines");
-    expect((await store.get(COVERAGE_TENANT, "BillLine", lineId))?.["bill_id"]).toBe(String(approved["id"]));
+    expect(
+      (await callOperation(compiled, "billLine.delete", { id: lineId }, null)).body["error"],
+    ).toBe("bill_locked_lines");
+    expect((await store.get(COVERAGE_TENANT, "BillLine", lineId))?.["bill_id"]).toBe(
+      String(approved["id"]),
+    );
 
     // The control: a draft bill's line moves and edits freely.
-    const draftLine = await store.create(COVERAGE_TENANT, "BillLine", { bill_id: String(draft["id"]), amount: 5 });
-    expect((await callOperation(compiled, "billLine.update", { id: String(draftLine["id"]) }, { amount: 6 })).status).toBe(200);
+    const draftLine = await store.create(COVERAGE_TENANT, "BillLine", {
+      bill_id: String(draft["id"]),
+      amount: 5,
+    });
+    expect(
+      (
+        await callOperation(
+          compiled,
+          "billLine.update",
+          { id: String(draftLine["id"]) },
+          { amount: 6 },
+        )
+      ).status,
+    ).toBe(200);
   });
 
   it("leaves the whole ordinary flow open: approve, pay, the effect settles the locked bill, refund", async () => {
@@ -1569,18 +1807,30 @@ describe("compileOperateServer — a posted document is locked", () => {
     // lock that reached either would break the flow it exists to protect. Effects write through the
     // store, past the guards — this pins that rather than assuming it.
     const { store, compiled } = coverageServer();
-    const bill = await callOperation(compiled, "bill.create", {}, { ...BILL_BODY, bill_number: "B-FLOW" });
+    const bill = await callOperation(
+      compiled,
+      "bill.create",
+      {},
+      { ...BILL_BODY, bill_number: "B-FLOW" },
+    );
     const billId = String(bill.body["id"]);
     expect((await callOperation(compiled, "bill.approve", { id: billId }, null)).status).toBe(200);
-    const pay = await callOperation(compiled, "payment.create", {}, {
-      direction: "outbound",
-      amount: "100.00",
-      bill_id: billId,
-    });
+    const pay = await callOperation(
+      compiled,
+      "payment.create",
+      {},
+      {
+        direction: "outbound",
+        amount: "100.00",
+        bill_id: billId,
+      },
+    );
     expect(pay.status).toBe(201);
     const payId = String(pay.body["id"]);
     expect((await callOperation(compiled, "payment.submit", { id: payId }, null)).status).toBe(200);
-    expect((await callOperation(compiled, "payment.complete", { id: payId }, null)).status).toBe(200);
+    expect((await callOperation(compiled, "payment.complete", { id: payId }, null)).status).toBe(
+      200,
+    );
     expect((await store.get(COVERAGE_TENANT, "Bill", billId))?.["state"]).toBe("paid");
     expect((await callOperation(compiled, "payment.refund", { id: payId }, null)).status).toBe(200);
     // Recognition, settlement and the refund's reversal of the settlement — and the refund re-opens
@@ -1593,7 +1843,11 @@ describe("compileOperateServer — a posted document is locked", () => {
 
   it("locks a completed payment, whose settlement has posted", async () => {
     const { store, compiled } = coverageServer();
-    const paid = await store.create(COVERAGE_TENANT, "Payment", { payment_number: "P-1", state: "completed", amount: 50 });
+    const paid = await store.create(COVERAGE_TENANT, "Payment", {
+      payment_number: "P-1",
+      state: "completed",
+      amount: 50,
+    });
     const id = String(paid["id"]);
     const edited = await callOperation(compiled, "payment.update", { id }, { amount: 500 });
     expect(edited.status).toBe(422);
@@ -1606,8 +1860,21 @@ describe("compileOperateServer — a posted document is locked", () => {
     expect((await store.get(COVERAGE_TENANT, "Payment", id))?.["amount"]).toBe(50);
 
     // The control: a pending payment has posted nothing, so it is still editable.
-    const pending = await store.create(COVERAGE_TENANT, "Payment", { payment_number: "P-2", state: "pending", amount: 50 });
-    expect((await callOperation(compiled, "payment.update", { id: String(pending["id"]) }, { amount: 60 })).status).toBe(200);
+    const pending = await store.create(COVERAGE_TENANT, "Payment", {
+      payment_number: "P-2",
+      state: "pending",
+      amount: 50,
+    });
+    expect(
+      (
+        await callOperation(
+          compiled,
+          "payment.update",
+          { id: String(pending["id"]) },
+          { amount: 60 },
+        )
+      ).status,
+    ).toBe(200);
   });
 
   it("closes the WhtCertificate confirm loop, which re-posted the clearing entry on every arrival", async () => {
@@ -1622,7 +1889,10 @@ describe("compileOperateServer — a posted document is locked", () => {
       currency: "USD",
     });
     const id = String(cert["id"]);
-    expect((await callOperation(compiled, "whtCertificate.update", { id }, { state: "confirmed" })).status).toBe(200);
+    expect(
+      (await callOperation(compiled, "whtCertificate.update", { id }, { state: "confirmed" }))
+        .status,
+    ).toBe(200);
     expect(await journalEntryCount(store)).toBe(1);
 
     const back = await callOperation(compiled, "whtCertificate.update", { id }, { state: "draft" });
@@ -1633,9 +1903,16 @@ describe("compileOperateServer — a posted document is locked", () => {
 
     // The one move left open lands in a locked state and reverses the clearing — a void certificate
     // no longer evidences the credit — so it cannot be walked back, and posts once.
-    expect((await callOperation(compiled, "whtCertificate.update", { id }, { state: "void" })).status).toBe(200);
+    expect(
+      (await callOperation(compiled, "whtCertificate.update", { id }, { state: "void" })).status,
+    ).toBe(200);
     expect(await journalEntryCount(store)).toBe(2);
-    const again = await callOperation(compiled, "whtCertificate.update", { id }, { state: "confirmed" });
+    const again = await callOperation(
+      compiled,
+      "whtCertificate.update",
+      { id },
+      { state: "confirmed" },
+    );
     expect(again.body["error"]).toBe("wht_certificate_locked");
     expect(again.body["detail"]).toBe("a void WHT certificate cannot be edited");
     expect(await journalEntryCount(store)).toBe(2);
@@ -1643,15 +1920,40 @@ describe("compileOperateServer — a posted document is locked", () => {
 
   it("names a reversed entry's state and no impossible remedy, and a posted one's real remedy", async () => {
     const { store, compiled } = coverageServer();
-    const posted = await store.create(COVERAGE_TENANT, "JournalEntry", { state: "posted", entry_number: "JE-P" });
-    const reversed = await store.create(COVERAGE_TENANT, "JournalEntry", { state: "reversed", entry_number: "JE-R" });
-    const p = await callOperation(compiled, "journalEntry.delete", { id: String(posted["id"]) }, null);
+    const posted = await store.create(COVERAGE_TENANT, "JournalEntry", {
+      state: "posted",
+      entry_number: "JE-P",
+    });
+    const reversed = await store.create(COVERAGE_TENANT, "JournalEntry", {
+      state: "reversed",
+      entry_number: "JE-R",
+    });
+    const p = await callOperation(
+      compiled,
+      "journalEntry.delete",
+      { id: String(posted["id"]) },
+      null,
+    );
     expect(p.body["detail"]).toBe("a posted journal entry cannot be deleted; reverse it instead");
-    const r = await callOperation(compiled, "journalEntry.delete", { id: String(reversed["id"]) }, null);
+    const r = await callOperation(
+      compiled,
+      "journalEntry.delete",
+      { id: String(reversed["id"]) },
+      null,
+    );
     expect(r.body["error"]).toBe("posted_entry_immutable");
     expect(r.body["detail"]).toBe("a reversed journal entry cannot be deleted");
-    const line = await store.create(COVERAGE_TENANT, "JournalLine", { journal_entry_id: String(reversed["id"]), debit: 1, credit: 0 });
-    const edited = await callOperation(compiled, "journalLine.update", { id: String(line["id"]) }, { debit: 2 });
+    const line = await store.create(COVERAGE_TENANT, "JournalLine", {
+      journal_entry_id: String(reversed["id"]),
+      debit: 1,
+      credit: 0,
+    });
+    const edited = await callOperation(
+      compiled,
+      "journalLine.update",
+      { id: String(line["id"]) },
+      { debit: 2 },
+    );
     expect(edited.body["detail"]).toBe("cannot modify the lines of a reversed journal entry");
   });
 
@@ -1660,12 +1962,12 @@ describe("compileOperateServer — a posted document is locked", () => {
     const { store, compiled } = coverageServer();
     const sent = await seedInvoice(store, { state: "sent", total: 10 });
     const paid = await seedInvoice(store, { state: "paid", total: 10, paid: 10 });
-    expect((await callOperation(compiled, "invoice.delete", { id: sent }, null)).body["detail"]).toBe(
-      "an issued invoice cannot be deleted; void it instead",
-    );
-    expect((await callOperation(compiled, "invoice.delete", { id: paid }, null)).body["detail"]).toBe(
-      "an issued invoice cannot be deleted",
-    );
+    expect(
+      (await callOperation(compiled, "invoice.delete", { id: sent }, null)).body["detail"],
+    ).toBe("an issued invoice cannot be deleted; void it instead");
+    expect(
+      (await callOperation(compiled, "invoice.delete", { id: paid }, null)).body["detail"],
+    ).toBe("an issued invoice cannot be deleted");
   });
 
   it("names the state a locked document is in, not the one its config was written for", async () => {
@@ -1673,14 +1975,26 @@ describe("compileOperateServer — a posted document is locked", () => {
     // refused as "an approved purchase order", and an invoice voided straight from draft as "an issued
     // invoice": item 2's wrong-noun defect on the reversed journal entry, in two more documents.
     const { store, compiled } = coverageServer();
-    const po = await store.create(COVERAGE_TENANT, "PurchaseOrder", { po_number: "PO-1", state: "submitted" });
-    const poDeleted = await callOperation(compiled, "purchaseOrder.delete", { id: String(po["id"]) }, null);
-    expect(poDeleted.body["error"]).toBe("purchase_order_locked");
-    expect(String(poDeleted.body["detail"])).toMatch(/^a submitted purchase order cannot be deleted/);
-    const voided = await seedInvoice(store, { state: "void", total: 10 });
-    expect(String((await callOperation(compiled, "invoice.delete", { id: voided }, null)).body["detail"])).toMatch(
-      /^a void invoice cannot be deleted/,
+    const po = await store.create(COVERAGE_TENANT, "PurchaseOrder", {
+      po_number: "PO-1",
+      state: "submitted",
+    });
+    const poDeleted = await callOperation(
+      compiled,
+      "purchaseOrder.delete",
+      { id: String(po["id"]) },
+      null,
     );
+    expect(poDeleted.body["error"]).toBe("purchase_order_locked");
+    expect(String(poDeleted.body["detail"])).toMatch(
+      /^a submitted purchase order cannot be deleted/,
+    );
+    const voided = await seedInvoice(store, { state: "void", total: 10 });
+    expect(
+      String(
+        (await callOperation(compiled, "invoice.delete", { id: voided }, null)).body["detail"],
+      ),
+    ).toMatch(/^a void invoice cannot be deleted/);
   });
 });
 
@@ -1766,8 +2080,12 @@ describe("compileOperateServer — an unset lifecycle state is the initial state
     const { compiled } = statelessServer();
     const created = await callOperation(compiled, "claim.create", {}, { title: "t" });
     const id = String(created.body["id"]);
-    expect((await callOperation(compiled, "claim.update", { id }, { state: "draft" })).status).toBe(200);
-    expect((await callOperation(compiled, "claim.update", { id }, { state: "approved" })).status).toBe(422);
+    expect((await callOperation(compiled, "claim.update", { id }, { state: "draft" })).status).toBe(
+      200,
+    );
+    expect(
+      (await callOperation(compiled, "claim.update", { id }, { state: "approved" })).status,
+    ).toBe(422);
   });
 
   it("admits an ordinary edit of a record stored with no state", async () => {
@@ -1787,7 +2105,9 @@ describe("the withholding stamp is wired exactly where the document declares the
   const withoutField = (entity: string): Manifest => ({
     ...CORE,
     entities: (CORE.entities ?? []).map((e) =>
-      e.name === entity ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") } : e,
+      e.name === entity
+        ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") }
+        : e,
     ),
   });
   const stamped = (m: Manifest): readonly string[] =>
@@ -1852,12 +2172,18 @@ async function remittanceServer(
   });
   const accounts = {} as Record<RemitRole, string>;
   for (const role of Object.keys(REMIT_CODES) as RemitRole[]) {
-    const a = await store.create(COVERAGE_TENANT, "LedgerAccount", { account_code: REMIT_CODES[role], name: role });
+    const a = await store.create(COVERAGE_TENANT, "LedgerAccount", {
+      account_code: REMIT_CODES[role],
+      name: role,
+    });
     accounts[role] = String(a["id"]);
   }
   await store.create(COVERAGE_TENANT, "TaxJurisdiction", { id: JURISDICTION, name: "Home" });
   // The tax the books already hold: 1000 of output tax and 300 of input tax, 200 withheld.
-  const seed = await store.create(COVERAGE_TENANT, "JournalEntry", { entry_number: "SEED-1", state: "posted" });
+  const seed = await store.create(COVERAGE_TENANT, "JournalEntry", {
+    entry_number: "SEED-1",
+    state: "posted",
+  });
   const seedLine = (account: string, debit: number, credit: number) =>
     store.create(COVERAGE_TENANT, "JournalLine", {
       journal_entry_id: String(seed["id"]),
@@ -1874,7 +2200,10 @@ async function remittanceServer(
   return { store, settingsStore, compiled, accounts };
 }
 
-async function seedReturn(store: InMemoryEntityStore, overrides: EntityRecord = {}): Promise<string> {
+async function seedReturn(
+  store: InMemoryEntityStore,
+  overrides: EntityRecord = {},
+): Promise<string> {
   const tr = await store.create(COVERAGE_TENANT, "TaxReturn", {
     return_number: "TR-1",
     state: "filed",
@@ -1893,7 +2222,14 @@ async function seedReturn(store: InMemoryEntityStore, overrides: EntityRecord = 
 }
 
 async function all(store: InMemoryEntityStore, entity: string): Promise<readonly EntityRecord[]> {
-  return (await store.listPage(COVERAGE_TENANT, entity, { limit: 500, cursor: null, sort: [], filters: [] })).records;
+  return (
+    await store.listPage(COVERAGE_TENANT, entity, {
+      limit: 500,
+      cursor: null,
+      sort: [],
+      filters: [],
+    })
+  ).records;
 }
 
 async function remittanceEntries(store: InMemoryEntityStore): Promise<readonly EntityRecord[]> {
@@ -1922,7 +2258,11 @@ async function legsOf(
 describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => {
   it("is wired for erp-core, whose TaxReturn carries every field and stamp the posting needs", () => {
     const wiring = taxRemittanceWiring(buildErpCorePack());
-    expect(wiring).toEqual({ entity: "TaxReturn", stateField: "state", reverseTransition: "reverse_payment" });
+    expect(wiring).toEqual({
+      entity: "TaxReturn",
+      stateField: "state",
+      reverseTransition: "reverse_payment",
+    });
     // `reverse_payment` undoes a recorded fact rather than committing the business to one, so it is
     // not approve-class: the person who marked the return paid in error may be the one who undoes it.
     expect(isApproveClassTransition("TaxReturn", "reverse_payment")).toBe(false);
@@ -1952,13 +2292,20 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     // JournalEntry declares no currency: a header key the manifest does not declare is kept by the
     // document store and dropped by the column store, so it would differ between them.
     const declared = new Set(
-      resolvedFields((buildErpCorePack().entities ?? []).find((e) => e.name === "JournalEntry")!, []).map((f) => f.name),
+      resolvedFields(
+        (buildErpCorePack().entities ?? []).find((e) => e.name === "JournalEntry")!,
+        [],
+      ).map((f) => f.name),
     );
     for (const key of Object.keys(entry)) {
       if (key === "id") continue;
       expect(declared.has(key), `JournalEntry.${key} is declared`).toBe(true);
     }
-    expect(await legsOf(store, String(entry["id"]), accounts)).toEqual(["output Dr 1000", "input Cr 300", "cash Cr 700"]);
+    expect(await legsOf(store, String(entry["id"]), accounts)).toEqual([
+      "output Dr 1000",
+      "input Cr 300",
+      "cash Cr 700",
+    ]);
     const after = await store.get(COVERAGE_TENANT, "TaxReturn", id);
     expect(after?.["state"]).toBe("paid");
     expect(typeof after?.["remitted_at"]).toBe("string");
@@ -1970,18 +2317,38 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     const { store, compiled } = await remittanceServer({ mode: "on_mark_paid" });
     const id = await seedReturn(store);
     expect((await callOperation(compiled, "taxReturn.mark_paid", { id }, null)).status).toBe(200);
-    expect((await remittanceEntries(store)).map((e) => e["entry_number"])).toEqual(["TR-1-REMIT-1"]);
+    expect((await remittanceEntries(store)).map((e) => e["entry_number"])).toEqual([
+      "TR-1-REMIT-1",
+    ]);
     for (const n of ["TR-1-REMIT-2", "TR-1-REMIT-1-REV"]) {
-      const r = await callOperation(compiled, "journalEntry.create", {}, { entry_number: n, entry_date: "2026-04-01" });
+      const r = await callOperation(
+        compiled,
+        "journalEntry.create",
+        {},
+        { entry_number: n, entry_date: "2026-04-01" },
+      );
       expect([r.status, r.body["error"]]).toEqual([422, "entry_number_reserved"]);
     }
-    const manual = await callOperation(compiled, "journalEntry.create", {}, { entry_number: "JE-1", entry_date: "2026-04-01" });
+    const manual = await callOperation(
+      compiled,
+      "journalEntry.create",
+      {},
+      { entry_number: "JE-1", entry_date: "2026-04-01" },
+    );
     expect(manual.status).toBe(201);
-    const renamed = await callOperation(compiled, "journalEntry.update", { id: String(manual.body["id"]) }, { entry_number: "TR-1-REMIT-9" });
+    const renamed = await callOperation(
+      compiled,
+      "journalEntry.update",
+      { id: String(manual.body["id"]) },
+      { entry_number: "TR-1-REMIT-9" },
+    );
     // On erp-core the number is sequence-allocated, so renumbering is already refused by the write
     // surface; the guard's update arm is for a manifest whose entry number a caller may write.
     expect([renamed.status, renamed.body["error"]]).toEqual([422, "field_server_owned"]);
-    expect((await remittanceEntries(store)).map((e) => e["entry_number"]).sort()).toEqual(["JE-1", "TR-1-REMIT-1"]);
+    expect((await remittanceEntries(store)).map((e) => e["entry_number"]).sort()).toEqual([
+      "JE-1",
+      "TR-1-REMIT-1",
+    ]);
   });
 
   it.each([
@@ -1995,7 +2362,11 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
       { output_tax: 100, input_tax: 300, net_payable: -200, credit_disposition: "carried_forward" },
       ["output Dr 100", "input Cr 100"],
     ],
-    ["a sales-tax return", { return_type: "sales_tax", output_tax: 500, input_tax: 0, net_payable: 500 }, ["output Dr 500", "cash Cr 500"]],
+    [
+      "a sales-tax return",
+      { return_type: "sales_tax", output_tax: 500, input_tax: 0, net_payable: 500 },
+      ["output Dr 500", "cash Cr 500"],
+    ],
     [
       "a withholding return",
       { return_type: "withholding", output_tax: 0, input_tax: 0, net_payable: 150 },
@@ -2019,7 +2390,9 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     expect(typeof paid?.["remitted_at"]).toBe("string");
     expect(paid?.["remittance_entry_number"] ?? null).toBeNull();
     expect(paid?.["remittance_count"]).toBeUndefined();
-    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(200);
+    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(
+      200,
+    );
     expect(await remittanceEntries(store)).toEqual([]);
     // A cleared stamp reads back absent: a null field is absent on every store (ADR-0443).
     expect((await store.get(COVERAGE_TENANT, "TaxReturn", id))?.["remitted_at"] ?? null).toBeNull();
@@ -2029,8 +2402,12 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     const { store, compiled, accounts } = await remittanceServer({ mode: "on_mark_paid" });
     const id = await seedReturn(store);
     expect((await callOperation(compiled, "taxReturn.mark_paid", { id }, null)).status).toBe(200);
-    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(200);
-    const byNumber = new Map((await remittanceEntries(store)).map((e) => [String(e["entry_number"]), e]));
+    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(
+      200,
+    );
+    const byNumber = new Map(
+      (await remittanceEntries(store)).map((e) => [String(e["entry_number"]), e]),
+    );
     expect([...byNumber.keys()].sort()).toEqual(["TR-1-REMIT-1", "TR-1-REMIT-1-REV"]);
     expect(byNumber.get("TR-1-REMIT-1")?.["state"]).toBe("reversed");
     expect(await legsOf(store, String(byNumber.get("TR-1-REMIT-1-REV")!["id"]), accounts)).toEqual([
@@ -2063,12 +2440,19 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     for (const op of ["mark_paid", "reverse_payment", "amend"]) {
       expect((await callOperation(compiled, `taxReturn.${op}`, { id }, null)).status, op).toBe(200);
     }
-    const nil = await callOperation(compiled, "taxReturn.update", { id }, { output_tax: 0, input_tax: 0, net_payable: 0 });
+    const nil = await callOperation(
+      compiled,
+      "taxReturn.update",
+      { id },
+      { output_tax: 0, input_tax: 0, net_payable: 0 },
+    );
     expect(nil.status).toBe(200);
     for (const op of ["refile", "mark_paid"]) {
       expect((await callOperation(compiled, `taxReturn.${op}`, { id }, null)).status, op).toBe(200);
     }
-    expect((await store.get(COVERAGE_TENANT, "TaxReturn", id))?.["remittance_entry_number"] ?? null).toBeNull();
+    expect(
+      (await store.get(COVERAGE_TENANT, "TaxReturn", id))?.["remittance_entry_number"] ?? null,
+    ).toBeNull();
     const reversed = await callOperation(compiled, "taxReturn.reverse_payment", { id }, null);
     expect(reversed.status).toBe(200);
     expect((await store.get(COVERAGE_TENANT, "TaxReturn", id))?.["state"]).toBe("filed");
@@ -2081,7 +2465,10 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
       expect((await callOperation(compiled, `taxReturn.${op}`, { id }, null)).status, op).toBe(200);
     }
     const settings = await settingsStore.get(COVERAGE_TENANT);
-    await settingsStore.put(COVERAGE_TENANT, { ...settings, finance: { ...settings.finance, taxRemittancePosting: "manual_journal" } });
+    await settingsStore.put(COVERAGE_TENANT, {
+      ...settings,
+      finance: { ...settings.finance, taxRemittancePosting: "manual_journal" },
+    });
     expect((await callOperation(compiled, "taxReturn.mark_paid", { id }, null)).status).toBe(200);
     const reversed = await callOperation(compiled, "taxReturn.reverse_payment", { id }, null);
     expect(reversed.status).toBe(200);
@@ -2100,8 +2487,13 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     expect(await remittanceEntries(store)).toEqual([]);
     // The named remedy works: in manual_journal mode the return reverses.
     const settings = await settingsStore.get(COVERAGE_TENANT);
-    await settingsStore.put(COVERAGE_TENANT, { ...settings, finance: { ...settings.finance, taxRemittancePosting: "manual_journal" } });
-    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(200);
+    await settingsStore.put(COVERAGE_TENANT, {
+      ...settings,
+      finance: { ...settings.finance, taxRemittancePosting: "manual_journal" },
+    });
+    expect((await callOperation(compiled, "taxReturn.reverse_payment", { id }, null)).status).toBe(
+      200,
+    );
   });
 
   it("refuses reversing a remittance's reversal, which would re-apply it with the return reading filed", async () => {
@@ -2110,8 +2502,15 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     for (const op of ["mark_paid", "reverse_payment"]) {
       expect((await callOperation(compiled, `taxReturn.${op}`, { id }, null)).status, op).toBe(200);
     }
-    const rev = (await remittanceEntries(store)).find((e) => e["entry_number"] === "TR-1-REMIT-1-REV")!;
-    const refused = await callOperation(compiled, "journalEntry.reverse", { id: String(rev["id"]) }, null);
+    const rev = (await remittanceEntries(store)).find(
+      (e) => e["entry_number"] === "TR-1-REMIT-1-REV",
+    )!;
+    const refused = await callOperation(
+      compiled,
+      "journalEntry.reverse",
+      { id: String(rev["id"]) },
+      null,
+    );
     expect(refused.status).toBe(409);
     expect(refused.body["error"]).toBe("tax_remittance_reinstate_via_return");
     expect((await remittanceEntries(store)).map((e) => e["entry_number"]).sort()).toEqual([
@@ -2119,8 +2518,14 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
       "TR-1-REMIT-1-REV",
     ]);
     // Control: a -REV entry whose prefix names no tax return is an ordinary reversal.
-    const other = await store.create(COVERAGE_TENANT, "JournalEntry", { entry_number: "TR-9-REMIT-1-REV", state: "posted" });
-    expect((await callOperation(compiled, "journalEntry.reverse", { id: String(other["id"]) }, null)).status).toBe(200);
+    const other = await store.create(COVERAGE_TENANT, "JournalEntry", {
+      entry_number: "TR-9-REMIT-1-REV",
+      state: "posted",
+    });
+    expect(
+      (await callOperation(compiled, "journalEntry.reverse", { id: String(other["id"]) }, null))
+        .status,
+    ).toBe(200);
   });
 
   it("refuses reverse_payment when the remittance entry was already reversed elsewhere", async () => {
@@ -2128,7 +2533,9 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     const id = await seedReturn(store);
     expect((await callOperation(compiled, "taxReturn.mark_paid", { id }, null)).status).toBe(200);
     const [entry] = await remittanceEntries(store);
-    await store.update(COVERAGE_TENANT, "JournalEntry", String(entry!["id"]), { state: "reversed" });
+    await store.update(COVERAGE_TENANT, "JournalEntry", String(entry!["id"]), {
+      state: "reversed",
+    });
     const r = await callOperation(compiled, "taxReturn.reverse_payment", { id }, null);
     expect(r.status).toBe(409);
     expect(r.body["error"]).toBe("tax_remittance_already_reversed");
@@ -2162,7 +2569,10 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
   });
 
   it("refuses a return whose declaration cannot post when it is filed, but only in on_mark_paid mode", async () => {
-    for (const [mode, status] of [["on_mark_paid", 422], ["manual_journal", 200]] as const) {
+    for (const [mode, status] of [
+      ["on_mark_paid", 422],
+      ["manual_journal", 200],
+    ] as const) {
       const { store, compiled } = await remittanceServer({ mode });
       const id = await seedReturn(store, { state: "ready", net_payable: 650 });
       const r = await callOperation(compiled, "taxReturn.file", { id }, null);
@@ -2174,10 +2584,34 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
   it.each<[string, Parameters<typeof remittanceServer>[0], EntityRecord, string, number]>([
     ["figures that disagree", {}, { net_payable: 650 }, "tax_return_figures_disagree", 422],
     ["no functional currency", { defaults: {} }, {}, "functional_currency_undeclared", 409],
-    ["a foreign-currency return", {}, { currency: "EUR" }, "tax_return_currency_not_functional", 409],
-    ["an unset cash account", { finance: { cashAccountCode: "" } }, {}, "tax_remittance_account_unresolved", 409],
-    ["tax routed by jurisdiction", { finance: { taxAccountsByJurisdiction: { home: "2201" } } }, {}, "tax_remittance_routing_unsupported", 409],
-    ["more output tax than the books hold", {}, { output_tax: 2000, net_payable: 1700 }, "tax_remittance_exceeds_ledger", 409],
+    [
+      "a foreign-currency return",
+      {},
+      { currency: "EUR" },
+      "tax_return_currency_not_functional",
+      409,
+    ],
+    [
+      "an unset cash account",
+      { finance: { cashAccountCode: "" } },
+      {},
+      "tax_remittance_account_unresolved",
+      409,
+    ],
+    [
+      "tax routed by jurisdiction",
+      { finance: { taxAccountsByJurisdiction: { home: "2201" } } },
+      {},
+      "tax_remittance_routing_unsupported",
+      409,
+    ],
+    [
+      "more output tax than the books hold",
+      {},
+      { output_tax: 2000, net_payable: 1700 },
+      "tax_remittance_exceeds_ledger",
+      409,
+    ],
   ])("refuses %s and writes nothing", async (_name, server, figures, code, status) => {
     const { store, compiled } = await remittanceServer({ mode: "on_mark_paid", ...server });
     const id = await seedReturn(store, figures);
@@ -2191,7 +2625,10 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
   });
 
   it("names the setting an unresolved account comes from, and nothing the record carries", async () => {
-    const { store, compiled } = await remittanceServer({ mode: "on_mark_paid", finance: { cashAccountCode: "9999" } });
+    const { store, compiled } = await remittanceServer({
+      mode: "on_mark_paid",
+      finance: { cashAccountCode: "9999" },
+    });
     const id = await seedReturn(store);
     const r = await callOperation(compiled, "taxReturn.mark_paid", { id }, null);
     expect(r.body["detail"]).toBe(
@@ -2201,7 +2638,11 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
 
   it("refuses when a tax code routes tax to an account of its own", async () => {
     const { store, compiled } = await remittanceServer({ mode: "on_mark_paid" });
-    await store.create(COVERAGE_TENANT, "TaxCode", { code: "VAT20", kind: "standard", gl_account_code: "2299" });
+    await store.create(COVERAGE_TENANT, "TaxCode", {
+      code: "VAT20",
+      kind: "standard",
+      gl_account_code: "2299",
+    });
     const id = await seedReturn(store);
     const r = await callOperation(compiled, "taxReturn.mark_paid", { id }, null);
     expect(r.status).toBe(409);
@@ -2211,19 +2652,35 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
 
   it("refuses a second return of the same type and jurisdiction whose period overlaps a paid one", async () => {
     const { store, compiled } = await remittanceServer({ mode: "on_mark_paid" });
-    await seedReturn(store, { return_number: "TR-0", state: "paid", period_start: "2026-03-01", period_end: "2026-05-31" });
+    await seedReturn(store, {
+      return_number: "TR-0",
+      state: "paid",
+      period_start: "2026-03-01",
+      period_end: "2026-05-31",
+    });
     const id = await seedReturn(store);
     const r = await callOperation(compiled, "taxReturn.mark_paid", { id }, null);
     expect(r.status).toBe(409);
     expect(r.body["error"]).toBe("tax_return_period_overlaps");
     // A return of another type holds its own period, so the same months are not an overlap.
-    const other = await seedReturn(store, { return_number: "TR-2", return_type: "withholding", output_tax: 0, input_tax: 0, net_payable: 10 });
-    expect((await callOperation(compiled, "taxReturn.mark_paid", { id: other }, null)).status).toBe(200);
+    const other = await seedReturn(store, {
+      return_number: "TR-2",
+      return_type: "withholding",
+      output_tax: 0,
+      input_tax: 0,
+      net_payable: 10,
+    });
+    expect((await callOperation(compiled, "taxReturn.mark_paid", { id: other }, null)).status).toBe(
+      200,
+    );
   });
 
   it("refuses when a journal entry already carries the next remittance number", async () => {
     const { store, compiled } = await remittanceServer({ mode: "on_mark_paid" });
-    await store.create(COVERAGE_TENANT, "JournalEntry", { entry_number: "TR-1-REMIT-1", state: "posted" });
+    await store.create(COVERAGE_TENANT, "JournalEntry", {
+      entry_number: "TR-1-REMIT-1",
+      state: "posted",
+    });
     const id = await seedReturn(store);
     const r = await callOperation(compiled, "taxReturn.mark_paid", { id }, null);
     expect(r.status).toBe(409);
@@ -2235,7 +2692,9 @@ describe("compileOperateServer — a tax return's remittance (ADR-0467)", () => 
     const manifest: Manifest = {
       ...core,
       entities: (core.entities ?? []).map((e) =>
-        e.name === "TaxReturn" ? { ...e, fields: e.fields.filter((f) => f.name !== "remitted_at") } : e,
+        e.name === "TaxReturn"
+          ? { ...e, fields: e.fields.filter((f) => f.name !== "remitted_at") }
+          : e,
       ),
     };
     expect(taxRemittanceWiring(manifest)).toBeNull();
@@ -2260,7 +2719,8 @@ describe("compileOperateServer — a fiscal period's close time (ADR-0480, ADR-0
       is_adjustment: false,
     });
     const id = String(p["id"]);
-    const closedAt = async () => (await store.get(COVERAGE_TENANT, "FiscalPeriod", id))?.["closed_at"] ?? null;
+    const closedAt = async () =>
+      (await store.get(COVERAGE_TENANT, "FiscalPeriod", id))?.["closed_at"] ?? null;
     expect((await callOperation(compiled, "fiscalPeriod.close", { id }, null)).status).toBe(200);
     const stamped = await closedAt();
     expect(typeof stamped).toBe("string");
@@ -2270,7 +2730,12 @@ describe("compileOperateServer — a fiscal period's close time (ADR-0480, ADR-0
     const again = await closedAt();
     expect((await callOperation(compiled, "fiscalPeriod.lock", { id }, null)).status).toBe(200);
     expect(await closedAt()).toBe(again);
-    const forged = await callOperation(compiled, "fiscalPeriod.update", { id }, { closed_at: "2020-01-01T00:00:00.000Z" });
+    const forged = await callOperation(
+      compiled,
+      "fiscalPeriod.update",
+      { id },
+      { closed_at: "2020-01-01T00:00:00.000Z" },
+    );
     expect([forged.status, forged.body["error"]]).toEqual([422, "field_server_owned"]);
   });
 });
@@ -2290,11 +2755,20 @@ describe("the pre-ADR-0546 collection spellings are still served (ADR-0546)", ()
     expect(paths("currency.list")).toEqual(["v1/currencies", "v1/currencys"]);
     expect(paths("journalEntry.read")).toEqual(["v1/journal-entries/{}", "v1/journal-entrys/{}"]);
     expect(paths("opportunity.update")).toEqual(["v1/opportunities/{}", "v1/opportunitys/{}"]);
-    expect(paths("billOfMaterials.list")).toEqual(["v1/bill-of-materialss", "v1/bills-of-materials"]);
+    expect(paths("billOfMaterials.list")).toEqual([
+      "v1/bill-of-materialss",
+      "v1/bills-of-materials",
+    ]);
     expect(paths("invoice.list")).toEqual(["v1/invoices"]);
     // Every alias is one registry entry with the canonical route's operation; the redaction index,
     // the gates and the handler are keyed on that operation, so the alias reaches the same handler.
-    expect(compiled.routes.lookup({ method: "GET", path: "/v1/currencys", apiVersion: "v1" })?.route.operationId).toBe("currency.list");
-    expect(compiled.routes.lookup({ method: "GET", path: "/v1/currencies", apiVersion: "v1" })?.route.operationId).toBe("currency.list");
+    expect(
+      compiled.routes.lookup({ method: "GET", path: "/v1/currencys", apiVersion: "v1" })?.route
+        .operationId,
+    ).toBe("currency.list");
+    expect(
+      compiled.routes.lookup({ method: "GET", path: "/v1/currencies", apiVersion: "v1" })?.route
+        .operationId,
+    ).toBe("currency.list");
   });
 });

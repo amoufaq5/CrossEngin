@@ -1,4 +1,8 @@
-import { unreadableDetail, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  unreadableDetail,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import type { IncidentRecord } from "@crossengin/incident-response";
 import { ZodError } from "zod";
 import {
@@ -25,11 +29,7 @@ import {
 // Re-exported, not redefined: this module owned both until `appendPagedNote` needed them too, and
 // the store cannot import from here without a cycle (ADR-0328). Every existing importer keeps
 // working.
-import {
-  IncidentTimelineRewriteError,
-  assertAppendOnly,
-  type StoredIncident,
-} from "./records.js";
+import { IncidentTimelineRewriteError, assertAppendOnly, type StoredIncident } from "./records.js";
 
 export { IncidentTimelineRewriteError };
 
@@ -211,7 +211,9 @@ export class PersistentIncidentEngine {
     expectedRevision: number,
     input: AttachPostmortemInput,
   ): Promise<StoredIncident> {
-    return this.apply(incidentId, expectedRevision, (r) => this.executor.attachPostmortem(r, input));
+    return this.apply(incidentId, expectedRevision, (r) =>
+      this.executor.attachPostmortem(r, input),
+    );
   }
 
   /**
@@ -251,4 +253,3 @@ export class PersistentIncidentEngine {
     return this.store.listOpen(onUnreadable, limit);
   }
 }
-

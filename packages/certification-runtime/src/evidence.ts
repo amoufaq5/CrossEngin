@@ -322,8 +322,7 @@ export function evidenceFromDrReadiness(
   if (c.overdueDrills) components.push(`overdue drills: ${c.overdueDrills.toString()}`);
   if (c.staleRunbooks) components.push(`stale runbooks: ${c.staleRunbooks.toString()}`);
   if (c.expiredBackups) components.push(`expired backups: ${c.expiredBackups.toString()}`);
-  if (c.unverifiedBackups)
-    components.push(`unverified backups: ${c.unverifiedBackups.toString()}`);
+  if (c.unverifiedBackups) components.push(`unverified backups: ${c.unverifiedBackups.toString()}`);
   if (c.replicationViolations)
     components.push(`replication violations: ${c.replicationViolations.toString()}`);
   if (c.failoverBreaches)
@@ -456,9 +455,7 @@ export function evidenceFromForensicChain(
   const findings: string[] = [];
   if (!result.valid) {
     const at = result.brokenAt === null ? "?" : result.brokenAt.toString();
-    findings.push(
-      `chain broken at sequence ${at}${result.reason ? `: ${result.reason}` : ""}`,
-    );
+    findings.push(`chain broken at sequence ${at}${result.reason ? `: ${result.reason}` : ""}`);
   }
   return ControlEvidenceSchema.parse({
     controlId,

@@ -46,7 +46,11 @@ export function numericNarrowerThanPlanned(live: string, want: string): boolean 
 }
 
 /** The statement that widens one column. */
-export function numericWideningSql(qualifiedTable: string, column: string, wantType: string): string {
+export function numericWideningSql(
+  qualifiedTable: string,
+  column: string,
+  wantType: string,
+): string {
   return `ALTER TABLE ${qualifiedTable} ALTER COLUMN ${quoteIdent(column)} TYPE ${wantType};`;
 }
 
@@ -57,7 +61,10 @@ export function numericWideningSql(qualifiedTable: string, column: string, wantT
  * applies.
  */
 export class NumericColumnsNarrowerThanPlanned extends Error {
-  constructor(readonly columns: readonly string[], readonly statements: readonly string[]) {
+  constructor(
+    readonly columns: readonly string[],
+    readonly statements: readonly string[],
+  ) {
     super(
       `${columns.length.toString()} money column(s) hold fewer decimal places than the manifest declares, ` +
         `so a three-decimal amount (a fils of KWD, BHD, OMR, JOD) would be rounded on write: ` +

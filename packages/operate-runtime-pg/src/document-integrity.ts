@@ -110,10 +110,15 @@ export interface DocumentIntegrityOptions {
    * it keeps the answer a 409 naming the field rather than a 500 naming nothing. This store's own
    * declarations win where both name one index.
    */
-  readonly attributeIndexes?: ReadonlyMap<string, { readonly entity: string; readonly field: string }>;
+  readonly attributeIndexes?: ReadonlyMap<
+    string,
+    { readonly entity: string; readonly field: string }
+  >;
 }
 
-function scopeOf(unique: boolean | { readonly scope: readonly string[] } | undefined): readonly string[] | null {
+function scopeOf(
+  unique: boolean | { readonly scope: readonly string[] } | undefined,
+): readonly string[] | null {
   if (unique === undefined || unique === false) return null;
   return unique === true ? [] : unique.scope;
 }
@@ -123,8 +128,14 @@ function scopeOf(unique: boolean | { readonly scope: readonly string[] } | undef
  * name one index and `IF NOT EXISTS` makes the second a no-op. A hash rather than the names
  * because an entity and a field can each be 63 characters and the identifier limit is 63 in all.
  */
-export function documentUniqueIndexName(entity: string, field: string, scope: readonly string[]): string {
-  const digest = createHash("sha256").update(JSON.stringify([entity, field, scope])).digest("hex");
+export function documentUniqueIndexName(
+  entity: string,
+  field: string,
+  scope: readonly string[],
+): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([entity, field, scope]))
+    .digest("hex");
   return `${DOCUMENT_RUNTIME_INDEX_PREFIX}uq_${digest.slice(0, 16)}`;
 }
 
@@ -154,12 +165,14 @@ export function planDocumentIntegrity(
   const from = new Map<string, DocumentReferenceEdge[]>();
   const to = new Map<string, DocumentReferenceEdge[]>();
   for (const entity of entities) {
-    if (!ENTITY_RE.test(entity.name)) throw new Error(`entity name cannot be indexed: ${JSON.stringify(entity.name)}`);
+    if (!ENTITY_RE.test(entity.name))
+      throw new Error(`entity name cannot be indexed: ${JSON.stringify(entity.name)}`);
     for (const field of resolvedFields(entity, traits)) {
       const scope = scopeOf(field.unique);
       if (scope !== null) {
         for (const f of [...scope, field.name]) {
-          if (!FIELD_RE.test(f)) throw new Error(`field name cannot be indexed: ${JSON.stringify(f)}`);
+          if (!FIELD_RE.test(f))
+            throw new Error(`field name cannot be indexed: ${JSON.stringify(f)}`);
         }
         const name = documentUniqueIndexName(entity.name, field.name, scope);
         const cols = ["tenant_id", ...scope.map(jsonText), jsonText(field.name)].join(", ");
@@ -172,7 +185,8 @@ export function planDocumentIntegrity(
         });
       }
       if (field.type.kind === "reference" && known.has(field.type.target)) {
-        if (!FIELD_RE.test(field.name)) throw new Error(`field name cannot be queried: ${JSON.stringify(field.name)}`);
+        if (!FIELD_RE.test(field.name))
+          throw new Error(`field name cannot be queried: ${JSON.stringify(field.name)}`);
         const edge: DocumentReferenceEdge = {
           entity: entity.name,
           field: field.name,
@@ -195,7 +209,8 @@ export function planDocumentIntegrity(
     referencesFrom: from,
     referencesTo: to,
     enforceReferences: opts.enforceReferences ?? true,
-    lockedUnique: byLock === undefined ? [] : uniqueIndexes.filter((i) => !byLock.indexed.has(i.name)),
+    lockedUnique:
+      byLock === undefined ? [] : uniqueIndexes.filter((i) => !byLock.indexed.has(i.name)),
   };
 }
 
@@ -247,11 +262,14 @@ const LIVE_RUNTIME_INDEXES_SQL = `SELECT i.relname AS name, (x.indisvalid AND x.
        JOIN pg_namespace n ON n.oid = t.relnamespace
       WHERE n.nspname = $1 AND t.relname = 'operate_entity_records' AND starts_with(i.relname, $2)`;
 
-async function readLiveRuntimeIndexes(conn: PgConnection, schema: string): Promise<ReadonlyMap<string, boolean>> {
-  const live = await conn.query<{ readonly name: string; readonly valid: boolean }>(LIVE_RUNTIME_INDEXES_SQL, [
-    schema,
-    DOCUMENT_RUNTIME_INDEX_PREFIX,
-  ]);
+async function readLiveRuntimeIndexes(
+  conn: PgConnection,
+  schema: string,
+): Promise<ReadonlyMap<string, boolean>> {
+  const live = await conn.query<{ readonly name: string; readonly valid: boolean }>(
+    LIVE_RUNTIME_INDEXES_SQL,
+    [schema, DOCUMENT_RUNTIME_INDEX_PREFIX],
+  );
   return new Map(live.rows.map((r) => [r.name, r.valid] as const));
 }
 
@@ -303,9 +321,13 @@ export async function ensureDocumentUniqueIndexes(
 ): Promise<DocumentIndexEnsureReport> {
   const lockTimeoutMs = opts.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
   const lockRetries = opts.lockRetries ?? DEFAULT_LOCK_RETRIES;
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep =
+    opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const before = await readLiveRuntimeIndexes(conn, schema);
-  const results: (DocumentUniqueIndexResult | { readonly index: DocumentUniqueIndex; readonly built: true })[] = [];
+  const results: (
+    | DocumentUniqueIndexResult
+    | { readonly index: DocumentUniqueIndex; readonly built: true }
+  )[] = [];
   for (const index of plan.uniqueIndexes) {
     const present = before.get(index.name);
     if (present === true) {
@@ -316,7 +338,8 @@ export async function ensureDocumentUniqueIndexes(
       results.push({
         index,
         outcome: "invalid_index",
-        detail: "an index of this name exists and Postgres reports it invalid, so it enforces nothing",
+        detail:
+          "an index of this name exists and Postgres reports it invalid, so it enforces nothing",
       });
       continue;
     }
@@ -381,7 +404,10 @@ export async function ensureDocumentUniqueIndexes(
 }
 
 /** Re-throws a `23505` from one of the plan's indexes as a `UniqueViolation`; anything else untouched. */
-export function rethrowDocumentUniqueViolation(plan: DocumentIntegrityPlan | null, err: unknown): never {
+export function rethrowDocumentUniqueViolation(
+  plan: DocumentIntegrityPlan | null,
+  err: unknown,
+): never {
   if (plan !== null && (err as { readonly code?: unknown }).code === PG_UNIQUE_VIOLATION) {
     const constraint = (err as { readonly constraint?: unknown }).constraint;
     const owner = typeof constraint === "string" ? plan.uniqueByIndex.get(constraint) : undefined;
@@ -397,7 +423,8 @@ export function rethrowDocumentUniqueViolation(plan: DocumentIntegrityPlan | nul
  * forensic chain's appends use, so a collision can only serialise two unique writers more than
  * needed, never one of them against a chain append. Exported so a test pins the spelling.
  */
-export const UNIQUE_KEY_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))";
+export const UNIQUE_KEY_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))";
 
 /** Canonical JSON for "did this write change the key": a different JSON value is checked again. */
 function sameKeyValue(a: unknown, b: unknown): boolean {
@@ -459,7 +486,10 @@ export async function enforceLockedUnique(
   const keys = declared
     .map((d) => ({ d, values: [...d.scope, d.field].map((f) => text.get(f) ?? null) }))
     .filter((k) => k.values.every((v) => v !== null))
-    .map((k) => ({ ...k, lockKey: JSON.stringify([tenantId, entity, k.d.field, k.d.scope, k.values]) }))
+    .map((k) => ({
+      ...k,
+      lockKey: JSON.stringify([tenantId, entity, k.d.field, k.d.scope, k.values]),
+    }))
     .sort((a, b) => (a.lockKey < b.lockKey ? -1 : a.lockKey > b.lockKey ? 1 : 0));
   for (const k of keys) await tx.query(UNIQUE_KEY_LOCK_SQL, [k.lockKey]);
   for (const k of keys) {
@@ -596,7 +626,8 @@ export async function removeWithReferences(
         LIMIT 1`,
       [tenantId, edge.entity, target.id, exclude],
     );
-    if (blocking.rows.length > 0) throw new ReferencedRecordInUse(target.entity, edge.entity, edge.field);
+    if (blocking.rows.length > 0)
+      throw new ReferencedRecordInUse(target.entity, edge.entity, edge.field);
   }
 
   for (const { ref, field } of nullings) {

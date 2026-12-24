@@ -1,4 +1,8 @@
-import type { ImportAssistAnswer, ImportAssistRequest, ImportMappingAssist } from "@crossengin/operate-runtime";
+import type {
+  ImportAssistAnswer,
+  ImportAssistRequest,
+  ImportMappingAssist,
+} from "@crossengin/operate-runtime";
 
 import { aiAssistRefusalOutput, type AiActionRecorder, type AiAssist } from "./ai-assist.js";
 
@@ -14,7 +18,10 @@ export const IMPORT_MAPPING_MAX_RESPONSE_CHARS = 16_000;
  * `ai_action_unrecorded`). The record carries the provider, the model, the outcome and the cost,
  * never the prompt or the answer.
  */
-export function buildImportMappingAssist(assist: AiAssist, record: AiActionRecorder): ImportMappingAssist {
+export function buildImportMappingAssist(
+  assist: AiAssist,
+  record: AiActionRecorder,
+): ImportMappingAssist {
   return {
     mayReceiveClassifiedValues: assist.mayReceiveClassifiedValues,
     async ask(request: ImportAssistRequest): Promise<ImportAssistAnswer> {
@@ -46,7 +53,8 @@ export function buildImportMappingAssist(assist: AiAssist, record: AiActionRecor
             status: 503,
             body: {
               error: "ai_action_unrecorded",
-              detail: "the mapping suggestion could not be recorded in the audit trail, so it was not served",
+              detail:
+                "the mapping suggestion could not be recorded in the audit trail, so it was not served",
             },
           },
         };

@@ -87,7 +87,13 @@ export function FieldInput({
 
   if (field.input === "select") {
     return (
-      <select className={INPUT_CLASS} value={String(value ?? "")} disabled={ro} {...a11y} onChange={(e) => onChange(e.target.value)}>
+      <select
+        className={INPUT_CLASS}
+        value={String(value ?? "")}
+        disabled={ro}
+        {...a11y}
+        onChange={(e) => onChange(e.target.value)}
+      >
         {!field.required && <option value="">—</option>}
         {(field.enumValues ?? []).map((opt) => (
           <option key={opt} value={opt}>
@@ -120,13 +126,18 @@ export function FieldInput({
           : field.input === "time"
             ? "time"
             : field.input === "email"
-            ? "email"
-            : "text";
+              ? "email"
+              : "text";
 
   // A `number` input's implicit step is 1, which makes a legitimate `10.25` read as invalid. A
   // decimal field declares its scale, so the step is derived from the declaration, not guessed.
   // A time of day keeps its seconds, which the wire carries; a `time` input's implicit step drops them.
-  const step = field.input === "time" ? "1" : field.decimal === undefined ? undefined : stepForScale(field.decimal.scale);
+  const step =
+    field.input === "time"
+      ? "1"
+      : field.decimal === undefined
+        ? undefined
+        : stepForScale(field.decimal.scale);
 
   return (
     <input
@@ -136,7 +147,11 @@ export function FieldInput({
       disabled={ro}
       {...a11y}
       step={step}
-      placeholder={field.input === "reference" ? tr("common.targetId", { target: field.referenceTarget ?? "" }) : undefined}
+      placeholder={
+        field.input === "reference"
+          ? tr("common.targetId", { target: field.referenceTarget ?? "" })
+          : undefined
+      }
       onChange={(e) => onChange(e.target.value)}
     />
   );

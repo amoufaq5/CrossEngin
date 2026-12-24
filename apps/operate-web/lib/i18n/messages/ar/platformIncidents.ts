@@ -14,9 +14,11 @@ export const platformIncidents: TranslationOf<typeof en> = {
   "platformIncidents.declareIncident": "إعلان حادثة",
   "platformIncidents.declareIncident2": "إعلان حادثة",
   "platformIncidents.declaring": "جارٍ الإعلان…",
-  "platformIncidents.incidentRecordSCouldNot": "تعذّرت قراءة {length} من سجلات الحوادث: {v0}. كل منها صف عُدّل إلى حالة يمنعها عقد الحادثة.",
+  "platformIncidents.incidentRecordSCouldNot":
+    "تعذّرت قراءة {length} من سجلات الحوادث: {v0}. كل منها صف عُدّل إلى حالة يمنعها عقد الحادثة.",
   "platformIncidents.noId": "(بلا معرّف)",
   "platformIncidents.noIncidentsMatch": "لا توجد حوادث مطابقة.",
   "platformIncidents.whatHappening": "ما الذي يحدث",
-  "platformIncidents.youRecordedItsDeclarerEscalator": "ستُسجَّل أنت معلنًا لها. يعلن نظام التصعيد حوادثه بنفسه، وهذا لحادثة لاحظها شخص.",
+  "platformIncidents.youRecordedItsDeclarerEscalator":
+    "ستُسجَّل أنت معلنًا لها. يعلن نظام التصعيد حوادثه بنفسه، وهذا لحادثة لاحظها شخص.",
 };

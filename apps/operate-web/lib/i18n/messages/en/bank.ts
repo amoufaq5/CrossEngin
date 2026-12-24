@@ -11,14 +11,16 @@ export const bank = {
   "bank.bankFeePostedBankCharges": "Bank fee {fee}, posted to bank charges",
   "bank.bill": "a bill",
   "bank.booked": "Booked",
-  "bank.cashMatchedHerePostsAccount": "Cash matched here posts to this account's own ledger account.",
+  "bank.cashMatchedHerePostsAccount":
+    "Cash matched here posts to this account's own ledger account.",
   "bank.cashMatchedHerePostsDefault": "Cash matched here posts to the default cash account.",
   "bank.choose": "Choose {v0}…",
   "bank.description": "Description",
   "bank.document": "Document {v0}",
   "bank.due": " · due {dueDate}",
   "bank.everyLineMatched": "Every line is matched.",
-  "bank.exportStatementFromYourBank": "Export a statement from your bank as CAMT.053, MT940 or CSV. A CSV needs a header row with a date column (YYYY-MM-DD) and an amount (money out negative), or credit and debit columns. Importing the same statement again adds nothing.",
+  "bank.exportStatementFromYourBank":
+    "Export a statement from your bank as CAMT.053, MT940 or CSV. A CSV needs a header row with a date column (YYYY-MM-DD) and an amount (money out negative), or credit and debit columns. Importing the same statement again adds nothing.",
   "bank.fee": ", fee {fee}",
   "bank.feeBankCharged": "Fee the bank charged",
   "bank.feeBankKept": "Fee the bank kept",
@@ -27,7 +29,8 @@ export const bank = {
   "bank.import": "Import {v0}",
   "bank.importedNewLineSWere": "Imported {v0} new line(s); {v1} were already here.{v2}",
   "bank.importStatement": "Import a statement",
-  "bank.importStatementsMatchThemInvoices": "Import statements and match them to invoices and bills",
+  "bank.importStatementsMatchThemInvoices":
+    "Import statements and match them to invoices and bills",
   "bank.invoice": "an invoice",
   "bank.leavesLine": " · leaves {v0} of the line",
   "bank.left": "{remaining} left",
@@ -38,7 +41,10 @@ export const bank = {
   "bank.lines": "Lines{v0}",
   "bank.lineSRead": "{length} line(s) read{v0}{v1}.",
   "bank.linesWere": "lines were",
-  "bank.linesWithinOne": { one: " (lines within {count} day of this one)", other: " (lines within {count} days of this one)" },
+  "bank.linesWithinOne": {
+    one: " (lines within {count} day of this one)",
+    other: " (lines within {count} days of this one)",
+  },
   "bank.lineWas": "line was",
   "bank.linksHere": " · links {wouldRecord} here",
   "bank.match": "To match",
@@ -53,17 +59,23 @@ export const bank = {
   "bank.namedLine": " · named in the line",
   "bank.noLines": "No lines.",
   "bank.noOpenHasAnythingLeft": "No open {v0} in {currency} has anything left to pay.",
-  "bank.noOpenOwesExactlyLeft": "No open {v0} owes exactly the {remaining} {currency} left on this line, and no split or fee explains it. Split it by hand below.",
-  "bank.notEveryCombinationLinesWas": "Not every combination of lines was searched; a spread not shown can be recorded by linking the payment to each line in turn.",
-  "bank.notEveryCombinationPaymentsWas": "Not every combination of payments was searched; a set not shown can be recorded by linking each payment in turn.",
+  "bank.noOpenOwesExactlyLeft":
+    "No open {v0} owes exactly the {remaining} {currency} left on this line, and no split or fee explains it. Split it by hand below.",
+  "bank.notEveryCombinationLinesWas":
+    "Not every combination of lines was searched; a spread not shown can be recorded by linking the payment to each line in turn.",
+  "bank.notEveryCombinationPaymentsWas":
+    "Not every combination of payments was searched; a set not shown can be recorded by linking each payment in turn.",
   "bank.notYetBookedLeftOut": ", {v0} not yet booked and left out",
   "bank.notYetLine": "{unrecorded} {currency} not yet on a line",
   "bank.notYetLine2": " · {unrecorded} not yet on a line",
   "bank.onePaymentOverSeveralLines": "One payment over several lines{v0}",
   "bank.only100EarliestDueDocuments": "Only the 100 earliest-due documents are listed.",
-  "bank.onlyMostRecentPaymentsWere": "Only the most recent payments were searched; an older one can be linked by setting its bank statement line on the payment.",
-  "bank.onlyNearestLinesAccountS": "For {v0}, only the {linesSearched} nearest lines (this account's first) were searched for a spread; {linesLeftOut} other {v1} not looked at. A spread using one of them can be recorded by linking the payment to each line in turn.",
-  "bank.onlyPaymentsDatedNearestLine": "Only the {paymentsSearched} payments dated nearest this line were searched for a set making it up; {paymentsLeftOut} other {v0} not looked at. A set using one of them can be recorded by linking each payment in turn.",
+  "bank.onlyMostRecentPaymentsWere":
+    "Only the most recent payments were searched; an older one can be linked by setting its bank statement line on the payment.",
+  "bank.onlyNearestLinesAccountS":
+    "For {v0}, only the {linesSearched} nearest lines (this account's first) were searched for a spread; {linesLeftOut} other {v1} not looked at. A spread using one of them can be recorded by linking the payment to each line in turn.",
+  "bank.onlyPaymentsDatedNearestLine":
+    "Only the {paymentsSearched} payments dated nearest this line were searched for a set making it up; {paymentsLeftOut} other {v0} not looked at. A set using one of them can be recorded by linking each payment in turn.",
   "bank.owed": " of {outstanding} owed",
   "bank.owes": "{v0} · owes {outstanding}{v1}{v2}",
   "bank.owes2": "owes {outstanding} · {state}{v0}",
@@ -71,12 +83,14 @@ export const bank = {
   "bank.part": ", {v0} in part",
   "bank.payment": "Payment",
   "bank.payment2": "a payment",
-  "bank.paymentBankBookedSeveralLines": "A payment the bank booked as several lines is linked to each in turn. Linking a completed payment moves its cash to this bank account's ledger account when it has one, and its lines cannot be changed after.",
+  "bank.paymentBankBookedSeveralLines":
+    "A payment the bank booked as several lines is linked to each in turn. Linking a completed payment moves its cash to this bank account's ledger account when it has one, and its lines cannot be changed after.",
   "bank.paymentLeftAnotherLine": " · {v0} of the payment left for another line",
   "bank.paymentsTogether": "{length} payments, {total} {currency} together",
   "bank.paymentsWere": "payments were",
   "bank.paymentWas": "payment was",
-  "bank.paymentWasCreatedButIts": "A payment was created, but its {v0} step was refused ({why}); finish it from the payment.",
+  "bank.paymentWasCreatedButIts":
+    "A payment was created, but its {v0} step was refused ({why}); finish it from the payment.",
   "bank.paymentWasRefused": "a payment was refused",
   "bank.record": "Record",
   "bank.recordAll": "Record all {length}",
@@ -88,35 +102,45 @@ export const bank = {
   "bank.refused": " {length} refused ({error}).",
   "bank.repeatedFile": ", {v0} repeated in the file",
   "bank.searchedWiderLine": "Searched wider for this line.",
-  "bank.searchSplitsStoppedItsLimit": "The search for splits stopped at its limit; a split it did not reach can still be recorded by hand.",
+  "bank.searchSplitsStoppedItsLimit":
+    "The search for splits stopped at its limit; a split it did not reach can still be recorded by hand.",
   "bank.searchWider": "Search wider",
   "bank.severalPaymentsMakingUpLine": "Several payments making up this line",
   "bank.splitHand": "Split by hand",
   "bank.spreadOverLines": "Spread over {length} lines",
-  "bank.thereMoreOpenLinesThan": "There are more open lines {v0} than are read for spreads, so some were not considered; a spread not shown can be recorded by linking the payment to each line in turn.",
-  "bank.thereNoBankAccountYet": "There is no bank account yet. {link} with the currency it is held in, then import its statements here.",
+  "bank.thereMoreOpenLinesThan":
+    "There are more open lines {v0} than are read for spreads, so some were not considered; a spread not shown can be recorded by linking the payment to each line in turn.",
+  "bank.thereNoBankAccountYet":
+    "There is no bank account yet. {link} with the currency it is held in, then import its statements here.",
   "bank.tooMuch": ", {v0} too much.",
-  "bank.widerSearchLooksMoreLines": "A wider search looks at more lines and payments, and reads more recent payments.",
+  "bank.widerSearchLooksMoreLines":
+    "A wider search looks at more lines and payments, and reads more recent payments.",
   "bank.withinDaysDate": "within {v0} days of this date",
   "bank.wouldStillLeft": "; {v0} would still be left.",
   "bank.refusedWord": "refused",
   "bank.nextStep": "next",
   "bank.nLines": { one: "{count} line", other: "{count} lines" },
   "bank.ledgerTitle": "Ledger balance against the statement",
-  "bank.ledgerIntro": "Compares the balance of this bank account's ledger account, counting posted entries only, with the closing balance of its latest imported statement on or before the date.",
+  "bank.ledgerIntro":
+    "Compares the balance of this bank account's ledger account, counting posted entries only, with the closing balance of its latest imported statement on or before the date.",
   "bank.ledgerAsOf": "On or before",
   "bank.ledgerCompare": "Compare",
-  "bank.ledgerNoLedgerAccount": "This bank account has no ledger account of its own, so its cash is posted together with every other bank's and there is no balance to compare.",
-  "bank.ledgerNoStatement": "No imported statement for this account states a closing balance on or before this date. A CAMT.053 or MT940 file states one; a CSV export does not.",
+  "bank.ledgerNoLedgerAccount":
+    "This bank account has no ledger account of its own, so its cash is posted together with every other bank's and there is no balance to compare.",
+  "bank.ledgerNoStatement":
+    "No imported statement for this account states a closing balance on or before this date. A CAMT.053 or MT940 file states one; a CSV export does not.",
   "bank.ledgerStatement": "Statement {reference}, closing {date}",
   "bank.ledgerStatementBalance": "Statement balance",
   "bank.ledgerLedgerBalance": "Ledger balance",
   "bank.ledgerDifference": "Difference",
   "bank.ledgerAgrees": "The ledger agrees with the statement.",
   "bank.ledgerDiffers": "The ledger differs from the statement by {difference} {currency}.",
-  "bank.ledgerUnexplained": "{unexplained} {currency} of the difference is not explained below, which is often the balance the account held before its first imported statement.",
-  "bank.ledgerLinesDoNotAddUp": "This statement's own lines do not carry its opening balance to its closing one, so it may be missing lines.",
-  "bank.ledgerComparedInTransaction": "Compared in {currency}, the account's own currency, which is not this workspace's functional currency.",
+  "bank.ledgerUnexplained":
+    "{unexplained} {currency} of the difference is not explained below, which is often the balance the account held before its first imported statement.",
+  "bank.ledgerLinesDoNotAddUp":
+    "This statement's own lines do not carry its opening balance to its closing one, so it may be missing lines.",
+  "bank.ledgerComparedInTransaction":
+    "Compared in {currency}, the account's own currency, which is not this workspace's functional currency.",
   "bank.ledgerCauseLinesNotInLedger": "Statement lines not yet in the ledger",
   "bank.ledgerCauseLedgerWithoutLine": "Postings with no statement line",
   "bank.ledgerCausePostedAfter": "In the statement, posted after its date",
@@ -128,15 +152,22 @@ export const bank = {
   "bank.ledgerKindPaymentWithoutLine": "payment with no statement line",
   "bank.ledgerKindEntryWithoutLine": "journal entry",
   "bank.ledgerMoreItems": "…and {v0} more",
-  "bank.ledgerCauseStatementGaps": "Gaps in the imported statements (not added to the explained amount)",
-  "bank.ledgerKindBalanceBreak": "opens at a different balance from the one the previous statement closed at",
+  "bank.ledgerCauseStatementGaps":
+    "Gaps in the imported statements (not added to the explained amount)",
+  "bank.ledgerKindBalanceBreak":
+    "opens at a different balance from the one the previous statement closed at",
   "bank.ledgerKindDateGap": "no statement covers these days, and postings are dated in them",
-  "bank.ledgerGapDays": { one: "{count} day uncovered, {from} to {to}", other: "{count} days uncovered, {from} to {to}" },
+  "bank.ledgerGapDays": {
+    one: "{count} day uncovered, {from} to {to}",
+    other: "{count} days uncovered, {from} to {to}",
+  },
   "bank.ledgerGapPostings": "{count} posting(s) with no line dated in the gap, {total}",
   "bank.ledgerBySource": "By where they came from",
-  "bank.ledgerGroupOtherBankAccount": "Payments of another bank account on the same ledger account: {name}",
+  "bank.ledgerGroupOtherBankAccount":
+    "Payments of another bank account on the same ledger account: {name}",
   "bank.ledgerGroupPaymentWithoutLine": "Payments recording no statement line",
-  "bank.ledgerGroupPaymentUnattributed": "Payments not checked against the other bank accounts on this ledger account (one had too many lines to read)",
+  "bank.ledgerGroupPaymentUnattributed":
+    "Payments not checked against the other bank accounts on this ledger account (one had too many lines to read)",
   "bank.ledgerGroupManualJournal": "Hand journal entries",
   "bank.ledgerGroupInvoice": "Posted by invoices",
   "bank.ledgerGroupBill": "Posted by bills",

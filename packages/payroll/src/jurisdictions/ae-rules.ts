@@ -49,11 +49,13 @@ export const AE_2026: AeRuleSet = Object.freeze({
   effectiveTo: "2026-12-31",
   sources: Object.freeze([
     {
-      title: "GPSSA: how contributions are calculated under the applicable law (floor AED 3,000, ceiling AED 70,000, employer 12.5% after the government's 2.5%)",
+      title:
+        "GPSSA: how contributions are calculated under the applicable law (floor AED 3,000, ceiling AED 70,000, employer 12.5% after the government's 2.5%)",
       url: "https://gpssa.gov.ae/pages/en/media-center/news/gpssa-explains-how-contributions-are-calculated-accordance-applicable-law",
     },
     {
-      title: "GPSSA: contribution salary is calculated in January each year for Emiratis in the private sector",
+      title:
+        "GPSSA: contribution salary is calculated in January each year for Emiratis in the private sector",
       url: "https://gpssa.gov.ae/pages/en/media-center/news/gpssas-contribution-salary-calculated-january-each-year-emiratis-employed-private",
     },
     {
@@ -61,23 +63,28 @@ export const AE_2026: AeRuleSet = Object.freeze({
       url: "https://gpssa.gov.ae/pages/en/services/gcc-overview",
     },
     {
-      title: "PwC: UAE updates on the social security scheme for Emirati employees (Decree-Law 57/2023: employee 11%, employer 15% or 12.5%, government 2.5%)",
+      title:
+        "PwC: UAE updates on the social security scheme for Emirati employees (Decree-Law 57/2023: employee 11%, employer 15% or 12.5%, government 2.5%)",
       url: "https://www.pwc.com/m1/en/tax/documents/2023/uae-updates-on-the-social-security-scheme-for-emirates-employees.pdf",
     },
     {
-      title: "The National: pension contributions for new Emirati employees to rise by 6 points (employee 5% to 11% for joiners from 31 October 2023)",
+      title:
+        "The National: pension contributions for new Emirati employees to rise by 6 points (employee 5% to 11% for joiners from 31 October 2023)",
       url: "https://www.thenationalnews.com/business/money/2023/12/06/pension-contributions-for-new-emirati-employees-to-rise-by-6-gpssa-says",
     },
     {
-      title: "MOHRE: Federal Decree-Law 33 of 2021 Regarding the Regulation of Employment Relationship and its amendments (Article 51, end-of-service gratuity; not readable from this network)",
+      title:
+        "MOHRE: Federal Decree-Law 33 of 2021 Regarding the Regulation of Employment Relationship and its amendments (Article 51, end-of-service gratuity; not readable from this network)",
       url: "https://www.mohre.gov.ae/assets/download/3bde4984/Federal%20Decree-Law%20No.%2033%20of%202021%20Regarding%20the%20Regulation%20of%20Employment%20Relationship%20and%20its%20amendments_638990571068264034.pdf.aspx",
     },
     {
-      title: "Morgan Lewis: United Arab Emirates updates federal labour law (21 days for each of the first five years, 30 days after)",
+      title:
+        "Morgan Lewis: United Arab Emirates updates federal labour law (21 days for each of the first five years, 30 days after)",
       url: "https://www.morganlewis.com/pubs/2021/12/united-arab-emirates-updates-federal-labour-law",
     },
     {
-      title: "Dubai Islamic Bank: Salary Information File creation guidelines (CBUAE WPS SIF: EDR, EVP and SCR records, sample file)",
+      title:
+        "Dubai Islamic Bank: Salary Information File creation guidelines (CBUAE WPS SIF: EDR, EVP and SCR records, sample file)",
       url: "https://www.dib.ae/docs/default-source/wps-guidelines/wps-file-format-reference-guide_v1-1.pdf",
     },
   ]),
@@ -101,8 +108,18 @@ export const AE_2026: AeRuleSet = Object.freeze({
     "Article 51 itself was not readable from here.",
   ].join(" "),
   gpssaNewLawRegisteredFrom: "2023-10-31",
-  gpssaLegacy: Object.freeze({ employee: "0.05", employer: "0.125", government: "0.025", governmentShareBelowMinor: null }),
-  gpssaNewLaw: Object.freeze({ employee: "0.11", employer: "0.125", government: "0.025", governmentShareBelowMinor: 2_000_000 }),
+  gpssaLegacy: Object.freeze({
+    employee: "0.05",
+    employer: "0.125",
+    government: "0.025",
+    governmentShareBelowMinor: null,
+  }),
+  gpssaNewLaw: Object.freeze({
+    employee: "0.11",
+    employer: "0.125",
+    government: "0.025",
+    governmentShareBelowMinor: 2_000_000,
+  }),
   contributionSalaryFloorMinor: 300_000,
   contributionSalaryCeilingMinor: 7_000_000,
   gratuityDaysFirstFiveYears: 21,

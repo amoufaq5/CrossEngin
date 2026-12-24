@@ -14,7 +14,10 @@ import { tr, trn } from "@/lib/i18n";
  * app, carrying the brand mark, product title, and the viewer/tenant cluster.
  * The side navigation and work area sit below it.
  */
-export function ShellBar({ navOpen = false, onToggleNav }: { navOpen?: boolean; onToggleNav?: () => void } = {}) {
+export function ShellBar({
+  navOpen = false,
+  onToggleNav,
+}: { navOpen?: boolean; onToggleNav?: () => void } = {}) {
   const { schema } = useSchema();
   const [signingOut, setSigningOut] = useState(false);
   const viewer = schema?.viewer ?? null;
@@ -40,7 +43,10 @@ export function ShellBar({ navOpen = false, onToggleNav }: { navOpen?: boolean; 
     setSigningOut(true);
     let destination = LOGIN_PATH;
     try {
-      const res = await fetch("/api/auth/logout", { method: "POST", headers: { accept: "application/json" } });
+      const res = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { accept: "application/json" },
+      });
       // `{ok, ended}`: the cookie is cleared either way, and `ended: false` means operate-server did
       // not revoke the session, so the login page says the token outlives this sign-out
       // (ADR-0448 Q8, closed by ADR-0478). It used to read nothing from the body.
@@ -61,27 +67,50 @@ export function ShellBar({ navOpen = false, onToggleNav }: { navOpen?: boolean; 
           aria-label={navOpen ? tr("common.closeNavigation") : tr("common.openNavigation")}
           className="flex h-9 w-9 items-center justify-center rounded-lg border border-line text-ink-muted hover:text-ink md:hidden"
         >
-          <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+          <svg
+            viewBox="0 0 20 20"
+            className="h-4 w-4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            aria-hidden="true"
+          >
             {navOpen ? <path d="M5 5l10 10M15 5L5 15" /> : <path d="M3 6h14M3 10h14M3 14h14" />}
           </svg>
         </button>
       )}
       <Link href="/" className="flex items-center gap-2.5">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">{tr("common.ce")}</span>
-        <span className="hidden text-[15px] font-extrabold tracking-tight text-ink sm:block">{trn("common.crossengin", { span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span> })}</span>
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">
+          {tr("common.ce")}
+        </span>
+        <span className="hidden text-[15px] font-extrabold tracking-tight text-ink sm:block">
+          {trn("common.crossengin", {
+            span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span>,
+          })}
+        </span>
       </Link>
 
       <div className="ms-auto flex items-center gap-3">
         {/* A question is asked as the signed-in person (ADR-0496), so a credential naming nobody gets no box. */}
         {viewerIsPerson(schema) ? <RecordQuestionBox /> : null}
-        <span className="hidden items-center gap-1.5 rounded-lg bg-surface-soft/80 px-3 py-1.5 text-xs font-semibold text-ink-muted md:inline-flex">{trn("shellBar.workspace", { span: <span className="h-1.5 w-1.5 rounded-full bg-brand" /> })}</span>
+        <span className="hidden items-center gap-1.5 rounded-lg bg-surface-soft/80 px-3 py-1.5 text-xs font-semibold text-ink-muted md:inline-flex">
+          {trn("shellBar.workspace", {
+            span: <span className="h-1.5 w-1.5 rounded-full bg-brand" />,
+          })}
+        </span>
         <LanguageSwitch />
         {label ? (
           <span className="hidden text-xs font-medium text-ink-faint lg:inline">{label}</span>
         ) : null}
         <span
           className="flex h-8 w-8 items-center justify-center rounded-full bg-brand/10 text-xs font-bold text-brand-700 ring-1 ring-brand/20"
-          title={label === null ? tr("common.account") : roleName === null || label === roleName ? label : `${label} · ${roleName}`}
+          title={
+            label === null
+              ? tr("common.account")
+              : roleName === null || label === roleName
+                ? label
+                : `${label} · ${roleName}`
+          }
         >
           {initial}
         </span>

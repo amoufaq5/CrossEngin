@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import type { ActivityClaimOptions, ActivityClaimer, ActivityProcessor, ClaimedActivity } from "./activity-types.js";
+import type {
+  ActivityClaimOptions,
+  ActivityClaimer,
+  ActivityProcessor,
+  ClaimedActivity,
+} from "./activity-types.js";
 import { WorkflowActivityWorker } from "./activity-worker.js";
 
 function activity(id: string): ClaimedActivity {
@@ -39,7 +44,12 @@ describe("WorkflowActivityWorker.runOnce", () => {
       now: () => new Date("2026-05-17T12:00:00.000Z"),
     });
     const result = await worker.runOnce();
-    expect(seen).toEqual({ workerId: "worker-A", now: "2026-05-17T12:00:00.000Z", limit: 7, leaseMs: 15_000 });
+    expect(seen).toEqual({
+      workerId: "worker-A",
+      now: "2026-05-17T12:00:00.000Z",
+      limit: 7,
+      leaseMs: 15_000,
+    });
     expect(processed).toEqual(["a"]);
     expect(result.succeeded).toEqual(["a"]);
   });

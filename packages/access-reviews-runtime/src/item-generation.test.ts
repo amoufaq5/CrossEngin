@@ -29,18 +29,14 @@ describe("LiveGrantSchema", () => {
   });
 
   it("rejects a grant without a valid principalId", () => {
-    expect(() =>
-      LiveGrantSchema.parse({ ...makeGrant(), principalId: "not-a-uuid" }),
-    ).toThrow();
+    expect(() => LiveGrantSchema.parse({ ...makeGrant(), principalId: "not-a-uuid" })).toThrow();
   });
 });
 
 describe("reviewerKindForPolicy", () => {
   it("maps ai_suggested_human_confirmed to the pending-human kind", () => {
     expect(
-      reviewerKindForPolicy(
-        defaultReviewerAssignment({ policy: "ai_suggested_human_confirmed" }),
-      ),
+      reviewerKindForPolicy(defaultReviewerAssignment({ policy: "ai_suggested_human_confirmed" })),
     ).toBe("ai_suggested_pending_human");
   });
 
@@ -104,10 +100,7 @@ describe("resolveReviewerUserId", () => {
 describe("generateItems", () => {
   it("creates one pending item per grant of each in-scope principal", () => {
     const campaign = makeCampaign();
-    const grants = [
-      makeGrant({ grantId: "g1" }),
-      makeGrant({ grantId: "g2", kind: "permission" }),
-    ];
+    const grants = [makeGrant({ grantId: "g1" }), makeGrant({ grantId: "g2", kind: "permission" })];
     const items = generateItems(campaign, grants, [makePrincipal()], opts(false));
     expect(items).toHaveLength(2);
     expect(items.every((i) => i.status === "pending")).toBe(true);

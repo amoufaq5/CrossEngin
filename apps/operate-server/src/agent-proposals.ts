@@ -60,7 +60,14 @@ import { refusalOf, writtenRecordId, type OperationDispatcher } from "./operatio
  * or do the work themselves.
  */
 
-export const AGENT_PROPOSAL_STATUSES = ["pending", "approved", "failed", "rejected", "withdrawn", "expired"] as const;
+export const AGENT_PROPOSAL_STATUSES = [
+  "pending",
+  "approved",
+  "failed",
+  "rejected",
+  "withdrawn",
+  "expired",
+] as const;
 export type AgentProposalStatus = (typeof AGENT_PROPOSAL_STATUSES)[number];
 
 export const AGENT_PROPOSAL_ACTIONS = ["create", "update", "delete", "transition"] as const;
@@ -165,7 +172,12 @@ function rowToProposal(row: ProposalRow): AgentProposal {
   const expiresAt = isoInstant(row.expires_at);
   const createdAt = isoInstant(row.created_at);
   const decidedAt = row.decided_at === null ? null : isoInstant(row.decided_at);
-  const resultStatus = row.result_status === null ? null : typeof row.result_status === "number" ? row.result_status : undefined;
+  const resultStatus =
+    row.result_status === null
+      ? null
+      : typeof row.result_status === "number"
+        ? row.result_status
+        : undefined;
   if (
     typeof row.id !== "string" ||
     typeof row.tenant_id !== "string" ||
@@ -229,7 +241,9 @@ export function proposalRequestDigest(
   params: Readonly<Record<string, string>>,
   body: Readonly<Record<string, unknown>> | null,
 ): string {
-  return createHash("sha256").update(canonical([operationId, params, body]), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(canonical([operationId, params, body]), "utf8")
+    .digest("hex");
 }
 
 export interface AgentProposalFile {
@@ -275,7 +289,11 @@ export interface AgentProposalStorePort {
     decidedBy: string,
     note: string | null,
   ): Promise<AgentProposal | null>;
-  recordResult(tenantId: string, id: string, result: AgentProposalResult): Promise<AgentProposal | null>;
+  recordResult(
+    tenantId: string,
+    id: string,
+    result: AgentProposalResult,
+  ): Promise<AgentProposal | null>;
 }
 
 /**
@@ -287,10 +305,14 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
 
   constructor(
     private readonly conn: PgConnection,
-    private readonly options: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter },
+    private readonly options: {
+      readonly schema?: string;
+      readonly onUnreadable: UnreadableRowReporter;
+    },
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `${schema}.agent_proposals`;
   }
 
@@ -376,7 +398,12 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
           ` ORDER BY ${query.pending ? "created_at ASC" : "decided_at DESC"}, id LIMIT $3`,
         [tenantId, query.agentId ?? null, Math.min(Math.max(query.limit, 1), MAX_LIST)],
       );
-      return readRows(result.rows, rowToProposal, (row) => textIdentity(row, "id"), this.options.onUnreadable);
+      return readRows(
+        result.rows,
+        rowToProposal,
+        (row) => textIdentity(row, "id"),
+        this.options.onUnreadable,
+      );
     });
   }
 
@@ -413,13 +440,24 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
   }
 
   /** Records what running an approved proposal answered; only an `approved` row takes a result. */
-  async recordResult(tenantId: string, id: string, result: AgentProposalResult): Promise<AgentProposal | null> {
+  async recordResult(
+    tenantId: string,
+    id: string,
+    result: AgentProposalResult,
+  ): Promise<AgentProposal | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const updated = await tx.query<ProposalRow>(
         `UPDATE ${this.table} SET status = $3, result_status = $4, result_error = $5, result_record_id = $6` +
           " WHERE tenant_id = $1::uuid AND id = $2::uuid AND status = 'approved' AND result_status IS NULL" +
           ` RETURNING ${PROPOSAL_COLUMNS}`,
-        [tenantId, id, result.status, result.resultStatus, result.resultError, result.resultRecordId],
+        [
+          tenantId,
+          id,
+          result.status,
+          result.resultStatus,
+          result.resultError,
+          result.resultRecordId,
+        ],
       );
       const row = updated.rows[0];
       return row === undefined ? null : rowToProposal(row);
@@ -429,9 +467,9 @@ export class PostgresAgentProposalStore implements AgentProposalStorePort {
 
 /** The path parameter names a route takes, in order. */
 export function routeParameterNames(spec: RouteSpec): readonly string[] {
-  return spec.pathSegments.filter((s): s is Extract<PathSegment, { kind: "parameter" }> => s.kind === "parameter").map(
-    (s) => s.name,
-  );
+  return spec.pathSegments
+    .filter((s): s is Extract<PathSegment, { kind: "parameter" }> => s.kind === "parameter")
+    .map((s) => s.name);
 }
 
 /** The `rbacCheck` operation a route spec asks for. */
@@ -439,7 +477,11 @@ export function rbacOperationOf(op: AgentOperation): Operation {
   return op.action === "transition" ? { kind: "transition", name: op.transition ?? "" } : op.action;
 }
 
-function authPrincipal(tenantId: string, userId: string | null, roles: readonly string[]): Principal {
+function authPrincipal(
+  tenantId: string,
+  userId: string | null,
+  roles: readonly string[],
+): Principal {
   const [primaryRole = "", ...secondaryRoles] = roles;
   return {
     kind: "user",
@@ -457,7 +499,12 @@ function manifestRoles(manifest: Manifest): ReadonlyMap<RoleName, RoleDefinition
 }
 
 /** Whether these roles may perform the operation at all — the handler's own first question. */
-export function rolesPermit(manifest: Manifest, op: AgentOperation, tenantId: string, roles: readonly string[]): boolean {
+export function rolesPermit(
+  manifest: Manifest,
+  op: AgentOperation,
+  tenantId: string,
+  roles: readonly string[],
+): boolean {
   if (roles.length === 0) return false;
   return rbacCheck({
     principal: authPrincipal(tenantId, null, roles),
@@ -498,7 +545,10 @@ export const WITHHELD_VALUE = "[withheld]";
 function withhold(
   body: Readonly<Record<string, unknown>> | null,
   hidden: ReadonlySet<string>,
-): { readonly body: Readonly<Record<string, unknown>> | null; readonly withheld: readonly string[] } {
+): {
+  readonly body: Readonly<Record<string, unknown>> | null;
+  readonly withheld: readonly string[];
+} {
   if (body === null) return { body: null, withheld: [] };
   const out: Record<string, unknown> = {};
   const withheld: string[] = [];
@@ -642,7 +692,12 @@ export interface FileProposalInput {
 
 export type FileProposalOutcome =
   | { readonly ok: true; readonly existing: boolean; readonly proposal: AgentProposal }
-  | { readonly ok: false; readonly status: number; readonly error: string; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+      readonly detail: string;
+    };
 
 /**
  * Files one proposal, with every check the route asks — shared by the route an agent calls and by the
@@ -663,7 +718,11 @@ export async function fileAgentProposal(
       detail: `this deployment serves no entity operation ${JSON.stringify(input.operationId)}`,
     };
   }
-  const level = decideAgentAutonomy(facts.operations, input.operationId, input.policy.automaticWrites).level;
+  const level = decideAgentAutonomy(
+    facts.operations,
+    input.operationId,
+    input.policy.automaticWrites,
+  ).level;
   if (level === "automatic") {
     return {
       ok: false,
@@ -673,7 +732,12 @@ export async function fileAgentProposal(
     };
   }
   if (level !== "approval") {
-    return { ok: false, status: 403, error: "agent_person_only", detail: "only a person may perform this operation" };
+    return {
+      ok: false,
+      status: 403,
+      error: "agent_person_only",
+      detail: "only a person may perform this operation",
+    };
   }
   if (!rolesPermit(facts.manifest, op, input.tenantId, input.policy.roles)) {
     return {
@@ -722,14 +786,14 @@ export async function fileAgentProposal(
   // already shows, and the proposal row is itself the record of what was asked.
   await wiring
     .audit({
-    operation: "agent.proposal_filed",
-    tenantId: input.tenantId,
-    proposalId: filed.proposal.id,
-    agentId: input.policy.agentId,
-    personId: null,
-    after: { operationId: input.operationId, runId: input.runId },
-    requestId: input.requestId,
-    at: input.at.toISOString(),
+      operation: "agent.proposal_filed",
+      tenantId: input.tenantId,
+      proposalId: filed.proposal.id,
+      agentId: input.policy.agentId,
+      personId: null,
+      after: { operationId: input.operationId, runId: input.runId },
+      requestId: input.requestId,
+      at: input.at.toISOString(),
     })
     .catch(() => undefined);
   return { ok: true, existing: false, proposal: filed.proposal };
@@ -745,29 +809,52 @@ export function buildAgentProposalRoutes(
     const v = params["proposalId"];
     return v !== undefined && UUID_RE.test(v) ? v : null;
   };
-  const unavailable = refuse(503, "proposals_unavailable", "this gateway is not ready to answer proposals");
+  const unavailable = refuse(
+    503,
+    "proposals_unavailable",
+    "this gateway is not ready to answer proposals",
+  );
 
-  const agentPolicy = async (principal: ResolvedPrincipal | null): Promise<
-    { readonly ok: true; readonly tenantId: string; readonly policy: AgentPolicy } | { readonly ok: false; readonly output: HandlerOutput }
+  const agentPolicy = async (
+    principal: ResolvedPrincipal | null,
+  ): Promise<
+    | { readonly ok: true; readonly tenantId: string; readonly policy: AgentPolicy }
+    | { readonly ok: false; readonly output: HandlerOutput }
   > => {
     if (principal?.principalKind !== "agent" || principal.tenantId === null) {
-      return { ok: false, output: refuse(403, "not_an_agent", "this route answers for an agent's own credential") };
+      return {
+        ok: false,
+        output: refuse(403, "not_an_agent", "this route answers for an agent's own credential"),
+      };
     }
     const policy = await wiring.directory.policy(principal.tenantId, principal.principalId);
-    if (policy === null) return { ok: false, output: refuse(403, "agent_inactive", "this agent is not active") };
+    if (policy === null)
+      return { ok: false, output: refuse(403, "agent_inactive", "this agent is not active") };
     return { ok: true, tenantId: principal.tenantId, policy };
   };
 
   const person = (
     principal: ResolvedPrincipal | null,
   ):
-    | { readonly ok: true; readonly tenantId: string; readonly personId: string; readonly roles: readonly string[] }
+    | {
+        readonly ok: true;
+        readonly tenantId: string;
+        readonly personId: string;
+        readonly roles: readonly string[];
+      }
     | { readonly ok: false; readonly output: HandlerOutput } => {
     const tenantId = principal?.tenantId ?? null;
-    if (tenantId === null) return { ok: false, output: refuse(401, "tenant_required", "request principal has no tenant") };
+    if (tenantId === null)
+      return {
+        ok: false,
+        output: refuse(401, "tenant_required", "request principal has no tenant"),
+      };
     const personId = principalUserId(principal);
     if (personId === null) {
-      return { ok: false, output: refuse(403, "principal_names_no_person", "only a person may decide a proposal") };
+      return {
+        ok: false,
+        output: refuse(403, "principal_names_no_person", "only a person may decide a proposal"),
+      };
     }
     const { primaryRole, secondaryRoles } = wiring.principalRoles(principal);
     return { ok: true, tenantId, personId, roles: [primaryRole, ...(secondaryRoles ?? [])] };
@@ -779,7 +866,8 @@ export function buildAgentProposalRoutes(
     const facts = factsOf();
     if (facts === null) return unavailable;
     const body = FileBody.safeParse(parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const outcome = await fileAgentProposal(wiring, facts, {
       tenantId: a.tenantId,
       policy: a.policy,
@@ -792,7 +880,10 @@ export function buildAgentProposalRoutes(
       at: now(),
     });
     if (!outcome.ok) return refuse(outcome.status, outcome.error, outcome.detail);
-    return json(outcome.existing ? 200 : 201, { proposal: outcome.proposal, existing: outcome.existing });
+    return json(outcome.existing ? 200 : 201, {
+      proposal: outcome.proposal,
+      existing: outcome.existing,
+    });
   };
 
   const ownList: Handler = async ({ principal }) => {
@@ -832,10 +923,21 @@ export function buildAgentProposalRoutes(
         at: now().toISOString(),
       });
     } catch {
-      return refuse(503, "audit_unavailable", "the withdrawal could not be recorded, so it was not made");
+      return refuse(
+        503,
+        "audit_unavailable",
+        "the withdrawal could not be recorded, so it was not made",
+      );
     }
-    const decided = await wiring.store.decide(a.tenantId, proposalId, "withdrawn", `agent:${a.policy.agentId}`, null);
-    if (decided === null) return refuse(409, "proposal_already_decided", "this proposal is no longer pending");
+    const decided = await wiring.store.decide(
+      a.tenantId,
+      proposalId,
+      "withdrawn",
+      `agent:${a.policy.agentId}`,
+      null,
+    );
+    if (decided === null)
+      return refuse(409, "proposal_already_decided", "this proposal is no longer pending");
     return json(200, { proposal: decided });
   };
 
@@ -851,7 +953,10 @@ export function buildAgentProposalRoutes(
     const mayPerform = op !== undefined && rolesPermit(facts.manifest, op, tenantId, roles);
     const mayReject = mayPerform || roles.some((r) => wiring.adminRoles.has(r));
     if (!mayReject) return null;
-    const shown = withhold(p.body, withheldFields(facts.manifest, p.entity, tenantId, roles, facts.policyForEntity?.(p.entity)));
+    const shown = withhold(
+      p.body,
+      withheldFields(facts.manifest, p.entity, tenantId, roles, facts.policyForEntity?.(p.entity)),
+    );
     return {
       ...p,
       body: shown.body,
@@ -873,7 +978,9 @@ export function buildAgentProposalRoutes(
       wiring.store.list(a.tenantId, { pending: !decidedView, limit: MAX_LIST }),
       wiring.agentNames(a.tenantId),
     ]);
-    const data = rows.map((p) => view(facts, p, a.tenantId, a.roles, names)).filter((v) => v !== null);
+    const data = rows
+      .map((p) => view(facts, p, a.tenantId, a.roles, names))
+      .filter((v) => v !== null);
     return json(200, { data, view: decidedView ? "decided" : "pending" });
   };
 
@@ -900,17 +1007,26 @@ export function buildAgentProposalRoutes(
     if (facts === null) return { ok: false, output: unavailable };
     const body = DecideBody.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return { ok: false, output: refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body") };
+      return {
+        ok: false,
+        output: refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body"),
+      };
     }
     const proposalId = proposalIdOf(params);
-    if (proposalId === null) return { ok: false, output: refuse(404, "agent_proposal_not_found", "no such proposal") };
+    if (proposalId === null)
+      return { ok: false, output: refuse(404, "agent_proposal_not_found", "no such proposal") };
     await wiring.store.expirePending(a.tenantId);
     const proposal = await wiring.store.get(a.tenantId, proposalId);
-    if (proposal === null) return { ok: false, output: refuse(404, "agent_proposal_not_found", "no such proposal") };
+    if (proposal === null)
+      return { ok: false, output: refuse(404, "agent_proposal_not_found", "no such proposal") };
     if (proposal.status !== "pending") {
       return {
         ok: false,
-        output: refuse(409, "proposal_already_decided", `this proposal is already ${proposal.status}`),
+        output: refuse(
+          409,
+          "proposal_already_decided",
+          `this proposal is already ${proposal.status}`,
+        ),
       };
     }
     return {
@@ -937,13 +1053,21 @@ export function buildAgentProposalRoutes(
       );
     }
     if (!rolesPermit(d.facts.manifest, d.op, d.tenantId, d.roles)) {
-      return refuse(403, "forbidden", `your roles do not permit ${d.proposal.operationId}, so you cannot approve it`);
+      return refuse(
+        403,
+        "forbidden",
+        `your roles do not permit ${d.proposal.operationId}, so you cannot approve it`,
+      );
     }
     // A proposal from an agent that has since been suspended or revoked is not run on its say-so: the
     // person who stopped the agent decided its judgement is not to be relied on. They may still reject
     // it, or do the work themselves.
     if ((await wiring.directory.policy(d.tenantId, d.proposal.agentId)) === null) {
-      return refuse(409, "proposal_agent_inactive", "the agent that filed this proposal is no longer active");
+      return refuse(
+        409,
+        "proposal_agent_inactive",
+        "the agent that filed this proposal is no longer active",
+      );
     }
     const at = now();
     try {
@@ -958,10 +1082,25 @@ export function buildAgentProposalRoutes(
         at: at.toISOString(),
       });
     } catch {
-      return refuse(503, "audit_unavailable", "the approval could not be recorded, so nothing was run");
+      return refuse(
+        503,
+        "audit_unavailable",
+        "the approval could not be recorded, so nothing was run",
+      );
     }
-    const claimed = await wiring.store.decide(d.tenantId, d.proposal.id, "approved", d.personId, d.note);
-    if (claimed === null) return refuse(409, "proposal_already_decided", "this proposal was decided by someone else first");
+    const claimed = await wiring.store.decide(
+      d.tenantId,
+      d.proposal.id,
+      "approved",
+      d.personId,
+      d.note,
+    );
+    if (claimed === null)
+      return refuse(
+        409,
+        "proposal_already_decided",
+        "this proposal was decided by someone else first",
+      );
     // As the approving person, through the decorated handler, under this request's id so the write's
     // own audit row joins to the approval's.
     const dispatched = await d.facts.dispatcher.dispatch({
@@ -974,7 +1113,12 @@ export function buildAgentProposalRoutes(
     });
     const result: AgentProposalResult =
       dispatched.kind === "not_served"
-        ? { status: "failed", resultStatus: 404, resultError: "operation_not_served", resultRecordId: null }
+        ? {
+            status: "failed",
+            resultStatus: 404,
+            resultError: "operation_not_served",
+            resultRecordId: null,
+          }
         : (() => {
             const refusal = refusalOf(dispatched.output);
             return refusal === null
@@ -982,7 +1126,8 @@ export function buildAgentProposalRoutes(
                   status: "approved",
                   resultStatus: dispatched.output.status,
                   resultError: null,
-                  resultRecordId: writtenRecordId(dispatched.output) ?? d.proposal.params["id"] ?? null,
+                  resultRecordId:
+                    writtenRecordId(dispatched.output) ?? d.proposal.params["id"] ?? null,
                 }
               : {
                   status: "failed",
@@ -991,7 +1136,8 @@ export function buildAgentProposalRoutes(
                   resultRecordId: null,
                 };
           })();
-    const recorded = (await wiring.store.recordResult(d.tenantId, d.proposal.id, result)) ?? claimed;
+    const recorded =
+      (await wiring.store.recordResult(d.tenantId, d.proposal.id, result)) ?? claimed;
     const refusal = dispatched.kind === "answered" ? refusalOf(dispatched.output) : null;
     return json(200, {
       proposal: recorded,
@@ -1003,9 +1149,14 @@ export function buildAgentProposalRoutes(
   const reject: Handler = async ({ principal, params, parsedBody, request }) => {
     const d = await decideCommon(principal, params, parsedBody);
     if (!d.ok) return d.output;
-    const mayPerform = d.op !== undefined && rolesPermit(d.facts.manifest, d.op, d.tenantId, d.roles);
+    const mayPerform =
+      d.op !== undefined && rolesPermit(d.facts.manifest, d.op, d.tenantId, d.roles);
     if (!mayPerform && !d.roles.some((r) => wiring.adminRoles.has(r))) {
-      return refuse(403, "forbidden", "you may reject a proposal you could perform, or any proposal as an agent admin");
+      return refuse(
+        403,
+        "forbidden",
+        "you may reject a proposal you could perform, or any proposal as an agent admin",
+      );
     }
     try {
       await wiring.audit({
@@ -1019,10 +1170,25 @@ export function buildAgentProposalRoutes(
         at: now().toISOString(),
       });
     } catch {
-      return refuse(503, "audit_unavailable", "the rejection could not be recorded, so it was not made");
+      return refuse(
+        503,
+        "audit_unavailable",
+        "the rejection could not be recorded, so it was not made",
+      );
     }
-    const decided = await wiring.store.decide(d.tenantId, d.proposal.id, "rejected", d.personId, d.note);
-    if (decided === null) return refuse(409, "proposal_already_decided", "this proposal was decided by someone else first");
+    const decided = await wiring.store.decide(
+      d.tenantId,
+      d.proposal.id,
+      "rejected",
+      d.personId,
+      d.note,
+    );
+    if (decided === null)
+      return refuse(
+        409,
+        "proposal_already_decided",
+        "this proposal was decided by someone else first",
+      );
     return json(200, { proposal: decided });
   };
 
@@ -1030,7 +1196,10 @@ export function buildAgentProposalRoutes(
   return [
     { route: route(O.file, "POST", ["v1", "agent", "proposals"]), handler: file },
     { route: route(O.ownList, "GET", ["v1", "agent", "proposals"]), handler: ownList },
-    { route: route(O.withdraw, "POST", ["v1", "agent", "proposals", id, "withdraw"]), handler: withdraw },
+    {
+      route: route(O.withdraw, "POST", ["v1", "agent", "proposals", id, "withdraw"]),
+      handler: withdraw,
+    },
     { route: route(O.inbox, "GET", ["v1", "approvals"]), handler: inbox },
     { route: route(O.approve, "POST", ["v1", "approvals", id, "approve"]), handler: approve },
     { route: route(O.reject, "POST", ["v1", "approvals", id, "reject"]), handler: reject },

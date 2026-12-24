@@ -15,7 +15,9 @@ import {
 
 /** Built by interpolation, so no secret-shaped literal sits in the tree (ADR-0420). */
 function material(offset: number): string {
-  return Array.from({ length: 40 }, (_, i) => String.fromCharCode(48 + ((i + offset) % 70))).join("");
+  return Array.from({ length: 40 }, (_, i) => String.fromCharCode(48 + ((i + offset) % 70))).join(
+    "",
+  );
 }
 const CURRENT = material(0);
 const PREVIOUS = material(7);
@@ -69,7 +71,10 @@ describe("resolveColumnSecretRing", () => {
       expect(
         refusalOf(() =>
           resolveColumnSecretRing(
-            { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT, [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: raw },
+            {
+              [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT,
+              [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: raw,
+            },
             "envelope",
           ),
         ),
@@ -81,7 +86,10 @@ describe("resolveColumnSecretRing", () => {
     expect(
       refusalOf(() =>
         resolveColumnSecretRing(
-          { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT, [COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR]: PREVIOUS },
+          {
+            [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT,
+            [COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR]: PREVIOUS,
+          },
           "envelope",
         ),
       ),
@@ -109,7 +117,9 @@ describe("resolveColumnSecretRing", () => {
       [COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR]: PREVIOUS,
       [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "2",
     };
-    expect(refusalOf(() => resolveColumnSecretRing(env, "derived"))).toBe("previous_in_derived_mode");
+    expect(refusalOf(() => resolveColumnSecretRing(env, "derived"))).toBe(
+      "previous_in_derived_mode",
+    );
     expect(() => resolveColumnSecretRing(env, "derived")).toThrow(/--column-key-mode envelope/);
   });
 
@@ -117,7 +127,10 @@ describe("resolveColumnSecretRing", () => {
     expect(
       refusalOf(() =>
         resolveColumnSecretRing(
-          { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT, [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "3" },
+          {
+            [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT,
+            [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "3",
+          },
           "derived",
         ),
       ),
@@ -125,7 +138,10 @@ describe("resolveColumnSecretRing", () => {
     expect(
       refusalOf(() =>
         resolveColumnSecretRing(
-          { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT, [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "1" },
+          {
+            [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT,
+            [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "1",
+          },
           "derived",
         ),
       ),
@@ -134,7 +150,10 @@ describe("resolveColumnSecretRing", () => {
     expect(
       refusalOf(() =>
         resolveColumnSecretRing(
-          { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT, [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "3" },
+          {
+            [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT,
+            [COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]: "3",
+          },
           "envelope",
         ),
       ),
@@ -171,7 +190,10 @@ describe("seedSecretOf", () => {
   const secretOf = (raw: string): Buffer => Buffer.from(parseColumnEncryptionSecret(raw));
 
   it("answers the generation-1 secret while the ring holds it", () => {
-    const unrotated = resolveColumnSecretRing({ [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT }, "envelope");
+    const unrotated = resolveColumnSecretRing(
+      { [COLUMN_ENCRYPTION_SECRET_VAR]: CURRENT },
+      "envelope",
+    );
     expect(Buffer.from(seedSecretOf(unrotated) ?? new Uint8Array())).toEqual(secretOf(CURRENT));
   });
 

@@ -265,7 +265,9 @@ function assertEmittable(entry: AuditLogEntry): void {
   // `tenant_id` is a foreign key to `meta.tenants` and a non-UUID would only fail at the driver,
   // after the transaction is open and the caller believes the record was written.
   if (entry.tenantId !== null && !UUID_RE.test(entry.tenantId)) {
-    throw new Error(`audit entry tenantId must be a UUID or null: ${JSON.stringify(entry.tenantId)}`);
+    throw new Error(
+      `audit entry tenantId must be a UUID or null: ${JSON.stringify(entry.tenantId)}`,
+    );
   }
   if (entry.operation.trim().length === 0) {
     throw new Error("audit entry operation must be a non-empty string");
@@ -487,15 +489,25 @@ export class PostgresAuditEmitter implements AuditEmitter {
   }
 
   /** {@link childDetachments} in a transaction that already carries `query.tenantId`'s context. */
-  async childDetachmentsWithin(tx: PgConnection, query: ChildRemovalQuery): Promise<ChildDetachmentRows> {
-    const params: unknown[] = [query.tenantId, query.childEntity, query.parentField, query.parentId];
+  async childDetachmentsWithin(
+    tx: PgConnection,
+    query: ChildRemovalQuery,
+  ): Promise<ChildDetachmentRows> {
+    const params: unknown[] = [
+      query.tenantId,
+      query.childEntity,
+      query.parentField,
+      query.parentId,
+    ];
     if (query.parentCreatedAt !== null) params.push(query.parentCreatedAt);
     const sql =
       `SELECT coalesce(array_agg(actor ->> 'userId') FILTER (WHERE before ->> $3 = $4` +
       ` AND (after IS NULL OR after ->> $3 IS DISTINCT FROM $4)), '{}') AS removers,` +
       ` coalesce(bool_or(jsonb_typeof(before -> $3) = 'object'), false) AS withheld` +
       ` FROM ${this.table} WHERE tenant_id = $1::uuid AND entity = $2` +
-      (query.parentCreatedAt !== null ? ` AND occurred_at >= $5::timestamptz - interval '1 hour'` : "") +
+      (query.parentCreatedAt !== null
+        ? ` AND occurred_at >= $5::timestamptz - interval '1 hour'`
+        : "") +
       ` AND (before ->> $3 = $4 OR jsonb_typeof(before -> $3) = 'object')`;
     const row = (await tx.query(sql, params)).rows[0];
     if (row === undefined) throw new Error("the child-removal read returned no row");
@@ -508,7 +520,10 @@ export class PostgresAuditEmitter implements AuditEmitter {
   }
 
   /** Shared filter construction for both list paths, so they can never drift apart. */
-  private whereFor(scope: string | null, query: AuditLogQuery): {
+  private whereFor(
+    scope: string | null,
+    query: AuditLogQuery,
+  ): {
     readonly conditions: readonly string[];
     readonly params: unknown[];
   } {
@@ -606,8 +621,7 @@ export class PostgresAuditEmitter implements AuditEmitter {
         conditions.push(`operation = $${params.length}`);
       }
       const sql =
-        `SELECT count(*) AS audit_rows FROM ${this.table}` +
-        ` WHERE ${conditions.join(" AND ")}`;
+        `SELECT count(*) AS audit_rows FROM ${this.table}` + ` WHERE ${conditions.join(" AND ")}`;
       const result = await tx.query(sql, params);
       const row = result.rows[0];
       if (row === undefined) return 0;

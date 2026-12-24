@@ -2,7 +2,13 @@ import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { movementDelta, QTY_SCALE, renderUnits, toUnits } from "./inventory.js";
-import { derivedLotBalance, PHARMA_ENTITY, PharmaFacts, pharmaDistributionWired, type LotBalance } from "./pharma-distribution.js";
+import {
+  derivedLotBalance,
+  PHARMA_ENTITY,
+  PharmaFacts,
+  pharmaDistributionWired,
+  type LotBalance,
+} from "./pharma-distribution.js";
 import { PostingRefused } from "./posting-period.js";
 import { isTransactional, type EntityRecord, type EntityStore, type ListFilter } from "./store.js";
 import { attributedToTrigger, type WriteEffect, type WriteEffectInput } from "./write-effects.js";
@@ -80,7 +86,12 @@ function units(v: unknown): bigint {
 
 const eq = (field: string, value: string): ListFilter => ({ field, op: "eq", value });
 
-async function listAll(store: EntityStore, tenantId: string, entity: string, filters: readonly ListFilter[]): Promise<EntityRecord[]> {
+async function listAll(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+): Promise<EntityRecord[]> {
   const out: EntityRecord[] = [];
   let cursor: string | null = null;
   for (let pages = 0; pages < 200; pages++) {
@@ -89,16 +100,30 @@ async function listAll(store: EntityStore, tenantId: string, entity: string, fil
     if (page.nextCursor === null || page.nextCursor === cursor) return out;
     cursor = page.nextCursor;
   }
-  throw new Error(`pharma: more than 40,000 ${entity} rows answer one key; refusing to decide from a prefix`);
+  throw new Error(
+    `pharma: more than 40,000 ${entity} rows answer one key; refusing to decide from a prefix`,
+  );
 }
 
 /** The stored row for one (batch, warehouse), or null when none has been written yet. */
-export async function storedLotBalanceRow(store: EntityStore, tenantId: string, lotId: string, warehouseId: string): Promise<EntityRecord | null> {
-  const rows = await listAll(store, tenantId, PHARMA_LOT_BALANCE_ENTITY, [eq("pharma_lot_id", lotId), eq("warehouse_id", warehouseId)]);
+export async function storedLotBalanceRow(
+  store: EntityStore,
+  tenantId: string,
+  lotId: string,
+  warehouseId: string,
+): Promise<EntityRecord | null> {
+  const rows = await listAll(store, tenantId, PHARMA_LOT_BALANCE_ENTITY, [
+    eq("pharma_lot_id", lotId),
+    eq("warehouse_id", warehouseId),
+  ]);
   if (rows.length > 1) {
     // The unique index (pharma_lot_id, warehouse_id) and the batch lock make this unreachable; two rows
     // are refused rather than summed, because which one is right is not a question a sum answers.
-    throw new PostingRefused(409, "pharma_lot_insufficient", "this batch has two stored balances in one warehouse; reconcile it before moving it");
+    throw new PostingRefused(
+      409,
+      "pharma_lot_insufficient",
+      "this batch has two stored balances in one warehouse; reconcile it before moving it",
+    );
   }
   return rows[0] ?? null;
 }
@@ -118,7 +143,9 @@ const OPEN_SHIPMENT_STATES = new Set(["pending", "picked", "packed"]);
 const ON_HAND_FLOOR_TYPES = new Set(["destruction", "return"]);
 
 function entersState(input: WriteEffectInput, field: string, state: string): boolean {
-  return input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state;
+  return (
+    input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state
+  );
 }
 
 /** The changes one write makes, read from the write and the records it names. */
@@ -147,33 +174,51 @@ async function changesFor(input: WriteEffectInput): Promise<BalanceChange[]> {
   }
   if (input.entity === "GoodsReceipt" && input.id !== null && input.operation !== "delete") {
     const posting = entersState(input, "status", "posted");
-    const cancelling = input.before?.["status"] === "posted" && input.after["status"] === "cancelled";
+    const cancelling =
+      input.before?.["status"] === "posted" && input.after["status"] === "cancelled";
     if (!posting && !cancelling) return [];
     const warehouseId = text(input.after, "warehouse_id");
     if (warehouseId === null) return [];
-    const lots = await listAll(input.store, input.tenantId, PHARMA_ENTITY.receiptLot, [eq("goods_receipt_id", input.id)]);
+    const lots = await listAll(input.store, input.tenantId, PHARMA_ENTITY.receiptLot, [
+      eq("goods_receipt_id", input.id),
+    ]);
     return lots.flatMap((r) => {
       const lotId = text(r, "pharma_lot_id");
       if (lotId === null) return [];
       const q = units(r["quantity"]);
-      return [{ lotId, warehouseId, onHand: posting ? q : -q, allocated: 0n, floor: posting ? "none" : "free" }];
+      return [
+        {
+          lotId,
+          warehouseId,
+          onHand: posting ? q : -q,
+          allocated: 0n,
+          floor: posting ? "none" : "free",
+        },
+      ];
     });
   }
-  if (input.entity === "Shipment" && input.id !== null && input.operation !== "delete" && input.operation !== "create") {
+  if (
+    input.entity === "Shipment" &&
+    input.id !== null &&
+    input.operation !== "delete" &&
+    input.operation !== "create"
+  ) {
     const from = text(input.before, "state") ?? "pending";
     const to = text(input.after, "state") ?? "pending";
     if (!OPEN_SHIPMENT_STATES.has(from) || (to !== "shipped" && to !== "cancelled")) return [];
     const warehouseId = text(input.before, "warehouse_id") ?? text(input.after, "warehouse_id");
     if (warehouseId === null) return [];
-    const picks = await listAll(input.store, input.tenantId, PHARMA_ENTITY.shipmentLot, [eq("shipment_id", input.id)]);
+    const picks = await listAll(input.store, input.tenantId, PHARMA_ENTITY.shipmentLot, [
+      eq("shipment_id", input.id),
+    ]);
     return picks.flatMap((p) => {
       const lotId = text(p, "pharma_lot_id");
       if (lotId === null) return [];
       const q = units(p["quantity"]);
       return [
         to === "shipped"
-          ? ({ lotId, warehouseId, onHand: -q, allocated: -q, floor: "on_hand" })
-          : ({ lotId, warehouseId, onHand: 0n, allocated: -q, floor: "none" }),
+          ? { lotId, warehouseId, onHand: -q, allocated: -q, floor: "on_hand" }
+          : { lotId, warehouseId, onHand: 0n, allocated: -q, floor: "none" },
       ];
     });
   }
@@ -184,9 +229,20 @@ async function changesFor(input: WriteEffectInput): Promise<BalanceChange[]> {
       const lotId = text(rec, "pharma_lot_id");
       const shipment = await facts.get("Shipment", text(rec, "shipment_id"));
       const warehouseId = text(shipment, "warehouse_id");
-      if (lotId === null || warehouseId === null || !OPEN_SHIPMENT_STATES.has(text(shipment, "state") ?? "pending")) return;
+      if (
+        lotId === null ||
+        warehouseId === null ||
+        !OPEN_SHIPMENT_STATES.has(text(shipment, "state") ?? "pending")
+      )
+        return;
       const q = units(rec["quantity"]);
-      out.push({ lotId, warehouseId, onHand: 0n, allocated: sign * q, floor: sign > 0n ? "free" : "none" });
+      out.push({
+        lotId,
+        warehouseId,
+        onHand: 0n,
+        allocated: sign * q,
+        floor: sign > 0n ? "free" : "none",
+      });
     };
     if (input.operation !== "create") await contribution(input.before, -1n);
     if (input.operation !== "delete") await contribution(input.after, 1n);
@@ -206,10 +262,16 @@ function floorOf(changes: readonly BalanceChange[]): BalanceChange["floor"] {
 }
 
 /** created/updated stamps for a row this effect writes, attributed to whoever triggered the write. */
-function stampsFor(input: WriteEffectInput, config: PharmaLotBalanceConfig): { readonly created: EntityRecord; readonly updated: EntityRecord } {
+function stampsFor(
+  input: WriteEffectInput,
+  config: PharmaLotBalanceConfig,
+): { readonly created: EntityRecord; readonly updated: EntityRecord } {
   const now = (config.clock?.now() ?? new Date()).toISOString();
   const actor = attributedToTrigger(input.after);
-  const updated: EntityRecord = { updated_at: now, ...("updated_by" in actor ? { updated_by: actor["updated_by"] } : {}) };
+  const updated: EntityRecord = {
+    updated_at: now,
+    ...("updated_by" in actor ? { updated_by: actor["updated_by"] } : {}),
+  };
   return { created: { created_at: now, ...actor, ...updated }, updated };
 }
 
@@ -228,7 +290,11 @@ function refusal(lot: EntityRecord, availableBefore: bigint, requested: bigint):
  * refuses — throwing {@link PostingRefused}, which takes the whole write back — a decrease that would
  * leave a batch below its floor.
  */
-async function applyChanges(input: WriteEffectInput, changes: readonly BalanceChange[], config: PharmaLotBalanceConfig): Promise<void> {
+async function applyChanges(
+  input: WriteEffectInput,
+  changes: readonly BalanceChange[],
+  config: PharmaLotBalanceConfig,
+): Promise<void> {
   const byKey = new Map<string, BalanceChange[]>();
   for (const c of changes) {
     const key = `${c.lotId}\u0000${c.warehouseId}`;
@@ -252,7 +318,10 @@ async function applyChanges(input: WriteEffectInput, changes: readonly BalanceCh
         row === null
           ? // Derived after the write, so it already includes this change: written as it is, not added to.
             await derivedLotBalance(new PharmaFacts(input.store, input.tenantId), lot, warehouseId)
-          : { onHand: units(row["quantity_on_hand"]) + onHandDelta, allocated: units(row["quantity_allocated"]) + allocatedDelta };
+          : {
+              onHand: units(row["quantity_on_hand"]) + onHandDelta,
+              allocated: units(row["quantity_allocated"]) + allocatedDelta,
+            };
       // Checked before anything is written, so a refusal leaves the row as it was even on a store whose
       // transaction does not take a write back. Only a change that reduces what is available is held to
       // a floor: receiving stock onto a batch whose balance is already wrong must not be refused for it.
@@ -262,7 +331,8 @@ async function applyChanges(input: WriteEffectInput, changes: readonly BalanceCh
         if (floor === "free" && (result.onHand < 0n || result.onHand - result.allocated < 0n)) {
           throw refusal(lot, result.onHand - result.allocated + requested, requested);
         }
-        if (floor === "on_hand" && result.onHand < 0n) throw refusal(lot, result.onHand + requested, requested);
+        if (floor === "on_hand" && result.onHand < 0n)
+          throw refusal(lot, result.onHand + requested, requested);
       }
       const stamps = stampsFor(input, config);
       if (row === null) {
@@ -309,7 +379,9 @@ export function pharmaStockLevelGuard(): WriteGuard {
     const afterQty = input.operation === "delete" ? 0n : units(input.after["quantity_on_hand"]);
     if (beforeQty === afterQty) return null;
     const source = input.operation === "delete" ? (input.before ?? {}) : input.after;
-    const product = await new PharmaFacts(input.store, input.tenantId).productForItem(text(source, "item_id"));
+    const product = await new PharmaFacts(input.store, input.tenantId).productForItem(
+      text(source, "item_id"),
+    );
     if (product === null) return null;
     return {
       status: 422,
@@ -345,26 +417,40 @@ export interface LotBalanceReconciliation {
 }
 
 /** Every warehouse a batch has had stock or picks in, read from the three sources and the rows. */
-async function warehousesOf(store: EntityStore, tenantId: string, lot: EntityRecord, facts: PharmaFacts): Promise<Set<string>> {
+async function warehousesOf(
+  store: EntityStore,
+  tenantId: string,
+  lot: EntityRecord,
+  facts: PharmaFacts,
+): Promise<Set<string>> {
   const out = new Set<string>();
   const lotId = String(lot["id"]);
-  for (const row of await listAll(store, tenantId, PHARMA_LOT_BALANCE_ENTITY, [eq("pharma_lot_id", lotId)])) {
+  for (const row of await listAll(store, tenantId, PHARMA_LOT_BALANCE_ENTITY, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     const w = text(row, "warehouse_id");
     if (w !== null) out.add(w);
   }
   const itemId = text(lot, "item_id");
   const lotNumber = text(lot, "lot_number");
   if (itemId !== null && lotNumber !== null) {
-    for (const m of await listAll(store, tenantId, "StockMovement", [eq("item_id", itemId), eq("lot_number", lotNumber)])) {
+    for (const m of await listAll(store, tenantId, "StockMovement", [
+      eq("item_id", itemId),
+      eq("lot_number", lotNumber),
+    ])) {
       const w = text(m, "warehouse_id");
       if (w !== null) out.add(w);
     }
   }
-  for (const r of await listAll(store, tenantId, PHARMA_ENTITY.receiptLot, [eq("pharma_lot_id", lotId)])) {
+  for (const r of await listAll(store, tenantId, PHARMA_ENTITY.receiptLot, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     const w = text(await facts.get("GoodsReceipt", text(r, "goods_receipt_id")), "warehouse_id");
     if (w !== null) out.add(w);
   }
-  for (const s of await listAll(store, tenantId, PHARMA_ENTITY.shipmentLot, [eq("pharma_lot_id", lotId)])) {
+  for (const s of await listAll(store, tenantId, PHARMA_ENTITY.shipmentLot, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     const w = text(await facts.get("Shipment", text(s, "shipment_id")), "warehouse_id");
     if (w !== null) out.add(w);
   }
@@ -391,7 +477,9 @@ export async function reconcilePharmaLotBalances(
   const named = options.lotIds ?? (options.lotId !== undefined ? [options.lotId] : undefined);
   const lots =
     named !== undefined
-      ? (await Promise.all(named.map((id) => store.get(tenantId, PHARMA_ENTITY.lot, id)))).filter((l): l is EntityRecord => l !== null)
+      ? (await Promise.all(named.map((id) => store.get(tenantId, PHARMA_ENTITY.lot, id)))).filter(
+          (l): l is EntityRecord => l !== null,
+        )
       : await listAll(store, tenantId, PHARMA_ENTITY.lot, []);
   let pairs = 0;
   let agree = 0;
@@ -403,13 +491,22 @@ export async function reconcilePharmaLotBalances(
       pairs += 1;
       const derived = await derivedLotBalance(facts, lot, warehouseId);
       const row = await storedLotBalanceRow(store, tenantId, lotId, warehouseId);
-      const entry = { lotId, lotNumber: text(lot, "lot_number"), warehouseId, derived: render(derived) };
+      const entry = {
+        lotId,
+        lotNumber: text(lot, "lot_number"),
+        warehouseId,
+        derived: render(derived),
+      };
       if (row === null) {
-        if (derived.onHand !== 0n || derived.allocated !== 0n) unmaterialised.push({ ...entry, stored: null });
+        if (derived.onHand !== 0n || derived.allocated !== 0n)
+          unmaterialised.push({ ...entry, stored: null });
         else agree += 1;
         continue;
       }
-      const stored = { onHand: units(row["quantity_on_hand"]), allocated: units(row["quantity_allocated"]) };
+      const stored = {
+        onHand: units(row["quantity_on_hand"]),
+        allocated: units(row["quantity_allocated"]),
+      };
       if (stored.onHand === derived.onHand && stored.allocated === derived.allocated) agree += 1;
       else disagree.push({ ...entry, stored: render(stored) });
     }
@@ -454,10 +551,19 @@ export async function rebuildPharmaLotBalances(
           ...(actor.updatedBy !== null ? { created_by: actor.updatedBy } : {}),
           ...by,
         });
-        rewritten.push({ lotId, lotNumber: text(lot, "lot_number"), warehouseId, stored: null, derived: render(derived) });
+        rewritten.push({
+          lotId,
+          lotNumber: text(lot, "lot_number"),
+          warehouseId,
+          stored: null,
+          derived: render(derived),
+        });
         continue;
       }
-      const stored = { onHand: units(row["quantity_on_hand"]), allocated: units(row["quantity_allocated"]) };
+      const stored = {
+        onHand: units(row["quantity_on_hand"]),
+        allocated: units(row["quantity_allocated"]),
+      };
       if (stored.onHand === derived.onHand && stored.allocated === derived.allocated) continue;
       await tx.update(tenantId, PHARMA_LOT_BALANCE_ENTITY, String(row["id"]), {
         quantity_on_hand: renderUnits(derived.onHand, QTY_SCALE),
@@ -465,7 +571,13 @@ export async function rebuildPharmaLotBalances(
         updated_at: now,
         ...by,
       });
-      rewritten.push({ lotId, lotNumber: text(lot, "lot_number"), warehouseId, stored: render(stored), derived: render(derived) });
+      rewritten.push({
+        lotId,
+        lotNumber: text(lot, "lot_number"),
+        warehouseId,
+        stored: render(stored),
+        derived: render(derived),
+      });
     }
     return { found: true, rewritten };
   };

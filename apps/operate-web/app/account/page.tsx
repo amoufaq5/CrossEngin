@@ -118,19 +118,14 @@ const REFUSAL_SENTENCE: Readonly<Record<string, string>> = Object.freeze({
   // server's detail because that detail cannot say *how long*, and neither can this page — the
   // window is the deployment's `--login-lockout-seconds`, which the browser never sees. So the one
   // honest instruction is to wait, and to say the lock clears itself rather than needing anybody.
-  account_locked:
-    tr("account.tooManyFailedAttemptsSo"),
+  account_locked: tr("account.tooManyFailedAttemptsSo"),
   // 403, and the one that is not about the password at all: the API refuses a suspended person's
   // session per request, but only once its short cache has turned over, so inside that window this
   // form is reachable by someone who can no longer sign in.
-  user_not_active:
-    tr("account.accountNotActiveSoIts"),
-  no_current_credential:
-    tr("account.accountHasNoPasswordYet"),
-  not_a_person:
-    tr("account.serviceCredentialApiKeyRather"),
-  unrecordable:
-    tr("account.changeCouldNotRecordedSo"),
+  user_not_active: tr("account.accountNotActiveSoIts"),
+  no_current_credential: tr("account.accountHasNoPasswordYet"),
+  not_a_person: tr("account.serviceCredentialApiKeyRather"),
+  unrecordable: tr("account.changeCouldNotRecordedSo"),
   invalid_request: tr("account.serverRejectedRequestCheckBoth"),
 });
 
@@ -142,9 +137,7 @@ function refusalMessage(status: number, code: string | null, detail: string): st
   // is a deployment flag rather than anything the viewer can do. The users console separates the
   // two 404s the same way.
   if (status === 404 && detailNamesNoRoute(detail)) {
-    return (
-      tr("account.deploymentServesNoPasswordChange")
-    );
+    return tr("account.deploymentServesNoPasswordChange");
   }
   return detail;
 }
@@ -153,8 +146,7 @@ export default function AccountPage() {
   const { schema, loading, error: schemaError } = useSchema();
   const viewer = schema?.viewer;
   const roles = viewerRoles(schema);
-  const secondaryRoles =
-    viewer === undefined ? [] : roles.filter((r) => r !== viewer.primaryRole);
+  const secondaryRoles = viewer === undefined ? [] : roles.filter((r) => r !== viewer.primaryRole);
 
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -206,7 +198,9 @@ export default function AccountPage() {
       />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/" className="text-sm text-ink-muted hover:text-ink">{tr("account.dashboard")}</Link>
+          <Link href="/" className="text-sm text-ink-muted hover:text-ink">
+            {tr("account.dashboard")}
+          </Link>
         </div>
 
         <DisplayPreferences />
@@ -218,8 +212,12 @@ export default function AccountPage() {
             href="/account/notifications"
             className="mb-4 block rounded-xl border border-line bg-white p-5 transition hover:border-brand-200"
           >
-            <span className="text-sm font-bold tracking-tight text-ink">{tr("account.notificationSettings")}</span>
-            <span className="mt-1 block text-sm text-ink-muted">{tr("account.notificationSettingsHint")}</span>
+            <span className="text-sm font-bold tracking-tight text-ink">
+              {tr("account.notificationSettings")}
+            </span>
+            <span className="mt-1 block text-sm text-ink-muted">
+              {tr("account.notificationSettingsHint")}
+            </span>
           </Link>
         )}
 
@@ -229,8 +227,7 @@ export default function AccountPage() {
             <p className="mt-2 text-sm text-ink-muted">{tr("common.loading")}</p>
           ) : viewer === undefined ? (
             <p className="mt-2 text-sm text-ink-muted">
-              {schemaError ??
-                tr("account.deploymentSSchemaCarriesNo")}
+              {schemaError ?? tr("account.deploymentSSchemaCarriesNo")}
             </p>
           ) : (
             <>
@@ -241,7 +238,9 @@ export default function AccountPage() {
                 {viewerName(schema) !== null && (
                   <>
                     <div>
-                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.name")}</dt>
+                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        {tr("common.name")}
+                      </dt>
                       <dd className="text-ink">
                         {typeof viewer.displayName === "string" ? (
                           viewer.displayName
@@ -251,7 +250,9 @@ export default function AccountPage() {
                       </dd>
                     </div>
                     <div>
-                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.email")}</dt>
+                      <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        {tr("common.email")}
+                      </dt>
                       <dd className="text-ink">
                         {viewer.email ?? <span className="text-ink-muted">—</span>}
                       </dd>
@@ -259,14 +260,18 @@ export default function AccountPage() {
                   </>
                 )}
                 <div>
-                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.primaryRole")}</dt>
+                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
+                    {tr("common.primaryRole")}
+                  </dt>
                   <dd>
                     <span className="text-ink">{roleLabel(schema, viewer.primaryRole)}</span>{" "}
                     <span className="font-mono text-sm text-ink-muted">{viewer.primaryRole}</span>
                   </dd>
                 </div>
                 <div>
-                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("common.otherRoles")}</dt>
+                  <dt className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">
+                    {tr("common.otherRoles")}
+                  </dt>
                   <dd>
                     {secondaryRoles.length === 0 ? (
                       <span className="text-ink-muted">—</span>
@@ -294,8 +299,14 @@ export default function AccountPage() {
         </div>
 
         <div className="mt-5 rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("account.changePassword")}</h2>
-          <p className="mt-1 text-sm text-ink-muted">{trn("account.changesPasswordCurrentOneWhat", { span: <span className="font-medium text-ink">{tr("account.yourOwn")}</span> })}</p>
+          <h2 className="text-sm font-bold tracking-tight text-ink">
+            {tr("account.changePassword")}
+          </h2>
+          <p className="mt-1 text-sm text-ink-muted">
+            {trn("account.changesPasswordCurrentOneWhat", {
+              span: <span className="font-medium text-ink">{tr("account.yourOwn")}</span>,
+            })}
+          </p>
 
           {result && (
             <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
@@ -319,7 +330,9 @@ export default function AccountPage() {
 
           <div className="mt-4 max-w-md space-y-4">
             <div>
-              <label className="label" htmlFor="current-password">{tr("account.currentPassword")}</label>
+              <label className="label" htmlFor="current-password">
+                {tr("account.currentPassword")}
+              </label>
               <input
                 id="current-password"
                 type="password"
@@ -332,7 +345,9 @@ export default function AccountPage() {
               />
             </div>
             <div>
-              <label className="label" htmlFor="new-password">{tr("common.newPassword")}</label>
+              <label className="label" htmlFor="new-password">
+                {tr("common.newPassword")}
+              </label>
               <input
                 id="new-password"
                 type="password"
@@ -343,10 +358,14 @@ export default function AccountPage() {
                 onChange={(e) => setNext(e.target.value)}
                 disabled={changing}
               />
-              <p className="mt-1 text-xs text-ink-faint">{trn("account.anyPassphraseUpCharactersThere", { MAX_PASSWORD_LENGTH })}</p>
+              <p className="mt-1 text-xs text-ink-faint">
+                {trn("account.anyPassphraseUpCharactersThere", { MAX_PASSWORD_LENGTH })}
+              </p>
             </div>
             <div>
-              <label className="label" htmlFor="confirm-password">{tr("account.newPasswordAgain")}</label>
+              <label className="label" htmlFor="confirm-password">
+                {tr("account.newPasswordAgain")}
+              </label>
               <input
                 id="confirm-password"
                 type="password"
@@ -368,11 +387,24 @@ export default function AccountPage() {
             >
               {changing ? tr("account.changing") : tr("account.changePassword")}
             </button>
-            <span className="text-xs text-ink-faint">{tr("account.recordedBeforeLandsWhoNever")}</span>
+            <span className="text-xs text-ink-faint">
+              {tr("account.recordedBeforeLandsWhoNever")}
+            </span>
           </div>
         </div>
 
-        <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">{trn("account.thereNoForgotPasswordHere", { link: <Link href="/platform/users" className="font-medium text-ink hover:underline">{tr("account.userConsole")}</Link>, span: <span className="font-mono text-xs">{tr("account.operateServerSetCredential")}</span> })}</div>
+        <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">
+          {trn("account.thereNoForgotPasswordHere", {
+            link: (
+              <Link href="/platform/users" className="font-medium text-ink hover:underline">
+                {tr("account.userConsole")}
+              </Link>
+            ),
+            span: (
+              <span className="font-mono text-xs">{tr("account.operateServerSetCredential")}</span>
+            ),
+          })}
+        </div>
       </div>
     </>
   );

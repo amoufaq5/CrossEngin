@@ -17,7 +17,9 @@ import {
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-000000000010";
 
-function stage(opts: Partial<StageResult> & { stage: StageResult["stage"]; outcome: StageResult["outcome"] }): StageResult {
+function stage(
+  opts: Partial<StageResult> & { stage: StageResult["stage"]; outcome: StageResult["outcome"] },
+): StageResult {
   return {
     stage: opts.stage,
     outcome: opts.outcome,
@@ -79,7 +81,10 @@ function buildMock(state: MockState): PgConnection {
   const conn: PgConnection = {
     query: vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
-      if (sql.includes("FROM meta.gateway_pipeline_executions") && sql.includes("WHERE request_id")) {
+      if (
+        sql.includes("FROM meta.gateway_pipeline_executions") &&
+        sql.includes("WHERE request_id")
+      ) {
         const id = params?.[0] as string;
         const ex = state.executions.get(id);
         if (ex === undefined) return { rows: [], rowCount: 0 };
@@ -134,7 +139,7 @@ function buildMock(state: MockState): PgConnection {
     // Every read runs inside `scopedRead` now, so the fake has to actually run the callback — a
     // `vi.fn()` returning undefined made each read throw on `result.rows`, which is itself a small
     // demonstration of why ADR-0307 typechecks the tests.
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
@@ -282,9 +287,7 @@ describe("verifyPipelineExecutionShape", () => {
     const issues = verifyPipelineExecutionShape(
       fixtureExecution({
         totalDurationMs: 5,
-        stages: [
-          stage({ stage: "receive", outcome: "pass", durationMs: 10 }),
-        ],
+        stages: [stage({ stage: "receive", outcome: "pass", durationMs: 10 })],
       }),
       { durationToleranceMs: 50 },
     );
@@ -329,8 +332,9 @@ describe("an unreadable or unknown stage is reported, never skipped", () => {
     // all had nothing to look at, and `empty_stages` did not fire because length was non-zero.
     const issues = verifyPipelineExecutionShape({
       ...fixtureExecution(),
-      stages: [{ stage: "invented", outcome: "pass", durationMs: 0 }] as unknown as
-        PipelineExecution["stages"],
+      stages: [
+        { stage: "invented", outcome: "pass", durationMs: 0 },
+      ] as unknown as PipelineExecution["stages"],
     });
     expect(issues.length).toBeGreaterThan(0);
   });
@@ -375,7 +379,10 @@ describe("an unreadable or unknown stage is reported, never skipped", () => {
     ) => Promise<PgQueryResult>;
     conn.query = (async (sql: string, params?: readonly unknown[]) => {
       const result = await original(sql, params);
-      if (sql.includes("FROM meta.gateway_pipeline_executions") && sql.includes("WHERE request_id")) {
+      if (
+        sql.includes("FROM meta.gateway_pipeline_executions") &&
+        sql.includes("WHERE request_id")
+      ) {
         return {
           rows: result.rows.map((r) => ({ ...r, stages: "{not json" })),
           rowCount: result.rowCount,
@@ -431,7 +438,10 @@ describe("execution_unparseable (ADR-0481)", () => {
     ) => Promise<PgQueryResult>;
     conn.query = (async (sql: string, params?: readonly unknown[]) => {
       const result = await original(sql, params);
-      if (sql.includes("FROM meta.gateway_pipeline_executions") && sql.includes("WHERE request_id")) {
+      if (
+        sql.includes("FROM meta.gateway_pipeline_executions") &&
+        sql.includes("WHERE request_id")
+      ) {
         return { rows: result.rows.map((r) => ({ ...r, ...patch })), rowCount: result.rowCount };
       }
       return result;
@@ -507,10 +517,13 @@ describe("a report names its scope", () => {
 
   it("carries null for a platform-scope execution", async () => {
     const state = emptyState();
-    state.executions.set("req_platform0001", fixtureExecution({
-      requestId: "req_platform0001",
-      tenantId: null,
-    }));
+    state.executions.set(
+      "req_platform0001",
+      fixtureExecution({
+        requestId: "req_platform0001",
+        tenantId: null,
+      }),
+    );
     const report = await new GatewayReplayer({ conn: buildMock(state) }).verifyExecution(
       "req_platform0001",
     );
@@ -577,10 +590,16 @@ describe("GatewayReplayer.getExecution", () => {
     state.executions.set("req_test00000001", fixtureExecution());
     const conn = buildMock(state);
     // Override to simulate libpq returning bigints as strings
-    const original = conn.query as (sql: string, params?: readonly unknown[]) => Promise<PgQueryResult>;
+    const original = conn.query as (
+      sql: string,
+      params?: readonly unknown[],
+    ) => Promise<PgQueryResult>;
     conn.query = (async (sql: string, params?: readonly unknown[]) => {
       const result = await original(sql, params);
-      if (sql.includes("FROM meta.gateway_pipeline_executions") && sql.includes("WHERE request_id")) {
+      if (
+        sql.includes("FROM meta.gateway_pipeline_executions") &&
+        sql.includes("WHERE request_id")
+      ) {
         return {
           rows: result.rows.map((r) => ({ ...r, bytes_in: "100", bytes_out: "200" })),
           rowCount: result.rowCount,
@@ -614,10 +633,13 @@ describe("GatewayReplayer.verifyExecution", () => {
 
   it("flags rate_limit_decision_not_found when decision id is missing from rate_limit_decisions", async () => {
     const state = emptyState();
-    state.executions.set("req_with_rl", fixtureExecution({
-      requestId: "req_with_rl",
-      rateLimitDecisionId: "rld_orphan0001",
-    }));
+    state.executions.set(
+      "req_with_rl",
+      fixtureExecution({
+        requestId: "req_with_rl",
+        rateLimitDecisionId: "rld_orphan0001",
+      }),
+    );
     const replayer = new GatewayReplayer({ conn: buildMock(state) });
     const report = await replayer.verifyExecution("req_with_rl");
     expect(report.drifted).toBe(true);
@@ -627,10 +649,13 @@ describe("GatewayReplayer.verifyExecution", () => {
   it("does not flag rate_limit_decision_not_found when the decision exists", async () => {
     const state = emptyState();
     state.decisionIds.add("rld_exists00001");
-    state.executions.set("req_with_rl", fixtureExecution({
-      requestId: "req_with_rl",
-      rateLimitDecisionId: "rld_exists00001",
-    }));
+    state.executions.set(
+      "req_with_rl",
+      fixtureExecution({
+        requestId: "req_with_rl",
+        rateLimitDecisionId: "rld_exists00001",
+      }),
+    );
     const replayer = new GatewayReplayer({ conn: buildMock(state) });
     const report = await replayer.verifyExecution("req_with_rl");
     expect(report.issues.some((i) => i.code === "rate_limit_decision_not_found")).toBe(false);
@@ -698,9 +723,22 @@ describe("GatewayReplayer.summarize", () => {
 
   it("counts outcomes correctly", async () => {
     const state = emptyState();
-    state.executions.set("req_a", fixtureExecution({ requestId: "req_a", finalOutcome: "pass", totalDurationMs: 10 }));
-    state.executions.set("req_b", fixtureExecution({ requestId: "req_b", finalOutcome: "deny", totalDurationMs: 5 }));
-    state.executions.set("req_c", fixtureExecution({ requestId: "req_c", finalOutcome: "short_circuit_replay", totalDurationMs: 2 }));
+    state.executions.set(
+      "req_a",
+      fixtureExecution({ requestId: "req_a", finalOutcome: "pass", totalDurationMs: 10 }),
+    );
+    state.executions.set(
+      "req_b",
+      fixtureExecution({ requestId: "req_b", finalOutcome: "deny", totalDurationMs: 5 }),
+    );
+    state.executions.set(
+      "req_c",
+      fixtureExecution({
+        requestId: "req_c",
+        finalOutcome: "short_circuit_replay",
+        totalDurationMs: 2,
+      }),
+    );
     const replayer = new GatewayReplayer({ conn: buildMock(state) });
     const summary = await replayer.summarize();
     expect(summary.totalExecutions).toBe(3);
@@ -713,10 +751,13 @@ describe("GatewayReplayer.summarize", () => {
   it("computes p50 + p95 latency", async () => {
     const state = emptyState();
     for (let i = 0; i < 20; i++) {
-      state.executions.set(`req_${i.toString()}`, fixtureExecution({
-        requestId: `req_${i.toString().padStart(8, "0")}`,
-        totalDurationMs: i * 10,
-      }));
+      state.executions.set(
+        `req_${i.toString()}`,
+        fixtureExecution({
+          requestId: `req_${i.toString().padStart(8, "0")}`,
+          totalDurationMs: i * 10,
+        }),
+      );
     }
     const replayer = new GatewayReplayer({ conn: buildMock(state) });
     const summary = await replayer.summarize();

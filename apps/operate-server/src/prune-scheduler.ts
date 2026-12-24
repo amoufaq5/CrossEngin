@@ -57,7 +57,12 @@ export class PruneScheduler {
   private async sweepOnce(): Promise<void> {
     try {
       const tenantIds = await this.opts.tenantSource.activeTenantIds();
-      const report = await sweepDanglingLinksForTenants(this.opts.pruner, this.opts.pairs, tenantIds, {});
+      const report = await sweepDanglingLinksForTenants(
+        this.opts.pruner,
+        this.opts.pairs,
+        tenantIds,
+        {},
+      );
       this.opts.onSwept?.(report);
     } catch (err) {
       this.opts.onError?.(err);

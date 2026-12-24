@@ -2,7 +2,8 @@ import type { TranslationOf } from "../../index";
 import type { platformReviews as en } from "../en/platformReviews";
 
 export const platformReviews: TranslationOf<typeof en> = {
-  "platformReviews.aiGeneratedSystemsAwaitingPlatform": "أنظمة صمّمها الذكاء الاصطناعي بانتظار اعتماد المنصة",
+  "platformReviews.aiGeneratedSystemsAwaitingPlatform":
+    "أنظمة صمّمها الذكاء الاصطناعي بانتظار اعتماد المنصة",
   "platformReviews.approved": "معتمد",
   "platformReviews.automatedCheckRaisedNoFindings": "لم يُظهر الفحص الآلي أي ملاحظات.",
   "platformReviews.by": "بواسطة {v0}{v1}{v2}",
@@ -12,7 +13,13 @@ export const platformReviews: TranslationOf<typeof en> = {
   "platformReviews.filterTenantId": "تصفية حسب معرّف المستأجر…",
   "platformReviews.findings": "الملاحظات",
   "platformReviews.high": "مرتفعة",
-  "platformReviews.highRiskView": { one: "مقترح واحد عالي الخطورة معروض", two: "مقترحان عاليا الخطورة معروضان", few: "{count} مقترحات عالية الخطورة معروضة", other: "{count} مقترح عالي الخطورة معروض", many: "{count} مقترحًا عالي الخطورة معروضًا" },
+  "platformReviews.highRiskView": {
+    one: "مقترح واحد عالي الخطورة معروض",
+    two: "مقترحان عاليا الخطورة معروضان",
+    few: "{count} مقترحات عالية الخطورة معروضة",
+    other: "{count} مقترح عالي الخطورة معروض",
+    many: "{count} مقترحًا عالي الخطورة معروضًا",
+  },
   "platformReviews.highRiskWorkThroughEvery": "خطورة مرتفعة: عالج كل ملاحظة قبل الاعتماد.",
   "platformReviews.loadingRiskReport": "جارٍ تحميل تقرير المخاطر…",
   "platformReviews.low": "منخفضة",
@@ -29,8 +36,14 @@ export const platformReviews: TranslationOf<typeof en> = {
   "platformReviews.risk2": "خطورة {v0}{span}",
   "platformReviews.tenantId": "معرّف المستأجر",
   "platformReviews.total": "الإجمالي",
-  "platformReviews.whatApprovingProposalWillDo": "ما سيفعله اعتماد هذا المقترح بالنظام الفعّال حاليًا لدى المستأجر.",
+  "platformReviews.whatApprovingProposalWillDo":
+    "ما سيفعله اعتماد هذا المقترح بالنظام الفعّال حاليًا لدى المستأجر.",
   "platformReviews.whyDecisionRecordedReview": "لماذا هذا القرار؟ يُسجَّل مع المراجعة.",
   "platformReviews.noFindings": "لا ملاحظات",
-  "platformReviews.nFindings": { one: "ملاحظة واحدة", two: "ملاحظتان", few: "{count} ملاحظات", other: "{count} ملاحظة" },
+  "platformReviews.nFindings": {
+    one: "ملاحظة واحدة",
+    two: "ملاحظتان",
+    few: "{count} ملاحظات",
+    other: "{count} ملاحظة",
+  },
 };

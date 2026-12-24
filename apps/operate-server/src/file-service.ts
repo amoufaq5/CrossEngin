@@ -81,7 +81,11 @@ export function toFileView(file: StoredFile): StoredFileView {
   };
 }
 
-function storeRefusal(err: unknown): { readonly ok: false; readonly refusal: "object_store_unavailable"; readonly detail: string } {
+function storeRefusal(err: unknown): {
+  readonly ok: false;
+  readonly refusal: "object_store_unavailable";
+  readonly detail: string;
+} {
   const code = err instanceof S3RequestFailed ? err.message : "the object store did not answer";
   return { ok: false, refusal: "object_store_unavailable", detail: code };
 }
@@ -101,9 +105,20 @@ export class ObjectFileService implements FileService {
     fileId: string,
     actor: FileActor,
     detail: Readonly<Record<string, unknown>>,
-  ): Promise<{ readonly ok: false; readonly refusal: "unrecordable"; readonly detail: string } | null> {
+  ): Promise<{
+    readonly ok: false;
+    readonly refusal: "unrecordable";
+    readonly detail: string;
+  } | null> {
     try {
-      await this.options.audit({ operation, tenantId, fileId, actor, detail, at: this.clock().toISOString() });
+      await this.options.audit({
+        operation,
+        tenantId,
+        fileId,
+        actor,
+        detail,
+        at: this.clock().toISOString(),
+      });
       return null;
     } catch {
       return {
@@ -118,27 +133,45 @@ export class ObjectFileService implements FileService {
     return this.options.store.get(tenantId, id);
   }
 
-  async requestUpload(
-    input: Parameters<FileService["requestUpload"]>[0],
-  ): Promise<FileServiceResult<{ readonly file: StoredFileView; readonly upload: ReturnType<S3ObjectStore["presignPut"]> }>> {
+  async requestUpload(input: Parameters<FileService["requestUpload"]>[0]): Promise<
+    FileServiceResult<{
+      readonly file: StoredFileView;
+      readonly upload: ReturnType<S3ObjectStore["presignPut"]>;
+    }>
+  > {
     const id = randomUUID();
     // Before the record, because it is the claim the record makes. A `uploadedBy` is a person or
     // the shared service-account placeholder; a request with neither is not one this route serves.
     const uploadedBy = input.actor.userId ?? input.actor.principalId;
     if (uploadedBy === null) {
-      return { ok: false, refusal: "unrecordable", detail: "the request names no principal to record as the uploader" };
+      return {
+        ok: false,
+        refusal: "unrecordable",
+        detail: "the request names no principal to record as the uploader",
+      };
     }
-    const unrecorded = await this.record(FILE_AUDIT_OPERATIONS.uploadRequested, input.tenantId, id, input.actor, {
-      entity: input.entity,
-      field: input.field,
-      contentType: input.contentType,
-      sizeBytes: input.sizeBytes,
-      checksumDeclared: input.checksumSha256 !== null,
-    });
+    const unrecorded = await this.record(
+      FILE_AUDIT_OPERATIONS.uploadRequested,
+      input.tenantId,
+      id,
+      input.actor,
+      {
+        entity: input.entity,
+        field: input.field,
+        contentType: input.contentType,
+        sizeBytes: input.sizeBytes,
+        checksumDeclared: input.checksumSha256 !== null,
+      },
+    );
     if (unrecorded !== null) return unrecorded;
     const storageKey =
       this.options.keyPrefix +
-      buildStorageKey({ tenantId: input.tenantId, prefix: "files/", fileId: id, uploadedAt: this.clock() });
+      buildStorageKey({
+        tenantId: input.tenantId,
+        prefix: "files/",
+        fileId: id,
+        uploadedAt: this.clock(),
+      });
     const file = await this.options.store.insert({
       id,
       tenantId: input.tenantId,
@@ -178,7 +211,11 @@ export class ObjectFileService implements FileService {
       return storeRefusal(err);
     }
     if (head === null) {
-      return { ok: false, refusal: "object_missing", detail: "no object has been uploaded for this file yet" };
+      return {
+        ok: false,
+        refusal: "object_missing",
+        detail: "no object has been uploaded for this file yet",
+      };
     }
     if (head.size !== row.sizeBytes) {
       return {
@@ -198,18 +235,32 @@ export class ObjectFileService implements FileService {
         return storeRefusal(err);
       }
       if (actual !== row.checksumSha256) {
-        return { ok: false, refusal: "checksum_mismatch", detail: "the uploaded bytes do not have the declared SHA-256" };
+        return {
+          ok: false,
+          refusal: "checksum_mismatch",
+          detail: "the uploaded bytes do not have the declared SHA-256",
+        };
       }
       checksumVerified = true;
     }
-    const unrecorded = await this.record(FILE_AUDIT_OPERATIONS.uploadCompleted, tenantId, row.id, actor, {
-      sizeBytes: head.size,
-      checksumVerified,
-    });
+    const unrecorded = await this.record(
+      FILE_AUDIT_OPERATIONS.uploadCompleted,
+      tenantId,
+      row.id,
+      actor,
+      {
+        sizeBytes: head.size,
+        checksumVerified,
+      },
+    );
     if (unrecorded !== null) return unrecorded;
     const available = await this.options.store.markAvailable(tenantId, row.id);
     if (available === null) {
-      return { ok: false, refusal: "not_uploading", detail: "the file stopped awaiting completion while it was checked" };
+      return {
+        ok: false,
+        refusal: "not_uploading",
+        detail: "the file stopped awaiting completion while it was checked",
+      };
     }
     return { ok: true, file: toFileView(available) };
   }
@@ -221,9 +272,15 @@ export class ObjectFileService implements FileService {
   ): Promise<FileServiceResult<{ readonly download: ReturnType<S3ObjectStore["presignGet"]> }>> {
     const row = await this.stored(tenantId, file.id);
     if (row === null) return { ok: false, refusal: "object_missing", detail: "the file is gone" };
-    const unrecorded = await this.record(FILE_AUDIT_OPERATIONS.downloadIssued, tenantId, row.id, actor, {
-      expiresInSeconds: this.options.urlTtlSeconds,
-    });
+    const unrecorded = await this.record(
+      FILE_AUDIT_OPERATIONS.downloadIssued,
+      tenantId,
+      row.id,
+      actor,
+      {
+        expiresInSeconds: this.options.urlTtlSeconds,
+      },
+    );
     if (unrecorded !== null) return unrecorded;
     const download = this.options.objects.presignGet(row.storageKey, {
       filename: row.filename,
@@ -232,7 +289,11 @@ export class ObjectFileService implements FileService {
     return { ok: true, download };
   }
 
-  async remove(tenantId: string, file: StoredFileView, actor: FileActor): Promise<FileServiceResult<object>> {
+  async remove(
+    tenantId: string,
+    file: StoredFileView,
+    actor: FileActor,
+  ): Promise<FileServiceResult<object>> {
     const row = await this.stored(tenantId, file.id);
     if (row === null) return { ok: true };
     const unrecorded = await this.record(FILE_AUDIT_OPERATIONS.deleted, tenantId, row.id, actor, {
@@ -265,7 +326,10 @@ export class ObjectFileService implements FileService {
     return { files: result.files.map(toFileView), nextAfterId: result.nextAfterId };
   }
 
-  async resolve(tenantId: string, ids: readonly string[]): Promise<ReadonlyMap<string, StoredFileView>> {
+  async resolve(
+    tenantId: string,
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, StoredFileView>> {
     const rows = await this.options.store.resolve(tenantId, ids);
     return new Map(rows.map((r) => [r.id, toFileView(r)]));
   }

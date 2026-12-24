@@ -67,7 +67,9 @@ export class BillingMeteringEngine {
     if (result.accepted && this.onAnomaly !== undefined) {
       const bucketQuantity = this.meter.quantityFor(event.subscriptionId, event.meter);
       const rollingAverage = this.rollingAverages.get(event.meter) ?? 0;
-      if (isUsageAnomalous({ meter: event.meter, currentQuantity: bucketQuantity, rollingAverage })) {
+      if (
+        isUsageAnomalous({ meter: event.meter, currentQuantity: bucketQuantity, rollingAverage })
+      ) {
         this.onAnomaly(event, bucketQuantity);
       }
     }
@@ -116,7 +118,9 @@ export class BillingMeteringEngine {
     let invoice: Invoice | null = null;
     if (hasBillableUsage(input.plan, usage)) {
       const issuedAt = this.clock.nowIso();
-      const dueAt = new Date(this.clock.now().getTime() + (input.dueInDays ?? 30) * DAY_MS).toISOString();
+      const dueAt = new Date(
+        this.clock.now().getTime() + (input.dueInDays ?? 30) * DAY_MS,
+      ).toISOString();
       invoice = draftInvoice({
         tenantId: input.subscription.tenantId,
         subscriptionId: input.subscription.id,

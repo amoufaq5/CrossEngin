@@ -53,7 +53,9 @@ export type ObjectStorageEnv =
 
 const KEY_PREFIX_RE = /^[a-z0-9][a-z0-9/_-]*\/$/;
 
-export function resolveObjectStorageEnv(env: Readonly<Record<string, string | undefined>>): ObjectStorageEnv {
+export function resolveObjectStorageEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): ObjectStorageEnv {
   const read = (name: string): string | undefined => {
     const v = env[name];
     return v === undefined || v.trim() === "" ? undefined : v.trim();
@@ -72,7 +74,10 @@ export function resolveObjectStorageEnv(env: Readonly<Record<string, string | un
     };
   }
   const addressingRaw = read(OBJECT_STORAGE_VARS.addressing);
-  if (addressingRaw !== undefined && !(S3_ADDRESSING_STYLES as readonly string[]).includes(addressingRaw)) {
+  if (
+    addressingRaw !== undefined &&
+    !(S3_ADDRESSING_STYLES as readonly string[]).includes(addressingRaw)
+  ) {
     return {
       kind: "refused",
       reason: `${OBJECT_STORAGE_VARS.addressing} must be one of ${S3_ADDRESSING_STYLES.join(", ")}`,
@@ -88,7 +93,10 @@ export function resolveObjectStorageEnv(env: Readonly<Record<string, string | un
   const secret = read(OBJECT_STORAGE_VARS.secretAccessKey) ?? "";
   // The signing chain's first HMAC key is "AWS4" + the secret, which must reach 16 bytes.
   if (secret.length < 12) {
-    return { kind: "refused", reason: `${OBJECT_STORAGE_VARS.secretAccessKey} is too short to be a secret key` };
+    return {
+      kind: "refused",
+      reason: `${OBJECT_STORAGE_VARS.secretAccessKey} is too short to be a secret key`,
+    };
   }
   const sessionToken = read(OBJECT_STORAGE_VARS.sessionToken);
   const config: S3ObjectStoreConfig = {
@@ -107,7 +115,10 @@ export function resolveObjectStorageEnv(env: Readonly<Record<string, string | un
     // bucket name is refused here, at boot, instead of on the first request.
     new S3ObjectStore(config, () => Promise.reject(new Error("unused")));
   } catch (err) {
-    return { kind: "refused", reason: err instanceof Error ? err.message : "invalid object storage configuration" };
+    return {
+      kind: "refused",
+      reason: err instanceof Error ? err.message : "invalid object storage configuration",
+    };
   }
   return { kind: "configured", config, keyPrefix, addressingDeclared: addressingRaw !== undefined };
 }
@@ -184,4 +195,8 @@ export function buildObjectStorageEraser(opts: {
 
 /** The global `fetch`, narrowed. Separate so a test can hand the store its own. */
 export const globalS3Fetch: S3Fetch = (url, init) =>
-  fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) });
+  fetch(url, {
+    method: init.method,
+    headers: init.headers,
+    ...(init.body !== undefined ? { body: init.body } : {}),
+  });

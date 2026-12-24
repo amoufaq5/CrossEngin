@@ -128,7 +128,12 @@ function spKeysOf(row: SamlProviderRow): SamlSpKeys | null {
   const spSigningKeySealed = optionalText(row.sp_signing_key_sealed);
   const spEncryptionCertificate = optionalText(row.sp_encryption_certificate);
   const spEncryptionKeySealed = optionalText(row.sp_encryption_key_sealed);
-  if (spSigningCertificate === null || spSigningKeySealed === null || spEncryptionCertificate === null || spEncryptionKeySealed === null) {
+  if (
+    spSigningCertificate === null ||
+    spSigningKeySealed === null ||
+    spEncryptionCertificate === null ||
+    spEncryptionKeySealed === null
+  ) {
     return null;
   }
   return {
@@ -196,7 +201,8 @@ export class PostgresSamlProviderStore {
     // Through `options.schema ?? "meta"` and not a parameter default, so the workspace SQL rules
     // resolve the table names (ADR-0358's note on `PostgresCredentialStore`).
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.providers = `${schema}.tenant_saml_providers`;
     this.subjects = `${schema}.tenant_saml_subjects`;
     this.requests = `${schema}.tenant_saml_requests`;
@@ -281,7 +287,14 @@ export class PostgresSamlProviderStore {
           " sp_encryption_certificate = $4, sp_encryption_key_sealed = $5," +
           " sp_keys_generated_at = now(), updated_by = $6, updated_at = now()" +
           ` WHERE tenant_id = $1::uuid RETURNING ${PROVIDER_COLUMNS}`,
-        [tenantId, keys.spSigningCertificate, keys.spSigningKeySealed, keys.spEncryptionCertificate, keys.spEncryptionKeySealed, keys.updatedBy],
+        [
+          tenantId,
+          keys.spSigningCertificate,
+          keys.spSigningKeySealed,
+          keys.spEncryptionCertificate,
+          keys.spEncryptionKeySealed,
+          keys.updatedBy,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToProvider(row);
@@ -289,7 +302,10 @@ export class PostgresSamlProviderStore {
   }
 
   /** Drops the previous encryption key after a rotation; `null` when there is no provider row. */
-  async retirePreviousEncryptionKey(tenantId: string, updatedBy: string): Promise<SamlProviderRecord | null> {
+  async retirePreviousEncryptionKey(
+    tenantId: string,
+    updatedBy: string,
+  ): Promise<SamlProviderRecord | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<SamlProviderRow>(
         `UPDATE ${this.providers} SET sp_previous_encryption_certificate = NULL, sp_previous_encryption_key_sealed = NULL,` +
@@ -305,7 +321,9 @@ export class PostgresSamlProviderStore {
   /** Whether a provider row existed and was removed. */
   async remove(tenantId: string): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query(`DELETE FROM ${this.providers} WHERE tenant_id = $1::uuid`, [tenantId]);
+      const result = await tx.query(`DELETE FROM ${this.providers} WHERE tenant_id = $1::uuid`, [
+        tenantId,
+      ]);
       return (result.rowCount ?? 0) > 0;
     });
   }
@@ -368,13 +386,24 @@ export class PostgresSamlProviderStore {
       await tx.query(
         `UPDATE ${this.subjects} SET name_id_format = $5, session_index = $6, last_signed_in_at = now()` +
           " WHERE tenant_id = $1::uuid AND idp_entity_id = $2 AND name_id = $3 AND user_id = $4::uuid",
-        [input.tenantId, input.idpEntityId, input.nameId, input.userId, input.nameIdFormat, input.sessionIndex],
+        [
+          input.tenantId,
+          input.idpEntityId,
+          input.nameId,
+          input.userId,
+          input.nameIdFormat,
+          input.sessionIndex,
+        ],
       );
     });
   }
 
   /** The NameID (and what the latest sign-in asserted) this user signs in as at this identity provider. */
-  async subjectSession(tenantId: string, idpEntityId: string, userId: string): Promise<SamlSubjectSession | null> {
+  async subjectSession(
+    tenantId: string,
+    idpEntityId: string,
+    userId: string,
+  ): Promise<SamlSubjectSession | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<SamlSubjectSessionRow>(
         `SELECT name_id, name_id_format, session_index FROM ${this.subjects}` +
@@ -383,7 +412,11 @@ export class PostgresSamlProviderStore {
       );
       const row = result.rows[0];
       if (row === undefined || typeof row.name_id !== "string") return null;
-      return { nameId: row.name_id, nameIdFormat: optionalText(row.name_id_format), sessionIndex: optionalText(row.session_index) };
+      return {
+        nameId: row.name_id,
+        nameIdFormat: optionalText(row.name_id_format),
+        sessionIndex: optionalText(row.session_index),
+      };
     });
   }
 
@@ -407,7 +440,13 @@ export class PostgresSamlProviderStore {
       await tx.query(
         `INSERT INTO ${this.requests} (tenant_id, request_id, binding_hash, provider_fingerprint, expires_at)` +
           " VALUES ($1::uuid, $2, $3, $4, $5::timestamptz)",
-        [input.tenantId, input.requestId, input.bindingHash, input.providerFingerprint, input.expiresAt.toISOString()],
+        [
+          input.tenantId,
+          input.requestId,
+          input.bindingHash,
+          input.providerFingerprint,
+          input.expiresAt.toISOString(),
+        ],
       );
     });
   }
@@ -423,7 +462,11 @@ export class PostgresSamlProviderStore {
       const row = result.rows[0];
       if (row === undefined) return null;
       const expiresAt = isoInstant(row.expires_at);
-      if (typeof row.binding_hash !== "string" || typeof row.provider_fingerprint !== "string" || expiresAt === null) {
+      if (
+        typeof row.binding_hash !== "string" ||
+        typeof row.provider_fingerprint !== "string" ||
+        expiresAt === null
+      ) {
         throw new Error("meta.tenant_saml_requests row does not have the declared shape");
       }
       return {

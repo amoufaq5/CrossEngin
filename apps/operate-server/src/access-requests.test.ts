@@ -59,7 +59,8 @@ function fakeConn(script: readonly { match: RegExp; rows?: unknown[]; rowCount?:
     params: readonly unknown[] = [],
   ): Promise<PgQueryResult<R>> => {
     assertBindArity(sql, params);
-    if (/(?<!approved_)\btenant_id\b|set_config/.test(sql)) throw new Error(`unscoped table given a scope: ${sql}`);
+    if (/(?<!approved_)\btenant_id\b|set_config/.test(sql))
+      throw new Error(`unscoped table given a scope: ${sql}`);
     captured.push({ sql, params });
     const hit = script.find((s) => s.match.test(sql));
     if (hit === undefined) throw new Error(`unscripted statement: ${sql}`);
@@ -68,7 +69,7 @@ function fakeConn(script: readonly { match: RegExp; rows?: unknown[]; rowCount?:
   };
   const conn: PgConnection = {
     query,
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
     close: async () => undefined,
   } as unknown as PgConnection;
   return { conn, captured };
@@ -124,7 +125,9 @@ describe("PostgresAccessRequestStore", () => {
     const result = await new PostgresAccessRequestStore(db.conn).submit(SUBMISSION);
     expect(result).toEqual({ inserted: true, id: REQ });
     expect(db.captured[0]?.params).toEqual(["ada@acme.test", AT]);
-    expect(db.captured[1]?.sql).toContain("ON CONFLICT (email) WHERE status = 'pending' DO NOTHING");
+    expect(db.captured[1]?.sql).toContain(
+      "ON CONFLICT (email) WHERE status = 'pending' DO NOTHING",
+    );
     // The address is normalized by the store, whatever the caller passed.
     expect(db.captured[1]?.params[3]).toBe("ada@acme.test");
   });
@@ -141,7 +144,12 @@ describe("PostgresAccessRequestStore", () => {
   });
 
   it("counts pending", async () => {
-    const db = fakeConn([{ match: /count\(\*\)::int AS count FROM meta\.access_requests WHERE status = 'pending'/, rows: [{ count: 7 }] }]);
+    const db = fakeConn([
+      {
+        match: /count\(\*\)::int AS count FROM meta\.access_requests WHERE status = 'pending'/,
+        rows: [{ count: 7 }],
+      },
+    ]);
     expect(await new PostgresAccessRequestStore(db.conn).countPending()).toBe(7);
   });
 
@@ -160,7 +168,9 @@ describe("PostgresAccessRequestStore", () => {
 
   it("refuses on read a row whose decision fields disagree with its status", async () => {
     const db = fakeConn([{ match: /WHERE id/, rows: [row({ status: "approved" })] }]);
-    await expect(new PostgresAccessRequestStore(db.conn).get(REQ)).rejects.toThrow(/decision fields/);
+    await expect(new PostgresAccessRequestStore(db.conn).get(REQ)).rejects.toThrow(
+      /decision fields/,
+    );
   });
 
   it("lists newest first, keyset on (created_at, id), with limit + 1", async () => {
@@ -187,7 +197,10 @@ describe("PostgresAccessRequestStore", () => {
 
   it("reports an unreadable row and keeps the page", async () => {
     const db = fakeConn([
-      { match: /ORDER BY/, rows: [row({ status: "bogus" }), row({ id: "55555555-5555-4555-8555-555555555555" })] },
+      {
+        match: /ORDER BY/,
+        rows: [row({ status: "bogus" }), row({ id: "55555555-5555-4555-8555-555555555555" })],
+      },
     ]);
     const reported: UnreadableRow[] = [];
     const page = await new PostgresAccessRequestStore(db.conn).list({}, (r) => reported.push(r));
@@ -197,7 +210,13 @@ describe("PostgresAccessRequestStore", () => {
 
   it("counts by status with a total", async () => {
     const db = fakeConn([
-      { match: /GROUP BY status/, rows: [{ status: "pending", count: 2 }, { status: "rejected", count: 3 }] },
+      {
+        match: /GROUP BY status/,
+        rows: [
+          { status: "pending", count: 2 },
+          { status: "rejected", count: 3 },
+        ],
+      },
     ]);
     expect(await new PostgresAccessRequestStore(db.conn).counts()).toEqual({
       pending: 2,
@@ -216,7 +235,9 @@ describe("PostgresAccessRequestStore", () => {
       approvedUserId: USER,
     });
     expect(landed).toBe(false);
-    expect(db.captured[0]?.sql).toContain("WHERE id = $1::uuid AND status = 'pending' AND expires_at > now()");
+    expect(db.captured[0]?.sql).toContain(
+      "WHERE id = $1::uuid AND status = 'pending' AND expires_at > now()",
+    );
   });
 
   it("rejects one pending request, and all of them", async () => {
@@ -252,13 +273,15 @@ const TERMS = {
   privacyUrl: "https://example.test/privacy",
 };
 
-function intakeFor(opts: {
-  terms?: typeof TERMS | null;
-  pending?: number;
-  maxPending?: number;
-  inserted?: boolean;
-  window?: SubmissionWindow;
-} = {}): {
+function intakeFor(
+  opts: {
+    terms?: typeof TERMS | null;
+    pending?: number;
+    maxPending?: number;
+    inserted?: boolean;
+    window?: SubmissionWindow;
+  } = {},
+): {
   call: (method: string, path: string, body?: unknown) => Promise<RawHttpResponse | null>;
   submitted: AccessRequestSubmission[];
 } {
@@ -268,7 +291,9 @@ function intakeFor(opts: {
       countPending: async () => opts.pending ?? 0,
       submit: async (s) => {
         submitted.push(s);
-        return opts.inserted === false ? { inserted: false, id: null } : { inserted: true, id: REQ };
+        return opts.inserted === false
+          ? { inserted: false, id: null }
+          : { inserted: true, id: REQ };
       },
     },
     terms: opts.terms === undefined ? TERMS : opts.terms,
@@ -283,7 +308,9 @@ function intakeFor(opts: {
     call: (method, path, body) =>
       intake(
         { method, url: path, headers: {} },
-        body === undefined ? null : new TextEncoder().encode(typeof body === "string" ? body : JSON.stringify(body)),
+        body === undefined
+          ? null
+          : new TextEncoder().encode(typeof body === "string" ? body : JSON.stringify(body)),
       ),
   };
 }
@@ -325,7 +352,11 @@ describe("buildAccessRequestIntake", () => {
   });
 
   it("1. a closed intake is 503 before the body is read", async () => {
-    const res = await intakeFor({ terms: null }).call("POST", ACCESS_REQUEST_INTAKE_PATH, "not json");
+    const res = await intakeFor({ terms: null }).call(
+      "POST",
+      ACCESS_REQUEST_INTAKE_PATH,
+      "not json",
+    );
     expect(res?.status).toBe(503);
     expect(bodyOf(res)).toEqual({ error: "intake_closed" });
   });
@@ -354,7 +385,10 @@ describe("buildAccessRequestIntake", () => {
 
   it("3. a filled honeypot answers the same 202 and stores nothing", async () => {
     const h = intakeFor();
-    const res = await h.call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, ce_hp_extra: "http://spam" });
+    const res = await h.call("POST", ACCESS_REQUEST_INTAKE_PATH, {
+      ...GOOD,
+      ce_hp_extra: "http://spam",
+    });
     expect(res?.status).toBe(202);
     expect(bodyOf(res)).toEqual({ status: "received" });
     expect(h.submitted).toHaveLength(0);
@@ -362,36 +396,56 @@ describe("buildAccessRequestIntake", () => {
 
   it("an empty honeypot is a human, and the old field name is no longer accepted", async () => {
     const h = intakeFor();
-    expect((await h.call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, ce_hp_extra: "" }))?.status).toBe(202);
+    expect(
+      (await h.call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, ce_hp_extra: "" }))?.status,
+    ).toBe(202);
     expect(h.submitted).toHaveLength(1);
     const old = await h.call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, website: "x" });
     expect(old?.status).toBe(400);
   });
 
   it("4. a stale terms version is 409 terms_changed", async () => {
-    const res = await intakeFor().call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, termsVersion: "old" });
+    const res = await intakeFor().call("POST", ACCESS_REQUEST_INTAKE_PATH, {
+      ...GOOD,
+      termsVersion: "old",
+    });
     expect(res?.status).toBe(409);
     expect(bodyOf(res)).toEqual({ error: "terms_changed" });
   });
 
   it("5. a reserved slug is 400 slug_reserved", async () => {
     for (const slug of ["admin", "crossengin"]) {
-      const res = await intakeFor().call("POST", ACCESS_REQUEST_INTAKE_PATH, { ...GOOD, requestedSlug: slug });
+      const res = await intakeFor().call("POST", ACCESS_REQUEST_INTAKE_PATH, {
+        ...GOOD,
+        requestedSlug: slug,
+      });
       expect(bodyOf(res)).toEqual({ error: "slug_reserved" });
     }
     expect(RESERVED_TENANT_SLUGS).toHaveLength(21);
   });
 
   it("6. a full queue is 503 with retry-after", async () => {
-    const res = await intakeFor({ pending: 5, maxPending: 5 }).call("POST", ACCESS_REQUEST_INTAKE_PATH, GOOD);
+    const res = await intakeFor({ pending: 5, maxPending: 5 }).call(
+      "POST",
+      ACCESS_REQUEST_INTAKE_PATH,
+      GOOD,
+    );
     expect(res?.status).toBe(503);
     expect(res?.headers["retry-after"]).toBeDefined();
     expect(bodyOf(res)).toEqual({ error: "queue_full" });
   });
 
   it("7. a new request and an absorbed re-submit get byte-identical answers", async () => {
-    const fresh = await intakeFor({ inserted: true }).call("POST", ACCESS_REQUEST_INTAKE_PATH, GOOD);
-    const dupe = await intakeFor({ inserted: false }).call("POST", ACCESS_REQUEST_INTAKE_PATH, GOOD);
+    const fresh = await intakeFor({ inserted: true }).call(
+      "POST",
+      ACCESS_REQUEST_INTAKE_PATH,
+      GOOD,
+    );
+    const dupe = await intakeFor({ inserted: false }).call(
+      "POST",
+      ACCESS_REQUEST_INTAKE_PATH,
+      GOOD,
+    );
     expect(fresh?.status).toBe(202);
     expect(dupe?.status).toBe(202);
     expect(fresh?.body).toEqual(dupe?.body);
@@ -506,21 +560,23 @@ class ChartStoreDown extends Error {
   }
 }
 
-function harness(opts: {
-  roles?: readonly string[];
-  request?: AccessRequestRecord | null;
-  existing?: { id: string; email: string; status: string } | null;
-  markLands?: boolean;
-  createThrows?: Error;
-  auditThrows?: boolean;
-  declared?: readonly string[];
-  shed?: boolean;
-  chartThrows?: unknown;
-  /** What the in-transaction lock reads, by the database's clock; default the request, live. */
-  locked?: { status: string; live: boolean } | null;
-  /** The attached user's status under `FOR SHARE`; default the `existing` status. */
-  lockedUserStatus?: string | null;
-} = {}): Harness {
+function harness(
+  opts: {
+    roles?: readonly string[];
+    request?: AccessRequestRecord | null;
+    existing?: { id: string; email: string; status: string } | null;
+    markLands?: boolean;
+    createThrows?: Error;
+    auditThrows?: boolean;
+    declared?: readonly string[];
+    shed?: boolean;
+    chartThrows?: unknown;
+    /** What the in-transaction lock reads, by the database's clock; default the request, live. */
+    locked?: { status: string; live: boolean } | null;
+    /** The attached user's status under `FOR SHARE`; default the `existing` status. */
+    lockedUserStatus?: string | null;
+  } = {},
+): Harness {
   const h: Harness = {
     events: [],
     acts: [],
@@ -581,7 +637,9 @@ function harness(opts: {
       getByEmail: async () =>
         opts.existing === undefined || opts.existing === null
           ? null
-          : ({ ...opts.existing } as unknown as Awaited<ReturnType<AccessRequestRoutesContext["users"]["getByEmail"]>>),
+          : ({ ...opts.existing } as unknown as Awaited<
+              ReturnType<AccessRequestRoutesContext["users"]["getByEmail"]>
+            >),
       lockUserWithin: async () => {
         h.acts.push("lockUser");
         if (opts.lockedUserStatus !== undefined) return opts.lockedUserStatus;
@@ -651,7 +709,8 @@ function harness(opts: {
     newTenantRoles: new Set(opts.declared ?? ["erp_admin", "erp_viewer", "deletion_verifier"]),
     defaultPrimaryRole: "erp_admin",
     minPasswordLength: 12,
-    hashPassword: async (password) => (opts.shed === true ? null : `hash-of-${password.length.toString()}`),
+    hashPassword: async (password) =>
+      opts.shed === true ? null : `hash-of-${password.length.toString()}`,
     contactEmailKey: { key: CONTACT_KEY, pepperVersion: 3 },
     audit: async (e) => {
       if (opts.auditThrows === true) throw new Error("audit down");
@@ -677,14 +736,20 @@ function harness(opts: {
 
 type Out = { status: number; body: unknown; headers?: Record<string, string> };
 
-function handler(h: Harness, operationId: string): (input: Record<string, unknown>) => Promise<Out> {
+function handler(
+  h: Harness,
+  operationId: string,
+): (input: Record<string, unknown>) => Promise<Out> {
   const found = buildAccessRequestRoutes(h.ctx).find((r) => r.route.operationId === operationId);
   if (found === undefined) throw new Error(`no route ${operationId}`);
   return found.handler as unknown as (input: Record<string, unknown>) => Promise<Out>;
 }
 
 const approve = (h: Harness, body: unknown): Promise<Out> =>
-  handler(h, "platform.access_requests.approve")({
+  handler(
+    h,
+    "platform.access_requests.approve",
+  )({
     principal: { principalId: OPERATOR },
     params: { id: REQ },
     request: {},
@@ -710,30 +775,52 @@ describe("buildAccessRequestRoutes", () => {
     const h = harness({ roles: ["user_admin"] });
     const list = handler(h, "platform.access_requests.list");
     expect((await list({ principal: null, params: {}, request: {} })).status).toBe(401);
-    expect((await list({ principal: { principalId: OPERATOR }, params: {}, request: {} })).status).toBe(403);
+    expect(
+      (await list({ principal: { principalId: OPERATOR }, params: {}, request: {} })).status,
+    ).toBe(403);
   });
 
   it("lists with a status filter and refuses an unknown status or limit", async () => {
     const list = handler(harness(), "platform.access_requests.list");
-    const ok = await list({ principal: { principalId: OPERATOR }, params: {}, request: { query: { status: "pending" } } });
+    const ok = await list({
+      principal: { principalId: OPERATOR },
+      params: {},
+      request: { query: { status: "pending" } },
+    });
     expect(ok.status).toBe(200);
     expect(ok.body).toEqual({ data: [record()], page: { nextCursor: null } });
-    const bad = await list({ principal: { principalId: OPERATOR }, params: {}, request: { query: { status: "nope" } } });
+    const bad = await list({
+      principal: { principalId: OPERATOR },
+      params: {},
+      request: { query: { status: "nope" } },
+    });
     expect(bad.status).toBe(400);
-    const badLimit = await list({ principal: { principalId: OPERATOR }, params: {}, request: { query: { limit: "-1" } } });
+    const badLimit = await list({
+      principal: { principalId: OPERATOR },
+      params: {},
+      request: { query: { limit: "-1" } },
+    });
     expect(badLimit.status).toBe(400);
   });
 
   it("records a rejection before writing it, and refuses when it cannot be recorded", async () => {
     const h = harness();
     const reject = handler(h, "platform.access_requests.reject");
-    const out = await reject({ principal: { principalId: OPERATOR }, params: { id: REQ }, request: {}, parsedBody: { reason: "spam" } });
+    const out = await reject({
+      principal: { principalId: OPERATOR },
+      params: { id: REQ },
+      request: {},
+      parsedBody: { reason: "spam" },
+    });
     expect(out.status).toBe(200);
     expect(h.events[0]?.operation).toBe("platform.access_request_rejected");
     expect(h.acts).toEqual(["reject"]);
 
     const down = harness({ auditThrows: true });
-    const refused = await handler(down, "platform.access_requests.reject")({
+    const refused = await handler(
+      down,
+      "platform.access_requests.reject",
+    )({
       principal: { principalId: OPERATOR },
       params: { id: REQ },
       request: {},
@@ -745,7 +832,10 @@ describe("buildAccessRequestRoutes", () => {
 
   it("rejects all pending, recorded first", async () => {
     const h = harness();
-    const out = await handler(h, "platform.access_requests.reject_pending")({
+    const out = await handler(
+      h,
+      "platform.access_requests.reject_pending",
+    )({
       principal: { principalId: OPERATOR },
       params: {},
       request: {},
@@ -766,7 +856,10 @@ describe("buildAccessRequestRoutes", () => {
       // uppercase one would land, so the decision would be audited and then refused.
       for (const principalId of ["svc:ops", "99999999-9999-4999-8999-99999999999A"]) {
         const h = harness();
-        const out = await handler(h, operationId)({ principal: { principalId }, params, request: {}, parsedBody });
+        const out = await handler(
+          h,
+          operationId,
+        )({ principal: { principalId }, params, request: {}, parsedBody });
         expect(out.status).toBe(403);
         expect(out.body).toMatchObject({ error: "principal_not_recordable" });
         expect(h.events).toEqual([]);
@@ -795,7 +888,11 @@ describe("approve", () => {
 
   it("onboards a new user in one transaction, in order, and never echoes the password", async () => {
     const h = harness();
-    const out = await approve(h, { password: PASSWORD, defaultCurrency: "EUR", paymentTermsDays: 30 });
+    const out = await approve(h, {
+      password: PASSWORD,
+      defaultCurrency: "EUR",
+      paymentTermsDays: 30,
+    });
     expect(out.status).toBe(201);
     expect(out.headers?.["cache-control"]).toBe("no-store");
     expect(h.acts).toEqual([
@@ -853,13 +950,23 @@ describe("approve", () => {
   it("404s an unknown request, 409s one already decided or expired", async () => {
     expect((await approve(harness({ request: null }), { password: PASSWORD })).status).toBe(404);
     const decided = await approve(
-      harness({ request: record({ status: "rejected", decidedAt: AT, decidedBy: OPERATOR, decisionReason: "x" }) }),
+      harness({
+        request: record({
+          status: "rejected",
+          decidedAt: AT,
+          decidedBy: OPERATOR,
+          decisionReason: "x",
+        }),
+      }),
       { password: PASSWORD },
     );
     expect(decided.body).toMatchObject({ error: "not_pending" });
-    const expired = await approve(harness({ request: record({ expiresAt: "2026-11-22T00:00:00.000Z" }) }), {
-      password: PASSWORD,
-    });
+    const expired = await approve(
+      harness({ request: record({ expiresAt: "2026-11-22T00:00:00.000Z" }) }),
+      {
+        password: PASSWORD,
+      },
+    );
     expect(expired.body).toEqual({ error: "expired" });
   });
 
@@ -921,7 +1028,10 @@ describe("approve", () => {
       });
       const out = await approve(h, { attachExistingUser: true, confirmedExistingOwner: true });
       expect(out.status).toBe(409);
-      expect(out.body).toMatchObject({ error: "user_not_active", existingUser: { id: USER, status: "suspended" } });
+      expect(out.body).toMatchObject({
+        error: "user_not_active",
+        existingUser: { id: USER, status: "suspended" },
+      });
       expect(h.committed).toBe(false);
       expect(h.acts).not.toContain(`grant:${USER}`);
     });
@@ -997,7 +1107,9 @@ describe("approve", () => {
   });
 
   it("needs a slug, refuses a reserved one, and refuses an undeclared role", async () => {
-    const noSlug = await approve(harness({ request: record({ requestedSlug: null }) }), { password: PASSWORD });
+    const noSlug = await approve(harness({ request: record({ requestedSlug: null }) }), {
+      password: PASSWORD,
+    });
     expect(noSlug.status).toBe(422);
     expect(noSlug.body).toMatchObject({ error: "slug_required" });
     const reserved = await approve(harness(), { slug: "admin", password: PASSWORD });
@@ -1015,7 +1127,9 @@ describe("approve", () => {
   });
 
   it("refuses a malformed currency and a password outside the floor", async () => {
-    expect((await approve(harness(), { password: PASSWORD, defaultCurrency: "eur" })).status).toBe(400);
+    expect((await approve(harness(), { password: PASSWORD, defaultCurrency: "eur" })).status).toBe(
+      400,
+    );
     const short = await approve(harness(), { password: "short" });
     expect(short.body).toMatchObject({ error: "password_invalid" });
     expect((await approve(harness(), {})).body).toMatchObject({ error: "password_invalid" });
@@ -1027,7 +1141,10 @@ describe("approve", () => {
     it("is offered rather than attached by default", async () => {
       const out = await approve(harness({ existing }), { password: PASSWORD });
       expect(out.status).toBe(409);
-      expect(out.body).toEqual({ error: "user_exists", existingUser: { id: USER, status: "active" } });
+      expect(out.body).toEqual({
+        error: "user_exists",
+        existingUser: { id: USER, status: "active" },
+      });
     });
 
     it("is attached with a membership only, and never re-credentialed", async () => {
@@ -1038,7 +1155,10 @@ describe("approve", () => {
       expect(h.acts.some((a) => a.startsWith("credential:"))).toBe(false);
       expect(h.acts).toContain(`grant:${USER}`);
       // The operator's confirmation is part of the approval record.
-      expect(h.events[0]?.detail).toMatchObject({ attachedExistingUser: true, confirmedExistingOwner: true });
+      expect(h.events[0]?.detail).toMatchObject({
+        attachedExistingUser: true,
+        confirmedExistingOwner: true,
+      });
     });
 
     it("refuses the attach without the operator's confirmation of the owner, recording nothing", async () => {
@@ -1109,7 +1229,13 @@ describe("approve", () => {
       expect(out.status).toBe(201);
       // A new workspace, so the chart may switch tax remittance posting on (ADR-0467).
       expect(h.charts).toEqual([
-        { tenantId: TENANT, provisioningId: REQ, principalId: OPERATOR, newWorkspace: true, committed: true },
+        {
+          tenantId: TENANT,
+          provisioningId: REQ,
+          principalId: OPERATOR,
+          newWorkspace: true,
+          committed: true,
+        },
       ]);
       // Last, and only once: strictly after the decision row landed.
       expect(h.acts.indexOf(`starterChart:${TENANT}`)).toBe(h.acts.indexOf("markApproved") + 1);
@@ -1133,7 +1259,10 @@ describe("approve", () => {
       const out = await approve(withTrial, { password: PASSWORD });
       expect(out.status).toBe(201);
       expect(asked).toEqual([{ tenantId: TENANT, userId: expect.any(String) }]);
-      expect((out.body as { trial: unknown }).trial).toEqual({ outcome: "pending", reason: "stripe unreachable" });
+      expect((out.body as { trial: unknown }).trial).toEqual({
+        outcome: "pending",
+        reason: "stripe unreachable",
+      });
     });
 
     it("carries no trial field when module billing is not configured", async () => {
@@ -1155,7 +1284,9 @@ describe("approve", () => {
       expect(out.status).toBe(201);
       expect(h.charts).toEqual([]);
       expect(h.acts.some((a) => a.startsWith("starterChart:"))).toBe(false);
-      expect((out.body as { starterChart: unknown }).starterChart).toEqual({ outcome: "not_requested" });
+      expect((out.body as { starterChart: unknown }).starterChart).toEqual({
+        outcome: "not_requested",
+      });
       expect(h.events[0]?.detail).toMatchObject({ starterChart: false });
       expect(h.events[0]?.detail).not.toHaveProperty("starterChartActingRoles");
       expect(h.events[0]?.detail).not.toHaveProperty("starterChartVersion");
@@ -1163,8 +1294,13 @@ describe("approve", () => {
 
     it("records the roles the accounts are written as when the chart is requested", async () => {
       const h = harness();
-      const ctx: AccessRequestRoutesContext = { ...h.ctx, starterChartActingRoles: ["erp_admin", "controller"] };
-      const found = buildAccessRequestRoutes(ctx).find((r) => r.route.operationId === "platform.access_requests.approve");
+      const ctx: AccessRequestRoutesContext = {
+        ...h.ctx,
+        starterChartActingRoles: ["erp_admin", "controller"],
+      };
+      const found = buildAccessRequestRoutes(ctx).find(
+        (r) => r.route.operationId === "platform.access_requests.approve",
+      );
       const run = found?.handler as unknown as (input: Record<string, unknown>) => Promise<Out>;
       const out = await run({
         principal: { principalId: OPERATOR },
@@ -1200,7 +1336,10 @@ describe("approve", () => {
     it("a thrown non-Error is reported as unknown", async () => {
       const out = await approve(harness({ chartThrows: "boom" }), { password: PASSWORD });
       expect(out.status).toBe(201);
-      expect((out.body as { starterChart: unknown }).starterChart).toEqual({ outcome: "failed", error: "unknown" });
+      expect((out.body as { starterChart: unknown }).starterChart).toEqual({
+        outcome: "failed",
+        error: "unknown",
+      });
     });
 
     it("is provisioned for an attached existing user too", async () => {
@@ -1215,14 +1354,17 @@ describe("approve", () => {
       });
     });
 
-    it.each([["yes"], [1], [null], [{}]])("refuses a non-boolean %j before anything is recorded", async (value) => {
-      const h = harness();
-      const out = await approve(h, { password: PASSWORD, starterChart: value });
-      expect(out.status).toBe(400);
-      expect(out.body).toEqual({ error: "invalid_request", fields: ["starterChart"] });
-      expect(h.events).toEqual([]);
-      expect(h.acts).toEqual([]);
-    });
+    it.each([["yes"], [1], [null], [{}]])(
+      "refuses a non-boolean %j before anything is recorded",
+      async (value) => {
+        const h = harness();
+        const out = await approve(h, { password: PASSWORD, starterChart: value });
+        expect(out.status).toBe(400);
+        expect(out.body).toEqual({ error: "invalid_request", fields: ["starterChart"] });
+        expect(h.events).toEqual([]);
+        expect(h.acts).toEqual([]);
+      },
+    );
 
     it("is never asked when the approval was not recorded", async () => {
       const h = harness({ auditThrows: true });
@@ -1244,7 +1386,10 @@ describe("AccessRequestSweeper", () => {
   it("logs only when something was deleted and reports a failure as one line", async () => {
     const logs: string[] = [];
     const errors: string[] = [];
-    let answer: { expiredDeleted: number; decidedDeleted: number } | Error = { expiredDeleted: 0, decidedDeleted: 0 };
+    let answer: { expiredDeleted: number; decidedDeleted: number } | Error = {
+      expiredDeleted: 0,
+      decidedDeleted: 0,
+    };
     const sweeper = new AccessRequestSweeper({
       store: {
         sweep: async () => {

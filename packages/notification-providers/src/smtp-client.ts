@@ -100,7 +100,12 @@ export type SmtpSendOutcome =
 const UNSAFE_COMMAND_VALUE = /[\r\n<>\u0000]/;
 
 export function isSafeSmtpValue(value: string): boolean {
-  return value.length > 0 && value.length <= 320 && !UNSAFE_COMMAND_VALUE.test(value) && !/\s/.test(value);
+  return (
+    value.length > 0 &&
+    value.length <= 320 &&
+    !UNSAFE_COMMAND_VALUE.test(value) &&
+    !/\s/.test(value)
+  );
 }
 
 /**
@@ -113,7 +118,9 @@ export function dotStuff(message: string): string {
   return lines.map((l) => (l.startsWith(".") ? `.${l}` : l)).join("\r\n") + "\r\n.\r\n";
 }
 
-export function parseSmtpReplyLine(line: string): { code: number; last: boolean; text: string } | null {
+export function parseSmtpReplyLine(
+  line: string,
+): { code: number; last: boolean; text: string } | null {
   const m = /^([2-5][0-9][0-9])([ -]?)(.*)$/.exec(line);
   if (m === null) return null;
   return { code: Number(m[1]), last: m[2] !== "-", text: m[3] ?? "" };
@@ -130,7 +137,8 @@ export function parseEhloCapabilities(reply: SmtpReply): ReadonlyMap<string, str
   const caps = new Map<string, string>();
   for (const line of reply.lines.slice(1)) {
     const [keyword, ...rest] = line.trim().split(/\s+/);
-    if (keyword !== undefined && keyword.length > 0) caps.set(keyword.toUpperCase(), rest.join(" "));
+    if (keyword !== undefined && keyword.length > 0)
+      caps.set(keyword.toUpperCase(), rest.join(" "));
   }
   return caps;
 }
@@ -237,7 +245,11 @@ class ReplyReader {
   }
 }
 
-function waitFor(socket: Socket, event: "connect" | "secureConnect", timeoutMs: number): Promise<void> {
+function waitFor(
+  socket: Socket,
+  event: "connect" | "secureConnect",
+  timeoutMs: number,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
@@ -280,13 +292,25 @@ export async function sendSmtpMessage(
   });
 
   if (!isSafeSmtpValue(envelope.from) || !isSafeSmtpValue(envelope.to)) {
-    return refuse("mail", null, "an envelope address holds characters that cannot appear in an SMTP command");
+    return refuse(
+      "mail",
+      null,
+      "an envelope address holds characters that cannot appear in an SMTP command",
+    );
   }
   if (!isSafeSmtpValue(opts.heloName)) {
-    return refuse("ehlo", null, "the EHLO name holds characters that cannot appear in an SMTP command");
+    return refuse(
+      "ehlo",
+      null,
+      "the EHLO name holds characters that cannot appear in an SMTP command",
+    );
   }
   if (bytes > opts.maxMessageBytes) {
-    return refuse("message", null, `message is ${bytes.toString()} bytes, over the ${opts.maxMessageBytes.toString()}-byte limit`);
+    return refuse(
+      "message",
+      null,
+      `message is ${bytes.toString()} bytes, over the ${opts.maxMessageBytes.toString()}-byte limit`,
+    );
   }
 
   // SNI carries a host name only (RFC 6066); a relay reached by IP is verified against its IP SAN.
@@ -295,7 +319,12 @@ export async function sendSmtpMessage(
   let socket: Socket;
   let secure = false;
   if (opts.security === "tls") {
-    socket = connector.tls({ host: opts.host, port: opts.port, ...servername, ...(opts.tls?.ca !== undefined ? { ca: opts.tls.ca } : {}) });
+    socket = connector.tls({
+      host: opts.host,
+      port: opts.port,
+      ...servername,
+      ...(opts.tls?.ca !== undefined ? { ca: opts.tls.ca } : {}),
+    });
     await waitFor(socket, "secureConnect", connectTimeout);
     secure = true;
   } else {
@@ -322,13 +351,22 @@ export async function sendSmtpMessage(
 
     if (opts.security === "starttls") {
       if (!caps.has("STARTTLS")) {
-        return refuse("starttls", null, "server does not advertise STARTTLS; refusing to send in cleartext");
+        return refuse(
+          "starttls",
+          null,
+          "server does not advertise STARTTLS; refusing to send in cleartext",
+        );
       }
       const started = await command("STARTTLS");
       if (started.code !== 220) return refuse("starttls", started, "STARTTLS was refused");
       reader.detach();
       // `host` is what the certificate is checked against; without it node checks `localhost`.
-      const upgraded = connector.tls({ socket, host: opts.host, ...servername, ...(opts.tls?.ca !== undefined ? { ca: opts.tls.ca } : {}) });
+      const upgraded = connector.tls({
+        socket,
+        host: opts.host,
+        ...servername,
+        ...(opts.tls?.ca !== undefined ? { ca: opts.tls.ca } : {}),
+      });
       await waitFor(upgraded, "secureConnect", connectTimeout);
       socket = upgraded;
       secure = true;
@@ -340,17 +378,27 @@ export async function sendSmtpMessage(
 
     const sizeCap = Number.parseInt(caps.get("SIZE") ?? "", 10);
     if (Number.isFinite(sizeCap) && sizeCap > 0 && bytes > sizeCap) {
-      return refuse("message", null, `message is ${bytes.toString()} bytes, over the server's SIZE ${sizeCap.toString()}`);
+      return refuse(
+        "message",
+        null,
+        `message is ${bytes.toString()} bytes, over the server's SIZE ${sizeCap.toString()}`,
+      );
     }
 
     if (opts.username !== undefined && opts.username.length > 0) {
       if (!secure) {
-        return refuse("auth", null, "refusing to send SMTP credentials over a connection that is not TLS");
+        return refuse(
+          "auth",
+          null,
+          "refusing to send SMTP credentials over a connection that is not TLS",
+        );
       }
       const mechanisms = (caps.get("AUTH") ?? "").toUpperCase().split(/\s+/);
       const password = opts.password ?? "";
       if (mechanisms.includes("PLAIN")) {
-        const token = Buffer.from(`\u0000${opts.username}\u0000${password}`, "utf8").toString("base64");
+        const token = Buffer.from(`\u0000${opts.username}\u0000${password}`, "utf8").toString(
+          "base64",
+        );
         const authed = await command(`AUTH PLAIN ${token}`);
         if (authed.code !== 235) return refuse("auth", authed, "AUTH PLAIN was refused");
       } else if (mechanisms.includes("LOGIN")) {
@@ -369,14 +417,20 @@ export async function sendSmtpMessage(
     const nonAscii = /[^\u0000-\u007f]/;
     const needsUtf8 = nonAscii.test(envelope.from) || nonAscii.test(envelope.to);
     if (needsUtf8 && !caps.has("SMTPUTF8")) {
-      return refuse("mail", null, "an envelope address is not ASCII and the server does not advertise SMTPUTF8");
+      return refuse(
+        "mail",
+        null,
+        "an envelope address is not ASCII and the server does not advertise SMTPUTF8",
+      );
     }
     const params = [
       Number.isFinite(sizeCap) ? `SIZE=${bytes.toString()}` : null,
       caps.has("8BITMIME") ? "BODY=8BITMIME" : null,
       needsUtf8 ? "SMTPUTF8" : null,
     ].filter((p): p is string => p !== null);
-    const mail = await command(`MAIL FROM:<${envelope.from}>${params.length > 0 ? ` ${params.join(" ")}` : ""}`);
+    const mail = await command(
+      `MAIL FROM:<${envelope.from}>${params.length > 0 ? ` ${params.join(" ")}` : ""}`,
+    );
     if (mail.code !== 250) return refuse("mail", mail, "MAIL FROM was refused");
     const rcpt = await command(`RCPT TO:<${envelope.to}>`);
     if (rcpt.code !== 250 && rcpt.code !== 251) return refuse("rcpt", rcpt, "RCPT TO was refused");
@@ -384,7 +438,8 @@ export async function sendSmtpMessage(
     if (go.code !== 354) return refuse("data", go, "DATA was refused");
     write(data);
     const accepted = await reader.next(commandTimeout);
-    if (accepted.code !== 250) return refuse("message", accepted, "the message was refused after DATA");
+    if (accepted.code !== 250)
+      return refuse("message", accepted, "the message was refused after DATA");
     // QUIT is a courtesy: the message is already accepted, so a server that drops the line here
     // changes nothing about the outcome.
     try {

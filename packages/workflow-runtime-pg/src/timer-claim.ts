@@ -85,11 +85,13 @@ export async function claimDueTimers(
   options: ClaimDueTimersOptions,
 ): Promise<readonly ClaimedTimer[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const limit = options.limit ?? DEFAULT_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) throw new Error(`invalid limit: ${String(limit)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
 
   let tenantPredicate = "";
@@ -125,7 +127,8 @@ export async function claimDueTimers(
     tenantId: str(r.tenant_id),
     timerName: str(r.timer_name),
     fireAt: str(r.fire_at),
-    transitionToTrigger: typeof r.transition_to_trigger === "string" ? r.transition_to_trigger : null,
+    transitionToTrigger:
+      typeof r.transition_to_trigger === "string" ? r.transition_to_trigger : null,
     claimExpiresAt: str(r.claim_expires_at),
   }));
 }
@@ -150,7 +153,8 @@ export async function releaseTimerClaim(
   },
 ): Promise<void> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(
       `UPDATE ${schema}.workflow_timers
@@ -180,9 +184,11 @@ export async function renewTimerClaim(
   },
 ): Promise<boolean> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
-  if (!Number.isInteger(leaseMs) || leaseMs < 1) throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
+  if (!Number.isInteger(leaseMs) || leaseMs < 1)
+    throw new Error(`invalid leaseMs: ${String(leaseMs)}`);
   const claimExpiresAt = new Date(new Date(options.now).getTime() + leaseMs).toISOString();
   const result = await withTenantContext(conn, options.tenantId, (tx) =>
     tx.query(
@@ -227,4 +233,3 @@ export async function claimDueTimersPerTenant(
     claimFor: (tx, tenantId, cap) => claimDueTimers(tx, { ...claimOpts, limit: cap, tenantId }),
   });
 }
-

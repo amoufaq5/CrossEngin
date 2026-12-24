@@ -116,7 +116,10 @@ describe("openAiEndUserField: one predicate decides which field carries the pseu
 
   it("puts the value under exactly one of the two keys", () => {
     for (const field of ["safety_identifier", "user"] as const) {
-      const built = buildOpenAiRequest(request(TENANT_A, true), { defaultModel: "m", endUserField: field });
+      const built = buildOpenAiRequest(request(TENANT_A, true), {
+        defaultModel: "m",
+        endUserField: field,
+      });
       const other = field === "user" ? "safety_identifier" : "user";
       expect(built[field]).toBe(pseudonymFor(TENANT_A));
       expect(built).not.toHaveProperty(other);
@@ -142,7 +145,7 @@ describe("api.openai.com: chat carries safety_identifier, never user (ADR-0461)"
       defaultModel: "gpt-4o",
       fetch: async (_url, init) => {
         bodies.push(init.body);
-        return { ok: true, status: 200, text: async () => "{\"choices\":[]}", body: null };
+        return { ok: true, status: 200, text: async () => '{"choices":[]}', body: null };
       },
     });
     await p.completeNonStreaming(request(TENANT_A, true));
@@ -164,7 +167,11 @@ describe("a custom base URL: chat carries user, never safety_identifier (ADR-046
 describe("the tenant pseudonym's carriage and refusal (ADR-0456)", () => {
   it("is present on an embedding request too, under user on api.openai.com", async () => {
     const bodies: string[] = [];
-    await capturing(bodies).embed({ texts: ["a"], tenantId: TENANT_A, tenantPseudonym: pseudonymFor(TENANT_A) });
+    await capturing(bodies).embed({
+      texts: ["a"],
+      tenantId: TENANT_A,
+      tenantPseudonym: pseudonymFor(TENANT_A),
+    });
     expect(userOf(bodies[0]!)).toBe(pseudonymFor(TENANT_A));
     expect(bodies[0]).not.toContain(TENANT_A);
   });

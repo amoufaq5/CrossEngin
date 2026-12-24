@@ -4,7 +4,11 @@ import type { RoleName } from "@crossengin/auth";
 
 import { drainList, type BoundedReadDeclaration } from "./list-drain.js";
 import { moneyUnits } from "./money.js";
-import { computeWhtReconciliation, type WhtCreditNoteShape, type WhtReconciliation } from "./wht-reconciliation.js";
+import {
+  computeWhtReconciliation,
+  type WhtCreditNoteShape,
+  type WhtReconciliation,
+} from "./wht-reconciliation.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 
 export interface WhtReconciliationHandlerContext {
@@ -247,7 +251,10 @@ export function buildWhtReconciliationHandler(ctx: WhtReconciliationHandlerConte
           if (cert[certStateField] !== certConfirmedState) continue;
           const ref = cert[certInvoiceField];
           if (typeof ref === "string" && ref.length > 0) {
-            certifiedByInvoice.set(ref, (certifiedByInvoice.get(ref) ?? 0) + num(cert[certAmountField]));
+            certifiedByInvoice.set(
+              ref,
+              (certifiedByInvoice.get(ref) ?? 0) + num(cert[certAmountField]),
+            );
           }
         }
       },

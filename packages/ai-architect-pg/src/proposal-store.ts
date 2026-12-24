@@ -1,7 +1,4 @@
-import type {
-  ArchitectProposalDecision,
-  ArchitectProposalRecord,
-} from "@crossengin/ai-architect";
+import type { ArchitectProposalDecision, ArchitectProposalRecord } from "@crossengin/ai-architect";
 import { isoInstant, requireIsoInstant, type PgConnection } from "@crossengin/kernel-pg";
 
 import { withTenantContext } from "./tenant-context.js";
@@ -97,7 +94,10 @@ export class PostgresArchitectProposalStore {
     return rowToRecord(row);
   }
 
-  async listForSession(tenantId: string, sessionId: string): Promise<readonly ArchitectProposalRecord[]> {
+  async listForSession(
+    tenantId: string,
+    sessionId: string,
+  ): Promise<readonly ArchitectProposalRecord[]> {
     const result = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query<Row>(
         `SELECT * FROM ${SCHEMA}.${TABLE}

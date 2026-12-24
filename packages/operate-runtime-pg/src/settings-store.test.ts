@@ -20,7 +20,9 @@ function fakePg(seed: Readonly<Record<string, string>> = {}): PgConnection {
     if (sql.startsWith("SELECT settings")) {
       expect(tenantCtx).toBe(String(p[0]));
       const raw = rowsByTenant.get(String(p[0]));
-      return raw === undefined ? { rows: [], rowCount: 0 } : { rows: [{ settings: raw }], rowCount: 1 };
+      return raw === undefined
+        ? { rows: [], rowCount: 0 }
+        : { rows: [{ settings: raw }], rowCount: 1 };
     }
     if (sql.includes("INSERT INTO meta.operate_tenant_settings")) {
       expect(tenantCtx).toBe(String(p[0]));
@@ -31,9 +33,10 @@ function fakePg(seed: Readonly<Record<string, string>> = {}): PgConnection {
   };
 
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
     close: async () => undefined,
   };
   return conn;
@@ -47,7 +50,10 @@ describe("PostgresSettingsStore", () => {
 
   it("round-trips a put through JSONB", async () => {
     const store = new PostgresSettingsStore(fakePg());
-    await store.put(TENANT, { company: { name: "Acme" }, numbering: { "erp.invoice": { start: 100 } } });
+    await store.put(TENANT, {
+      company: { name: "Acme" },
+      numbering: { "erp.invoice": { start: 100 } },
+    });
     const got = await store.get(TENANT);
     expect(got.company?.name).toBe("Acme");
     expect(got.numbering?.["erp.invoice"]?.start).toBe(100);
@@ -85,7 +91,8 @@ describe("PostgresSettingsStore.putWithin", () => {
     const tx = {
       query: (async (sql: string, params?: readonly unknown[]) => {
         calls.push({ sql, params: params ?? [] });
-        if (sql.includes("INSERT INTO meta.operate_tenant_settings")) return { rows: [], rowCount: 1 };
+        if (sql.includes("INSERT INTO meta.operate_tenant_settings"))
+          return { rows: [], rowCount: 1 };
         throw new Error(`unexpected SQL: ${sql}`);
       }) as PgConnection["query"],
       transaction: async () => {
@@ -172,7 +179,9 @@ function fillPg(options: { readonly initial?: unknown; readonly racingWriter?: u
     }
     if (sql.startsWith("SELECT settings") && sql.includes("FOR UPDATE")) {
       const stored = rows.get(String(p[0]));
-      return stored === undefined ? { rows: [], rowCount: 0 } : { rows: [{ settings: stored }], rowCount: 1 };
+      return stored === undefined
+        ? { rows: [], rowCount: 0 }
+        : { rows: [{ settings: stored }], rowCount: 1 };
     }
     if (sql.includes("ON CONFLICT (tenant_id) DO NOTHING")) {
       if (options.racingWriter !== undefined && !rows.has(String(p[0]))) {
@@ -190,7 +199,7 @@ function fillPg(options: { readonly initial?: unknown; readonly racingWriter?: u
   };
   const conn = {
     query: run,
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       inTx = true;
       try {
         return await fn(conn);
@@ -199,7 +208,7 @@ function fillPg(options: { readonly initial?: unknown; readonly racingWriter?: u
         tenantCtx = null;
       }
     },
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
     close: async () => undefined,
   } as unknown as PgConnection;
   const writes = (): FillCall[] => calls.filter((c) => c.sql.includes("INSERT"));
@@ -209,7 +218,11 @@ function fillPg(options: { readonly initial?: unknown; readonly racingWriter?: u
 describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
   it("reads the row under a lock inside the tenant's own context", async () => {
     const pg = fillPg({ initial: {} });
-    await new PostgresSettingsStore(pg.conn).fillUnsetFinanceAccountCodes(TENANT, { arAccountCode: "1100" }, null);
+    await new PostgresSettingsStore(pg.conn).fillUnsetFinanceAccountCodes(
+      TENANT,
+      { arAccountCode: "1100" },
+      null,
+    );
     const read = pg.calls.find((c) => c.sql.startsWith("SELECT settings"));
     expect(read?.sql).toMatch(/FOR UPDATE$/);
     expect(read?.params).toEqual([TENANT]);
@@ -218,13 +231,21 @@ describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
   });
 
   it("fills only unset keys, writes them in the same transaction and answers what is in effect", async () => {
-    const pg = fillPg({ initial: { finance: { arAccountCode: "AR-1", rounding: "half_even" }, company: { name: "Acme" } } });
+    const pg = fillPg({
+      initial: {
+        finance: { arAccountCode: "AR-1", rounding: "half_even" },
+        company: { name: "Acme" },
+      },
+    });
     const out = await new PostgresSettingsStore(pg.conn).fillUnsetFinanceAccountCodes(
       TENANT,
       { arAccountCode: "1100", apAccountCode: "2000" },
       "op-1",
     );
-    expect(out).toEqual({ filled: ["apAccountCode"], inEffect: { arAccountCode: "AR-1", apAccountCode: "2000" } });
+    expect(out).toEqual({
+      filled: ["apAccountCode"],
+      inEffect: { arAccountCode: "AR-1", apAccountCode: "2000" },
+    });
     const [write] = pg.writes();
     expect(write?.sql).toContain("DO UPDATE SET settings");
     expect(write?.inTx).toBe(true);
@@ -254,8 +275,13 @@ describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
       { cashAccountCode: "1000", apAccountCode: "2000" },
       null,
     );
-    expect(out).toEqual({ filled: ["apAccountCode"], inEffect: { cashAccountCode: "C", apAccountCode: "2000" } });
-    expect(pg.rows.get(TENANT)).toEqual({ finance: { cashAccountCode: "C", apAccountCode: "2000" } });
+    expect(out).toEqual({
+      filled: ["apAccountCode"],
+      inEffect: { cashAccountCode: "C", apAccountCode: "2000" },
+    });
+    expect(pg.rows.get(TENANT)).toEqual({
+      finance: { cashAccountCode: "C", apAccountCode: "2000" },
+    });
   });
 
   it("writes nothing when every key is already set, and still answers what is in effect", async () => {
@@ -281,13 +307,19 @@ describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0]?.sql).toContain("ON CONFLICT (tenant_id) DO NOTHING");
     expect(writes[0]?.sql).not.toContain("DO UPDATE");
-    expect(writes[0]?.params).toEqual([TENANT, JSON.stringify({ finance: { arAccountCode: "1100" } }), "op-1"]);
+    expect(writes[0]?.params).toEqual([
+      TENANT,
+      JSON.stringify({ finance: { arAccountCode: "1100" } }),
+      "op-1",
+    ]);
     expect(pg.rows.get(TENANT)).toEqual({ finance: { arAccountCode: "1100" } });
   });
 
   it("issues no insert for an absent row when there is nothing to fill", async () => {
     const pg = fillPg();
-    expect(await new PostgresSettingsStore(pg.conn).fillUnsetFinanceAccountCodes(TENANT, {}, null)).toEqual({
+    expect(
+      await new PostgresSettingsStore(pg.conn).fillUnsetFinanceAccountCodes(TENANT, {}, null),
+    ).toEqual({
       filled: [],
       inEffect: {},
     });
@@ -302,9 +334,14 @@ describe("PostgresSettingsStore.fillUnsetFinanceAccountCodes", () => {
       { arAccountCode: "1100", apAccountCode: "2000" },
       null,
     );
-    expect(out).toEqual({ filled: ["apAccountCode"], inEffect: { arAccountCode: "AR-ADMIN", apAccountCode: "2000" } });
+    expect(out).toEqual({
+      filled: ["apAccountCode"],
+      inEffect: { arAccountCode: "AR-ADMIN", apAccountCode: "2000" },
+    });
     expect(pg.calls.filter((c) => c.sql.includes("FOR UPDATE"))).toHaveLength(2);
-    expect(pg.rows.get(TENANT)).toEqual({ finance: { arAccountCode: "AR-ADMIN", apAccountCode: "2000" } });
+    expect(pg.rows.get(TENANT)).toEqual({
+      finance: { arAccountCode: "AR-ADMIN", apAccountCode: "2000" },
+    });
   });
 
   it("answers the other writer's codes after a lost race that leaves nothing to fill", async () => {
@@ -370,7 +407,11 @@ describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
       settingsRevision({ company: { name: "Acme" } }),
       "op-1",
     );
-    expect(out).toEqual({ written: true, settings: { company: { name: "Acme Ltd" } }, revision: settingsRevision({ company: { name: "Acme Ltd" } }) });
+    expect(out).toEqual({
+      written: true,
+      settings: { company: { name: "Acme Ltd" } },
+      revision: settingsRevision({ company: { name: "Acme Ltd" } }),
+    });
     const read = pg.calls.find((c) => c.sql.startsWith("SELECT settings"));
     expect(read?.sql).toMatch(/FOR UPDATE$/);
     expect(read?.tenantCtx).toBe(TENANT);
@@ -382,7 +423,9 @@ describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
 
   it("writes nothing and answers the current revision when the row moved since the read", async () => {
     // The starter chart filled a code between the page's load and its save.
-    const pg = fillPg({ initial: { company: { name: "Acme" }, finance: { arAccountCode: "1100" } } });
+    const pg = fillPg({
+      initial: { company: { name: "Acme" }, finance: { arAccountCode: "1100" } },
+    });
     const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
       TENANT,
       { company: { name: "Acme Ltd" } },
@@ -391,13 +434,18 @@ describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
     );
     expect(out).toEqual({
       written: false,
-      currentRevision: settingsRevision({ company: { name: "Acme" }, finance: { arAccountCode: "1100" } }),
+      currentRevision: settingsRevision({
+        company: { name: "Acme" },
+        finance: { arAccountCode: "1100" },
+      }),
     });
     expect(pg.writes()).toEqual([]);
   });
 
   it("compares a text row as get reads it, key order aside", async () => {
-    const pg = fillPg({ initial: JSON.stringify({ finance: { cashAccountCode: "C", arAccountCode: "A" } }) });
+    const pg = fillPg({
+      initial: JSON.stringify({ finance: { cashAccountCode: "C", arAccountCode: "A" } }),
+    });
     const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
       TENANT,
       {},
@@ -409,7 +457,12 @@ describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
 
   it("inserts for a tenant with no row only against the empty document's revision", async () => {
     const pg = fillPg();
-    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(TENANT, { company: { name: "A" } }, settingsRevision({}), null);
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
+      TENANT,
+      { company: { name: "A" } },
+      settingsRevision({}),
+      null,
+    );
     expect(out.written).toBe(true);
     expect(pg.writes()[0]?.sql).toContain("DO NOTHING");
     expect(pg.rows.get(TENANT)).toEqual({ company: { name: "A" } });
@@ -417,8 +470,16 @@ describe("PostgresSettingsStore.replaceIfRevision (ADR-0546)", () => {
 
   it("does not overwrite a row a racing writer inserted after the empty read", async () => {
     const pg = fillPg({ racingWriter: { company: { name: "Racer" } } });
-    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(TENANT, { company: { name: "A" } }, settingsRevision({}), null);
-    expect(out).toEqual({ written: false, currentRevision: settingsRevision({ company: { name: "Racer" } }) });
+    const out = await new PostgresSettingsStore(pg.conn).replaceIfRevision(
+      TENANT,
+      { company: { name: "A" } },
+      settingsRevision({}),
+      null,
+    );
+    expect(out).toEqual({
+      written: false,
+      currentRevision: settingsRevision({ company: { name: "Racer" } }),
+    });
     expect(pg.rows.get(TENANT)).toEqual({ company: { name: "Racer" } });
   });
 });

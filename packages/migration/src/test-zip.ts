@@ -24,7 +24,10 @@ export interface TestZipOptions {
   readonly zip64Locator?: boolean;
 }
 
-export function writeTestZip(entries: readonly TestZipEntry[], options: TestZipOptions = {}): Uint8Array {
+export function writeTestZip(
+  entries: readonly TestZipEntry[],
+  options: TestZipOptions = {},
+): Uint8Array {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
@@ -79,7 +82,14 @@ export function writeTestZip(entries: readonly TestZipEntry[], options: TestZipO
 }
 
 /** The smallest workbook the reader accepts: one sheet whose XML the test supplies. */
-export function minimalWorkbook(sheetXml: string, extra: { readonly sharedStrings?: string; readonly styles?: string; readonly workbookPr?: string } = {}): Uint8Array {
+export function minimalWorkbook(
+  sheetXml: string,
+  extra: {
+    readonly sharedStrings?: string;
+    readonly styles?: string;
+    readonly workbookPr?: string;
+  } = {},
+): Uint8Array {
   const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
   const rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const entries: TestZipEntry[] = [
@@ -95,11 +105,15 @@ export function minimalWorkbook(sheetXml: string, extra: { readonly sharedString
       name: "xl/_rels/workbook.xml.rels",
       data: `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/sharedStrings" Target="sharedStrings.xml"/><Relationship Id="rId3" Type="${rel}/styles" Target="styles.xml"/></Relationships>`,
     },
-    { name: "xl/worksheets/sheet1.xml", data: `<?xml version="1.0"?><worksheet ${ns}><sheetData>${sheetXml}</sheetData></worksheet>` },
+    {
+      name: "xl/worksheets/sheet1.xml",
+      data: `<?xml version="1.0"?><worksheet ${ns}><sheetData>${sheetXml}</sheetData></worksheet>`,
+    },
   ];
   if (extra.sharedStrings !== undefined) {
     entries.push({ name: "xl/sharedStrings.xml", data: `<sst ${ns}>${extra.sharedStrings}</sst>` });
   }
-  if (extra.styles !== undefined) entries.push({ name: "xl/styles.xml", data: `<styleSheet ${ns}>${extra.styles}</styleSheet>` });
+  if (extra.styles !== undefined)
+    entries.push({ name: "xl/styles.xml", data: `<styleSheet ${ns}>${extra.styles}</styleSheet>` });
   return writeTestZip(entries);
 }

@@ -291,13 +291,21 @@ function uiInput(field: Field): UiInputType {
 
 /** Whether the create path fills this field when the client omits it (default → no client input needed). */
 function isServerDefaulted(field: Field): boolean {
-  return field.default !== undefined || field.name === "currency" || field.type.kind === "currency_amount";
+  return (
+    field.default !== undefined ||
+    field.name === "currency" ||
+    field.type.kind === "currency_amount"
+  );
 }
 
 /** A field neither a create nor an update may name — what a form should not offer as an input. */
 function clientMayNotWrite(surface: WriteSurface | undefined, field: string): boolean {
   const reason = surface?.serverOwned.get(field);
-  return reason !== undefined && !SERVER_OWNED_ADMITTED[reason].create && !SERVER_OWNED_ADMITTED[reason].update;
+  return (
+    reason !== undefined &&
+    !SERVER_OWNED_ADMITTED[reason].create &&
+    !SERVER_OWNED_ADMITTED[reason].update
+  );
 }
 
 function uiField(field: Field): UiFieldSchema {
@@ -342,7 +350,9 @@ function pickListColumns(entity: Entity, configColumns: readonly string[]): read
   if (configColumns.length > 0) return configColumns.slice(0, 7);
   const names = entity.fields.map((f) => f.name);
   const preferred = names.filter((n) =>
-    /(_number$|^name$|^code$|_code$|^title$|^sku$|status|state|stage|total|amount|^email$|_date$|_id$)/.test(n),
+    /(_number$|^name$|^code$|_code$|^title$|^sku$|status|state|stage|total|amount|^email$|_date$|_id$)/.test(
+      n,
+    ),
   );
   const chosen = (preferred.length > 0 ? preferred : names).slice(0, 6);
   return chosen.length > 0 ? chosen : names.slice(0, 6);
@@ -396,12 +406,19 @@ interface KanbanViewLike {
   readonly entity: string;
   readonly label?: Readonly<Record<string, string>>;
   readonly stateField?: string;
-  readonly columns?: readonly { readonly state: string; readonly label?: Readonly<Record<string, string>> }[];
+  readonly columns?: readonly {
+    readonly state: string;
+    readonly label?: Readonly<Record<string, string>>;
+  }[];
   readonly cardFields?: readonly string[];
   readonly allowedTransitions?: readonly string[];
 }
 
-function localized(text: Readonly<Record<string, string>> | undefined, locale: string, fallback: string): string {
+function localized(
+  text: Readonly<Record<string, string>> | undefined,
+  locale: string,
+  fallback: string,
+): string {
   const own = text?.[locale];
   if (typeof own === "string" && own.trim() !== "") return own;
   const en = text?.["en"];
@@ -425,14 +442,18 @@ function boardsFor(
   const out: UiBoardSchema[] = [];
   for (const [key, raw] of Object.entries(manifest.views ?? {})) {
     const view = raw as unknown as KanbanViewLike;
-    if (view.kind !== "kanban" || view.entity !== entityName || view.stateField !== stateField) continue;
+    if (view.kind !== "kanban" || view.entity !== entityName || view.stateField !== stateField)
+      continue;
     const named = view.allowedTransitions ?? [];
     if (named.some((t) => !declared.has(t))) continue;
     out.push({
       key,
       label: localized(view.label, locale, titleCase(key.replace(/[._]/g, " "))),
       stateField,
-      columns: (view.columns ?? []).map((c) => ({ state: c.state, label: localized(c.label, locale, titleCase(c.state)) })),
+      columns: (view.columns ?? []).map((c) => ({
+        state: c.state,
+        label: localized(c.label, locale, titleCase(c.state)),
+      })),
       cardFields: [...(view.cardFields ?? [])],
       transitions: named.length > 0 ? [...named] : [...declared],
     });
@@ -500,7 +521,13 @@ export function buildUiSchema(
         delete: `${camel}.delete`,
       },
       associations: associationsByOwner.get(entity.name) ?? [],
-      boards: boardsFor(manifest, entity.name, stateField, transitions, manifest.i18n?.defaultLocale ?? "en"),
+      boards: boardsFor(
+        manifest,
+        entity.name,
+        stateField,
+        transitions,
+        manifest.i18n?.defaultLocale ?? "en",
+      ),
     });
   }
   entities.sort((a, b) => a.label.localeCompare(b.label));
@@ -528,40 +555,62 @@ export function buildUiSchema(
  * reads changes. A label the bundle lacks keeps the derived English rather than borrowing another
  * language's text, so a half-translated pack reads as half English and not as a third language.
  */
-export function localizeUiSchema(schema: UiSchema, manifest: Manifest, requested: string | null | undefined): UiSchema {
+export function localizeUiSchema(
+  schema: UiSchema,
+  manifest: Manifest,
+  requested: string | null | undefined,
+): UiSchema {
   const locale = pickManifestLocale(manifest, requested);
   if (manifestLabelLocales(manifest).length === 0) return { ...schema, locale };
-  const label = (keys: readonly string[], fallback: string): string => manifestLabel(manifest, locale, keys, fallback);
+  const label = (keys: readonly string[], fallback: string): string =>
+    manifestLabel(manifest, locale, keys, fallback);
   const roleDefs = manifest.roles ?? {};
-  const entityLabel = (name: string, fallback: string): string => label([entityLabelKey(name)], fallback);
+  const entityLabel = (name: string, fallback: string): string =>
+    label([entityLabelKey(name)], fallback);
   const entities = schema.entities
-    .map((e): UiEntitySchema => ({
-      ...e,
-      label: entityLabel(e.name, e.label),
-      singular: label([entitySingularKey(e.name)], e.singular),
-      moduleLabel: label([moduleLabelKey(e.module)], e.moduleLabel),
-      fields: e.fields.map((f): UiFieldSchema => ({
-        ...f,
-        label: label(fieldLabelKeys(e.name, f.name), f.label),
-        ...(f.enumLabels !== undefined
-          ? {
-              enumLabels: Object.fromEntries(
-                Object.entries(f.enumLabels).map(([v, l]) => [v, label(valueLabelKeys(e.name, f.name, v), l)]),
-              ),
-            }
+    .map(
+      (e): UiEntitySchema => ({
+        ...e,
+        label: entityLabel(e.name, e.label),
+        singular: label([entitySingularKey(e.name)], e.singular),
+        moduleLabel: label([moduleLabelKey(e.module)], e.moduleLabel),
+        fields: e.fields.map(
+          (f): UiFieldSchema => ({
+            ...f,
+            label: label(fieldLabelKeys(e.name, f.name), f.label),
+            ...(f.enumLabels !== undefined
+              ? {
+                  enumLabels: Object.fromEntries(
+                    Object.entries(f.enumLabels).map(([v, l]) => [
+                      v,
+                      label(valueLabelKeys(e.name, f.name, v), l),
+                    ]),
+                  ),
+                }
+              : {}),
+          }),
+        ),
+        transitions: e.transitions.map((t) => ({
+          ...t,
+          label: label(transitionLabelKeys(e.name, t.name), t.label),
+        })),
+        associations: e.associations.map((a) => ({
+          ...a,
+          relatedLabel: entityLabel(a.relatedEntity, a.relatedLabel),
+        })),
+        ...(e.boards !== undefined
+          ? { boards: boardsFor(manifest, e.name, e.stateField, e.transitions, locale) }
           : {}),
-      })),
-      transitions: e.transitions.map((t) => ({ ...t, label: label(transitionLabelKeys(e.name, t.name), t.label) })),
-      associations: e.associations.map((a) => ({ ...a, relatedLabel: entityLabel(a.relatedEntity, a.relatedLabel) })),
-      ...(e.boards !== undefined
-        ? { boards: boardsFor(manifest, e.name, e.stateField, e.transitions, locale) }
-        : {}),
-    }))
+      }),
+    )
     .sort((a, b) => a.label.localeCompare(b.label, locale));
   const roles = schema.roles
     .map((r): UiRoleSchema => {
       const own = roleDefs[r.name]?.label?.[locale];
-      const description = r.description !== undefined ? label([roleDescriptionKey(r.name)], r.description) : undefined;
+      const description =
+        r.description !== undefined
+          ? label([roleDescriptionKey(r.name)], r.description)
+          : undefined;
       return {
         ...r,
         label: typeof own === "string" && own.trim() !== "" ? own : r.label,
@@ -622,7 +671,9 @@ export function buildUiSchemaHandler(ctx: UiSchemaContext): Handler {
       return json(401, { error: "tenant_required" });
     }
     const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
-    const all = [primaryRole, ...(secondaryRoles ?? [])].map((r) => String(r)).filter((r) => r.length > 0);
+    const all = [primaryRole, ...(secondaryRoles ?? [])]
+      .map((r) => String(r))
+      .filter((r) => r.length > 0);
     // The id was in scope at this handler all along and discarded here, which is why a console
     // could name the role you signed in with and not the person holding it — and why a person
     // could not be shown their own record, the detail route being reached by an id the client
@@ -648,7 +699,9 @@ export function buildUiSchemaHandler(ctx: UiSchemaContext): Handler {
       };
     }
     const requestedLocale = request.query["locale"];
-    const schema = schemaFor(typeof requestedLocale === "string" ? requestedLocale : (requestedLocale?.[0] ?? null));
+    const schema = schemaFor(
+      typeof requestedLocale === "string" ? requestedLocale : (requestedLocale?.[0] ?? null),
+    );
     return json(200, { ...schema, viewer, ...extra });
   };
 }

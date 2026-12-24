@@ -128,7 +128,9 @@ export interface BuildJobHandlerRegistryInput {
    * that as the silent default would be ADR-0386's dropped field — a deployment that forgot it would
    * run a company's redeclared job under the registered policy with nothing saying so.
    */
-  readonly governanceFor: ((tenantId: string, jobId: string) => Promise<JobDeclaration | null>) | null;
+  readonly governanceFor:
+    | ((tenantId: string, jobId: string) => Promise<JobDeclaration | null>)
+    | null;
 }
 
 export interface JobHandlerRegistryBuild {
@@ -280,7 +282,10 @@ function registrationFor(
 }
 
 /** The governance one declaration carries — the same reading for the registered and a company's. */
-export function governanceOf(declaration: JobDeclaration, jitterRng: () => number): JobRunGovernance {
+export function governanceOf(
+  declaration: JobDeclaration,
+  jitterRng: () => number,
+): JobRunGovernance {
   const wantsJitter = declaration.retry?.backoff?.jitter === true;
   return {
     ...(declaration.retry !== undefined ? { retry: declaration.retry } : { maxAttempts: 1 }),

@@ -78,9 +78,7 @@ function failoverExec(
   });
 }
 
-function drillExec(
-  overrides: Partial<DrDrillExecutionRecord> = {},
-): DrDrillExecutionRecord {
+function drillExec(overrides: Partial<DrDrillExecutionRecord> = {}): DrDrillExecutionRecord {
   return DrDrillExecutionRecordSchema.parse({
     executionId: "drl_00000001",
     tenantId: null,
@@ -266,7 +264,8 @@ describe("projection_disagrees_with_record", () => {
       );
       expect(
         issues.some(
-          (i) => i.kind === "projection_disagrees_with_record" && i.detail.includes("'completed_at'"),
+          (i) =>
+            i.kind === "projection_disagrees_with_record" && i.detail.includes("'completed_at'"),
         ),
       ).toBe(true);
     });
@@ -320,9 +319,7 @@ describe("verifyFailoverExecutionShape", () => {
   });
 
   it("flags a succeeded record missing completion + rpo/rto", () => {
-    const issues = verifyFailoverExecutionShape(
-      failoverExec({ status: "succeeded" }),
-    );
+    const issues = verifyFailoverExecutionShape(failoverExec({ status: "succeeded" }));
     const kinds = issues.map((i) => i.kind);
     expect(kinds).toContain("succeeded_without_completion");
     expect(kinds).toContain("succeeded_without_rpo");
@@ -352,9 +349,7 @@ describe("verifyFailoverExecutionShape", () => {
         incidentTicketId: "INC-2026-0009",
       }),
     );
-    expect(issues.map((i) => i.kind)).not.toContain(
-      "outage_without_incident_ticket",
-    );
+    expect(issues.map((i) => i.kind)).not.toContain("outage_without_incident_ticket");
   });
 });
 
@@ -364,9 +359,7 @@ describe("verifyDrillExecutionShape", () => {
   });
 
   it("flags an executed outcome without a timestamp", () => {
-    const issues = verifyDrillExecutionShape(
-      drillExec({ outcome: "passed", executedAt: null }),
-    );
+    const issues = verifyDrillExecutionShape(drillExec({ outcome: "passed", executedAt: null }));
     expect(issues.map((i) => i.kind)).toContain("executed_without_timestamp");
   });
 
@@ -374,9 +367,7 @@ describe("verifyDrillExecutionShape", () => {
     const issues = verifyDrillExecutionShape(
       drillExec({ rpoBreached: true, record: embeddedDrill() }),
     );
-    expect(issues.map((i) => i.kind)).toContain(
-      "drill_breach_without_measurement",
-    );
+    expect(issues.map((i) => i.kind)).toContain("drill_breach_without_measurement");
   });
 });
 

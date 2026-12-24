@@ -133,10 +133,7 @@ function str(value: unknown): string {
  * into a set of unestablished ones is the conflation the three states exist to prevent — read by an
  * operator as "we checked, and this is the one that is wrong".
  */
-function allUnknown(
-  ids: readonly string[],
-  unreadableReason: string,
-): EnvelopeTenantReadiness {
+function allUnknown(ids: readonly string[], unreadableReason: string): EnvelopeTenantReadiness {
   return {
     tenants: ids.map((tenantId) => ({ tenantId, state: "unknown" as const })),
     missing: [],

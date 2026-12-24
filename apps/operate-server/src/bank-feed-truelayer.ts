@@ -48,7 +48,10 @@ export const TRUELAYER_ENVIRONMENTS = {
 
 export const TRUELAYER_SCOPE = "accounts balance transactions offline_access";
 /** The providers offered in the auth dialog: every UK open-banking bank, or the mock bank in sandbox. */
-export const TRUELAYER_DEFAULT_PROVIDERS = { sandbox: "uk-cs-mock uk-ob-all", production: "uk-ob-all" } as const;
+export const TRUELAYER_DEFAULT_PROVIDERS = {
+  sandbox: "uk-cs-mock uk-ob-all",
+  production: "uk-ob-all",
+} as const;
 
 export interface TrueLayerProviderOptions {
   readonly clientId: string;
@@ -62,7 +65,12 @@ export interface TrueLayerProviderOptions {
 }
 
 /** TrueLayer answers a lapsed or revoked consent with these on a data call or a refresh. */
-const CONSENT_ENDED_ERRORS = new Set(["access_denied", "sca_exceeded", "invalid_grant", "consent_expired"]);
+const CONSENT_ENDED_ERRORS = new Set([
+  "access_denied",
+  "sca_exceeded",
+  "invalid_grant",
+  "consent_expired",
+]);
 
 export class TrueLayerProvider implements BankFeedProvider {
   readonly name = "truelayer" as const;
@@ -74,8 +82,14 @@ export class TrueLayerProvider implements BankFeedProvider {
 
   constructor(private readonly options: TrueLayerProviderOptions) {
     this.environment = options.environment;
-    this.baseUrl = (options.apiUrl ?? TRUELAYER_ENVIRONMENTS[options.environment].api).replace(/\/+$/, "");
-    this.authUrl = (options.authUrl ?? TRUELAYER_ENVIRONMENTS[options.environment].auth).replace(/\/+$/, "");
+    this.baseUrl = (options.apiUrl ?? TRUELAYER_ENVIRONMENTS[options.environment].api).replace(
+      /\/+$/,
+      "",
+    );
+    this.authUrl = (options.authUrl ?? TRUELAYER_ENVIRONMENTS[options.environment].auth).replace(
+      /\/+$/,
+      "",
+    );
     this.fetchFn = options.fetch ?? defaultBankFeedFetch;
     this.now = options.now ?? (() => new Date());
   }
@@ -104,22 +118,36 @@ export class TrueLayerProvider implements BankFeedProvider {
     const r = await requestJson(this.fetchFn, "TrueLayer", `${this.authUrl}/connect/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: this.options.clientId, client_secret: this.options.clientSecret, ...form }).toString(),
+      body: new URLSearchParams({
+        client_id: this.options.clientId,
+        client_secret: this.options.clientSecret,
+        ...form,
+      }).toString(),
     });
     const body = rec(r.body);
     if (r.status === 400 && body["error"] === "invalid_grant") {
-      throw new BankFeedError("consent_ended", "truelayer_invalid_grant", "TrueLayer no longer accepts this connection's grant; reconnect the bank");
+      throw new BankFeedError(
+        "consent_ended",
+        "truelayer_invalid_grant",
+        "TrueLayer no longer accepts this connection's grant; reconnect the bank",
+      );
     }
     const access = str(body["access_token"]);
     const refresh = str(body["refresh_token"]);
     if (r.status !== 200 || access === null) {
-      throw new BankFeedError("rejected", "truelayer_token_refused", `TrueLayer refused the token request (${r.status.toString()})`);
+      throw new BankFeedError(
+        "rejected",
+        "truelayer_token_refused",
+        `TrueLayer refused the token request (${r.status.toString()})`,
+      );
     }
     const expiresIn = Number(body["expires_in"]);
     return {
       accessToken: access,
       refreshToken: refresh ?? form["refresh_token"] ?? null,
-      accessExpiresAt: this.now().getTime() + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000,
+      accessExpiresAt:
+        this.now().getTime() +
+        (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000,
     };
   }
 
@@ -130,20 +158,46 @@ export class TrueLayerProvider implements BankFeedProvider {
   ): Promise<BankFeedConnectComplete> {
     const code = returned["code"];
     const state = returned["state"] ?? "";
-    if (code === undefined || code.length === 0) throw new BankFeedError("rejected", "truelayer_code_missing", "no authorisation code was returned");
+    if (code === undefined || code.length === 0)
+      throw new BankFeedError(
+        "rejected",
+        "truelayer_code_missing",
+        "no authorisation code was returned",
+      );
     if (createHash("sha256").update(state).digest("hex") !== rec(pending)["stateDigest"]) {
-      throw new BankFeedError("rejected", "truelayer_state_mismatch", "the returned state is not this connection's");
+      throw new BankFeedError(
+        "rejected",
+        "truelayer_state_mismatch",
+        "the returned state is not this connection's",
+      );
     }
-    const credentials = await this.token({ grant_type: "authorization_code", redirect_uri: ctx.returnUrl, code });
+    const credentials = await this.token({
+      grant_type: "authorization_code",
+      redirect_uri: ctx.returnUrl,
+      code,
+    });
     if (credentials["refreshToken"] === null) {
-      throw new BankFeedError("rejected", "truelayer_no_refresh_token", "TrueLayer issued no refresh token, so the feed could not run past an hour (offline_access)");
+      throw new BankFeedError(
+        "rejected",
+        "truelayer_no_refresh_token",
+        "TrueLayer issued no refresh token, so the feed could not run past an hour (offline_access)",
+      );
     }
     // Reading the consent's expiry can itself refresh the access token, and TrueLayer rotates the
     // refresh token on every refresh, so the credentials stored are whatever this call ends holding.
     let held = credentials;
-    const me = await this.data({ current: () => held, replace: (next) => Promise.resolve(void (held = next)) }, "/data/v1/me");
-    const first = rec((Array.isArray(rec(me)["results"]) ? (rec(me)["results"] as unknown[]) : [])[0]);
-    return { credentials: held, lookupHandle: null, consentExpiresAt: str(first["consent_expires_at"]) };
+    const me = await this.data(
+      { current: () => held, replace: (next) => Promise.resolve(void (held = next)) },
+      "/data/v1/me",
+    );
+    const first = rec(
+      (Array.isArray(rec(me)["results"]) ? (rec(me)["results"] as unknown[]) : [])[0],
+    );
+    return {
+      credentials: held,
+      lookupHandle: null,
+      consentExpiresAt: str(first["consent_expires_at"]),
+    };
   }
 
   /** A current access token, refreshed (and the rotated refresh token stored at once) when it is near expiry. */
@@ -151,9 +205,20 @@ export class TrueLayerProvider implements BankFeedProvider {
     const c = rec(creds.current());
     const access = str(c["accessToken"]);
     const until = Number(c["accessExpiresAt"]);
-    if (!force && access !== null && Number.isFinite(until) && until - 60_000 > this.now().getTime()) return access;
+    if (
+      !force &&
+      access !== null &&
+      Number.isFinite(until) &&
+      until - 60_000 > this.now().getTime()
+    )
+      return access;
     const refresh = str(c["refreshToken"]);
-    if (refresh === null) throw new BankFeedError("consent_ended", "truelayer_no_refresh_token", "this connection holds no refresh token");
+    if (refresh === null)
+      throw new BankFeedError(
+        "consent_ended",
+        "truelayer_no_refresh_token",
+        "this connection holds no refresh token",
+      );
     const next = await this.token({ grant_type: "refresh_token", refresh_token: refresh });
     await creds.replace(next);
     return String(next["accessToken"]);
@@ -170,11 +235,23 @@ export class TrueLayerProvider implements BankFeedProvider {
       const error = str(rec(r.body)["error"]);
       if (r.status === 401 && attempt === 0) continue; // an access token rejected early: refresh once
       if (r.status === 403 || (error !== null && CONSENT_ENDED_ERRORS.has(error))) {
-        throw new BankFeedError("consent_ended", `truelayer_${error ?? "forbidden"}`, "TrueLayer says the connection's consent has ended; reconnect the bank");
+        throw new BankFeedError(
+          "consent_ended",
+          `truelayer_${error ?? "forbidden"}`,
+          "TrueLayer says the connection's consent has ended; reconnect the bank",
+        );
       }
-      throw new BankFeedError("rejected", `truelayer_http_${r.status.toString()}`, `TrueLayer refused the request (${r.status.toString()}${error !== null ? ` ${error}` : ""})`);
+      throw new BankFeedError(
+        "rejected",
+        `truelayer_http_${r.status.toString()}`,
+        `TrueLayer refused the request (${r.status.toString()}${error !== null ? ` ${error}` : ""})`,
+      );
     }
-    throw new BankFeedError("consent_ended", "truelayer_unauthorised", "TrueLayer refused a freshly refreshed access token");
+    throw new BankFeedError(
+      "consent_ended",
+      "truelayer_unauthorised",
+      "TrueLayer refused a freshly refreshed access token",
+    );
   }
 
   private results(body: unknown): Readonly<Record<string, unknown>>[] {
@@ -195,26 +272,40 @@ export class TrueLayerProvider implements BankFeedProvider {
           providerAccountId: id,
           name: str(a["display_name"]),
           currency: currency.toUpperCase(),
-          identifiers: { ...(iban !== null ? { iban } : {}), ...(number !== null ? { accountNumber: number } : {}) },
+          identifiers: {
+            ...(iban !== null ? { iban } : {}),
+            ...(number !== null ? { accountNumber: number } : {}),
+          },
         },
       ];
     });
   }
 
-  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null, now: Date): Promise<BankFeedSyncPage> {
+  async sync(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    state: string | null,
+    now: Date,
+  ): Promise<BankFeedSyncPage> {
     const from = windowStart(state, now);
     const to = todayOf(now);
     const me = this.results(await this.data(creds, "/data/v1/me"))[0];
     const consentExpiresAt = str(me?.["consent_expires_at"]);
     const qs = new URLSearchParams({ from, to });
     const rows = this.results(
-      await this.data(creds, `/data/v1/accounts/${encodeURIComponent(account.providerAccountId)}/transactions?${qs.toString()}`),
+      await this.data(
+        creds,
+        `/data/v1/accounts/${encodeURIComponent(account.providerAccountId)}/transactions?${qs.toString()}`,
+      ),
     );
     const transactions: FeedTransaction[] = [];
     for (const t of rows) {
       // `transaction_id` "may change between requests"; the normalised provider id is TrueLayer's own
       // stable identifier, and a stable id is what makes a re-sync write nothing twice.
-      const id = str(t["normalised_provider_transaction_id"]) ?? str(t["provider_transaction_id"]) ?? str(t["transaction_id"]);
+      const id =
+        str(t["normalised_provider_transaction_id"]) ??
+        str(t["provider_transaction_id"]) ??
+        str(t["transaction_id"]);
       const bookingDate = isoDateOf(t["timestamp"]);
       const amount = decimalOf(t["amount"]);
       if (id === null || bookingDate === null || amount === null) continue;

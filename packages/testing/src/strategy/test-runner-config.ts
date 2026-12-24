@@ -177,8 +177,6 @@ export function auditTestRunnerConfig(
 }
 
 /** One line per violation, so an assertion message says what to fix without a debugger. */
-export function formatTestRunnerViolations(
-  violations: readonly TestRunnerViolation[],
-): string {
+export function formatTestRunnerViolations(violations: readonly TestRunnerViolation[]): string {
   return violations.map((v) => `${v.dir}: [${v.kind}] ${v.detail}`).join("\n");
 }

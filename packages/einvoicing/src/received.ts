@@ -4,11 +4,36 @@ import { add, eq, eq as decEq, mul, parseDec, render, rescale, sub, type Dec } f
 import { oid, readTlv } from "./der.js";
 import { verifyEtaCades } from "./eta-cades.js";
 import { etaIssuerSignature } from "./eta-document.js";
-import { etaCanonical, etaMember, etaText, etaWithout, parseEtaJson, type EtaJson, type EtaObject } from "./eta-json.js";
+import {
+  etaCanonical,
+  etaMember,
+  etaText,
+  etaWithout,
+  parseEtaJson,
+  type EtaJson,
+  type EtaObject,
+} from "./eta-json.js";
 import { PINT_AE_CUSTOMIZATION_ID, UBL_CREDIT_NOTE_NS } from "./pint-ae.js";
-import { at, attr, childElements, namespaceScopes, parseXml, textOf, type XmlElement, type XmlNode } from "./xml.js";
+import {
+  at,
+  attr,
+  childElements,
+  namespaceScopes,
+  parseXml,
+  textOf,
+  type XmlElement,
+  type XmlNode,
+} from "./xml.js";
 import { UBL_CAC_NS, UBL_CBC_NS, UBL_EXT_NS, UBL_INVOICE_NS } from "./zatca-invoice.js";
-import { decodeZatcaQr, DS_NS, readStampCertificate, SAC_NS, SIG_NS, verifyInvoiceHashSignature, zatcaInvoiceHash } from "./zatca-stamp.js";
+import {
+  decodeZatcaQr,
+  DS_NS,
+  readStampCertificate,
+  SAC_NS,
+  SIG_NS,
+  verifyInvoiceHashSignature,
+  zatcaInvoiceHash,
+} from "./zatca-stamp.js";
 
 /**
  * Reading an e-invoice a **supplier** issued to this company (ADR-0577): a ZATCA UBL 2.1 document, a
@@ -103,7 +128,14 @@ export interface ReceivedTotals {
   readonly withholding: string | null;
 }
 
-export const RECEIVED_EINVOICE_CHECKS = ["totals", "line_amounts", "invoice_hash", "signature", "qr_code", "signer"] as const;
+export const RECEIVED_EINVOICE_CHECKS = [
+  "totals",
+  "line_amounts",
+  "invoice_hash",
+  "signature",
+  "qr_code",
+  "signer",
+] as const;
 export type ReceivedEinvoiceCheckName = (typeof RECEIVED_EINVOICE_CHECKS)[number];
 
 /**
@@ -112,7 +144,13 @@ export type ReceivedEinvoiceCheckName = (typeof RECEIVED_EINVOICE_CHECKS)[number
  * access point, not inside the document); `not_checked` says this platform could not decide it offline
  * and says why. Only a `failed` check can refuse a bill, and only when it is `blocking`.
  */
-export const RECEIVED_EINVOICE_CHECK_OUTCOMES = ["passed", "failed", "absent", "not_applicable", "not_checked"] as const;
+export const RECEIVED_EINVOICE_CHECK_OUTCOMES = [
+  "passed",
+  "failed",
+  "absent",
+  "not_applicable",
+  "not_checked",
+] as const;
 export type ReceivedEinvoiceCheckOutcome = (typeof RECEIVED_EINVOICE_CHECK_OUTCOMES)[number];
 
 export interface ReceivedEinvoiceCheck {
@@ -150,14 +188,25 @@ export interface ReceivedEinvoice {
 
 export type ReceivedEinvoiceReading =
   | { readonly ok: true; readonly document: ReceivedEinvoice }
-  | { readonly ok: false; readonly code: ReceivedEinvoiceParseRefusal; readonly detail: string; readonly missing?: readonly string[] };
+  | {
+      readonly ok: false;
+      readonly code: ReceivedEinvoiceParseRefusal;
+      readonly detail: string;
+      readonly missing?: readonly string[];
+    };
 
 /** The checks that failed and refuse recording the document. */
-export function receivedEinvoiceBlockingFailures(doc: Pick<ReceivedEinvoice, "checks">): readonly ReceivedEinvoiceCheck[] {
+export function receivedEinvoiceBlockingFailures(
+  doc: Pick<ReceivedEinvoice, "checks">,
+): readonly ReceivedEinvoiceCheck[] {
   return doc.checks.filter((c) => c.outcome === "failed" && c.blocking);
 }
 
-function refuse(code: ReceivedEinvoiceParseRefusal, detail: string, missing?: readonly string[]): ReceivedEinvoiceReading {
+function refuse(
+  code: ReceivedEinvoiceParseRefusal,
+  detail: string,
+  missing?: readonly string[],
+): ReceivedEinvoiceReading {
   return { ok: false, code, detail, ...(missing !== undefined ? { missing } : {}) };
 }
 
@@ -173,11 +222,18 @@ export interface ReadReceivedEinvoiceOptions {
 }
 
 /** Reads a received e-invoice from its text. Never throws. */
-export function readReceivedEinvoice(text: string, options: ReadReceivedEinvoiceOptions = {}): ReceivedEinvoiceReading {
-  if (typeof text !== "string") return refuse("received_einvoice_unreadable", "the document is not text");
+export function readReceivedEinvoice(
+  text: string,
+  options: ReadReceivedEinvoiceOptions = {},
+): ReceivedEinvoiceReading {
+  if (typeof text !== "string")
+    return refuse("received_einvoice_unreadable", "the document is not text");
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes > RECEIVED_EINVOICE_MAX_BYTES) {
-    return refuse("received_einvoice_too_large", `the document is ${bytes.toString()} bytes; at most ${RECEIVED_EINVOICE_MAX_BYTES.toString()} are read`);
+    return refuse(
+      "received_einvoice_too_large",
+      `the document is ${bytes.toString()} bytes; at most ${RECEIVED_EINVOICE_MAX_BYTES.toString()} are read`,
+    );
   }
   const body = text.replace(/^\uFEFF/, "").trimStart();
   const contentSha256 = createHash("sha256").update(text, "utf8").digest("hex");
@@ -185,13 +241,17 @@ export function readReceivedEinvoice(text: string, options: ReadReceivedEinvoice
     if (body.startsWith("<")) return readXml(body, contentSha256, options.minorUnits ?? (() => 2));
     if (body.startsWith("{")) return readEta(body, contentSha256);
   } catch (err) {
-    return refuse("received_einvoice_unreadable", `the document could not be read: ${errorText(err)}`);
+    return refuse(
+      "received_einvoice_unreadable",
+      `the document could not be read: ${errorText(err)}`,
+    );
   }
   return refuse("received_einvoice_format_unknown", "the document is neither XML nor JSON");
 }
 
 function errorText(err: unknown): string {
-  if (err instanceof RangeError) return "it is nested too deeply or holds an impossible character reference";
+  if (err instanceof RangeError)
+    return "it is nested too deeply or holds an impossible character reference";
   return err instanceof Error ? err.message.slice(0, 200) : "unknown error";
 }
 
@@ -231,7 +291,8 @@ export function stripXmlComments(xml: string): {
       from = i;
       continue;
     }
-    if (xml.charCodeAt(i + 1) !== 0x2f /* / */ && xml.charCodeAt(i + 1) !== 0x3f /* ? */) elements++;
+    if (xml.charCodeAt(i + 1) !== 0x2f /* / */ && xml.charCodeAt(i + 1) !== 0x3f /* ? */)
+      elements++;
     // Skip to the end of this tag, stepping over quoted attribute values.
     let quote = 0;
     i++;
@@ -289,7 +350,11 @@ function byNamespace(root: XmlElement): XmlElement {
   const walk = (node: XmlElement): XmlElement => {
     const scope = scopes.get(node);
     const uri = scope?.get(prefixOf(node.name));
-    const prefix = uri === undefined ? "x" : (CANONICAL_PREFIX[uri] ?? (uri === UBL_INVOICE_NS || uri === UBL_CREDIT_NOTE_NS ? "" : "x"));
+    const prefix =
+      uri === undefined
+        ? "x"
+        : (CANONICAL_PREFIX[uri] ??
+          (uri === UBL_INVOICE_NS || uri === UBL_CREDIT_NOTE_NS ? "" : "x"));
     const name = prefix === "" ? localOf(node.name) : `${prefix}:${localOf(node.name)}`;
     return {
       kind: "element",
@@ -308,9 +373,16 @@ function text(node: XmlElement | null, path: string): string | null {
   return t.length === 0 ? null : t;
 }
 
-function readXml(xml: string, contentSha256: string, minorUnits: (currency: string) => number): ReceivedEinvoiceReading {
+function readXml(
+  xml: string,
+  contentSha256: string,
+  minorUnits: (currency: string) => number,
+): ReceivedEinvoiceReading {
   if (/<!DOCTYPE|<!ENTITY/i.test(xml)) {
-    return refuse("received_einvoice_unreadable", "the document declares a DTD or an entity, which is not read");
+    return refuse(
+      "received_einvoice_unreadable",
+      "the document declares a DTD or an entity, which is not read",
+    );
   }
   const stripped = stripXmlComments(xml);
   for (const [count, what] of [
@@ -334,18 +406,41 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
   const rootScope = namespaceScopes(original).get(original);
   const rootUri = rootScope?.get(prefixOf(original.name));
   const rootLocal = localOf(original.name);
-  if (!((rootLocal === "Invoice" && rootUri === UBL_INVOICE_NS) || (rootLocal === "CreditNote" && rootUri === UBL_CREDIT_NOTE_NS))) {
-    return refuse("received_einvoice_format_unknown", "the XML is not a UBL 2.1 Invoice or CreditNote");
+  if (
+    !(
+      (rootLocal === "Invoice" && rootUri === UBL_INVOICE_NS) ||
+      (rootLocal === "CreditNote" && rootUri === UBL_CREDIT_NOTE_NS)
+    )
+  ) {
+    return refuse(
+      "received_einvoice_format_unknown",
+      "the XML is not a UBL 2.1 Invoice or CreditNote",
+    );
   }
   const doc = byNamespace(original);
   const customization = text(doc, "cbc:CustomizationID");
   const profile = text(doc, "cbc:ProfileID");
-  const typeEl = at(doc, rootLocal === "CreditNote" ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode");
-  const typeCode = text(doc, rootLocal === "CreditNote" ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode");
+  const typeEl = at(
+    doc,
+    rootLocal === "CreditNote" ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode",
+  );
+  const typeCode = text(
+    doc,
+    rootLocal === "CreditNote" ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode",
+  );
   const transactionCode = attr(typeEl, "name");
   let format: ReceivedEinvoiceFormat;
-  if (customization !== null && customization.startsWith(PINT_AE_CUSTOMIZATION_ID.split("@")[0]! + "@ae")) format = "pint_ae";
-  else if (rootLocal === "Invoice" && (profile === "reporting:1.0" || (transactionCode !== null && /^0[12][01]{5}$/.test(transactionCode)))) format = "zatca";
+  if (
+    customization !== null &&
+    customization.startsWith(PINT_AE_CUSTOMIZATION_ID.split("@")[0]! + "@ae")
+  )
+    format = "pint_ae";
+  else if (
+    rootLocal === "Invoice" &&
+    (profile === "reporting:1.0" ||
+      (transactionCode !== null && /^0[12][01]{5}$/.test(transactionCode)))
+  )
+    format = "zatca";
   else {
     return refuse(
       "received_einvoice_format_unknown",
@@ -353,16 +448,22 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
     );
   }
   const documentType: ReceivedEinvoiceDocumentType =
-    rootLocal === "CreditNote" || typeCode === "381" || typeCode === "81" ? "credit_note" : typeCode === "383" ? "debit_note" : "invoice";
+    rootLocal === "CreditNote" || typeCode === "381" || typeCode === "81"
+      ? "credit_note"
+      : typeCode === "383"
+        ? "debit_note"
+        : "invoice";
   const currency = text(doc, "cbc:DocumentCurrencyCode")?.toUpperCase() ?? null;
 
   const party = (role: "AccountingSupplierParty" | "AccountingCustomerParty"): ReceivedParty => {
     const p = at(doc, `cac:${role}/cac:Party`);
     const schemes = p === null ? [] : childElements(p, "cac:PartyTaxScheme");
-    const vat = schemes.find((s) => text(s, "cac:TaxScheme/cbc:ID") === "VAT") ?? schemes[0] ?? null;
+    const vat =
+      schemes.find((s) => text(s, "cac:TaxScheme/cbc:ID") === "VAT") ?? schemes[0] ?? null;
     return {
       taxId: text(vat, "cbc:CompanyID"),
-      name: text(p, "cac:PartyLegalEntity/cbc:RegistrationName") ?? text(p, "cac:PartyName/cbc:Name"),
+      name:
+        text(p, "cac:PartyLegalEntity/cbc:RegistrationName") ?? text(p, "cac:PartyName/cbc:Name"),
       country: text(p, "cac:PostalAddress/cac:Country/cbc:IdentificationCode"),
     };
   };
@@ -371,7 +472,10 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
   const qtyName = rootLocal === "CreditNote" ? "cbc:CreditedQuantity" : "cbc:InvoicedQuantity";
   const lineEls = childElements(doc, lineName);
   if (lineEls.length > RECEIVED_EINVOICE_LINE_CEILING) {
-    return refuse("received_einvoice_too_many_lines", `the document states ${lineEls.length.toString()} lines; at most ${RECEIVED_EINVOICE_LINE_CEILING.toString()} are read`);
+    return refuse(
+      "received_einvoice_too_many_lines",
+      `the document states ${lineEls.length.toString()} lines; at most ${RECEIVED_EINVOICE_LINE_CEILING.toString()} are read`,
+    );
   }
   const lines: ReceivedLine[] = lineEls.map((line, index) => {
     const priceAmount = parseDec(text(line, "cac:Price/cbc:PriceAmount"));
@@ -390,7 +494,9 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
       netAmount: text(line, "cbc:LineExtensionAmount"),
       taxCategory: text(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:ID"),
       taxRate: text(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:Percent"),
-      taxAmount: text(line, "cac:TaxTotal/cbc:TaxAmount") ?? text(line, "cac:ItemPriceExtension/cac:TaxTotal/cbc:TaxAmount"),
+      taxAmount:
+        text(line, "cac:TaxTotal/cbc:TaxAmount") ??
+        text(line, "cac:ItemPriceExtension/cac:TaxTotal/cbc:TaxAmount"),
       withholdingAmount: null,
       buyerItemId: text(line, "cac:Item/cac:BuyersItemIdentification/cbc:ID"),
       sellerItemId: text(line, "cac:Item/cac:SellersItemIdentification/cbc:ID"),
@@ -401,8 +507,14 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
   // ZATCA states VAT twice — once in the document currency with its breakdown, once in SAR (BT-111)
   // — so the document-currency total is the one read.
   const taxTotals = childElements(doc, "cac:TaxTotal");
-  const inCurrency = taxTotals.filter((t) => attr(at(t, "cbc:TaxAmount"), "currencyID")?.toUpperCase() === currency);
-  const taxTotal = inCurrency.find((t) => childElements(t, "cac:TaxSubtotal").length > 0) ?? inCurrency[0] ?? taxTotals[0] ?? null;
+  const inCurrency = taxTotals.filter(
+    (t) => attr(at(t, "cbc:TaxAmount"), "currencyID")?.toUpperCase() === currency,
+  );
+  const taxTotal =
+    inCurrency.find((t) => childElements(t, "cac:TaxSubtotal").length > 0) ??
+    inCurrency[0] ??
+    taxTotals[0] ??
+    null;
   const lmt = (p: string): string | null => text(doc, `cac:LegalMonetaryTotal/cbc:${p}`);
   const totals: ReceivedTotals = {
     lineExtension: lmt("LineExtensionAmount"),
@@ -420,7 +532,10 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
   const references = childElements(doc, "cac:BillingReference")
     .map((r) => text(r, "cac:InvoiceDocumentReference/cbc:ID"))
     .filter((r): r is string => r !== null);
-  const dueDate = text(doc, "cbc:DueDate") ?? text(doc, "cac:PaymentMeans/cbc:PaymentDueDate") ?? text(doc, "cac:PaymentTerms/cbc:PaymentDueDate");
+  const dueDate =
+    text(doc, "cbc:DueDate") ??
+    text(doc, "cac:PaymentMeans/cbc:PaymentDueDate") ??
+    text(doc, "cac:PaymentTerms/cbc:PaymentDueDate");
 
   const supplier = party("AccountingSupplierParty");
   const base = {
@@ -443,15 +558,27 @@ function readXml(xml: string, contentSha256: string, minorUnits: (currency: stri
   };
   const incomplete = missingFacts(base);
   if (incomplete.length > 0) {
-    return refuse("received_einvoice_incomplete", `the document does not state ${incomplete.join(", ")}`, incomplete);
+    return refuse(
+      "received_einvoice_incomplete",
+      `the document does not state ${incomplete.join(", ")}`,
+      incomplete,
+    );
   }
 
-  const subtotalTaxes = taxTotal === null ? [] : childElements(taxTotal, "cac:TaxSubtotal").map((s) => text(s, "cbc:TaxAmount"));
+  const subtotalTaxes =
+    taxTotal === null
+      ? []
+      : childElements(taxTotal, "cac:TaxSubtotal").map((s) => text(s, "cbc:TaxAmount"));
   const places = Math.max(0, Math.min(4, Math.trunc(minorUnits(base.currency))));
-  const checks: ReceivedEinvoiceCheck[] = [ublTotalsCheck(lines, totals, subtotalTaxes, places), lineAmountsCheck(lines)];
-  if (format === "zatca") checks.push(...zatcaChecks(original, doc, supplier.taxId, supplier.name, totals));
+  const checks: ReceivedEinvoiceCheck[] = [
+    ublTotalsCheck(lines, totals, subtotalTaxes, places),
+    lineAmountsCheck(lines),
+  ];
+  if (format === "zatca")
+    checks.push(...zatcaChecks(original, doc, supplier.taxId, supplier.name, totals));
   else {
-    const na = "a PINT AE document is signed by the service providers' access points, not inside the document";
+    const na =
+      "a PINT AE document is signed by the service providers' access points, not inside the document";
     checks.push(
       { check: "invoice_hash", outcome: "not_applicable", blocking: false, detail: na },
       { check: "signature", outcome: "not_applicable", blocking: false, detail: na },
@@ -502,7 +629,12 @@ const ZERO: Dec = { units: 0n, scale: 0 };
  * away from zero to the currency's minor unit: a difference smaller than the smallest amount anyone
  * can pay is a rounding, and one at or above it is a document that does not add up.
  */
-function ublTotalsCheck(lines: readonly ReceivedLine[], t: ReceivedTotals, subtotalTaxes: readonly (string | null)[], places: number): ReceivedEinvoiceCheck {
+function ublTotalsCheck(
+  lines: readonly ReceivedLine[],
+  t: ReceivedTotals,
+  subtotalTaxes: readonly (string | null)[],
+  places: number,
+): ReceivedEinvoiceCheck {
   const problems: string[] = [];
   const eq = (a: Dec, b: Dec): boolean => decEq(rescale(a, places), rescale(b, places));
   const lineExt = dec(t.lineExtension);
@@ -510,7 +642,13 @@ function ublTotalsCheck(lines: readonly ReceivedLine[], t: ReceivedTotals, subto
   const tax = dec(t.tax);
   const taxIncl = dec(t.taxInclusive);
   const payable = dec(t.payable);
-  for (const [name, v] of [["LineExtensionAmount", lineExt], ["TaxExclusiveAmount", taxExcl], ["the VAT total", tax], ["TaxInclusiveAmount", taxIncl], ["PayableAmount", payable]] as const) {
+  for (const [name, v] of [
+    ["LineExtensionAmount", lineExt],
+    ["TaxExclusiveAmount", taxExcl],
+    ["the VAT total", tax],
+    ["TaxInclusiveAmount", taxIncl],
+    ["PayableAmount", payable],
+  ] as const) {
     if (v === null) problems.push(`${name} is not stated`);
   }
   let sum: Dec = ZERO;
@@ -521,10 +659,16 @@ function ublTotalsCheck(lines: readonly ReceivedLine[], t: ReceivedTotals, subto
     else sum = add(sum, n);
   }
   if (!readable) problems.push("a line's net amount is not stated");
-  else if (lineExt !== null && !eq(sum, lineExt)) problems.push(`the lines sum to ${render(sum)} where LineExtensionAmount is ${render(lineExt)} (BR-CO-10)`);
+  else if (lineExt !== null && !eq(sum, lineExt))
+    problems.push(
+      `the lines sum to ${render(sum)} where LineExtensionAmount is ${render(lineExt)} (BR-CO-10)`,
+    );
   if (lineExt !== null && taxExcl !== null) {
     const expected = add(sub(lineExt, dec(t.allowance) ?? ZERO), dec(t.charge) ?? ZERO);
-    if (!eq(expected, taxExcl)) problems.push(`TaxExclusiveAmount is ${render(taxExcl)} where the lines less allowances plus charges are ${render(expected)} (BR-CO-13)`);
+    if (!eq(expected, taxExcl))
+      problems.push(
+        `TaxExclusiveAmount is ${render(taxExcl)} where the lines less allowances plus charges are ${render(expected)} (BR-CO-13)`,
+      );
   }
   if (tax !== null && subtotalTaxes.length > 0) {
     let s: Dec = ZERO;
@@ -534,14 +678,22 @@ function ublTotalsCheck(lines: readonly ReceivedLine[], t: ReceivedTotals, subto
       if (d === null) ok = false;
       else s = add(s, d);
     }
-    if (ok && !eq(s, tax)) problems.push(`the VAT breakdown sums to ${render(s)} where the VAT total is ${render(tax)} (BR-CO-14)`);
+    if (ok && !eq(s, tax))
+      problems.push(
+        `the VAT breakdown sums to ${render(s)} where the VAT total is ${render(tax)} (BR-CO-14)`,
+      );
   }
   if (taxExcl !== null && tax !== null && taxIncl !== null && !eq(add(taxExcl, tax), taxIncl)) {
-    problems.push(`TaxInclusiveAmount is ${render(taxIncl)} where net plus VAT is ${render(add(taxExcl, tax))} (BR-CO-15)`);
+    problems.push(
+      `TaxInclusiveAmount is ${render(taxIncl)} where net plus VAT is ${render(add(taxExcl, tax))} (BR-CO-15)`,
+    );
   }
   if (taxIncl !== null && payable !== null) {
     const expected = add(sub(taxIncl, dec(t.prepaid) ?? ZERO), dec(t.rounding) ?? ZERO);
-    if (!eq(expected, payable)) problems.push(`PayableAmount is ${render(payable)} where TaxInclusiveAmount less prepaid plus rounding is ${render(expected)} (BR-CO-16)`);
+    if (!eq(expected, payable))
+      problems.push(
+        `PayableAmount is ${render(payable)} where TaxInclusiveAmount less prepaid plus rounding is ${render(expected)} (BR-CO-16)`,
+      );
   }
   return problems.length === 0
     ? { check: "totals", outcome: "passed", blocking: true, detail: null }
@@ -561,9 +713,18 @@ function lineAmountsCheck(lines: readonly ReceivedLine[]): ReceivedEinvoiceCheck
     const product = mul(q, p);
     const atScale = rescale(product, n.scale);
     const diff = atScale.units - n.units;
-    if (diff > 1n || diff < -1n) problems.push(`line ${(l.index + 1).toString()}: ${render(q)} × ${render(p)} is ${render(product)} where the line states ${render(n)}`);
+    if (diff > 1n || diff < -1n)
+      problems.push(
+        `line ${(l.index + 1).toString()}: ${render(q)} × ${render(p)} is ${render(product)} where the line states ${render(n)}`,
+      );
   }
-  if (compared === 0) return { check: "line_amounts", outcome: "not_checked", blocking: false, detail: "no line states its quantity, unit price and amount together" };
+  if (compared === 0)
+    return {
+      check: "line_amounts",
+      outcome: "not_checked",
+      blocking: false,
+      detail: "no line states its quantity, unit price and amount together",
+    };
   return problems.length === 0
     ? { check: "line_amounts", outcome: "passed", blocking: false, detail: null }
     : {
@@ -602,54 +763,110 @@ function certificateUid(certDer: Uint8Array): string | null {
  * certificate. That needs ZATCA's certificate chain, which this platform does not hold offline; a
  * document stamped with a self-made certificate verifies here and would not at ZATCA.
  */
-function zatcaChecks(original: XmlElement, doc: XmlElement, sellerVat: string | null, sellerName: string | null, totals: ReceivedTotals): ReceivedEinvoiceCheck[] {
+function zatcaChecks(
+  original: XmlElement,
+  doc: XmlElement,
+  sellerVat: string | null,
+  sellerName: string | null,
+  totals: ReceivedTotals,
+): ReceivedEinvoiceCheck[] {
   const out: ReceivedEinvoiceCheck[] = [];
   // The hash recipe removes three elements by their conventional qualified names (`ext:`, `cac:`), so
   // a document using other prefixes for those namespaces cannot be hashed by it faithfully.
   const scope = namespaceScopes(original).get(original);
-  const prefixesStandard = scope?.get("cac") === UBL_CAC_NS && scope.get("cbc") === UBL_CBC_NS && (scope.get("ext") ?? UBL_EXT_NS) === UBL_EXT_NS;
-  const signature = at(doc, "ext:UBLExtensions/ext:UBLExtension/ext:ExtensionContent/sig:UBLDocumentSignatures/sac:SignatureInformation/ds:Signature");
-  const qrRef = childElements(doc, "cac:AdditionalDocumentReference").find((r) => text(r, "cbc:ID") === "QR") ?? null;
+  const prefixesStandard =
+    scope?.get("cac") === UBL_CAC_NS &&
+    scope.get("cbc") === UBL_CBC_NS &&
+    (scope.get("ext") ?? UBL_EXT_NS) === UBL_EXT_NS;
+  const signature = at(
+    doc,
+    "ext:UBLExtensions/ext:UBLExtension/ext:ExtensionContent/sig:UBLDocumentSignatures/sac:SignatureInformation/ds:Signature",
+  );
+  const qrRef =
+    childElements(doc, "cac:AdditionalDocumentReference").find((r) => text(r, "cbc:ID") === "QR") ??
+    null;
   const qrText = text(qrRef, "cac:Attachment/cbc:EmbeddedDocumentBinaryObject");
 
   let hash: string | null = null;
   if (!prefixesStandard) {
-    out.push({ check: "invoice_hash", outcome: "not_checked", blocking: true, detail: "the document binds the UBL namespaces to prefixes other than cac, cbc and ext, which ZATCA's hash recipe names" });
+    out.push({
+      check: "invoice_hash",
+      outcome: "not_checked",
+      blocking: true,
+      detail:
+        "the document binds the UBL namespaces to prefixes other than cac, cbc and ext, which ZATCA's hash recipe names",
+    });
   } else {
     try {
       hash = zatcaInvoiceHash(original);
     } catch (err) {
-      out.push({ check: "invoice_hash", outcome: "failed", blocking: true, detail: `the hash could not be computed: ${errorText(err)}` });
+      out.push({
+        check: "invoice_hash",
+        outcome: "failed",
+        blocking: true,
+        detail: `the hash could not be computed: ${errorText(err)}`,
+      });
     }
   }
-  const digest = signature === null
-    ? null
-    : (() => {
-        const refs = childElements(at(signature, "ds:SignedInfo") ?? signature, "ds:Reference");
-        const r = refs.find((x) => attr(x, "Id") === "invoiceSignedData") ?? refs.find((x) => attr(x, "URI") === "") ?? null;
-        return text(r, "ds:DigestValue");
-      })();
+  const digest =
+    signature === null
+      ? null
+      : (() => {
+          const refs = childElements(at(signature, "ds:SignedInfo") ?? signature, "ds:Reference");
+          const r =
+            refs.find((x) => attr(x, "Id") === "invoiceSignedData") ??
+            refs.find((x) => attr(x, "URI") === "") ??
+            null;
+          return text(r, "ds:DigestValue");
+        })();
   if (hash !== null) {
     if (signature === null || digest === null) {
-      out.push({ check: "invoice_hash", outcome: "absent", blocking: true, detail: "the document carries no stamp, so its hash has nothing to be compared with" });
+      out.push({
+        check: "invoice_hash",
+        outcome: "absent",
+        blocking: true,
+        detail: "the document carries no stamp, so its hash has nothing to be compared with",
+      });
     } else {
       out.push(
         digest === hash
           ? { check: "invoice_hash", outcome: "passed", blocking: true, detail: null }
-          : { check: "invoice_hash", outcome: "failed", blocking: true, detail: "the document's content does not match the hash its stamp signed — it was changed after signing" },
+          : {
+              check: "invoice_hash",
+              outcome: "failed",
+              blocking: true,
+              detail:
+                "the document's content does not match the hash its stamp signed — it was changed after signing",
+            },
       );
     }
   }
 
-  const certText = signature === null ? null : text(signature, "ds:KeyInfo/ds:X509Data/ds:X509Certificate");
+  const certText =
+    signature === null ? null : text(signature, "ds:KeyInfo/ds:X509Data/ds:X509Certificate");
   const sigValue = signature === null ? null : text(signature, "ds:SignatureValue");
   let certDer: Uint8Array | null = null;
   if (signature === null) {
-    out.push({ check: "signature", outcome: "absent", blocking: true, detail: "the document carries no cryptographic stamp" });
+    out.push({
+      check: "signature",
+      outcome: "absent",
+      blocking: true,
+      detail: "the document carries no cryptographic stamp",
+    });
   } else if (certText === null || sigValue === null) {
-    out.push({ check: "signature", outcome: "failed", blocking: true, detail: "the stamp is missing its certificate or its signature value" });
+    out.push({
+      check: "signature",
+      outcome: "failed",
+      blocking: true,
+      detail: "the stamp is missing its certificate or its signature value",
+    });
   } else if (digest === null) {
-    out.push({ check: "signature", outcome: "failed", blocking: true, detail: "the stamp states no invoice digest to verify" });
+    out.push({
+      check: "signature",
+      outcome: "failed",
+      blocking: true,
+      detail: "the stamp states no invoice digest to verify",
+    });
   } else {
     try {
       const cert = readStampCertificate(certText);
@@ -663,17 +880,33 @@ function zatcaChecks(original: XmlElement, doc: XmlElement, sellerVat: string | 
               check: "signature",
               outcome: "passed",
               blocking: true,
-              detail: "the signature verifies under the certificate the stamp carries; whether ZATCA issued that certificate is not checked offline",
+              detail:
+                "the signature verifies under the certificate the stamp carries; whether ZATCA issued that certificate is not checked offline",
             }
-          : { check: "signature", outcome: "failed", blocking: true, detail: "the signature does not verify under the certificate the stamp carries" },
+          : {
+              check: "signature",
+              outcome: "failed",
+              blocking: true,
+              detail: "the signature does not verify under the certificate the stamp carries",
+            },
       );
     } catch (err) {
-      out.push({ check: "signature", outcome: "failed", blocking: true, detail: `the stamp's certificate or signature could not be read: ${errorText(err)}` });
+      out.push({
+        check: "signature",
+        outcome: "failed",
+        blocking: true,
+        detail: `the stamp's certificate or signature could not be read: ${errorText(err)}`,
+      });
     }
   }
 
   if (qrText === null) {
-    out.push({ check: "qr_code", outcome: "absent", blocking: true, detail: "the document carries no QR code" });
+    out.push({
+      check: "qr_code",
+      outcome: "absent",
+      blocking: true,
+      detail: "the document carries no QR code",
+    });
   } else {
     try {
       const tlv = decodeZatcaQr(qrText);
@@ -682,37 +915,72 @@ function zatcaChecks(original: XmlElement, doc: XmlElement, sellerVat: string | 
         return v === undefined ? null : new TextDecoder().decode(v);
       };
       const problems: string[] = [];
-      if (tag(1) !== null && sellerName !== null && tag(1) !== sellerName) problems.push("the seller's name");
+      if (tag(1) !== null && sellerName !== null && tag(1) !== sellerName)
+        problems.push("the seller's name");
       if (tag(2) !== sellerVat) problems.push("the seller's VAT number");
       const tagDec = (n: number): Dec | null => dec(tag(n));
       const qrTotal = tagDec(4);
       const docTotal = dec(totals.taxInclusive);
-      if (qrTotal === null || docTotal === null || !eq(qrTotal, docTotal)) problems.push("the total with VAT");
+      if (qrTotal === null || docTotal === null || !eq(qrTotal, docTotal))
+        problems.push("the total with VAT");
       const qrVat = tagDec(5);
       const docVat = dec(totals.tax);
       if (qrVat === null || docVat === null || !eq(qrVat, docVat)) problems.push("the VAT total");
-      if (digest !== null && tag(6) !== null && tag(6) !== digest) problems.push("the invoice hash");
-      if (sigValue !== null && tag(7) !== null && tag(7) !== sigValue) problems.push("the signature");
+      if (digest !== null && tag(6) !== null && tag(6) !== digest)
+        problems.push("the invoice hash");
+      if (sigValue !== null && tag(7) !== null && tag(7) !== sigValue)
+        problems.push("the signature");
       out.push(
         problems.length === 0
           ? { check: "qr_code", outcome: "passed", blocking: true, detail: null }
-          : { check: "qr_code", outcome: "failed", blocking: true, detail: `the QR code states a different ${problems.join(", ")} than the document` },
+          : {
+              check: "qr_code",
+              outcome: "failed",
+              blocking: true,
+              detail: `the QR code states a different ${problems.join(", ")} than the document`,
+            },
       );
     } catch (err) {
-      out.push({ check: "qr_code", outcome: "failed", blocking: true, detail: `the QR code could not be read: ${errorText(err)}` });
+      out.push({
+        check: "qr_code",
+        outcome: "failed",
+        blocking: true,
+        detail: `the QR code could not be read: ${errorText(err)}`,
+      });
     }
   }
 
   if (certDer === null) {
-    out.push({ check: "signer", outcome: signature === null ? "absent" : "not_checked", blocking: true, detail: "no readable stamp certificate" });
+    out.push({
+      check: "signer",
+      outcome: signature === null ? "absent" : "not_checked",
+      blocking: true,
+      detail: "no readable stamp certificate",
+    });
   } else {
     const uid = certificateUid(certDer);
-    if (uid === null) out.push({ check: "signer", outcome: "not_checked", blocking: true, detail: "the stamp certificate names no VAT number (UID) this reader can find" });
+    if (uid === null)
+      out.push({
+        check: "signer",
+        outcome: "not_checked",
+        blocking: true,
+        detail: "the stamp certificate names no VAT number (UID) this reader can find",
+      });
     else {
       out.push(
         uid === sellerVat
-          ? { check: "signer", outcome: "passed", blocking: true, detail: "the stamp certificate names the seller's VAT number" }
-          : { check: "signer", outcome: "failed", blocking: true, detail: "the stamp certificate names a different VAT number than the seller" },
+          ? {
+              check: "signer",
+              outcome: "passed",
+              blocking: true,
+              detail: "the stamp certificate names the seller's VAT number",
+            }
+          : {
+              check: "signer",
+              outcome: "failed",
+              blocking: true,
+              detail: "the stamp certificate names a different VAT number than the seller",
+            },
       );
     }
   }
@@ -728,7 +996,12 @@ function readEta(body: string, contentSha256: string): ReceivedEinvoiceReading {
   } catch (err) {
     return refuse("received_einvoice_unreadable", `the JSON could not be read: ${errorText(err)}`);
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value) || (value as EtaObject).kind !== "object") {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    (value as EtaObject).kind !== "object"
+  ) {
     return refuse("received_einvoice_format_unknown", "the JSON is not an object");
   }
   const doc = value as EtaObject;
@@ -736,19 +1009,37 @@ function readEta(body: string, contentSha256: string): ReceivedEinvoiceReading {
   const issuer = etaMember(doc, "issuer");
   const receiver = etaMember(doc, "receiver");
   const linesRaw = etaMember(doc, "invoiceLines");
-  if (typeRaw === null || issuer === undefined || receiver === undefined || !Array.isArray(linesRaw)) {
-    return refuse("received_einvoice_format_unknown", "the JSON is not an ETA document (documentType, issuer, receiver and invoiceLines)");
+  if (
+    typeRaw === null ||
+    issuer === undefined ||
+    receiver === undefined ||
+    !Array.isArray(linesRaw)
+  ) {
+    return refuse(
+      "received_einvoice_format_unknown",
+      "the JSON is not an ETA document (documentType, issuer, receiver and invoiceLines)",
+    );
   }
   const t = typeRaw.toUpperCase();
-  if (t !== "I" && t !== "C" && t !== "D") return refuse("received_einvoice_format_unknown", `ETA document type ${typeRaw} is not an invoice, credit note or debit note`);
-  const documentType: ReceivedEinvoiceDocumentType = t === "C" ? "credit_note" : t === "D" ? "debit_note" : "invoice";
+  if (t !== "I" && t !== "C" && t !== "D")
+    return refuse(
+      "received_einvoice_format_unknown",
+      `ETA document type ${typeRaw} is not an invoice, credit note or debit note`,
+    );
+  const documentType: ReceivedEinvoiceDocumentType =
+    t === "C" ? "credit_note" : t === "D" ? "debit_note" : "invoice";
   const lineList = linesRaw as readonly EtaJson[];
   if (lineList.length > RECEIVED_EINVOICE_LINE_CEILING) {
-    return refuse("received_einvoice_too_many_lines", `the document states ${lineList.length.toString()} lines; at most ${RECEIVED_EINVOICE_LINE_CEILING.toString()} are read`);
+    return refuse(
+      "received_einvoice_too_many_lines",
+      `the document states ${lineList.length.toString()} lines; at most ${RECEIVED_EINVOICE_LINE_CEILING.toString()} are read`,
+    );
   }
   const taxOf = (line: EtaJson, type: string): EtaJson | undefined => {
     const items = etaMember(line, "taxableItems");
-    return Array.isArray(items) ? (items as readonly EtaJson[]).find((x) => etaText(x, "taxType") === type) : undefined;
+    return Array.isArray(items)
+      ? (items as readonly EtaJson[]).find((x) => etaText(x, "taxType") === type)
+      : undefined;
   };
   const lines: ReceivedLine[] = lineList.map((line, index) => {
     const vat = taxOf(line, "T1");
@@ -797,7 +1088,9 @@ function readEta(body: string, contentSha256: string): ReceivedEinvoiceReading {
   };
   const dateTime = etaText(doc, "dateTimeIssued") ?? "";
   const refsRaw = etaMember(doc, "references");
-  const references = Array.isArray(refsRaw) ? (refsRaw as readonly EtaJson[]).filter((r): r is string => typeof r === "string") : [];
+  const references = Array.isArray(refsRaw)
+    ? (refsRaw as readonly EtaJson[]).filter((r): r is string => typeof r === "string")
+    : [];
   const base = {
     format: "eta" as const,
     documentType,
@@ -809,8 +1102,16 @@ function readEta(body: string, contentSha256: string): ReceivedEinvoiceReading {
     dueDate: null,
     // An ETA document states its amounts in EGP whatever the currency sold, so the bill is in EGP.
     currency: "EGP",
-    supplier: { taxId: etaText(issuer, "id"), name: etaText(issuer, "name"), country: etaText(etaMember(issuer, "address"), "country") },
-    buyer: { taxId: etaText(receiver, "id"), name: etaText(receiver, "name"), country: etaText(etaMember(receiver, "address"), "country") },
+    supplier: {
+      taxId: etaText(issuer, "id"),
+      name: etaText(issuer, "name"),
+      country: etaText(etaMember(issuer, "address"), "country"),
+    },
+    buyer: {
+      taxId: etaText(receiver, "id"),
+      name: etaText(receiver, "name"),
+      country: etaText(etaMember(receiver, "address"), "country"),
+    },
     references,
     lines,
     totals,
@@ -819,12 +1120,26 @@ function readEta(body: string, contentSha256: string): ReceivedEinvoiceReading {
   };
   const incomplete = missingFacts(base);
   if (incomplete.length > 0) {
-    return refuse("received_einvoice_incomplete", `the document does not state ${incomplete.join(", ")}`, incomplete);
+    return refuse(
+      "received_einvoice_incomplete",
+      `the document does not state ${incomplete.join(", ")}`,
+      incomplete,
+    );
   }
   const checks: ReceivedEinvoiceCheck[] = [etaTotalsCheck(doc, lineList), lineAmountsCheck(lines)];
   checks.push(...etaSignatureChecks(doc, base.supplier.taxId));
-  checks.push({ check: "invoice_hash", outcome: "not_applicable", blocking: false, detail: "an ETA document is signed whole; there is no separate invoice hash" });
-  checks.push({ check: "qr_code", outcome: "not_applicable", blocking: false, detail: "an ETA document carries no QR code" });
+  checks.push({
+    check: "invoice_hash",
+    outcome: "not_applicable",
+    blocking: false,
+    detail: "an ETA document is signed whole; there is no separate invoice hash",
+  });
+  checks.push({
+    check: "qr_code",
+    outcome: "not_applicable",
+    blocking: false,
+    detail: "an ETA document carries no QR code",
+  });
   return { ok: true, document: { ...base, checks } };
 }
 
@@ -848,16 +1163,25 @@ function etaTotalsCheck(doc: EtaObject, lines: readonly EtaJson[]): ReceivedEinv
       const a = dec(etaText(item, "amount")) ?? ZERO;
       expected = etaText(item, "taxType") === "T4" ? sub(expected, a) : add(expected, a);
     }
-    if (!eq(rescale(expected, 5), rescale(t, 5))) problems.push(`line ${(i + 1).toString()}'s total is ${render(t)} where its net and taxes make ${render(expected)}`);
+    if (!eq(rescale(expected, 5), rescale(t, 5)))
+      problems.push(
+        `line ${(i + 1).toString()}'s total is ${render(t)} where its net and taxes make ${render(expected)}`,
+      );
   }
   const statedNet = dec(etaText(doc, "netAmount"));
   const statedTotal = dec(etaText(doc, "totalAmount"));
   if (statedNet === null) problems.push("netAmount is not stated");
-  else if (!eq(rescale(net, 5), rescale(statedNet, 5))) problems.push(`the lines' net totals sum to ${render(net)} where netAmount is ${render(statedNet)}`);
+  else if (!eq(rescale(net, 5), rescale(statedNet, 5)))
+    problems.push(
+      `the lines' net totals sum to ${render(net)} where netAmount is ${render(statedNet)}`,
+    );
   if (statedTotal === null) problems.push("totalAmount is not stated");
   else {
     const expected = sub(total, dec(etaText(doc, "extraDiscountAmount")) ?? ZERO);
-    if (!eq(rescale(expected, 5), rescale(statedTotal, 5))) problems.push(`totalAmount is ${render(statedTotal)} where the lines' totals less the extra discount make ${render(expected)}`);
+    if (!eq(rescale(expected, 5), rescale(statedTotal, 5)))
+      problems.push(
+        `totalAmount is ${render(statedTotal)} where the lines' totals less the extra discount make ${render(expected)}`,
+      );
   }
   return problems.length === 0
     ? { check: "totals", outcome: "passed", blocking: true, detail: null }
@@ -875,7 +1199,12 @@ function etaSignatureChecks(doc: EtaObject, issuerId: string | null): ReceivedEi
   const sig = etaIssuerSignature(doc);
   if (sig === null) {
     return [
-      { check: "signature", outcome: "absent", blocking: true, detail: "the document carries no issuer signature" },
+      {
+        check: "signature",
+        outcome: "absent",
+        blocking: true,
+        detail: "the document carries no issuer signature",
+      },
       { check: "signer", outcome: "absent", blocking: false, detail: "no signature, so no signer" },
     ];
   }
@@ -884,19 +1213,50 @@ function etaSignatureChecks(doc: EtaObject, issuerId: string | null): ReceivedEi
     canonical = etaCanonical(etaWithout(doc, "signatures"));
   } catch (err) {
     return [
-      { check: "signature", outcome: "failed", blocking: true, detail: `the document's canonical form could not be made: ${errorText(err)}` },
+      {
+        check: "signature",
+        outcome: "failed",
+        blocking: true,
+        detail: `the document's canonical form could not be made: ${errorText(err)}`,
+      },
       { check: "signer", outcome: "not_checked", blocking: false, detail: null },
     ];
   }
   const v = verifyEtaCades(sig, canonical);
   const signature: ReceivedEinvoiceCheck = v.valid
-    ? { check: "signature", outcome: "passed", blocking: true, detail: "the signature verifies under the certificate it carries; the certificate's chain to an Egyptian CA is not checked offline" }
-    : { check: "signature", outcome: "failed", blocking: true, detail: `the signature does not verify (${v.problems.join(", ")})` };
+    ? {
+        check: "signature",
+        outcome: "passed",
+        blocking: true,
+        detail:
+          "the signature verifies under the certificate it carries; the certificate's chain to an Egyptian CA is not checked offline",
+      }
+    : {
+        check: "signature",
+        outcome: "failed",
+        blocking: true,
+        detail: `the signature does not verify (${v.problems.join(", ")})`,
+      };
   const signer: ReceivedEinvoiceCheck =
     v.registrationNumber === null
-      ? { check: "signer", outcome: "not_checked", blocking: false, detail: "the signing certificate names no Egyptian registration number" }
+      ? {
+          check: "signer",
+          outcome: "not_checked",
+          blocking: false,
+          detail: "the signing certificate names no Egyptian registration number",
+        }
       : v.registrationNumber === issuerId
-        ? { check: "signer", outcome: "passed", blocking: false, detail: "the signing certificate names the issuer's registration number" }
-        : { check: "signer", outcome: "failed", blocking: false, detail: `the signing certificate names registration number ${v.registrationNumber}, not the issuer's` };
+        ? {
+            check: "signer",
+            outcome: "passed",
+            blocking: false,
+            detail: "the signing certificate names the issuer's registration number",
+          }
+        : {
+            check: "signer",
+            outcome: "failed",
+            blocking: false,
+            detail: `the signing certificate names registration number ${v.registrationNumber}, not the issuer's`,
+          };
   return [signature, signer];
 }

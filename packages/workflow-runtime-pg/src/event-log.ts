@@ -253,8 +253,9 @@ export class PostgresEventLog implements EventLog {
   private async selectByInstance(instanceId: string): Promise<readonly Row[]> {
     const instanceUuid = await this.resolver.resolve(instanceId);
     if (instanceUuid === null) return [];
-    const result = await readInWorkflowTenant(this.conn, this.ambient, (db) => db.query<Row>(
-      `SELECT e.event_id, e.tenant_id, e.sequence_number, e.kind, e.occurred_at,
+    const result = await readInWorkflowTenant(this.conn, this.ambient, (db) =>
+      db.query<Row>(
+        `SELECT e.event_id, e.tenant_id, e.sequence_number, e.kind, e.occurred_at,
               e.actor_principal_id, e.actor_system_id, e.previous_state, e.new_state,
               e.activity_id, e.signal_id, e.timer_id, e.child_instance_id, e.variable_name,
               e.payload, e.correlation_id, e.causation_event_id,
@@ -262,8 +263,9 @@ export class PostgresEventLog implements EventLog {
          FROM ${SCHEMA}.${TABLE} e
         WHERE e.instance_id = $2
         ORDER BY e.sequence_number ASC`,
-      [instanceId, instanceUuid],
-    ));
+        [instanceId, instanceUuid],
+      ),
+    );
     return result.rows;
   }
 

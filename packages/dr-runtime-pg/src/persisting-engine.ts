@@ -48,10 +48,7 @@ export interface PersistentDrRuntime {
   readonly failoverStore: PostgresDrFailoverStore;
   readonly drillStore: PostgresDrDrillStore;
   readonly readinessStore: PostgresDrReadinessStore;
-  recordFailover(
-    record: FailoverRecord,
-    opts?: PersistCallOptions,
-  ): Promise<FailoverRecord>;
+  recordFailover(record: FailoverRecord, opts?: PersistCallOptions): Promise<FailoverRecord>;
   completeFailover(
     record: FailoverRecord,
     input: CompleteFailoverInput,
@@ -62,10 +59,7 @@ export interface PersistentDrRuntime {
     input: RecordDrillResultInput,
     opts?: PersistCallOptions,
   ): Promise<DrillRecord>;
-  assess(
-    input: DrReadinessInput,
-    opts?: PersistAssessOptions,
-  ): Promise<DrReadinessReport>;
+  assess(input: DrReadinessInput, opts?: PersistAssessOptions): Promise<DrReadinessReport>;
 }
 
 export function buildPersistentDrRuntime(
@@ -93,8 +87,7 @@ export function buildPersistentDrRuntime(
     opts: PersistCallOptions = {},
   ): Promise<FailoverRecord> {
     const spec = tierSpecs[record.tier as DrTier];
-    const verdict =
-      spec !== undefined ? runtime.failoverTierVerdict(record, spec) : undefined;
+    const verdict = spec !== undefined ? runtime.failoverTierVerdict(record, spec) : undefined;
     const row = failoverExecutionRecordFrom(record, {
       tenantId: tenantFor(opts.tenantId),
       recordedAt: opts.recordedAt ?? runtime.clock.nowIso(),
@@ -123,8 +116,7 @@ export function buildPersistentDrRuntime(
   ): Promise<DrillRecord> {
     const executed = runtime.recordDrillResult(record, input);
     const spec = tierSpecs[executed.tier as DrTier];
-    const verdict =
-      spec !== undefined ? runtime.drillTierVerdict(executed, spec) : undefined;
+    const verdict = spec !== undefined ? runtime.drillTierVerdict(executed, spec) : undefined;
     const row = drillExecutionRecordFrom(executed, {
       tenantId: tenantFor(opts.tenantId),
       recordedAt: opts.recordedAt ?? runtime.clock.nowIso(),

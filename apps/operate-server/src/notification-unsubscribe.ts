@@ -14,7 +14,11 @@ import {
 } from "@crossengin/notifications";
 
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
-import type { PreferenceSubject, PreferenceWrite, PreferenceWriteResult } from "./preference-store.js";
+import type {
+  PreferenceSubject,
+  PreferenceWrite,
+  PreferenceWriteResult,
+} from "./preference-store.js";
 
 /*
  * RFC 8058 one-click unsubscribe (ADR-0572).
@@ -82,7 +86,13 @@ export function sealUnsubscribeToken(ring: PepperRing, target: UnsubscribeTarget
   // Canonical JSON of an array (ADR-0346), led by a tag so a later payload shape is a new tag rather
   // than a reinterpretation of this one.
   const plaintext = new TextEncoder().encode(
-    JSON.stringify([PAYLOAD_TAG, target.tenantId.toLowerCase(), target.userId.toLowerCase(), target.category, target.channel]),
+    JSON.stringify([
+      PAYLOAD_TAG,
+      target.tenantId.toLowerCase(),
+      target.userId.toLowerCase(),
+      target.category,
+      target.channel,
+    ]),
   );
   const sealed = Buffer.from(aeadSeal(keyFor(ring.pepper), plaintext, AAD)).toString("base64url");
   return `${ring.version.toString()}.${sealed}`;
@@ -112,9 +122,19 @@ export function openUnsubscribeToken(ring: PepperRing, token: string): Unsubscri
   const [, tenantId, userId, category, channel] = payload as readonly unknown[];
   if (typeof tenantId !== "string" || !UUID_RE.test(tenantId)) return null;
   if (typeof userId !== "string" || !UUID_RE.test(userId)) return null;
-  if (typeof category !== "string" || !(CONTENT_CATEGORIES as readonly string[]).includes(category)) return null;
-  if (typeof channel !== "string" || !(NOTIFICATION_CHANNELS as readonly string[]).includes(channel)) return null;
-  return { tenantId, userId, category: category as ContentCategory, channel: channel as NotificationChannel };
+  if (typeof category !== "string" || !(CONTENT_CATEGORIES as readonly string[]).includes(category))
+    return null;
+  if (
+    typeof channel !== "string" ||
+    !(NOTIFICATION_CHANNELS as readonly string[]).includes(channel)
+  )
+    return null;
+  return {
+    tenantId,
+    userId,
+    category: category as ContentCategory,
+    channel: channel as NotificationChannel,
+  };
 }
 
 /** The absolute link an email's `List-Unsubscribe` names, on the console's origin. */
@@ -148,10 +168,18 @@ export interface UnsubscribeInterceptorContext {
   readonly clock?: () => Date;
 }
 
-function respond(status: number, body: unknown, extra: Readonly<Record<string, string>> = {}): RawHttpResponse {
+function respond(
+  status: number,
+  body: unknown,
+  extra: Readonly<Record<string, string>> = {},
+): RawHttpResponse {
   return {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extra,
+    },
     body: new TextEncoder().encode(JSON.stringify(body)),
   };
 }
@@ -196,15 +224,23 @@ export function buildUnsubscribeInterceptor(
     if (route === null) return null;
     if (raw.method.toUpperCase() !== "POST") {
       // RFC 8058 §3.2: a GET must not unsubscribe, or a link scanner would act for everybody.
-      return respond(405, { error: "method_not_allowed", detail: "an unsubscribe is sent with POST" }, { allow: "POST" });
+      return respond(
+        405,
+        { error: "method_not_allowed", detail: "an unsubscribe is sent with POST" },
+        { allow: "POST" },
+      );
     }
     if (!isOneClickBody(body)) {
-      return respond(400, { error: "invalid_request", detail: `the body must be ${ONE_CLICK_BODY}` });
+      return respond(400, {
+        error: "invalid_request",
+        detail: `the body must be ${ONE_CLICK_BODY}`,
+      });
     }
     if (ctx.ring === null) {
       return respond(503, {
         error: "unsubscribe_unavailable",
-        detail: "this server cannot check unsubscribe links; change your notification settings in the console",
+        detail:
+          "this server cannot check unsubscribe links; change your notification settings in the console",
       });
     }
     const target = route.token === null ? null : openUnsubscribeToken(ctx.ring, route.token);
@@ -231,12 +267,19 @@ export function buildUnsubscribeInterceptor(
       ctx.onError?.(err);
       return respond(503, {
         error: "unsubscribe_unavailable",
-        detail: "your request cannot be taken right now; try again later or change your notification settings in the console",
+        detail:
+          "your request cannot be taken right now; try again later or change your notification settings in the console",
       });
     }
     if (ctx.audit !== undefined) {
       await ctx
-        .audit({ tenantId: target.tenantId, userId: target.userId, category: target.category, channel: target.channel, at })
+        .audit({
+          tenantId: target.tenantId,
+          userId: target.userId,
+          category: target.category,
+          channel: target.channel,
+          at,
+        })
         .catch((err: unknown) => ctx.onError?.(err));
     }
     return respond(200, DONE);

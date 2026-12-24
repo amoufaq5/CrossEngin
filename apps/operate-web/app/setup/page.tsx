@@ -214,7 +214,10 @@ export default function SetupPage() {
     setDesignError(null);
     setJob(null);
     try {
-      const started = await reviseProposal(revising.id, { instruction: instruction.trim(), allowRemovals });
+      const started = await reviseProposal(revising.id, {
+        instruction: instruction.trim(),
+        allowRemovals,
+      });
       setJob(started);
       setJobId(started.id);
     } catch (e) {
@@ -296,16 +299,22 @@ export default function SetupPage() {
       <div className="mx-auto max-w-5xl px-8 py-6">
         <StepIndicator current={step === "describe" ? 1 : step === "review" ? 2 : 3} />
 
-        {step === "describe" && inFlight && (
-          <DesignProgress job={job} onCancel={cancelJob} />
-        )}
+        {step === "describe" && inFlight && <DesignProgress job={job} onCancel={cancelJob} />}
 
         {step === "describe" && !inFlight && revising !== null && (
           <section className="tile mt-6 p-8">
-            <h2 className="text-2xl font-black tracking-tight text-ink">{trn("setup.revise", { name: revising.name })}</h2>
-            <p className="mt-1 max-w-2xl text-sm text-ink-muted">{trn("setup.sayWhatChangeAiRewrites", { v0: revising.status === "active" ? tr("setup.yourLiveSystem") : tr("setup.draft2") })}</p>
+            <h2 className="text-2xl font-black tracking-tight text-ink">
+              {trn("setup.revise", { name: revising.name })}
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+              {trn("setup.sayWhatChangeAiRewrites", {
+                v0: revising.status === "active" ? tr("setup.yourLiveSystem") : tr("setup.draft2"),
+              })}
+            </p>
             <div className="mt-6">
-              <label htmlFor="revision-instruction" className="label">{tr("setup.whatShouldChange")}</label>
+              <label htmlFor="revision-instruction" className="label">
+                {tr("setup.whatShouldChange")}
+              </label>
               <textarea
                 id="revision-instruction"
                 className="field resize-y"
@@ -317,7 +326,8 @@ export default function SetupPage() {
                 disabled={submitting}
               />
               <p className="mt-1 text-end text-xs text-ink-faint">
-                {instruction.length.toLocaleString(uiIntlTag())} / {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
+                {instruction.length.toLocaleString(uiIntlTag())} /{" "}
+                {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
               </p>
             </div>
             <label className="mt-2 flex max-w-2xl items-start gap-2 text-sm text-ink">
@@ -328,7 +338,15 @@ export default function SetupPage() {
                 onChange={(e) => setAllowRemovals(e.target.checked)}
                 disabled={submitting}
               />
-              <span>{trn("setup.changeRemovesRenamesSomething", { span: <span className="text-ink-muted">{tr("setup.leaveUntickedRevisionDropsEntity")}</span> })}</span>
+              <span>
+                {trn("setup.changeRemovesRenamesSomething", {
+                  span: (
+                    <span className="text-ink-muted">
+                      {tr("setup.leaveUntickedRevisionDropsEntity")}
+                    </span>
+                  ),
+                })}
+              </span>
             </label>
 
             {designError !== null && (
@@ -349,15 +367,21 @@ export default function SetupPage() {
                 onClick={() => void revise()}
                 disabled={inFlight || instruction.trim() === ""}
                 className="btn-primary"
-              >{tr("setup.reviseDesign")}</button>
-              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">{tr("common.cancel")}</button>
+              >
+                {tr("setup.reviseDesign")}
+              </button>
+              <button onClick={() => setRevising(null)} disabled={submitting} className="btn-ghost">
+                {tr("common.cancel")}
+              </button>
             </div>
           </section>
         )}
 
         {step === "describe" && !inFlight && revising === null && (
           <section className="tile mt-6 p-8">
-            <h2 className="text-2xl font-black tracking-tight text-ink">{tr("setup.describeYourCompanyAiBuilds")}</h2>
+            <h2 className="text-2xl font-black tracking-tight text-ink">
+              {tr("setup.describeYourCompanyAiBuilds")}
+            </h2>
             {/*
               This paragraph used to read "designs the entities, roles, and workflows, and you
               review everything before anything goes live", and two of those three claims were
@@ -381,11 +405,21 @@ export default function SetupPage() {
               proposal's own `reviewStatus`. Asserting it here would be a promise this bundle
               cannot keep on a deployment that did not pass the flag.
             */}
-            <p className="mt-1 max-w-2xl text-sm text-ink-muted">{tr("setup.explainWhatYourBusinessDoes")}</p>
+            <p className="mt-1 max-w-2xl text-sm text-ink-muted">
+              {tr("setup.explainWhatYourBusinessDoes")}
+            </p>
 
             <div className="mt-6 space-y-5">
               <div className="max-w-md">
-                <label htmlFor="system-name" className="label">{trn("setup.systemName", { span: <span className="font-normal normal-case text-ink-faint">{tr("common.optional2")}</span> })}</label>
+                <label htmlFor="system-name" className="label">
+                  {trn("setup.systemName", {
+                    span: (
+                      <span className="font-normal normal-case text-ink-faint">
+                        {tr("common.optional2")}
+                      </span>
+                    ),
+                  })}
+                </label>
                 <input
                   id="system-name"
                   className="field"
@@ -397,7 +431,9 @@ export default function SetupPage() {
               </div>
 
               <div>
-                <label htmlFor="system-description" className="label">{tr("setup.whatDoesYourCompanyDo")}</label>
+                <label htmlFor="system-description" className="label">
+                  {tr("setup.whatDoesYourCompanyDo")}
+                </label>
                 <textarea
                   id="system-description"
                   className="field resize-y"
@@ -409,7 +445,8 @@ export default function SetupPage() {
                   disabled={submitting}
                 />
                 <p className="mt-1 text-end text-xs text-ink-faint">
-                  {description.length.toLocaleString(uiIntlTag())} / {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
+                  {description.length.toLocaleString(uiIntlTag())} /{" "}
+                  {MAX_DESCRIPTION.toLocaleString(uiIntlTag())}
                 </p>
               </div>
             </div>
@@ -418,7 +455,9 @@ export default function SetupPage() {
               <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
                 <p className="font-semibold">{designError.message}</p>
                 {designError.attempts !== undefined && designError.attempts > 0 && (
-                  <p className="mt-1 text-xs font-medium">{trn("setup.stoppedAfter", { count: designError.attempts })}</p>
+                  <p className="mt-1 text-xs font-medium">
+                    {trn("setup.stoppedAfter", { count: designError.attempts })}
+                  </p>
                 )}
                 {designError.issues.length > 0 && (
                   <ul className="mt-2 list-disc space-y-1 ps-5">
@@ -436,11 +475,20 @@ export default function SetupPage() {
                 <p className="font-semibold">{tr("setup.monthlyAiBudgetExhausted")}</p>
                 <p className="mt-1">
                   {designError.spentUsd !== undefined && designError.limitUsd !== undefined ? (
-                    <>{trn("setup.usedMonthAskYourAdministrator", { span: <span className="font-semibold tabular-nums">
-                        ${designError.spentUsd.toFixed(2)}
-                      </span>, span2: <span className="font-semibold tabular-nums">
-                        ${designError.limitUsd.toFixed(2)}
-                      </span> })}</>
+                    <>
+                      {trn("setup.usedMonthAskYourAdministrator", {
+                        span: (
+                          <span className="font-semibold tabular-nums">
+                            ${designError.spentUsd.toFixed(2)}
+                          </span>
+                        ),
+                        span2: (
+                          <span className="font-semibold tabular-nums">
+                            ${designError.limitUsd.toFixed(2)}
+                          </span>
+                        ),
+                      })}
+                    </>
                   ) : (
                     <>{tr("setup.askYourAdministratorRaiseAi")}</>
                   )}
@@ -451,7 +499,12 @@ export default function SetupPage() {
             {designError?.kind === "ai_unavailable" && (
               <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                 <p className="font-semibold">{tr("common.noAiProviderConfiguredServer")}</p>
-                <p className="mt-1">{trn("setup.askYourAdministratorSetOperate", { code: <code className="font-mono">{tr("setup.anthropicApiKey")}</code>, code2: <code className="font-mono">{tr("setup.openaiApiKey")}</code> })}</p>
+                <p className="mt-1">
+                  {trn("setup.askYourAdministratorSetOperate", {
+                    code: <code className="font-mono">{tr("setup.anthropicApiKey")}</code>,
+                    code2: <code className="font-mono">{tr("setup.openaiApiKey")}</code>,
+                  })}
+                </p>
               </div>
             )}
 
@@ -463,7 +516,9 @@ export default function SetupPage() {
             )}
 
             {designError?.kind === "http" && (
-              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("setup.somethingWentWrong", { message: designError.message })}</div>
+              <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+                {trn("setup.somethingWentWrong", { message: designError.message })}
+              </div>
             )}
 
             <div className="mt-6 flex items-center gap-4">
@@ -471,7 +526,9 @@ export default function SetupPage() {
                 onClick={() => void generate()}
                 disabled={inFlight || description.trim() === ""}
                 className="btn-primary"
-              >{tr("setup.generateSystem")}</button>
+              >
+                {tr("setup.generateSystem")}
+              </button>
               <span className="text-sm text-ink-faint">{tr("setup.usuallyTakes3060Seconds")}</span>
             </div>
           </section>
@@ -481,14 +538,20 @@ export default function SetupPage() {
           <section className="mt-6">
             <div className="card p-6">
               <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-xl font-extrabold tracking-tight text-ink">{result.proposal.name}</h2>
+                <h2 className="text-xl font-extrabold tracking-tight text-ink">
+                  {result.proposal.name}
+                </h2>
                 <span className="chip">{tr("setup.draft")}</span>
                 {result.proposal.providerLabel && (
-                  <span className="chip">{trn("setup.via", { providerLabel: result.proposal.providerLabel })}</span>
+                  <span className="chip">
+                    {trn("setup.via", { providerLabel: result.proposal.providerLabel })}
+                  </span>
                 )}
                 <span className="chip font-mono">#{result.proposal.manifestHash.slice(0, 12)}</span>
               </div>
-              <p className="mt-1 text-sm text-ink-muted">{tr("setup.reviewWhatAiDesignedNothing")}</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                {tr("setup.reviewWhatAiDesignedNothing")}
+              </p>
               {result.revision !== undefined && (
                 <div className="mt-3">
                   <RevisionNotice revision={result.revision} />
@@ -508,9 +571,7 @@ export default function SetupPage() {
                     <div className="text-sm font-bold text-ink">{e.label}</div>
                     <div className="font-mono text-xs text-ink-faint">{e.name}</div>
                     <div className="mt-2">
-                      <span className="chip">
-                        {tr("common.nFields", { count: e.fieldCount })}
-                      </span>
+                      <span className="chip">{tr("common.nFields", { count: e.fieldCount })}</span>
                     </div>
                   </div>
                 ))}
@@ -522,7 +583,9 @@ export default function SetupPage() {
               {result.diff !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">
                   <div className="label">{tr("common.changesActivation")}</div>
-                  <p className="mb-3 text-sm text-ink-muted">{tr("setup.whatActivatingSystemWillDo")}</p>
+                  <p className="mb-3 text-sm text-ink-muted">
+                    {tr("setup.whatActivatingSystemWillDo")}
+                  </p>
                   <DiffView diff={result.diff} />
                 </div>
               )}
@@ -530,7 +593,9 @@ export default function SetupPage() {
               {result.schema !== undefined && (
                 <div className="mt-6 border-t border-line pt-5">
                   <div className="label">{tr("common.designedSchema")}</div>
-                  <p className="mb-3 text-sm text-ink-muted">{tr("setup.exactlyWhatActivatingSystemWill")}</p>
+                  <p className="mb-3 text-sm text-ink-muted">
+                    {tr("setup.exactlyWhatActivatingSystemWill")}
+                  </p>
                   {/* Keyed by proposal: collapse state must not leak between designs. */}
                   <SchemaView key={result.proposal.id} schema={result.schema} />
                 </div>
@@ -543,10 +608,16 @@ export default function SetupPage() {
               )}
 
               <div className="mt-6 flex gap-3">
-                <button onClick={() => void activate()} disabled={activating} className="btn-primary">
+                <button
+                  onClick={() => void activate()}
+                  disabled={activating}
+                  className="btn-primary"
+                >
                   {activating ? tr("common.activating") : tr("setup.activateSystem")}
                 </button>
-                <button onClick={startOver} disabled={activating} className="btn-ghost">{tr("setup.startOver")}</button>
+                <button onClick={startOver} disabled={activating} className="btn-ghost">
+                  {tr("setup.startOver")}
+                </button>
               </div>
             </div>
           </section>
@@ -557,21 +628,35 @@ export default function SetupPage() {
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-brand-50 text-2xl">
               ✓
             </div>
-            <h2 className="mt-4 text-2xl font-black tracking-tight text-ink">{tr("setup.yourSystemLive")}</h2>
-            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">{trn("setup.nowActiveItsSchemaServed", { span: <span className="font-semibold text-ink">{result.proposal.name}</span> })}</p>
+            <h2 className="mt-4 text-2xl font-black tracking-tight text-ink">
+              {tr("setup.yourSystemLive")}
+            </h2>
+            <p className="mx-auto mt-2 max-w-lg text-sm text-ink-muted">
+              {trn("setup.nowActiveItsSchemaServed", {
+                span: <span className="font-semibold text-ink">{result.proposal.name}</span>,
+              })}
+            </p>
             <div className="mt-6 flex justify-center gap-3">
               {/* Full page navigation on purpose: the schema module cache has no
                   invalidate export, so a hard load refetches the new schema. */}
-              <a href="/" className="btn-primary">{tr("setup.openDashboard")}</a>
-              <button onClick={startOver} className="btn-ghost">{tr("setup.designAnotherSystem")}</button>
+              <a href="/" className="btn-primary">
+                {tr("setup.openDashboard")}
+              </a>
+              <button onClick={startOver} className="btn-ghost">
+                {tr("setup.designAnotherSystem")}
+              </button>
             </div>
           </section>
         )}
 
         {digests.length > 0 && (
           <section className="mt-10">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.summaries")}</h3>
-            <p className="mt-1 text-sm text-ink-muted">{tr("setup.noticesGroupedIntoOneMessage")}</p>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+              {tr("setup.summaries")}
+            </h3>
+            <p className="mt-1 text-sm text-ink-muted">
+              {tr("setup.noticesGroupedIntoOneMessage")}
+            </p>
             <div className="card mt-3 divide-y divide-line">
               {digests.map((n) => (
                 <DigestRow key={n.dispatchId} notification={n} />
@@ -582,14 +667,20 @@ export default function SetupPage() {
 
         {(decisionsBusy || decisionsError !== null || decisions.length > 0) && (
           <section className="mt-10">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.reviewDecisions")}</h3>
-            <p className="mt-1 text-sm text-ink-muted">{tr("setup.whatPlatformReviewersDecidedAbout")}</p>
+            <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+              {tr("setup.reviewDecisions")}
+            </h3>
+            <p className="mt-1 text-sm text-ink-muted">
+              {tr("setup.whatPlatformReviewersDecidedAbout")}
+            </p>
 
             {decisionsBusy && decisions.length === 0 && decisionsError === null && (
               <p className="mt-3 text-sm text-ink-faint">{tr("setup.loadingDecisions")}</p>
             )}
             {decisionsError !== null && decisions.length === 0 && (
-              <p className="mt-3 text-sm text-ink-faint">{trn("setup.couldNotLoadReviewDecisions", { decisionsError })}</p>
+              <p className="mt-3 text-sm text-ink-faint">
+                {trn("setup.couldNotLoadReviewDecisions", { decisionsError })}
+              </p>
             )}
 
             {decisions.length > 0 && (
@@ -598,9 +689,7 @@ export default function SetupPage() {
                   <DecisionRow
                     key={n.dispatchId}
                     notification={n}
-                    activatable={
-                      n.correlationId !== null && activatableIds.has(n.correlationId)
-                    }
+                    activatable={n.correlationId !== null && activatableIds.has(n.correlationId)}
                   />
                 ))}
               </div>
@@ -609,7 +698,9 @@ export default function SetupPage() {
         )}
 
         <section className="mt-10" id={PROPOSALS_ANCHOR}>
-          <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">{tr("setup.previousProposals")}</h3>
+          <h3 className="text-sm font-bold uppercase tracking-wide text-ink-muted">
+            {tr("setup.previousProposals")}
+          </h3>
 
           {rowError && (
             <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -617,7 +708,9 @@ export default function SetupPage() {
             </div>
           )}
           {listError && (
-            <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("setup.couldNotLoadProposals", { listError })}</div>
+            <div className="mt-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+              {trn("setup.couldNotLoadProposals", { listError })}
+            </div>
           )}
 
           <div className="card mt-3 overflow-hidden">
@@ -634,19 +727,25 @@ export default function SetupPage() {
               <tbody>
                 {listBusy && proposals.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                    <td colSpan={5} className="py-8 text-center text-ink-faint">
+                      {tr("common.loading")}
+                    </td>
                   </tr>
                 )}
                 {!listBusy && proposals.length === 0 && listError === null && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-ink-faint">{tr("setup.noProposalsYetDescribeYour")}</td>
+                    <td colSpan={5} className="py-8 text-center text-ink-faint">
+                      {tr("setup.noProposalsYetDescribeYour")}
+                    </td>
                   </tr>
                 )}
                 {proposals.map((p) => (
                   <tr key={p.id}>
                     <td>
                       <span className="font-semibold text-ink">{p.name}</span>
-                      {typeof p.revisesId === "string" && <span className="chip ms-2">{tr("setup.revision")}</span>}
+                      {typeof p.revisesId === "string" && (
+                        <span className="chip ms-2">{tr("setup.revision")}</span>
+                      )}
                       {p.description.trim() !== "" && (
                         <span className="mt-0.5 block max-w-md truncate text-xs text-ink-faint">
                           {p.description}
@@ -657,7 +756,9 @@ export default function SetupPage() {
                       <StatusChip status={p.status} />
                     </td>
                     <td className="text-ink-muted">{p.providerLabel ?? "—"}</td>
-                    <td className="text-ink-muted">{new Date(p.createdAt).toLocaleString(uiIntlTag())}</td>
+                    <td className="text-ink-muted">
+                      {new Date(p.createdAt).toLocaleString(uiIntlTag())}
+                    </td>
                     <td className="text-end">
                       <div className="flex justify-end gap-2">
                         {(p.status === "draft" || p.status === "archived") && (
@@ -674,7 +775,9 @@ export default function SetupPage() {
                             onClick={() => startRevise(p)}
                             disabled={rowBusy !== null || inFlight}
                             className="text-sm font-medium text-brand-600 hover:text-brand-700 disabled:opacity-50"
-                          >{tr("setup.revise2")}</button>
+                          >
+                            {tr("setup.revise2")}
+                          </button>
                         )}
                         {(p.status === "draft" || p.status === "active") && (
                           <button
@@ -766,9 +869,13 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {job !== null && job.attempt >= 1 && (
-            <span className="chip">{trn("setup.attempt", { attempt: job.attempt, maxAttempts: job.maxAttempts })}</span>
+            <span className="chip">
+              {trn("setup.attempt", { attempt: job.attempt, maxAttempts: job.maxAttempts })}
+            </span>
           )}
-          {job?.providerLabel && <span className="chip">{trn("setup.via", { providerLabel: job.providerLabel })}</span>}
+          {job?.providerLabel && (
+            <span className="chip">{trn("setup.via", { providerLabel: job.providerLabel })}</span>
+          )}
         </div>
       </div>
 
@@ -796,7 +903,9 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
         <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-sm font-bold tabular-nums text-ink">
             {chars.toLocaleString(uiIntlTag())}{" "}
-            <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("setup.charactersGenerated")}</span>
+            <span className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+              {tr("setup.charactersGenerated")}
+            </span>
           </span>
           <span className="text-xs text-ink-faint">{tr("setup.usuallyTakes3060Seconds2")}</span>
         </div>
@@ -804,7 +913,9 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
 
       {showIssues && (
         <div className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-          <p className="text-sm font-semibold text-amber-900">{trn("setup.fixingValidation", { count: issues.length })}</p>
+          <p className="text-sm font-semibold text-amber-900">
+            {trn("setup.fixingValidation", { count: issues.length })}
+          </p>
           <ul className="mt-2 space-y-1">
             {issues.slice(0, 3).map((issue, i) => (
               <li key={i} className="flex gap-2 text-xs text-amber-800">
@@ -816,20 +927,30 @@ function DesignProgress({ job, onCancel }: { job: DesignJob | null; onCancel: ()
             ))}
           </ul>
           {issues.length > 3 && (
-            <p className="mt-1.5 text-xs font-medium text-amber-700">{trn("setup.moreBeingCorrected", { v0: issues.length - 3 })}</p>
+            <p className="mt-1.5 text-xs font-medium text-amber-700">
+              {trn("setup.moreBeingCorrected", { v0: issues.length - 3 })}
+            </p>
           )}
         </div>
       )}
 
       <div className="mt-6 flex items-center gap-4">
-        <button onClick={onCancel} className="btn-ghost">{tr("common.cancel")}</button>
-        <span className="text-xs text-ink-faint">{tr("setup.cancellingStopsWatchingHereDesign")}</span>
+        <button onClick={onCancel} className="btn-ghost">
+          {tr("common.cancel")}
+        </button>
+        <span className="text-xs text-ink-faint">
+          {tr("setup.cancellingStopsWatchingHereDesign")}
+        </span>
       </div>
     </section>
   );
 }
 
-const STEPS: ReadonlyArray<string> = [tr("setup.describe"), tr("common.review"), tr("setup.goLive")];
+const STEPS: ReadonlyArray<string> = [
+  tr("setup.describe"),
+  tr("common.review"),
+  tr("setup.goLive"),
+];
 
 function StepIndicator({ current }: { current: 1 | 2 | 3 }) {
   return (
@@ -871,11 +992,15 @@ function Stat({ label, value, accent }: { label: string; value: number; accent?:
 function DecisionChip({ decision }: { decision: ReviewDecision }) {
   if (decision === "approved") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200">{trn("setup.approved", { span: <span aria-hidden>✓</span> })}</span>
+      <span className="inline-flex items-center gap-1 rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700 ring-1 ring-brand-200">
+        {trn("setup.approved", { span: <span aria-hidden>✓</span> })}
+      </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-semibold text-ink-muted ring-1 ring-line">{trn("setup.rejected", { span: <span aria-hidden>✕</span> })}</span>
+    <span className="inline-flex items-center gap-1 rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-semibold text-ink-muted ring-1 ring-line">
+      {trn("setup.rejected", { span: <span aria-hidden>✕</span> })}
+    </span>
   );
 }
 
@@ -888,7 +1013,9 @@ function DigestRow({ notification }: { notification: TenantNotification }) {
   return (
     <div className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{trn("setup.grouped", { itemCount: digest.itemCount })}</span>
+        <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-muted">
+          {trn("setup.grouped", { itemCount: digest.itemCount })}
+        </span>
         <span className="font-semibold text-ink">{digest.title}</span>
         <span className="ms-auto text-xs tabular-nums text-ink-faint">{label}</span>
       </div>
@@ -945,7 +1072,9 @@ function DecisionRow({
         <a
           href={`#${PROPOSALS_ANCHOR}`}
           className="mt-2 inline-block text-sm font-medium text-brand-600 hover:text-brand-700"
-        >{tr("setup.readyActivateFindUnderPrevious")}</a>
+        >
+          {tr("setup.readyActivateFindUnderPrevious")}
+        </a>
       )}
     </div>
   );
@@ -954,12 +1083,16 @@ function DecisionRow({
 function StatusChip({ status }: { status: ProposalStatus }) {
   if (status === "active") {
     return (
-      <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">{tr("common.active")}</span>
+      <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-semibold text-brand-700">
+        {tr("common.active")}
+      </span>
     );
   }
   if (status === "archived") {
     return (
-      <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-faint">{tr("setup.archived")}</span>
+      <span className="inline-flex items-center rounded-md bg-surface-soft px-2 py-0.5 text-[11px] font-semibold text-ink-faint">
+        {tr("setup.archived")}
+      </span>
     );
   }
   return <span className="chip">{tr("setup.draft")}</span>;

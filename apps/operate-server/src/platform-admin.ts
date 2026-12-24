@@ -3,7 +3,10 @@ import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gat
 import type { PgConnection } from "@crossengin/kernel-pg";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { actionRequiresFourEyes, type LifecycleAction } from "@crossengin/tenant-lifecycle";
-import { lifecycleEventFor, type PostgresLifecycleEventStore } from "@crossengin/tenant-lifecycle-pg";
+import {
+  lifecycleEventFor,
+  type PostgresLifecycleEventStore,
+} from "@crossengin/tenant-lifecycle-pg";
 import { z } from "zod";
 
 import {
@@ -56,10 +59,7 @@ export type TenantStatusCounts = Readonly<Record<TenantStatus, number>> & {
 
 /** Zero for every declared status, so a status with no rows reads as 0 rather than as absent. */
 function emptyTenantStatusCounts(): Record<TenantStatus, number> {
-  return Object.fromEntries(TENANT_STATUSES.map((s) => [s, 0])) as Record<
-    TenantStatus,
-    number
-  >;
+  return Object.fromEntries(TENANT_STATUSES.map((s) => [s, 0])) as Record<TenantStatus, number>;
 }
 
 export interface PostgresTenantStoreOptions {
@@ -296,7 +296,10 @@ export class PostgresTenantStore {
             " TENANT_STATUSES member — the column's CHECK is wider than the contract",
         );
       }
-      const transition: TenantTransition = { tenant: this.rowToTenant(row), previousStatus: previousStatus as TenantStatus };
+      const transition: TenantTransition = {
+        tenant: this.rowToTenant(row),
+        previousStatus: previousStatus as TenantStatus,
+      };
       // In the transition's own transaction (ADR-0574): an outbound `tenant.suspended` or
       // `tenant.updated` commits with the status it reports, and a failure to queue it rolls the
       // status back rather than leaving a change a subscriber is owed and nothing remembers.
@@ -343,13 +346,15 @@ export class PostgresTenantStore {
  * so `lifecycleEventFor` would refuse every such transition. A test pins the implication rather than
  * the entry, so adding one fails with the reason rather than at the first click.
  */
-export const CONSOLE_ACTION: Readonly<Record<TenantStatus, LifecycleAction | null>> = Object.freeze({
-  active: "activate",
-  suspended: "suspend",
-  archived: "archive",
-  pending_deletion: null,
-  deleted: null,
-});
+export const CONSOLE_ACTION: Readonly<Record<TenantStatus, LifecycleAction | null>> = Object.freeze(
+  {
+    active: "activate",
+    suspended: "suspend",
+    archived: "archive",
+    pending_deletion: null,
+    deleted: null,
+  },
+);
 
 /** The console actions that need no approver under `platform_admin` — i.e. all of them, asserted. */
 export function consoleActionsNeedNoApprover(): readonly LifecycleAction[] {
@@ -368,9 +373,7 @@ export function consoleActionsNeedNoApprover(): readonly LifecycleAction[] {
  * configured, because an API whose accepted shape depends on deployment wiring is worse than one
  * that asks for one more field.
  */
-export const TransitionTenantBodySchema = z
-  .object({ reason: z.string().min(1).max(500) })
-  .strict();
+export const TransitionTenantBodySchema = z.object({ reason: z.string().min(1).max(500) }).strict();
 
 export interface PlatformAdminContext {
   readonly store: PostgresTenantStore;
@@ -448,7 +451,10 @@ function hasRole(ctx: PlatformAdminContext, principal: ResolvedPrincipal | null)
 }
 
 /** 401 when unauthenticated, 403 when the caller lacks a platform-admin role, else null (allowed). */
-function guard(ctx: PlatformAdminContext, principal: ResolvedPrincipal | null): HandlerOutput | null {
+function guard(
+  ctx: PlatformAdminContext,
+  principal: ResolvedPrincipal | null,
+): HandlerOutput | null {
   if (principal === null) return json(401, { error: "authentication_required" });
   if (!hasRole(ctx, principal)) {
     return json(403, { error: "forbidden", detail: "insufficient role" });
@@ -462,7 +468,8 @@ function firstQueryValue(value: string | readonly string[] | undefined): string 
 }
 
 function readListQuery(input: Parameters<Handler>[0]): TenantListQuery {
-  const query = (input.request as { query?: Record<string, string | string[]> } | undefined)?.query ?? {};
+  const query =
+    (input.request as { query?: Record<string, string | string[]> } | undefined)?.query ?? {};
   const statusRaw = firstQueryValue(query["status"]);
   const status =
     statusRaw !== undefined && (TENANT_STATUSES as readonly string[]).includes(statusRaw)
@@ -502,7 +509,8 @@ function buildCreateHandler(ctx: PlatformAdminContext): Handler {
     const denial = guard(ctx, principal);
     if (denial !== null) return denial;
     const parsed = CreateTenantInputSchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     if (principal === null) return json(401, { error: "authentication_required" });
     const actor = principal.principalId;
     const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
@@ -536,7 +544,8 @@ function buildGetHandler(ctx: PlatformAdminContext): Handler {
     const denial = guard(ctx, principal);
     if (denial !== null) return denial;
     const tenant = await ctx.store.getById(params["id"] ?? "");
-    if (tenant === null) return json(404, { error: "tenant_not_found", detail: params["id"] ?? "" });
+    if (tenant === null)
+      return json(404, { error: "tenant_not_found", detail: params["id"] ?? "" });
     return json(200, { tenant });
   };
 }
@@ -672,7 +681,12 @@ export function buildPlatformAdminRoutes(ctx: PlatformAdminContext): readonly Ex
     v("platform.tenants.list", "GET", ["v1", "platform", "tenants"], buildListHandler(ctx)),
     v("platform.tenants.create", "POST", ["v1", "platform", "tenants"], buildCreateHandler(ctx)),
     v("platform.stats", "GET", ["v1", "platform", "stats"], buildStatsHandler(ctx)),
-    v("platform.tenants.get", "GET", ["v1", "platform", "tenants", { param: "id" }], buildGetHandler(ctx)),
+    v(
+      "platform.tenants.get",
+      "GET",
+      ["v1", "platform", "tenants", { param: "id" }],
+      buildGetHandler(ctx),
+    ),
     v(
       "platform.tenants.suspend",
       "POST",
@@ -700,7 +714,9 @@ function route(
   segments: ReadonlyArray<string | { param: string }>,
 ): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,

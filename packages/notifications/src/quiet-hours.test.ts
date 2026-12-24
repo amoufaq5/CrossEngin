@@ -15,9 +15,7 @@ import type { QuietHoursConfig } from "./throttling.js";
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
 
-const tenantConfig = (
-  overrides: Partial<QuietHoursConfig> = {},
-): QuietHoursConfig => ({
+const tenantConfig = (overrides: Partial<QuietHoursConfig> = {}): QuietHoursConfig => ({
   startTime: "22:00",
   endTime: "07:00",
   timezone: "America/Los_Angeles",
@@ -26,9 +24,7 @@ const tenantConfig = (
   ...overrides,
 });
 
-const userPref = (
-  overrides: Partial<UserQuietHoursPreference> = {},
-): UserQuietHoursPreference => ({
+const userPref = (overrides: Partial<UserQuietHoursPreference> = {}): UserQuietHoursPreference => ({
   tenantId: TENANT,
   userId: USER,
   enabled: true,
@@ -126,25 +122,21 @@ describe("UserQuietHoursPreferenceSchema", () => {
     ).not.toThrow();
   });
   it("rejects half a window", () => {
-    expect(() =>
-      UserQuietHoursPreferenceSchema.parse(userPref({ startTime: "23:00" })),
-    ).toThrow(/both be set or both be null/);
-    expect(() =>
-      UserQuietHoursPreferenceSchema.parse(userPref({ endTime: "07:00" })),
-    ).toThrow(/both be set or both be null/);
+    expect(() => UserQuietHoursPreferenceSchema.parse(userPref({ startTime: "23:00" }))).toThrow(
+      /both be set or both be null/,
+    );
+    expect(() => UserQuietHoursPreferenceSchema.parse(userPref({ endTime: "07:00" }))).toThrow(
+      /both be set or both be null/,
+    );
   });
   it("rejects a degenerate window", () => {
     expect(() =>
-      UserQuietHoursPreferenceSchema.parse(
-        userPref({ startTime: "22:00", endTime: "22:00" }),
-      ),
+      UserQuietHoursPreferenceSchema.parse(userPref({ startTime: "22:00", endTime: "22:00" })),
     ).toThrow(/must differ/);
   });
   it("rejects a malformed time", () => {
     expect(() =>
-      UserQuietHoursPreferenceSchema.parse(
-        userPref({ startTime: "25:00", endTime: "07:00" }),
-      ),
+      UserQuietHoursPreferenceSchema.parse(userPref({ startTime: "25:00", endTime: "07:00" })),
     ).toThrow();
   });
   it("rejects an unknown time zone", () => {
@@ -154,9 +146,7 @@ describe("UserQuietHoursPreferenceSchema", () => {
   });
   it("rejects marketing in the user's bypass list, as for the tenant", () => {
     expect(() =>
-      UserQuietHoursPreferenceSchema.parse(
-        userPref({ bypassCategories: ["marketing"] }),
-      ),
+      UserQuietHoursPreferenceSchema.parse(userPref({ bypassCategories: ["marketing"] })),
     ).toThrow(/marketing cannot bypass quiet hours/);
   });
   it("accepts an empty bypass list, which is not the same as inheriting", () => {
@@ -170,9 +160,7 @@ describe("UserQuietHoursPreferenceSchema", () => {
     ).toThrow();
   });
   it("rejects a non-uuid user", () => {
-    expect(() =>
-      UserQuietHoursPreferenceSchema.parse(userPref({ userId: "me" })),
-    ).toThrow();
+    expect(() => UserQuietHoursPreferenceSchema.parse(userPref({ userId: "me" }))).toThrow();
   });
 });
 

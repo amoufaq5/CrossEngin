@@ -1,13 +1,5 @@
-import {
-  isSensitiveDataClass,
-  type DataClassification,
-} from "@crossengin/types/meta-schema";
-import {
-  ABAC_OUTCOME_ALLOWS,
-  dischargeAbac,
-  dischargeAbacBatch,
-  isAbacDeferred,
-} from "./abac.js";
+import { isSensitiveDataClass, type DataClassification } from "@crossengin/types/meta-schema";
+import { ABAC_OUTCOME_ALLOWS, dischargeAbac, dischargeAbacBatch, isAbacDeferred } from "./abac.js";
 import type { AbacBatchRequest, AbacEnforcement, AbacEvaluationInput } from "./abac.js";
 import { resolveEffectiveRoles } from "./roles.js";
 import { fieldWriteGrant } from "./types.js";
@@ -163,9 +155,7 @@ function privilegedForClass(
 }
 
 function defaultRedacts(policy: SensitiveFieldPolicy, c: DataClassification): boolean {
-  return policy.redactByDefault !== undefined
-    ? policy.redactByDefault(c)
-    : isSensitiveDataClass(c);
+  return policy.redactByDefault !== undefined ? policy.redactByDefault(c) : isSensitiveDataClass(c);
 }
 
 /**
@@ -410,13 +400,7 @@ export function validateClassifiedWriteMask(
       if (!rule.roles.some((r) => effective.has(r))) {
         return { ok: false, rejectedField: field.name };
       }
-      const discharge = dischargeFieldObligation(
-        rule.abac,
-        principal,
-        writeOp,
-        field.name,
-        abac,
-      );
+      const discharge = dischargeFieldObligation(rule.abac, principal, writeOp, field.name, abac);
       if (discharge !== null && !obligationAdmits(discharge)) {
         return { ok: false, rejectedField: field.name, abac: discharge };
       }

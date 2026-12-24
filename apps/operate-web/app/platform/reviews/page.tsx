@@ -139,8 +139,12 @@ export default function DesignReviewsPage() {
       const review = await (decision === "approve"
         ? approveReview(id, notes)
         : rejectReview(id, notes));
-      setDetail((prev) => (prev === null ? prev : { ...prev, review: { ...prev.review, ...review } }));
-      setNotice(`${decision === "approve" ? tr("platformReviews.approved") : tr("platformReviews.rejected")} “${review.name}”.`);
+      setDetail((prev) =>
+        prev === null ? prev : { ...prev, review: { ...prev.review, ...review } },
+      );
+      setNotice(
+        `${decision === "approve" ? tr("platformReviews.approved") : tr("platformReviews.rejected")} “${review.name}”.`,
+      );
       setNotes("");
       load();
       refreshStats();
@@ -163,10 +167,17 @@ export default function DesignReviewsPage() {
 
   return (
     <>
-      <Topbar title={tr("common.designReviews")} subtitle={tr("platformReviews.aiGeneratedSystemsAwaitingPlatform")} />
+      <Topbar
+        title={tr("common.designReviews")}
+        subtitle={tr("platformReviews.aiGeneratedSystemsAwaitingPlatform")}
+      />
       <div className="px-8 py-6">
         <section className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <Stat label={tr("platformReviews.pending")} value={counts ? counts.pending : null} accent={(counts?.pending ?? 0) > 0} />
+          <Stat
+            label={tr("platformReviews.pending")}
+            value={counts ? counts.pending : null}
+            accent={(counts?.pending ?? 0) > 0}
+          />
           <Stat label={tr("platformReviews.approved")} value={counts ? counts.approved : null} />
           <Stat label={tr("platformReviews.rejected")} value={counts ? counts.rejected : null} />
           <Stat label={tr("platformReviews.total")} value={counts ? counts.total : null} />
@@ -211,7 +222,9 @@ export default function DesignReviewsPage() {
                   setTenantId("");
                 }}
                 className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-              >{tr("common.clear")}</button>
+              >
+                {tr("common.clear")}
+              </button>
             )}
           </form>
 
@@ -221,10 +234,14 @@ export default function DesignReviewsPage() {
               refreshStats();
             }}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >{tr("common.refresh")}</button>
+          >
+            {tr("common.refresh")}
+          </button>
 
           {highCount > 0 && (
-            <span className="ms-auto inline-flex items-center gap-2 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white shadow-tile">{trn("platformReviews.highRiskView", { count: highCount })}</span>
+            <span className="ms-auto inline-flex items-center gap-2 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white shadow-tile">
+              {trn("platformReviews.highRiskView", { count: highCount })}
+            </span>
           )}
         </div>
 
@@ -234,7 +251,9 @@ export default function DesignReviewsPage() {
           </div>
         )}
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("platformReviews.couldNotLoadDesignReviews", { error })}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {trn("platformReviews.couldNotLoadDesignReviews", { error })}
+          </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -253,12 +272,16 @@ export default function DesignReviewsPage() {
             <tbody>
               {busy && items.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                  <td colSpan={7} className="py-8 text-center text-ink-faint">
+                    {tr("common.loading")}
+                  </td>
                 </tr>
               )}
               {!busy && items.length === 0 && !error && (
                 <tr>
-                  <td colSpan={7} className="py-8 text-center text-ink-faint">{tr("platformReviews.nothingAwaitingReview")}</td>
+                  <td colSpan={7} className="py-8 text-center text-ink-faint">
+                    {tr("platformReviews.nothingAwaitingReview")}
+                  </td>
                 </tr>
               )}
               {items.map((r) => {
@@ -267,7 +290,11 @@ export default function DesignReviewsPage() {
                 return (
                   <Fragment key={r.id}>
                     <tr>
-                      <td className={high ? "border-s-4 border-s-brand" : "border-s-4 border-s-transparent"}>
+                      <td
+                        className={
+                          high ? "border-s-4 border-s-brand" : "border-s-4 border-s-transparent"
+                        }
+                      >
                         <div className="max-w-[24rem]">
                           <div className="truncate font-semibold text-ink" title={r.name}>
                             {r.name}
@@ -289,7 +316,9 @@ export default function DesignReviewsPage() {
                         <RiskChip level={r.risk.level} findings={r.risk.findings.length} />
                       </td>
                       <td className="text-ink-muted">{r.providerLabel ?? "—"}</td>
-                      <td className="whitespace-nowrap text-ink-muted">{formatWhen(r.createdAt)}</td>
+                      <td className="whitespace-nowrap text-ink-muted">
+                        {formatWhen(r.createdAt)}
+                      </td>
                       <td>
                         <Badge value={r.reviewStatus} />
                       </td>
@@ -305,9 +334,13 @@ export default function DesignReviewsPage() {
                     {open && (
                       <tr>
                         <td colSpan={7}>
-                          <div className={`-mx-3 -my-2 bg-white px-6 py-5 ${high ? "border-s-4 border-s-brand" : ""}`}>
+                          <div
+                            className={`-mx-3 -my-2 bg-white px-6 py-5 ${high ? "border-s-4 border-s-brand" : ""}`}
+                          >
                             {detailBusy && detail === null && (
-                              <p className="text-sm text-ink-muted">{tr("platformReviews.loadingRiskReport")}</p>
+                              <p className="text-sm text-ink-muted">
+                                {tr("platformReviews.loadingRiskReport")}
+                              </p>
                             )}
                             {detailError && (
                               <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
@@ -340,7 +373,12 @@ export default function DesignReviewsPage() {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">{trn("common.shown", { length: items.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+          <p className="text-xs text-ink-faint">
+            {trn("common.shown", {
+              length: items.length,
+              v0: nextCursor !== null ? tr("common.moreAvailable") : "",
+            })}
+          </p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}
@@ -400,7 +438,9 @@ function DetailPanel({
       <div>
         <div className="label">{tr("platformReviews.findings")}</div>
         {risk.findings.length === 0 ? (
-          <p className="text-sm text-ink-muted">{tr("platformReviews.automatedCheckRaisedNoFindings")}</p>
+          <p className="text-sm text-ink-muted">
+            {tr("platformReviews.automatedCheckRaisedNoFindings")}
+          </p>
         ) : (
           <ul className="divide-y divide-line rounded-xl border border-line">
             {risk.findings.map((f, i) => (
@@ -415,7 +455,11 @@ function DetailPanel({
         <CountPill label={tr("common.fields")} value={risk.counts.fields} />
         <CountPill label={tr("common.roles")} value={risk.counts.roles} />
         <CountPill label={tr("common.relations")} value={risk.counts.relations} />
-        <CountPill label={tr("common.sensitiveFields")} value={risk.counts.sensitiveFields} accent={risk.counts.sensitiveFields > 0} />
+        <CountPill
+          label={tr("common.sensitiveFields")}
+          value={risk.counts.sensitiveFields}
+          accent={risk.counts.sensitiveFields > 0}
+        />
       </div>
 
       {revision !== undefined && (
@@ -428,7 +472,11 @@ function DetailPanel({
       {detail.changeSummary !== undefined && (
         <div>
           <div className="label">{tr("common.plainLanguage")}</div>
-          <DesignSummaryPanel summary={detail.changeSummary} audience="reviewer" proposalId={review.id} />
+          <DesignSummaryPanel
+            summary={detail.changeSummary}
+            audience="reviewer"
+            proposalId={review.id}
+          />
         </div>
       )}
 
@@ -439,7 +487,9 @@ function DetailPanel({
       {diff !== undefined && (
         <div>
           <div className="label">{tr("common.changesActivation")}</div>
-          <p className="mb-3 text-sm text-ink-muted">{tr("platformReviews.whatApprovingProposalWillDo")}</p>
+          <p className="mb-3 text-sm text-ink-muted">
+            {tr("platformReviews.whatApprovingProposalWillDo")}
+          </p>
           <DiffView diff={diff} />
         </div>
       )}
@@ -456,16 +506,29 @@ function DetailPanel({
         <div className="rounded-xl border border-line bg-surface-soft px-4 py-3 text-sm">
           <div className="flex flex-wrap items-center gap-2">
             <Badge value={review.reviewStatus} />
-            <span className="text-ink-muted">{trn("platformReviews.by", { v0: review.reviewedBy ?? "—", v1: review.reviewedAt ? ` · ${formatWhen(review.reviewedAt)}` : "", v2: designedByLabel(review) !== null ? tr("platformReviews.designed2", { v0: designedByLabel(review) ?? "" }) : "" })}</span>
+            <span className="text-ink-muted">
+              {trn("platformReviews.by", {
+                v0: review.reviewedBy ?? "—",
+                v1: review.reviewedAt ? ` · ${formatWhen(review.reviewedAt)}` : "",
+                v2:
+                  designedByLabel(review) !== null
+                    ? tr("platformReviews.designed2", { v0: designedByLabel(review) ?? "" })
+                    : "",
+              })}
+            </span>
           </div>
           {review.reviewNotes && <p className="mt-2 text-ink">{review.reviewNotes}</p>}
         </div>
       ) : (
         <div className="space-y-2">
           {designedByLabel(review) !== null && (
-            <p className="text-sm text-ink-muted">{trn("platformReviews.designed", { v0: designedByLabel(review) })}</p>
+            <p className="text-sm text-ink-muted">
+              {trn("platformReviews.designed", { v0: designedByLabel(review) })}
+            </p>
           )}
-          <label className="label" htmlFor={`notes-${review.id}`}>{tr("platformReviews.reviewNotes")}</label>
+          <label className="label" htmlFor={`notes-${review.id}`}>
+            {tr("platformReviews.reviewNotes")}
+          </label>
           <textarea
             id={`notes-${review.id}`}
             value={notes}
@@ -526,11 +589,23 @@ function FindingRow({ finding }: { finding: RiskFinding }) {
 }
 
 function RiskChip({ level, findings }: { level: RiskLevel; findings: number }) {
-  const suffix = findings === 0 ? tr("platformReviews.noFindings") : tr("platformReviews.nFindings", { count: findings });
+  const suffix =
+    findings === 0
+      ? tr("platformReviews.noFindings")
+      : tr("platformReviews.nFindings", { count: findings });
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-bold ${RISK_CHIP[level]}`}
-    >{trn("platformReviews.risk2", { v0: RISK_LABEL[level], span: <span className={`font-medium ${level === "high" ? "text-white/80" : "opacity-70"}`}>· {suffix}</span> })}</span>
+    >
+      {trn("platformReviews.risk2", {
+        v0: RISK_LABEL[level],
+        span: (
+          <span className={`font-medium ${level === "high" ? "text-white/80" : "opacity-70"}`}>
+            · {suffix}
+          </span>
+        ),
+      })}
+    </span>
   );
 }
 
@@ -571,7 +646,10 @@ function LabelCollisions({ collisions }: { collisions: readonly LabelCollision[]
       <p className="mb-2 text-sm text-ink-muted">{tr("diffView.labelCollisionsExplain")}</p>
       <ul className="divide-y divide-line rounded-xl border border-amber-200 bg-amber-50">
         {collisions.map((c) => (
-          <li key={`${c.entity}-${c.locale}-${c.fields.join("-")}`} className="px-3 py-2 text-sm text-ink">
+          <li
+            key={`${c.entity}-${c.locale}-${c.fields.join("-")}`}
+            className="px-3 py-2 text-sm text-ink"
+          >
             {trn("diffView.labelCollisionRow", {
               entity: <code className="font-mono text-xs">{c.entity}</code>,
               locale: <code className="font-mono text-xs">{c.locale}</code>,

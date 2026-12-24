@@ -111,22 +111,36 @@ const FILTER_OP: Readonly<Record<string, string | null>> = {
 
 function scalarText(v: unknown, report: string, field: string): string {
   if (typeof v === "string") {
-    if (v.length === 0) throw new NotRunnable("filter_not_runnable", `${report} filters ${field} by an empty value, which the list does not take`);
+    if (v.length === 0)
+      throw new NotRunnable(
+        "filter_not_runnable",
+        `${report} filters ${field} by an empty value, which the list does not take`,
+      );
     return v;
   }
   if (typeof v === "number" && Number.isFinite(v)) return String(v);
   if (typeof v === "boolean") return v ? "true" : "false";
-  throw new NotRunnable("filter_not_runnable", `${report} filters ${field} by a null value; filter with is_null, which the list does not serve`);
+  throw new NotRunnable(
+    "filter_not_runnable",
+    `${report} filters ${field} by a null value; filter with is_null, which the list does not serve`,
+  );
 }
 
 function filtersOf(id: string, filters: readonly DeclaredFilter[]): ReportDefinition["filters"] {
   const out: { field: string; op: ReportDefinition["filters"][number]["op"]; value: string }[] = [];
   for (const f of filters) {
     if (f.field.includes(".")) {
-      throw new NotRunnable("field_path_not_runnable", `${id} filters through a reference (${f.field}); the list filters an entity's own fields only`);
+      throw new NotRunnable(
+        "field_path_not_runnable",
+        `${id} filters through a reference (${f.field}); the list filters an entity's own fields only`,
+      );
     }
     const op = FILTER_OP[f.operator] ?? null;
-    if (op === null) throw new NotRunnable("filter_not_runnable", `${id} filters ${f.field} with ${f.operator}, which the list does not serve`);
+    if (op === null)
+      throw new NotRunnable(
+        "filter_not_runnable",
+        `${id} filters ${f.field} with ${f.operator}, which the list does not serve`,
+      );
     if (op === "between") {
       const [from, to] = f.range ?? [];
       out.push({ field: f.field, op: "gte", value: scalarText(from, id, f.field) });
@@ -135,11 +149,18 @@ function filtersOf(id: string, filters: readonly DeclaredFilter[]): ReportDefini
       const values = (f.values ?? []).map((v) => scalarText(v, id, f.field));
       // The list splits `in` on commas, so a value carrying one would be read as two.
       if (values.some((v) => v.includes(","))) {
-        throw new NotRunnable("filter_not_runnable", `${id} filters ${f.field} by a value holding a comma, which the list's \`in\` reads as two values`);
+        throw new NotRunnable(
+          "filter_not_runnable",
+          `${id} filters ${f.field} by a value holding a comma, which the list's \`in\` reads as two values`,
+        );
       }
       out.push({ field: f.field, op: "in", value: values.join(",") });
     } else {
-      out.push({ field: f.field, op: op as ReportDefinition["filters"][number]["op"], value: scalarText(f.value, id, f.field) });
+      out.push({
+        field: f.field,
+        op: op as ReportDefinition["filters"][number]["op"],
+        value: scalarText(f.value, id, f.field),
+      });
     }
   }
   return out;
@@ -148,20 +169,33 @@ function filtersOf(id: string, filters: readonly DeclaredFilter[]): ReportDefini
 /** A field path of at most one hop, as the builder's `field` and `via`. */
 function pathOf(id: string, path: string): { readonly field: string; readonly via?: string } {
   const parts = path.split(".");
-  if (parts.length > 2) throw new NotRunnable("field_path_not_runnable", `${id} reads ${path}, more than one step through references`);
+  if (parts.length > 2)
+    throw new NotRunnable(
+      "field_path_not_runnable",
+      `${id} reads ${path}, more than one step through references`,
+    );
   return parts.length === 2 ? { field: parts[0]!, via: parts[1]! } : { field: parts[0]! };
 }
 
 const RUNNABLE_AGGREGATIONS = new Set<string>(["count", "sum", "avg", "min", "max"]);
 
-function aggregatesOf(id: string, aggregations: readonly DeclaredAggregation[]): ReportDefinition["aggregates"] {
+function aggregatesOf(
+  id: string,
+  aggregations: readonly DeclaredAggregation[],
+): ReportDefinition["aggregates"] {
   return aggregations.map((a) => {
     if (!RUNNABLE_AGGREGATIONS.has(a.kind)) {
-      throw new NotRunnable("aggregation_not_runnable", `${id} takes ${a.kind}${a.field === undefined ? "" : ` of ${a.field}`}, which the report builder does not compute`);
+      throw new NotRunnable(
+        "aggregation_not_runnable",
+        `${id} takes ${a.kind}${a.field === undefined ? "" : ` of ${a.field}`}, which the report builder does not compute`,
+      );
     }
     if (a.kind === "count") return { fn: "count" as const };
     if (a.field === undefined || a.field.includes(".")) {
-      throw new NotRunnable("field_path_not_runnable", `${id} takes ${a.kind} of ${a.field ?? "nothing"}; a total is taken over an entity's own field`);
+      throw new NotRunnable(
+        "field_path_not_runnable",
+        `${id} takes ${a.kind} of ${a.field ?? "nothing"}; a total is taken over an entity's own field`,
+      );
     }
     return { fn: a.kind as ReportAggregateFn, field: a.field };
   });
@@ -170,14 +204,20 @@ function aggregatesOf(id: string, aggregations: readonly DeclaredAggregation[]):
 const RUNNABLE_BUCKETS = new Set<string>(["day", "month", "year", "hour", "minute"]);
 
 /** Translates one declaration, or says why it does not run. Pure. */
-function translate(id: string, r: ReportDeclaration): { definition: ReportDefinition; omitted: string[] } {
+function translate(
+  id: string,
+  r: ReportDeclaration,
+): { definition: ReportDefinition; omitted: string[] } {
   const filters = filtersOf(id, r.filters ?? []);
   const omitted: string[] = [];
   let definition: ReportDefinition;
   switch (r.kind) {
     case "tabular": {
       if (r.limit > REPORT_ROW_LIMIT_MAX) {
-        throw new NotRunnable("limit_not_runnable", `${id} shows up to ${r.limit.toString()} rows; a report shows at most ${REPORT_ROW_LIMIT_MAX.toString()}`);
+        throw new NotRunnable(
+          "limit_not_runnable",
+          `${id} shows up to ${r.limit.toString()} rows; a report shows at most ${REPORT_ROW_LIMIT_MAX.toString()}`,
+        );
       }
       const groupBy = r.groupBy.map((g) => pathOf(id, g));
       const aggregates = aggregatesOf(id, r.aggregations);
@@ -186,14 +226,23 @@ function translate(id: string, r: ReportDeclaration): { definition: ReportDefini
       // a grouping has no one value per group.
       const columns = r.columns.map((c) => pathOf(id, c));
       if (groupBy.length > 0 && columns.some((c) => !groupKeys.has(columnKey(c.field, c.via)))) {
-        throw new NotRunnable("shape_not_runnable", `${id} shows columns that are not its groups beside a grouping; a grouped report shows its groups and totals`);
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id} shows columns that are not its groups beside a grouping; a grouped report shows its groups and totals`,
+        );
       }
-      const aggregateByName = new Map(r.aggregations.map((a, i) => [a.name, aggregates[i]!] as const));
+      const aggregateByName = new Map(
+        r.aggregations.map((a, i) => [a.name, aggregates[i]!] as const),
+      );
       const sort = r.sort.map((s) => {
         const agg = aggregateByName.get(s.field);
-        if (agg !== undefined) return { key: aggregateKey(agg.fn, agg.field), direction: s.direction };
+        if (agg !== undefined)
+          return { key: aggregateKey(agg.fn, agg.field), direction: s.direction };
         const p = pathOf(id, s.field);
-        return { key: groupBy.length > 0 ? groupKey(p.field, p.via, undefined) : columnKey(p.field, p.via), direction: s.direction };
+        return {
+          key: groupBy.length > 0 ? groupKey(p.field, p.via, undefined) : columnKey(p.field, p.via),
+          direction: s.direction,
+        };
       });
       definition = {
         entity: r.entity,
@@ -208,12 +257,22 @@ function translate(id: string, r: ReportDeclaration): { definition: ReportDefini
     }
     case "timeseries": {
       if (!RUNNABLE_BUCKETS.has(r.bucket)) {
-        throw new NotRunnable("bucket_not_runnable", `${id} cuts ${r.timeField} by ${r.bucket}; the report builder cuts by day, month or year (and a time of day by hour or minute)`);
+        throw new NotRunnable(
+          "bucket_not_runnable",
+          `${id} cuts ${r.timeField} by ${r.bucket}; the report builder cuts by day, month or year (and a time of day by hour or minute)`,
+        );
       }
-      if (r.timeField.includes(".")) throw new NotRunnable("field_path_not_runnable", `${id} buckets ${r.timeField}, a field read through a reference`);
+      if (r.timeField.includes("."))
+        throw new NotRunnable(
+          "field_path_not_runnable",
+          `${id} buckets ${r.timeField}, a field read through a reference`,
+        );
       const extra = r.groupBy.map((g) => pathOf(id, g));
       if (1 + extra.length > REPORT_MAX_GROUPS) {
-        throw new NotRunnable("shape_not_runnable", `${id} groups by ${(1 + extra.length).toString()} things; a report groups by at most ${REPORT_MAX_GROUPS.toString()}`);
+        throw new NotRunnable(
+          "shape_not_runnable",
+          `${id} groups by ${(1 + extra.length).toString()} things; a report groups by at most ${REPORT_MAX_GROUPS.toString()}`,
+        );
       }
       definition = {
         entity: r.entity,
@@ -230,19 +289,33 @@ function translate(id: string, r: ReportDeclaration): { definition: ReportDefini
       if (r.comparison !== undefined) omitted.push("comparison");
       if (r.sparkline !== undefined) omitted.push("sparkline");
       if (r.threshold !== undefined) omitted.push("threshold");
-      definition = { entity: r.entity, columns: [], filters, groupBy: [], aggregates: aggregatesOf(id, [r.measure]), sort: [], limit: 1 };
+      definition = {
+        entity: r.entity,
+        columns: [],
+        filters,
+        groupBy: [],
+        aggregates: aggregatesOf(id, [r.measure]),
+        sort: [],
+        limit: 1,
+      };
       break;
     }
     case "pivot":
     case "funnel":
     case "cohort":
     case "custom":
-      throw new NotRunnable("kind_not_runnable", `${id} is a ${r.kind} report, which the report builder does not compute`);
+      throw new NotRunnable(
+        "kind_not_runnable",
+        `${id} is a ${r.kind} report, which the report builder does not compute`,
+      );
   }
   const parsed = ReportDefinitionSchema.safeParse(definition);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
-    throw new NotRunnable("definition_invalid", `${id} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`);
+    throw new NotRunnable(
+      "definition_invalid",
+      `${id} does not translate into a report: ${issue?.path.join(".") ?? "definition"}: ${issue?.message ?? "invalid"}`,
+    );
   }
   return { definition: parsed.data, omitted };
 }
@@ -250,7 +323,9 @@ function translate(id: string, r: ReportDeclaration): { definition: ReportDefini
 /** Every report the manifest declares, in id order, each runnable with its definition or not with its reason. */
 export function declaredReports(manifest: Manifest): readonly DeclaredReport[] {
   const out: DeclaredReport[] = [];
-  for (const [id, r] of Object.entries(manifest.reports ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [id, r] of Object.entries(manifest.reports ?? {}).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
     const base: DeclaredReportBase = {
       id,
       kind: r.kind,
@@ -284,7 +359,11 @@ export function declaredReports(manifest: Manifest): readonly DeclaredReport[] {
  * admits a viewer whose **effective** roles — inheritance followed, as `resolveEffectiveRoles` follows
  * it — include one it names. A role the manifest does not declare contributes nothing, as there.
  */
-export function declaredReportAdmits(manifest: Manifest, report: DeclaredReport, roles: ReadonlySet<string>): boolean {
+export function declaredReportAdmits(
+  manifest: Manifest,
+  report: DeclaredReport,
+  roles: ReadonlySet<string>,
+): boolean {
   if (report.roles === null) return true;
   const declared = manifest.roles ?? {};
   const effective = new Set<string>();

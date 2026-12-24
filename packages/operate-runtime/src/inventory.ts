@@ -82,7 +82,13 @@ export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
  * so neither is a variance a later movement could reverse.
  */
 export const MOVEMENT_TYPE_POSTING: Readonly<
-  Record<StockMovementType, { readonly direction: 1 | -1 | 0; readonly posting: "variance" | "promotional_expense" | "write_off" }>
+  Record<
+    StockMovementType,
+    {
+      readonly direction: 1 | -1 | 0;
+      readonly posting: "variance" | "promotional_expense" | "write_off";
+    }
+  >
 > = Object.freeze({
   receipt: { direction: 1, posting: "variance" },
   transfer_in: { direction: 1, posting: "variance" },
@@ -122,8 +128,10 @@ export const STRICT_INVENTORY_POLICY: InventoryPolicy = Object.freeze({
 export function inventoryPolicyFrom(settings: InventorySettings | undefined): InventoryPolicy {
   return {
     allowNegativeStock: settings?.allowNegativeStock ?? STRICT_INVENTORY_POLICY.allowNegativeStock,
-    matchQuantityTolerancePct: settings?.matchQuantityTolerancePct ?? STRICT_INVENTORY_POLICY.matchQuantityTolerancePct,
-    matchPriceTolerancePct: settings?.matchPriceTolerancePct ?? STRICT_INVENTORY_POLICY.matchPriceTolerancePct,
+    matchQuantityTolerancePct:
+      settings?.matchQuantityTolerancePct ?? STRICT_INVENTORY_POLICY.matchQuantityTolerancePct,
+    matchPriceTolerancePct:
+      settings?.matchPriceTolerancePct ?? STRICT_INVENTORY_POLICY.matchPriceTolerancePct,
   };
 }
 
@@ -132,12 +140,26 @@ export const INVENTORY_REQUIREMENTS = Object.freeze({
   ledger: {
     Item: ["item_type", "standard_cost", "currency"],
     StockLevel: ["item_id", "warehouse_id", "quantity_on_hand"],
-    StockMovement: ["item_id", "warehouse_id", "movement_type", "quantity", "reference", "reason", "occurred_at"],
+    StockMovement: [
+      "item_id",
+      "warehouse_id",
+      "movement_type",
+      "quantity",
+      "reference",
+      "reason",
+      "occurred_at",
+    ],
   },
   goodsReceipt: {
     GoodsReceipt: ["status", "purchase_order_id", "warehouse_id", "grn_number"],
     PurchaseOrder: ["state", "currency"],
-    PurchaseOrderLine: ["purchase_order_id", "item_id", "quantity", "received_quantity", "unit_price"],
+    PurchaseOrderLine: [
+      "purchase_order_id",
+      "item_id",
+      "quantity",
+      "received_quantity",
+      "unit_price",
+    ],
   },
   shipment: {
     Shipment: ["state", "sales_order_id", "warehouse_id", "shipment_number"],
@@ -147,7 +169,13 @@ export const INVENTORY_REQUIREMENTS = Object.freeze({
     Bill: ["state", "currency", "purchase_order_id", "bill_number"],
     BillLine: ["bill_id", "item_id", "quantity", "unit_price", "purchase_order_line_id"],
     PurchaseOrder: ["currency"],
-    PurchaseOrderLine: ["purchase_order_id", "item_id", "quantity", "received_quantity", "unit_price"],
+    PurchaseOrderLine: [
+      "purchase_order_id",
+      "item_id",
+      "quantity",
+      "received_quantity",
+      "unit_price",
+    ],
   },
 } satisfies Record<string, Record<string, readonly string[]>>);
 
@@ -157,16 +185,20 @@ export type InventoryPostingGroup = keyof typeof INVENTORY_REQUIREMENTS;
  * Which groups of postings this manifest can carry. Each later group needs the ledger as well,
  * because every one of them moves a stock level or reads an item's standard cost.
  */
-export function inventoryShape(manifest: Manifest): Readonly<Record<InventoryPostingGroup, boolean>> {
+export function inventoryShape(
+  manifest: Manifest,
+): Readonly<Record<InventoryPostingGroup, boolean>> {
   const fieldsOf = new Map<string, Set<string>>();
   for (const e of manifest.entities ?? []) {
     fieldsOf.set(e.name, new Set(resolvedFields(e, manifest.traits ?? []).map((f) => f.name)));
   }
   const has = (group: InventoryPostingGroup): boolean =>
-    Object.entries(INVENTORY_REQUIREMENTS[group] as Record<string, readonly string[]>).every(([entity, fields]) => {
-      const present = fieldsOf.get(entity);
-      return present !== undefined && fields.every((f) => present.has(f));
-    });
+    Object.entries(INVENTORY_REQUIREMENTS[group] as Record<string, readonly string[]>).every(
+      ([entity, fields]) => {
+        const present = fieldsOf.get(entity);
+        return present !== undefined && fields.every((f) => present.has(f));
+      },
+    );
   const ledger = has("ledger");
   return {
     ledger,
@@ -291,7 +323,8 @@ function divRound(a: bigint, b: bigint): bigint {
 export function renderUnits(u: bigint, scale: number): string {
   const negative = u < 0n;
   const text = (negative ? -u : u).toString().padStart(scale + 1, "0");
-  const body = scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
+  const body =
+    scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
   return negative ? `-${body}` : body;
 }
 
@@ -301,8 +334,16 @@ export function renderUnits(u: bigint, scale: number): string {
  * and quantity at three decimals. One rounding, straight to the minor unit, so no figure is rounded
  * twice.
  */
-export function extendedCents(priceUnits: bigint, qtyUnits: bigint, priceScale: number, quantum: bigint): bigint {
-  return divRound(priceUnits * qtyUnits, 10n ** BigInt(priceScale + QTY_SCALE - MONEY_SCALE) * quantum) * quantum;
+export function extendedCents(
+  priceUnits: bigint,
+  qtyUnits: bigint,
+  priceScale: number,
+  quantum: bigint,
+): bigint {
+  return (
+    divRound(priceUnits * qtyUnits, 10n ** BigInt(priceScale + QTY_SCALE - MONEY_SCALE) * quantum) *
+    quantum
+  );
 }
 
 // ---- small readers ------------------------------------------------------------------------------
@@ -320,12 +361,20 @@ async function drainAll(
   computing: string,
 ): Promise<EntityRecord[]> {
   const rows: EntityRecord[] = [];
-  const outcome = await drainList(input.store, input.tenantId, entity, { sort: [], filters }, { ceiling }, (page) => {
-    for (const r of page) {
-      // The filter is the store's; the check is ours, so a store that ignored one cannot widen the set.
-      if (filters.every((f) => f.op !== "eq" || String(r[f.field] ?? "") === String(f.value))) rows.push(r);
-    }
-  });
+  const outcome = await drainList(
+    input.store,
+    input.tenantId,
+    entity,
+    { sort: [], filters },
+    { ceiling },
+    (page) => {
+      for (const r of page) {
+        // The filter is the store's; the check is ours, so a store that ignored one cannot widen the set.
+        if (filters.every((f) => f.op !== "eq" || String(r[f.field] ?? "") === String(f.value)))
+          rows.push(r);
+      }
+    },
+  );
   if (!outcome.complete) throw new ReadCeilingExceeded(entity, ceiling, computing);
   return rows;
 }
@@ -342,10 +391,17 @@ interface Item {
   readonly currency: string;
 }
 
-async function readItem(input: { store: EntityStore; tenantId: string }, itemId: string): Promise<Item> {
+async function readItem(
+  input: { store: EntityStore; tenantId: string },
+  itemId: string,
+): Promise<Item> {
   const item = await input.store.get(input.tenantId, "Item", itemId);
   if (item === null) {
-    throw new PostingRefused(422, "stock_item_missing", "a line this write moves stock for names an item that does not exist");
+    throw new PostingRefused(
+      422,
+      "stock_item_missing",
+      "a line this write moves stock for names an item that does not exist",
+    );
   }
   return {
     id: itemId,
@@ -400,13 +456,16 @@ async function stockInsufficient(
     requested: renderUnits(requested, QTY_SCALE),
     lotNumber,
   };
-  return new PostingRefused(422, "stock_insufficient", stockInsufficientDetail(shortfall), { shortfall });
+  return new PostingRefused(422, "stock_insufficient", stockInsufficientDetail(shortfall), {
+    shortfall,
+  });
 }
 
 /** The sentence, built from the shortfall's own fields so the prose and the facts cannot disagree. */
 export function stockInsufficientDetail(s: StockShortfall): string {
   const item = s.sku !== null ? `item ${s.sku}` : `item ${s.itemId}`;
-  const where = s.warehouseCode !== null ? `warehouse ${s.warehouseCode}` : `warehouse ${s.warehouseId}`;
+  const where =
+    s.warehouseCode !== null ? `warehouse ${s.warehouseCode}` : `warehouse ${s.warehouseId}`;
   const lot = s.lotNumber !== null ? ` (lot ${s.lotNumber})` : "";
   return (
     `${item}${lot} has ${s.available} on hand in ${where} and this write takes ${s.requested}; record the receipt ` +
@@ -436,10 +495,12 @@ async function readLevel(
       "an item's stock level in one warehouse",
     );
   } catch (err) {
-    if (err instanceof ReadCeilingExceeded) throw new PostingRefused(409, "stock_level_ambiguous", AMBIGUOUS_LEVEL_DETAIL);
+    if (err instanceof ReadCeilingExceeded)
+      throw new PostingRefused(409, "stock_level_ambiguous", AMBIGUOUS_LEVEL_DETAIL);
     throw err;
   }
-  if (levels.length > 1) throw new PostingRefused(409, "stock_level_ambiguous", AMBIGUOUS_LEVEL_DETAIL);
+  if (levels.length > 1)
+    throw new PostingRefused(409, "stock_level_ambiguous", AMBIGUOUS_LEVEL_DETAIL);
   return levels[0];
 }
 
@@ -464,7 +525,8 @@ export async function applyStockDelta(
 ): Promise<bigint> {
   for (let attempt = 0; attempt < LEVEL_ATTEMPTS; attempt++) {
     const level = await readLevel(input, itemId, warehouseId);
-    const current = level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
+    const current =
+      level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
     const next = current + delta;
     if (next < 0n && delta < 0n && !allowNegative) {
       throw await stockInsufficient(input, itemId, warehouseId, current, -delta, lotNumber);
@@ -488,7 +550,11 @@ export async function applyStockDelta(
     if (outcome.kind === "updated") return next;
     if (outcome.kind === "not_found") continue;
   }
-  throw new PostingRefused(409, "stock_level_contended", "the stock level kept changing under this write; retry it");
+  throw new PostingRefused(
+    409,
+    "stock_level_contended",
+    "the stock level kept changing under this write; retry it",
+  );
 }
 
 function withoutCreated(stamp: EntityRecord): EntityRecord {
@@ -518,7 +584,11 @@ async function advanceLine(
     { [field]: line[field] },
   );
   if (outcome.kind !== "updated") {
-    throw new PostingRefused(409, "inventory_state_changed", `a line's ${field} changed while this write ran; retry it`);
+    throw new PostingRefused(
+      409,
+      "inventory_state_changed",
+      `a line's ${field} changed while this write ran; retry it`,
+    );
   }
 }
 
@@ -550,7 +620,8 @@ async function postEntry(
   if (kept.length === 0) return null;
   const byCurrency = new Map<string, bigint>();
   for (const l of kept) {
-    if (l.debit < 0n || l.credit < 0n) throw new Error(`inventory posting ${memo} produced a negative amount`);
+    if (l.debit < 0n || l.credit < 0n)
+      throw new Error(`inventory posting ${memo} produced a negative amount`);
     byCurrency.set(l.currency, (byCurrency.get(l.currency) ?? 0n) + l.debit - l.credit);
   }
   for (const net of byCurrency.values()) {
@@ -565,10 +636,23 @@ async function postEntry(
   const today = nowIso.slice(0, 10);
   const functional = new Map<PostingLine, { d: bigint; c: bigint; rate: number | string }>();
   for (const currency of byCurrency.keys()) {
-    const conversion = await resolvePostingConversion(input, c.fx, {}, currency, today, `the inventory posting ${number}`);
+    const conversion = await resolvePostingConversion(
+      input,
+      c.fx,
+      {},
+      currency,
+      today,
+      `the inventory posting ${number}`,
+    );
     const group = kept.filter((l) => l.currency === currency);
-    const converted = convertBalanced(group.map((l) => ({ d: l.debit, c: l.credit })), conversion.rate, conversion.quantum);
-    group.forEach((l, i) => functional.set(l, { ...converted[i]!, rate: rateWire(conversion.rate) }));
+    const converted = convertBalanced(
+      group.map((l) => ({ d: l.debit, c: l.credit })),
+      conversion.rate,
+      conversion.quantum,
+    );
+    group.forEach((l, i) =>
+      functional.set(l, { ...converted[i]!, rate: rateWire(conversion.rate) }),
+    );
   }
   const entry = await createPostedEntry(
     input,
@@ -633,13 +717,19 @@ interface Accounts {
 }
 
 async function resolveAccounts(input: WriteEffectInput, c: InventoryConfig): Promise<Accounts> {
-  const codes = c.resolveAccountCodes !== undefined ? await c.resolveAccountCodes(input.tenantId) : {};
+  const codes =
+    c.resolveAccountCodes !== undefined ? await c.resolveAccountCodes(input.tenantId) : {};
   return {
-    inventory: (await resolveAccountId(input, LEDGER, codes.inventory)) ?? INVENTORY_ACCOUNT_FALLBACKS.inventory,
+    inventory:
+      (await resolveAccountId(input, LEDGER, codes.inventory)) ??
+      INVENTORY_ACCOUNT_FALLBACKS.inventory,
     cogs: (await resolveAccountId(input, LEDGER, codes.cogs)) ?? INVENTORY_ACCOUNT_FALLBACKS.cogs,
     grni: (await resolveAccountId(input, LEDGER, codes.grni)) ?? INVENTORY_ACCOUNT_FALLBACKS.grni,
-    variance: (await resolveAccountId(input, LEDGER, codes.variance)) ?? INVENTORY_ACCOUNT_FALLBACKS.variance,
-    expense: (await resolveAccountId(input, LEDGER, codes.expense)) ?? INVENTORY_ACCOUNT_FALLBACKS.expense,
+    variance:
+      (await resolveAccountId(input, LEDGER, codes.variance)) ??
+      INVENTORY_ACCOUNT_FALLBACKS.variance,
+    expense:
+      (await resolveAccountId(input, LEDGER, codes.expense)) ?? INVENTORY_ACCOUNT_FALLBACKS.expense,
   };
 }
 
@@ -655,7 +745,8 @@ async function resolveOutflowAccount(
   c: InventoryConfig,
   posting: "promotional_expense" | "write_off",
 ): Promise<string> {
-  const codes = c.resolveAccountCodes !== undefined ? await c.resolveAccountCodes(input.tenantId) : {};
+  const codes =
+    c.resolveAccountCodes !== undefined ? await c.resolveAccountCodes(input.tenantId) : {};
   if (posting === "promotional_expense") {
     return (
       (await resolveAccountId(input, LEDGER, codes.sampleDisbursement)) ??
@@ -718,9 +809,25 @@ async function postAdjustment(
     const debit = await resolveOutflowAccount(input, c, posting);
     const [memo, dr, cr] =
       posting === "promotional_expense"
-        ? ["Sample disbursement at standard cost", "Sample disbursement — promotional expense", "Sample disbursement — inventory"]
-        : ["Stock destroyed at standard cost", "Stock destroyed — write-off", "Stock destroyed — inventory"];
-    await postEntry(input, c, number, memo, pair(debit, accounts.inventory, -value, item.currency, [dr, cr]), nowIso, actor);
+        ? [
+            "Sample disbursement at standard cost",
+            "Sample disbursement — promotional expense",
+            "Sample disbursement — inventory",
+          ]
+        : [
+            "Stock destroyed at standard cost",
+            "Stock destroyed — write-off",
+            "Stock destroyed — inventory",
+          ];
+    await postEntry(
+      input,
+      c,
+      number,
+      memo,
+      pair(debit, accounts.inventory, -value, item.currency, [dr, cr]),
+      nowIso,
+      actor,
+    );
     return;
   }
   await postEntry(
@@ -728,7 +835,10 @@ async function postAdjustment(
     c,
     number,
     "Stock adjustment at standard cost",
-    pair(accounts.inventory, accounts.variance, value, item.currency, ["Stock adjustment — inventory", "Stock adjustment — variance"]),
+    pair(accounts.inventory, accounts.variance, value, item.currency, [
+      "Stock adjustment — inventory",
+      "Stock adjustment — variance",
+    ]),
     nowIso,
     actor,
   );
@@ -741,7 +851,8 @@ async function postAdjustment(
  */
 export function stockMovementEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== "StockMovement" || input.operation !== "create" || input.id === null) return;
+    if (input.entity !== "StockMovement" || input.operation !== "create" || input.id === null)
+      return;
     const m = input.after;
     const delta = movementDelta(m);
     const itemId = str(m, "item_id");
@@ -761,7 +872,16 @@ export function stockMovementEffect(config: InventoryConfig = {}): WriteEffect {
       str(m, "lot_number"),
     );
     const type = m["movement_type"];
-    await postAdjustment(input, config, item, delta, `SM-${input.id}`, nowIso, actor, isStockMovementType(type) ? type : "adjustment");
+    await postAdjustment(
+      input,
+      config,
+      item,
+      delta,
+      `SM-${input.id}`,
+      nowIso,
+      actor,
+      isStockMovementType(type) ? type : "adjustment",
+    );
   };
 }
 
@@ -773,8 +893,14 @@ export function stockMovementEffect(config: InventoryConfig = {}): WriteEffect {
 export function stockLevelEditEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
     if (input.entity !== "StockLevel" || input.operation === "transition") return;
-    const beforeQty = input.operation === "create" ? 0n : (toUnits(input.before?.["quantity_on_hand"], QTY_SCALE) ?? 0n);
-    const afterQty = input.operation === "delete" ? 0n : (toUnits(input.after["quantity_on_hand"], QTY_SCALE) ?? 0n);
+    const beforeQty =
+      input.operation === "create"
+        ? 0n
+        : (toUnits(input.before?.["quantity_on_hand"], QTY_SCALE) ?? 0n);
+    const afterQty =
+      input.operation === "delete"
+        ? 0n
+        : (toUnits(input.after["quantity_on_hand"], QTY_SCALE) ?? 0n);
     const delta = afterQty - beforeQty;
     if (delta === 0n) return;
     const source = input.operation === "delete" ? (input.before ?? {}) : input.after;
@@ -816,7 +942,8 @@ export function stockMovementLedgerGuard(): WriteGuard {
         return {
           status: 422,
           error: "stock_movement_immutable",
-          detail: "a stock movement cannot be edited or deleted once recorded; record a compensating adjustment instead",
+          detail:
+            "a stock movement cannot be edited or deleted once recorded; record a compensating adjustment instead",
         };
       }
       if (input.operation === "create" && movementDelta(input.after) === null) {
@@ -845,14 +972,18 @@ export function stockMovementLedgerGuard(): WriteGuard {
           return {
             status: 409,
             error: "stock_level_exists",
-            detail: "this item already has a stock level in this warehouse; edit that level's quantity instead",
+            detail:
+              "this item already has a stock level in this warehouse; edit that level's quantity instead",
           };
         }
       }
     }
     if (input.entity === "StockLevel" && input.operation === "update") {
       for (const key of ["item_id", "warehouse_id"]) {
-        if (Object.prototype.hasOwnProperty.call(input.after, key) && input.after[key] !== input.before?.[key]) {
+        if (
+          Object.prototype.hasOwnProperty.call(input.after, key) &&
+          input.after[key] !== input.before?.[key]
+        ) {
           return {
             status: 422,
             error: "stock_level_key_immutable",
@@ -881,7 +1012,12 @@ const OPEN_ORDER_STATES = ["approved", "received"];
  */
 export function goodsReceiptPostingEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== "GoodsReceipt" || !entersState(input, "status", "posted") || input.id === null) return;
+    if (
+      input.entity !== "GoodsReceipt" ||
+      !entersState(input, "status", "posted") ||
+      input.id === null
+    )
+      return;
     const gr = input.after;
     const poId = str(gr, "purchase_order_id");
     const warehouseId = str(gr, "warehouse_id");
@@ -904,12 +1040,15 @@ export function goodsReceiptPostingEffect(config: InventoryConfig = {}): WriteEf
     );
     const receipts: { line: EntityRecord; item: Item; qty: bigint; price: bigint }[] = [];
     for (const line of lines) {
-      const qty = (toUnits(line["quantity"], QTY_SCALE) ?? 0n) - (toUnits(line["received_quantity"], QTY_SCALE) ?? 0n);
+      const qty =
+        (toUnits(line["quantity"], QTY_SCALE) ?? 0n) -
+        (toUnits(line["received_quantity"], QTY_SCALE) ?? 0n);
       const itemId = str(line, "item_id");
       if (qty <= 0n || itemId === null) continue;
       const item = await readItem(input, itemId);
       if (!item.stocked) continue;
-      if (item.std === null) throw new PostingRefused(422, "standard_cost_unset", STANDARD_COST_UNSET);
+      if (item.std === null)
+        throw new PostingRefused(422, "standard_cost_unset", STANDARD_COST_UNSET);
       if (item.currency !== currency) {
         throw new PostingRefused(
           422,
@@ -918,7 +1057,12 @@ export function goodsReceiptPostingEffect(config: InventoryConfig = {}): WriteEf
         );
       }
       const price = toUnits(line["unit_price"], STD_SCALE);
-      if (price === null) throw new PostingRefused(422, "order_line_unpriced", "an order line being received carries no unit_price");
+      if (price === null)
+        throw new PostingRefused(
+          422,
+          "order_line_unpriced",
+          "an order line being received carries no unit_price",
+        );
       receipts.push({ line, item, qty, price });
     }
     if (receipts.length === 0) return;
@@ -952,8 +1096,20 @@ export function goodsReceiptPostingEffect(config: InventoryConfig = {}): WriteEf
       `${grn}-GR`,
       `Goods receipt ${grn}`,
       [
-        { account: a.inventory, description: "Goods receipt — inventory at standard", debit: atStandard, credit: 0n, currency },
-        { account: a.grni, description: "Goods receipt — received not invoiced", debit: 0n, credit: atOrder, currency },
+        {
+          account: a.inventory,
+          description: "Goods receipt — inventory at standard",
+          debit: atStandard,
+          credit: 0n,
+          currency,
+        },
+        {
+          account: a.grni,
+          description: "Goods receipt — received not invoiced",
+          debit: 0n,
+          credit: atOrder,
+          currency,
+        },
         // Ordered above standard is an unfavourable variance (a debit), below it a favourable one.
         {
           account: a.variance,
@@ -987,8 +1143,17 @@ function receiptReference(grn: string, line: EntityRecord): string {
  */
 export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== "GoodsReceipt" || (input.operation !== "update" && input.operation !== "transition")) return;
-    if (input.before?.["status"] !== "posted" || input.after["status"] !== "cancelled" || input.id === null) return;
+    if (
+      input.entity !== "GoodsReceipt" ||
+      (input.operation !== "update" && input.operation !== "transition")
+    )
+      return;
+    if (
+      input.before?.["status"] !== "posted" ||
+      input.after["status"] !== "cancelled" ||
+      input.id === null
+    )
+      return;
     const gr = input.after;
     const poId = str(gr, "purchase_order_id");
     const warehouseId = str(gr, "warehouse_id");
@@ -1026,7 +1191,12 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
         );
       }
       const price = toUnits(line["unit_price"], STD_SCALE);
-      if (price === null) throw new PostingRefused(422, "order_line_unpriced", "an order line being reversed carries no unit_price");
+      if (price === null)
+        throw new PostingRefused(
+          422,
+          "order_line_unpriced",
+          "an order line being reversed carries no unit_price",
+        );
       plan.push({ line, item: await readItem(input, itemId), received, price });
     }
     if (plan.length === 0) return;
@@ -1037,7 +1207,14 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
     let atStandard = 0n;
     let atOrder = 0n;
     for (const p of plan) {
-      await advanceLine(input, "PurchaseOrderLine", p.line, "received_quantity", -p.received, nowIso);
+      await advanceLine(
+        input,
+        "PurchaseOrderLine",
+        p.line,
+        "received_quantity",
+        -p.received,
+        nowIso,
+      );
       await input.store.create(input.tenantId, "StockMovement", {
         item_id: p.item.id,
         warehouse_id: warehouseId,
@@ -1048,8 +1225,20 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
         occurred_at: nowIso,
         ...stamp,
       });
-      await applyStockDelta(input, p.item.id, warehouseId, -p.received, policy.allowNegativeStock, stamp);
-      atStandard += extendedCents(p.item.std ?? 0n, p.received, STD_SCALE, quantumOfCurrency(currency));
+      await applyStockDelta(
+        input,
+        p.item.id,
+        warehouseId,
+        -p.received,
+        policy.allowNegativeStock,
+        stamp,
+      );
+      atStandard += extendedCents(
+        p.item.std ?? 0n,
+        p.received,
+        STD_SCALE,
+        quantumOfCurrency(currency),
+      );
       atOrder += extendedCents(p.price, p.received, STD_SCALE, quantumOfCurrency(currency));
     }
     const a = await resolveAccounts(input, config);
@@ -1059,8 +1248,20 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
       `${grn}-GR-VOID`,
       `Goods receipt ${grn} cancelled`,
       [
-        { account: a.grni, description: "Goods receipt cancelled — received not invoiced", debit: atOrder, credit: 0n, currency },
-        { account: a.inventory, description: "Goods receipt cancelled — inventory at standard", debit: 0n, credit: atStandard, currency },
+        {
+          account: a.grni,
+          description: "Goods receipt cancelled — received not invoiced",
+          debit: atOrder,
+          credit: 0n,
+          currency,
+        },
+        {
+          account: a.inventory,
+          description: "Goods receipt cancelled — inventory at standard",
+          debit: 0n,
+          credit: atStandard,
+          currency,
+        },
         {
           account: a.variance,
           description: "Goods receipt cancelled — variance",
@@ -1086,7 +1287,8 @@ export function goodsReceiptCancellationEffect(config: InventoryConfig = {}): Wr
  */
 export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== "Shipment" || !entersState(input, "state", "shipped") || input.id === null) return;
+    if (input.entity !== "Shipment" || !entersState(input, "state", "shipped") || input.id === null)
+      return;
     const sh = input.after;
     const soId = str(sh, "sales_order_id");
     if (soId === null) return;
@@ -1101,17 +1303,24 @@ export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
     for (const line of lines) {
       const itemId = str(line, "item_id");
       if (itemId === null) continue;
-      const qty = (toUnits(line["quantity"], QTY_SCALE) ?? 0n) - (toUnits(line["fulfilled_quantity"], QTY_SCALE) ?? 0n);
+      const qty =
+        (toUnits(line["quantity"], QTY_SCALE) ?? 0n) -
+        (toUnits(line["fulfilled_quantity"], QTY_SCALE) ?? 0n);
       if (qty <= 0n) continue;
       const item = await readItem(input, itemId);
       if (!item.stocked) continue;
-      if (item.std === null) throw new PostingRefused(422, "standard_cost_unset", STANDARD_COST_UNSET);
+      if (item.std === null)
+        throw new PostingRefused(422, "standard_cost_unset", STANDARD_COST_UNSET);
       issues.push({ line, item, qty });
     }
     if (issues.length === 0) return;
     const warehouseId = str(sh, "warehouse_id");
     if (warehouseId === null) {
-      throw new PostingRefused(422, "shipment_warehouse_unset", "a shipment of stocked items names the warehouse it ships from");
+      throw new PostingRefused(
+        422,
+        "shipment_warehouse_unset",
+        "a shipment of stocked items names the warehouse it ships from",
+      );
     }
     const policy = await policyOf(config, input.tenantId);
     // Checked before anything is written, summed per item, so two lines of one item cannot each pass.
@@ -1120,8 +1329,10 @@ export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
     if (!policy.allowNegativeStock) {
       for (const [itemId, qty] of wanted) {
         const level = await readLevel(input, itemId, warehouseId);
-        const onHand = level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
-        if (onHand < qty) throw await stockInsufficient(input, itemId, warehouseId, onHand, qty, null);
+        const onHand =
+          level === undefined ? 0n : (toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n);
+        if (onHand < qty)
+          throw await stockInsufficient(input, itemId, warehouseId, onHand, qty, null);
       }
     }
     const nowIso = nowOf(config);
@@ -1147,14 +1358,31 @@ export function shipmentIssueEffect(config: InventoryConfig = {}): WriteEffect {
         updated_at: nowIso,
         ...actor,
       });
-      cogsByCurrency.set(i.item.currency, (cogsByCurrency.get(i.item.currency) ?? 0n) + extendedCents(i.item.std ?? 0n, i.qty, STD_SCALE, quantumOfCurrency(i.item.currency)));
+      cogsByCurrency.set(
+        i.item.currency,
+        (cogsByCurrency.get(i.item.currency) ?? 0n) +
+          extendedCents(i.item.std ?? 0n, i.qty, STD_SCALE, quantumOfCurrency(i.item.currency)),
+      );
     }
     const a = await resolveAccounts(input, config);
     const lines2: PostingLine[] = [];
     for (const [currency, cents] of cogsByCurrency) {
-      lines2.push(...pair(a.cogs, a.inventory, cents, currency, ["Shipment — cost of goods sold", "Shipment — inventory at standard"]));
+      lines2.push(
+        ...pair(a.cogs, a.inventory, cents, currency, [
+          "Shipment — cost of goods sold",
+          "Shipment — inventory at standard",
+        ]),
+      );
     }
-    await postEntry(input, config, `${number}-COGS`, `Cost of goods shipped ${number}`, lines2, nowIso, actor);
+    await postEntry(
+      input,
+      config,
+      `${number}-COGS`,
+      `Cost of goods shipped ${number}`,
+      lines2,
+      nowIso,
+      actor,
+    );
   };
 }
 
@@ -1180,7 +1408,13 @@ export function standardCostRevaluationEffect(config: InventoryConfig = {}): Wri
     );
     let cents = 0n;
     const itemQuantum = quantumOfCurrency(str(input.after, "currency") ?? "USD");
-    for (const l of levels) cents += extendedCents(after - before, toUnits(l["quantity_on_hand"], QTY_SCALE) ?? 0n, STD_SCALE, itemQuantum);
+    for (const l of levels)
+      cents += extendedCents(
+        after - before,
+        toUnits(l["quantity_on_hand"], QTY_SCALE) ?? 0n,
+        STD_SCALE,
+        itemQuantum,
+      );
     if (cents === 0n) return;
     const nowIso = nowOf(config);
     const actor = attributedToTrigger(input.after);
@@ -1246,8 +1480,14 @@ function pctUnits(pct: number): bigint {
  */
 export function threeWayMatchGuard(config: InventoryConfig = {}): WriteGuard {
   return async (input) => {
-    if (input.entity !== "Bill" || input.operation === "delete" || input.operation === "create") return null;
-    if (input.after["state"] !== "approved" || input.before?.["state"] === "approved" || input.id === null) return null;
+    if (input.entity !== "Bill" || input.operation === "delete" || input.operation === "create")
+      return null;
+    if (
+      input.after["state"] !== "approved" ||
+      input.before?.["state"] === "approved" ||
+      input.id === null
+    )
+      return null;
     const bill = input.after;
     const billLines = await drainAll(
       input,
@@ -1259,9 +1499,14 @@ export function threeWayMatchGuard(config: InventoryConfig = {}): WriteGuard {
     const billPo = str(bill, "purchase_order_id");
     if (config.receiptsCreditGrni === true && billPo !== null) {
       const unlinkedItems = new Set(
-        billLines.filter((l) => str(l, "purchase_order_line_id") === null).flatMap((l) => str(l, "item_id") ?? []),
+        billLines
+          .filter((l) => str(l, "purchase_order_line_id") === null)
+          .flatMap((l) => str(l, "item_id") ?? []),
       );
-      if (unlinkedItems.size > 0 && (await receiptCreditedAnyItem(input, billPo, unlinkedItems, config))) {
+      if (
+        unlinkedItems.size > 0 &&
+        (await receiptCreditedAnyItem(input, billPo, unlinkedItems, config))
+      ) {
         return refusal(
           "match_order_line_unset",
           "a bill line bills an item a goods receipt on this bill's purchase order has received, but names no " +
@@ -1277,27 +1522,47 @@ export function threeWayMatchGuard(config: InventoryConfig = {}): WriteGuard {
     const thisBill = new Map<string, bigint>();
     for (const bl of matched) {
       const poLineId = str(bl, "purchase_order_line_id")!;
-      thisBill.set(poLineId, (thisBill.get(poLineId) ?? 0n) + (toUnits(bl["quantity"], QTY_SCALE) ?? 0n));
+      thisBill.set(
+        poLineId,
+        (thisBill.get(poLineId) ?? 0n) + (toUnits(bl["quantity"], QTY_SCALE) ?? 0n),
+      );
       const poLine = await input.store.get(input.tenantId, "PurchaseOrderLine", poLineId);
-      if (poLine === null) return refusal("match_order_line_missing", "a bill line names a purchase order line that does not exist");
+      if (poLine === null)
+        return refusal(
+          "match_order_line_missing",
+          "a bill line names a purchase order line that does not exist",
+        );
       const poId = str(poLine, "purchase_order_id");
       if (billPo !== null && poId !== billPo) {
-        return refusal("match_order_mismatch", "a bill line names an order line from a purchase order other than the bill's");
+        return refusal(
+          "match_order_mismatch",
+          "a bill line names an order line from a purchase order other than the bill's",
+        );
       }
-      const po = poId === null ? null : await input.store.get(input.tenantId, "PurchaseOrder", poId);
+      const po =
+        poId === null ? null : await input.store.get(input.tenantId, "PurchaseOrder", poId);
       if ((str(po, "currency") ?? "USD") !== billCurrency) {
-        return refusal("match_currency_mismatch", "a bill line is matched to an order in another currency");
+        return refusal(
+          "match_currency_mismatch",
+          "a bill line is matched to an order in another currency",
+        );
       }
       const blItem = str(bl, "item_id");
       if (blItem !== null && blItem !== str(poLine, "item_id")) {
-        return refusal("match_item_mismatch", "a bill line names an item other than its order line's");
+        return refusal(
+          "match_item_mismatch",
+          "a bill line names an item other than its order line's",
+        );
       }
       const poPrice = toUnits(poLine["unit_price"], STD_SCALE) ?? 0n;
       const billPrice = toUnits(bl["unit_price"], STD_SCALE) ?? 0n;
       const diff = billPrice > poPrice ? billPrice - poPrice : poPrice - billPrice;
       // |bill − order| × 100 ≤ order × tol, with tol at four decimals.
       if (diff * 100n * 10_000n > poPrice * pctUnits(policy.matchPriceTolerancePct)) {
-        return refusal("match_price_variance", "a bill line's unit price differs from its order line's by more than the tenant's price tolerance");
+        return refusal(
+          "match_price_variance",
+          "a bill line's unit price differs from its order line's by more than the tenant's price tolerance",
+        );
       }
     }
     for (const [poLineId, qty] of thisBill) {
@@ -1309,7 +1574,10 @@ export function threeWayMatchGuard(config: InventoryConfig = {}): WriteGuard {
       const ceiling = toUnits(poLine?.[goods ? "received_quantity" : "quantity"], QTY_SCALE) ?? 0n;
       const billed = qty + (await billedQuantity(input, poLineId, input.id, config));
       // billed × 100 ≤ ceiling × (100 + tol)
-      if (billed * 100n * 10_000n > ceiling * (100n * 10_000n + pctUnits(policy.matchQuantityTolerancePct))) {
+      if (
+        billed * 100n * 10_000n >
+        ceiling * (100n * 10_000n + pctUnits(policy.matchQuantityTolerancePct))
+      ) {
         return goods
           ? refusal(
               "match_quantity_exceeds_received",
@@ -1339,7 +1607,13 @@ async function receiptCreditedAnyItem(
 ): Promise<boolean> {
   const ceiling = config.maxRows ?? MAX_ROWS;
   const lines = (
-    await drainAll(input, "PurchaseOrderLine", [{ field: "purchase_order_id", op: "eq", value: poId }], ceiling, "a bill's order lines")
+    await drainAll(
+      input,
+      "PurchaseOrderLine",
+      [{ field: "purchase_order_id", op: "eq", value: poId }],
+      ceiling,
+      "a bill's order lines",
+    )
   ).filter((l) => itemIds.has(str(l, "item_id") ?? ""));
   if (lines.length === 0) return false;
   const receipts = await drainAll(
@@ -1380,7 +1654,8 @@ function refusal(error: string, detail: string): { status: number; error: string
  */
 export function grniClearingEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== "Bill" || !entersState(input, "state", "approved") || input.id === null) return;
+    if (input.entity !== "Bill" || !entersState(input, "state", "approved") || input.id === null)
+      return;
     const bill = input.after;
     const billLines = await drainAll(
       input,
@@ -1397,7 +1672,12 @@ export function grniClearingEffect(config: InventoryConfig = {}): WriteEffect {
       const poLine = await input.store.get(input.tenantId, "PurchaseOrderLine", poLineId);
       const itemId = str(poLine, "item_id");
       if (poLine === null || itemId === null || !(await readItem(input, itemId)).stocked) continue;
-      cents += extendedCents(toUnits(poLine["unit_price"], STD_SCALE) ?? 0n, toUnits(bl["quantity"], QTY_SCALE) ?? 0n, STD_SCALE, billQuantum);
+      cents += extendedCents(
+        toUnits(poLine["unit_price"], STD_SCALE) ?? 0n,
+        toUnits(bl["quantity"], QTY_SCALE) ?? 0n,
+        STD_SCALE,
+        billQuantum,
+      );
     }
     if (cents === 0n) return;
     const nowIso = nowOf(config);
@@ -1409,7 +1689,10 @@ export function grniClearingEffect(config: InventoryConfig = {}): WriteEffect {
       config,
       `${number}-GRNI`,
       `Received-not-invoiced cleared by ${number}`,
-      pair(a.grni, a.expense, cents, str(bill, "currency") ?? "USD", ["Bill — GRNI cleared", "Bill — expense reclassed to inventory receipt"]),
+      pair(a.grni, a.expense, cents, str(bill, "currency") ?? "USD", [
+        "Bill — GRNI cleared",
+        "Bill — expense reclassed to inventory receipt",
+      ]),
       nowIso,
       actor,
     );
@@ -1447,7 +1730,9 @@ export function inventoryOpeningWired(manifest: Manifest): boolean {
   const entity = (manifest.entities ?? []).find((e) => e.name === INVENTORY_OPENING_ENTITY);
   if (entity === undefined) return false;
   const fields = new Set(resolvedFields(entity, manifest.traits ?? []).map((f) => f.name));
-  return ["item_id", "warehouse_id", ...INVENTORY_OPENING_STAMPED_FIELDS].every((f) => fields.has(f));
+  return ["item_id", "warehouse_id", ...INVENTORY_OPENING_STAMPED_FIELDS].every((f) =>
+    fields.has(f),
+  );
 }
 
 /** The journal entry number an opening stock value posts under, one per record. */
@@ -1551,7 +1836,8 @@ export function inventoryOpeningBalanceGuard(): WriteGuard {
     return {
       status: 409,
       error: "inventory_opening_balance_exists",
-      detail: "this item's stock in this warehouse already has its opening value; it is posted once",
+      detail:
+        "this item's stock in this warehouse already has its opening value; it is posted once",
       facts: { inventoryOpeningBalanceId: String(existing["id"]) },
     };
   };
@@ -1574,7 +1860,12 @@ function openingRefusal(status: number, error: string, detail: string): PostingR
  */
 export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): WriteEffect {
   return async (input) => {
-    if (input.entity !== INVENTORY_OPENING_ENTITY || input.operation !== "create" || input.id === null) return;
+    if (
+      input.entity !== INVENTORY_OPENING_ENTITY ||
+      input.operation !== "create" ||
+      input.id === null
+    )
+      return;
     const itemId = str(input.after, "item_id");
     const warehouseId = str(input.after, "warehouse_id");
     if (itemId === null || warehouseId === null) return;
@@ -1586,9 +1877,18 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
         "this item has no stock level in this warehouse, so there is no stock to give an opening value",
       );
     }
-    const locked = await input.store.getLocked(input.tenantId, "StockLevel", String(level["id"]), "exclusive");
+    const locked = await input.store.getLocked(
+      input.tenantId,
+      "StockLevel",
+      String(level["id"]),
+      "exclusive",
+    );
     if (locked === null) {
-      throw openingRefusal(409, "stock_level_contended", "the stock level changed under this write; retry it");
+      throw openingRefusal(
+        409,
+        "stock_level_contended",
+        "the stock level changed under this write; retry it",
+      );
     }
     const others = await drainAll(
       input,
@@ -1609,10 +1909,15 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
     }
     const item = await readItem(input, itemId);
     if (!item.stocked) {
-      throw openingRefusal(422, "inventory_opening_item_not_stocked", "this item carries no stock, so it has no opening value");
+      throw openingRefusal(
+        422,
+        "inventory_opening_item_not_stocked",
+        "this item carries no stock, so it has no opening value",
+      );
     }
     const suppliedRaw = input.after[INVENTORY_OPENING_PRE_REVALUATION_COST_FIELD];
-    const supplied = suppliedRaw === undefined || suppliedRaw === null ? null : toUnits(suppliedRaw, STD_SCALE);
+    const supplied =
+      suppliedRaw === undefined || suppliedRaw === null ? null : toUnits(suppliedRaw, STD_SCALE);
     if (suppliedRaw !== undefined && suppliedRaw !== null && (supplied === null || supplied < 0n)) {
       throw openingRefusal(
         422,
@@ -1694,7 +1999,10 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
         "the opening quantity at this item's standard cost comes to less than the currency's smallest unit",
       );
     }
-    const codes = config.resolveAccountCodes !== undefined ? await config.resolveAccountCodes(input.tenantId) : {};
+    const codes =
+      config.resolveAccountCodes !== undefined
+        ? await config.resolveAccountCodes(input.tenantId)
+        : {};
     if (codes.openingBalanceEquity === undefined || codes.openingBalanceEquity.length === 0) {
       throw openingRefusal(
         422,
@@ -1727,7 +2035,10 @@ export function inventoryOpeningBalanceEffect(config: InventoryConfig = {}): Wri
       revalued
         ? "Opening stock value at the standard cost before the first revaluation"
         : "Opening stock value at standard cost",
-      pair(inventory, equity, value, item.currency, ["Opening stock — inventory", "Opening stock — opening balance equity"]),
+      pair(inventory, equity, value, item.currency, [
+        "Opening stock — inventory",
+        "Opening stock — opening balance equity",
+      ]),
       nowIso,
       actor,
     );

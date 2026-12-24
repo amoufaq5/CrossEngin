@@ -53,7 +53,11 @@ function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: readonly string[]): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: readonly string[],
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) => ({ kind: "literal", value: s }));
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -123,10 +127,15 @@ export function buildInventoryOpeningRoutes(
     readonly requestId: string;
   }
 
-  const callerOf = (principal: ResolvedPrincipal | null, requestId: string): Caller | HandlerOutput => {
-    if (principal === null || principal.tenantId === null) return refuse(401, "tenant_required", "request principal has no tenant");
+  const callerOf = (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+  ): Caller | HandlerOutput => {
+    if (principal === null || principal.tenantId === null)
+      return refuse(401, "tenant_required", "request principal has no tenant");
     const dispatcher = dispatcherOf();
-    if (dispatcher === null) return refuse(503, "inventory_opening_unavailable", "this gateway is not ready to answer");
+    if (dispatcher === null)
+      return refuse(503, "inventory_opening_unavailable", "this gateway is not ready to answer");
     return { principal, dispatcher, requestId };
   };
 
@@ -147,22 +156,42 @@ export function buildInventoryOpeningRoutes(
       at: now(),
     });
     if (r.kind === "not_served") {
-      throw new Answered(refuse(503, "inventory_opening_unavailable", `this deployment does not serve ${operationId}`));
+      throw new Answered(
+        refuse(
+          503,
+          "inventory_opening_unavailable",
+          `this deployment does not serve ${operationId}`,
+        ),
+      );
     }
     return r.output;
   };
 
-  const listAll = async (c: Caller, entity: string, query: Record<string, string>, ceiling: number, computing: string) => {
+  const listAll = async (
+    c: Caller,
+    entity: string,
+    query: Record<string, string>,
+    ceiling: number,
+    computing: string,
+  ) => {
     const rows: Rec[] = [];
     let cursor: string | null = null;
     for (;;) {
-      const out = await call(c, `${entity}.list`, {}, null, { ...query, limit: "500", ...(cursor !== null ? { cursor } : {}) });
+      const out = await call(c, `${entity}.list`, {}, null, {
+        ...query,
+        limit: "500",
+        ...(cursor !== null ? { cursor } : {}),
+      });
       if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
       const body = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       rows.push(...(body.data ?? []));
       if (rows.length > ceiling) {
         throw new Answered(
-          refuse(422, "read_ceiling_exceeded", `more than ${ceiling.toString()} rows for ${computing}; this plan is not given from part of them`),
+          refuse(
+            422,
+            "read_ceiling_exceeded",
+            `more than ${ceiling.toString()} rows for ${computing}; this plan is not given from part of them`,
+          ),
         );
       }
       cursor = body.page?.nextCursor ?? null;
@@ -190,9 +219,29 @@ export function buildInventoryOpeningRoutes(
 
   /** Every stock level the caller can read, with what its opening value would be. */
   const planFor = async (c: Caller): Promise<OpeningPlanRow[]> => {
-    const levels = await listAll(c, "stockLevel", {}, INVENTORY_OPENING_LEVEL_CEILING, "the stock levels");
-    const existing = await listAll(c, "inventoryOpeningBalance", {}, INVENTORY_OPENING_LEVEL_CEILING, "the opening stock values");
-    const posted = new Map(existing.map((r) => [`${str(r, "item_id") ?? ""}\u0000${str(r, "warehouse_id") ?? ""}`, str(r, "id")] as const));
+    const levels = await listAll(
+      c,
+      "stockLevel",
+      {},
+      INVENTORY_OPENING_LEVEL_CEILING,
+      "the stock levels",
+    );
+    const existing = await listAll(
+      c,
+      "inventoryOpeningBalance",
+      {},
+      INVENTORY_OPENING_LEVEL_CEILING,
+      "the opening stock values",
+    );
+    const posted = new Map(
+      existing.map(
+        (r) =>
+          [
+            `${str(r, "item_id") ?? ""}\u0000${str(r, "warehouse_id") ?? ""}`,
+            str(r, "id"),
+          ] as const,
+      ),
+    );
     const items = new Map<string, Rec | null>();
     const warehouses = new Map<string, Rec | null>();
     const movementsOf = new Map<string, Rec[]>();
@@ -203,11 +252,18 @@ export function buildInventoryOpeningRoutes(
       const warehouseId = str(level, "warehouse_id");
       if (itemId === null || warehouseId === null) continue;
       if (!items.has(itemId)) items.set(itemId, await read(c, "item", itemId));
-      if (!warehouses.has(warehouseId)) warehouses.set(warehouseId, await read(c, "warehouse", warehouseId));
+      if (!warehouses.has(warehouseId))
+        warehouses.set(warehouseId, await read(c, "warehouse", warehouseId));
       if (!movementsOf.has(itemId)) {
         movementsOf.set(
           itemId,
-          await listAll(c, "stockMovement", { item_id: itemId }, INVENTORY_OPENING_PLAN_MOVEMENT_CEILING, "one item's movements"),
+          await listAll(
+            c,
+            "stockMovement",
+            { item_id: itemId },
+            INVENTORY_OPENING_PLAN_MOVEMENT_CEILING,
+            "one item's movements",
+          ),
         );
       }
       if (!revalued.has(itemId)) {
@@ -218,15 +274,23 @@ export function buildInventoryOpeningRoutes(
           1_000,
           "one item's revaluation entries",
         );
-        revalued.set(itemId, marked.some((e) => isRevaluationEntryOf(str(e, "entry_number") ?? "", itemId)));
+        revalued.set(
+          itemId,
+          marked.some((e) => isRevaluationEntryOf(str(e, "entry_number") ?? "", itemId)),
+        );
       }
       const item = items.get(itemId) ?? null;
       const currency = (str(item, "currency") ?? "USD").toUpperCase();
       const onHand = toUnits(level["quantity_on_hand"], QTY_SCALE) ?? 0n;
-      const movements = (movementsOf.get(itemId) ?? []).filter((m) => str(m, "warehouse_id") === warehouseId);
+      const movements = (movementsOf.get(itemId) ?? []).filter(
+        (m) => str(m, "warehouse_id") === warehouseId,
+      );
       const quantity = openingStockQuantity(onHand, movements);
       const std = toUnits(item?.["standard_cost"], STANDARD_COST_SCALE);
-      const value = std !== null && std > 0n && quantity > 0n ? openingStockValue(std, quantity, currency) : null;
+      const value =
+        std !== null && std > 0n && quantity > 0n
+          ? openingStockValue(std, quantity, currency)
+          : null;
       const existingId = posted.get(`${itemId}\u0000${warehouseId}`) ?? null;
       const status: OpeningPlanStatus =
         existingId !== null
@@ -254,7 +318,9 @@ export function buildInventoryOpeningRoutes(
         // A revalued pair is posted at the cost its poster names (ADR-0599), so the value at today's
         // standard is not what would be posted and is not offered as if it were.
         openingValue:
-          value === null || status === "revalued" ? null : renderMoney(value, currencyMinorUnits(currency)),
+          value === null || status === "revalued"
+            ? null
+            : renderMoney(value, currencyMinorUnits(currency)),
         currency,
         status,
         openingBalanceId: existingId,
@@ -267,11 +333,17 @@ export function buildInventoryOpeningRoutes(
     const byCurrency = new Map<string, bigint>();
     for (const r of rows) {
       if (r.status !== "ready" || r.openingValue === null) continue;
-      byCurrency.set(r.currency, (byCurrency.get(r.currency) ?? 0n) + (toUnits(r.openingValue, 3) ?? 0n));
+      byCurrency.set(
+        r.currency,
+        (byCurrency.get(r.currency) ?? 0n) + (toUnits(r.openingValue, 3) ?? 0n),
+      );
     }
     return [...byCurrency.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([currency, units]) => ({ currency, openingValue: renderMoney(units, currencyMinorUnits(currency)) }));
+      .map(([currency, units]) => ({
+        currency,
+        openingValue: renderMoney(units, currencyMinorUnits(currency)),
+      }));
   };
 
   const plan: Handler = guarded(async ({ principal, request }) => {
@@ -280,7 +352,9 @@ export function buildInventoryOpeningRoutes(
     const rows = await planFor(c);
     return json(200, {
       data: rows,
-      counts: Object.fromEntries(OPENING_PLAN_STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length])),
+      counts: Object.fromEntries(
+        OPENING_PLAN_STATUSES.map((s) => [s, rows.filter((r) => r.status === s).length]),
+      ),
       readyTotals: totals(rows),
     });
   });
@@ -297,7 +371,10 @@ export function buildInventoryOpeningRoutes(
               // pair the plan reports `revalued`; refused by the effect on an item never revalued.
               preRevaluationStandardCost: z
                 .string()
-                .regex(/^\d{1,10}(\.\d{1,4})?$/, "preRevaluationStandardCost is a cost with at most four decimal places")
+                .regex(
+                  /^\d{1,10}(\.\d{1,4})?$/,
+                  "preRevaluationStandardCost is a cost with at most four decimal places",
+                )
                 .optional(),
             })
             .strict(),
@@ -317,30 +394,54 @@ export function buildInventoryOpeningRoutes(
     const c = callerOf(principal, request.id);
     if ("kind" in c) return c;
     const body = PostBody.safeParse(parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const rows = await planFor(c);
     const named = body.data.pairs;
-    const targets: { readonly itemId: string; readonly warehouseId: string; readonly cost?: string }[] =
+    const targets: {
+      readonly itemId: string;
+      readonly warehouseId: string;
+      readonly cost?: string;
+    }[] =
       named === undefined
         ? rows.filter((r) => r.status === "ready")
         : named.map((p) => ({
             itemId: p.itemId,
             warehouseId: p.warehouseId,
-            ...(p.preRevaluationStandardCost !== undefined ? { cost: p.preRevaluationStandardCost } : {}),
+            ...(p.preRevaluationStandardCost !== undefined
+              ? { cost: p.preRevaluationStandardCost }
+              : {}),
           }));
     const postedRows: Rec[] = [];
-    const refused: { itemId: string; warehouseId: string; error: string; detail: string | null }[] = [];
+    const refused: { itemId: string; warehouseId: string; error: string; detail: string | null }[] =
+      [];
     for (const t of targets) {
-      const out = await call(c, "inventoryOpeningBalance.create", {}, {
-        item_id: t.itemId,
-        warehouse_id: t.warehouseId,
-        ...(t.cost !== undefined ? { pre_revaluation_standard_cost: t.cost } : {}),
-      });
+      const out = await call(
+        c,
+        "inventoryOpeningBalance.create",
+        {},
+        {
+          item_id: t.itemId,
+          warehouse_id: t.warehouseId,
+          ...(t.cost !== undefined ? { pre_revaluation_standard_cost: t.cost } : {}),
+        },
+      );
       const r = refusalOf(out);
       if (r !== null) {
         // The caller may not post at all: the same answer for every pair, so it is answered once.
-        if (postedRows.length === 0 && refused.length === 0 && out.kind === "json" && out.status === 403) return out;
-        refused.push({ itemId: t.itemId, warehouseId: t.warehouseId, error: r.code, detail: r.detail });
+        if (
+          postedRows.length === 0 &&
+          refused.length === 0 &&
+          out.kind === "json" &&
+          out.status === 403
+        )
+          return out;
+        refused.push({
+          itemId: t.itemId,
+          warehouseId: t.warehouseId,
+          error: r.code,
+          detail: r.detail,
+        });
         continue;
       }
       const id = writtenRecordId(out);
@@ -362,6 +463,9 @@ export function buildInventoryOpeningRoutes(
   const O = INVENTORY_OPENING_OPERATIONS;
   return [
     { route: route(O.plan, "GET", ["v1", "inventory", "opening-balances", "plan"]), handler: plan },
-    { route: route(O.post, "POST", ["v1", "inventory", "opening-balances", "post"]), handler: post },
+    {
+      route: route(O.post, "POST", ["v1", "inventory", "opening-balances", "post"]),
+      handler: post,
+    },
   ];
 }

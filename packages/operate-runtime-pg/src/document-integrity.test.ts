@@ -42,16 +42,49 @@ const MANIFEST = {
         { name: "email", type: { kind: "text" }, unique: { scope: ["account_id"] } },
       ],
     },
-    { name: "ContactTag", fields: [{ name: "contact_id", type: { kind: "reference", target: "Contact" } }] },
-    { name: "Survey", fields: [{ name: "contact_id", type: { kind: "reference", target: "Contact" } }] },
-    { name: "Invoice", fields: [{ name: "account_id", type: { kind: "reference", target: "Account" } }] },
-    { name: "Note", fields: [{ name: "account_id", type: { kind: "reference", target: "Account" } }] },
-    { name: "Orphan", fields: [{ name: "ghost_id", type: { kind: "reference", target: "Ghost" } }] },
+    {
+      name: "ContactTag",
+      fields: [{ name: "contact_id", type: { kind: "reference", target: "Contact" } }],
+    },
+    {
+      name: "Survey",
+      fields: [{ name: "contact_id", type: { kind: "reference", target: "Contact" } }],
+    },
+    {
+      name: "Invoice",
+      fields: [{ name: "account_id", type: { kind: "reference", target: "Account" } }],
+    },
+    {
+      name: "Note",
+      fields: [{ name: "account_id", type: { kind: "reference", target: "Account" } }],
+    },
+    {
+      name: "Orphan",
+      fields: [{ name: "ghost_id", type: { kind: "reference", target: "Ghost" } }],
+    },
   ],
   relations: [
-    { kind: "many_to_one", from: "Contact", field: "account_id", to: "Account", onDelete: "cascade" },
-    { kind: "many_to_one", from: "ContactTag", field: "contact_id", to: "Contact", onDelete: "cascade" },
-    { kind: "many_to_one", from: "Survey", field: "contact_id", to: "Contact", onDelete: "restrict" },
+    {
+      kind: "many_to_one",
+      from: "Contact",
+      field: "account_id",
+      to: "Account",
+      onDelete: "cascade",
+    },
+    {
+      kind: "many_to_one",
+      from: "ContactTag",
+      field: "contact_id",
+      to: "Contact",
+      onDelete: "cascade",
+    },
+    {
+      kind: "many_to_one",
+      from: "Survey",
+      field: "contact_id",
+      to: "Contact",
+      onDelete: "restrict",
+    },
     { kind: "many_to_one", from: "Note", field: "account_id", to: "Account", onDelete: "set_null" },
   ],
 } as unknown as Manifest;
@@ -69,7 +102,10 @@ interface Row {
  * statement whose shape later changed would make every "nothing references it" assertion pass
  * vacuously.
  */
-function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnection; rows: Row[]; sql: string[] } {
+function fakePg(
+  plan: DocumentIntegrityPlan,
+  seed: Row[] = [],
+): { conn: PgConnection; rows: Row[]; sql: string[] } {
   const rows: Row[] = seed.map((r) => ({ ...r, document: { ...r.document } }));
   const sql: string[] = [];
   const violates = (candidate: Row, ignore: Row | null): string | null => {
@@ -92,7 +128,10 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
     Object.assign(new Error("duplicate key value"), { code: "23505", constraint: name });
   const find = (entity: unknown, id: unknown): Row | undefined =>
     rows.find((r) => r.entity === entity && r.record_id === id);
-  const query = async (text: string, params: readonly unknown[] = []): Promise<{ rows: unknown[]; rowCount: number }> => {
+  const query = async (
+    text: string,
+    params: readonly unknown[] = [],
+  ): Promise<{ rows: unknown[]; rowCount: number }> => {
     assertBindArity(text, params);
     const s = text.replace(/\s+/g, " ").trim();
     sql.push(s);
@@ -100,11 +139,21 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
     if (s.startsWith("SELECT set_config")) return { rows: [], rowCount: 0 };
     if (s.startsWith("SELECT document FROM") && s.endsWith("FOR UPDATE")) {
       const r = find(p[1], p[2]);
-      return { rows: r === undefined ? [] : [{ document: r.document }], rowCount: r === undefined ? 0 : 1 };
+      return {
+        rows: r === undefined ? [] : [{ document: r.document }],
+        rowCount: r === undefined ? 0 : 1,
+      };
     }
-    if (/^SELECT 1 FROM \S+ WHERE tenant_id = \$1 AND entity = \$2 AND record_id = \$3 FOR (KEY SHARE|UPDATE)$/.test(s)) {
+    if (
+      /^SELECT 1 FROM \S+ WHERE tenant_id = \$1 AND entity = \$2 AND record_id = \$3 FOR (KEY SHARE|UPDATE)$/.test(
+        s,
+      )
+    ) {
       const r = find(p[1], p[2]);
-      return { rows: r === undefined ? [] : [{ "?column?": 1 }], rowCount: r === undefined ? 0 : 1 };
+      return {
+        rows: r === undefined ? [] : [{ "?column?": 1 }],
+        rowCount: r === undefined ? 0 : 1,
+      };
     }
     const byField = /document ->> '([A-Za-z_][A-Za-z0-9_]*)' = \$3/.exec(s);
     if (s.startsWith("SELECT record_id FROM") && byField !== null) {
@@ -113,9 +162,15 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
         .sort((a, b) => a.record_id.localeCompare(b.record_id));
       return { rows: hits.map((r) => ({ record_id: r.record_id })), rowCount: hits.length };
     }
-    if (s.startsWith("SELECT 1 FROM") && byField !== null && s.includes("NOT (record_id = ANY($4::text[]))")) {
+    if (
+      s.startsWith("SELECT 1 FROM") &&
+      byField !== null &&
+      s.includes("NOT (record_id = ANY($4::text[]))")
+    ) {
       const exclude = new Set(p[3] as string[]);
-      const hit = rows.find((r) => r.entity === p[1] && r.document[byField[1]!] === p[2] && !exclude.has(r.record_id));
+      const hit = rows.find(
+        (r) => r.entity === p[1] && r.document[byField[1]!] === p[2] && !exclude.has(r.record_id),
+      );
       return { rows: hit === undefined ? [] : [{}], rowCount: hit === undefined ? 0 : 1 };
     }
     if (s === UNIQUE_KEY_LOCK_SQL) return { rows: [{}], rowCount: 1 };
@@ -123,7 +178,8 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
       const r = find(p[1], p[2]);
       if (r === undefined) return { rows: [], rowCount: 0 };
       const out: Record<string, string | null> = {};
-      for (const m of s.matchAll(/\(document ->> '([A-Za-z_][A-Za-z0-9_]*)'\) AS (k\d+)/g)) out[m[2]!] = jsonText(r.document[m[1]!]);
+      for (const m of s.matchAll(/\(document ->> '([A-Za-z_][A-Za-z0-9_]*)'\) AS (k\d+)/g))
+        out[m[2]!] = jsonText(r.document[m[1]!]);
       return { rows: [out], rowCount: 1 };
     }
     if (s.startsWith("SELECT 1 FROM") && s.includes("record_id <> $3") && s.endsWith("LIMIT 1")) {
@@ -139,7 +195,11 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
       return { rows: hit === undefined ? [] : [{}], rowCount: hit === undefined ? 0 : 1 };
     }
     if (s.startsWith("INSERT INTO")) {
-      const row: Row = { entity: String(p[1]), record_id: String(p[2]), document: JSON.parse(String(p[3])) as EntityRecord };
+      const row: Row = {
+        entity: String(p[1]),
+        record_id: String(p[2]),
+        document: JSON.parse(String(p[3])) as EntityRecord,
+      };
       const clash = violates(row, null);
       if (clash !== null) throw uniqueError(clash);
       rows.push(row);
@@ -168,7 +228,8 @@ function fakePg(plan: DocumentIntegrityPlan, seed: Row[] = []): { conn: PgConnec
   };
   const conn: PgConnection = {
     query: query as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     close: async () => undefined,
   } as PgConnection;
   return { conn, rows, sql };
@@ -211,7 +272,10 @@ describe("planDocumentIntegrity", () => {
   });
 
   it("plans one partial unique expression index per declared field, scope first", () => {
-    expect(plan.uniqueIndexes.map((i) => `${i.entity}.${i.field}`)).toEqual(["Account.code", "Contact.email"]);
+    expect(plan.uniqueIndexes.map((i) => `${i.entity}.${i.field}`)).toEqual([
+      "Account.code",
+      "Contact.email",
+    ]);
     const contact = plan.uniqueIndexes[1]!;
     expect(contact.scope).toEqual(["account_id"]);
     expect(contact.sql).toBe(
@@ -226,12 +290,15 @@ describe("planDocumentIntegrity", () => {
     expect(a.startsWith(DOCUMENT_RUNTIME_INDEX_PREFIX)).toBe(true);
     expect(a.length).toBeLessThanOrEqual(63);
     // The scope is part of the identity: a declaration that gains a scope is a different index.
-    expect(documentUniqueIndexName("A", "f", [])).not.toBe(documentUniqueIndexName("A", "f", ["g"]));
+    expect(documentUniqueIndexName("A", "f", [])).not.toBe(
+      documentUniqueIndexName("A", "f", ["g"]),
+    );
   });
 
   it("takes each reference's onDelete from its many_to_one relation, restrict by default", () => {
     const rule = (e: string): string | undefined =>
-      [...plan.referencesFrom.values()].flat().find((x) => `${x.entity}.${x.field}` === e)?.onDelete;
+      [...plan.referencesFrom.values()].flat().find((x) => `${x.entity}.${x.field}` === e)
+        ?.onDelete;
     expect(rule("Contact.account_id")).toBe("cascade");
     expect(rule("Note.account_id")).toBe("set_null");
     expect(rule("Invoice.account_id")).toBe("restrict");
@@ -244,7 +311,9 @@ describe("planDocumentIntegrity", () => {
 
   it("refuses a name it cannot interpolate rather than withholding the guarantee in silence", () => {
     const bad = {
-      entities: [{ name: "Item", fields: [{ name: "sku'; drop", type: { kind: "text" }, unique: true }] }],
+      entities: [
+        { name: "Item", fields: [{ name: "sku'; drop", type: { kind: "text" }, unique: true }] },
+      ],
     } as unknown as Manifest;
     expect(() => planDocumentIntegrity(bad, TABLE)).toThrow(/cannot be indexed/);
   });
@@ -260,9 +329,15 @@ describe("PostgresEntityStore with a manifest — uniqueness", () => {
   });
 
   it("admits the same value under a different scope, and refuses it under the same one", async () => {
-    const h = harness([row("Account", "a1"), row("Account", "a2"), row("Contact", "c1", { account_id: "a1", email: "x" })]);
+    const h = harness([
+      row("Account", "a1"),
+      row("Account", "a2"),
+      row("Contact", "c1", { account_id: "a1", email: "x" }),
+    ]);
     await h.store.create(TENANT, "Contact", { id: "c2", account_id: "a2", email: "x" });
-    const err = await failure(h.store.create(TENANT, "Contact", { id: "c3", account_id: "a1", email: "x" }));
+    const err = await failure(
+      h.store.create(TENANT, "Contact", { id: "c3", account_id: "a1", email: "x" }),
+    );
     expect(err).toMatchObject({ field: "email" });
   });
 
@@ -301,18 +376,23 @@ describe("PostgresEntityStore with a manifest — references on write", () => {
 
   it("refuses a value no record id can equal", async () => {
     const h = harness([row("Account", "a1")]);
-    const err = await failure(h.store.create(TENANT, "Invoice", { id: "i1", account_id: { id: "a1" } }));
+    const err = await failure(
+      h.store.create(TENANT, "Invoice", { id: "i1", account_id: { id: "a1" } }),
+    );
     expect(err).toBeInstanceOf(ReferenceNotFound);
   });
 
   it("checks a reference an update changes, and not one it leaves as it was", async () => {
     // A row holding a dangling id from before the check existed can still be edited; that is when
     // Postgres re-checks a foreign key too.
-    const h = harness([row("Account", "a1"), row("Invoice", "i1", { account_id: "gone", memo: "x" })]);
+    const h = harness([
+      row("Account", "a1"),
+      row("Invoice", "i1", { account_id: "gone", memo: "x" }),
+    ]);
     await h.store.update(TENANT, "Invoice", "i1", { memo: "y" });
-    expect(await failure(h.store.update(TENANT, "Invoice", "i1", { account_id: "nope" }))).toBeInstanceOf(
-      ReferenceNotFound,
-    );
+    expect(
+      await failure(h.store.update(TENANT, "Invoice", "i1", { account_id: "nope" })),
+    ).toBeInstanceOf(ReferenceNotFound);
     await h.store.update(TENANT, "Invoice", "i1", { account_id: "a1" });
     expect(h.rows.find((r) => r.record_id === "i1")!.document.account_id).toBe("a1");
   });
@@ -383,8 +463,20 @@ describe("PostgresEntityStore with a manifest — references on delete", () => {
         },
       ],
       relations: [
-        { kind: "many_to_one", from: "Contact", field: "account_id", to: "Account", onDelete: "cascade" },
-        { kind: "many_to_one", from: "Contact", field: "peer_id", to: "Contact", onDelete: "restrict" },
+        {
+          kind: "many_to_one",
+          from: "Contact",
+          field: "account_id",
+          to: "Account",
+          onDelete: "cascade",
+        },
+        {
+          kind: "many_to_one",
+          from: "Contact",
+          field: "peer_id",
+          to: "Contact",
+          onDelete: "restrict",
+        },
       ],
     } as unknown as Manifest;
     const plan = planDocumentIntegrity(peers, TABLE);
@@ -405,7 +497,9 @@ describe("PostgresEntityStore with a manifest — references on delete", () => {
   });
 
   it("deletes a referenced record under --allow-dangling-references", async () => {
-    const h = harness([row("Account", "a1"), row("Invoice", "i1", { account_id: "a1" })], { enforceReferences: false });
+    const h = harness([row("Account", "a1"), row("Invoice", "i1", { account_id: "a1" })], {
+      enforceReferences: false,
+    });
     expect(await h.store.remove(TENANT, "Account", "a1")).toBe(true);
     expect(h.rows.map((r) => r.record_id)).toEqual(["i1"]);
   });
@@ -415,9 +509,22 @@ describe("PostgresEntityStore with a manifest — references on delete", () => {
       ...MANIFEST,
       entities: [
         { name: "Account", fields: [] },
-        { name: "Note", fields: [{ name: "account_id", type: { kind: "reference", target: "Account" }, required: true }] },
+        {
+          name: "Note",
+          fields: [
+            { name: "account_id", type: { kind: "reference", target: "Account" }, required: true },
+          ],
+        },
       ],
-      relations: [{ kind: "many_to_one", from: "Note", field: "account_id", to: "Account", onDelete: "set_null" }],
+      relations: [
+        {
+          kind: "many_to_one",
+          from: "Note",
+          field: "account_id",
+          to: "Account",
+          onDelete: "set_null",
+        },
+      ],
     } as unknown as Manifest;
     const plan = planDocumentIntegrity(required, TABLE);
     const fake = fakePg(plan, [row("Account", "a1"), row("Note", "n1", { account_id: "a1" })]);
@@ -435,13 +542,20 @@ describe("PostgresEntityStore with a manifest — references on delete", () => {
 function lockedHarness(seed: Row[] = [], indexed: readonly string[] = []) {
   const live = new Set(indexed);
   const plan = planDocumentIntegrity(MANIFEST, TABLE, { uniqueByLock: { indexed: live } });
-  const asIndexed: DocumentIntegrityPlan = { ...plan, uniqueIndexes: plan.uniqueIndexes.filter((i) => live.has(i.name)) };
+  const asIndexed: DocumentIntegrityPlan = {
+    ...plan,
+    uniqueIndexes: plan.uniqueIndexes.filter((i) => live.has(i.name)),
+  };
   const fake = fakePg(asIndexed, seed);
-  const store = new PostgresEntityStore(fake.conn, { manifest: MANIFEST, uniqueByLock: { indexed: live } });
+  const store = new PostgresEntityStore(fake.conn, {
+    manifest: MANIFEST,
+    uniqueByLock: { indexed: live },
+  });
   return { ...fake, store, plan };
 }
 
-const locks = (sql: readonly string[]): number => sql.filter((s) => s === UNIQUE_KEY_LOCK_SQL).length;
+const locks = (sql: readonly string[]): number =>
+  sql.filter((s) => s === UNIQUE_KEY_LOCK_SQL).length;
 
 describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations (ADR-0540)", () => {
   it("plans every declaration no live index covers, and nothing without the option", () => {
@@ -470,7 +584,9 @@ describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations 
     const h = lockedHarness([row("Account", "a1", { code: "A" })]);
     await h.store.create(TENANT, "Account", { id: "a2", code: "B" });
     expect(h.rows).toHaveLength(2);
-    expect(h.sql.filter((s) => s.includes("record_id <> $3")).every((s) => s.includes("tenant_id = $1"))).toBe(true);
+    expect(
+      h.sql.filter((s) => s.includes("record_id <> $3")).every((s) => s.includes("tenant_id = $1")),
+    ).toBe(true);
   });
 
   it("holds a scoped declaration to its scope, as the index would", async () => {
@@ -485,26 +601,38 @@ describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations 
     expect(locks(h.sql)).toBe(before);
     await h.store.create(TENANT, "Contact", { id: "c3", account_id: "a1", email: "x@y" });
     await h.store.create(TENANT, "Contact", { id: "c4", account_id: "a2", email: "x@y" });
-    const err = await failure(h.store.create(TENANT, "Contact", { id: "c5", account_id: "a1", email: "x@y" }));
+    const err = await failure(
+      h.store.create(TENANT, "Contact", { id: "c5", account_id: "a1", email: "x@y" }),
+    );
     expect(err).toMatchObject({ entity: "Contact", field: "email" });
   });
 
   it("compares document text, so a JSON number and the string of it collide exactly as the index's would", async () => {
     const h = lockedHarness([row("Account", "a1", { code: 5 })]);
-    expect(await failure(h.store.create(TENANT, "Account", { id: "a2", code: "5" }))).toBeInstanceOf(UniqueViolation);
+    expect(
+      await failure(h.store.create(TENANT, "Account", { id: "a2", code: "5" })),
+    ).toBeInstanceOf(UniqueViolation);
   });
 
   it("re-checks an update only when it changes the key, so a legacy duplicate can still be edited", async () => {
-    const h = lockedHarness([row("Account", "a1", { code: "A" }), row("Account", "a2", { code: "A", memo: "x" })]);
+    const h = lockedHarness([
+      row("Account", "a1", { code: "A" }),
+      row("Account", "a2", { code: "A", memo: "x" }),
+    ]);
     const before = locks(h.sql);
     await h.store.update(TENANT, "Account", "a2", { memo: "y" });
     expect(locks(h.sql)).toBe(before);
     await h.store.update(TENANT, "Account", "a2", { code: "B" });
-    expect(await failure(h.store.update(TENANT, "Account", "a2", { code: "A" }))).toBeInstanceOf(UniqueViolation);
+    expect(await failure(h.store.update(TENANT, "Account", "a2", { code: "A" }))).toBeInstanceOf(
+      UniqueViolation,
+    );
   });
 
   it("leaves a declaration an index covers to the database: no lock, and its 23505 is still a 409", async () => {
-    const h = lockedHarness([row("Account", "a1", { code: "A" })], [documentUniqueIndexName("Account", "code", [])]);
+    const h = lockedHarness(
+      [row("Account", "a1", { code: "A" })],
+      [documentUniqueIndexName("Account", "code", [])],
+    );
     const err = await failure(h.store.create(TENANT, "Account", { id: "a2", code: "A" }));
     expect(err).toMatchObject({ entity: "Account", field: "code" });
     expect(locks(h.sql)).toBe(0);
@@ -517,7 +645,10 @@ describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations 
     });
     let thrown: unknown;
     try {
-      rethrowDocumentUniqueViolation(plan, Object.assign(new Error("dup"), { code: "23505", constraint: foreign }));
+      rethrowDocumentUniqueViolation(
+        plan,
+        Object.assign(new Error("dup"), { code: "23505", constraint: foreign }),
+      );
     } catch (e) {
       thrown = e;
     }
@@ -525,13 +656,18 @@ describe("PostgresEntityStore with uniqueByLock — a tenant's own declarations 
   });
 
   it("spells the lock in the two-int4 keyspace, apart from the forensic chain's bigint one", () => {
-    expect(UNIQUE_KEY_LOCK_SQL).toBe("SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))");
+    expect(UNIQUE_KEY_LOCK_SQL).toBe(
+      "SELECT pg_advisory_xact_lock(hashtext('operate_entity_unique'), hashtext($1))",
+    );
   });
 });
 
 describe("ensureDocumentUniqueIndexes", () => {
   const plan = planDocumentIntegrity(MANIFEST, TABLE);
-  const [account, contact] = plan.uniqueIndexes as [(typeof plan.uniqueIndexes)[0], (typeof plan.uniqueIndexes)[0]];
+  const [account, contact] = plan.uniqueIndexes as [
+    (typeof plan.uniqueIndexes)[0],
+    (typeof plan.uniqueIndexes)[0],
+  ];
 
   /**
    * A fake that models the catalog: `live` is what `pg_index` holds, a successful build adds its
@@ -558,7 +694,8 @@ describe("ensureDocumentUniqueIndexes", () => {
         return { rows: [], rowCount: 0 };
       }
       if (text.startsWith("CREATE UNIQUE INDEX")) {
-        if (!inTx || !lockTimeoutSet) throw new Error("a build must run in a transaction with lock_timeout set");
+        if (!inTx || !lockTimeoutSet)
+          throw new Error("a build must run in a transaction with lock_timeout set");
         const n = (attempts.get(text) ?? 0) + 1;
         attempts.set(text, n);
         const e = opts.fail?.(text, n) ?? null;
@@ -577,9 +714,11 @@ describe("ensureDocumentUniqueIndexes", () => {
     };
     const conn = {
       query: (text: string, params: readonly unknown[] = []) => run(text, params, false),
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
         lockTimeoutSet = false;
-        const tx = { query: (text: string, params: readonly unknown[] = []) => run(text, params, true) };
+        const tx = {
+          query: (text: string, params: readonly unknown[] = []) => run(text, params, true),
+        };
         try {
           return await fn(tx as unknown as PgConnection);
         } finally {
@@ -589,12 +728,16 @@ describe("ensureDocumentUniqueIndexes", () => {
     } as unknown as PgConnection;
     return { conn, sql, catalogReads: () => reads };
   }
-  const pgError = (code: string, message = `pg ${code}`): Error => Object.assign(new Error(message), { code });
-  const creates = (sql: readonly string[]): string[] => sql.filter((s) => s.startsWith("CREATE UNIQUE INDEX"));
+  const pgError = (code: string, message = `pg ${code}`): Error =>
+    Object.assign(new Error(message), { code });
+  const creates = (sql: readonly string[]): string[] =>
+    sql.filter((s) => s.startsWith("CREATE UNIQUE INDEX"));
   const noSleep = { sleep: async (): Promise<void> => undefined };
 
   it("issues no CREATE at all for an index already present and valid, and reads the catalog once", async () => {
-    const { conn, sql, catalogReads } = ddlConn({ live: [account, contact].map((i) => ({ name: i.name, valid: true })) });
+    const { conn, sql, catalogReads } = ddlConn({
+      live: [account, contact].map((i) => ({ name: i.name, valid: true })),
+    });
     const r = await ensureDocumentUniqueIndexes(conn, plan, "meta");
     expect(r.results.map((x) => x.outcome)).toEqual(["enforced", "enforced"]);
     expect(creates(sql)).toEqual([]);
@@ -605,7 +748,9 @@ describe("ensureDocumentUniqueIndexes", () => {
 
   it("builds only the missing index, under lock_timeout, and verifies it afterwards", async () => {
     const { conn, sql, catalogReads } = ddlConn({ live: [{ name: account.name, valid: true }] });
-    const r = await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), { lockTimeoutMs: 1234 });
+    const r = await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), {
+      lockTimeoutMs: 1234,
+    });
     expect(r.results.map((x) => x.outcome)).toEqual(["enforced", "enforced"]);
     expect(creates(sql)).toEqual([contact.sql]);
     expect(sql).toContain("SET LOCAL lock_timeout = '1234ms'");
@@ -636,7 +781,12 @@ describe("ensureDocumentUniqueIndexes", () => {
   });
 
   it("reports a present invalid index without re-issuing a statement IF NOT EXISTS would accept", async () => {
-    const { conn, sql } = ddlConn({ live: [{ name: account.name, valid: false }, { name: contact.name, valid: true }] });
+    const { conn, sql } = ddlConn({
+      live: [
+        { name: account.name, valid: false },
+        { name: contact.name, valid: true },
+      ],
+    });
     const r = await ensureDocumentUniqueIndexes(conn, plan, "meta");
     expect(r.results.map((x) => x.outcome)).toEqual(["invalid_index", "enforced"]);
     expect(creates(sql)).toEqual([]);
@@ -652,7 +802,8 @@ describe("ensureDocumentUniqueIndexes", () => {
     const pauses: number[] = [];
     const { conn, sql } = ddlConn({
       live: [{ name: contact.name, valid: true }],
-      fail: (_s, n) => (n <= 2 ? pgError("55P03", "canceling statement due to lock timeout") : null),
+      fail: (_s, n) =>
+        n <= 2 ? pgError("55P03", "canceling statement due to lock timeout") : null,
     });
     const r = await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), {
       lockRetries: 2,
@@ -670,22 +821,34 @@ describe("ensureDocumentUniqueIndexes", () => {
       live: [{ name: contact.name, valid: true }],
       fail: () => pgError("55P03", "canceling statement due to lock timeout"),
     });
-    const r = await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), { lockRetries: 2, ...noSleep });
+    const r = await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), {
+      lockRetries: 2,
+      ...noSleep,
+    });
     expect(r.results[0]?.outcome).toBe("failed");
     expect(r.results[0]?.detail).toMatch(/^lock timeout: waited \d+ ms, 3 time\(s\)/);
     expect(creates(sql)).toHaveLength(3);
   });
 
   it("does not retry a refusal that is not a lock timeout", async () => {
-    const { conn, sql } = ddlConn({ live: [{ name: contact.name, valid: true }], fail: () => pgError("42501") });
-    await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), { lockRetries: 5, ...noSleep });
+    const { conn, sql } = ddlConn({
+      live: [{ name: contact.name, valid: true }],
+      fail: () => pgError("42501"),
+    });
+    await ensureDocumentUniqueIndexes(conn, plan, "meta", new Set(), {
+      lockRetries: 5,
+      ...noSleep,
+    });
     expect(creates(sql)).toHaveLength(1);
   });
 
   it("reports a runtime index the manifest no longer produces, with its DROP, and drops nothing", async () => {
     const stale = `${DOCUMENT_RUNTIME_INDEX_PREFIX}uq_0000000000000000`;
     const { conn, sql } = ddlConn({
-      live: [...[account, contact].map((i) => ({ name: i.name, valid: true })), { name: stale, valid: true }],
+      live: [
+        ...[account, contact].map((i) => ({ name: i.name, valid: true })),
+        { name: stale, valid: true },
+      ],
     });
     const r = await ensureDocumentUniqueIndexes(conn, plan, "meta");
     expect(r.stale).toEqual([{ name: stale, dropSql: `DROP INDEX "meta"."${stale}";` }]);

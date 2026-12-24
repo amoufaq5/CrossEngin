@@ -74,7 +74,12 @@ export function generateViewport(): Viewport {
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
   const { locale, digits } = await requestPreferences();
   return (
-    <html lang={locale} dir={LOCALE_INFO[locale].dir} data-digits={digits} className={`${inter.variable} ${arabic.variable}`}>
+    <html
+      lang={locale}
+      dir={LOCALE_INFO[locale].dir}
+      data-digits={digits}
+      className={`${inter.variable} ${arabic.variable}`}
+    >
       <body className="font-sans">
         <ServiceWorkerRegistration />
         <LocaleGate>

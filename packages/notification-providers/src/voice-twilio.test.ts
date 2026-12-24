@@ -2,12 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { FetchLike } from "./email-ses.js";
 import { basicAuthHeader, TWILIO_API_BASE_URL } from "./sms-twilio.js";
-import {
-  FakeFetch,
-  sendRequest,
-  TEST_E164_NUMBER,
-  throwingFetch,
-} from "./test-fakes.js";
+import { FakeFetch, sendRequest, TEST_E164_NUMBER, throwingFetch } from "./test-fakes.js";
 import {
   classifyVoiceCallStatus,
   DEFAULT_VOICE_LANGUAGE,
@@ -52,9 +47,7 @@ function voiceRequest(): ReturnType<typeof sendRequest> {
 }
 
 const QUEUED = (): FakeFetch =>
-  new FakeFetch([
-    { status: 201, body: '{"sid":"CA9","status":"queued","to":"+15551234567"}' },
-  ]);
+  new FakeFetch([{ status: 201, body: '{"sid":"CA9","status":"queued","to":"+15551234567"}' }]);
 
 const TWIML_OPTS = {
   language: DEFAULT_VOICE_LANGUAGE,
@@ -64,9 +57,7 @@ const TWIML_OPTS = {
 
 describe("request shape helpers", () => {
   it("builds the 2010-04-01 Calls resource path", () => {
-    expect(twilioCallsPath(ACCOUNT_SID)).toBe(
-      `/2010-04-01/Accounts/${ACCOUNT_SID}/Calls.json`,
-    );
+    expect(twilioCallsPath(ACCOUNT_SID)).toBe(`/2010-04-01/Accounts/${ACCOUNT_SID}/Calls.json`);
   });
 
   it("url-encodes an account sid in the path", () => {
@@ -83,23 +74,16 @@ describe("request shape helpers", () => {
 
 describe("TwiML rendering", () => {
   it("escapes every character that is markup in XML", () => {
-    expect(escapeXmlText(`a&b<c>d"e'f`)).toBe(
-      "a&amp;b&lt;c&gt;d&quot;e&apos;f",
-    );
+    expect(escapeXmlText(`a&b<c>d"e'f`)).toBe("a&amp;b&lt;c&gt;d&quot;e&apos;f");
   });
 
   it("drops the control characters XML cannot represent at all", () => {
     expect(escapeXmlText("a\u0000b\u000Bc\u007Fd")).toBe("abcd");
-    expect(stripXmlForbiddenChars("keep\tthis\nand\rthis")).toBe(
-      "keep\tthis\nand\rthis",
-    );
+    expect(stripXmlForbiddenChars("keep\tthis\nand\rthis")).toBe("keep\tthis\nand\rthis");
   });
 
   it("cannot be made to inject a verb through the spoken text", () => {
-    const twiml = renderVoiceTwiml(
-      '</Say><Dial>+15559998888</Dial><Say>',
-      TWIML_OPTS,
-    );
+    const twiml = renderVoiceTwiml("</Say><Dial>+15559998888</Dial><Say>", TWIML_OPTS);
     // The only element-opening `<` in the document are the ones this function wrote.
     expect(twiml).not.toContain("<Dial>");
     expect(twiml).toContain("&lt;Dial&gt;");
@@ -131,9 +115,7 @@ describe("TwiML rendering", () => {
   it("clips the spoken text, not the document, when it would exceed Twilio's cap", () => {
     const twiml = renderVoiceTwiml("x".repeat(9000), TWIML_OPTS);
     expect(twiml.length).toBeLessThanOrEqual(MAX_TWIML_CHARACTERS);
-    expect(twiml.startsWith('<?xml version="1.0" encoding="UTF-8"?><Response>')).toBe(
-      true,
-    );
+    expect(twiml.startsWith('<?xml version="1.0" encoding="UTF-8"?><Response>')).toBe(true);
     expect(twiml.endsWith("</Say></Response>")).toBe(true);
   });
 
@@ -157,9 +139,7 @@ describe("TwiML rendering", () => {
 
 describe("construction", () => {
   it("rejects a missing account sid", () => {
-    expect(() => sender(new FakeFetch().fn, { accountSid: "" })).toThrow(
-      /accountSid/,
-    );
+    expect(() => sender(new FakeFetch().fn, { accountSid: "" })).toThrow(/accountSid/);
   });
 
   it("rejects having no credential pair at all", () => {
@@ -174,34 +154,26 @@ describe("construction", () => {
   });
 
   it("rejects a caller id that is not E.164", () => {
-    expect(() => sender(new FakeFetch().fn, { fromNumber: "5550000000" })).toThrow(
-      /E\.164/,
-    );
+    expect(() => sender(new FakeFetch().fn, { fromNumber: "5550000000" })).toThrow(/E\.164/);
     expect(() => sender(new FakeFetch().fn, { fromNumber: "" })).toThrow(/E\.164/);
   });
 
   it("rejects a repeat count outside 1..5", () => {
     for (const repeatCount of [0, -1, 6, 1.5]) {
-      expect(() => sender(new FakeFetch().fn, { repeatCount })).toThrow(
-        /repeatCount/,
-      );
+      expect(() => sender(new FakeFetch().fn, { repeatCount })).toThrow(/repeatCount/);
     }
   });
 
   it("rejects a fallback language it would interpolate unescaped", () => {
-    expect(() =>
-      sender(new FakeFetch().fn, { language: '"><Dial>+1555</Dial>' }),
-    ).toThrow(/language/);
+    expect(() => sender(new FakeFetch().fn, { language: '"><Dial>+1555</Dial>' })).toThrow(
+      /language/,
+    );
   });
 
   it("prefers an api key over the account auth token for Basic auth", async () => {
     const fake = QUEUED();
-    await sender(fake.fn, { apiKeySid: "SK1", apiKeySecret: "key-secret" }).send(
-      voiceRequest(),
-    );
-    expect(fake.only.headers["authorization"]).toBe(
-      basicAuthHeader("SK1", "key-secret"),
-    );
+    await sender(fake.fn, { apiKeySid: "SK1", apiKeySecret: "key-secret" }).send(voiceRequest());
+    expect(fake.only.headers["authorization"]).toBe(basicAuthHeader("SK1", "key-secret"));
   });
 });
 
@@ -214,9 +186,7 @@ describe("send", () => {
     expect(fake.only.url).toBe(
       `${TWILIO_API_BASE_URL}/2010-04-01/Accounts/${ACCOUNT_SID}/Calls.json`,
     );
-    expect(fake.only.headers["content-type"]).toBe(
-      "application/x-www-form-urlencoded",
-    );
+    expect(fake.only.headers["content-type"]).toBe("application/x-www-form-urlencoded");
     expect(fake.only.headers["accept"]).toBe("application/json");
     expect(fake.only.headers["authorization"]).toBe(
       basicAuthHeader(ACCOUNT_SID, "auth-token-value"),
@@ -225,7 +195,7 @@ describe("send", () => {
     const form = new URLSearchParams(fake.only.body ?? "");
     expect(form.get("To")).toBe(TEST_E164_NUMBER);
     expect(form.get("From")).toBe(FROM_NUMBER);
-    expect(form.get("Twiml")).toContain("<Say language=\"en-US\">");
+    expect(form.get("Twiml")).toContain('<Say language="en-US">');
     // The decision: TwiML inline, never a Url for Twilio to fetch.
     expect(form.get("Url")).toBeNull();
 
@@ -253,9 +223,7 @@ describe("send", () => {
         locale: "de-DE",
       }),
     );
-    expect(new URLSearchParams(fake.only.body ?? "").get("Twiml")).toContain(
-      'language="de-DE"',
-    );
+    expect(new URLSearchParams(fake.only.body ?? "").get("Twiml")).toContain('language="de-DE"');
   });
 
   it("asks for the status callback events that carry AnsweredBy", async () => {
@@ -266,9 +234,7 @@ describe("send", () => {
     }).send(voiceRequest());
 
     const form = new URLSearchParams(fake.only.body ?? "");
-    expect(form.get("StatusCallback")).toBe(
-      "https://api.example.test/v1/webhooks/twilio-voice",
-    );
+    expect(form.get("StatusCallback")).toBe("https://api.example.test/v1/webhooks/twilio-voice");
     // Exactly one event, and the terminal one (ADR-0329). The three progress events can never
     // produce a suppression, so the webhook answers 422 and Twilio retries non-2xx — four callbacks
     // per call, each retried, for information the consumer discards. `completed` carries the
@@ -307,12 +273,8 @@ describe("send", () => {
 
   it("treats every accepted call status as provider acceptance", async () => {
     for (const status of TWILIO_CALL_ACCEPTED_STATUSES) {
-      const fake = new FakeFetch([
-        { status: 201, body: JSON.stringify({ sid: "CA1", status }) },
-      ]);
-      expect((await sender(fake.fn).send(voiceRequest())).outcome).toBe(
-        "delivered",
-      );
+      const fake = new FakeFetch([{ status: 201, body: JSON.stringify({ sid: "CA1", status }) }]);
+      expect((await sender(fake.fn).send(voiceRequest())).outcome).toBe("delivered");
     }
   });
 
@@ -321,9 +283,7 @@ describe("send", () => {
       ["busy", "twilio_voice_busy"],
       ["no-answer", "twilio_voice_no_answer"],
     ] as const) {
-      const fake = new FakeFetch([
-        { status: 201, body: JSON.stringify({ sid: "CA1", status }) },
-      ]);
+      const fake = new FakeFetch([{ status: 201, body: JSON.stringify({ sid: "CA1", status }) }]);
       const result = await sender(fake.fn).send(voiceRequest());
       expect(result.outcome).toBe("failed");
       expect(result.errorCode).toBe(code);
@@ -344,9 +304,7 @@ describe("send", () => {
   });
 
   it("treats a cancelled call as terminal without inventing a reason", async () => {
-    const fake = new FakeFetch([
-      { status: 201, body: '{"sid":"CA1","status":"canceled"}' },
-    ]);
+    const fake = new FakeFetch([{ status: 201, body: '{"sid":"CA1","status":"canceled"}' }]);
     const result = await sender(fake.fn).send(voiceRequest());
     expect(result.outcome).toBe("dropped");
     expect(result.errorCode).toBe("twilio_voice_canceled");
@@ -366,9 +324,7 @@ describe("send", () => {
 
   it("maps a 429 to rate_limited and a 5xx to a retryable failed", async () => {
     const throttled = new FakeFetch([{ status: 429, body: '{"code":20429}' }]);
-    expect((await sender(throttled.fn).send(voiceRequest())).outcome).toBe(
-      "rate_limited",
-    );
+    expect((await sender(throttled.fn).send(voiceRequest())).outcome).toBe("rate_limited");
     const down = new FakeFetch([{ status: 502, body: "" }]);
     const result = await sender(down.fn).send(voiceRequest());
     expect(result.outcome).toBe("failed");
@@ -391,9 +347,7 @@ describe("send", () => {
   });
 
   it("lets a transport failure propagate to the drain", async () => {
-    await expect(
-      sender(throwingFetch("EPIPE")).send(voiceRequest()),
-    ).rejects.toThrow("EPIPE");
+    await expect(sender(throwingFetch("EPIPE")).send(voiceRequest())).rejects.toThrow("EPIPE");
   });
 });
 

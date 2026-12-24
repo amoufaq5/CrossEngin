@@ -7,12 +7,7 @@ import {
   type Severity,
 } from "@crossengin/incident-response";
 
-import {
-  SLA_TARGETS,
-  assessIncidentSla,
-  formatIncidentSla,
-  incidentsBreachingSla,
-} from "./sla.js";
+import { SLA_TARGETS, assessIncidentSla, formatIncidentSla, incidentsBreachingSla } from "./sla.js";
 
 const T0 = "2026-09-30T10:00:00.000Z";
 
@@ -20,10 +15,7 @@ function atMinutes(n: number): string {
   return new Date(new Date(T0).getTime() + n * 60_000).toISOString();
 }
 
-function incident(
-  severity: Severity,
-  over: Partial<Record<string, unknown>> = {},
-): IncidentRecord {
+function incident(severity: Severity, over: Partial<Record<string, unknown>> = {}): IncidentRecord {
   return IncidentRecordSchema.parse({
     id: "INC-2026-0001",
     title: "Checkout latency",

@@ -176,7 +176,12 @@ export class PostgresDesignJobStore implements DesignJobStore {
         ` (tenant_id, status, phase, attempt, max_attempts, name, description, output_chars, issues)` +
         ` VALUES ($1, 'queued', 'queued', 0, $2, $3, $4, 0, '[]'::jsonb)` +
         ` RETURNING ${SELECT_COLUMNS}`;
-      const result = await tx.query(sql, [tenantId, input.maxAttempts, input.name, input.description]);
+      const result = await tx.query(sql, [
+        tenantId,
+        input.maxAttempts,
+        input.name,
+        input.description,
+      ]);
       const row = result.rows[0];
       if (row === undefined) throw new Error("INSERT did not return a row");
       return this.rowToRecord(row);

@@ -66,7 +66,13 @@ function report(over: Partial<IntegrityProofReport> = {}): IntegrityProofReport 
     fullBecause: "requested",
     checkpointSequence: null,
     integrity: { valid: true, brokenAt: null },
-    signatures: { valid: true, checked: 3, results: [], unresolvedFingerprints: [], unreadable: [] },
+    signatures: {
+      valid: true,
+      checked: 3,
+      results: [],
+      unresolvedFingerprints: [],
+      unreadable: [],
+    },
   };
   const anchors: AuditAnchorReport = {
     tenantId: TENANT_A,
@@ -151,7 +157,6 @@ describe("IntegrityEscalationConfigSchema", () => {
     ).toThrow();
   });
 });
-
 
 describe("IntegrityEscalator — declaring once, not every pass", () => {
   it("declares, pages and audits the first compromised verdict", async () => {
@@ -537,9 +542,9 @@ describe("IntegrityEscalator — the audit row names the cause", () => {
         anchorAudit: anchorAudit({ scanned: 3, disagreeing: null }),
       }),
     ).toMatchObject({ anchorDisagreements: null });
-    expect(await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: [refusedChainRow] })).toMatchObject(
-      { anchorDisagreements: { count: 0, anchors: [] } },
-    );
+    expect(
+      await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: [refusedChainRow] }),
+    ).toMatchObject({ anchorDisagreements: { count: 0, anchors: [] } });
   });
 
   it("carries no detail from a refused row, only its identity", async () => {
@@ -566,9 +571,7 @@ describe("IntegrityEscalator — the audit row names the cause", () => {
       identity: `seq-${String(i)}`,
       detail: "kind: invalid_enum_value",
     }));
-    expect(
-      await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: many }),
-    ).toMatchObject({
+    expect(await auditedAfter({ anchors: cleanAnchors(), chainRowsRefused: many })).toMatchObject({
       unreadable: {
         chainRows: {
           count: 25,
@@ -671,7 +674,13 @@ describe("IntegrityEscalator — every compromise cause has a key that explains 
     fullBecause: "requested",
     checkpointSequence: null,
     integrity: { valid: false, brokenAt: 3 },
-    signatures: { valid: true, checked: 3, results: [], unresolvedFingerprints: [], unreadable: [] },
+    signatures: {
+      valid: true,
+      checked: 3,
+      results: [],
+      unresolvedFingerprints: [],
+      unreadable: [],
+    },
   };
   const refused = (identity: string): UnreadableRow => ({
     identity,
@@ -817,11 +826,17 @@ describe("IntegrityEscalator — every compromise cause has a key that explains 
     const { audit, emitted } = fakeAudit();
     const e = new IntegrityEscalator({ config: config(), audit, now: () => new Date(AT) });
     await e.observe(report(EXHIBITS.chain_truncated));
-    await e.observe(report({ ...EXHIBITS.chain_truncated, verdict: "verified", truncation: {
-      checkpointSequence: 9,
-      tailSequence: 9,
-      truncated: false,
-    } }));
+    await e.observe(
+      report({
+        ...EXHIBITS.chain_truncated,
+        verdict: "verified",
+        truncation: {
+          checkpointSequence: 9,
+          tailSequence: 9,
+          truncated: false,
+        },
+      }),
+    );
     expect(emitted[1]).toMatchObject({ operation: INTEGRITY_RECOVERY_OPERATION });
     expect(emitted[1]?.after).toMatchObject({ verdict: "verified", causes: [] });
   });

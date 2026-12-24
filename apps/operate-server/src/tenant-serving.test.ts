@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { buildIndustryPackCatalog, type IndustryPackAssignment } from "./industry-packs.js";
 import { combinedWatermarkSource } from "./manifest-activation-poller.js";
-import { BUILTIN_PACK_NAMES, builtinPackAncestry, builtinPackSlug, loadBuiltinPack } from "./manifest-source.js";
+import {
+  BUILTIN_PACK_NAMES,
+  builtinPackAncestry,
+  builtinPackSlug,
+  loadBuiltinPack,
+} from "./manifest-source.js";
 import { TenantGatewayCache } from "./tenant-gateway-cache.js";
 import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 import { buildTenantServingResolver } from "./tenant-serving.js";
@@ -11,7 +16,9 @@ import type { OperateHttpServer } from "./server.js";
 const A = "66666666-6666-4666-8666-666666666666";
 const B = "77777777-7777-4777-8777-777777777777";
 
-async function resolver(opts: { design?: Record<string, unknown> | null; status?: IndustryPackAssignment["status"] } = {}) {
+async function resolver(
+  opts: { design?: Record<string, unknown> | null; status?: IndustryPackAssignment["status"] } = {},
+) {
   const core = await loadBuiltinPack("erp-core");
   const catalog = await buildIndustryPackCatalog({
     deploymentManifest: core,
@@ -43,7 +50,8 @@ async function resolver(opts: { design?: Record<string, unknown> | null; status?
     assignments: { get: async (t) => rows.get(t) ?? null },
     designs: { activeManifestFor: async (t) => (t === A ? (opts.design ?? null) : null) },
     // Stands in for `erpJobCoverage`: the parent's scheduled jobs, so the parent pack carries a list.
-    runnableJobsOf: (m) => Object.values(m.jobs ?? {}).filter((j) => j.trigger.kind === "scheduled"),
+    runnableJobsOf: (m) =>
+      Object.values(m.jobs ?? {}).filter((j) => j.trigger.kind === "scheduled"),
   });
 }
 
@@ -60,12 +68,16 @@ describe("buildTenantServingResolver — one answer to what a company is served"
     expect((await r.parentPackFor(A))?.slug).toBe("operate-erp/retail");
     expect((await r.parentPackFor(B))?.slug).toBe("operate-erp/core");
     // The parent's runnable jobs travel with it, for the designer's spec (ADR-0548).
-    expect((await r.parentPackFor(B))?.jobs.map((j) => j.id)).toContain("erp-core-overdue-invoice-reminder");
+    expect((await r.parentPackFor(B))?.jobs.map((j) => j.id)).toContain(
+      "erp-core-overdue-invoice-reminder",
+    );
     // And its labels, so a design over the pack it is sold is held to that pack's bundle (ADR-0558):
     // retail's own Arabic for its entities, which core's bundle does not carry.
     const retailAr = (await r.parentPackFor(A))?.labels.translations["ar"] ?? {};
     expect(retailAr["entity.Product"]).toMatch(/[\u0621-\u064A]/);
-    expect((await r.parentPackFor(B))?.labels.translations["ar"]?.["entity.Product"]).toBeUndefined();
+    expect(
+      (await r.parentPackFor(B))?.labels.translations["ar"]?.["entity.Product"],
+    ).toBeUndefined();
     expect((await r.lineageFor(A)).permittedParentSlug).toBe("operate-erp/retail");
     expect((await r.lineageFor(B)).permittedParentSlug).toBe("operate-erp/core");
   });
@@ -81,7 +93,10 @@ describe("buildTenantServingResolver — one answer to what a company is served"
     const ok = await (await resolver({ design: extendsRetail })).effectiveManifestFor(A);
     expect(ok?.entities?.some((e) => e.name === "Loyalty")).toBe(true);
     expect(ok?.entities?.some((e) => e.name === "Product")).toBe(true);
-    const wrong = { ...extendsRetail, meta: { ...extendsRetail.meta, extends: ["operate-erp/healthcare"] } };
+    const wrong = {
+      ...extendsRetail,
+      meta: { ...extendsRetail.meta, extends: ["operate-erp/healthcare"] },
+    };
     expect(await (await resolver({ design: wrong })).effectiveManifestFor(A)).toBeNull();
   });
 
@@ -91,13 +106,23 @@ describe("buildTenantServingResolver — one answer to what a company is served"
     const cache = new TenantGatewayCache({
       serving: r,
       build: (manifest, tenantId, serving) => {
-        built.push({ tenant: tenantId, slug: manifest.meta.slug, readOnly: [...serving.readOnlyEntities].sort() });
+        built.push({
+          tenant: tenantId,
+          slug: manifest.meta.slug,
+          readOnly: [...serving.readOnlyEntities].sort(),
+        });
         return {} as OperateHttpServer;
       },
     });
     expect((await cache.serverFor(A)).kind).toBe("server");
     expect((await cache.serverFor(B)).kind).toBe("none");
-    expect(built).toEqual([{ tenant: A, slug: "operate-erp/retail", readOnly: ["OrderLine", "Product", "SalesOrder", "Store"] }]);
+    expect(built).toEqual([
+      {
+        tenant: A,
+        slug: "operate-erp/retail",
+        readOnly: ["OrderLine", "Product", "SalesOrder", "Store"],
+      },
+    ]);
   });
 });
 
@@ -105,7 +130,10 @@ describe("combinedWatermarkSource", () => {
   it("moves a tenant's watermark when either source changes, and names a tenant in only one", async () => {
     let pack = new Map([[A, "erp-retail:active:1"]]);
     const source = combinedWatermarkSource([
-      { label: "manifest", source: { activationWatermarks: async () => new Map([[B, "2026-12-01T00:00:00.000Z"]]) } },
+      {
+        label: "manifest",
+        source: { activationWatermarks: async () => new Map([[B, "2026-12-01T00:00:00.000Z"]]) },
+      },
       { label: "pack", source: { activationWatermarks: async () => pack } },
     ]);
     const first = await source.activationWatermarks();

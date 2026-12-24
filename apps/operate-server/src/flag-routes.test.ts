@@ -37,8 +37,19 @@ function modelSource(): FlagRouteSource & {
     rowTenant === null || rowTenant === scope;
   const guarded = async (flag: FlagDefinition, expected: string): Promise<void> => {
     const stored = flagRows.get(flag.id);
-    if (stored === undefined || stored.updatedAt !== expected || stored.tenantId !== flag.tenantId) {
-      throw new FeatureFlagConflictError(flag.id, expected, "guard_refused", flag.tenantId, null, "stale");
+    if (
+      stored === undefined ||
+      stored.updatedAt !== expected ||
+      stored.tenantId !== flag.tenantId
+    ) {
+      throw new FeatureFlagConflictError(
+        flag.id,
+        expected,
+        "guard_refused",
+        flag.tenantId,
+        null,
+        "stale",
+      );
     }
     flagRows.set(flag.id, flag);
   };
@@ -92,7 +103,8 @@ function modelSource(): FlagRouteSource & {
     killSwitches: {
       listActiveForFlag: async (flagId, _limit, scope = null) => ({
         records: [...switchRows.values()].filter(
-          (k) => k.flagId === flagId && k.status === "triggered_active" && visible(k.tenantId, scope),
+          (k) =>
+            k.flagId === flagId && k.status === "triggered_active" && visible(k.tenantId, scope),
         ),
         unreadable: [],
       }),
@@ -106,13 +118,21 @@ function modelSource(): FlagRouteSource & {
       trigger: async (k) => {
         const stored = switchRows.get(k.id);
         if (stored?.status !== "armed") {
-          throw new KillSwitchNotFoundError(k.id, "guard_refused", k.tenantId, null, "not armed", "triggered");
+          throw new KillSwitchNotFoundError(
+            k.id,
+            "guard_refused",
+            k.tenantId,
+            null,
+            "not armed",
+            "triggered",
+          );
         }
         switchRows.set(k.id, k);
       },
       releaseActive: async (id, scope, input) => {
         const k = switchRows.get(id);
-        if (k === undefined || k.tenantId !== scope || k.status !== "triggered_active") return false;
+        if (k === undefined || k.tenantId !== scope || k.status !== "triggered_active")
+          return false;
         switchRows.set(id, {
           ...k,
           status: "released",
@@ -126,7 +146,11 @@ function modelSource(): FlagRouteSource & {
   };
 }
 
-const principal = (userId: string, role: string, tenantId: string | null = TENANT_A): ResolvedPrincipal =>
+const principal = (
+  userId: string,
+  role: string,
+  tenantId: string | null = TENANT_A,
+): ResolvedPrincipal =>
   ({
     principalId: userId,
     principalKind: "user",
@@ -149,7 +173,9 @@ function harness(over: Partial<FlagRoutesContext> = {}) {
   let tick = Date.parse("2026-10-01T00:00:00.000Z");
   const ctx: FlagRoutesContext = {
     source,
-    principalRoles: (p) => ({ primaryRole: (p?.grantedScopes[0] as string | undefined) ?? "anonymous" }),
+    principalRoles: (p) => ({
+      primaryRole: (p?.grantedScopes[0] as string | undefined) ?? "anonymous",
+    }),
     environment: "production",
     evaluateRoles: new Set(["erp_admin", "erp_viewer"]),
     adminRoles: new Set(["platform_admin"]),
@@ -231,15 +257,23 @@ describe("evaluate", () => {
   it("refuses anonymous, ungranted and tenantless callers", async () => {
     const h = harness();
     expect((await h.call("meta.flags.evaluate", null, { keys: ["a"] })).status).toBe(401);
-    expect((await h.call("meta.flags.evaluate", principal(ALICE, "nobody"), { keys: ["a"] })).status).toBe(403);
-    expect((await h.call("meta.flags.evaluate", principal(ALICE, "erp_viewer", null), { keys: ["a"] })).status).toBe(403);
+    expect(
+      (await h.call("meta.flags.evaluate", principal(ALICE, "nobody"), { keys: ["a"] })).status,
+    ).toBe(403);
+    expect(
+      (await h.call("meta.flags.evaluate", principal(ALICE, "erp_viewer", null), { keys: ["a"] }))
+        .status,
+    ).toBe(403);
   });
 
-  it.each(EVALUATION_SUBJECT_KEYS)("refuses a body naming %s rather than ignoring it", async (key) => {
-    const h = harness();
-    const r = await h.call("meta.flags.evaluate", viewer, { keys: ["a"], [key]: TENANT_B });
-    expect(r).toMatchObject({ status: 400, body: { error: "context_from_credential" } });
-  });
+  it.each(EVALUATION_SUBJECT_KEYS)(
+    "refuses a body naming %s rather than ignoring it",
+    async (key) => {
+      const h = harness();
+      const r = await h.call("meta.flags.evaluate", viewer, { keys: ["a"], [key]: TENANT_B });
+      expect(r).toMatchObject({ status: 400, body: { error: "context_from_credential" } });
+    },
+  );
 
   it("refuses an empty, oversized or malformed key list", async () => {
     const h = harness();
@@ -252,7 +286,9 @@ describe("evaluate", () => {
   it("answers flag_not_found for an unknown key and the default for an active flag", async () => {
     const h = harness();
     await activeFlag(h);
-    const r = await h.call("meta.flags.evaluate", viewer, { keys: ["checkout.new_flow", "ghost.flag"] });
+    const r = await h.call("meta.flags.evaluate", viewer, {
+      keys: ["checkout.new_flow", "ghost.flag"],
+    });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({
       environment: "production",
@@ -267,7 +303,9 @@ describe("evaluate", () => {
     const h = harness();
     await activeFlag(h, { tenantId: TENANT_B, key: "b.only" });
     const r = await h.call("meta.flags.evaluate", viewer, { keys: ["b.only"] });
-    expect((r.body["flags"] as Record<string, { reason: string }>)["b.only"]?.reason).toBe("flag_not_found");
+    expect((r.body["flags"] as Record<string, { reason: string }>)["b.only"]?.reason).toBe(
+      "flag_not_found",
+    );
   });
 
   it("answers 503 for the whole request when the store cannot be reached", async () => {
@@ -299,7 +337,11 @@ describe("authoring", () => {
     const flag = r.body["flag"] as FlagDefinition;
     expect(flag).toMatchObject({ status: "draft", createdBy: ALICE, ownerUserId: ALICE });
     expect(recordedBeforeWrite).toBe(true);
-    expect(h.events[0]).toMatchObject({ operation: "platform.feature_flag_created", tenantId: null, principalId: ALICE });
+    expect(h.events[0]).toMatchObject({
+      operation: "platform.feature_flag_created",
+      tenantId: null,
+      principalId: ALICE,
+    });
   });
 
   it("refuses the write when the audit record cannot be made", async () => {
@@ -315,7 +357,11 @@ describe("authoring", () => {
 
   it("refuses a default value the kind cannot serve", async () => {
     const h = harness();
-    const r = await h.call("platform.flags.create", admin, createBody({ defaultValueJson: '"no"' }));
+    const r = await h.call(
+      "platform.flags.create",
+      admin,
+      createBody({ defaultValueJson: '"no"' }),
+    );
     expect(r.status).toBe(422);
   });
 
@@ -459,7 +505,9 @@ describe("kill switches", () => {
   it("triggers a single-person kind at once, withholds the flag, and releases it", async () => {
     const h = harness();
     const flag = await activeFlag(h, { defaultValueJson: "true" });
-    const armed = await h.call("platform.flags.kill_switches.arm", admin, armBody(), { flagId: flag.id });
+    const armed = await h.call("platform.flags.kill_switches.arm", admin, armBody(), {
+      flagId: flag.id,
+    });
     expect(armed.status).toBe(201);
     const k = armed.body["killSwitch"] as KillSwitch;
     expect(k.status).toBe("triggered_active");
@@ -499,9 +547,13 @@ describe("kill switches", () => {
     expect((ev.body["flags"] as Record<string, unknown>)["checkout.new_flow"]).toMatchObject({
       reason: "default_returned",
     });
-    const self = await h.call("platform.kill_switches.trigger", admin, null, { killSwitchId: k.id });
+    const self = await h.call("platform.kill_switches.trigger", admin, null, {
+      killSwitchId: k.id,
+    });
     expect(self).toMatchObject({ status: 403, body: { error: "four_eyes_same_principal" } });
-    const other = await h.call("platform.kill_switches.trigger", admin2, null, { killSwitchId: k.id });
+    const other = await h.call("platform.kill_switches.trigger", admin2, null, {
+      killSwitchId: k.id,
+    });
     expect(other.status).toBe(200);
     expect(other.body["killSwitch"]).toMatchObject({
       status: "triggered_active",
@@ -513,14 +565,18 @@ describe("kill switches", () => {
   it("needs a second person for any switch on a four-eyes flag", async () => {
     const h = harness();
     const flag = await activeFlag(h, { requiresFourEyesToToggle: true });
-    const armed = await h.call("platform.flags.kill_switches.arm", admin, armBody(), { flagId: flag.id });
+    const armed = await h.call("platform.flags.kill_switches.arm", admin, armBody(), {
+      flagId: flag.id,
+    });
     expect((armed.body["killSwitch"] as KillSwitch).status).toBe("armed");
   });
 
   it("refuses a switch with no incident on a flag that requires one", async () => {
     const h = harness();
     const flag = await activeFlag(h, { requiresIncidentToKill: true });
-    const r = await h.call("platform.flags.kill_switches.arm", admin, armBody(), { flagId: flag.id });
+    const r = await h.call("platform.flags.kill_switches.arm", admin, armBody(), {
+      flagId: flag.id,
+    });
     expect(r.status).toBe(422);
   });
 
@@ -534,7 +590,12 @@ describe("kill switches", () => {
       { flagId: flag.id },
     );
     const k = armed.body["killSwitch"] as KillSwitch;
-    const r = await h.call("platform.kill_switches.release", admin2, { reason: "x" }, { killSwitchId: k.id });
+    const r = await h.call(
+      "platform.kill_switches.release",
+      admin2,
+      { reason: "x" },
+      { killSwitchId: k.id },
+    );
     expect(r).toMatchObject({ status: 409, body: { error: "kill_switch_not_active" } });
   });
 
@@ -545,15 +606,15 @@ describe("kill switches", () => {
       flagId: flag.id,
     });
     const a = await h.call("meta.flags.evaluate", viewer, { keys: ["checkout.new_flow"] });
-    expect((a.body["flags"] as Record<string, { reason: string }>)["checkout.new_flow"]?.reason).toBe(
-      "default_returned",
-    );
+    expect(
+      (a.body["flags"] as Record<string, { reason: string }>)["checkout.new_flow"]?.reason,
+    ).toBe("default_returned");
     const b = await h.call("meta.flags.evaluate", principal(ALICE, "erp_viewer", TENANT_B), {
       keys: ["checkout.new_flow"],
     });
-    expect((b.body["flags"] as Record<string, { reason: string }>)["checkout.new_flow"]?.reason).toBe(
-      "kill_switch_active",
-    );
+    expect(
+      (b.body["flags"] as Record<string, { reason: string }>)["checkout.new_flow"]?.reason,
+    ).toBe("kill_switch_active");
   });
 });
 
@@ -571,7 +632,11 @@ describe("formatFlagSurface", () => {
   });
 
   it("says out loud that an ungranted evaluation route refuses everything", () => {
-    const line = formatFlagSurface({ environment: "production", evaluateRoles: [], adminRoles: [] });
+    const line = formatFlagSurface({
+      environment: "production",
+      evaluateRoles: [],
+      adminRoles: [],
+    });
     expect(line).toContain("every evaluation is refused");
     expect(line).toContain("authoring is not mounted");
   });

@@ -5,10 +5,7 @@ import type {
   EnforcementPlan,
   LatencyVerdict,
 } from "@crossengin/observability-runtime";
-import {
-  INCIDENT_CLOSE_OUTS,
-  type IncidentCloseOut,
-} from "@crossengin/incident-response-runtime";
+import { INCIDENT_CLOSE_OUTS, type IncidentCloseOut } from "@crossengin/incident-response-runtime";
 import {
   SloEnforcementActionRecordSchema,
   SloEvaluationRecordSchema,
@@ -124,9 +121,7 @@ function breachOpened(): EnforcementDecision {
   };
 }
 
-function recovered(
-  overrides: { readonly closeOut?: IncidentCloseOut } = {},
-): EnforcementDecision {
+function recovered(overrides: { readonly closeOut?: IncidentCloseOut } = {}): EnforcementDecision {
   return {
     kind: "recovered",
     surface: "POST /v1/orders",

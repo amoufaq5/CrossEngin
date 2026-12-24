@@ -7,8 +7,16 @@ import {
   withDecimalWireType,
   type DecimalFieldIndex,
 } from "./decimal-store.js";
-import { InMemoryEntityStore, type EntityRecord, type EntityStore, type ListQuery } from "./store.js";
-import { isUnreadableStoredValue, keepingUnreadableStoredValues } from "./unreadable-stored-values.js";
+import {
+  InMemoryEntityStore,
+  type EntityRecord,
+  type EntityStore,
+  type ListQuery,
+} from "./store.js";
+import {
+  isUnreadableStoredValue,
+  keepingUnreadableStoredValues,
+} from "./unreadable-stored-values.js";
 
 const MANIFEST = {
   meta: { name: "dec", version: "1.0.0" },
@@ -47,7 +55,11 @@ describe("decimalFieldIndexFromManifest", () => {
   });
 
   it("is empty for a manifest with no entities", () => {
-    expect(decimalFieldIndexFromManifest({ meta: { name: "x", version: "1.0.0" } } as unknown as Manifest).size).toBe(0);
+    expect(
+      decimalFieldIndexFromManifest({
+        meta: { name: "x", version: "1.0.0" },
+      } as unknown as Manifest).size,
+    ).toBe(0);
   });
 });
 
@@ -153,10 +165,14 @@ describe("withDecimalWireType", () => {
   it("wraps the transaction-bound store, so a write effect's own writes convert too", async () => {
     const store = withDecimalWireType(new InMemoryEntityStore(), INDEX);
     expect(typeof (store as { withTransaction?: unknown }).withTransaction).toBe("function");
-    const seen = await (store as { withTransaction: (t: string, fn: (tx: EntityStore) => Promise<EntityRecord>) => Promise<EntityRecord> }).withTransaction(
-      "t1",
-      async (tx) => tx.create("t1", "Invoice", { id: "a", total: 7 }),
-    );
+    const seen = await (
+      store as {
+        withTransaction: (
+          t: string,
+          fn: (tx: EntityStore) => Promise<EntityRecord>,
+        ) => Promise<EntityRecord>;
+      }
+    ).withTransaction("t1", async (tx) => tx.create("t1", "Invoice", { id: "a", total: 7 }));
     expect(seen["total"]).toBe("7.00");
     expect((await store.get("t1", "Invoice", "a"))?.["total"]).toBe("7.00");
   });
@@ -184,14 +200,20 @@ describe("withDecimalWireType", () => {
       removeIf: async () => ({ kind: "not_found" }),
       getLocked: async () => null,
     };
-    expect((withDecimalWireType(plain, INDEX) as { withTransaction?: unknown }).withTransaction).toBeUndefined();
+    expect(
+      (withDecimalWireType(plain, INDEX) as { withTransaction?: unknown }).withTransaction,
+    ).toBeUndefined();
   });
 });
 
 describe("ordering under the wire type", () => {
   it("sorts a decimal by value, not by the string's spelling", async () => {
     const store = withDecimalWireType(new InMemoryEntityStore(), INDEX);
-    for (const [id, total] of [["a", 9.5], ["b", 10.25], ["c", 2]] as const) {
+    for (const [id, total] of [
+      ["a", 9.5],
+      ["b", 10.25],
+      ["c", 2],
+    ] as const) {
       await store.create("t1", "Invoice", { id, total });
     }
     const page = await store.listPage("t1", "Invoice", {
@@ -265,7 +287,9 @@ describe("an unreadable stored decimal inside a report run (ADR-0598)", () => {
     await expect(store.get("t1", "Invoice", "legacy")).rejects.toThrow(DecimalWireError);
     // A write never keeps a value it cannot store, inside the scope or not.
     await expect(
-      keepingUnreadableStoredValues(() => store.update("t1", "Invoice", "fine", { total: "about ten" })),
+      keepingUnreadableStoredValues(() =>
+        store.update("t1", "Invoice", "fine", { total: "about ten" }),
+      ),
     ).rejects.toThrow(/inbound/);
   });
 });

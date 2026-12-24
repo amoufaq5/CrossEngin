@@ -23,9 +23,19 @@ export type ParsedTaxCode =
       readonly suffix: "L" | "M" | "N" | "T";
       readonly nonCumulative: boolean;
     }
-  | { readonly kind: "k"; readonly regime: GbTaxRegime; readonly number: number; readonly nonCumulative: boolean }
+  | {
+      readonly kind: "k";
+      readonly regime: GbTaxRegime;
+      readonly number: number;
+      readonly nonCumulative: boolean;
+    }
   | { readonly kind: "br"; readonly regime: GbTaxRegime; readonly nonCumulative: boolean }
-  | { readonly kind: "d"; readonly regime: GbTaxRegime; readonly index: number; readonly nonCumulative: boolean }
+  | {
+      readonly kind: "d";
+      readonly regime: GbTaxRegime;
+      readonly index: number;
+      readonly nonCumulative: boolean;
+    }
   | { readonly kind: "nt"; readonly nonCumulative: boolean };
 
 /** Developers are told to allow codes of up to seven characters, e.g. 999999T (spec 3.3.2). */
@@ -66,7 +76,8 @@ export function parseTaxCode(raw: string): ParsedTaxCode | null {
 
 /** The code as HMRC writes it, for a payslip basis line. */
 export function formatTaxCode(code: ParsedTaxCode): string {
-  const prefix = code.kind === "nt" ? "" : code.regime === "scotland" ? "S" : code.regime === "wales" ? "C" : "";
+  const prefix =
+    code.kind === "nt" ? "" : code.regime === "scotland" ? "S" : code.regime === "wales" ? "C" : "";
   const body =
     code.kind === "nt"
       ? "NT"

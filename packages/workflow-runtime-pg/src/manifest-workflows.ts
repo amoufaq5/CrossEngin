@@ -84,9 +84,7 @@ export function surveyManifestWorkflows(
     findings,
     unreachable: findings
       .filter(
-        (f) =>
-          f.verdict === "definition_missing" ||
-          f.verdict === "definition_key_unrepresentable",
+        (f) => f.verdict === "definition_missing" || f.verdict === "definition_key_unrepresentable",
       )
       .map((f) => f.name),
   };

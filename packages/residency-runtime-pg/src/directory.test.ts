@@ -42,7 +42,8 @@ function fakePg(): { conn: PgConnection; calls: string[] } {
         ctx = before;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };
@@ -78,7 +79,9 @@ describe("PostgresTenantResidencyDirectory", () => {
   });
 
   it("validates schema name + tenant id", async () => {
-    expect(() => new PostgresTenantResidencyDirectory(fakePg().conn, { schema: "meta; DROP" })).toThrow(/invalid schema/);
+    expect(
+      () => new PostgresTenantResidencyDirectory(fakePg().conn, { schema: "meta; DROP" }),
+    ).toThrow(/invalid schema/);
     const dir = new PostgresTenantResidencyDirectory(fakePg().conn);
     await expect(dir.resolve("not-a-uuid!!")).rejects.toThrow(/invalid tenantId/);
   });

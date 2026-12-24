@@ -47,8 +47,10 @@ export const ERP_GROCERY_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.Supplier.field.account_id": "الحساب المرتبط",
 
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
-  "role.grocery_admin.description": "صلاحيات كاملة على موردي الأغذية والدفعات سريعة التلف، بما في ذلك تكلفة الدفعة.",
-  "role.receiving_clerk.description": "يستلم الدفعات سريعة التلف ويضعها على الرف، ويطّلع على الموردين دون تكلفة الدفعة.",
+  "role.grocery_admin.description":
+    "صلاحيات كاملة على موردي الأغذية والدفعات سريعة التلف، بما في ذلك تكلفة الدفعة.",
+  "role.receiving_clerk.description":
+    "يستلم الدفعات سريعة التلف ويضعها على الرف، ويطّلع على الموردين دون تكلفة الدفعة.",
 };
 
 /** The English twin of every Arabic key: what the console showed before, so English is unchanged. */
@@ -56,7 +58,10 @@ function englishFor(key: string): string {
   const derived = derivedEnglishLabel(key);
   if (derived !== null) return derived;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_GROCERY_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_GROCERY_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-grocery i18n: no English for '${key}'`);
 }

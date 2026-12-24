@@ -634,10 +634,7 @@ export async function handleHealthRequest(
  * whether to send them: a `HEAD` whose `content-length` disagreed with the `GET` it stands for is
  * the kind of thing a health-check client reads as a transport error.
  */
-export function toRawHealthResponse(
-  method: string,
-  response: HealthHttpResponse,
-): RawHttpResponse {
+export function toRawHealthResponse(method: string, response: HealthHttpResponse): RawHttpResponse {
   const bytes =
     response.body === null
       ? new Uint8Array(0)

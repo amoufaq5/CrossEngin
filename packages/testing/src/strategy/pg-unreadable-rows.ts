@@ -249,7 +249,8 @@ export const VERDICT_DESCRIPTIONS: Record<PageReadVerdict, string> = Object.free
   guarded_in_place: "reports the refused row and keeps the page, through its own try/catch",
   record_throwing: "one refused row takes the whole page with it",
   record_total: "asserts the contract rather than parsing it, so no clause is checked on read",
-  record_dropping: "drops the refused row and tells nobody, so the page is short by an unnamed amount",
+  record_dropping:
+    "drops the refused row and tells nobody, so the page is short by an unnamed amount",
   projection: "builds no contract record, so no row can be refused",
 });
 
@@ -375,15 +376,43 @@ export const UnreadableRowDeclarationSchema = z
       message: string,
     ): void => {
       if (wants(set) !== (value[field] !== undefined)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${message} (${value.reason})` });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [field],
+          message: `${message} (${value.reason})`,
+        });
       }
     };
-    pair("refusalCode", REFUSAL_BEARING_REASONS, "only a declared page refusal may name a refusal code, and it must name one");
-    pair("refusedIn", REFUSAL_BEARING_REASONS, "a declared page refusal must name the file that answers it");
-    pair("consumedBy", CONSUMER_BEARING_REASONS, "only an indivisible page may name its consumer, and it must name one");
-    pair("fencedBy", FENCE_BEARING_REASONS, "only an asserted record may name the fence that stands in for the parse, and it must name one");
-    pair("consequence", COST_BEARING_REASONS, "only a gap may state a consequence, and a gap must state one");
-    if (value.fencedBy !== undefined && value.fencedBy !== "nothing" && !SYMBOL.test(value.fencedBy)) {
+    pair(
+      "refusalCode",
+      REFUSAL_BEARING_REASONS,
+      "only a declared page refusal may name a refusal code, and it must name one",
+    );
+    pair(
+      "refusedIn",
+      REFUSAL_BEARING_REASONS,
+      "a declared page refusal must name the file that answers it",
+    );
+    pair(
+      "consumedBy",
+      CONSUMER_BEARING_REASONS,
+      "only an indivisible page may name its consumer, and it must name one",
+    );
+    pair(
+      "fencedBy",
+      FENCE_BEARING_REASONS,
+      "only an asserted record may name the fence that stands in for the parse, and it must name one",
+    );
+    pair(
+      "consequence",
+      COST_BEARING_REASONS,
+      "only a gap may state a consequence, and a gap must state one",
+    );
+    if (
+      value.fencedBy !== undefined &&
+      value.fencedBy !== "nothing" &&
+      !SYMBOL.test(value.fencedBy)
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["fencedBy"],
@@ -528,7 +557,8 @@ const UNDECLARED_BECAUSE: Record<PageReadVerdict, string> = Object.freeze({
   guarded_in_place:
     "it keeps the page and reports the row through its own try/catch, which is a second spelling of what readRows does",
   record_throwing: "it can throw",
-  record_total: "it asserts its record type rather than parsing it, so no clause is checked on read",
+  record_total:
+    "it asserts its record type rather than parsing it, so no clause is checked on read",
   record_dropping:
     "it catches the contract's refusal and answers null, so the row is dropped and nothing is told",
   projection: "",
@@ -682,9 +712,7 @@ export function countDeclarationsByReason(
 }
 
 /** The throwing sites with no `LIMIT` — where one refused row costs the most. */
-export function unboundedThrowingSites(
-  sites: readonly PageReadSite[],
-): readonly PageReadSite[] {
+export function unboundedThrowingSites(sites: readonly PageReadSite[]): readonly PageReadSite[] {
   return sites.filter((s) => s.verdict === "record_throwing" && !s.bounded);
 }
 
@@ -858,7 +886,10 @@ export function declaredScopes(code: string): readonly DeclaredScope[] {
       // An arrow's annotation sits between `)` and `=>`, so the trailing arrow is dropped; without
       // that, `(a: string): boolean => {` answers the return type `boolean =>`.
       returnType: annotation.startsWith(":")
-        ? annotation.slice(1).replace(/=>\s*$/, "").trim()
+        ? annotation
+            .slice(1)
+            .replace(/=>\s*$/, "")
+            .trim()
         : inline === ""
           ? null
           : inline,
@@ -868,10 +899,7 @@ export function declaredScopes(code: string): readonly DeclaredScope[] {
 }
 
 /** The innermost scope holding `at`, or `null` for module scope. */
-export function scopeAt(
-  scopes: readonly DeclaredScope[],
-  at: number,
-): DeclaredScope | null {
+export function scopeAt(scopes: readonly DeclaredScope[], at: number): DeclaredScope | null {
   let best: DeclaredScope | null = null;
   for (const scope of scopes) {
     if (at < scope.bodyStart || at >= scope.end) continue;
@@ -1075,7 +1103,9 @@ export function namedImports(text: string): ReadonlyMap<string, ImportedName> {
 const EXPRESSION_ARROW =
   /(?:^|\n)[ \t]*(?:export\s+)?(?:const|let)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+?)?\s*=\s*(?:async\s*)?\(/g;
 
-function expressionArrows(code: string): readonly { readonly name: string; readonly body: string; readonly returnType: string | null }[] {
+function expressionArrows(
+  code: string,
+): readonly { readonly name: string; readonly body: string; readonly returnType: string | null }[] {
   const out: { name: string; body: string; returnType: string | null }[] = [];
   for (const match of code.matchAll(EXPRESSION_ARROW)) {
     const name = match[1] ?? "";
@@ -1115,9 +1145,7 @@ function expressionArrows(code: string): readonly { readonly name: string; reado
   return out;
 }
 
-export function buildFunctionIndex(
-  sources: readonly WorkspaceSourceFile[],
-): FunctionIndex {
+export function buildFunctionIndex(sources: readonly WorkspaceSourceFile[]): FunctionIndex {
   const byFile = new Map<string, Map<string, ResolvedFunction>>();
   const byPackage = new Map<string, Map<string, ResolvedFunction[]>>();
   const byName = new Map<string, ResolvedFunction[]>();
@@ -1138,7 +1166,11 @@ export function buildFunctionIndex(
       byName.set(name, [...(byName.get(name) ?? []), resolved]);
     };
     for (const scope of declaredScopes(code)) {
-      add(scope.name, { file: source.file, body: code.slice(scope.bodyStart, scope.end), returnType: scope.returnType });
+      add(scope.name, {
+        file: source.file,
+        body: code.slice(scope.bodyStart, scope.end),
+        returnType: scope.returnType,
+      });
     }
     for (const arrow of expressionArrows(code)) {
       add(arrow.name, { file: source.file, body: arrow.body, returnType: arrow.returnType });
@@ -1174,11 +1206,17 @@ export function resolveFunction(
   if (imported === undefined) return null;
   if (imported.specifier.startsWith(".")) {
     const target = relativeTarget(file, imported.specifier);
-    return index.byFile.get(target)?.get(imported.imported) ?? index.byFile.get(target.replace(/\.ts$/, "/index.ts"))?.get(imported.imported) ?? null;
+    return (
+      index.byFile.get(target)?.get(imported.imported) ??
+      index.byFile.get(target.replace(/\.ts$/, "/index.ts"))?.get(imported.imported) ??
+      null
+    );
   }
   // A package specifier, its subpath ignored: the name is resolved in that package alone, and only
   // when exactly one function there carries it.
-  const pkgName = imported.specifier.startsWith("@") ? imported.specifier.split("/").slice(0, 2).join("/") : imported.specifier.split("/")[0]!;
+  const pkgName = imported.specifier.startsWith("@")
+    ? imported.specifier.split("/").slice(0, 2).join("/")
+    : imported.specifier.split("/")[0]!;
   for (const [dir, declared] of index.packageDirs) {
     if (declared !== pkgName) continue;
     const there = index.byPackage.get(dir)?.get(imported.imported) ?? [];
@@ -1315,7 +1353,13 @@ function calleeEvidence(
   // Asked before the body is walked: a swallowing conversion's *inner* mapper really does parse, so
   // walking it would report `zod_parse` for a call that cannot propagate it.
   if (swallowsItsOwnRefusal(resolved.body)) return [{ kind: "swallowing_callee", symbol: name }];
-  const nested = throwEvidence(resolved.body, resolved.file, index, depth + 1, new Set([...visited, id]));
+  const nested = throwEvidence(
+    resolved.body,
+    resolved.file,
+    index,
+    depth + 1,
+    new Set([...visited, id]),
+  );
   if (nested.length === 0) return [];
   if (nested.every((e) => e.kind === "swallowing_callee")) return nested;
   return [{ kind: "throwing_callee", symbol: name }];
@@ -1432,7 +1476,10 @@ export function rowPageBindingsIn(code: string): RowPageBindings {
     // without this arm its four row pages read as untraced — which is a coverage loss in the module
     // that surveys the catalog, not a hypothetical.
     const bound = (match[1] ?? "").startsWith("[")
-      ? (match[1] ?? "").slice(1, -1).split(",").map((n) => n.trim())
+      ? (match[1] ?? "")
+          .slice(1, -1)
+          .split(",")
+          .map((n) => n.trim())
       : [match[1] ?? ""];
     const holdsTheArray = /\.\s*rows\s*$/.test(value.trim()) || /\.\s*rows\b[^;]*$/.test(value);
     for (const name of bound) {
@@ -1553,7 +1600,8 @@ export function conversionName(argument: string, rowVariable?: string): string {
     rowVariable ??
     (arrow < 0
       ? undefined
-      : (/([A-Za-z_$][\w$]*)\s*(?::[^)]*)?\)?\s*$/.exec(trimmed.slice(0, arrow))?.[1] ?? undefined));
+      : (/([A-Za-z_$][\w$]*)\s*(?::[^)]*)?\)?\s*$/.exec(trimmed.slice(0, arrow))?.[1] ??
+        undefined));
   const body = arrow < 0 ? trimmed : trimmed.slice(arrow + 2);
   // An arrow whose body **is** an object literal is `<inline>` whatever it calls inside, because the
   // conversion is the literal and not the first helper it reaches for. Without this,
@@ -1670,8 +1718,7 @@ export function scanModuleForPageReads(
     const enclosing = scopeAt(scopes, at);
     const scope = enclosing?.name ?? "<module>";
     const scopeText = declared.slice(enclosing?.bodyStart ?? 0, enclosing?.end ?? declared.length);
-    const evidence =
-      shape === "primitive" ? [] : throwEvidence(expression, source.file, index);
+    const evidence = shape === "primitive" ? [] : throwEvidence(expression, source.file, index);
     const recordType = recordTypeForSite(conversion, source.file, index, enclosing, returned);
     if (shape !== "primitive" && recordType === null && conversion !== "<inline>") {
       unannotated.push(`${source.file}::${scope}::${conversion}`);
@@ -1790,7 +1837,13 @@ export function scanModuleForPageReads(
     // "delete this line" and "find out what happened".
     const parts = splitArguments(argument);
     const conversion = conversionName(parts[1] ?? "");
-    push(match.index, "primitive", conversion, conversionExpression(parts[1] ?? ""), isReturned(code, match.index));
+    push(
+      match.index,
+      "primitive",
+      conversion,
+      conversionExpression(parts[1] ?? ""),
+      isReturned(code, match.index),
+    );
   }
 
   return { sites, coverage: { untracedRowReceivers, destructured, unannotated } };
@@ -1908,8 +1961,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "audit_page_unreadable",
     refusedIn: "apps/operate-server/src/audit-read-routes.ts",
-    note:
-      "ADR-0313's audit trail: the route catches the throw and answers 500 audit_page_unreadable rather than letting it escape unclassified, because a trail page that silently lost a row would be read as the tenant having done less than it did.",
+    note: "ADR-0313's audit trail: the route catches the throw and answers 500 audit_page_unreadable rather than letting it escape unclassified, because a trail page that silently lost a row would be read as the tenant having done less than it did.",
   },
   {
     file: "apps/operate-server/src/integrity-verdict-store.ts",
@@ -1918,8 +1970,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "stored_verdict_invalid",
     refusedIn: "apps/operate-server/src/integrity-verdict-routes.ts",
-    note:
-      "A stored verdict that no longer parses is the one row an integrity reader must not be served silently; the route answers 500 stored_verdict_invalid and names it (ADR-0303).",
+    note: "A stored verdict that no longer parses is the one row an integrity reader must not be served silently; the route answers 500 stored_verdict_invalid and names it (ADR-0303).",
   },
   {
     file: "apps/operate-server/src/notification-template-store.ts",
@@ -1928,8 +1979,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "template_page_unreadable",
     refusedIn: "apps/operate-server/src/notification-template-routes.ts",
-    note:
-      "ADR-0313 refuses unsafe authored content rather than storing it, so a template row the contract refuses is an authoring defect the author must see: the route answers 400 template_page_unreadable, the only one of the five that is a 4xx.",
+    note: "ADR-0313 refuses unsafe authored content rather than storing it, so a template row the contract refuses is an authoring defect the author must see: the route answers 400 template_page_unreadable, the only one of the five that is a 4xx.",
   },
   {
     file: "apps/operate-server/src/read-state-store.ts",
@@ -1938,8 +1988,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "read_state_unavailable",
     refusedIn: "apps/operate-server/src/read-state-routes.ts",
-    note:
-      "ADR-0309's inbox: the store's own comment argues that an inbox which fails loudly beats one that hides a notice, and the route turns the throw into 503 read_state_unavailable so the nav badge degrades rather than lying.",
+    note: "ADR-0309's inbox: the store's own comment argues that an inbox which fails loudly beats one that hides a notice, and the route turns the throw into 503 read_state_unavailable so the nav badge degrades rather than lying.",
   },
   {
     file: "apps/operate-server/src/read-state-store.ts",
@@ -1948,8 +1997,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "read_state_unavailable",
     refusedIn: "apps/operate-server/src/read-state-routes.ts",
-    note:
-      "The watermark half of the same method and the same refusal: a watermark read as absent would re-show every notice below it, which is the one answer worse than a 503.",
+    note: "The watermark half of the same method and the same refusal: a watermark read as absent would re-show every notice below it, which is the one answer worse than a 503.",
   },
   /* --------------------------- throwing is the answer this read owes (6) */
   {
@@ -1958,8 +2006,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "backfillChatSearchIndex",
-    note:
-      "Not a page of records but one backfill batch of the chat search index (ADR-0574): every message's words are written by one INSERT in the batch's transaction, so a body the folding refused fails the batch, the backfill logs it and leaves that tenant for the next boot, and the store never marks its index complete — search keeps the unindexed scan in this process, so nothing is missed.",
+    note: "Not a page of records but one backfill batch of the chat search index (ADR-0574): every message's words are written by one INSERT in the batch's transaction, so a body the folding refused fails the batch, the backfill logs it and leaves that tenant for the next boot, and the store never marks its index complete — search keeps the unindexed scan in this process, so nothing is missed.",
   },
   {
     file: "apps/operate-server/src/design-review-store.ts",
@@ -1967,8 +2014,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "designReviewCounts",
-    note:
-      "An aggregate, not a page of records: a count computed over rows that silently skipped one is a wrong number presented as a count, which is the class ADR-0372 exists to end, and readRows has no per-row record here to hand back.",
+    note: "An aggregate, not a page of records: a count computed over rows that silently skipped one is a wrong number presented as a count, which is the class ADR-0372 exists to end, and readRows has no per-row record here to hand back.",
   },
   {
     file: "apps/operate-server/src/integrity-verdict-store.ts",
@@ -1976,8 +2022,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "integrityVerdictCounts",
-    note:
-      "The same aggregate shape one store over, and sharper because the figure is about audit-chain integrity: a verdict tally that under-counts compromised rows reads as a healthier chain than the database holds.",
+    note: "The same aggregate shape one store over, and sharper because the figure is about audit-chain integrity: a verdict tally that under-counts compromised rows reads as a healthier chain than the database holds.",
   },
   {
     file: "apps/operate-server/src/recipient-resolver.ts",
@@ -1985,8 +2030,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "drainAllTenants",
-    note:
-      "ADR-0302 made both suppression readers fail closed on purpose: a suppression list short by one row mails the address that row exists to protect. The throw is bounded by design, because the drain catches per tenant and retries.",
+    note: "ADR-0302 made both suppression readers fail closed on purpose: a suppression list short by one row mails the address that row exists to protect. The throw is bounded by design, because the drain catches per tenant and retries.",
   },
   {
     file: "apps/operate-server/src/platform-users.ts",
@@ -1994,8 +2038,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "subjectMemberships",
-    note:
-      "ADR-0479's takeover check reads every membership the subject holds across tenants and asks whether one carries a platform authority the caller lacks. A list short by one row is a pass for exactly the membership that row is, so the read throws and the credential route answers 503 subject_roles_unresolved.",
+    note: "ADR-0479's takeover check reads every membership the subject holds across tenants and asks whether one carries a platform authority the caller lacks. A list short by one row is a pass for exactly the membership that row is, so the read throws and the credential route answers 503 subject_roles_unresolved.",
   },
   {
     file: "apps/operate-server/src/platform-users.ts",
@@ -2003,8 +2046,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "rowToMembership",
     reason: "page_is_indivisible",
     consumedBy: "subjectMemberships",
-    note:
-      "The same read's per-row conversion: an unreadable membership row is a grant the takeover check cannot see, so it refuses (503 subject_roles_unresolved) rather than deciding over the readable rows alone.",
+    note: "The same read's per-row conversion: an unreadable membership row is a grant the takeover check cannot see, so it refuses (503 subject_roles_unresolved) rather than deciding over the readable rows alone.",
   },
   {
     file: "apps/operate-server/src/credential-hash-admission.ts",
@@ -2012,8 +2054,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "probeCredentialHashAdmission",
-    note:
-      "A boot probe over the live CHECK constraints on meta.users.credential_hash, not a page of records: the verdict is a property of the whole set (does any constraint refuse this binary's hash format), so a set short by one constraint is a wrong verdict. The throw is a rethrow after rolling the probe's savepoint back, and the boot reports it.",
+    note: "A boot probe over the live CHECK constraints on meta.users.credential_hash, not a page of records: the verdict is a property of the whole set (does any constraint refuse this binary's hash format), so a set short by one constraint is a wrong verdict. The throw is a rethrow after rolling the probe's savepoint back, and the boot reports it.",
   },
   {
     file: "apps/operate-server/src/suppression-store.ts",
@@ -2021,8 +2062,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "suppressionFromRow",
     reason: "page_is_indivisible",
     consumedBy: "drainAllTenants",
-    note:
-      "The second of ADR-0302's two suppression readers, under the same rule: a partial safety list is worse than no answer, so this page may not be served short.",
+    note: "The second of ADR-0302's two suppression readers, under the same rule: a partial safety list is worse than no answer, so this page may not be served short.",
   },
   {
     file: "packages/operate-runtime-pg/src/tenant-schema-erase.ts",
@@ -2030,8 +2070,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "page_is_indivisible",
     consumedBy: "eraseTenantSchema",
-    note:
-      "The survey a human approves a DROP SCHEMA from (ADR-0316), and the figures a tombstone commits to: a survey short by one table under-reports what is about to be destroyed, so refusing is the only answer that cannot license a false proof.",
+    note: "The survey a human approves a DROP SCHEMA from (ADR-0316), and the figures a tombstone commits to: a survey short by one table under-reports what is about to be destroyed, so refusing is the only answer that cannot license a false proof.",
   },
   {
     file: "apps/operate-server/src/serving-role-survey.ts",
@@ -2039,8 +2078,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "parseSessionPolicyVisibility",
     reason: "page_is_indivisible",
     consumedBy: "formatServingRoleSurvey",
-    note:
-      "A claim about every policied table at once — `confined on all N` — so a page short by one refused row would assert confinement over a table nobody read. The survey catches the throw and reports `unreadable` for the whole page, which asserts nothing, rather than a figure over a subset.",
+    note: "A claim about every policied table at once — `confined on all N` — so a page short by one refused row would assert confinement over a table nobody read. The survey catches the throw and reports `unreadable` for the whole page, which asserts nothing, rather than a figure over a subset.",
   },
   /* ----------------------- ADR-0362's class: asserted, never parsed (13) */
   {
@@ -2051,8 +2089,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a group row is read as the catalog admits it — its display name and externalId bounded by CHECKs — and no contract clause beyond that is checked",
-    note:
-      "ADR-0580's group reads inside a change's locked transaction: rowToGroup is total on purpose, because dropping a group there would move people's roles on a partial picture, and a throw would refuse every group write the provider sends for the company.",
+    note: "ADR-0580's group reads inside a change's locked transaction: rowToGroup is total on purpose, because dropping a group there would move people's roles on a partial picture, and a throw would refuse every group write the provider sends for the company.",
   },
   {
     file: "apps/operate-server/src/scim-store.ts",
@@ -2062,8 +2099,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a mapping is read as the catalog admits it — match_kind is a two-value CHECK and the role a bounded string re-checked against the served roles at every recalculation",
-    note:
-      "ADR-0580's group-to-role mappings, read whole inside the change's transaction for the reason rowToGroup is: a mapping silently dropped would take its role away from everyone it grants.",
+    note: "ADR-0580's group-to-role mappings, read whole inside the change's transaction for the reason rowToGroup is: a mapping silently dropped would take its role away from everyone it grants.",
   },
   {
     file: "apps/operate-server/src/scim-store.ts",
@@ -2073,8 +2109,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a group a provider lists, or the console shows, is rendered as the catalog admits it",
-    note:
-      "The read side of ADR-0580's groups (listGroups, groupOverview): the same total mapper, so the page the provider reconciles against and the one the change acts on cannot disagree about which groups exist.",
+    note: "The read side of ADR-0580's groups (listGroups, groupOverview): the same total mapper, so the page the provider reconciles against and the one the change acts on cannot disagree about which groups exist.",
   },
   {
     file: "apps/operate-server/src/scim-store.ts",
@@ -2084,8 +2119,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "an ancestor group the console resolves off the current page is rendered as the catalog admits it",
-    note:
-      "ADR-0602's paged overview: the groups above a page's groups that are not on it, read so an inherited role is shown whatever page its ancestor is on. The same total mapper as the page itself, so an ancestor cannot be dropped from one and shown on the other.",
+    note: "ADR-0602's paged overview: the groups above a page's groups that are not on it, read so an inherited role is shown whatever page its ancestor is on. The same total mapper as the page itself, so an ancestor cannot be dropped from one and shown on the other.",
   },
   {
     file: "apps/operate-server/src/digest-store.ts",
@@ -2095,8 +2129,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a digest item whose category or priority is outside its enum is dispatched rather than reported",
-    note:
-      "digestItemFromRow is nine String() coercions in an object literal typed DigestItemRecord: category and priority reach a sender as whatever the column holds, and no clause of the contract is checked on read.",
+    note: "digestItemFromRow is nine String() coercions in an object literal typed DigestItemRecord: category and priority reach a sender as whatever the column holds, and no clause of the contract is checked on read.",
   },
   {
     file: "apps/operate-server/src/recipient-resolver.ts",
@@ -2106,8 +2139,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "UUID_RE",
     consequence:
       "displayName and primaryRole are asserted, so a malformed one reaches a dispatch unexamined",
-    note:
-      "rowToRecipient checks the two fields a delivery cannot proceed without and asserts the rest: a row failing those answers null and is dropped by the loop, which for an audience is a filter rather than a refusal.",
+    note: "rowToRecipient checks the two fields a delivery cannot proceed without and asserts the rest: a row failing those answers null and is dropped by the loop, which for an audience is a filter rather than a refusal.",
   },
   {
     file: "apps/operate-server/src/user-fk-readiness.ts",
@@ -2117,8 +2149,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a catalog shape this binary does not expect is reported as a reference rather than as a survey that could not be read",
-    note:
-      "A pg_catalog introspection row rather than a tenant record: UserReference is this module's own shape over columns Postgres itself produced, so there is no stored contract for a parse to check.",
+    note: "A pg_catalog introspection row rather than a tenant record: UserReference is this module's own shape over columns Postgres itself produced, so there is no stored contract for a parse to check.",
   },
   {
     file: "packages/ai-architect-pg/src/message-store.ts",
@@ -2127,8 +2158,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "latent while the read has no caller outside its tests: a row whose timestamp is not an instant (a stored 'infinity') throws and takes the session's whole list with it, while every other contract clause is still unchecked on read",
-    note:
-      "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
+    note: "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
   },
   {
     file: "packages/ai-architect-pg/src/proposal-store.ts",
@@ -2137,8 +2167,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "latent while the read has no caller outside its tests: a row whose timestamp is not an instant (a stored 'infinity') throws and takes the session's whole list with it, while every other contract clause is still unchecked on read",
-    note:
-      "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
+    note: "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
   },
   {
     file: "packages/ai-architect-pg/src/session-store.ts",
@@ -2147,8 +2176,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "latent while the read has no caller outside its tests: a row whose timestamp is not an instant (a stored 'infinity') throws and takes the session's whole list with it, while every other contract clause is still unchecked on read",
-    note:
-      "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
+    note: "rowToRecord turns the TIMESTAMPTZ columns into ISO strings through requireIsoInstant, which throws on a value that is not an instant — before that the record carried node-postgres's Date typed as a string (ADR-0331's class). The old declaration's 'served to the design-review surface' named a consumer that does not exist: no non-test caller reads this list.",
   },
   {
     file: "packages/operate-runtime-pg/src/entity-ops.ts",
@@ -2158,8 +2186,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "validateBody",
     consequence:
       "a document that no longer matches the entity it is served as reaches the gateway unexamined",
-    note:
-      "The JSONB document store hands the stored document straight back as an EntityRecord. The shape is fenced on the write path by the manifest's validation plan, not on read, so a document written by an earlier manifest is served against the current one.",
+    note: "The JSONB document store hands the stored document straight back as an EntityRecord. The shape is fenced on the write path by the manifest's validation plan, not on read, so a document written by an earlier manifest is served against the current one.",
   },
   {
     file: "packages/workflow-runtime-pg/src/activity-claim.ts",
@@ -2168,8 +2195,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "record_asserted_not_parsed",
     fencedBy: "nothing",
     consequence: "an activity row outside its contract is handed to a worker rather than reported",
-    note:
-      "The activity half of the same claim shape, asserted the same way from its own RETURNING row.",
+    note: "The activity half of the same claim shape, asserted the same way from its own RETURNING row.",
   },
   {
     file: "packages/workflow-runtime-pg/src/job-cancellation.ts",
@@ -2179,8 +2205,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a reaped run id that is not the shape the caller expects is logged rather than reported",
-    note:
-      "Two ids out of the reaper's own RETURNING clause, asserted as ReapedJobRun. There is no contract clause to check beyond the columns' own types.",
+    note: "Two ids out of the reaper's own RETURNING clause, asserted as ReapedJobRun. There is no contract clause to check beyond the columns' own types.",
   },
   {
     file: "packages/workflow-runtime-pg/src/job-claim.ts",
@@ -2190,8 +2215,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "JOB_KINDS",
     consequence:
       "attempts and the lease timestamps are asserted, so a hand-edited row is executed rather than reported",
-    note:
-      "The claim builds ClaimedJob from the row it just locked with no parse. The one field with a domain is job_kind, whose column CHECK pg-value-set-domains asserts mirrors the contract enum, so the database is the fence here rather than a read-side parse.",
+    note: "The claim builds ClaimedJob from the row it just locked with no parse. The one field with a domain is job_kind, whose column CHECK pg-value-set-domains asserts mirrors the contract enum, so the database is the fence here rather than a read-side parse.",
   },
   {
     file: "packages/workflow-runtime-pg/src/timer-claim.ts",
@@ -2199,9 +2223,9 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     conversion: "<inline>",
     reason: "record_asserted_not_parsed",
     fencedBy: "nothing",
-    consequence: "a timer row edited into a shape the contract forbids is fired rather than reported",
-    note:
-      "ClaimedTimer is built inline from the RETURNING row of the claim's own UPDATE, so every field is asserted from the column type. A worker acts on it immediately, which is why nothing between the two would be read.",
+    consequence:
+      "a timer row edited into a shape the contract forbids is fired rather than reported",
+    note: "ClaimedTimer is built inline from the RETURNING row of the claim's own UPDATE, so every field is asserted from the column type. A worker acts on it immediately, which is why nothing between the two would be read.",
   },
   {
     file: "packages/access-reviews-runtime-pg/src/decision-store.ts",
@@ -2211,8 +2235,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     fencedBy: "nothing",
     consequence:
       "a NULL in either business key would render as 'null' in the finding's id and detail, where ADR-0331's rule is that a finding carries an identity or admits it has none",
-    note:
-      "DecisionCampaignMismatch is this module's own projection of two columns and not a stored contract, so there is no clause for a parse to check (user-fk-readiness.ts' reason, over tenant data rather than a pg_catalog row). Both columns are NOT NULL with a regex CHECK the catalog declares, so the assertion is true for every row the database admits and the only way it is wrong is a drift surveyCheckAdmission reports at boot. Deliberately not a flatMap that drops the row: record_dropping has no members left and a silent dropper may only be unmigrated (ADR-0405).",
+    note: "DecisionCampaignMismatch is this module's own projection of two columns and not a stored contract, so there is no clause for a parse to check (user-fk-readiness.ts' reason, over tenant data rather than a pg_catalog row). Both columns are NOT NULL with a regex CHECK the catalog declares, so the assertion is true for every row the database admits and the only way it is wrong is a drift surveyCheckAdmission reports at boot. Deliberately not a flatMap that drops the row: record_dropping has no members left and a silent dropper may only be unmigrated (ADR-0405).",
   },
   /* --------------------------- the row is dropped and nobody is told (2) */
   /* ------------------ the backlog: these should go through the primitive */
@@ -2223,8 +2246,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "design_review_page_unreadable",
     refusedIn: "apps/operate-server/src/design-review-routes.ts",
-    note:
-      "The reviewer's queue (ADR-0368's approval gate). A named 500 and deliberately not a 400 like template_page_unreadable: that row was authored through its own surface by its caller, while a proposal's author is the tenant's Architect and its reader is the platform reviewer, so 'your request is wrong' is false for them. A short page here would be worse than the refusal, because it hides a pending design from the only queue that approves one.",
+    note: "The reviewer's queue (ADR-0368's approval gate). A named 500 and deliberately not a 400 like template_page_unreadable: that row was authored through its own surface by its caller, while a proposal's author is the tenant's Architect and its reader is the platform reviewer, so 'your request is wrong' is false for them. A short page here would be worse than the refusal, because it hides a pending design from the only queue that approves one.",
   },
   {
     file: "apps/operate-server/src/notification-store.ts",
@@ -2233,8 +2255,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "inbox_page_unreadable",
     refusedIn: "apps/operate-server/src/notification-routes.ts",
-    note:
-      "The tenant's own inbox page, and the one of these routes with a non-privileged caller, so the refusal carries no detail at all. 500 and not 503: the condition is permanent and a 503 invites a retry that cannot help, which is the inverse mistake this app already made once with gatewayTimeout's 504 (ADR-0359).",
+    note: "The tenant's own inbox page, and the one of these routes with a non-privileged caller, so the refusal carries no detail at all. 500 and not 503: the condition is permanent and a 503 invites a retry that cannot help, which is the inverse mistake this app already made once with gatewayTimeout's 504 (ADR-0359).",
   },
   {
     file: "apps/operate-server/src/platform-admin.ts",
@@ -2243,8 +2264,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "tenant_page_unreadable",
     refusedIn: "apps/operate-server/src/platform-admin.ts",
-    note:
-      "The platform console's tenant list, which is the surface an operator reaches every other platform act from — so a short page reads as a tenant that was never provisioned, which is the one wrong answer this list must not give. The refusal is also MORE useful than a short page here, because ?status= and the cursor let an operator narrow around the bad row where a short page gives them nothing to narrow on. Refused in the same file, which is where the handler lives.",
+    note: "The platform console's tenant list, which is the surface an operator reaches every other platform act from — so a short page reads as a tenant that was never provisioned, which is the one wrong answer this list must not give. The refusal is also MORE useful than a short page here, because ?status= and the cursor let an operator narrow around the bad row where a short page gives them nothing to narrow on. Refused in the same file, which is where the handler lives.",
   },
   {
     file: "apps/operate-server/src/platform-users.ts",
@@ -2253,8 +2273,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "user_page_unreadable",
     refusedIn: "apps/operate-server/src/platform-users.ts",
-    note:
-      "ADR-0364's user registry page, the surface the first password is set from. The console's own client refuses a prefix for the same reason (operate-web/lib/users.ts), so a short page would be a lie the UI could not detect; the stats tile beside it counts every row, so the two would disagree silently.",
+    note: "ADR-0364's user registry page, the surface the first password is set from. The console's own client refuses a prefix for the same reason (operate-web/lib/users.ts), so a short page would be a lie the UI could not detect; the stats tile beside it counts every row, so the two would disagree silently.",
   },
   {
     file: "apps/operate-server/src/platform-users.ts",
@@ -2263,8 +2282,7 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "membership_page_unreadable",
     refusedIn: "apps/operate-server/src/platform-users.ts",
-    note:
-      "The membership half of the same registry, which ADR-0365's role fence reads. A membership row is an authorization fact — the grant an operator revokes from — and it is the one of these pages with no sibling count tile to cross-check against, so a short page is undetectable from the console. Read through withTenantContext, so the refusal is also the honest answer where RLS and a malformed row are indistinguishable from here.",
+    note: "The membership half of the same registry, which ADR-0365's role fence reads. A membership row is an authorization fact — the grant an operator revokes from — and it is the one of these pages with no sibling count tile to cross-check against, so a short page is undetectable from the console. Read through withTenantContext, so the refusal is also the honest answer where RLS and a malformed row are indistinguishable from here.",
   },
   {
     file: "apps/operate-server/src/tenant-manifests.ts",
@@ -2273,10 +2291,9 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "page_refusal_declared",
     refusalCode: "manifest_page_unreadable",
     refusedIn: "apps/operate-server/src/ai-design-routes.ts",
-    note:
-      "The activated-manifest list a tenant's own designs are read from (ADR-0314). This handler had NO catch at all before ADR-0373, so the throw escaped as an unclassified 500 — and it is the one of these list routes live on a flag the shipped compose passes (--ai-design). Named with no detail, because a manifest row quotes the tenant's own design.",
+    note: "The activated-manifest list a tenant's own designs are read from (ADR-0314). This handler had NO catch at all before ADR-0373, so the throw escaped as an unclassified 500 — and it is the one of these list routes live on a flag the shipped compose passes (--ai-design). Named with no detail, because a manifest row quotes the tenant's own design.",
   },
-  
+
   {
     file: "packages/ai-architect-pg/src/tool-invocation-store.ts",
     scope: "listForSession",
@@ -2292,14 +2309,9 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "latent while the store has no caller; if one lands, a refused route row un-serves every route in the registry",
-    note:
-      "PostgresRouteRegistry is declared callerless in pg-unreachable-stores.ts: ADR-0336 records it as a different serving model rather than a queue position, so the cost is latent.",
+    note: "PostgresRouteRegistry is declared callerless in pg-unreachable-stores.ts: ADR-0336 records it as a different serving model rather than a queue position, so the cost is latent.",
   },
-  
-  
-  
-  
-  
+
   {
     file: "packages/incident-response-runtime-pg/src/replayer.ts",
     scope: "replayIncidents",
@@ -2307,10 +2319,9 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "nothing is lost; the cost is a second spelling of one rule, which ADR-0334 records as where two copies eventually disagree",
-    note:
-      "The replayer already does the right thing in its own words — a parse failure is pushed as a drift finding and the sweep continues (ADR-0289) — through a per-row try/catch of its own rather than through readRows.",
+    note: "The replayer already does the right thing in its own words — a parse failure is pushed as a drift finding and the sweep continues (ADR-0289) — through a per-row try/catch of its own rather than through readRows.",
   },
-  
+
   {
     file: "packages/workflow-runtime-pg/src/definition-store.ts",
     scope: "loadEngineDefinitions",
@@ -2318,10 +2329,8 @@ export const UNREADABLE_ROW_SITES: readonly UnreadableRowDeclaration[] = Object.
     reason: "unmigrated",
     consequence:
       "nothing is lost; the cost is that the reporting half is spelled here rather than shared",
-    note:
-      "Reports through the primitive's own textIdentity and unreadableDetail helpers and keeps the loop, because the loop also enforces one definition id per page, which readRows has no place to put.",
+    note: "Reports through the primitive's own textIdentity and unreadableDetail helpers and keeps the loop, because the loop also enforces one definition id per page, which readRows has no place to put.",
   },
-  
 ]);
 
 /* ------------------------------------------------------------ refused anchors */

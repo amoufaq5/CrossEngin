@@ -77,7 +77,8 @@ export class TenantAuditPolicyCache {
           next.set(tenantId, policy);
           if (this.opts.floor !== undefined) {
             const { narrowingIgnored } = widenWithLivePolicy(this.opts.floor(tenantId), policy);
-            if (narrowingIgnored.length > 0) this.opts.onNarrowingIgnored?.(tenantId, narrowingIgnored);
+            if (narrowingIgnored.length > 0)
+              this.opts.onNarrowingIgnored?.(tenantId, narrowingIgnored);
           }
         }
       } catch (err) {
@@ -179,7 +180,9 @@ export function buildTenantAuditPolicyCache(
     tenants: opts.tenants,
     ...(opts.onError !== undefined ? { onError: opts.onError } : {}),
     ...(opts.floor !== undefined ? { floor: opts.floor } : {}),
-    ...(opts.onNarrowingIgnored !== undefined ? { onNarrowingIgnored: opts.onNarrowingIgnored } : {}),
+    ...(opts.onNarrowingIgnored !== undefined
+      ? { onNarrowingIgnored: opts.onNarrowingIgnored }
+      : {}),
   });
   const refresher = new TenantAuditPolicyRefresher({
     cache,

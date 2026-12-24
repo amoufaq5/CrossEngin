@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { aggregationPackKey, type SupplyChainAggregation, type SupplyChainEvent, type SupplyChainPack } from "@crossengin/operate-runtime";
+import {
+  aggregationPackKey,
+  type SupplyChainAggregation,
+  type SupplyChainEvent,
+  type SupplyChainPack,
+} from "@crossengin/operate-runtime";
 
 import type { TrackTraceAuthority, TrackTraceEventKind } from "./track-trace-model.js";
 
@@ -79,7 +84,11 @@ export class EpcUnencodable extends Error {
  */
 export function sgtinUrn(gtin14: string, companyPrefixLength: number, serial: string): string {
   if (!/^\d{14}$/.test(gtin14)) throw new EpcUnencodable("a GTIN-14 is 14 digits");
-  if (!Number.isInteger(companyPrefixLength) || companyPrefixLength < 6 || companyPrefixLength > 12) {
+  if (
+    !Number.isInteger(companyPrefixLength) ||
+    companyPrefixLength < 6 ||
+    companyPrefixLength > 12
+  ) {
     throw new EpcUnencodable("a GS1 company prefix is 6 to 12 digits");
   }
   const indicator = gtin14.slice(0, 1);
@@ -91,7 +100,11 @@ export function sgtinUrn(gtin14: string, companyPrefixLength: number, serial: st
 /** `urn:epc:id:sgln:<company prefix>.<location reference>.0` for a 13-digit GLN with no extension. */
 export function sglnUrn(gln13: string, companyPrefixLength: number): string {
   if (!/^\d{13}$/.test(gln13)) throw new EpcUnencodable("a GLN is 13 digits");
-  if (!Number.isInteger(companyPrefixLength) || companyPrefixLength < 6 || companyPrefixLength > 12) {
+  if (
+    !Number.isInteger(companyPrefixLength) ||
+    companyPrefixLength < 6 ||
+    companyPrefixLength > 12
+  ) {
     throw new EpcUnencodable("a GS1 company prefix is 6 to 12 digits");
   }
   return `urn:epc:id:sgln:${gln13.slice(0, companyPrefixLength)}.${gln13.slice(companyPrefixLength, 12)}.0`;
@@ -103,7 +116,11 @@ export function sglnUrn(gln13: string, companyPrefixLength: number): string {
  */
 export function ssccUrn(sscc18: string, companyPrefixLength: number): string {
   if (!/^\d{18}$/.test(sscc18)) throw new EpcUnencodable("an SSCC is 18 digits");
-  if (!Number.isInteger(companyPrefixLength) || companyPrefixLength < 6 || companyPrefixLength > 12) {
+  if (
+    !Number.isInteger(companyPrefixLength) ||
+    companyPrefixLength < 6 ||
+    companyPrefixLength > 12
+  ) {
     throw new EpcUnencodable("a GS1 company prefix is 6 to 12 digits");
   }
   return `urn:epc:id:sscc:${sscc18.slice(1, 1 + companyPrefixLength)}.${sscc18.slice(0, 1)}${sscc18.slice(1 + companyPrefixLength, 17)}`;
@@ -126,14 +143,56 @@ interface CbvShape {
 
 /** A total map, so a new event kind is a compile error until it says how it is written. */
 export const CBV_FOR_KIND: Readonly<Record<TrackTraceEventKind, CbvShape>> = Object.freeze({
-  receive: { action: "OBSERVE", bizStep: "receiving", disposition: "active", transfer: false, objectEvent: true },
-  dispatch: { action: "OBSERVE", bizStep: "shipping", disposition: "in_transit", transfer: true, objectEvent: true },
+  receive: {
+    action: "OBSERVE",
+    bizStep: "receiving",
+    disposition: "active",
+    transfer: false,
+    objectEvent: true,
+  },
+  dispatch: {
+    action: "OBSERVE",
+    bizStep: "shipping",
+    disposition: "in_transit",
+    transfer: true,
+    objectEvent: true,
+  },
   // A customer return comes back into quarantine, not into saleable stock.
-  return_receive: { action: "OBSERVE", bizStep: "receiving", disposition: "non_sellable_other", transfer: false, objectEvent: true },
-  return_dispatch: { action: "OBSERVE", bizStep: "returning", disposition: "returned", transfer: true, objectEvent: true },
-  decommission: { action: "DELETE", bizStep: "decommissioning", disposition: "inactive", transfer: false, objectEvent: true },
-  aggregate: { action: "OBSERVE", bizStep: "packing", disposition: "in_progress", transfer: false, objectEvent: false },
-  disaggregate: { action: "OBSERVE", bizStep: "unpacking", disposition: "in_progress", transfer: false, objectEvent: false },
+  return_receive: {
+    action: "OBSERVE",
+    bizStep: "receiving",
+    disposition: "non_sellable_other",
+    transfer: false,
+    objectEvent: true,
+  },
+  return_dispatch: {
+    action: "OBSERVE",
+    bizStep: "returning",
+    disposition: "returned",
+    transfer: true,
+    objectEvent: true,
+  },
+  decommission: {
+    action: "DELETE",
+    bizStep: "decommissioning",
+    disposition: "inactive",
+    transfer: false,
+    objectEvent: true,
+  },
+  aggregate: {
+    action: "OBSERVE",
+    bizStep: "packing",
+    disposition: "in_progress",
+    transfer: false,
+    objectEvent: false,
+  },
+  disaggregate: {
+    action: "OBSERVE",
+    bizStep: "unpacking",
+    disposition: "in_progress",
+    transfer: false,
+    objectEvent: false,
+  },
 });
 
 interface AggregationCbv {
@@ -148,7 +207,9 @@ interface AggregationCbv {
  * (ADD); reopening the unpacking (DELETE); a receipt observes the supplier's packing (OBSERVE); a
  * dispatch carries ADD only for a unit loaded open, whose packing nothing reported.
  */
-export const AGGREGATION_CBV_FOR_KIND: Readonly<Record<TrackTraceEventKind, AggregationCbv | null>> = Object.freeze({
+export const AGGREGATION_CBV_FOR_KIND: Readonly<
+  Record<TrackTraceEventKind, AggregationCbv | null>
+> = Object.freeze({
   receive: { action: "OBSERVE", bizStep: "receiving", disposition: "active" },
   dispatch: { action: "ADD", bizStep: "packing", disposition: "in_progress" },
   return_receive: null,
@@ -187,14 +248,21 @@ interface Resolved {
   readonly partner: string | null;
   readonly senderGln: string;
   /** Each case and pallet as a parent and its children's EPCs, cases before their pallet. */
-  readonly aggregations: readonly { readonly eventId: string; readonly parent: string; readonly children: readonly string[] }[];
+  readonly aggregations: readonly {
+    readonly eventId: string;
+    readonly parent: string;
+    readonly children: readonly string[];
+  }[];
   /** How those are written for this event's kind. */
   readonly aggregationCbv: AggregationCbv;
 }
 
 /** A deterministic EPCIS event id for the nth aggregation of an outbox event, as hex. */
 function derivedEventHex(instanceId: string, n: number): string {
-  return createHash("sha256").update(`${instanceId}:aggregation:${String(n)}`).digest("hex").slice(0, 32);
+  return createHash("sha256")
+    .update(`${instanceId}:aggregation:${String(n)}`)
+    .digest("hex")
+    .slice(0, 32);
 }
 
 /** The aggregation of a dispatch as EPCs, each pack matched to its SGTIN by its GTIN and serial. */
@@ -203,40 +271,61 @@ function aggregationEpcs(event: SupplyChainEvent, instanceId: string): Resolved[
   if (units.length === 0) return [];
   const sgtinOf = new Map<string, string>();
   for (const p of event.packs) {
-    if (p.companyPrefixLength === null) throw new EpcUnencodable("the product's GS1 company-prefix length is not on record");
-    sgtinOf.set(aggregationPackKey(p.gtin, p.serial), sgtinUrn(p.gtin, p.companyPrefixLength, p.serial));
+    if (p.companyPrefixLength === null)
+      throw new EpcUnencodable("the product's GS1 company-prefix length is not on record");
+    sgtinOf.set(
+      aggregationPackKey(p.gtin, p.serial),
+      sgtinUrn(p.gtin, p.companyPrefixLength, p.serial),
+    );
   }
   const urnOf = new Map<string, string>();
   // A case the event names without reporting it as a unit of its own (a pallet closed over cases closed
   // earlier) carries its prefix length beside its SSCC.
   for (const ref of units.flatMap((u) => [u, ...(u.childUnits ?? [])])) {
     if (urnOf.has(ref.sscc)) continue;
-    if (ref.companyPrefixLength === null) throw new EpcUnencodable(`the company-prefix length of unit ${ref.sscc} is not on record`);
+    if (ref.companyPrefixLength === null)
+      throw new EpcUnencodable(`the company-prefix length of unit ${ref.sscc} is not on record`);
     urnOf.set(ref.sscc, ssccUrn(ref.sscc, ref.companyPrefixLength));
   }
   return units.map((u, n) => {
     const packs = u.packKeys.map((k) => {
       const urn = sgtinOf.get(k);
-      if (urn === undefined) throw new EpcUnencodable(`unit ${u.sscc} holds a pack this dispatch does not ship`);
+      if (urn === undefined)
+        throw new EpcUnencodable(`unit ${u.sscc} holds a pack this dispatch does not ship`);
       return urn;
     });
     const cases = u.childSsccs.map((c) => {
       const urn = urnOf.get(c);
-      if (urn === undefined) throw new EpcUnencodable(`unit ${u.sscc} holds case ${c}, which this dispatch does not name`);
+      if (urn === undefined)
+        throw new EpcUnencodable(
+          `unit ${u.sscc} holds case ${c}, which this dispatch does not name`,
+        );
       return urn;
     });
-    return { eventId: derivedEventHex(instanceId, n), parent: urnOf.get(u.sscc) as string, children: [...cases, ...packs] };
+    return {
+      eventId: derivedEventHex(instanceId, n),
+      parent: urnOf.get(u.sscc) as string,
+      children: [...cases, ...packs],
+    };
   });
 }
 
-function resolve(event: SupplyChainEvent, eventId: string, senderGln: string, aggregate = true): Resolved {
+function resolve(
+  event: SupplyChainEvent,
+  eventId: string,
+  senderGln: string,
+  aggregate = true,
+): Resolved {
   const loc = event.location;
-  if (loc === null) throw new EpcUnencodable("the event's location has no GLN on record (TrackTraceLocation)");
+  if (loc === null)
+    throw new EpcUnencodable("the event's location has no GLN on record (TrackTraceLocation)");
   const cbv = CBV_FOR_KIND[event.kind];
   const partner = event.partner;
-  if (cbv.transfer && partner === null) throw new EpcUnencodable("a dispatch names the partner's GLN (TrackTraceParty)");
+  if (cbv.transfer && partner === null)
+    throw new EpcUnencodable("a dispatch names the partner's GLN (TrackTraceParty)");
   const epcs = event.packs.map((p: SupplyChainPack) => {
-    if (p.companyPrefixLength === null) throw new EpcUnencodable("the product's GS1 company-prefix length is not on record");
+    if (p.companyPrefixLength === null)
+      throw new EpcUnencodable("the product's GS1 company-prefix length is not on record");
     return sgtinUrn(p.gtin, p.companyPrefixLength, p.serial);
   });
   const instanceId = eventId.replace(/^tte_/, "");
@@ -253,7 +342,10 @@ function resolve(event: SupplyChainEvent, eventId: string, senderGln: string, ag
     createdAt: event.occurredAt,
     eventTime: event.occurredAt,
     cbv,
-    disposition: event.kind === "decommission" ? (DECOMMISSION_DISPOSITION[event.decommissionReason ?? ""] ?? cbv.disposition) : cbv.disposition,
+    disposition:
+      event.kind === "decommission"
+        ? (DECOMMISSION_DISPOSITION[event.decommissionReason ?? ""] ?? cbv.disposition)
+        : cbv.disposition,
     epcs,
     readPoint: sglnUrn(loc.gln, loc.companyPrefixLength),
     self: loc.gln,
@@ -261,16 +353,28 @@ function resolve(event: SupplyChainEvent, eventId: string, senderGln: string, ag
     partner: partner === null ? null : sglnUrn(partner.gln, partner.companyPrefixLength),
     senderGln,
     aggregations: aggregate ? aggregationEpcs(event, instanceId) : [],
-    aggregationCbv: aggregationCbv ?? { action: "ADD", bizStep: "packing", disposition: "in_progress" },
+    aggregationCbv: aggregationCbv ?? {
+      action: "ADD",
+      bizStep: "packing",
+      disposition: "in_progress",
+    },
   };
 }
 
 function xml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /** The bare EPCIS 1.2 document with its SBDH, as the EDA publishes it. */
-export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, senderGln: string): EpcisMessage {
+export function buildEpcis12Xml(
+  event: SupplyChainEvent,
+  eventId: string,
+  senderGln: string,
+): EpcisMessage {
   const r = resolve(event, eventId, senderGln);
   const receiver = r.partnerGln ?? r.senderGln;
   const lines: string[] = [];
@@ -280,9 +384,15 @@ export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, sender
       ' xmlns:sbdh="http://www.unece.org/cefact/namespaces/StandardBusinessDocumentHeader"' +
       ' xmlns:epcis="urn:epcglobal:epcis:xsd:1" xmlns:cbvmda="urn:epcglobal:cbv:mda">',
   );
-  lines.push("<EPCISHeader><sbdh:StandardBusinessDocumentHeader><sbdh:HeaderVersion>1.3</sbdh:HeaderVersion>");
-  lines.push(`<sbdh:Sender><sbdh:Identifier Authority="GS1">${xml(r.senderGln)}</sbdh:Identifier></sbdh:Sender>`);
-  lines.push(`<sbdh:Receiver><sbdh:Identifier Authority="GS1">${xml(receiver)}</sbdh:Identifier></sbdh:Receiver>`);
+  lines.push(
+    "<EPCISHeader><sbdh:StandardBusinessDocumentHeader><sbdh:HeaderVersion>1.3</sbdh:HeaderVersion>",
+  );
+  lines.push(
+    `<sbdh:Sender><sbdh:Identifier Authority="GS1">${xml(r.senderGln)}</sbdh:Identifier></sbdh:Sender>`,
+  );
+  lines.push(
+    `<sbdh:Receiver><sbdh:Identifier Authority="GS1">${xml(receiver)}</sbdh:Identifier></sbdh:Receiver>`,
+  );
   lines.push(
     "<sbdh:DocumentIdentification><sbdh:Standard>EPCGlobal</sbdh:Standard><sbdh:TypeVersion>1.0</sbdh:TypeVersion>" +
       `<sbdh:InstanceIdentifier>${xml(r.instanceId)}</sbdh:InstanceIdentifier><sbdh:Type>Events</sbdh:Type>` +
@@ -292,14 +402,20 @@ export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, sender
   lines.push("<EPCISBody><EventList>");
   for (const agg of r.aggregations) {
     lines.push("<AggregationEvent>");
-    lines.push(`<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`);
+    lines.push(
+      `<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`,
+    );
     lines.push(`<parentID>${xml(agg.parent)}</parentID>`);
-    lines.push(`<childEPCs>${agg.children.map((e) => `<epc>${xml(e)}</epc>`).join("")}</childEPCs>`);
+    lines.push(
+      `<childEPCs>${agg.children.map((e) => `<epc>${xml(e)}</epc>`).join("")}</childEPCs>`,
+    );
     lines.push(
       `<action>${r.aggregationCbv.action}</action><bizStep>urn:epcglobal:cbv:bizstep:${r.aggregationCbv.bizStep}</bizStep>` +
         `<disposition>urn:epcglobal:cbv:disp:${r.aggregationCbv.disposition}</disposition>`,
     );
-    lines.push(`<readPoint><id>${xml(r.readPoint)}</id></readPoint><bizLocation><id>${xml(r.readPoint)}</id></bizLocation>`);
+    lines.push(
+      `<readPoint><id>${xml(r.readPoint)}</id></readPoint><bizLocation><id>${xml(r.readPoint)}</id></bizLocation>`,
+    );
     lines.push("</AggregationEvent>");
   }
   if (!r.cbv.objectEvent) {
@@ -307,14 +423,20 @@ export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, sender
     return { body: lines.join("\n"), contentType: "application/xml" };
   }
   lines.push("<ObjectEvent>");
-  lines.push(`<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`);
+  lines.push(
+    `<eventTime>${xml(r.eventTime)}</eventTime><eventTimeZoneOffset>+00:00</eventTimeZoneOffset>`,
+  );
   lines.push(`<epcList>${r.epcs.map((e) => `<epc>${xml(e)}</epc>`).join("")}</epcList>`);
   lines.push(`<action>${r.cbv.action}</action>`);
   lines.push(`<bizStep>urn:epcglobal:cbv:bizstep:${r.cbv.bizStep}</bizStep>`);
   lines.push(`<disposition>urn:epcglobal:cbv:disp:${r.disposition}</disposition>`);
-  lines.push(`<readPoint><id>${xml(r.readPoint)}</id></readPoint><bizLocation><id>${xml(r.readPoint)}</id></bizLocation>`);
+  lines.push(
+    `<readPoint><id>${xml(r.readPoint)}</id></readPoint><bizLocation><id>${xml(r.readPoint)}</id></bizLocation>`,
+  );
   if (event.reference !== null) {
-    lines.push(`<bizTransactionList><bizTransaction type="urn:epcglobal:cbv:btt:desadv">${xml(event.reference)}</bizTransaction></bizTransactionList>`);
+    lines.push(
+      `<bizTransactionList><bizTransaction type="urn:epcglobal:cbv:btt:desadv">${xml(event.reference)}</bizTransaction></bizTransactionList>`,
+    );
   }
   if (r.cbv.transfer && r.partner !== null) {
     lines.push(
@@ -329,7 +451,11 @@ export function buildEpcis12Xml(event: SupplyChainEvent, eventId: string, sender
 }
 
 /** The same event as an EPCIS 2.0 JSON-LD document (GS1 EPCIS 2.0.0). */
-export function buildEpcis20JsonLd(event: SupplyChainEvent, eventId: string, senderGln: string): EpcisMessage {
+export function buildEpcis20JsonLd(
+  event: SupplyChainEvent,
+  eventId: string,
+  senderGln: string,
+): EpcisMessage {
   const r = resolve(event, eventId, senderGln);
   const objectEvent: Record<string, unknown> = {
     type: "ObjectEvent",
@@ -342,7 +468,16 @@ export function buildEpcis20JsonLd(event: SupplyChainEvent, eventId: string, sen
     disposition: r.disposition,
     readPoint: { id: r.readPoint },
     bizLocation: { id: r.readPoint },
-    ...(event.reference !== null ? { bizTransactionList: [{ type: "desadv", bizTransaction: `urn:epcglobal:cbv:bt:${r.self}:${encodeURIComponent(event.reference)}` }] } : {}),
+    ...(event.reference !== null
+      ? {
+          bizTransactionList: [
+            {
+              type: "desadv",
+              bizTransaction: `urn:epcglobal:cbv:bt:${r.self}:${encodeURIComponent(event.reference)}`,
+            },
+          ],
+        }
+      : {}),
     ...(r.cbv.transfer && r.partner !== null
       ? {
           sourceList: [{ type: "owning_party", source: r.readPoint }],
@@ -355,7 +490,11 @@ export function buildEpcis20JsonLd(event: SupplyChainEvent, eventId: string, sen
     type: "EPCISDocument",
     schemaVersion: "2.0",
     creationDate: r.createdAt,
-    epcisHeader: { sender: r.senderGln, receiver: r.partnerGln ?? r.senderGln, instanceIdentifier: r.instanceId },
+    epcisHeader: {
+      sender: r.senderGln,
+      receiver: r.partnerGln ?? r.senderGln,
+      instanceIdentifier: r.instanceId,
+    },
     epcisBody: {
       eventList: [
         ...r.aggregations.map((agg) => ({
@@ -387,15 +526,16 @@ function uuidFromHex(hex32: string): string {
  * RSD's service for each event kind, by the integration guide's names; null where the guide names none
  * (packing and unpacking, which `AUTHORITY_REPORTS_KIND` therefore does not owe RSD — ADR-0555).
  */
-export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string | null>> = Object.freeze({
-  receive: "AcceptService",
-  return_receive: "AcceptService",
-  dispatch: "DispatchService",
-  return_dispatch: "ReturnService",
-  decommission: "DeactivationService",
-  aggregate: null,
-  disaggregate: null,
-});
+export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string | null>> =
+  Object.freeze({
+    receive: "AcceptService",
+    return_receive: "AcceptService",
+    dispatch: "DispatchService",
+    return_dispatch: "ReturnService",
+    decommission: "DeactivationService",
+    aggregate: null,
+    disaggregate: null,
+  });
 
 /**
  * The RSD operation's body (no envelope, no credential): one element per service, a product list of
@@ -405,16 +545,27 @@ export const RSD_SERVICE_FOR_KIND: Readonly<Record<TrackTraceEventKind, string |
  * the element names follow the guide's vocabulary (GTIN, SN, BN, XD, GLN) and are not taken from the
  * WSDL, which SFDA issues only to registered stakeholders.
  */
-export function buildRsdOperation(event: SupplyChainEvent, eventId: string, senderGln: string): EpcisMessage {
+export function buildRsdOperation(
+  event: SupplyChainEvent,
+  eventId: string,
+  senderGln: string,
+): EpcisMessage {
   const service = RSD_SERVICE_FOR_KIND[event.kind];
   if (service === null) throw new EpcUnencodable(`RSD's services carry no ${event.kind} event`);
   const r = resolve(event, eventId, senderGln, false);
   const lines: string[] = [];
-  lines.push(`<${service}Request xmlns="urn:crossengin:reference:sfda-dtts" requestId="${xml(r.instanceId)}">`);
+  lines.push(
+    `<${service}Request xmlns="urn:crossengin:reference:sfda-dtts" requestId="${xml(r.instanceId)}">`,
+  );
   lines.push(`<FROMGLN>${xml(r.self)}</FROMGLN>`);
-  if (r.partnerGln !== null && (event.kind === "dispatch" || event.kind === "return_dispatch")) lines.push(`<TOGLN>${xml(r.partnerGln)}</TOGLN>`);
-  if (event.kind === "decommission") lines.push(`<DEACTIVATIONREASON>${xml(event.decommissionReason ?? "other")}</DEACTIVATIONREASON>`);
-  if (event.reference !== null) lines.push(`<DOCUMENTNUMBER>${xml(event.reference)}</DOCUMENTNUMBER>`);
+  if (r.partnerGln !== null && (event.kind === "dispatch" || event.kind === "return_dispatch"))
+    lines.push(`<TOGLN>${xml(r.partnerGln)}</TOGLN>`);
+  if (event.kind === "decommission")
+    lines.push(
+      `<DEACTIVATIONREASON>${xml(event.decommissionReason ?? "other")}</DEACTIVATIONREASON>`,
+    );
+  if (event.reference !== null)
+    lines.push(`<DOCUMENTNUMBER>${xml(event.reference)}</DOCUMENTNUMBER>`);
   lines.push("<PRODUCTLIST>");
   for (const p of event.packs) {
     lines.push(
@@ -427,9 +578,13 @@ export function buildRsdOperation(event: SupplyChainEvent, eventId: string, send
 }
 
 /** The payload builder for each authority: a total map. */
-export const PAYLOAD_FOR_AUTHORITY: Readonly<Record<TrackTraceAuthority, (event: SupplyChainEvent, eventId: string, senderGln: string) => EpcisMessage>> =
-  Object.freeze({
-    rsd: buildRsdOperation,
-    tatmeen: buildEpcis20JsonLd,
-    eda: buildEpcis12Xml,
-  });
+export const PAYLOAD_FOR_AUTHORITY: Readonly<
+  Record<
+    TrackTraceAuthority,
+    (event: SupplyChainEvent, eventId: string, senderGln: string) => EpcisMessage
+  >
+> = Object.freeze({
+  rsd: buildRsdOperation,
+  tatmeen: buildEpcis20JsonLd,
+  eda: buildEpcis12Xml,
+});

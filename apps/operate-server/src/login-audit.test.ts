@@ -54,7 +54,10 @@ describe("buildLoginAuditRecorder", () => {
 
   it("files a counted wrong password at PLATFORM scope with no actor, the user as its subject", async () => {
     const { entries, rec } = recorder();
-    await rec.failed({ userId: USER, attempt: { tenantId: TENANT, failedAttempts: 2, lockedUntil: null } });
+    await rec.failed({
+      userId: USER,
+      attempt: { tenantId: TENANT, failedAttempts: 2, lockedUntil: null },
+    });
     const e = entries[0]!;
     expect(readsBack(e)).toBe(true);
     // Not the claimed tenant: nobody authenticated, so filing it there would let an
@@ -69,7 +72,10 @@ describe("buildLoginAuditRecorder", () => {
   it("files the attempt that locks the account under its own operation", async () => {
     const { entries, rec } = recorder();
     const lockedUntil = "2026-11-17T10:15:00.000Z";
-    await rec.failed({ userId: USER, attempt: { tenantId: TENANT, failedAttempts: 5, lockedUntil } });
+    await rec.failed({
+      userId: USER,
+      attempt: { tenantId: TENANT, failedAttempts: 5, lockedUntil },
+    });
     expect(entries[0]!.operation).toBe(LOGIN_AUDIT_OPERATIONS.locked);
     expect(entries[0]!.after).toMatchObject({ lockedUntil });
   });
@@ -77,7 +83,10 @@ describe("buildLoginAuditRecorder", () => {
   it("carries no field that could hold a credential", async () => {
     const { entries, rec } = recorder();
     await rec.succeeded({ userId: USER, tenantId: TENANT, roles: ["erp_admin"] });
-    await rec.failed({ userId: USER, attempt: { tenantId: TENANT, failedAttempts: 1, lockedUntil: null } });
+    await rec.failed({
+      userId: USER,
+      attempt: { tenantId: TENANT, failedAttempts: 1, lockedUntil: null },
+    });
     for (const e of entries) {
       expect(JSON.stringify(e)).not.toMatch(/password|credential|scrypt|token/i);
     }

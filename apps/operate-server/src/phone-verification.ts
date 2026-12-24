@@ -43,7 +43,9 @@ const CODE = /^[0-9]{6}$/;
 
 /** A fresh six-digit code, uniformly from the whole range (a leading zero is a digit like any other). */
 export function generatePhoneCode(): string {
-  return randomInt(0, 10 ** PHONE_CODE_DIGITS).toString().padStart(PHONE_CODE_DIGITS, "0");
+  return randomInt(0, 10 ** PHONE_CODE_DIGITS)
+    .toString()
+    .padStart(PHONE_CODE_DIGITS, "0");
 }
 
 /** What a person typed, with the spaces a code is often read out in removed, or null if it is not one. */
@@ -63,7 +65,12 @@ function mac(pepper: string, userId: string, phoneE164: string, code: string): B
 }
 
 /** `<pepper version>.<hex HMAC>` of a code for one person and number, under the ring's current pepper. */
-export function hashPhoneCode(ring: PepperRing, userId: string, phoneE164: string, code: string): string {
+export function hashPhoneCode(
+  ring: PepperRing,
+  userId: string,
+  phoneE164: string,
+  code: string,
+): string {
   return `${ring.version.toString()}.${mac(ring.pepper, userId, phoneE164, code).toString("hex")}`;
 }
 
@@ -106,9 +113,15 @@ export interface PhoneVerificationRecord {
  * Whether `phoneE164` — the number the person holds now — is confirmed. The one predicate both the
  * route and the recipient resolver read; the resolver states it in SQL (`phoneConfirmedSql`).
  */
-export function phoneConfirmed(record: PhoneVerificationRecord | null, phoneE164: string | null): boolean {
+export function phoneConfirmed(
+  record: PhoneVerificationRecord | null,
+  phoneE164: string | null,
+): boolean {
   return (
-    phoneE164 !== null && record !== null && record.confirmedAt !== null && record.phoneE164 === phoneE164
+    phoneE164 !== null &&
+    record !== null &&
+    record.confirmedAt !== null &&
+    record.phoneE164 === phoneE164
   );
 }
 
@@ -189,7 +202,8 @@ export class PostgresPhoneVerificationStore {
     options: PhoneVerificationStoreOptions = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `${schema}.user_phone_verifications`;
   }
 
@@ -321,7 +335,13 @@ export class PostgresPhoneVerificationStore {
               failed_attempts = 0, updated_at = $5::timestamptz
         WHERE user_id = $1::uuid AND phone_e164 = $2::text AND code_hash = $3::text
         RETURNING ${VERIFICATION_COLUMNS}`,
-      [confirmation.userId, confirmation.phoneE164, confirmation.codeHash, confirmation.confirmedAt, confirmation.updatedAt],
+      [
+        confirmation.userId,
+        confirmation.phoneE164,
+        confirmation.codeHash,
+        confirmation.confirmedAt,
+        confirmation.updatedAt,
+      ],
     );
     const row = result.rows[0];
     return row === undefined ? null : rowToRecord(row);

@@ -1,5 +1,6 @@
 export const platformReviews = {
-  "platformReviews.aiGeneratedSystemsAwaitingPlatform": "AI-generated systems awaiting platform approval",
+  "platformReviews.aiGeneratedSystemsAwaitingPlatform":
+    "AI-generated systems awaiting platform approval",
   "platformReviews.approved": "Approved",
   "platformReviews.automatedCheckRaisedNoFindings": "The automated check raised no findings.",
   "platformReviews.by": "by {v0}{v1}{v2}",
@@ -9,8 +10,12 @@ export const platformReviews = {
   "platformReviews.filterTenantId": "Filter by tenant id…",
   "platformReviews.findings": "Findings",
   "platformReviews.high": "High",
-  "platformReviews.highRiskView": { one: "{count} high-risk proposal in view", other: "{count} high-risk proposals in view" },
-  "platformReviews.highRiskWorkThroughEvery": "High risk — work through every finding before approving.",
+  "platformReviews.highRiskView": {
+    one: "{count} high-risk proposal in view",
+    other: "{count} high-risk proposals in view",
+  },
+  "platformReviews.highRiskWorkThroughEvery":
+    "High risk — work through every finding before approving.",
   "platformReviews.loadingRiskReport": "Loading risk report…",
   "platformReviews.low": "Low",
   "platformReviews.lowRiskNoBlockingIssues": "Low risk — no blocking issues detected.",
@@ -26,7 +31,8 @@ export const platformReviews = {
   "platformReviews.risk2": "{v0} risk{span}",
   "platformReviews.tenantId": "Tenant id",
   "platformReviews.total": "Total",
-  "platformReviews.whatApprovingProposalWillDo": "What approving this proposal will do to the tenant’s currently-active system.",
+  "platformReviews.whatApprovingProposalWillDo":
+    "What approving this proposal will do to the tenant’s currently-active system.",
   "platformReviews.whyDecisionRecordedReview": "Why this decision? Recorded with the review.",
   "platformReviews.noFindings": "no findings",
   "platformReviews.nFindings": { one: "{count} finding", other: "{count} findings" },

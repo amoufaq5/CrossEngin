@@ -51,8 +51,13 @@ function principal(role: string): ResolvedPrincipal {
  * sits exactly between a handler's read and its write.
  */
 class BarrierStore extends InMemoryEntityStore {
-  private armed: { entity: string; parties: number; arrived: number; release: () => void; gate: Promise<void> } | null =
-    null;
+  private armed: {
+    entity: string;
+    parties: number;
+    arrived: number;
+    release: () => void;
+    gate: Promise<void>;
+  } | null = null;
 
   arm(entity: string, parties: number): void {
     let release!: () => void;
@@ -84,12 +89,19 @@ class BarrierStore extends InMemoryEntityStore {
  * only thing between two transitions that both read the record, which is what this exercises.
  */
 class LocklessBarrierStore extends BarrierStore {
-  override async getLocked(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {
+  override async getLocked(
+    tenantId: string,
+    entity: string,
+    id: string,
+  ): Promise<EntityRecord | null> {
     return this.get(tenantId, entity, id);
   }
 }
 
-function serverOver(store: InMemoryEntityStore, effects: readonly WriteEffect[]): CompiledOperateServer {
+function serverOver(
+  store: InMemoryEntityStore,
+  effects: readonly WriteEffect[],
+): CompiledOperateServer {
   return compileOperateServer(resolved, { store, principalRoles, writeEffects: effects });
 }
 
@@ -129,7 +141,14 @@ function bodyOf(out: HandlerOutput): Record<string, unknown> {
 
 async function cartOrder(server: CompiledOperateServer): Promise<string> {
   const created = await invoke(server, "salesOrder.create", {
-    body: { store_id: "st1", order_number: "SO-RACE", state: "cart", channel: "in_store", currency: "USD", total: 0 },
+    body: {
+      store_id: "st1",
+      order_number: "SO-RACE",
+      state: "cart",
+      channel: "in_store",
+      currency: "USD",
+      total: 0,
+    },
   });
   expect(created.status).toBe(201);
   return bodyOf(created)["id"] as string;
@@ -141,7 +160,8 @@ describe("concurrent transitions", () => {
     const fired: string[] = [];
     const server = serverOver(store, [
       async (input) => {
-        if (input.operation === "transition" && input.transitionTo === "placed") fired.push(String(input.id));
+        if (input.operation === "transition" && input.transitionTo === "placed")
+          fired.push(String(input.id));
       },
     ]);
     const id = await cartOrder(server);
@@ -208,8 +228,14 @@ describe("concurrent optimistic updates", () => {
 
     store.arm("SalesOrder", 2);
     const [a, b] = await Promise.all([
-      invoke(server, "salesOrder.update", { params: { id }, body: { channel: "online", expectedUpdatedAt: "2026-01-01T00:00:00.000Z" } }),
-      invoke(server, "salesOrder.update", { params: { id }, body: { channel: "phone", expectedUpdatedAt: "2026-01-01T00:00:00.000Z" } }),
+      invoke(server, "salesOrder.update", {
+        params: { id },
+        body: { channel: "online", expectedUpdatedAt: "2026-01-01T00:00:00.000Z" },
+      }),
+      invoke(server, "salesOrder.update", {
+        params: { id },
+        body: { channel: "phone", expectedUpdatedAt: "2026-01-01T00:00:00.000Z" },
+      }),
     ]);
 
     expect(token).toBeTypeOf("string");
@@ -243,7 +269,12 @@ class LateEditStore extends BarrierStore {
     super();
   }
 
-  override async update(t: string, e: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+  override async update(
+    t: string,
+    e: string,
+    id: string,
+    patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
     if (this.field in patch) await new Promise((r) => setTimeout(r, 5));
     return super.update(t, e, id, patch);
   }
@@ -304,7 +335,9 @@ describe("InMemoryEntityStore.updateIf", () => {
     const store = new InMemoryEntityStore();
     const r = await store.create(TENANT, "Doc", { state: "draft", n: 1 });
     const id = String(r["id"]);
-    expect(await store.updateIf(TENANT, "Doc", id, { state: "sent" }, { state: "draft" })).toMatchObject({
+    expect(
+      await store.updateIf(TENANT, "Doc", id, { state: "sent" }, { state: "draft" }),
+    ).toMatchObject({
       kind: "updated",
       record: { state: "sent", n: 1 },
     });
@@ -312,19 +345,29 @@ describe("InMemoryEntityStore.updateIf", () => {
       kind: "precondition_failed",
     });
     expect((await store.get(TENANT, "Doc", id))?.["state"]).toBe("sent");
-    expect(await store.updateIf(TENANT, "Doc", "missing", { state: "x" }, {})).toEqual({ kind: "not_found" });
+    expect(await store.updateIf(TENANT, "Doc", "missing", { state: "x" }, {})).toEqual({
+      kind: "not_found",
+    });
   });
 
   it("reads an absent field and a null as the same value, and nothing else as either", async () => {
     const store = new InMemoryEntityStore();
     const r = await store.create(TENANT, "Doc", { n: 1 });
     const id = String(r["id"]);
-    expect((await store.updateIf(TENANT, "Doc", id, { n: 2 }, { state: null })).kind).toBe("updated");
-    expect((await store.updateIf(TENANT, "Doc", id, { n: 3 }, { state: undefined })).kind).toBe("updated");
-    expect((await store.updateIf(TENANT, "Doc", id, { n: 4 }, { state: "" })).kind).toBe("precondition_failed");
+    expect((await store.updateIf(TENANT, "Doc", id, { n: 2 }, { state: null })).kind).toBe(
+      "updated",
+    );
+    expect((await store.updateIf(TENANT, "Doc", id, { n: 3 }, { state: undefined })).kind).toBe(
+      "updated",
+    );
+    expect((await store.updateIf(TENANT, "Doc", id, { n: 4 }, { state: "" })).kind).toBe(
+      "precondition_failed",
+    );
     // A figure is compared as a figure, as the column store compares a NUMERIC column: the stored 3
     // and a "3" read back through the decimal wire type are one value, and a different one is not.
-    expect((await store.updateIf(TENANT, "Doc", id, { n: 5 }, { n: "4" })).kind).toBe("precondition_failed");
+    expect((await store.updateIf(TENANT, "Doc", id, { n: 5 }, { n: "4" })).kind).toBe(
+      "precondition_failed",
+    );
     expect((await store.updateIf(TENANT, "Doc", id, { n: 5 }, { n: "3" })).kind).toBe("updated");
   });
 });
@@ -350,7 +393,11 @@ describe("a lock-guarded entity with no lifecycle", () => {
 
   function confirmations(fired: string[]): WriteEffect {
     return async (input) => {
-      if (input.entity === "WhtCertificate" && input.after["state"] === "confirmed" && input.before?.["state"] !== "confirmed") {
+      if (
+        input.entity === "WhtCertificate" &&
+        input.after["state"] === "confirmed" &&
+        input.before?.["state"] !== "confirmed"
+      ) {
         fired.push(input.operation);
       }
     };
@@ -363,8 +410,16 @@ describe("a lock-guarded entity with no lifecycle", () => {
     const id = await certificate(store);
     store.arm("WhtCertificate", 2);
     const [a, b] = await Promise.all([
-      invoke(server, "whtCertificate.update", { params: { id }, body: { state: "confirmed" }, role: "erp_admin" }),
-      invoke(server, "whtCertificate.update", { params: { id }, body: { state: "confirmed" }, role: "erp_admin" }),
+      invoke(server, "whtCertificate.update", {
+        params: { id },
+        body: { state: "confirmed" },
+        role: "erp_admin",
+      }),
+      invoke(server, "whtCertificate.update", {
+        params: { id },
+        body: { state: "confirmed" },
+        role: "erp_admin",
+      }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
     expect(bodyOf(a.status === 409 ? a : b)["error"]).toBe("state_changed");
@@ -378,7 +433,11 @@ describe("a lock-guarded entity with no lifecycle", () => {
     const id = await certificate(store);
     store.arm("WhtCertificate", 2);
     const [confirm, del] = await Promise.all([
-      invoke(server, "whtCertificate.update", { params: { id }, body: { state: "confirmed" }, role: "erp_admin" }),
+      invoke(server, "whtCertificate.update", {
+        params: { id },
+        body: { state: "confirmed" },
+        role: "erp_admin",
+      }),
       invoke(server, "whtCertificate.delete", { params: { id }, role: "erp_admin" }),
     ]);
     expect(fired).toEqual(["update"]);
@@ -402,10 +461,18 @@ describe("a tax return's remittance under concurrency (ADR-0467)", () => {
     });
     const ids: Record<string, string> = {};
     for (const code of ["2200", "1400", "1000"]) {
-      ids[code] = String((await store.create(TENANT, "LedgerAccount", { account_code: code }))["id"]);
+      ids[code] = String(
+        (await store.create(TENANT, "LedgerAccount", { account_code: code }))["id"],
+      );
     }
-    const seed = await store.create(TENANT, "JournalEntry", { entry_number: "SEED", state: "posted" });
-    for (const [code, debit, credit] of [["2200", 0, 1000], ["1400", 300, 0]] as const) {
+    const seed = await store.create(TENANT, "JournalEntry", {
+      entry_number: "SEED",
+      state: "posted",
+    });
+    for (const [code, debit, credit] of [
+      ["2200", 0, 1000],
+      ["1400", 300, 0],
+    ] as const) {
       await store.create(TENANT, "JournalLine", {
         journal_entry_id: String(seed["id"]),
         ledger_account_id: ids[code],
@@ -435,7 +502,12 @@ describe("a tax return's remittance under concurrency (ADR-0467)", () => {
   });
 
   async function remittances(store: InMemoryEntityStore): Promise<readonly EntityRecord[]> {
-    const page = await store.listPage(TENANT, "JournalEntry", { limit: 100, cursor: null, sort: [], filters: [] });
+    const page = await store.listPage(TENANT, "JournalEntry", {
+      limit: 100,
+      cursor: null,
+      sort: [],
+      filters: [],
+    });
     return page.records.filter((e) => e["entry_number"] !== "SEED");
   }
 
@@ -446,9 +518,14 @@ describe("a tax return's remittance under concurrency (ADR-0467)", () => {
 
     store.arm("TaxReturn", 10);
     const outs = await Promise.all(
-      Array.from({ length: 10 }, () => invoke(server, "taxReturn.mark_paid", { params: { id }, role: "erp_admin" })),
+      Array.from({ length: 10 }, () =>
+        invoke(server, "taxReturn.mark_paid", { params: { id }, role: "erp_admin" }),
+      ),
     );
-    expect(outs.map((o) => o.status).sort()).toEqual([200, ...Array.from({ length: 9 }, () => 409)]);
+    expect(outs.map((o) => o.status).sort()).toEqual([
+      200,
+      ...Array.from({ length: 9 }, () => 409),
+    ]);
     const entries = await remittances(store);
     expect(entries.map((e) => e["entry_number"])).toEqual(["TR-1-REMIT-1"]);
     expect((await store.get(TENANT, "TaxReturn", id))?.["remittance_count"]).toBe(1);
@@ -461,9 +538,22 @@ describe("a tax return's remittance under concurrency (ADR-0467)", () => {
     // of a transaction.
     const store = new BarrierStore();
     const server = await remittingServer(store);
-    const a = String((await store.create(TENANT, "TaxReturn", taxReturn({ state: "ready" })))["id"]);
+    const a = String(
+      (await store.create(TENANT, "TaxReturn", taxReturn({ state: "ready" })))["id"],
+    );
     const b = String(
-      (await store.create(TENANT, "TaxReturn", taxReturn({ return_number: "TR-2", state: "ready", period_start: "2026-03-01", period_end: "2026-05-31" })))["id"],
+      (
+        await store.create(
+          TENANT,
+          "TaxReturn",
+          taxReturn({
+            return_number: "TR-2",
+            state: "ready",
+            period_start: "2026-03-01",
+            period_end: "2026-05-31",
+          }),
+        )
+      )["id"],
     );
 
     store.arm("TaxReturn", 2);
@@ -485,7 +575,15 @@ describe("a tax return's remittance under concurrency (ADR-0467)", () => {
     await store.create(TENANT, "TaxJurisdiction", { id: "jur-2", name: "Away" });
     const vat = { input_tax: 0, output_tax: 700, net_payable: 700 };
     const a = String((await store.create(TENANT, "TaxReturn", taxReturn(vat)))["id"]);
-    const b = String((await store.create(TENANT, "TaxReturn", taxReturn({ ...vat, return_number: "TR-2", jurisdiction_id: "jur-2" })))["id"]);
+    const b = String(
+      (
+        await store.create(
+          TENANT,
+          "TaxReturn",
+          taxReturn({ ...vat, return_number: "TR-2", jurisdiction_id: "jur-2" }),
+        )
+      )["id"],
+    );
 
     store.arm("TaxJurisdiction", 2);
     const [x, y] = await Promise.all([

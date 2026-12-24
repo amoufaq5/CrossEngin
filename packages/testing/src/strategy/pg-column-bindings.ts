@@ -148,7 +148,10 @@ export interface ColumnBindingExtraction {
 const BARE_COLUMN = /^[a-z_][a-z0-9_]*$/;
 
 function columnName(text: string): string | null {
-  const bare = text.trim().replace(/^"(.*)"$/, "$1").toLowerCase();
+  const bare = text
+    .trim()
+    .replace(/^"(.*)"$/, "$1")
+    .toLowerCase();
   return BARE_COLUMN.test(bare) ? bare : null;
 }
 
@@ -362,7 +365,13 @@ export function extractColumnBindings(
   };
 
   type Resolution =
-    | { readonly ok: true; readonly binding: Omit<ColumnBinding, "file" | "line" | "statement" | "schema" | "table" | "column"> }
+    | {
+        readonly ok: true;
+        readonly binding: Omit<
+          ColumnBinding,
+          "file" | "line" | "statement" | "schema" | "table" | "column"
+        >;
+      }
     | { readonly ok: false; readonly kind: UnresolvedBindingKind; readonly detail: string };
 
   const resolveValue = (expression: string, array: ParameterArray): Resolution => {
@@ -452,7 +461,13 @@ export function extractColumnBindings(
   };
 
   const push = (
-    where: { schema: string; table: string; column: string; line: number; kind: BindingStatementKind },
+    where: {
+      schema: string;
+      table: string;
+      column: string;
+      line: number;
+      kind: BindingStatementKind;
+    },
     resolution: Resolution,
   ): void => {
     if (resolution.ok) {
@@ -485,7 +500,9 @@ export function extractColumnBindings(
   const target = (raw: string): { schema: string; table: string } | null => {
     const substituted = substituteBindings(raw, bindings);
     if (substituted === null) return null;
-    const parsed = /^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)$/.exec(substituted.trim().toLowerCase());
+    const parsed = /^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)$/.exec(
+      substituted.trim().toLowerCase(),
+    );
     return parsed === null ? null : { schema: parsed[1] ?? "", table: parsed[2] ?? "" };
   };
 
@@ -1897,9 +1914,7 @@ export function summarizeColumnBindings(input: ColumnBindingAuditInput): ColumnB
   };
 }
 
-export function formatColumnBindingFindings(
-  findings: readonly ColumnBindingFinding[],
-): string {
+export function formatColumnBindingFindings(findings: readonly ColumnBindingFinding[]): string {
   return findings
     .map((f) => `${f.kind}: ${f.table}${f.column === null ? "" : `.${f.column}`} — ${f.detail}`)
     .join("\n");

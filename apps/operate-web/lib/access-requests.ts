@@ -110,7 +110,11 @@ export interface ExistingUserRef {
 export class AccessRequestApproveError extends PlatformError {
   readonly existingUser: ExistingUserRef | null;
   readonly declaredRoles: readonly string[] | null;
-  constructor(base: PlatformError, existingUser: ExistingUserRef | null, declaredRoles: readonly string[] | null) {
+  constructor(
+    base: PlatformError,
+    existingUser: ExistingUserRef | null,
+    declaredRoles: readonly string[] | null,
+  ) {
     super(base.status, base.message, base.code);
     this.name = "AccessRequestApproveError";
     this.existingUser = existingUser;
@@ -223,7 +227,9 @@ export async function rejectAccessRequest(
   return postJson(platformPath(`/${encodeURIComponent(id)}/reject`), { reason });
 }
 
-export async function rejectAllPendingAccessRequests(reason: string): Promise<{ readonly rejected: number }> {
+export async function rejectAllPendingAccessRequests(
+  reason: string,
+): Promise<{ readonly rejected: number }> {
   return postJson(platformPath("/reject-pending"), { reason });
 }
 

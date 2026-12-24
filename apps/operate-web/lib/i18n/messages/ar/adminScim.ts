@@ -8,7 +8,8 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.intro":
     "يستطيع Microsoft Entra ID وOkta وGoogle وغيرها من مزوّدي الهوية إبقاء أشخاص مساحة العمل هذه متوافقين مع دليلك. يحصل الشخص الذي ينشئه المزوّد على الدور الذي تختاره أدناه، وإيقافه في المزوّد (أو حذفه) يزيل وصوله إلى مساحة العمل هذه وحدها. لا تُضبط كلمة مروره هنا: يسجّل الدخول عبر الدخول الموحّد، أو بكلمة مرور يضبطها المشغّل.",
   "adminScim.endpointLabel": "عنوان المستأجر",
-  "adminScim.endpointHint": "أعطِ مزوّدك عنوان واجهة برمجة هذا النشر متبوعًا بـ {path}، مثل https://api.example.com{path}.",
+  "adminScim.endpointHint":
+    "أعطِ مزوّدك عنوان واجهة برمجة هذا النشر متبوعًا بـ {path}، مثل https://api.example.com{path}.",
   "adminScim.roleLabel": "الدور الذي يُمنح للشخص المُزوَّد",
   "adminScim.roleHint": "الأدوار التي تملكها أنت فقط، ولا يكون دورًا من أدوار المنصة أبدًا.",
   "adminScim.noRoles": "لا تملك أي دور تسمح مساحة العمل هذه للدليل بمنحه.",
@@ -25,7 +26,8 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.confirmRotate": "أتستبدل الرمز؟ يتوقف المزوّد عن العمل حتى تعطيه الرمز الجديد.",
   "adminScim.confirmRevoke": "أتلغي الرمز؟ يتوقف المزوّد عن التزويد فورًا.",
   "adminScim.copyTokenNow": "انسخ هذا الرمز الآن",
-  "adminScim.tokenExplained": "الصقه في حقل الرمز السري لدى مزوّدك. يُعرض مرة واحدة ولا يمكن قراءته لاحقًا؛ إن فقدته فاستبدله.",
+  "adminScim.tokenExplained":
+    "الصقه في حقل الرمز السري لدى مزوّدك. يُعرض مرة واحدة ولا يمكن قراءته لاحقًا؛ إن فقدته فاستبدله.",
   "adminScim.iHaveStored": "حفظته",
   "adminScim.lastUsed": "اتصل المزوّد آخر مرة في {when}.",
   "adminScim.neverUsed": "لم يتصل المزوّد بعد.",
@@ -53,7 +55,8 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.mappingKindExternalId": "معرّف المجموعة",
   "adminScim.mappingKindDisplayName": "اسم المجموعة",
   "adminScim.mappingMatches": "يطابق {count} من المجموعات التي أرسلها المزوّد.",
-  "adminScim.mappingNotGrantable": "لم يعد هذا الدور موجودًا في مساحة العمل هذه، فلا يمنح هذا الربط شيئًا.",
+  "adminScim.mappingNotGrantable":
+    "لم يعد هذا الدور موجودًا في مساحة العمل هذه، فلا يمنح هذا الربط شيئًا.",
   "adminScim.mappingLimit": "استُخدم {count} من {limit} ربطًا.",
   "adminScim.providerGroupsTitle": "المجموعات التي أرسلها المزوّد",
   "adminScim.noProviderGroups": "لم يرسل المزوّد أي مجموعات بعد.",
@@ -67,7 +70,8 @@ export const adminScim: TranslationOf<typeof en> = {
   "adminScim.loading": "جارٍ التحميل…",
   "adminScim.loadMoreGroups": "عرض مزيد من المجموعات",
   "adminScim.loadingMoreGroups": "جارٍ تحميل مزيد من المجموعات…",
-  "adminScim.mappingRemoving": "تجري إزالته: لا يمنح شيئًا لمن أُعيد احتساب أدواره. أزله مرة أخرى لإكمال الإزالة.",
+  "adminScim.mappingRemoving":
+    "تجري إزالته: لا يمنح شيئًا لمن أُعيد احتساب أدواره. أزله مرة أخرى لإكمال الإزالة.",
   "adminScim.unmappedInSteps": "أُزيل على {batches} دفعة. تغيّرت أدوار {count} شخص.",
   "adminScim.nameMatchIgnoresCase": "يطابق اسم المجموعة بصرف النظر عن حالة الأحرف.",
 };

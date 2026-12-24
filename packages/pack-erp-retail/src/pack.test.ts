@@ -10,11 +10,7 @@ import {
 import { ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
-import {
-  ERP_RETAIL_PACK_SLUG,
-  ERP_RETAIL_PACK_VERSION,
-  buildErpRetailPack,
-} from "./pack.js";
+import { ERP_RETAIL_PACK_SLUG, ERP_RETAIL_PACK_VERSION, buildErpRetailPack } from "./pack.js";
 
 function coreRegistry(): ManifestRegistry {
   const core = buildErpCorePack();
@@ -80,9 +76,13 @@ describe("buildErpRetailPack — resolved against core", () => {
   it("merges roles from both packs", async () => {
     const resolved = await resolveManifest(buildErpRetailPack(), { registry: coreRegistry() });
     const coreRoles = new Set(Object.keys(buildErpCorePack().roles ?? {}));
-    const own = Object.keys(resolved.roles ?? {}).filter((r) => !coreRoles.has(r)).sort();
+    const own = Object.keys(resolved.roles ?? {})
+      .filter((r) => !coreRoles.has(r))
+      .sort();
     expect(own).toEqual(["cashier", "retail_admin", "retail_analyst", "store_manager"]);
-    expect(Object.keys(resolved.roles ?? {})).toEqual(expect.arrayContaining(["erp_admin", "controller"]));
+    expect(Object.keys(resolved.roles ?? {})).toEqual(
+      expect.arrayContaining(["erp_admin", "controller"]),
+    );
   });
 
   it("concatenates relations across packs (core + 5 retail)", async () => {
@@ -125,7 +125,11 @@ describe("buildErpRetailPack — resolved against core", () => {
   });
 
   it("throws when the parent pack is missing from the registry", async () => {
-    const empty: ManifestRegistry = { async getManifest() { return null; } };
+    const empty: ManifestRegistry = {
+      async getManifest() {
+        return null;
+      },
+    };
     await expect(resolveManifest(buildErpRetailPack(), { registry: empty })).rejects.toThrow();
   });
 });

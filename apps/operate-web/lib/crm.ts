@@ -46,14 +46,25 @@ export function decideMove(
 ): MoveDecision {
   if (from === to) return { kind: "same" };
   const offered = new Set(board.transitions);
-  const candidates = entity.transitions.filter((t) => offered.has(t.name) && t.from.includes(from) && t.to === to);
+  const candidates = entity.transitions.filter(
+    (t) => offered.has(t.name) && t.from.includes(from) && t.to === to,
+  );
   if (candidates.length === 0) return { kind: "no_path" };
-  const permitted = candidates.find((t) => roles.length === 0 || t.roles.some((r) => roles.includes(r)));
-  return permitted !== undefined ? { kind: "transition", transition: permitted } : { kind: "not_permitted", transition: candidates[0]! };
+  const permitted = candidates.find(
+    (t) => roles.length === 0 || t.roles.some((r) => roles.includes(r)),
+  );
+  return permitted !== undefined
+    ? { kind: "transition", transition: permitted }
+    : { kind: "not_permitted", transition: candidates[0]! };
 }
 
 /** The columns a card in `from` can be moved to by the viewer. */
-export function moveTargets(entity: UiEntitySchema, board: UiBoardSchema, from: string, roles: readonly string[]): readonly string[] {
+export function moveTargets(
+  entity: UiEntitySchema,
+  board: UiBoardSchema,
+  from: string,
+  roles: readonly string[],
+): readonly string[] {
   return board.columns
     .map((c) => c.state)
     .filter((to) => decideMove(entity, board, from, to, roles).kind === "transition");
@@ -85,7 +96,11 @@ export function activityLinkFor(
  * The other links a new activity logged from `record` carries, so a call logged on an opportunity is
  * also on its account: the record's own link plus the account (and opportunity, for a quote) it names.
  */
-export function activityLinksFrom(entityName: string, id: string, record: Rec | null): Readonly<Record<string, string>> {
+export function activityLinksFrom(
+  entityName: string,
+  id: string,
+  record: Rec | null,
+): Readonly<Record<string, string>> {
   const own = ACTIVITY_LINK_FIELDS[entityName];
   const links: Record<string, string> = own !== undefined ? { [own]: id } : {};
   const carry = (field: string) => {
@@ -131,7 +146,10 @@ async function failure(res: Response): Promise<never> {
   throw new ApiError(res.status, text);
 }
 
-export async function convertLead(leadId: string, body: ConvertLeadRequest): Promise<ConvertLeadResult> {
+export async function convertLead(
+  leadId: string,
+  body: ConvertLeadRequest,
+): Promise<ConvertLeadResult> {
   const res = await fetch(`/api/v1/crm/leads/${encodeURIComponent(leadId)}/convert`, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -152,20 +170,32 @@ export interface ForecastFigures {
 
 export interface ForecastResponse {
   readonly currencies: readonly (ForecastFigures & { readonly currency: string })[];
-  readonly byMonth: readonly (ForecastFigures & { readonly currency: string; readonly month: string })[];
-  readonly byOwner: readonly (ForecastFigures & { readonly currency: string; readonly ownerId: string | null })[];
+  readonly byMonth: readonly (ForecastFigures & {
+    readonly currency: string;
+    readonly month: string;
+  })[];
+  readonly byOwner: readonly (ForecastFigures & {
+    readonly currency: string;
+    readonly ownerId: string | null;
+  })[];
   readonly stageDefaultedCount: number;
   readonly stageDefaults: Readonly<Record<string, number>>;
   readonly unreadableCount: number;
 }
 
-export async function fetchForecast(params: { readonly from?: string; readonly to?: string; readonly owner?: string }): Promise<ForecastResponse> {
+export async function fetchForecast(params: {
+  readonly from?: string;
+  readonly to?: string;
+  readonly owner?: string;
+}): Promise<ForecastResponse> {
   const q = new URLSearchParams();
   if (params.from) q.set("from", params.from);
   if (params.to) q.set("to", params.to);
   if (params.owner) q.set("owner", params.owner);
   const query = q.toString();
-  const res = await fetch(`/api/v1/crm/forecast${query ? `?${query}` : ""}`, { headers: { accept: "application/json" } });
+  const res = await fetch(`/api/v1/crm/forecast${query ? `?${query}` : ""}`, {
+    headers: { accept: "application/json" },
+  });
   if (!res.ok) return failure(res);
   return (await res.json()) as ForecastResponse;
 }

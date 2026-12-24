@@ -1,14 +1,7 @@
 import { EntitySchema } from "@crossengin/types/meta-schema";
 import { describe, expect, it } from "vitest";
-import {
-  ERP_GROCERY_ENTITIES,
-  PERISHABLE_LOT_ENTITY,
-  SUPPLIER_ENTITY,
-} from "./entities.js";
-import {
-  PERISHABLE_LOT_PERMISSIONS,
-  SUPPLIER_PERMISSIONS,
-} from "./permissions.js";
+import { ERP_GROCERY_ENTITIES, PERISHABLE_LOT_ENTITY, SUPPLIER_ENTITY } from "./entities.js";
+import { PERISHABLE_LOT_PERMISSIONS, SUPPLIER_PERMISSIONS } from "./permissions.js";
 import { ERP_GROCERY_ROLES } from "./roles.js";
 import { PERISHABLE_LOT_LIFECYCLE_WORKFLOW } from "./workflows.js";
 
@@ -37,10 +30,12 @@ describe("grocery entities", () => {
   });
 
   it("classifies lot cost (commercial_sensitive) + supplier email (pii), no phi", () => {
-    expect(PERISHABLE_LOT_ENTITY.fields.find((f) => f.name === "cost_per_unit")?.classification).toBe(
-      "commercial_sensitive",
+    expect(
+      PERISHABLE_LOT_ENTITY.fields.find((f) => f.name === "cost_per_unit")?.classification,
+    ).toBe("commercial_sensitive");
+    expect(SUPPLIER_ENTITY.fields.find((f) => f.name === "contact_email")?.classification).toBe(
+      "pii",
     );
-    expect(SUPPLIER_ENTITY.fields.find((f) => f.name === "contact_email")?.classification).toBe("pii");
     const classes = ERP_GROCERY_ENTITIES.flatMap((e) => e.fields.map((f) => f.classification));
     expect(classes).not.toContain("phi");
   });
@@ -59,7 +54,9 @@ describe("grocery permissions + workflow alignment", () => {
   });
 
   it("redacts lot cost from the receiving clerk", () => {
-    expect(PERISHABLE_LOT_PERMISSIONS.fields?.cost_per_unit?.read?.roles).toEqual(["grocery_admin"]);
+    expect(PERISHABLE_LOT_PERMISSIONS.fields?.cost_per_unit?.read?.roles).toEqual([
+      "grocery_admin",
+    ]);
   });
 
   it("every permission-guarded transition has a grant; expire is automatic", () => {
@@ -70,7 +67,9 @@ describe("grocery permissions + workflow alignment", () => {
       );
       if (guarded) expect(grants[t.name]).toBeDefined();
     }
-    expect(PERISHABLE_LOT_LIFECYCLE_WORKFLOW.transitions.find((t) => t.name === "expire")?.trigger).toEqual({
+    expect(
+      PERISHABLE_LOT_LIFECYCLE_WORKFLOW.transitions.find((t) => t.name === "expire")?.trigger,
+    ).toEqual({
       kind: "automatic",
     });
   });

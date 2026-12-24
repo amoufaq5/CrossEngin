@@ -16,15 +16,23 @@ describe("UsageMeter", () => {
 
   it("ignores a duplicate idempotencyKey (no double-count)", () => {
     const meter = new UsageMeter();
-    expect(meter.record(aiCall({ idempotencyKey: "dup", quantity: 4 }))).toEqual({ accepted: true, duplicate: false });
-    expect(meter.record(aiCall({ idempotencyKey: "dup", quantity: 4 }))).toEqual({ accepted: false, duplicate: true });
+    expect(meter.record(aiCall({ idempotencyKey: "dup", quantity: 4 }))).toEqual({
+      accepted: true,
+      duplicate: false,
+    });
+    expect(meter.record(aiCall({ idempotencyKey: "dup", quantity: 4 }))).toEqual({
+      accepted: false,
+      duplicate: true,
+    });
     expect(meter.quantityFor(SUBSCRIPTION, "ai_call")).toBe(4);
   });
 
   it("separates buckets by meter", () => {
     const meter = new UsageMeter();
     meter.record(aiCall({ idempotencyKey: "a", quantity: 2 }));
-    meter.record(aiCall({ idempotencyKey: "b", meter: "job_run", source: "job_costs", quantity: 7 }));
+    meter.record(
+      aiCall({ idempotencyKey: "b", meter: "job_run", source: "job_costs", quantity: 7 }),
+    );
     expect(meter.quantityFor(SUBSCRIPTION, "ai_call")).toBe(2);
     expect(meter.quantityFor(SUBSCRIPTION, "job_run")).toBe(7);
     expect(meter.bucketsFor(SUBSCRIPTION)).toHaveLength(2);
@@ -45,7 +53,10 @@ describe("UsageMeter", () => {
     meter.record(aiCall({ idempotencyKey: "new", occurredAt: "2026-06-15T12:05:00.000Z" }));
     expect(meter.dedupStats()).toEqual({ remembered: 1, evictedWithinRetention: 0 });
     // Inside the window a retry is still refused.
-    expect(meter.record(aiCall({ idempotencyKey: "new", occurredAt: "2026-06-15T12:05:00.000Z" })).duplicate).toBe(true);
+    expect(
+      meter.record(aiCall({ idempotencyKey: "new", occurredAt: "2026-06-15T12:05:00.000Z" }))
+        .duplicate,
+    ).toBe(true);
   });
 
   it("caps the remembered keys and counts an eviction that was still inside the window", () => {

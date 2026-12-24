@@ -195,11 +195,7 @@ describe("fireTimer", () => {
 
 describe("cancelTimer", () => {
   it("transitions scheduled → cancelled", () => {
-    const r = cancelTimer(
-      baseTimer,
-      "user_cancelled_request",
-      new Date("2026-05-16T15:00:00Z"),
-    );
+    const r = cancelTimer(baseTimer, "user_cancelled_request", new Date("2026-05-16T15:00:00Z"));
     expect(r.status).toBe("cancelled");
     expect(r.cancelledReason).toBe("user_cancelled_request");
   });
@@ -301,7 +297,11 @@ describe("rearmTimer", () => {
 
   it("round-trips: the re-armed row fires again with a higher count", () => {
     const armed = rearmTimer(firedCron, "2026-05-18T02:00:00.000Z", now);
-    const second = fireTimer(armed, new Date("2026-05-18T02:00:00.000Z"), "2026-05-19T02:00:00.000Z");
+    const second = fireTimer(
+      armed,
+      new Date("2026-05-18T02:00:00.000Z"),
+      "2026-05-19T02:00:00.000Z",
+    );
     expect(second.fireCount).toBe(2);
     expect(second.nextFireAt).toBe("2026-05-19T02:00:00.000Z");
     expect(() => WorkflowTimerSchema.parse(second)).not.toThrow();
@@ -310,7 +310,11 @@ describe("rearmTimer", () => {
   it("refuses every kind that fires once", () => {
     for (const kind of TIMER_KINDS.filter((k) => k !== "cron_schedule")) {
       expect(() =>
-        rearmTimer({ ...firedCron, kind, cronExpression: null, relativeSeconds: 60, nextFireAt: null }, "2026-05-18T02:00:00.000Z", now),
+        rearmTimer(
+          { ...firedCron, kind, cronExpression: null, relativeSeconds: 60, nextFireAt: null },
+          "2026-05-18T02:00:00.000Z",
+          now,
+        ),
       ).toThrow(/only cron_schedule recurs/);
     }
   });

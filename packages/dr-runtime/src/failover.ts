@@ -101,9 +101,7 @@ export class FailoverExecutor {
       toRegion: input.toRegion,
       affectedApps: [...input.affectedApps],
       status: "queued",
-      ...(input.incidentTicketId !== undefined
-        ? { incidentTicketId: input.incidentTicketId }
-        : {}),
+      ...(input.incidentTicketId !== undefined ? { incidentTicketId: input.incidentTicketId } : {}),
       ...(input.notes !== undefined ? { notes: input.notes } : {}),
     });
   }
@@ -120,8 +118,7 @@ export class FailoverExecutor {
   completeFailover(record: FailoverRecord, input: CompleteFailoverInput): FailoverRecord {
     this.assertTransition(record.status, "succeeded");
     const completedAt = input.completedAt ?? this.clock.nowIso();
-    const durationSeconds =
-      input.durationSeconds ?? durationBetween(record.startedAt, completedAt);
+    const durationSeconds = input.durationSeconds ?? durationBetween(record.startedAt, completedAt);
     return FailoverRecordSchema.parse({
       ...record,
       status: "succeeded",

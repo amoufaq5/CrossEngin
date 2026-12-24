@@ -135,15 +135,18 @@ function fakeManifestDb(): { conn: PgConnection; captured: Captured[] } {
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, true)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, true)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, false)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, false)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -151,7 +154,8 @@ function fakeManifestDb(): { conn: PgConnection; captured: Captured[] } {
         currentTenant = null;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, captured };
@@ -164,8 +168,10 @@ function scriptedManifestConn(manifestValue: unknown): PgConnection {
       if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
       return { rows: [{ manifest: manifestValue }], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -215,11 +221,15 @@ describe("tenant-manifests — schemas", () => {
   });
 
   it("rejects an unknown status", () => {
-    expect(TenantManifestRecordSchema.safeParse({ ...validRecord(), status: "pending" }).success).toBe(false);
+    expect(
+      TenantManifestRecordSchema.safeParse({ ...validRecord(), status: "pending" }).success,
+    ).toBe(false);
   });
 
   it("rejects a non-uuid tenantId", () => {
-    expect(TenantManifestRecordSchema.safeParse({ ...validRecord(), tenantId: "not-a-uuid" }).success).toBe(false);
+    expect(
+      TenantManifestRecordSchema.safeParse({ ...validRecord(), tenantId: "not-a-uuid" }).success,
+    ).toBe(false);
   });
 
   it("defaults description to empty and accepts omitted providerLabel", () => {
@@ -240,15 +250,33 @@ describe("tenant-manifests — schemas", () => {
     // a writer that forgot it produce a proposal the four-eyes check can never refuse.
     const base = { name: "n", manifest: {}, manifestHash: "h", source: "ai", revisesId: null };
     expect(CreateManifestProposalInputSchema.safeParse(base).success).toBe(false);
-    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: "" }).success).toBe(false);
-    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: null }).success).toBe(true);
-    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: "u1" }).success).toBe(true);
+    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: "" }).success).toBe(
+      false,
+    );
+    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: null }).success).toBe(
+      true,
+    );
+    expect(CreateManifestProposalInputSchema.safeParse({ ...base, designedBy: "u1" }).success).toBe(
+      true,
+    );
   });
 
   it("rejects empty name, oversize name, oversize description, and unknown source", () => {
-    expect(CreateManifestProposalInputSchema.safeParse({ name: "", manifest: {}, manifestHash: "h", source: "ai" }).success).toBe(false);
     expect(
-      CreateManifestProposalInputSchema.safeParse({ name: "x".repeat(201), manifest: {}, manifestHash: "h", source: "ai" }).success,
+      CreateManifestProposalInputSchema.safeParse({
+        name: "",
+        manifest: {},
+        manifestHash: "h",
+        source: "ai",
+      }).success,
+    ).toBe(false);
+    expect(
+      CreateManifestProposalInputSchema.safeParse({
+        name: "x".repeat(201),
+        manifest: {},
+        manifestHash: "h",
+        source: "ai",
+      }).success,
     ).toBe(false);
     expect(
       CreateManifestProposalInputSchema.safeParse({
@@ -260,7 +288,12 @@ describe("tenant-manifests — schemas", () => {
       }).success,
     ).toBe(false);
     expect(
-      CreateManifestProposalInputSchema.safeParse({ name: "n", manifest: {}, manifestHash: "h", source: "robot" }).success,
+      CreateManifestProposalInputSchema.safeParse({
+        name: "n",
+        manifest: {},
+        manifestHash: "h",
+        source: "robot",
+      }).success,
     ).toBe(false);
   });
 });
@@ -300,7 +333,12 @@ describe("tenant-manifests — manifestSummary", () => {
   it("summarizes a kernel-shaped manifest (array entities, array fields, i18n labels)", () => {
     const summary = manifestSummary({
       entities: [
-        { name: "Customer", label: { en: "Customers" }, fields: [{ name: "email" }, { name: "phone" }], traits: ["auditable"] },
+        {
+          name: "Customer",
+          label: { en: "Customers" },
+          fields: [{ name: "email" }, { name: "phone" }],
+          traits: ["auditable"],
+        },
         { name: "WorkOrder", fields: [{ name: "status" }] },
       ],
       roles: { app_admin: {}, app_user: {} },
@@ -419,8 +457,12 @@ describe("tenant-manifests — store create", () => {
   it("requires revisesId to be stated, and a uuid when it is not null", () => {
     const base = { name: "n", manifest: {}, manifestHash: "h", source: "ai", designedBy: null };
     expect(CreateManifestProposalInputSchema.safeParse(base).success).toBe(false);
-    expect(CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: "nope" }).success).toBe(false);
-    expect(CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: randomUUID() }).success).toBe(true);
+    expect(
+      CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: "nope" }).success,
+    ).toBe(false);
+    expect(
+      CreateManifestProposalInputSchema.safeParse({ ...base, revisesId: randomUUID() }).success,
+    ).toBe(true);
   });
 });
 
@@ -432,7 +474,9 @@ describe("tenant-manifests — store getById", () => {
     const found = await store.getById(TENANT_A, created.id);
     expect(found?.id).toBe(created.id);
     expect(await store.getById(TENANT_A, randomUUID())).toBeNull();
-    const select = captured.find((c) => c.sql.startsWith("SELECT") && c.sql.includes("AND id = $2"));
+    const select = captured.find(
+      (c) => c.sql.startsWith("SELECT") && c.sql.includes("AND id = $2"),
+    );
     expect(select?.sql).toContain("WHERE tenant_id = $1 AND id = $2");
     expect(select?.inTx).toBe(true);
   });
@@ -576,8 +620,14 @@ describe("tenant-manifests — activeManifestFor", () => {
     const { conn } = fakeManifestDb();
     const store = new PostgresTenantManifestStore(conn);
     expect(await store.activeManifestFor(TENANT_A)).toBeNull();
-    const first = await store.create(TENANT_A, proposalInput({ manifest: { entities: { A: {} } } }));
-    const second = await store.create(TENANT_A, proposalInput({ manifest: { entities: { B: {} } } }));
+    const first = await store.create(
+      TENANT_A,
+      proposalInput({ manifest: { entities: { A: {} } } }),
+    );
+    const second = await store.create(
+      TENANT_A,
+      proposalInput({ manifest: { entities: { B: {} } } }),
+    );
     await store.activate(TENANT_A, first.id);
     await store.activate(TENANT_A, second.id);
     const active = await store.activeManifestFor(TENANT_A);
@@ -585,7 +635,9 @@ describe("tenant-manifests — activeManifestFor", () => {
   });
 
   it("parses a JSONB payload arriving as a string", async () => {
-    const store = new PostgresTenantManifestStore(scriptedManifestConn('{"entities":{"Product":{}}}'));
+    const store = new PostgresTenantManifestStore(
+      scriptedManifestConn('{"entities":{"Product":{}}}'),
+    );
     const active = await store.activeManifestFor(TENANT_A);
     expect(active).toEqual({ entities: { Product: {} } });
   });
@@ -599,7 +651,9 @@ describe("tenant-manifests — activeManifestFor", () => {
 describe("tenant-manifests — store construction", () => {
   it("rejects an invalid schema identifier and interpolates a valid custom one", async () => {
     const { conn, captured } = fakeManifestDb();
-    expect(() => new PostgresTenantManifestStore(conn, { schema: "Bad-Schema" })).toThrow(/invalid schema/);
+    expect(() => new PostgresTenantManifestStore(conn, { schema: "Bad-Schema" })).toThrow(
+      /invalid schema/,
+    );
     const store = new PostgresTenantManifestStore(conn, { schema: "ops" });
     await store.create(TENANT_A, proposalInput());
     const insert = captured.find((c) => c.sql.startsWith("INSERT INTO"));

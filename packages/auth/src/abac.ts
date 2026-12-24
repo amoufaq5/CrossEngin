@@ -448,19 +448,18 @@ export type AbacRecordAvailability = (typeof ABAC_RECORD_AVAILABILITIES)[number]
  * back shorter. Reading that difference as an availability difference is what kept both of them
  * refused at boot for longer than the facts warranted.
  */
-export const ABAC_RECORD_AVAILABILITY: Readonly<
-  Record<AbacGrantPosition, AbacRecordAvailability>
-> = {
-  entity_create: "never",
-  entity_read: "always",
-  entity_update: "always",
-  entity_delete: "always",
-  entity_list: "always",
-  entity_transition: "always",
-  field_read: "always",
-  field_update: "sometimes",
-  field_create: "never",
-};
+export const ABAC_RECORD_AVAILABILITY: Readonly<Record<AbacGrantPosition, AbacRecordAvailability>> =
+  {
+    entity_create: "never",
+    entity_read: "always",
+    entity_update: "always",
+    entity_delete: "always",
+    entity_list: "always",
+    entity_transition: "always",
+    field_read: "always",
+    field_update: "sometimes",
+    field_create: "never",
+  };
 
 /**
  * Why each position answers as it does, as a sentence fragment a boot refusal can append.

@@ -100,7 +100,10 @@ export function forbidden(input: {
   });
 }
 
-export function notFound(input: { readonly reason: string; readonly correlationId?: string }): ProblemEnvelope {
+export function notFound(input: {
+  readonly reason: string;
+  readonly correlationId?: string;
+}): ProblemEnvelope {
   return buildEnvelope({
     key: "not_found",
     status: 404,
@@ -148,7 +151,8 @@ export function idempotencyInProgress(input: {
   const env = buildEnvelope({
     key: "conflict_idempotency_mismatch",
     status: 409,
-    detail: "a request with this Idempotency-Key is still being processed; retry after it completes",
+    detail:
+      "a request with this Idempotency-Key is still being processed; retry after it completes",
     extensions: { idempotencyState: "in_progress", retryAfterSeconds: input.retryAfterSeconds },
     correlationId: input.correlationId,
     extraHeaders: { "retry-after": input.retryAfterSeconds.toString() },
@@ -346,7 +350,11 @@ export const RESIDENCY_REFUSALS = {
   unresolved: { key: "residency_unresolved", status: 503, reason: "residency_unresolved" },
 } as const satisfies Record<
   ResidencyRefusalDecision,
-  { readonly key: keyof typeof PROBLEM_TYPES; readonly status: ProblemStatusCode; readonly reason: string }
+  {
+    readonly key: keyof typeof PROBLEM_TYPES;
+    readonly status: ProblemStatusCode;
+    readonly reason: string;
+  }
 >;
 
 /** A fixed sentence: the directory's own error can name a host or a tenant, so none of it is sent. */
@@ -410,12 +418,28 @@ export type AiProviderResidencyRefusalDecision = AiProviderResidencyRefusalInput
  * string, now at `extensions.error`.
  */
 export const AI_PROVIDER_RESIDENCY_REFUSALS = {
-  forbidden: { key: "ai_provider_residency_forbidden", status: 403, error: "ai_provider_residency_forbidden" },
-  undeclared: { key: "ai_provider_residency_undeclared", status: 403, error: "ai_provider_residency_undeclared" },
-  unresolved: { key: "ai_provider_residency_unresolved", status: 503, error: "ai_residency_unresolved" },
+  forbidden: {
+    key: "ai_provider_residency_forbidden",
+    status: 403,
+    error: "ai_provider_residency_forbidden",
+  },
+  undeclared: {
+    key: "ai_provider_residency_undeclared",
+    status: 403,
+    error: "ai_provider_residency_undeclared",
+  },
+  unresolved: {
+    key: "ai_provider_residency_unresolved",
+    status: 503,
+    error: "ai_residency_unresolved",
+  },
 } as const satisfies Record<
   AiProviderResidencyRefusalDecision,
-  { readonly key: keyof typeof PROBLEM_TYPES; readonly status: ProblemStatusCode; readonly error: string }
+  {
+    readonly key: keyof typeof PROBLEM_TYPES;
+    readonly status: ProblemStatusCode;
+    readonly error: string;
+  }
 >;
 
 export const AI_PROVIDER_RESIDENCY_UNRESOLVED_DETAIL =
@@ -432,7 +456,9 @@ export const AI_PROVIDER_RESIDENCY_UNRESOLVED_DETAIL =
  * The 503 carries `retry-after` with `residencyRefusal`'s figure, because it is the same directory
  * read failing and so the same wait.
  */
-export function aiProviderResidencyRefusal(input: AiProviderResidencyRefusalInput): ProblemEnvelope {
+export function aiProviderResidencyRefusal(
+  input: AiProviderResidencyRefusalInput,
+): ProblemEnvelope {
   const spec = AI_PROVIDER_RESIDENCY_REFUSALS[input.decision];
   const extensions: Record<string, unknown> = { error: spec.error };
   const extraHeaders: Record<string, string> = {};

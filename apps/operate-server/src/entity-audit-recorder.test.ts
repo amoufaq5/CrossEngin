@@ -5,7 +5,11 @@ import { EntityAuditUnrecorded, type EntityWriteAuditEvent } from "@crossengin/o
 import { describe, expect, it, vi } from "vitest";
 
 import { AmbientTransactions } from "./ambient-transaction.js";
-import { EntityAuditRecorder, entityAuditEntry, type EntityAuditSink } from "./entity-audit-recorder.js";
+import {
+  EntityAuditRecorder,
+  entityAuditEntry,
+  type EntityAuditSink,
+} from "./entity-audit-recorder.js";
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const USER = "22222222-2222-4222-8222-222222222222";
@@ -41,13 +45,15 @@ function pool(): { conn: PgConnection; txs: PgConnection[] } {
         transaction: (async () => {
           throw new Error("nested transactions are not supported");
         }) as PgConnection["transaction"],
-        withAdvisoryLock: (async <U>(_k: bigint, f: () => Promise<U>) => f()) as PgConnection["withAdvisoryLock"],
+        withAdvisoryLock: (async <U>(_k: bigint, f: () => Promise<U>) =>
+          f()) as PgConnection["withAdvisoryLock"],
         close: (async () => undefined) as PgConnection["close"],
       };
       txs.push(tx);
       return fn(tx);
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, txs };
@@ -147,7 +153,11 @@ describe("EntityAuditRecorder", () => {
   it("REFUSES an in-transaction event it cannot join, rather than writing it elsewhere", async () => {
     const s = sink();
     const onRefused = vi.fn();
-    const rec = new EntityAuditRecorder({ sink: s, currentTransaction: () => undefined, onRefused });
+    const rec = new EntityAuditRecorder({
+      sink: s,
+      currentTransaction: () => undefined,
+      onRefused,
+    });
     await expect(rec.record(event())).rejects.toBeInstanceOf(EntityAuditUnrecorded);
     expect(s.within).toHaveLength(0);
     expect(s.own).toHaveLength(0);
@@ -156,14 +166,20 @@ describe("EntityAuditRecorder", () => {
 
   it("writes an out-of-transaction event (a link) in a transaction of its own", async () => {
     const s = sink();
-    const rec = new EntityAuditRecorder({ sink: s, currentTransaction: () => undefined, onRefused: vi.fn() });
+    const rec = new EntityAuditRecorder({
+      sink: s,
+      currentTransaction: () => undefined,
+      onRefused: vi.fn(),
+    });
     await rec.record(event({ action: "link", inTransaction: false, detail: "Tag" }));
     expect(s.own).toHaveLength(1);
     expect(s.own[0]!.reason).toBe("link:Tag");
   });
 
   it("turns a sink failure into EntityAuditUnrecorded and reports a reason carrying no driver message", async () => {
-    const leaky = Object.assign(new Error('duplicate key value (mrn)=(MRN-SECRET)'), { code: "23505" });
+    const leaky = Object.assign(new Error("duplicate key value (mrn)=(MRN-SECRET)"), {
+      code: "23505",
+    });
     const onRefused = vi.fn();
     const ambient = new AmbientTransactions();
     const rec = new EntityAuditRecorder({
@@ -182,7 +198,11 @@ describe("EntityAuditRecorder", () => {
 
   it("supersedes the request-level entry exactly once, and only for a 2xx", async () => {
     const ambient = new AmbientTransactions();
-    const rec = new EntityAuditRecorder({ sink: sink(), currentTransaction: () => ambient.current(), onRefused: vi.fn() });
+    const rec = new EntityAuditRecorder({
+      sink: sink(),
+      currentTransaction: () => ambient.current(),
+      onRefused: vi.fn(),
+    });
     const tx = ambient.wrap(pool().conn);
     await tx.transaction(() => rec.record(event({ requestId: "req_ok" })));
     await tx.transaction(() => rec.record(event({ requestId: "req_failed_commit" })));
@@ -209,9 +229,15 @@ describe("EntityAuditRecorder", () => {
 
   it("marks no supersede for a write background work made, since no request will consume it", async () => {
     const ambient = new AmbientTransactions();
-    const rec = new EntityAuditRecorder({ sink: sink(), currentTransaction: () => ambient.current(), onRefused: vi.fn() });
+    const rec = new EntityAuditRecorder({
+      sink: sink(),
+      currentTransaction: () => ambient.current(),
+      onRefused: vi.fn(),
+    });
     const origin = { kind: "job" as const, jobId: "erp-core-depreciation-run", runId: "run-1" };
-    await ambient.wrap(pool().conn).transaction(() => rec.record(event({ requestId: "req_job_1", origin })));
+    await ambient
+      .wrap(pool().conn)
+      .transaction(() => rec.record(event({ requestId: "req_job_1", origin })));
     expect(rec.pendingSupersedes()).toBe(0);
   });
 
@@ -224,7 +250,8 @@ describe("EntityAuditRecorder", () => {
       maxPendingSupersedes: 2,
     });
     const tx = ambient.wrap(pool().conn);
-    for (const id of ["a", "b", "c"]) await tx.transaction(() => rec.record(event({ requestId: id })));
+    for (const id of ["a", "b", "c"])
+      await tx.transaction(() => rec.record(event({ requestId: id })));
     expect(rec.pendingSupersedes()).toBe(2);
     expect(rec.supersedes(exec("a", 200))).toBe(false);
     expect(rec.supersedes(exec("c", 200))).toBe(true);
@@ -235,7 +262,11 @@ describe("EntityAuditRecorder.childRemovers", () => {
   it("reads inside the caller's transaction, so an approval holding the parent lock takes no second connection", async () => {
     const ambient = new AmbientTransactions();
     const s = sink();
-    const rec = new EntityAuditRecorder({ sink: s, currentTransaction: () => ambient.current(), onRefused: vi.fn() });
+    const rec = new EntityAuditRecorder({
+      sink: s,
+      currentTransaction: () => ambient.current(),
+      onRefused: vi.fn(),
+    });
     const out = await ambient.wrap(pool().conn).transaction(() => rec.childRemovers(REMOVAL_QUERY));
     expect(out).toEqual({ kind: "read", removers: [USER] });
     expect(s.removalReads).toHaveLength(1);
@@ -244,7 +275,11 @@ describe("EntityAuditRecorder.childRemovers", () => {
 
   it("opens its own scoped read outside a transaction", async () => {
     const s = sink();
-    const rec = new EntityAuditRecorder({ sink: s, currentTransaction: () => undefined, onRefused: vi.fn() });
+    const rec = new EntityAuditRecorder({
+      sink: s,
+      currentTransaction: () => undefined,
+      onRefused: vi.fn(),
+    });
     expect(await rec.childRemovers(REMOVAL_QUERY)).toEqual({ kind: "read", removers: [USER] });
     expect(s.removalReads).toEqual([{ tx: null }]);
   });
@@ -288,21 +323,36 @@ describe("entityAuditEntry", () => {
   });
 
   it("names no person for a credential that names nobody, and carries no reason when there is no detail", () => {
-    const e = entityAuditEntry(event({ actorUserId: null }), { id: ID, occurredAt: "2026-11-17T10:00:00.000Z" });
+    const e = entityAuditEntry(event({ actorUserId: null }), {
+      id: ID,
+      occurredAt: "2026-11-17T10:00:00.000Z",
+    });
     expect(e.actor).toMatchObject({ kind: "system", userId: null });
     expect("reason" in e).toBe(false);
   });
 
   it("names the job run that made a write, so a job's row and a bare api-key's are told apart", () => {
-    const origin = { kind: "job" as const, jobId: "erp-core-overdue-invoice-reminder", runId: "run-9" };
-    const plain = entityAuditEntry(event({ actorUserId: null, origin }), { id: ID, occurredAt: "2026-11-17T10:00:00.000Z" });
-    expect(plain.actor).toMatchObject({ kind: "system", userId: null });
-    expect(plain.reason).toBe("job:erp-core-overdue-invoice-reminder run:run-9");
-    const moved = entityAuditEntry(event({ actorUserId: null, origin, action: "transition", detail: "mark_overdue" }), {
+    const origin = {
+      kind: "job" as const,
+      jobId: "erp-core-overdue-invoice-reminder",
+      runId: "run-9",
+    };
+    const plain = entityAuditEntry(event({ actorUserId: null, origin }), {
       id: ID,
       occurredAt: "2026-11-17T10:00:00.000Z",
     });
-    expect(moved.reason).toBe("job:erp-core-overdue-invoice-reminder run:run-9 transition:mark_overdue");
+    expect(plain.actor).toMatchObject({ kind: "system", userId: null });
+    expect(plain.reason).toBe("job:erp-core-overdue-invoice-reminder run:run-9");
+    const moved = entityAuditEntry(
+      event({ actorUserId: null, origin, action: "transition", detail: "mark_overdue" }),
+      {
+        id: ID,
+        occurredAt: "2026-11-17T10:00:00.000Z",
+      },
+    );
+    expect(moved.reason).toBe(
+      "job:erp-core-overdue-invoice-reminder run:run-9 transition:mark_overdue",
+    );
   });
 
   it("names the provisioning that made a write, and never as a job", () => {
@@ -316,13 +366,25 @@ describe("entityAuditEntry", () => {
     expect(plain.actor).toMatchObject({ kind: "system", userId: null });
     expect(plain.reason).toBe("provisioning:starter_chart id:11111111-1111-4111-8111-111111111111");
     expect(plain.reason).not.toContain("job:");
-    const moved = entityAuditEntry(event({ actorUserId: null, origin, action: "transition", detail: "activate" }), at);
-    expect(moved.reason).toBe("provisioning:starter_chart id:11111111-1111-4111-8111-111111111111 transition:activate");
+    const moved = entityAuditEntry(
+      event({ actorUserId: null, origin, action: "transition", detail: "activate" }),
+      at,
+    );
+    expect(moved.reason).toBe(
+      "provisioning:starter_chart id:11111111-1111-4111-8111-111111111111 transition:activate",
+    );
   });
 
   it("names the maintenance run that made a write, as neither a job nor a provisioning", () => {
-    const origin = { kind: "maintenance" as const, operation: "bill_withholding_backfill" as const, runId: "bwb_7" };
-    const plain = entityAuditEntry(event({ actorUserId: null, origin }), { id: ID, occurredAt: "2026-11-17T10:00:00.000Z" });
+    const origin = {
+      kind: "maintenance" as const,
+      operation: "bill_withholding_backfill" as const,
+      runId: "bwb_7",
+    };
+    const plain = entityAuditEntry(event({ actorUserId: null, origin }), {
+      id: ID,
+      occurredAt: "2026-11-17T10:00:00.000Z",
+    });
     expect(plain.actor).toMatchObject({ kind: "system", userId: null });
     expect(plain.reason).toBe("maintenance:bill_withholding_backfill run:bwb_7");
   });

@@ -219,10 +219,7 @@ describe("AccessReviewCampaignScheduler tick", () => {
         calls.started.push(c.id);
         return { ...c, status: "in_progress" as const };
       },
-      generateItems: async (
-        _c: AccessReviewCampaign,
-        grants: readonly unknown[],
-      ) => {
+      generateItems: async (_c: AccessReviewCampaign, grants: readonly unknown[]) => {
         grantsSeen = grants.length;
         return [] as readonly AccessReviewItem[];
       },

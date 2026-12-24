@@ -452,7 +452,12 @@ export async function spendPasswordWork(
   pepper: PepperSource,
   params: PasswordScryptParams = PASSWORD_SCRYPT_DEFAULTS,
 ): Promise<PasswordVerifyOutcome> {
-  await deriveScrypt(password, pepperRingOf(pepper).pepper, randomBytes(PASSWORD_SALT_BYTES), params);
+  await deriveScrypt(
+    password,
+    pepperRingOf(pepper).pepper,
+    randomBytes(PASSWORD_SALT_BYTES),
+    params,
+  );
   return "mismatched";
 }
 

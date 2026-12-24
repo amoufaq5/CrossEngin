@@ -1,7 +1,4 @@
-import type {
-  PageChannelOutcome,
-  PageDeliveryReport,
-} from "@crossengin/notification-providers";
+import type { PageChannelOutcome, PageDeliveryReport } from "@crossengin/notification-providers";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -237,7 +234,9 @@ describe("PageRecorder.record", () => {
   it("records what the provider said about when to come back", async () => {
     const { audit, emitted } = fakeAudit();
     await new PageRecorder({ audit }).record(
-      report({ outcomes: [outcome({ disposition: "failed", httpStatus: 429, retryAfterMs: 45_000 })] }),
+      report({
+        outcomes: [outcome({ disposition: "failed", httpStatus: 429, retryAfterMs: 45_000 })],
+      }),
       TENANT_A,
     );
     // On a page that burned its whole budget this is the sharpest field on the row: "PagerDuty asked
@@ -591,10 +590,7 @@ describe("PageRecorder.record with a caller-supplied tenant", () => {
     const { audit, emitted } = fakeAudit();
     // `??` is nullish, not falsy: a blank string is an answer, and a wrong one. Deferring to a
     // resolver here would file the row under whatever the directory guessed instead.
-    const res = await new PageRecorder({ audit, tenantIdFor: () => TENANT_B }).record(
-      report(),
-      "",
-    );
+    const res = await new PageRecorder({ audit, tenantIdFor: () => TENANT_B }).record(report(), "");
     expect(res.audited).toBe(false);
     expect(emitted).toEqual([]);
   });

@@ -113,12 +113,18 @@ describe("the declared shape", () => {
       StorelessDeclarationSchema.parse({ ...declaration(), reason: "dynamic_writer" }),
     ).toThrow();
     expect(() => declaration({ reason: "dynamic_writer", writtenVia: "a/b.ts" })).not.toThrow();
-    expect(() => StorelessDeclarationSchema.parse({ ...declaration(), writtenVia: "a/b.ts" })).toThrow();
+    expect(() =>
+      StorelessDeclarationSchema.parse({ ...declaration(), writtenVia: "a/b.ts" }),
+    ).toThrow();
   });
 
   it("refuses an unqualified table name and a note with nothing in it", () => {
-    expect(() => StorelessDeclarationSchema.parse({ ...declaration(), table: "widgets" })).toThrow();
-    expect(() => StorelessDeclarationSchema.parse({ ...declaration(), note: "too short" })).toThrow();
+    expect(() =>
+      StorelessDeclarationSchema.parse({ ...declaration(), table: "widgets" }),
+    ).toThrow();
+    expect(() =>
+      StorelessDeclarationSchema.parse({ ...declaration(), note: "too short" }),
+    ).toThrow();
   });
 });
 
@@ -258,7 +264,8 @@ function tableFactsFromScan(
   }
   for (const t of targets) written.add(`${t.schema}.${t.table}`);
   for (const r of references) {
-    const isWrite = r.via === "into" || r.via === "update" || r.via === "delete" || r.via === "truncate";
+    const isWrite =
+      r.via === "into" || r.via === "update" || r.via === "delete" || r.via === "truncate";
     if (r.schema !== null) {
       if (isWrite) written.add(`${r.schema}.${r.table}`);
       else read.add(`${r.schema}.${r.table}`);
@@ -353,7 +360,10 @@ describe("the real workspace", () => {
     // surface that answers "nothing" indistinguishably from "nothing is there", and the set shrinks
     // as writers land. `meta.operate_entity_records` is the remaining member and is declared
     // `dynamic_writer` — its writer interpolates the table name, so no scan can resolve it.
-    const readOnly = writerless.filter((f) => f.read).map((f) => f.table).sort();
+    const readOnly = writerless
+      .filter((f) => f.read)
+      .map((f) => f.table)
+      .sort();
     for (const table of readOnly) {
       const declared = STORELESS_TABLES.find((d) => d.table === table);
       expect(declared, `${table} is read and writerless but undeclared`).toBeDefined();
@@ -376,7 +386,8 @@ describe("the real workspace", () => {
   it("declares exactly the writerless tables, and every declaration parses", () => {
     expect(STORELESS_TABLES.length).toBe(writerless.length);
     expect(new Set(STORELESS_TABLES.map((d) => d.table)).size).toBe(STORELESS_TABLES.length);
-    for (const d of STORELESS_TABLES) expect(() => StorelessDeclarationSchema.parse(d)).not.toThrow();
+    for (const d of STORELESS_TABLES)
+      expect(() => StorelessDeclarationSchema.parse(d)).not.toThrow();
     // Every reason is used, so none is a dead branch, and the two decision reasons that should be
     // rare are rare.
     const counts = countByReason(STORELESS_TABLES);
@@ -449,7 +460,8 @@ describe("the real workspace", () => {
     expect(owners.length).toBeGreaterThanOrEqual(20);
     for (const owner of owners) {
       expect(
-        existsSync(join(REPO_ROOT, "packages", owner)) || existsSync(join(REPO_ROOT, "apps", owner)),
+        existsSync(join(REPO_ROOT, "packages", owner)) ||
+          existsSync(join(REPO_ROOT, "apps", owner)),
         `owner '${owner}' is not a workspace package`,
       ).toBe(true);
     }

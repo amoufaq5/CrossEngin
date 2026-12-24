@@ -20,7 +20,11 @@ export interface IndustryPackCatalogView {
   /** The deployment's own manifest slug, e.g. `operate-erp/core`. */
   readonly deployment: string;
   readonly packs: readonly IndustryPackSummary[];
-  readonly unassignable: readonly { readonly pack: string; readonly slug: string; readonly reason: string }[];
+  readonly unassignable: readonly {
+    readonly pack: string;
+    readonly slug: string;
+    readonly reason: string;
+  }[];
 }
 
 export interface IndustryPackAssignmentRow {
@@ -62,7 +66,9 @@ export interface IndustryPackChange extends AssignmentView {
   readonly outcome: IndustryPackChangeOutcome;
   /** Rows the company holds in the pack's own entities; non-empty only when a removal kept them. */
   readonly held?: Readonly<Record<string, number>>;
-  readonly relocated?: { readonly tables: readonly { readonly table: string; readonly rows: number }[] } | null;
+  readonly relocated?: {
+    readonly tables: readonly { readonly table: string; readonly rows: number }[];
+  } | null;
 }
 
 function platformPath(suffix: string): string {
@@ -70,7 +76,9 @@ function platformPath(suffix: string): string {
 }
 
 export async function listIndustryPacks(): Promise<IndustryPackCatalogView> {
-  const res = await fetch(platformPath("/industry-packs"), { headers: { accept: "application/json" } });
+  const res = await fetch(platformPath("/industry-packs"), {
+    headers: { accept: "application/json" },
+  });
   if (!res.ok) await throwProblem(res);
   return (await res.json()) as IndustryPackCatalogView;
 }
@@ -83,7 +91,11 @@ export async function getTenantIndustryPack(tenantId: string): Promise<Assignmen
   return (await res.json()) as AssignmentView;
 }
 
-export async function assignIndustryPack(tenantId: string, pack: string, reason: string): Promise<IndustryPackChange> {
+export async function assignIndustryPack(
+  tenantId: string,
+  pack: string,
+  reason: string,
+): Promise<IndustryPackChange> {
   const res = await fetch(platformPath(`/tenants/${encodeURIComponent(tenantId)}/industry-pack`), {
     method: "PUT",
     headers: { "content-type": "application/json", accept: "application/json" },
@@ -93,19 +105,27 @@ export async function assignIndustryPack(tenantId: string, pack: string, reason:
   return (await res.json()) as IndustryPackChange;
 }
 
-export async function removeIndustryPack(tenantId: string, reason: string): Promise<IndustryPackChange> {
-  const res = await fetch(platformPath(`/tenants/${encodeURIComponent(tenantId)}/industry-pack/remove`), {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ reason }),
-  });
+export async function removeIndustryPack(
+  tenantId: string,
+  reason: string,
+): Promise<IndustryPackChange> {
+  const res = await fetch(
+    platformPath(`/tenants/${encodeURIComponent(tenantId)}/industry-pack/remove`),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ reason }),
+    },
+  );
   if (!res.ok) await throwProblem(res);
   return (await res.json()) as IndustryPackChange;
 }
 
 /** The company's own pack, read with its own credential under the tenant-settings grant. */
 export async function getOwnIndustryPack(): Promise<AssignmentView> {
-  const res = await fetch("/api/v1/admin/industry-pack", { headers: { accept: "application/json" } });
+  const res = await fetch("/api/v1/admin/industry-pack", {
+    headers: { accept: "application/json" },
+  });
   if (!res.ok) await throwProblem(res);
   return (await res.json()) as AssignmentView;
 }
@@ -117,15 +137,19 @@ export async function getOwnIndustryPack(): Promise<AssignmentView> {
  */
 export function assignmentConsequences(pack: IndustryPackSummary): readonly string[] {
   const lines: string[] = [];
-  if (pack.addedEntities.length > 0) lines.push(`The company gains ${pack.addedEntities.join(", ")}.`);
-  if (pack.addedRoles.length > 0) lines.push(`Its roles ${pack.addedRoles.join(", ")} become grantable to its members.`);
+  if (pack.addedEntities.length > 0)
+    lines.push(`The company gains ${pack.addedEntities.join(", ")}.`);
+  if (pack.addedRoles.length > 0)
+    lines.push(`Its roles ${pack.addedRoles.join(", ")} become grantable to its members.`);
   if (pack.overriddenEntities.length > 0) {
     lines.push(
       `${pack.overriddenEntities.join(", ")} take the pack's shape instead of the core one, so the assignment is ` +
         "refused while the company holds records in them.",
     );
   }
-  lines.push("Existing records in core entities are kept. Members already signed in see the pack within a minute.");
+  lines.push(
+    "Existing records in core entities are kept. Members already signed in see the pack within a minute.",
+  );
   return lines;
 }
 
@@ -140,18 +164,20 @@ export function describeChange(change: IndustryPackChange): string {
     case "assigned":
       return tr("industryPacks.assigned", { v0: change.assignment?.pack ?? tr("common.pack") });
     case "reactivated":
-      return tr("industryPacks.reactivatedItsEntitiesAcceptWrites", { v0: change.assignment?.pack ?? tr("common.pack") });
+      return tr("industryPacks.reactivatedItsEntitiesAcceptWrites", {
+        v0: change.assignment?.pack ?? tr("common.pack"),
+      });
     case "adopted":
-      return tr("industryPacks.adoptedGovernedBySubscriptionLine", { v0: change.assignment?.pack ?? tr("common.pack") });
+      return tr("industryPacks.adoptedGovernedBySubscriptionLine", {
+        v0: change.assignment?.pack ?? tr("common.pack"),
+      });
     case "detached":
       return tr("industryPacks.removedCompanyServedErpCore");
     case "retained_read_only": {
       const held = Object.entries(change.held ?? {})
         .map(([k, v]) => `${k} (${v})`)
         .join(", ");
-      return (
-        tr("industryPacks.packLapsedRatherThanBeing", { v0: held === "" ? "" : `: ${held}` })
-      );
+      return tr("industryPacks.packLapsedRatherThanBeing", { v0: held === "" ? "" : `: ${held}` });
     }
     case "already_assigned":
       return tr("industryPacks.companyAlreadyHasPackNothing");
@@ -166,8 +192,16 @@ export function describeStatus(view: AssignmentView): string {
   const a = view.assignment;
   if (a === null || a.status === "removed") return tr("industryPacks.noIndustryPackServedErp");
   if (a.status === "lapsed") {
-    return tr("industryPacks.packLapsed", { pack: a.pack, entities: view.served.readOnlyEntities.join(", ") || tr("industryPacks.itsEntities") });
+    return tr("industryPacks.packLapsed", {
+      pack: a.pack,
+      entities: view.served.readOnlyEntities.join(", ") || tr("industryPacks.itsEntities"),
+    });
   }
-  if (view.served.unservable === true) return tr("industryPacks.assignedButDeploymentDoesNot", { pack: a.pack });
-  return tr("industryPacks.assigned2", { pack: a.pack, slug: view.served.slug, v0: a.source === "billing" ? tr("industryPacks.billingWord") : tr("industryPacks.operator") });
+  if (view.served.unservable === true)
+    return tr("industryPacks.assignedButDeploymentDoesNot", { pack: a.pack });
+  return tr("industryPacks.assigned2", {
+    pack: a.pack,
+    slug: view.served.slug,
+    v0: a.source === "billing" ? tr("industryPacks.billingWord") : tr("industryPacks.operator"),
+  });
 }

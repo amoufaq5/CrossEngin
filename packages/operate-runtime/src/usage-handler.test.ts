@@ -38,20 +38,38 @@ describe("buildUsageHandler", () => {
     const store = new InMemoryEntityStore();
     await seed(store, "Product", 3);
     await seed(store, "Store", 1);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", planId: "pro", maxRecordsPerEntity: 10 }]]);
-    const out = await buildUsageHandler({ resolver, store, entities: ["Product", "Store"] })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", planId: "pro", maxRecordsPerEntity: 10 }],
+    ]);
+    const out = await buildUsageHandler({ resolver, store, entities: ["Product", "Store"] })(
+      inputFor(TENANT),
+    );
     expect(out.status).toBe(200);
     const view = viewOf(out);
     expect(view.maxRecordsPerEntity).toBe(10);
-    expect(usageFor(view, "Product")).toEqual({ entity: "Product", used: 3, overflow: false, atLimit: false });
-    expect(usageFor(view, "Store")).toEqual({ entity: "Store", used: 1, overflow: false, atLimit: false });
+    expect(usageFor(view, "Product")).toEqual({
+      entity: "Product",
+      used: 3,
+      overflow: false,
+      atLimit: false,
+    });
+    expect(usageFor(view, "Store")).toEqual({
+      entity: "Store",
+      used: 1,
+      overflow: false,
+      atLimit: false,
+    });
   });
 
   it("flags an entity that is over its cap (probe reads cap+1)", async () => {
     const store = new InMemoryEntityStore();
     await seed(store, "Product", 6); // one past the cap of 5
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
-    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", maxRecordsPerEntity: 5 }],
+    ]);
+    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(
+      inputFor(TENANT),
+    );
     const u = usageFor(viewOf(out), "Product");
     // capped probe reads cap+1=6; used is bounded at the cap, atLimit + overflow true.
     expect(u.atLimit).toBe(true);
@@ -62,8 +80,12 @@ describe("buildUsageHandler", () => {
   it("reports exactly-at-cap as atLimit without overflow", async () => {
     const store = new InMemoryEntityStore();
     await seed(store, "Product", 5);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
-    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", maxRecordsPerEntity: 5 }],
+    ]);
+    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(
+      inputFor(TENANT),
+    );
     const u = usageFor(viewOf(out), "Product");
     expect(u).toEqual({ entity: "Product", used: 5, overflow: false, atLimit: true });
   });
@@ -72,7 +94,12 @@ describe("buildUsageHandler", () => {
     const store = new InMemoryEntityStore();
     await seed(store, "Product", 4);
     const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active" }]]);
-    const out = await buildUsageHandler({ resolver, store, entities: ["Product"], displayCeiling: 2 })(inputFor(TENANT));
+    const out = await buildUsageHandler({
+      resolver,
+      store,
+      entities: ["Product"],
+      displayCeiling: 2,
+    })(inputFor(TENANT));
     const view = viewOf(out);
     expect(view.maxRecordsPerEntity).toBeNull();
     const u = usageFor(view, "Product");
@@ -84,10 +111,17 @@ describe("buildUsageHandler", () => {
   it("reports a null cap + no records for a tenant with no subscription", async () => {
     const store = new InMemoryEntityStore();
     const resolver = new InMemoryEntitlementResolver();
-    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(inputFor(TENANT));
+    const out = await buildUsageHandler({ resolver, store, entities: ["Product"] })(
+      inputFor(TENANT),
+    );
     const view = viewOf(out);
     expect(view.maxRecordsPerEntity).toBeNull();
-    expect(usageFor(view, "Product")).toEqual({ entity: "Product", used: 0, overflow: false, atLimit: false });
+    expect(usageFor(view, "Product")).toEqual({
+      entity: "Product",
+      used: 0,
+      overflow: false,
+      atLimit: false,
+    });
   });
 
   it("returns 401 tenant_required when the principal has no tenant", async () => {

@@ -41,7 +41,11 @@ function execution(partial: Partial<PipelineExecution>): PipelineExecution {
 
 describe("parseTraceparent", () => {
   it("reads the W3C example and the sampled flag", () => {
-    expect(parseTraceparent(`00-${TRACE}-${PARENT}-01`)).toEqual({ traceId: TRACE, parentSpanId: PARENT, sampled: true });
+    expect(parseTraceparent(`00-${TRACE}-${PARENT}-01`)).toEqual({
+      traceId: TRACE,
+      parentSpanId: PARENT,
+      sampled: true,
+    });
     expect(parseTraceparent(`00-${TRACE}-${PARENT}-00`)?.sampled).toBe(false);
   });
 
@@ -85,7 +89,9 @@ describe("RequestTracing — requests", () => {
     expect(span.context.parentSpanId).toBe(PARENT);
     expect(span.responseHeader).toBe(`00-${TRACE}-${span.context.spanId}-01`);
     await span.within(async () => {
-      tracing.executionSink(execution({ routeOperationId: "invoice.list", routeMatchOutcome: "matched" } as never));
+      tracing.executionSink(
+        execution({ routeOperationId: "invoice.list", routeMatchOutcome: "matched" } as never),
+      );
       expect(tracing.current()?.traceId).toBe(TRACE);
     });
     span.end("GET", 200);
@@ -110,7 +116,9 @@ describe("RequestTracing — requests", () => {
     tracing.declareOperations(["invoice.list"]);
     const span = tracing.beginRequest(undefined);
     await span.within(async () => {
-      tracing.executionSink(execution({ routeOperationId: "acmeWidget.list", routeMatchOutcome: "matched" } as never));
+      tracing.executionSink(
+        execution({ routeOperationId: "acmeWidget.list", routeMatchOutcome: "matched" } as never),
+      );
     });
     span.end("BREW", 503);
     expect(s.spans[0]?.name).toBe("other");
@@ -175,7 +183,11 @@ describe("installTraceLogContext", () => {
       target.error("[x] inside", 42);
     });
     expect(lines[0]).toEqual(["[boot] outside"]);
-    expect(lines[1]).toEqual(["[x] inside", 42, `trace_id=${TRACE} span_id=${span.context.spanId}`]);
+    expect(lines[1]).toEqual([
+      "[x] inside",
+      42,
+      `trace_id=${TRACE} span_id=${span.context.spanId}`,
+    ]);
     restore();
     await span.within(async () => {
       target.warn("after restore");
@@ -203,7 +215,10 @@ describe("installTraceFetchPropagation", () => {
     const hook = installTraceFetchPropagation(tracing, t);
     const span = tracing.beginRequest(`00-${TRACE}-${PARENT}-01`);
     await span.within(async () => {
-      await t.fetch("https://tenant-webhook.example/hook", { method: "POST", headers: { "x-a": "1" } });
+      await t.fetch("https://tenant-webhook.example/hook", {
+        method: "POST",
+        headers: { "x-a": "1" },
+      });
     });
     const sent = t.calls[0]!.headers;
     expect(sent.get("x-a")).toBe("1");
@@ -211,8 +226,15 @@ describe("installTraceFetchPropagation", () => {
     expect(parsed?.traceId).toBe(TRACE);
     expect(parsed?.parentSpanId).not.toBe(span.context.spanId); // the client span's own id
     expect(s.spans).toHaveLength(1);
-    expect(s.spans[0]).toMatchObject({ kind: 3, name: "HTTP POST", parentSpanId: span.context.spanId, traceId: TRACE });
-    expect(JSON.stringify(s.spans[0], (_, v: unknown) => (typeof v === "bigint" ? v.toString() : v))).not.toContain("tenant-webhook");
+    expect(s.spans[0]).toMatchObject({
+      kind: 3,
+      name: "HTTP POST",
+      parentSpanId: span.context.spanId,
+      traceId: TRACE,
+    });
+    expect(
+      JSON.stringify(s.spans[0], (_, v: unknown) => (typeof v === "bigint" ? v.toString() : v)),
+    ).not.toContain("tenant-webhook");
     hook.uninstall();
     expect(t.fetch).toBe(hook.original);
   });
@@ -225,14 +247,18 @@ describe("installTraceFetchPropagation", () => {
     const header = t.calls[0]!.headers.get("traceparent");
     expect(parseTraceparent(header)).not.toBeNull();
     expect(header!.endsWith("-00")).toBe(true); // not exporting, so not claimed sampled
-    await t.fetch("https://vendor.example/b", { headers: { traceparent: `00-${TRACE}-${PARENT}-01` } });
+    await t.fetch("https://vendor.example/b", {
+      headers: { traceparent: `00-${TRACE}-${PARENT}-01` },
+    });
     expect(t.calls[1]!.headers.get("traceparent")).toBe(`00-${TRACE}-${PARENT}-01`);
   });
 
   it("records a failed call and rethrows it", async () => {
     const s = sink();
     const tracing = new RequestTracing({ sink: s });
-    const failing = { fetch: (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch };
+    const failing = {
+      fetch: (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch,
+    };
     installTraceFetchPropagation(tracing, failing);
     await expect(failing.fetch("https://x.example")).rejects.toThrow(/fetch failed/);
     expect(s.spans[0]?.error).toBe(true);
@@ -240,7 +266,13 @@ describe("installTraceFetchPropagation", () => {
   });
 
   it("never lets an exporter fault reach the call", async () => {
-    const tracing = new RequestTracing({ sink: { add: vi.fn(() => { throw new Error("full"); }) } });
+    const tracing = new RequestTracing({
+      sink: {
+        add: vi.fn(() => {
+          throw new Error("full");
+        }),
+      },
+    });
     const t = target();
     installTraceFetchPropagation(tracing, t);
     await expect(t.fetch("https://x.example")).resolves.toBeInstanceOf(Response);
@@ -293,12 +325,19 @@ describe("the listener with tracing", () => {
     }
     const continued = parseTraceparent(heads[0]!["traceresponse"]);
     expect(continued?.traceId).toBe(TRACE);
-    expect(s.spans[0]).toMatchObject({ traceId: TRACE, parentSpanId: PARENT, name: "product.list", kind: 2 });
+    expect(s.spans[0]).toMatchObject({
+      traceId: TRACE,
+      parentSpanId: PARENT,
+      name: "product.list",
+      kind: 2,
+    });
     expect(s.spans[0]!.attributes).toContainEqual(["http.response.status_code", 200]);
     // No traceparent: a fresh trace, still answered and still exported.
     expect(parseTraceparent(heads[1]!["traceresponse"])?.traceId).not.toBe(TRACE);
     expect(s.spans[1]?.parentSpanId).toBeNull();
-    const all = JSON.stringify(s.spans, (_, v: unknown) => (typeof v === "bigint" ? v.toString() : v));
+    const all = JSON.stringify(s.spans, (_, v: unknown) =>
+      typeof v === "bigint" ? v.toString() : v,
+    );
     expect(all).not.toContain(tenant);
     expect(all).not.toContain("key-manager");
     expect(all).not.toContain("/v1/products");
@@ -314,13 +353,24 @@ describe("traceOutboundSender", () => {
       seen.push({ ...req.headers });
       return { kind: "answered", status: 202, bodySha256: "0".repeat(64) };
     });
-    await send({ url: new URL("https://hooks.example/x"), headers: { "x-crossengin-signature": "t=1,v1=a" }, body: "{}" });
+    await send({
+      url: new URL("https://hooks.example/x"),
+      headers: { "x-crossengin-signature": "t=1,v1=a" },
+      body: "{}",
+    });
     expect(parseTraceparent(seen[0]!["traceparent"])).not.toBeNull();
     expect(seen[0]!["x-crossengin-signature"]).toBe("t=1,v1=a");
     expect(s.spans[0]).toMatchObject({ kind: 3, name: "HTTP POST", error: false });
-    await send({ url: new URL("https://hooks.example/x"), headers: { traceparent: `00-${TRACE}-${PARENT}-01` }, body: "{}" });
+    await send({
+      url: new URL("https://hooks.example/x"),
+      headers: { traceparent: `00-${TRACE}-${PARENT}-01` },
+      body: "{}",
+    });
     expect(seen[1]!["traceparent"]).toBe(`00-${TRACE}-${PARENT}-01`);
-    const refused = traceOutboundSender(tracing, async () => ({ kind: "refused_address", detail: "private" }));
+    const refused = traceOutboundSender(tracing, async () => ({
+      kind: "refused_address",
+      detail: "private",
+    }));
     await refused({ url: new URL("https://hooks.example/x"), headers: {}, body: "{}" });
     expect(s.spans.at(-1)?.error).toBe(true);
   });

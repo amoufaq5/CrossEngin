@@ -55,7 +55,8 @@ class PushCatalog {
     const notices = opts.notices ?? [DEFAULT_PUSH_NOTICE];
     if (notices.length === 0) throw new Error(`${label}: notices must not be empty`);
     for (const n of notices) {
-      if (n.title.length === 0 || n.body.length === 0) throw new Error(`${label}: every notice needs a title and a body`);
+      if (n.title.length === 0 || n.body.length === 0)
+        throw new Error(`${label}: every notice needs a title and a body`);
     }
     if (opts.noticeLocales !== undefined && opts.noticeLocales.length !== notices.length) {
       throw new Error(`${label}: noticeLocales must have one entry per notice`);
@@ -70,7 +71,12 @@ class PushCatalog {
   }
 
   violations(request: SendRequest, composed: ComposedPush, bytes: number): readonly string[] {
-    return pushPayloadViolations({ composed, notices: this.notices, request, serializedBytes: bytes });
+    return pushPayloadViolations({
+      composed,
+      notices: this.notices,
+      request,
+      serializedBytes: bytes,
+    });
   }
 }
 
@@ -155,7 +161,9 @@ export function signApnsProviderToken(input: {
   readonly issuedAt: Date;
 }): string {
   const header = base64url(JSON.stringify({ alg: "ES256", kid: input.keyId }));
-  const claims = base64url(JSON.stringify({ iss: input.teamId, iat: Math.floor(input.issuedAt.getTime() / 1000) }));
+  const claims = base64url(
+    JSON.stringify({ iss: input.teamId, iat: Math.floor(input.issuedAt.getTime() / 1000) }),
+  );
   const signer = createSign("SHA256");
   signer.update(`${header}.${claims}`);
   const signature = signer.sign({ key: input.key, dsaEncoding: "ieee-p1363" });
@@ -166,7 +174,9 @@ export function signApnsProviderToken(input: {
  * One HTTP/2 session per origin, opened lazily and replaced when it closes or errors. A stream that
  * fails rejects its own request; the drain records `failed` / `sender_threw` and retries.
  */
-export function http2ApnsTransport(opts: { readonly timeoutMs?: number; readonly ca?: string } = {}): ApnsTransport {
+export function http2ApnsTransport(
+  opts: { readonly timeoutMs?: number; readonly ca?: string } = {},
+): ApnsTransport {
   const sessions = new Map<string, ClientHttp2Session>();
   const sessionFor = (origin: string): ClientHttp2Session => {
     const existing = sessions.get(origin);
@@ -186,7 +196,11 @@ export function http2ApnsTransport(opts: { readonly timeoutMs?: number; readonly
   return (request) =>
     new Promise((resolve, reject) => {
       const session = sessionFor(request.origin);
-      const stream = session.request({ ":method": "POST", ":path": request.path, ...request.headers });
+      const stream = session.request({
+        ":method": "POST",
+        ":path": request.path,
+        ...request.headers,
+      });
       stream.setTimeout(opts.timeoutMs ?? 15_000, () => {
         stream.close();
         reject(new Error("APNs request timed out"));
@@ -198,14 +212,17 @@ export function http2ApnsTransport(opts: { readonly timeoutMs?: number; readonly
       stream.on("response", (h) => {
         status = Number(h[":status"] ?? 0);
         for (const [k, v] of Object.entries(h)) {
-          if (!k.startsWith(":") && v !== undefined) headers[k] = Array.isArray(v) ? v.join(", ") : String(v);
+          if (!k.startsWith(":") && v !== undefined)
+            headers[k] = Array.isArray(v) ? v.join(", ") : String(v);
         }
       });
       stream.on("data", (chunk: Buffer) => {
         size += chunk.length;
         if (size <= 64 * 1024) chunks.push(chunk);
       });
-      stream.on("end", () => resolve({ status, headers, body: Buffer.concat(chunks).toString("utf8") }));
+      stream.on("end", () =>
+        resolve({ status, headers, body: Buffer.concat(chunks).toString("utf8") }),
+      );
       stream.on("error", reject);
       stream.end(request.body);
     });
@@ -238,9 +255,12 @@ export class ApnsPushSender implements ChannelSender {
   private token: { readonly value: string; readonly issuedAt: number } | null = null;
 
   constructor(opts: ApnsPushSenderOptions) {
-    if (!/^[A-Z0-9]{10}$/.test(opts.teamId)) throw new Error("ApnsPushSender: teamId must be the 10-character Apple team id");
-    if (!/^[A-Z0-9]{10}$/.test(opts.keyId)) throw new Error("ApnsPushSender: keyId must be the 10-character key id");
-    if (!/^[A-Za-z0-9.-]{3,155}$/.test(opts.topic)) throw new Error("ApnsPushSender: topic must be the app's bundle id");
+    if (!/^[A-Z0-9]{10}$/.test(opts.teamId))
+      throw new Error("ApnsPushSender: teamId must be the 10-character Apple team id");
+    if (!/^[A-Z0-9]{10}$/.test(opts.keyId))
+      throw new Error("ApnsPushSender: keyId must be the 10-character key id");
+    if (!/^[A-Za-z0-9.-]{3,155}$/.test(opts.topic))
+      throw new Error("ApnsPushSender: topic must be the app's bundle id");
     let key: KeyObject;
     try {
       key = createPrivateKey(opts.privateKeyPem);
@@ -249,21 +269,31 @@ export class ApnsPushSender implements ChannelSender {
       throw new Error("ApnsPushSender: privateKeyPem is not a readable private key");
     }
     if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
-      throw new Error("ApnsPushSender: privateKeyPem must be the P-256 (.p8) key Apple issues for APNs");
+      throw new Error(
+        "ApnsPushSender: privateKeyPem must be the P-256 (.p8) key Apple issues for APNs",
+      );
     }
     this.catalog = new PushCatalog("ApnsPushSender", opts);
     this.key = key;
     this.teamId = opts.teamId;
     this.keyId = opts.keyId;
     this.topic = opts.topic;
-    this.origin = opts.origin ?? (opts.environment === "sandbox" ? APNS_SANDBOX_ORIGIN : APNS_PRODUCTION_ORIGIN);
+    this.origin =
+      opts.origin ??
+      (opts.environment === "sandbox" ? APNS_SANDBOX_ORIGIN : APNS_PRODUCTION_ORIGIN);
     this.transport = opts.transport ?? http2ApnsTransport();
     this.clock = opts.clock ?? ((): Date => new Date());
   }
 
   private providerToken(now: Date): string {
-    if (this.token !== null && now.getTime() - this.token.issuedAt < APNS_TOKEN_LIFETIME_MS) return this.token.value;
-    const value = signApnsProviderToken({ key: this.key, keyId: this.keyId, teamId: this.teamId, issuedAt: now });
+    if (this.token !== null && now.getTime() - this.token.issuedAt < APNS_TOKEN_LIFETIME_MS)
+      return this.token.value;
+    const value = signApnsProviderToken({
+      key: this.key,
+      keyId: this.keyId,
+      teamId: this.teamId,
+      issuedAt: now,
+    });
     this.token = { value, issuedAt: now.getTime() };
     return value;
   }
@@ -285,7 +315,11 @@ export class ApnsPushSender implements ChannelSender {
     const bytesSent = Buffer.byteLength(payload, "utf8");
     const violations = this.catalog.violations(request, composed, bytesSent);
     if (violations.length > 0) {
-      return refusedBeforeSend(this.provider, PUSH_PAYLOAD_REFUSED_ERROR_CODE, `composed push payload is not reference-only: ${violations.join(", ")}`);
+      return refusedBeforeSend(
+        this.provider,
+        PUSH_PAYLOAD_REFUSED_ERROR_CODE,
+        `composed push payload is not reference-only: ${violations.join(", ")}`,
+      );
     }
     const now = this.clock();
     const response = await this.transport({
@@ -318,7 +352,9 @@ export class ApnsPushSender implements ChannelSender {
       bytesSent,
       errorMessage: reason ?? `APNs responded ${response.status.toString()}`,
       retryAfterMs: deliveryRetryAfterMs(
-        { headers: { get: (n: string): string | null => response.headers[n.toLowerCase()] ?? null } },
+        {
+          headers: { get: (n: string): string | null => response.headers[n.toLowerCase()] ?? null },
+        },
         classified.outcome,
         now,
       ),
@@ -345,7 +381,12 @@ export const EXPO_SEND_PATH = "/--/api/v2/push/send";
 
 export const EXPO_CODE_SETS: ProviderCodeSets = {
   permanentRecipient: ["DeviceNotRegistered"],
-  configuration: ["InvalidCredentials", "MismatchSenderId", "UNAUTHORIZED", "PUSH_TOO_MANY_EXPERIENCE_IDS"],
+  configuration: [
+    "InvalidCredentials",
+    "MismatchSenderId",
+    "UNAUTHORIZED",
+    "PUSH_TOO_MANY_EXPERIENCE_IDS",
+  ],
   throttle: ["MessageRateExceeded", "TOO_MANY_REQUESTS"],
 };
 
@@ -376,7 +417,7 @@ export class ExpoPushSender implements ChannelSender {
     }
     this.catalog = new PushCatalog("ExpoPushSender", opts);
     this.accessToken = opts.accessToken ?? null;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.baseUrl = opts.baseUrl ?? EXPO_API_BASE_URL;
     this.clock = opts.clock ?? ((): Date => new Date());
   }
@@ -397,7 +438,11 @@ export class ExpoPushSender implements ChannelSender {
     const bytesSent = Buffer.byteLength(payload, "utf8");
     const violations = this.catalog.violations(request, composed, bytesSent);
     if (violations.length > 0) {
-      return refusedBeforeSend(this.provider, PUSH_PAYLOAD_REFUSED_ERROR_CODE, `composed push payload is not reference-only: ${violations.join(", ")}`);
+      return refusedBeforeSend(
+        this.provider,
+        PUSH_PAYLOAD_REFUSED_ERROR_CODE,
+        `composed push payload is not reference-only: ${violations.join(", ")}`,
+      );
     }
     const response = await this.fetchImpl(`${this.baseUrl}${EXPO_SEND_PATH}`, {
       method: "POST",
@@ -412,8 +457,16 @@ export class ExpoPushSender implements ChannelSender {
     const parsed = safeJson(await response.text());
     const errors = parsed?.["errors"];
     if (!response.ok || Array.isArray(errors)) {
-      const first = Array.isArray(errors) && typeof errors[0] === "object" && errors[0] !== null ? (errors[0] as Record<string, unknown>) : null;
-      const classified = classifyProviderFailure("expo", response.ok ? 400 : response.status, stringField(first, "code"), EXPO_CODE_SETS);
+      const first =
+        Array.isArray(errors) && typeof errors[0] === "object" && errors[0] !== null
+          ? (errors[0] as Record<string, unknown>)
+          : null;
+      const classified = classifyProviderFailure(
+        "expo",
+        response.ok ? 400 : response.status,
+        stringField(first, "code"),
+        EXPO_CODE_SETS,
+      );
       return providerResult(this.provider, {
         ...classified,
         httpStatus: response.status,

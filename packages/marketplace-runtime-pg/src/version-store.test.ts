@@ -26,7 +26,9 @@ describe("PostgresPackVersionStore.insertDraft", () => {
     const { conn } = fakeVersionPg();
     const store = new PostgresPackVersionStore(conn);
     await store.insertDraft(fakePackVersion({ bundleSha256: "a".repeat(64) }));
-    const err = await store.insertDraft(fakePackVersion({ bundleSha256: "b".repeat(64) })).catch((e: unknown) => e);
+    const err = await store
+      .insertDraft(fakePackVersion({ bundleSha256: "b".repeat(64) }))
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PackSubmissionError);
     expect((err as PackSubmissionError).reason).toBe("version_exists");
     const got = await store.getByPackVersion("com.acme.loyalty", "1.0.0");
@@ -40,9 +42,19 @@ describe("PostgresPackVersionStore.advance", () => {
     const store = new PostgresPackVersionStore(conn);
     const draft = fakePackVersion({ status: "draft" });
     await store.insertDraft(draft);
-    await store.advance(draft, fakePackVersion({ status: "in_review", securityReviewStatus: "in_progress" }));
+    await store.advance(
+      draft,
+      fakePackVersion({ status: "in_review", securityReviewStatus: "in_progress" }),
+    );
     const update = calls.find((c) => c.sql.startsWith("UPDATE"))!;
-    for (const column of ["channel", "bundle_sha256", "bundle_size_bytes", "manifest_sha256", "signature", "changelog"]) {
+    for (const column of [
+      "channel",
+      "bundle_sha256",
+      "bundle_size_bytes",
+      "manifest_sha256",
+      "signature",
+      "changelog",
+    ]) {
       expect(update.sql).not.toMatch(new RegExp(`\\b${column}\\s*=`));
     }
     expect(update.sql).toContain("status = $14 AND security_review_status = $15");
@@ -56,9 +68,19 @@ describe("PostgresPackVersionStore.advance", () => {
     const store = new PostgresPackVersionStore(conn);
     const draft = fakePackVersion({ status: "draft" });
     await store.insertDraft(draft);
-    await store.advance(draft, fakePackVersion({ status: "in_review", securityReviewStatus: "in_progress" }));
+    await store.advance(
+      draft,
+      fakePackVersion({ status: "in_review", securityReviewStatus: "in_progress" }),
+    );
     const err = await store
-      .advance(draft, fakePackVersion({ status: "withdrawn", withdrawnAt: "2026-06-12T00:00:00.000Z", withdrawnReason: "x" }))
+      .advance(
+        draft,
+        fakePackVersion({
+          status: "withdrawn",
+          withdrawnAt: "2026-06-12T00:00:00.000Z",
+          withdrawnReason: "x",
+        }),
+      )
       .catch((e: unknown) => e);
     expect((err as PackSubmissionError).reason).toBe("version_changed");
     expect((await store.getByPackVersion("com.acme.loyalty", "1.0.0"))?.status).toBe("in_review");
@@ -90,7 +112,15 @@ describe("PostgresPackVersionStore reads", () => {
     const store = new PostgresPackVersionStore(conn);
     expect(await store.getByPackVersion("com.acme.loyalty", "9.9.9")).toBeNull();
     await store.insertDraft(fakePackVersion({ version: "1.0.0", status: "draft" }));
-    await store.insertDraft(fakePackVersion({ version: "1.1.0", status: "published", channel: "beta", publishedAt: "2026-06-11T00:00:00.000Z", publishedBy: "00000000-0000-4000-8000-0000000000cc" }));
+    await store.insertDraft(
+      fakePackVersion({
+        version: "1.1.0",
+        status: "published",
+        channel: "beta",
+        publishedAt: "2026-06-11T00:00:00.000Z",
+        publishedBy: "00000000-0000-4000-8000-0000000000cc",
+      }),
+    );
     const refused: UnreadableRow[] = [];
     const report = (row: UnreadableRow): void => {
       refused.push(row);
@@ -108,7 +138,9 @@ describe("a version row the contract refuses", () => {
   function answeringPg(rows: readonly Record<string, unknown>[]): PgConnection {
     const client: PgConnection = {
       query: (async (sql: string) =>
-        sql.includes("SELECT") ? { rows, rowCount: rows.length } : { rows: [], rowCount: 0 }) as PgConnection["query"],
+        sql.includes("SELECT")
+          ? { rows, rowCount: rows.length }
+          : { rows: [], rowCount: 0 }) as PgConnection["query"],
       transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
         fn(client)) as PgConnection["transaction"],
       withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>

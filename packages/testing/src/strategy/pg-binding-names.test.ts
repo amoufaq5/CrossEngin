@@ -137,9 +137,7 @@ describe("the vocabulary", () => {
 
   it("says, per divergence kind, what believing a declaration of it requires", () => {
     // A total map, so a new kind cannot land without stating its own check.
-    expect([...NAME_DIVERGENCE_KINDS].sort()).toEqual(
-      Object.keys(DIVERGENCE_KIND_RULES).sort(),
-    );
+    expect([...NAME_DIVERGENCE_KINDS].sort()).toEqual(Object.keys(DIVERGENCE_KIND_RULES).sort());
     for (const kind of NAME_DIVERGENCE_KINDS) {
       expect(DIVERGENCE_KIND_RULES[kind].check.length).toBeGreaterThan(30);
     }
@@ -308,8 +306,9 @@ describe("auditBindingNames", () => {
       });
     // The highest-risk declaration in the file: an adjudication that never looked at the column
     // the value could have belonged in cannot have ruled the confusion out.
-    expect(auditBindingNames(declare("a sub-record's own field, which the column prefixes."))).
-      toMatchObject([{ kind: "sibling_unaddressed", column: "status" }]);
+    expect(
+      auditBindingNames(declare("a sub-record's own field, which the column prefixes.")),
+    ).toMatchObject([{ kind: "sibling_unaddressed", column: "status" }]);
     expect(
       auditBindingNames(
         declare("a sub-record's field; the top-level `kind` column takes decision.kind instead."),
@@ -375,7 +374,13 @@ describe("auditBindingNames", () => {
 
   it("has no opinion about a literal, or about a column the catalog does not declare", () => {
     const bindings = [
-      binding({ kind: "literal", receiver: null, property: null, receiverType: null, literal: "x" }),
+      binding({
+        kind: "literal",
+        receiver: null,
+        property: null,
+        receiverType: null,
+        literal: "x",
+      }),
       binding({ table: "elsewhere" }),
     ];
     expect(auditBindingNames(inputOf({ bindings }))).toEqual([]);
@@ -388,7 +393,9 @@ describe("auditBindingNames", () => {
     const findings = auditBindingNames(
       inputOf({ bindings: [binding({ column: "created_at", property: "recordedAt" })] }),
     );
-    expect(formatBindingNameFindings(findings)).toContain("undeclared_divergence: widgets.created_at");
+    expect(formatBindingNameFindings(findings)).toContain(
+      "undeclared_divergence: widgets.created_at",
+    );
     expect(formatBindingNameFindings([])).toBe("");
   });
 });
@@ -499,7 +506,8 @@ describe("the real workspace", () => {
       for (const d of NAME_DERIVATIONS) {
         for (const property of properties.get(d) ?? []) {
           const targets = derivationTargets(d, property, t);
-          if (targets.length > 1) ambiguous.push(`${d}: ${t.name}.${property} -> ${targets.join(", ")}`);
+          if (targets.length > 1)
+            ambiguous.push(`${d}: ${t.name}.${property} -> ${targets.join(", ")}`);
         }
       }
     }

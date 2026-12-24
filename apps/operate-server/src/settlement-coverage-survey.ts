@@ -391,7 +391,13 @@ export function surveySettlementCoverage(
     // Last, and only when nothing else explains it: a declaration gap reported beside a missing
     // operand would send a reader to add an entry that could not work.
     if (gaps.length === 0 && !declared.has(entity)) gaps.push("not_declared");
-    documents.push({ entity, transitions, mechanism: "payment_coverage", unwiredReasons: [], gaps });
+    documents.push({
+      entity,
+      transitions,
+      mechanism: "payment_coverage",
+      unwiredReasons: [],
+      gaps,
+    });
   }
 
   const coveredCount = documents.filter((d) => d.gaps.length === 0).length;
@@ -470,7 +476,9 @@ export function formatSettlementCoverageReport(report: SettlementCoverageReport)
       ? [`${guarded.length.toString()} of ${paymentDocs.length.toString()} payment-settled guarded`]
       : []),
     ...(postingDocs.length > 0
-      ? [`${posting.length.toString()} of ${postingDocs.length.toString()} settled by its own posting wired (per tenant)`]
+      ? [
+          `${posting.length.toString()} of ${postingDocs.length.toString()} settled by its own posting wired (per tenant)`,
+        ]
       : []),
   ].join("; ");
   const lines = [`[settlement] settleable documents: ${counts}`];
@@ -493,7 +501,9 @@ export function formatSettlementCoverageReport(report: SettlementCoverageReport)
   for (const gap of SETTLEMENT_COVERAGE_GAP_ORDER) {
     const group = report.documents.filter((d) => d.gaps.includes(gap));
     if (group.length === 0) continue;
-    lines.push(`  ${group.length.toString()} uncovered (${gap}): ${SETTLEMENT_COVERAGE_GAPS[gap].gap}`);
+    lines.push(
+      `  ${group.length.toString()} uncovered (${gap}): ${SETTLEMENT_COVERAGE_GAPS[gap].gap}`,
+    );
     lines.push(`    ${nameDocuments(group)}`);
     const reasons = [...new Set(group.flatMap((d) => d.unwiredReasons))];
     if (reasons.length > 0) lines.push(`    reasons: ${reasons.join("; ")}`);
@@ -549,7 +559,10 @@ export function taxRemittanceWiringIsSuspect(manifest: Manifest): boolean {
  * `formatTenantManifestSurvey`'s rule — the fact that the check ran is said once, at boot, and a
  * clean line per tenant per activation is the noise that gets filtered out with the findings.
  */
-export function formatTenantTaxRemittanceWiring(tenantId: string, manifest: Manifest): string | null {
+export function formatTenantTaxRemittanceWiring(
+  tenantId: string,
+  manifest: Manifest,
+): string | null {
   if (!taxRemittanceWiringIsSuspect(manifest)) return null;
   return formatTaxRemittanceWiring(manifest).replace(
     "[tax-remittance] ",
@@ -605,7 +618,11 @@ export function formatPaymentAllocationCheck(manifest: Manifest): string {
  */
 export function paymentAllocationCheckIsSuspect(manifest: Manifest): boolean {
   const shape = paymentAllocationShape(manifest);
-  return shape !== null && !shape.directionExpressible && shape.references.some((d) => d.settledBy === "inbound");
+  return (
+    shape !== null &&
+    !shape.directionExpressible &&
+    shape.references.some((d) => d.settledBy === "inbound")
+  );
 }
 
 /**
@@ -613,7 +630,13 @@ export function paymentAllocationCheckIsSuspect(manifest: Manifest): boolean {
  * rule: the fact that the check ran is said once at boot, and only a tenant's own manifest in the
  * suspect shape is worth a line per activation.
  */
-export function formatTenantPaymentAllocationCheck(tenantId: string, manifest: Manifest): string | null {
+export function formatTenantPaymentAllocationCheck(
+  tenantId: string,
+  manifest: Manifest,
+): string | null {
   if (!paymentAllocationCheckIsSuspect(manifest)) return null;
-  return formatPaymentAllocationCheck(manifest).replace("[payment-allocation] ", `[payment-allocation] tenant ${tenantId}: `);
+  return formatPaymentAllocationCheck(manifest).replace(
+    "[payment-allocation] ",
+    `[payment-allocation] tenant ${tenantId}: `,
+  );
 }

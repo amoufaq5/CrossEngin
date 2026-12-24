@@ -62,7 +62,10 @@ function query(partial: Partial<ListQuery>): ListQuery {
 describe("UNSERVEABLE_SURFACE_REFUSES", () => {
   it("covers every surface", () => {
     const r = buildListSql(
-      query({ filters: [{ field: "unknown", value: "x" }], sort: [{ field: "unknown", direction: "asc" }] }),
+      query({
+        filters: [{ field: "unknown", value: "x" }],
+        sort: [{ field: "unknown", direction: "asc" }],
+      }),
       adapter,
       [],
       [],
@@ -81,10 +84,13 @@ describe("UNSERVEABLE_SURFACE_REFUSES", () => {
   });
 
   it("reports a sort gap and does not make it refusable", () => {
-    const r = buildListSql(query({ sort: [{ field: "unknown", direction: "asc" }] }), adapter, [], []);
-    expect(r.unserveable).toEqual([
-      { surface: "sort", field: "unknown", reason: "not_a_column" },
-    ]);
+    const r = buildListSql(
+      query({ sort: [{ field: "unknown", direction: "asc" }] }),
+      adapter,
+      [],
+      [],
+    );
+    expect(r.unserveable).toEqual([{ surface: "sort", field: "unknown", reason: "not_a_column" }]);
     expect(refusableSurfaces(r.unserveable)).toEqual([]);
     expect(r.orderBy).toBe("record_id ASC");
   });
@@ -138,16 +144,21 @@ describe("UNSERVEABLE_SURFACE_REFUSES", () => {
 
   it("names no narrowed field for a fully-expressible search, or for one that refuses", () => {
     expect(
-      buildListSql(query({ search: { term: "x", fields: ["name", "notes"] } }), adapter, [], []).searchNarrowedBy,
+      buildListSql(query({ search: { term: "x", fields: ["name", "notes"] } }), adapter, [], [])
+        .searchNarrowedBy,
     ).toEqual([]);
     expect(
-      buildListSql(query({ search: { term: "x", fields: ["unknown"] } }), adapter, [], []).searchNarrowedBy,
+      buildListSql(query({ search: { term: "x", fields: ["unknown"] } }), adapter, [], [])
+        .searchNarrowedBy,
     ).toEqual([]);
   });
 
   it("reports nothing at all for a query it can express in full", () => {
     const r = buildListSql(
-      query({ filters: [{ field: "name", value: "x" }], sort: [{ field: "name", direction: "asc" }] }),
+      query({
+        filters: [{ field: "name", value: "x" }],
+        sort: [{ field: "name", direction: "asc" }],
+      }),
       adapter,
       ["tenant_id = $1"],
       ["t1"],
@@ -201,14 +212,24 @@ describe("buildListSql — filters", () => {
 
   it("builds a scalar comparison for eq", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "status", op: "eq", value: "active" }] }), adapter, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "status", op: "eq", value: "active" }] }),
+      adapter,
+      [],
+      params,
+    );
     expect(parts.where).toBe("document ->> 'status' = $1");
     expect(params).toEqual(["active"]);
   });
 
   it("drops a filter on an unknown column", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "unknown", op: "contains", value: "x" }] }), adapter, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "unknown", op: "contains", value: "x" }] }),
+      adapter,
+      [],
+      params,
+    );
     expect(parts.where).toBe("");
     expect(params).toEqual([]);
   });
@@ -231,12 +252,22 @@ describe("buildListSql — filters", () => {
 
   it("skips unresolved columns in a search and drops an all-unknown search", () => {
     const p1: unknown[] = [];
-    const some = buildListSql(query({ search: { term: "x", fields: ["name", "unknown"] } }), adapter, [], p1);
+    const some = buildListSql(
+      query({ search: { term: "x", fields: ["name", "unknown"] } }),
+      adapter,
+      [],
+      p1,
+    );
     expect(some.where).toBe(
       "(public.ce_unaccent(document ->> 'name'::text) ILIKE ('%' || public.ce_unaccent($1) || '%'))",
     );
     const p2: unknown[] = [];
-    const none = buildListSql(query({ search: { term: "x", fields: ["unknown"] } }), adapter, [], p2);
+    const none = buildListSql(
+      query({ search: { term: "x", fields: ["unknown"] } }),
+      adapter,
+      [],
+      p2,
+    );
     expect(none.where).toBe("");
     expect(p2).toEqual([]);
   });
@@ -313,7 +344,9 @@ describe("isSqlSafeNumericText", () => {
   it("guards the cast with the same pattern it tests, and never interpolates a value", () => {
     const sql = guardedNumericCast("document ->> 'amount'");
     expect(sql).toContain(`document ->> 'amount' ~ '${SQL_NUMERIC_TEXT_PATTERN}'`);
-    expect(sql).toContain(`length(document ->> 'amount') <= ${MAX_SQL_NUMERIC_TEXT_LENGTH.toString()}`);
+    expect(sql).toContain(
+      `length(document ->> 'amount') <= ${MAX_SQL_NUMERIC_TEXT_LENGTH.toString()}`,
+    );
     expect(sql).toContain("THEN (document ->> 'amount')::numeric ELSE NULL END");
   });
 });
@@ -321,13 +354,23 @@ describe("isSqlSafeNumericText", () => {
 describe("buildListSql — numeric ordering", () => {
   it("orders a numeric field through the guarded cast, NULLS LAST ascending", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ sort: [{ field: "amount", direction: "asc" }] }), NUM, [], params);
+    const parts = buildListSql(
+      query({ sort: [{ field: "amount", direction: "asc" }] }),
+      NUM,
+      [],
+      params,
+    );
     expect(parts.orderBy).toBe(`${AMOUNT} ASC NULLS LAST, record_id ASC`);
   });
 
   it("orders NULLS LAST descending too, which Postgres's default does not", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ sort: [{ field: "amount", direction: "desc" }] }), NUM, [], params);
+    const parts = buildListSql(
+      query({ sort: [{ field: "amount", direction: "desc" }] }),
+      NUM,
+      [],
+      params,
+    );
     expect(parts.orderBy).toBe(`${AMOUNT} DESC NULLS LAST, record_id ASC`);
   });
 
@@ -350,7 +393,10 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
   it("compares the cursor numerically and admits the NULL tail, matching NULLS LAST", () => {
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ sort: [{ field: "amount", direction: "asc" }], cursor: encodeKeyset({ k: ["9.00"], id: "r06" }) }),
+      query({
+        sort: [{ field: "amount", direction: "asc" }],
+        cursor: encodeKeyset({ k: ["9.00"], id: "r06" }),
+      }),
       NUM,
       [],
       params,
@@ -367,7 +413,10 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
   it("walks the NULL tail by id when the cursor is already in it", () => {
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ sort: [{ field: "amount", direction: "asc" }], cursor: encodeKeyset({ k: [""], id: "r08" }) }),
+      query({
+        sort: [{ field: "amount", direction: "asc" }],
+        cursor: encodeKeyset({ k: [""], id: "r08" }),
+      }),
       NUM,
       [],
       params,
@@ -385,7 +434,10 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
     // have.
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ sort: [{ field: "amount", direction: "asc" }], cursor: encodeKeyset({ k: ["n/a"], id: "r09" }) }),
+      query({
+        sort: [{ field: "amount", direction: "asc" }],
+        cursor: encodeKeyset({ k: ["n/a"], id: "r09" }),
+      }),
       NUM,
       [],
       params,
@@ -397,7 +449,10 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
   it("drops nothing for a descending numeric cursor either (NULL is last both ways)", () => {
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ sort: [{ field: "amount", direction: "desc" }], cursor: encodeKeyset({ k: ["9.00"], id: "r01" }) }),
+      query({
+        sort: [{ field: "amount", direction: "desc" }],
+        cursor: encodeKeyset({ k: ["9.00"], id: "r01" }),
+      }),
       NUM,
       [],
       params,
@@ -436,7 +491,10 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
   it("admits the NULL tail on a text key's seek, so an ascending walk cannot drop it", () => {
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ sort: [{ field: "name", direction: "asc" }], cursor: encodeKeyset({ k: ["acme"], id: "r01" }) }),
+      query({
+        sort: [{ field: "name", direction: "asc" }],
+        cursor: encodeKeyset({ k: ["acme"], id: "r01" }),
+      }),
       adapter,
       [],
       params,
@@ -454,7 +512,12 @@ describe("buildListSql — the keyset agrees with the ORDER BY", () => {
 describe("buildListSql — numeric filters", () => {
   it("binds a numeric comparand with a numeric cast, so a scale-2 value matches `0.5`", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "amount", op: "gte", value: "0.5" }] }), NUM, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "amount", op: "gte", value: "0.5" }] }),
+      NUM,
+      [],
+      params,
+    );
     expect(parts.where).toBe(`${AMOUNT} >= $1::numeric`);
     expect(params).toEqual(["0.5"]);
   });
@@ -497,17 +560,31 @@ describe("buildListSql — numeric filters", () => {
     // — it already does: `?amount=n/a` is a 500 there today. No numeric value equals a word, so
     // the honest predicate is a constant, and `ne` is its complement.
     const p1: unknown[] = [];
-    expect(buildListSql(query({ filters: [{ field: "amount", op: "eq", value: "n/a" }] }), NUM, [], p1).where).toBe("FALSE");
+    expect(
+      buildListSql(query({ filters: [{ field: "amount", op: "eq", value: "n/a" }] }), NUM, [], p1)
+        .where,
+    ).toBe("FALSE");
     expect(p1).toEqual([]);
     const p2: unknown[] = [];
-    expect(buildListSql(query({ filters: [{ field: "amount", op: "ne", value: "n/a" }] }), NUM, [], p2).where).toBe("TRUE");
+    expect(
+      buildListSql(query({ filters: [{ field: "amount", op: "ne", value: "n/a" }] }), NUM, [], p2)
+        .where,
+    ).toBe("TRUE");
     const p3: unknown[] = [];
-    expect(buildListSql(query({ filters: [{ field: "amount", op: "lt", value: "" }] }), NUM, [], p3).where).toBe("FALSE");
+    expect(
+      buildListSql(query({ filters: [{ field: "amount", op: "lt", value: "" }] }), NUM, [], p3)
+        .where,
+    ).toBe("FALSE");
   });
 
   it("still substring-matches a numeric field through the rendered cast", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "amount", op: "contains", value: "10" }] }), NUM, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "amount", op: "contains", value: "10" }] }),
+      NUM,
+      [],
+      params,
+    );
     expect(parts.where).toBe(
       `public.ce_unaccent(${AMOUNT}::text) ILIKE ('%' || public.ce_unaccent($1) || '%')`,
     );
@@ -515,7 +592,12 @@ describe("buildListSql — numeric filters", () => {
 
   it("leaves a text filter on the same adapter untouched", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "status", op: "eq", value: "active" }] }), NUM, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "status", op: "eq", value: "active" }] }),
+      NUM,
+      [],
+      params,
+    );
     expect(parts.where).toBe("document ->> 'status' = $1");
     expect(params).toEqual(["active"]);
   });
@@ -569,9 +651,9 @@ describe("nullDroppedSortComponents", () => {
   it("leaves the id, because a page boundary is still a position", () => {
     // Withholding the id would not withhold anything — it is in every record the caller was shown —
     // and it is the only component the seek reads once every sort key is dropped.
-    expect(
-      nullDroppedSortComponents({ k: ["MRN-1"], id: "rec_1" }, [sort[0]!], dropped).id,
-    ).toBe("rec_1");
+    expect(nullDroppedSortComponents({ k: ["MRN-1"], id: "rec_1" }, [sort[0]!], dropped).id).toBe(
+      "rec_1",
+    );
   });
 
   it("drops a key named in the sort but absent from the cursor without inventing a component", () => {
@@ -590,13 +672,23 @@ describe("ListSqlAdapter.foldText — the declared accent fold", () => {
     // There is no default to fall back to any more: a store says which fold it wants, and an
     // adapter without `foldText` is a compile error (see the `@ts-expect-error` below).
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "name", op: "contains", value: "x" }] }), adapter, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "name", op: "contains", value: "x" }] }),
+      adapter,
+      [],
+      params,
+    );
     expect(parts.where).toContain("public.ce_unaccent(");
   });
 
   it("uses the declared fold on the contains predicate", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ filters: [{ field: "name", op: "contains", value: "x" }] }), raw, [], params);
+    const parts = buildListSql(
+      query({ filters: [{ field: "name", op: "contains", value: "x" }] }),
+      raw,
+      [],
+      params,
+    );
     expect(parts.where).toBe(
       "public.unaccent('public.unaccent'::regdictionary, document ->> 'name'::text) ILIKE" +
         " ('%' || public.unaccent('public.unaccent'::regdictionary, $1) || '%')",
@@ -606,7 +698,12 @@ describe("ListSqlAdapter.foldText — the declared accent fold", () => {
 
   it("uses the declared fold on the ?q= OR group, and both sides of each disjunct", () => {
     const params: unknown[] = [];
-    const parts = buildListSql(query({ search: { term: "x", fields: ["name", "notes"] } }), raw, [], params);
+    const parts = buildListSql(
+      query({ search: { term: "x", fields: ["name", "notes"] } }),
+      raw,
+      [],
+      params,
+    );
     expect(parts.where).not.toContain("ce_unaccent");
     // Two disjuncts, each folding the column and the needle: four calls.
     expect(parts.where.split("public.unaccent(").length - 1).toBe(4);
@@ -617,7 +714,10 @@ describe("ListSqlAdapter.foldText — the declared accent fold", () => {
     // make a row match through one surface and not the other.
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ filters: [{ field: "name", op: "contains", value: "a" }], search: { term: "b", fields: ["notes"] } }),
+      query({
+        filters: [{ field: "name", op: "contains", value: "a" }],
+        search: { term: "b", fields: ["notes"] },
+      }),
       raw,
       [],
       params,
@@ -635,7 +735,11 @@ describe("ListSqlAdapter.foldText — the declared accent fold", () => {
     // Evaluated by `tsconfig.typecheck.json` and not by vitest (ADR-0307's split): removing the
     // `foldText` requirement makes this directive unused, which is `TS2578` and a red typecheck.
     // @ts-expect-error — `foldText` is required on `ListSqlAdapter`.
-    const omitted: ListSqlAdapter = { columnExpr: adapter.columnExpr, castSuffix: () => "", idExpr: "id" };
+    const omitted: ListSqlAdapter = {
+      columnExpr: adapter.columnExpr,
+      castSuffix: () => "",
+      idExpr: "id",
+    };
     expect(typeof omitted.columnExpr).toBe("function");
   });
 
@@ -666,7 +770,8 @@ describe("the real document-store adapter's fold", () => {
         seen = sql;
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (t: PgConnection) => Promise<T>) => fn(tx)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+        fn(tx)) as PgConnection["transaction"],
       withAdvisoryLock: (() => {
         throw new Error("unused");
       }) as unknown as PgConnection["withAdvisoryLock"],
@@ -678,7 +783,10 @@ describe("the real document-store adapter's fold", () => {
 
   it("names public.ce_unaccent nowhere, which is what makes --store pg unaffected by its state", async () => {
     const sql = await documentStoreWhere(
-      query({ filters: [{ field: "name", op: "contains", value: "x" }], search: { term: "y", fields: ["notes"] } }),
+      query({
+        filters: [{ field: "name", op: "contains", value: "x" }],
+        search: { term: "y", fields: ["notes"] },
+      }),
     );
     expect(sql).not.toContain("ce_unaccent");
     // Not a vacuous absence: the raw pinned two-argument form is there, four times — the column and
@@ -691,7 +799,10 @@ describe("the real document-store adapter's fold", () => {
     // get by declaring the column store's choice. Four wrapper calls where the real store has none.
     const params: unknown[] = [];
     const parts = buildListSql(
-      query({ filters: [{ field: "name", op: "contains", value: "x" }], search: { term: "y", fields: ["notes"] } }),
+      query({
+        filters: [{ field: "name", op: "contains", value: "x" }],
+        search: { term: "y", fields: ["notes"] },
+      }),
       adapter,
       ["tenant_id = $1"],
       params,

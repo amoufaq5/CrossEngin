@@ -145,8 +145,7 @@ export function suppressionFromRow(row: Record<string, unknown>): SuppressionRec
     appliedAt: isoOrNull(row["applied_at"]) ?? EPOCH_ISO,
     appliedBy: row["applied_by"] == null ? null : String(row["applied_by"]),
     expiresAt: isoOrNull(row["expires_at"]),
-    sourceDeliveryId:
-      row["source_delivery_id"] == null ? null : String(row["source_delivery_id"]),
+    sourceDeliveryId: row["source_delivery_id"] == null ? null : String(row["source_delivery_id"]),
     notes: row["notes"] == null ? undefined : String(row["notes"]),
   });
   if (!parsed.success) {
@@ -364,9 +363,8 @@ export class PostgresSuppressionStore {
       results,
       inserted: results.filter((r) => r.outcome === "inserted").length,
       alreadyPresent: results.filter((r) => r.outcome === "already_present").length,
-      addressAlreadySuppressed: results.filter(
-        (r) => r.outcome === "address_already_suppressed",
-      ).length,
+      addressAlreadySuppressed: results.filter((r) => r.outcome === "address_already_suppressed")
+        .length,
     };
   }
 

@@ -118,7 +118,10 @@ export interface IncidentEdge {
 export interface IncidentLifecycleSurvey {
   readonly escalators: readonly SurveyedEscalator[];
   /** Set when the integrity proof runs with no escalation, which pages nobody. */
-  readonly integrityWithoutEscalation: { readonly flag: IntegrityProofFlag; readonly recordsVerdict: boolean } | null;
+  readonly integrityWithoutEscalation: {
+    readonly flag: IntegrityProofFlag;
+    readonly recordsVerdict: boolean;
+  } | null;
   /** The writers of `meta.incidents` this wiring constructs, the operator's routes included. */
   readonly writers: readonly IncidentWriter[];
   /** Edges of `INCIDENT_TRANSITIONS` those writers can cause on a stored record. */
@@ -192,7 +195,11 @@ function surveyEscalators(input: IncidentLifecycleSurveyInput): readonly Surveye
       name: "deletion-evidence",
       // `config.severity` stays reachable even when every defect is overridden: a finding reported
       // with no defects grades at it (`severityForDefects`).
-      grades: sortedGrades([c.severity, ...Object.values(c.severityByDefect ?? {}), c.sweepStallSeverity]),
+      grades: sortedGrades([
+        c.severity,
+        ...Object.values(c.severityByDefect ?? {}),
+        c.sweepStallSeverity,
+      ]),
       // Store-backed with no fallback declarer (node.ts), so a store-backed declarer is stored.
       storage: input.deletion.declarer instanceof PostgresIncidentDeclarer ? "stored" : "memory",
     });
@@ -204,7 +211,12 @@ const PROBE_AT = "2026-01-01T00:00:00.000Z";
 const PROBE_ACTOR = "incident-lifecycle-survey";
 
 /** The automated writers of `meta.incidents` this binary can construct. */
-export const AUTOMATED_INCIDENT_WRITERS = ["declarer", "paged_note", "stall_note", "regrader"] as const;
+export const AUTOMATED_INCIDENT_WRITERS = [
+  "declarer",
+  "paged_note",
+  "stall_note",
+  "regrader",
+] as const;
 export type AutomatedIncidentWriter = (typeof AUTOMATED_INCIDENT_WRITERS)[number];
 
 /** Every writer the derivation runs: the automated ones, and the operator's incident routes. */
@@ -237,14 +249,27 @@ function operatorSteps(record: IncidentRecord, ex: IncidentExecutor): readonly I
   let r = record;
   for (const role of SEV1_REQUIRED_ROLES) {
     if (activeAssignmentFor(r.roleAssignments, role) === null) {
-      r = ex.assignRole(r, { role, userId: `probe-${role}`, actorUserId: PROBE_ACTOR, at: PROBE_AT });
+      r = ex.assignRole(r, {
+        role,
+        userId: `probe-${role}`,
+        actorUserId: PROBE_ACTOR,
+        at: PROBE_AT,
+      });
     }
   }
   if (profileFor(r.severity).requiresStatusPage && r.externalCommunication === null) {
-    r = ex.attestExternalCommunication(r, { reference: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT });
+    r = ex.attestExternalCommunication(r, {
+      reference: "probe",
+      actorUserId: PROBE_ACTOR,
+      at: PROBE_AT,
+    });
   }
   if (requiresPostmortem(r.severity) && r.postmortemId === null) {
-    r = ex.attachPostmortem(r, { postmortemId: PROBE_POSTMORTEM_ID, actorUserId: PROBE_ACTOR, at: PROBE_AT });
+    r = ex.attachPostmortem(r, {
+      postmortemId: PROBE_POSTMORTEM_ID,
+      actorUserId: PROBE_ACTOR,
+      at: PROBE_AT,
+    });
   }
   const out: IncidentRecord[] = [];
   for (const to of targets) {
@@ -278,7 +303,8 @@ const WRITERS: Readonly<Record<IncidentWriter, WriterSpec>> = Object.freeze({
   declarer: {
     label: "PostgresIncidentDeclarer (declare; cancel on recovery)",
     short: "the declarer's close-out",
-    step: (r) => one(cancelIfUntriaged(r, { at: PROBE_AT, actorUserId: PROBE_ACTOR, reason: "probe" })),
+    step: (r) =>
+      one(cancelIfUntriaged(r, { at: PROBE_AT, actorUserId: PROBE_ACTOR, reason: "probe" })),
   },
   paged_note: {
     label: "the paged-timeline note (appendPagedNote)",
@@ -296,16 +322,31 @@ const WRITERS: Readonly<Record<IncidentWriter, WriterSpec>> = Object.freeze({
     label: "the deletion stall-kind note (appendIncidentNote)",
     short: "the stall-kind note",
     step: (r, ex) =>
-      one(ex.note(r, { kind: "observation", message: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT })),
+      one(
+        ex.note(r, {
+          kind: "observation",
+          message: "probe",
+          actorUserId: PROBE_ACTOR,
+          at: PROBE_AT,
+        }),
+      ),
   },
   regrader: {
     label: "the SLO escalation regrade (changeSeverity)",
     short: "the escalation regrade",
     step: (r, ex) =>
-      one(ex.changeSeverity(r, { severity: "sev1", reason: "probe", actorUserId: PROBE_ACTOR, at: PROBE_AT })),
+      one(
+        ex.changeSeverity(r, {
+          severity: "sev1",
+          reason: "probe",
+          actorUserId: PROBE_ACTOR,
+          at: PROBE_AT,
+        }),
+      ),
   },
   operator_routes: {
-    label: "the incident routes (--incident-role: declare, assign, attest, attach a postmortem, transition)",
+    label:
+      "the incident routes (--incident-role: declare, assign, attest, attach a postmortem, transition)",
     short: "the incident routes",
     step: operatorSteps,
   },
@@ -321,7 +362,10 @@ function deriveEdges(
   grades: readonly Severity[],
 ): readonly IncidentEdge[] {
   const ex = new IncidentExecutor({ clock: new FixedClock(new Date(PROBE_AT)) });
-  const edges = new Map<string, { from: IncidentStatus; to: IncidentStatus; by: Set<IncidentWriter> }>();
+  const edges = new Map<
+    string,
+    { from: IncidentStatus; to: IncidentStatus; by: Set<IncidentWriter> }
+  >();
   for (const severity of grades) {
     const declared = ex.declare({
       id: "INC-2026-0001",
@@ -362,7 +406,9 @@ function deriveEdges(
     .sort((a, b) => rank(a.from) - rank(b.from) || rank(a.to) - rank(b.to));
 }
 
-export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): IncidentLifecycleSurvey {
+export function surveyIncidentLifecycle(
+  input: IncidentLifecycleSurveyInput,
+): IncidentLifecycleSurvey {
   const escalators = surveyEscalators(input);
   const stored = escalators.filter((e) => e.storage !== "memory");
   // The paged note writes only through the store `node.ts` builds beside a connection, which every
@@ -384,7 +430,9 @@ export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): In
   }
   // The routes count when the live registry holds the transition route, which is the one that moves
   // a status; a human declares at any grade, so every grade is derived from.
-  const operatorRoutes = input.routes.some((r) => r.operationId === INCIDENT_ROUTE_OPERATIONS.transition);
+  const operatorRoutes = input.routes.some(
+    (r) => r.operationId === INCIDENT_ROUTE_OPERATIONS.transition,
+  );
   if (operatorRoutes) writers.push("operator_routes");
   const grades = operatorRoutes ? SEVERITIES : sortedGrades(stored.flatMap((e) => e.grades));
   const integrity = input.integrity;
@@ -401,7 +449,9 @@ export function surveyIncidentLifecycle(input: IncidentLifecycleSurveyInput): In
   };
 }
 
-function integrityClause(i: NonNullable<IncidentLifecycleSurvey["integrityWithoutEscalation"]>): string {
+function integrityClause(
+  i: NonNullable<IncidentLifecycleSurvey["integrityWithoutEscalation"]>,
+): string {
   const what = i.recordsVerdict ? "an error line and a stored verdict row" : "an error line";
   const how =
     i.flag === "--integrity-proof"
@@ -426,7 +476,8 @@ export function formatIncidentLifecycle(s: IncidentLifecycleSurvey): string {
       .join(", ");
     clauses.push(`incidents are declared by ${list}`);
   }
-  if (s.integrityWithoutEscalation !== null) clauses.push(integrityClause(s.integrityWithoutEscalation));
+  if (s.integrityWithoutEscalation !== null)
+    clauses.push(integrityClause(s.integrityWithoutEscalation));
 
   const anyStored = s.writers.length > 0;
   if (anyStored) {

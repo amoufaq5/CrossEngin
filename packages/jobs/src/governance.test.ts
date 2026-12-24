@@ -40,17 +40,26 @@ describe("jobClaimLimit", () => {
   });
 
   it("reads the rate limit as a window length", () => {
-    const limit = jobClaimLimit(job({ id: "r", rateLimit: { limit: 2, period: "hour", key: COMPANY_LIMIT_KEY } }));
-    expect(limit).toEqual({ jobId: "r", concurrency: null, rate: { limit: 2, windowMs: 3_600_000 }, keyFinerThanCompany: false });
+    const limit = jobClaimLimit(
+      job({ id: "r", rateLimit: { limit: 2, period: "hour", key: COMPANY_LIMIT_KEY } }),
+    );
+    expect(limit).toEqual({
+      jobId: "r",
+      concurrency: null,
+      rate: { limit: 2, windowMs: 3_600_000 },
+      keyFinerThanCompany: false,
+    });
   });
 
   it("says when a key finer than the company is held at the company", () => {
     expect(
-      jobClaimLimit(job({ id: "k", concurrency: { limit: 1, key: "event.data.warehouse_id" } }))?.keyFinerThanCompany,
+      jobClaimLimit(job({ id: "k", concurrency: { limit: 1, key: "event.data.warehouse_id" } }))
+        ?.keyFinerThanCompany,
     ).toBe(true);
     expect(
-      jobClaimLimit(job({ id: "k2", rateLimit: { limit: 1, period: "min", key: "event.data.order_id" } }))
-        ?.keyFinerThanCompany,
+      jobClaimLimit(
+        job({ id: "k2", rateLimit: { limit: 1, period: "min", key: "event.data.order_id" } }),
+      )?.keyFinerThanCompany,
     ).toBe(true);
   });
 });
@@ -76,7 +85,10 @@ describe("invokeRoleRefusal", () => {
   });
 
   it("refuses a caller holding none, naming the job and the roles that would admit it", () => {
-    expect(invokeRoleRefusal([restricted], ["viewer"])).toEqual({ jobIds: ["reindex"], requiredRoles: ["catalog_admin"] });
+    expect(invokeRoleRefusal([restricted], ["viewer"])).toEqual({
+      jobIds: ["reindex"],
+      requiredRoles: ["catalog_admin"],
+    });
   });
 
   it("adds no requirement for a declaration with no invokeRoles", () => {

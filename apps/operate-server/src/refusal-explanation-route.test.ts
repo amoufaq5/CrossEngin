@@ -24,12 +24,22 @@ const person: ResolvedPrincipal = {
   mfaProofAgeSeconds: null,
   resolvedAt: "2026-12-13T00:00:00.000Z",
 };
-const sharedKey: ResolvedPrincipal = { ...person, principalKind: "service_account", authScheme: "api_key_header" };
+const sharedKey: ResolvedPrincipal = {
+  ...person,
+  principalKind: "service_account",
+  authScheme: "api_key_header",
+};
 
 const text = (t: string): CompletionChunk => ({ kind: "text", text: t }) as CompletionChunk;
-const usageFinal: CompletionChunk = { kind: "usage_final", usage: { inputTokens: 40, outputTokens: 20, cost: 0.0001 } } as CompletionChunk;
+const usageFinal: CompletionChunk = {
+  kind: "usage_final",
+  usage: { inputTokens: 40, outputTokens: 20, cost: 0.0001 },
+} as CompletionChunk;
 
-function fakeProvider(answer: readonly CompletionChunk[], seen: CompletionRequest[]): DesignCompletionProvider {
+function fakeProvider(
+  answer: readonly CompletionChunk[],
+  seen: CompletionRequest[],
+): DesignCompletionProvider {
   return {
     pricing: { inputPerMillionTokens: 1, outputPerMillionTokens: 2 },
     async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -61,12 +71,17 @@ function harness(
     over.noAssist === true
       ? null
       : buildAiAssist({
-          provider: fakeProvider(over.answer ?? [text("It means the period is closed."), usageFinal], seen),
+          provider: fakeProvider(
+            over.answer ?? [text("It means the period is closed."), usageFinal],
+            seen,
+          ),
           providerLabel: "local/test",
           model: "test-model",
           endpoint: over.endpoint ?? "self_hosted",
           tenantPseudonymFor: null,
-          ...(over.ceiling !== undefined ? { ceilings: { refusal_explanation: over.ceiling } } : {}),
+          ...(over.ceiling !== undefined
+            ? { ceilings: { refusal_explanation: over.ceiling } }
+            : {}),
         });
   const ctx: RefusalExplanationContext = {
     aiAssist,
@@ -84,7 +99,11 @@ function harness(
     seen,
     recorded,
     call: async (principal, body) => {
-      const out = await route.handler({ principal, parsedBody: body, params: {} } as unknown as HandlerInput);
+      const out = await route.handler({
+        principal,
+        parsedBody: body,
+        params: {},
+      } as unknown as HandlerInput);
       return out;
     },
   };
@@ -94,7 +113,12 @@ const bodyOf = (out: HandlerOutput): Record<string, unknown> =>
   (out as { body: Record<string, unknown> }).body;
 const statusOf = (out: HandlerOutput): number => (out as { status: number }).status;
 
-const ASK = { code: "a_code_nobody_declared", status: 502, operation: "POST /v1/invoices/rec_9f2/send", detail: "upstream said no" };
+const ASK = {
+  code: "a_code_nobody_declared",
+  status: 502,
+  operation: "POST /v1/invoices/rec_9f2/send",
+  detail: "upstream said no",
+};
 
 describe("POST /v1/ai/explain-refusal", () => {
   it("is one POST route under its operation id", () => {
@@ -114,7 +138,9 @@ describe("POST /v1/ai/explain-refusal", () => {
   });
 
   it("answers 503 ai_unavailable with no provider, and refuses before calling when nothing can record", async () => {
-    expect(bodyOf(await harness({ noAssist: true }).call(person, ASK))["error"]).toBe("ai_unavailable");
+    expect(bodyOf(await harness({ noAssist: true }).call(person, ASK))["error"]).toBe(
+      "ai_unavailable",
+    );
     const h = harness({ noRecorder: true });
     const out = await h.call(person, ASK);
     expect(statusOf(out)).toBe(503);
@@ -134,9 +160,19 @@ describe("POST /v1/ai/explain-refusal", () => {
     const h = harness();
     const out = await h.call(person, ASK);
     expect(statusOf(out)).toBe(200);
-    expect(bodyOf(out)).toMatchObject({ explanation: "It means the period is closed.", aiWritten: true, model: "test-model" });
+    expect(bodyOf(out)).toMatchObject({
+      explanation: "It means the period is closed.",
+      aiWritten: true,
+      model: "test-model",
+    });
     expect(h.recorded).toEqual([
-      expect.objectContaining({ feature: "refusal_explanation", tenantId: TENANT, principalId: USER, outcome: "answered", model: "test-model" }),
+      expect.objectContaining({
+        feature: "refusal_explanation",
+        tenantId: TENANT,
+        principalId: USER,
+        outcome: "answered",
+        model: "test-model",
+      }),
     ]);
     // The record carries no prompt and no answer.
     expect(JSON.stringify(h.recorded)).not.toContain("upstream said no");
@@ -156,7 +192,9 @@ describe("POST /v1/ai/explain-refusal", () => {
 
     const vendor = harness({ endpoint: "vendor" });
     const out = await vendor.call(person, ASK);
-    const vendorUser = String(vendor.seen[0]?.messages.find((m) => m.role === "user")?.content ?? "");
+    const vendorUser = String(
+      vendor.seen[0]?.messages.find((m) => m.role === "user")?.content ?? "",
+    );
     expect(vendorUser).not.toContain("upstream said no");
     expect(JSON.parse(vendorUser)["message"]).toMatch(/withheld/);
     expect(bodyOf(out)["messageSent"]).toBe(false);
@@ -199,9 +237,15 @@ describe("POST /v1/ai/explain-refusal", () => {
 
 describe("redactOperation", () => {
   it("keeps words and the version and replaces anything that could be an id", () => {
-    expect(redactOperation("POST /v1/invoices/rec_muybya7w0002/send")).toBe("POST /v1/invoices/{id}/send");
-    expect(redactOperation("GET /v1/platform/tenants/3f1c2d4e-0000-4000-8000-000000000000")).toBe("GET /v1/platform/tenants/{id}");
-    expect(redactOperation("PATCH /v1/journal-entries/{id}")).toBe("PATCH /v1/journal-entries/{id}");
+    expect(redactOperation("POST /v1/invoices/rec_muybya7w0002/send")).toBe(
+      "POST /v1/invoices/{id}/send",
+    );
+    expect(redactOperation("GET /v1/platform/tenants/3f1c2d4e-0000-4000-8000-000000000000")).toBe(
+      "GET /v1/platform/tenants/{id}",
+    );
+    expect(redactOperation("PATCH /v1/journal-entries/{id}")).toBe(
+      "PATCH /v1/journal-entries/{id}",
+    );
     expect(redactOperation("DELETE /v1/vendors/ACME")).toBe("DELETE /v1/vendors/{id}");
   });
 });

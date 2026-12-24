@@ -1,7 +1,4 @@
-import {
-  scopeFilter as kernelScopeFilter,
-  type ScopeFilter,
-} from "@crossengin/kernel-pg";
+import { scopeFilter as kernelScopeFilter, type ScopeFilter } from "@crossengin/kernel-pg";
 
 export { type ScopeFilter };
 

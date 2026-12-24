@@ -21,7 +21,10 @@ export const ITEM_ENTITY: Entity = {
     },
     {
       name: "unit_of_measure",
-      type: { kind: "enum", values: ["each", "kg", "g", "l", "ml", "m", "cm", "box", "pallet", "hour"] },
+      type: {
+        kind: "enum",
+        values: ["each", "kg", "g", "l", "ml", "m", "cm", "box", "pallet", "hour"],
+      },
       required: true,
       default: { kind: "literal", value: "each" },
     },
@@ -36,14 +39,27 @@ export const ITEM_ENTITY: Entity = {
     // Whether a movement of this item names the expiry of what moved. Separate from `tracking`
     // because expiry is a property of a lot or a unit, not a third way of identifying one: a
     // serial-tracked drug sample expires, and a lot-tracked bulk chemical may not (ADR-0522).
-    { name: "expiry_tracked", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "expiry_tracked",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     {
       name: "standard_cost",
       type: { kind: "decimal", precision: 14, scale: 4, min: 0 },
       classification: "commercial_sensitive",
     },
-    { name: "list_price", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
-    { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+    {
+      name: "list_price",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+    },
+    {
+      name: "currency",
+      type: { kind: "text", maxLength: 3 },
+      required: true,
+      default: { kind: "literal", value: "USD" },
+    },
     { name: "reorder_point", type: { kind: "decimal", precision: 14, scale: 3, min: 0 } },
     { name: "reorder_quantity", type: { kind: "decimal", precision: 14, scale: 3, min: 0 } },
     { name: "weight_kg", type: { kind: "decimal", precision: 12, scale: 3, min: 0 } },
@@ -77,7 +93,11 @@ export const WAREHOUSE_ENTITY: Entity = {
     },
     // The employee whose custody a `field_custody` location is; required for that type and refused
     // for any other. At most one active custody location per employee.
-    { name: "custodian_employee_id", type: { kind: "reference", target: "Employee" }, indexed: true },
+    {
+      name: "custodian_employee_id",
+      type: { kind: "reference", target: "Employee" },
+      indexed: true,
+    },
     { name: "address_line1", type: { kind: "text", maxLength: 200 } },
     { name: "city", type: { kind: "text", maxLength: 120 } },
     { name: "country", type: { kind: "country_code" } },
@@ -97,7 +117,12 @@ export const STOCK_LEVEL_ENTITY: Entity = {
   traits: [...AUDITABLE],
   fields: [
     { name: "item_id", type: { kind: "reference", target: "Item" }, required: true, indexed: true },
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "quantity_on_hand",
       type: { kind: "decimal", precision: 16, scale: 3 },
@@ -127,7 +152,12 @@ export const STOCK_MOVEMENT_ENTITY: Entity = {
   traits: [...AUDITABLE],
   fields: [
     { name: "item_id", type: { kind: "reference", target: "Item" }, required: true, indexed: true },
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+    },
     {
       name: "movement_type",
       type: {
@@ -158,14 +188,26 @@ export const STOCK_MOVEMENT_ENTITY: Entity = {
     // A `transfer_in` names the `transfer_out` it receives, which must be the same item, quantity,
     // lot, expiry and serials from another warehouse, received once. A `transfer_out` may name where
     // it is going, so stock in transit to a person's custody is visible before it arrives.
-    { name: "transfer_out_movement_id", type: { kind: "reference", target: "StockMovement" }, indexed: true },
-    { name: "destination_warehouse_id", type: { kind: "reference", target: "Warehouse" }, indexed: true },
+    {
+      name: "transfer_out_movement_id",
+      type: { kind: "reference", target: "StockMovement" },
+      indexed: true,
+    },
+    {
+      name: "destination_warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      indexed: true,
+    },
     // A sample handed to a prescriber names the recipient by an opaque reference from the system that
     // knows them (a CRM's prescriber id); it identifies a person, so it is classified.
     { name: "recipient_reference", type: { kind: "text", maxLength: 120 }, classification: "pii" },
     // Who is accountable for a disbursement or a destruction, and who witnessed a destruction — two
     // different employees.
-    { name: "responsible_employee_id", type: { kind: "reference", target: "Employee" }, indexed: true },
+    {
+      name: "responsible_employee_id",
+      type: { kind: "reference", target: "Employee" },
+      indexed: true,
+    },
     { name: "witness_employee_id", type: { kind: "reference", target: "Employee" }, indexed: true },
   ],
   indexes: [{ fields: ["item_id", "occurred_at"] }],
@@ -210,7 +252,11 @@ export const INVENTORY_OPENING_BALANCE_ENTITY: Entity = {
       classification: "commercial_sensitive",
     },
     { name: "currency", type: { kind: "text", maxLength: 3 } },
-    { name: "journal_entry_id", type: { kind: "reference", target: "JournalEntry" }, indexed: true },
+    {
+      name: "journal_entry_id",
+      type: { kind: "reference", target: "JournalEntry" },
+      indexed: true,
+    },
   ],
 };
 

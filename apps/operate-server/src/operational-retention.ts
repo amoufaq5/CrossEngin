@@ -113,10 +113,9 @@ export const RETENTION_TABLE_SPECS: Readonly<Record<RetentionTable, RetentionTab
 export type RetentionPolicy = Readonly<Record<RetentionTable, number | null>>;
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = Object.freeze(
-  Object.fromEntries(RETENTION_TABLES.map((t) => [t, RETENTION_TABLE_SPECS[t].defaultDays])) as Record<
-    RetentionTable,
-    number
-  >,
+  Object.fromEntries(
+    RETENTION_TABLES.map((t) => [t, RETENTION_TABLE_SPECS[t].defaultDays]),
+  ) as Record<RetentionTable, number>,
 );
 
 export const RETENTION_FLAG = "--retention";
@@ -186,7 +185,9 @@ export function resolveRetentionPolicy(specs: readonly string[]): RetentionPolic
 export function formatRetentionPolicy(policy: RetentionPolicy, intervalMs: number): string {
   const parts = RETENTION_TABLES.map((t) => {
     const days = policy[t];
-    return days === null ? `${t} off` : `${t} ${String(days)}d (keeps ${RETENTION_TABLE_SPECS[t].keeps})`;
+    return days === null
+      ? `${t} off`
+      : `${t} ${String(days)}d (keeps ${RETENTION_TABLE_SPECS[t].keeps})`;
   });
   const platform = RETENTION_TABLES.filter((t) => RETENTION_TABLE_SPECS[t].platformSql !== null);
   return (
@@ -285,7 +286,10 @@ export async function pruneOperationalTables(
         deleted += r.deleted;
         if (r.truncated) truncatedScopes += 1;
       } catch (err) {
-        failures.push({ scope: tenantId, message: err instanceof Error ? err.message : String(err) });
+        failures.push({
+          scope: tenantId,
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     let platform: PlatformScopeOutcome = "not_applicable";
@@ -305,7 +309,10 @@ export async function pruneOperationalTables(
           platform = "pruned";
         }
       } catch (err) {
-        failures.push({ scope: "platform", message: err instanceof Error ? err.message : String(err) });
+        failures.push({
+          scope: "platform",
+          message: err instanceof Error ? err.message : String(err),
+        });
       }
     }
     tables.push({ table, deleted, truncatedScopes, platform, failures });

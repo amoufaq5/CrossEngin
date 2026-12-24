@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  assertBindArity,
-  bindArityMismatch,
-  referencedParamPositions,
-} from "./pg-bind-arity.js";
+import { assertBindArity, bindArityMismatch, referencedParamPositions } from "./pg-bind-arity.js";
 
 describe("referencedParamPositions", () => {
   it("finds a single placeholder", () => {
@@ -68,8 +64,9 @@ describe("bindArityMismatch", () => {
   it("names an unreferenced trailing parameter — the 08P01 case", () => {
     // The shape that broke four of five template transitions: the caller pushed an actor into
     // `params` for every target while only one arm's assignment mentioned it.
-    expect(bindArityMismatch("SET status = $3 WHERE t = $1 AND i = $2", ["t", "i", "s", "actor"]))
-      .toEqual({ unsupplied: [], unreferenced: [4] });
+    expect(
+      bindArityMismatch("SET status = $3 WHERE t = $1 AND i = $2", ["t", "i", "s", "actor"]),
+    ).toEqual({ unsupplied: [], unreferenced: [4] });
   });
 
   it("names an unreferenced hole in the middle, not only a trailing one", () => {

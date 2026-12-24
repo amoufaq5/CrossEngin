@@ -193,7 +193,10 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
   if (!diff.comparable) {
     const sentence =
       diff.baseline === undefined
-        ? { title: tr("diffView.noComparisonAvailable"), body: tr("diffView.serverSentNoComparisonProposal") }
+        ? {
+            title: tr("diffView.noComparisonAvailable"),
+            body: tr("diffView.serverSentNoComparisonProposal"),
+          }
         : INCOMPARABLE_SENTENCE[diff.baseline];
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
@@ -216,7 +219,9 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
     return (
       <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
         <p className="text-sm font-semibold text-ink">{tr("diffView.noChanges")}</p>
-        <p className="mt-1 text-sm text-ink-muted">{tr("diffView.proposalMatchesCurrentlyActiveSystem")}</p>
+        <p className="mt-1 text-sm text-ink-muted">
+          {tr("diffView.proposalMatchesCurrentlyActiveSystem")}
+        </p>
       </div>
     );
   }
@@ -241,7 +246,9 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
       {diff.baseline === "deployment_manifest" && (
         <div className="rounded-xl border border-line bg-surface-soft px-4 py-3">
           <p className="text-sm font-semibold text-ink">{tr("diffView.firstActivationTenant")}</p>
-          <p className="mt-1 text-sm text-ink-muted">{tr("diffView.comparedAgainstDeploymentSOwn")}</p>
+          <p className="mt-1 text-sm text-ink-muted">
+            {tr("diffView.comparedAgainstDeploymentSOwn")}
+          </p>
         </div>
       )}
       <div
@@ -271,9 +278,17 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
 
       <div className="flex flex-wrap gap-2">
         <CountPill label={tr("diffView.added")} value={diff.counts.added} />
-        <CountPill label={tr("diffView.removed")} value={diff.counts.removed} accent={diff.counts.removed > 0} />
+        <CountPill
+          label={tr("diffView.removed")}
+          value={diff.counts.removed}
+          accent={diff.counts.removed > 0}
+        />
         <CountPill label={tr("diffView.modified")} value={diff.counts.modified} />
-        <CountPill label={tr("diffView.warnings")} value={diff.counts.warnings} accent={diff.counts.warnings > 0} />
+        <CountPill
+          label={tr("diffView.warnings")}
+          value={diff.counts.warnings}
+          accent={diff.counts.warnings > 0}
+        />
       </div>
 
       {diff.warnings.length > 0 && (
@@ -300,9 +315,7 @@ export function DiffView({ diff }: { diff: ManifestDiffView }) {
 
       {diff.fieldChanges.length > 0 && <FieldChangesTable changes={diff.fieldChanges} />}
 
-      {diff.permissionChanges.length > 0 && (
-        <PermissionChanges changes={diff.permissionChanges} />
-      )}
+      {diff.permissionChanges.length > 0 && <PermissionChanges changes={diff.permissionChanges} />}
 
       {diff.relationChanges.length > 0 && <RelationChanges changes={diff.relationChanges} />}
 
@@ -374,13 +387,23 @@ function SectionChanges({ changes }: { changes: ReadonlyArray<SectionChangeView>
  */
 function sectionSentence(change: SectionChangeView): string {
   if (change.presence === "added") {
-    return tr("diffView.declaredWhereActiveSystemDeclares", { section: change.section, v0: change.countAfter.toString() });
+    return tr("diffView.declaredWhereActiveSystemDeclares", {
+      section: change.section,
+      v0: change.countAfter.toString(),
+    });
   }
   if (change.presence === "removed") {
-    return tr("diffView.noLongerDeclaredEntriesGo", { section: change.section, v0: change.countBefore.toString() });
+    return tr("diffView.noLongerDeclaredEntriesGo", {
+      section: change.section,
+      v0: change.countBefore.toString(),
+    });
   }
   if (!change.membersKeyed) {
-    return tr("diffView.changedEntriesBecomeItsMembers", { section: change.section, v0: change.countBefore.toString(), v1: change.countAfter.toString() });
+    return tr("diffView.changedEntriesBecomeItsMembers", {
+      section: change.section,
+      v0: change.countBefore.toString(),
+      v1: change.countAfter.toString(),
+    });
   }
   const parts: string[] = [];
   if (change.added.length > 0) parts.push(`${change.added.length.toString()} added`);
@@ -531,7 +554,9 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
             <div className="mt-1.5 space-y-1.5">
               {c.granted.length > 0 && (
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("diffView.granted")}</span>
+                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+                    {tr("diffView.granted")}
+                  </span>
                   {c.granted.map((r) => (
                     <span
                       key={r}
@@ -544,7 +569,9 @@ function PermissionChanges({ changes }: { changes: ReadonlyArray<PermissionChang
               )}
               {c.revoked.length > 0 && (
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-brand-700">{tr("diffView.revoked")}</span>
+                  <span className="w-20 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-brand-700">
+                    {tr("diffView.revoked")}
+                  </span>
                   {c.revoked.map((r) => (
                     <span
                       key={r}
@@ -623,11 +650,17 @@ function ObligationChanges({ changes }: { changes: ReadonlyArray<ObligationChang
       <div className="label">{tr("diffView.abacObligations")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => (
-          <li key={`${c.entity}-${c.operation}-${i}`} className="flex flex-wrap items-baseline gap-2 px-4 py-2">
+          <li
+            key={`${c.entity}-${c.operation}-${i}`}
+            className="flex flex-wrap items-baseline gap-2 px-4 py-2"
+          >
             <span className="font-mono text-xs font-semibold text-ink">{c.entity}</span>
-            <span className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">{c.operation}</span>
+            <span className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+              {c.operation}
+            </span>
             <span className="text-xs text-brand-700">
-              {c.from ?? tr("common.noneLower")} {forwardArrow()} {c.to ?? tr("diffView.noneGrantBecomesUnconditional")}
+              {c.from ?? tr("common.noneLower")} {forwardArrow()}{" "}
+              {c.to ?? tr("diffView.noneGrantBecomesUnconditional")}
             </span>
           </li>
         ))}
@@ -642,10 +675,7 @@ function LifecycleChanges({ changes }: { changes: ReadonlyArray<LifecycleChangeV
       <div className="label">{tr("diffView.lifecycle")}</div>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {changes.map((c, i) => (
-          <li
-            key={`${c.entity}-${i}`}
-            className="flex flex-wrap items-baseline gap-2 px-4 py-2"
-          >
+          <li key={`${c.entity}-${i}`} className="flex flex-wrap items-baseline gap-2 px-4 py-2">
             <span className="font-mono text-xs font-semibold text-ink">{c.entity}</span>
             <span className="text-xs text-ink-muted">{c.detail}</span>
           </li>

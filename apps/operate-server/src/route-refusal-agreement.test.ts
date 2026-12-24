@@ -22,12 +22,18 @@ import {
   REVISE_ROUTE_REFUSALS,
 } from "./ai-design-routes.js";
 import { OPERATOR_CREDENTIAL_TAKEOVER_REFUSALS } from "./credential-routes.js";
-import { REVIEWER_NARRATIVE_REFUSALS, TENANT_NARRATIVE_REFUSALS } from "./design-change-narrative.js";
+import {
+  REVIEWER_NARRATIVE_REFUSALS,
+  TENANT_NARRATIVE_REFUSALS,
+} from "./design-change-narrative.js";
 import { INDUSTRY_PACK_ROUTE_REFUSALS } from "./industry-pack-routes.js";
 import { BILLING_SUMMARY_REFUSALS } from "./module-billing.js";
 import { RECORD_QUERY_ROUTE_REFUSALS } from "./record-query-routes.js";
 import { REFUSAL_EXPLANATION_REFUSALS } from "./refusal-explanation-route.js";
-import { SCIM_GROUP_READ_ROUTE_REFUSALS, SCIM_GROUP_ROLE_ROUTE_REFUSALS } from "./scim-admin-routes.js";
+import {
+  SCIM_GROUP_READ_ROUTE_REFUSALS,
+  SCIM_GROUP_ROLE_ROUTE_REFUSALS,
+} from "./scim-admin-routes.js";
 
 // The API description has one component per refusal code, so two routes declaring one code with two
 // bodies make `buildOpenApiDocument` refuse the whole document (`declared_refusal_conflict`) — and
@@ -76,7 +82,8 @@ describe("route-level refusal declarations agree", () => {
           refusal.withoutDetail ?? null,
         ]);
         const prior = seen.get(refusal.code);
-        if (prior !== undefined && prior.body !== body) conflicts.push(`${refusal.code}: ${prior.route} vs ${route}`);
+        if (prior !== undefined && prior.body !== body)
+          conflicts.push(`${refusal.code}: ${prior.route} vs ${route}`);
         if (prior === undefined) seen.set(refusal.code, { route, body });
       }
     }
@@ -85,9 +92,12 @@ describe("route-level refusal declarations agree", () => {
 
   it("is not vacuous: the shared AI refusals really are declared by more than one route", () => {
     const declaring = (code: string): number =>
-      Object.values(DECLARATIONS).filter((refusals) => refusals.some((r) => r.code === code)).length;
+      Object.values(DECLARATIONS).filter((refusals) => refusals.some((r) => r.code === code))
+        .length;
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiUnavailable.code)).toBeGreaterThanOrEqual(3);
-    expect(declaring(SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson.code)).toBeGreaterThanOrEqual(3);
+    expect(declaring(SHARED_AI_ROUTE_REFUSALS.principalNamesNoPerson.code)).toBeGreaterThanOrEqual(
+      3,
+    );
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.aiActionUnrecorded.code)).toBeGreaterThanOrEqual(2);
     // ADR-0559's shared declarations, each answered by more than one route.
     expect(declaring(SHARED_AI_ROUTE_REFUSALS.requestCostCeiling.code)).toBeGreaterThanOrEqual(5);
@@ -99,7 +109,10 @@ describe("route-level refusal declarations agree", () => {
   it("declares every refusal at a status a declaration may carry", () => {
     for (const [route, refusals] of Object.entries(DECLARATIONS)) {
       for (const r of refusals) {
-        expect((OPENAPI_ROUTE_REFUSAL_STATUSES as readonly string[]).includes(r.status), `${route} ${r.code}`).toBe(true);
+        expect(
+          (OPENAPI_ROUTE_REFUSAL_STATUSES as readonly string[]).includes(r.status),
+          `${route} ${r.code}`,
+        ).toBe(true);
       }
     }
   });

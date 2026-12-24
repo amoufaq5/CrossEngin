@@ -31,12 +31,20 @@ import { localizeDigits, tr, trn } from "@/lib/i18n";
  * figures, dates and descriptions come from the document and cannot be changed here; the server reads
  * the file again when it is submitted and keeps the original beside the bill.
  */
-export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnType<typeof useSchema>["schema"]; onRecorded: () => void }) {
+export function ReceiveEinvoicePanel({
+  schema,
+  onRecorded,
+}: {
+  schema: ReturnType<typeof useSchema>["schema"];
+  onRecorded: () => void;
+}) {
   const [text, setText] = useState<string | null>(null);
   const [proposal, setProposal] = useState<ReceivedProposal | null>(null);
   const [choice, setChoice] = useState<ReceivedSubmission | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ readonly err: unknown; readonly operation: string } | null>(null);
+  const [error, setError] = useState<{ readonly err: unknown; readonly operation: string } | null>(
+    null,
+  );
   const [message, setMessage] = useState<string | null>(null);
   const [recorded, setRecorded] = useState<string | null>(null);
   const billSlug = slugForEntityName(schema, "Bill");
@@ -84,7 +92,9 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
   }
 
   const setLine = (i: number, patch: Partial<ReceivedSubmission["lines"][number]>) =>
-    setChoice((c) => (c === null ? c : { ...c, lines: c.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
+    setChoice((c) =>
+      c === null ? c : { ...c, lines: c.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) },
+    );
 
   return (
     <div className="mb-5 rounded-xl border border-line bg-white p-5">
@@ -111,7 +121,10 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
         <p className="mt-3 text-sm text-ink">
           {tr("receivedEinvoice.recorded")}{" "}
           {billSlug !== undefined && (
-            <Link className="text-brand-700 underline" href={`/e/${encodeURIComponent(billSlug)}/${encodeURIComponent(recorded)}`}>
+            <Link
+              className="text-brand-700 underline"
+              href={`/e/${encodeURIComponent(billSlug)}/${encodeURIComponent(recorded)}`}
+            >
               {tr("receivedEinvoice.openBill")}
             </Link>
           )}
@@ -128,29 +141,46 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
             <dd dir="auto">{proposal.document.number}</dd>
             <dt className="text-ink-muted">{tr("receivedEinvoice.supplier")}</dt>
             <dd dir="auto">
-              {proposal.document.supplier.name ?? "—"} · {localizeDigits(proposal.document.supplier.taxId ?? "—")}
+              {proposal.document.supplier.name ?? "—"} ·{" "}
+              {localizeDigits(proposal.document.supplier.taxId ?? "—")}
             </dd>
             <dt className="text-ink-muted">{tr("receivedEinvoice.issueDate")}</dt>
             <dd>{localizeDigits(proposal.document.issueDate)}</dd>
             <dt className="text-ink-muted">{tr("receivedEinvoice.total")}</dt>
             <dd>
-              {localizeDigits(proposal.document.totals.taxInclusive ?? "—")} {proposal.document.currency}
+              {localizeDigits(proposal.document.totals.taxInclusive ?? "—")}{" "}
+              {proposal.document.currency}
             </dd>
-            {proposal.document.totals.withholding !== null && proposal.document.totals.withholding !== "0" && (
-              <>
-                <dt className="text-ink-muted">{tr("receivedEinvoice.withholding")}</dt>
-                <dd>{localizeDigits(proposal.document.totals.withholding)}</dd>
-              </>
-            )}
+            {proposal.document.totals.withholding !== null &&
+              proposal.document.totals.withholding !== "0" && (
+                <>
+                  <dt className="text-ink-muted">{tr("receivedEinvoice.withholding")}</dt>
+                  <dd>{localizeDigits(proposal.document.totals.withholding)}</dd>
+                </>
+              )}
           </dl>
 
           <div>
             <p className="font-medium text-ink">{tr("receivedEinvoice.checks")}</p>
             <ul className="space-y-1">
               {checksToShow(proposal.checks).map((c) => (
-                <li key={c.check} className={c.outcome === "failed" ? (c.blocking ? "text-red-700" : "text-amber-800") : "text-ink"}>
-                  <span className="font-medium">{checkLabel(c.check)}:</span> {outcomeLabel(c.outcome)}
-                  {c.detail !== null && <span className="block text-xs text-ink-muted" dir="ltr">{c.detail}</span>}
+                <li
+                  key={c.check}
+                  className={
+                    c.outcome === "failed"
+                      ? c.blocking
+                        ? "text-red-700"
+                        : "text-amber-800"
+                      : "text-ink"
+                  }
+                >
+                  <span className="font-medium">{checkLabel(c.check)}:</span>{" "}
+                  {outcomeLabel(c.outcome)}
+                  {c.detail !== null && (
+                    <span className="block text-xs text-ink-muted" dir="ltr">
+                      {c.detail}
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -158,16 +188,28 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
 
           {proposal.adjusts.length > 0 && (
             <p className="text-ink-muted">
-              {trn("receivedEinvoice.adjusts", { v0: proposal.adjusts.map((a) => a.reference).join(", ") })}
+              {trn("receivedEinvoice.adjusts", {
+                v0: proposal.adjusts.map((a) => a.reference).join(", "),
+              })}
             </p>
           )}
           {proposal.finerThanCurrency.length > 0 && (
-            <p className="text-amber-800">{trn("receivedEinvoice.finerThanCurrency", { v0: proposal.finerThanCurrency.join(", ") })}</p>
+            <p className="text-amber-800">
+              {trn("receivedEinvoice.finerThanCurrency", {
+                v0: proposal.finerThanCurrency.join(", "),
+              })}
+            </p>
           )}
 
           <div className="space-y-1">
             <p className="text-ink">{vendorSentence(proposal.vendor)}</p>
-            <ReferencePicker target="Vendor" value={choice.vendorId} onChange={(v) => setChoice({ ...choice, vendorId: v })} schema={schema} required />
+            <ReferencePicker
+              target="Vendor"
+              value={choice.vendorId}
+              onChange={(v) => setChoice({ ...choice, vendorId: v })}
+              schema={schema}
+              required
+            />
           </div>
 
           {proposal.document.dueDate === null && (
@@ -177,7 +219,9 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
                 type="date"
                 required
                 value={choice.dueDate ?? ""}
-                onChange={(e) => setChoice({ ...choice, dueDate: e.target.value === "" ? null : e.target.value })}
+                onChange={(e) =>
+                  setChoice({ ...choice, dueDate: e.target.value === "" ? null : e.target.value })
+                }
                 className="mt-1 block rounded-lg border border-line px-3 py-2 text-sm"
               />
             </label>
@@ -185,13 +229,19 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
 
           {proposal.lines !== null && (
             <div className="space-y-2">
-              <p className="font-medium text-ink">{trn("receivedEinvoice.lines", { v0: localizeDigits(proposal.lines.length.toString()) })}</p>
+              <p className="font-medium text-ink">
+                {trn("receivedEinvoice.lines", {
+                  v0: localizeDigits(proposal.lines.length.toString()),
+                })}
+              </p>
               {proposal.lines.map((line, i) => (
                 <div key={`line-${i.toString()}`} className="rounded-lg border border-line p-3">
                   <p className="text-ink" dir="auto">
-                    {line.fields["description"] ?? tr("receivedEinvoice.line", { v0: localizeDigits(String(i + 1)) })}
+                    {line.fields["description"] ??
+                      tr("receivedEinvoice.line", { v0: localizeDigits(String(i + 1)) })}
                     <span className="ms-2 text-ink-muted">
-                      {localizeDigits(line.fields["quantity"] ?? "—")} × {localizeDigits(line.fields["unit_price"] ?? "—")} ={" "}
+                      {localizeDigits(line.fields["quantity"] ?? "—")} ×{" "}
+                      {localizeDigits(line.fields["unit_price"] ?? "—")} ={" "}
                       {localizeDigits(line.fields["amount"] ?? "—")}
                     </span>
                   </p>
@@ -200,22 +250,38 @@ export function ReceiveEinvoicePanel({ schema, onRecorded }: { schema: ReturnTyp
                       <p className="text-xs text-ink-muted">
                         {tr("receivedEinvoice.item")}: {lineMatchSentence(line.item)}
                       </p>
-                      <ReferencePicker target="Item" value={choice.lines[i]?.itemId ?? ""} onChange={(v) => setLine(i, { itemId: v === "" ? null : v })} schema={schema} />
+                      <ReferencePicker
+                        target="Item"
+                        value={choice.lines[i]?.itemId ?? ""}
+                        onChange={(v) => setLine(i, { itemId: v === "" ? null : v })}
+                        schema={schema}
+                      />
                     </div>
                     <div>
                       <p className="text-xs text-ink-muted">
                         {tr("receivedEinvoice.taxCode")}: {lineMatchSentence(line.taxCode)}
                       </p>
-                      <ReferencePicker target="TaxCode" value={choice.lines[i]?.taxCodeId ?? ""} onChange={(v) => setLine(i, { taxCodeId: v === "" ? null : v })} schema={schema} />
+                      <ReferencePicker
+                        target="TaxCode"
+                        value={choice.lines[i]?.taxCodeId ?? ""}
+                        onChange={(v) => setLine(i, { taxCodeId: v === "" ? null : v })}
+                        schema={schema}
+                      />
                     </div>
                   </div>
                 </div>
               ))}
             </div>
           )}
-          {proposal.linesWithheld !== null && <p className="text-ink-muted">{proposal.linesWithheld}</p>}
+          {proposal.linesWithheld !== null && (
+            <p className="text-ink-muted">{proposal.linesWithheld}</p>
+          )}
           {proposal.withheld.length > 0 && (
-            <p className="text-ink-muted">{trn("receivedEinvoice.withheld", { v0: [...new Set(proposal.withheld.map((w) => `${w.entity}.${w.field}`))].join(", ") })}</p>
+            <p className="text-ink-muted">
+              {trn("receivedEinvoice.withheld", {
+                v0: [...new Set(proposal.withheld.map((w) => `${w.entity}.${w.field}`))].join(", "),
+              })}
+            </p>
           )}
 
           <p className="text-xs text-ink-faint">{tr("receivedEinvoice.fixedNote")}</p>

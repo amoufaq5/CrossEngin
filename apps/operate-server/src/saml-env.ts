@@ -37,7 +37,8 @@ export function resolveSamlServiceProvider(baseUrl: string): SamlServiceProvider
   if (!isAcceptableOidcUrl(baseUrl) || /[?#]/.test(baseUrl)) {
     return {
       ok: false,
-      detail: "--saml-sp-base-url must be an https URL (http only to a loopback host) with no query or fragment",
+      detail:
+        "--saml-sp-base-url must be an https URL (http only to a loopback host) with no query or fragment",
     };
   }
   const base = baseUrl.replace(/\/+$/, "");
@@ -58,7 +59,9 @@ export function resolveSamlServiceProvider(baseUrl: string): SamlServiceProvider
  * accepting it under a different identity provider than the browser was sent to.
  */
 export function samlProviderFingerprint(idpEntityId: string, ssoUrl: string): string {
-  return createHash("sha256").update(JSON.stringify([idpEntityId, ssoUrl]), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(JSON.stringify([idpEntityId, ssoUrl]), "utf8")
+    .digest("hex");
 }
 
 /**
@@ -79,7 +82,9 @@ export type SamlKeySealingResolution =
   | { readonly kind: "absent" }
   | { readonly kind: "refused"; readonly detail: string };
 
-export function resolveSamlKeySealing(env: Readonly<Record<string, string | undefined>>): SamlKeySealingResolution {
+export function resolveSamlKeySealing(
+  env: Readonly<Record<string, string | undefined>>,
+): SamlKeySealingResolution {
   const raw = env[SAML_SSO_SECRET_VAR];
   if (raw === undefined || raw === "") return { kind: "absent" };
   try {
@@ -107,14 +112,20 @@ export function formatSamlKeySealing(resolution: SamlKeySealingResolution): stri
   }
 }
 
-export function formatSamlLogin(sp: SamlServiceProvider, adminRoles: readonly string[], sealing: SamlKeySealingResolution = { kind: "absent" }): string {
+export function formatSamlLogin(
+  sp: SamlServiceProvider,
+  adminRoles: readonly string[],
+  sealing: SamlKeySealingResolution = { kind: "absent" },
+): string {
   return (
     `saml login: serving GET /v1/auth/saml/start, POST /v1/auth/saml/acs, GET /v1/auth/saml/slo/{tenantId} and` +
     ` GET /v1/auth/saml/metadata/{tenantId};` +
     ` each tenant's SP entity ID is ${sp.baseUrl}/api/auth/saml/metadata/<tenantId> and its ACS` +
     ` ${sp.baseUrl}/api/auth/saml/acs/<tenantId>; a signed assertion is verified once at sign-in and` +
     " exchanged for this deployment's own session token, nobody is provisioned by a sign-in, encrypted" +
-    (sealing.kind === "present" ? " assertions are decrypted for a tenant that generated keys, and" : " assertions are refused, and") +
+    (sealing.kind === "present"
+      ? " assertions are decrypted for a tenant that generated keys, and"
+      : " assertions are refused, and") +
     (adminRoles.length > 0
       ? ` providers are configured at /v1/admin/saml-provider by roles: ${adminRoles.join(", ")}`
       : " no --saml-admin-role is granted, so no tenant's provider can be configured over HTTP")

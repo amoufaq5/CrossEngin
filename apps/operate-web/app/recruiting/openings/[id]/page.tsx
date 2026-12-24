@@ -72,7 +72,10 @@ function formOf(o: Record<string, unknown>): Form {
     description: text(o, "description"),
     closesOn: text(o, "closes_on"),
     autoScreening: o["auto_screening"] !== false,
-    minYears: o["min_years_experience"] === undefined || o["min_years_experience"] === null ? "" : String(o["min_years_experience"]),
+    minYears:
+      o["min_years_experience"] === undefined || o["min_years_experience"] === null
+        ? ""
+        : String(o["min_years_experience"]),
     skills: text(o, "required_skills"),
     locations: text(o, "accepted_locations"),
     workAuth: o["requires_work_authorization"] === true,
@@ -105,10 +108,15 @@ export default function OpeningPage({ params }: { params: Promise<{ id: string }
       setForm(formOf(o));
       const a = await listAllRecords(APPLICATION_SLUG, `opening_id=${encodeURIComponent(id)}`);
       setApps(a);
-      const pooled = await listRecords(CANDIDATE_SLUG, "?limit=200").catch(() => ({ data: [], nextCursor: null }));
+      const pooled = await listRecords(CANDIDATE_SLUG, "?limit=200").catch(() => ({
+        data: [],
+        nextCursor: null,
+      }));
       const map = new Map<string, string>();
       for (const c of pooled.data) map.set(text(c, "id"), candidateName(c));
-      const missing = [...new Set(a.records.map((r) => text(r, "candidate_id")))].filter((c) => c !== "" && !map.has(c));
+      const missing = [...new Set(a.records.map((r) => text(r, "candidate_id")))].filter(
+        (c) => c !== "" && !map.has(c),
+      );
       for (const cid of missing.slice(0, 100)) {
         try {
           map.set(cid, candidateName(await getRecord(CANDIDATE_SLUG, cid)));
@@ -190,10 +198,17 @@ export default function OpeningPage({ params }: { params: Promise<{ id: string }
   }
 
   const status = text(opening, "status");
-  const applyUrl = careersPath !== null && status === "open" ? careersPageUrl(window.location.origin, `${careersPath}/${id}`) : null;
+  const applyUrl =
+    careersPath !== null && status === "open"
+      ? careersPageUrl(window.location.origin, `${careersPath}/${id}`)
+      : null;
   const statusLabel = (() => {
     const declared = openingEntity?.fields.find((f) => f.name === "status");
-    return status === "" ? "" : declared === undefined ? codeLabel(status) : enumLabel(declared, status);
+    return status === ""
+      ? ""
+      : declared === undefined
+        ? codeLabel(status)
+        : enumLabel(declared, status);
   })();
   const stageLabel = (stage: ApplicationStage): string => {
     const declared = appEntity?.fields.find((f) => f.name === "stage");
@@ -217,7 +232,11 @@ export default function OpeningPage({ params }: { params: Promise<{ id: string }
         <Link href="/recruiting" className="text-sm text-brand-700 underline">
           {backArrow()} {tr("recruiting.allOpenings")}
         </Link>
-        {error && <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
+        {error && (
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
+        )}
         {refusal && <RefusalNotice error={refusal.err} operation={refusal.operation} />}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -233,113 +252,183 @@ export default function OpeningPage({ params }: { params: Promise<{ id: string }
             </button>
           ))}
           {applyUrl !== null && (
-            <button type="button" onClick={() => void copy()} className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white">
+            <button
+              type="button"
+              onClick={() => void copy()}
+              className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white"
+            >
               {copied ? tr("recruiting.copied") : tr("recruiting.copyApplyLink")}
             </button>
           )}
         </div>
 
         <section>
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-faint">{tr("recruiting.pipeline")}</h2>
-          {apps && !apps.complete && <p className="mb-2 text-xs text-ink-faint">{tr("recruiting.stoppedReading", { count: 2000 })}</p>}
+          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("recruiting.pipeline")}
+          </h2>
+          {apps && !apps.complete && (
+            <p className="mb-2 text-xs text-ink-faint">
+              {tr("recruiting.stoppedReading", { count: 2000 })}
+            </p>
+          )}
           {apps === null && <p className="text-sm text-ink-faint">{tr("common.loading")}</p>}
-          {apps !== null && <div className="flex gap-3 overflow-x-auto pb-2">
-            {APPLICATION_STAGES.map((stage) => {
-              const cards = (apps?.records ?? []).filter((a) => text(a, "stage") === stage);
-              return (
-                <div key={stage} className="w-64 shrink-0 rounded-xl border border-line bg-surface-soft p-2">
-                  <div className="mb-2 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
-                    <span>{stageLabel(stage)}</span>
-                    <span>{localizeDigits(String(cards.length))}</span>
-                  </div>
-                  <ul className="space-y-2">
-                    {cards.map((a) => {
-                      const appId = text(a, "id");
-                      const fit = text(a, "fit_result");
-                      const from = text(a, "stage");
-                      return (
-                        <li key={appId} className="rounded-lg border border-line bg-white p-2 text-sm">
-                          <Link className="font-medium text-brand-700 underline" href={`/recruiting/applications/${encodeURIComponent(appId)}`}>
-                            {names.get(text(a, "candidate_id")) || tr("recruiting.applicant")}
-                          </Link>
-                          {fit !== "" && (
-                            <div className="text-xs text-ink-muted">
-                              {fit in FIT_LABEL_KEY ? tr(FIT_LABEL_KEY[fit as FitResult]) : codeLabel(fit)}
-                              {text(a, "fit_score") !== "" && ` · ${localizeDigits(text(a, "fit_score"))}`}
-                            </div>
-                          )}
-                          {isApplicationStage(from) && movesFrom(from).length > 0 && (
-                            <select
-                              value=""
-                              disabled={busy !== null}
-                              onChange={(e) => {
-                                const to = e.target.value;
-                                if (isApplicationStage(to)) void move(appId, from, to);
-                              }}
-                              aria-label={tr("recruiting.moveTo")}
-                              className="mt-2 w-full rounded border border-line px-1 py-1 text-xs"
+          {apps !== null && (
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {APPLICATION_STAGES.map((stage) => {
+                const cards = (apps?.records ?? []).filter((a) => text(a, "stage") === stage);
+                return (
+                  <div
+                    key={stage}
+                    className="w-64 shrink-0 rounded-xl border border-line bg-surface-soft p-2"
+                  >
+                    <div className="mb-2 flex items-center justify-between px-1 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+                      <span>{stageLabel(stage)}</span>
+                      <span>{localizeDigits(String(cards.length))}</span>
+                    </div>
+                    <ul className="space-y-2">
+                      {cards.map((a) => {
+                        const appId = text(a, "id");
+                        const fit = text(a, "fit_result");
+                        const from = text(a, "stage");
+                        return (
+                          <li
+                            key={appId}
+                            className="rounded-lg border border-line bg-white p-2 text-sm"
+                          >
+                            <Link
+                              className="font-medium text-brand-700 underline"
+                              href={`/recruiting/applications/${encodeURIComponent(appId)}`}
                             >
-                              <option value="">{tr("recruiting.moveTo")}</option>
-                              {movesFrom(from).map((to) => (
-                                <option key={to} value={to}>
-                                  {stageLabel(to)}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              );
-            })}
-          </div>}
+                              {names.get(text(a, "candidate_id")) || tr("recruiting.applicant")}
+                            </Link>
+                            {fit !== "" && (
+                              <div className="text-xs text-ink-muted">
+                                {fit in FIT_LABEL_KEY
+                                  ? tr(FIT_LABEL_KEY[fit as FitResult])
+                                  : codeLabel(fit)}
+                                {text(a, "fit_score") !== "" &&
+                                  ` · ${localizeDigits(text(a, "fit_score"))}`}
+                              </div>
+                            )}
+                            {isApplicationStage(from) && movesFrom(from).length > 0 && (
+                              <select
+                                value=""
+                                disabled={busy !== null}
+                                onChange={(e) => {
+                                  const to = e.target.value;
+                                  if (isApplicationStage(to)) void move(appId, from, to);
+                                }}
+                                aria-label={tr("recruiting.moveTo")}
+                                className="mt-2 w-full rounded border border-line px-1 py-1 text-xs"
+                              >
+                                <option value="">{tr("recruiting.moveTo")}</option>
+                                {movesFrom(from).map((to) => (
+                                  <option key={to} value={to}>
+                                    {stageLabel(to)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {form !== null && (
-          <form onSubmit={(e) => void save(e)} className="max-w-3xl space-y-3 rounded-xl border border-line bg-white p-4">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-faint">{tr("recruiting.detailsAndRules")}</h2>
+          <form
+            onSubmit={(e) => void save(e)}
+            className="max-w-3xl space-y-3 rounded-xl border border-line bg-white p-4"
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-faint">
+              {tr("recruiting.detailsAndRules")}
+            </h2>
             <label className="flex flex-col text-sm">
               <span className="mb-1 font-medium">{tr("recruiting.openingTitle")}</span>
-              <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+              <input
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                className="rounded-lg border border-line px-3 py-2"
+              />
             </label>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="flex flex-col text-sm">
                 <span className="mb-1 font-medium">{tr("recruiting.location")}</span>
-                <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+                <input
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  className="rounded-lg border border-line px-3 py-2"
+                />
               </label>
               <label className="flex flex-col text-sm">
                 <span className="mb-1 font-medium">{tr("recruiting.closesOn")}</span>
-                <input type="date" value={form.closesOn} onChange={(e) => setForm({ ...form, closesOn: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+                <input
+                  type="date"
+                  value={form.closesOn}
+                  onChange={(e) => setForm({ ...form, closesOn: e.target.value })}
+                  className="rounded-lg border border-line px-3 py-2"
+                />
               </label>
             </div>
             <label className="flex flex-col text-sm">
               <span className="mb-1 font-medium">{tr("recruiting.description")}</span>
-              <textarea rows={5} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+              <textarea
+                rows={5}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                className="rounded-lg border border-line px-3 py-2"
+              />
             </label>
             <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={form.autoScreening} onChange={(e) => setForm({ ...form, autoScreening: e.target.checked })} />
+              <input
+                type="checkbox"
+                checked={form.autoScreening}
+                onChange={(e) => setForm({ ...form, autoScreening: e.target.checked })}
+              />
               <span>{tr("recruiting.autoScreening")}</span>
             </label>
             <div className="grid gap-3 md:grid-cols-2">
               <label className="flex flex-col text-sm">
                 <span className="mb-1 font-medium">{tr("recruiting.minYears")}</span>
-                <input type="number" min={0} max={60} value={form.minYears} onChange={(e) => setForm({ ...form, minYears: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={form.minYears}
+                  onChange={(e) => setForm({ ...form, minYears: e.target.value })}
+                  className="rounded-lg border border-line px-3 py-2"
+                />
               </label>
               <label className="flex items-center gap-2 pt-6 text-sm">
-                <input type="checkbox" checked={form.workAuth} onChange={(e) => setForm({ ...form, workAuth: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  checked={form.workAuth}
+                  onChange={(e) => setForm({ ...form, workAuth: e.target.checked })}
+                />
                 <span>{tr("recruiting.requiresWorkAuth")}</span>
               </label>
             </div>
             <label className="flex flex-col text-sm">
               <span className="mb-1 font-medium">{tr("recruiting.requiredSkills")}</span>
-              <input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+              <input
+                value={form.skills}
+                onChange={(e) => setForm({ ...form, skills: e.target.value })}
+                className="rounded-lg border border-line px-3 py-2"
+              />
               <span className="mt-1 text-xs text-ink-faint">{tr("recruiting.listHint")}</span>
             </label>
             <label className="flex flex-col text-sm">
               <span className="mb-1 font-medium">{tr("recruiting.acceptedLocations")}</span>
-              <input value={form.locations} onChange={(e) => setForm({ ...form, locations: e.target.value })} className="rounded-lg border border-line px-3 py-2" />
+              <input
+                value={form.locations}
+                onChange={(e) => setForm({ ...form, locations: e.target.value })}
+                className="rounded-lg border border-line px-3 py-2"
+              />
               <span className="mt-1 text-xs text-ink-faint">{tr("recruiting.listHint")}</span>
             </label>
             <label className="flex flex-col text-sm">
@@ -354,7 +443,10 @@ export default function OpeningPage({ params }: { params: Promise<{ id: string }
               <span className="mt-1 text-xs text-ink-faint">{tr("recruiting.questionsHint")}</span>
             </label>
             {formError && <p className="text-sm text-brand-700">{formError}</p>}
-            <button type="submit" className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white">
+            <button
+              type="submit"
+              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white"
+            >
               {tr("common.save")}
             </button>
             {saved && <p className="text-sm text-emerald-700">{tr("recruiting.saved")}</p>}

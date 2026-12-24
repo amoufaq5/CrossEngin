@@ -55,7 +55,8 @@ describe("cancellation constants", () => {
     expect(Object.keys(JOB_CANCELLATION_GUARANTEES).sort()).toEqual(
       [...JOB_CANCELLATION_CHECKPOINTS].sort(),
     );
-    for (const text of Object.values(JOB_CANCELLATION_GUARANTEES)) expect(text.length).toBeGreaterThan(20);
+    for (const text of Object.values(JOB_CANCELLATION_GUARANTEES))
+      expect(text.length).toBeGreaterThan(20);
   });
 
   it("enumerates four plan kinds and three handler outcomes", () => {
@@ -78,7 +79,8 @@ describe("CancelJobRunRequestSchema", () => {
 
   it("requires an actor, rejects a blank one and caps the reason", () => {
     expect(
-      CancelJobRunRequestSchema.safeParse({ runId: RUN, tenantId: TENANT, requestedAt: NOW }).success,
+      CancelJobRunRequestSchema.safeParse({ runId: RUN, tenantId: TENANT, requestedAt: NOW })
+        .success,
     ).toBe(false);
     expect(
       CancelJobRunRequestSchema.safeParse({
@@ -122,7 +124,9 @@ describe("JobRunCancellationStateSchema", () => {
   });
 
   it("rejects an unknown status and a blank worker id", () => {
-    expect(JobRunCancellationStateSchema.safeParse(state({ status: "paused" as never })).success).toBe(false);
+    expect(
+      JobRunCancellationStateSchema.safeParse(state({ status: "paused" as never })).success,
+    ).toBe(false);
     expect(JobRunCancellationStateSchema.safeParse(state({ claimedBy: "" })).success).toBe(false);
   });
 });
@@ -142,12 +146,17 @@ describe("planJobCancellation", () => {
 
   it("treats a lapsed lease as dead — the zombie worker's finalize is fenced by the status guard", () => {
     expect(
-      planJobCancellation(state({ claimedBy: "worker-A", claimExpiresAt: "2026-05-17T11:59:59.000Z" }), NOW),
+      planJobCancellation(
+        state({ claimedBy: "worker-A", claimExpiresAt: "2026-05-17T11:59:59.000Z" }),
+        NOW,
+      ),
     ).toEqual({ kind: "cancel_now" });
     // Exactly-at-expiry counts as lapsed.
-    expect(planJobCancellation(state({ claimedBy: "worker-A", claimExpiresAt: NOW }), NOW)).toEqual({
-      kind: "cancel_now",
-    });
+    expect(planJobCancellation(state({ claimedBy: "worker-A", claimExpiresAt: NOW }), NOW)).toEqual(
+      {
+        kind: "cancel_now",
+      },
+    );
   });
 
   it("is idempotent: a second request reports already_requested with the first timestamp", () => {
@@ -160,20 +169,30 @@ describe("planJobCancellation", () => {
 
   it("reports already_terminal for every terminal status, including cancelled", () => {
     for (const status of TERMINAL_JOB_RUN_STATUSES) {
-      expect(planJobCancellation(state({ status }), NOW)).toEqual({ kind: "already_terminal", status });
+      expect(planJobCancellation(state({ status }), NOW)).toEqual({
+        kind: "already_terminal",
+        status,
+      });
     }
   });
 
   it("prefers the terminal outcome over a recorded request — a run that finished after being asked to stop reports what it did", () => {
     expect(
-      planJobCancellation(state({ status: "completed", cancelRequestedAt: "2026-05-17T11:58:00.000Z" }), NOW),
+      planJobCancellation(
+        state({ status: "completed", cancelRequestedAt: "2026-05-17T11:58:00.000Z" }),
+        NOW,
+      ),
     ).toEqual({ kind: "already_terminal", status: "completed" });
   });
 
   it("requests cancellation for a running row under a live lease", () => {
     expect(
       planJobCancellation(
-        state({ status: "running", claimedBy: "worker-B", claimExpiresAt: "2026-05-17T12:00:10.000Z" }),
+        state({
+          status: "running",
+          claimedBy: "worker-B",
+          claimExpiresAt: "2026-05-17T12:00:10.000Z",
+        }),
         NOW,
       ),
     ).toEqual({ kind: "request_cancel", leaseHeldBy: "worker-B" });
@@ -183,7 +202,9 @@ describe("planJobCancellation", () => {
 describe("jobCancellationDisposition", () => {
   it("leaves an uncancelled run to the normal mapping whatever the handler did", () => {
     for (const handlerOutcome of JOB_HANDLER_OUTCOMES) {
-      expect(jobCancellationDisposition({ handlerOutcome, cancelRequested: false })).toBe("uncancelled");
+      expect(jobCancellationDisposition({ handlerOutcome, cancelRequested: false })).toBe(
+        "uncancelled",
+      );
     }
   });
 
@@ -194,8 +215,12 @@ describe("jobCancellationDisposition", () => {
   });
 
   it("cancels a handler that threw or returned failed under cancellation, so it is neither retried nor blamed", () => {
-    expect(jobCancellationDisposition({ handlerOutcome: "threw", cancelRequested: true })).toBe("cancelled");
-    expect(jobCancellationDisposition({ handlerOutcome: "failed", cancelRequested: true })).toBe("cancelled");
+    expect(jobCancellationDisposition({ handlerOutcome: "threw", cancelRequested: true })).toBe(
+      "cancelled",
+    );
+    expect(jobCancellationDisposition({ handlerOutcome: "failed", cancelRequested: true })).toBe(
+      "cancelled",
+    );
   });
 });
 
@@ -224,8 +249,11 @@ describe("JobCancellationRecordSchema", () => {
 
   it("rejects a half-recorded honouring in both directions", () => {
     expect(
-      JobCancellationRecordSchema.safeParse({ ...base, honouredAt: NOW, honouredAtCheckpoint: null })
-        .success,
+      JobCancellationRecordSchema.safeParse({
+        ...base,
+        honouredAt: NOW,
+        honouredAtCheckpoint: null,
+      }).success,
     ).toBe(false);
     expect(
       JobCancellationRecordSchema.safeParse({

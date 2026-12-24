@@ -14,7 +14,12 @@ import {
 } from "@crossengin/einvoicing";
 import { parseDecimal, type TenantSettings } from "@crossengin/operate-runtime";
 
-import { UAE_DEBIT_NOTE_REMEDY, type EinvoiceDocumentKind, type EinvoiceDocumentType, type EinvoiceJurisdiction } from "./einvoice-model.js";
+import {
+  UAE_DEBIT_NOTE_REMEDY,
+  type EinvoiceDocumentKind,
+  type EinvoiceDocumentType,
+  type EinvoiceJurisdiction,
+} from "./einvoice-model.js";
 
 /**
  * From the ERP's own records to what an e-invoice states (ADR-0530, ADR-0531). Pure: every fact comes
@@ -84,9 +89,17 @@ export type MappedDocument =
       readonly input: Omit<PintAeInput, "uuid">;
     };
 
-const JURISDICTION_CURRENCY: Readonly<Record<EinvoiceJurisdiction, string>> = { SA: "SAR", AE: "AED", EG: "EGP" };
+const JURISDICTION_CURRENCY: Readonly<Record<EinvoiceJurisdiction, string>> = {
+  SA: "SAR",
+  AE: "AED",
+  EG: "EGP",
+};
 // Egypt observes daylight saving, so its documents are timed in UTC by `einvoice-eta-mapping.ts`.
-const JURISDICTION_OFFSET_HOURS: Readonly<Record<EinvoiceJurisdiction, number>> = { SA: 3, AE: 4, EG: 2 };
+const JURISDICTION_OFFSET_HOURS: Readonly<Record<EinvoiceJurisdiction, number>> = {
+  SA: 3,
+  AE: 4,
+  EG: 2,
+};
 
 function str(r: Rec | null | undefined, field: string): string | null {
   const v = r?.[field];
@@ -99,7 +112,12 @@ function str(r: Rec | null | undefined, field: string): string | null {
 function dec(r: Rec, field: string, where: string): string {
   const v = r[field];
   const d = parseDecimal(v);
-  if (d === null) throw new EinvoiceRefused(422, "einvoice_amount_unreadable", `${where} has no readable ${field}`);
+  if (d === null)
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_amount_unreadable",
+      `${where} has no readable ${field}`,
+    );
   return typeof v === "string" ? v.trim() : String(v);
 }
 
@@ -131,10 +149,17 @@ function lineVat(line: Rec, codes: ReadonlyMap<string, Rec>, where: string): Lin
   const codeId = str(line, "tax_code_id");
   if (codeId !== null) {
     const code = codes.get(codeId);
-    if (code === undefined) throw new EinvoiceRefused(422, "einvoice_tax_code_unreadable", `${where} names a tax code that could not be read`);
+    if (code === undefined)
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_tax_code_unreadable",
+        `${where} names a tax code that could not be read`,
+      );
     const rate = dec(code, "rate_pct", `tax code ${str(code, "code") ?? codeId}`);
     const declared = str(code, "vat_category");
-    const category = (declared ?? (parseDecimal(rate)?.units === 0n ? null : "S")) as LineVat["category"] | null;
+    const category = (declared ?? (parseDecimal(rate)?.units === 0n ? null : "S")) as
+      | LineVat["category"]
+      | null;
     if (category === null) {
       throw new EinvoiceRefused(
         422,
@@ -159,7 +184,11 @@ function sortedLines(lines: readonly Rec[]): readonly Rec[] {
   return [...lines].sort((a, b) => Number(a["position"] ?? 0) - Number(b["position"] ?? 0));
 }
 
-function requireAll(what: string, code: string, fields: Readonly<Record<string, string | null | undefined>>): void {
+function requireAll(
+  what: string,
+  code: string,
+  fields: Readonly<Record<string, string | null | undefined>>,
+): void {
   const missing = Object.entries(fields)
     .filter(([, v]) => v === null || v === undefined || v === "")
     .map(([k]) => k);
@@ -169,10 +198,17 @@ function requireAll(what: string, code: string, fields: Readonly<Record<string, 
 }
 
 function sellerName(settings: TenantSettings): string | null {
-  return settings.einvoicing?.sellerName ?? settings.company?.legalName ?? settings.company?.name ?? null;
+  return (
+    settings.einvoicing?.sellerName ?? settings.company?.legalName ?? settings.company?.name ?? null
+  );
 }
 
-function checkTotals(records: EinvoiceSourceRecords, taxExclusive: bigint, tax: bigint, taxInclusive: bigint): void {
+function checkTotals(
+  records: EinvoiceSourceRecords,
+  taxExclusive: bigint,
+  tax: bigint,
+  taxInclusive: bigint,
+): void {
   const inv = records.invoice;
   const pairs: readonly (readonly [string, bigint | null, bigint])[] = [
     ["subtotal", cents(inv["subtotal"]), taxExclusive],
@@ -197,13 +233,21 @@ function decToCents(d: Dec): bigint {
 /** The states of an invoice that make it a preceding invoice an e-invoice may state (ADR-0556). */
 export const PRECEDING_ISSUED_STATES: readonly string[] = ["sent", "paid", "overdue"];
 
-export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records: EinvoiceSourceRecords): MappedDocument {
-  if (jurisdiction === "EG") throw new Error("an Egyptian document is mapped by einvoice-eta-mapping.ts (ADR-0545)");
+export function mapEinvoiceDocument(
+  jurisdiction: EinvoiceJurisdiction,
+  records: EinvoiceSourceRecords,
+): MappedDocument {
+  if (jurisdiction === "EG")
+    throw new Error("an Egyptian document is mapped by einvoice-eta-mapping.ts (ADR-0545)");
   const inv = records.invoice;
   const number = str(inv, "invoice_number");
   const issueDate = str(inv, "issue_date");
   if (number === null || issueDate === null) {
-    throw new EinvoiceRefused(422, "einvoice_invoice_incomplete", "the invoice has no invoice_number or issue_date");
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_invoice_incomplete",
+      "the invoice has no invoice_number or issue_date",
+    );
   }
   const currency = str(inv, "currency");
   if (currency !== JURISDICTION_CURRENCY[jurisdiction]) {
@@ -215,16 +259,29 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
   }
   const declaredType = str(inv, "document_type");
   const type: EinvoiceDocumentType =
-    declaredType === "credit_note" ? "credit_note" : declaredType === "debit_note" ? "debit_note" : "invoice";
+    declaredType === "credit_note"
+      ? "credit_note"
+      : declaredType === "debit_note"
+        ? "debit_note"
+        : "invoice";
   const lines = sortedLines(records.lines);
-  if (lines.length === 0) throw new EinvoiceRefused(422, "einvoice_no_lines", "the invoice has no lines");
+  if (lines.length === 0)
+    throw new EinvoiceRefused(422, "einvoice_no_lines", "the invoice has no lines");
   const reason = str(inv, "notes");
   if (type === "credit_note") {
     if (records.original === null) {
-      throw new EinvoiceRefused(422, "einvoice_credit_reference_required", "a credit note must name the invoice it credits (credit_note_of)");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_credit_reference_required",
+        "a credit note must name the invoice it credits (credit_note_of)",
+      );
     }
     if (reason === null) {
-      throw new EinvoiceRefused(422, "einvoice_credit_reason_required", "a credit note must state its reason in notes (BR-KSA-17, ibr-158-ae)");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_credit_reason_required",
+        "a credit note must state its reason in notes (BR-KSA-17, ibr-158-ae)",
+      );
     }
   }
   if (type === "debit_note") {
@@ -233,13 +290,25 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     // rather than issued as a type 380 that would read as a new sale. The guard refuses it earlier,
     // when it is written; this is the backstop for a draft written before a UAE unit was onboarded.
     if (jurisdiction !== "SA") {
-      throw new EinvoiceRefused(422, "einvoice_debit_note_unsupported", `a debit note cannot be e-invoiced in the UAE: ${UAE_DEBIT_NOTE_REMEDY}`);
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_debit_note_unsupported",
+        `a debit note cannot be e-invoiced in the UAE: ${UAE_DEBIT_NOTE_REMEDY}`,
+      );
     }
     if (records.original === null) {
-      throw new EinvoiceRefused(422, "einvoice_debit_reference_required", "a debit note must name the invoice it adjusts (debit_note_of)");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_debit_reference_required",
+        "a debit note must name the invoice it adjusts (debit_note_of)",
+      );
     }
     if (reason === null) {
-      throw new EinvoiceRefused(422, "einvoice_debit_reason_required", "a debit note must state its reason in notes (BR-KSA-17)");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_debit_reason_required",
+        "a debit note must state its reason in notes (BR-KSA-17)",
+      );
     }
   }
   const s = records.settings.einvoicing ?? {};
@@ -270,13 +339,18 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     let buyer: ZatcaBuyer;
     const buyerName = str(acct, "legal_name") ?? str(acct, "name");
     if (kind === "zatca_standard") {
-      requireAll("the buyer's account", "einvoice_buyer_incomplete", { name: buyerName, ...address });
+      requireAll("the buyer's account", "einvoice_buyer_incomplete", {
+        name: buyerName,
+        ...address,
+      });
       const scheme = str(acct, "registration_scheme");
       const regId = str(acct, "registration_id");
       buyer = {
         name: buyerName!,
         vatNumber: buyerVat!,
-        ...(scheme !== null && regId !== null && scheme !== "TL" ? { identification: { scheme, id: regId } } : {}),
+        ...(scheme !== null && regId !== null && scheme !== "TL"
+          ? { identification: { scheme, id: regId } }
+          : {}),
         address: {
           street: address.street!,
           buildingNumber: address.buildingNumber!,
@@ -308,7 +382,11 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       const where = `line ${(i + 1).toString()}`;
       const vat = lineVat(l, records.taxCodes, where);
       if (vat.category === "AE") {
-        throw new EinvoiceRefused(422, "einvoice_vat_category_unsupported", `${where}'s tax code is a UAE reverse charge (AE), which a Saudi invoice cannot state`);
+        throw new EinvoiceRefused(
+          422,
+          "einvoice_vat_category_unsupported",
+          `${where}'s tax code is a UAE reverse charge (AE), which a Saudi invoice cannot state`,
+        );
       }
       return {
         id: String(i + 1),
@@ -324,7 +402,12 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       };
     });
     const totals = computeZatcaTotals(zLines);
-    checkTotals(records, decToCents(totals.taxExclusive), decToCents(totals.tax), decToCents(totals.taxInclusive));
+    checkTotals(
+      records,
+      decToCents(totals.taxExclusive),
+      decToCents(totals.tax),
+      decToCents(totals.taxInclusive),
+    );
     return {
       jurisdiction: "SA",
       kind,
@@ -376,7 +459,11 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       );
     }
     if (str(preceding, "invoice_number") === null || str(preceding, "issue_date") === null) {
-      throw new EinvoiceRefused(422, "einvoice_invoice_incomplete", "the invoice this one follows has no invoice_number or issue_date");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_invoice_incomplete",
+        "the invoice this one follows has no invoice_number or issue_date",
+      );
     }
   }
 
@@ -397,7 +484,11 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     ...(buyerCountry === "AE" ? { emirate: buyerEmirate } : {}),
   });
   if (buyerEmirate !== null && !(PINT_AE_EMIRATES as readonly string[]).includes(buyerEmirate)) {
-    throw new EinvoiceRefused(422, "einvoice_buyer_incomplete", "the buyer's emirate is not one of AUH, DXB, SHJ, AJM, UAQ, RAK, FUJ");
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_buyer_incomplete",
+      "the buyer's emirate is not one of AUH, DXB, SHJ, AJM, UAQ, RAK, FUJ",
+    );
   }
   const aLines: PintAeLine[] = lines.map((l, i) => {
     const where = `line ${(i + 1).toString()}`;
@@ -427,7 +518,12 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
     };
   });
   const totals = computePintAeTotals(aLines);
-  checkTotals(records, decToCents(totals.lineExtension), decToCents(totals.tax), decToCents(totals.taxInclusive));
+  checkTotals(
+    records,
+    decToCents(totals.lineExtension),
+    decToCents(totals.tax),
+    decToCents(totals.taxInclusive),
+  );
   const buyerScheme = str(acct, "registration_scheme");
   const buyerTrn = str(acct, "vat_number");
   return {
@@ -439,7 +535,9 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
       id: number,
       issueDate,
       issueTime: `${time}+04:00`,
-      ...(str(inv, "due_date") !== null && type === "invoice" ? { dueDate: str(inv, "due_date")! } : {}),
+      ...(str(inv, "due_date") !== null && type === "invoice"
+        ? { dueDate: str(inv, "due_date")! }
+        : {}),
       currency: "AED",
       ...(type === "credit_note"
         ? {
@@ -452,7 +550,12 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
         : {
             // ADR-0556: the invoice this one follows, as IBG-03 (number IBT-025, issue date IBT-026).
             ...(preceding !== null
-              ? { billingReference: { id: str(preceding, "invoice_number")!, issueDate: str(preceding, "issue_date")! } }
+              ? {
+                  billingReference: {
+                    id: str(preceding, "invoice_number")!,
+                    issueDate: str(preceding, "issue_date")!,
+                  },
+                }
               : {}),
             // An invoice's notes ride as its document note (IBT-022) (ADR-0550).
             ...(reason !== null ? { reason } : {}),
@@ -462,13 +565,17 @@ export function mapEinvoiceDocument(jurisdiction: EinvoiceJurisdiction, records:
         name: sellerName(records.settings)!,
         trn: s.vatNumber!,
         ...(s.tradeLicence !== undefined ? { tradeLicence: s.tradeLicence } : {}),
-        ...(s.tradeLicenceAuthority !== undefined ? { tradeLicenceAuthority: s.tradeLicenceAuthority } : {}),
+        ...(s.tradeLicenceAuthority !== undefined
+          ? { tradeLicenceAuthority: s.tradeLicenceAuthority }
+          : {}),
         address: { street: s.street!, city: s.city!, emirate: s.emirate!, country: "AE" },
       },
       buyer: {
         name: buyerName!,
         ...(buyerTrn !== null ? { trn: buyerTrn } : {}),
-        ...(buyerScheme === "TL" && str(acct, "registration_id") !== null ? { tradeLicence: str(acct, "registration_id")! } : {}),
+        ...(buyerScheme === "TL" && str(acct, "registration_id") !== null
+          ? { tradeLicence: str(acct, "registration_id")! }
+          : {}),
         address: {
           street: str(acct, "street")!,
           city: str(acct, "city")!,

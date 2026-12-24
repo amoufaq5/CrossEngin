@@ -170,10 +170,12 @@ export function surveyApiKeyTokens(
 }
 
 export function formatWeakApiKeyTokens(weak: readonly WeakApiKeyToken[], allowed: boolean): string {
-  const list = weak.map((w) => `#${w.position.toString()} (role ${w.role}): ${w.weakness}`).join("; ");
+  const list = weak
+    .map((w) => `#${w.position.toString()} (role ${w.role}): ${w.weakness}`)
+    .join("; ");
   const remedy =
     "generate one with `openssl rand -hex 32` or" +
-    " `node -e 'console.log(require(\"node:crypto\").randomBytes(32).toString(\"base64url\"))'`";
+    ' `node -e \'console.log(require("node:crypto").randomBytes(32).toString("base64url"))\'`';
   return allowed
     ? `${weak.length.toString()} api-key token(s) are weaker than a credential should be and are served anyway under --allow-weak-api-keys: ${list}. ${remedy}`
     : `${weak.length.toString()} api-key token(s) are weaker than a credential should be: ${list} (floor: ${MIN_API_KEY_TOKEN_BITS.toString()} estimated bits, ${MIN_API_KEY_TOKEN_DISTINCT.toString()} distinct characters, not the .env.example placeholder). ${remedy}, or pass --allow-weak-api-keys to serve them knowingly`;

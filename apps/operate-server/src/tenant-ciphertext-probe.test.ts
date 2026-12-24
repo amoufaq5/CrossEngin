@@ -206,9 +206,7 @@ describe("the row query is scoped both ways", () => {
     await probe(TENANT);
     const row = fake.rowQueries()[0];
     expect(row?.tx).not.toBeNull();
-    const context = fake.captured.find(
-      (c) => c.sql.includes("set_config") && c.tx === row?.tx,
-    );
+    const context = fake.captured.find((c) => c.sql.includes("set_config") && c.tx === row?.tx);
     // The context is what a **non-owner** needs: without it the entity table's RLS predicate is
     // NULL and the statement comes back empty with no error, which the probe would read as `false`.
     expect(context?.sql).toContain("app.current_tenant_id");
@@ -259,9 +257,7 @@ describe("the row query is scoped both ways", () => {
     await expect(probe(TENANT)).resolves.toBe(true);
     const row = fake.rowQueries()[0];
     expect(row?.sql).toContain(`"${OWN_SCHEMA}"."patient"`);
-    const context = fake.captured.find(
-      (c) => c.sql.includes("set_config") && c.tx === row?.tx,
-    );
+    const context = fake.captured.find((c) => c.sql.includes("set_config") && c.tx === row?.tx);
     expect(context?.params).toEqual([TENANT]);
   });
 });

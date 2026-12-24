@@ -20,7 +20,11 @@ export interface WhtCurrencySubtotal {
 }
 
 export interface WhtReconciliation extends BoundedReadDeclaration {
-  readonly totals: { readonly withheld: number; readonly certified: number; readonly uncertified: number };
+  readonly totals: {
+    readonly withheld: number;
+    readonly certified: number;
+    readonly uncertified: number;
+  };
   readonly byCurrency: readonly WhtCurrencySubtotal[];
   readonly rows: readonly WhtReconRow[];
 }

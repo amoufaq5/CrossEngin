@@ -4,7 +4,11 @@ import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { TenantRef } from "./credential-store.js";
-import { OidcProviderUnavailable, isAcceptableOidcUrl, type OidcIssuerDirectory } from "./oidc-client.js";
+import {
+  OidcProviderUnavailable,
+  isAcceptableOidcUrl,
+  type OidcIssuerDirectory,
+} from "./oidc-client.js";
 import type { OidcProviderRecord, PostgresOidcProviderStore } from "./oidc-provider-store.js";
 import { sealClientSecret } from "./oidc-provider-secret.js";
 
@@ -53,7 +57,8 @@ export const OIDC_ADMIN_REFUSAL_STATUS: Readonly<Record<OidcAdminRefusal, number
 });
 
 /** A DNS name in lower case: what an address's domain is compared against. */
-const DOMAIN_RE = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
+const DOMAIN_RE =
+  /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
 /** RFC 6749 §3.3 scope-token. */
 const SCOPE_TOKEN_RE = /^[\x21\x23-\x5b\x5d-\x7e]{1,128}$/;
 
@@ -122,7 +127,12 @@ export function describeProvider(p: OidcProviderRecord): Record<string, unknown>
 }
 
 type Authorised =
-  | { readonly ok: true; readonly tenantId: string; readonly principalId: string; readonly roles: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly tenantId: string;
+      readonly principalId: string;
+      readonly roles: readonly string[];
+    }
   | { readonly ok: false; readonly output: HandlerOutput };
 
 async function authorise(
@@ -130,7 +140,8 @@ async function authorise(
   principal: ResolvedPrincipal | null,
   params: Readonly<Record<string, string>>,
 ): Promise<Authorised> {
-  if (principal === null) return { ok: false, output: json(401, { error: "authentication_required" }) };
+  if (principal === null)
+    return { ok: false, output: json(401, { error: "authentication_required" }) };
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   const roles = [primaryRole, ...(secondaryRoles ?? [])];
   if (!roles.some((r) => ctx.adminRoles.has(r))) {
@@ -138,19 +149,29 @@ async function authorise(
   }
   const id = params["id"] ?? "";
   if (!z.string().uuid().safeParse(id).success) {
-    return { ok: false, output: refuse("invalid_request", "the tenant id in the path must be a uuid") };
+    return {
+      ok: false,
+      output: refuse("invalid_request", "the tenant id in the path must be a uuid"),
+    };
   }
   const tenant = await ctx.resolveTenant(id);
-  if (tenant === null) return { ok: false, output: refuse("tenant_unknown", `no tenant with id ${id}`) };
+  if (tenant === null)
+    return { ok: false, output: refuse("tenant_unknown", `no tenant with id ${id}`) };
   return { ok: true, tenantId: tenant.tenantId, principalId: principal.principalId, roles };
 }
 
-async function record(ctx: OidcAdminRoutesContext, event: OidcAdminAuditEvent): Promise<HandlerOutput | null> {
+async function record(
+  ctx: OidcAdminRoutesContext,
+  event: OidcAdminAuditEvent,
+): Promise<HandlerOutput | null> {
   try {
     await ctx.audit(event);
     return null;
   } catch {
-    return refuse("unrecordable", "a tenant's identity provider cannot be changed while the change cannot be recorded");
+    return refuse(
+      "unrecordable",
+      "a tenant's identity provider cannot be changed while the change cannot be recorded",
+    );
   }
 }
 
@@ -159,7 +180,8 @@ function buildGetHandler(ctx: OidcAdminRoutesContext): Handler {
     const auth = await authorise(ctx, principal, params);
     if (!auth.ok) return auth.output;
     const provider = await ctx.providers.get(auth.tenantId);
-    if (provider === null) return refuse("provider_absent", `tenant ${auth.tenantId} has no identity provider`);
+    if (provider === null)
+      return refuse("provider_absent", `tenant ${auth.tenantId} has no identity provider`);
     return json(200, describeProvider(provider));
   };
 }
@@ -176,7 +198,10 @@ function buildPutHandler(ctx: OidcAdminRoutesContext): Handler {
     }
     const body = parsed.data;
     if (!isAcceptableOidcUrl(body.issuer)) {
-      return refuse("issuer_not_acceptable", "the issuer must be an https URL (http only to a loopback host)");
+      return refuse(
+        "issuer_not_acceptable",
+        "the issuer must be an https URL (http only to a loopback host)",
+      );
     }
     const scopes = body.scopes ?? DEFAULT_OIDC_SCOPES;
     // Both are needed by the flow itself — openid for an ID token at all, email for the address a
@@ -189,7 +214,10 @@ function buildPutHandler(ctx: OidcAdminRoutesContext): Handler {
       await ctx.issuers.discover(body.issuer);
     } catch (err) {
       if (err instanceof OidcProviderUnavailable) {
-        return refuse("discovery_failed", `the issuer's discovery document could not be used: ${err.reason}`);
+        return refuse(
+          "discovery_failed",
+          `the issuer's discovery document could not be used: ${err.reason}`,
+        );
       }
       throw err;
     }
@@ -207,7 +235,10 @@ function buildPutHandler(ctx: OidcAdminRoutesContext): Handler {
       }
       sealed = existing.clientSecretSealed;
     } else {
-      sealed = body.clientSecret === null ? null : sealClientSecret(ctx.secret, auth.tenantId, body.clientSecret);
+      sealed =
+        body.clientSecret === null
+          ? null
+          : sealClientSecret(ctx.secret, auth.tenantId, body.clientSecret);
     }
     const enabled = body.enabled ?? true;
     const refused = await record(ctx, {
@@ -246,7 +277,8 @@ function buildDeleteHandler(ctx: OidcAdminRoutesContext): Handler {
     const auth = await authorise(ctx, principal, params);
     if (!auth.ok) return auth.output;
     const existing = await ctx.providers.get(auth.tenantId);
-    if (existing === null) return refuse("provider_absent", `tenant ${auth.tenantId} has no identity provider`);
+    if (existing === null)
+      return refuse("provider_absent", `tenant ${auth.tenantId} has no identity provider`);
     const refused = await record(ctx, {
       operation: OIDC_PROVIDER_REMOVED_OPERATION,
       tenantId: auth.tenantId,
@@ -293,6 +325,9 @@ export function buildOidcAdminRoutes(ctx: OidcAdminRoutesContext): readonly Extr
   return [
     { route: route("platform.tenants.oidc_provider.read", "GET"), handler: buildGetHandler(ctx) },
     { route: route("platform.tenants.oidc_provider.set", "PUT"), handler: buildPutHandler(ctx) },
-    { route: route("platform.tenants.oidc_provider.remove", "DELETE"), handler: buildDeleteHandler(ctx) },
+    {
+      route: route("platform.tenants.oidc_provider.remove", "DELETE"),
+      handler: buildDeleteHandler(ctx),
+    },
   ];
 }

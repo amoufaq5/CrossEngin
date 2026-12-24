@@ -2,7 +2,9 @@ import type { JwksProvider } from "@crossengin/api-gateway-runtime";
 
 /** Minimal fetch shape (a real `fetch`/`undici` Response satisfies it). */
 export interface FetchLike {
-  (url: string): Promise<{ readonly ok: boolean; readonly status: number; json(): Promise<unknown> }>;
+  (
+    url: string,
+  ): Promise<{ readonly ok: boolean; readonly status: number; json(): Promise<unknown> }>;
 }
 
 export interface RemoteJwksProviderOptions {
@@ -35,7 +37,12 @@ export function parseJwksDocument(doc: unknown): Map<string, string> {
   for (const entry of keys) {
     if (entry === null || typeof entry !== "object") continue;
     const k = entry as Record<string, unknown>;
-    if (k["kty"] === "OKP" && k["crv"] === "Ed25519" && typeof k["kid"] === "string" && typeof k["x"] === "string") {
+    if (
+      k["kty"] === "OKP" &&
+      k["crv"] === "Ed25519" &&
+      typeof k["kid"] === "string" &&
+      typeof k["x"] === "string"
+    ) {
       out.set(k["kid"], base64UrlToBase64(k["x"]));
     }
   }

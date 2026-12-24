@@ -171,7 +171,7 @@ describe("executeToolCall — read_file", () => {
   it("reads an allowed-extension file when allowFileRead is enabled", async () => {
     const dir = await tempDir();
     const path = join(dir, "test.json");
-    await writeFile(path, "{\"x\":1}", "utf8");
+    await writeFile(path, '{"x":1}', "utf8");
     const tools = buildToolCatalog({ allowFileRead: true, fileRootDir: dir });
     const result = await executeToolCall(tools, {
       id: "r1",
@@ -180,7 +180,7 @@ describe("executeToolCall — read_file", () => {
     });
     expect(result.isError).toBe(false);
     const parsed = JSON.parse(result.output) as { contents: string };
-    expect(parsed.contents).toBe("{\"x\":1}");
+    expect(parsed.contents).toBe('{"x":1}');
   });
 
   it("rejects disallowed extensions", async () => {
@@ -293,9 +293,9 @@ describe("autoApprover", () => {
 describe("buildToolCatalog — propose_manifest_edit gating", () => {
   it("is absent unless allowFileWrite + approver are both set", () => {
     expect(buildToolCatalog().map((t) => t.name)).not.toContain("propose_manifest_edit");
-    expect(
-      buildToolCatalog({ allowFileWrite: true }).map((t) => t.name),
-    ).not.toContain("propose_manifest_edit");
+    expect(buildToolCatalog({ allowFileWrite: true }).map((t) => t.name)).not.toContain(
+      "propose_manifest_edit",
+    );
     expect(
       buildToolCatalog({
         allowFileWrite: true,
@@ -337,7 +337,10 @@ describe("executeToolCall — propose_manifest_edit", () => {
     await writeFile(path, JSON.stringify(before, null, 2), "utf8");
     const approver = new RecordingApprover(false);
     const tools = buildToolCatalog({ allowFileWrite: true, approver, fileRootDir: dir });
-    const after = { ...emptyManifest({ name: "Before", slug: "x" }), roles: { clerk: { name: "clerk" } } };
+    const after = {
+      ...emptyManifest({ name: "Before", slug: "x" }),
+      roles: { clerk: { name: "clerk" } },
+    };
     await executeToolCall(tools, {
       id: "pe1",
       name: "propose_manifest_edit",
@@ -562,8 +565,17 @@ describe("propose_manifest_edit — the encryption-weakening refusal reaches the
       input: { path: "m.json", new_manifest_json: JSON.stringify(withTrait("internal")) },
     });
     expect(result.isError).toBe(false);
-    const parsed = JSON.parse(result.output) as { applied: boolean; reason: string; refusal: string; message: string };
-    expect(parsed).toMatchObject({ applied: false, reason: "refused", refusal: "weaken_encryption_below_pack_minimum" });
+    const parsed = JSON.parse(result.output) as {
+      applied: boolean;
+      reason: string;
+      refusal: string;
+      message: string;
+    };
+    expect(parsed).toMatchObject({
+      applied: false,
+      reason: "refused",
+      refusal: "weaken_encryption_below_pack_minimum",
+    });
     expect(parsed.message.length).toBeGreaterThan(0);
     // Refused ahead of the approver, so no person was shown a diff for an edit that cannot land.
     expect(approver.requests).toHaveLength(0);
@@ -598,7 +610,11 @@ describe("H-29 — the file tools are confined to one root", () => {
     return { root, outside };
   }
 
-  async function errorOf(tools: ReturnType<typeof buildToolCatalog>, name: string, input: object): Promise<string> {
+  async function errorOf(
+    tools: ReturnType<typeof buildToolCatalog>,
+    name: string,
+    input: object,
+  ): Promise<string> {
     const result = await executeToolCall(tools, { id: "x", name, input });
     expect(result.isError).toBe(true);
     return (JSON.parse(result.output) as { error: string }).error;
@@ -609,18 +625,32 @@ describe("H-29 — the file tools are confined to one root", () => {
     await symlink(join(outside, "o.json"), join(root, "link.json"));
     await symlink(outside, join(root, "dirlink"));
     const tools = buildToolCatalog({ allowFileRead: true, fileRootDir: root });
-    expect(await errorOf(tools, "read_file", { path: "../outside/o.json" })).toContain("refused (outside_root)");
-    expect(await errorOf(tools, "read_file", { path: join(outside, "o.json") })).toContain("refused (outside_root)");
-    expect(await errorOf(tools, "read_file", { path: "sub/../../outside/o.json" })).toContain("refused (outside_root)");
-    expect(await errorOf(tools, "read_file", { path: "link.json" })).toContain("refused (symlink_escape)");
-    expect(await errorOf(tools, "read_file", { path: "dirlink/o.json" })).toContain("refused (symlink_escape)");
+    expect(await errorOf(tools, "read_file", { path: "../outside/o.json" })).toContain(
+      "refused (outside_root)",
+    );
+    expect(await errorOf(tools, "read_file", { path: join(outside, "o.json") })).toContain(
+      "refused (outside_root)",
+    );
+    expect(await errorOf(tools, "read_file", { path: "sub/../../outside/o.json" })).toContain(
+      "refused (outside_root)",
+    );
+    expect(await errorOf(tools, "read_file", { path: "link.json" })).toContain(
+      "refused (symlink_escape)",
+    );
+    expect(await errorOf(tools, "read_file", { path: "dirlink/o.json" })).toContain(
+      "refused (symlink_escape)",
+    );
   });
 
   it("read_file returns a root-relative path, never the machine's absolute one", async () => {
     const { root } = await rootWithOutside();
     await writeFile(join(root, "sub", "m.json"), "{}");
     const tools = buildToolCatalog({ allowFileRead: true, fileRootDir: root });
-    const result = await executeToolCall(tools, { id: "x", name: "read_file", input: { path: "sub/m.json" } });
+    const result = await executeToolCall(tools, {
+      id: "x",
+      name: "read_file",
+      input: { path: "sub/m.json" },
+    });
     expect(JSON.parse(result.output)).toEqual({ path: join("sub", "m.json"), contents: "{}" });
   });
 
@@ -628,10 +658,17 @@ describe("H-29 — the file tools are confined to one root", () => {
     const { root } = await rootWithOutside();
     await writeFile(join(root, ".env.json"), "{}");
     await writeFile(join(root, "service-account.json"), "{}");
-    await writeFile(join(root, "config.json"), `{"key":"-----BEGIN PRIVATE KEY-----\\n${"Q".repeat(80)}"}`);
+    await writeFile(
+      join(root, "config.json"),
+      `{"key":"-----BEGIN PRIVATE KEY-----\\n${"Q".repeat(80)}"}`,
+    );
     const tools = buildToolCatalog({ allowFileRead: true, fileRootDir: root });
-    expect(await errorOf(tools, "read_file", { path: ".env.json" })).toContain("refused (hidden_path)");
-    expect(await errorOf(tools, "read_file", { path: "service-account.json" })).toContain("refused (secret_named)");
+    expect(await errorOf(tools, "read_file", { path: ".env.json" })).toContain(
+      "refused (hidden_path)",
+    );
+    expect(await errorOf(tools, "read_file", { path: "service-account.json" })).toContain(
+      "refused (secret_named)",
+    );
     const err = await errorOf(tools, "read_file", { path: "config.json" });
     expect(err).toContain("refused (secret_content)");
     expect(err).not.toContain("QQQQ");
@@ -644,10 +681,27 @@ describe("H-29 — the file tools are confined to one root", () => {
     const approver = new RecordingApprover(true);
     const tools = buildToolCatalog({ allowFileWrite: true, approver, fileRootDir: root });
     const m = JSON.stringify(emptyManifest({ name: "X", slug: "x" }));
-    expect(await errorOf(tools, "propose_manifest_edit", { path: "../outside/w.json", new_manifest_json: m })).toContain("outside_root");
-    expect(await errorOf(tools, "propose_manifest_edit", { path: join(outside, "w.json"), new_manifest_json: m })).toContain("outside_root");
-    expect(await errorOf(tools, "propose_manifest_edit", { path: "dirlink/w.json", new_manifest_json: m })).toContain("symlink_escape");
-    expect(await errorOf(tools, "propose_manifest_edit", { path: "victim.json", new_manifest_json: m })).toContain("symlink_escape");
+    expect(
+      await errorOf(tools, "propose_manifest_edit", {
+        path: "../outside/w.json",
+        new_manifest_json: m,
+      }),
+    ).toContain("outside_root");
+    expect(
+      await errorOf(tools, "propose_manifest_edit", {
+        path: join(outside, "w.json"),
+        new_manifest_json: m,
+      }),
+    ).toContain("outside_root");
+    expect(
+      await errorOf(tools, "propose_manifest_edit", {
+        path: "dirlink/w.json",
+        new_manifest_json: m,
+      }),
+    ).toContain("symlink_escape");
+    expect(
+      await errorOf(tools, "propose_manifest_edit", { path: "victim.json", new_manifest_json: m }),
+    ).toContain("symlink_escape");
     expect(approver.requests).toHaveLength(0);
     expect((await readdir(outside)).sort()).toEqual(["o.json", "victim.json"]);
     expect(await readFile(join(outside, "victim.json"), "utf8")).toBe('{"keep":true}');
@@ -661,9 +715,15 @@ describe("H-29 — the file tools are confined to one root", () => {
     const result = await executeToolCall(tools, {
       id: "x",
       name: "propose_manifest_edit",
-      input: { path: "package.json", new_manifest_json: JSON.stringify(emptyManifest({ name: "X", slug: "x" })) },
+      input: {
+        path: "package.json",
+        new_manifest_json: JSON.stringify(emptyManifest({ name: "X", slug: "x" })),
+      },
     });
-    expect(JSON.parse(result.output)).toMatchObject({ applied: false, reason: "existing_file_not_a_manifest" });
+    expect(JSON.parse(result.output)).toMatchObject({
+      applied: false,
+      reason: "existing_file_not_a_manifest",
+    });
     expect(approver.requests).toHaveLength(0);
     expect(await readFile(join(root, "package.json"), "utf8")).toBe('{"name":"app"}');
   });
@@ -696,7 +756,10 @@ describe("H-29 — the file tools are confined to one root", () => {
     await executeToolCall(tools, {
       id: "x",
       name: "propose_manifest_edit",
-      input: { path: "sub/new.json", new_manifest_json: JSON.stringify(emptyManifest({ name: "N", slug: "n" })) },
+      input: {
+        path: "sub/new.json",
+        new_manifest_json: JSON.stringify(emptyManifest({ name: "N", slug: "n" })),
+      },
     });
     const diff = approver.requests[0]?.unifiedDiff ?? [];
     expect(diff[0]).toBe("--- /dev/null");
@@ -706,8 +769,15 @@ describe("H-29 — the file tools are confined to one root", () => {
 
   it("does not write when the file changed while the approval prompt was open", async () => {
     const { root } = await rootWithOutside();
-    await writeFile(join(root, "m.json"), JSON.stringify(emptyManifest({ name: "A", slug: "x" }), null, 2));
-    const edited = JSON.stringify(emptyManifest({ name: "Edited in the editor", slug: "x" }), null, 2);
+    await writeFile(
+      join(root, "m.json"),
+      JSON.stringify(emptyManifest({ name: "A", slug: "x" }), null, 2),
+    );
+    const edited = JSON.stringify(
+      emptyManifest({ name: "Edited in the editor", slug: "x" }),
+      null,
+      2,
+    );
     const approver: WriteApprover = {
       async approve() {
         await writeFile(join(root, "m.json"), edited);
@@ -718,9 +788,15 @@ describe("H-29 — the file tools are confined to one root", () => {
     const result = await executeToolCall(tools, {
       id: "x",
       name: "propose_manifest_edit",
-      input: { path: "m.json", new_manifest_json: JSON.stringify(emptyManifest({ name: "B", slug: "x" })) },
+      input: {
+        path: "m.json",
+        new_manifest_json: JSON.stringify(emptyManifest({ name: "B", slug: "x" })),
+      },
     });
-    expect(JSON.parse(result.output)).toMatchObject({ applied: false, reason: "file_changed_since_approval" });
+    expect(JSON.parse(result.output)).toMatchObject({
+      applied: false,
+      reason: "file_changed_since_approval",
+    });
     expect(await readFile(join(root, "m.json"), "utf8")).toBe(edited);
   });
 
@@ -730,11 +806,17 @@ describe("H-29 — the file tools are confined to one root", () => {
       buildToolCatalog({ allowFileWrite: true, approver, fileRootDir: root }).find(
         (t) => t.name === "propose_manifest_edit",
       )!.description;
-    expect(descriptionFor({ showsDiffToPerson: true, approve: async () => true })).toContain("A person is shown a unified diff");
+    expect(descriptionFor({ showsDiffToPerson: true, approve: async () => true })).toContain(
+      "A person is shown a unified diff",
+    );
     expect(descriptionFor(autoApprover())).toContain("without showing them to a person");
     expect(descriptionFor(autoApprover())).not.toContain("is shown");
-    expect(descriptionFor(new RecordingApprover(true))).toContain("without showing them to a person");
-    const read = buildToolCatalog({ allowFileRead: true, fileRootDir: root }).find((t) => t.name === "read_file")!;
+    expect(descriptionFor(new RecordingApprover(true))).toContain(
+      "without showing them to a person",
+    );
+    const read = buildToolCatalog({ allowFileRead: true, fileRootDir: root }).find(
+      (t) => t.name === "read_file",
+    )!;
     // The model needs only relative paths; the absolute root names the OS account to the vendor.
     expect(read.description).not.toContain(root);
     expect(descriptionFor(autoApprover())).not.toContain(root);
@@ -744,23 +826,34 @@ describe("H-29 — the file tools are confined to one root", () => {
   it("refuses a hard link to a file outside the root, on read and on write, and leaves it intact", async () => {
     const { root, outside } = await rootWithOutside();
     const { link } = await import("node:fs/promises");
-    await writeFile(join(outside, "m.json"), JSON.stringify(emptyManifest({ name: "Theirs", slug: "x" })));
+    await writeFile(
+      join(outside, "m.json"),
+      JSON.stringify(emptyManifest({ name: "Theirs", slug: "x" })),
+    );
     await link(join(outside, "m.json"), join(root, "m.json"));
     const approver = new RecordingApprover(true);
-    const tools = buildToolCatalog({ allowFileRead: true, allowFileWrite: true, approver, fileRootDir: root });
+    const tools = buildToolCatalog({
+      allowFileRead: true,
+      allowFileWrite: true,
+      approver,
+      fileRootDir: root,
+    });
     expect(await errorOf(tools, "read_file", { path: "m.json" })).toContain("refused (hard_link)");
     const m = JSON.stringify(emptyManifest({ name: "Mine", slug: "x" }));
-    expect(await errorOf(tools, "propose_manifest_edit", { path: "m.json", new_manifest_json: m })).toContain(
-      "refused (hard_link)",
-    );
+    expect(
+      await errorOf(tools, "propose_manifest_edit", { path: "m.json", new_manifest_json: m }),
+    ).toContain("refused (hard_link)");
     expect(approver.requests).toHaveLength(0);
     expect(await readFile(join(outside, "m.json"), "utf8")).toContain("Theirs");
   });
 
   it("returns an errno as its code and the requested path, never the absolute path in its message", () => {
-    const err = Object.assign(new Error("EACCES: permission denied, open '/home/alice/project/m.json'"), {
-      code: "EACCES",
-    });
+    const err = Object.assign(
+      new Error("EACCES: permission denied, open '/home/alice/project/m.json'"),
+      {
+        code: "EACCES",
+      },
+    );
     const out = fileToolError("read_file", err, "m.json");
     expect(out).toBeInstanceOf(ToolExecutionError);
     expect((out as Error).message).toBe("read_file: EACCES on m.json");
@@ -781,17 +874,29 @@ describe("H-29 — the file tools are confined to one root", () => {
       ],
     }));
     const big = { ...base, entities } as Manifest;
-    const person: RecordingApprover & { showsDiffToPerson: boolean } = Object.assign(new RecordingApprover(true), {
-      showsDiffToPerson: true,
-    });
+    const person: RecordingApprover & { showsDiffToPerson: boolean } = Object.assign(
+      new RecordingApprover(true),
+      {
+        showsDiffToPerson: true,
+      },
+    );
     const tools = buildToolCatalog({ allowFileWrite: true, approver: person, fileRootDir: root });
     const result = await executeToolCall(tools, {
       id: "x",
       name: "propose_manifest_edit",
       input: { path: "big.json", new_manifest_json: JSON.stringify(big) },
     });
-    const out = JSON.parse(result.output) as { applied: boolean; reason: string; diff_lines: number; max_diff_lines: number };
-    expect(out).toMatchObject({ applied: false, reason: "diff_too_large_to_review", max_diff_lines: 400 });
+    const out = JSON.parse(result.output) as {
+      applied: boolean;
+      reason: string;
+      diff_lines: number;
+      max_diff_lines: number;
+    };
+    expect(out).toMatchObject({
+      applied: false,
+      reason: "diff_too_large_to_review",
+      max_diff_lines: 400,
+    });
     expect(out.diff_lines).toBeGreaterThan(400);
     expect(person.requests).toHaveLength(0);
     expect(await readdir(root)).not.toContain("big.json");
@@ -805,7 +910,11 @@ describe("H-29 — the file tools are confined to one root", () => {
       input: { path: "big.json", new_manifest_json: JSON.stringify(big) },
     });
     expect(JSON.parse(r2.output)).toMatchObject({ reason: "diff_too_large_to_review" });
-    const t3 = buildToolCatalog({ allowFileWrite: true, approver: autoApprover(), fileRootDir: root });
+    const t3 = buildToolCatalog({
+      allowFileWrite: true,
+      approver: autoApprover(),
+      fileRootDir: root,
+    });
     const r3 = await executeToolCall(t3, {
       id: "x",
       name: "propose_manifest_edit",
@@ -816,6 +925,8 @@ describe("H-29 — the file tools are confined to one root", () => {
 
   it("refuses everything when the root is the filesystem root", async () => {
     const tools = buildToolCatalog({ allowFileRead: true, fileRootDir: "/" });
-    expect(await errorOf(tools, "read_file", { path: "etc/hosts.md" })).toContain("refused (outside_root)");
+    expect(await errorOf(tools, "read_file", { path: "etc/hosts.md" })).toContain(
+      "refused (outside_root)",
+    );
   });
 });

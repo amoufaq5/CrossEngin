@@ -157,7 +157,7 @@ describe("estimateTokensFromScript", () => {
   });
 
   it("never answers below the Latin-only reading for the same length", () => {
-    for (const text of ["hello world", "你好", "🙂🙂", "Привет мир", "{\"a\":1}"]) {
+    for (const text of ["hello world", "你好", "🙂🙂", "Привет мир", '{"a":1}']) {
       expect(estimateTokensFromScript([text])).toBeGreaterThanOrEqual(naiveTokens(text));
     }
   });

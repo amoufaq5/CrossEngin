@@ -13,7 +13,14 @@ export interface SettingsDefaultPlan {
   readonly baseDateField: string | null;
 }
 
-const BASE_DATE_PREFERENCE = ["issue_date", "invoice_date", "bill_date", "order_date", "entry_date", "date"];
+const BASE_DATE_PREFERENCE = [
+  "issue_date",
+  "invoice_date",
+  "bill_date",
+  "order_date",
+  "entry_date",
+  "date",
+];
 
 export function settingsDefaultPlan(entity: Entity): SettingsDefaultPlan {
   const names = new Set(entity.fields.map((f) => f.name));

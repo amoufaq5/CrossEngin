@@ -38,9 +38,10 @@ export class WorkflowInstanceIdResolver {
     const cached = this.cache.get(instanceId);
     if (cached !== undefined) return cached;
     const result = await readInWorkflowTenant(this.conn, this.ambient, (db) =>
-      db.query<{ id: string }>(`SELECT id FROM ${SCHEMA}.workflow_instances WHERE instance_id = $1 LIMIT 1`, [
-        instanceId,
-      ]),
+      db.query<{ id: string }>(
+        `SELECT id FROM ${SCHEMA}.workflow_instances WHERE instance_id = $1 LIMIT 1`,
+        [instanceId],
+      ),
     );
     const row = result.rows[0];
     if (row === undefined) return null;
@@ -95,9 +96,10 @@ export class WorkflowDefinitionIdResolver {
     const cached = this.cache.get(definitionId);
     if (cached !== undefined) return cached;
     const result = await readInWorkflowTenant(this.conn, this.ambient, (db) =>
-      db.query<{ id: string }>(`SELECT id FROM ${SCHEMA}.workflow_definitions WHERE definition_id = $1 LIMIT 1`, [
-        definitionId,
-      ]),
+      db.query<{ id: string }>(
+        `SELECT id FROM ${SCHEMA}.workflow_definitions WHERE definition_id = $1 LIMIT 1`,
+        [definitionId],
+      ),
     );
     const row = result.rows[0];
     if (row === undefined) return null;

@@ -34,7 +34,9 @@ function bytesToUuid(bytes: Buffer): string {
  * no-op rather than a duplicate run.
  */
 export function deterministicRunId(name: string, namespace: string = RUN_ID_NAMESPACE): string {
-  const hash = createHash("sha1").update(Buffer.concat([uuidToBytes(namespace), Buffer.from(name, "utf8")])).digest();
+  const hash = createHash("sha1")
+    .update(Buffer.concat([uuidToBytes(namespace), Buffer.from(name, "utf8")]))
+    .digest();
   const bytes = Buffer.from(hash.subarray(0, 16));
   bytes[6] = (bytes[6]! & 0x0f) | 0x50; // version 5
   bytes[8] = (bytes[8]! & 0x3f) | 0x80; // RFC 4122 variant
@@ -80,7 +82,8 @@ export async function enqueueJobsForEvent(
   options: EnqueueJobsForEventOptions,
 ): Promise<readonly EnqueuedJobRun[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
 
   const planned = planJobRunsForEvent(options.event, options.jobs);
   return insertPlannedRuns(conn, schema, options.event.tenantId, options.now, planned);
@@ -109,7 +112,9 @@ async function insertPlannedRuns(
   planned: readonly PlannedJobRun[],
 ): Promise<readonly EnqueuedJobRun[]> {
   if (planned.length === 0) return [];
-  return withTenantContext(conn, tenantId, async (tx) => insertPlannedRunsWithin(tx, schema, tenantId, now, planned));
+  return withTenantContext(conn, tenantId, async (tx) =>
+    insertPlannedRunsWithin(tx, schema, tenantId, now, planned),
+  );
 }
 
 /** The statements themselves, inside a caller's tenant-scoped transaction. */
@@ -168,7 +173,8 @@ export async function enqueueUserInvokedJob(
   options: EnqueueUserInvokedJobOptions,
 ): Promise<readonly EnqueuedJobRun[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const planned = planUserInvokedJobRuns(options.invocation, options.jobs);
   return insertPlannedRuns(conn, schema, options.invocation.tenantId, options.now, planned);
 }
@@ -200,7 +206,8 @@ export async function enqueueScheduledJobs(
   options: EnqueueScheduledJobsOptions,
 ): Promise<readonly EnqueuedJobRun[]> {
   const schema = options.schema ?? DEFAULT_SCHEMA;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
 
   const byId = new Map(options.jobs.map((j) => [j.id, j]));
   const due = scheduledJobsDue(options.jobs, { now: options.now });
@@ -236,7 +243,15 @@ async function insertDueScheduledRuns(
                '{}'::jsonb, $6, $7, 1)
        ON CONFLICT (tenant_id, run_id) DO NOTHING
        RETURNING run_id`,
-      [options.tenantId, jobId, runId, JSON.stringify(trigger), dueAt, job.inputDataClass, job.outputDataClass],
+      [
+        options.tenantId,
+        jobId,
+        runId,
+        JSON.stringify(trigger),
+        dueAt,
+        job.inputDataClass,
+        job.outputDataClass,
+      ],
     );
     results.push({ jobId, runId, inserted: (result.rowCount ?? 0) > 0 });
   }

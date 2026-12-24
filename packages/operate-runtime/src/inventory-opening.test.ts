@@ -20,7 +20,11 @@ import { InMemoryEntityStore, type EntityRecord } from "./store.js";
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const manifest = buildErpCorePack();
 const NOW = "2026-06-15T12:00:00.000Z";
-const FINANCE = { inventoryAccountCode: "1200", openingBalanceEquityAccountCode: "3900", inventoryVarianceAccountCode: "5100" };
+const FINANCE = {
+  inventoryAccountCode: "1200",
+  openingBalanceEquityAccountCode: "3900",
+  inventoryVarianceAccountCode: "5100",
+};
 
 function principal(role: string): ResolvedPrincipal {
   return {
@@ -87,35 +91,50 @@ async function harness(finance: Record<string, string> = FINANCE) {
   const ok = async (opId: string, opts?: Opts): Promise<EntityRecord> => {
     const out = await call(opId, opts);
     if (out.kind !== "json" || out.status >= 300) {
-      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+      throw new Error(
+        `${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`,
+      );
     }
     return out.body as EntityRecord;
   };
   const refused = async (opId: string, opts?: Opts): Promise<{ status: number; error: string }> => {
     const out = await call(opId, opts);
-    if (out.kind !== "json" || out.status < 400) throw new Error(`${opId} was not refused: ${JSON.stringify(out)}`);
+    if (out.kind !== "json" || out.status < 400)
+      throw new Error(`${opId} was not refused: ${JSON.stringify(out)}`);
     return { status: out.status, error: String((out.body as Record<string, unknown>)["error"]) };
   };
   const accountId = async (code: string): Promise<string> =>
-    String((await store.list(TENANT, "LedgerAccount")).find((a) => a["account_code"] === code)?.["id"]);
+    String(
+      (await store.list(TENANT, "LedgerAccount")).find((a) => a["account_code"] === code)?.["id"],
+    );
   /** Net debit − credit on one account, in thousandths. */
   const balance = async (code: string): Promise<number> => {
     const id = await accountId(code);
     let net = 0;
     for (const l of await store.list(TENANT, "JournalLine")) {
-      if (l["ledger_account_id"] === id) net += Math.round(Number(l["debit"]) * 1000) - Math.round(Number(l["credit"]) * 1000);
+      if (l["ledger_account_id"] === id)
+        net += Math.round(Number(l["debit"]) * 1000) - Math.round(Number(l["credit"]) * 1000);
     }
     return net;
   };
   /** An item and warehouse, with `typed` units of stock written straight to the level: no movement, no value. */
   const preexisting = async (typed: string, std: string | null = "10.0000") => {
     const item = await ok("item.create", {
-      body: { sku: "SKU-1", name: "Widget", item_type: "stock", ...(std === null ? {} : { standard_cost: std }) },
+      body: {
+        sku: "SKU-1",
+        name: "Widget",
+        item_type: "stock",
+        ...(std === null ? {} : { standard_cost: std }),
+      },
     });
     const wh = await ok("warehouse.create", { body: { code: "WH1", name: "Main" } });
     const itemId = String(item["id"]);
     const warehouseId = String(wh["id"]);
-    await store.create(TENANT, "StockLevel", { item_id: itemId, warehouse_id: warehouseId, quantity_on_hand: typed });
+    await store.create(TENANT, "StockLevel", {
+      item_id: itemId,
+      warehouse_id: warehouseId,
+      quantity_on_hand: typed,
+    });
     return { itemId, warehouseId };
   };
   return { store, call, ok, refused, balance, preexisting };
@@ -123,10 +142,16 @@ async function harness(finance: Record<string, string> = FINANCE) {
 
 describe("openingStockQuantity", () => {
   it("is what is on hand less what the movements explain", () => {
-    expect(openingStockQuantity(70_000n, [{ movement_type: "issue", quantity: "30" }])).toBe(100_000n);
-    expect(openingStockQuantity(150_000n, [{ movement_type: "receipt", quantity: "50" }])).toBe(100_000n);
+    expect(openingStockQuantity(70_000n, [{ movement_type: "issue", quantity: "30" }])).toBe(
+      100_000n,
+    );
+    expect(openingStockQuantity(150_000n, [{ movement_type: "receipt", quantity: "50" }])).toBe(
+      100_000n,
+    );
     expect(openingStockQuantity(40_000n, [{ movement_type: "receipt", quantity: "40" }])).toBe(0n);
-    expect(openingStockQuantity(5_000n, [{ movement_type: "adjustment", quantity: "-2" }])).toBe(7_000n);
+    expect(openingStockQuantity(5_000n, [{ movement_type: "adjustment", quantity: "-2" }])).toBe(
+      7_000n,
+    );
   });
 
   it("values at the currency's minor unit", () => {
@@ -146,10 +171,18 @@ describe("an opening stock value through the gateway", () => {
     const { itemId, warehouseId } = await h.preexisting("100");
     // Thirty shipped since the upgrade: a direct movement posts its own value.
     await h.ok("stockMovement.create", {
-      body: { item_id: itemId, warehouse_id: warehouseId, movement_type: "issue", quantity: "30", occurred_at: NOW },
+      body: {
+        item_id: itemId,
+        warehouse_id: warehouseId,
+        movement_type: "issue",
+        quantity: "30",
+        occurred_at: NOW,
+      },
     });
     expect(await h.balance("1200")).toBe(-300_000);
-    const created = await h.ok("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } });
+    const created = await h.ok("inventoryOpeningBalance.create", {
+      body: { item_id: itemId, warehouse_id: warehouseId },
+    });
     const stored = await h.store.get(TENANT, "InventoryOpeningBalance", String(created["id"]));
     expect(stored).toMatchObject({
       opening_quantity: "100.000",
@@ -171,9 +204,15 @@ describe("an opening stock value through the gateway", () => {
   it("is refused by name the second time, writing nothing", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
-    await h.ok("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } });
+    await h.ok("inventoryOpeningBalance.create", {
+      body: { item_id: itemId, warehouse_id: warehouseId },
+    });
     const entries = (await h.store.list(TENANT, "JournalEntry")).length;
-    expect(await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).toEqual({
+    expect(
+      await h.refused("inventoryOpeningBalance.create", {
+        body: { item_id: itemId, warehouse_id: warehouseId },
+      }),
+    ).toEqual({
       status: 409,
       error: "inventory_opening_balance_exists",
     });
@@ -185,7 +224,11 @@ describe("an opening stock value through the gateway", () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
     const outs = await Promise.all(
-      [0, 1].map(() => h.call("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })),
+      [0, 1].map(() =>
+        h.call("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        }),
+      ),
     );
     const statuses = outs.map((o) => (o.kind === "json" ? o.status : 0)).sort();
     expect(statuses).toEqual([201, 409]);
@@ -197,7 +240,11 @@ describe("an opening stock value through the gateway", () => {
   it("is refused when the equity account setting is unset", async () => {
     const h = await harness({ inventoryAccountCode: "1200" });
     const { itemId, warehouseId } = await h.preexisting("5");
-    expect(await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).toEqual({
+    expect(
+      await h.refused("inventoryOpeningBalance.create", {
+        body: { item_id: itemId, warehouse_id: warehouseId },
+      }),
+    ).toEqual({
       status: 422,
       error: "inventory_opening_account_unset",
     });
@@ -208,48 +255,80 @@ describe("an opening stock value through the gateway", () => {
   it("is refused when the equity code names no account", async () => {
     const h = await harness({ ...FINANCE, openingBalanceEquityAccountCode: "3999" });
     const { itemId, warehouseId } = await h.preexisting("5");
-    expect((await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).error).toBe(
-      "inventory_opening_account_unresolved",
-    );
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        })
+      ).error,
+    ).toBe("inventory_opening_account_unresolved");
   });
 
   it("is refused when the item has no standard cost", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5", null);
-    expect((await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).error).toBe(
-      "inventory_opening_standard_cost_unset",
-    );
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        })
+      ).error,
+    ).toBe("inventory_opening_standard_cost_unset");
   });
 
   it("is refused when the period is locked", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
-    await h.store.create(TENANT, "FiscalPeriod", { start_date: "2026-06-01", end_date: "2026-06-30", status: "closed" });
-    expect((await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).error).toBe(
-      "period_locked",
-    );
+    await h.store.create(TENANT, "FiscalPeriod", {
+      start_date: "2026-06-01",
+      end_date: "2026-06-30",
+      status: "closed",
+    });
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        })
+      ).error,
+    ).toBe("period_locked");
     expect(await h.store.list(TENANT, "InventoryOpeningBalance")).toEqual([]);
   });
 
   it("is refused when the movement ledger explains everything on hand", async () => {
     const h = await harness();
-    const item = await h.ok("item.create", { body: { sku: "S2", name: "W2", item_type: "stock", standard_cost: "2.0000" } });
+    const item = await h.ok("item.create", {
+      body: { sku: "S2", name: "W2", item_type: "stock", standard_cost: "2.0000" },
+    });
     const wh = await h.ok("warehouse.create", { body: { code: "W2", name: "Two" } });
     await h.ok("stockMovement.create", {
-      body: { item_id: item["id"], warehouse_id: wh["id"], movement_type: "receipt", quantity: "4", occurred_at: NOW },
+      body: {
+        item_id: item["id"],
+        warehouse_id: wh["id"],
+        movement_type: "receipt",
+        quantity: "4",
+        occurred_at: NOW,
+      },
     });
-    expect((await h.refused("inventoryOpeningBalance.create", { body: { item_id: item["id"], warehouse_id: wh["id"] } })).error).toBe(
-      "inventory_opening_nothing_to_value",
-    );
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: item["id"], warehouse_id: wh["id"] },
+        })
+      ).error,
+    ).toBe("inventory_opening_nothing_to_value");
   });
 
   it("is refused once the item's standard cost has been revalued", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
     await h.ok("item.update", { params: { id: itemId }, body: { standard_cost: "12.0000" } });
-    expect((await h.refused("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } })).error).toBe(
-      "inventory_opening_item_revalued",
-    );
+    expect(
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        })
+      ).error,
+    ).toBe("inventory_opening_item_revalued");
   });
 
   it("posts a revalued item's opening stock at the standard cost it carried before its first revaluation (ADR-0599)", async () => {
@@ -259,10 +338,18 @@ describe("an opening stock value through the gateway", () => {
     await h.ok("item.update", { params: { id: itemId }, body: { standard_cost: "12.0000" } });
     expect(await h.balance("1200")).toBe(10_000);
     const created = await h.ok("inventoryOpeningBalance.create", {
-      body: { item_id: itemId, warehouse_id: warehouseId, pre_revaluation_standard_cost: "10.0000" },
+      body: {
+        item_id: itemId,
+        warehouse_id: warehouseId,
+        pre_revaluation_standard_cost: "10.0000",
+      },
     });
     const stored = await h.store.get(TENANT, "InventoryOpeningBalance", String(created["id"]));
-    expect(stored).toMatchObject({ opening_quantity: "5.000", standard_cost: "10.0000", opening_value: "50.000" });
+    expect(stored).toMatchObject({
+      opening_quantity: "5.000",
+      standard_cost: "10.0000",
+      opening_value: "50.000",
+    });
     const entry = await h.store.get(TENANT, "JournalEntry", String(stored?.["journal_entry_id"]));
     expect(String(entry?.["memo"])).toMatch(/before the first revaluation/);
     // Five on hand at today's standard: the opening value and the revaluation, each counted once.
@@ -274,7 +361,11 @@ describe("an opening stock value through the gateway", () => {
     const { itemId, warehouseId } = await h.preexisting("5");
     expect(
       await h.refused("inventoryOpeningBalance.create", {
-        body: { item_id: itemId, warehouse_id: warehouseId, pre_revaluation_standard_cost: "9.0000" },
+        body: {
+          item_id: itemId,
+          warehouse_id: warehouseId,
+          pre_revaluation_standard_cost: "9.0000",
+        },
       }),
     ).toEqual({ status: 422, error: "inventory_opening_cost_basis_not_applicable" });
     expect(await h.store.list(TENANT, "JournalEntry")).toEqual([]);
@@ -304,17 +395,25 @@ describe("an opening stock value through the gateway", () => {
   it("is fixed once written", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
-    const created = await h.ok("inventoryOpeningBalance.create", { body: { item_id: itemId, warehouse_id: warehouseId } });
+    const created = await h.ok("inventoryOpeningBalance.create", {
+      body: { item_id: itemId, warehouse_id: warehouseId },
+    });
     const id = String(created["id"]);
-    expect((await h.refused("inventoryOpeningBalance.delete", { params: { id } })).error).toBe("inventory_opening_balance_fixed");
+    expect((await h.refused("inventoryOpeningBalance.delete", { params: { id } })).error).toBe(
+      "inventory_opening_balance_fixed",
+    );
   });
 
   it("is posted by the administrator only", async () => {
     const h = await harness();
     const { itemId, warehouseId } = await h.preexisting("5");
     expect(
-      (await h.refused("inventoryOpeningBalance.create", { role: "inventory_manager", body: { item_id: itemId, warehouse_id: warehouseId } }))
-        .status,
+      (
+        await h.refused("inventoryOpeningBalance.create", {
+          role: "inventory_manager",
+          body: { item_id: itemId, warehouse_id: warehouseId },
+        })
+      ).status,
     ).toBe(403);
   });
 });
@@ -331,13 +430,24 @@ describe("a bank statement's stated balances", () => {
       closing_balance: "100.00",
       currency: "EUR",
     };
-    expect((await h.refused("bankStatementBalance.create", { body })).error).toBe("bank_statement_currency_mismatch");
+    expect((await h.refused("bankStatementBalance.create", { body })).error).toBe(
+      "bank_statement_currency_mismatch",
+    );
     expect(
-      (await h.refused("bankStatementBalance.create", { body: { ...body, currency: "USD", opening_date: "2026-06-20" } })).error,
+      (
+        await h.refused("bankStatementBalance.create", {
+          body: { ...body, currency: "USD", opening_date: "2026-06-20" },
+        })
+      ).error,
     ).toBe("bank_statement_dates_invalid");
     const stmt = await h.ok("bankStatementBalance.create", { body: { ...body, currency: "USD" } });
     expect(
-      (await h.refused("bankStatementBalance.update", { params: { id: String(stmt["id"]) }, body: { closing_balance: "90.00" } })).error,
+      (
+        await h.refused("bankStatementBalance.update", {
+          params: { id: String(stmt["id"]) },
+          body: { closing_balance: "90.00" },
+        })
+      ).error,
     ).toBe("bank_statement_fixed");
   });
 });

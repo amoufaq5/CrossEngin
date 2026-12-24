@@ -12,12 +12,21 @@ import {
   verifyPackReleaseSignature,
   type PackManifest,
 } from "@crossengin/marketplace";
-import { PackSubmissionBodySchema, PackSubmissionEngine, PackSubmissionError } from "@crossengin/marketplace-runtime";
+import {
+  PackSubmissionBodySchema,
+  PackSubmissionEngine,
+  PackSubmissionError,
+} from "@crossengin/marketplace-runtime";
 import { describe, expect, it } from "vitest";
 
 import { parseArgs, type ParsedCommand } from "./cli.js";
 import type { RunContext } from "./commands.js";
-import { PACK_SIGNING_KEY_VAR, resolvePackSigningKey, runPack, type PackSignOutput } from "./pack.js";
+import {
+  PACK_SIGNING_KEY_VAR,
+  resolvePackSigningKey,
+  runPack,
+  type PackSignOutput,
+} from "./pack.js";
 
 function parsed(...argv: string[]): ParsedCommand {
   const result = parseArgs(["node", "crossengin", ...argv]);
@@ -29,7 +38,13 @@ function run(env: NodeJS.ProcessEnv): { ctx: RunContext; out: () => string; err:
   const out: string[] = [];
   const err: string[] = [];
   return {
-    ctx: { io: { stdout: { write: (c: string) => out.push(c) }, stderr: { write: (c: string) => err.push(c) } }, env },
+    ctx: {
+      io: {
+        stdout: { write: (c: string) => out.push(c) },
+        stderr: { write: (c: string) => err.push(c) },
+      },
+      env,
+    },
     out: () => out.join(""),
     err: () => err.join(""),
   };
@@ -47,7 +62,11 @@ function manifest(): PackManifest {
   });
 }
 
-async function fixture(): Promise<{ manifestPath: string; bundlePath: string; bundleBytes: Buffer }> {
+async function fixture(): Promise<{
+  manifestPath: string;
+  bundlePath: string;
+  bundleBytes: Buffer;
+}> {
   const dir = await mkdtemp(join(tmpdir(), "pack-sign-"));
   const manifestPath = join(dir, "manifest.json");
   const bundlePath = join(dir, "bundle.tgz");
@@ -63,7 +82,18 @@ async function sign(env: NodeJS.ProcessEnv, ...extra: string[]) {
   const { manifestPath, bundlePath, bundleBytes } = await fixture();
   const r = run(env);
   const code = await runPack(
-    parsed("pack", "sign", manifestPath, "--version", "1.0.0", "--bundle", bundlePath, "--signed-at", SIGNED_AT, ...extra),
+    parsed(
+      "pack",
+      "sign",
+      manifestPath,
+      "--version",
+      "1.0.0",
+      "--bundle",
+      bundlePath,
+      "--signed-at",
+      SIGNED_AT,
+      ...extra,
+    ),
     r.ctx,
   );
   return { code, r, bundleBytes };
@@ -79,7 +109,11 @@ describe("resolvePackSigningKey", () => {
   it.each([
     ["absent", {}, "signing_key_absent"],
     ["empty", { [PACK_SIGNING_KEY_VAR]: "  " }, "signing_key_absent"],
-    ["the documented placeholder", { [PACK_SIGNING_KEY_VAR]: "REPLACE_WITH_A_SEED" }, "signing_key_placeholder"],
+    [
+      "the documented placeholder",
+      { [PACK_SIGNING_KEY_VAR]: "REPLACE_WITH_A_SEED" },
+      "signing_key_placeholder",
+    ],
     ["not 32 bytes", { [PACK_SIGNING_KEY_VAR]: "AAAA" }, "signing_key_malformed"],
     ["not base64", { [PACK_SIGNING_KEY_VAR]: "not base64 at all !!" }, "signing_key_malformed"],
   ] as const)("refuses a key that is %s, without echoing it", (_label, env, refusal) => {
@@ -87,7 +121,8 @@ describe("resolvePackSigningKey", () => {
     expect(key).toMatchObject({ ok: false, refusal });
     if (!key.ok) {
       const value = (env as Record<string, string>)[PACK_SIGNING_KEY_VAR];
-      if (value !== undefined && value.trim() !== "") expect(key.detail).not.toContain(value.trim());
+      if (value !== undefined && value.trim() !== "")
+        expect(key.detail).not.toContain(value.trim());
     }
   });
 });
@@ -106,7 +141,12 @@ describe("crossengin pack sign", () => {
       bundleSizeBytes: bundleBytes.length,
     });
     expect(out.submission.signature.release?.version).toBe("1.0.0");
-    expect(verifyPackReleaseSignature({ signature: out.submission.signature, publicKeyBase64: kp.publicKeyBase64 })).toBe(true);
+    expect(
+      verifyPackReleaseSignature({
+        signature: out.submission.signature,
+        publicKeyBase64: kp.publicKeyBase64,
+      }),
+    ).toBe(true);
     expect(out.publisher.publicKeyBase64).toBe(kp.publicKeyBase64);
     expect(r.out()).not.toContain(kp.privateKeyBase64);
     expect(r.err()).not.toContain(kp.privateKeyBase64);
@@ -115,7 +155,11 @@ describe("crossengin pack sign", () => {
 
   it("round-trips through submission: the printed fields plus the author's own make a draft", async () => {
     const kp = generateEd25519Keypair();
-    const { code, r } = await sign({ [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 }, "--format", "json");
+    const { code, r } = await sign(
+      { [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 },
+      "--format",
+      "json",
+    );
     expect(code).toBe(0);
     expect(r.err()).toBe("");
     const out = JSON.parse(r.out()) as PackSignOutput;
@@ -136,18 +180,31 @@ describe("crossengin pack sign", () => {
         .sort(),
     );
     const engine = new PackSubmissionEngine({
-      publishers: new PackPublisherRegistry([parsePackPublisherSpec(`com.acme:community:${out.publisher.publicKeyBase64}`)]),
+      publishers: new PackPublisherRegistry([
+        parsePackPublisherSpec(`com.acme:community:${out.publisher.publicKeyBase64}`),
+      ]),
     });
     if (!parsedBody.success) throw parsedBody.error;
     const draft = engine.submit(parsedBody.data);
-    expect(draft).toMatchObject({ status: "draft", version: "1.0.0", signature: out.submission.signature });
+    expect(draft).toMatchObject({
+      status: "draft",
+      version: "1.0.0",
+      signature: out.submission.signature,
+    });
     // ...and the stored row re-verifies (ADR-0459), so it can move on to review.
     expect(engine.verifyStored(draft).ok).toBe(true);
 
     // The signed release still refuses being filed under another version.
     let refusal: string | null = null;
     try {
-      engine.submit({ ...out.submission, version: "9.9.9", bundleSizeBytes: 1, manifest: manifest(), channel: "beta", changelog: "x" });
+      engine.submit({
+        ...out.submission,
+        version: "9.9.9",
+        bundleSizeBytes: 1,
+        manifest: manifest(),
+        channel: "beta",
+        changelog: "x",
+      });
     } catch (e) {
       refusal = e instanceof PackSubmissionError ? e.reason : String(e);
     }
@@ -160,34 +217,64 @@ describe("crossengin pack sign", () => {
     const r = run({ [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 });
     const digest = "b".repeat(64);
     const code = await runPack(
-      parsed("pack", "sign", manifestPath, "--version", "2.0.0", "--bundle-sha256", digest, "--format", "json"),
+      parsed(
+        "pack",
+        "sign",
+        manifestPath,
+        "--version",
+        "2.0.0",
+        "--bundle-sha256",
+        digest,
+        "--format",
+        "json",
+      ),
       r.ctx,
     );
     expect(code).toBe(0);
     const out = JSON.parse(r.out()) as PackSignOutput;
     expect(out.submission.bundleSizeBytes).toBeUndefined();
-    const registry = new PackPublisherRegistry([parsePackPublisherSpec(`com.acme:community:${kp.publicKeyBase64}`)]);
+    const registry = new PackPublisherRegistry([
+      parsePackPublisherSpec(`com.acme:community:${kp.publicKeyBase64}`),
+    ]);
     expect(
-      verifyPackPublisher({ manifest: manifest(), signature: out.submission.signature, registry, submitted: { version: "2.0.0", bundleSha256: digest } }).ok,
+      verifyPackPublisher({
+        manifest: manifest(),
+        signature: out.submission.signature,
+        registry,
+        submitted: { version: "2.0.0", bundleSha256: digest },
+      }).ok,
     ).toBe(true);
   });
 
-  it.each(["private-key", "signing-key", "pack-signing-key", "seed", "key", "secret", "PACK_SIGNING_KEY"])(
-    "refuses --%s by name rather than ignoring it",
-    async (flag) => {
+  it.each([
+    "private-key",
+    "signing-key",
+    "pack-signing-key",
+    "seed",
+    "key",
+    "secret",
+    "PACK_SIGNING_KEY",
+  ])("refuses --%s by name rather than ignoring it", async (flag) => {
     const kp = generateEd25519Keypair();
-    const { code, r } = await sign({ [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 }, `--${flag}`, kp.privateKeyBase64);
+    const { code, r } = await sign(
+      { [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 },
+      `--${flag}`,
+      kp.privateKeyBase64,
+    );
     expect(code).toBe(2);
     expect(r.err()).toContain(`--${flag} is refused`);
     expect(r.err()).toContain(PACK_SIGNING_KEY_VAR);
     expect(r.err()).not.toContain(kp.privateKeyBase64);
     expect(r.out()).toBe("");
-    },
-  );
+  });
 
   it("refuses any flag it does not read rather than ignoring it, without echoing the value", async () => {
     const kp = generateEd25519Keypair();
-    const { code, r } = await sign({ [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 }, "--channel", "stable-value");
+    const { code, r } = await sign(
+      { [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 },
+      "--channel",
+      "stable-value",
+    );
     expect(code).toBe(2);
     expect(r.err()).toContain("unknown flag --channel");
     expect(r.err()).not.toContain("stable-value");
@@ -209,11 +296,34 @@ describe("crossengin pack sign", () => {
 
   it.each([
     ["no version", ["--bundle-sha256", "a".repeat(64)], "missing required --version"],
-    ["a non-semver version", ["--version", "latest", "--bundle-sha256", "a".repeat(64)], "not a semver"],
-    ["both bundle forms", ["--version", "1.0.0", "--bundle", "x", "--bundle-sha256", "a".repeat(64)], "exactly one of"],
+    [
+      "a non-semver version",
+      ["--version", "latest", "--bundle-sha256", "a".repeat(64)],
+      "not a semver",
+    ],
+    [
+      "both bundle forms",
+      ["--version", "1.0.0", "--bundle", "x", "--bundle-sha256", "a".repeat(64)],
+      "exactly one of",
+    ],
     ["neither bundle form", ["--version", "1.0.0"], "exactly one of"],
-    ["an uppercase digest", ["--version", "1.0.0", "--bundle-sha256", "A".repeat(64)], "64 lowercase hex"],
-    ["a signedAt with no offset", ["--version", "1.0.0", "--bundle-sha256", "a".repeat(64), "--signed-at", "2026-11-20T12:00:00"], "ISO-8601"],
+    [
+      "an uppercase digest",
+      ["--version", "1.0.0", "--bundle-sha256", "A".repeat(64)],
+      "64 lowercase hex",
+    ],
+    [
+      "a signedAt with no offset",
+      [
+        "--version",
+        "1.0.0",
+        "--bundle-sha256",
+        "a".repeat(64),
+        "--signed-at",
+        "2026-11-20T12:00:00",
+      ],
+      "ISO-8601",
+    ],
   ])("refuses %s", async (_label, args, message) => {
     const { manifestPath } = await fixture();
     const r = run({ [PACK_SIGNING_KEY_VAR]: generateEd25519Keypair().privateKeyBase64 });
@@ -226,7 +336,12 @@ describe("crossengin pack sign", () => {
     const path = join(dir, "bad.json");
     await writeFile(path, JSON.stringify({ ...manifest(), id: "NotAPackId" }));
     const r = run({ [PACK_SIGNING_KEY_VAR]: generateEd25519Keypair().privateKeyBase64 });
-    expect(await runPack(parsed("pack", "sign", path, "--version", "1.0.0", "--bundle-sha256", "a".repeat(64)), r.ctx)).toBe(1);
+    expect(
+      await runPack(
+        parsed("pack", "sign", path, "--version", "1.0.0", "--bundle-sha256", "a".repeat(64)),
+        r.ctx,
+      ),
+    ).toBe(1);
     expect(r.err()).toContain(path);
     expect(r.err()).toContain("id:");
   });
@@ -262,7 +377,19 @@ describe("crossengin pack verify", () => {
     const { manifestPath, bundlePath } = await fixture();
     const r = run({ [PACK_SIGNING_KEY_VAR]: kp.privateKeyBase64 });
     const code = await runPack(
-      parsed("pack", "sign", manifestPath, "--version", "1.0.0", "--bundle", bundlePath, "--signed-at", SIGNED_AT, "--format", "json"),
+      parsed(
+        "pack",
+        "sign",
+        manifestPath,
+        "--version",
+        "1.0.0",
+        "--bundle",
+        bundlePath,
+        "--signed-at",
+        SIGNED_AT,
+        "--format",
+        "json",
+      ),
       r.ctx,
     );
     expect(code).toBe(0);
@@ -270,7 +397,15 @@ describe("crossengin pack verify", () => {
     const dir = await mkdtemp(join(tmpdir(), "pack-verify-"));
     const releasePath = join(dir, "release.json");
     await writeFile(releasePath, JSON.stringify(out));
-    return { kp, manifestPath, bundlePath, releasePath, out, dir, spec: `com.acme:community:${kp.publicKeyBase64}` };
+    return {
+      kp,
+      manifestPath,
+      bundlePath,
+      releasePath,
+      out,
+      dir,
+      spec: `com.acme:community:${kp.publicKeyBase64}`,
+    };
   }
 
   async function verify(...argv: string[]) {
@@ -281,11 +416,25 @@ describe("crossengin pack verify", () => {
 
   it("exits 0 over the release it signed, naming the publisher and whether the bundle was hashed", async () => {
     const s = await signed();
-    const withBundle = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", s.spec, "--bundle", s.bundlePath);
+    const withBundle = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      s.spec,
+      "--bundle",
+      s.bundlePath,
+    );
     expect(withBundle.code).toBe(0);
     expect(withBundle.out).toContain("verified com.acme.loyalty@1.0.0");
     expect(withBundle.out).toContain("bundle bytes match");
-    const withoutBundle = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", s.spec);
+    const withoutBundle = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      s.spec,
+    );
     expect(withoutBundle.code).toBe(0);
     expect(withoutBundle.out).toContain("bundle bytes not checked");
   });
@@ -294,7 +443,9 @@ describe("crossengin pack verify", () => {
     const s = await signed();
     const bare = join(s.dir, "bare.json");
     await writeFile(bare, JSON.stringify(s.out.submission));
-    expect((await verify(s.manifestPath, "--release", bare, "--publisher-key", s.spec)).code).toBe(0);
+    expect((await verify(s.manifestPath, "--release", bare, "--publisher-key", s.spec)).code).toBe(
+      0,
+    );
   });
 
   async function tampered(edit: (sub: Record<string, unknown>) => void) {
@@ -307,18 +458,34 @@ describe("crossengin pack verify", () => {
   }
 
   it.each([
-    ["version", (sub: Record<string, unknown>): void => {
-      sub.version = "1.0.1";
-    }, "release_version_mismatch"],
-    ["bundle digest", (sub: Record<string, unknown>): void => {
-      sub.bundleSha256 = "c".repeat(64);
-    }, "release_bundle_mismatch"],
-    ["manifest digest", (sub: Record<string, unknown>): void => {
-      sub.manifestSha256 = "d".repeat(64);
-    }, "release_manifest_mismatch"],
-    ["pack id", (sub: Record<string, unknown>): void => {
-      sub.packId = "com.acme.other";
-    }, "release_pack_mismatch"],
+    [
+      "version",
+      (sub: Record<string, unknown>): void => {
+        sub.version = "1.0.1";
+      },
+      "release_version_mismatch",
+    ],
+    [
+      "bundle digest",
+      (sub: Record<string, unknown>): void => {
+        sub.bundleSha256 = "c".repeat(64);
+      },
+      "release_bundle_mismatch",
+    ],
+    [
+      "manifest digest",
+      (sub: Record<string, unknown>): void => {
+        sub.manifestSha256 = "d".repeat(64);
+      },
+      "release_manifest_mismatch",
+    ],
+    [
+      "pack id",
+      (sub: Record<string, unknown>): void => {
+        sub.packId = "com.acme.other";
+      },
+      "release_pack_mismatch",
+    ],
     [
       "the signed claim itself",
       (sub: Record<string, unknown>) => {
@@ -328,25 +495,39 @@ describe("crossengin pack verify", () => {
       },
       "signature_invalid",
     ],
-  ] as const)("refuses a release file whose %s was edited, exit 1 naming the refusal", async (_label, edit, refusal) => {
-    const t = await tampered(edit);
-    const r = await verify(t.manifestPath, "--release", t.path, "--publisher-key", t.spec);
-    expect(r.code).toBe(1);
-    expect(r.err).toContain(`refused ${refusal}`);
-  });
+  ] as const)(
+    "refuses a release file whose %s was edited, exit 1 naming the refusal",
+    async (_label, edit, refusal) => {
+      const t = await tampered(edit);
+      const r = await verify(t.manifestPath, "--release", t.path, "--publisher-key", t.spec);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain(`refused ${refusal}`);
+    },
+  );
 
   it("refuses a bundle file that is not the bundle signed", async () => {
     const s = await signed();
     const other = join(s.dir, "other.tgz");
     await writeFile(other, "different bytes");
-    const r = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", s.spec, "--bundle", other);
+    const r = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      s.spec,
+      "--bundle",
+      other,
+    );
     expect(r.code).toBe(1);
     expect(r.err).toContain("refused release_bundle_mismatch");
   });
 
   it("refuses an edited manifest file", async () => {
     const s = await signed();
-    await writeFile(s.manifestPath, JSON.stringify({ ...manifest(), description: "A different pack" }));
+    await writeFile(
+      s.manifestPath,
+      JSON.stringify({ ...manifest(), description: "A different pack" }),
+    );
     const r = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", s.spec);
     expect(r.code).toBe(1);
     expect(r.err).toContain("refused release_manifest_mismatch");
@@ -355,12 +536,30 @@ describe("crossengin pack verify", () => {
   it("refuses the wrong public key, and a namespace or author kind the key is not registered for", async () => {
     const s = await signed();
     const other = generateEd25519Keypair();
-    const wrongKey = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", `com.acme:community:${other.publicKeyBase64}`);
+    const wrongKey = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      `com.acme:community:${other.publicKeyBase64}`,
+    );
     expect(wrongKey.code).toBe(1);
     expect(wrongKey.err).toContain("refused publisher_unregistered");
-    const wrongNs = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", `org.other:community:${s.kp.publicKeyBase64}`);
+    const wrongNs = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      `org.other:community:${s.kp.publicKeyBase64}`,
+    );
     expect(wrongNs.err).toContain("refused pack_outside_publisher_namespace");
-    const wrongKind = await verify(s.manifestPath, "--release", s.releasePath, "--publisher-key", `com.acme:certified_partner:${s.kp.publicKeyBase64}`);
+    const wrongKind = await verify(
+      s.manifestPath,
+      "--release",
+      s.releasePath,
+      "--publisher-key",
+      `com.acme:certified_partner:${s.kp.publicKeyBase64}`,
+    );
     expect(wrongKind.err).toContain("refused author_kind_not_registered");
   });
 
@@ -368,7 +567,15 @@ describe("crossengin pack verify", () => {
     const t = await tampered((sub) => {
       sub.version = "2.0.0";
     });
-    const r = await verify(t.manifestPath, "--release", t.path, "--publisher-key", t.spec, "--format", "json");
+    const r = await verify(
+      t.manifestPath,
+      "--release",
+      t.path,
+      "--publisher-key",
+      t.spec,
+      "--format",
+      "json",
+    );
     expect(r.code).toBe(1);
     expect(JSON.parse(r.out)).toMatchObject({ ok: false, refusal: "release_version_mismatch" });
   });
@@ -380,7 +587,17 @@ describe("crossengin pack verify", () => {
     [["m.json", "--publisher-key", "com.acme:community:AAAA"]],
     [["m.json", "extra", "--release", "r.json", "--publisher-key", "x"]],
     [["m.json", "--release", "r.json", "--publisher-key", "not-a-spec"]],
-    [["m.json", "--release", "r.json", "--publisher-key", "com.acme:community:AAAA", "--seed", "x"]],
+    [
+      [
+        "m.json",
+        "--release",
+        "r.json",
+        "--publisher-key",
+        "com.acme:community:AAAA",
+        "--seed",
+        "x",
+      ],
+    ],
     [["m.json", "--release", "a", "--release", "b", "--publisher-key", "x"]],
   ])("exits 2 for an unusable command %j", async (argv) => {
     expect((await verify(...argv)).code).toBe(2);

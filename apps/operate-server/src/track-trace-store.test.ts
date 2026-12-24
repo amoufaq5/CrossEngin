@@ -8,7 +8,11 @@ import { PostgresTrackTraceStore, submissionRankSql } from "./track-trace-store.
 const T = "11111111-1111-4111-8111-111111111111";
 
 /** Records every statement and runs a transaction's callback on itself, so its body is observable. */
-function recorder(answer: (sql: string) => { rows: Record<string, unknown>[]; rowCount?: number } = () => ({ rows: [] })) {
+function recorder(
+  answer: (sql: string) => { rows: Record<string, unknown>[]; rowCount?: number } = () => ({
+    rows: [],
+  }),
+) {
   const calls: { sql: string; params: readonly unknown[] }[] = [];
   const conn: PgConnection = {
     query: (async (sql: string, params: readonly unknown[] = []) => {
@@ -17,7 +21,8 @@ function recorder(answer: (sql: string) => { rows: Record<string, unknown>[]; ro
       const r = answer(sql);
       return { rows: r.rows, rowCount: r.rowCount ?? r.rows.length };
     }) as PgConnection["query"],
-    transaction: (async <R,>(fn: (tx: PgConnection) => Promise<R>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <R>(fn: (tx: PgConnection) => Promise<R>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => {
       throw new Error("unused");
     }) as PgConnection["withAdvisoryLock"],
@@ -26,7 +31,8 @@ function recorder(answer: (sql: string) => { rows: Record<string, unknown>[]; ro
   return { conn, calls };
 }
 
-const store = (conn: PgConnection) => new PostgresTrackTraceStore(conn, { onUnreadable: () => undefined });
+const store = (conn: PgConnection) =>
+  new PostgresTrackTraceStore(conn, { onUnreadable: () => undefined });
 
 describe("PostgresTrackTraceStore", () => {
   it("sets the row's tenant context before every statement, the cross-tenant enumeration aside", async () => {
@@ -36,7 +42,9 @@ describe("PostgresTrackTraceStore", () => {
     expect(calls[1]!.sql).toContain("FROM meta.track_trace_connections WHERE tenant_id = $1");
     const before = calls.length;
     await store(conn).tenantIds();
-    expect(calls.slice(before).map((c) => c.sql)).toEqual(["SELECT id FROM meta.tenants ORDER BY id"]);
+    expect(calls.slice(before).map((c) => c.sql)).toEqual([
+      "SELECT id FROM meta.tenants ORDER BY id",
+    ]);
   });
 
   it("claims due rows with a fresh token and SKIP LOCKED, and records an outcome only under that token", async () => {
@@ -47,7 +55,13 @@ describe("PostgresTrackTraceStore", () => {
     expect(claim.sql).toContain("e.status = 'pending' AND e.next_attempt_at <= now()");
     expect(claim.sql).toContain("e.claimed_until IS NULL OR e.claimed_until < now()");
     expect(claim.params[1]).toMatch(/^[0-9a-f]{32}$/);
-    await store(conn).recordOutcome(T, "tte_x", "a".repeat(32), { status: "pending", attempts: 1, nextAttemptInMs: 60_000, authorityReference: null, messages: [] });
+    await store(conn).recordOutcome(T, "tte_x", "a".repeat(32), {
+      status: "pending",
+      attempts: 1,
+      nextAttemptInMs: 60_000,
+      authorityReference: null,
+      messages: [],
+    });
     const rec = calls.at(-1)!;
     expect(rec.sql).toContain("AND claim_token = $3");
     expect(rec.sql).toContain("claim_token = NULL, claimed_until = NULL");
@@ -64,18 +78,31 @@ describe("PostgresTrackTraceStore", () => {
     // An earlier pending event of the same authority that is not claimable holds this one back.
     expect(claim).toContain("NOT EXISTS");
     expect(claim).toContain("p.authority = e.authority AND p.status = 'pending'");
-    expect(claim).toContain(`(p.created_at, ${submissionRankSql("p")}, p.event_id) < (e.created_at, ${submissionRankSql("e")}, e.event_id)`);
-    expect(claim).toContain("p.next_attempt_at > now() OR (p.claimed_until IS NOT NULL AND p.claimed_until >= now())");
+    expect(claim).toContain(
+      `(p.created_at, ${submissionRankSql("p")}, p.event_id) < (e.created_at, ${submissionRankSql("e")}, e.event_id)`,
+    );
+    expect(claim).toContain(
+      "p.next_attempt_at > now() OR (p.claimed_until IS NOT NULL AND p.claimed_until >= now())",
+    );
     // And the rows come back in submission order, not heap order.
-    expect(claim).toContain(`SELECT * FROM claimed c ORDER BY c.created_at, ${submissionRankSql("c")}, c.event_id`);
+    expect(claim).toContain(
+      `SELECT * FROM claimed c ORDER BY c.created_at, ${submissionRankSql("c")}, c.event_id`,
+    );
     // An outcome is recorded under the same lock, so a claim never reads one half-written.
-    await store(conn).recordOutcome(T, "tte_x", "a".repeat(32), { status: "accepted", attempts: 1, nextAttemptInMs: 0, authorityReference: null, messages: [] });
+    await store(conn).recordOutcome(T, "tte_x", "a".repeat(32), {
+      status: "accepted",
+      attempts: 1,
+      nextAttemptInMs: 0,
+      authorityReference: null,
+      messages: [],
+    });
     expect(calls.at(-2)!.sql).toContain("pg_advisory_xact_lock");
   });
 
   it("spells the submission rank in SQL from the drain's own map", () => {
     const sql = submissionRankSql("e");
-    for (const [kind, rank] of Object.entries(TRACK_TRACE_SUBMISSION_RANK)) expect(sql).toContain(`WHEN '${kind}' THEN ${rank.toString()}`);
+    for (const [kind, rank] of Object.entries(TRACK_TRACE_SUBMISSION_RANK))
+      expect(sql).toContain(`WHEN '${kind}' THEN ${rank.toString()}`);
     expect(() => submissionRankSql("e; drop")).toThrow(/invalid alias/);
   });
 
@@ -128,6 +155,9 @@ describe("PostgresTrackTraceStore", () => {
 
   it("refuses a schema that is not an identifier", () => {
     const { conn } = recorder();
-    expect(() => new PostgresTrackTraceStore(conn, { schema: "meta; drop", onUnreadable: () => undefined })).toThrow(/invalid schema/);
+    expect(
+      () =>
+        new PostgresTrackTraceStore(conn, { schema: "meta; drop", onUnreadable: () => undefined }),
+    ).toThrow(/invalid schema/);
   });
 });

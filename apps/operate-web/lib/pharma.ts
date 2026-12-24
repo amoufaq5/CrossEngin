@@ -110,7 +110,9 @@ function renderTenThousandths(v: bigint): string {
  * Units on hand per batch, summed over its warehouses, from the stored per-batch balances
  * (ADR-0542) — the page reads them rather than re-deriving a balance from movements.
  */
-export function onHandByLot(balances: ReadonlyArray<Record<string, unknown>>): ReadonlyMap<string, bigint> {
+export function onHandByLot(
+  balances: ReadonlyArray<Record<string, unknown>>,
+): ReadonlyMap<string, bigint> {
   const out = new Map<string, bigint>();
   for (const b of balances) {
     const lot = b["pharma_lot_id"];
@@ -122,7 +124,9 @@ export function onHandByLot(balances: ReadonlyArray<Record<string, unknown>>): R
 }
 
 /** Each recall's batch ids, from its `RecallLot` links. */
-export function lotsByRecall(links: ReadonlyArray<Record<string, unknown>>): ReadonlyMap<string, readonly string[]> {
+export function lotsByRecall(
+  links: ReadonlyArray<Record<string, unknown>>,
+): ReadonlyMap<string, readonly string[]> {
   const out = new Map<string, string[]>();
   for (const l of links) {
     const recall = l["recall_id"];
@@ -151,9 +155,10 @@ export function expiryDashboard(
   today: string,
   onHand: ReadonlyMap<string, bigint> | null = null,
 ): { readonly rows: readonly ExpiryRow[]; readonly unreadable: number } {
-  const counts = new Map<ExpiryBucket, { lots: number; quarantine: number; released: number; units: bigint }>(
-    EXPIRY_BUCKETS.map((b) => [b, { lots: 0, quarantine: 0, released: 0, units: 0n }]),
-  );
+  const counts = new Map<
+    ExpiryBucket,
+    { lots: number; quarantine: number; released: number; units: bigint }
+  >(EXPIRY_BUCKETS.map((b) => [b, { lots: 0, quarantine: 0, released: 0, units: 0n }]));
   let unreadable = 0;
   for (const lot of lots) {
     const status = typeof lot["qa_status"] === "string" ? lot["qa_status"] : "";
@@ -172,7 +177,13 @@ export function expiryDashboard(
   }
   const rows = EXPIRY_BUCKETS.map((bucket) => {
     const c = counts.get(bucket) ?? { lots: 0, quarantine: 0, released: 0, units: 0n };
-    return { bucket, lots: c.lots, quarantine: c.quarantine, released: c.released, units: onHand === null ? null : renderTenThousandths(c.units) };
+    return {
+      bucket,
+      lots: c.lots,
+      quarantine: c.quarantine,
+      released: c.released,
+      units: onHand === null ? null : renderTenThousandths(c.units),
+    };
   });
   return { rows, unreadable };
 }
@@ -184,7 +195,9 @@ export interface RecallSummary {
 }
 
 /** Customers, open quantities and total quantity of one recall's impact rows. */
-export function summariseRecallImpacts(impacts: ReadonlyArray<Record<string, unknown>>): RecallSummary {
+export function summariseRecallImpacts(
+  impacts: ReadonlyArray<Record<string, unknown>>,
+): RecallSummary {
   const customers = new Set<string>();
   let open = 0;
   let cents = 0n;

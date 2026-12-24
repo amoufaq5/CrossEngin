@@ -446,11 +446,15 @@ export function emitEntityTableDdl(plan: EntityTablePlan, opts: SchemaDdlOptions
   const guards = opts.catalogGuards;
   // `emitAddColumnDdl` maps `plan.columns` in order, so the zip names each statement's column.
   const addColumns = emitAddColumnDdl(plan).map((stmt, i) =>
-    guards === undefined ? stmt : guardedStmt(columnAbsent(qualified, plan.columns[i]!.column), stmt),
+    guards === undefined
+      ? stmt
+      : guardedStmt(columnAbsent(qualified, plan.columns[i]!.column), stmt),
   );
   // `emitTimestampPrecisionDdl` maps the unskipped system timestamps in order; the zip names each.
   const skippedTimestamps = new Set(timestampPrecisionSkips(plan).map((s) => s.column));
-  const timestampNames = SYSTEM_TIMESTAMPS.filter((t) => !skippedTimestamps.has(t.name)).map((t) => t.name);
+  const timestampNames = SYSTEM_TIMESTAMPS.filter((t) => !skippedTimestamps.has(t.name)).map(
+    (t) => t.name,
+  );
   const rendering = guards?.millisecondNowRendering ?? null;
   const timestampDefaults = emitTimestampPrecisionDdl(plan).map((stmt, i) =>
     rendering === null

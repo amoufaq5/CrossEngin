@@ -9,7 +9,13 @@ import {
   type PlatformSesConfig,
   type PlatformTwilioConfig,
 } from "./delivery-senders-env.js";
-import { truncateErrorMessage, type ChannelSender, type SendRequest, type SendResult, type SenderRegistry } from "./delivery-senders.js";
+import {
+  truncateErrorMessage,
+  type ChannelSender,
+  type SendRequest,
+  type SendResult,
+  type SenderRegistry,
+} from "./delivery-senders.js";
 import { openSubaccountToken, type MessageSenderConfig } from "./message-sender-model.js";
 
 /**
@@ -52,7 +58,10 @@ export interface MessageSenderSource {
  * in this process, so the console's own change bites at once and another replica's within the TTL.
  */
 export class MessageSenderDirectory implements MessageSenderSource {
-  private readonly entries = new Map<string, { readonly at: number; readonly value: Promise<MessageSenderConfig | null> }>();
+  private readonly entries = new Map<
+    string,
+    { readonly at: number; readonly value: Promise<MessageSenderConfig | null> }
+  >();
 
   constructor(
     private readonly source: MessageSenderSource,
@@ -82,7 +91,12 @@ export class MessageSenderDirectory implements MessageSenderSource {
   }
 }
 
-function refused(channel: NotificationChannel, provider: ProviderKind, code: string, message: string): SendResult {
+function refused(
+  channel: NotificationChannel,
+  provider: ProviderKind,
+  code: string,
+  message: string,
+): SendResult {
   void channel;
   return {
     outcome: "failed",
@@ -140,7 +154,11 @@ export class TenantRoutedEmailSender implements ChannelSender {
   async send(request: SendRequest): Promise<SendResult> {
     const config = await this.directory.get(request.tenantId);
     if (config === null || config.emailMode === "platform") return this.platform.send(request);
-    if (config.emailIdentityStatus !== "verified" || config.emailFromAddress === null || config.emailDomain === null) {
+    if (
+      config.emailIdentityStatus !== "verified" ||
+      config.emailFromAddress === null ||
+      config.emailDomain === null
+    ) {
       return refused(
         this.channel,
         this.provider,
@@ -187,7 +205,8 @@ export class TenantRoutedSmsSender implements ChannelSender {
       ...(this.twilio.baseUrl !== null ? { baseUrl: this.twilio.baseUrl } : {}),
     };
     if (config.smsMode === "assigned_number") {
-      if (config.smsAssignedNumber === null) return "this company sends SMS from an assigned number and none is assigned";
+      if (config.smsAssignedNumber === null)
+        return "this company sends SMS from an assigned number and none is assigned";
       const credential = this.twilio.credential;
       return new TwilioSmsSender({
         ...shared,
@@ -201,10 +220,13 @@ export class TenantRoutedSmsSender implements ChannelSender {
     const sid = config.smsSubaccountSid;
     const sealed = config.smsSubaccountTokenSealed;
     const from = config.smsSubaccountFromNumber;
-    if (sid === null || sealed === null || from === null) return "this company sends SMS from its own Twilio account and none is configured";
-    if (this.secret === null) return "this company's Twilio token is sealed, and MESSAGE_SENDER_SECRET is not set on this deployment";
+    if (sid === null || sealed === null || from === null)
+      return "this company sends SMS from its own Twilio account and none is configured";
+    if (this.secret === null)
+      return "this company's Twilio token is sealed, and MESSAGE_SENDER_SECRET is not set on this deployment";
     const token = openSubaccountToken(this.secret, tenantId, sid, sealed);
-    if (token === null) return "this company's Twilio token does not open with this deployment's MESSAGE_SENDER_SECRET";
+    if (token === null)
+      return "this company's Twilio token does not open with this deployment's MESSAGE_SENDER_SECRET";
     return new TwilioSmsSender({ ...shared, accountSid: sid, authToken: token, fromNumber: from });
   }
 
@@ -216,7 +238,12 @@ export class TenantRoutedSmsSender implements ChannelSender {
     if (cached === undefined || cached.key !== key) {
       const built = this.build(config, request.tenantId);
       if (typeof built === "string") {
-        return refused(this.channel, this.provider, TENANT_SENDER_UNUSABLE_ERROR_CODE, `${built}; not sent from the platform's number instead`);
+        return refused(
+          this.channel,
+          this.provider,
+          TENANT_SENDER_UNUSABLE_ERROR_CODE,
+          `${built}; not sent from the platform's number instead`,
+        );
       }
       cached = { key, sender: built };
       this.cache.set(request.tenantId, cached);
@@ -245,7 +272,9 @@ export function installTenantRouting(
   const sms = registry.for("sms");
   const routeEmail = email !== null && platform.ses !== null;
   const routeSms = sms !== null && platform.twilio !== null;
-  if (routeEmail && platform.ses !== null) registry.register(new TenantRoutedEmailSender(email, platform.ses, directory));
-  if (routeSms && platform.twilio !== null) registry.register(new TenantRoutedSmsSender(sms, platform.twilio, directory, secret));
+  if (routeEmail && platform.ses !== null)
+    registry.register(new TenantRoutedEmailSender(email, platform.ses, directory));
+  if (routeSms && platform.twilio !== null)
+    registry.register(new TenantRoutedSmsSender(sms, platform.twilio, directory, secret));
   return { email: routeEmail, sms: routeSms };
 }

@@ -71,10 +71,12 @@ const DISPATCH_ID_HEX_LENGTH = 32;
 const AUDIENCE_KIND = "specific_user";
 const DIGEST_RECIPIENT_COUNT = 1;
 
-const LEAST_URGENT_CATEGORY: ContentCategory =
-  CATEGORY_PRECEDENCE[CATEGORY_PRECEDENCE.length - 1] as ContentCategory;
-const LEAST_URGENT_PRIORITY: PriorityLevel =
-  PRIORITY_PRECEDENCE[PRIORITY_PRECEDENCE.length - 1] as PriorityLevel;
+const LEAST_URGENT_CATEGORY: ContentCategory = CATEGORY_PRECEDENCE[
+  CATEGORY_PRECEDENCE.length - 1
+] as ContentCategory;
+const LEAST_URGENT_PRIORITY: PriorityLevel = PRIORITY_PRECEDENCE[
+  PRIORITY_PRECEDENCE.length - 1
+] as PriorityLevel;
 
 function normalizeLocale(locale: string): string {
   return LOCALE_PATTERN.test(locale) ? locale : DEFAULT_LOCALE;
@@ -91,9 +93,7 @@ function mostUrgent<T extends string>(
   return fallback;
 }
 
-export function digestCategory(
-  members: readonly DigestMember[],
-): ContentCategory {
+export function digestCategory(members: readonly DigestMember[]): ContentCategory {
   return mostUrgent(
     CATEGORY_PRECEDENCE,
     members.map((m) => m.category),
@@ -101,9 +101,7 @@ export function digestCategory(
   );
 }
 
-export function digestPriority(
-  members: readonly DigestMember[],
-): PriorityLevel {
+export function digestPriority(members: readonly DigestMember[]): PriorityLevel {
   return mostUrgent(
     PRIORITY_PRECEDENCE,
     members.map((m) => m.priority),
@@ -138,8 +136,7 @@ export function summarizeDigest(
   let latest: string | null = null;
 
   for (const member of members) {
-    templateCounts[member.templateId] =
-      (templateCounts[member.templateId] ?? 0) + 1;
+    templateCounts[member.templateId] = (templateCounts[member.templateId] ?? 0) + 1;
     const at = Date.parse(member.queuedAt);
     if (earliest === null || at < Date.parse(earliest)) earliest = member.queuedAt;
     if (latest === null || at > Date.parse(latest)) latest = member.queuedAt;

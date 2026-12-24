@@ -31,10 +31,20 @@ export const PHARMA_LOT_BALANCE_ENTITY: Entity = {
       indexed: true,
       unique: { scope: ["warehouse_id"] },
     },
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+    },
     // The batch's identity, held here too so a balance can be listed and ordered without reading the
     // batch: a batch's product, item, number and expiry never change (`pharma_lot_identity_fixed`).
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
     { name: "item_id", type: { kind: "reference", target: "Item" }, required: true, indexed: true },
     { name: "lot_number", type: { kind: "text", maxLength: 64 }, required: true },
     { name: "expires_on", type: { kind: "date" }, required: true, indexed: true },

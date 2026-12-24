@@ -24,7 +24,9 @@ const CONTRACT = "packages/tenant-lifecycle/src/gdpr-deletion.ts";
 
 function declaredMembers(relativePath: string, name: string): readonly string[] {
   const source = readFileSync(`${REPO}${relativePath}`, "utf8");
-  const match = new RegExp(`export const ${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as const`).exec(source);
+  const match = new RegExp(`export const ${name}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as const`).exec(
+    source,
+  );
   if (match === null) throw new Error(`${name} not found in ${relativePath}`);
   const body = (match[1] ?? "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
   return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? "");
@@ -63,7 +65,9 @@ describe("the moves a row offers", () => {
 
   it("extends an unanswered request once, and nothing answered", () => {
     expect(rowActions({ status: "verified", deadlineExtendedAt: null }).extend).toBe(true);
-    expect(rowActions({ status: "verified", deadlineExtendedAt: "2026-12-01T00:00:00.000Z" }).extend).toBe(false);
+    expect(
+      rowActions({ status: "verified", deadlineExtendedAt: "2026-12-01T00:00:00.000Z" }).extend,
+    ).toBe(false);
     expect(rowActions({ status: "completed" }).extend).toBe(false);
     expect(rowActions({ status: "rejected" }).extend).toBe(false);
   });
@@ -86,12 +90,18 @@ describe("the extension dates", () => {
     expect(ceiling).toBe("2027-03-03");
     const sent = extensionInstant(ceiling ?? "");
     expect(sent).not.toBeNull();
-    expect(Date.parse(sent ?? "") - Date.parse(submittedAt)).toBeLessThanOrEqual(ARTICLE_12_MAX_DEADLINE_MS);
+    expect(Date.parse(sent ?? "") - Date.parse(submittedAt)).toBeLessThanOrEqual(
+      ARTICLE_12_MAX_DEADLINE_MS,
+    );
   });
 
   it("starts two months after the deadline, or at the ceiling when that is sooner", () => {
-    expect(defaultExtensionDay({ submittedAt, deadlineAt: "2026-12-31T09:00:00.000Z" })).toBe("2027-03-01");
-    expect(defaultExtensionDay({ submittedAt, deadlineAt: "2027-02-20T09:00:00.000Z" })).toBe("2027-03-03");
+    expect(defaultExtensionDay({ submittedAt, deadlineAt: "2026-12-31T09:00:00.000Z" })).toBe(
+      "2027-03-01",
+    );
+    expect(defaultExtensionDay({ submittedAt, deadlineAt: "2027-02-20T09:00:00.000Z" })).toBe(
+      "2027-03-03",
+    );
   });
 
   it("refuses what it cannot read", () => {
@@ -106,7 +116,10 @@ describe("the requests", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function respond(status: number, body: unknown): Response {
-    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
   }
 
   it("submits with the idempotency key the route requires", async () => {
@@ -125,21 +138,37 @@ describe("the requests", () => {
   it("reads a reconcile 409 as an answer that wrote nothing, not as a failure", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => respond(409, { requestId: "dreq_abcdefgh", reconciliation: { verdict: "never_committed", applied: false } })),
+      vi.fn(async () =>
+        respond(409, {
+          requestId: "dreq_abcdefgh",
+          reconciliation: { verdict: "never_committed", applied: false },
+        }),
+      ),
     );
     const result = await reconcileRequest("dreq_abcdefgh", false);
     expect(result.reconciliation.applied).toBe(false);
   });
 
   it("shows the sidebar link when the read route answers the handler's not_found, and not for the matcher's", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => respond(404, { error: "not_found" })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => respond(404, { error: "not_found" })),
+    );
     expect(await deletionRequestsReachable()).toBe(true);
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) =>
         url.includes("/pending")
-          ? respond(404, { type: "about:blank", status: 404, detail: "no route for GET /v1/platform/deletion-requests/pending" })
-          : respond(404, { type: "about:blank", status: 404, detail: "no route for GET /v1/platform/deletion-requests/x" }),
+          ? respond(404, {
+              type: "about:blank",
+              status: 404,
+              detail: "no route for GET /v1/platform/deletion-requests/pending",
+            })
+          : respond(404, {
+              type: "about:blank",
+              status: 404,
+              detail: "no route for GET /v1/platform/deletion-requests/x",
+            }),
       ),
     );
     expect(await deletionRequestsReachable()).toBe(false);
@@ -148,7 +177,11 @@ describe("the requests", () => {
   it("asks the pending list when a handle cannot be read, so a reconcile-only operator still gets the link", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => (url.includes("/pending") ? respond(200, { data: [] }) : respond(403, { error: "forbidden" }))),
+      vi.fn(async (url: string) =>
+        url.includes("/pending")
+          ? respond(200, { data: [] })
+          : respond(403, { error: "forbidden" }),
+      ),
     );
     expect(await deletionRequestsReachable()).toBe(true);
   });
@@ -168,7 +201,10 @@ describe("every code the page shows has a label in both languages", () => {
   };
   const codes = [
     ...fromSource("packages/tenant-lifecycle/src/gdpr-deletion.ts", "DELETION_REQUEST_STATUSES"),
-    ...fromSource("packages/tenant-lifecycle-pg/src/deletion-reconciliation.ts", "RECONCILIATION_VERDICTS"),
+    ...fromSource(
+      "packages/tenant-lifecycle-pg/src/deletion-reconciliation.ts",
+      "RECONCILIATION_VERDICTS",
+    ),
     ...DEADLINE_STANDINGS,
     ...VERIFICATION_METHODS,
   ];

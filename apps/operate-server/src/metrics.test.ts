@@ -74,7 +74,11 @@ describe("statusClass", () => {
       "4xx",
       "5xx",
     ]);
-    expect([statusClass(99), statusClass(600), statusClass(2.5)]).toEqual(["other", "other", "other"]);
+    expect([statusClass(99), statusClass(600), statusClass(2.5)]).toEqual([
+      "other",
+      "other",
+      "other",
+    ]);
   });
 });
 
@@ -96,11 +100,23 @@ describe("ServingMetrics — request labels", () => {
       o.end(200);
     }
     const s = samples(m.render());
-    expect(s.get('crossengin_http_requests_total{operation="product.list",status_class="2xx"}')).toBe(1);
+    expect(
+      s.get('crossengin_http_requests_total{operation="product.list",status_class="2xx"}'),
+    ).toBe(1);
     // A tenant's own design names its own entities: not declared, so `other` and never the name.
-    expect(s.get(`crossengin_http_requests_total{operation="${OTHER_OPERATION}",status_class="2xx"}`)).toBe(1);
-    expect(s.get(`crossengin_http_requests_total{operation="${UNMATCHED_OPERATION}",status_class="2xx"}`)).toBe(1);
-    expect(s.get(`crossengin_http_requests_total{operation="${BEFORE_ROUTE_OPERATION}",status_class="2xx"}`)).toBe(1);
+    expect(
+      s.get(`crossengin_http_requests_total{operation="${OTHER_OPERATION}",status_class="2xx"}`),
+    ).toBe(1);
+    expect(
+      s.get(
+        `crossengin_http_requests_total{operation="${UNMATCHED_OPERATION}",status_class="2xx"}`,
+      ),
+    ).toBe(1);
+    expect(
+      s.get(
+        `crossengin_http_requests_total{operation="${BEFORE_ROUTE_OPERATION}",status_class="2xx"}`,
+      ),
+    ).toBe(1);
     expect(m.render()).not.toContain("patron");
   });
 
@@ -110,7 +126,9 @@ describe("ServingMetrics — request labels", () => {
     o.end(413);
     const s = samples(m.render());
     expect(
-      s.get(`crossengin_http_requests_total{operation="${OUTSIDE_GATEWAY_OPERATION}",status_class="4xx"}`),
+      s.get(
+        `crossengin_http_requests_total{operation="${OUTSIDE_GATEWAY_OPERATION}",status_class="4xx"}`,
+      ),
     ).toBe(1);
   });
 
@@ -120,7 +138,11 @@ describe("ServingMetrics — request labels", () => {
     o.end(500);
     o.end(500);
     const s = samples(m.render());
-    expect(s.get(`crossengin_http_requests_total{operation="${OUTSIDE_GATEWAY_OPERATION}",status_class="5xx"}`)).toBe(1);
+    expect(
+      s.get(
+        `crossengin_http_requests_total{operation="${OUTSIDE_GATEWAY_OPERATION}",status_class="5xx"}`,
+      ),
+    ).toBe(1);
   });
 
   it("does not leak one request's operation into a concurrent one", async () => {
@@ -158,8 +180,12 @@ describe("ServingMetrics — request labels", () => {
     expect(b("0.05")).toBe(2);
     expect(b(String(LATENCY_BUCKETS_SECONDS[LATENCY_BUCKETS_SECONDS.length - 1]))).toBe(2);
     expect(b("+Inf")).toBe(3);
-    expect(s.get('crossengin_http_request_duration_seconds_count{operation="product.list"}')).toBe(3);
-    expect(s.get('crossengin_http_request_duration_seconds_sum{operation="product.list"}')).toBeCloseTo(20.032);
+    expect(s.get('crossengin_http_request_duration_seconds_count{operation="product.list"}')).toBe(
+      3,
+    );
+    expect(
+      s.get('crossengin_http_request_duration_seconds_sum{operation="product.list"}'),
+    ).toBeCloseTo(20.032);
   });
 
   it("refuses an operationId that is not label-safe rather than rendering it", async () => {
@@ -172,13 +198,23 @@ describe("ServingMetrics — request labels", () => {
 describe("ServingMetrics — gateway outcomes", () => {
   it("counts a deny or an error by the stage that ended it, and every auth outcome", () => {
     const { m } = metrics();
-    m.executionSink(execution({ finalOutcome: "deny", finalStage: "authenticate", authOutcome: "credential_not_found" }));
-    m.executionSink(execution({ finalOutcome: "deny", finalStage: "match_route", routeOperationId: null }));
+    m.executionSink(
+      execution({
+        finalOutcome: "deny",
+        finalStage: "authenticate",
+        authOutcome: "credential_not_found",
+      }),
+    );
+    m.executionSink(
+      execution({ finalOutcome: "deny", finalStage: "match_route", routeOperationId: null }),
+    );
     m.executionSink(execution({}));
     const s = samples(m.render());
     expect(s.get('crossengin_gateway_denials_total{stage="authenticate",outcome="deny"}')).toBe(1);
     expect(s.get('crossengin_gateway_denials_total{stage="match_route",outcome="deny"}')).toBe(1);
-    expect(s.get('crossengin_gateway_auth_outcomes_total{auth_outcome="credential_not_found"}')).toBe(1);
+    expect(
+      s.get('crossengin_gateway_auth_outcomes_total{auth_outcome="credential_not_found"}'),
+    ).toBe(1);
     expect(s.get('crossengin_gateway_auth_outcomes_total{auth_outcome="authenticated"}')).toBe(2);
   });
 
@@ -271,7 +307,9 @@ describe("ServingMetrics — gauges", () => {
     m.recordIntegrityVerdict(TENANT, "verified");
     m.recordIntegrityVerdict(retired, "compromised");
     m.recordIntegrityVerdict(null, "verified");
-    expect(samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="compromised"}')).toBe(1);
+    expect(
+      samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="compromised"}'),
+    ).toBe(1);
     // The next pass's scope list no longer names the retired tenant (its status left the set).
     m.retainIntegrityScopes([TENANT, null]);
     const s = samples(m.render());
@@ -279,7 +317,9 @@ describe("ServingMetrics — gauges", () => {
     expect(s.get('crossengin_integrity_proof_scopes{verdict="verified"}')).toBe(2);
     // The platform scope is kept by its own key, and an empty list (a pass over nothing) forgets all.
     m.retainIntegrityScopes([]);
-    expect(samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="verified"}')).toBe(0);
+    expect(samples(m.render()).get('crossengin_integrity_proof_scopes{verdict="verified"}')).toBe(
+      0,
+    );
   });
 
   it("renders the span exporter's counters only when an exporter is configured", () => {
@@ -357,12 +397,29 @@ describe("the listener and the gateway together", () => {
     expect(statuses).toEqual([200, 401, 404]);
     const text = m.render();
     const s = samples(text);
-    const listOp = gateway.routes.list().find((r) => r.method === "GET" && r.operationId.endsWith(".list") && r.operationId.startsWith("product"))?.operationId;
-    expect(s.get(`crossengin_http_requests_total{operation="${String(listOp)}",status_class="2xx"}`)).toBe(1);
+    const listOp = gateway.routes
+      .list()
+      .find(
+        (r) =>
+          r.method === "GET" &&
+          r.operationId.endsWith(".list") &&
+          r.operationId.startsWith("product"),
+      )?.operationId;
+    expect(
+      s.get(`crossengin_http_requests_total{operation="${String(listOp)}",status_class="2xx"}`),
+    ).toBe(1);
     expect(s.get('crossengin_gateway_denials_total{stage="authenticate",outcome="deny"}')).toBe(1);
     // The 401 never reached route matching; the 404 matched nothing.
-    expect(s.get(`crossengin_http_requests_total{operation="${BEFORE_ROUTE_OPERATION}",status_class="4xx"}`)).toBe(1);
-    expect(s.get(`crossengin_http_requests_total{operation="${UNMATCHED_OPERATION}",status_class="4xx"}`)).toBe(1);
+    expect(
+      s.get(
+        `crossengin_http_requests_total{operation="${BEFORE_ROUTE_OPERATION}",status_class="4xx"}`,
+      ),
+    ).toBe(1);
+    expect(
+      s.get(
+        `crossengin_http_requests_total{operation="${UNMATCHED_OPERATION}",status_class="4xx"}`,
+      ),
+    ).toBe(1);
     expect(text).not.toContain(TENANT);
     expect(text).not.toContain("no-such-thing");
     expect(text).not.toContain("key-manager");

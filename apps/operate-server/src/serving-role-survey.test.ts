@@ -60,7 +60,9 @@ describe("surveyServingRole", () => {
     // The filter, and not the select list (which also names `c.relrowsecurity`): without it the 32
     // `meta` tables carrying no RLS answer `row_security_active = false` for a confined role, so the
     // survey would report a confined session as bypassing — measured 32 of 147 on a fresh catalog.
-    expect(calls[0]?.sql).toMatch(/\bWHERE n\.nspname = ANY\(\$1::text\[\]\) AND c\.relkind IN \('r', 'p'\) AND c\.relrowsecurity\s*$/);
+    expect(calls[0]?.sql).toMatch(
+      /\bWHERE n\.nspname = ANY\(\$1::text\[\]\) AND c\.relkind IN \('r', 'p'\) AND c\.relrowsecurity\s*$/,
+    );
   });
 
   it("surveys every schema it is handed in one statement, and names them all", async () => {
@@ -74,21 +76,34 @@ describe("surveyServingRole", () => {
     ]);
     const s = await surveyServingRole(c, ["meta", "public"]);
     expect(calls[0]?.params).toEqual([["meta", "public"]]);
-    expect(s).toMatchObject({ verdict: "bypasses_rls", schemas: ["meta", "public"], bypassedTables: 2 });
+    expect(s).toMatchObject({
+      verdict: "bypasses_rls",
+      schemas: ["meta", "public"],
+      bypassedTables: 2,
+    });
     const [line] = formatServingRoleSurvey(s, false);
     expect(line?.text).toContain("2 of 3 policied table(s) in schemas meta, public");
     expect(line?.text).toContain("it owns them (2)");
   });
 
   it("is confined when every policied table applies its policies", async () => {
-    const s = await surveyServingRole(conn([row({ active: true }), row({ active: true })]).conn, ["meta"]);
-    expect(s).toMatchObject({ verdict: "confined", role: "crossengin_app", policiedTables: 2, bypassedTables: 0 });
+    const s = await surveyServingRole(conn([row({ active: true }), row({ active: true })]).conn, [
+      "meta",
+    ]);
+    expect(s).toMatchObject({
+      verdict: "confined",
+      role: "crossengin_app",
+      policiedTables: 2,
+      bypassedTables: 0,
+    });
   });
 
   it("names the image superuser as a superuser, not by its BYPASSRLS bit", async () => {
     // The official image's POSTGRES_USER carries both, and dropping only BYPASSRLS leaves it
     // unconfined, so the cause that names the remedy is the superuser one.
-    const rows = [1, 2, 3].map(() => row({ role: "crossengin", active: false, bypass: true, owner: true, superuser: true }));
+    const rows = [1, 2, 3].map(() =>
+      row({ role: "crossengin", active: false, bypass: true, owner: true, superuser: true }),
+    );
     const s = await surveyServingRole(conn(rows).conn, ["meta"]);
     expect(s.verdict).toBe("bypasses_rls");
     expect(s.bypassedTables).toBe(3);
@@ -116,7 +131,9 @@ describe("surveyServingRole", () => {
   });
 
   it("reports a failed probe rather than throwing, since a boot report must not refuse", async () => {
-    const s = await surveyServingRole(conn(new Error("permission denied for schema meta")).conn, ["meta"]);
+    const s = await surveyServingRole(conn(new Error("permission denied for schema meta")).conn, [
+      "meta",
+    ]);
     expect(s).toMatchObject({ verdict: "unreadable", detail: "permission denied for schema meta" });
   });
 
@@ -132,12 +149,15 @@ describe("surveyServingRole", () => {
 
 describe("formatServingRoleSurvey", () => {
   it("is healthy for confined alone, over the whole enum", () => {
-    expect(SERVING_ROLE_VERDICTS.filter((v) => SERVING_ROLE_VERDICT_IS_HEALTHY[v])).toEqual(["confined"]);
+    expect(SERVING_ROLE_VERDICTS.filter((v) => SERVING_ROLE_VERDICT_IS_HEALTHY[v])).toEqual([
+      "confined",
+    ]);
   });
 
   it("warns on a bypassing session, names the cause and the remedy", async () => {
     const s = await surveyServingRole(
-      conn([row({ role: "crossengin", active: false, bypass: true, owner: true, superuser: true })]).conn,
+      conn([row({ role: "crossengin", active: false, bypass: true, owner: true, superuser: true })])
+        .conn,
       ["meta"],
     );
     const lines = formatServingRoleSurvey(s, false);
@@ -150,14 +170,23 @@ describe("formatServingRoleSurvey", () => {
   });
 
   it("is one info line for a confined session with no deletion declared", async () => {
-    const lines = formatServingRoleSurvey(await surveyServingRole(conn([row({ active: true })]).conn, ["meta"]), false);
+    const lines = formatServingRoleSurvey(
+      await surveyServingRole(conn([row({ active: true })]).conn, ["meta"]),
+      false,
+    );
     expect(lines).toEqual([
-      expect.objectContaining({ level: "info", text: expect.stringContaining("is confined on all 1") }),
+      expect.objectContaining({
+        level: "info",
+        text: expect.stringContaining("is confined on all 1"),
+      }),
     ]);
   });
 
   it("warns that the erasure will refuse when a confined session declares deletion capabilities", async () => {
-    const lines = formatServingRoleSurvey(await surveyServingRole(conn([row({ active: true })]).conn, ["meta"]), true);
+    const lines = formatServingRoleSurvey(
+      await surveyServingRole(conn([row({ active: true })]).conn, ["meta"]),
+      true,
+    );
     expect(lines.map((l) => l.level)).toEqual(["info", "warn"]);
     expect(lines[1]?.text).toContain("rls_would_confine_this_session");
   });

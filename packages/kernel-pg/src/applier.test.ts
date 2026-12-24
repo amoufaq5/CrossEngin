@@ -71,7 +71,10 @@ function fakeConnection(state: FakeDbState): PgConnection {
       const rows = [...state.extensions].sort().map((extname) => ({ extname }));
       return { rows: rows as unknown as readonly T[], rowCount: rows.length };
     }
-    if (sql.startsWith("CREATE SCHEMA IF NOT EXISTS") || sql.includes("CREATE TABLE IF NOT EXISTS")) {
+    if (
+      sql.startsWith("CREATE SCHEMA IF NOT EXISTS") ||
+      sql.includes("CREATE TABLE IF NOT EXISTS")
+    ) {
       state.executedStatements.push(sql);
       return { rows: [] as readonly T[], rowCount: 0 };
     }
@@ -108,8 +111,10 @@ function fakeConnection(state: FakeDbState): PgConnection {
   }
 
   const conn: PgConnection = {
-    query: vi.fn(async <T,>(sql: string, params?: readonly unknown[]) => runQuery<T>(sql, params)) as PgConnection["query"],
-    transaction: vi.fn(async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    query: vi.fn(async <T>(sql: string, params?: readonly unknown[]) =>
+      runQuery<T>(sql, params),
+    ) as PgConnection["query"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       runQuery<unknown>("BEGIN");
       try {
         const result = await fn(conn);
@@ -120,7 +125,7 @@ function fakeConnection(state: FakeDbState): PgConnection {
         throw err;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T,>(key: bigint, fn: () => Promise<T>): Promise<T> => {
+    withAdvisoryLock: vi.fn(async <T>(key: bigint, fn: () => Promise<T>): Promise<T> => {
       state.lockAcquisitions.push({ key });
       return fn();
     }) as PgConnection["withAdvisoryLock"],
@@ -247,11 +252,7 @@ describe("MigrationApplier.apply", () => {
     const report = await applier.apply();
     expect(report.statements).toHaveLength(3);
     expect(report.statements.map((s) => s.index)).toEqual([0, 1, 2]);
-    expect(report.statements.map((s) => s.outcome)).toEqual([
-      "executed",
-      "executed",
-      "executed",
-    ]);
+    expect(report.statements.map((s) => s.outcome)).toEqual(["executed", "executed", "executed"]);
     expect(report.statements.map((s) => s.excerpt)).toEqual([
       "CREATE TABLE foo (id UUID PRIMARY KEY);",
       "CREATE TABLE bar (id UUID PRIMARY KEY);",
@@ -286,7 +287,9 @@ describe("MigrationApplier.apply", () => {
     expect(report.statements).toHaveLength(3);
     expect(report.statements[1]?.outcome).toBe("failed");
     expect(report.statements[1]?.errorMessage).toContain("simulated failure");
-    expect(state.executedStatements).toContain("CREATE TABLE after_the_failure (id UUID PRIMARY KEY);");
+    expect(state.executedStatements).toContain(
+      "CREATE TABLE after_the_failure (id UUID PRIMARY KEY);",
+    );
     expect(state.transactionsRolledBack).toBe(1);
   });
 
@@ -385,9 +388,7 @@ describe("MigrationApplier.apply", () => {
     expect(report.notAttempted).toBe(1);
     expect(report.statements).toHaveLength(2);
     expect(report.statements[1]?.errorMessage).toContain("simulated failure");
-    expect(state.executedStatements).not.toContain(
-      "CREATE TABLE never_run (id UUID PRIMARY KEY);",
-    );
+    expect(state.executedStatements).not.toContain("CREATE TABLE never_run (id UUID PRIMARY KEY);");
     expect(state.transactionsRolledBack).toBeGreaterThan(0);
   });
 
@@ -587,7 +588,11 @@ describe("formatApplyReport", () => {
       statements: [
         failedRecord(0, "ALTER TABLE t ADD COLUMN year INTEGER NOT NULL;", "contains null values"),
         executedRecord(1, "CREATE TABLE ok();"),
-        failedRecord(2, "CREATE UNIQUE INDEX t_year_key ON t (year);", 'column "year" does not exist'),
+        failedRecord(
+          2,
+          "CREATE UNIQUE INDEX t_year_key ON t (year);",
+          'column "year" does not exist',
+        ),
         executedRecord(3, "CREATE TABLE also_ok();"),
       ],
       haltedAt: null,
@@ -690,7 +695,7 @@ function recordingConnection(
   const conn: PgConnection = {
     ...base,
     query,
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       inTx = true;
       try {
         return await base.transaction(async () => fn(conn));
@@ -732,11 +737,13 @@ describe("applyStatementStop (H-23)", () => {
   });
 
   it("reads 57014 as a statement timeout only when the message says so", () => {
-    expect(applyStatementStop(pgError("57014", "canceling statement due to statement timeout"))).toBe(
-      "statement_timeout",
-    );
+    expect(
+      applyStatementStop(pgError("57014", "canceling statement due to statement timeout")),
+    ).toBe("statement_timeout");
     // An operator's pg_cancel_backend is not a bound this applier set.
-    expect(applyStatementStop(pgError("57014", "canceling statement due to user request"))).toBeNull();
+    expect(
+      applyStatementStop(pgError("57014", "canceling statement due to user request")),
+    ).toBeNull();
   });
 
   it("answers null for every other failure", () => {
@@ -772,8 +779,14 @@ describe("MigrationApplier bounds (H-23)", () => {
 
   it("defaults to the documented bounds", async () => {
     const { conn, log } = recordingConnection(freshState());
-    await new MigrationApplier({ connection: conn, schema: "meta", statements: [TABLE_SQL] }).apply();
-    expect(log.map((l) => l.sql)).toContain(`SET LOCAL lock_timeout = '${String(DEFAULT_LOCK_TIMEOUT_MS)}ms'`);
+    await new MigrationApplier({
+      connection: conn,
+      schema: "meta",
+      statements: [TABLE_SQL],
+    }).apply();
+    expect(log.map((l) => l.sql)).toContain(
+      `SET LOCAL lock_timeout = '${String(DEFAULT_LOCK_TIMEOUT_MS)}ms'`,
+    );
     expect(log.map((l) => l.sql)).toContain(
       `SET LOCAL statement_timeout = '${String(DEFAULT_STATEMENT_TIMEOUT_MS)}ms'`,
     );
@@ -790,7 +803,11 @@ describe("MigrationApplier bounds (H-23)", () => {
     const entry = log.find((l) => l.sql === CONCURRENT_SQL);
     expect(entry?.inTx).toBe(false);
     expect(log.some((l) => l.sql.startsWith("SET LOCAL"))).toBe(false);
-    expect(report.statements[0]).toMatchObject({ transactional: false, subject: "meta.t", outcome: "executed" });
+    expect(report.statements[0]).toMatchObject({
+      transactional: false,
+      subject: "meta.t",
+      outcome: "executed",
+    });
   });
 
   it("retries a lock timeout after a doubling pause and records the attempts", async () => {
@@ -807,7 +824,11 @@ describe("MigrationApplier bounds (H-23)", () => {
     }).apply();
     expect(pauses).toEqual([1_000, 2_000]);
     expect(report.executed).toBe(1);
-    expect(report.statements[0]).toMatchObject({ outcome: "executed", attempts: 3, stoppedBy: null });
+    expect(report.statements[0]).toMatchObject({
+      outcome: "executed",
+      attempts: 3,
+      stoppedBy: null,
+    });
   });
 
   it("gives up after the retries and names the busy table and the remedy", async () => {
@@ -871,15 +892,28 @@ describe("MigrationApplier bounds (H-23)", () => {
 
   it("refuses a negative or fractional bound at construction", () => {
     const conn = fakeConnection(freshState());
-    expect(() => new MigrationApplier({ connection: conn, schema: "meta", statements: [], lockTimeoutMs: -1 })).toThrow(
-      /lockTimeoutMs/,
-    );
     expect(
-      () => new MigrationApplier({ connection: conn, schema: "meta", statements: [], statementTimeoutMs: 1.5 }),
+      () =>
+        new MigrationApplier({
+          connection: conn,
+          schema: "meta",
+          statements: [],
+          lockTimeoutMs: -1,
+        }),
+    ).toThrow(/lockTimeoutMs/);
+    expect(
+      () =>
+        new MigrationApplier({
+          connection: conn,
+          schema: "meta",
+          statements: [],
+          statementTimeoutMs: 1.5,
+        }),
     ).toThrow(/statementTimeoutMs/);
-    expect(() => new MigrationApplier({ connection: conn, schema: "meta", statements: [], lockRetries: -2 })).toThrow(
-      /lockRetries/,
-    );
+    expect(
+      () =>
+        new MigrationApplier({ connection: conn, schema: "meta", statements: [], lockRetries: -2 }),
+    ).toThrow(/lockRetries/);
   });
 
   it("accepts 0 for both bounds, which waits and runs indefinitely", async () => {

@@ -36,14 +36,19 @@ export default function DashboardPage() {
         title={roleName ? tr("home.welcome", { roleName }) : tr("common.dashboard")}
         subtitle={
           viewer
-            ? tr("home.yourWorkspaceDepartmentsAreasYou", { length: groups.length, length2: entities.length })
+            ? tr("home.yourWorkspaceDepartmentsAreasYou", {
+                length: groups.length,
+                length2: entities.length,
+              })
             : tr("home.manifestDrivenEnterpriseErpConsole")
         }
       />
       <div className="px-8 py-6">
         {loading && <p className="text-sm text-ink-muted">{tr("home.loadingSchema")}</p>}
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("home.couldNotLoadSchema", { error })}</div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {trn("home.couldNotLoadSchema", { error })}
+          </div>
         )}
 
         {schema && (
@@ -57,8 +62,12 @@ export default function DashboardPage() {
                   {inboxItems.length}
                 </span>
                 <div className="leading-tight">
-                  <div className="text-sm font-medium text-ink">{tr("home.itemAwaitingYourAction", { count: inboxItems.length })}</div>
-                  <div className="text-xs text-ink-muted">{tr("home.acrossAllDepartmentsOpenMy")}</div>
+                  <div className="text-sm font-medium text-ink">
+                    {tr("home.itemAwaitingYourAction", { count: inboxItems.length })}
+                  </div>
+                  <div className="text-xs text-ink-muted">
+                    {tr("home.acrossAllDepartmentsOpenMy")}
+                  </div>
                 </div>
               </Link>
             )}
@@ -96,8 +105,12 @@ export default function DashboardPage() {
                     return (
                       <Link key={e.slug} href={`/e/${e.slug}`} className="tile group">
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">{e.label}</h3>
-                          <span className="ms-auto text-ink-faint group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">→</span>
+                          <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">
+                            {e.label}
+                          </h3>
+                          <span className="ms-auto text-ink-faint group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">
+                            →
+                          </span>
                         </div>
                         <div className="mt-2 flex flex-wrap gap-1">
                           {mine.slice(0, 4).map((a) => (
@@ -125,21 +138,36 @@ export default function DashboardPage() {
                 <section key={group.module}>
                   <div className="mb-3 flex items-center gap-2">
                     <span className="h-2.5 w-2.5 rounded-full bg-brand" />
-                    <h2 className="text-sm font-bold uppercase tracking-wide text-ink">{group.label}</h2>
-                    <span className="text-xs text-ink-faint">{formatCount(group.entities.length)}</span>
+                    <h2 className="text-sm font-bold uppercase tracking-wide text-ink">
+                      {group.label}
+                    </h2>
+                    <span className="text-xs text-ink-faint">
+                      {formatCount(group.entities.length)}
+                    </span>
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                     {group.entities.map((e) => (
-                      <Link
-                        key={e.slug}
-                        href={`/e/${e.slug}`}
-                        className="tile group"
-                      >
+                      <Link key={e.slug} href={`/e/${e.slug}`} className="tile group">
                         <div className="flex items-center gap-2">
-                          <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">{e.label}</h3>
-                          <span className="ms-auto text-ink-faint transition group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">→</span>
+                          <h3 className="text-sm font-semibold text-ink group-hover:text-brand-700">
+                            {e.label}
+                          </h3>
+                          <span className="ms-auto text-ink-faint transition group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5">
+                            →
+                          </span>
                         </div>
-                        <p className="mt-1.5 text-xs text-ink-faint">{trn("home.fields", { length: e.fields.length, v0: e.transitions.length > 0 ? tr("home.actions", { length: e.transitions.length }) : "", v1: canAccess(schema, e, "create") ? tr("home.canCreate") : tr("home.readOnly") })}</p>
+                        <p className="mt-1.5 text-xs text-ink-faint">
+                          {trn("home.fields", {
+                            length: e.fields.length,
+                            v0:
+                              e.transitions.length > 0
+                                ? tr("home.actions", { length: e.transitions.length })
+                                : "",
+                            v1: canAccess(schema, e, "create")
+                              ? tr("home.canCreate")
+                              : tr("home.readOnly"),
+                          })}
+                        </p>
                       </Link>
                     ))}
                   </div>
@@ -148,7 +176,9 @@ export default function DashboardPage() {
             </div>
 
             {entities.length === 0 && (
-              <div className="rounded-lg border border-line bg-surface-soft px-4 py-6 text-center text-sm text-ink-muted">{tr("home.yourRoleHasNoAssigned")}</div>
+              <div className="rounded-lg border border-line bg-surface-soft px-4 py-6 text-center text-sm text-ink-muted">
+                {tr("home.yourRoleHasNoAssigned")}
+              </div>
             )}
           </>
         )}

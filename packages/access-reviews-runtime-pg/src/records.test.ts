@@ -211,9 +211,7 @@ describe("rowToDecision", () => {
   });
 
   it("refuses a stored phrase past the contract's 500-character bound", () => {
-    expect(() =>
-      rowToDecision({ ...decisionRow, attestation_phrase: "x".repeat(501) }),
-    ).toThrow();
+    expect(() => rowToDecision({ ...decisionRow, attestation_phrase: "x".repeat(501) })).toThrow();
     // The bound itself, derived rather than restated: one character fewer parses.
     expect(
       rowToDecision({ ...decisionRow, attestation_phrase: "x".repeat(500) }).attestation
@@ -282,9 +280,9 @@ describe("rowToDecision", () => {
   });
 
   it("now throws on an application that precedes its own decision", () => {
-    expect(() =>
-      rowToDecision({ ...decisionRow, applied_at: "2026-01-01T00:00:00.000Z" }),
-    ).toThrow(/cannot precede decidedAt/);
+    expect(() => rowToDecision({ ...decisionRow, applied_at: "2026-01-01T00:00:00.000Z" })).toThrow(
+      /cannot precede decidedAt/,
+    );
   });
 
   it("now throws on a recorded application failure with no reason", () => {
@@ -382,27 +380,39 @@ describe("readRowsWithUnreadable", () => {
   const identify = (row: Row): string | null => textIdentity(row, "key");
 
   it("keeps every row the mapper accepts", () => {
-    const read = readRowsWithUnreadable([{ key: "a", value: 1 }, { key: "b", value: 2 }], map, identify);
+    const read = readRowsWithUnreadable(
+      [
+        { key: "a", value: 1 },
+        { key: "b", value: 2 },
+      ],
+      map,
+      identify,
+    );
     expect(read.records).toEqual([1, 2]);
     expect(read.unreadable).toEqual([]);
   });
 
   it("reports the refused row and returns the rest, which a .map took with it", () => {
     const read = readRowsWithUnreadable(
-      [{ key: "a", value: 1 }, { key: "bad", value: -1 }, { key: "c", value: 3 }],
+      [
+        { key: "a", value: 1 },
+        { key: "bad", value: -1 },
+        { key: "c", value: 3 },
+      ],
       map,
       identify,
     );
     expect(read.records).toEqual([1, 3]);
-    expect(read.unreadable).toEqual([
-      { identity: "bad", detail: "value must not be negative" },
-    ]);
+    expect(read.unreadable).toEqual([{ identity: "bad", detail: "value must not be negative" }]);
   });
 
   it("reports an unidentified row rather than losing the rows behind it", () => {
     // `identify` runs inside the catch, so its own throw costs this row's handle and nothing else.
     const read = readRowsWithUnreadable(
-      [{ key: null, value: -1 }, { key: "c", value: 3 }],
+      [
+        { key: null, value: -1 },
+        { key: "c", value: 3 },
+      ],
       map,
       (row) => {
         if (row.key === null) throw new Error("no key");
@@ -417,7 +427,9 @@ describe("readRowsWithUnreadable", () => {
     // Shared with the primitive rather than restated, which is the half that must not diverge: a
     // `ZodError`'s own message quotes the stored value for an enum miss.
     const row = { ...evidenceRowFor(makeSealedEvidence()), framework: "iso_9001" } as never;
-    const read = readRowsWithUnreadable([row], rowToEvidence, (r) => textIdentity(r, "evidence_id"));
+    const read = readRowsWithUnreadable([row], rowToEvidence, (r) =>
+      textIdentity(r, "evidence_id"),
+    );
     expect(read.records).toEqual([]);
     expect(read.unreadable[0]?.detail).toBe("framework: invalid_enum_value");
     expect(read.unreadable[0]?.detail).not.toContain("iso_9001");
@@ -459,7 +471,8 @@ describe("the identity helper this package uses (ADR-0481)", () => {
     interface KeyRow {
       readonly evidence_id: unknown;
     }
-    const id = (value: unknown): string | null => textIdentity<KeyRow>({ evidence_id: value }, "evidence_id");
+    const id = (value: unknown): string | null =>
+      textIdentity<KeyRow>({ evidence_id: value }, "evidence_id");
     expect(id("are_1")).toBe("are_1");
     expect(id("")).toBeNull();
     expect(id(null)).toBeNull();

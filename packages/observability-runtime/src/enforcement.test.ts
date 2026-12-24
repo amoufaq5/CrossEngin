@@ -281,11 +281,8 @@ describe("declareEnforcementIncident", () => {
   it("hands the error itself to the sink", async () => {
     const boom = new Error("store unreachable");
     const errors: unknown[] = [];
-    await declareEnforcementIncident(
-      new RefusingDeclarer(boom),
-      DECLARATION,
-      FAILURE,
-      (err) => errors.push(err),
+    await declareEnforcementIncident(new RefusingDeclarer(boom), DECLARATION, FAILURE, (err) =>
+      errors.push(err),
     );
     expect(errors).toEqual([boom]);
   });
@@ -509,9 +506,15 @@ describe("enforcement — escalation and release helpers (M-23, ADR-0415)", () =
 
   it("BreachEscalationSchema refuses an escalation sooner than a minute and an unknown grade", async () => {
     const { BreachEscalationSchema } = await import("./enforcement.js");
-    expect(BreachEscalationSchema.safeParse({ afterMs: 60_000, severity: "sev1" }).success).toBe(true);
-    expect(BreachEscalationSchema.safeParse({ afterMs: 59_999, severity: "sev1" }).success).toBe(false);
-    expect(BreachEscalationSchema.safeParse({ afterMs: 60_000, severity: "P0" }).success).toBe(false);
+    expect(BreachEscalationSchema.safeParse({ afterMs: 60_000, severity: "sev1" }).success).toBe(
+      true,
+    );
+    expect(BreachEscalationSchema.safeParse({ afterMs: 59_999, severity: "sev1" }).success).toBe(
+      false,
+    );
+    expect(BreachEscalationSchema.safeParse({ afterMs: 60_000, severity: "P0" }).success).toBe(
+      false,
+    );
   });
 
   it("releaseRecoveredKillSwitch answers each of its five outcomes", async () => {
@@ -523,7 +526,9 @@ describe("enforcement — escalation and release helpers (M-23, ADR-0415)", () =
       phases.push(f.phase);
     };
     expect(await releaseRecoveredKillSwitch(undefined, null, null, input, failure)).toBe("none");
-    expect(await releaseRecoveredKillSwitch(undefined, "ks", null, input, failure)).toBe("no_releaser");
+    expect(await releaseRecoveredKillSwitch(undefined, "ks", null, input, failure)).toBe(
+      "no_releaser",
+    );
     expect(
       await releaseRecoveredKillSwitch({ release: async () => true }, "ks", null, input, failure),
     ).toBe("released");

@@ -71,10 +71,13 @@ export const ERP_GOVERNMENT_ARABIC_LABELS: Readonly<Record<string, string>> = {
   "entity.Permit.field.permit_type.value.other": "آخر",
 
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
-  "role.gov_admin.description": "صلاحيات كاملة على المواطنين والمعاملات والتصاريح، بما في ذلك المعرّفات الخاضعة للتنظيم.",
+  "role.gov_admin.description":
+    "صلاحيات كاملة على المواطنين والمعاملات والتصاريح، بما في ذلك المعرّفات الخاضعة للتنظيم.",
   "role.case_worker.description": "يفتح معاملات المواطنين ويتابعها عبر مراحل مراجعتها.",
-  "role.permit_officer.description": "يُصدر التصاريح ويديرها، ويطّلع على بيانات المواطنين دون رقم الهوية الوطنية.",
-  "role.gov_auditor.description": "رقابة باطلاع فقط على المواطنين والمعاملات والتصاريح لأغراض الامتثال.",
+  "role.permit_officer.description":
+    "يُصدر التصاريح ويديرها، ويطّلع على بيانات المواطنين دون رقم الهوية الوطنية.",
+  "role.gov_auditor.description":
+    "رقابة باطلاع فقط على المواطنين والمعاملات والتصاريح لأغراض الامتثال.",
 };
 
 /** The English name of each department key, which a key alone cannot derive. */
@@ -91,7 +94,10 @@ function englishFor(key: string): string {
   const module = MODULE_ENGLISH[key];
   if (module !== undefined) return module;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_GOVERNMENT_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_GOVERNMENT_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-government i18n: no English for '${key}'`);
 }

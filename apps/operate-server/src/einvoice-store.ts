@@ -1,4 +1,10 @@
-import { readRows, requireIsoInstant, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import {
@@ -93,7 +99,12 @@ export class EinvoiceRowUnreadable extends Error {
   }
 }
 
-function member<T extends string>(table: string, field: string, domain: readonly T[], value: unknown): T {
+function member<T extends string>(
+  table: string,
+  field: string,
+  domain: readonly T[],
+  value: unknown,
+): T {
   if (typeof value === "string" && (domain as readonly string[]).includes(value)) return value as T;
   throw new EinvoiceRowUnreadable(table, field);
 }
@@ -121,7 +132,10 @@ function messagesOf(value: unknown): readonly EinvoiceMessage[] {
   if (!Array.isArray(value)) throw new EinvoiceRowUnreadable("einvoice_documents", "messages");
   return value.map((m: unknown) => {
     const o = (m ?? {}) as Record<string, unknown>;
-    const level = o["level"] === "error" || o["level"] === "warning" || o["level"] === "info" ? o["level"] : "info";
+    const level =
+      o["level"] === "error" || o["level"] === "warning" || o["level"] === "info"
+        ? o["level"]
+        : "info";
     return { level, code: scalarText(o["code"]), message: scalarText(o["message"]) };
   });
 }
@@ -303,9 +317,13 @@ export class PostgresEinvoiceStore {
   private readonly schema: string;
   private readonly onUnreadable: UnreadableRowReporter;
 
-  constructor(conn: PgConnection, opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter }) {
+  constructor(
+    conn: PgConnection,
+    opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter },
+  ) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.schema = schema;
     this.onUnreadable = opts.onUnreadable;
@@ -376,7 +394,14 @@ export class PostgresEinvoiceStore {
         `UPDATE ${this.units} SET status = $3, certificate = $4, compliance_token_sealed = $5,` +
           ` production_token_sealed = $6, updated_at = now()` +
           ` WHERE tenant_id = $1 AND unit_id = $2 RETURNING ${UNIT_COLUMNS}`,
-        [tenantId, unitId, update.status, update.certificate, update.complianceTokenSealed, update.productionTokenSealed],
+        [
+          tenantId,
+          unitId,
+          update.status,
+          update.certificate,
+          update.complianceTokenSealed,
+          update.productionTokenSealed,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToUnit(row);
@@ -488,7 +513,10 @@ export class PostgresEinvoiceStore {
   }
 
   /** Every document issued for an ERP record, newest first — rejected ones included, as history. */
-  async documentsForSource(tenantId: string, sourceId: string): Promise<readonly EinvoiceDocument[]> {
+  async documentsForSource(
+    tenantId: string,
+    sourceId: string,
+  ): Promise<readonly EinvoiceDocument[]> {
     const result = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query<EinvoiceDocumentRow>(
         `SELECT ${DOCUMENT_COLUMNS} FROM ${this.documents} WHERE tenant_id = $1 AND source_id = $2` +
@@ -496,7 +524,12 @@ export class PostgresEinvoiceStore {
         [tenantId, sourceId],
       ),
     );
-    return readRows(result.rows, rowToDocument, (r) => textIdentity(r, "document_id"), this.onUnreadable);
+    return readRows(
+      result.rows,
+      rowToDocument,
+      (r) => textIdentity(r, "document_id"),
+      this.onUnreadable,
+    );
   }
 
   async documentById(tenantId: string, documentId: string): Promise<EinvoiceDocument | null> {
@@ -519,7 +552,12 @@ export class PostgresEinvoiceStore {
         [tenantId, limit],
       ),
     );
-    return readRows(result.rows, rowToDocument, (r) => textIdentity(r, "document_id"), this.onUnreadable);
+    return readRows(
+      result.rows,
+      rowToDocument,
+      (r) => textIdentity(r, "document_id"),
+      this.onUnreadable,
+    );
   }
 
   /**
@@ -572,7 +610,13 @@ export class PostgresEinvoiceStore {
         `UPDATE ${this.documents} SET status = 'submitted', authority_uuid = $3, authority_long_id = $4,` +
           ` submission_id = $5, last_failure = NULL, attempts = attempts + 1, last_attempt_at = now()` +
           ` WHERE tenant_id = $1 AND document_id = $2 AND status = 'pending' RETURNING ${DOCUMENT_COLUMNS}`,
-        [tenantId, documentId, accepted.authorityUuid, accepted.authorityLongId, accepted.submissionId],
+        [
+          tenantId,
+          documentId,
+          accepted.authorityUuid,
+          accepted.authorityLongId,
+          accepted.submissionId,
+        ],
       );
       const row = result.rows[0];
       return row === undefined ? null : rowToDocument(row);
@@ -580,7 +624,10 @@ export class PostgresEinvoiceStore {
   }
 
   /** The tenant's Egyptian documents ETA is still validating, oldest first (ADR-0545). */
-  async documentsAwaitingValidation(tenantId: string, limit: number): Promise<readonly EinvoiceDocument[]> {
+  async documentsAwaitingValidation(
+    tenantId: string,
+    limit: number,
+  ): Promise<readonly EinvoiceDocument[]> {
     const result = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query<EinvoiceDocumentRow>(
         `SELECT ${DOCUMENT_COLUMNS} FROM ${this.documents} WHERE tenant_id = $1 AND status = 'submitted'` +
@@ -588,7 +635,12 @@ export class PostgresEinvoiceStore {
         [tenantId, limit],
       ),
     );
-    return readRows(result.rows, rowToDocument, (r) => textIdentity(r, "document_id"), this.onUnreadable);
+    return readRows(
+      result.rows,
+      rowToDocument,
+      (r) => textIdentity(r, "document_id"),
+      this.onUnreadable,
+    );
   }
 
   /**
@@ -597,7 +649,11 @@ export class PostgresEinvoiceStore {
    * second pooled connection is taken while the first is held (ADR-0422's deadlock) — and on a fresh
    * tenant-scoped transaction otherwise.
    */
-  async guardFacts(tenantId: string, sourceId: string | null, tx: PgConnection | undefined): Promise<EinvoiceGuardFacts> {
+  async guardFacts(
+    tenantId: string,
+    sourceId: string | null,
+    tx: PgConnection | undefined,
+  ): Promise<EinvoiceGuardFacts> {
     const read = async (c: PgConnection): Promise<EinvoiceGuardFacts> => {
       if (tx !== undefined) await setTenantContextWithin(c, tenantId);
       const unit = await c.query<{ readonly unit_id: unknown; readonly jurisdiction: unknown }>(
@@ -606,9 +662,21 @@ export class PostgresEinvoiceStore {
       );
       const unitRow = unit.rows[0];
       const activeJurisdiction =
-        unitRow === undefined ? null : member<EinvoiceJurisdiction>("einvoice_units", "jurisdiction", EINVOICE_JURISDICTIONS, unitRow.jurisdiction);
-      if (sourceId === null) return { activeUnit: unitRow !== undefined, activeJurisdiction, live: null };
-      const doc = await c.query<{ readonly document_id: unknown; readonly document_kind: unknown; readonly status: unknown }>(
+        unitRow === undefined
+          ? null
+          : member<EinvoiceJurisdiction>(
+              "einvoice_units",
+              "jurisdiction",
+              EINVOICE_JURISDICTIONS,
+              unitRow.jurisdiction,
+            );
+      if (sourceId === null)
+        return { activeUnit: unitRow !== undefined, activeJurisdiction, live: null };
+      const doc = await c.query<{
+        readonly document_id: unknown;
+        readonly document_kind: unknown;
+        readonly status: unknown;
+      }>(
         `SELECT document_id, document_kind, status FROM ${this.documents}` +
           ` WHERE tenant_id = $1 AND source_id = $2 AND ${LIVE}`,
         [tenantId, sourceId],
@@ -622,8 +690,18 @@ export class PostgresEinvoiceStore {
             ? null
             : {
                 documentId: text("einvoice_documents", "document_id", row.document_id),
-                documentKind: member("einvoice_documents", "document_kind", EINVOICE_DOCUMENT_KINDS, row.document_kind),
-                status: member<EinvoiceDocumentStatus>("einvoice_documents", "status", EINVOICE_DOCUMENT_STATUSES, row.status),
+                documentKind: member(
+                  "einvoice_documents",
+                  "document_kind",
+                  EINVOICE_DOCUMENT_KINDS,
+                  row.document_kind,
+                ),
+                status: member<EinvoiceDocumentStatus>(
+                  "einvoice_documents",
+                  "status",
+                  EINVOICE_DOCUMENT_STATUSES,
+                  row.status,
+                ),
               },
       };
     };

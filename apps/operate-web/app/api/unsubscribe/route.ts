@@ -42,13 +42,19 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!read.ok) return answer(413, { error: "invalid_request" });
   let upstream: Response;
   try {
-    upstream = await fetch(`${UPSTREAM_BASE_URL}/v1/public/notifications/unsubscribe?t=${encodeURIComponent(token)}`, {
-      method: "POST",
-      headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
-      body: read.bytes,
-      cache: "no-store",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    });
+    upstream = await fetch(
+      `${UPSTREAM_BASE_URL}/v1/public/notifications/unsubscribe?t=${encodeURIComponent(token)}`,
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: read.bytes,
+        cache: "no-store",
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      },
+    );
   } catch (err) {
     if (isUpstreamTimeout(err)) return answer(504, { error: "upstream_timeout" });
     // The error is not included: it can name internal hosts and ports.
@@ -64,6 +70,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // The server's answer is forwarded as a code, never its wording.
   return answer(
     upstream.status,
-    upstream.status === 200 ? { status: "unsubscribed" } : { error: typeof o["error"] === "string" ? o["error"] : "unknown" },
+    upstream.status === 200
+      ? { status: "unsubscribed" }
+      : { error: typeof o["error"] === "string" ? o["error"] : "unknown" },
   );
 }

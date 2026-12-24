@@ -36,8 +36,14 @@ function principal(): ResolvedPrincipal {
 
 interface Harness {
   readonly store: InMemoryEntityStore;
-  call(opId: string, opts?: { params?: Record<string, string>; body?: Record<string, unknown> }): Promise<HandlerOutput>;
-  ok(opId: string, opts?: { params?: Record<string, string>; body?: Record<string, unknown> }): Promise<EntityRecord>;
+  call(
+    opId: string,
+    opts?: { params?: Record<string, string>; body?: Record<string, unknown> },
+  ): Promise<HandlerOutput>;
+  ok(
+    opId: string,
+    opts?: { params?: Record<string, string>; body?: Record<string, unknown> },
+  ): Promise<EntityRecord>;
 }
 
 function harness(functional: string): Harness {
@@ -53,7 +59,11 @@ function harness(functional: string): Harness {
   const call: Harness["call"] = async (opId, o = {}) => {
     const spec =
       server.routeSpecs.find((s) => s.operationId === opId) ??
-      ({ ...server.routeSpecs[0]!, operationId: opId, method: "GET" } as (typeof server.routeSpecs)[number]);
+      ({
+        ...server.routeSpecs[0]!,
+        operationId: opId,
+        method: "GET",
+      } as (typeof server.routeSpecs)[number]);
     const handler = server.handlers.resolve(opId);
     if (handler === undefined || handler === null) throw new Error(`no handler for ${opId}`);
     const request = buildIncomingRequest({
@@ -68,12 +78,20 @@ function harness(functional: string): Harness {
       clientIp: "203.0.113.1",
       edgeTrust: "untrusted",
     });
-    return handler({ request, route: routeFromSpec(spec), principal: principal(), params: o.params ?? {}, parsedBody: o.body ?? null });
+    return handler({
+      request,
+      route: routeFromSpec(spec),
+      principal: principal(),
+      params: o.params ?? {},
+      parsedBody: o.body ?? null,
+    });
   };
   const ok: Harness["ok"] = async (opId, o) => {
     const out = await call(opId, o);
     if (out.kind !== "json" || out.status >= 300) {
-      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+      throw new Error(
+        `${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`,
+      );
     }
     return out.body as EntityRecord;
   };
@@ -87,7 +105,8 @@ function errorOf(out: HandlerOutput): [number, string] | null {
 /** A money field in ledger units, refusing anything finer than the currency it is stated in. */
 function units(v: unknown, currency: string): bigint {
   const n = moneyUnits(v) ?? 0n;
-  if (n % quantumOfCurrency(currency) !== 0n) throw new Error(`${String(v)} is finer than ${currency} carries`);
+  if (n % quantumOfCurrency(currency) !== 0n)
+    throw new Error(`${String(v)} is finer than ${currency} carries`);
   return n;
 }
 
@@ -109,13 +128,22 @@ async function assertLedgerSound(h: Harness, functional: string): Promise<void> 
     let fn = 0n;
     for (const l of lines) {
       const cur = String(l["currency"]);
-      perCurrency.set(cur, (perCurrency.get(cur) ?? 0n) + units(l["debit"], cur) - units(l["credit"], cur));
+      perCurrency.set(
+        cur,
+        (perCurrency.get(cur) ?? 0n) + units(l["debit"], cur) - units(l["credit"], cur),
+      );
       fn += units(l["functional_debit"], functional) - units(l["functional_credit"], functional);
       if (units(l["debit"], cur) === 0n && units(l["credit"], cur) === 0n) continue;
       const rate = parseDecimal(l["fx_rate"] ?? 1)!;
-      for (const [amount, f] of [["debit", "functional_debit"], ["credit", "functional_credit"]] as const) {
+      for (const [amount, f] of [
+        ["debit", "functional_debit"],
+        ["credit", "functional_credit"],
+      ] as const) {
         const exact = multiplyDecimal(unitsToDecimal(moneyUnits(l[amount]) ?? 0n), rate);
-        expect(withinOneUnitAtScale(unitsToDecimal(moneyUnits(l[f]) ?? 0n), exact, places), `${entry} ${amount}`).toBe(true);
+        expect(
+          withinOneUnitAtScale(unitsToDecimal(moneyUnits(l[f]) ?? 0n), exact, places),
+          `${entry} ${amount}`,
+        ).toBe(true);
       }
     }
     for (const [cur, net] of perCurrency) expect(net, `${entry} in ${cur}`).toBe(0n);
@@ -123,7 +151,11 @@ async function assertLedgerSound(h: Harness, functional: string): Promise<void> 
   }
 }
 
-async function balances(h: Harness, field: "amount" | "functional", currency?: string): Promise<Record<string, bigint>> {
+async function balances(
+  h: Harness,
+  field: "amount" | "functional",
+  currency?: string,
+): Promise<Record<string, bigint>> {
   const out: Record<string, bigint> = {};
   for (const l of await h.store.list(TENANT, "JournalLine")) {
     if (currency !== undefined && l["currency"] !== currency) continue;
@@ -140,14 +172,18 @@ async function balances(h: Harness, field: "amount" | "functional", currency?: s
 async function currencies(h: Harness, codes: readonly string[]): Promise<Record<string, string>> {
   const ids: Record<string, string> = {};
   for (const code of codes) {
-    const c = await h.ok("currency.create", { body: { code, name: code, decimal_places: currencyMinorUnits(code) } });
+    const c = await h.ok("currency.create", {
+      body: { code, name: code, decimal_places: currencyMinorUnits(code) },
+    });
     ids[code] = String(c["id"]);
   }
   return ids;
 }
 
 async function taxCode(h: Harness, code: string, rate: string, kind: string): Promise<string> {
-  return String((await h.ok("taxCode.create", { body: { code, name: code, rate_pct: rate, kind } }))["id"]);
+  return String(
+    (await h.ok("taxCode.create", { body: { code, name: code, rate_pct: rate, kind } }))["id"],
+  );
 }
 
 async function pay(h: Harness, body: Record<string, unknown>): Promise<string> {
@@ -158,13 +194,21 @@ async function pay(h: Harness, body: Record<string, unknown>): Promise<string> {
   return id;
 }
 
-async function agingOpen(h: Harness): Promise<{ total: number; byCurrency: Record<string, number> }> {
+async function agingOpen(
+  h: Harness,
+): Promise<{ total: number; byCurrency: Record<string, number> }> {
   const out = await h.call("meta.aging.read");
   if (out.kind !== "json") throw new Error("aging");
-  const ar = (out.body as { sections: { ar: { totalOpen: number; byCurrency?: Record<string, { totalOpen: number }> } } }).sections.ar;
+  const ar = (
+    out.body as {
+      sections: { ar: { totalOpen: number; byCurrency?: Record<string, { totalOpen: number }> } };
+    }
+  ).sections.ar;
   return {
     total: ar.totalOpen,
-    byCurrency: Object.fromEntries(Object.entries(ar.byCurrency ?? {}).map(([k, v]) => [k, v.totalOpen])),
+    byCurrency: Object.fromEntries(
+      Object.entries(ar.byCurrency ?? {}).map(([k, v]) => [k, v.totalOpen]),
+    ),
   };
 }
 
@@ -194,7 +238,15 @@ async function kwdInvoice(h: Harness): Promise<string> {
     ["50.037", wht],
   ] as const) {
     await h.ok("invoiceLine.create", {
-      body: { invoice_id: id, position: position++, description: "x", quantity: "1", unit_price: net, line_total: net, tax_code_id: code },
+      body: {
+        invoice_id: id,
+        position: position++,
+        description: "x",
+        quantity: "1",
+        unit_price: net,
+        line_total: net,
+        tax_code_id: code,
+      },
     });
   }
   return id;
@@ -230,12 +282,22 @@ describe("a KWD-functional tenant posts, settles, refunds and ages to the fils (
     expect((await balances(h, "amount", "KWD"))["accounts_receivable"]).toBe(100100n);
 
     // One fils short is not paid: coverage is exact, not within a cent.
-    const short = await pay(h, { currency: "KWD", direction: "inbound", invoice_id: inv, amount: "100.099" });
+    const short = await pay(h, {
+      currency: "KWD",
+      direction: "inbound",
+      invoice_id: inv,
+      amount: "100.099",
+    });
     expect((await h.store.get(TENANT, "Invoice", inv))?.["state"]).toBe("sent");
     expect((await agingOpen(h)).total).toBe(0.001);
     await h.ok("payment.refund", { params: { id: short } });
 
-    const rest = await pay(h, { currency: "KWD", direction: "inbound", invoice_id: inv, amount: "100.100" });
+    const rest = await pay(h, {
+      currency: "KWD",
+      direction: "inbound",
+      invoice_id: inv,
+      amount: "100.100",
+    });
     expect((await h.store.get(TENANT, "Invoice", inv))?.["state"]).toBe("paid");
     expect((await agingOpen(h)).total).toBe(0);
     expect((await balances(h, "amount", "KWD"))["accounts_receivable"]).toBe(0n);
@@ -257,42 +319,97 @@ describe("a KWD-functional tenant posts, settles, refunds and ages to the fils (
     const h = harness("KWD");
     await currencies(h, ["KWD", "USD", "JPY"]);
     const usd = await h.call("invoice.create", {
-      body: { account_id: ACCOUNT, currency: "USD", subtotal: "10.005", tax_total: "0.000", total: "10.005", issue_date: "2026-06-05", due_date: "2026-07-15" },
+      body: {
+        account_id: ACCOUNT,
+        currency: "USD",
+        subtotal: "10.005",
+        tax_total: "0.000",
+        total: "10.005",
+        issue_date: "2026-06-05",
+        due_date: "2026-07-15",
+      },
     });
     expect(errorOf(usd)).toEqual([422, "amount_finer_than_currency"]);
     const yen = await h.call("invoice.create", {
-      body: { account_id: ACCOUNT, currency: "JPY", subtotal: "100.5", tax_total: "0", total: "100.5", issue_date: "2026-06-05", due_date: "2026-07-15" },
+      body: {
+        account_id: ACCOUNT,
+        currency: "JPY",
+        subtotal: "100.5",
+        tax_total: "0",
+        total: "100.5",
+        issue_date: "2026-06-05",
+        due_date: "2026-07-15",
+      },
     });
     expect(errorOf(yen)).toEqual([422, "amount_finer_than_currency"]);
     expect(await h.store.list(TENANT, "Invoice")).toEqual([]);
     // The control: three places in KWD and none in JPY are the currencies' own.
     await h.ok("invoice.create", {
-      body: { account_id: ACCOUNT, currency: "KWD", subtotal: "10.005", tax_total: "0.000", total: "10.005", issue_date: "2026-06-05", due_date: "2026-07-15" },
+      body: {
+        account_id: ACCOUNT,
+        currency: "KWD",
+        subtotal: "10.005",
+        tax_total: "0.000",
+        total: "10.005",
+        issue_date: "2026-06-05",
+        due_date: "2026-07-15",
+      },
     });
     await h.ok("invoice.create", {
-      body: { account_id: ACCOUNT, currency: "JPY", subtotal: "1005", tax_total: "0", total: "1005", issue_date: "2026-06-05", due_date: "2026-07-15" },
+      body: {
+        account_id: ACCOUNT,
+        currency: "JPY",
+        subtotal: "1005",
+        tax_total: "0",
+        total: "1005",
+        issue_date: "2026-06-05",
+        due_date: "2026-07-15",
+      },
     });
   });
 });
 
 describe("a USD- or JPY-functional tenant carries a KWD document at its own minor unit (ADR-0528)", () => {
-  async function kwdRates(h: Harness, functional: string, entries: { date: string; rate: string }[]): Promise<void> {
+  async function kwdRates(
+    h: Harness,
+    functional: string,
+    entries: { date: string; rate: string }[],
+  ): Promise<void> {
     const ids = await currencies(h, ["KWD", functional]);
     for (const e of entries) {
       await h.ok("exchangeRate.create", {
-        body: { from_currency_id: ids["KWD"], to_currency_id: ids[functional], rate_date: e.date, rate: e.rate },
+        body: {
+          from_currency_id: ids["KWD"],
+          to_currency_id: ids[functional],
+          rate_date: e.date,
+          rate: e.rate,
+        },
       });
     }
   }
 
   async function closeJune(h: Harness): Promise<EntityRecord[]> {
-    const fy = await h.ok("fiscalYear.create", { body: { code: "FY26", name: "FY26", start_date: "2026-01-01", end_date: "2026-12-31" } });
+    const fy = await h.ok("fiscalYear.create", {
+      body: { code: "FY26", name: "FY26", start_date: "2026-01-01", end_date: "2026-12-31" },
+    });
     const per = await h.ok("fiscalPeriod.create", {
-      body: { fiscal_year_id: fy["id"], period_number: 6, name: "2026-06", start_date: "2026-06-01", end_date: "2026-06-30" },
+      body: {
+        fiscal_year_id: fy["id"],
+        period_number: 6,
+        name: "2026-06",
+        start_date: "2026-06-01",
+        end_date: "2026-06-30",
+      },
     });
     await h.ok("fiscalPeriod.close", { params: { id: String(per["id"]) } });
-    const reval = (await h.store.list(TENANT, "JournalEntry")).find((e) => e["entry_number"] === "2026-06-FXREVAL");
-    return reval === undefined ? [] : (await h.store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === reval["id"]);
+    const reval = (await h.store.list(TENANT, "JournalEntry")).find(
+      (e) => e["entry_number"] === "2026-06-FXREVAL",
+    );
+    return reval === undefined
+      ? []
+      : (await h.store.list(TENANT, "JournalLine")).filter(
+          (l) => l["journal_entry_id"] === reval["id"],
+        );
   }
 
   it("books a KWD invoice in fils and in cents, and revalues it against the dollar in cents", async () => {
@@ -312,7 +429,14 @@ describe("a USD- or JPY-functional tenant carries a KWD document at its own mino
     expect((await balances(h, "amount", "KWD"))["accounts_receivable"]).toBe(100100n);
     // KWD 100.100 open, worth 330.33 at 3.30: carried at the booking rate as 325.33, a gain of 5.00.
     const reval = await closeJune(h);
-    expect(reval.map((l) => [l["ledger_account_id"], (moneyUnits(l["functional_debit"]) ?? 0n) - (moneyUnits(l["functional_credit"]) ?? 0n)]).sort()).toEqual(
+    expect(
+      reval
+        .map((l) => [
+          l["ledger_account_id"],
+          (moneyUnits(l["functional_debit"]) ?? 0n) - (moneyUnits(l["functional_credit"]) ?? 0n),
+        ])
+        .sort(),
+    ).toEqual(
       [
         ["accounts_receivable", 5000n],
         ["unrealized_fx_gain_loss", -5000n],

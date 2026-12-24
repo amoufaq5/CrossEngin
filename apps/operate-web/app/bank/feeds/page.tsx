@@ -115,7 +115,9 @@ export default function BankFeedsPage() {
 
   useEffect(() => {
     void refresh();
-    listBankAccounts().then(setBankAccounts).catch(() => setBankAccounts([]));
+    listBankAccounts()
+      .then(setBankAccounts)
+      .catch(() => setBankAccounts([]));
   }, [refresh]);
 
   const accountName = useMemo(() => {
@@ -145,7 +147,10 @@ export default function BankFeedsPage() {
         const plaid = (window as unknown as { Plaid?: PlaidGlobal }).Plaid;
         if (plaid === undefined) throw new Error("plaid");
         // An OAuth bank returns the browser to the return page, which resumes Link from these.
-        sessionStorage.setItem(PLAID_SESSION_KEY, JSON.stringify({ connectionId, linkToken: action.linkToken }));
+        sessionStorage.setItem(
+          PLAID_SESSION_KEY,
+          JSON.stringify({ connectionId, linkToken: action.linkToken }),
+        );
         plaid
           .create({
             token: action.linkToken,
@@ -226,7 +231,8 @@ export default function BankFeedsPage() {
   }
 
   const field = "w-full rounded-lg border border-line px-3 py-1.5 text-sm";
-  const button = "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
+  const button =
+    "rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
   const quiet = "rounded-lg border border-line px-3 py-1.5 text-sm disabled:opacity-50";
 
   return (
@@ -237,7 +243,11 @@ export default function BankFeedsPage() {
           {tr("bankFeeds.backToStatements")}
         </Link>
         <p className="max-w-3xl text-sm text-ink-muted">{tr("bankFeeds.intro")}</p>
-        {error !== null && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
+        {error !== null && (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+            {error}
+          </div>
+        )}
         {overview === null ? (
           <div className="text-sm text-ink-muted">{tr("bankFeeds.loading")}</div>
         ) : (
@@ -245,7 +255,11 @@ export default function BankFeedsPage() {
             <section className="space-y-3 rounded-xl border border-line bg-white p-5">
               <h2 className="font-bold text-ink">{tr("bankFeeds.connectHeading")}</h2>
               <div className="flex flex-wrap items-center gap-3">
-                <select className="rounded-lg border border-line px-3 py-1.5 text-sm" value={provider} onChange={(e) => setProvider(e.target.value as BankFeedProviderName)}>
+                <select
+                  className="rounded-lg border border-line px-3 py-1.5 text-sm"
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value as BankFeedProviderName)}
+                >
                   {overview.providers.map((p) => (
                     <option key={p.name} value={p.name}>
                       {PROVIDER_LABEL[p.name]}
@@ -254,14 +268,21 @@ export default function BankFeedsPage() {
                 </select>
                 {provider !== "" && provider !== "sftp" && (
                   <span className="text-xs text-ink-muted">
-                    {tr("bankFeeds.environment", { environment: overview.providers.find((p) => p.name === provider)?.environment ?? "" })}
+                    {tr("bankFeeds.environment", {
+                      environment:
+                        overview.providers.find((p) => p.name === provider)?.environment ?? "",
+                    })}
                   </span>
                 )}
               </div>
               {provider === "yapily" && (
                 <label className="block max-w-md text-sm">
                   {tr("bankFeeds.institutionId")}
-                  <input className={field} value={institutionId} onChange={(e) => setInstitutionId(e.target.value)} />
+                  <input
+                    className={field}
+                    value={institutionId}
+                    onChange={(e) => setInstitutionId(e.target.value)}
+                  />
                   <span className="text-xs text-ink-muted">{tr("bankFeeds.institutionHint")}</span>
                 </label>
               )}
@@ -270,40 +291,83 @@ export default function BankFeedsPage() {
                   <p className="text-sm text-ink-muted sm:col-span-2">{tr("bankFeeds.sftpHint")}</p>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpHost")}
-                    <input className={field} value={sftp.host} onChange={(e) => setSftp({ ...sftp, host: e.target.value })} />
+                    <input
+                      className={field}
+                      value={sftp.host}
+                      onChange={(e) => setSftp({ ...sftp, host: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpPort")}
-                    <input className={field} inputMode="numeric" value={sftp.port} onChange={(e) => setSftp({ ...sftp, port: e.target.value })} />
+                    <input
+                      className={field}
+                      inputMode="numeric"
+                      value={sftp.port}
+                      onChange={(e) => setSftp({ ...sftp, port: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpUsername")}
-                    <input className={field} autoComplete="off" value={sftp.username} onChange={(e) => setSftp({ ...sftp, username: e.target.value })} />
+                    <input
+                      className={field}
+                      autoComplete="off"
+                      value={sftp.username}
+                      onChange={(e) => setSftp({ ...sftp, username: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpPassword")}
-                    <input className={field} type="password" autoComplete="new-password" value={sftp.password} onChange={(e) => setSftp({ ...sftp, password: e.target.value })} />
+                    <input
+                      className={field}
+                      type="password"
+                      autoComplete="new-password"
+                      value={sftp.password}
+                      onChange={(e) => setSftp({ ...sftp, password: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm sm:col-span-2">
                     {tr("bankFeeds.sftpPrivateKey")}
-                    <textarea className={`${field} font-mono`} rows={4} value={sftp.privateKey} onChange={(e) => setSftp({ ...sftp, privateKey: e.target.value })} />
+                    <textarea
+                      className={`${field} font-mono`}
+                      rows={4}
+                      value={sftp.privateKey}
+                      onChange={(e) => setSftp({ ...sftp, privateKey: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm sm:col-span-2">
                     {tr("bankFeeds.sftpFingerprint")}
-                    <input className={`${field} font-mono`} value={sftp.hostKeyFingerprint} onChange={(e) => setSftp({ ...sftp, hostKeyFingerprint: e.target.value })} />
-                    <span className="text-xs text-ink-muted">{tr("bankFeeds.sftpFingerprintHint")}</span>
+                    <input
+                      className={`${field} font-mono`}
+                      value={sftp.hostKeyFingerprint}
+                      onChange={(e) => setSftp({ ...sftp, hostKeyFingerprint: e.target.value })}
+                    />
+                    <span className="text-xs text-ink-muted">
+                      {tr("bankFeeds.sftpFingerprintHint")}
+                    </span>
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpRemoteDir")}
-                    <input className={field} value={sftp.remoteDir} onChange={(e) => setSftp({ ...sftp, remoteDir: e.target.value })} />
+                    <input
+                      className={field}
+                      value={sftp.remoteDir}
+                      onChange={(e) => setSftp({ ...sftp, remoteDir: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpPattern")}
-                    <input className={field} value={sftp.filenamePattern} onChange={(e) => setSftp({ ...sftp, filenamePattern: e.target.value })} />
+                    <input
+                      className={field}
+                      value={sftp.filenamePattern}
+                      onChange={(e) => setSftp({ ...sftp, filenamePattern: e.target.value })}
+                    />
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpFormat")}
-                    <select className={field} value={sftp.format} onChange={(e) => setSftp({ ...sftp, format: e.target.value })}>
+                    <select
+                      className={field}
+                      value={sftp.format}
+                      onChange={(e) => setSftp({ ...sftp, format: e.target.value })}
+                    >
                       <option value="camt053">{tr("bankFeeds.formatCamt")}</option>
                       <option value="mt940">{tr("bankFeeds.formatMt940")}</option>
                       <option value="csv">{tr("bankFeeds.formatCsv")}</option>
@@ -311,39 +375,72 @@ export default function BankFeedsPage() {
                   </label>
                   <label className="text-sm">
                     {tr("bankFeeds.sftpCurrency")}
-                    <input className={field} maxLength={3} value={sftp.currency} onChange={(e) => setSftp({ ...sftp, currency: e.target.value.toUpperCase() })} />
+                    <input
+                      className={field}
+                      maxLength={3}
+                      value={sftp.currency}
+                      onChange={(e) => setSftp({ ...sftp, currency: e.target.value.toUpperCase() })}
+                    />
                   </label>
                   <label className="flex items-center gap-2 text-sm sm:col-span-2">
-                    <input type="checkbox" checked={sftp.moveToProcessed} onChange={(e) => setSftp({ ...sftp, moveToProcessed: e.target.checked })} />
+                    <input
+                      type="checkbox"
+                      checked={sftp.moveToProcessed}
+                      onChange={(e) => setSftp({ ...sftp, moveToProcessed: e.target.checked })}
+                    />
                     {tr("bankFeeds.sftpMove")}
                   </label>
                 </div>
               )}
-              <button type="button" className={button} disabled={busy || provider === ""} onClick={() => void connect()}>
+              <button
+                type="button"
+                className={button}
+                disabled={busy || provider === ""}
+                onClick={() => void connect()}
+              >
                 {busy ? tr("bankFeeds.connecting") : tr("bankFeeds.connect")}
               </button>
             </section>
 
             <section className="space-y-3 rounded-xl border border-line bg-white p-5">
               <h2 className="font-bold text-ink">{tr("bankFeeds.connectionsHeading")}</h2>
-              {overview.connections.length === 0 && <p className="text-sm text-ink-muted">{tr("bankFeeds.noConnections")}</p>}
+              {overview.connections.length === 0 && (
+                <p className="text-sm text-ink-muted">{tr("bankFeeds.noConnections")}</p>
+              )}
               {overview.connections.map((c) => (
-                <div key={c.connectionId} className="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0">
+                <div
+                  key={c.connectionId}
+                  className="space-y-2 border-t border-line pt-3 first:border-t-0 first:pt-0"
+                >
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     <span className="font-semibold text-ink">{PROVIDER_LABEL[c.provider]}</span>
                     <span className="text-ink-muted">{STATUS_LABEL[c.status]}</span>
                     {c.consentExpiresAt !== null && c.status === "active" && (
-                      <span className="text-xs text-ink-muted">{tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}</span>
+                      <span className="text-xs text-ink-muted">
+                        {tr("bankFeeds.consentUntil", { date: when(c.consentExpiresAt) })}
+                      </span>
                     )}
-                    {c.statusReason !== null && c.status !== "active" && <span className="text-xs text-ink-muted">{c.statusReason}</span>}
+                    {c.statusReason !== null && c.status !== "active" && (
+                      <span className="text-xs text-ink-muted">{c.statusReason}</span>
+                    )}
                     <span className="flex-1" />
                     {c.status === "active" && (
-                      <button type="button" className={quiet} disabled={busy} onClick={() => void showAccounts(c.connectionId)}>
+                      <button
+                        type="button"
+                        className={quiet}
+                        disabled={busy}
+                        onClick={() => void showAccounts(c.connectionId)}
+                      >
                         {tr("bankFeeds.showAccounts")}
                       </button>
                     )}
                     {c.status === "pending" && (
-                      <button type="button" className={quiet} disabled={busy} onClick={() => void run(() => completeBankFeed(c.connectionId, {}))}>
+                      <button
+                        type="button"
+                        className={quiet}
+                        disabled={busy}
+                        onClick={() => void run(() => completeBankFeed(c.connectionId, {}))}
+                      >
                         {tr("bankFeeds.finishConnecting")}
                       </button>
                     )}
@@ -368,7 +465,8 @@ export default function BankFeedsPage() {
                         className={quiet}
                         disabled={busy}
                         onClick={() => {
-                          if (window.confirm(tr("bankFeeds.confirmDisconnect"))) void run(() => disconnectBankFeed(c.connectionId));
+                          if (window.confirm(tr("bankFeeds.confirmDisconnect")))
+                            void run(() => disconnectBankFeed(c.connectionId));
                         }}
                       >
                         {tr("bankFeeds.disconnect")}
@@ -377,24 +475,41 @@ export default function BankFeedsPage() {
                   </div>
                   {openConnection === c.connectionId && (
                     <div className="space-y-2 rounded-lg bg-surface-muted p-3">
-                      <h3 className="text-sm font-semibold text-ink">{tr("bankFeeds.accountsHeading")}</h3>
-                      {feedAccounts === null && <p className="text-sm text-ink-muted">{tr("bankFeeds.loading")}</p>}
-                      {feedAccounts !== null && feedAccounts.length === 0 && <p className="text-sm text-ink-muted">{tr("bankFeeds.noAccounts")}</p>}
+                      <h3 className="text-sm font-semibold text-ink">
+                        {tr("bankFeeds.accountsHeading")}
+                      </h3>
+                      {feedAccounts === null && (
+                        <p className="text-sm text-ink-muted">{tr("bankFeeds.loading")}</p>
+                      )}
+                      {feedAccounts !== null && feedAccounts.length === 0 && (
+                        <p className="text-sm text-ink-muted">{tr("bankFeeds.noAccounts")}</p>
+                      )}
                       {feedAccounts?.map((a) => (
-                        <div key={a.providerAccountId} className="flex flex-wrap items-center gap-3 text-sm">
+                        <div
+                          key={a.providerAccountId}
+                          className="flex flex-wrap items-center gap-3 text-sm"
+                        >
                           <span className="min-w-48 text-ink">
                             {a.name ?? a.providerAccountId} · {a.currency}
-                            {a.identifiers.iban !== undefined ? ` · ${a.identifiers.iban}` : a.identifiers.mask !== undefined ? ` · …${a.identifiers.mask}` : ""}
+                            {a.identifiers.iban !== undefined
+                              ? ` · ${a.identifiers.iban}`
+                              : a.identifiers.mask !== undefined
+                                ? ` · …${a.identifiers.mask}`
+                                : ""}
                           </span>
                           {a.linkedTo !== null ? (
-                            <span className="text-ink-muted">{tr("bankFeeds.linkedTo", { account: accountName(a.linkedTo) })}</span>
+                            <span className="text-ink-muted">
+                              {tr("bankFeeds.linkedTo", { account: accountName(a.linkedTo) })}
+                            </span>
                           ) : (
                             <>
                               <label className="text-ink-muted">{tr("bankFeeds.linkTo")}</label>
                               <select
                                 className="rounded-lg border border-line px-2 py-1 text-sm"
                                 value={choice[a.providerAccountId] ?? ""}
-                                onChange={(e) => setChoice({ ...choice, [a.providerAccountId]: e.target.value })}
+                                onChange={(e) =>
+                                  setChoice({ ...choice, [a.providerAccountId]: e.target.value })
+                                }
                               >
                                 <option value="">{tr("bankFeeds.chooseBankAccount")}</option>
                                 {bankAccounts
@@ -452,13 +567,24 @@ export default function BankFeedsPage() {
                       <tr key={l.linkId} className="border-t border-line align-top">
                         <td className="py-2">{accountName(l.bankAccountId)}</td>
                         <td className="py-2">
-                          {l.syncing ? tr("bankFeeds.syncing") : l.status === "active" ? tr("bankFeeds.linkActive") : tr("bankFeeds.linkStopped")}
-                          {l.stopReason !== null && <div className="text-xs text-ink-muted">{l.stopReason}</div>}
+                          {l.syncing
+                            ? tr("bankFeeds.syncing")
+                            : l.status === "active"
+                              ? tr("bankFeeds.linkActive")
+                              : tr("bankFeeds.linkStopped")}
+                          {l.stopReason !== null && (
+                            <div className="text-xs text-ink-muted">{l.stopReason}</div>
+                          )}
                         </td>
                         <td className="py-2">{when(l.lastSyncedAt)}</td>
                         <td className="py-2 text-ink-muted">{resultSentence(l.lastResult)}</td>
                         <td className="space-x-2 py-2 text-end">
-                          <button type="button" className={quiet} disabled={busy || l.status !== "active"} onClick={() => void run(() => syncBankFeed(l.linkId))}>
+                          <button
+                            type="button"
+                            className={quiet}
+                            disabled={busy || l.status !== "active"}
+                            onClick={() => void run(() => syncBankFeed(l.linkId))}
+                          >
                             {tr("bankFeeds.syncNow")}
                           </button>
                           <button
@@ -466,7 +592,8 @@ export default function BankFeedsPage() {
                             className={quiet}
                             disabled={busy}
                             onClick={() => {
-                              if (window.confirm(tr("bankFeeds.confirmUnlink"))) void run(() => unlinkBankFeed(l.linkId));
+                              if (window.confirm(tr("bankFeeds.confirmUnlink")))
+                                void run(() => unlinkBankFeed(l.linkId));
                             }}
                           >
                             {tr("bankFeeds.unlink")}

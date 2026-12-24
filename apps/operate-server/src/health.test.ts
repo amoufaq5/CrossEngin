@@ -173,8 +173,12 @@ describe("configuration refusals", () => {
   });
 
   it("accepts both bounds and the default", () => {
-    expect(() => buildReadinessProbe({ checks: [], timeoutMs: MIN_READINESS_TIMEOUT_MS })).not.toThrow();
-    expect(() => buildReadinessProbe({ checks: [], timeoutMs: MAX_READINESS_TIMEOUT_MS })).not.toThrow();
+    expect(() =>
+      buildReadinessProbe({ checks: [], timeoutMs: MIN_READINESS_TIMEOUT_MS }),
+    ).not.toThrow();
+    expect(() =>
+      buildReadinessProbe({ checks: [], timeoutMs: MAX_READINESS_TIMEOUT_MS }),
+    ).not.toThrow();
     expect(() => buildReadinessProbe({ checks: [] })).not.toThrow();
     expect(DEFAULT_READINESS_TIMEOUT_MS).toBeGreaterThanOrEqual(MIN_READINESS_TIMEOUT_MS);
     expect(DEFAULT_READINESS_TIMEOUT_MS).toBeLessThanOrEqual(MAX_READINESS_TIMEOUT_MS);
@@ -597,10 +601,7 @@ describe("the interceptor", () => {
 
   it("serves liveness", async () => {
     const intercept = buildHealthInterceptor({ checks: [okCheck()] });
-    const response = await intercept(
-      { method: "GET", url: "/health", headers: {} },
-      null,
-    );
+    const response = await intercept({ method: "GET", url: "/health", headers: {} }, null);
     expect(response?.status).toBe(200);
     expect(new TextDecoder().decode(response?.body ?? new Uint8Array(0))).toBe('{"status":"ok"}');
   });

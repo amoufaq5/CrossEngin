@@ -1,4 +1,8 @@
-import { PG_TRANSACTION_BEGIN, type PgConnection, type PgTransactionOptions } from "@crossengin/kernel-pg";
+import {
+  PG_TRANSACTION_BEGIN,
+  type PgConnection,
+  type PgTransactionOptions,
+} from "@crossengin/kernel-pg";
 import {
   DEADLINE_EXTENSION_REFUSALS,
   UNANSWERED_DELETION_REQUEST_STATUSES,
@@ -109,7 +113,10 @@ const SUBMIT = {
 };
 
 /** Collects what a sweep reports, so a test can assert the page *and* the report. */
-function collector(): { reported: UnreadableRequestRow[]; report: (r: UnreadableRequestRow) => void } {
+function collector(): {
+  reported: UnreadableRequestRow[];
+  report: (r: UnreadableRequestRow) => void;
+} {
   const reported: UnreadableRequestRow[] = [];
   return { reported, report: (r) => reported.push(r) };
 }
@@ -159,13 +166,17 @@ function fakePg(
     }) as PgConnection["query"],
     // Records the statement the real binding would open with, so a test can tell a snapshot
     // (ADR-0612) from a plain transaction — `PG_TRANSACTION_BEGIN` is the one spelling of both.
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>, options?: PgTransactionOptions) => {
+    transaction: (async <T>(
+      fn: (tx: PgConnection) => Promise<T>,
+      options?: PgTransactionOptions,
+    ) => {
       calls.push({ sql: PG_TRANSACTION_BEGIN[options?.mode ?? "read_write"], params: [] });
       const out = await fn(conn);
       calls.push({ sql: "COMMIT", params: [] });
       return out;
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls, sql: () => calls.map((c) => c.sql) };
@@ -210,15 +221,16 @@ describe("rowToDeletionRequest", () => {
   it("throws on a completed row that names no tombstone", () => {
     // Exactly the row a hand-edit leaves, and the contract rule ADR-0321 added. A shorter answer
     // would hide it.
-    expect(() =>
-      rowToDeletionRequest(
-        rowOf({
-          status: "completed",
-          in_progress_at: "2026-10-03T00:00:00.000Z",
-          completed_at: "2026-10-03T01:00:00.000Z",
-          completion_sha256: SHA,
-        }),
-      ),
+    expect(
+      () =>
+        rowToDeletionRequest(
+          rowOf({
+            status: "completed",
+            in_progress_at: "2026-10-03T00:00:00.000Z",
+            completed_at: "2026-10-03T01:00:00.000Z",
+            completion_sha256: SHA,
+          }),
+        ),
       // Everything else about the row is valid, so the throw can only be the tombstone rule.
     ).toThrow(/must name the tombstone/);
   });
@@ -243,7 +255,9 @@ describe("rowToDeletionRequest", () => {
 
 describe("submit", () => {
   it("inserts a submitted request, idempotent on request_id", async () => {
-    const { conn, calls } = fakePg([rowOf({ status: "submitted", verified_at: null, verified_by: null })]);
+    const { conn, calls } = fakePg([
+      rowOf({ status: "submitted", verified_at: null, verified_by: null }),
+    ]);
     await new PostgresDeletionRequestStore(conn).submit({
       requestId: REQ,
       tenantId: TENANT,
@@ -268,7 +282,9 @@ describe("submit", () => {
     // Three things are asserted, each of which alone would leave the fix broken: the scope is set,
     // it names the *request's* tenant, and it is inside the transaction that carries the INSERT —
     // `set_config(…, true)` is transaction-local, so a bare `conn.query` would discard it first.
-    const { conn, calls } = fakePg([rowOf({ status: "submitted", verified_at: null, verified_by: null })]);
+    const { conn, calls } = fakePg([
+      rowOf({ status: "submitted", verified_at: null, verified_by: null }),
+    ]);
     await new PostgresDeletionRequestStore(conn).submit({
       requestId: REQ,
       tenantId: TENANT,
@@ -343,7 +359,9 @@ describe("submit", () => {
     // cannot read — and the old answer was a bare `ZodError`, which is neither of the two classes
     // whose whole purpose is to say which side of the commit the caller is on.
     const { conn } = fakePg([unreadableCompletedRow(REQ)], [unreadableCompletedRow(REQ)], 1);
-    const err = await new PostgresDeletionRequestStore(conn).submit(SUBMIT).catch((e: unknown) => e);
+    const err = await new PostgresDeletionRequestStore(conn)
+      .submit(SUBMIT)
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DeletionRequestCommittedUnreadable);
     expect(err).not.toBeInstanceOf(DeletionRequestRefused);
     const committed = err as DeletionRequestCommittedUnreadable;
@@ -358,7 +376,9 @@ describe("submit", () => {
     // a commit this call did not make is the defect reflected: a caller must not be told not to
     // retry a write that never landed.
     const { conn } = fakePg([unreadableCompletedRow(REQ)], [unreadableCompletedRow(REQ)], 0);
-    const err = await new PostgresDeletionRequestStore(conn).submit(SUBMIT).catch((e: unknown) => e);
+    const err = await new PostgresDeletionRequestStore(conn)
+      .submit(SUBMIT)
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(DeletionRequestRefused);
     expect(err).not.toBeInstanceOf(DeletionRequestCommittedUnreadable);
     expect((err as DeletionRequestRefused).refusal).toBe("contract_violated");
@@ -367,7 +387,9 @@ describe("submit", () => {
 
   it("keeps not_found for a row that is gone by the read-back, and says the insert happened", async () => {
     const { conn } = fakePg([], [], 1);
-    const err = await new PostgresDeletionRequestStore(conn).submit(SUBMIT).catch((e: unknown) => e);
+    const err = await new PostgresDeletionRequestStore(conn)
+      .submit(SUBMIT)
+      .catch((e: unknown) => e);
     expect((err as DeletionRequestRefused).refusal).toBe("not_found");
     // The message admits the commit rather than implying nothing was written, which is what the
     // class doc now says of this one member.
@@ -378,7 +400,9 @@ describe("submit", () => {
     // `readRow` is the single `SELECT`, so `read` and `submit` cannot come to disagree about which
     // columns or which elevation the read-back uses — which is how `submit` ended up with a parse
     // it could not discriminate.
-    const { conn, calls } = fakePg([rowOf({ status: "submitted", verified_at: null, verified_by: null })]);
+    const { conn, calls } = fakePg([
+      rowOf({ status: "submitted", verified_at: null, verified_by: null }),
+    ]);
     await new PostgresDeletionRequestStore(conn).submit(SUBMIT);
     const selects = calls.filter((c) => c.sql.startsWith("SELECT request_id"));
     expect(selects).toHaveLength(1);
@@ -396,7 +420,9 @@ describe("read and dueForExecution", () => {
   it("elevates with app.platform_audit, since a completed request outlives its tenant", async () => {
     const { conn, sql } = fakePg();
     await new PostgresDeletionRequestStore(conn).read(REQ);
-    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(true);
+    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(
+      true,
+    );
   });
 
   it("orders by deadline alone, fresh and released alike, past any backoff (ADR-0458)", async () => {
@@ -413,7 +439,9 @@ describe("read and dueForExecution", () => {
     // Against the store's clock and never the database's `now()`: the release computed
     // `retry_not_before` from the caller's clock, so comparing it with another host's would stretch
     // or shrink every backoff by the skew between the two.
-    expect(select?.sql).toContain("(retry_not_before IS NULL OR retry_not_before <= $2::timestamptz)");
+    expect(select?.sql).toContain(
+      "(retry_not_before IS NULL OR retry_not_before <= $2::timestamptz)",
+    );
     expect(select?.sql).not.toContain("now()");
     expect(select?.params).toEqual([10, "2026-10-03T13:00:00.000Z"]);
     expect(select?.sql).toContain("ORDER BY deadline_at, request_id LIMIT");
@@ -429,7 +457,9 @@ describe("read and dueForExecution", () => {
     const select = calls.find((c) => c.sql.includes("ORDER BY deadline_at, request_id"));
     expect(select?.sql).toContain("verified_at + $2 * interval '1 millisecond'");
     // The backoff reads the same instant as the grace, the runner's clock.
-    expect(select?.sql).toContain("(retry_not_before IS NULL OR retry_not_before <= $4::timestamptz)");
+    expect(select?.sql).toContain(
+      "(retry_not_before IS NULL OR retry_not_before <= $4::timestamptz)",
+    );
     expect(select?.sql).toContain("deadline_at - $3 * interval '1 millisecond'");
     expect(select?.sql).toContain("<= $4::timestamptz");
     expect(select?.params).toEqual([5, 7 * 86_400_000, 86_400_000, "2026-10-03T13:00:00.000Z"]);
@@ -447,7 +477,9 @@ describe("read and dueForExecution", () => {
   });
 
   it("finds the requests a run stranded, oldest first", async () => {
-    const { conn, calls } = fakePg([rowOf({ status: "in_progress", in_progress_at: "2026-10-03T12:00:00.000Z" })]);
+    const { conn, calls } = fakePg([
+      rowOf({ status: "in_progress", in_progress_at: "2026-10-03T12:00:00.000Z" }),
+    ]);
     await new PostgresDeletionRequestStore(conn).stranded(
       "2026-10-03T13:00:00.000Z",
       collector().report,
@@ -810,7 +842,8 @@ describe("transition", () => {
 
 describe("the release: in_progress -> verified (ADR-0453)", () => {
   const ATTEMPT = "2026-10-03T00:00:00.000Z";
-  const inProgress = (): Record<string, unknown> => rowOf({ status: "in_progress", in_progress_at: ATTEMPT });
+  const inProgress = (): Record<string, unknown> =>
+    rowOf({ status: "in_progress", in_progress_at: ATTEMPT });
   const released = (over: Record<string, unknown> = {}): Record<string, unknown> =>
     rowOf({
       in_progress_at: ATTEMPT,
@@ -881,10 +914,16 @@ describe("the release: in_progress -> verified (ADR-0453)", () => {
       release_count: 40,
       retry_not_before: "2026-10-02T23:00:00.000Z",
     });
-    const { conn, calls } = fakePg([stuck], [released({ release_count: 41, retry_not_before: "2026-10-03T00:15:00.000Z" })]);
+    const { conn, calls } = fakePg(
+      [stuck],
+      [released({ release_count: 41, retry_not_before: "2026-10-03T00:15:00.000Z" })],
+    );
     await new PostgresDeletionRequestStore(conn, {
       retryBackoff: { baseMs: 1_000, capMs: 600_000 },
-    }).transition(REQ, "verified", { at: "2026-10-03T00:05:00.000Z", lastAttemptRefusal: "erase/table_missing" });
+    }).transition(REQ, "verified", {
+      at: "2026-10-03T00:05:00.000Z",
+      lastAttemptRefusal: "erase/table_missing",
+    });
     const update = calls.find((c) => c.sql.startsWith("UPDATE"));
     expect(update?.params.slice(3, 5)).toEqual([41, "2026-10-03T00:15:00.000Z"]);
   });
@@ -972,7 +1011,14 @@ describe("the release: in_progress -> verified (ADR-0453)", () => {
 
   it("still re-verifies from submitted the old way, stamping verified_at", async () => {
     const { conn, calls } = fakePg(
-      [rowOf({ status: "submitted", verified_at: null, verified_by: null, verification_method: null })],
+      [
+        rowOf({
+          status: "submitted",
+          verified_at: null,
+          verified_by: null,
+          verification_method: null,
+        }),
+      ],
       [rowOf()],
     );
     await new PostgresDeletionRequestStore(conn).transition(REQ, "verified", {
@@ -1025,7 +1071,14 @@ describe("unanswered", () => {
     // The whole fix for the class. This store's three sibling queries name `verified`,
     // `in_progress` and `completed` as literals, which is how `submitted` and `deferred` came to be
     // read by no query in the workspace — a derived set cannot omit a new status by forgetting.
-    const { conn, calls } = fakePg([rowOf({ status: "submitted", verification_method: null, verified_at: null, verified_by: null })]);
+    const { conn, calls } = fakePg([
+      rowOf({
+        status: "submitted",
+        verification_method: null,
+        verified_at: null,
+        verified_by: null,
+      }),
+    ]);
     await new PostgresDeletionRequestStore(conn).unanswered();
     const select = calls.find((c) => c.sql.includes("status = ANY"));
     expect(select).toBeDefined();
@@ -1223,16 +1276,42 @@ describe("extendDeadline", () => {
         refusal: "reason_not_stated",
       },
       {
-        row: rowOf({ status: "completed", completed_at: "2026-10-05T00:00:00.000Z", completion_sha256: SHA, tombstone_id: TOMB, in_progress_at: "2026-10-03T00:00:00.000Z" }),
+        row: rowOf({
+          status: "completed",
+          completed_at: "2026-10-05T00:00:00.000Z",
+          completion_sha256: SHA,
+          tombstone_id: TOMB,
+          in_progress_at: "2026-10-03T00:00:00.000Z",
+        }),
         input: EXTENSION,
         refusal: "request_already_answered",
       },
-      { row: extendedRow(), input: { ...EXTENSION, deadlineAt: "2026-12-01T00:00:00.000Z" }, refusal: "already_extended" },
-      { row: rowOf(), input: { ...EXTENSION, deadlineAt: "2026-10-01T00:00:00.000Z" }, refusal: "not_an_extension" },
-      { row: rowOf(), input: { ...EXTENSION, deadlineAt: "2027-06-01T00:00:00.000Z" }, refusal: "exceeds_article_12_cap" },
-      { row: rowOf(), input: { ...EXTENSION, deadlineExtendedAt: "2026-09-01T00:00:00.000Z" }, refusal: "recorded_before_submission" },
+      {
+        row: extendedRow(),
+        input: { ...EXTENSION, deadlineAt: "2026-12-01T00:00:00.000Z" },
+        refusal: "already_extended",
+      },
+      {
+        row: rowOf(),
+        input: { ...EXTENSION, deadlineAt: "2026-10-01T00:00:00.000Z" },
+        refusal: "not_an_extension",
+      },
+      {
+        row: rowOf(),
+        input: { ...EXTENSION, deadlineAt: "2027-06-01T00:00:00.000Z" },
+        refusal: "exceeds_article_12_cap",
+      },
+      {
+        row: rowOf(),
+        input: { ...EXTENSION, deadlineExtendedAt: "2026-09-01T00:00:00.000Z" },
+        refusal: "recorded_before_submission",
+      },
       // ADR-0600: granted a day after the deadline in force (2026-10-28) — too late to inform the subject.
-      { row: rowOf(), input: { ...EXTENSION, deadlineExtendedAt: "2026-10-29T00:00:00.000Z" }, refusal: "deadline_already_passed" },
+      {
+        row: rowOf(),
+        input: { ...EXTENSION, deadlineExtendedAt: "2026-10-29T00:00:00.000Z" },
+        refusal: "deadline_already_passed",
+      },
     ];
     const seen: string[] = [];
     for (const c of cases) {
@@ -1244,10 +1323,9 @@ describe("extendDeadline", () => {
       // state — the plan runs before the `UPDATE` is built.
       expect(calls.filter((x) => x.sql.startsWith("UPDATE"))).toEqual([]);
       try {
-        await new PostgresDeletionRequestStore(fakePg([c.row], [extendedRow()]).conn).extendDeadline(
-          REQ,
-          c.input,
-        );
+        await new PostgresDeletionRequestStore(
+          fakePg([c.row], [extendedRow()]).conn,
+        ).extendDeadline(REQ, c.input);
       } catch (err) {
         seen.push((err as DeadlineExtensionRefused).refusal);
       }

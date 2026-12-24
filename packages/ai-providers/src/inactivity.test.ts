@@ -53,7 +53,9 @@ describe("resolveInactivityTimeoutMs", () => {
   it("refuses a value that is not a positive finite number", () => {
     expect(() => resolveInactivityTimeoutMs(0)).toThrow(/inactivity timeout/);
     expect(() => resolveInactivityTimeoutMs(Number.NaN)).toThrow(/inactivity timeout/);
-    expect(() => resolveInactivityTimeoutMs(Number.POSITIVE_INFINITY)).toThrow(/inactivity timeout/);
+    expect(() => resolveInactivityTimeoutMs(Number.POSITIVE_INFINITY)).toThrow(
+      /inactivity timeout/,
+    );
   });
 });
 
@@ -78,7 +80,9 @@ describe("startInactivityWatchdog", () => {
     const wd = startInactivityWatchdog(30);
     const silent = silentStream();
     try {
-      await expect(drain(wd.watch(silent.stream))).rejects.toBeInstanceOf(ProviderInactivityTimeout);
+      await expect(drain(wd.watch(silent.stream))).rejects.toBeInstanceOf(
+        ProviderInactivityTimeout,
+      );
       expect(wd.timedOut).toBe(true);
       expect(wd.signal.aborted).toBe(true);
       expect(silent.cancelled()).toBe(true);

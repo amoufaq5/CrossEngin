@@ -54,7 +54,9 @@ function makeServer(extra: Partial<Parameters<typeof buildOperateGateway>[1]> = 
   };
   const server = buildOperateGateway(resolved, {
     store,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+    }),
     principalResolver,
     opaqueTokenLookup,
     clock: { now: () => new Date("2026-06-03T12:00:00.000Z") },
@@ -124,14 +126,18 @@ describe("operate-server — manifest served end-to-end through the gateway", ()
     const asCashier = await server.runtime.handleRequest(getReq("/v1/products", "key-cashier"));
     expect(asCashier.response.status).toBe(200);
     expect(asCashier.execution.routeOperationId).toBe("product.list");
-    const cashierRows = bodyOf(asCashier.response.bodyBytes)["data"] as Array<Record<string, unknown>>;
+    const cashierRows = bodyOf(asCashier.response.bodyBytes)["data"] as Array<
+      Record<string, unknown>
+    >;
     expect(cashierRows[0]).not.toHaveProperty("unit_cost");
     // `unit_price` is a money `decimal(13, 3)` (ADR-0528), so it leaves the gateway as its canonical
     // wire string — padded to the declared scale — whatever the seeding write put in the store.
     expect(cashierRows[0]).toMatchObject({ sku: "SKU-1", unit_price: "2.000" });
 
     const asManager = await server.runtime.handleRequest(getReq("/v1/products", "key-manager"));
-    const managerRows = bodyOf(asManager.response.bodyBytes)["data"] as Array<Record<string, unknown>>;
+    const managerRows = bodyOf(asManager.response.bodyBytes)["data"] as Array<
+      Record<string, unknown>
+    >;
     expect(managerRows[0]).toHaveProperty("unit_cost", "1.100");
   });
 
@@ -159,9 +165,30 @@ describe("operate-server — manifest served end-to-end through the gateway", ()
 
 describe("operate-server — list pagination + filter from the ListView (P1.8)", () => {
   async function seedThree(store: InMemoryEntityStore): Promise<void> {
-    await store.create(TENANT, "Product", { id: "p-c", sku: "C", name: "Cherry", unit_price: 3, status: "active", category: "g" });
-    await store.create(TENANT, "Product", { id: "p-a", sku: "A", name: "Apple", unit_price: 1, status: "active", category: "g" });
-    await store.create(TENANT, "Product", { id: "p-b", sku: "B", name: "Banana", unit_price: 2, status: "archived", category: "g" });
+    await store.create(TENANT, "Product", {
+      id: "p-c",
+      sku: "C",
+      name: "Cherry",
+      unit_price: 3,
+      status: "active",
+      category: "g",
+    });
+    await store.create(TENANT, "Product", {
+      id: "p-a",
+      sku: "A",
+      name: "Apple",
+      unit_price: 1,
+      status: "active",
+      category: "g",
+    });
+    await store.create(TENANT, "Product", {
+      id: "p-b",
+      sku: "B",
+      name: "Banana",
+      unit_price: 2,
+      status: "archived",
+      category: "g",
+    });
   }
 
   it("paginates with ?limit and follows the opaque cursor (sorted by the view's default)", async () => {
@@ -181,13 +208,17 @@ describe("operate-server — list pagination + filter from the ListView (P1.8)",
     );
     const secondRows = bodyOf(second.response.bodyBytes)["data"] as Array<Record<string, unknown>>;
     expect(secondRows.map((r) => r["name"])).toEqual(["Cherry"]);
-    expect((bodyOf(second.response.bodyBytes)["page"] as { nextCursor: string | null }).nextCursor).toBeNull();
+    expect(
+      (bodyOf(second.response.bodyBytes)["page"] as { nextCursor: string | null }).nextCursor,
+    ).toBeNull();
   });
 
   it("filters by an equality param on a filterable column", async () => {
     const { server, store } = makeServer();
     await seedThree(store);
-    const res = await server.runtime.handleRequest(getReq("/v1/products?status=active", "key-manager"));
+    const res = await server.runtime.handleRequest(
+      getReq("/v1/products?status=active", "key-manager"),
+    );
     const rows = bodyOf(res.response.bodyBytes)["data"] as Array<Record<string, unknown>>;
     expect(rows).toHaveLength(2);
     expect(rows.every((r) => r["status"] === "active")).toBe(true);
@@ -198,20 +229,28 @@ describe("operate-server — list pagination + filter from the ListView (P1.8)",
     await store.create(TENANT, "Product", PRODUCT);
 
     // manager: projection keeps id + sku + unit_cost (not redacted for a manager)
-    const mgr = await server.runtime.handleRequest(getReq("/v1/products?fields=sku,unit_cost", "key-manager"));
+    const mgr = await server.runtime.handleRequest(
+      getReq("/v1/products?fields=sku,unit_cost", "key-manager"),
+    );
     const mgrRow = (bodyOf(mgr.response.bodyBytes)["data"] as Array<Record<string, unknown>>)[0]!;
     expect(Object.keys(mgrRow).sort()).toEqual(["id", "sku", "unit_cost"]);
 
     // cashier: same projection, but unit_cost is dropped by redaction → only id + sku
-    const cashier = await server.runtime.handleRequest(getReq("/v1/products?fields=sku,unit_cost", "key-cashier"));
-    const cashierRow = (bodyOf(cashier.response.bodyBytes)["data"] as Array<Record<string, unknown>>)[0]!;
+    const cashier = await server.runtime.handleRequest(
+      getReq("/v1/products?fields=sku,unit_cost", "key-cashier"),
+    );
+    const cashierRow = (
+      bodyOf(cashier.response.bodyBytes)["data"] as Array<Record<string, unknown>>
+    )[0]!;
     expect(Object.keys(cashierRow).sort()).toEqual(["id", "sku"]);
   });
 
   it("projects ?fields on a single record read", async () => {
     const { server, store } = makeServer();
     await store.create(TENANT, "Product", PRODUCT);
-    const read = await server.runtime.handleRequest(getReq("/v1/products/prod-1?fields=name", "key-manager"));
+    const read = await server.runtime.handleRequest(
+      getReq("/v1/products/prod-1?fields=name", "key-manager"),
+    );
     const record = bodyOf(read.response.bodyBytes);
     expect(Object.keys(record).sort()).toEqual(["id", "name"]);
   });
@@ -305,7 +344,9 @@ describe("operate-server — subscription entitlement gate", () => {
     };
     const server = buildOperateGateway(resolved, {
       store,
-      principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+      principalRoles: (p: ResolvedPrincipal | null) => ({
+        primaryRole: p?.grantedScopes[0] ?? "anonymous",
+      }),
       principalResolver,
       opaqueTokenLookup,
       entitlementResolver: new InMemoryEntitlementResolver([[TENANT, { status, planId: "pro" }]]),
@@ -335,7 +376,14 @@ describe("operate-server — subscription entitlement gate", () => {
     const read = await server.runtime.handleRequest(getReq("/v1/products", "key-manager"));
     expect(read.response.status).toBe(200);
     const write = await server.runtime.handleRequest(
-      writeReq("POST", "/v1/products", "key-manager", { id: "p2", sku: "S2", name: "Bread", unit_price: 3, status: "active", category: "grocery" }),
+      writeReq("POST", "/v1/products", "key-manager", {
+        id: "p2",
+        sku: "S2",
+        name: "Bread",
+        unit_price: 3,
+        status: "active",
+        category: "grocery",
+      }),
     );
     expect(write.response.status).toBe(402);
   });
@@ -364,10 +412,14 @@ describe("operate-server — plan record-cap enforcement", () => {
     };
     const server = buildOperateGateway(resolved, {
       store,
-      principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
+      principalRoles: (p: ResolvedPrincipal | null) => ({
+        primaryRole: p?.grantedScopes[0] ?? "anonymous",
+      }),
       principalResolver,
       opaqueTokenLookup,
-      entitlementResolver: new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: cap }]]),
+      entitlementResolver: new InMemoryEntitlementResolver([
+        [TENANT, { status: "active", maxRecordsPerEntity: cap }],
+      ]),
       clock: { now: () => new Date("2026-06-03T12:00:00.000Z") },
     });
     return { server, store };
@@ -375,9 +427,23 @@ describe("operate-server — plan record-cap enforcement", () => {
 
   it("denies a create once the plan's per-entity cap is reached", async () => {
     const { server, store } = cappedServer(1);
-    await store.create(TENANT, "Product", { id: "prod-1", sku: "S1", name: "Milk", unit_price: 2, status: "active", category: "grocery" });
+    await store.create(TENANT, "Product", {
+      id: "prod-1",
+      sku: "S1",
+      name: "Milk",
+      unit_price: 2,
+      status: "active",
+      category: "grocery",
+    });
     const res = await server.runtime.handleRequest(
-      writeReq("POST", "/v1/products", "key-manager", { id: "p2", sku: "S2", name: "Bread", unit_price: 3, status: "active", category: "grocery" }),
+      writeReq("POST", "/v1/products", "key-manager", {
+        id: "p2",
+        sku: "S2",
+        name: "Bread",
+        unit_price: 3,
+        status: "active",
+        category: "grocery",
+      }),
     );
     expect(res.response.status).toBe(402);
     expect(bodyOf(res.response.bodyBytes).reason).toBe("record_limit_reached");
@@ -386,7 +452,15 @@ describe("operate-server — plan record-cap enforcement", () => {
   it("allows a create while under the cap", async () => {
     const { server } = cappedServer(5);
     const res = await server.runtime.handleRequest(
-      writeReq("POST", "/v1/products", "key-manager", { id: "p1", sku: "S1", name: "Milk", unit_price: 2, unit_cost: 1, status: "active", category: "grocery" }),
+      writeReq("POST", "/v1/products", "key-manager", {
+        id: "p1",
+        sku: "S1",
+        name: "Milk",
+        unit_price: 2,
+        unit_cost: 1,
+        status: "active",
+        category: "grocery",
+      }),
     );
     expect(res.response.status).toBe(201);
   });

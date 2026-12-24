@@ -49,10 +49,16 @@ export function resolveWebPushConfig(env: NodeJS.ProcessEnv): WebPushConfigResol
   if (encoded === null) {
     return subject === null
       ? { kind: "absent" }
-      : { kind: "refused", reason: `${WEB_PUSH_SUBJECT_VAR} is set and ${WEB_PUSH_PRIVATE_KEY_VAR} is not` };
+      : {
+          kind: "refused",
+          reason: `${WEB_PUSH_SUBJECT_VAR} is set and ${WEB_PUSH_PRIVATE_KEY_VAR} is not`,
+        };
   }
   if (encoded.startsWith(SECRET_PLACEHOLDER_PREFIX)) {
-    return { kind: "refused", reason: `${WEB_PUSH_PRIVATE_KEY_VAR} still holds the example's placeholder` };
+    return {
+      kind: "refused",
+      reason: `${WEB_PUSH_PRIVATE_KEY_VAR} still holds the example's placeholder`,
+    };
   }
   let keys: VapidKeys;
   try {
@@ -64,10 +70,16 @@ export function resolveWebPushConfig(env: NodeJS.ProcessEnv): WebPushConfigResol
     };
   }
   if (subject === null) {
-    return { kind: "refused", reason: `${WEB_PUSH_SUBJECT_VAR} is required beside ${WEB_PUSH_PRIVATE_KEY_VAR} (a mailto: address or an https: URL)` };
+    return {
+      kind: "refused",
+      reason: `${WEB_PUSH_SUBJECT_VAR} is required beside ${WEB_PUSH_PRIVATE_KEY_VAR} (a mailto: address or an https: URL)`,
+    };
   }
   if (!isVapidSubject(subject)) {
-    return { kind: "refused", reason: `${WEB_PUSH_SUBJECT_VAR} must be a mailto: address or an https: URL` };
+    return {
+      kind: "refused",
+      reason: `${WEB_PUSH_SUBJECT_VAR} must be a mailto: address or an https: URL`,
+    };
   }
   const loopback = value(env, WEB_PUSH_ALLOW_LOOPBACK_VAR);
   return {

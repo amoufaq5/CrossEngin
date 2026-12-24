@@ -94,13 +94,9 @@ export interface EvidencePeriodKey {
  */
 export function evidenceIdFor(key: EvidencePeriodKey): string {
   const digest = sha256(
-    [
-      EVIDENCE_ID_DOMAIN,
-      key.tenantId,
-      key.framework,
-      key.periodStartAt,
-      key.periodEndAt,
-    ].join("\n"),
+    [EVIDENCE_ID_DOMAIN, key.tenantId, key.framework, key.periodStartAt, key.periodEndAt].join(
+      "\n",
+    ),
   );
   return `arv_${digest.slice(0, EVIDENCE_ID_HEX_LENGTH)}`;
 }
@@ -125,8 +121,7 @@ export const EVIDENCE_COMPILATION_REFUSALS = [
   "foreign_item",
 ] as const;
 
-export type EvidenceCompilationRefusal =
-  (typeof EVIDENCE_COMPILATION_REFUSALS)[number];
+export type EvidenceCompilationRefusal = (typeof EVIDENCE_COMPILATION_REFUSALS)[number];
 
 export class EvidenceCompilationRefusedError extends Error {
   constructor(
@@ -146,9 +141,8 @@ export class EvidenceCompilationRefusedError extends Error {
  * excluded: a cancelled campaign produced no review, and counting its items would report a
  * completion rate for a review that did not happen.
  */
-export const EVIDENCE_COMPILABLE_CAMPAIGN_STATUSES: ReadonlySet<
-  AccessReviewCampaign["status"]
-> = new Set(["completed", "archived"]);
+export const EVIDENCE_COMPILABLE_CAMPAIGN_STATUSES: ReadonlySet<AccessReviewCampaign["status"]> =
+  new Set(["completed", "archived"]);
 
 /* --------------------------------------------------------------- the bundle */
 
@@ -238,10 +232,7 @@ export interface CompiledEvidence {
   readonly bundle: EvidenceBundle;
 }
 
-function refuse(
-  refusal: EvidenceCompilationRefusal,
-  detail: string,
-): never {
+function refuse(refusal: EvidenceCompilationRefusal, detail: string): never {
   throw new EvidenceCompilationRefusedError(refusal, detail);
 }
 
@@ -257,9 +248,7 @@ function refuse(
  * decision carrying its id. `AccessReviewDecision.supersedesDecisionId` exists, so a re-decided item
  * has several decisions and counting them all would report a keep *and* a revoke for one grant.
  */
-export function compileCampaignEvidence(
-  input: CompileCampaignEvidenceInput,
-): CompiledEvidence {
+export function compileCampaignEvidence(input: CompileCampaignEvidenceInput): CompiledEvidence {
   if (input.campaigns.length === 0) {
     refuse(
       "no_campaigns",
@@ -448,12 +437,9 @@ export interface SealCompiledEvidenceInput {
  * nothing downstream recomputes it from a stored column — which is ADR-0323's defect, and the reason
  * the store writes `sealedSha256` verbatim and never derives it.
  */
-export function sealCompiledEvidence(
-  input: SealCompiledEvidenceInput,
-): CompiledEvidence {
+export function sealCompiledEvidence(input: SealCompiledEvidenceInput): CompiledEvidence {
   const { compiled } = input;
-  const storageUri =
-    input.storageUri ?? evidenceBundleUri(compiled.evidence.id);
+  const storageUri = input.storageUri ?? evidenceBundleUri(compiled.evidence.id);
   const sealed = sealEvidenceWithBundle({
     evidence: compiled.evidence,
     bundleBytes: evidenceBundleJson(compiled.bundle),
@@ -464,9 +450,10 @@ export function sealCompiledEvidence(
 }
 
 /** `verifyEvidenceSeal` against a bundle re-derived from the persisted rows. */
-export function verifyCompiledEvidenceSeal(
-  compiled: CompiledEvidence,
-): { readonly ok: boolean; readonly reason: string | null } {
+export function verifyCompiledEvidenceSeal(compiled: CompiledEvidence): {
+  readonly ok: boolean;
+  readonly reason: string | null;
+} {
   return verifyEvidenceSeal({
     evidence: compiled.evidence,
     bundleBytes: evidenceBundleJson(compiled.bundle),

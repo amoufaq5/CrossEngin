@@ -11,7 +11,12 @@ import {
   type SpreadPayment,
 } from "./bank-spread-suggestions.js";
 
-const line = (id: string, cents: bigint, date = "2026-03-10", extra: Partial<SpreadLine> = {}): SpreadLine => ({
+const line = (
+  id: string,
+  cents: bigint,
+  date = "2026-03-10",
+  extra: Partial<SpreadLine> = {},
+): SpreadLine => ({
   lineId: id,
   reference: null,
   bookingDate: date,
@@ -79,7 +84,12 @@ describe("suggestPaymentSpreads", () => {
   });
 
   it("finds three or four lines, and never more than its limit", () => {
-    const others = [line("L2", 10_000n), line("L3", 10_000n), line("L4", 10_000n), line("L5", 10_000n)];
+    const others = [
+      line("L2", 10_000n),
+      line("L3", 10_000n),
+      line("L4", 10_000n),
+      line("L5", 10_000n),
+    ];
     const three = suggestPaymentSpreads({
       line: line("L1", 10_000n),
       otherLines: others,
@@ -169,17 +179,25 @@ describe("suggestPaymentSpreads", () => {
   it("offers a spread across bank accounts only when the payment has none on one account", () => {
     const r = suggestPaymentSpreads({
       line: line("L1", 50_000n),
-      otherLines: [line("L2", 50_000n, "2026-03-11", { bankAccountId: "acct-2" }), line("L3", 20_000n)],
+      otherLines: [
+        line("L2", 50_000n, "2026-03-11", { bankAccountId: "acct-2" }),
+        line("L3", 20_000n),
+      ],
       payments: [payment("P1", 100_000n)],
     });
     expect(r.suggestions.map((s) => [s.lines.length, s.sameBankAccount])).toEqual([[2, false]]);
     expect(r.suggestions[0]!.reason).toContain("more than one bank account");
     const both = suggestPaymentSpreads({
       line: line("L1", 50_000n),
-      otherLines: [line("L2", 50_000n, "2026-03-11", { bankAccountId: "acct-2" }), line("L3", 50_000n, "2026-03-12")],
+      otherLines: [
+        line("L2", 50_000n, "2026-03-11", { bankAccountId: "acct-2" }),
+        line("L3", 50_000n, "2026-03-12"),
+      ],
       payments: [payment("P1", 100_000n)],
     });
-    expect(both.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([[["L1", "L3"], true]]);
+    expect(both.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([
+      [["L1", "L3"], true],
+    ]);
   });
 
   it("keeps the line's own account's lines in the pool however many other accounts' lines are nearer", () => {
@@ -193,7 +211,9 @@ describe("suggestPaymentSpreads", () => {
       otherLines: [...crowd, line("Z2", 25_000n, "2026-03-12"), line("Z3", 15_000n, "2026-03-12")],
       payments: [payment("P1", 100_000n)],
     });
-    expect(r.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([[["L1", "Z2", "Z3"], true]]);
+    expect(r.suggestions.map((s) => [s.lines.map((l) => l.lineId), s.sameBankAccount])).toEqual([
+      [["L1", "Z2", "Z3"], true],
+    ]);
   });
 
   it("stops at its suggestion limit", () => {
@@ -219,7 +239,12 @@ describe("suggestPaymentSpreads", () => {
       payments: [payment("P1", 100_000n), payment("P2", 51_004n), payment("P3", 40_000n)],
     });
     expect(r.poolCuts).toEqual([
-      { paymentId: "P1", paymentNumber: "PAY-P1", linesSearched: BANK_SPREAD_LINE_POOL, linesLeftOut: 5 },
+      {
+        paymentId: "P1",
+        paymentNumber: "PAY-P1",
+        linesSearched: BANK_SPREAD_LINE_POOL,
+        linesLeftOut: 5,
+      },
     ]);
   });
 
@@ -227,7 +252,11 @@ describe("suggestPaymentSpreads", () => {
     const others = Array.from({ length: BANK_SPREAD_LINE_POOL }, (_, i) =>
       line(`L${(i + 2).toString().padStart(2, "0")}`, BigInt(1_000 + i)),
     );
-    const r = suggestPaymentSpreads({ line: line("L01", 50_000n), otherLines: others, payments: [payment("P1", 100_000n)] });
+    const r = suggestPaymentSpreads({
+      line: line("L01", 50_000n),
+      otherLines: others,
+      payments: [payment("P1", 100_000n)],
+    });
     expect(r.poolCuts).toEqual([]);
   });
 
@@ -235,9 +264,13 @@ describe("suggestPaymentSpreads", () => {
     // Five payments whose targets no set of lines reaches, each with a full pool to walk, then the
     // one whose spread is there. With one shared counter the five spent the budget and the sixth was
     // never searched.
-    const crowd = Array.from({ length: 40 }, (_, i) => line(`C${String(i).padStart(2, "0")}`, BigInt(101 + i), "2026-03-12"));
+    const crowd = Array.from({ length: 40 }, (_, i) =>
+      line(`C${String(i).padStart(2, "0")}`, BigInt(101 + i), "2026-03-12"),
+    );
     const real = [line("R1", 25_000n, "2026-03-11"), line("R2", 15_000n, "2026-03-11")];
-    const decoys = Array.from({ length: 5 }, (_, i) => payment(`D${i}`, 60_000n + 99_999_00n + BigInt(i)));
+    const decoys = Array.from({ length: 5 }, (_, i) =>
+      payment(`D${i}`, 60_000n + 99_999_00n + BigInt(i)),
+    );
     const r = suggestPaymentSpreads({
       line: line("L1", 60_000n),
       otherLines: [...real, ...crowd],
@@ -245,12 +278,18 @@ describe("suggestPaymentSpreads", () => {
       limits: { linePool: 30, budget: 20_000 },
     });
     expect(r.searchExhausted).toBe(true);
-    expect(r.suggestions.map((sg) => [sg.paymentId, sg.lines.map((l) => l.lineId)])).toEqual([["P1", ["L1", "R1", "R2"]]]);
+    expect(r.suggestions.map((sg) => [sg.paymentId, sg.lines.map((l) => l.lineId)])).toEqual([
+      ["P1", ["L1", "R1", "R2"]],
+    ]);
   });
 
   it("answers nothing for a line with nothing left", () => {
     expect(
-      suggestPaymentSpreads({ line: line("L1", 0n), otherLines: [line("L2", 1n)], payments: [payment("P1", 1n)] }),
+      suggestPaymentSpreads({
+        line: line("L1", 0n),
+        otherLines: [line("L2", 1n)],
+        payments: [payment("P1", 1n)],
+      }),
     ).toEqual({ suggestions: [], searchExhausted: false, poolCuts: [] });
   });
 });

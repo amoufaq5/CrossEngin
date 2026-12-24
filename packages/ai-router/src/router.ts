@@ -271,10 +271,7 @@ export class DefaultLlmRouter implements LlmRouter {
     });
   }
 
-  private async enforceCeilingPreflight(
-    tenantId: string,
-    estimatedCostUsd: number,
-  ): Promise<void> {
+  private async enforceCeilingPreflight(tenantId: string, estimatedCostUsd: number): Promise<void> {
     if (this.costCeiling === undefined) return;
     const check = await this.costTracker.checkCeiling({
       tenantId,

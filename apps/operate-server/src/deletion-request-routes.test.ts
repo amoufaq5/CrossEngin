@@ -63,8 +63,10 @@ function recordingPg(opts: { readonly throws?: boolean } = {}): {
       if (opts.throws === true) throw new Error("relation does not exist");
       return { rows: [], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, statements };
@@ -288,7 +290,10 @@ async function call(
   op: string,
   over: Partial<HandlerInput> = {},
 ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
-  const out = await handlerFor(ctx, op)({
+  const out = await handlerFor(
+    ctx,
+    op,
+  )({
     request: {} as HandlerInput["request"],
     route: {} as HandlerInput["route"],
     principal: principal(),
@@ -358,13 +363,7 @@ describe("the route declarations", () => {
     // these are declared in, and a comment could not enforce it.
     const routes = buildDeletionRequestRoutes(harness().ctx).map((r) => r.route);
     const at = new Date(AT);
-    const matched = matchRoute(
-      routes,
-      "GET",
-      "/v1/platform/deletion-requests/stranded",
-      "v1",
-      at,
-    );
+    const matched = matchRoute(routes, "GET", "/v1/platform/deletion-requests/stranded", "v1", at);
     expect(matched.outcome).toBe("matched");
     expect(matched.route?.operationId).toBe("platform.deletion_requests.stranded");
     const byId = matchRoute(routes, "GET", `/v1/platform/deletion-requests/${REQ}`, "v1", at);
@@ -483,7 +482,10 @@ describe("submit", () => {
     });
     const unset = harness({ deadlineDays: 30, tenantTimeZone: async () => null });
     const r2 = await call(unset.ctx, SUBMIT, { parsedBody: SUBMIT_BODY });
-    expect((r2.body as Record<string, unknown>)["deadlineZone"]).toEqual({ timeZone: "UTC", source: "utc_unset" });
+    expect((r2.body as Record<string, unknown>)["deadlineZone"]).toEqual({
+      timeZone: "UTC",
+      source: "utc_unset",
+    });
   });
 
   it("refuses a body that names a deadline", () => {
@@ -716,9 +718,13 @@ describe("verify", () => {
 
   it("accepts every method the contract admits and nothing it does not", () => {
     for (const m of VERIFICATION_METHODS) {
-      expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: m }).success).toBe(true);
+      expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: m }).success).toBe(
+        true,
+      );
     }
-    expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: "" }).success).toBe(false);
+    expect(VerifyDeletionRequestBodySchema.safeParse({ verificationMethod: "" }).success).toBe(
+      false,
+    );
     expect(VerifyDeletionRequestBodySchema.safeParse({}).success).toBe(false);
   });
 
@@ -931,7 +937,9 @@ describe("reconcile", () => {
   it("applies a conclusive verdict and returns 200 with the refreshed handle", async () => {
     const h = harness(
       {},
-      { verdict: verdictOf({ verdict: "completed_by_evidence", tombstoneId: TOMB, applied: true }) },
+      {
+        verdict: verdictOf({ verdict: "completed_by_evidence", tombstoneId: TOMB, applied: true }),
+      },
     );
     const res = await call(h.ctx, RECONCILE, { parsedBody: {} });
     expect(res.status).toBe(200);
@@ -990,8 +998,12 @@ describe("reconcile", () => {
   });
 
   it("404s a request that is not there, and 503s one that will not parse", async () => {
-    expect((await call(harness({}, { stored: null }).ctx, RECONCILE, { parsedBody: {} })).status).toBe(404);
-    expect((await call(harness({}, { readThrows: true }).ctx, RECONCILE, { parsedBody: {} })).status).toBe(503);
+    expect(
+      (await call(harness({}, { stored: null }).ctx, RECONCILE, { parsedBody: {} })).status,
+    ).toBe(404);
+    expect(
+      (await call(harness({}, { readThrows: true }).ctx, RECONCILE, { parsedBody: {} })).status,
+    ).toBe(503);
   });
 
   it("refuses an id the column's CHECK would reject", async () => {
@@ -1085,14 +1097,19 @@ describe("unproven", () => {
   });
 
   it("is the reconcile grant, and 501s when reconciliation is unwired", async () => {
-    expect((await call(harness({ reconcileRoles: new Set(["sre"]) }).ctx, UNPROVEN)).status).toBe(403);
+    expect((await call(harness({ reconcileRoles: new Set(["sre"]) }).ctx, UNPROVEN)).status).toBe(
+      403,
+    );
     expect((await call(harness({ reconciler: undefined }).ctx, UNPROVEN)).status).toBe(501);
   });
 });
 
 describe("escalation from the routes (ADR-0324)", () => {
   it("escalates each audit finding, even though a human triggered the look", async () => {
-    const h = harness({}, { findings: [findingOf(), findingOf({ requestId: "dreq_two12345678" })] });
+    const h = harness(
+      {},
+      { findings: [findingOf(), findingOf({ requestId: "dreq_two12345678" })] },
+    );
     await call(h.ctx, UNPROVEN);
     // The audit exists to find a compromise the chain cannot see; one found warrants the incident
     // regardless of who was looking, and the escalator is idempotent per episode.
@@ -1165,9 +1182,10 @@ function sweepPageOf(over: Partial<TombstoneAuditPageLike> = {}): TombstoneAudit
  * A row the store read and the contract refused (ADR-0373). The `detail` is a field path and an
  * issue code, which is what `unreadableDetail` produces and what makes it safe in a response body.
  */
-function refusedRowOf(
-  over: Partial<{ identity: string | null; detail: string }> = {},
-): { readonly identity: string | null; readonly detail: string } {
+function refusedRowOf(over: Partial<{ identity: string | null; detail: string }> = {}): {
+  readonly identity: string | null;
+  readonly detail: string;
+} {
   return { identity: TOMB, detail: "anchors: too_small, scope: invalid_type", ...over };
 }
 
@@ -1328,7 +1346,7 @@ describe("the tombstone sweep (ADR-0327)", () => {
     // refusal is not lost, because the detail carries it and the body lists it.
     expect(h.events[0]?.status).toBe("findings");
     expect(h.events[0]?.detail).toBe("9 examined, 1 finding(s), 1 unreadable");
-    expect((res.body["unreadable"] as unknown[])).toHaveLength(1);
+    expect(res.body["unreadable"] as unknown[]).toHaveLength(1);
   });
 
   it("does not escalate a refused row, having no finding shape to escalate it as", async () => {
@@ -1346,7 +1364,10 @@ describe("the tombstone sweep (ADR-0327)", () => {
   });
 
   it("reports a tombstone that no request names, which no other direction can see", async () => {
-    const h = harness({}, { sweep: sweepPageOf({ examined: 3, findings: [tombstoneFindingOf()] }) });
+    const h = harness(
+      {},
+      { sweep: sweepPageOf({ examined: 3, findings: [tombstoneFindingOf()] }) },
+    );
     const res = await call(h.ctx, SWEEP);
     const findings = res.body["findings"] as TombstoneAuditLike[];
     expect(findings).toHaveLength(1);
@@ -1401,7 +1422,10 @@ describe("the tombstone sweep (ADR-0327)", () => {
   });
 
   it("records findings with the first one's tombstone, and no request id when it has none", async () => {
-    const h = harness({}, { sweep: sweepPageOf({ examined: 9, findings: [tombstoneFindingOf()] }) });
+    const h = harness(
+      {},
+      { sweep: sweepPageOf({ examined: 9, findings: [tombstoneFindingOf()] }) },
+    );
     await call(h.ctx, SWEEP);
     expect(h.events[0]?.status).toBe("findings");
     expect(h.events[0]?.tombstoneId).toBe(TOMB);
@@ -1529,7 +1553,10 @@ describe("the lifecycle trail (meta.tenant_lifecycle_events)", () => {
 
   it("reports lifecycleRecorded: null when no trail store is configured", async () => {
     const h = harness({
-      tenantState: { markPendingDeletion: async () => moveFrom("active"), restore: async () => NO_MOVE },
+      tenantState: {
+        markPendingDeletion: async () => moveFrom("active"),
+        restore: async () => NO_MOVE,
+      },
     });
     const res = await call(h.ctx, VERIFY, { parsedBody: { verificationMethod: "email_link" } });
     // `null` is "this deployment keeps no trail", which is a different fact from a store that was
@@ -1551,7 +1578,10 @@ describe("the lifecycle trail (meta.tenant_lifecycle_events)", () => {
     const pg = recordingPg();
     const h = harness(
       {
-        tenantState: { markPendingDeletion: async () => moveFrom("active"), restore: async () => NO_MOVE },
+        tenantState: {
+          markPendingDeletion: async () => moveFrom("active"),
+          restore: async () => NO_MOVE,
+        },
         lifecycleEvents: new PostgresLifecycleEventStore(pg.conn),
         newEventId: () => EVENT_ID,
       },
@@ -1573,7 +1603,10 @@ describe("the lifecycle trail (meta.tenant_lifecycle_events)", () => {
 
 describe("extend-deadline (H-20)", () => {
   const EXTEND = "platform.deletion_requests.extend_deadline";
-  const BODY = { deadlineAt: "2026-12-30T00:00:00.000Z", reason: "the subject's records span three systems" };
+  const BODY = {
+    deadlineAt: "2026-12-30T00:00:00.000Z",
+    reason: "the subject's records span three systems",
+  };
 
   it("extends in place, stamped with the server's clock, and records it", async () => {
     const h = harness();
@@ -1607,15 +1640,22 @@ describe("extend-deadline (H-20)", () => {
 
   it("answers an unknown request as a 404 and an unreadable one as a 503", async () => {
     const missing = Object.assign(new Error("no such"), { refusal: "not_found" });
-    expect((await call(harness({}, { extendThrows: missing }).ctx, EXTEND, { parsedBody: BODY })).status).toBe(404);
     expect(
-      (await call(harness({}, { extendThrows: new Error("ZodError") }).ctx, EXTEND, { parsedBody: BODY })).status,
+      (await call(harness({}, { extendThrows: missing }).ctx, EXTEND, { parsedBody: BODY })).status,
+    ).toBe(404);
+    expect(
+      (
+        await call(harness({}, { extendThrows: new Error("ZodError") }).ctx, EXTEND, {
+          parsedBody: BODY,
+        })
+      ).status,
     ).toBe(503);
   });
 
   it("answers a lost race as a 409, and refuses a role without the verify grant", async () => {
     expect(
-      (await call(harness({}, { extendReturnsNull: true }).ctx, EXTEND, { parsedBody: BODY })).status,
+      (await call(harness({}, { extendReturnsNull: true }).ctx, EXTEND, { parsedBody: BODY }))
+        .status,
     ).toBe(409);
     const h = harness({ verifyRoles: new Set() });
     expect((await call(h.ctx, EXTEND, { parsedBody: BODY })).status).toBe(403);
@@ -1633,7 +1673,12 @@ describe("pending list (H-20)", () => {
       },
       {
         request: requestOf({ id: "dreq_healthy00001" }),
-        assessment: { standing: "within_deadline", deadlineAt: AT, msPastDeadline: -5, extendedAt: null },
+        assessment: {
+          standing: "within_deadline",
+          deadlineAt: AT,
+          msPastDeadline: -5,
+          extendedAt: null,
+        },
       },
     ],
     unreadable: [],

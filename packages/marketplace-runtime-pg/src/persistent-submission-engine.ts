@@ -22,7 +22,10 @@ export class PersistentPackSubmissionEngine {
   readonly engine: PackSubmissionEngine;
   readonly store: PostgresPackVersionStore;
 
-  constructor(parts: { readonly engine: PackSubmissionEngine; readonly store: PostgresPackVersionStore }) {
+  constructor(parts: {
+    readonly engine: PackSubmissionEngine;
+    readonly store: PostgresPackVersionStore;
+  }) {
     this.engine = parts.engine;
     this.store = parts.store;
   }
@@ -37,7 +40,10 @@ export class PersistentPackSubmissionEngine {
     return this.advance(version, this.engine.submitForReview(version));
   }
 
-  async recordReview(version: PackVersionRecord, outcome: ReviewOutcomeInput): Promise<PackVersionRecord> {
+  async recordReview(
+    version: PackVersionRecord,
+    outcome: ReviewOutcomeInput,
+  ): Promise<PackVersionRecord> {
     return this.advance(version, this.engine.recordReview(version, outcome));
   }
 
@@ -53,7 +59,10 @@ export class PersistentPackSubmissionEngine {
     return this.advance(version, this.engine.withdraw(version, input));
   }
 
-  private async advance(previous: PackVersionRecord, next: PackVersionRecord): Promise<PackVersionRecord> {
+  private async advance(
+    previous: PackVersionRecord,
+    next: PackVersionRecord,
+  ): Promise<PackVersionRecord> {
     await this.store.advance(previous, next);
     return next;
   }

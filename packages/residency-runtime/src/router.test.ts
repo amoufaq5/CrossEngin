@@ -9,7 +9,10 @@ const usOnly: ResidencyProfile = buildProfileFromTemplate("us-only", AT);
 
 describe("decideRegionRouting", () => {
   it("serves when the region is the primary", () => {
-    expect(decideRegionRouting(euOnly, "eu-central")).toEqual({ action: "serve", region: "eu-central" });
+    expect(decideRegionRouting(euOnly, "eu-central")).toEqual({
+      action: "serve",
+      region: "eu-central",
+    });
   });
 
   it("serves when the region is a non-primary allowed region", () => {

@@ -7,11 +7,7 @@ import {
   truncateErrorMessage,
   type AwsCredentials,
 } from "./email-ses.js";
-import {
-  classifyPageFailure,
-  type PageContent,
-  type PageSendResult,
-} from "./page-pagerduty.js";
+import { classifyPageFailure, type PageContent, type PageSendResult } from "./page-pagerduty.js";
 import { retryAfterFromResponse, type PageFetchLike } from "./retry-after.js";
 
 /*
@@ -78,7 +74,8 @@ export function emailPageSubject(content: PageContent): string {
   const head = `[${PAGE_EMAIL_PREFIX} ${content.severity.toUpperCase()}]`;
   const tail = content.incidentId;
   const budget = MAX_PAGE_EMAIL_SUBJECT_LENGTH - head.length - tail.length - 2;
-  const signal = budget <= 0 ? "" : content.signal.slice(0, Math.min(content.signal.length, budget));
+  const signal =
+    budget <= 0 ? "" : content.signal.slice(0, Math.min(content.signal.length, budget));
   return signal.length === 0 ? `${head} ${tail}` : `${head} ${signal} ${tail}`;
 }
 
@@ -131,7 +128,10 @@ export class EmailPageSender {
     if (!PAGE_EMAIL_PATTERN.test(opts.fromAddress)) {
       throw new Error("EmailPageSender: fromAddress must be an email address");
     }
-    if (opts.credentials.accessKeyId.length === 0 || opts.credentials.secretAccessKey.length === 0) {
+    if (
+      opts.credentials.accessKeyId.length === 0 ||
+      opts.credentials.secretAccessKey.length === 0
+    ) {
       throw new Error("EmailPageSender: accessKeyId and secretAccessKey are required");
     }
     // SigV4 derives its signing key through `hmacSha256Hex`, which refuses a key under 16 bytes —

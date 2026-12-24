@@ -10,7 +10,12 @@ import { ReferenceLabel } from "@/components/ReferenceLabel";
 import { ReferencePicker } from "@/components/ReferencePicker";
 import { RefusalNotice } from "@/components/RefusalNotice";
 import { Topbar } from "@/components/Topbar";
-import { fetchForecast, forecastIsEmpty, type ForecastFigures, type ForecastResponse } from "@/lib/crm";
+import {
+  fetchForecast,
+  forecastIsEmpty,
+  type ForecastFigures,
+  type ForecastResponse,
+} from "@/lib/crm";
 import { formatCell, formatCount } from "@/lib/format";
 import { tr } from "@/lib/i18n";
 import { canAccess, entityByName, enumLabel, useSchema } from "@/lib/schema";
@@ -63,16 +68,31 @@ export default function ForecastPage() {
         <div className="mb-4 flex flex-wrap items-end gap-3 text-sm">
           <label className="text-xs text-ink-muted">
             {tr("crm.fromMonth")}
-            <input type="month" value={from} onChange={(e) => setFrom(e.target.value)} className="mt-1 block rounded border border-line px-2 py-1 text-sm" />
+            <input
+              type="month"
+              value={from}
+              onChange={(e) => setFrom(e.target.value)}
+              className="mt-1 block rounded border border-line px-2 py-1 text-sm"
+            />
           </label>
           <label className="text-xs text-ink-muted">
             {tr("crm.toMonth")}
-            <input type="month" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block rounded border border-line px-2 py-1 text-sm" />
+            <input
+              type="month"
+              value={to}
+              onChange={(e) => setTo(e.target.value)}
+              className="mt-1 block rounded border border-line px-2 py-1 text-sm"
+            />
           </label>
           {canPickOwner && (
             <div className="w-64 text-xs text-ink-muted">
               {tr("crm.owner")}
-              <ReferencePicker target="Employee" value={owner} onChange={setOwner} schema={schema} />
+              <ReferencePicker
+                target="Employee"
+                value={owner}
+                onChange={setOwner}
+                schema={schema}
+              />
             </div>
           )}
         </div>
@@ -90,7 +110,12 @@ export default function ForecastPage() {
             <Table
               title={tr("crm.byCurrency")}
               first={null}
-              rows={data.currencies.map((r) => ({ key: r.currency, label: r.currency, currency: r.currency, figures: r }))}
+              rows={data.currencies.map((r) => ({
+                key: r.currency,
+                label: r.currency,
+                currency: r.currency,
+                figures: r,
+              }))}
             />
             <Table
               title={tr("crm.byMonth")}
@@ -119,8 +144,16 @@ export default function ForecastPage() {
                 figures: r,
               }))}
             />
-            {data.stageDefaultedCount > 0 && <p className="text-xs text-ink-muted">{tr("crm.stageDefaulted", { count: data.stageDefaultedCount, defaults })}</p>}
-            {data.unreadableCount > 0 && <p className="text-xs text-amber-700">{tr("crm.unreadableOpportunities", { count: data.unreadableCount })}</p>}
+            {data.stageDefaultedCount > 0 && (
+              <p className="text-xs text-ink-muted">
+                {tr("crm.stageDefaulted", { count: data.stageDefaultedCount, defaults })}
+              </p>
+            )}
+            {data.unreadableCount > 0 && (
+              <p className="text-xs text-amber-700">
+                {tr("crm.unreadableOpportunities", { count: data.unreadableCount })}
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -136,7 +169,12 @@ function Table({
   readonly title: string;
   /** The leading column's heading, or null when the rows are the currencies themselves. */
   readonly first: string | null;
-  readonly rows: readonly { readonly key: string; readonly label: ReactNode; readonly currency: string; readonly figures: ForecastFigures }[];
+  readonly rows: readonly {
+    readonly key: string;
+    readonly label: ReactNode;
+    readonly currency: string;
+    readonly figures: ForecastFigures;
+  }[];
 }) {
   return (
     <section className="rounded-xl border border-line bg-white p-4 md:p-6">
@@ -158,10 +196,18 @@ function Table({
               <tr key={r.key} className="border-b border-line/60 last:border-0">
                 {first !== null && <td className="py-2 pe-4">{r.label}</td>}
                 <td className="py-2 pe-4 text-ink-muted">{r.currency}</td>
-                <td className="py-2 pe-4 text-end tabular-nums">{formatCount(r.figures.openCount)}</td>
-                <td className="py-2 pe-4 text-end tabular-nums">{formatCell(r.figures.pipeline, "money", r.currency)}</td>
-                <td className="py-2 pe-4 text-end font-semibold tabular-nums">{formatCell(r.figures.weighted, "money", r.currency)}</td>
-                <td className="py-2 pe-4 text-end tabular-nums">{formatCell(r.figures.won, "money", r.currency)}</td>
+                <td className="py-2 pe-4 text-end tabular-nums">
+                  {formatCount(r.figures.openCount)}
+                </td>
+                <td className="py-2 pe-4 text-end tabular-nums">
+                  {formatCell(r.figures.pipeline, "money", r.currency)}
+                </td>
+                <td className="py-2 pe-4 text-end font-semibold tabular-nums">
+                  {formatCell(r.figures.weighted, "money", r.currency)}
+                </td>
+                <td className="py-2 pe-4 text-end tabular-nums">
+                  {formatCell(r.figures.won, "money", r.currency)}
+                </td>
               </tr>
             ))}
           </tbody>

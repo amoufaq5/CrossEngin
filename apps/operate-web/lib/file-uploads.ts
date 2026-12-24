@@ -63,7 +63,9 @@ export function uploadContentType(browserType: string): string {
 const BROWSER_SET_HEADERS: ReadonlySet<string> = new Set(["content-length", "host"]);
 
 /** The presigned headers a script may send, unchanged in value. */
-export function headersForBrowserPut(headers: Readonly<Record<string, string>>): Record<string, string> {
+export function headersForBrowserPut(
+  headers: Readonly<Record<string, string>>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
     if (!BROWSER_SET_HEADERS.has(name.toLowerCase())) out[name] = value;
@@ -101,7 +103,11 @@ export function formatFileSize(bytes: number): string {
 export class StorageTransferError extends Error {
   readonly status: number | null;
   constructor(status: number | null) {
-    super(status === null ? tr("fileUpload.storageUnreachable") : tr("fileUpload.storageRefused", { status }));
+    super(
+      status === null
+        ? tr("fileUpload.storageUnreachable")
+        : tr("fileUpload.storageRefused", { status }),
+    );
     this.name = "StorageTransferError";
     this.status = status;
   }
@@ -160,7 +166,9 @@ export async function getFile(id: string): Promise<StoredFile> {
 
 /** A presigned `GET` for one available file, issued (and recorded) by the API on each call. */
 export async function fileDownloadUrl(id: string): Promise<string> {
-  const body = await getJson<{ download: PresignedTransfer }>(`/api/v1/files/${encodeURIComponent(id)}/download`);
+  const body = await getJson<{ download: PresignedTransfer }>(
+    `/api/v1/files/${encodeURIComponent(id)}/download`,
+  );
   return body.download.url;
 }
 
@@ -188,14 +196,17 @@ export async function uploadFile(
   onStage("hashing");
   const checksumSha256 = await sha256Hex(file);
   onStage("requesting");
-  const requested = await postJson<{ file: StoredFile; upload: PresignedTransfer }>("/api/v1/files", {
-    entity,
-    field,
-    filename: file.name,
-    contentType: uploadContentType(file.type),
-    sizeBytes: file.size,
-    ...(checksumSha256 !== null ? { checksumSha256 } : {}),
-  });
+  const requested = await postJson<{ file: StoredFile; upload: PresignedTransfer }>(
+    "/api/v1/files",
+    {
+      entity,
+      field,
+      filename: file.name,
+      contentType: uploadContentType(file.type),
+      sizeBytes: file.size,
+      ...(checksumSha256 !== null ? { checksumSha256 } : {}),
+    },
+  );
   onStage("sending");
   let put: Response;
   try {
@@ -212,6 +223,9 @@ export async function uploadFile(
   }
   if (!put.ok) throw new StorageTransferError(put.status);
   onStage("completing");
-  const done = await postJson<{ file: StoredFile }>(`/api/v1/files/${encodeURIComponent(requested.file.id)}/complete`, {});
+  const done = await postJson<{ file: StoredFile }>(
+    `/api/v1/files/${encodeURIComponent(requested.file.id)}/complete`,
+    {},
+  );
   return done.file;
 }

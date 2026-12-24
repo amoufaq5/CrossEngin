@@ -1,11 +1,6 @@
 import { EntitySchema } from "@crossengin/types/meta-schema";
 import { describe, expect, it } from "vitest";
-import {
-  CASE_ENTITY,
-  CITIZEN_ENTITY,
-  ERP_GOVERNMENT_ENTITIES,
-  PERMIT_ENTITY,
-} from "./entities.js";
+import { CASE_ENTITY, CITIZEN_ENTITY, ERP_GOVERNMENT_ENTITIES, PERMIT_ENTITY } from "./entities.js";
 
 describe("government entities", () => {
   it("all parse against the kernel EntitySchema", () => {

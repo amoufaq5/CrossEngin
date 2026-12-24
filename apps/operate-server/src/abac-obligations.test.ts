@@ -466,9 +466,7 @@ describe("formatAbacObligationCheck", () => {
           { entity: "Patient", operation: "read", field: null, policyKey: "same_facility" },
         ],
         evaluatorDeclared: true,
-        unservedPositions: [
-          { where: "dashboards.ops.permissions", policyKey: "same_region" },
-        ],
+        unservedPositions: [{ where: "dashboards.ops.permissions", policyKey: "same_region" }],
       }),
     );
     expect(line).toContain("1 declared and an evaluator is declared");

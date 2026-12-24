@@ -46,7 +46,11 @@ describe("verifyStripeWebhook", () => {
   });
 
   it("rejects a payload signed with a different secret", () => {
-    const header = computeStripeSignatureHeader(PAYLOAD, "whsec_a_totally_different_secret_value", TIMESTAMP);
+    const header = computeStripeSignatureHeader(
+      PAYLOAD,
+      "whsec_a_totally_different_secret_value",
+      TIMESTAMP,
+    );
     const result = verifyStripeWebhook(PAYLOAD, header, SECRET, { now: NOW });
     expect(result.valid).toBe(false);
     expect(result.reason).toBe("signature_mismatch");
@@ -70,25 +74,39 @@ describe("verifyStripeWebhook", () => {
   it("honors a custom tolerance", () => {
     const header = computeStripeSignatureHeader(PAYLOAD, SECRET, TIMESTAMP);
     const laterNow = new Date((TIMESTAMP + 120) * 1000);
-    expect(verifyStripeWebhook(PAYLOAD, header, SECRET, { now: laterNow, toleranceSeconds: 60 }).valid).toBe(false);
-    expect(verifyStripeWebhook(PAYLOAD, header, SECRET, { now: laterNow, toleranceSeconds: 600 }).valid).toBe(true);
+    expect(
+      verifyStripeWebhook(PAYLOAD, header, SECRET, { now: laterNow, toleranceSeconds: 60 }).valid,
+    ).toBe(false);
+    expect(
+      verifyStripeWebhook(PAYLOAD, header, SECRET, { now: laterNow, toleranceSeconds: 600 }).valid,
+    ).toBe(true);
   });
 
   it("rejects a header with no timestamp or no signature", () => {
-    expect(verifyStripeWebhook(PAYLOAD, "v1=aaaa", SECRET, { now: NOW }).reason).toBe("missing_timestamp");
-    expect(verifyStripeWebhook(PAYLOAD, `t=${TIMESTAMP}`, SECRET, { now: NOW }).reason).toBe("missing_signature");
+    expect(verifyStripeWebhook(PAYLOAD, "v1=aaaa", SECRET, { now: NOW }).reason).toBe(
+      "missing_timestamp",
+    );
+    expect(verifyStripeWebhook(PAYLOAD, `t=${TIMESTAMP}`, SECRET, { now: NOW }).reason).toBe(
+      "missing_signature",
+    );
   });
 
   it("names an absent or empty header missing_header, not missing_timestamp (ADR-0473)", () => {
     expect(verifyStripeWebhook(PAYLOAD, "", SECRET, { now: NOW }).reason).toBe("missing_header");
     expect(verifyStripeWebhook(PAYLOAD, "   ", SECRET, { now: NOW }).reason).toBe("missing_header");
     expect(verifyStripeWebhook(PAYLOAD, null, SECRET, { now: NOW }).reason).toBe("missing_header");
-    expect(verifyStripeWebhook(PAYLOAD, undefined, SECRET, { now: NOW }).reason).toBe("missing_header");
+    expect(verifyStripeWebhook(PAYLOAD, undefined, SECRET, { now: NOW }).reason).toBe(
+      "missing_header",
+    );
   });
 
   it("names a header with no key=value pair malformed_header, which nothing produced before", () => {
-    expect(verifyStripeWebhook(PAYLOAD, "garbage", SECRET, { now: NOW }).reason).toBe("malformed_header");
-    expect(verifyStripeWebhook(PAYLOAD, "a,b", SECRET, { now: NOW }).reason).toBe("malformed_header");
+    expect(verifyStripeWebhook(PAYLOAD, "garbage", SECRET, { now: NOW }).reason).toBe(
+      "malformed_header",
+    );
+    expect(verifyStripeWebhook(PAYLOAD, "a,b", SECRET, { now: NOW }).reason).toBe(
+      "malformed_header",
+    );
   });
 
   it("reports invalid_event_json when a validly-signed body is not JSON", () => {

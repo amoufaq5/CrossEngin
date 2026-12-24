@@ -223,7 +223,10 @@ export function parseRouteBodyLimit(raw: string): RouteBodyLimitParse {
   }
   if (prefix.includes("?") || prefix.includes("#")) {
     // The matcher cuts the query off the request URL, so a prefix containing one could never match.
-    return { ok: false, reason: `prefix must not contain a query or fragment: ${JSON.stringify(prefix)}` };
+    return {
+      ok: false,
+      reason: `prefix must not contain a query or fragment: ${JSON.stringify(prefix)}`,
+    };
   }
   const parsed = parseRequestBodyLimit(size);
   if (!parsed.ok) return { ok: false, reason: `${prefix}: ${parsed.reason}` };

@@ -91,7 +91,8 @@ export const SECRET_PATTERNS: Readonly<
   stripe_live_key: { pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{20,}/g },
   stripe_webhook_secret: { pattern: /\bwhsec_[A-Za-z0-9]{24,}/g },
   aws_secret_access_key: {
-    pattern: /(?<![A-Za-z0-9])aws_?secret_?access_?key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gi,
+    pattern:
+      /(?<![A-Za-z0-9])aws_?secret_?access_?key["']?\s*[:=]\s*["']?([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+=])/gi,
     requires: [/[0-9]/, /[A-Z]/, /[a-z]/],
   },
 };
@@ -105,8 +106,19 @@ export function requiresSubject(match: RegExpMatchArray): string {
 const SECRET_NAME = /SECRET|PASSWORD|PASSWD|TOKEN|PEPPER|PRIVATE|CREDENTIAL|KEY/;
 const NOT_SECRET_SUFFIX = /(?:_ID|_SID|_URL)$/;
 const SECRET_NAME_TOKENS: ReadonlySet<string> = new Set([
-  "SECRET", "SECRETS", "PASSWORD", "PASSWD", "PWD", "TOKEN", "TOKENS", "PEPPER", "PRIVATE",
-  "CREDENTIAL", "CREDENTIALS", "KEY", "APIKEY",
+  "SECRET",
+  "SECRETS",
+  "PASSWORD",
+  "PASSWD",
+  "PWD",
+  "TOKEN",
+  "TOKENS",
+  "PEPPER",
+  "PRIVATE",
+  "CREDENTIAL",
+  "CREDENTIALS",
+  "KEY",
+  "APIKEY",
 ]);
 
 /**
@@ -116,7 +128,10 @@ const SECRET_NAME_TOKENS: ReadonlySet<string> = new Set([
  */
 export function isSecretName(name: string): boolean {
   if (name === name.toUpperCase()) return SECRET_NAME.test(name) && !NOT_SECRET_SUFFIX.test(name);
-  const tokens = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase().split(/[_-]+/);
+  const tokens = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toUpperCase()
+    .split(/[_-]+/);
   if (NOT_SECRET_SUFFIX.test(`_${tokens[tokens.length - 1] ?? ""}`)) return false;
   return tokens.some((t) => SECRET_NAME_TOKENS.has(t));
 }
@@ -153,7 +168,10 @@ export function isYamlFile(path: string): boolean {
 /** `Dockerfile`, `Dockerfile.prod`, `api.Dockerfile`, `Containerfile` — by basename. */
 export function isDockerfile(path: string): boolean {
   const base = path.slice(path.lastIndexOf("/") + 1);
-  return /^(?:Dockerfile|Containerfile)(?:\..+)?$/.test(base) || /\.(?:dockerfile|containerfile)$/i.test(base);
+  return (
+    /^(?:Dockerfile|Containerfile)(?:\..+)?$/.test(base) ||
+    /\.(?:dockerfile|containerfile)$/i.test(base)
+  );
 }
 
 /**
@@ -223,7 +241,8 @@ function assignmentsIn(text: string, family: AssignmentFamily): readonly Assignm
     }
     if (commented || (m[2] ?? "").toUpperCase() !== "ENV") continue;
     const legacy = /^([A-Za-z_][A-Za-z0-9_]*)\s+(.+)$/.exec(rest);
-    if (legacy !== null) out.push({ line: start + 1, variable: legacy[1] ?? "", raw: legacy[2] ?? "" });
+    if (legacy !== null)
+      out.push({ line: start + 1, variable: legacy[1] ?? "", raw: legacy[2] ?? "" });
   }
   return out;
 }
@@ -390,7 +409,9 @@ export function scanForSecretValues(
       // else (ADR-0484): `startsWith` admitted a real secret pasted after the prefix.
       const isPrefixed = (v: string): boolean => family !== "yaml" && placeholderShape.test(v);
       const accepts = (v: string): boolean =>
-        isPrefixed(v) || isReference(v, accepts) || (family === "dockerfile" && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(v));
+        isPrefixed(v) ||
+        isReference(v, accepts) ||
+        (family === "dockerfile" && /^\$[A-Za-z_][A-Za-z0-9_]*$/.test(v));
       if (accepts(value)) {
         placeholdersAccepted += 1;
         continue;
@@ -449,7 +470,8 @@ export function auditSecretValues(
   const violations: SecretViolation[] = [];
   const counts = new Map<string, number>();
   const keyOf = (path: string, kind: string): string => `${path}\u0000${kind}`;
-  for (const f of scan.findings) counts.set(keyOf(f.path, f.kind), (counts.get(keyOf(f.path, f.kind)) ?? 0) + 1);
+  for (const f of scan.findings)
+    counts.set(keyOf(f.path, f.kind), (counts.get(keyOf(f.path, f.kind)) ?? 0) + 1);
 
   const declared = new Map(exemptions.map((e) => [keyOf(e.path, e.kind), e]));
   for (const f of scan.findings) {
@@ -521,7 +543,9 @@ const ZIP_SCAN_ENTRY_BYTES = 32 * 1024 * 1024;
  * extraction, so it is deliberately narrower than `@crossengin/migration`'s `zip.ts`, which this
  * package cannot import (that package devDepends on this one).
  */
-export function zipTextEntries(bytes: Buffer): readonly { readonly name: string; readonly text: string }[] | null {
+export function zipTextEntries(
+  bytes: Buffer,
+): readonly { readonly name: string; readonly text: string }[] | null {
   if (bytes.length < 22 || bytes.readUInt32LE(0) !== 0x04034b50) return null;
   let eocd = -1;
   for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
@@ -546,7 +570,8 @@ export function zipTextEntries(bytes: Buffer): readonly { readonly name: string;
     const name = bytes.subarray(at + 46, at + 46 + nameLength).toString("utf8");
     at = next;
     if (name.endsWith("/")) continue;
-    if ((flags & 0x41) !== 0 || (method !== 0 && method !== 8) || size > ZIP_SCAN_ENTRY_BYTES) return null;
+    if ((flags & 0x41) !== 0 || (method !== 0 && method !== 8) || size > ZIP_SCAN_ENTRY_BYTES)
+      return null;
     if (local + 30 > bytes.length || bytes.readUInt32LE(local) !== 0x04034b50) return null;
     const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
     const data = bytes.subarray(start, start + compressed);
@@ -577,7 +602,12 @@ export function parseIndexListing(listing: string): readonly IndexEntry[] {
   for (const record of listing.split("\0")) {
     const m = /^(\d+) ([0-9a-f]+) (\d)\t(.+)$/s.exec(record);
     if (m === null) continue;
-    const entry: IndexEntry = { mode: m[1] ?? "", object: m[2] ?? "", stage: m[3] ?? "", path: m[4] ?? "" };
+    const entry: IndexEntry = {
+      mode: m[1] ?? "",
+      object: m[2] ?? "",
+      stage: m[3] ?? "",
+      path: m[4] ?? "",
+    };
     // A gitlink names a commit in another repository, not content of this one.
     if (entry.mode === "160000") continue;
     const held = byPath.get(entry.path);
@@ -604,7 +634,9 @@ export function splitCatFileBatch(output: Buffer, expected: number): readonly Bu
     at = eol + 1 + size + 1;
   }
   if (blobs.length !== expected) {
-    throw new Error(`git cat-file --batch answered ${blobs.length} objects for ${expected} requested`);
+    throw new Error(
+      `git cat-file --batch answered ${blobs.length} objects for ${expected} requested`,
+    );
   }
   return blobs;
 }

@@ -34,7 +34,11 @@ import { RSD_SERVICE_FOR_KIND } from "./track-trace-epcis.js";
  * **not reached** / answered with a transient failure (the drain retries with backoff).
  */
 export type TrackTraceSubmission =
-  | { readonly kind: "accepted"; readonly reference: string | null; readonly messages: readonly TrackTraceMessage[] }
+  | {
+      readonly kind: "accepted";
+      readonly reference: string | null;
+      readonly messages: readonly TrackTraceMessage[];
+    }
   | { readonly kind: "rejected"; readonly messages: readonly TrackTraceMessage[] }
   | { readonly kind: "retry"; readonly messages: readonly TrackTraceMessage[] };
 
@@ -51,7 +55,10 @@ export interface TrackTraceTransport {
   submit(input: TrackTraceSubmitInput): Promise<TrackTraceSubmission>;
 }
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{
+export type FetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
+) => Promise<{
   readonly status: number;
   readonly headers: { get(name: string): string | null };
   text(): Promise<string>;
@@ -72,7 +79,10 @@ export function classifyHttpStatus(status: number): "accepted" | "rejected" | "r
 }
 
 /** The authority's own messages from a JSON body, if it has any (`errors`, `messages`, `message`). */
-export function messagesFromJson(body: string, level: TrackTraceMessage["level"]): readonly TrackTraceMessage[] {
+export function messagesFromJson(
+  body: string,
+  level: TrackTraceMessage["level"],
+): readonly TrackTraceMessage[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -81,18 +91,33 @@ export function messagesFromJson(body: string, level: TrackTraceMessage["level"]
   }
   if (parsed === null || typeof parsed !== "object") return [];
   const o = parsed as Record<string, unknown>;
-  const list = Array.isArray(o["errors"]) ? o["errors"] : Array.isArray(o["messages"]) ? o["messages"] : null;
+  const list = Array.isArray(o["errors"])
+    ? o["errors"]
+    : Array.isArray(o["messages"])
+      ? o["messages"]
+      : null;
   if (list !== null) {
     return list.slice(0, 50).map((m: unknown) => {
       const e = (m ?? {}) as Record<string, unknown>;
       return {
         level,
-        code: clip(typeof e["code"] === "string" || typeof e["code"] === "number" ? String(e["code"]) : "authority"),
+        code: clip(
+          typeof e["code"] === "string" || typeof e["code"] === "number"
+            ? String(e["code"])
+            : "authority",
+        ),
         message: clip(typeof e["message"] === "string" ? e["message"] : JSON.stringify(m)),
       };
     });
   }
-  if (typeof o["message"] === "string") return [{ level, code: typeof o["code"] === "string" ? clip(o["code"]) : "authority", message: clip(o["message"]) }];
+  if (typeof o["message"] === "string")
+    return [
+      {
+        level,
+        code: typeof o["code"] === "string" ? clip(o["code"]) : "authority",
+        message: clip(o["message"]),
+      },
+    ];
   return [];
 }
 
@@ -100,21 +125,46 @@ function unreached(err: unknown): TrackTraceSubmission {
   const name = err instanceof Error ? err.name : "Error";
   return {
     kind: "retry",
-    messages: [{ level: "error", code: "authority_unreachable", message: name === "AbortError" || name === "TimeoutError" ? "the authority did not answer in time" : "the authority could not be reached" }],
+    messages: [
+      {
+        level: "error",
+        code: "authority_unreachable",
+        message:
+          name === "AbortError" || name === "TimeoutError"
+            ? "the authority did not answer in time"
+            : "the authority could not be reached",
+      },
+    ],
   };
 }
 
-async function post(fetchFn: FetchLike, url: string, headers: Record<string, string>, body: string) {
+async function post(
+  fetchFn: FetchLike,
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+) {
   return fetchFn(url, { method: "POST", headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 
 function basic(credentials: TrackTraceCredentials): Record<string, string> {
   if (credentials.username === undefined || credentials.password === undefined) return {};
-  return { authorization: `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString("base64")}` };
+  return {
+    authorization: `Basic ${Buffer.from(`${credentials.username}:${credentials.password}`).toString("base64")}`,
+  };
 }
 
 function missing(what: string): TrackTraceSubmission {
-  return { kind: "rejected", messages: [{ level: "error", code: "credentials_incomplete", message: `the connection has no ${what}; connect the authority again` }] };
+  return {
+    kind: "rejected",
+    messages: [
+      {
+        level: "error",
+        code: "credentials_incomplete",
+        message: `the connection has no ${what}; connect the authority again`,
+      },
+    ],
+  };
 }
 
 /** EDA: bare EPCIS 1.2 XML, bearer token, `202 {messageId}`. Shape published; endpoint not verified. */
@@ -125,7 +175,16 @@ export function edaTransport(fetchFn: FetchLike): TrackTraceTransport {
     async submit({ connection, credentials, event }) {
       if (credentials.token === undefined) return missing("bearer token");
       try {
-        const res = await post(fetchFn, connection.endpoint, { authorization: `Bearer ${credentials.token}`, "content-type": "application/xml", accept: "application/json" }, event.payload);
+        const res = await post(
+          fetchFn,
+          connection.endpoint,
+          {
+            authorization: `Bearer ${credentials.token}`,
+            "content-type": "application/xml",
+            accept: "application/json",
+          },
+          event.payload,
+        );
         const body = await res.text();
         const verdict = classifyHttpStatus(res.status);
         if (verdict === "accepted") {
@@ -136,10 +195,28 @@ export function edaTransport(fetchFn: FetchLike): TrackTraceTransport {
           } catch {
             reference = null;
           }
-          return { kind: "accepted", reference, messages: [{ level: "info", code: `http_${res.status}`, message: "received by the authority" }] };
+          return {
+            kind: "accepted",
+            reference,
+            messages: [
+              { level: "info", code: `http_${res.status}`, message: "received by the authority" },
+            ],
+          };
         }
         const messages = messagesFromJson(body, "error");
-        return { kind: verdict, messages: messages.length > 0 ? messages : [{ level: "error", code: `http_${res.status}`, message: clip(body.trim()) || `the authority answered ${res.status}` }] };
+        return {
+          kind: verdict,
+          messages:
+            messages.length > 0
+              ? messages
+              : [
+                  {
+                    level: "error",
+                    code: `http_${res.status}`,
+                    message: clip(body.trim()) || `the authority answered ${res.status}`,
+                  },
+                ],
+        };
       } catch (err) {
         return unreached(err);
       }
@@ -158,17 +235,41 @@ export function tatmeenTransport(fetchFn: FetchLike): TrackTraceTransport {
         const res = await post(
           fetchFn,
           connection.endpoint,
-          { "x-api-key": credentials.apiKey, ...basic(credentials), "content-type": "application/ld+json", "gs1-epcis-version": "2.0.0", accept: "application/json" },
+          {
+            "x-api-key": credentials.apiKey,
+            ...basic(credentials),
+            "content-type": "application/ld+json",
+            "gs1-epcis-version": "2.0.0",
+            accept: "application/json",
+          },
           event.payload,
         );
         const body = await res.text();
         const verdict = classifyHttpStatus(res.status);
         if (verdict === "accepted") {
           const location = res.headers.get("location");
-          return { kind: "accepted", reference: location === null ? null : clip(location), messages: [{ level: "info", code: `http_${res.status}`, message: "captured by the authority" }] };
+          return {
+            kind: "accepted",
+            reference: location === null ? null : clip(location),
+            messages: [
+              { level: "info", code: `http_${res.status}`, message: "captured by the authority" },
+            ],
+          };
         }
         const messages = messagesFromJson(body, "error");
-        return { kind: verdict, messages: messages.length > 0 ? messages : [{ level: "error", code: `http_${res.status}`, message: clip(body.trim()) || `the authority answered ${res.status}` }] };
+        return {
+          kind: verdict,
+          messages:
+            messages.length > 0
+              ? messages
+              : [
+                  {
+                    level: "error",
+                    code: `http_${res.status}`,
+                    message: clip(body.trim()) || `the authority answered ${res.status}`,
+                  },
+                ],
+        };
       } catch (err) {
         return unreached(err);
       }
@@ -177,7 +278,11 @@ export function tatmeenTransport(fetchFn: FetchLike): TrackTraceTransport {
 }
 
 function xmlEscape(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /** Wraps an RSD operation in SOAP 1.2 with a WS-Security `UsernameToken`. Exported for the fakes. */
@@ -193,7 +298,9 @@ export function rsdEnvelope(operation: string, username: string, password: strin
 }
 
 function xmlText(body: string, localName: string): string | null {
-  const m = new RegExp(`<(?:[A-Za-z0-9_-]+:)?${localName}[^>]*>([^<]*)</(?:[A-Za-z0-9_-]+:)?${localName}>`).exec(body);
+  const m = new RegExp(
+    `<(?:[A-Za-z0-9_-]+:)?${localName}[^>]*>([^<]*)</(?:[A-Za-z0-9_-]+:)?${localName}>`,
+  ).exec(body);
   return m === null ? null : m[1]!.trim();
 }
 
@@ -203,7 +310,8 @@ export function rsdTransport(fetchFn: FetchLike): TrackTraceTransport {
     authority: "rsd",
     specification: "unpublished",
     async submit({ connection, credentials, event }) {
-      if (credentials.username === undefined || credentials.password === undefined) return missing("user name and password");
+      if (credentials.username === undefined || credentials.password === undefined)
+        return missing("user name and password");
       const service = RSD_SERVICE_FOR_KIND[event.eventKind];
       const url = `${connection.endpoint.replace(/\/+$/, "")}/${service}`;
       try {
@@ -219,15 +327,33 @@ export function rsdTransport(fetchFn: FetchLike): TrackTraceTransport {
           const code = xmlText(body, "Value") ?? "soap_fault";
           const reason = xmlText(body, "Text") ?? "the authority answered with a fault";
           // A SOAP 1.2 `Sender` fault is the content; a `Receiver` fault is the service.
-          const kind = /Receiver/.test(code) || (res.status >= 500 && !/Sender/.test(code)) ? "retry" : "rejected";
+          const kind =
+            /Receiver/.test(code) || (res.status >= 500 && !/Sender/.test(code))
+              ? "retry"
+              : "rejected";
           return { kind, messages: [{ level: "error", code: clip(code), message: clip(reason) }] };
         }
         const verdict = classifyHttpStatus(res.status);
         if (verdict === "accepted") {
           const reference = xmlText(body, "NOTIFICATIONID") ?? xmlText(body, "NotificationId");
-          return { kind: "accepted", reference, messages: [{ level: "info", code: `http_${res.status}`, message: "accepted by the authority" }] };
+          return {
+            kind: "accepted",
+            reference,
+            messages: [
+              { level: "info", code: `http_${res.status}`, message: "accepted by the authority" },
+            ],
+          };
         }
-        return { kind: verdict, messages: [{ level: "error", code: `http_${res.status}`, message: `the authority answered ${res.status}` }] };
+        return {
+          kind: verdict,
+          messages: [
+            {
+              level: "error",
+              code: `http_${res.status}`,
+              message: `the authority answered ${res.status}`,
+            },
+          ],
+        };
       } catch (err) {
         return unreached(err);
       }
@@ -236,6 +362,12 @@ export function rsdTransport(fetchFn: FetchLike): TrackTraceTransport {
 }
 
 /** The reference transports, one per authority: a total map. */
-export function referenceTransports(fetchFn: FetchLike): Readonly<Record<TrackTraceAuthority, TrackTraceTransport>> {
-  return { rsd: rsdTransport(fetchFn), tatmeen: tatmeenTransport(fetchFn), eda: edaTransport(fetchFn) };
+export function referenceTransports(
+  fetchFn: FetchLike,
+): Readonly<Record<TrackTraceAuthority, TrackTraceTransport>> {
+  return {
+    rsd: rsdTransport(fetchFn),
+    tatmeen: tatmeenTransport(fetchFn),
+    eda: edaTransport(fetchFn),
+  };
 }

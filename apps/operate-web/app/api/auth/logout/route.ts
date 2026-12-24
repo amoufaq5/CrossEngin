@@ -38,7 +38,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const token = (req.cookies.get(SESSION_COOKIE)?.value ?? "").trim();
   const saml = token === "" ? null : await samlLogout(token);
   const ended = saml !== null ? true : token === "" ? false : await endUpstreamSessions(token);
-  const res = NextResponse.json({ ok: true, ended, ...(saml !== null ? { identityProviderUrl: saml } : {}) });
+  const res = NextResponse.json({
+    ok: true,
+    ended,
+    ...(saml !== null ? { identityProviderUrl: saml } : {}),
+  });
   // Cleared by overwriting with an empty value under the *same* attributes rather than by
   // name alone: a browser matches a deletion to the cookie it is clearing on name, path and
   // domain, so a clear issued with a different path leaves the original in place.

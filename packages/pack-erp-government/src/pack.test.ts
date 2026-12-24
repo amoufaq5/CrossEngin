@@ -84,7 +84,9 @@ describe("buildErpGovernmentPack — resolved against core", () => {
       registry: coreRegistry(),
     });
     const coreRoles = new Set(Object.keys(buildErpCorePack().roles ?? {}));
-    const own = Object.keys(resolved.roles ?? {}).filter((r) => !coreRoles.has(r)).sort();
+    const own = Object.keys(resolved.roles ?? {})
+      .filter((r) => !coreRoles.has(r))
+      .sort();
     expect(own).toEqual(["case_worker", "gov_admin", "gov_auditor", "permit_officer"]);
     expect(Object.keys(resolved.roles ?? {})).toEqual(
       expect.arrayContaining(["erp_admin", "controller"]),
@@ -103,7 +105,9 @@ describe("buildErpGovernmentPack — resolved against core", () => {
       registry: coreRegistry(),
     });
     const coreWf = new Set(Object.keys(buildErpCorePack().workflows ?? {}));
-    const own = Object.keys(resolved.workflows ?? {}).filter((w) => !coreWf.has(w)).sort();
+    const own = Object.keys(resolved.workflows ?? {})
+      .filter((w) => !coreWf.has(w))
+      .sort();
     expect(own).toEqual(["case_lifecycle"]);
     expect(Object.keys(resolved.workflows ?? {})).toContain("invoice_lifecycle");
   });
@@ -138,10 +142,12 @@ describe("buildErpGovernmentPack — resolved against core", () => {
   });
 
   it("throws when the parent pack is missing from the registry", async () => {
-    const empty: ManifestRegistry = { async getManifest() { return null; } };
-    await expect(
-      resolveManifest(buildErpGovernmentPack(), { registry: empty }),
-    ).rejects.toThrow();
+    const empty: ManifestRegistry = {
+      async getManifest() {
+        return null;
+      },
+    };
+    await expect(resolveManifest(buildErpGovernmentPack(), { registry: empty })).rejects.toThrow();
   });
 });
 

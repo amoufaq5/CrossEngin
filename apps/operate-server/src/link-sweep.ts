@@ -37,7 +37,9 @@ export interface DanglingLinkPruner {
  * not (its join-table FKs cascade, so there's nothing to prune).
  */
 export function isDanglingLinkPruner(store: unknown): store is DanglingLinkPruner {
-  return typeof (store as { pruneDanglingLinks?: unknown } | null)?.pruneDanglingLinks === "function";
+  return (
+    typeof (store as { pruneDanglingLinks?: unknown } | null)?.pruneDanglingLinks === "function"
+  );
 }
 
 /** Options common to the single- and multi-tenant sweeps. */

@@ -116,8 +116,7 @@ export const FAX_OBSERVATION_DISPOSITIONS = [
   /** This `CallSid` already advanced the run — a retried callback. The count does not move. */
   "duplicate",
 ] as const;
-export type FaxObservationDisposition =
-  (typeof FAX_OBSERVATION_DISPOSITIONS)[number];
+export type FaxObservationDisposition = (typeof FAX_OBSERVATION_DISPOSITIONS)[number];
 
 export interface FaxObservationOutcome {
   readonly consecutiveCount: number;
@@ -188,10 +187,7 @@ export function windowMsOf(windowHours: number | undefined): number {
  * a silent clamp, which would have a deployment believing it had asked for something it had not.
  */
 export function isUsableFaxThreshold(value: number | null): boolean {
-  return (
-    value === null ||
-    (Number.isInteger(value) && value >= MIN_FAX_SUPPRESSION_THRESHOLD)
-  );
+  return value === null || (Number.isInteger(value) && value >= MIN_FAX_SUPPRESSION_THRESHOLD);
 }
 
 export const FAX_SUPPRESSION_NOTE_PREFIX = "twilio_voice fax_detected";

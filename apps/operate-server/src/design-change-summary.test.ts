@@ -34,8 +34,12 @@ import { buildTenantManifestLineage } from "./tenant-manifest-lineage.js";
 
 type AssertNever<T extends never> = T;
 // A key on the real view the summary's coverage map does not name is a compile error here.
-export type ViewKeysCovered = AssertNever<Exclude<keyof ManifestDiffView, keyof typeof DIFF_VIEW_COVERAGE>>;
-export type CoverageNamesOnlyViewKeys = AssertNever<Exclude<keyof typeof DIFF_VIEW_COVERAGE, keyof ManifestDiffView>>;
+export type ViewKeysCovered = AssertNever<
+  Exclude<keyof ManifestDiffView, keyof typeof DIFF_VIEW_COVERAGE>
+>;
+export type CoverageNamesOnlyViewKeys = AssertNever<
+  Exclude<keyof typeof DIFF_VIEW_COVERAGE, keyof ManifestDiffView>
+>;
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const BOOT = buildErpCorePack();
@@ -49,14 +53,23 @@ const ADMIN = { roles: ["erp_admin"] };
 function rentals(): Manifest {
   return {
     manifestVersion: "1.0",
-    meta: { name: "Rentals", slug: "tenant/rentals", version: "1.0.0", extends: [ERP_CORE_PACK_SLUG] },
+    meta: {
+      name: "Rentals",
+      slug: "tenant/rentals",
+      version: "1.0.0",
+      extends: [ERP_CORE_PACK_SLUG],
+    },
     entities: [
       {
         name: "Rental",
         traits: ["auditable"],
         fields: [
           { name: "customer_name", type: { kind: "text" }, required: true },
-          { name: "deposit", type: { kind: "decimal", precision: 12, scale: 2 }, classification: "commercial_sensitive" },
+          {
+            name: "deposit",
+            type: { kind: "decimal", precision: 12, scale: 2 },
+            classification: "commercial_sensitive",
+          },
           { name: "contact_email", type: { kind: "email" }, classification: "pii" },
           { name: "notes", type: { kind: "long_text" } },
           { name: "state", type: { kind: "enum", values: ["draft", "approved"] } },
@@ -67,7 +80,14 @@ function rentals(): Manifest {
     ],
     roles: { rental_agent: { name: "rental_agent" } },
     permissions: {
-      Rental: { list: ALL, read: ALL, create: ALL, update: ADMIN, delete: ADMIN, transitions: { approve: ADMIN } },
+      Rental: {
+        list: ALL,
+        read: ALL,
+        create: ALL,
+        update: ADMIN,
+        delete: ADMIN,
+        transitions: { approve: ADMIN },
+      },
       Asset: { list: ALL, read: ALL, create: ADMIN, update: ADMIN, delete: ADMIN },
       MaintenanceVisit: { list: ALL, read: ALL, create: ALL, update: ALL, delete: ADMIN },
     },
@@ -173,8 +193,17 @@ describe("totality", () => {
       comparable: true,
       impact: "breaking",
       baseline: "active_manifest",
-      fieldChanges: [{ entity: "Invoice", field: "total", change: "moved_to_mars", from: null, to: null }],
-      warnings: [{ code: "something_new", impact: "breaking", message: "A newer differ said this.", entities: [] }],
+      fieldChanges: [
+        { entity: "Invoice", field: "total", change: "moved_to_mars", from: null, to: null },
+      ],
+      warnings: [
+        {
+          code: "something_new",
+          impact: "breaking",
+          message: "A newer differ said this.",
+          entities: [],
+        },
+      ],
     };
     const summary = summarizeDesignChanges({ diff: view });
     expect(summary.notCovered.map((n) => n.sentence).join(" ")).toContain("Invoice.total");
@@ -220,13 +249,22 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
     // The schema projection reads an entity's own fields, so a trait field would be missing from a
     // sentence that tells the reader what data the new type holds (ADR-0361's narrow side).
     const next = rentals();
-    next.traits = [{ name: "contactable", fields: [{ name: "phone", type: { kind: "text" }, classification: "pii" }] }];
+    next.traits = [
+      {
+        name: "contactable",
+        fields: [{ name: "phone", type: { kind: "text" }, classification: "pii" }],
+      },
+    ];
     const rental = next.entities?.find((e) => e.name === "Rental");
     if (rental === undefined) throw new Error("no Rental");
     rental.traits = ["auditable", "contactable"];
     const summary = tenantChangeSummary(await diffOf(null, next), doc(next));
     expect(sentences(summary)).toContain("Rental.phone is personal data");
-    expect(projectManifestView(doc(next)).entities.find((e) => e.name === "Rental")?.fields.map((f) => f.name)).not.toContain("phone");
+    expect(
+      projectManifestView(doc(next))
+        .entities.find((e) => e.name === "Rental")
+        ?.fields.map((f) => f.name),
+    ).not.toContain("phone");
   });
 
   it("the tenant's summary carries no risk findings, the reviewer's does", async () => {
@@ -283,10 +321,14 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
     (deposit as { classification?: string }).classification = "pii";
     const diff = await diffOf(active, next);
     const summary = tenantChangeSummary(diff, doc(next));
-    expect(summary.leads.map((f) => f.sentence)).toContain("Rental.contact_email moves from personal data to internal.");
+    expect(summary.leads.map((f) => f.sentence)).toContain(
+      "Rental.contact_email moves from personal data to internal.",
+    );
     const raised = summary.changes.find((f) => f.kind === "field_classification_changed");
     expect(raised?.sentence).toBe("Marks Rental.notes as personal data.");
-    expect(summary.leads.map((f) => f.sentence)).toContain("Rental.deposit moves from commercially sensitive to personal data.");
+    expect(summary.leads.map((f) => f.sentence)).toContain(
+      "Rental.deposit moves from commercially sensitive to personal data.",
+    );
     expectTraceable(summary, { diff });
   });
 
@@ -334,7 +376,9 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
       const m = rentals();
       const rental = m.entities?.find((e) => e.name === "Rental");
       rental?.fields.push({ name: "asset", type: { kind: "reference", target: "Asset" } } as never);
-      m.relations = [{ kind: "many_to_one", from: "Rental", field: "asset", to: "Asset", onDelete: "restrict" }] as never;
+      m.relations = [
+        { kind: "many_to_one", from: "Rental", field: "asset", to: "Asset", onDelete: "restrict" },
+      ] as never;
       return m;
     };
     const active = withLink();
@@ -346,13 +390,19 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
     next.permissions = Object.fromEntries(
       Object.entries(next.permissions ?? {}).map(([entity, p]) => [
         entity,
-        Object.fromEntries(Object.entries(p).map(([op, g]) => [op, op === "transitions" ? g : strip(g as never)])),
+        Object.fromEntries(
+          Object.entries(p).map(([op, g]) => [op, op === "transitions" ? g : strip(g as never)]),
+        ),
       ]),
     ) as never;
     const diff = await diffOf(active, next);
     const summary = tenantChangeSummary(diff, doc(next));
-    expect(kinds(summary.leads)).toEqual(expect.arrayContaining(["relation_removed", "role_removed", "permission_revoked"]));
-    expect(summary.leads.find((f) => f.kind === "relation_removed")?.sentence).toBe("Removes the link Rental.asset → Asset.");
+    expect(kinds(summary.leads)).toEqual(
+      expect.arrayContaining(["relation_removed", "role_removed", "permission_revoked"]),
+    );
+    expect(summary.leads.find((f) => f.kind === "relation_removed")?.sentence).toBe(
+      "Removes the link Rental.asset → Asset.",
+    );
     expect(summary.removesNothing).toBe(false);
     expectTraceable(summary, { diff });
   });
@@ -360,8 +410,12 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
   it("changes how a link deletes: a modified link leads", async () => {
     const linked = (onDelete: string): Manifest => {
       const m = rentals();
-      m.entities?.find((e) => e.name === "Rental")?.fields.push({ name: "asset", type: { kind: "reference", target: "Asset" } } as never);
-      m.relations = [{ kind: "many_to_one", from: "Rental", field: "asset", to: "Asset", onDelete }] as never;
+      m.entities
+        ?.find((e) => e.name === "Rental")
+        ?.fields.push({ name: "asset", type: { kind: "reference", target: "Asset" } } as never);
+      m.relations = [
+        { kind: "many_to_one", from: "Rental", field: "asset", to: "Asset", onDelete },
+      ] as never;
       return m;
     };
     const diff = await diffOf(linked("restrict"), linked("set_null"));
@@ -375,9 +429,14 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
     // The live designer's own output: it re-declares the inherited erp_admin with a description, a
     // `roles` change no layer reports, while `roles` is a section this summary does describe.
     const next = rentals();
-    next.roles = { ...next.roles, erp_admin: { name: "erp_admin", description: "Deployment operator role (auto-granted)." } } as never;
+    next.roles = {
+      ...next.roles,
+      erp_admin: { name: "erp_admin", description: "Deployment operator role (auto-granted)." },
+    } as never;
     const summary = tenantChangeSummary(await diffOf(rentals(), next), doc(next));
-    expect(summary.notCovered.find((n) => n.section === "roles")?.sentence).toContain("changes erp_admin");
+    expect(summary.notCovered.find((n) => n.section === "roles")?.sentence).toContain(
+      "changes erp_admin",
+    );
   });
 
   it("a removal only the census sees still withholds 'removes nothing'", async () => {
@@ -393,7 +452,9 @@ describe("summarizeDesignChanges over erp-core-extending manifests", () => {
     const active = { ...rentals(), views: { rental_list: view } } as unknown as Manifest;
     const next = { ...rentals(), views: {} } as Manifest;
     const summary = tenantChangeSummary(await diffOf(active, next), doc(next));
-    expect(summary.notCovered.find((n) => n.section === "views")?.sentence).toContain("removes rental_list");
+    expect(summary.notCovered.find((n) => n.section === "views")?.sentence).toContain(
+      "removes rental_list",
+    );
     expect(summary.removesNothing).toBe(false);
     expect(summary.headline).not.toContain("removes nothing");
   });
@@ -418,7 +479,12 @@ describe("framing", () => {
 
   it("a breaking rating with nothing leading adds a lead rather than reading harmless", () => {
     const summary = summarizeDesignChanges({
-      diff: { ...EMPTY_DIFF_VIEW, comparable: true, impact: "breaking", baseline: "active_manifest" },
+      diff: {
+        ...EMPTY_DIFF_VIEW,
+        comparable: true,
+        impact: "breaking",
+        baseline: "active_manifest",
+      },
     });
     expect(kinds(summary.leads)).toEqual(["impact_unattributed"]);
   });
@@ -431,11 +497,18 @@ describe("framing", () => {
         impact: "breaking",
         baseline: "active_manifest",
         warnings: [
-          { code: "lineage_unresolved", impact: "breaking", message: "This proposal's lineage cannot be composed.", entities: [] },
+          {
+            code: "lineage_unresolved",
+            impact: "breaking",
+            message: "This proposal's lineage cannot be composed.",
+            entities: [],
+          },
         ],
       },
     });
-    expect(summary.leads.map((f) => f.sentence)).toEqual(["This proposal's lineage cannot be composed."]);
+    expect(summary.leads.map((f) => f.sentence)).toEqual([
+      "This proposal's lineage cannot be composed.",
+    ]);
   });
 
   it("reads operations in words", () => {

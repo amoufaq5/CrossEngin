@@ -46,7 +46,10 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
   });
 
   it("offers nothing for a near sum", () => {
-    const r = suggestPaymentCombinations({ line: line(50_000n), payments: [pay("P1", 30_000n), pay("P2", 19_999n)] });
+    const r = suggestPaymentCombinations({
+      line: line(50_000n),
+      payments: [pay("P1", 30_000n), pay("P2", 19_999n)],
+    });
     expect(r.suggestions).toEqual([]);
   });
 
@@ -79,7 +82,10 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
     expect(far.suggestions).toEqual([]);
     const edge = suggestPaymentCombinations({
       line: line(50_000n),
-      payments: [pay("P1", 30_000n), pay("P2", 20_000n, { paidAt: `2026-12-${10 + BANK_COMBINE_DATE_WINDOW_DAYS}` })],
+      payments: [
+        pay("P1", 30_000n),
+        pay("P2", 20_000n, { paidAt: `2026-12-${10 + BANK_COMBINE_DATE_WINDOW_DAYS}` }),
+      ],
     });
     expect(ids(edge)).toEqual(["P1+P2"]);
     const undated = suggestPaymentCombinations({
@@ -145,7 +151,9 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
   it("answers at most the suggestion limit", () => {
     const r = suggestPaymentCombinations({
       line: line(20_000n),
-      payments: Array.from({ length: 12 }, (_, i) => pay(`P${String(i).padStart(2, "0")}`, 10_000n)),
+      payments: Array.from({ length: 12 }, (_, i) =>
+        pay(`P${String(i).padStart(2, "0")}`, 10_000n),
+      ),
     });
     expect(r.suggestions).toHaveLength(BANK_COMBINE_SUGGESTION_LIMIT);
     expect(r.searchExhausted).toBe(false);
@@ -167,12 +175,16 @@ describe("suggestPaymentCombinations (ADR-0510)", () => {
   it("does not report a cut at exactly the pool's worth of payments", () => {
     const r = suggestPaymentCombinations({
       line: line(1_000_000n),
-      payments: Array.from({ length: BANK_COMBINE_PAYMENT_POOL }, (_, i) => pay(`P${String(i).padStart(2, "0")}`, BigInt(100 + i))),
+      payments: Array.from({ length: BANK_COMBINE_PAYMENT_POOL }, (_, i) =>
+        pay(`P${String(i).padStart(2, "0")}`, BigInt(100 + i)),
+      ),
     });
     expect(r.poolCut).toBeNull();
   });
 
   it("answers nothing for a line with nothing left", () => {
-    expect(suggestPaymentCombinations({ line: line(0n), payments: [pay("P1", 1n)] }).suggestions).toEqual([]);
+    expect(
+      suggestPaymentCombinations({ line: line(0n), payments: [pay("P1", 1n)] }).suggestions,
+    ).toEqual([]);
   });
 });

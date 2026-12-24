@@ -54,7 +54,9 @@ const GROUP_LABEL: Readonly<Record<string, string>> = {
 
 function groupText(g: LedgerWithoutLineGroup): string {
   if (g.group === "other_bank_account") {
-    return tr("bank.ledgerGroupOtherBankAccount", { name: g.bankAccountName ?? g.bankAccountId ?? "" });
+    return tr("bank.ledgerGroupOtherBankAccount", {
+      name: g.bankAccountName ?? g.bankAccountId ?? "",
+    });
   }
   return GROUP_LABEL[g.group] ?? tr("bank.ledgerGroupOther", { source: g.group });
 }
@@ -69,7 +71,14 @@ const SHOWN_ITEMS = 10;
 
 function itemText(item: Record<string, unknown>): string {
   const parts: string[] = [];
-  for (const key of ["bookingDate", "entryDate", "entryNumber", "paymentNumber", "reference", "description"]) {
+  for (const key of [
+    "bookingDate",
+    "entryDate",
+    "entryNumber",
+    "paymentNumber",
+    "reference",
+    "description",
+  ]) {
     const v = item[key];
     if (typeof v === "string" && v.length > 0 && !parts.includes(v)) parts.push(v);
   }
@@ -77,11 +86,22 @@ function itemText(item: Record<string, unknown>): string {
   if (kind !== undefined) parts.push(kind);
   const days = item["uncoveredDays"];
   if (typeof days === "number" && days > 0) {
-    parts.push(tr("bank.ledgerGapDays", { count: days, from: String(item["uncoveredFrom"] ?? ""), to: String(item["uncoveredTo"] ?? "") }));
+    parts.push(
+      tr("bank.ledgerGapDays", {
+        count: days,
+        from: String(item["uncoveredFrom"] ?? ""),
+        to: String(item["uncoveredTo"] ?? ""),
+      }),
+    );
   }
   const inGap = item["postingsWithoutLineInGap"];
   if (typeof inGap === "number" && inGap > 0) {
-    parts.push(tr("bank.ledgerGapPostings", { count: inGap, total: String(item["postingsWithoutLineInGapTotal"] ?? "") }));
+    parts.push(
+      tr("bank.ledgerGapPostings", {
+        count: inGap,
+        total: String(item["postingsWithoutLineInGapTotal"] ?? ""),
+      }),
+    );
   }
   return parts.join(" · ");
 }
@@ -109,7 +129,8 @@ function CauseBlock({
               <li key={`${g.group}:${g.bankAccountId ?? ""}`} className="flex gap-3">
                 <span className="w-28 shrink-0 text-end font-mono">{g.total}</span>
                 <span>
-                  {groupText(g)} · {tr("bank.ledgerCauseSummary", { count: g.count, total: g.total })}
+                  {groupText(g)} ·{" "}
+                  {tr("bank.ledgerCauseSummary", { count: g.count, total: g.total })}
                 </span>
               </li>
             ))}
@@ -125,13 +146,21 @@ function CauseBlock({
         ))}
       </ul>
       {cause.count > SHOWN_ITEMS && (
-        <div className="mt-1 text-xs text-ink-faint">{tr("bank.ledgerMoreItems", { v0: cause.count - SHOWN_ITEMS })}</div>
+        <div className="mt-1 text-xs text-ink-faint">
+          {tr("bank.ledgerMoreItems", { v0: cause.count - SHOWN_ITEMS })}
+        </div>
       )}
     </div>
   );
 }
 
-export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAccountId: string; refreshKey: number }) {
+export function BankLedgerReconciliation({
+  bankAccountId,
+  refreshKey,
+}: {
+  bankAccountId: string;
+  refreshKey: number;
+}) {
   const [asOf, setAsOf] = useState("");
   const [statementId, setStatementId] = useState("");
   const [statements, setStatements] = useState<readonly RecordedStatement[]>([]);
@@ -220,53 +249,83 @@ export function BankLedgerReconciliation({ bankAccountId, refreshKey }: { bankAc
       {result !== null && result.status === "no_statement_balance" && (
         <div className="mt-3 text-sm text-ink-muted">{tr("bank.ledgerNoStatement")}</div>
       )}
-      {result !== null && (result.status === "agrees" || result.status === "differs") && result.statement !== null && (
-        <div className="mt-3 text-sm">
-          <div className="text-ink-muted">
-            {tr("bank.ledgerStatement", { reference: result.statement.reference ?? "", date: result.statement.closingDate })}
-          </div>
-          <table className="mt-2 text-sm">
-            <tbody>
-              <tr>
-                <td className="py-0.5 pe-6 text-ink-muted">{tr("bank.ledgerStatementBalance")}</td>
-                <td className="py-0.5 text-end font-mono">{result.statementBalance} {result.currency}</td>
-              </tr>
-              <tr>
-                <td className="py-0.5 pe-6 text-ink-muted">
-                  {tr("bank.ledgerLedgerBalance")}
-                  {result.ledgerAccount?.code ? ` (${result.ledgerAccount.code})` : ""}
-                </td>
-                <td className="py-0.5 text-end font-mono">{result.ledgerBalance} {result.currency}</td>
-              </tr>
-              <tr>
-                <td className="py-0.5 pe-6 font-medium text-ink">{tr("bank.ledgerDifference")}</td>
-                <td className="py-0.5 text-end font-mono font-medium">{result.difference} {result.currency}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div className={`mt-2 ${result.status === "agrees" ? "text-emerald-700" : "text-amber-700"}`}>
-            {result.status === "agrees"
-              ? tr("bank.ledgerAgrees")
-              : tr("bank.ledgerDiffers", { difference: result.difference ?? "", currency: result.currency })}
-          </div>
-          {result.comparedIn === "transaction" && (
-            <div className="mt-1 text-xs text-ink-faint">{tr("bank.ledgerComparedInTransaction", { currency: result.currency })}</div>
-          )}
-          {result.statement.linesAddUp === false && (
-            <div className="mt-1 text-xs text-amber-700">{tr("bank.ledgerLinesDoNotAddUp")}</div>
-          )}
-          {LEDGER_CAUSE_KEYS.map((k) => {
-            const cause = result.causes?.[k];
-            const groups = k === "ledgerWithoutLine" ? result.causes?.ledgerWithoutLine.bySource : undefined;
-            return cause === undefined ? null : <CauseBlock key={k} label={CAUSE_LABEL[k]} cause={cause} groups={groups} />;
-          })}
-          {result.status === "differs" && result.unexplained !== undefined && Number(result.unexplained) !== 0 && (
-            <div className="mt-3 text-sm text-ink-muted">
-              {tr("bank.ledgerUnexplained", { unexplained: result.unexplained, currency: result.currency })}
+      {result !== null &&
+        (result.status === "agrees" || result.status === "differs") &&
+        result.statement !== null && (
+          <div className="mt-3 text-sm">
+            <div className="text-ink-muted">
+              {tr("bank.ledgerStatement", {
+                reference: result.statement.reference ?? "",
+                date: result.statement.closingDate,
+              })}
             </div>
-          )}
-        </div>
-      )}
+            <table className="mt-2 text-sm">
+              <tbody>
+                <tr>
+                  <td className="py-0.5 pe-6 text-ink-muted">
+                    {tr("bank.ledgerStatementBalance")}
+                  </td>
+                  <td className="py-0.5 text-end font-mono">
+                    {result.statementBalance} {result.currency}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-0.5 pe-6 text-ink-muted">
+                    {tr("bank.ledgerLedgerBalance")}
+                    {result.ledgerAccount?.code ? ` (${result.ledgerAccount.code})` : ""}
+                  </td>
+                  <td className="py-0.5 text-end font-mono">
+                    {result.ledgerBalance} {result.currency}
+                  </td>
+                </tr>
+                <tr>
+                  <td className="py-0.5 pe-6 font-medium text-ink">
+                    {tr("bank.ledgerDifference")}
+                  </td>
+                  <td className="py-0.5 text-end font-mono font-medium">
+                    {result.difference} {result.currency}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div
+              className={`mt-2 ${result.status === "agrees" ? "text-emerald-700" : "text-amber-700"}`}
+            >
+              {result.status === "agrees"
+                ? tr("bank.ledgerAgrees")
+                : tr("bank.ledgerDiffers", {
+                    difference: result.difference ?? "",
+                    currency: result.currency,
+                  })}
+            </div>
+            {result.comparedIn === "transaction" && (
+              <div className="mt-1 text-xs text-ink-faint">
+                {tr("bank.ledgerComparedInTransaction", { currency: result.currency })}
+              </div>
+            )}
+            {result.statement.linesAddUp === false && (
+              <div className="mt-1 text-xs text-amber-700">{tr("bank.ledgerLinesDoNotAddUp")}</div>
+            )}
+            {LEDGER_CAUSE_KEYS.map((k) => {
+              const cause = result.causes?.[k];
+              const groups =
+                k === "ledgerWithoutLine" ? result.causes?.ledgerWithoutLine.bySource : undefined;
+              return cause === undefined ? null : (
+                <CauseBlock key={k} label={CAUSE_LABEL[k]} cause={cause} groups={groups} />
+              );
+            })}
+            {result.status === "differs" &&
+              result.unexplained !== undefined &&
+              Number(result.unexplained) !== 0 && (
+                <div className="mt-3 text-sm text-ink-muted">
+                  {tr("bank.ledgerUnexplained", {
+                    unexplained: result.unexplained,
+                    currency: result.currency,
+                  })}
+                </div>
+              )}
+          </div>
+        )}
     </div>
   );
 }

@@ -43,7 +43,8 @@ export const CAREERS_MAX_BODY_BYTES = 64 * 1024;
 /** A CV carried in the body, base64, is at most this many decoded bytes. */
 export const CAREERS_MAX_CV_BYTES = 2 * 1024 * 1024;
 /** The body cap when a CV may ride in it: the base64 of the CV plus the rest. */
-export const CAREERS_MAX_BODY_BYTES_WITH_CV = Math.ceil((CAREERS_MAX_CV_BYTES * 4) / 3) + CAREERS_MAX_BODY_BYTES;
+export const CAREERS_MAX_BODY_BYTES_WITH_CV =
+  Math.ceil((CAREERS_MAX_CV_BYTES * 4) / 3) + CAREERS_MAX_BODY_BYTES;
 /**
  * The process-wide ceiling on public submissions a minute — applications and consent withdrawals
  * together. It bounds the server's write load; it is not what keeps one company's flood from
@@ -116,7 +117,8 @@ export class CompanySubmissionWindows {
       return true;
     }
     if (w === undefined && this.windows.size >= this.maxKeys) {
-      for (const [k, v] of this.windows) if (nowMs - v.start >= this.windowMs) this.windows.delete(k);
+      for (const [k, v] of this.windows)
+        if (nowMs - v.start >= this.windowMs) this.windows.delete(k);
       if (this.windows.size >= this.maxKeys) return false;
     }
     this.windows.set(key, { start: nowMs, count: 1 });
@@ -187,25 +189,43 @@ export interface CareersIntakeContext {
   readonly withdrawal: CareersWithdrawalWiring | null;
   readonly clock?: () => Date;
   /** Called with the tenant and the outcome; never with an applicant's name or address. */
-  readonly onSubmitted?: (tenantId: string, outcome: "applied" | "absorbed", applicationId: string | null) => void;
+  readonly onSubmitted?: (
+    tenantId: string,
+    outcome: "applied" | "absorbed",
+    applicationId: string | null,
+  ) => void;
   /**
    * Called when a withdrawal link was honoured, with the tenant and what was done; never with the
    * candidate's id, which would let a log reader link the withdrawal to the application it ended.
    */
-  readonly onWithdrawn?: (tenantId: string, outcome: "anonymised" | "pool_consent_withdrawn") => void;
+  readonly onWithdrawn?: (
+    tenantId: string,
+    outcome: "anonymised" | "pool_consent_withdrawn",
+  ) => void;
   readonly onError?: (err: unknown) => void;
 }
 
-function careersJson(status: number, body: unknown, extra: Readonly<Record<string, string>> = {}): RawHttpResponse {
+function careersJson(
+  status: number,
+  body: unknown,
+  extra: Readonly<Record<string, string>> = {},
+): RawHttpResponse {
   return {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extra,
+    },
     body: new TextEncoder().encode(JSON.stringify(body)),
   };
 }
 
 const RECEIVED = { status: "received" } as const;
-const NOT_FOUND = { error: "careers_not_found", detail: "there is no published careers page or open job at this address" } as const;
+const NOT_FOUND = {
+  error: "careers_not_found",
+  detail: "there is no published careers page or open job at this address",
+} as const;
 
 export type CareersRoute =
   | { readonly kind: "listing"; readonly slug: string }
@@ -278,7 +298,12 @@ const ApplicationBodySchema = z
     givenName: z.string().trim().min(1).max(100),
     familyName: z.string().trim().min(1).max(100),
     email: z.string().trim().max(254).email(),
-    phone: z.string().trim().max(32).regex(/^\+?[0-9 ()-]{6,32}$/).optional(),
+    phone: z
+      .string()
+      .trim()
+      .max(32)
+      .regex(/^\+?[0-9 ()-]{6,32}$/)
+      .optional(),
     location: z.string().trim().max(200).optional(),
     headline: z.string().trim().max(200).optional(),
     yearsExperience: z.number().min(0).max(60).optional(),
@@ -326,7 +351,9 @@ export function buildCareersIntake(
 ): (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse | null> {
   const clock = ctx.clock ?? ((): Date => new Date());
 
-  const publishedTenant = async (slug: string): Promise<{ tenant: CareersTenant; intro: string | null; poolMonths: number } | null> => {
+  const publishedTenant = async (
+    slug: string,
+  ): Promise<{ tenant: CareersTenant; intro: string | null; poolMonths: number } | null> => {
     const tenant = await ctx.resolveTenant(slug);
     if (tenant === null || !tenant.active) return null;
     const settings = (await ctx.settings.get(tenant.tenantId)).recruiting;
@@ -345,9 +372,13 @@ export function buildCareersIntake(
    */
   const admitSubmission = (slug: string, nowMs: number, what: string): RawHttpResponse | null => {
     const refuse = (seconds: number): RawHttpResponse =>
-      careersJson(429, { error: "too_many_requests", detail: `too many ${what} right now; try again shortly` }, {
-        "retry-after": seconds.toString(),
-      });
+      careersJson(
+        429,
+        { error: "too_many_requests", detail: `too many ${what} right now; try again shortly` },
+        {
+          "retry-after": seconds.toString(),
+        },
+      );
     const companyWait = ctx.companyWindows.peek(slug, nowMs);
     if (companyWait !== null) return refuse(companyWait);
     const ceilingWait = ctx.window.admit(nowMs);
@@ -356,9 +387,14 @@ export function buildCareersIntake(
     return null;
   };
 
-  const departmentNames = async (access: TenantEntityAccess, openings: readonly EntityRecord[]): Promise<Map<string, string>> => {
+  const departmentNames = async (
+    access: TenantEntityAccess,
+    openings: readonly EntityRecord[],
+  ): Promise<Map<string, string>> => {
     const names = new Map<string, string>();
-    for (const id of new Set(openings.map((o) => text(o, "department_id")).filter((d): d is string => d !== null))) {
+    for (const id of new Set(
+      openings.map((o) => text(o, "department_id")).filter((d): d is string => d !== null),
+    )) {
       const d = await access.read("Department", id);
       const name = text(d, "name");
       if (name !== null) names.set(id, name);
@@ -370,7 +406,11 @@ export function buildCareersIntake(
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
     const access = await ctx.access(page.tenant.tenantId, randomUUID(), "job_application");
-    if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "this careers page cannot be served right now" });
+    if (access === null)
+      return careersJson(503, {
+        error: "careers_unavailable",
+        detail: "this careers page cannot be served right now",
+      });
     const today = clock().toISOString().slice(0, 10);
     const open = (
       await access.readAll(
@@ -394,7 +434,11 @@ export function buildCareersIntake(
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
     const access = await ctx.access(page.tenant.tenantId, randomUUID(), "job_application");
-    if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "this careers page cannot be served right now" });
+    if (access === null)
+      return careersJson(503, {
+        error: "careers_unavailable",
+        detail: "this careers page cannot be served right now",
+      });
     const opening = await access.read(RECRUITING_ENTITY.opening, jobId);
     if (!isListed(opening, clock().toISOString().slice(0, 10))) return careersJson(404, NOT_FOUND);
     const departments = await departmentNames(access, [opening]);
@@ -413,13 +457,19 @@ export function buildCareersIntake(
           : {
               accepted: true,
               maxBytes: Math.min(ctx.cvStorage.maxBytes, CAREERS_MAX_CV_BYTES),
-              contentTypes: CAREERS_CV_CONTENT_TYPES.filter((t) => ctx.cvStorage!.contentTypes.has(t)),
+              contentTypes: CAREERS_CV_CONTENT_TYPES.filter((t) =>
+                ctx.cvStorage!.contentTypes.has(t),
+              ),
             },
       talentPoolMonths: page.poolMonths,
     });
   };
 
-  const apply = async (slug: string, jobId: string, body: Uint8Array | null): Promise<RawHttpResponse> => {
+  const apply = async (
+    slug: string,
+    jobId: string,
+    body: Uint8Array | null,
+  ): Promise<RawHttpResponse> => {
     const now = clock();
     const limited = admitSubmission(slug, now.getTime(), "applications");
     if (limited !== null) return limited;
@@ -427,7 +477,10 @@ export function buildCareersIntake(
     // never the validator's wording, which can quote what was sent.
     const cap = ctx.cvStorage === null ? CAREERS_MAX_BODY_BYTES : CAREERS_MAX_BODY_BYTES_WITH_CV;
     if (body !== null && body.byteLength > cap) {
-      return careersJson(413, { error: "careers_application_too_large", detail: "the application is larger than this page accepts" });
+      return careersJson(413, {
+        error: "careers_application_too_large",
+        detail: "the application is larger than this page accepts",
+      });
     }
     let raw: unknown;
     try {
@@ -438,17 +491,28 @@ export function buildCareersIntake(
     }
     const parsed = ApplicationBodySchema.safeParse(raw);
     if (!parsed.success) {
-      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== ""))];
-      return careersJson(400, { error: "invalid_request", detail: "some fields need correcting", fields });
+      const fields = [
+        ...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== "")),
+      ];
+      return careersJson(400, {
+        error: "invalid_request",
+        detail: "some fields need correcting",
+        fields,
+      });
     }
     const req = parsed.data;
-    if (req.ce_hp_extra !== undefined && req.ce_hp_extra.trim() !== "") return careersJson(202, RECEIVED);
+    if (req.ce_hp_extra !== undefined && req.ce_hp_extra.trim() !== "")
+      return careersJson(202, RECEIVED);
 
     const page = await publishedTenant(slug);
     if (page === null) return careersJson(404, NOT_FOUND);
     const intakeId = randomUUID();
     const access = await ctx.access(page.tenant.tenantId, intakeId, "job_application");
-    if (access === null) return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
+    if (access === null)
+      return careersJson(503, {
+        error: "careers_unavailable",
+        detail: "applications cannot be taken right now",
+      });
     const opening = await access.read(RECRUITING_ENTITY.opening, jobId);
     if (!isListed(opening, now.toISOString().slice(0, 10))) return careersJson(404, NOT_FOUND);
 
@@ -467,7 +531,11 @@ export function buildCareersIntake(
         .map((q) => q.key),
     ].map((k) => `answers.${k}`);
     if (badAnswers.length > 0) {
-      return careersJson(400, { error: "invalid_request", detail: "some answers need correcting", fields: [...new Set(badAnswers)] });
+      return careersJson(400, {
+        error: "invalid_request",
+        detail: "some answers need correcting",
+        fields: [...new Set(badAnswers)],
+      });
     }
 
     let cvBytes: Uint8Array | null = null;
@@ -486,7 +554,11 @@ export function buildCareersIntake(
         !CAREERS_CV_CONTENT_TYPES.includes(req.cv.contentType) ||
         !ctx.cvStorage.contentTypes.has(req.cv.contentType)
       ) {
-        return careersJson(400, { error: "invalid_request", detail: "the CV file is too large or of a kind this page does not take", fields: ["cv"] });
+        return careersJson(400, {
+          error: "invalid_request",
+          detail: "the CV file is too large or of a kind this page does not take",
+          fields: ["cv"],
+        });
       }
       cvBytes = new Uint8Array(decoded);
     }
@@ -530,7 +602,10 @@ export function buildCareersIntake(
         });
         if ("refused" in stored) {
           ctx.onError?.(new Error(`careers CV not stored: ${stored.refused}`));
-          return careersJson(503, { error: "careers_unavailable", detail: "the CV could not be stored; try again shortly" });
+          return careersJson(503, {
+            error: "careers_unavailable",
+            detail: "the CV could not be stored; try again shortly",
+          });
         }
         cvFile = stored.fileId;
       }
@@ -562,9 +637,13 @@ export function buildCareersIntake(
         // On the application only: an uploaded file is bound to the one entity and field it was
         // uploaded for (ADR-0487), and the applicant's CV file belongs to this application.
         ...(cvFile !== null ? { cv_file: cvFile } : {}),
-        ...(req.workAuthorization !== undefined ? { has_work_authorization: req.workAuthorization } : {}),
+        ...(req.workAuthorization !== undefined
+          ? { has_work_authorization: req.workAuthorization }
+          : {}),
         ...(Object.keys(answers).length > 0 ? { answers } : {}),
-        ...(present(req.coverLetter) !== undefined ? { cover_letter: present(req.coverLetter) } : {}),
+        ...(present(req.coverLetter) !== undefined
+          ? { cover_letter: present(req.coverLetter) }
+          : {}),
         consent_to_process: true,
       });
       if (application.kind === "refused") {
@@ -596,7 +675,10 @@ export function buildCareersIntake(
       return careersJson(202, RECEIVED);
     } catch (err) {
       ctx.onError?.(err);
-      return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
+      return careersJson(503, {
+        error: "careers_unavailable",
+        detail: "applications cannot be taken right now",
+      });
     }
   };
 
@@ -616,7 +698,10 @@ export function buildCareersIntake(
     const limited = admitSubmission(slug, now.getTime(), "requests");
     if (limited !== null) return limited;
     if (body !== null && body.byteLength > WITHDRAWAL_MAX_BODY_BYTES) {
-      return careersJson(413, { error: "careers_application_too_large", detail: "the request is larger than this page accepts" });
+      return careersJson(413, {
+        error: "careers_application_too_large",
+        detail: "the request is larger than this page accepts",
+      });
     }
     let raw: unknown;
     try {
@@ -627,18 +712,26 @@ export function buildCareersIntake(
     }
     const parsed = WithdrawalBodySchema.safeParse(raw);
     if (!parsed.success) {
-      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== ""))];
-      return careersJson(400, { error: "invalid_request", detail: "the link is incomplete; open it again from the message it came in", fields });
+      const fields = [
+        ...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== "")),
+      ];
+      return careersJson(400, {
+        error: "invalid_request",
+        detail: "the link is incomplete; open it again from the message it came in",
+        fields,
+      });
     }
     if (ctx.withdrawal === null) {
       return careersJson(503, {
         error: "careers_withdrawal_unavailable",
-        detail: "this server cannot check withdrawal links; write to the company to withdraw your consent",
+        detail:
+          "this server cannot check withdrawal links; write to the company to withdraw your consent",
       });
     }
     const { candidateId, token } = parsed.data;
     const tenant = await ctx.resolveTenant(slug);
-    if (tenant === null || !ctx.withdrawal.verify(tenant.tenantId, candidateId, token)) return careersJson(202, RECEIVED);
+    if (tenant === null || !ctx.withdrawal.verify(tenant.tenantId, candidateId, token))
+      return careersJson(202, RECEIVED);
     const unavailable = careersJson(503, {
       error: "careers_unavailable",
       detail: "your request cannot be taken right now; try again later or write to the company",
@@ -649,12 +742,15 @@ export function buildCareersIntake(
       if (access === null) return unavailable;
       const candidate = await access.read(RECRUITING_ENTITY.candidate, candidateId);
       const status = text(candidate, "pool_status");
-      if (candidate === null || status === null || status === "anonymised") return careersJson(202, RECEIVED);
+      if (candidate === null || status === null || status === "anonymised")
+        return careersJson(202, RECEIVED);
       if (status === "hired") {
         // A hired candidate's application is the record of their hire, held under their employment
         // and not under the pool consent; what the consent covered — being kept for other roles — ends.
         if (candidate["pool_consent"] === true) {
-          const r = await access.update(RECRUITING_ENTITY.candidate, candidateId, { pool_consent: false });
+          const r = await access.update(RECRUITING_ENTITY.candidate, candidateId, {
+            pool_consent: false,
+          });
           if (r.kind === "refused") return refusedWithdrawal(ctx, r, unavailable);
         }
         ctx.onWithdrawn?.(tenant.tenantId, "pool_consent_withdrawn");
@@ -680,21 +776,44 @@ export function buildCareersIntake(
         case "unknown":
           return careersJson(404, NOT_FOUND);
         case "listing":
-          if (method !== "GET") return careersJson(405, { error: "method_not_allowed", detail: "this address is read with GET" }, { allow: "GET" });
+          if (method !== "GET")
+            return careersJson(
+              405,
+              { error: "method_not_allowed", detail: "this address is read with GET" },
+              { allow: "GET" },
+            );
           return await listing(route.slug);
         case "job":
-          if (method !== "GET") return careersJson(405, { error: "method_not_allowed", detail: "this address is read with GET" }, { allow: "GET" });
+          if (method !== "GET")
+            return careersJson(
+              405,
+              { error: "method_not_allowed", detail: "this address is read with GET" },
+              { allow: "GET" },
+            );
           return await job(route.slug, route.jobId);
         case "apply":
-          if (method !== "POST") return careersJson(405, { error: "method_not_allowed", detail: "an application is sent with POST" }, { allow: "POST" });
+          if (method !== "POST")
+            return careersJson(
+              405,
+              { error: "method_not_allowed", detail: "an application is sent with POST" },
+              { allow: "POST" },
+            );
           return await apply(route.slug, route.jobId, body);
         case "withdraw":
-          if (method !== "POST") return careersJson(405, { error: "method_not_allowed", detail: "a withdrawal is sent with POST" }, { allow: "POST" });
+          if (method !== "POST")
+            return careersJson(
+              405,
+              { error: "method_not_allowed", detail: "a withdrawal is sent with POST" },
+              { allow: "POST" },
+            );
           return await withdraw(route.slug, body);
       }
     } catch (err) {
       ctx.onError?.(err);
-      return careersJson(503, { error: "careers_unavailable", detail: "this careers page cannot be served right now" });
+      return careersJson(503, {
+        error: "careers_unavailable",
+        detail: "this careers page cannot be served right now",
+      });
     }
   };
 }
@@ -708,15 +827,30 @@ function writtenId(result: SystemWriteResult): string | null {
 /** A write the intake's own actor was refused: logged by code, answered as unavailable. */
 function refusedWrite(ctx: CareersIntakeContext, result: SystemWriteResult): RawHttpResponse {
   if (result.kind === "refused") {
-    ctx.onError?.(new Error(`careers intake write refused: ${result.operationId} ${result.status.toString()} ${result.error}`));
+    ctx.onError?.(
+      new Error(
+        `careers intake write refused: ${result.operationId} ${result.status.toString()} ${result.error}`,
+      ),
+    );
   }
-  return careersJson(503, { error: "careers_unavailable", detail: "applications cannot be taken right now" });
+  return careersJson(503, {
+    error: "careers_unavailable",
+    detail: "applications cannot be taken right now",
+  });
 }
 
 /** A withdrawal write the intake's actor was refused: logged by code, answered as unavailable. */
-function refusedWithdrawal(ctx: CareersIntakeContext, result: SystemWriteResult, unavailable: RawHttpResponse): RawHttpResponse {
+function refusedWithdrawal(
+  ctx: CareersIntakeContext,
+  result: SystemWriteResult,
+  unavailable: RawHttpResponse,
+): RawHttpResponse {
   if (result.kind === "refused") {
-    ctx.onError?.(new Error(`careers consent withdrawal refused: ${result.operationId} ${result.status.toString()} ${result.error}`));
+    ctx.onError?.(
+      new Error(
+        `careers consent withdrawal refused: ${result.operationId} ${result.status.toString()} ${result.error}`,
+      ),
+    );
   }
   return unavailable;
 }
@@ -725,7 +859,6 @@ function refusedWithdrawal(ctx: CareersIntakeContext, result: SystemWriteResult,
 export function sha256Hex(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
-
 
 /**
  * The uploader recorded on a CV the careers page stored. `meta.files.uploaded_by` is a uuid shape
@@ -738,7 +871,12 @@ interface CvFileService {
   readonly limits: { readonly maxBytes: number; readonly contentTypes: ReadonlySet<string> };
   requestUpload(input: {
     readonly tenantId: string;
-    readonly actor: { readonly principalId: string | null; readonly userId: string | null; readonly roles: readonly string[]; readonly requestId: string };
+    readonly actor: {
+      readonly principalId: string | null;
+      readonly userId: string | null;
+      readonly roles: readonly string[];
+      readonly requestId: string;
+    };
     readonly entity: string;
     readonly field: string;
     readonly filename: string;
@@ -747,14 +885,29 @@ interface CvFileService {
     readonly checksumSha256: string | null;
     readonly dataClass: "pii";
   }): Promise<
-    | { readonly ok: true; readonly file: { readonly id: string }; readonly upload: { readonly url: string; readonly headers: Readonly<Record<string, string>> } }
+    | {
+        readonly ok: true;
+        readonly file: { readonly id: string };
+        readonly upload: {
+          readonly url: string;
+          readonly headers: Readonly<Record<string, string>>;
+        };
+      }
     | { readonly ok: false; readonly refusal: string; readonly detail: string }
   >;
   completeUpload(
     tenantId: string,
     file: { readonly id: string },
-    actor: { readonly principalId: string | null; readonly userId: string | null; readonly roles: readonly string[]; readonly requestId: string },
-  ): Promise<{ readonly ok: true; readonly file: { readonly id: string } } | { readonly ok: false; readonly refusal: string; readonly detail: string }>;
+    actor: {
+      readonly principalId: string | null;
+      readonly userId: string | null;
+      readonly roles: readonly string[];
+      readonly requestId: string;
+    },
+  ): Promise<
+    | { readonly ok: true; readonly file: { readonly id: string } }
+    | { readonly ok: false; readonly refusal: string; readonly detail: string }
+  >;
 }
 
 /**
@@ -766,14 +919,24 @@ interface CvFileService {
  */
 export function cvStorageFromFileService(
   files: CvFileService,
-  fetchFn: (url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array }) => Promise<{ ok: boolean; status: number }>,
+  fetchFn: (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body: Uint8Array },
+  ) => Promise<{ ok: boolean; status: number }>,
 ): CvStorage {
-  const contentTypes = new Set(CAREERS_CV_CONTENT_TYPES.filter((t) => files.limits.contentTypes.has(t)));
+  const contentTypes = new Set(
+    CAREERS_CV_CONTENT_TYPES.filter((t) => files.limits.contentTypes.has(t)),
+  );
   return {
     maxBytes: Math.min(CAREERS_MAX_CV_BYTES, files.limits.maxBytes),
     contentTypes,
     store: async (input) => {
-      const actor = { principalId: CAREERS_INTAKE_UPLOADER_ID, userId: null, roles: [], requestId: `req_intake_${input.intakeId}` };
+      const actor = {
+        principalId: CAREERS_INTAKE_UPLOADER_ID,
+        userId: null,
+        roles: [],
+        requestId: `req_intake_${input.intakeId}`,
+      };
       const requested = await files.requestUpload({
         tenantId: input.tenantId,
         actor,

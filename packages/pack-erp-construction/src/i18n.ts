@@ -53,8 +53,10 @@ export const ERP_CONSTRUCTION_ARABIC_LABELS: Readonly<Record<string, string>> = 
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
   "role.construction_admin.description":
     "صلاحيات كاملة على المشاريع ومقاولي الباطن وأوامر العمل، بما في ذلك الميزانيات والتكاليف.",
-  "role.project_manager.description": "يدير دورة حياة المشروع وأوامر العمل، ويطّلع على الميزانيات والتكاليف التقديرية.",
-  "role.foreman.description": "يجدول أوامر العمل في الموقع ويحدّثها، ويطّلع على المشاريع دون ميزانياتها.",
+  "role.project_manager.description":
+    "يدير دورة حياة المشروع وأوامر العمل، ويطّلع على الميزانيات والتكاليف التقديرية.",
+  "role.foreman.description":
+    "يجدول أوامر العمل في الموقع ويحدّثها، ويطّلع على المشاريع دون ميزانياتها.",
   "role.cost_analyst.description": "اطلاع فقط على المشاريع وأوامر العمل والتكاليف لأغراض التقارير.",
 };
 
@@ -70,7 +72,10 @@ function englishFor(key: string): string {
   const module = MODULE_ENGLISH[key];
   if (module !== undefined) return module;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_CONSTRUCTION_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_CONSTRUCTION_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-construction i18n: no English for '${key}'`);
 }

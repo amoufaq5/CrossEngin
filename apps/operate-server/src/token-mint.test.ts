@@ -1,4 +1,8 @@
-import { ed25519PublicKeyFromSeed, generateEd25519Keypair, verifyEd25519 } from "@crossengin/crypto";
+import {
+  ed25519PublicKeyFromSeed,
+  generateEd25519Keypair,
+  verifyEd25519,
+} from "@crossengin/crypto";
 import { describe, expect, it } from "vitest";
 
 import { readFileSync } from "node:fs";
@@ -128,8 +132,9 @@ describe("mintSessionToken", () => {
     // ADR-0369's defect. Both halves moved together: the reader returns the tail as
     // `secondaryRoles` and the claim carries it.
     const claims = decodeSegment(
-      mint({ roles: { primaryRole: "ap_clerk", secondaryRoles: ["hr_manager", "controller"] } })
-        .token.split(".")[1]!,
+      mint({
+        roles: { primaryRole: "ap_clerk", secondaryRoles: ["hr_manager", "controller"] },
+      }).token.split(".")[1]!,
     );
     expect(claims["scope"]).toBe("ap_clerk hr_manager controller");
     // Primary first is the property every reader depends on, so it is asserted as a position and
@@ -204,9 +209,9 @@ describe("sessionScope", () => {
     // The fence below and the join must be about the same character: a refusal against a delimiter
     // spelled separately from the delimiter is a refusal against a different one.
     expect(SCOPE_DELIMITER).toBe(" ");
-    expect(sessionScope({ primaryRole: "a", secondaryRoles: ["b"] }).split(SCOPE_DELIMITER)).toEqual(
-      ["a", "b"],
-    );
+    expect(
+      sessionScope({ primaryRole: "a", secondaryRoles: ["b"] }).split(SCOPE_DELIMITER),
+    ).toEqual(["a", "b"]);
   });
 
   it("REFUSES a role name carrying whitespace, in either position", () => {
@@ -327,7 +332,10 @@ describe("dedupedSessionRoles", () => {
     // The one case where the row and the claim diverge, which was live on the first pass: the body
     // echoed the row and claimed a secondary role the token does not carry.
     expect(
-      dedupedSessionRoles({ primaryRole: "erp_admin", secondaryRoles: ["erp_admin", "hr_manager"] }),
+      dedupedSessionRoles({
+        primaryRole: "erp_admin",
+        secondaryRoles: ["erp_admin", "hr_manager"],
+      }),
     ).toEqual({ primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] });
   });
 

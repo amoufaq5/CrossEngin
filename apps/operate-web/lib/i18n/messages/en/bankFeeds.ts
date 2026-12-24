@@ -3,8 +3,10 @@ export const bankFeeds = {
   "bankFeeds.subtitle": "Bring statement lines in from your bank without uploading files",
   "bankFeeds.backToStatements": "Back to bank statements",
   "bankFeeds.openFeeds": "Bank feeds",
-  "bankFeeds.notServed": "Bank feeds are not switched on for this deployment. Tell a platform operator.",
-  "bankFeeds.intro": "A feed brings the bank's booked transactions in as statement lines, as if you had imported the bank's own file. Pending transactions are left out until they are booked. Matching works exactly as it does for an imported file.",
+  "bankFeeds.notServed":
+    "Bank feeds are not switched on for this deployment. Tell a platform operator.",
+  "bankFeeds.intro":
+    "A feed brings the bank's booked transactions in as statement lines, as if you had imported the bank's own file. Pending transactions are left out until they are booked. Matching works exactly as it does for an imported file.",
   "bankFeeds.loading": "Loading…",
   "bankFeeds.providerLean": "Lean (Saudi Arabia)",
   "bankFeeds.providerTruelayer": "TrueLayer (UK and Europe)",
@@ -18,7 +20,8 @@ export const bankFeeds = {
   "bankFeeds.connecting": "Connecting…",
   "bankFeeds.institutionId": "Institution id",
   "bankFeeds.institutionHint": "Yapily's id for your bank, such as modelo-sandbox.",
-  "bankFeeds.sftpHint": "Your bank places statement files on an SFTP server. Give the server's details and its host key fingerprint; a connection is never made to a server whose key does not match.",
+  "bankFeeds.sftpHint":
+    "Your bank places statement files on an SFTP server. Give the server's details and its host key fingerprint; a connection is never made to a server whose key does not match.",
   "bankFeeds.sftpHost": "Host",
   "bankFeeds.sftpPort": "Port",
   "bankFeeds.sftpUsername": "Username",
@@ -34,8 +37,10 @@ export const bankFeeds = {
   "bankFeeds.formatCamt": "CAMT.053 (ISO 20022)",
   "bankFeeds.formatMt940": "MT940",
   "bankFeeds.formatCsv": "CSV",
-  "bankFeeds.leanWidgetFailed": "The bank connection window could not be opened. If this keeps happening, tell a platform operator that the console's page policy must allow Lean.",
-  "bankFeeds.plaidWidgetFailed": "The bank connection window could not be opened. If this keeps happening, tell a platform operator that the console's page policy must allow Plaid.",
+  "bankFeeds.leanWidgetFailed":
+    "The bank connection window could not be opened. If this keeps happening, tell a platform operator that the console's page policy must allow Lean.",
+  "bankFeeds.plaidWidgetFailed":
+    "The bank connection window could not be opened. If this keeps happening, tell a platform operator that the console's page policy must allow Plaid.",
   "bankFeeds.connectionsHeading": "Connections",
   "bankFeeds.noConnections": "No bank is connected yet.",
   "bankFeeds.statusPending": "Waiting for the bank",
@@ -46,7 +51,8 @@ export const bankFeeds = {
   "bankFeeds.showAccounts": "Choose accounts",
   "bankFeeds.reconnect": "Reconnect",
   "bankFeeds.disconnect": "Disconnect",
-  "bankFeeds.confirmDisconnect": "Disconnect this bank? Lines already imported stay; nothing more is brought in.",
+  "bankFeeds.confirmDisconnect":
+    "Disconnect this bank? Lines already imported stay; nothing more is brought in.",
   "bankFeeds.finishConnecting": "Finish connecting",
   "bankFeeds.accountsHeading": "Accounts at this bank",
   "bankFeeds.noAccounts": "The bank offered no accounts.",
@@ -55,7 +61,8 @@ export const bankFeeds = {
   "bankFeeds.link": "Link",
   "bankFeeds.linkedTo": "Linked to {account}",
   "bankFeeds.linksHeading": "Linked accounts",
-  "bankFeeds.noLinks": "No account is linked yet. Connect a bank, then link each of its accounts to one of your bank accounts.",
+  "bankFeeds.noLinks":
+    "No account is linked yet. Connect a bank, then link each of its accounts to one of your bank accounts.",
   "bankFeeds.colAccount": "Bank account",
   "bankFeeds.colStatus": "Status",
   "bankFeeds.colLast": "Last sync",
@@ -70,10 +77,19 @@ export const bankFeeds = {
   "bankFeeds.resultImported": { one: "{count} line brought in", other: "{count} lines brought in" },
   "bankFeeds.resultAlready": { one: "{count} already here", other: "{count} already here" },
   "bankFeeds.resultRefused": { one: "{count} refused", other: "{count} refused" },
-  "bankFeeds.resultBalances": { one: "{count} balance recorded", other: "{count} balances recorded" },
+  "bankFeeds.resultBalances": {
+    one: "{count} balance recorded",
+    other: "{count} balances recorded",
+  },
   "bankFeeds.resultFilesRefused": { one: "{count} file refused", other: "{count} files refused" },
-  "bankFeeds.resultRemoved": { one: "the bank removed {count} line already brought in — check it", other: "the bank removed {count} lines already brought in — check them" },
-  "bankFeeds.resultModified": { one: "the bank changed {count} line already brought in — check it", other: "the bank changed {count} lines already brought in — check them" },
+  "bankFeeds.resultRemoved": {
+    one: "the bank removed {count} line already brought in — check it",
+    other: "the bank removed {count} lines already brought in — check them",
+  },
+  "bankFeeds.resultModified": {
+    one: "the bank changed {count} line already brought in — check it",
+    other: "the bank changed {count} lines already brought in — check them",
+  },
   "bankFeeds.resultNoChange": "Nothing new",
   "bankFeeds.resultConsentEnded": "The bank ended access. Reconnect the bank to resume.",
   "bankFeeds.resultFailed": "The last sync failed: {message}",
@@ -83,6 +99,7 @@ export const bankFeeds = {
   "bankFeeds.returnDone": "Your bank is connected. Choose which of its accounts to bring in.",
   "bankFeeds.returnFailed": "The bank did not complete the connection.",
   "bankFeeds.returnUnknown": "This page was opened without a connection to finish.",
-  "bankFeeds.returnLater": "The bank has not confirmed the connection yet. It finishes on its own when the bank does; open Bank feeds to check.",
+  "bankFeeds.returnLater":
+    "The bank has not confirmed the connection yet. It finishes on its own when the bank does; open Bank feeds to check.",
   "bankFeeds.goToFeeds": "Go to bank feeds",
 } as const;

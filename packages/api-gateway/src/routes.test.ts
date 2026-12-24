@@ -53,9 +53,9 @@ describe("RouteDefinitionSchema", () => {
   });
 
   it("rejects deprecated without deprecatedSince", () => {
-    expect(() =>
-      RouteDefinitionSchema.parse({ ...route, isDeprecated: true }),
-    ).toThrow(/deprecatedSince/);
+    expect(() => RouteDefinitionSchema.parse({ ...route, isDeprecated: true })).toThrow(
+      /deprecatedSince/,
+    );
   });
 
   it("rejects sunsetAt without deprecation", () => {
@@ -95,10 +95,7 @@ describe("RouteDefinitionSchema", () => {
     expect(() =>
       RouteDefinitionSchema.parse({
         ...route,
-        pathSegments: [
-          { kind: "wildcard" },
-          { kind: "literal", value: "tail" },
-        ],
+        pathSegments: [{ kind: "wildcard" }, { kind: "literal", value: "tail" }],
       }),
     ).toThrow(/wildcard segment must be the last/);
   });
@@ -358,7 +355,11 @@ describe("OPENAPI_PATH_ITEM_FIELD", () => {
 });
 
 describe("pathTemplateCollisions", () => {
-  const at = (operationId: string, method: RouteDefinition["method"], segs: PathSegment[]): RouteDefinition => ({
+  const at = (
+    operationId: string,
+    method: RouteDefinition["method"],
+    segs: PathSegment[],
+  ): RouteDefinition => ({
     ...route,
     operationId,
     method,
@@ -368,8 +369,14 @@ describe("pathTemplateCollisions", () => {
   it("finds none when every rendered template is distinct", () => {
     expect(
       pathTemplateCollisions([
-        at("a.read", "GET", [{ kind: "literal", value: "a" }, { kind: "parameter", name: "id", pattern: null }]),
-        at("b.read", "GET", [{ kind: "literal", value: "b" }, { kind: "parameter", name: "id", pattern: null }]),
+        at("a.read", "GET", [
+          { kind: "literal", value: "a" },
+          { kind: "parameter", name: "id", pattern: null },
+        ]),
+        at("b.read", "GET", [
+          { kind: "literal", value: "b" },
+          { kind: "parameter", name: "id", pattern: null },
+        ]),
       ]),
     ).toEqual([]);
   });
@@ -407,9 +414,9 @@ describe("pathTemplateCollisions", () => {
       { kind: "literal", value: "admin" },
       { kind: "literal", value: "settings" },
     ];
-    expect(pathTemplateCollisions([at("s.read", "GET", segs), at("s.update", "PUT", segs)])).toEqual(
-      [],
-    );
+    expect(
+      pathTemplateCollisions([at("s.read", "GET", segs), at("s.update", "PUT", segs)]),
+    ).toEqual([]);
   });
 
   it("skips a wildcard route rather than counting it as a collision", () => {

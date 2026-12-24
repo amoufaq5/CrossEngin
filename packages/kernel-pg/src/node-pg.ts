@@ -19,7 +19,10 @@ import {
 const { Pool, Client } = pg;
 
 interface PgPoolClient {
-  query(sql: string, params?: readonly unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }>;
+  query(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<{ rows: unknown[]; rowCount: number | null }>;
   release(err?: Error): void;
   on(event: "error", listener: (err: Error) => void): unknown;
   removeListener(event: "error", listener: (err: Error) => void): unknown;
@@ -31,7 +34,10 @@ interface PgProbeClient {
 }
 
 interface PgPool {
-  query(sql: string, params?: readonly unknown[]): Promise<{ rows: unknown[]; rowCount: number | null }>;
+  query(
+    sql: string,
+    params?: readonly unknown[],
+  ): Promise<{ rows: unknown[]; rowCount: number | null }>;
   connect(): Promise<PgPoolClient>;
   end(): Promise<void>;
   on(event: "error", listener: (err: Error) => void): unknown;
@@ -261,7 +267,8 @@ export function pgTlsPlan(config: Pick<PgConfig, "ssl" | "sslRootCert" | "host">
           ...(validates
             ? {
                 checkServerIdentity: sslModeChecksHostname(config.ssl)
-                  ? (_hostname: string, cert: PeerCertificate) => checkServerIdentity(config.host, cert)
+                  ? (_hostname: string, cert: PeerCertificate) =>
+                      checkServerIdentity(config.host, cert)
                   : () => undefined,
               }
             : {}),
@@ -281,7 +288,8 @@ export interface PgTlsNegotiation {
 
 function defaultNegotiationReporter(n: PgTlsNegotiation): void {
   const how = n.encrypted ? "TLS (server identity unverified)" : "the clear (no TLS)";
-  const why = n.firstAttemptError === null ? "" : ` after the first attempt failed: ${n.firstAttemptError}`;
+  const why =
+    n.firstAttemptError === null ? "" : ` after the first attempt failed: ${n.firstAttemptError}`;
   console.info(`[pg] PGSSLMODE=${n.mode} negotiated ${how}${why}; held for this pool's life`);
 }
 
@@ -304,9 +312,7 @@ export function createNodePgConnection(
   const sessionParameters = pgSessionParameters(settings);
   const sessionSql =
     "SELECT " +
-    sessionParameters
-      .map((p, i) => `set_config('${p.name}', $${String(i + 1)}, false)`)
-      .join(", ");
+    sessionParameters.map((p, i) => `set_config('${p.name}', $${String(i + 1)}, false)`).join(", ");
   const sessionValues = sessionParameters.map((p) => `${String(p.valueMs)}ms`);
   const verify =
     sessionParameters.length === 0
@@ -372,9 +378,7 @@ export function createNodePgConnection(
   const reportNegotiation = options.onTlsNegotiated ?? defaultNegotiationReporter;
   let ready: PgPool | null = tlsPlan.kind === "fixed" ? buildPool(tlsPlan.ssl) : null;
   let negotiating: Promise<PgPool> | null = null;
-  const negotiate = async (
-    plan: Extract<PgTlsPlan, { kind: "negotiated" }>,
-  ): Promise<PgPool> => {
+  const negotiate = async (plan: Extract<PgTlsPlan, { kind: "negotiated" }>): Promise<PgPool> => {
     const mode = config.ssl === "allow" ? "allow" : "prefer";
     let firstAttemptError: string | null = null;
     let chosen = plan.first;
@@ -400,7 +404,8 @@ export function createNodePgConnection(
   };
   const poolFor = async (): Promise<PgPool> => {
     if (ready !== null) return ready;
-    if (tlsPlan.kind === "fixed") throw new Error("unreachable: a fixed plan builds its pool eagerly");
+    if (tlsPlan.kind === "fixed")
+      throw new Error("unreachable: a fixed plan builds its pool eagerly");
     negotiating ??= negotiate(tlsPlan).then(
       (built) => {
         ready = built;
@@ -493,4 +498,5 @@ export function createNodePgConnection(
   return connection;
 }
 
-export const nodePgConnectionFactory: ConnectionFactory = (config) => createNodePgConnection(config);
+export const nodePgConnectionFactory: ConnectionFactory = (config) =>
+  createNodePgConnection(config);

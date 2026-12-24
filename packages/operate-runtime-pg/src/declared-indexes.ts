@@ -89,7 +89,10 @@ function isPrefix(shorter: readonly string[], longer: readonly string[]): boolea
  * `(tenant_id, id)` already leads with, is never emitted, and a single-column declaration under a
  * multi-column one that starts with it costs nothing. Equal lists keep the first, in source order.
  */
-function uncovered(candidates: readonly Candidate[], existing: readonly (readonly string[])[]): Candidate[] {
+function uncovered(
+  candidates: readonly Candidate[],
+  existing: readonly (readonly string[])[],
+): Candidate[] {
   const kept: Candidate[] = [];
   candidates.forEach((c, i) => {
     if (existing.some((e) => isPrefix(c.keys, e))) return;
@@ -104,7 +107,10 @@ function uncovered(candidates: readonly Candidate[], existing: readonly (readonl
 function declaredCandidates(
   manifest: Manifest,
   entityName: string,
-): { readonly fieldLists: readonly { fields: readonly string[]; source: DeclaredIndexSource }[]; readonly skipped: DeclaredIndexSkip[] } {
+): {
+  readonly fieldLists: readonly { fields: readonly string[]; source: DeclaredIndexSource }[];
+  readonly skipped: DeclaredIndexSkip[];
+} {
   const entity = (manifest.entities ?? []).find((e) => e.name === entityName);
   if (entity === undefined) return { fieldLists: [], skipped: [] };
   const fieldLists: { fields: readonly string[]; source: DeclaredIndexSource }[] = [];
@@ -117,7 +123,8 @@ function declaredCandidates(
       continue;
     }
     if (declared) fieldLists.push({ fields: [field.name], source: "field" });
-    else if (field.type.kind === "reference") fieldLists.push({ fields: [field.name], source: "reference" });
+    else if (field.type.kind === "reference")
+      fieldLists.push({ fields: [field.name], source: "reference" });
   }
   for (const idx of entity.indexes ?? []) {
     if (idx.kind !== undefined && idx.kind !== "btree") {
@@ -227,19 +234,23 @@ export function planDocumentStoreIndexes(manifest: Manifest, schema: string): De
         skipped.push({ entity: entity.name, fields: list.fields, reason: "cast_predicate" });
         continue;
       }
-      candidates.push({ entity: entity.name, fields: list.fields, keys: ["tenant_id", ...list.fields], source: list.source });
+      candidates.push({
+        entity: entity.name,
+        fields: list.fields,
+        keys: ["tenant_id", ...list.fields],
+        source: list.source,
+      });
     }
     // `(tenant_id, entity, record_id)` is the table's unique key, which leads with no field, so the
     // only existing coverage is another candidate. The unique indexes ADR-0423 builds are on the
     // same expressions, but they are created only for `unique` fields and a lookup there is served.
-    const uniques = resolvedFields(entity, traits)
-      .flatMap((f) =>
-        f.unique === true
-          ? [["tenant_id", f.name]]
-          : typeof f.unique === "object"
-            ? [["tenant_id", ...f.unique.scope, f.name]]
-            : [],
-      );
+    const uniques = resolvedFields(entity, traits).flatMap((f) =>
+      f.unique === true
+        ? [["tenant_id", f.name]]
+        : typeof f.unique === "object"
+          ? [["tenant_id", ...f.unique.scope, f.name]]
+          : [],
+    );
     for (const c of uncovered(candidates, uniques)) {
       const name = documentLookupIndexName(c.entity, c.fields);
       const exprs = c.fields.map((f) => `(document ->> '${f}')`).join(", ");
@@ -257,12 +268,17 @@ export function planDocumentStoreIndexes(manifest: Manifest, schema: string): De
 }
 
 /** The boot line: what was declared, what is emitted, and what is not and why. */
-export function formatDeclaredIndexPlan(store: "pg" | "pg-columns", plan: DeclaredIndexPlan): string {
+export function formatDeclaredIndexPlan(
+  store: "pg" | "pg-columns",
+  plan: DeclaredIndexPlan,
+): string {
   const bySource = new Map<DeclaredIndexSource, number>();
   for (const i of plan.indexes) bySource.set(i.source, (bySource.get(i.source) ?? 0) + 1);
   const byReason = new Map<DeclaredIndexSkipReason, number>();
   for (const s of plan.skipped) byReason.set(s.reason, (byReason.get(s.reason) ?? 0) + 1);
-  const sources = DECLARED_INDEX_SOURCES.map((s) => `${String(bySource.get(s) ?? 0)} ${s}`).join(", ");
+  const sources = DECLARED_INDEX_SOURCES.map((s) => `${String(bySource.get(s) ?? 0)} ${s}`).join(
+    ", ",
+  );
   const reasons = DECLARED_INDEX_SKIP_REASONS.filter((r) => (byReason.get(r) ?? 0) > 0).map(
     (r) => `${String(byReason.get(r))} ${r}`,
   );
@@ -321,8 +337,13 @@ export async function ensureDeclaredIndexes(
 }
 
 /** One line over a pass's results, naming the count of each outcome and the remedy for a gap. */
-export function formatDeclaredIndexResults(results: readonly DeclaredIndexResult[], remedy: string): string {
-  const counts = DECLARED_INDEX_OUTCOMES.map((o) => [o, results.filter((r) => r.outcome === o).length] as const)
+export function formatDeclaredIndexResults(
+  results: readonly DeclaredIndexResult[],
+  remedy: string,
+): string {
+  const counts = DECLARED_INDEX_OUTCOMES.map(
+    (o) => [o, results.filter((r) => r.outcome === o).length] as const,
+  )
     .filter(([, n]) => n > 0)
     .map(([o, n]) => `${String(n)} ${o}`);
   const gap = results.some((r) => r.outcome !== "present" && r.outcome !== "built");

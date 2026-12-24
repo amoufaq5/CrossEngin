@@ -739,9 +739,7 @@ export function formatAbacObligationCheck(check: AbacObligationCheck): string {
     (check.rowFiltered.length > 0 && check.cursorSealing === "plaintext_accepted"
       ? cursorPlaintextNote(check.rowFiltered)
       : "") +
-    (check.unservedPositions.length > 0
-      ? `; and ${unservedNote(check.unservedPositions)}`
-      : "")
+    (check.unservedPositions.length > 0 ? `; and ${unservedNote(check.unservedPositions)}` : "")
   );
 }
 

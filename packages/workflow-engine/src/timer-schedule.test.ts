@@ -84,7 +84,13 @@ describe("TIMER_KIND_SCHEDULING", () => {
 
 describe("isResolvableTimezone", () => {
   it("accepts IANA zones Intl knows, including a half-hour offset and UTC", () => {
-    for (const zone of ["UTC", "Europe/London", "America/New_York", "Asia/Kolkata", "Australia/Lord_Howe"]) {
+    for (const zone of [
+      "UTC",
+      "Europe/London",
+      "America/New_York",
+      "Asia/Kolkata",
+      "Australia/Lord_Howe",
+    ]) {
       expect(isResolvableTimezone(zone)).toBe(true);
     }
   });
@@ -124,7 +130,10 @@ describe("resolveTimerFireAt — relative_after", () => {
   it("does not read the action's parameters: the declaration is the only input", () => {
     // The old `applyScheduleTimer` read `parameters.relativeSeconds` and defaulted to 60. There is
     // nowhere in this signature for a parameter bag to arrive.
-    const r = resolveTimerFireAt(timer({ relativeSeconds: 60 }), { now: NOW, variables: { relativeSeconds: 999 } });
+    const r = resolveTimerFireAt(timer({ relativeSeconds: 60 }), {
+      now: NOW,
+      variables: { relativeSeconds: 999 },
+    });
     expect(r.ok && r.fireAt).toBe("2026-05-16T12:01:00.000Z");
   });
 });
@@ -145,7 +154,10 @@ describe("resolveTimerFireAt — absolute_at", () => {
   });
 
   it("does not fire at now + 60s, which is what it used to do", () => {
-    const r = resolveTimerFireAt(abs, { now: NOW, variables: { due_at: "2026-06-01T09:30:00.000Z" } });
+    const r = resolveTimerFireAt(abs, {
+      now: NOW,
+      variables: { due_at: "2026-06-01T09:30:00.000Z" },
+    });
     expect(r.ok && r.fireAt).not.toBe("2026-05-16T12:01:00.000Z");
   });
 
@@ -175,7 +187,10 @@ describe("resolveTimerFireAt — absolute_at", () => {
   it("refuses an instant in the past rather than clamping it to now", () => {
     // `WorkflowTimerSchema` requires `fireAt > scheduledAt`, so a clamped instant is a row the
     // contract forbids — and it would fire at a time nobody declared.
-    const r = resolveTimerFireAt(abs, { now: NOW, variables: { due_at: "2026-05-16T11:59:59.000Z" } });
+    const r = resolveTimerFireAt(abs, {
+      now: NOW,
+      variables: { due_at: "2026-05-16T11:59:59.000Z" },
+    });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.defect).toBe("absolute_instant_not_in_future");
   });
@@ -212,7 +227,9 @@ describe("resolveTimerFireAt — business_hours", () => {
 
   it("has no next occurrence either", () => {
     expect(
-      resolveNextTimerFireAt(timer({ kind: "business_hours", relativeSeconds: null }), { after: NOW }),
+      resolveNextTimerFireAt(timer({ kind: "business_hours", relativeSeconds: null }), {
+        after: NOW,
+      }),
     ).toBeNull();
   });
 });
@@ -223,7 +240,13 @@ describe("resolveTimerFireAt — timezone", () => {
     // fall back to UTC silently, so a zone nobody can resolve is not a zone.
     for (const kind of TIMER_KINDS) {
       const r = resolveTimerFireAt(
-        timer({ kind, timezone: "Erope/London", relativeSeconds: 60, cronExpression: "0 2 * * *", absoluteTimestampVariable: "x" }),
+        timer({
+          kind,
+          timezone: "Erope/London",
+          relativeSeconds: 60,
+          cronExpression: "0 2 * * *",
+          absoluteTimestampVariable: "x",
+        }),
         { now: NOW, variables: { x: "2026-06-01T00:00:00.000Z" } },
       );
       expect(r.ok).toBe(false);
@@ -249,11 +272,19 @@ describe("resolveTimerFireAt — timezone", () => {
  */
 describe("resolveTimerFireAt — cron_schedule", () => {
   function cron(expression: string, timezone = "UTC"): TimerDefinition {
-    return timer({ kind: "cron_schedule", relativeSeconds: null, cronExpression: expression, timezone });
+    return timer({
+      kind: "cron_schedule",
+      relativeSeconds: null,
+      cronExpression: expression,
+      timezone,
+    });
   }
 
   function next(expression: string, from: string, timezone = "UTC"): string | null {
-    const r = resolveTimerFireAt(cron(expression, timezone), { now: new Date(from), variables: {} });
+    const r = resolveTimerFireAt(cron(expression, timezone), {
+      now: new Date(from),
+      variables: {},
+    });
     return r.ok ? r.fireAt : null;
   }
 
@@ -317,7 +348,8 @@ describe("resolveTimerFireAt — cron_schedule", () => {
   it("agrees with the platform's own cron evaluator rather than reimplementing it", () => {
     for (const [expression, timezone, from] of cases) {
       expect(next(expression, from, timezone)).toBe(
-        cronNextAfter(expression, new Date(from), evaluatorTimezone(timezone))?.toISOString() ?? null,
+        cronNextAfter(expression, new Date(from), evaluatorTimezone(timezone))?.toISOString() ??
+          null,
       );
     }
   });
@@ -401,7 +433,12 @@ describe("resolveNextTimerFireAt", () => {
 
   it("refuses an unresolvable zone on a recurring timer", () => {
     const r = resolveNextTimerFireAt(
-      timer({ kind: "cron_schedule", relativeSeconds: null, cronExpression: "0 2 * * *", timezone: "Erope/London" }),
+      timer({
+        kind: "cron_schedule",
+        relativeSeconds: null,
+        cronExpression: "0 2 * * *",
+        timezone: "Erope/London",
+      }),
       { after: NOW },
     );
     expect(r?.ok).toBe(false);
@@ -434,7 +471,9 @@ describe("evaluatorTimezone", () => {
     const from = new Date("2026-01-31T12:00:00.000Z");
     const bare = cronNextAfter("0 0 31 * *", from)?.toISOString();
     for (const zone of ["UTC", "Etc/UTC", "GMT", "Etc/GMT", "Universal", "Zulu"]) {
-      expect(cronNextAfter("0 0 31 * *", from, evaluatorTimezone(zone))?.toISOString(), zone).toBe(bare);
+      expect(cronNextAfter("0 0 31 * *", from, evaluatorTimezone(zone))?.toISOString(), zone).toBe(
+        bare,
+      );
     }
   });
 });

@@ -37,7 +37,11 @@ function uaeDebitNoteRefused(invoiceId: string | null): WriteGuardBlock {
 export function einvoiceGuard(
   store: Pick<PostgresEinvoiceStore, "guardFacts">,
   currentTx: () => PgConnection | undefined,
-  opts: { readonly stateField?: string; readonly invoiceEntity?: string; readonly lineEntity?: string } = {},
+  opts: {
+    readonly stateField?: string;
+    readonly invoiceEntity?: string;
+    readonly lineEntity?: string;
+  } = {},
 ): WriteGuard {
   const stateField = opts.stateField ?? "state";
   const invoiceEntity = opts.invoiceEntity ?? "Invoice";
@@ -69,7 +73,10 @@ export function einvoiceGuard(
     // ADR-0550. PINT AE 1.0.4 has no debit note: its invoice type codes are 380 and 480 and its credit
     // note type codes 381 and 81 (ibr-cl-01). A UAE debit note would be a draft that can never be issued
     // and so never sent, so it is refused when it is written, before a number or a GL entry depends on it.
-    if (input.after["document_type"] === "debit_note" && input.before?.["document_type"] !== "debit_note") {
+    if (
+      input.after["document_type"] === "debit_note" &&
+      input.before?.["document_type"] !== "debit_note"
+    ) {
       const facts = await store.guardFacts(input.tenantId, null, currentTx());
       if (facts.activeJurisdiction === "AE") return uaeDebitNoteRefused(input.id);
     }
@@ -86,11 +93,11 @@ export function einvoiceGuard(
         status: 409,
         error: "einvoice_void_refused",
         detail:
-          (facts.live.documentKind === "eta"
+          facts.live.documentKind === "eta"
             ? "an e-invoiced Egyptian invoice is voided by cancelling its e-document at ETA first: " +
               `POST /v1/einvoicing/invoices/${input.id}/cancel (inside ETA's cancellation window), or issue a credit note`
             : "an e-invoiced invoice cannot be voided: the tax authority already holds it. Issue a credit note " +
-              "(an invoice with document_type credit_note naming it in credit_note_of) and e-invoice that"),
+              "(an invoice with document_type credit_note naming it in credit_note_of) and e-invoice that",
         facts: { invoiceId: input.id, documentId: facts.live.documentId },
       };
     }
@@ -113,7 +120,11 @@ export function einvoiceGuard(
               ? "an Egyptian invoice is sent only once ETA has validated its e-document, and this one is not valid yet; "
               : "a Saudi standard tax invoice is sent only once ZATCA has cleared it, and this one is not cleared yet; ") +
             `ask POST /v1/einvoicing/invoices/${input.id}/issue again to retry`,
-          facts: { invoiceId: input.id, documentId: facts.live.documentId, status: facts.live.status },
+          facts: {
+            invoiceId: input.id,
+            documentId: facts.live.documentId,
+            status: facts.live.status,
+          },
         };
       }
     }

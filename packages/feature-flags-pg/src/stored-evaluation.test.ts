@@ -7,7 +7,11 @@ import {
 } from "@crossengin/feature-flags";
 import type { PgQueryResult } from "@crossengin/kernel-pg";
 
-import { FEATURE_FLAG_COLUMN_NAMES, PostgresFeatureFlagStore, flagRowValues } from "./flag-store.js";
+import {
+  FEATURE_FLAG_COLUMN_NAMES,
+  PostgresFeatureFlagStore,
+  flagRowValues,
+} from "./flag-store.js";
 import { PostgresKillSwitchStore } from "./kill-switch-store.js";
 import { evaluateStoredFlag, type StoredFlagSource } from "./stored-evaluation.js";
 import {
@@ -119,7 +123,12 @@ const one = (row: Record<string, unknown>): PgQueryResult => ({ rows: [row], row
 describe("evaluateStoredFlag", () => {
   it("answers flag_not_found and reads nothing else when no row answers the key", async () => {
     const capture: Captured[] = [];
-    const d = await evaluateStoredFlag(sourceFor({}, capture), "checkout.new_pricing", context, NOW);
+    const d = await evaluateStoredFlag(
+      sourceFor({}, capture),
+      "checkout.new_pricing",
+      context,
+      NOW,
+    );
     expect(d.reason).toBe("flag_not_found");
     expect(capture.some((c) => c.sql.includes("kill_switches"))).toBe(false);
   });
@@ -140,7 +149,9 @@ describe("evaluateStoredFlag", () => {
   it("serves a matched rule from the rule store", async () => {
     const d = await evaluateStoredFlag(
       sourceFor({
-        flags: one(rowOf(FEATURE_FLAG_COLUMN_NAMES, flagRowValues(flag({ targetingRuleIds: [rule.id] })))),
+        flags: one(
+          rowOf(FEATURE_FLAG_COLUMN_NAMES, flagRowValues(flag({ targetingRuleIds: [rule.id] }))),
+        ),
         rules: one({
           ...rowOf(TARGETING_RULE_COLUMN_NAMES, targetingRuleRowValues(rule)),
           created_at: new Date(T0),
@@ -151,7 +162,11 @@ describe("evaluateStoredFlag", () => {
       context,
       NOW,
     );
-    expect(d).toMatchObject({ reason: "specific_tenant_match", value: true, matchedRuleId: rule.id });
+    expect(d).toMatchObject({
+      reason: "specific_tenant_match",
+      value: true,
+      matchedRuleId: rule.id,
+    });
   });
 
   it("applies an active kill switch the SLO loop recorded", async () => {
@@ -178,26 +193,43 @@ describe("evaluateStoredFlag", () => {
       context,
       NOW,
     );
-    expect(d).toMatchObject({ reason: "error_returned_default", errorCode: "kill_switch_unreadable" });
+    expect(d).toMatchObject({
+      reason: "error_returned_default",
+      errorCode: "kill_switch_unreadable",
+    });
   });
 
   it("turns an unreadable flag row into an error naming no value", async () => {
     const bad = { ...rowOf(FEATURE_FLAG_COLUMN_NAMES, flagRowValues(flag())), kind: "ghost" };
-    const d = await evaluateStoredFlag(sourceFor({ flags: one(bad) }), "checkout.new_pricing", context, NOW);
-    expect(d).toMatchObject({ reason: "error_returned_default", errorCode: "flag_unreadable", value: null });
+    const d = await evaluateStoredFlag(
+      sourceFor({ flags: one(bad) }),
+      "checkout.new_pricing",
+      context,
+      NOW,
+    );
+    expect(d).toMatchObject({
+      reason: "error_returned_default",
+      errorCode: "flag_unreadable",
+      value: null,
+    });
     expect(d.errorMessage).not.toContain("ghost");
   });
 
   it("turns a missing declared rule into targeting_unresolved", async () => {
     const d = await evaluateStoredFlag(
       sourceFor({
-        flags: one(rowOf(FEATURE_FLAG_COLUMN_NAMES, flagRowValues(flag({ targetingRuleIds: [rule.id] })))),
+        flags: one(
+          rowOf(FEATURE_FLAG_COLUMN_NAMES, flagRowValues(flag({ targetingRuleIds: [rule.id] }))),
+        ),
       }),
       "checkout.new_pricing",
       context,
       NOW,
     );
-    expect(d).toMatchObject({ reason: "error_returned_default", errorCode: "targeting_unresolved" });
+    expect(d).toMatchObject({
+      reason: "error_returned_default",
+      errorCode: "targeting_unresolved",
+    });
     expect(d.errorMessage).toContain("rule_missing");
   });
 

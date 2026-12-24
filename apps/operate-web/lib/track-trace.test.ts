@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { eventKindLabel, logisticUnitState, needsAttention, orderLogisticUnits, statusSentence, type TrackTraceEventView } from "./track-trace";
+import {
+  eventKindLabel,
+  logisticUnitState,
+  needsAttention,
+  orderLogisticUnits,
+  statusSentence,
+  type TrackTraceEventView,
+} from "./track-trace";
 
 const ev = (status: TrackTraceEventView["status"], requeueable = false): TrackTraceEventView => ({
   eventId: `tte_${status}`,
@@ -42,7 +49,9 @@ describe("cases and pallets (ADR-0549)", () => {
     expect(logisticUnitState({ status: "open", shipment_id: "shp_1" })).toBe("loaded");
     expect(logisticUnitState({ status: "shipped", shipment_id: "shp_1" })).toBe("shipped");
     expect(logisticUnitState({ status: "open", closed: true })).toBe("closed");
-    expect(logisticUnitState({ status: "open", closed: true, shipment_id: "shp_1" })).toBe("loaded");
+    expect(logisticUnitState({ status: "open", closed: true, shipment_id: "shp_1" })).toBe(
+      "loaded",
+    );
   });
 
   it("lists loaded units first, then open, then shipped, and names a case's pallet", () => {

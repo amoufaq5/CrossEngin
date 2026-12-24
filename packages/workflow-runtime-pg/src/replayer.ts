@@ -1,4 +1,9 @@
-import { SNAPSHOT_READ_ONLY, assertScopeTenantId, type PgConnection, type UnreadableRow } from "@crossengin/kernel-pg";
+import {
+  SNAPSHOT_READ_ONLY,
+  assertScopeTenantId,
+  type PgConnection,
+  type UnreadableRow,
+} from "@crossengin/kernel-pg";
 import type { WorkflowDefinition } from "@crossengin/workflow-engine";
 import {
   type ProjectedInstance,
@@ -16,10 +21,7 @@ import {
   probeJobQueueVisibility,
   type QueueVisibilitySubject,
 } from "./job-claim.js";
-import {
-  WorkflowDefinitionIdResolver,
-  WorkflowInstanceIdResolver,
-} from "./id-mapping.js";
+import { WorkflowDefinitionIdResolver, WorkflowInstanceIdResolver } from "./id-mapping.js";
 import {
   PostgresInstanceStore,
   type StoredCancellationColumns,
@@ -444,7 +446,10 @@ export class WorkflowReplayer {
     for (const table of REPLAY_TABLES) {
       tables.push({
         table,
-        report: await probeJobQueueVisibility(this.conn, { table, subject: REPLAY_VISIBILITY_SUBJECT }),
+        report: await probeJobQueueVisibility(this.conn, {
+          table,
+          subject: REPLAY_VISIBILITY_SUBJECT,
+        }),
       });
     }
     const blocked = tables.filter((t) => t.report.visibility !== "visible");
@@ -496,7 +501,7 @@ export class WorkflowReplayer {
         definitionId === null
           ? "the instance_started event names no definitionId"
           : `definition ${definitionId} is not in this replayer's definition map, so the projected ` +
-            "status would not be refined from the state machine",
+              "status would not be refined from the state machine",
       );
     }
     let projection: ProjectedInstance | null;
@@ -617,7 +622,11 @@ export class WorkflowReplayer {
     verifiable: boolean,
   ): Promise<VerifyReport> {
     const resolver = this.instanceResolver.boundTo(db);
-    const eventLog = new PostgresEventLog({ conn: db, instanceResolver: resolver, ambientTenantScope: false });
+    const eventLog = new PostgresEventLog({
+      conn: db,
+      instanceResolver: resolver,
+      ambientTenantScope: false,
+    });
     const log = await eventLog.listByInstanceWithUnreadable(instanceId);
     const unreadableEvents = log.unreadable;
     const events = log.records;
@@ -660,13 +669,14 @@ export class WorkflowReplayer {
       logUnprojectable = messageOf(err);
     }
     const storedInstance = await this.fetchInstanceRow(db, instanceId);
-    const instanceDrift = expected === null
-      ? {
-          instanceMissing: false,
-          instanceOrphaned: false,
-          fields: [] as DriftField[],
-        }
-      : compareInstanceProjection(expected, storedInstance);
+    const instanceDrift =
+      expected === null
+        ? {
+            instanceMissing: false,
+            instanceOrphaned: false,
+            fields: [] as DriftField[],
+          }
+        : compareInstanceProjection(expected, storedInstance);
 
     // `projectActivities`, not `projectPersistableActivities` — the same choice, and for the same
     // reason, as the signals below: a read-only report must stay answerable when the definition map
@@ -760,13 +770,15 @@ export class WorkflowReplayer {
    *
    * The cost is that pages no longer arrive newest-first; a sweep wants coverage, not recency.
    */
-  async listInstanceIds(opts: {
-    readonly tenantId?: string;
-    readonly status?: string;
-    readonly limit?: number;
-    /** Exclusive lower bound — the last `instance_id` of the previous page. */
-    readonly after?: string;
-  } = {}): Promise<readonly string[]> {
+  async listInstanceIds(
+    opts: {
+      readonly tenantId?: string;
+      readonly status?: string;
+      readonly limit?: number;
+      /** Exclusive lower bound — the last `instance_id` of the previous page. */
+      readonly after?: string;
+    } = {},
+  ): Promise<readonly string[]> {
     return this.listInstanceIdsIn(this.conn, opts);
   }
 
@@ -805,12 +817,14 @@ export class WorkflowReplayer {
     return result.rows.map((r) => r.instance_id);
   }
 
-  async bulkResync(opts: {
-    readonly tenantId?: string;
-    readonly status?: string;
-    readonly batchSize?: number;
-    readonly maxInstances?: number;
-  } = {}): Promise<BulkResyncReport> {
+  async bulkResync(
+    opts: {
+      readonly tenantId?: string;
+      readonly status?: string;
+      readonly batchSize?: number;
+      readonly maxInstances?: number;
+    } = {},
+  ): Promise<BulkResyncReport> {
     const batchSize = opts.batchSize ?? 100;
     const maxInstances = opts.maxInstances ?? Number.POSITIVE_INFINITY;
     const reports: ResyncReport[] = [];
@@ -839,7 +853,10 @@ export class WorkflowReplayer {
     return { reports, errors };
   }
 
-  private async fetchInstanceRow(db: PgConnection, instanceId: string): Promise<StoredInstanceRow | null> {
+  private async fetchInstanceRow(
+    db: PgConnection,
+    instanceId: string,
+  ): Promise<StoredInstanceRow | null> {
     const result = await db.query<StoredInstanceRow>(
       `SELECT instance_id, status, current_state, variables, sequence_cursor,
               completed_at, failed_at, cancelled_at, suspended_at,
@@ -981,7 +998,10 @@ function compareInstanceProjection(
   // `variables` drift. That is ADR-0330's defect in the same function, one field across, and it
   // survived for the same reason: the offline fake hands back the very object the test put in, so
   // identity held and no test could see it.
-  if (storedVariables === null || canonicalJson(storedVariables) !== canonicalJson(expectedVariables)) {
+  if (
+    storedVariables === null ||
+    canonicalJson(storedVariables) !== canonicalJson(expectedVariables)
+  ) {
     fields.push({
       field: "variables",
       stored: storedVariables ?? stored.variables,
@@ -1001,11 +1021,7 @@ function compareInstanceProjection(
     ["failed_at", stored.failed_at, expected.failedAt],
     ["cancelled_at", stored.cancelled_at, expected.cancelledAt],
     ["suspended_at", stored.suspended_at, expected.suspendedAt],
-    [
-      "compensation_started_at",
-      stored.compensation_started_at,
-      expected.compensationStartedAt,
-    ],
+    ["compensation_started_at", stored.compensation_started_at, expected.compensationStartedAt],
     [
       "compensation_completed_at",
       stored.compensation_completed_at,
@@ -1120,7 +1136,6 @@ function compareSimpleProjections(
   return { missingIds, extraIds, mismatchedIds };
 }
 
-
 /**
  * One verification as finding lines, for `operate-server replay` (ADR-0611).
  *
@@ -1132,18 +1147,24 @@ function compareSimpleProjections(
 export function describeVerifyReport(report: VerifyReport): readonly string[] {
   const id = report.instanceId;
   const lines: string[] = [];
-  if (!report.verifiable) lines.push(`unverifiable [${id}]: this session could not see the instance's rows`);
+  if (!report.verifiable)
+    lines.push(`unverifiable [${id}]: this session could not see the instance's rows`);
   if (report.hasEvents && !report.definitionResolved) {
     lines.push(
       `definition_unresolved [${id}]: definition ${report.definitionId ?? "(none)"} is not loaded, so a status finding below may be a false positive`,
     );
   }
-  if (report.logUnprojectable !== null) lines.push(`log_unprojectable [${id}]: ${report.logUnprojectable}`);
+  if (report.logUnprojectable !== null)
+    lines.push(`log_unprojectable [${id}]: ${report.logUnprojectable}`);
   if (report.unreadableEvents.length > 0) {
-    lines.push(`unreadable_events [${id}]: ${report.unreadableEvents.length.toString()} event row(s) the contract refused`);
+    lines.push(
+      `unreadable_events [${id}]: ${report.unreadableEvents.length.toString()} event row(s) the contract refused`,
+    );
   }
-  if (report.instance.instanceMissing) lines.push(`instance_missing [${id}]: the log has events and no instance row`);
-  if (report.instance.instanceOrphaned) lines.push(`instance_orphaned [${id}]: an instance row with no events`);
+  if (report.instance.instanceMissing)
+    lines.push(`instance_missing [${id}]: the log has events and no instance row`);
+  if (report.instance.instanceOrphaned)
+    lines.push(`instance_orphaned [${id}]: an instance row with no events`);
   if (report.instance.fields.length > 0) {
     lines.push(`instance_fields [${id}]: ${report.instance.fields.map((f) => f.field).join(", ")}`);
   }

@@ -29,7 +29,8 @@ export interface NicResult {
   readonly reachedLel: boolean;
 }
 
-const clampSpan = (e: number, from: number, to: number): number => Math.max(0, Math.min(e, to) - from);
+const clampSpan = (e: number, from: number, to: number): number =>
+  Math.max(0, Math.min(e, to) - from);
 
 export function nicBands(earningsPence: number, t: NicThresholds): NicBands {
   const e = Math.max(0, earningsPence);
@@ -54,19 +55,34 @@ export function roundNic(terms: readonly (readonly [number, number])[]): number 
   return Number(tenths % 10n >= 6n ? pence + 1n : pence);
 }
 
-export function calculateNic(earningsPence: number, t: NicThresholds, r: NicCategoryRates): NicResult {
+export function calculateNic(
+  earningsPence: number,
+  t: NicThresholds,
+  r: NicCategoryRates,
+): NicResult {
   const b = nicBands(earningsPence, t);
   const employee =
-    roundNic([[b.ptToFust + b.fustToUel, r.employeeMainBp]]) + roundNic([[b.aboveUel, r.employeeUpperBp]]);
+    roundNic([[b.ptToFust + b.fustToUel, r.employeeMainBp]]) +
+    roundNic([[b.aboveUel, r.employeeUpperBp]]);
   const employer =
     roundNic([
       [b.stToFust, r.employerToFustBp],
       [b.fustToUel, r.employerToUelBp],
     ]) + roundNic([[b.aboveUel, r.employerAboveUelBp]]);
-  return { employeePence: employee, employerPence: employer, bands: b, reachedLel: earningsPence >= t.lel };
+  return {
+    employeePence: employee,
+    employerPence: employer,
+    bands: b,
+    reachedLel: earningsPence >= t.lel,
+  };
 }
 
-const WEEKS_IN_PERIOD: Readonly<Record<PayFrequency, number>> = { weekly: 1, fortnightly: 2, four_weekly: 4, monthly: 1 };
+const WEEKS_IN_PERIOD: Readonly<Record<PayFrequency, number>> = {
+  weekly: 1,
+  fortnightly: 2,
+  four_weekly: 4,
+  monthly: 1,
+};
 
 /**
  * A period threshold from an annual one (pounds), by the rule HMRC's guidance states: annual ×

@@ -422,9 +422,9 @@ describe("evidenceFromDrReadiness over evidence that could not be fully read", (
     // question over, so `undefined` is folded in with `null`.
     const e = evidenceFromDrReadiness(
       "resilience.dr_readiness",
-      JSON.parse(
-        '{"ready":true,"unevidencedAxes":[],"counts":{"totalIssues":0}}',
-      ) as Parameters<typeof evidenceFromDrReadiness>[1],
+      JSON.parse('{"ready":true,"unevidencedAxes":[],"counts":{"totalIssues":0}}') as Parameters<
+        typeof evidenceFromDrReadiness
+      >[1],
       AT,
     );
     expect(e.satisfied).toBe(false);
@@ -458,9 +458,7 @@ describe("evidenceFromDrReadiness over evidence that could not be fully read", (
     // about the same control and must be distinguishable in one findings list, since *no drill was
     // recorded* and *a recorded drill cannot be read* have opposite remedies.
     expect(
-      drAxisEvidenceUnreadableFinding("drills").startsWith(
-        `${DR_AXIS_EVIDENCE_UNREADABLE_KIND}: `,
-      ),
+      drAxisEvidenceUnreadableFinding("drills").startsWith(`${DR_AXIS_EVIDENCE_UNREADABLE_KIND}: `),
     ).toBe(true);
     expect(DR_EVIDENCE_READ_UNKNOWN_FINDING.startsWith("evidence_read_unknown: ")).toBe(true);
     expect(DR_AXIS_EVIDENCE_UNREADABLE_KIND).not.toBe(DR_AXIS_UNEVIDENCED_KIND);

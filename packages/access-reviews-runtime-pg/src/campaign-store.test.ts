@@ -10,7 +10,9 @@ describe("PostgresAccessReviewCampaignStore.upsert", () => {
   it("runs inside tenant context, then INSERT ... ON CONFLICT (campaign_id)", async () => {
     const conn = new FakeConn();
     const store = new PostgresAccessReviewCampaignStore(conn);
-    await store.upsert(makeCampaign({ status: "in_progress", startedAt: "2026-01-01T00:00:00.000Z" }));
+    await store.upsert(
+      makeCampaign({ status: "in_progress", startedAt: "2026-01-01T00:00:00.000Z" }),
+    );
 
     expect(conn.calls[0]?.sql).toBe(SET_TENANT_CONTEXT_SQL);
     expect(conn.calls[0]?.params).toEqual([UUIDS.tenant]);
@@ -105,10 +107,7 @@ describe("PostgresAccessReviewCampaignStore reads", () => {
     const store = new PostgresAccessReviewCampaignStore(conn);
     const c = await store.getByCampaignId(UUIDS.tenant, "arc_00000001");
     expect(c?.id).toBe("arc_00000001");
-    expect(conn.find("WHERE c.campaign_id = $1")?.params).toEqual([
-      "arc_00000001",
-      UUIDS.tenant,
-    ]);
+    expect(conn.find("WHERE c.campaign_id = $1")?.params).toEqual(["arc_00000001", UUIDS.tenant]);
   });
 
   it("getByCampaignId returns null when absent", async () => {

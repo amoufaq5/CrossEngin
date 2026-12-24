@@ -78,7 +78,9 @@ function capturePg(
       }
       if (aborted) {
         throw Object.assign(
-          new Error("current transaction is aborted, commands ignored until end of transaction block"),
+          new Error(
+            "current transaction is aborted, commands ignored until end of transaction block",
+          ),
           { code: "25P02" },
         );
       }
@@ -110,14 +112,20 @@ function capturePg(
       calls.push({ sql: "COMMIT", params: [] });
       return out;
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls, sql: () => calls.map((c) => c.sql) };
 }
 
 /** The live shape of a table that already matches what the plan would create. */
-function row(table: string, column: string, type: string, notNull = false): Record<string, unknown> {
+function row(
+  table: string,
+  column: string,
+  type: string,
+  notNull = false,
+): Record<string, unknown> {
   return { table_name: table, column_name: column, formatted_type: type, not_null: notNull };
 }
 
@@ -167,10 +175,16 @@ describe("applyTenantManifestSchema", () => {
 
   it("applies into the tenant's own schema, derived from the tenant id", async () => {
     const cap = capturePg();
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(result.schema).toBe(SCHEMA);
     expect(result.applied).toBe(true);
-    expect(result.statements.join("\n")).toContain(`CREATE TABLE IF NOT EXISTS "${SCHEMA}"."ticket"`);
+    expect(result.statements.join("\n")).toContain(
+      `CREATE TABLE IF NOT EXISTS "${SCHEMA}"."ticket"`,
+    );
     expect(result.statements.join("\n")).not.toContain('"public".');
   });
 
@@ -234,7 +248,9 @@ describe("applyTenantManifestSchema", () => {
     );
     const account = result.statements.findIndex((s) => s.includes(`"${SCHEMA}"."account" (`));
     const ticket = result.statements.findIndex((s) => s.includes(`"${SCHEMA}"."ticket" (`));
-    const fk = result.statements.findIndex((s) => s.includes('ADD CONSTRAINT "fk_ticket_account_id"'));
+    const fk = result.statements.findIndex((s) =>
+      s.includes('ADD CONSTRAINT "fk_ticket_account_id"'),
+    );
     expect(account).toBeLessThan(ticket);
     expect(ticket).toBeLessThan(fk);
     expect(result.statements[fk]).toContain(
@@ -256,9 +272,17 @@ describe("applyTenantManifestSchema", () => {
 
   it("is a clean no-op on a second run: the same statements, all idempotent", async () => {
     const first = capturePg();
-    const a = await applyTenantManifestSchema(first.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const a = await applyTenantManifestSchema(
+      first.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     const second = capturePg(TICKET_LIVE);
-    const b = await applyTenantManifestSchema(second.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const b = await applyTenantManifestSchema(
+      second.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(b.applied).toBe(true);
     expect(b.changes).toEqual([]);
     expect(b.statements).toEqual(a.statements);
@@ -277,7 +301,9 @@ describe("applyTenantManifestSchema", () => {
       }
       if (stmt.includes("ADD CONSTRAINT")) {
         expect(stmt).toMatch(/^DO \$ce_fk\$/);
-        expect(stmt.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(stmt.indexOf("ADD CONSTRAINT"));
+        expect(stmt.indexOf("DROP CONSTRAINT IF EXISTS")).toBeLessThan(
+          stmt.indexOf("ADD CONSTRAINT"),
+        );
       }
     }
   });
@@ -288,7 +314,11 @@ describe("applyTenantManifestSchema", () => {
       ...TICKET,
       fields: [...TICKET.fields, { name: "triage_level", type: { kind: "integer" } }],
     };
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([v2, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([v2, ACCOUNT], [RELATION]),
+    );
     expect(result.applied).toBe(true);
     expect(result.statements.join("\n")).toContain(
       `ALTER TABLE "${SCHEMA}"."ticket" ADD COLUMN IF NOT EXISTS "triage_level" INTEGER;`,
@@ -300,7 +330,11 @@ describe("applyTenantManifestSchema", () => {
       r["column_name"] === "subject" ? { ...r, formatted_type: "integer" } : r,
     );
     const cap = capturePg(drifted);
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(result.applied).toBe(false);
     expect(result.statements).toEqual([]);
     expect(result.changes.map((c) => c.kind)).toContain("column_type_change");
@@ -314,7 +348,11 @@ describe("applyTenantManifestSchema", () => {
       r["column_name"] === "mrn" ? { ...r, formatted_type: "text" } : r,
     );
     const cap = capturePg(plaintext);
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(result.applied).toBe(false);
     expect(result.changes.map((c) => c.kind)).toEqual(["column_encryption_change"]);
   });
@@ -322,7 +360,11 @@ describe("applyTenantManifestSchema", () => {
   it("applies but reports a non-blocking change", async () => {
     const extra = [...TICKET_LIVE, row("ticket", "legacy_code", "text")];
     const cap = capturePg(extra);
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(result.applied).toBe(true);
     expect(result.statements.length).toBeGreaterThan(0);
     expect(result.changes.map((c) => c.kind)).toEqual(["undeclared_column"]);
@@ -358,9 +400,9 @@ describe("applyTenantManifestSchema", () => {
 
   it("refuses a non-uuid tenant id before issuing any SQL", async () => {
     const cap = capturePg();
-    await expect(applyTenantManifestSchema(cap.conn, "acme", manifestOf([ACCOUNT]))).rejects.toThrow(
-      /canonical UUID/,
-    );
+    await expect(
+      applyTenantManifestSchema(cap.conn, "acme", manifestOf([ACCOUNT])),
+    ).rejects.toThrow(/canonical UUID/);
     expect(cap.calls).toEqual([]);
   });
 
@@ -395,9 +437,14 @@ describe("applyTenantManifestSchema — a declared schema owner (ADR-0491)", () 
 
   it("grants the session role what the store issues, after every table and index, inside the transaction", async () => {
     const cap = capturePg();
-    const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), {
-      ownerRole: "crossengin_tenant_schemas",
-    });
+    const result = await applyTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+      {
+        ownerRole: "crossengin_tenant_schemas",
+      },
+    );
     const all = cap.sql();
     const grants = tenantSchemaServingGrants(SCHEMA);
     expect(grants).toEqual([
@@ -437,7 +484,12 @@ describe("prepareTenantManifestSchema / applyTenantManifestSchemaWithin (ADR-055
 
   it("prepare installs the extensions and creates nothing in the tenant's schema", async () => {
     const cap = capturePg();
-    const refused = await prepareTenantManifestSchema(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    const refused = await prepareTenantManifestSchema(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+      OWNER,
+    );
     expect(refused).toBeNull();
     const all = cap.sql();
     expect(all.some((s) => s.startsWith("CREATE EXTENSION"))).toBe(true);
@@ -447,7 +499,9 @@ describe("prepareTenantManifestSchema / applyTenantManifestSchemaWithin (ADR-055
 
   it("prepare answers a manifest the store cannot plan as a refusal, having issued nothing", async () => {
     const cap = capturePg();
-    const timed = manifestOf([{ name: "Job", fields: [{ name: "every", type: { kind: "duration" } }] }]);
+    const timed = manifestOf([
+      { name: "Job", fields: [{ name: "every", type: { kind: "duration" } }] },
+    ]);
     const refused = await prepareTenantManifestSchema(cap.conn, TENANT, timed);
     expect(refused?.applied).toBe(false);
     expect(refused?.changes.map((c) => c.kind)).toEqual(["unservable_field_type"]);
@@ -456,7 +510,11 @@ describe("prepareTenantManifestSchema / applyTenantManifestSchemaWithin (ADR-055
 
   it("within opens no transaction and installs no extension: both are the caller's", async () => {
     const cap = capturePg();
-    const result = await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]));
+    const result = await applyTenantManifestSchemaWithin(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+    );
     expect(result.applied).toBe(true);
     const all = cap.sql();
     expect(all).not.toContain("BEGIN");
@@ -467,18 +525,32 @@ describe("prepareTenantManifestSchema / applyTenantManifestSchemaWithin (ADR-055
 
   it("within hands the session role back after the owner's DDL, so the caller's next statement is not the owner's", async () => {
     const cap = capturePg();
-    await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    await applyTenantManifestSchemaWithin(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+      OWNER,
+    );
     const all = cap.sql();
     expect(all[0]).toBe('SET LOCAL ROLE "crossengin_tenant_schemas"');
     // Last, after the grants the session role needs to serve what the owner created.
     expect(all.at(-1)).toBe("SET LOCAL ROLE NONE");
-    expect(all.indexOf("SET LOCAL ROLE NONE")).toBeGreaterThan(all.indexOf(tenantSchemaServingGrants(SCHEMA)[1] ?? ""));
+    expect(all.indexOf("SET LOCAL ROLE NONE")).toBeGreaterThan(
+      all.indexOf(tenantSchemaServingGrants(SCHEMA)[1] ?? ""),
+    );
   });
 
   it("within hands the role back on a blocking refusal too, which it answers rather than throws", async () => {
-    const drifted = TICKET_LIVE.map((r) => (r["column_name"] === "subject" ? { ...r, formatted_type: "integer" } : r));
+    const drifted = TICKET_LIVE.map((r) =>
+      r["column_name"] === "subject" ? { ...r, formatted_type: "integer" } : r,
+    );
     const cap = capturePg(drifted);
-    const result = await applyTenantManifestSchemaWithin(cap.conn, TENANT, manifestOf([TICKET, ACCOUNT], [RELATION]), OWNER);
+    const result = await applyTenantManifestSchemaWithin(
+      cap.conn,
+      TENANT,
+      manifestOf([TICKET, ACCOUNT], [RELATION]),
+      OWNER,
+    );
     expect(result.applied).toBe(false);
     expect(cap.sql().at(-1)).toBe("SET LOCAL ROLE NONE");
   });
@@ -586,9 +658,15 @@ describe("applyTenantManifestSchema — declared uniqueness", () => {
     // a table that holds none. The cause comes from the SQLSTATE and only `23505` is duplicates.
     const raising = (err: unknown) => (sql: string) =>
       sql.startsWith("CREATE UNIQUE INDEX") && sql.includes('"sku"') ? (err as Error) : null;
-    const lock = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
-    const stmt = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
-    const other = Object.assign(new Error("permission denied for table product"), { code: "42501" });
+    const lock = Object.assign(new Error("canceling statement due to lock timeout"), {
+      code: "55P03",
+    });
+    const stmt = Object.assign(new Error("canceling statement due to statement timeout"), {
+      code: "57014",
+    });
+    const other = Object.assign(new Error("permission denied for table product"), {
+      code: "42501",
+    });
     for (const [err, cause] of [
       [lock, "timed_out"],
       [stmt, "timed_out"],
@@ -635,9 +713,7 @@ describe("applyTenantManifestSchema — declared uniqueness", () => {
 
   it("reports a non-Error throw rather than losing it", async () => {
     const cap = capturePg([], (sql) =>
-      sql.startsWith("CREATE UNIQUE INDEX")
-        ? ("deadlock" as unknown as Error)
-        : null,
+      sql.startsWith("CREATE UNIQUE INDEX") ? ("deadlock" as unknown as Error) : null,
     );
     const result = await applyTenantManifestSchema(cap.conn, TENANT, manifestOf([PRODUCT]));
     expect(result.applied).toBe(true);

@@ -416,7 +416,9 @@ export async function verifyLogin(input: VerifyLoginInput): Promise<LoginOutcome
   // 500 carrying its own message, which on this route is both a disclosure and a retryable status
   // for a permanent fault. `roleNameIsScopeSafe` is imported rather than restated, so the grant's
   // 400 and this 401 cannot come to disagree about which names are usable.
-  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find((r) => !roleNameIsScopeSafe(r));
+  const unusable = [roles.primaryRole, ...roles.secondaryRoles].find(
+    (r) => !roleNameIsScopeSafe(r),
+  );
   if (unusable !== undefined) {
     return settle({
       ok: false,
@@ -574,7 +576,8 @@ function shed(refusal: LoginAdmissionRefusal, retryAfterSeconds: number): RawHtt
           type: "https://crossengin.io/errors/too-many-sign-ins",
           title: "Too many sign-ins",
           status,
-          detail: "Too many sign-ins for this email address are already in progress. Retry shortly.",
+          detail:
+            "Too many sign-ins for this email address are already in progress. Retry shortly.",
         },
   );
   return { ...res, headers: { ...res.headers, "retry-after": retryAfterSeconds.toString() } };

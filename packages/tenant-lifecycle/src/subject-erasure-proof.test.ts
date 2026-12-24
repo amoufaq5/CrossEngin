@@ -20,11 +20,27 @@ function manifest(over: Partial<SubjectErasureManifest> = {}): SubjectErasureMan
     requestId: "sar_abcdefgh12345678",
     executedAt: "2026-12-24T10:00:00.000Z",
     executedBy: "22222222-2222-4222-8222-222222222222",
-    subject: { identifiers: [{ entity: "Contact", field: "email" }], identifierDigest: DIGEST, digestKeyVersion: 1 },
+    subject: {
+      identifiers: [{ entity: "Contact", field: "email" }],
+      identifierDigest: DIGEST,
+      digestKeyVersion: 1,
+    },
     entries: [
       { entity: "Contact", recordId: "rec_b", relation: "subject", outcome: "deleted" },
-      { entity: "Employee", recordId: "rec_a", relation: "subject", outcome: "anonymised", fields: ["work_email", "given_name"] },
-      { entity: "Patient", recordId: "rec_c", relation: "subject", outcome: "retained", obligation: "medical_records_10y" },
+      {
+        entity: "Employee",
+        recordId: "rec_a",
+        relation: "subject",
+        outcome: "anonymised",
+        fields: ["work_email", "given_name"],
+      },
+      {
+        entity: "Patient",
+        recordId: "rec_c",
+        relation: "subject",
+        outcome: "retained",
+        obligation: "medical_records_10y",
+      },
     ],
     referencing: [{ entity: "Expense", recordId: "rec_x", via: "employee_id -> Employee" }],
     ...over,
@@ -42,7 +58,10 @@ describe("the per-person erasure proof", () => {
   it("builds a v1 data_subject_erasure whose id and reference commit to the manifest", () => {
     const m = manifest();
     const sha = subjectErasureManifestSha256(m);
-    const t = buildSubjectErasureTombstone({ manifest: m, approvedBy: "33333333-3333-4333-8333-333333333333" });
+    const t = buildSubjectErasureTombstone({
+      manifest: m,
+      approvedBy: "33333333-3333-4333-8333-333333333333",
+    });
     expect(t.kind).toBe("data_subject_erasure");
     expect(t.proofVersion).toBe("v1");
     expect(t.id).toBe(subjectErasureTombstoneId(sha));
@@ -57,7 +76,10 @@ describe("the per-person erasure proof", () => {
   });
 
   it("moves the proof when the manifest changes", () => {
-    const a = buildSubjectErasureTombstone({ manifest: manifest(), approvedBy: "33333333-3333-4333-8333-333333333333" });
+    const a = buildSubjectErasureTombstone({
+      manifest: manifest(),
+      approvedBy: "33333333-3333-4333-8333-333333333333",
+    });
     const b = buildSubjectErasureTombstone({
       manifest: manifest({ referencing: [] }),
       approvedBy: "33333333-3333-4333-8333-333333333333",
@@ -68,7 +90,10 @@ describe("the per-person erasure proof", () => {
 
   it("refuses the same person as executor and approver", () => {
     expect(() =>
-      buildSubjectErasureTombstone({ manifest: manifest(), approvedBy: "22222222-2222-4222-8222-222222222222" }),
+      buildSubjectErasureTombstone({
+        manifest: manifest(),
+        approvedBy: "22222222-2222-4222-8222-222222222222",
+      }),
     ).toThrow(/four-eyes/);
   });
 

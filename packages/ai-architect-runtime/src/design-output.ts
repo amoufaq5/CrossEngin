@@ -66,7 +66,10 @@ function extractFenced(text: string): FenceExtraction {
   const close = text.indexOf(FENCE, bodyStart);
   // An unclosed fence is still a fence: the model's reply was cut off inside it, and the
   // body up to EOF is what there is to classify (very likely `truncated_json`).
-  return { fenced: true, body: close === -1 ? text.slice(bodyStart) : text.slice(bodyStart, close) };
+  return {
+    fenced: true,
+    body: close === -1 ? text.slice(bodyStart) : text.slice(bodyStart, close),
+  };
 }
 
 type BalanceResult =
@@ -98,7 +101,12 @@ function balance(text: string, start: number): BalanceResult {
   return { kind: "unbalanced" };
 }
 
-function wrapperFor(fenced: boolean, body: string, start: number, end: number): DesignOutputWrapper {
+function wrapperFor(
+  fenced: boolean,
+  body: string,
+  start: number,
+  end: number,
+): DesignOutputWrapper {
   // A fence wins over surrounding prose when both are present: it is the more specific
   // and more actionable signal — the model is formatting for a chat window, and the
   // prompt's "no code fences" line is being ignored.
@@ -212,7 +220,12 @@ export function classifyDesignOutput(
       detail: `JSON object has no manifest keys (saw ${Object.keys(object).slice(0, 8).join(", ")})`,
     };
   }
-  return { shape: "manifest_shaped_object", wrapper, object, detail: "manifest-shaped JSON object" };
+  return {
+    shape: "manifest_shaped_object",
+    wrapper,
+    object,
+    detail: "manifest-shaped JSON object",
+  };
 }
 
 /** True when the reply could not be read as a design at all, however it was wrapped. */

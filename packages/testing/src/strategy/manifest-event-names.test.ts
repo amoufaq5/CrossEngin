@@ -98,10 +98,7 @@ function fixtureAudit(
 }
 
 /** The declaration with one field replaced, re-parsed so a mutation cannot skip the schema. */
-function mutate(
-  base: EventNameDeclaration,
-  patch: Record<string, unknown>,
-): EventNameDeclaration {
+function mutate(base: EventNameDeclaration, patch: Record<string, unknown>): EventNameDeclaration {
   return EventNameDeclarationSchema.parse({ ...base, ...patch });
 }
 
@@ -145,9 +142,9 @@ describe("EventNameDeclarationSchema", () => {
     const missing = MANIFEST_EVENT_NAME_DECLARATIONS.find(
       (d) => d.reason === "no_producible_counterpart",
     );
-    expect(() =>
-      EventNameDeclarationSchema.parse({ ...missing, witness: "invoice.sent" }),
-    ).toThrow(/only a witness_named_differently declaration may name a witness/);
+    expect(() => EventNameDeclarationSchema.parse({ ...missing, witness: "invoice.sent" })).toThrow(
+      /only a witness_named_differently declaration may name a witness/,
+    );
   });
 
   it("refuses a witness_named_differently declaration with no witness", () => {
@@ -228,9 +225,7 @@ describe("scanPackEventFacts — the walk", () => {
 
   it("decomposes core's 311 as 68 entities x 3 verbs plus 107 transition targets, with no collision", () => {
     const core = pack("operate-erp/core");
-    const pairs = new Set(
-      core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)),
-    );
+    const pairs = new Set(core.lifecycles.flatMap((l) => l.targets.map((t) => `${l.entity}|${t}`)));
     expect(pairs.size).toBe(107);
     expect(core.entities.length * 3 + pairs.size).toBe(core.producibleEventNames.length);
   });
@@ -359,7 +354,10 @@ const FIXTURE_SLUGS = new Map([
   ["ERP_CORE_PACK_SLUG", "operate-erp/core"],
 ]);
 
-function demoPack(body: string): { source: ReturnType<typeof parsePackSources>; defects: ScanDefect[] } {
+function demoPack(body: string): {
+  source: ReturnType<typeof parsePackSources>;
+  defects: ScanDefect[];
+} {
   const defects: ScanDefect[] = [];
   const files: PackSourceFile[] = [
     {
@@ -367,7 +365,10 @@ function demoPack(body: string): { source: ReturnType<typeof parsePackSources>; 
       text: `export const DEMO_PACK_SLUG = "operate-erp/demo";\n${body}`,
     },
   ];
-  return { source: parsePackSources("@crossengin/pack-erp-demo", files, FIXTURE_SLUGS, defects), defects };
+  return {
+    source: parsePackSources("@crossengin/pack-erp-demo", files, FIXTURE_SLUGS, defects),
+    defects,
+  };
 }
 
 const ONE_ENTITY = `
@@ -599,7 +600,12 @@ describe("resolvePack — the lineage merge", () => {
   it("reports an extends cycle instead of recursing forever", () => {
     const defects: ScanDefect[] = [];
     const a = { ...invoice, slug: "operate-erp/a", parents: ["operate-erp/b"] };
-    const b = { ...invoice, slug: "operate-erp/b", parents: ["operate-erp/a"], entities: ["Quote"] };
+    const b = {
+      ...invoice,
+      slug: "operate-erp/b",
+      parents: ["operate-erp/a"],
+      entities: ["Quote"],
+    };
     const facts = resolvePack(a, new Map([["operate-erp/b", b]]), defects);
     expect(defects.map((d) => d.kind)).toEqual(["pack_unresolved"]);
     expect(facts.entities).toEqual(["Invoice", "Quote"]);

@@ -99,9 +99,7 @@ function fakeTemplateDb(): FakeDb {
   let currentTenant: string | null = null;
 
   const visible = (): Record<string, unknown>[] =>
-    [...rows.values()].filter(
-      (r) => r["tenant_id"] === null || r["tenant_id"] === currentTenant,
-    );
+    [...rows.values()].filter((r) => r["tenant_id"] === null || r["tenant_id"] === currentTenant);
 
   const run = async (
     sql: string,
@@ -219,7 +217,8 @@ function fakeTemplateDb(): FakeDb {
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
@@ -228,7 +227,8 @@ function fakeTemplateDb(): FakeDb {
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -264,8 +264,14 @@ describe("template cursors", () => {
 
   it("refuses a cursor it did not issue rather than rewinding to the first page", () => {
     expect(decodeTemplateCursor("not-base64url!!")).toBeNull();
-    expect(decodeTemplateCursor(Buffer.from("v1:nope:ntpl_aaaaaaaa").toString("base64url"))).toBeNull();
-    expect(decodeTemplateCursor(Buffer.from("v2:2026-09-01T00:00:00.000Z:ntpl_aaaaaaaa").toString("base64url"))).toBeNull();
+    expect(
+      decodeTemplateCursor(Buffer.from("v1:nope:ntpl_aaaaaaaa").toString("base64url")),
+    ).toBeNull();
+    expect(
+      decodeTemplateCursor(
+        Buffer.from("v2:2026-09-01T00:00:00.000Z:ntpl_aaaaaaaa").toString("base64url"),
+      ),
+    ).toBeNull();
     expect(decodeTemplateCursor(undefined)).toBeNull();
     expect(decodeTemplateCursor("")).toBeNull();
   });
@@ -280,7 +286,9 @@ describe("PostgresNotificationTemplateStore.createDraft", () => {
     expect(db.captured[0]?.sql).toContain(SET_TENANT_SQL);
     const insert = dataStatement(db, "INSERT INTO");
     expect(insert?.sql).toContain("meta.notification_templates");
-    expect(insert?.sql).toContain("ON CONFLICT ON CONSTRAINT notification_templates_tenant_template_locale_version_key DO NOTHING");
+    expect(insert?.sql).toContain(
+      "ON CONFLICT ON CONSTRAINT notification_templates_tenant_template_locale_version_key DO NOTHING",
+    );
     expect(insert?.params[0]).toBe(TENANT_A);
     expect(insert?.params[7]).toBe("draft");
     expect(db.tenants).toEqual([TENANT_A]);
@@ -317,7 +325,11 @@ describe("PostgresNotificationTemplateStore.createDraft", () => {
     await expect(
       store.createDraft(
         TENANT_A,
-        templateFor({ status: "approved", approvedAt: "2026-09-02T00:00:00.000Z", approvedBy: APPROVER }),
+        templateFor({
+          status: "approved",
+          approvedAt: "2026-09-02T00:00:00.000Z",
+          approvedBy: APPROVER,
+        }),
       ),
     ).rejects.toThrow(/must be a draft/);
     expect(db.captured).toEqual([]);
@@ -350,7 +362,11 @@ describe("PostgresNotificationTemplateStore.get", () => {
 
   it("refuses a row the contract forbids — an approval by its own author", async () => {
     const db = fakeTemplateDb();
-    db.seed({ status: "approved", approved_at: new Date("2026-09-02T00:00:00.000Z"), approved_by: AUTHOR });
+    db.seed({
+      status: "approved",
+      approved_at: new Date("2026-09-02T00:00:00.000Z"),
+      approved_by: AUTHOR,
+    });
     const store = new PostgresNotificationTemplateStore(db.conn);
     await expect(store.get(TENANT_A, "ntpl_aaaaaaaa")).rejects.toThrow();
   });
@@ -360,7 +376,11 @@ describe("PostgresNotificationTemplateStore.list", () => {
   it("pages by keyset with the filters bound", async () => {
     const db = fakeTemplateDb();
     db.seed();
-    db.seed({ ntpl_id: "ntpl_bbbbbbbb", version: "1.0.1", created_at: new Date("2026-09-03T00:00:00.000Z") });
+    db.seed({
+      ntpl_id: "ntpl_bbbbbbbb",
+      version: "1.0.1",
+      created_at: new Date("2026-09-03T00:00:00.000Z"),
+    });
     const store = new PostgresNotificationTemplateStore(db.conn);
     const page = await store.list(TENANT_A, { status: "draft", limit: 1 });
     expect(page.data).toHaveLength(1);
@@ -376,7 +396,11 @@ describe("PostgresNotificationTemplateStore.list", () => {
   it("walks to the next page from its own cursor", async () => {
     const db = fakeTemplateDb();
     db.seed();
-    db.seed({ ntpl_id: "ntpl_bbbbbbbb", version: "1.0.1", created_at: new Date("2026-09-03T00:00:00.000Z") });
+    db.seed({
+      ntpl_id: "ntpl_bbbbbbbb",
+      version: "1.0.1",
+      created_at: new Date("2026-09-03T00:00:00.000Z"),
+    });
     const store = new PostgresNotificationTemplateStore(db.conn);
     const first = await store.list(TENANT_A, { limit: 1 });
     const second = await store.list(TENANT_A, {
@@ -537,7 +561,11 @@ describe("PostgresNotificationTemplateStore.transition", () => {
 
   it("clears a stale approval on the way back to draft", async () => {
     const db = fakeTemplateDb();
-    db.seed({ status: "in_review", approved_at: new Date("2026-09-02T00:00:00.000Z"), approved_by: APPROVER });
+    db.seed({
+      status: "in_review",
+      approved_at: new Date("2026-09-02T00:00:00.000Z"),
+      approved_by: APPROVER,
+    });
     const store = new PostgresNotificationTemplateStore(db.conn);
     const outcome = await store.transition(TENANT_A, "ntpl_aaaaaaaa", {
       to: "draft",

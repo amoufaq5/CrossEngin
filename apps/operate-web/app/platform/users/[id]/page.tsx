@@ -43,8 +43,16 @@ const ACTION_LABELS: Readonly<
   Record<UserAction, { readonly idle: string; readonly busy: string; readonly done: string }>
 > = Object.freeze({
   suspend: { idle: tr("common.suspend"), busy: tr("common.suspending"), done: "suspended" },
-  reactivate: { idle: tr("common.reactivate"), busy: tr("common.reactivating"), done: "reactivated" },
-  retire: { idle: tr("platformUsersDetail.retire"), busy: tr("platformUsersDetail.retiring"), done: "retired" },
+  reactivate: {
+    idle: tr("common.reactivate"),
+    busy: tr("common.reactivating"),
+    done: "reactivated",
+  },
+  retire: {
+    idle: tr("platformUsersDetail.retire"),
+    busy: tr("platformUsersDetail.retiring"),
+    done: "retired",
+  },
 });
 
 const ACTION_ORDER: ReadonlyArray<UserAction> = ["suspend", "reactivate", "retire"];
@@ -102,13 +110,11 @@ const CREDENTIAL_WRITE_BY_STATUS: Readonly<Record<UserStatus, CredentialWriteRul
     active: { operatorMay: true, note: null },
     suspended: {
       operatorMay: true,
-      note:
-        tr("platformUsersDetail.userSuspendedPasswordWillSet"),
+      note: tr("platformUsersDetail.userSuspendedPasswordWillSet"),
     },
     deleted: {
       operatorMay: false,
-      note:
-        tr("platformUsersDetail.userRetiredRetiredTerminalNothing"),
+      note: tr("platformUsersDetail.userRetiredRetiredTerminalNothing"),
     },
   },
 );
@@ -128,8 +134,7 @@ function credentialWriteFor(status: string): CredentialWriteRule {
   return (
     rule ?? {
       operatorMay: false,
-      note:
-        tr("platformUsersDetail.userSStatusWhichConsole", { status }),
+      note: tr("platformUsersDetail.userSStatusWhichConsole", { status }),
     }
   );
 }
@@ -193,9 +198,7 @@ export default function PlatformUserDetailPage({
 
   async function runAction(action: UserAction): Promise<void> {
     if (action === "retire") {
-      const ok = confirm(
-        tr("platformUsersDetail.retireIdentityRetiredTerminalNothing"),
-      );
+      const ok = confirm(tr("platformUsersDetail.retireIdentityRetiredTerminalNothing"));
       if (!ok) return;
     }
     setActing(action);
@@ -211,12 +214,13 @@ export default function PlatformUserDetailPage({
       } else if (e instanceof PlatformError && e.status === 409) {
         setError(
           e.message ||
-            tr("platformUsersDetail.cannotUserWhoseStatusReload", { action, v0: user?.status ?? tr("common.unknownLower") }),
+            tr("platformUsersDetail.cannotUserWhoseStatusReload", {
+              action,
+              v0: user?.status ?? tr("common.unknownLower"),
+            }),
         );
       } else if (e instanceof PlatformError && e.status === 403) {
-        setError(
-          tr("platformUsersDetail.refusedSessionHoldsNoRole"),
-        );
+        setError(tr("platformUsersDetail.refusedSessionHoldsNoRole"));
       } else {
         setError(e instanceof Error ? e.message : String(e));
       }
@@ -254,8 +258,7 @@ export default function PlatformUserDetailPage({
         // sentence say which, rather than asserting a lockout an operator would sit and wait out.
         setCredError({
           message: e.message,
-          help:
-            tr("platformUsersDetail.nothingWasWrittenLineAbove"),
+          help: tr("platformUsersDetail.nothingWasWrittenLineAbove"),
         });
       } else if (e instanceof PlatformError && e.status === 403) {
         // Three refusals share this status — no role in --credential-admin-role, an id naming the
@@ -265,14 +268,12 @@ export default function PlatformUserDetailPage({
         // a remedy that cannot work for two readers in three.
         setCredError({
           message: e.message,
-          help:
-            tr("platformUsersDetail.nothingWasWrittenThreeRefusals"),
+          help: tr("platformUsersDetail.nothingWasWrittenThreeRefusals"),
         });
       } else if (e instanceof PlatformError && e.status === 503) {
         setCredError({
           message: e.message,
-          help:
-            tr("platformUsersDetail.nothingWasWrittenCredentialMay"),
+          help: tr("platformUsersDetail.nothingWasWrittenCredentialMay"),
         });
       } else {
         setCredError({ message: e instanceof Error ? e.message : String(e), help: null });
@@ -303,7 +304,9 @@ export default function PlatformUserDetailPage({
       <Topbar title={tr("platformUsersDetail.user2")} subtitle={user?.email ?? id} />
       <div className="px-8 py-6">
         <div className="mb-4 flex items-center gap-3">
-          <Link href="/platform/users" className="text-sm text-ink-muted hover:text-ink">{tr("platformUsersDetail.users")}</Link>
+          <Link href="/platform/users" className="text-sm text-ink-muted hover:text-ink">
+            {tr("platformUsersDetail.users")}
+          </Link>
           {user && <Badge value={user.status} />}
         </div>
 
@@ -331,7 +334,9 @@ export default function PlatformUserDetailPage({
         ) : (
           <>
             <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-white p-4">
-              <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("common.actions")}</span>
+              <span className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+                {tr("common.actions")}
+              </span>
               {available.map((action) => (
                 <button
                   key={action}
@@ -349,7 +354,9 @@ export default function PlatformUserDetailPage({
                 </button>
               ))}
               {noActions && (
-                <span className="text-sm text-ink-muted">{tr("platformUsersDetail.noStatusChangeAvailableFrom")}</span>
+                <span className="text-sm text-ink-muted">
+                  {tr("platformUsersDetail.noStatusChangeAvailableFrom")}
+                </span>
               )}
             </div>
 
@@ -377,8 +384,21 @@ export default function PlatformUserDetailPage({
             </div>
 
             <div className="mt-5 rounded-xl border border-line bg-white p-6">
-              <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformUsersDetail.setPassword")}</h2>
-              <p className="mt-1 text-sm text-ink-muted">{trn("platformUsersDetail.setsUserSPasswordNot", { span: <span className="font-medium text-ink">{tr("platformUsersDetail.this")}</span>, link: <Link href="/account" className="font-medium text-ink hover:underline">{tr("platformUsersDetail.account")}</Link> })}</p>
+              <h2 className="text-sm font-bold tracking-tight text-ink">
+                {tr("platformUsersDetail.setPassword")}
+              </h2>
+              <p className="mt-1 text-sm text-ink-muted">
+                {trn("platformUsersDetail.setsUserSPasswordNot", {
+                  span: (
+                    <span className="font-medium text-ink">{tr("platformUsersDetail.this")}</span>
+                  ),
+                  link: (
+                    <Link href="/account" className="font-medium text-ink hover:underline">
+                      {tr("platformUsersDetail.account")}
+                    </Link>
+                  ),
+                })}
+              </p>
 
               {/* Standing context, so it is read before anything is typed, and above the two
                   transient banners for that reason. */}
@@ -396,17 +416,31 @@ export default function PlatformUserDetailPage({
                    a suspension that landed in another tab is a fact only this answer carries. */
                 (credResult.loginBlocked ? (
                   <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                    <p className="font-semibold">{trn("platformUsersDetail.passwordSetLoggingStillRefused", { email: user.email, v0: credResult.lockCleared
-                        ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
-                        : "" })}</p>
+                    <p className="font-semibold">
+                      {trn("platformUsersDetail.passwordSetLoggingStillRefused", {
+                        email: user.email,
+                        v0: credResult.lockCleared
+                          ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
+                          : "",
+                      })}
+                    </p>
                     <p className="mt-1 text-xs">{credResult.detail}</p>
-                    <p className="mt-1 text-xs">{trn("platformUsersDetail.writeSawUserRowStood", { span: <span className="font-medium">{credResult.subjectStatus}</span> })}</p>
+                    <p className="mt-1 text-xs">
+                      {trn("platformUsersDetail.writeSawUserRowStood", {
+                        span: <span className="font-medium">{credResult.subjectStatus}</span>,
+                      })}
+                    </p>
                   </div>
                 ) : (
                   <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
-                    <p className="font-medium">{trn("platformUsersDetail.passwordSet", { email: user.email, v0: credResult.lockCleared
-                        ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
-                        : "" })}</p>
+                    <p className="font-medium">
+                      {trn("platformUsersDetail.passwordSet", {
+                        email: user.email,
+                        v0: credResult.lockCleared
+                          ? tr("platformUsersDetail.anyFailedAttemptLockAccount")
+                          : "",
+                      })}
+                    </p>
                     <p className="mt-1 text-xs">{credResult.detail}</p>
                   </div>
                 ))}
@@ -426,22 +460,30 @@ export default function PlatformUserDetailPage({
                 <>
                   <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
                     <div>
-                      <label className="label" htmlFor="new-password">{tr("common.newPassword")}</label>
+                      <label className="label" htmlFor="new-password">
+                        {tr("common.newPassword")}
+                      </label>
                       <input
                         id="new-password"
                         type="password"
                         autoComplete="new-password"
                         className="field"
                         maxLength={MAX_PASSWORD_LENGTH}
-                        placeholder={tr("platformUsersDetail.anyPassphraseUpCharacters", { MAX_PASSWORD_LENGTH })}
+                        placeholder={tr("platformUsersDetail.anyPassphraseUpCharacters", {
+                          MAX_PASSWORD_LENGTH,
+                        })}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         disabled={writing}
                       />
-                      <p className="mt-1 text-xs text-ink-faint">{tr("platformUsersDetail.boundedLengthNoStrengthFloor")}</p>
+                      <p className="mt-1 text-xs text-ink-faint">
+                        {tr("platformUsersDetail.boundedLengthNoStrengthFloor")}
+                      </p>
                     </div>
                     <div>
-                      <label className="label" htmlFor="confirm-user-id">{tr("platformUsersDetail.confirmUserId")}</label>
+                      <label className="label" htmlFor="confirm-user-id">
+                        {tr("platformUsersDetail.confirmUserId")}
+                      </label>
                       <input
                         id="confirm-user-id"
                         type="text"
@@ -452,7 +494,9 @@ export default function PlatformUserDetailPage({
                         onChange={(e) => setConfirmId(e.target.value)}
                         disabled={writing}
                       />
-                      <p className="mt-1 text-xs text-ink-faint">{tr("platformUsersDetail.typedNotCopiedYouNaming")}</p>
+                      <p className="mt-1 text-xs text-ink-faint">
+                        {tr("platformUsersDetail.typedNotCopiedYouNaming")}
+                      </p>
                     </div>
                   </div>
 
@@ -462,15 +506,27 @@ export default function PlatformUserDetailPage({
                       disabled={!canSubmitPassword}
                       className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
                     >
-                      {settingPassword ? tr("platformUsersDetail.setting") : tr("platformUsersDetail.setPassword")}
+                      {settingPassword
+                        ? tr("platformUsersDetail.setting")
+                        : tr("platformUsersDetail.setPassword")}
                     </button>
-                    <span className="text-xs text-ink-faint">{tr("platformUsersDetail.recordedBeforeLandsWhoWhom")}</span>
+                    <span className="text-xs text-ink-faint">
+                      {tr("platformUsersDetail.recordedBeforeLandsWhoWhom")}
+                    </span>
                   </div>
                 </>
               )}
             </div>
 
-            <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">{trn("platformUsersDetail.membershipsGrantedMovedFromTenant", { link: <Link href="/platform" className="font-medium text-ink hover:underline">{tr("platformUsersDetail.openTenant")}</Link> })}</div>
+            <div className="mt-5 rounded-xl border border-line bg-surface-soft p-4 text-sm text-ink-muted">
+              {trn("platformUsersDetail.membershipsGrantedMovedFromTenant", {
+                link: (
+                  <Link href="/platform" className="font-medium text-ink hover:underline">
+                    {tr("platformUsersDetail.openTenant")}
+                  </Link>
+                ),
+              })}
+            </div>
           </>
         )}
       </div>

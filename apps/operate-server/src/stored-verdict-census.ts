@@ -144,7 +144,8 @@ export function compareStoredVerdicts(input: {
   const rows = census.claims.length;
   // Before the chain question, so a scope with no rows is `consistent` whatever chain this pass
   // holds: an empty census makes no claim a window could fail to answer.
-  if (rows === 0) return { outcome: "consistent", rows, absent: 0, unbound: 0, absentVerdictIds: [] };
+  if (rows === 0)
+    return { outcome: "consistent", rows, absent: 0, unbound: 0, absentVerdictIds: [] };
   if (chain === null) return noCensus("unverifiable_here", rows);
   const lowest = chain[0]?.sequenceNumber;
   if (lowest !== undefined && lowest > 0) return noCensus("unverifiable_here", rows);
@@ -194,7 +195,9 @@ export function formatStoredVerdictCensus(check: StoredVerdictCensusCheck): read
     case "not_recorded":
       return [];
     case "census_unreadable":
-      return ["  stored verdicts: the census could not be read, so whether this scope had history is not established"];
+      return [
+        "  stored verdicts: the census could not be read, so whether this scope had history is not established",
+      ];
     case "unverifiable_here":
       return [
         `  stored verdicts: ${String(check.rows)} row(s) not compared — this pass holds no whole chain read from genesis`,

@@ -87,7 +87,11 @@ export function AccountCodePicker({
           </option>
         ))}
       </datalist>
-      {showUnknown && <span className="mt-1 block text-xs text-amber-600">{tr("accountCodePicker.unknownCode")}</span>}
+      {showUnknown && (
+        <span className="mt-1 block text-xs text-amber-600">
+          {tr("accountCodePicker.unknownCode")}
+        </span>
+      )}
     </label>
   );
 }

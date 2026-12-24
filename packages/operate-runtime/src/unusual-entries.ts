@@ -19,7 +19,13 @@ import { SHARED_AI_ROUTE_REFUSALS, type OpenApiRouteRefusal } from "./openapi.js
 import { authPrincipal } from "./handlers.js";
 import { drainList } from "./list-drain.js";
 import { moneyUnits, renderMoney } from "./money.js";
-import { ListSurfaceUnserveable, type EntityRecord, type EntityStore, type ListFilter, type ListPage } from "./store.js";
+import {
+  ListSurfaceUnserveable,
+  type EntityRecord,
+  type EntityStore,
+  type ListFilter,
+  type ListPage,
+} from "./store.js";
 import {
   PAYMENT_DIRECTION,
   paymentSettlementSpecOf,
@@ -40,7 +46,12 @@ import {
 export const UNUSUAL_ENTRIES_OPERATION_ID = "meta.unusualEntries.read";
 export const UNUSUAL_ENTRIES_PATH_SEGMENTS = ["v1", "meta", "unusual-entries"] as const;
 export const UNUSUAL_ENTRIES_NARRATIVE_OPERATION_ID = "meta.unusualEntries.narrate";
-export const UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS = ["v1", "meta", "unusual-entries", "narrative"] as const;
+export const UNUSUAL_ENTRIES_NARRATIVE_PATH_SEGMENTS = [
+  "v1",
+  "meta",
+  "unusual-entries",
+  "narrative",
+] as const;
 
 /**
  * Rows one entity read takes at most, per request. A report position (`READ_CEILING_EFFECT.report`):
@@ -52,7 +63,9 @@ export const MIN_UNUSUAL_ENTRIES_CEILING = 100;
 export const MAX_UNUSUAL_ENTRIES_CEILING = 100_000;
 
 export function isUnusualEntriesCeilingInRange(n: number): boolean {
-  return Number.isInteger(n) && n >= MIN_UNUSUAL_ENTRIES_CEILING && n <= MAX_UNUSUAL_ENTRIES_CEILING;
+  return (
+    Number.isInteger(n) && n >= MIN_UNUSUAL_ENTRIES_CEILING && n <= MAX_UNUSUAL_ENTRIES_CEILING
+  );
 }
 
 // The thresholds. Named rather than inline, and echoed in every response, so a person reading a
@@ -69,7 +82,15 @@ export const WEEKEND_DAYS: readonly number[] = [0, 6];
 export const LARGE_ROUND_AMOUNT_MIN = "10000.00";
 export const ROUND_AMOUNT_STEP = "1000.00";
 
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] as const;
+const WEEKDAY_NAMES = [
+  "Sunday",
+  "Monday",
+  "Tuesday",
+  "Wednesday",
+  "Thursday",
+  "Friday",
+  "Saturday",
+] as const;
 
 export const UNUSUAL_ENTRY_DETECTORS = [
   "duplicate_bills",
@@ -90,10 +111,20 @@ interface DetectorInput {
  * What each detector reads. A total map, so a seventh detector is a compile error until it says which
  * fields it needs — the list that decides, per person, whether it may run at all.
  */
-export const UNUSUAL_ENTRY_DETECTOR_INPUTS: Readonly<Record<UnusualEntryDetector, readonly DetectorInput[]>> = {
-  duplicate_bills: [{ entity: "Bill", fields: ["vendor_id", "total", "currency", "bill_date", "state", "bill_number"] }],
+export const UNUSUAL_ENTRY_DETECTOR_INPUTS: Readonly<
+  Record<UnusualEntryDetector, readonly DetectorInput[]>
+> = {
+  duplicate_bills: [
+    {
+      entity: "Bill",
+      fields: ["vendor_id", "total", "currency", "bill_date", "state", "bill_number"],
+    },
+  ],
   off_hours_manual_journal: [
-    { entity: "JournalEntry", fields: ["source", "state", "posted_at", "updated_at", "entry_number"] },
+    {
+      entity: "JournalEntry",
+      fields: ["source", "state", "posted_at", "updated_at", "entry_number"],
+    },
   ],
   round_amount_manual_journal: [
     { entity: "JournalEntry", fields: ["source", "state", "entry_number"] },
@@ -102,7 +133,14 @@ export const UNUSUAL_ENTRY_DETECTOR_INPUTS: Readonly<Record<UnusualEntryDetector
   overpaid_invoices: [
     {
       entity: "Invoice",
-      fields: ["total", "withholding_total", "state", "invoice_number", "document_type", "currency"],
+      fields: [
+        "total",
+        "withholding_total",
+        "state",
+        "invoice_number",
+        "document_type",
+        "currency",
+      ],
     },
     { entity: "Payment", fields: ["state", "amount", PAYMENT_DIRECTION.field, "invoice_id"] },
   ],
@@ -111,23 +149,25 @@ export const UNUSUAL_ENTRY_DETECTOR_INPUTS: Readonly<Record<UnusualEntryDetector
     { entity: "Payment", fields: ["state", "amount", PAYMENT_DIRECTION.field, "bill_id"] },
   ],
   credit_notes_exceed_invoice: [
-    { entity: "Invoice", fields: ["document_type", "credit_note_of", "total", "state", "invoice_number", "currency"] },
+    {
+      entity: "Invoice",
+      fields: ["document_type", "credit_note_of", "total", "state", "invoice_number", "currency"],
+    },
   ],
 };
 
 export const UNUSUAL_ENTRY_DETECTOR_DESCRIPTIONS: Readonly<Record<UnusualEntryDetector, string>> = {
-  duplicate_bills:
-    `Bills from the same vendor for the same total and currency, dated at most ${DUPLICATE_BILL_WINDOW_DAYS.toString()} days apart (void bills excluded).`,
+  duplicate_bills: `Bills from the same vendor for the same total and currency, dated at most ${DUPLICATE_BILL_WINDOW_DAYS.toString()} days apart (void bills excluded).`,
   off_hours_manual_journal:
     `Posted manual journal entries whose posting time (posted_at, else the posting write's updated_at), in the tenant's timezone, is on a weekend or outside ` +
     `${String(BUSINESS_HOURS_START).padStart(2, "0")}:00–${String(BUSINESS_HOURS_END).padStart(2, "0")}:00.`,
-  round_amount_manual_journal:
-    `Posted manual journal entries with a line of at least ${LARGE_ROUND_AMOUNT_MIN} that is a whole multiple of ${ROUND_AMOUNT_STEP} (transaction currency).`,
+  round_amount_manual_journal: `Posted manual journal entries with a line of at least ${LARGE_ROUND_AMOUNT_MIN} that is a whole multiple of ${ROUND_AMOUNT_STEP} (transaction currency).`,
   overpaid_invoices:
     "Invoices whose completed inbound payments exceed the amount due (total less withholding); void invoices and credit notes excluded.",
   overpaid_bills:
     "Bills whose completed outbound payments exceed the amount due (total less withholding); void bills excluded.",
-  credit_notes_exceed_invoice: "Invoices whose non-void credit notes add up to more than the invoice's total.",
+  credit_notes_exceed_invoice:
+    "Invoices whose non-void credit notes add up to more than the invoice's total.",
 };
 
 /**
@@ -140,7 +180,12 @@ export const UNUSUAL_ENTRIES_NOT_CHECKED: readonly string[] = [
   "the same bill entered under two different vendors (vendor de-duplication is not attempted)",
 ];
 
-export const UNUSUAL_ENTRY_DETECTOR_STATUSES = ["ran", "skipped", "not_applicable", "read_failed"] as const;
+export const UNUSUAL_ENTRY_DETECTOR_STATUSES = [
+  "ran",
+  "skipped",
+  "not_applicable",
+  "read_failed",
+] as const;
 export type UnusualEntryDetectorStatus = (typeof UNUSUAL_ENTRY_DETECTOR_STATUSES)[number];
 
 /** Why a detector did not run for this person. Each names a different remedy. */
@@ -234,11 +279,18 @@ export interface UnusualEntriesNarrationRequest {
 }
 
 export type UnusualEntriesNarration =
-  | { readonly ok: true; readonly text: string; readonly providerLabel: string; readonly model: string }
+  | {
+      readonly ok: true;
+      readonly text: string;
+      readonly providerLabel: string;
+      readonly model: string;
+    }
   /** The response to answer instead, already built by the narrator (a refused call, an unrecordable one). */
   | { readonly ok: false; readonly output: HandlerOutput };
 
-export type UnusualEntriesNarrator = (request: UnusualEntriesNarrationRequest) => Promise<UnusualEntriesNarration>;
+export type UnusualEntriesNarrator = (
+  request: UnusualEntriesNarrationRequest,
+) => Promise<UnusualEntriesNarration>;
 
 export interface UnusualEntriesOptions {
   /** Roles granted the route. Empty grants nobody; the route is not mounted without one. */
@@ -300,7 +352,12 @@ function idOf(record: EntityRecord): string {
   return idText(record["id"]);
 }
 
-function ref(entity: string, record: EntityRecord, numberField: string, classOf: ClassificationOf): UnusualEntryRecordRef {
+function ref(
+  entity: string,
+  record: EntityRecord,
+  numberField: string,
+  classOf: ClassificationOf,
+): UnusualEntryRecordRef {
   return {
     entity,
     id: idOf(record),
@@ -309,7 +366,13 @@ function ref(entity: string, record: EntityRecord, numberField: string, classOf:
   };
 }
 
-function fact(entity: string, record: EntityRecord, field: string, value: string, classOf: ClassificationOf): UnusualEntryFact {
+function fact(
+  entity: string,
+  record: EntityRecord,
+  field: string,
+  value: string,
+  classOf: ClassificationOf,
+): UnusualEntryFact {
   return { entity, id: idOf(record), field, value, classification: classOf(entity, field) };
 }
 
@@ -335,7 +398,10 @@ function dayText(day: number): string {
  * built by chaining bills whose dates are each within the window of the previous one, so three bills
  * a week apart are one finding and not three pairs.
  */
-export function detectDuplicateBills(bills: readonly EntityRecord[], classOf: ClassificationOf = noClassification): DetectorOutcome {
+export function detectDuplicateBills(
+  bills: readonly EntityRecord[],
+  classOf: ClassificationOf = noClassification,
+): DetectorOutcome {
   const groups = new Map<string, { record: EntityRecord; day: number }[]>();
   let examined = 0;
   let unreadable = 0;
@@ -365,7 +431,8 @@ export function detectDuplicateBills(bills: readonly EntityRecord[], classOf: Cl
     };
     for (let i = 1; i < list.length; i += 1) {
       const item = list[i]!;
-      if (item.day - cluster[cluster.length - 1]!.day <= DUPLICATE_BILL_WINDOW_DAYS) cluster.push(item);
+      if (item.day - cluster[cluster.length - 1]!.day <= DUPLICATE_BILL_WINDOW_DAYS)
+        cluster.push(item);
       else {
         flush();
         cluster = [item];
@@ -405,8 +472,16 @@ function isPostedManual(entry: EntityRecord): boolean {
 }
 
 /** The local weekday (0 = Sunday) and hour of an instant in a zone, or null when the instant is unreadable. */
-export function localWeekdayHour(value: unknown, zone: string): { readonly weekday: number; readonly hour: number; readonly minute: number } | null {
-  const ms = value instanceof Date ? value.getTime() : typeof value === "string" ? Date.parse(value) : Number.NaN;
+export function localWeekdayHour(
+  value: unknown,
+  zone: string,
+): { readonly weekday: number; readonly hour: number; readonly minute: number } | null {
+  const ms =
+    value instanceof Date
+      ? value.getTime()
+      : typeof value === "string"
+        ? Date.parse(value)
+        : Number.NaN;
   if (!Number.isFinite(ms)) return null;
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: zone,
@@ -440,7 +515,10 @@ export function isResolvableZone(zone: string): boolean {
  * posted entry admits no later write, so the transition's own write is its last one. A `reversed`
  * entry was written again by its reversal, which is why only `posted` entries are examined.
  */
-export function postingInstant(entry: EntityRecord): { readonly field: "posted_at" | "updated_at"; readonly value: unknown } {
+export function postingInstant(entry: EntityRecord): {
+  readonly field: "posted_at" | "updated_at";
+  readonly value: unknown;
+} {
   const posted = entry["posted_at"];
   return posted !== undefined && posted !== null && posted !== ""
     ? { field: "posted_at", value: posted }
@@ -468,7 +546,8 @@ export function detectOffHoursManualJournals(
     const outside = local.hour < BUSINESS_HOURS_START || local.hour >= BUSINESS_HOURS_END;
     if (!weekend && !outside) continue;
     const at = `${WEEKDAY_NAMES[local.weekday]!} ${String(local.hour).padStart(2, "0")}:${String(local.minute).padStart(2, "0")}`;
-    const postedAt = instant.value instanceof Date ? instant.value.toISOString() : String(instant.value);
+    const postedAt =
+      instant.value instanceof Date ? instant.value.toISOString() : String(instant.value);
     findings.push({
       detector: "off_hours_manual_journal",
       summary:
@@ -499,7 +578,10 @@ export function detectRoundAmountManualJournals(
 ): DetectorOutcome {
   const manual = new Map<string, EntityRecord>();
   for (const entry of entries) if (isPostedManual(entry)) manual.set(idOf(entry), entry);
-  const flagged = new Map<string, { line: EntityRecord; side: "debit" | "credit"; units: bigint }[]>();
+  const flagged = new Map<
+    string,
+    { line: EntityRecord; side: "debit" | "credit"; units: bigint }[]
+  >();
   let unreadable = 0;
   for (const line of lines) {
     const entryId = text(line["journal_entry_id"]);
@@ -524,13 +606,21 @@ export function detectRoundAmountManualJournals(
   const findings: UnusualFinding[] = [];
   for (const [entryId, hits] of [...flagged].sort(([a], [b]) => a.localeCompare(b))) {
     const entry = manual.get(entryId)!;
-    const amounts = hits.map((h) => `${h.side} ${renderMoney(h.units)}${text(h.line["currency"]) !== null ? ` ${text(h.line["currency"])!}` : ""}`);
+    const amounts = hits.map(
+      (h) =>
+        `${h.side} ${renderMoney(h.units)}${text(h.line["currency"]) !== null ? ` ${text(h.line["currency"])!}` : ""}`,
+    );
     findings.push({
       detector: "round_amount_manual_journal",
       summary: `Manual journal entry ${text(entry["entry_number"]) ?? entryId} has large round line amount(s): ${amounts.join(", ")}`,
       records: [
         ref("JournalEntry", entry, "entry_number", classOf),
-        ...hits.map((h) => ({ entity: "JournalLine", id: idOf(h.line), number: null, numberClassification: null })),
+        ...hits.map((h) => ({
+          entity: "JournalLine",
+          id: idOf(h.line),
+          number: null,
+          numberClassification: null,
+        })),
       ],
       facts: hits.flatMap((h) => [
         fact("JournalLine", h.line, h.side, renderMoney(h.units), classOf),
@@ -548,9 +638,21 @@ export interface OverpaidDocumentShape {
   readonly paymentRefField: string;
 }
 
-export const OVERPAID_SHAPES: Readonly<Record<"overpaid_invoices" | "overpaid_bills", OverpaidDocumentShape>> = {
-  overpaid_invoices: { detector: "overpaid_invoices", entity: "Invoice", numberField: "invoice_number", paymentRefField: "invoice_id" },
-  overpaid_bills: { detector: "overpaid_bills", entity: "Bill", numberField: "bill_number", paymentRefField: "bill_id" },
+export const OVERPAID_SHAPES: Readonly<
+  Record<"overpaid_invoices" | "overpaid_bills", OverpaidDocumentShape>
+> = {
+  overpaid_invoices: {
+    detector: "overpaid_invoices",
+    entity: "Invoice",
+    numberField: "invoice_number",
+    paymentRefField: "invoice_id",
+  },
+  overpaid_bills: {
+    detector: "overpaid_bills",
+    entity: "Bill",
+    numberField: "bill_number",
+    paymentRefField: "bill_id",
+  },
 };
 
 /**
@@ -652,7 +754,9 @@ export function detectCreditNotesExceedingInvoice(
       ],
       facts: [
         fact("Invoice", original, "total", renderMoney(total), classOf),
-        ...notes.map((n) => fact("Invoice", n, "total", renderMoney(moneyUnits(n["total"]) ?? 0n), classOf)),
+        ...notes.map((n) =>
+          fact("Invoice", n, "total", renderMoney(moneyUnits(n["total"]) ?? 0n), classOf),
+        ),
       ],
     });
   }
@@ -662,9 +766,18 @@ export function detectCreditNotesExceedingInvoice(
 // ── Reading as the person ──────────────────────────────────────────────────────────────────────
 
 type Access =
-  | { readonly kind: "ok"; readonly deferredRows: boolean; readonly deferredFields: ReadonlySet<string>; readonly strip: ReadonlySet<string> }
+  | {
+      readonly kind: "ok";
+      readonly deferredRows: boolean;
+      readonly deferredFields: ReadonlySet<string>;
+      readonly strip: ReadonlySet<string>;
+    }
   | { readonly kind: "not_applicable"; readonly fields: readonly string[] }
-  | { readonly kind: "skipped"; readonly reason: "entity_list_not_granted" | "field_not_readable"; readonly fields?: readonly string[] };
+  | {
+      readonly kind: "skipped";
+      readonly reason: "entity_list_not_granted" | "field_not_readable";
+      readonly fields?: readonly string[];
+    };
 
 interface ReadTally {
   withheld: number;
@@ -709,7 +822,8 @@ class PersonView {
     const base = this.entityAccess(input.entity);
     if (base.kind !== "ok") return base;
     const blocked = input.fields.filter((f) => base.strip.has(f));
-    if (blocked.length > 0) return { kind: "skipped", reason: "field_not_readable", fields: blocked };
+    if (blocked.length > 0)
+      return { kind: "skipped", reason: "field_not_readable", fields: blocked };
     return base;
   }
 
@@ -742,7 +856,9 @@ class PersonView {
               this.ctx.policyForEntity?.(entity),
               {
                 entity,
-                ...(this.ctx.abacEvaluator !== undefined ? { evaluator: this.ctx.abacEvaluator } : {}),
+                ...(this.ctx.abacEvaluator !== undefined
+                  ? { evaluator: this.ctx.abacEvaluator }
+                  : {}),
               },
             );
       const deferredFields = new Set(redaction.deferred);
@@ -767,7 +883,8 @@ class PersonView {
   /** What the person would see of one page: rows their grant admits, fields their grants let them read. */
   visiblePage(page: ListPage, entity: string): EntityRecord[] {
     const access = this.entityAccess(entity);
-    if (access.kind !== "ok") throw new Error(`unusual entries: ${entity} read without a list grant`);
+    if (access.kind !== "ok")
+      throw new Error(`unusual entries: ${entity} read without a list grant`);
     let rows: readonly EntityRecord[] = page.records;
     const tally = this.tally(entity);
     if (access.deferredRows && rows.length > 0) {
@@ -778,8 +895,12 @@ class PersonView {
           roles: this.ctx.roles,
           entity,
           operation: "list",
-          ...(this.ctx.abacEvaluator !== undefined ? { abacEvaluator: this.ctx.abacEvaluator } : {}),
-          ...(this.ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: this.ctx.abacBatchEvaluator } : {}),
+          ...(this.ctx.abacEvaluator !== undefined
+            ? { abacEvaluator: this.ctx.abacEvaluator }
+            : {}),
+          ...(this.ctx.abacBatchEvaluator !== undefined
+            ? { abacBatchEvaluator: this.ctx.abacBatchEvaluator }
+            : {}),
         },
         rows,
       );
@@ -799,7 +920,9 @@ class PersonView {
         {
           entity,
           ...(this.ctx.abacEvaluator !== undefined ? { evaluator: this.ctx.abacEvaluator } : {}),
-          ...(this.ctx.abacBatchEvaluator !== undefined ? { evaluateBatch: this.ctx.abacBatchEvaluator } : {}),
+          ...(this.ctx.abacBatchEvaluator !== undefined
+            ? { evaluateBatch: this.ctx.abacBatchEvaluator }
+            : {}),
         },
         rows,
       ).map((r) => r.redacted);
@@ -849,9 +972,16 @@ async function readVisible(
   const store = view.storeFor();
   const run = async (fs: readonly ListFilter[]): Promise<EntityRead> => {
     const records: EntityRecord[] = [];
-    const outcome = await drainList(store, tenantId, entity, { sort: [], filters: fs }, { ceiling }, (page) => {
-      for (const r of page) if (keep(r)) records.push(r);
-    });
+    const outcome = await drainList(
+      store,
+      tenantId,
+      entity,
+      { sort: [], filters: fs },
+      { ceiling },
+      (page) => {
+        for (const r of page) if (keep(r)) records.push(r);
+      },
+    );
     return { records, complete: outcome.complete };
   };
   if (filters.length === 0) return run([]);
@@ -872,8 +1002,12 @@ type TimezoneResolution =
   | { readonly kind: "ok"; readonly timezone: UnusualEntriesTimezone }
   | { readonly kind: "skip"; readonly reason: "timezone_unresolvable" | "timezone_unreadable" };
 
-async function resolveTimezone(ctx: UnusualEntriesContext, tenantId: string): Promise<TimezoneResolution> {
-  if (ctx.settingsStore === undefined) return { kind: "ok", timezone: { zone: "UTC", source: "default_utc" } };
+async function resolveTimezone(
+  ctx: UnusualEntriesContext,
+  tenantId: string,
+): Promise<TimezoneResolution> {
+  if (ctx.settingsStore === undefined)
+    return { kind: "ok", timezone: { zone: "UTC", source: "default_utc" } };
   let zone: string | undefined;
   try {
     zone = (await ctx.settingsStore.get(tenantId)).defaults?.timezone;
@@ -881,7 +1015,8 @@ async function resolveTimezone(ctx: UnusualEntriesContext, tenantId: string): Pr
     // Flagging by a clock in the wrong zone would flag the wrong entries; not running says so.
     return { kind: "skip", reason: "timezone_unreadable" };
   }
-  if (zone === undefined || zone.trim() === "") return { kind: "ok", timezone: { zone: "UTC", source: "default_utc" } };
+  if (zone === undefined || zone.trim() === "")
+    return { kind: "ok", timezone: { zone: "UTC", source: "default_utc" } };
   if (!isResolvableZone(zone)) return { kind: "skip", reason: "timezone_unresolvable" };
   return { kind: "ok", timezone: { zone, source: "setting" } };
 }
@@ -907,7 +1042,12 @@ export async function buildUnusualEntriesReport(
     for (const input of UNUSUAL_ENTRY_DETECTOR_INPUTS[detector]) {
       const access = view.access(input);
       if (access.kind === "not_applicable") {
-        blocked = { ...base, status: "not_applicable", entity: input.entity, fields: access.fields };
+        blocked = {
+          ...base,
+          status: "not_applicable",
+          entity: input.entity,
+          fields: access.fields,
+        };
         break;
       }
       if (access.kind === "skipped") {
@@ -925,7 +1065,9 @@ export async function buildUnusualEntriesReport(
     else runnable.push(detector);
   }
 
-  const timezone = runnable.includes("off_hours_manual_journal") ? await resolveTimezone(ctx, tenantId) : null;
+  const timezone = runnable.includes("off_hours_manual_journal")
+    ? await resolveTimezone(ctx, tenantId)
+    : null;
   if (timezone?.kind === "skip") {
     reports.set("off_hours_manual_journal", {
       detector: "off_hours_manual_journal",
@@ -946,7 +1088,12 @@ export async function buildUnusualEntriesReport(
 
   // Each entity is read once and shared by every detector that reads it.
   const reads = new Map<string, Promise<EntityRead>>();
-  const read = (key: string, entity: string, filters: readonly ListFilter[], keep: (r: EntityRecord) => boolean): Promise<EntityRead> => {
+  const read = (
+    key: string,
+    entity: string,
+    filters: readonly ListFilter[],
+    keep: (r: EntityRecord) => boolean,
+  ): Promise<EntityRead> => {
     let p = reads.get(key);
     if (p === undefined) {
       p = readVisible(view, tenantId, entity, filters, keep, ceiling);
@@ -959,17 +1106,27 @@ export async function buildUnusualEntriesReport(
   const findings: UnusualFinding[] = [];
   const classOf = view.classificationOf;
 
-  const run = async (detector: UnusualEntryDetector): Promise<{ outcome: DetectorOutcome; complete: boolean; entities: readonly string[] }> => {
+  const run = async (
+    detector: UnusualEntryDetector,
+  ): Promise<{ outcome: DetectorOutcome; complete: boolean; entities: readonly string[] }> => {
     switch (detector) {
       case "duplicate_bills": {
         const bills = await read("Bill", "Bill", [], all);
         if (!bills.complete) bounded.add("Bill");
-        return { outcome: detectDuplicateBills(bills.records, classOf), complete: bills.complete, entities: ["Bill"] };
+        return {
+          outcome: detectDuplicateBills(bills.records, classOf),
+          complete: bills.complete,
+          entities: ["Bill"],
+        };
       }
       case "off_hours_manual_journal": {
         const entries = await manualEntries();
         return {
-          outcome: detectOffHoursManualJournals(entries.records, timezone?.kind === "ok" ? timezone.timezone.zone : "UTC", classOf),
+          outcome: detectOffHoursManualJournals(
+            entries.records,
+            timezone?.kind === "ok" ? timezone.timezone.zone : "UTC",
+            classOf,
+          ),
           complete: entries.complete,
           entities: ["JournalEntry"],
         };
@@ -997,7 +1154,11 @@ export async function buildUnusualEntriesReport(
             break;
           }
         }
-        return { outcome: detectRoundAmountManualJournals(entries.records, lines, classOf), complete, entities: ["JournalEntry", "JournalLine"] };
+        return {
+          outcome: detectRoundAmountManualJournals(entries.records, lines, classOf),
+          complete,
+          entities: ["JournalEntry", "JournalLine"],
+        };
       }
       case "overpaid_invoices":
       case "overpaid_bills": {
@@ -1017,7 +1178,11 @@ export async function buildUnusualEntriesReport(
       case "credit_notes_exceed_invoice": {
         const invoices = await read("Invoice", "Invoice", [], all);
         if (!invoices.complete) bounded.add("Invoice");
-        return { outcome: detectCreditNotesExceedingInvoice(invoices.records, classOf), complete: invoices.complete, entities: ["Invoice"] };
+        return {
+          outcome: detectCreditNotesExceedingInvoice(invoices.records, classOf),
+          complete: invoices.complete,
+          entities: ["Invoice"],
+        };
       }
     }
   };
@@ -1114,7 +1279,8 @@ export const UNUSUAL_ENTRIES_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "403",
     code: UNUSUAL_ENTRIES_NO_PERSON,
-    sentence: "the credential names no person; unusual entries are reviewed from a person's session.",
+    sentence:
+      "the credential names no person; unusual entries are reviewed from a person's session.",
   },
 ];
 
@@ -1129,14 +1295,16 @@ export const UNUSUAL_ENTRIES_NARRATIVE_REFUSALS: readonly OpenApiRouteRefusal[] 
   {
     status: "400",
     code: "unusual_entries_request_invalid",
-    sentence: "This route takes no body fields; `detail` names the unknown ones. Nothing was sent to a model.",
+    sentence:
+      "This route takes no body fields; `detail` names the unknown ones. Nothing was sent to a model.",
   },
   SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
   SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
   {
     status: "503",
     code: UNUSUAL_ENTRIES_AI_UNAVAILABLE,
-    sentence: "no AI provider is configured; the findings are served by GET /v1/meta/unusual-entries.",
+    sentence:
+      "no AI provider is configured; the findings are served by GET /v1/meta/unusual-entries.",
   },
   {
     status: "503",
@@ -1149,7 +1317,10 @@ type Admitted =
   | { readonly ok: true; readonly tenantId: string; readonly userId: string }
   | { readonly ok: false; readonly output: HandlerOutput };
 
-function admit(ctx: UnusualEntriesContext, principal: Parameters<Handler>[0]["principal"]): Admitted {
+function admit(
+  ctx: UnusualEntriesContext,
+  principal: Parameters<Handler>[0]["principal"],
+): Admitted {
   const tenantId = principal?.tenantId ?? null;
   if (tenantId === null) return { ok: false, output: json(401, { error: "tenant_required" }) };
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
@@ -1203,7 +1374,9 @@ export function buildUnusualEntriesScan(ctx: UnusualEntriesContext): UnusualEntr
   return async ({ tenantId, roles, requestId }) => {
     const [primary, ...secondary] = roles;
     if (primary === undefined) {
-      throw new Error("an unusual-entries scan needs at least one role: authorization is the manifest's grants");
+      throw new Error(
+        "an unusual-entries scan needs at least one role: authorization is the manifest's grants",
+      );
     }
     const principal: Principal = {
       kind: "system",
@@ -1253,7 +1426,8 @@ export function buildUnusualEntriesNarrativeHandler(ctx: UnusualEntriesContext):
     if (narrator === undefined) {
       return json(503, {
         error: UNUSUAL_ENTRIES_AI_UNAVAILABLE,
-        detail: "no AI provider is configured, so no narrative can be written; the findings are at GET /v1/meta/unusual-entries",
+        detail:
+          "no AI provider is configured, so no narrative can be written; the findings are at GET /v1/meta/unusual-entries",
       });
     }
     const report = await buildUnusualEntriesReport(
@@ -1271,7 +1445,11 @@ export function buildUnusualEntriesNarrativeHandler(ctx: UnusualEntriesContext):
         body: { ...report, narrative: null, narrativeSkipped: "no_findings" },
       };
     }
-    const narration = await narrator({ tenantId: admitted.tenantId, principalUserId: admitted.userId, report });
+    const narration = await narrator({
+      tenantId: admitted.tenantId,
+      principalUserId: admitted.userId,
+      report,
+    });
     if (!narration.ok) return narration.output;
     return {
       kind: "json",
@@ -1279,7 +1457,12 @@ export function buildUnusualEntriesNarrativeHandler(ctx: UnusualEntriesContext):
       headers: { "cache-control": "no-store" },
       body: {
         ...report,
-        narrative: { text: narration.text, aiWritten: true, provider: narration.providerLabel, model: narration.model },
+        narrative: {
+          text: narration.text,
+          aiWritten: true,
+          provider: narration.providerLabel,
+          model: narration.model,
+        },
       },
     };
   };

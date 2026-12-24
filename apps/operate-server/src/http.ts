@@ -44,7 +44,10 @@ export interface MapRequestOptions {
  * into arrays. A relative `url` is resolved against a dummy base so only the
  * path + search are read (the host comes from the `host` header, not the URL).
  */
-export function splitTarget(url: string): { path: string; query: Record<string, string | string[]> } {
+export function splitTarget(url: string): {
+  path: string;
+  query: Record<string, string | string[]>;
+} {
   const parsed = new URL(url, "http://placeholder.invalid");
   const query: Record<string, string | string[]> = {};
   for (const key of parsed.searchParams.keys()) {

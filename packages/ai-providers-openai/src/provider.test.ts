@@ -1,4 +1,8 @@
-import type { CompletionChunk, CompletionRequest, EmbeddingRequest } from "@crossengin/ai-providers";
+import type {
+  CompletionChunk,
+  CompletionRequest,
+  EmbeddingRequest,
+} from "@crossengin/ai-providers";
 import { describe, expect, it } from "vitest";
 import { OpenAiError } from "./errors.js";
 import { OpenAiProvider, type FetchLike } from "./provider.js";
@@ -48,13 +52,15 @@ interface Captured {
   body: string;
 }
 
-function buildFetch(opts: {
-  status?: number;
-  body?: string;
-  asStream?: boolean;
-  capture?: Captured[];
-  throwErr?: Error;
-} = {}): FetchLike {
+function buildFetch(
+  opts: {
+    status?: number;
+    body?: string;
+    asStream?: boolean;
+    capture?: Captured[];
+    throwErr?: Error;
+  } = {},
+): FetchLike {
   const status = opts.status ?? 200;
   return async (url, init) => {
     opts.capture?.push({ url, headers: init.headers, body: init.body });
@@ -128,7 +134,9 @@ describe("OpenAiProvider.complete", () => {
   });
 
   it("throws a classified OpenAiError on non-2xx", async () => {
-    const p = provider(buildFetch({ status: 429, body: JSON.stringify({ error: { message: "slow" } }) }));
+    const p = provider(
+      buildFetch({ status: 429, body: JSON.stringify({ error: { message: "slow" } }) }),
+    );
     await expect(async () => {
       for await (const _ of p.complete(req())) void _;
     }).rejects.toMatchObject({ kind: "rate_limit_error", status: 429 });
@@ -167,7 +175,9 @@ describe("OpenAiProvider.embed", () => {
 
   it("rejects a non-embedding model", async () => {
     const p = provider(buildFetch({ body: EMBED_RESPONSE }));
-    await expect(p.embed({ texts: ["a"], tenantId: TENANT, model: "gpt-4o" })).rejects.toMatchObject({
+    await expect(
+      p.embed({ texts: ["a"], tenantId: TENANT, model: "gpt-4o" }),
+    ).rejects.toMatchObject({
       kind: "invalid_request_error",
     });
   });
@@ -339,9 +349,9 @@ describe("OpenAiProvider against a custom base URL", () => {
   });
 
   it("still requires an api key", () => {
-    expect(() => new OpenAiProvider({ apiKey: "", defaultModel: OSS_MODEL, baseUrl: OLLAMA })).toThrow(
-      /apiKey/,
-    );
+    expect(
+      () => new OpenAiProvider({ apiKey: "", defaultModel: OSS_MODEL, baseUrl: OLLAMA }),
+    ).toThrow(/apiKey/);
   });
 
   it("keeps catalogue pricing for a catalogued model behind a proxy", () => {
@@ -351,11 +361,16 @@ describe("OpenAiProvider against a custom base URL", () => {
 });
 
 describe("OpenAiProvider declared price and inactivity timeout", () => {
-  const declared = { inputUsdPerMillion: 1_000_000, cachedInputUsdPerMillion: 0, outputUsdPerMillion: 0 };
+  const declared = {
+    inputUsdPerMillion: 1_000_000,
+    cachedInputUsdPerMillion: 0,
+    outputUsdPerMillion: 0,
+  };
 
   async function finalCost(p: OpenAiProvider, r: CompletionRequest): Promise<number> {
     let cost = -1;
-    for await (const chunk of p.complete(r)) if (chunk.kind === "usage_final") cost = chunk.usage.cost;
+    for await (const chunk of p.complete(r))
+      if (chunk.kind === "usage_final") cost = chunk.usage.cost;
     return cost;
   }
 

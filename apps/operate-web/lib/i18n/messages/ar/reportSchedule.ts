@@ -3,7 +3,8 @@ import type { reportSchedule as en } from "../en/reportSchedule";
 
 export const reportSchedule: TranslationOf<typeof en> = {
   "reportSchedule.title": "الجدول",
-  "reportSchedule.intro": "شغّل هذا التقرير وفق جدول وأرسل لكل شخص تختاره نتيجته الخاصة، محسوبة وفق صلاحياته هو. كل تشغيل باسمك: إن فقدت صلاحيتك توقف وأُبلغت.",
+  "reportSchedule.intro":
+    "شغّل هذا التقرير وفق جدول وأرسل لكل شخص تختاره نتيجته الخاصة، محسوبة وفق صلاحياته هو. كل تشغيل باسمك: إن فقدت صلاحيتك توقف وأُبلغت.",
   "reportSchedule.none": "لا جدول لهذا التقرير.",
   "reportSchedule.frequency": "التكرار",
   "reportSchedule.frequency.daily": "كل يوم",
@@ -26,7 +27,8 @@ export const reportSchedule: TranslationOf<typeof en> = {
   "reportSchedule.removed": "أُزيل الجدول.",
   "reportSchedule.nextRun": "التشغيل التالي: {when}",
   "reportSchedule.paused": "متوقف: لا تشغيل مستحق.",
-  "reportSchedule.schedulerOff": "لا يشغّل هذا الخادم الجداول من تلقاء نفسه، فلا يعمل الجدول إلا عند الضغط على «شغّله الآن».",
+  "reportSchedule.schedulerOff":
+    "لا يشغّل هذا الخادم الجداول من تلقاء نفسه، فلا يعمل الجدول إلا عند الضغط على «شغّله الآن».",
   "reportSchedule.ranDelivered": "شُغّل: سُلّم {delivered}، وتُخطي {skipped}.",
   "reportSchedule.ranRefused": "رُفض التشغيل ({code}). لم يُرسَل شيء.",
   "reportSchedule.history": "مرات التشغيل",
@@ -43,7 +45,8 @@ export const reportSchedule: TranslationOf<typeof en> = {
   "reportSchedule.status.failed": "فشل",
   "reportSchedule.yours": "نتائجك المجدولة",
   "reportSchedule.yoursEmpty": "لا نتائج مجدولة لك بعد.",
-  "reportSchedule.yoursHint": "كل نتيجة هي ما استطعت رؤيته عند تشغيلها، وتُحفظ حتى {when} على الأكثر.",
+  "reportSchedule.yoursHint":
+    "كل نتيجة هي ما استطعت رؤيته عند تشغيلها، وتُحفظ حتى {when} على الأكثر.",
   "reportSchedule.open": "فتح",
   "reportSchedule.download": "تنزيل CSV",
   "reportSchedule.close": "إغلاق",

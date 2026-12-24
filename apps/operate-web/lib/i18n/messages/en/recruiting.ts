@@ -29,7 +29,8 @@ export const recruiting = {
   "recruiting.chooseOpening": "Choose an opening",
   "recruiting.putForward": "Put forward",
   "recruiting.applyLink": "Apply link",
-  "recruiting.careersNotServed": "This server does not serve public careers pages. Ask a platform operator to turn them on.",
+  "recruiting.careersNotServed":
+    "This server does not serve public careers pages. Ask a platform operator to turn them on.",
   "recruiting.copied": "Copied",
   "recruiting.copyApplyLink": "Copy apply link",
   "recruiting.linkNotPublished": "The link works once you publish the careers page below.",
@@ -39,7 +40,8 @@ export const recruiting = {
     "Sends an acknowledgement, interview invitations and a decision to people who applied through the careers page, in the company's name. Off until you turn it on.",
   "recruiting.careersIntro": "Introduction shown above your jobs",
   "recruiting.poolMonths": "Talent pool consent, in months",
-  "recruiting.poolMonthsHint": "How long an applicant who agrees is kept for other jobs, from 1 to 36 months.",
+  "recruiting.poolMonthsHint":
+    "How long an applicant who agrees is kept for other jobs, from 1 to 36 months.",
   "recruiting.saved": "Saved.",
   "recruiting.opening": "Opening",
   "recruiting.allOpenings": "All openings",
@@ -65,8 +67,10 @@ export const recruiting = {
     "A list of questions: key, question, kind (yes_no, number, text or choice), and optionally required, options and a knockout. The knockout answer is never shown to applicants.",
   "recruiting.questionsNotJson": "The screening questions are not valid JSON.",
   "recruiting.questionsNotList": "The screening questions must be a list.",
-  "recruiting.questionNeedsKey": "Every question needs a key (lowercase letters, digits and underscores) and its text.",
-  "recruiting.questionNeedsKind": "The question {key} needs a kind: yes_no, number, text or choice.",
+  "recruiting.questionNeedsKey":
+    "Every question needs a key (lowercase letters, digits and underscores) and its text.",
+  "recruiting.questionNeedsKind":
+    "The question {key} needs a kind: yes_no, number, text or choice.",
   "recruiting.questionKeyRepeated": "Two questions use the key {key}.",
   "recruiting.stageNew": "New",
   "recruiting.stageScreening": "Screening",
@@ -145,6 +149,7 @@ export const recruiting = {
     "This server does not serve the careers pages, so no withdrawal link can be given.",
   "recruiting.withdrawalLinkNotSigned":
     "This server has no credential pepper to sign withdrawal links with, so none can be given.",
-  "recruiting.withdrawalLinkNoSlug": "This workspace has no careers address, so no withdrawal link can be given.",
+  "recruiting.withdrawalLinkNoSlug":
+    "This workspace has no careers address, so no withdrawal link can be given.",
   "recruiting.withdrawalLinkAnonymised": "This person's details are already anonymised.",
 } as const;

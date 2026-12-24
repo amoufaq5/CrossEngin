@@ -53,7 +53,8 @@ function mockConn(calls: Call[], opts: { throwOnce?: boolean } = {}): PgConnecti
       }
       return { rows: [{ run_id: params?.[2] }], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
@@ -78,7 +79,11 @@ async function flush(): Promise<void> {
 }
 
 /** A manual interval scheduler so tests drive ticks explicitly. */
-function manualScheduler(): { scheduler: IntervalScheduler; fire: () => void; cleared: () => boolean } {
+function manualScheduler(): {
+  scheduler: IntervalScheduler;
+  fire: () => void;
+  cleared: () => boolean;
+} {
   let handler: (() => void) | null = null;
   let clearedFlag = false;
   return {
@@ -193,7 +198,8 @@ describe("JobScheduler", () => {
         calls.push({ sql, params });
         return { rows: [{ id: T1 }, { id: T2 }], rowCount: 2 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
@@ -212,7 +218,8 @@ describe("JobScheduler", () => {
         calls.push({ sql, params });
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };

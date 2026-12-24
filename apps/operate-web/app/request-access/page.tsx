@@ -49,7 +49,11 @@ function readTerms(raw: unknown): TermsState {
   if (raw === null || typeof raw !== "object") return { kind: "closed" };
   const t = raw as Partial<Terms>;
   if (t.open !== true) return { kind: "closed" };
-  if (typeof t.termsVersion !== "string" || typeof t.termsUrl !== "string" || typeof t.privacyUrl !== "string") {
+  if (
+    typeof t.termsVersion !== "string" ||
+    typeof t.termsUrl !== "string" ||
+    typeof t.privacyUrl !== "string"
+  ) {
     return { kind: "closed" };
   }
   return {
@@ -66,7 +70,6 @@ function wholeOrNull(raw: unknown): number | null {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : null;
 }
 
-
 /**
  * The retention sentence, from the figures this deployment reports. A server that does not report
  * one (an older build) gets "a limited time" rather than a number written into the page, because
@@ -74,8 +77,14 @@ function wholeOrNull(raw: unknown): number | null {
  * statement nobody checked.
  */
 function retentionSentence(retentionDays: number | null, ttlHours: number | null): string {
-  const decided = retentionDays === null ? tr("requestAccess.limitedTimeAfterDecision") : tr("requestAccess.afterDecision", { count: retentionDays });
-  const undecided = ttlHours === null ? tr("requestAccess.afterLimitedTime") : tr("requestAccess.afterHours", { count: ttlHours });
+  const decided =
+    retentionDays === null
+      ? tr("requestAccess.limitedTimeAfterDecision")
+      : tr("requestAccess.afterDecision", { count: retentionDays });
+  const undecided =
+    ttlHours === null
+      ? tr("requestAccess.afterLimitedTime")
+      : tr("requestAccess.afterHours", { count: ttlHours });
   return tr("requestAccess.requestNobodyDecidesDeletedOne", { undecided, decided });
 }
 
@@ -100,11 +109,15 @@ export default function RequestAccessPage(): ReactElement {
   const loadTerms = useCallback(async (): Promise<void> => {
     setTerms({ kind: "loading" });
     try {
-      const res = await fetch("/api/request-access/terms", { headers: { accept: "application/json" } });
+      const res = await fetch("/api/request-access/terms", {
+        headers: { accept: "application/json" },
+      });
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) {
         const msg =
-          body !== null && typeof body === "object" && typeof (body as { message?: unknown }).message === "string"
+          body !== null &&
+          typeof body === "object" &&
+          typeof (body as { message?: unknown }).message === "string"
             ? (body as { message: string }).message
             : tr("requestAccess.serverCouldNotReachedTry");
         setTerms({ kind: "unreachable", message: msg });
@@ -125,7 +138,8 @@ export default function RequestAccessPage(): ReactElement {
     if (companyName.trim() === "" || companyName.trim().length > 200) bad.add("companyName");
     if (contactName.trim() === "" || contactName.trim().length > 200) bad.add("contactName");
     if (!EMAIL_RE.test(email.trim()) || email.trim().length > 254) bad.add("email");
-    if (requestedSlug.trim() !== "" && !SLUG_RE.test(requestedSlug.trim())) bad.add("requestedSlug");
+    if (requestedSlug.trim() !== "" && !SLUG_RE.test(requestedSlug.trim()))
+      bad.add("requestedSlug");
     if (message.length > MESSAGE_MAX) bad.add("message");
     return bad;
   }
@@ -173,8 +187,12 @@ export default function RequestAccessPage(): ReactElement {
     }
 
     const answer: unknown = await res.json().catch(() => null);
-    const doc = answer !== null && typeof answer === "object" ? (answer as Record<string, unknown>) : {};
-    const text = typeof doc["message"] === "string" ? doc["message"] : tr("requestAccess.yourRequestCouldNotSubmitted");
+    const doc =
+      answer !== null && typeof answer === "object" ? (answer as Record<string, unknown>) : {};
+    const text =
+      typeof doc["message"] === "string"
+        ? doc["message"]
+        : tr("requestAccess.yourRequestCouldNotSubmitted");
     if (res.status === 202) {
       setReceived(text);
       setBusy(false);
@@ -191,11 +209,19 @@ export default function RequestAccessPage(): ReactElement {
     const fields = Array.isArray(doc["fields"]) ? (doc["fields"] as readonly unknown[]) : [];
     const known = fields.filter(
       (f): f is FieldName =>
-        f === "companyName" || f === "contactName" || f === "email" || f === "requestedSlug" || f === "message",
+        f === "companyName" ||
+        f === "contactName" ||
+        f === "email" ||
+        f === "requestedSlug" ||
+        f === "message",
     );
     if (known.length > 0) setFieldErrors(new Set(known));
     const retry = res.headers.get("retry-after");
-    setError(retry !== null && /^\d+$/.test(retry) ? tr("requestAccess.retryAboutS", { text, retry }) : text);
+    setError(
+      retry !== null && /^\d+$/.test(retry)
+        ? tr("requestAccess.retryAboutS", { text, retry })
+        : text,
+    );
     setBusy(false);
   }
 
@@ -205,27 +231,39 @@ export default function RequestAccessPage(): ReactElement {
     <div className="flex min-h-screen items-center justify-center px-6 py-12">
       <div className="w-full max-w-lg">
         <div className="mb-6 flex items-center justify-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">{tr("common.ce")}</span>
-          <span className="text-[15px] font-extrabold tracking-tight text-ink">{trn("common.crossengin", { span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span> })}</span>
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">
+            {tr("common.ce")}
+          </span>
+          <span className="text-[15px] font-extrabold tracking-tight text-ink">
+            {trn("common.crossengin", {
+              span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span>,
+            })}
+          </span>
           <LanguageSwitch className="ms-auto" />
         </div>
 
         <div className="card p-6">
           <h1 className="text-lg font-bold text-ink">{tr("common.requestAccess")}</h1>
 
-          {terms.kind === "loading" && <p className="mt-4 text-sm text-ink-faint">{tr("common.loading")}</p>}
+          {terms.kind === "loading" && (
+            <p className="mt-4 text-sm text-ink-faint">{tr("common.loading")}</p>
+          )}
 
           {terms.kind === "unreachable" && (
             <div className="mt-4">
               <p className="text-sm text-red-600" role="alert">
                 {terms.message}
               </p>
-              <button type="button" onClick={() => void loadTerms()} className="btn-primary mt-4">{tr("requestAccess.tryAgain")}</button>
+              <button type="button" onClick={() => void loadTerms()} className="btn-primary mt-4">
+                {tr("requestAccess.tryAgain")}
+              </button>
             </div>
           )}
 
           {terms.kind === "closed" && (
-            <p className="mt-4 text-sm text-ink-muted">{tr("requestAccess.signUpNotOpenDeployment")}</p>
+            <p className="mt-4 text-sm text-ink-muted">
+              {tr("requestAccess.signUpNotOpenDeployment")}
+            </p>
           )}
 
           {terms.kind === "open" && received !== null && (
@@ -240,7 +278,11 @@ export default function RequestAccessPage(): ReactElement {
 
               <div className="mt-5 space-y-5">
                 <div>
-                  <label htmlFor="ra-company" className="label">{trn("requestAccess.company", { span: <span className="text-brand-600">*</span> })}</label>
+                  <label htmlFor="ra-company" className="label">
+                    {trn("requestAccess.company", {
+                      span: <span className="text-brand-600">*</span>,
+                    })}
+                  </label>
                   <input
                     id="ra-company"
                     className="field"
@@ -253,7 +295,11 @@ export default function RequestAccessPage(): ReactElement {
                 </div>
 
                 <div>
-                  <label htmlFor="ra-contact" className="label">{trn("requestAccess.yourName", { span: <span className="text-brand-600">*</span> })}</label>
+                  <label htmlFor="ra-contact" className="label">
+                    {trn("requestAccess.yourName", {
+                      span: <span className="text-brand-600">*</span>,
+                    })}
+                  </label>
                   <input
                     id="ra-contact"
                     className="field"
@@ -266,7 +312,11 @@ export default function RequestAccessPage(): ReactElement {
                 </div>
 
                 <div>
-                  <label htmlFor="ra-email" className="label">{trn("requestAccess.workEmail", { span: <span className="text-brand-600">*</span> })}</label>
+                  <label htmlFor="ra-email" className="label">
+                    {trn("requestAccess.workEmail", {
+                      span: <span className="text-brand-600">*</span>,
+                    })}
+                  </label>
                   <input
                     id="ra-email"
                     type="email"
@@ -282,7 +332,9 @@ export default function RequestAccessPage(): ReactElement {
                 </div>
 
                 <div>
-                  <label htmlFor="ra-slug" className="label">{tr("requestAccess.workspaceName")}</label>
+                  <label htmlFor="ra-slug" className="label">
+                    {tr("requestAccess.workspaceName")}
+                  </label>
                   <input
                     id="ra-slug"
                     className="field"
@@ -294,11 +346,17 @@ export default function RequestAccessPage(): ReactElement {
                     value={requestedSlug}
                     onChange={(e) => setRequestedSlug(e.target.value)}
                   />
-                  <p className={`mt-1 text-xs ${invalid("requestedSlug") ? "text-brand-600" : "text-ink-faint"}`}>{tr("requestAccess.optionalLowerCaseLettersDigits")}</p>
+                  <p
+                    className={`mt-1 text-xs ${invalid("requestedSlug") ? "text-brand-600" : "text-ink-faint"}`}
+                  >
+                    {tr("requestAccess.optionalLowerCaseLettersDigits")}
+                  </p>
                 </div>
 
                 <div>
-                  <label htmlFor="ra-message" className="label">{tr("requestAccess.anythingWeShouldKnow")}</label>
+                  <label htmlFor="ra-message" className="label">
+                    {tr("requestAccess.anythingWeShouldKnow")}
+                  </label>
                   <textarea
                     id="ra-message"
                     className="field min-h-[5rem]"
@@ -312,7 +370,10 @@ export default function RequestAccessPage(): ReactElement {
 
                 {/* The honeypot. Visually hidden rather than `display:none`, which some bots skip;
                     out of the tab order and hidden from assistive technology, so no person fills it. */}
-                <div aria-hidden="true" className="absolute -start-[10000px] h-px w-px overflow-hidden">
+                <div
+                  aria-hidden="true"
+                  className="absolute -start-[10000px] h-px w-px overflow-hidden"
+                >
                   <label htmlFor="ra-extra">{tr("requestAccess.leaveFieldEmpty")}</label>
                   <input
                     id="ra-extra"
@@ -330,7 +391,30 @@ export default function RequestAccessPage(): ReactElement {
                 <p className="font-semibold text-ink">{tr("requestAccess.howWeUseTheseDetails")}</p>
                 <p className="mt-1">{tr("requestAccess.weCollectYourCompanyName")}</p>
                 <p className="mt-1">{retentionSentence(terms.retentionDays, terms.ttlHours)}</p>
-                <p className="mt-1">{trn("requestAccess.read", { a: <a href={terms.termsUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-600 underline">{tr("requestAccess.terms")}</a>, a2: <a href={terms.privacyUrl} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-600 underline">{tr("requestAccess.privacyNotice")}</a> })}</p>
+                <p className="mt-1">
+                  {trn("requestAccess.read", {
+                    a: (
+                      <a
+                        href={terms.termsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-brand-600 underline"
+                      >
+                        {tr("requestAccess.terms")}
+                      </a>
+                    ),
+                    a2: (
+                      <a
+                        href={terms.privacyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-medium text-brand-600 underline"
+                      >
+                        {tr("requestAccess.privacyNotice")}
+                      </a>
+                    ),
+                  })}
+                </p>
               </div>
 
               <label className="mt-4 flex items-start gap-2 text-sm text-ink">
@@ -350,13 +434,25 @@ export default function RequestAccessPage(): ReactElement {
                 </p>
               )}
 
-              <button type="submit" disabled={busy || !accepted} className="btn-primary mt-6 w-full">
+              <button
+                type="submit"
+                disabled={busy || !accepted}
+                className="btn-primary mt-6 w-full"
+              >
                 {busy ? tr("requestAccess.sending") : tr("common.requestAccess")}
               </button>
             </form>
           )}
 
-          <p className="mt-6 text-center text-xs text-ink-faint">{trn("requestAccess.alreadyHaveWorkspace", { link: <Link href={LOGIN_PATH} className="font-medium text-brand-600 hover:text-brand-700">{tr("common.sign")}</Link> })}</p>
+          <p className="mt-6 text-center text-xs text-ink-faint">
+            {trn("requestAccess.alreadyHaveWorkspace", {
+              link: (
+                <Link href={LOGIN_PATH} className="font-medium text-brand-600 hover:text-brand-700">
+                  {tr("common.sign")}
+                </Link>
+              ),
+            })}
+          </p>
         </div>
       </div>
     </div>

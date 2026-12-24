@@ -693,7 +693,9 @@ describe("digest-store — addItem membership", () => {
     const closed = digestRow({ status: "assembled", assembled_at: "2026-08-02T07:00:01.000Z" });
     digests.push(full, closed);
     const store = new PostgresDigestStore(conn);
-    expect((await store.addItem(TENANT_A, String(full["digest_id"]), memberOf())).added).toBe(false);
+    expect((await store.addItem(TENANT_A, String(full["digest_id"]), memberOf())).added).toBe(
+      false,
+    );
     expect((await store.addItem(TENANT_A, String(closed["digest_id"]), memberOf())).added).toBe(
       false,
     );
@@ -728,9 +730,9 @@ describe("digest-store — addItem membership", () => {
     const { conn, digests, items } = fakeDigestDb();
     digests.push(digestRow());
     const store = new PostgresDigestStore(swallowIncrement(conn));
-    await expect(
-      store.addItem(TENANT_A, "dgst_quiet_00000001", memberOf()),
-    ).rejects.toThrow(/without an increment/);
+    await expect(store.addItem(TENANT_A, "dgst_quiet_00000001", memberOf())).rejects.toThrow(
+      /without an increment/,
+    );
     expect(items).toHaveLength(1);
     expect(digests[0]?.["item_count"]).toBe(0);
   });
@@ -1052,7 +1054,11 @@ describe("digest-store — dueForAssembly", () => {
       digestRow({ status: "queued_for_assembly", item_count: 50 }),
     );
     const store = new PostgresDigestStore(conn);
-    const due = await store.dueForAssembly(TENANT_A, new Date("2026-08-02T07:30:00.000Z"), noUnreadable);
+    const due = await store.dueForAssembly(
+      TENANT_A,
+      new Date("2026-08-02T07:30:00.000Z"),
+      noUnreadable,
+    );
     expect(due.map((d) => d.status)).toEqual(["open", "queued_for_assembly"]);
   });
 
@@ -1064,7 +1070,9 @@ describe("digest-store — dueForAssembly", () => {
       digestRow({ status: "dispatched", dispatched_at: "2026-08-02T07:00:05.000Z" }),
     );
     const store = new PostgresDigestStore(conn);
-    expect(await store.dueForAssembly(TENANT_A, new Date("2026-08-02T07:30:00.000Z"), noUnreadable)).toEqual([]);
+    expect(
+      await store.dueForAssembly(TENANT_A, new Date("2026-08-02T07:30:00.000Z"), noUnreadable),
+    ).toEqual([]);
   });
 
   it("binds now as a parameter, never formatting it into the SQL, and orders by the window", async () => {
@@ -1087,7 +1095,9 @@ describe("digest-store — dueForAssembly", () => {
     const { conn, digests } = fakeDigestDb();
     digests.push(digestRow({ tenant_id: TENANT_B }));
     const store = new PostgresDigestStore(conn);
-    expect(await store.dueForAssembly(TENANT_A, new Date("2026-08-02T07:30:00.000Z"), noUnreadable)).toEqual([]);
+    expect(
+      await store.dueForAssembly(TENANT_A, new Date("2026-08-02T07:30:00.000Z"), noUnreadable),
+    ).toEqual([]);
     expect(
       await store.dueForAssembly(TENANT_B, new Date("2026-08-02T07:30:00.000Z"), noUnreadable),
     ).toHaveLength(1);
@@ -1117,9 +1127,7 @@ describe("digest-store — markAssembled", () => {
     const row = digestRow({ status: "queued_for_assembly", item_count: 50 });
     digests.push(row);
     const store = new PostgresDigestStore(conn);
-    expect(
-      await store.markAssembled(TENANT_A, String(row["digest_id"]), new Date()),
-    ).toBe(true);
+    expect(await store.markAssembled(TENANT_A, String(row["digest_id"]), new Date())).toBe(true);
     expect(row["status"]).toBe("assembled");
   });
 
@@ -1132,12 +1140,12 @@ describe("digest-store — markAssembled", () => {
     });
     digests.push(assembled, dispatched);
     const store = new PostgresDigestStore(conn);
-    expect(
-      await store.markAssembled(TENANT_A, String(assembled["digest_id"]), new Date()),
-    ).toBe(false);
-    expect(
-      await store.markAssembled(TENANT_A, String(dispatched["digest_id"]), new Date()),
-    ).toBe(false);
+    expect(await store.markAssembled(TENANT_A, String(assembled["digest_id"]), new Date())).toBe(
+      false,
+    );
+    expect(await store.markAssembled(TENANT_A, String(dispatched["digest_id"]), new Date())).toBe(
+      false,
+    );
     expect(assembled["assembled_at"]).toBe("2026-08-02T07:00:01.000Z");
     expect(dispatched["status"]).toBe("dispatched");
   });
@@ -1224,7 +1232,9 @@ describe("digest-store — identifier + parameter discipline", () => {
       /invalid tenantId/,
     );
     await expect(store.listOpen(evil, noUnreadable)).rejects.toThrow(/invalid tenantId/);
-    await expect(store.dueForAssembly(evil, new Date(), noUnreadable)).rejects.toThrow(/invalid tenantId/);
+    await expect(store.dueForAssembly(evil, new Date(), noUnreadable)).rejects.toThrow(
+      /invalid tenantId/,
+    );
     await expect(store.markAssembled(evil, "dgst_quiet_00000001", new Date())).rejects.toThrow(
       /invalid tenantId/,
     );

@@ -103,7 +103,11 @@ export interface AiManifestStore {
   create(tenantId: string, input: AiManifestCreateInput): Promise<AiManifestRecordLike>;
   list(tenantId: string, query?: AiManifestListQuery): Promise<AiManifestListPage>;
   getById(tenantId: string, id: string): Promise<AiManifestRecordLike | null>;
-  setStatus(tenantId: string, id: string, status: ManifestProposalStatus): Promise<AiManifestRecordLike | null>;
+  setStatus(
+    tenantId: string,
+    id: string,
+    status: ManifestProposalStatus,
+  ): Promise<AiManifestRecordLike | null>;
   activate(tenantId: string, id: string): Promise<AiManifestRecordLike | null>;
 }
 
@@ -185,7 +189,9 @@ export interface AiDesignContext {
    * and refusing would take the rest of the design from the company over a declaration that changes
    * nothing (ADR-0338's rule read the other way: the design's other content works).
    */
-  readonly designJobs: ((tenantId: string, manifest: Record<string, unknown>) => Promise<DesignJobReport | null>) | null;
+  readonly designJobs:
+    | ((tenantId: string, manifest: Record<string, unknown>) => Promise<DesignJobReport | null>)
+    | null;
   /** The tenant's residency profile against this deployment's AI provider; absent admits all. */
   readonly providerAdmission?: (tenantId: string) => Promise<AiProviderAdmission>;
   readonly summarize: (manifest: Record<string, unknown>) => unknown;
@@ -202,7 +208,9 @@ export interface AiDesignContext {
   readonly jobs?: DesignJobStoreLike;
   readonly startJob?: (tenantId: string, jobId: string, input: DesignRunnerInput) => void;
   /** When set, activation requires platform approval: resolves the proposal's review status. */
-  readonly reviewGate?: { reviewStatusFor(tenantId: string, id: string): Promise<ReviewStatusLike | null> };
+  readonly reviewGate?: {
+    reviewStatusFor(tenantId: string, id: string): Promise<ReviewStatusLike | null>;
+  };
 }
 
 /**
@@ -302,7 +310,8 @@ function firstQueryValue(value: string | readonly string[] | undefined): string 
 }
 
 function readListQuery(input: Parameters<Handler>[0]): AiManifestListQuery {
-  const query = (input.request as { query?: Record<string, string | string[]> } | undefined)?.query ?? {};
+  const query =
+    (input.request as { query?: Record<string, string | string[]> } | undefined)?.query ?? {};
   const statusRaw = firstQueryValue(query["status"]);
   const status =
     statusRaw !== undefined && (MANIFEST_PROPOSAL_STATUSES as readonly string[]).includes(statusRaw)
@@ -337,7 +346,8 @@ async function admitDesign(ctx: AiDesignContext, tenant: string): Promise<Handle
         headers: { "retry-after": BUDGET_UNAVAILABLE_RETRY_AFTER_SECONDS.toString() },
         body: {
           error: "ai_budget_unavailable",
-          detail: "the AI design budget ledger could not be read, so no design was started; try again shortly",
+          detail:
+            "the AI design budget ledger could not be read, so no design was started; try again shortly",
         },
       };
     }
@@ -363,7 +373,8 @@ function buildDesignHandler(ctx: AiDesignContext): Handler {
       return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
     }
     const parsed = DesignRequestSchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     const admitted = await admitDesign(ctx, tenant);
     if (admitted !== null) return admitted;
     const result = await ctx.designer({ tenantId: tenant, ...parsed.data });
@@ -375,7 +386,11 @@ function buildDesignHandler(ctx: AiDesignContext): Handler {
       });
     }
     if (!result.ok || result.manifest === null || result.manifestHash === null) {
-      return json(422, { error: "design_failed", issues: result.issues, attempts: result.attempts });
+      return json(422, {
+        error: "design_failed",
+        issues: result.issues,
+        attempts: result.attempts,
+      });
     }
     const proposal = await ctx.store.create(tenant, {
       name: parsed.data.name ?? DEFAULT_PROPOSAL_NAME,
@@ -405,7 +420,8 @@ function buildDesignJobCreateHandler(ctx: AiDesignContext): Handler {
       return json(503, { error: "async_unavailable", detail: "no design job store configured" });
     }
     const parsed = DesignRequestSchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     // Same gates as the synchronous route: enqueueing must not be a way around either.
     const admitted = await admitDesign(ctx, tenant);
     if (admitted !== null) return admitted;
@@ -446,14 +462,16 @@ function buildReviseHandler(ctx: AiDesignContext): Handler {
       return json(503, { error: "async_unavailable", detail: "no design job store configured" });
     }
     const parsed = RevisionRequestSchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     const id = params["id"] ?? "";
     const base = await ctx.store.getById(tenant, id);
     if (base === null) return json(404, { error: "proposal_not_found", detail: id });
     if (base.status === "archived") {
       return json(409, {
         error: "revision_base_archived",
-        detail: "an archived proposal is not revised; activate it, or revise a draft or the active proposal",
+        detail:
+          "an archived proposal is not revised; activate it, or revise a draft or the active proposal",
       });
     }
     // Before the gates and the job: a base the kernel no longer reads cannot be shown to the model,
@@ -506,7 +524,8 @@ export const AI_DESIGN_REFUSALS = {
   illegalTransition: {
     status: "409",
     code: "illegal_transition",
-    sentence: "The proposal is already in the status this asks for; `detail` names the move. Nothing changed.",
+    sentence:
+      "The proposal is already in the status this asks for; `detail` names the move. Nothing changed.",
   },
   asyncUnavailable: {
     status: "503",
@@ -516,7 +535,8 @@ export const AI_DESIGN_REFUSALS = {
   budgetUnavailable: {
     status: "503",
     code: "ai_budget_unavailable",
-    sentence: "The tenant's AI budget ledger could not be read, so no design was started. Retryable.",
+    sentence:
+      "The tenant's AI budget ledger could not be read, so no design was started. Retryable.",
   },
 } as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
 
@@ -554,7 +574,9 @@ export const DESIGN_JOB_GET_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
 ];
 
 /** `GET /v1/ai/manifests`. Its 500 `manifest_page_unreadable` is a status no declaration carries. */
-export const MANIFEST_LIST_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [SHARED_ROUTE_REFUSALS.tenantRequired];
+export const MANIFEST_LIST_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
+  SHARED_ROUTE_REFUSALS.tenantRequired,
+];
 
 /** `GET /v1/ai/manifests/{id}`. */
 export const MANIFEST_GET_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
@@ -586,7 +608,8 @@ export const MANIFEST_ACTIVATE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = 
   {
     status: "503",
     code: "activation_check_unavailable",
-    sentence: "Whether this deployment can serve the manifest could not be established; nothing was activated. Retryable.",
+    sentence:
+      "Whether this deployment can serve the manifest could not be established; nothing was activated. Retryable.",
     properties: { kind: { type: "string" } },
   },
 ];
@@ -606,12 +629,14 @@ export const REVISE_ROUTE_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "409",
     code: "revision_base_archived",
-    sentence: "The proposal named as the base is archived, and an archived proposal is not revised.",
+    sentence:
+      "The proposal named as the base is archived, and an archived proposal is not revised.",
   },
   {
     status: "422",
     code: "revision_base_unreadable",
-    sentence: "The proposal named as the base no longer parses as a manifest, so it cannot be shown to the model.",
+    sentence:
+      "The proposal named as the base no longer parses as a manifest, so it cannot be shown to the model.",
   },
   SHARED_AI_ROUTE_REFUSALS.aiUnavailable,
   AI_DESIGN_REFUSALS.asyncUnavailable,
@@ -651,7 +676,9 @@ function buildDesignJobGetHandler(ctx: AiDesignContext): Handler {
       ...(proposal === null ? {} : schemaFragment(ctx.projectSchema, proposal.manifest)),
       ...diff,
       ...(proposal === null ? {} : await revisionFragment(ctx.store, tenant, proposal)),
-      ...(proposal === null ? {} : changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest)),
+      ...(proposal === null
+        ? {}
+        : changeSummaryFragment(ctx.summarizeChanges, diff, proposal.manifest)),
     });
   };
 }
@@ -764,7 +791,11 @@ function buildActivateHandler(ctx: AiDesignContext): Handler {
         kind: "json",
         status: 503,
         headers: { "retry-after": ACTIVATION_CHECK_RETRY_AFTER_SECONDS.toString() },
-        body: { error: "activation_check_unavailable", kind: refusal.kind, detail: refusal.sentence },
+        body: {
+          error: "activation_check_unavailable",
+          kind: refusal.kind,
+          detail: refusal.sentence,
+        },
       };
     }
     if (refusal !== null) {
@@ -829,8 +860,20 @@ export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGateway
       buildDesignJobGetHandler(ctx),
       DESIGN_JOB_GET_ROUTE_REFUSALS,
     ),
-    v("ai.manifests.list", "GET", ["v1", "ai", "manifests"], buildListHandler(ctx), MANIFEST_LIST_ROUTE_REFUSALS),
-    v("ai.manifests.get", "GET", ["v1", "ai", "manifests", { param: "id" }], buildGetHandler(ctx), MANIFEST_GET_ROUTE_REFUSALS),
+    v(
+      "ai.manifests.list",
+      "GET",
+      ["v1", "ai", "manifests"],
+      buildListHandler(ctx),
+      MANIFEST_LIST_ROUTE_REFUSALS,
+    ),
+    v(
+      "ai.manifests.get",
+      "GET",
+      ["v1", "ai", "manifests", { param: "id" }],
+      buildGetHandler(ctx),
+      MANIFEST_GET_ROUTE_REFUSALS,
+    ),
     v(
       "ai.manifests.activate",
       "POST",
@@ -846,7 +889,13 @@ export function buildAiDesignRoutes(ctx: AiDesignContext): readonly ExtraGateway
       MANIFEST_ARCHIVE_ROUTE_REFUSALS,
     ),
     {
-      route: route("ai.manifests.revise", "POST", ["v1", "ai", "manifests", { param: "id" }, "revise"]),
+      route: route("ai.manifests.revise", "POST", [
+        "v1",
+        "ai",
+        "manifests",
+        { param: "id" },
+        "revise",
+      ]),
       handler: buildReviseHandler(ctx),
       refusals: REVISE_ROUTE_REFUSALS,
     },
@@ -859,7 +908,9 @@ function route(
   segments: ReadonlyArray<string | { param: string }>,
 ): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,

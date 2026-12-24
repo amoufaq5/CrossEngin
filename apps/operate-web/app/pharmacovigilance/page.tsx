@@ -79,7 +79,10 @@ export default function PharmacovigilancePage() {
     setError(null);
     setForbidden(false);
     try {
-      const [c, s] = await Promise.all([listAll(SAFETY_CASE_SLUG, ""), listAll(SAFETY_SUBMISSION_SLUG, "")]);
+      const [c, s] = await Promise.all([
+        listAll(SAFETY_CASE_SLUG, ""),
+        listAll(SAFETY_SUBMISSION_SLUG, ""),
+      ]);
       setCases(c);
       setSubmissions(s);
     } catch (e: unknown) {
@@ -109,7 +112,10 @@ export default function PharmacovigilancePage() {
 
   const day = today();
   const incomplete = [cases, submissions].some((x) => x !== null && !x.complete);
-  const rows = cases !== null && submissions !== null ? openCaseRows(cases.records, submissions.records, day) : [];
+  const rows =
+    cases !== null && submissions !== null
+      ? openCaseRows(cases.records, submissions.records, day)
+      : [];
   const counts = deadlineCounts(rows);
   const caseNumber = new Map(rows.map((r) => [r.id, r.caseNumber]));
 
@@ -124,7 +130,9 @@ export default function PharmacovigilancePage() {
               type="button"
               onClick={() => setTab(t.key)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-                tab === t.key ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft"
+                tab === t.key
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft"
               }`}
             >
               {tr(t.labelKey)}
@@ -142,7 +150,9 @@ export default function PharmacovigilancePage() {
           </div>
         )}
         {error && (
-          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
         )}
         {incomplete && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -154,17 +164,25 @@ export default function PharmacovigilancePage() {
             <RefusalNotice error={refusal.err} operation={refusal.operation} />
           </div>
         )}
-        {highlight !== null && <p className="mb-3 text-xs text-ink-faint">{tr("pharmacovigilance.highlighted")}</p>}
+        {highlight !== null && (
+          <p className="mb-3 text-xs text-ink-faint">{tr("pharmacovigilance.highlighted")}</p>
+        )}
 
         {cases !== null && submissions !== null && (
           <p className="mb-2 text-sm">
-            {tr("pharmacovigilance.summary", { overdue: counts.overdue, dueSoon: counts.dueSoon, unplanned: counts.unplanned })}
+            {tr("pharmacovigilance.summary", {
+              overdue: counts.overdue,
+              dueSoon: counts.dueSoon,
+              unplanned: counts.unplanned,
+            })}
           </p>
         )}
         <p className="mb-4 text-sm text-ink-muted">{tr("pharmacovigilance.intro")}</p>
 
-        {tab === "cases" && cases !== null && submissions !== null && (
-          rows.length === 0 ? (
+        {tab === "cases" &&
+          cases !== null &&
+          submissions !== null &&
+          (rows.length === 0 ? (
             <p className="text-sm text-ink-muted">{tr("pharmacovigilance.noOpenCase")}</p>
           ) : (
             <div>
@@ -183,19 +201,31 @@ export default function PharmacovigilancePage() {
                 </thead>
                 <tbody>
                   {rows.map((r) => (
-                    <tr key={r.id} className={`border-b border-line ${highlight === r.id ? "bg-brand-50" : ""}`}>
+                    <tr
+                      key={r.id}
+                      className={`border-b border-line ${highlight === r.id ? "bg-brand-50" : ""}`}
+                    >
                       <td className="py-2">
-                        <Link className="text-brand-700 underline" href={`/e/${SAFETY_CASE_SLUG}/${encodeURIComponent(r.id)}`}>
+                        <Link
+                          className="text-brand-700 underline"
+                          href={`/e/${SAFETY_CASE_SLUG}/${encodeURIComponent(r.id)}`}
+                        >
                           {r.caseNumber}
                         </Link>
                       </td>
                       <td className="py-2">{caseKindLabel(r.caseKind)}</td>
-                      <td className="py-2">{r.dayZero === null ? "" : formatCell(r.dayZero, "date")}</td>
-                      <td className="py-2">{r.serious ? tr("pharmacovigilance.yes") : tr("pharmacovigilance.no")}</td>
+                      <td className="py-2">
+                        {r.dayZero === null ? "" : formatCell(r.dayZero, "date")}
+                      </td>
+                      <td className="py-2">
+                        {r.serious ? tr("pharmacovigilance.yes") : tr("pharmacovigilance.no")}
+                      </td>
                       <td className="py-2 text-ink-muted">{r.state}</td>
                       <td className="py-2">
                         {r.nextDueOn === null || r.standing === null ? (
-                          <span className="text-ink-muted">{tr("pharmacovigilance.nothingPlanned")}</span>
+                          <span className="text-ink-muted">
+                            {tr("pharmacovigilance.nothingPlanned")}
+                          </span>
                         ) : (
                           <span className={STANDING_CLASS[r.standing]}>
                             {formatCell(r.nextDueOn, "date")} · {standingLabel(r.standing)}
@@ -220,8 +250,7 @@ export default function PharmacovigilancePage() {
                 </tbody>
               </table>
             </div>
-          )
-        )}
+          ))}
 
         {tab === "submissions" && submissions !== null && (
           <SubmissionsTab
@@ -256,7 +285,8 @@ function SubmissionsTab({
   const due = submissions
     .filter((s) => s["state"] === LIVE_SUBMISSION_STATE)
     .sort((a, b) => str(a, "due_on").localeCompare(str(b, "due_on")));
-  if (due.length === 0) return <p className="text-sm text-ink-muted">{tr("pharmacovigilance.noDueSubmission")}</p>;
+  if (due.length === 0)
+    return <p className="text-sm text-ink-muted">{tr("pharmacovigilance.noDueSubmission")}</p>;
   return (
     <div>
       <p className="mb-3 text-xs text-ink-faint">{tr("pharmacovigilance.submitHint")}</p>
@@ -277,11 +307,19 @@ function SubmissionsTab({
             const dueOn = str(s, "due_on").slice(0, 10);
             const standing = dueOn === "" ? null : deadlineStanding(dueOn, day);
             const recipient =
-              str(s, "recipient_kind") === "authority" ? str(s, "authority").toUpperCase() : `${tr("pharmacovigilance.mah")}: ${str(s, "mah_name")}`;
+              str(s, "recipient_kind") === "authority"
+                ? str(s, "authority").toUpperCase()
+                : `${tr("pharmacovigilance.mah")}: ${str(s, "mah_name")}`;
             return (
-              <tr key={id} className={`border-b border-line ${highlight === caseId ? "bg-brand-50" : ""}`}>
+              <tr
+                key={id}
+                className={`border-b border-line ${highlight === caseId ? "bg-brand-50" : ""}`}
+              >
                 <td className="py-2">
-                  <Link className="text-brand-700 underline" href={`/e/${SAFETY_SUBMISSION_SLUG}/${encodeURIComponent(id)}`}>
+                  <Link
+                    className="text-brand-700 underline"
+                    href={`/e/${SAFETY_SUBMISSION_SLUG}/${encodeURIComponent(id)}`}
+                  >
                     {caseNumber.get(caseId) ?? caseId}
                   </Link>
                 </td>

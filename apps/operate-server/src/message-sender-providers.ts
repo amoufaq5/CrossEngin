@@ -1,5 +1,10 @@
 import { signAwsV4, type AwsCredentials } from "@crossengin/crypto";
-import { basicAuthHeader, sesEndpointHost, SES_SERVICE_NAME, TWILIO_API_VERSION } from "@crossengin/notification-providers";
+import {
+  basicAuthHeader,
+  sesEndpointHost,
+  SES_SERVICE_NAME,
+  TWILIO_API_VERSION,
+} from "@crossengin/notification-providers";
 
 import { identityStatusFromSes, type EmailIdentityStatus } from "./message-sender-model.js";
 
@@ -21,7 +26,11 @@ import { identityStatusFromSes, type EmailIdentityStatus } from "./message-sende
 
 export type FetchLike = (
   url: string,
-  init: { readonly method: string; readonly headers: Record<string, string>; readonly body?: string },
+  init: {
+    readonly method: string;
+    readonly headers: Record<string, string>;
+    readonly body?: string;
+  },
 ) => Promise<{ readonly ok: boolean; readonly status: number; text(): Promise<string> }>;
 
 export interface SesIdentityConfig {
@@ -69,16 +78,19 @@ function observationOf(text: string): IdentityObservation {
   } catch {
     return { ok: false, kind: "failed", status: 200, errorType: "unreadable_body" };
   }
-  const dkim = (typeof body["DkimAttributes"] === "object" && body["DkimAttributes"] !== null ? body["DkimAttributes"] : {}) as Record<
-    string,
-    unknown
-  >;
+  const dkim = (
+    typeof body["DkimAttributes"] === "object" && body["DkimAttributes"] !== null
+      ? body["DkimAttributes"]
+      : {}
+  ) as Record<string, unknown>;
   const verifiedForSending = body["VerifiedForSendingStatus"] === true;
   const status =
     identityStatusFromSes(body["VerificationStatus"]) ??
     identityStatusFromSes(dkim["Status"]) ??
     (verifiedForSending ? "verified" : "pending");
-  const tokens = Array.isArray(dkim["Tokens"]) ? (dkim["Tokens"] as unknown[]).filter((t): t is string => typeof t === "string") : [];
+  const tokens = Array.isArray(dkim["Tokens"])
+    ? (dkim["Tokens"] as unknown[]).filter((t): t is string => typeof t === "string")
+    : [];
   return { ok: true, status, tokens };
 }
 
@@ -93,7 +105,11 @@ export class SesIdentityClient {
     this.clock = config.clock ?? ((): Date => new Date());
   }
 
-  private async call(method: string, path: string, payload: string): Promise<{ readonly status: number; readonly text: string } | null> {
+  private async call(
+    method: string,
+    path: string,
+    payload: string,
+  ): Promise<{ readonly status: number; readonly text: string } | null> {
     const headers = signAwsV4({
       method,
       path,
@@ -117,7 +133,11 @@ export class SesIdentityClient {
   }
 
   async create(domain: string): Promise<IdentityObservation> {
-    const r = await this.call("POST", SES_IDENTITIES_PATH, JSON.stringify({ EmailIdentity: domain }));
+    const r = await this.call(
+      "POST",
+      SES_IDENTITIES_PATH,
+      JSON.stringify({ EmailIdentity: domain }),
+    );
     if (r === null) return { ok: false, kind: "failed", status: 0, errorType: null };
     if (r.status >= 200 && r.status < 300) return observationOf(r.text);
     const type = errorTypeOf(r.text);
@@ -167,7 +187,11 @@ export class TwilioAccountChecker {
     this.baseUrl = config.baseUrl ?? "https://api.twilio.com";
   }
 
-  private async get(path: string, authUser: string, authSecret: string): Promise<{ readonly status: number; readonly text: string } | null> {
+  private async get(
+    path: string,
+    authUser: string,
+    authSecret: string,
+  ): Promise<{ readonly status: number; readonly text: string } | null> {
     try {
       const r = await this.fetchImpl(`${this.baseUrl}${path}`, {
         method: "GET",
@@ -192,11 +216,14 @@ export class TwilioAccountChecker {
     const base = `/${TWILIO_API_VERSION}/Accounts/${encodeURIComponent(input.accountSid)}`;
     const account = await this.get(`${base}.json`, input.authUser, input.authSecret);
     if (account === null) return { ok: false, kind: "failed", status: 0 };
-    if (account.status === 401 || account.status === 403 || account.status === 404) return { ok: false, kind: "credentials_refused" };
-    if (account.status < 200 || account.status >= 300) return { ok: false, kind: "failed", status: account.status };
+    if (account.status === 401 || account.status === 403 || account.status === 404)
+      return { ok: false, kind: "credentials_refused" };
+    if (account.status < 200 || account.status >= 300)
+      return { ok: false, kind: "failed", status: account.status };
     try {
       const body = JSON.parse(account.text) as Record<string, unknown>;
-      if (typeof body["status"] === "string" && body["status"] !== "active") return { ok: false, kind: "credentials_refused" };
+      if (typeof body["status"] === "string" && body["status"] !== "active")
+        return { ok: false, kind: "credentials_refused" };
     } catch {
       return { ok: false, kind: "failed", status: account.status };
     }
@@ -206,13 +233,19 @@ export class TwilioAccountChecker {
       input.authSecret,
     );
     if (numbers === null) return { ok: false, kind: "failed", status: 0 };
-    if (numbers.status < 200 || numbers.status >= 300) return { ok: false, kind: "failed", status: numbers.status };
+    if (numbers.status < 200 || numbers.status >= 300)
+      return { ok: false, kind: "failed", status: numbers.status };
     try {
       const body = JSON.parse(numbers.text) as Record<string, unknown>;
       const list = body["incoming_phone_numbers"];
       const owned =
         Array.isArray(list) &&
-        list.some((n) => typeof n === "object" && n !== null && (n as Record<string, unknown>)["phone_number"] === input.phoneNumber);
+        list.some(
+          (n) =>
+            typeof n === "object" &&
+            n !== null &&
+            (n as Record<string, unknown>)["phone_number"] === input.phoneNumber,
+        );
       return owned ? { ok: true } : { ok: false, kind: "number_not_owned" };
     } catch {
       return { ok: false, kind: "failed", status: numbers.status };

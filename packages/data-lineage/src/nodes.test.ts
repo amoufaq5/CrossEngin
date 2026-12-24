@@ -100,15 +100,13 @@ describe("LineageNodeSchema", () => {
   });
 
   it("rejects frozen without frozenAt + frozenSha256", () => {
-    expect(() =>
-      LineageNodeSchema.parse({ ...baseNode, status: "frozen" }),
-    ).toThrow(/frozen node requires frozenAt \+ frozenSha256/);
+    expect(() => LineageNodeSchema.parse({ ...baseNode, status: "frozen" })).toThrow(
+      /frozen node requires frozenAt \+ frozenSha256/,
+    );
   });
 
   it("rejects purged without purgedAt", () => {
-    expect(() =>
-      LineageNodeSchema.parse({ ...baseNode, status: "purged" }),
-    ).toThrow(/purgedAt/);
+    expect(() => LineageNodeSchema.parse({ ...baseNode, status: "purged" })).toThrow(/purgedAt/);
   });
 
   it("rejects aggregation_result without minimumKAnonymity", () => {
@@ -121,9 +119,9 @@ describe("LineageNodeSchema", () => {
   });
 
   it("rejects redacted_view classified as pii_personal (must downgrade)", () => {
-    expect(() =>
-      LineageNodeSchema.parse({ ...baseNode, kind: "redacted_view" }),
-    ).toThrow(/redacted_view classification must downgrade/);
+    expect(() => LineageNodeSchema.parse({ ...baseNode, kind: "redacted_view" })).toThrow(
+      /redacted_view classification must downgrade/,
+    );
   });
 
   it("rejects tenant_export without tenantId", () => {
@@ -142,9 +140,7 @@ describe("isRegulatedNode", () => {
     expect(isRegulatedNode(baseNode)).toBe(true);
   });
   it("does not flag public", () => {
-    expect(
-      isRegulatedNode({ ...baseNode, classification: "public" }),
-    ).toBe(false);
+    expect(isRegulatedNode({ ...baseNode, classification: "public" })).toBe(false);
   });
 });
 
@@ -162,29 +158,20 @@ describe("maxSensitivityOf", () => {
     expect(maxSensitivityOf([])).toBe("public");
   });
   it("returns highest of inputs", () => {
-    expect(
-      maxSensitivityOf(["internal", "pii_personal", "confidential"]),
-    ).toBe("pii_personal");
+    expect(maxSensitivityOf(["internal", "pii_personal", "confidential"])).toBe("pii_personal");
   });
 });
 
 describe("isWithinRetention", () => {
   it("returns true before retentionUntil", () => {
-    expect(
-      isWithinRetention(baseNode, new Date("2026-12-01T00:00:00Z")),
-    ).toBe(true);
+    expect(isWithinRetention(baseNode, new Date("2026-12-01T00:00:00Z"))).toBe(true);
   });
   it("returns false past retentionUntil", () => {
-    expect(
-      isWithinRetention(baseNode, new Date("2033-01-01T00:00:00Z")),
-    ).toBe(false);
+    expect(isWithinRetention(baseNode, new Date("2033-01-01T00:00:00Z"))).toBe(false);
   });
   it("returns true when retentionUntil is null (indefinite)", () => {
     expect(
-      isWithinRetention(
-        { ...baseNode, retentionUntil: null },
-        new Date("2099-01-01T00:00:00Z"),
-      ),
+      isWithinRetention({ ...baseNode, retentionUntil: null }, new Date("2099-01-01T00:00:00Z")),
     ).toBe(true);
   });
 });
@@ -209,9 +196,9 @@ describe("LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION (ADR-0613)", () => {
   it("is regulated here exactly when the field class is pii, phi or regulated", () => {
     const regulatedInKernel = new Set(["pii", "phi", "regulated"]);
     for (const field of FIELD_CLASSIFICATIONS) {
-      expect(REGULATED_CLASSIFICATIONS.has(LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[field])).toBe(
-        regulatedInKernel.has(field),
-      );
+      expect(
+        REGULATED_CLASSIFICATIONS.has(LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[field]),
+      ).toBe(regulatedInKernel.has(field));
     }
   });
 
@@ -219,7 +206,9 @@ describe("LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION (ADR-0613)", () => {
     const rank = (f: (typeof FIELD_CLASSIFICATIONS)[number]): number =>
       CLASSIFICATION_SENSITIVITY[LINEAGE_CLASSIFICATION_OF_FIELD_CLASSIFICATION[f]];
     const audited = FIELD_CLASSIFICATIONS.filter((f) => AUDIT_REQUIRED_DATA_CLASSIFICATIONS.has(f));
-    const unaudited = FIELD_CLASSIFICATIONS.filter((f) => !AUDIT_REQUIRED_DATA_CLASSIFICATIONS.has(f));
+    const unaudited = FIELD_CLASSIFICATIONS.filter(
+      (f) => !AUDIT_REQUIRED_DATA_CLASSIFICATIONS.has(f),
+    );
     expect(audited.length).toBeGreaterThan(0);
     for (const a of audited) for (const u of unaudited) expect(rank(a)).toBeGreaterThan(rank(u));
   });

@@ -52,7 +52,8 @@ describe("the detector vocabulary", () => {
         expect(entity, `${d} reads ${input.entity}`).toBeDefined();
         // Resolved, because `updated_at` is the `auditable` trait's and the served table has it.
         const names = new Set(resolvedFields(entity!, pack.traits ?? []).map((f) => f.name));
-        for (const f of input.fields) expect(names.has(f), `${d} reads ${input.entity}.${f}`).toBe(true);
+        for (const f of input.fields)
+          expect(names.has(f), `${d} reads ${input.entity}.${f}`).toBe(true);
       }
     }
   });
@@ -63,8 +64,11 @@ describe("the detector vocabulary", () => {
     for (const r of UNUSUAL_ENTRIES_REFUSALS) expect(codes).toContain(r.code);
     // Its own codes carry its prefix; the guarded model call's are the shared declaration's (ADR-0559).
     const shared = new Set<string>(Object.values(SHARED_AI_ROUTE_REFUSALS).map((r) => r.code));
-    for (const code of codes) expect(code.startsWith("unusual_entries_") || shared.has(code), code).toBe(true);
-    expect(codes).toEqual(expect.arrayContaining(["unusual_entries_request_invalid", "request_cost_ceiling"]));
+    for (const code of codes)
+      expect(code.startsWith("unusual_entries_") || shared.has(code), code).toBe(true);
+    expect(codes).toEqual(
+      expect.arrayContaining(["unusual_entries_request_invalid", "request_cost_ceiling"]),
+    );
   });
 });
 
@@ -78,7 +82,13 @@ describe("calendarDay", () => {
 });
 
 describe("detectDuplicateBills", () => {
-  const bill = (id: string, vendor: string, total: string, date: string, extra: Record<string, unknown> = {}) => ({
+  const bill = (
+    id: string,
+    vendor: string,
+    total: string,
+    date: string,
+    extra: Record<string, unknown> = {},
+  ) => ({
     id,
     vendor_id: vendor,
     total,
@@ -90,26 +100,48 @@ describe("detectDuplicateBills", () => {
   });
 
   it("flags one vendor billing one total twice within the window", () => {
-    const out = detectDuplicateBills([bill("a", "v1", "1200.00", "2026-12-01"), bill("b", "v1", "1200", "2026-12-04")]);
+    const out = detectDuplicateBills([
+      bill("a", "v1", "1200.00", "2026-12-01"),
+      bill("b", "v1", "1200", "2026-12-04"),
+    ]);
     expect(out.findings).toHaveLength(1);
     expect(out.findings[0]!.records.map((r) => r.number)).toEqual(["BILL-a", "BILL-b"]);
     expect(out.findings[0]!.summary).toContain("1200.00 USD");
   });
 
   it("does not flag a normal pair: a different total, a different vendor, or a different currency", () => {
-    expect(detectDuplicateBills([bill("a", "v1", "1200.00", "2026-12-01"), bill("b", "v1", "1250.00", "2026-12-02")]).findings).toEqual([]);
-    expect(detectDuplicateBills([bill("a", "v1", "1200.00", "2026-12-01"), bill("b", "v2", "1200.00", "2026-12-02")]).findings).toEqual([]);
     expect(
-      detectDuplicateBills([bill("a", "v1", "1200.00", "2026-12-01"), bill("b", "v1", "1200.00", "2026-12-02", { currency: "EUR" })])
-        .findings,
+      detectDuplicateBills([
+        bill("a", "v1", "1200.00", "2026-12-01"),
+        bill("b", "v1", "1250.00", "2026-12-02"),
+      ]).findings,
+    ).toEqual([]);
+    expect(
+      detectDuplicateBills([
+        bill("a", "v1", "1200.00", "2026-12-01"),
+        bill("b", "v2", "1200.00", "2026-12-02"),
+      ]).findings,
+    ).toEqual([]);
+    expect(
+      detectDuplicateBills([
+        bill("a", "v1", "1200.00", "2026-12-01"),
+        bill("b", "v1", "1200.00", "2026-12-02", { currency: "EUR" }),
+      ]).findings,
     ).toEqual([]);
   });
 
   it("does not flag two bills further apart than the window, and excludes a void bill", () => {
-    expect(detectDuplicateBills([bill("a", "v1", "1200.00", "2026-11-01"), bill("b", "v1", "1200.00", "2026-12-01")]).findings).toEqual([]);
     expect(
-      detectDuplicateBills([bill("a", "v1", "1200.00", "2026-12-01"), bill("b", "v1", "1200.00", "2026-12-02", { state: "void" })])
-        .findings,
+      detectDuplicateBills([
+        bill("a", "v1", "1200.00", "2026-11-01"),
+        bill("b", "v1", "1200.00", "2026-12-01"),
+      ]).findings,
+    ).toEqual([]);
+    expect(
+      detectDuplicateBills([
+        bill("a", "v1", "1200.00", "2026-12-01"),
+        bill("b", "v1", "1200.00", "2026-12-02", { state: "void" }),
+      ]).findings,
     ).toEqual([]);
   });
 
@@ -168,12 +200,21 @@ describe("detectOffHoursManualJournals", () => {
   });
 
   it("reads a manual entry's posting write when it carries no posted_at, and prefers posted_at when it does", () => {
-    const noStamp = { id: "m", entry_number: "JE-m", source: "manual", state: "posted", updated_at: "2026-12-12T10:00:00.000Z" };
+    const noStamp = {
+      id: "m",
+      entry_number: "JE-m",
+      source: "manual",
+      state: "posted",
+      updated_at: "2026-12-12T10:00:00.000Z",
+    };
     const out = detectOffHoursManualJournals([noStamp], "UTC");
     expect(out.findings).toHaveLength(1);
     expect(out.findings[0]!.facts.find((f) => f.field === "updated_at")).toBeDefined();
     // A Tuesday posted_at wins over a Saturday updated_at.
-    expect(detectOffHoursManualJournals([{ ...noStamp, posted_at: "2026-12-08T10:00:00.000Z" }], "UTC").findings).toEqual([]);
+    expect(
+      detectOffHoursManualJournals([{ ...noStamp, posted_at: "2026-12-08T10:00:00.000Z" }], "UTC")
+        .findings,
+    ).toEqual([]);
   });
 
   it("ignores an entry a system wrote and one that is not posted, and counts an unreadable time", () => {
@@ -203,7 +244,11 @@ describe("detectRoundAmountManualJournals", () => {
       { id: "l2", journal_entry_id: "m1", debit: "0", credit: "25000.00", currency: "USD" },
     ]);
     expect(out.findings).toHaveLength(1);
-    expect(out.findings[0]!.records.map((r) => r.entity)).toEqual(["JournalEntry", "JournalLine", "JournalLine"]);
+    expect(out.findings[0]!.records.map((r) => r.entity)).toEqual([
+      "JournalEntry",
+      "JournalLine",
+      "JournalLine",
+    ]);
   });
 
   it("does not flag an amount that is not round, one that is small, or a line on a system entry", () => {
@@ -247,7 +292,11 @@ describe("detectOverpaidDocuments", () => {
   it("does not flag a document paid exactly, a void one, or a credit note", () => {
     const out = detectOverpaidDocuments(
       OVERPAID_SHAPES.overpaid_invoices,
-      [inv("a", "100.00"), inv("v", "100.00", { state: "void" }), inv("c", "10.00", { document_type: "credit_note" })],
+      [
+        inv("a", "100.00"),
+        inv("v", "100.00", { state: "void" }),
+        inv("c", "10.00", { document_type: "credit_note" }),
+      ],
       new Map([
         ["a", 100],
         ["v", 200],
@@ -259,7 +308,14 @@ describe("detectOverpaidDocuments", () => {
 });
 
 describe("detectCreditNotesExceedingInvoice", () => {
-  const original = { id: "o", invoice_number: "INV-1", total: "100.00", currency: "USD", state: "sent", document_type: "invoice" };
+  const original = {
+    id: "o",
+    invoice_number: "INV-1",
+    total: "100.00",
+    currency: "USD",
+    state: "sent",
+    document_type: "invoice",
+  };
   const cn = (id: string, total: string, extra: Record<string, unknown> = {}) => ({
     id,
     invoice_number: `INV-1-${id}`,
@@ -292,7 +348,11 @@ describe("detectCreditNotesExceedingInvoice", () => {
 
 const PACK: Manifest = buildErpCorePack();
 
-function principal(roles: readonly string[], kind: ResolvedPrincipal["principalKind"] = "user", id = PERSON): ResolvedPrincipal {
+function principal(
+  roles: readonly string[],
+  kind: ResolvedPrincipal["principalKind"] = "user",
+  id = PERSON,
+): ResolvedPrincipal {
   return {
     principalId: id,
     tenantId: TENANT,
@@ -312,7 +372,10 @@ const principalRoles = (p: ResolvedPrincipal | null) => ({
 interface Harness {
   readonly faults: HandlerFault[];
   read: (p: ResolvedPrincipal | null) => Promise<HandlerOutput>;
-  narrate: (p: ResolvedPrincipal | null, body?: Record<string, unknown> | null) => Promise<HandlerOutput>;
+  narrate: (
+    p: ResolvedPrincipal | null,
+    body?: Record<string, unknown> | null,
+  ) => Promise<HandlerOutput>;
 }
 
 function harness(
@@ -334,7 +397,11 @@ function harness(
       faults.push(f);
     },
     manifest,
-    options: { roles: new Set(["erp_admin", "hr_manager", "controller"]), ceiling: 1000, ...overrides },
+    options: {
+      roles: new Set(["erp_admin", "hr_manager", "controller"]),
+      ceiling: 1000,
+      ...overrides,
+    },
   };
   const request = (method: "GET" | "POST") =>
     buildIncomingRequest({
@@ -353,14 +420,28 @@ function harness(
   const narrate = buildUnusualEntriesNarrativeHandler(ctx);
   return {
     faults,
-    read: async (p) => read({ request: request("GET"), route: {} as never, principal: p, params: {}, parsedBody: null }),
+    read: async (p) =>
+      read({
+        request: request("GET"),
+        route: {} as never,
+        principal: p,
+        params: {},
+        parsedBody: null,
+      }),
     narrate: async (p, body = null) =>
-      narrate({ request: request("POST"), route: {} as never, principal: p, params: {}, parsedBody: body }),
+      narrate({
+        request: request("POST"),
+        route: {} as never,
+        principal: p,
+        params: {},
+        parsedBody: body,
+      }),
   };
 }
 
 function reportOf(out: HandlerOutput): UnusualEntriesReport & Record<string, unknown> {
-  if (out.kind !== "json" || out.status !== 200) throw new Error(`expected 200, got ${JSON.stringify(out)}`);
+  if (out.kind !== "json" || out.status !== 200)
+    throw new Error(`expected 200, got ${JSON.stringify(out)}`);
   return out.body as UnusualEntriesReport & Record<string, unknown>;
 }
 
@@ -371,11 +452,39 @@ function errorOf(out: HandlerOutput): { status: number; error: string } {
 
 async function seedBills(store: InMemoryEntityStore): Promise<void> {
   const base = { currency: "USD", state: "approved", subtotal: "1200.00", tax_total: "0.00" };
-  await store.create(TENANT, "Bill", { id: "b1", bill_number: "BILL-1", vendor_id: "v1", total: "1200.00", bill_date: "2026-12-01", ...base });
-  await store.create(TENANT, "Bill", { id: "b2", bill_number: "BILL-2", vendor_id: "v1", total: "1200.00", bill_date: "2026-12-03", ...base });
+  await store.create(TENANT, "Bill", {
+    id: "b1",
+    bill_number: "BILL-1",
+    vendor_id: "v1",
+    total: "1200.00",
+    bill_date: "2026-12-01",
+    ...base,
+  });
+  await store.create(TENANT, "Bill", {
+    id: "b2",
+    bill_number: "BILL-2",
+    vendor_id: "v1",
+    total: "1200.00",
+    bill_date: "2026-12-03",
+    ...base,
+  });
   // A normal pair: one vendor, two different totals.
-  await store.create(TENANT, "Bill", { id: "b3", bill_number: "BILL-3", vendor_id: "v2", total: "300.00", bill_date: "2026-12-01", ...base });
-  await store.create(TENANT, "Bill", { id: "b4", bill_number: "BILL-4", vendor_id: "v2", total: "450.00", bill_date: "2026-12-02", ...base });
+  await store.create(TENANT, "Bill", {
+    id: "b3",
+    bill_number: "BILL-3",
+    vendor_id: "v2",
+    total: "300.00",
+    bill_date: "2026-12-01",
+    ...base,
+  });
+  await store.create(TENANT, "Bill", {
+    id: "b4",
+    bill_number: "BILL-4",
+    vendor_id: "v2",
+    total: "450.00",
+    bill_date: "2026-12-02",
+    ...base,
+  });
 }
 
 const ADMIN = principal(["erp_admin"]);
@@ -404,7 +513,9 @@ describe("GET /v1/meta/unusual-entries", () => {
       reason: "entity_list_not_granted",
       entity: "Bill",
     });
-    expect(report.detectors.find((d) => d.detector === "duplicate_bills")!.findings).toBeUndefined();
+    expect(
+      report.detectors.find((d) => d.detector === "duplicate_bills")!.findings,
+    ).toBeUndefined();
     expect(report.findings).toEqual([]);
   });
 
@@ -416,12 +527,20 @@ describe("GET /v1/meta/unusual-entries", () => {
       ...PACK,
       entities: PACK.entities!.map((e) =>
         e.name === "Bill"
-          ? { ...bill, fields: bill.fields.map((f) => (f.name === "total" ? { ...f, classification: "commercial_sensitive" as const } : f)) }
+          ? {
+              ...bill,
+              fields: bill.fields.map((f) =>
+                f.name === "total" ? { ...f, classification: "commercial_sensitive" as const } : f,
+              ),
+            }
           : e,
       ),
       permissions: {
         ...PACK.permissions,
-        Bill: { ...PACK.permissions!["Bill"]!, fields: { total: { read: { roles: ["erp_admin" as RoleName] } } } },
+        Bill: {
+          ...PACK.permissions!["Bill"]!,
+          fields: { total: { read: { roles: ["erp_admin" as RoleName] } } },
+        },
       },
     };
     const controller = reportOf(await harness(store, {}, manifest).read(principal(["controller"])));
@@ -433,7 +552,9 @@ describe("GET /v1/meta/unusual-entries", () => {
     // The control: the role holding the read grant runs it, over the same rows.
     const admin = reportOf(await harness(store, {}, manifest).read(ADMIN));
     expect(admin.findings.filter((f) => f.detector === "duplicate_bills")).toHaveLength(1);
-    expect(admin.findings[0]!.facts.find((f) => f.field === "total")!.classification).toBe("commercial_sensitive");
+    expect(admin.findings[0]!.facts.find((f) => f.field === "total")!.classification).toBe(
+      "commercial_sensitive",
+    );
   });
 
   it("refuses a credential that names no person, and a role it was not granted to", async () => {
@@ -442,7 +563,10 @@ describe("GET /v1/meta/unusual-entries", () => {
       status: 403,
       error: "unusual_entries_needs_person",
     });
-    expect(errorOf(await h.read(principal(["sales_rep"])))).toEqual({ status: 403, error: "unusual_entries_role_required" });
+    expect(errorOf(await h.read(principal(["sales_rep"])))).toEqual({
+      status: 403,
+      error: "unusual_entries_role_required",
+    });
     expect(errorOf(await h.read(null))).toEqual({ status: 401, error: "tenant_required" });
   });
 
@@ -477,8 +601,14 @@ describe("GET /v1/meta/unusual-entries", () => {
     } as EntityStore;
     const h = harness(store);
     const report = reportOf(await h.read(ADMIN));
-    expect(report.detectors.find((d) => d.detector === "duplicate_bills")).toMatchObject({ status: "read_failed", entity: "Bill" });
-    expect(report.detectors.find((d) => d.detector === "off_hours_manual_journal")).toMatchObject({ status: "ran", findings: 1 });
+    expect(report.detectors.find((d) => d.detector === "duplicate_bills")).toMatchObject({
+      status: "read_failed",
+      entity: "Bill",
+    });
+    expect(report.detectors.find((d) => d.detector === "off_hours_manual_journal")).toMatchObject({
+      status: "ran",
+      findings: 1,
+    });
     expect(h.faults.map((f) => f.entity)).toContain("Bill");
     expect(JSON.stringify(report)).not.toContain("bill table unreadable");
   });
@@ -500,12 +630,16 @@ describe("GET /v1/meta/unusual-entries", () => {
     await tokyo.put(TENANT, { defaults: { timezone: "Asia/Tokyo" } });
     const inTokyo = reportOf(await harness(store, {}, PACK, tokyo).read(ADMIN));
     expect(inTokyo.timezone).toEqual({ zone: "Asia/Tokyo", source: "setting" });
-    expect(inTokyo.findings.filter((f) => f.detector === "off_hours_manual_journal")).toHaveLength(0);
+    expect(inTokyo.findings.filter((f) => f.detector === "off_hours_manual_journal")).toHaveLength(
+      0,
+    );
 
     const bad = new InMemorySettingsStore();
     await bad.put(TENANT, { defaults: { timezone: "Mars/Olympus" } });
     const unresolvable = reportOf(await harness(store, {}, PACK, bad).read(ADMIN));
-    expect(unresolvable.detectors.find((d) => d.detector === "off_hours_manual_journal")).toMatchObject({
+    expect(
+      unresolvable.detectors.find((d) => d.detector === "off_hours_manual_journal"),
+    ).toMatchObject({
       status: "skipped",
       reason: "timezone_unresolvable",
     });
@@ -513,16 +647,50 @@ describe("GET /v1/meta/unusual-entries", () => {
 
   it("flags an overpaid bill through the settlement fold, counting only completed outbound payments", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "Bill", { id: "b1", bill_number: "BILL-1", vendor_id: "v1", total: "100.00", currency: "USD", state: "approved", bill_date: "2026-12-01" });
-    await store.create(TENANT, "Payment", { id: "p1", direction: "outbound", bill_id: "b1", amount: "80.00", state: "completed" });
-    await store.create(TENANT, "Payment", { id: "p2", direction: "outbound", bill_id: "b1", amount: "70.00", state: "completed" });
+    await store.create(TENANT, "Bill", {
+      id: "b1",
+      bill_number: "BILL-1",
+      vendor_id: "v1",
+      total: "100.00",
+      currency: "USD",
+      state: "approved",
+      bill_date: "2026-12-01",
+    });
+    await store.create(TENANT, "Payment", {
+      id: "p1",
+      direction: "outbound",
+      bill_id: "b1",
+      amount: "80.00",
+      state: "completed",
+    });
+    await store.create(TENANT, "Payment", {
+      id: "p2",
+      direction: "outbound",
+      bill_id: "b1",
+      amount: "70.00",
+      state: "completed",
+    });
     // Neither of these settles the bill, so neither counts.
-    await store.create(TENANT, "Payment", { id: "p3", direction: "outbound", bill_id: "b1", amount: "500.00", state: "draft" });
-    await store.create(TENANT, "Payment", { id: "p4", direction: "inbound", bill_id: "b1", amount: "500.00", state: "completed" });
+    await store.create(TENANT, "Payment", {
+      id: "p3",
+      direction: "outbound",
+      bill_id: "b1",
+      amount: "500.00",
+      state: "draft",
+    });
+    await store.create(TENANT, "Payment", {
+      id: "p4",
+      direction: "inbound",
+      bill_id: "b1",
+      amount: "500.00",
+      state: "completed",
+    });
     const report = reportOf(await harness(store).read(ADMIN));
     const overpaid = report.findings.filter((f) => f.detector === "overpaid_bills");
     expect(overpaid).toHaveLength(1);
-    expect(overpaid[0]!.summary).toContain("completed payments of 150.00 USD exceed the 100.00 USD due");
+    expect(overpaid[0]!.summary).toContain(
+      "completed payments of 150.00 USD exceed the 100.00 USD due",
+    );
   });
 });
 
@@ -552,12 +720,16 @@ describe("buildUnusualEntriesScan (ADR-0500)", () => {
     // so a role that cannot list bills finds nothing there, exactly as the route would answer it.
     const asHr = await scan({ tenantId: TENANT, roles: ["hr_manager"], requestId: "req_scan_2" });
     expect(asHr.findings).toEqual([]);
-    expect(asHr.detectors.find((d) => d.detector === "duplicate_bills")).toMatchObject({ status: "skipped" });
+    expect(asHr.detectors.find((d) => d.detector === "duplicate_bills")).toMatchObject({
+      status: "skipped",
+    });
   });
 
   it("refuses to run with no role at all", async () => {
     const scan = buildUnusualEntriesScan(scanCtx(new InMemoryEntityStore()));
-    await expect(scan({ tenantId: TENANT, roles: [], requestId: "req_scan_3" })).rejects.toThrow(/at least one role/);
+    await expect(scan({ tenantId: TENANT, roles: [], requestId: "req_scan_3" })).rejects.toThrow(
+      /at least one role/,
+    );
   });
 });
 
@@ -565,7 +737,10 @@ describe("POST /v1/meta/unusual-entries/narrative", () => {
   it("answers 503 by name with no AI provider", async () => {
     const store = new InMemoryEntityStore();
     await seedBills(store);
-    expect(errorOf(await harness(store).narrate(ADMIN))).toEqual({ status: 503, error: "unusual_entries_ai_unavailable" });
+    expect(errorOf(await harness(store).narrate(ADMIN))).toEqual({
+      status: 503,
+      error: "unusual_entries_ai_unavailable",
+    });
   });
 
   it("hands the narrator the recomputed findings and labels its text as AI-written", async () => {
@@ -574,7 +749,12 @@ describe("POST /v1/meta/unusual-entries/narrative", () => {
     const asked: Parameters<UnusualEntriesNarrator>[0][] = [];
     const narrator: UnusualEntriesNarrator = async (req) => {
       asked.push(req);
-      return { ok: true, text: "Two bills from one vendor look like a duplicate.", providerLabel: "fake", model: "fake-model" };
+      return {
+        ok: true,
+        text: "Two bills from one vendor look like a duplicate.",
+        providerLabel: "fake",
+        model: "fake-model",
+      };
     };
     const out = reportOf(await harness(store, { narrator }).narrate(ADMIN));
     expect(asked).toHaveLength(1);
@@ -604,11 +784,21 @@ describe("POST /v1/meta/unusual-entries/narrative", () => {
     await seedBills(store);
     const narrator: UnusualEntriesNarrator = async () => ({
       ok: false,
-      output: { kind: "json", status: 402, body: { error: "monthly_budget_exhausted", detail: "spent" } },
+      output: {
+        kind: "json",
+        status: 402,
+        body: { error: "monthly_budget_exhausted", detail: "spent" },
+      },
     });
     const h = harness(store, { narrator });
-    expect(errorOf(await h.narrate(ADMIN))).toEqual({ status: 402, error: "monthly_budget_exhausted" });
-    expect(errorOf(await h.narrate(ADMIN, { findings: [] }))).toEqual({ status: 400, error: "unusual_entries_request_invalid" });
+    expect(errorOf(await h.narrate(ADMIN))).toEqual({
+      status: 402,
+      error: "monthly_budget_exhausted",
+    });
+    expect(errorOf(await h.narrate(ADMIN, { findings: [] }))).toEqual({
+      status: 400,
+      error: "unusual_entries_request_invalid",
+    });
     expect(errorOf(await h.narrate(principal(["erp_admin"], "service_account")))).toEqual({
       status: 403,
       error: "unusual_entries_needs_person",

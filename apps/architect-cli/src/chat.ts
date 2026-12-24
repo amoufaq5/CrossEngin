@@ -380,8 +380,13 @@ export function formatUsageLine(usage: Usage, providerLabel?: string | null): st
  * The end-of-session summary line: turn count + aggregate usage, plus the tenant's month-to-date
  * Architect spend when durable cost tracking is active (`monthToDate` non-null).
  */
-export function formatSessionSummary(turns: number, aggregateUsage: Usage, monthToDate: number | null): string {
-  const spend = monthToDate !== null ? ` Tenant month-to-date spend: $${monthToDate.toFixed(6)}.` : "";
+export function formatSessionSummary(
+  turns: number,
+  aggregateUsage: Usage,
+  monthToDate: number | null,
+): string {
+  const spend =
+    monthToDate !== null ? ` Tenant month-to-date spend: $${monthToDate.toFixed(6)}.` : "";
   return `\nSession ended after ${turns.toString()} turn(s). Aggregate ${formatUsageLine(aggregateUsage)}.${spend}\n`;
 }
 
@@ -489,7 +494,12 @@ export interface ChatExchangeOptions {
 }
 
 /** Records a turn's usage into the guard's session/tenant cost state (tokens + dollars). */
-function recordTurnCost(guard: ArchitectGuardRuntime, tenantId: string, sessionId: string, usage: Usage | null): void {
+function recordTurnCost(
+  guard: ArchitectGuardRuntime,
+  tenantId: string,
+  sessionId: string,
+  usage: Usage | null,
+): void {
   if (usage === null) return;
   guard.recordTokens(sessionId, usage.inputTokens + usage.outputTokens);
   guard.recordDollars(tenantId, usage.cost);
@@ -576,7 +586,8 @@ export async function runChatExchange(opts: ChatExchangeOptions): Promise<ChatEx
   let lastText = initial.record.assistantText;
   let lastCalls = initial.record.toolCalls;
   if (initial.record.usage !== null) accumulateUsage(accumulated, initial.record.usage);
-  if (opts.guard !== undefined) recordTurnCost(opts.guard, opts.tenantId, opts.sessionId, initial.record.usage);
+  if (opts.guard !== undefined)
+    recordTurnCost(opts.guard, opts.tenantId, opts.sessionId, initial.record.usage);
   await persistTurnCost(opts.onTurnCost, initial.record.usage);
   if (opts.format === "human" && initial.record.usage !== null) {
     opts.io.stdout.write(`\n[${formatUsageLine(initial.record.usage, opts.providerLabel?.())}]`);
@@ -608,11 +619,18 @@ export async function runChatExchange(opts: ChatExchangeOptions): Promise<ChatEx
     const toolMessages: LlmMessage[] = [];
     for (const call of lastCalls) {
       // Per-tool cost gate: a blocked tool isn't executed — the model gets an error result to react to.
-      const toolGate = opts.guard?.evaluate({ tenantId: opts.tenantId, sessionId: opts.sessionId, proposedTool: call.name });
+      const toolGate = opts.guard?.evaluate({
+        tenantId: opts.tenantId,
+        sessionId: opts.sessionId,
+        proposedTool: call.name,
+      });
       const startTime = Date.now();
       const result =
         toolGate !== undefined && toolGate.outcome === "block"
-          ? { output: `tool '${call.name}' blocked by the cost guard: ${toolGate.reason}`, isError: true }
+          ? {
+              output: `tool '${call.name}' blocked by the cost guard: ${toolGate.reason}`,
+              isError: true,
+            }
           : await executeToolCall(opts.toolCatalog, call);
       if (opts.guard !== undefined && !(toolGate !== undefined && toolGate.outcome === "block")) {
         opts.guard.recordToolCall(opts.sessionId, call.name);
@@ -647,7 +665,13 @@ export async function runChatExchange(opts: ChatExchangeOptions): Promise<ChatEx
         });
         messageIndex += 1;
         if (call.name === "propose_manifest_edit" && !result.isError) {
-          await emitProposal(transcript, toolInvocationId, call, result.output, opts.autoApprove === true);
+          await emitProposal(
+            transcript,
+            toolInvocationId,
+            call,
+            result.output,
+            opts.autoApprove === true,
+          );
         }
       }
       toolMessages.push({
@@ -680,7 +704,8 @@ export async function runChatExchange(opts: ChatExchangeOptions): Promise<ChatEx
     lastText = continuation.assistantText;
     lastCalls = continuation.toolCalls;
     if (continuation.usage !== null) accumulateUsage(accumulated, continuation.usage);
-    if (opts.guard !== undefined) recordTurnCost(opts.guard, opts.tenantId, opts.sessionId, continuation.usage);
+    if (opts.guard !== undefined)
+      recordTurnCost(opts.guard, opts.tenantId, opts.sessionId, continuation.usage);
     await persistTurnCost(opts.onTurnCost, continuation.usage);
     if (opts.format === "human" && continuation.usage !== null) {
       opts.io.stdout.write(`\n[${formatUsageLine(continuation.usage)}]`);
@@ -756,7 +781,7 @@ async function emitProposal(
     entitiesModified: diff.entitiesModified ?? 0,
     decision,
     applied: parsed.applied === true,
-    denialReason: parsed.applied === false ? parsed.reason ?? null : null,
+    denialReason: parsed.applied === false ? (parsed.reason ?? null) : null,
   });
 }
 
@@ -769,7 +794,12 @@ function extractInputPath(input: unknown): string | null {
 function decideProposal(
   parsed: ProposalToolPayload,
   autoApprove: boolean,
-): "auto_approved" | "interactive_approved" | "interactive_denied" | "no_changes" | "invalid_manifest" {
+):
+  | "auto_approved"
+  | "interactive_approved"
+  | "interactive_denied"
+  | "no_changes"
+  | "invalid_manifest" {
   if (parsed.reason === "invalid_manifest") return "invalid_manifest";
   if (parsed.reason === "no_changes") return "no_changes";
   if (parsed.applied === true) {
@@ -827,8 +857,12 @@ function announceToolResult(
  * and why sat past the cut. The result the model receives is unchanged: it is not an error, because
  * the model is meant to read the refusal and propose something else.
  */
-export function toolResultLine(name: string, result: { readonly output: string; readonly isError: boolean }): string {
-  const notApplied = name === "propose_manifest_edit" && !result.isError ? notAppliedOf(result.output) : null;
+export function toolResultLine(
+  name: string,
+  result: { readonly output: string; readonly isError: boolean },
+): string {
+  const notApplied =
+    name === "propose_manifest_edit" && !result.isError ? notAppliedOf(result.output) : null;
   if (notApplied !== null) {
     const detail = [notApplied.refusal, notApplied.message, notApplied.citation]
       .filter((part): part is string => part !== null)
@@ -857,8 +891,14 @@ function notAppliedOf(output: string): {
   if (typeof parsed !== "object" || parsed === null) return null;
   const record = parsed as Record<string, unknown>;
   if (record["applied"] !== false || typeof record["reason"] !== "string") return null;
-  const text = (key: string): string | null => (typeof record[key] === "string" ? (record[key] as string) : null);
-  return { reason: record["reason"], refusal: text("refusal"), message: text("message"), citation: text("citation") };
+  const text = (key: string): string | null =>
+    typeof record[key] === "string" ? (record[key] as string) : null;
+  return {
+    reason: record["reason"],
+    refusal: text("refusal"),
+    message: text("message"),
+    citation: text("citation"),
+  };
 }
 
 function truncateForDisplay(text: string, limit = 240): string {

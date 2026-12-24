@@ -33,11 +33,20 @@ function fake(world: World): { conn: PgConnection; statements: string[] } {
     const conn: PgConnection = {
       async query<R>(sql: string, params: readonly unknown[] = []) {
         statements.push(sql);
-        const rows = (r: unknown[]): { rows: R[]; rowCount: number } => ({ rows: r as R[], rowCount: r.length });
+        const rows = (r: unknown[]): { rows: R[]; rowCount: number } => ({
+          rows: r as R[],
+          rowCount: r.length,
+        });
         if (sql.includes("pg_namespace n WHERE n.nspname ~")) {
-          if (world.catalogFails === true) throw new Error("permission denied for schema pg_catalog");
+          if (world.catalogFails === true)
+            throw new Error("permission denied for schema pg_catalog");
           const re = new RegExp(String(params[0]));
-          return rows(Object.keys(world.schemas).filter((s) => re.test(s)).sort().map((schema_name) => ({ schema_name })));
+          return rows(
+            Object.keys(world.schemas)
+              .filter((s) => re.test(s))
+              .sort()
+              .map((schema_name) => ({ schema_name })),
+          );
         }
         if (sql.includes("app.platform_manifest_activation")) {
           ctx.grant = true;
@@ -51,13 +60,19 @@ function fake(world: World): { conn: PgConnection; statements: string[] } {
           return rows(ctx.grant ? world.served.map((tenant_id) => ({ tenant_id })) : []);
         }
         if (sql.includes("FROM pg_catalog.pg_class c")) {
-          return rows(Object.keys(world.schemas[String(params[0])] ?? {}).map((table_name) => ({ table_name })));
+          return rows(
+            Object.keys(world.schemas[String(params[0])] ?? {}).map((table_name) => ({
+              table_name,
+            })),
+          );
         }
         const m = /FROM "([^"]+)"\."([^"]+)"/.exec(sql);
         if (m !== null) {
           const [, schema, table] = m as unknown as [string, string, string];
           if ((world.forbidden ?? []).includes(schema)) {
-            throw Object.assign(new Error(`permission denied for schema ${schema}`), { code: "42501" });
+            throw Object.assign(new Error(`permission denied for schema ${schema}`), {
+              code: "42501",
+            });
           }
           const holders = world.schemas[schema]?.[table] ?? [];
           return rows([{ held: ctx.tenant !== null && holders.includes(ctx.tenant) }]);
@@ -97,7 +112,13 @@ describe("surveyLeftoverTenantSchemas", () => {
       served: [B],
     });
     const survey = await surveyLeftoverTenantSchemas(conn);
-    expect(survey).toEqual({ kind: "surveyed", schemas: 2, leftovers: [schemaOf(A)], unreadable: [], notExamined: 0 });
+    expect(survey).toEqual({
+      kind: "surveyed",
+      schemas: 2,
+      leftovers: [schemaOf(A)],
+      unreadable: [],
+      notExamined: 0,
+    });
     const said = formatLeftoverTenantSchemas(survey);
     expect(said.level).toBe("warn");
     expect(said.line).toContain(`1 of 2 per-tenant schema(s) are leftovers`);
@@ -114,28 +135,40 @@ describe("surveyLeftoverTenantSchemas", () => {
   it("issues no write of any kind", async () => {
     const { conn, statements } = fake({ schemas: { [schemaOf(A)]: { gadget: [] } }, served: [] });
     await surveyLeftoverTenantSchemas(conn);
-    for (const sql of statements) expect(sql).not.toMatch(/\b(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE)\b/i);
+    for (const sql of statements)
+      expect(sql).not.toMatch(/\b(DROP|DELETE|INSERT|UPDATE|ALTER|CREATE)\b/i);
   });
 
   it("reports a schema it cannot read as neither, and the survey as unreadable when the catalog refuses", async () => {
-    const forbidden = fake({ schemas: { [schemaOf(A)]: { gadget: [] } }, served: [], forbidden: [schemaOf(A)] });
+    const forbidden = fake({
+      schemas: { [schemaOf(A)]: { gadget: [] } },
+      served: [],
+      forbidden: [schemaOf(A)],
+    });
     const partial = await surveyLeftoverTenantSchemas(forbidden.conn);
     expect(partial).toMatchObject({ leftovers: [], unreadable: [schemaOf(A)] });
     expect(formatLeftoverTenantSchemas(partial)).toMatchObject({ level: "warn" });
-    const down = await surveyLeftoverTenantSchemas(fake({ schemas: {}, served: [], catalogFails: true }).conn);
+    const down = await surveyLeftoverTenantSchemas(
+      fake({ schemas: {}, served: [], catalogFails: true }).conn,
+    );
     expect(down.kind).toBe("unreadable");
     expect(formatLeftoverTenantSchemas(down).line).toContain("could not be surveyed");
   });
 
   it("says it either way, and counts what the ceiling left unexamined rather than claiming it", async () => {
     const none = await surveyLeftoverTenantSchemas(fake({ schemas: {}, served: [] }).conn);
-    expect(formatLeftoverTenantSchemas(none)).toEqual({ level: "info", line: "0 per-tenant schema(s), none a leftover" });
+    expect(formatLeftoverTenantSchemas(none)).toEqual({
+      level: "info",
+      line: "0 per-tenant schema(s), none a leftover",
+    });
     const many = fake({
       schemas: { [schemaOf(A)]: { g: [] }, [schemaOf(B)]: { g: [] }, [schemaOf(C)]: { g: [] } },
       served: [],
     });
     const capped = await surveyLeftoverTenantSchemas(many.conn, { ceiling: 2 });
     expect(capped).toMatchObject({ leftovers: [schemaOf(A), schemaOf(B)], notExamined: 1 });
-    expect(formatLeftoverTenantSchemas(capped).line).toContain("1 more unassigned schema(s) were not examined");
+    expect(formatLeftoverTenantSchemas(capped).line).toContain(
+      "1 more unassigned schema(s) were not examined",
+    );
   });
 });

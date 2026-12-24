@@ -3,8 +3,10 @@ import type { subjectAccess as en } from "../en/subjectAccess";
 
 export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.title": "طلبات الاطلاع على البيانات",
-  "subjectAccess.subtitle": "طلبات من أشخاص يسألون عمّا تحتفظون به عنهم أو يطلبون محوه، لكل طلب مهلته القانونية",
-  "subjectAccess.notServed": "طلبات الاطلاع على البيانات غير مفعّلة في هذا النشر. أبلغ مشغّل المنصة.",
+  "subjectAccess.subtitle":
+    "طلبات من أشخاص يسألون عمّا تحتفظون به عنهم أو يطلبون محوه، لكل طلب مهلته القانونية",
+  "subjectAccess.notServed":
+    "طلبات الاطلاع على البيانات غير مفعّلة في هذا النشر. أبلغ مشغّل المنصة.",
   "subjectAccess.loading": "جارٍ التحميل…",
   "subjectAccess.submitTitle": "تسجيل طلب",
   "subjectAccess.submitHelp":
@@ -17,7 +19,8 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.erasure.help":
     "لا يمحو إلا من تحقق من الطلب. ضع الخطة أولًا: تسرد الخطة كل سجل لهذا الشخص وما سيحدث له كما يحدده نوع السجل. لا يُكتب شيء حتى تنفذ المحو، وينفذ المحو الخطة التي راجعتها بعينها في معاملة واحدة، أو لا ينفذ شيئًا.",
   "subjectAccess.erasure.alsoIdentifiedBy": "ابحث عن القيمة نفسها أيضًا في",
-  "subjectAccess.erasure.alsoHelp": "اختر حقلًا آخر فقط إذا كانت هذه القيمة تعرّف الشخص نفسه هناك أيضًا.",
+  "subjectAccess.erasure.alsoHelp":
+    "اختر حقلًا آخر فقط إذا كانت هذه القيمة تعرّف الشخص نفسه هناك أيضًا.",
   "subjectAccess.erasure.plan": "ضع خطة المحو",
   "subjectAccess.erasure.counts":
     "{deleted} سجلات تُحذف، و{anonymised} تُجهَّل، و{retained} تُحفظ بموجب التزام قانوني؛ و{referencing} سجلات أخرى تشير إليها وتبقى كما هي.",
@@ -32,7 +35,8 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.erasure.referencingHelp": "هذه السجلات تشير إلى سجلات الشخص ولا تتغير:",
   "subjectAccess.erasure.referenceCleared": "يُزال ارتباطه",
   "subjectAccess.erasure.planDigest": "خلاصة الخطة:",
-  "subjectAccess.erasure.warning": "لا يمكن التراجع عن المحو. السجلات المحذوفة تزول، والحقول المجهَّلة لا تحتفظ بأي أثر للقيم القديمة.",
+  "subjectAccess.erasure.warning":
+    "لا يمكن التراجع عن المحو. السجلات المحذوفة تزول، والحقول المجهَّلة لا تحتفظ بأي أثر للقيم القديمة.",
   "subjectAccess.erasure.erase": "امحُ وفق الخطة",
   "subjectAccess.erasure.doneNotice": "أُجيب الطلب {id}: محيت بيانات الشخص وسُجّل الإثبات.",
   "subjectAccess.erasure.proof": "الإثبات (شاهد المحو)",
@@ -41,7 +45,8 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.identifiedBy": "معرَّف بواسطة",
   "subjectAccess.value": "القيمة",
   "subjectAccess.notes": "كيف وصل الطلب (اختياري)",
-  "subjectAccess.noIdentifiers": "تصميم مساحة العمل هذه لا يحدد أي حقل يعرّف شخصًا، لذا لا يمكن تسجيل أي طلب.",
+  "subjectAccess.noIdentifiers":
+    "تصميم مساحة العمل هذه لا يحدد أي حقل يعرّف شخصًا، لذا لا يمكن تسجيل أي طلب.",
   "subjectAccess.submit": "سجّل الطلب",
   "subjectAccess.submittedNotice": "سُجّل الطلب {id}. مهلته {at}.",
   "subjectAccess.show": "عرض",
@@ -58,17 +63,20 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.exportDigest": "خلاصة التصدير",
   "subjectAccess.rejectedReason": "سبب الرفض",
   "subjectAccess.downloadExport": "تنزيل التصدير",
-  "subjectAccess.verifyHelp": "تأكد من أن مقدّم الطلب هو الشخص الذي يدّعيه. يجب أن يقوم بذلك شخص غير الذي سجّل الطلب.",
+  "subjectAccess.verifyHelp":
+    "تأكد من أن مقدّم الطلب هو الشخص الذي يدّعيه. يجب أن يقوم بذلك شخص غير الذي سجّل الطلب.",
   "subjectAccess.verify": "تم التحقق من الهوية",
   "subjectAccess.verifiedNotice": "تم التحقق من الطلب {id}.",
   "subjectAccess.fulfilValue": "قيمة المعرّف، مرة أخرى",
-  "subjectAccess.fulfilHelp": "يجب أن تكون القيمة التي سُجّل بها الطلب. يُشغَّل التصدير بصلاحياتك وتُحفظ خلاصته في الطلب.",
+  "subjectAccess.fulfilHelp":
+    "يجب أن تكون القيمة التي سُجّل بها الطلب. يُشغَّل التصدير بصلاحياتك وتُحفظ خلاصته في الطلب.",
   "subjectAccess.fulfil": "لبِّ الطلب بالتصدير",
   "subjectAccess.fulfilledNotice": "تمت تلبية الطلب {id}.",
   "subjectAccess.rejectReason": "سبب رفض الطلب",
   "subjectAccess.reject": "ارفض",
   "subjectAccess.rejectedNotice": "رُفض الطلب {id}.",
-  "subjectAccess.rejectedLateNotice": "رُفض الطلب {id} بعد انقضاء مهلته، فسُجّل على أنه أُجيب متأخرًا.",
+  "subjectAccess.rejectedLateNotice":
+    "رُفض الطلب {id} بعد انقضاء مهلته، فسُجّل على أنه أُجيب متأخرًا.",
   "subjectAccess.extendBy": "التمديد بمقدار",
   "subjectAccess.oneMonth": "شهر واحد",
   "subjectAccess.twoMonths": "شهران",
@@ -76,7 +84,8 @@ export const subjectAccess: TranslationOf<typeof en> = {
   "subjectAccess.extendHelp":
     "تسمح المادة 12(3) بتمديد واحد، حتى شهرين إضافيين، إذا كان الطلب معقدًا أو كانت الطلبات كثيرة. يجب إبلاغ الشخص خلال الشهر الأول مع ذكر الأسباب.",
   "subjectAccess.extend": "مدّد المهلة",
-  "subjectAccess.extendedNoticeSent": "أصبحت مهلة الطلب {id} الآن {at}. سيُرسَل إلى مقدّم الطلب بريد بالتمديد وسببه.",
+  "subjectAccess.extendedNoticeSent":
+    "أصبحت مهلة الطلب {id} الآن {at}. سيُرسَل إلى مقدّم الطلب بريد بالتمديد وسببه.",
   "subjectAccess.extendedNoticeNotSent":
     "أصبحت مهلة الطلب {id} الآن {at}. لم يُرسَل إشعار: أبلغ مقدّم الطلب بالتمديد وسببه بنفسك خلال المهلة الأصلية.",
   "subjectAccess.extensionNoticeQueued": "أُرسل الإشعار إلى مقدّم الطلب في {at}.",

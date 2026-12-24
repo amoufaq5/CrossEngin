@@ -12,18 +12,10 @@ import {
 } from "@crossengin/incident-response";
 
 import { SystemClock, type Clock } from "./clock.js";
-import {
-  transitionIncident,
-  type TransitionIncidentInput,
-} from "./transitions.js";
+import { transitionIncident, type TransitionIncidentInput } from "./transitions.js";
 
 /** Timeline kinds a caller may append freely; the rest are stamped by the operation itself. */
-export const NOTE_KINDS = [
-  "observation",
-  "action_taken",
-  "comms_sent",
-  "runbook_invoked",
-] as const;
+export const NOTE_KINDS = ["observation", "action_taken", "comms_sent", "runbook_invoked"] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 
 export class RoleNotAssignedError extends Error {
@@ -112,7 +104,9 @@ export class ExternalCommunicationAlreadyAttestedError extends Error {
     readonly incidentId: string,
     readonly attestedBy: string,
   ) {
-    super(`incident '${incidentId}' was already attested as communicated externally by '${attestedBy}'`);
+    super(
+      `incident '${incidentId}' was already attested as communicated externally by '${attestedBy}'`,
+    );
     this.name = "ExternalCommunicationAlreadyAttestedError";
   }
 }

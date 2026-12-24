@@ -32,9 +32,7 @@ const grantAgeDays = (grantedAt: string, now: Date): number => {
   return elapsed <= 0 ? 0 : Math.floor(elapsed / MS_PER_DAY);
 };
 
-export const reviewerKindForPolicy = (
-  assignment: ReviewerAssignment,
-): ReviewerKind =>
+export const reviewerKindForPolicy = (assignment: ReviewerAssignment): ReviewerKind =>
   assignment.policy === "ai_suggested_human_confirmed"
     ? "ai_suggested_pending_human"
     : "human_user";
@@ -76,9 +74,7 @@ export const generateItems = (
   let ordinal = 0;
 
   for (const principal of inScope) {
-    const principalGrants = grants.filter(
-      (grant) => grant.principalId === principal.principalId,
-    );
+    const principalGrants = grants.filter((grant) => grant.principalId === principal.principalId);
     for (const grant of principalGrants) {
       const riskLevel = computeRiskLevel({
         grantKind: grant.kind,

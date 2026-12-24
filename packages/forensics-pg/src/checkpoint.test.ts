@@ -152,7 +152,11 @@ describe("checkpointFromTail", () => {
   // landing rather than by somebody remembering to add a case.
   it.each(CHECKPOINT_PROVENANCES)("carries the provenance %s through", (provenance) => {
     const tail = tailOfChain(suffix(0, 2, GENESIS_HASH))!;
-    const cp = checkpointFromTail(tail, { checkpointedBy: "auditor", checkpointedAt: AT, provenance });
+    const cp = checkpointFromTail(tail, {
+      checkpointedBy: "auditor",
+      checkpointedAt: AT,
+      provenance,
+    });
     expect(cp.provenance).toBe(provenance);
     expect(checkpointAnchorsBoundedProof(cp.provenance)).toBe(
       checkpointAnchorsBoundedProof(provenance),

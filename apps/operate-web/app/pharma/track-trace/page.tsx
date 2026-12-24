@@ -46,13 +46,19 @@ export default function TrackTracePage() {
   const [acting, setActing] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ err: unknown; operation: string } | null>(null);
-  const [units, setUnits] = useState<{ rows: ReturnType<typeof orderLogisticUnits>; complete: boolean } | null>(null);
+  const [units, setUnits] = useState<{
+    rows: ReturnType<typeof orderLogisticUnits>;
+    complete: boolean;
+  } | null>(null);
 
   const load = useCallback(async (f: Filter) => {
     setError(null);
     setForbidden(false);
     try {
-      const [s, e] = await Promise.all([trackTraceSummary(), trackTraceEvents(f === "attention" ? null : f)]);
+      const [s, e] = await Promise.all([
+        trackTraceSummary(),
+        trackTraceEvents(f === "attention" ? null : f),
+      ]);
       setSummary(s.authorities);
       setEvents(f === "attention" ? needsAttention(e.data) : e.data);
     } catch (e: unknown) {
@@ -114,13 +120,21 @@ export default function TrackTracePage() {
             {tr("trackTrace.noAccess")}
           </div>
         )}
-        {error && <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
+        {error && (
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
+        )}
         {refusal && (
           <div className="mb-4">
             <RefusalNotice error={refusal.err} operation={refusal.operation} />
           </div>
         )}
-        {queued && <div className="mb-4 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm">{tr("trackTrace.queued")}</div>}
+        {queued && (
+          <div className="mb-4 rounded-lg border border-line bg-surface-soft px-4 py-3 text-sm">
+            {tr("trackTrace.queued")}
+          </div>
+        )}
 
         {summary && (
           <div className="mb-8 grid gap-4 md:grid-cols-3">
@@ -128,7 +142,9 @@ export default function TrackTracePage() {
               <div key={a.authority} className="rounded-xl border border-line p-4">
                 <div className="font-semibold">{authorityLabel(a.authority)}</div>
                 <div className="mb-2 text-xs text-ink-faint">
-                  {a.specification === "published" ? tr("trackTrace.specPublished") : tr("trackTrace.specUnpublished")}
+                  {a.specification === "published"
+                    ? tr("trackTrace.specPublished")
+                    : tr("trackTrace.specUnpublished")}
                 </div>
                 <p className="mb-2 text-sm text-ink-muted">
                   {a.connection === null
@@ -161,7 +177,9 @@ export default function TrackTracePage() {
               type="button"
               onClick={() => setFilter(f.key)}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
-                filter === f.key ? "bg-brand-50 text-brand-700" : "text-ink-muted hover:bg-surface-soft"
+                filter === f.key
+                  ? "bg-brand-50 text-brand-700"
+                  : "text-ink-muted hover:bg-surface-soft"
               }`}
             >
               {f.label}
@@ -169,7 +187,9 @@ export default function TrackTracePage() {
           ))}
         </div>
 
-        {events && events.length === 0 && <p className="text-sm text-ink-muted">{tr("trackTrace.none")}</p>}
+        {events && events.length === 0 && (
+          <p className="text-sm text-ink-muted">{tr("trackTrace.none")}</p>
+        )}
         {events && events.length > 0 && (
           <table className="w-full text-sm">
             <thead>
@@ -195,7 +215,11 @@ export default function TrackTracePage() {
                     <div className="font-medium">{statusLabel(e.status)}</div>
                     <div className="text-xs text-ink-muted">{statusSentence(e)}</div>
                     {e.nextAttemptAt !== null && (
-                      <div className="text-xs text-ink-faint">{tr("trackTrace.nextAttempt", { when: formatCell(e.nextAttemptAt, "datetime") })}</div>
+                      <div className="text-xs text-ink-faint">
+                        {tr("trackTrace.nextAttempt", {
+                          when: formatCell(e.nextAttemptAt, "datetime"),
+                        })}
+                      </div>
                     )}
                     {e.authorityReference !== null && (
                       <div className="text-xs text-ink-faint">
@@ -233,9 +257,17 @@ export default function TrackTracePage() {
           <section className="mt-10">
             <h2 className="mb-2 text-lg font-semibold">{tr("trackTrace.unitsTitle")}</h2>
             <p className="mb-2 max-w-3xl text-sm text-ink-muted">{tr("trackTrace.unitsIntro")}</p>
-            <p className="mb-4 max-w-3xl text-sm text-ink-muted">{tr("trackTrace.unitsAggregation")}</p>
-            {units.rows.length === 0 && <p className="text-sm text-ink-muted">{tr("trackTrace.unitsNone")}</p>}
-            {!units.complete && <p className="mb-2 text-sm text-ink-muted">{tr("trackTrace.unitsIncomplete", { count: n(units.rows.length) })}</p>}
+            <p className="mb-4 max-w-3xl text-sm text-ink-muted">
+              {tr("trackTrace.unitsAggregation")}
+            </p>
+            {units.rows.length === 0 && (
+              <p className="text-sm text-ink-muted">{tr("trackTrace.unitsNone")}</p>
+            )}
+            {!units.complete && (
+              <p className="mb-2 text-sm text-ink-muted">
+                {tr("trackTrace.unitsIncomplete", { count: n(units.rows.length) })}
+              </p>
+            )}
             {units.rows.length > 0 && (
               <table className="w-full text-sm">
                 <thead>
@@ -251,12 +283,17 @@ export default function TrackTracePage() {
                   {units.rows.map((u) => (
                     <tr key={u.id} className="border-b border-line">
                       <td className="py-2">
-                        <Link className="text-brand-700 underline" href={`/e/${LOGISTIC_UNIT_SLUG}/${encodeURIComponent(u.id)}`}>
+                        <Link
+                          className="text-brand-700 underline"
+                          href={`/e/${LOGISTIC_UNIT_SLUG}/${encodeURIComponent(u.id)}`}
+                        >
                           <bdi>{u.sscc}</bdi>
                         </Link>
                       </td>
                       <td className="py-2">{logisticUnitLevelLabel(u.level)}</td>
-                      <td className="py-2 text-ink-muted">{u.parentSscc === null ? "" : <bdi>{u.parentSscc}</bdi>}</td>
+                      <td className="py-2 text-ink-muted">
+                        {u.parentSscc === null ? "" : <bdi>{u.parentSscc}</bdi>}
+                      </td>
                       <td className="py-2">{logisticUnitOriginLabel(u.origin)}</td>
                       <td className="py-2">{logisticUnitStateLabel(u.state)}</td>
                     </tr>

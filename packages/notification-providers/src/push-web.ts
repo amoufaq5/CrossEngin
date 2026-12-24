@@ -97,7 +97,8 @@ export class VapidKeyRefused extends Error {
  */
 export function vapidKeysFromPrivateKey(encoded: string): VapidKeys {
   const d = decodeBase64Url(encoded);
-  if (d === null) throw new VapidKeyRefused("not_base64url", "the VAPID private key is not base64url");
+  if (d === null)
+    throw new VapidKeyRefused("not_base64url", "the VAPID private key is not base64url");
   if (d.length !== P256_PRIVATE_KEY_BYTES) {
     throw new VapidKeyRefused(
       "wrong_length",
@@ -110,7 +111,10 @@ export function vapidKeysFromPrivateKey(encoded: string): VapidKeys {
     ecdh.setPrivateKey(d);
     publicPoint = ecdh.getPublicKey();
   } catch {
-    throw new VapidKeyRefused("not_on_curve", "the VAPID private key is not a valid P-256 private key");
+    throw new VapidKeyRefused(
+      "not_on_curve",
+      "the VAPID private key is not a valid P-256 private key",
+    );
   }
   const privateKey = createPrivateKey({
     key: {
@@ -226,7 +230,9 @@ export interface WebPushEncryptionInput {
 
 export class WebPushPayloadTooLarge extends Error {
   constructor(bytes: number) {
-    super(`a Web Push payload may be at most ${MAX_WEB_PUSH_PLAINTEXT.toString()} bytes, got ${bytes.toString()}`);
+    super(
+      `a Web Push payload may be at most ${MAX_WEB_PUSH_PLAINTEXT.toString()} bytes, got ${bytes.toString()}`,
+    );
     this.name = "WebPushPayloadTooLarge";
   }
 }
@@ -339,7 +345,10 @@ export type WebPushRejection =
   | "web_push_keys_invalid"
   | "web_push_unexpected_status";
 
-export type WebPushRetryable = "web_push_rate_limited" | "web_push_server_error" | "web_push_network_error";
+export type WebPushRetryable =
+  | "web_push_rate_limited"
+  | "web_push_server_error"
+  | "web_push_network_error";
 
 /** The status classification, which is the whole of RFC 8030's error vocabulary that matters here. */
 export function classifyWebPushStatus(
@@ -417,11 +426,19 @@ export class WebPushClient {
       return {
         kind: "rejected",
         status: null,
-        code: err instanceof WebPushPayloadTooLarge ? "web_push_payload_too_large" : "web_push_keys_invalid",
+        code:
+          err instanceof WebPushPayloadTooLarge
+            ? "web_push_payload_too_large"
+            : "web_push_keys_invalid",
         message: truncateErrorMessage(err instanceof Error ? err.message : String(err)),
       };
     }
-    const jwt = signVapidJwt({ keys: this.keys, audience, subject: this.subject, now: this.clock() });
+    const jwt = signVapidJwt({
+      keys: this.keys,
+      audience,
+      subject: this.subject,
+      now: this.clock(),
+    });
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
@@ -440,7 +457,11 @@ export class WebPushClient {
       });
       const verdict = classifyWebPushStatus(response.status);
       if (verdict === "delivered") {
-        return { kind: "delivered", status: response.status, messageId: response.headers.get("location") };
+        return {
+          kind: "delivered",
+          status: response.status,
+          messageId: response.headers.get("location"),
+        };
       }
       if (verdict === "gone") return { kind: "gone", status: response.status };
       if (verdict === "web_push_rate_limited" || verdict === "web_push_server_error") {
@@ -506,7 +527,10 @@ export type PushEndpointCheck =
  * 443 and no fragment. `allowLoopback` (development only) admits `http://` and `https://` endpoints
  * on `127.0.0.1`, `::1` and `localhost`, so a local stand-in can play a push service.
  */
-export function checkPushEndpoint(raw: string, opts: { readonly allowLoopback: boolean }): PushEndpointCheck {
+export function checkPushEndpoint(
+  raw: string,
+  opts: { readonly allowLoopback: boolean },
+): PushEndpointCheck {
   if (raw.length === 0 || raw.length > 2048) {
     return { ok: false, reason: "an endpoint is 1 to 2048 characters" };
   }
@@ -532,7 +556,9 @@ export function checkPushEndpoint(raw: string, opts: { readonly allowLoopback: b
   }
   const known =
     KNOWN_PUSH_SERVICE_HOSTS.includes(host) ||
-    KNOWN_PUSH_SERVICE_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
+    KNOWN_PUSH_SERVICE_SUFFIXES.some(
+      (suffix) => host.endsWith(suffix) && host.length > suffix.length,
+    );
   return known
     ? { ok: true, url }
     : { ok: false, reason: `${host} is not a push service this server sends to` };
@@ -566,13 +592,20 @@ export function decryptWebPushPayload(input: {
     const uaPublic = ecdh.getPublicKey();
     const ecdhSecret = ecdh.computeSecret(asPublic);
     const prkKey = hmac(input.authSecret, ecdhSecret);
-    const ikm = expandOne(prkKey, Buffer.concat([Buffer.from("WebPush: info\0", "latin1"), uaPublic, asPublic]), 32);
+    const ikm = expandOne(
+      prkKey,
+      Buffer.concat([Buffer.from("WebPush: info\0", "latin1"), uaPublic, asPublic]),
+      32,
+    );
     const prk = hmac(salt, ikm);
     const cek = expandOne(prk, Buffer.from("Content-Encoding: aes128gcm\0", "latin1"), CEK_BYTES);
     const nonce = expandOne(prk, Buffer.from("Content-Encoding: nonce\0", "latin1"), NONCE_BYTES);
     const decipher = createDecipheriv("aes-128-gcm", cek, nonce);
     decipher.setAuthTag(record.subarray(record.length - GCM_TAG_BYTES));
-    const padded = Buffer.concat([decipher.update(record.subarray(0, record.length - GCM_TAG_BYTES)), decipher.final()]);
+    const padded = Buffer.concat([
+      decipher.update(record.subarray(0, record.length - GCM_TAG_BYTES)),
+      decipher.final(),
+    ]);
     // Strip the padding: trailing zeros, then the last-record delimiter 0x02.
     let end = padded.length - 1;
     while (end >= 0 && padded[end] === 0x00) end -= 1;

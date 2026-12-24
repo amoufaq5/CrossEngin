@@ -47,7 +47,11 @@ function useAvailability(): FileStorageAvailability | null {
 
 /** The stored file behind an id, or the reason it could not be read. */
 function useStoredFile(id: string): { file: StoredFile | null; error: unknown; loading: boolean } {
-  const [state, setState] = useState<{ id: string; file: StoredFile | null; error: unknown }>({ id: "", file: null, error: null });
+  const [state, setState] = useState<{ id: string; file: StoredFile | null; error: unknown }>({
+    id: "",
+    file: null,
+    error: null,
+  });
   useEffect(() => {
     if (!isFileId(id)) return;
     let alive = true;
@@ -88,7 +92,9 @@ function DownloadButton({ id }: { id: string }) {
       <button type="button" className={BUTTON} disabled={busy} onClick={() => void download()}>
         {busy ? tr("fileUpload.preparingDownload") : tr("fileUpload.download")}
       </button>
-      {error !== null && <span className="mt-1 text-xs text-brand-600">{shortSentence(error)}</span>}
+      {error !== null && (
+        <span className="mt-1 text-xs text-brand-600">{shortSentence(error)}</span>
+      )}
     </span>
   );
 }
@@ -106,7 +112,9 @@ function FileSummary({ id }: { id: string }) {
   }
   return (
     <span className="inline-flex flex-wrap items-center gap-2 text-sm text-ink">
-      <span className="font-medium break-all" dir="auto">{file.filename}</span>
+      <span className="font-medium break-all" dir="auto">
+        {file.filename}
+      </span>
       <span className="text-xs text-ink-faint">{formatFileSize(file.sizeBytes)}</span>
       {file.status === "available" ? (
         <DownloadButton id={id} />
@@ -167,8 +175,15 @@ export function FileField({
 
   if (availability === "not_served") {
     return (
-      <div className="text-xs text-ink-muted" aria-describedby={invalid === true ? describedById : undefined}>
-        {current !== "" && <div className="mb-1"><FileValue value={current} /></div>}
+      <div
+        className="text-xs text-ink-muted"
+        aria-describedby={invalid === true ? describedById : undefined}
+      >
+        {current !== "" && (
+          <div className="mb-1">
+            <FileValue value={current} />
+          </div>
+        )}
         <p>{tr("fileUpload.storageNotServed")}</p>
       </div>
     );
@@ -207,13 +222,20 @@ export function FileField({
           {current === "" ? tr("fileUpload.choose") : tr("fileUpload.replace")}
         </button>
         {current !== "" && (
-          <button type="button" className={BUTTON} disabled={disabled === true || busy} onClick={() => onChange("")}>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={disabled === true || busy}
+            onClick={() => onChange("")}
+          >
             {tr("fileUpload.clear")}
           </button>
         )}
         {busy && <span className="text-xs text-ink-muted">{STAGE_LABEL[stage]()}</span>}
       </div>
-      {current !== "" && !busy && <p className="mt-1 text-[11px] text-ink-faint">{tr("fileUpload.savedWithRecord")}</p>}
+      {current !== "" && !busy && (
+        <p className="mt-1 text-[11px] text-ink-faint">{tr("fileUpload.savedWithRecord")}</p>
+      )}
       {error !== null && (
         <div className="mt-2 text-xs text-brand-600">
           {error instanceof StorageTransferError ? (

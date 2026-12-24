@@ -10,18 +10,18 @@ const tenantId = "22222222-2222-4222-8222-222222222222" as TenantId;
 const userId = (raw: string): UserId => raw as UserId;
 
 const base = (over: Partial<AuditLogEntry> = {}): AuditLogEntry => ({
-    id: "11111111-1111-4111-8111-111111111111",
-    tenantId,
-    occurredAt: "2026-09-28T08:00:00.000Z",
-    actor: { kind: "user", userId: userId("u1"), sessionId: "s1", ip: "10.0.0.1", userAgent: "curl" },
-    operation: "notifications.read_tenant_scope",
-    entity: "notification_dispatches",
-    entityId: null,
-    before: null,
-    after: { limit: 5, paged: false },
-    diff: null,
-    ...over,
-  });
+  id: "11111111-1111-4111-8111-111111111111",
+  tenantId,
+  occurredAt: "2026-09-28T08:00:00.000Z",
+  actor: { kind: "user", userId: userId("u1"), sessionId: "s1", ip: "10.0.0.1", userAgent: "curl" },
+  operation: "notifications.read_tenant_scope",
+  entity: "notification_dispatches",
+  entityId: null,
+  before: null,
+  after: { limit: 5, paged: false },
+  diff: null,
+  ...over,
+});
 
 /**
  * Two digests computed from the **published `dist/`** before `tenantId` was widened to
@@ -101,7 +101,9 @@ describe("canonicalAuditEntryPayload platform scope", () => {
   it("collapses an undefined tenantId to null rather than dropping the key", () => {
     // Dropping it would be a third rendering, and one no stored digest commits to.
     const untyped = base({ tenantId: undefined } as Partial<AuditLogEntry>);
-    expect(canonicalAuditEntryPayload(untyped)).toBe(canonicalAuditEntryPayload(base({ tenantId: null })));
+    expect(canonicalAuditEntryPayload(untyped)).toBe(
+      canonicalAuditEntryPayload(base({ tenantId: null })),
+    );
   });
 
   it("keeps the key present for a platform entry, so the payload shape is one shape", () => {
@@ -135,7 +137,9 @@ describe("canonicalAuditEntryPayload", () => {
   it("normalizes an offset timestamp to the same instant as its UTC form", () => {
     // TIMESTAMPTZ reads back as an instant, so the written offset is lost. Without this the
     // pre-insert payload and the post-read payload would differ for every offset timestamp.
-    const withOffset = canonicalAuditEntryPayload(base({ occurredAt: "2026-09-28T10:00:00+02:00" }));
+    const withOffset = canonicalAuditEntryPayload(
+      base({ occurredAt: "2026-09-28T10:00:00+02:00" }),
+    );
     const asUtc = canonicalAuditEntryPayload(base({ occurredAt: "2026-09-28T08:00:00.000Z" }));
     expect(withOffset).toBe(asUtc);
   });
@@ -181,7 +185,13 @@ describe("canonicalAuditEntryPayload", () => {
 
   it("changes when the actor changes", () => {
     const other = base({
-      actor: { kind: "user", userId: userId("u2"), sessionId: "s1", ip: "10.0.0.1", userAgent: "curl" },
+      actor: {
+        kind: "user",
+        userId: userId("u2"),
+        sessionId: "s1",
+        ip: "10.0.0.1",
+        userAgent: "curl",
+      },
     });
     expect(canonicalAuditEntryPayload(other)).not.toBe(canonicalAuditEntryPayload(base()));
   });
@@ -197,7 +207,9 @@ describe("canonicalAuditEntryPayload", () => {
       canonicalAuditEntryPayload(base({ id: "33333333-3333-4333-8333-333333333333" })),
     ).not.toBe(canonicalAuditEntryPayload(base()));
     expect(
-      canonicalAuditEntryPayload(base({ tenantId: "44444444-4444-4444-8444-444444444444" } as Partial<AuditLogEntry>)),
+      canonicalAuditEntryPayload(
+        base({ tenantId: "44444444-4444-4444-8444-444444444444" } as Partial<AuditLogEntry>),
+      ),
     ).not.toBe(canonicalAuditEntryPayload(base()));
   });
 

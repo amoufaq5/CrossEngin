@@ -96,7 +96,8 @@ export function parseDecimal(value: unknown): ExactDecimal | null {
   const units = BigInt(digits);
   // A negative scale means the exponent moved the point right past every digit, e.g. `1.5e3`.
   // Multiply it out so every ExactDecimal has a non-negative scale and one spelling per value.
-  const normalised = scale < 0 ? { units: units * 10n ** BigInt(-scale), scale: 0 } : { units, scale };
+  const normalised =
+    scale < 0 ? { units: units * 10n ** BigInt(-scale), scale: 0 } : { units, scale };
   return { negative: normalised.units === 0n ? false : negative, ...normalised };
 }
 
@@ -133,7 +134,9 @@ function integerDigits(d: ExactDecimal): number {
 export function renderDecimal(d: ExactDecimal): string {
   const text = d.units.toString().padStart(d.scale + 1, "0");
   const body =
-    d.scale === 0 ? text : `${text.slice(0, text.length - d.scale)}.${text.slice(text.length - d.scale)}`;
+    d.scale === 0
+      ? text
+      : `${text.slice(0, text.length - d.scale)}.${text.slice(text.length - d.scale)}`;
   return d.negative ? `-${body}` : body;
 }
 
@@ -206,7 +209,8 @@ export function addDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
   const scale = Math.max(a.scale, b.scale);
   const left = rescale(a, scale);
   const right = rescale(b, scale);
-  const sum = (left.negative ? -left.units : left.units) + (right.negative ? -right.units : right.units);
+  const sum =
+    (left.negative ? -left.units : left.units) + (right.negative ? -right.units : right.units);
   return { negative: sum < 0n, units: sum < 0n ? -sum : sum, scale };
 }
 
@@ -216,7 +220,11 @@ export const DECIMAL_ZERO: ExactDecimal = { negative: false, units: 0n, scale: 0
 /** The exact product of two decimals, at the sum of their scales. */
 export function multiplyDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal {
   const units = a.units * b.units;
-  return { negative: units === 0n ? false : a.negative !== b.negative, units, scale: a.scale + b.scale };
+  return {
+    negative: units === 0n ? false : a.negative !== b.negative,
+    units,
+    scale: a.scale + b.scale,
+  };
 }
 
 /**
@@ -226,14 +234,20 @@ export function multiplyDecimal(a: ExactDecimal, b: ExactDecimal): ExactDecimal 
  * legs sum to each other; refusing that line would refuse a balanced entry whose every figure is the
  * product to the column's precision.
  */
-export function withinOneUnitAtScale(value: ExactDecimal, exact: ExactDecimal, scale: number): boolean {
+export function withinOneUnitAtScale(
+  value: ExactDecimal,
+  exact: ExactDecimal,
+  scale: number,
+): boolean {
   if (exact.scale <= scale) return compareDecimal(value, exact) === 0;
   const divisor = 10n ** BigInt(exact.scale - scale);
   const truncated = exact.units / divisor;
   const inexact = exact.units % divisor !== 0n;
   const candidates = inexact ? [truncated, truncated + 1n] : [truncated];
   return candidates.some(
-    (units) => compareDecimal(value, { negative: units === 0n ? false : exact.negative, units, scale }) === 0,
+    (units) =>
+      compareDecimal(value, { negative: units === 0n ? false : exact.negative, units, scale }) ===
+      0,
   );
 }
 

@@ -28,7 +28,11 @@ function jobInput(overrides: Partial<CreateDesignJobInput> = {}): CreateDesignJo
 }
 
 /** Applies a parsed `SET col = $n | 'lit' | now()` list to a fake row, so one handler serves every UPDATE. */
-function applySet(row: Record<string, unknown>, setClause: string, params: readonly unknown[]): void {
+function applySet(
+  row: Record<string, unknown>,
+  setClause: string,
+  params: readonly unknown[],
+): void {
   for (const assignment of setClause.split(",")) {
     const eq = assignment.indexOf("=");
     if (eq < 0) continue;
@@ -56,7 +60,11 @@ function applySet(row: Record<string, unknown>, setClause: string, params: reado
  * sweep is deliberately served outside that visibility filter, because it is a
  * platform-wide query.
  */
-function fakeDesignJobDb(): { conn: PgConnection; captured: Captured[]; all: () => Record<string, unknown>[] } {
+function fakeDesignJobDb(): {
+  conn: PgConnection;
+  captured: Captured[];
+  all: () => Record<string, unknown>[];
+} {
   const captured: Captured[] = [];
   const rows = new Map<string, Record<string, unknown>>();
   let seq = 0;
@@ -127,15 +135,18 @@ function fakeDesignJobDb(): { conn: PgConnection; captured: Captured[]; all: () 
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, true)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, true)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, false)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, false)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -143,7 +154,8 @@ function fakeDesignJobDb(): { conn: PgConnection; captured: Captured[]; all: () 
         currentTenant = null;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, captured, all: () => [...rows.values()] };
@@ -172,7 +184,14 @@ function validRecord(): Record<string, unknown> {
 describe("design-jobs — schemas", () => {
   it("declares the status and phase vocabularies", () => {
     expect(DESIGN_JOB_STATUSES).toEqual(["queued", "running", "succeeded", "failed"]);
-    expect(DESIGN_JOB_PHASES).toEqual(["queued", "generating", "validating", "retrying", "done", "error"]);
+    expect(DESIGN_JOB_PHASES).toEqual([
+      "queued",
+      "generating",
+      "validating",
+      "retrying",
+      "done",
+      "error",
+    ]);
   });
 
   it("accepts a full valid record", () => {
@@ -184,19 +203,27 @@ describe("design-jobs — schemas", () => {
   });
 
   it("rejects an unknown status and an unknown phase", () => {
-    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), status: "pending" }).success).toBe(false);
-    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), phase: "thinking" }).success).toBe(false);
+    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), status: "pending" }).success).toBe(
+      false,
+    );
+    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), phase: "thinking" }).success).toBe(
+      false,
+    );
   });
 
   it("rejects a non-uuid tenantId and an unknown key", () => {
-    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), tenantId: "not-a-uuid" }).success).toBe(false);
+    expect(
+      DesignJobRecordSchema.safeParse({ ...validRecord(), tenantId: "not-a-uuid" }).success,
+    ).toBe(false);
     expect(DesignJobRecordSchema.safeParse({ ...validRecord(), extra: 1 }).success).toBe(false);
   });
 
   it("rejects a negative attempt, a fractional attempt, and maxAttempts below one", () => {
     expect(DesignJobRecordSchema.safeParse({ ...validRecord(), attempt: -1 }).success).toBe(false);
     expect(DesignJobRecordSchema.safeParse({ ...validRecord(), attempt: 1.5 }).success).toBe(false);
-    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), maxAttempts: 0 }).success).toBe(false);
+    expect(DesignJobRecordSchema.safeParse({ ...validRecord(), maxAttempts: 0 }).success).toBe(
+      false,
+    );
   });
 
   it("accepts populated terminal fields", () => {
@@ -350,7 +377,15 @@ describe("design-jobs — updateProgress", () => {
         " output_chars = $6, issues = $7::jsonb, updated_at = now()" +
         ` WHERE tenant_id = $1 AND id = $2 RETURNING ${RETURNING_COLUMNS}`,
     );
-    expect(update?.params).toEqual([TENANT_A, created.id, "running", "validating", 2, 1234, '["missing field"]']);
+    expect(update?.params).toEqual([
+      TENANT_A,
+      created.id,
+      "running",
+      "validating",
+      2,
+      1234,
+      '["missing field"]',
+    ]);
     expect(update?.inTx).toBe(true);
     expect(updated?.attempt).toBe(2);
     expect(updated?.outputChars).toBe(1234);
@@ -415,7 +450,12 @@ describe("design-jobs — succeed", () => {
     expect(update?.sql).toContain("SET status = 'succeeded', phase = 'done', proposal_id = $3");
     expect(update?.sql).toContain("provider_label = $4, updated_at = now()");
     expect(update?.sql).toContain("WHERE tenant_id = $1 AND id = $2");
-    expect(update?.params).toEqual([TENANT_A, created.id, proposalId, "anthropic/claude-sonnet-4-6"]);
+    expect(update?.params).toEqual([
+      TENANT_A,
+      created.id,
+      proposalId,
+      "anthropic/claude-sonnet-4-6",
+    ]);
     expect(update?.inTx).toBe(true);
   });
 
@@ -423,9 +463,17 @@ describe("design-jobs — succeed", () => {
     const { conn } = fakeDesignJobDb();
     const store = new PostgresDesignJobStore(conn);
     const created = await store.create(TENANT_A, jobInput());
-    const done = await store.succeed(TENANT_A, created.id, { proposalId: randomUUID(), providerLabel: null });
+    const done = await store.succeed(TENANT_A, created.id, {
+      proposalId: randomUUID(),
+      providerLabel: null,
+    });
     expect(done?.providerLabel).toBeNull();
-    expect(await store.succeed(TENANT_A, randomUUID(), { proposalId: randomUUID(), providerLabel: null })).toBeNull();
+    expect(
+      await store.succeed(TENANT_A, randomUUID(), {
+        proposalId: randomUUID(),
+        providerLabel: null,
+      }),
+    ).toBeNull();
   });
 });
 
@@ -509,8 +557,12 @@ describe("design-jobs — no unscoped retention sweep (ADR-0470)", () => {
 describe("design-jobs — store construction", () => {
   it("rejects an invalid schema identifier and interpolates a valid custom one", async () => {
     const { conn, captured } = fakeDesignJobDb();
-    expect(() => new PostgresDesignJobStore(conn, { schema: "Bad-Schema" })).toThrow(/invalid schema/);
-    expect(() => new PostgresDesignJobStore(conn, { schema: "public; DROP TABLE x" })).toThrow(/invalid schema/);
+    expect(() => new PostgresDesignJobStore(conn, { schema: "Bad-Schema" })).toThrow(
+      /invalid schema/,
+    );
+    expect(() => new PostgresDesignJobStore(conn, { schema: "public; DROP TABLE x" })).toThrow(
+      /invalid schema/,
+    );
     const store = new PostgresDesignJobStore(conn, { schema: "ops" });
     await store.create(TENANT_A, jobInput());
     const insert = captured.find((c) => c.sql.startsWith("INSERT INTO"));
@@ -520,8 +572,12 @@ describe("design-jobs — store construction", () => {
   it("rejects a malformed tenant id before any SQL is issued", async () => {
     const { conn, captured } = fakeDesignJobDb();
     const store = new PostgresDesignJobStore(conn);
-    await expect(store.create("robert'); DROP TABLE tenants;--", jobInput())).rejects.toThrow(/invalid tenantId/);
-    await expect(store.getById("robert'); DROP TABLE tenants;--", randomUUID())).rejects.toThrow(/invalid tenantId/);
+    await expect(store.create("robert'); DROP TABLE tenants;--", jobInput())).rejects.toThrow(
+      /invalid tenantId/,
+    );
+    await expect(store.getById("robert'); DROP TABLE tenants;--", randomUUID())).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(captured).toHaveLength(0);
   });
 });

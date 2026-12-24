@@ -22,14 +22,16 @@ const basic = (amountMinor: number, over: Partial<PayLineInput> = {}): PayLineIn
   ...over,
 });
 
-function input(over: {
-  facts?: Record<string, unknown>;
-  lines?: PayLineInput[];
-  period?: Partial<PayrollCalculationInput["period"]>;
-  ytd?: Record<string, number>;
-  currency?: string;
-  jurisdiction?: "GB" | "EG";
-} = {}): PayrollCalculationInput {
+function input(
+  over: {
+    facts?: Record<string, unknown>;
+    lines?: PayLineInput[];
+    period?: Partial<PayrollCalculationInput["period"]>;
+    ytd?: Record<string, number>;
+    currency?: string;
+    jurisdiction?: "GB" | "EG";
+  } = {},
+): PayrollCalculationInput {
   const value: PayrollCalculationInput = {
     employee: {
       employeeId: "emp-1",
@@ -113,7 +115,11 @@ describe("gbPayroll module", () => {
 
   it("shows a refund as a negative tax deduction and adds it to net pay", () => {
     const r = gbPayroll.calculate(
-      input({ period: { payDate: "2026-05-29", periodNumber: 2 }, ytd: { taxable_pay: 300_000, tax_paid: 39_020 }, lines: [basic(100)] }),
+      input({
+        period: { payDate: "2026-05-29", periodNumber: 2 },
+        ytd: { taxable_pay: 300_000, tax_paid: 39_020 },
+        lines: [basic(100)],
+      }),
     );
     const tax = line(r, "income_tax")!;
     expect(tax.amountMinor).toBeLessThan(0);
@@ -134,7 +140,12 @@ describe("gbPayroll module", () => {
           niCategory: "A",
           studentLoanPlans: ["plan2"],
           postgraduateLoan: true,
-          pension: { scheme: "relief_at_source", employeePct: "5", employerPct: "3", basis: "qualifying_earnings" },
+          pension: {
+            scheme: "relief_at_source",
+            employeePct: "5",
+            employerPct: "3",
+            basis: "qualifying_earnings",
+          },
         },
       }),
     );
@@ -150,7 +161,18 @@ describe("gbPayroll module", () => {
 
   it("takes a net-pay pension off pay before tax but not before NICs", () => {
     const r = gbPayroll.calculate(
-      input({ facts: { taxCode: "1257L", niCategory: "A", pension: { scheme: "net_pay", employeePct: "5", employerPct: "3", basis: "qualifying_earnings" } } }),
+      input({
+        facts: {
+          taxCode: "1257L",
+          niCategory: "A",
+          pension: {
+            scheme: "net_pay",
+            employeePct: "5",
+            employerPct: "3",
+            basis: "qualifying_earnings",
+          },
+        },
+      }),
     );
     // Taxable £3,000 − £124 = £2,876 less £1,048.26 → £1,827.74 → £1,827 at 20% = £365.40
     expect(line(r, "income_tax")!.amountMinor).toBe(36_540);
@@ -163,7 +185,13 @@ describe("gbPayroll module", () => {
       input({
         lines: [
           basic(300_000),
-          basic(20_000, { code: "cycle_scheme", label: "Cycle to work", kind: "deduction", pensionable: false, basic: false }),
+          basic(20_000, {
+            code: "cycle_scheme",
+            label: "Cycle to work",
+            kind: "deduction",
+            pensionable: false,
+            basic: false,
+          }),
         ],
       }),
     );
@@ -174,13 +202,17 @@ describe("gbPayroll module", () => {
   });
 
   it("warns when several student loan plans are held and operates one", () => {
-    const r = gbPayroll.calculate(input({ facts: { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan2", "plan1"] } }));
+    const r = gbPayroll.calculate(
+      input({ facts: { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan2", "plan1"] } }),
+    );
     expect(line(r, "student_loan")!.amountMinor).toBe(6_800);
     expect(r.warnings.join(" ")).toContain("plan1");
   });
 
   it("warns when the regulatory limit holds a K-code deduction back", () => {
-    const r = gbPayroll.calculate(input({ facts: { taxCode: "K1000", niCategory: "A" }, lines: [basic(50_000)] }));
+    const r = gbPayroll.calculate(
+      input({ facts: { taxCode: "K1000", niCategory: "A" }, lines: [basic(50_000)] }),
+    );
     expect(line(r, "income_tax")!.amountMinor).toBe(25_000);
     expect(r.warnings.join(" ")).toContain("regulatory limit");
   });
@@ -188,7 +220,13 @@ describe("gbPayroll module", () => {
   it("taxes a week 53 payment non-cumulatively", () => {
     const r = gbPayroll.calculate(
       input({
-        period: { frequency: "weekly", periodStart: "2027-04-05", periodEnd: "2027-04-05", payDate: "2027-04-05", periodNumber: 53 },
+        period: {
+          frequency: "weekly",
+          periodStart: "2027-04-05",
+          periodEnd: "2027-04-05",
+          payDate: "2027-04-05",
+          periodNumber: 53,
+        },
         lines: [basic(50_000)],
         ytd: { taxable_pay: 2_600_000, tax_paid: 268_000 },
       }),
@@ -200,7 +238,13 @@ describe("gbPayroll module", () => {
   it("calculates a fortnightly payroll on the pay date's tax week", () => {
     const r = gbPayroll.calculate(
       input({
-        period: { frequency: "fortnightly", periodStart: "2026-04-06", periodEnd: "2026-04-19", payDate: "2026-04-17", periodNumber: 1 },
+        period: {
+          frequency: "fortnightly",
+          periodStart: "2026-04-06",
+          periodEnd: "2026-04-19",
+          payDate: "2026-04-17",
+          periodNumber: 1,
+        },
         lines: [basic(100_000)],
       }),
     );
@@ -219,26 +263,53 @@ describe("gbPayroll module", () => {
 describe("refusals", () => {
   it("refuses another jurisdiction, another currency and a date outside 2026-27", () => {
     expect(refusal(() => gbPayroll.calculate(input({ jurisdiction: "EG" })))).toBe("facts_invalid");
-    expect(refusal(() => gbPayroll.calculate(input({ currency: "EUR" })))).toBe("currency_mismatch");
-    expect(refusal(() => gbPayroll.calculate(input({ period: { payDate: "2027-04-06" } })))).toBe("rule_set_not_found");
-    expect(refusal(() => gbPayroll.calculate(input({ period: { taxYear: "2025-26" } })))).toBe("period_invalid");
+    expect(refusal(() => gbPayroll.calculate(input({ currency: "EUR" })))).toBe(
+      "currency_mismatch",
+    );
+    expect(refusal(() => gbPayroll.calculate(input({ period: { payDate: "2027-04-06" } })))).toBe(
+      "rule_set_not_found",
+    );
+    expect(refusal(() => gbPayroll.calculate(input({ period: { taxYear: "2025-26" } })))).toBe(
+      "period_invalid",
+    );
   });
 
   it("refuses a period number that disagrees with the pay date", () => {
-    expect(refusal(() => gbPayroll.calculate(input({ period: { periodNumber: 2 } })))).toBe("period_invalid");
+    expect(refusal(() => gbPayroll.calculate(input({ period: { periodNumber: 2 } })))).toBe(
+      "period_invalid",
+    );
   });
 
   it("refuses a cumulative later period without year-to-date tax figures", () => {
-    expect(refusal(() => gbPayroll.calculate(input({ period: { payDate: "2026-06-30", periodNumber: 3 } })))).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        gbPayroll.calculate(input({ period: { payDate: "2026-06-30", periodNumber: 3 } })),
+      ),
+    ).toBe("period_invalid");
   });
 
   it("refuses year-to-date figures from another tax year", () => {
     const value = input();
-    expect(refusal(() => gbPayroll.calculate({ ...value, yearToDate: { taxYear: "2025-26", figures: {} } }))).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        gbPayroll.calculate({ ...value, yearToDate: { taxYear: "2025-26", figures: {} } }),
+      ),
+    ).toBe("period_invalid");
   });
 
   it("refuses net pay below zero", () => {
-    const lines = [basic(10_000), basic(20_000, { code: "loan", label: "Loan repayment", kind: "deduction", taxable: false, insurable: false, pensionable: false, basic: false })];
+    const lines = [
+      basic(10_000),
+      basic(20_000, {
+        code: "loan",
+        label: "Loan repayment",
+        kind: "deduction",
+        taxable: false,
+        insurable: false,
+        pensionable: false,
+        basic: false,
+      }),
+    ];
     expect(refusal(() => gbPayroll.calculate(input({ lines })))).toBe("negative_net_pay");
   });
 
@@ -248,13 +319,65 @@ describe("refusals", () => {
     ["D code with no rate", { taxCode: "D2", niCategory: "A" }],
     ["tax code with punctuation", { taxCode: "1257-L", niCategory: "A" }],
     ["unknown NI category", { taxCode: "1257L", niCategory: "G" }],
-    ["unknown student loan plan", { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan3"] }],
-    ["duplicated student loan plan", { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan2", "plan2"] }],
-    ["postgraduate loan not a boolean", { taxCode: "1257L", niCategory: "A", postgraduateLoan: "yes" }],
-    ["unknown pension scheme", { taxCode: "1257L", niCategory: "A", pension: { scheme: "salary_sacrifice", employeePct: "5", employerPct: "3", basis: "qualifying_earnings" } }],
-    ["pension percentage with a sign", { taxCode: "1257L", niCategory: "A", pension: { scheme: "net_pay", employeePct: "5%", employerPct: "3", basis: "qualifying_earnings" } }],
-    ["pension percentage over 100", { taxCode: "1257L", niCategory: "A", pension: { scheme: "net_pay", employeePct: "101", employerPct: "3", basis: "qualifying_earnings" } }],
-    ["unknown pension basis", { taxCode: "1257L", niCategory: "A", pension: { scheme: "net_pay", employeePct: "5", employerPct: "3", basis: "band" } }],
+    [
+      "unknown student loan plan",
+      { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan3"] },
+    ],
+    [
+      "duplicated student loan plan",
+      { taxCode: "1257L", niCategory: "A", studentLoanPlans: ["plan2", "plan2"] },
+    ],
+    [
+      "postgraduate loan not a boolean",
+      { taxCode: "1257L", niCategory: "A", postgraduateLoan: "yes" },
+    ],
+    [
+      "unknown pension scheme",
+      {
+        taxCode: "1257L",
+        niCategory: "A",
+        pension: {
+          scheme: "salary_sacrifice",
+          employeePct: "5",
+          employerPct: "3",
+          basis: "qualifying_earnings",
+        },
+      },
+    ],
+    [
+      "pension percentage with a sign",
+      {
+        taxCode: "1257L",
+        niCategory: "A",
+        pension: {
+          scheme: "net_pay",
+          employeePct: "5%",
+          employerPct: "3",
+          basis: "qualifying_earnings",
+        },
+      },
+    ],
+    [
+      "pension percentage over 100",
+      {
+        taxCode: "1257L",
+        niCategory: "A",
+        pension: {
+          scheme: "net_pay",
+          employeePct: "101",
+          employerPct: "3",
+          basis: "qualifying_earnings",
+        },
+      },
+    ],
+    [
+      "unknown pension basis",
+      {
+        taxCode: "1257L",
+        niCategory: "A",
+        pension: { scheme: "net_pay", employeePct: "5", employerPct: "3", basis: "band" },
+      },
+    ],
     ["empty payroll ID", { taxCode: "1257L", niCategory: "A", payrollId: "" }],
     ["unknown fact", { taxCode: "1257L", niCategory: "A", niNumber: "QQ123456C" }],
     ["director", { taxCode: "1257L", niCategory: "A", director: true }],

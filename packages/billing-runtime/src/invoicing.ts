@@ -38,7 +38,11 @@ export interface DraftInvoiceInput {
  */
 export function draftInvoice(input: DraftInvoiceInput): Invoice {
   const lineItems: InvoiceLineItem[] = [];
-  const base = subscriptionBaseLine({ plan: input.plan, period: input.period, id: input.ids.next() });
+  const base = subscriptionBaseLine({
+    plan: input.plan,
+    period: input.period,
+    id: input.ids.next(),
+  });
   if (base !== null) lineItems.push(base);
   for (const { meter, usedUnits } of input.usage) {
     const line = usageOverageLine({

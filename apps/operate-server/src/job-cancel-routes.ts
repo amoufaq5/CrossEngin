@@ -79,7 +79,10 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function rolesOf(ctx: JobCancelRoutesContext, principal: ResolvedPrincipal | null): readonly string[] {
+function rolesOf(
+  ctx: JobCancelRoutesContext,
+  principal: ResolvedPrincipal | null,
+): readonly string[] {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
@@ -105,7 +108,9 @@ export function statusForCancelOutcome(outcome: JobCancelOutcome): number {
 
 export function readCancelReason(
   body: Record<string, unknown> | null,
-): { readonly ok: true; readonly reason?: string } | { readonly ok: false; readonly detail: string } {
+):
+  | { readonly ok: true; readonly reason?: string }
+  | { readonly ok: false; readonly detail: string } {
   const raw = body?.["reason"];
   if (raw === undefined || raw === null) return { ok: true };
   if (typeof raw !== "string") return { ok: false, detail: "reason must be a string" };
@@ -126,7 +131,10 @@ function buildCancelHandler(ctx: JobCancelRoutesContext): Handler {
     if (principal === null) return json(401, { error: "authentication_required" });
     const roles = rolesOf(ctx, principal);
     if (ctx.allowedRoles.size === 0 || !roles.some((r) => ctx.allowedRoles.has(r))) {
-      return json(403, { error: "forbidden", detail: "cancelling a job run is not granted to this role" });
+      return json(403, {
+        error: "forbidden",
+        detail: "cancelling a job run is not granted to this role",
+      });
     }
     const tenantId = principal.tenantId ?? "";
     if (!UUID_RE.test(tenantId)) {
@@ -136,7 +144,10 @@ function buildCancelHandler(ctx: JobCancelRoutesContext): Handler {
     }
     const requestedBy = principal.principalId;
     if (requestedBy.length === 0) {
-      return json(403, { error: "forbidden", detail: "no principal id to record the cancellation against" });
+      return json(403, {
+        error: "forbidden",
+        detail: "no principal id to record the cancellation against",
+      });
     }
     const runId = input.params["runId"] ?? "";
     if (!RUN_ID_RE.test(runId)) {
@@ -156,7 +167,10 @@ function buildCancelHandler(ctx: JobCancelRoutesContext): Handler {
     } catch {
       // Deliberately no detail: the store's message can name the schema and the run's internals, and
       // this endpoint is reachable by every tenant.
-      return json(503, { error: "cancellation_unavailable", detail: "the cancellation could not be recorded" });
+      return json(503, {
+        error: "cancellation_unavailable",
+        detail: "the cancellation could not be recorded",
+      });
     }
     ctx.onDecided?.(result, tenantId);
     return json(statusForCancelOutcome(result.outcome), {

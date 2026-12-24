@@ -30,7 +30,10 @@ const MANIFEST = {
         { name: "qty", type: { kind: "integer" } },
         { name: "due_on", type: { kind: "date" } },
         { name: "posted", type: { kind: "boolean" } },
-        { name: "tags", type: { kind: "array", element: { kind: "decimal", precision: 8, scale: 2 } } },
+        {
+          name: "tags",
+          type: { kind: "array", element: { kind: "decimal", precision: 8, scale: 2 } },
+        },
       ],
     },
     { name: "Note", fields: [{ name: "body", type: { kind: "long_text" } }] },
@@ -58,7 +61,8 @@ describe("FIELD_LIST_VALUE_TYPES", () => {
       return node._def?.schema !== undefined ? unwrap(node._def.schema) : {};
     };
     const declared = PrimitiveFieldTypeSchema.options.flatMap((option) => {
-      const kind = (unwrap(option)["kind"] as { _def?: { value?: unknown } } | undefined)?._def?.value;
+      const kind = (unwrap(option)["kind"] as { _def?: { value?: unknown } } | undefined)?._def
+        ?.value;
       return typeof kind === "string" ? [kind] : [];
     });
     expect(declared.length).toBe(23);
@@ -114,7 +118,9 @@ describe("listValueTypeFor", () => {
   it("calls an array field text even when its element is numeric", () => {
     // A keyset cursor component for an array is already not a value Postgres can compare back,
     // so a numeric claim would change the NULL placement of an ordering that is wrong anyway.
-    expect(listValueTypeFor({ kind: "array", element: { kind: "decimal", precision: 8, scale: 2 } })).toBe("text");
+    expect(
+      listValueTypeFor({ kind: "array", element: { kind: "decimal", precision: 8, scale: 2 } }),
+    ).toBe("text");
     expect(listValueTypeFor({ kind: "array", element: { kind: "integer" } })).toBe("text");
   });
 });
@@ -136,7 +142,8 @@ describe("listValueTypesForManifest", () => {
 
   it("is empty for a manifest with no entities", () => {
     expect(
-      listValueTypesForManifest({ meta: { name: "x", version: "1.0.0" } } as unknown as Manifest).size,
+      listValueTypesForManifest({ meta: { name: "x", version: "1.0.0" } } as unknown as Manifest)
+        .size,
     ).toBe(0);
   });
 
@@ -192,7 +199,10 @@ describe("withListValueTypes", () => {
   it("does not overwrite types a caller already supplied", async () => {
     const { store, seen } = recordingStore();
     const mine = new Map<string, ListValueType>([["total", "text"]]);
-    await withListValueTypes(store, INDEX).listPage("t1", "Invoice", { ...QUERY, valueTypes: mine });
+    await withListValueTypes(store, INDEX).listPage("t1", "Invoice", {
+      ...QUERY,
+      valueTypes: mine,
+    });
     expect(seen[0]!.valueTypes).toBe(mine);
   });
 
@@ -210,7 +220,9 @@ describe("withListValueTypes", () => {
     const created = await wrapped.create("t1", "Invoice", { id: "i1", total: "9.00" });
     expect(created["id"]).toBe("i1");
     expect(await wrapped.get("t1", "Invoice", "i1")).toMatchObject({ total: "9.00" });
-    expect(await (wrapped as unknown as { countLinks: () => Promise<number> }).countLinks()).toBe(7);
+    expect(await (wrapped as unknown as { countLinks: () => Promise<number> }).countLinks()).toBe(
+      7,
+    );
   });
 
   it("wraps the transaction-bound store too, so a write effect's lookup is typed as well", async () => {
@@ -236,9 +248,11 @@ describe("withListValueTypes", () => {
       withTransaction: <T>(_tenantId: string, fn: (s: EntityStore) => Promise<T>) => fn(tx),
     });
     const wrapped = withListValueTypes(transactional, INDEX);
-    await (wrapped as unknown as {
-      withTransaction: (t: string, fn: (s: EntityStore) => Promise<void>) => Promise<void>;
-    }).withTransaction("t1", async (s) => {
+    await (
+      wrapped as unknown as {
+        withTransaction: (t: string, fn: (s: EntityStore) => Promise<void>) => Promise<void>;
+      }
+    ).withTransaction("t1", async (s) => {
       await s.listPage("t1", "Invoice", QUERY);
     });
     expect(seen[0]!.valueTypes?.get("qty")).toBe("numeric");

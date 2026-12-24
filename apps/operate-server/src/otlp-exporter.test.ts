@@ -32,7 +32,9 @@ function span(i = 0, over: Partial<SpanRecord> = {}): SpanRecord {
 
 describe("encodeOtlpTraces", () => {
   it("writes the OTLP/JSON mapping: hex ids, nanosecond strings, typed attributes", () => {
-    const body = JSON.parse(encodeOtlpTraces([span(0, { parentSpanId: "00f067aa0ba902b7", error: true })], RESOURCE)) as {
+    const body = JSON.parse(
+      encodeOtlpTraces([span(0, { parentSpanId: "00f067aa0ba902b7", error: true })], RESOURCE),
+    ) as {
       resourceSpans: {
         resource: { attributes: unknown[] };
         scopeSpans: { scope: { name: string }; spans: Record<string, unknown>[] }[];
@@ -61,7 +63,8 @@ describe("encodeOtlpTraces", () => {
   });
 
   it("omits a root span's parent and never lets an end precede its start", () => {
-    const s = JSON.parse(encodeOtlpTraces([span(0, { endNs: 1n })], RESOURCE)).resourceSpans[0].scopeSpans[0].spans[0];
+    const s = JSON.parse(encodeOtlpTraces([span(0, { endNs: 1n })], RESOURCE)).resourceSpans[0]
+      .scopeSpans[0].spans[0];
     expect("parentSpanId" in s).toBe(false);
     expect(s.endTimeUnixNano).toBe(s.startTimeUnixNano);
     expect(s.status).toEqual({});
@@ -70,9 +73,15 @@ describe("encodeOtlpTraces", () => {
 
 describe("resolveOtlpTracesUrl", () => {
   it("appends /v1/traces to a base URL, as OTEL_EXPORTER_OTLP_ENDPOINT means", () => {
-    expect(resolveOtlpTracesUrl("http://collector:4318").toString()).toBe("http://collector:4318/v1/traces");
-    expect(resolveOtlpTracesUrl("https://otel.example/prefix/").toString()).toBe("https://otel.example/prefix/v1/traces");
-    expect(resolveOtlpTracesUrl("https://otel.example/v1/traces").toString()).toBe("https://otel.example/v1/traces");
+    expect(resolveOtlpTracesUrl("http://collector:4318").toString()).toBe(
+      "http://collector:4318/v1/traces",
+    );
+    expect(resolveOtlpTracesUrl("https://otel.example/prefix/").toString()).toBe(
+      "https://otel.example/prefix/v1/traces",
+    );
+    expect(resolveOtlpTracesUrl("https://otel.example/v1/traces").toString()).toBe(
+      "https://otel.example/v1/traces",
+    );
   });
 
   it("refuses a non-http scheme and credentials on argv", () => {
@@ -92,17 +101,29 @@ describe("resolveOtlpTracesUrl", () => {
 describe("parseOtlpHeaders", () => {
   it("reads key=value pairs, percent-decoded, the traces variable winning", () => {
     expect(parseOtlpHeaders({}).source).toBeNull();
-    expect(parseOtlpHeaders({ OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer%20abc, x-team = ops" })).toEqual({
+    expect(
+      parseOtlpHeaders({ OTEL_EXPORTER_OTLP_HEADERS: "Authorization=Bearer%20abc, x-team = ops" }),
+    ).toEqual({
       headers: { authorization: "Bearer abc", "x-team": "ops" },
       source: "OTEL_EXPORTER_OTLP_HEADERS",
     });
     expect(
-      parseOtlpHeaders({ OTEL_EXPORTER_OTLP_HEADERS: "a=1", OTEL_EXPORTER_OTLP_TRACES_HEADERS: "b=2" }).headers,
+      parseOtlpHeaders({
+        OTEL_EXPORTER_OTLP_HEADERS: "a=1",
+        OTEL_EXPORTER_OTLP_TRACES_HEADERS: "b=2",
+      }).headers,
     ).toEqual({ b: "2" });
   });
 
   it("refuses a malformed entry by position and never echoes a value", () => {
-    for (const bad of ["novalue", "=x", "bad name=1", "content-type=text/plain", "a=%zz", "a=1%0d%0aX: y"]) {
+    for (const bad of [
+      "novalue",
+      "=x",
+      "bad name=1",
+      "content-type=text/plain",
+      "a=%zz",
+      "a=1%0d%0aX: y",
+    ]) {
       let message = "";
       try {
         parseOtlpHeaders({ OTEL_EXPORTER_OTLP_HEADERS: `ok=1,${bad}` });
@@ -116,7 +137,11 @@ describe("parseOtlpHeaders", () => {
 });
 
 describe("OtlpHttpSpanExporter", () => {
-  function recorder(status = 200): { fetch: ExportFetch; bodies: string[]; headers: Record<string, string>[] } {
+  function recorder(status = 200): {
+    fetch: ExportFetch;
+    bodies: string[];
+    headers: Record<string, string>[];
+  } {
     const bodies: string[] = [];
     const headers: Record<string, string>[] = [];
     return {
@@ -133,7 +158,13 @@ describe("OtlpHttpSpanExporter", () => {
 
   it("batches, sends with the configured headers, and counts what it delivered", async () => {
     const r = recorder();
-    const ex = new OtlpHttpSpanExporter({ url, headers: { authorization: "Bearer t" }, resource: RESOURCE, fetch: r.fetch, batchSize: 2 });
+    const ex = new OtlpHttpSpanExporter({
+      url,
+      headers: { authorization: "Bearer t" },
+      resource: RESOURCE,
+      fetch: r.fetch,
+      batchSize: 2,
+    });
     ex.add(span(0));
     expect(r.bodies).toHaveLength(0); // below the batch size: no send on the request path
     ex.add(span(1)); // reaches the batch size: a flush starts
@@ -146,7 +177,14 @@ describe("OtlpHttpSpanExporter", () => {
   });
 
   it("drops past its queue rather than growing, and counts it", () => {
-    const ex = new OtlpHttpSpanExporter({ url, headers: {}, resource: RESOURCE, fetch: recorder().fetch, maxQueue: 3, batchSize: 100 });
+    const ex = new OtlpHttpSpanExporter({
+      url,
+      headers: {},
+      resource: RESOURCE,
+      fetch: recorder().fetch,
+      maxQueue: 3,
+      batchSize: 100,
+    });
     for (let i = 0; i < 10; i += 1) ex.add(span(i));
     expect(ex.stats()).toMatchObject({ queued: 3, dropped: 7 });
   });
@@ -202,9 +240,17 @@ describe("OtlpHttpSpanExporter", () => {
   it("cuts a send's timeout to the shutdown deadline, so a hung collector cannot hold the process", async () => {
     const hung: ExportFetch = (_u, init) =>
       new Promise((_resolve, reject) => {
-        init.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "TimeoutError")));
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "TimeoutError")),
+        );
       });
-    const ex = new OtlpHttpSpanExporter({ url, headers: {}, resource: RESOURCE, fetch: hung, timeoutMs: 60_000 });
+    const ex = new OtlpHttpSpanExporter({
+      url,
+      headers: {},
+      resource: RESOURCE,
+      fetch: hung,
+      timeoutMs: 60_000,
+    });
     ex.add(span(0));
     const started = Date.now();
     await ex.shutdown(50);

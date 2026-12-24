@@ -10,9 +10,7 @@ import {
 } from "./declarer.js";
 import { IncidentExecutor } from "./executor.js";
 
-function request(
-  over: Partial<IncidentDeclarationRequest> = {},
-): IncidentDeclarationRequest {
+function request(over: Partial<IncidentDeclarationRequest> = {}): IncidentDeclarationRequest {
   return {
     title: "SLO burn alert: slo_api on api.read",
     severity: "sev2",
@@ -28,12 +26,7 @@ const AT = "2026-10-01T12:00:00.000Z";
 
 describe("INCIDENT_CLOSE_OUTS", () => {
   it("names the outcomes an automated recovery can reach", () => {
-    expect([...INCIDENT_CLOSE_OUTS]).toEqual([
-      "unpersisted",
-      "cancelled",
-      "human_owned",
-      "failed",
-    ]);
+    expect([...INCIDENT_CLOSE_OUTS]).toEqual(["unpersisted", "cancelled", "human_owned", "failed"]);
   });
 });
 
@@ -137,9 +130,9 @@ describe("CountingIncidentDeclarer", () => {
   it("reports a close-out as unpersisted, because there is no record to cancel", async () => {
     const declarer = new CountingIncidentDeclarer({ clock: new FixedClock(new Date(AT)) });
     const record = await declarer.declare(request());
-    expect(
-      await declarer.closeOut(record.id, { reason: "recovered", actorUserId: "system" }),
-    ).toBe("unpersisted");
+    expect(await declarer.closeOut(record.id, { reason: "recovered", actorUserId: "system" })).toBe(
+      "unpersisted",
+    );
   });
 
   it("finds nothing open, because nothing it declared outlived the process", async () => {

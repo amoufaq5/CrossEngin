@@ -45,7 +45,11 @@ describe("AnthropicError.isRetryable", () => {
   });
 
   it("returns false for authentication / permission / invalid_request", () => {
-    for (const kind of ["authentication_error", "permission_error", "invalid_request_error"] as const) {
+    for (const kind of [
+      "authentication_error",
+      "permission_error",
+      "invalid_request_error",
+    ] as const) {
       const err = new AnthropicError({ kind, message: "x" });
       expect(err.isRetryable()).toBe(false);
     }

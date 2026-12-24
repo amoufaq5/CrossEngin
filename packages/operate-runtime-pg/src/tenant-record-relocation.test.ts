@@ -24,10 +24,24 @@ function manifestOf(entities: readonly Entity[], relations: readonly unknown[] =
  */
 const CYCLIC = manifestOf(
   [
-    { name: "Department", fields: [{ name: "manager_id", type: { kind: "reference", target: "Employee" } }] },
-    { name: "Employee", fields: [{ name: "department_id", type: { kind: "reference", target: "Department" } }] },
+    {
+      name: "Department",
+      fields: [{ name: "manager_id", type: { kind: "reference", target: "Employee" } }],
+    },
+    {
+      name: "Employee",
+      fields: [{ name: "department_id", type: { kind: "reference", target: "Department" } }],
+    },
   ],
-  [{ kind: "many_to_one", from: "Employee", field: "department_id", to: "Department", onDelete: "set_null" }],
+  [
+    {
+      kind: "many_to_one",
+      from: "Employee",
+      field: "department_id",
+      to: "Department",
+      onDelete: "set_null",
+    },
+  ],
 );
 
 interface FakeShape {
@@ -42,7 +56,11 @@ const COLS = (extra: string) => [
   { name: extra, type: "text", notNull: false },
 ];
 
-function fakeTx(shapes: readonly FakeShape[], held: Record<string, number>, opts: { short?: string } = {}) {
+function fakeTx(
+  shapes: readonly FakeShape[],
+  held: Record<string, number>,
+  opts: { short?: string } = {},
+) {
   const statements: string[] = [];
   const remaining = { ...held };
   const tx: PgConnection = {
@@ -51,12 +69,22 @@ function fakeTx(shapes: readonly FakeShape[], held: Record<string, number>, opts
       statements.push(sql);
       if (sql.includes("pg_catalog.pg_attribute")) {
         const rows = shapes.flatMap((s) =>
-          s.columns.map((c) => ({ schema: s.schema, table: s.table, column: c.name, type: c.type, not_null: c.notNull })),
+          s.columns.map((c) => ({
+            schema: s.schema,
+            table: s.table,
+            column: c.name,
+            type: c.type,
+            not_null: c.notNull,
+          })),
         );
         return { rows, rowCount: rows.length } as never;
       }
       const count = /SELECT count\(\*\) AS n FROM "([a-z_]+)"\."([a-z_]+)"/.exec(sql);
-      if (count !== null) return { rows: [{ n: String(remaining[`${count[1]}.${count[2]}`] ?? 0) }], rowCount: 1 } as never;
+      if (count !== null)
+        return {
+          rows: [{ n: String(remaining[`${count[1]}.${count[2]}`] ?? 0) }],
+          rowCount: 1,
+        } as never;
       const insert = /SELECT .* FROM "([a-z_]+)"\."([a-z_]+)" WHERE tenant_id = \$1$/.exec(sql);
       if (sql.startsWith("INSERT") && insert !== null) {
         const n = remaining[`${insert[1]}.${insert[2]}`] ?? 0;
@@ -93,7 +121,10 @@ const SHAPES: readonly FakeShape[] = [
 
 describe("relocateTenantRecords", () => {
   it("copies in the target's create order with the given-up reference NULL, fills it, then deletes", async () => {
-    const { tx, statements, remaining } = fakeTx(SHAPES, { "public.department": 2, "public.employee": 3 });
+    const { tx, statements, remaining } = fakeTx(SHAPES, {
+      "public.department": 2,
+      "public.employee": 3,
+    });
     const report = await relocateTenantRecords(tx, {
       tenantId: TENANT,
       from: { schema: "public", manifest: CYCLIC },
@@ -104,7 +135,11 @@ describe("relocateTenantRecords", () => {
     expect(inserts).toHaveLength(2);
     const employeeInsert = inserts.find((s) => s.includes('"t_x"."employee"'));
     expect(employeeInsert).toContain('SELECT "id", "tenant_id", NULL FROM "public"."employee"');
-    expect(statements.some((s) => s.startsWith('UPDATE "t_x"."employee" AS d SET "department_id" = s."department_id"'))).toBe(true);
+    expect(
+      statements.some((s) =>
+        s.startsWith('UPDATE "t_x"."employee" AS d SET "department_id" = s."department_id"'),
+      ),
+    ).toBe(true);
     expect(statements.filter((s) => s.startsWith("DELETE"))).toHaveLength(2);
     expect(remaining["public.employee"]).toBe(0);
   });
@@ -115,7 +150,11 @@ describe("relocateTenantRecords", () => {
     );
     const { tx, statements } = fakeTx(shapes, { "public.employee": 1 });
     await expect(
-      relocateTenantRecords(tx, { tenantId: TENANT, from: { schema: "public", manifest: CYCLIC }, to: { schema: "t_x", manifest: CYCLIC } }),
+      relocateTenantRecords(tx, {
+        tenantId: TENANT,
+        from: { schema: "public", manifest: CYCLIC },
+        to: { schema: "t_x", manifest: CYCLIC },
+      }),
     ).rejects.toBeInstanceOf(RelocationRefused);
     expect(statements.some((s) => s.startsWith("INSERT") || s.startsWith("DELETE"))).toBe(false);
   });
@@ -136,7 +175,11 @@ describe("relocateTenantRecords", () => {
   it("throws, so the transaction rolls back, when fewer rows were copied than were held", async () => {
     const { tx } = fakeTx(SHAPES, { "public.department": 2 }, { short: "department" });
     await expect(
-      relocateTenantRecords(tx, { tenantId: TENANT, from: { schema: "public", manifest: CYCLIC }, to: { schema: "t_x", manifest: CYCLIC } }),
+      relocateTenantRecords(tx, {
+        tenantId: TENANT,
+        from: { schema: "public", manifest: CYCLIC },
+        to: { schema: "t_x", manifest: CYCLIC },
+      }),
     ).rejects.toBeInstanceOf(RelocationIncomplete);
   });
 });
@@ -144,12 +187,29 @@ describe("relocateTenantRecords", () => {
 describe("countTenantColumnRecords and tenantHoldsColumnRecords", () => {
   it("counts per entity where the table exists and answers 0 where it does not", async () => {
     const { tx } = fakeTx(SHAPES.slice(0, 1), { "public.department": 4 });
-    const counts = await countTenantColumnRecords(tx, { schema: "public", manifest: CYCLIC }, TENANT, ["Department", "Employee", "Ghost"]);
+    const counts = await countTenantColumnRecords(
+      tx,
+      { schema: "public", manifest: CYCLIC },
+      TENANT,
+      ["Department", "Employee", "Ghost"],
+    );
     expect(Object.fromEntries(counts)).toEqual({ Department: 4, Employee: 0, Ghost: 0 });
   });
 
   it("probes the shared tables in one statement", async () => {
-    expect(await tenantHoldsColumnRecords(fakeTx(SHAPES, { "public.employee": 1 }).tx, { schema: "public", manifest: CYCLIC }, TENANT)).toBe(true);
-    expect(await tenantHoldsColumnRecords(fakeTx(SHAPES, {}).tx, { schema: "public", manifest: CYCLIC }, TENANT)).toBe(false);
+    expect(
+      await tenantHoldsColumnRecords(
+        fakeTx(SHAPES, { "public.employee": 1 }).tx,
+        { schema: "public", manifest: CYCLIC },
+        TENANT,
+      ),
+    ).toBe(true);
+    expect(
+      await tenantHoldsColumnRecords(
+        fakeTx(SHAPES, {}).tx,
+        { schema: "public", manifest: CYCLIC },
+        TENANT,
+      ),
+    ).toBe(false);
   });
 });

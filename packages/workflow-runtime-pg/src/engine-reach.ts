@@ -45,7 +45,9 @@ export interface WorkflowEngineReachLine {
   readonly line: string;
 }
 
-export function formatWorkflowEngineReach(input: WorkflowEngineReachInput): readonly WorkflowEngineReachLine[] {
+export function formatWorkflowEngineReach(
+  input: WorkflowEngineReachInput,
+): readonly WorkflowEngineReachLine[] {
   const mountedFor = [
     ...(input.cancellationRoute ? ["the cancellation route"] : []),
     ...(input.workers ? ["the worker fleet"] : []),
@@ -59,7 +61,8 @@ export function formatWorkflowEngineReach(input: WorkflowEngineReachInput): read
         "instances another process wrote",
     },
   ];
-  const warning = input.eventsVisibility === null ? null : EVENTS_VISIBILITY_WARNING[input.eventsVisibility];
+  const warning =
+    input.eventsVisibility === null ? null : EVENTS_VISIBILITY_WARNING[input.eventsVisibility];
   if (warning !== null) lines.push({ level: "warn", line: `[workflow] ${warning}` });
   return lines;
 }

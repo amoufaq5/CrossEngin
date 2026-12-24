@@ -27,9 +27,30 @@ function definition(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefini
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "charging", kind: "intermediate", label: "C", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "done", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "charging",
+        kind: "intermediate",
+        label: "C",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "done",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -158,16 +179,22 @@ describe("renderRetryPolicy", () => {
 
   it("maps the engine's three backoff kinds onto RETRY_STRATEGIES", () => {
     expect(
-      renderRetryPolicy({ maxAttempts: 3, backoff: { kind: "exponential", initialMs: 2000, maxMs: null } })
-        .strategy,
+      renderRetryPolicy({
+        maxAttempts: 3,
+        backoff: { kind: "exponential", initialMs: 2000, maxMs: null },
+      }).strategy,
     ).toBe("exponential_backoff");
     expect(
-      renderRetryPolicy({ maxAttempts: 3, backoff: { kind: "linear", initialMs: 2000, maxMs: null } })
-        .strategy,
+      renderRetryPolicy({
+        maxAttempts: 3,
+        backoff: { kind: "linear", initialMs: 2000, maxMs: null },
+      }).strategy,
     ).toBe("linear_backoff");
     expect(
-      renderRetryPolicy({ maxAttempts: 3, backoff: { kind: "constant", initialMs: 2000, maxMs: null } })
-        .strategy,
+      renderRetryPolicy({
+        maxAttempts: 3,
+        backoff: { kind: "constant", initialMs: 2000, maxMs: null },
+      }).strategy,
     ).toBe("fixed_delay");
   });
 
@@ -224,9 +251,9 @@ describe("renderRetryPolicy", () => {
         { kind: "exponential" as const, initialMs: 1, maxMs: null },
         { kind: "linear" as const, initialMs: 100_000, maxMs: 5 },
       ]) {
-        expect(RetryPolicySchema.safeParse(renderRetryPolicy({ maxAttempts, backoff })).success).toBe(
-          true,
-        );
+        expect(
+          RetryPolicySchema.safeParse(renderRetryPolicy({ maxAttempts, backoff })).success,
+        ).toBe(true);
       }
     }
   });
@@ -254,7 +281,9 @@ describe("resolveActivityProvenance", () => {
   it("derives timeoutAt from scheduledAt, strictly after it", () => {
     const resolved = resolveActivityProvenance({ ...baseResolveInput, definition: definition() });
     expect(resolved.timeoutAt).toBe("2026-05-16T13:00:00.000Z");
-    expect(Date.parse(resolved.timeoutAt)).toBeGreaterThan(Date.parse(baseResolveInput.scheduledAt));
+    expect(Date.parse(resolved.timeoutAt)).toBeGreaterThan(
+      Date.parse(baseResolveInput.scheduledAt),
+    );
   });
 
   it("carries the recorded retry ceiling through to the policy", () => {
@@ -307,7 +336,11 @@ describe("resolveActivityProvenance", () => {
 
   it("refuses max_attempts_unrecorded rather than assuming one attempt", () => {
     try {
-      resolveActivityProvenance({ ...baseResolveInput, maxAttempts: null, definition: definition() });
+      resolveActivityProvenance({
+        ...baseResolveInput,
+        maxAttempts: null,
+        definition: definition(),
+      });
       expect.unreachable();
     } catch (err) {
       expect((err as ActivityProvenanceUnresolved).defect).toBe("max_attempts_unrecorded");
@@ -316,7 +349,11 @@ describe("resolveActivityProvenance", () => {
 
   it("refuses a ceiling above the column's CHECK", () => {
     try {
-      resolveActivityProvenance({ ...baseResolveInput, maxAttempts: 100, definition: definition() });
+      resolveActivityProvenance({
+        ...baseResolveInput,
+        maxAttempts: 100,
+        definition: definition(),
+      });
       expect.unreachable();
     } catch (err) {
       expect((err as ActivityProvenanceUnresolved).defect).toBe("max_attempts_out_of_range");

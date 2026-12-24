@@ -43,8 +43,9 @@ export function ReceivedEinvoiceRecord({ billId }: { billId: string }) {
     <div className="mt-5 rounded-xl border border-line bg-white p-5 text-sm">
       <h3 className="mb-2 text-sm font-semibold text-ink">{tr("receivedEinvoice.recordTitle")}</h3>
       <p className="text-ink" dir="auto">
-        {formatLabel(record.documentFormat)} · {documentTypeLabel(record.documentType)} · {record.documentNumber} ·{" "}
-        {record.supplierName ?? "—"} ({localizeDigits(record.supplierTaxId)}) · {localizeDigits(record.issueDate)}
+        {formatLabel(record.documentFormat)} · {documentTypeLabel(record.documentType)} ·{" "}
+        {record.documentNumber} · {record.supplierName ?? "—"} (
+        {localizeDigits(record.supplierTaxId)}) · {localizeDigits(record.issueDate)}
       </p>
       <ul className="mt-2 space-y-1">
         {checksToShow(record.checks).map((c) => (
@@ -53,7 +54,10 @@ export function ReceivedEinvoiceRecord({ billId }: { billId: string }) {
           </li>
         ))}
       </ul>
-      <a className="mt-3 inline-block text-brand-700 underline" href={receivedOriginalHref(record.receivedId)}>
+      <a
+        className="mt-3 inline-block text-brand-700 underline"
+        href={receivedOriginalHref(record.receivedId)}
+      >
         {tr("receivedEinvoice.downloadOriginal")}
       </a>
       <p className="mt-1 text-xs text-ink-faint">{tr("receivedEinvoice.retained")}</p>

@@ -56,19 +56,23 @@ export const SA_2026: SaRuleSet = Object.freeze({
       url: "https://www.gosi.gov.sa/GOSIOnline/FAQ_Employer&locale=en_US",
     },
     {
-      title: "GOSI: Contributor FAQ, annuities minimum SR 1,500 and occupational hazards minimum SR 400",
+      title:
+        "GOSI: Contributor FAQ, annuities minimum SR 1,500 and occupational hazards minimum SR 400",
       url: "https://www.gosi.gov.sa/GOSIOnline/FAQ_Contributor&locale=en_US",
     },
     {
-      title: "Oracle HCM 25B: GOSI legislative update (new-scheme annuity steps 9% to 11%, registration-date rule)",
+      title:
+        "Oracle HCM 25B: GOSI legislative update (new-scheme annuity steps 9% to 11%, registration-date rule)",
       url: "https://docs.oracle.com/en/cloud/saas/readiness/hcm/25b/payr-25b/25B-payroll-wn-f37393.htm",
     },
     {
-      title: "Deel/PaySpace: GOSI rates increase 1 July 2026 (0.5 point each, registration-date rule, basic plus housing)",
+      title:
+        "Deel/PaySpace: GOSI rates increase 1 July 2026 (0.5 point each, registration-date rule, basic plus housing)",
       url: "https://payspace.com/blog/saudi-arabia-gosi-contribution-rates-increase-1-july-2026-new-employee-employer-rates",
     },
     {
-      title: "MHRSD: End-of-Service Award Regulations (Labour Law Articles 84, 85, 87: half and full months, resignation thirds, full-award cases)",
+      title:
+        "MHRSD: End-of-Service Award Regulations (Labour Law Articles 84, 85, 87: half and full months, resignation thirds, full-award cases)",
       url: "https://hrsd.gov.sa/en/knowledge-centre/articles/317",
     },
     {
@@ -121,9 +125,17 @@ export function saAnnuityRates(
   rules: SaRuleSet,
   registrationDate: string,
   periodEnd: string,
-): { readonly employee: string; readonly employer: string; readonly scheme: "legacy" | "2024_law" } {
+): {
+  readonly employee: string;
+  readonly employer: string;
+  readonly scheme: "legacy" | "2024_law";
+} {
   if (registrationDate < rules.newSchemeRegisteredFrom) {
-    return { employee: rules.annuityLegacyEmployee, employer: rules.annuityLegacyEmployer, scheme: "legacy" };
+    return {
+      employee: rules.annuityLegacyEmployee,
+      employer: rules.annuityLegacyEmployer,
+      scheme: "legacy",
+    };
   }
   let step: SaAnnuityStep | undefined;
   for (const s of rules.annuityNewSchemeSteps) if (s.from <= periodEnd) step = s;

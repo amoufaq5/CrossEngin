@@ -1,10 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { z } from "zod";
-import {
-  AccessReviewCampaignSchema,
-  PrincipalUnderReviewSchema,
-} from "@crossengin/access-reviews";
+import { AccessReviewCampaignSchema, PrincipalUnderReviewSchema } from "@crossengin/access-reviews";
 import { LiveGrantSchema, isDueToStart } from "@crossengin/access-reviews-runtime";
 import {
   buildPersistentAccessReviewRuntime,

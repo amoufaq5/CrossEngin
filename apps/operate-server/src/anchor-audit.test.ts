@@ -14,7 +14,12 @@ import {
 } from "@crossengin/forensics-pg";
 import { generateEd25519Keypair, signEd25519 } from "@crossengin/crypto";
 import { signCheckpoint, trustedChainKeys } from "@crossengin/forensics";
-import { unreadableDetail, type PgConnection, type RowRead, type UnreadableRow } from "@crossengin/kernel-pg";
+import {
+  unreadableDetail,
+  type PgConnection,
+  type RowRead,
+  type UnreadableRow,
+} from "@crossengin/kernel-pg";
 
 import {
   ANCHOR_DISAGREEMENT_KINDS,
@@ -53,7 +58,10 @@ function hashOf(sequenceNumber: number): string {
  * several fixtures below are deliberately a chain with its tail cut off, which is exactly what a
  * truncation leaves behind and what the witness rule exists to answer about.
  */
-function entry(sequenceNumber: number, entryHash: string = hashOf(sequenceNumber)): ChainedLogEntry {
+function entry(
+  sequenceNumber: number,
+  entryHash: string = hashOf(sequenceNumber),
+): ChainedLogEntry {
   return ChainedLogEntrySchema.parse({
     sequenceNumber,
     kind: "audit_event",
@@ -431,20 +439,18 @@ describe("witnessSequence", () => {
     // satisfy the type) *and* was a second derivation of this figure without the exclusion. ADR-0375
     // dropped it, so the property is stated over the fold's own answer: two higher anchors
     // contradicted, one lower anchor sound, and the witness is the sound one.
-    const report = await audit(
-      TENANT_A,
-      chainTo(4),
-      [
-        page([checkpoint(1), checkpoint(3, hashOf(4))], [refusedRow(0)]),
-        page([checkpoint(4, FOREIGN_HASH)]),
-      ],
-    );
+    const report = await audit(TENANT_A, chainTo(4), [
+      page([checkpoint(1), checkpoint(3, hashOf(4))], [refusedRow(0)]),
+      page([checkpoint(4, FOREIGN_HASH)]),
+    ]);
     expect(report.witnessSequence).toBe(1);
     expect(report.disagreeing?.map((d) => d.sequenceNumber)).toEqual([3, 4]);
   });
 
   it("is the highest readable anchor when no chain was supplied, since nothing contradicts it", async () => {
-    const report = await audit(TENANT_A, null, [page([checkpoint(1), checkpoint(4, FOREIGN_HASH)])]);
+    const report = await audit(TENANT_A, null, [
+      page([checkpoint(1), checkpoint(4, FOREIGN_HASH)]),
+    ]);
     expect(report.disagreeing).toBeNull();
     expect(report.witnessSequence).toBe(4);
   });
@@ -456,7 +462,11 @@ describe("the refusal cap", () => {
   async function manyRefused(): Promise<AnchorAuditReport> {
     // Spread across pages, because the cap is a property of the fold and not of one page.
     const rows = Array.from({ length: TOTAL }, (_, n) => refusedRow(n));
-    const pages = [page([], rows.slice(0, 20)), page([], rows.slice(20, 45)), page([], rows.slice(45))];
+    const pages = [
+      page([], rows.slice(0, 20)),
+      page([], rows.slice(20, 45)),
+      page([], rows.slice(45)),
+    ];
     return audit(TENANT_A, chainTo(2), pages);
   }
 
@@ -693,7 +703,9 @@ describe("formatAnchorAudit", () => {
       }),
     );
     expect(lines.join("\n")).toContain("DISAGREES WITH THE CHAIN: 2 anchor(s)");
-    expect(lines.some((l) => l.includes("anchor at 99: sequence_relocated") && l.includes("entry at 4"))).toBe(true);
+    expect(
+      lines.some((l) => l.includes("anchor at 99: sequence_relocated") && l.includes("entry at 4")),
+    ).toBe(true);
     // No `matchedAt`, so no clause about one: the mismatch says which hashes differ and nothing
     // about where the anchor belongs, because from here that is not decidable.
     expect(lines).toContain("    anchor at 2: root_hash_mismatch");
@@ -716,7 +728,10 @@ describe("formatAnchorAudit", () => {
 describe("auditAnchors reads the store through the scan and nothing else", () => {
   it("scans once, passing the scope and the caller's bounds straight through", async () => {
     const store = new ScriptedCheckpointStore({ pages: [page([checkpoint(1)])] });
-    const report = await auditAnchors(TENANT_A, store, chainTo(2), null, { ceiling: 7, pageSize: 3 });
+    const report = await auditAnchors(TENANT_A, store, chainTo(2), null, {
+      ceiling: 7,
+      pageSize: 3,
+    });
     expect(store.calls).toEqual([{ scope: TENANT_A, opts: { ceiling: 7, pageSize: 3 } }]);
     expect(report.scope).toBe(TENANT_A);
   });
@@ -865,7 +880,9 @@ describe("auditAnchors' signature axis (H-18)", () => {
     signCheckpoint(scope, checkpoint(n), signerFor(kp));
 
   it("does not ask when no trusted set is supplied, and says so", async () => {
-    const report = await audit(TENANT_A, chainTo(3), [page([checkpoint(1), await signed(2, forger)])]);
+    const report = await audit(TENANT_A, chainTo(3), [
+      page([checkpoint(1), await signed(2, forger)]),
+    ]);
     expect(report.signatures).toBeNull();
     expect(anchorAuditDisproves(report)).toBe(false);
     expect(formatAnchorAudit(report)[0]).toContain("signatures not asked (unpinned)");
@@ -956,5 +973,4 @@ describe("auditAnchors' signature axis (H-18)", () => {
     expect(report.signatures?.missigned).toHaveLength(MAX_REPORTED_ANCHOR_DISAGREEMENTS);
     expect(report.signatures?.missignedCount).toBe(MAX_REPORTED_ANCHOR_DISAGREEMENTS + 3);
   });
-
 });

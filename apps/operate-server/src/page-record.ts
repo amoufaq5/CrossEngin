@@ -186,7 +186,10 @@ export class PageRecorder {
    * the page does know — it is on the `IncidentRecord` it just declared — so it supplies it. The
    * resolver remains for a caller that has a directory and only an incident id.
    */
-  async record(report: PageDeliveryReport, suppliedTenantId?: string | null): Promise<PageRecordOutcome> {
+  async record(
+    report: PageDeliveryReport,
+    suppliedTenantId?: string | null,
+  ): Promise<PageRecordOutcome> {
     const audit = this.opts.audit;
     if (audit === undefined) {
       // Not an error: a deployment may have no audit emitter at all (no database, or no chain to
@@ -253,10 +256,7 @@ export class PageRecorder {
 }
 
 /** One line for the escalator's log, naming whether the page became evidence. */
-export function formatPageRecord(
-  report: PageDeliveryReport,
-  outcome: PageRecordOutcome,
-): string {
+export function formatPageRecord(report: PageDeliveryReport, outcome: PageRecordOutcome): string {
   const head = `${pageRecordOperation(report)} ${report.incidentId}`;
   if (outcome.audited) return `${head}: recorded`;
   return `${head}: NOT recorded (${outcome.reason ?? "unknown"})`;

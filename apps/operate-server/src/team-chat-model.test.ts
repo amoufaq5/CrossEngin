@@ -49,8 +49,9 @@ describe("mentions", () => {
   it("refuses a non-uuid and more than the limit", () => {
     expect(decideMentions(["nobody"]).kind).toBe("invalid");
     expect(decideMentions("x").kind).toBe("invalid");
-    const many = Array.from({ length: CHAT_MENTION_LIMIT + 1 }, (_, i) =>
-      `0190f3a2-0000-7000-8000-${i.toString(16).padStart(12, "0")}`,
+    const many = Array.from(
+      { length: CHAT_MENTION_LIMIT + 1 },
+      (_, i) => `0190f3a2-0000-7000-8000-${i.toString(16).padStart(12, "0")}`,
     );
     expect(decideMentions(many).kind).toBe("invalid");
   });
@@ -117,7 +118,9 @@ describe("mention notices", () => {
       detail: "Open the conversation to read the message.",
       href: `/chat?channel=${C}&message=${M}`,
     });
-    expect(chatNoticeContent(CHAT_MENTION_TEMPLATE, `direct:${C}:${M}`)?.title).toContain("direct message");
+    expect(chatNoticeContent(CHAT_MENTION_TEMPLATE, `direct:${C}:${M}`)?.title).toContain(
+      "direct message",
+    );
     expect(chatNoticeContent("automation.job_failed", `public:${C}:${M}`)).toBeNull();
     expect(chatNoticeContent(CHAT_MENTION_TEMPLATE, `public:${C}`)).toBeNull();
     expect(chatNoticeContent(CHAT_MENTION_TEMPLATE, `public:x:${M}`)).toBeNull();

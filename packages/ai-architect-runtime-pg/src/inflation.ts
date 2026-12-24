@@ -103,7 +103,11 @@ export function resolveStoredInflation(raw: unknown): ResolvedInflation {
     return { inflation: INITIAL_ESTIMATE_INFLATION, provenance: "no_history" };
   }
   const value =
-    typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() !== "" ? Number(raw) : NaN;
+    typeof raw === "number"
+      ? raw
+      : typeof raw === "string" && raw.trim() !== ""
+        ? Number(raw)
+        : NaN;
   if (!Number.isFinite(value) || value < INITIAL_ESTIMATE_INFLATION) {
     return {
       inflation: UNREADABLE_INFLATION_FALLBACK,

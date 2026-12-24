@@ -1,5 +1,9 @@
 import { LOCAL_ATTACHMENT_SUPPORT } from "@crossengin/ai-providers-local";
-import { NO_ATTACHMENT_SUPPORT, type CompletionChunk, type CompletionRequest } from "@crossengin/ai-providers";
+import {
+  NO_ATTACHMENT_SUPPORT,
+  type CompletionChunk,
+  type CompletionRequest,
+} from "@crossengin/ai-providers";
 import { describe, expect, it } from "vitest";
 
 import { buildAiAssist, type AiActionEvent } from "./ai-assist.js";
@@ -13,7 +17,8 @@ import {
 
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const PERSON = "22222222-2222-4222-8222-222222222222";
-const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const PDF = "JVBERi0xLjcKJeLj";
 
 function provider(answer: string, seen: CompletionRequest[]): DesignCompletionProvider {
@@ -56,11 +61,15 @@ function reader(opts: {
       events.push(e);
     },
   });
-  const read = (document: unknown) => r.readDocument({ tenantId: TENANT, principalUserId: PERSON, document });
+  const read = (document: unknown) =>
+    r.readDocument({ tenantId: TENANT, principalUserId: PERSON, document });
   return { seen, events, read };
 }
 
-function failure(result: Awaited<ReturnType<ReturnType<typeof reader>["read"]>>): { status: number; error: string } {
+function failure(result: Awaited<ReturnType<ReturnType<typeof reader>["read"]>>): {
+  status: number;
+  error: string;
+} {
   if (result.ok) throw new Error("expected a refusal");
   const out = result.output;
   if (out.kind !== "json") throw new Error("expected json");
@@ -73,7 +82,9 @@ describe("buildBillDocumentReader", () => {
     const h = reader({});
     const r = await h.read({ mediaType: "image/png", dataBase64: PNG });
     expect(r).toEqual({ ok: true, document: { total: "10.00" }, provider: "local/vision" });
-    expect(h.seen[0]?.messages[1]?.attachments).toEqual([{ mediaType: "image/png", dataBase64: PNG }]);
+    expect(h.seen[0]?.messages[1]?.attachments).toEqual([
+      { mediaType: "image/png", dataBase64: PNG },
+    ]);
     expect(h.seen[0]?.messages[0]?.content).toContain("Never compute");
     expect(h.events).toEqual([
       {
@@ -91,7 +102,9 @@ describe("buildBillDocumentReader", () => {
   });
 
   it("answers 503 ai_unavailable with no provider", async () => {
-    expect(failure(await reader({ noAssist: true }).read({ mediaType: "image/png", dataBase64: PNG }))).toEqual({
+    expect(
+      failure(await reader({ noAssist: true }).read({ mediaType: "image/png", dataBase64: PNG })),
+    ).toEqual({
       status: 503,
       error: "ai_unavailable",
     });
@@ -114,13 +127,24 @@ describe("buildBillDocumentReader", () => {
 
   it("refuses a malformed, oversized or unlisted document before calling the model", async () => {
     const h = reader({});
-    expect(failure(await h.read({ mediaType: "image/gif", dataBase64: PNG }))).toEqual({ status: 415, error: "document_type_unsupported" });
-    expect(failure(await h.read({ mediaType: "image/png", dataBase64: "A".repeat(5_000_000) }))).toEqual({
+    expect(failure(await h.read({ mediaType: "image/gif", dataBase64: PNG }))).toEqual({
+      status: 415,
+      error: "document_type_unsupported",
+    });
+    expect(
+      failure(await h.read({ mediaType: "image/png", dataBase64: "A".repeat(5_000_000) })),
+    ).toEqual({
       status: 413,
       error: "document_too_large",
     });
-    expect(failure(await h.read({ mediaType: "image/png", dataBase64: PDF }))).toEqual({ status: 400, error: "document_invalid" });
-    expect(failure(await h.read("not an object"))).toEqual({ status: 400, error: "document_invalid" });
+    expect(failure(await h.read({ mediaType: "image/png", dataBase64: PDF }))).toEqual({
+      status: 400,
+      error: "document_invalid",
+    });
+    expect(failure(await h.read("not an object"))).toEqual({
+      status: 400,
+      error: "document_invalid",
+    });
     expect(h.seen).toHaveLength(0);
   });
 
@@ -135,14 +159,25 @@ describe("buildBillDocumentReader", () => {
   });
 
   it("withholds the answer when the call cannot be recorded", async () => {
-    expect(failure(await reader({ recordFails: true }).read({ mediaType: "image/png", dataBase64: PNG }))).toEqual({
+    expect(
+      failure(
+        await reader({ recordFails: true }).read({ mediaType: "image/png", dataBase64: PNG }),
+      ),
+    ).toEqual({
       status: 503,
       error: "ai_action_unrecorded",
     });
   });
 
   it("answers 502 for an answer that is not JSON", async () => {
-    expect(failure(await reader({ answer: "I cannot read this." }).read({ mediaType: "image/png", dataBase64: PNG }))).toEqual({
+    expect(
+      failure(
+        await reader({ answer: "I cannot read this." }).read({
+          mediaType: "image/png",
+          dataBase64: PNG,
+        }),
+      ),
+    ).toEqual({
       status: 502,
       error: "extraction_unreadable",
     });
@@ -168,14 +203,29 @@ describe("formatDocumentExtraction", () => {
     });
 
   it("says where a document goes, either way", () => {
-    expect(formatDocumentExtraction({ assist: null, vendorAcknowledged: false, support: undefined }).line).toContain("503");
     expect(
-      formatDocumentExtraction({ assist: assistAt("self_hosted"), vendorAcknowledged: false, support: LOCAL_ATTACHMENT_SUPPORT }).line,
+      formatDocumentExtraction({ assist: null, vendorAcknowledged: false, support: undefined })
+        .line,
+    ).toContain("503");
+    expect(
+      formatDocumentExtraction({
+        assist: assistAt("self_hosted"),
+        vendorAcknowledged: false,
+        support: LOCAL_ATTACHMENT_SUPPORT,
+      }).line,
     ).toContain("image/png, image/jpeg");
-    expect(formatDocumentExtraction({ assist: assistAt("vendor"), vendorAcknowledged: false, support: LOCAL_ATTACHMENT_SUPPORT }).line).toContain(
-      `${DOCUMENT_EXTRACTION_VENDOR_FLAG} is not set`,
-    );
-    const sent = formatDocumentExtraction({ assist: assistAt("vendor"), vendorAcknowledged: true, support: NO_ATTACHMENT_SUPPORT });
+    expect(
+      formatDocumentExtraction({
+        assist: assistAt("vendor"),
+        vendorAcknowledged: false,
+        support: LOCAL_ATTACHMENT_SUPPORT,
+      }).line,
+    ).toContain(`${DOCUMENT_EXTRACTION_VENDOR_FLAG} is not set`);
+    const sent = formatDocumentExtraction({
+      assist: assistAt("vendor"),
+      vendorAcknowledged: true,
+      support: NO_ATTACHMENT_SUPPORT,
+    });
     expect(sent.level).toBe("warn");
     expect(sent.line).toContain("no document format");
   });
@@ -193,7 +243,11 @@ describe("the deployment's default vendor provider (ADR-0498)", () => {
       endpoint: build.endpoint,
       tenantPseudonymFor: null,
     });
-    const r = buildBillDocumentReader({ assist, vendorAcknowledged: true, record: async () => undefined });
+    const r = buildBillDocumentReader({
+      assist,
+      vendorAcknowledged: true,
+      record: async () => undefined,
+    });
     const out = await r.readDocument({
       tenantId: TENANT,
       principalUserId: PERSON,

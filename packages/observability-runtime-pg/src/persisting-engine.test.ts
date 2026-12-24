@@ -52,10 +52,12 @@ function mockConnection(
       }
       return affected;
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-      PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) => fn()) as
-      PgConnection["withAdvisoryLock"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
+    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) =>
+      fn(),
+    ) as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return conn;
@@ -70,7 +72,10 @@ const slo = {
 const policy = {
   id: "default",
   routes: [
-    { severity: "P1" as const, channels: [{ kind: "pagerduty_phone" as const, serviceKey: "svc" }] },
+    {
+      severity: "P1" as const,
+      channels: [{ kind: "pagerduty_phone" as const, serviceKey: "svc" }],
+    },
   ],
 };
 
@@ -397,8 +402,8 @@ describe("buildPersistentSloEnforcementEngine — a write that fails never costs
         }
         return inner.query(sql, params);
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-        PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
     };
     return conn;
   }
@@ -427,10 +432,7 @@ describe("buildPersistentSloEnforcementEngine — a write that fails never costs
   it("keeps the page and writes an action naming the flag and no switch when the switch insert fails", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const phases: string[] = [];
-    const persistent = buildWith(
-      refusingConnection(capture, "feature_flag_kill_switches"),
-      phases,
-    );
+    const persistent = buildWith(refusingConnection(capture, "feature_flag_kill_switches"), phases);
     burst(persistent, 25, BASE.getTime());
     const decision = (await persistent.evaluate(BASE))[0];
     if (decision?.kind !== "breach_opened") throw new Error("expected breach");
@@ -444,10 +446,7 @@ describe("buildPersistentSloEnforcementEngine — a write that fails never costs
 
   it("names no unstored switch on the recovery either", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const persistent = buildWith(
-      refusingConnection(capture, "feature_flag_kill_switches"),
-      [],
-    );
+    const persistent = buildWith(refusingConnection(capture, "feature_flag_kill_switches"), []);
     burst(persistent, 25, BASE.getTime());
     await persistent.evaluate(BASE);
     const recovered = (await persistent.evaluate(new Date(BASE.getTime() + 2 * 3_600_000)))[0];
@@ -470,7 +469,10 @@ describe("buildPersistentSloEnforcementEngine — a write that fails never costs
   it("keeps the page when the evaluation snapshot cannot be written", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const phases: string[] = [];
-    const persistent = buildWith(refusingConnection(capture, "INSERT INTO meta.slo_evaluations"), phases);
+    const persistent = buildWith(
+      refusingConnection(capture, "INSERT INTO meta.slo_evaluations"),
+      phases,
+    );
     burst(persistent, 25, BASE.getTime());
     const decision = (await persistent.evaluate(BASE))[0];
     if (decision?.kind !== "breach_opened") throw new Error("expected breach");
@@ -525,7 +527,9 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
     burst(persistent, 25, BASE.getTime());
     const decisions = await persistent.evaluate(BASE);
     expect(decisions[0]?.pageDelivery).toEqual({ deliveredChannels: 1 });
-    const actionInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.slo_enforcement_actions"));
+    const actionInsert = capture.find((c) =>
+      c.sql.includes("INSERT INTO meta.slo_enforcement_actions"),
+    );
     expect(bound(actionInsert, "paged")).toBe(true);
     expect(bound(actionInsert, "page_channel_count")).toBe(1);
     // The delivery ran before the action row existed.
@@ -538,7 +542,9 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
     const { persistent } = withDeliverer(capture, async () => ({ deliveredChannels: 0 }));
     burst(persistent, 25, BASE.getTime());
     await persistent.evaluate(BASE);
-    const actionInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.slo_enforcement_actions"));
+    const actionInsert = capture.find((c) =>
+      c.sql.includes("INSERT INTO meta.slo_enforcement_actions"),
+    );
     expect(bound(actionInsert, "paged")).toBe(false);
     expect(bound(actionInsert, "page_channel_count")).toBe(0);
   });
@@ -558,7 +564,9 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
     expect(decisions[0]?.kind).toBe("breach_opened");
     expect(decisions[0]?.pageDelivery).toEqual({ deliveredChannels: 0 });
     expect(phases).toEqual(["deliver_pages"]);
-    const actionInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.slo_enforcement_actions"));
+    const actionInsert = capture.find((c) =>
+      c.sql.includes("INSERT INTO meta.slo_enforcement_actions"),
+    );
     expect(bound(actionInsert, "paged")).toBe(false);
   });
 
@@ -568,7 +576,9 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
     burst(persistent, 25, BASE.getTime());
     const decisions = await persistent.evaluate(BASE);
     expect(decisions[0]?.pageDelivery).toBeNull();
-    const actionInsert = capture.find((c) => c.sql.includes("INSERT INTO meta.slo_enforcement_actions"));
+    const actionInsert = capture.find((c) =>
+      c.sql.includes("INSERT INTO meta.slo_enforcement_actions"),
+    );
     expect(bound(actionInsert, "paged")).toBe(false);
   });
 
@@ -597,7 +607,12 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
       alertPolicy: policy,
       systemActorUserId: SYSTEM_ACTOR,
       registrations: [
-        { slo, category: "availability", tenantId: TENANT, rollback: { flagId: "ff_checkout01", safeValueJson: "false" } },
+        {
+          slo,
+          category: "availability",
+          tenantId: TENANT,
+          rollback: { flagId: "ff_checkout01", safeValueJson: "false" },
+        },
       ],
       clock,
     });
@@ -608,7 +623,11 @@ describe("buildPersistentSloEnforcementEngine — pages delivered before the row
     // The fake answers the load with no row, so the default releaser asked and found nothing active.
     expect(recovered).toMatchObject({ kind: "recovered", killSwitchRelease: "not_active" });
     expect(
-      capture.some((c) => c.sql.includes("feature_flag_kill_switches") && c.sql.includes("WHERE kill_switch_id = $1")),
+      capture.some(
+        (c) =>
+          c.sql.includes("feature_flag_kill_switches") &&
+          c.sql.includes("WHERE kill_switch_id = $1"),
+      ),
     ).toBe(true);
   });
 });
@@ -629,7 +648,8 @@ describe("buildPersistentSloEnforcementEngine — construction (ADR-0483)", () =
 
 describe("incidentRegrader (ADR-0486)", () => {
   it("writes under the revision it just read, since an automated writer holds none of its own", async () => {
-    const { INCIDENT_COLUMN_NAMES, incidentRowValues } = await import("@crossengin/incident-response-runtime-pg");
+    const { INCIDENT_COLUMN_NAMES, incidentRowValues } =
+      await import("@crossengin/incident-response-runtime-pg");
     const { IncidentRecordSchema } = await import("@crossengin/incident-response");
     const { incidentRegrader } = await import("./persisting-engine.js");
     const record = IncidentRecordSchema.parse({
@@ -640,7 +660,14 @@ describe("incidentRegrader (ADR-0486)", () => {
       status: "declared",
       declaredAt: BASE.toISOString(),
       declaredBy: SYSTEM_ACTOR,
-      timeline: [{ occurredAt: BASE.toISOString(), actorUserId: SYSTEM_ACTOR, kind: "declared", message: "x" }],
+      timeline: [
+        {
+          occurredAt: BASE.toISOString(),
+          actorUserId: SYSTEM_ACTOR,
+          kind: "declared",
+          message: "x",
+        },
+      ],
     });
     const values = incidentRowValues(record, 5, BASE.toISOString());
     const row: Record<string, unknown> = {};

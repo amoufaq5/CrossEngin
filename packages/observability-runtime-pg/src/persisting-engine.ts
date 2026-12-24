@@ -47,8 +47,7 @@ export type EnforcementPageDeliverer = (
  */
 export type PersistedDecision<D> = D & { readonly pageDelivery: PageDeliveryTally | null };
 
-export interface PersistentSloEnforcementEngineOptions
-  extends SloEnforcementEngineOptions {
+export interface PersistentSloEnforcementEngineOptions extends SloEnforcementEngineOptions {
   readonly resolveTenantId?: (surface: string) => string | null;
   readonly deliverPages?: EnforcementPageDeliverer;
 }
@@ -123,9 +122,7 @@ export function buildPersistentSloEnforcementEngine(
       const pageDelivery = await deliverReported(decision, options.deliverPages, onError);
       out.push({ ...decision, pageDelivery });
       const killSwitchTenant =
-        decision.kind === "breach_opened"
-          ? decision.plan.killSwitch?.tenantId ?? null
-          : null;
+        decision.kind === "breach_opened" ? (decision.plan.killSwitch?.tenantId ?? null) : null;
       const tenantId = tenantFor(decision.surface, killSwitchTenant);
 
       // The engine stored any kill switch this decision names before returning it, so the action

@@ -29,7 +29,8 @@ function provider(
       opts.seen?.push(req);
       let n = 0;
       for (const c of chunks) {
-        if (opts.throwAfter !== undefined && n >= opts.throwAfter) throw new Error("https://internal.example/boom");
+        if (opts.throwAfter !== undefined && n >= opts.throwAfter)
+          throw new Error("https://internal.example/boom");
         n += 1;
         yield c;
       }
@@ -90,7 +91,8 @@ describe("the feature vocabulary", () => {
   });
 
   it("maps every refusal to a status", () => {
-    for (const r of AI_ASSIST_REFUSALS) expect(AI_ASSIST_REFUSAL_STATUS[r]).toBeGreaterThanOrEqual(400);
+    for (const r of AI_ASSIST_REFUSALS)
+      expect(AI_ASSIST_REFUSAL_STATUS[r]).toBeGreaterThanOrEqual(400);
   });
 });
 
@@ -114,7 +116,9 @@ describe("parseAiFeatureCeilings", () => {
   });
 
   it("refuses a repeated feature rather than letting argv order decide", () => {
-    expect(() => parseAiFeatureCeilings(["record_query=1", "record_query=2"])).toThrow("given twice");
+    expect(() => parseAiFeatureCeilings(["record_query=1", "record_query=2"])).toThrow(
+      "given twice",
+    );
   });
 });
 
@@ -138,7 +142,9 @@ describe("buildAiAssist", () => {
 
   it("refuses before any call when the provider publishes no price", async () => {
     const seen: CompletionRequest[] = [];
-    const result = await assist({ provider: provider([text("{}")], { priced: false, seen }) }).complete(REQ);
+    const result = await assist({
+      provider: provider([text("{}")], { priced: false, seen }),
+    }).complete(REQ);
     expect(result).toMatchObject({ ok: false, refusal: "provider_unpriced" });
     expect(seen).toHaveLength(0);
   });
@@ -168,9 +174,16 @@ describe("buildAiAssist", () => {
     const b = budget();
     const result = await assist({
       budget: b,
-      providerAdmission: async () => ({ allowed: false, refusal: { decision: "forbidden", detail: "no" } }),
+      providerAdmission: async () => ({
+        allowed: false,
+        refusal: { decision: "forbidden", detail: "no" },
+      }),
     }).complete(REQ);
-    expect(result).toMatchObject({ ok: false, refusal: "residency_refused", residency: { decision: "forbidden" } });
+    expect(result).toMatchObject({
+      ok: false,
+      refusal: "residency_refused",
+      residency: { decision: "forbidden" },
+    });
     expect(b.reserved).toHaveLength(0);
   });
 
@@ -180,7 +193,11 @@ describe("buildAiAssist", () => {
         throw new Error("down");
       },
     }).complete(REQ);
-    expect(result).toMatchObject({ ok: false, refusal: "residency_refused", residency: { decision: "unresolved" } });
+    expect(result).toMatchObject({
+      ok: false,
+      refusal: "residency_refused",
+      residency: { decision: "unresolved" },
+    });
     if (!result.ok) expect(aiAssistRefusalOutput(result)).toMatchObject({ status: 503 });
   });
 
@@ -195,7 +212,9 @@ describe("buildAiAssist", () => {
   });
 
   it("reports a provider failure without the provider's message", async () => {
-    const result = await assist({ provider: provider([text("a"), text("b")], { throwAfter: 1 }) }).complete(REQ);
+    const result = await assist({
+      provider: provider([text("a"), text("b")], { throwAfter: 1 }),
+    }).complete(REQ);
     expect(result).toMatchObject({ ok: false, refusal: "provider_error" });
     if (!result.ok) expect(result.detail).not.toContain("internal.example");
   });
@@ -216,8 +235,17 @@ describe("buildAiAssist", () => {
 describe("aiAssistRefusalOutput and formatAiAssist", () => {
   it("answers a non-residency refusal at its mapped status with error and detail", () => {
     expect(
-      aiAssistRefusalOutput({ ok: false, refusal: "monthly_budget_exhausted", detail: "d", usage: null }),
-    ).toEqual({ kind: "json", status: 402, body: { error: "monthly_budget_exhausted", detail: "d" } });
+      aiAssistRefusalOutput({
+        ok: false,
+        refusal: "monthly_budget_exhausted",
+        detail: "d",
+        usage: null,
+      }),
+    ).toEqual({
+      kind: "json",
+      status: 402,
+      body: { error: "monthly_budget_exhausted", detail: "d" },
+    });
   });
 
   it("says whether classified values may be sent and lists every ceiling", () => {
@@ -256,7 +284,8 @@ describe("buildAiActionRecorder", () => {
 });
 
 describe("attachments (ADR-0498)", () => {
-  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   const PDF = "JVBERi0xLjcKJeLj";
   const SUPPORT = {
     "image/png": { accepted: true as const, inputTokenBound: 5_000, basis: "test" },
@@ -265,8 +294,15 @@ describe("attachments (ADR-0498)", () => {
   };
   const EXTRACT = { ...REQ, feature: "document_extraction" as const };
 
-  function withSupport(seen: CompletionRequest[], over: Partial<DesignCompletionProvider> = {}): DesignCompletionProvider {
-    return { ...provider([text("{}"), usageFinal(0.001)], { seen }), attachmentSupport: SUPPORT, ...over };
+  function withSupport(
+    seen: CompletionRequest[],
+    over: Partial<DesignCompletionProvider> = {},
+  ): DesignCompletionProvider {
+    return {
+      ...provider([text("{}"), usageFinal(0.001)], { seen }),
+      attachmentSupport: SUPPORT,
+      ...over,
+    };
   }
 
   it("sends an accepted attachment on the user message", async () => {
@@ -276,7 +312,9 @@ describe("attachments (ADR-0498)", () => {
       attachments: [{ mediaType: "image/png", dataBase64: PNG }],
     });
     expect(r.ok).toBe(true);
-    expect(seen[0]?.messages[1]?.attachments).toEqual([{ mediaType: "image/png", dataBase64: PNG }]);
+    expect(seen[0]?.messages[1]?.attachments).toEqual([
+      { mediaType: "image/png", dataBase64: PNG },
+    ]);
     expect(seen[0]?.messages[0]?.attachments).toBeUndefined();
   });
 
@@ -330,10 +368,16 @@ describe("attachments (ADR-0498)", () => {
 
     const windowed = {
       ...SUPPORT,
-      "application/pdf": { accepted: true as const, inputTokenBound: "context_window" as const, basis: "test" },
+      "application/pdf": {
+        accepted: true as const,
+        inputTokenBound: "context_window" as const,
+        basis: "test",
+      },
     };
     const seen: CompletionRequest[] = [];
-    const noWindow = await assist({ provider: withSupport(seen, { attachmentSupport: windowed }) }).complete({
+    const noWindow = await assist({
+      provider: withSupport(seen, { attachmentSupport: windowed }),
+    }).complete({
       ...EXTRACT,
       attachments: [{ mediaType: "application/pdf", dataBase64: PDF }],
     });

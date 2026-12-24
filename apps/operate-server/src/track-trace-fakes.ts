@@ -55,31 +55,48 @@ export async function startFakeAuthority(opts: FakeAuthorityOptions): Promise<Fa
       requests.push({ method: req.method ?? "", path: req.url ?? "", headers, body });
       counter += 1;
       if (state.mode === "unavailable") {
-        res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ message: "service unavailable" }));
+        res
+          .writeHead(503, { "content-type": "application/json" })
+          .end(JSON.stringify({ message: "service unavailable" }));
         return;
       }
       if (opts.authority === "eda") {
         if (headers["authorization"] !== `Bearer ${opts.secret}`) {
-          res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ message: "unauthorised" }));
+          res
+            .writeHead(401, { "content-type": "application/json" })
+            .end(JSON.stringify({ message: "unauthorised" }));
           return;
         }
         if (state.mode === "reject" || !body.includes("urn:epcglobal:epcis:xsd:1")) {
           res.writeHead(400, { "content-type": "application/json" }).end(
-            JSON.stringify({ errors: [{ code: "EPCIS-VAL-001", message: "readPoint must equal the shipment destination GLN" }] }),
+            JSON.stringify({
+              errors: [
+                {
+                  code: "EPCIS-VAL-001",
+                  message: "readPoint must equal the shipment destination GLN",
+                },
+              ],
+            }),
           );
           return;
         }
-        res.writeHead(202, { "content-type": "application/json" }).end(JSON.stringify({ messageId: `eda-msg-${String(counter)}`, status: "RECEIVED" }));
+        res
+          .writeHead(202, { "content-type": "application/json" })
+          .end(JSON.stringify({ messageId: `eda-msg-${String(counter)}`, status: "RECEIVED" }));
         return;
       }
       if (opts.authority === "tatmeen") {
         if (headers["x-api-key"] !== opts.secret) {
-          res.writeHead(401, { "content-type": "application/json" }).end(JSON.stringify({ message: "invalid API key" }));
+          res
+            .writeHead(401, { "content-type": "application/json" })
+            .end(JSON.stringify({ message: "invalid API key" }));
           return;
         }
         if (state.mode === "reject" || !body.includes("EPCISDocument")) {
           res.writeHead(422, { "content-type": "application/json" }).end(
-            JSON.stringify({ errors: [{ code: "TTM-422", message: "unknown SGTIN for the declared GTIN" }] }),
+            JSON.stringify({
+              errors: [{ code: "TTM-422", message: "unknown SGTIN for the declared GTIN" }],
+            }),
           );
           return;
         }

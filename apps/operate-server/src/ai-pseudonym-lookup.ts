@@ -163,9 +163,12 @@ export function matchAiTenantPseudonym(
   return tenants.filter((t) => pseudonymFor(t.id) === pseudonym);
 }
 
-export type AiPseudonymLookupConnect = (env: Readonly<Record<string, string | undefined>>) => PgConnection;
+export type AiPseudonymLookupConnect = (
+  env: Readonly<Record<string, string | undefined>>,
+) => PgConnection;
 
-const defaultConnect: AiPseudonymLookupConnect = (env) => createNodePgConnection(parsePgEnvConfig(env));
+const defaultConnect: AiPseudonymLookupConnect = (env) =>
+  createNodePgConnection(parsePgEnvConfig(env));
 
 export async function runAiPseudonymLookup(
   options: AiPseudonymLookupOptions,

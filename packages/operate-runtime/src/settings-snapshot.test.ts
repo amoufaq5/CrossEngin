@@ -39,7 +39,9 @@ describe("transactionSettingsScope", () => {
   it("takes a prefetched value instead of reading again", async () => {
     const inner = countingStore({});
     const scope = transactionSettingsScope(inner);
-    const got = await scope.run("t1", () => scope.store.get("t1"), { defaults: { currency: "EUR" } });
+    const got = await scope.run("t1", () => scope.store.get("t1"), {
+      defaults: { currency: "EUR" },
+    });
     expect(got.defaults?.currency).toBe("EUR");
     expect(inner.reads).toEqual([]);
   });
@@ -54,7 +56,10 @@ describe("transactionSettingsScope", () => {
   });
 
   it("keeps two concurrent scopes apart", async () => {
-    const inner = countingStore({ t1: { defaults: { currency: "USD" } }, t2: { defaults: { currency: "GBP" } } });
+    const inner = countingStore({
+      t1: { defaults: { currency: "USD" } },
+      t2: { defaults: { currency: "GBP" } },
+    });
     const scope = transactionSettingsScope(inner);
     const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1));
     const [a, b] = await Promise.all([

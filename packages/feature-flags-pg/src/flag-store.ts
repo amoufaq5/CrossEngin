@@ -116,10 +116,7 @@ export function flagPlaceholders(): string {
 /** `col = $n` for every column except the first, which is the key an UPDATE matches on. */
 export function flagUpdateAssignments(): string {
   return FEATURE_FLAG_COLUMN_NAMES.slice(1)
-    .map(
-      (col, i) =>
-        `${col} = $${i + 2}${FEATURE_FLAG_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`,
-    )
+    .map((col, i) => `${col} = $${i + 2}${FEATURE_FLAG_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`)
     .join(", ");
 }
 
@@ -228,8 +225,7 @@ export function rowToFeatureFlag(row: Record<string, unknown>): FlagDefinition {
  * `isFlagActive` in SQL. The expiry comparison uses the database clock deliberately: a process
  * whose clock has drifted would otherwise serve a lapsed flag as live.
  */
-const ACTIVE_PREDICATE =
-  "status = 'active' AND (expires_at IS NULL OR expires_at > now())";
+const ACTIVE_PREDICATE = "status = 'active' AND (expires_at IS NULL OR expires_at > now())";
 
 /**
  * The statuses a flag may legally be in to reach `to`, read off `FLAG_STATUS_TRANSITIONS` rather
@@ -277,7 +273,9 @@ export class FlagRowUnreadableError extends Error {
     readonly identity: string | null,
     readonly detail: string,
   ) {
-    super(`feature flag row ${identity ?? "<unidentified>"} does not satisfy its contract: ${detail}`);
+    super(
+      `feature flag row ${identity ?? "<unidentified>"} does not satisfy its contract: ${detail}`,
+    );
     this.name = "FlagRowUnreadableError";
   }
 }
@@ -396,10 +394,7 @@ export class PostgresFeatureFlagStore {
     await this.guardedWrite(flag, expectedUpdatedAt, ` AND status IN (${statuses})`);
   }
 
-  async load(
-    flagId: string,
-    tenantId: string | null = null,
-  ): Promise<FlagDefinition | null> {
+  async load(flagId: string, tenantId: string | null = null): Promise<FlagDefinition | null> {
     const scope = scopeFilterWithPlatform(tenantId, 2);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -429,10 +424,7 @@ export class PostgresFeatureFlagStore {
    * null)` answered a platform lookup with a tenant's flag — the uniqueness is exactly what makes
    * that single wrong row look like a correct answer.
    */
-  async loadByKey(
-    key: string,
-    tenantId: string | null = null,
-  ): Promise<FlagDefinition | null> {
+  async loadByKey(key: string, tenantId: string | null = null): Promise<FlagDefinition | null> {
     const scope = scopeFilterWithPlatform(tenantId, 2);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -586,10 +578,7 @@ export class PostgresFeatureFlagStore {
   }
 
   /** A read's scope: a tenant context, or nothing — `PostgresKillSwitchStore.scoped`'s reasoning. */
-  private scoped<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  private scoped<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       if (tenantId !== null) await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);

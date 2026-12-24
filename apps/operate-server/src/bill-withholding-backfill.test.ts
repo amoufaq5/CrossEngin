@@ -48,8 +48,18 @@ function line(overrides: Partial<EntityRecord> & { id: string }): EntityRecord {
 /** The lines bill recognition writes for a bill of 100 with 10 withheld, plus the expense debit. */
 function recognitionLines(): EntityRecord[] {
   return [
-    line({ id: "jl_exp", ledger_account_id: "acc_expense", description: "Bill — expense", debit: 100 }),
-    line({ id: "jl_ap", ledger_account_id: "acc_ap", description: BILL_CONTROL_DESCRIPTION, credit: 90 }),
+    line({
+      id: "jl_exp",
+      ledger_account_id: "acc_expense",
+      description: "Bill — expense",
+      debit: 100,
+    }),
+    line({
+      id: "jl_ap",
+      ledger_account_id: "acc_ap",
+      description: BILL_CONTROL_DESCRIPTION,
+      credit: 90,
+    }),
     line({ id: "jl_wht", ledger_account_id: "acc_wht", description: WHT, credit: 10 }),
   ];
 }
@@ -83,7 +93,12 @@ async function seeded(store: InMemoryEntityStore, seed: Seed = {}): Promise<void
   let n = 0;
   for (const amount of seed.payments ?? []) {
     n += 1;
-    await store.create(TENANT, "Payment", { id: `pay_${n}`, bill_id: "bill_1", amount, state: "completed" });
+    await store.create(TENANT, "Payment", {
+      id: `pay_${n}`,
+      bill_id: "bill_1",
+      amount,
+      state: "completed",
+    });
   }
 }
 
@@ -100,7 +115,10 @@ class RefusingAuditor implements EntityWriteAuditor {
   }
 }
 
-function input(store: EntityStore & Pick<InMemoryEntityStore, "withTransaction">, overrides: Partial<TenantBackfillInput> = {}): TenantBackfillInput {
+function input(
+  store: EntityStore & Pick<InMemoryEntityStore, "withTransaction">,
+  overrides: Partial<TenantBackfillInput> = {},
+): TenantBackfillInput {
   let n = 0;
   return {
     store,
@@ -119,7 +137,10 @@ function input(store: EntityStore & Pick<InMemoryEntityStore, "withTransaction">
   };
 }
 
-async function onlyOutcome(store: InMemoryEntityStore, overrides: Partial<TenantBackfillInput> = {}): Promise<BillBackfillOutcome> {
+async function onlyOutcome(
+  store: InMemoryEntityStore,
+  overrides: Partial<TenantBackfillInput> = {},
+): Promise<BillBackfillOutcome> {
   const report = await backfillTenantBills(input(store, overrides));
   expect(report.refusal).toBeNull();
   expect(report.bills).toHaveLength(1);
@@ -132,7 +153,11 @@ function refusalOf(outcome: BillBackfillOutcome): string | null {
 
 describe("deriveBillWithholding", () => {
   it("derives total less the control line, confirmed by the withholding lines", () => {
-    const d = deriveBillWithholding({ total: "100.00", currency: "USD", lines: recognitionLines() });
+    const d = deriveBillWithholding({
+      total: "100.00",
+      currency: "USD",
+      lines: recognitionLines(),
+    });
     expect(d).toEqual({
       kind: "derived",
       withholdingUnits: 10000n,
@@ -164,8 +189,22 @@ describe("deriveBillWithholding", () => {
 
   it("reads the document-currency columns and never the functional ones", () => {
     const lines = [
-      line({ id: "jl_ap", currency: "EUR", description: BILL_CONTROL_DESCRIPTION, credit: 90, fx_rate: "1.1", functional_credit: 99 }),
-      line({ id: "jl_wht", currency: "EUR", description: WHT, credit: 10, fx_rate: "1.1", functional_credit: 11 }),
+      line({
+        id: "jl_ap",
+        currency: "EUR",
+        description: BILL_CONTROL_DESCRIPTION,
+        credit: 90,
+        fx_rate: "1.1",
+        functional_credit: 99,
+      }),
+      line({
+        id: "jl_wht",
+        currency: "EUR",
+        description: WHT,
+        credit: 10,
+        fx_rate: "1.1",
+        functional_credit: 11,
+      }),
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "EUR", lines })).toMatchObject({
       kind: "derived",
@@ -197,7 +236,11 @@ describe("deriveBillWithholding", () => {
     const lines = [
       ...recognitionLines(),
       line({ id: "jl_rc_in", description: "Bill — input tax (VAT RC (reverse charge))", debit: 5 }),
-      line({ id: "jl_rc_out", description: "Self-assessed tax payable (VAT RC (reverse charge))", credit: 5 }),
+      line({
+        id: "jl_rc_out",
+        description: "Self-assessed tax payable (VAT RC (reverse charge))",
+        credit: 5,
+      }),
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "USD", lines })).toEqual({
       kind: "derived",
@@ -212,8 +255,16 @@ describe("deriveBillWithholding", () => {
     const lines = [
       line({ id: "jl_exp", description: "Bill — expense", debit: 100 }),
       line({ id: "jl_ap", description: BILL_CONTROL_DESCRIPTION, credit: 90 }),
-      line({ id: "jl_wht_a", description: `${WITHHOLDING_LINE_DESCRIPTION_PREFIX}WHT 6%)`, credit: 6 }),
-      line({ id: "jl_wht_b", description: `${WITHHOLDING_LINE_DESCRIPTION_PREFIX}WHT 4%)`, credit: 4 }),
+      line({
+        id: "jl_wht_a",
+        description: `${WITHHOLDING_LINE_DESCRIPTION_PREFIX}WHT 6%)`,
+        credit: 6,
+      }),
+      line({
+        id: "jl_wht_b",
+        description: `${WITHHOLDING_LINE_DESCRIPTION_PREFIX}WHT 4%)`,
+        credit: 4,
+      }),
     ];
     expect(deriveBillWithholding({ total: "100.00", currency: "USD", lines })).toEqual({
       kind: "derived",
@@ -262,7 +313,9 @@ describe("billWithholdingStampedFor", () => {
     const stripped: Manifest = {
       ...core,
       entities: (core.entities ?? []).map((e) =>
-        e.name === "Bill" ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") } : e,
+        e.name === "Bill"
+          ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") }
+          : e,
       ),
     };
     expect(billWithholdingStampedFor(stripped)).toBe(false);
@@ -341,7 +394,9 @@ describe("backfillTenantBills", () => {
 
   it("leaves a degraded split alone, since there is nothing withheld to record", async () => {
     const store = new InMemoryEntityStore();
-    await seeded(store, { lines: [line({ id: "jl_ap", description: BILL_CONTROL_DESCRIPTION, credit: 100 })] });
+    await seeded(store, {
+      lines: [line({ id: "jl_ap", description: BILL_CONTROL_DESCRIPTION, credit: 100 })],
+    });
     expect((await onlyOutcome(store)).kind).toBe("nothing_withheld");
     expect((await store.get(TENANT, "Bill", "bill_1"))?.["withholding_total"]).toBeUndefined();
   });
@@ -356,7 +411,10 @@ describe("backfillTenantBills", () => {
     const over = new InMemoryEntityStore();
     await seeded(over, { payments: [100] });
     const outcome = await onlyOutcome(over);
-    expect(outcome).toMatchObject({ kind: "stamped", coverage: { kind: "overpaid", overpaidBy: "10.00" } });
+    expect(outcome).toMatchObject({
+      kind: "stamped",
+      coverage: { kind: "overpaid", overpaidBy: "10.00" },
+    });
   });
 
   it("reads nothing applied when the manifest declares no payment entity", async () => {
@@ -387,7 +445,11 @@ describe("backfillTenantBills", () => {
       }
     })();
     await seeded(store);
-    expect(await onlyOutcome(store)).toMatchObject({ kind: "stamped", written: true, coverage: { kind: "unread" } });
+    expect(await onlyOutcome(store)).toMatchObject({
+      kind: "stamped",
+      written: true,
+      coverage: { kind: "unread" },
+    });
   });
 
   it("leaves a zero-total bill alone: recognition posted no entry for it, and nothing is owed", async () => {
@@ -409,7 +471,10 @@ describe("backfillTenantBills", () => {
       entryId: null,
     });
     expect((await store.get(TENANT, "Bill", "bill_1"))?.["withholding_total"]).toBe(0);
-    expect(auditor.events[0]).toMatchObject({ before: { withholding_total: "5.00" }, after: { withholding_total: "0.00" } });
+    expect(auditor.events[0]).toMatchObject({
+      before: { withholding_total: "5.00" },
+      after: { withholding_total: "0.00" },
+    });
   });
 
   it("replaces a stored figure the entry does not support with the ledger's, recording what it replaced", async () => {
@@ -426,7 +491,10 @@ describe("backfillTenantBills", () => {
     });
     expect((await store.get(TENANT, "Bill", "bill_1"))?.["withholding_total"]).toBe(10);
     expect(auditor.events).toHaveLength(1);
-    expect(auditor.events[0]).toMatchObject({ before: { withholding_total: "100.00" }, after: { withholding_total: "10.00" } });
+    expect(auditor.events[0]).toMatchObject({
+      before: { withholding_total: "100.00" },
+      after: { withholding_total: "10.00" },
+    });
   });
 
   it("replaces a stored figure on a bill whose entry withheld nothing, with zero", async () => {
@@ -435,28 +503,46 @@ describe("backfillTenantBills", () => {
       bill: { withholding_total: 7 },
       lines: [line({ id: "jl_ap", description: BILL_CONTROL_DESCRIPTION, credit: 100 })],
     });
-    expect(await onlyOutcome(store)).toMatchObject({ kind: "stamped", withholding: "0.00", replaced: "7.00" });
+    expect(await onlyOutcome(store)).toMatchObject({
+      kind: "stamped",
+      withholding: "0.00",
+      replaced: "7.00",
+    });
     expect((await store.get(TENANT, "Bill", "bill_1"))?.["withholding_total"]).toBe(0);
   });
 
   it("writes no replacement under --plan", async () => {
     const store = new InMemoryEntityStore();
     await seeded(store, { bill: { withholding_total: 100 } });
-    expect(await onlyOutcome(store, { plan: true })).toMatchObject({ kind: "stamped", written: false, replaced: "100.00" });
+    expect(await onlyOutcome(store, { plan: true })).toMatchObject({
+      kind: "stamped",
+      written: false,
+      replaced: "100.00",
+    });
     expect((await store.get(TENANT, "Bill", "bill_1"))?.["withholding_total"]).toBe(100);
   });
 
   it("skips draft and void bills entirely", async () => {
     const store = new InMemoryEntityStore();
     await seeded(store, { bill: { state: "draft" } });
-    await store.create(TENANT, "Bill", { id: "bill_2", bill_number: "BILL-002", state: "void", total: 5 });
+    await store.create(TENANT, "Bill", {
+      id: "bill_2",
+      bill_number: "BILL-002",
+      state: "void",
+      total: 5,
+    });
     const report = await backfillTenantBills(input(store));
     expect(report.bills).toEqual([]);
   });
 
   it("reports a bill whose state moved between the listing and the lock", async () => {
     const store = new (class extends InMemoryEntityStore {
-      override async getLocked(t: string, e: string, id: string, lock: RowLock): Promise<EntityRecord | null> {
+      override async getLocked(
+        t: string,
+        e: string,
+        id: string,
+        lock: RowLock,
+      ): Promise<EntityRecord | null> {
         const r = await super.getLocked(t, e, id, lock);
         return r === null ? null : { ...r, state: "void" };
       }
@@ -533,7 +619,12 @@ describe("every bill refusal has a producer", () => {
     bill_number_shared: async () => {
       const store = new InMemoryEntityStore();
       await seeded(store);
-      await store.create(TENANT, "Bill", { id: "bill_2", bill_number: "BILL-001", state: "draft", total: 1 });
+      await store.create(TENANT, "Bill", {
+        id: "bill_2",
+        bill_number: "BILL-001",
+        state: "draft",
+        total: 1,
+      });
       return refusedRun(store);
     },
     recognition_entry_absent: async () => {
@@ -544,7 +635,12 @@ describe("every bill refusal has a producer", () => {
     recognition_entry_ambiguous: async () => {
       const store = new InMemoryEntityStore();
       await seeded(store);
-      await store.create(TENANT, "JournalEntry", { id: "je_2", entry_number: "BILL-001-GL", state: "posted", source: "bill" });
+      await store.create(TENANT, "JournalEntry", {
+        id: "je_2",
+        entry_number: "BILL-001-GL",
+        state: "posted",
+        source: "bill",
+      });
       return refusedRun(store);
     },
     entry_not_posted: async () => {
@@ -560,7 +656,8 @@ describe("every bill refusal has a producer", () => {
     entry_lines_unreadable: async () => {
       const store = new InMemoryEntityStore();
       const lines = [...recognitionLines()];
-      for (let i = 0; i < 1000; i += 1) lines.push(line({ id: `jl_x${i}`, description: "note", debit: 0 }));
+      for (let i = 0; i < 1000; i += 1)
+        lines.push(line({ id: `jl_x${i}`, description: "note", debit: 0 }));
       await seeded(store, { lines });
       return refusedRun(store);
     },
@@ -616,7 +713,8 @@ describe("every bill refusal has a producer", () => {
 
   it("covers the vocabulary exactly, with a remedy for each member", () => {
     expect(Object.keys(cases).sort()).toEqual([...BACKFILL_BILL_REFUSALS].sort());
-    for (const reason of BACKFILL_BILL_REFUSALS) expect(BACKFILL_BILL_REFUSAL_REMEDY[reason].length).toBeGreaterThan(0);
+    for (const reason of BACKFILL_BILL_REFUSALS)
+      expect(BACKFILL_BILL_REFUSAL_REMEDY[reason].length).toBeGreaterThan(0);
   });
 
   it("leaves the stored figure untouched when the derivation refuses", async () => {
@@ -660,7 +758,11 @@ describe("report verdict and formatting", () => {
       detail: "x",
     };
     expect(report([stamped, refused]).ok).toBe(false);
-    expect(backfillRefusedAnything(null, [{ tenantId: TENANT, refusal: { reason: "bills_unreadable", detail: "x" }, bills: [] }])).toBe(true);
+    expect(
+      backfillRefusedAnything(null, [
+        { tenantId: TENANT, refusal: { reason: "bills_unreadable", detail: "x" }, bills: [] },
+      ]),
+    ).toBe(true);
     expect(backfillRefusedAnything({ reason: "not_stamped_here", detail: "x" }, [])).toBe(true);
   });
 
@@ -684,16 +786,27 @@ describe("report verdict and formatting", () => {
   });
 
   it("tells the operator to re-run for bills paid while the pass ran, only when it stamped something", () => {
-    expect(formatBillWithholdingBackfill(report([stamped]))).toContain("re-run to re-check the coverage");
-    expect(formatBillWithholdingBackfill({ ...report([stamped]), plan: true })).not.toContain("re-run to re-check");
+    expect(formatBillWithholdingBackfill(report([stamped]))).toContain(
+      "re-run to re-check the coverage",
+    );
+    expect(formatBillWithholdingBackfill({ ...report([stamped]), plan: true })).not.toContain(
+      "re-run to re-check",
+    );
     expect(formatBillWithholdingBackfill(report([]))).not.toContain("re-run to re-check");
   });
 
   it("prints each tenant refusal with its remedy, and says a tenant on its own manifest is not covered", () => {
-    for (const reason of BACKFILL_TENANT_REFUSALS) expect(BACKFILL_TENANT_REFUSAL_REMEDY[reason].length).toBeGreaterThan(0);
+    for (const reason of BACKFILL_TENANT_REFUSALS)
+      expect(BACKFILL_TENANT_REFUSAL_REMEDY[reason].length).toBeGreaterThan(0);
     const text = formatBillWithholdingBackfill({
       ...report([]),
-      tenants: [{ tenantId: TENANT, refusal: { reason: "tenant_manifest_unsupported", detail: "own" }, bills: [] }],
+      tenants: [
+        {
+          tenantId: TENANT,
+          refusal: { reason: "tenant_manifest_unsupported", detail: "own" },
+          bills: [],
+        },
+      ],
       ok: false,
     });
     expect(text).toContain("REFUSED tenant_manifest_unsupported — own; not covered");

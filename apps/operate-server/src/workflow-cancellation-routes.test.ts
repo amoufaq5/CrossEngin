@@ -65,12 +65,14 @@ function refusal(outcome: InstanceCancelResultLike["outcome"]): InstanceCancelRe
   };
 }
 
-function recordingCanceller(opts: {
-  readonly result?: InstanceCancelResultLike;
-  readonly snapshot?: InstanceSnapshotLike | null;
-  readonly readThrows?: boolean;
-  readonly cancelThrows?: boolean;
-} = {}): {
+function recordingCanceller(
+  opts: {
+    readonly result?: InstanceCancelResultLike;
+    readonly snapshot?: InstanceSnapshotLike | null;
+    readonly readThrows?: boolean;
+    readonly cancelThrows?: boolean;
+  } = {},
+): {
   readonly canceller: WorkflowCancellationRoutesContext["canceller"];
   readonly calls: InstanceCancelRequestLike[];
 } {
@@ -83,7 +85,8 @@ function recordingCanceller(opts: {
     calls,
     canceller: {
       getInstanceState: async (): Promise<InstanceSnapshotLike | null> => {
-        if (opts.readThrows === true) throw new Error('relation "meta.workflow_instances" does not exist');
+        if (opts.readThrows === true)
+          throw new Error('relation "meta.workflow_instances" does not exist');
         return snapshot;
       },
       cancelInstance: async (request): Promise<InstanceCancelResultLike> => {
@@ -146,8 +149,9 @@ async function callWith(
  * `getInstanceState` that drifts out of shape fails `typecheck` here instead of at the first
  * cancellation in production.
  */
-const engineSatisfiesContract: (engine: PersistentEngineBundle["engine"]) => WorkflowInstanceCancellerLike =
-  (engine) => engine;
+const engineSatisfiesContract: (
+  engine: PersistentEngineBundle["engine"],
+) => WorkflowInstanceCancellerLike = (engine) => engine;
 
 describe("the route declaration", () => {
   it("is satisfied structurally by the real WorkflowEngine", () => {
@@ -297,7 +301,11 @@ describe("effectsFor", () => {
   });
 
   it("reports a compensation that ran and failed rather than folding it into the compensated list", () => {
-    const partial = { ...CANCELLED, compensatedActivityIds: [], failedCompensationActivityIds: ["act_posted"] };
+    const partial = {
+      ...CANCELLED,
+      compensatedActivityIds: [],
+      failedCompensationActivityIds: ["act_posted"],
+    };
     const effects = effectsFor(partial);
     expect(effects.failedCompensationActivityIds).toEqual(["act_posted"]);
     expect(effects.compensatedActivityIds).toEqual([]);

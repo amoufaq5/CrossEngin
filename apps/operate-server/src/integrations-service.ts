@@ -109,9 +109,17 @@ export class IntegrationService {
    * `language`. Pure: no store call. An event carrying an idempotency key gets derived delivery ids,
    * so a repeat of it queues nothing.
    */
-  rowsFor(e: OutboundEvent, endpoints: readonly WebhookEndpoint[], isTest = false, language: MessageLanguage = "en"): readonly WebhookDeliveryInsert[] {
+  rowsFor(
+    e: OutboundEvent,
+    endpoints: readonly WebhookEndpoint[],
+    isTest = false,
+    language: MessageLanguage = "en",
+  ): readonly WebhookDeliveryInsert[] {
     return endpoints.map((ep) => {
-      const deliveryId = e.idempotencyKey !== undefined ? idempotentDeliveryId(e.tenantId, ep.endpointId, e.event, e.idempotencyKey) : newDeliveryId();
+      const deliveryId =
+        e.idempotencyKey !== undefined
+          ? idempotentDeliveryId(e.tenantId, ep.endpointId, e.event, e.idempotencyKey)
+          : newDeliveryId();
       const payload = this.payloadFor(ep, deliveryId, e, language);
       return {
         tenantId: e.tenantId,
@@ -128,9 +136,16 @@ export class IntegrationService {
     });
   }
 
-  private payloadFor(ep: WebhookEndpoint, deliveryId: string, e: OutboundEvent, language: MessageLanguage): Record<string, unknown> {
-    if (ep.kind === "slack") return slackMessage(e.summary, e.event, this.deps.consoleUrl, language);
-    if (ep.kind === "teams") return teamsMessage(e.summary, e.event, this.deps.consoleUrl, language);
+  private payloadFor(
+    ep: WebhookEndpoint,
+    deliveryId: string,
+    e: OutboundEvent,
+    language: MessageLanguage,
+  ): Record<string, unknown> {
+    if (ep.kind === "slack")
+      return slackMessage(e.summary, e.event, this.deps.consoleUrl, language);
+    if (ep.kind === "teams")
+      return teamsMessage(e.summary, e.event, this.deps.consoleUrl, language);
     return webhookBody(deliveryId, e);
   }
 
@@ -138,7 +153,11 @@ export class IntegrationService {
    * The language a message to these endpoints is written in: read only when one of them is a Slack or
    * Teams connection (a webhook body is English), from the tenant's settings in the same transaction.
    */
-  private async languageFor(tenantId: string, endpoints: readonly WebhookEndpoint[], tx: PgConnection | undefined): Promise<MessageLanguage> {
+  private async languageFor(
+    tenantId: string,
+    endpoints: readonly WebhookEndpoint[],
+    tx: PgConnection | undefined,
+  ): Promise<MessageLanguage> {
     if (!endpoints.some((ep) => ep.kind !== "webhook")) return "en";
     return messageLanguageOf(await this.deps.store.tenantLocale(tenantId, tx));
   }
@@ -172,49 +191,130 @@ export class IntegrationService {
       summary,
       data: { requestedBy: principalId },
     };
-    const rows = this.rowsFor(e, [endpoint], true, await this.languageFor(endpoint.tenantId, [endpoint], undefined));
+    const rows = this.rowsFor(
+      e,
+      [endpoint],
+      true,
+      await this.languageFor(endpoint.tenantId, [endpoint], undefined),
+    );
     await this.deps.store.enqueue(rows, endpoint.tenantId, undefined);
     return rows[0]?.deliveryId ?? "";
   }
 
   /** One attempt for one claimed delivery: what to record. Never throws. */
-  async attempt(d: WebhookDelivery, endpoint: WebhookEndpoint | null): Promise<WebhookDeliveryOutcome> {
-    const base = { signature: null, signedAt: null, responseStatus: null, responseBodySha256: null, failureReason: null, nextRetryAt: null, droppedReason: null };
-    if (endpoint === null) return { ...base, status: "dropped", droppedReason: "the endpoint was removed" };
-    if (!endpoint.enabled) return { ...base, status: "dropped", droppedReason: "the endpoint is disabled" };
+  async attempt(
+    d: WebhookDelivery,
+    endpoint: WebhookEndpoint | null,
+  ): Promise<WebhookDeliveryOutcome> {
+    const base = {
+      signature: null,
+      signedAt: null,
+      responseStatus: null,
+      responseBodySha256: null,
+      failureReason: null,
+      nextRetryAt: null,
+      droppedReason: null,
+    };
+    if (endpoint === null)
+      return { ...base, status: "dropped", droppedReason: "the endpoint was removed" };
+    if (!endpoint.enabled)
+      return { ...base, status: "dropped", droppedReason: "the endpoint is disabled" };
     const sealed = endpoint.kind === "webhook" ? null : endpoint.urlSealed;
-    const rawUrl = endpoint.kind === "webhook" ? endpoint.url : sealed === null ? null : openIntegrationValue(this.deps.secret, endpoint.tenantId, endpoint.endpointId, "url", sealed);
-    if (rawUrl === null) return { ...base, status: "failed", failureReason: "the stored URL does not open with this deployment's WEBHOOK_SECRET" };
+    const rawUrl =
+      endpoint.kind === "webhook"
+        ? endpoint.url
+        : sealed === null
+          ? null
+          : openIntegrationValue(
+              this.deps.secret,
+              endpoint.tenantId,
+              endpoint.endpointId,
+              "url",
+              sealed,
+            );
+    if (rawUrl === null)
+      return {
+        ...base,
+        status: "failed",
+        failureReason: "the stored URL does not open with this deployment's WEBHOOK_SECRET",
+      };
     const checked = checkEndpointUrl(endpoint.kind, rawUrl, this.deps.policy);
-    if (!checked.ok) return { ...base, status: "failed", failureReason: `${checked.code}: ${checked.detail}` };
+    if (!checked.ok)
+      return { ...base, status: "failed", failureReason: `${checked.code}: ${checked.detail}` };
     const body = canonicalJson(d.payload);
-    const headers: Record<string, string> = { "content-type": "application/json", "user-agent": "CrossEngin-Webhooks/1" };
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "user-agent": "CrossEngin-Webhooks/1",
+    };
     let signature: string | null = null;
     let signedAt: string | null = null;
     if (endpoint.kind === "webhook") {
-      const current = endpoint.secretSealed === null ? null : openIntegrationValue(this.deps.secret, endpoint.tenantId, endpoint.endpointId, "secret", endpoint.secretSealed);
-      if (current === null) return { ...base, status: "failed", failureReason: "the signing secret does not open with this deployment's WEBHOOK_SECRET" };
+      const current =
+        endpoint.secretSealed === null
+          ? null
+          : openIntegrationValue(
+              this.deps.secret,
+              endpoint.tenantId,
+              endpoint.endpointId,
+              "secret",
+              endpoint.secretSealed,
+            );
+      if (current === null)
+        return {
+          ...base,
+          status: "failed",
+          failureReason: "the signing secret does not open with this deployment's WEBHOOK_SECRET",
+        };
       const now = this.now();
       const ts = Math.floor(now.getTime() / 1000);
-      const signed = signWebhookDelivery({ secretBytes: new TextEncoder().encode(current), body, timestampSeconds: ts });
+      const signed = signWebhookDelivery({
+        secretBytes: new TextEncoder().encode(current),
+        body,
+        timestampSeconds: ts,
+      });
       Object.assign(headers, signed.headers);
       headers[EVENT_HEADER_NAME] = d.event;
       headers[DELIVERY_HEADER_NAME] = d.deliveryId;
       signature = signed.signatureValue;
       signedAt = now.toISOString();
-      const overlap = endpoint.previousSecretSealed !== null && endpoint.previousSecretUntil !== null && Date.parse(endpoint.previousSecretUntil) > now.getTime();
+      const overlap =
+        endpoint.previousSecretSealed !== null &&
+        endpoint.previousSecretUntil !== null &&
+        Date.parse(endpoint.previousSecretUntil) > now.getTime();
       if (overlap && endpoint.previousSecretSealed !== null) {
-        const previous = openIntegrationValue(this.deps.secret, endpoint.tenantId, endpoint.endpointId, "secret", endpoint.previousSecretSealed);
+        const previous = openIntegrationValue(
+          this.deps.secret,
+          endpoint.tenantId,
+          endpoint.endpointId,
+          "secret",
+          endpoint.previousSecretSealed,
+        );
         if (previous !== null) {
-          headers[PREVIOUS_SIGNATURE_HEADER_NAME] = signWebhookDelivery({ secretBytes: new TextEncoder().encode(previous), body, timestampSeconds: ts }).signatureValue;
+          headers[PREVIOUS_SIGNATURE_HEADER_NAME] = signWebhookDelivery({
+            secretBytes: new TextEncoder().encode(previous),
+            body,
+            timestampSeconds: ts,
+          }).signatureValue;
         }
       }
     }
     const result = await this.deps.send({ url: checked.url, headers, body });
     const made = d.attempt + 1;
-    const retryOrFail = (reason: string, status: number | null, bodySha: string | null): WebhookDeliveryOutcome =>
+    const retryOrFail = (
+      reason: string,
+      status: number | null,
+      bodySha: string | null,
+    ): WebhookDeliveryOutcome =>
       made >= d.maxAttempts
-        ? { ...base, signature, signedAt, responseStatus: status, responseBodySha256: bodySha, status: "failed", failureReason: `${reason}; gave up after ${String(made)} attempts` }
+        ? {
+            ...base,
+            signature,
+            signedAt,
+            responseStatus: status,
+            responseBodySha256: bodySha,
+            status: "failed",
+            failureReason: `${reason}; gave up after ${String(made)} attempts`,
+          }
         : {
             ...base,
             signature,
@@ -226,17 +326,52 @@ export class IntegrationService {
             nextRetryAt: new Date(this.now().getTime() + retryDelayMs(made)).toISOString(),
           };
     if (result.kind === "refused_address") {
-      return { ...base, signature, signedAt, status: "failed", failureReason: `url_address_forbidden: ${result.detail}` };
+      return {
+        ...base,
+        signature,
+        signedAt,
+        status: "failed",
+        failureReason: `url_address_forbidden: ${result.detail}`,
+      };
     }
-    if (result.kind === "network_error") return retryOrFail(`no answer: ${result.detail}`, null, null);
+    if (result.kind === "network_error")
+      return retryOrFail(`no answer: ${result.detail}`, null, null);
     if (result.status >= 200 && result.status < 300) {
-      return { ...base, signature, signedAt, responseStatus: result.status, responseBodySha256: result.bodySha256, status: "delivered" };
+      return {
+        ...base,
+        signature,
+        signedAt,
+        responseStatus: result.status,
+        responseBodySha256: result.bodySha256,
+        status: "delivered",
+      };
     }
     if (result.status >= 300 && result.status < 400) {
-      return { ...base, signature, signedAt, responseStatus: result.status, responseBodySha256: result.bodySha256, status: "failed", failureReason: `the receiver answered ${String(result.status)}, a redirect, which is never followed` };
+      return {
+        ...base,
+        signature,
+        signedAt,
+        responseStatus: result.status,
+        responseBodySha256: result.bodySha256,
+        status: "failed",
+        failureReason: `the receiver answered ${String(result.status)}, a redirect, which is never followed`,
+      };
     }
-    if (isRetryableStatus(result.status)) return retryOrFail(`the receiver answered ${String(result.status)}`, result.status, result.bodySha256);
-    return { ...base, signature, signedAt, responseStatus: result.status, responseBodySha256: result.bodySha256, status: "failed", failureReason: `the receiver answered ${String(result.status)}, which is not retried` };
+    if (isRetryableStatus(result.status))
+      return retryOrFail(
+        `the receiver answered ${String(result.status)}`,
+        result.status,
+        result.bodySha256,
+      );
+    return {
+      ...base,
+      signature,
+      signedAt,
+      responseStatus: result.status,
+      responseBodySha256: result.bodySha256,
+      status: "failed",
+      failureReason: `the receiver answered ${String(result.status)}, which is not retried`,
+    };
   }
 
   /**
@@ -248,7 +383,15 @@ export class IntegrationService {
    */
   async drainTenant(tenantId: string, limit = 50, leaseMs = 60_000): Promise<DrainReport> {
     const claims = await this.deps.store.claimDue(tenantId, limit, leaseMs);
-    const report = { tenantId, claimed: claims.length, delivered: 0, retrying: 0, failed: 0, dropped: 0, held: 0 };
+    const report = {
+      tenantId,
+      claimed: claims.length,
+      delivered: 0,
+      retrying: 0,
+      failed: 0,
+      dropped: 0,
+      held: 0,
+    };
     const endpoints = new Map<string, WebhookEndpoint | null>();
     const waiting = new Set<string>();
     const giveBack = new Map<string, string[]>();
@@ -260,15 +403,31 @@ export class IntegrationService {
         report.held += 1;
         continue;
       }
-      if (!endpoints.has(delivery.endpointId)) endpoints.set(delivery.endpointId, await this.deps.store.endpoint(tenantId, delivery.endpointId));
+      if (!endpoints.has(delivery.endpointId))
+        endpoints.set(
+          delivery.endpointId,
+          await this.deps.store.endpoint(tenantId, delivery.endpointId),
+        );
       const outcome = await this.attempt(delivery, endpoints.get(delivery.endpointId) ?? null);
-      const recorded = await this.deps.store.recordOutcome(tenantId, delivery.deliveryId, claimToken, outcome);
+      const recorded = await this.deps.store.recordOutcome(
+        tenantId,
+        delivery.deliveryId,
+        claimToken,
+        outcome,
+      );
       if (!recorded || outcome.status === "retrying") waiting.add(delivery.endpointId);
-      if (recorded && (outcome.status === "delivered" || outcome.status === "retrying" || outcome.status === "failed" || outcome.status === "dropped")) {
+      if (
+        recorded &&
+        (outcome.status === "delivered" ||
+          outcome.status === "retrying" ||
+          outcome.status === "failed" ||
+          outcome.status === "dropped")
+      ) {
         report[outcome.status] += 1;
       }
     }
-    for (const [claimToken, ids] of giveBack) await this.deps.store.releaseClaims(tenantId, ids, claimToken);
+    for (const [claimToken, ids] of giveBack)
+      await this.deps.store.releaseClaims(tenantId, ids, claimToken);
     return report;
   }
 
@@ -287,7 +446,10 @@ export class IntegrationService {
     return { tenantId, deleted, more: true };
   }
 
-  async sweepAll(retentionDays: number, onError: (tenantId: string, err: unknown) => void): Promise<readonly SweepReport[]> {
+  async sweepAll(
+    retentionDays: number,
+    onError: (tenantId: string, err: unknown) => void,
+  ): Promise<readonly SweepReport[]> {
     const reports: SweepReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
       try {
@@ -300,7 +462,9 @@ export class IntegrationService {
     return reports;
   }
 
-  async drainAll(onError: (tenantId: string, err: unknown) => void): Promise<readonly DrainReport[]> {
+  async drainAll(
+    onError: (tenantId: string, err: unknown) => void,
+  ): Promise<readonly DrainReport[]> {
     const reports: DrainReport[] = [];
     for (const tenantId of await this.deps.store.tenantIds()) {
       try {

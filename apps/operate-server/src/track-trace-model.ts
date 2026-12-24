@@ -1,4 +1,10 @@
-import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveTrackTraceSealingKey, parseTrackTraceSecret } from "@crossengin/crypto";
+import {
+  aeadOpen,
+  aeadSeal,
+  ColumnSecretRefused,
+  deriveTrackTraceSealingKey,
+  parseTrackTraceSecret,
+} from "@crossengin/crypto";
 
 /**
  * The vocabulary of drug track-and-trace reporting (ADR-0543), shared by the store, the transports,
@@ -40,7 +46,15 @@ export type TrackTraceEventStatus = (typeof TRACK_TRACE_EVENT_STATUSES)[number];
  * The supply-chain events a distributor reports; the runtime's `SUPPLY_CHAIN_EVENT_KINDS`.
  * `aggregate` / `disaggregate` are a case or pallet closed and reopened (ADR-0555).
  */
-export const TRACK_TRACE_EVENT_KINDS = ["receive", "dispatch", "return_receive", "return_dispatch", "decommission", "aggregate", "disaggregate"] as const;
+export const TRACK_TRACE_EVENT_KINDS = [
+  "receive",
+  "dispatch",
+  "return_receive",
+  "return_dispatch",
+  "decommission",
+  "aggregate",
+  "disaggregate",
+] as const;
 export type TrackTraceEventKind = (typeof TRACK_TRACE_EVENT_KINDS)[number];
 
 /**
@@ -55,15 +69,16 @@ export type TrackTraceEventKind = (typeof TRACK_TRACE_EVENT_KINDS)[number];
  * writes go in the order they were queued; these ranks break the tie between events one write queued
  * at the same instant (a return decided is received, then returned to its supplier or destroyed).
  */
-export const TRACK_TRACE_SUBMISSION_RANK: Readonly<Record<TrackTraceEventKind, number>> = Object.freeze({
-  receive: 0,
-  return_receive: 0,
-  disaggregate: 1,
-  aggregate: 2,
-  dispatch: 3,
-  return_dispatch: 3,
-  decommission: 4,
-});
+export const TRACK_TRACE_SUBMISSION_RANK: Readonly<Record<TrackTraceEventKind, number>> =
+  Object.freeze({
+    receive: 0,
+    return_receive: 0,
+    disaggregate: 1,
+    aggregate: 2,
+    dispatch: 3,
+    return_dispatch: 3,
+    decommission: 4,
+  });
 
 /** Claimed events in the order they are submitted: queued first goes first, then by kind, then by id. */
 export function trackTraceSubmissionOrder(a: TrackTraceEvent, b: TrackTraceEvent): number {
@@ -74,10 +89,36 @@ export function trackTraceSubmissionOrder(a: TrackTraceEvent, b: TrackTraceEvent
   );
 }
 
-export const AUTHORITY_REPORTS_KIND: Readonly<Record<TrackTraceAuthority, Readonly<Record<TrackTraceEventKind, boolean>>>> = Object.freeze({
-  rsd: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: false, disaggregate: false },
-  tatmeen: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: true, disaggregate: true },
-  eda: { receive: true, dispatch: true, return_receive: true, return_dispatch: true, decommission: true, aggregate: true, disaggregate: true },
+export const AUTHORITY_REPORTS_KIND: Readonly<
+  Record<TrackTraceAuthority, Readonly<Record<TrackTraceEventKind, boolean>>>
+> = Object.freeze({
+  rsd: {
+    receive: true,
+    dispatch: true,
+    return_receive: true,
+    return_dispatch: true,
+    decommission: true,
+    aggregate: false,
+    disaggregate: false,
+  },
+  tatmeen: {
+    receive: true,
+    dispatch: true,
+    return_receive: true,
+    return_dispatch: true,
+    decommission: true,
+    aggregate: true,
+    disaggregate: true,
+  },
+  eda: {
+    receive: true,
+    dispatch: true,
+    return_receive: true,
+    return_dispatch: true,
+    decommission: true,
+    aggregate: true,
+    disaggregate: true,
+  },
 });
 
 export interface TrackTraceMessage {
@@ -156,7 +197,11 @@ export function sealTrackTraceCredentials(
   authority: TrackTraceAuthority,
   credentials: TrackTraceCredentials,
 ): string {
-  const sealed = aeadSeal(deriveTrackTraceSealingKey(secret, tenantId), new TextEncoder().encode(JSON.stringify(credentials)), aadFor(tenantId, authority));
+  const sealed = aeadSeal(
+    deriveTrackTraceSealingKey(secret, tenantId),
+    new TextEncoder().encode(JSON.stringify(credentials)),
+    aadFor(tenantId, authority),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
@@ -180,20 +225,31 @@ export function openTrackTraceCredentials(
   authority: TrackTraceAuthority,
   sealed: string,
 ): TrackTraceCredentials {
-  const opened = aeadOpen(deriveTrackTraceSealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aadFor(tenantId, authority));
+  const opened = aeadOpen(
+    deriveTrackTraceSealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aadFor(tenantId, authority),
+  );
   if (opened === null) throw new TrackTraceCredentialsUnopenable(tenantId, authority);
   const parsed: unknown = JSON.parse(new TextDecoder().decode(opened));
   const o = (parsed ?? {}) as Record<string, unknown>;
-  const pick = (k: string): Record<string, string> => (typeof o[k] === "string" ? { [k]: o[k] as string } : {});
+  const pick = (k: string): Record<string, string> =>
+    typeof o[k] === "string" ? { [k]: o[k] as string } : {};
   return { ...pick("username"), ...pick("password"), ...pick("token"), ...pick("apiKey") };
 }
 
 export type TrackTraceSecretResolution =
   | { readonly ok: true; readonly secret: Uint8Array }
-  | { readonly ok: false; readonly refusal: "secret_absent" | "secret_refused"; readonly detail: string };
+  | {
+      readonly ok: false;
+      readonly refusal: "secret_absent" | "secret_refused";
+      readonly detail: string;
+    };
 
 /** `TRACK_TRACE_SECRET` from the environment only (ADR-0301), required by `--track-trace`. */
-export function resolveTrackTraceSecret(env: Readonly<Record<string, string | undefined>>): TrackTraceSecretResolution {
+export function resolveTrackTraceSecret(
+  env: Readonly<Record<string, string | undefined>>,
+): TrackTraceSecretResolution {
   const raw = env[TRACK_TRACE_SECRET_VAR];
   if (raw === undefined || raw === "") {
     return {
@@ -207,7 +263,8 @@ export function resolveTrackTraceSecret(env: Readonly<Record<string, string | un
   try {
     return { ok: true, secret: parseTrackTraceSecret(raw) };
   } catch (err) {
-    if (err instanceof ColumnSecretRefused) return { ok: false, refusal: "secret_refused", detail: err.message };
+    if (err instanceof ColumnSecretRefused)
+      return { ok: false, refusal: "secret_refused", detail: err.message };
     throw err;
   }
 }

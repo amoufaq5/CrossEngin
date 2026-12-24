@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { processJobBatch } from "./job-batch.js";
-import type {
-  ClaimedJob,
-  JobCancellationWatcher,
-  JobClaimer,
-  JobProcessor,
-} from "./job-types.js";
+import type { ClaimedJob, JobCancellationWatcher, JobClaimer, JobProcessor } from "./job-types.js";
 
 const OPTS = { workerId: "worker-A", now: "2026-05-17T12:00:00.000Z", limit: 10, leaseMs: 30_000 };
 
@@ -51,7 +46,11 @@ describe("processJobBatch", () => {
         if (j.jobId === "b") throw new Error("boom");
       },
     };
-    const result = await processJobBatch(claimerOf([job("a"), job("b")], released), processor, OPTS);
+    const result = await processJobBatch(
+      claimerOf([job("a"), job("b")], released),
+      processor,
+      OPTS,
+    );
     expect(released).toEqual(["b"]);
     expect(result.succeeded).toEqual(["a"]);
     expect(result.failed).toEqual([{ jobId: "b", error: "boom" }]);
@@ -134,9 +133,14 @@ describe("processJobBatch — cancellation between items", () => {
         if (j.jobId === "a") cancelled.add("b");
       },
     };
-    const result = await processJobBatch(claimerOf([job("a"), job("b"), job("c")], released), processor, OPTS, {
-      cancellation: watcher(cancelled, probed),
-    });
+    const result = await processJobBatch(
+      claimerOf([job("a"), job("b"), job("c")], released),
+      processor,
+      OPTS,
+      {
+        cancellation: watcher(cancelled, probed),
+      },
+    );
     expect(processed).toEqual(["a", "c"]);
     expect(released).toEqual(["b"]);
     expect(probed).toEqual(["a", "b", "c"]);

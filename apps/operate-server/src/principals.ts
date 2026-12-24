@@ -350,10 +350,14 @@ export function subjectToUuid(sub: string): string {
  * into `input.tenantId`. This is the stateless "the token is the principal"
  * model; a directory-backed resolver can replace it behind the same interface.
  */
-export function principalFromJwtClaims(input: PrincipalResolverInput, now: () => Date): ResolvedPrincipal {
+export function principalFromJwtClaims(
+  input: PrincipalResolverInput,
+  now: () => Date,
+): ResolvedPrincipal {
   return {
     principalId: subjectToUuid(input.principalRef),
-    tenantId: input.tenantId !== null && UUID_RE.test(input.tenantId) ? input.tenantId.toLowerCase() : null,
+    tenantId:
+      input.tenantId !== null && UUID_RE.test(input.tenantId) ? input.tenantId.toLowerCase() : null,
     principalKind: "user",
     authScheme: "bearer_jwt",
     grantedScopes: input.scopes,
@@ -467,7 +471,9 @@ export function buildPrincipalWiring(
   const opaqueTokenLookup: OpaqueTokenLookup = {
     async lookup(_req: IncomingRequest, token: string) {
       const spec = byKey.get(token);
-      return spec === undefined ? null : { principalRef: spec.key, scopes: [spec.role], tenantId: spec.tenantId };
+      return spec === undefined
+        ? null
+        : { principalRef: spec.key, scopes: [spec.role], tenantId: spec.tenantId };
     },
   };
 
@@ -572,5 +578,7 @@ export function parseJwksKeySpec(raw: string): JwksKeySpec {
 
 /** Builds an in-memory `JwksProvider` from a set of public keys (the IdP's signing keys). */
 export function buildJwksProvider(keys: readonly JwksKeySpec[]): JwksProvider {
-  return new InMemoryJwksProvider({ keys: keys.map((k) => ({ kid: k.kid, publicKeyBase64: k.publicKeyBase64 })) });
+  return new InMemoryJwksProvider({
+    keys: keys.map((k) => ({ kid: k.kid, publicKeyBase64: k.publicKeyBase64 })),
+  });
 }

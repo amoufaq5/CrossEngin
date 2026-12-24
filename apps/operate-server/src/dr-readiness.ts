@@ -15,11 +15,7 @@ import {
   type IntervalScheduler,
 } from "@crossengin/dr-runtime";
 import { buildPersistentDrRuntime } from "@crossengin/dr-runtime-pg";
-import type {
-  PgConnection,
-  UnreadableRow,
-  UnreadableRowReporter,
-} from "@crossengin/kernel-pg";
+import type { PgConnection, UnreadableRow, UnreadableRowReporter } from "@crossengin/kernel-pg";
 
 const ReplicationLagInputSchema = z
   .object({

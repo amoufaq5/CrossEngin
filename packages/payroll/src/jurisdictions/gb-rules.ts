@@ -30,8 +30,16 @@ export interface GbPayeRules {
  */
 export const GB_2026_27_PAYE: GbPayeRules = {
   schedules: {
-    rUK: { ratesBp: [1000, 2000, 4000, 4500], cumulativeBandwidthsPounds: [0, 37_700, 125_140], basicIndex: 1 },
-    wales: { ratesBp: [1000, 2000, 4000, 4500], cumulativeBandwidthsPounds: [0, 37_700, 125_140], basicIndex: 1 },
+    rUK: {
+      ratesBp: [1000, 2000, 4000, 4500],
+      cumulativeBandwidthsPounds: [0, 37_700, 125_140],
+      basicIndex: 1,
+    },
+    wales: {
+      ratesBp: [1000, 2000, 4000, 4500],
+      cumulativeBandwidthsPounds: [0, 37_700, 125_140],
+      basicIndex: 1,
+    },
     scotland: {
       ratesBp: [1900, 2000, 2100, 4200, 4500, 4800],
       cumulativeBandwidthsPounds: [3_967, 16_956, 31_092, 62_430, 125_140],
@@ -56,16 +64,64 @@ const pounds = (n: number): number => n * 100;
 
 /** Published per-period thresholds. The derivation rule that produces them is tested against this table. */
 export const GB_2026_27_NIC_THRESHOLDS: Readonly<Record<PayFrequency, NicThresholds>> = {
-  weekly: { st: pounds(96), lel: pounds(129), pt: pounds(242), fust: pounds(481), uel: pounds(967) },
-  fortnightly: { st: pounds(193), lel: pounds(258), pt: pounds(484), fust: pounds(962), uel: pounds(1_934) },
-  four_weekly: { st: pounds(385), lel: pounds(516), pt: pounds(967), fust: pounds(1_924), uel: pounds(3_867) },
-  monthly: { st: pounds(417), lel: pounds(559), pt: pounds(1_048), fust: pounds(2_083), uel: pounds(4_189) },
+  weekly: {
+    st: pounds(96),
+    lel: pounds(129),
+    pt: pounds(242),
+    fust: pounds(481),
+    uel: pounds(967),
+  },
+  fortnightly: {
+    st: pounds(193),
+    lel: pounds(258),
+    pt: pounds(484),
+    fust: pounds(962),
+    uel: pounds(1_934),
+  },
+  four_weekly: {
+    st: pounds(385),
+    lel: pounds(516),
+    pt: pounds(967),
+    fust: pounds(1_924),
+    uel: pounds(3_867),
+  },
+  monthly: {
+    st: pounds(417),
+    lel: pounds(559),
+    pt: pounds(1_048),
+    fust: pounds(2_083),
+    uel: pounds(4_189),
+  },
 };
 
 /** Annual Class 1 thresholds, pounds. */
-export const GB_2026_27_NIC_ANNUAL = { st: 5_000, lel: 6_708, pt: 12_570, fust: 25_000, uel: 50_270 } as const;
+export const GB_2026_27_NIC_ANNUAL = {
+  st: 5_000,
+  lel: 6_708,
+  pt: 12_570,
+  fust: 25_000,
+  uel: 50_270,
+} as const;
 
-export const NI_CATEGORIES = ["A", "B", "C", "D", "E", "F", "H", "I", "J", "K", "L", "M", "N", "S", "V", "X", "Z"] as const;
+export const NI_CATEGORIES = [
+  "A",
+  "B",
+  "C",
+  "D",
+  "E",
+  "F",
+  "H",
+  "I",
+  "J",
+  "K",
+  "L",
+  "M",
+  "N",
+  "S",
+  "V",
+  "X",
+  "Z",
+] as const;
 export type NiCategory = (typeof NI_CATEGORIES)[number];
 
 export interface NicCategoryRates {
@@ -132,7 +188,9 @@ export const GB_2026_27_STUDENT_LOANS = {
  * 2026-2027 earnings thresholds), pence. These are set figures, not a formula: the monthly upper
  * limit rounds down and the weekly one rounds up, so they are tabulated rather than derived.
  */
-export const GB_2026_27_QUALIFYING_EARNINGS: Readonly<Record<PayFrequency, { lower: number; upper: number }>> = {
+export const GB_2026_27_QUALIFYING_EARNINGS: Readonly<
+  Record<PayFrequency, { lower: number; upper: number }>
+> = {
   weekly: { lower: pounds(120), upper: pounds(967) },
   fortnightly: { lower: pounds(240), upper: pounds(1_934) },
   four_weekly: { lower: pounds(480), upper: pounds(3_867) },
@@ -145,7 +203,11 @@ export const GB_PENSION_MINIMUM = { totalPct: "8", employerPct: "3" } as const;
 /** Basic-rate relief a relief-at-source scheme claims from HMRC on the member's behalf (20 %), as a rate kept by the member. */
 export const GB_RELIEF_AT_SOURCE_NET_RATE = "0.8";
 
-export const GB_TAX_YEAR_2026_27 = { label: "2026-27", start: "2026-04-06", end: "2027-04-05" } as const;
+export const GB_TAX_YEAR_2026_27 = {
+  label: "2026-27",
+  start: "2026-04-06",
+  end: "2027-04-05",
+} as const;
 
 export const GB_2026_27_RULE_SET: RuleSetDescriptor = {
   id: "GB-2026-27",
@@ -170,16 +232,21 @@ export const GB_2026_27_RULE_SET: RuleSetDescriptor = {
       url: "https://www.gov.uk/national-insurance-rates-letters/category-letters",
     },
     {
-      title: "HMRC: Collection of student loans from 6 April 2026 (payroll technical specification)",
+      title:
+        "HMRC: Collection of student loans from 6 April 2026 (payroll technical specification)",
       url: "https://www.gov.uk/government/publications/payroll-technical-specifications-student-loans/collection-of-student-loans-from-6-april-2026",
     },
-    { title: "HMRC: Special rules for student loans", url: "https://www.gov.uk/guidance/special-rules-for-student-loans" },
+    {
+      title: "HMRC: Special rules for student loans",
+      url: "https://www.gov.uk/guidance/special-rules-for-student-loans",
+    },
     {
       title: "The Pensions Regulator: Earnings thresholds (2026-2027)",
       url: "https://www.thepensionsregulator.gov.uk/employers/new-employers/im-an-employer-who-has-to-provide-a-pension/declare-your-compliance/ongoing-duties-for-employers/earnings-thresholds",
     },
     {
-      title: "nidirect: Employer and government payments to workplace pensions (minimum contributions)",
+      title:
+        "nidirect: Employer and government payments to workplace pensions (minimum contributions)",
       url: "https://www.nidirect.gov.uk/articles/employer-and-government-payments-workplace-pensions",
     },
     {

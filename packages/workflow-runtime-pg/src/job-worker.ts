@@ -51,7 +51,9 @@ export interface BuildJobClaimerOptions {
    * Each company's declared claim limits (ADR-0554): its `concurrency` and `rateLimit` per job, which
    * the claim never exceeds. Passed straight to `claimDueJobsPerTenant`; absent, no job is limited.
    */
-  readonly limitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
+  readonly limitsFor?: (
+    tenantId: string,
+  ) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /**
    * A tenant whose claim raised. Required, because the claim rolls that tenant's own transaction
    * back and goes on to the next one (ADR-0469, ADR-0611): the failure is otherwise invisible, since the poll still
@@ -129,7 +131,8 @@ export function buildJobCancellationWatcher(
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
   return {
     isCancelRequested: async ({ jobId, tenantId }) =>
-      (await observeJobCancellation(conn, { runId: jobId, tenantId, ...schemaOpt })).cancelRequested,
+      (await observeJobCancellation(conn, { runId: jobId, tenantId, ...schemaOpt }))
+        .cancelRequested,
   };
 }
 
@@ -212,7 +215,10 @@ export function buildJobProcessor(
           ? run(leaseSignal)
           : abortWhile((cancelSignal) => run(combineSignals(cancelSignal, leaseSignal)), {
               shouldAbort: () =>
-                cancellation.watcher.isCancelRequested({ jobId: job.jobId, tenantId: job.tenantId }),
+                cancellation.watcher.isCancelRequested({
+                  jobId: job.jobId,
+                  tenantId: job.tenantId,
+                }),
               intervalMs: cancellation.intervalMs,
               sleep: cancellation.sleep,
               reason: new JobCancelledError(`job run ${job.jobId} cancelled`),
@@ -292,7 +298,10 @@ export function buildWorkflowJobWorker(input: BuildWorkflowJobWorkerInput): Work
     onTenantClaimFailed: input.onTenantClaimFailed,
   });
   const watcher = cancelling
-    ? buildJobCancellationWatcher(input.conn, input.schema !== undefined ? { schema: input.schema } : {})
+    ? buildJobCancellationWatcher(
+        input.conn,
+        input.schema !== undefined ? { schema: input.schema } : {},
+      )
     : undefined;
   // Built whether or not the heartbeat is on: the batch reaffirms every claim before its item starts,
   // which is what keeps an item queued behind a slow one from running on a lease it no longer holds.
@@ -319,7 +328,9 @@ export function buildWorkflowJobWorker(input: BuildWorkflowJobWorkerInput): Work
             watcher,
             intervalMs: input.cancelPollIntervalMs ?? 2_000,
             sleep,
-            ...(input.onCancelObserved !== undefined ? { onCancelObserved: input.onCancelObserved } : {}),
+            ...(input.onCancelObserved !== undefined
+              ? { onCancelObserved: input.onCancelObserved }
+              : {}),
           },
         }
       : {}),

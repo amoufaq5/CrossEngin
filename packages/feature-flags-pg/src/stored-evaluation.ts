@@ -59,7 +59,10 @@ export async function evaluateStoredFlag(
     flag = await source.flags.loadByKey(key, tenantId);
   } catch (err) {
     if (!(err instanceof FlagRowUnreadableError)) throw err;
-    flag = { fault: "flag_unreadable", detail: "the stored flag row does not satisfy its contract" };
+    flag = {
+      fault: "flag_unreadable",
+      detail: "the stored flag row does not satisfy its contract",
+    };
   }
 
   let killSwitches: readonly KillSwitch[] | FlagInputFault = [];
@@ -88,7 +91,10 @@ export async function evaluateStoredFlag(
             .join(", ")}`,
         };
       } else if (err instanceof TargetingRuleSetTooLargeError) {
-        rules = { fault: "targeting_too_large", detail: "the flag holds more rules than one read takes" };
+        rules = {
+          fault: "targeting_too_large",
+          detail: "the flag holds more rules than one read takes",
+        };
       } else {
         throw err;
       }

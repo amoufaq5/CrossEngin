@@ -36,7 +36,8 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.chooseOpening": "اختر وظيفة",
   "recruiting.putForward": "رشّح",
   "recruiting.applyLink": "رابط التقديم",
-  "recruiting.careersNotServed": "لا يقدّم هذا الخادم صفحات وظائف عامة. اطلب من مشغّل المنصة تفعيلها.",
+  "recruiting.careersNotServed":
+    "لا يقدّم هذا الخادم صفحات وظائف عامة. اطلب من مشغّل المنصة تفعيلها.",
   "recruiting.copied": "نُسخ",
   "recruiting.copyApplyLink": "انسخ رابط التقديم",
   "recruiting.linkNotPublished": "يعمل الرابط بعد نشر صفحة الوظائف أدناه.",
@@ -46,7 +47,8 @@ export const recruiting: TranslationOf<typeof en> = {
     "يُرسل إشعار استلام ودعوات المقابلات والقرار إلى من تقدموا عبر صفحة الوظائف، باسم الشركة. يبقى متوقفًا حتى تفعّله.",
   "recruiting.careersIntro": "مقدمة تظهر فوق وظائفك",
   "recruiting.poolMonths": "مدة الموافقة على مجمع المواهب بالأشهر",
-  "recruiting.poolMonthsHint": "المدة التي يُحتفظ فيها بالمتقدم الموافق لوظائف أخرى، من شهر إلى 36 شهرًا.",
+  "recruiting.poolMonthsHint":
+    "المدة التي يُحتفظ فيها بالمتقدم الموافق لوظائف أخرى، من شهر إلى 36 شهرًا.",
   "recruiting.saved": "حُفظ.",
   "recruiting.opening": "الوظيفة",
   "recruiting.allOpenings": "كل الوظائف",
@@ -72,7 +74,8 @@ export const recruiting: TranslationOf<typeof en> = {
     "قائمة أسئلة: المفتاح والسؤال والنوع (yes_no أو number أو text أو choice)، واختياريًا: إلزامي والخيارات وشرط الاستبعاد. لا تُعرض إجابة الاستبعاد على المتقدمين أبدًا.",
   "recruiting.questionsNotJson": "أسئلة الفرز ليست JSON صحيحًا.",
   "recruiting.questionsNotList": "يجب أن تكون أسئلة الفرز قائمة.",
-  "recruiting.questionNeedsKey": "يحتاج كل سؤال إلى مفتاح (حروف لاتينية صغيرة وأرقام وشرطات سفلية) وإلى نصه.",
+  "recruiting.questionNeedsKey":
+    "يحتاج كل سؤال إلى مفتاح (حروف لاتينية صغيرة وأرقام وشرطات سفلية) وإلى نصه.",
   "recruiting.questionNeedsKind": "يحتاج السؤال {key} إلى نوع: yes_no أو number أو text أو choice.",
   "recruiting.questionKeyRepeated": "يستخدم سؤالان المفتاح {key}.",
   "recruiting.stageNew": "جديد",
@@ -131,7 +134,8 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.modePhone": "هاتفيًا",
   "recruiting.scheduleInterview": "جدولة مقابلة",
   "recruiting.hire": "التعيين",
-  "recruiting.hireIntro": "ينقل التعيين هذا الطلب إلى «عُيّن» وينشئ سجل الموظف من المرشح والوظيفة في خطوة واحدة.",
+  "recruiting.hireIntro":
+    "ينقل التعيين هذا الطلب إلى «عُيّن» وينشئ سجل الموظف من المرشح والوظيفة في خطوة واحدة.",
   "recruiting.employeeNumber": "الرقم الوظيفي",
   "recruiting.workEmail": "بريد العمل",
   "recruiting.hireDate": "تاريخ المباشرة",
@@ -147,8 +151,11 @@ export const recruiting: TranslationOf<typeof en> = {
   "recruiting.candidateAnonymised": "أُخفيت بيانات هذا الشخص.",
   "recruiting.copyWithdrawalLink": "انسخ رابط السحب الخاص به",
   "recruiting.withdrawalLinkCopied": "نُسخ رابط السحب. أرسله إلى هذا الشخص وحده.",
-  "recruiting.withdrawalLinkCareersNotServed": "لا يقدّم هذا الخادم صفحات الوظائف، لذا لا يمكن إعطاء رابط سحب.",
-  "recruiting.withdrawalLinkNotSigned": "لا يملك هذا الخادم مفتاح توقيع لروابط السحب، لذا لا يمكن إعطاء رابط.",
-  "recruiting.withdrawalLinkNoSlug": "ليس لمساحة العمل هذه عنوان لصفحة الوظائف، لذا لا يمكن إعطاء رابط سحب.",
+  "recruiting.withdrawalLinkCareersNotServed":
+    "لا يقدّم هذا الخادم صفحات الوظائف، لذا لا يمكن إعطاء رابط سحب.",
+  "recruiting.withdrawalLinkNotSigned":
+    "لا يملك هذا الخادم مفتاح توقيع لروابط السحب، لذا لا يمكن إعطاء رابط.",
+  "recruiting.withdrawalLinkNoSlug":
+    "ليس لمساحة العمل هذه عنوان لصفحة الوظائف، لذا لا يمكن إعطاء رابط سحب.",
   "recruiting.withdrawalLinkAnonymised": "أُخفيت بيانات هذا الشخص من قبل.",
 };

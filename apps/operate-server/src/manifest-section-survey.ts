@@ -48,7 +48,9 @@ export interface ManifestSectionSurvey {
 
 /** Pure: a function of the resolved manifest and the kernel's reach map. */
 export function surveyManifestSections(manifest: Manifest): ManifestSectionSurvey {
-  const unservedSections = MANIFEST_SECTION_NAMES.filter((s) => MANIFEST_SECTION_REACH[s] !== "served");
+  const unservedSections = MANIFEST_SECTION_NAMES.filter(
+    (s) => MANIFEST_SECTION_REACH[s] !== "served",
+  );
   const declared = diffManifestSections(null, manifest)
     .filter((c) => c.reach !== "served" && c.countAfter > 0)
     .map((c) => ({ section: c.section, reach: c.reach, members: c.countAfter }));

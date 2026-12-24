@@ -167,14 +167,10 @@ describe("dischargeAbac — no obligation", () => {
 
   it("does not call the evaluator when there is no policy key", () => {
     const calls: AbacEvaluationInput[] = [];
-    dischargeAbac(
-      undefined,
-      CONTEXT,
-      (input) => {
-        calls.push(input);
-        return "satisfied";
-      },
-    );
+    dischargeAbac(undefined, CONTEXT, (input) => {
+      calls.push(input);
+      return "satisfied";
+    });
     expect(calls).toEqual([]);
   });
 });
@@ -321,14 +317,10 @@ describe("dischargeAbac — evaluator answers", () => {
 
   it("hands the evaluator the policy key and the whole context", () => {
     const calls: AbacEvaluationInput[] = [];
-    dischargeAbac(
-      "p.key",
-      { ...CONTEXT, field: "mrn" },
-      (input) => {
-        calls.push(input);
-        return "satisfied";
-      },
-    );
+    dischargeAbac("p.key", { ...CONTEXT, field: "mrn" }, (input) => {
+      calls.push(input);
+      return "satisfied";
+    });
     expect(calls).toEqual([
       {
         policyKey: "p.key",
@@ -409,9 +401,9 @@ describe("dischargeAbac — an evaluator returning a value outside the enum", ()
 describe("UNDISCHARGEABLE_ABAC_EVALUATOR", () => {
   it("answers undischargeable for any input", () => {
     expect(UNDISCHARGEABLE_ABAC_EVALUATOR({ ...CONTEXT, policyKey: "a" })).toBe("undischargeable");
-    expect(
-      UNDISCHARGEABLE_ABAC_EVALUATOR({ ...CONTEXT, policyKey: "b", field: "mrn" }),
-    ).toBe("undischargeable");
+    expect(UNDISCHARGEABLE_ABAC_EVALUATOR({ ...CONTEXT, policyKey: "b", field: "mrn" })).toBe(
+      "undischargeable",
+    );
   });
 
   it("is interchangeable with supplying no evaluator at all", () => {
@@ -928,9 +920,7 @@ describe("ABAC_RECORD_AVAILABILITY", () => {
 
 describe("ABAC_RECORD_AVAILABILITY_REASONS", () => {
   it("is total: exactly one reason per position", () => {
-    expect(Object.keys(ABAC_RECORD_AVAILABILITY_REASONS)).toHaveLength(
-      ABAC_GRANT_POSITIONS.length,
-    );
+    expect(Object.keys(ABAC_RECORD_AVAILABILITY_REASONS)).toHaveLength(ABAC_GRANT_POSITIONS.length);
     expect(Object.keys(ABAC_RECORD_AVAILABILITY_REASONS).sort()).toEqual(
       [...ABAC_GRANT_POSITIONS].sort(),
     );
@@ -1016,9 +1006,7 @@ describe("ABAC_DENIAL_EFFECT", () => {
     // The exact set, not the one key: this is the axis `ABAC_RECORD_AVAILABILITY` could not express,
     // and a second position silently acquiring it would mean a page shortening somewhere nobody
     // argued for.
-    const filtering = ABAC_GRANT_POSITIONS.filter(
-      (p) => ABAC_DENIAL_EFFECT[p] === "filters_rows",
-    );
+    const filtering = ABAC_GRANT_POSITIONS.filter((p) => ABAC_DENIAL_EFFECT[p] === "filters_rows");
     expect(filtering).toEqual(["entity_list"]);
   });
 
@@ -1332,9 +1320,13 @@ describe("dischargeAbacBatch", () => {
   });
 
   it("refuses the whole batch when the call throws", () => {
-    const out = dischargeAbacBatch([request("a"), request("b")], UNDISCHARGEABLE_ABAC_EVALUATOR, () => {
-      throw new Error("policy service down");
-    });
+    const out = dischargeAbacBatch(
+      [request("a"), request("b")],
+      UNDISCHARGEABLE_ABAC_EVALUATOR,
+      () => {
+        throw new Error("policy service down");
+      },
+    );
     // An exception inside an authorization check must not become an allow, and must not escape as a
     // 500 a client retries into the same refusal.
     expect(out.map((d) => d.outcome)).toEqual(["undischargeable", "undischargeable"]);
@@ -1520,9 +1512,8 @@ describe("dischargeAbacBatch", () => {
     const out = dischargeAbacBatch(
       ABAC_OUTCOMES.map((o) => request(o)),
       UNDISCHARGEABLE_ABAC_EVALUATOR,
-      spyBatch((inputs) =>
-        inputs.map((input, index) => ({ index, outcome: input.policyKey })),
-      ).batch,
+      spyBatch((inputs) => inputs.map((input, index) => ({ index, outcome: input.policyKey })))
+        .batch,
     );
     expect(out.map((d) => d.outcome)).toEqual([...ABAC_OUTCOMES]);
   });

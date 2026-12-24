@@ -110,7 +110,10 @@ export class EntityAuditRecorder implements EntityWriteAuditor {
           ? await this.opts.sink.childDetachments(query)
           : await this.opts.sink.childDetachmentsWithin(tx, query);
       if (rows.withheld) {
-        return { kind: "unreadable", reason: `a ${query.childEntity} row's ${query.parentField} is withheld in the trail` };
+        return {
+          kind: "unreadable",
+          reason: `a ${query.childEntity} row's ${query.parentField} is withheld in the trail`,
+        };
       }
       return { kind: "read", removers: rows.removers };
     } catch (err) {
@@ -162,7 +165,10 @@ export function entityAuditEntry(
     id: at.id,
     tenantId: event.tenantId,
     occurredAt: at.occurredAt,
-    actor: auditActor({ kind: event.actorUserId === null ? "system" : "user", userId: event.actorUserId }),
+    actor: auditActor({
+      kind: event.actorUserId === null ? "system" : "user",
+      userId: event.actorUserId,
+    }),
     operation: event.operationId,
     entity: event.entity,
     entityId: event.recordId,
@@ -184,7 +190,11 @@ function reasonOf(event: EntityWriteAuditEvent): string | null {
   // An agent's write names the agent (ADR-0501): the actor is `system` with no user id, exactly as a
   // job's is, so this is the one place the trail says which agent acted.
   const act =
-    event.agentId === undefined ? detail : detail === null ? `agent:${event.agentId}` : `agent:${event.agentId} ${detail}`;
+    event.agentId === undefined
+      ? detail
+      : detail === null
+        ? `agent:${event.agentId}`
+        : `agent:${event.agentId} ${detail}`;
   if (event.origin === undefined) return act;
   const by = originReason(event.origin);
   return act === null ? by : `${by} ${act}`;

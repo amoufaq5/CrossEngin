@@ -62,7 +62,8 @@ function allOrNothingSentence(err: unknown): string {
     ["paymentId", "lineId", "documentId"].some((k) => typeof err.fields[k] === "string")
   ) {
     const explained = explainRefusal(err);
-    const detail = err.detail !== "" ? err.detail : (explained?.what ?? tr("bank.paymentWasRefused"));
+    const detail =
+      err.detail !== "" ? err.detail : (explained?.what ?? tr("bank.paymentWasRefused"));
     const why = /[.!?]$/.test(detail) ? detail : `${detail}.`;
     return explained !== null ? `${why} ${explained.fix}` : why;
   }
@@ -115,7 +116,12 @@ function SplitEditor({
     <div className="mt-3 rounded-lg border border-line p-3">
       <div className="text-sm font-medium text-ink">{tr("bank.splitHand")}</div>
       {docs.length === 0 ? (
-        <div className="mt-1 text-sm text-ink-muted">{trn("bank.noOpenHasAnythingLeft", { v0: inbound ? tr("common.docInvoice") : tr("common.docBill"), currency: line.currency })}</div>
+        <div className="mt-1 text-sm text-ink-muted">
+          {trn("bank.noOpenHasAnythingLeft", {
+            v0: inbound ? tr("common.docInvoice") : tr("common.docBill"),
+            currency: line.currency,
+          })}
+        </div>
       ) : (
         <>
           {rows.map((r, i) => (
@@ -132,9 +138,18 @@ function SplitEditor({
                   });
                 }}
               >
-                <option value="">{trn("bank.choose", { v0: inbound ? tr("bank.invoice") : tr("bank.bill") })}</option>
+                <option value="">
+                  {trn("bank.choose", { v0: inbound ? tr("bank.invoice") : tr("bank.bill") })}
+                </option>
                 {docs.map((d) => (
-                  <option key={d.documentId} value={d.documentId}>{trn("bank.owes", { v0: d.number ?? d.documentId, outstanding: d.outstanding, v1: d.dueDate !== null ? tr("bank.due", { dueDate: d.dueDate }) : "", v2: d.referenceMatches ? tr("bank.namedLine") : "" })}</option>
+                  <option key={d.documentId} value={d.documentId}>
+                    {trn("bank.owes", {
+                      v0: d.number ?? d.documentId,
+                      outstanding: d.outstanding,
+                      v1: d.dueDate !== null ? tr("bank.due", { dueDate: d.dueDate }) : "",
+                      v2: d.referenceMatches ? tr("bank.namedLine") : "",
+                    })}
+                  </option>
                 ))}
               </select>
               <input
@@ -150,7 +165,9 @@ function SplitEditor({
                   type="button"
                   className="text-xs text-ink-muted hover:underline"
                   onClick={() => setRows(rows.filter((_, j) => j !== i))}
-                >{tr("common.remove")}</button>
+                >
+                  {tr("common.remove")}
+                </button>
               )}
             </div>
           ))}
@@ -159,7 +176,9 @@ function SplitEditor({
               type="button"
               className="text-brand-700 hover:underline"
               onClick={() => setRows([...rows, { documentId: "", amount: "" }])}
-            >{tr("bank.addDocument")}</button>
+            >
+              {tr("bank.addDocument")}
+            </button>
             <label className="ms-auto flex items-center gap-2 text-ink-muted">
               {inbound ? tr("bank.feeBankKept") : tr("bank.feeBankCharged")}
               <input
@@ -173,11 +192,18 @@ function SplitEditor({
             </label>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
-            <span className={figures.left < 0 ? "text-red-600" : "text-ink-muted"}>{trn("bank.recordsLeftLine", { v0: fromUnits(figures.net), remaining: options.remaining, v1: figures.left === 0
-                ? tr("bank.all2")
-                : figures.left > 0
-                  ? tr("bank.wouldStillLeft", { v0: fromUnits(figures.left) })
-                  : tr("bank.tooMuch", { v0: fromUnits(-figures.left) }) })}</span>
+            <span className={figures.left < 0 ? "text-red-600" : "text-ink-muted"}>
+              {trn("bank.recordsLeftLine", {
+                v0: fromUnits(figures.net),
+                remaining: options.remaining,
+                v1:
+                  figures.left === 0
+                    ? tr("bank.all2")
+                    : figures.left > 0
+                      ? tr("bank.wouldStillLeft", { v0: fromUnits(figures.left) })
+                      : tr("bank.tooMuch", { v0: fromUnits(-figures.left) }),
+              })}
+            </span>
             <button
               type="button"
               disabled={busy || !figures.valid || figures.left < 0}
@@ -192,10 +218,14 @@ function SplitEditor({
                 )
               }
               className="ms-auto rounded-lg bg-brand px-3 py-1 font-medium text-white disabled:opacity-50"
-            >{tr("bank.recordSplit")}</button>
+            >
+              {tr("bank.recordSplit")}
+            </button>
           </div>
           {options.openDocumentsTruncated === true && (
-            <div className="mt-1 text-xs text-ink-faint">{tr("bank.only100EarliestDueDocuments")}</div>
+            <div className="mt-1 text-xs text-ink-faint">
+              {tr("bank.only100EarliestDueDocuments")}
+            </div>
           )}
         </>
       )}
@@ -310,7 +340,11 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
         </td>
         <td className="py-2 pe-3">
           <div>{line.description ?? "—"}</div>
-          {line.reference && <div className="text-xs text-ink-faint">{trn("bank.ref", { reference: line.reference })}</div>}
+          {line.reference && (
+            <div className="text-xs text-ink-faint">
+              {trn("bank.ref", { reference: line.reference })}
+            </div>
+          )}
         </td>
         <td className="py-2">
           {line.matchedPayments.map((p) => (
@@ -320,7 +354,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
               </Link>
               <span className="ms-1 text-xs text-ink-faint">
                 {p.amount}
-                {p.fee !== null && p.fee !== "" && Number(p.fee) !== 0 ? tr("bank.fee", { fee: p.fee }) : ""}
+                {p.fee !== null && p.fee !== "" && Number(p.fee) !== 0
+                  ? tr("bank.fee", { fee: p.fee })
+                  : ""}
                 {p.shareId !== undefined && p.shareId !== null && p.recorded !== undefined
                   ? tr("bank.line", { recorded: p.recorded })
                   : ""}
@@ -330,7 +366,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
           {line.matchStatus !== "matched" && (
             <div className="flex items-center gap-2">
               {line.matchStatus === "partial" && (
-                <span className="text-xs text-amber-700">{trn("bank.left", { remaining: line.remaining })}</span>
+                <span className="text-xs text-amber-700">
+                  {trn("bank.left", { remaining: line.remaining })}
+                </span>
               )}
               <button
                 type="button"
@@ -352,9 +390,15 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                 <div className="flex flex-col">
                   {(options.spreadSuggestions ?? []).length > 0 && (
                     <div className="mb-2">
-                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{trn("bank.onePaymentOverSeveralLines", { v0: options.spreadWindowDays !== undefined && (
-                          <span className="normal-case tracking-normal">{trn("bank.linesWithinOne", { count: options.spreadWindowDays })}</span>
-                        ) })}</div>
+                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        {trn("bank.onePaymentOverSeveralLines", {
+                          v0: options.spreadWindowDays !== undefined && (
+                            <span className="normal-case tracking-normal">
+                              {trn("bank.linesWithinOne", { count: options.spreadWindowDays })}
+                            </span>
+                          ),
+                        })}
+                      </div>
                       {(options.spreadSuggestions ?? []).map((s) => (
                         <div
                           key={`${s.paymentId}:${s.lines.map((l) => l.lineId).join(",")}`}
@@ -367,14 +411,23 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                             >
                               {s.paymentNumber ?? tr("bank.payment")}
                             </Link>
-                            <span className="ms-2 text-ink-muted">{trn("bank.notYetLine", { unrecorded: s.unrecorded, currency: line.currency })}</span>
+                            <span className="ms-2 text-ink-muted">
+                              {trn("bank.notYetLine", {
+                                unrecorded: s.unrecorded,
+                                currency: line.currency,
+                              })}
+                            </span>
                             {s.namedByLine && (
-                              <span className="ms-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{tr("bank.namedBankLine")}</span>
+                              <span className="ms-2 rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                                {tr("bank.namedBankLine")}
+                              </span>
                             )}
                             <ul className="mt-0.5 text-xs text-ink-muted">
                               {s.lines.map((l) => (
                                 <li key={l.lineId}>
-                                  {l.thisLine ? tr("bank.line2") : tr("bank.line3", { v0: l.bookingDate ?? "?" })}
+                                  {l.thisLine
+                                    ? tr("bank.line2")
+                                    : tr("bank.line3", { v0: l.bookingDate ?? "?" })}
                                   {l.reference !== null && !l.thisLine
                                     ? tr("bank.ref2", { reference: l.reference })
                                     : ""}
@@ -393,38 +446,64 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                             disabled={busy}
                             onClick={() => spread(s)}
                             className="ms-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
-                          >{trn("bank.spreadOverLines", { length: s.lines.length })}</button>
+                          >
+                            {trn("bank.spreadOverLines", { length: s.lines.length })}
+                          </button>
                         </div>
                       ))}
                       {options.spreadSearchExhausted === true && (
-                        <div className="mt-1 text-xs text-ink-faint">{tr("bank.notEveryCombinationLinesWas")}</div>
+                        <div className="mt-1 text-xs text-ink-faint">
+                          {tr("bank.notEveryCombinationLinesWas")}
+                        </div>
                       )}
                     </div>
                   )}
                   {(options.spreadPoolCuts ?? []).length > 0 && (
                     <div className="mb-2 text-xs text-ink-faint">
                       {(options.spreadPoolCuts ?? []).map((cut) => (
-                        <div key={cut.paymentId}>{trn("bank.onlyNearestLinesAccountS", { v0: cut.paymentNumber ?? tr("bank.payment2"), linesSearched: cut.linesSearched, linesLeftOut: cut.linesLeftOut, v1: cut.linesLeftOut === 1 ? tr("bank.lineWas") : tr("bank.linesWere") })}</div>
+                        <div key={cut.paymentId}>
+                          {trn("bank.onlyNearestLinesAccountS", {
+                            v0: cut.paymentNumber ?? tr("bank.payment2"),
+                            linesSearched: cut.linesSearched,
+                            linesLeftOut: cut.linesLeftOut,
+                            v1: cut.linesLeftOut === 1 ? tr("bank.lineWas") : tr("bank.linesWere"),
+                          })}
+                        </div>
                       ))}
                     </div>
                   )}
                   {options.spreadLinesTruncated === true && (
-                    <div className="mb-2 text-xs text-ink-faint">{trn("bank.thereMoreOpenLinesThan", { v0: options.spreadWindowDays !== undefined
-                        ? tr("bank.withinDaysDate", { v0: String(options.spreadWindowDays) })
-                        : tr("bank.aroundDate") })}</div>
+                    <div className="mb-2 text-xs text-ink-faint">
+                      {trn("bank.thereMoreOpenLinesThan", {
+                        v0:
+                          options.spreadWindowDays !== undefined
+                            ? tr("bank.withinDaysDate", { v0: String(options.spreadWindowDays) })
+                            : tr("bank.aroundDate"),
+                      })}
+                    </div>
                   )}
                   {(options.combineSuggestions ?? []).length > 0 && (
                     <div className={combineFirst ? "order-first mb-2" : "mb-2"}>
-                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("bank.severalPaymentsMakingUpLine")}</div>
+                      <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                        {tr("bank.severalPaymentsMakingUpLine")}
+                      </div>
                       {(options.combineSuggestions ?? []).map((s) => (
                         <div
                           key={s.payments.map((p) => p.paymentId).join(",")}
                           className="mt-1 flex items-start gap-3"
                         >
                           <div>
-                            <span className="text-ink-muted">{trn("bank.paymentsTogether", { length: s.payments.length, total: s.total, currency: line.currency })}</span>
+                            <span className="text-ink-muted">
+                              {trn("bank.paymentsTogether", {
+                                length: s.payments.length,
+                                total: s.total,
+                                currency: line.currency,
+                              })}
+                            </span>
                             {!s.sameParty && (
-                              <span className="ms-2 text-xs text-amber-700">{tr("bank.moreThanOneCustomerSupplier")}</span>
+                              <span className="ms-2 text-xs text-amber-700">
+                                {tr("bank.moreThanOneCustomerSupplier")}
+                              </span>
                             )}
                             <ul className="mt-0.5 text-xs text-ink-muted">
                               {s.payments.map((p) => (
@@ -436,7 +515,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                                     {p.paymentNumber ?? tr("bank.payment")}
                                   </Link>
                                   : {p.unrecorded}
-                                  {p.paidAt !== null ? tr("bank.paid", { v0: p.paidAt.slice(0, 10) }) : ""}
+                                  {p.paidAt !== null
+                                    ? tr("bank.paid", { v0: p.paidAt.slice(0, 10) })
+                                    : ""}
                                   {p.namedByLine ? tr("bank.namedBankLine2") : ""}
                                 </li>
                               ))}
@@ -447,11 +528,15 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                             disabled={busy}
                             onClick={() => combine(s)}
                             className="ms-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
-                          >{trn("bank.recordAll", { length: s.payments.length })}</button>
+                          >
+                            {trn("bank.recordAll", { length: s.payments.length })}
+                          </button>
                         </div>
                       ))}
                       {options.combineSearchExhausted === true && (
-                        <div className="mt-1 text-xs text-ink-faint">{tr("bank.notEveryCombinationPaymentsWas")}</div>
+                        <div className="mt-1 text-xs text-ink-faint">
+                          {tr("bank.notEveryCombinationPaymentsWas")}
+                        </div>
                       )}
                     </div>
                   )}
@@ -463,19 +548,34 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                         disabled={busy}
                         onClick={() => find("wide")}
                         className="rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
-                      >{tr("bank.searchWider")}</button>
+                      >
+                        {tr("bank.searchWider")}
+                      </button>
                     </div>
                   )}
                   {options.searchDepth === "wide" && (
-                    <div className="mb-2 text-xs text-ink-faint">{tr("bank.searchedWiderLine")}</div>
+                    <div className="mb-2 text-xs text-ink-faint">
+                      {tr("bank.searchedWiderLine")}
+                    </div>
                   )}
                   {options.combinePoolCut != null && (
-                    <div className="mb-2 text-xs text-ink-faint">{trn("bank.onlyPaymentsDatedNearestLine", { paymentsSearched: options.combinePoolCut.paymentsSearched, paymentsLeftOut: options.combinePoolCut.paymentsLeftOut, v0: options.combinePoolCut.paymentsLeftOut === 1 ? tr("bank.paymentWas") : tr("bank.paymentsWere") })}</div>
+                    <div className="mb-2 text-xs text-ink-faint">
+                      {trn("bank.onlyPaymentsDatedNearestLine", {
+                        paymentsSearched: options.combinePoolCut.paymentsSearched,
+                        paymentsLeftOut: options.combinePoolCut.paymentsLeftOut,
+                        v0:
+                          options.combinePoolCut.paymentsLeftOut === 1
+                            ? tr("bank.paymentWas")
+                            : tr("bank.paymentsWere"),
+                      })}
+                    </div>
                   )}
                 </div>
                 {(options.existingPayments ?? []).length > 0 && (
                   <div className="mb-2">
-                    <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">{tr("bank.alreadyRecordedHand")}</div>
+                    <div className="text-xs font-medium uppercase tracking-wide text-ink-faint">
+                      {tr("bank.alreadyRecordedHand")}
+                    </div>
                     {(options.existingPayments ?? []).map((p) => (
                       <div key={p.id} className="mt-1 flex items-center gap-3">
                         <Link
@@ -490,32 +590,51 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                           {p.unrecorded !== undefined && p.unrecorded !== p.net
                             ? tr("bank.notYetLine2", { unrecorded: p.unrecorded })
                             : ""}
-                          {p.wouldRecord !== undefined ? tr("bank.linksHere", { wouldRecord: p.wouldRecord }) : ""}
+                          {p.wouldRecord !== undefined
+                            ? tr("bank.linksHere", { wouldRecord: p.wouldRecord })
+                            : ""}
                           {p.fillsLine
                             ? ""
-                            : tr("bank.leavesLine", { v0: fromUnits((toUnits(options.remaining) ?? 0) - (toUnits(p.wouldRecord ?? p.net) ?? 0)) })}
+                            : tr("bank.leavesLine", {
+                                v0: fromUnits(
+                                  (toUnits(options.remaining) ?? 0) -
+                                    (toUnits(p.wouldRecord ?? p.net) ?? 0),
+                                ),
+                              })}
                           {p.spreads === true &&
                           p.unrecorded !== undefined &&
                           p.wouldRecord !== undefined &&
                           p.unrecorded !== p.wouldRecord
-                            ? tr("bank.paymentLeftAnotherLine", { v0: fromUnits((toUnits(p.unrecorded) ?? 0) - (toUnits(p.wouldRecord) ?? 0)) })
+                            ? tr("bank.paymentLeftAnotherLine", {
+                                v0: fromUnits(
+                                  (toUnits(p.unrecorded) ?? 0) - (toUnits(p.wouldRecord) ?? 0),
+                                ),
+                              })
                             : ""}
                         </span>
                         {p.referenceMatches && (
-                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{tr("bank.namedBankLine3")}</span>
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                            {tr("bank.namedBankLine3")}
+                          </span>
                         )}
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => link(p.id)}
                           className="ms-auto rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
-                        >{tr("common.link")}</button>
+                        >
+                          {tr("common.link")}
+                        </button>
                       </div>
                     ))}
                     {options.existingPaymentsTruncated === true && (
-                      <div className="mt-1 text-xs text-ink-faint">{tr("bank.onlyMostRecentPaymentsWere")}</div>
+                      <div className="mt-1 text-xs text-ink-faint">
+                        {tr("bank.onlyMostRecentPaymentsWere")}
+                      </div>
                     )}
-                    <div className="mt-1 text-xs text-ink-faint">{tr("bank.paymentBankBookedSeveralLines")}</div>
+                    <div className="mt-1 text-xs text-ink-faint">
+                      {tr("bank.paymentBankBookedSeveralLines")}
+                    </div>
                   </div>
                 )}
                 {options.candidates.length === 0 &&
@@ -523,21 +642,37 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                   (options.existingPayments ?? []).length === 0 &&
                   (options.spreadSuggestions ?? []).length === 0 &&
                   (options.combineSuggestions ?? []).length === 0 && (
-                    <div className="text-ink-muted">{trn("bank.noOpenOwesExactlyLeft", { v0: inbound ? tr("common.docInvoice") : tr("common.docBill"), remaining: options.remaining, currency: line.currency })}</div>
+                    <div className="text-ink-muted">
+                      {trn("bank.noOpenOwesExactlyLeft", {
+                        v0: inbound ? tr("common.docInvoice") : tr("common.docBill"),
+                        remaining: options.remaining,
+                        currency: line.currency,
+                      })}
+                    </div>
                   )}
                 {options.candidates.map((c) => (
                   <div key={c.documentId} className="mt-1 flex items-center gap-3">
                     <span className="font-medium">{c.number ?? c.documentId}</span>
-                    <span className="text-ink-muted">{trn("bank.owes2", { outstanding: c.outstanding, state: c.state, v0: c.dueDate !== null ? tr("bank.due", { dueDate: c.dueDate }) : "" })}</span>
+                    <span className="text-ink-muted">
+                      {trn("bank.owes2", {
+                        outstanding: c.outstanding,
+                        state: c.state,
+                        v0: c.dueDate !== null ? tr("bank.due", { dueDate: c.dueDate }) : "",
+                      })}
+                    </span>
                     {c.referenceMatches && (
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{tr("bank.namedBankLine3")}</span>
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                        {tr("bank.namedBankLine3")}
+                      </span>
                     )}
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => match(c)}
                       className="ms-auto rounded-lg bg-brand px-3 py-1 font-medium text-white disabled:opacity-50"
-                    >{tr("bank.recordPayment")}</button>
+                    >
+                      {tr("bank.recordPayment")}
+                    </button>
                   </div>
                 ))}
                 {options.suggestions.map((sg, i) => (
@@ -547,7 +682,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                         {SUGGESTION_KIND_LABEL[sg.kind]}
                       </span>
                       {sg.namedByLine && (
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">{tr("bank.namedBankLine3")}</span>
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700">
+                          {tr("bank.namedBankLine3")}
+                        </span>
                       )}
                       <span className="text-ink-muted">{sg.reason}</span>
                       <span className="ms-auto flex gap-2">
@@ -564,7 +701,9 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                             })
                           }
                           className="rounded-lg border border-line px-3 py-1 text-ink disabled:opacity-50"
-                        >{tr("common.edit")}</button>
+                        >
+                          {tr("common.edit")}
+                        </button>
                         <button
                           type="button"
                           disabled={busy}
@@ -579,23 +718,33 @@ function LineRow({ line, onMatched }: { line: BankLine; onMatched: () => void })
                             )
                           }
                           className="rounded-lg bg-brand px-3 py-1 font-medium text-white disabled:opacity-50"
-                        >{tr("bank.record")}</button>
+                        >
+                          {tr("bank.record")}
+                        </button>
                       </span>
                     </div>
                     <ul className="mt-1 text-ink-muted">
                       {sg.allocations.map((a) => (
                         <li key={a.documentId}>
                           {a.number ?? a.documentId}: {a.amount}
-                          {a.amount !== a.outstanding ? tr("bank.owed", { outstanding: a.outstanding }) : ""}
+                          {a.amount !== a.outstanding
+                            ? tr("bank.owed", { outstanding: a.outstanding })
+                            : ""}
                         </li>
                       ))}
-                      {sg.fee !== "0.00" && <li>{trn("bank.bankFeePostedBankCharges", { fee: sg.fee })}</li>}
-                      {sg.leftOver !== "0.00" && <li>{trn("bank.lineLeftLater", { leftOver: sg.leftOver })}</li>}
+                      {sg.fee !== "0.00" && (
+                        <li>{trn("bank.bankFeePostedBankCharges", { fee: sg.fee })}</li>
+                      )}
+                      {sg.leftOver !== "0.00" && (
+                        <li>{trn("bank.lineLeftLater", { leftOver: sg.leftOver })}</li>
+                      )}
                     </ul>
                   </div>
                 ))}
                 {options.searchExhausted && (
-                  <div className="mt-1 text-xs text-ink-faint">{tr("bank.searchSplitsStoppedItsLimit")}</div>
+                  <div className="mt-1 text-xs text-ink-faint">
+                    {tr("bank.searchSplitsStoppedItsLimit")}
+                  </div>
                 )}
                 <SplitEditor
                   line={line}
@@ -692,14 +841,26 @@ export default function BankPage() {
         subtitle={tr("bank.importStatementsMatchThemInvoices")}
       />
       <div className="space-y-5 p-6">
-        <Link href="/bank/feeds" className="text-sm text-brand-700 hover:underline">{tr("bankFeeds.openFeeds")}</Link>
+        <Link href="/bank/feeds" className="text-sm text-brand-700 hover:underline">
+          {tr("bankFeeds.openFeeds")}
+        </Link>
         {accounts !== null && accounts.length === 0 && (
-          <div className="rounded-xl border border-line bg-white p-5 text-sm text-ink-muted">{trn("bank.thereNoBankAccountYet", { link: <Link href="/e/bank-accounts?new=1" className="text-brand-700 hover:underline">{tr("bank.addOne")}</Link> })}</div>
+          <div className="rounded-xl border border-line bg-white p-5 text-sm text-ink-muted">
+            {trn("bank.thereNoBankAccountYet", {
+              link: (
+                <Link href="/e/bank-accounts?new=1" className="text-brand-700 hover:underline">
+                  {tr("bank.addOne")}
+                </Link>
+              ),
+            })}
+          </div>
         )}
         {accounts !== null && accounts.length > 0 && (
           <>
             <div className="flex flex-wrap items-center gap-3">
-              <label className="text-sm text-ink-muted" htmlFor="account">{tr("common.account")}</label>
+              <label className="text-sm text-ink-muted" htmlFor="account">
+                {tr("common.account")}
+              </label>
               <select
                 id="account"
                 className="rounded-lg border border-line px-3 py-1.5 text-sm"
@@ -724,7 +885,9 @@ export default function BankPage() {
                       href={`/e/bank-accounts/${current.id}`}
                       className="text-brand-700 hover:underline"
                     >
-                      {current.ledger_account_id ? tr("common.change") : tr("bank.giveItsOwnLedgerAccount")}
+                      {current.ledger_account_id
+                        ? tr("common.change")
+                        : tr("bank.giveItsOwnLedgerAccount")}
                     </Link>
                   </span>
                 );
@@ -733,7 +896,9 @@ export default function BankPage() {
 
             <div className="rounded-xl border border-line bg-white p-5">
               <div className="text-sm font-semibold text-ink">{tr("bank.importStatement")}</div>
-              <p className="mt-1 text-sm text-ink-muted">{tr("bank.exportStatementFromYourBank")}</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                {tr("bank.exportStatementFromYourBank")}
+              </p>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <input
                   type="file"
@@ -756,21 +921,40 @@ export default function BankPage() {
                   disabled={busy || file === null}
                   onClick={() => run(true)}
                   className="rounded-lg border border-line px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50"
-                >{tr("common.preview")}</button>
+                >
+                  {tr("common.preview")}
+                </button>
                 <button
                   type="button"
                   disabled={busy || preview === null}
                   onClick={() => run(false)}
                   className="rounded-lg bg-brand px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
-                >{trn("bank.import", { v0: previewLines.length > 0 ? tr("bank.nLines", { count: previewLines.length }) : "" })}</button>
+                >
+                  {trn("bank.import", {
+                    v0:
+                      previewLines.length > 0
+                        ? tr("bank.nLines", { count: previewLines.length })
+                        : "",
+                  })}
+                </button>
               </div>
               {preview !== null && (
                 <div className="mt-3 text-sm">
-                  <div className="text-ink-muted">{trn("bank.lineSRead", { length: previewLines.length, v0: preview.skippedNotBooked > 0
-                      ? tr("bank.notYetBookedLeftOut", { v0: preview.skippedNotBooked.toString() })
-                      : "", v1: preview.duplicatesInFile > 0
-                      ? tr("bank.repeatedFile", { v0: preview.duplicatesInFile.toString() })
-                      : "" })}</div>
+                  <div className="text-ink-muted">
+                    {trn("bank.lineSRead", {
+                      length: previewLines.length,
+                      v0:
+                        preview.skippedNotBooked > 0
+                          ? tr("bank.notYetBookedLeftOut", {
+                              v0: preview.skippedNotBooked.toString(),
+                            })
+                          : "",
+                      v1:
+                        preview.duplicatesInFile > 0
+                          ? tr("bank.repeatedFile", { v0: preview.duplicatesInFile.toString() })
+                          : "",
+                    })}
+                  </div>
                   <table className="mt-2 w-full text-sm">
                     <tbody>
                       {previewLines.slice(0, 10).map((l, i) => (
@@ -783,31 +967,66 @@ export default function BankPage() {
                     </tbody>
                   </table>
                   {previewLines.length > 10 && (
-                    <div className="mt-1 text-xs text-ink-faint">{trn("bank.more", { v0: previewLines.length - 10 })}</div>
+                    <div className="mt-1 text-xs text-ink-faint">
+                      {trn("bank.more", { v0: previewLines.length - 10 })}
+                    </div>
                   )}
                 </div>
               )}
               {result !== null && (
-                <div className="mt-3 text-sm text-emerald-700">{trn("bank.importedNewLineSWere", { v0: result.imported ?? 0, v1: result.alreadyImported ?? 0, v2: (result.refused?.length ?? 0) > 0 && (
-                    <span className="text-red-600">{trn("bank.refused", { length: result.refused?.length, error: result.refused?.[0]?.error })}</span>
-                  ) })}
+                <div className="mt-3 text-sm text-emerald-700">
+                  {trn("bank.importedNewLineSWere", {
+                    v0: result.imported ?? 0,
+                    v1: result.alreadyImported ?? 0,
+                    v2: (result.refused?.length ?? 0) > 0 && (
+                      <span className="text-red-600">
+                        {trn("bank.refused", {
+                          length: result.refused?.length,
+                          error: result.refused?.[0]?.error,
+                        })}
+                      </span>
+                    ),
+                  })}
                   {result.statements !== undefined && result.statements.stated > 0 && (
-                    <span>{tr("bank.statementsRecorded", { recorded: result.statements.recorded, already: result.statements.alreadyRecorded })}</span>
+                    <span>
+                      {tr("bank.statementsRecorded", {
+                        recorded: result.statements.recorded,
+                        already: result.statements.alreadyRecorded,
+                      })}
+                    </span>
                   )}
                   {result.statements !== undefined && result.statements.notAddingUp.length > 0 && (
-                    <span className="text-amber-700">{tr("bank.statementsNotAddingUp", { v0: result.statements.notAddingUp.join(", ") })}</span>
+                    <span className="text-amber-700">
+                      {tr("bank.statementsNotAddingUp", {
+                        v0: result.statements.notAddingUp.join(", "),
+                      })}
+                    </span>
                   )}
                 </div>
               )}
             </div>
 
-            {accountId !== "" && <BankLedgerReconciliation bankAccountId={accountId} refreshKey={ledgerRefresh} />}
+            {accountId !== "" && (
+              <BankLedgerReconciliation bankAccountId={accountId} refreshKey={ledgerRefresh} />
+            )}
 
             <div className="rounded-xl border border-line bg-white p-5">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="me-auto text-sm font-semibold text-ink">{trn("bank.lines", { v0: totals !== null
-                    ? tr("bank.matched2", { v0: totals.matched.toString(), v1: totals.lines.toString(), v2: totals.partial > 0 ? tr("bank.part", { v0: totals.partial.toString() }) : "" })
-                    : "" })}</div>
+                <div className="me-auto text-sm font-semibold text-ink">
+                  {trn("bank.lines", {
+                    v0:
+                      totals !== null
+                        ? tr("bank.matched2", {
+                            v0: totals.matched.toString(),
+                            v1: totals.lines.toString(),
+                            v2:
+                              totals.partial > 0
+                                ? tr("bank.part", { v0: totals.partial.toString() })
+                                : "",
+                          })
+                        : "",
+                  })}
+                </div>
                 {(["unmatched", "matched", "all"] as const).map((s) => (
                   <button
                     key={s}
@@ -815,7 +1034,11 @@ export default function BankPage() {
                     onClick={() => setStatus(s)}
                     className={`rounded-lg px-3 py-1.5 text-sm ${status === s ? "bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft"}`}
                   >
-                    {s === "unmatched" ? tr("bank.match") : s === "matched" ? tr("bank.matched") : tr("common.all")}
+                    {s === "unmatched"
+                      ? tr("bank.match")
+                      : s === "matched"
+                        ? tr("bank.matched")
+                        : tr("common.all")}
                   </button>
                 ))}
               </div>

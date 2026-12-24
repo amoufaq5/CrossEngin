@@ -137,7 +137,9 @@ export function buildStringToSign(input: {
   readonly scope: string;
   readonly canonicalRequest: string;
 }): string {
-  return [AWS_SIGV4_ALGORITHM, input.amzDate, input.scope, sha256(input.canonicalRequest)].join("\n");
+  return [AWS_SIGV4_ALGORITHM, input.amzDate, input.scope, sha256(input.canonicalRequest)].join(
+    "\n",
+  );
 }
 
 export function deriveSigningKeyHex(input: {

@@ -93,7 +93,9 @@ describe("pipelineExecutionToOutcome", () => {
   });
 
   it("falls back to 'unrouted' when there is no routeOperationId", () => {
-    const out = pipelineExecutionToOutcome(makeExecution({ status: 200, outcome: "pass", operationId: null }));
+    const out = pipelineExecutionToOutcome(
+      makeExecution({ status: 200, outcome: "pass", operationId: null }),
+    );
     expect(out.surface).toBe("unrouted");
   });
 
@@ -125,13 +127,25 @@ describe("SloRequestObserver", () => {
       onDeclarationError: () => undefined,
       alertPolicy: policy,
       systemActorUserId: "00000000-0000-0000-0000-000000000001",
-      registrations: [{ slo: sloFor(SURFACE), category: "availability", rollback: { flagId: "ff_checkout01", safeValueJson: "false" } }],
+      registrations: [
+        {
+          slo: sloFor(SURFACE),
+          category: "availability",
+          rollback: { flagId: "ff_checkout01", safeValueJson: "false" },
+        },
+      ],
       clock,
     });
     const observer = new SloRequestObserver({ recorders: [engine] });
     const sink = observer.asExecutionSink();
     for (let i = 0; i < 25; i += 1) {
-      sink(makeExecution({ status: 503, outcome: "error", at: new Date(Date.parse(END) - i * 1_000).toISOString() }));
+      sink(
+        makeExecution({
+          status: 503,
+          outcome: "error",
+          at: new Date(Date.parse(END) - i * 1_000).toISOString(),
+        }),
+      );
     }
     const decisions = await engine.evaluate();
     expect(decisions).toHaveLength(1);
@@ -165,7 +179,12 @@ describe("SloEvaluationScheduler", () => {
       clock: new FixedClock(new Date(END)),
     });
     for (let i = 0; i < 25; i += 1) {
-      engine.recordOutcome({ surface: SURFACE, outcome: "error", at: new Date(Date.parse(END) - i * 1_000).toISOString(), statusCode: 503 });
+      engine.recordOutcome({
+        surface: SURFACE,
+        outcome: "error",
+        at: new Date(Date.parse(END) - i * 1_000).toISOString(),
+        statusCode: 503,
+      });
     }
     return engine;
   }
@@ -274,7 +293,11 @@ describe("SLO enforcement on the live request stream", () => {
       recorders: [
         {
           recordOutcome: (o) =>
-            engine.recordOutcome({ ...o, surface: "gateway", outcome: o.statusCode === 401 ? "error" : o.outcome }),
+            engine.recordOutcome({
+              ...o,
+              surface: "gateway",
+              outcome: o.statusCode === 401 ? "error" : o.outcome,
+            }),
         },
       ],
     });
@@ -524,10 +547,7 @@ describe("resolving an SLO breach's page on recovery (ADR-0326)", () => {
   it("does not resolve while the breach is still ongoing", async () => {
     const resolved: Array<readonly PageDirective[]> = [];
     const s = scheduler(
-      [
-        [breached([DIRECTIVE])],
-        [recovered({ kind: "breach_ongoing", closeOut: null })],
-      ],
+      [[breached([DIRECTIVE])], [recovered({ kind: "breach_ongoing", closeOut: null })]],
       resolved,
     );
     await s.evaluateOnce();
@@ -703,7 +723,11 @@ describe("resolving an SLO breach's page on recovery (ADR-0326)", () => {
 
 describe("escalation and delivered pages through the scheduler (M-23, ADR-0415)", () => {
   const INC = "INC-2026-0002";
-  const SEV2 = { incidentId: INC, severity: "sev2", channels: [{ kind: "slack", channel: "#sre" }] } as unknown as PageDirective;
+  const SEV2 = {
+    incidentId: INC,
+    severity: "sev2",
+    channels: [{ kind: "slack", channel: "#sre" }],
+  } as unknown as PageDirective;
   const SEV1 = {
     incidentId: INC,
     severity: "sev1",
@@ -791,7 +815,12 @@ describe("summarizing an escalation and a release", () => {
       pages: [page],
       regraded: true,
     });
-    expect(escalated).toMatchObject({ kind: "breach_escalated", severity: "sev2", pages: [page], pagesDelivered: false });
+    expect(escalated).toMatchObject({
+      kind: "breach_escalated",
+      severity: "sev2",
+      pages: [page],
+      pagesDelivered: false,
+    });
     const delivered = summarizeAvailabilityDecision({
       kind: "breach_escalated",
       surface: SURFACE,

@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 
-import { readRows, requireIsoInstant, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import {
@@ -113,12 +119,21 @@ export class BankFeedRowUnreadable extends Error {
 /** A link refused by one of the two uniqueness rules: one feed per bank account, one bank account per feed. */
 export class BankFeedLinkTaken extends Error {
   constructor(readonly which: "bank_account" | "provider_account") {
-    super(which === "bank_account" ? "that bank account already has a feed" : "that feed account is already linked");
+    super(
+      which === "bank_account"
+        ? "that bank account already has a feed"
+        : "that feed account is already linked",
+    );
     this.name = "BankFeedLinkTaken";
   }
 }
 
-function member<T extends string>(table: string, field: string, domain: readonly T[], value: unknown): T {
+function member<T extends string>(
+  table: string,
+  field: string,
+  domain: readonly T[],
+  value: unknown,
+): T {
   if (typeof value === "string" && (domain as readonly string[]).includes(value)) return value as T;
   throw new BankFeedRowUnreadable(table, field);
 }
@@ -157,7 +172,11 @@ function rowToConnection(row: BankFeedConnectionRow): BankFeedConnection {
 function rowToLink(row: BankFeedAccountRow): BankFeedLink {
   const t = "bank_feed_accounts";
   const result = row.last_result;
-  if (result !== null && result !== undefined && (typeof result !== "object" || Array.isArray(result))) {
+  if (
+    result !== null &&
+    result !== undefined &&
+    (typeof result !== "object" || Array.isArray(result))
+  ) {
     throw new BankFeedRowUnreadable(t, "last_result");
   }
   return {
@@ -173,7 +192,8 @@ function rowToLink(row: BankFeedAccountRow): BankFeedLink {
     syncState: optionalText(row.sync_state),
     syncLeaseUntil: optionalInstant(row.sync_lease_until, "sync_lease_until"),
     lastSyncedAt: optionalInstant(row.last_synced_at, "last_synced_at"),
-    lastResult: result === null || result === undefined ? null : (result as Record<string, unknown>),
+    lastResult:
+      result === null || result === undefined ? null : (result as Record<string, unknown>),
     createdBy: optionalText(row.created_by),
     createdAt: requireIsoInstant(row.created_at, "created_at"),
     updatedAt: requireIsoInstant(row.updated_at, "updated_at"),
@@ -233,13 +253,26 @@ export interface BankFeedStorePort {
   insertConnection(input: BankFeedConnectionInsert): Promise<BankFeedConnection>;
   connection(tenantId: string, connectionId: string): Promise<BankFeedConnection | null>;
   connections(tenantId: string): Promise<readonly BankFeedConnection[]>;
-  connectionByDigest(tenantId: string, provider: BankFeedProviderName, digest: string): Promise<BankFeedConnection | null>;
-  updateConnection(tenantId: string, connectionId: string, patch: BankFeedConnectionPatch): Promise<BankFeedConnection | null>;
+  connectionByDigest(
+    tenantId: string,
+    provider: BankFeedProviderName,
+    digest: string,
+  ): Promise<BankFeedConnection | null>;
+  updateConnection(
+    tenantId: string,
+    connectionId: string,
+    patch: BankFeedConnectionPatch,
+  ): Promise<BankFeedConnection | null>;
   insertLink(input: BankFeedLinkInsert): Promise<BankFeedLink>;
   link(tenantId: string, linkId: string): Promise<BankFeedLink | null>;
   links(tenantId: string): Promise<readonly BankFeedLink[]>;
   deleteLink(tenantId: string, linkId: string): Promise<boolean>;
-  setLinksStatus(tenantId: string, connectionId: string, status: BankFeedLinkStatus, stopReason: string | null): Promise<number>;
+  setLinksStatus(
+    tenantId: string,
+    connectionId: string,
+    status: BankFeedLinkStatus,
+    stopReason: string | null,
+  ): Promise<number>;
   /** Takes the link's sync lease, or null when another run holds it (or the link is gone). */
   claimLink(tenantId: string, linkId: string, leaseMs: number): Promise<BankFeedLink | null>;
   /** Keeps the lease a little longer while a long sync is still writing; false when it was lost. */
@@ -252,9 +285,13 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
   private readonly schema: string;
   private readonly onUnreadable: UnreadableRowReporter;
 
-  constructor(conn: PgConnection, opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter }) {
+  constructor(
+    conn: PgConnection,
+    opts: { readonly schema?: string; readonly onUnreadable: UnreadableRowReporter },
+  ) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.schema = schema;
     this.onUnreadable = opts.onUnreadable;
@@ -275,7 +312,15 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
            (tenant_id, connection_id, provider, status, credentials_sealed, lookup_digest, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING ${CONNECTION_COLUMNS}`,
-        [input.tenantId, input.connectionId, input.provider, input.status, input.credentialsSealed, input.lookupDigest, input.createdBy],
+        [
+          input.tenantId,
+          input.connectionId,
+          input.provider,
+          input.status,
+          input.credentialsSealed,
+          input.lookupDigest,
+          input.createdBy,
+        ],
       );
       const row = r.rows[0];
       if (row === undefined) throw new Error("connecting the bank feed wrote no row");
@@ -301,10 +346,19 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
         [tenantId],
       ),
     );
-    return readRows(result.rows, rowToConnection, (r) => textIdentity(r, "connection_id"), this.onUnreadable);
+    return readRows(
+      result.rows,
+      rowToConnection,
+      (r) => textIdentity(r, "connection_id"),
+      this.onUnreadable,
+    );
   }
 
-  async connectionByDigest(tenantId: string, provider: BankFeedProviderName, digest: string): Promise<BankFeedConnection | null> {
+  async connectionByDigest(
+    tenantId: string,
+    provider: BankFeedProviderName,
+    digest: string,
+  ): Promise<BankFeedConnection | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query<BankFeedConnectionRow>(
         `SELECT ${CONNECTION_COLUMNS} FROM ${this.connectionsTable}
@@ -317,7 +371,11 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
     });
   }
 
-  async updateConnection(tenantId: string, connectionId: string, patch: BankFeedConnectionPatch): Promise<BankFeedConnection | null> {
+  async updateConnection(
+    tenantId: string,
+    connectionId: string,
+    patch: BankFeedConnectionPatch,
+  ): Promise<BankFeedConnection | null> {
     // One statement whatever the patch holds: each column is replaced only when its flag says the
     // patch names it, so a field the patch leaves out keeps its value and a null it names clears it.
     const given = (v: unknown): boolean => v !== undefined;
@@ -379,7 +437,11 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
     } catch (err) {
       const e = err as { code?: unknown; constraint?: unknown };
       if (e.code === "23505") {
-        throw new BankFeedLinkTaken(e.constraint === "bank_feed_accounts_provider_account_key" ? "provider_account" : "bank_account");
+        throw new BankFeedLinkTaken(
+          e.constraint === "bank_feed_accounts_provider_account_key"
+            ? "provider_account"
+            : "bank_account",
+        );
       }
       throw err;
     }
@@ -408,12 +470,20 @@ export class PostgresBankFeedStore implements BankFeedStorePort {
 
   async deleteLink(tenantId: string, linkId: string): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const r = await tx.query(`DELETE FROM ${this.accountsTable} WHERE tenant_id = $1 AND link_id = $2`, [tenantId, linkId]);
+      const r = await tx.query(
+        `DELETE FROM ${this.accountsTable} WHERE tenant_id = $1 AND link_id = $2`,
+        [tenantId, linkId],
+      );
       return (r.rowCount ?? 0) > 0;
     });
   }
 
-  async setLinksStatus(tenantId: string, connectionId: string, status: BankFeedLinkStatus, stopReason: string | null): Promise<number> {
+  async setLinksStatus(
+    tenantId: string,
+    connectionId: string,
+    status: BankFeedLinkStatus,
+    stopReason: string | null,
+  ): Promise<number> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query(
         `UPDATE ${this.accountsTable} SET status = $3, stop_reason = $4, updated_at = now()

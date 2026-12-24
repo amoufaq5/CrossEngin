@@ -68,7 +68,8 @@ export function entityWords(name: string): string {
  * `order` → `orders`. Case is preserved (`Entry` → `Entries`).
  */
 export function regularEnglishPlural(word: string): string {
-  if (/[^aeiouAEIOU][yY]$/.test(word)) return `${word.slice(0, -1)}${word.endsWith("Y") ? "IES" : "ies"}`;
+  if (/[^aeiouAEIOU][yY]$/.test(word))
+    return `${word.slice(0, -1)}${word.endsWith("Y") ? "IES" : "ies"}`;
   if (/(s|x|z|ch|sh)$/i.test(word)) return `${word}es`;
   return `${word}s`;
 }
@@ -121,7 +122,9 @@ export const IRREGULAR_ENGLISH_PLURALS: Readonly<Record<string, string>> = Objec
 function inCaseOf(word: string, irregular: string): string {
   if (word.length > 1 && word === word.toUpperCase()) return irregular.toUpperCase();
   const first = word[0];
-  return first !== undefined && first !== first.toLowerCase() ? irregular[0]!.toUpperCase() + irregular.slice(1) : irregular;
+  return first !== undefined && first !== first.toLowerCase()
+    ? irregular[0]!.toUpperCase() + irregular.slice(1)
+    : irregular;
 }
 
 /**
@@ -132,7 +135,8 @@ function inCaseOf(word: string, irregular: string): string {
  */
 export function pluralEnglishWord(word: string): string {
   const lower = word.toLowerCase();
-  if (Object.hasOwn(IRREGULAR_ENGLISH_PLURALS, lower)) return inCaseOf(word, IRREGULAR_ENGLISH_PLURALS[lower]!);
+  if (Object.hasOwn(IRREGULAR_ENGLISH_PLURALS, lower))
+    return inCaseOf(word, IRREGULAR_ENGLISH_PLURALS[lower]!);
   return regularEnglishPlural(word);
 }
 
@@ -160,12 +164,20 @@ export function entityPluralWords(name: string): string {
 export function derivedEnglishLabel(key: string): string | null {
   const parts = key.split(".");
   if (parts[0] === "entity" && parts.length === 2) return entityPluralWords(parts[1]!);
-  if (parts[0] === "entity" && parts.length === 3 && parts[2] === "singular") return entityWords(parts[1]!);
+  if (parts[0] === "entity" && parts.length === 3 && parts[2] === "singular")
+    return entityWords(parts[1]!);
   const last = parts[parts.length - 1]!;
-  if ((parts[0] === "field" || parts[0] === "value" || parts[0] === "transition") && parts.length === 2) {
+  if (
+    (parts[0] === "field" || parts[0] === "value" || parts[0] === "transition") &&
+    parts.length === 2
+  ) {
     return titleCaseIdentifier(last);
   }
-  if (parts[0] === "entity" && parts.length >= 4 && ["field", "value", "transition"].includes(parts[parts.length - 2]!)) {
+  if (
+    parts[0] === "entity" &&
+    parts.length >= 4 &&
+    ["field", "value", "transition"].includes(parts[parts.length - 2]!)
+  ) {
     return titleCaseIdentifier(last);
   }
   return null;
@@ -185,7 +197,10 @@ export function manifestLabelLocales(manifest: Pick<Manifest, "i18n">): readonly
  * The best locale this manifest can answer for `requested`: an exact bundle, else one with the same
  * base language, else the manifest's default (English when it declares none).
  */
-export function pickManifestLocale(manifest: Pick<Manifest, "i18n">, requested: string | null | undefined): string {
+export function pickManifestLocale(
+  manifest: Pick<Manifest, "i18n">,
+  requested: string | null | undefined,
+): string {
   const available = manifestLabelLocales(manifest);
   const fallback = manifest.i18n?.defaultLocale ?? "en";
   if (requested === undefined || requested === null || requested === "") return fallback;
@@ -220,7 +235,9 @@ export function manifestLabel(
  * field and enum value by its generic key, each transition by its generic key, each department and
  * each role description. What a pack's translation is measured against.
  */
-export function manifestLabelKeys(manifest: Pick<Manifest, "entities" | "workflows" | "roles">): readonly string[] {
+export function manifestLabelKeys(
+  manifest: Pick<Manifest, "entities" | "workflows" | "roles">,
+): readonly string[] {
   const keys = new Set<string>();
   for (const entity of manifest.entities ?? []) {
     keys.add(entityLabelKey(entity.name));

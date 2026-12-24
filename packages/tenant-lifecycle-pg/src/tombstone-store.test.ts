@@ -144,7 +144,14 @@ function assembledAt(id: string): TombstoneRecord {
     approvedBy: "bob@example.test",
     anchors: [{ kind: "rfc3161_timestamp", reference: "caller-chose-this", anchoredAt: AT }],
     // `shared_tables` erases and attests (ADR-0329); the contract refuses declaring it absent.
-    capabilities: { tenant_schema: "erases", shared_tables: "erases", object_storage: "absent", backups: "absent", search_indexes: "absent", caches: "absent" },
+    capabilities: {
+      tenant_schema: "erases",
+      shared_tables: "erases",
+      object_storage: "absent",
+      backups: "absent",
+      search_indexes: "absent",
+      caches: "absent",
+    },
     recordStorage: RECORD_STORAGE,
     attestations: [ATTESTATION, SHARED_ATTESTATION],
   });
@@ -185,7 +192,8 @@ function fakePg(rows: readonly Record<string, unknown>[] = []): Fake {
       calls.push({ sql: "COMMIT", params: [] });
       return out;
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const anchorer: TombstoneAnchorer = {
@@ -199,7 +207,10 @@ function fakePg(rows: readonly Record<string, unknown>[] = []): Fake {
   return { conn, calls, anchorer, appended, sql: () => calls.map((c) => c.sql) };
 }
 
-function rowOf(record: TombstoneRecord, over: Record<string, unknown> = {}): Record<string, unknown> {
+function rowOf(
+  record: TombstoneRecord,
+  over: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     tombstone_id: record.id,
     kind: record.kind,
@@ -233,9 +244,7 @@ function rowOf(record: TombstoneRecord, over: Record<string, unknown> = {}): Rec
     // obligations is a v3 label with nothing to hash, so it gets no manifest subject at all and
     // `verify` reports a tamper on an honest proof. `null` and `'[]'` are different facts here.
     retained_obligations:
-      record.retainedObligations === undefined
-        ? null
-        : JSON.stringify(record.retainedObligations),
+      record.retainedObligations === undefined ? null : JSON.stringify(record.retainedObligations),
     // ADR-0351, and the sharpest member of the four: the other three columns have a default that is
     // the honest reading of a row written before them, and a record-storage declaration has none —
     // every value of it is a claim. So a fake that dropped this column would report a tamper on
@@ -517,9 +526,9 @@ describe("write", () => {
 
   it("honours a schema override and refuses an invalid identifier", () => {
     const { conn, anchorer } = fakePg();
-    expect(() => new PostgresTombstoneStore(conn, anchorer, { schema: 'x"; DROP TABLE y; --' })).toThrow(
-      /invalid schema identifier/,
-    );
+    expect(
+      () => new PostgresTombstoneStore(conn, anchorer, { schema: 'x"; DROP TABLE y; --' }),
+    ).toThrow(/invalid schema identifier/);
     expect(() => new PostgresTombstoneStore(conn, anchorer, { schema: "other" })).not.toThrow();
   });
 });
@@ -529,7 +538,9 @@ describe("read and listForTenant", () => {
     const record = recordOf();
     const { conn, anchorer, sql } = fakePg([rowOf(record)]);
     await new PostgresTombstoneStore(conn, anchorer).read(record.id);
-    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(true);
+    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(
+      true,
+    );
   });
 
   it("returns null for a tombstone that is not there", async () => {
@@ -544,7 +555,10 @@ describe("read and listForTenant", () => {
     expect(stored?.record.id).toBe(record.id);
     expect(stored?.record.scope).toEqual(record.scope);
     expect(stored?.attestations).toEqual([ATTESTATION]);
-    expect(verifyTombstoneHashes(stored!.record)).toEqual({ contentManifestOk: true, proofOk: true });
+    expect(verifyTombstoneHashes(stored!.record)).toEqual({
+      contentManifestOk: true,
+      proofOk: true,
+    });
   });
 
   it("orders a tenant's tombstones newest first and casts the tenant id", async () => {
@@ -590,7 +604,9 @@ describe("findForRequest", () => {
   it("queries by the deletion request the tombstone names", async () => {
     const record = recordOf();
     const { conn, anchorer, calls } = fakePg([rowOf(record)]);
-    const found = await new PostgresTombstoneStore(conn, anchorer).findForRequest("dreq_abcdefgh1234");
+    const found = await new PostgresTombstoneStore(conn, anchorer).findForRequest(
+      "dreq_abcdefgh1234",
+    );
     const select = calls.find((c) => c.sql.includes("related_deletion_request_id"));
     expect(select?.sql).toContain("WHERE related_deletion_request_id = $1");
     expect(select?.params).toEqual(["dreq_abcdefgh1234"]);
@@ -601,7 +617,9 @@ describe("findForRequest", () => {
   it("elevates with app.platform_audit, since the evidence outlives its tenant", async () => {
     const { conn, anchorer, sql } = fakePg([]);
     await new PostgresTombstoneStore(conn, anchorer).findForRequest("dreq_abcdefgh1234");
-    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(true);
+    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(
+      true,
+    );
   });
 
   it("does not LIMIT, so two tombstones for one request are visible", async () => {
@@ -631,9 +649,9 @@ describe("findForRequest", () => {
 
 describe("scanAll", () => {
   /** The SELECT that actually reads the table, as opposed to the elevation. */
-  function scanSelect(calls: { sql: string; params: readonly unknown[] }[]):
-    | { sql: string; params: readonly unknown[] }
-    | undefined {
+  function scanSelect(
+    calls: { sql: string; params: readonly unknown[] }[],
+  ): { sql: string; params: readonly unknown[] } | undefined {
     return calls.find((c) => c.sql.includes("FROM meta.tenant_tombstones"));
   }
 
@@ -683,7 +701,9 @@ describe("scanAll", () => {
     // Under the isolation policy it would see only whichever tenant's context the connection held,
     // which for a tombstone is usually none — a sweep that silently covers one tenant is worse than
     // no sweep.
-    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(true);
+    expect(sql().some((s) => s.includes("set_config('app.platform_audit', 'on', true)"))).toBe(
+      true,
+    );
   });
 
   it("clamps the page size to the exported cap and to a floor of one", async () => {
@@ -848,7 +868,11 @@ describe("rowToStoredTombstone", () => {
     // row would be read under rules nothing signed. So an incoherent declaration is a finding
     // (ADR-0289), not a field quietly left off the record.
     const row = rowOf(recordOf(), {
-      record_storage: JSON.stringify({ model: "document_rows", schema: "public", relationCount: 3 }),
+      record_storage: JSON.stringify({
+        model: "document_rows",
+        schema: "public",
+        relationCount: 3,
+      }),
     });
     expect(() => rowToStoredTombstone(row)).toThrow(/no typed per-entity relations/);
   });
@@ -971,7 +995,9 @@ describe("reading the attestations column", () => {
 
   it("reports the write path's own evidence as parsed, since it was never round-tripped", async () => {
     const { conn, anchorer } = fakePg();
-    const stored = await new PostgresTombstoneStore(conn, anchorer).write(recordOf(), [ATTESTATION]);
+    const stored = await new PostgresTombstoneStore(conn, anchorer).write(recordOf(), [
+      ATTESTATION,
+    ]);
     expect(stored.attestationsRead).toBe("parsed");
     expect(stored.attestations).toEqual([ATTESTATION]);
   });
@@ -1093,7 +1119,9 @@ describe("verify", () => {
     // in the system that can see an edit the chain cannot (ADR-0323). This row is the edit.
     const record = retainingRecordOf();
     const { conn, anchorer } = fakePg([
-      rowOf(record, { retained_reason: "retained under legal obligation — backups: audit_logs_3y" }),
+      rowOf(record, {
+        retained_reason: "retained under legal obligation — backups: audit_logs_3y",
+      }),
     ]);
     const out = await new PostgresTombstoneStore(conn, anchorer).verify(record.id);
     expect(out.contentManifestOk).toBe(false);
@@ -1117,9 +1145,9 @@ describe("verify", () => {
     const { conn, anchorer } = fakePg([
       rowOf(record, { retained_obligations: JSON.stringify(["audit_logs_3y"]) }),
     ]);
-    expect((await new PostgresTombstoneStore(conn, anchorer).verify(record.id)).contentManifestOk).toBe(
-      false,
-    );
+    expect(
+      (await new PostgresTombstoneStore(conn, anchorer).verify(record.id)).contentManifestOk,
+    ).toBe(false);
   });
 
   it("catches a record-storage declaration edited after signing — the v4 deliverable", async () => {
@@ -1179,7 +1207,9 @@ describe("verify", () => {
     const honest = fakePg([rowOf(record, { attestations: "[]" })]);
     const destroyed = fakePg([rowOf(record, { attestations: "{}" })]);
     const a = await new PostgresTombstoneStore(honest.conn, honest.anchorer).verify(record.id);
-    const b = await new PostgresTombstoneStore(destroyed.conn, destroyed.anchorer).verify(record.id);
+    const b = await new PostgresTombstoneStore(destroyed.conn, destroyed.anchorer).verify(
+      record.id,
+    );
     // The pair that makes the field earn its place: both answer `null` for the comparison, because
     // neither ran one, and only `attestationsRead` says which of them is a finding.
     expect(a.matchesAttestations).toBeNull();

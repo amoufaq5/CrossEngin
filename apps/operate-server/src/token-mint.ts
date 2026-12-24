@@ -274,7 +274,9 @@ export function mintSessionToken(input: MintSessionTokenInput): MintedSessionTok
     );
   }
   if (!Number.isInteger(input.sessionEpoch) || input.sessionEpoch < 0) {
-    throw new Error(`session epoch must be a non-negative integer, got ${String(input.sessionEpoch)}`);
+    throw new Error(
+      `session epoch must be a non-negative integer, got ${String(input.sessionEpoch)}`,
+    );
   }
   const iat = Math.floor(input.now.getTime() / 1000);
   const claims: SessionTokenClaims = {

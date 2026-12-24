@@ -29,9 +29,10 @@ function fakePg(row: Record<string, unknown> | null): { conn: PgConnection; sele
   };
 
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
     close: async () => undefined,
   };
   return { conn, selects };
@@ -180,7 +181,13 @@ describe("the module billing fields (ADR-0524)", () => {
   });
 
   it("refuses lines it cannot read rather than reading them as single-plan", async () => {
-    const { conn } = fakePg({ plan_id: "p", status: "active", lines: [{ itemId: "si", kind: "module" }] });
-    await expect(new PostgresEntitlementResolver(conn).resolve(TENANT)).rejects.toBeInstanceOf(SubscriptionLinesUnreadable);
+    const { conn } = fakePg({
+      plan_id: "p",
+      status: "active",
+      lines: [{ itemId: "si", kind: "module" }],
+    });
+    await expect(new PostgresEntitlementResolver(conn).resolve(TENANT)).rejects.toBeInstanceOf(
+      SubscriptionLinesUnreadable,
+    );
   });
 });

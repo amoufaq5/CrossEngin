@@ -780,16 +780,22 @@ const CORE_ARABIC_LABELS: Readonly<Record<string, string>> = {
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
   "role.erp_admin.description":
     "صلاحيات كاملة للإنشاء والقراءة والتعديل والحذف في جميع مجالات النظام — العملاء والمخزون والمشتريات والمالية والموارد البشرية.",
-  "role.erp_accountant.description": "ينشئ الفواتير ويرسلها ويسجّلها مدفوعة، ويطّلع على حسابات العملاء وجهات الاتصال.",
+  "role.erp_accountant.description":
+    "ينشئ الفواتير ويرسلها ويسجّلها مدفوعة، ويطّلع على حسابات العملاء وجهات الاتصال.",
   "role.erp_viewer.description": "اطلاع فقط، للمدققين والمراقبين.",
   "role.inventory_manager.description": "يدير الأصناف والمستودعات وأرصدة المخزون وحركاته.",
-  "role.warehouse_clerk.description": "يسجّل حركات المخزون وإيصالات استلام البضائع، ويطّلع على الأصناف والمستودعات.",
-  "role.procurement_manager.description": "يدير الموردين وأوامر الشراء، ويعتمد المشتريات، ويرحّل إيصالات الاستلام.",
+  "role.warehouse_clerk.description":
+    "يسجّل حركات المخزون وإيصالات استلام البضائع، ويطّلع على الأصناف والمستودعات.",
+  "role.procurement_manager.description":
+    "يدير الموردين وأوامر الشراء، ويعتمد المشتريات، ويرحّل إيصالات الاستلام.",
   "role.ap_clerk.description": "يدير فواتير الموردين والمدفوعات الصادرة.",
   "role.controller.description": "مسؤول عن الأستاذ العام — حسابات الأستاذ وقيود اليومية والترحيل.",
-  "role.hr_manager.description": "يدير الأقسام والوظائف والموظفين وطلبات الإجازة، بما فيها البيانات الشخصية.",
-  "role.sales_manager.description": "مسؤول عن مسار المبيعات — العملاء المحتملون والفرص وعروض الأسعار وأوامر البيع والشحنات.",
-  "role.sales_rep.description": "يتابع العملاء المحتملين والفرص وعروض الأسعار، ويطّلع على حسابات العملاء وقوائم الأسعار.",
+  "role.hr_manager.description":
+    "يدير الأقسام والوظائف والموظفين وطلبات الإجازة، بما فيها البيانات الشخصية.",
+  "role.sales_manager.description":
+    "مسؤول عن مسار المبيعات — العملاء المحتملون والفرص وعروض الأسعار وأوامر البيع والشحنات.",
+  "role.sales_rep.description":
+    "يتابع العملاء المحتملين والفرص وعروض الأسعار، ويطّلع على حسابات العملاء وقوائم الأسعار.",
   "role.production_manager.description": "يدير قوائم المواد وأوامر العمل في أرض المصنع.",
   "role.project_manager.description": "يدير المشاريع ومهامها وسجلات ساعات العمل لتقديم الخدمات.",
   "role.asset_manager.description": "يدير الأصول الثابتة وأوامر الصيانة.",
@@ -819,12 +825,18 @@ const MODULE_ENGLISH: Readonly<Record<string, string>> = {
  * resolved by spread order.
  */
 function withRecruitingLabels(): Readonly<Record<string, string>> {
-  const relabelled = Object.keys(RECRUITING_ARABIC_LABELS).filter((k) => Object.hasOwn(CORE_ARABIC_LABELS, k));
-  if (relabelled.length > 0) throw new Error(`erp-core i18n: recruiting relabels ${relabelled.join(", ")}`);
+  const relabelled = Object.keys(RECRUITING_ARABIC_LABELS).filter((k) =>
+    Object.hasOwn(CORE_ARABIC_LABELS, k),
+  );
+  if (relabelled.length > 0)
+    throw new Error(`erp-core i18n: recruiting relabels ${relabelled.join(", ")}`);
   const merged = { ...CORE_ARABIC_LABELS, ...RECRUITING_ARABIC_LABELS };
   // Payroll (ADR-0606) under the same rule.
-  const payrollRelabels = Object.keys(PAYROLL_ARABIC_LABELS).filter((k) => Object.hasOwn(merged, k));
-  if (payrollRelabels.length > 0) throw new Error(`erp-core i18n: payroll relabels ${payrollRelabels.join(", ")}`);
+  const payrollRelabels = Object.keys(PAYROLL_ARABIC_LABELS).filter((k) =>
+    Object.hasOwn(merged, k),
+  );
+  if (payrollRelabels.length > 0)
+    throw new Error(`erp-core i18n: payroll relabels ${payrollRelabels.join(", ")}`);
   return { ...merged, ...PAYROLL_ARABIC_LABELS };
 }
 
@@ -839,7 +851,10 @@ function englishFor(key: string): string {
   const module = MODULE_ENGLISH[key];
   if (module !== undefined) return module;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_CORE_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_CORE_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-core i18n: no English for '${key}'`);
 }

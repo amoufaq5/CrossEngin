@@ -33,16 +33,18 @@ import {
 } from "./introspection.js";
 
 /** One-shot connection answering a queued result, for the single-statement probes below. */
-function fakeConn(results: readonly { rows: readonly unknown[]; rowCount: number }[]): PgConnection {
+function fakeConn(
+  results: readonly { rows: readonly unknown[]; rowCount: number }[],
+): PgConnection {
   const queue = [...results];
   return {
-    query: vi.fn(async <T,>(): Promise<PgQueryResult<T>> => {
+    query: vi.fn(async <T>(): Promise<PgQueryResult<T>> => {
       const next = queue.shift();
       if (next === undefined) throw new Error("fake asked for a result it was not given");
       return { rows: next.rows as readonly T[], rowCount: next.rowCount };
     }) as PgConnection["query"],
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(fakeConn([])),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(fakeConn([])),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>): Promise<T> => fn(),
     close: async (): Promise<void> => undefined,
   };
 }
@@ -75,9 +77,7 @@ describe("parseLiveSchema", () => {
   });
 
   it("assembles a table with its columns, indexes, and policies", () => {
-    const tables: TableRow[] = [
-      { schema: "meta", name: "tenants", rls_enabled: true },
-    ];
+    const tables: TableRow[] = [{ schema: "meta", name: "tenants", rls_enabled: true }];
     const columns: ColumnRow[] = [
       {
         table_name: "tenants",
@@ -148,7 +148,13 @@ describe("parseLiveSchema", () => {
         predicate: null,
         columns: ["x"],
       }) as IndexRow;
-    const live = parseLiveSchema("meta", tables, [], [row("bad", false), row("ok", true), row("old", undefined)], []);
+    const live = parseLiveSchema(
+      "meta",
+      tables,
+      [],
+      [row("bad", false), row("ok", true), row("old", undefined)],
+      [],
+    );
     const valid = new Map(live.tables[0]!.indexes.map((i) => [i.name, i.valid] as const));
     // A failed CREATE INDEX CONCURRENTLY leaves exactly this row; read as valid, it would be compared
     // by name and shape alone and never rebuilt.
@@ -165,9 +171,30 @@ describe("parseLiveSchema", () => {
       { schema: "meta", name: "b", rls_enabled: false },
     ];
     const columns: ColumnRow[] = [
-      { table_name: "a", column_name: "x", data_type: "int", not_null: true, default_expr: null, attnum: 1 },
-      { table_name: "b", column_name: "y", data_type: "int", not_null: false, default_expr: null, attnum: 1 },
-      { table_name: "a", column_name: "z", data_type: "int", not_null: false, default_expr: null, attnum: 2 },
+      {
+        table_name: "a",
+        column_name: "x",
+        data_type: "int",
+        not_null: true,
+        default_expr: null,
+        attnum: 1,
+      },
+      {
+        table_name: "b",
+        column_name: "y",
+        data_type: "int",
+        not_null: false,
+        default_expr: null,
+        attnum: 1,
+      },
+      {
+        table_name: "a",
+        column_name: "z",
+        data_type: "int",
+        not_null: false,
+        default_expr: null,
+        attnum: 2,
+      },
     ];
     const live = parseLiveSchema("meta", tables, columns, [], []);
     const a = live.tables.find((t) => t.name === "a");
@@ -179,7 +206,14 @@ describe("parseLiveSchema", () => {
   it("orphans rows whose table is not in the table list", () => {
     const tables: TableRow[] = [];
     const columns: ColumnRow[] = [
-      { table_name: "ghost", column_name: "x", data_type: "int", not_null: true, default_expr: null, attnum: 1 },
+      {
+        table_name: "ghost",
+        column_name: "x",
+        data_type: "int",
+        not_null: true,
+        default_expr: null,
+        attnum: 1,
+      },
     ];
     const live = parseLiveSchema("meta", tables, columns, [], []);
     expect(live.tables).toHaveLength(0);
@@ -190,8 +224,22 @@ describe("parseLiveSchema", () => {
       "meta",
       [{ schema: "meta", name: "t", rls_enabled: false }],
       [
-        { table_name: "t", column_name: "x", data_type: "int", not_null: false, default_expr: null, attnum: 1 },
-        { table_name: "t", column_name: "y", data_type: "int", not_null: true, default_expr: null, attnum: 2 },
+        {
+          table_name: "t",
+          column_name: "x",
+          data_type: "int",
+          not_null: false,
+          default_expr: null,
+          attnum: 1,
+        },
+        {
+          table_name: "t",
+          column_name: "y",
+          data_type: "int",
+          not_null: true,
+          default_expr: null,
+          attnum: 2,
+        },
       ],
       [],
       [],
@@ -299,10 +347,13 @@ describe("introspectSchema", () => {
   it("issues the six catalog queries in parallel and feeds them into parseLiveSchema", async () => {
     const observedSqls: string[] = [];
     const conn: PgConnection = {
-      query: vi.fn(async <T,>(sql: string): Promise<PgQueryResult<T>> => {
+      query: vi.fn(async <T>(sql: string): Promise<PgQueryResult<T>> => {
         observedSqls.push(sql);
         if (sql.includes("relkind = 'r'") && sql.includes("relrowsecurity")) {
-          return { rows: [{ schema: "meta", name: "x", rls_enabled: false }] as unknown as readonly T[], rowCount: 1 };
+          return {
+            rows: [{ schema: "meta", name: "x", rls_enabled: false }] as unknown as readonly T[],
+            rowCount: 1,
+          };
         }
         // Matched before the pg_attribute branch: the foreign-key query joins pg_attribute too.
         if (sql.includes("pg_constraint")) {
@@ -460,24 +511,44 @@ describe("parseLiveSchema — check constraints", () => {
   });
 
   it("carries a null expression through as undetermined rather than as absent", () => {
-    const live = parseLiveSchema("meta", tables, [], [], [], [], [
-      { table_name: "comms", constraint_name: "c", expression: null, columns: [] },
-    ]);
+    const live = parseLiveSchema(
+      "meta",
+      tables,
+      [],
+      [],
+      [],
+      [],
+      [{ table_name: "comms", constraint_name: "c", expression: null, columns: [] }],
+    );
     expect(live.tables[0]?.checkConstraints[0]?.expression).toBeNull();
   });
 
   it("accepts a check that references no column at all", () => {
-    const live = parseLiveSchema("meta", tables, [], [], [], [], [
-      { table_name: "comms", constraint_name: "c", expression: "(true)", columns: [] },
-    ]);
+    const live = parseLiveSchema(
+      "meta",
+      tables,
+      [],
+      [],
+      [],
+      [],
+      [{ table_name: "comms", constraint_name: "c", expression: "(true)", columns: [] }],
+    );
     expect(live.tables[0]?.checkConstraints[0]?.columns).toEqual([]);
   });
 
   it("groups several checks on one table in the order they arrive", () => {
-    const live = parseLiveSchema("meta", tables, [], [], [], [], [
-      { table_name: "comms", constraint_name: "a", expression: "(1)", columns: [] },
-      { table_name: "comms", constraint_name: "b", expression: "(2)", columns: [] },
-    ]);
+    const live = parseLiveSchema(
+      "meta",
+      tables,
+      [],
+      [],
+      [],
+      [],
+      [
+        { table_name: "comms", constraint_name: "a", expression: "(1)", columns: [] },
+        { table_name: "comms", constraint_name: "b", expression: "(2)", columns: [] },
+      ],
+    );
     expect(live.tables[0]?.checkConstraints.map((c) => c.name)).toEqual(["a", "b"]);
   });
 
@@ -510,30 +581,116 @@ const LIVE_CONFINEMENT_MATRIX: readonly {
     table: "plainrls",
     rowsSeen: 2,
     confined: false,
-    facts: { role: "r_owner", policiesActive: false, rlsEnabled: true, rlsForced: false, isOwner: true, bypassesRls: false },
+    facts: {
+      role: "r_owner",
+      policiesActive: false,
+      rlsEnabled: true,
+      rlsForced: false,
+      isOwner: true,
+      bypassesRls: false,
+    },
   },
   {
     role: "r_owner",
     table: "forcedrls",
     rowsSeen: 0,
     confined: true,
-    facts: { role: "r_owner", policiesActive: true, rlsEnabled: true, rlsForced: true, isOwner: true, bypassesRls: false },
+    facts: {
+      role: "r_owner",
+      policiesActive: true,
+      rlsEnabled: true,
+      rlsForced: true,
+      isOwner: true,
+      bypassesRls: false,
+    },
   },
-  { role: "r_bypass", table: "plainrls", rowsSeen: 2, confined: false,
-    facts: { role: "r_bypass", policiesActive: false, rlsEnabled: true, rlsForced: false, isOwner: false, bypassesRls: true } },
-  { role: "r_bypass", table: "forcedrls", rowsSeen: 2, confined: false,
-    facts: { role: "r_bypass", policiesActive: false, rlsEnabled: true, rlsForced: true, isOwner: false, bypassesRls: true } },
-  { role: "r_plain", table: "plainrls", rowsSeen: 0, confined: true,
-    facts: { role: "r_plain", policiesActive: true, rlsEnabled: true, rlsForced: false, isOwner: false, bypassesRls: false } },
-  { role: "r_plain", table: "forcedrls", rowsSeen: 0, confined: true,
-    facts: { role: "r_plain", policiesActive: true, rlsEnabled: true, rlsForced: true, isOwner: false, bypassesRls: false } },
+  {
+    role: "r_bypass",
+    table: "plainrls",
+    rowsSeen: 2,
+    confined: false,
+    facts: {
+      role: "r_bypass",
+      policiesActive: false,
+      rlsEnabled: true,
+      rlsForced: false,
+      isOwner: false,
+      bypassesRls: true,
+    },
+  },
+  {
+    role: "r_bypass",
+    table: "forcedrls",
+    rowsSeen: 2,
+    confined: false,
+    facts: {
+      role: "r_bypass",
+      policiesActive: false,
+      rlsEnabled: true,
+      rlsForced: true,
+      isOwner: false,
+      bypassesRls: true,
+    },
+  },
+  {
+    role: "r_plain",
+    table: "plainrls",
+    rowsSeen: 0,
+    confined: true,
+    facts: {
+      role: "r_plain",
+      policiesActive: true,
+      rlsEnabled: true,
+      rlsForced: false,
+      isOwner: false,
+      bypassesRls: false,
+    },
+  },
+  {
+    role: "r_plain",
+    table: "forcedrls",
+    rowsSeen: 0,
+    confined: true,
+    facts: {
+      role: "r_plain",
+      policiesActive: true,
+      rlsEnabled: true,
+      rlsForced: true,
+      isOwner: false,
+      bypassesRls: false,
+    },
+  },
   // The two cells no composition over these four facts can get right: `check_enable_rls` exempts a
   // superuser, and `rolsuper` is not among them. A repo-wide grep for `rolsuper` / `usesuper` /
   // `is_superuser` returns zero, so nothing here has ever been able to see it.
-  { role: "r_super_nobypass", table: "plainrls", rowsSeen: 2, confined: false,
-    facts: { role: "r_super_nobypass", policiesActive: false, rlsEnabled: true, rlsForced: false, isOwner: false, bypassesRls: false } },
-  { role: "r_super_nobypass", table: "forcedrls", rowsSeen: 2, confined: false,
-    facts: { role: "r_super_nobypass", policiesActive: false, rlsEnabled: true, rlsForced: true, isOwner: false, bypassesRls: false } },
+  {
+    role: "r_super_nobypass",
+    table: "plainrls",
+    rowsSeen: 2,
+    confined: false,
+    facts: {
+      role: "r_super_nobypass",
+      policiesActive: false,
+      rlsEnabled: true,
+      rlsForced: false,
+      isOwner: false,
+      bypassesRls: false,
+    },
+  },
+  {
+    role: "r_super_nobypass",
+    table: "forcedrls",
+    rowsSeen: 2,
+    confined: false,
+    facts: {
+      role: "r_super_nobypass",
+      policiesActive: false,
+      rlsEnabled: true,
+      rlsForced: true,
+      isOwner: false,
+      bypassesRls: false,
+    },
+  },
 ];
 
 describe("sessionWouldBeConfined", () => {
@@ -543,10 +700,13 @@ describe("sessionWouldBeConfined", () => {
     // derivation written in the test itself — two spellings of one composition, agreeing — and
     // called the single disagreement a property. Neither side was ever compared with a database.
     for (const cell of LIVE_CONFINEMENT_MATRIX) {
-      expect(sessionWouldBeConfined(cell.facts), `${cell.role} on ${cell.table}`).toBe(cell.confined);
-      expect(cell.confined, `${cell.role} on ${cell.table}: rowsSeen must agree with confined`).toBe(
-        cell.rowsSeen === 0,
+      expect(sessionWouldBeConfined(cell.facts), `${cell.role} on ${cell.table}`).toBe(
+        cell.confined,
       );
+      expect(
+        cell.confined,
+        `${cell.role} on ${cell.table}: rowsSeen must agree with confined`,
+      ).toBe(cell.rowsSeen === 0);
     }
   });
 
@@ -591,7 +751,14 @@ describe("sessionWouldBeConfined", () => {
           for (const isOwner of [false, true]) {
             for (const bypassesRls of [false, true]) {
               expect(
-                sessionWouldBeConfined({ role: "r", policiesActive, rlsEnabled, rlsForced, isOwner, bypassesRls }),
+                sessionWouldBeConfined({
+                  role: "r",
+                  policiesActive,
+                  rlsEnabled,
+                  rlsForced,
+                  isOwner,
+                  bypassesRls,
+                }),
                 `policiesActive=${policiesActive} rlsEnabled=${rlsEnabled} rlsForced=${rlsForced} isOwner=${isOwner} bypassesRls=${bypassesRls}`,
               ).toBe(policiesActive);
             }
@@ -614,9 +781,13 @@ describe("sessionPolicyVisibilityReason", () => {
   it("names the owner-under-FORCE case separately, because its remedy is different", () => {
     // "You do not own the table" and "you own it and FORCE confines the owner too" send an operator
     // to opposite fixes, which is the whole reason the four facts are still read.
-    const owned = LIVE_CONFINEMENT_MATRIX.find((c) => c.role === "r_owner" && c.table === "forcedrls");
+    const owned = LIVE_CONFINEMENT_MATRIX.find(
+      (c) => c.role === "r_owner" && c.table === "forcedrls",
+    );
     expect(sessionPolicyVisibilityReason(owned!.facts)).toBe("forced_on_owner");
-    const plain = LIVE_CONFINEMENT_MATRIX.find((c) => c.role === "r_plain" && c.table === "plainrls");
+    const plain = LIVE_CONFINEMENT_MATRIX.find(
+      (c) => c.role === "r_plain" && c.table === "plainrls",
+    );
     expect(sessionPolicyVisibilityReason(plain!.facts)).toBe("policies_apply");
   });
 
@@ -632,7 +803,12 @@ describe("sessionPolicyVisibilityReason", () => {
   it("settles on RLS being off before anything else", () => {
     expect(
       sessionPolicyVisibilityReason({
-        role: "r", policiesActive: false, rlsEnabled: false, rlsForced: true, isOwner: true, bypassesRls: true,
+        role: "r",
+        policiesActive: false,
+        rlsEnabled: false,
+        rlsForced: true,
+        isOwner: true,
+        bypassesRls: true,
       }),
     ).toBe("rls_disabled");
   });
@@ -651,7 +827,8 @@ describe("the confinement verdict has one spelling in the workspace", () => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = `${dir}/${entry.name}`;
         if (entry.isDirectory()) {
-          if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git") continue;
+          if (entry.name === "node_modules" || entry.name === "dist" || entry.name === ".git")
+            continue;
           walk(full);
         } else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts")) {
           out.push({ path: full.slice(ROOT.length), text: readFileSync(full, "utf8") });
@@ -683,7 +860,9 @@ describe("the confinement verdict has one spelling in the workspace", () => {
     // The column is still selected — the explanation needs it — but a module that reads it without
     // asking Postgres for the verdict is composing again, which is the state this increment found.
     const offenders = sources()
-      .filter((s) => s.text.includes("relforcerowsecurity") && !s.text.includes("row_security_active"))
+      .filter(
+        (s) => s.text.includes("relforcerowsecurity") && !s.text.includes("row_security_active"),
+      )
       .map((s) => s.path);
     expect(offenders).toEqual([]);
   });
@@ -692,7 +871,9 @@ describe("the confinement verdict has one spelling in the workspace", () => {
     const all = sources();
     expect(all.length).toBeGreaterThan(700);
     expect(all.some((s) => s.path.endsWith("packages/kernel-pg/src/introspection.ts"))).toBe(true);
-    expect(all.filter((s) => s.text.includes("row_security_active")).length).toBeGreaterThanOrEqual(2);
+    expect(all.filter((s) => s.text.includes("row_security_active")).length).toBeGreaterThanOrEqual(
+      2,
+    );
   });
 });
 
@@ -766,7 +947,12 @@ describe("SESSION_POLICY_VISIBILITY_QUERY", () => {
     expect(SESSION_POLICY_VISIBILITY_QUERY).toContain("n.nspname = $1 AND c.relname = $2");
     // The verdict first, because it is the one column a composition cannot replace.
     expect(SESSION_POLICY_VISIBILITY_QUERY).toContain("row_security_active(c.oid)");
-    for (const column of ["rolbypassrls", "pg_get_userbyid", "relrowsecurity", "relforcerowsecurity"]) {
+    for (const column of [
+      "rolbypassrls",
+      "pg_get_userbyid",
+      "relrowsecurity",
+      "relforcerowsecurity",
+    ]) {
       expect(SESSION_POLICY_VISIBILITY_QUERY).toContain(column);
     }
   });

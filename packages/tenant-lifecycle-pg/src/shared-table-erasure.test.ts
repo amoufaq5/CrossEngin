@@ -1,9 +1,10 @@
-import { META_TABLES, type ColumnDefinition, type TableDefinition } from "@crossengin/kernel/bootstrap";
-import type { PgConnection } from "@crossengin/kernel-pg";
 import {
-  DeletionAttestationSchema,
-  SUBSYSTEM_SCOPE_FIELDS,
-} from "@crossengin/tenant-lifecycle";
+  META_TABLES,
+  type ColumnDefinition,
+  type TableDefinition,
+} from "@crossengin/kernel/bootstrap";
+import type { PgConnection } from "@crossengin/kernel-pg";
+import { DeletionAttestationSchema, SUBSYSTEM_SCOPE_FIELDS } from "@crossengin/tenant-lifecycle";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -221,7 +222,8 @@ function fake(opts: FakeOptions = {}): { readonly conn: PgConnection; readonly c
             column_name: column,
             present,
             granted:
-              present && !(opts.pipelineUngranted ?? []).includes(`${name} (${privileges[i] ?? ""})`),
+              present &&
+              !(opts.pipelineUngranted ?? []).includes(`${name} (${privileges[i] ?? ""})`),
           };
         });
         return { rows, rowCount: rows.length };
@@ -253,7 +255,8 @@ function fake(opts: FakeOptions = {}): { readonly conn: PgConnection; readonly c
       // would silently read as empty and every undeclared-table assertion would go vacuous.
       throw new Error(`unmodelled statement: ${sql}`);
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
       fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
@@ -301,7 +304,9 @@ function erase(
       clock: () => new Date(AT),
       bootSchema,
       ...(over.schema !== undefined ? { schema: over.schema } : {}),
-      ...(over.pipelinePrivileges !== undefined ? { pipelinePrivileges: over.pipelinePrivileges } : {}),
+      ...(over.pipelinePrivileges !== undefined
+        ? { pipelinePrivileges: over.pipelinePrivileges }
+        : {}),
     },
   ).then((out) => ({ out, calls: h.calls }));
 }
@@ -488,7 +493,8 @@ describe("deletion order follows the catalog's foreign-key invariant", () => {
         ),
       ];
       for (const target of targets) {
-        if (target !== table.name && erasable.has(target)) hazards.push(`${table.name} -> ${target}`);
+        if (target !== table.name && erasable.has(target))
+          hazards.push(`${table.name} -> ${target}`);
       }
     }
     expect(hazards).toEqual([]);
@@ -542,9 +548,7 @@ describe("eraseSharedTablesWithin", () => {
     // destruction that did not happen.
     expect(out.erasedTables.map((t) => t.table)).toEqual(["meta.notification_dispatches"]);
     expect(out.examinedTables).toEqual([...ERASABLE_FIXTURES]);
-    expect(out.retainedTables).toEqual(
-      RETAINED_SHARED_TABLES.map((n) => `meta.${n}`),
-    );
+    expect(out.retainedTables).toEqual(RETAINED_SHARED_TABLES.map((n) => `meta.${n}`));
   });
 
   it("confirms absence in every erasable table, not only the ones that lost rows", async () => {
@@ -649,10 +653,7 @@ describe("a refusal erases nothing", () => {
 
   it("collects every cheap refusal rather than the first", async () => {
     const { out } = await erase({}, { tenantId: "nope", approvedBy: ALICE });
-    expect(out.refusals.map((r) => r.reason)).toEqual([
-      "invalid_tenant_id",
-      "four_eyes_violated",
-    ]);
+    expect(out.refusals.map((r) => r.reason)).toEqual(["invalid_tenant_id", "four_eyes_violated"]);
   });
 
   it("refuses a catalog whose retention entries do not resolve, before the probe", async () => {
@@ -716,7 +717,9 @@ describe("a refusal erases nothing", () => {
     expect(absent.out.refusals.map((r) => r.reason)).toEqual(["table_missing"]);
     // Asks nothing of the pipeline's tables when no caller declared any.
     const plain = await erase();
-    expect(plain.calls.some((c) => c.sql.includes("q(table_name, privilege, column_name)"))).toBe(false);
+    expect(plain.calls.some((c) => c.sql.includes("q(table_name, privilege, column_name)"))).toBe(
+      false,
+    );
   });
 
   it("does not need DELETE on a statutory table, which it only reads (ADR-0458)", async () => {
@@ -773,10 +776,7 @@ describe("the boot manifest's own entity tables", () => {
   });
 
   it("names a boot target that lost rows in the scope the proof commits to", async () => {
-    const { out } = await erase(
-      { rows: { "public.patient": 1 } },
-      { bootSchema: BOOT_SCHEMA },
-    );
+    const { out } = await erase({ rows: { "public.patient": 1 } }, { bootSchema: BOOT_SCHEMA });
     // Schema-qualified, which is what `SharedTableTarget.qualified` was built for: a bare `patient`
     // in a scope beside `meta.operate_entity_records` would not say whose table it was.
     expect(sharedTableErasureScope(out).tables).toEqual(["public.patient"]);
@@ -823,10 +823,7 @@ describe("the boot manifest's own entity tables", () => {
   });
 
   it("confirms absence in the boot targets too, after the last delete", async () => {
-    const { calls } = await erase(
-      { rows: { "public.patient": 1 } },
-      { bootSchema: BOOT_SCHEMA },
-    );
+    const { calls } = await erase({ rows: { "public.patient": 1 } }, { bootSchema: BOOT_SCHEMA });
     const confirmed = calls
       .filter((c) => c.sql.startsWith("SELECT count(*) AS n FROM"))
       .map((c) => relationOf(c.sql));
@@ -987,9 +984,12 @@ describe("the boot manifest's own entity tables", () => {
   it("behaves exactly as it did before when the list is empty", async () => {
     // An empty list is a legitimate value and the signed assertion that there were none, so every
     // figure a `--store pg` deployment produces is unchanged.
-    const empty = await erase({ rows: { "meta.operate_entity_records": 7 } }, {
-      bootSchema: NO_BOOT_SCHEMA,
-    });
+    const empty = await erase(
+      { rows: { "meta.operate_entity_records": 7 } },
+      {
+        bootSchema: NO_BOOT_SCHEMA,
+      },
+    );
     const same = await erase({ rows: { "meta.operate_entity_records": 7 } });
     expect(empty.out).toEqual(same.out);
     expect(empty.out.examinedTables).toEqual([...ERASABLE_FIXTURES]);
@@ -1071,9 +1071,10 @@ describe("a boot-schema target that is not an identifier", () => {
         {},
         { bootSchema: { targets: [target], blockingCycle: [] } },
       );
-      expect(out.refusals.map((r) => r.reason), target.table).toEqual([
-        "boot_schema_target_invalid",
-      ]);
+      expect(
+        out.refusals.map((r) => r.reason),
+        target.table,
+      ).toEqual(["boot_schema_target_invalid"]);
       expect(out.erased).toBe(false);
       expect(calls).toEqual([]);
     }
@@ -1223,7 +1224,9 @@ describe("the boot-schema census", () => {
       { census: ["public.old_invoice"], rows: { "meta.orders": 1 } },
       { bootSchema: { targets: [], blockingCycle: [], declaredSchema: "public" } },
     );
-    expect(calls.filter((c) => c.sql.includes("pg_policy")).map((c) => c.params)).toEqual([[["public"]]]);
+    expect(calls.filter((c) => c.sql.includes("pg_policy")).map((c) => c.params)).toEqual([
+      [["public"]],
+    ]);
     expect(out.refusals.map((r) => r.reason)).toEqual(["boot_schema_table_undeclared"]);
     expect(out.refusals[0]?.detail).toContain("public.old_invoice");
     // With no targets the deployment serves no typed tables, so the remedy names the store switch.
@@ -1403,7 +1406,9 @@ describe("probeErasureConfinement (ADR-0453)", () => {
       ["meta", ["lines", "orders"]],
     ]);
     // And, in the same transaction, every statement the rest of the pipeline issues (ADR-0458).
-    const pipeline = h.calls.filter((c) => c.sql.includes("has_table_privilege(c.oid, q.privilege)"));
+    const pipeline = h.calls.filter((c) =>
+      c.sql.includes("has_table_privilege(c.oid, q.privilege)"),
+    );
     // One row per column for a column-level ask (ADR-0610), the column NULL for a table-level one.
     const asks = DELETION_PIPELINE_PRIVILEGES.flatMap((p) =>
       p.columns === undefined
@@ -1456,7 +1461,10 @@ describe("probeErasureConfinement (ADR-0453)", () => {
       }).conn,
       { catalog: [tenantTable("orders")] },
     );
-    expect(probe.unprivileged).toEqual(["meta.tenant_tombstones (INSERT)", "meta.tenants (SELECT)"]);
+    expect(probe.unprivileged).toEqual([
+      "meta.tenant_tombstones (INSERT)",
+      "meta.tenants (SELECT)",
+    ]);
     expect(probe.missing).toEqual(["meta.tenant_lifecycle_events"]);
   });
 
@@ -1548,7 +1556,11 @@ describe("the two retention sets", () => {
         obligation: "ksa_vat_einvoices_6y",
         obligationBy: {
           column: "document_format",
-          byValue: { zatca: "ksa_vat_einvoices_6y", pint_ae: "uae_tax_records_5y", eta: "egy_tax_records_5y" },
+          byValue: {
+            zatca: "ksa_vat_einvoices_6y",
+            pint_ae: "uae_tax_records_5y",
+            eta: "egy_tax_records_5y",
+          },
         },
       },
     ]);
@@ -1566,8 +1578,13 @@ describe("the two retention sets", () => {
       if (entry.obligationBy === undefined) continue;
       const table = META_TABLES.find((t) => t.name === entry.table);
       const column = table?.columns.find((c) => c.name === entry.obligationBy?.column);
-      expect(column?.check, `${entry.table}.${entry.obligationBy.column} has no value-set CHECK`).toBeDefined();
-      const admitted = [...(column?.check ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1] ?? "").sort();
+      expect(
+        column?.check,
+        `${entry.table}.${entry.obligationBy.column} has no value-set CHECK`,
+      ).toBeDefined();
+      const admitted = [...(column?.check ?? "").matchAll(/'([^']+)'/g)]
+        .map((m) => m[1] ?? "")
+        .sort();
       expect(admitted.length).toBeGreaterThan(0);
       expect(Object.keys(entry.obligationBy.byValue).sort()).toEqual(admitted);
       // The headline obligation is one the rows can actually be under.
@@ -1605,7 +1622,9 @@ describe("the two retention sets", () => {
     ).toEqual([]);
     expect(partition.platformRecord).toHaveLength(PLATFORM_RECORD_TABLES.length);
     expect(partition.statutory).toHaveLength(STATUTORY_RETENTION_TABLES.length);
-    expect(partition.retained).toHaveLength(partition.platformRecord.length + partition.statutory.length);
+    expect(partition.retained).toHaveLength(
+      partition.platformRecord.length + partition.statutory.length,
+    );
   });
 
   it("assigns every retained table a reason in the live catalog", () => {
@@ -1629,10 +1648,16 @@ describe("the two retention sets", () => {
       "meta.received_einvoices",
     ]);
     expect(
-      statutory.filter((t) => t.table !== "einvoice_documents" && t.table !== "received_einvoices").every((t) => t.obligation === "tax_records_7y"),
+      statutory
+        .filter((t) => t.table !== "einvoice_documents" && t.table !== "received_einvoices")
+        .every((t) => t.obligation === "tax_records_7y"),
     ).toBe(true);
-    expect(statutory.find((t) => t.table === "received_einvoices")?.obligationBy?.column).toBe("document_format");
-    expect(statutory.find((t) => t.table === "einvoice_documents")?.obligationBy?.column).toBe("document_kind");
+    expect(statutory.find((t) => t.table === "received_einvoices")?.obligationBy?.column).toBe(
+      "document_format",
+    );
+    expect(statutory.find((t) => t.table === "einvoice_documents")?.obligationBy?.column).toBe(
+      "document_kind",
+    );
   });
 
   it("leaves the billing tables it decided against erasable", () => {
@@ -1647,9 +1672,10 @@ describe("the two retention sets", () => {
     // parent with ON DELETE RESTRICT makes that parent undeletable *because* the retention exists,
     // and every deletion for a tenant holding one aborts.
     const blocked = partitionSharedTables().blockedByRetention;
-    expect(blocked, `retained rows would refuse an erasable table's DELETE: ${blocked.join("; ")}`).toEqual(
-      [],
-    );
+    expect(
+      blocked,
+      `retained rows would refuse an erasable table's DELETE: ${blocked.join("; ")}`,
+    ).toEqual([]);
   });
 
   it("detects one when the catalog has it, naming the column and the action", async () => {
@@ -1804,7 +1830,11 @@ describe("the statutory census", () => {
     });
     const attestation = sharedTableErasureAttestation(out, ALICE);
     expect(attestation.outcome).toBe("erased_and_retained");
-    expect(attestation.retainedObligations).toEqual(["ksa_vat_einvoices_6y", "tax_records_7y", "uae_tax_records_5y"]);
+    expect(attestation.retainedObligations).toEqual([
+      "ksa_vat_einvoices_6y",
+      "tax_records_7y",
+      "uae_tax_records_5y",
+    ]);
   });
 
   it("asks the e-invoice table for its kinds, scoped to the tenant, after the last delete", async () => {
@@ -1812,7 +1842,10 @@ describe("the statutory census", () => {
       rows: { "meta.operate_entity_records": 7 },
       obligationValues: { "meta.einvoice_documents": ["pint_ae"] },
     });
-    const lastDelete = calls.reduce((acc, c, i) => (c.sql.startsWith("WITH deleted AS") ? i : acc), -1);
+    const lastDelete = calls.reduce(
+      (acc, c, i) => (c.sql.startsWith("WITH deleted AS") ? i : acc),
+      -1,
+    );
     const asked = calls.findIndex((c) => c.sql.startsWith("SELECT DISTINCT"));
     expect(asked).toBeGreaterThan(lastDelete);
     expect(calls[asked]?.sql).toBe(
@@ -1820,7 +1853,12 @@ describe("the statutory census", () => {
     );
     expect(calls[asked]?.params).toEqual([TENANT]);
     // Never deleted from, never counted: it is read once, for what it is kept under.
-    expect(calls.some((c) => c.sql.startsWith("WITH deleted AS") && relationOf(c.sql) === "meta.einvoice_documents")).toBe(false);
+    expect(
+      calls.some(
+        (c) =>
+          c.sql.startsWith("WITH deleted AS") && relationOf(c.sql) === "meta.einvoice_documents",
+      ),
+    ).toBe(false);
   });
 
   it("rolls the deletion back rather than naming another rule for a kind it cannot answer", async () => {
@@ -2100,9 +2138,12 @@ describe("the refusal reasons are all reachable, or declared unreachable with th
     {
       reason: "boot_schema_table_undeclared",
       run: () =>
-        refusalsOf({ census: ["public.patient", "public.patient_tag", "public.gone"] }, {
-          bootSchema: BOOT_SCHEMA,
-        }),
+        refusalsOf(
+          { census: ["public.patient", "public.patient_tag", "public.gone"] },
+          {
+            bootSchema: BOOT_SCHEMA,
+          },
+        ),
     },
     {
       reason: "rls_would_confine_this_session",

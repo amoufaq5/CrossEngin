@@ -31,7 +31,9 @@ function child(over: Partial<Manifest["meta"]> = {}, entityName = "Widget"): Man
     },
     entities: [{ name: entityName, fields: [{ name: "label", type: { kind: "text" } }] }],
     roles: { widget_clerk: { name: "widget_clerk" } },
-    permissions: { [entityName]: { list: { roles: ["widget_clerk"] }, read: { roles: ["widget_clerk"] } } },
+    permissions: {
+      [entityName]: { list: { roles: ["widget_clerk"] }, read: { roles: ["widget_clerk"] } },
+    },
   };
 }
 
@@ -87,7 +89,9 @@ describe("permittedParentSlug", () => {
   });
 
   it("is the registry's own key and not the manifest's slug, for an aliased parent", () => {
-    expect(permittedParentSlug({ slug: "deployment/boot", manifest: BOOT })).toBe("deployment/boot");
+    expect(permittedParentSlug({ slug: "deployment/boot", manifest: BOOT })).toBe(
+      "deployment/boot",
+    );
   });
 });
 
@@ -121,17 +125,23 @@ describe("permittedParentSentence", () => {
 
 describe("resolving a tenant manifest against the registry", () => {
   it("composes the union of the child's and the parent's entities and roles", async () => {
-    const resolved = await resolveManifest(child(), { registry: buildTenantManifestRegistry(PARENT) });
+    const resolved = await resolveManifest(child(), {
+      registry: buildTenantManifestRegistry(PARENT),
+    });
     expect(resolved.entities?.length).toBe((BOOT.entities?.length ?? 0) + 1);
     expect(resolved.entities?.some((e) => e.name === "Widget")).toBe(true);
     expect(resolved.entities?.some((e) => e.name === "Invoice")).toBe(true);
     expect(Object.keys(resolved.roles ?? {})).toContain("widget_clerk");
     expect(Object.keys(resolved.roles ?? {})).toContain("erp_admin");
-    expect(Object.keys(resolved.workflows ?? {}).length).toBe(Object.keys(BOOT.workflows ?? {}).length);
+    expect(Object.keys(resolved.workflows ?? {}).length).toBe(
+      Object.keys(BOOT.workflows ?? {}).length,
+    );
   });
 
   it("keeps the child's own slug and version, not the parent's", async () => {
-    const resolved = await resolveManifest(child(), { registry: buildTenantManifestRegistry(PARENT) });
+    const resolved = await resolveManifest(child(), {
+      registry: buildTenantManifestRegistry(PARENT),
+    });
     expect(resolved.meta.slug).toBe("tenant/acme");
     expect(resolved.meta.version).toBe("2.1.0");
   });
@@ -178,7 +188,9 @@ describe("resolving a tenant manifest against the registry", () => {
   });
 
   it("stamps manifestResolution naming the parent's slug, version and hash", async () => {
-    const resolved = await resolveManifest(child(), { registry: buildTenantManifestRegistry(PARENT) });
+    const resolved = await resolveManifest(child(), {
+      registry: buildTenantManifestRegistry(PARENT),
+    });
     expect(resolved.meta.manifestResolution?.parents).toEqual([
       {
         slug: ERP_CORE_PACK_SLUG,
@@ -230,9 +242,13 @@ describe("resolving a tenant manifest against the registry", () => {
           ],
         },
       ],
-      permissions: { Currency: { list: { roles: ["widget_clerk"] }, read: { roles: ["widget_clerk"] } } },
+      permissions: {
+        Currency: { list: { roles: ["widget_clerk"] }, read: { roles: ["widget_clerk"] } },
+      },
     };
-    const resolved = await resolveManifest(declared, { registry: buildTenantManifestRegistry(PARENT) });
+    const resolved = await resolveManifest(declared, {
+      registry: buildTenantManifestRegistry(PARENT),
+    });
     const currency = resolved.entities?.find((e) => e.name === "Currency");
     expect(currency?.fields.map((f) => f.name)).toEqual(["code", "label"]);
     expect(resolved.entities?.length).toBe(BOOT.entities?.length);
@@ -251,7 +267,13 @@ describe("resolving a tenant manifest against the registry", () => {
         },
       ],
       relations: [
-        { kind: "many_to_one", from: "Widget", to: "Currency", field: "currency_id", onDelete: "restrict" },
+        {
+          kind: "many_to_one",
+          from: "Widget",
+          to: "Currency",
+          field: "currency_id",
+          onDelete: "restrict",
+        },
       ],
     };
     const standalone = tryValidateManifest(referencing);

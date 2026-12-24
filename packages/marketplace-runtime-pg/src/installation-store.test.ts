@@ -2,7 +2,12 @@ import type { PackInstallation } from "@crossengin/marketplace";
 import { describe, expect, it } from "vitest";
 
 import { PostgresInstallationStore } from "./installation-store.js";
-import { FAKE_TENANT as TENANT, FAKE_USER as USER, fakeInstallation as installation, fakePg } from "./test-fakes.js";
+import {
+  FAKE_TENANT as TENANT,
+  FAKE_USER as USER,
+  fakeInstallation as installation,
+  fakePg,
+} from "./test-fakes.js";
 
 const OTHER = "00000000-0000-4000-8000-000000000002";
 
@@ -20,7 +25,14 @@ describe("PostgresInstallationStore — round-trips", () => {
     const { conn } = fakePg();
     const store = new PostgresInstallationStore(conn);
     await store.upsert(installation());
-    await store.upsert(installation({ status: "installed", installedVersion: "1.0.0", installedAt: "2026-05-16T12:01:00.000Z", installedBy: USER }));
+    await store.upsert(
+      installation({
+        status: "installed",
+        installedVersion: "1.0.0",
+        installedAt: "2026-05-16T12:01:00.000Z",
+        installedBy: USER,
+      }),
+    );
     const got = await store.get(TENANT, "11111111-1111-4111-8111-111111111111");
     expect(got?.status).toBe("installed");
     expect(got?.installedVersion).toBe("1.0.0");
@@ -30,7 +42,16 @@ describe("PostgresInstallationStore — round-trips", () => {
     const { conn } = fakePg();
     const store = new PostgresInstallationStore(conn);
     const grants: PackInstallation["permissionGrants"] = [
-      { scope: "records:read", status: "granted", grantedAt: "2026-05-16T12:00:00.000Z", grantedBy: USER, deniedAt: null, revokedAt: null, revokedBy: null, optional: false },
+      {
+        scope: "records:read",
+        status: "granted",
+        grantedAt: "2026-05-16T12:00:00.000Z",
+        grantedBy: USER,
+        deniedAt: null,
+        revokedAt: null,
+        revokedBy: null,
+        optional: false,
+      },
     ];
     await store.upsert(installation({ config: { region: "us-east" }, permissionGrants: grants }));
     const got = await store.get(TENANT, "11111111-1111-4111-8111-111111111111");
@@ -47,8 +68,16 @@ describe("PostgresInstallationStore — round-trips", () => {
   it("listForTenant returns all installs for the tenant", async () => {
     const { conn } = fakePg();
     const store = new PostgresInstallationStore(conn);
-    await store.upsert(installation({ id: "11111111-1111-4111-8111-111111111111", packId: "com.crossengin.a" }));
-    await store.upsert(installation({ id: "22222222-2222-4222-8222-222222222222", packId: "com.crossengin.b", requestedAt: "2026-05-16T12:05:00.000Z" }));
+    await store.upsert(
+      installation({ id: "11111111-1111-4111-8111-111111111111", packId: "com.crossengin.a" }),
+    );
+    await store.upsert(
+      installation({
+        id: "22222222-2222-4222-8222-222222222222",
+        packId: "com.crossengin.b",
+        requestedAt: "2026-05-16T12:05:00.000Z",
+      }),
+    );
     const list = await store.listForTenant(TENANT);
     expect(list.unreadable).toEqual([]);
     expect(list.records.map((i) => i.packId)).toEqual(["com.crossengin.a", "com.crossengin.b"]);
@@ -59,7 +88,10 @@ describe("PostgresInstallationStore — round-trips", () => {
     const store = new PostgresInstallationStore(conn);
     await store.upsert(installation({ id: "11111111-1111-4111-8111-111111111111" }));
     await store.upsert(
-      installation({ id: "22222222-2222-4222-8222-222222222222", requestedAt: "2026-05-16T12:05:00.000Z" }),
+      installation({
+        id: "22222222-2222-4222-8222-222222222222",
+        requestedAt: "2026-05-16T12:05:00.000Z",
+      }),
     );
     const stored = rows.get("22222222-2222-4222-8222-222222222222");
     if (stored === undefined) throw new Error("expected the row to be persisted");
@@ -83,8 +115,22 @@ describe("PostgresInstallationStore — round-trips", () => {
   it("activeForPack excludes uninstalled/failed", async () => {
     const { conn } = fakePg();
     const store = new PostgresInstallationStore(conn);
-    await store.upsert(installation({ id: "11111111-1111-4111-8111-111111111111", status: "installed", installedVersion: "1.0.0", installedAt: "2026-05-16T12:00:00.000Z", installedBy: USER }));
-    await store.upsert(installation({ id: "22222222-2222-4222-8222-222222222222", status: "failed", failureReason: "boom" }));
+    await store.upsert(
+      installation({
+        id: "11111111-1111-4111-8111-111111111111",
+        status: "installed",
+        installedVersion: "1.0.0",
+        installedAt: "2026-05-16T12:00:00.000Z",
+        installedBy: USER,
+      }),
+    );
+    await store.upsert(
+      installation({
+        id: "22222222-2222-4222-8222-222222222222",
+        status: "failed",
+        failureReason: "boom",
+      }),
+    );
     const active = await store.activeForPack(TENANT, "com.crossengin.example");
     expect(active.unreadable).toEqual([]);
     expect(active.records).toHaveLength(1);
@@ -104,7 +150,9 @@ describe("PostgresInstallationStore — tenant isolation + config", () => {
   it("targets meta.pack_installations by default and honors a custom schema", async () => {
     const { conn } = fakePg();
     expect(() => new PostgresInstallationStore(conn, { schema: "app_x" })).not.toThrow();
-    expect(() => new PostgresInstallationStore(conn, { schema: "meta; DROP" })).toThrow(/invalid schema/);
+    expect(() => new PostgresInstallationStore(conn, { schema: "meta; DROP" })).toThrow(
+      /invalid schema/,
+    );
   });
 
   it("rejects a malformed tenant id (RLS guard)", async () => {

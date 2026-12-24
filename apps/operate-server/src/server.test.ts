@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 
 import { generateEd25519Keypair } from "@crossengin/crypto";
-import { InMemoryEntityStore, LicenseEntitlementResolver, signLicense } from "@crossengin/operate-runtime";
+import {
+  InMemoryEntityStore,
+  LicenseEntitlementResolver,
+  signLicense,
+} from "@crossengin/operate-runtime";
 import { buildProfileFromTemplate } from "@crossengin/residency";
 import { InMemoryTenantResidencyDirectory } from "@crossengin/residency-runtime";
 import { describe, expect, it, vi } from "vitest";
@@ -32,10 +36,20 @@ function makeServer(): OperateHttpServer {
 }
 
 function req(method: string, url: string, key: string): RawHttpRequest {
-  return { method, url, headers: { "x-api-key": key, host: "api.example.com" }, remoteAddress: "203.0.113.1" };
+  return {
+    method,
+    url,
+    headers: { "x-api-key": key, host: "api.example.com" },
+    remoteAddress: "203.0.113.1",
+  };
 }
 
-function jsonBody(method: string, url: string, key: string, body: unknown): { raw: RawHttpRequest; bytes: Uint8Array } {
+function jsonBody(
+  method: string,
+  url: string,
+  key: string,
+  body: unknown,
+): { raw: RawHttpRequest; bytes: Uint8Array } {
   return {
     raw: {
       method,
@@ -113,7 +127,10 @@ describe("OperateHttpServer — serving a pack over raw HTTP", () => {
 
   it("decodes a query string into the gateway request (does not 404 on ?cursor=)", async () => {
     const server = makeServer();
-    const res = await server.dispatch(req("GET", "/v1/products?limit=10&cursor=abc", "key-manager"), null);
+    const res = await server.dispatch(
+      req("GET", "/v1/products?limit=10&cursor=abc", "key-manager"),
+      null,
+    );
     expect(res.status).toBe(200);
   });
 
@@ -142,7 +159,11 @@ describe("OperateHttpServer — serving a pack over raw HTTP", () => {
     expect(page.nextCursor).not.toBeNull();
 
     const second = await server.dispatch(
-      req("GET", `/v1/products?limit=2&cursor=${encodeURIComponent(page.nextCursor!)}`, "key-manager"),
+      req(
+        "GET",
+        `/v1/products?limit=2&cursor=${encodeURIComponent(page.nextCursor!)}`,
+        "key-manager",
+      ),
       null,
     );
     const secondBody = parse(second.body);
@@ -175,12 +196,18 @@ describe("OperateHttpServer — offline license entitlement gate", () => {
   }
 
   it("serves a tenant with a valid active license", async () => {
-    const res = await licensedServer("active").dispatch(req("GET", "/v1/products", "key-manager"), null);
+    const res = await licensedServer("active").dispatch(
+      req("GET", "/v1/products", "key-manager"),
+      null,
+    );
     expect(res.status).toBe(200);
   });
 
   it("denies a tenant whose license status is canceled with 402", async () => {
-    const res = await licensedServer("canceled").dispatch(req("GET", "/v1/products", "key-manager"), null);
+    const res = await licensedServer("canceled").dispatch(
+      req("GET", "/v1/products", "key-manager"),
+      null,
+    );
     expect(res.status).toBe(402);
     expect(parse(res.body).reason).toBe("subscription_canceled");
   });
@@ -223,7 +250,7 @@ describe("OperateHttpServer — webhook route (signature-authenticated, bypasses
         handle: async (body, headers) => {
           calls.push({
             body: new TextDecoder().decode(body ?? new Uint8Array()),
-            sig: (headers["stripe-signature"] as string | undefined),
+            sig: headers["stripe-signature"] as string | undefined,
           });
           const bytes = new TextEncoder().encode(JSON.stringify({ received: true }));
           return { status: 200, headers: { "content-type": "application/json" }, body: bytes };
@@ -242,7 +269,10 @@ describe("OperateHttpServer — webhook route (signature-authenticated, bypasses
       headers: { host: "api.example.com", "stripe-signature": "t=1,v1=abc" },
       remoteAddress: "203.0.113.1",
     };
-    const res = await httpServer.dispatch(raw, new TextEncoder().encode('{"type":"customer.subscription.updated"}'));
+    const res = await httpServer.dispatch(
+      raw,
+      new TextEncoder().encode('{"type":"customer.subscription.updated"}'),
+    );
     expect(res.status).toBe(200);
     expect(parse(res.body)).toEqual({ received: true });
     expect(calls).toHaveLength(1);
@@ -281,7 +311,10 @@ describe("OperateHttpServer — data-residency edge routing", () => {
   }
 
   it("redirects (421) an eu-only tenant hitting a forbidden region, naming the home region", async () => {
-    const res = await regionServer("us-east").dispatch(reqWithTenant("/v1/products", "key-manager", TENANT), null);
+    const res = await regionServer("us-east").dispatch(
+      reqWithTenant("/v1/products", "key-manager", TENANT),
+      null,
+    );
     expect(res.status).toBe(421);
     expect(res.headers["x-crossengin-region"]).toBe("eu-central");
     expect(parse(res.body).extensions).toMatchObject({ correctRegion: "eu-central" });
@@ -289,7 +322,10 @@ describe("OperateHttpServer — data-residency edge routing", () => {
   });
 
   it("serves the tenant in an allowed region (guard proceeds to the gateway)", async () => {
-    const res = await regionServer("eu-central").dispatch(reqWithTenant("/v1/products", "key-manager", TENANT), null);
+    const res = await regionServer("eu-central").dispatch(
+      reqWithTenant("/v1/products", "key-manager", TENANT),
+      null,
+    );
     expect(res.status).toBe(200);
   });
 
@@ -297,7 +333,10 @@ describe("OperateHttpServer — data-residency edge routing", () => {
   // routing has nothing to look up, and before the post-auth gate that meant an eu-only tenant's own
   // credential was served from us-east by omitting one header.
   it("refuses an eu-only tenant's credential in a forbidden region even with no tenant hint", async () => {
-    const res = await regionServer("us-east").dispatch(reqWithTenant("/v1/products", "key-manager"), null);
+    const res = await regionServer("us-east").dispatch(
+      reqWithTenant("/v1/products", "key-manager"),
+      null,
+    );
     expect(res.status).toBe(421);
     expect(res.headers["x-crossengin-region"]).toBe("eu-central");
     expect(parse(res.body).extensions).toMatchObject({
@@ -310,47 +349,62 @@ describe("OperateHttpServer — data-residency edge routing", () => {
   // forbidden region is that the gateway refuses a hint disagreeing with the credential's tenant.
   it("does not serve when the hint names another, unprofiled tenant", async () => {
     const other = "00000000-0000-4000-8000-0000000000ff";
-    const res = await regionServer("us-east").dispatch(reqWithTenant("/v1/products", "key-manager", other), null);
+    const res = await regionServer("us-east").dispatch(
+      reqWithTenant("/v1/products", "key-manager", other),
+      null,
+    );
     expect(res.status).toBe(401);
   });
 
   it("still serves the verified tenant in its allowed region with no hint", async () => {
-    const res = await regionServer("eu-central").dispatch(reqWithTenant("/v1/products", "key-manager"), null);
+    const res = await regionServer("eu-central").dispatch(
+      reqWithTenant("/v1/products", "key-manager"),
+      null,
+    );
     expect(res.status).toBe(200);
   });
 
   it.each([
     ["without", undefined],
     ["with", TENANT],
-  ])("answers 503 rather than serving when the directory cannot be read, %s the tenant hint", async (_label, hint) => {
-    const { httpServer } = buildOperateHttpServer({
-      edgeTrust: "untrusted",
-      manifest,
-      store: new InMemoryEntityStore(),
-      apiKeys: API_KEYS,
-      regionGuard: {
-        region: "us-east" as never,
-        directory: {
-          resolve: async () => {
-            throw new Error("residency store unreachable");
+  ])(
+    "answers 503 rather than serving when the directory cannot be read, %s the tenant hint",
+    async (_label, hint) => {
+      const { httpServer } = buildOperateHttpServer({
+        edgeTrust: "untrusted",
+        manifest,
+        store: new InMemoryEntityStore(),
+        apiKeys: API_KEYS,
+        regionGuard: {
+          region: "us-east" as never,
+          directory: {
+            resolve: async () => {
+              throw new Error("residency store unreachable");
+            },
           },
         },
-      },
-      now: () => new Date("2026-06-03T12:00:00.000Z"),
-    });
-    // The pre-auth hint check is advisory, so an unreadable directory there passes the request on to
-    // the gate rather than throwing a 500: one condition, one answer, whichever header was sent.
-    const res = await httpServer.dispatch(reqWithTenant("/v1/products", "key-manager", hint), null);
-    expect(res.status).toBe(503);
-    expect(parse(res.body).extensions).toMatchObject({ reason: "residency_unresolved" });
-    expect(res.headers["retry-after"]).toBe("5");
-    expect(new TextDecoder().decode(res.body ?? new Uint8Array())).not.toContain("unreachable");
-  });
+        now: () => new Date("2026-06-03T12:00:00.000Z"),
+      });
+      // The pre-auth hint check is advisory, so an unreadable directory there passes the request on to
+      // the gate rather than throwing a 500: one condition, one answer, whichever header was sent.
+      const res = await httpServer.dispatch(
+        reqWithTenant("/v1/products", "key-manager", hint),
+        null,
+      );
+      expect(res.status).toBe(503);
+      expect(parse(res.body).extensions).toMatchObject({ reason: "residency_unresolved" });
+      expect(res.headers["retry-after"]).toBe("5");
+      expect(new TextDecoder().decode(res.body ?? new Uint8Array())).not.toContain("unreachable");
+    },
+  );
 
   // ADR-0457: the pre-auth hint check and the post-auth gate answered one route's 421 in two shapes
   // (two type hosts, the region in the extensions in one and at the top level in the other). One
   // builder now produces both, so the two arms are compared as bytes, not as matching fields.
-  function residencyServer(profile: typeof euOnly, executions: { count: number }): OperateHttpServer {
+  function residencyServer(
+    profile: typeof euOnly,
+    executions: { count: number },
+  ): OperateHttpServer {
     const { httpServer } = buildOperateHttpServer({
       edgeTrust: "untrusted",
       manifest,
@@ -378,14 +432,19 @@ describe("OperateHttpServer — data-residency edge routing", () => {
   ): Promise<{ pre: RawHttpResponse; post: RawHttpResponse }> {
     const executions = { count: 0 };
     const server = residencyServer(profile, executions);
-    const pre = await server.dispatch(reqWithTenant("/v1/products", "not-a-registered-key", TENANT), null);
+    const pre = await server.dispatch(
+      reqWithTenant("/v1/products", "not-a-registered-key", TENANT),
+      null,
+    );
     expect(executions.count).toBe(0);
     const post = await server.dispatch(reqWithTenant("/v1/products", "key-manager"), null);
     expect(executions.count).toBe(1);
     return { pre, post };
   }
 
-  function withoutRequestId(headers: Record<string, string | string[] | undefined>): Record<string, unknown> {
+  function withoutRequestId(
+    headers: Record<string, string | string[] | undefined>,
+  ): Record<string, unknown> {
     const { "x-request-id": id, ...rest } = headers;
     expect(id).toMatch(/^req_/);
     return rest;
@@ -395,23 +454,33 @@ describe("OperateHttpServer — data-residency edge routing", () => {
     const { pre, post } = await bothArms(euOnly);
     expect(pre.status).toBe(421);
     expect(post.status).toBe(421);
-    expect(Buffer.from(pre.body ?? new Uint8Array()).equals(Buffer.from(post.body ?? new Uint8Array()))).toBe(true);
+    expect(
+      Buffer.from(pre.body ?? new Uint8Array()).equals(Buffer.from(post.body ?? new Uint8Array())),
+    ).toBe(true);
     expect(withoutRequestId(pre.headers)).toEqual(withoutRequestId(post.headers));
     // Both carriers of the home region, on both arms, so a client keyed on either keeps working.
     for (const res of [pre, post]) {
       expect(res.headers["x-crossengin-region"]).toBe("eu-central");
-      expect(parse(res.body).extensions).toEqual({ reason: "residency_misdirected", correctRegion: "eu-central" });
+      expect(parse(res.body).extensions).toEqual({
+        reason: "residency_misdirected",
+        correctRegion: "eu-central",
+      });
       expect(parse(res.body).type).toBe("https://crossengin.io/errors/residency-misdirected");
       expect(res.headers["content-type"]).toBe("application/problem+json");
     }
   });
 
   it("answers a 403 from either producer the same way, naming no region", async () => {
-    const strict = { ...euOnly, allowedRegions: euOnly.allowedRegions.filter((r) => r !== euOnly.primaryRegion) };
+    const strict = {
+      ...euOnly,
+      allowedRegions: euOnly.allowedRegions.filter((r) => r !== euOnly.primaryRegion),
+    };
     const { pre, post } = await bothArms(strict);
     expect(pre.status).toBe(403);
     expect(post.status).toBe(403);
-    expect(Buffer.from(pre.body ?? new Uint8Array()).equals(Buffer.from(post.body ?? new Uint8Array()))).toBe(true);
+    expect(
+      Buffer.from(pre.body ?? new Uint8Array()).equals(Buffer.from(post.body ?? new Uint8Array())),
+    ).toBe(true);
     expect(withoutRequestId(pre.headers)).toEqual(withoutRequestId(post.headers));
     for (const res of [pre, post]) {
       expect(res.headers["x-crossengin-region"]).toBeUndefined();
@@ -428,10 +497,16 @@ describe("OperateHttpServer — data-residency edge routing", () => {
       manifest,
       store: new InMemoryEntityStore(),
       apiKeys: API_KEYS,
-      regionGuard: { region: "us-east" as never, directory: new InMemoryTenantResidencyDirectory() },
+      regionGuard: {
+        region: "us-east" as never,
+        directory: new InMemoryTenantResidencyDirectory(),
+      },
       now: () => new Date("2026-06-03T12:00:00.000Z"),
     });
-    const res = await httpServer.dispatch(reqWithTenant("/v1/products", "key-manager", TENANT), null);
+    const res = await httpServer.dispatch(
+      reqWithTenant("/v1/products", "key-manager", TENANT),
+      null,
+    );
     expect(res.status).toBe(200);
   });
 });
@@ -467,7 +542,9 @@ describe("the API description declares the residency gate it is served behind (A
       manifest,
       store: new InMemoryEntityStore(),
       apiKeys: keys,
-      extraRoutes: [{ route: PLATFORM_ROUTE, handler: async () => ({ kind: "json", status: 200, body: {} }) }],
+      extraRoutes: [
+        { route: PLATFORM_ROUTE, handler: async () => ({ kind: "json", status: 200, body: {} }) },
+      ],
       ...(withGate
         ? {
             regionGuard: {
@@ -483,9 +560,13 @@ describe("the API description declares the residency gate it is served behind (A
     return parse(res.body);
   }
 
-  function responsesByOperation(doc: Record<string, unknown>): Map<string, Record<string, unknown>> {
+  function responsesByOperation(
+    doc: Record<string, unknown>,
+  ): Map<string, Record<string, unknown>> {
     const out = new Map<string, Record<string, unknown>>();
-    for (const item of Object.values(doc["paths"] as Record<string, Record<string, Record<string, unknown>>>)) {
+    for (const item of Object.values(
+      doc["paths"] as Record<string, Record<string, Record<string, unknown>>>,
+    )) {
       for (const op of Object.values(item)) {
         out.set(op["operationId"] as string, op["responses"] as Record<string, unknown>);
       }
@@ -502,14 +583,18 @@ describe("the API description declares the residency gate it is served behind (A
     for (const [id, responses] of ops) {
       expect(responses["421"], id).toBeDefined();
       if (id !== "platform.ping") {
-        expect(responses["503"], id).toEqual({ $ref: "#/components/responses/UnavailableOrResidencyUnresolved" });
+        expect(responses["503"], id).toEqual({
+          $ref: "#/components/responses/UnavailableOrResidencyUnresolved",
+        });
       }
     }
   });
 
   it("names the configured hint header, not the default", async () => {
     const doc = await documentOf(true);
-    const responses = (doc["components"] as Record<string, Record<string, Record<string, unknown>>>)["responses"]!;
+    const responses = (
+      doc["components"] as Record<string, Record<string, Record<string, unknown>>>
+    )["responses"]!;
     expect(String(responses["ResidencyMisdirected"]!["description"])).toContain("`x-hint`");
   });
 
@@ -522,7 +607,9 @@ describe("the API description declares the residency gate it is served behind (A
     // Since ADR-0471 the 401/403/404/409/422 are shared response components on every document, so
     // the absence this asserts is of the region gate's own components and schema, not of all of them.
     const components = doc["components"] as Record<string, Record<string, unknown>>;
-    expect(Object.keys(components["responses"] ?? {}).filter((n) => /Residency/.test(n))).toEqual([]);
+    expect(Object.keys(components["responses"] ?? {}).filter((n) => /Residency/.test(n))).toEqual(
+      [],
+    );
     expect(components["schemas"]?.["ResidencyProblem"]).toBeUndefined();
   });
 
@@ -536,8 +623,12 @@ describe("the API description declares the residency gate it is served behind (A
       manifest,
       store: new InMemoryEntityStore(),
       apiKeys: keys,
-      extraRoutes: [{ route: PLATFORM_ROUTE, handler: async () => ({ kind: "json", status: 200, body: {} }) }],
-      ...(gate ? { tenantStatusGate: { directory: { statusFor: async () => "active" as const } } } : {}),
+      extraRoutes: [
+        { route: PLATFORM_ROUTE, handler: async () => ({ kind: "json", status: 200, body: {} }) },
+      ],
+      ...(gate
+        ? { tenantStatusGate: { directory: { statusFor: async () => "active" as const } } }
+        : {}),
     });
     const res = await httpServer.dispatch(req("GET", "/v1/meta/openapi", "key-other"), null);
     expect(res.status).toBe(200);
@@ -551,11 +642,17 @@ describe("the API description declares the residency gate it is served behind (A
     expect(exempt?.["403"]).toEqual({ $ref: "#/components/responses/Forbidden" });
     expect(exempt?.["503"]).toBeUndefined();
     const create = ops.get("product.create");
-    expect(create?.["403"]).toEqual({ $ref: "#/components/responses/ForbiddenOrTenantStateRefused" });
-    expect(create?.["503"]).toEqual({ $ref: "#/components/responses/UnavailableOrTenantStatusUnresolved" });
+    expect(create?.["403"]).toEqual({
+      $ref: "#/components/responses/ForbiddenOrTenantStateRefused",
+    });
+    expect(create?.["503"]).toEqual({
+      $ref: "#/components/responses/UnavailableOrTenantStatusUnresolved",
+    });
     for (const [id, responses] of ops) {
       if (id === "platform.ping") continue;
-      expect(String((responses["403"] as { $ref: string }).$ref), id).toContain("OrTenantStateRefused");
+      expect(String((responses["403"] as { $ref: string }).$ref), id).toContain(
+        "OrTenantStateRefused",
+      );
     }
   });
 
@@ -565,7 +662,11 @@ describe("the API description declares the residency gate it is served behind (A
       expect(String((responses["403"] as { $ref: string }).$ref), id).not.toContain("TenantState");
       expect(responses["503"], id).toBeUndefined();
     }
-    expect((doc["components"] as Record<string, Record<string, unknown>>)["schemas"]?.["TenantStateProblem"]).toBeUndefined();
+    expect(
+      (doc["components"] as Record<string, Record<string, unknown>>)["schemas"]?.[
+        "TenantStateProblem"
+      ],
+    ).toBeUndefined();
   });
 });
 
@@ -782,7 +883,9 @@ describe("buildOperateHttpServer's option forwarding", () => {
     // Floors on both sides and on the intersection, because this fence's whole failure mode is a
     // reader that stopped matching: an empty `shared` makes the assertion above pass over nothing.
     expect(accepted.length, "BuildOperateHttpServerOptions read as empty").toBeGreaterThan(20);
-    expect(gatewayAccepts.size, "the gateway's option interfaces read as empty").toBeGreaterThan(20);
+    expect(gatewayAccepts.size, "the gateway's option interfaces read as empty").toBeGreaterThan(
+      20,
+    );
     expect(shared.length, "the shared option set read as empty").toBeGreaterThanOrEqual(16);
     // And the member this fence was written for is in it.
     expect(shared).toContain("allowUncoveredSettlement");
@@ -821,7 +924,12 @@ describe("OperateHttpServer — a fault is logged under an id and never echoed",
     const events: Array<{ requestId: string; reason: string | null; stage: string | null }> = [];
     const server = serverWith(true, events);
     const res = await server.dispatch(
-      { method: "POST", url: "/v1/webhooks/stripe", headers: { "x-tenant-id": TENANT }, remoteAddress: "203.0.113.1" },
+      {
+        method: "POST",
+        url: "/v1/webhooks/stripe",
+        headers: { "x-tenant-id": TENANT },
+        remoteAddress: "203.0.113.1",
+      },
       null,
     );
     expect(res.status).toBe(500);
@@ -857,12 +965,23 @@ describe("OperateHttpServer — a fault is logged under an id and never echoed",
       store: new FailingStore(),
       apiKeys: API_KEYS,
     });
-    const events: Array<{ requestId: string; status: number; operationId: string | null; stage: string | null }> = [];
-    const server = new OperateHttpServer({ gateway, edgeTrust: "untrusted", onServerError: (e) => events.push(e) });
+    const events: Array<{
+      requestId: string;
+      status: number;
+      operationId: string | null;
+      stage: string | null;
+    }> = [];
+    const server = new OperateHttpServer({
+      gateway,
+      edgeTrust: "untrusted",
+      onServerError: (e) => events.push(e),
+    });
     const { raw, bytes } = jsonBody("POST", "/v1/products", "key-manager", PRODUCT);
     const res = await server.dispatch(raw, bytes);
     expect(res.status).toBe(500);
-    expect(new TextDecoder().decode(res.body ?? new Uint8Array())).not.toContain("product_secret_idx");
+    expect(new TextDecoder().decode(res.body ?? new Uint8Array())).not.toContain(
+      "product_secret_idx",
+    );
     expect(events).toHaveLength(1);
     expect(events[0]!.requestId).toBe(res.headers["x-request-id"]);
     expect(events[0]!.status).toBe(500);
@@ -877,14 +996,19 @@ describe("OperateHttpServer — a fault is logged under an id and never echoed",
       store: new InMemoryEntityStore(),
       apiKeys: API_KEYS,
     });
-    const events: Array<{ requestId: string; status: number; stage: string | null; path: string }> = [];
+    const events: Array<{ requestId: string; status: number; stage: string | null; path: string }> =
+      [];
     const server = new OperateHttpServer({
       gateway,
       edgeTrust: "untrusted",
       webhookRoute: {
         method: "POST",
         path: "/v1/webhooks/stripe",
-        handle: async () => ({ status: 503, headers: { "content-type": "application/json" }, body: null }),
+        handle: async () => ({
+          status: 503,
+          headers: { "content-type": "application/json" },
+          body: null,
+        }),
       },
       onServerError: (e) => events.push(e),
     });
@@ -927,14 +1051,21 @@ describe("OperateHttpServer — the pre-authentication bound", () => {
 
   it("serves up to the bound and answers 429 with retry-after past it, before any credential is checked", async () => {
     const server = limited(2);
-    const anonymous = { method: "GET", url: "/v1/products", headers: {}, remoteAddress: "203.0.113.1" };
+    const anonymous = {
+      method: "GET",
+      url: "/v1/products",
+      headers: {},
+      remoteAddress: "203.0.113.1",
+    };
     expect((await server.dispatch(anonymous, null)).status).toBe(401);
     expect((await server.dispatch(anonymous, null)).status).toBe(401);
     const third = await server.dispatch(anonymous, null);
     expect(third.status).toBe(429);
     expect(third.headers["retry-after"]).toBe("60");
     // A caller with a credential of another shape from the same address keeps its own budget.
-    expect((await server.dispatch(req("GET", "/v1/products", "key-manager"), null)).status).toBe(200);
+    expect((await server.dispatch(req("GET", "/v1/products", "key-manager"), null)).status).toBe(
+      200,
+    );
   });
 
   it("is absent unless given, which is the default", async () => {
@@ -944,7 +1075,12 @@ describe("OperateHttpServer — the pre-authentication bound", () => {
       store: new InMemoryEntityStore(),
       apiKeys: API_KEYS,
     });
-    const anonymous = { method: "GET", url: "/v1/products", headers: {}, remoteAddress: "203.0.113.1" };
+    const anonymous = {
+      method: "GET",
+      url: "/v1/products",
+      headers: {},
+      remoteAddress: "203.0.113.1",
+    };
     for (let i = 0; i < 20; i += 1) {
       expect((await httpServer.dispatch(anonymous, null)).status).toBe(401);
     }
@@ -958,7 +1094,11 @@ describe("logGatewayInternalError's tag", () => {
       lines.push(String(line));
     });
     try {
-      logGatewayInternalError(new Error("boom"), { requestId: "req_a", stage: "dispatch_handler", answered: "500" });
+      logGatewayInternalError(new Error("boom"), {
+        requestId: "req_a",
+        stage: "dispatch_handler",
+        answered: "500",
+      });
       logGatewayInternalError(new Error("disk full"), {
         requestId: "req_b",
         stage: "dispatch_handler",
@@ -971,7 +1111,9 @@ describe("logGatewayInternalError's tag", () => {
     // The caller got a 2xx, so this line must not read as a 5xx an operator would go looking for.
     expect(lines[1]?.startsWith("[post-commit] req_b dispatch_handler")).toBe(true);
     expect(lines[1]).not.toContain("[5xx]");
-    expect(lines[1]).toContain("answered 409 until the reservation lease lapses, then may run again");
+    expect(lines[1]).toContain(
+      "answered 409 until the reservation lease lapses, then may run again",
+    );
   });
 });
 
@@ -983,8 +1125,12 @@ describe("the principal decoration order (ADR-0479)", () => {
 
   it("checks revocation inside the attribute decoration, and the standing check outermost", () => {
     const revocation = src.indexOf("withMembershipRevocationCheck(\n          scopesTrimmed,");
-    const attributes = src.indexOf("withAbacAttributes(revocationChecked, options.abac.attributeDirectory)");
-    const standing = src.indexOf("withSessionStandingCheck(principalResolver, options.sessionStanding)");
+    const attributes = src.indexOf(
+      "withAbacAttributes(revocationChecked, options.abac.attributeDirectory)",
+    );
+    const standing = src.indexOf(
+      "withSessionStandingCheck(principalResolver, options.sessionStanding)",
+    );
     expect(revocation).toBeGreaterThan(-1);
     expect(attributes).toBeGreaterThan(revocation);
     expect(standing).toBeGreaterThan(attributes);

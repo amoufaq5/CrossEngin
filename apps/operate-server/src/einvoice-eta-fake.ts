@@ -119,17 +119,33 @@ export async function startFakeEta(opts: {
     const sig = etaIssuerSignature(parsed);
     const canonical = etaCanonical(etaWithout(parsed, "signatures"));
     const errors: { code: string; message: string }[] = [];
-    if (sig === null) errors.push({ code: "SignatureMissing", message: "the document carries no issuer signature" });
+    if (sig === null)
+      errors.push({
+        code: "SignatureMissing",
+        message: "the document carries no issuer signature",
+      });
     else {
       const v = verifyEtaCades(sig, canonical);
       if (!v.valid) errors.push({ code: "SignatureInvalid", message: v.problems.join(", ") });
-      else if (v.registrationNumber !== doc.issuerId) errors.push({ code: "SignatureIssuerMismatch", message: "the signing certificate is not the issuer's" });
+      else if (v.registrationNumber !== doc.issuerId)
+        errors.push({
+          code: "SignatureIssuerMismatch",
+          message: "the signing certificate is not the issuer's",
+        });
     }
     for (const f of validateEtaDocument(parsed)) errors.push({ code: f.rule, message: f.message });
-    if (state.mode === "invalid") errors.push({ code: "GS1CodeValidator", message: "the item code is not a registered GS1 code (fake)" });
+    if (state.mode === "invalid")
+      errors.push({
+        code: "GS1CodeValidator",
+        message: "the item code is not a registered GS1 code (fake)",
+      });
     for (const ref of doc.references) {
       const r = state.documents.get(ref);
-      if (r === undefined || r.status !== "Valid") errors.push({ code: "ReferencedDocumentInvalid", message: `referenced document ${ref} is not valid` });
+      if (r === undefined || r.status !== "Valid")
+        errors.push({
+          code: "ReferencedDocumentInvalid",
+          message: `referenced document ${ref} is not valid`,
+        });
     }
     doc.errors = errors;
     doc.status = errors.length > 0 ? "Invalid" : "Valid";
@@ -142,30 +158,55 @@ export async function startFakeEta(opts: {
       const url = new URL(req.url ?? "/", "http://fake");
       const text = await body(req);
       if (req.method === "POST" && url.pathname === "/__control") {
-        const c = JSON.parse(text) as Partial<Pick<FakeEtaState, "mode" | "validationReads" | "cancelWindowMs" | "duplicateWindowMs" | "dropNextAnswers" | "dropNextCancelAnswers">>;
+        const c = JSON.parse(text) as Partial<
+          Pick<
+            FakeEtaState,
+            | "mode"
+            | "validationReads"
+            | "cancelWindowMs"
+            | "duplicateWindowMs"
+            | "dropNextAnswers"
+            | "dropNextCancelAnswers"
+          >
+        >;
         if (c.mode !== undefined) state.mode = c.mode;
         if (c.validationReads !== undefined) state.validationReads = c.validationReads;
         if (c.cancelWindowMs !== undefined) state.cancelWindowMs = c.cancelWindowMs;
         if (c.duplicateWindowMs !== undefined) state.duplicateWindowMs = c.duplicateWindowMs;
         if (c.dropNextAnswers !== undefined) state.dropNextAnswers = c.dropNextAnswers;
-        if (c.dropNextCancelAnswers !== undefined) state.dropNextCancelAnswers = c.dropNextCancelAnswers;
+        if (c.dropNextCancelAnswers !== undefined)
+          state.dropNextCancelAnswers = c.dropNextCancelAnswers;
         send(res, 200, { ok: true });
         return;
       }
       if (req.method === "GET" && url.pathname === "/__state") {
-        send(res, 200, { mode: state.mode, documents: [...state.documents.values()], submissions: state.submissions, tokensIssued: state.tokensIssued });
+        send(res, 200, {
+          mode: state.mode,
+          documents: [...state.documents.values()],
+          submissions: state.submissions,
+          tokensIssued: state.tokensIssued,
+        });
         return;
       }
       if (req.method === "POST" && url.pathname === "/connect/token") {
         const form = new URLSearchParams(text);
-        if (form.get("grant_type") !== "client_credentials" || form.get("client_id") !== state.clientId || form.get("client_secret") !== state.clientSecret) {
+        if (
+          form.get("grant_type") !== "client_credentials" ||
+          form.get("client_id") !== state.clientId ||
+          form.get("client_secret") !== state.clientSecret
+        ) {
           send(res, 400, { error: "invalid_client" });
           return;
         }
         const token = randomBytes(24).toString("base64url");
         tokens.add(token);
         state.tokensIssued += 1;
-        send(res, 200, { access_token: token, token_type: "Bearer", expires_in: 3600, scope: "InvoicingAPI" });
+        send(res, 200, {
+          access_token: token,
+          token_type: "Bearer",
+          expires_in: 3600,
+          scope: "InvoicingAPI",
+        });
         return;
       }
       if (!authed(req)) {
@@ -183,7 +224,14 @@ export async function startFakeEta(opts: {
         if (seen !== undefined && Date.now() - seen < state.duplicateWindowMs) {
           state.submissions.push({ internalIds: [], status: 422 });
           res.writeHead(422, { "content-type": "application/json", "retry-after": "600" });
-          res.end(JSON.stringify({ error: { code: "DuplicateSubmission", message: "identical submission within 10 minutes" } }));
+          res.end(
+            JSON.stringify({
+              error: {
+                code: "DuplicateSubmission",
+                message: "identical submission within 10 minutes",
+              },
+            }),
+          );
           return;
         }
         recentPayloads.set(payloadHash, Date.now());
@@ -209,11 +257,31 @@ export async function startFakeEta(opts: {
           internalIds.push(internalId);
           const issuerId = etaText(etaMember(o, "issuer"), "id") ?? "";
           if (issuerId !== state.rin) {
-            rejected.push({ internalId, error: { code: "IncorrectSubmitter", message: "the issuer is not the authenticated taxpayer", target: "issuer.id" } });
+            rejected.push({
+              internalId,
+              error: {
+                code: "IncorrectSubmitter",
+                message: "the issuer is not the authenticated taxpayer",
+                target: "issuer.id",
+              },
+            });
             continue;
           }
           if (state.mode === "reject") {
-            rejected.push({ internalId, error: { code: "BadArgument", message: "rejected (fake)", details: [{ code: "InvalidValue", message: "taxpayerActivityCode is not registered", target: "taxpayerActivityCode" }] } });
+            rejected.push({
+              internalId,
+              error: {
+                code: "BadArgument",
+                message: "rejected (fake)",
+                details: [
+                  {
+                    code: "InvalidValue",
+                    message: "taxpayerActivityCode is not registered",
+                    target: "taxpayerActivityCode",
+                  },
+                ],
+              },
+            });
             continue;
           }
           const refs = etaMember(o, "references");
@@ -223,7 +291,9 @@ export async function startFakeEta(opts: {
             submissionId,
             internalId,
             issuerId,
-            references: Array.isArray(refs) ? (refs as readonly EtaJson[]).filter((r): r is string => typeof r === "string") : [],
+            references: Array.isArray(refs)
+              ? (refs as readonly EtaJson[]).filter((r): r is string => typeof r === "string")
+              : [],
             receivedAt: Date.now(),
             status: "Submitted",
             errors: [],
@@ -260,8 +330,17 @@ export async function startFakeEta(opts: {
           internalId: doc.internalId,
           status: doc.status,
           validationResults: {
-            status: doc.status === "Submitted" ? "In progress" : doc.status === "Invalid" ? "Invalid" : "Valid",
-            validationSteps: doc.errors.map((e) => ({ name: e.code, status: "Invalid", error: { code: e.code, message: e.message } })),
+            status:
+              doc.status === "Submitted"
+                ? "In progress"
+                : doc.status === "Invalid"
+                  ? "Invalid"
+                  : "Valid",
+            validationSteps: doc.errors.map((e) => ({
+              name: e.code,
+              status: "Invalid",
+              error: { code: e.code, message: e.message },
+            })),
           },
         });
         return;
@@ -275,19 +354,34 @@ export async function startFakeEta(opts: {
           return;
         }
         if (b.status !== "cancelled" || (b.reason ?? "") === "") {
-          send(res, 400, { error: { code: "BadArgument", message: "status must be cancelled and a reason given" } });
+          send(res, 400, {
+            error: { code: "BadArgument", message: "status must be cancelled and a reason given" },
+          });
           return;
         }
         if (doc.status !== "Valid" && doc.status !== "Submitted") {
-          send(res, 400, { error: { code: "IncorrectState", message: `the document is ${doc.status}` } });
+          send(res, 400, {
+            error: { code: "IncorrectState", message: `the document is ${doc.status}` },
+          });
           return;
         }
         if (Date.now() - doc.receivedAt > state.cancelWindowMs) {
-          send(res, 400, { error: { code: "OperationPeriodOver", message: "the cancellation period is over" } });
+          send(res, 400, {
+            error: { code: "OperationPeriodOver", message: "the cancellation period is over" },
+          });
           return;
         }
-        if ([...state.documents.values()].some((d) => d.references.includes(doc.uuid) && d.status === "Valid")) {
-          send(res, 400, { error: { code: "ActiveReferencingDocuments", message: "a valid document references this one" } });
+        if (
+          [...state.documents.values()].some(
+            (d) => d.references.includes(doc.uuid) && d.status === "Valid",
+          )
+        ) {
+          send(res, 400, {
+            error: {
+              code: "ActiveReferencingDocuments",
+              message: "a valid document references this one",
+            },
+          });
           return;
         }
         doc.status = "Cancelled";
@@ -301,22 +395,36 @@ export async function startFakeEta(opts: {
       }
       if (req.method === "GET" && url.pathname === "/api/v1.0/documents/search") {
         const internalId = url.searchParams.get("internalID");
-        const hits = [...state.documents.values()].filter((d) => internalId === null || d.internalId === internalId);
+        const hits = [...state.documents.values()].filter(
+          (d) => internalId === null || d.internalId === internalId,
+        );
         send(res, 200, {
-          result: hits.map((d) => ({ uuid: d.uuid, submissionUUID: d.submissionId, longId: d.longId, internalId: d.internalId, status: d.status })),
+          result: hits.map((d) => ({
+            uuid: d.uuid,
+            submissionUUID: d.submissionId,
+            longId: d.longId,
+            internalId: d.internalId,
+            status: d.status,
+          })),
           metadata: { continuationToken: "EndofResultSet" },
         });
         return;
       }
-      send(res, 404, { error: { code: "NotFound", message: `${req.method ?? ""} ${url.pathname}` } });
+      send(res, 404, {
+        error: { code: "NotFound", message: `${req.method ?? ""} ${url.pathname}` },
+      });
     })().catch((err: unknown) => {
-      send(res, 500, { error: { code: "FakeError", message: err instanceof Error ? err.message : String(err) } });
+      send(res, 500, {
+        error: { code: "FakeError", message: err instanceof Error ? err.message : String(err) },
+      });
     });
   });
   const url = await new Promise<string>((resolve) => {
     server.listen(opts.port ?? 0, "127.0.0.1", () => {
       const addr = server.address();
-      resolve(`http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port.toString() : "0"}`);
+      resolve(
+        `http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port.toString() : "0"}`,
+      );
     });
   });
   return {
@@ -327,7 +435,11 @@ export async function startFakeEta(opts: {
 }
 
 /** **Test double**: a signing service beside a "token", speaking `RemoteEtaSigner`'s protocol. */
-export async function startFakeEtaSigner(material: EtaSigningMaterial, token: string, port = 0): Promise<RunningFake<{ signed: number }>> {
+export async function startFakeEtaSigner(
+  material: EtaSigningMaterial,
+  token: string,
+  port = 0,
+): Promise<RunningFake<{ signed: number }>> {
   const state = { signed: 0 };
   const server = createServer((req, res) => {
     void (async () => {
@@ -344,7 +456,9 @@ export async function startFakeEtaSigner(material: EtaSigningMaterial, token: st
   const url = await new Promise<string>((resolve) => {
     server.listen(port, "127.0.0.1", () => {
       const addr = server.address();
-      resolve(`http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port.toString() : "0"}`);
+      resolve(
+        `http://127.0.0.1:${typeof addr === "object" && addr !== null ? addr.port.toString() : "0"}`,
+      );
     });
   });
   return { url, state, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };

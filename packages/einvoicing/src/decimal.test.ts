@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { add, dec, eq, parseDec, percentOf, render, renderTrimmed, rescale, writtenScale } from "./decimal.js";
+import {
+  add,
+  dec,
+  eq,
+  parseDec,
+  percentOf,
+  render,
+  renderTrimmed,
+  rescale,
+  writtenScale,
+} from "./decimal.js";
 
 describe("decimal", () => {
   it("parses only plain decimal text", () => {

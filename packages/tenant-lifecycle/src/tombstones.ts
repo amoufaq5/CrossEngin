@@ -39,14 +39,13 @@ export const TombstoneKindSchema = z.enum(TOMBSTONE_KINDS);
  * what the kind names. `abandoned_export_purge` is `false` because it claims export artefacts, and a
  * tenant-wide delete is not a wider version of that — it is a different act.
  */
-export const TENANT_WIDE_ERASURE_HONOURS: Readonly<Record<TombstoneKind, boolean>> =
-  Object.freeze({
-    tenant_deletion: true,
-    scheduled_purge: true,
-    user_deletion: false,
-    data_subject_erasure: false,
-    abandoned_export_purge: false,
-  });
+export const TENANT_WIDE_ERASURE_HONOURS: Readonly<Record<TombstoneKind, boolean>> = Object.freeze({
+  tenant_deletion: true,
+  scheduled_purge: true,
+  user_deletion: false,
+  data_subject_erasure: false,
+  abandoned_export_purge: false,
+});
 
 /** `TENANT_WIDE_ERASURE_HONOURS` read as a predicate, so no caller indexes the map by hand. */
 export function tenantWideErasureHonours(kind: TombstoneKind): boolean {
@@ -372,24 +371,22 @@ export type TombstoneRecordStorageDeclaration = z.infer<
 const QUALIFIED_TABLE_RE = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/;
 
 function sortedUnique(field: string) {
-  return z
-    .array(z.string().regex(QUALIFIED_TABLE_RE))
-    .superRefine((list, ctx) => {
-      for (let i = 1; i < list.length; i++) {
-        const prev = list[i - 1] ?? "";
-        const cur = list[i] ?? "";
-        if (cur <= prev) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [i],
-            message:
-              `${field} must be sorted and free of duplicates, so the signed bytes cannot depend on` +
-              ` the order a caller happened to list them in (${JSON.stringify(prev)} then ${JSON.stringify(cur)})`,
-          });
-          return;
-        }
+  return z.array(z.string().regex(QUALIFIED_TABLE_RE)).superRefine((list, ctx) => {
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1] ?? "";
+      const cur = list[i] ?? "";
+      if (cur <= prev) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i],
+          message:
+            `${field} must be sorted and free of duplicates, so the signed bytes cannot depend on` +
+            ` the order a caller happened to list them in (${JSON.stringify(prev)} then ${JSON.stringify(cur)})`,
+        });
+        return;
       }
-    });
+    }
+  });
 }
 
 /**
@@ -466,12 +463,8 @@ const CAPABILITY_DECLARATION_SHAPE = {
  * configuration, the other is the claim one particular proof commits to. They must have the same
  * shape; they are not the same fact, and a proof that quoted live configuration would prove nothing.
  */
-export const TombstoneCapabilityDeclarationSchema = z
-  .object(CAPABILITY_DECLARATION_SHAPE)
-  .strict();
-export type TombstoneCapabilityDeclaration = z.infer<
-  typeof TombstoneCapabilityDeclarationSchema
->;
+export const TombstoneCapabilityDeclarationSchema = z.object(CAPABILITY_DECLARATION_SHAPE).strict();
+export type TombstoneCapabilityDeclaration = z.infer<typeof TombstoneCapabilityDeclarationSchema>;
 export type DeclaredSubsystem = keyof TombstoneCapabilityDeclaration;
 
 const DECLARED_SUBSYSTEMS: readonly DeclaredSubsystem[] = Object.freeze(
@@ -588,11 +581,7 @@ export const TombstoneRecordSchema = z
     anchors: z.array(TombstoneAnchorSchema).min(1),
     retainedReason: z.string().min(1).optional(),
     retainedDataReference: z.string().min(1).optional(),
-    invalidationOfPriorTombstoneId: z
-      .string()
-      .regex(TOMBSTONE_ID_REGEX)
-      .nullable()
-      .default(null),
+    invalidationOfPriorTombstoneId: z.string().regex(TOMBSTONE_ID_REGEX).nullable().default(null),
   })
   .superRefine((v, ctx) => {
     if (v.executedBy === v.approvedBy) {
@@ -602,10 +591,7 @@ export const TombstoneRecordSchema = z
         message: "executedBy and approvedBy must differ (four-eyes principle)",
       });
     }
-    if (
-      v.kind === "data_subject_erasure" &&
-      v.relatedDeletionRequestId === undefined
-    ) {
+    if (v.kind === "data_subject_erasure" && v.relatedDeletionRequestId === undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["relatedDeletionRequestId"],
@@ -683,7 +669,7 @@ export const TombstoneRecordSchema = z
           path: ["retainedObligations"],
           message: "'none' is not an obligation; a signed retention claim cannot name it",
         });
-      } else if ((v.retainedObligations.length > 0) !== (v.retainedReason !== undefined)) {
+      } else if (v.retainedObligations.length > 0 !== (v.retainedReason !== undefined)) {
         // The two halves of one claim: the obligations are what a machine reads and the prose is what
         // a person reads, and a proof that signs one without the other is a proof that says data was
         // kept for no stated reason, or kept for a reason under no obligation. Both are the half-
@@ -782,13 +768,8 @@ export const TombstoneRecordSchema = z
   });
 export type TombstoneRecord = z.infer<typeof TombstoneRecordSchema>;
 
-export function tombstoneAge(
-  record: TombstoneRecord,
-  now: Date = new Date(),
-): number {
-  return Math.floor(
-    (now.getTime() - new Date(record.deletedAt).getTime()) / 1000 / 86_400,
-  );
+export function tombstoneAge(record: TombstoneRecord, now: Date = new Date()): number {
+  return Math.floor((now.getTime() - new Date(record.deletedAt).getTime()) / 1000 / 86_400);
 }
 
 export function tombstonesByKind(
@@ -1030,8 +1011,6 @@ export function readRecordStorage(record: TombstoneRecord): RecordStorageReading
 export function isCryptographicallyAnchored(record: TombstoneRecord): boolean {
   return record.anchors.some(
     (a) =>
-      a.kind === "trillian_log" ||
-      a.kind === "blockchain_anchor" ||
-      a.kind === "rfc3161_timestamp",
+      a.kind === "trillian_log" || a.kind === "blockchain_anchor" || a.kind === "rfc3161_timestamp",
   );
 }

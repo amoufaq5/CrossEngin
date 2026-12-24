@@ -69,7 +69,12 @@ export interface ResolveStripeSecretsInput {
 
 export function resolveStripeSecrets(input: ResolveStripeSecretsInput): StripeSecrets {
   return {
-    apiKey: resolveOne(input.flagApiKey, input.env[STRIPE_API_KEY_VAR], "--stripe-api-key", STRIPE_API_KEY_VAR),
+    apiKey: resolveOne(
+      input.flagApiKey,
+      input.env[STRIPE_API_KEY_VAR],
+      "--stripe-api-key",
+      STRIPE_API_KEY_VAR,
+    ),
     webhookSecret: resolveOne(
       input.flagWebhookSecret,
       input.env[STRIPE_WEBHOOK_SECRET_VAR],

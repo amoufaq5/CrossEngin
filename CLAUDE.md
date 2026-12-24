@@ -22,10 +22,10 @@ served through the same gateway as everything else.
 
 ## Where we are
 
-**91 packages + 3 apps, 179 meta-schema tables, 33,562 tests**, all green, no
+**92 packages + 3 apps, 182 meta-schema tables, 34,831 tests**, all green, no
 type errors — and since ADR-0382 that is **checked by CI and a pre-commit hook** rather than only
 when someone runs the sweep by hand. The test figure moves every increment, so re-derive it from a
-sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (92 of the 93
+sweep rather than quoting this line: `pnpm -r test` and sum the `Tests N passed` lines (94 of the 95
 members report — `apps/operate-web` included since ADR-0478 — and `packages/config` has no tests).
 
 - **Phase 1** (contracts) and **Phase 2** (M1–M8, runtime pillars) are complete.
@@ -4283,7 +4283,7 @@ packages exist at only one layer, noted below where that is true.
   "manifestVersion">` over **17** sections, so adding one to `ManifestSchema` is a compile error at
   all three total maps. The exclusion is a **proof** and not a convention — `manifestVersion` is
   `z.literal("1.0")`, so two manifests that both parse cannot disagree about it. `MANIFEST_SECTION_REACH`
-  (served 10 / validated_only 5 / unread 2 since ADR-0532 served `i18n`) is a *measured* claim about the committed tree and takes
+  (served 11 / validated_only 4 / unread 2 since ADR-0598 served `reports`, after ADR-0532 served `i18n`) is a *measured* claim about the committed tree and takes
   `served` wherever **any** key of the section is served, because under-reporting a reach is the
   dangerous direction; `MANIFEST_SECTION_REACH_MEANINGS` is keyed by **reach** and not by section, so
   there are three sentences to keep true rather than seventeen — and since ADR-0388's addendum
@@ -13850,7 +13850,7 @@ three make the rest honest, cheap or verifiable.
    ADR-0488**: fields carry `dataSubject: true` and `--subject-access-role` serves a controller-side
    export, recorded with a keyed digest of the identifier; since ADR-0595 a request is a tracked
    handle with a server-computed Article 12(3) deadline, four-eyes verification, one extension and an
-   hourly sweep. Per-subject erasure is still unbuilt. The original entry follows.
+   hourly sweep. Per-subject erasure is built since ADR-0615 (a request with the right `erasure`, each entity declaring `delete`/`anonymise`/`retain`, a plan route and an erase route run only by the verifier). The original entry follows.
    **GDPR Article 15 access and Article 20 portability had no code path at all**, against fifteen
    increments of Article 17. `@crossengin/data-lineage` has zero importers, its six tables are
    declared `unbuilt_subsystem`, there is no SAR route, store, scheduler or flag, and
@@ -13894,7 +13894,7 @@ three make the rest honest, cheap or verifiable.
    PATCH 200. No write test had covered a JSONB kind (`store-parity.test.ts` drove only `listPage`).
    What it leaves is in *What's actually left*: the encrypt-at-rest branch still binds
    `String(bound)`, geo kinds raise `42704` on `pg-columns`, and `null` reads back absent there.
-6. **All 25 declared jobs do nothing** — `JOB_HANDLER_PROVIDERS` ships empty and `servedJobIds` is
+6. **Closed by ADR-0604 for every pack handler the job actor can reach** (six pack reminders, each through the guarded system writer, and a handler the actor cannot reach declined at boot by name). The entry below is history. **All 25 declared jobs do nothing** — `JOB_HANDLER_PROVIDERS` ships empty and `servedJobIds` is
    `[]` for all seven resolved packs, so invoices never go overdue, inventory is never decremented,
    depreciation is never posted, month-end never closes. Re-measured, and the entry's **diagnosis is
    refuted**: *"the blocker is a contract gap rather than wiring"* is false. The contract gap is
@@ -14218,7 +14218,7 @@ three make the rest honest, cheap or verifiable.
     terms. What is left is **implementation**, which is a scheme-by-scheme product decision and not
     one increment: the refusals are now reachable and recorded, so a client learns it was refused
     rather than being served as the public.
-12. **Reporting and search do not execute**: both packages are imported by manifest validation
+12. **Partly closed by ADR-0598**: a report a manifest declares now runs, a detail report's rows come from the list handler as the viewer. Search still does not execute. The entry below is history. **Reporting and search do not execute**: both packages are imported by manifest validation
     alone, the three shipped reports are hand-built pages, and across 51+ entities the only
     find-a-record mechanism is the ILIKE whose cost is item 1.
     **ADR-0416 found that the shipped store's boot line described the other store, and gave the
@@ -14263,7 +14263,7 @@ three make the rest honest, cheap or verifiable.
     finding, *"`targetEntity` accepts 0 of 51 entity names"*, was **refused as false** before it was
     written: `ENTITY_REGEX` is lowercase, and kernel's `toTableName` output passes it for all 51.
     The live probes ran against a `dist` that moved under them and want re-running after a rebuild.
-14. **14 of 18 notification providers have no client, and credentials are one platform-wide set.**
+14. **Closed by ADR-0605** (every declared provider has a client, one chosen per channel) and ADR-0587 (per-company senders). None was tried against a real provider. The entry below is history. **14 of 18 notification providers have no client, and credentials are one platform-wide set.**
     Independently of the missing clients, `delivery-senders-env.ts` reads flat process-wide names
     with **no tenant parameter anywhere in resolution**, so every tenant's mail leaves one domain
     and every SMS one number — a commercial blocker on its own. **ADR-0587 closed that half**:
@@ -14588,7 +14588,7 @@ land with or before it.
    What remains is item 6 itself — a handler for any of them — plus two pack changes a domain owner
    could make today (a lifecycle on `Permit`, a `posted` target on `Enrollment`) and three
    declarations whose entities do not exist.
-5. **`meta.users` keeps every user's email, display name and phone after a completed tenant
+5. **Closed by ADR-0610**: a company erasure reaches its members. The entry below is history. **`meta.users` keeps every user's email, display name and phone after a completed tenant
    erasure, and the proof is silent about it.** `partitionSharedTables` skips any catalogued table
    with no `tenant_id`, and of those 31 `meta.users` is the only one holding a *tenant user's*
    contact details — "the only one" full stop is **literally false**, since
@@ -14684,12 +14684,12 @@ land with or before it.
    hiding a measured `breaking / 40 warnings` behind `impact: none` — its own increment, because the
    fix is a three-valued diff provenance crossing the kernel view type, the route mirror and the web
    component, and because it misleads a **human** rather than a client.
-10. **Five workflow stores carry neither tenant context nor a scope predicate**, and the replayer
+10. **Closed by ADR-0611** (the workflow engine reads under its tenant). The entry below is history. **Five workflow stores carry neither tenant context nor a scope predicate**, and the replayer
     that would detect the resulting drift has no caller. Not a cross-tenant HTTP answer today, so
     the live cost is the missing second belt plus the blocked detector — and note **five of six
     replayers are wired, not six**, with `REPLAY_SCOPE_SUPPORT` declaring a `workflow` arm no
     runner serves. Two consecutive increments bug-fixed that detector while nothing called it.
-11. **Five residuals in the Article 17 proof**: own-record statutory retention inexpressible; a
+11. **Partly closed by ADR-0610**: the proof signs which tables it examined (a v5 proof). The entry below is history. **Five residuals in the Article 17 proof**: own-record statutory retention inexpressible; a
     write window between the confirm-absence pass and the commit — **which inverting the retirement
     order would now close, because the foreign key that blocked it is gone — though a later
     measurement found a *second* constraint on that inversion nobody had named: the pipeline reads
@@ -14700,7 +14700,7 @@ land with or before it.
     deployment that moved from `pg-columns` to `pg` has leftover entity tables nothing censuses;
     and a tampered tombstone can never be put right, so its paging `sev1` re-declares every tick
     with hand-written SQL against an append-only table as the only exit.
-12. **The sealed cursor has no rotation path and a sealed deployment still accepts a forged
+12. **Closed by ADR-0612** (`s2.<gen>.` cursors with a previous generation, and a plaintext cursor refused once sealing is on). The entry below is history. **The sealed cursor has no rotation path and a sealed deployment still accepts a forged
     plaintext cursor.** And when a rotation path is built, **generation 1 cannot be the first
     rotation**: `deriveTenantCursorKey(secret, tenantId, generation = DEFAULT_KEY_GENERATION)` has
     `DEFAULT_KEY_GENERATION === 1`, so the ternary in `cursor-encryption.ts` derives the *identical*
@@ -14932,7 +14932,7 @@ land with or before it.
     and `compile.ts`' is `["erp_admin"]` for this grant. The two answer different questions and are
     both right to differ, but the fact that one of them **already named `platform_admin`** is the
     evidence that the settings default was an omission rather than a decision.
-17. **ADR-0407's read-order rule has three more members, and the structural root is that there is no
+17. **The snapshot primitive exists since ADR-0612** (a read-only snapshot option on `transaction`). The entry below is history. **ADR-0407's read-order rule has three more members, and the structural root is that there is no
     snapshot primitive.** Surveyed after that increment rather than assumed: 301 async bodies with
     two or more awaited reads followed by a comparison, narrowed to the 34 comparing two distinct
     awaited locals, plus a hand read of all six replayers, the deletion reconciler's four directions,
@@ -15747,7 +15747,7 @@ method is that a stale figure misleads.
    rule that can be checked earlier should be. The same applies to a refuter reading a tree that is
    being edited: ADR-0407's verify stage recorded line citations low by exactly 42, the width of a
    comment that had grown underneath it.
-2. **Seven concepts are modelled several times over, two with non-nesting member sets** (six until
+2. **Closed by ADR-0613** (classification and environment import one declaration, with a total map and a test where two genuinely differ). The entry below is history. **Seven concepts are modelled several times over, two with non-nesting member sets** (six until
    ADR-0417 added the seventh, below). Data
    classification has five declarations — four identical and one, in `data-lineage`, **disjoint past
    two members**, so the moment anything bridges the kernel's classification into the lineage graph
@@ -15796,7 +15796,7 @@ method is that a stale figure misleads.
    has no client for. Alongside: `PLATFORM_COLUMN_KEY_SCOPE` has no non-test reader,
    `PostgresDataKeyStore.destroy` has no caller, and `ColumnSecretRefused` is narrower than its
    32 uses.
-5. **`meta.job_runs` has no `due_at` column**, so `started_at` carries the due time and nothing
+5. **Closed by ADR-0611** (`meta.job_runs.due_at`). The entry below is history. **`meta.job_runs` has no `due_at` column**, so `started_at` carries the due time and nothing
    records when a handler began — verified by ADR-0355's live run, where a 09:17 clock against a 3am
    cron wrote `started_at = 03:00:00Z`. A subsystem change wearing a column's clothes: the claim
    predicate, the `ORDER BY`, `idx_job_runs_due` and the retry path move together against a live
@@ -15820,7 +15820,7 @@ method is that a stale figure misleads.
    open end is that a signature over an authored attestation is still not recomputable from its
    row, which needs either the second column or dropping the field from
    `canonicalAttestationBytes` under a `.v2` tag.
-7. **983 files under `packages/*/src` are unformatted**, not the 882 on record — and re-measuring
+7. **Closed**: every TypeScript source under `packages/*/src`, `apps/*/src` and `apps/operate-web` is Prettier-clean (2,347 files formatted in the ADR-0598 – ADR-0616 batch; still no `format:check` script). The entry below is history. **983 files under `packages/*/src` are unformatted**, not the 882 on record — and re-measuring
    it found the figure was also *scoped* without saying so: repo-wide it is **1687**. Both measured
    just now (`npx prettier --check "packages/*/src/**/*.ts"` and `npx prettier --check .`), which
    is the point of the entry rather than the numbers: a figure carried forward without its scope
@@ -17635,6 +17635,64 @@ API port. The CRM's combined branch: typecheck clean, 4,206 of 4,208 tests (the 
 verified here: the marketplace and bank flows end to end (each slice verified them live), real S3, and
 Docker.
 
+**Payroll, bank feeds, one person's erasure and the older register items: nineteen ERP slices and three
+CRM slices (ERP ADR-0598 – ADR-0616, CRM ADR-0025 – ADR-0027).** Built in two waves of parallel worktrees
+and merged by hand; each slice was verified live by its own agent before the merge, and none of the
+providers or authorities it touches was tried for real.
+
+- **ADR-0598, report builder follow-ups.** A detail report's rows come from the entity's own list
+  handler run as the viewer, and its totals from the database; a report a manifest declares runs.
+- **ADR-0599, bank statement history.** Statements are ordered and each says how it follows the one
+  before (`continuous`, `balance_break`, `date_gap`); the ledger reconciliation names the gaps and
+  groups unmatched postings by where they came from; `id[in]` filters; opening stock for a revalued item.
+- **ADR-0600, subject access follow-ups.** Deadlines count from the controller's own calendar day, and
+  the subject is told of an extension.
+- **ADR-0601, marketplace facts.** A release version stamped into the build (root `package.json`, now
+  `0.4.0`), a plan tier, a revisit, and every compliance regime a shipped pack declares has a
+  marketplace id — a match proves the declaration, not the controls.
+- **ADR-0602, SCIM follow-ups.** `groups` on the User resource, a mapping change bounded at 2,000 people
+  (a grant over it refused; a removal never refused, run in batches), case-blind group names.
+- **ADR-0603, traces and labels.** Every request runs in a W3C trace (strict `traceparent`), pack routes
+  are declared metric labels, and the queue gauges walk every tenant.
+- **ADR-0604, declared jobs that did nothing.** Six pack reminders write through the guarded system
+  writer and raise one notice each; a handler the job actor cannot reach is declined at boot by name.
+  This closes register P1.6's handler half.
+- **ADR-0605, every declared notification provider has a client** (SMTP, SendGrid, Mailgun, Postmark,
+  Vonage, SNS, AWS End User Messaging, Bird, APNs, Expo, Vonage Voice), one chosen per channel. This
+  closes register P1.14's client half.
+- **ADR-0606 – ADR-0608, payroll.** A `payroll` module in ERP Core with rule sets for the UK (2026-27),
+  Egypt (2026), Saudi Arabia and the UAE, payslips, a payment file and GL postings. Only the UK figures
+  were checked against a published example (PAYE 390.20); the other three are unverified.
+- **ADR-0609, backup and migration follow-ups.** The reconciler plans a table CHECK over columns it is
+  adding, the off-host copy takes `BACKUP_S3_STORAGE_CLASS`, and the upgrade test seeds a company schema
+  and a second tenant.
+- **ADR-0610, a company erasure reaches its members and signs what it examined** (a v5 proof), closing
+  register P2.5 and P2.11; the eraser gets column grants.
+- **ADR-0611, the workflow engine reads under its tenant**, a job run has a `due_at`, and the claim's
+  locks end with each company (measured: out of shared memory at 2,000 tenants before). Closes P2.10 and
+  P3.5.
+- **ADR-0612, rotatable cursor keys** (`s2.<gen>.`; a plaintext cursor is 400 once sealing is on) and a
+  read-only snapshot option for reads that are compared. Closes P2.12 and P2.17.
+- **ADR-0613, one source per concept**: data classification and environment import one declaration;
+  where two genuinely differ, a total map with a test. Closes P3.2. `api-gateway` no longer parses
+  `Accept-Language`.
+- **ADR-0614, the ERP and the CRM on one VM** with a local model: `deploy/with-crm/` and
+  `deploy/ERP-AND-CRM.md`. Docker was not started here.
+- **ADR-0615, one person's erasure.** A subject request with the right `erasure`; each entity declares
+  `delete`, `anonymise` or `retain` (with an obligation); a plan route writes nothing and the erase route
+  runs exactly that plan, only for the person who verified the request. Closes register P1.4's erasure half.
+- **ADR-0616, bank feeds** behind `--bank-feeds` (off, not on the compose): Lean, TrueLayer, Yapily,
+  Plaid, Tink and an SFTP drop for Egypt, all writing ordinary statement lines. Tried against local
+  stand-ins only.
+- **CRM**: absences by the hour and four-eyes approvals (0025); specialties from a file and converted
+  totals that show their basis (0026); notices in each reader's language and a disclosure deadline per
+  country (0027).
+
+Then **every TypeScript source was formatted with Prettier** (register P3.7: 2,347 files, a second pass
+for 15 where Prettier is not idempotent on method chains). Eleven tests that read source as text broke
+on the new layout and now match whitespace-insensitively; two build breaks (a dropped pair of
+parentheses, a moved `@ts-expect-error`) were fixed by hand.
+
 ### Demoted, with the measurement that demoted them
 
 Kept so nobody re-raises them. A **relaxed `cascade` undercount** is vacuous — all seven packs relax
@@ -17658,7 +17716,7 @@ agreeing about the catalog.
 
 `docs/adr/index.md` is generated from the ADR files by
 `python3 docs/adr/generate-index.py` — run it rather than hand-editing, so a
-title or status change cannot drift. 591 records; 512 Accepted, 79 Proposed (the
+title or status change cannot drift. 610 records; 531 Accepted, 79 Proposed (the
 Proposed ones are largely Phase-1 design ADRs that were never re-statused, and
 include `0000-template.md`, which the count has always included).
 

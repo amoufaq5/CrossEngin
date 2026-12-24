@@ -106,10 +106,14 @@ export class PostgresTenantCostStore {
     limitDollars: number,
   ): Promise<{ readonly reserved: boolean; readonly dollarsUsed: number | null }> {
     if (!Number.isFinite(dollars) || dollars < 0) {
-      throw new Error(`reserveMonthly: dollars must be a finite non-negative number, got ${String(dollars)}`);
+      throw new Error(
+        `reserveMonthly: dollars must be a finite non-negative number, got ${String(dollars)}`,
+      );
     }
     if (!Number.isFinite(limitDollars) || limitDollars < 0) {
-      throw new Error(`reserveMonthly: limit must be a finite non-negative number, got ${String(limitDollars)}`);
+      throw new Error(
+        `reserveMonthly: limit must be a finite non-negative number, got ${String(limitDollars)}`,
+      );
     }
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<{ dollars_used: string | number }>(
@@ -153,14 +157,20 @@ export class PostgresOverageLedger {
 
   async state(tenantId: string, periodKey: string): Promise<MonthlyOverageState> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const res = await tx.query<{ dollars_used: string | number; overage_billed_cents: string | number }>(
+      const res = await tx.query<{
+        dollars_used: string | number;
+        overage_billed_cents: string | number;
+      }>(
         `SELECT dollars_used, overage_billed_cents FROM ${this.ledgerTable} WHERE tenant_id = $1 AND period_key = $2`,
         [tenantId, periodKey],
       );
       const row = res.rows[0];
       return row === undefined
         ? { dollarsUsed: 0, overageBilledCents: 0 }
-        : { dollarsUsed: Number(row.dollars_used), overageBilledCents: Number(row.overage_billed_cents) };
+        : {
+            dollarsUsed: Number(row.dollars_used),
+            overageBilledCents: Number(row.overage_billed_cents),
+          };
     });
   }
 
@@ -170,7 +180,8 @@ export class PostgresOverageLedger {
    * can only move the figure forward.
    */
   async recordBilled(tenantId: string, periodKey: string, cents: number): Promise<void> {
-    if (!Number.isInteger(cents) || cents < 0) throw new Error(`recordBilled: cents must be a whole number, got ${String(cents)}`);
+    if (!Number.isInteger(cents) || cents < 0)
+      throw new Error(`recordBilled: cents must be a whole number, got ${String(cents)}`);
     await withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(
         `UPDATE ${this.ledgerTable} SET overage_billed_cents = GREATEST(overage_billed_cents, $3::bigint), updated_at = now()` +

@@ -34,10 +34,9 @@ describe("buildAnthropicRequest", () => {
   });
 
   it("uses request.model when set", () => {
-    const built = buildAnthropicRequest(
-      fixtureCompletionRequest({ model: "claude-opus-4-7" }),
-      { defaultModel: "claude-sonnet-4-6" },
-    );
+    const built = buildAnthropicRequest(fixtureCompletionRequest({ model: "claude-opus-4-7" }), {
+      defaultModel: "claude-sonnet-4-6",
+    });
     expect(built.model).toBe("claude-opus-4-7");
   });
 
@@ -105,11 +104,9 @@ describe("buildAnthropicRequest", () => {
           {
             role: "assistant",
             content: "I'll search now.",
-            toolUses: [
-              { id: "tu_1", name: "search", input: { q: "anthropic" } },
-            ],
+            toolUses: [{ id: "tu_1", name: "search", input: { q: "anthropic" } }],
           },
-          { role: "tool", content: "{\"hits\":1}", toolCallId: "tu_1" },
+          { role: "tool", content: '{"hits":1}', toolCallId: "tu_1" },
         ],
       }),
       { defaultModel: "claude-sonnet-4-6" },
@@ -169,9 +166,7 @@ describe("buildAnthropicRequest", () => {
   it("threads tools through", () => {
     const built = buildAnthropicRequest(
       fixtureCompletionRequest({
-        tools: [
-          { name: "search", description: "Search the web", inputSchema: { type: "object" } },
-        ],
+        tools: [{ name: "search", description: "Search the web", inputSchema: { type: "object" } }],
       }),
       { defaultModel: "claude-sonnet-4-6" },
     );
@@ -300,7 +295,8 @@ describe("extractToolCalls", () => {
 });
 
 describe("attachments (ADR-0498)", () => {
-  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   const PDF = "JVBERi0xLjcKJeLj";
 
   it("sends an image block and a document block before the text", () => {
@@ -331,22 +327,38 @@ describe("attachments (ADR-0498)", () => {
 
   it("sends no empty text block beside an attachment", () => {
     const built = buildAnthropicRequest(
-      fixtureCompletionRequest({ messages: [{ role: "user", content: "", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }] }),
+      fixtureCompletionRequest({
+        messages: [
+          { role: "user", content: "", attachments: [{ mediaType: "image/png", dataBase64: PNG }] },
+        ],
+      }),
       { defaultModel: "fixture-model" },
     );
     expect(built.messages[0]?.content).toHaveLength(1);
   });
 
   it("declares every media type, the PDF bounded only by the context window", () => {
-    expect(ANTHROPIC_ATTACHMENT_SUPPORT["application/pdf"]).toMatchObject({ accepted: true, inputTokenBound: "context_window" });
-    expect(ANTHROPIC_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({ accepted: true, inputTokenBound: 5_000 });
+    expect(ANTHROPIC_ATTACHMENT_SUPPORT["application/pdf"]).toMatchObject({
+      accepted: true,
+      inputTokenBound: "context_window",
+    });
+    expect(ANTHROPIC_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({
+      accepted: true,
+      inputTokenBound: 5_000,
+    });
   });
 
   it("refuses an attachment on a system message", () => {
     expect(() =>
       buildAnthropicRequest(
         fixtureCompletionRequest({
-          messages: [{ role: "system", content: "x", attachments: [{ mediaType: "image/png", dataBase64: PNG }] }],
+          messages: [
+            {
+              role: "system",
+              content: "x",
+              attachments: [{ mediaType: "image/png", dataBase64: PNG }],
+            },
+          ],
         }),
         { defaultModel: "fixture-model" },
       ),

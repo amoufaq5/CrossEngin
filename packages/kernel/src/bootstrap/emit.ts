@@ -27,9 +27,7 @@ export function emitColumn(col: ColumnDefinition): string {
         ? qualifyTable(col.references.schema, col.references.table)
         : quoteIdent(col.references.table);
     const onDelete = col.references.onDelete ?? "RESTRICT";
-    parts.push(
-      `REFERENCES ${target}(${quoteIdent(col.references.column)}) ON DELETE ${onDelete}`,
-    );
+    parts.push(`REFERENCES ${target}(${quoteIdent(col.references.column)}) ON DELETE ${onDelete}`);
   }
   return parts.join(" ");
 }
@@ -53,11 +51,8 @@ export function emitTableConstraint(constraint: TableConstraint): string {
     case "foreign_key": {
       const ref = constraint.references;
       const target =
-        ref.schema !== undefined
-          ? qualifyTable(ref.schema, ref.table)
-          : quoteIdent(ref.table);
-      const onUpdate =
-        constraint.onUpdate !== undefined ? ` ON UPDATE ${constraint.onUpdate}` : "";
+        ref.schema !== undefined ? qualifyTable(ref.schema, ref.table) : quoteIdent(ref.table);
+      const onUpdate = constraint.onUpdate !== undefined ? ` ON UPDATE ${constraint.onUpdate}` : "";
       return (
         `CONSTRAINT ${name} FOREIGN KEY (${constraint.columns.map(quoteIdent).join(", ")}) ` +
         `REFERENCES ${target}(${ref.columns.map(quoteIdent).join(", ")}) ` +
@@ -155,9 +150,7 @@ export function emitAddForeignKey(
   onDelete: string,
 ): string {
   const target =
-    ref.schema !== undefined
-      ? qualifyTable(ref.schema, ref.table)
-      : quoteIdent(ref.table);
+    ref.schema !== undefined ? qualifyTable(ref.schema, ref.table) : quoteIdent(ref.table);
   return (
     `ALTER TABLE ${qualifyTable(table.schema, table.name)} ` +
     `ADD CONSTRAINT ${quoteIdent(foreignKeyConstraintName(table.name, column))} ` +
@@ -197,11 +190,7 @@ function columnExistsQuery(relLiteral: string, column: string): string {
  *   picking one would be the migrator deciding about existing data;
  * - neither — refused, because the plan was built against a table this is no longer describing.
  */
-export function emitRenameColumn(
-  table: TableDefinition,
-  from: string,
-  to: string,
-): string {
+export function emitRenameColumn(table: TableDefinition, from: string, to: string): string {
   const fq = qualifyTable(table.schema, table.name);
   const rel = quoteLiteral(`${table.schema}.${table.name}`);
   const label = messageText(`${table.schema}.${table.name}."${from}" to "${to}"`);
@@ -620,7 +609,8 @@ function messageText(value: string): string {
 
 export function emitIndex(table: TableDefinition, idx: IndexSpec): string {
   const tableName = qualifyTable(table.schema, table.name);
-  const using = idx.kind !== undefined && idx.kind !== "btree" ? ` USING ${idx.kind.toUpperCase()}` : "";
+  const using =
+    idx.kind !== undefined && idx.kind !== "btree" ? ` USING ${idx.kind.toUpperCase()}` : "";
   const uniqueKw = idx.unique === true ? "UNIQUE " : "";
   const cols = idx.columns.map(quoteIdent).join(", ");
   const where = idx.where !== undefined ? ` WHERE ${idx.where}` : "";
@@ -746,10 +736,7 @@ export function emitTable(def: TableDefinition): string[] {
   return statements;
 }
 
-export function emitBootstrapSql(
-  schemaName: string,
-  tables: readonly TableDefinition[],
-): string[] {
+export function emitBootstrapSql(schemaName: string, tables: readonly TableDefinition[]): string[] {
   const statements: string[] = [emitSchemaCreate(schemaName)];
   for (const table of tables) {
     statements.push(...emitTable(table));

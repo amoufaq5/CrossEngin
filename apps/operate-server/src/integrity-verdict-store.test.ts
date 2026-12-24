@@ -147,7 +147,10 @@ function anchorAt(chainEntryHash: string, chainSequenceNumber: number): Integrit
   return { chainEntryHash, chainSequenceNumber };
 }
 
-function rowFor(stored: StoredIntegrityReport, overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function rowFor(
+  stored: StoredIntegrityReport,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     id: randomUUID(),
     verdict_id: integrityVerdictIdFor(stored),
@@ -217,7 +220,11 @@ function fakeVerdictDb(): FakeDb {
     return row;
   };
 
-  const matchesWindow = (row: Record<string, unknown>, sql: string, p: readonly unknown[]): boolean => {
+  const matchesWindow = (
+    row: Record<string, unknown>,
+    sql: string,
+    p: readonly unknown[],
+  ): boolean => {
     const at = (row["verified_at"] as Date).getTime();
     const from = /verified_at >= \$(\d+)/.exec(sql);
     const to = /verified_at < \$(\d+)::timestamptz\b/.exec(sql);
@@ -286,7 +293,8 @@ function fakeVerdictDb(): FakeDb {
     if (sql.startsWith("SELECT")) {
       let list = visible().filter((r) => matchesWindow(r, sql, p));
       const idMatch = /verdict_id = \$(\d+)/.exec(sql);
-      if (idMatch !== null) list = list.filter((r) => r["verdict_id"] === p[Number(idMatch[1]) - 1]);
+      if (idMatch !== null)
+        list = list.filter((r) => r["verdict_id"] === p[Number(idMatch[1]) - 1]);
       const vMatch = /\bverdict = \$(\d+)/.exec(sql);
       if (vMatch !== null) list = list.filter((r) => r["verdict"] === p[Number(vMatch[1]) - 1]);
       // `latestBaseline`'s two clauses. Taught to the fake rather than left out, because the
@@ -333,7 +341,12 @@ function fakeVerdictDb(): FakeDb {
         return String(b["verdict_id"]).localeCompare(String(a["verdict_id"]));
       });
       const limitMatch = /LIMIT \$(\d+)/.exec(sql);
-      const limit = limitMatch !== null ? Number(p[Number(limitMatch[1]) - 1]) : sql.includes("LIMIT 1") ? 1 : list.length;
+      const limit =
+        limitMatch !== null
+          ? Number(p[Number(limitMatch[1]) - 1])
+          : sql.includes("LIMIT 1")
+            ? 1
+            : list.length;
       const page = list.slice(0, limit);
       return { rows: page, rowCount: page.length };
     }
@@ -341,15 +354,18 @@ function fakeVerdictDb(): FakeDb {
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -360,7 +376,8 @@ function fakeVerdictDb(): FakeDb {
         platformRecordWrite = false;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, captured, settings, seed };
@@ -378,8 +395,10 @@ function scriptedConn(row: Record<string, unknown>): PgConnection {
       if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
       return { rows: [row], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -524,7 +543,9 @@ describe("integrity-verdict-store — the census binding (ADR-0491)", () => {
     // `verdict := 'unproven'` is what takes a row out of `latestBaseline`, and `rowToRecord` refuses
     // such a row as disagreeing with its report. The census reads neither, so the row still speaks.
     const stored = storedIntegrityReportFor(reportFor());
-    const flipped = storedVerdictClaimOf(rowFor(stored, { verdict: "unproven", chain_sequence_number: null, chain_entry_hash: null }));
+    const flipped = storedVerdictClaimOf(
+      rowFor(stored, { verdict: "unproven", chain_sequence_number: null, chain_entry_hash: null }),
+    );
     expect(flipped).toEqual(storedVerdictClaimOf(rowFor(stored)));
   });
 
@@ -533,7 +554,9 @@ describe("integrity-verdict-store — the census binding (ADR-0491)", () => {
     const edited = storedVerdictClaimOf(rowFor(stored, { payload_sha256: "a".repeat(64) }));
     expect(edited.recordedDigest).toBe("a".repeat(64));
     expect(edited.reportDigest).toBe(integrityVerdictPayloadSha256(stored));
-    const garbage = storedVerdictClaimOf(rowFor(stored, { report: { kind: "x" }, payload_sha256: "not-hex" }));
+    const garbage = storedVerdictClaimOf(
+      rowFor(stored, { report: { kind: "x" }, payload_sha256: "not-hex" }),
+    );
     expect(garbage).toMatchObject({ recordedDigest: null, reportDigest: null });
   });
 
@@ -546,14 +569,21 @@ describe("integrity-verdict-store — the census binding (ADR-0491)", () => {
         if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
         return { rows: [rowFor(stored)], rowCount: 1 };
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
-    const claims = await new PostgresIntegrityVerdictStore(conn).chainClaims({ kind: "tenant", tenantId: TENANT_A });
+    const claims = await new PostgresIntegrityVerdictStore(conn).chainClaims({
+      kind: "tenant",
+      tenantId: TENANT_A,
+    });
     expect(claims).toHaveLength(1);
     const select = sqls.find((q) => q.startsWith("SELECT verdict_id"));
-    expect(select).toContain("SELECT verdict_id, payload_sha256, report FROM meta.audit_integrity_verdicts");
+    expect(select).toContain(
+      "SELECT verdict_id, payload_sha256, report FROM meta.audit_integrity_verdicts",
+    );
     expect(select).toContain("WHERE tenant_id = $1");
     expect(select).not.toMatch(/LIMIT/);
     expect(sqls.some((q) => q.includes("set_config") && q.includes(TENANT_A))).toBe(true);
@@ -681,7 +711,12 @@ describe("integrity-verdict-store — RLS path", () => {
   it("hides a platform verdict from a tenant-scoped read and shows it under elevation", async () => {
     const db = fakeVerdictDb();
     const platform = storedIntegrityReportFor(reportFor({ scope: null, anchors: null }));
-    db.seed({ ...rowFor(platform), tenant_id: null, report: platform, verdict_id: integrityVerdictIdFor(platform) });
+    db.seed({
+      ...rowFor(platform),
+      tenant_id: null,
+      report: platform,
+      verdict_id: integrityVerdictIdFor(platform),
+    });
     const store = new PostgresIntegrityVerdictStore(db.conn);
     const asTenant = await store.list({ scope: { kind: "tenant", tenantId: TENANT_A } });
     const asPlatform = await store.list({ scope: { kind: "platform" } });
@@ -698,9 +733,9 @@ describe("integrity-verdict-store — RLS path", () => {
   });
 
   it("refuses an invalid schema identifier at construction", () => {
-    expect(() => new PostgresIntegrityVerdictStore(fakeVerdictDb().conn, { schema: "me ta" })).toThrow(
-      /invalid schema identifier/,
-    );
+    expect(
+      () => new PostgresIntegrityVerdictStore(fakeVerdictDb().conn, { schema: "me ta" }),
+    ).toThrow(/invalid schema identifier/);
   });
 });
 
@@ -708,7 +743,9 @@ describe("integrity-verdict-store — record", () => {
   it("writes a tenant verdict under its tenant context and returns inserted", async () => {
     const db = fakeVerdictDb();
     const store = new PostgresIntegrityVerdictStore(db.conn);
-    const result = await store.record(integrityVerdictInputFor(reportFor(), anchorAt("c".repeat(64), 5)));
+    const result = await store.record(
+      integrityVerdictInputFor(reportFor(), anchorAt("c".repeat(64), 5)),
+    );
     expect(result.inserted).toBe(true);
     expect(result.record.scope).toBe(TENANT_A);
     expect(result.record.chainEntryHash).toBe("c".repeat(64));
@@ -719,7 +756,10 @@ describe("integrity-verdict-store — record", () => {
     const db = fakeVerdictDb();
     const store = new PostgresIntegrityVerdictStore(db.conn);
     const result = await store.record(
-      integrityVerdictInputFor(reportFor({ scope: null, anchors: null }), anchorAt("d".repeat(64), 6)),
+      integrityVerdictInputFor(
+        reportFor({ scope: null, anchors: null }),
+        anchorAt("d".repeat(64), 6),
+      ),
     );
     // The *write* grant leads now: the read grant it used to rely on is `SELECT`-scoped and so
     // cannot serve an insert's `WITH CHECK`.
@@ -806,7 +846,10 @@ describe("integrity-verdict-store — record", () => {
     const store = new PostgresIntegrityVerdictStore(db.conn);
     const input = integrityVerdictInputFor(reportFor());
     await expect(
-      store.record({ ...input, anchor: { chainEntryHash: "a".repeat(64), chainSequenceNumber: null } }),
+      store.record({
+        ...input,
+        anchor: { chainEntryHash: "a".repeat(64), chainSequenceNumber: null },
+      }),
     ).rejects.toThrow(/both a chain entry hash and a sequence/);
     expect(db.captured).toEqual([]);
   });
@@ -840,7 +883,10 @@ describe("integrity-verdict-store — record", () => {
     const db = fakeVerdictDb();
     const store = new PostgresIntegrityVerdictStore(db.conn);
     const input = integrityVerdictInputFor(reportFor());
-    const broken = { ...input.report, verdict: "probably_fine" } as unknown as StoredIntegrityReport;
+    const broken = {
+      ...input.report,
+      verdict: "probably_fine",
+    } as unknown as StoredIntegrityReport;
     await expect(store.record({ ...input, report: broken })).rejects.toThrow();
   });
 });
@@ -860,7 +906,9 @@ describe("integrity-verdict-store — list, counts, latest", () => {
     const store = new PostgresIntegrityVerdictStore(db.conn);
     await store.list({ scope: { kind: "all" }, limit: 9999 });
     await store.list({ scope: { kind: "all" } });
-    const selects = db.captured.filter((c) => c.sql.includes(" FROM ") && c.sql.includes("LIMIT $"));
+    const selects = db.captured.filter(
+      (c) => c.sql.includes(" FROM ") && c.sql.includes("LIMIT $"),
+    );
     expect(selects[0]?.params.at(-1)).toBe(201);
     expect(selects[1]?.params.at(-1)).toBe(51);
   });
@@ -960,7 +1008,9 @@ describe("integrity-verdict-store — list, counts, latest", () => {
       store.record(
         integrityVerdictInputFor(
           reportFor({ verdict: opts.verdict, verifiedAt: opts.at }),
-          opts.seq === null ? undefined : anchorAt(String(opts.seq).padStart(2, "e").repeat(32).slice(0, 64), opts.seq),
+          opts.seq === null
+            ? undefined
+            : anchorAt(String(opts.seq).padStart(2, "e").repeat(32).slice(0, 64), opts.seq),
         ),
       );
 
@@ -1097,7 +1147,9 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const stored = storedIntegrityReportFor(reportFor());
     const row = rowFor(stored, { report: "{not json" });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
-    await expect(store.getByVerdictId(String(row["verdict_id"]), { kind: "all" })).rejects.toThrow();
+    await expect(
+      store.getByVerdictId(String(row["verdict_id"]), { kind: "all" }),
+    ).rejects.toThrow();
   });
 
   // ADR-0481. node-postgres hands a `TIMESTAMPTZ` of 'infinity' back as the number `Infinity`, and
@@ -1106,9 +1158,10 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const stored = storedIntegrityReportFor(reportFor());
     const row = rowFor(stored, { verified_at: Number.POSITIVE_INFINITY });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
-    const err = await store
-      .getByVerdictId(String(row["verdict_id"]), { kind: "all" })
-      .then(() => null, (e: unknown) => e);
+    const err = await store.getByVerdictId(String(row["verdict_id"]), { kind: "all" }).then(
+      () => null,
+      (e: unknown) => e,
+    );
     expect(err).toBeInstanceOf(StoredVerdictUnreadable);
     expect(err).not.toBeInstanceOf(RangeError);
     const message = (err as Error).message;
@@ -1138,7 +1191,10 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const stored = storedIntegrityReportFor(reportFor());
     const row = rowFor(stored, { verified_at: Number.POSITIVE_INFINITY });
     const read = await attestedWitnessFrom(
-      { latestBaseline: () => new PostgresIntegrityVerdictStore(scriptedConn(row)).latest({ kind: "all" }) },
+      {
+        latestBaseline: () =>
+          new PostgresIntegrityVerdictStore(scriptedConn(row)).latest({ kind: "all" }),
+      },
       null,
     );
     expect(read.kind).toBe("unreadable");
@@ -1149,7 +1205,9 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const stored = storedIntegrityReportFor(reportFor());
     const row = rowFor(stored, { verdict: "probably_fine" });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
-    await expect(store.getByVerdictId(String(row["verdict_id"]), { kind: "all" })).rejects.toThrow();
+    await expect(
+      store.getByVerdictId(String(row["verdict_id"]), { kind: "all" }),
+    ).rejects.toThrow();
   });
 
   it("accepts a null chain_ok as 'not recorded' rather than as disagreement", async () => {
@@ -1189,7 +1247,10 @@ describe("integrity-verdict-store — re-validation on read", () => {
 
   it("refuses a row whose unanchored count was zeroed to turn unproven into verified", async () => {
     const stored = storedIntegrityReportFor(
-      reportFor({ verdict: "unproven", anchors: { checked: 4, verified: 3, unanchored: 1, tampered: [] } }),
+      reportFor({
+        verdict: "unproven",
+        anchors: { checked: 4, verified: 3, unanchored: 1, tampered: [] },
+      }),
     );
     const row = rowFor(stored, { anchors_unanchored: 0 });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
@@ -1217,20 +1278,19 @@ describe("integrity-verdict-store — re-validation on read", () => {
     const stored = storedIntegrityReportFor(reportFor());
     const row = rowFor(stored, { verdict_id: "aiv_deadbeef", payload_sha256: null });
     const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
-    await expect(store.getByVerdictId("aiv_deadbeef", { kind: "all" })).rejects.toThrow(/verdictId/);
+    await expect(store.getByVerdictId("aiv_deadbeef", { kind: "all" })).rejects.toThrow(
+      /verdictId/,
+    );
   });
 
   it("refuses a half-present anchor in either direction", async () => {
     const stored = storedIntegrityReportFor(reportFor());
-    for (const overrides of [
-      { chain_sequence_number: null },
-      { chain_entry_hash: null },
-    ]) {
+    for (const overrides of [{ chain_sequence_number: null }, { chain_entry_hash: null }]) {
       const row = rowFor(stored, overrides);
       const store = new PostgresIntegrityVerdictStore(scriptedConn(row));
-      await expect(store.getByVerdictId(String(row["verdict_id"]), { kind: "all" })).rejects.toThrow(
-        /half-present/,
-      );
+      await expect(
+        store.getByVerdictId(String(row["verdict_id"]), { kind: "all" }),
+      ).rejects.toThrow(/half-present/);
     }
   });
 

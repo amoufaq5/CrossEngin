@@ -5,13 +5,7 @@ import { compareSemver, type PackManifest } from "./packs.js";
 const SEMVER_REGEX =
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-export const PLAN_TIERS = [
-  "trial",
-  "base",
-  "professional",
-  "enterprise",
-  "non_profit",
-] as const;
+export const PLAN_TIERS = ["trial", "base", "professional", "enterprise", "non_profit"] as const;
 export type PlanTier = (typeof PLAN_TIERS)[number];
 export const PlanTierSchema = z.enum(PLAN_TIERS);
 
@@ -157,11 +151,15 @@ export interface CompatibilityResult {
  */
 function constrainedFacts(compat: PackCompatibility): ReadonlySet<TenantFact> {
   const out = new Set<TenantFact>();
-  if (compareSemver(compat.minPlatformVersion, "0.0.0") > 0 || compat.maxPlatformVersion !== undefined) {
+  if (
+    compareSemver(compat.minPlatformVersion, "0.0.0") > 0 ||
+    compat.maxPlatformVersion !== undefined
+  ) {
     out.add("platformVersion");
   }
   if (compat.allowedRegions.length > 0 || compat.blockedRegions.length > 0) out.add("region");
-  if (compat.requiredPlanTier !== undefined && PLAN_TIER_RANK[compat.requiredPlanTier] > 0) out.add("planTier");
+  if (compat.requiredPlanTier !== undefined && PLAN_TIER_RANK[compat.requiredPlanTier] > 0)
+    out.add("planTier");
   if (compat.requiredCompliancePacks.length > 0) out.add("compliancePacks");
   if (compat.requiresDedicatedTenant) out.add("isDedicatedTenant");
   return out;
@@ -222,10 +220,15 @@ export function checkCompatibility(
   return compatibilityResult(reasons, undetermined);
 }
 
-function compatibilityResult(definite: readonly string[], undetermined: readonly TenantFact[]): CompatibilityResult {
+function compatibilityResult(
+  definite: readonly string[],
+  undetermined: readonly TenantFact[],
+): CompatibilityResult {
   const reasons = [
     ...definite,
-    ...undetermined.map((fact) => `the pack constrains ${fact}, which this deployment does not know for the tenant`),
+    ...undetermined.map(
+      (fact) => `the pack constrains ${fact}, which this deployment does not know for the tenant`,
+    ),
   ];
   return { compatible: reasons.length === 0, reasons, definite, undetermined };
 }
@@ -246,7 +249,8 @@ export function checkPackCompatibility(
   const definite = [...envelope.definite];
   const undetermined = [...envelope.undetermined];
   const manifestConstrains =
-    compareSemver(manifest.minPlatformVersion, "0.0.0") > 0 || manifest.maxPlatformVersion !== undefined;
+    compareSemver(manifest.minPlatformVersion, "0.0.0") > 0 ||
+    manifest.maxPlatformVersion !== undefined;
   if (manifestConstrains) {
     if (context.platformVersion === null) {
       if (!undetermined.includes("platformVersion")) {
@@ -267,10 +271,7 @@ export function checkPackCompatibility(
   return compatibilityResult(definite, undetermined);
 }
 
-export function packMatchesPlatform(
-  manifest: PackManifest,
-  platformVersion: string,
-): boolean {
+export function packMatchesPlatform(manifest: PackManifest, platformVersion: string): boolean {
   if (compareSemver(platformVersion, manifest.minPlatformVersion) < 0) return false;
   if (
     manifest.maxPlatformVersion !== undefined &&

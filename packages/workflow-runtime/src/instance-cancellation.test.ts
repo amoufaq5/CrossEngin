@@ -1,10 +1,7 @@
 import type { WorkflowEvent } from "@crossengin/workflow-engine";
 import { describe, expect, it } from "vitest";
 
-import {
-  outstandingTimersFromLog,
-  surveyCancellableWork,
-} from "./instance-cancellation.js";
+import { outstandingTimersFromLog, surveyCancellableWork } from "./instance-cancellation.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const INSTANCE = "wfi_inst0001";
@@ -135,7 +132,10 @@ describe("surveyCancellableWork", () => {
 
   it("moves an activity to in-flight once its handler was entered", () => {
     const survey = surveyCancellableWork(
-      log(scheduled("wfa_00000001"), event({ kind: "activity_started", activityId: "wfa_00000001" })),
+      log(
+        scheduled("wfa_00000001"),
+        event({ kind: "activity_started", activityId: "wfa_00000001" }),
+      ),
     );
     expect(survey.scheduledActivityIds).toEqual([]);
     expect(survey.inFlightActivityIds).toEqual(["wfa_00000001"]);
@@ -294,9 +294,19 @@ describe("outstandingTimersFromLog — a re-armed recurring timer", () => {
     // The ordering is the guarantee: `timer_fired` removes the id and the re-arm puts it back, so a
     // recurring timer is outstanding again after it fires. Arming before firing would cancel out.
     const out = outstandingTimersFromLog([
-      timerEvent(1, "timer_scheduled", "wft_cron0001", { timerName: "heartbeat", fireAt: "2026-05-16T13:00:00.000Z" }),
-      timerEvent(2, "timer_fired", "wft_cron0001", { timerName: "heartbeat", nextFireAt: "2026-05-16T14:00:00.000Z" }),
-      timerEvent(3, "timer_scheduled", "wft_cron0001", { timerName: "heartbeat", fireAt: "2026-05-16T14:00:00.000Z", rearm: true }),
+      timerEvent(1, "timer_scheduled", "wft_cron0001", {
+        timerName: "heartbeat",
+        fireAt: "2026-05-16T13:00:00.000Z",
+      }),
+      timerEvent(2, "timer_fired", "wft_cron0001", {
+        timerName: "heartbeat",
+        nextFireAt: "2026-05-16T14:00:00.000Z",
+      }),
+      timerEvent(3, "timer_scheduled", "wft_cron0001", {
+        timerName: "heartbeat",
+        fireAt: "2026-05-16T14:00:00.000Z",
+        rearm: true,
+      }),
     ]);
     expect(out).toHaveLength(1);
     expect(out[0]?.fireAt).toBe(Date.parse("2026-05-16T14:00:00.000Z"));
@@ -304,17 +314,33 @@ describe("outstandingTimersFromLog — a re-armed recurring timer", () => {
 
   it("leaves a fired-and-not-re-armed timer out", () => {
     const out = outstandingTimersFromLog([
-      timerEvent(1, "timer_scheduled", "wft_cron0001", { timerName: "heartbeat", fireAt: "2026-05-16T13:00:00.000Z" }),
-      timerEvent(2, "timer_fired", "wft_cron0001", { timerName: "heartbeat", nextFireAt: "2026-05-16T14:00:00.000Z" }),
+      timerEvent(1, "timer_scheduled", "wft_cron0001", {
+        timerName: "heartbeat",
+        fireAt: "2026-05-16T13:00:00.000Z",
+      }),
+      timerEvent(2, "timer_fired", "wft_cron0001", {
+        timerName: "heartbeat",
+        nextFireAt: "2026-05-16T14:00:00.000Z",
+      }),
     ]);
     expect(out).toEqual([]);
   });
 
   it("a cancellation after a re-arm removes it again", () => {
     const out = outstandingTimersFromLog([
-      timerEvent(1, "timer_scheduled", "wft_cron0001", { timerName: "heartbeat", fireAt: "2026-05-16T13:00:00.000Z" }),
-      timerEvent(2, "timer_fired", "wft_cron0001", { timerName: "heartbeat", nextFireAt: "2026-05-16T14:00:00.000Z" }),
-      timerEvent(3, "timer_scheduled", "wft_cron0001", { timerName: "heartbeat", fireAt: "2026-05-16T14:00:00.000Z", rearm: true }),
+      timerEvent(1, "timer_scheduled", "wft_cron0001", {
+        timerName: "heartbeat",
+        fireAt: "2026-05-16T13:00:00.000Z",
+      }),
+      timerEvent(2, "timer_fired", "wft_cron0001", {
+        timerName: "heartbeat",
+        nextFireAt: "2026-05-16T14:00:00.000Z",
+      }),
+      timerEvent(3, "timer_scheduled", "wft_cron0001", {
+        timerName: "heartbeat",
+        fireAt: "2026-05-16T14:00:00.000Z",
+        rearm: true,
+      }),
       timerEvent(4, "timer_cancelled", "wft_cron0001", { timerName: "heartbeat" }),
     ]);
     expect(out).toEqual([]);

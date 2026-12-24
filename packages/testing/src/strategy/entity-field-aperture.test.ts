@@ -96,7 +96,10 @@ describe("the vocabulary", () => {
 describe("the declaration shape", () => {
   it("parses every declaration", () => {
     for (const declaration of ENTITY_FIELD_APERTURE) {
-      expect(() => ApertureDeclarationSchema.parse(declaration), readerSubjectOf(declaration)).not.toThrow();
+      expect(
+        () => ApertureDeclarationSchema.parse(declaration),
+        readerSubjectOf(declaration),
+      ).not.toThrow();
     }
   });
 
@@ -192,7 +195,9 @@ describe("the declaration shape", () => {
 
 /* ------------------------------------------------------------- the pure audit */
 
-const reader = (over: Record<string, unknown> = {}): Parameters<typeof auditEntityFieldAperture>[0]["readers"][number] =>
+const reader = (
+  over: Record<string, unknown> = {},
+): Parameters<typeof auditEntityFieldAperture>[0]["readers"][number] =>
   ({
     pkg: "packages/operate-runtime",
     file: "packages/operate-runtime/src/defaults.ts",
@@ -225,9 +230,7 @@ const audit = (
     readers,
     declarations,
     scannedFiles: ["packages/operate-runtime/src/defaults.ts"],
-    symbolsByFile: new Map([
-      ["packages/operate-runtime/src/defaults.ts", new Set(symbols)],
-    ]),
+    symbolsByFile: new Map([["packages/operate-runtime/src/defaults.ts", new Set(symbols)]]),
   });
 
 describe("auditEntityFieldAperture", () => {
@@ -238,7 +241,9 @@ describe("auditEntityFieldAperture", () => {
   it("reports a raw reader with no declaration", () => {
     const findings = audit([reader()], []);
     expect(findings.map((f) => f.kind)).toEqual(["undeclared"]);
-    expect(findings[0]?.subject).toBe("packages/operate-runtime/src/defaults.ts::literalDefaultPlans");
+    expect(findings[0]?.subject).toBe(
+      "packages/operate-runtime/src/defaults.ts::literalDefaultPlans",
+    );
   });
 
   it("reports a declaration whose reader now resolves — and says to delete the line", () => {
@@ -273,10 +278,7 @@ describe("auditEntityFieldAperture", () => {
   });
 
   it("reports a duplicate rather than letting two directions both pass", () => {
-    const findings = audit(
-      [reader()],
-      [declaration(), declaration({ direction: "fails_open" })],
-    );
+    const findings = audit([reader()], [declaration(), declaration({ direction: "fails_open" })]);
     expect(findings.map((f) => f.kind)).toEqual(["duplicate"]);
   });
 
@@ -600,7 +602,12 @@ describe("the real workspace", () => {
     );
     // Each of these really does carry a `fields` property, which is why the receiver's *name* could
     // never have decided this.
-    for (const type of ["EntityPermissions", "UiEntitySchema", "ListQuery", "EntityClassification"]) {
+    for (const type of [
+      "EntityPermissions",
+      "UiEntitySchema",
+      "ListQuery",
+      "EntityClassification",
+    ]) {
       expect([...foreignTypes], type).toContain(type);
     }
   });
@@ -626,7 +633,10 @@ describe("the real workspace", () => {
     for (const file of PROJECTED_MANIFEST_READERS) {
       const text = readFileSync(join(REPO_ROOT, file), "utf8");
       expect(text, file).toMatch(/\[["']fields["']\]/);
-      expect(scan.readers.filter((r) => r.file === file), file).toEqual([]);
+      expect(
+        scan.readers.filter((r) => r.file === file),
+        file,
+      ).toEqual([]);
     }
   });
 
@@ -636,7 +646,10 @@ describe("the real workspace", () => {
       const text = readFileSync(join(REPO_ROOT, file), "utf8");
       expect(text, file).toMatch(/ManifestSchema\.safeParse\(/);
       expect(text, file).toMatch(/resolvedClassifiedFields\(/);
-      expect(scan.readers.filter((r) => r.file === file && r.accounting === "raw"), file).toEqual([]);
+      expect(
+        scan.readers.filter((r) => r.file === file && r.accounting === "raw"),
+        file,
+      ).toEqual([]);
     }
   });
 

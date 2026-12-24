@@ -1,4 +1,10 @@
-import { readRows, requireIsoInstant, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 
 import { withTenantContext } from "./tenant-context.js";
 
@@ -42,13 +48,15 @@ function textOrNull(v: unknown): string | null {
 export function trialStartFromRow(row: TrialStartRow): TrialStartRecord {
   const erpTenantId = textOrNull(row.erp_tenant_id);
   const contactUserId = textOrNull(row.contact_user_id);
-  if (erpTenantId === null || contactUserId === null) throw new Error("a trial start carries no tenant or contact");
+  if (erpTenantId === null || contactUserId === null)
+    throw new Error("a trial start carries no tenant or contact");
   const status = row.status;
   if (status !== "pending" && status !== "customer_created" && status !== "started") {
     throw new Error("a trial start carries a status outside pending, customer_created and started");
   }
   const attempts = typeof row.attempts === "number" ? row.attempts : Number(row.attempts);
-  if (!Number.isInteger(attempts) || attempts < 0) throw new Error("a trial start carries no readable attempt count");
+  if (!Number.isInteger(attempts) || attempts < 0)
+    throw new Error("a trial start carries no readable attempt count");
   return {
     erpTenantId,
     contactUserId,
@@ -85,12 +93,16 @@ export class PostgresBillingTrialStore {
     opts: PostgresBillingTrialStoreOptions = {},
   ) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `${schema}.billing_trial_starts`;
   }
 
   /** Records a trial to start; answers false when the company already has one recorded. */
-  async enqueue(input: { readonly erpTenantId: string; readonly contactUserId: string }): Promise<boolean> {
+  async enqueue(input: {
+    readonly erpTenantId: string;
+    readonly contactUserId: string;
+  }): Promise<boolean> {
     if (!UUID_RE.test(input.erpTenantId) || !UUID_RE.test(input.contactUserId)) {
       throw new Error("enqueue: the tenant and the contact must be uuids");
     }
@@ -112,14 +124,23 @@ export class PostgresBillingTrialStore {
   }
 
   /** The steps not yet started whose next attempt is due, oldest first. */
-  async due(now: Date, limit: number, onUnreadable: UnreadableRowReporter): Promise<readonly TrialStartRecord[]> {
+  async due(
+    now: Date,
+    limit: number,
+    onUnreadable: UnreadableRowReporter,
+  ): Promise<readonly TrialStartRecord[]> {
     const result = await this.conn.query<TrialStartRow>(
       `SELECT ${COLUMNS} FROM ${this.table}` +
         " WHERE status <> 'started' AND next_attempt_at <= $1::timestamptz" +
         " ORDER BY next_attempt_at, erp_tenant_id LIMIT $2",
       [now.toISOString(), limit],
     );
-    return readRows(result.rows, trialStartFromRow, (row) => textIdentity(row, "erp_tenant_id"), onUnreadable);
+    return readRows(
+      result.rows,
+      trialStartFromRow,
+      (row) => textIdentity(row, "erp_tenant_id"),
+      onUnreadable,
+    );
   }
 
   /** How many companies' trials have not started yet: the figure the boot line and each pass say. */
@@ -139,7 +160,11 @@ export class PostgresBillingTrialStore {
     );
   }
 
-  async markStarted(erpTenantId: string, stripeCustomerId: string, stripeSubscriptionId: string): Promise<void> {
+  async markStarted(
+    erpTenantId: string,
+    stripeCustomerId: string,
+    stripeSubscriptionId: string,
+  ): Promise<void> {
     await this.conn.query(
       `UPDATE ${this.table} SET status = 'started', stripe_customer_id = $2, stripe_subscription_id = $3,` +
         " last_error = NULL, updated_at = now() WHERE erp_tenant_id = $1::uuid",
@@ -170,7 +195,8 @@ export class PostgresActiveMembershipCounter {
     opts: PostgresBillingTrialStoreOptions = {},
   ) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.membershipTable = `${schema}.user_tenant_membership`;
   }
 

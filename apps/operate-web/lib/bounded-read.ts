@@ -29,7 +29,5 @@ export interface BoundedReadDeclaration {
 export function boundedReadNotice(d: BoundedReadDeclaration, unit: string): string | null {
   if (d.complete) return null;
   const names = d.bounded.length > 0 ? d.bounded.join(", ") : tr("boundedRead.oneMoreReads");
-  return (
-    tr("boundedRead.theseFiguresCoverOnlyPart", { unit, names })
-  );
+  return tr("boundedRead.theseFiguresCoverOnlyPart", { unit, names });
 }

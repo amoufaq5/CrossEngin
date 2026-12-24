@@ -25,7 +25,11 @@ export function lifecycle(
     entity,
     stateField,
     initialState,
-    states: states.map((s) => ({ name: s.name, label: { en: s.label }, category: s.terminal === true ? "terminal" : "active" })),
+    states: states.map((s) => ({
+      name: s.name,
+      label: { en: s.label },
+      category: s.terminal === true ? "terminal" : "active",
+    })),
     transitions: transitions.map((t) => ({
       name: t.name,
       from: typeof t.from === "string" ? t.from : [...t.from],

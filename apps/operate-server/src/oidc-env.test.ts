@@ -27,7 +27,10 @@ describe("resolveOidcLogin", () => {
   });
 
   it("never prints the secret in a refusal", () => {
-    const r = resolveOidcLogin({ env: { OIDC_SSO_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, redirectUri: URI });
+    const r = resolveOidcLogin({
+      env: { OIDC_SSO_SECRET: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      redirectUri: URI,
+    });
     expect(JSON.stringify(r)).not.toContain("aaaaaaaaaaaaaaaa");
   });
 });

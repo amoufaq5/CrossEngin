@@ -15,7 +15,9 @@ import {
   type ChatMessage,
 } from "./team-chat";
 
-const SERVER_MODEL = fileURLToPath(new URL("../../operate-server/src/team-chat-model.ts", import.meta.url));
+const SERVER_MODEL = fileURLToPath(
+  new URL("../../operate-server/src/team-chat-model.ts", import.meta.url),
+);
 
 function msg(id: string, seq: number, changeSeq = seq, body: string | null = "x"): ChatMessage {
   return {

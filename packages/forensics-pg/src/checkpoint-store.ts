@@ -8,11 +8,7 @@ import {
 } from "@crossengin/kernel-pg";
 import { ChainCheckpointSchema, type ChainCheckpoint } from "@crossengin/forensics";
 
-import {
-  scopeFilter,
-  SET_PLATFORM_AUDIT_WRITE_SQL,
-  withTenantContext,
-} from "./tenant-context.js";
+import { scopeFilter, SET_PLATFORM_AUDIT_WRITE_SQL, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 const TABLE = "forensic_chain_checkpoints";

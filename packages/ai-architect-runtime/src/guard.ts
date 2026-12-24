@@ -50,9 +50,21 @@ export type GuardDecision =
       readonly cost: SessionDecision;
       readonly estimate?: RequestCostEstimate;
     }
-  | { readonly outcome: "confirm"; readonly scope: BulkOperationScope; readonly cost: SessionDecision }
-  | { readonly outcome: "warn"; readonly cost: SessionDecision; readonly estimate?: RequestCostEstimate }
-  | { readonly outcome: "allow"; readonly cost: SessionDecision; readonly estimate?: RequestCostEstimate };
+  | {
+      readonly outcome: "confirm";
+      readonly scope: BulkOperationScope;
+      readonly cost: SessionDecision;
+    }
+  | {
+      readonly outcome: "warn";
+      readonly cost: SessionDecision;
+      readonly estimate?: RequestCostEstimate;
+    }
+  | {
+      readonly outcome: "allow";
+      readonly cost: SessionDecision;
+      readonly estimate?: RequestCostEstimate;
+    };
 
 export interface ArchitectGuardRuntimeOptions {
   readonly ceilings?: CostCeilings;

@@ -13,7 +13,10 @@ import {
   COLUMN_ENCRYPTION_SECRET_GENERATION_VAR,
   COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR,
 } from "./column-secret-ring.js";
-import { CREDENTIAL_PEPPER_RETIRED_PREFIX, CREDENTIAL_PEPPER_VERSION_VAR } from "./credential-auth-env.js";
+import {
+  CREDENTIAL_PEPPER_RETIRED_PREFIX,
+  CREDENTIAL_PEPPER_VERSION_VAR,
+} from "./credential-auth-env.js";
 import {
   CURSOR_ENCRYPTION_GENERATION_VAR,
   CURSOR_ENCRYPTION_PREVIOUS_UNTIL_VAR,
@@ -23,7 +26,11 @@ import { DEFAULT_HTTP_LISTENER_SETTINGS } from "./http-listener.js";
 import { IntegrityProofConfigSchema } from "./integrity-proof.js";
 import { notificationListGrant } from "./notification-routes.js";
 import { RECRUITING_NOTICE_ROLES } from "./recruiting-notices.js";
-import { LOT_BALANCE_DRIFT_NOTICE_ROLES, notifiedRolesWithoutInbox, PV_NOTICE_ROLE } from "./automation-notices.js";
+import {
+  LOT_BALANCE_DRIFT_NOTICE_ROLES,
+  notifiedRolesWithoutInbox,
+  PV_NOTICE_ROLE,
+} from "./automation-notices.js";
 import { STRIPE_API_KEY_VAR, STRIPE_WEBHOOK_SECRET_VAR } from "./stripe-secret-source.js";
 import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_MARKER } from "./tenant-schema-owner.js";
 
@@ -81,7 +88,10 @@ function deployMarkdown(): readonly { readonly doc: string; readonly src: string
   const names = readdirSync(dir)
     .filter((n) => n.endsWith(".md"))
     .sort();
-  expect(names.length, "deploy/ no longer holds the markdown documents this fence reads").toBeGreaterThanOrEqual(3);
+  expect(
+    names.length,
+    "deploy/ no longer holds the markdown documents this fence reads",
+  ).toBeGreaterThanOrEqual(3);
   return names.map((doc) => ({ doc, src: deployDoc(resolve(dir, doc)) }));
 }
 
@@ -209,7 +219,9 @@ function shellBlocks(src: string): readonly string[] {
  */
 function hasRunnableCronLine(src: string): boolean {
   return shellBlocks(src).some(
-    (b) => /\bcrontab\b/.test(b) || /^\s*[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+\S/m.test(b),
+    (b) =>
+      /\bcrontab\b/.test(b) ||
+      /^\s*[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+[\d*/,-]+\s+\S/m.test(b),
   );
 }
 
@@ -539,7 +551,7 @@ describe("the tamper-evidence chain and its two passes (ADR-0406)", () => {
     // reproduced in the fence written to prevent it, and caught by the mutation check rather than
     // by reading. Anchored to the line start, so a `#` anywhere ahead of it fails.
     expect(example).toMatch(/^AUDIT_CHAIN_SIGNING_KEY=\S+$/m);
-    expect(example).toContain("randomBytes(32).toString(\"base64\")");
+    expect(example).toContain('randomBytes(32).toString("base64")');
     expect(example).toMatch(/Back it up|KEEP IT/);
   });
 });
@@ -668,7 +680,14 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
   it("states the role jobs write as, because it decides what an unattended process may change", () => {
     // erp_admin first (the starter chart's writer), then one role per industry pack whose reminder job
     // reads that pack's records, which erp_admin is granted none of (ADR-0604).
-    expect(valuesAfter(args, "--job-actor-role")).toEqual(["erp_admin", "project_manager", "registrar", "case_worker", "receiving_clerk", "front_desk"]);
+    expect(valuesAfter(args, "--job-actor-role")).toEqual([
+      "erp_admin",
+      "project_manager",
+      "registrar",
+      "case_worker",
+      "receiving_clerk",
+      "front_desk",
+    ]);
   });
 
   it("schedules the unusual-entries review daily, and delivers what it and a failed job report (ADR-0500)", () => {
@@ -682,32 +701,54 @@ describe("background jobs (ADR-0430, ADR-0440; on by the owner's decision)", () 
   it("lets every role the scan notifies open its inbox (ADR-0500)", () => {
     // Measured live: with the inbox granted to erp_admin and platform_admin only, the controller was
     // notified and refused its inbox with a 403.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
-    expect(notifiedRolesWithoutInbox(valuesAfter(args, "--unusual-entries-role"), inbox)).toEqual([]);
+    const inbox = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    ).roles;
+    expect(notifiedRolesWithoutInbox(valuesAfter(args, "--unusual-entries-role"), inbox)).toEqual(
+      [],
+    );
   });
 
   it("lets the pharmacovigilance officers open the deadline notices their job sends (ADR-0544)", () => {
     // The pharma pack is sellable per company on this compose (--industry-packs), and its deadline
     // job notifies holders of the officer role; a notice in an inbox they may not open is read by
     // no one.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
+    const inbox = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    ).roles;
     expect(notifiedRolesWithoutInbox([PV_NOTICE_ROLE], inbox)).toEqual([]);
   });
 
   it("lets the qualified persons and inventory managers open the batch-balance drift notices (ADR-0549)", () => {
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
+    const inbox = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    ).roles;
     expect(notifiedRolesWithoutInbox([...LOT_BALANCE_DRIFT_NOTICE_ROLES], inbox)).toEqual([]);
   });
 
   it("lets the sales roles open the activity reminders their activities send (ADR-0565)", () => {
     // The reminder goes to the activity's owner, whatever role they hold; the sales roles are the
     // ones the pack grants Activity to, so those are the inboxes it must be able to reach.
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
+    const inbox = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    ).roles;
     expect(notifiedRolesWithoutInbox(["sales_manager", "sales_rep"], inbox)).toEqual([]);
   });
 
   it("lets the recruiters open the new-application notices the careers page sends (ADR-0570)", () => {
-    const inbox = notificationListGrant(valuesAfter(args, "--read-state-role"), valuesAfter(args, "--ai-design-role"), args.includes("--read-state-any-person")).roles;
+    const inbox = notificationListGrant(
+      valuesAfter(args, "--read-state-role"),
+      valuesAfter(args, "--ai-design-role"),
+      args.includes("--read-state-any-person"),
+    ).roles;
     expect(args).toContain("--careers");
     expect(notifiedRolesWithoutInbox(RECRUITING_NOTICE_ROLES, inbox)).toEqual([]);
   });
@@ -916,14 +957,22 @@ describe("the documented backup commands", () => {
     // these three having been deleted or reworded past the matcher.
     // VERCEL-SUPABASE.md joined it in ADR-0482 with the one dump that does not go through
     // `docker compose exec`, because on that path the database is not in a compose project.
-    expect(commands.map((c) => c.doc)).toEqual(["ORACLE.md", "README.md", "README.md", "VERCEL-SUPABASE.md"]);
+    expect(commands.map((c) => c.doc)).toEqual([
+      "ORACLE.md",
+      "README.md",
+      "README.md",
+      "VERCEL-SUPABASE.md",
+    ]);
     // And the mentions really are excluded by content: four of them across the three documents,
     // each the bare token. A count rather than a list, because the prose will be reworded.
     const mentions = deployMarkdown().reduce(
       (n, { src }) => n + [...src.matchAll(/`pg_dump`/g)].length,
       0,
     );
-    expect(mentions, "the prose no longer names pg_dump, so the content discriminator is untested").toBeGreaterThanOrEqual(3);
+    expect(
+      mentions,
+      "the prose no longer names pg_dump, so the content discriminator is untested",
+    ).toBeGreaterThanOrEqual(3);
   });
 
   it("passes -T to every one, because a TTY corrupts the byte stream", () => {
@@ -965,16 +1014,22 @@ describe("the documented backup commands", () => {
       const argsOf = (text: string): string => /pg_dump\s+([^>|]*)/.exec(text)?.[1] ?? "";
       const args = argsOf(cmd.replace(/\$\([^)]*\)/g, ""));
       expect(args, `${doc}: pg_dump argument list is unreadable`).toContain("-U");
-      expect(args, `${doc}: pg_dump names its role or database through a bare shell variable`).not.toMatch(
-        /\$\{?[A-Za-z_]/,
-      );
+      expect(
+        args,
+        `${doc}: pg_dump names its role or database through a bare shell variable`,
+      ).not.toMatch(/\$\{?[A-Za-z_]/);
       // Non-vacuity, and the floor rather than the form: the role has to be named *somehow* — the
       // literal, or a lookup of the variable `.env` holds. A command naming neither would satisfy
       // the refusal above by saying nothing at all.
       // A direct connection to a managed database (VERCEL-SUPABASE.md, ADR-0482) names the
       // provider's owner role as a literal; the bare-variable refusal above still applies to it.
-      const roleNamed = /\bdocker\b/.test(cmd) ? /crossengin|POSTGRES_USER=/ : /-U\s+[A-Za-z_][A-Za-z0-9_]*\b/;
-      expect(argsOf(cmd), `${doc}: pg_dump names neither the crossengin role nor POSTGRES_USER`).toMatch(roleNamed);
+      const roleNamed = /\bdocker\b/.test(cmd)
+        ? /crossengin|POSTGRES_USER=/
+        : /-U\s+[A-Za-z_][A-Za-z0-9_]*\b/;
+      expect(
+        argsOf(cmd),
+        `${doc}: pg_dump names neither the crossengin role nor POSTGRES_USER`,
+      ).toMatch(roleNamed);
     }
   });
 
@@ -999,9 +1054,10 @@ describe("the documented backup commands", () => {
       // Resolved, never whitelisted by name: `$tmp` used to pass on the strength of being a
       // variable, so a constant `out=`/`tmp=` in the unattended script passed every test here.
       const target = resolveShellVars(written, scope);
-      expect(target, `${doc}: pg_dump redirects to a constant name (${written} → ${target})`).toContain(
-        "$(date",
-      );
+      expect(
+        target,
+        `${doc}: pg_dump redirects to a constant name (${written} → ${target})`,
+      ).toContain("$(date");
       expect(target, `${doc}: a per-day name still truncates on a second run that day`).toMatch(
         /\+%F-%H%M/,
       );
@@ -1102,8 +1158,12 @@ describe("the scheduled backup script", () => {
     // offset, so each of these used to pass when the thing it orders had been deleted outright. It
     // survived only because a sibling test caught the absence — one assertion standing in for
     // another, which is how both come to be deleted together.
-    expect(body, "the script no longer verifies, so the ordering below is vacuous").toContain("gunzip -t");
-    expect(body, "the script no longer renames, so the ordering below is vacuous").toMatch(/\bmv\b/);
+    expect(body, "the script no longer verifies, so the ordering below is vacuous").toContain(
+      "gunzip -t",
+    );
+    expect(body, "the script no longer renames, so the ordering below is vacuous").toMatch(
+      /\bmv\b/,
+    );
     expect(body.indexOf("gunzip -t"), "the prune is not gated on the verify").toBeLessThan(prune);
     expect(body.lastIndexOf("mv "), "the prune is not gated on the rename").toBeLessThan(prune);
     // And `set -e` is what turns "later in the file" into "unreachable on failure". Without it the
@@ -1127,9 +1187,10 @@ describe("the scheduled backup script", () => {
     expect(verify, "ORACLE.md's gunzip block is only the script").toBeDefined();
     const body = verify ?? "";
     expect(body).toContain("gunzip -t");
-    expect(body.indexOf("gunzip -t"), "the prefix read comes before the whole-stream check").toBeLessThan(
-      body.indexOf("head"),
-    );
+    expect(
+      body.indexOf("gunzip -t"),
+      "the prefix read comes before the whole-stream check",
+    ).toBeLessThan(body.indexOf("head"));
   });
 });
 
@@ -1232,9 +1293,10 @@ describe("the cross-document reference README's abridgement needs", () => {
           if (!/\b(psql|pg_dump|pg_restore)\b/.test(line)) continue;
           examined += 1;
           const args = line.replace(/\$\([^)]*\)/g, "«subst»");
-          expect(args, `${name}: names its role or database through a bare shell variable`).not.toMatch(
-            /-[Ud]\s*"?\$[A-Za-z_]/,
-          );
+          expect(
+            args,
+            `${name}: names its role or database through a bare shell variable`,
+          ).not.toMatch(/-[Ud]\s*"?\$[A-Za-z_]/);
         }
       }
     }
@@ -1534,7 +1596,9 @@ describe("federated identity is not documented as a path that cannot be followed
     // and audience were last-wins on argv besides.
     for (const { doc, src } of docs) {
       for (const block of fencedBlocks(src)) {
-        expect(block, `${doc} prescribes --jwks-url in a pasteable block`).not.toMatch(/--jwks-url\b/);
+        expect(block, `${doc} prescribes --jwks-url in a pasteable block`).not.toMatch(
+          /--jwks-url\b/,
+        );
       }
     }
     // The refusal the prose quotes is the CLI's own, so the quotation is checked against it.
@@ -1606,7 +1670,9 @@ describe("federated identity is not documented as a path that cannot be followed
         );
       }
     }
-    expect(commands, "no deploy document carries a serve command any more").toBeGreaterThanOrEqual(1);
+    expect(commands, "no deploy document carries a serve command any more").toBeGreaterThanOrEqual(
+      1,
+    );
   });
 });
 
@@ -1623,7 +1689,9 @@ describe("single sign-on is documented as what the binary serves (ADR-0490)", ()
       );
     }
     const root = flat(readFileSync(REPO_README, "utf8"));
-    expect(root).not.toContain("contracts only and imported by nothing, so no deployment offers SAML, OIDC or SCIM");
+    expect(root).not.toContain(
+      "contracts only and imported by nothing, so no deployment offers SAML, OIDC or SCIM",
+    );
     expect(root).toContain("OIDC sign-in is served");
     // The positive half: the README's "served" is true only while the server imports the verifier.
     expect(workspaceDependents("@crossengin/sso")).toContain("apps/operate-server");
@@ -1661,7 +1729,10 @@ describe("single sign-on is documented as what the binary serves (ADR-0490)", ()
   });
 
   it("warns that a provider omitting email_verified is refused, because the verifier requires true", () => {
-    const verifier = readFileSync(resolve(here, "../../../packages/sso/src/id-token-verify.ts"), "utf8");
+    const verifier = readFileSync(
+      resolve(here, "../../../packages/sso/src/id-token-verify.ts"),
+      "utf8",
+    );
     expect(verifier).toContain('if (claims["email_verified"] !== true) return null;');
     expect(readme).toContain("do not carry `email_verified` by default");
   });
@@ -1699,7 +1770,9 @@ describe("GDPR rights other than erasure: what has a route and what does not (re
     const composeFiles = readdirSync(deployDir).filter((f) => /^docker-compose.*\.ya?ml$/.test(f));
     expect(composeFiles.length, "no compose file was found to check").toBeGreaterThanOrEqual(3);
     for (const file of composeFiles) {
-      expect(readFileSync(resolve(deployDir, file), "utf8"), file).not.toContain("--subject-access-role");
+      expect(readFileSync(resolve(deployDir, file), "utf8"), file).not.toContain(
+        "--subject-access-role",
+      );
     }
     expect(helpText).toContain("--subject-access-role");
   });
@@ -1743,7 +1816,8 @@ function workspaceDependents(name: string): readonly string[] {
       if (record["name"] === name) continue;
       for (const key of ["dependencies", "devDependencies", "peerDependencies"]) {
         const deps = record[key];
-        if (deps !== null && typeof deps === "object" && name in deps) out.push(`${group}/${member}`);
+        if (deps !== null && typeof deps === "object" && name in deps)
+          out.push(`${group}/${member}`);
       }
     }
   }
@@ -1787,7 +1861,10 @@ describe("there is no import route, and the README says so (register P1.13)", ()
 
   it("ties the loading hazards to the code and the compose they describe", () => {
     const section = flat(
-      readme.slice(readme.indexOf("### Loading existing records"), readme.indexOf("## Rate limiting")),
+      readme.slice(
+        readme.indexOf("### Loading existing records"),
+        readme.indexOf("## Rate limiting"),
+      ),
     );
     expect(section.length, "the Loading existing records section is gone").toBeGreaterThan(500);
     // The idempotency window is the runtime's default and nothing passes another.
@@ -1798,7 +1875,10 @@ describe("there is no import route, and the README says so (register P1.13)", ()
     expect(runtime).toContain("opts.idempotencyTtlSeconds ?? 86_400");
     expect(section).toContain("86,400 seconds");
     const operatorSources = appSources().filter(({ src }) => src.includes("idempotencyTtlSeconds"));
-    expect(operatorSources.map((s) => s.name), "something now sets the idempotency TTL").toEqual([]);
+    expect(
+      operatorSources.map((s) => s.name),
+      "something now sets the idempotency TTL",
+    ).toEqual([]);
     // The duplicate hazard is stated for the store the compose ships, and since ADR-0423 that store
     // enforces a declared unique field once the `document-indexes` owner step has built its index.
     // The bullet said "not enforced on `--store pg`" until ADR-0482, which was true before that
@@ -1824,9 +1904,14 @@ describe("there is no import route, and the README says so (register P1.13)", ()
     // The bootstrap key's role is the one the hazard names.
     const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
     expect(env).toMatch(/^OPERATE_ADMIN_API_KEY=[^:\n]+:platform_admin:/m);
-    expect(section).toContain("It carries `platform_admin`, which grants no operation on any entity");
+    expect(section).toContain(
+      "It carries `platform_admin`, which grants no operation on any entity",
+    );
     // The id and write-surface refusals are the create handler's codes, not prose of their own.
-    const handlers = readFileSync(resolve(here, "../../../packages/operate-runtime/src/handlers.ts"), "utf8");
+    const handlers = readFileSync(
+      resolve(here, "../../../packages/operate-runtime/src/handlers.ts"),
+      "utf8",
+    );
     for (const code of [
       "id_conflict",
       "record_id_malformed",
@@ -1961,11 +2046,15 @@ describe("the API connects as a role the row-level-security policies confine", (
     expect(appRole).toContain("<<: *pg-env");
     expect(appRole).not.toMatch(/PGUSER:/);
     expect(appRole).toContain("CROSSENGIN_APP_DB_USER: ${POSTGRES_APP_USER:-${POSTGRES_USER}}");
-    expect(appRole).toContain("CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}");
+    expect(appRole).toContain(
+      "CROSSENGIN_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-${POSTGRES_PASSWORD}}",
+    );
     expect(appRole).toContain("- ./postgres/roles:/roles:ro");
     expect(appRole).toContain('command: ["-v", "ON_ERROR_STOP=1", "-f", "/roles/app-role.sql"]');
     // Not from /docker-entrypoint-initdb.d, which runs once per volume and before `meta` exists.
-    expect(readdirSync(resolve(here, "../../../deploy/postgres/init"))).not.toContain("app-role.sql");
+    expect(readdirSync(resolve(here, "../../../deploy/postgres/init"))).not.toContain(
+      "app-role.sql",
+    );
     // ADR-0301: the password is not on argv, where `ps` on the host reads it.
     expect(appRole).not.toMatch(/command:.*PASSWORD/);
   });
@@ -1988,9 +2077,13 @@ describe("the API connects as a role the row-level-security policies confine", (
     expect(script).toContain("WHEN :'app_password' = '' THEN");
     // An empty password is what an upgraded deployment meets, and that deployment answered correctly
     // as the owner, so the refusal names the opt-out beside the new line (ADR-0338's rule).
-    expect(script).toContain("keep the API on the owner as before by setting POSTGRES_APP_USER and");
+    expect(script).toContain(
+      "keep the API on the owner as before by setting POSTGRES_APP_USER and",
+    );
     // The fallback makes a half-configured .env give the app role the owner's password; refused.
-    expect(script).toContain("WHEN :'owner_password' <> '' AND :'app_password' = :'owner_password' THEN");
+    expect(script).toContain(
+      "WHEN :'owner_password' <> '' AND :'app_password' = :'owner_password' THEN",
+    );
     expect(script).toContain("\\getenv owner_password PGPASSWORD");
   });
 
@@ -2001,7 +2094,9 @@ describe("the API connects as a role the row-level-security policies confine", (
       .split("\n")
       .filter((l) => !l.trim().startsWith("--"))
       .join("\n");
-    expect(script).toContain("'ALTER ROLE %I WITH LOGIN NOCREATEDB NOCREATEROLE%s%s%s PASSWORD %L'");
+    expect(script).toContain(
+      "'ALTER ROLE %I WITH LOGIN NOCREATEDB NOCREATEROLE%s%s%s PASSWORD %L'",
+    );
     for (const [column, attr] of [
       ["rolsuper", "NOSUPERUSER"],
       ["rolbypassrls", "NOBYPASSRLS"],
@@ -2060,7 +2155,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     expect(eraser).toContain("CROSSENGIN_ERASER_DB_PASSWORD: ${DELETION_PGPASSWORD:-}");
     expect(eraser).toContain('command: ["-v", "ON_ERROR_STOP=1", "-f", "/roles/eraser-role.sql"]');
     expect(eraser).not.toMatch(/command:.*PASSWORD/);
-    expect(readdirSync(resolve(here, "../../../deploy/postgres/init"))).not.toContain("eraser-role.sql");
+    expect(readdirSync(resolve(here, "../../../deploy/postgres/init"))).not.toContain(
+      "eraser-role.sql",
+    );
   });
 
   it("does not start the API until the eraser role has been provisioned, in both compose files", () => {
@@ -2083,7 +2180,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
   });
 
   it("makes the role NOSUPERUSER and BYPASSRLS, and refuses the routes back to a superuser", () => {
-    expect(script).toContain("'ALTER ROLE %I WITH LOGIN NOCREATEDB NOCREATEROLE%s%s%s PASSWORD %L'");
+    expect(script).toContain(
+      "'ALTER ROLE %I WITH LOGIN NOCREATEDB NOCREATEROLE%s%s%s PASSWORD %L'",
+    );
     expect(script).toContain("CASE WHEN r.rolsuper THEN ' NOSUPERUSER' ELSE '' END");
     expect(script).toContain("CASE WHEN r.rolbypassrls THEN '' ELSE ' BYPASSRLS' END");
     // Any membership, in either direction, read from pg_auth_members rather than pg_has_role: a
@@ -2106,7 +2205,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     const commit = script.indexOf("COMMIT;");
     expect(begin).toBeGreaterThan(0);
     // lastIndexOf: the retirement block revokes the same way, for a different role, before it.
-    expect(script.lastIndexOf("REVOKE ALL ON ALL TABLES IN SCHEMA meta FROM %I")).toBeGreaterThan(begin);
+    expect(script.lastIndexOf("REVOKE ALL ON ALL TABLES IN SCHEMA meta FROM %I")).toBeGreaterThan(
+      begin,
+    );
     expect(script.lastIndexOf("GRANT SELECT, DELETE ON %I.%I TO %I")).toBeLessThan(commit);
     expect(script).toContain("a.attname = 'tenant_id'");
     expect(script).toContain("AND pg_get_expr(p.polqual, p.polrelid) = 'false')");
@@ -2143,9 +2244,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     };
     // `table: "x",` then `obligation:` across any whitespace: an entry carrying a per-row rule
     // (ADR-0538's `einvoice_documents`) is written across lines.
-    const statutory = [...body("STATUTORY_RETENTION_TABLES").matchAll(/\btable:\s*"([a-z_]+)",\s*obligation:/g)].map(
-      (m) => m[1] ?? "",
-    );
+    const statutory = [
+      ...body("STATUTORY_RETENTION_TABLES").matchAll(/\btable:\s*"([a-z_]+)",\s*obligation:/g),
+    ].map((m) => m[1] ?? "");
     expect(statutory.length).toBeGreaterThanOrEqual(3);
     const pipeline = [
       ...body("DELETION_PIPELINE_PRIVILEGES").matchAll(
@@ -2155,7 +2256,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     expect(pipeline.length).toBeGreaterThanOrEqual(5);
     const selects = pipeline.filter((m) => m[2] === "SELECT").map((m) => m[1] ?? "");
     const inserts = pipeline.filter((m) => m[2] === "INSERT").map((m) => m[1] ?? "");
-    expect(named("SELECT format('GRANT SELECT ON %s TO %I'")).toEqual([...statutory, ...selects].sort());
+    expect(named("SELECT format('GRANT SELECT ON %s TO %I'")).toEqual(
+      [...statutory, ...selects].sort(),
+    );
     expect(named("SELECT format('GRANT INSERT ON %s TO %I'")).toEqual([...inserts].sort());
     // The erasure targets the catalog fences against a tenant delete (`tenantUndeletableRecord`) are
     // still the tenant's to erase, so they are granted by name. Without them every deletion was
@@ -2171,7 +2274,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
       ...retention.slice(at, retention.indexOf("]);", at)).matchAll(/table: "([a-z_]+)"/g),
     ].map((m) => m[1] ?? "");
     expect(undeletable.length).toBeGreaterThanOrEqual(6);
-    expect(named("SELECT format('GRANT SELECT, DELETE ON %s TO %I'")).toEqual([...undeletable].sort());
+    expect(named("SELECT format('GRANT SELECT, DELETE ON %s TO %I'")).toEqual(
+      [...undeletable].sort(),
+    );
     const readback = /c\.relname <> ALL \(ARRAY\[([^\]]*)\]\)/.exec(script)?.[1] ?? "";
     expect([...readback.matchAll(/'([a-z_]+)'/g)].map((m) => m[1] ?? "").sort()).toEqual(
       [...undeletable].sort(),
@@ -2193,10 +2298,19 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
     // The SQL concatenates adjacent literals, so read the statement with the quotes joined.
     const flat = script.replace(/'\s*\n\s*'/g, "");
     const listOf = (re: RegExp): string[] =>
-      (re.exec(flat)?.[1] ?? "").split(",").map((c) => c.trim()).filter((c) => c.length > 0);
-    expect(listOf(/GRANT UPDATE \(([^)]*)\) ON meta\.tenants/)).toEqual(constant("TENANT_RETIRE_COLUMNS"));
-    expect(listOf(/GRANT SELECT \(([^)]*)\), DELETE, UPDATE/)).toEqual(constant("USER_READ_COLUMNS"));
-    expect(listOf(/DELETE, UPDATE \(([^)]*)\) ON meta\.users/)).toEqual(constant("USER_ANONYMISED_COLUMNS"));
+      (re.exec(flat)?.[1] ?? "")
+        .split(",")
+        .map((c) => c.trim())
+        .filter((c) => c.length > 0);
+    expect(listOf(/GRANT UPDATE \(([^)]*)\) ON meta\.tenants/)).toEqual(
+      constant("TENANT_RETIRE_COLUMNS"),
+    );
+    expect(listOf(/GRANT SELECT \(([^)]*)\), DELETE, UPDATE/)).toEqual(
+      constant("USER_READ_COLUMNS"),
+    );
+    expect(listOf(/DELETE, UPDATE \(([^)]*)\) ON meta\.users/)).toEqual(
+      constant("USER_ANONYMISED_COLUMNS"),
+    );
     expect(flat).toContain("GRANT SELECT (user_id), DELETE ON meta.user_phone_verifications TO %I");
     // Never a table-level SELECT on meta.users: that would hand the eraser every email and hash.
     expect(flat).not.toMatch(/GRANT SELECT(, DELETE)? ON meta\.users/);
@@ -2204,7 +2318,9 @@ describe("the Article 17 pipeline connects as a dedicated eraser role, not the s
 
   it("retires a role it provisioned once DELETION_PGUSER stops naming it", () => {
     expect(script).toContain("\\set marker 'crossengin:eraser-role'");
-    expect(script).toContain("SELECT format('COMMENT ON ROLE %I IS %L', :'eraser_user', :'marker') \\gexec");
+    expect(script).toContain(
+      "SELECT format('COMMENT ON ROLE %I IS %L', :'eraser_user', :'marker') \\gexec",
+    );
     const retire = script.indexOf("WHERE shobj_description(r.oid, 'pg_authid') = :'marker'");
     expect(retire).toBeGreaterThan(0);
     // Before both early exits, so unsetting the variable and pointing it at the owner each retire.
@@ -2236,7 +2352,9 @@ describe("per-tenant schemas are owned by a narrow role the API SET ROLEs to and
         "CROSSENGIN_TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}",
       );
     }
-    expect(liveLines(composeService(COMPOSE, "api"))).toContain("TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}");
+    expect(liveLines(composeService(COMPOSE, "api"))).toContain(
+      "TENANT_SCHEMA_OWNER: ${TENANT_SCHEMA_OWNER:-}",
+    );
     const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
     expect(env).toMatch(/^#TENANT_SCHEMA_OWNER=crossengin_tenant_schemas$/m);
     expect(env).not.toMatch(/^TENANT_SCHEMA_OWNER=/m);
@@ -2246,19 +2364,25 @@ describe("per-tenant schemas are owned by a narrow role the API SET ROLEs to and
     expect(app).toContain("\\getenv tenant_owner CROSSENGIN_TENANT_SCHEMA_OWNER");
     expect(app).toContain("format('CREATE ROLE %I NOLOGIN', :'tenant_owner')");
     expect(app).toContain("'ALTER ROLE %I WITH NOLOGIN NOCREATEDB NOCREATEROLE%s%s%s'");
-    expect(app).toContain("format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', :'tenant_owner', :'app_user')");
+    expect(app).toContain(
+      "format('GRANT %I TO %I WITH INHERIT FALSE, SET TRUE', :'tenant_owner', :'app_user')",
+    );
     expect(app).toContain("format('ALTER SCHEMA %I OWNER TO %I', n.nspname, :'tenant_owner')");
     // Refusals before the role is created or altered.
     expect(app.indexOf("a role this step did not create")).toBeLessThan(
       app.indexOf("format('CREATE ROLE %I NOLOGIN', :'tenant_owner')"),
     );
     // The opt-out quits before any of it: an API connecting as the owner owns its schemas anyway.
-    expect(app.indexOf("AS app_is_owner \\gset")).toBeLessThan(app.indexOf("AS tenant_owner_unset \\gset"));
+    expect(app.indexOf("AS app_is_owner \\gset")).toBeLessThan(
+      app.indexOf("AS tenant_owner_unset \\gset"),
+    );
   });
 
   it("eraser-role exempts exactly that membership, only while the owner is narrow, and grants it inheriting and not SET-able", () => {
     expect(eraser).toContain("\\set tenant_marker 'crossengin:tenant-schema-owner'");
-    const refusal = eraser.indexOf("AND NOT (coalesce(shobj_description(g.oid, 'pg_authid'), '') = :'tenant_marker'");
+    const refusal = eraser.indexOf(
+      "AND NOT (coalesce(shobj_description(g.oid, 'pg_authid'), '') = :'tenant_marker'",
+    );
     expect(refusal).toBeGreaterThan(0);
     for (const clause of [
       "AND NOT g.rolcanlogin AND NOT g.rolsuper AND NOT g.rolbypassrls",
@@ -2267,14 +2391,18 @@ describe("per-tenant schemas are owned by a narrow role the API SET ROLEs to and
     ]) {
       expect(eraser, clause).toContain(clause);
     }
-    expect(eraser).toContain("format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', :'tenant_owner', :'eraser_user')");
+    expect(eraser).toContain(
+      "format('GRANT %I TO %I WITH INHERIT TRUE, SET FALSE', :'tenant_owner', :'eraser_user')",
+    );
     // Inside the transaction that recomputes every grant, and still no pg_has_role anywhere.
     const grant = eraser.indexOf("WITH INHERIT TRUE, SET FALSE");
     expect(grant).toBeGreaterThan(eraser.indexOf("BEGIN;"));
     expect(grant).toBeLessThan(eraser.indexOf("COMMIT;"));
     expect(eraser).not.toContain("pg_has_role(");
     // A holder the variable no longer pairs with the owner loses the membership on the next up.
-    expect(eraser).toContain("AND NOT (e.rolname = :'eraser_user' AND g.rolname = :'tenant_owner')");
+    expect(eraser).toContain(
+      "AND NOT (e.rolname = :'eraser_user' AND g.rolname = :'tenant_owner')",
+    );
   });
 });
 
@@ -2329,7 +2457,9 @@ describe("the image and the stack are hardened (audit M-24)", () => {
     // `--prod` alone over the existing tree left vitest, TypeScript and eslint in the virtual store,
     // and a whole-workspace `--prod` still installed them through @crossengin/testing and
     // @crossengin/config; `--filter-prod` from the three apps is what keeps both out.
-    expect(dockerfile).toMatch(/rm -rf node_modules apps\/\*\/node_modules packages\/\*\/node_modules/);
+    expect(dockerfile).toMatch(
+      /rm -rf node_modules apps\/\*\/node_modules packages\/\*\/node_modules/,
+    );
     expect(dockerfile).toContain("--frozen-lockfile --prod --ignore-scripts");
     for (const app of ["operate-server", "architect-cli", "operate-web"]) {
       expect(dockerfile).toContain(`--filter-prod "@crossengin/${app}..."`);
@@ -2349,7 +2479,9 @@ describe("the image and the stack are hardened (audit M-24)", () => {
     for (const image of images) {
       const tag = image.split(":")[1] ?? "";
       expect(tag, image).not.toBe("latest");
-      expect(tag, `${image} is not pinned to an exact release`).toMatch(/^\d+\.\d+(\.\d+)?(-[a-z]+)*$/);
+      expect(tag, `${image} is not pinned to an exact release`).toMatch(
+        /^\d+\.\d+(\.\d+)?(-[a-z]+)*$/,
+      );
     }
     // Both FROMs go through the pinned ARG, so the pin is the image and not a default nobody uses.
     expect(dockerfile.match(/^FROM \$\{NODE_IMAGE\} AS /gm)?.length).toBe(2);
@@ -2360,7 +2492,10 @@ describe("the image and the stack are hardened (audit M-24)", () => {
     const compose = readFileSync(COMPOSE, "utf8");
     // The services: block only. The top-level `volumes:` names and the `x-logging` anchor's own
     // `options:` are also two-space keys, so the slice keeps them out.
-    const section = compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nvolumes:\n"));
+    const section = compose.slice(
+      compose.indexOf("\nservices:\n"),
+      compose.indexOf("\nvolumes:\n"),
+    );
     const services = [...section.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1] ?? "");
     expect(services.length).toBeGreaterThanOrEqual(9);
     for (const name of services) {
@@ -2376,7 +2511,10 @@ describe("the image and the stack are hardened (audit M-24)", () => {
     // Measured idle after light load: api 101 MiB, web 106 MiB, db 80 MiB, backup 2 MiB; and Node
     // sized the API's heap at 524 MiB under the 1g default, so the limit caps the heap as well.
     const compose = readFileSync(COMPOSE, "utf8");
-    const section = compose.slice(compose.indexOf("\nservices:\n"), compose.indexOf("\nvolumes:\n"));
+    const section = compose.slice(
+      compose.indexOf("\nservices:\n"),
+      compose.indexOf("\nvolumes:\n"),
+    );
     const names = [...section.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1] ?? "");
     const longRunning = names.filter((n) =>
       liveLines(composeService(COMPOSE, n)).includes("restart: unless-stopped"),
@@ -2395,7 +2533,9 @@ describe("the image and the stack are hardened (audit M-24)", () => {
   it("starts web without pnpm, health-checks it, and holds Caddy until both upstreams are healthy", () => {
     const web = liveLines(composeService(COMPOSE, "web"));
     expect(web).not.toContain("pnpm");
-    expect(web).toContain('command: ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"]');
+    expect(web).toContain(
+      'command: ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"]',
+    );
     expect(web).toContain("http://127.0.0.1:3000/login");
     const caddy = liveLines(composeService(COMPOSE, "caddy"));
     expect(caddy).toMatch(/ {6}web:\n {8}condition: service_healthy/);
@@ -2428,7 +2568,7 @@ describe("the scheduled backup service (audit H-22)", () => {
     expect(script).not.toMatch(/pg_dump[^\n]*\|/);
     const restore = script.indexOf("pg_restore --exit-on-error");
     const move = script.indexOf('mv -- "$tmp" "$out"');
-    const prune = script.indexOf("-mtime +\"$retention_days\" -print -delete");
+    const prune = script.indexOf('-mtime +"$retention_days" -print -delete');
     expect(restore).toBeGreaterThan(0);
     expect(move).toBeGreaterThan(restore);
     expect(prune).toBeGreaterThan(move);
@@ -2471,23 +2611,43 @@ describe("the off-host backup copy (ADR-0588)", () => {
   const backup = liveLines(composeService(COMPOSE, "backup"));
   const env = readFileSync(resolve(here, "../../../deploy/.env.example"), "utf8");
   /** Every BACKUP_S3_* / BACKUP_ENCRYPTION_* variable the script reads, from the script itself. */
-  const readVars = [...new Set([...offsite.matchAll(/\$\{(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+)/g)].map((m) => m[1] ?? ""))].sort();
+  const readVars = [
+    ...new Set(
+      [...offsite.matchAll(/\$\{(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+)/g)].map((m) => m[1] ?? ""),
+    ),
+  ].sort();
 
   it("reads its configuration from variables the compose service passes and .env.example names, both ways", () => {
     // Non-vacuity: the four required ones and the encryption key, at least.
     expect(readVars.length).toBeGreaterThanOrEqual(5);
-    for (const v of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_ENCRYPTION_RECIPIENT"]) {
+    for (const v of [
+      "BACKUP_S3_ENDPOINT",
+      "BACKUP_S3_BUCKET",
+      "BACKUP_S3_ACCESS_KEY_ID",
+      "BACKUP_S3_SECRET_ACCESS_KEY",
+      "BACKUP_ENCRYPTION_RECIPIENT",
+    ]) {
       expect(readVars).toContain(v);
     }
     // A variable the script reads and compose does not pass is a setting an operator cannot make.
     for (const v of readVars) {
-      expect(backup, `compose does not pass ${v} to the backup service`).toMatch(new RegExp(`\\b${v}: \\$\\{${v}:-`));
+      expect(backup, `compose does not pass ${v} to the backup service`).toMatch(
+        new RegExp(`\\b${v}: \\$\\{${v}:-`),
+      );
     }
     // And the reverse: compose passing one the script no longer reads is a dead setting.
-    const passed = [...backup.matchAll(/\b(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+):/g)].map((m) => m[1] ?? "");
+    const passed = [...backup.matchAll(/\b(BACKUP_(?:S3|ENCRYPTION)_[A-Z0-9_]+):/g)].map(
+      (m) => m[1] ?? "",
+    );
     expect([...new Set(passed)].sort()).toEqual(readVars);
     // The four an operator must set are documented where they set them.
-    for (const v of ["BACKUP_S3_ENDPOINT", "BACKUP_S3_BUCKET", "BACKUP_S3_ACCESS_KEY_ID", "BACKUP_S3_SECRET_ACCESS_KEY", "BACKUP_ENCRYPTION_RECIPIENT"]) {
+    for (const v of [
+      "BACKUP_S3_ENDPOINT",
+      "BACKUP_S3_BUCKET",
+      "BACKUP_S3_ACCESS_KEY_ID",
+      "BACKUP_S3_SECRET_ACCESS_KEY",
+      "BACKUP_ENCRYPTION_RECIPIENT",
+    ]) {
       expect(env, `.env.example does not name ${v}`).toMatch(new RegExp(`^#?${v}=`, "m"));
     }
   });
@@ -2538,7 +2698,9 @@ describe("the off-host backup copy (ADR-0588)", () => {
     expect(offsite).toMatch(/if ! source_succeeded; then\n\s*abort_upload/);
     // And the compose service gives it that memory.
     expect(backup).toContain("tmpfs:");
-    expect(backup).toContain("- ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}:size=${BACKUP_OFFSITE_BUFFER_SIZE:-96m}");
+    expect(backup).toContain(
+      "- ${BACKUP_S3_BUFFER_DIR:-/run/crossengin-offsite}:size=${BACKUP_OFFSITE_BUFFER_SIZE:-96m}",
+    );
   });
 
   it("writes each copy in the configured storage class, on the request that creates it (ADR-0609)", () => {
@@ -2546,10 +2708,16 @@ describe("the off-host backup copy (ADR-0588)", () => {
     const upload = offsite.slice(offsite.indexOf("upload() {"), offsite.indexOf("multipart() {"));
     // Into the list that reaches the single PUT and CreateMultipartUpload, never an UploadPart.
     expect(upload).toContain('meta+=("x-amz-storage-class:$storage_class")');
-    const multipart = offsite.slice(offsite.indexOf("multipart() {"), offsite.indexOf("abort_upload() {"));
+    const multipart = offsite.slice(
+      offsite.indexOf("multipart() {"),
+      offsite.indexOf("abort_upload() {"),
+    );
     expect(multipart).not.toContain("x-amz-storage-class");
     // The archive classes `fetch` cannot read from without a RestoreObject are refused at check.
-    const check = offsite.slice(offsite.indexOf("check_config() {"), offsite.indexOf("check_buffer() {"));
+    const check = offsite.slice(
+      offsite.indexOf("check_config() {"),
+      offsite.indexOf("check_buffer() {"),
+    );
     expect(check).toMatch(/GLACIER\|DEEP_ARCHIVE\)/);
     expect(check).toContain("return 2");
     expect(env).toMatch(/^#BACKUP_S3_STORAGE_CLASS=/m);
@@ -2583,7 +2751,9 @@ describe("the off-host backup copy (ADR-0588)", () => {
     const docker = live(DOCKERFILE);
     expect(docker).toContain("COPY backup/offsite.sh /usr/local/bin/crossengin-offsite");
     for (const pkg of ["curl", "openssl", "ca-certificates", "age"]) {
-      expect(docker, `the Postgres image does not install ${pkg}`).toMatch(new RegExp(`\\b${pkg}\\b`));
+      expect(docker, `the Postgres image does not install ${pkg}`).toMatch(
+        new RegExp(`\\b${pkg}\\b`),
+      );
     }
   });
 
@@ -2620,8 +2790,15 @@ describe("the migration upgrade test is documented where an operator plans an up
     const readme = deployDoc(README);
     const section = readme.slice(readme.indexOf("### Before an upgrade that changes the schema"));
     expect(section).toContain("bash deploy/ci-migration-upgrade.sh <the commit you run today>");
-    for (const file of ["ci-migration-upgrade.sh", "migration-upgrade-seed.sql", "migration-upgrade-seed.mjs", "migration-upgrade-allowed.txt"]) {
-      expect(existsSync(resolve(here, "../../../deploy", file)), `deploy/${file} is missing`).toBe(true);
+    for (const file of [
+      "ci-migration-upgrade.sh",
+      "migration-upgrade-seed.sql",
+      "migration-upgrade-seed.mjs",
+      "migration-upgrade-allowed.txt",
+    ]) {
+      expect(existsSync(resolve(here, "../../../deploy", file)), `deploy/${file} is missing`).toBe(
+        true,
+      );
     }
     expect(section).toContain("deploy/migration-upgrade-allowed.txt");
     expect(section).toContain("deploy/migration-upgrade-seed.mjs");
@@ -2685,7 +2862,11 @@ describe("the five flags that stay off, each with the clause it fails", () => {
     // for the runner, --deletion-subject-scope, whose only servable value erases every subject in a
     // tenant when one subject asks (ADR-0379). Which of those a deployment exposes is a product
     // decision with an irreversible failure mode, not a default.
-    for (const flag of ["--deletion-capabilities", "--deletion-capability", "--deletion-subject-scope"]) {
+    for (const flag of [
+      "--deletion-capabilities",
+      "--deletion-capability",
+      "--deletion-subject-scope",
+    ]) {
       expect(args).not.toContain(flag);
     }
   });
@@ -2693,8 +2874,14 @@ describe("the five flags that stay off, each with the clause it fails", () => {
   it("fences flags the binary actually parses, so a rename cannot make an absence vacuous", () => {
     const cli = readFileSync(resolve(here, "./cli.ts"), "utf8");
     for (const flag of [
-      "--rate-limit-policy", "--classified-write-mask", "--schedule-ms", "--workflow-workers",
-      "--enable-job-invoke", "--emit-entity-events", "--deletion-capability", "--deletion-subject-scope",
+      "--rate-limit-policy",
+      "--classified-write-mask",
+      "--schedule-ms",
+      "--workflow-workers",
+      "--enable-job-invoke",
+      "--emit-entity-events",
+      "--deletion-capability",
+      "--deletion-subject-scope",
     ]) {
       expect(cli, flag).toContain(`"${flag}"`);
     }
@@ -2779,10 +2966,14 @@ describe("every AI provider path is reachable from .env, and the overlay reaches
 
   it("defaults the overlay to a model that fits a 12 GB VM, with room for the design prompt", () => {
     expect(overlayApi).toContain("OPERATE_AI_MODEL: ${OPERATE_AI_MODEL:-qwen2.5:7b-instruct}");
-    expect(readFileSync(AI_COMPOSE, "utf8")).toContain('"pull", "${OPERATE_AI_MODEL:-qwen2.5:7b-instruct}"');
+    expect(readFileSync(AI_COMPOSE, "utf8")).toContain(
+      '"pull", "${OPERATE_AI_MODEL:-qwen2.5:7b-instruct}"',
+    );
     expect(ollama).toContain("OLLAMA_CONTEXT_LENGTH: ${OLLAMA_CONTEXT_LENGTH:-16384}");
     expect(ollama).toMatch(/mem_limit: \$\{OLLAMA_MEMORY_LIMIT:-\d+g\}/);
-    expect(overlayApi).toContain("OPERATE_AI_PROVIDER_TIMEOUT_MS: ${OPERATE_AI_PROVIDER_TIMEOUT_MS:-900000}");
+    expect(overlayApi).toContain(
+      "OPERATE_AI_PROVIDER_TIMEOUT_MS: ${OPERATE_AI_PROVIDER_TIMEOUT_MS:-900000}",
+    );
   });
 
   it("leaves OPERATE_AI_MODEL unset in .env.example, so a hosted key keeps the provider's default", () => {
@@ -2881,7 +3072,9 @@ describe("rotation, the subscription gate and backups are documented where an op
       STRIPE_API_KEY_VAR,
       STRIPE_WEBHOOK_SECRET_VAR,
     ]) {
-      expect(env, `.env.example does not show ${v}`).toMatch(new RegExp(`^#${v}=REPLACE_WITH_`, "m"));
+      expect(env, `.env.example does not show ${v}`).toMatch(
+        new RegExp(`^#${v}=REPLACE_WITH_`, "m"),
+      );
       expect(env, `.env.example sets ${v}`).not.toMatch(new RegExp(`^${v}=`, "m"));
     }
   });
@@ -2893,7 +3086,9 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(rotate).toContain("--integrity-proof-full-every");
     expect(rotate).toContain("Keep the old key listed for good");
     // The derivation reads the seed on stdin, never argv, and through `-T` so no TTY mangles it.
-    expect(rotate).toMatch(/grep '\^AUDIT_CHAIN_SIGNING_KEY=' \.env \| cut -d= -f2- \| docker compose exec -T api node -e/);
+    expect(rotate).toMatch(
+      /grep '\^AUDIT_CHAIN_SIGNING_KEY=' \.env \| cut -d= -f2- \| docker compose exec -T api node -e/,
+    );
     // The flag the section documents is the one the CLI parses, with the default it states.
     const cli = readFileSync(resolve(here, "./cli.ts"), "utf8");
     expect(cli).toContain('arg === "--integrity-proof-full-every"');
@@ -2907,7 +3102,10 @@ describe("rotation, the subscription gate and backups are documented where an op
 
   it("documents the column-secret and pepper rotations against the commands that perform them", () => {
     const column = section(readme, "### Rotating the column secret");
-    for (const v of [COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR, COLUMN_ENCRYPTION_SECRET_GENERATION_VAR]) {
+    for (const v of [
+      COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR,
+      COLUMN_ENCRYPTION_SECRET_GENERATION_VAR,
+    ]) {
       expect(column).toContain(v);
     }
     expect(column).toContain("--rewrap-kek");
@@ -2940,7 +3138,9 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(secretStep).toBeGreaterThan(0);
     expect(gateStep).toBeGreaterThan(secretStep);
     // The flag the section documents is the one the CLI parses.
-    expect(readFileSync(resolve(here, "./cli.ts"), "utf8")).toContain('arg === "--stripe-entitlement-gate"');
+    expect(readFileSync(resolve(here, "./cli.ts"), "utf8")).toContain(
+      'arg === "--stripe-entitlement-gate"',
+    );
     // The compose comment and the example env say the same, and neither calls the secret an arming.
     const composeComment = flat(composeService(COMPOSE, "api"));
     expect(composeComment).toContain("STRIPE_WEBHOOK_SECRET mounts the webhook");
@@ -2960,7 +3160,9 @@ describe("rotation, the subscription gate and backups are documented where an op
     for (const { doc, src } of deployMarkdown()) {
       const text = flat(src);
       expect(text, `${doc} still says there is no rotation path`).not.toMatch(/no rotation path/);
-      expect(text, `${doc} still says a rotated key must stay registered`).not.toMatch(/must stay registered/);
+      expect(text, `${doc} still says a rotated key must stay registered`).not.toMatch(
+        /must stay registered/,
+      );
       expect(text, `${doc} still says PGSSLROOTCERT is never read`).not.toMatch(
         /nothing reads `?PGSSLROOTCERT`?|accepts no CA material|`verify-ca` is \*\*refused\*\*/,
       );
@@ -2974,7 +3176,10 @@ describe("rotation, the subscription gate and backups are documented where an op
     expect(readme).toContain("### Backups");
     expect(oracle).toMatch(/## \d+\. Back up/);
     expect(vercel).toContain("## Backups");
-    const vBackups = vercel.slice(vercel.indexOf("## Backups"), vercel.indexOf("## Troubleshooting"));
+    const vBackups = vercel.slice(
+      vercel.indexOf("## Backups"),
+      vercel.indexOf("## Troubleshooting"),
+    );
     expect(vBackups).toContain("point-in-time recovery");
     expect(vBackups).toContain("backup` service is not on this path");
     expect(vBackups).toContain("To prove the restore");
@@ -3007,7 +3212,9 @@ describe("rotation, the subscription gate and backups are documented where an op
     // `shutdownGraceMs` plus the fixed drain allowance is the deadline the process waits for; the
     // default sums to exactly Docker's own 10 s, so the drain raced SIGKILL until stop_grace_period.
     const bin = readFileSync(resolve(here, "../bin/operate-server.ts"), "utf8");
-    const allowance = Number(/const SHUTDOWN_DRAIN_ALLOWANCE_MS = ([\d_]+);/.exec(bin)?.[1]?.replace(/_/g, ""));
+    const allowance = Number(
+      /const SHUTDOWN_DRAIN_ALLOWANCE_MS = ([\d_]+);/.exec(bin)?.[1]?.replace(/_/g, ""),
+    );
     expect(allowance).toBeGreaterThan(0);
     const passed = valueAfter(apiCommandArgs(), "--shutdown-grace-ms");
     const grace = passed === null ? DEFAULT_HTTP_LISTENER_SETTINGS.shutdownGraceMs : Number(passed);
@@ -3149,7 +3356,9 @@ describe("--store pg-columns sets itself up in compose order (ADR-0547)", () => 
       expect(sql).toContain(`\\set tenant_owner '${SHIPPED_TENANT_SCHEMA_OWNER}'`);
     }
     expect(app).toContain("\\set tenant_marker '" + TENANT_SCHEMA_OWNER_MARKER + "'");
-    expect(app).toContain("SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns') AS tenant_owner_defaulted \\gset");
+    expect(app).toContain(
+      "SELECT (:'tenant_owner' = '' AND :'store' = 'pg-columns') AS tenant_owner_defaulted \\gset",
+    );
     // Not when the API connects as the owner: app-role provisions nothing then, and naming the role
     // would make eraser-role refuse it as unprovisioned.
     expect(del).toContain(
@@ -3157,7 +3366,9 @@ describe("--store pg-columns sets itself up in compose order (ADR-0547)", () => 
     );
     // The default is set before anything reads the name.
     for (const sql of [app, del]) {
-      expect(sql.indexOf("AS tenant_owner_defaulted")).toBeLessThan(sql.indexOf("DO $r$ BEGIN RAISE EXCEPTION"));
+      expect(sql.indexOf("AS tenant_owner_defaulted")).toBeLessThan(
+        sql.indexOf("DO $r$ BEGIN RAISE EXCEPTION"),
+      );
     }
   });
 
@@ -3170,7 +3381,9 @@ describe("--store pg-columns sets itself up in compose order (ADR-0547)", () => 
     expect(readme).toContain("503 tenant_schema_owner_unset");
     expect(readme).not.toContain("compose file has no step for it");
     expect(readme).not.toContain("the compose has no step that creates");
-    expect(readme).not.toContain("without it an assignment answers `503 industry_pack_storage_unavailable`");
+    expect(readme).not.toContain(
+      "without it an assignment answers `503 industry_pack_storage_unavailable`",
+    );
   });
 });
 

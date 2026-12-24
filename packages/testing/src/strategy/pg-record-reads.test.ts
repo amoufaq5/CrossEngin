@@ -160,7 +160,7 @@ describe("the vocabulary is the write path's", () => {
 
 describe("blankStringBodies", () => {
   it("empties a template body while keeping offsets and lines", () => {
-    const code = 'const q = `SELECT meta.tenants.tenant_id`;\nconst x = row.tenant_id;';
+    const code = "const q = `SELECT meta.tenants.tenant_id`;\nconst x = row.tenant_id;";
     const out = blankStringBodies(code);
     expect(out).toHaveLength(code.length);
     expect(out.split("\n")).toHaveLength(2);
@@ -240,7 +240,9 @@ describe("scanRecordReads", () => {
   const scan = (text: string) => scanRecordReads([source(text)], [WIDGETS], SHAPES);
 
   it("finds a field read off a row", () => {
-    const { reads } = scan("function f(row: WidgetRow) { return { status: row.status, kind: row.kind }; }");
+    const { reads } = scan(
+      "function f(row: WidgetRow) { return { status: row.status, kind: row.kind }; }",
+    );
     expect(reads.map((r) => `${r.field}<-${r.column}`)).toEqual(["status<-status", "kind<-kind"]);
   });
 
@@ -256,7 +258,9 @@ describe("scanRecordReads", () => {
   it("skips a field whose value is itself an object literal", () => {
     // Its own fields are found on the same pass, so counting the wrapper double-reports every
     // nested record — 2,489 object-valued fields against 290 real reads in the workspace.
-    const { reads } = scan("function f(row: WidgetRow) { return { outer: { status: row.status } }; }");
+    const { reads } = scan(
+      "function f(row: WidgetRow) { return { outer: { status: row.status } }; }",
+    );
     expect(reads.map((r) => r.field)).toEqual(["status"]);
   });
 
@@ -323,7 +327,10 @@ describe("scanRecordReads", () => {
 describe("resolveRowShapes", () => {
   const CAT = [
     WIDGETS,
-    table([column({ name: "widget_id" }), column({ name: "note" }), column({ name: "kind" })], "gadgets"),
+    table(
+      [column({ name: "widget_id" }), column({ name: "note" }), column({ name: "kind" })],
+      "gadgets",
+    ),
   ];
 
   it("resolves a row interface to the one table containing all its columns", () => {
@@ -392,8 +399,14 @@ describe("resolveRowShapes", () => {
 }`),
       ],
       [
-        table([column({ name: "widget_id" }), column({ name: "kind" }), column({ name: "a_b" })], "one"),
-        table([column({ name: "widget_id" }), column({ name: "kind" }), column({ name: "a_b" })], "two"),
+        table(
+          [column({ name: "widget_id" }), column({ name: "kind" }), column({ name: "a_b" })],
+          "one",
+        ),
+        table(
+          [column({ name: "widget_id" }), column({ name: "kind" }), column({ name: "a_b" })],
+          "two",
+        ),
       ],
     );
     expect(shapes[0]?.table).toBeNull();
@@ -440,8 +453,20 @@ describe("auditRecordReads", () => {
     const declared = auditRecordReads({
       ...input,
       divergences: [
-        { file: SHAPE.file, field: "createdAt", column: "updated_at", kind: "qualifier_differs", note: "x".repeat(40) },
-        { file: SHAPE.file, field: "updatedAt", column: "created_at", kind: "qualifier_differs", note: "x".repeat(40) },
+        {
+          file: SHAPE.file,
+          field: "createdAt",
+          column: "updated_at",
+          kind: "qualifier_differs",
+          note: "x".repeat(40),
+        },
+        {
+          file: SHAPE.file,
+          field: "updatedAt",
+          column: "created_at",
+          kind: "qualifier_differs",
+          note: "x".repeat(40),
+        },
       ],
     });
     expect(declared.some((f) => f.kind === "reversed_pair")).toBe(true);
@@ -464,10 +489,12 @@ describe("auditRecordReads", () => {
           ],
         }),
       );
-    expect(declare("a sub-record's own field, which the column prefixes for flattening.")).toMatchObject(
-      [{ kind: "field_reads_sibling_column" }],
-    );
-    expect(declare("a sub-record's field; the `kind` column carries the record's own kind instead.")).toEqual([]);
+    expect(
+      declare("a sub-record's own field, which the column prefixes for flattening."),
+    ).toMatchObject([{ kind: "field_reads_sibling_column" }]);
+    expect(
+      declare("a sub-record's field; the `kind` column carries the record's own kind instead."),
+    ).toEqual([]);
   });
 
   it("charges a field_overloaded declaration a comment on the interface itself", () => {
@@ -519,9 +546,9 @@ describe("auditRecordReads", () => {
     expect(
       auditRecordReads(inputOf("const x = 1;", { divergences: [d] })).map((f) => f.kind),
     ).toContain("divergence_overtaken");
-    expect(
-      auditRecordReads(inputOf(text, { divergences: [d, d] })).map((f) => f.kind),
-    ).toContain("divergence_duplicate");
+    expect(auditRecordReads(inputOf(text, { divergences: [d, d] })).map((f) => f.kind)).toContain(
+      "divergence_duplicate",
+    );
   });
 
   it("says when a read's row type resolves to no shape, but only where a derivation is lost", () => {
@@ -536,9 +563,7 @@ describe("auditRecordReads", () => {
 
   it("reports an undeclared alias, because there the rule is not asking at all", () => {
     const aliased: RowShape = { ...SHAPE, foreign: ["parent_natural_id"] };
-    const findings = auditRecordReads(
-      inputOf("const x = 1;", { rowShapes: [aliased] }),
-    );
+    const findings = auditRecordReads(inputOf("const x = 1;", { rowShapes: [aliased] }));
     expect(findings).toMatchObject([{ kind: "alias_undeclared", field: "parent_natural_id" }]);
     const declared = auditRecordReads(
       inputOf("const x = 1;", {
@@ -697,7 +722,9 @@ describe("the real workspace", () => {
       const found = group.find(
         (a) => group.find((b) => b !== a && typeOf(a.column) === typeOf(b.column)) !== undefined,
       );
-      const other = group.find((b) => b !== found && typeOf(b.column) === typeOf(found?.column ?? ""));
+      const other = group.find(
+        (b) => b !== found && typeOf(b.column) === typeOf(found?.column ?? ""),
+      );
       if (found !== undefined && other !== undefined) {
         pair = [found, other];
         break;

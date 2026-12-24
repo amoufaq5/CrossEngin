@@ -6,5 +6,6 @@ export const designSummary = {
   "designSummary.readFirst": "Read first",
   "designSummary.writeAiSummaryTheseFacts": "Write an AI summary of these facts",
   "designSummary.writing": "Writing…",
-  "designSummary.writtenAiFromFactsAbove": "Written by AI from the facts above ({providerLabel}) — check it against them",
+  "designSummary.writtenAiFromFactsAbove":
+    "Written by AI from the facts above ({providerLabel}) — check it against them",
 } as const;

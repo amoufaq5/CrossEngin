@@ -3,15 +3,20 @@ export const crm = {
   "crm.addTask": "Add task",
   "crm.alreadyDone": "Already done (log it as completed)",
   "crm.amount": "Amount",
-  "crm.boardHint": "Drag a card to another column, or choose where to move it. Only the moves your role may make are offered.",
-  "crm.boardOutside": { one: "{count} record is in a state this board has no column for.", other: "{count} records are in a state this board has no column for." },
+  "crm.boardHint":
+    "Drag a card to another column, or choose where to move it. Only the moves your role may make are offered.",
+  "crm.boardOutside": {
+    one: "{count} record is in a state this board has no column for.",
+    other: "{count} records are in a state this board has no column for.",
+  },
   "crm.boardTruncated": "Showing the first {count} records; open the list to see the rest.",
   "crm.byCurrency": "Totals by currency",
   "crm.byMonth": "By month of expected close",
   "crm.byOwner": "By owner",
   "crm.cardField": "{label}:",
   "crm.convert": "Convert",
-  "crm.convertExplain": "Creates the customer account (or links an existing one), a contact and an opportunity from this lead, all at once, and marks the lead converted. Nothing is recorded if any part is refused.",
+  "crm.convertExplain":
+    "Creates the customer account (or links an existing one), a contact and an opportunity from this lead, all at once, and marks the lead converted. Nothing is recorded if any part is refused.",
   "crm.convertLead": "Convert lead",
   "crm.converted": "The lead was converted.",
   "crm.converting": "Converting…",
@@ -23,7 +28,8 @@ export const crm = {
   "crm.existingAccount": "Link to an existing customer account",
   "crm.expectedClose": "Expected close",
   "crm.forecastLink": "See the weighted forecast",
-  "crm.forecastNote": "Open opportunities weighted by their probability, or by their stage when they carry none. Amounts are summed per currency and never converted.",
+  "crm.forecastNote":
+    "Open opportunities weighted by their probability, or by their stage when they carry none. Amounts are summed per currency and never converted.",
   "crm.forecastSubtitle": "Weighted pipeline",
   "crm.fromMonth": "From month",
   "crm.kind": "Kind",
@@ -54,12 +60,16 @@ export const crm = {
   "crm.stageDefault": "{stage} {pct}%",
   "crm.stageDefaulted": {
     one: "{count} opportunity carries no probability and is weighted by its stage ({defaults}).",
-    other: "{count} opportunities carry no probability and are weighted by their stage ({defaults}).",
+    other:
+      "{count} opportunities carry no probability and are weighted by their stage ({defaults}).",
   },
   "crm.subject": "Subject",
   "crm.toMonth": "To month",
   "crm.unassigned": "Unassigned",
-  "crm.unreadableOpportunities": { one: "{count} opportunity has no readable amount or currency and is left out.", other: "{count} opportunities have no readable amount or currency and are left out." },
+  "crm.unreadableOpportunities": {
+    one: "{count} opportunity has no readable amount or currency and is left out.",
+    other: "{count} opportunities have no readable amount or currency and are left out.",
+  },
   "crm.unscheduled": "No close date",
   "crm.weighted": "Weighted",
   "crm.won": "Won",

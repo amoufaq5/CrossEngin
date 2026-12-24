@@ -21,11 +21,7 @@ import {
   type CompileCampaignEvidenceInput,
   type CompiledEvidence,
 } from "./evidence-compilation.js";
-import {
-  generateItems,
-  type GenerateItemsOptions,
-  type LiveGrant,
-} from "./item-generation.js";
+import { generateItems, type GenerateItemsOptions, type LiveGrant } from "./item-generation.js";
 import { planAutoRevocations } from "./enforcement.js";
 
 export interface AccessReviewRuntimeOptions {

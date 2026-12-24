@@ -27,12 +27,18 @@ import {
  *   redefines entities whose tables share a name with the deployment's and have a different shape.
  *   So the change moves the company's rows between the two, inside the transaction that records it.
  */
-export type Residence = { readonly kind: "shared" } | { readonly kind: "own"; readonly manifest: Manifest };
+export type Residence =
+  | { readonly kind: "shared" }
+  | { readonly kind: "own"; readonly manifest: Manifest };
 
 export interface IndustryPackStorage {
   readonly kind: "document" | "column";
   /** The company's record count in each entity, where `residence` keeps them. */
-  heldRecords(tenantId: string, residence: Residence, entities: readonly string[]): Promise<ReadonlyMap<string, number>>;
+  heldRecords(
+    tenantId: string,
+    residence: Residence,
+    entities: readonly string[],
+  ): Promise<ReadonlyMap<string, number>>;
   /**
    * What making `residence` ready needs **outside** any transaction, and creates nothing: the plan
    * (a manifest the store cannot serve is refused here, before anything is written) and the
@@ -49,7 +55,12 @@ export interface IndustryPackStorage {
    */
   provisionWithin(tx: PgConnection, tenantId: string, residence: Residence): Promise<void>;
   /** Moves the company's rows, inside `tx`; `null` where the store keeps them in one place. */
-  relocateWithin(tx: PgConnection, tenantId: string, from: Residence, to: Residence): Promise<RelocationReport | null>;
+  relocateWithin(
+    tx: PgConnection,
+    tenantId: string,
+    from: Residence,
+    to: Residence,
+  ): Promise<RelocationReport | null>;
   /**
    * Moves rows a stale gateway wrote to the shared tables after the company was given a pack — the
    * window between a commit on one replica and another replica noticing it. `null` when there was
@@ -95,9 +106,13 @@ export function sqlstateOf(err: unknown): string | null {
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
 
 /** `--store pg`: one table for every tenant and entity, so nothing ever moves. */
-export function documentIndustryPackStorage(conn: PgConnection, opts: { readonly schema?: string } = {}): IndustryPackStorage {
+export function documentIndustryPackStorage(
+  conn: PgConnection,
+  opts: { readonly schema?: string } = {},
+): IndustryPackStorage {
   const schema = opts.schema ?? "meta";
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const table = `${schema}.operate_entity_records`;
   return {
     kind: "document",
@@ -169,13 +184,21 @@ export function columnIndustryPackStorage(input: {
     },
     async relocateWithin(tx, tenantId, from, to) {
       if (from.kind === to.kind && from.kind === "shared") return null;
-      return relocateTenantRecords(tx, { tenantId, from: side(tenantId, from), to: side(tenantId, to) });
+      return relocateTenantRecords(tx, {
+        tenantId,
+        from: side(tenantId, from),
+        to: side(tenantId, to),
+      });
     },
     async sweep(tenantId, own) {
       return withTenantContext(input.conn, tenantId, async (tx) => {
         const shared = side(tenantId, { kind: "shared" });
         if (!(await tenantHoldsColumnRecords(tx, shared, tenantId))) return null;
-        return relocateTenantRecords(tx, { tenantId, from: shared, to: side(tenantId, { kind: "own", manifest: own }) });
+        return relocateTenantRecords(tx, {
+          tenantId,
+          from: shared,
+          to: side(tenantId, { kind: "own", manifest: own }),
+        });
       });
     },
   };
@@ -213,7 +236,9 @@ function unprepared(application: TenantSchemaApplication): IndustryPackStorageUn
  */
 export function requireColumnStorage(storage: IndustryPackStorage | null): IndustryPackStorage {
   if (storage === null) {
-    throw new IndustryPackStorageUnavailable("the per-tenant column store registry is not built on this deployment");
+    throw new IndustryPackStorageUnavailable(
+      "the per-tenant column store registry is not built on this deployment",
+    );
   }
   return storage;
 }

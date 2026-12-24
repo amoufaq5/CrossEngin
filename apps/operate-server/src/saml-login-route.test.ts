@@ -35,7 +35,12 @@ import {
   type SamlLoginRouteContext,
   type SamlSignInRefusal,
 } from "./saml-login-route.js";
-import type { IssuedSamlRequest, SamlProviderRecord, SamlSpKeys, SamlSubjectLinkOutcome } from "./saml-provider-store.js";
+import type {
+  IssuedSamlRequest,
+  SamlProviderRecord,
+  SamlSpKeys,
+  SamlSubjectLinkOutcome,
+} from "./saml-provider-store.js";
 
 const TENANT = "0190f000-0000-7000-8000-000000000001";
 const USER = "0190f000-0000-7000-8000-0000000000a1";
@@ -45,13 +50,27 @@ const resolved = resolveSamlServiceProvider("https://app.example.test");
 if (!resolved.ok) throw new Error("fixture");
 const SP = resolved.sp;
 
-const keys = createTestIdpKeys({ notBefore: new Date("2026-01-01T00:00:00Z"), notAfter: new Date("2030-01-01T00:00:00Z") });
-const intruder = createTestIdpKeys({ notBefore: new Date("2026-01-01T00:00:00Z"), notAfter: new Date("2030-01-01T00:00:00Z") });
+const keys = createTestIdpKeys({
+  notBefore: new Date("2026-01-01T00:00:00Z"),
+  notAfter: new Date("2030-01-01T00:00:00Z"),
+});
+const intruder = createTestIdpKeys({
+  notBefore: new Date("2026-01-01T00:00:00Z"),
+  notAfter: new Date("2030-01-01T00:00:00Z"),
+});
 
 // ADR-0581: the service provider's own credentials, sealed as the admin route seals them.
 const SECRET = new Uint8Array(randomBytes(32));
-const spSigning = generateSamlServiceProviderCredential({ commonName: "sp signing", now: NOW, modulusLength: 2048 });
-const spEncryption = generateSamlServiceProviderCredential({ commonName: "sp encryption", now: NOW, modulusLength: 2048 });
+const spSigning = generateSamlServiceProviderCredential({
+  commonName: "sp signing",
+  now: NOW,
+  modulusLength: 2048,
+});
+const spEncryption = generateSamlServiceProviderCredential({
+  commonName: "sp encryption",
+  now: NOW,
+  modulusLength: 2048,
+});
 const SP_KEYS: SamlSpKeys = {
   spSigningCertificate: spSigning.certificate,
   spSigningKeySealed: sealSpPrivateKey(SECRET, TENANT, "signing", spSigning.privateKeyPem),
@@ -117,13 +136,15 @@ function world(overrides: Partial<World> = {}): World {
 function context(w: World, clock: () => Date = () => NOW): SamlLoginRouteContext {
   return {
     sp: SP,
-    resolveTenant: async (ref) => (ref === TENANT || ref === "acme" ? { tenantId: TENANT, status: w.tenantStatus } : null),
+    resolveTenant: async (ref) =>
+      ref === TENANT || ref === "acme" ? { tenantId: TENANT, status: w.tenantStatus } : null,
     tenantBlocksAccess: (status) => status === "deleted",
     providers: {
       get: async (tenantId) => (tenantId === TENANT ? w.provider : null),
       linkedUser: async (_t, _i, nameId) => w.links.get(nameId) ?? null,
       linkSubject: async (_t, _i, nameId, userId): Promise<SamlSubjectLinkOutcome> => {
-        for (const [n, u] of w.links) if (u === userId && n !== nameId) return { kind: "user_linked_elsewhere" };
+        for (const [n, u] of w.links)
+          if (u === userId && n !== nameId) return { kind: "user_linked_elsewhere" };
         w.links.set(nameId, userId);
         return { kind: "linked", userId };
       },
@@ -147,7 +168,11 @@ function context(w: World, clock: () => Date = () => NOW): SamlLoginRouteContext
         return true;
       },
       recordSubjectSession: async (input) => {
-        w.sessions.push({ nameId: input.nameId, nameIdFormat: input.nameIdFormat, sessionIndex: input.sessionIndex });
+        w.sessions.push({
+          nameId: input.nameId,
+          nameIdFormat: input.nameIdFormat,
+          sessionIndex: input.sessionIndex,
+        });
       },
     },
     keySealing: w.keySealing,
@@ -183,7 +208,10 @@ function context(w: World, clock: () => Date = () => NOW): SamlLoginRouteContext
 }
 
 /** A world whose provider has service-provider keys and a logout URL. */
-function keyedWorld(overrides: Partial<World> = {}, provider: Partial<SamlProviderRecord> = {}): World {
+function keyedWorld(
+  overrides: Partial<World> = {},
+  provider: Partial<SamlProviderRecord> = {},
+): World {
   const w = world(overrides);
   if (w.provider === null) throw new Error("fixture");
   w.provider = { ...w.provider, spKeys: SP_KEYS, sloUrl: IDP_SLO, ...provider };
@@ -195,19 +223,26 @@ function req(method: string, url: string): RawHttpRequest {
 }
 
 const enc = (o: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(o));
-const dec = (b: Uint8Array | null): Record<string, unknown> => JSON.parse(new TextDecoder().decode(b ?? new Uint8Array())) as Record<string, unknown>;
+const dec = (b: Uint8Array | null): Record<string, unknown> =>
+  JSON.parse(new TextDecoder().decode(b ?? new Uint8Array())) as Record<string, unknown>;
 
 async function startFlow(w: World, ctx = context(w)) {
   const binding = randomBytes(32).toString("base64url");
   const handle = buildSamlLoginInterceptor(ctx);
-  const res = await handle(req("GET", `${SAML_START_PATH}?tenant=acme&binding_hash=${bindingHashOf(binding)}`), null);
+  const res = await handle(
+    req("GET", `${SAML_START_PATH}?tenant=acme&binding_hash=${bindingHashOf(binding)}`),
+    null,
+  );
   if (res === null || res.status !== 200) throw new Error(`start failed: ${String(res?.status)}`);
   const url = new URL(String(dec(res.body)["redirectUrl"]));
   const requestId = url.searchParams.get("RelayState") ?? "";
   return { binding, handle, requestId, url };
 }
 
-function signedResponse(requestId: string, overrides: Partial<Parameters<typeof buildTestResponse>[0]> = {}): string {
+function signedResponse(
+  requestId: string,
+  overrides: Partial<Parameters<typeof buildTestResponse>[0]> = {},
+): string {
   const tree = buildTestResponse({
     idpEntityId: IDP,
     spEntityId: SP.entityIdFor(TENANT),
@@ -219,7 +254,9 @@ function signedResponse(requestId: string, overrides: Partial<Parameters<typeof 
     ...overrides,
   });
   return Buffer.from(
-    serializeTestResponse(signTestElement(tree, (n) => n.name === "saml:Assertion", keys.privateKey)),
+    serializeTestResponse(
+      signTestElement(tree, (n) => n.name === "saml:Assertion", keys.privateKey),
+    ),
     "utf8",
   ).toString("base64");
 }
@@ -241,9 +278,13 @@ describe("SAML start", () => {
     expect(url.searchParams.get("x")).toBe("1");
     expect(requestId).toMatch(/^_[0-9a-f]{40}$/);
     expect(w.requests.has(requestId)).toBe(true);
-    const xml = inflateRawSync(Buffer.from(url.searchParams.get("SAMLRequest") ?? "", "base64")).toString("utf8");
+    const xml = inflateRawSync(
+      Buffer.from(url.searchParams.get("SAMLRequest") ?? "", "base64"),
+    ).toString("utf8");
     expect(xml).toContain(`ID="${requestId}"`);
-    expect(xml).toContain(`AssertionConsumerServiceURL="https://app.example.test/api/auth/saml/acs/${TENANT}"`);
+    expect(xml).toContain(
+      `AssertionConsumerServiceURL="https://app.example.test/api/auth/saml/acs/${TENANT}"`,
+    );
   });
 
   it("answers one 404 for an unknown workspace, a deleted one and one with no enabled provider", async () => {
@@ -266,7 +307,10 @@ describe("SAML start", () => {
   });
 
   it("refuses a malformed start", async () => {
-    const res = await buildSamlLoginInterceptor(context(world()))(req("GET", `${SAML_START_PATH}?tenant=acme`), null);
+    const res = await buildSamlLoginInterceptor(context(world()))(
+      req("GET", `${SAML_START_PATH}?tenant=acme`),
+      null,
+    );
     expect(res?.status).toBe(400);
   });
 });
@@ -275,11 +319,18 @@ describe("SAML ACS", () => {
   it("signs in an existing member, links the NameID, audits and stamps", async () => {
     const w = world();
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ token: "session-token", tenantId: TENANT, role: "erp_admin" });
     expect(w.links.get("nid-ada")).toBe(USER);
-    expect(w.audited).toEqual([{ userId: USER, tenantId: TENANT, roles: ["erp_admin"], idpEntityId: IDP }]);
+    expect(w.audited).toEqual([
+      { userId: USER, tenantId: TENANT, roles: ["erp_admin"], idpEntityId: IDP },
+    ]);
     expect(w.stamped).toEqual([USER]);
     expect(w.requests.get(requestId)?.consumedAt).not.toBeNull();
   });
@@ -287,7 +338,12 @@ describe("SAML ACS", () => {
   it("refuses a replay of the same response, with the request already consumed", async () => {
     const w = world();
     const { binding, handle, requestId } = await startFlow(w);
-    const body = { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding };
+    const body = {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    };
     expect((await acs(handle, body)).status).toBe(200);
     const again = await acs(handle, body);
     expect(again.status).toBe(401);
@@ -299,7 +355,12 @@ describe("SAML ACS", () => {
     const w = world();
     const { binding, handle } = await startFlow(w);
     const forged = `_${"f".repeat(40)}`;
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(forged), relayState: forged, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(forged),
+      relayState: forged,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.refusal).toBe("request_unknown");
   });
@@ -316,7 +377,9 @@ describe("SAML ACS", () => {
     });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)).toMatchObject({ refusal: "response_refused" });
-    expect(w.refusals.at(-1)?.detail).toMatch(/^(in_response_to_mismatch|subject_confirmation_invalid)/);
+    expect(w.refusals.at(-1)?.detail).toMatch(
+      /^(in_response_to_mismatch|subject_confirmation_invalid)/,
+    );
     // A refused response does not spend the request.
     expect(w.requests.get(first.requestId)?.consumedAt).toBeNull();
   });
@@ -337,8 +400,15 @@ describe("SAML ACS", () => {
   it("refuses a tampered response without consuming the request", async () => {
     const w = world();
     const { binding, handle, requestId } = await startFlow(w);
-    const xml = Buffer.from(signedResponse(requestId), "base64").toString("utf8").replace("nid-ada", "nid-boss");
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: Buffer.from(xml).toString("base64"), relayState: requestId, binding });
+    const xml = Buffer.from(signedResponse(requestId), "base64")
+      .toString("utf8")
+      .replace("nid-ada", "nid-boss");
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: Buffer.from(xml).toString("base64"),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.detail).toMatch(/^digest_mismatch/);
     expect(w.requests.get(requestId)?.consumedAt).toBeNull();
@@ -348,7 +418,12 @@ describe("SAML ACS", () => {
     const w = world();
     const { binding, handle, requestId } = await startFlow(w);
     const later = buildSamlLoginInterceptor(context(w, () => new Date(NOW.getTime() + 601_000)));
-    const res = await acs(later, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(later, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.refusal).toBe("request_expired");
     void handle;
@@ -359,27 +434,53 @@ describe("SAML ACS", () => {
     const { binding, handle, requestId } = await startFlow(w);
     if (w.provider === null) throw new Error("fixture");
     w.provider = { ...w.provider, ssoUrl: "https://other.example.test/sso" };
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(w.refusals.at(-1)?.refusal).toBe("provider_changed");
     expect(res.status).toBe(401);
   });
 
   it("provisions nobody, checks the domain and the membership, and refuses an address that moved accounts", async () => {
-    const cases: { w: World; overrides: Partial<Parameters<typeof buildTestResponse>[0]>; refusal: SamlSignInRefusal }[] = [
+    const cases: {
+      w: World;
+      overrides: Partial<Parameters<typeof buildTestResponse>[0]>;
+      refusal: SamlSignInRefusal;
+    }[] = [
       { w: world(), overrides: { email: "nobody@example.test" }, refusal: "user_unknown" },
-      { w: world(), overrides: { email: "ada@elsewhere.test" }, refusal: "email_domain_not_allowed" },
+      {
+        w: world(),
+        overrides: { email: "ada@elsewhere.test" },
+        refusal: "email_domain_not_allowed",
+      },
       { w: world(), overrides: { email: null }, refusal: "email_absent" },
       { w: world({ membership: null }), overrides: {}, refusal: "no_active_membership" },
       {
-        w: world({ users: new Map([["ada@example.test", { userId: USER, status: "suspended", sessionEpoch: 1 }]]) }),
+        w: world({
+          users: new Map([
+            ["ada@example.test", { userId: USER, status: "suspended", sessionEpoch: 1 }],
+          ]),
+        }),
         overrides: {},
         refusal: "user_not_active",
       },
-      { w: world({ links: new Map([["nid-old", USER]]) }), overrides: { nameId: "nid-new" }, refusal: "subject_conflict" },
+      {
+        w: world({ links: new Map([["nid-old", USER]]) }),
+        overrides: { nameId: "nid-new" },
+        refusal: "subject_conflict",
+      },
     ];
     for (const c of cases) {
       const { binding, handle, requestId } = await startFlow(c.w);
-      const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId, c.overrides), relayState: requestId, binding });
+      const res = await acs(handle, {
+        tenantId: TENANT,
+        samlResponse: signedResponse(requestId, c.overrides),
+        relayState: requestId,
+        binding,
+      });
       expect([c.refusal, res.status]).toEqual([c.refusal, 401]);
       expect(c.w.refusals.at(-1)?.refusal).toBe(c.refusal);
       expect(c.w.audited).toEqual([]);
@@ -399,14 +500,23 @@ describe("SAML ACS", () => {
       },
     };
     const { binding, handle, requestId } = await startFlow(w, failing);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(503);
     expect(res.body["token"]).toBeUndefined();
   });
 
   it("refuses a malformed body with 400", async () => {
     const handle = buildSamlLoginInterceptor(context(world()));
-    for (const body of [{}, { tenantId: TENANT, samlResponse: "!!", relayState: "_x", binding: "b" }, { extra: 1 }]) {
+    for (const body of [
+      {},
+      { tenantId: TENANT, samlResponse: "!!", relayState: "_x", binding: "b" },
+      { extra: 1 },
+    ]) {
       expect((await acs(handle, body)).status).toBe(400);
     }
   });
@@ -419,7 +529,12 @@ describe("SAML ACS", () => {
   it("records the NameID format and session index a sign-in asserted, for a later logout", async () => {
     const w = world();
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(200);
     expect(w.sessions).toHaveLength(1);
     expect(w.sessions[0]?.nameId).toBe("nid-ada");
@@ -427,7 +542,10 @@ describe("SAML ACS", () => {
 });
 
 /** The IdP's usual shape: sign the assertion, then encrypt it to the SP's encryption certificate. */
-function encryptedResponse(requestId: string, certificate = SP_KEYS.spEncryptionCertificate): string {
+function encryptedResponse(
+  requestId: string,
+  certificate = SP_KEYS.spEncryptionCertificate,
+): string {
   const tree = buildTestResponse({
     idpEntityId: IDP,
     spEntityId: SP.entityIdFor(TENANT),
@@ -438,41 +556,68 @@ function encryptedResponse(requestId: string, certificate = SP_KEYS.spEncryption
     now: NOW,
   });
   const signed = signTestElement(tree, (n) => n.name === "saml:Assertion", keys.privateKey);
-  return Buffer.from(serializeTestResponse(encryptTestAssertion(signed, certificate)), "utf8").toString("base64");
+  return Buffer.from(
+    serializeTestResponse(encryptTestAssertion(signed, certificate)),
+    "utf8",
+  ).toString("base64");
 }
 
 describe("SAML ACS — encrypted assertions (ADR-0581)", () => {
   it("decrypts an assertion encrypted to the tenant's key and signs the person in", async () => {
     const w = keyedWorld();
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: encryptedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: encryptedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ token: "session-token", tenantId: TENANT });
   });
 
   it("decrypts with the previous key after a rotation", async () => {
-    const fresh = generateSamlServiceProviderCredential({ commonName: "sp encryption 2", now: NOW, modulusLength: 2048 });
+    const fresh = generateSamlServiceProviderCredential({
+      commonName: "sp encryption 2",
+      now: NOW,
+      modulusLength: 2048,
+    });
     const w = keyedWorld(
       {},
       {
         spKeys: {
           ...SP_KEYS,
           spEncryptionCertificate: fresh.certificate,
-          spEncryptionKeySealed: sealSpPrivateKey(SECRET, TENANT, "encryption", fresh.privateKeyPem),
+          spEncryptionKeySealed: sealSpPrivateKey(
+            SECRET,
+            TENANT,
+            "encryption",
+            fresh.privateKeyPem,
+          ),
           spPreviousEncryptionCertificate: SP_KEYS.spEncryptionCertificate,
           spPreviousEncryptionKeySealed: SP_KEYS.spEncryptionKeySealed,
         },
       },
     );
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: encryptedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: encryptedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(200);
   });
 
   it("refuses an unencrypted assertion when the workspace requires encryption", async () => {
     const w = keyedWorld({}, { requireEncryptedAssertions: true });
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.detail).toMatch(/^assertion_not_encrypted/);
     expect(w.requests.get(requestId)?.consumedAt).toBeNull();
@@ -481,13 +626,22 @@ describe("SAML ACS — encrypted assertions (ADR-0581)", () => {
   it("refuses an encrypted assertion when the deployment holds no SAML_SSO_SECRET", async () => {
     const w = keyedWorld({ keySealing: null });
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: encryptedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: encryptedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.detail).toMatch(/^assertion_encrypted/);
   });
 
   it("refuses an assertion encrypted to someone else's key", async () => {
-    const other = generateSamlServiceProviderCredential({ commonName: "elsewhere", now: NOW, modulusLength: 2048 });
+    const other = generateSamlServiceProviderCredential({
+      commonName: "elsewhere",
+      now: NOW,
+      modulusLength: 2048,
+    });
     const w = keyedWorld();
     const { binding, handle, requestId } = await startFlow(w);
     const res = await acs(handle, {
@@ -505,7 +659,12 @@ describe("SAML ACS — encrypted assertions (ADR-0581)", () => {
     const w = keyedWorld({ keySealing: new Uint8Array(randomBytes(32)) });
     const ctx = { ...context(w), onError: (err: unknown) => errors.push(err) };
     const { binding, handle, requestId } = await startFlow(w, ctx);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: encryptedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: encryptedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(errors.some((e) => e instanceof Error && e.name === "SamlSpKeyUnopenable")).toBe(true);
   });
@@ -513,7 +672,9 @@ describe("SAML ACS — encrypted assertions (ADR-0581)", () => {
 
 const sloQueryOf = (url: string): string => url.slice(url.indexOf("?") + 1);
 
-function idpLogoutRequest(overrides: { key?: typeof keys.privateKey; nameId?: string; destination?: string } = {}): string {
+function idpLogoutRequest(
+  overrides: { key?: typeof keys.privateKey; nameId?: string; destination?: string } = {},
+): string {
   const xml = buildSamlLogoutRequestXml({
     requestId: `_${"d".repeat(40)}`,
     issueInstant: NOW,
@@ -539,12 +700,17 @@ describe("SAML single logout (ADR-0581)", () => {
 
   it("ends the person's sessions on an IdP LogoutRequest and answers a signed LogoutResponse", async () => {
     const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
-    const res = await buildSamlLoginInterceptor(context(w))(req("GET", slo(idpLogoutRequest())), null);
+    const res = await buildSamlLoginInterceptor(context(w))(
+      req("GET", slo(idpLogoutRequest())),
+      null,
+    );
     expect(res?.status).toBe(200);
     const body = dec(res?.body ?? null);
     expect(body).toMatchObject({ kind: "logout_request", sessionsEnded: true });
     expect(w.ended).toEqual([USER]);
-    expect(w.loggedOut).toEqual([{ userId: USER, tenantId: TENANT, idpEntityId: IDP, initiatedBy: "identity_provider" }]);
+    expect(w.loggedOut).toEqual([
+      { userId: USER, tenantId: TENANT, idpEntityId: IDP, initiatedBy: "identity_provider" },
+    ]);
     const redirectUrl = String(body["redirectUrl"]);
     expect(redirectUrl.startsWith(`${IDP_SLO}?`)).toBe(true);
     const read = readRedirectQuery(sloQueryOf(redirectUrl));
@@ -565,7 +731,10 @@ describe("SAML single logout (ADR-0581)", () => {
 
   it("answers Success and ends nothing for a NameID linked to nobody here", async () => {
     const w = keyedWorld();
-    const res = await buildSamlLoginInterceptor(context(w))(req("GET", slo(idpLogoutRequest({ nameId: "nid-stranger" }))), null);
+    const res = await buildSamlLoginInterceptor(context(w))(
+      req("GET", slo(idpLogoutRequest({ nameId: "nid-stranger" }))),
+      null,
+    );
     expect(res?.status).toBe(200);
     expect(dec(res?.body ?? null)).toMatchObject({ kind: "logout_request", sessionsEnded: false });
     expect(w.ended).toEqual([]);
@@ -607,7 +776,13 @@ describe("SAML single logout (ADR-0581)", () => {
       statusCode: SAML_STATUS_SUCCESS_URI,
     });
     const query = sloQueryOf(
-      buildSignedRedirectUrl({ endpoint: IDP_SLO, parameter: "SAMLResponse", xml, relayState: null, signingKey: keys.privateKey }),
+      buildSignedRedirectUrl({
+        endpoint: IDP_SLO,
+        parameter: "SAMLResponse",
+        xml,
+        relayState: null,
+        signingKey: keys.privateKey,
+      }),
     );
     const res = await buildSamlLoginInterceptor(context(w))(req("GET", slo(query)), null);
     expect(res?.status).toBe(200);
@@ -616,13 +791,19 @@ describe("SAML single logout (ADR-0581)", () => {
 
   it("answers one 404 when the workspace has no keys, no logout URL or the deployment no secret", async () => {
     for (const w of [world(), keyedWorld({}, { sloUrl: null }), keyedWorld({ keySealing: null })]) {
-      const res = await buildSamlLoginInterceptor(context(w))(req("GET", slo(idpLogoutRequest())), null);
+      const res = await buildSamlLoginInterceptor(context(w))(
+        req("GET", slo(idpLogoutRequest())),
+        null,
+      );
       expect(res?.status).toBe(404);
     }
   });
 
   it("refuses anything but GET", async () => {
-    const res = await buildSamlLoginInterceptor(context(keyedWorld()))(req("POST", `/v1/auth/saml/slo/${TENANT}`), null);
+    const res = await buildSamlLoginInterceptor(context(keyedWorld()))(
+      req("POST", `/v1/auth/saml/slo/${TENANT}`),
+      null,
+    );
     expect(res?.status).toBe(405);
   });
 });
@@ -642,7 +823,12 @@ describe("SAML security review (ADR-0589)", () => {
     for (const membership of memberships) {
       const w = world({ membership });
       const { binding, handle, requestId } = await startFlow(w);
-      const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+      const res = await acs(handle, {
+        tenantId: TENANT,
+        samlResponse: signedResponse(requestId),
+        relayState: requestId,
+        binding,
+      });
       expect(res.status).toBe(401);
       expect(res.body["token"]).toBeUndefined();
       expect(w.refusals.at(-1)?.refusal).toBe("platform_authority_not_federated");
@@ -652,7 +838,9 @@ describe("SAML security review (ADR-0589)", () => {
       expect(w.sessions).toEqual([]);
     }
     // The control: the same flow for a member with tenant roles only signs in.
-    const ordinary = world({ membership: { primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] } });
+    const ordinary = world({
+      membership: { primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] },
+    });
     const flow = await startFlow(ordinary);
     const ok = await acs(flow.handle, {
       tenantId: TENANT,
@@ -664,9 +852,17 @@ describe("SAML security review (ADR-0589)", () => {
   });
 
   it("refuses an already-linked NameID too, once the member holds a platform authority", async () => {
-    const w = world({ links: new Map([["nid-ada", USER]]), membership: { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] } });
+    const w = world({
+      links: new Map([["nid-ada", USER]]),
+      membership: { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] },
+    });
     const { binding, handle, requestId } = await startFlow(w);
-    const res = await acs(handle, { tenantId: TENANT, samlResponse: signedResponse(requestId), relayState: requestId, binding });
+    const res = await acs(handle, {
+      tenantId: TENANT,
+      samlResponse: signedResponse(requestId),
+      relayState: requestId,
+      binding,
+    });
     expect(res.status).toBe(401);
     expect(w.refusals.at(-1)?.refusal).toBe("platform_authority_not_federated");
   });
@@ -697,9 +893,18 @@ describe("SAML security review (ADR-0589)", () => {
       sessionIndex: null,
     });
     const query = sloQueryOf(
-      buildSignedRedirectUrl({ endpoint: IDP_SLO, parameter: "SAMLRequest", xml, relayState: "https://evil.example/x", signingKey: keys.privateKey }),
+      buildSignedRedirectUrl({
+        endpoint: IDP_SLO,
+        parameter: "SAMLRequest",
+        xml,
+        relayState: "https://evil.example/x",
+        signingKey: keys.privateKey,
+      }),
     );
-    const res = await buildSamlLoginInterceptor(context(w))(req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`), null);
+    const res = await buildSamlLoginInterceptor(context(w))(
+      req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`),
+      null,
+    );
     expect(res?.status).toBe(200);
     const url = new URL(String(dec(res?.body ?? null)["redirectUrl"]));
     expect(url.origin + url.pathname).toBe(IDP_SLO);
@@ -709,10 +914,16 @@ describe("SAML security review (ADR-0589)", () => {
   it("refuses a LogoutRequest carried with its signature moved to a different SigAlg or a re-ordered, re-encoded query", async () => {
     const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
     const query = idpLogoutRequest();
-    const downgraded = query.replace(/SigAlg=[^&]+/, `SigAlg=${encodeURIComponent("http://www.w3.org/2000/09/xmldsig#rsa-sha1")}`);
+    const downgraded = query.replace(
+      /SigAlg=[^&]+/,
+      `SigAlg=${encodeURIComponent("http://www.w3.org/2000/09/xmldsig#rsa-sha1")}`,
+    );
     const withoutRelay = query.replace(/&RelayState=[^&]+/, "");
     for (const q of [downgraded, withoutRelay]) {
-      const res = await buildSamlLoginInterceptor(context(w))(req("GET", `/v1/auth/saml/slo/${TENANT}?${q}`), null);
+      const res = await buildSamlLoginInterceptor(context(w))(
+        req("GET", `/v1/auth/saml/slo/${TENANT}?${q}`),
+        null,
+      );
       expect(res?.status).toBe(401);
     }
     expect(w.ended).toEqual([]);
@@ -724,7 +935,10 @@ describe("SAML security review (ADR-0589): logout bounds and sealed keys", () =>
     const w = keyedWorld({ links: new Map([["nid-ada", USER]]) });
     const query = idpLogoutRequest();
     const later = () => new Date(NOW.getTime() + 11 * 60_000);
-    const res = await buildSamlLoginInterceptor(context(w, later))(req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`), null);
+    const res = await buildSamlLoginInterceptor(context(w, later))(
+      req("GET", `/v1/auth/saml/slo/${TENANT}?${query}`),
+      null,
+    );
     expect(res?.status).toBe(401);
     expect(w.ended).toEqual([]);
     expect(w.logoutRefusals.at(-1)?.detail).toMatch(/^(message_too_old|expired):/);
@@ -732,11 +946,20 @@ describe("SAML security review (ADR-0589): logout bounds and sealed keys", () =>
 
   it("does not open a tenant's sealed key as another tenant's, nor under the other use", () => {
     const other = "0190f000-0000-7000-8000-0000000000ff";
-    expect(() => openSpPrivateKey(SECRET, other, "signing", SP_KEYS.spSigningKeySealed)).toThrow(SamlSpKeyUnopenable);
-    expect(() => openSpPrivateKey(SECRET, TENANT, "encryption", SP_KEYS.spSigningKeySealed)).toThrow(SamlSpKeyUnopenable);
+    expect(() => openSpPrivateKey(SECRET, other, "signing", SP_KEYS.spSigningKeySealed)).toThrow(
+      SamlSpKeyUnopenable,
+    );
+    expect(() =>
+      openSpPrivateKey(SECRET, TENANT, "encryption", SP_KEYS.spSigningKeySealed),
+    ).toThrow(SamlSpKeyUnopenable);
     let message = "";
     try {
-      openSpPrivateKey(new Uint8Array(randomBytes(32)), TENANT, "signing", SP_KEYS.spSigningKeySealed);
+      openSpPrivateKey(
+        new Uint8Array(randomBytes(32)),
+        TENANT,
+        "signing",
+        SP_KEYS.spSigningKeySealed,
+      );
     } catch (err) {
       message = (err as Error).message;
     }
@@ -755,7 +978,10 @@ describe("SAML metadata", () => {
     const xml = new TextDecoder().decode(ok?.body ?? new Uint8Array());
     expect(xml).toContain(`entityID="https://app.example.test/api/auth/saml/metadata/${TENANT}"`);
     expect(xml).toContain(`Location="https://app.example.test/api/auth/saml/acs/${TENANT}"`);
-    const missing = await handle(req("GET", "/v1/auth/saml/metadata/0190f000-0000-7000-8000-0000000000ff"), null);
+    const missing = await handle(
+      req("GET", "/v1/auth/saml/metadata/0190f000-0000-7000-8000-0000000000ff"),
+      null,
+    );
     expect(missing?.status).toBe(404);
   });
 
@@ -772,10 +998,14 @@ describe("SAML metadata", () => {
       req("GET", `/v1/auth/saml/metadata/${TENANT}`),
       null,
     );
-    expect(new TextDecoder().decode(unsealed?.body ?? new Uint8Array())).not.toContain("SingleLogoutService");
+    expect(new TextDecoder().decode(unsealed?.body ?? new Uint8Array())).not.toContain(
+      "SingleLogoutService",
+    );
   });
 
   it("leaves every other path to the next handler", async () => {
-    expect(await buildSamlLoginInterceptor(context(world()))(req("GET", "/v1/accounts"), null)).toBeNull();
+    expect(
+      await buildSamlLoginInterceptor(context(world()))(req("GET", "/v1/accounts"), null),
+    ).toBeNull();
   });
 });

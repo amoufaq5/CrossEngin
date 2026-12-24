@@ -182,7 +182,14 @@ describe("renewWhile", () => {
   it("returns as soon as the task settles, without waiting out the heartbeat interval", async () => {
     const never = (): Promise<void> => new Promise<void>(() => undefined);
     const renewer: ClaimRenewer = { renew: async () => true };
-    const value = await renewWhile(async () => "done", { renewer, timerId: "run_1", workerId: "w", tenantId: "t-1", intervalMs: 10_000, sleep: never });
+    const value = await renewWhile(async () => "done", {
+      renewer,
+      timerId: "run_1",
+      workerId: "w",
+      tenantId: "t-1",
+      intervalMs: 10_000,
+      sleep: never,
+    });
     expect(value).toBe("done");
   });
 });

@@ -5,7 +5,13 @@ import {
   type PaymentFileInput,
   type PayrollPaymentFile,
 } from "../contract.js";
-import { amountText, epochDay, ibanChecksumValid, parseFacts, unsafeFieldChar } from "./gulf-common.js";
+import {
+  amountText,
+  epochDay,
+  ibanChecksumValid,
+  parseFacts,
+  unsafeFieldChar,
+} from "./gulf-common.js";
 import { SaFactsSchema } from "./sa-facts.js";
 
 /**
@@ -38,11 +44,18 @@ export const SaWpsEmployerFactsSchema = z
       .regex(IBAN_SA, "must be a 24-character Saudi IBAN")
       .refine(ibanChecksumValid, "fails the IBAN check digits"),
     /** Establishment's unique file reference, `[FILE-REF]` (up to 16 characters). */
-    fileReference: z.string().regex(/^[A-Za-z0-9_-]{1,16}$/, "must be 1 to 16 letters, digits, - or _"),
+    fileReference: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{1,16}$/, "must be 1 to 16 letters, digits, - or _"),
     /** Labour office and sequence, `[MOL-ESTBID]`, e.g. `1-123456`. */
-    molEstablishmentId: z.string().regex(/^\d{1,2}-\d{1,15}$/, "must be labour office and sequence, e.g. 1-123456"),
+    molEstablishmentId: z
+      .string()
+      .regex(/^\d{1,2}-\d{1,15}$/, "must be labour office and sequence, e.g. 1-123456"),
     /** Optional debit date, `[D-DATE]`; not later than the value date (the pay date). */
-    debitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    debitDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   })
   .strict();
 
@@ -56,7 +69,10 @@ export const SaWpsBankFactsSchema = z
         "must be a valid IBAN or a 20-digit prepaid record number",
       ),
     /** SARIE ID of the employee's bank when it is not the establishment's, `[57-BANK]`. */
-    beneficiaryBankId: z.string().regex(/^[A-Z0-9]{4,11}$/, "must be a SARIE ID or SWIFT BIC").optional(),
+    beneficiaryBankId: z
+      .string()
+      .regex(/^[A-Z0-9]{4,11}$/, "must be a SARIE ID or SWIFT BIC")
+      .optional(),
     /** Housing allowance included in `allowancesMinor`, reported as `[MOL-HAL]`. */
     housingAllowanceMinor: z.number().int().safe().nonnegative(),
     /** `[70-DET]`, e.g. `Salary`. */
@@ -70,7 +86,10 @@ function ymd(iso: string): string {
 
 export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
   if (input.currency !== "SAR") {
-    throw new PayrollRefusal("currency_mismatch", `the Saudi WPS file is in SAR only, not ${input.currency}`);
+    throw new PayrollRefusal(
+      "currency_mismatch",
+      `the Saudi WPS file is in SAR only, not ${input.currency}`,
+    );
   }
   const employerParse = SaWpsEmployerFactsSchema.safeParse(input.employerFacts);
   if (!employerParse.success) {
@@ -92,9 +111,15 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
     throw new PayrollRefusal("payment_facts_invalid", "createdAt must be an ISO date-time");
   }
   if (input.period.payDate < sent) {
-    throw new PayrollRefusal("payment_facts_invalid", "the value date (payDate) must not be earlier than the sending date");
+    throw new PayrollRefusal(
+      "payment_facts_invalid",
+      "the value date (payDate) must not be earlier than the sending date",
+    );
   }
-  if (employer.debitDate !== undefined && (employer.debitDate > input.period.payDate || employer.debitDate < sent)) {
+  if (
+    employer.debitDate !== undefined &&
+    (employer.debitDate > input.period.payDate || employer.debitDate < sent)
+  ) {
     throw new PayrollRefusal(
       "payment_facts_invalid",
       "debitDate must be on or after the sending date and not later than the value date (payDate)",
@@ -116,11 +141,15 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
     try {
       facts = parseFacts(SaFactsSchema, entry.employee.jurisdictionFacts, "SA");
     } catch (e) {
-      if (e instanceof PayrollRefusal) throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
+      if (e instanceof PayrollRefusal)
+        throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
       throw e;
     }
     if (seenIds.has(facts.iqamaOrNationalId)) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: the same worker ID appears twice in one file`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: the same worker ID appears twice in one file`,
+      );
     }
     seenIds.add(facts.iqamaOrNationalId);
     const saudi = entry.employee.nationality === "SA";
@@ -145,11 +174,17 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
       ["deductionsMinor", entry.deductionsMinor],
     ] as const) {
       if (!Number.isSafeInteger(v) || v < 0) {
-        throw new PayrollRefusal("payment_facts_invalid", `${at}: ${name} must be a non-negative whole number of halalas`);
+        throw new PayrollRefusal(
+          "payment_facts_invalid",
+          `${at}: ${name} must be a non-negative whole number of halalas`,
+        );
       }
     }
     if (bank.housingAllowanceMinor > entry.allowancesMinor) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: housingAllowanceMinor exceeds allowancesMinor`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: housingAllowanceMinor exceeds allowancesMinor`,
+      );
     }
     if (entry.basicMinor + entry.allowancesMinor - entry.deductionsMinor !== entry.netMinor) {
       throw new PayrollRefusal(
@@ -159,11 +194,17 @@ export function saWpsFile(input: PaymentFileInput): PayrollPaymentFile {
     }
     const name = entry.displayName.trim();
     if (name.length === 0 || name.length > 140 || unsafeFieldChar(name, "\t")) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: displayName must be 1 to 140 characters with no tab or line break`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: displayName must be 1 to 140 characters with no tab or line break`,
+      );
     }
     const description = bank.paymentDescription ?? "Salary";
     if (unsafeFieldChar(description, "\t")) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: paymentDescription must not contain a tab or line break`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: paymentDescription must not contain a tab or line break`,
+      );
     }
     nets.push(entry.netMinor);
     rows.push(

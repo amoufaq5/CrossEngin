@@ -4,10 +4,7 @@ import type { ReportSurface } from "@crossengin/operate-runtime";
 import { documentUniqueIndexName } from "@crossengin/operate-runtime-pg";
 import { describe, expect, it } from "vitest";
 
-import {
-  CURSOR_DISCLOSURE_MAY_SERVE,
-  type CursorDisclosureDecision,
-} from "./cursor-encryption.js";
+import { CURSOR_DISCLOSURE_MAY_SERVE, type CursorDisclosureDecision } from "./cursor-encryption.js";
 import type { SensitiveFieldFinding, SensitiveFieldSurvey } from "./sensitive-field-policy.js";
 import { reportDesignJobs, type DesignJobReport } from "./tenant-jobs.js";
 import {
@@ -39,12 +36,23 @@ function finding(over: Partial<SensitiveFieldFinding> = {}): SensitiveFieldFindi
 }
 
 function survey(over: Partial<SensitiveFieldSurvey> = {}): SensitiveFieldSurvey {
-  return { totalSensitive: 1, classifiedWriteMask: true, findings: [finding()], uncreatable: [], ...over };
+  return {
+    totalSensitive: 1,
+    classifiedWriteMask: true,
+    findings: [finding()],
+    uncreatable: [],
+    ...over,
+  };
 }
 
 function cursor(verdict: CursorDisclosureDecision["verdict"]): CursorDisclosureDecision {
   // `mayServe` read from the real map rather than hardcoded `true`, so a flip is visible here.
-  return { verdict, detail: `detail for ${verdict}`, fields: [], mayServe: CURSOR_DISCLOSURE_MAY_SERVE[verdict] };
+  return {
+    verdict,
+    detail: `detail for ${verdict}`,
+    fields: [],
+    mayServe: CURSOR_DISCLOSURE_MAY_SERVE[verdict],
+  };
 }
 
 const VENDOR = { name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] };
@@ -106,7 +114,11 @@ function reportOf(
   c: Partial<TenantSurveyContext> = {},
 ): TenantManifestSurveyReport {
   const parent = c.deploymentManifest ?? deployment();
-  return surveyTenantManifest(manifest, base(b), ctx({ designJobs: noHandlerJobs(manifest, parent), ...c }));
+  return surveyTenantManifest(
+    manifest,
+    base(b),
+    ctx({ designJobs: noHandlerJobs(manifest, parent), ...c }),
+  );
 }
 
 const PHI_ENTITY = {
@@ -170,26 +182,40 @@ describe("tenantSurveyHasFinding", () => {
       survey({ findings: [finding({ readableBy: ["clinician"], writableBy: ["front_desk"] })] }),
       survey({ uncreatable: [finding({ required: true, writableBy: [] })] }),
     ]) {
-      expect(tenantSurveyFindings(reportOf(tenant(), { sensitive: s }))).toEqual(["sensitive_fields"]);
+      expect(tenantSurveyFindings(reportOf(tenant(), { sensitive: s }))).toEqual([
+        "sensitive_fields",
+      ]);
     }
     const reader = survey({ findings: [finding({ readableBy: ["clinician", "auditor"] })] });
     expect(tenantSurveyHasFinding(reportOf(tenant(), { sensitive: reader }))).toBe(false);
   });
 
   it("is a finding for a plaintext-disclosing cursor and for no other cursor verdict", () => {
-    expect(tenantSurveyFindings(reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") }))).toEqual([
-      "cursor_disclosure",
-    ]);
+    expect(
+      tenantSurveyFindings(
+        reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") }),
+      ),
+    ).toEqual(["cursor_disclosure"]);
     for (const v of ["sealed", "plaintext_accepted", "no_sortable_classified_field"] as const) {
-      expect(tenantSurveyHasFinding(reportOf(tenant(), { cursorDisclosure: cursor(v) })), v).toBe(false);
+      expect(tenantSurveyHasFinding(reportOf(tenant(), { cursorDisclosure: cursor(v) })), v).toBe(
+        false,
+      );
     }
   });
 
   it("reports a retained or a fallback serving and is silent for the two coherent ones", () => {
     const answers = Object.fromEntries(
-      TENANT_SERVED_FROM.map((s) => [s, tenantSurveyFindings(reportOf(tenant(), {}, { servedFrom: s })).includes("served_from")]),
+      TENANT_SERVED_FROM.map((s) => [
+        s,
+        tenantSurveyFindings(reportOf(tenant(), {}, { servedFrom: s })).includes("served_from"),
+      ]),
     );
-    expect(answers).toEqual({ own_schema: false, own_schema_retained: true, fallback: true, shared: false });
+    expect(answers).toEqual({
+      own_schema: false,
+      own_schema_retained: true,
+      fallback: true,
+      shared: false,
+    });
   });
 
   it("reports a declared list surface the tenant's store refuses", () => {
@@ -212,9 +238,13 @@ describe("tenantSurveyHasFinding", () => {
   it("reports a declared unique the tenant's store does not enforce", () => {
     // `--store memory` enforces none: a shared in-memory store is the cheapest member to construct.
     const m = tenant({
-      entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }],
+      entities: [
+        { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
+      ],
     });
-    expect(tenantSurveyFindings(reportOf(m, {}, { storeKind: "memory" }))).toContain("unique_enforcement");
+    expect(tenantSurveyFindings(reportOf(m, {}, { storeKind: "memory" }))).toContain(
+      "unique_enforcement",
+    );
   });
 
   it("is silent for a tenant-only unique field, which the document store now holds by lock-and-check", () => {
@@ -224,7 +254,10 @@ describe("tenantSurveyHasFinding", () => {
     const m = tenant({
       entities: [
         { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
-        { name: "Bill", fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }] },
+        {
+          name: "Bill",
+          fields: [{ name: "vendor_id", type: { kind: "reference", target: "Vendor" } }],
+        },
       ],
     });
     const r = reportOf(m);
@@ -232,7 +265,14 @@ describe("tenantSurveyHasFinding", () => {
     expect(r.documentStoreGap).toEqual({ uniqueByLock: ["Vendor.name"], overEnforced: [] });
     expect(tenantSurveyFindings(r)).not.toContain("document_store_gap");
     // A declaration an index on the shared table covers is the database's, not the lock's.
-    const live = [{ name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] }];
+    const live = [
+      {
+        name: documentUniqueIndexName("Vendor", "name", []),
+        entity: "Vendor",
+        field: "name",
+        scope: [],
+      },
+    ];
     expect(reportOf(m, {}, { documentUniqueIndexes: live }).documentStoreGap).toEqual({
       uniqueByLock: [],
       overEnforced: [],
@@ -240,12 +280,23 @@ describe("tenantSurveyHasFinding", () => {
   });
 
   it("reports a shared index that refuses this tenant a duplicate its own manifest permits", () => {
-    const plain = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }] });
-    const live = [{ name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] }];
+    const plain = tenant({
+      entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }],
+    });
+    const live = [
+      {
+        name: documentUniqueIndexName("Vendor", "name", []),
+        entity: "Vendor",
+        field: "name",
+        scope: [],
+      },
+    ];
     const r = reportOf(plain, {}, { documentUniqueIndexes: live });
     expect(r.documentStoreGap).toEqual({ uniqueByLock: [], overEnforced: ["Vendor.name"] });
     expect(tenantSurveyFindings(r)).toEqual(["document_store_gap"]);
-    expect(formatTenantManifestSurvey(TENANT, r).lines.join("\n")).toContain("answered 409 for a value its own manifest permits");
+    expect(formatTenantManifestSurvey(TENANT, r).lines.join("\n")).toContain(
+      "answered 409 for a value its own manifest permits",
+    );
     // Another scope is another constraint, and over-enforces too.
     const scoped = tenant({
       entities: [
@@ -258,16 +309,25 @@ describe("tenantSurveyHasFinding", () => {
         },
       ],
     });
-    expect(reportOf(scoped, {}, { documentUniqueIndexes: live }).documentStoreGap?.overEnforced).toEqual(["Vendor.name"]);
+    expect(
+      reportOf(scoped, {}, { documentUniqueIndexes: live }).documentStoreGap?.overEnforced,
+    ).toEqual(["Vendor.name"]);
     // An entity or a field the tenant does not carry holds no value the index could refuse.
-    expect(reportOf(tenant({ entities: [] }), {}, { documentUniqueIndexes: live }).documentStoreGap?.overEnforced).toEqual(
-      [],
-    );
+    expect(
+      reportOf(tenant({ entities: [] }), {}, { documentUniqueIndexes: live }).documentStoreGap
+        ?.overEnforced,
+    ).toEqual([]);
   });
 
   it("asks nothing of the document store for a tenant served from its own schema", () => {
-    const m = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] });
-    expect(reportOf(m, {}, { storeKind: "pg-columns", servedFrom: "own_schema" }).documentStoreGap).toBeNull();
+    const m = tenant({
+      entities: [
+        { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
+      ],
+    });
+    expect(
+      reportOf(m, {}, { storeKind: "pg-columns", servedFrom: "own_schema" }).documentStoreGap,
+    ).toBeNull();
   });
 
   it("reports a declared member in a section no request path reads", () => {
@@ -296,9 +356,11 @@ describe("tenantSurveyHasFinding", () => {
     // contributes is this line's.
     const surface = REPORT_SURFACE;
     const granted = deployment({ permissions: { Vendor: { list: { roles: ["clerk"] } } } });
-    expect(tenantSurveyFindings(reportOf(tenant(), { reportSurfaces: [surface] }, { deploymentManifest: granted }))).toEqual([
-      "report_surfaces",
-    ]);
+    expect(
+      tenantSurveyFindings(
+        reportOf(tenant(), { reportSurfaces: [surface] }, { deploymentManifest: granted }),
+      ),
+    ).toEqual(["report_surfaces"]);
     // The same gap inherited from the deployment is not repeated per tenant.
     expect(tenantSurveyHasFinding(reportOf(tenant(), { reportSurfaces: [surface] }))).toBe(false);
   });
@@ -307,7 +369,9 @@ describe("tenantSurveyHasFinding", () => {
     // ADR-0397's scale rule read against inheritance: a tenant extending the deployment carries
     // every boot finding, and the boot line already said those.
     const carrying = tenant({
-      entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }],
+      entities: [
+        { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
+      ],
       theme: { brandColor: "#123456" },
       views: {
         "vendor.list": {
@@ -319,7 +383,11 @@ describe("tenantSurveyHasFinding", () => {
         },
       },
     });
-    expect(tenantSurveyFindings(reportOf(carrying, {}, { storeKind: "memory", deploymentManifest: carrying }))).toEqual([]);
+    expect(
+      tenantSurveyFindings(
+        reportOf(carrying, {}, { storeKind: "memory", deploymentManifest: carrying }),
+      ),
+    ).toEqual([]);
     // And the control: the same manifest against a plain deployment contributes all three.
     expect(tenantSurveyFindings(reportOf(carrying, {}, { storeKind: "memory" }))).toEqual([
       "unique_enforcement",
@@ -334,16 +402,23 @@ describe("tenantSurveyHasFinding", () => {
     // The same set as the deployment's is not a finding: the boot line already said it.
     expect(tenantSurveyHasFinding(reportOf(m, {}, { deploymentManifest: m }))).toBe(false);
     // A transition outside the class is not either.
-    expect(tenantSurveyHasFinding(reportOf(tenant({ workflows: lifecycle("finish") })))).toBe(false);
+    expect(tenantSurveyHasFinding(reportOf(tenant({ workflows: lifecycle("finish") })))).toBe(
+      false,
+    );
   });
 
   it("reports a job the tenant invents, and is silent for one it reschedules that this binary serves (ADR-0548)", () => {
     const m = tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } });
     const r = reportOf(m);
-    expect(r.jobs.withheld.map((w) => [w.jobId, w.reason])).toEqual([[SCHEDULED_JOB.id, "unknown_job"]]);
+    expect(r.jobs.withheld.map((w) => [w.jobId, w.reason])).toEqual([
+      [SCHEDULED_JOB.id, "unknown_job"],
+    ]);
     expect(tenantSurveyFindings(r)).toEqual(["jobs"]);
     // The deployment serves the job at 07:00; the tenant runs it at 06:00 on its own schedule.
-    const registered = { ...SCHEDULED_JOB, trigger: { kind: "scheduled", cron: "0 7 * * *", timezone: "UTC" } } as JobDeclaration;
+    const registered = {
+      ...SCHEDULED_JOB,
+      trigger: { kind: "scheduled", cron: "0 7 * * *", timezone: "UTC" },
+    } as JobDeclaration;
     const theirs = deployment({ jobs: { [SCHEDULED_JOB.id]: registered } });
     const served = reportDesignJobs({
       manifest: m,
@@ -355,8 +430,13 @@ describe("tenantSurveyHasFinding", () => {
       knownJobIds: new Set([SCHEDULED_JOB.id]),
       declinedFor: () => null,
     });
-    expect(served).toEqual({ runs: [{ jobId: SCHEDULED_JOB.id, adapted: ["trigger.cron"] }], withheld: [] });
-    expect(tenantSurveyFindings(reportOf(m, {}, { deploymentManifest: theirs, designJobs: served }))).toEqual([]);
+    expect(served).toEqual({
+      runs: [{ jobId: SCHEDULED_JOB.id, adapted: ["trigger.cron"] }],
+      withheld: [],
+    });
+    expect(
+      tenantSurveyFindings(reportOf(m, {}, { deploymentManifest: theirs, designJobs: served })),
+    ).toEqual([]);
     // Declared identically is not the tenant's contribution at all.
     expect(reportOf(m, {}, { deploymentManifest: m }).jobs).toEqual({ runs: [], withheld: [] });
   });
@@ -365,13 +445,23 @@ describe("tenantSurveyHasFinding", () => {
     const m = tenant({ entities: [VENDOR, PHI_ENTITY] });
     expect(reportOf(m).atRest.verdict).toBe("refused_plaintext_store");
     expect(tenantSurveyFindings(reportOf(m))).toContain("at_rest");
-    expect(tenantSurveyFindings(reportOf(m, {}, { servedFrom: "own_schema" }))).not.toContain("at_rest");
+    expect(tenantSurveyFindings(reportOf(m, {}, { servedFrom: "own_schema" }))).not.toContain(
+      "at_rest",
+    );
     expect(
-      tenantSurveyFindings(reportOf(m, {}, { servedFrom: "own_schema", phi: { keyConfigured: false, allowPlaintextPhi: false } })),
+      tenantSurveyFindings(
+        reportOf(
+          m,
+          {},
+          { servedFrom: "own_schema", phi: { keyConfigured: false, allowPlaintextPhi: false } },
+        ),
+      ),
     ).toContain("at_rest");
     // Acknowledged deployment-wide, so not repeated per tenant.
     expect(
-      tenantSurveyFindings(reportOf(m, {}, { phi: { keyConfigured: false, allowPlaintextPhi: true } })),
+      tenantSurveyFindings(
+        reportOf(m, {}, { phi: { keyConfigured: false, allowPlaintextPhi: true } }),
+      ),
     ).not.toContain("at_rest");
   });
 
@@ -399,15 +489,30 @@ describe("tenantSurveyHasFinding", () => {
         { servedFrom: "own_schema" },
       ),
       reportOf(
-        tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] }),
+        tenant({
+          entities: [
+            { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
+          ],
+        }),
         {},
         { storeKind: "memory" },
       ),
-      reportOf(tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }] }), {}, {
-        documentUniqueIndexes: [
-          { name: documentUniqueIndexName("Vendor", "name", []), entity: "Vendor", field: "name", scope: [] },
-        ],
-      }),
+      reportOf(
+        tenant({
+          entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" } }] }],
+        }),
+        {},
+        {
+          documentUniqueIndexes: [
+            {
+              name: documentUniqueIndexName("Vendor", "name", []),
+              entity: "Vendor",
+              field: "name",
+              scope: [],
+            },
+          ],
+        },
+      ),
       reportOf(tenant({ theme: { brandColor: "#123456" } })),
       reportOf(
         tenant({
@@ -425,7 +530,11 @@ describe("tenantSurveyHasFinding", () => {
       reportOf(
         tenant(),
         { reportSurfaces: [REPORT_SURFACE] },
-        { deploymentManifest: deployment({ permissions: { Vendor: { list: { roles: ["clerk"] } } } }) },
+        {
+          deploymentManifest: deployment({
+            permissions: { Vendor: { list: { roles: ["clerk"] } } },
+          }),
+        },
       ),
       reportOf(tenant({ workflows: lifecycle("approve") })),
       reportOf(tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } })),
@@ -452,36 +561,50 @@ describe("formatTenantManifestSurvey", () => {
       workflows: lifecycle("approve"),
       jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB },
     });
-    const r = reportOf(m, {
-      sensitive: survey({ findings: [finding({ readableBy: [] }), finding({ field: "dob", writableBy: [] })] }),
-      cursorDisclosure: cursor("plaintext_disclosing"),
-    }, { servedFrom: "fallback" });
+    const r = reportOf(
+      m,
+      {
+        sensitive: survey({
+          findings: [finding({ readableBy: [] }), finding({ field: "dob", writableBy: [] })],
+        }),
+        cursorDisclosure: cursor("plaintext_disclosing"),
+      },
+      { servedFrom: "fallback" },
+    );
     const reading = formatTenantManifestSurvey(TENANT, r);
     expect(reading.level).toBe("warn");
     expect(reading.lines.length).toBeGreaterThan(6);
-    for (const line of reading.lines) expect(line.startsWith(`[tenant-manifest] tenant ${TENANT}: `)).toBe(true);
+    for (const line of reading.lines)
+      expect(line.startsWith(`[tenant-manifest] tenant ${TENANT}: `)).toBe(true);
   });
 
   it("borrows the boot formatters rather than restating their sentences", () => {
-    const text = (r: TenantManifestSurveyReport): string => formatTenantManifestSurvey(TENANT, r).lines.join("\n");
-    expect(text(reportOf(tenant(), { sensitive: survey({ findings: [finding({ readableBy: [] })] }) }))).toContain("[fields]");
-    expect(text(reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") }))).toContain(
-      "cursor disclosure: plaintext_disclosing",
-    );
+    const text = (r: TenantManifestSurveyReport): string =>
+      formatTenantManifestSurvey(TENANT, r).lines.join("\n");
+    expect(
+      text(reportOf(tenant(), { sensitive: survey({ findings: [finding({ readableBy: [] })] }) })),
+    ).toContain("[fields]");
+    expect(
+      text(reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") })),
+    ).toContain("cursor disclosure: plaintext_disclosing");
     expect(text(reportOf(tenant({ theme: { brandColor: "#123456" } })))).toContain("[manifest]");
     expect(text(reportOf(tenant({ workflows: lifecycle("approve") })))).toContain("Vendor.approve");
   });
 
   it("names the DEPLOYMENT's secret as the cursor remedy", () => {
-    const text = formatTenantManifestSurvey(TENANT, reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") }))
-      .lines.join("\n");
+    const text = formatTenantManifestSurvey(
+      TENANT,
+      reportOf(tenant(), { cursorDisclosure: cursor("plaintext_disclosing") }),
+    ).lines.join("\n");
     expect(text).toContain("CURSOR_ENCRYPTION_SECRET");
     expect(text).toMatch(/DEPLOYMENT/);
   });
 
   it("says a job the tenant invented will not run, and why", () => {
-    const text = formatTenantManifestSurvey(TENANT, reportOf(tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } })))
-      .lines.join("\n");
+    const text = formatTenantManifestSurvey(
+      TENANT,
+      reportOf(tenant({ jobs: { [SCHEDULED_JOB.id]: SCHEDULED_JOB } })),
+    ).lines.join("\n");
     expect(text).toContain(`[jobs] ${SCHEDULED_JOB.id} will not run (unknown_job)`);
     expect(text).toContain("names its work by id alone");
     // The sentence the deployment-only producers made false (ADR-0541) is gone.
@@ -493,13 +616,20 @@ describe("formatTenantManifestSurvey", () => {
     const shared = formatTenantManifestSurvey(TENANT, reportOf(m)).lines.join("\n");
     expect(shared).toContain("stored in the CLEAR");
     expect(shared).toContain("Patient.mrn");
-    const fallback = formatTenantManifestSurvey(TENANT, reportOf(m, {}, { servedFrom: "fallback" })).lines.join("\n");
+    const fallback = formatTenantManifestSurvey(
+      TENANT,
+      reportOf(m, {}, { servedFrom: "fallback" }),
+    ).lines.join("\n");
     expect(fallback).toContain("JSONB fallback");
     expect(fallback).not.toContain("stored in the CLEAR");
   });
 
   it("says nothing of a tenant-only unique field, which the document store holds by lock-and-check", () => {
-    const m = tenant({ entities: [{ name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] }] });
+    const m = tenant({
+      entities: [
+        { name: "Vendor", fields: [{ name: "name", type: { kind: "text" }, unique: true }] },
+      ],
+    });
     const reading = formatTenantManifestSurvey(TENANT, reportOf(m));
     expect(reading.lines.join("\n")).not.toContain("Vendor.name");
   });

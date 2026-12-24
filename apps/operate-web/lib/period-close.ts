@@ -86,7 +86,11 @@ function str(v: unknown): string | null {
  * revaluation entry as all zeros. An entry written before lines carried a functional amount has
  * only the transaction one, which for a functional-currency posting is the same figure.
  */
-function functionalSide(l: Record<string, unknown>, functionalField: string, field: string): string {
+function functionalSide(
+  l: Record<string, unknown>,
+  functionalField: string,
+  field: string,
+): string {
   return unitsText(moneyUnits(l[functionalField]) ?? moneyUnits(l[field]) ?? 0n);
 }
 
@@ -110,7 +114,11 @@ export function summarizeLines(
 ): { totalDebit: string; totalCredit: string; balanced: boolean | null } {
   const debit = sumMoney(lines.map((l) => l.debit));
   const credit = sumMoney(lines.map((l) => l.credit));
-  return { totalDebit: unitsText(debit), totalCredit: unitsText(credit), balanced: complete ? debit === credit : null };
+  return {
+    totalDebit: unitsText(debit),
+    totalCredit: unitsText(credit),
+    balanced: complete ? debit === credit : null,
+  };
 }
 
 /**
@@ -218,7 +226,10 @@ export async function fetchRevaluationEntry(periodId: string): Promise<Revaluati
     REVALUATION_LINE_PAGE_SIZE,
   );
   const own = entries.rows
-    .filter((e) => str(e["source"]) === "fx_revaluation" && String(e["fiscal_period_id"] ?? "") === periodId)
+    .filter(
+      (e) =>
+        str(e["source"]) === "fx_revaluation" && String(e["fiscal_period_id"] ?? "") === periodId,
+    )
     .map((e) => ({ rec: e, match: OWN_REVALUATION_NUMBER.exec(str(e["entry_number"]) ?? "") }))
     .filter((e): e is { rec: Record<string, unknown>; match: RegExpExecArray } => e.match !== null)
     .map((e) => ({ rec: e.rec, ordinal: e.match[1] === "" ? 1 : Number(e.match[1]) }))
@@ -242,7 +253,10 @@ export async function fetchRevaluationEntry(periodId: string): Promise<Revaluati
     ),
     // Names are best-effort — an unnamed line shows its account id — but they are read in full: the
     // `?limit=500` this replaces named the first 500 accounts and showed ids for every line past them.
-    drainRecords(ACCOUNT_SLUG, new URLSearchParams(), ACCOUNT_MAX, PAGE_SIZE).catch(() => ({ rows: [], complete: false })),
+    drainRecords(ACCOUNT_SLUG, new URLSearchParams(), ACCOUNT_MAX, PAGE_SIZE).catch(() => ({
+      rows: [],
+      complete: false,
+    })),
   ]);
   const accountNames = new Map<string, string>();
   for (const a of accountsRes.rows) {
@@ -274,7 +288,9 @@ export async function fetchRevaluationEntry(periodId: string): Promise<Revaluati
   const { totalDebit, totalCredit, balanced } = summarizeLines(lines, lineRead.complete);
   return {
     id: entryId,
-    entryNumber: own.map((e) => str(e.rec["entry_number"]) ?? String(e.rec["id"] ?? "")).join(" + "),
+    entryNumber: own
+      .map((e) => str(e.rec["entry_number"]) ?? String(e.rec["id"] ?? ""))
+      .join(" + "),
     entryDate: str(entryRec["entry_date"]),
     memo: str(entryRec["memo"]),
     lines,

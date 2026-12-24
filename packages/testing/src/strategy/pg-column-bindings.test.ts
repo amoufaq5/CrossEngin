@@ -100,12 +100,7 @@ describe("the vocabulary", () => {
   });
 
   it("has an outcome for each thing a bound field's type can say", () => {
-    expect(BOUND_DOMAIN_OUTCOMES).toEqual([
-      "named",
-      "inline_union",
-      "unconstrained",
-      "unresolved",
-    ]);
+    expect(BOUND_DOMAIN_OUTCOMES).toEqual(["named", "inline_union", "unconstrained", "unresolved"]);
   });
 
   it("refuses a binding record whose kind and fields disagree", () => {
@@ -472,22 +467,46 @@ describe("pickByOrigin", () => {
     // `incident-response`'s SEVERITIES is sev1..sev5 and `observability`'s is P0..P3, and a
     // bare-name map holds whichever was scanned last.
     expect(
-      pickByOrigin(candidates, ["SEVERITIES"], "packages/store/src/s.ts", "@crossengin/store", imports),
+      pickByOrigin(
+        candidates,
+        ["SEVERITIES"],
+        "packages/store/src/s.ts",
+        "@crossengin/store",
+        imports,
+      ),
     ).toBe(candidates[0]);
   });
 
   it("prefers the same file, then the same package", () => {
     expect(
-      pickByOrigin(candidates, ["SEVERITIES"], "packages/observability/src/b.ts", "@crossengin/x", imports),
+      pickByOrigin(
+        candidates,
+        ["SEVERITIES"],
+        "packages/observability/src/b.ts",
+        "@crossengin/x",
+        imports,
+      ),
     ).toBe(candidates[1]);
     expect(
-      pickByOrigin(candidates, ["SEVERITIES"], "packages/other/src/c.ts", "@crossengin/observability", imports),
+      pickByOrigin(
+        candidates,
+        ["SEVERITIES"],
+        "packages/other/src/c.ts",
+        "@crossengin/observability",
+        imports,
+      ),
     ).toBe(candidates[1]);
   });
 
   it("answers null rather than guessing between two it cannot separate", () => {
     expect(
-      pickByOrigin(candidates, ["SEVERITIES"], "packages/other/src/c.ts", "@crossengin/other", imports),
+      pickByOrigin(
+        candidates,
+        ["SEVERITIES"],
+        "packages/other/src/c.ts",
+        "@crossengin/other",
+        imports,
+      ),
     ).toBeNull();
     expect(pickByOrigin(undefined, ["X"], "f", "p", imports)).toBeNull();
     expect(pickByOrigin([], ["X"], "f", "p", imports)).toBeNull();
@@ -495,7 +514,13 @@ describe("pickByOrigin", () => {
 
   it("takes a single candidate wherever it lives", () => {
     expect(
-      pickByOrigin([candidates[0]!], ["SEVERITIES"], "packages/other/src/c.ts", "@crossengin/o", imports),
+      pickByOrigin(
+        [candidates[0]!],
+        ["SEVERITIES"],
+        "packages/other/src/c.ts",
+        "@crossengin/o",
+        imports,
+      ),
     ).toBe(candidates[0]);
   });
 });
@@ -575,7 +600,13 @@ describe("resolveBoundDomain", () => {
   const domains = collectWorkspaceDomains(sources).domains;
   const lookup = lookupOf(domains, sources);
   const at = (type: string, field: string) =>
-    resolveBoundDomain(type, field, lookup, "packages/widgets/src/widgets.ts", "@crossengin/widgets");
+    resolveBoundDomain(
+      type,
+      field,
+      lookup,
+      "packages/widgets/src/widgets.ts",
+      "@crossengin/widgets",
+    );
 
   it("answers a schema field typed by a named enum schema with the constant behind it", () => {
     expect(at("Widget", "status")).toMatchObject({
@@ -767,7 +798,9 @@ describe("auditColumnBindings", () => {
     `;
     const extraction = extractColumnBindings("packages/widgets/src/store.ts", literalStore);
     expect(
-      auditColumnBindings(inputOf({ bindings: extraction.bindings, unresolved: extraction.unresolved })),
+      auditColumnBindings(
+        inputOf({ bindings: extraction.bindings, unresolved: extraction.unresolved }),
+      ),
     ).toMatchObject([{ kind: "literal_refused_by_check", column: "status" }]);
   });
 
@@ -890,10 +923,20 @@ describe("auditColumnBindings", () => {
 describe("the declaration shapes", () => {
   it("requires a gap to name a reason long enough to be one", () => {
     expect(() =>
-      BindingGapSchema.parse({ file: "a.ts", table: "widgets", kind: "values_clause_unresolved", note: "short" }),
+      BindingGapSchema.parse({
+        file: "a.ts",
+        table: "widgets",
+        kind: "values_clause_unresolved",
+        note: "short",
+      }),
     ).toThrow();
     expect(() =>
-      BindingGapSchema.parse({ file: "a.ts", table: "widgets", kind: "nope", note: "x".repeat(40) }),
+      BindingGapSchema.parse({
+        file: "a.ts",
+        table: "widgets",
+        kind: "nope",
+        note: "x".repeat(40),
+      }),
     ).toThrow();
   });
 

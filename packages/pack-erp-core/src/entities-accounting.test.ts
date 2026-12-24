@@ -66,13 +66,20 @@ describe("accounting-depth entities", () => {
       (Array.isArray(t.from) ? t.from : [t.from]).includes("locked"),
     );
     expect(leavesLocked).toEqual([]);
-    expect(FISCAL_PERIOD_LIFECYCLE.states.find((s) => s.name === "locked")?.category).toBe("terminal");
-    expect(ERP_EXT_PERMISSIONS["FiscalPeriod"]?.transitions?.["reopen"]?.roles).toEqual(["erp_admin", "controller"]);
+    expect(FISCAL_PERIOD_LIFECYCLE.states.find((s) => s.name === "locked")?.category).toBe(
+      "terminal",
+    );
+    expect(ERP_EXT_PERMISSIONS["FiscalPeriod"]?.transitions?.["reopen"]?.roles).toEqual([
+      "erp_admin",
+      "controller",
+    ]);
   });
 
   it("TaxRule carries effective dating + rate categories + reverse charge", () => {
     const names = TAX_RULE_ENTITY.fields.map((f) => f.name);
-    expect(names).toEqual(expect.arrayContaining(["effective_from", "rate_category", "reverse_charge", "is_compound"]));
+    expect(names).toEqual(
+      expect.arrayContaining(["effective_from", "rate_category", "reverse_charge", "is_compound"]),
+    );
   });
 
   it("TaxReturn carries the three figures, the credit disposition and the remittance stamps", () => {
@@ -95,7 +102,12 @@ describe("accounting-depth entities", () => {
 
     // None of the four is required or defaulted: a default disposition would decide a refund nobody
     // asserted, and a defaulted stamp would read as a remittance that never posted.
-    for (const name of ["credit_disposition", "remitted_at", "remittance_entry_number", "remittance_count"]) {
+    for (const name of [
+      "credit_disposition",
+      "remitted_at",
+      "remittance_entry_number",
+      "remittance_count",
+    ]) {
       const f = TAX_RETURN_ENTITY.fields.find((x) => x.name === name);
       expect(f?.required, name).toBeUndefined();
       expect(f?.default, name).toBeUndefined();
@@ -138,15 +150,21 @@ describe("accounting-depth entities", () => {
       if (wf.kind !== "entityLifecycle") continue;
       fromWorkflows[wf.entity] = wf.transitions.map((t) => t.name);
     }
-    expect(Object.fromEntries(Object.entries(ERP_EXT_TRANSITIONS).map(([k, v]) => [k, [...v]]))).toEqual(
-      fromWorkflows,
-    );
+    expect(
+      Object.fromEntries(Object.entries(ERP_EXT_TRANSITIONS).map(([k, v]) => [k, [...v]])),
+    ).toEqual(fromWorkflows);
   });
 
   it("JournalLine carries both transaction and functional-currency amounts", () => {
     const names = JOURNAL_LINE_ENTITY.fields.map((f) => f.name);
     expect(names).toEqual(
-      expect.arrayContaining(["currency", "fx_rate", "functional_debit", "functional_credit", "cost_center_id"]),
+      expect.arrayContaining([
+        "currency",
+        "fx_rate",
+        "functional_debit",
+        "functional_credit",
+        "cost_center_id",
+      ]),
     );
   });
 });

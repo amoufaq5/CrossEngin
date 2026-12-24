@@ -54,7 +54,9 @@ describe("emitEncryptColumnSql", () => {
       keyRef: KEY_REF,
       plaintextCast: "::text",
     });
-    expect(s[1]).toContain(`pgp_sym_encrypt("dob"::text, ${KEY_REF}, '${PGP_SYM_ENCRYPT_OPTIONS}')`);
+    expect(s[1]).toContain(
+      `pgp_sym_encrypt("dob"::text, ${KEY_REF}, '${PGP_SYM_ENCRYPT_OPTIONS}')`,
+    );
   });
 });
 
@@ -77,7 +79,14 @@ describe("emitDecryptingViewSql", () => {
 describe("planColumnEncryption", () => {
   it("builds a plan from an introspected column", () => {
     const plan = planColumnEncryption(
-      { schema: "s", table: "t", column: "c", dataType: "text", dataClass: "phi", encryptedStorage: false },
+      {
+        schema: "s",
+        table: "t",
+        column: "c",
+        dataType: "text",
+        dataClass: "phi",
+        encryptedStorage: false,
+      },
       KEY_REF,
     );
     expect(plan).toMatchObject({ schema: "s", table: "t", column: "c", dataClass: "phi" });
@@ -92,7 +101,14 @@ describe("formatEncryptionPlan", () => {
 
   it("lists each column header + its statements", () => {
     const plan = planColumnEncryption(
-      { schema: "t", table: "patient", column: "mrn", dataType: "text", dataClass: "phi", encryptedStorage: false },
+      {
+        schema: "t",
+        table: "patient",
+        column: "mrn",
+        dataType: "text",
+        dataClass: "phi",
+        encryptedStorage: false,
+      },
       KEY_REF,
     );
     const out = formatEncryptionPlan([plan]);
@@ -124,7 +140,7 @@ function mockConn(
       }
       return { rows: [], rowCount: 0 } satisfies PgQueryResult<EncryptedColumnRow>;
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T,>(fn: (tx: PgConnection) => Promise<T>) => {
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => {
       depth += 1;
       try {
         return await fn(conn);

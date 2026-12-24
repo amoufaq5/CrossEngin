@@ -3,7 +3,11 @@ import { isResolvableTimeZone } from "@crossengin/data-lineage";
 import { getHeader, type ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 
-import type { OpenApiRouteDescription, OpenApiRouteHeader, OpenApiRouteRefusal } from "./openapi.js";
+import type {
+  OpenApiRouteDescription,
+  OpenApiRouteHeader,
+  OpenApiRouteRefusal,
+} from "./openapi.js";
 import type { JsonSchema } from "./openapi-schema.js";
 
 import { TenantSettingsSchema, settingsRevision, type SettingsStore } from "./settings.js";
@@ -27,7 +31,9 @@ export interface AdminContext {
 }
 
 function json(status: number, body: unknown, headers?: Record<string, string>): HandlerOutput {
-  return headers === undefined ? { kind: "json", status, body } : { kind: "json", status, headers, body };
+  return headers === undefined
+    ? { kind: "json", status, body }
+    : { kind: "json", status, headers, body };
 }
 
 /** The strong entity tag a settings document is served under: its revision, quoted (RFC 9110 §8.8.3). */
@@ -41,7 +47,9 @@ export function settingsEtag(revision: string): string {
  * `"malformed"`. A weak tag (`W/"…"`) never matches, because `If-Match` uses the strong comparison and
  * this server issues no weak tags.
  */
-export function parseIfMatch(header: string | null): null | "any" | "malformed" | readonly string[] {
+export function parseIfMatch(
+  header: string | null,
+): null | "any" | "malformed" | readonly string[] {
   if (header === null) return null;
   const trimmed = header.trim();
   if (trimmed === "*") return "any";
@@ -101,7 +109,8 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     if (precondition === "malformed") {
       return json(400, {
         error: "invalid_if_match",
-        detail: 'If-Match must be "*" or one or more quoted revisions as GET /v1/admin/settings served them in ETag',
+        detail:
+          'If-Match must be "*" or one or more quoted revisions as GET /v1/admin/settings served them in ETag',
       });
     }
     const parsed = TenantSettingsSchema.safeParse(parsedBody ?? {});
@@ -126,8 +135,17 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     // one the first `send` can use. Before this a typo saved with a 200 and surfaced only at the
     // first invoice, as a 409 naming a setting the admin had already left the page for.
     const jurisdiction = parsed.data.finance?.defaultTaxJurisdiction?.trim();
-    if (ctx.taxJurisdictions !== undefined && jurisdiction !== undefined && jurisdiction.length > 0) {
-      const found = await resolveTaxJurisdiction(ctx.taxJurisdictions.store, tenantId, jurisdiction, ctx.taxJurisdictions.entity);
+    if (
+      ctx.taxJurisdictions !== undefined &&
+      jurisdiction !== undefined &&
+      jurisdiction.length > 0
+    ) {
+      const found = await resolveTaxJurisdiction(
+        ctx.taxJurisdictions.store,
+        tenantId,
+        jurisdiction,
+        ctx.taxJurisdictions.entity,
+      );
       if (found === null) {
         return json(422, {
           error: "tax_jurisdiction_unresolved",
@@ -144,12 +162,19 @@ export function buildAdminSettingsUpdateHandler(ctx: AdminContext): Handler {
     }
     let outcome: Awaited<ReturnType<SettingsStore["replaceIfRevision"]>> | null = null;
     for (const expected of precondition) {
-      outcome = await ctx.settingsStore.replaceIfRevision(tenantId, parsed.data, expected, updatedBy);
+      outcome = await ctx.settingsStore.replaceIfRevision(
+        tenantId,
+        parsed.data,
+        expected,
+        updatedBy,
+      );
       if (outcome.written) break;
     }
     if (outcome === null || !outcome.written) {
       const currentRevision =
-        outcome !== null && !outcome.written ? outcome.currentRevision : settingsRevision(await ctx.settingsStore.get(tenantId));
+        outcome !== null && !outcome.written
+          ? outcome.currentRevision
+          : settingsRevision(await ctx.settingsStore.get(tenantId));
       return json(412, {
         error: "settings_changed",
         detail:
@@ -180,7 +205,9 @@ export function tenantSettingsJsonSchema(): JsonSchema {
     description:
       "The tenant's settings document. Every section is optional; an absent section is unset. The fields " +
       "inside each section are validated on save and are not enumerated here.",
-    properties: Object.fromEntries(Object.keys(TenantSettingsSchema.shape).map((key) => [key, { type: "object" }])),
+    properties: Object.fromEntries(
+      Object.keys(TenantSettingsSchema.shape).map((key) => [key, { type: "object" }]),
+    ),
     additionalProperties: false,
   };
 }
@@ -201,7 +228,9 @@ const SETTINGS_ETAG_HEADER: OpenApiRouteHeader = {
  * `If-Match` a `PUT` must carry (428 without it, ADR-0553) and the `ETag` it must echo were nowhere a
  * generated client could learn them.
  */
-export const ADMIN_SETTINGS_ROUTE_DESCRIPTIONS: Readonly<Record<"read" | "update", OpenApiRouteDescription>> = {
+export const ADMIN_SETTINGS_ROUTE_DESCRIPTIONS: Readonly<
+  Record<"read" | "update", OpenApiRouteDescription>
+> = {
   read: {
     success: {
       status: "200",
@@ -217,7 +246,11 @@ export const ADMIN_SETTINGS_ROUTE_DESCRIPTIONS: Readonly<Record<"read" | "update
       content: { mediaType: "application/json", schema: tenantSettingsJsonSchema() },
       headers: [SETTINGS_ETAG_HEADER],
     },
-    requestBody: { required: true, mediaType: "application/json", schema: tenantSettingsJsonSchema() },
+    requestBody: {
+      required: true,
+      mediaType: "application/json",
+      schema: tenantSettingsJsonSchema(),
+    },
     requestHeaders: [
       {
         name: "If-Match",
@@ -252,12 +285,14 @@ export function adminSettingsUpdateRefusals(input: {
     {
       status: "400",
       code: "invalid_if_match",
-      sentence: "`If-Match` is neither `*` nor quoted revisions as GET served them; nothing was saved.",
+      sentence:
+        "`If-Match` is neither `*` nor quoted revisions as GET served them; nothing was saved.",
     },
     {
       status: "400",
       code: "invalid_settings",
-      sentence: "The body is not a valid settings document; `detail` lists the issues and nothing was saved.",
+      sentence:
+        "The body is not a valid settings document; `detail` lists the issues and nothing was saved.",
       properties: { detail: { type: "array", items: { type: "object" } } },
     },
     {

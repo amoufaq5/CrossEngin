@@ -34,7 +34,11 @@ import {
   MIN_UNUSUAL_ENTRIES_CEILING,
 } from "@crossengin/operate-runtime";
 import { REGIONS } from "@crossengin/residency";
-import { PackCompatibilitySchema, PackPublisherRegistry, parsePackPublisherSpec } from "@crossengin/marketplace";
+import {
+  PackCompatibilitySchema,
+  PackPublisherRegistry,
+  parsePackPublisherSpec,
+} from "@crossengin/marketplace";
 import {
   DEFAULT_DEADLINE_WARNING_DAYS,
   DEFAULT_DELETION_GRACE_DAYS,
@@ -54,19 +58,33 @@ import {
 import { COLUMN_ENCRYPTION_SECRET_VAR } from "./column-encryption.js";
 import { DEFAULT_DEADLINE_DAYS } from "./deletion-request-routes.js";
 import { MARKETPLACE_TENANCIES, type MarketplaceTenancy } from "./marketplace-tenant-context.js";
-import { MAX_MARKETPLACE_TENANCY_REVISIT_MS, MIN_MARKETPLACE_TENANCY_REVISIT_MS } from "./marketplace-tenancy-revisit.js";
+import {
+  MAX_MARKETPLACE_TENANCY_REVISIT_MS,
+  MIN_MARKETPLACE_TENANCY_REVISIT_MS,
+} from "./marketplace-tenancy-revisit.js";
 import {
   httpListenerSettingForFlag,
   parseHttpListenerSetting,
   resolveHttpListenerSettings,
   type HttpListenerSettings,
 } from "./http-listener.js";
-import { PRE_AUTH_LIMIT_FLAG, parsePreAuthLimitPolicy, type PreAuthLimitPolicy } from "./pre-auth-limit.js";
-import { ACCEPT_PLAINTEXT_CURSORS_FLAG, ALLOW_CURSOR_DISCLOSURE_FLAG } from "./cursor-encryption.js";
+import {
+  PRE_AUTH_LIMIT_FLAG,
+  parsePreAuthLimitPolicy,
+  type PreAuthLimitPolicy,
+} from "./pre-auth-limit.js";
+import {
+  ACCEPT_PLAINTEXT_CURSORS_FLAG,
+  ALLOW_CURSOR_DISCLOSURE_FLAG,
+} from "./cursor-encryption.js";
 import { ALLOW_UNCOVERED_SETTLEMENT_FLAG } from "./settlement-coverage-survey.js";
 import type { DeclaredModelPrice } from "./ai-design.js";
 import { AiModelPriceInvalid, parseDeclaredModelPrice } from "./ai-design-pricing.js";
-import { AiSettingInvalid, parseAiMaxOutputTokens, parseAiProviderTimeoutMs } from "./ai-model-source.js";
+import {
+  AiSettingInvalid,
+  parseAiMaxOutputTokens,
+  parseAiProviderTimeoutMs,
+} from "./ai-model-source.js";
 import {
   AI_TENANT_PSEUDONYM_FLAG,
   AI_TENANT_PSEUDONYM_MODES,
@@ -89,10 +107,7 @@ import {
   PER_TENANT_SURVEY_CEILING,
 } from "./column-key-consistency.js";
 import { ABAC_POLICY_FLAG } from "./abac-policy.js";
-import {
-  SENSITIVE_FIELD_CLASS_FLAG,
-  SENSITIVE_FIELD_ROLE_FLAG,
-} from "./sensitive-field-policy.js";
+import { SENSITIVE_FIELD_CLASS_FLAG, SENSITIVE_FIELD_ROLE_FLAG } from "./sensitive-field-policy.js";
 import {
   MIN_LOGIN_LOCKOUT_ATTEMPTS,
   MIN_LOGIN_LOCKOUT_SECONDS,
@@ -1446,7 +1461,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       // An address literal or `localhost`, never a name to resolve: what the listener binds to must
       // be decided by the flag and not by whatever DNS answers at boot.
       if (raw !== "localhost" && isIP(raw) === 0) {
-        throw new CliUsageError(`invalid --metrics-host: ${raw} (an IPv4 or IPv6 address, or localhost)`);
+        throw new CliUsageError(
+          `invalid --metrics-host: ${raw} (an IPv4 or IPv6 address, or localhost)`,
+        );
       }
       if (metricsHost !== null) throw new CliUsageError("--metrics-host given more than once");
       metricsHost = raw;
@@ -1456,7 +1473,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       try {
         resolveOtlpTracesUrl(raw);
       } catch (err) {
-        throw new CliUsageError(err instanceof OtlpConfigError ? err.message : `invalid --otlp-endpoint`);
+        throw new CliUsageError(
+          err instanceof OtlpConfigError ? err.message : `invalid --otlp-endpoint`,
+        );
       }
       if (otlpEndpoint !== null) throw new CliUsageError("--otlp-endpoint given more than once");
       otlpEndpoint = raw;
@@ -1479,7 +1498,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--scheme" || arg.startsWith("--scheme=")) {
       const raw = takeValue(arg, next, "--scheme");
-      if (raw !== "http" && raw !== "https") throw new CliUsageError(`invalid --scheme: ${raw} (http|https)`);
+      if (raw !== "http" && raw !== "https")
+        throw new CliUsageError(`invalid --scheme: ${raw} (http|https)`);
       defaultScheme = raw;
       i += consumed();
     } else if (arg === "--api-key" || arg.startsWith("--api-key=")) {
@@ -1542,7 +1562,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--jwks-refresh-ms" || arg.startsWith("--jwks-refresh-ms=")) {
       const raw = takeValue(arg, next, "--jwks-refresh-ms");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1000) throw new CliUsageError(`invalid --jwks-refresh-ms: ${raw} (>= 1000)`);
+      if (!Number.isInteger(n) || n < 1000)
+        throw new CliUsageError(`invalid --jwks-refresh-ms: ${raw} (>= 1000)`);
       jwksRefreshMs = n;
       i += consumed();
     } else if (arg === "--jwt-issuer" || arg.startsWith("--jwt-issuer=")) {
@@ -1559,11 +1580,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--session-token-ttl" || arg.startsWith("--session-token-ttl=")) {
       const raw = takeValue(arg, next, "--session-token-ttl");
       const n = Number(raw);
-      if (
-        !Number.isInteger(n) ||
-        n < MIN_SESSION_TOKEN_SECONDS ||
-        n > MAX_SESSION_TOKEN_SECONDS
-      ) {
+      if (!Number.isInteger(n) || n < MIN_SESSION_TOKEN_SECONDS || n > MAX_SESSION_TOKEN_SECONDS) {
         throw new CliUsageError(
           `invalid --session-token-ttl: ${raw} (${MIN_SESSION_TOKEN_SECONDS.toString()}..` +
             `${MAX_SESSION_TOKEN_SECONDS.toString()} seconds)`,
@@ -1633,13 +1650,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--stripe-api-key" || arg.startsWith("--stripe-api-key=")) {
       stripeApiKey = takeValue(arg, next, "--stripe-api-key");
       i += consumed();
-    } else if (arg === "--billing-portal-return-url" || arg.startsWith("--billing-portal-return-url=")) {
+    } else if (
+      arg === "--billing-portal-return-url" ||
+      arg.startsWith("--billing-portal-return-url=")
+    ) {
       billingPortalReturnUrl = takeValue(arg, next, "--billing-portal-return-url");
       i += consumed();
     } else if (arg === "--schedule-ms" || arg.startsWith("--schedule-ms=")) {
       const raw = takeValue(arg, next, "--schedule-ms");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1000) throw new CliUsageError(`invalid --schedule-ms: ${raw} (>= 1000)`);
+      if (!Number.isInteger(n) || n < 1000)
+        throw new CliUsageError(`invalid --schedule-ms: ${raw} (>= 1000)`);
       scheduleMs = n;
       i += consumed();
     } else if (arg === "--schedule-tenant" || arg.startsWith("--schedule-tenant=")) {
@@ -1650,13 +1671,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--prune-links-ms" || arg.startsWith("--prune-links-ms=")) {
       const raw = takeValue(arg, next, "--prune-links-ms");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1000) throw new CliUsageError(`invalid --prune-links-ms: ${raw} (>= 1000)`);
+      if (!Number.isInteger(n) || n < 1000)
+        throw new CliUsageError(`invalid --prune-links-ms: ${raw} (>= 1000)`);
       pruneLinksMs = n;
       i += consumed();
     } else if (arg === "--notification-drain-ms" || arg.startsWith("--notification-drain-ms=")) {
       const raw = takeValue(arg, next, "--notification-drain-ms");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1000) throw new CliUsageError(`invalid --notification-drain-ms: ${raw} (>= 1000)`);
+      if (!Number.isInteger(n) || n < 1000)
+        throw new CliUsageError(`invalid --notification-drain-ms: ${raw} (>= 1000)`);
       notificationDrainMs = n;
       i += consumed();
     } else if (arg === "--bounce-webhook") {
@@ -1664,7 +1687,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--bounce-transient-hours" || arg.startsWith("--bounce-transient-hours=")) {
       const raw = takeValue(arg, next, "--bounce-transient-hours");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1) throw new CliUsageError(`invalid --bounce-transient-hours: ${raw} (>= 1)`);
+      if (!Number.isInteger(n) || n < 1)
+        throw new CliUsageError(`invalid --bounce-transient-hours: ${raw} (>= 1)`);
       bounceTransientHours = n;
       i += consumed();
     } else if (arg === "--bounce-fax-observations") {
@@ -1686,7 +1710,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       bounceFaxSuppressAfter = n;
       i += consumed();
-    } else if (arg === "--bounce-fax-window-hours" || arg.startsWith("--bounce-fax-window-hours=")) {
+    } else if (
+      arg === "--bounce-fax-window-hours" ||
+      arg.startsWith("--bounce-fax-window-hours=")
+    ) {
       const raw = takeValue(arg, next, "--bounce-fax-window-hours");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1) {
@@ -1694,10 +1721,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       bounceFaxWindowHours = n;
       i += consumed();
-    } else if (arg === "--notification-admin-role" || arg.startsWith("--notification-admin-role=")) {
+    } else if (
+      arg === "--notification-admin-role" ||
+      arg.startsWith("--notification-admin-role=")
+    ) {
       notificationAdminRoles.push(takeValue(arg, next, "--notification-admin-role"));
       i += consumed();
-    } else if (arg === "--notification-audit-role" || arg.startsWith("--notification-audit-role=")) {
+    } else if (
+      arg === "--notification-audit-role" ||
+      arg.startsWith("--notification-audit-role=")
+    ) {
       notificationAuditRoles.push(takeValue(arg, next, "--notification-audit-role"));
       i += consumed();
     } else if (arg === "--emit-entity-events") {
@@ -1741,11 +1774,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       // stops collapsing a cold tenant's concurrent first writes into one provisioning, and above
       // the ceiling a rekey's stale-key window outlasts any plausible maintenance pause. Silently
       // moving it would make the deployment believe a window it did not choose.
-      if (
-        !Number.isInteger(n) ||
-        n < COLUMN_KEY_TTL_BOUNDS.min ||
-        n > COLUMN_KEY_TTL_BOUNDS.max
-      ) {
+      if (!Number.isInteger(n) || n < COLUMN_KEY_TTL_BOUNDS.min || n > COLUMN_KEY_TTL_BOUNDS.max) {
         throw new CliUsageError(
           `${COLUMN_KEY_TTL_FLAG} must be an integer between ${COLUMN_KEY_TTL_BOUNDS.min.toString()}` +
             ` and ${COLUMN_KEY_TTL_BOUNDS.max.toString()} ms, got '${raw}'`,
@@ -1860,7 +1889,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       i += consumed();
     } else if (arg === "--file-url-ttl-seconds" || arg.startsWith("--file-url-ttl-seconds=")) {
-      if (fileUrlTtlSeconds !== null) throw new CliUsageError("--file-url-ttl-seconds given more than once");
+      if (fileUrlTtlSeconds !== null)
+        throw new CliUsageError("--file-url-ttl-seconds given more than once");
       try {
         fileUrlTtlSeconds = parseFileUrlTtlSeconds(takeValue(arg, next, "--file-url-ttl-seconds"));
       } catch (err) {
@@ -1892,10 +1922,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--platform-user-role" || arg.startsWith("--platform-user-role=")) {
       platformUserRoles.push(takeValue(arg, next, "--platform-user-role"));
       i += consumed();
-    } else if (
-      arg === "--credential-admin-role" ||
-      arg.startsWith("--credential-admin-role=")
-    ) {
+    } else if (arg === "--credential-admin-role" || arg.startsWith("--credential-admin-role=")) {
       credentialAdminRoles.push(takeValue(arg, next, "--credential-admin-role"));
       i += consumed();
     } else if (arg === "--incident-role" || arg.startsWith("--incident-role=")) {
@@ -1907,7 +1934,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       // Refused when repeated rather than last-wins: every tenant's provider registers this exact
       // URL, so which of two values the code exchange sends must not depend on argv order.
       if (oidcRedirectUri !== null) {
-        throw new CliUsageError("--oidc-redirect-uri was given twice; pass the web app's callback URL once");
+        throw new CliUsageError(
+          "--oidc-redirect-uri was given twice; pass the web app's callback URL once",
+        );
       }
       oidcRedirectUri = takeValue(arg, next, "--oidc-redirect-uri");
       i += consumed();
@@ -1920,7 +1949,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       // Refused when repeated rather than last-wins: every tenant's identity provider is configured
       // with URLs derived from this value.
       if (samlSpBaseUrl !== null) {
-        throw new CliUsageError("--saml-sp-base-url was given twice; pass the web app's origin once");
+        throw new CliUsageError(
+          "--saml-sp-base-url was given twice; pass the web app's origin once",
+        );
       }
       samlSpBaseUrl = takeValue(arg, next, "--saml-sp-base-url");
       i += consumed();
@@ -2019,7 +2050,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       reportBuilderInMemory = true;
     } else if (arg === "--report-schedules") {
       reportSchedules = true;
-    } else if (arg === "--report-run-retention-days" || arg.startsWith("--report-run-retention-days=")) {
+    } else if (
+      arg === "--report-run-retention-days" ||
+      arg.startsWith("--report-run-retention-days=")
+    ) {
       const raw = takeValue(arg, next, "--report-run-retention-days");
       const n = Number(raw);
       if (!isReportRunRetentionDaysInRange(n)) {
@@ -2029,19 +2063,29 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       reportRunRetentionDays = n;
       i += consumed();
-    } else if (arg === "--report-schedule-tick-ms" || arg.startsWith("--report-schedule-tick-ms=")) {
+    } else if (
+      arg === "--report-schedule-tick-ms" ||
+      arg.startsWith("--report-schedule-tick-ms=")
+    ) {
       const raw = takeValue(arg, next, "--report-schedule-tick-ms");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1000 || n > 3_600_000) {
-        throw new CliUsageError(`--report-schedule-tick-ms must be an integer between 1000 and 3600000, got '${raw}'`);
+        throw new CliUsageError(
+          `--report-schedule-tick-ms must be an integer between 1000 and 3600000, got '${raw}'`,
+        );
       }
       reportScheduleTickMs = n;
       i += consumed();
-    } else if (arg === "--agent-proposal-ttl-hours" || arg.startsWith("--agent-proposal-ttl-hours=")) {
+    } else if (
+      arg === "--agent-proposal-ttl-hours" ||
+      arg.startsWith("--agent-proposal-ttl-hours=")
+    ) {
       const raw = takeValue(arg, next, "--agent-proposal-ttl-hours");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1 || n > 720) {
-        throw new CliUsageError(`--agent-proposal-ttl-hours must be an integer between 1 and 720, got '${raw}'`);
+        throw new CliUsageError(
+          `--agent-proposal-ttl-hours must be an integer between 1 and 720, got '${raw}'`,
+        );
       }
       agentProposalTtlHours = n;
       i += consumed();
@@ -2089,21 +2133,35 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       try {
         parsePackPublisherSpec(raw);
       } catch (err) {
-        throw new CliUsageError(`invalid --pack-publisher-key: ${err instanceof Error ? err.message : String(err)}`);
+        throw new CliUsageError(
+          `invalid --pack-publisher-key: ${err instanceof Error ? err.message : String(err)}`,
+        );
       }
       packPublisherKeys.push(raw);
       i += consumed();
-    } else if (arg === "--marketplace-platform-version" || arg.startsWith("--marketplace-platform-version=")) {
+    } else if (
+      arg === "--marketplace-platform-version" ||
+      arg.startsWith("--marketplace-platform-version=")
+    ) {
       const raw = takeValue(arg, next, "--marketplace-platform-version");
       if (!PackCompatibilitySchema.safeParse({ minPlatformVersion: raw }).success) {
-        throw new CliUsageError(`invalid --marketplace-platform-version: ${raw} (a semver such as 1.4.0)`);
+        throw new CliUsageError(
+          `invalid --marketplace-platform-version: ${raw} (a semver such as 1.4.0)`,
+        );
       }
       marketplacePlatformVersion = raw;
       i += consumed();
-    } else if (arg === "--marketplace-tenancy-revisit-ms" || arg.startsWith("--marketplace-tenancy-revisit-ms=")) {
+    } else if (
+      arg === "--marketplace-tenancy-revisit-ms" ||
+      arg.startsWith("--marketplace-tenancy-revisit-ms=")
+    ) {
       const raw = takeValue(arg, next, "--marketplace-tenancy-revisit-ms");
       const ms = Number(raw);
-      if (!Number.isInteger(ms) || ms < MIN_MARKETPLACE_TENANCY_REVISIT_MS || ms > MAX_MARKETPLACE_TENANCY_REVISIT_MS) {
+      if (
+        !Number.isInteger(ms) ||
+        ms < MIN_MARKETPLACE_TENANCY_REVISIT_MS ||
+        ms > MAX_MARKETPLACE_TENANCY_REVISIT_MS
+      ) {
         throw new CliUsageError(
           `invalid --marketplace-tenancy-revisit-ms: ${raw} (an integer from ${MIN_MARKETPLACE_TENANCY_REVISIT_MS.toString()} to ${MAX_MARKETPLACE_TENANCY_REVISIT_MS.toString()})`,
         );
@@ -2114,7 +2172,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       const raw = takeValue(arg, next, "--marketplace-tenancy");
       const tenancy = MARKETPLACE_TENANCIES.find((t) => t === raw);
       if (tenancy === undefined) {
-        throw new CliUsageError(`invalid --marketplace-tenancy: ${raw} (one of ${MARKETPLACE_TENANCIES.join(", ")})`);
+        throw new CliUsageError(
+          `invalid --marketplace-tenancy: ${raw} (one of ${MARKETPLACE_TENANCIES.join(", ")})`,
+        );
       }
       if (marketplaceTenancy !== null && marketplaceTenancy !== tenancy) {
         throw new CliUsageError("--marketplace-tenancy given twice with different values");
@@ -2168,15 +2228,23 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       checkpoints = true;
     } else if (arg === "--integrity-proof") {
       integrityProof = true;
-    } else if (arg === "--integrity-proof-full-every" || arg.startsWith("--integrity-proof-full-every=")) {
+    } else if (
+      arg === "--integrity-proof-full-every" ||
+      arg.startsWith("--integrity-proof-full-every=")
+    ) {
       const raw = takeValue(arg, next, "--integrity-proof-full-every");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0) {
-        throw new CliUsageError(`invalid --integrity-proof-full-every: ${raw} (an integer >= 0; 0 never)`);
+        throw new CliUsageError(
+          `invalid --integrity-proof-full-every: ${raw} (an integer >= 0; 0 never)`,
+        );
       }
       integrityProofFullEvery = n;
       i += consumed();
-    } else if (arg === "--audit-sampling-refresh-ms" || arg.startsWith("--audit-sampling-refresh-ms=")) {
+    } else if (
+      arg === "--audit-sampling-refresh-ms" ||
+      arg.startsWith("--audit-sampling-refresh-ms=")
+    ) {
       const raw = takeValue(arg, next, "--audit-sampling-refresh-ms");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1000) {
@@ -2198,7 +2266,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--fx-rates-source" || arg.startsWith("--fx-rates-source=")) {
       const raw = takeValue(arg, next, "--fx-rates-source");
       if (!(FX_RATES_SOURCES as readonly string[]).includes(raw)) {
-        throw new CliUsageError(`--fx-rates-source must be one of ${FX_RATES_SOURCES.join(", ")}, got '${raw}'`);
+        throw new CliUsageError(
+          `--fx-rates-source must be one of ${FX_RATES_SOURCES.join(", ")}, got '${raw}'`,
+        );
       }
       if ((fxRatesSources as string[]).includes(raw)) {
         throw new CliUsageError(`--fx-rates-source ${raw} is given twice`);
@@ -2214,7 +2284,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       fxRatesUrl = raw;
       i += consumed();
-    } else if (arg === "--fx-rates-openexchangerates-url" || arg.startsWith("--fx-rates-openexchangerates-url=")) {
+    } else if (
+      arg === "--fx-rates-openexchangerates-url" ||
+      arg.startsWith("--fx-rates-openexchangerates-url=")
+    ) {
       const raw = takeValue(arg, next, "--fx-rates-openexchangerates-url");
       try {
         validateFxRatesUrl(raw, "--fx-rates-openexchangerates-url");
@@ -2225,7 +2298,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       i += consumed();
     } else if (arg === "--fx-usd-pegs" || arg.startsWith("--fx-usd-pegs=")) {
       const raw = takeValue(arg, next, "--fx-usd-pegs");
-      if (raw !== "builtin") throw new CliUsageError(`--fx-usd-pegs must be 'builtin', got '${raw}'`);
+      if (raw !== "builtin")
+        throw new CliUsageError(`--fx-usd-pegs must be 'builtin', got '${raw}'`);
       fxUsdPegsBuiltin = true;
       i += consumed();
     } else if (arg === "--fx-usd-peg" || arg.startsWith("--fx-usd-peg=")) {
@@ -2237,7 +2311,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         throw new CliUsageError((err as Error).message);
       }
       if (fxUsdPegs.some((p) => p.code === peg.code)) {
-        throw new CliUsageError(`--fx-usd-peg ${peg.code} is given twice; which figure applies must not depend on argv order`);
+        throw new CliUsageError(
+          `--fx-usd-peg ${peg.code} is given twice; which figure applies must not depend on argv order`,
+        );
       }
       fxUsdPegs.push(peg);
       i += consumed();
@@ -2274,13 +2350,20 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       paymentGatewaySync = true; // ADR-0604
     } else if (arg === "--shipment-tracking" || arg.startsWith("--shipment-tracking=")) {
       const raw = takeValue(arg, next, "--shipment-tracking"); // ADR-0604
-      if (raw !== "dhl") throw new CliUsageError(`invalid --shipment-tracking: ${raw} (dhl is the one carrier with a tracking client)`);
+      if (raw !== "dhl")
+        throw new CliUsageError(
+          `invalid --shipment-tracking: ${raw} (dhl is the one carrier with a tracking client)`,
+        );
       shipmentTracking = raw;
       i += consumed();
-    } else if (arg === "--shipment-tracking-per-run" || arg.startsWith("--shipment-tracking-per-run=")) {
+    } else if (
+      arg === "--shipment-tracking-per-run" ||
+      arg.startsWith("--shipment-tracking-per-run=")
+    ) {
       const raw = takeValue(arg, next, "--shipment-tracking-per-run"); // ADR-0604
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1 || n > 500) throw new CliUsageError(`invalid --shipment-tracking-per-run: ${raw} (1..500)`);
+      if (!Number.isInteger(n) || n < 1 || n > 500)
+        throw new CliUsageError(`invalid --shipment-tracking-per-run: ${raw} (1..500)`);
       shipmentTrackingPerRun = n;
       i += consumed();
     } else if (arg === "--message-senders") {
@@ -2297,7 +2380,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       integrationsDrainMs = n;
       i += consumed();
-    } else if (arg === "--integrations-retention-days" || arg.startsWith("--integrations-retention-days=")) {
+    } else if (
+      arg === "--integrations-retention-days" ||
+      arg.startsWith("--integrations-retention-days=")
+    ) {
       const raw = takeValue(arg, next, "--integrations-retention-days"); // ADR-0574
       const n = Number(raw);
       // Seven days is the floor: a Stripe event retried for up to three days must still find the
@@ -2315,8 +2401,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       } catch {
         parsed = null;
       }
-      if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.search !== "" || parsed.hash !== "") {
-        throw new CliUsageError(`invalid --console-url: ${raw} (an http(s) URL with no query or fragment)`);
+      if (
+        parsed === null ||
+        (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+        parsed.search !== "" ||
+        parsed.hash !== ""
+      ) {
+        throw new CliUsageError(
+          `invalid --console-url: ${raw} (an http(s) URL with no query or fragment)`,
+        );
       }
       consoleUrl = raw.replace(/\/+$/, "");
       i += consumed();
@@ -2352,13 +2445,15 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--manifest-refresh-ms" || arg.startsWith("--manifest-refresh-ms=")) {
       const raw = takeValue(arg, next, "--manifest-refresh-ms");
       const n = Number(raw);
-      if (!Number.isInteger(n) || n < 1000) throw new CliUsageError(`invalid --manifest-refresh-ms: ${raw} (>= 1000)`);
+      if (!Number.isInteger(n) || n < 1000)
+        throw new CliUsageError(`invalid --manifest-refresh-ms: ${raw} (>= 1000)`);
       manifestRefreshMs = n;
       i += consumed();
     } else if (arg === "--ai-max-usd-per-month" || arg.startsWith("--ai-max-usd-per-month=")) {
       const raw = takeValue(arg, next, "--ai-max-usd-per-month");
       const n = Number(raw);
-      if (!Number.isFinite(n) || n <= 0) throw new CliUsageError(`invalid --ai-max-usd-per-month: ${raw} (> 0)`);
+      if (!Number.isFinite(n) || n <= 0)
+        throw new CliUsageError(`invalid --ai-max-usd-per-month: ${raw} (> 0)`);
       aiMaxUsdPerMonth = n;
       i += consumed();
     } else if (arg === "--ai-max-request-dollars" || arg.startsWith("--ai-max-request-dollars=")) {
@@ -2522,7 +2617,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--unusual-entries-role" || arg.startsWith("--unusual-entries-role=")) {
       unusualEntriesRoles.push(takeValue(arg, next, "--unusual-entries-role"));
       i += consumed();
-    } else if (arg === "--unusual-entries-ceiling" || arg.startsWith("--unusual-entries-ceiling=")) {
+    } else if (
+      arg === "--unusual-entries-ceiling" ||
+      arg.startsWith("--unusual-entries-ceiling=")
+    ) {
       const raw = takeValue(arg, next, "--unusual-entries-ceiling");
       const n = Number(raw);
       if (!isUnusualEntriesCeilingInRange(n)) {
@@ -2533,7 +2631,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       unusualEntriesCeiling = n;
       i += consumed();
-    } else if (arg === "--unusual-entries-scan-hours" || arg.startsWith("--unusual-entries-scan-hours=")) {
+    } else if (
+      arg === "--unusual-entries-scan-hours" ||
+      arg.startsWith("--unusual-entries-scan-hours=")
+    ) {
       const raw = takeValue(arg, next, "--unusual-entries-scan-hours");
       const n = Number(raw);
       if (!isUnusualEntriesScanHoursInRange(n)) {
@@ -2672,16 +2773,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       deletionEscalationConfig = takeValue(arg, next, "--deletion-escalation-config");
       i += consumed();
       deletionRequestRoutes = true;
-    } else if (
-      arg === "--deletion-capabilities" ||
-      arg.startsWith("--deletion-capabilities=")
-    ) {
+    } else if (arg === "--deletion-capabilities" || arg.startsWith("--deletion-capabilities=")) {
       deletionCapabilities = takeValue(arg, next, "--deletion-capabilities");
       i += consumed();
-    } else if (
-      arg === "--deletion-capability" ||
-      arg.startsWith("--deletion-capability=")
-    ) {
+    } else if (arg === "--deletion-capability" || arg.startsWith("--deletion-capability=")) {
       // Deliberately byte-for-byte the grammar of `--audit-read-sensitive-class`, including the
       // `eq < 1` test and the "expected <k>=<v>" wording, because an operator who has written one
       // of this binary's `k=v` flags has written them all. What differs is the three refusals
@@ -2724,10 +2819,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       deletionCapabilityDeclarations[subsystem] = disposition;
       i += consumed();
-    } else if (
-      arg === "--deletion-subject-scope" ||
-      arg.startsWith("--deletion-subject-scope=")
-    ) {
+    } else if (arg === "--deletion-subject-scope" || arg.startsWith("--deletion-subject-scope=")) {
       const raw = takeValue(arg, next, "--deletion-subject-scope");
       /*
        * `subject` is in the vocabulary and refused by name, rather than left out so the flag has one
@@ -2749,9 +2841,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
         );
       }
       if (raw !== "tenant") {
-        throw new CliUsageError(
-          `invalid --deletion-subject-scope: ${raw} (tenant | subject)`,
-        );
+        throw new CliUsageError(`invalid --deletion-subject-scope: ${raw} (tenant | subject)`);
       }
       deletionSubjectScope = raw;
       i += consumed();
@@ -2766,10 +2856,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       deletionAuditEveryTicks = n;
       i += consumed();
-    } else if (
-      arg === "--deletion-warning-days" ||
-      arg.startsWith("--deletion-warning-days=")
-    ) {
+    } else if (arg === "--deletion-warning-days" || arg.startsWith("--deletion-warning-days=")) {
       const raw = takeValue(arg, next, "--deletion-warning-days");
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 1) {
@@ -2834,10 +2921,7 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       }
       deletionRunnerBatchSize = n;
       i += consumed();
-    } else if (
-      arg === "--max-request-body-route" ||
-      arg.startsWith("--max-request-body-route=")
-    ) {
+    } else if (arg === "--max-request-body-route" || arg.startsWith("--max-request-body-route=")) {
       maxRequestBodyRouteSpecs.push(takeValue(arg, next, "--max-request-body-route"));
       i += consumed();
     } else if (arg === "--max-request-body" || arg.startsWith("--max-request-body=")) {
@@ -2875,7 +2959,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     } else if (arg === "--metering-config" || arg.startsWith("--metering-config=")) {
       meteringConfig = takeValue(arg, next, "--metering-config");
       i += consumed();
-    } else if (arg === "--stripe-usage-sync-config" || arg.startsWith("--stripe-usage-sync-config=")) {
+    } else if (
+      arg === "--stripe-usage-sync-config" ||
+      arg.startsWith("--stripe-usage-sync-config=")
+    ) {
       stripeUsageSyncConfig = takeValue(arg, next, "--stripe-usage-sync-config");
       i += consumed();
     } else {
@@ -2884,7 +2971,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
 
   if (licenseFile !== null && licenseKey === null) {
-    throw new CliUsageError("--license requires --license-key (the licensor's base64 Ed25519 public key)");
+    throw new CliUsageError(
+      "--license requires --license-key (the licensor's base64 Ed25519 public key)",
+    );
   }
   if (allowDanglingReferences && store !== "pg") {
     throw new CliUsageError(
@@ -2895,13 +2984,17 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   if (platformAdmin && store === "memory") {
-    throw new CliUsageError("--platform-admin requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--platform-admin requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   // An assignment nothing serves is the inert flag this file refuses elsewhere: without a Postgres
   // store there is no table to record it in, and without `--platform-admin` no role reaches the
   // routes, so a company could be sold a pack only through code (ADR-0523).
   if (industryPacks && store === "memory") {
-    throw new CliUsageError("--industry-packs requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--industry-packs requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (industryPacks && !platformAdmin) {
     throw new CliUsageError(
@@ -2934,7 +3027,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--report-builder-in-memory does nothing without --report-builder");
   }
   if (reportSchedules && !reportBuilder) {
-    throw new CliUsageError("--report-schedules does nothing without --report-builder: it runs saved reports");
+    throw new CliUsageError(
+      "--report-schedules does nothing without --report-builder: it runs saved reports",
+    );
   }
   if (reportScheduleTickMs !== null && !reportSchedules) {
     throw new CliUsageError("--report-schedule-tick-ms does nothing without --report-schedules");
@@ -2955,7 +3050,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--track-trace requires a Postgres store (--store pg or pg-columns)");
   }
   if (messageSenders && store === "memory") {
-    throw new CliUsageError("--message-senders requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--message-senders requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (integrations && store === "memory") {
     throw new CliUsageError("--integrations requires a Postgres store (--store pg or pg-columns)");
@@ -2968,10 +3065,14 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   }
   // Outside connections (ADR-0604): the Stripe keys are a table; both jobs write through the queue.
   if (paymentGatewaySync && store === "memory") {
-    throw new CliUsageError("--payment-gateway-sync requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--payment-gateway-sync requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (shipmentTracking !== null && store === "memory") {
-    throw new CliUsageError("--shipment-tracking requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--shipment-tracking requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (shipmentTracking === null && shipmentTrackingPerRun !== null) {
     throw new CliUsageError("--shipment-tracking-per-run needs --shipment-tracking");
@@ -2984,7 +3085,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--bank-feed-admin-role needs --bank-feeds");
   }
   if ((aiDesign || perTenantManifests) && store === "memory") {
-    throw new CliUsageError("--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--ai-design / --per-tenant-manifests require a Postgres store (--store pg or pg-columns)",
+    );
   }
   // Both of these refuse a flag that would otherwise be SILENTLY INERT, which is the one thing
   // worse than not having it: an operator who asked for an approval gate and got none believes
@@ -3132,7 +3235,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   if (stripeWebhookSecret !== null && store === "memory") {
-    throw new CliUsageError("--stripe-webhook-secret requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--stripe-webhook-secret requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   // ADR-0485. The webhook-secret half of the requirement is decided at boot
   // (`stripeRequirementRefusal`), because the secret may arrive through STRIPE_WEBHOOK_SECRET, which
@@ -3169,7 +3274,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   if (stripeApiKey !== null && store === "memory") {
-    throw new CliUsageError("--stripe-api-key requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--stripe-api-key requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (scheduleMs !== null && store === "memory") {
     throw new CliUsageError("--schedule-ms requires a Postgres store (--store pg or pg-columns)");
@@ -3181,7 +3288,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--schedule-tenant and --schedule-all-tenants are mutually exclusive");
   }
   if ((scheduleTenants.length > 0 || scheduleAllTenants) && scheduleMs === null) {
-    throw new CliUsageError("--schedule-tenant / --schedule-all-tenants require --schedule-ms (the tick interval)");
+    throw new CliUsageError(
+      "--schedule-tenant / --schedule-all-tenants require --schedule-ms (the tick interval)",
+    );
   }
   if (pruneLinksMs !== null && store !== "pg") {
     throw new CliUsageError(
@@ -3189,10 +3298,14 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   if (notificationDrainMs !== null && store === "memory") {
-    throw new CliUsageError("--notification-drain-ms requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--notification-drain-ms requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (bounceWebhook && store === "memory") {
-    throw new CliUsageError("--bounce-webhook requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--bounce-webhook requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (bounceTransientHours !== null && !bounceWebhook) {
     throw new CliUsageError("--bounce-transient-hours requires --bounce-webhook");
@@ -3215,10 +3328,14 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--bounce-fax-window-hours requires --bounce-fax-observations");
   }
   if (notificationAdminRoles.length > 0 && notificationDrainMs === null) {
-    throw new CliUsageError("--notification-admin-role requires --notification-drain-ms (the drain interval)");
+    throw new CliUsageError(
+      "--notification-admin-role requires --notification-drain-ms (the drain interval)",
+    );
   }
   if (emitEntityEvents && store === "memory") {
-    throw new CliUsageError("--emit-entity-events requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--emit-entity-events requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   // Refused at parse time, not at the first request: a spec that cannot match, or a duplicated
   // prefix where an operator believes both are in force, is a limit nobody configured (ADR-0331).
@@ -3232,7 +3349,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--event-prefix requires --emit-entity-events");
   }
   if (enableJobInvoke && store === "memory") {
-    throw new CliUsageError("--enable-job-invoke requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--enable-job-invoke requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (jobInvokeRoles.length > 0 && !enableJobInvoke) {
     throw new CliUsageError("--job-invoke-role requires --enable-job-invoke");
@@ -3332,7 +3451,8 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     // With more than one policy the default must be named; with exactly one it is unambiguous, so
     // requiring the operator to say it twice would be ceremony.
     const defaultId =
-      rateLimitDefaultPolicyId ?? (parsedPolicies.length === 1 ? parsedPolicies[0]!.policyId : null);
+      rateLimitDefaultPolicyId ??
+      (parsedPolicies.length === 1 ? parsedPolicies[0]!.policyId : null);
     if (defaultId === null) {
       throw new CliUsageError(
         "--rate-limit-default-policy is required when more than one --rate-limit-policy is declared",
@@ -3531,10 +3651,22 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
   // separately authorise and a queue nobody can approve is the inert-grant shape one surface out.
   if (accessRequestRoutes) {
     const missing: readonly (readonly [boolean, string])[] = [
-      [store === "memory", "a Postgres store (--store pg or pg-columns): requests live in meta.access_requests"],
-      [!credentialLogin, "--credential-login: an approval sets the first user's password under the login's pepper"],
-      [!platformAdmin, "--platform-admin (and its --platform-admin-role): an approval creates a tenant"],
-      [!platformUserRoutes, "--platform-user-routes: an approval provisions a user and grants a membership"],
+      [
+        store === "memory",
+        "a Postgres store (--store pg or pg-columns): requests live in meta.access_requests",
+      ],
+      [
+        !credentialLogin,
+        "--credential-login: an approval sets the first user's password under the login's pepper",
+      ],
+      [
+        !platformAdmin,
+        "--platform-admin (and its --platform-admin-role): an approval creates a tenant",
+      ],
+      [
+        !platformUserRoutes,
+        "--platform-user-routes: an approval provisions a user and grants a membership",
+      ],
       [
         credentialAdminRoles.length === 0,
         "--credential-admin-role: an approval sets another user's password",
@@ -3602,12 +3734,16 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       [flagAdminRoles.length > 0, "--flag-admin-role"],
     ] as const) {
       if (given) {
-        throw new CliUsageError(`${name} requires --flag-routes: with no surface mounted it is silently inert`);
+        throw new CliUsageError(
+          `${name} requires --flag-routes: with no surface mounted it is silently inert`,
+        );
       }
     }
   }
   if (fxRatesUrl !== null && !fxRatesSources.includes("ecb")) {
-    throw new CliUsageError("--fx-rates-url requires --fx-rates-source ecb: with no such source the URL is never read");
+    throw new CliUsageError(
+      "--fx-rates-url requires --fx-rates-source ecb: with no such source the URL is never read",
+    );
   }
   if (fxRatesOpenExchangeRatesUrl !== null && !fxRatesSources.includes("openexchangerates")) {
     throw new CliUsageError(
@@ -3645,7 +3781,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     );
   }
   if (metricsHost !== null && metricsPort === null) {
-    throw new CliUsageError("--metrics-host needs --metrics-port: there is no metrics listener to bind");
+    throw new CliUsageError(
+      "--metrics-host needs --metrics-port: there is no metrics listener to bind",
+    );
   }
   if (metricsPort !== null && metricsPort !== 0 && metricsPort === port) {
     throw new CliUsageError(
@@ -3674,7 +3812,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
       "--file-routes requires a Postgres store (--store pg or pg-columns): an upload's record lives in meta.files",
     );
   }
-  if (!fileRoutes && (fileMaxBytes !== null || fileContentTypes.length > 0 || fileUrlTtlSeconds !== null)) {
+  if (
+    !fileRoutes &&
+    (fileMaxBytes !== null || fileContentTypes.length > 0 || fileUrlTtlSeconds !== null)
+  ) {
     throw new CliUsageError(
       "--file-max-bytes, --file-content-type and --file-url-ttl-seconds configure --file-routes, which is not on",
     );
@@ -3716,7 +3857,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     }
   }
   if (marketplaceAuthoring && store === "memory") {
-    throw new CliUsageError("--marketplace-authoring requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--marketplace-authoring requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (packCatalogFile !== null && store === "memory") {
     throw new CliUsageError("--pack-catalog requires a Postgres store (--store pg or pg-columns)");
@@ -3749,7 +3892,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     try {
       new PackPublisherRegistry(packPublisherKeys.map(parsePackPublisherSpec));
     } catch (err) {
-      throw new CliUsageError(`invalid --pack-publisher-key set: ${err instanceof Error ? err.message : String(err)}`);
+      throw new CliUsageError(
+        `invalid --pack-publisher-key set: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
   if (residencyFile !== null && region === null) {
@@ -3759,7 +3904,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--residency-store requires --region (this instance's serving region)");
   }
   if (residencyStore && store === "memory") {
-    throw new CliUsageError("--residency-store requires a Postgres store (--store pg or pg-columns)");
+    throw new CliUsageError(
+      "--residency-store requires a Postgres store (--store pg or pg-columns)",
+    );
   }
   if (residencyStore && residencyFile !== null) {
     throw new CliUsageError("--residency-store and --residency-file are mutually exclusive");
@@ -3780,7 +3927,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     throw new CliUsageError("--checkpoints and --checkpoint-config are mutually exclusive");
   }
   if (integrityProof && integrityProofConfig !== null) {
-    throw new CliUsageError("--integrity-proof and --integrity-proof-config are mutually exclusive");
+    throw new CliUsageError(
+      "--integrity-proof and --integrity-proof-config are mutually exclusive",
+    );
   }
   // Refused rather than ignored: on the file route the cadence is the file's `fullFoldEveryPasses`,
   // and with no proof mounted at all the flag would be inert while reading as configured.
@@ -3822,7 +3971,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     (jwksKeys.length > 0 || jwksFile !== null || jwksUrl !== null) &&
     (jwtIssuer === null || jwtAudience === null)
   ) {
-    throw new CliUsageError("--jwt-issuer and --jwt-audience are required when a JWKS is configured");
+    throw new CliUsageError(
+      "--jwt-issuer and --jwt-audience are required when a JWKS is configured",
+    );
   }
 
   // ADR-0479. Silently inert is worse than absent: with no JWKS no foreign token is verified, so
@@ -3839,7 +3990,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     // Refused for an unknown name rather than ignored, because the flag's whole effect is to
     // *remove* a check: a typo would be read as "relaxed nothing", which is the safe answer by
     // accident and silently not the one the operator asked for.
-    const unknown = jwtOptionalClaims.filter((c) => !(REQUIRED_JWT_CLAIMS as readonly string[]).includes(c));
+    const unknown = jwtOptionalClaims.filter(
+      (c) => !(REQUIRED_JWT_CLAIMS as readonly string[]).includes(c),
+    );
     if (unknown.length > 0) {
       throw new CliUsageError(
         `--jwt-optional-claim: unknown claim(s) ${unknown.join(", ")}; this binary can relax only ` +
@@ -4080,7 +4233,10 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     industryPacks,
     einvoicing,
     trackTrace,
-    trackTraceRoles: trackTraceRoles.length > 0 ? trackTraceRoles : ["qualified_person", "regulatory_affairs", "erp_admin"],
+    trackTraceRoles:
+      trackTraceRoles.length > 0
+        ? trackTraceRoles
+        : ["qualified_person", "regulatory_affairs", "erp_admin"],
     trackTraceDrainMs,
     paymentGatewaySync,
     shipmentTracking,
@@ -4168,7 +4324,9 @@ export function parseServeArgs(argv: readonly string[]): ServeOptions {
     deletionEscalationConfig,
     deletionCapabilities,
     deletionCapabilityDeclarations:
-      Object.keys(deletionCapabilityDeclarations).length > 0 ? deletionCapabilityDeclarations : null,
+      Object.keys(deletionCapabilityDeclarations).length > 0
+        ? deletionCapabilityDeclarations
+        : null,
     deletionSubjectScope,
     deletionAuditEveryTicks,
     deletionWarningDays,
@@ -4430,14 +4588,18 @@ export function parseColumnSchemaArgs(argv: readonly string[]): ColumnSchemaOpti
     } else if (arg === "--store" || arg.startsWith("--store=")) {
       const value = takeValue(arg, next, "--store");
       if (!(STORE_KINDS as readonly string[]).includes(value)) {
-        throw new CliUsageError(`--store must be one of ${STORE_KINDS.join(", ")} (got '${value}'; OPERATE_STORE in deploy/.env)`);
+        throw new CliUsageError(
+          `--store must be one of ${STORE_KINDS.join(", ")} (got '${value}'; OPERATE_STORE in deploy/.env)`,
+        );
       }
       store = value as StoreKind;
       i += consumed();
     } else if (arg === "--grant-to" || arg.startsWith("--grant-to=")) {
       const role = takeValue(arg, next, "--grant-to");
       if (!ROLE_NAME.test(role)) {
-        throw new CliUsageError(`--grant-to: '${role}' is not a role name (letters, digits, _ and $)`);
+        throw new CliUsageError(
+          `--grant-to: '${role}' is not a role name (letters, digits, _ and $)`,
+        );
       }
       if (!grantTo.includes(role)) grantTo.push(role);
       i += consumed();
@@ -4552,7 +4714,8 @@ export function parseVerifyChainArgs(argv: readonly string[]): VerifyChainOption
       i += consumed();
     } else if (arg === "--format" || arg.startsWith("--format=")) {
       const raw = takeValue(arg, next, "--format");
-      if (raw !== "human" && raw !== "json") throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
+      if (raw !== "human" && raw !== "json")
+        throw new CliUsageError(`invalid --format: ${raw} (human|json)`);
       format = raw;
       i += consumed();
     } else {
@@ -5700,9 +5863,7 @@ export function parseReplayArgs(argv: readonly string[]): ReplayOptions {
       // Refused by name rather than ignored: a misspelled subsystem that silently selected nothing
       // would report "every selected subsystem found no drift" having run none of them.
       if (!(REPLAY_SUBSYSTEMS as readonly string[]).includes(raw)) {
-        throw new CliUsageError(
-          `unknown --subsystem: ${raw} (${REPLAY_SUBSYSTEMS.join(", ")})`,
-        );
+        throw new CliUsageError(`unknown --subsystem: ${raw} (${REPLAY_SUBSYSTEMS.join(", ")})`);
       }
       subsystems.push(raw as ReplaySubsystem);
       i += consumed();
@@ -5737,9 +5898,7 @@ export function parseReplayArgs(argv: readonly string[]): ReplayOptions {
       );
     }
     if (chosen > 1) {
-      throw new CliUsageError(
-        "replay takes at most one of --tenant, --all-tenants and --platform",
-      );
+      throw new CliUsageError("replay takes at most one of --tenant, --all-tenants and --platform");
     }
     if (tenantId !== null && !TENANT_ID_RE.test(tenantId)) {
       throw new CliUsageError(`invalid --tenant: ${tenantId}`);
@@ -5840,11 +5999,7 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
     } else if (arg === COLUMN_KEY_TTL_FLAG || arg.startsWith(`${COLUMN_KEY_TTL_FLAG}=`)) {
       const raw = takeValue(arg, next, COLUMN_KEY_TTL_FLAG);
       const n = Number(raw);
-      if (
-        !Number.isInteger(n) ||
-        n < COLUMN_KEY_TTL_BOUNDS.min ||
-        n > COLUMN_KEY_TTL_BOUNDS.max
-      ) {
+      if (!Number.isInteger(n) || n < COLUMN_KEY_TTL_BOUNDS.min || n > COLUMN_KEY_TTL_BOUNDS.max) {
         throw new CliUsageError(
           `${COLUMN_KEY_TTL_FLAG} must be an integer between ${COLUMN_KEY_TTL_BOUNDS.min.toString()}` +
             ` and ${COLUMN_KEY_TTL_BOUNDS.max.toString()} ms, got '${raw}'`,
@@ -5910,7 +6065,9 @@ export function parseRekeyArgs(argv: readonly string[]): RekeyOptions {
  * deployment that has switched, so the wrong store answers "no bill to stamp" having read the wrong
  * rows (ADR-0328's rule — silence must not decide what a maintenance pass covers).
  */
-export function parseBillWithholdingBackfillArgs(argv: readonly string[]): BillWithholdingBackfillOptions {
+export function parseBillWithholdingBackfillArgs(
+  argv: readonly string[],
+): BillWithholdingBackfillOptions {
   let pack: string | null = null;
   let manifestPath: string | null = null;
   let store: "pg" | "pg-columns" | null = null;
@@ -5938,7 +6095,9 @@ export function parseBillWithholdingBackfillArgs(argv: readonly string[]): BillW
     } else if (arg === "--store" || arg.startsWith("--store=")) {
       const raw = takeValue(arg, next, "--store");
       if (raw !== "pg" && raw !== "pg-columns") {
-        throw new CliUsageError(`invalid --store: ${raw} (pg|pg-columns; the in-memory store holds no legacy bill)`);
+        throw new CliUsageError(
+          `invalid --store: ${raw} (pg|pg-columns; the in-memory store holds no legacy bill)`,
+        );
       }
       store = raw;
       i += consumed();
@@ -5969,16 +6128,22 @@ export function parseBillWithholdingBackfillArgs(argv: readonly string[]): BillW
 
   if (!help) {
     if (pack === null && manifestPath === null) {
-      throw new CliUsageError("one of --pack or --manifest is required: the pack the serving API runs");
+      throw new CliUsageError(
+        "one of --pack or --manifest is required: the pack the serving API runs",
+      );
     }
     if (pack !== null && manifestPath !== null) {
       throw new CliUsageError("--pack and --manifest are mutually exclusive");
     }
     if (store === null) {
-      throw new CliUsageError("backfill-bill-withholding requires --store pg|pg-columns: the store the API serves from");
+      throw new CliUsageError(
+        "backfill-bill-withholding requires --store pg|pg-columns: the store the API serves from",
+      );
     }
     if (tenantId === null && !allTenants) {
-      throw new CliUsageError("backfill-bill-withholding requires exactly one of --tenant <uuid> or --all-tenants");
+      throw new CliUsageError(
+        "backfill-bill-withholding requires exactly one of --tenant <uuid> or --all-tenants",
+      );
     }
     if (tenantId !== null && allTenants) {
       throw new CliUsageError("--tenant and --all-tenants are mutually exclusive");
@@ -6128,9 +6293,7 @@ export function parseSetCredentialArgs(argv: readonly string[]): SetCredentialOp
     );
   }
   if (userId !== confirmUserId) {
-    throw new CliUsageError(
-      `--user and --confirm-user differ (${userId} vs ${confirmUserId})`,
-    );
+    throw new CliUsageError(`--user and --confirm-user differ (${userId} vs ${confirmUserId})`);
   }
   return {
     userId,

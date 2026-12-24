@@ -17,7 +17,10 @@ const ROW = {
   revision: 2,
 };
 
-function conn(rows: Record<string, unknown>[] = [ROW]): { conn: PgConnection; calls: { sql: string; params: readonly unknown[] }[] } {
+function conn(rows: Record<string, unknown>[] = [ROW]): {
+  conn: PgConnection;
+  calls: { sql: string; params: readonly unknown[] }[];
+} {
   const calls: { sql: string; params: readonly unknown[] }[] = [];
   const c: PgConnection = {
     async query(sql, params = []) {
@@ -58,15 +61,26 @@ describe("PostgresIndustryPackStore", () => {
 
   it("refuses a row whose status or source this binary does not name", async () => {
     const { conn: c } = conn([{ ...ROW, status: "paused" }]);
-    await expect(new PostgresIndustryPackStore(c).get(TENANT)).rejects.toBeInstanceOf(IndustryPackRowUnreadable);
+    await expect(new PostgresIndustryPackStore(c).get(TENANT)).rejects.toBeInstanceOf(
+      IndustryPackRowUnreadable,
+    );
   });
 
   it("inserts the first row only when none exists, and guards an update on the revision read", async () => {
     const { conn: c, calls } = conn();
     const store = new PostgresIndustryPackStore(c);
-    const write = { tenantId: TENANT, pack: "erp-retail", status: "active" as const, source: "billing" as const, changedBy: null, reason: "si_1" };
+    const write = {
+      tenantId: TENANT,
+      pack: "erp-retail",
+      status: "active" as const,
+      source: "billing" as const,
+      changedBy: null,
+      reason: "si_1",
+    };
     await store.writeWithin(c, write, null);
-    expect(calls.find((x) => x.sql.startsWith("INSERT"))?.sql).toContain("ON CONFLICT (tenant_id) DO NOTHING");
+    expect(calls.find((x) => x.sql.startsWith("INSERT"))?.sql).toContain(
+      "ON CONFLICT (tenant_id) DO NOTHING",
+    );
     await store.writeWithin(c, write, 2);
     const update = calls.find((x) => x.sql.startsWith("UPDATE"));
     expect(update?.sql).toContain("WHERE tenant_id = $1 AND revision = $7");
@@ -77,12 +91,25 @@ describe("PostgresIndustryPackStore", () => {
     const { conn: c } = conn([]);
     const store = new PostgresIndustryPackStore(c);
     expect(
-      await store.writeWithin(c, { tenantId: TENANT, pack: "erp-retail", status: "lapsed", source: "billing", changedBy: null, reason: "x" }, 4),
+      await store.writeWithin(
+        c,
+        {
+          tenantId: TENANT,
+          pack: "erp-retail",
+          status: "lapsed",
+          source: "billing",
+          changedBy: null,
+          reason: "x",
+        },
+        4,
+      ),
     ).toBeNull();
   });
 
   it("reads every company's watermark under the activation poller's grant", async () => {
-    const { conn: c, calls } = conn([{ tenant_id: TENANT, pack: "erp-retail", status: "lapsed", revision: 3 }]);
+    const { conn: c, calls } = conn([
+      { tenant_id: TENANT, pack: "erp-retail", status: "lapsed", revision: 3 },
+    ]);
     const marks = await new PostgresIndustryPackStore(c).watermarks();
     expect(marks.get(TENANT)).toBe("erp-retail:lapsed:3");
     expect(calls[0]?.sql).toContain("app.platform_manifest_activation");

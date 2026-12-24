@@ -55,7 +55,15 @@ describe("eventNameSegment", () => {
   });
 
   it("is idempotent on its own output for every input that carries an alphanumeric", () => {
-    for (const raw of ["SalesOrder", "Order-Line", "2fa", "--both--", "a -- b", "_x_", "1099Form"]) {
+    for (const raw of [
+      "SalesOrder",
+      "Order-Line",
+      "2fa",
+      "--both--",
+      "a -- b",
+      "_x_",
+      "1099Form",
+    ]) {
       const once = eventNameSegment(raw);
       expect(eventNameSegment(once)).toBe(once);
     }
@@ -115,8 +123,9 @@ describe("entityEventName", () => {
 
   it("omits the prefix segment entirely when no prefix is given", () => {
     expect(entityEventName({ entity: "Lead", verb: "created" }).split(".")).toHaveLength(2);
-    expect(entityEventName({ prefix: "retail", entity: "Lead", verb: "created" }).split("."))
-      .toHaveLength(3);
+    expect(
+      entityEventName({ prefix: "retail", entity: "Lead", verb: "created" }).split("."),
+    ).toHaveLength(3);
   });
 
   it("does NOT segment the verb — the caller owns that, and both sources differ", () => {

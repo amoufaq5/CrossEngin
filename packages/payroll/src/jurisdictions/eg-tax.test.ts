@@ -53,7 +53,10 @@ describe("monthlySalaryTax", () => {
     expect(monthlySalaryTax(500_084).monthlyTaxPiastres).toBe(8); // 5,000.84 × 12 − 20,000 = 40,010.08
   });
   it("owes nothing within the exemption", () => {
-    expect(monthlySalaryTax(egp(1_000))).toMatchObject({ annualNetPounds: 0, monthlyTaxPiastres: 0 });
+    expect(monthlySalaryTax(egp(1_000))).toMatchObject({
+      annualNetPounds: 0,
+      monthlyTaxPiastres: 0,
+    });
     expect(monthlySalaryTax(-500).monthlyTaxPiastres).toBe(0);
   });
 });

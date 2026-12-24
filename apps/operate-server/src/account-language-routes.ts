@@ -50,10 +50,15 @@ function json(status: number, body: unknown): HandlerOutput {
  */
 export type LanguageBodyDecision =
   | { readonly kind: "ok"; readonly locale: BuiltinNoticeLanguage | null }
-  | { readonly kind: "invalid"; readonly code: "invalid_request" | "language_unsupported"; readonly detail: string };
+  | {
+      readonly kind: "invalid";
+      readonly code: "invalid_request" | "language_unsupported";
+      readonly detail: string;
+    };
 
 export function decideLanguageBody(body: Record<string, unknown> | null): LanguageBodyDecision {
-  if (body === null) return { kind: "invalid", code: "invalid_request", detail: "a JSON body is required" };
+  if (body === null)
+    return { kind: "invalid", code: "invalid_request", detail: "a JSON body is required" };
   for (const key of SUBJECT_BODY_KEYS) {
     if (Object.prototype.hasOwnProperty.call(body, key)) {
       return {
@@ -64,7 +69,11 @@ export function decideLanguageBody(body: Record<string, unknown> | null): Langua
     }
   }
   if (!Object.prototype.hasOwnProperty.call(body, "locale")) {
-    return { kind: "invalid", code: "invalid_request", detail: "locale is required (null returns to the workspace's language)" };
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "locale is required (null returns to the workspace's language)",
+    };
   }
   const raw = body["locale"];
   if (raw === null) return { kind: "ok", locale: null };
@@ -83,11 +92,17 @@ function personOf(
   principal: ResolvedPrincipal | null,
 ): { readonly userId: string } | HandlerOutput {
   if (principal === null) {
-    return json(401, { error: "authentication_required", detail: "sign in to change your language" });
+    return json(401, {
+      error: "authentication_required",
+      detail: "sign in to change your language",
+    });
   }
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   if (!selfGranted(ctx.allowedRoles, [primaryRole, ...(secondaryRoles ?? [])])) {
-    return json(403, { error: "forbidden", detail: "notification settings are not granted to this role" });
+    return json(403, {
+      error: "forbidden",
+      detail: "notification settings are not granted to this role",
+    });
   }
   if (principal.principalKind !== "user" || !UUID_RE.test(principal.principalId)) {
     return json(403, {
@@ -99,7 +114,10 @@ function personOf(
 }
 
 function unavailable(): HandlerOutput {
-  return json(503, { error: "account_unavailable", detail: "your account could not be read just now" });
+  return json(503, {
+    error: "account_unavailable",
+    detail: "your account could not be read just now",
+  });
 }
 
 function buildReadHandler(ctx: AccountLanguageRoutesContext): Handler {
@@ -113,7 +131,10 @@ function buildReadHandler(ctx: AccountLanguageRoutesContext): Handler {
       return unavailable();
     }
     if (locale === undefined) {
-      return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+      return json(404, {
+        error: "user_unknown",
+        detail: "this credential names a user that no longer exists",
+      });
     }
     return json(200, { locale, languages: BUILTIN_NOTICE_LANGUAGES });
   };
@@ -147,7 +168,10 @@ function buildSetHandler(ctx: AccountLanguageRoutesContext): Handler {
 }
 
 function route(operationId: string, method: RouteDefinition["method"]): RouteDefinition {
-  const pathSegments: PathSegment[] = ["v1", "account", "language"].map((value) => ({ kind: "literal", value }));
+  const pathSegments: PathSegment[] = ["v1", "account", "language"].map((value) => ({
+    kind: "literal",
+    value,
+  }));
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
     operationId,
@@ -168,7 +192,9 @@ function route(operationId: string, method: RouteDefinition["method"]): RouteDef
 }
 
 /** `GET` and `PUT /v1/account/language`. */
-export function buildAccountLanguageRoutes(ctx: AccountLanguageRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildAccountLanguageRoutes(
+  ctx: AccountLanguageRoutesContext,
+): readonly ExtraGatewayRoute[] {
   return [
     { route: route("account.language.read", "GET"), handler: buildReadHandler(ctx) },
     { route: route("account.language.set", "PUT"), handler: buildSetHandler(ctx) },

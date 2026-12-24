@@ -120,14 +120,22 @@ describe("SA end-of-service refusals", () => {
   it("refuses a bad currency, wage, date or unpaid leave", () => {
     expect(refusalCode(eos(400, "resignation", { currency: "AED" }))).toBe("currency_mismatch");
     expect(refusalCode(eos(400, "resignation", { wage: -1 }))).toBe("facts_invalid");
-    expect(refusalCode({ ...eos(400, "resignation"), unpaidLeaveDays: 1_000 })).toBe("facts_invalid");
-    expect(refusalCode({ ...eos(400, "resignation"), terminationDate: "2026-13-01" })).toBe("facts_invalid");
+    expect(refusalCode({ ...eos(400, "resignation"), unpaidLeaveDays: 1_000 })).toBe(
+      "facts_invalid",
+    );
+    expect(refusalCode({ ...eos(400, "resignation"), terminationDate: "2026-13-01" })).toBe(
+      "facts_invalid",
+    );
     expect(refusalCode({ ...eos(400, "resignation"), terminationDate: "2026-07-01" })).toBe("none");
-    expect(refusalCode({ ...eos(400, "resignation"), terminationDate: "2027-01-01" })).toBe("rule_set_not_found");
+    expect(refusalCode({ ...eos(400, "resignation"), terminationDate: "2027-01-01" })).toBe(
+      "rule_set_not_found",
+    );
   });
   it("refuses a termination before the hire date", () => {
     const input = eos(400, "resignation");
-    expect(refusalCode({ ...input, employee: { ...input.employee, hireDate: "2026-07-05" } })).toBe("facts_invalid");
+    expect(refusalCode({ ...input, employee: { ...input.employee, hireDate: "2026-07-05" } })).toBe(
+      "facts_invalid",
+    );
   });
   it("refuses malformed facts", () => {
     expect(refusalCode(eos(400, "resignation", { circumstance: "bored" }))).toBe("facts_invalid");

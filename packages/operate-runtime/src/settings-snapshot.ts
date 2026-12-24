@@ -34,12 +34,17 @@ export interface TransactionSettingsScope {
 }
 
 export function transactionSettingsScope(inner: SettingsStore): TransactionSettingsScope {
-  const scope = new AsyncLocalStorage<{ readonly tenantId: string; readonly settings: TenantSettings }>();
+  const scope = new AsyncLocalStorage<{
+    readonly tenantId: string;
+    readonly settings: TenantSettings;
+  }>();
   return {
     store: {
       get: async (tenantId) => {
         const held = scope.getStore();
-        return held !== undefined && held.tenantId === tenantId ? held.settings : inner.get(tenantId);
+        return held !== undefined && held.tenantId === tenantId
+          ? held.settings
+          : inner.get(tenantId);
       },
       // Writes go straight through: no effect writes settings, and a snapshot that absorbed one would
       // be a write that reached nobody.

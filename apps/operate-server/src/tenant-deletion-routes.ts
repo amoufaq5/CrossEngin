@@ -214,7 +214,11 @@ export type DeletionOutcomeLike =
     }
   | {
       readonly ok: false;
-      readonly refusals: readonly { readonly stage: string; readonly reason: string; readonly detail: string }[];
+      readonly refusals: readonly {
+        readonly stage: string;
+        readonly reason: string;
+        readonly detail: string;
+      }[];
     };
 
 /** The slice of the pipeline this route drives. One call; there is no un-delete. */
@@ -474,7 +478,8 @@ export function lifecycleReceipt(
   if (event === null) {
     return {
       recorded: false,
-      detail: "this deployment records no tenant lifecycle trail; the deletion is proven by the tombstone alone",
+      detail:
+        "this deployment records no tenant lifecycle trail; the deletion is proven by the tombstone alone",
     };
   }
   return { recorded: true, ...event };
@@ -542,7 +547,8 @@ export async function resolveVerifiedApproval(
       status: 403,
       body: {
         error: "four_eyes_required",
-        detail: "the caller verified this request: acting on it needs a second authenticated person",
+        detail:
+          "the caller verified this request: acting on it needs a second authenticated person",
       },
     };
   }
@@ -569,7 +575,10 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
     const principal = input.principal;
     if (principal === null) return json(401, { error: "authentication_required" });
     if (!allowed(ctx, principal, ctx.deleteRoles)) {
-      return json(403, { error: "forbidden", detail: "deleting a tenant is not granted to this role" });
+      return json(403, {
+        error: "forbidden",
+        detail: "deleting a tenant is not granted to this role",
+      });
     }
     const tenantId = input.params["id"] ?? "";
     if (!UUID_RE.test(tenantId)) {
@@ -669,7 +678,10 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
     // response never claims a restore that was not attempted (ADR-0331).
     const restoreAfterRefusal = async (
       requestStatus: string,
-    ): Promise<{ readonly tenantRestored: boolean | null; readonly lifecycleRecorded: boolean | null }> => {
+    ): Promise<{
+      readonly tenantRestored: boolean | null;
+      readonly lifecycleRecorded: boolean | null;
+    }> => {
       if (requestStatus !== "rejected" || ctx.tenantState === undefined) {
         return { tenantRestored: null, lifecycleRecorded: null };
       }
@@ -681,7 +693,10 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
         fromState = (await ctx.tenantState.restore(tenantId)).fromState;
       } catch (err) {
         ctx.onRestoreError?.(err, tenantId);
-        return { tenantRestored: false, lifecycleRecorded: ctx.lifecycleEvents === undefined ? null : false };
+        return {
+          tenantRestored: false,
+          lifecycleRecorded: ctx.lifecycleEvents === undefined ? null : false,
+        };
       }
       const lifecycleRecorded = await recordTenantLifecycle(ctx, {
         tenantId,
@@ -710,9 +725,13 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
       // Only a refusal raised inside the pipeline's own transaction proves the rollback, and only
       // that one closes the request: anything else is unknown, so the request stays `in_progress`
       // for the reconciler rather than being declared refused (the runner's rule, ADR-0321).
-      const proven = (err as { readonly name?: unknown } | null)?.name === "DeletionPipelineAborted";
+      const proven =
+        (err as { readonly name?: unknown } | null)?.name === "DeletionPipelineAborted";
       const { requestStatus, retryable } = proven
-        ? await settleProvenRefusal(refusalPairs(err), `rolled back: ${refusalReasons(err).join("; ")}`)
+        ? await settleProvenRefusal(
+            refusalPairs(err),
+            `rolled back: ${refusalReasons(err).join("; ")}`,
+          )
         : { requestStatus: "in_progress", retryable: false };
       const { tenantRestored, lifecycleRecorded } = await restoreAfterRefusal(requestStatus);
       await record(ctx, {
@@ -834,13 +853,16 @@ function buildDeleteHandler(ctx: TenantDeletionRoutesContext): Handler {
  */
 const UNREADABLE_REFUSAL = Object.freeze({ stage: "unknown", reason: "malformed_refusal" });
 
-function refusalPairs(err: unknown): readonly { readonly stage: string; readonly reason: string }[] {
+function refusalPairs(
+  err: unknown,
+): readonly { readonly stage: string; readonly reason: string }[] {
   const refusals = (err as { refusals?: unknown } | null)?.refusals;
   if (!Array.isArray(refusals)) return [UNREADABLE_REFUSAL];
   const pairs: { readonly stage: string; readonly reason: string }[] = [];
   for (const r of refusals) {
     const row = r as { stage?: unknown; reason?: unknown } | null;
-    if (typeof row?.stage !== "string" || typeof row.reason !== "string") return [UNREADABLE_REFUSAL];
+    if (typeof row?.stage !== "string" || typeof row.reason !== "string")
+      return [UNREADABLE_REFUSAL];
     pairs.push({ stage: row.stage, reason: row.reason });
   }
   return pairs;

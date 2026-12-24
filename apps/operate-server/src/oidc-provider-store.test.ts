@@ -20,12 +20,17 @@ interface Recorded {
  * tenant context sees no row and may write none, which is what the confined serving role gets, so a
  * store that forgot `withTenantContext` fails here instead of passing against a recorder.
  */
-function fakeConn(): { conn: PgConnection; log: Recorded[]; rows: Map<string, Record<string, unknown>>; links: { tenant: string; issuer: string; subject: string; user: string }[] } {
+function fakeConn(): {
+  conn: PgConnection;
+  log: Recorded[];
+  rows: Map<string, Record<string, unknown>>;
+  links: { tenant: string; issuer: string; subject: string; user: string }[];
+} {
   const log: Recorded[] = [];
   const rows = new Map<string, Record<string, unknown>>();
   const links: { tenant: string; issuer: string; subject: string; user: string }[] = [];
   let context: string | null = null;
-  const query = async <T,>(text: string, params: readonly unknown[] = []) => {
+  const query = async <T>(text: string, params: readonly unknown[] = []) => {
     assertBindArity(text, params);
     if (text.includes("set_config")) {
       context = String(params[0]);
@@ -36,16 +41,25 @@ function fakeConn(): { conn: PgConnection; log: Recorded[]; rows: Map<string, Re
     if (/^INSERT INTO meta\.tenant_oidc_providers/.test(text)) {
       if (!visible) throw new Error("42501 new row violates row-level security policy");
       const row = {
-        tenant_id: params[0], issuer: params[1], client_id: params[2], client_secret_sealed: params[3],
-        allowed_email_domains: params[4], scopes: params[5], enabled: params[6],
-        updated_at: new Date("2026-12-12T12:00:00Z"), updated_by: params[7],
+        tenant_id: params[0],
+        issuer: params[1],
+        client_id: params[2],
+        client_secret_sealed: params[3],
+        allowed_email_domains: params[4],
+        scopes: params[5],
+        enabled: params[6],
+        updated_at: new Date("2026-12-12T12:00:00Z"),
+        updated_by: params[7],
       };
       rows.set(String(params[0]), row);
       return { rows: [row] as unknown as T[], rowCount: 1 };
     }
     if (/^SELECT tenant_id, issuer/.test(text)) {
       const row = visible ? rows.get(String(params[0])) : undefined;
-      return { rows: (row === undefined ? [] : [row]) as unknown as T[], rowCount: row === undefined ? 0 : 1 };
+      return {
+        rows: (row === undefined ? [] : [row]) as unknown as T[],
+        rowCount: row === undefined ? 0 : 1,
+      };
     }
     if (/^DELETE FROM meta\.tenant_oidc_providers/.test(text)) {
       const had = visible && rows.delete(String(params[0]));
@@ -53,24 +67,35 @@ function fakeConn(): { conn: PgConnection; log: Recorded[]; rows: Map<string, Re
     }
     if (/^INSERT INTO meta\.tenant_oidc_subjects/.test(text)) {
       if (!visible) throw new Error("42501");
-      const [tenant, issuer, subject, user] = params.map(String) as [string, string, string, string];
+      const [tenant, issuer, subject, user] = params.map(String) as [
+        string,
+        string,
+        string,
+        string,
+      ];
       const conflict = links.some(
-        (l) => l.tenant === tenant && l.issuer === issuer && (l.subject === subject || l.user === user),
+        (l) =>
+          l.tenant === tenant && l.issuer === issuer && (l.subject === subject || l.user === user),
       );
       if (!conflict) links.push({ tenant, issuer, subject, user });
       return { rows: [] as T[], rowCount: conflict ? 0 : 1 };
     }
     if (/^SELECT user_id FROM meta\.tenant_oidc_subjects/.test(text)) {
       const hit = visible
-        ? links.find((l) => l.tenant === params[0] && l.issuer === params[1] && l.subject === params[2])
+        ? links.find(
+            (l) => l.tenant === params[0] && l.issuer === params[1] && l.subject === params[2],
+          )
         : undefined;
-      return { rows: (hit === undefined ? [] : [{ user_id: hit.user }]) as unknown as T[], rowCount: hit === undefined ? 0 : 1 };
+      return {
+        rows: (hit === undefined ? [] : [{ user_id: hit.user }]) as unknown as T[],
+        rowCount: hit === undefined ? 0 : 1,
+      };
     }
     throw new Error(`unexpected statement: ${text}`);
   };
   const conn: PgConnection = {
     query,
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => {
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => {
       try {
         return await fn(conn);
       } finally {
@@ -101,8 +126,15 @@ describe("PostgresOidcProviderStore", () => {
     const { conn, log } = fakeConn();
     const store = new PostgresOidcProviderStore(conn);
     const stored = await store.put(write);
-    expect(stored).toMatchObject({ tenantId: TENANT, clientSecretSealed: "a".repeat(48), enabled: true });
-    expect(await store.get(TENANT)).toMatchObject({ issuer: "https://idp.example.test", scopes: ["openid", "email"] });
+    expect(stored).toMatchObject({
+      tenantId: TENANT,
+      clientSecretSealed: "a".repeat(48),
+      enabled: true,
+    });
+    expect(await store.get(TENANT)).toMatchObject({
+      issuer: "https://idp.example.test",
+      scopes: ["openid", "email"],
+    });
     expect(await store.remove(TENANT)).toBe(true);
     expect(await store.get(TENANT)).toBeNull();
     expect(log.every((r) => r.tenant === TENANT)).toBe(true);
@@ -113,13 +145,24 @@ describe("PostgresOidcProviderStore", () => {
     const store = new PostgresOidcProviderStore(conn);
     const iss = "https://idp.example.test";
     expect(await store.linkedUser(TENANT, iss, "sub-1")).toBeNull();
-    expect(await store.linkSubject(TENANT, iss, "sub-1", USER_A)).toEqual({ kind: "linked", userId: USER_A });
+    expect(await store.linkSubject(TENANT, iss, "sub-1", USER_A)).toEqual({
+      kind: "linked",
+      userId: USER_A,
+    });
     expect(await store.linkedUser(TENANT, iss, "sub-1")).toBe(USER_A);
     // A second subject whose verified address names the same user: the account does not move.
-    expect(await store.linkSubject(TENANT, iss, "sub-2", USER_A)).toEqual({ kind: "user_linked_elsewhere" });
+    expect(await store.linkSubject(TENANT, iss, "sub-2", USER_A)).toEqual({
+      kind: "user_linked_elsewhere",
+    });
     // The same subject signing in concurrently with itself reads back as linked.
-    expect(await store.linkSubject(TENANT, iss, "sub-1", USER_A)).toEqual({ kind: "linked", userId: USER_A });
-    expect(await store.linkSubject(TENANT, iss, "sub-3", USER_B)).toEqual({ kind: "linked", userId: USER_B });
+    expect(await store.linkSubject(TENANT, iss, "sub-1", USER_A)).toEqual({
+      kind: "linked",
+      userId: USER_A,
+    });
+    expect(await store.linkSubject(TENANT, iss, "sub-3", USER_B)).toEqual({
+      kind: "linked",
+      userId: USER_B,
+    });
   });
 
   it("refuses a row of the wrong shape rather than coercing it", async () => {
@@ -131,6 +174,8 @@ describe("PostgresOidcProviderStore", () => {
   });
 
   it("refuses an invalid schema identifier", () => {
-    expect(() => new PostgresOidcProviderStore(fakeConn().conn, { schema: "meta; drop" })).toThrow(/invalid schema/);
+    expect(() => new PostgresOidcProviderStore(fakeConn().conn, { schema: "meta; drop" })).toThrow(
+      /invalid schema/,
+    );
   });
 });

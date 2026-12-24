@@ -4,11 +4,7 @@ import {
   type ProviderKind,
 } from "@crossengin/notifications";
 
-import {
-  CHANNEL_MISMATCH_ERROR_CODE,
-  truncateErrorMessage,
-  type SendResult,
-} from "./email-ses.js";
+import { CHANNEL_MISMATCH_ERROR_CODE, truncateErrorMessage, type SendResult } from "./email-ses.js";
 import { parseRetryAfter, RETRY_AFTER_HEADER, type PageFetchLike } from "./retry-after.js";
 
 /*
@@ -171,6 +167,7 @@ export const RECIPIENT_NOT_E164_ERROR_CODE = "recipient_not_e164";
  * characters. A shape check — whether the mailbox exists is the provider's question.
  */
 // eslint-disable-next-line no-control-regex -- refusing control characters is the point of this pattern
-export const PLAIN_EMAIL_PATTERN = /^[^\s<>,;"()\\[\]\u0000-\u001f\u007f]+@[^\s<>,;"()\\[\]@\u0000-\u001f\u007f]+\.[^\s<>,;"()\\[\]@\u0000-\u001f\u007f]+$/;
+export const PLAIN_EMAIL_PATTERN =
+  /^[^\s<>,;"()\\[\]\u0000-\u001f\u007f]+@[^\s<>,;"()\\[\]@\u0000-\u001f\u007f]+\.[^\s<>,;"()\\[\]@\u0000-\u001f\u007f]+$/;
 
 export const RECIPIENT_NOT_AN_EMAIL_ERROR_CODE = "recipient_not_an_email_address";

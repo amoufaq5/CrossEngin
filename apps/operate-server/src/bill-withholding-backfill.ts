@@ -147,26 +147,42 @@ export const BACKFILL_BILL_REFUSAL_REMEDY: Readonly<Record<BackfillBillRefusal, 
   recognition_entry_absent:
     "no -GL entry carries this bill's number, though recognition posts one for every bill with a positive" +
     " total; check whether the entry was renumbered or removed, then re-run",
-  recognition_entry_ambiguous: "more than one -GL entry carries this bill's number; reverse the duplicate, then re-run",
-  entry_not_posted: "the bill's -GL entry is not posted (a draft or reversed entry is not what accounts payable says)",
-  entry_source_mismatch: "the entry numbered for this bill was not written by bill recognition; check it by hand",
+  recognition_entry_ambiguous:
+    "more than one -GL entry carries this bill's number; reverse the duplicate, then re-run",
+  entry_not_posted:
+    "the bill's -GL entry is not posted (a draft or reversed entry is not what accounts payable says)",
+  entry_source_mismatch:
+    "the entry numbered for this bill was not written by bill recognition; check it by hand",
   entry_lines_unreadable: "the entry's lines could not be read in full; check it by hand",
-  line_amount_unreadable: "a line's debit or credit is not a decimal; correct the line, then re-run",
+  line_amount_unreadable:
+    "a line's debit or credit is not a decimal; correct the line, then re-run",
   control_line_absent:
     "the entry carries no accounts-payable control line under the description recognition writes; check it by hand",
-  control_line_ambiguous: "the entry carries more than one accounts-payable control line; check it by hand",
+  control_line_ambiguous:
+    "the entry carries more than one accounts-payable control line; check it by hand",
   currency_mismatch: "the entry's lines are not in the bill's currency; check it by hand",
   derivation_disagrees:
     "total less the control line is not the sum of the withholding lines, so the entry no longer describes the bill; check it by hand",
-  audit_unrecorded: "the audit row could not be written, so the stamp was rolled back; fix the audit table and re-run",
+  audit_unrecorded:
+    "the audit row could not be written, so the stamp was rolled back; fix the audit table and re-run",
 };
 
 /** What the stamp makes owed against what completed payments have applied. */
 export type BillCoverage =
   | { readonly kind: "now_covered"; readonly owed: string; readonly applied: string }
   | { readonly kind: "settled"; readonly owed: string; readonly applied: string }
-  | { readonly kind: "still_open"; readonly owed: string; readonly applied: string; readonly outstanding: string }
-  | { readonly kind: "overpaid"; readonly owed: string; readonly applied: string; readonly overpaidBy: string }
+  | {
+      readonly kind: "still_open";
+      readonly owed: string;
+      readonly applied: string;
+      readonly outstanding: string;
+    }
+  | {
+      readonly kind: "overpaid";
+      readonly owed: string;
+      readonly applied: string;
+      readonly overpaidBy: string;
+    }
   | { readonly kind: "unread" };
 
 export type BillBackfillOutcome =
@@ -198,7 +214,12 @@ export type BillBackfillOutcome =
       readonly coverage: BillCoverage;
     }
   | { readonly kind: "nothing_withheld"; readonly billId: string; readonly billNumber: string }
-  | { readonly kind: "state_changed"; readonly billId: string; readonly billNumber: string; readonly state: string }
+  | {
+      readonly kind: "state_changed";
+      readonly billId: string;
+      readonly billNumber: string;
+      readonly state: string;
+    }
   | {
       readonly kind: "refused";
       readonly billId: string;
@@ -231,7 +252,9 @@ export interface BillWithholdingBackfillReport {
  * would and nowhere else.
  */
 export function billWithholdingStampedFor(manifest: Manifest): boolean {
-  return defaultEffectStamps(manifest).some((s) => s.entity === "Bill" && s.field === BACKFILL_STAMP_FIELD);
+  return defaultEffectStamps(manifest).some(
+    (s) => s.entity === "Bill" && s.field === BACKFILL_STAMP_FIELD,
+  );
 }
 
 /** The derivation's answer for one entry's lines. */
@@ -265,7 +288,11 @@ export function deriveBillWithholding(input: {
 }): WithholdingDerivation {
   const totalUnits = moneyUnits(input.total);
   if (totalUnits === null) {
-    return { kind: "refused", reason: "bill_total_unreadable", detail: "the bill's total is not a decimal" };
+    return {
+      kind: "refused",
+      reason: "bill_total_unreadable",
+      detail: "the bill's total is not a decimal",
+    };
   }
   const controls: ReadLine[] = [];
   const withholding: ReadLine[] = [];
@@ -278,10 +305,18 @@ export function deriveBillWithholding(input: {
     const debit = moneyUnits(line["debit"] ?? 0);
     const credit = moneyUnits(line["credit"] ?? 0);
     if (debit === null || credit === null) {
-      return { kind: "refused", reason: "line_amount_unreadable", detail: `line ${id}'s debit or credit is not a decimal` };
+      return {
+        kind: "refused",
+        reason: "line_amount_unreadable",
+        detail: `line ${id}'s debit or credit is not a decimal`,
+      };
     }
     const lineCurrency = line["currency"];
-    if (typeof input.currency === "string" && typeof lineCurrency === "string" && lineCurrency !== input.currency) {
+    if (
+      typeof input.currency === "string" &&
+      typeof lineCurrency === "string" &&
+      lineCurrency !== input.currency
+    ) {
       return {
         kind: "refused",
         reason: "currency_mismatch",
@@ -340,7 +375,10 @@ export function deriveBillWithholding(input: {
  * How an existing value compares with the derived one. An unreadable value disagrees rather than
  * reading as absent: absent would let this pass overwrite a figure it cannot read.
  */
-export function compareStoredWithholding(stored: unknown, derivedUnits: bigint): "absent" | "equal" | "disagrees" {
+export function compareStoredWithholding(
+  stored: unknown,
+  derivedUnits: bigint,
+): "absent" | "equal" | "disagrees" {
   if (stored === undefined || stored === null) return "absent";
   const units = moneyUnits(stored);
   if (units === null) return "disagrees";
@@ -363,7 +401,9 @@ export function classifyCoverage(input: {
     return { kind: "overpaid", owed, applied, overpaidBy: renderMoney(appliedUnits - owedUnits) };
   }
   if (settlementIsCovered(unitsToNumber(owedUnits), input.applied)) {
-    return input.state === "paid" ? { kind: "settled", owed, applied } : { kind: "now_covered", owed, applied };
+    return input.state === "paid"
+      ? { kind: "settled", owed, applied }
+      : { kind: "now_covered", owed, applied };
   }
   return { kind: "still_open", owed, applied, outstanding: renderMoney(owedUnits - appliedUnits) };
 }
@@ -386,7 +426,9 @@ export interface TenantBackfillInput {
  * One tenant's pass: every eligible bill, each in its own transaction under its own row lock, so a
  * refused bill costs only itself and a stamp commits with its audit row or not at all.
  */
-export async function backfillTenantBills(input: TenantBackfillInput): Promise<TenantBackfillReport> {
+export async function backfillTenantBills(
+  input: TenantBackfillInput,
+): Promise<TenantBackfillReport> {
   const ids: string[] = [];
   let listed;
   try {
@@ -394,14 +436,21 @@ export async function backfillTenantBills(input: TenantBackfillInput): Promise<T
       input.store,
       input.tenantId,
       "Bill",
-      { sort: [], filters: [{ field: "state", op: "in", value: [...BACKFILL_ELIGIBLE_BILL_STATES] }] },
+      {
+        sort: [],
+        filters: [{ field: "state", op: "in", value: [...BACKFILL_ELIGIBLE_BILL_STATES] }],
+      },
       { ceiling: TENANT_BILL_CEILING },
       (rows) => {
         for (const r of rows) if (isEligibleState(r["state"])) ids.push(String(r["id"]));
       },
     );
   } catch (err) {
-    return { tenantId: input.tenantId, refusal: { reason: "bills_unreadable", detail: describeError(err) }, bills: [] };
+    return {
+      tenantId: input.tenantId,
+      refusal: { reason: "bills_unreadable", detail: describeError(err) },
+      bills: [],
+    };
   }
   if (!listed.complete) {
     return {
@@ -418,7 +467,10 @@ export async function backfillTenantBills(input: TenantBackfillInput): Promise<T
   return { tenantId: input.tenantId, refusal: null, bills };
 }
 
-async function backfillOneBill(input: TenantBackfillInput, billId: string): Promise<BillBackfillOutcome> {
+async function backfillOneBill(
+  input: TenantBackfillInput,
+  billId: string,
+): Promise<BillBackfillOutcome> {
   let billNumber = billId;
   try {
     return await input.store.withTransaction(input.tenantId, async (tx) => {
@@ -435,15 +487,33 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
       if (!isEligibleState(state)) return { kind: "state_changed", billId, billNumber, state };
       const totalUnits = moneyUnits(bill["total"]);
       if (totalUnits === null) {
-        return refuse(billId, billNumber, "bill_total_unreadable", "the bill's total is not a decimal");
+        return refuse(
+          billId,
+          billNumber,
+          "bill_total_unreadable",
+          "the bill's total is not a decimal",
+        );
       }
       // Recognition posts nothing for a total of zero or less, so there is no entry to read and
       // nothing withheld; refusing it for the absent entry would fail every run on a bill that is right.
       if (totalUnits <= 0n) {
         const stored = bill[BACKFILL_STAMP_FIELD];
         if (compareStoredWithholding(stored, 0n) === "disagrees") {
-          const coverage = await coverageOf(tx, input, billId, { totalUnits, withholdingUnits: 0n, state });
-          return await stamp(tx, input, { billId, billNumber, stored, units: 0n, coverage, entryId: null, controlLineId: null, withholdingLineIds: [] });
+          const coverage = await coverageOf(tx, input, billId, {
+            totalUnits,
+            withholdingUnits: 0n,
+            state,
+          });
+          return await stamp(tx, input, {
+            billId,
+            billNumber,
+            stored,
+            units: 0n,
+            coverage,
+            entryId: null,
+            controlLineId: null,
+            withholdingLineIds: [],
+          });
         }
         return { kind: "nothing_withheld", billId, billNumber };
       }
@@ -451,7 +521,12 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
       if (typeof bill["bill_number"] === "string") {
         const sharing = await countMatching(tx, input.tenantId, "Bill", "bill_number", billNumber);
         if (sharing.count > 1 || !sharing.complete) {
-          return refuse(billId, billNumber, "bill_number_shared", `bills numbered ${billNumber}: more than one`);
+          return refuse(
+            billId,
+            billNumber,
+            "bill_number_shared",
+            `bills numbered ${billNumber}: more than one`,
+          );
         }
       }
       const entryNumber = `${billNumber}${BILL_RECOGNITION_ENTRY_SUFFIX}`;
@@ -467,15 +542,30 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
         },
       );
       if (!entryRead.complete || entries.length > 1) {
-        return refuse(billId, billNumber, "recognition_entry_ambiguous", `more than one entry is numbered ${entryNumber}`);
+        return refuse(
+          billId,
+          billNumber,
+          "recognition_entry_ambiguous",
+          `more than one entry is numbered ${entryNumber}`,
+        );
       }
       const entry = entries[0];
       if (entry === undefined) {
-        return refuse(billId, billNumber, "recognition_entry_absent", `no entry is numbered ${entryNumber}`);
+        return refuse(
+          billId,
+          billNumber,
+          "recognition_entry_absent",
+          `no entry is numbered ${entryNumber}`,
+        );
       }
       const entryId = String(entry["id"]);
       if (entry["state"] !== "posted") {
-        return refuse(billId, billNumber, "entry_not_posted", `entry ${entryId} is ${String(entry["state"] ?? "unset")}`);
+        return refuse(
+          billId,
+          billNumber,
+          "entry_not_posted",
+          `entry ${entryId} is ${String(entry["state"] ?? "unset")}`,
+        );
       }
       if (entry["source"] !== "bill") {
         return refuse(
@@ -505,8 +595,13 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
         );
       }
 
-      const derived = deriveBillWithholding({ total: bill["total"], currency: bill["currency"], lines });
-      if (derived.kind === "refused") return refuse(billId, billNumber, derived.reason, derived.detail);
+      const derived = deriveBillWithholding({
+        total: bill["total"],
+        currency: bill["currency"],
+        lines,
+      });
+      if (derived.kind === "refused")
+        return refuse(billId, billNumber, derived.reason, derived.detail);
       const stored = bill[BACKFILL_STAMP_FIELD];
       const comparison = compareStoredWithholding(stored, derived.withholdingUnits);
       if (comparison === "absent" && derived.withholdingUnits === 0n) {
@@ -518,7 +613,8 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
         state,
       });
       const withholding = renderMoney(derived.withholdingUnits);
-      if (comparison === "equal") return { kind: "already_stamped", billId, billNumber, withholding, coverage };
+      if (comparison === "equal")
+        return { kind: "already_stamped", billId, billNumber, withholding, coverage };
 
       return await stamp(tx, input, {
         billId,
@@ -532,7 +628,8 @@ async function backfillOneBill(input: TenantBackfillInput, billId: string): Prom
       });
     });
   } catch (err) {
-    if (isEntityAuditUnrecorded(err)) return refuse(billId, billNumber, "audit_unrecorded", err.message);
+    if (isEntityAuditUnrecorded(err))
+      return refuse(billId, billNumber, "audit_unrecorded", err.message);
     return refuse(billId, billNumber, "bill_unreadable", describeError(err));
   }
 }
@@ -564,7 +661,8 @@ async function stamp(
       [BACKFILL_STAMP_FIELD]: unitsToNumber(s.units),
       updated_at: updatedAt,
     });
-    if (written === null) return refuse(s.billId, s.billNumber, "bill_absent", "the bill vanished under its own lock");
+    if (written === null)
+      return refuse(s.billId, s.billNumber, "bill_absent", "the bill vanished under its own lock");
     const payloads = entityAuditPayloads(
       { [BACKFILL_STAMP_FIELD]: replaced },
       { [BACKFILL_STAMP_FIELD]: withholding },
@@ -614,15 +712,25 @@ async function coverageOf(
   tx: EntityStore,
   input: TenantBackfillInput,
   billId: string,
-  amounts: { readonly totalUnits: bigint; readonly withholdingUnits: bigint; readonly state: string },
+  amounts: {
+    readonly totalUnits: bigint;
+    readonly withholdingUnits: bigint;
+    readonly state: string;
+  },
 ): Promise<BillCoverage> {
   if (input.paymentEntity === null) return classifyCoverage({ ...amounts, applied: 0 });
   // The declaration's spec, so this classification counts what the settlement posting cleared on the
   // payable side and nothing else (ADR-0468).
-  const read = await readAppliedToDocument(tx, input.tenantId, declaredSettlementSpec("Bill"), billId, {
-    paymentEntity: input.paymentEntity,
-    ceiling: BILL_PAYMENT_CEILING,
-  });
+  const read = await readAppliedToDocument(
+    tx,
+    input.tenantId,
+    declaredSettlementSpec("Bill"),
+    billId,
+    {
+      paymentEntity: input.paymentEntity,
+      ceiling: BILL_PAYMENT_CEILING,
+    },
+  );
   if (!read.complete) return { kind: "unread" };
   return classifyCoverage({ ...amounts, applied: read.applied });
 }
@@ -705,8 +813,12 @@ function billLine(outcome: BillBackfillOutcome, plan: boolean): string {
     case "stamped":
       return (
         `${who}: ${plan ? "would stamp" : "stamped"} ${outcome.withholding}` +
-        (outcome.entryId === null ? " (total not positive, so nothing is withheld)" : ` from entry ${outcome.entryId}`) +
-        (outcome.replaced === null ? "" : `, replacing ${outcome.replaced} that no entry supports`) +
+        (outcome.entryId === null
+          ? " (total not positive, so nothing is withheld)"
+          : ` from entry ${outcome.entryId}`) +
+        (outcome.replaced === null
+          ? ""
+          : `, replacing ${outcome.replaced} that no entry supports`) +
         ` — ${coverageLine(outcome.coverage)}`
       );
     case "already_stamped":
@@ -745,7 +857,8 @@ export function formatBillWithholdingBackfill(report: BillWithholdingBackfillRep
       );
       continue;
     }
-    const count = (kind: BillBackfillOutcome["kind"]): number => tenant.bills.filter((b) => b.kind === kind).length;
+    const count = (kind: BillBackfillOutcome["kind"]): number =>
+      tenant.bills.filter((b) => b.kind === kind).length;
     out.push(
       `tenant ${tenant.tenantId}: ${tenant.bills.length.toString()} bill(s) examined — ` +
         `${count("stamped").toString()} ${report.plan ? "would be stamped" : "stamped"}, ` +
@@ -765,6 +878,10 @@ export function formatBillWithholdingBackfill(report: BillWithholdingBackfillRep
         " was judged against the unstamped bill; re-run to re-check the coverage of bills paid meanwhile",
     );
   }
-  out.push(report.ok ? "verdict: OK" : "verdict: REFUSED — see the lines above; nothing refused was written");
+  out.push(
+    report.ok
+      ? "verdict: OK"
+      : "verdict: REFUSED — see the lines above; nothing refused was written",
+  );
   return out.join("\n");
 }

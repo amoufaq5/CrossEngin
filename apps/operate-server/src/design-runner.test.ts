@@ -17,7 +17,10 @@ import {
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const JOB_ID = "adj_0001";
-const OK_MANIFEST: Record<string, unknown> = { meta: { slug: "acme/crm" }, entities: [{ name: "Lead" }] };
+const OK_MANIFEST: Record<string, unknown> = {
+  meta: { slug: "acme/crm" },
+  entities: [{ name: "Lead" }],
+};
 
 function delay(ms: number): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -49,8 +52,12 @@ function jobRecord(over: Partial<DesignJobRecordLike> = {}): DesignJobRecordLike
 class FakeJobStore implements DesignJobStoreLike {
   readonly calls: string[] = [];
   readonly updates: DesignJobProgressInputLike[] = [];
-  readonly succeedCalls: Array<{ tenantId: string; id: string; proposalId: string; providerLabel: string | null }> =
-    [];
+  readonly succeedCalls: Array<{
+    tenantId: string;
+    id: string;
+    proposalId: string;
+    providerLabel: string | null;
+  }> = [];
   readonly failCalls: Array<{
     tenantId: string;
     id: string;
@@ -66,7 +73,12 @@ class FakeJobStore implements DesignJobStoreLike {
 
   async create(tenantId: string, input: DesignJobCreateInput): Promise<DesignJobRecordLike> {
     this.calls.push("create");
-    return jobRecord({ tenantId, name: input.name, description: input.description, maxAttempts: input.maxAttempts });
+    return jobRecord({
+      tenantId,
+      name: input.name,
+      description: input.description,
+      maxAttempts: input.maxAttempts,
+    });
   }
 
   async getById(tenantId: string, id: string): Promise<DesignJobRecordLike | null> {
@@ -96,7 +108,13 @@ class FakeJobStore implements DesignJobStoreLike {
     this.succeedCalls.push({ tenantId, id, ...input });
     if (this.terminalError !== null) throw this.terminalError;
     if (this.terminalReturnsNull) return null;
-    return jobRecord({ tenantId, id, status: "succeeded", phase: "done", proposalId: input.proposalId });
+    return jobRecord({
+      tenantId,
+      id,
+      status: "succeeded",
+      phase: "done",
+      proposalId: input.proposalId,
+    });
   }
 
   async fail(
@@ -179,7 +197,12 @@ function harness(designer: ProgressingDesignerLike): Harness {
   };
 }
 
-const INPUT = { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: "u_designer", revision: null };
+const INPUT = {
+  description: "A CRM for plumbers",
+  name: "Plumber CRM",
+  designedBy: "u_designer",
+  revision: null,
+};
 
 describe("design-runner — constants", () => {
   it("caps design retries at three attempts", () => {
@@ -191,7 +214,12 @@ describe("design-runner — happy path", () => {
   it("marks the job running/generating, streams progress, then succeeds", async () => {
     const h = harness(designerEmitting([prog("generating", 1, 120), prog("validating", 1, 4200)]));
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
-    expect(h.jobs.calls).toEqual(["update:generating", "update:generating", "update:validating", "succeed"]);
+    expect(h.jobs.calls).toEqual([
+      "update:generating",
+      "update:generating",
+      "update:validating",
+      "succeed",
+    ]);
     expect(h.jobs.updates[0]).toEqual({ status: "running", phase: "generating" });
     expect(h.jobs.updates[2]).toEqual({
       status: "running",
@@ -224,7 +252,12 @@ describe("design-runner — happy path", () => {
       },
     ]);
     expect(h.jobs.succeedCalls).toEqual([
-      { tenantId: TENANT, id: JOB_ID, proposalId: "aim_0001", providerLabel: "anthropic/claude-sonnet-4-6" },
+      {
+        tenantId: TENANT,
+        id: JOB_ID,
+        proposalId: "aim_0001",
+        providerLabel: "anthropic/claude-sonnet-4-6",
+      },
     ]);
   });
 
@@ -238,11 +271,17 @@ describe("design-runner — happy path", () => {
     await runDesignJob(h.opts, TENANT, JOB_ID, {
       ...INPUT,
       description: "add a due date to Rentals",
-      revision: { revisesId: "00000000-0000-4000-8000-0000000000b1", previous, allowRemovals: false },
+      revision: {
+        revisesId: "00000000-0000-4000-8000-0000000000b1",
+        previous,
+        allowRemovals: false,
+      },
     });
     // The id is the runner's to record, not the designer's to see.
     expect(seen).toEqual([{ previous, allowRemovals: false }]);
-    expect(h.manifests.createCalls[0]?.input.revisesId).toBe("00000000-0000-4000-8000-0000000000b1");
+    expect(h.manifests.createCalls[0]?.input.revisesId).toBe(
+      "00000000-0000-4000-8000-0000000000b1",
+    );
     expect(h.manifests.createCalls[0]?.input.description).toBe("add a due date to Rentals");
   });
 
@@ -274,7 +313,13 @@ describe("design-runner — failure paths", () => {
     const h = harness(
       designerEmitting(
         [prog("retrying", 3, 10)],
-        okResult({ ok: false, manifest: null, manifestHash: null, issues: ["invalid slug"], attempts: 3 }),
+        okResult({
+          ok: false,
+          manifest: null,
+          manifestHash: null,
+          issues: ["invalid slug"],
+          attempts: 3,
+        }),
       ),
     );
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
@@ -305,7 +350,9 @@ describe("design-runner — failure paths", () => {
       ),
     );
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
-    expect(h.jobs.failCalls[0]?.error).toBe("the proposal being revised is 40000 characters of JSON");
+    expect(h.jobs.failCalls[0]?.error).toBe(
+      "the proposal being revised is 40000 characters of JSON",
+    );
   });
 
   it("fails an ok result whose manifest is missing", async () => {
@@ -321,7 +368,9 @@ describe("design-runner — failure paths", () => {
       throw boom;
     });
     await expect(runDesignJob(h.opts, TENANT, JOB_ID, INPUT)).resolves.toBeUndefined();
-    expect(h.jobs.failCalls).toEqual([{ tenantId: TENANT, id: JOB_ID, error: "provider timed out" }]);
+    expect(h.jobs.failCalls).toEqual([
+      { tenantId: TENANT, id: JOB_ID, error: "provider timed out" },
+    ]);
     expect(h.errors).toEqual([boom]);
   });
 
@@ -353,13 +402,21 @@ describe("design-runner — progress write ordering", () => {
     const h = harness(designerEmitting([prog("generating", 1, 5), prog("validating", 1, 50)]));
     h.jobs.updateDelayMs = () => 15;
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
-    expect(h.jobs.calls).toEqual(["update:generating", "update:generating", "update:validating", "succeed"]);
+    expect(h.jobs.calls).toEqual([
+      "update:generating",
+      "update:generating",
+      "update:validating",
+      "succeed",
+    ]);
     expect(h.jobs.calls.at(-1)).toBe("succeed");
   });
 
   it("keeps the terminal fail last even when progress writes are slow", async () => {
     const h = harness(
-      designerEmitting([prog("retrying", 2, 5)], okResult({ ok: false, manifest: null, manifestHash: null })),
+      designerEmitting(
+        [prog("retrying", 2, 5)],
+        okResult({ ok: false, manifest: null, manifestHash: null }),
+      ),
     );
     h.jobs.updateDelayMs = () => 12;
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);
@@ -368,7 +425,11 @@ describe("design-runner — progress write ordering", () => {
 
   it("serializes progress writes in emission order despite unequal write latency", async () => {
     const h = harness(
-      designerEmitting([prog("generating", 1, 1), prog("validating", 1, 2), prog("retrying", 2, 3)]),
+      designerEmitting([
+        prog("generating", 1, 1),
+        prog("validating", 1, 2),
+        prog("retrying", 2, 3),
+      ]),
     );
     // Descending delays: an unchained implementation would land these out of order.
     const delays = [30, 20, 10, 1];
@@ -408,8 +469,13 @@ describe("design-runner — budget accounting", () => {
   it("records no spend itself: the designer charged it, and a second record would double it", async () => {
     const base = harness(designerEmitting([])).opts;
     // The runner takes no budget any more, so a caller still passing one is a compile error.
-    // @ts-expect-error -- `budget` is not a runner option.
-    const refused: DesignRunnerOptions = { jobs: base.jobs, manifests: base.manifests, designer: base.designer, budget: {} };
+    const refused: DesignRunnerOptions = {
+      jobs: base.jobs,
+      manifests: base.manifests,
+      designer: base.designer,
+      // @ts-expect-error -- `budget` is not a runner option.
+      budget: {},
+    };
     void refused;
     const h = harness(designerEmitting([]));
     await runDesignJob(h.opts, TENANT, JOB_ID, INPUT);

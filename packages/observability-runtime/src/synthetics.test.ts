@@ -14,7 +14,13 @@ const decl: SyntheticCheckDeclaration = {
   name: "Orders endpoint probe",
   schedule: "*/5 * * * *",
   region: "us-east",
-  check: { kind: "http", url: "https://api.example.com/health", method: "GET", expectStatus: [200], timeoutMs: 5_000 },
+  check: {
+    kind: "http",
+    url: "https://api.example.com/health",
+    method: "GET",
+    expectStatus: [200],
+    timeoutMs: 5_000,
+  },
   alertAfterConsecutiveFailures: 2,
 };
 
@@ -45,9 +51,7 @@ describe("SyntheticResultSchema", () => {
 
 describe("consecutiveFailures", () => {
   it("counts trailing failures", () => {
-    expect(
-      consecutiveFailures([result("pass", 0), result("fail", 1), result("fail", 2)]),
-    ).toBe(2);
+    expect(consecutiveFailures([result("pass", 0), result("fail", 1), result("fail", 2)])).toBe(2);
   });
   it("resets when the latest is a pass", () => {
     expect(consecutiveFailures([result("fail", 0), result("pass", 1)])).toBe(0);

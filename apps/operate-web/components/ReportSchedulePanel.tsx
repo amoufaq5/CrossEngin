@@ -39,7 +39,10 @@ function when(iso: string): string {
 }
 
 function weekdayName(day: number): string {
-  return new Date(SUNDAY + day * 86_400_000).toLocaleDateString(uiIntlTag(), { weekday: "long", timeZone: "UTC" });
+  return new Date(SUNDAY + day * 86_400_000).toLocaleDateString(uiIntlTag(), {
+    weekday: "long",
+    timeZone: "UTC",
+  });
 }
 
 function frequencyLabel(f: Frequency): string {
@@ -78,7 +81,9 @@ function deliveryStatusLabel(s: DeliveryView["status"]): string {
 }
 
 function candidateName(c: ScheduleCandidate): string {
-  return c.displayName !== null && c.displayName.trim() !== "" ? `${c.displayName} <${c.email}>` : c.email;
+  return c.displayName !== null && c.displayName.trim() !== ""
+    ? `${c.displayName} <${c.email}>`
+    : c.email;
 }
 
 interface Draft {
@@ -93,7 +98,15 @@ interface Draft {
 
 function draftOf(s: ReportSchedule | null): Draft {
   if (s === null) {
-    return { frequency: "daily", weekday: 1, dayOfMonth: 1, localTime: "08:00", timeZone: browserTimeZone(), recipients: [], enabled: true };
+    return {
+      frequency: "daily",
+      weekday: 1,
+      dayOfMonth: 1,
+      localTime: "08:00",
+      timeZone: browserTimeZone(),
+      recipients: [],
+      enabled: true,
+    };
   }
   return {
     frequency: s.rule.frequency,
@@ -112,9 +125,15 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
   const [deliveries, setDeliveries] = useState<readonly DeliveryView[]>([]);
   const [schedule, setSchedule] = useState<ReportSchedule | null>(null);
   const [draft, setDraft] = useState<Draft>(() => draftOf(null));
-  const [candidates, setCandidates] = useState<{ readonly data: readonly ScheduleCandidate[]; readonly truncated: boolean } | null>(null);
+  const [candidates, setCandidates] = useState<{
+    readonly data: readonly ScheduleCandidate[];
+    readonly truncated: boolean;
+  } | null>(null);
   const [opened, setOpened] = useState<OpenedDelivery | null>(null);
-  const [failure, setFailure] = useState<{ readonly error: unknown; readonly operation: string } | null>(null);
+  const [failure, setFailure] = useState<{
+    readonly error: unknown;
+    readonly operation: string;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -124,7 +143,10 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
     setDeliveries(history.deliveries);
     setIsOwner(history.isOwner);
     if (history.isOwner) {
-      const [current, people] = await Promise.all([getSchedule(reportId), scheduleCandidates(reportId)]);
+      const [current, people] = await Promise.all([
+        getSchedule(reportId),
+        scheduleCandidates(reportId),
+      ]);
       setSchedule(current);
       setDraft(draftOf(current));
       setCandidates(people);
@@ -196,7 +218,10 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
       const outcome = await runScheduleNow(reportId);
       setNotice(
         outcome.status === "delivered"
-          ? tr("reportSchedule.ranDelivered", { delivered: outcome.delivered, skipped: outcome.skipped })
+          ? tr("reportSchedule.ranDelivered", {
+              delivered: outcome.delivered,
+              skipped: outcome.skipped,
+            })
           : tr("reportSchedule.ranRefused", { code: outcome.code ?? outcome.status }),
       );
       await reload();
@@ -208,11 +233,17 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
     });
 
   const toggleRecipient = (userId: string, on: boolean): void => {
-    setDraft((d) => ({ ...d, recipients: on ? [...d.recipients, userId] : d.recipients.filter((r) => r !== userId) }));
+    setDraft((d) => ({
+      ...d,
+      recipients: on ? [...d.recipients, userId] : d.recipients.filter((r) => r !== userId),
+    }));
   };
 
   const keepUntil = useMemo(() => {
-    const last = deliveries.map((d) => d.expiresAt).sort().at(-1);
+    const last = deliveries
+      .map((d) => d.expiresAt)
+      .sort()
+      .at(-1);
     return last === undefined ? null : when(last);
   }, [deliveries]);
 
@@ -223,19 +254,27 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
       {isOwner && (
         <div className="space-y-3">
           <p className="text-xs text-ink-muted">{tr("reportSchedule.intro")}</p>
-          {schedule === null && <p className="text-sm text-ink-muted">{tr("reportSchedule.none")}</p>}
+          {schedule === null && (
+            <p className="text-sm text-ink-muted">{tr("reportSchedule.none")}</p>
+          )}
           {schedule !== null && !schedule.schedulerRunning && (
             <p className="text-xs text-amber-700">{tr("reportSchedule.schedulerOff")}</p>
           )}
           {schedule !== null && (
             <p className="text-xs text-ink-muted">
-              {schedule.nextRunAt !== null ? tr("reportSchedule.nextRun", { when: when(schedule.nextRunAt) }) : tr("reportSchedule.paused")}
+              {schedule.nextRunAt !== null
+                ? tr("reportSchedule.nextRun", { when: when(schedule.nextRunAt) })
+                : tr("reportSchedule.paused")}
             </p>
           )}
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col text-xs text-ink-muted">
               {tr("reportSchedule.frequency")}
-              <select className={inputClass} value={draft.frequency} onChange={(e) => setDraft({ ...draft, frequency: e.target.value as Frequency })}>
+              <select
+                className={inputClass}
+                value={draft.frequency}
+                onChange={(e) => setDraft({ ...draft, frequency: e.target.value as Frequency })}
+              >
                 {FREQUENCIES.map((f) => (
                   <option key={f} value={f}>
                     {frequencyLabel(f)}
@@ -246,7 +285,11 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
             {draft.frequency === "weekly" && (
               <label className="flex flex-col text-xs text-ink-muted">
                 {tr("reportSchedule.weekday")}
-                <select className={inputClass} value={draft.weekday} onChange={(e) => setDraft({ ...draft, weekday: Number(e.target.value) })}>
+                <select
+                  className={inputClass}
+                  value={draft.weekday}
+                  onChange={(e) => setDraft({ ...draft, weekday: Number(e.target.value) })}
+                >
                   {[0, 1, 2, 3, 4, 5, 6].map((d) => (
                     <option key={d} value={d}>
                       {weekdayName(d)}
@@ -256,7 +299,10 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
               </label>
             )}
             {draft.frequency === "monthly" && (
-              <label className="flex flex-col text-xs text-ink-muted" title={tr("reportSchedule.dayOfMonthHint")}>
+              <label
+                className="flex flex-col text-xs text-ink-muted"
+                title={tr("reportSchedule.dayOfMonthHint")}
+              >
                 {tr("reportSchedule.dayOfMonth")}
                 <input
                   type="number"
@@ -270,43 +316,81 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
             )}
             <label className="flex flex-col text-xs text-ink-muted">
               {tr("reportSchedule.time")}
-              <input type="time" className={inputClass} value={draft.localTime} onChange={(e) => setDraft({ ...draft, localTime: e.target.value })} />
+              <input
+                type="time"
+                className={inputClass}
+                value={draft.localTime}
+                onChange={(e) => setDraft({ ...draft, localTime: e.target.value })}
+              />
             </label>
             <label className="flex flex-col text-xs text-ink-muted">
               {tr("reportSchedule.timeZone")}
-              <input className={inputClass} value={draft.timeZone} onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })} />
+              <input
+                className={inputClass}
+                value={draft.timeZone}
+                onChange={(e) => setDraft({ ...draft, timeZone: e.target.value })}
+              />
             </label>
             <label className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
+              <input
+                type="checkbox"
+                checked={draft.enabled}
+                onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
+              />
               {tr("reportSchedule.enabled")}
             </label>
           </div>
           <fieldset>
-            <legend className="text-xs font-semibold text-ink">{tr("reportSchedule.recipients")}</legend>
+            <legend className="text-xs font-semibold text-ink">
+              {tr("reportSchedule.recipients")}
+            </legend>
             <p className="text-xs text-ink-muted">{tr("reportSchedule.recipientsHint")}</p>
-            {candidates !== null && candidates.data.length === 0 && <p className="text-sm text-ink-muted">{tr("reportSchedule.noCandidates")}</p>}
+            {candidates !== null && candidates.data.length === 0 && (
+              <p className="text-sm text-ink-muted">{tr("reportSchedule.noCandidates")}</p>
+            )}
             <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto">
               {(candidates?.data ?? []).map((c) => (
                 <li key={c.userId}>
                   <label className="flex items-center gap-2 text-sm text-ink">
-                    <input type="checkbox" checked={draft.recipients.includes(c.userId)} onChange={(e) => toggleRecipient(c.userId, e.target.checked)} />
+                    <input
+                      type="checkbox"
+                      checked={draft.recipients.includes(c.userId)}
+                      onChange={(e) => toggleRecipient(c.userId, e.target.checked)}
+                    />
                     <bdi>{candidateName(c)}</bdi>
                   </label>
                 </li>
               ))}
             </ul>
-            {candidates?.truncated === true && <p className="text-xs text-ink-muted">{tr("reportSchedule.candidatesTruncated")}</p>}
+            {candidates?.truncated === true && (
+              <p className="text-xs text-ink-muted">{tr("reportSchedule.candidatesTruncated")}</p>
+            )}
           </fieldset>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void save()} disabled={busy} className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={busy}
+              className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-50"
+            >
               {tr("reportSchedule.save")}
             </button>
             {schedule !== null && (
               <>
-                <button type="button" onClick={() => void runNow()} disabled={busy} className="rounded-lg border border-line bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-50">
+                <button
+                  type="button"
+                  onClick={() => void runNow()}
+                  disabled={busy}
+                  className="rounded-lg border border-line bg-white px-4 py-2 text-sm font-semibold text-ink hover:bg-surface-soft disabled:opacity-50"
+                >
                   {tr("reportSchedule.runNow")}
                 </button>
-                <button type="button" onClick={() => void remove()} disabled={busy} className="rounded-lg px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+                <button
+                  type="button"
+                  onClick={() => void remove()}
+                  disabled={busy}
+                  className="rounded-lg px-4 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                >
                   {tr("reportSchedule.remove")}
                 </button>
               </>
@@ -330,10 +414,16 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
                 {runs.map((r) => (
                   <tr key={r.id} className="border-t border-line">
                     <td>{when(r.startedAt)}</td>
-                    <td>{r.trigger === "schedule" ? tr("reportSchedule.trigger.schedule") : tr("reportSchedule.trigger.manual")}</td>
+                    <td>
+                      {r.trigger === "schedule"
+                        ? tr("reportSchedule.trigger.schedule")
+                        : tr("reportSchedule.trigger.manual")}
+                    </td>
                     <td>
                       {runStatusLabel(r.status)}
-                      {r.code !== null && <span className="ms-1 font-mono text-xs text-ink-muted">{r.code}</span>}
+                      {r.code !== null && (
+                        <span className="ms-1 font-mono text-xs text-ink-muted">{r.code}</span>
+                      )}
                     </td>
                     <td>{localizeDigits(`${r.recipientsDelivered} / ${r.recipientsSkipped}`)}</td>
                   </tr>
@@ -349,14 +439,23 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
         <p className="text-sm text-ink-muted">{tr("reportSchedule.yoursEmpty")}</p>
       ) : (
         <>
-          {keepUntil !== null && <p className="text-xs text-ink-muted">{tr("reportSchedule.yoursHint", { when: keepUntil })}</p>}
+          {keepUntil !== null && (
+            <p className="text-xs text-ink-muted">
+              {tr("reportSchedule.yoursHint", { when: keepUntil })}
+            </p>
+          )}
           <ul className="mt-1 space-y-1">
             {deliveries.map((d) => (
               <li key={d.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <span>{when(d.createdAt)}</span>
                 <span className="text-ink-muted">{deliveryStatusLabel(d.status)}</span>
                 {d.status === "delivered" && (
-                  <button type="button" onClick={() => void show(d.id)} disabled={busy} className="text-brand hover:underline disabled:opacity-50">
+                  <button
+                    type="button"
+                    onClick={() => void show(d.id)}
+                    disabled={busy}
+                    className="text-brand hover:underline disabled:opacity-50"
+                  >
                     {tr("reportSchedule.open")}
                   </button>
                 )}
@@ -377,14 +476,22 @@ export function ReportSchedulePanel({ reportId }: { readonly reportId: string })
   );
 }
 
-function DeliveryTable({ opened, onClose }: { readonly opened: OpenedDelivery; readonly onClose: () => void }): ReactElement {
+function DeliveryTable({
+  opened,
+  onClose,
+}: {
+  readonly opened: OpenedDelivery;
+  readonly onClose: () => void;
+}): ReactElement {
   const d = opened.delivery;
   const rows = opened.csv === null ? [] : parseCsv(opened.csv);
   const [header, ...body] = rows;
   return (
     <div className="mt-3 rounded-lg border border-line p-3">
       <div className="mb-2 flex flex-wrap items-center gap-3">
-        <h3 className="text-sm font-semibold text-ink">{tr("reportSchedule.deliveryTitle", { when: when(d.createdAt) })}</h3>
+        <h3 className="text-sm font-semibold text-ink">
+          {tr("reportSchedule.deliveryTitle", { when: when(d.createdAt) })}
+        </h3>
         {d.status === "delivered" && (
           <a href={deliveryCsvHref(d.id)} className="text-sm text-brand hover:underline">
             {tr("reportSchedule.download")}
@@ -394,20 +501,35 @@ function DeliveryTable({ opened, onClose }: { readonly opened: OpenedDelivery; r
           {tr("reportSchedule.close")}
         </button>
       </div>
-      {d.status === "too_large" && <p className="text-sm text-ink-muted">{tr("reportSchedule.deliveryTooLarge")}</p>}
-      {d.status === "skipped" && <p className="text-sm text-ink-muted">{tr("reportSchedule.deliverySkipped")}</p>}
-      {d.columnsWithheld.length > 0 && (
-        <p className="text-xs text-amber-700">{tr("reportSchedule.deliveryWithheld", { columns: d.columnsWithheld.join(", ") })}</p>
+      {d.status === "too_large" && (
+        <p className="text-sm text-ink-muted">{tr("reportSchedule.deliveryTooLarge")}</p>
       )}
-      {d.truncated && <p className="text-xs text-amber-700">{tr("reportSchedule.deliveryTruncated")}</p>}
-      {d.rowsTotal !== null && <p className="text-xs text-ink-muted">{tr("reportSchedule.deliveryRows", { count: d.rowsTotal })}</p>}
+      {d.status === "skipped" && (
+        <p className="text-sm text-ink-muted">{tr("reportSchedule.deliverySkipped")}</p>
+      )}
+      {d.columnsWithheld.length > 0 && (
+        <p className="text-xs text-amber-700">
+          {tr("reportSchedule.deliveryWithheld", { columns: d.columnsWithheld.join(", ") })}
+        </p>
+      )}
+      {d.truncated && (
+        <p className="text-xs text-amber-700">{tr("reportSchedule.deliveryTruncated")}</p>
+      )}
+      {d.rowsTotal !== null && (
+        <p className="text-xs text-ink-muted">
+          {tr("reportSchedule.deliveryRows", { count: d.rowsTotal })}
+        </p>
+      )}
       {header !== undefined && (
         <div className="mt-2 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr>
                 {header.map((h, i) => (
-                  <th key={i} className="border-b border-line px-2 py-1 text-start font-medium text-ink-muted">
+                  <th
+                    key={i}
+                    className="border-b border-line px-2 py-1 text-start font-medium text-ink-muted"
+                  >
                     <bdi>{h}</bdi>
                   </th>
                 ))}

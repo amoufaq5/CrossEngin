@@ -174,9 +174,7 @@ export function entityFieldLookupFrom(manifest: {
       entity.name,
       entity.fields.map((f) => {
         const classification = classified.get(f.name);
-        return classification === undefined
-          ? { name: f.name }
-          : { name: f.name, classification };
+        return classification === undefined ? { name: f.name } : { name: f.name, classification };
       }),
     );
   }
@@ -736,10 +734,18 @@ function buildGetHandler(ctx: AuditReadRoutesContext): Handler {
     if (!UUID_RE.test(id)) return json(404, { error: "audit_entry_not_found" });
     const refusal = await recordOrRefuse(
       ctx,
-      eventFor(ctx, input, AUDIT_READ_ENTRY_OPERATION, req.scope.kind, tenantOfScope(req.scope), true, {
-        ...req.filters,
-        auditId: id,
-      }),
+      eventFor(
+        ctx,
+        input,
+        AUDIT_READ_ENTRY_OPERATION,
+        req.scope.kind,
+        tenantOfScope(req.scope),
+        true,
+        {
+          ...req.filters,
+          auditId: id,
+        },
+      ),
     );
     if (refusal !== null) return refusal;
     let row: AnchoredAuditEntryLike | null;

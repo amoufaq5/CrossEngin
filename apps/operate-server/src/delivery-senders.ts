@@ -1,8 +1,4 @@
-import type {
-  DeliveryOutcome,
-  NotificationChannel,
-  ProviderKind,
-} from "@crossengin/notifications";
+import type { DeliveryOutcome, NotificationChannel, ProviderKind } from "@crossengin/notifications";
 
 export interface SendRequest {
   readonly dispatchId: string;
@@ -155,9 +151,7 @@ export function unroutedResult(channel: NotificationChannel): SendResult {
     httpStatus: null,
     bytesSent: null,
     errorCode: UNROUTED_ERROR_CODE,
-    errorMessage: truncateErrorMessage(
-      `no sender configured for channel ${channel}`,
-    ),
+    errorMessage: truncateErrorMessage(`no sender configured for channel ${channel}`),
   };
 }
 
@@ -178,9 +172,7 @@ export class InAppSender implements ChannelSender {
         httpStatus: null,
         bytesSent: null,
         errorCode: CHANNEL_MISMATCH_ERROR_CODE,
-        errorMessage: truncateErrorMessage(
-          `in-app sender cannot send channel ${request.channel}`,
-        ),
+        errorMessage: truncateErrorMessage(`in-app sender cannot send channel ${request.channel}`),
       };
     }
     return {

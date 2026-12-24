@@ -14,7 +14,8 @@ import {
 } from "./credential-hash-admission.js";
 
 /** The pattern a database applied before the `k<version>$` segment existed carries. */
-const PRE_ROTATION_PATTERN = "^scrypt\\$[0-9]{1,8}\\$[0-9]{1,8}\\$[0-9]{1,8}\\$[0-9a-f]{32}\\$[0-9a-f]{128}$";
+const PRE_ROTATION_PATTERN =
+  "^scrypt\\$[0-9]{1,8}\\$[0-9]{1,8}\\$[0-9]{1,8}\\$[0-9a-f]{32}\\$[0-9a-f]{128}$";
 
 /** The regex inside the catalog's declared CHECK, as Postgres's `~` reads it. */
 function declaredPattern(): RegExp {
@@ -30,7 +31,11 @@ function declaredPattern(): RegExp {
  * the answer, and the live run is what fences the regex itself.
  */
 function fakeDb(
-  live: readonly { readonly name: string; readonly pattern: string; readonly columns?: readonly string[] }[],
+  live: readonly {
+    readonly name: string;
+    readonly pattern: string;
+    readonly columns?: readonly string[];
+  }[],
   opts: { readonly throwOnRead?: boolean } = {},
 ): { conn: PgConnection; statements: string[] } {
   const statements: string[] = [];
@@ -50,7 +55,8 @@ function fakeDb(
         }));
         return { rows, rowCount: rows.length };
       }
-      const probe = /^SELECT coalesce\(\(\(credential_hash ~ '(.+)'::text\)\), true\) AS admits/.exec(sql);
+      const probe =
+        /^SELECT coalesce\(\(\(credential_hash ~ '(.+)'::text\)\), true\) AS admits/.exec(sql);
       if (probe !== null) {
         const admits = new RegExp(probe[1]!).test(String(params?.[0]));
         return { rows: [{ admits }], rowCount: 1 };
@@ -121,7 +127,9 @@ describe("probeCredentialHashAdmission", () => {
   });
 
   it("reports unconstrained when no single-column CHECK sits on the column", async () => {
-    const db = fakeDb([{ name: "users_other_check", pattern: PRE_ROTATION_PATTERN, columns: ["email"] }]);
+    const db = fakeDb([
+      { name: "users_other_check", pattern: PRE_ROTATION_PATTERN, columns: ["email"] },
+    ]);
     const out = await probeCredentialHashAdmission(db.conn, { schema: "meta", pepperVersion: 2 });
     expect(out.verdict).toBe("unconstrained");
   });
@@ -158,7 +166,12 @@ describe("credentialHashAdmissionRemedy and the boot line", () => {
 
   it("says the verdict either way and carries no hash", () => {
     for (const verdict of CREDENTIAL_HASH_ADMISSION_VERDICTS) {
-      const line = formatCredentialHashAdmission({ verdict, pepperVersion: 2, refusing: [], detail: "d" });
+      const line = formatCredentialHashAdmission({
+        verdict,
+        pepperVersion: 2,
+        refusing: [],
+        detail: "d",
+      });
       expect(line.startsWith("[auth] credential hash admission:")).toBe(true);
       expect(line).not.toContain("scrypt$");
     }

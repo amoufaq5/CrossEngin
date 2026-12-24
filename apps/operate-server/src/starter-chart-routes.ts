@@ -1,6 +1,10 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { STARTER_CHART_VERSION, type ExtraGatewayRoute, type StarterChartReport } from "@crossengin/operate-runtime";
+import {
+  STARTER_CHART_VERSION,
+  type ExtraGatewayRoute,
+  type StarterChartReport,
+} from "@crossengin/operate-runtime";
 import { z } from "zod";
 
 import type { TenantRecord } from "./platform-tenants.js";
@@ -84,7 +88,8 @@ function buildProvisionHandler(ctx: StarterChartRoutesContext): Handler {
       return json(403, { error: "forbidden", detail: "insufficient role" });
     }
     const parsed = ProvisionBodySchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: "this route takes no options" });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: "this route takes no options" });
 
     const id = params["id"] ?? "";
     const tenant = await ctx.tenants.getById(id);
@@ -127,7 +132,9 @@ function buildProvisionHandler(ctx: StarterChartRoutesContext): Handler {
       return json(200, { tenantId: tenant.id, provisioningId, starterChart: report });
     } catch (err) {
       const error = err instanceof Error ? err.name : "unknown";
-      console.error(`[starter-chart] provisioning ${provisioningId} for tenant ${tenant.id} failed: ${error}`);
+      console.error(
+        `[starter-chart] provisioning ${provisioningId} for tenant ${tenant.id} failed: ${error}`,
+      );
       return json(500, {
         error: "starter_chart_failed",
         provisioningId,
@@ -137,9 +144,14 @@ function buildProvisionHandler(ctx: StarterChartRoutesContext): Handler {
   };
 }
 
-function route(operationId: string, segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -159,10 +171,18 @@ function route(operationId: string, segments: ReadonlyArray<string | { param: st
   };
 }
 
-export function buildStarterChartRoutes(ctx: StarterChartRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildStarterChartRoutes(
+  ctx: StarterChartRoutesContext,
+): readonly ExtraGatewayRoute[] {
   return [
     {
-      route: route("platform.tenants.starter_chart", ["v1", "platform", "tenants", { param: "id" }, "starter-chart"]),
+      route: route("platform.tenants.starter_chart", [
+        "v1",
+        "platform",
+        "tenants",
+        { param: "id" },
+        "starter-chart",
+      ]),
       handler: buildProvisionHandler(ctx),
     },
   ];

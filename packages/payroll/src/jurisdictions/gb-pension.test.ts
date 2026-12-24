@@ -40,18 +40,40 @@ describe("calculatePension", () => {
     });
   });
   it("deducts 80% under relief at source and reports the relief the scheme claims", () => {
-    expect(calculatePension(300_000, { ...facts, scheme: "relief_at_source" }, "monthly")).toMatchObject({
+    expect(
+      calculatePension(300_000, { ...facts, scheme: "relief_at_source" }, "monthly"),
+    ).toMatchObject({
       employeeDeductionPence: 9_920,
       reliefAtSourcePence: 2_480,
       employerPence: 7_440,
     });
   });
   it("flags contributions below the automatic-enrolment minimum", () => {
-    expect(calculatePension(300_000, { scheme: "net_pay", employeePct: "6", employerPct: "2", basis: "qualifying_earnings" }, "monthly").belowMinimum).toBe(true);
-    expect(calculatePension(300_000, { scheme: "net_pay", employeePct: "4", employerPct: "3", basis: "qualifying_earnings" }, "monthly").belowMinimum).toBe(true);
-    expect(calculatePension(300_000, { scheme: "net_pay", employeePct: "2", employerPct: "1", basis: "pensionable_pay" }, "monthly").belowMinimum).toBe(false);
+    expect(
+      calculatePension(
+        300_000,
+        { scheme: "net_pay", employeePct: "6", employerPct: "2", basis: "qualifying_earnings" },
+        "monthly",
+      ).belowMinimum,
+    ).toBe(true);
+    expect(
+      calculatePension(
+        300_000,
+        { scheme: "net_pay", employeePct: "4", employerPct: "3", basis: "qualifying_earnings" },
+        "monthly",
+      ).belowMinimum,
+    ).toBe(true);
+    expect(
+      calculatePension(
+        300_000,
+        { scheme: "net_pay", employeePct: "2", employerPct: "1", basis: "pensionable_pay" },
+        "monthly",
+      ).belowMinimum,
+    ).toBe(false);
   });
   it("contributes nothing with no scheme", () => {
-    expect(calculatePension(300_000, { ...facts, scheme: "none" }, "monthly").employeeDeductionPence).toBe(0);
+    expect(
+      calculatePension(300_000, { ...facts, scheme: "none" }, "monthly").employeeDeductionPence,
+    ).toBe(0);
   });
 });

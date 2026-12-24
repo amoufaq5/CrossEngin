@@ -316,7 +316,9 @@ export interface CredentialRoutesContext {
    */
   readonly subjectMemberships: (
     userId: string,
-  ) => Promise<readonly { readonly primaryRole: string; readonly secondaryRoles: readonly string[] }[]>;
+  ) => Promise<
+    readonly { readonly primaryRole: string; readonly secondaryRoles: readonly string[] }[]
+  >;
   /** The deployment's platform-authority roles (`platformAuthorityRoles`), read by the check above. */
   readonly platformAuthorityRoles: ReadonlySet<string>;
   /**
@@ -741,7 +743,12 @@ export function buildChangeOwnPasswordHandler(ctx: CredentialRoutesContext): Han
     if (!admission.admitted) return shed(admission.refusal);
     let encoded: string;
     try {
-      const refused = await verifyCurrent(ctx, event, existing.credentialHash, body.data.currentPassword);
+      const refused = await verifyCurrent(
+        ctx,
+        event,
+        existing.credentialHash,
+        body.data.currentPassword,
+      );
       if (refused !== null) return refused;
       const unrecordable = await record(ctx, event);
       if (unrecordable !== null) return unrecordable;
@@ -828,9 +835,13 @@ export function buildLogoutHandler(ctx: CredentialRoutesContext): Handler {
  * declaration silently dropped.
  */
 function declaredStatus(refusal: CredentialRefusal): OpenApiRouteRefusalStatus {
-  const status = OPENAPI_ROUTE_REFUSAL_STATUSES.find((s) => s === String(CREDENTIAL_REFUSAL_STATUS[refusal]));
+  const status = OPENAPI_ROUTE_REFUSAL_STATUSES.find(
+    (s) => s === String(CREDENTIAL_REFUSAL_STATUS[refusal]),
+  );
   if (status === undefined) {
-    throw new Error(`credential refusal ${refusal} answers a status the API description cannot declare`);
+    throw new Error(
+      `credential refusal ${refusal} answers a status the API description cannot declare`,
+    );
   }
   return status;
 }
@@ -903,9 +914,7 @@ function route(
  * a deployment that mounted a login must be able to change the password it logs in with, and
  * putting that behind a second opt-in is a feature with a trap in it.
  */
-export function buildCredentialRoutes(
-  ctx: CredentialRoutesContext,
-): readonly ExtraGatewayRoute[] {
+export function buildCredentialRoutes(ctx: CredentialRoutesContext): readonly ExtraGatewayRoute[] {
   if (typeof ctx.audit !== "function") {
     throw new Error(
       "credential routes require an auditor: both acts replace the one credential a person " +

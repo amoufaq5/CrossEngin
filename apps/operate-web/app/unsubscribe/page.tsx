@@ -27,7 +27,10 @@ export default function UnsubscribePage() {
     try {
       const res = await fetch(`/api/unsubscribe?t=${encodeURIComponent(token)}`, {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
         // i18n-exempt: RFC 8058's one-click body, a protocol value and never shown.
         body: "List-Unsubscribe=One-Click",
       });
@@ -41,26 +44,38 @@ export default function UnsubscribePage() {
     <div className="min-h-screen bg-surface-soft">
       <header className="border-b border-line bg-white">
         <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-4">
-          <h1 className="text-lg font-extrabold text-ink">{tr("notificationSettings.unsubscribeTitle")}</h1>
+          <h1 className="text-lg font-extrabold text-ink">
+            {tr("notificationSettings.unsubscribeTitle")}
+          </h1>
           <LanguageSwitch />
         </div>
       </header>
       <main className="mx-auto max-w-xl px-4 py-6">
         <div className="rounded-xl border border-line bg-white p-6">
           {token === null || token === "" ? (
-            <p className="text-sm text-ink-muted">{tr("notificationSettings.unsubscribeMissing")}</p>
+            <p className="text-sm text-ink-muted">
+              {tr("notificationSettings.unsubscribeMissing")}
+            </p>
           ) : state === "done" ? (
             <p className="text-sm text-emerald-700">{tr("notificationSettings.unsubscribeDone")}</p>
           ) : (
             <>
-              <p className="text-sm text-ink-muted">{tr("notificationSettings.unsubscribeIntro")}</p>
-              {state === "failed" && <p className="mt-3 text-sm text-brand-700">{tr("notificationSettings.unsubscribeFailed")}</p>}
+              <p className="text-sm text-ink-muted">
+                {tr("notificationSettings.unsubscribeIntro")}
+              </p>
+              {state === "failed" && (
+                <p className="mt-3 text-sm text-brand-700">
+                  {tr("notificationSettings.unsubscribeFailed")}
+                </p>
+              )}
               <button
                 onClick={() => void unsubscribe()}
                 disabled={state === "working"}
                 className="mt-4 rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
               >
-                {state === "working" ? tr("notificationSettings.unsubscribeWorking") : tr("notificationSettings.unsubscribeConfirm")}
+                {state === "working"
+                  ? tr("notificationSettings.unsubscribeWorking")
+                  : tr("notificationSettings.unsubscribeConfirm")}
               </button>
             </>
           )}

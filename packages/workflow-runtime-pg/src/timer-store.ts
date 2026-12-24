@@ -144,27 +144,24 @@ export class PostgresTimerStore {
              claim_expires_at = CASE
                WHEN EXCLUDED.fire_count > ${SCHEMA}.${TABLE}.fire_count THEN NULL
                ELSE ${SCHEMA}.${TABLE}.claim_expires_at END`;
-    await this.conn.query(
-      sql,
-      [
-        projection.id,
-        instanceUuid,
-        projection.tenantId,
-        projection.timerName,
-        projection.kind,
-        projection.status,
-        projection.scheduledAt,
-        projection.fireAt,
-        projection.timezone,
-        projection.cronExpression,
-        projection.relativeSeconds,
-        projection.transitionToTrigger,
-        projection.firedAt,
-        projection.cancelledAt,
-        projection.fireCount,
-        projection.nextFireAt,
-      ],
-    );
+    await this.conn.query(sql, [
+      projection.id,
+      instanceUuid,
+      projection.tenantId,
+      projection.timerName,
+      projection.kind,
+      projection.status,
+      projection.scheduledAt,
+      projection.fireAt,
+      projection.timezone,
+      projection.cronExpression,
+      projection.relativeSeconds,
+      projection.transitionToTrigger,
+      projection.firedAt,
+      projection.cancelledAt,
+      projection.fireCount,
+      projection.nextFireAt,
+    ]);
   }
 
   async upsertMany(

@@ -1,8 +1,4 @@
-import {
-  assertScopeTenantId,
-  setPlatformWriteSql,
-  type PgConnection,
-} from "@crossengin/kernel-pg";
+import { assertScopeTenantId, setPlatformWriteSql, type PgConnection } from "@crossengin/kernel-pg";
 
 /**
  * `scopeFilter` lives in `kernel-pg` beside `setPlatformWriteSql` and `isoInstant` — eight packages
@@ -22,11 +18,7 @@ import {
  * able to register a key could supply the one a platform chain entry verifies under, which is the
  * exact hole `app.platform_key_write` exists as its own grant to close.
  */
-export {
-  scopeFilter,
-  scopeFilterWithPlatform,
-  type ScopeFilter,
-} from "@crossengin/kernel-pg";
+export { scopeFilter, scopeFilterWithPlatform, type ScopeFilter } from "@crossengin/kernel-pg";
 
 /**
  * The GUC a tenant-scoped statement is confined by, spelled once.

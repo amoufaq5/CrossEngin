@@ -63,7 +63,13 @@ export const TIMER_KIND_SCHEDULING: Readonly<
     TimerKind,
     {
       readonly recurring: boolean;
-      readonly reads: readonly ("relativeSeconds" | "absoluteTimestampVariable" | "cronExpression" | "timezone" | "business_day_config")[];
+      readonly reads: readonly (
+        | "relativeSeconds"
+        | "absoluteTimestampVariable"
+        | "cronExpression"
+        | "timezone"
+        | "business_day_config"
+      )[];
       readonly schedulable: boolean;
     }
   >
@@ -71,7 +77,11 @@ export const TIMER_KIND_SCHEDULING: Readonly<
   absolute_at: { recurring: false, reads: ["absoluteTimestampVariable"], schedulable: true },
   relative_after: { recurring: false, reads: ["relativeSeconds"], schedulable: true },
   cron_schedule: { recurring: true, reads: ["cronExpression", "timezone"], schedulable: true },
-  business_hours: { recurring: false, reads: ["business_day_config", "timezone"], schedulable: false },
+  business_hours: {
+    recurring: false,
+    reads: ["business_day_config", "timezone"],
+    schedulable: false,
+  },
 };
 
 /**
@@ -178,7 +188,10 @@ export function resolveTimerFireAt(
   switch (kind) {
     case "relative_after": {
       if (timer.relativeSeconds === null) {
-        return refuse("relative_seconds_undeclared", "relative_after timer declares no relativeSeconds");
+        return refuse(
+          "relative_seconds_undeclared",
+          "relative_after timer declares no relativeSeconds",
+        );
       }
       return {
         ok: true,
@@ -222,7 +235,10 @@ export function resolveTimerFireAt(
     }
     case "cron_schedule": {
       if (timer.cronExpression === null) {
-        return refuse("cron_expression_undeclared", "cron_schedule timer declares no cronExpression");
+        return refuse(
+          "cron_expression_undeclared",
+          "cron_schedule timer declares no cronExpression",
+        );
       }
       return resolveCronOccurrence(timer.cronExpression, timer.timezone, context.now, kind);
     }
@@ -273,7 +289,10 @@ function resolveCronOccurrence(
 ): TimerScheduleResolution {
   const parseFailure = cronParseFailure(expression);
   if (parseFailure !== null) {
-    return refuse("cron_expression_unparsable", `cronExpression ${JSON.stringify(expression)}: ${parseFailure}`);
+    return refuse(
+      "cron_expression_unparsable",
+      `cronExpression ${JSON.stringify(expression)}: ${parseFailure}`,
+    );
   }
   // Asked before the search, because the two answers are different facts and `cronNextAfter` returns
   // the same `null` for both. `0 0 30 2 *` names 30 February and can never fire; `0 0 29 2 *` fires

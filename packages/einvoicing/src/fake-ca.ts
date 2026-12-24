@@ -1,6 +1,25 @@
-import { createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from "node:crypto";
+import {
+  createPublicKey,
+  generateKeyPairSync,
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  type KeyObject,
+} from "node:crypto";
 
-import { bitString, children, concat, contextConstructed, integer, oid, readTlv, sequence, set, tlv, utf8String, type Der } from "./der.js";
+import {
+  bitString,
+  children,
+  concat,
+  contextConstructed,
+  integer,
+  oid,
+  readTlv,
+  sequence,
+  set,
+  tlv,
+  utf8String,
+  type Der,
+} from "./der.js";
 
 /**
  * A certificate authority for **tests and the local fake ZATCA server only**. It parses a CSR, checks
@@ -23,7 +42,10 @@ export interface ParsedCsr {
 }
 
 function pemBody(pem: string, label: string): Buffer {
-  const body = pem.replace(`-----BEGIN ${label}-----`, "").replace(`-----END ${label}-----`, "").replace(/\s+/g, "");
+  const body = pem
+    .replace(`-----BEGIN ${label}-----`, "")
+    .replace(`-----END ${label}-----`, "")
+    .replace(/\s+/g, "");
   return Buffer.from(body, "base64");
 }
 
@@ -37,13 +59,18 @@ export function parseCsr(pem: string): ParsedCsr {
   const parts = children(info);
   const subject = parts[1];
   const spki = parts[2];
-  if (subject === undefined || spki === undefined) throw new Error("certification request is missing its subject or key");
+  if (subject === undefined || spki === undefined)
+    throw new Error("certification request is missing its subject or key");
   let extensionsDer: Uint8Array | null = null;
   const attrs = parts[3];
   if (attrs !== undefined && attrs.tag === 0xa0) {
     for (const a of children(attrs)) {
       const [type, values] = children(a);
-      if (type !== undefined && Buffer.from(type.raw).equals(Buffer.from(oid(EXTENSION_REQUEST))) && values !== undefined) {
+      if (
+        type !== undefined &&
+        Buffer.from(type.raw).equals(Buffer.from(oid(EXTENSION_REQUEST))) &&
+        values !== undefined
+      ) {
         const first = children(values)[0];
         if (first !== undefined) extensionsDer = first.raw;
       }
@@ -85,9 +112,15 @@ export function createFakeCa(commonName = "CrossEngin Fake ZATCA CA"): FakeCa {
   return {
     name,
     privateKey,
-    issue(csrPem, serial, notBefore = new Date(Date.UTC(2026, 0, 1)), notAfter = new Date(Date.UTC(2031, 0, 1))): string {
+    issue(
+      csrPem,
+      serial,
+      notBefore = new Date(Date.UTC(2026, 0, 1)),
+      notAfter = new Date(Date.UTC(2031, 0, 1)),
+    ): string {
       const csr = parseCsr(csrPem);
-      if (!csr.signatureValid) throw new Error("the certification request's signature does not verify");
+      if (!csr.signatureValid)
+        throw new Error("the certification request's signature does not verify");
       const alg = sequence(oid(ECDSA_WITH_SHA256));
       const serialBytes = Buffer.alloc(8);
       serialBytes.writeBigUInt64BE(BigInt(serial));

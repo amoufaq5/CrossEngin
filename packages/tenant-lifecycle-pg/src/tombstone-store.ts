@@ -450,39 +450,34 @@ export class PostgresTombstoneStore {
         return n;
       }).join(", ");
 
-      await tx.query(
-        `INSERT INTO ${this.table} (${columns}) VALUES (${placeholders})`,
-        [
-          stored.id,
-          stored.kind,
-          stored.tenantId,
-          stored.subjectIdentifier ?? null,
-          stored.relatedDeletionRequestId ?? null,
-          stored.deletedAt,
-          stored.executedBy,
-          stored.approvedBy,
-          jsonOf(stored.scope),
-          stored.contentManifestSha256,
-          stored.proofSha256,
-          jsonOf(stored.anchors),
-          stored.retainedReason ?? null,
-          stored.retainedDataReference ?? null,
-          stored.invalidationOfPriorTombstoneId,
-          jsonOf(attestations),
-          stored.proofVersion,
-          stored.capabilityDeclaration === undefined
-            ? null
-            : jsonOf(stored.capabilityDeclaration),
-          // `null` and `'[]'` are different facts, so the empty array is written as an array. NULL
-          // means this record's bytes do not cover a retention claim; `[]` is the v3 claim that
-          // nothing was lawfully kept.
-          stored.retainedObligations === undefined ? null : jsonOf(stored.retainedObligations),
-          stored.recordStorage === undefined ? null : jsonOf(stored.recordStorage),
-          stored.erasureCoverage === undefined ? null : jsonOf(stored.erasureCoverage),
-          entry.entryHash,
-          entry.sequenceNumber,
-        ],
-      );
+      await tx.query(`INSERT INTO ${this.table} (${columns}) VALUES (${placeholders})`, [
+        stored.id,
+        stored.kind,
+        stored.tenantId,
+        stored.subjectIdentifier ?? null,
+        stored.relatedDeletionRequestId ?? null,
+        stored.deletedAt,
+        stored.executedBy,
+        stored.approvedBy,
+        jsonOf(stored.scope),
+        stored.contentManifestSha256,
+        stored.proofSha256,
+        jsonOf(stored.anchors),
+        stored.retainedReason ?? null,
+        stored.retainedDataReference ?? null,
+        stored.invalidationOfPriorTombstoneId,
+        jsonOf(attestations),
+        stored.proofVersion,
+        stored.capabilityDeclaration === undefined ? null : jsonOf(stored.capabilityDeclaration),
+        // `null` and `'[]'` are different facts, so the empty array is written as an array. NULL
+        // means this record's bytes do not cover a retention claim; `[]` is the v3 claim that
+        // nothing was lawfully kept.
+        stored.retainedObligations === undefined ? null : jsonOf(stored.retainedObligations),
+        stored.recordStorage === undefined ? null : jsonOf(stored.recordStorage),
+        stored.erasureCoverage === undefined ? null : jsonOf(stored.erasureCoverage),
+        entry.entryHash,
+        entry.sequenceNumber,
+      ]);
 
       return {
         record: stored,
@@ -710,7 +705,8 @@ export function rowToStoredTombstone(row: Record<string, unknown>): StoredTombst
     contentManifestSha256: String(row["content_manifest_sha256"]).trim(),
     proofSha256: String(row["proof_sha256"]).trim(),
     anchors: parseJson(row["anchors"]) ?? [],
-    invalidationOfPriorTombstoneId: textOrUndefined(row["invalidation_of_prior_tombstone_id"]) ?? null,
+    invalidationOfPriorTombstoneId:
+      textOrUndefined(row["invalidation_of_prior_tombstone_id"]) ?? null,
   };
   const subject = textOrUndefined(row["subject_identifier"]);
   if (subject !== undefined) candidate["subjectIdentifier"] = subject;
@@ -753,7 +749,6 @@ export function rowToStoredTombstone(row: Record<string, unknown>): StoredTombst
     // two apart could report `parsed` over an empty list it never read.
     ...readAttestations(row["attestations"]),
     chainEntryHash: hash === null || hash === undefined ? null : String(hash).trim(),
-    chainSequenceNumber:
-      sequence === null || sequence === undefined ? null : Number(sequence),
+    chainSequenceNumber: sequence === null || sequence === undefined ? null : Number(sequence),
   };
 }

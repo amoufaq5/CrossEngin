@@ -129,9 +129,7 @@ describe("PackManifestSchema", () => {
   });
 
   it("rejects malformed pack id", () => {
-    expect(() =>
-      PackManifestSchema.parse({ ...base, id: "Pharmacy" }),
-    ).toThrow();
+    expect(() => PackManifestSchema.parse({ ...base, id: "Pharmacy" })).toThrow();
   });
 
   it("rejects duplicate scopes within required", () => {
@@ -156,9 +154,7 @@ describe("PackManifestSchema", () => {
     expect(() =>
       PackManifestSchema.parse({
         ...base,
-        dependencies: [
-          { packId: base.id, versionRange: "1.0.0", optional: false },
-        ],
+        dependencies: [{ packId: base.id, versionRange: "1.0.0", optional: false }],
       }),
     ).toThrow(/cannot depend on itself/);
   });
@@ -255,9 +251,14 @@ describe("helpers", () => {
 
   it("packAuthorKindTrusted agrees with packAuthorTrusted for every kind", () => {
     for (const kind of PACK_AUTHOR_KINDS) {
-      expect(packAuthorKindTrusted(kind)).toBe(packAuthorTrusted({ kind, name: "x", verifiedAt: null }));
+      expect(packAuthorKindTrusted(kind)).toBe(
+        packAuthorTrusted({ kind, name: "x", verifiedAt: null }),
+      );
     }
-    expect(PACK_AUTHOR_KINDS.filter(packAuthorKindTrusted)).toEqual(["crossengin_official", "certified_partner"]);
+    expect(PACK_AUTHOR_KINDS.filter(packAuthorKindTrusted)).toEqual([
+      "crossengin_official",
+      "certified_partner",
+    ]);
   });
 
   it("requiresElevatedReview flags PHI access", () => {

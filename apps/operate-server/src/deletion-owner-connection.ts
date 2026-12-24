@@ -248,7 +248,9 @@ export async function probeDeletionConnection(
   } = {},
 ): Promise<DeletionConnectionProbe> {
   try {
-    const who = await conn.query<Record<string, unknown>>(ROLE_QUESTION, [[...RETAINED_SHARED_TABLES]]);
+    const who = await conn.query<Record<string, unknown>>(ROLE_QUESTION, [
+      [...RETAINED_SHARED_TABLES],
+    ]);
     const row = who.rows[0];
     const role = text(row?.["role"], "?");
     const breadth: string[] = [];
@@ -278,9 +280,10 @@ export async function probeDeletionConnection(
         : breadth.length > 0
           ? "broader"
           : "dedicated";
-    const schemas = await conn.query<{ schema_name: unknown; droppable: unknown }>(SCHEMA_QUESTION, [
-      prefix,
-    ]);
+    const schemas = await conn.query<{ schema_name: unknown; droppable: unknown }>(
+      SCHEMA_QUESTION,
+      [prefix],
+    );
     const undroppableSchemas = schemas.rows
       .map((r) => ({ schemaName: text(r.schema_name), droppable: yes(r.droppable) }))
       .filter((r) => isTenantSchemaName(r.schemaName, prefix) && !r.droppable)
@@ -290,8 +293,8 @@ export async function probeDeletionConnection(
       const owner =
         opts.tenantSchemaOwner ??
         text(
-          (await opts.futureSchemaCreator.query<{ role: unknown }>("SELECT current_user AS role")).rows[0]
-            ?.role,
+          (await opts.futureSchemaCreator.query<{ role: unknown }>("SELECT current_user AS role"))
+            .rows[0]?.role,
         );
       const future = await conn.query<{ droppable: unknown }>(FUTURE_SCHEMA_QUESTION, [owner]);
       futureSchemas = {
@@ -406,7 +409,8 @@ export function buildDeletionPreflight(
       return [
         {
           reason: "schema_name_refused",
-          detail: "the tenant's schema name, as this deployment's prefix derives it, is not one the schema eraser will drop",
+          detail:
+            "the tenant's schema name, as this deployment's prefix derives it, is not one the schema eraser will drop",
         },
       ];
     }
@@ -467,8 +471,8 @@ function schemaClause(probe: ProbedRole): string {
   const consequence =
     "so --tenant-erasure-routes answers schema_not_droppable for such a tenant, and a deletion " +
     "reaching the schema eraser for one rolls back and stays in_progress for reconciliation; a role " +
-    "that can drop them is their owner or a superuser; set TENANT_SCHEMA_OWNER (deploy/README.md, \"The " +
-    "database roles\"), which makes them owned by a role that owns nothing else and this role a member of " +
+    'that can drop them is their owner or a superuser; set TENANT_SCHEMA_OWNER (deploy/README.md, "The ' +
+    'database roles"), which makes them owned by a role that owns nothing else and this role a member of ' +
     "it, rather than making it a member of a role that owns more";
   if (probe.futureSchemas.kind === "undroppable") {
     return (
@@ -537,7 +541,8 @@ export function formatDeletionConnectionLine(
         : "; this process holds a BYPASSRLS credential with more than the erasure uses, and with " +
           "row-level security bypassed the absence of a grant is the only protection the retained " +
           `audit trail has — ${remedy}`;
-    const kind = probe.posture === "dedicated" && source === "configured" ? "a dedicated role, " : "";
+    const kind =
+      probe.posture === "dedicated" && source === "configured" ? "a dedicated role, " : "";
     return {
       level: costly || undroppable.length > 0 ? "warn" : "info",
       line:

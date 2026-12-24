@@ -33,11 +33,7 @@ export function compliantEvidence(at = FIXTURE_TIME): ControlEvidence[] {
       { schema: "meta", pgcryptoInstalled: true, total: 2, plaintext: 0, issues: [] },
       at,
     ),
-    evidenceFromForensicChain(
-      "audit.tamper_evident_log",
-      { valid: true, brokenAt: null },
-      at,
-    ),
+    evidenceFromForensicChain("audit.tamper_evident_log", { valid: true, brokenAt: null }, at),
     evidenceFromDrReadiness(
       "resilience.dr_readiness",
       // `[]` on both axis lists, and never omitted: each is the explicit claim that every evidence
@@ -92,10 +88,7 @@ export function scopeMatches(
 export function fakeCertificationPg(): PgConnection {
   const rows = new Map<string, Record<string, unknown>>();
 
-  const run = async (
-    sql: string,
-    params?: readonly unknown[],
-  ): Promise<PgQueryResult> => {
+  const run = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
     const p = params ?? [];
     assertBindArity(sql, p);
     // `set_config(...)` is spelled as a `SELECT`, so it has to be answered before the read branch.
@@ -131,9 +124,7 @@ export function fakeCertificationPg(): PgConnection {
       // reading every scope and a store reading one looked identical here. A read with no scope
       // predicate is a bug, so it throws rather than quietly matching everything.
       visible = visible.filter((r) => scopeMatches(sql, p, r["tenant_id"] ?? null));
-      visible.sort((a, b) =>
-        String(b["generated_at"]).localeCompare(String(a["generated_at"])),
-      );
+      visible.sort((a, b) => String(b["generated_at"]).localeCompare(String(a["generated_at"])));
       const limitParam = p[p.length - 1];
       const limit =
         typeof limitParam === "number" && sql.includes("LIMIT")

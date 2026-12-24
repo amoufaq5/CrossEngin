@@ -139,9 +139,7 @@ describe("formatApiKeySpecSource", () => {
   });
 
   it("never prints a spec, because the token is the credential", () => {
-    const line = formatApiKeySpecSource(
-      resolveApiKeySpecs([SPEC], { [API_KEY_SPECS_VAR]: OTHER }),
-    );
+    const line = formatApiKeySpecSource(resolveApiKeySpecs([SPEC], { [API_KEY_SPECS_VAR]: OTHER }));
     expect(line).not.toContain("tok_abc");
     expect(line).not.toContain("tok_def");
   });

@@ -1,4 +1,10 @@
-import { XmlParseError, descendants, namespaceScopes, parseXml, type XmlElement } from "@crossengin/xml";
+import {
+  XmlParseError,
+  descendants,
+  namespaceScopes,
+  parseXml,
+  type XmlElement,
+} from "@crossengin/xml";
 
 /**
  * A parsed SAML document with the two facts every check needs and a plain tree does not carry: the
@@ -90,7 +96,8 @@ export function parseSamlDocument(xml: string): SamlDocument {
     for (const a of node.attributes) {
       const ap = prefixOf(a.name);
       if (ap === "" || ap === "xmlns" || a.name === "xmlns") continue;
-      if (scope?.get(ap) === undefined) throw new SamlXmlRefused(`attribute ${a.name} uses an undeclared prefix`);
+      if (scope?.get(ap) === undefined)
+        throw new SamlXmlRefused(`attribute ${a.name} uses an undeclared prefix`);
     }
   }
   return {
@@ -112,16 +119,30 @@ export function isElement(doc: SamlDocument, node: XmlElement, ns: string, local
 }
 
 /** The element children of `node` that are `{ns}local`, in document order. */
-export function childrenNamed(doc: SamlDocument, node: XmlElement, ns: string, local: string): XmlElement[] {
+export function childrenNamed(
+  doc: SamlDocument,
+  node: XmlElement,
+  ns: string,
+  local: string,
+): XmlElement[] {
   const out: XmlElement[] = [];
-  for (const c of node.children) if (c.kind === "element" && isElement(doc, c, ns, local)) out.push(c);
+  for (const c of node.children)
+    if (c.kind === "element" && isElement(doc, c, ns, local)) out.push(c);
   return out;
 }
 
 /** The one child `{ns}local`, `null` when absent; two is a refusal, because "the first" is a guess. */
-export function onlyChild(doc: SamlDocument, node: XmlElement, ns: string, local: string): XmlElement | null {
+export function onlyChild(
+  doc: SamlDocument,
+  node: XmlElement,
+  ns: string,
+  local: string,
+): XmlElement | null {
   const found = childrenNamed(doc, node, ns, local);
-  if (found.length > 1) throw new SamlXmlRefused(`${local} appears ${found.length.toString()} times where one is allowed`);
+  if (found.length > 1)
+    throw new SamlXmlRefused(
+      `${local} appears ${found.length.toString()} times where one is allowed`,
+    );
   return found[0] ?? null;
 }
 

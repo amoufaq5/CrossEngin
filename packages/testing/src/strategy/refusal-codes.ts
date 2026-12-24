@@ -93,14 +93,21 @@ export interface RefusalCodeSourceDeclaration {
 
 const RUNTIME = "packages/operate-runtime/src";
 const SERVER = "apps/operate-server/src";
-const FAULT_REPORT = "a fault report's `error` is the thrown value handed to `reportFault`, never a response body";
+const FAULT_REPORT =
+  "a fault report's `error` is the thrown value handed to `reportFault`, never a response body";
 const POSTING_REFUSED: RefusalCodeSource = {
   kind: "helper_argument",
   callee: "PostingRefused",
   argument: 1,
-  files: [`${RUNTIME}/inventory.ts`, `${RUNTIME}/posting-period.ts`, `${RUNTIME}/tax-determination.ts`, `${RUNTIME}/write-effects.ts`],
+  files: [
+    `${RUNTIME}/inventory.ts`,
+    `${RUNTIME}/posting-period.ts`,
+    `${RUNTIME}/tax-determination.ts`,
+    `${RUNTIME}/write-effects.ts`,
+  ],
   forwarding: {
-    error: "`tax-determination.ts`' `refused(status, error, detail)`, whose callers' literals are declared beside this",
+    error:
+      "`tax-determination.ts`' `refused(status, error, detail)`, whose callers' literals are declared beside this",
     code: "`refuseRemittance(code)`, a `TAX_REMITTANCE_REFUSAL_CODES` member, declared beside this",
   },
 };
@@ -120,9 +127,24 @@ const PAYROLL_MODULE_REFUSALS: readonly string[] = [
 
 /** ADR-0577: the codes a received e-invoice's reading, buyer and content refusals carry. */
 const RECEIVED_EINVOICE_SOURCES: readonly RefusalCodeSource[] = [
-  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_REQUEST_INVALID", take: "members" },
-  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_PARSE_REFUSAL_STATUS", take: "keys" },
-  { kind: "vocabulary", file: `${RUNTIME}/received-einvoice.ts`, constant: "RECEIVED_EINVOICE_REFUSAL_CODES", take: "values" },
+  {
+    kind: "vocabulary",
+    file: `${RUNTIME}/received-einvoice.ts`,
+    constant: "RECEIVED_EINVOICE_REQUEST_INVALID",
+    take: "members",
+  },
+  {
+    kind: "vocabulary",
+    file: `${RUNTIME}/received-einvoice.ts`,
+    constant: "RECEIVED_EINVOICE_PARSE_REFUSAL_STATUS",
+    take: "keys",
+  },
+  {
+    kind: "vocabulary",
+    file: `${RUNTIME}/received-einvoice.ts`,
+    constant: "RECEIVED_EINVOICE_REFUSAL_CODES",
+    take: "values",
+  },
 ];
 
 /**
@@ -133,54 +155,139 @@ const RECEIVED_EINVOICE_SOURCES: readonly RefusalCodeSource[] = [
 export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDeclaration>> = {
   [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_AI_UNAVAILABLE`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_AI_UNAVAILABLE", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/bill-extraction.ts`,
+        constant: "BILL_EXTRACTION_AI_UNAVAILABLE",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_VENDOR_REFUSAL`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_VENDOR_REFUSAL", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/bill-extraction.ts`,
+        constant: "BILL_EXTRACTION_VENDOR_REFUSAL",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_UNRECORDED`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNRECORDED", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/bill-extraction.ts`,
+        constant: "BILL_EXTRACTION_UNRECORDED",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/ai-document-extraction.ts::BILL_EXTRACTION_UNREADABLE`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNREADABLE", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/bill-extraction.ts`,
+        constant: "BILL_EXTRACTION_UNREADABLE",
+        take: "members",
+      },
+    ],
   },
   [`${RUNTIME}/bill-extraction.ts::BILL_EXTRACTION_UNREADABLE`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/bill-extraction.ts`, constant: "BILL_EXTRACTION_UNREADABLE", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/bill-extraction.ts`,
+        constant: "BILL_EXTRACTION_UNREADABLE",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/anomaly-narrative.ts::UNUSUAL_ENTRIES_NARRATIVE_UNRECORDABLE`]: {
     occurrences: 1,
     sources: [
-      { kind: "vocabulary", file: `${RUNTIME}/unusual-entries.ts`, constant: "UNUSUAL_ENTRIES_NARRATIVE_UNRECORDABLE", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/unusual-entries.ts`,
+        constant: "UNUSUAL_ENTRIES_NARRATIVE_UNRECORDABLE",
+        take: "members",
+      },
     ],
   },
   [`${SERVER}/record-query-routes.ts::translated.refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/record-query.ts`, constant: "RECORD_QUERY_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/record-query.ts`,
+        constant: "RECORD_QUERY_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   [`${RUNTIME}/preceding-invoices.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/preceding-invoices.ts`, constant: "PRECEDING_INVOICE_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/preceding-invoices.ts`,
+        constant: "PRECEDING_INVOICE_REFUSALS",
+        take: "members",
+      },
+    ],
   },
-  [`${RUNTIME}/unusual-entries.ts::err`]: { occurrences: 1, sources: [{ kind: "not_a_code", reason: FAULT_REPORT }] },
+  [`${RUNTIME}/unusual-entries.ts::err`]: {
+    occurrences: 1,
+    sources: [{ kind: "not_a_code", reason: FAULT_REPORT }],
+  },
   [`${RUNTIME}/unusual-entries.ts::UNUSUAL_ENTRIES_ROLE_REQUIRED`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/unusual-entries.ts`, constant: "UNUSUAL_ENTRIES_ROLE_REQUIRED", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/unusual-entries.ts`,
+        constant: "UNUSUAL_ENTRIES_ROLE_REQUIRED",
+        take: "members",
+      },
+    ],
   },
   [`${RUNTIME}/unusual-entries.ts::UNUSUAL_ENTRIES_NO_PERSON`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/unusual-entries.ts`, constant: "UNUSUAL_ENTRIES_NO_PERSON", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/unusual-entries.ts`,
+        constant: "UNUSUAL_ENTRIES_NO_PERSON",
+        take: "members",
+      },
+    ],
   },
   [`${RUNTIME}/unusual-entries.ts::UNUSUAL_ENTRIES_AI_UNAVAILABLE`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/unusual-entries.ts`, constant: "UNUSUAL_ENTRIES_AI_UNAVAILABLE", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/unusual-entries.ts`,
+        constant: "UNUSUAL_ENTRIES_AI_UNAVAILABLE",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/ai-assist.ts::result.refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/ai-assist.ts`, constant: "AI_ASSIST_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/ai-assist.ts`,
+        constant: "AI_ASSIST_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/bounce-webhook-routes.ts::planned.refusal`]: {
     occurrences: 1,
@@ -195,7 +302,14 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
   },
   [`${SERVER}/agent-autonomy.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/agent-autonomy.ts`, constant: "AGENT_REFUSAL_CODES", take: "values" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/agent-autonomy.ts`,
+        constant: "AGENT_REFUSAL_CODES",
+        take: "values",
+      },
+    ],
   },
   [`${SERVER}/agent-routes.ts::error`]: {
     occurrences: 1,
@@ -234,14 +348,26 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
         callee: "refuse",
         argument: 1,
         files: [`${SERVER}/einvoice-routes.ts`],
-        forwarding: { "err.code": "`EINVOICE_REFUSAL_CODES`, the issue's refusal vocabulary, in this file" },
+        forwarding: {
+          "err.code": "`EINVOICE_REFUSAL_CODES`, the issue's refusal vocabulary, in this file",
+        },
       },
-      { kind: "vocabulary", file: `${SERVER}/einvoice-routes.ts`, constant: "EINVOICE_REFUSAL_CODES", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/einvoice-routes.ts`,
+        constant: "EINVOICE_REFUSAL_CODES",
+        take: "members",
+      },
     ],
   },
   [`${SERVER}/einvoice-routes.ts::sendRefusal.code`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "the invoice's own send transition's refusal, relayed by the issue route" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "the invoice's own send transition's refusal, relayed by the issue route",
+      },
+    ],
   },
   // Bank feeds (ADR-0616): the routes answer a service refusal's own code through `refuse`, from one vocabulary.
   [`${SERVER}/bank-feed-routes.ts::error`]: {
@@ -252,34 +378,74 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
         callee: "refuse",
         argument: 1,
         files: [`${SERVER}/bank-feed-routes.ts`],
-        forwarding: { "err.code": "`BANK_FEED_REFUSAL_CODES`, the bank-feed service's refusal vocabulary" },
+        forwarding: {
+          "err.code": "`BANK_FEED_REFUSAL_CODES`, the bank-feed service's refusal vocabulary",
+        },
       },
-      { kind: "vocabulary", file: `${SERVER}/bank-feed-service.ts`, constant: "BANK_FEED_REFUSAL_CODES", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/bank-feed-service.ts`,
+        constant: "BANK_FEED_REFUSAL_CODES",
+        take: "members",
+      },
     ],
   },
   // ADR-0595: the subject-access request routes answer every refusal through `refuse(status, error, detail)`.
   [`${RUNTIME}/subject-access-requests.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${RUNTIME}/subject-access-requests.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${RUNTIME}/subject-access-requests.ts`],
+      },
+    ],
   },
   [`${SERVER}/bank-statement-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/bank-statement-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/bank-statement-routes.ts`],
+      },
+    ],
   },
   // ADR-0594: the opening stock routes answer their own codes through `refuse`, and a pair refused
   // while posting carries the create handler's own code, which that handler's guards declare.
   [`${SERVER}/inventory-opening-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/inventory-opening-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/inventory-opening-routes.ts`],
+      },
+    ],
   },
   [`${SERVER}/inventory-opening-routes.ts::r.code`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "the refused opening-stock create's own code, relayed per pair by the post route" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "the refused opening-stock create's own code, relayed per pair by the post route",
+      },
+    ],
   },
   // ADR-0566: team chat's routes answer every refusal through `refuse(status, error, detail)`.
   [`${SERVER}/team-chat-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/team-chat-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/team-chat-routes.ts`],
+      },
+    ],
   },
   // ADR-0578: the report builder answers its own codes through `refuse`, and a plan's refusal is
   // forwarded from the model's vocabulary.
@@ -291,19 +457,41 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
         callee: "refuse",
         argument: 1,
         files: [`${SERVER}/report-builder-routes.ts`],
-        forwarding: { "planned.code": "`REPORT_PLAN_REFUSALS`, the plan's refusal vocabulary, in report-builder-model.ts" },
+        forwarding: {
+          "planned.code":
+            "`REPORT_PLAN_REFUSALS`, the plan's refusal vocabulary, in report-builder-model.ts",
+        },
       },
-      { kind: "vocabulary", file: `${SERVER}/report-builder-model.ts`, constant: "REPORT_PLAN_REFUSALS", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/report-builder-model.ts`,
+        constant: "REPORT_PLAN_REFUSALS",
+        take: "members",
+      },
     ],
   },
   // ADR-0582: a saved report's schedule, its runs and a person's delivery answer through `refuse`.
   [`${SERVER}/report-schedule-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/report-schedule-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/report-schedule-routes.ts`],
+      },
+    ],
   },
   [`${SERVER}/crm-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/crm-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/crm-routes.ts`],
+      },
+    ],
   },
   // ADR-0577: reading a supplier's e-invoice. The read route and the submission answer a reading or
   // a buyer refusal as the `{status, code, detail}` the runtime's helpers return.
@@ -317,23 +505,46 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
   },
   [`${SERVER}/received-einvoice-routes.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refuse", argument: 1, files: [`${SERVER}/received-einvoice-routes.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refuse",
+        argument: 1,
+        files: [`${SERVER}/received-einvoice-routes.ts`],
+      },
+    ],
   },
   [`${SERVER}/received-einvoice-routes.ts::err.refusal.code`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "the refused bill or bill line write's own code, relayed by the submission inside its transaction" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason:
+          "the refused bill or bill line write's own code, relayed by the submission inside its transaction",
+      },
+    ],
   },
   // ADR-0511: a combine refused inside its transaction answers the refused handler's own code, which
   // that handler's site declares.
   [`${SERVER}/bank-statement-routes.ts::err.refusal.code`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "the refused payment or share write's own code, relayed by a combine" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "the refused payment or share write's own code, relayed by a combine",
+      },
+    ],
   },
   // ADR-0564: an override or a hire refused inside its transaction answers the refused handler's own
   // code (or `recruiting_refused` when it carried none), which that handler's site declares.
   [`${SERVER}/recruiting-routes.ts::code`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "the refused entity write's own code, relayed by a recruiting override or hire" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "the refused entity write's own code, relayed by a recruiting override or hire",
+      },
+    ],
   },
   [`${SERVER}/agent-runs.ts::error`]: {
     occurrences: 1,
@@ -347,68 +558,162 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
           "begun.refusal": "`AGENT_RUN_REFUSALS`, the run's refusal vocabulary, in this file",
         },
       },
-      { kind: "vocabulary", file: `${SERVER}/agent-runs.ts`, constant: "AGENT_RUN_REFUSALS", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/agent-runs.ts`,
+        constant: "AGENT_RUN_REFUSALS",
+        take: "members",
+      },
     ],
   },
   [`${SERVER}/credential-routes.ts::refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/credential-routes.ts`, constant: "CREDENTIAL_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/credential-routes.ts`,
+        constant: "CREDENTIAL_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/health.ts::settlement === null ? null : settlement.error`]: {
     occurrences: 1,
-    sources: [{ kind: "not_a_code", reason: "a readiness report's thrown value, logged and never served" }],
+    sources: [
+      { kind: "not_a_code", reason: "a readiness report's thrown value, logged and never served" },
+    ],
   },
   [`${SERVER}/marketplace-authoring.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refusalOutput", argument: 1, files: [`${SERVER}/marketplace-authoring.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refusalOutput",
+        argument: 1,
+        files: [`${SERVER}/marketplace-authoring.ts`],
+      },
+    ],
   },
   [`${SERVER}/oidc-admin-routes.ts::refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/oidc-admin-routes.ts`, constant: "OIDC_ADMIN_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/oidc-admin-routes.ts`,
+        constant: "OIDC_ADMIN_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/saml-admin-routes.ts::refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/saml-admin-routes.ts`, constant: "SAML_ADMIN_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/saml-admin-routes.ts`,
+        constant: "SAML_ADMIN_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/platform-users.ts::error`]: {
     occurrences: 1,
     sources: [
-      { kind: "vocabulary", file: `${SERVER}/platform-users.ts`, constant: "LIST_QUERY_REFUSAL_OUTPUTS", take: "error_fields" },
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/platform-users.ts`,
+        constant: "LIST_QUERY_REFUSAL_OUTPUTS",
+        take: "error_fields",
+      },
     ],
   },
   ["apps/operate-web/app/api/[...path]/route.ts::refusal"]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: "apps/operate-web/lib/proxy-guard.ts", constant: "CROSS_SITE_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: "apps/operate-web/lib/proxy-guard.ts",
+        constant: "CROSS_SITE_REFUSALS",
+        take: "members",
+      },
+    ],
   },
   ["apps/operate-web/app/api/[...path]/route.ts::UPSTREAM_TIMEOUT"]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: "apps/operate-web/lib/proxy-guard.ts", constant: "UPSTREAM_TIMEOUT", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: "apps/operate-web/lib/proxy-guard.ts",
+        constant: "UPSTREAM_TIMEOUT",
+        take: "members",
+      },
+    ],
   },
   ["apps/operate-web/app/api/[...path]/route.ts::UPSTREAM_UNREACHABLE"]: {
     occurrences: 1,
     sources: [
-      { kind: "vocabulary", file: "apps/operate-web/lib/request-failure.ts", constant: "UPSTREAM_UNREACHABLE", take: "members" },
+      {
+        kind: "vocabulary",
+        file: "apps/operate-web/lib/request-failure.ts",
+        constant: "UPSTREAM_UNREACHABLE",
+        take: "members",
+      },
     ],
   },
   [`${RUNTIME}/files.ts::result.refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/files.ts`, constant: "FILE_SERVICE_REFUSALS", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/files.ts`,
+        constant: "FILE_SERVICE_REFUSALS",
+        take: "members",
+      },
+    ],
   },
-  [`${RUNTIME}/handlers.ts::err`]: { occurrences: 2, sources: [{ kind: "not_a_code", reason: FAULT_REPORT }] },
+  [`${RUNTIME}/handlers.ts::err`]: {
+    occurrences: 2,
+    sources: [{ kind: "not_a_code", reason: FAULT_REPORT }],
+  },
   [`${RUNTIME}/handlers.ts::refused.error`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "a `MakerCheckerRefusal`, whose codes the maker-checker sites declare" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "a `MakerCheckerRefusal`, whose codes the maker-checker sites declare",
+      },
+    ],
   },
   [`${RUNTIME}/handlers.ts::content.error`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "a `MakerCheckerRefusal`, whose codes the maker-checker sites declare" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "a `MakerCheckerRefusal`, whose codes the maker-checker sites declare",
+      },
+    ],
   },
   [`${RUNTIME}/handlers.ts::error`]: {
     occurrences: 3,
     sources: [
-      { kind: "vocabulary", file: `${RUNTIME}/handlers.ts`, constant: "WITHHELD_ADDRESSING", take: "error_fields" },
-      { kind: "vocabulary", file: `${RUNTIME}/handlers.ts`, constant: "UNSERVED_LIST_OUTPUTS", take: "error_fields" },
-      { kind: "vocabulary", file: `${RUNTIME}/handlers.ts`, constant: "CURSOR_REFUSAL_OUTPUTS", take: "error_fields" },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/handlers.ts`,
+        constant: "WITHHELD_ADDRESSING",
+        take: "error_fields",
+      },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/handlers.ts`,
+        constant: "UNSERVED_LIST_OUTPUTS",
+        take: "error_fields",
+      },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/handlers.ts`,
+        constant: "CURSOR_REFUSAL_OUTPUTS",
+        take: "error_fields",
+      },
     ],
   },
   [`${RUNTIME}/handlers.ts::\`\${first.surface}_not_served_by_store\``]: {
@@ -426,74 +731,174 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 1,
     sources: [
       POSTING_REFUSED,
-      { kind: "helper_argument", callee: "refused", argument: 1, files: [`${RUNTIME}/tax-determination.ts`] },
-      { kind: "vocabulary", file: `${RUNTIME}/tax-remittance.ts`, constant: "TAX_REMITTANCE_REFUSAL_CODES", take: "members" },
+      {
+        kind: "helper_argument",
+        callee: "refused",
+        argument: 1,
+        files: [`${RUNTIME}/tax-determination.ts`],
+      },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/tax-remittance.ts`,
+        constant: "TAX_REMITTANCE_REFUSAL_CODES",
+        take: "members",
+      },
     ],
   },
   [`${RUNTIME}/handlers.ts::block.error`]: {
     occurrences: 1,
-    sources: [{ kind: "forwarded", reason: "a write guard's block, whose codes are the guards' own literal and declared sites" }],
+    sources: [
+      {
+        kind: "forwarded",
+        reason: "a write guard's block, whose codes are the guards' own literal and declared sites",
+      },
+    ],
   },
   [`${SERVER}/industry-pack-gate.ts::INDUSTRY_PACK_LAPSED_ERROR`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/industry-pack-gate.ts`, constant: "INDUSTRY_PACK_LAPSED_ERROR", take: "members" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/industry-pack-gate.ts`,
+        constant: "INDUSTRY_PACK_LAPSED_ERROR",
+        take: "members",
+      },
+    ],
   },
   [`${SERVER}/industry-pack-routes.ts::result.error`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/industry-packs.ts`, constant: "INDUSTRY_PACK_REFUSALS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/industry-packs.ts`,
+        constant: "INDUSTRY_PACK_REFUSALS",
+        take: "keys",
+      },
+    ],
   },
   [`${SERVER}/industry-pack-service.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${SERVER}/industry-pack-service.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refusal",
+        argument: 0,
+        files: [`${SERVER}/industry-pack-service.ts`],
+      },
+    ],
   },
   [`${SERVER}/industry-packs.ts::error`]: {
     occurrences: 2,
-    sources: [{ kind: "helper_argument", callee: "refused", argument: 0, files: [`${SERVER}/industry-packs.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refused",
+        argument: 0,
+        files: [`${SERVER}/industry-packs.ts`],
+      },
+    ],
   },
   [`${RUNTIME}/inventory.ts::error`]: {
     occurrences: 1,
-    sources: [{ kind: "helper_argument", callee: "refusal", argument: 0, files: [`${RUNTIME}/inventory.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "refusal",
+        argument: 0,
+        files: [`${RUNTIME}/inventory.ts`],
+      },
+    ],
   },
   // ── pack-erp-pharma (ADR-0533) ──
   [`${RUNTIME}/pharma-distribution.ts::code`]: {
     occurrences: 2,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-distribution.ts`, constant: "PHARMA_REFUSAL_STATUS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/pharma-distribution.ts`,
+        constant: "PHARMA_REFUSAL_STATUS",
+        take: "keys",
+      },
+    ],
   },
   [`${RUNTIME}/pharma-scan-handler.ts::parsed.refusal`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/gs1.ts`, constant: "GS1_REFUSALS", take: "members" }],
+    sources: [
+      { kind: "vocabulary", file: `${RUNTIME}/gs1.ts`, constant: "GS1_REFUSALS", take: "members" },
+    ],
   },
   // Pack serialisation (ADR-0543).
   [`${RUNTIME}/pharma-serialisation.ts::code`]: {
     occurrences: 2,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-serialisation.ts`, constant: "PHARMA_SERIAL_REFUSAL_STATUS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/pharma-serialisation.ts`,
+        constant: "PHARMA_SERIAL_REFUSAL_STATUS",
+        take: "keys",
+      },
+    ],
   },
   // SSCC cases and pallets (ADR-0549).
   [`${RUNTIME}/pharma-aggregation.ts::code`]: {
     occurrences: 2,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharma-aggregation.ts`, constant: "PHARMA_AGGREGATION_REFUSAL_STATUS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/pharma-aggregation.ts`,
+        constant: "PHARMA_AGGREGATION_REFUSAL_STATUS",
+        take: "keys",
+      },
+    ],
   },
   // ── end pack-erp-pharma ──
   // Drug track-and-trace reporting (ADR-0543): the outbox routes' own codes.
   [`${SERVER}/track-trace-routes.ts::code`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/track-trace-routes.ts`, constant: "TRACK_TRACE_ROUTE_REFUSALS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/track-trace-routes.ts`,
+        constant: "TRACK_TRACE_ROUTE_REFUSALS",
+        take: "keys",
+      },
+    ],
   },
   [`${SERVER}/integrations-routes.ts::code`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/integrations-routes.ts`, constant: "INTEGRATION_ROUTE_REFUSALS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/integrations-routes.ts`,
+        constant: "INTEGRATION_ROUTE_REFUSALS",
+        take: "keys",
+      },
+    ],
   },
   // ── a company's own email domain and SMS sender (ADR-0587) ──
   [`${SERVER}/message-sender-routes.ts::code`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${SERVER}/message-sender-routes.ts`, constant: "MESSAGE_SENDER_ROUTE_REFUSALS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${SERVER}/message-sender-routes.ts`,
+        constant: "MESSAGE_SENDER_ROUTE_REFUSALS",
+        take: "keys",
+      },
+    ],
   },
   // ── payroll (ADR-0606) ──
   // A module's refusal, prefixed: the salary transfer file and the end-of-service calculation relay
   // a `PayrollRefusal` from @crossengin/payroll, whose codes are `PAYROLL_REFUSAL_CODES`.
   [`${RUNTIME}/payroll-handler.ts::\`payroll_\${e.code}\``]: {
     occurrences: 1,
-    sources: [{ kind: "enumerated", codes: PAYROLL_MODULE_REFUSALS, reason: "a PayrollRefusal code, which the payment file can raise" }],
+    sources: [
+      {
+        kind: "enumerated",
+        codes: PAYROLL_MODULE_REFUSALS,
+        reason: "a PayrollRefusal code, which the payment file can raise",
+      },
+    ],
   },
   // The guards' `refusal(status, error, detail)` and the effects' `PostingRefused`.
   [`${RUNTIME}/payroll.ts::error`]: {
@@ -505,7 +910,9 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
         callee: "PostingRefused",
         argument: 1,
         files: [`${RUNTIME}/payroll.ts`],
-        forwarding: { "`payroll_${e.code}`": "a PayrollRefusal code, enumerated at payroll-handler.ts' site" },
+        forwarding: {
+          "`payroll_${e.code}`": "a PayrollRefusal code, enumerated at payroll-handler.ts' site",
+        },
       },
     ],
   },
@@ -513,48 +920,110 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
   // ── pack-erp-pharma pharmacovigilance (ADR-0544) ──
   [`${RUNTIME}/pharmacovigilance.ts::code`]: {
     occurrences: 2,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/pharmacovigilance.ts`, constant: "PV_REFUSAL_STATUS", take: "keys" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/pharmacovigilance.ts`,
+        constant: "PV_REFUSAL_STATUS",
+        take: "keys",
+      },
+    ],
   },
   // ── end pharmacovigilance ──
   [`${RUNTIME}/stock-trace.ts::error`]: {
     occurrences: 2,
-    sources: [{ kind: "helper_argument", callee: "block", argument: 1, files: [`${RUNTIME}/stock-trace.ts`] }],
+    sources: [
+      {
+        kind: "helper_argument",
+        callee: "block",
+        argument: 1,
+        files: [`${RUNTIME}/stock-trace.ts`],
+      },
+    ],
   },
   [`${RUNTIME}/maker-checker.ts::MAKER_CHECKER_ERRORS.unverifiable`]: {
     occurrences: 6,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/maker-checker.ts`, constant: "MAKER_CHECKER_ERRORS", take: "values" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/maker-checker.ts`,
+        constant: "MAKER_CHECKER_ERRORS",
+        take: "values",
+      },
+    ],
   },
   [`${RUNTIME}/maker-checker.ts::MAKER_CHECKER_ERRORS.same_person`]: {
     occurrences: 4,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/maker-checker.ts`, constant: "MAKER_CHECKER_ERRORS", take: "values" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/maker-checker.ts`,
+        constant: "MAKER_CHECKER_ERRORS",
+        take: "values",
+      },
+    ],
   },
   [`${RUNTIME}/openapi-handler.ts::\`openapi_\${memo.refused.kind}\``]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/openapi.ts`, constant: "OPENAPI_REFUSALS", take: "members", prefix: "openapi_" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/openapi.ts`,
+        constant: "OPENAPI_REFUSALS",
+        take: "members",
+        prefix: "openapi_",
+      },
+    ],
   },
   [`${RUNTIME}/openapi.ts::{ type: "string", enum: [refusal.code] }`]: {
     occurrences: 1,
-    sources: [{ kind: "not_a_code", reason: "a JSON Schema describing a refusal body in the API description" }],
+    sources: [
+      {
+        kind: "not_a_code",
+        reason: "a JSON Schema describing a refusal body in the API description",
+      },
+    ],
   },
   [`${RUNTIME}/openapi.ts::{ type: "string" }`]: {
     occurrences: 1,
-    sources: [{ kind: "not_a_code", reason: "a JSON Schema describing a refusal body in the API description" }],
+    sources: [
+      {
+        kind: "not_a_code",
+        reason: "a JSON Schema describing a refusal body in the API description",
+      },
+    ],
   },
   [`${RUNTIME}/payment-allocation.ts::violation.code`]: {
     occurrences: 1,
     sources: [
-      { kind: "vocabulary", file: `${RUNTIME}/payment-allocation.ts`, constant: "PAYMENT_ALLOCATION_REFUSAL_CODES", take: "members" },
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/payment-allocation.ts`,
+        constant: "PAYMENT_ALLOCATION_REFUSAL_CODES",
+        take: "members",
+      },
     ],
   },
-  [`${RUNTIME}/system-writer.ts::typeof error === "string" ? error : \`http_\${output.status.toString()}\``]: {
-    occurrences: 1,
-    sources: [{ kind: "not_a_code", reason: "a job's record of the refusal it met, relayed to the job log and never to a browser" }],
-  },
+  [`${RUNTIME}/system-writer.ts::typeof error === "string" ? error : \`http_\${output.status.toString()}\``]:
+    {
+      occurrences: 1,
+      sources: [
+        {
+          kind: "not_a_code",
+          reason:
+            "a job's record of the refusal it met, relayed to the job log and never to a browser",
+        },
+      ],
+    },
   [`${RUNTIME}/write-guards.ts::childLockedError`]: {
     occurrences: 1,
     sources: [
       { kind: "property_values", property: "childLockedError" },
-      { kind: "enumerated", codes: ["document_locked_lines"], reason: "the default when a spec names none" },
+      {
+        kind: "enumerated",
+        codes: ["document_locked_lines"],
+        reason: "the default when a spec names none",
+      },
     ],
   },
   [`${RUNTIME}/write-guards.ts::lockedError`]: {
@@ -562,16 +1031,34 @@ export const REFUSAL_CODE_SOURCES: Readonly<Record<string, RefusalCodeSourceDecl
     occurrences: 3,
     sources: [
       { kind: "property_values", property: "lockedError" },
-      { kind: "enumerated", codes: ["document_locked"], reason: "the default when a spec names none" },
+      {
+        kind: "enumerated",
+        codes: ["document_locked"],
+        reason: "the default when a spec names none",
+      },
     ],
   },
   [`${RUNTIME}/write-guards.ts::LIFECYCLE_STATE_ERRORS.create`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/write-guards.ts`, constant: "LIFECYCLE_STATE_ERRORS", take: "values" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/write-guards.ts`,
+        constant: "LIFECYCLE_STATE_ERRORS",
+        take: "values",
+      },
+    ],
   },
   [`${RUNTIME}/write-guards.ts::LIFECYCLE_STATE_ERRORS.update`]: {
     occurrences: 1,
-    sources: [{ kind: "vocabulary", file: `${RUNTIME}/write-guards.ts`, constant: "LIFECYCLE_STATE_ERRORS", take: "values" }],
+    sources: [
+      {
+        kind: "vocabulary",
+        file: `${RUNTIME}/write-guards.ts`,
+        constant: "LIFECYCLE_STATE_ERRORS",
+        take: "values",
+      },
+    ],
   },
   ["packages/api-gateway-runtime/src/problems.ts::spec.error"]: {
     occurrences: 1,
@@ -609,7 +1096,8 @@ function filesUnder(dir: string, out: string[]): void {
   for (const entry of readdirSync(dir)) {
     const abs = join(dir, entry);
     if (statSync(abs).isDirectory()) filesUnder(abs, out);
-    else if ((entry.endsWith(".ts") || entry.endsWith(".tsx")) && !/\.test\.tsx?$/.test(entry)) out.push(abs);
+    else if ((entry.endsWith(".ts") || entry.endsWith(".tsx")) && !/\.test\.tsx?$/.test(entry))
+      out.push(abs);
   }
 }
 
@@ -624,7 +1112,13 @@ export function readRefusalProducers(): readonly ProducerSource[] {
   for (const dir of REFUSAL_PRODUCER_DIRS) filesUnder(join(REPO_ROOT, dir), absolute);
   for (const file of REFUSAL_PRODUCER_FILES) absolute.push(join(REPO_ROOT, file));
   return absolute
-    .map((abs) => ({ file: abs.slice(REPO_ROOT.length + 1).split("\\").join("/"), text: readFileSync(abs, "utf8") }))
+    .map((abs) => ({
+      file: abs
+        .slice(REPO_ROOT.length + 1)
+        .split("\\")
+        .join("/"),
+      text: readFileSync(abs, "utf8"),
+    }))
     .sort((a, b) => a.file.localeCompare(b.file));
 }
 
@@ -802,7 +1296,9 @@ export function scanRefusalSites(file: string, text: string): readonly RefusalCo
     const hasDetail = /(?<![\w.$])detail\s*(?::|,|$)/.test(level.trim());
     const before = skel.slice(Math.max(0, open - 160), open);
     const placed =
-      /(?:\b(?:body|extensions)\s*:|\bextensions\b[^=;{}]*=|\b\w+\(\s*[^,()]+(?:\([^()]*\))?\s*,)\s*$/.test(before);
+      /(?:\b(?:body|extensions)\s*:|\bextensions\b[^=;{}]*=|\b\w+\(\s*[^,()]+(?:\([^()]*\))?\s*,)\s*$/.test(
+        before,
+      );
     if (!hasDetail && !placed) continue;
     const line = code.slice(0, at).split("\n").length;
     if (m[1] !== ":") {
@@ -827,7 +1323,9 @@ export function scanProblemTypes(sources: readonly ProducerSource[]): readonly s
   return [...out].sort();
 }
 
-export function scanRefusalCodes(sources: readonly ProducerSource[] = readRefusalProducers()): RefusalCodeScan {
+export function scanRefusalCodes(
+  sources: readonly ProducerSource[] = readRefusalProducers(),
+): RefusalCodeScan {
   const sites = sources.flatMap((s) => scanRefusalSites(s.file, s.text));
   return { sites, problemTypes: scanProblemTypes(sources), filesScanned: sources.length };
 }
@@ -864,7 +1362,11 @@ function readSource(file: string, sources: ReadonlyMap<string, string>): string 
 }
 
 /** The initializer of `const <name>`, as `[start, end)` offsets into the stripped code. */
-function initializerOf(code: string, skel: string, name: string): { start: number; end: number } | null {
+function initializerOf(
+  code: string,
+  skel: string,
+  name: string,
+): { start: number; end: number } | null {
   const decl = new RegExp(`\\bconst\\s+${name}\\b[^=]*=\\s*`).exec(skel);
   if (decl === null) return null;
   let start = decl.index + decl[0].length;
@@ -894,9 +1396,16 @@ function vocabularyCodes(
     // A spread of another vocabulary is followed wherever in scope that constant is declared.
     for (const spread of bodySkel.matchAll(/\.\.\.([A-Z][A-Z0-9_]*)/g)) {
       const name = spread[1] ?? "";
-      const owner = [...sources.entries()].find(([, t]) => new RegExp(`\\bconst\\s+${name}\\b`).test(t));
+      const owner = [...sources.entries()].find(([, t]) =>
+        new RegExp(`\\bconst\\s+${name}\\b`).test(t),
+      );
       const spreadCodes =
-        owner === undefined ? null : vocabularyCodes({ kind: "vocabulary", file: owner[0], constant: name, take: "members" }, sources);
+        owner === undefined
+          ? null
+          : vocabularyCodes(
+              { kind: "vocabulary", file: owner[0], constant: name, take: "members" },
+              sources,
+            );
       if (spreadCodes === null) return null;
       raw.push(...spreadCodes);
     }
@@ -956,7 +1465,9 @@ function callArguments(text: string, callee: string, argument: number): readonly
 function patternOf(expression: string): RegExp | null {
   if (!expression.startsWith("`")) return null;
   const inner = expression.slice(1, -1).split(/\$\{[^}]*\}/);
-  return new RegExp(`^${inner.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[a-z0-9_]+")}$`);
+  return new RegExp(
+    `^${inner.map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[a-z0-9_]+")}$`,
+  );
 }
 
 /**
@@ -1000,7 +1511,11 @@ export function resolveRefusalCensus(
   }
   for (const [key, declaration] of Object.entries(declarations)) {
     if (!seen.has(key)) {
-      findings.push({ kind: "declaration_unused", key, detail: "no refusal body in scope carries this expression any more" });
+      findings.push({
+        kind: "declaration_unused",
+        key,
+        detail: "no refusal body in scope carries this expression any more",
+      });
       continue;
     }
     const file = key.slice(0, key.indexOf("::"));
@@ -1037,7 +1552,11 @@ export function resolveRefusalCensus(
             }
           }
           if (calls === 0) {
-            findings.push({ kind: "helper_uncalled", key, detail: `no call to \`${source.callee}\` in ${source.files.join(", ")}` });
+            findings.push({
+              kind: "helper_uncalled",
+              key,
+              detail: `no call to \`${source.callee}\` in ${source.files.join(", ")}`,
+            });
           }
           break;
         }
@@ -1051,7 +1570,12 @@ export function resolveRefusalCensus(
               any = true;
             }
           }
-          if (!any) findings.push({ kind: "property_unassigned", key, detail: `no \`${source.property}: "…"\` in scope` });
+          if (!any)
+            findings.push({
+              kind: "property_unassigned",
+              key,
+              detail: `no \`${source.property}: "…"\` in scope`,
+            });
           break;
         }
         case "enumerated": {
@@ -1083,16 +1607,23 @@ export function readRefusalCatalogKeys(text: string): readonly string[] {
   const code = stripComments(text);
   const skel = blankStrings(code);
   const span = initializerOf(code, skel, "REFUSAL_CATALOG");
-  if (span === null) throw new Error(`${REFUSAL_CATALOG_FILE}: REFUSAL_CATALOG is no longer an object literal`);
+  if (span === null)
+    throw new Error(`${REFUSAL_CATALOG_FILE}: REFUSAL_CATALOG is no longer an object literal`);
   const body = code.slice(span.start, span.end);
   const level = topLevel(skel.slice(span.start, span.end), 1, span.end - span.start - 1);
   const keys: string[] = [];
-  for (const m of level.matchAll(/(?:^|[{,])\s*"\s*"\s*:/g)) {
+  // A key is quoted or a bare identifier: Prettier unquotes a key that needs no quotes (P3.7).
+  for (const m of level.matchAll(/(?:^|[{,])\s*(?:"\s*"|([A-Za-z_$][\w$]*))\s*:/g)) {
+    if (m[1] !== undefined) {
+      keys.push(m[1]);
+      continue;
+    }
     // `level` starts one character into the body, past the opening brace.
     const quote = (m.index ?? 0) + 1 + m[0].indexOf('"');
     keys.push(body.slice(quote + 1, body.indexOf('"', quote + 1)));
   }
-  if (keys.length === 0) throw new Error(`${REFUSAL_CATALOG_FILE}: REFUSAL_CATALOG parsed to no entries`);
+  if (keys.length === 0)
+    throw new Error(`${REFUSAL_CATALOG_FILE}: REFUSAL_CATALOG parsed to no entries`);
   return keys;
 }
 
@@ -1104,13 +1635,19 @@ export interface RefusalCatalogComparison {
   readonly duplicated: readonly string[];
 }
 
-export function compareRefusalCatalog(census: RefusalCensus, catalogKeys: readonly string[]): RefusalCatalogComparison {
+export function compareRefusalCatalog(
+  census: RefusalCensus,
+  catalogKeys: readonly string[],
+): RefusalCatalogComparison {
   const emitted = new Set([...census.codes, ...census.problemTypes]);
   const counted = new Map<string, number>();
   for (const k of catalogKeys) counted.set(k, (counted.get(k) ?? 0) + 1);
   return {
     missing: [...emitted].filter((c) => !counted.has(c)).sort(),
     stale: [...counted.keys()].filter((k) => !emitted.has(k)).sort(),
-    duplicated: [...counted].filter(([, n]) => n > 1).map(([k]) => k).sort(),
+    duplicated: [...counted]
+      .filter(([, n]) => n > 1)
+      .map(([k]) => k)
+      .sort(),
   };
 }

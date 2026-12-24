@@ -78,9 +78,7 @@ export function postmortemPlaceholders(): string {
 /** `col = $n` for every column except the first, which is the key an UPDATE matches on. */
 export function postmortemUpdateAssignments(): string {
   return POSTMORTEM_COLUMN_NAMES.slice(1)
-    .map(
-      (col, i) => `${col} = $${i + 2}${POSTMORTEM_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`,
-    )
+    .map((col, i) => `${col} = $${i + 2}${POSTMORTEM_JSONB_COLUMNS.has(col) ? "::jsonb" : ""}`)
     .join(", ");
 }
 

@@ -277,8 +277,7 @@ export class PostgresDataKeyStore {
       // and a random key and a derived one are indistinguishable as bytes. A `random` row is the
       // only copy of its key, so destroying it destroys the key; a `seeded_from_derived` row is
       // still recomputable from the deployment secret, so destroying it destroys nothing.
-      const provenance: DataKeyProvenance =
-        seeded === undefined ? "random" : "seeded_from_derived";
+      const provenance: DataKeyProvenance = seeded === undefined ? "random" : "seeded_from_derived";
       return this.insertGeneration(tx, kek, tenantId, FIRST_GENERATION, dek, provenance);
     });
   }
@@ -530,10 +529,9 @@ export class PostgresDataKeyStore {
     assertScopeTenantId(tenantId);
     const scope = scopeFilter(tenantId, 1);
     return this.scoped(tenantId, async (tx) => {
-      const result = await tx.query(
-        `DELETE FROM ${this.schema}.${TABLE} WHERE ${scope.sql}`,
-        [...scope.params],
-      );
+      const result = await tx.query(`DELETE FROM ${this.schema}.${TABLE} WHERE ${scope.sql}`, [
+        ...scope.params,
+      ]);
       return result.rowCount;
     });
   }
@@ -701,7 +699,5 @@ function asProvenance(value: unknown): DataKeyProvenance {
  */
 function asBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
-  throw new Error(
-    `expected wrapped_key to be a BYTEA buffer, got ${typeof value}`,
-  );
+  throw new Error(`expected wrapped_key to be a BYTEA buffer, got ${typeof value}`);
 }

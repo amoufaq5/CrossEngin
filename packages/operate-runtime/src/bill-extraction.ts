@@ -62,14 +62,16 @@ export const BILL_EXTRACTION_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "400",
     code: "bill_extraction_request_invalid",
-    sentence: "The body is not one document to read; `detail` says why and nothing was sent to a model.",
+    sentence:
+      "The body is not one document to read; `detail` says why and nothing was sent to a model.",
   },
   // The deployment's reader (`readDocument`) answers these; spelled here, beside the route, as the
   // vendor refusal below is (ADR-0559). Its 413 and 415 are statuses no declaration carries yet.
   {
     status: "400",
     code: "document_invalid",
-    sentence: "The document is not a readable attachment; `detail` names each problem and nothing was sent.",
+    sentence:
+      "The document is not a readable attachment; `detail` names each problem and nothing was sent.",
   },
   SHARED_AI_ROUTE_REFUSALS.requestCostCeiling,
   SHARED_AI_ROUTE_REFUSALS.providerUnpriced,
@@ -98,7 +100,10 @@ export const BILL_EXTRACTION_VENDOR_SCAN_CEILING = 5_000;
 const MAX_LINES = 200;
 
 const text = z.string().max(500).nullable().optional();
-const figure = z.union([z.number(), z.string().max(64)]).nullable().optional();
+const figure = z
+  .union([z.number(), z.string().max(64)])
+  .nullable()
+  .optional();
 
 /**
  * The fixed shape the model answers in. Lenient — every key optional and nullable — because a
@@ -230,7 +235,11 @@ export interface BillValueIssue {
   readonly reason: "not_a_valid_value";
 }
 
-export const BILL_CHECKS = ["line_amount", "lines_sum_to_subtotal", "subtotal_plus_tax_is_total"] as const;
+export const BILL_CHECKS = [
+  "line_amount",
+  "lines_sum_to_subtotal",
+  "subtotal_plus_tax_is_total",
+] as const;
 export type BillCheck = (typeof BILL_CHECKS)[number];
 
 export interface BillCheckResult {
@@ -250,7 +259,11 @@ export type BillVendorMatch =
       readonly vendorId: string;
       readonly name: string | null;
     }
-  | { readonly status: "ambiguous"; readonly by: "tax_id" | "name"; readonly vendorIds: readonly string[] }
+  | {
+      readonly status: "ambiguous";
+      readonly by: "tax_id" | "name";
+      readonly vendorIds: readonly string[];
+    }
   | {
       readonly status: "new";
       /** Nothing is created: this is the vendor a person would add before submitting the bill. */
@@ -296,12 +309,18 @@ export function billWireValue(value: unknown): string | null {
 
 /** Letters and digits only, case-folded: "ACME Supplies, Ltd." and "Acme Supplies Ltd" agree. */
 export function normaliseVendorName(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 /** Letters and digits only, upper-cased, for a tax id printed with spaces or dashes. */
 export function normaliseTaxId(value: string): string {
-  return value.normalize("NFKC").toUpperCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  return value
+    .normalize("NFKC")
+    .toUpperCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 export interface BillEntityShape {
@@ -315,13 +334,18 @@ export function billEntityShape(manifest: Manifest, name: string): BillEntitySha
   const fields = resolvedFields(entity, manifest.traits ?? []);
   return {
     fields: new Map(fields.map((f) => [f.name, f])),
-    requiredNoDefault: fields.filter((f) => f.required === true && f.default === undefined).map((f) => f.name),
+    requiredNoDefault: fields
+      .filter((f) => f.required === true && f.default === undefined)
+      .map((f) => f.name),
   };
 }
 
 /** Whether the route has a manifest to answer for: a Bill and a BillLine. */
 export function manifestServesBillExtraction(manifest: Manifest): boolean {
-  return billEntityShape(manifest, BILL_EXTRACTION_BILL_ENTITY) !== null && billEntityShape(manifest, BILL_EXTRACTION_LINE_ENTITY) !== null;
+  return (
+    billEntityShape(manifest, BILL_EXTRACTION_BILL_ENTITY) !== null &&
+    billEntityShape(manifest, BILL_EXTRACTION_LINE_ENTITY) !== null
+  );
 }
 
 export interface BillProposer {
@@ -427,7 +451,11 @@ export function checkBillFigures(doc: BillDocument): BillCheckResult[] {
   });
   const subtotal = decimalOf(doc.subtotal);
   if (subtotal !== null && lines.length > 0 && amounts.length === lines.length) {
-    const sum = amounts.reduce<ExactDecimal>((acc, a) => addDecimal(acc, a), { negative: false, units: 0n, scale: 0 });
+    const sum = amounts.reduce<ExactDecimal>((acc, a) => addDecimal(acc, a), {
+      negative: false,
+      units: 0n,
+      scale: 0,
+    });
     results.push({
       check: "lines_sum_to_subtotal",
       agrees: compareDecimal(sum, subtotal) === 0,
@@ -463,9 +491,11 @@ export async function matchBillVendor(
 ): Promise<BillExtractionAnswer["vendor"]> {
   const name = billWireValue(doc.vendorName);
   const taxId = billWireValue(doc.vendorTaxId);
-  if (name === null && taxId === null) return { status: "not_searched", reason: "the document names no vendor" };
+  if (name === null && taxId === null)
+    return { status: "not_searched", reason: "the document names no vendor" };
   const shape = billEntityShape(ctx.manifest, BILL_EXTRACTION_VENDOR_ENTITY);
-  if (shape === null) return { status: "not_searched", reason: "this manifest has no Vendor entity" };
+  if (shape === null)
+    return { status: "not_searched", reason: "this manifest has no Vendor entity" };
   const abac = {
     ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
     ...(ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: ctx.abacBatchEvaluator } : {}),
@@ -495,7 +525,14 @@ export async function matchBillVendor(
     },
   );
   const decisions = rbacCheckForRecords(
-    { principal, permissions: ctx.permissions, roles: ctx.roles, entity: BILL_EXTRACTION_VENDOR_ENTITY, operation: "list", ...abac },
+    {
+      principal,
+      permissions: ctx.permissions,
+      roles: ctx.roles,
+      entity: BILL_EXTRACTION_VENDOR_ENTITY,
+      operation: "list",
+      ...abac,
+    },
     read,
   );
   const visible = read.filter((_, i) => decisions[i]?.allowed === true);
@@ -512,7 +549,9 @@ export async function matchBillVendor(
           {
             entity: BILL_EXTRACTION_VENDOR_ENTITY,
             ...(ctx.abacEvaluator !== undefined ? { evaluator: ctx.abacEvaluator } : {}),
-            ...(ctx.abacBatchEvaluator !== undefined ? { evaluateBatch: ctx.abacBatchEvaluator } : {}),
+            ...(ctx.abacBatchEvaluator !== undefined
+              ? { evaluateBatch: ctx.abacBatchEvaluator }
+              : {}),
           },
           visible,
         );
@@ -531,24 +570,48 @@ export async function matchBillVendor(
     });
     if (hits.length === 1) {
       const i = hits[0] as number;
-      return { status: "matched", by: "tax_id", vendorId: String(visible[i]?.id), name: readable(i, "name"), ...coverage };
+      return {
+        status: "matched",
+        by: "tax_id",
+        vendorId: String(visible[i]?.id),
+        name: readable(i, "name"),
+        ...coverage,
+      };
     }
     if (hits.length > 1) {
-      return { status: "ambiguous", by: "tax_id", vendorIds: hits.map((i) => String(visible[i]?.id)), ...coverage };
+      return {
+        status: "ambiguous",
+        by: "tax_id",
+        vendorIds: hits.map((i) => String(visible[i]?.id)),
+        ...coverage,
+      };
     }
   }
   if (name !== null) {
     const wanted = normaliseVendorName(name);
     const hits = visible.flatMap((_, i) => {
-      const names = [readable(i, "name"), readable(i, "legal_name")].filter((n): n is string => n !== null);
+      const names = [readable(i, "name"), readable(i, "legal_name")].filter(
+        (n): n is string => n !== null,
+      );
       return wanted.length > 0 && names.some((n) => normaliseVendorName(n) === wanted) ? [i] : [];
     });
     if (hits.length === 1) {
       const i = hits[0] as number;
-      return { status: "matched", by: "name", vendorId: String(visible[i]?.id), name: readable(i, "name"), ...coverage };
+      return {
+        status: "matched",
+        by: "name",
+        vendorId: String(visible[i]?.id),
+        name: readable(i, "name"),
+        ...coverage,
+      };
     }
     if (hits.length > 1) {
-      return { status: "ambiguous", by: "name", vendorIds: hits.map((i) => String(visible[i]?.id)), ...coverage };
+      return {
+        status: "ambiguous",
+        by: "name",
+        vendorIds: hits.map((i) => String(visible[i]?.id)),
+        ...coverage,
+      };
     }
   }
   return { status: "new", name, taxId, ...coverage };
@@ -575,8 +638,9 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
   }
   // The line's reference to its bill, which the person's own flow fills once the bill exists.
   const parentField =
-    [...lineShape.fields.values()].find((f) => f.type.kind === "reference" && f.type.target === BILL_EXTRACTION_BILL_ENTITY)
-      ?.name ?? null;
+    [...lineShape.fields.values()].find(
+      (f) => f.type.kind === "reference" && f.type.target === BILL_EXTRACTION_BILL_ENTITY,
+    )?.name ?? null;
 
   return async ({ principal, parsedBody }) => {
     const tenantId = principal?.tenantId ?? null;
@@ -609,9 +673,14 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
       });
     }
     const request = parseRequest(parsedBody);
-    if (typeof request === "string") return json(400, { error: "bill_extraction_request_invalid", detail: request });
+    if (typeof request === "string")
+      return json(400, { error: "bill_extraction_request_invalid", detail: request });
 
-    const read = await ctx.options.readDocument({ tenantId, principalUserId: actor, document: request.document });
+    const read = await ctx.options.readDocument({
+      tenantId,
+      principalUserId: actor,
+      document: request.document,
+    });
     if (!read.ok) return read.output;
 
     const parsed = BillDocumentSchema.safeParse(read.document);
@@ -630,11 +699,23 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
     const billFields: Record<string, string> = {};
     // An ISO 4217 code is upper case; a receipt printing "usd" means the same currency, so it is
     // normalised before the field is asked whether it can hold it.
-    const header = { ...doc, currency: typeof doc.currency === "string" ? doc.currency.toUpperCase() : doc.currency };
-    for (const [field, source] of BILL_FIELD_SOURCES) proposeBillField(p, BILL_EXTRACTION_BILL_ENTITY, bill, field, header[source], billFields);
+    const header = {
+      ...doc,
+      currency: typeof doc.currency === "string" ? doc.currency.toUpperCase() : doc.currency,
+    };
+    for (const [field, source] of BILL_FIELD_SOURCES)
+      proposeBillField(p, BILL_EXTRACTION_BILL_ENTITY, bill, field, header[source], billFields);
 
     const vendor = await matchBillVendor(ctx, tenantId, who, doc);
-    if (vendor.status === "matched") proposeBillField(p, BILL_EXTRACTION_BILL_ENTITY, bill, "vendor_id", vendor.vendorId, billFields);
+    if (vendor.status === "matched")
+      proposeBillField(
+        p,
+        BILL_EXTRACTION_BILL_ENTITY,
+        bill,
+        "vendor_id",
+        vendor.vendorId,
+        billFields,
+      );
 
     const lineCreate = rbacCheck({
       principal: who,
@@ -648,8 +729,26 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
     const lines = lineCreate.allowed
       ? (doc.lines ?? []).map((line, i) => {
           const fields: Record<string, string> = {};
-          for (const [field, source] of LINE_FIELD_SOURCES) proposeBillField(p, BILL_EXTRACTION_LINE_ENTITY, lineShape, field, line[source], fields, i);
-          return { fields, stillRequired: billStillRequired(ctx, BILL_EXTRACTION_LINE_ENTITY, lineShape, fields, except) };
+          for (const [field, source] of LINE_FIELD_SOURCES)
+            proposeBillField(
+              p,
+              BILL_EXTRACTION_LINE_ENTITY,
+              lineShape,
+              field,
+              line[source],
+              fields,
+              i,
+            );
+          return {
+            fields,
+            stillRequired: billStillRequired(
+              ctx,
+              BILL_EXTRACTION_LINE_ENTITY,
+              lineShape,
+              fields,
+              except,
+            ),
+          };
         })
       : null;
 
@@ -657,9 +756,21 @@ export function buildBillExtractionHandler(ctx: BillExtractionContext): Handler 
       format: BILL_EXTRACTION_FORMAT,
       created: false,
       provider: read.provider,
-      bill: { fields: billFields, stillRequired: billStillRequired(ctx, BILL_EXTRACTION_BILL_ENTITY, bill, billFields, new Set()) },
+      bill: {
+        fields: billFields,
+        stillRequired: billStillRequired(
+          ctx,
+          BILL_EXTRACTION_BILL_ENTITY,
+          bill,
+          billFields,
+          new Set(),
+        ),
+      },
       lines,
-      linesWithheld: lines === null ? `you may not create a ${BILL_EXTRACTION_LINE_ENTITY}: ${lineCreate.reason ?? "refused"}` : null,
+      linesWithheld:
+        lines === null
+          ? `you may not create a ${BILL_EXTRACTION_LINE_ENTITY}: ${lineCreate.reason ?? "refused"}`
+          : null,
       vendor,
       documentReference: billWireValue(doc.documentNumber),
       checks: checkBillFigures(doc),

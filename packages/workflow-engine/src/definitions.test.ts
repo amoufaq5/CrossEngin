@@ -27,7 +27,14 @@ const baseDefinition: WorkflowDefinition = {
   description: "Standard purchase request approval workflow",
   status: "published",
   states: [
-    { name: "submitted", kind: "initial", label: "Submitted", onEntryActions: [], onExitActions: [], slaSeconds: null },
+    {
+      name: "submitted",
+      kind: "initial",
+      label: "Submitted",
+      onEntryActions: [],
+      onExitActions: [],
+      slaSeconds: null,
+    },
     {
       name: "manager_review",
       kind: "manual_approval",
@@ -247,9 +254,7 @@ describe("WorkflowDefinitionSchema", () => {
     expect(() =>
       WorkflowDefinitionSchema.parse({
         ...baseDefinition,
-        states: baseDefinition.states.filter(
-          (s) => !TERMINAL_STATE_KINDS.has(s.kind),
-        ),
+        states: baseDefinition.states.filter((s) => !TERMINAL_STATE_KINDS.has(s.kind)),
         transitions: [baseDefinition.transitions[0]],
       }),
     ).toThrow(/terminal state/);
@@ -443,9 +448,12 @@ describe("WorkflowDefinitionSchema — self-references", () => {
   it("refuses every dead schedule parameter, naming it", () => {
     for (const dead of DEAD_SCHEDULE_TIMER_PARAMETERS) {
       const r = WorkflowDefinitionSchema.safeParse(
-        withActions([{ kind: "schedule_timer", parameters: { timerName: "waiting", [dead]: 600 } }], {
-          timers: [declaredTimer],
-        }),
+        withActions(
+          [{ kind: "schedule_timer", parameters: { timerName: "waiting", [dead]: 600 } }],
+          {
+            timers: [declaredTimer],
+          },
+        ),
       );
       expect(r.success, dead).toBe(false);
       expect(JSON.stringify(r.error?.issues)).toContain(dead);
@@ -469,7 +477,9 @@ describe("WorkflowDefinitionSchema — self-references", () => {
 
   it("leaves activityKey and childDefinitionKey unchecked, because neither has a declaration site here", () => {
     const r = WorkflowDefinitionSchema.safeParse(
-      withActions([{ kind: "schedule_activity", parameters: { activityKey: "nothing_declares_this" } }]),
+      withActions([
+        { kind: "schedule_activity", parameters: { activityKey: "nothing_declares_this" } },
+      ]),
     );
     expect(r.success).toBe(true);
   });
@@ -509,7 +519,9 @@ describe("WorkflowDefinitionSchema — timers this deployment could not schedule
 
   it("accepts a real IANA zone, including a half-hour offset", () => {
     for (const timezone of ["UTC", "Asia/Kolkata", "Australia/Lord_Howe", "America/New_York"]) {
-      expect(WorkflowDefinitionSchema.safeParse(withTimer({ timezone })).success, timezone).toBe(true);
+      expect(WorkflowDefinitionSchema.safeParse(withTimer({ timezone })).success, timezone).toBe(
+        true,
+      );
     }
   });
 

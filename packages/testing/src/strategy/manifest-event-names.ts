@@ -235,8 +235,9 @@ const ALL_PACKS: readonly string[] = [
  * (`erp.invoice_issued`, seven instances), left the population in ADR-0530: the e-invoice job is
  * scheduled now, because submission is a queue it drains rather than a reaction to one event.
  */
-export const MANIFEST_EVENT_NAME_DECLARATIONS: readonly EventNameDeclaration[] =
-  z.array(EventNameDeclarationSchema).parse([
+export const MANIFEST_EVENT_NAME_DECLARATIONS: readonly EventNameDeclaration[] = z
+  .array(EventNameDeclarationSchema)
+  .parse([
     {
       jobId: "erp-core-payment-received-handler",
       eventName: "billing.payment_received",
@@ -406,9 +407,7 @@ export interface EventNameAuditInput {
  * hand-maintained list ADR-0288 found wrong three times. `packs` makes that comparison per pack
  * rather than per name, which is the only grain at which a per-pack lifecycle override is visible.
  */
-export function auditManifestEventNames(
-  input: EventNameAuditInput,
-): readonly EventNameFinding[] {
+export function auditManifestEventNames(input: EventNameAuditInput): readonly EventNameFinding[] {
   const { packs, declarations } = input;
   const findings: EventNameFinding[] = [];
   const byJob = new Map<string, EventNameDeclaration>();
@@ -666,7 +665,7 @@ export interface GrammarAgreement {
 export const GRAMMAR_FRAGMENTS: readonly string[] = [
   'replace(/[^a-z0-9]+/g, "_")',
   'replace(/^_+|_+$/g, "")',
-  'test(s) ? s : `x_${s}`',
+  "test(s) ? s : `x_${s}`",
   'create: "created"',
   'update: "updated"',
   'delete: "deleted"',
@@ -695,9 +694,7 @@ export function grammarAgreement(
 }
 
 function readKernelEventNames(): string {
-  const file = readWorkspaceSources().files.find(
-    (f) => f.file === KERNEL_EVENT_NAMES_PATH,
-  );
+  const file = readWorkspaceSources().files.find((f) => f.file === KERNEL_EVENT_NAMES_PATH);
   if (file === undefined) {
     throw new Error(
       `${KERNEL_EVENT_NAMES_PATH} is not in the workspace scan; the grammar cannot be pinned`,
@@ -928,7 +925,9 @@ function entityListMembers(text: string, identifier: string): string[] | null {
   const ch = text[at];
   if (ch === "[") {
     const body = span(text, at);
-    return body === null ? null : [...body.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
+    return body === null
+      ? null
+      : [...body.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
   }
   // `withModules(RAW, MAP)` and friends: the array is the call's first argument.
   const call = /^([A-Za-z_$][\w$]*)\s*\(/.exec(text.slice(at));
@@ -960,8 +959,12 @@ function parseEntities(
   // a second spread list (ADR-0543's serialisation entities and ADR-0544's pharmacovigilance ones beside
   // ADR-0533's).
   const rootAt = /\bentities:\s*\[/.exec(packFile.text);
-  const rootBody = rootAt === null ? null : span(packFile.text, rootAt.index + rootAt[0].length - 1);
-  const roots = rootBody === null ? [] : [...rootBody.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
+  const rootBody =
+    rootAt === null ? null : span(packFile.text, rootAt.index + rootAt[0].length - 1);
+  const roots =
+    rootBody === null
+      ? []
+      : [...rootBody.matchAll(/\b([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1] ?? "");
   if (roots.length === 0) {
     defects.push({
       kind: "pack_unresolved",
@@ -1098,7 +1101,8 @@ function objectArrayArgument(args: string): string | null {
   return null;
 }
 
-const EVENT_TRIGGER_OCCURRENCE = /\b(?:eventName|afterEvent)\s*:\s*"|(?:\bevent|\bdelayed)\s*\(\s*"/g;
+const EVENT_TRIGGER_OCCURRENCE =
+  /\b(?:eventName|afterEvent)\s*:\s*"|(?:\bevent|\bdelayed)\s*\(\s*"/g;
 
 function parseJobs(
   slug: string,
@@ -1176,9 +1180,7 @@ export function resolvePack(
   }
   for (const lifecycle of lifecycles.values()) {
     for (const target of lifecycle.targets) {
-      producible.add(
-        `${scanEventNameSegment(lifecycle.entity)}.${scanEventNameSegment(target)}`,
-      );
+      producible.add(`${scanEventNameSegment(lifecycle.entity)}.${scanEventNameSegment(target)}`);
     }
   }
   return ResolvedPackFactsSchema.parse({

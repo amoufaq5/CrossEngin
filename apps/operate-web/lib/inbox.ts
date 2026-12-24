@@ -37,8 +37,14 @@ function waitingSinceOf(rec: Record<string, unknown>): string | null {
 function inboxQuery(spec: ReturnType<typeof inboxEntitySpecs>[number]): string {
   const stateField = spec.entity.stateField;
   const params = [`limit=${PER_ENTITY_LIMIT}`];
-  if (stateField !== null && spec.entity.filterableFields.includes(stateField) && spec.fromStates.length > 0) {
-    params.push(`${encodeURIComponent(stateField)}[in]=${spec.fromStates.map(encodeURIComponent).join(",")}`);
+  if (
+    stateField !== null &&
+    spec.entity.filterableFields.includes(stateField) &&
+    spec.fromStates.length > 0
+  ) {
+    params.push(
+      `${encodeURIComponent(stateField)}[in]=${spec.fromStates.map(encodeURIComponent).join(",")}`,
+    );
   }
   return `?${params.join("&")}`;
 }
@@ -49,7 +55,10 @@ function inboxQuery(spec: ReturnType<typeof inboxEntitySpecs>[number]): string {
  * server-side when the column is filterable, and always re-checked client-side so
  * the result is correct regardless. Sorted oldest-waiting first.
  */
-export async function fetchInbox(schema: UiSchema | null, now: number = Date.now()): Promise<readonly InboxItem[]> {
+export async function fetchInbox(
+  schema: UiSchema | null,
+  now: number = Date.now(),
+): Promise<readonly InboxItem[]> {
   const specs = inboxEntitySpecs(schema);
   const items: InboxItem[] = [];
   const results = await Promise.all(
@@ -68,7 +77,15 @@ export async function fetchInbox(schema: UiSchema | null, now: number = Date.now
           if (id === "") continue;
           const waitingSince = waitingSinceOf(rec);
           const ageMs = waitingSince !== null ? Math.max(0, now - Date.parse(waitingSince)) : null;
-          out.push({ entity: spec.entity, id, label: recordLabel(spec.entity, rec), state, actions, waitingSince, ageMs });
+          out.push({
+            entity: spec.entity,
+            id,
+            label: recordLabel(spec.entity, rec),
+            state,
+            actions,
+            waitingSince,
+            ageMs,
+          });
         }
         return out;
       } catch {

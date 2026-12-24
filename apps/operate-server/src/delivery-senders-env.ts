@@ -79,7 +79,9 @@ export const renderedEmailComposer: EmailComposer = (request) => {
     // A tenant's display name before the platform's verified address, and its reply-to (ADR-0568).
     ...(fromName !== null ? { fromName } : {}),
     ...(replyTo !== null ? { replyTo } : {}),
-    ...(content.headers !== undefined && content.headers.length > 0 ? { headers: content.headers } : {}),
+    ...(content.headers !== undefined && content.headers.length > 0
+      ? { headers: content.headers }
+      : {}),
   };
 };
 
@@ -133,7 +135,11 @@ export interface BuiltSenderRegistry {
 
 export interface PlatformSesConfig {
   readonly region: string;
-  readonly credentials: { readonly accessKeyId: string; readonly secretAccessKey: string; readonly sessionToken?: string };
+  readonly credentials: {
+    readonly accessKeyId: string;
+    readonly secretAccessKey: string;
+    readonly sessionToken?: string;
+  };
   readonly fromAddress: string;
   readonly fromName: string | null;
   readonly configurationSetName: string | null;
@@ -242,11 +248,7 @@ const TWILIO_VOICE_VARS = [
  * credential takes down the whole API at boot, when the notification stack is not what the API is
  * for. So a refused sender costs that channel and nothing else, and the reason is reported.
  */
-function construct<T>(
-  label: string,
-  skipped: string[],
-  build: () => T,
-): T | null {
+function construct<T>(label: string, skipped: string[], build: () => T): T | null {
   try {
     return build();
   } catch (error) {
@@ -290,13 +292,19 @@ function buildSes(
   }
   const config: PlatformSesConfig = {
     region,
-    credentials: { accessKeyId, secretAccessKey, ...(sessionToken !== null ? { sessionToken } : {}) },
+    credentials: {
+      accessKeyId,
+      secretAccessKey,
+      ...(sessionToken !== null ? { sessionToken } : {}),
+    },
     fromAddress,
     fromName,
     configurationSetName,
     baseUrl,
   };
-  const sender = construct("email (SES)", skipped, () => sesSenderFrom(config, renderedEmailComposer));
+  const sender = construct("email (SES)", skipped, () =>
+    sesSenderFrom(config, renderedEmailComposer),
+  );
   return sender === null ? null : { sender, config };
 }
 
@@ -318,7 +326,9 @@ export function sesSenderFrom(
     credentials: config.credentials,
     fromAddress: override.fromAddress ?? config.fromAddress,
     ...(fromName !== null ? { fromName } : {}),
-    ...(config.configurationSetName !== null ? { configurationSetName: config.configurationSetName } : {}),
+    ...(config.configurationSetName !== null
+      ? { configurationSetName: config.configurationSetName }
+      : {}),
     ...(config.baseUrl !== null ? { baseUrl: config.baseUrl } : {}),
   });
 }
@@ -431,10 +441,7 @@ function buildTwilio(
  * account other than the one SMS uses, a voice credential is required, because quietly presenting
  * one account's API key to another is a configuration mistake that only Twilio would catch.
  */
-function buildTwilioVoice(
-  env: NodeJS.ProcessEnv,
-  skipped: string[],
-): ChannelSender | null {
+function buildTwilioVoice(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | null {
   const fromNumber = value(env, "TWILIO_VOICE_FROM_NUMBER");
   const smsAccountSid = value(env, "TWILIO_ACCOUNT_SID");
   const voiceAccountSid = value(env, "TWILIO_VOICE_ACCOUNT_SID");
@@ -625,8 +632,7 @@ function buildFcm(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | nu
    * to find out: a boot-time link-local request would add this module's timeout to every start and
    * answer a question the deployment is better placed to answer than we are.
    */
-  const source: FcmCredentialSource | null =
-    declared ?? (hasKey ? "service_account" : null);
+  const source: FcmCredentialSource | null = declared ?? (hasKey ? "service_account" : null);
   const configured = source === "metadata_server" || hasKey;
   if (projectId === null || source === null || !configured) {
     if (anyPresent(env, FCM_VARS)) {
@@ -662,9 +668,7 @@ function buildFcm(env: NodeJS.ProcessEnv, skipped: string[]): ChannelSender | nu
       source === "metadata_server"
         ? new MetadataServerFcmTokenProvider({
             ...(metadataEndpoint !== null ? { endpoint: metadataEndpoint } : {}),
-            ...(metadataServiceAccount !== null
-              ? { serviceAccount: metadataServiceAccount }
-              : {}),
+            ...(metadataServiceAccount !== null ? { serviceAccount: metadataServiceAccount } : {}),
           })
         : buildServiceAccountTokens({
             json,
@@ -764,10 +768,27 @@ export const NO_PROVIDER = "none";
  * the providers ADR-0605 added, refuses the boot instead.
  */
 export const NOTIFICATION_PROVIDER_CANDIDATES: Readonly<
-  Record<SelectableChannel, readonly { readonly provider: string; readonly presence: readonly string[]; readonly legacy: boolean }[]>
+  Record<
+    SelectableChannel,
+    readonly {
+      readonly provider: string;
+      readonly presence: readonly string[];
+      readonly legacy: boolean;
+    }[]
+  >
 > = {
   email: [
-    { provider: "ses", presence: ["SES_REGION", "SES_FROM_ADDRESS", "SES_FROM_NAME", "SES_CONFIGURATION_SET", "SES_ENDPOINT_URL"], legacy: true },
+    {
+      provider: "ses",
+      presence: [
+        "SES_REGION",
+        "SES_FROM_ADDRESS",
+        "SES_FROM_NAME",
+        "SES_CONFIGURATION_SET",
+        "SES_ENDPOINT_URL",
+      ],
+      legacy: true,
+    },
     { provider: "smtp_relay", presence: SMTP_VARS, legacy: false },
     { provider: "sendgrid", presence: SENDGRID_VARS, legacy: false },
     { provider: "mailgun", presence: MAILGUN_VARS, legacy: false },
@@ -840,7 +861,8 @@ function buildProvider(
     composeSms: renderedSmsComposer,
     composeVoice: renderedVoiceComposer,
   };
-  const wrap = (sender: ChannelSender | null): ChosenSender | null => (sender === null ? null : { sender });
+  const wrap = (sender: ChannelSender | null): ChosenSender | null =>
+    sender === null ? null : { sender };
   switch (provider) {
     case "ses": {
       const built = buildSes(env, notes);
@@ -905,7 +927,9 @@ function selectChannel(
     const ignored = (keep: string | null): void => {
       const others = present.filter((c) => c.provider !== keep).map((c) => c.provider);
       if (others.length > 0) {
-        skipped.push(`${channel}: ${variable}=${declared}, so the ${others.join(", ")} settings beside it are ignored`);
+        skipped.push(
+          `${channel}: ${variable}=${declared}, so the ${others.join(", ")} settings beside it are ignored`,
+        );
       }
     };
     if (declared === NO_PROVIDER) {
@@ -951,7 +975,8 @@ function selectChannel(
     }
   }
 
-  const ordered = present.length === 1 ? present : present.filter((c) => c.provider === WEB_PUSH_PROVIDER);
+  const ordered =
+    present.length === 1 ? present : present.filter((c) => c.provider === WEB_PUSH_PROVIDER);
   const candidate = ordered[0] as (typeof present)[number];
   const notes: string[] = [];
   let chosen = buildProvider(candidate.provider, env, opts, notes);
@@ -1015,7 +1040,10 @@ export function buildSenderRegistryFromEnv(
     webPush = result.chosen.webPush ?? webPush;
     // FCM's own case is said nowhere, as before ADR-0605: `deliverableChannels` already leaves it out
     // of every copy policy, and a warning on every FCM boot would be a new line on an old deployment.
-    if (channel === "push_mobile" && (result.selection.provider === "apns" || result.selection.provider === "expo")) {
+    if (
+      channel === "push_mobile" &&
+      (result.selection.provider === "apns" || result.selection.provider === "expo")
+    ) {
       skipped.push(
         `push_mobile (${result.selection.provider}): registered, and nothing is delivered on it — no table holds a ` +
           "native device token, so a push can reach only a browser through Web Push",

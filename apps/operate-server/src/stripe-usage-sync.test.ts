@@ -7,10 +7,7 @@ import type {
   UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
 
-import {
-  buildStripeUsageSync,
-  parseStripeUsageSyncConfig,
-} from "./stripe-usage-sync.js";
+import { buildStripeUsageSync, parseStripeUsageSyncConfig } from "./stripe-usage-sync.js";
 
 const TENANT_A = "11111111-1111-1111-1111-111111111111";
 const TENANT_B = "22222222-2222-2222-2222-222222222222";
@@ -72,8 +69,10 @@ function fakePg(
       }
       return { rows: [], rowCount: 0 } as PgQueryResult;
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => {}) as PgConnection["close"],
   };
   return { conn, sql };
@@ -100,14 +99,20 @@ describe("parseStripeUsageSyncConfig", () => {
   });
 
   it("rejects unknown keys + a non-uuid tenant", () => {
-    expect(() => parseStripeUsageSyncConfig({ tenants: [TENANT_A], subscriptionItems: {}, bogus: 1 })).toThrow();
-    expect(() => parseStripeUsageSyncConfig({ tenants: ["nope"], subscriptionItems: {} })).toThrow();
+    expect(() =>
+      parseStripeUsageSyncConfig({ tenants: [TENANT_A], subscriptionItems: {}, bogus: 1 }),
+    ).toThrow();
+    expect(() =>
+      parseStripeUsageSyncConfig({ tenants: ["nope"], subscriptionItems: {} }),
+    ).toThrow();
   });
 });
 
 describe("StripeUsageSyncScheduler", () => {
   it("reports each tenant's un-synced usage on a tick", async () => {
-    const { conn } = fakePg([{ id: ROW_ID, record: JSON.stringify(record("44444444-4444-4444-4444-444444444444")) }]);
+    const { conn } = fakePg([
+      { id: ROW_ID, record: JSON.stringify(record("44444444-4444-4444-4444-444444444444")) },
+    ]);
     const reporter = new RecordingReporter();
     const outcomes: string[] = [];
     const { scheduler } = buildStripeUsageSync(conn, reporter, config, {
@@ -169,7 +174,9 @@ describe("StripeUsageSyncScheduler", () => {
         throw new Error("stripe down");
       },
     };
-    const { conn } = fakePg([{ id: ROW_ID, record: JSON.stringify(record("44444444-4444-4444-4444-444444444444")) }]);
+    const { conn } = fakePg([
+      { id: ROW_ID, record: JSON.stringify(record("44444444-4444-4444-4444-444444444444")) },
+    ]);
     let captured: unknown = null;
     const { scheduler } = buildStripeUsageSync(conn, throwingReporter, config, {
       onError: (err) => {

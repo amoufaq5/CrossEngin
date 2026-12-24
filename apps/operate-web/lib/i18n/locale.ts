@@ -48,14 +48,21 @@ export function isDigitSystem(value: unknown): value is DigitSystem {
  * browser's `Accept-Language` languages this console speaks, else English. Quality values are
  * honoured, so `en;q=0.4, ar;q=0.9` is Arabic.
  */
-export function resolveLocale(stored: string | undefined | null, acceptLanguage: string | undefined | null): Locale {
+export function resolveLocale(
+  stored: string | undefined | null,
+  acceptLanguage: string | undefined | null,
+): Locale {
   if (isLocale(stored)) return stored;
   const ranked = (acceptLanguage ?? "")
     .split(",")
     .map((part, index) => {
       const [tag = "", ...params] = part.trim().split(";");
       const q = params.map((p) => /^\s*q=([0-9.]+)\s*$/.exec(p)?.[1]).find((v) => v !== undefined);
-      return { base: tag.toLowerCase().split("-")[0] ?? "", q: q === undefined ? 1 : Number(q), index };
+      return {
+        base: tag.toLowerCase().split("-")[0] ?? "",
+        q: q === undefined ? 1 : Number(q),
+        index,
+      };
     })
     .filter((x) => x.base !== "" && Number.isFinite(x.q) && x.q > 0)
     .sort((a, b) => b.q - a.q || a.index - b.index);

@@ -7,7 +7,10 @@ import { scalarText, statusAdmitsSending, type EinvoiceDocument } from "./einvoi
 import { qrModuleRows, type EinvoiceService } from "./einvoice-service.js";
 import type { EinvoiceStorePort } from "./einvoice-store.js";
 import { refusalOf, type OperationDispatcher } from "./operation-dispatch.js";
-import { buildReceivedEinvoiceRoutes, type ReceivedEinvoiceRoutesWiring } from "./received-einvoice-routes.js";
+import {
+  buildReceivedEinvoiceRoutes,
+  type ReceivedEinvoiceRoutesWiring,
+} from "./received-einvoice-routes.js";
 
 /**
  * E-invoicing's routes (ADR-0530, ADR-0531). Every read of an ERP record and the `send` transition run
@@ -88,9 +91,15 @@ function refuse(status: number, error: string, detail: string, extra: Rec = {}):
   return json(status, { error, detail, ...extra });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -156,7 +165,10 @@ export interface EinvoiceRoutesWiring {
   readonly received?: ReceivedEinvoiceRoutesWiring;
 }
 
-export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: () => OperationDispatcher | null): readonly ExtraGatewayRoute[] {
+export function buildEinvoiceRoutes(
+  wiring: EinvoiceRoutesWiring,
+  dispatcherOf: () => OperationDispatcher | null,
+): readonly ExtraGatewayRoute[] {
   const now = wiring.now ?? (() => new Date());
 
   interface Caller {
@@ -166,14 +178,25 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
     readonly requestId: string;
   }
 
-  const callerOf = (principal: ResolvedPrincipal | null, requestId: string): Caller | HandlerOutput => {
-    if (principal === null || principal.tenantId === null) return refuse(401, "tenant_required", "request principal has no tenant");
+  const callerOf = (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+  ): Caller | HandlerOutput => {
+    if (principal === null || principal.tenantId === null)
+      return refuse(401, "tenant_required", "request principal has no tenant");
     const dispatcher = dispatcherOf();
-    if (dispatcher === null) return refuse(503, "einvoicing_unavailable", "this gateway is not ready to answer");
+    if (dispatcher === null)
+      return refuse(503, "einvoicing_unavailable", "this gateway is not ready to answer");
     return { principal, tenantId: principal.tenantId, dispatcher, requestId };
   };
 
-  const call = async (c: Caller, operationId: string, params: Record<string, string>, body: Rec | null, query?: Record<string, string>): Promise<HandlerOutput> => {
+  const call = async (
+    c: Caller,
+    operationId: string,
+    params: Record<string, string>,
+    body: Rec | null,
+    query?: Record<string, string>,
+  ): Promise<HandlerOutput> => {
     const r = await c.dispatcher.dispatch({
       operationId,
       principal: c.principal,
@@ -183,7 +206,10 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       requestId: c.requestId,
       at: now(),
     });
-    if (r.kind === "not_served") throw new Answered(refuse(503, "einvoicing_unavailable", `this deployment does not serve ${operationId}`));
+    if (r.kind === "not_served")
+      throw new Answered(
+        refuse(503, "einvoicing_unavailable", `this deployment does not serve ${operationId}`),
+      );
     return r.output;
   };
 
@@ -195,50 +221,85 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
 
   const records = async (c: Caller, invoice: Rec) => {
     const id = String(invoice["id"]);
-    const out = await call(c, "invoiceLine.list", {}, null, { invoice_id: id, limit: String(EINVOICE_LINE_CEILING) });
+    const out = await call(c, "invoiceLine.list", {}, null, {
+      invoice_id: id,
+      limit: String(EINVOICE_LINE_CEILING),
+    });
     if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
-    const page = out.body as { readonly data?: readonly Rec[]; readonly page?: { readonly nextCursor?: unknown } };
+    const page = out.body as {
+      readonly data?: readonly Rec[];
+      readonly page?: { readonly nextCursor?: unknown };
+    };
     if (page.page?.nextCursor !== null && page.page?.nextCursor !== undefined) {
-      throw new Answered(refuse(422, "einvoice_too_many_lines", `an e-invoice states at most ${EINVOICE_LINE_CEILING.toString()} lines`));
+      throw new Answered(
+        refuse(
+          422,
+          "einvoice_too_many_lines",
+          `an e-invoice states at most ${EINVOICE_LINE_CEILING.toString()} lines`,
+        ),
+      );
     }
     const lines = page.data ?? [];
     const account = await read(c, "account", String(invoice["account_id"]));
     const taxCodes = new Map<string, Rec>();
     for (const l of lines) {
       const t = l["tax_code_id"];
-      if (typeof t === "string" && t.length > 0 && !taxCodes.has(t)) taxCodes.set(t, await read(c, "taxCode", t));
+      if (typeof t === "string" && t.length > 0 && !taxCodes.has(t))
+        taxCodes.set(t, await read(c, "taxCode", t));
     }
     // The invoice this document references: the one a credit note credits, a debit note adjusts
     // (ZATCA ADR-0539, ETA ADR-0545), or an ordinary invoice follows (ADR-0556). One field per kind,
     // read only for its kind, so a stray value in another kind's field names nothing.
-    const ofId = invoice[ORIGINAL_FIELD_BY_TYPE[scalarText(invoice["document_type"])] ?? "preceding_invoice_id"];
-    const original = typeof ofId === "string" && ofId.length > 0 ? await read(c, "invoice", ofId) : null;
+    const ofId =
+      invoice[
+        ORIGINAL_FIELD_BY_TYPE[scalarText(invoice["document_type"])] ?? "preceding_invoice_id"
+      ];
+    const original =
+      typeof ofId === "string" && ofId.length > 0 ? await read(c, "invoice", ofId) : null;
     let settings;
     try {
       settings = await wiring.settings.get(c.tenantId);
     } catch {
-      throw new Answered(refuse(503, "einvoicing_unavailable", "this workspace's settings could not be read"));
+      throw new Answered(
+        refuse(503, "einvoicing_unavailable", "this workspace's settings could not be read"),
+      );
     }
     return { invoice, lines, account, taxCodes, original, settings, at: now() };
   };
 
   const asRefusal = (err: unknown): HandlerOutput => {
     if (err instanceof Answered) return err.output;
-    if (err instanceof EinvoiceRefused) return refuse(err.status, err.code, err.detail, err.facts ?? {});
+    if (err instanceof EinvoiceRefused)
+      return refuse(err.status, err.code, err.detail, err.facts ?? {});
     throw err;
   };
 
-  const readInvoice = async (principal: ResolvedPrincipal | null, requestId: string, id: string | undefined): Promise<HandlerOutput> => {
+  const readInvoice = async (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+    id: string | undefined,
+  ): Promise<HandlerOutput> => {
     const c = callerOf(principal, requestId);
     if (!("dispatcher" in c)) return c;
     if (id === undefined) return refuse(400, "invalid_request", "an invoice id is required");
     try {
       await read(c, "invoice", id);
-      const [unit, documents] = await Promise.all([wiring.store.activeUnit(c.tenantId), wiring.store.documentsForSource(c.tenantId, id)]);
+      const [unit, documents] = await Promise.all([
+        wiring.store.activeUnit(c.tenantId),
+        wiring.store.documentsForSource(c.tenantId, id),
+      ]);
       const live = documents.find((d) => d.status !== "rejected") ?? null;
       return json(200, {
         invoiceId: id,
-        unit: unit === null ? null : { unitId: unit.unitId, jurisdiction: unit.jurisdiction, environment: unit.environment, status: unit.status },
+        unit:
+          unit === null
+            ? null
+            : {
+                unitId: unit.unitId,
+                jurisdiction: unit.jurisdiction,
+                environment: unit.environment,
+                status: unit.status,
+              },
         live: live === null ? null : documentSummary(live),
         documents: documents.map(documentSummary),
       });
@@ -247,7 +308,11 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
     }
   };
 
-  const issue = async (principal: ResolvedPrincipal | null, requestId: string, id: string | undefined): Promise<HandlerOutput> => {
+  const issue = async (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+    id: string | undefined,
+  ): Promise<HandlerOutput> => {
     const c = callerOf(principal, requestId);
     if (!("dispatcher" in c)) return c;
     if (id === undefined) return refuse(400, "invalid_request", "an invoice id is required");
@@ -257,7 +322,11 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       let doc = await wiring.store.liveDocument(c.tenantId, id);
       if (doc === null) {
         if (!["draft", "sent", "overdue", "paid"].includes(state)) {
-          return refuse(409, "einvoice_state_unsupported", `an invoice in state ${state} is not e-invoiced`);
+          return refuse(
+            409,
+            "einvoice_state_unsupported",
+            `an invoice in state ${state} is not e-invoiced`,
+          );
         }
         doc = await wiring.service.issue({
           tenantId: c.tenantId,
@@ -268,7 +337,8 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       }
       // A standard invoice is cleared before anything else happens to it: clearance is what makes it
       // an invoice (ADR-0530). A pending one is retried here, so asking again is how a person retries.
-      if (doc.status === "pending" && doc.documentKind === "zatca_standard") doc = await wiring.service.submit(doc);
+      if (doc.status === "pending" && doc.documentKind === "zatca_standard")
+        doc = await wiring.service.submit(doc);
       // An Egyptian document is submitted and given a few seconds of ETA's validation before the
       // invoice may be sent (ADR-0545); one still being validated answers 202, and asking again (or
       // the job) finishes it.
@@ -276,13 +346,22 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
         doc = await wiring.service.submit(doc, { awaitValidation: true });
       }
       if (doc.status === "rejected") {
-        return refuse(422, "einvoice_rejected", "the tax authority rejected the e-invoice; correct the invoice and issue it again", {
-          messages: doc.messages,
-          document: documentSummary(doc),
-        });
+        return refuse(
+          422,
+          "einvoice_rejected",
+          "the tax authority rejected the e-invoice; correct the invoice and issue it again",
+          {
+            messages: doc.messages,
+            document: documentSummary(doc),
+          },
+        );
       }
       let sent = state !== "draft";
-      let sendRefusal: { readonly status: number; readonly code: string; readonly detail: string | null } | null = null;
+      let sendRefusal: {
+        readonly status: number;
+        readonly code: string;
+        readonly detail: string | null;
+      } | null = null;
       if (state === "draft" && statusAdmitsSending(doc.documentKind, doc.status)) {
         const out = await call(c, "invoice.send", { id }, {});
         const refusal = refusalOf(out);
@@ -291,15 +370,26 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       }
       // A simplified or UAE document is reported or transmitted after it is issued; one attempt is
       // made now, and the job retries what this one could not reach.
-      if (doc.status === "pending" && doc.documentKind !== "zatca_standard" && doc.documentKind !== "eta" && sent) doc = await wiring.service.submit(doc);
+      if (
+        doc.status === "pending" &&
+        doc.documentKind !== "zatca_standard" &&
+        doc.documentKind !== "eta" &&
+        sent
+      )
+        doc = await wiring.service.submit(doc);
       // A simplified or UAE document is refused after the invoice was sent, so the answer says both:
       // the invoice stands in the books, and its e-invoice must be issued again on a new link.
       if (doc.status === "rejected") {
-        return refuse(422, "einvoice_rejected", "the invoice was sent, and the tax authority or service provider rejected its e-invoice; fix the cause and issue it again, or credit the invoice and issue a corrected one", {
-          messages: doc.messages,
-          document: documentSummary(doc),
-          sent,
-        });
+        return refuse(
+          422,
+          "einvoice_rejected",
+          "the invoice was sent, and the tax authority or service provider rejected its e-invoice; fix the cause and issue it again, or credit the invoice and issue a corrected one",
+          {
+            messages: doc.messages,
+            document: documentSummary(doc),
+            sent,
+          },
+        );
       }
       if (sendRefusal !== null) {
         return json(sendRefusal.status, {
@@ -314,23 +404,36 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
     }
   };
 
-  const xml = async (principal: ResolvedPrincipal | null, requestId: string, documentId: string | undefined, which: string): Promise<HandlerOutput> => {
+  const xml = async (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+    documentId: string | undefined,
+    which: string,
+  ): Promise<HandlerOutput> => {
     const c = callerOf(principal, requestId);
     if (!("dispatcher" in c)) return c;
-    if (documentId === undefined) return refuse(400, "invalid_request", "a document id is required");
+    if (documentId === undefined)
+      return refuse(400, "invalid_request", "a document id is required");
     try {
       const doc = await wiring.store.documentById(c.tenantId, documentId);
       if (doc === null) return refuse(404, "einvoice_document_not_found", "no such e-invoice");
       await read(c, "invoice", doc.sourceId);
       const text = which === "authority" ? doc.authorityXml : doc.documentXml;
-      if (text === null) return refuse(404, "einvoice_document_not_found", "the authority returned no document for this e-invoice");
+      if (text === null)
+        return refuse(
+          404,
+          "einvoice_document_not_found",
+          "the authority returned no document for this e-invoice",
+        );
       // An Egyptian document is ETA's JSON, not XML (ADR-0545).
       const json = doc.documentKind === "eta";
       return {
         kind: "bytes",
         status: 200,
         headers: {
-          "content-type": json ? "application/json; charset=utf-8" : "application/xml; charset=utf-8",
+          "content-type": json
+            ? "application/json; charset=utf-8"
+            : "application/xml; charset=utf-8",
           "content-disposition": `attachment; filename="${doc.sourceNumber.replace(/[^A-Za-z0-9._-]/g, "_")}.${json ? "json" : "xml"}"`,
         },
         bodyBytes: new TextEncoder().encode(text),
@@ -347,31 +450,55 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
    * invoice and that it can be voided, so nothing is cancelled at ETA for an invoice that cannot follow.
    * The void is then asked again once ETA has cancelled the document.
    */
-  const cancel = async (principal: ResolvedPrincipal | null, requestId: string, id: string | undefined, body: Rec | null): Promise<HandlerOutput> => {
+  const cancel = async (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+    id: string | undefined,
+    body: Rec | null,
+  ): Promise<HandlerOutput> => {
     const c = callerOf(principal, requestId);
     if (!("dispatcher" in c)) return c;
     if (id === undefined) return refuse(400, "invalid_request", "an invoice id is required");
     const reason = scalarText(body?.["reason"]).trim();
     if (reason.length === 0 || reason.length > 500) {
-      return refuse(422, "einvoice_cancel_reason_required", "state why the document is cancelled (ETA asks for a reason, such as 'Wrong buyer details' or 'Wrong invoice details'), at most 500 characters");
+      return refuse(
+        422,
+        "einvoice_cancel_reason_required",
+        "state why the document is cancelled (ETA asks for a reason, such as 'Wrong buyer details' or 'Wrong invoice details'), at most 500 characters",
+      );
     }
     try {
       const invoice = await read(c, "invoice", id);
       const doc = await wiring.store.liveDocument(c.tenantId, id);
       if (doc !== null && doc.documentKind !== "eta") {
-        return refuse(409, "einvoice_state_unsupported", "only an Egyptian e-document is cancelled; a Saudi or UAE invoice is corrected with a credit note");
+        return refuse(
+          409,
+          "einvoice_state_unsupported",
+          "only an Egyptian e-document is cancelled; a Saudi or UAE invoice is corrected with a credit note",
+        );
       }
       if (doc === null) {
         // A repeat (ADR-0550). The document this invoice was issued as is already cancelled, so the
         // cancellation has happened and is answered again rather than refused; the void is asked once
         // more if the first answer did not void the invoice (`voided: false`), which a plain void would
         // now also do, since nothing live blocks it.
-        const cancelled = (await wiring.store.documentsForSource(c.tenantId, id)).find((d) => d.documentKind === "eta" && d.status === "cancelled");
+        const cancelled = (await wiring.store.documentsForSource(c.tenantId, id)).find(
+          (d) => d.documentKind === "eta" && d.status === "cancelled",
+        );
         if (cancelled === undefined) {
-          return refuse(409, "einvoice_state_unsupported", "this invoice has no live Egyptian e-document to cancel; issue it first, or void it directly if it was never e-invoiced");
+          return refuse(
+            409,
+            "einvoice_state_unsupported",
+            "this invoice has no live Egyptian e-document to cancel; issue it first, or void it directly if it was never e-invoiced",
+          );
         }
         if (invoice["state"] === "void") {
-          return json(200, { invoiceId: id, voided: true, alreadyCancelled: true, document: documentSummary(cancelled) });
+          return json(200, {
+            invoiceId: id,
+            voided: true,
+            alreadyCancelled: true,
+            document: documentSummary(cancelled),
+          });
         }
         const voided = await call(c, "invoice.void", { id }, {});
         const voidRefusal = refusalOf(voided);
@@ -386,11 +513,19 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
       const probe = await call(c, "invoice.void", { id }, {});
       const probeRefusal = refusalOf(probe);
       if (probeRefusal === null || probeRefusal.code !== "einvoice_void_refused") {
-        if (probeRefusal === null) throw new Error(`invoice ${id} was voided while its e-document ${doc.documentId} was live`);
+        if (probeRefusal === null)
+          throw new Error(
+            `invoice ${id} was voided while its e-document ${doc.documentId} was live`,
+          );
         return probe;
       }
       const unit = await wiring.store.getUnit(c.tenantId, doc.unitId);
-      if (unit === null) return refuse(409, "einvoice_unit_absent", "the unit this document was issued on no longer exists");
+      if (unit === null)
+        return refuse(
+          409,
+          "einvoice_unit_absent",
+          "the unit this document was issued on no longer exists",
+        );
       const cancelled = await wiring.service.eta.cancel(unit, doc, reason);
       const voided = await call(c, "invoice.void", { id }, {});
       const voidRefusal = refusalOf(voided);
@@ -405,7 +540,10 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
     }
   };
 
-  const unitRead = async (principal: ResolvedPrincipal | null, requestId: string): Promise<HandlerOutput> => {
+  const unitRead = async (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+  ): Promise<HandlerOutput> => {
     const c = callerOf(principal, requestId);
     if (!("dispatcher" in c)) return c;
     const unit = await wiring.store.activeUnit(c.tenantId);
@@ -427,28 +565,64 @@ export function buildEinvoiceRoutes(wiring: EinvoiceRoutesWiring, dispatcherOf: 
 
   return [
     {
-      route: route(EINVOICE_OPERATIONS.invoiceRead, "GET", ["v1", "einvoicing", "invoices", { param: "id" }]),
+      route: route(EINVOICE_OPERATIONS.invoiceRead, "GET", [
+        "v1",
+        "einvoicing",
+        "invoices",
+        { param: "id" },
+      ]),
       handler: (input) => readInvoice(input.principal, input.request.id, input.params["id"]),
     },
     {
-      route: route(EINVOICE_OPERATIONS.invoiceIssue, "POST", ["v1", "einvoicing", "invoices", { param: "id" }, "issue"]),
+      route: route(EINVOICE_OPERATIONS.invoiceIssue, "POST", [
+        "v1",
+        "einvoicing",
+        "invoices",
+        { param: "id" },
+        "issue",
+      ]),
       handler: (input) => issue(input.principal, input.request.id, input.params["id"]),
     },
     {
-      route: route(EINVOICE_OPERATIONS.documentXml, "GET", ["v1", "einvoicing", "documents", { param: "documentId" }, "xml"]),
+      route: route(EINVOICE_OPERATIONS.documentXml, "GET", [
+        "v1",
+        "einvoicing",
+        "documents",
+        { param: "documentId" },
+        "xml",
+      ]),
       handler: (input) => {
         const q = input.request.query["which"];
-        return xml(input.principal, input.request.id, input.params["documentId"], typeof q === "string" ? q : "submitted");
+        return xml(
+          input.principal,
+          input.request.id,
+          input.params["documentId"],
+          typeof q === "string" ? q : "submitted",
+        );
       },
     },
     {
-      route: route(EINVOICE_OPERATIONS.invoiceCancel, "POST", ["v1", "einvoicing", "invoices", { param: "id" }, "cancel"]),
-      handler: (input) => cancel(input.principal, input.request.id, input.params["id"], (input.parsedBody ?? null) as Rec | null),
+      route: route(EINVOICE_OPERATIONS.invoiceCancel, "POST", [
+        "v1",
+        "einvoicing",
+        "invoices",
+        { param: "id" },
+        "cancel",
+      ]),
+      handler: (input) =>
+        cancel(
+          input.principal,
+          input.request.id,
+          input.params["id"],
+          (input.parsedBody ?? null) as Rec | null,
+        ),
     },
     {
       route: route(EINVOICE_OPERATIONS.unitRead, "GET", ["v1", "einvoicing", "unit"]),
       handler: (input) => unitRead(input.principal, input.request.id),
     },
-    ...(wiring.received !== undefined ? buildReceivedEinvoiceRoutes(wiring.received, dispatcherOf) : []),
+    ...(wiring.received !== undefined
+      ? buildReceivedEinvoiceRoutes(wiring.received, dispatcherOf)
+      : []),
   ];
 }

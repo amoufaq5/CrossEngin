@@ -30,7 +30,9 @@ describe("buildUiSchema", () => {
     const s = buildUiSchema(m, new Date("2026-06-20T00:00:00Z"));
     const tag = s.entities.find((e) => e.name === "Tag")!;
     const product = s.entities.find((e) => e.name === "Product")!;
-    expect(tag.associations).toEqual([{ relatedEntity: "Product", relatedSlug: "products", relatedLabel: "Products" }]);
+    expect(tag.associations).toEqual([
+      { relatedEntity: "Product", relatedSlug: "products", relatedLabel: "Products" },
+    ]);
     expect(product.associations.map((a) => a.relatedEntity)).toEqual(["Tag"]);
   });
 
@@ -127,7 +129,13 @@ describe("buildUiSchema", () => {
             { name: "notes", type: { kind: "text" } },
           ],
         },
-        { name: "Bike", fields: [{ name: "title", type: { kind: "text" } }, { name: "notes", type: { kind: "text" } }] },
+        {
+          name: "Bike",
+          fields: [
+            { name: "title", type: { kind: "text" } },
+            { name: "notes", type: { kind: "text" } },
+          ],
+        },
       ],
       views: {
         "rental.list": {
@@ -199,12 +207,25 @@ describe("buildUiSchema", () => {
 
   it("leaves a lifecycle state field with no default editable, so a create can name the initial state", () => {
     const m = {
-      entities: [{ name: "Ticket", fields: [{ name: "state", type: { kind: "enum", values: ["new", "done"] } }] }],
+      entities: [
+        {
+          name: "Ticket",
+          fields: [{ name: "state", type: { kind: "enum", values: ["new", "done"] } }],
+        },
+      ],
       workflows: {
-        t: { kind: "entityLifecycle", entity: "Ticket", stateField: "state", initialState: "new", transitions: [] },
+        t: {
+          kind: "entityLifecycle",
+          entity: "Ticket",
+          stateField: "state",
+          initialState: "new",
+          transitions: [],
+        },
       },
     } as unknown as Manifest;
-    const t = buildUiSchema(m, new Date("2026-06-20T00:00:00Z")).entities.find((e) => e.name === "Ticket");
+    const t = buildUiSchema(m, new Date("2026-06-20T00:00:00Z")).entities.find(
+      (e) => e.name === "Ticket",
+    );
     expect(t?.fields.find((f) => f.name === "state")?.readOnly).toBeUndefined();
   });
 
@@ -419,7 +440,9 @@ describe("localizeUiSchema", () => {
     expect(invoice.moduleLabel).toMatch(/[\u0600-\u06FF]/);
     const state = invoice.fields.find((f) => f.name === "state")!;
     expect(state.label).toMatch(/[\u0600-\u06FF]/);
-    expect(state.enumValues).toEqual(entity("Invoice").fields.find((f) => f.name === "state")!.enumValues);
+    expect(state.enumValues).toEqual(
+      entity("Invoice").fields.find((f) => f.name === "state")!.enumValues,
+    );
     expect(state.enumLabels?.["draft"]).toBe("مسودة");
     for (const t of invoice.transitions) expect(t.label, t.name).toMatch(/[\u0600-\u06FF]/);
   });
@@ -461,10 +484,17 @@ describe("localizeUiSchema", () => {
       grantedScopes: ["erp_admin"],
     } as unknown as ResolvedPrincipal;
     const call = (query: Record<string, string>) =>
-      handler({ request: { query } as never, route: {} as never, principal, params: {}, parsedBody: null });
+      handler({
+        request: { query } as never,
+        route: {} as never,
+        principal,
+        params: {},
+        parsedBody: null,
+      });
     const out = await call({ locale: "ar" });
     expect(out.kind).toBe("json");
-    const body = (out as { body: { locale: string; entities: { name: string; label: string }[] } }).body;
+    const body = (out as { body: { locale: string; entities: { name: string; label: string }[] } })
+      .body;
     expect(body.locale).toBe("ar");
     expect(body.entities.find((e) => e.name === "Invoice")?.label).toBe("الفواتير");
     const en = (await call({})) as { body: { locale: string } };
@@ -481,7 +511,14 @@ describe("buildUiSchema — kanban boards (ADR-0565)", () => {
     const [board] = boardsOf("Opportunity");
     expect(board?.key).toBe("opportunity.pipeline");
     expect(board?.stateField).toBe("stage");
-    expect(board?.columns.map((c) => c.state)).toEqual(["prospecting", "qualification", "proposal", "negotiation", "won", "lost"]);
+    expect(board?.columns.map((c) => c.state)).toEqual([
+      "prospecting",
+      "qualification",
+      "proposal",
+      "negotiation",
+      "won",
+      "lost",
+    ]);
     expect(board?.transitions).toContain("win");
   });
 
@@ -495,9 +532,14 @@ describe("buildUiSchema — kanban boards (ADR-0565)", () => {
   });
 
   it("leaves out a board naming a transition its lifecycle does not declare", () => {
-    const views = { ...core.views, "lead.bad": { ...core.views!["lead.board"]!, allowedTransitions: ["nope"] } } as Manifest["views"];
+    const views = {
+      ...core.views,
+      "lead.bad": { ...core.views!["lead.board"]!, allowedTransitions: ["nope"] },
+    } as Manifest["views"];
     const schema = buildUiSchema({ ...core, views } as Manifest, new Date("2026-01-01T00:00:00Z"));
-    expect(schema.entities.find((e) => e.name === "Lead")?.boards?.map((b) => b.key)).toEqual(["lead.board"]);
+    expect(schema.entities.find((e) => e.name === "Lead")?.boards?.map((b) => b.key)).toEqual([
+      "lead.board",
+    ]);
   });
 
   it("localizes the board and column labels", () => {

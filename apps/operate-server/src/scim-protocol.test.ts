@@ -98,7 +98,11 @@ describe("applyScimPatch", () => {
         { op: "Replace", path: 'emails[type eq "work"].value', value: "ada.king@example.com" },
         { op: "Replace", path: "name.familyName", value: "King" },
         { op: "Add", path: "title", value: "ignored" },
-        { op: "Add", path: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department", value: "x" },
+        {
+          op: "Add",
+          path: "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:department",
+          value: "x",
+        },
       ],
     });
     expect(out).toEqual({
@@ -111,36 +115,70 @@ describe("applyScimPatch", () => {
   });
 
   it("applies Okta's path-less replace", () => {
-    const out = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "replace", value: { active: false } }] });
+    const out = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "replace", value: { active: false } }],
+    });
     expect(!isError(out) && out.active).toBe(false);
   });
 
   it("removes externalId and refuses removing userName", () => {
-    const removed = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "remove", path: "externalId" }] });
+    const removed = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "remove", path: "externalId" }],
+    });
     expect(!isError(removed) && removed.externalId).toBe(null);
-    const refused = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "remove", path: "userName" }] });
+    const refused = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "remove", path: "userName" }],
+    });
     expect(isError(refused) && refused.scimType).toBe("mutability");
   });
 
   it("refuses a body without the PatchOp schema, an unknown op and a malformed path", () => {
-    expect(isError(applyScimPatch(current, { Operations: [{ op: "add", path: "active", value: true }] }))).toBe(true);
-    expect(isError(applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "move", path: "active" }] }))).toBe(true);
-    const bad = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "add", path: "a b c", value: 1 }] });
+    expect(
+      isError(
+        applyScimPatch(current, { Operations: [{ op: "add", path: "active", value: true }] }),
+      ),
+    ).toBe(true);
+    expect(
+      isError(
+        applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "move", path: "active" }] }),
+      ),
+    ).toBe(true);
+    const bad = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "add", path: "a b c", value: 1 }],
+    });
     expect(isError(bad) && bad.scimType).toBe("invalidPath");
   });
 });
 
 describe("readUserFilter", () => {
   it("reads the lookups providers send", () => {
-    expect(readUserFilter('userName eq "Ada@Example.com"')).toEqual({ attribute: "userName", value: "ada@example.com" });
-    expect(readUserFilter('externalId eq "Ab-1"')).toEqual({ attribute: "externalId", value: "Ab-1" });
-    expect(readUserFilter('emails[type eq "work"].value eq "A@b.co"')).toEqual({ attribute: "email", value: "a@b.co" });
+    expect(readUserFilter('userName eq "Ada@Example.com"')).toEqual({
+      attribute: "userName",
+      value: "ada@example.com",
+    });
+    expect(readUserFilter('externalId eq "Ab-1"')).toEqual({
+      attribute: "externalId",
+      value: "Ab-1",
+    });
+    expect(readUserFilter('emails[type eq "work"].value eq "A@b.co"')).toEqual({
+      attribute: "email",
+      value: "a@b.co",
+    });
     expect(readUserFilter('id eq "not-a-uuid"')).toEqual({ attribute: "id", value: "" });
     expect(readUserFilter(null)).toBe(null);
   });
 
   it("refuses compound filters and other operators rather than ignoring them", () => {
-    for (const f of ['userName eq "a" and active eq true', 'userName co "a"', 'title eq "x"', 'userName eq "a" or userName eq "b"']) {
+    for (const f of [
+      'userName eq "a" and active eq true',
+      'userName co "a"',
+      'title eq "x"',
+      'userName eq "a" or userName eq "b"',
+    ]) {
       const out = readUserFilter(f);
       expect(isError(out) && out.scimType, f).toBe("invalidFilter");
     }
@@ -163,7 +201,9 @@ describe("rendering", () => {
   });
 
   it("an unlinked member's userName is their address", () => {
-    expect(renderScimUser(member({ linked: false, userName: null }), "x")["userName"]).toBe("ada@example.com");
+    expect(renderScimUser(member({ linked: false, userName: null }), "x")["userName"]).toBe(
+      "ada@example.com",
+    );
   });
 
   it("writes the error body with a string status", () => {
@@ -181,15 +221,27 @@ describe("rendering", () => {
     expect((cfg["bulk"] as { supported: boolean }).supported).toBe(false);
     expect((cfg["etag"] as { supported: boolean }).supported).toBe(false);
     const names = (userSchema("https://x")["attributes"] as { name: string }[]).map((a) => a.name);
-    expect(names).toEqual(["userName", "externalId", "name", "displayName", "emails", "active", "groups"]);
+    expect(names).toEqual([
+      "userName",
+      "externalId",
+      "name",
+      "displayName",
+      "emails",
+      "active",
+      "groups",
+    ]);
   });
 });
 
 describe("userLevelChanges", () => {
   it("names the address and the display name, and nothing on the link row", () => {
     const m = member();
-    expect(userLevelChanges(m, { ...desiredFromMember(m), externalId: "other", givenName: "A" })).toEqual([]);
-    expect(userLevelChanges(m, { ...desiredFromMember(m), email: "x@y.co", displayName: "X" })).toEqual(["email", "displayName"]);
+    expect(
+      userLevelChanges(m, { ...desiredFromMember(m), externalId: "other", givenName: "A" }),
+    ).toEqual([]);
+    expect(
+      userLevelChanges(m, { ...desiredFromMember(m), email: "x@y.co", displayName: "X" }),
+    ).toEqual(["email", "displayName"]);
   });
 });
 
@@ -219,8 +271,18 @@ describe("a User's read-only groups (ADR-0602)", () => {
       "https://api.example.com",
     );
     expect(out["groups"]).toEqual([
-      { value: "g1", $ref: "https://api.example.com/scim/v2/Groups/g1", display: "Inner", type: "direct" },
-      { value: "g2", $ref: "https://api.example.com/scim/v2/Groups/g2", display: "Outer", type: "indirect" },
+      {
+        value: "g1",
+        $ref: "https://api.example.com/scim/v2/Groups/g1",
+        display: "Inner",
+        type: "direct",
+      },
+      {
+        value: "g2",
+        $ref: "https://api.example.com/scim/v2/Groups/g2",
+        display: "Outer",
+        type: "indirect",
+      },
     ]);
     expect(renderScimUser(member({ groups: [] }), "x")["groups"]).toBeUndefined();
     expect(renderScimUser(member(), "x")["groups"]).toBeUndefined();
@@ -233,20 +295,28 @@ describe("a User's read-only groups (ADR-0602)", () => {
     expect(userGroupsExcluded(new URLSearchParams("attributes=userName"))).toBe(true);
     expect(userGroupsExcluded(new URLSearchParams("attributes=userName,groups"))).toBe(false);
     expect(
-      userGroupsExcluded(new URLSearchParams("excludedAttributes=urn:ietf:params:scim:schemas:core:2.0:User:groups")),
+      userGroupsExcluded(
+        new URLSearchParams("excludedAttributes=urn:ietf:params:scim:schemas:core:2.0:User:groups"),
+      ),
     ).toBe(true);
   });
 
   it("refuses a PATCH aimed at groups as mutability, and ignores it in a path-less replace", () => {
     const current = desiredFromMember(member());
-    const aimed = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "add", path: "groups", value: [{ value: "g" }] }] });
+    const aimed = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "add", path: "groups", value: [{ value: "g" }] }],
+    });
     expect(isError(aimed) && aimed.scimType).toBe("mutability");
     const filtered = applyScimPatch(current, {
       schemas: [PATCH],
       Operations: [{ op: "remove", path: 'groups[value eq "g"]' }],
     });
     expect(isError(filtered) && filtered.scimType).toBe("mutability");
-    const pathless = applyScimPatch(current, { schemas: [PATCH], Operations: [{ op: "replace", value: { groups: [], active: false } }] });
+    const pathless = applyScimPatch(current, {
+      schemas: [PATCH],
+      Operations: [{ op: "replace", value: { groups: [], active: false } }],
+    });
     expect(isError(pathless)).toBe(false);
   });
 });

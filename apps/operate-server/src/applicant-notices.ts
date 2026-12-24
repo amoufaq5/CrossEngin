@@ -31,7 +31,8 @@ export const APPLICANT_NOTICE_TEMPLATES = Object.freeze({
   interview: "recruiting.applicant.interview",
   decision: "recruiting.applicant.decision",
 } as const);
-export type ApplicantNoticeTemplateId = (typeof APPLICANT_NOTICE_TEMPLATES)[keyof typeof APPLICANT_NOTICE_TEMPLATES];
+export type ApplicantNoticeTemplateId =
+  (typeof APPLICANT_NOTICE_TEMPLATES)[keyof typeof APPLICANT_NOTICE_TEMPLATES];
 
 export const APPLICANT_NOTICE_TEMPLATE_VERSION = "1.0.0";
 
@@ -109,20 +110,25 @@ export const APPLICANT_INTERVIEW_MODES = Object.freeze({
 } as const);
 export type ApplicantInterviewMode = keyof typeof APPLICANT_INTERVIEW_MODES;
 const MODE_OF_LETTER: Readonly<Record<string, ApplicantInterviewMode>> = Object.freeze(
-  Object.fromEntries(Object.entries(APPLICANT_INTERVIEW_MODES).map(([m, l]) => [l, m as ApplicantInterviewMode])),
+  Object.fromEntries(
+    Object.entries(APPLICANT_INTERVIEW_MODES).map(([m, l]) => [l, m as ApplicantInterviewMode]),
+  ),
 );
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const EPOCH_MS = /^\d{1,15}$/;
 
 function assertId(value: string, what: string): void {
-  if (!NOTICE_RECORD_ID.test(value)) throw new Error(`an applicant notice needs the ${what}'s record id`);
+  if (!NOTICE_RECORD_ID.test(value))
+    throw new Error(`an applicant notice needs the ${what}'s record id`);
 }
 
 /** `<prefix><encoded title>`, the title cut to what the ledger can read back (128 characters). */
 function withTitle(prefix: string, title: string | null): string {
   if (prefix.length > DISPATCH_CORRELATION_ID_MAX) {
-    throw new Error("an applicant notice's record ids are too long for the ledger's correlation id");
+    throw new Error(
+      "an applicant notice's record ids are too long for the ledger's correlation id",
+    );
   }
   return prefix + encodeNoticeTitle(title, DISPATCH_CORRELATION_ID_MAX - prefix.length);
 }
@@ -165,8 +171,12 @@ export function acknowledgementCorrelation(n: AcknowledgementNotice): string {
 export function interviewCorrelation(n: InterviewNotice): string {
   assertId(n.interviewId, "interview");
   const ms = Date.parse(n.at);
-  if (!Number.isFinite(ms) || ms < 0) throw new Error("an interview notice needs the interview's time");
-  return withTitle(`${n.interviewId}:${n.stage}:${APPLICANT_INTERVIEW_MODES[n.mode]}:${ms.toString()}:`, n.openingTitle);
+  if (!Number.isFinite(ms) || ms < 0)
+    throw new Error("an interview notice needs the interview's time");
+  return withTitle(
+    `${n.interviewId}:${n.stage}:${APPLICANT_INTERVIEW_MODES[n.mode]}:${ms.toString()}:`,
+    n.openingTitle,
+  );
 }
 
 export function decisionCorrelation(n: DecisionNotice): string {
@@ -175,7 +185,10 @@ export function decisionCorrelation(n: DecisionNotice): string {
     throw new Error("a talent-pool notice needs the day the applicant is kept until");
   }
   const until = n.decision === "pooled" ? (n.keptUntil ?? "") : "";
-  const cancelled = Math.min(Math.max(0, Math.trunc(n.interviewsCancelled ?? 0)), MAX_CANCELLED_COUNT);
+  const cancelled = Math.min(
+    Math.max(0, Math.trunc(n.interviewsCancelled ?? 0)),
+    MAX_CANCELLED_COUNT,
+  );
   if (cancelled > 0 && n.decision === "offer") throw new Error("an offer cancels no interviews");
   // Four parts when no interview was cancelled — byte-identical to the ids recorded before ADR-0573 —
   // and a fifth, `x<count>`, before the title when one was.
@@ -224,7 +237,13 @@ export function parseInterview(correlationId: string | null): ParsedInterview | 
   if (mode === undefined || !EPOCH_MS.test(ms)) return null;
   const at = new Date(Number(ms));
   if (!Number.isFinite(at.getTime())) return null;
-  return { interviewId, stage: stage as ApplicantInterviewStage, mode, at, openingTitle: decodeNoticeTitle(title) };
+  return {
+    interviewId,
+    stage: stage as ApplicantInterviewStage,
+    mode,
+    at,
+    openingTitle: decodeNoticeTitle(title),
+  };
 }
 
 export function parseDecision(correlationId: string | null): ParsedDecision | null {
@@ -350,9 +369,12 @@ export interface InterviewPlace {
 }
 
 /** The interview record's answer; `null` is an interview the store does not hold. */
-export function interviewPlaceOf(interview: Readonly<Record<string, unknown>> | null): InterviewPlace | null {
+export function interviewPlaceOf(
+  interview: Readonly<Record<string, unknown>> | null,
+): InterviewPlace | null {
   if (interview === null) return null;
-  const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+  const str = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   const link = str(interview["meeting_link"]);
   return {
     location: str(interview["location"]),
@@ -363,12 +385,21 @@ export function interviewPlaceOf(interview: Readonly<Record<string, unknown>> | 
 }
 
 /** Reads one candidate's address in one tenant, through the tenant's own served store. */
-export type ApplicantAddressSource = (tenantId: string, candidateId: string) => Promise<ApplicantAddress>;
+export type ApplicantAddressSource = (
+  tenantId: string,
+  candidateId: string,
+) => Promise<ApplicantAddress>;
 
 /** The candidate record's answer; `null` is a candidate the store does not hold. */
-export function applicantAddressOf(candidate: Readonly<Record<string, unknown>> | null): ApplicantAddress {
+export function applicantAddressOf(
+  candidate: Readonly<Record<string, unknown>> | null,
+): ApplicantAddress {
   if (candidate === null) {
-    return { kind: "withheld", code: APPLICANT_WITHHELD_CODES.notFound, reason: "the candidate record no longer exists" };
+    return {
+      kind: "withheld",
+      code: APPLICANT_WITHHELD_CODES.notFound,
+      reason: "the candidate record no longer exists",
+    };
   }
   if (candidate["pool_status"] === "anonymised") {
     return {
@@ -379,7 +410,11 @@ export function applicantAddressOf(candidate: Readonly<Record<string, unknown>> 
   }
   const email = candidate["email"];
   if (typeof email !== "string" || email.trim() === "") {
-    return { kind: "withheld", code: APPLICANT_WITHHELD_CODES.noAddress, reason: "the candidate record carries no email address" };
+    return {
+      kind: "withheld",
+      code: APPLICANT_WITHHELD_CODES.noAddress,
+      reason: "the candidate record carries no email address",
+    };
   }
   return { kind: "address", email: email.trim() };
 }

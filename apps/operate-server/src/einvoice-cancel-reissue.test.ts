@@ -77,10 +77,18 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
       const [entity, action] = req.operationId.split(".") as [string, string];
       if (action === "read") {
         const r = records.get(`${entity}:${req.params["id"] ?? ""}`);
-        return { kind: "answered", output: r === undefined ? ({ kind: "json", status: 404, body: { error: "not_found" } } as HandlerOutput) : ok(r) };
+        return {
+          kind: "answered",
+          output:
+            r === undefined
+              ? ({ kind: "json", status: 404, body: { error: "not_found" } } as HandlerOutput)
+              : ok(r),
+        };
       }
       if (req.operationId === "invoiceLine.list") {
-        const data = [...records.entries()].filter(([k]) => k.startsWith("invoiceLine:")).map(([, v]) => v);
+        const data = [...records.entries()]
+          .filter(([k]) => k.startsWith("invoiceLine:"))
+          .map(([, v]) => v);
         return { kind: "answered", output: ok({ data, page: { nextCursor: null } }) };
       }
       if (req.operationId === "invoice.send" || req.operationId === "invoice.void") {
@@ -89,11 +97,25 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
         if (req.operationId === "invoice.void") {
           voids.push(Date.now());
           if ((await store.liveDocument(TENANT, id)) !== null) {
-            return { kind: "answered", output: { kind: "json", status: 409, body: { error: "einvoice_void_refused", detail: "cancel it at /cancel" } } as HandlerOutput };
+            return {
+              kind: "answered",
+              output: {
+                kind: "json",
+                status: 409,
+                body: { error: "einvoice_void_refused", detail: "cancel it at /cancel" },
+              } as HandlerOutput,
+            };
           }
           if (failNextVoid) {
             failNextVoid = false;
-            return { kind: "answered", output: { kind: "json", status: 500, body: { error: "write_failed" } } as HandlerOutput };
+            return {
+              kind: "answered",
+              output: {
+                kind: "json",
+                status: 500,
+                body: { error: "write_failed" },
+              } as HandlerOutput,
+            };
           }
           records.set(`invoice:${id}`, { ...inv, state: "void" });
         } else {
@@ -106,12 +128,24 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
   };
 
   const routes = () =>
-    buildEinvoiceRoutes({ store, service, settings: { get: () => Promise.resolve(SETTINGS) }, now: () => AT }, () => dispatcher);
+    buildEinvoiceRoutes(
+      { store, service, settings: { get: () => Promise.resolve(SETTINGS) }, now: () => AT },
+      () => dispatcher,
+    );
 
-  const ask = async (operationId: string, id: string, body: Rec | null = null): Promise<{ status: number; body: Rec }> => {
+  const ask = async (
+    operationId: string,
+    id: string,
+    body: Rec | null = null,
+  ): Promise<{ status: number; body: Rec }> => {
     const r = routes().find((x) => x.route.operationId === operationId);
     if (r === undefined) throw new Error(`no route ${operationId}`);
-    const out = (await r.handler({ principal: PRINCIPAL, request: { id: "req_1" }, params: { id }, parsedBody: body } as never)) as HandlerOutput;
+    const out = (await r.handler({
+      principal: PRINCIPAL,
+      request: { id: "req_1" },
+      params: { id },
+      parsedBody: body,
+    } as never)) as HandlerOutput;
     if (out.kind !== "json") throw new Error("expected a json answer");
     return { status: out.status, body: out.body as Rec };
   };
@@ -127,7 +161,14 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
     eta.state.validationReads = 0;
     eta.state.duplicateWindowMs = 0;
     store = new InMemoryEinvoiceStore();
-    service = new EinvoiceService({ store, secret: SECRET, fetch: fetchLike, now: () => AT, etaValidationPolls: 2, etaValidationPollDelayMs: 0 });
+    service = new EinvoiceService({
+      store,
+      secret: SECRET,
+      fetch: fetchLike,
+      now: () => AT,
+      etaValidationPolls: 2,
+      etaValidationPollDelayMs: 0,
+    });
     records.clear();
     voids.length = 0;
     failNextVoid = false;
@@ -176,7 +217,13 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
       status: "onboarding",
       endpoint: eta.url,
       egsSerial: null,
-      privateKeySealed: sealEinvoiceSecret(SECRET, TENANT, "eta-1", "private_key", signer.privateKeyPem),
+      privateKeySealed: sealEinvoiceSecret(
+        SECRET,
+        TENANT,
+        "eta-1",
+        "private_key",
+        signer.privateKeyPem,
+      ),
       aspCredentialsSealed: null,
       createdBy: null,
     });
@@ -189,7 +236,11 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
         TENANT,
         "eta-1",
         "production_token",
-        JSON.stringify({ clientId: "fake-client", clientSecret: "fake-secret", identityUrl: eta.url } satisfies EtaUnitCredentials),
+        JSON.stringify({
+          clientId: "fake-client",
+          clientSecret: "fake-secret",
+          identityUrl: eta.url,
+        } satisfies EtaUnitCredentials),
       ),
     });
   });
@@ -204,7 +255,9 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
 
     // Cancelled at ETA; the void after it fails.
     failNextVoid = true;
-    const cancelled = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", { reason: "Wrong buyer details" });
+    const cancelled = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", {
+      reason: "Wrong buyer details",
+    });
     expect(cancelled.status).toBe(200);
     expect(cancelled.body).toMatchObject({ voided: false, voidRefusal: { code: "write_failed" } });
     expect(records.get("invoice:i1")?.["state"]).toBe("sent");
@@ -221,13 +274,17 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
 
     // A repeat cancel: nothing is live at ETA, so the invoice is voided and the cancelled document named.
     eta.state.mode = "ok";
-    const repeat = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", { reason: "Wrong buyer details" });
+    const repeat = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", {
+      reason: "Wrong buyer details",
+    });
     expect(repeat.status).toBe(200);
     expect(repeat.body).toMatchObject({ voided: true, alreadyCancelled: true });
     expect((repeat.body["document"] as Rec)["documentId"]).toBe(first.documentId);
     expect(records.get("invoice:i1")?.["state"]).toBe("void");
     // And a third ask answers the same without voiding again.
-    const third = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", { reason: "Wrong buyer details" });
+    const third = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", {
+      reason: "Wrong buyer details",
+    });
     expect(third.body).toMatchObject({ voided: true, alreadyCancelled: true });
     expect(voids.length).toBe(3);
   });
@@ -240,11 +297,16 @@ describe("a repeat ETA cancel after a failed void and a rejected re-issue (ADR-0
     expect(reissued.status).toBe(200);
     const second = (await store.liveDocument(TENANT, "i1"))!;
     expect(second.status).toBe("valid");
-    const repeat = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", { reason: "Wrong buyer details" });
+    const repeat = await ask(EINVOICE_OPERATIONS.invoiceCancel, "i1", {
+      reason: "Wrong buyer details",
+    });
     expect(repeat.status).toBe(200);
     expect(repeat.body).toMatchObject({ voided: true });
     expect(repeat.body["alreadyCancelled"]).toBeUndefined();
     expect((repeat.body["document"] as Rec)["documentId"]).toBe(second.documentId);
-    expect((await store.documentsForSource(TENANT, "i1")).map((d) => d.status)).toEqual(["cancelled", "cancelled"]);
+    expect((await store.documentsForSource(TENANT, "i1")).map((d) => d.status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
   });
 });

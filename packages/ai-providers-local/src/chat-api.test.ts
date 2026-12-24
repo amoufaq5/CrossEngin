@@ -30,7 +30,9 @@ describe("buildLocalRequest", () => {
   });
 
   it("accepts an arbitrary requested model name", () => {
-    const built = buildLocalRequest(baseReq({ model: "qwen2.5:14b" }), { defaultModel: "llama3.1" });
+    const built = buildLocalRequest(baseReq({ model: "qwen2.5:14b" }), {
+      defaultModel: "llama3.1",
+    });
     expect(built.model).toBe("qwen2.5:14b");
   });
 
@@ -40,7 +42,11 @@ describe("buildLocalRequest", () => {
         messages: [
           { role: "system", content: "be brief" },
           { role: "user", content: "hi" },
-          { role: "assistant", content: "", toolUses: [{ id: "c1", name: "lookup", input: { q: 1 } }] },
+          {
+            role: "assistant",
+            content: "",
+            toolUses: [{ id: "c1", name: "lookup", input: { q: 1 } }],
+          },
           { role: "tool", content: "result", toolCallId: "c1" },
         ],
       }),
@@ -127,7 +133,15 @@ describe("attachments (ADR-0498)", () => {
 
   it("sends an image as an image_url part with no detail key", () => {
     const built = buildLocalRequest(
-      baseReq({ messages: [{ role: "user", content: "", attachments: [{ mediaType: "image/jpeg", dataBase64: JPEG }] }] }),
+      baseReq({
+        messages: [
+          {
+            role: "user",
+            content: "",
+            attachments: [{ mediaType: "image/jpeg", dataBase64: JPEG }],
+          },
+        ],
+      }),
       { defaultModel: "llava" },
     );
     expect(built.messages[0]).toEqual({
@@ -137,10 +151,21 @@ describe("attachments (ADR-0498)", () => {
   });
 
   it("bounds an image only by the context window and refuses a PDF", () => {
-    expect(LOCAL_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({ accepted: true, inputTokenBound: "context_window" });
+    expect(LOCAL_ATTACHMENT_SUPPORT["image/png"]).toMatchObject({
+      accepted: true,
+      inputTokenBound: "context_window",
+    });
     expect(() =>
       buildLocalRequest(
-        baseReq({ messages: [{ role: "user", content: "x", attachments: [{ mediaType: "application/pdf", dataBase64: PDF }] }] }),
+        baseReq({
+          messages: [
+            {
+              role: "user",
+              content: "x",
+              attachments: [{ mediaType: "application/pdf", dataBase64: PDF }],
+            },
+          ],
+        }),
         { defaultModel: "llava" },
       ),
     ).toThrow(/application\/pdf is not accepted/);

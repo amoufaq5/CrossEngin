@@ -49,13 +49,20 @@ export default function SavedReportsPage() {
       <div className="px-4 py-6 md:px-8">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <p className="max-w-2xl text-sm text-ink-muted">{tr("reportBuilder.intro")}</p>
-          <Link href="/reports/builder/new" className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700">
+          <Link
+            href="/reports/builder/new"
+            className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+          >
             {tr("reportBuilder.newReport")}
           </Link>
         </div>
         {failure !== null ? (
           <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-            <RefusalNotice error={failure} operation="GET /v1/report-builder/reports" fallback={tr("reportBuilder.notAvailable")} />
+            <RefusalNotice
+              error={failure}
+              operation="GET /v1/report-builder/reports"
+              fallback={tr("reportBuilder.notAvailable")}
+            />
           </div>
         ) : reports === null ? (
           <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
@@ -67,36 +74,63 @@ export default function SavedReportsPage() {
               <thead>
                 <tr className="border-b border-line text-xs uppercase tracking-wide text-ink-faint">
                   <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.name")}</th>
-                  <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.recordType")}</th>
-                  <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.sharing")}</th>
-                  <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.updated")}</th>
+                  <th className="px-4 py-2 text-start font-medium">
+                    {tr("reportBuilder.recordType")}
+                  </th>
+                  <th className="px-4 py-2 text-start font-medium">
+                    {tr("reportBuilder.sharing")}
+                  </th>
+                  <th className="px-4 py-2 text-start font-medium">
+                    {tr("reportBuilder.updated")}
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {reports.map((r) => (
                   <tr key={r.id} className="border-b border-line/60 last:border-0">
                     <td className="px-4 py-2">
-                      <Link href={`/reports/builder/${r.id}`} className="font-medium text-brand-700 hover:underline">
+                      <Link
+                        href={`/reports/builder/${r.id}`}
+                        className="font-medium text-brand-700 hover:underline"
+                      >
                         {r.name}
                       </Link>
-                      {r.canEdit ? null : <span className="ms-2 text-xs text-ink-faint">{tr("reportBuilder.sharedWithYou")}</span>}
+                      {r.canEdit ? null : (
+                        <span className="ms-2 text-xs text-ink-faint">
+                          {tr("reportBuilder.sharedWithYou")}
+                        </span>
+                      )}
                     </td>
-                    <td className="px-4 py-2 text-ink-muted">{entityByName(schema, r.entity)?.label ?? r.entity}</td>
-                    <td className="px-4 py-2 text-ink-muted">{tr(`reportBuilder.sharing.${r.sharing}`)}</td>
-                    <td className="px-4 py-2 text-ink-muted">{formatCell(r.updatedAt.slice(0, 10), "date")}</td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {entityByName(schema, r.entity)?.label ?? r.entity}
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {tr(`reportBuilder.sharing.${r.sharing}`)}
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {formatCell(r.updatedAt.slice(0, 10), "date")}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        {failure === null && declared.length > 0 && <DeclaredReports schema={schema} reports={declared} />}
+        {failure === null && declared.length > 0 && (
+          <DeclaredReports schema={schema} reports={declared} />
+        )}
       </div>
     </>
   );
 }
 
-function DeclaredReports({ schema, reports }: { readonly schema: ReturnType<typeof useSchema>["schema"]; readonly reports: readonly DeclaredReport[] }) {
+function DeclaredReports({
+  schema,
+  reports,
+}: {
+  readonly schema: ReturnType<typeof useSchema>["schema"];
+  readonly reports: readonly DeclaredReport[];
+}) {
   const locale = currentLocale();
   return (
     <section className="mt-8">
@@ -108,7 +142,9 @@ function DeclaredReports({ schema, reports }: { readonly schema: ReturnType<type
             <tr className="border-b border-line text-xs uppercase tracking-wide text-ink-faint">
               <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.name")}</th>
               <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.recordType")}</th>
-              <th className="px-4 py-2 text-start font-medium">{tr("reportBuilder.description")}</th>
+              <th className="px-4 py-2 text-start font-medium">
+                {tr("reportBuilder.description")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -116,7 +152,10 @@ function DeclaredReports({ schema, reports }: { readonly schema: ReturnType<type
               <tr key={r.id} className="border-b border-line/60 last:border-0">
                 <td className="px-4 py-2">
                   {r.runnable ? (
-                    <Link href={`/reports/builder/declared/${encodeURIComponent(r.id)}`} className="font-medium text-brand-700 hover:underline">
+                    <Link
+                      href={`/reports/builder/declared/${encodeURIComponent(r.id)}`}
+                      className="font-medium text-brand-700 hover:underline"
+                    >
                       {declaredReportName(r, locale)}
                     </Link>
                   ) : (
@@ -124,15 +163,21 @@ function DeclaredReports({ schema, reports }: { readonly schema: ReturnType<type
                   )}
                   <span className="ms-2 text-xs text-ink-faint">{tr("reportBuilder.builtIn")}</span>
                 </td>
-                <td className="px-4 py-2 text-ink-muted">{entityByName(schema, r.entity)?.label ?? r.entity}</td>
+                <td className="px-4 py-2 text-ink-muted">
+                  {entityByName(schema, r.entity)?.label ?? r.entity}
+                </td>
                 <td className="px-4 py-2 text-ink-muted">
                   {r.runnable ? (
                     (r.description ?? "")
                   ) : (
                     <span>
-                      <span className="font-medium text-ink">{tr("reportBuilder.notRunnable")}</span>
+                      <span className="font-medium text-ink">
+                        {tr("reportBuilder.notRunnable")}
+                      </span>
                       {" — "}
-                      {isDeclaredNotRunnableReason(r.reason) ? tr(`reportBuilder.notRunnableReason.${r.reason}`) : r.detail}
+                      {isDeclaredNotRunnableReason(r.reason)
+                        ? tr(`reportBuilder.notRunnableReason.${r.reason}`)
+                        : r.detail}
                     </span>
                   )}
                 </td>

@@ -3,7 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { listRecords } from "@/lib/api";
-import { entityByName, recordLabel, slugForEntityName, type UiEntitySchema, type UiSchema } from "@/lib/schema";
+import {
+  entityByName,
+  recordLabel,
+  slugForEntityName,
+  type UiEntitySchema,
+  type UiSchema,
+} from "@/lib/schema";
 import { tr } from "@/lib/i18n";
 
 const INPUT_CLASS =
@@ -21,7 +27,9 @@ function searchFieldFor(entity: UiEntitySchema): string | null {
   const filterable = new Set(entity.filterableFields);
   const labelish = entity.fields.find((f) => filterable.has(f.name) && LABELISH.test(f.name));
   if (labelish !== undefined) return labelish.name;
-  const text = entity.fields.find((f) => filterable.has(f.name) && (f.input === "text" || f.input === "email"));
+  const text = entity.fields.find(
+    (f) => filterable.has(f.name) && (f.input === "text" || f.input === "email"),
+  );
   return text?.name ?? null;
 }
 
@@ -56,7 +64,10 @@ export function ReferencePicker({
 }) {
   const slug = slugForEntityName(schema, target);
   const targetEntity = entityByName(schema, target);
-  const searchField = useMemo(() => (targetEntity !== undefined ? searchFieldFor(targetEntity) : null), [targetEntity]);
+  const searchField = useMemo(
+    () => (targetEntity !== undefined ? searchFieldFor(targetEntity) : null),
+    [targetEntity],
+  );
   const [options, setOptions] = useState<readonly Option[] | null>(null);
   const [serverOptions, setServerOptions] = useState<readonly Option[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -135,13 +146,24 @@ export function ReferencePicker({
           className={INPUT_CLASS}
           value={query}
           disabled={disabled}
-          placeholder={searchField !== null ? tr("common.search", { v0: targetEntity.singular.toLocaleLowerCase() }) : tr("referencePicker.filter", { v0: targetEntity.singular.toLocaleLowerCase() })}
+          placeholder={
+            searchField !== null
+              ? tr("common.search", { v0: targetEntity.singular.toLocaleLowerCase() })
+              : tr("referencePicker.filter", { v0: targetEntity.singular.toLocaleLowerCase() })
+          }
           onChange={(e) => setQuery(e.target.value)}
         />
       )}
-      <select className={INPUT_CLASS} value={value} disabled={disabled || options === null} onChange={(e) => onChange(e.target.value)}>
+      <select
+        className={INPUT_CLASS}
+        value={value}
+        disabled={disabled || options === null}
+        onChange={(e) => onChange(e.target.value)}
+      >
         {!required && <option value="">—</option>}
-        {options === null && <option value={value}>{value === "" ? tr("common.loading") : value}</option>}
+        {options === null && (
+          <option value={value}>{value === "" ? tr("common.loading") : value}</option>
+        )}
         {value !== "" && !selectedVisible && <option value={value}>{value}</option>}
         {visible.map((o) => (
           <option key={o.id} value={o.id}>

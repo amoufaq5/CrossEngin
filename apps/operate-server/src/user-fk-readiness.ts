@@ -285,9 +285,7 @@ export async function surveyUserFkReadiness(
     absent,
     unknown: [],
     blocked:
-      absent.length === 0
-        ? []
-        : withWriters.map((r) => ({ table: r.table, column: r.column })),
+      absent.length === 0 ? [] : withWriters.map((r) => ({ table: r.table, column: r.column })),
   };
 }
 

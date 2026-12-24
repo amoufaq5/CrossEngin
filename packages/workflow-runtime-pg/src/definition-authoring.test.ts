@@ -387,9 +387,7 @@ describe("planDefinitionPublication", () => {
   });
 
   it("replaces a draft row in place", () => {
-    const stored = summary(
-      definition({ status: "draft", publishedAt: null, publishedBy: null }),
-    );
+    const stored = summary(definition({ status: "draft", publishedAt: null, publishedBy: null }));
     const plan = planDefinitionPublication({
       proposed: definition({
         status: "draft",
@@ -411,9 +409,7 @@ describe("planDefinitionPublication", () => {
   });
 
   it("refuses a status move the transition map forbids", () => {
-    const stored = summary(
-      definition({ status: "draft", publishedAt: null, publishedBy: null }),
-    );
+    const stored = summary(definition({ status: "draft", publishedAt: null, publishedBy: null }));
     const plan = planDefinitionPublication({ proposed: definition(), stored: [stored] });
     expect(plan.decision).toBe("refused");
     expect(plan.refusal).toBe("status_transition_forbidden");

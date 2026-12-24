@@ -20,7 +20,11 @@ import {
 } from "./received.js";
 import { serializeDocument } from "./xml.js";
 import { buildZatcaCsr, generateZatcaKeyPair, type ZatcaCsrInput } from "./zatca-csr.js";
-import { buildZatcaInvoice, ZATCA_FIRST_PREVIOUS_INVOICE_HASH, type ZatcaInvoiceInput } from "./zatca-invoice.js";
+import {
+  buildZatcaInvoice,
+  ZATCA_FIRST_PREVIOUS_INVOICE_HASH,
+  type ZatcaInvoiceInput,
+} from "./zatca-invoice.js";
 import { loadEcPrivateKey, readStampCertificate, stampZatcaInvoice } from "./zatca-stamp.js";
 
 const SELLER_VAT = "399999999900003";
@@ -55,16 +59,44 @@ function zatcaInput(over: Partial<ZatcaInvoiceInput> = {}): ZatcaInvoiceInput {
       name: "Maximum Speed Tech Supply LTD",
       vatNumber: SELLER_VAT,
       identification: { scheme: "CRN", id: "1010010000" },
-      address: { street: "Prince Sultan", buildingNumber: "2322", district: "Al-Murabba", city: "Riyadh", postalCode: "23333", country: "SA" },
+      address: {
+        street: "Prince Sultan",
+        buildingNumber: "2322",
+        district: "Al-Murabba",
+        city: "Riyadh",
+        postalCode: "23333",
+        country: "SA",
+      },
     },
     buyer: {
       name: "Our Company LTD",
       vatNumber: BUYER_VAT,
-      address: { street: "Salah Al-Din", buildingNumber: "1111", district: "Al-Murooj", city: "Riyadh", postalCode: "12222", country: "SA" },
+      address: {
+        street: "Salah Al-Din",
+        buildingNumber: "1111",
+        district: "Al-Murooj",
+        city: "Riyadh",
+        postalCode: "12222",
+        country: "SA",
+      },
     },
     lines: [
-      { id: "1", name: "Laptop", quantity: "2", unitPrice: "1500.00", netAmount: "3000.00", vat: { category: "S", rate: "15" } },
-      { id: "2", name: "Book", quantity: "1", unitPrice: "40.00", netAmount: "40.00", vat: { category: "Z", rate: "0", exemptionCode: "VATEX-SA-EDU" } },
+      {
+        id: "1",
+        name: "Laptop",
+        quantity: "2",
+        unitPrice: "1500.00",
+        netAmount: "3000.00",
+        vat: { category: "S", rate: "15" },
+      },
+      {
+        id: "2",
+        name: "Book",
+        quantity: "1",
+        unitPrice: "40.00",
+        netAmount: "40.00",
+        vat: { category: "Z", rate: "0", exemptionCode: "VATEX-SA-EDU" },
+      },
     ],
     ...over,
   } as ZatcaInvoiceInput;
@@ -92,11 +124,37 @@ const PINT: PintAeInput = {
   issueDate: "2026-12-16",
   dueDate: "2027-01-15",
   currency: "AED",
-  seller: { name: "Gulf Trading LLC", trn: "100123456700003", address: { street: "Sheikh Zayed Road", city: "Dubai", emirate: "DXB", country: "AE" } },
-  buyer: { name: "Abu Dhabi Retail LLC", trn: "100765432100003", address: { street: "Corniche", city: "Abu Dhabi", emirate: "AUH", country: "AE" } },
+  seller: {
+    name: "Gulf Trading LLC",
+    trn: "100123456700003",
+    address: { street: "Sheikh Zayed Road", city: "Dubai", emirate: "DXB", country: "AE" },
+  },
+  buyer: {
+    name: "Abu Dhabi Retail LLC",
+    trn: "100765432100003",
+    address: { street: "Corniche", city: "Abu Dhabi", emirate: "AUH", country: "AE" },
+  },
   lines: [
-    { id: "1", name: "Pallet racking", quantity: "4", unitPrice: "250.00", netAmount: "1000.00", itemType: "G", classificationCode: "94032000", vat: { category: "S", rate: "5" } },
-    { id: "2", name: "Installation", quantity: "1", unitPrice: "300.00", netAmount: "300.00", itemType: "S", classificationCode: "998719", vat: { category: "S", rate: "5" } },
+    {
+      id: "1",
+      name: "Pallet racking",
+      quantity: "4",
+      unitPrice: "250.00",
+      netAmount: "1000.00",
+      itemType: "G",
+      classificationCode: "94032000",
+      vat: { category: "S", rate: "5" },
+    },
+    {
+      id: "2",
+      name: "Installation",
+      quantity: "1",
+      unitPrice: "300.00",
+      netAmount: "300.00",
+      itemType: "S",
+      classificationCode: "998719",
+      vat: { category: "S", rate: "5" },
+    },
   ],
 };
 
@@ -105,17 +163,60 @@ const ETA: EtaDocumentInput = {
   internalId: "EG-SUP-11",
   dateTimeIssued: "2026-12-17T09:30:00Z",
   activityCode: "4620",
-  issuer: { type: "B", id: "123456789", name: "Seller Co", address: { branchId: "0", country: "EG", governate: "Cairo", regionCity: "Nasr City", street: "1 Main St", buildingNumber: "12" } },
-  receiver: { type: "B", id: "987654321", name: "Buyer Co", address: { country: "EG", governate: "Giza", regionCity: "Dokki", street: "2 Side St", buildingNumber: "3" } },
+  issuer: {
+    type: "B",
+    id: "123456789",
+    name: "Seller Co",
+    address: {
+      branchId: "0",
+      country: "EG",
+      governate: "Cairo",
+      regionCity: "Nasr City",
+      street: "1 Main St",
+      buildingNumber: "12",
+    },
+  },
+  receiver: {
+    type: "B",
+    id: "987654321",
+    name: "Buyer Co",
+    address: {
+      country: "EG",
+      governate: "Giza",
+      regionCity: "Dokki",
+      street: "2 Side St",
+      buildingNumber: "3",
+    },
+  },
   lines: [
-    { description: "Widget", itemType: "EGS", itemCode: "EG-123456789-1001", unitType: "EA", quantity: "3", unitPrice: "33.335", tax: { taxType: "T1", subType: "V009", rate: "14" } },
-    { description: "Service", itemType: "GS1", itemCode: "10003752", unitType: "EA", quantity: "1", unitPrice: "50", tax: { taxType: "T4", subType: "W010", rate: "3" } },
+    {
+      description: "Widget",
+      itemType: "EGS",
+      itemCode: "EG-123456789-1001",
+      unitType: "EA",
+      quantity: "3",
+      unitPrice: "33.335",
+      tax: { taxType: "T1", subType: "V009", rate: "14" },
+    },
+    {
+      description: "Service",
+      itemType: "GS1",
+      itemCode: "10003752",
+      unitType: "EA",
+      quantity: "1",
+      unitPrice: "50",
+      tax: { taxType: "T4", subType: "W010", rate: "3" },
+    },
   ],
 };
 
 function etaJson(signerRin = "123456789", input = ETA): string {
   const { document } = buildEtaDocument(input);
-  const sig = signEtaCades(etaCanonical(document), createTestEtaSigner(signerRin), new Date(Date.UTC(2026, 11, 17, 9, 31, 0)));
+  const sig = signEtaCades(
+    etaCanonical(document),
+    createTestEtaSigner(signerRin),
+    new Date(Date.UTC(2026, 11, 17, 9, 31, 0)),
+  );
   return renderEtaJson(etaWithSignature(document, sig));
 }
 
@@ -141,14 +242,30 @@ describe("reading a received ZATCA document", () => {
     expect(doc.supplier.taxId).toBe(SELLER_VAT);
     expect(doc.buyer.taxId).toBe(BUYER_VAT);
     expect(doc.currency).toBe("SAR");
-    expect(doc.lines.map((l) => [l.description, l.quantity, l.unitPrice, l.netAmount, l.taxCategory, l.taxRate])).toEqual([
+    expect(
+      doc.lines.map((l) => [
+        l.description,
+        l.quantity,
+        l.unitPrice,
+        l.netAmount,
+        l.taxCategory,
+        l.taxRate,
+      ]),
+    ).toEqual([
       ["Laptop", "2", "1500", "3000.00", "S", "15.00"],
       ["Book", "1", "40", "40.00", "Z", "0.00"],
     ]);
     expect(doc.totals.taxExclusive).toBe("3040.00");
     expect(doc.totals.tax).toBe("450.00");
     expect(doc.totals.payable).toBe("3490.00");
-    for (const name of ["totals", "line_amounts", "invoice_hash", "signature", "qr_code", "signer"]) {
+    for (const name of [
+      "totals",
+      "line_amounts",
+      "invoice_hash",
+      "signature",
+      "qr_code",
+      "signer",
+    ]) {
       expect(check(doc, name).outcome, name).toBe("passed");
     }
     expect(receivedEinvoiceBlockingFailures(doc)).toEqual([]);
@@ -156,7 +273,10 @@ describe("reading a received ZATCA document", () => {
   });
 
   it("refuses the hash when a line was changed after signing, and the totals with it", () => {
-    const tampered = zatcaXml().replace('<cbc:PriceAmount currencyID="SAR">1500</cbc:PriceAmount>', '<cbc:PriceAmount currencyID="SAR">1400</cbc:PriceAmount>');
+    const tampered = zatcaXml().replace(
+      '<cbc:PriceAmount currencyID="SAR">1500</cbc:PriceAmount>',
+      '<cbc:PriceAmount currencyID="SAR">1400</cbc:PriceAmount>',
+    );
     expect(tampered).toContain(">1400<");
     const doc = read(tampered);
     expect(check(doc, "invoice_hash").outcome).toBe("failed");
@@ -174,7 +294,10 @@ describe("reading a received ZATCA document", () => {
 
   it("refuses a QR code stating another total", () => {
     const xml = zatcaXml();
-    const qr = /<cbc:ID>QR<\/cbc:ID><cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="text\/plain">([^<]+)</.exec(xml)?.[1];
+    const qr =
+      /<cbc:ID>QR<\/cbc:ID><cac:Attachment><cbc:EmbeddedDocumentBinaryObject mimeCode="text\/plain">([^<]+)</.exec(
+        xml,
+      )?.[1];
     expect(qr).toBeDefined();
     const buf = Buffer.from(qr!, "base64");
     const at = buf.indexOf(Buffer.from("3490.00"));
@@ -194,7 +317,15 @@ describe("reading a received ZATCA document", () => {
   });
 
   it("names a debit note and its reference", () => {
-    const doc = read(zatcaXml(zatcaInput({ type: "debit_note", billingReference: "SUP-2026-0001", reason: "Price correction" } as Partial<ZatcaInvoiceInput>)));
+    const doc = read(
+      zatcaXml(
+        zatcaInput({
+          type: "debit_note",
+          billingReference: "SUP-2026-0001",
+          reason: "Price correction",
+        } as Partial<ZatcaInvoiceInput>),
+      ),
+    );
     expect(doc.documentType).toBe("debit_note");
     expect(doc.references).toEqual(["SUP-2026-0001"]);
   });
@@ -224,13 +355,24 @@ describe("reading a received PINT AE document", () => {
   });
 
   it("reads a credit note as a credit note", () => {
-    const doc = read(serializeDocument(buildPintAeDocument({ ...PINT, type: "credit_note", billingReference: { id: "AE-SUP-40", issueDate: "2026-12-01" } }).document));
+    const doc = read(
+      serializeDocument(
+        buildPintAeDocument({
+          ...PINT,
+          type: "credit_note",
+          billingReference: { id: "AE-SUP-40", issueDate: "2026-12-01" },
+        }).document,
+      ),
+    );
     expect(doc.documentType).toBe("credit_note");
     expect(doc.references).toEqual(["AE-SUP-40"]);
   });
 
   it("reads the official PINT AE example with its comments and its own namespace prefixes", () => {
-    const xml = readFileSync(new URL("./received-fixtures/pint-ae-standard-tax-invoice.xml", import.meta.url), "utf8");
+    const xml = readFileSync(
+      new URL("./received-fixtures/pint-ae-standard-tax-invoice.xml", import.meta.url),
+      "utf8",
+    );
     const doc = read(xml);
     expect(doc.format).toBe("pint_ae");
     expect(doc.number).toBe("AE-01TEST");
@@ -240,7 +382,9 @@ describe("reading a received PINT AE document", () => {
   });
 
   it("reads a document that binds the UBL namespaces to other prefixes", () => {
-    const xml = serializeDocument(buildPintAeDocument(PINT).document).replace(/cbc:/g, "b:").replace(/xmlns:cbc=/, "xmlns:b=");
+    const xml = serializeDocument(buildPintAeDocument(PINT).document)
+      .replace(/cbc:/g, "b:")
+      .replace(/xmlns:cbc=/, "xmlns:b=");
     const doc = read(xml);
     expect(doc.number).toBe("AE-SUP-42");
     expect(check(doc, "totals").outcome).toBe("passed");
@@ -282,7 +426,9 @@ describe("reading a received ETA document", () => {
     const dir = new URL("./eta-fixtures/", import.meta.url);
     const text = readFileSync(new URL("one-doc.json", dir), "utf8").replace(/^\uFEFF/, "");
     const sig = readFileSync(new URL("one-doc-I.signature.txt", dir), "utf8").trim();
-    const signed = text.trimEnd().replace(/\}$/, `,"signatures":[{"signatureType":"I","value":"${sig}"}]}`);
+    const signed = text
+      .trimEnd()
+      .replace(/\}$/, `,"signatures":[{"signatureType":"I","value":"${sig}"}]}`);
     const doc = read(signed);
     expect(check(doc, "signature").outcome).toBe("passed");
     // The sample is signed under its receiver's certificate (eta.test.ts), so the signer is reported.
@@ -292,13 +438,17 @@ describe("reading a received ETA document", () => {
 
 describe("refusing what cannot be read", () => {
   it("refuses a DTD before parsing anything", () => {
-    const r = readReceivedEinvoice('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><Invoice/>');
+    const r = readReceivedEinvoice(
+      '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><Invoice/>',
+    );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("received_einvoice_unreadable");
   });
 
   it("refuses an external entity reference even without a DOCTYPE", () => {
-    const r = readReceivedEinvoice(serializeDocument(buildPintAeDocument(PINT).document).replace("Gulf Trading LLC", "&xxe;"));
+    const r = readReceivedEinvoice(
+      serializeDocument(buildPintAeDocument(PINT).document).replace("Gulf Trading LLC", "&xxe;"),
+    );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("received_einvoice_unreadable");
   });
@@ -315,7 +465,9 @@ describe("refusing what cannot be read", () => {
     const deep = `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">${"<a>".repeat(100_000)}${"</a>".repeat(100_000)}</Invoice>`;
     const r1 = readReceivedEinvoice(deep);
     expect(r1.ok).toBe(false);
-    const r2 = readReceivedEinvoice('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">&#x110000;</Invoice>');
+    const r2 = readReceivedEinvoice(
+      '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">&#x110000;</Invoice>',
+    );
     expect(r2.ok).toBe(false);
   });
 
@@ -326,7 +478,10 @@ describe("refusing what cannot be read", () => {
   });
 
   it("names a UBL document that is neither ZATCA nor PINT AE as unknown", () => {
-    const xml = serializeDocument(buildPintAeDocument(PINT).document).replace("urn:peppol:pint:billing-1@ae-1", "urn:cen.eu:en16931:2017");
+    const xml = serializeDocument(buildPintAeDocument(PINT).document).replace(
+      "urn:peppol:pint:billing-1@ae-1",
+      "urn:cen.eu:en16931:2017",
+    );
     const r = readReceivedEinvoice(xml);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("received_einvoice_format_unknown");
@@ -337,7 +492,10 @@ describe("refusing what cannot be read", () => {
   });
 
   it("names what an incomplete document does not state", () => {
-    const xml = serializeDocument(buildPintAeDocument(PINT).document).replace(/<cac:PartyTaxScheme><cbc:CompanyID>100123456700003<\/cbc:CompanyID>/, "<cac:PartyTaxScheme><cbc:CompanyID></cbc:CompanyID>");
+    const xml = serializeDocument(buildPintAeDocument(PINT).document).replace(
+      /<cac:PartyTaxScheme><cbc:CompanyID>100123456700003<\/cbc:CompanyID>/,
+      "<cac:PartyTaxScheme><cbc:CompanyID></cbc:CompanyID>",
+    );
     const r = readReceivedEinvoice(xml);
     expect(r.ok).toBe(false);
     if (!r.ok) {
@@ -347,8 +505,13 @@ describe("refusing what cannot be read", () => {
   });
 
   it("refuses a document with more lines than the ceiling", () => {
-    const lines = Array.from({ length: RECEIVED_EINVOICE_LINE_CEILING + 1 }, (_, i) => ({ ...PINT.lines[0]!, id: String(i + 1) }));
-    const r = readReceivedEinvoice(serializeDocument(buildPintAeDocument({ ...PINT, lines }).document));
+    const lines = Array.from({ length: RECEIVED_EINVOICE_LINE_CEILING + 1 }, (_, i) => ({
+      ...PINT.lines[0]!,
+      id: String(i + 1),
+    }));
+    const r = readReceivedEinvoice(
+      serializeDocument(buildPintAeDocument({ ...PINT, lines }).document),
+    );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe("received_einvoice_too_many_lines");
   });
@@ -370,7 +533,9 @@ describe("refusing what cannot be read", () => {
   });
 
   it("refuses an end tag with no closing bracket rather than reading past it", () => {
-    const r = readReceivedEinvoice('<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><b></bb');
+    const r = readReceivedEinvoice(
+      '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"><b></bb',
+    );
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.code).toBe("received_einvoice_unreadable");
@@ -381,12 +546,22 @@ describe("refusing what cannot be read", () => {
 
 describe("stripXmlComments", () => {
   it("drops comments and counts the elements left", () => {
-    expect(stripXmlComments('<?xml version="1.0"?><a><!-- x --><b/></a>')).toEqual({ xml: '<?xml version="1.0"?><a><b/></a>', elements: 2, attributes: 1, references: 0 });
+    expect(stripXmlComments('<?xml version="1.0"?><a><!-- x --><b/></a>')).toEqual({
+      xml: '<?xml version="1.0"?><a><b/></a>',
+      elements: 2,
+      attributes: 1,
+      references: 0,
+    });
   });
 
   it("does not take a comment opener inside a quoted attribute value for a comment", () => {
     const xml = '<a t="<!--"><b/><!-- real --></a>';
-    expect(stripXmlComments(xml)).toEqual({ xml: '<a t="<!--"><b/></a>', elements: 2, attributes: 1, references: 0 });
+    expect(stripXmlComments(xml)).toEqual({
+      xml: '<a t="<!--"><b/></a>',
+      elements: 2,
+      attributes: 1,
+      references: 0,
+    });
   });
 
   it("leaves an unterminated comment for the parser to refuse", () => {

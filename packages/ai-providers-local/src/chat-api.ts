@@ -187,7 +187,12 @@ function toLocalMessage(m: LlmMessage): LocalMessage {
       ? m.content
       : [
           ...(m.content.length > 0 ? [{ type: "text" as const, text: m.content }] : []),
-          ...attachments.map((att): LocalContentPart => ({ type: "image_url", image_url: { url: attachmentDataUri(att) } })),
+          ...attachments.map(
+            (att): LocalContentPart => ({
+              type: "image_url",
+              image_url: { url: attachmentDataUri(att) },
+            }),
+          ),
         ];
   return {
     role: "user",

@@ -67,7 +67,9 @@ export function revisionRemovals(previous: Manifest, next: Manifest): readonly R
       if (!kept.has(field)) out.push({ kind: "field", name: `${entity.name}.${field}` });
     }
   }
-  const pairs: ReadonlyArray<readonly [RevisionRemovalKind, readonly string[], ReadonlySet<string>]> = [
+  const pairs: ReadonlyArray<
+    readonly [RevisionRemovalKind, readonly string[], ReadonlySet<string>]
+  > = [
     ["role", keysOf(previous.roles), new Set(keysOf(next.roles))],
     ["workflow", keysOf(previous.workflows), new Set(keysOf(next.workflows))],
     ["view", keysOf(previous.views), new Set(keysOf(next.views))],
@@ -109,7 +111,10 @@ export function revisionBaseLimitChars(maxOutputTokens: number, maxResponseChars
  * within the output budget and costs a paid `truncated_json` per attempt.
  */
 export function revisionBaseTokens(previousJson: string): number {
-  return Math.max(estimateTokensFromChars(previousJson.length), estimateTokensFromScript([previousJson]));
+  return Math.max(
+    estimateTokensFromChars(previousJson.length),
+    estimateTokensFromScript([previousJson]),
+  );
 }
 
 export function buildRevisionUserPrompt(input: {

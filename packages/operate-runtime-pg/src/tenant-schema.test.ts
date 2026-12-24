@@ -45,7 +45,9 @@ describe("tenantSchemaName", () => {
   });
 
   it("rejects a prefix that is not a valid identifier start, so it cannot be injected", () => {
-    expect(() => tenantSchemaName(TENANT, 'x"; DROP SCHEMA public; --')).toThrow(/invalid tenant schema prefix/);
+    expect(() => tenantSchemaName(TENANT, 'x"; DROP SCHEMA public; --')).toThrow(
+      /invalid tenant schema prefix/,
+    );
     expect(() => tenantSchemaName(TENANT, "9t")).toThrow(/invalid tenant schema prefix/);
     expect(() => tenantSchemaName(TENANT, "")).toThrow(/invalid tenant schema prefix/);
   });

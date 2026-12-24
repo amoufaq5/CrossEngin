@@ -4,11 +4,7 @@ import {
   type PgConnection,
   type UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
-import {
-  DigestBatchSchema,
-  type DigestBatch,
-  type DigestStatus,
-} from "@crossengin/notifications";
+import { DigestBatchSchema, type DigestBatch, type DigestStatus } from "@crossengin/notifications";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 export interface DigestStoreOptions {
@@ -180,12 +176,7 @@ function parseRows(
   rows: readonly Record<string, unknown>[],
   onUnreadable: UnreadableRowReporter,
 ): readonly DigestBatch[] {
-  return readRows(
-    rows,
-    digestFromRow,
-    (row) => textIdentity(row, "digest_id"),
-    onUnreadable,
-  );
+  return readRows(rows, digestFromRow, (row) => textIdentity(row, "digest_id"), onUnreadable);
 }
 
 /**
@@ -253,8 +244,7 @@ export class PostgresDigestStore {
         batch.dedupSha256,
       ]);
       const selectSql =
-        `SELECT ${SELECT_COLUMNS} FROM ${this.table}` +
-        ` WHERE tenant_id = $1 AND digest_id = $2`;
+        `SELECT ${SELECT_COLUMNS} FROM ${this.table}` + ` WHERE tenant_id = $1 AND digest_id = $2`;
       const selected = await tx.query(selectSql, [tenantId, batch.id]);
       const row = selected.rows[0];
       if (row === undefined) {
@@ -362,8 +352,7 @@ export class PostgresDigestStore {
   async getByDigestId(tenantId: string, digestId: string): Promise<DigestBatch | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const sql =
-        `SELECT ${SELECT_COLUMNS} FROM ${this.table}` +
-        ` WHERE tenant_id = $1 AND digest_id = $2`;
+        `SELECT ${SELECT_COLUMNS} FROM ${this.table}` + ` WHERE tenant_id = $1 AND digest_id = $2`;
       const result = await tx.query(sql, [tenantId, digestId]);
       const row = result.rows[0];
       if (row === undefined) return null;

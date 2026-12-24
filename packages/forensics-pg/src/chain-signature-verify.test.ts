@@ -133,7 +133,11 @@ describe("verifyChainSignatures", () => {
     await append(store, TENANT_A, 0);
     const read = await store.loadChain(TENANT_A);
 
-    const verdict = await verifyChainSignatures(read.entries, mapResolver(new Map()), read.unreadable);
+    const verdict = await verifyChainSignatures(
+      read.entries,
+      mapResolver(new Map()),
+      read.unreadable,
+    );
 
     expect(verdict.valid).toBe(false);
     expect(verdict.checked).toBe(1);
@@ -151,7 +155,11 @@ describe("verifyChainSignatures", () => {
     await append(store, TENANT_A, 1);
     const read = await store.loadChain(TENANT_A);
 
-    const verdict = await verifyChainSignatures(read.entries, mapResolver(new Map()), read.unreadable);
+    const verdict = await verifyChainSignatures(
+      read.entries,
+      mapResolver(new Map()),
+      read.unreadable,
+    );
 
     expect(verdict.valid).toBe(false);
     expect(verdict.results).toHaveLength(2);
@@ -432,9 +440,7 @@ describe("a pinned resolver", () => {
       EVERY_ROW_READ,
     );
     expect(viaRegistry.valid).toBe(true);
-    const pinned = pinnedKeyResolver(
-      new Map([["e".repeat(64), deployment.publicKeyBase64]]),
-    );
+    const pinned = pinnedKeyResolver(new Map([["e".repeat(64), deployment.publicKeyBase64]]));
     const verdict = await verifyChainSignatures(read.entries, pinned, EVERY_ROW_READ);
     expect(verdict.valid).toBe(false);
     expect(verdict.results).toEqual([

@@ -24,10 +24,9 @@ describe("chunksFromSse", () => {
       "[DONE]",
     );
     const chunks = [...chunksFromSse(raw)];
-    expect(chunks.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text)).toEqual([
-      "Hel",
-      "lo",
-    ]);
+    expect(
+      chunks.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text),
+    ).toEqual(["Hel", "lo"]);
     const final = chunks.at(-1) as Extract<CompletionChunk, { kind: "usage_final" }>;
     expect(final.kind).toBe("usage_final");
     expect(final.usage).toEqual({ inputTokens: 3, outputTokens: 2, cost: 0 });
@@ -95,10 +94,9 @@ describe("readSseStream", () => {
     });
     const collected: CompletionChunk[] = [];
     for await (const chunk of readSseStream(stream)) collected.push(chunk);
-    expect(collected.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text)).toEqual([
-      "A",
-      "B",
-    ]);
+    expect(
+      collected.filter((c) => c.kind === "text").map((c) => (c as { text: string }).text),
+    ).toEqual(["A", "B"]);
     expect(collected.at(-1)?.kind).toBe("usage_final");
   });
 });

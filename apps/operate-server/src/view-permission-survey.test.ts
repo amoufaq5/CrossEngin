@@ -67,7 +67,9 @@ describe("VIEW_PERMISSION_VERDICTS and VIEW_PERMISSION_MAY_SERVE", () => {
   });
 
   it("has a map entry for every verdict and no entry for anything else", () => {
-    expect(Object.keys(VIEW_PERMISSION_MAY_SERVE).sort()).toEqual([...VIEW_PERMISSION_VERDICTS].sort());
+    expect(Object.keys(VIEW_PERMISSION_MAY_SERVE).sort()).toEqual(
+      [...VIEW_PERMISSION_VERDICTS].sort(),
+    );
   });
 
   /**
@@ -176,9 +178,7 @@ describe("surveyViewPermissionOverrides — reading the declaration", () => {
 
   it("does not alias the declared role array, so a caller cannot mutate the manifest through it", () => {
     const roles = ["clinician"];
-    const survey = surveyViewPermissionOverrides(
-      manifest({ a_list: listView("A", { roles }) }),
-    );
+    const survey = surveyViewPermissionOverrides(manifest({ a_list: listView("A", { roles }) }));
     const reported = survey.overrides[0]?.roles as string[];
     reported.push("intruder");
     expect(roles).toEqual(["clinician"]);
@@ -216,7 +216,9 @@ describe("surveyViewPermissionOverrides — reading the declaration", () => {
 
 describe("viewPermissionsAreSuspect", () => {
   it("is false when there are no views", () => {
-    expect(viewPermissionsAreSuspect(surveyViewPermissionOverrides(manifest(undefined)))).toBe(false);
+    expect(viewPermissionsAreSuspect(surveyViewPermissionOverrides(manifest(undefined)))).toBe(
+      false,
+    );
   });
 
   it("is false when every view inherits", () => {
@@ -343,10 +345,12 @@ describe("the shipped packs", () => {
 
   it("prints the affirmative line for the shipped compose default", async () => {
     const line = lineFor(await loadBuiltinPack("erp-core"));
-    expect(line).toMatch(/^\[views\] view permission overrides: none of \d+ views — every one inherits/);
-    expect(viewPermissionsAreSuspect(surveyViewPermissionOverrides(await loadBuiltinPack("erp-core")))).toBe(
-      false,
+    expect(line).toMatch(
+      /^\[views\] view permission overrides: none of \d+ views — every one inherits/,
     );
+    expect(
+      viewPermissionsAreSuspect(surveyViewPermissionOverrides(await loadBuiltinPack("erp-core"))),
+    ).toBe(false);
   });
 
   /**

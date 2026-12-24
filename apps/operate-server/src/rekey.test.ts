@@ -1,4 +1,9 @@
-import type { EncryptedColumn, KeyRotationOutcome, KeyRotationPlan, PgConnection } from "@crossengin/kernel-pg";
+import type {
+  EncryptedColumn,
+  KeyRotationOutcome,
+  KeyRotationPlan,
+  PgConnection,
+} from "@crossengin/kernel-pg";
 import { TENANT_LIFECYCLE_STATES } from "@crossengin/tenant-lifecycle";
 import type { TenantRekeyResult, TenantRekeySurvey } from "@crossengin/crypto-pg";
 import { describe, expect, it } from "vitest";
@@ -141,7 +146,9 @@ describe("TENANT_WRITE_STATUSES", () => {
 
 describe("TENANT_WRITE_STATUS_DETAIL", () => {
   it("is total over the statuses and nothing else", () => {
-    expect(Object.keys(TENANT_WRITE_STATUS_DETAIL).sort()).toEqual([...TENANT_WRITE_STATUSES].sort());
+    expect(Object.keys(TENANT_WRITE_STATUS_DETAIL).sort()).toEqual(
+      [...TENANT_WRITE_STATUSES].sort(),
+    );
   });
 
   it("says something beyond restating its own key", () => {
@@ -236,9 +243,9 @@ describe("probeTenantWriteStatus", () => {
 
   it("refuses an out-of-pattern schema before issuing any statement", async () => {
     const fake = fakeDb([{ status: "active" }]);
-    await expect(probeTenantWriteStatus(fake.conn, 'meta"; DROP TABLE x --', TENANT)).rejects.toThrow(
-      /invalid schema identifier/,
-    );
+    await expect(
+      probeTenantWriteStatus(fake.conn, 'meta"; DROP TABLE x --', TENANT),
+    ).rejects.toThrow(/invalid schema identifier/);
     expect(fake.captured).toHaveLength(0);
   });
 
@@ -384,7 +391,10 @@ describe("formatRekeySurvey", () => {
   });
 
   it("reports a hinted-but-plaintext column rather than dropping it", () => {
-    const out = formatRekeySurvey(survey({ plaintextAtRest: [plaintextColumn()] }), "blocks_writes");
+    const out = formatRekeySurvey(
+      survey({ plaintextAtRest: [plaintextColumn()] }),
+      "blocks_writes",
+    );
     expect(out).toContain("SKIPPED citizen.national_id");
     expect(out).toContain("stored as text");
     expect(out).toContain("plaintext at rest");
@@ -401,7 +411,10 @@ describe("formatRekeySurvey", () => {
 
   it("prints no key-shaped material and no plan SQL", () => {
     const out = formatRekeySurvey(
-      survey({ plaintextAtRest: [plaintextColumn()], refusals: [{ reason: "keys_are_the_same", detail: "same ref" }] }),
+      survey({
+        plaintextAtRest: [plaintextColumn()],
+        refusals: [{ reason: "keys_are_the_same", detail: "same ref" }],
+      }),
       "permits_writes",
     );
     expect(out).not.toMatch(BASE64_KEY_SHAPED);

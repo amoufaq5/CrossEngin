@@ -106,7 +106,12 @@ class FakeStore implements AiManifestStore {
     const record = await this.getById(tenantId, id);
     if (record === null) return null;
     const now = new Date().toISOString();
-    const next: AiManifestRecordLike = { ...record, status: "active", activatedAt: now, updatedAt: now };
+    const next: AiManifestRecordLike = {
+      ...record,
+      status: "active",
+      activatedAt: now,
+      updatedAt: now,
+    };
     this.records.set(id, next);
     return next;
   }
@@ -156,7 +161,11 @@ class FakeJobStore implements DesignJobStoreLike {
     const record = await this.getById(tenantId, id);
     if (record === null) return null;
     const defined = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-    const next: DesignJobRecordLike = { ...record, ...defined, updatedAt: new Date().toISOString() };
+    const next: DesignJobRecordLike = {
+      ...record,
+      ...defined,
+      updatedAt: new Date().toISOString(),
+    };
     this.records.set(id, next);
     return next;
   }
@@ -203,7 +212,10 @@ class FakeJobStore implements DesignJobStoreLike {
   }
 }
 
-const OK_MANIFEST: Record<string, unknown> = { meta: { slug: "acme/crm" }, entities: [{ name: "Lead" }] };
+const OK_MANIFEST: Record<string, unknown> = {
+  meta: { slug: "acme/crm" },
+  entities: [{ name: "Lead" }],
+};
 
 function okDesigner(): ManifestDesignerLike {
   return async () => ({
@@ -253,7 +265,9 @@ function makeCtx(overrides: CtxOverrides = {}): AiDesignContext & { store: FakeS
   return {
     store,
     designer: overrides.designer === undefined ? okDesigner() : overrides.designer,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     allowedRoles: new Set(["tenant_admin"]),
     onActivated: overrides.onActivated,
     activationCheck: overrides.activationCheck ?? admitAll,
@@ -262,11 +276,19 @@ function makeCtx(overrides: CtxOverrides = {}): AiDesignContext & { store: FakeS
   };
 }
 
-function principal(role: string | null, tenantId: string | null = TENANT): ResolvedPrincipal | null {
+function principal(
+  role: string | null,
+  tenantId: string | null = TENANT,
+): ResolvedPrincipal | null {
   if (role === null) return null;
   return {
-    principalId: USER, tenantId, principalKind: "user", authScheme: "api_key_header",
-    grantedScopes: [role], mfaProofAgeSeconds: null, resolvedAt: "2026-06-01T00:00:00.000Z",
+    principalId: USER,
+    tenantId,
+    principalKind: "user",
+    authScheme: "api_key_header",
+    grantedScopes: [role],
+    mfaProofAgeSeconds: null,
+    resolvedAt: "2026-06-01T00:00:00.000Z",
   } as ResolvedPrincipal;
 }
 
@@ -300,7 +322,10 @@ async function design(ctx: AiDesignContext, body: Record<string, unknown>): Prom
   return (await findHandler(ctx, "ai.design")(input("tenant_admin", { body }))) as JsonOut;
 }
 
-async function draftId(ctx: AiDesignContext & { store: FakeStore }, description = "A CRM"): Promise<string> {
+async function draftId(
+  ctx: AiDesignContext & { store: FakeStore },
+  description = "A CRM",
+): Promise<string> {
   const out = await design(ctx, { description });
   expect(out.status).toBe(201);
   return (out.body["proposal"] as { id: string }).id;
@@ -335,7 +360,11 @@ function makeJobCtx(overrides: CtxOverrides = {}): JobCtx {
   const ctx = {
     ...makeCtx(overrides),
     jobs,
-    startJob: (tenantId: string, jobId: string, input: { description: string; name: string }): void => {
+    startJob: (
+      tenantId: string,
+      jobId: string,
+      input: { description: string; name: string },
+    ): void => {
       started.push({ tenantId, jobId, input });
     },
   };
@@ -375,7 +404,10 @@ describe("ai-design-routes — auth gating", () => {
   it("401s an unauthenticated caller on every route", async () => {
     const ctx = makeCtx();
     for (const op of ALL_OPS) {
-      const out = (await findHandler(ctx, op)(input(null, { params: { id: "aim_0001" } }))) as JsonOut;
+      const out = (await findHandler(
+        ctx,
+        op,
+      )(input(null, { params: { id: "aim_0001" } }))) as JsonOut;
       expect(out.status).toBe(401);
       expect(out.body["error"]).toBe("authentication_required");
     }
@@ -384,7 +416,10 @@ describe("ai-design-routes — auth gating", () => {
   it("403s a caller without an allowed role on every route", async () => {
     const ctx = makeCtx();
     for (const op of ALL_OPS) {
-      const out = (await findHandler(ctx, op)(input("cashier", { params: { id: "aim_0001" } }))) as JsonOut;
+      const out = (await findHandler(
+        ctx,
+        op,
+      )(input("cashier", { params: { id: "aim_0001" } }))) as JsonOut;
       expect(out.status).toBe(403);
       expect(out.body["error"]).toBe("forbidden");
     }
@@ -392,9 +427,10 @@ describe("ai-design-routes — auth gating", () => {
 
   it("400s a tenantless principal on design", async () => {
     const ctx = makeCtx();
-    const out = (await findHandler(ctx, "ai.design")(
-      input("tenant_admin", { body: { description: "A CRM" }, tenantId: null }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.design",
+    )(input("tenant_admin", { body: { description: "A CRM" }, tenantId: null }))) as JsonOut;
     expect(out.status).toBe(400);
     expect(out.body["error"]).toBe("tenant_required");
   });
@@ -410,9 +446,10 @@ describe("ai-design-routes — auth gating", () => {
       "ai.design.jobs.get",
       "ai.manifests.revise",
     ]) {
-      const out = (await findHandler(ctx, op)(
-        input("tenant_admin", { params: { id: "aim_0001" }, tenantId: null }),
-      )) as JsonOut;
+      const out = (await findHandler(
+        ctx,
+        op,
+      )(input("tenant_admin", { params: { id: "aim_0001" }, tenantId: null }))) as JsonOut;
       expect(out.status).toBe(400);
       expect(out.body["error"]).toBe("tenant_required");
     }
@@ -445,7 +482,9 @@ describe("ai-design-routes — design", () => {
   });
 
   it("422s a failed design and passes issues + attempts through", async () => {
-    const ctx = makeCtx({ designer: failDesigner(["entity Lead has no fields", "invalid slug"], 3) });
+    const ctx = makeCtx({
+      designer: failDesigner(["entity Lead has no fields", "invalid slug"], 3),
+    });
     const out = await design(ctx, { description: "A CRM" });
     expect(out.status).toBe(422);
     expect(out.body).toEqual({
@@ -493,7 +532,13 @@ describe("ai-design-routes — list", () => {
     const ctx = makeCtx();
     await draftId(ctx);
     await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
+      name: "Other",
+      description: "x",
+      manifest: {},
+      manifestHash: "sha256:z",
+      source: "manual",
+      designedBy: null,
+      revisesId: null,
     });
     const out = (await findHandler(ctx, "ai.manifests.list")(input("tenant_admin"))) as JsonOut;
     expect(out.status).toBe(200);
@@ -515,9 +560,10 @@ describe("ai-design-routes — list", () => {
       setStatus: (t, id, s) => ctx.store.setStatus(t, id, s),
       activate: (t, id) => ctx.store.activate(t, id),
     };
-    const out = (await findHandler({ ...ctx, store: failing }, "ai.manifests.list")(
-      input("tenant_admin"),
-    )) as JsonOut;
+    const out = (await findHandler(
+      { ...ctx, store: failing },
+      "ai.manifests.list",
+    )(input("tenant_admin"))) as JsonOut;
     // This handler had no catch at all before ADR-0373, so the throw escaped as an unclassified
     // 500 — on the one of these list routes the shipped compose mounts (`--ai-design`).
     expect(out.status).toBe(500);
@@ -532,35 +578,44 @@ describe("ai-design-routes — list", () => {
     const ctx = makeCtx();
     const activateMe = await draftId(ctx);
     await draftId(ctx);
-    await findHandler(ctx, "ai.manifests.activate")(input("tenant_admin", { params: { id: activateMe } }));
-    const out = (await findHandler(ctx, "ai.manifests.list")(
-      input("tenant_admin", { query: { status: "active" } }),
-    )) as JsonOut;
-    expect((out.body["data"] as readonly AiManifestRecordLike[]).map((r) => r.id)).toEqual([activateMe]);
+    await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id: activateMe } }));
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.list",
+    )(input("tenant_admin", { query: { status: "active" } }))) as JsonOut;
+    expect((out.body["data"] as readonly AiManifestRecordLike[]).map((r) => r.id)).toEqual([
+      activateMe,
+    ]);
   });
 
   it("ignores an unknown status value", async () => {
     const ctx = makeCtx();
     await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.list")(
-      input("tenant_admin", { query: { status: "bogus" } }),
-    )) as JsonOut;
-    expect((out.body["data"] as unknown[])).toHaveLength(1);
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.list",
+    )(input("tenant_admin", { query: { status: "bogus" } }))) as JsonOut;
+    expect(out.body["data"] as unknown[]).toHaveLength(1);
   });
 
   it("paginates with limit + cursor", async () => {
     const ctx = makeCtx();
     for (let i = 0; i < 3; i += 1) await draftId(ctx);
-    const first = (await findHandler(ctx, "ai.manifests.list")(
-      input("tenant_admin", { query: { limit: "2" } }),
-    )) as JsonOut;
-    expect((first.body["data"] as unknown[])).toHaveLength(2);
+    const first = (await findHandler(
+      ctx,
+      "ai.manifests.list",
+    )(input("tenant_admin", { query: { limit: "2" } }))) as JsonOut;
+    expect(first.body["data"] as unknown[]).toHaveLength(2);
     const cursor = (first.body["page"] as { nextCursor: string | null }).nextCursor;
     expect(cursor).not.toBeNull();
-    const second = (await findHandler(ctx, "ai.manifests.list")(
-      input("tenant_admin", { query: { limit: "2", cursor: cursor as string } }),
-    )) as JsonOut;
-    expect((second.body["data"] as unknown[])).toHaveLength(1);
+    const second = (await findHandler(
+      ctx,
+      "ai.manifests.list",
+    )(input("tenant_admin", { query: { limit: "2", cursor: cursor as string } }))) as JsonOut;
+    expect(second.body["data"] as unknown[]).toHaveLength(1);
     expect((second.body["page"] as { nextCursor: string | null }).nextCursor).toBeNull();
   });
 });
@@ -569,16 +624,20 @@ describe("ai-design-routes — get", () => {
   it("200s an existing proposal with its summary", async () => {
     const ctx = makeCtx();
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect((out.body["proposal"] as { id: string }).id).toBe(id);
     expect(out.body["summary"]).toEqual({ keys: ["entities", "meta"] });
   });
 
   it("404s a missing proposal", async () => {
-    const out = (await findHandler(makeCtx(), "ai.manifests.get")(
-      input("tenant_admin", { params: { id: "aim_9999" } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      makeCtx(),
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: "aim_9999" } }))) as JsonOut;
     expect(out.status).toBe(404);
     expect(out.body["error"]).toBe("proposal_not_found");
   });
@@ -586,11 +645,18 @@ describe("ai-design-routes — get", () => {
   it("404s another tenant's proposal", async () => {
     const ctx = makeCtx();
     const other = await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
+      name: "Other",
+      description: "x",
+      manifest: {},
+      manifestHash: "sha256:z",
+      source: "manual",
+      designedBy: null,
+      revisesId: null,
     });
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: other.id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: other.id } }))) as JsonOut;
     expect(out.status).toBe(404);
   });
 });
@@ -600,9 +666,10 @@ describe("ai-design-routes — activate", () => {
     const activated: string[] = [];
     const ctx = makeCtx({ onActivated: (t) => activated.push(t) });
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     const proposal = out.body["proposal"] as AiManifestRecordLike;
     expect(proposal.status).toBe("active");
@@ -615,29 +682,38 @@ describe("ai-design-routes — activate", () => {
     const ctx = makeCtx({ onActivated: (t) => activated.push(t) });
     const id = await draftId(ctx);
     await findHandler(ctx, "ai.manifests.activate")(input("tenant_admin", { params: { id } }));
-    const again = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const again = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(again.status).toBe(409);
     expect(again.body).toEqual({ error: "illegal_transition", detail: "active -> active" });
     expect(activated).toEqual([TENANT]);
   });
 
   it("404s activating a missing proposal", async () => {
-    const out = (await findHandler(makeCtx(), "ai.manifests.activate")(
-      input("tenant_admin", { params: { id: "aim_9999" } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      makeCtx(),
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id: "aim_9999" } }))) as JsonOut;
     expect(out.status).toBe(404);
   });
 
   it("404s activating another tenant's proposal", async () => {
     const ctx = makeCtx();
     const other = await ctx.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: {}, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
+      name: "Other",
+      description: "x",
+      manifest: {},
+      manifestHash: "sha256:z",
+      source: "manual",
+      designedBy: null,
+      revisesId: null,
     });
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id: other.id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id: other.id } }))) as JsonOut;
     expect(out.status).toBe(404);
   });
 });
@@ -660,9 +736,10 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
       },
     });
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(422);
     expect(out.body).toEqual({
       error: "activation_unservable",
@@ -689,9 +766,10 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
       reviewGate: { reviewStatusFor: async (): Promise<ReviewStatusLike | null> => "pending" },
     };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(403);
     expect(out.body["error"]).toBe("review_required");
     expect(checked).toBe(0);
@@ -706,9 +784,10 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
       },
     });
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(checked).toBe(1);
   });
@@ -719,12 +798,17 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
     const activated: string[] = [];
     const ctx = makeCtx({
       onActivated: (t) => activated.push(t),
-      activationCheck: async () => ({ kind: "unknown", sentence: "could not be checked; try again", issues: [] }),
+      activationCheck: async () => ({
+        kind: "unknown",
+        sentence: "could not be checked; try again",
+        issues: [],
+      }),
     });
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(503);
     expect(out.body["error"]).toBe("activation_check_unavailable");
     expect(out.headers?.["retry-after"]).toBe("5");
@@ -736,7 +820,9 @@ describe("ai-design-routes — activation is refused when it cannot be served (A
 describe("ai-design-routes — a design's jobs are reported, never refused (ADR-0548)", () => {
   const report: DesignJobReport = {
     runs: [{ jobId: "erp-core-overdue-invoice-reminder", adapted: ["trigger.cron"] }],
-    withheld: [{ jobId: "acme-nightly-export", reason: "unknown_job", detail: "names its work by id alone" }],
+    withheld: [
+      { jobId: "acme-nightly-export", reason: "unknown_job", detail: "names its work by id alone" },
+    ],
   };
 
   it("says on the activation's 200 which of the design's jobs run and which will not", async () => {
@@ -748,7 +834,10 @@ describe("ai-design-routes — a design's jobs are reported, never refused (ADR-
       },
     });
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.activate")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(ctx.store.records.get(id)?.status).toBe("active");
     const jobs = out.body["jobs"] as DesignJobReport & { lines: string[] };
@@ -763,11 +852,17 @@ describe("ai-design-routes — a design's jobs are reported, never refused (ADR-
   it("says it on the proposal's detail before activation, and omits it when nothing reports or the report fails", async () => {
     const withReport = makeCtx({ designJobs: async () => report });
     const id = await draftId(withReport);
-    const got = (await findHandler(withReport, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    const got = (await findHandler(
+      withReport,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect((got.body["jobs"] as DesignJobReport).runs).toEqual(report.runs);
     const none = makeCtx();
     const id2 = await draftId(none);
-    const bare = (await findHandler(none, "ai.manifests.get")(input("tenant_admin", { params: { id: id2 } }))) as JsonOut;
+    const bare = (await findHandler(
+      none,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: id2 } }))) as JsonOut;
     expect(bare.body["jobs"]).toBeUndefined();
     const failing = makeCtx({
       designJobs: async () => {
@@ -775,7 +870,10 @@ describe("ai-design-routes — a design's jobs are reported, never refused (ADR-
       },
     });
     const id3 = await draftId(failing);
-    const act = (await findHandler(failing, "ai.manifests.activate")(input("tenant_admin", { params: { id: id3 } }))) as JsonOut;
+    const act = (await findHandler(
+      failing,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id: id3 } }))) as JsonOut;
     expect(act.status).toBe(200);
     expect(act.body["jobs"]).toBeUndefined();
   });
@@ -802,9 +900,10 @@ describe("ai-design-routes — activation review gate", () => {
   }
 
   async function activate(ctx: AiDesignContext, id: string): Promise<JsonOut> {
-    return (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    return (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
   }
 
   it("activates without consulting any gate when none is configured", async () => {
@@ -871,13 +970,15 @@ describe("ai-design-routes — activation review gate", () => {
   it("does not consult the gate before the auth guard", async () => {
     const { ctx, calls } = withGate("approved");
     const id = await draftId(ctx);
-    const unauth = (await findHandler(ctx, "ai.manifests.activate")(
-      input(null, { params: { id } }),
-    )) as JsonOut;
+    const unauth = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input(null, { params: { id } }))) as JsonOut;
     expect(unauth.status).toBe(401);
-    const forbidden = (await findHandler(ctx, "ai.manifests.activate")(
-      input("cashier", { params: { id } }),
-    )) as JsonOut;
+    const forbidden = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("cashier", { params: { id } }))) as JsonOut;
     expect(forbidden.status).toBe(403);
     expect(forbidden.body["error"]).toBe("forbidden");
     expect(calls).toHaveLength(0);
@@ -886,9 +987,10 @@ describe("ai-design-routes — activation review gate", () => {
   it("leaves archive ungated — only activation goes through platform review", async () => {
     const { ctx, calls } = withGate("pending");
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.archive")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(calls).toHaveLength(0);
   });
@@ -898,9 +1000,10 @@ describe("ai-design-routes — archive", () => {
   it("archives a draft proposal", async () => {
     const ctx = makeCtx();
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.archive")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect((out.body["proposal"] as { status: string }).status).toBe("archived");
   });
@@ -909,17 +1012,19 @@ describe("ai-design-routes — archive", () => {
     const ctx = makeCtx();
     const id = await draftId(ctx);
     await findHandler(ctx, "ai.manifests.archive")(input("tenant_admin", { params: { id } }));
-    const again = (await findHandler(ctx, "ai.manifests.archive")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const again = (await findHandler(
+      ctx,
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(again.status).toBe(409);
     expect(again.body).toEqual({ error: "illegal_transition", detail: "archived -> archived" });
   });
 
   it("404s archiving a missing proposal", async () => {
-    const out = (await findHandler(makeCtx(), "ai.manifests.archive")(
-      input("tenant_admin", { params: { id: "aim_9999" } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      makeCtx(),
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id: "aim_9999" } }))) as JsonOut;
     expect(out.status).toBe(404);
   });
 });
@@ -941,8 +1046,7 @@ describe("ai-design routes — spend ceiling", () => {
     const ctx = {
       ...base,
       budget: {
-        check: async (): Promise<BudgetCheckLike> =>
-          allowed ? budgetOk(1) : budgetSpent(30),
+        check: async (): Promise<BudgetCheckLike> => (allowed ? budgetOk(1) : budgetSpent(30)),
         record: async (tenantId: string, costUsd: number) => {
           recorded.push({ tenantId, costUsd });
           return costUsd;
@@ -987,9 +1091,14 @@ describe("ai-design routes — spend ceiling", () => {
   it("402s a design the month refused mid-run, with the designer's own sentence", async () => {
     const base = makeCtx({
       designer: async () => ({
-        ok: false, manifest: null, manifestHash: null,
+        ok: false,
+        manifest: null,
+        manifestHash: null,
         issues: ["the monthly AI design budget cannot absorb this request's estimated $0.1230"],
-        attempts: 1, providerLabel: "openai/gpt-4o", usage: null, failure: "monthly_budget_exhausted",
+        attempts: 1,
+        providerLabel: "openai/gpt-4o",
+        usage: null,
+        failure: "monthly_budget_exhausted",
       }),
     });
     const out = await design(
@@ -1041,7 +1150,10 @@ describe("ai-design routes — provider residency", () => {
     expect(ProblemDetailsResponseSchema.parse(out.body)).toEqual(out.body);
     expect(calls()).toBe(0);
     const { ctx: jobCtx, jobs, started } = makeJobCtx();
-    const job = await createJob({ ...jobCtx, providerAdmission: async () => refusal }, { description: "x" });
+    const job = await createJob(
+      { ...jobCtx, providerAdmission: async () => refusal },
+      { description: "x" },
+    );
     expect(job.status).toBe(403);
     expect(jobs.createCalls).toHaveLength(0);
     expect(started).toHaveLength(0);
@@ -1055,7 +1167,10 @@ describe("ai-design routes — provider residency", () => {
     );
     expect(out.status).toBe(503);
     expect(out.body["type"]).toBe("https://crossengin.io/errors/ai-provider-residency-unresolved");
-    expect(out.body["extensions"]).toEqual({ error: "ai_residency_unresolved", retryAfterSeconds: 5 });
+    expect(out.body["extensions"]).toEqual({
+      error: "ai_residency_unresolved",
+      retryAfterSeconds: 5,
+    });
     expect(out.headers?.["retry-after"]).toBe("5");
     expect(out.headers?.["content-type"]).toBe("application/problem+json");
   });
@@ -1068,11 +1183,17 @@ describe("ai-design routes — provider residency", () => {
 });
 
 async function createJob(ctx: AiDesignContext, body: Record<string, unknown>): Promise<JsonOut> {
-  return (await findHandler(ctx, "ai.design.jobs.create")(input("tenant_admin", { body }))) as JsonOut;
+  return (await findHandler(
+    ctx,
+    "ai.design.jobs.create",
+  )(input("tenant_admin", { body }))) as JsonOut;
 }
 
 async function getJob(ctx: AiDesignContext, id: string): Promise<JsonOut> {
-  return (await findHandler(ctx, "ai.design.jobs.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+  return (await findHandler(
+    ctx,
+    "ai.design.jobs.get",
+  )(input("tenant_admin", { params: { id } }))) as JsonOut;
 }
 
 describe("ai-design-routes — async job create", () => {
@@ -1098,7 +1219,12 @@ describe("ai-design-routes — async job create", () => {
       {
         tenantId: TENANT,
         jobId: job.id,
-        input: { description: "A CRM for plumbers", name: "Plumber CRM", designedBy: USER, revision: null },
+        input: {
+          description: "A CRM for plumbers",
+          name: "Plumber CRM",
+          designedBy: USER,
+          revision: null,
+        },
       },
     ]);
   });
@@ -1241,7 +1367,9 @@ describe("ai-design-routes — async job get", () => {
   it("404s another tenant's job", async () => {
     const { ctx, jobs } = makeJobCtx();
     const other = await jobs.create(OTHER_TENANT, {
-      name: "Other", description: "x", maxAttempts: DESIGN_JOB_MAX_ATTEMPTS,
+      name: "Other",
+      description: "x",
+      maxAttempts: DESIGN_JOB_MAX_ATTEMPTS,
     });
     const out = await getJob(ctx, other.id);
     expect(out.status).toBe(404);
@@ -1277,7 +1405,10 @@ describe("ai-design-routes — async job get", () => {
     const { ctx, jobs } = makeJobCtx();
     const created = await createJob(ctx, { description: "A CRM" });
     const id = (created.body["job"] as DesignJobRecordLike).id;
-    await jobs.fail(TENANT, id, { error: "design failed after 3 attempts", issues: ["invalid slug"] });
+    await jobs.fail(TENANT, id, {
+      error: "design failed after 3 attempts",
+      issues: ["invalid slug"],
+    });
     const out = await getJob(ctx, id);
     expect(out.status).toBe(200);
     const job = out.body["job"] as DesignJobRecordLike;
@@ -1323,9 +1454,10 @@ describe("ai-design-routes — schema projection", () => {
     const projector = recordingProjector();
     const ctx = { ...makeCtx(), projectSchema: projector.project };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(projector.calls).toEqual([OK_MANIFEST]);
     expect(out.body["schema"]).toBe(STUB_VIEW);
@@ -1336,9 +1468,10 @@ describe("ai-design-routes — schema projection", () => {
   it("omits the schema key on proposal get when no projector is configured", async () => {
     const ctx = makeCtx();
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect("schema" in out.body).toBe(false);
     expect(Object.keys(out.body).sort()).toEqual(["proposal", "summary"]);
@@ -1348,17 +1481,20 @@ describe("ai-design-routes — schema projection", () => {
     const projector = recordingProjector();
     const ctx = { ...makeCtx(), projectSchema: projector.project };
     const id = await draftId(ctx);
-    const missing = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: "aim_9999" } }),
-    )) as JsonOut;
+    const missing = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: "aim_9999" } }))) as JsonOut;
     expect(missing.status).toBe(404);
-    const unauth = (await findHandler(ctx, "ai.manifests.get")(
-      input(null, { params: { id } }),
-    )) as JsonOut;
+    const unauth = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input(null, { params: { id } }))) as JsonOut;
     expect(unauth.status).toBe(401);
-    const forbidden = (await findHandler(ctx, "ai.manifests.get")(
-      input("cashier", { params: { id } }),
-    )) as JsonOut;
+    const forbidden = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("cashier", { params: { id } }))) as JsonOut;
     expect(forbidden.status).toBe(403);
     expect(projector.calls).toHaveLength(0);
   });
@@ -1424,13 +1560,15 @@ describe("ai-design-routes — schema projection", () => {
     const id = await draftId(ctx);
     const list = (await findHandler(ctx, "ai.manifests.list")(input("tenant_admin"))) as JsonOut;
     expect(Object.keys(list.body).sort()).toEqual(["data", "page"]);
-    const activated = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const activated = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(Object.keys(activated.body)).toEqual(["proposal"]);
-    const archived = (await findHandler(ctx, "ai.manifests.archive")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const archived = (await findHandler(
+      ctx,
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(Object.keys(archived.body)).toEqual(["proposal"]);
     expect(projector.calls).toHaveLength(0);
   });
@@ -1482,7 +1620,8 @@ interface DifferStub {
 }
 
 function recordingDiffer(): DifferStub {
-  const calls: Array<{ active: Record<string, unknown> | null; next: Record<string, unknown> }> = [];
+  const calls: Array<{ active: Record<string, unknown> | null; next: Record<string, unknown> }> =
+    [];
   return {
     calls,
     diff: (active, next): ManifestDiffViewLike => {
@@ -1520,9 +1659,10 @@ describe("ai-design-routes — activation diff", () => {
     const active = recordingActiveSource();
     const ctx = { ...makeCtx(), diffManifests: differ.diff, activeManifests: active.source };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(out.body["diff"]).toBe(STUB_DIFF);
     expect(Object.keys(out.body).sort()).toEqual(["diff", "proposal", "summary"]);
@@ -1544,11 +1684,18 @@ describe("ai-design-routes — activation diff", () => {
     const base = makeCtx();
     const ctx = { ...base, diffManifests: differ.diff, activeManifests: active.source };
     const created = await base.store.create(OTHER_TENANT, {
-      name: "Other", description: "x", manifest: OK_MANIFEST, manifestHash: "sha256:z", source: "manual", designedBy: null, revisesId: null,
+      name: "Other",
+      description: "x",
+      manifest: OK_MANIFEST,
+      manifestHash: "sha256:z",
+      source: "manual",
+      designedBy: null,
+      revisesId: null,
     });
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: created.id }, tenantId: OTHER_TENANT }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: created.id }, tenantId: OTHER_TENANT }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(active.asked).toEqual([OTHER_TENANT]);
   });
@@ -1558,9 +1705,10 @@ describe("ai-design-routes — activation diff", () => {
     const active = recordingActiveSource(null);
     const ctx = { ...makeCtx(), diffManifests: differ.diff, activeManifests: active.source };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(differ.calls).toEqual([{ active: null, next: OK_MANIFEST }]);
   });
@@ -1570,9 +1718,10 @@ describe("ai-design-routes — activation diff", () => {
     const active = recordingActiveSource(ACTIVE_MANIFEST, true);
     const ctx = { ...makeCtx(), diffManifests: differ.diff, activeManifests: active.source };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     // Rewritten: the read failure used to pass through as an ordinary null-active diff, which the
     // page renders as "the first system for this tenant".
@@ -1582,7 +1731,10 @@ describe("ai-design-routes — activation diff", () => {
 
   it("compares a first activation against the deployment's manifest when lineage is wired", async () => {
     const differ = recordingDiffer();
-    const deployment: Record<string, unknown> = { meta: { slug: "operate-erp/core" }, entities: [] };
+    const deployment: Record<string, unknown> = {
+      meta: { slug: "operate-erp/core" },
+      entities: [],
+    };
     const ctx = {
       ...makeCtx(),
       diffManifests: differ.diff,
@@ -1593,9 +1745,10 @@ describe("ai-design-routes — activation diff", () => {
       },
     };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(differ.calls).toEqual([{ active: deployment, next: OK_MANIFEST }]);
     expect((out.body["diff"] as { baseline: string }).baseline).toBe("deployment_manifest");
   });
@@ -1607,9 +1760,10 @@ describe("ai-design-routes — activation diff", () => {
     const sourceOnly = { ...makeCtx(), activeManifests: active.source };
     for (const ctx of [makeCtx(), differOnly, sourceOnly]) {
       const id = await draftId(ctx);
-      const out = (await findHandler(ctx, "ai.manifests.get")(
-        input("tenant_admin", { params: { id } }),
-      )) as JsonOut;
+      const out = (await findHandler(
+        ctx,
+        "ai.manifests.get",
+      )(input("tenant_admin", { params: { id } }))) as JsonOut;
       expect(out.status).toBe(200);
       expect("diff" in out.body).toBe(false);
       expect(Object.keys(out.body).sort()).toEqual(["proposal", "summary"]);
@@ -1672,17 +1826,20 @@ describe("ai-design-routes — activation diff", () => {
     const active = recordingActiveSource();
     const ctx = { ...makeCtx(), diffManifests: differ.diff, activeManifests: active.source };
     const id = await draftId(ctx);
-    const missing = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: "aim_9999" } }),
-    )) as JsonOut;
+    const missing = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: "aim_9999" } }))) as JsonOut;
     expect(missing.status).toBe(404);
-    const unauth = (await findHandler(ctx, "ai.manifests.get")(
-      input(null, { params: { id } }),
-    )) as JsonOut;
+    const unauth = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input(null, { params: { id } }))) as JsonOut;
     expect(unauth.status).toBe(401);
-    const forbidden = (await findHandler(ctx, "ai.manifests.get")(
-      input("cashier", { params: { id } }),
-    )) as JsonOut;
+    const forbidden = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("cashier", { params: { id } }))) as JsonOut;
     expect(forbidden.status).toBe(403);
     expect(differ.calls).toHaveLength(0);
     expect(active.asked).toHaveLength(0);
@@ -1698,13 +1855,15 @@ describe("ai-design-routes — activation diff", () => {
     const id = (created.body["proposal"] as { id: string }).id;
     const list = (await findHandler(ctx, "ai.manifests.list")(input("tenant_admin"))) as JsonOut;
     expect(Object.keys(list.body).sort()).toEqual(["data", "page"]);
-    const activated = (await findHandler(ctx, "ai.manifests.activate")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const activated = (await findHandler(
+      ctx,
+      "ai.manifests.activate",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(Object.keys(activated.body)).toEqual(["proposal"]);
-    const archived = (await findHandler(ctx, "ai.manifests.archive")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const archived = (await findHandler(
+      ctx,
+      "ai.manifests.archive",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(Object.keys(archived.body)).toEqual(["proposal"]);
     expect(differ.calls).toHaveLength(0);
     expect(active.asked).toHaveLength(0);
@@ -1721,9 +1880,10 @@ describe("ai-design-routes — activation diff", () => {
       activeManifests: active.source,
     };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.status).toBe(200);
     expect(Object.keys(out.body).sort()).toEqual(["diff", "proposal", "schema", "summary"]);
     expect(out.body["schema"]).toBe(STUB_VIEW);
@@ -1770,7 +1930,10 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
     body: Record<string, unknown>,
     role: string | null = "tenant_admin",
   ): Promise<JsonOut> {
-    return (await findHandler(ctx, "ai.manifests.revise")(input(role, { params: { id }, body }))) as JsonOut;
+    return (await findHandler(
+      ctx,
+      "ai.manifests.revise",
+    )(input(role, { params: { id }, body }))) as JsonOut;
   }
 
   it("202s, queues a job named after the base, and hands the runner the base and the instruction", async () => {
@@ -1800,7 +1963,11 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
   it("carries the person's allowRemovals and a new name through", async () => {
     const { ctx, started } = revisingCtx();
     const base = await seedBase(ctx.store);
-    const out = await revise(ctx, base.id, { instruction: "drop quoted price", name: "Field v2", allowRemovals: true });
+    const out = await revise(ctx, base.id, {
+      instruction: "drop quoted price",
+      name: "Field v2",
+      allowRemovals: true,
+    });
     expect(out.status).toBe(202);
     expect(started[0]?.input.name).toBe("Field v2");
     expect(started[0]?.input.revision?.allowRemovals).toBe(true);
@@ -1871,7 +2038,9 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
   it("503s with no designer and with no job store, naming which", async () => {
     const noDesigner = revisingCtx({ designer: null });
     const b1 = await seedBase(noDesigner.ctx.store);
-    expect((await revise(noDesigner.ctx, b1.id, { instruction: "x" })).body["error"]).toBe("ai_unavailable");
+    expect((await revise(noDesigner.ctx, b1.id, { instruction: "x" })).body["error"]).toBe(
+      "ai_unavailable",
+    );
     const sync = makeCtx();
     const b2 = await seedBase(sync.store);
     const out = await revise(sync, b2.id, { instruction: "x" });
@@ -1890,7 +2059,9 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
   });
 
   it("declares the refusals it answers for the API description, each at the status it answers (ADR-0559)", () => {
-    const route = buildAiDesignRoutes(makeCtx()).find((r) => r.route.operationId === "ai.manifests.revise");
+    const route = buildAiDesignRoutes(makeCtx()).find(
+      (r) => r.route.operationId === "ai.manifests.revise",
+    );
     expect(route?.refusals?.map((r) => `${r.status} ${r.code}`)).toEqual([
       "400 tenant_required",
       "400 invalid_request",
@@ -1911,7 +2082,9 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
   it("tells the person on GET what a revision revises and what it removed", async () => {
     const ctx = makeCtx();
     const base = await seedBase(ctx.store);
-    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as { views: Record<string, unknown> };
+    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as {
+      views: Record<string, unknown>;
+    };
     delete dropped.views["customer.list"];
     const revised = await ctx.store.create(TENANT, {
       name: "Field Service",
@@ -1923,18 +2096,20 @@ describe("ai-design-routes — revise (ADR-0493)", () => {
       designedBy: USER,
       revisesId: base.id,
     });
-    const out = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: revised.id } }),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: revised.id } }))) as JsonOut;
     expect(out.body["revision"]).toEqual({
       revisesId: base.id,
       base: { id: base.id, name: "Field Service", status: "draft" },
       removed: [{ kind: "view", name: "customer.list" }],
     });
     // A fresh design carries no revision key at all.
-    const plain = (await findHandler(ctx, "ai.manifests.get")(
-      input("tenant_admin", { params: { id: base.id } }),
-    )) as JsonOut;
+    const plain = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id: base.id } }))) as JsonOut;
     expect("revision" in plain.body).toBe(false);
   });
 });
@@ -1954,7 +2129,10 @@ describe("ai-design-routes — plain-language change summary (ADR-0494)", () => 
       },
     };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect(out.body["changeSummary"]).toEqual({ headline: "said" });
     expect(said).toEqual([{ diff: STUB_DIFF, manifest: OK_MANIFEST }]);
   });
@@ -1962,7 +2140,10 @@ describe("ai-design-routes — plain-language change summary (ADR-0494)", () => 
   it("omits it when no differ is wired", async () => {
     const ctx = { ...makeCtx(), summarizeChanges: () => ({ headline: "never" }) };
     const id = await draftId(ctx);
-    const out = (await findHandler(ctx, "ai.manifests.get")(input("tenant_admin", { params: { id } }))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "ai.manifests.get",
+    )(input("tenant_admin", { params: { id } }))) as JsonOut;
     expect("changeSummary" in out.body).toBe(false);
   });
 });

@@ -102,7 +102,11 @@ export const listQueryParameters = (
   valueTypes: Readonly<Record<string, string>> = {},
 ): readonly ParameterDoc[] => {
   const out: ParameterDoc[] = [];
-  const fixed = (name: (typeof RESERVED_LIST_PARAMS)[number], schema: JsonSchema, extra = ""): void => {
+  const fixed = (
+    name: (typeof RESERVED_LIST_PARAMS)[number],
+    schema: JsonSchema,
+    extra = "",
+  ): void => {
     out.push({
       name,
       in: "query",

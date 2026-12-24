@@ -125,7 +125,14 @@ describe("operate handlers — RBAC", () => {
   it("lets a store manager create a product", async () => {
     const out = await invoke("product.create", {
       role: "store_manager",
-      body: { sku: "SKU-1", name: "Milk", unit_price: 2, unit_cost: 1, status: "active", category: "grocery" },
+      body: {
+        sku: "SKU-1",
+        name: "Milk",
+        unit_price: 2,
+        unit_cost: 1,
+        status: "active",
+        category: "grocery",
+      },
     });
     expect(out.status).toBe(201);
     expect(typeof bodyOf(out)["id"]).toBe("string");
@@ -134,37 +141,64 @@ describe("operate handlers — RBAC", () => {
 
 describe("operate handlers — CRUD", () => {
   it("creates, reads, lists, updates, deletes a product", async () => {
-    const created = bodyOf(await invoke("product.create", { role: "retail_admin", body: { sku: "S1", name: "A", unit_price: 1, unit_cost: 1 } }));
+    const created = bodyOf(
+      await invoke("product.create", {
+        role: "retail_admin",
+        body: { sku: "S1", name: "A", unit_price: 1, unit_cost: 1 },
+      }),
+    );
     const id = created["id"] as string;
 
-    expect((await invoke("product.read", { role: "retail_admin", params: { id } })).status).toBe(200);
+    expect((await invoke("product.read", { role: "retail_admin", params: { id } })).status).toBe(
+      200,
+    );
 
     const list = bodyOf(await invoke("product.list", { role: "retail_admin" }));
     expect((list["data"] as unknown[]).length).toBe(1);
 
-    const updated = bodyOf(await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "B" } }));
+    const updated = bodyOf(
+      await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "B" } }),
+    );
     expect(updated["name"]).toBe("B");
 
-    expect((await invoke("product.delete", { role: "retail_admin", params: { id } })).status).toBe(204);
-    expect((await invoke("product.read", { role: "retail_admin", params: { id } })).status).toBe(404);
+    expect((await invoke("product.delete", { role: "retail_admin", params: { id } })).status).toBe(
+      204,
+    );
+    expect((await invoke("product.read", { role: "retail_admin", params: { id } })).status).toBe(
+      404,
+    );
   });
 
   it("stamps created_at + updated_at on create and bumps updated_at on update", async () => {
-    const created = bodyOf(await invoke("product.create", { role: "retail_admin", body: { sku: "TS", name: "A", unit_price: 1, unit_cost: 1 } }));
+    const created = bodyOf(
+      await invoke("product.create", {
+        role: "retail_admin",
+        body: { sku: "TS", name: "A", unit_price: 1, unit_cost: 1 },
+      }),
+    );
     expect(typeof created["created_at"]).toBe("string");
     expect(created["updated_at"]).toBe(created["created_at"]);
     const id = created["id"] as string;
-    const updated = bodyOf(await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "B" } }));
+    const updated = bodyOf(
+      await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "B" } }),
+    );
     expect(updated["created_at"]).toBe(created["created_at"]);
     expect(typeof updated["updated_at"]).toBe("string");
   });
 
   it("404s reading a missing record", async () => {
-    expect((await invoke("product.read", { role: "retail_admin", params: { id: "nope" } })).status).toBe(404);
+    expect(
+      (await invoke("product.read", { role: "retail_admin", params: { id: "nope" } })).status,
+    ).toBe(404);
   });
 
   it("optimistic concurrency: a matching expectedUpdatedAt updates; a stale one 409s", async () => {
-    const created = bodyOf(await invoke("product.create", { role: "retail_admin", body: { sku: "OC", name: "A", unit_price: 1, unit_cost: 1 } }));
+    const created = bodyOf(
+      await invoke("product.create", {
+        role: "retail_admin",
+        body: { sku: "OC", name: "A", unit_price: 1, unit_cost: 1 },
+      }),
+    );
     const id = created["id"] as string;
     const version = created["updated_at"] as string;
 
@@ -176,7 +210,9 @@ describe("operate handlers — CRUD", () => {
     });
     expect(stale.status).toBe(409);
     expect(bodyOf(stale)["error"]).toBe("conflict");
-    expect((bodyOf(await invoke("product.read", { role: "retail_admin", params: { id } })))["name"]).toBe("A");
+    expect(
+      bodyOf(await invoke("product.read", { role: "retail_admin", params: { id } }))["name"],
+    ).toBe("A");
 
     // Matching token → update succeeds, and the token field is never stored.
     const ok = await invoke("product.update", {
@@ -190,9 +226,18 @@ describe("operate handlers — CRUD", () => {
   });
 
   it("update without expectedUpdatedAt is unconditional (backward compatible)", async () => {
-    const created = bodyOf(await invoke("product.create", { role: "retail_admin", body: { sku: "UN", name: "A", unit_price: 1, unit_cost: 1 } }));
+    const created = bodyOf(
+      await invoke("product.create", {
+        role: "retail_admin",
+        body: { sku: "UN", name: "A", unit_price: 1, unit_cost: 1 },
+      }),
+    );
     const id = created["id"] as string;
-    const out = await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "B" } });
+    const out = await invoke("product.update", {
+      role: "retail_admin",
+      params: { id },
+      body: { name: "B" },
+    });
     expect(out.status).toBe(200);
     expect(bodyOf(out)["name"]).toBe("B");
   });
@@ -207,7 +252,10 @@ describe("operate handlers — CRUD", () => {
   });
 
   it("422s a create missing a required field (unit_price/unit_cost)", async () => {
-    const out = await invoke("product.create", { role: "retail_admin", body: { sku: "V1", name: "A" } });
+    const out = await invoke("product.create", {
+      role: "retail_admin",
+      body: { sku: "V1", name: "A" },
+    });
     expect(out.status).toBe(422);
     const fields = bodyOf(out)["fields"] as Array<{ field: string; code: string }>;
     expect(fields.map((f) => f.field).sort()).toEqual(["unit_cost", "unit_price"]);
@@ -223,9 +271,18 @@ describe("operate handlers — CRUD", () => {
   });
 
   it("422s an update that empties a required field", async () => {
-    const created = bodyOf(await invoke("product.create", { role: "retail_admin", body: { sku: "V3", name: "A", unit_price: 1, unit_cost: 1 } }));
+    const created = bodyOf(
+      await invoke("product.create", {
+        role: "retail_admin",
+        body: { sku: "V3", name: "A", unit_price: 1, unit_cost: 1 },
+      }),
+    );
     const id = created["id"] as string;
-    const out = await invoke("product.update", { role: "retail_admin", params: { id }, body: { name: "" } });
+    const out = await invoke("product.update", {
+      role: "retail_admin",
+      params: { id },
+      body: { name: "" },
+    });
     expect(out.status).toBe(422);
   });
 });
@@ -235,12 +292,21 @@ describe("operate handlers — lifecycle transitions", () => {
     const order = bodyOf(
       await invoke("salesOrder.create", {
         role: "store_manager",
-        body: { store_id: "st1", order_number: "SO-1", state: "cart", channel: "in_store", currency: "USD", total: 0 },
+        body: {
+          store_id: "st1",
+          order_number: "SO-1",
+          state: "cart",
+          channel: "in_store",
+          currency: "USD",
+          total: 0,
+        },
       }),
     );
     const id = order["id"] as string;
 
-    const placed = bodyOf(await invoke("salesOrder.place", { role: "store_manager", params: { id } }));
+    const placed = bodyOf(
+      await invoke("salesOrder.place", { role: "store_manager", params: { id } }),
+    );
     expect(placed["state"]).toBe("placed");
 
     // place again: now in 'placed', not in the transition's fromStates ('cart')
@@ -353,16 +419,30 @@ const WARD = {
         { name: "id", type: { kind: "uuid" } },
         // required + pii + NO update grant: the 12-field case. Under `explicit_only` every role
         // that may create a Patient must be able to write it, or the entity is uncreatable.
-        { name: "family_name", type: { kind: "text", maxLength: 100 }, required: true, classification: "pii" },
+        {
+          name: "family_name",
+          type: { kind: "text", maxLength: 100 },
+          required: true,
+          classification: "pii",
+        },
         // phi + an explicit update grant: the 7-field case this mode exists for.
         { name: "mrn", type: { kind: "text", maxLength: 32 }, classification: "phi" },
         // pii, no grant: refused only under `classified`.
         { name: "given_name", type: { kind: "text", maxLength: 100 }, classification: "pii" },
         // pii + an explicit grant + a literal default: the server fills it, which must not refuse.
-        { name: "sex", type: { kind: "text", maxLength: 10 }, classification: "pii", default: { kind: "literal", value: "unknown" } },
+        {
+          name: "sex",
+          type: { kind: "text", maxLength: 10 },
+          classification: "pii",
+          default: { kind: "literal", value: "unknown" },
+        },
         // unclassified + an explicit grant: an ordinary field under a deliberate restriction.
         { name: "nickname", type: { kind: "text", maxLength: 40 } },
-        { name: "status", type: { kind: "text", maxLength: 20 }, default: { kind: "literal", value: "registered" } },
+        {
+          name: "status",
+          type: { kind: "text", maxLength: 20 },
+          default: { kind: "literal", value: "registered" },
+        },
       ],
     },
     {
@@ -371,7 +451,12 @@ const WARD = {
       name: "Episode",
       fields: [
         { name: "id", type: { kind: "uuid" } },
-        { name: "phase", type: { kind: "text", maxLength: 20 }, classification: "pii", default: { kind: "literal", value: "open" } },
+        {
+          name: "phase",
+          type: { kind: "text", maxLength: 20 },
+          classification: "pii",
+          default: { kind: "literal", value: "open" },
+        },
       ],
     },
   ],
@@ -391,7 +476,11 @@ const WARD = {
       transitions: [{ name: "close", from: "open", to: "closed" }],
     },
   },
-  roles: { clerk: { name: "clerk" }, clinician: { name: "clinician" }, compliance: { name: "compliance" } },
+  roles: {
+    clerk: { name: "clerk" },
+    clinician: { name: "clinician" },
+    compliance: { name: "compliance" },
+  },
   permissions: {
     Patient: {
       list: { roles: ["clerk", "clinician", "compliance"] },
@@ -419,7 +508,9 @@ const WARD = {
   },
 } as unknown as Manifest;
 
-function wardServer(options: Partial<Parameters<typeof compileOperateServer>[1]> = {}): CompiledOperateServer {
+function wardServer(
+  options: Partial<Parameters<typeof compileOperateServer>[1]> = {},
+): CompiledOperateServer {
   return compileOperateServer(WARD, {
     store: new InMemoryEntityStore(),
     principalRoles,
@@ -469,7 +560,10 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
   it("403s an update naming it — the blind PATCH overwrite of PHI the role cannot read", async () => {
     const srv = wardServer();
     const created = bodyOf(
-      await call(srv, "patient.create", { role: "clinician", body: { family_name: "Hopper", mrn: "MRN-1" } }),
+      await call(srv, "patient.create", {
+        role: "clinician",
+        body: { family_name: "Hopper", mrn: "MRN-1" },
+      }),
     );
     const id = created["id"] as string;
     const out = await call(srv, "patient.update", {
@@ -491,7 +585,11 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
     });
     expect(created.status).toBe(201);
     const id = bodyOf(created)["id"] as string;
-    const updated = await call(srv, "patient.update", { role: "clinician", params: { id }, body: { mrn: "MRN-3" } });
+    const updated = await call(srv, "patient.update", {
+      role: "clinician",
+      params: { id },
+      body: { mrn: "MRN-3" },
+    });
     expect(updated.status).toBe(200);
     expect(bodyOf(updated)["mrn"]).toBe("MRN-3");
   });
@@ -524,7 +622,10 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
     // names it must still be able to create: the mask runs on the caller's keys, before
     // applySettingsDefaults / applyLiteralDefaults / applyEntitySequences and before the
     // created_at/updated_at merge — a server default is not a caller writing a field.
-    const out = await call(wardServer(), "patient.create", { role: "clerk", body: { family_name: "Curie" } });
+    const out = await call(wardServer(), "patient.create", {
+      role: "clerk",
+      body: { family_name: "Curie" },
+    });
     expect(out.status).toBe(201);
     expect(bodyOf(out)["sex"]).toBe("unknown");
     expect(bodyOf(out)["status"]).toBe("registered");
@@ -542,11 +643,17 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
     // `family_name` is required and absent, so validation would 422 and enumerate it. The
     // authorization answer comes first: a 422 would hand an unauthorized caller a map of what to
     // send next.
-    const out = await call(wardServer(), "patient.create", { role: "clerk", body: { mrn: "MRN-X" } });
+    const out = await call(wardServer(), "patient.create", {
+      role: "clerk",
+      body: { mrn: "MRN-X" },
+    });
     expect(out.status).toBe(403);
     expect(bodyOf(out)).not.toHaveProperty("fields");
     // The same body from the granted role gets the 422 the validator owes it.
-    const granted = await call(wardServer(), "patient.create", { role: "clinician", body: { mrn: "MRN-X" } });
+    const granted = await call(wardServer(), "patient.create", {
+      role: "clinician",
+      body: { mrn: "MRN-X" },
+    });
     expect(granted.status).toBe(422);
   });
 
@@ -565,7 +672,9 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
 
   it("ignores the reserved expectedUpdatedAt token, which is not a field", async () => {
     const srv = wardServer();
-    const created = bodyOf(await call(srv, "patient.create", { role: "clerk", body: { family_name: "Franklin" } }));
+    const created = bodyOf(
+      await call(srv, "patient.create", { role: "clerk", body: { family_name: "Franklin" } }),
+    );
     const id = created["id"] as string;
     const out = await call(srv, "patient.update", {
       role: "clerk",
@@ -587,21 +696,34 @@ describe("operate handlers — write mask (explicit_only, the default)", () => {
     expect(out.status).toBe(200);
     expect(bodyOf(out)["phase"]).toBe("closed");
     // And Patient, whose classified fields the clerk cannot write, still transitions.
-    const patient = bodyOf(await call(srv, "patient.create", { role: "clerk", body: { family_name: "Meitner" } }));
-    const admitted = await call(srv, "patient.admit", { role: "clerk", params: { id: patient["id"] as string } });
+    const patient = bodyOf(
+      await call(srv, "patient.create", { role: "clerk", body: { family_name: "Meitner" } }),
+    );
+    const admitted = await call(srv, "patient.admit", {
+      role: "clerk",
+      params: { id: patient["id"] as string },
+    });
     expect(admitted.status).toBe(200);
     expect(bodyOf(admitted)["status"]).toBe("admitted");
   });
 
   it("a delete is never masked (no body)", async () => {
     const srv = wardServer();
-    const created = bodyOf(await call(srv, "patient.create", { role: "clerk", body: { family_name: "Bell" } }));
-    const out = await call(srv, "patient.delete", { role: "clinician", params: { id: created["id"] as string } });
+    const created = bodyOf(
+      await call(srv, "patient.create", { role: "clerk", body: { family_name: "Bell" } }),
+    );
+    const out = await call(srv, "patient.delete", {
+      role: "clinician",
+      params: { id: created["id"] as string },
+    });
     expect(out.status).toBe(204);
   });
 
   it("entity RBAC still answers first: an ungranted entity op 403s on the entity, not the field", async () => {
-    const out = await call(wardServer(), "patient.delete", { role: "clerk", params: { id: "pat-1" } });
+    const out = await call(wardServer(), "patient.delete", {
+      role: "clerk",
+      params: { id: "pat-1" },
+    });
     expect(out.status).toBe(403);
     expect(bodyOf(out)).not.toHaveProperty("field");
   });
@@ -770,7 +892,9 @@ const CLINIC = {
       create: { roles: ["clerk", "clinician"] },
       update: { roles: ["clerk", "clinician"] },
       delete: { roles: ["clinician"] },
-      fields: { mrn: { read: { roles: ["clinician"] }, update: { roles: ["clinician"], abac: ABAC_KEY } } },
+      fields: {
+        mrn: { read: { roles: ["clinician"] }, update: { roles: ["clinician"], abac: ABAC_KEY } },
+      },
     },
     Vault: {
       list: { roles: ["clerk", "clinician"] },
@@ -852,7 +976,10 @@ async function hit(
 ): Promise<HandlerOutput> {
   const spec = CLINIC_SPECS.find((s) => s.operationId === opId);
   if (spec === undefined) throw new Error(`no route for ${opId}`);
-  return buildSpecHandler(spec, ctx)({
+  return buildSpecHandler(
+    spec,
+    ctx,
+  )({
     request: buildIncomingRequest({
       id: "req_ab0000000001",
       receivedAt: "2026-06-03T12:00:00.000Z",
@@ -876,7 +1003,9 @@ async function hit(
 describe("operate handlers — abac obligation on an entity grant", () => {
   it("403s undischargeable when the grant carries abac and no evaluator is configured", async () => {
     const store = new InMemoryEntityStore();
-    const created = bodyOf(await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }));
+    const created = bodyOf(
+      await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }),
+    );
     const out = await hit(clinicCtx(store), "vault.update", {
       role: "clinician",
       params: { id: created["id"] as string },
@@ -887,13 +1016,20 @@ describe("operate handlers — abac obligation on an entity grant", () => {
     expect(bodyOf(out)["abacPolicyKey"]).toBe(ABAC_KEY);
     expect(bodyOf(out)["abacOutcome"]).toBe("undischargeable");
     // The write never happened: the record still holds its original label.
-    const still = bodyOf(await hit(clinicCtx(store), "vault.read", { role: "clerk", params: { id: created["id"] as string } }));
+    const still = bodyOf(
+      await hit(clinicCtx(store), "vault.read", {
+        role: "clerk",
+        params: { id: created["id"] as string },
+      }),
+    );
     expect(still["label"]).toBe("A");
   });
 
   it("proceeds to the store when the evaluator answers satisfied", async () => {
     const store = new InMemoryEntityStore();
-    const created = bodyOf(await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }));
+    const created = bodyOf(
+      await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }),
+    );
     const id = created["id"] as string;
     const out = await hit(clinicCtx(store, evaluator("satisfied")), "vault.update", {
       role: "clinician",
@@ -912,7 +1048,9 @@ describe("operate handlers — abac obligation on an entity grant", () => {
     // from an input nobody gathered. The spy proving zero calls is the point — a `satisfied`
     // evaluator is present and is never asked.
     const store = new InMemoryEntityStore();
-    const created = bodyOf(await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }));
+    const created = bodyOf(
+      await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }),
+    );
     const id = created["id"] as string;
     let calls = 0;
     const spy = (): "satisfied" => {
@@ -936,7 +1074,9 @@ describe("operate handlers — abac obligation on an entity grant", () => {
 
   it("403s denied, distinguishably from undischargeable, when the attributes do not match", async () => {
     const store = new InMemoryEntityStore();
-    const created = bodyOf(await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }));
+    const created = bodyOf(
+      await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }),
+    );
     const out = await hit(clinicCtx(store, evaluator("denied")), "vault.update", {
       role: "clinician",
       params: { id: created["id"] as string },
@@ -950,13 +1090,17 @@ describe("operate handlers — abac obligation on an entity grant", () => {
   it("hands the evaluator the policy key, entity and operation", async () => {
     const seen: AbacEvaluationInput[] = [];
     const store = new InMemoryEntityStore();
-    const created = bodyOf(await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }));
+    const created = bodyOf(
+      await hit(clinicCtx(store), "vault.create", { role: "clerk", body: { label: "A" } }),
+    );
     await hit(clinicCtx(store, evaluator("satisfied", seen)), "vault.update", {
       role: "clinician",
       params: { id: created["id"] as string },
       body: { label: "B" },
     });
-    expect(seen.map((i) => [i.policyKey, i.entity, i.operation])).toEqual([[ABAC_KEY, "Vault", "update"]]);
+    expect(seen.map((i) => [i.policyKey, i.entity, i.operation])).toEqual([
+      [ABAC_KEY, "Vault", "update"],
+    ]);
   });
 
   it("an ordinary role refusal carries neither new field, so an existing client sees no change", async () => {
@@ -972,10 +1116,14 @@ describe("operate handlers — abac obligation on an entity grant", () => {
 
   it("a grant with no abac is unaffected by a denied evaluator", async () => {
     // Configuring an evaluator must not narrow every unqualified grant in the manifest.
-    const out = await hit(clinicCtx(new InMemoryEntityStore(), evaluator("denied")), "vault.create", {
-      role: "clerk",
-      body: { label: "A" },
-    });
+    const out = await hit(
+      clinicCtx(new InMemoryEntityStore(), evaluator("denied")),
+      "vault.create",
+      {
+        role: "clerk",
+        body: { label: "A" },
+      },
+    );
     expect(out.status).toBe(201);
   });
 });
@@ -1042,7 +1190,10 @@ describe("operate handlers — abac obligation on a field grant (the write mask)
     // undischargeable obligation on `mrn` answers first: a 422 would hand a caller who may not
     // write the field a map of what to send next.
     const store = new InMemoryEntityStore();
-    const refused = await hit(clinicCtx(store), "patient.create", { role: "clinician", body: { mrn: "MRN-X" } });
+    const refused = await hit(clinicCtx(store), "patient.create", {
+      role: "clinician",
+      body: { mrn: "MRN-X" },
+    });
     expect(refused.status).toBe(403);
     expect(bodyOf(refused)["rule"]).toBe("abac_obligation");
     expect(bodyOf(refused)).not.toHaveProperty("fields");
@@ -1052,25 +1203,35 @@ describe("operate handlers — abac obligation on a field grant (the write mask)
       body: { mrn: "MRN-X" },
     });
     expect(validated.status).toBe(422);
-    expect((bodyOf(validated)["fields"] as Array<{ field: string }>).map((f) => f.field)).toEqual(["family_name"]);
+    expect((bodyOf(validated)["fields"] as Array<{ field: string }>).map((f) => f.field)).toEqual([
+      "family_name",
+    ]);
   });
 
   it("a role the field grant does not name is still refused by the role rule", async () => {
     // The three refusals stay distinct end to end: a `clerk` never reaches the obligation.
-    const out = await hit(clinicCtx(new InMemoryEntityStore(), evaluator("satisfied")), "patient.create", {
-      role: "clerk",
-      body: { family_name: "Lovelace", mrn: "MRN-1" },
-    });
+    const out = await hit(
+      clinicCtx(new InMemoryEntityStore(), evaluator("satisfied")),
+      "patient.create",
+      {
+        role: "clerk",
+        body: { family_name: "Lovelace", mrn: "MRN-1" },
+      },
+    );
     expect(out.status).toBe(403);
     expect(bodyOf(out)["rule"]).toBe("explicit_update_grant");
     expect(bodyOf(out)).not.toHaveProperty("abacPolicyKey");
   });
 
   it("a body naming no obligated field is unaffected", async () => {
-    const out = await hit(clinicCtx(new InMemoryEntityStore(), evaluator("denied")), "patient.create", {
-      role: "clerk",
-      body: { family_name: "Lovelace" },
-    });
+    const out = await hit(
+      clinicCtx(new InMemoryEntityStore(), evaluator("denied")),
+      "patient.create",
+      {
+        role: "clerk",
+        body: { family_name: "Lovelace" },
+      },
+    );
     expect(out.status).toBe(201);
   });
 });
@@ -1103,7 +1264,9 @@ function recordBearing(whenPresent: AbacOutcome, seen: AbacEvaluationInput[]): A
 class CountingStore extends InMemoryEntityStore {
   readonly calls: string[] = [];
 
-  override get(...args: Parameters<InMemoryEntityStore["get"]>): ReturnType<InMemoryEntityStore["get"]> {
+  override get(
+    ...args: Parameters<InMemoryEntityStore["get"]>
+  ): ReturnType<InMemoryEntityStore["get"]> {
     this.calls.push("get");
     return super.get(...args);
   }
@@ -1160,8 +1323,20 @@ const RE_ASK_CASES: readonly ReAskCase[] = [
     body: { label: "B" },
     ok: 200,
   },
-  { name: "delete", opId: "ward.delete", entity: "Ward", seed: { id: WARD_ID, label: "A" }, ok: 204 },
-  { name: "transition", opId: "chart.seal", entity: "Chart", seed: { id: CHART_ID, phase: "open" }, ok: 200 },
+  {
+    name: "delete",
+    opId: "ward.delete",
+    entity: "Ward",
+    seed: { id: WARD_ID, label: "A" },
+    ok: 204,
+  },
+  {
+    name: "transition",
+    opId: "chart.seal",
+    entity: "Chart",
+    seed: { id: CHART_ID, phase: "open" },
+    ok: 200,
+  },
 ];
 
 async function seeded(entity: string, seed: Record<string, unknown>): Promise<InMemoryEntityStore> {
@@ -1215,8 +1390,12 @@ describe("operate handlers — an entity obligation deferred for want of a recor
     const store = await seeded("Ward", { id: WARD_ID, label: "A" });
     const seen: AbacEvaluationInput[] = [];
     const ctx = clinicCtx(store, recordBearing("denied", seen));
-    expect((await hit(ctx, "ward.read", { role: "clinician", params: { id: WARD_ID } })).status).toBe(403);
-    expect((await hit(ctx, "ward.read", { role: "clinician", params: { id: "nope" } })).status).toBe(404);
+    expect(
+      (await hit(ctx, "ward.read", { role: "clinician", params: { id: WARD_ID } })).status,
+    ).toBe(403);
+    expect(
+      (await hit(ctx, "ward.read", { role: "clinician", params: { id: "nope" } })).status,
+    ).toBe(404);
   });
 
   it("update: the record is loaded even with no guards, effects or expectedUpdatedAt", async () => {
@@ -1239,7 +1418,11 @@ describe("operate handlers — an entity obligation deferred for want of a recor
     // A stale `expectedUpdatedAt` *and* a denying record obligation. A 409 is a lost-update report
     // about a record this caller may turn out not to be allowed to touch at all, so authorization
     // answers first — reversing the two would disclose that the record had been modified.
-    const store = await seeded("Ward", { id: WARD_ID, label: "A", updated_at: "2026-06-03T12:00:00.000Z" });
+    const store = await seeded("Ward", {
+      id: WARD_ID,
+      label: "A",
+      updated_at: "2026-06-03T12:00:00.000Z",
+    });
     const seen: AbacEvaluationInput[] = [];
     const out = await hit(clinicCtx(store, recordBearing("denied", seen)), "ward.update", {
       role: "clinician",
@@ -1316,9 +1499,10 @@ describe("operate handlers — a deferred obligation is final where no record ca
     // pinned as the exact set rather than key by key, so flipping a position back fails here.
     // `field_create` joined with `FieldPermission.create`: one kind of impossibility at two scopes,
     // since the record a policy there would be about does not exist until the write commits.
-    expect(
-      ABAC_GRANT_POSITIONS.filter((p) => ABAC_RECORD_AVAILABILITY[p] === "never"),
-    ).toEqual(["entity_create", "field_create"]);
+    expect(ABAC_GRANT_POSITIONS.filter((p) => ABAC_RECORD_AVAILABILITY[p] === "never")).toEqual([
+      "entity_create",
+      "field_create",
+    ]);
   });
 
   it("a non-deferred refusal carries no structural reason, so the existing detail is unchanged", async () => {
@@ -1411,11 +1595,15 @@ describe("operate handlers — a record-bearing obligation on a field grant", ()
     // already passed the entity-level `update` role check — they could learn the same shape from a
     // valid write on a record they do own.
     const store = await withPatient();
-    const deferring = await hit(clinicCtx(store, recordBearing("satisfied", [])), "patient.update", {
-      role: "clinician",
-      params: { id: PATIENT_ID },
-      body: { mrn: "MRN-2", family_name: "" },
-    });
+    const deferring = await hit(
+      clinicCtx(store, recordBearing("satisfied", [])),
+      "patient.update",
+      {
+        role: "clinician",
+        params: { id: PATIENT_ID },
+        body: { mrn: "MRN-2", family_name: "" },
+      },
+    );
     expect(deferring.status).toBe(422);
     // The contrast is what makes it a pin rather than a coincidence: an `undischargeable`
     // obligation is a refusal with nothing to re-ask, so it still answers 403 first.
@@ -1449,9 +1637,7 @@ class CapturingStore extends InMemoryEntityStore {
   lastPage: ListPage | null = null;
   pageCalls = 0;
 
-  override async listPage(
-    ...args: Parameters<InMemoryEntityStore["listPage"]>
-  ): Promise<ListPage> {
+  override async listPage(...args: Parameters<InMemoryEntityStore["listPage"]>): Promise<ListPage> {
     this.pageCalls += 1;
     const page = await super.listPage(...args);
     this.lastPage = page;
@@ -1528,7 +1714,9 @@ describe("operate handlers — list with no outstanding obligation is unchanged"
 
   it("a grant carrying no obligation at all is likewise untouched", async () => {
     const store = await withRoster();
-    const out = await hit(clinicCtx(store, evaluator("denied")), "chart.list", { role: "clinician" });
+    const out = await hit(clinicCtx(store, evaluator("denied")), "chart.list", {
+      role: "clinician",
+    });
     expect(out.status).toBe(200);
   });
 });
@@ -1609,7 +1797,11 @@ describe("operate handlers — a record-bearing list obligation filters rows", (
     // every row goes. `deferred` is `false` in `ABAC_OUTCOME_ALLOWS`, which is what makes a
     // forgotten re-ask a denial rather than a grant.
     const store = await withRoster();
-    const out = await hit(clinicCtx(store, () => "deferred"), "roster.list", { role: "clinician" });
+    const out = await hit(
+      clinicCtx(store, () => "deferred"),
+      "roster.list",
+      { role: "clinician" },
+    );
     expect(out.status).toBe(200);
     expect(page(out).data).toEqual([]);
   });
@@ -1685,7 +1877,10 @@ describe("operate handlers — addressing rows by a withheld field is refused", 
       { sort: "name", order: "desc" },
     ];
     for (const query of queries) {
-      const out = await hit(clinicCtx(store, OWN_WARD), "roster.list", { role: "clinician", query });
+      const out = await hit(clinicCtx(store, OWN_WARD), "roster.list", {
+        role: "clinician",
+        query,
+      });
       expect(out.status).toBe(200);
     }
   });
@@ -1714,9 +1909,12 @@ describe("operate handlers — addressing rows by a withheld field is refused", 
 // ---------------------------------------------------------------------------
 
 const CURSOR_KEY = new Uint8Array(32).fill(3);
-const CURSOR_SEALER = buildCursorSealer(singleGenerationKeyRing(() => CURSOR_KEY, 1), {
-  legacyPlaintext: "refuse",
-});
+const CURSOR_SEALER = buildCursorSealer(
+  singleGenerationKeyRing(() => CURSOR_KEY, 1),
+  {
+    legacyPlaintext: "refuse",
+  },
+);
 /** The ADR-0346 rollout bridge, still available behind `--accept-plaintext-cursors` (ADR-0612). */
 const CURSOR_SEALER_ACCEPTING_PLAINTEXT = buildCursorSealer(
   singleGenerationKeyRing(() => CURSOR_KEY, 1),
@@ -1772,8 +1970,9 @@ describe("operate handlers — the keyset cursor is sealed at the handler bounda
     const store = await withRoster();
     const ctx = clinicCtx(store, evaluator("satisfied"), { cursorSealer: CURSOR_SEALER });
     const sealed =
-      page(await hit(ctx, "roster.list", { role: "clinician", query: { limit: "1", sort: "name" } }))
-        .nextCursor ?? "";
+      page(
+        await hit(ctx, "roster.list", { role: "clinician", query: { limit: "1", sort: "name" } }),
+      ).nextCursor ?? "";
     expect(sealed).not.toBe("");
     store.pageCalls = 0;
     const out = await hit(ctx, "roster.list", {
@@ -1795,8 +1994,9 @@ describe("operate handlers — the keyset cursor is sealed at the handler bounda
     const store = await withRoster();
     const ctx = clinicCtx(store, evaluator("satisfied"), { cursorSealer: CURSOR_SEALER });
     const cursor =
-      page(await hit(ctx, "roster.list", { role: "clinician", query: { limit: "1", sort: "name" } }))
-        .nextCursor ?? "";
+      page(
+        await hit(ctx, "roster.list", { role: "clinician", query: { limit: "1", sort: "name" } }),
+      ).nextCursor ?? "";
     store.pageCalls = 0;
     const wrong = await hit(ctx, "roster.list", {
       role: "clinician",
@@ -1838,23 +2038,37 @@ describe("operate handlers — the keyset cursor is sealed at the handler bounda
 
   it("refuses a cursor sealed under a generation the deployment no longer holds, by name", async () => {
     const store = await withRoster();
-    const before = buildCursorSealer(singleGenerationKeyRing(() => CURSOR_KEY, 1), {
-      legacyPlaintext: "refuse",
-    });
-    const after = buildCursorSealer(singleGenerationKeyRing(() => new Uint8Array(32).fill(4), 2), {
-      legacyPlaintext: "refuse",
-    });
+    const before = buildCursorSealer(
+      singleGenerationKeyRing(() => CURSOR_KEY, 1),
+      {
+        legacyPlaintext: "refuse",
+      },
+    );
+    const after = buildCursorSealer(
+      singleGenerationKeyRing(() => new Uint8Array(32).fill(4), 2),
+      {
+        legacyPlaintext: "refuse",
+      },
+    );
     const cursor =
       page(
-        await hit(clinicCtx(store, evaluator("satisfied"), { cursorSealer: before }), "roster.list", {
-          role: "clinician",
-          query: { limit: "1", sort: "name" },
-        }),
+        await hit(
+          clinicCtx(store, evaluator("satisfied"), { cursorSealer: before }),
+          "roster.list",
+          {
+            role: "clinician",
+            query: { limit: "1", sort: "name" },
+          },
+        ),
       ).nextCursor ?? "";
-    const out = await hit(clinicCtx(store, evaluator("satisfied"), { cursorSealer: after }), "roster.list", {
-      role: "clinician",
-      query: { limit: "1", sort: "name", cursor },
-    });
+    const out = await hit(
+      clinicCtx(store, evaluator("satisfied"), { cursorSealer: after }),
+      "roster.list",
+      {
+        role: "clinician",
+        query: { limit: "1", sort: "name", cursor },
+      },
+    );
     expect(out.status).toBe(400);
     expect(bodyOf(out)["error"]).toBe("cursor_key_retired");
   });
@@ -1976,7 +2190,9 @@ describe("operate handlers — an unserveable list surface is refused, not dropp
     const store = new RefusingStore([
       { surface: "filter", field: "mrn", reason: "encrypted_at_rest" },
     ]);
-    const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", { role: "clinician" });
+    const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
+      role: "clinician",
+    });
     expect(out.status).toBe(400);
     expect(bodyOf(out)["error"]).toBe("filter_not_served_by_store");
     expect(bodyOf(out)["field"]).toBe("mrn");
@@ -1990,7 +2206,9 @@ describe("operate handlers — an unserveable list surface is refused, not dropp
       { surface: "filter", field: "mrn", reason: "encrypted_at_rest" },
       { surface: "search", field: "chief_complaint", reason: "encrypted_at_rest" },
     ]);
-    const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", { role: "clinician" });
+    const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
+      role: "clinician",
+    });
     const detail = String(bodyOf(out)["detail"]);
     expect(detail).toContain("mrn");
     expect(detail).toContain("encrypted_at_rest");
@@ -2152,9 +2370,9 @@ describe("operate handlers — a unique violation on a field the caller supplied
     // already taken.
     const store = new RaisingStore();
     serving(store);
-    const id = bodyOf(await invoke("product.create", { role: "retail_admin", body: productBody() }))[
-      "id"
-    ] as string;
+    const id = bodyOf(
+      await invoke("product.create", { role: "retail_admin", body: productBody() }),
+    )["id"] as string;
     store.arm(new UniqueViolation("Product", "sku"));
 
     const out = await invoke("product.update", {
@@ -2234,9 +2452,9 @@ describe("operate handlers — a unique violation on a field the caller did not 
     // so `Invoice` is as unnamed here as a sibling field of `Product` would be.
     const store = new RaisingStore();
     serving(store);
-    const id = bodyOf(await invoke("product.create", { role: "retail_admin", body: productBody() }))[
-      "id"
-    ] as string;
+    const id = bodyOf(
+      await invoke("product.create", { role: "retail_admin", body: productBody() }),
+    )["id"] as string;
     serving(store, new UniqueViolation("Invoice", "invoice_number"));
 
     const out = await invoke("product.update", {
@@ -2258,9 +2476,9 @@ describe("operate handlers — a unique violation on a field the caller did not 
     // siblings on a unique column: a consequence of the schema, not of anything this caller typed.
     const store = new RaisingStore();
     serving(store);
-    const id = bodyOf(await invoke("product.create", { role: "retail_admin", body: productBody() }))[
-      "id"
-    ] as string;
+    const id = bodyOf(
+      await invoke("product.create", { role: "retail_admin", body: productBody() }),
+    )["id"] as string;
     store.arm(new UniqueViolation("Product", "sku"));
 
     const out = await invoke("product.delete", {
@@ -2358,7 +2576,9 @@ describe("operate handlers — a reference the store refuses", () => {
     const body = bodyOf(out);
     expect(body["error"]).toBe("reference_not_found");
     expect(body["field"]).toBe("store_id");
-    expect(String(body["detail"])).toMatch(/'store_id' on 'SalesOrder' must name an existing 'Store'/);
+    expect(String(body["detail"])).toMatch(
+      /'store_id' on 'SalesOrder' must name an existing 'Store'/,
+    );
   });
 
   it("409s by name when the dangling reference is one the server wrote, and names the settings remedy", async () => {
@@ -2373,10 +2593,16 @@ describe("operate handlers — a reference the store refuses", () => {
     expect(out.status).toBe(409);
     const body = bodyOf(out);
     expect(body["error"]).toBe("server_reference_unresolved");
-    expect(String(body["detail"])).toMatch(/'ledger_account_id' must name an existing 'LedgerAccount'/);
+    expect(String(body["detail"])).toMatch(
+      /'ledger_account_id' must name an existing 'LedgerAccount'/,
+    );
     expect(String(body["detail"])).toContain("PUT /v1/admin/settings");
     expect(body["field"]).toBeUndefined();
-    expect(body["reference"]).toEqual({ entity: "JournalLine", field: "ledger_account_id", target: "LedgerAccount" });
+    expect(body["reference"]).toEqual({
+      entity: "JournalLine",
+      field: "ledger_account_id",
+      target: "LedgerAccount",
+    });
   });
 
   it("names no settings remedy for a server-written reference to anything but a ledger account", async () => {
@@ -2390,9 +2616,9 @@ describe("operate handlers — a reference the store refuses", () => {
   it("409s a delete a restrict reference blocks, naming what holds it", async () => {
     const store = new RaisingStore();
     serving(store);
-    const id = bodyOf(await invoke("product.create", { role: "retail_admin", body: productBody() }))[
-      "id"
-    ] as string;
+    const id = bodyOf(
+      await invoke("product.create", { role: "retail_admin", body: productBody() }),
+    )["id"] as string;
     store.arm(new ReferencedRecordInUse("Product", "OrderLine", "product_id"));
 
     const out = await invoke("product.delete", { role: "retail_admin", params: { id } });
@@ -2417,16 +2643,22 @@ class NarrowingStore extends CapturingStore {
 
 describe("operate handlers — a partially-narrowed search says so on the page", () => {
   it("carries the store's narrowed fields onto `page.searchNarrowedBy`", async () => {
-    const out = await hit(clinicCtx(new NarrowingStore(["mrn"]), evaluator("satisfied")), "roster.list", {
-      role: "clinician",
-    });
+    const out = await hit(
+      clinicCtx(new NarrowingStore(["mrn"]), evaluator("satisfied")),
+      "roster.list",
+      {
+        role: "clinician",
+      },
+    );
     expect(out.status).toBe(200);
     expect((bodyOf(out)["page"] as Record<string, unknown>)["searchNarrowedBy"]).toEqual(["mrn"]);
   });
 
   it("omits the key when nothing was left out, so an ordinary page is unchanged", async () => {
     for (const store of [new NarrowingStore([]), await withRoster()]) {
-      const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", { role: "clinician" });
+      const out = await hit(clinicCtx(store, evaluator("satisfied")), "roster.list", {
+        role: "clinician",
+      });
       expect(bodyOf(out)["page"]).not.toHaveProperty("searchNarrowedBy");
     }
   });
@@ -2440,7 +2672,9 @@ describe("operate handlers — a partially-narrowed search says so on the page",
 // ---------------------------------------------------------------------------
 
 /** `serving`, with the gateway reporter the deployment supplies, collecting what it is handed. */
-function servingReporting(store: InMemoryEntityStore): { readonly seen: { err: unknown; requestId: string; stage: string; answered: string }[] } {
+function servingReporting(store: InMemoryEntityStore): {
+  readonly seen: { err: unknown; requestId: string; stage: string; answered: string }[];
+} {
   const seen: { err: unknown; requestId: string; stage: string; answered: string }[] = [];
   server = compileOperateServer(resolved, {
     store,
@@ -2475,7 +2709,10 @@ describe("operate handlers — a write failure is reported, and the body still n
     );
     const out = await invoke("product.create", { role: "retail_admin", body: productBody() });
     expect(out.status).toBe(500);
-    expect(bodyOf(out)).toEqual({ error: "write_failed", detail: "the write could not be completed" });
+    expect(bodyOf(out)).toEqual({
+      error: "write_failed",
+      detail: "the write could not be completed",
+    });
 
     expect(seen).toHaveLength(1);
     const reported = seen[0]!;
@@ -2495,7 +2732,9 @@ describe("operate handlers — a write failure is reported, and the body still n
   });
 
   it("reduces a ZodError to its paths and codes, never the received value", async () => {
-    const parsed = z.object({ state: z.enum(["draft", "sent"]) }).safeParse({ state: "MRN-777-secret" });
+    const parsed = z
+      .object({ state: z.enum(["draft", "sent"]) })
+      .safeParse({ state: "MRN-777-secret" });
     if (parsed.success) throw new Error("the fixture must fail to parse");
     const store = new RaisingStore();
     const { seen } = servingReporting(store);
@@ -2518,7 +2757,9 @@ describe("operate handlers — a write failure is reported, and the body still n
       const out = await invoke("product.create", { role: "retail_admin", body: productBody() });
       expect(out.status).toBe(500);
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(String(spy.mock.calls[0]?.[0])).toMatch(/^\[5xx\] req_op000000001 write_failed product\.create Product: Error sqlstate=23503 constraint=fk_x$/);
+      expect(String(spy.mock.calls[0]?.[0])).toMatch(
+        /^\[5xx\] req_op000000001 write_failed product\.create Product: Error sqlstate=23503 constraint=fk_x$/,
+      );
     } finally {
       spy.mockRestore();
     }
@@ -2528,7 +2769,9 @@ describe("operate handlers — a write failure is reported, and the body still n
     const store = new RaisingStore();
     const { seen } = servingReporting(store);
     store.arm(new UniqueViolation("Product", "sku"));
-    expect((await invoke("product.create", { role: "retail_admin", body: productBody() })).status).toBe(409);
+    expect(
+      (await invoke("product.create", { role: "retail_admin", body: productBody() })).status,
+    ).toBe(409);
     expect(seen).toEqual([]);
   });
 
@@ -2568,7 +2811,10 @@ describe("operate handlers — two creates naming one new id: the loser is a 409
     const store = new RaisingStore();
     serving(store);
     store.arm(new RecordIdConflict("Product", "prod-new-1"));
-    const out = await invoke("product.create", { role: "retail_admin", body: { ...productBody(), id: "prod-new-1" } });
+    const out = await invoke("product.create", {
+      role: "retail_admin",
+      body: { ...productBody(), id: "prod-new-1" },
+    });
     expect(out.status).toBe(409);
     expect(bodyOf(out)["error"]).toBe("id_conflict");
     expect(bodyOf(out)["field"]).toBe("id");
@@ -2590,13 +2836,23 @@ describe("operate handlers — two creates naming one new id: the loser is a 409
     serving(a);
     a.arm(new RecordIdConflict("Supplier", "prod-new-1"));
     expect(
-      (await invoke("product.create", { role: "retail_admin", body: { ...productBody(), id: "prod-new-1" } })).status,
+      (
+        await invoke("product.create", {
+          role: "retail_admin",
+          body: { ...productBody(), id: "prod-new-1" },
+        })
+      ).status,
     ).toBe(500);
     const b = new RaisingStore();
     serving(b);
     b.arm(new RecordIdConflict("Product", "some-other-id"));
     expect(
-      (await invoke("product.create", { role: "retail_admin", body: { ...productBody(), id: "prod-new-1" } })).status,
+      (
+        await invoke("product.create", {
+          role: "retail_admin",
+          body: { ...productBody(), id: "prod-new-1" },
+        })
+      ).status,
     ).toBe(500);
   });
 });
@@ -2635,7 +2891,13 @@ describe("operate handlers — a page holding an unreadable row is refused by na
     // `withDatetimeWireType` as the string "Invalid Date", which it refuses as `stored`.
     class StoredDatetimeStore extends CapturingStore {
       override async listPage(): Promise<ListPage> {
-        throw new DatetimeWireError("Product", "created_at", "datetime", "not_an_instant", "stored");
+        throw new DatetimeWireError(
+          "Product",
+          "created_at",
+          "datetime",
+          "not_an_instant",
+          "stored",
+        );
       }
     }
     const { seen } = servingReporting(new StoredDatetimeStore());
@@ -2652,7 +2914,9 @@ describe("operate handlers — a page holding an unreadable row is refused by na
       }
     }
     servingReporting(new InboundStore());
-    await expect(invoke("product.list", { role: "retail_admin" })).rejects.toBeInstanceOf(DecimalWireError);
+    await expect(invoke("product.list", { role: "retail_admin" })).rejects.toBeInstanceOf(
+      DecimalWireError,
+    );
   });
 
   it("leaves a readable page alone, which is the control", async () => {
@@ -2681,7 +2945,12 @@ describe("operate handlers — maker-checker sees a line moved onto the approved
   } as const;
   type Who = keyof typeof ids;
 
-  function rig(): (who: Who, opId: string, params?: Record<string, string>, body?: Record<string, unknown>) => Promise<HandlerOutput> {
+  function rig(): (
+    who: Who,
+    opId: string,
+    params?: Record<string, string>,
+    body?: Record<string, unknown>,
+  ) => Promise<HandlerOutput> {
     const compiled = compileOperateServer(CORE, {
       store: new InMemoryEntityStore(),
       allocator: new InMemorySequenceAllocator(),
@@ -2728,14 +2997,30 @@ describe("operate handlers — maker-checker sees a line moved onto the approved
     return bodyOf(o)["id"] as string;
   }
 
-  async function setup(call: ReturnType<typeof rig>): Promise<{ x: string; y: string; line: string }> {
-    const vendor = await created(call("bob", "vendor.create", {}, { name: "Acme", vendor_code: "ACME" }));
+  async function setup(
+    call: ReturnType<typeof rig>,
+  ): Promise<{ x: string; y: string; line: string }> {
+    const vendor = await created(
+      call("bob", "vendor.create", {}, { name: "Acme", vendor_code: "ACME" }),
+    );
     const bill = (who: Who) =>
-      created(call(who, "bill.create", {}, { vendor_id: vendor, bill_date: "2026-06-01", due_date: "2026-07-01" }));
+      created(
+        call(
+          who,
+          "bill.create",
+          {},
+          { vendor_id: vendor, bill_date: "2026-06-01", due_date: "2026-07-01" },
+        ),
+      );
     const x = await bill("bob");
     const y = await bill("carol");
     const line = await created(
-      call("bob", "billLine.create", {}, { bill_id: x, description: "widgets", quantity: 1, unit_price: "900.00", amount: "900.00" }),
+      call(
+        "bob",
+        "billLine.create",
+        {},
+        { bill_id: x, description: "widgets", quantity: 1, unit_price: "900.00", amount: "900.00" },
+      ),
     );
     return { x, y, line };
   }

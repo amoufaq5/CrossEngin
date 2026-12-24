@@ -52,9 +52,7 @@ describe("planFailover", () => {
   });
 
   it("rejects a same-region failover", () => {
-    expect(() =>
-      makeExecutor().planFailover({ ...BASE_INPUT, toRegion: "us-east" }),
-    ).toThrow();
+    expect(() => makeExecutor().planFailover({ ...BASE_INPUT, toRegion: "us-east" })).toThrow();
   });
 });
 
@@ -91,10 +89,10 @@ describe("failover state machine", () => {
 
   it("reverts a succeeded failover", () => {
     const exec = makeExecutor();
-    let record = exec.completeFailover(
-      exec.startFailover(exec.planFailover(BASE_INPUT)),
-      { actualRpoSeconds: 10, actualRtoSeconds: 60 },
-    );
+    let record = exec.completeFailover(exec.startFailover(exec.planFailover(BASE_INPUT)), {
+      actualRpoSeconds: 10,
+      actualRtoSeconds: 60,
+    });
     record = exec.revertFailover(record, { revertedToFailoverId: "fov_00000099" });
     expect(record.status).toBe("reverted");
     expect(record.revertedToFailoverId).toBe("fov_00000099");
@@ -104,9 +102,9 @@ describe("failover state machine", () => {
   it("throws IllegalFailoverTransitionError on an illegal transition", () => {
     const exec = makeExecutor();
     const queued = exec.planFailover(BASE_INPUT);
-    expect(() => exec.completeFailover(queued, { actualRpoSeconds: 1, actualRtoSeconds: 1 })).toThrow(
-      IllegalFailoverTransitionError,
-    );
+    expect(() =>
+      exec.completeFailover(queued, { actualRpoSeconds: 1, actualRtoSeconds: 1 }),
+    ).toThrow(IllegalFailoverTransitionError);
     expect(() => exec.revertFailover(queued, { revertedToFailoverId: "fov_x" })).toThrow(
       IllegalFailoverTransitionError,
     );
@@ -114,10 +112,10 @@ describe("failover state machine", () => {
 
   it("cannot start a succeeded failover", () => {
     const exec = makeExecutor();
-    const done = exec.completeFailover(
-      exec.startFailover(exec.planFailover(BASE_INPUT)),
-      { actualRpoSeconds: 1, actualRtoSeconds: 1 },
-    );
+    const done = exec.completeFailover(exec.startFailover(exec.planFailover(BASE_INPUT)), {
+      actualRpoSeconds: 1,
+      actualRtoSeconds: 1,
+    });
     expect(() => exec.startFailover(done)).toThrow(IllegalFailoverTransitionError);
   });
 });
@@ -125,20 +123,20 @@ describe("failover state machine", () => {
 describe("failoverTierVerdict", () => {
   it("flags no breach when actuals are within the tier budget", () => {
     const exec = makeExecutor();
-    const record = exec.completeFailover(
-      exec.startFailover(exec.planFailover(BASE_INPUT)),
-      { actualRpoSeconds: 30, actualRtoSeconds: 300 },
-    );
+    const record = exec.completeFailover(exec.startFailover(exec.planFailover(BASE_INPUT)), {
+      actualRpoSeconds: 30,
+      actualRtoSeconds: 300,
+    });
     const verdict = exec.failoverTierVerdict(record, TIER1);
     expect(verdict).toEqual({ rpoBreached: false, rtoBreached: false, compliant: true });
   });
 
   it("flags an RPO breach when actual exceeds maxRpoSeconds", () => {
     const exec = makeExecutor();
-    const record = exec.completeFailover(
-      exec.startFailover(exec.planFailover(BASE_INPUT)),
-      { actualRpoSeconds: 120, actualRtoSeconds: 300 },
-    );
+    const record = exec.completeFailover(exec.startFailover(exec.planFailover(BASE_INPUT)), {
+      actualRpoSeconds: 120,
+      actualRtoSeconds: 300,
+    });
     const verdict = exec.failoverTierVerdict(record, TIER1);
     expect(verdict.rpoBreached).toBe(true);
     expect(verdict.compliant).toBe(false);
@@ -146,10 +144,10 @@ describe("failoverTierVerdict", () => {
 
   it("flags an RTO breach when actual exceeds maxRtoSeconds", () => {
     const exec = makeExecutor();
-    const record = exec.completeFailover(
-      exec.startFailover(exec.planFailover(BASE_INPUT)),
-      { actualRpoSeconds: 30, actualRtoSeconds: 5_000 },
-    );
+    const record = exec.completeFailover(exec.startFailover(exec.planFailover(BASE_INPUT)), {
+      actualRpoSeconds: 30,
+      actualRtoSeconds: 5_000,
+    });
     const verdict = exec.failoverTierVerdict(record, TIER1);
     expect(verdict.rtoBreached).toBe(true);
     expect(verdict.compliant).toBe(false);

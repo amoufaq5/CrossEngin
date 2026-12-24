@@ -1,7 +1,11 @@
 import type { HandlerInput, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import { describe, expect, it } from "vitest";
 
-import { buildBillingPortalHandler, type BillingCustomerResolver, type BillingPortalCreator } from "./billing-portal-handler.js";
+import {
+  buildBillingPortalHandler,
+  type BillingCustomerResolver,
+  type BillingPortalCreator,
+} from "./billing-portal-handler.js";
 
 const TENANT = "11111111-1111-1111-1111-111111111111";
 
@@ -24,7 +28,9 @@ const customers = (id: string | null): BillingCustomerResolver => ({
 });
 
 const portal = (url: string): BillingPortalCreator => ({
-  createBillingPortalSession: async ({ customerId, returnUrl }) => ({ url: `${url}?c=${customerId}&r=${returnUrl}` }),
+  createBillingPortalSession: async ({ customerId, returnUrl }) => ({
+    url: `${url}?c=${customerId}&r=${returnUrl}`,
+  }),
 });
 
 describe("buildBillingPortalHandler", () => {
@@ -36,7 +42,9 @@ describe("buildBillingPortalHandler", () => {
     });
     const out = await handler(inputFor(TENANT));
     expect(out.status).toBe(200);
-    expect(bodyOf(out).url).toBe("https://billing.stripe.com/s?c=cus_abc&r=https://app/admin/billing");
+    expect(bodyOf(out).url).toBe(
+      "https://billing.stripe.com/s?c=cus_abc&r=https://app/admin/billing",
+    );
   });
 
   it("returns 409 no_billing_customer when the tenant has no Stripe customer", async () => {

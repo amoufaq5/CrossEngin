@@ -1,4 +1,9 @@
-import { applyRate, PayrollRefusal, type CalculatedPayLine, type PayrollCalculationInput } from "../contract.js";
+import {
+  applyRate,
+  PayrollRefusal,
+  type CalculatedPayLine,
+  type PayrollCalculationInput,
+} from "../contract.js";
 import { epochDay, insurableEarnings, money, percent } from "./gulf-common.js";
 import type { SaFacts } from "./sa-facts.js";
 import { saAnnuityRates, type SaRuleSet } from "./sa-rules.js";
@@ -29,14 +34,21 @@ export function saGosiContributions(
   const cur = input.currency;
 
   for (const l of input.lines) {
-    if (l.kind === "earning" && l.code.startsWith("housing") && l.insurable !== facts.housingAllowanceInContributoryWage) {
+    if (
+      l.kind === "earning" &&
+      l.code.startsWith("housing") &&
+      l.insurable !== facts.housingAllowanceInContributoryWage
+    ) {
       throw new PayrollRefusal(
         "facts_invalid",
         `pay line ${l.code} is ${l.insurable ? "" : "not "}insurable but housingAllowanceInContributoryWage is ${String(facts.housingAllowanceInContributoryWage)}`,
       );
     }
   }
-  if (facts.housingAllowanceInContributoryWage && !input.lines.some((l) => l.kind === "earning" && l.code.startsWith("housing"))) {
+  if (
+    facts.housingAllowanceInContributoryWage &&
+    !input.lines.some((l) => l.kind === "earning" && l.code.startsWith("housing"))
+  ) {
     warnings.push(
       "No housing allowance line was entered although housing is declared part of the contributory wage; if housing is provided in kind, GOSI may expect a notional amount, which this module does not add.",
     );
@@ -58,7 +70,10 @@ export function saGosiContributions(
     }
     epochDay(registration, "gosiRegistrationDate");
     if (registration > input.period.periodEnd) {
-      throw new PayrollRefusal("facts_invalid", "gosiRegistrationDate is after the end of the pay period");
+      throw new PayrollRefusal(
+        "facts_invalid",
+        "gosiRegistrationDate is after the end of the pay period",
+      );
     }
   } else if (registration !== null) {
     epochDay(registration, "gosiRegistrationDate");
@@ -80,7 +95,9 @@ export function saGosiContributions(
   if (wage < floor) {
     wage = floor;
     bound = ` raised to the floor of ${money(cur, floor)}`;
-    warnings.push(`The insurable wage ${money(cur, entered)} is below GOSI's floor; contributions are computed on ${money(cur, floor)}.`);
+    warnings.push(
+      `The insurable wage ${money(cur, entered)} is below GOSI's floor; contributions are computed on ${money(cur, floor)}.`,
+    );
   } else if (wage > rules.wageCeilingMinor) {
     wage = rules.wageCeilingMinor;
     bound = ` cut at the ceiling of ${money(cur, rules.wageCeilingMinor)}`;
@@ -123,10 +140,36 @@ export function saGosiContributions(
       annuity.scheme === "legacy"
         ? " (first registered before 3 July 2024)"
         : " (first registered on or after 3 July 2024, Social Insurance Law step)";
-    line("gosi_annuities_employee", "GOSI annuities (employee)", "deduction", annuity.employee, "pension_employee", scheme);
-    line("gosi_saned_employee", "SANED unemployment insurance (employee)", "deduction", rules.sanedEmployee, "social_insurance_employee");
-    line("gosi_annuities_employer", "GOSI annuities (employer)", "employer_contribution", annuity.employer, "pension_employer", scheme);
-    line("gosi_saned_employer", "SANED unemployment insurance (employer)", "employer_contribution", rules.sanedEmployer, "social_insurance_employer");
+    line(
+      "gosi_annuities_employee",
+      "GOSI annuities (employee)",
+      "deduction",
+      annuity.employee,
+      "pension_employee",
+      scheme,
+    );
+    line(
+      "gosi_saned_employee",
+      "SANED unemployment insurance (employee)",
+      "deduction",
+      rules.sanedEmployee,
+      "social_insurance_employee",
+    );
+    line(
+      "gosi_annuities_employer",
+      "GOSI annuities (employer)",
+      "employer_contribution",
+      annuity.employer,
+      "pension_employer",
+      scheme,
+    );
+    line(
+      "gosi_saned_employer",
+      "SANED unemployment insurance (employer)",
+      "employer_contribution",
+      rules.sanedEmployer,
+      "social_insurance_employer",
+    );
   }
   line(
     "gosi_occupational_hazards_employer",

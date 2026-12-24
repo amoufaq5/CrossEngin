@@ -24,7 +24,15 @@ const core: ModuleBillingLine = {
   currentPeriodEnd: "2027-01-01T00:00:00.000Z",
 };
 
-const ai = { byok: false, allowanceUsd: 10, usedUsd: 12.5, overageBilledUsd: 3, ceilingUsd: 210, billsOverage: true, markup: 0.2 };
+const ai = {
+  byok: false,
+  allowanceUsd: 10,
+  usedUsd: 12.5,
+  overageBilledUsd: 3,
+  ceilingUsd: 210,
+  billsOverage: true,
+  markup: 0.2,
+};
 
 describe("module billing sentences", () => {
   it("names a band by its cap", () => {
@@ -43,16 +51,24 @@ describe("module billing sentences", () => {
   it("says a trial over its cap moves at conversion, and a paid line moves now", () => {
     expect(overBandSentence(core, "trialing")).toContain("when the trial converts");
     expect(overBandSentence(core, "active")).toContain("moves up at once");
-    expect(overBandSentence({ ...core, band: "u200", maxUsers: 200 }, "active")).toContain("quoted plan");
+    expect(overBandSentence({ ...core, band: "u200", maxUsers: 200 }, "active")).toContain(
+      "quoted plan",
+    );
     expect(overBandSentence({ ...core, overBand: false }, "active")).toBeNull();
   });
 
   it("says the read-only grace and its end, and nothing when access is full", () => {
     expect(accessSentence({ access: "full", status: "active", graceEndsAt: null })).toBeNull();
-    expect(accessSentence({ access: "read_only", status: "past_due", graceEndsAt: "2027-01-15T00:00:00.000Z" })).toContain(
-      "read-only until 2027-01-15",
+    expect(
+      accessSentence({
+        access: "read_only",
+        status: "past_due",
+        graceEndsAt: "2027-01-15T00:00:00.000Z",
+      }),
+    ).toContain("read-only until 2027-01-15");
+    expect(accessSentence({ access: "blocked", status: "canceled", graceEndsAt: null })).toContain(
+      "read-only period has ended",
     );
-    expect(accessSentence({ access: "blocked", status: "canceled", graceEndsAt: null })).toContain("read-only period has ended");
   });
 
   it("describes AI use against the allowance, the trial cap and the BYOK case", () => {
@@ -65,9 +81,16 @@ describe("module billing sentences", () => {
 
   it("reports a trial that has not started, and nothing once it has", () => {
     expect(trialStartSentence(null)).toBeNull();
-    expect(trialStartSentence({ status: "started", attempts: 1, lastError: null, nextAttemptAt: null })).toBeNull();
     expect(
-      trialStartSentence({ status: "pending", attempts: 2, lastError: "unreachable", nextAttemptAt: "2026-12-16T10:00:00.000Z" }),
+      trialStartSentence({ status: "started", attempts: 1, lastError: null, nextAttemptAt: null }),
+    ).toBeNull();
+    expect(
+      trialStartSentence({
+        status: "pending",
+        attempts: 2,
+        lastError: "unreachable",
+        nextAttemptAt: "2026-12-16T10:00:00.000Z",
+      }),
     ).toContain("(2 attempts)");
   });
 
@@ -78,7 +101,11 @@ describe("module billing sentences", () => {
 });
 
 describe("industryPackLineSentence (ADR-0527)", () => {
-  const pack: ModuleBillingLine = { ...core, module: "erp_industry_pack", name: "Industry pack add-on" };
+  const pack: ModuleBillingLine = {
+    ...core,
+    module: "erp_industry_pack",
+    name: "Industry pack add-on",
+  };
 
   it("names the pack the line switches on, and says it moves band with ERP Core", () => {
     const s = industryPackLineSentence({ ...pack, pack: "erp-retail" });

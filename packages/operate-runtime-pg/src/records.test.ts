@@ -37,11 +37,17 @@ describe("records — merge", () => {
   });
 
   it("removes a field the patch writes null, as the column store's NULL column reads (ADR-0414 Q4)", () => {
-    expect(mergeRecord({ id: "p1", name: "A", n: 1 }, { name: null }, "p1")).toEqual({ id: "p1", n: 1 });
+    expect(mergeRecord({ id: "p1", name: "A", n: 1 }, { name: null }, "p1")).toEqual({
+      id: "p1",
+      n: 1,
+    });
   });
 
   it("keeps a null inside a json value", () => {
-    expect(mergeRecord({ id: "p1" }, { doc: { a: null } }, "p1")).toEqual({ id: "p1", doc: { a: null } });
+    expect(mergeRecord({ id: "p1" }, { doc: { a: null } }, "p1")).toEqual({
+      id: "p1",
+      doc: { a: null },
+    });
   });
 });
 

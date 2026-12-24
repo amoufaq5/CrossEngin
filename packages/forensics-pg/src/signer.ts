@@ -20,9 +20,7 @@ export function keyStoreChainSigner(
   tenantId: string | null,
 ): ChainSigner {
   if (record.handle.algorithm !== "ed25519") {
-    throw new Error(
-      `chain signing requires an ed25519 key, got ${record.handle.algorithm}`,
-    );
+    throw new Error(`chain signing requires an ed25519 key, got ${record.handle.algorithm}`);
   }
   if (record.handle.purpose !== "evidence_sealing") {
     throw new Error(

@@ -1,7 +1,4 @@
-import {
-  type Slo,
-  type SloAvailabilityTarget,
-} from "@crossengin/observability";
+import { type Slo, type SloAvailabilityTarget } from "@crossengin/observability";
 import type { AlertPolicy } from "@crossengin/observability";
 import {
   autoDeclaredForKey,
@@ -146,11 +143,7 @@ export type EnforcementDecision =
     };
 
 function availabilityTarget(slo: Slo): SloAvailabilityTarget | null {
-  return (
-    slo.targets.find(
-      (t): t is SloAvailabilityTarget => t.kind === "availability",
-    ) ?? null
-  );
+  return slo.targets.find((t): t is SloAvailabilityTarget => t.kind === "availability") ?? null;
 }
 
 export class SloEnforcementEngine {

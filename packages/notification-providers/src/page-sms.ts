@@ -1,9 +1,5 @@
 import { truncateErrorMessage } from "./email-ses.js";
-import {
-  classifyPageFailure,
-  type PageContent,
-  type PageSendResult,
-} from "./page-pagerduty.js";
+import { classifyPageFailure, type PageContent, type PageSendResult } from "./page-pagerduty.js";
 import { retryAfterFromResponse, type PageFetchLike } from "./retry-after.js";
 import {
   basicAuthHeader,
@@ -102,26 +98,19 @@ export class SmsPageSender {
       throw new Error("SmsPageSender: accountSid is required");
     }
     const hasApiKeySid = opts.apiKeySid !== undefined && opts.apiKeySid.length > 0;
-    const hasApiKeySecret =
-      opts.apiKeySecret !== undefined && opts.apiKeySecret.length > 0;
+    const hasApiKeySecret = opts.apiKeySecret !== undefined && opts.apiKeySecret.length > 0;
     if (hasApiKeySid !== hasApiKeySecret) {
-      throw new Error(
-        "SmsPageSender: apiKeySid and apiKeySecret must be supplied together",
-      );
+      throw new Error("SmsPageSender: apiKeySid and apiKeySecret must be supplied together");
     }
     const hasAuthToken = opts.authToken !== undefined && opts.authToken.length > 0;
     if (!hasApiKeySid && !hasAuthToken) {
-      throw new Error(
-        "SmsPageSender: supply either apiKeySid + apiKeySecret or authToken",
-      );
+      throw new Error("SmsPageSender: supply either apiKeySid + apiKeySecret or authToken");
     }
     const hasFrom = opts.fromNumber !== undefined && opts.fromNumber.length > 0;
     const hasService =
       opts.messagingServiceSid !== undefined && opts.messagingServiceSid.length > 0;
     if (hasFrom === hasService) {
-      throw new Error(
-        "SmsPageSender: supply exactly one of fromNumber or messagingServiceSid",
-      );
+      throw new Error("SmsPageSender: supply exactly one of fromNumber or messagingServiceSid");
     }
     if (hasFrom && !E164_PAGE_PATTERN.test(opts.fromNumber as string)) {
       throw new Error("SmsPageSender: fromNumber must be in E.164 form, e.g. +15550000000");
@@ -129,9 +118,7 @@ export class SmsPageSender {
 
     this.accountSid = opts.accountSid;
     this.authUser = hasApiKeySid ? (opts.apiKeySid as string) : opts.accountSid;
-    this.authPass = hasApiKeySid
-      ? (opts.apiKeySecret as string)
-      : (opts.authToken as string);
+    this.authPass = hasApiKeySid ? (opts.apiKeySecret as string) : (opts.authToken as string);
     this.fromNumber = hasFrom ? (opts.fromNumber as string) : null;
     this.messagingServiceSid = hasService ? (opts.messagingServiceSid as string) : null;
     this.opts = opts;

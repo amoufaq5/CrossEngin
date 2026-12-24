@@ -93,7 +93,10 @@ describe("surveyNotificationChannels", () => {
   // because every dispatch was in_app. Email and text copies are produced now; the idle-sender
   // warning is still true of a channel nothing produces, which voice is.
   it("says email and sms deliver copies once SES and Twilio are configured, and still warns about an idle voice sender", () => {
-    const input = { ...SHIPPED, registeredChannels: ["in_app", "email", "sms", "voice_call"] } as const;
+    const input = {
+      ...SHIPPED,
+      registeredChannels: ["in_app", "email", "sms", "voice_call"],
+    } as const;
     const v = verdicts(input);
     expect(v.email).toBe("delivers");
     expect(v.sms).toBe("delivers");
@@ -101,21 +104,33 @@ describe("surveyNotificationChannels", () => {
     expect(v.voice_call).toBe("registered_without_producer");
     expect(levels(input)).toEqual(["info", "warn", "info"]);
     const out = text(input);
-    expect(out).toContain("[notify] email, sms: each in-app notice the platform raises is copied here");
+    expect(out).toContain(
+      "[notify] email, sms: each in-app notice the platform raises is copied here",
+    );
     expect(out).toContain("linking to the console page it is about");
     expect(out).toContain("voice_call: a sender is registered and no message will ever be sent");
-    expect(out).toContain("every dispatch this binary writes is on email, sms, push_mobile, in_app");
+    expect(out).toContain(
+      "every dispatch this binary writes is on email, sms, push_mobile, in_app",
+    );
     expect(out).toContain("reads a phone confirmation code out to a person who asks for a call");
   });
 
   it("names a missing --console-url when copies are delivered without links", () => {
-    const input = { ...SHIPPED, registeredChannels: ["in_app", "email"], consoleLinks: false } as const;
+    const input = {
+      ...SHIPPED,
+      registeredChannels: ["in_app", "email"],
+      consoleLinks: false,
+    } as const;
     expect(text(input)).toContain("with no link, because --console-url is not set");
     expect(text({ ...input, consoleLinks: true })).not.toContain("--console-url");
   });
 
   it("writes no copy with no drain, rather than calling it a backlog", () => {
-    const input = { ...SHIPPED, registeredChannels: ["in_app", "email"], drainMounted: false } as const;
+    const input = {
+      ...SHIPPED,
+      registeredChannels: ["in_app", "email"],
+      drainMounted: false,
+    } as const;
     const v = verdicts(input);
     expect(v.email).toBe("copies_withheld");
     expect(v.in_app).toBe("no_drain");
@@ -123,7 +138,11 @@ describe("surveyNotificationChannels", () => {
 
   it("copies to sms only the kinds that ask for it, and to email every kind", () => {
     const smsOnly = new Set<DispatchProducer>(["team_chat_mention"]);
-    const input = { ...SHIPPED, registeredChannels: ["in_app", "email", "sms"], mountedProducers: smsOnly } as const;
+    const input = {
+      ...SHIPPED,
+      registeredChannels: ["in_app", "email", "sms"],
+      mountedProducers: smsOnly,
+    } as const;
     const v = verdicts(input);
     expect(v.email).toBe("delivers");
     expect(v.sms).toBe("producer_unmounted");
@@ -226,7 +245,9 @@ describe("the address source map (H-31)", () => {
     // A push address exists for a person with a subscribed browser (ADR-0579), so `r` carries one.
     const withPush = { ...r, pushSubscribed: true };
     for (const channel of NOTIFICATION_CHANNELS) {
-      expect(addressFor(channel, withPush) === null, channel).toBe(CHANNEL_ADDRESS_SOURCE[channel] === null);
+      expect(addressFor(channel, withPush) === null, channel).toBe(
+        CHANNEL_ADDRESS_SOURCE[channel] === null,
+      );
     }
     expect(addressFor("push_mobile", r)).toBeNull();
   });
@@ -234,7 +255,9 @@ describe("the address source map (H-31)", () => {
   it("says a delivering push channel carries only the fixed line, and warns of no unaddressable channel", () => {
     const withPush = { ...SHIPPED, registeredChannels: ["in_app", "push_mobile"] } as const;
     expect(verdicts(withPush).push_mobile).toBe("delivers");
-    expect(text(withPush)).toContain("[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed");
+    expect(text(withPush)).toContain(
+      "[notify] push_mobile: each in-app notice of a kind that waits on its recipient is pushed",
+    );
     expect(text(withPush)).toContain("never the notice's own text");
     expect(text({ ...withPush, consoleLinks: false })).not.toContain("--console-url");
     expect(text(withPush)).not.toContain("recipient_unaddressable");

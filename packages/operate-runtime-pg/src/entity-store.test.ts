@@ -1,5 +1,9 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { ListSurfaceUnserveable, type EntityRecord, type ListValueType } from "@crossengin/operate-runtime";
+import {
+  ListSurfaceUnserveable,
+  type EntityRecord,
+  type ListValueType,
+} from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import { PostgresEntityStore } from "./entity-store.js";
@@ -56,12 +60,16 @@ function fakePg(): { conn: PgConnection; calls: string[] } {
       return { rows: [], rowCount: 1 };
     }
     if (sql.includes("UPDATE")) {
-      const row = backing.find((r) => r.tenant_id === p[0] && r.entity === p[1] && r.record_id === p[2]);
+      const row = backing.find(
+        (r) => r.tenant_id === p[0] && r.entity === p[1] && r.record_id === p[2],
+      );
       if (row !== undefined) row.document = JSON.parse(String(p[3])) as EntityRecord;
       return { rows: [], rowCount: row === undefined ? 0 : 1 };
     }
     if (sql.includes("DELETE")) {
-      const idx = backing.findIndex((r) => r.tenant_id === p[0] && r.entity === p[1] && r.record_id === p[2]);
+      const idx = backing.findIndex(
+        (r) => r.tenant_id === p[0] && r.entity === p[1] && r.record_id === p[2],
+      );
       if (idx >= 0) {
         backing.splice(idx, 1);
         return { rows: [], rowCount: 1 };
@@ -81,7 +89,8 @@ function fakePg(): { conn: PgConnection; calls: string[] } {
         tenantCtx = before; // is_local => true: context resets at tx end
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };
@@ -104,7 +113,9 @@ describe("PostgresEntityStore — CRUD round-trips", () => {
     const created = await store.create(TENANT, "Product", { sku: "S2" });
     expect(typeof created["id"]).toBe("string");
     expect(created["id"]).toMatch(/^rec_/);
-    expect(await store.get(TENANT, "Product", created["id"] as string)).toMatchObject({ sku: "S2" });
+    expect(await store.get(TENANT, "Product", created["id"] as string)).toMatchObject({
+      sku: "S2",
+    });
   });
 
   it("get returns null for a missing record", async () => {
@@ -141,18 +152,33 @@ describe("PostgresEntityStore — CRUD round-trips", () => {
     const { conn, calls } = fakePg();
     const store = new PostgresEntityStore(conn);
     await store.create(TENANT, "Product", { ...PRODUCT, state: "draft" });
-    const sent = await store.updateIf(TENANT, "Product", "prod-1", { state: "sent" }, { state: "draft" });
-    expect(sent).toMatchObject({ kind: "updated", record: { id: "prod-1", state: "sent", sku: "SKU-1" } });
+    const sent = await store.updateIf(
+      TENANT,
+      "Product",
+      "prod-1",
+      { state: "sent" },
+      { state: "draft" },
+    );
+    expect(sent).toMatchObject({
+      kind: "updated",
+      record: { id: "prod-1", state: "sent", sku: "SKU-1" },
+    });
     // The comparison is made against the row this statement holds, not one read earlier.
-    expect(calls.some((sql) => sql.includes("SELECT document") && sql.includes("FOR UPDATE"))).toBe(true);
+    expect(calls.some((sql) => sql.includes("SELECT document") && sql.includes("FOR UPDATE"))).toBe(
+      true,
+    );
     const updatesBefore = calls.filter((sql) => sql.startsWith("UPDATE")).length;
-    expect(await store.updateIf(TENANT, "Product", "prod-1", { state: "void" }, { state: "draft" })).toEqual({
+    expect(
+      await store.updateIf(TENANT, "Product", "prod-1", { state: "void" }, { state: "draft" }),
+    ).toEqual({
       kind: "precondition_failed",
     });
     // A refused precondition issues no UPDATE at all.
     expect(calls.filter((sql) => sql.startsWith("UPDATE")).length).toBe(updatesBefore);
     expect((await store.get(TENANT, "Product", "prod-1"))?.["state"]).toBe("sent");
-    expect(await store.updateIf(TENANT, "Product", "nope", { state: "x" }, {})).toEqual({ kind: "not_found" });
+    expect(await store.updateIf(TENANT, "Product", "nope", { state: "x" }, {})).toEqual({
+      kind: "not_found",
+    });
   });
 
   it("updateIf inside a transaction shares it and stays tenant-bound", async () => {
@@ -173,10 +199,16 @@ describe("PostgresEntityStore — CRUD round-trips", () => {
     const store = new PostgresEntityStore(conn);
     await store.create(TENANT, "Product", { ...PRODUCT, state: "draft" });
     const deletesBefore = calls.filter((sql) => sql.startsWith("DELETE")).length;
-    expect(await store.removeIf(TENANT, "Product", "prod-1", { state: "sent" })).toEqual({ kind: "precondition_failed" });
+    expect(await store.removeIf(TENANT, "Product", "prod-1", { state: "sent" })).toEqual({
+      kind: "precondition_failed",
+    });
     expect(calls.filter((sql) => sql.startsWith("DELETE")).length).toBe(deletesBefore);
-    expect(calls.some((sql) => sql.includes("SELECT document") && sql.includes("FOR UPDATE"))).toBe(true);
-    expect(await store.removeIf(TENANT, "Product", "prod-1", { state: "draft" })).toEqual({ kind: "removed" });
+    expect(calls.some((sql) => sql.includes("SELECT document") && sql.includes("FOR UPDATE"))).toBe(
+      true,
+    );
+    expect(await store.removeIf(TENANT, "Product", "prod-1", { state: "draft" })).toEqual({
+      kind: "removed",
+    });
     expect(await store.get(TENANT, "Product", "prod-1")).toBeNull();
     expect(await store.removeIf(TENANT, "Product", "prod-1", {})).toEqual({ kind: "not_found" });
   });
@@ -188,13 +220,25 @@ describe("PostgresEntityStore — CRUD round-trips", () => {
     calls.length = 0;
     await store.get(TENANT, "Product", "prod-1");
     expect(calls.some((sql) => /FOR (SHARE|NO KEY UPDATE|UPDATE)/.test(sql))).toBe(false);
-    const shared = await store.withTransaction(TENANT, (tx) => tx.getLocked(TENANT, "Product", "prod-1", "share"));
+    const shared = await store.withTransaction(TENANT, (tx) =>
+      tx.getLocked(TENANT, "Product", "prod-1", "share"),
+    );
     expect(shared).toMatchObject({ id: "prod-1" });
-    expect(calls.some((sql) => sql.includes("SELECT document") && sql.trimEnd().endsWith("FOR SHARE"))).toBe(true);
-    await store.withTransaction(TENANT, (tx) => tx.getLocked(TENANT, "Product", "prod-1", "exclusive"));
-    expect(calls.some((sql) => sql.includes("SELECT document") && sql.trimEnd().endsWith("FOR NO KEY UPDATE"))).toBe(true);
+    expect(
+      calls.some((sql) => sql.includes("SELECT document") && sql.trimEnd().endsWith("FOR SHARE")),
+    ).toBe(true);
+    await store.withTransaction(TENANT, (tx) =>
+      tx.getLocked(TENANT, "Product", "prod-1", "exclusive"),
+    );
+    expect(
+      calls.some(
+        (sql) => sql.includes("SELECT document") && sql.trimEnd().endsWith("FOR NO KEY UPDATE"),
+      ),
+    ).toBe(true);
     await expect(
-      store.withTransaction(TENANT, (tx) => tx.getLocked(OTHER_TENANT, "Product", "prod-1", "share")),
+      store.withTransaction(TENANT, (tx) =>
+        tx.getLocked(OTHER_TENANT, "Product", "prod-1", "share"),
+      ),
     ).rejects.toThrow(/cross-tenant/);
   });
 
@@ -279,8 +323,10 @@ function capturePg(rows: EntityRecord[]): {
   }) as PgConnection["query"];
   const conn: PgConnection = {
     query,
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, last, calls };
@@ -305,7 +351,11 @@ function fakeLinksPg(): { conn: PgConnection; calls: string[] } {
   let tenantCtx: string | null = null;
 
   const same = (r: LinkRow, p: readonly unknown[]): boolean =>
-    r.tenant_id === p[0] && r.left_entity === p[1] && r.right_entity === p[2] && r.left_id === p[3] && r.right_id === p[4];
+    r.tenant_id === p[0] &&
+    r.left_entity === p[1] &&
+    r.right_entity === p[2] &&
+    r.left_id === p[3] &&
+    r.right_id === p[4];
 
   const run = async (sql: string, params?: readonly unknown[]) => {
     calls.push(sql);
@@ -364,8 +414,13 @@ function fakeLinksPg(): { conn: PgConnection; calls: string[] } {
         const want = p[idx++];
         matched = matched.filter((r) => r.right_id === want);
       }
-      matched.sort((a, b) => a.left_id.localeCompare(b.left_id) || a.right_id.localeCompare(b.right_id));
-      return { rows: matched.map((r) => ({ left_id: r.left_id, right_id: r.right_id })), rowCount: matched.length };
+      matched.sort(
+        (a, b) => a.left_id.localeCompare(b.left_id) || a.right_id.localeCompare(b.right_id),
+      );
+      return {
+        rows: matched.map((r) => ({ left_id: r.left_id, right_id: r.right_id })),
+        rowCount: matched.length,
+      };
     }
     return { rows: [], rowCount: 0 };
   };
@@ -380,7 +435,8 @@ function fakeLinksPg(): { conn: PgConnection; calls: string[] } {
         tenantCtx = before;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, calls };
@@ -478,7 +534,12 @@ describe("PostgresEntityStore.listPage — pushdown", () => {
   it("returns nextCursor=null when the page is not full", async () => {
     const { conn } = capturePg([{ id: "a" }]);
     const store = new PostgresEntityStore(conn);
-    const page = await store.listPage(TENANT, "Product", { limit: 5, cursor: null, sort: [], filters: [] });
+    const page = await store.listPage(TENANT, "Product", {
+      limit: 5,
+      cursor: null,
+      sort: [],
+      filters: [],
+    });
     expect(page.records).toHaveLength(1);
     expect(page.nextCursor).toBeNull();
   });
@@ -558,7 +619,9 @@ describe("PostgresEntityStore.listPage — declared numeric fields", () => {
       valueTypes: numeric,
     });
     expect(last.sql).toContain("ORDER BY (CASE WHEN length(document ->> 'price')");
-    expect(last.sql).toContain("THEN (document ->> 'price')::numeric ELSE NULL END) ASC NULLS LAST");
+    expect(last.sql).toContain(
+      "THEN (document ->> 'price')::numeric ELSE NULL END) ASC NULLS LAST",
+    );
     // the cast is guarded, not bare: one row holding 'n/a' must not fail every page of the entity
     expect(last.sql).not.toContain("ORDER BY (document ->> 'price')::numeric");
   });
@@ -660,12 +723,21 @@ function fakePrunePg(seed: {
     }
     if (sql.includes("SELECT left_id") && sql.includes("operate_entity_links")) {
       const matched = links.filter(
-        (r) => tenantCtx !== null && r.tenant_id === tenantCtx && r.left_entity === p[1] && r.right_entity === p[2],
+        (r) =>
+          tenantCtx !== null &&
+          r.tenant_id === tenantCtx &&
+          r.left_entity === p[1] &&
+          r.right_entity === p[2],
       );
-      return { rows: matched.map((r) => ({ left_id: r.left_id, right_id: r.right_id })), rowCount: matched.length };
+      return {
+        rows: matched.map((r) => ({ left_id: r.left_id, right_id: r.right_id })),
+        rowCount: matched.length,
+      };
     }
     if (sql.includes("SELECT record_id")) {
-      const matched = records.filter((r) => tenantCtx !== null && r.tenant_id === tenantCtx && r.entity === p[1]);
+      const matched = records.filter(
+        (r) => tenantCtx !== null && r.tenant_id === tenantCtx && r.entity === p[1],
+      );
       return { rows: matched.map((r) => ({ record_id: r.record_id })), rowCount: matched.length };
     }
     if (sql.includes("DELETE") && sql.includes("operate_entity_links")) {
@@ -696,16 +768,26 @@ function fakePrunePg(seed: {
         tenantCtx = before;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, remainingLinks: () => links };
 }
 
 function link(leftId: string, rightId: string): LinkRow {
-  return { tenant_id: TENANT, left_entity: "Product", right_entity: "Tag", left_id: leftId, right_id: rightId };
+  return {
+    tenant_id: TENANT,
+    left_entity: "Product",
+    right_entity: "Tag",
+    left_id: leftId,
+    right_id: rightId,
+  };
 }
-function rec(entity: string, record_id: string): { tenant_id: string; entity: string; record_id: string } {
+function rec(
+  entity: string,
+  record_id: string,
+): { tenant_id: string; entity: string; record_id: string } {
   return { tenant_id: TENANT, entity, record_id };
 }
 
@@ -719,7 +801,11 @@ describe("PostgresEntityStore.pruneDanglingLinks", () => {
     const result = await store.pruneDanglingLinks(TENANT, "Product", "Tag");
     // pX (missing Product) and tX (missing Tag) dangle; p1/t1 and p1/t2 survive.
     expect(result).toEqual({ pruned: 2, kept: 2 });
-    expect(remainingLinks().map((l) => `${l.left_id}/${l.right_id}`).sort()).toEqual(["p1/t1", "p1/t2"]);
+    expect(
+      remainingLinks()
+        .map((l) => `${l.left_id}/${l.right_id}`)
+        .sort(),
+    ).toEqual(["p1/t1", "p1/t2"]);
   });
 
   it("dry-run reports the would-be prune count without deleting", async () => {
@@ -740,7 +826,10 @@ describe("PostgresEntityStore.pruneDanglingLinks", () => {
       records: [rec("Product", "p1"), rec("Product", "p2"), rec("Tag", "t1"), rec("Tag", "t2")],
     });
     const store = new PostgresEntityStore(conn);
-    expect(await store.pruneDanglingLinks(TENANT, "Product", "Tag")).toEqual({ pruned: 0, kept: 2 });
+    expect(await store.pruneDanglingLinks(TENANT, "Product", "Tag")).toEqual({
+      pruned: 0,
+      kept: 2,
+    });
     expect(remainingLinks()).toHaveLength(2);
   });
 

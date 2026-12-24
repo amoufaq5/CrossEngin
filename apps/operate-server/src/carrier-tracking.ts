@@ -17,7 +17,13 @@ export function isCarrierName(value: string): value is CarrierName {
 }
 
 /** `Shipment.tracking_status`'s vocabulary, which a carrier's own status is mapped onto. */
-export const TRACKING_STATUSES = ["awaiting_pickup", "in_transit", "delivered", "exception", "not_reported"] as const;
+export const TRACKING_STATUSES = [
+  "awaiting_pickup",
+  "in_transit",
+  "delivered",
+  "exception",
+  "not_reported",
+] as const;
 export type TrackingStatus = (typeof TRACKING_STATUSES)[number];
 
 export type TrackingAnswer =
@@ -37,7 +43,10 @@ export interface CarrierTrackingClient {
   track(trackingNumber: string): Promise<TrackingAnswer>;
 }
 
-export type CarrierFetch = (url: string, init: { method: string; headers: Record<string, string> }) => Promise<{
+export type CarrierFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string> },
+) => Promise<{
   readonly ok: boolean;
   readonly status: number;
   text(): Promise<string>;
@@ -65,10 +74,17 @@ export function isAcceptableCarrierBaseUrl(raw: string): boolean {
     return false;
   }
   if (u.protocol === "https:") return true;
-  return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]");
+  return (
+    u.protocol === "http:" &&
+    (u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "[::1]")
+  );
 }
 
-export function buildDhlTrackingClient(opts: { readonly apiKey: string; readonly fetch: CarrierFetch; readonly baseUrl?: string | null }): CarrierTrackingClient {
+export function buildDhlTrackingClient(opts: {
+  readonly apiKey: string;
+  readonly fetch: CarrierFetch;
+  readonly baseUrl?: string | null;
+}): CarrierTrackingClient {
   const base = (opts.baseUrl ?? DHL_DEFAULT_BASE).replace(/\/+$/, "");
   return {
     carrier: "dhl",
@@ -77,16 +93,33 @@ export function buildDhlTrackingClient(opts: { readonly apiKey: string; readonly
       const url = `${base}/track/shipments?${new URLSearchParams({ trackingNumber }).toString()}`;
       let res: Awaited<ReturnType<CarrierFetch>>;
       try {
-        res = await opts.fetch(url, { method: "GET", headers: { "DHL-API-Key": opts.apiKey, accept: "application/json" } });
+        res = await opts.fetch(url, {
+          method: "GET",
+          headers: { "DHL-API-Key": opts.apiKey, accept: "application/json" },
+        });
       } catch {
         return { kind: "unavailable", retryable: true, detail: "DHL could not be reached" };
       }
       if (res.status === 404) return { kind: "not_found" };
       if (res.status === 401 || res.status === 403) {
-        return { kind: "unavailable", retryable: false, detail: `DHL refused the API key (${res.status.toString()})` };
+        return {
+          kind: "unavailable",
+          retryable: false,
+          detail: `DHL refused the API key (${res.status.toString()})`,
+        };
       }
-      if (res.status === 429 || res.status >= 500) return { kind: "unavailable", retryable: true, detail: `DHL answered ${res.status.toString()}` };
-      if (!res.ok) return { kind: "unavailable", retryable: false, detail: `DHL answered ${res.status.toString()}` };
+      if (res.status === 429 || res.status >= 500)
+        return {
+          kind: "unavailable",
+          retryable: true,
+          detail: `DHL answered ${res.status.toString()}`,
+        };
+      if (!res.ok)
+        return {
+          kind: "unavailable",
+          retryable: false,
+          detail: `DHL answered ${res.status.toString()}`,
+        };
       let body: unknown;
       try {
         body = JSON.parse(await res.text());
@@ -101,10 +134,18 @@ export function buildDhlTrackingClient(opts: { readonly apiKey: string; readonly
 /** The first shipment's status in DHL's answer. Exported for the stand-in's tests. */
 export function dhlAnswer(body: unknown): TrackingAnswer {
   const shipments = (body as { shipments?: unknown } | null)?.shipments;
-  if (!Array.isArray(shipments)) return { kind: "unavailable", retryable: false, detail: "DHL's answer carried no shipments" };
-  const first = shipments[0] as { status?: { statusCode?: unknown; timestamp?: unknown } } | undefined;
+  if (!Array.isArray(shipments))
+    return { kind: "unavailable", retryable: false, detail: "DHL's answer carried no shipments" };
+  const first = shipments[0] as
+    | { status?: { statusCode?: unknown; timestamp?: unknown } }
+    | undefined;
   if (first === undefined) return { kind: "not_found" };
   const code = typeof first.status?.statusCode === "string" ? first.status.statusCode : "";
-  const ts = typeof first.status?.timestamp === "string" ? Date.parse(first.status.timestamp) : Number.NaN;
-  return { kind: "found", status: DHL_STATUS[code] ?? "not_reported", statusAt: Number.isFinite(ts) ? new Date(ts).toISOString() : null };
+  const ts =
+    typeof first.status?.timestamp === "string" ? Date.parse(first.status.timestamp) : Number.NaN;
+  return {
+    kind: "found",
+    status: DHL_STATUS[code] ?? "not_reported",
+    statusAt: Number.isFinite(ts) ? new Date(ts).toISOString() : null,
+  };
 }

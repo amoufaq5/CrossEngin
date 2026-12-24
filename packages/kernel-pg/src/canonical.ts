@@ -320,12 +320,8 @@ export function declaredConstraintTarget(
   return `${fk.references.schema ?? table.schema}.${fk.references.table}`;
 }
 
-export function declaredCheckConstraints(
-  table: TableDefinition,
-): readonly TableCheckConstraint[] {
-  return (table.constraints ?? []).filter(
-    (c): c is TableCheckConstraint => c.kind === "check",
-  );
+export function declaredCheckConstraints(table: TableDefinition): readonly TableCheckConstraint[] {
+  return (table.constraints ?? []).filter((c): c is TableCheckConstraint => c.kind === "check");
 }
 
 export function declaredForeignKeyConstraints(
@@ -346,9 +342,7 @@ export function declaredUniqueConstraints(
 ): readonly { readonly name: string; readonly columns: readonly string[] }[] {
   return [
     ...(table.uniqueConstraints ?? []),
-    ...(table.constraints ?? []).filter(
-      (c): c is TableUniqueConstraint => c.kind === "unique",
-    ),
+    ...(table.constraints ?? []).filter((c): c is TableUniqueConstraint => c.kind === "unique"),
   ];
 }
 
@@ -372,11 +366,7 @@ export const PG_NAME_MAX_LENGTH = 63;
  *
  * Truncation is by bytes in Postgres; every identifier here is ASCII, so characters and bytes agree.
  */
-export function makeObjectName(
-  name1: string,
-  name2: string | null,
-  label: string,
-): string {
+export function makeObjectName(name1: string, name2: string | null, label: string): string {
   let name1Chars = name1.length;
   let name2Chars = 0;
   let overhead = label.length + 1;

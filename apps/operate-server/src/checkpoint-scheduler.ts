@@ -14,11 +14,7 @@ import {
 } from "@crossengin/forensics-pg";
 import type { PgConnection } from "@crossengin/kernel-pg";
 
-import {
-  anchorAuditHasFindings,
-  auditAnchors,
-  type AnchorAuditReport,
-} from "./anchor-audit.js";
+import { anchorAuditHasFindings, auditAnchors, type AnchorAuditReport } from "./anchor-audit.js";
 import {
   isPinned,
   verifyChainFromCheckpoint,
@@ -371,7 +367,12 @@ export class CheckpointScheduler {
         // whole-chain load per pass to duplicate a correspondence the integrity proof already
         // computes from a chain it has in hand. So the correspondence is that pass's and the set-wide
         // refusal reading — which needs no chain — is this one's.
-        anchorAudit = await auditAnchors(scope, this.opts.checkpointStore, null, this.opts.trustedKeys);
+        anchorAudit = await auditAnchors(
+          scope,
+          this.opts.checkpointStore,
+          null,
+          this.opts.trustedKeys,
+        );
         // Fired here rather than once the scope's pass has resolved, because the audit's finding is
         // independent of everything after it: deferring it would lose the finding entirely on a
         // scope whose verification throws, and that is the scope most likely to have one. Inside the

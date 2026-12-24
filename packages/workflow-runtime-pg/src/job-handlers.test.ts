@@ -79,7 +79,6 @@ function buildWith(
   });
 }
 
-
 describe("JOB_HANDLER_BUILD_REFUSALS", () => {
   it("has no duplicates", () => {
     expect(new Set(JOB_HANDLER_BUILD_REFUSALS).size).toBe(JOB_HANDLER_BUILD_REFUSALS.length);
@@ -87,7 +86,10 @@ describe("JOB_HANDLER_BUILD_REFUSALS", () => {
 
   it("every refusal is reachable", () => {
     const reached = new Set<string>();
-    const attempts: readonly { jobs: readonly JobDeclaration[]; providers: readonly JobHandlerProvider[] }[] = [
+    const attempts: readonly {
+      jobs: readonly JobDeclaration[];
+      providers: readonly JobHandlerProvider[];
+    }[] = [
       { jobs: [sweep], providers: [{ serves: "job", jobId: "nope", handler }] },
       {
         jobs: [sweep],
@@ -100,7 +102,12 @@ describe("JOB_HANDLER_BUILD_REFUSALS", () => {
       {
         jobs: [sweep],
         providers: [
-          { serves: "job", jobId: "sweep-invoices", handler, retry: { maxAttempts: 2 } } as unknown as JobHandlerProvider,
+          {
+            serves: "job",
+            jobId: "sweep-invoices",
+            handler,
+            retry: { maxAttempts: 2 },
+          } as unknown as JobHandlerProvider,
         ],
       },
     ];
@@ -146,12 +153,17 @@ describe("buildJobHandlerRegistry", () => {
   });
 
   it("carries the declaration's onFailure onto the registration", () => {
-    const swallowing = job("quiet", CRON, { onFailure: { strategy: "swallow-and-log" }, idempotent: true });
+    const swallowing = job("quiet", CRON, {
+      onFailure: { strategy: "swallow-and-log" },
+      idempotent: true,
+    });
     const build = buildWith({
       jobs: [swallowing],
       providers: [{ serves: "job", jobId: "quiet", handler }],
     });
-    expect(build.registry.resolve("quiet", "scheduled")?.onFailure?.strategy).toBe("swallow-and-log");
+    expect(build.registry.resolve("quiet", "scheduled")?.onFailure?.strategy).toBe(
+      "swallow-and-log",
+    );
   });
 
   it("attaches a jitter sampler only when the declared backoff asks for jitter", () => {
@@ -212,7 +224,10 @@ describe("buildJobHandlerRegistry", () => {
 
   it("refuses a provider for an undeclared job, naming what is declared", () => {
     expect(() =>
-      buildWith({ jobs: [sweep], providers: [{ serves: "job", jobId: "sweap-invoices", handler }] }),
+      buildWith({
+        jobs: [sweep],
+        providers: [{ serves: "job", jobId: "sweap-invoices", handler }],
+      }),
     ).toThrow(/undeclared|no job declaration holds/);
     try {
       buildWith({ jobs: [sweep], providers: [{ serves: "job", jobId: "typo", handler }] });
@@ -350,7 +365,9 @@ describe("buildJobHandlerRegistry", () => {
       servedOnlyProducers: ["cron_scheduler"],
     });
     expect(narrowed.survey.findings.map((f) => f.verdict)).toEqual(["handler_missing"]);
-    expect(narrowed.survey.findings[0]?.detail).toContain("enqueues only the declarations this deployment serves");
+    expect(narrowed.survey.findings[0]?.detail).toContain(
+      "enqueues only the declarations this deployment serves",
+    );
     expect(narrowed.survey.findings[0]?.detail).not.toContain("accumulates a pending run");
   });
 
@@ -428,7 +445,9 @@ describe("buildJobHandlerRegistry", () => {
     // (resolved pack, declaration) instances across the seven packs has ever matched, so no
     // enqueued run exists that this would strand, and `runKey` carries the event name, so a run
     // enqueued after a rename is a different row.
-    const providers: readonly JobHandlerProvider[] = [{ serves: "job", jobId: "on-payment", handler }];
+    const providers: readonly JobHandlerProvider[] = [
+      { serves: "job", jobId: "on-payment", handler },
+    ];
     const build = buildWith({ jobs: [onPayment], providers });
     expect(build.servedJobIds).toEqual([]);
     expect(build.survey.findings.map((f) => f.verdict)).toEqual(["event_unproducible"]);
@@ -437,7 +456,11 @@ describe("buildJobHandlerRegistry", () => {
 
 describe("buildJobHandlerRegistry — per-company governance (ADR-0548)", () => {
   it("attaches no per-company reader when governanceFor is null", () => {
-    const build = buildWith({ jobs: [sweep], providers: [{ serves: "job", jobId: sweep.id, handler }], governanceFor: null });
+    const build = buildWith({
+      jobs: [sweep],
+      providers: [{ serves: "job", jobId: sweep.id, handler }],
+      governanceFor: null,
+    });
     expect(build.registry.resolve(sweep.id, "scheduled")?.governanceFor).toBeUndefined();
   });
 
@@ -448,11 +471,16 @@ describe("buildJobHandlerRegistry — per-company governance (ADR-0548)", () => 
       providers: [{ serves: "job", jobId: sweep.id, handler }],
       governanceFor: async (tenantId, jobId) => {
         seen.push(`${tenantId}:${jobId}`);
-        return tenantId === "t-own" ? { ...sweep, retry: { maxAttempts: 9 }, onFailure: { strategy: "dead-letter" } } : null;
+        return tenantId === "t-own"
+          ? { ...sweep, retry: { maxAttempts: 9 }, onFailure: { strategy: "dead-letter" } }
+          : null;
       },
     });
     const reg = build.registry.resolve(sweep.id, "scheduled");
-    expect(await reg?.governanceFor?.("t-own")).toEqual({ retry: { maxAttempts: 9 }, onFailure: { strategy: "dead-letter" } });
+    expect(await reg?.governanceFor?.("t-own")).toEqual({
+      retry: { maxAttempts: 9 },
+      onFailure: { strategy: "dead-letter" },
+    });
     expect(await reg?.governanceFor?.("t-other")).toBeNull();
     expect(seen).toEqual([`t-own:${sweep.id}`, `t-other:${sweep.id}`]);
   });

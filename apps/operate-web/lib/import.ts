@@ -73,7 +73,11 @@ export async function readImportFile(file: File): Promise<ImportFile | null> {
   const format = importFormatOf(file.name);
   if (format === null) return null;
   if (format === "xlsx") {
-    return { format, content: bytesToBase64(new Uint8Array(await file.arrayBuffer())), bytes: file.size };
+    return {
+      format,
+      content: bytesToBase64(new Uint8Array(await file.arrayBuffer())),
+      bytes: file.size,
+    };
   }
   return { format, content: await file.text(), bytes: file.size };
 }
@@ -90,14 +94,27 @@ export interface ImportAnalysis {
   readonly blankRowsSkipped: number;
   readonly columns: readonly ImportColumn[];
   readonly fields: readonly ImportField[];
-  readonly limits: { readonly maxBytes: number; readonly maxRows: number; readonly maxColumns: number; readonly maxCellChars: number };
+  readonly limits: {
+    readonly maxBytes: number;
+    readonly maxRows: number;
+    readonly maxColumns: number;
+    readonly maxCellChars: number;
+  };
   readonly assistAvailable: boolean;
 }
 
 export interface ImportSuggestion {
   readonly asked: readonly string[];
-  readonly accepted: readonly { readonly column: string; readonly field: string; readonly source: "model" }[];
-  readonly rejected: readonly { readonly column: string; readonly field: string | null; readonly reason: string }[];
+  readonly accepted: readonly {
+    readonly column: string;
+    readonly field: string;
+    readonly source: "model";
+  }[];
+  readonly rejected: readonly {
+    readonly column: string;
+    readonly field: string | null;
+    readonly reason: string;
+  }[];
   readonly withheld: readonly { readonly column: string; readonly reason: string }[];
 }
 
@@ -109,7 +126,12 @@ export interface RowError {
 }
 
 export type PreviewRow =
-  | { readonly rowNumber: number; readonly ok: true; readonly body: Record<string, unknown>; readonly idempotencyKey: string }
+  | {
+      readonly rowNumber: number;
+      readonly ok: true;
+      readonly body: Record<string, unknown>;
+      readonly idempotencyKey: string;
+    }
   | { readonly rowNumber: number; readonly ok: false; readonly errors: readonly RowError[] };
 
 export interface ImportPreview {
@@ -153,15 +175,29 @@ export function importRequestBody(
   };
 }
 
-export function analyzeImport(entity: string, file: ImportFile, sheet: string | null): Promise<ImportAnalysis> {
+export function analyzeImport(
+  entity: string,
+  file: ImportFile,
+  sheet: string | null,
+): Promise<ImportAnalysis> {
   return postJson<ImportAnalysis>("analyze", importRequestBody(entity, file, sheet));
 }
 
-export function suggestImport(entity: string, file: ImportFile, sheet: string | null, mapping: ImportMapping): Promise<ImportSuggestion> {
+export function suggestImport(
+  entity: string,
+  file: ImportFile,
+  sheet: string | null,
+  mapping: ImportMapping,
+): Promise<ImportSuggestion> {
   return postJson<ImportSuggestion>("suggest", importRequestBody(entity, file, sheet, mapping));
 }
 
-export function previewImport(entity: string, file: ImportFile, sheet: string | null, mapping: ImportMapping): Promise<ImportPreview> {
+export function previewImport(
+  entity: string,
+  file: ImportFile,
+  sheet: string | null,
+  mapping: ImportMapping,
+): Promise<ImportPreview> {
   return postJson<ImportPreview>("preview", importRequestBody(entity, file, sheet, mapping));
 }
 
@@ -180,9 +216,19 @@ export type CommitOutcome =
   | { readonly rowNumber: number; readonly kind: "created"; readonly id: string | null }
   /** The same key was posted before with the same body, so the API answered the first create again. */
   | { readonly rowNumber: number; readonly kind: "replayed"; readonly id: string | null }
-  | { readonly rowNumber: number; readonly kind: "refused"; readonly status: number; readonly code: string; readonly detail: string };
+  | {
+      readonly rowNumber: number;
+      readonly kind: "refused";
+      readonly status: number;
+      readonly code: string;
+      readonly detail: string;
+    };
 
-export type RowPoster = (createPath: string, body: Record<string, unknown>, idempotencyKey: string) => Promise<{
+export type RowPoster = (
+  createPath: string,
+  body: Record<string, unknown>,
+  idempotencyKey: string,
+) => Promise<{
   readonly status: number;
   readonly replay: boolean;
   readonly text: string;
@@ -192,17 +238,27 @@ export type RowPoster = (createPath: string, body: Record<string, unknown>, idem
 export const postRow: RowPoster = async (createPath, body, idempotencyKey) => {
   const res = await fetch(`/api${createPath}`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json", "idempotency-key": idempotencyKey },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      "idempotency-key": idempotencyKey,
+    },
     body: JSON.stringify(body),
   });
   handleUnauthorized(res);
-  return { status: res.status, replay: res.headers.get("x-idempotent-replay") === "true", text: await res.text() };
+  return {
+    status: res.status,
+    replay: res.headers.get("x-idempotent-replay") === "true",
+    text: await res.text(),
+  };
 };
 
 function idOf(text: string): string | null {
   try {
     const doc = JSON.parse(text) as unknown;
-    return typeof doc === "object" && doc !== null && "id" in doc && typeof doc.id === "string" ? doc.id : null;
+    return typeof doc === "object" && doc !== null && "id" in doc && typeof doc.id === "string"
+      ? doc.id
+      : null;
   } catch {
     return null;
   }
@@ -229,10 +285,20 @@ export async function commitRows(
     try {
       const res = await post(createPath, row.body, row.idempotencyKey);
       if (res.status >= 200 && res.status < 300) {
-        outcome = { rowNumber: row.rowNumber, kind: res.replay ? "replayed" : "created", id: idOf(res.text) };
+        outcome = {
+          rowNumber: row.rowNumber,
+          kind: res.replay ? "replayed" : "created",
+          id: idOf(res.text),
+        };
       } else {
         const err = new ApiError(res.status, res.text);
-        outcome = { rowNumber: row.rowNumber, kind: "refused", status: res.status, code: err.code ?? "refused", detail: err.detail };
+        outcome = {
+          rowNumber: row.rowNumber,
+          kind: "refused",
+          status: res.status,
+          code: err.code ?? "refused",
+          detail: err.detail,
+        };
       }
     } catch (err) {
       outcome = {
@@ -276,13 +342,18 @@ export function errorReportCsv(preview: ImportPreview, outcomes: readonly Commit
     for (const e of row.errors) {
       lines.push({
         row: row.rowNumber,
-        line: [row.rowNumber, "preview", e.column ?? "", e.field ?? "", e.code, e.detail].map(csvCell).join(","),
+        line: [row.rowNumber, "preview", e.column ?? "", e.field ?? "", e.code, e.detail]
+          .map(csvCell)
+          .join(","),
       });
     }
   }
   for (const o of outcomes) {
     if (o.kind !== "refused") continue;
-    lines.push({ row: o.rowNumber, line: [o.rowNumber, "create", "", "", o.code, o.detail].map(csvCell).join(",") });
+    lines.push({
+      row: o.rowNumber,
+      line: [o.rowNumber, "create", "", "", o.code, o.detail].map(csvCell).join(","),
+    });
   }
   lines.sort((a, b) => a.row - b.row);
   // i18n-exempt: a CSV header row a spreadsheet reads back by column name

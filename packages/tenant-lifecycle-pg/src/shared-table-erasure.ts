@@ -434,9 +434,7 @@ export function partitionSharedTables(
   // Checked against the two arrays that were actually produced, not against the predicate that
   // produced them — so it still means something if the complement is ever replaced by a second list.
   const classified = new Set([...erasable, ...retained].map((t) => t.table));
-  const unclassified = tenantScoped
-    .filter((t) => !classified.has(t.table))
-    .map((t) => t.qualified);
+  const unclassified = tenantScoped.filter((t) => !classified.has(t.table)).map((t) => t.qualified);
 
   const erasableNames = new Set(erasable.map((t) => t.table));
   const blockedByRetention: string[] = [];
@@ -606,8 +604,7 @@ export const SHARED_TABLE_ERASURE_REFUSAL_REASONS = [
    */
   "table_privilege_missing",
 ] as const;
-export type SharedTableErasureRefusalReason =
-  (typeof SHARED_TABLE_ERASURE_REFUSAL_REASONS)[number];
+export type SharedTableErasureRefusalReason = (typeof SHARED_TABLE_ERASURE_REFUSAL_REASONS)[number];
 
 export interface SharedTableErasureRefusal {
   readonly reason: SharedTableErasureRefusalReason;
@@ -796,7 +793,11 @@ export const DELETION_PIPELINE_PRIVILEGES: readonly PipelinePrivilege[] = Object
   Object.freeze({ table: "users", privilege: "SELECT" as const, columns: USER_READ_COLUMNS }),
   Object.freeze({ table: "users", privilege: "UPDATE" as const, columns: USER_ANONYMISED_COLUMNS }),
   Object.freeze({ table: "users", privilege: "DELETE" as const }),
-  Object.freeze({ table: "user_phone_verifications", privilege: "SELECT" as const, columns: ["user_id"] }),
+  Object.freeze({
+    table: "user_phone_verifications",
+    privilege: "SELECT" as const,
+    columns: ["user_id"],
+  }),
   Object.freeze({ table: "user_phone_verifications", privilege: "DELETE" as const }),
 ]);
 
@@ -811,7 +812,8 @@ export async function probePipelinePrivileges(
   privileges: readonly PipelinePrivilege[],
 ): Promise<{ readonly missing: readonly string[]; readonly ungranted: readonly string[] }> {
   if (privileges.length === 0) return { missing: [], ungranted: [] };
-  if (!IDENT_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!IDENT_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   // One row per (table, privilege, column), the column NULL for a table-level ask. A column the
   // database lacks answers `granted = false` rather than raising: `has_column_privilege` is strict,
   // so a NULL attnum is NULL, and `coalesce` reads that as not granted.
@@ -845,7 +847,9 @@ export async function probePipelinePrivileges(
   for (const row of result.rows) {
     const name = `${schema}.${String(row.table_name)}`;
     const column =
-      row.column_name === null || row.column_name === undefined ? "" : `.${String(row.column_name)}`;
+      row.column_name === null || row.column_name === undefined
+        ? ""
+        : `.${String(row.column_name)}`;
     if (!truthy(row.present)) missing.add(name);
     else if (!truthy(row.granted)) ungranted.add(`${name}${column} (${String(row.privilege)})`);
   }
@@ -1001,17 +1005,21 @@ export async function probeErasureConfinement(
   } = {},
 ): Promise<ErasureConfinementProbe> {
   const schema = opts.schema ?? "meta";
-  if (!IDENT_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!IDENT_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const partition = partitionSharedTables(opts.catalog ?? META_TABLES, schema);
   const boot: SharedTableTarget[] = (opts.bootTargets ?? [])
     .filter((t) => IDENT_RE.test(t.schema) && IDENT_RE.test(t.table))
     .map((t) => ({ schema: t.schema, table: t.table, qualified: `${t.schema}.${t.table}` }));
   const targets = [...boot, ...partition.erasable, ...partition.statutory];
   const pipelinePrivileges = opts.pipelinePrivileges ?? DELETION_PIPELINE_PRIVILEGES;
-  const [probe, pipeline] = await conn.transaction(async (tx) => [
-    await probeSharedTableErasability(tx, targets),
-    await probePipelinePrivileges(tx, schema, pipelinePrivileges),
-  ] as const);
+  const [probe, pipeline] = await conn.transaction(
+    async (tx) =>
+      [
+        await probeSharedTableErasability(tx, targets),
+        await probePipelinePrivileges(tx, schema, pipelinePrivileges),
+      ] as const,
+  );
   const erasable = new Set([...boot, ...partition.erasable].map((t) => t.qualified));
   return {
     probed: targets.length,
@@ -1095,7 +1103,10 @@ function deleteStatement(target: SharedTableTarget): string {
 }
 
 /** The distinct values of a statutory table's obligation column among one tenant's rows. */
-function obligationColumnStatement(target: SharedTableTarget, by: StatutoryObligationByColumn): string {
+function obligationColumnStatement(
+  target: SharedTableTarget,
+  by: StatutoryObligationByColumn,
+): string {
   const relation = `${quoteIdent(target.schema)}.${quoteIdent(target.table)}`;
   return (
     `SELECT DISTINCT ${quoteIdent(by.column)} AS v FROM ${relation}` +
@@ -1454,7 +1465,10 @@ export async function eraseSharedTablesWithin(
     if (target.obligationBy !== undefined) {
       // One entry per obligation the tenant's rows are actually under (ADR-0538): a UAE tenant's
       // proof names the UAE rule and never the Saudi one, and a tenant holding both names both.
-      const result = await tx.query<{ readonly v: unknown }>(obligationColumnStatement(target, target.obligationBy), [tenantId]);
+      const result = await tx.query<{ readonly v: unknown }>(
+        obligationColumnStatement(target, target.obligationBy),
+        [tenantId],
+      );
       const found = new Set<RetentionObligation>();
       // Read as text first and decided afterwards: a value the rule does not answer refuses the whole
       // deletion, and that is a decision about the set of kinds the tenant holds, not about a row.
@@ -1472,7 +1486,8 @@ export async function eraseSharedTablesWithin(
         }
         found.add(obligation);
       }
-      for (const obligation of [...found].sort()) statutoryRetained.push({ table: target.qualified, obligation });
+      for (const obligation of [...found].sort())
+        statutoryRetained.push({ table: target.qualified, obligation });
       continue;
     }
     const result = await tx.query<{ readonly n: unknown }>(confirmStatement(target), [tenantId]);
@@ -1594,7 +1609,12 @@ export function sharedTableErasureAttestation(
           " naming one of two would sign a proof that under-reports why the data is still there",
       );
     }
-    return { ...base, outcome: "retained", retentionObligation: only, retainedDataReference: retention.dataReference };
+    return {
+      ...base,
+      outcome: "retained",
+      retentionObligation: only,
+      retainedDataReference: retention.dataReference,
+    };
   }
   // Exactly the three fields `SUBSYSTEM_SCOPE_FIELDS.shared_tables` names, and notably not
   // `schemas`: the shared schema is not this tenant's and is not going anywhere.

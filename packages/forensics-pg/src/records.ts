@@ -1,9 +1,5 @@
 import { z } from "zod";
-import {
-  ChainedLogEntrySchema,
-  LogKindSchema,
-  type ChainedLogEntry,
-} from "@crossengin/forensics";
+import { ChainedLogEntrySchema, LogKindSchema, type ChainedLogEntry } from "@crossengin/forensics";
 
 export { ChainedLogEntrySchema };
 export type { ChainedLogEntry };

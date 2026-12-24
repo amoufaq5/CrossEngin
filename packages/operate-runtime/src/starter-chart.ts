@@ -26,7 +26,13 @@ import { ReadCeilingExceeded } from "./list-drain.js";
  */
 
 /** The `account_type` values `erp-core`'s `LedgerAccount` declares. */
-export const STARTER_ACCOUNT_TYPES = ["asset", "liability", "equity", "revenue", "expense"] as const;
+export const STARTER_ACCOUNT_TYPES = [
+  "asset",
+  "liability",
+  "equity",
+  "revenue",
+  "expense",
+] as const;
 export type StarterAccountType = (typeof STARTER_ACCOUNT_TYPES)[number];
 
 export interface StarterAccount {
@@ -52,63 +58,140 @@ export const STARTER_CHART_ENTITY = "LedgerAccount";
  * and a reversal is easier to audit on an account of its own. Accumulated depreciation is a
  * contra-asset: `asset`, carrying a credit balance, since the type enum has no contra member.
  */
-export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey, StarterAccount>> = {
-  cashAccountCode: { code: "1000", name: "Cash and bank", accountType: "asset" },
-  arAccountCode: { code: "1100", name: "Accounts receivable", accountType: "asset" },
-  inventoryAccountCode: { code: "1200", name: "Inventory", accountType: "asset" },
-  taxInputAccountCode: { code: "1300", name: "Input tax recoverable", accountType: "asset" },
-  whtReceivableAccountCode: { code: "1310", name: "Withholding tax receivable", accountType: "asset" },
-  taxRecoverableAccountCode: { code: "1320", name: "Income tax recoverable", accountType: "asset" },
-  accumulatedDepreciationAccountCode: { code: "1590", name: "Accumulated depreciation", accountType: "asset" },
-  apAccountCode: { code: "2000", name: "Accounts payable", accountType: "liability" },
-  // Where stock that predates inventory posting is given its opening value, against inventory
-  // (ADR-0594); kept apart from owner's equity so the opening entries are one balance to review.
-  openingBalanceEquityAccountCode: { code: "3900", name: "Opening balance equity", accountType: "equity" },
-  grniAccountCode: { code: "2100", name: "Goods received not invoiced", accountType: "liability" },
-  taxPayableAccountCode: { code: "2200", name: "Output tax payable", accountType: "liability" },
-  whtPayableAccountCode: { code: "2210", name: "Withholding tax payable", accountType: "liability" },
-  // Payroll (ADR-0606, chart 2026-12-4): one liability per authority a payslip deduction is owed to.
-  payrollNetPayAccountCode: { code: "2400", name: "Net pay payable", accountType: "liability" },
-  payrollIncomeTaxAccountCode: { code: "2410", name: "Income tax withheld from pay", accountType: "liability" },
-  payrollSocialInsuranceEmployeeAccountCode: {
-    code: "2420",
-    name: "Social insurance payable — employee share",
-    accountType: "liability",
-  },
-  payrollSocialInsuranceEmployerAccountCode: {
-    code: "2421",
-    name: "Social insurance payable — employer share",
-    accountType: "liability",
-  },
-  payrollPensionEmployeeAccountCode: { code: "2430", name: "Pension payable — employee contributions", accountType: "liability" },
-  payrollPensionEmployerAccountCode: { code: "2431", name: "Pension payable — employer contributions", accountType: "liability" },
-  payrollStudentLoanAccountCode: { code: "2440", name: "Student loan deductions payable", accountType: "liability" },
-  payrollOtherStatutoryAccountCode: { code: "2450", name: "Other statutory deductions payable", accountType: "liability" },
-  payrollOtherDeductionsAccountCode: { code: "2460", name: "Other payroll deductions payable", accountType: "liability" },
-  payrollEndOfServiceAccountCode: { code: "2470", name: "End of service provision", accountType: "liability" },
-  revenueAccountCode: { code: "4000", name: "Sales revenue", accountType: "revenue" },
-  fxGainLossAccountCode: { code: "4900", name: "Realized foreign exchange gain/loss", accountType: "revenue" },
-  unrealizedFxGainLossAccountCode: {
-    code: "4910",
-    name: "Unrealized foreign exchange gain/loss",
-    accountType: "revenue",
-  },
-  cogsAccountCode: { code: "5000", name: "Cost of goods sold", accountType: "expense" },
-  inventoryVarianceAccountCode: {
-    code: "5100",
-    name: "Inventory and purchase price variance",
-    accountType: "expense",
-  },
-  inventoryWriteOffAccountCode: { code: "5200", name: "Inventory write-offs", accountType: "expense" },
-  expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
-  bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
-  payrollSalaryExpenseAccountCode: { code: "6300", name: "Salaries and wages", accountType: "expense" },
-  payrollEmployerCostAccountCode: { code: "6310", name: "Employer payroll contributions", accountType: "expense" },
-  depreciationExpenseAccountCode: { code: "6500", name: "Depreciation expense", accountType: "expense" },
-  // A sample handed to a prescriber is a promotional material given away, so it posts to the account
-  // ADR-0521 added for that category (ADR-0522).
-  sampleDisbursementAccountCode: { code: "6240", name: "Promotional materials", accountType: "expense" },
-};
+export const STARTER_ACCOUNTS_BY_SETTING: Readonly<Record<FinanceAccountCodeKey, StarterAccount>> =
+  {
+    cashAccountCode: { code: "1000", name: "Cash and bank", accountType: "asset" },
+    arAccountCode: { code: "1100", name: "Accounts receivable", accountType: "asset" },
+    inventoryAccountCode: { code: "1200", name: "Inventory", accountType: "asset" },
+    taxInputAccountCode: { code: "1300", name: "Input tax recoverable", accountType: "asset" },
+    whtReceivableAccountCode: {
+      code: "1310",
+      name: "Withholding tax receivable",
+      accountType: "asset",
+    },
+    taxRecoverableAccountCode: {
+      code: "1320",
+      name: "Income tax recoverable",
+      accountType: "asset",
+    },
+    accumulatedDepreciationAccountCode: {
+      code: "1590",
+      name: "Accumulated depreciation",
+      accountType: "asset",
+    },
+    apAccountCode: { code: "2000", name: "Accounts payable", accountType: "liability" },
+    // Where stock that predates inventory posting is given its opening value, against inventory
+    // (ADR-0594); kept apart from owner's equity so the opening entries are one balance to review.
+    openingBalanceEquityAccountCode: {
+      code: "3900",
+      name: "Opening balance equity",
+      accountType: "equity",
+    },
+    grniAccountCode: {
+      code: "2100",
+      name: "Goods received not invoiced",
+      accountType: "liability",
+    },
+    taxPayableAccountCode: { code: "2200", name: "Output tax payable", accountType: "liability" },
+    whtPayableAccountCode: {
+      code: "2210",
+      name: "Withholding tax payable",
+      accountType: "liability",
+    },
+    // Payroll (ADR-0606, chart 2026-12-4): one liability per authority a payslip deduction is owed to.
+    payrollNetPayAccountCode: { code: "2400", name: "Net pay payable", accountType: "liability" },
+    payrollIncomeTaxAccountCode: {
+      code: "2410",
+      name: "Income tax withheld from pay",
+      accountType: "liability",
+    },
+    payrollSocialInsuranceEmployeeAccountCode: {
+      code: "2420",
+      name: "Social insurance payable — employee share",
+      accountType: "liability",
+    },
+    payrollSocialInsuranceEmployerAccountCode: {
+      code: "2421",
+      name: "Social insurance payable — employer share",
+      accountType: "liability",
+    },
+    payrollPensionEmployeeAccountCode: {
+      code: "2430",
+      name: "Pension payable — employee contributions",
+      accountType: "liability",
+    },
+    payrollPensionEmployerAccountCode: {
+      code: "2431",
+      name: "Pension payable — employer contributions",
+      accountType: "liability",
+    },
+    payrollStudentLoanAccountCode: {
+      code: "2440",
+      name: "Student loan deductions payable",
+      accountType: "liability",
+    },
+    payrollOtherStatutoryAccountCode: {
+      code: "2450",
+      name: "Other statutory deductions payable",
+      accountType: "liability",
+    },
+    payrollOtherDeductionsAccountCode: {
+      code: "2460",
+      name: "Other payroll deductions payable",
+      accountType: "liability",
+    },
+    payrollEndOfServiceAccountCode: {
+      code: "2470",
+      name: "End of service provision",
+      accountType: "liability",
+    },
+    revenueAccountCode: { code: "4000", name: "Sales revenue", accountType: "revenue" },
+    fxGainLossAccountCode: {
+      code: "4900",
+      name: "Realized foreign exchange gain/loss",
+      accountType: "revenue",
+    },
+    unrealizedFxGainLossAccountCode: {
+      code: "4910",
+      name: "Unrealized foreign exchange gain/loss",
+      accountType: "revenue",
+    },
+    cogsAccountCode: { code: "5000", name: "Cost of goods sold", accountType: "expense" },
+    inventoryVarianceAccountCode: {
+      code: "5100",
+      name: "Inventory and purchase price variance",
+      accountType: "expense",
+    },
+    inventoryWriteOffAccountCode: {
+      code: "5200",
+      name: "Inventory write-offs",
+      accountType: "expense",
+    },
+    expenseAccountCode: { code: "6000", name: "Operating expenses", accountType: "expense" },
+    bankChargesAccountCode: { code: "6100", name: "Bank charges", accountType: "expense" },
+    payrollSalaryExpenseAccountCode: {
+      code: "6300",
+      name: "Salaries and wages",
+      accountType: "expense",
+    },
+    payrollEmployerCostAccountCode: {
+      code: "6310",
+      name: "Employer payroll contributions",
+      accountType: "expense",
+    },
+    depreciationExpenseAccountCode: {
+      code: "6500",
+      name: "Depreciation expense",
+      accountType: "expense",
+    },
+    // A sample handed to a prescriber is a promotional material given away, so it posts to the account
+    // ADR-0521 added for that category (ADR-0522).
+    sampleDisbursementAccountCode: {
+      code: "6240",
+      name: "Promotional materials",
+      accountType: "expense",
+    },
+  };
 
 /**
  * Accounts no setting names. Nothing in the ERP posts to them automatically — there is no year-end
@@ -126,7 +209,11 @@ export const STARTER_ACCOUNTS_WITHOUT_SETTING: readonly StarterAccount[] = [
   { code: "3000", name: "Owner's equity", accountType: "equity" },
   { code: "3100", name: "Retained earnings", accountType: "equity" },
   { code: "6210", name: "Travel and accommodation", accountType: "expense" },
-  { code: "6220", name: "Meals and hospitality with healthcare professionals", accountType: "expense" },
+  {
+    code: "6220",
+    name: "Meals and hospitality with healthcare professionals",
+    accountType: "expense",
+  },
   { code: "6230", name: "Congresses and events", accountType: "expense" },
   { code: "6250", name: "Other sales and marketing expenses", accountType: "expense" },
 ];
@@ -309,7 +396,9 @@ const EXISTING_READ_CEILING = 1000;
  * implied: a 409 on another unique field, or an account removed between the two, would otherwise
  * point a setting at a code with no account.
  */
-export async function ensureStarterChart(input: EnsureStarterChartInput): Promise<StarterChartReport> {
+export async function ensureStarterChart(
+  input: EnsureStarterChartInput,
+): Promise<StarterChartReport> {
   const empty = {
     version: STARTER_CHART_VERSION,
     created: [],
@@ -320,7 +409,8 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
     settingsSkipped: [],
     settingsDangling: null,
   };
-  if (!input.access.serves(STARTER_CHART_ENTITY, "create")) return { outcome: "not_served", ...empty };
+  if (!input.access.serves(STARTER_CHART_ENTITY, "create"))
+    return { outcome: "not_served", ...empty };
   const access = input.access.forTenant(input.tenantId, input.actor);
   const chartCodes = STARTER_CHART.map((a) => a.code);
 
@@ -348,28 +438,48 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
     // Another writer created the code after the first read: it exists, which is what this run
     // wanted. Decided by the second read and not by the 409's error, which does not say which
     // unique field conflicted — so with no second read to ask, it stays a refusal.
-    if (result.status === 409 && result.error === "unique_violation" && after !== "duplicates_present" && after.has(code)) {
+    if (
+      result.status === 409 &&
+      result.error === "unique_violation" &&
+      after !== "duplicates_present" &&
+      after.has(code)
+    ) {
       existing.push(code);
     } else refused.push({ code, status: result.status, error: result.error });
   }
   if (after === "duplicates_present") {
-    return { ...empty, outcome: "duplicates_present", created, existing: sortCodes(existing), refused };
+    return {
+      ...empty,
+      outcome: "duplicates_present",
+      created,
+      existing: sortCodes(existing),
+      refused,
+    };
   }
 
   const createdSet = new Set(created);
   const refusedSet = new Set(refused.map((r) => r.code));
   const codes: Partial<Record<FinanceAccountCodeKey, string>> = {};
   const skipped: StarterSettingSkip[] = [];
-  for (const [key, account] of Object.entries(STARTER_ACCOUNTS_BY_SETTING) as [FinanceAccountCodeKey, StarterAccount][]) {
+  for (const [key, account] of Object.entries(STARTER_ACCOUNTS_BY_SETTING) as [
+    FinanceAccountCodeKey,
+    StarterAccount,
+  ][]) {
     const rows = after.get(account.code) ?? [];
     if (rows.length === 0) {
       // A refusal is already reported; a code that was there (read first, or created here) and is
       // gone by the second read was removed in between, and leaving its setting out silently would
       // let the run read as complete with the setting unset.
-      if (!refusedSet.has(account.code)) skipped.push({ key, code: account.code, reason: "absent" });
+      if (!refusedSet.has(account.code))
+        skipped.push({ key, code: account.code, reason: "absent" });
       continue;
     }
-    const reason = rows.length > 1 ? "duplicated" : createdSet.has(account.code) ? null : unusable(rows[0]!, account);
+    const reason =
+      rows.length > 1
+        ? "duplicated"
+        : createdSet.has(account.code)
+          ? null
+          : unusable(rows[0]!, account);
     if (reason === null) codes[key] = account.code;
     else skipped.push({ key, code: account.code, reason });
   }
@@ -393,7 +503,8 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
     } catch (err) {
       return settingsUnwritten(err);
     }
-    if (decision === "requested" && !input.requestRemittancePosting) decision = "skipped_existing_tenant";
+    if (decision === "requested" && !input.requestRemittancePosting)
+      decision = "skipped_existing_tenant";
     if (decision === "requested" && (await returnsOutstanding(access, wiring))) {
       decision = "skipped_returns_outstanding";
     }
@@ -403,12 +514,20 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
   try {
     const request: FinanceSettingsFillRequest =
       decision === "requested" ? { ...codes, taxRemittancePosting: "on_mark_paid" } : codes;
-    fill = await input.settings.fillUnsetFinanceAccountCodes(input.tenantId, request, input.updatedBy);
+    fill = await input.settings.fillUnsetFinanceAccountCodes(
+      input.tenantId,
+      request,
+      input.updatedBy,
+    );
   } catch (err) {
     return settingsUnwritten(err);
   }
   let remittancePosting: StarterRemittancePosting | null =
-    decision !== "requested" ? decision : fill.filled.includes("taxRemittancePosting") ? "filled" : null;
+    decision !== "requested"
+      ? decision
+      : fill.filled.includes("taxRemittancePosting")
+        ? "filled"
+        : null;
   if (decision === "requested" && remittancePosting === null) {
     // The fill committed, so a failure to read back why it left the mode is not a settings failure:
     // the mode stays undecided in the report rather than the whole write reading as lost.
@@ -423,7 +542,9 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
   const settingsDangling = await danglingSettings(access, fill.inEffect, after);
 
   const nothingInPlace = created.length === 0 && existing.length === 0;
-  const everySettingSet = FINANCE_ACCOUNT_CODE_KEYS.every((key) => fill.inEffect[key] !== undefined);
+  const everySettingSet = FINANCE_ACCOUNT_CODE_KEYS.every(
+    (key) => fill.inEffect[key] !== undefined,
+  );
   const outcome: StarterChartOutcome =
     nothingInPlace && refused.length > 0
       ? "refused"
@@ -440,7 +561,9 @@ export async function ensureStarterChart(input: EnsureStarterChartInput): Promis
     created,
     existing: sortCodes(existing),
     refused,
-    settingsFilled: fill.filled.filter((key): key is FinanceAccountCodeKey => key !== "taxRemittancePosting"),
+    settingsFilled: fill.filled.filter(
+      (key): key is FinanceAccountCodeKey => key !== "taxRemittancePosting",
+    ),
     remittancePosting,
     settingsSkipped,
     settingsDangling,
@@ -454,13 +577,18 @@ type TenantAccess = ReturnType<SystemEntityAccess["forTenant"]>;
  * tenant whose mode is chosen, or that has no currency, is answered without reading its returns; the
  * fill re-checks both under the store's lock, since an admin may change either in between.
  */
-function remittancePostingFromSettings(settings: TenantSettings): StarterRemittancePosting | "requested" {
+function remittancePostingFromSettings(
+  settings: TenantSettings,
+): StarterRemittancePosting | "requested" {
   if (settings.finance?.taxRemittancePosting !== undefined) return "already_set";
   if (functionalCurrencyOf(settings) === null) return "skipped_functional_currency_undeclared";
   return "requested";
 }
 
-async function returnsOutstanding(access: TenantAccess, wiring: TaxRemittanceWiring): Promise<boolean> {
+async function returnsOutstanding(
+  access: TenantAccess,
+  wiring: TaxRemittanceWiring,
+): Promise<boolean> {
   try {
     const rows = await access.readAll(
       wiring.entity,
@@ -487,7 +615,9 @@ async function returnsOutstanding(access: TenantAccess, wiring: TaxRemittanceWir
  */
 function remittancePostingRefusedAtLock(settings: TenantSettings): StarterRemittancePosting {
   if (settings.finance?.taxRemittancePosting !== undefined) return "already_set";
-  return functionalCurrencyOf(settings) === null ? "skipped_functional_currency_undeclared" : "already_set";
+  return functionalCurrencyOf(settings) === null
+    ? "skipped_functional_currency_undeclared"
+    : "already_set";
 }
 
 /** The tenant's accounts carrying these codes, grouped by code. */
@@ -573,8 +703,12 @@ export type StarterChartActorCapability =
   | { readonly kind: "can_create"; readonly roles: readonly string[] }
   | { readonly kind: "cannot_create"; readonly roles: readonly string[]; readonly reason: string };
 
-export function starterChartActorCapability(manifest: Manifest, roles: readonly string[]): StarterChartActorCapability {
-  if (!(manifest.entities ?? []).some((e) => e.name === STARTER_CHART_ENTITY)) return { kind: "not_served" };
+export function starterChartActorCapability(
+  manifest: Manifest,
+  roles: readonly string[],
+): StarterChartActorCapability {
+  if (!(manifest.entities ?? []).some((e) => e.name === STARTER_CHART_ENTITY))
+    return { kind: "not_served" };
   const [primary, ...secondary] = roles;
   if (primary === undefined) {
     return { kind: "cannot_create", roles, reason: "no job actor role is configured" };
@@ -592,11 +726,15 @@ export function starterChartActorCapability(manifest: Manifest, roles: readonly 
       mfaProofAgeSeconds: null,
     },
     permissions: manifest.permissions ?? {},
-    roles: new Map<RoleName, RoleDefinition>(Object.entries(manifest.roles ?? {}) as [RoleName, RoleDefinition][]),
+    roles: new Map<RoleName, RoleDefinition>(
+      Object.entries(manifest.roles ?? {}) as [RoleName, RoleDefinition][],
+    ),
     entity: STARTER_CHART_ENTITY,
     operation: "create",
   });
-  return decision.allowed ? { kind: "can_create", roles } : { kind: "cannot_create", roles, reason: decision.reason ?? "not granted" };
+  return decision.allowed
+    ? { kind: "can_create", roles }
+    : { kind: "cannot_create", roles, reason: decision.reason ?? "not granted" };
 }
 
 /** The boot line for {@link starterChartActorCapability}, said either way. */
@@ -606,7 +744,10 @@ export function formatStarterChartActorCapability(cap: StarterChartActorCapabili
 } {
   switch (cap.kind) {
     case "not_served":
-      return { level: "info", line: `[starter-chart] this manifest declares no ${STARTER_CHART_ENTITY}, so no starter chart is written` };
+      return {
+        level: "info",
+        line: `[starter-chart] this manifest declares no ${STARTER_CHART_ENTITY}, so no starter chart is written`,
+      };
     case "can_create":
       return {
         level: "info",

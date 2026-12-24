@@ -7,11 +7,7 @@ import {
 } from "@crossengin/kernel-pg";
 
 import { CampaignUuidResolver, ItemUuidResolver } from "./id-mapping.js";
-import {
-  recordsOrRefuse,
-  rowToDecision,
-  type DecisionRow,
-} from "./records.js";
+import { recordsOrRefuse, rowToDecision, type DecisionRow } from "./records.js";
 import { tenantScopePredicate, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
@@ -101,16 +97,15 @@ export class PostgresAccessReviewDecisionStore {
     });
   }
 
-  async listByItem(
-    tenantId: string,
-    itemId: string,
-  ): Promise<readonly AccessReviewDecision[]> {
+  async listByItem(tenantId: string, itemId: string): Promise<readonly AccessReviewDecision[]> {
     const read = await withTenantContext(this.conn, tenantId, async (tx) => {
       const result = await tx.query<DecisionRow>(
         `${SELECT_JOINED} WHERE i.item_id = $1 ORDER BY d.decided_at ASC, d.decision_id ASC`,
         [itemId],
       );
-      return readRowsWithUnreadable(result.rows, rowToDecision, (row) => textIdentity(row, "decision_id"));
+      return readRowsWithUnreadable(result.rows, rowToDecision, (row) =>
+        textIdentity(row, "decision_id"),
+      );
     });
     return recordsOrRefuse(`decisions of item ${itemId}`, read);
   }
@@ -165,7 +160,9 @@ export class PostgresAccessReviewDecisionStore {
         ORDER BY d.decided_at ASC, d.decision_id ASC`,
       [campaignId, tenantId],
     );
-    return readRowsWithUnreadable(result.rows, rowToDecision, (row) => textIdentity(row, "decision_id"));
+    return readRowsWithUnreadable(result.rows, rowToDecision, (row) =>
+      textIdentity(row, "decision_id"),
+    );
   }
 
   /**

@@ -240,7 +240,9 @@ export interface PipelinePreflightWithin {
   (
     tx: PgConnection,
     tenantId: string,
-  ): Promise<readonly { readonly reason: PipelinePreflightRefusalReason; readonly detail: string }[]>;
+  ): Promise<
+    readonly { readonly reason: PipelinePreflightRefusalReason; readonly detail: string }[]
+  >;
 }
 
 /**
@@ -570,10 +572,17 @@ function performedSubsystemsFor(input: DeleteTenantInput): ReadonlySet<DeletionS
  */
 function objectErasureCause(err: unknown): string {
   if (typeof err === "object" && err !== null) {
-    const named = err as { readonly name?: unknown; readonly status?: unknown; readonly code?: unknown };
+    const named = err as {
+      readonly name?: unknown;
+      readonly status?: unknown;
+      readonly code?: unknown;
+    };
     const name = typeof named.name === "string" ? named.name : "Error";
     const status = typeof named.status === "number" ? ` ${named.status.toString()}` : "";
-    const code = typeof named.code === "string" && /^[A-Za-z_]{1,64}$/.test(named.code) ? ` ${named.code}` : "";
+    const code =
+      typeof named.code === "string" && /^[A-Za-z_]{1,64}$/.test(named.code)
+        ? ` ${named.code}`
+        : "";
     return `${name}${status}${code}`;
   }
   return "unknown";
@@ -757,7 +766,10 @@ export async function deleteTenantAtomically(
       );
       const privileges = await probePipelinePrivileges(tx, metaSchema, pipelinePrivileges);
       if (privileges.missing.length > 0 || privileges.ungranted.length > 0) {
-        const lacking = [...privileges.missing.map((m) => `${m} (absent)`), ...privileges.ungranted];
+        const lacking = [
+          ...privileges.missing.map((m) => `${m} (absent)`),
+          ...privileges.ungranted,
+        ];
         return {
           ok: false,
           refusals: [
@@ -792,11 +804,7 @@ export async function deleteTenantAtomically(
        */
       let fromState: TenantLifecycleState | null = null;
       if (input.lifecycle !== undefined) {
-        fromState = await readTenantState(
-          tx,
-          input.tenantId,
-          input.schema ?? "meta",
-        );
+        fromState = await readTenantState(tx, input.tenantId, input.schema ?? "meta");
         if (fromState === null) {
           const unresolvable: InputPipelineRefusal = {
             stage: "input",
@@ -916,7 +924,12 @@ export async function deleteTenantAtomically(
         }
         objectAttestation =
           objects.fileCount === 0
-            ? { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy, attestedAt: objects.erasedAt }
+            ? {
+                subsystem: "object_storage",
+                outcome: "nothing_to_erase",
+                attestedBy,
+                attestedAt: objects.erasedAt,
+              }
             : {
                 subsystem: "object_storage",
                 outcome: "erased",
@@ -942,7 +955,9 @@ export async function deleteTenantAtomically(
         id: input.tombstoneId,
         kind: input.kind,
         tenantId: input.tenantId,
-        ...(input.subjectIdentifier !== undefined ? { subjectIdentifier: input.subjectIdentifier } : {}),
+        ...(input.subjectIdentifier !== undefined
+          ? { subjectIdentifier: input.subjectIdentifier }
+          : {}),
         ...(input.relatedDeletionRequestId !== undefined
           ? { relatedDeletionRequestId: input.relatedDeletionRequestId }
           : {}),
@@ -1110,7 +1125,10 @@ function withIdentityErasure(
     erased: rowCount > 0,
     nothingToErase: rowCount === 0,
     erasedTables: [...shared.erasedTables, ...added],
-    examinedTables: [...shared.examinedTables, ...examined.filter((e) => !shared.examinedTables.includes(e))],
+    examinedTables: [
+      ...shared.examinedTables,
+      ...examined.filter((e) => !shared.examinedTables.includes(e)),
+    ],
     rowCount,
   };
 }
@@ -1122,7 +1140,9 @@ function withIdentityErasure(
  */
 function sqlStateClause(err: unknown): string {
   const code =
-    typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : null;
+    typeof err === "object" && err !== null && "code" in err
+      ? (err as { code: unknown }).code
+      : null;
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? ` (SQLSTATE ${code})` : "";
 }
 

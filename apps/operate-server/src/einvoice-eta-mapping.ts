@@ -38,7 +38,12 @@ function str(r: Rec | null | undefined, field: string): string | null {
 
 function decText(r: Rec, field: string, where: string): string {
   const v = r[field];
-  if (parseDecimal(v) === null) throw new EinvoiceRefused(422, "einvoice_amount_unreadable", `${where} has no readable ${field}`);
+  if (parseDecimal(v) === null)
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_amount_unreadable",
+      `${where} has no readable ${field}`,
+    );
   return typeof v === "string" ? v.trim() : String(v);
 }
 
@@ -51,16 +56,26 @@ function cents(d: Dec): bigint {
   return rescale(d, 2).units;
 }
 
-function missingIn(what: string, code: string, fields: Readonly<Record<string, string | null | undefined>>): void {
+function missingIn(
+  what: string,
+  code: string,
+  fields: Readonly<Record<string, string | null | undefined>>,
+): void {
   const missing = Object.entries(fields)
     .filter(([, v]) => v === null || v === undefined || v === "")
     .map(([k]) => k);
-  if (missing.length > 0) throw new EinvoiceRefused(422, code, `${what} is missing ${missing.join(", ")}`, { missing });
+  if (missing.length > 0)
+    throw new EinvoiceRefused(422, code, `${what} is missing ${missing.join(", ")}`, { missing });
 }
 
 /** `YYYY-MM-DD` of `at` in Cairo, which observes daylight saving (so not a fixed offset). */
 export function cairoDate(at: Date): string {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(at);
   const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
@@ -73,7 +88,11 @@ export function cairoDate(at: Date): string {
 export function etaDateTimeIssued(issueDate: string, at: Date): string {
   const today = cairoDate(at);
   if (issueDate > today) {
-    throw new EinvoiceRefused(422, "einvoice_issue_date_in_future", `the invoice is dated ${issueDate}, after today in Cairo (${today}); ETA refuses a document issued in the future`);
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_issue_date_in_future",
+      `the invoice is dated ${issueDate}, after today in Cairo (${today}); ETA refuses a document issued in the future`,
+    );
   }
   return issueDate === today ? `${at.toISOString().slice(0, 19)}Z` : `${issueDate}T20:59:59Z`;
 }
@@ -97,7 +116,12 @@ function lineTax(line: Rec, codes: ReadonlyMap<string, Rec>, where: string): Lin
   }
   const code = codes.get(codeId);
   const name = str(code, "code") ?? codeId;
-  if (code === undefined) throw new EinvoiceRefused(422, "einvoice_tax_code_unreadable", `${where} names a tax code that could not be read`);
+  if (code === undefined)
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_tax_code_unreadable",
+      `${where} names a tax code that could not be read`,
+    );
   const rate = decText(code, "rate_pct", `tax code ${name}`);
   const withholding = str(code, "kind") === "withholding";
   const declared = str(code, "eta_tax_type");
@@ -110,7 +134,11 @@ function lineTax(line: Rec, codes: ReadonlyMap<string, Rec>, where: string): Lin
     );
   }
   if ((taxType === "T4") !== withholding) {
-    throw new EinvoiceRefused(422, "einvoice_eta_tax_type_unsupported", `tax code ${name}: ETA type T4 is withholding, and the code's kind must say so (and only T4 may)`);
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_eta_tax_type_unsupported",
+      `tax code ${name}: ETA type T4 is withholding, and the code's kind must say so (and only T4 may)`,
+    );
   }
   const zero = parseDecimal(rate)?.units === 0n;
   const subType = str(code, "eta_tax_subtype") ?? (taxType === "T1" && !zero ? "V009" : null);
@@ -122,7 +150,11 @@ function lineTax(line: Rec, codes: ReadonlyMap<string, Rec>, where: string): Lin
     );
   }
   if (!ETA_SUBTYPE_RE[taxType as EtaComputedTaxType].test(subType)) {
-    throw new EinvoiceRefused(422, "einvoice_eta_tax_type_unsupported", `tax code ${name}: ${subType} is not a subtype of ${taxType}`);
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_eta_tax_type_unsupported",
+      `tax code ${name}: ${subType} is not a subtype of ${taxType}`,
+    );
   }
   return { tax: { taxType: taxType as EtaComputedTaxType, subType, rate } };
 }
@@ -139,7 +171,12 @@ function receiverOf(acct: Rec, totalCents: bigint): EtaParty {
     buildingNumber: str(acct, "building_number"),
   };
   const fullAddress = (): EtaParty["address"] => {
-    missingIn("the buyer's account", "einvoice_buyer_incomplete", { governorate: address.governate, city: address.regionCity, street: address.street, building_number: address.buildingNumber });
+    missingIn("the buyer's account", "einvoice_buyer_incomplete", {
+      governorate: address.governate,
+      city: address.regionCity,
+      street: address.street,
+      building_number: address.buildingNumber,
+    });
     const postal = str(acct, "postal_code");
     return {
       country,
@@ -152,7 +189,11 @@ function receiverOf(acct: Rec, totalCents: bigint): EtaParty {
   };
   if (country === "EG" && rin !== null) {
     if (!/^[0-9]{9}$/.test(rin)) {
-      throw new EinvoiceRefused(422, "einvoice_buyer_incomplete", "an Egyptian business buyer's vat_number is its nine-digit tax registration number");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_buyer_incomplete",
+        "an Egyptian business buyer's vat_number is its nine-digit tax registration number",
+      );
     }
     missingIn("the buyer's account", "einvoice_buyer_incomplete", { name });
     return { type: "B", id: rin, name: name!, address: fullAddress() };
@@ -162,7 +203,8 @@ function receiverOf(acct: Rec, totalCents: bigint): EtaParty {
     missingIn("the foreign buyer's account", "einvoice_buyer_incomplete", { name, vat_number: id });
     return { type: "F", id: id!, name: name!, address: fullAddress() };
   }
-  const nationalId = str(acct, "registration_scheme") === "NAT" ? str(acct, "registration_id") : null;
+  const nationalId =
+    str(acct, "registration_scheme") === "NAT" ? str(acct, "registration_id") : null;
   const threshold = BigInt(ETA_PERSON_RECEIVER_THRESHOLD_EGP) * 100n;
   if (totalCents >= threshold) {
     if (nationalId === null || !/^[0-9]{14}$/.test(nationalId)) {
@@ -175,7 +217,11 @@ function receiverOf(acct: Rec, totalCents: bigint): EtaParty {
     missingIn("the buyer's account", "einvoice_buyer_incomplete", { name });
     return { type: "P", id: nationalId, name: name!, address: fullAddress() };
   }
-  return { type: "P", ...(nationalId !== null ? { id: nationalId } : {}), ...(name !== null ? { name } : {}) };
+  return {
+    type: "P",
+    ...(nationalId !== null ? { id: nationalId } : {}),
+    ...(name !== null ? { name } : {}),
+  };
 }
 
 export interface MappedEtaDocument {
@@ -190,29 +236,58 @@ export function mapEtaDocument(records: EinvoiceSourceRecords): MappedEtaDocumen
   const inv = records.invoice;
   const number = str(inv, "invoice_number");
   const issueDate = str(inv, "issue_date");
-  if (number === null || issueDate === null) throw new EinvoiceRefused(422, "einvoice_invoice_incomplete", "the invoice has no invoice_number or issue_date");
+  if (number === null || issueDate === null)
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_invoice_incomplete",
+      "the invoice has no invoice_number or issue_date",
+    );
   const currency = str(inv, "currency");
   if (currency !== "EGP") {
-    throw new EinvoiceRefused(422, "einvoice_currency_unsupported", `an Egyptian e-document is issued in EGP here; this invoice is in ${currency ?? "no currency"}`);
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_currency_unsupported",
+      `an Egyptian e-document is issued in EGP here; this invoice is in ${currency ?? "no currency"}`,
+    );
   }
   const docType = str(inv, "document_type");
-  const type: EtaDocumentType = docType === "credit_note" ? "credit_note" : docType === "debit_note" ? "debit_note" : "invoice";
+  const type: EtaDocumentType =
+    docType === "credit_note" ? "credit_note" : docType === "debit_note" ? "debit_note" : "invoice";
   let referencesSourceId: string | null = null;
   if (type !== "invoice") {
     if (records.original === null) {
-      throw new EinvoiceRefused(422, "einvoice_credit_reference_required", `a ${type.replace("_", " ")} must name the invoice it adjusts`);
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_credit_reference_required",
+        `a ${type.replace("_", " ")} must name the invoice it adjusts`,
+      );
     }
     referencesSourceId = str(records.original, "id");
   }
   const eta = records.settings.einvoicing?.eta;
-  const sellerName = records.settings.einvoicing?.sellerName ?? records.settings.company?.legalName ?? records.settings.company?.name ?? null;
+  const sellerName =
+    records.settings.einvoicing?.sellerName ??
+    records.settings.company?.legalName ??
+    records.settings.company?.name ??
+    null;
   if (eta === undefined || sellerName === null) {
-    throw new EinvoiceRefused(422, "einvoice_seller_incomplete", "set the seller's name and its Egyptian e-invoicing settings (registration number, activity code, branch and address) first", {
-      missing: [...(eta === undefined ? ["einvoicing.eta"] : []), ...(sellerName === null ? ["sellerName"] : [])],
-    });
+    throw new EinvoiceRefused(
+      422,
+      "einvoice_seller_incomplete",
+      "set the seller's name and its Egyptian e-invoicing settings (registration number, activity code, branch and address) first",
+      {
+        missing: [
+          ...(eta === undefined ? ["einvoicing.eta"] : []),
+          ...(sellerName === null ? ["sellerName"] : []),
+        ],
+      },
+    );
   }
-  const lines = [...records.lines].sort((a, b) => Number(a["position"] ?? 0) - Number(b["position"] ?? 0));
-  if (lines.length === 0) throw new EinvoiceRefused(422, "einvoice_no_lines", "the invoice has no lines");
+  const lines = [...records.lines].sort(
+    (a, b) => Number(a["position"] ?? 0) - Number(b["position"] ?? 0),
+  );
+  if (lines.length === 0)
+    throw new EinvoiceRefused(422, "einvoice_no_lines", "the invoice has no lines");
   let net = 0n;
   let vat = 0n;
   let withholding = 0n;
@@ -239,9 +314,14 @@ export function mapEtaDocument(records: EinvoiceSourceRecords): MappedEtaDocumen
     };
     const c = computeEtaLine(line);
     if (cents(c.net) !== centsOf(l["line_total"])) {
-      throw new EinvoiceRefused(409, "einvoice_totals_mismatch", `${where}'s quantity × unit price does not round to its line_total; correct the line so the e-document states what the ledger posts`, {
-        fields: [`${where}.line_total`],
-      });
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_totals_mismatch",
+        `${where}'s quantity × unit price does not round to its line_total; correct the line so the e-document states what the ledger posts`,
+        {
+          fields: [`${where}.line_total`],
+        },
+      );
     }
     net += cents(c.net);
     if (line.tax?.taxType === "T1") vat += cents(c.tax);
@@ -253,7 +333,9 @@ export function mapEtaDocument(records: EinvoiceSourceRecords): MappedEtaDocumen
       ["subtotal", centsOf(inv["subtotal"]), net],
       ["tax_total", centsOf(inv["tax_total"]), vat],
       ["total", centsOf(inv["total"]), net + vat],
-      ...(inv["withholding_total"] !== undefined && inv["withholding_total"] !== null ? [["withholding_total", centsOf(inv["withholding_total"]), withholding] as const] : []),
+      ...(inv["withholding_total"] !== undefined && inv["withholding_total"] !== null
+        ? [["withholding_total", centsOf(inv["withholding_total"]), withholding] as const]
+        : []),
     ] as const
   )
     .filter(([, stated, computed]) => stated !== computed)

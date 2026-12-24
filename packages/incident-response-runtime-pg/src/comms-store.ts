@@ -47,10 +47,7 @@ export const COMMS_COLUMN_NAMES: readonly string[] = Object.freeze([
   "updated_at",
 ]);
 
-export const COMMS_JSONB_COLUMNS: ReadonlySet<string> = new Set([
-  "languages",
-  "delivery_channels",
-]);
+export const COMMS_JSONB_COLUMNS: ReadonlySet<string> = new Set(["languages", "delivery_channels"]);
 
 export const COMMS_COLUMNS = COMMS_COLUMN_NAMES.join(", ");
 
@@ -181,10 +178,7 @@ export function rowToComms(row: Record<string, unknown>): StoredComms {
     supersedesId: asNullableString(row["supersedes_id"]),
     retractedAt: asNullableIso(row["retracted_at"]),
     ...maybe("retractedReason", asNullableString(row["retracted_reason"])),
-    ...maybe(
-      "breachNotificationDeadlineAt",
-      asNullableIso(row["breach_notification_deadline_at"]),
-    ),
+    ...maybe("breachNotificationDeadlineAt", asNullableIso(row["breach_notification_deadline_at"])),
     ...maybe(
       "breachNotificationDelayReason",
       asNullableString(row["breach_notification_delay_reason"]),

@@ -214,8 +214,10 @@ export function resolveWindow(
   maxRangeDays: number,
 ): IntegrityVerdictWindow | { readonly error: string; readonly detail: string } {
   const toMs = rawTo === undefined ? now.getTime() : Date.parse(rawTo);
-  if (!Number.isFinite(toMs)) return { error: "invalid_request", detail: `unparseable to: ${String(rawTo)}` };
-  const fromMs = rawFrom === undefined ? toMs - DEFAULT_WINDOW_DAYS * MS_PER_DAY : Date.parse(rawFrom);
+  if (!Number.isFinite(toMs))
+    return { error: "invalid_request", detail: `unparseable to: ${String(rawTo)}` };
+  const fromMs =
+    rawFrom === undefined ? toMs - DEFAULT_WINDOW_DAYS * MS_PER_DAY : Date.parse(rawFrom);
   if (!Number.isFinite(fromMs)) {
     return { error: "invalid_request", detail: `unparseable from: ${String(rawFrom)}` };
   }
@@ -229,9 +231,7 @@ export function resolveWindow(
   return { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() };
 }
 
-function isRefusal(
-  value: unknown,
-): value is { readonly error: string; readonly detail: string } {
+function isRefusal(value: unknown): value is { readonly error: string; readonly detail: string } {
   return typeof value === "object" && value !== null && "error" in value;
 }
 
@@ -308,7 +308,10 @@ function readRequest(
   if (isRefusal(window)) return json(statusFor(window.error), window);
 
   const verdictRaw = presentValue(firstQueryValue(query["verdict"]));
-  if (verdictRaw !== undefined && !(INTEGRITY_VERDICT_VALUES as readonly string[]).includes(verdictRaw)) {
+  if (
+    verdictRaw !== undefined &&
+    !(INTEGRITY_VERDICT_VALUES as readonly string[]).includes(verdictRaw)
+  ) {
     return json(400, { error: "invalid_request", detail: `unknown verdict ${verdictRaw}` });
   }
   const limitRaw = presentValue(firstQueryValue(query["limit"]));

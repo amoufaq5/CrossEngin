@@ -151,7 +151,11 @@ export class S3ObjectStore {
   }
 
   /** The `host` header and the encoded canonical URI for a key (or the bucket itself, for `null`). */
-  private target(key: string | null): { readonly host: string; readonly uri: string; readonly origin: string } {
+  private target(key: string | null): {
+    readonly host: string;
+    readonly uri: string;
+    readonly origin: string;
+  } {
     const encodedKey = key === null ? "" : awsUriEncode(key, true);
     if (this.config.addressing === "virtual_host") {
       const host = `${this.config.bucket}.${this.endpointUrl.host}`;
@@ -327,7 +331,8 @@ export class S3ObjectStore {
     ];
     if (continuationToken !== null) query.push(["continuation-token", continuationToken]);
     const response = await this.send("ListObjectsV2", "GET", null, query, {}, null);
-    if (response.status < 200 || response.status >= 300) return this.fail("ListObjectsV2", response);
+    if (response.status < 200 || response.status >= 300)
+      return this.fail("ListObjectsV2", response);
     return parseListObjectsV2(await response.text());
   }
 
@@ -351,7 +356,8 @@ export class S3ObjectStore {
       { "content-md5": md5, "content-type": "application/xml" },
       body,
     );
-    if (response.status < 200 || response.status >= 300) return this.fail("DeleteObjects", response);
+    if (response.status < 200 || response.status >= 300)
+      return this.fail("DeleteObjects", response);
     return parseDeleteResult(await response.text());
   }
 

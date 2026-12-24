@@ -40,7 +40,8 @@ function mockConn(calls: Call[], opts: { throws?: boolean } = {}): PgConnection 
       if (opts.throws === true) throw new Error("db down");
       return { rows: [{ run_id: params?.[3] }], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
@@ -144,7 +145,9 @@ describe("PostgresEntityEventSink", () => {
     await sink.emit(event("salesorder.placed"));
     expect(asked).toEqual([TENANT]);
     expect(calls).toHaveLength(0);
-    const served = new PostgresEntityEventSink(mockConn(calls), async () => [orderPlacedJob], { now: NOW });
+    const served = new PostgresEntityEventSink(mockConn(calls), async () => [orderPlacedJob], {
+      now: NOW,
+    });
     await served.emit(event("salesorder.placed"));
     expect(inserts(calls)).toHaveLength(1);
   });

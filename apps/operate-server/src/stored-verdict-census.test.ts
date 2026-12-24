@@ -39,8 +39,12 @@ const read = (claims: readonly StoredVerdictClaim[]) => ({ kind: "read" as const
 
 describe("compareStoredVerdicts", () => {
   it("is consistent when every row's content is carried, and when there is no row", () => {
-    expect(compareStoredVerdicts({ census: read([claimAt(1), claimAt(3)]), chain: chainOf([0, 1, 2, 3]) }))
-      .toEqual({ outcome: "consistent", rows: 2, absent: 0, unbound: 0, absentVerdictIds: [] });
+    expect(
+      compareStoredVerdicts({
+        census: read([claimAt(1), claimAt(3)]),
+        chain: chainOf([0, 1, 2, 3]),
+      }),
+    ).toEqual({ outcome: "consistent", rows: 2, absent: 0, unbound: 0, absentVerdictIds: [] });
     // A new scope: nothing stored, so nothing a window or an empty chain could fail to answer.
     expect(compareStoredVerdicts({ census: read([]), chain: null }).outcome).toBe("consistent");
     expect(compareStoredVerdicts({ census: read([]), chain: [] }).outcome).toBe("consistent");
@@ -64,9 +68,9 @@ describe("compareStoredVerdicts", () => {
     const pointedRecorded = { ...claimAt(5), recordedDigest: digestAt(1) };
     const pointedReport = { ...claimAt(5), reportDigest: digestAt(1) };
     for (const claim of [pointedRecorded, pointedReport]) {
-      expect(compareStoredVerdicts({ census: read([claim]), chain: chainOf([0, 1, 2]) }).outcome).toBe(
-        "absent_from_chain",
-      );
+      expect(
+        compareStoredVerdicts({ census: read([claim]), chain: chainOf([0, 1, 2]) }).outcome,
+      ).toBe("absent_from_chain");
     }
   });
 
@@ -79,17 +83,21 @@ describe("compareStoredVerdicts", () => {
     ).toMatchObject({ outcome: "unbound_rows", rows: 3, absent: 0, unbound: 3 });
     // A legacy row with no recorded digest binds through its report alone.
     const legacy = { ...claimAt(1), recordedDigest: null };
-    expect(compareStoredVerdicts({ census: read([legacy]), chain: chainOf([0, 1]) }).outcome).toBe("consistent");
+    expect(compareStoredVerdicts({ census: read([legacy]), chain: chainOf([0, 1]) }).outcome).toBe(
+      "consistent",
+    );
   });
 
   it("answers nothing over a window or a withheld chain, and grades an unreadable census unproven", () => {
-    expect(compareStoredVerdicts({ census: read([claimAt(5)]), chain: chainOf([4, 5]) }).outcome).toBe(
+    expect(
+      compareStoredVerdicts({ census: read([claimAt(5)]), chain: chainOf([4, 5]) }).outcome,
+    ).toBe("unverifiable_here");
+    expect(compareStoredVerdicts({ census: read([claimAt(5)]), chain: null }).outcome).toBe(
       "unverifiable_here",
     );
-    expect(compareStoredVerdicts({ census: read([claimAt(5)]), chain: null }).outcome).toBe("unverifiable_here");
-    expect(compareStoredVerdicts({ census: { kind: "unreadable", detail: "x" }, chain: [] }).outcome).toBe(
-      "census_unreadable",
-    );
+    expect(
+      compareStoredVerdicts({ census: { kind: "unreadable", detail: "x" }, chain: [] }).outcome,
+    ).toBe("census_unreadable");
     expect(compareStoredVerdicts({ census: null, chain: [] })).toEqual(noStoredVerdictCensus());
   });
 
@@ -115,7 +123,11 @@ describe("STORED_VERDICT_CENSUS_GRADE", () => {
 describe("formatStoredVerdictCensus", () => {
   it("is silent on the healthy and the unrecorded census, and prints no digest or id", () => {
     expect(formatStoredVerdictCensus(noStoredVerdictCensus())).toEqual([]);
-    expect(formatStoredVerdictCensus(compareStoredVerdicts({ census: read([claimAt(1)]), chain: chainOf([0, 1]) }))).toEqual([]);
+    expect(
+      formatStoredVerdictCensus(
+        compareStoredVerdicts({ census: read([claimAt(1)]), chain: chainOf([0, 1]) }),
+      ),
+    ).toEqual([]);
     for (const outcome of STORED_VERDICT_CENSUS_OUTCOMES) {
       const lines = formatStoredVerdictCensus({
         outcome,

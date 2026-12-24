@@ -16,10 +16,7 @@ export interface PgConnection {
    * transaction, which is why a caller must never rely on the snapshot for *correctness* it could
    * not also reach another way (see `PG_TRANSACTION_MODES`).
    */
-  transaction<T>(
-    fn: (tx: PgConnection) => Promise<T>,
-    options?: PgTransactionOptions,
-  ): Promise<T>;
+  transaction<T>(fn: (tx: PgConnection) => Promise<T>, options?: PgTransactionOptions): Promise<T>;
   withAdvisoryLock<T>(lockKey: bigint, fn: () => Promise<T>): Promise<T>;
   close(): Promise<void>;
 }
@@ -224,10 +221,7 @@ export function scopeFilter(tenantId: string | null, firstParam = 1): ScopeFilte
  * For the platform scope the two functions agree on `tenant_id IS NULL`, and that is the arm the
  * defect was always in: the platform read is the one that was answering with a tenant's row.
  */
-export function scopeFilterWithPlatform(
-  tenantId: string | null,
-  firstParam = 1,
-): ScopeFilter {
+export function scopeFilterWithPlatform(tenantId: string | null, firstParam = 1): ScopeFilter {
   if (tenantId === null) return scopeFilter(null, firstParam);
   assertScopeTenantId(tenantId);
   return {
@@ -500,7 +494,9 @@ export function describePgChannel(
   config: Pick<PgConfig, "ssl" | "sslRootCert">,
 ): PgChannelDescription {
   const assurance = pgChannelAssurance(config.ssl);
-  const parts = [`database channel: PGSSLMODE=${config.ssl} — ${PG_CHANNEL_ASSURANCE_DESCRIPTIONS[assurance]}`];
+  const parts = [
+    `database channel: PGSSLMODE=${config.ssl} — ${PG_CHANNEL_ASSURANCE_DESCRIPTIONS[assurance]}`,
+  ];
   const root = config.sslRootCert;
   if (sslModeValidatesCertificate(config.ssl)) {
     parts.push(
@@ -614,7 +610,12 @@ export const SERVING_POOL_SETTINGS: PgPoolSettings = Object.freeze({
 export const PG_POOL_SETTING_SPECS: Readonly<
   Record<
     PgPoolSettingKey,
-    { readonly flag: string; readonly min: number; readonly max: number; readonly zeroAllowed: boolean }
+    {
+      readonly flag: string;
+      readonly min: number;
+      readonly max: number;
+      readonly zeroAllowed: boolean;
+    }
   >
 > = {
   maxConnections: { flag: "--pg-pool-max", min: 1, max: 1000, zeroAllowed: false },
@@ -635,7 +636,9 @@ export const PG_POOL_SETTING_SPECS: Readonly<
   },
 };
 
-export const PG_POOL_SETTING_KEYS = Object.keys(PG_POOL_SETTING_SPECS) as readonly PgPoolSettingKey[];
+export const PG_POOL_SETTING_KEYS = Object.keys(
+  PG_POOL_SETTING_SPECS,
+) as readonly PgPoolSettingKey[];
 
 /** The setting a flag names, or `undefined` when the flag is not one of these. */
 export function pgPoolSettingForFlag(flag: string): PgPoolSettingKey | undefined {

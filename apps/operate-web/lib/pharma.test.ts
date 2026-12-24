@@ -39,7 +39,13 @@ describe("expiryDashboard", () => {
     );
     expect(rows.map((r) => r.bucket)).toEqual([...EXPIRY_BUCKETS]);
     expect(rows.find((r) => r.bucket === "expired")?.lots).toBe(1);
-    expect(rows.find((r) => r.bucket === "0-3")).toEqual({ bucket: "0-3", lots: 1, quarantine: 1, released: 0, units: null });
+    expect(rows.find((r) => r.bucket === "0-3")).toEqual({
+      bucket: "0-3",
+      lots: 1,
+      quarantine: 1,
+      released: 0,
+      units: null,
+    });
     expect(rows.find((r) => r.bucket === "3-6")?.released).toBe(1);
     expect(rows.find((r) => r.bucket === "24+")?.lots).toBe(1);
     expect(rows.find((r) => r.bucket === "12-24")?.lots).toBe(0);

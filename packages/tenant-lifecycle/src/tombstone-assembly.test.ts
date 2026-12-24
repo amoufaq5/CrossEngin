@@ -134,9 +134,10 @@ describe("the vocabulary", () => {
     for (const disposition of SUBSYSTEM_DISPOSITIONS) {
       expect(typeof DISPOSITION_REQUIRES_ATTESTATION[disposition], disposition).toBe("boolean");
     }
-    expect(
-      SUBSYSTEM_DISPOSITIONS.filter((d) => !DISPOSITION_REQUIRES_ATTESTATION[d]),
-    ).toEqual(["absent", "present_not_erased"]);
+    expect(SUBSYSTEM_DISPOSITIONS.filter((d) => !DISPOSITION_REQUIRES_ATTESTATION[d])).toEqual([
+      "absent",
+      "present_not_erased",
+    ]);
   });
 
   it("names every refusal reason once", () => {
@@ -233,7 +234,9 @@ const PERFORMED_ONLY: DeletionCapabilities = caps({
 describe("DeletionCapabilitiesSchema", () => {
   it("accepts a total declaration", () => {
     expect(DeletionCapabilitiesSchema.safeParse(PERFORMED_ONLY).success).toBe(true);
-    expect(DeletionCapabilitiesSchema.safeParse(CONSERVATIVE_DELETION_CAPABILITIES).success).toBe(true);
+    expect(DeletionCapabilitiesSchema.safeParse(CONSERVATIVE_DELETION_CAPABILITIES).success).toBe(
+      true,
+    );
   });
 
   it("refuses a declaration missing a subsystem", () => {
@@ -258,8 +261,12 @@ describe("DeletionCapabilitiesSchema", () => {
   });
 
   it("rejects an unknown subsystem and an unknown disposition", () => {
-    expect(DeletionCapabilitiesSchema.safeParse({ ...PERFORMED_ONLY, blobs: "absent" }).success).toBe(false);
-    expect(DeletionCapabilitiesSchema.safeParse({ ...PERFORMED_ONLY, caches: "maybe" }).success).toBe(false);
+    expect(
+      DeletionCapabilitiesSchema.safeParse({ ...PERFORMED_ONLY, blobs: "absent" }).success,
+    ).toBe(false);
+    expect(
+      DeletionCapabilitiesSchema.safeParse({ ...PERFORMED_ONLY, caches: "maybe" }).success,
+    ).toBe(false);
   });
 
   it("refuses tenant_schema: absent, naming why", () => {
@@ -332,7 +339,9 @@ describe("requiredSubsystemsFor", () => {
   });
 
   it("reports every subsystem for the conservative declaration", () => {
-    expect(requiredSubsystemsFor(CONSERVATIVE_DELETION_CAPABILITIES)).toEqual([...DELETION_SUBSYSTEMS]);
+    expect(requiredSubsystemsFor(CONSERVATIVE_DELETION_CAPABILITIES)).toEqual([
+      ...DELETION_SUBSYSTEMS,
+    ]);
   });
 
   it("returns DELETION_SUBSYSTEMS order, so the derived list is stable", () => {
@@ -348,9 +357,9 @@ describe("requiredSubsystemsFor", () => {
 
   it("is the exact complement of absentSubsystemsFor", () => {
     const declaration = caps({ backups: "absent", caches: "retains" });
-    expect([...requiredSubsystemsFor(declaration), ...absentSubsystemsFor(declaration)].sort()).toEqual(
-      [...DELETION_SUBSYSTEMS].sort(),
-    );
+    expect(
+      [...requiredSubsystemsFor(declaration), ...absentSubsystemsFor(declaration)].sort(),
+    ).toEqual([...DELETION_SUBSYSTEMS].sort());
     expect(absentSubsystemsFor(declaration)).toEqual(["backups"]);
   });
 
@@ -440,7 +449,9 @@ describe("the two readings of a stored declaration", () => {
     expect(unerased.declarationState).toBe("covered_by_proof");
     if (absence.declarationState !== "covered_by_proof") return;
     if (unerased.declarationState !== "covered_by_proof") return;
-    expect([...absence.absentSubsystems].sort()).toEqual([...absentSubsystemsFor(capabilities)].sort());
+    expect([...absence.absentSubsystems].sort()).toEqual(
+      [...absentSubsystemsFor(capabilities)].sort(),
+    );
     expect([...unerased.unerasedSubsystems].sort()).toEqual(
       [...unerasedSubsystemsFor(capabilities)].sort(),
     );
@@ -484,7 +495,11 @@ describe("the two readings of a stored declaration", () => {
     const out = recordWith(PERFORMED_ONLY);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
-    const v1Shaped = { ...out.record, proofVersion: "v1" as const, capabilityDeclaration: undefined };
+    const v1Shaped = {
+      ...out.record,
+      proofVersion: "v1" as const,
+      capabilityDeclaration: undefined,
+    };
     expect(readDeclaredAbsences(v1Shaped)).toEqual({
       declarationState: "unknown_not_in_proof",
       reason: "v1_proof",
@@ -501,8 +516,12 @@ describe("the two readings of a stored declaration", () => {
 
 describe("PIPELINE_ERASES_UNCONDITIONALLY / SELF_EXEMPTION_BY_DISPOSITION", () => {
   it("are total over their enums, so a seventh subsystem or a fifth disposition must answer", () => {
-    expect(Object.keys(PIPELINE_ERASES_UNCONDITIONALLY).sort()).toEqual([...DELETION_SUBSYSTEMS].sort());
-    expect(Object.keys(SELF_EXEMPTION_BY_DISPOSITION).sort()).toEqual([...SUBSYSTEM_DISPOSITIONS].sort());
+    expect(Object.keys(PIPELINE_ERASES_UNCONDITIONALLY).sort()).toEqual(
+      [...DELETION_SUBSYSTEMS].sort(),
+    );
+    expect(Object.keys(SELF_EXEMPTION_BY_DISPOSITION).sort()).toEqual(
+      [...SUBSYSTEM_DISPOSITIONS].sort(),
+    );
   });
 
   it("name the two self-exempting dispositions and no others", () => {
@@ -517,7 +536,9 @@ describe("PIPELINE_ERASES_UNCONDITIONALLY / SELF_EXEMPTION_BY_DISPOSITION", () =
   it("refuse both self-exempting dispositions on both performed subsystems — the 2 × 2", () => {
     // Copied `addIssue` blocks are how the second disposition would reach one subsystem and not the
     // other, which is the half-widened predicate this pair exists to make impossible.
-    const performed = DELETION_SUBSYSTEMS.filter((s) => PIPELINE_ERASES_UNCONDITIONALLY[s] !== null);
+    const performed = DELETION_SUBSYSTEMS.filter(
+      (s) => PIPELINE_ERASES_UNCONDITIONALLY[s] !== null,
+    );
     expect([...performed].sort()).toEqual(["shared_tables", "tenant_schema"]);
     for (const subsystem of performed) {
       for (const disposition of ["absent", "present_not_erased"] as const) {
@@ -582,12 +603,16 @@ describe("DeletionAttestationSchema", () => {
     const base = { ...attest({ outcome: "retained" }), scope: undefined };
     expect(DeletionAttestationSchema.safeParse(base).success).toBe(false);
     expect(
-      DeletionAttestationSchema.safeParse({ ...base, retentionObligation: "none", retainedDataReference: "x" })
-        .success,
+      DeletionAttestationSchema.safeParse({
+        ...base,
+        retentionObligation: "none",
+        retainedDataReference: "x",
+      }).success,
       "'none' is not an obligation",
     ).toBe(false);
     expect(
-      DeletionAttestationSchema.safeParse({ ...base, retentionObligation: "tax_records_7y" }).success,
+      DeletionAttestationSchema.safeParse({ ...base, retentionObligation: "tax_records_7y" })
+        .success,
       "obligation without a reference",
     ).toBe(false);
     expect(
@@ -690,7 +715,10 @@ describe("assembleTombstone", () => {
     const out = assembleTombstone(
       inputOf({
         requiredSubsystems: ["tenant_schema", "caches"],
-        attestations: [attest(), attest({ subsystem: "caches", outcome: "nothing_to_erase", scope: undefined })],
+        attestations: [
+          attest(),
+          attest({ subsystem: "caches", outcome: "nothing_to_erase", scope: undefined }),
+        ],
       }),
     );
     expect(out.ok).toBe(true);
@@ -705,12 +733,16 @@ describe("assembleTombstone", () => {
 
   it("refuses a malformed attestation without folding it into the scope", () => {
     const out = assembleTombstone(
-      inputOf({ attestations: [attest(), attest({ subsystem: "caches", scope: { rowCount: 999 } })] }),
+      inputOf({
+        attestations: [attest(), attest({ subsystem: "caches", scope: { rowCount: 999 } })],
+      }),
     );
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.refusals.map((r) => r.reason)).toContain("invalid_attestation");
-    expect(out.refusals.find((r) => r.reason === "invalid_attestation")?.detail).toContain("attestation 1");
+    expect(out.refusals.find((r) => r.reason === "invalid_attestation")?.detail).toContain(
+      "attestation 1",
+    );
   });
 
   it("refuses four-eyes and a missing anchor", () => {
@@ -869,11 +901,9 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
       ),
     );
     expect(out.record.contentManifestSha256).not.toBe(
-      computeContentManifestSha256V3(
-        out.record.scope,
-        asCapabilityDeclaration(PERFORMED_ONLY),
-        { obligations: [] },
-      ),
+      computeContentManifestSha256V3(out.record.scope, asCapabilityDeclaration(PERFORMED_ONLY), {
+        obligations: [],
+      }),
     );
     expect(out.record.contentManifestSha256).not.toBe(
       computeContentManifestSha256V2(out.record.scope, asCapabilityDeclaration(PERFORMED_ONLY)),
@@ -1020,9 +1050,7 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     expect(out.record.capabilityDeclaration).toBeUndefined();
     expect(out.record.recordStorage).toBeUndefined();
     expect(out.declaration).toBeUndefined();
-    expect(out.record.contentManifestSha256).toBe(
-      computeContentManifestSha256(out.record.scope),
-    );
+    expect(out.record.contentManifestSha256).toBe(computeContentManifestSha256(out.record.scope));
     expect(readDeclaredAbsences(out.record)).toEqual({
       declarationState: "unknown_not_in_proof",
       reason: "v1_proof",
@@ -1032,9 +1060,7 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
   it("refuses a retains subsystem that did not attest", () => {
     // The rule `retains` exists for: a lawful retention is a claim the proof must carry, so the
     // subsystem is still obliged to speak.
-    const out = assembleTombstone(
-      declaredInputOf(caps({ ...PERFORMED_ONLY, backups: "retains" })),
-    );
+    const out = assembleTombstone(declaredInputOf(caps({ ...PERFORMED_ONLY, backups: "retains" })));
     expect(out.ok).toBe(false);
     if (out.ok) return;
     const unattested = out.refusals.filter((r) => r.reason === "subsystem_unattested");
@@ -1073,7 +1099,10 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     // put figures in a proof that says the subsystem is not there.
     const out = assembleTombstone(
       declaredInputOf(PERFORMED_ONLY, {
-        attestations: [attest(), attest({ subsystem: "caches", outcome: "nothing_to_erase", scope: undefined })],
+        attestations: [
+          attest(),
+          attest({ subsystem: "caches", outcome: "nothing_to_erase", scope: undefined }),
+        ],
       }),
     );
     expect(out.ok).toBe(false);
@@ -1110,7 +1139,10 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     // Re-parsed at the point of use, because a totality rule enforced only at the config boundary is
     // one `as` away from being no rule.
     const out = assembleTombstone(
-      declaredInputOf({ tenant_schema: "erases", caches: "absent" } as unknown as DeletionCapabilities),
+      declaredInputOf({
+        tenant_schema: "erases",
+        caches: "absent",
+      } as unknown as DeletionCapabilities),
     );
     expect(out.ok).toBe(false);
     if (out.ok) return;
@@ -1139,9 +1171,9 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     expect("record" in out).toBe(false);
     if (out.ok) return;
     expect(out.refusals.map((r) => r.reason)).toContain("record_storage_undeclared");
-    expect(
-      out.refusals.find((r) => r.reason === "record_storage_undeclared")?.detail,
-    ).toContain("typed relations");
+    expect(out.refusals.find((r) => r.reason === "record_storage_undeclared")?.detail).toContain(
+      "typed relations",
+    );
   });
 
   it("refuses a record-storage declaration on the legacy requiredSubsystems path", () => {
@@ -1158,7 +1190,10 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
   });
 
   it("signs the erasure's coverage as v5 when it is supplied, and v4 when it is not (ADR-0610)", () => {
-    const coverage = { examinedTables: ["meta.orders", "meta.users"], retainedTables: ["meta.invoices"] };
+    const coverage = {
+      examinedTables: ["meta.orders", "meta.users"],
+      retainedTables: ["meta.invoices"],
+    };
     const v5 = assembleTombstone(declaredInputOf(PERFORMED_ONLY, { erasureCoverage: coverage }));
     expect(v5.ok).toBe(true);
     if (!v5.ok) return;
@@ -1209,9 +1244,10 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
       expect(out.ok, recordStorage.model).toBe(false);
       expect("record" in out).toBe(false);
       if (out.ok) return;
-      expect(out.refusals.map((r) => r.reason), recordStorage.model).toContain(
-        "record_storage_invalid",
-      );
+      expect(
+        out.refusals.map((r) => r.reason),
+        recordStorage.model,
+      ).toContain("record_storage_invalid");
       // The zod path, so an operator is sent to the field rather than to the declaration.
       expect(
         out.refusals.find((r) => r.reason === "record_storage_invalid")?.detail,
@@ -1228,9 +1264,9 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     );
     expect(out.ok).toBe(false);
     if (out.ok) return;
-    expect(
-      out.refusals.find((r) => r.reason === "record_storage_invalid")?.detail,
-    ).toContain("relationCount:");
+    expect(out.refusals.find((r) => r.reason === "record_storage_invalid")?.detail).toContain(
+      "relationCount:",
+    );
   });
 
   it("names nothing about record storage when neither scope declaration was given", () => {
@@ -1273,9 +1309,12 @@ describe("assembleTombstone, with scope derived from a declaration", () => {
     // Two sequential checks rather than a chain: a declaration that does not parse must not hide the
     // second thing the capabilities path needs, or fixing the first reveals the second.
     const out = assembleTombstone(
-      declaredInputOf({ tenant_schema: "erases", caches: "absent" } as unknown as DeletionCapabilities, {
-        recordStorage: undefined,
-      }),
+      declaredInputOf(
+        { tenant_schema: "erases", caches: "absent" } as unknown as DeletionCapabilities,
+        {
+          recordStorage: undefined,
+        },
+      ),
     );
     expect(out.ok).toBe(false);
     if (out.ok) return;
@@ -1371,7 +1410,9 @@ describe("tombstoneMatchesAttestations", () => {
     // internally consistent either way, but its evidence no longer composes to its claim.
     expect(verifyTombstoneHashes(out.record)).toEqual({ contentManifestOk: true, proofOk: true });
     expect(
-      tombstoneMatchesAttestations(out.record, [attest({ scope: { schemas: ["t_abc"], rowCount: 1 } })]),
+      tombstoneMatchesAttestations(out.record, [
+        attest({ scope: { schemas: ["t_abc"], rowCount: 1 } }),
+      ]),
     ).toBe(false);
   });
 
@@ -1494,9 +1535,7 @@ describe("tombstoneMatchesAttestations", () => {
     if (!out.ok) return;
     expect(out.record.proofVersion).toBe("v1");
     expect(out.record.retainedReason).toBeDefined();
-    expect(
-      tombstoneMatchesAttestations(out.record, [attest()]),
-    ).toBe(true);
+    expect(tombstoneMatchesAttestations(out.record, [attest()])).toBe(true);
   });
 });
 
@@ -1874,10 +1913,7 @@ describe("the content manifest's bytes do not move", () => {
     // emits v3 now (ADR-0331). The digests below are the ones a pre-ADR-0331 `dist/` produced for
     // exactly this input, transcribed from a run of it — so every v2 record on file still verifies.
     const scope = composeDeletionScope(FIXTURE_ATTESTATIONS);
-    const v2 = computeContentManifestSha256V2(
-      scope,
-      asCapabilityDeclaration(FIXTURE_CAPABILITIES),
-    );
+    const v2 = computeContentManifestSha256V2(scope, asCapabilityDeclaration(FIXTURE_CAPABILITIES));
     expect(v2).toBe("132f4a6e2e5bfadd124507f7edbeaf14bd4e5bbf830f14c0ff9079af07a07858");
     expect(
       computeProofSha256({
@@ -2027,11 +2063,16 @@ describe("the content manifest's bytes do not move", () => {
     // retention claim had to construct is here by construction — and a stripped schema therefore
     // cannot render identically to a model that never had one.
     expect(
-      canonicalContentManifestV4(out.record.scope, declaration, { obligations: [] }, {
-        model: "document_rows",
-        schema: null,
-        relationCount: 0,
-      }),
+      canonicalContentManifestV4(
+        out.record.scope,
+        declaration,
+        { obligations: [] },
+        {
+          model: "document_rows",
+          schema: null,
+          relationCount: 0,
+        },
+      ),
     ).toContain('"recordStorage":{"model":"document_rows","relationCount":0,"schema":null}');
   });
 
@@ -2142,9 +2183,7 @@ describe("the content manifest's bytes do not move", () => {
         '"rowCount":120,"schemas":["tenant_abc"],"searchIndexes":[],"storageBytes":69632,' +
         '"tables":["meta.operate_entity_records","meta.users","tenant_abc.invoice"]}',
     );
-    expect(computeContentManifestSha256(out.record.scope)).toBe(
-      out.record.contentManifestSha256,
-    );
+    expect(computeContentManifestSha256(out.record.scope)).toBe(out.record.contentManifestSha256);
   });
 
   it("keeps those digests when a subsystem restates the same erasure as a retention", () => {

@@ -14,7 +14,13 @@ import { parseServeArgs } from "./cli.js";
 import { loadBuiltinPack } from "./manifest-source.js";
 import { parseApiKeySpec } from "./principals.js";
 import { buildOperateHttpServer } from "./server.js";
-import { auditEmitterAvailable, createNodeRequestListener, serve, type NodeReqLike, type NodeResLike } from "./node.js";
+import {
+  auditEmitterAvailable,
+  createNodeRequestListener,
+  serve,
+  type NodeReqLike,
+  type NodeResLike,
+} from "./node.js";
 
 // Random per run, so no fixed secret-shaped literal sits in the tree (ADR-0420).
 const STRONG_KEY = randomBytes(32).toString("hex");
@@ -49,7 +55,11 @@ function mockReq(opts: {
   };
 }
 
-function mockRes(): NodeResLike & { status: number; headers: Record<string, string>; body: Uint8Array | null } {
+function mockRes(): NodeResLike & {
+  status: number;
+  headers: Record<string, string>;
+  body: Uint8Array | null;
+} {
   return {
     status: 0,
     headers: {},
@@ -68,9 +78,14 @@ describe("createNodeRequestListener", () => {
   it("serves a GET through the Node glue", async () => {
     const listener = createNodeRequestListener(httpServer());
     const res = mockRes();
-    await listener(mockReq({ method: "GET", url: "/v1/products", headers: { "x-api-key": "key-manager" } }), res);
+    await listener(
+      mockReq({ method: "GET", url: "/v1/products", headers: { "x-api-key": "key-manager" } }),
+      res,
+    );
     expect(res.status).toBe(200);
-    const parsed = JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as { data: unknown[] };
+    const parsed = JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as {
+      data: unknown[];
+    };
     expect(Array.isArray(parsed.data)).toBe(true);
   });
 
@@ -90,7 +105,9 @@ describe("createNodeRequestListener", () => {
     await listener(req, res);
     expect(res.status).toBe(413);
     expect(res.headers["content-type"]).toBe("application/problem+json");
-    const parsed = JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as { status: number };
+    const parsed = JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as {
+      status: number;
+    };
     expect(parsed.status).toBe(413);
   });
 
@@ -103,7 +120,14 @@ describe("createNodeRequestListener", () => {
     ]);
     const res = mockRes();
     const body = new TextEncoder().encode(
-      JSON.stringify({ sku: "S1", name: "A".repeat(4000), unit_price: 2, unit_cost: 1, status: "active", category: "grocery" }),
+      JSON.stringify({
+        sku: "S1",
+        name: "A".repeat(4000),
+        unit_price: 2,
+        unit_cost: 1,
+        status: "active",
+        category: "grocery",
+      }),
     );
     await listener(
       mockReq({
@@ -160,7 +184,16 @@ describe("createNodeRequestListener", () => {
   it("collects a POST body and creates a record", async () => {
     const listener = createNodeRequestListener(httpServer());
     const res = mockRes();
-    const body = new TextEncoder().encode(JSON.stringify({ sku: "S1", name: "A", unit_price: 2, unit_cost: 1, status: "active", category: "grocery" }));
+    const body = new TextEncoder().encode(
+      JSON.stringify({
+        sku: "S1",
+        name: "A",
+        unit_price: 2,
+        unit_cost: 1,
+        status: "active",
+        category: "grocery",
+      }),
+    );
     await listener(
       mockReq({
         method: "POST",
@@ -230,7 +263,14 @@ describe("serve — real loopback boot", () => {
   it("boots a listening server and answers a request", async () => {
     const running = await serve(
       // A token the M-28 entropy floor admits: the boot now refuses a guessable api-key token.
-      parseServeArgs(["--pack", "erp-retail", "--port", "0", "--api-key", `${STRONG_KEY}:store_manager:${TENANT}`]),
+      parseServeArgs([
+        "--pack",
+        "erp-retail",
+        "--port",
+        "0",
+        "--api-key",
+        `${STRONG_KEY}:store_manager:${TENANT}`,
+      ]),
     );
     try {
       const status = await get(running.port, "/v1/products", STRONG_KEY);
@@ -242,7 +282,16 @@ describe("serve — real loopback boot", () => {
 
   it("refuses to boot on a guessable api-key token unless --allow-weak-api-keys says so (M-28)", async () => {
     await expect(
-      serve(parseServeArgs(["--pack", "erp-retail", "--port", "0", "--api-key", `key-manager:store_manager:${TENANT}`])),
+      serve(
+        parseServeArgs([
+          "--pack",
+          "erp-retail",
+          "--port",
+          "0",
+          "--api-key",
+          `key-manager:store_manager:${TENANT}`,
+        ]),
+      ),
     ).rejects.toThrow(/--allow-weak-api-keys/);
     const running = await serve(
       parseServeArgs([
@@ -450,7 +499,9 @@ describe("serve() — the settlement coverage flag reaches both gateways and the
     // report. `surveySettlementCoverage` is called with the flag rather than with `false`.
     const at = src.indexOf("surveySettlementCoverage(manifest, {");
     expect(at).toBeGreaterThan(-1);
-    expect(src.slice(at, at + 180)).toContain("allowUncoveredSettlement: options.allowUncoveredSettlement");
+    expect(src.slice(at, at + 180)).toContain(
+      "allowUncoveredSettlement: options.allowUncoveredSettlement",
+    );
   });
 
   it("is forwarded on again by server.ts, the hop that IS class-fenced", () => {
@@ -582,10 +633,9 @@ describe("serve() — the tenant-settings grant reaches both gateways", () => {
     // The cast is needed (`RoleName` is branded) and `as never` is not the cast: it accepts any
     // type at all, so it would have validated nothing if this field's type changed — ADR-0362's
     // annotation-standing-in-for-a-check, in the forwarding literal for precisely this field.
-    expect(
-      serverSrc,
-      "adminRoles went back to `as never`, which accepts any type",
-    ).not.toContain("adminRoles: options.adminRoles as never");
+    expect(serverSrc, "adminRoles went back to `as never`, which accepts any type").not.toContain(
+      "adminRoles: options.adminRoles as never",
+    );
   });
 
   it("says the grant at boot, which was the half with no surface at all", () => {
@@ -809,7 +859,9 @@ describe("serve()'s two buildOperateHttpServer literals", () => {
     const stripped = stripComments(serverSrc);
     const toGateway = serverLiteral(stripped, "buildOperateGateway(options.manifest, {");
     const toServer = serverLiteral(stripped, "new OperateHttpServer({");
-    const perTenantOnly = Object.keys(notPassed[1] ?? {}).filter((f) => !(f in (notPassed[0] ?? {})));
+    const perTenantOnly = Object.keys(notPassed[1] ?? {}).filter(
+      (f) => !(f in (notPassed[0] ?? {})),
+    );
     expect(perTenantOnly, "the per-tenant site excuses nothing of its own").not.toEqual([]);
     for (const f of perTenantOnly) {
       expect(
@@ -853,17 +905,23 @@ describe("serve()'s per-tenant routing reads what it verified and serves what it
 
   it("hands the per-tenant dispatch a verifier over the gateways' own JWT config", () => {
     expect(dispatchAt).toBeGreaterThan(-1);
-    expect(dispatchSpan).toMatch(/verifyBearer:\s*jwt\s*!==\s*null\s*\?\s*bearerTenantVerifier\(jwt\)\s*:\s*null/);
+    expect(dispatchSpan).toMatch(
+      /verifyBearer:\s*jwt\s*!==\s*null\s*\?\s*bearerTenantVerifier\(jwt\)\s*:\s*null/,
+    );
   });
 
   it("compiles a tenant's gateway against the manifest the registry is serving, and refuses a stranded one", () => {
     // Through `ensureTenantServing`, which names a refused privilege (ADR-0561) and otherwise returns
     // the registry's answer untouched — so the stranded and served arms below are the registry's own.
-    const at = src.indexOf("ensureTenantServing(tenantStoreRegistry, tenantId, tenantManifest)");
+    const at = src.search(
+      /ensureTenantServing\(\s*tenantStoreRegistry,\s*tenantId,\s*tenantManifest,?\s*\)/,
+    );
     expect(at).toBeGreaterThan(-1);
     expect(src).not.toContain("tenantStoreRegistry.ensureServing(tenantId, tenantManifest)");
     const after = src.slice(at, at + 4000);
-    expect(after).toMatch(/if \(schemaServing\.kind === "stranded"\) \{\s*throw new TenantSchemaStranded\(/);
+    expect(after).toMatch(
+      /if \(schemaServing\.kind === "stranded"\) \{\s*throw new TenantSchemaStranded\(/,
+    );
     expect(after).toMatch(/manifest:\s*served,/);
     // `served` and never `tenantManifest`, including for a company served an industry pack (ADR-0523).
     expect(after).toMatch(/:\s*tenantStoreFor\(served\)/);
@@ -956,7 +1014,11 @@ describe("both chain passes are pinned to the deployment's own key (H-18)", () =
   });
 
   it("hands the pin to both lifecycles", () => {
-    const sites = [...src.matchAll(/build(Checkpoint|IntegrityProof)Lifecycle\(conn, \w+, \{[\s\S]*?registry: ([^,\n]+),/g)];
+    const sites = [
+      ...src.matchAll(
+        /build(Checkpoint|IntegrityProof)Lifecycle\(conn, \w+, \{[\s\S]*?registry: ([^,\n]+),/g,
+      ),
+    ];
     expect(sites.map((m) => m[1]).sort()).toEqual(["Checkpoint", "IntegrityProof"]);
     // Not `chainTrust ?? new PostgresKeyRegistry(conn)`, which is what this read before: that arm
     // was unreachable (both blocks mount only once a key resolved, which builds the pin) and was the
@@ -1082,7 +1144,9 @@ describe("the job survey is unconditional, derived, and total over its own vocab
     // between the registry call and this line opens a condition.
     const head = src.slice(src.indexOf("buildJobHandlerRegistry("), at);
     expect(head, "no condition between the survey and its boot line").not.toContain("if (");
-    expect(src.slice(at, at + 400), "the served count").toContain("deploymentJobSurvey.served.length");
+    expect(src.slice(at, at + 400), "the served count").toContain(
+      "deploymentJobSurvey.served.length",
+    );
     expect(src.slice(at, at + 400), "the unservable count").toContain("unservable.length");
     expect(src.slice(at, at + 400), "the mounted producer set").toContain("mountedProducers");
   });
@@ -1099,20 +1163,26 @@ describe("the job producers enqueue only what this binary handles", () => {
 
   it("derives each company's served set from its own manifest and --job-actor-role, before either producer is built (ADR-0541)", () => {
     const opts = src.indexOf("const erpJobCoverageOptions = {");
-    const decl = src.indexOf("const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);");
+    const decl = src.indexOf(
+      "const erpJobs = erpJobCoverage(manifest, options.jobActorRoles, erpJobCoverageOptions);",
+    );
     const perCompany = src.indexOf("const jobsRunningFor = (tenantId: string)");
     const sink = src.indexOf("new PostgresEntityEventSink(");
     expect(opts, "the coverage options").toBeGreaterThan(-1);
     expect(decl, "the deployment's coverage").toBeGreaterThan(opts);
     expect(perCompany, "the per-company declaration list").toBeGreaterThan(decl);
     expect(sink, "the event sink after it").toBeGreaterThan(perCompany);
-    expect(src.slice(perCompany, perCompany + 200)).toContain("tenantJobs.declarationsFor(tenantId)");
+    expect(src.slice(perCompany, perCompany + 200)).toContain(
+      "tenantJobs.declarationsFor(tenantId)",
+    );
     // The coverage is told about --segregation-of-duties, which decides whether a job may draft a
     // record that a person could never approve — under every manifest a company can be served.
     expect(src.slice(opts, decl)).toContain("segregationOfDuties: options.segregationOfDuties");
     const source = src.indexOf("tenantJobs = buildTenantJobSource({");
     expect(source, "the per-company source").toBeGreaterThan(-1);
-    expect(src.slice(source, source + 400)).toContain("handledFor: (m) => new Set(erpJobCoverageOf(m).handled)");
+    expect(src.slice(source, source + 400)).toContain(
+      "handledFor: (m) => new Set(erpJobCoverageOf(m).handled)",
+    );
   });
 
   it("hands both producers each company's list and neither the whole manifest's", () => {
@@ -1125,10 +1195,14 @@ describe("the job producers enqueue only what this binary handles", () => {
   });
 
   it("asks each company's admission before a handler does any work", () => {
-    const at = src.indexOf("const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({");
+    const at = src.indexOf(
+      "const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({",
+    );
     expect(at).toBeGreaterThan(-1);
     const literal = src.slice(at, src.indexOf("});", at));
-    expect(literal).toContain("coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf))");
+    expect(literal).toContain(
+      "coverage: unionErpJobCoverage(servableManifests.map(erpJobCoverageOf))",
+    );
     expect(literal).toContain("tenantJobs.admits(tenantId, jobId)");
   });
 
@@ -1150,7 +1224,9 @@ describe("the job producers enqueue only what this binary handles", () => {
     const survey = src.indexOf("onSurvey: (report): void => {");
     expect(src.slice(survey, survey + 2400)).toContain("designJobs: designJobReportFor(");
     const routes = src.indexOf("...buildAiDesignRoutes({");
-    expect(src.slice(routes, src.indexOf("summarize: manifestSummary", routes))).toContain("return designJobReportFor(resolved, parent,");
+    expect(src.slice(routes, src.indexOf("summarize: manifestSummary", routes))).toContain(
+      "return designJobReportFor(resolved, parent,",
+    );
   });
 
   it("tells the survey which producers were narrowed, so it does not say runs accumulate for the declined", () => {
@@ -1159,11 +1235,15 @@ describe("the job producers enqueue only what this binary handles", () => {
     const literal = src.slice(call, src.indexOf("});", call));
     // The two producers handed `jobsThisBinaryServes` and not the invoke route, which is handed every
     // declaration: naming it here would make the survey hide a run that does accumulate.
-    expect(literal).toContain('servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route")');
+    expect(literal).toContain(
+      'servedOnlyProducers: mountedProducers.filter((p) => p !== "invoke_route")',
+    );
   });
 
   it("registers the handlers this binary builds, and names every declaration it declines", () => {
-    expect(src).toContain("const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({");
+    expect(src).toContain(
+      "const JOB_HANDLER_PROVIDERS: readonly JobHandlerProvider[] = buildErpJobProviders({",
+    );
     expect(src).toContain("for (const absence of erpJobs.declined)");
     expect(src).toContain("for (const note of erpJobs.partial)");
   });
@@ -1220,7 +1300,12 @@ describe("serve()'s marketplace tenant facts", () => {
   it("builds the tenant context per tenant rather than as one literal", () => {
     expect(start).toBeGreaterThan(-1);
     expect(block).toMatch(/tenantContext:\s*buildMarketplaceTenantContext\(/);
-    for (const fabricated of [/planTier:\s*"/, /isDedicatedTenant:\s*(true|false)/, /compliancePacks:\s*\[/, /platformVersion:\s*"/]) {
+    for (const fabricated of [
+      /planTier:\s*"/,
+      /isDedicatedTenant:\s*(true|false)/,
+      /compliancePacks:\s*\[/,
+      /platformVersion:\s*"/,
+    ]) {
       expect(block).not.toMatch(fabricated);
     }
   });
@@ -1247,7 +1332,8 @@ describe("serve()'s destructive routes without the request routes", () => {
   const src = stripComments(readFileSync(resolve(import.meta.dirname, "./node.ts"), "utf8"));
   for (const flag of ["--tenant-deletion-routes", "--tenant-erasure-routes"] as const) {
     it(`warns that ${flag} has no request it can act under`, () => {
-      const field = flag === "--tenant-deletion-routes" ? "tenantDeletionRoutes" : "tenantErasureRoutes";
+      const field =
+        flag === "--tenant-deletion-routes" ? "tenantDeletionRoutes" : "tenantErasureRoutes";
       const start = src.indexOf(`if (options.${field}) {`);
       expect(start).toBeGreaterThan(-1);
       const block = src.slice(start, src.indexOf("extraRouteList.push(", start));
@@ -1266,7 +1352,9 @@ describe("serve()'s deletion connection", () => {
   const src = stripComments(readFileSync(resolve(import.meta.dirname, "./node.ts"), "utf8"));
 
   it("serves the tombstone read route from a store on the serving connection", () => {
-    expect(src).toMatch(/tombstonesFor:\s*async \(tenantId\) => tombstoneReads\.listForTenant\(tenantId\)/);
+    expect(src).toMatch(
+      /tombstonesFor:\s*async \(tenantId\) => tombstoneReads\.listForTenant\(tenantId\)/,
+    );
     expect(src).toMatch(/const tombstoneReads = new PostgresTombstoneStore\(delConn,/);
   });
 
@@ -1306,7 +1394,10 @@ describe("serve()'s starter-chart provisioner and tax remittance (ADR-0467)", ()
   });
 
   it("takes the wiring from the tenant's own served gateway, falling back to the boot one", () => {
-    const resolver = src.slice(src.indexOf("const resolveTenantServing"), src.indexOf("const resolveJobAccess"));
+    const resolver = src.slice(
+      src.indexOf("const resolveTenantServing"),
+      src.indexOf("const resolveJobAccess"),
+    );
     expect(resolver).toMatch(/taxRemittance:\s*gateway\.taxRemittance/);
     expect(resolver).toMatch(/taxRemittance:\s*resolved\.server\.taxRemittance/);
   });
@@ -1359,6 +1450,8 @@ describe("a tenant's own design on the document store is held to its own unique 
   });
 
   it("takes the live index set from the boot read-back, never from the plan", () => {
-    expect(src).toMatch(/allIndexes\.results\.filter\(\(r\) => r\.outcome === "enforced"\)\.map\(\(r\) => r\.index\)/);
+    expect(src).toMatch(
+      /allIndexes\.results\s*\.filter\(\(r\) => r\.outcome === "enforced"\)\s*\.map\(\(r\) => r\.index\)/,
+    );
   });
 });

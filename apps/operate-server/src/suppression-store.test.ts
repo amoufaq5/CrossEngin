@@ -109,8 +109,7 @@ function fakeSuppressionDb(): {
       const visible = (r: Row): boolean =>
         r["tenant_id"] === currentTenant && r["tenant_id"] === tenantId;
       const addressTaken = rows.some(
-        (r) =>
-          visible(r) && r["channel"] === channel && r["recipient_address"] === address,
+        (r) => visible(r) && r["channel"] === channel && r["recipient_address"] === address,
       );
       // `WHERE NOT EXISTS (…)` — the statement declines rather than raising.
       if (addressTaken) return { rows: [], rowCount: 0 };
@@ -424,9 +423,9 @@ describe("suppression-store — idempotent write", () => {
 describe("suppression-store — fail closed on the write", () => {
   it("refuses a tenant id that is not a uuid before issuing any SQL", async () => {
     const { conn, captured } = fakeSuppressionDb();
-    await expect(
-      new PostgresSuppressionStore(conn).write("not-a-uuid", record()),
-    ).rejects.toThrow(/invalid tenantId/);
+    await expect(new PostgresSuppressionStore(conn).write("not-a-uuid", record())).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(captured).toEqual([]);
   });
 
@@ -493,9 +492,9 @@ describe("suppression-store — fail closed on the write", () => {
           return fn(broken);
         })) as PgConnection["transaction"],
     };
-    await expect(
-      new PostgresSuppressionStore(exploding).write(TENANT_A, record()),
-    ).rejects.toThrow(/connection terminated/);
+    await expect(new PostgresSuppressionStore(exploding).write(TENANT_A, record())).rejects.toThrow(
+      /connection terminated/,
+    );
   });
 
   it("recognises a unique violation only by its SQLSTATE", () => {
@@ -657,9 +656,7 @@ describe("suppression-store — satisfies the drain's read path", () => {
     await store.write(TENANT_A, record());
     await store.write(TENANT_B, record({ tenantId: TENANT_B }));
     expect(await store.activeSuppressions(TENANT_A, "email", NOW)).toHaveLength(1);
-    expect(
-      (await store.activeSuppressions(TENANT_A, "email", NOW))[0]?.tenantId,
-    ).toBe(TENANT_A);
+    expect((await store.activeSuppressions(TENANT_A, "email", NOW))[0]?.tenantId).toBe(TENANT_A);
   });
 
   it("binds now rather than calling the database clock", async () => {

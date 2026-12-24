@@ -281,7 +281,9 @@ export class PostgresNotificationStore implements NotificationStore {
     // Planned before the transaction: the plan may read the tenant's settings, which is a read on
     // another pooled connection and must not be held open inside this one (ADR-0422's deadlock).
     const copies =
-      this.copies === undefined ? [] : (await this.copies(input)).filter((c) => c.tenantId === input.tenantId);
+      this.copies === undefined
+        ? []
+        : (await this.copies(input)).filter((c) => c.tenantId === input.tenantId);
     return withTenantContext(this.conn, input.tenantId, async (tx) => {
       const isNew = await this.insertWithin(tx, input);
       if (isNew) for (const copy of copies) await this.insertWithin(tx, copy);

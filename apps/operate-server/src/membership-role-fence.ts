@@ -324,9 +324,10 @@ export async function checkMembershipRoles(
   const seen = new Set<string>();
   const positions: readonly (readonly [MembershipRolePosition, string])[] = [
     ["primary", input.primaryRole],
-    ...input.secondaryRoles.map(
-      (role): readonly [MembershipRolePosition, string] => ["secondary", role],
-    ),
+    ...input.secondaryRoles.map((role): readonly [MembershipRolePosition, string] => [
+      "secondary",
+      role,
+    ]),
   ];
   for (const [position, role] of positions) {
     if (seen.has(role)) continue;

@@ -279,7 +279,13 @@ describe("hmac_signature — no lookup configured", () => {
    * a remedy that cannot work.
    */
   it("hmac_signature is never in the served list of its own refusal", async () => {
-    const runtime = buildRuntime({ opaque: { async lookup() { return null; } } });
+    const runtime = buildRuntime({
+      opaque: {
+        async lookup() {
+          return null;
+        },
+      },
+    });
     expect(servedAuthSchemesFor(runtime.authSchemeServing)).not.toContain("hmac_signature");
     const { response } = await runtime.handleRequest(signedRequest());
     const detail = String(problemBody(response.bodyBytes)["detail"]);
@@ -303,10 +309,7 @@ describe("hmac_signature — a malformed header is refused before any lookup", (
     ["no fields at all", "garbage"],
     ["missing the timestamp field", `k=${KEY_ID},v1=${"a".repeat(64)}`],
     ["missing the key-id field", `t=${NOW_SECONDS.toString()},v1=${"a".repeat(64)}`],
-    [
-      "fields in the wrong order",
-      `t=${NOW_SECONDS.toString()},k=${KEY_ID},v1=${"a".repeat(64)}`,
-    ],
+    ["fields in the wrong order", `t=${NOW_SECONDS.toString()},k=${KEY_ID},v1=${"a".repeat(64)}`],
     ["upper-case hex", `k=${KEY_ID},t=${NOW_SECONDS.toString()},v1=${"A".repeat(64)}`],
     ["a 63-char signature", `k=${KEY_ID},t=${NOW_SECONDS.toString()},v1=${"a".repeat(63)}`],
     ["a 65-char signature", `k=${KEY_ID},t=${NOW_SECONDS.toString()},v1=${"a".repeat(65)}`],
@@ -520,7 +523,10 @@ describe("hmac_signature — the disclosure property", () => {
         ? signedRequest({}, { timestampSeconds: NOW_SECONDS - 100_000 })
         : kind === "unknown_key"
           ? signedRequest({}, { keyId: "no-such-key" })
-          : withSignature(request(), `k=${KEY_ID},t=${NOW_SECONDS.toString()},v1=${"b".repeat(64)}`);
+          : withSignature(
+              request(),
+              `k=${KEY_ID},t=${NOW_SECONDS.toString()},v1=${"b".repeat(64)}`,
+            );
     const { response, execution } = await buildRuntime({ hmac: lookup }).handleRequest(req);
     expect(response.status).toBe(401);
     return {
@@ -707,7 +713,9 @@ describe("hmac_signature — each covered fact is bound", () => {
    */
   it("a multi-value query is covered, and a reordered multi-value is a different message", async () => {
     const runtime = buildRuntime({ hmac: recordingLookup() });
-    const overrides = { query: { sort: ["a", "b"], filter: "x" } } satisfies Partial<IncomingRequest>;
+    const overrides = {
+      query: { sort: ["a", "b"], filter: "x" },
+    } satisfies Partial<IncomingRequest>;
     const honest = await runtime.handleRequest(signedRequest(overrides));
     expect(honest.execution.authOutcome).toBe("authenticated");
     const reordered = await runtime.handleRequest(

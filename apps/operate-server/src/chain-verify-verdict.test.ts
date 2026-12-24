@@ -72,7 +72,11 @@ const attestedAt3: AttestedWitnessRead = {
 
 /** A row this deployment stored for the verdict appended at `seq`: both digests name that entry. */
 function claimAt(seq: number): StoredVerdictClaim {
-  return { verdictId: `aiv_${String(seq).padStart(32, "0")}`, recordedDigest: payloadOf(seq), reportDigest: payloadOf(seq) };
+  return {
+    verdictId: `aiv_${String(seq).padStart(32, "0")}`,
+    recordedDigest: payloadOf(seq),
+    reportDigest: payloadOf(seq),
+  };
 }
 
 /** The command's composition, as `runVerifyChain` and `runVerify` perform it. */
@@ -91,7 +95,10 @@ function decide(input: {
     truncation,
     correspondenceChain: input.chain,
     // A baseline implies at least its own row; a test that names none means none was stored.
-    census: input.census ?? { kind: "read", claims: input.prior.kind === "attested" ? [claimAt(3)] : [] },
+    census: input.census ?? {
+      kind: "read",
+      claims: input.prior.kind === "attested" ? [claimAt(3)] : [],
+    },
   });
   return {
     witnessMemory,
@@ -142,7 +149,9 @@ describe("verify-chain's witness memory (ADR-0481)", () => {
 
   it("exits 1 when the baseline cannot be read, because 'no history' is then not established", async () => {
     const prior = await attestedWitnessFrom(
-      { latestBaseline: () => Promise.reject(new Error("stored integrity verdict x is unreadable")) },
+      {
+        latestBaseline: () => Promise.reject(new Error("stored integrity verdict x is unreadable")),
+      },
       null,
     );
     expect(prior.kind).toBe("unreadable");
@@ -164,7 +173,10 @@ describe("verify-chain's census of stored verdict rows (ADR-0481's review, ADR-0
     // The attack measured live as the confined role: one tenant-context `UPDATE … SET verdict =
     // 'unproven'` empties `latestBaseline`, the chain and checkpoints are then destroyed, and the
     // baseline alone answers `no_prior_verdict` — so this read NO HISTORY and exited 0.
-    const census = await storedVerdictCensusFrom({ chainClaims: () => Promise.resolve([claimAt(3)]) }, null);
+    const census = await storedVerdictCensusFrom(
+      { chainClaims: () => Promise.resolve([claimAt(3)]) },
+      null,
+    );
     expect(census).toEqual({ kind: "read", claims: [claimAt(3)] });
     const out = decide({ prior: { kind: "none" }, chain: [], witness: null, census });
     expect(out.witnessMemory.outcome).toBe("no_prior_verdict");
@@ -183,7 +195,11 @@ describe("verify-chain's census of stored verdict rows (ADR-0481's review, ADR-0
       witness: null,
       census: { kind: "read", claims: [claimAt(1), claimAt(3), claimAt(5)] },
     });
-    expect(out.witnessMemory.census).toMatchObject({ outcome: "absent_from_chain", rows: 3, absent: 2 });
+    expect(out.witnessMemory.census).toMatchObject({
+      outcome: "absent_from_chain",
+      rows: 3,
+      absent: 2,
+    });
     expect(out.headline).toMatch(/^HISTORY CONTRADICTED — 2 of 3 verdict row\(s\)/);
     expect(out.exitCode).toBe(1);
   });
@@ -192,7 +208,12 @@ describe("verify-chain's census of stored verdict rows (ADR-0481's review, ADR-0
     // `payload_sha256` rewritten to entry 1's digest after entry 5 was cut: the report's own digest
     // still names entry 5, so the row is absent. Checking the recorded digest alone would pass it.
     const pointed: StoredVerdictClaim = { ...claimAt(5), recordedDigest: payloadOf(1) };
-    const out = decide({ prior: { kind: "none" }, chain: chainOf([0, 1, 2]), witness: null, census: { kind: "read", claims: [pointed] } });
+    const out = decide({
+      prior: { kind: "none" },
+      chain: chainOf([0, 1, 2]),
+      witness: null,
+      census: { kind: "read", claims: [pointed] },
+    });
     expect(out.witnessMemory.census.outcome).toBe("absent_from_chain");
     expect(out.exitCode).toBe(1);
   });
@@ -211,7 +232,12 @@ describe("verify-chain's census of stored verdict rows (ADR-0481's review, ADR-0
 
   it("exits 1 UNPROVEN for a row it cannot bind, whose recorded digest alone could name any entry", () => {
     const blind: StoredVerdictClaim = { ...claimAt(3), reportDigest: null };
-    const out = decide({ prior: { kind: "none" }, chain: chainOf([0, 1, 2, 3]), witness: 3, census: { kind: "read", claims: [blind] } });
+    const out = decide({
+      prior: { kind: "none" },
+      chain: chainOf([0, 1, 2, 3]),
+      witness: 3,
+      census: { kind: "read", claims: [blind] },
+    });
     expect(out.witnessMemory.census).toMatchObject({ outcome: "unbound_rows", unbound: 1 });
     expect(out.headline).toBe("UNPROVEN — 1 stored verdict row(s) cannot be bound to the chain");
     expect(out.exitCode).toBe(1);
@@ -219,17 +245,27 @@ describe("verify-chain's census of stored verdict rows (ADR-0481's review, ADR-0
 
   it("exits 1 when the census could not be read", async () => {
     const census = await storedVerdictCensusFrom(
-      { chainClaims: () => Promise.reject(new Error("permission denied for table audit_integrity_verdicts")) },
+      {
+        chainClaims: () =>
+          Promise.reject(new Error("permission denied for table audit_integrity_verdicts")),
+      },
       "00000000-0000-4000-8000-000000000001",
     );
     expect(census.kind).toBe("unreadable");
     const out = decide({ prior: { kind: "none" }, chain: [], witness: null, census });
-    expect(out.headline).toBe("UNPROVEN — whether this deployment stored verdicts for this scope could not be read");
+    expect(out.headline).toBe(
+      "UNPROVEN — whether this deployment stored verdicts for this scope could not be read",
+    );
     expect(out.exitCode).toBe(1);
   });
 
   it("says NO HISTORY with exit 0 only when the census read no row", () => {
-    const out = decide({ prior: { kind: "none" }, chain: [], witness: null, census: { kind: "read", claims: [] } });
+    const out = decide({
+      prior: { kind: "none" },
+      chain: [],
+      witness: null,
+      census: { kind: "read", claims: [] },
+    });
     expect(out.headline).toBe(
       "NO HISTORY — the chain holds no entry, and this deployment stored no verdict for this scope",
     );

@@ -36,9 +36,7 @@ function record(status: TenantStatus): TenantRecord {
  * because that is the asymmetry the real store has: `RETURNING` answers with the row as it now
  * stands, so the state the predicate matched has to be carried separately or it is lost.
  */
-function writer(
-  result: TenantTransition | null,
-): TenantStatusWriter & {
+function writer(result: TenantTransition | null): TenantStatusWriter & {
   calls: { id: string; to: TenantStatus; from: readonly TenantStatus[] }[];
 } {
   const calls: { id: string; to: TenantStatus; from: readonly TenantStatus[] }[] = [];
@@ -102,9 +100,7 @@ describe("buildTenantStateMover", () => {
   it("restores to active only from pending_deletion", async () => {
     const store = writer(landed("active", "pending_deletion"));
     await buildTenantStateMover(store).restore(TENANT);
-    expect(store.calls).toEqual([
-      { id: TENANT, to: "active", from: ["pending_deletion"] },
-    ]);
+    expect(store.calls).toEqual([{ id: TENANT, to: "active", from: ["pending_deletion"] }]);
   });
 
   it("does not throw when nothing matched — the premise was wrong, not broken", async () => {
@@ -148,7 +144,9 @@ describe("buildTenantStateMover", () => {
 
   it("does not report a no-match when the row moved", async () => {
     const onNoMatch = vi.fn();
-    await buildTenantStateMover(writer(landed("active", "pending_deletion")), { onNoMatch }).restore(TENANT);
+    await buildTenantStateMover(writer(landed("active", "pending_deletion")), {
+      onNoMatch,
+    }).restore(TENANT);
     expect(onNoMatch).not.toHaveBeenCalled();
   });
 

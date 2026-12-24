@@ -42,8 +42,7 @@ function withRoles(
   list: readonly IncidentRole[] = SEV3_ROLES,
 ): IncidentRecord {
   return list.reduce(
-    (acc, role, i) =>
-      exec.assignRole(acc, { role, userId: `u${i}`, actorUserId: "u0", at: T1 }),
+    (acc, role, i) => exec.assignRole(acc, { role, userId: `u${i}`, actorUserId: "u0", at: T1 }),
     record,
   );
 }
@@ -125,9 +124,7 @@ describe("declare", () => {
   });
 
   it("rejects a duplicated affected tenant", () => {
-    expect(() =>
-      executor().declare({ ...BASE, affectedTenantIds: ["t1", "t1"] }),
-    ).toThrow();
+    expect(() => executor().declare({ ...BASE, affectedTenantIds: ["t1", "t1"] })).toThrow();
   });
 });
 
@@ -141,9 +138,7 @@ describe("assignRole", () => {
       at: T1,
     });
     expect(record.roleAssignments).toHaveLength(1);
-    expect(activeAssignmentFor(record.roleAssignments, "incident_commander")?.userId).toBe(
-      "alice",
-    );
+    expect(activeAssignmentFor(record.roleAssignments, "incident_commander")?.userId).toBe("alice");
     expect(record.timeline[1]?.kind).toBe("role_assigned");
   });
 
@@ -185,7 +180,9 @@ describe("assignRole", () => {
     const exec = executor();
     const record = withRoles(exec, exec.declare(BASE));
     expect(record.roleAssignments).toHaveLength(3);
-    expect(() => exec.transition(record, { to: "triaged", at: T2, actorUserId: "u0" })).not.toThrow();
+    expect(() =>
+      exec.transition(record, { to: "triaged", at: T2, actorUserId: "u0" }),
+    ).not.toThrow();
   });
 });
 
@@ -431,7 +428,11 @@ describe("attachPostmortem", () => {
   it("refuses a postmortem id the postmortem table could never hold (ADR-0483)", () => {
     const exec = executor();
     expect(() =>
-      exec.attachPostmortem(exec.declare(BASE), { postmortemId: "anything", actorUserId: "alice", at: T1 }),
+      exec.attachPostmortem(exec.declare(BASE), {
+        postmortemId: "anything",
+        actorUserId: "alice",
+        at: T1,
+      }),
     ).toThrow();
   });
 
@@ -710,14 +711,22 @@ describe("attestExternalCommunication (ADR-0486)", () => {
       at: T1,
     });
     expect(() =>
-      exec.attestExternalCommunication(once, { reference: "TICKET-2", actorUserId: "dave", at: T2 }),
+      exec.attestExternalCommunication(once, {
+        reference: "TICKET-2",
+        actorUserId: "dave",
+        at: T2,
+      }),
     ).toThrow(ExternalCommunicationAlreadyAttestedError);
   });
 
   it("refuses a blank reference through the contract", () => {
     const exec = executor();
     expect(() =>
-      exec.attestExternalCommunication(exec.declare(BASE), { reference: " ", actorUserId: "c", at: T1 }),
+      exec.attestExternalCommunication(exec.declare(BASE), {
+        reference: " ",
+        actorUserId: "c",
+        at: T1,
+      }),
     ).toThrow();
   });
 });

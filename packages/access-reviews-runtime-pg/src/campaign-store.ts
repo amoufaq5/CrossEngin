@@ -7,10 +7,7 @@ import {
 } from "@crossengin/kernel-pg";
 
 import { CampaignUuidResolver } from "./id-mapping.js";
-import {
-  rowToCampaign,
-  type CampaignRow,
-} from "./records.js";
+import { rowToCampaign, type CampaignRow } from "./records.js";
 import { tenantScopePredicate, withTenantContext } from "./tenant-context.js";
 
 const SCHEMA = "meta";
@@ -168,7 +165,9 @@ export class PostgresAccessReviewCampaignStore {
           ORDER BY c.created_at ASC, c.campaign_id ASC`,
         [tenantId],
       );
-      return readRowsWithUnreadable(result.rows, rowToCampaign, (row) => textIdentity(row, "campaign_id"));
+      return readRowsWithUnreadable(result.rows, rowToCampaign, (row) =>
+        textIdentity(row, "campaign_id"),
+      );
     });
   }
 }

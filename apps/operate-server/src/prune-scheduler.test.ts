@@ -30,7 +30,11 @@ function fakePruner(calls: PruneCall[], opts: { throwOn?: string } = {}): Dangli
 }
 
 /** A manual interval scheduler so tests drive sweeps explicitly. */
-function manualScheduler(): { scheduler: IntervalScheduler; fire: () => void; cleared: () => boolean } {
+function manualScheduler(): {
+  scheduler: IntervalScheduler;
+  fire: () => void;
+  cleared: () => boolean;
+} {
   let handler: (() => void) | null = null;
   let clearedFlag = false;
   return {

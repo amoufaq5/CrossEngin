@@ -54,7 +54,9 @@ export const SloRegistrationConfigSchema = z
      */
     tenantId: z
       .string()
-      .uuid({ message: "tenantId must be a tenant uuid (meta.tenants.id), or null for the platform" })
+      .uuid({
+        message: "tenantId must be a tenant uuid (meta.tenants.id), or null for the platform",
+      })
       .nullable()
       .optional(),
     /**
@@ -222,9 +224,7 @@ export function buildSloEnforcement(
 ): SloEnforcement {
   const clockOpt = opts.clock !== undefined ? { clock: opts.clock } : {};
   const availabilityRegs = (config.availability ?? []).map(toRegistration);
-  const latencyRegs = (config.latency ?? []).map(
-    (r): LatencyRegistration => toRegistration(r),
-  );
+  const latencyRegs = (config.latency ?? []).map((r): LatencyRegistration => toRegistration(r));
 
   // One declarer for both engines: ids come from a single sequence in the database, so the two
   // signals cannot name the same incident.
@@ -330,7 +330,9 @@ export function buildSloEnforcement(
 function escalationGradesOf(
   registrations: readonly { readonly escalation?: { readonly severity: Severity } }[],
 ): readonly Severity[] {
-  const declared = new Set(registrations.flatMap((r) => (r.escalation !== undefined ? [r.escalation.severity] : [])));
+  const declared = new Set(
+    registrations.flatMap((r) => (r.escalation !== undefined ? [r.escalation.severity] : [])),
+  );
   return SEVERITIES.filter((s) => declared.has(s));
 }
 

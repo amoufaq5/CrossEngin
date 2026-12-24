@@ -36,11 +36,8 @@ function parseFailure(schema: z.ZodTypeAny, value: unknown): ZodError {
 describe("readRows", () => {
   it("returns the readable rows of a page whose middle row the contract refuses, in order", () => {
     const reports: UnreadableRow[] = [];
-    const out = readRows(
-      [readable("a"), refused("b"), readable("c")],
-      mapRow,
-      identifyRow,
-      (row) => reports.push(row),
+    const out = readRows([readable("a"), refused("b"), readable("c")], mapRow, identifyRow, (row) =>
+      reports.push(row),
     );
     expect(out).toEqual([record("a"), record("c")]);
     expect(reports).toEqual([{ identity: "b", detail: "kind: invalid_enum_value" }]);
@@ -215,9 +212,7 @@ describe("unreadableDetail", () => {
       grantAttributes: { "employee_ssn_123-45-6789": 7 },
     });
     expect(err.message).toContain("employee_ssn_123-45-6789");
-    expect(unreadableDetail(err)).toBe(
-      `grantAttributes.${WITHHELD_PATH_COMPONENT}: invalid_type`,
-    );
+    expect(unreadableDetail(err)).toBe(`grantAttributes.${WITHHELD_PATH_COMPONENT}: invalid_type`);
     expect(unreadableDetail(err)).not.toContain("employee_ssn");
     expect(unreadableDetail(err)).not.toContain("123-45-6789");
   });
@@ -229,9 +224,7 @@ describe("unreadableDetail", () => {
     const WithRecord = z.object({ grantAttributes: z.record(z.string(), z.string()) });
     const err = parseFailure(WithRecord, { grantAttributes: { ssn: 1, dob: 2, salary: 3 } });
     expect(err.issues).toHaveLength(3);
-    expect(unreadableDetail(err)).toBe(
-      `grantAttributes.${WITHHELD_PATH_COMPONENT}: invalid_type`,
-    );
+    expect(unreadableDetail(err)).toBe(`grantAttributes.${WITHHELD_PATH_COMPONENT}: invalid_type`);
     for (const key of ["ssn", "dob", "salary"]) {
       expect(unreadableDetail(err)).not.toContain(key);
     }
@@ -258,7 +251,10 @@ describe("unreadableDetail", () => {
     });
     expect(
       unreadableDetail(
-        parseFailure(Outer, { attestations: [{ outcome: "erased" }, { outcome: "x" }], obligations: [] }),
+        parseFailure(Outer, {
+          attestations: [{ outcome: "erased" }, { outcome: "x" }],
+          obligations: [],
+        }),
       ),
     ).toBe(`attestations.1.${WITHHELD_PATH_COMPONENT}: invalid_enum_value`);
     expect(
@@ -271,7 +267,10 @@ describe("unreadableDetail", () => {
       .object({ created_by: z.string(), approved_by: z.string() })
       .superRefine((row, ctx) => {
         if (row.created_by === row.approved_by) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "approver must differ from author" });
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "approver must differ from author",
+          });
         }
       });
     expect(unreadableDetail(parseFailure(Refined, { created_by: "u1", approved_by: "u1" }))).toBe(

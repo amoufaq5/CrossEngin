@@ -340,7 +340,8 @@ function buildListHandler(ctx: NotificationRoutesContext): Handler {
     if (ctx.resolveIdentity === undefined && !canReadTenantScope(ctx, input.principal)) {
       return json(403, {
         error: "self_scope_unavailable",
-        detail: "no recipient identity is wired, so the only list is the tenant's, which needs the tenant-scope grant",
+        detail:
+          "no recipient identity is wired, so the only list is the tenant's, which needs the tenant-scope grant",
       });
     }
     const scope = requestedScope(
@@ -381,7 +382,10 @@ function buildListHandler(ctx: NotificationRoutesContext): Handler {
       }
     }
     const hashes = await recipientFilterFor(ctx, input.principal, tenant, effectiveScope);
-    let page: { readonly data: readonly TenantNotificationLike[]; readonly nextCursor: string | null };
+    let page: {
+      readonly data: readonly TenantNotificationLike[];
+      readonly nextCursor: string | null;
+    };
     try {
       page = await ctx.source.listForTenant(tenant, {
         ...query,
@@ -415,10 +419,18 @@ function buildListHandler(ctx: NotificationRoutesContext): Handler {
           tenant,
           notification.correlationId,
         )),
-        ...automationFragment(ctx.resolveAutomation, notification.templateId, notification.correlationId),
+        ...automationFragment(
+          ctx.resolveAutomation,
+          notification.templateId,
+          notification.correlationId,
+        ),
       })),
     );
-    return json(200, { data, page: { nextCursor: page.nextCursor }, scope: hashes === null ? "tenant" : "self" });
+    return json(200, {
+      data,
+      page: { nextCursor: page.nextCursor },
+      scope: hashes === null ? "tenant" : "self",
+    });
   };
 }
 
@@ -508,15 +520,15 @@ export function formatNotificationListGrant(
   grant: NotificationListGrant,
   tenantScopeRoles: readonly string[],
 ): { readonly level: "info" | "warn"; readonly line: string } {
-  const tenant =
-    tenantScopeRoles.length === 0 ? "nobody" : tenantScopeRoles.join(", ");
+  const tenant = tenantScopeRoles.length === 0 ? "nobody" : tenantScopeRoles.join(", ");
   if (grant.roles === EVERY_PERSON) {
     return {
       level: "info",
       line: `[notifications] own-inbox list granted to every signed-in person (tenant-wide list: ${tenant})`,
     };
   }
-  const roles = grant.roles.length === 0 ? "(none: every request is refused)" : grant.roles.join(", ");
+  const roles =
+    grant.roles.length === 0 ? "(none: every request is refused)" : grant.roles.join(", ");
   if (grant.source === "read_state") {
     return {
       level: "info",

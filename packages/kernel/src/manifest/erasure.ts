@@ -32,7 +32,9 @@ export const ERASURE_MARKER_TEXT_LENGTH = 19;
 export const ERASURE_MARKER_EMAIL_DOMAIN = "erased.invalid";
 
 /** The replacement a field takes, or the sentence that says why it cannot be anonymised. */
-export function erasureReplacementFor(field: Field): ErasureReplacement | { readonly refused: string } {
+export function erasureReplacementFor(
+  field: Field,
+): ErasureReplacement | { readonly refused: string } {
   if (field.required !== true) return "null";
   switch (field.type.kind) {
     case "email":
@@ -58,7 +60,10 @@ export function erasureReplacementFor(field: Field): ErasureReplacement | { read
 }
 
 /** The replacement value for a field given its kind and a per-record token of 12 hex characters. */
-export function erasureReplacementValue(replacement: ErasureReplacement, token: string): string | null {
+export function erasureReplacementValue(
+  replacement: ErasureReplacement,
+  token: string,
+): string | null {
   switch (replacement) {
     case "null":
       return null;
@@ -81,7 +86,8 @@ export function subjectErasureEntities(manifest: Manifest): readonly string[] {
   while (frontier.length > 0) {
     const next: string[] = [];
     for (const edge of edges) {
-      if (edge.kind !== "owned" || out.has(edge.entity) || !frontier.includes(edge.target)) continue;
+      if (edge.kind !== "owned" || out.has(edge.entity) || !frontier.includes(edge.target))
+        continue;
       out.add(edge.entity);
       next.push(edge.entity);
     }
@@ -110,7 +116,12 @@ export function erasureCascadeConflicts(manifest: Manifest): readonly ErasureCas
     const parent = byName.get(edge.target)?.erasure;
     const child = byName.get(edge.entity)?.erasure;
     if (parent?.action === "delete" && child !== undefined && child.action !== "delete") {
-      out.push({ child: edge.entity, field: edge.field, parent: edge.target, childAction: child.action });
+      out.push({
+        child: edge.entity,
+        field: edge.field,
+        parent: edge.target,
+        childAction: child.action,
+      });
     }
   }
   return out;
@@ -139,16 +150,27 @@ export function validateErasureDeclarations(manifest: Manifest): void {
     switch (erasure.action) {
       case "retain":
         if (erasure.obligation === undefined) {
-          fail("retain keeps a person's data after they asked for it to be erased, which needs a named legal obligation (Art. 17(3)(b))");
+          fail(
+            "retain keeps a person's data after they asked for it to be erased, which needs a named legal obligation (Art. 17(3)(b))",
+          );
         }
-        if (erasure.anonymiseFields !== undefined) fail("anonymiseFields is for anonymise; retain keeps the record untouched");
+        if (erasure.anonymiseFields !== undefined)
+          fail("anonymiseFields is for anonymise; retain keeps the record untouched");
         break;
       case "delete":
-        if (erasure.obligation !== undefined) fail("a deleted record keeps nothing, so it names no obligation");
-        if (erasure.anonymiseFields !== undefined) fail("anonymiseFields is for anonymise; delete removes the record");
+        if (erasure.obligation !== undefined)
+          fail("a deleted record keeps nothing, so it names no obligation");
+        if (erasure.anonymiseFields !== undefined)
+          fail("anonymiseFields is for anonymise; delete removes the record");
         break;
       case "anonymise":
-        checkAnonymiseFields(entity, erasure, resolvedFields(entity, traits), identifierFields.get(entity.name), fail);
+        checkAnonymiseFields(
+          entity,
+          erasure,
+          resolvedFields(entity, traits),
+          identifierFields.get(entity.name),
+          fail,
+        );
         break;
     }
   }
@@ -182,7 +204,8 @@ function checkAnonymiseFields(
     if (seen.has(name)) fail(`anonymiseFields names '${name}' twice`);
     seen.add(name);
     const field = byName.get(name);
-    if (field === undefined) fail(`anonymiseFields names '${name}', which is not a field of ${entity.name}`);
+    if (field === undefined)
+      fail(`anonymiseFields names '${name}', which is not a field of ${entity.name}`);
     else {
       const replacement = erasureReplacementFor(field);
       if (typeof replacement !== "string") fail(`field '${name}' ${replacement.refused}`);

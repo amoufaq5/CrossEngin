@@ -23,8 +23,18 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0
 describe("installProcessLifecycle", () => {
   it("installs a handler for both signals and both process faults", () => {
     const { proc, handlers } = fakeProcess();
-    installProcessLifecycle(proc, { close: async () => undefined, log: () => undefined, deadlineMs: 1000, setTimer: () => undefined });
-    expect([...handlers.keys()].sort()).toEqual(["SIGINT", "SIGTERM", "uncaughtException", "unhandledRejection"]);
+    installProcessLifecycle(proc, {
+      close: async () => undefined,
+      log: () => undefined,
+      deadlineMs: 1000,
+      setTimer: () => undefined,
+    });
+    expect([...handlers.keys()].sort()).toEqual([
+      "SIGINT",
+      "SIGTERM",
+      "uncaughtException",
+      "unhandledRejection",
+    ]);
   });
 
   it("logs a stray rejection with its stack and keeps serving", async () => {

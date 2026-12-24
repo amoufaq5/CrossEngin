@@ -1,6 +1,11 @@
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { isoInstant, requireIsoInstant, scopeFilter, type PgConnection } from "@crossengin/kernel-pg";
+import {
+  isoInstant,
+  requireIsoInstant,
+  scopeFilter,
+  type PgConnection,
+} from "@crossengin/kernel-pg";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { setTenantContextWithin, withTenantContext } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
@@ -790,9 +795,11 @@ export class PostgresUserStore {
       ],
     );
     const row = result.rows[0];
-    if (row === undefined) throw new Error("INSERT INTO user_tenant_membership did not return a row");
+    if (row === undefined)
+      throw new Error("INSERT INTO user_tenant_membership did not return a row");
     const membership = this.rowToMembership(row);
-    if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "granted");
+    if (this.onMembershipWritten !== undefined)
+      await this.onMembershipWritten(tx, membership, "granted");
     return membership;
   }
 
@@ -894,7 +901,11 @@ export class PostgresUserStore {
 
   async membershipsForTenant(
     tenantId: string,
-    query: { readonly status?: MembershipStatus; readonly limit?: number; readonly cursor?: string } = {},
+    query: {
+      readonly status?: MembershipStatus;
+      readonly limit?: number;
+      readonly cursor?: string;
+    } = {},
   ): Promise<MembershipListPage> {
     const limit = clampLimit(query.limit);
     const offset = cursorOffset(query.cursor);
@@ -970,7 +981,8 @@ export class PostgresUserStore {
     const row = result.rows[0];
     if (row === undefined) return null;
     const membership = this.rowToMembership(row);
-    if (this.onMembershipWritten !== undefined) await this.onMembershipWritten(tx, membership, "transitioned");
+    if (this.onMembershipWritten !== undefined)
+      await this.onMembershipWritten(tx, membership, "transitioned");
     return membership;
   }
 }
@@ -1468,13 +1480,22 @@ function buildProvisionHandler(ctx: PlatformUserRoutesContext): Handler {
     try {
       const created = await ctx.store.provision(user, membership);
       ctx.onUserIdentityChanged(created.user.id);
-      if (created.membership !== null && created.membership !== undefined && created.membership.status === "active") {
+      if (
+        created.membership !== null &&
+        created.membership !== undefined &&
+        created.membership.status === "active"
+      ) {
         ctx.onMembershipActivated?.(created.membership.tenantId);
       }
       return json(201, { user: created.user, membership: created.membership, roleWarnings });
     } catch (err) {
       if (err instanceof DuplicateUserError) {
-        return recordRefusal(ctx, event, "user_exists", json(409, { error: "user_exists", detail: err.message }));
+        return recordRefusal(
+          ctx,
+          event,
+          "user_exists",
+          json(409, { error: "user_exists", detail: err.message }),
+        );
       }
       if (err instanceof DuplicateMembershipError) {
         return recordRefusal(
@@ -1661,11 +1682,15 @@ function buildMembershipTransitionHandler(
     if (denial !== null) return denial;
     const tenantId = params["tenantId"] ?? "";
     const userId = params["userId"] ?? "";
-    if (!z.string().uuid().safeParse(tenantId).success || !z.string().uuid().safeParse(userId).success) {
+    if (
+      !z.string().uuid().safeParse(tenantId).success ||
+      !z.string().uuid().safeParse(userId).success
+    ) {
       return json(400, { error: "invalid_request", detail: "tenantId and userId must be uuids" });
     }
     const current = await ctx.store.membershipFor(tenantId, userId);
-    if (current === null) return json(404, { error: "membership_not_found", detail: `${tenantId}/${userId}` });
+    if (current === null)
+      return json(404, { error: "membership_not_found", detail: `${tenantId}/${userId}` });
     if (!canTransitionMembership(current.status, target)) {
       return json(409, { error: "illegal_transition", detail: `${current.status} -> ${target}` });
     }
@@ -1798,7 +1823,12 @@ export function buildPlatformUserRoutes(
     v("platform.users.provision", "POST", ["v1", "platform", "users"], buildProvisionHandler(ctx)),
     // Ahead of `platform.users.get`, whose parameter would otherwise match `stats` — belt and
     // braces beside `UUID_SEGMENT_PATTERN`, which is what actually separates the two.
-    v("platform.users.stats", "GET", ["v1", "platform", "users", "stats"], buildUserStatsHandler(ctx)),
+    v(
+      "platform.users.stats",
+      "GET",
+      ["v1", "platform", "users", "stats"],
+      buildUserStatsHandler(ctx),
+    ),
     v(
       "platform.users.get",
       "GET",
@@ -1838,13 +1868,29 @@ export function buildPlatformUserRoutes(
     v(
       "platform.tenants.members.activate",
       "POST",
-      ["v1", "platform", "tenants", { param: "tenantId" }, "members", { param: "userId" }, "activate"],
+      [
+        "v1",
+        "platform",
+        "tenants",
+        { param: "tenantId" },
+        "members",
+        { param: "userId" },
+        "activate",
+      ],
       buildMembershipTransitionHandler(ctx, "active"),
     ),
     v(
       "platform.tenants.members.revoke",
       "POST",
-      ["v1", "platform", "tenants", { param: "tenantId" }, "members", { param: "userId" }, "revoke"],
+      [
+        "v1",
+        "platform",
+        "tenants",
+        { param: "tenantId" },
+        "members",
+        { param: "userId" },
+        "revoke",
+      ],
       buildMembershipTransitionHandler(ctx, "revoked"),
     ),
   ];

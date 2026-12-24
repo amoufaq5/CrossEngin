@@ -150,7 +150,10 @@ function rolesOf(ctx: IncidentRoutesContext, principal: ResolvedPrincipal | null
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
 
-function guard(ctx: IncidentRoutesContext, principal: ResolvedPrincipal | null): HandlerOutput | null {
+function guard(
+  ctx: IncidentRoutesContext,
+  principal: ResolvedPrincipal | null,
+): HandlerOutput | null {
   if (principal === null) return json(401, { error: "authentication_required" });
   if (!rolesOf(ctx, principal).some((r) => ctx.roles.has(r))) {
     return json(403, { error: "forbidden", detail: "insufficient role" });
@@ -158,7 +161,9 @@ function guard(ctx: IncidentRoutesContext, principal: ResolvedPrincipal | null):
   return null;
 }
 
-type Actor = { readonly ok: true; readonly userId: string } | { readonly ok: false; readonly out: HandlerOutput };
+type Actor =
+  | { readonly ok: true; readonly userId: string }
+  | { readonly ok: false; readonly out: HandlerOutput };
 
 /** The person a write is attributed to — the credential, and never a field of the body. */
 function actorOf(ctx: IncidentRoutesContext, principal: ResolvedPrincipal | null): Actor {
@@ -230,7 +235,10 @@ function refusalOf(err: unknown): HandlerOutput | null {
   if (err instanceof IncidentRowUnreadableError) {
     return unreadableIncident(err.incidentId, err.detail);
   }
-  if (err instanceof IncidentRevisionConflictError || err instanceof PostmortemRevisionConflictError) {
+  if (
+    err instanceof IncidentRevisionConflictError ||
+    err instanceof PostmortemRevisionConflictError
+  ) {
     return json(409, {
       error: "revision_conflict",
       detail: `${err.message}; reload it and try again`,
@@ -322,7 +330,11 @@ function incidentBody(stored: StoredIncident): Record<string, unknown> {
 }
 
 /** What each legal next status would need, from the contract — so a console names the blocker before a click. */
-function transitionBlockersFor(record: IncidentRecord, at: string, actor: string): Record<string, readonly string[]> {
+function transitionBlockersFor(
+  record: IncidentRecord,
+  at: string,
+  actor: string,
+): Record<string, readonly string[]> {
   const out: Record<string, readonly string[]> = {};
   for (const to of INCIDENT_TRANSITIONS[record.status]) {
     out[to] = incidentTransitionBlockers(record, { to, at, actorUserId: actor });
@@ -335,7 +347,10 @@ function transitionBlockersFor(record: IncidentRecord, at: string, actor: string
 const CURSOR_PREFIX = "i1.";
 
 function encodeCursor(position: IncidentPagePosition): string {
-  return CURSOR_PREFIX + Buffer.from(JSON.stringify([position.declaredAt, position.incidentId])).toString("base64url");
+  return (
+    CURSOR_PREFIX +
+    Buffer.from(JSON.stringify([position.declaredAt, position.incidentId])).toString("base64url")
+  );
 }
 
 /**
@@ -373,7 +388,10 @@ function buildListHandler(ctx: IncidentRoutesContext): Handler {
     if (denial !== null) return denial;
     const query = input.request.query ?? {};
     const statusRaw = firstQueryValue(query["status"]);
-    const status = statusRaw === undefined ? null : (INCIDENT_STATUSES.find((s) => s === statusRaw) ?? undefined);
+    const status =
+      statusRaw === undefined
+        ? null
+        : (INCIDENT_STATUSES.find((s) => s === statusRaw) ?? undefined);
     if (status === undefined) {
       return json(400, {
         error: "status_not_a_declared_value",
@@ -381,7 +399,8 @@ function buildListHandler(ctx: IncidentRoutesContext): Handler {
       });
     }
     const severityRaw = firstQueryValue(query["severity"]);
-    const severity = severityRaw === undefined ? null : (SEVERITIES.find((s) => s === severityRaw) ?? undefined);
+    const severity =
+      severityRaw === undefined ? null : (SEVERITIES.find((s) => s === severityRaw) ?? undefined);
     if (severity === undefined) {
       return json(400, {
         error: "severity_not_a_declared_value",
@@ -395,7 +414,10 @@ function buildListHandler(ctx: IncidentRoutesContext): Handler {
     }
     const limitRaw = firstQueryValue(query["limit"]);
     if (limitRaw !== undefined && !/^\d+$/.test(limitRaw)) {
-      return json(400, { error: "limit_not_an_integer", detail: `'?limit=${limitRaw}' is not a decimal integer` });
+      return json(400, {
+        error: "limit_not_an_integer",
+        detail: `'?limit=${limitRaw}' is not a decimal integer`,
+      });
     }
     const limit = Math.min(
       INCIDENT_PAGE_MAX_LIMIT,
@@ -403,7 +425,11 @@ function buildListHandler(ctx: IncidentRoutesContext): Handler {
     );
     const page = await ctx.store.listPage({ status, severity, after, limit });
     return json(200, {
-      data: page.records.map((r) => ({ incident: r.record, revision: r.revision, updatedAt: r.updatedAt })),
+      data: page.records.map((r) => ({
+        incident: r.record,
+        revision: r.revision,
+        updatedAt: r.updatedAt,
+      })),
       // Beside the page and never dropped from it: a row the contract refuses is an incident somebody
       // edited into a state it forbids, which is exactly one an operator here needs to see.
       unreadable: page.unreadable.map(unreadableView),
@@ -433,7 +459,11 @@ function buildGetHandler(ctx: IncidentRoutesContext): Handler {
       postmortems: postmortems.map(postmortemBody),
       unreadablePostmortems: unreadable.map(unreadableView),
       allowedTransitions: INCIDENT_TRANSITIONS[stored.record.status],
-      transitionBlockers: transitionBlockersFor(stored.record, nowIso(ctx), principal?.principalId ?? "viewer"),
+      transitionBlockers: transitionBlockersFor(
+        stored.record,
+        nowIso(ctx),
+        principal?.principalId ?? "viewer",
+      ),
       postmortemRequired: requiresPostmortem(stored.record.severity),
     });
   };
@@ -454,7 +484,9 @@ const DeclareBodySchema = z
     affectedTenantIds: z.array(z.string().uuid()).max(500).default([]),
     affectedRegions: z.array(Text(100)).max(50).default([]),
     securityIncident: z.boolean().default(false),
-    breachDataClasses: z.array(z.enum(["pii", "phi", "regulated", "commercial_sensitive"])).default([]),
+    breachDataClasses: z
+      .array(z.enum(["pii", "phi", "regulated", "commercial_sensitive"]))
+      .default([]),
   })
   .strict();
 
@@ -528,7 +560,12 @@ function buildAssignRoleHandler(ctx: IncidentRoutesContext, executor: IncidentEx
       (r) => {
         const active = activeAssignmentFor(r.roleAssignments, body.role);
         if (active === null) {
-          return executor.assignRole(r, { role: body.role, userId: body.userId, actorUserId: actor.userId, at });
+          return executor.assignRole(r, {
+            role: body.role,
+            userId: body.userId,
+            actorUserId: actor.userId,
+            at,
+          });
         }
         if (body.reason === undefined) {
           throw new ZodError([
@@ -549,7 +586,9 @@ function buildAssignRoleHandler(ctx: IncidentRoutesContext, executor: IncidentEx
         });
       },
       () => ({
-        operation: handedOff ? INCIDENT_ROLE_HANDED_OFF_OPERATION : INCIDENT_ROLE_ASSIGNED_OPERATION,
+        operation: handedOff
+          ? INCIDENT_ROLE_HANDED_OFF_OPERATION
+          : INCIDENT_ROLE_ASSIGNED_OPERATION,
         incidentId: id,
         postmortemId: null,
         principalId: actor.userId,
@@ -564,7 +603,10 @@ const ChangeSeverityBodySchema = z
   .object({ revision: RevisionSchema, severity: z.enum(SEVERITIES), reason: Text(500) })
   .strict();
 
-function buildChangeSeverityHandler(ctx: IncidentRoutesContext, executor: IncidentExecutor): Handler {
+function buildChangeSeverityHandler(
+  ctx: IncidentRoutesContext,
+  executor: IncidentExecutor,
+): Handler {
   return async ({ principal, params, parsedBody }) => {
     const actor = actorOf(ctx, principal);
     if (!actor.ok) return actor.out;
@@ -577,7 +619,13 @@ function buildChangeSeverityHandler(ctx: IncidentRoutesContext, executor: Incide
       ctx,
       id,
       body.revision,
-      (r) => executor.changeSeverity(r, { severity: body.severity, reason: body.reason, actorUserId: actor.userId, at }),
+      (r) =>
+        executor.changeSeverity(r, {
+          severity: body.severity,
+          reason: body.reason,
+          actorUserId: actor.userId,
+          at,
+        }),
       (before) => ({
         operation: INCIDENT_SEVERITY_CHANGED_OPERATION,
         incidentId: id,
@@ -631,7 +679,9 @@ function buildTransitionHandler(ctx: IncidentRoutesContext, executor: IncidentEx
           ...(body.message === undefined ? {} : { message: body.message }),
           ...(body.rootCause === undefined ? {} : { rootCause: body.rootCause }),
           ...(body.cancelledReason === undefined ? {} : { cancelledReason: body.cancelledReason }),
-          ...(body.customerImpactSummary === undefined ? {} : { customerImpactSummary: body.customerImpactSummary }),
+          ...(body.customerImpactSummary === undefined
+            ? {}
+            : { customerImpactSummary: body.customerImpactSummary }),
         }),
       (before) => ({
         operation: INCIDENT_TRANSITIONED_OPERATION,
@@ -642,7 +692,11 @@ function buildTransitionHandler(ctx: IncidentRoutesContext, executor: IncidentEx
         detail: { from: before.status, to: body.to, severity: before.severity },
       }),
       async ({ next }) => {
-        if (body.to !== "closed" || !requiresPostmortem(next.severity) || next.postmortemId === null) {
+        if (
+          body.to !== "closed" ||
+          !requiresPostmortem(next.severity) ||
+          next.postmortemId === null
+        ) {
           return null;
         }
         const pm = await ctx.postmortems.load(next.postmortemId);
@@ -681,7 +735,8 @@ function buildNoteHandler(ctx: IncidentRoutesContext, executor: IncidentExecutor
       ctx,
       id,
       body.revision,
-      (r) => executor.note(r, { kind: body.kind, message: body.message, actorUserId: actor.userId, at }),
+      (r) =>
+        executor.note(r, { kind: body.kind, message: body.message, actorUserId: actor.userId, at }),
       () => ({
         operation: INCIDENT_NOTED_OPERATION,
         incidentId: id,
@@ -695,7 +750,10 @@ function buildNoteHandler(ctx: IncidentRoutesContext, executor: IncidentExecutor
 }
 
 const AttestBodySchema = z
-  .object({ revision: RevisionSchema, reference: Text(MAX_EXTERNAL_COMMUNICATION_REFERENCE_LENGTH) })
+  .object({
+    revision: RevisionSchema,
+    reference: Text(MAX_EXTERNAL_COMMUNICATION_REFERENCE_LENGTH),
+  })
   .strict();
 
 /**
@@ -716,7 +774,12 @@ function buildAttestHandler(ctx: IncidentRoutesContext, executor: IncidentExecut
       ctx,
       id,
       body.revision,
-      (r) => executor.attestExternalCommunication(r, { reference: body.reference, actorUserId: actor.userId, at }),
+      (r) =>
+        executor.attestExternalCommunication(r, {
+          reference: body.reference,
+          actorUserId: actor.userId,
+          at,
+        }),
       () => ({
         operation: INCIDENT_COMMUNICATION_ATTESTED_OPERATION,
         incidentId: id,
@@ -756,7 +819,12 @@ function buildAttachHandler(ctx: IncidentRoutesContext, executor: IncidentExecut
       ctx,
       id,
       body.revision,
-      (r) => executor.attachPostmortem(r, { postmortemId: body.postmortemId, actorUserId: actor.userId, at }),
+      (r) =>
+        executor.attachPostmortem(r, {
+          postmortemId: body.postmortemId,
+          actorUserId: actor.userId,
+          at,
+        }),
       () => ({
         operation: INCIDENT_POSTMORTEM_ATTACHED_OPERATION,
         incidentId: id,
@@ -785,20 +853,30 @@ const PostmortemContentSchema = z
     lessonsLearned: z.array(Text(1000)).min(1).max(50),
     actionItems: z.array(z.record(z.string(), z.unknown())).max(100).default([]),
     timelineSummary: Text(10000),
-    confidentialityClass: z.enum(["public", "customer_facing", "internal_only", "security_restricted"]),
+    confidentialityClass: z.enum([
+      "public",
+      "customer_facing",
+      "internal_only",
+      "security_restricted",
+    ]),
     // The author attests the review culture in so many words; the contract refuses a postmortem that
     // does not, and a default would make the attestation something nobody said.
     blamelessAttested: z.literal(true),
   })
   .strict();
 
-const EditPostmortemBodySchema = PostmortemContentSchema.extend({ revision: RevisionSchema }).strict();
+const EditPostmortemBodySchema = PostmortemContentSchema.extend({
+  revision: RevisionSchema,
+}).strict();
 const PostmortemRevisionBodySchema = z.object({ revision: RevisionSchema }).strict();
 const PostmortemTransitionBodySchema = z
   .object({ revision: RevisionSchema, to: z.enum(["drafting", "review", "published", "amended"]) })
   .strict();
 
-async function loadIncident(ctx: IncidentRoutesContext, id: string): Promise<StoredIncident | HandlerOutput> {
+async function loadIncident(
+  ctx: IncidentRoutesContext,
+  id: string,
+): Promise<StoredIncident | HandlerOutput> {
   let stored: StoredIncident | null;
   try {
     stored = await ctx.engine.load(id);
@@ -980,16 +1058,26 @@ function buildReviewPostmortemHandler(ctx: IncidentRoutesContext): Handler {
       });
     }
     if (current.record.authorUserId === actor.userId) {
-      return json(403, { error: "author_cannot_review", detail: "the author of a postmortem cannot review it" });
+      return json(403, {
+        error: "author_cannot_review",
+        detail: "the author of a postmortem cannot review it",
+      });
     }
     if (current.record.reviewers.includes(actor.userId)) {
-      return json(409, { error: "already_reviewed", detail: `${pmId} already records this reviewer` });
+      return json(409, {
+        error: "already_reviewed",
+        detail: `${pmId} already records this reviewer`,
+      });
     }
     return writePostmortem(
       ctx,
       current,
       parsed.data.revision,
-      () => PostmortemSchema.parse({ ...current.record, reviewers: [...current.record.reviewers, actor.userId] }),
+      () =>
+        PostmortemSchema.parse({
+          ...current.record,
+          reviewers: [...current.record.reviewers, actor.userId],
+        }),
       {
         operation: POSTMORTEM_REVIEWED_OPERATION,
         incidentId: id,
@@ -1020,7 +1108,10 @@ function buildTransitionPostmortemHandler(ctx: IncidentRoutesContext): Handler {
     if (isOutput(current)) return current;
     const from = current.record.status;
     if (!canTransitionPostmortem(from, to)) {
-      return json(409, { error: "illegal_transition", detail: `postmortem '${from}' -> '${to}' is not a transition` });
+      return json(409, {
+        error: "illegal_transition",
+        detail: `postmortem '${from}' -> '${to}' is not a transition`,
+      });
     }
     const at = nowIso(ctx);
     return writePostmortem(
@@ -1085,7 +1176,9 @@ export function buildIncidentRoutes(ctx: IncidentRoutesContext): readonly ExtraG
     throw new Error("incident routes require an auditor: every write is recorded before it lands");
   }
   if (ctx.roles.size === 0) {
-    throw new Error("incident routes require at least one --incident-role: with none, every request is refused");
+    throw new Error(
+      "incident routes require at least one --incident-role: with none, every request is refused",
+    );
   }
   const executor = new IncidentExecutor();
   const op = INCIDENT_ROUTE_OPERATIONS;
@@ -1103,14 +1196,29 @@ export function buildIncidentRoutes(ctx: IncidentRoutesContext): readonly ExtraG
     v(op.declare, "POST", [...base], buildDeclareHandler(ctx, executor)),
     v(op.get, "GET", [...base, inc], buildGetHandler(ctx)),
     v(op.assignRole, "POST", [...base, inc, "roles"], buildAssignRoleHandler(ctx, executor)),
-    v(op.changeSeverity, "POST", [...base, inc, "severity"], buildChangeSeverityHandler(ctx, executor)),
+    v(
+      op.changeSeverity,
+      "POST",
+      [...base, inc, "severity"],
+      buildChangeSeverityHandler(ctx, executor),
+    ),
     v(op.transition, "POST", [...base, inc, "transition"], buildTransitionHandler(ctx, executor)),
     v(op.note, "POST", [...base, inc, "notes"], buildNoteHandler(ctx, executor)),
-    v(op.attestCommunication, "POST", [...base, inc, "external-communication"], buildAttestHandler(ctx, executor)),
+    v(
+      op.attestCommunication,
+      "POST",
+      [...base, inc, "external-communication"],
+      buildAttestHandler(ctx, executor),
+    ),
     v(op.attachPostmortem, "POST", [...base, inc, "postmortem"], buildAttachHandler(ctx, executor)),
     v(op.draftPostmortem, "POST", [...base, inc, "postmortems"], buildDraftPostmortemHandler(ctx)),
     v(op.editPostmortem, "PUT", [...base, inc, "postmortems", pm], buildEditPostmortemHandler(ctx)),
-    v(op.reviewPostmortem, "POST", [...base, inc, "postmortems", pm, "review"], buildReviewPostmortemHandler(ctx)),
+    v(
+      op.reviewPostmortem,
+      "POST",
+      [...base, inc, "postmortems", pm, "review"],
+      buildReviewPostmortemHandler(ctx),
+    ),
     v(
       op.transitionPostmortem,
       "POST",

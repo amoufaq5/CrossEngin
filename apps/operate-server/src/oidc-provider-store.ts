@@ -113,7 +113,8 @@ export class PostgresOidcProviderStore {
     // `PostgresCredentialStore`'s shape and for its reason: the workspace SQL rules resolve a table
     // name through `options.schema ?? "meta"`, and not through a parameter default.
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.providers = `${schema}.tenant_oidc_providers`;
     this.subjects = `${schema}.tenant_oidc_subjects`;
   }
@@ -161,10 +162,9 @@ export class PostgresOidcProviderStore {
   /** Whether a provider row existed and was removed. */
   async remove(tenantId: string): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const result = await tx.query(
-        `DELETE FROM ${this.providers} WHERE tenant_id = $1::uuid`,
-        [tenantId],
-      );
+      const result = await tx.query(`DELETE FROM ${this.providers} WHERE tenant_id = $1::uuid`, [
+        tenantId,
+      ]);
       return (result.rowCount ?? 0) > 0;
     });
   }

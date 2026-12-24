@@ -1,8 +1,4 @@
-import {
-  ENTITY_EVENT_VERBS,
-  entityEventName,
-  eventNameSegment,
-} from "@crossengin/kernel/manifest";
+import { ENTITY_EVENT_VERBS, entityEventName, eventNameSegment } from "@crossengin/kernel/manifest";
 
 import type { WriteEffect, WriteEffectInput } from "./write-effects.js";
 
@@ -69,7 +65,8 @@ export function entityEventEffect(config: EntityEventEffectConfig): WriteEffect 
       const verb = verbFor(input);
       const name = entityEventName({ prefix: config.eventPrefix, entity: input.entity, verb });
       const recordId = recordIdOf(input);
-      const updatedAt = typeof input.after["updated_at"] === "string" ? (input.after["updated_at"] as string) : "";
+      const updatedAt =
+        typeof input.after["updated_at"] === "string" ? (input.after["updated_at"] as string) : "";
       const idempotencyKey = `${input.entity}:${input.operation}:${recordId ?? "new"}:${updatedAt.length > 0 ? updatedAt : verb}`;
       await config.sink.emit({
         name,
@@ -78,7 +75,9 @@ export function entityEventEffect(config: EntityEventEffectConfig): WriteEffect 
         operation: input.operation,
         recordId,
         data: input.after,
-        ...(input.operation === "transition" && input.transitionTo !== undefined ? { toState: input.transitionTo } : {}),
+        ...(input.operation === "transition" && input.transitionTo !== undefined
+          ? { toState: input.transitionTo }
+          : {}),
         idempotencyKey,
       });
     } catch (err) {

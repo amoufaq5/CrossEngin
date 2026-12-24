@@ -263,9 +263,7 @@ describe("digestRenderContext", () => {
     });
     expect(context.variables["itemCount"]).toBe(3);
     expect(context.variables["summaryLine"]).toBe("3 notifications from 2 kinds of update");
-    expect(context.variables["itemLines"]).toBe(
-      "2 x Design review approved\n1 x Order shipped",
-    );
+    expect(context.variables["itemLines"]).toBe("2 x Design review approved\n1 x Order shipped");
     expect(context.variables["channelLabel"]).toBe("Email");
   });
 
@@ -434,17 +432,31 @@ describe("renderDigest", () => {
   // allowlist is re-applied at render time. Each shape is one the contract parses.
   it.each([
     ["a script tag", "<p>{{summaryLine}}</p><script>fetch('/api/x')</script>"],
-    ["an event handler", '<p>{{summaryLine}}</p><img src="https://cdn.example.test/x.png" onerror="alert(1)">'],
+    [
+      "an event handler",
+      '<p>{{summaryLine}}</p><img src="https://cdn.example.test/x.png" onerror="alert(1)">',
+    ],
     ["a javascript: link", '<p><a href="javascript:alert(1)">{{summaryLine}}</a></p>'],
     ["an iframe", '<p>{{summaryLine}}</p><iframe src="https://evil.example.test/"></iframe>'],
     ["a style attribute", '<p style="position:fixed;inset:0">{{summaryLine}}</p>'],
     ["a data: URI", '<p><a href="data:text/html,x">{{summaryLine}}</a></p>'],
   ])("falls back to the built-in content for an override carrying %s", (_name, htmlBody) => {
-    const override = TemplateContentSchema.parse({ channel: "in_app", title: "Mine", htmlBody, severity: "warning" });
-    const rendered = renderDigest({ digest: digest(), members: [member(1), member(2)], override: withOverride(override) });
+    const override = TemplateContentSchema.parse({
+      channel: "in_app",
+      title: "Mine",
+      htmlBody,
+      severity: "warning",
+    });
+    const rendered = renderDigest({
+      digest: digest(),
+      members: [member(1), member(2)],
+      override: withOverride(override),
+    });
     expect(rendered.title).toBe("2 notifications");
     expect(rendered.severity).toBe("info");
-    expect(rendered.body).toBe(renderDigest({ digest: digest(), members: [member(1), member(2)] }).body);
+    expect(rendered.body).toBe(
+      renderDigest({ digest: digest(), members: [member(1), member(2)] }).body,
+    );
   });
 
   // The case only the source can see: rendered, `https://app{{channelLabel}}` becomes a URL with a
@@ -452,10 +464,22 @@ describe("renderDigest", () => {
   it("falls back for a templated origin the authoring route would refuse, though its rendering passes", () => {
     const htmlBody = '<p><a href="https://app{{channelLabel}}">{{summaryLine}}</a></p>';
     expect(htmlMarkupRefusals("htmlBody", htmlBody).length).toBeGreaterThan(0);
-    const override = TemplateContentSchema.parse({ channel: "in_app", title: "Mine", htmlBody, severity: "warning" });
-    const asRendered = renderTemplateContent(override, digestRenderContext({ digest: digest(), members: [member(1)] }));
+    const override = TemplateContentSchema.parse({
+      channel: "in_app",
+      title: "Mine",
+      htmlBody,
+      severity: "warning",
+    });
+    const asRendered = renderTemplateContent(
+      override,
+      digestRenderContext({ digest: digest(), members: [member(1)] }),
+    );
     expect(htmlMarkupRefusals("htmlBody", asRendered.rendered.body)).toEqual([]);
-    const rendered = renderDigest({ digest: digest(), members: [member(1)], override: withOverride(override) });
+    const rendered = renderDigest({
+      digest: digest(),
+      members: [member(1)],
+      override: withOverride(override),
+    });
     expect(rendered.title).toBe("1 notifications");
     expect(rendered.body).not.toContain("https://app");
   });
@@ -468,9 +492,18 @@ describe("renderDigest", () => {
   it("falls back for a placeholder in a tag-name position, refused from the source", () => {
     const htmlBody = "<p>{{summaryLine}}</p><{{channelLabel}}>";
     expect(htmlMarkupRefusals("htmlBody", htmlBody).map((r) => r.code)).toEqual(["unsafe_markup"]);
-    const override = TemplateContentSchema.parse({ channel: "in_app", title: "Mine", htmlBody, severity: "warning" });
+    const override = TemplateContentSchema.parse({
+      channel: "in_app",
+      title: "Mine",
+      htmlBody,
+      severity: "warning",
+    });
     const reports: DigestOverrideRefusedEvent[] = [];
-    const rendered = renderDigest({ digest: digest(), members: [member(1)], override: withOverride(override, reports) });
+    const rendered = renderDigest({
+      digest: digest(),
+      members: [member(1)],
+      override: withOverride(override, reports),
+    });
     expect(rendered.title).toBe("1 notifications");
     expect(rendered.body).not.toContain("<Email>");
     expect(rendered.overrideRefusal).toBe("override_refused_source");
@@ -482,11 +515,15 @@ describe("renderDigest", () => {
       channel: "in_app",
       title: "Mine",
       htmlBody:
-        '<p><strong>{{summaryLine}}</strong></p><pre>{{itemLines}}</pre>' +
+        "<p><strong>{{summaryLine}}</strong></p><pre>{{itemLines}}</pre>" +
         '<p><a href="https://app.example.test/notifications" rel="noopener">Open</a></p>',
       severity: "warning",
     });
-    const rendered = renderDigest({ digest: digest(), members: [member(1)], override: withOverride(override) });
+    const rendered = renderDigest({
+      digest: digest(),
+      members: [member(1)],
+      override: withOverride(override),
+    });
     expect(rendered.title).toBe("Mine");
     expect(rendered.body).toContain('<a href="https://app.example.test/notifications"');
   });
@@ -507,9 +544,7 @@ describe("renderDigest", () => {
   });
 
   it("throws for an empty pool", () => {
-    expect(() => renderDigest({ digest: digest(), members: [] })).toThrow(
-      /no members to render/,
-    );
+    expect(() => renderDigest({ digest: digest(), members: [] })).toThrow(/no members to render/);
   });
 });
 
@@ -527,7 +562,11 @@ describe("digest override refusals are returned and reported (ADR-0476)", () => 
   });
 
   it.each([
-    ["override_channel_not_rendered", TemplateContentSchema.parse({ channel: "sms", body: "{{summaryLine}}" }), 0],
+    [
+      "override_channel_not_rendered",
+      TemplateContentSchema.parse({ channel: "sms", body: "{{summaryLine}}" }),
+      0,
+    ],
     ["override_refused_source", inApp("<p>{{summaryLine}}</p><script>x()</script>"), 0],
     ["override_missing_variables", inApp("<p>{{tenantSlogan}} {{motto}} {{summaryLine}}</p>"), 2],
   ] as const)("returns and reports %s with the template's identity", (reason, content, missing) => {
@@ -622,17 +661,28 @@ describe("digest override refusals are returned and reported (ADR-0476)", () => 
     const once = onceDigestOverrideReporter((e) => sink.push(e));
     const broken = inApp("<p>{{tenantSlogan}}</p>");
     for (let i = 0; i < 50; i += 1) {
-      renderDigest({ digest: digest(), members: [member(1)], override: { ...withOverride(broken), onRefused: once } });
+      renderDigest({
+        digest: digest(),
+        members: [member(1)],
+        override: { ...withOverride(broken), onRefused: once },
+      });
     }
     expect(sink).toHaveLength(1);
     // a new version is a new template, so it is said again
-    renderDigest({ digest: digest(), members: [member(1)], override: { ...withOverride(broken, [], "1.0.1"), onRefused: once } });
+    renderDigest({
+      digest: digest(),
+      members: [member(1)],
+      override: { ...withOverride(broken, [], "1.0.1"), onRefused: once },
+    });
     expect(sink).toHaveLength(2);
     // and the same version broken differently is a different finding
     renderDigest({
       digest: digest(),
       members: [member(1)],
-      override: { ...withOverride(inApp("<p>{{summaryLine}}</p><script>x()</script>")), onRefused: once },
+      override: {
+        ...withOverride(inApp("<p>{{summaryLine}}</p><script>x()</script>")),
+        onRefused: once,
+      },
     });
     expect(sink.map((e) => e.reason)).toEqual([
       "override_missing_variables",

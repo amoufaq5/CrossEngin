@@ -68,16 +68,24 @@ function RequestCard({
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="font-mono text-xs text-ink-muted">{handle.requestId}</div>
-          <div className="mt-0.5 text-sm font-semibold text-ink">{tenantName ?? handle.tenantId}</div>
+          <div className="mt-0.5 text-sm font-semibold text-ink">
+            {tenantName ?? handle.tenantId}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
             <Badge value={handle.status} label={codeLabel(handle.status)} />
-            <span>{tr("deletionRequests.deadline", { at: formatCell(handle.deadlineAt, "date") })}</span>
+            <span>
+              {tr("deletionRequests.deadline", { at: formatCell(handle.deadlineAt, "date") })}
+            </span>
             {handle.standing !== undefined && (
-              <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${standingTone(handle.standing)}`}>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${standingTone(handle.standing)}`}
+              >
                 {codeLabel(handle.standing)}
               </span>
             )}
-            {(handle.deadlineExtendedAt ?? null) !== null && <span>{tr("deletionRequests.extendedOnce")}</span>}
+            {(handle.deadlineExtendedAt ?? null) !== null && (
+              <span>{tr("deletionRequests.extendedOnce")}</span>
+            )}
           </div>
         </div>
         <button
@@ -123,7 +131,8 @@ function RequestCard({
             <dt className="text-ink-faint">{tr("deletionRequests.retryNotBefore")}</dt>
             <dd className="text-ink">
               {formatCell(handle.retryNotBefore, "date")}
-              {handle.releaseCount !== null && ` · ${tr("deletionRequests.releasedTimes", { count: handle.releaseCount })}`}
+              {handle.releaseCount !== null &&
+                ` · ${tr("deletionRequests.releasedTimes", { count: handle.releaseCount })}`}
             </dd>
           </>
         )}
@@ -134,15 +143,23 @@ function RequestCard({
           </>
         )}
         {handle.tenantReadOnly === false && (
-          <dd className="text-amber-800 sm:col-span-2">{tr("deletionRequests.tenantNotReadOnly")}</dd>
+          <dd className="text-amber-800 sm:col-span-2">
+            {tr("deletionRequests.tenantNotReadOnly")}
+          </dd>
         )}
         {handle.tenantRestored === false && (
-          <dd className="text-amber-800 sm:col-span-2">{tr("deletionRequests.tenantNotRestored")}</dd>
+          <dd className="text-amber-800 sm:col-span-2">
+            {tr("deletionRequests.tenantNotRestored")}
+          </dd>
         )}
       </dl>
       {open && (
         <div className="mt-4 border-t border-line pt-4">
-          <DeletionRequestActions handle={handle} viewerUserId={viewerUserId} onChanged={onChanged} />
+          <DeletionRequestActions
+            handle={handle}
+            viewerUserId={viewerUserId}
+            onChanged={onChanged}
+          />
         </div>
       )}
     </div>
@@ -192,7 +209,9 @@ export default function DeletionRequestsPage(): ReactElement {
   const [strandedFailure, setStrandedFailure] = useState<unknown>(null);
   const [strandedBusy, setStrandedBusy] = useState(false);
   const [acceptNeverCommitted, setAcceptNeverCommitted] = useState<Record<string, boolean>>({});
-  const [reconcileFailure, setReconcileFailure] = useState<{ id: string; err: unknown } | null>(null);
+  const [reconcileFailure, setReconcileFailure] = useState<{ id: string; err: unknown } | null>(
+    null,
+  );
 
   const [unproven, setUnproven] = useState<UnprovenPage | null>(null);
   const [unprovenFailure, setUnprovenFailure] = useState<unknown>(null);
@@ -222,7 +241,10 @@ export default function DeletionRequestsPage(): ReactElement {
         ? tr("deletionRequests.verifiedNotice", { id: next.requestId })
         : act === "reject"
           ? tr("deletionRequests.rejectedNotice", { id: next.requestId })
-          : tr("deletionRequests.extendedNotice", { id: next.requestId, at: formatCell(next.deadlineAt, "date") }),
+          : tr("deletionRequests.extendedNotice", {
+              id: next.requestId,
+              at: formatCell(next.deadlineAt, "date"),
+            }),
     );
     loadPending();
   }
@@ -233,7 +255,11 @@ export default function DeletionRequestsPage(): ReactElement {
     setSubmitted(null);
     try {
       const handle = await submitRequest(
-        { tenantId: tenantId.trim(), subjectIdentifier: subject.trim(), ...(notes.trim() !== "" ? { notes: notes.trim() } : {}) },
+        {
+          tenantId: tenantId.trim(),
+          subjectIdentifier: subject.trim(),
+          ...(notes.trim() !== "" ? { notes: notes.trim() } : {}),
+        },
         submissionKey,
       );
       setSubmitted(handle);
@@ -278,8 +304,14 @@ export default function DeletionRequestsPage(): ReactElement {
       remember(result);
       setNotice(
         result.reconciliation.applied
-          ? tr("deletionRequests.reconciledNotice", { id, verdict: codeLabel(result.reconciliation.verdict) })
-          : tr("deletionRequests.reconcileNeedsOperator", { id, verdict: codeLabel(result.reconciliation.verdict) }),
+          ? tr("deletionRequests.reconciledNotice", {
+              id,
+              verdict: codeLabel(result.reconciliation.verdict),
+            })
+          : tr("deletionRequests.reconcileNeedsOperator", {
+              id,
+              verdict: codeLabel(result.reconciliation.verdict),
+            }),
       );
       await loadStranded();
       loadPending();
@@ -309,20 +341,33 @@ export default function DeletionRequestsPage(): ReactElement {
       <Topbar title={tr("common.deletionRequests")} subtitle={tr("deletionRequests.subtitle")} />
       <div className="space-y-8 px-8 py-6">
         {notice !== null && (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
+            {notice}
+          </div>
         )}
 
         <section className="rounded-xl border border-line bg-white p-6">
-          <h2 className="text-sm font-bold tracking-tight text-ink">{tr("deletionRequests.submitTitle")}</h2>
+          <h2 className="text-sm font-bold tracking-tight text-ink">
+            {tr("deletionRequests.submitTitle")}
+          </h2>
           <p className="mt-1 text-sm text-ink-muted">{tr("deletionRequests.submitHelp")}</p>
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="label" htmlFor="dreq-tenant">{tr("deletionRequests.workspace")}</label>
+              <label className="label" htmlFor="dreq-tenant">
+                {tr("deletionRequests.workspace")}
+              </label>
               {tenants !== null && tenants.length > 0 ? (
-                <select id="dreq-tenant" className="field" value={tenantId} onChange={(e) => setTenantId(e.target.value)}>
+                <select
+                  id="dreq-tenant"
+                  className="field"
+                  value={tenantId}
+                  onChange={(e) => setTenantId(e.target.value)}
+                >
                   <option value="">{tr("deletionRequests.chooseWorkspace")}</option>
                   {tenants.map((t) => (
-                    <option key={t.id} value={t.id}>{t.name}</option>
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
                   ))}
                 </select>
               ) : (
@@ -336,13 +381,32 @@ export default function DeletionRequestsPage(): ReactElement {
               )}
             </div>
             <div>
-              <label className="label" htmlFor="dreq-subject">{tr("deletionRequests.subject")}</label>
-              <input id="dreq-subject" className="field" maxLength={500} value={subject} onChange={(e) => setSubject(e.target.value)} />
-              <p className="mt-1 text-[11px] text-ink-faint">{tr("deletionRequests.subjectHelp")}</p>
+              <label className="label" htmlFor="dreq-subject">
+                {tr("deletionRequests.subject")}
+              </label>
+              <input
+                id="dreq-subject"
+                className="field"
+                maxLength={500}
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+              />
+              <p className="mt-1 text-[11px] text-ink-faint">
+                {tr("deletionRequests.subjectHelp")}
+              </p>
             </div>
             <div className="md:col-span-2">
-              <label className="label" htmlFor="dreq-notes">{tr("deletionRequests.notes")}</label>
-              <textarea id="dreq-notes" className="field" rows={2} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <label className="label" htmlFor="dreq-notes">
+                {tr("deletionRequests.notes")}
+              </label>
+              <textarea
+                id="dreq-notes"
+                className="field"
+                rows={2}
+                maxLength={2000}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+              />
               <p className="mt-1 text-[11px] text-ink-faint">{tr("deletionRequests.notesHelp")}</p>
             </div>
           </div>
@@ -353,7 +417,10 @@ export default function DeletionRequestsPage(): ReactElement {
           )}
           {submitted !== null && (
             <p className="mt-3 text-sm text-emerald-800">
-              {tr("deletionRequests.submittedNotice", { id: submitted.requestId, at: formatCell(submitted.deadlineAt, "date") })}
+              {tr("deletionRequests.submittedNotice", {
+                id: submitted.requestId,
+                at: formatCell(submitted.deadlineAt, "date"),
+              })}
             </p>
           )}
           <button
@@ -367,28 +434,50 @@ export default function DeletionRequestsPage(): ReactElement {
 
         <section>
           <div className="mb-3 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-bold tracking-tight text-ink">{tr("deletionRequests.pendingTitle")}</h2>
-            <select className="field ms-auto w-auto" value={standing} onChange={(e) => setStanding(e.target.value)} aria-label={tr("deletionRequests.standing")}>
+            <h2 className="text-sm font-bold tracking-tight text-ink">
+              {tr("deletionRequests.pendingTitle")}
+            </h2>
+            <select
+              className="field ms-auto w-auto"
+              value={standing}
+              onChange={(e) => setStanding(e.target.value)}
+              aria-label={tr("deletionRequests.standing")}
+            >
               {STANDING_FILTERS.map((s) => (
-                <option key={s} value={s}>{s === "all" ? tr("deletionRequests.allStandings") : codeLabel(s)}</option>
+                <option key={s} value={s}>
+                  {s === "all" ? tr("deletionRequests.allStandings") : codeLabel(s)}
+                </option>
               ))}
             </select>
-            <button className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft" onClick={loadPending}>
+            <button
+              className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft"
+              onClick={loadPending}
+            >
               {tr("deletionRequests.refresh")}
             </button>
           </div>
-          {pending !== null && <p className="mb-3 text-xs text-ink-muted">{tr("deletionRequests.pendingHelp", { days: pending.warningDays })}</p>}
-          {pendingFailure !== null && <Failure err={pendingFailure} operation="GET /v1/platform/deletion-requests/pending" />}
+          {pending !== null && (
+            <p className="mb-3 text-xs text-ink-muted">
+              {tr("deletionRequests.pendingHelp", { days: pending.warningDays })}
+            </p>
+          )}
+          {pendingFailure !== null && (
+            <Failure err={pendingFailure} operation="GET /v1/platform/deletion-requests/pending" />
+          )}
           {pending !== null && pending.unreadable.length > 0 && (
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {tr("deletionRequests.unreadableRows", {
                 count: pending.unreadable.length,
-                ids: pending.unreadable.map((u) => u.requestId ?? tr("deletionRequests.noId")).join(", "),
+                ids: pending.unreadable
+                  .map((u) => u.requestId ?? tr("deletionRequests.noId"))
+                  .join(", "),
               })}
             </div>
           )}
           {pending !== null && !pending.complete && (
-            <p className="mb-3 text-xs text-amber-800">{tr("deletionRequests.pendingIncomplete")}</p>
+            <p className="mb-3 text-xs text-amber-800">
+              {tr("deletionRequests.pendingIncomplete")}
+            </p>
           )}
           <div className="space-y-3">
             {pendingBusy && pending === null && pendingFailure === null ? (
@@ -397,14 +486,22 @@ export default function DeletionRequestsPage(): ReactElement {
               <p className="text-sm text-ink-muted">{tr("deletionRequests.noPending")}</p>
             ) : (
               (pending?.data ?? []).map((h) => (
-                <RequestCard key={h.requestId} handle={h} tenantName={tenantName(h.tenantId)} viewerUserId={viewerUserId} onChanged={changed} />
+                <RequestCard
+                  key={h.requestId}
+                  handle={h}
+                  tenantName={tenantName(h.tenantId)}
+                  viewerUserId={viewerUserId}
+                  onChanged={changed}
+                />
               ))
             )}
           </div>
         </section>
 
         <section>
-          <h2 className="mb-2 text-sm font-bold tracking-tight text-ink">{tr("deletionRequests.lookupTitle")}</h2>
+          <h2 className="mb-2 text-sm font-bold tracking-tight text-ink">
+            {tr("deletionRequests.lookupTitle")}
+          </h2>
           <p className="mb-3 text-xs text-ink-muted">{tr("deletionRequests.lookupHelp")}</p>
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -430,7 +527,13 @@ export default function DeletionRequestsPage(): ReactElement {
           {elsewhere.length > 0 && (
             <div className="mt-3 space-y-3">
               {elsewhere.map((h) => (
-                <RequestCard key={h.requestId} handle={h} tenantName={tenantName(h.tenantId)} viewerUserId={viewerUserId} onChanged={changed} />
+                <RequestCard
+                  key={h.requestId}
+                  handle={h}
+                  tenantName={tenantName(h.tenantId)}
+                  viewerUserId={viewerUserId}
+                  onChanged={changed}
+                />
               ))}
             </div>
           )}
@@ -438,7 +541,9 @@ export default function DeletionRequestsPage(): ReactElement {
 
         <section>
           <div className="mb-2 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-bold tracking-tight text-ink">{tr("deletionRequests.strandedTitle")}</h2>
+            <h2 className="text-sm font-bold tracking-tight text-ink">
+              {tr("deletionRequests.strandedTitle")}
+            </h2>
             <button
               className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft disabled:opacity-60"
               disabled={strandedBusy}
@@ -448,12 +553,19 @@ export default function DeletionRequestsPage(): ReactElement {
             </button>
           </div>
           <p className="mb-3 text-xs text-ink-muted">{tr("deletionRequests.strandedHelp")}</p>
-          {strandedFailure !== null && <Failure err={strandedFailure} operation="GET /v1/platform/deletion-requests/stranded" />}
+          {strandedFailure !== null && (
+            <Failure
+              err={strandedFailure}
+              operation="GET /v1/platform/deletion-requests/stranded"
+            />
+          )}
           {stranded !== null && stranded.unreadable.length > 0 && (
             <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
               {tr("deletionRequests.unreadableRows", {
                 count: stranded.unreadable.length,
-                ids: stranded.unreadable.map((u) => u.requestId ?? tr("deletionRequests.noId")).join(", "),
+                ids: stranded.unreadable
+                  .map((u) => u.requestId ?? tr("deletionRequests.noId"))
+                  .join(", "),
               })}
             </div>
           )}
@@ -462,11 +574,18 @@ export default function DeletionRequestsPage(): ReactElement {
           )}
           <div className="space-y-3">
             {(stranded?.data ?? []).map((row) => (
-              <div key={row.requestId} className="rounded-xl border border-line bg-white p-4 text-sm">
+              <div
+                key={row.requestId}
+                className="rounded-xl border border-line bg-white p-4 text-sm"
+              >
                 <div className="font-mono text-xs text-ink-muted">{row.requestId}</div>
-                <div className="mt-0.5 font-semibold text-ink">{tenantName(row.tenantId) ?? row.tenantId}</div>
+                <div className="mt-0.5 font-semibold text-ink">
+                  {tenantName(row.tenantId) ?? row.tenantId}
+                </div>
                 <p className="mt-1 text-xs text-ink-muted">
-                  {tr("deletionRequests.verdict", { verdict: codeLabel(row.reconciliation.verdict) })}
+                  {tr("deletionRequests.verdict", {
+                    verdict: codeLabel(row.reconciliation.verdict),
+                  })}
                   {row.reconciliation.detail !== null && ` · ${row.reconciliation.detail}`}
                 </p>
                 {row.reconciliation.verdict === "never_committed" && (
@@ -474,7 +593,12 @@ export default function DeletionRequestsPage(): ReactElement {
                     <input
                       type="checkbox"
                       checked={acceptNeverCommitted[row.requestId] === true}
-                      onChange={(e) => setAcceptNeverCommitted((m) => ({ ...m, [row.requestId]: e.target.checked }))}
+                      onChange={(e) =>
+                        setAcceptNeverCommitted((m) => ({
+                          ...m,
+                          [row.requestId]: e.target.checked,
+                        }))
+                      }
                     />
                     {tr("deletionRequests.acceptNeverCommitted")}
                   </label>
@@ -487,7 +611,10 @@ export default function DeletionRequestsPage(): ReactElement {
                 </button>
                 {reconcileFailure?.id === row.requestId && (
                   <div className="mt-2">
-                    <Failure err={reconcileFailure.err} operation="POST /v1/platform/deletion-requests/{id}/reconcile" />
+                    <Failure
+                      err={reconcileFailure.err}
+                      operation="POST /v1/platform/deletion-requests/{id}/reconcile"
+                    />
                   </div>
                 )}
               </div>
@@ -497,7 +624,9 @@ export default function DeletionRequestsPage(): ReactElement {
 
         <section>
           <div className="mb-2 flex flex-wrap items-center gap-3">
-            <h2 className="text-sm font-bold tracking-tight text-ink">{tr("deletionRequests.auditTitle")}</h2>
+            <h2 className="text-sm font-bold tracking-tight text-ink">
+              {tr("deletionRequests.auditTitle")}
+            </h2>
             <button
               className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft disabled:opacity-60"
               disabled={unprovenBusy}
@@ -507,14 +636,22 @@ export default function DeletionRequestsPage(): ReactElement {
             </button>
           </div>
           <p className="mb-3 text-xs text-ink-muted">{tr("deletionRequests.auditHelp")}</p>
-          {unprovenFailure !== null && <Failure err={unprovenFailure} operation="GET /v1/platform/deletion-requests/unproven" />}
+          {unprovenFailure !== null && (
+            <Failure
+              err={unprovenFailure}
+              operation="GET /v1/platform/deletion-requests/unproven"
+            />
+          )}
           {unproven !== null && unproven.clean && (
             <p className="text-sm text-emerald-800">{tr("deletionRequests.auditClean")}</p>
           )}
           {unproven !== null && !unproven.clean && (
             <ul className="space-y-2">
               {unproven.findings.map((f) => (
-                <li key={`${f.requestId}:${f.tombstoneId}`} className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+                <li
+                  key={`${f.requestId}:${f.tombstoneId}`}
+                  className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+                >
                   {trn("deletionRequests.auditFinding", {
                     id: <span className="font-mono">{f.requestId}</span>,
                     proof: <span className="font-mono">{f.tombstoneId}</span>,

@@ -57,7 +57,8 @@ export class PostgresTenantSource implements TenantSource {
     options: PostgresTenantSourceOptions = {},
   ) {
     this.schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(this.schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(this.schema)}`);
+    if (!SCHEMA_RE.test(this.schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(this.schema)}`);
     this.statuses = options.statuses ?? DEFAULT_TENANT_STATUSES;
   }
 
@@ -67,7 +68,13 @@ export class PostgresTenantSource implements TenantSource {
       [this.statuses],
     );
     return result.rows
-      .map((r) => (typeof r.id === "string" ? r.id : r.id instanceof Object ? String(r.id) : String(r.id ?? "")))
+      .map((r) =>
+        typeof r.id === "string"
+          ? r.id
+          : r.id instanceof Object
+            ? String(r.id)
+            : String(r.id ?? ""),
+      )
       .filter((id) => id.length > 0);
   }
 }
@@ -86,7 +93,9 @@ export interface JobSchedulerOptions {
    * own design, declares jobs the deployment's manifest does not, and must not get jobs its own
    * manifest does not declare.
    */
-  readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>);
+  readonly jobs:
+    | readonly JobDeclaration[]
+    | ((tenantId: string) => Promise<readonly JobDeclaration[]>);
   readonly tenants: TenantSource;
   readonly intervalMs: number;
   readonly schema?: string;
@@ -136,7 +145,8 @@ export class JobScheduler {
     }
     for (const tenantId of tenantIds) {
       try {
-        const jobs = typeof this.opts.jobs === "function" ? await this.opts.jobs(tenantId) : this.opts.jobs;
+        const jobs =
+          typeof this.opts.jobs === "function" ? await this.opts.jobs(tenantId) : this.opts.jobs;
         if (jobs.length === 0) {
           this.opts.onTick?.({ tenantId, enqueued: [] });
           continue;

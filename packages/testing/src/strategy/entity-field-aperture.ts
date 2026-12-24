@@ -148,7 +148,8 @@ export const ApertureDeclarationSchema = z
     note: z.string().min(20),
   })
   .superRefine((value, ctx) => {
-    const wants = (set: readonly FieldApertureDirection[]): boolean => set.includes(value.direction);
+    const wants = (set: readonly FieldApertureDirection[]): boolean =>
+      set.includes(value.direction);
     if (wants(CONSEQUENCE_BEARING_DIRECTIONS) !== (value.consequence !== undefined)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -185,7 +186,10 @@ export type ApertureDeclaration = z.infer<typeof ApertureDeclarationSchema>;
  * short name is a compile error rather than a silent shadow. ADR-0354's bare-name lesson, arriving
  * on an export list.
  */
-export function readerSubjectOf(declaration: { readonly file: string; readonly symbol: string }): string {
+export function readerSubjectOf(declaration: {
+  readonly file: string;
+  readonly symbol: string;
+}): string {
   return `${declaration.file}::${declaration.symbol}`;
 }
 
@@ -266,9 +270,7 @@ export interface ApertureAuditInput {
  * declaration's, so the list is pinned both ways — the property ADR-0288's `needsAuditEmitter` lacked
  * and the reason ADR-0334 concluded that *location* was never what made that list wrong.
  */
-export function auditEntityFieldAperture(
-  input: ApertureAuditInput,
-): readonly ApertureFinding[] {
+export function auditEntityFieldAperture(input: ApertureAuditInput): readonly ApertureFinding[] {
   const { readers, declarations, scannedFiles, symbolsByFile } = input;
   const raw = new Map<string, ApertureReader>();
   for (const reader of readers) {
@@ -815,7 +817,9 @@ export function analyzeModuleApertures(source: ScannedSource): {
       const collection = "(?:[A-Za-z_$][\\w$]*)\\.entities\\b";
       const quoted = receiver.replace(QUOTE_META, "\\$&");
       const bound =
-        new RegExp(`for\\s*\\(\\s*const\\s+${quoted}\\s+of\\s+([^)]*?${collection}[^)]*)\\)`).exec(scope) ??
+        new RegExp(`for\\s*\\(\\s*const\\s+${quoted}\\s+of\\s+([^)]*?${collection}[^)]*)\\)`).exec(
+          scope,
+        ) ??
         new RegExp(`const\\s+${quoted}\\s*=\\s*([^;\\n]*${collection}[^;\\n]*)`).exec(scope) ??
         new RegExp(
           `(${collection}[^;\\n]{0,80}?)\\.(?:map|find|filter|flatMap|forEach|some|every)\\s*\\(\\s*\\(?\\s*${quoted}\\b`,

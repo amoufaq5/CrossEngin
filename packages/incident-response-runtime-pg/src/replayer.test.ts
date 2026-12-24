@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IncidentRecordSchema, type IncidentRecord } from "@crossengin/incident-response";
 
-import {
-  INCIDENT_DRIFT_KINDS,
-  formatIncidentReplayReport,
-  replayIncidents,
-} from "./replayer.js";
+import { INCIDENT_DRIFT_KINDS, formatIncidentReplayReport, replayIncidents } from "./replayer.js";
 import {
   EMPTY,
   T0,
@@ -134,9 +130,12 @@ describe("replayIncidents", () => {
   });
 
   it("handles an empty table", async () => {
-    const report = await replayIncidents(mockConnection(undefined, () => EMPTY), {
-      nowIso: LATER,
-    });
+    const report = await replayIncidents(
+      mockConnection(undefined, () => EMPTY),
+      {
+        nowIso: LATER,
+      },
+    );
     expect(report).toMatchObject({ scanned: 0, open: 0, drift: [] });
   });
 
@@ -220,20 +219,18 @@ describe("replayIncidents", () => {
   it("flags an open incident past its severity's SLA", async () => {
     // A sev1 declared and never acknowledged: not corruption, but the signal persistence makes
     // cheap to ask for.
-    const report = await replayIncidents(
-      rowsConn([incidentRow(declaredIncident({}, "sev1"))]),
-      { nowIso: MUCH_LATER },
-    );
+    const report = await replayIncidents(rowsConn([incidentRow(declaredIncident({}, "sev1"))]), {
+      nowIso: MUCH_LATER,
+    });
     const breach = report.drift.find((d) => d.kind === "sla_breached_while_open");
     expect(breach?.detail).toContain("sev1");
     expect(breach?.detail).toContain("ack");
   });
 
   it("does not flag an open incident still inside its window", async () => {
-    const report = await replayIncidents(
-      rowsConn([incidentRow(declaredIncident({}, "sev5"))]),
-      { nowIso: LATER },
-    );
+    const report = await replayIncidents(rowsConn([incidentRow(declaredIncident({}, "sev5"))]), {
+      nowIso: LATER,
+    });
     expect(report.drift).toEqual([]);
   });
 
@@ -276,10 +273,7 @@ describe("replayIncidents", () => {
 describe("replayIncidents — one open incident per signal", () => {
   const AUTO_KEY = "availability:product.list";
 
-  function autoDeclared(
-    id: string,
-    over: Record<string, unknown> = {},
-  ): IncidentRecord {
+  function autoDeclared(id: string, over: Record<string, unknown> = {}): IncidentRecord {
     return IncidentRecordSchema.parse({
       ...declaredIncident(),
       id,
@@ -489,10 +483,9 @@ describe("formatIncidentReplayReport", () => {
   });
 
   it("lists each finding with its kind and incident", async () => {
-    const report = await replayIncidents(
-      rowsConn([incidentRow(declaredIncident({}, "sev1"))]),
-      { nowIso: MUCH_LATER },
-    );
+    const report = await replayIncidents(rowsConn([incidentRow(declaredIncident({}, "sev1"))]), {
+      nowIso: MUCH_LATER,
+    });
     const text = formatIncidentReplayReport(report);
     expect(text).toContain("1 finding(s)");
     expect(text).toContain("[sla_breached_while_open] INC-2026-0007");

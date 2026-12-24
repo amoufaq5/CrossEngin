@@ -136,8 +136,10 @@ describe("introspectTenantSchema", () => {
         calls.push({ sql, params: params ?? [] });
         return { rows, rowCount: rows.length };
       }) as PgConnection["query"],
-      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(c)) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(c)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
     };
     return { conn: c, calls };
@@ -156,7 +158,12 @@ describe("introspectTenantSchema", () => {
   it("groups columns by table", async () => {
     const { conn: c } = conn([
       { table_name: "widget", column_name: "sku", formatted_type: "text", not_null: true },
-      { table_name: "widget", column_name: "price", formatted_type: "numeric(12,2)", not_null: false },
+      {
+        table_name: "widget",
+        column_name: "price",
+        formatted_type: "numeric(12,2)",
+        not_null: false,
+      },
     ]);
     const schema = await introspectTenantSchema(c, SCHEMA);
     expect([...schema.keys()]).toEqual(["widget"]);
@@ -197,7 +204,9 @@ describe("diffTenantSchema", () => {
   });
 
   it("blocks a changed column type and hands over the ALTER that would do it", () => {
-    const drifted = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "text" } : c));
+    const drifted = WIDGET_LIVE.map((c) =>
+      c.column === "price" ? { ...c, formattedType: "text" } : c,
+    );
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", drifted));
     const change = changes.find((c) => c.kind === "column_type_change");
     expect(change?.blocking).toBe(true);
@@ -210,21 +219,29 @@ describe("diffTenantSchema", () => {
   });
 
   it("applies a money column widened to a finer scale rather than blocking on it (ADR-0528)", () => {
-    const narrow = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "numeric(11,1)" } : c));
+    const narrow = WIDGET_LIVE.map((c) =>
+      c.column === "price" ? { ...c, formattedType: "numeric(11,1)" } : c,
+    );
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", narrow));
     const change = changes.find((c) => c.kind === "numeric_widening");
     expect(change?.blocking).toBe(false);
-    expect(change?.sql).toBe(`ALTER TABLE "${SCHEMA}"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);`);
+    expect(change?.sql).toBe(
+      `ALTER TABLE "${SCHEMA}"."widget" ALTER COLUMN "price" TYPE NUMERIC(12, 2);`,
+    );
     expect(blockingChanges(changes)).toEqual([]);
     // Narrower in its integer digits as well is not lossless, and stays a blocking type change.
-    const lossy = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "numeric(14,1)" } : c));
+    const lossy = WIDGET_LIVE.map((c) =>
+      c.column === "price" ? { ...c, formattedType: "numeric(14,1)" } : c,
+    );
     const kinds = diffTenantSchema(planOf(), NO_JOINS, live("widget", lossy)).map((c) => c.kind);
     expect(kinds).toContain("column_type_change");
     expect(kinds).not.toContain("numeric_widening");
   });
 
   it("blocks a field newly classified for encryption, since the rows are still plaintext", () => {
-    const plaintext = WIDGET_LIVE.map((c) => (c.column === "mrn" ? { ...c, formattedType: "text" } : c));
+    const plaintext = WIDGET_LIVE.map((c) =>
+      c.column === "mrn" ? { ...c, formattedType: "text" } : c,
+    );
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", plaintext));
     const change = changes.find((c) => c.kind === "column_encryption_change");
     expect(change?.blocking).toBe(true);
@@ -251,10 +268,19 @@ describe("diffTenantSchema", () => {
   it("does not compare a type it cannot spell — undetermined must not read as drift", () => {
     // The planner refuses a geography column now (ADR-0414 Q2), so the plan is built by hand: the
     // rule is about a type outside the table, wherever a plan holding one came from.
-    const base = columnPlanForEntity({ name: "Place", fields: [{ name: "label", type: { kind: "text" } }] }, { schema: SCHEMA });
+    const base = columnPlanForEntity(
+      { name: "Place", fields: [{ name: "label", type: { kind: "text" } }] },
+      { schema: SCHEMA },
+    );
     const label = base.columns[0]!;
     const geoPlan = new Map([
-      ["Place", { ...base, columns: [{ ...label, field: "at", column: "at", sqlType: "geography(POINT)" }] }],
+      [
+        "Place",
+        {
+          ...base,
+          columns: [{ ...label, field: "at", column: "at", sqlType: "geography(POINT)" }],
+        },
+      ],
     ]);
     const changes = diffTenantSchema(
       geoPlan,
@@ -278,11 +304,16 @@ describe("diffTenantSchema", () => {
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", tightened));
     const change = changes.find((c) => c.kind === "not_null_relaxation");
     expect(change?.blocking).toBe(false);
-    expect(change?.sql).toBe(`ALTER TABLE "${SCHEMA}"."widget" ALTER COLUMN "price" DROP NOT NULL;`);
+    expect(change?.sql).toBe(
+      `ALTER TABLE "${SCHEMA}"."widget" ALTER COLUMN "price" DROP NOT NULL;`,
+    );
   });
 
   it("reports a removed field's column without dropping it", () => {
-    const extra = [...WIDGET_LIVE, { column: "legacy_code", formattedType: "text", notNull: false }];
+    const extra = [
+      ...WIDGET_LIVE,
+      { column: "legacy_code", formattedType: "text", notNull: false },
+    ];
     const changes = diffTenantSchema(planOf(), NO_JOINS, live("widget", extra));
     const change = changes.find((c) => c.kind === "undeclared_column");
     expect(change?.blocking).toBe(false);
@@ -359,7 +390,9 @@ describe("blockingChanges / formatTenantSchemaChange", () => {
   });
 
   it("renders a change as one line carrying its manual SQL", () => {
-    const drifted = WIDGET_LIVE.map((c) => (c.column === "price" ? { ...c, formattedType: "text" } : c));
+    const drifted = WIDGET_LIVE.map((c) =>
+      c.column === "price" ? { ...c, formattedType: "text" } : c,
+    );
     const change = diffTenantSchema(planOf(), NO_JOINS, live("widget", drifted))[0];
     expect(change).toBeDefined();
     if (change === undefined) return;
@@ -369,7 +402,9 @@ describe("blockingChanges / formatTenantSchemaChange", () => {
   });
 
   it("omits the manual clause when there is no statement that would do it", () => {
-    const plaintext = WIDGET_LIVE.map((c) => (c.column === "mrn" ? { ...c, formattedType: "text" } : c));
+    const plaintext = WIDGET_LIVE.map((c) =>
+      c.column === "mrn" ? { ...c, formattedType: "text" } : c,
+    );
     const change = diffTenantSchema(planOf(), NO_JOINS, live("widget", plaintext))[0];
     expect(change).toBeDefined();
     if (change === undefined) return;

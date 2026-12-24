@@ -16,11 +16,19 @@ import {
   type InferredType,
   type XlsxSheet,
 } from "@crossengin/migration";
-import { SENSITIVE_DATA_CLASSIFICATIONS, type PrimitiveFieldType } from "@crossengin/types/meta-schema";
+import {
+  SENSITIVE_DATA_CLASSIFICATIONS,
+  type PrimitiveFieldType,
+} from "@crossengin/types/meta-schema";
 
 import { SHARED_AI_ROUTE_REFUSALS, type OpenApiRouteRefusal } from "./openapi.js";
 
-import { authPrincipal, createMaskRefusal, precheckCreate, type HandlerContext } from "./handlers.js";
+import {
+  authPrincipal,
+  createMaskRefusal,
+  precheckCreate,
+  type HandlerContext,
+} from "./handlers.js";
 import type { SettingsStore } from "./settings.js";
 import { ListSurfaceUnserveable } from "./store.js";
 import { runWriteGuards } from "./write-guards.js";
@@ -102,7 +110,9 @@ type CellConversion =
   | "reference"
   | { readonly notImportable: string };
 
-export const IMPORT_CELL_CONVERSION: { readonly [K in PrimitiveFieldType["kind"]]: CellConversion } = {
+export const IMPORT_CELL_CONVERSION: {
+  readonly [K in PrimitiveFieldType["kind"]]: CellConversion;
+} = {
   text: "text",
   long_text: "text",
   integer: "integer",
@@ -111,7 +121,10 @@ export const IMPORT_CELL_CONVERSION: { readonly [K in PrimitiveFieldType["kind"]
   date: "text",
   time: "text",
   datetime: "text",
-  duration: { notImportable: "a duration's wire form is undecided (ADR-0334), so no cell can be converted to one" },
+  duration: {
+    notImportable:
+      "a duration's wire form is undecided (ADR-0334), so no cell can be converted to one",
+  },
   uuid: "text",
   enum: "enum",
   reference: "reference",
@@ -120,9 +133,15 @@ export const IMPORT_CELL_CONVERSION: { readonly [K in PrimitiveFieldType["kind"]
   email: "text",
   phone: "text",
   url: "text",
-  currency_amount: { notImportable: "a currency amount is an amount and a currency, which is two cells" },
-  geo_point: { notImportable: "a geographic point is a structure, and a spreadsheet cell holds one value" },
-  geo_polygon: { notImportable: "a geographic polygon is a structure, and a spreadsheet cell holds one value" },
+  currency_amount: {
+    notImportable: "a currency amount is an amount and a currency, which is two cells",
+  },
+  geo_point: {
+    notImportable: "a geographic point is a structure, and a spreadsheet cell holds one value",
+  },
+  geo_polygon: {
+    notImportable: "a geographic polygon is a structure, and a spreadsheet cell holds one value",
+  },
   country_code: "text",
   language_code: "text",
   timezone: "text",
@@ -170,7 +189,9 @@ interface EntityImportModel {
 }
 
 function isTextLikeKind(kind: string): boolean {
-  const conversion = IMPORT_CELL_CONVERSION[kind as PrimitiveFieldType["kind"]] as CellConversion | undefined;
+  const conversion = IMPORT_CELL_CONVERSION[kind as PrimitiveFieldType["kind"]] as
+    | CellConversion
+    | undefined;
   return conversion === "text";
 }
 
@@ -185,7 +206,10 @@ function referenceKeys(manifest: Manifest, ctx: HandlerContext, target: string):
   if (entity === undefined) return ["id"];
   const sensitive = new Set(
     (ctx.classifiedFields?.get(target) ?? [])
-      .filter((f) => f.classification !== undefined && SENSITIVE_DATA_CLASSIFICATIONS.has(f.classification))
+      .filter(
+        (f) =>
+          f.classification !== undefined && SENSITIVE_DATA_CLASSIFICATIONS.has(f.classification),
+      )
       .map((f) => f.name),
   );
   const grantedFields = new Set(Object.keys(ctx.permissions[target]?.fields ?? {}));
@@ -226,7 +250,10 @@ export function buildImportModels(
     }
     const sensitive = new Set(
       (ctx.classifiedFields?.get(entity.name) ?? [])
-        .filter((f) => f.classification !== undefined && SENSITIVE_DATA_CLASSIFICATIONS.has(f.classification))
+        .filter(
+          (f) =>
+            f.classification !== undefined && SENSITIVE_DATA_CLASSIFICATIONS.has(f.classification),
+        )
         .map((f) => f.name),
     );
     const resolved = resolvedFields(entity, manifest.traits ?? []);
@@ -246,7 +273,12 @@ export function buildImportModels(
         hasDefault: f.default !== undefined,
         ...(f.type.kind === "enum" ? { enumValues: f.type.values } : {}),
         ...(f.type.kind === "reference"
-          ? { reference: { target: f.type.target, keys: referenceKeys(manifest, ctx, f.type.target) } }
+          ? {
+              reference: {
+                target: f.type.target,
+                keys: referenceKeys(manifest, ctx, f.type.target),
+              },
+            }
           : {}),
         sensitive: sensitive.has(f.name),
         notImportable: typeof conversion === "object" ? conversion.notImportable : null,
@@ -354,13 +386,17 @@ export function proposeDeterministicMapping(
   // A field named by two headers is nobody's.
   const claims = new Map<string, number>();
   for (const f of byHeader) if (f !== null) claims.set(f, (claims.get(f) ?? 0) + 1);
-  const field: (string | null)[] = byHeader.map((f) => (f !== null && claims.get(f) === 1 ? f : null));
+  const field: (string | null)[] = byHeader.map((f) =>
+    f !== null && claims.get(f) === 1 ? f : null,
+  );
   const source: (MappingSource | null)[] = field.map((f) => (f !== null ? "header" : null));
 
   const taken = new Set(field.filter((f): f is string => f !== null));
   const shapes = headers.map((_, i) => dominantShape(rows, i));
   for (const [shape, kind] of Object.entries(SHAPE_TO_KIND)) {
-    const columns = headers.map((_, i) => i).filter((i) => field[i] === null && shapes[i] === shape);
+    const columns = headers
+      .map((_, i) => i)
+      .filter((i) => field[i] === null && shapes[i] === shape);
     const fields = importable.filter((f) => f.kind === kind && !taken.has(f.name));
     if (columns.length === 1 && fields.length === 1) {
       field[columns[0]!] = fields[0]!.name;
@@ -382,10 +418,7 @@ export const MAX_SAMPLES_PER_COLUMN = 3;
 const MAX_SAMPLE_CHARS = 60;
 
 /** Why a column's sample values were left out of the prompt. */
-export type SampleWithholding =
-  | "classified_field_unmapped"
-  | "value_looks_personal"
-  | null;
+export type SampleWithholding = "classified_field_unmapped" | "value_looks_personal" | null;
 
 export interface ColumnForModel {
   readonly column: string;
@@ -424,7 +457,8 @@ export function columnsForModel(
     let withheld: SampleWithholding = null;
     if (!mayReceiveClassifiedValues) {
       if (sensitiveOpen) withheld = "classified_field_unmapped";
-      else if (inferredType === "email" || inferredType === "phone") withheld = "value_looks_personal";
+      else if (inferredType === "email" || inferredType === "phone")
+        withheld = "value_looks_personal";
     }
     if (withheld !== null) return { column, inferredType, samples: null, withheld };
     const samples: string[] = [];
@@ -516,7 +550,8 @@ export function validateModelMapping(
     return { ok: false, detail: "the model's answer is not a JSON object" };
   }
   const mappings = (parsed as { mappings?: unknown }).mappings;
-  if (!Array.isArray(mappings)) return { ok: false, detail: "the model's answer has no mappings list" };
+  if (!Array.isArray(mappings))
+    return { ok: false, detail: "the model's answer has no mappings list" };
   const accepted: { column: string; field: string }[] = [];
   const rejected: ModelMappingRejection[] = [];
   const seenColumns = new Set<string>();
@@ -525,7 +560,11 @@ export function validateModelMapping(
     const column = (entry as { column?: unknown } | null)?.column;
     const field = (entry as { field?: unknown } | null)?.field;
     if (typeof column !== "string" || (field !== null && typeof field !== "string")) {
-      rejected.push({ column: typeof column === "string" ? column : "", field: null, reason: "malformed_entry" });
+      rejected.push({
+        column: typeof column === "string" ? column : "",
+        field: null,
+        reason: "malformed_entry",
+      });
       continue;
     }
     if (!askedColumns.has(column)) {
@@ -593,8 +632,12 @@ export function importIdempotencyKey(
 }
 
 /** The fields and codes a refused create output names, as row errors. */
-function rowErrorsFromOutput(output: HandlerOutput, columnOf: ReadonlyMap<string, string>): RowError[] {
-  if (output.kind !== "json") return [{ code: "refused", detail: `refused with status ${output.status.toString()}` }];
+function rowErrorsFromOutput(
+  output: HandlerOutput,
+  columnOf: ReadonlyMap<string, string>,
+): RowError[] {
+  if (output.kind !== "json")
+    return [{ code: "refused", detail: `refused with status ${output.status.toString()}` }];
   const body = output.body as {
     error?: unknown;
     detail?: unknown;
@@ -659,7 +702,11 @@ function parseImportRequest(
   mappingRequired: boolean,
 ): ParsedImportRequest | string {
   if (body === null) {
-    return "a JSON body {entity, format, content" + (mappingRequired ? ", mapping}" : "}") + " is required";
+    return (
+      "a JSON body {entity, format, content" +
+      (mappingRequired ? ", mapping}" : "}") +
+      " is required"
+    );
   }
   const allowed = new Set(["entity", "csv", "format", "content", "sheet", "mapping"]);
   const extra = Object.keys(body).filter((k) => !allowed.has(k));
@@ -669,17 +716,23 @@ function parseImportRequest(
   let fileFormat: ImportFileFormat;
   let fileContent: string | Uint8Array;
   if (csv !== undefined) {
-    if (format !== undefined || content !== undefined) return "send either csv, or format and content, not both";
+    if (format !== undefined || content !== undefined)
+      return "send either csv, or format and content, not both";
     if (typeof csv !== "string") return "csv must be the file's text";
     fileFormat = "csv";
     fileContent = csv;
   } else {
-    if (typeof format !== "string" || !(IMPORT_FILE_FORMATS as readonly string[]).includes(format)) {
+    if (
+      typeof format !== "string" ||
+      !(IMPORT_FILE_FORMATS as readonly string[]).includes(format)
+    ) {
       return `format must be one of ${IMPORT_FILE_FORMATS.join(", ")}`;
     }
     fileFormat = format as ImportFileFormat;
     if (typeof content !== "string") {
-      return fileFormat === "xlsx" ? "content must be the workbook's bytes in base64" : "content must be the file's text";
+      return fileFormat === "xlsx"
+        ? "content must be the workbook's bytes in base64"
+        : "content must be the file's text";
     }
     if (fileFormat === "xlsx") {
       if (content.length > MAX_XLSX_BASE64_CHARS) {
@@ -696,7 +749,8 @@ function parseImportRequest(
   const sheetName = typeof sheet === "string" ? sheet : null;
   const base = { entity, format: fileFormat, content: fileContent, sheet: sheetName };
   if (mapping === undefined || mapping === null) {
-    if (mappingRequired) return "mapping is required: an object from column header to field name or null";
+    if (mappingRequired)
+      return "mapping is required: an object from column header to field name or null";
     return { ...base, mapping: null };
   }
   if (typeof mapping !== "object" || Array.isArray(mapping)) {
@@ -704,7 +758,8 @@ function parseImportRequest(
   }
   const out = new Map<string, string | null>();
   for (const [column, field] of Object.entries(mapping as Record<string, unknown>)) {
-    if (field !== null && typeof field !== "string") return `mapping[${JSON.stringify(column)}] must be a field name or null`;
+    if (field !== null && typeof field !== "string")
+      return `mapping[${JSON.stringify(column)}] must be a field name or null`;
     out.set(column, field === "" ? null : field);
   }
   return { ...base, mapping: out };
@@ -743,9 +798,11 @@ function admit(
   mappingRequired: boolean,
 ): Admitted | HandlerOutput {
   const tenantId = input.principal?.tenantId ?? null;
-  if (tenantId === null) return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+  if (tenantId === null)
+    return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
   const request = parseImportRequest(input.parsedBody, mappingRequired);
-  if (typeof request === "string") return json(400, { error: "import_request_invalid", detail: request });
+  if (typeof request === "string")
+    return json(400, { error: "import_request_invalid", detail: request });
   const model = ic.models.get(request.entity);
   if (model === undefined) {
     return json(404, {
@@ -800,7 +857,10 @@ function located(detail: string, where: string | null): string {
 
 function readImportFile(request: ParsedImportRequest): ReadFile | HandlerOutput {
   if (request.format === "xlsx") {
-    const parsed = parseXlsx(request.content as Uint8Array, request.sheet !== null ? { sheet: request.sheet } : {});
+    const parsed = parseXlsx(
+      request.content as Uint8Array,
+      request.sheet !== null ? { sheet: request.sheet } : {},
+    );
     if (!parsed.ok) {
       return json(422, {
         error: "import_file_unreadable",
@@ -808,7 +868,11 @@ function readImportFile(request: ParsedImportRequest): ReadFile | HandlerOutput 
         reason: parsed.refusal,
         detail: located(
           parsed.detail,
-          parsed.cell !== null ? `cell ${parsed.cell}` : parsed.rowNumber !== null ? `row ${parsed.rowNumber.toString()}` : null,
+          parsed.cell !== null
+            ? `cell ${parsed.cell}`
+            : parsed.rowNumber !== null
+              ? `row ${parsed.rowNumber.toString()}`
+              : null,
         ),
         ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
         ...(parsed.cell !== null ? { cell: parsed.cell } : {}),
@@ -830,11 +894,19 @@ function readImportFile(request: ParsedImportRequest): ReadFile | HandlerOutput 
         error: "import_file_unreadable",
         format: "jsonl",
         reason: parsed.refusal,
-        detail: located(parsed.detail, parsed.rowNumber !== null ? `line ${parsed.rowNumber.toString()}` : null),
+        detail: located(
+          parsed.detail,
+          parsed.rowNumber !== null ? `line ${parsed.rowNumber.toString()}` : null,
+        ),
         ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
       });
     }
-    return { headers: parsed.headers, rows: parsed.rows, blankRowsSkipped: parsed.blankRowsSkipped, workbook: null };
+    return {
+      headers: parsed.headers,
+      rows: parsed.rows,
+      blankRowsSkipped: parsed.blankRowsSkipped,
+      workbook: null,
+    };
   }
   const parsed = parseCsv(text, DEFAULT_CSV_LIMITS);
   if (!parsed.ok) {
@@ -845,11 +917,19 @@ function readImportFile(request: ParsedImportRequest): ReadFile | HandlerOutput 
       detail:
         parsed.refusal === "xlsx_not_supported"
           ? "this looks like an Excel workbook (.xlsx); import it as a workbook (format xlsx) rather than as CSV"
-          : located(parsed.detail, parsed.rowNumber !== null ? `row ${parsed.rowNumber.toString()}` : null),
+          : located(
+              parsed.detail,
+              parsed.rowNumber !== null ? `row ${parsed.rowNumber.toString()}` : null,
+            ),
       ...(parsed.rowNumber !== null ? { rowNumber: parsed.rowNumber } : {}),
     });
   }
-  return { headers: parsed.headers, rows: parsed.rows, blankRowsSkipped: parsed.blankRowsSkipped, workbook: null };
+  return {
+    headers: parsed.headers,
+    rows: parsed.rows,
+    blankRowsSkipped: parsed.blankRowsSkipped,
+    workbook: null,
+  };
 }
 
 function fieldView(f: ImportFieldView): Record<string, unknown> {
@@ -867,7 +947,8 @@ function fieldView(f: ImportFieldView): Record<string, unknown> {
 
 /** The bounds the file was read under; a workbook's own size limit is larger, its rows and columns the same. */
 function limitsView(format: ImportFileFormat): Record<string, number> {
-  const { maxBytes, maxRows, maxColumns, maxCellChars } = format === "xlsx" ? DEFAULT_XLSX_LIMITS : DEFAULT_CSV_LIMITS;
+  const { maxBytes, maxRows, maxColumns, maxCellChars } =
+    format === "xlsx" ? DEFAULT_XLSX_LIMITS : DEFAULT_CSV_LIMITS;
   return { maxBytes, maxRows, maxColumns, maxCellChars };
 }
 
@@ -883,7 +964,9 @@ export function buildImportAnalyzeHandler(ic: RecordImportContext): Handler {
         createPath: admitted.model.createPath,
         fileSha256: admitted.fileSha256,
         format: admitted.request.format,
-        ...(admitted.workbook !== null ? { sheets: admitted.workbook.sheets, sheet: admitted.workbook.sheet } : {}),
+        ...(admitted.workbook !== null
+          ? { sheets: admitted.workbook.sheets, sheet: admitted.workbook.sheet }
+          : {}),
         rowCount: admitted.rows.length,
         blankRowsSkipped: admitted.blankRowsSkipped,
         columns: proposal,
@@ -919,14 +1002,25 @@ export function buildImportSuggestHandler(ic: RecordImportContext): Handler {
       });
     }
     const assist = ic.options.assist;
-    if (assist === null) return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
+    if (assist === null)
+      return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
     const mapping = currentMapping(admitted);
     const mappedFields = new Set([...mapping.values()].filter((f): f is string => f !== null));
-    const unmapped = admitted.headers.map((_, i) => i).filter((i) => (mapping.get(admitted.headers[i] ?? "") ?? null) === null);
-    const candidates = admitted.model.fields.filter((f) => f.notImportable === null && !mappedFields.has(f.name));
+    const unmapped = admitted.headers
+      .map((_, i) => i)
+      .filter((i) => (mapping.get(admitted.headers[i] ?? "") ?? null) === null);
+    const candidates = admitted.model.fields.filter(
+      (f) => f.notImportable === null && !mappedFields.has(f.name),
+    );
     if (unmapped.length === 0 || candidates.length === 0) {
       // Nothing to ask, so nothing is sent and nothing is recorded.
-      return json(200, { entity: admitted.model.entity, asked: [], accepted: [], rejected: [], withheld: [] });
+      return json(200, {
+        entity: admitted.model.entity,
+        asked: [],
+        accepted: [],
+        rejected: [],
+        withheld: [],
+      });
     }
     const columns = columnsForModel(
       admitted.model,
@@ -957,13 +1051,18 @@ export function buildImportSuggestHandler(ic: RecordImportContext): Handler {
       asked: columns.map((c) => c.column),
       accepted: verdict.accepted.map((a) => ({ ...a, source: "model" satisfies MappingSource })),
       rejected: verdict.rejected,
-      withheld: columns.filter((c) => c.withheld !== null).map((c) => ({ column: c.column, reason: c.withheld })),
+      withheld: columns
+        .filter((c) => c.withheld !== null)
+        .map((c) => ({ column: c.column, reason: c.withheld })),
     });
   };
 }
 
 /** Validates the person's mapping as a whole: every column real, every field writable and importable, each once. */
-function mappingRefusal(admitted: Admitted, mapping: ReadonlyMap<string, string | null>): HandlerOutput | null {
+function mappingRefusal(
+  admitted: Admitted,
+  mapping: ReadonlyMap<string, string | null>,
+): HandlerOutput | null {
   const headers = new Set(admitted.headers);
   for (const column of mapping.keys()) {
     if (!headers.has(column)) {
@@ -997,7 +1096,12 @@ function mappingRefusal(admitted: Admitted, mapping: ReadonlyMap<string, string 
       });
     }
     if (view.notImportable !== null) {
-      return json(422, { error: "field_not_importable", detail: `'${field}': ${view.notImportable}`, field, column });
+      return json(422, {
+        error: "field_not_importable",
+        detail: `'${field}': ${view.notImportable}`,
+        field,
+        column,
+      });
     }
     const prior = used.get(field);
     if (prior !== undefined) {
@@ -1011,7 +1115,10 @@ function mappingRefusal(admitted: Admitted, mapping: ReadonlyMap<string, string 
     used.set(field, column);
   }
   if (used.size === 0) {
-    return json(422, { error: "import_mapping_empty", detail: "no column is mapped to a field, so there is nothing to import" });
+    return json(422, {
+      error: "import_mapping_empty",
+      detail: "no column is mapped to a field, so there is nothing to import",
+    });
   }
   return null;
 }
@@ -1041,7 +1148,9 @@ class ReferenceResolver {
       roles: this.ic.ctx.roles,
       entity: target,
       operation: "list",
-      ...(this.ic.ctx.abacEvaluator !== undefined ? { abacEvaluator: this.ic.ctx.abacEvaluator } : {}),
+      ...(this.ic.ctx.abacEvaluator !== undefined
+        ? { abacEvaluator: this.ic.ctx.abacEvaluator }
+        : {}),
     });
     this.readable.set(target, decision.allowed);
     return decision.allowed;
@@ -1058,7 +1167,11 @@ class ReferenceResolver {
     return pending;
   }
 
-  private async lookup(target: string, keys: readonly string[], value: string): Promise<ReferenceResolution> {
+  private async lookup(
+    target: string,
+    keys: readonly string[],
+    value: string,
+  ): Promise<ReferenceResolution> {
     if (!this.mayList(target)) {
       return {
         code: "reference_not_readable",
@@ -1103,7 +1216,9 @@ function convertCell(field: ImportFieldView, raw: string): unknown {
   const value = raw.trim();
   switch (field.kind) {
     case "integer":
-      return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : value;
+      return /^[+-]?\d+$/.test(value) && Number.isSafeInteger(Number(value))
+        ? Number(value)
+        : value;
     case "boolean": {
       const token = BOOLEAN_TOKENS.get(value.toLowerCase());
       return token ?? value;
@@ -1129,7 +1244,12 @@ export function buildImportPreviewHandler(ic: RecordImportContext): Handler {
     const columnOf = new Map(mapped.map(([column, field]) => [field, column]));
     // Asked once for the mapped fields: the mask reads keys and not values, so a column the person
     // may not write is one refusal rather than the same 403 on every row.
-    const masked = createMaskRefusal(ic.ctx, admitted.model.entity, admitted.auth, mapped.map(([, f]) => f));
+    const masked = createMaskRefusal(
+      ic.ctx,
+      admitted.model.entity,
+      admitted.auth,
+      mapped.map(([, f]) => f),
+    );
     if (masked !== null) return masked;
 
     // The tenant's settings read once for the whole file rather than once per row: they decide the
@@ -1178,7 +1298,14 @@ export function buildImportPreviewHandler(ic: RecordImportContext): Handler {
         body[fieldName] = convertCell(field, raw);
       }
       if (errors.length === 0) {
-        const pre = await precheckCreate(checkCtx, admitted.model.entity, admitted.auth, actorId, admitted.tenantId, body);
+        const pre = await precheckCreate(
+          checkCtx,
+          admitted.model.entity,
+          admitted.auth,
+          actorId,
+          admitted.tenantId,
+          body,
+        );
         if (!pre.ok) errors.push(...rowErrorsFromOutput(pre.output, columnOf));
         else if (ic.ctx.writeGuards !== undefined && ic.ctx.writeGuards.length > 0) {
           // Asked on the store outside a transaction, as the create arm's own pre-flight does; the
@@ -1254,7 +1381,8 @@ const ADMIT_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "400",
     code: "import_request_invalid",
-    sentence: "The body is not an import request this step accepts; `detail` says why and nothing was read.",
+    sentence:
+      "The body is not an import request this step accepts; `detail` says why and nothing was read.",
   },
   {
     status: "404",
@@ -1282,7 +1410,9 @@ const ADMIT_REFUSALS: readonly OpenApiRouteRefusal[] = [
 
 const MAPPING_FIELD = { field: { type: "string" }, column: { type: "string" } } as const;
 
-export const RECORD_IMPORT_REFUSALS: Readonly<Record<RecordImportStep, readonly OpenApiRouteRefusal[]>> = {
+export const RECORD_IMPORT_REFUSALS: Readonly<
+  Record<RecordImportStep, readonly OpenApiRouteRefusal[]>
+> = {
   analyze: ADMIT_REFUSALS,
   suggest: [
     ...ADMIT_REFUSALS,
@@ -1303,19 +1433,22 @@ export const RECORD_IMPORT_REFUSALS: Readonly<Record<RecordImportStep, readonly 
     {
       status: "422",
       code: "field_server_owned",
-      sentence: "A column is mapped to a field the server sets itself, which is never imported; `field` and `column` name it.",
+      sentence:
+        "A column is mapped to a field the server sets itself, which is never imported; `field` and `column` name it.",
       properties: MAPPING_FIELD,
     },
     {
       status: "422",
       code: "field_not_declared",
-      sentence: "A column is mapped to a field the entity does not declare; `field` and `column` name it.",
+      sentence:
+        "A column is mapped to a field the entity does not declare; `field` and `column` name it.",
       properties: MAPPING_FIELD,
     },
     {
       status: "422",
       code: "field_not_importable",
-      sentence: "A column is mapped to a field this import cannot fill; `detail` says why, and `field` and `column` name it.",
+      sentence:
+        "A column is mapped to a field this import cannot fill; `detail` says why, and `field` and `column` name it.",
       properties: MAPPING_FIELD,
     },
     {

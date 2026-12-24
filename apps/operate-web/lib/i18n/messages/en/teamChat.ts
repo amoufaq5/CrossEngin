@@ -2,7 +2,8 @@ export const teamChat = {
   "teamChat.addPeople": "Add people",
   "teamChat.browse": "Browse",
   "teamChat.channelName": "Channel name",
-  "teamChat.channelNameHint": "Lowercase letters, digits, hyphens and underscores; up to 80 characters.",
+  "teamChat.channelNameHint":
+    "Lowercase letters, digits, hyphens and underscores; up to 80 characters.",
   "teamChat.channels": "Channels",
   "teamChat.composerHint": "Enter sends, Shift+Enter starts a new line, and @ mentions a person.",
   "teamChat.confirmDelete": "Delete this message? It is replaced by a note that it was deleted.",
@@ -47,7 +48,8 @@ export const teamChat = {
   "teamChat.send": "Send",
   "teamChat.someone": "Someone",
   "teamChat.startDiscussion": "Start the discussion",
-  "teamChat.subtitle": "Channels, direct messages and discussions on records, for the people in your company.",
+  "teamChat.subtitle":
+    "Channels, direct messages and discussions on records, for the people in your company.",
   "teamChat.thread": "Thread",
   "teamChat.title": "Chat",
   "teamChat.topicOptional": "Topic (optional)",

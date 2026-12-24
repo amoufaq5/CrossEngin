@@ -5,7 +5,8 @@ export const adminBilling: TranslationOf<typeof en> = {
   "adminBilling.billingPlan": "الفوترة والخطة",
   "adminBilling.couldNotLoadYourSubscription": "تعذّر تحميل اشتراكك: {error}",
   "adminBilling.couldNotOpenBillingPortal": "تعذّر فتح بوابة الفوترة. حاول مجددًا بعد قليل.",
-  "adminBilling.deploymentHasNoSubscriptionSource": "لم يُضبط مصدر اشتراكات في هذا النشر، فلا تنطبق أي خطة على مساحة العمل هذه ولا يُقيَّد شيء بها. لا توجد خطة أو استخدام لعرضه.",
+  "adminBilling.deploymentHasNoSubscriptionSource":
+    "لم يُضبط مصدر اشتراكات في هذا النشر، فلا تنطبق أي خطة على مساحة العمل هذه ولا يُقيَّد شيء بها. لا توجد خطة أو استخدام لعرضه.",
   "adminBilling.features": "المزايا",
   "adminBilling.loadingSubscription": "جارٍ تحميل الاشتراك…",
   "adminBilling.noBillingAccountLinkedWorkspace": "لا يوجد حساب فوترة مرتبط بمساحة العمل هذه.",
@@ -17,7 +18,8 @@ export const adminBilling: TranslationOf<typeof en> = {
   "adminBilling.recordsPerEntity": "السجلات لكل كيان",
   "adminBilling.unlimited": "غير محدود",
   "adminBilling.usage": "الاستخدام",
-  "adminBilling.workspaceSSubscriptionInactiveContact": "اشتراك مساحة العمل هذه غير فعّال. تواصل مع المسؤول لاستعادة الوصول.",
+  "adminBilling.workspaceSSubscriptionInactiveContact":
+    "اشتراك مساحة العمل هذه غير فعّال. تواصل مع المسؤول لاستعادة الوصول.",
   "adminBilling.yourWorkspaceSubscription": "اشتراك مساحة عملك",
   "adminBilling.usedRecords": "{used} سجل",
   "adminBilling.usedOfCap": "{used} من {cap}",

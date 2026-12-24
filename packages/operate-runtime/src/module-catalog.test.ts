@@ -26,7 +26,10 @@ const facts = (over: Partial<Parameters<ModuleCatalog["resolvePrice"]>[0]> = {})
 
 describe("the accepted module catalog", () => {
   it("states the accepted price table, in US dollars per month", () => {
-    const table = ACCEPTED_MODULE_CATALOG.modules.map((m) => [m.id, m.bands.map((b) => b.monthlyUsd)]);
+    const table = ACCEPTED_MODULE_CATALOG.modules.map((m) => [
+      m.id,
+      m.bands.map((b) => b.monthlyUsd),
+    ]);
     expect(table).toEqual([
       ["erp_core", [149, 299, 499, 899, 1490, null]],
       ["erp_industry_pack", [99, 179, 249, 399, 590, null]],
@@ -52,22 +55,28 @@ describe("the accepted module catalog", () => {
     let n = 0;
     for (const m of ACCEPTED_MODULE_CATALOG.modules) {
       for (const b of m.bands) {
-        for (const i of BILLING_INTERVALS) if (ACCEPTED_MODULE_CATALOG.unitAmountCents(m.id, b.id, i) !== null) n += 1;
+        for (const i of BILLING_INTERVALS)
+          if (ACCEPTED_MODULE_CATALOG.unitAmountCents(m.id, b.id, i) !== null) n += 1;
       }
     }
     expect(n).toBe(30);
   });
 
   it("gives an AI allowance by ERP Core band, the largest for the quoted band", () => {
-    expect(["u10", "u25", "u50", "u100", "u200"].map((b) => ACCEPTED_MODULE_CATALOG.aiAllowanceUsd(b as never))).toEqual([
-      10, 25, 50, 100, 200,
-    ]);
+    expect(
+      ["u10", "u25", "u50", "u100", "u200"].map((b) =>
+        ACCEPTED_MODULE_CATALOG.aiAllowanceUsd(b as never),
+      ),
+    ).toEqual([10, 25, 50, 100, 200]);
     expect(ACCEPTED_MODULE_CATALOG.aiAllowanceUsd("quoted")).toBe(200);
   });
 
   it("states the trial and the non-profit coupon", () => {
     expect(ACCEPTED_MODULE_CATALOG.trial).toEqual({ days: 30, module: "erp_core", band: "u10" });
-    expect(ACCEPTED_MODULE_CATALOG.nonProfitCoupon).toEqual({ id: "crossengin_nonprofit_30", percentOff: 30 });
+    expect(ACCEPTED_MODULE_CATALOG.nonProfitCoupon).toEqual({
+      id: "crossengin_nonprofit_30",
+      percentOff: 30,
+    });
   });
 
   it("counts ERP modules' users in the ERP and the CRM's in the CRM", () => {
@@ -101,7 +110,11 @@ describe("resolvePrice", () => {
   const c = ACCEPTED_MODULE_CATALOG;
 
   it("recognises a catalogued lookup key", () => {
-    expect(c.resolvePrice(facts({ lookupKey: "crossengin_erp_core_u25_year", recurringInterval: "year" }))).toEqual({
+    expect(
+      c.resolvePrice(
+        facts({ lookupKey: "crossengin_erp_core_u25_year", recurringInterval: "year" }),
+      ),
+    ).toEqual({
       kind: "module",
       module: "erp_core",
       band: "u25",
@@ -111,13 +124,21 @@ describe("resolvePrice", () => {
   });
 
   it("does not believe a lookup key whose interval the price's recurrence contradicts", () => {
-    expect(c.resolvePrice(facts({ lookupKey: "crossengin_erp_core_u25_month", recurringInterval: "year" }))).toEqual({
+    expect(
+      c.resolvePrice(
+        facts({ lookupKey: "crossengin_erp_core_u25_month", recurringInterval: "year" }),
+      ),
+    ).toEqual({
       kind: "unknown",
     });
   });
 
   it("recognises the AI overage price in either interval", () => {
-    expect(c.resolvePrice(facts({ lookupKey: "crossengin_ai_overage_month", recurringInterval: "month" }))).toEqual({
+    expect(
+      c.resolvePrice(
+        facts({ lookupKey: "crossengin_ai_overage_month", recurringInterval: "month" }),
+      ),
+    ).toEqual({
       kind: "ai_overage",
       interval: "month",
     });
@@ -133,27 +154,54 @@ describe("resolvePrice", () => {
         facts({
           priceId: "price_custom",
           recurringInterval: "month",
-          metadata: { crossengin_module: "erp_core", crossengin_band: "quoted", crossengin_max_users: "350" },
+          metadata: {
+            crossengin_module: "erp_core",
+            crossengin_band: "quoted",
+            crossengin_max_users: "350",
+          },
         }),
       ),
-    ).toEqual({ kind: "module", module: "erp_core", band: "quoted", interval: "month", maxUsers: 350 });
+    ).toEqual({
+      kind: "module",
+      module: "erp_core",
+      band: "quoted",
+      interval: "month",
+      maxUsers: 350,
+    });
   });
 
   it("leaves a quoted price with no stated cap uncapped", () => {
     const line = c.resolvePrice(
-      facts({ recurringInterval: "year", metadata: { crossengin_module: "crm_pharma", crossengin_band: "quoted" } }),
+      facts({
+        recurringInterval: "year",
+        metadata: { crossengin_module: "crm_pharma", crossengin_band: "quoted" },
+      }),
     );
-    expect(line).toEqual({ kind: "module", module: "crm_pharma", band: "quoted", interval: "year", maxUsers: null });
+    expect(line).toEqual({
+      kind: "module",
+      module: "crm_pharma",
+      band: "quoted",
+      interval: "year",
+      maxUsers: null,
+    });
   });
 
   it("does not read a metadata line with no recurring interval", () => {
-    expect(c.resolvePrice(facts({ metadata: { crossengin_module: "erp_core", crossengin_band: "u10" } }))).toEqual({
+    expect(
+      c.resolvePrice(
+        facts({ metadata: { crossengin_module: "erp_core", crossengin_band: "u10" } }),
+      ),
+    ).toEqual({
       kind: "unknown",
     });
   });
 
   it("answers unknown for a price it does not catalogue (a single-plan deployment's price)", () => {
-    expect(c.resolvePrice(facts({ priceId: "price_pro", lookupKey: "pro_monthly", recurringInterval: "month" }))).toEqual({
+    expect(
+      c.resolvePrice(
+        facts({ priceId: "price_pro", lookupKey: "pro_monthly", recurringInterval: "month" }),
+      ),
+    ).toEqual({
       kind: "unknown",
     });
   });
@@ -164,7 +212,9 @@ describe("resolvePrice", () => {
       priceIds: { price_legacy_core: "erp_core:u50:month" },
     };
     const own = buildModuleCatalog(doc);
-    expect(own.resolvePrice(facts({ priceId: "price_legacy_core", recurringInterval: "month" }))).toEqual({
+    expect(
+      own.resolvePrice(facts({ priceId: "price_legacy_core", recurringInterval: "month" })),
+    ).toEqual({
       kind: "module",
       module: "erp_core",
       band: "u50",
@@ -180,7 +230,15 @@ describe("buildModuleCatalog refuses an incoherent document", () => {
   it("refuses bands listed out of order", () => {
     const doc = {
       ...base,
-      modules: [{ ...base.modules[0]!, bands: [{ id: "u25", maxUsers: 25, monthlyUsd: 1 }, { id: "u10", maxUsers: 10, monthlyUsd: 1 }] }],
+      modules: [
+        {
+          ...base.modules[0]!,
+          bands: [
+            { id: "u25", maxUsers: 25, monthlyUsd: 1 },
+            { id: "u10", maxUsers: 10, monthlyUsd: 1 },
+          ],
+        },
+      ],
     };
     expect(() => buildModuleCatalog(doc)).toThrow(/smallest cap first/);
   });
@@ -225,11 +283,15 @@ describe("an industry-pack line's pack (ADR-0527)", () => {
   });
 
   it("refuses a pack on any other line", () => {
-    expect(SubscriptionLineSchema.safeParse({ ...line, module: "erp_core", pack: "erp-retail" }).success).toBe(false);
+    expect(
+      SubscriptionLineSchema.safeParse({ ...line, module: "erp_core", pack: "erp-retail" }).success,
+    ).toBe(false);
   });
 
   it("reads the name from the line's metadata key, trimmed, and nothing else", () => {
-    expect(industryPackNamedBy({ [INDUSTRY_PACK_ITEM_METADATA_KEY]: " erp-retail " })).toBe("erp-retail");
+    expect(industryPackNamedBy({ [INDUSTRY_PACK_ITEM_METADATA_KEY]: " erp-retail " })).toBe(
+      "erp-retail",
+    );
     expect(industryPackNamedBy({ crossengin_module: "erp-retail" })).toBeNull();
     expect(industryPackNamedBy(undefined)).toBeNull();
   });
@@ -245,35 +307,68 @@ describe("the catalog's coupons", () => {
     const [nonProfit, crm] = ACCEPTED_MODULE_CATALOG.coupons;
     expect(nonProfit).toMatchObject({ percentOff: 30, duration: "forever", metadata: {} });
     expect(ACCEPTED_MODULE_CATALOG.couponProductIds(nonProfit!)).toBeNull();
-    expect(crm).toMatchObject({ percentOff: 100, duration: "once", appliesToModules: ["crm_pharma"] });
-    expect(crm?.metadata).toEqual({ crossengin_module: "crm_pharma", crossengin_offer: "first_month_free" });
-    expect(ACCEPTED_MODULE_CATALOG.couponProductIds(crm!)).toEqual([ACCEPTED_MODULE_CATALOG.productId("crm_pharma")]);
+    expect(crm).toMatchObject({
+      percentOff: 100,
+      duration: "once",
+      appliesToModules: ["crm_pharma"],
+    });
+    expect(crm?.metadata).toEqual({
+      crossengin_module: "crm_pharma",
+      crossengin_offer: "first_month_free",
+    });
+    expect(ACCEPTED_MODULE_CATALOG.couponProductIds(crm!)).toEqual([
+      ACCEPTED_MODULE_CATALOG.productId("crm_pharma"),
+    ]);
   });
 
-  const withCoupons = (coupons: unknown[]): unknown => ({ ...ACCEPTED_MODULE_CATALOG_DOCUMENT, coupons });
+  const withCoupons = (coupons: unknown[]): unknown => ({
+    ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+    coupons,
+  });
 
   it("refuses a coupon applied to a module the catalog does not declare, and a duplicate id", () => {
     const onlyErp = {
       ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
       modules: ACCEPTED_MODULE_CATALOG_DOCUMENT.modules.filter((m) => m.id === "erp_core"),
-      coupons: [{ id: "c", name: "C", percentOff: 10, duration: "once", appliesToModules: ["crm_pharma"] }],
+      coupons: [
+        { id: "c", name: "C", percentOff: 10, duration: "once", appliesToModules: ["crm_pharma"] },
+      ],
     };
     expect(() => buildModuleCatalog(onlyErp)).toThrow(/applies to crm_pharma/);
     expect(() =>
-      buildModuleCatalog(withCoupons([{ id: "crossengin_nonprofit_30", name: "Again", percentOff: 10, duration: "once" }])),
+      buildModuleCatalog(
+        withCoupons([
+          { id: "crossengin_nonprofit_30", name: "Again", percentOff: 10, duration: "once" },
+        ]),
+      ),
     ).toThrow(/declared twice/);
   });
 
   it("holds durationInMonths to a repeating coupon, and a name to Stripe's 40 characters", () => {
-    expect(() => buildModuleCatalog(withCoupons([{ id: "r", name: "R", percentOff: 10, duration: "repeating" }]))).toThrow();
     expect(() =>
-      buildModuleCatalog(withCoupons([{ id: "o", name: "O", percentOff: 10, duration: "once", durationInMonths: 3 }])),
+      buildModuleCatalog(
+        withCoupons([{ id: "r", name: "R", percentOff: 10, duration: "repeating" }]),
+      ),
+    ).toThrow();
+    expect(() =>
+      buildModuleCatalog(
+        withCoupons([
+          { id: "o", name: "O", percentOff: 10, duration: "once", durationInMonths: 3 },
+        ]),
+      ),
     ).toThrow();
     expect(
-      buildModuleCatalog(withCoupons([{ id: "r", name: "R", percentOff: 10, duration: "repeating", durationInMonths: 3 }]))
-        .coupons[1],
+      buildModuleCatalog(
+        withCoupons([
+          { id: "r", name: "R", percentOff: 10, duration: "repeating", durationInMonths: 3 },
+        ]),
+      ).coupons[1],
     ).toMatchObject({ durationInMonths: 3, metadata: {} });
-    expect(() => buildModuleCatalog(withCoupons([{ id: "n", name: "x".repeat(41), percentOff: 10, duration: "once" }]))).toThrow();
+    expect(() =>
+      buildModuleCatalog(
+        withCoupons([{ id: "n", name: "x".repeat(41), percentOff: 10, duration: "once" }]),
+      ),
+    ).toThrow();
   });
 });
 
@@ -291,13 +386,16 @@ describe("the marketplace plan tier an ERP Core band grants (ADR-0601)", () => {
 
   it("never grants trial or non_profit from a band", () => {
     for (const b of USER_BAND_IDS) {
-      expect(MARKETPLACE_PAID_PLAN_TIERS).toContain(DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND[b]);
+      expect(MARKETPLACE_PAID_PLAN_TIERS).toContain(
+        DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND[b],
+      );
     }
     expect([...MARKETPLACE_PAID_PLAN_TIERS]).toEqual(["base", "professional", "enterprise"]);
   });
 
   it("applies the default to a catalog document written before the field existed", () => {
-    const { marketplacePlanTierByErpCoreBand: _dropped, ...older } = ACCEPTED_MODULE_CATALOG_DOCUMENT;
+    const { marketplacePlanTierByErpCoreBand: _dropped, ...older } =
+      ACCEPTED_MODULE_CATALOG_DOCUMENT;
     void _dropped;
     expect(buildModuleCatalog(older).marketplacePlanTier("u50")).toBe("professional");
   });
@@ -305,7 +403,10 @@ describe("the marketplace plan tier an ERP Core band grants (ADR-0601)", () => {
   it("reads a catalog's own mapping", () => {
     const doc = {
       ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
-      marketplacePlanTierByErpCoreBand: { ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND, u10: "enterprise" },
+      marketplacePlanTierByErpCoreBand: {
+        ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND,
+        u10: "enterprise",
+      },
     };
     expect(buildModuleCatalog(doc).marketplacePlanTier("u10")).toBe("enterprise");
   });
@@ -313,11 +414,19 @@ describe("the marketplace plan tier an ERP Core band grants (ADR-0601)", () => {
   it("refuses a mapping that leaves a band out, or grants a tier a band cannot", () => {
     const { u10: _u10, ...missing } = DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND;
     void _u10;
-    expect(() => buildModuleCatalog({ ...ACCEPTED_MODULE_CATALOG_DOCUMENT, marketplacePlanTierByErpCoreBand: missing })).toThrow();
     expect(() =>
       buildModuleCatalog({
         ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
-        marketplacePlanTierByErpCoreBand: { ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND, u10: "non_profit" },
+        marketplacePlanTierByErpCoreBand: missing,
+      }),
+    ).toThrow();
+    expect(() =>
+      buildModuleCatalog({
+        ...ACCEPTED_MODULE_CATALOG_DOCUMENT,
+        marketplacePlanTierByErpCoreBand: {
+          ...DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND,
+          u10: "non_profit",
+        },
       }),
     ).toThrow();
   });

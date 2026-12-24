@@ -3,7 +3,11 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { PgConnection } from "@crossengin/kernel-pg";
-import { evaluateEntitlement, LicenseEntitlementResolver, type EntitlementResolver } from "@crossengin/operate-runtime";
+import {
+  evaluateEntitlement,
+  LicenseEntitlementResolver,
+  type EntitlementResolver,
+} from "@crossengin/operate-runtime";
 import { PostgresEntitlementResolver } from "@crossengin/operate-runtime-pg";
 import { describe, expect, it } from "vitest";
 
@@ -42,7 +46,9 @@ describe("entitlementGateSourceOf", () => {
   });
 
   it("names the Stripe snapshot resolver", () => {
-    expect(entitlementGateSourceOf(new PostgresEntitlementResolver(unusedConn))).toBe("stripe_snapshots");
+    expect(entitlementGateSourceOf(new PostgresEntitlementResolver(unusedConn))).toBe(
+      "stripe_snapshots",
+    );
   });
 
   it("calls an embedder's resolver custom rather than guessing which it imitates", () => {
@@ -53,13 +59,21 @@ describe("entitlementGateSourceOf", () => {
 
 describe("formatEntitlementSurvey", () => {
   it("says the gate is off when nothing gates", () => {
-    const line = formatEntitlementSurvey({ source: "none", stripeWebhookMounted: false, coverage: null });
+    const line = formatEntitlementSurvey({
+      source: "none",
+      stripeWebhookMounted: false,
+      coverage: null,
+    });
     expect(line).toMatch(/^subscription gate: off/);
     expect(line).not.toContain("402");
   });
 
   it("says, under Stripe, that a tenant with no row is refused reads as well as writes", () => {
-    const line = formatEntitlementSurvey({ source: "stripe_snapshots", stripeWebhookMounted: true, coverage: null });
+    const line = formatEntitlementSurvey({
+      source: "stripe_snapshots",
+      stripeWebhookMounted: true,
+      coverage: null,
+    });
     expect(line).toMatch(/^subscription gate: ON/);
     expect(line).toContain("meta.billing_subscriptions");
     expect(line).toContain("402 no_subscription");
@@ -73,17 +87,31 @@ describe("formatEntitlementSurvey", () => {
     // The brief that opened this module said "refused writes"; the policy says otherwise, and a
     // boot line repeating the brief would have been the falsely-reassuring sentence this exists to
     // replace. Pinned against the policy itself so a change there reds here.
-    expect(evaluateEntitlement(null, "read")).toEqual({ allowed: false, reason: "no_subscription" });
-    expect(evaluateEntitlement(null, "write")).toEqual({ allowed: false, reason: "no_subscription" });
+    expect(evaluateEntitlement(null, "read")).toEqual({
+      allowed: false,
+      reason: "no_subscription",
+    });
+    expect(evaluateEntitlement(null, "write")).toEqual({
+      allowed: false,
+      reason: "no_subscription",
+    });
     expect(evaluateEntitlement({ status: "past_due" }, "read").allowed).toBe(true);
     expect(evaluateEntitlement({ status: "past_due" }, "write").allowed).toBe(false);
   });
 
   it("says under a license that the Stripe snapshots do not gate when both are configured", () => {
-    const both = formatEntitlementSurvey({ source: "license", stripeWebhookMounted: true, coverage: null });
+    const both = formatEntitlementSurvey({
+      source: "license",
+      stripeWebhookMounted: true,
+      coverage: null,
+    });
     expect(both).toContain("only the tenant the license names is admitted");
     expect(both).toContain("do not gate while a license does");
-    const alone = formatEntitlementSurvey({ source: "license", stripeWebhookMounted: false, coverage: null });
+    const alone = formatEntitlementSurvey({
+      source: "license",
+      stripeWebhookMounted: false,
+      coverage: null,
+    });
     expect(alone).not.toContain("Stripe");
   });
 
@@ -119,7 +147,8 @@ describe("the boot wiring", () => {
   });
 
   it("arms the Stripe gate on the flag alone and never inside the webhook block (ADR-0485)", () => {
-    const assignments = node.split("entitlementResolver = new PostgresEntitlementResolver(").length - 1;
+    const assignments =
+      node.split("entitlementResolver = new PostgresEntitlementResolver(").length - 1;
     expect(assignments, "one place builds the Stripe resolver").toBe(1);
     const assignment = node.indexOf("entitlementResolver = new PostgresEntitlementResolver(");
     // The guard on the line above the assignment is the flag; the webhook secret is not in it.
@@ -127,14 +156,19 @@ describe("the boot wiring", () => {
     expect(guard).toContain("options.stripeEntitlementGate");
     expect(guard).not.toContain("stripeWebhookSecret");
     // The webhook block is the one that mounts the route, and it builds no resolver.
-    const webhook = node.indexOf("if (stripeWebhookSecret !== null && conn !== undefined && subscriptionStore");
+    const webhook = node.indexOf(
+      "if (stripeWebhookSecret !== null && conn !== undefined && subscriptionStore",
+    );
     const route = node.indexOf("webhookRoute = {", webhook);
     expect(webhook).toBeGreaterThan(0);
     expect(node.slice(webhook, route)).not.toContain("PostgresEntitlementResolver");
   });
 
   it("forwards the flag to the boot-time requirement check, which is where the secret is visible", () => {
-    const block = node.slice(node.indexOf("const stripeRequirement = {"), node.indexOf("const stripeRefusal"));
+    const block = node.slice(
+      node.indexOf("const stripeRequirement = {"),
+      node.indexOf("const stripeRefusal"),
+    );
     expect(block).toContain("entitlementGate: options.stripeEntitlementGate");
   });
 
@@ -170,7 +204,10 @@ interface Recorded {
 function fakeConn(opts: FakeOptions): { conn: PgConnection; calls: Recorded[] } {
   const calls: Recorded[] = [];
   let context: string | null = null;
-  const query = async (sql: string, params: readonly unknown[] = []): Promise<{ rows: unknown[]; rowCount: number }> => {
+  const query = async (
+    sql: string,
+    params: readonly unknown[] = [],
+  ): Promise<{ rows: unknown[]; rowCount: number }> => {
     calls.push({ sql, params });
     const rows = (r: unknown[]) => ({ rows: r, rowCount: r.length });
     if (opts.failOn !== undefined && opts.failOn.test(sql)) throw new Error("connection reset");
@@ -180,7 +217,8 @@ function fakeConn(opts: FakeOptions): { conn: PgConnection; calls: Recorded[] } 
     }
     if (sql.includes("row_security_active")) {
       const table = String(params[1]);
-      const confined = table === "tenants" ? opts.tenantsConfined === true : opts.subscriptionsConfined;
+      const confined =
+        table === "tenants" ? opts.tenantsConfined === true : opts.subscriptionsConfined;
       return rows([
         {
           role: "crossengin_app",
@@ -195,7 +233,12 @@ function fakeConn(opts: FakeOptions): { conn: PgConnection; calls: Recorded[] } 
     if (sql.includes("to_regclass")) {
       const ok = opts.canSelect !== false;
       return rows([
-        { tenants_exists: true, subscriptions_exists: true, can_select_tenants: ok, can_select_subscriptions: ok },
+        {
+          tenants_exists: true,
+          subscriptions_exists: true,
+          can_select_tenants: ok,
+          can_select_subscriptions: ok,
+        },
       ]);
     }
     if (sql.includes("FILTER (")) {
@@ -222,7 +265,7 @@ function fakeConn(opts: FakeOptions): { conn: PgConnection; calls: Recorded[] } 
   };
   const conn = {
     query,
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => {
       try {
         return await fn(conn);
       } finally {
@@ -281,7 +324,10 @@ describe("surveySubscriptionCoverage", () => {
 
   it("reads zero as zero on both routes, which is the figure that says the gate may be armed", async () => {
     for (const confined of [false, true]) {
-      const { conn } = fakeConn({ subscriptionsConfined: confined, tenants: [{ id: T1, subscribed: true }] });
+      const { conn } = fakeConn({
+        subscriptionsConfined: confined,
+        tenants: [{ id: T1, subscribed: true }],
+      });
       const coverage = await surveySubscriptionCoverage(conn);
       expect(coverage.kind === "counted" && coverage.withoutSubscription).toBe(0);
     }
@@ -310,9 +356,17 @@ describe("surveySubscriptionCoverage", () => {
     expect((await surveySubscriptionCoverage(failing.conn)).kind).toBe("unknown");
     const denied = fakeConn({ subscriptionsConfined: false, tenants: [], canSelect: false });
     expect(await surveySubscriptionCoverage(denied.conn)).toMatchObject({ kind: "unknown" });
-    const confinedTenants = fakeConn({ subscriptionsConfined: true, tenantsConfined: true, tenants: [] });
-    expect(await surveySubscriptionCoverage(confinedTenants.conn)).toMatchObject({ kind: "unknown" });
-    expect(await surveySubscriptionCoverage(denied.conn, { schema: "Bad;" })).toMatchObject({ kind: "unknown" });
+    const confinedTenants = fakeConn({
+      subscriptionsConfined: true,
+      tenantsConfined: true,
+      tenants: [],
+    });
+    expect(await surveySubscriptionCoverage(confinedTenants.conn)).toMatchObject({
+      kind: "unknown",
+    });
+    expect(await surveySubscriptionCoverage(denied.conn, { schema: "Bad;" })).toMatchObject({
+      kind: "unknown",
+    });
   });
 
   it("counts every status that still reads, and not deleted", () => {
@@ -348,7 +402,9 @@ describe("formatSubscriptionCoverage", () => {
   });
 
   it("calls a ceiling-stopped count a lower bound", () => {
-    expect(formatSubscriptionCoverage(counted(0, 7), "none")).toContain("at least 0 of the first 5 examined");
+    expect(formatSubscriptionCoverage(counted(0, 7), "none")).toContain(
+      "at least 0 of the first 5 examined",
+    );
   });
 
   it("calls an unread count unknown and not zero", () => {
@@ -360,17 +416,27 @@ describe("formatSubscriptionCoverage", () => {
   it("warns only when the gate is armed and refusing, or when it cannot tell", () => {
     expect(subscriptionCoverageWarrantsWarning(counted(0), "stripe_snapshots")).toBe(false);
     expect(subscriptionCoverageWarrantsWarning(counted(1), "stripe_snapshots")).toBe(true);
-    expect(subscriptionCoverageWarrantsWarning({ kind: "unknown", reason: "x" }, "stripe_snapshots")).toBe(true);
+    expect(
+      subscriptionCoverageWarrantsWarning({ kind: "unknown", reason: "x" }, "stripe_snapshots"),
+    ).toBe(true);
     expect(subscriptionCoverageWarrantsWarning(counted(3), "none")).toBe(false);
     expect(subscriptionCoverageWarrantsWarning(null, "stripe_snapshots")).toBe(false);
   });
 
   it("rides on the boot line for each webhook-mounted source", () => {
-    const off = formatEntitlementSurvey({ source: "none", stripeWebhookMounted: true, coverage: counted(1) });
+    const off = formatEntitlementSurvey({
+      source: "none",
+      stripeWebhookMounted: true,
+      coverage: counted(1),
+    });
     expect(off).toMatch(/^subscription gate: off/);
     expect(off).toContain("The Stripe webhook is mounted");
     expect(off).toContain("Tenants without a subscription row: 1 of 5");
-    const license = formatEntitlementSurvey({ source: "license", stripeWebhookMounted: true, coverage: counted(1) });
+    const license = formatEntitlementSurvey({
+      source: "license",
+      stripeWebhookMounted: true,
+      coverage: counted(1),
+    });
     expect(license).toContain("do not gate while a license does. Tenants without");
     // The parser refuses the Stripe gate beside a license, so the line may not advise arming it.
     expect(license).not.toContain("--stripe-entitlement-gate");

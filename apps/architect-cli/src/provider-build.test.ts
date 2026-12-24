@@ -6,7 +6,10 @@ import type { CompletionRequest, CompletionChunk } from "@crossengin/ai-provider
 import { describe, expect, it } from "vitest";
 import { buildChatProvider, DEFAULT_CHAT_OPENAI_MODEL, type RunContext } from "./commands.js";
 
-function ctx(env: NodeJS.ProcessEnv, providerOverride?: RunContext["providerOverride"]): RunContext {
+function ctx(
+  env: NodeJS.ProcessEnv,
+  providerOverride?: RunContext["providerOverride"],
+): RunContext {
   return {
     io: { stdout: { write: () => {} }, stderr: { write: () => {} } },
     env,
@@ -14,7 +17,11 @@ function ctx(env: NodeJS.ProcessEnv, providerOverride?: RunContext["providerOver
   };
 }
 
-const opts = { model: "claude-sonnet-4-6" as const, openaiModel: DEFAULT_CHAT_OPENAI_MODEL, choice: "auto" };
+const opts = {
+  model: "claude-sonnet-4-6" as const,
+  openaiModel: DEFAULT_CHAT_OPENAI_MODEL,
+  choice: "auto",
+};
 
 describe("buildChatProvider", () => {
   it("returns the providerOverride when set (test seam)", () => {
@@ -52,22 +59,28 @@ describe("buildChatProvider", () => {
   });
 
   it("forces Anthropic with --provider anthropic and errors without its key", () => {
-    expect(buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), { ...opts, choice: "anthropic" })).toMatchObject({
+    expect(
+      buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), { ...opts, choice: "anthropic" }),
+    ).toMatchObject({
       code: 1,
     });
     expect(
-      "provider" in buildChatProvider(ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }), {
-        ...opts,
-        choice: "anthropic",
-      }),
+      "provider" in
+        buildChatProvider(ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }), {
+          ...opts,
+          choice: "anthropic",
+        }),
     ).toBe(true);
   });
 
   it("forces OpenAI with --provider openai even when both keys are present", () => {
-    const built = buildChatProvider(ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }), {
-      ...opts,
-      choice: "openai",
-    });
+    const built = buildChatProvider(
+      ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }),
+      {
+        ...opts,
+        choice: "openai",
+      },
+    );
     expect("provider" in built && built.provider).toBeInstanceOf(OpenAiProvider);
   });
 
@@ -76,12 +89,18 @@ describe("buildChatProvider", () => {
     expect("describeLastTurn" in anthropic && anthropic.describeLastTurn()).toBe(
       "anthropic/claude-sonnet-4-6",
     );
-    const openai = buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), { ...opts, choice: "openai" });
+    const openai = buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), {
+      ...opts,
+      choice: "openai",
+    });
     expect("describeLastTurn" in openai && openai.describeLastTurn()).toBe("openai/gpt-4o");
   });
 
   it("labels the router as null until a turn resolves", () => {
-    const built = buildChatProvider(ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }), opts);
+    const built = buildChatProvider(
+      ctx({ ANTHROPIC_API_KEY: "sk-ant", OPENAI_API_KEY: "sk-oai" }),
+      opts,
+    );
     expect("describeLastTurn" in built && built.describeLastTurn()).toBeNull();
   });
 
@@ -101,7 +120,10 @@ describe("buildChatProvider", () => {
   });
 
   it("defaults the OpenAI provider to the public API host", () => {
-    const built = buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), { ...opts, choice: "openai" });
+    const built = buildChatProvider(ctx({ OPENAI_API_KEY: "sk-oai" }), {
+      ...opts,
+      choice: "openai",
+    });
     const provider = "provider" in built ? (built.provider as OpenAiProvider) : undefined;
     expect(provider?.endpoint).toBe("https://api.openai.com");
   });

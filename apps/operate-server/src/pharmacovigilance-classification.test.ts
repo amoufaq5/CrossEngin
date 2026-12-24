@@ -15,7 +15,14 @@ describe("pharmacovigilance classification and the PHI gate", () => {
   it("leaves the pharma pack with no phi or regulated field, so --store pg can sell it", async () => {
     const pharma = await loadBuiltinPack("erp-pharma");
     expect(surveyPhiFields(pharma)).toEqual([]);
-    expect(decidePhiStorage({ store: "pg", phiFields: surveyPhiFields(pharma), secretPresent: false, allowPlaintextPhi: false }).mayServe).toBe(true);
+    expect(
+      decidePhiStorage({
+        store: "pg",
+        phiFields: surveyPhiFields(pharma),
+        secretPresent: false,
+        allowPlaintextPhi: false,
+      }).mayServe,
+    ).toBe(true);
   });
 
   it("would refuse the whole pack on --store pg were the patient fields phi", async () => {
@@ -41,7 +48,21 @@ describe("pharmacovigilance classification and the PHI gate", () => {
       "SafetyCase.patient_age_group",
       "SafetyCase.patient_sex",
     ]);
-    expect(decidePhiStorage({ store: "pg", phiFields: fields, secretPresent: false, allowPlaintextPhi: false }).mayServe).toBe(false);
-    expect(decidePhiStorage({ store: "pg-columns", phiFields: fields, secretPresent: true, allowPlaintextPhi: false }).mayServe).toBe(true);
+    expect(
+      decidePhiStorage({
+        store: "pg",
+        phiFields: fields,
+        secretPresent: false,
+        allowPlaintextPhi: false,
+      }).mayServe,
+    ).toBe(false);
+    expect(
+      decidePhiStorage({
+        store: "pg-columns",
+        phiFields: fields,
+        secretPresent: true,
+        allowPlaintextPhi: false,
+      }).mayServe,
+    ).toBe(true);
   });
 });

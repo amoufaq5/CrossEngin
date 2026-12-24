@@ -44,12 +44,27 @@ const CHAIN = manifestOf({ entities: [LINE, ORDER, ACCOUNT] });
  */
 const CYCLIC = manifestOf({
   entities: [
-    { name: "Expense", fields: [{ name: "employee_id", type: { kind: "reference", target: "Employee" } }] },
-    { name: "Department", fields: [{ name: "manager_id", type: { kind: "reference", target: "Employee" } }] },
-    { name: "Employee", fields: [{ name: "department_id", type: { kind: "reference", target: "Department" } }] },
+    {
+      name: "Expense",
+      fields: [{ name: "employee_id", type: { kind: "reference", target: "Employee" } }],
+    },
+    {
+      name: "Department",
+      fields: [{ name: "manager_id", type: { kind: "reference", target: "Employee" } }],
+    },
+    {
+      name: "Employee",
+      fields: [{ name: "department_id", type: { kind: "reference", target: "Department" } }],
+    },
   ],
   relations: [
-    { kind: "many_to_one", from: "Employee", field: "department_id", to: "Department", onDelete: "set_null" },
+    {
+      kind: "many_to_one",
+      from: "Employee",
+      field: "department_id",
+      to: "Department",
+      onDelete: "set_null",
+    },
   ],
 });
 
@@ -106,7 +121,10 @@ describe("bootSchemaErasurePlan — the order over the blocking graph", () => {
   it("orders on a reference contributed by a trait, not just the entity's own fields", () => {
     const manifest = manifestOf({
       traits: [
-        { name: "owned", fields: [{ name: "author", type: { kind: "reference", target: "Author" } }] },
+        {
+          name: "owned",
+          fields: [{ name: "author", type: { kind: "reference", target: "Author" } }],
+        },
       ],
       entities: [
         { name: "Doc", traits: ["owned"], fields: [{ name: "title", type: { kind: "text" } }] },

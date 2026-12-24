@@ -95,7 +95,6 @@ export class PostgresSloEnforcementActionStore {
          VALUES (${PLACEHOLDER_LIST})
          ON CONFLICT (action_id) DO NOTHING`,
         COLUMN_BINDINGS.map((binding) => binding.bind(valid)),
-    
       ),
     );
   }
@@ -133,10 +132,7 @@ export class PostgresSloEnforcementActionStore {
    * platform row, `listRecent(2)` returned both tenant rows and none of the platform's, so
    * `summarizeRecent`'s `pagedRatio` came back 0 for a page that had in fact paged.
    */
-  async listRecent(
-    limit = 100,
-    tenantId: string | null = null,
-  ): Promise<SloEnforcementActionRead> {
+  async listRecent(limit = 100, tenantId: string | null = null): Promise<SloEnforcementActionRead> {
     if (limit <= 0) throw new Error("limit must be positive");
     const scope = scopeFilter(tenantId, 1);
     const result = await scopedRead(this.conn, tenantId, (tx) =>
@@ -192,7 +188,6 @@ function rowToRecord(row: Record<string, unknown>): SloEnforcementActionRecord {
     pageChannelCount: Number(row["page_channel_count"] ?? 0),
     thresholdId: asNullableString(row["threshold_id"]),
     closeOut: asNullableString(row["close_out"]),
-    occurredAt:
-      occurredAt instanceof Date ? occurredAt.toISOString() : asString(occurredAt),
+    occurredAt: occurredAt instanceof Date ? occurredAt.toISOString() : asString(occurredAt),
   });
 }

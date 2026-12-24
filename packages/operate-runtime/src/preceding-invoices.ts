@@ -55,7 +55,11 @@ export const PRECEDING_INVOICE_REFUSALS = [
 export type PrecedingInvoiceRefusal = (typeof PRECEDING_INVOICE_REFUSALS)[number];
 
 /** Which field of the invoice must match the named one, and the refusal when it does not. */
-const SHARED: readonly { readonly field: string; readonly error: PrecedingInvoiceRefusal; readonly what: string }[] = [
+const SHARED: readonly {
+  readonly field: string;
+  readonly error: PrecedingInvoiceRefusal;
+  readonly what: string;
+}[] = [
   { field: "account_id", error: "preceding_invoice_customer_differs", what: "customer" },
   { field: "currency", error: "preceding_invoice_currency_differs", what: "currency" },
 ];
@@ -67,8 +71,13 @@ export function precedingInvoiceGuard(config: PrecedingInvoiceGuardConfig = {}):
   const refField = config.refField ?? "preceding_invoice_id";
   const stateField = config.stateField ?? "state";
   const issued = new Set(config.issuedStates ?? ["sent", "paid", "overdue"]);
-  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
-  const refuse = (error: PrecedingInvoiceRefusal, detail: string, facts: Readonly<Record<string, unknown>> = {}): WriteGuardBlock => ({
+  const text = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+  const refuse = (
+    error: PrecedingInvoiceRefusal,
+    detail: string,
+    facts: Readonly<Record<string, unknown>> = {},
+  ): WriteGuardBlock => ({
     status: 422,
     error,
     detail,
@@ -94,7 +103,8 @@ export function precedingInvoiceGuard(config: PrecedingInvoiceGuardConfig = {}):
         `only an ordinary invoice names the invoice it follows in ${refField}; a ${type} names its original in its own field (credit_note_of or debit_note_of)`,
       );
     }
-    if (ref === input.id) return refuse("preceding_invoice_self", "an invoice cannot follow itself");
+    if (ref === input.id)
+      return refuse("preceding_invoice_self", "an invoice cannot follow itself");
     // `share`, held until the write's transaction ends (ADR-0563). A void is a transition, and a
     // transition holds the invoice `exclusive` (`FOR NO KEY UPDATE`) from before it reads the state
     // until it commits, so the two conflict: whichever takes its lock second reads what the first
@@ -103,12 +113,20 @@ export function precedingInvoiceGuard(config: PrecedingInvoiceGuardConfig = {}):
     // because several further charges on one invoice must still be written side by side, and a
     // second `share` holder does not wait for the first.
     const named = await input.store.getLocked(input.tenantId, entity, ref, "share");
-    if (named === null) return refuse("preceding_invoice_unknown", `${refField} names no ${entity} this workspace holds`);
+    if (named === null)
+      return refuse(
+        "preceding_invoice_unknown",
+        `${refField} names no ${entity} this workspace holds`,
+      );
     const namedType = text(named[typeField]) ?? invoiceType;
     if (namedType !== invoiceType) {
-      return refuse("preceding_invoice_not_an_invoice", `${refField} must name an ordinary invoice, not a ${namedType}`, {
-        namedDocumentType: namedType,
-      });
+      return refuse(
+        "preceding_invoice_not_an_invoice",
+        `${refField} must name an ordinary invoice, not a ${namedType}`,
+        {
+          namedDocumentType: namedType,
+        },
+      );
     }
     const state = text(named[stateField]);
     if (state === null || !issued.has(state)) {

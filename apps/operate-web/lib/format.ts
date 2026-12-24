@@ -1,10 +1,13 @@
-import { getActiveFormatting, getActiveMinorUnits, type UiFieldSchema, type UiFormatting } from "@/lib/schema";
+import {
+  getActiveFormatting,
+  getActiveMinorUnits,
+  type UiFieldSchema,
+  type UiFormatting,
+} from "@/lib/schema";
 import { isRtl, localizeDigits, tr, uiIntlTag } from "@/lib/i18n";
 
 export function titleCase(value: string): string {
-  return value
-    .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  return value.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 const NUMBER_LOCALE: Record<string, string> = {
@@ -36,7 +39,8 @@ export function currencyMinorUnits(currency: string | null | undefined): number 
  */
 function atMinorUnit(text: string, minorUnits: number | null): string {
   const point = text.indexOf(".");
-  if (point < 0) return minorUnits === null || minorUnits === 0 ? text : `${text}.${"0".repeat(minorUnits)}`;
+  if (point < 0)
+    return minorUnits === null || minorUnits === 0 ? text : `${text}.${"0".repeat(minorUnits)}`;
   const whole = text.slice(0, point);
   let frac = text.slice(point + 1);
   const keep = minorUnits ?? LEDGER_MONEY_SCALE;
@@ -139,7 +143,8 @@ function formatDate(iso: string, fmt: UiFormatting): string {
   }
 }
 
-const MONEY_NAME = /(total|amount|price|cost|tax|budget|salary|debit|credit|payable|receivable|value|balance|fee)/;
+const MONEY_NAME =
+  /(total|amount|price|cost|tax|budget|salary|debit|credit|payable|receivable|value|balance|fee)/;
 const NOT_MONEY_NAME = /(_pct|percent|hours|days|quantity|qty|rate|weight|probability)/;
 
 /**
@@ -172,8 +177,11 @@ export function formatCell(value: unknown, kind?: string, currency?: string | nu
   if (kind === "money") {
     const text = moneyText(value);
     if (text === null) return String(value);
-    const grouped = localizeDigits(groupDecimalText(atMinorUnit(text, currencyMinorUnits(currency)), fmt));
-    const shown = typeof currency === "string" && currency !== "" ? `${grouped} ${currency}` : grouped;
+    const grouped = localizeDigits(
+      groupDecimalText(atMinorUnit(text, currencyMinorUnits(currency)), fmt),
+    );
+    const shown =
+      typeof currency === "string" && currency !== "" ? `${grouped} ${currency}` : grouped;
     return leftToRight(shown);
   }
   if (kind === "date") {
@@ -213,13 +221,38 @@ export function formatAge(ms: number | null): string {
 /** A deterministic surface tone for an enum/badge value. */
 export function badgeTone(value: string): string {
   const v = value.toLowerCase();
-  if (["active", "paid", "approved", "completed", "posted", "received", "reimbursed", "filled", "open"].includes(v)) {
+  if (
+    [
+      "active",
+      "paid",
+      "approved",
+      "completed",
+      "posted",
+      "received",
+      "reimbursed",
+      "filled",
+      "open",
+    ].includes(v)
+  ) {
     return "bg-emerald-50 text-emerald-700 ring-emerald-600/20";
   }
   if (["draft", "pending", "submitted", "prospect", "scheduled"].includes(v)) {
     return "bg-amber-50 text-amber-700 ring-amber-600/20";
   }
-  if (["void", "cancelled", "rejected", "failed", "overdue", "suspended", "blacklisted", "terminated", "discontinued", "closed"].includes(v)) {
+  if (
+    [
+      "void",
+      "cancelled",
+      "rejected",
+      "failed",
+      "overdue",
+      "suspended",
+      "blacklisted",
+      "terminated",
+      "discontinued",
+      "closed",
+    ].includes(v)
+  ) {
     return "bg-brand-50 text-brand-700 ring-brand-600/20";
   }
   return "bg-surface-sunken text-ink-muted ring-line";

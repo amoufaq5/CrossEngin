@@ -320,9 +320,9 @@ describe("DigestBatchSchema", () => {
   });
 
   it("rejects itemCount > maxItems", () => {
-    expect(() =>
-      DigestBatchSchema.parse({ ...baseDigest, itemCount: 200, maxItems: 100 }),
-    ).toThrow(/exceeds maxItems/);
+    expect(() => DigestBatchSchema.parse({ ...baseDigest, itemCount: 200, maxItems: 100 })).toThrow(
+      /exceeds maxItems/,
+    );
   });
 
   it("rejects scheduledDispatchAt <= openedAt", () => {
@@ -380,9 +380,7 @@ describe("DIGEST_TRANSITIONS", () => {
   });
   it("agrees with TERMINAL_DIGEST_STATUSES", () => {
     for (const status of DIGEST_STATUSES) {
-      const hasSuccessors = DIGEST_STATUSES.some((to) =>
-        canTransitionDigest(status, to),
-      );
+      const hasSuccessors = DIGEST_STATUSES.some((to) => canTransitionDigest(status, to));
       expect(TERMINAL_DIGEST_STATUSES.has(status)).toBe(!hasSuccessors);
     }
   });
@@ -410,14 +408,14 @@ describe("DigestBatchSchema — assembledAt / dispatchedAt pairing", () => {
     expect(() => DigestBatchSchema.parse(dispatched)).not.toThrow();
   });
   it("rejects an assembled pool with no assembledAt", () => {
-    expect(() =>
-      DigestBatchSchema.parse({ ...assembled, assembledAt: null }),
-    ).toThrow(/digest in status assembled requires assembledAt/);
+    expect(() => DigestBatchSchema.parse({ ...assembled, assembledAt: null })).toThrow(
+      /digest in status assembled requires assembledAt/,
+    );
   });
   it("rejects a dispatched pool with no assembledAt — it cannot have been sent unbuilt", () => {
-    expect(() =>
-      DigestBatchSchema.parse({ ...dispatched, assembledAt: null }),
-    ).toThrow(/digest in status dispatched requires assembledAt/);
+    expect(() => DigestBatchSchema.parse({ ...dispatched, assembledAt: null })).toThrow(
+      /digest in status dispatched requires assembledAt/,
+    );
   });
   it("rejects an open pool that claims to have been dispatched", () => {
     expect(() =>
@@ -471,9 +469,7 @@ describe("DigestBatchSchema — assembledAt / dispatchedAt pairing", () => {
     ).not.toThrow();
   });
   it("accepts an expired pool that was never assembled", () => {
-    expect(() =>
-      DigestBatchSchema.parse({ ...baseDigest, status: "expired" }),
-    ).not.toThrow();
+    expect(() => DigestBatchSchema.parse({ ...baseDigest, status: "expired" })).not.toThrow();
   });
   it("rejects an expired pool claiming a dispatch", () => {
     expect(() =>

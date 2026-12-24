@@ -105,9 +105,7 @@ export interface ResolveCredentialAuthInput {
  * variable's name, which is what an operator needs to fix it. `parseCredentialPepper`'s own
  * refusals already obey that rule and their message is passed through unchanged.
  */
-export function resolveCredentialAuth(
-  input: ResolveCredentialAuthInput,
-): CredentialAuthResolution {
+export function resolveCredentialAuth(input: ResolveCredentialAuthInput): CredentialAuthResolution {
   const pepper = (input.env[CREDENTIAL_PEPPER_VAR] ?? "").trim();
   if (pepper === "") {
     return {

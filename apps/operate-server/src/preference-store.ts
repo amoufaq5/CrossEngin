@@ -406,10 +406,7 @@ export class PostgresNotificationPreferenceStore {
  * exists and must **not** be overwritten. That is `ON CONFLICT DO NOTHING` spelled as a predicate,
  * which keeps the one statement total across all three expectations.
  */
-export function expectationPredicate(
-  expect: PreferenceExpectation | "any",
-  table: string,
-): string {
+export function expectationPredicate(expect: PreferenceExpectation | "any", table: string): string {
   switch (expect) {
     case "any":
       return "true";

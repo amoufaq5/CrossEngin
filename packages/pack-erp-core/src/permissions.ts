@@ -16,7 +16,10 @@ const ADMIN_ONLY = ["erp_admin"];
 // same way, while invoices stay finance's.
 const CUSTOMER_READERS = [...ALL_ROLES, "sales_manager", "sales_rep"];
 const CUSTOMER_WRITERS = [...WRITE_ROLES, "sales_manager", "sales_rep"];
-const CUSTOMER_CONTACT_DATA = { read: { roles: CUSTOMER_READERS }, update: { roles: CUSTOMER_WRITERS } };
+const CUSTOMER_CONTACT_DATA = {
+  read: { roles: CUSTOMER_READERS },
+  update: { roles: CUSTOMER_WRITERS },
+};
 
 export const ACCOUNT_PERMISSIONS: EntityPermissions = {
   list: { roles: CUSTOMER_READERS },
@@ -65,7 +68,13 @@ export const INVOICE_LINE_PERMISSIONS: EntityPermissions = {
 
 // ---- Inventory ---------------------------------------------------------------
 
-const INV_READERS = ["erp_admin", "erp_viewer", "inventory_manager", "warehouse_clerk", "procurement_manager"];
+const INV_READERS = [
+  "erp_admin",
+  "erp_viewer",
+  "inventory_manager",
+  "warehouse_clerk",
+  "procurement_manager",
+];
 const INV_WRITERS = ["erp_admin", "inventory_manager"];
 const STOCK_WRITERS = ["erp_admin", "inventory_manager", "warehouse_clerk"];
 
@@ -141,7 +150,13 @@ export const STOCK_MOVEMENT_PERMISSIONS: EntityPermissions = {
 
 // ---- Procurement -------------------------------------------------------------
 
-const PROC_READERS = ["erp_admin", "erp_viewer", "procurement_manager", "ap_clerk", "inventory_manager"];
+const PROC_READERS = [
+  "erp_admin",
+  "erp_viewer",
+  "procurement_manager",
+  "ap_clerk",
+  "inventory_manager",
+];
 const PROC_WRITERS = ["erp_admin", "procurement_manager"];
 const VENDOR_WRITERS = ["erp_admin", "procurement_manager", "ap_clerk"];
 

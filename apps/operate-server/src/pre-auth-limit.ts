@@ -42,7 +42,9 @@ export function parsePreAuthLimitPolicy(raw: string): PreAuthLimitPolicy {
   const limit = Number(match[1]);
   const windowSeconds = Number(match[2]);
   if (limit < 1 || limit > 1_000_000) {
-    throw new Error(`${PRE_AUTH_LIMIT_FLAG} requests must be between 1 and 1000000, got ${match[1] ?? ""}`);
+    throw new Error(
+      `${PRE_AUTH_LIMIT_FLAG} requests must be between 1 and 1000000, got ${match[1] ?? ""}`,
+    );
   }
   if (windowSeconds < 1 || windowSeconds > 3_600) {
     throw new Error(
@@ -78,7 +80,9 @@ function firstHeader(raw: RawHttpRequest, name: string): string | undefined {
 export function credentialShape(raw: RawHttpRequest): CredentialShape {
   const authorization = firstHeader(raw, "authorization");
   if (authorization !== undefined) {
-    const token = /^\s*([A-Za-z][A-Za-z0-9._~+/-]*)(?:\s|$)/.exec(authorization)?.[1]?.toLowerCase();
+    const token = /^\s*([A-Za-z][A-Za-z0-9._~+/-]*)(?:\s|$)/
+      .exec(authorization)?.[1]
+      ?.toLowerCase();
     return token !== undefined && NAMED_AUTHORIZATION_SCHEMES.has(token)
       ? (`authorization:${token}` as CredentialShape)
       : "authorization:other";
@@ -188,7 +192,10 @@ export class PreAuthLimiter {
   }
 }
 
-export function formatPreAuthLimit(policy: PreAuthLimitPolicy | null, edgeTrust: EdgeTrust): string {
+export function formatPreAuthLimit(
+  policy: PreAuthLimitPolicy | null,
+  edgeTrust: EdgeTrust,
+): string {
   if (policy === null) {
     return (
       `pre-auth rate limit: off — requests that fail to authenticate are bounded by nothing before` +

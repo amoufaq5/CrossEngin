@@ -159,13 +159,12 @@ export type MetadataTokenErrorKind = (typeof METADATA_TOKEN_ERROR_KINDS)[number]
  * successfully, so an identical request gets an identical body, and the overwhelmingly likely cause
  * is an override pointing at something that is not a metadata server.
  */
-export const RETRYABLE_METADATA_TOKEN_ERROR_KINDS: ReadonlySet<MetadataTokenErrorKind> =
-  new Set([
-    "metadata_server_timeout",
-    "metadata_server_unavailable",
-    "rate_limited",
-    "network_error",
-  ]);
+export const RETRYABLE_METADATA_TOKEN_ERROR_KINDS: ReadonlySet<MetadataTokenErrorKind> = new Set([
+  "metadata_server_timeout",
+  "metadata_server_unavailable",
+  "rate_limited",
+  "network_error",
+]);
 
 export class MetadataTokenError extends Error {
   readonly kind: MetadataTokenErrorKind;
@@ -238,9 +237,7 @@ function isAbort(err: unknown): boolean {
 }
 
 /** Classifies a thrown transport failure into the not-on-GCE / ambiguous / transient split. */
-export function classifyMetadataTransportFailure(
-  err: unknown,
-): MetadataTokenErrorKind {
+export function classifyMetadataTransportFailure(err: unknown): MetadataTokenErrorKind {
   if (isAbort(err)) return "metadata_server_timeout";
   const code = errorCodeOf(err);
   if (code !== null && NOT_ON_GCE_ERROR_CODES.includes(code)) {
@@ -371,11 +368,7 @@ export function parseMetadataTokenResponse(body: string): MetadataAccessToken {
     });
   }
   const expiresIn = record["expires_in"];
-  if (
-    typeof expiresIn !== "number" ||
-    !Number.isFinite(expiresIn) ||
-    expiresIn <= 0
-  ) {
+  if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
     throw new MetadataTokenError({
       kind: "malformed_token_response",
       message: "the metadata server response carries no positive expires_in",
@@ -500,9 +493,7 @@ export class MetadataServerFcmTokenProvider {
    * send fetch?" rather than being a figure a caller has to adjust. `null` means nothing cached.
    */
   cachedTokenServableUntilMs(): number | null {
-    return this.cached === null
-      ? null
-      : this.cached.expiresAtMs - this.expirySkewMs;
+    return this.cached === null ? null : this.cached.expiresAtMs - this.expirySkewMs;
   }
 
   /** Drops the cache, e.g. after FCM answered 401 — the next call fetches. */
@@ -579,9 +570,7 @@ export class MetadataServerFcmTokenProvider {
         status,
         // The body is a short diagnostic string here, not a credential — but it is still truncated
         // and not parsed for anything, because the status is what the classification turns on.
-        message: truncateErrorMessage(
-          `the metadata server answered ${status.toString()}`,
-        ),
+        message: truncateErrorMessage(`the metadata server answered ${status.toString()}`),
       });
     }
 

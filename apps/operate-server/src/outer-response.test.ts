@@ -37,7 +37,12 @@ describe("finalizeOuterResponse (ADR-0473)", () => {
   });
 
   it("merges rather than overrides, case-insensitively", () => {
-    const { out } = run(response(200, { "Content-Security-Policy": "default-src 'none'", "x-frame-options": "SAMEORIGIN" }));
+    const { out } = run(
+      response(200, {
+        "Content-Security-Policy": "default-src 'none'",
+        "x-frame-options": "SAMEORIGIN",
+      }),
+    );
     expect(out.headers["Content-Security-Policy"]).toBe("default-src 'none'");
     expect(out.headers["content-security-policy"]).toBeUndefined();
     expect(out.headers["x-frame-options"]).toBe("SAMEORIGIN");
@@ -46,8 +51,12 @@ describe("finalizeOuterResponse (ADR-0473)", () => {
 
   it("mints an id when none is present and keeps one that is", () => {
     expect(run(response(200)).out.headers["x-request-id"]).toBe("req_minted");
-    expect(run(response(200, { "X-Request-Id": "req_inner" })).out.headers["X-Request-Id"]).toBe("req_inner");
-    expect(run(response(200, { "X-Request-Id": "req_inner" })).out.headers["x-request-id"]).toBeUndefined();
+    expect(run(response(200, { "X-Request-Id": "req_inner" })).out.headers["X-Request-Id"]).toBe(
+      "req_inner",
+    );
+    expect(
+      run(response(200, { "X-Request-Id": "req_inner" })).out.headers["x-request-id"],
+    ).toBeUndefined();
   });
 
   it("reports a 5xx no inner layer reported, under the id it minted", () => {
@@ -120,7 +129,11 @@ describe("createNodeRequestListener applies the finalizer (ADR-0473)", () => {
       },
     };
   }
-  function res(): NodeResLike & { status: number; headers: Record<string, string>; body: Uint8Array | null } {
+  function res(): NodeResLike & {
+    status: number;
+    headers: Record<string, string>;
+    body: Uint8Array | null;
+  } {
     return {
       status: 0,
       headers: {},

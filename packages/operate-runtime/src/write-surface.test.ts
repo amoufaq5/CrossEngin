@@ -5,8 +5,17 @@ import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gatewa
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
-import { compileOperateServer, defaultEffectStamps, type CompiledOperateServer } from "./compile.js";
-import type { ChildRemovalQuery, ChildRemovers, EntityWriteAuditEvent, EntityWriteAuditor } from "./entity-audit.js";
+import {
+  compileOperateServer,
+  defaultEffectStamps,
+  type CompiledOperateServer,
+} from "./compile.js";
+import type {
+  ChildRemovalQuery,
+  ChildRemovers,
+  EntityWriteAuditEvent,
+  EntityWriteAuditor,
+} from "./entity-audit.js";
 import {
   APPROVE_CLASS_QUALIFIED_TRANSITIONS,
   APPROVE_CLASS_TRANSITION_NAMES,
@@ -66,7 +75,9 @@ interface Rig {
   ): Promise<HandlerOutput>;
 }
 
-function rig(options: { segregationOfDuties?: boolean; entityAudit?: EntityWriteAuditor } = {}): Rig {
+function rig(
+  options: { segregationOfDuties?: boolean; entityAudit?: EntityWriteAuditor } = {},
+): Rig {
   const store = new InMemoryEntityStore();
   const allocator = new InMemorySequenceAllocator();
   const server = compileOperateServer(CORE, {
@@ -74,7 +85,9 @@ function rig(options: { segregationOfDuties?: boolean; entityAudit?: EntityWrite
     allocator,
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
     clock: { now: () => new Date("2026-06-03T12:00:00.000Z") },
-    ...(options.segregationOfDuties !== undefined ? { segregationOfDuties: options.segregationOfDuties } : {}),
+    ...(options.segregationOfDuties !== undefined
+      ? { segregationOfDuties: options.segregationOfDuties }
+      : {}),
     ...(options.entityAudit !== undefined ? { entityAudit: options.entityAudit } : {}),
   });
   return {
@@ -110,8 +123,9 @@ function rig(options: { segregationOfDuties?: boolean; entityAudit?: EntityWrite
 
 const op = (entity: string, action: string) => (s: CompiledOperateServer["routeSpecs"][number]) =>
   s.entity === entity && s.action === action;
-const transition = (entity: string, name: string) => (s: CompiledOperateServer["routeSpecs"][number]) =>
-  s.entity === entity && s.action === "transition" && s.transition?.name === name;
+const transition =
+  (entity: string, name: string) => (s: CompiledOperateServer["routeSpecs"][number]) =>
+    s.entity === entity && s.action === "transition" && s.transition?.name === name;
 
 function body(out: HandlerOutput): Record<string, unknown> {
   if (out.kind !== "json") throw new Error("expected json");
@@ -214,14 +228,18 @@ describe("the write surface over resolved erp-core", () => {
     const taxReturn = surfaces.get("TaxReturn")!;
     for (const field of ["remitted_at", "remittance_entry_number", "remittance_count"]) {
       for (const op of ["create", "update"] as const) {
-        expect(writeSurfaceRefusal(taxReturn, ["output_tax", field], op), `${field} ${op}`).toEqual({
-          kind: "server_owned",
-          field,
-          reason: "effect_stamp",
-        });
+        expect(writeSurfaceRefusal(taxReturn, ["output_tax", field], op), `${field} ${op}`).toEqual(
+          {
+            kind: "server_owned",
+            field,
+            reason: "effect_stamp",
+          },
+        );
       }
     }
-    expect(writeSurfaceRefusal(taxReturn, ["credit_disposition", "net_payable"], "create")).toBeNull();
+    expect(
+      writeSurfaceRefusal(taxReturn, ["credit_disposition", "net_payable"], "create"),
+    ).toBeNull();
     expect(writeSurfaceRefusal(taxReturn, ["credit_disposition"], "update")).toBeNull();
   });
 
@@ -238,7 +256,10 @@ describe("the write surface over resolved erp-core", () => {
       field: "booking_rate",
       reason: "effect_stamp",
     });
-    expect(writeSurfaceRefusal(invoice, ["total", "nope"], "update")).toEqual({ kind: "not_declared", field: "nope" });
+    expect(writeSurfaceRefusal(invoice, ["total", "nope"], "update")).toEqual({
+      kind: "not_declared",
+      field: "nope",
+    });
     expect(writeSurfaceRefusal(invoice, ["id", "invoice_number", "total"], "create")).toBeNull();
     expect(writeSurfaceRefusal(invoice, ["invoice_number"], "update")).toEqual({
       kind: "server_owned",
@@ -250,7 +271,9 @@ describe("the write surface over resolved erp-core", () => {
   it("does not stamp an entity's own created_by when it carries no `auditable` trait", () => {
     const m = {
       ...CORE,
-      entities: [{ name: "Note", fields: [{ name: "created_by", type: { kind: "text" as const } }] }],
+      entities: [
+        { name: "Note", fields: [{ name: "created_by", type: { kind: "text" as const } }] },
+      ],
     };
     const s = buildWriteSurfaces(m as typeof CORE, []).get("Note")!;
     expect(s.stampsActor).toBe(false);
@@ -261,7 +284,10 @@ describe("the write surface over resolved erp-core", () => {
   it("uses the same record-id pattern as the Postgres stores, read from their source", () => {
     // A second spelling of one rule across a package boundary operate-runtime cannot import across
     // (operate-runtime-pg depends on it), so the agreement is read as text.
-    const src = readFileSync(new URL("../../operate-runtime-pg/src/records.ts", import.meta.url), "utf8");
+    const src = readFileSync(
+      new URL("../../operate-runtime-pg/src/records.ts", import.meta.url),
+      "utf8",
+    );
     const m = src.match(/const RECORD_ID_RE = (\/.+\/);/);
     expect(m?.[1]).toBe(String(CALLER_RECORD_ID_PATTERN));
   });
@@ -273,7 +299,10 @@ describe("create and update refuse what the server owns and what the manifest do
     const out = await r.invoke(op("Vendor", "create"), { body: { ...VENDOR, bogus: "x" } });
     expect(out.status).toBe(422);
     expect(body(out)).toMatchObject({ error: "field_not_declared", field: "bogus" });
-    expect((await r.store.listPage(TENANT, "Vendor", { sort: [], filters: [], limit: 10, cursor: null })).records).toEqual([]);
+    expect(
+      (await r.store.listPage(TENANT, "Vendor", { sort: [], filters: [], limit: 10, cursor: null }))
+        .records,
+    ).toEqual([]);
   });
 
   it.each([
@@ -293,9 +322,18 @@ describe("create and update refuse what the server owns and what the manifest do
     const r = rig();
     const vendorId = await vendor(r);
     const out = await r.invoke(op("Bill", "create"), {
-      body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01", booking_rate: 9.5 },
+      body: {
+        vendor_id: vendorId,
+        bill_date: "2026-06-01",
+        due_date: "2026-07-01",
+        booking_rate: 9.5,
+      },
     });
-    expect(body(out)).toMatchObject({ error: "field_server_owned", field: "booking_rate", reason: "effect_stamp" });
+    expect(body(out)).toMatchObject({
+      error: "field_server_owned",
+      field: "booking_rate",
+      reason: "effect_stamp",
+    });
   });
 
   it.each([
@@ -332,22 +370,29 @@ describe("create and update refuse what the server owns and what the manifest do
 describe("a caller-supplied id", () => {
   it("is kept on create, and a second create with it is a 409 rather than an overwrite", async () => {
     const r = rig();
-    const first = await r.invoke(op("Vendor", "create"), { body: { ...VENDOR, id: "legacy-0001" } });
+    const first = await r.invoke(op("Vendor", "create"), {
+      body: { ...VENDOR, id: "legacy-0001" },
+    });
     expect(first.status).toBe(201);
     expect(body(first)["id"]).toBe("legacy-0001");
-    const again = await r.invoke(op("Vendor", "create"), { body: { name: "Other", vendor_code: "OTH", id: "legacy-0001" } });
+    const again = await r.invoke(op("Vendor", "create"), {
+      body: { name: "Other", vendor_code: "OTH", id: "legacy-0001" },
+    });
     expect(again.status).toBe(409);
     expect(body(again)).toMatchObject({ error: "id_conflict", field: "id" });
     // The in-memory store used to overwrite the first record here.
     expect((await r.store.get(TENANT, "Vendor", "legacy-0001"))?.["name"]).toBe("Acme");
   });
 
-  it.each([["has space"], [""], [42], ["x".repeat(201)]])("is refused 422 when malformed (%s)", async (id) => {
-    const r = rig();
-    const out = await r.invoke(op("Vendor", "create"), { body: { ...VENDOR, id } });
-    expect(out.status).toBe(422);
-    expect(body(out)).toMatchObject({ error: "record_id_malformed", field: "id" });
-  });
+  it.each([["has space"], [""], [42], ["x".repeat(201)]])(
+    "is refused 422 when malformed (%s)",
+    async (id) => {
+      const r = rig();
+      const out = await r.invoke(op("Vendor", "create"), { body: { ...VENDOR, id } });
+      expect(out.status).toBe(422);
+      expect(body(out)).toMatchObject({ error: "record_id_malformed", field: "id" });
+    },
+  );
 });
 
 describe("sequence numbers", () => {
@@ -355,7 +400,12 @@ describe("sequence numbers", () => {
     const r = rig();
     const vendorId = await vendor(r);
     const out = await r.invoke(op("Bill", "create"), {
-      body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01", bill_number: "LEGACY-7" },
+      body: {
+        vendor_id: vendorId,
+        bill_date: "2026-06-01",
+        due_date: "2026-07-01",
+        bill_number: "LEGACY-7",
+      },
     });
     expect(out.status).toBe(201);
     expect(body(out)["bill_number"]).toBe("LEGACY-7");
@@ -368,9 +418,17 @@ describe("sequence numbers", () => {
       body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01" },
     })) as HandlerOutput;
     const first = body(ok)["bill_number"] as string;
-    expect((await r.invoke(op("Bill", "create"), { body: { vendor_id: vendorId, bill_date: "2026-06-01" } })).status).toBe(422);
+    expect(
+      (
+        await r.invoke(op("Bill", "create"), {
+          body: { vendor_id: vendorId, bill_date: "2026-06-01" },
+        })
+      ).status,
+    ).toBe(422);
     const next = body(
-      await r.invoke(op("Bill", "create"), { body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01" } }),
+      await r.invoke(op("Bill", "create"), {
+        body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01" },
+      }),
     )["bill_number"] as string;
     const seq = (n: string) => Number(n.match(/(\d+)$/)?.[1]);
     expect(seq(next)).toBe(seq(first) + 1);
@@ -382,7 +440,10 @@ describe("sequence numbers", () => {
     let inTxn = false;
     const inner = new InMemoryEntityStore();
     const store = Object.assign(Object.create(inner) as InMemoryEntityStore, {
-      async withTransaction<T>(_tenantId: string, fn: (tx: InMemoryEntityStore) => Promise<T>): Promise<T> {
+      async withTransaction<T>(
+        _tenantId: string,
+        fn: (tx: InMemoryEntityStore) => Promise<T>,
+      ): Promise<T> {
         inTxn = true;
         try {
           return await fn(inner);
@@ -440,29 +501,58 @@ describe("created_by and updated_by", () => {
   it("are stamped from the person on create, then updated_by moves on update and on a transition", async () => {
     const r = rig();
     const id = await bill(r, alice);
-    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({ created_by: ALICE, updated_by: ALICE });
-    await r.invoke(op("Bill", "update"), { caller: bob, params: { id }, body: { due_date: "2026-08-02" } });
-    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({ created_by: ALICE, updated_by: BOB });
-    const approved = await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } });
+    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({
+      created_by: ALICE,
+      updated_by: ALICE,
+    });
+    await r.invoke(op("Bill", "update"), {
+      caller: bob,
+      params: { id },
+      body: { due_date: "2026-08-02" },
+    });
+    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({
+      created_by: ALICE,
+      updated_by: BOB,
+    });
+    const approved = await r.invoke(transition("Bill", "approve"), {
+      caller: alice,
+      params: { id },
+    });
     expect(approved.status).toBe(200);
-    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({ created_by: ALICE, updated_by: ALICE });
+    expect(await r.store.get(TENANT, "Bill", id)).toMatchObject({
+      created_by: ALICE,
+      updated_by: ALICE,
+    });
   });
 
   it("name whoever voided an invoice on its credit note, never the invoice's creator", async () => {
     const r = rig();
     const account = body(
-      await r.invoke(op("Account", "create"), { body: { name: "Cust", billing_email: "c@example.test" } }),
+      await r.invoke(op("Account", "create"), {
+        body: { name: "Cust", billing_email: "c@example.test" },
+      }),
     )["id"] as string;
     const inv = body(
       await r.invoke(op("Invoice", "create"), {
-        body: { account_id: account, currency: "USD", subtotal: 100, total: 100, issue_date: "2026-06-01", due_date: "2026-07-01" },
+        body: {
+          account_id: account,
+          currency: "USD",
+          subtotal: 100,
+          total: 100,
+          issue_date: "2026-06-01",
+          due_date: "2026-07-01",
+        },
       }),
     )["id"] as string;
-    expect((await r.invoke(transition("Invoice", "send"), { params: { id: inv } })).status).toBe(200);
-    expect((await r.invoke(transition("Invoice", "void"), { caller: bob, params: { id: inv } })).status).toBe(200);
-    const notes = (await r.store.listPage(TENANT, "Invoice", { sort: [], filters: [], limit: 10, cursor: null })).records.filter(
-      (x) => x["document_type"] === "credit_note",
+    expect((await r.invoke(transition("Invoice", "send"), { params: { id: inv } })).status).toBe(
+      200,
     );
+    expect(
+      (await r.invoke(transition("Invoice", "void"), { caller: bob, params: { id: inv } })).status,
+    ).toBe(200);
+    const notes = (
+      await r.store.listPage(TENANT, "Invoice", { sort: [], filters: [], limit: 10, cursor: null })
+    ).records.filter((x) => x["document_type"] === "credit_note");
     expect(notes).toHaveLength(1);
     expect(notes[0]).toMatchObject({ created_by: BOB, updated_by: BOB });
   });
@@ -470,10 +560,14 @@ describe("created_by and updated_by", () => {
   it("name whoever reversed a journal entry on the reversal and its lines, never the original's people", async () => {
     const r = rig();
     const ledger = body(
-      await r.invoke(op("LedgerAccount", "create"), { body: { account_code: "1000", name: "Cash", account_type: "asset" } }),
+      await r.invoke(op("LedgerAccount", "create"), {
+        body: { account_code: "1000", name: "Cash", account_type: "asset" },
+      }),
     );
     expect(ledger["id"]).toBeTypeOf("string");
-    const je = body(await r.invoke(op("JournalEntry", "create"), { body: { entry_date: "2026-06-01" } }))["id"] as string;
+    const je = body(
+      await r.invoke(op("JournalEntry", "create"), { body: { entry_date: "2026-06-01" } }),
+    )["id"] as string;
     for (const [debit, credit] of [
       [10, 0],
       [0, 10],
@@ -483,15 +577,33 @@ describe("created_by and updated_by", () => {
       });
       expect(line.status).toBe(201);
     }
-    expect((await r.invoke(transition("JournalEntry", "post"), { caller: bob, params: { id: je } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("JournalEntry", "post"), { caller: bob, params: { id: je } }))
+        .status,
+    ).toBe(200);
     const carol = { id: "33333333-3333-4333-8333-333333333333", kind: "user" as const };
-    expect((await r.invoke(transition("JournalEntry", "reverse"), { caller: carol, params: { id: je } })).status).toBe(200);
-    const entries = (await r.store.listPage(TENANT, "JournalEntry", { sort: [], filters: [], limit: 10, cursor: null })).records;
+    expect(
+      (await r.invoke(transition("JournalEntry", "reverse"), { caller: carol, params: { id: je } }))
+        .status,
+    ).toBe(200);
+    const entries = (
+      await r.store.listPage(TENANT, "JournalEntry", {
+        sort: [],
+        filters: [],
+        limit: 10,
+        cursor: null,
+      })
+    ).records;
     const reversal = entries.find((e) => e["id"] !== je)!;
     expect(reversal).toMatchObject({ created_by: carol.id, updated_by: carol.id });
-    const lines = (await r.store.listPage(TENANT, "JournalLine", { sort: [], filters: [], limit: 10, cursor: null })).records.filter(
-      (l) => l["journal_entry_id"] === reversal["id"],
-    );
+    const lines = (
+      await r.store.listPage(TENANT, "JournalLine", {
+        sort: [],
+        filters: [],
+        limit: 10,
+        cursor: null,
+      })
+    ).records.filter((l) => l["journal_entry_id"] === reversal["id"]);
     expect(lines).toHaveLength(2);
     for (const l of lines) expect(l).toMatchObject({ created_by: carol.id, updated_by: carol.id });
   });
@@ -571,7 +683,9 @@ describe("segregation of duties", () => {
       "Timesheet.approve",
     ]);
     expect(isApproveClassTransition("Encounter", "complete")).toBe(false);
-    expect([...APPROVE_CLASS_TRANSITION_NAMES].length + [...APPROVE_CLASS_QUALIFIED_TRANSITIONS].length).toBe(5);
+    expect(
+      [...APPROVE_CLASS_TRANSITION_NAMES].length + [...APPROVE_CLASS_QUALIFIED_TRANSITIONS].length,
+    ).toBe(5);
   });
 
   it("refuses the creator approving their own bill when on", async () => {
@@ -586,7 +700,9 @@ describe("segregation of duties", () => {
   it("admits a different person when on", async () => {
     const r = rig({ segregationOfDuties: true });
     const id = await bill(r, alice);
-    expect((await r.invoke(transition("Bill", "approve"), { caller: bob, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: bob, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("refuses when the maker or the approver is not a person, rather than admitting what it cannot check", async () => {
@@ -595,20 +711,27 @@ describe("segregation of duties", () => {
     const a = await r.invoke(transition("Bill", "approve"), { caller: bob, params: { id: byKey } });
     expect(body(a)["error"]).toBe(MAKER_CHECKER_ERRORS.unverifiable);
     const byAlice = await bill(r, alice);
-    const b = await r.invoke(transition("Bill", "approve"), { caller: serviceKey, params: { id: byAlice } });
+    const b = await r.invoke(transition("Bill", "approve"), {
+      caller: serviceKey,
+      params: { id: byAlice },
+    });
     expect(body(b)["error"]).toBe(MAKER_CHECKER_ERRORS.unverifiable);
   });
 
   it("leaves a transition that is not approve-class alone", async () => {
     const r = rig({ segregationOfDuties: true });
     const id = await bill(r, alice);
-    expect((await r.invoke(transition("Bill", "void"), { caller: alice, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "void"), { caller: alice, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("is off by default: the creator may approve", async () => {
     const r = rig();
     const id = await bill(r, alice);
-    expect((await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("says at boot whether it is on, and names what it gates either way", () => {
@@ -627,7 +750,11 @@ describe("segregation of duties", () => {
   it("refuses the last editor of a bill approving it, though somebody else created it", async () => {
     const r = rig({ segregationOfDuties: true });
     const id = await bill(r, bob);
-    const edit = await r.invoke(op("Bill", "update"), { caller: alice, params: { id }, body: { due_date: "2026-08-01" } });
+    const edit = await r.invoke(op("Bill", "update"), {
+      caller: alice,
+      params: { id },
+      body: { due_date: "2026-08-01" },
+    });
     expect(edit.status).toBe(200);
     expect((await r.store.get(TENANT, "Bill", id))?.["updated_by"]).toBe(ALICE);
     const out = await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } });
@@ -640,9 +767,15 @@ describe("segregation of duties", () => {
   it("admits a third person after another's edit: the editor rule names the editor, not every editor", async () => {
     const r = rig({ segregationOfDuties: true });
     const id = await bill(r, bob);
-    await r.invoke(op("Bill", "update"), { caller: alice, params: { id }, body: { due_date: "2026-08-01" } });
+    await r.invoke(op("Bill", "update"), {
+      caller: alice,
+      params: { id },
+      body: { due_date: "2026-08-01" },
+    });
     const carol: Caller = { id: "33333333-3333-4333-8333-333333333333", kind: "user" };
-    expect((await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("refuses the author of a line approving the document that owns it", async () => {
@@ -650,7 +783,13 @@ describe("segregation of duties", () => {
     const id = await bill(r, bob);
     const line = await r.invoke(op("BillLine", "create"), {
       caller: alice,
-      body: { bill_id: id, description: "widgets", quantity: 1, unit_price: "100000.00", amount: "100000.00" },
+      body: {
+        bill_id: id,
+        description: "widgets",
+        quantity: 1,
+        unit_price: "100000.00",
+        amount: "100000.00",
+      },
     });
     expect(line.status).toBe(201);
     const out = await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } });
@@ -658,7 +797,9 @@ describe("segregation of duties", () => {
     expect(body(out)["error"]).toBe(MAKER_CHECKER_ERRORS.same_person);
     expect(String(body(out)["detail"])).toContain("BillLine");
     const carol: Caller = { id: "33333333-3333-4333-8333-333333333333", kind: "user" };
-    expect((await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("refuses an approver who deleted somebody else's line, read from the audit trail", async () => {
@@ -667,7 +808,9 @@ describe("segregation of duties", () => {
     const trail = new TrailAuditor();
     const r = rig({ segregationOfDuties: true, entityAudit: trail });
     const { id, big } = await billWithTwoLines(r, bob);
-    expect((await r.invoke(op("BillLine", "delete"), { caller: alice, params: { id: big } })).status).toBe(204);
+    expect(
+      (await r.invoke(op("BillLine", "delete"), { caller: alice, params: { id: big } })).status,
+    ).toBe(204);
     const out = await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } });
     expect(out.status).toBe(422);
     expect(body(out)["error"]).toBe(MAKER_CHECKER_ERRORS.same_person);
@@ -684,7 +827,9 @@ describe("segregation of duties", () => {
     ]);
     expect(typeof trail.asked[0]?.parentCreatedAt).toBe("string");
     const carol: Caller = { id: "33333333-3333-4333-8333-333333333333", kind: "user" };
-    expect((await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: carol, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("counts a line moved to another bill as taken away from this one", async () => {
@@ -692,22 +837,32 @@ describe("segregation of duties", () => {
     const r = rig({ segregationOfDuties: true, entityAudit: trail });
     const { id, big } = await billWithTwoLines(r, bob);
     const other = await bill(r, bob);
-    const moved = await r.invoke(op("BillLine", "update"), { caller: alice, params: { id: big }, body: { bill_id: other } });
+    const moved = await r.invoke(op("BillLine", "update"), {
+      caller: alice,
+      params: { id: big },
+      body: { bill_id: other },
+    });
     expect(moved.status).toBe(200);
     const out = await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } });
     expect(body(out)["error"]).toBe(MAKER_CHECKER_ERRORS.same_person);
     // The bill it was moved to holds a line Alice last wrote, which the row read already refuses.
-    expect(body(await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id: other } }))["error"]).toBe(
-      MAKER_CHECKER_ERRORS.same_person,
-    );
+    expect(
+      body(await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id: other } }))[
+        "error"
+      ],
+    ).toBe(MAKER_CHECKER_ERRORS.same_person);
   });
 
   it("admits the approver when the removal was somebody else's", async () => {
     const trail = new TrailAuditor();
     const r = rig({ segregationOfDuties: true, entityAudit: trail });
     const { id, big } = await billWithTwoLines(r, bob);
-    expect((await r.invoke(op("BillLine", "delete"), { caller: bob, params: { id: big } })).status).toBe(204);
-    expect((await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(op("BillLine", "delete"), { caller: bob, params: { id: big } })).status,
+    ).toBe(204);
+    expect(
+      (await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("refuses as unverifiable when the trail cannot be read, or a removal names no person", async () => {
@@ -721,15 +876,23 @@ describe("segregation of duties", () => {
     const throwing = new TrailAuditor("throw");
     const r2 = rig({ segregationOfDuties: true, entityAudit: throwing });
     const b = await billWithTwoLines(r2, bob);
-    expect(body(await r2.invoke(transition("Bill", "approve"), { caller: alice, params: { id: b.id } }))["error"]).toBe(
-      MAKER_CHECKER_ERRORS.unverifiable,
-    );
+    expect(
+      body(await r2.invoke(transition("Bill", "approve"), { caller: alice, params: { id: b.id } }))[
+        "error"
+      ],
+    ).toBe(MAKER_CHECKER_ERRORS.unverifiable);
 
     const trail = new TrailAuditor();
     const r3 = rig({ segregationOfDuties: true, entityAudit: trail });
     const c = await billWithTwoLines(r3, bob);
-    expect((await r3.invoke(op("BillLine", "delete"), { caller: serviceKey, params: { id: c.big } })).status).toBe(204);
-    const out = await r3.invoke(transition("Bill", "approve"), { caller: alice, params: { id: c.id } });
+    expect(
+      (await r3.invoke(op("BillLine", "delete"), { caller: serviceKey, params: { id: c.big } }))
+        .status,
+    ).toBe(204);
+    const out = await r3.invoke(transition("Bill", "approve"), {
+      caller: alice,
+      params: { id: c.id },
+    });
     expect(body(out)["error"]).toBe(MAKER_CHECKER_ERRORS.unverifiable);
     expect(String(body(out)["detail"])).toContain("names no person");
   });
@@ -740,17 +903,28 @@ describe("segregation of duties", () => {
     const id = await bill(r, bob);
     await r.invoke(op("BillLine", "create"), {
       caller: alice,
-      body: { bill_id: id, description: "widgets", quantity: 1, unit_price: "5.00", amount: "5.00" },
+      body: {
+        bill_id: id,
+        description: "widgets",
+        quantity: 1,
+        unit_price: "5.00",
+        amount: "5.00",
+      },
     });
-    expect(body(await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } }))["error"]).toBe(
-      MAKER_CHECKER_ERRORS.same_person,
-    );
+    expect(
+      body(await r.invoke(transition("Bill", "approve"), { caller: alice, params: { id } }))[
+        "error"
+      ],
+    ).toBe(MAKER_CHECKER_ERRORS.same_person);
     expect(trail.asked).toEqual([]);
     // No auditor: the removal is not checked — the boot line says so rather than the check pretending.
     const bare = rig({ segregationOfDuties: true });
     const { id: b, big } = await billWithTwoLines(bare, bob);
     await bare.invoke(op("BillLine", "delete"), { caller: alice, params: { id: big } });
-    expect((await bare.invoke(transition("Bill", "approve"), { caller: alice, params: { id: b } })).status).toBe(200);
+    expect(
+      (await bare.invoke(transition("Bill", "approve"), { caller: alice, params: { id: b } }))
+        .status,
+    ).toBe(200);
     expect(formatSegregationOfDuties(CORE, true, false)).toContain("is NOT checked");
     expect(formatSegregationOfDuties(CORE, true, true)).toContain("deleted or moved one away");
   });
@@ -785,10 +959,16 @@ describe("segregation of duties", () => {
       updated_by: ALICE,
     });
     const id = created["id"] as string;
-    expect((await r.invoke(transition("Expense", "approve"), { caller: alice, params: { id } })).status).toBe(422);
-    expect((await r.invoke(transition("Expense", "approve"), { caller: bob, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Expense", "approve"), { caller: alice, params: { id } })).status,
+    ).toBe(422);
+    expect(
+      (await r.invoke(transition("Expense", "approve"), { caller: bob, params: { id } })).status,
+    ).toBe(200);
     expect((await r.store.get(TENANT, "Expense", id))?.["updated_by"]).toBe(BOB);
-    expect((await r.invoke(transition("Expense", "reimburse"), { caller: bob, params: { id } })).status).toBe(200);
+    expect(
+      (await r.invoke(transition("Expense", "reimburse"), { caller: bob, params: { id } })).status,
+    ).toBe(200);
   });
 
   it("derives what the rule reads from erp-core rather than listing it", () => {
@@ -810,10 +990,16 @@ describe("segregation of duties", () => {
       "TaxReturn.mark_paid",
       "Timesheet.approve",
     ]);
-    const owned = Object.fromEntries([...c.children].map(([k, v]) => [k, v.map((x) => `${x.entity}.${x.parentField}`)]));
+    const owned = Object.fromEntries(
+      [...c.children].map(([k, v]) => [k, v.map((x) => `${x.entity}.${x.parentField}`)]),
+    );
     expect(owned["Bill"]).toEqual(["BillLine.bill_id"]);
     expect(owned["JournalEntry"]).toEqual(["JournalLine.journal_entry_id"]);
-    expect(Object.keys(owned).every((k) => approveClassTransitions(CORE).some((t) => t.startsWith(`${k}.`)))).toBe(true);
+    expect(
+      Object.keys(owned).every((k) =>
+        approveClassTransitions(CORE).some((t) => t.startsWith(`${k}.`)),
+      ),
+    ).toBe(true);
   });
 
   it("says at boot which approvals still admit their last editor", () => {
@@ -824,9 +1010,10 @@ describe("segregation of duties", () => {
   });
 
   it("compares ids case-insensitively", () => {
-    expect(makerCheckerRefusal("Bill", "approve", { created_by: ALICE.toUpperCase() }, ALICE, true)?.error).toBe(
-      MAKER_CHECKER_ERRORS.same_person,
-    );
+    expect(
+      makerCheckerRefusal("Bill", "approve", { created_by: ALICE.toUpperCase() }, ALICE, true)
+        ?.error,
+    ).toBe(MAKER_CHECKER_ERRORS.same_person);
   });
 
   it("does not trust a created_by the client could write: an entity without the auditable trait", async () => {
@@ -836,7 +1023,11 @@ describe("segregation of duties", () => {
       ...CORE,
       entities: (CORE.entities ?? []).map((e) =>
         e.name === "Bill"
-          ? { ...e, traits: [], fields: [...e.fields, { name: "created_by", type: { kind: "uuid" as const } }] }
+          ? {
+              ...e,
+              traits: [],
+              fields: [...e.fields, { name: "created_by", type: { kind: "uuid" as const } }],
+            }
           : e,
       ),
     } as typeof CORE;
@@ -847,7 +1038,10 @@ describe("segregation of duties", () => {
       principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
       segregationOfDuties: true,
     });
-    const invoke = async (match: Parameters<Rig["invoke"]>[0], opts: Parameters<Rig["invoke"]>[1]) => {
+    const invoke = async (
+      match: Parameters<Rig["invoke"]>[0],
+      opts: Parameters<Rig["invoke"]>[1],
+    ) => {
       const spec = server.routeSpecs.find(match)!;
       const request = buildIncomingRequest({
         id: "req_ws00000002",
@@ -871,7 +1065,12 @@ describe("segregation of duties", () => {
     };
     const vendorId = body(await invoke(op("Vendor", "create"), { body: VENDOR }))["id"] as string;
     const created = await invoke(op("Bill", "create"), {
-      body: { vendor_id: vendorId, bill_date: "2026-06-01", due_date: "2026-07-01", created_by: BOB },
+      body: {
+        vendor_id: vendorId,
+        bill_date: "2026-06-01",
+        due_date: "2026-07-01",
+        created_by: BOB,
+      },
     });
     expect(created.status).toBe(201);
     const id = body(created)["id"] as string;
@@ -897,7 +1096,9 @@ describe("the UI schema", () => {
     // Read-only already, as a sequence field, for its own reason.
     expect(ro("invoice_number")).toBe(true);
     // Without the surfaces the field stays an input, which is the control.
-    const bare = buildUiSchema(CORE, new Date("2026-06-03T00:00:00Z")).entities.find((e) => e.name === "Invoice")!.fields;
+    const bare = buildUiSchema(CORE, new Date("2026-06-03T00:00:00Z")).entities.find(
+      (e) => e.name === "Invoice",
+    )!.fields;
     expect(bare.find((f) => f.name === "booking_rate")?.readOnly).toBeUndefined();
   });
 

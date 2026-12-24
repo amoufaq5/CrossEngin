@@ -21,7 +21,15 @@ function pngSize(path: string): { width: number; height: number } {
 describe("appManifest", () => {
   it("is installable: standalone, scoped to the whole console, with a 192 and a 512 icon", () => {
     const m = appManifest("en");
-    expect(m).toMatchObject({ id: "/", start_url: "/", scope: "/", display: "standalone", short_name: "CrossEngin", lang: "en", dir: "ltr" });
+    expect(m).toMatchObject({
+      id: "/",
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+      short_name: "CrossEngin",
+      lang: "en",
+      dir: "ltr",
+    });
     const sizes = (m.icons ?? []).map((i) => i.sizes);
     expect(sizes).toContain("192x192");
     expect(sizes).toContain("512x512");
@@ -66,7 +74,9 @@ describe("the session gate and the install files", () => {
     const sw = readFileSync(publicFile(SERVICE_WORKER_PATH), "utf8");
     const precache = /const PRECACHE = \[([^\]]*)\]/.exec(sw)?.[1] ?? "";
     const offline = /const OFFLINE_PAGE = "([^"]+)"/.exec(sw)?.[1];
-    const paths = [...precache.matchAll(/"([^"]+)"/g)].map((x) => x[1]).concat(offline === undefined ? [] : [offline]);
+    const paths = [...precache.matchAll(/"([^"]+)"/g)]
+      .map((x) => x[1])
+      .concat(offline === undefined ? [] : [offline]);
     expect(paths.length).toBeGreaterThan(1);
     for (const path of paths) {
       if (path === "OFFLINE_PAGE") continue;
@@ -92,7 +102,9 @@ function loadWorker() {
   const caches = {
     open: (name: string) => {
       opened.push(name);
-      return Promise.resolve({ addAll: (urls: string[]) => (urls.forEach((u) => stored.set(u, name)), Promise.resolve()) });
+      return Promise.resolve({
+        addAll: (urls: string[]) => (urls.forEach((u) => stored.set(u, name)), Promise.resolve()),
+      });
     },
     keys: () => Promise.resolve(["crossengin-shell-v0", "crossengin-shell-v1"]),
     delete: (key: string) => (deleted.push(key), Promise.resolve(true)),
@@ -116,10 +128,17 @@ function loadWorker() {
   };
 }
 
-async function dispatch(listener: (event: unknown) => void, event: Record<string, unknown>): Promise<unknown> {
+async function dispatch(
+  listener: (event: unknown) => void,
+  event: Record<string, unknown>,
+): Promise<unknown> {
   let waited: Promise<unknown> | undefined;
   let responded: Promise<unknown> | undefined;
-  listener({ ...event, waitUntil: (p: Promise<unknown>) => (waited = p), respondWith: (p: Promise<unknown>) => (responded = p) });
+  listener({
+    ...event,
+    waitUntil: (p: Promise<unknown>) => (waited = p),
+    respondWith: (p: Promise<unknown>) => (responded = p),
+  });
   await waited;
   return responded === undefined ? undefined : await responded;
 }
@@ -128,7 +147,11 @@ describe("the service worker", () => {
   it("stores only the public shell files when it installs, and drops an older cache when it activates", async () => {
     const w = loadWorker();
     await dispatch(w.listeners.install!, {});
-    expect([...w.stored.keys()].sort()).toEqual(["/icons/icon-192.png", "/icons/mark.svg", "/offline.html"]);
+    expect([...w.stored.keys()].sort()).toEqual([
+      "/icons/icon-192.png",
+      "/icons/mark.svg",
+      "/offline.html",
+    ]);
     await dispatch(w.listeners.activate!, {});
     expect(w.deleted).toEqual(["crossengin-shell-v0"]);
   });

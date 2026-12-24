@@ -1,10 +1,6 @@
 import { JobDeclarationSchema } from "@crossengin/jobs";
 import { describe, expect, it } from "vitest";
-import {
-  CASE_SLA_REMINDER_JOB,
-  ERP_GOVERNMENT_JOBS,
-  PERMIT_ISSUED_HANDLER_JOB,
-} from "./jobs.js";
+import { CASE_SLA_REMINDER_JOB, ERP_GOVERNMENT_JOBS, PERMIT_ISSUED_HANDLER_JOB } from "./jobs.js";
 
 describe("government jobs", () => {
   it("all parse against the JobDeclarationSchema", () => {

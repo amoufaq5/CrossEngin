@@ -142,10 +142,7 @@ export interface ReplayReport {
  * Exported so the CLI's usage error and the report's `refusal` are one string, and a test can
  * assert on it without matching prose.
  */
-export function scopeRefusal(
-  subsystem: ReplaySubsystem,
-  coverage: ReplayCoverage,
-): string | null {
+export function scopeRefusal(subsystem: ReplaySubsystem, coverage: ReplayCoverage): string | null {
   const support = REPLAY_SCOPE_SUPPORT[subsystem];
   if (support === SCOPE_NONE) {
     return coverage.kind === "unscoped"
@@ -205,7 +202,10 @@ const OMISSION_REASON: Readonly<Record<ReplayOmission, string>> = Object.freeze(
 export interface ReplaySelection {
   readonly selected: readonly ReplaySubsystem[];
   /** What the default selection left out and why; always empty for an explicit selection. */
-  readonly omitted: readonly { readonly subsystem: ReplaySubsystem; readonly reason: ReplayOmission }[];
+  readonly omitted: readonly {
+    readonly subsystem: ReplaySubsystem;
+    readonly reason: ReplayOmission;
+  }[];
   /** One info line naming the omissions, or null when nothing was omitted. */
   readonly info: string | null;
 }

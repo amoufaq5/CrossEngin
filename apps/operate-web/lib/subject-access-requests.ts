@@ -60,7 +60,11 @@ export interface SubjectAccessRequestList {
   readonly unreadable: number;
   readonly limit: number;
   readonly warningDays: number;
-  readonly identifiers: readonly { readonly entity: string; readonly field: string; readonly kind: string }[];
+  readonly identifiers: readonly {
+    readonly entity: string;
+    readonly field: string;
+    readonly kind: string;
+  }[];
 }
 
 export interface FulfilledRequest {
@@ -74,7 +78,10 @@ const BASE = "/api/v1/meta/subject-access/requests";
 async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
@@ -100,7 +107,9 @@ export function submitSubjectAccessRequest(body: {
   return call("POST", BASE, body);
 }
 
-export function verifySubjectAccessRequest(id: string): Promise<{ readonly request: SubjectAccessRequestView }> {
+export function verifySubjectAccessRequest(
+  id: string,
+): Promise<{ readonly request: SubjectAccessRequestView }> {
   return call("POST", `${BASE}/${encodeURIComponent(id)}/verify`, {});
 }
 
@@ -142,7 +151,12 @@ export interface ErasurePlan {
     readonly via: string;
     readonly afterErasure: "unchanged" | "reference_cleared";
   }[];
-  readonly counts: { readonly deleted: number; readonly anonymised: number; readonly retained: number; readonly referencing: number };
+  readonly counts: {
+    readonly deleted: number;
+    readonly anonymised: number;
+    readonly retained: number;
+    readonly referencing: number;
+  };
   readonly planSha256: string;
 }
 

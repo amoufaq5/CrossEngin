@@ -2,11 +2,7 @@ import type { IncomingRequest } from "@crossengin/api-gateway";
 import { describe, expect, it } from "vitest";
 
 import { parseMtlsClientSpec } from "./principals.js";
-import {
-  MTLS_CLIENT_ABSENCES,
-  formatEdgeTrustSurvey,
-  resolveMtlsClients,
-} from "./mtls-client.js";
+import { MTLS_CLIENT_ABSENCES, formatEdgeTrustSurvey, resolveMtlsClients } from "./mtls-client.js";
 
 const P1 = "00000000-0000-4000-8000-000000000001";
 const P2 = "00000000-0000-4000-8000-000000000002";
@@ -50,7 +46,7 @@ describe("parseMtlsClientSpec", () => {
    * an operator who sees `sha256("")` in a log from an edge in `client_auth mode request` cannot
    * enrol it, so the request path's refusal cannot be worked around by configuration.
    */
-  it("refuses sha256(\"\") as an enrolment, so the value cannot be configured in", () => {
+  it('refuses sha256("") as an enrolment, so the value cannot be configured in', () => {
     const empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     expect(() => parseMtlsClientSpec(`${empty}:erp_admin:tenant-a:${P1}`)).toThrow(
       /64 hex characters/,

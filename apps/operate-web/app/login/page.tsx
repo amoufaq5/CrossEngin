@@ -47,12 +47,17 @@ export default function LoginPage(): ReactElement {
         headers: { "content-type": "application/json", accept: "application/json" },
         body: JSON.stringify({ tenant, next: safeNextPath(params.get(NEXT_PARAM)) }),
       });
-      const body = (await res.json().catch(() => null)) as { authorizationUrl?: unknown; error?: unknown } | null;
+      const body = (await res.json().catch(() => null)) as {
+        authorizationUrl?: unknown;
+        error?: unknown;
+      } | null;
       if (res.ok && typeof body?.authorizationUrl === "string") {
         window.location.href = body.authorizationUrl;
         return;
       }
-      setError(typeof body?.error === "string" ? body.error : tr("login.singleSignCouldNotStarted"));
+      setError(
+        typeof body?.error === "string" ? body.error : tr("login.singleSignCouldNotStarted"),
+      );
     } catch {
       setError(tr("common.couldNotReachServerCheck"));
     }
@@ -103,8 +108,14 @@ export default function LoginPage(): ReactElement {
     <div className="flex min-h-screen items-center justify-center px-6 py-12">
       <div className="w-full max-w-sm">
         <div className="mb-6 flex items-center justify-center gap-2.5">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">{tr("common.ce")}</span>
-          <span className="text-[15px] font-extrabold tracking-tight text-ink">{trn("common.crossengin", { span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span> })}</span>
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-sm font-black text-white shadow-tile">
+            {tr("common.ce")}
+          </span>
+          <span className="text-[15px] font-extrabold tracking-tight text-ink">
+            {trn("common.crossengin", {
+              span: <span className="font-semibold text-ink-muted">{tr("common.operate")}</span>,
+            })}
+          </span>
           <LanguageSwitch className="ms-auto" />
         </div>
 
@@ -120,7 +131,9 @@ export default function LoginPage(): ReactElement {
 
           <div className="mt-5 space-y-5">
             <div>
-              <label htmlFor="login-tenant" className="label">{trn("login.workspace", { span: <span className="text-brand-600">*</span> })}</label>
+              <label htmlFor="login-tenant" className="label">
+                {trn("login.workspace", { span: <span className="text-brand-600">*</span> })}
+              </label>
               <input
                 id="login-tenant"
                 name="tenant"
@@ -137,7 +150,9 @@ export default function LoginPage(): ReactElement {
             </div>
 
             <div>
-              <label htmlFor="login-email" className="label">{trn("common.email2", { span: <span className="text-brand-600">*</span> })}</label>
+              <label htmlFor="login-email" className="label">
+                {trn("common.email2", { span: <span className="text-brand-600">*</span> })}
+              </label>
               <input
                 id="login-email"
                 name="email"
@@ -154,7 +169,9 @@ export default function LoginPage(): ReactElement {
             </div>
 
             <div>
-              <label htmlFor="login-password" className="label">{trn("login.password", { span: <span className="text-brand-600">*</span> })}</label>
+              <label htmlFor="login-password" className="label">
+                {trn("login.password", { span: <span className="text-brand-600">*</span> })}
+              </label>
               <input
                 id="login-password"
                 name="password"
@@ -193,12 +210,25 @@ export default function LoginPage(): ReactElement {
           >
             {ssoBusy === "saml" ? tr("login.redirecting") : tr("login.signSaml")}
           </button>
-          <p className="mt-1 text-center text-xs text-ink-faint">{tr("login.usesOnlyWorkspaceAbove")}</p>
+          <p className="mt-1 text-center text-xs text-ink-faint">
+            {tr("login.usesOnlyWorkspaceAbove")}
+          </p>
         </form>
 
         {/* Offered whether or not this deployment takes requests: the page itself asks the API and
             says "not open" when it does not, which is one round trip a visitor pays to learn it. */}
-        <p className="mt-4 text-center text-xs text-ink-faint">{trn("login.noWorkspaceYet", { link: <Link href={REQUEST_ACCESS_PATH} className="font-medium text-brand-600 hover:text-brand-700">{tr("common.requestAccess")}</Link> })}</p>
+        <p className="mt-4 text-center text-xs text-ink-faint">
+          {trn("login.noWorkspaceYet", {
+            link: (
+              <Link
+                href={REQUEST_ACCESS_PATH}
+                className="font-medium text-brand-600 hover:text-brand-700"
+              >
+                {tr("common.requestAccess")}
+              </Link>
+            ),
+          })}
+        </p>
       </div>
     </div>
   );

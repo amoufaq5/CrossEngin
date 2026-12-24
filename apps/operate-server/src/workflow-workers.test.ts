@@ -86,11 +86,13 @@ function activityRow(id: string, instanceId = "wfi_inst1"): Record<string, unkno
 }
 
 /** The engine surface the supervisor drives, recording what it was asked to advance. */
-function fakeEngine(opts: {
-  readonly fired?: (instanceId: string) => readonly string[];
-  readonly executed?: boolean;
-  readonly hold?: Promise<void>;
-} = {}): {
+function fakeEngine(
+  opts: {
+    readonly fired?: (instanceId: string) => readonly string[];
+    readonly executed?: boolean;
+    readonly hold?: Promise<void>;
+  } = {},
+): {
   engine: Parameters<typeof buildWorkflowWorkerSupervisor>[0]["engine"];
   firedFor: string[];
   executedFor: string[];
@@ -265,7 +267,9 @@ describe("WorkflowWorkerSupervisor mounting", () => {
       ...BASE,
       conn,
       engine,
-      jobEngine: { executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }) },
+      jobEngine: {
+        executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }),
+      },
     });
     expect(supervisor.kinds).toEqual([...WORKFLOW_WORKER_KINDS]);
     expect(supervisor.notStarted).toEqual([]);
@@ -390,7 +394,10 @@ describe("WorkflowWorkerSupervisor mounting", () => {
     const supervisor = buildWorkflowWorkerSupervisor({ ...BASE, conn, engine, events });
     supervisor.start();
     supervisor.start();
-    expect(log.filter((l) => l.startsWith("started:"))).toEqual(["started:timer", "started:activity"]);
+    expect(log.filter((l) => l.startsWith("started:"))).toEqual([
+      "started:timer",
+      "started:activity",
+    ]);
     await supervisor.drain();
   });
 });
@@ -431,7 +438,9 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
 
   it("reaffirms each claim before starting it and skips one another worker took", async () => {
     const base = fakeConn((sql) =>
-      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3") ? [timerRow("wft_a")] : [],
+      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")
+        ? [timerRow("wft_a")]
+        : [],
     );
     // The lease lapsed while the item waited and another worker now holds it: the renew, fenced on
     // `claimed_by`, matches nothing.
@@ -443,7 +452,7 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
           : base.conn.query(sql, params)) as PgConnection["query"],
       // The renew runs inside the row's tenant context, so the transaction must hand back this
       // connection and not the one it was spread from.
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
     };
     const { engine, firedFor } = fakeEngine({ fired: () => ["wft_a"] });
@@ -515,7 +524,9 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
 
   it("releases a timer whose fire threw, and reports the failure", async () => {
     const { conn, calls } = fakeConn((sql) =>
-      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3") ? [timerRow("wft_a")] : [],
+      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")
+        ? [timerRow("wft_a")]
+        : [],
     );
     const engine = {
       fireDueTimersForInstance: async () => Promise.reject(new Error("sequence collision")),
@@ -557,7 +568,8 @@ describe("WorkflowWorkerSupervisor.pollOnce (timer)", () => {
     // claim is that tenant's, reported separately (below).
     let fail = true;
     const { conn } = fakeConn((sql) => {
-      if (/FROM meta\.tenants WHERE status/.test(sql) && fail) throw new Error("connection refused");
+      if (/FROM meta\.tenants WHERE status/.test(sql) && fail)
+        throw new Error("connection refused");
       return [];
     });
     const { engine } = fakeEngine();
@@ -649,7 +661,7 @@ function leaseTakenConn(base: { conn: PgConnection; calls: Recorded[] }): PgConn
       sql.includes("SET claim_expires_at = $3")
         ? (base.calls.push({ sql, params: params ?? [] }), { rows: [], rowCount: 0 })
         : base.conn.query(sql, params)) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
   };
   return conn;
@@ -658,10 +670,16 @@ function leaseTakenConn(base: { conn: PgConnection; calls: Recorded[] }): PgConn
 describe("WorkflowWorkerSupervisor.pollOnce — each kind reaffirms its claims", () => {
   it("skips an activity whose claim another worker took, without executing or releasing it", async () => {
     const base = fakeConn((sql) =>
-      sql.includes("workflow_activities") && sql.includes("SET claimed_by = $3") ? [activityRow("wfa_a")] : [],
+      sql.includes("workflow_activities") && sql.includes("SET claimed_by = $3")
+        ? [activityRow("wfa_a")]
+        : [],
     );
     const { engine, executedFor } = fakeEngine({ executed: true });
-    const supervisor = buildWorkflowWorkerSupervisor({ ...BASE, conn: leaseTakenConn(base), engine });
+    const supervisor = buildWorkflowWorkerSupervisor({
+      ...BASE,
+      conn: leaseTakenConn(base),
+      engine,
+    });
     const result = await supervisor.pollOnce("activity");
     expect(result).toEqual({ kind: "activity", claimed: 1, succeeded: 0, failed: 0, skipped: 1 });
     expect(executedFor).toEqual([]);
@@ -705,7 +723,9 @@ describe("WorkflowWorkerSupervisor.pollOnce — each kind reaffirms its claims",
     const result = await supervisor.pollOnce("job");
     expect(result).toEqual({ kind: "job", claimed: 1, succeeded: 0, failed: 0, skipped: 1 });
     expect(executed).toEqual([]);
-    const renew = base.calls.find((c) => c.sql.includes("job_runs") && c.sql.includes("SET claim_expires_at = $3"));
+    const renew = base.calls.find(
+      (c) => c.sql.includes("job_runs") && c.sql.includes("SET claim_expires_at = $3"),
+    );
     expect(renew?.params.slice(0, 2)).toEqual(["run-1", "operate-server-1"]);
   });
 
@@ -750,7 +770,8 @@ describe("WorkflowWorkerSupervisor.pollOnce (job)", () => {
    * no row-level security — so a fake answering the claim must answer that list first.
    */
   function withTenants(respond: Responder): Responder {
-    return (sql, params) => (sql.includes(".tenants WHERE status") ? [{ id: TENANT }] : respond(sql, params));
+    return (sql, params) =>
+      sql.includes(".tenants WHERE status") ? [{ id: TENANT }] : respond(sql, params);
   }
 
   function jobRow(runId: string): Record<string, unknown> {
@@ -766,7 +787,9 @@ describe("WorkflowWorkerSupervisor.pollOnce (job)", () => {
 
   it("claims pending runs and executes each through the job engine", async () => {
     const { conn, calls } = fakeConn(
-      withTenants((sql) => (sql.includes("job_runs") && sql.includes("SET claimed_by = $3") ? [jobRow("run-1")] : [])),
+      withTenants((sql) =>
+        sql.includes("job_runs") && sql.includes("SET claimed_by = $3") ? [jobRow("run-1")] : [],
+      ),
     );
     const { engine } = fakeEngine();
     const executed: string[] = [];
@@ -786,21 +809,27 @@ describe("WorkflowWorkerSupervisor.pollOnce (job)", () => {
     const result = await supervisor.pollOnce("job");
     expect(result).toEqual({ kind: "job", claimed: 1, succeeded: 1, failed: 0, skipped: 0 });
     expect(executed).toEqual([`run-1@${TENANT}`]);
-    const claim = calls.find((c) => c.sql.includes("job_runs") && c.sql.includes("SET claimed_by = $3"));
+    const claim = calls.find(
+      (c) => c.sql.includes("job_runs") && c.sql.includes("SET claimed_by = $3"),
+    );
     expect(claim?.sql).toContain("cancel_requested_at IS NULL");
     expect(log).toContain("progress:job:1/1/0/0");
   });
 
   it("does not read the cancellation columns unless cancellation is enabled", async () => {
     const { conn, calls } = fakeConn(
-      withTenants((sql) => (sql.includes("job_runs") && sql.includes("SET claimed_by = $3") ? [jobRow("run-1")] : [])),
+      withTenants((sql) =>
+        sql.includes("job_runs") && sql.includes("SET claimed_by = $3") ? [jobRow("run-1")] : [],
+      ),
     );
     const { engine } = fakeEngine();
     const supervisor = buildWorkflowWorkerSupervisor({
       ...BASE,
       conn,
       engine,
-      jobEngine: { executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }) },
+      jobEngine: {
+        executeJobRun: async (runId) => ({ runId, executed: true, disposition: "completed" }),
+      },
     });
     await supervisor.pollOnce("job");
     // No reap sweep and no pre-flight probe: one claim, one execute.
@@ -809,14 +838,17 @@ describe("WorkflowWorkerSupervisor.pollOnce (job)", () => {
 
   it("clears each run against the database before starting it when cancellation is on", async () => {
     const probes: string[] = [];
-    const { conn } = fakeConn(withTenants((sql, params) => {
-      if (sql.includes("job_runs") && sql.includes("SET claimed_by = $3")) return [jobRow("run-1")];
-      if (sql.includes("cancel_requested_at") && sql.includes("SELECT")) {
-        probes.push(String(params[0]));
-        return [{ cancel_requested_at: "2026-10-05T11:00:00.000Z", status: "pending" }];
-      }
-      return [];
-    }));
+    const { conn } = fakeConn(
+      withTenants((sql, params) => {
+        if (sql.includes("job_runs") && sql.includes("SET claimed_by = $3"))
+          return [jobRow("run-1")];
+        if (sql.includes("cancel_requested_at") && sql.includes("SELECT")) {
+          probes.push(String(params[0]));
+          return [{ cancel_requested_at: "2026-10-05T11:00:00.000Z", status: "pending" }];
+        }
+        return [];
+      }),
+    );
     const { engine } = fakeEngine();
     const started: string[] = [];
     const supervisor = buildWorkflowWorkerSupervisor({
@@ -846,7 +878,11 @@ describe("WorkflowWorkerSupervisor shutdown", () => {
     let started!: () => void;
     const inFlight = new Promise<void>((r) => (started = r));
     let fires = 0;
-    const rows = [timerRow("wft_a", "wfi_1"), timerRow("wft_b", "wfi_2"), timerRow("wft_c", "wfi_3")];
+    const rows = [
+      timerRow("wft_a", "wfi_1"),
+      timerRow("wft_b", "wfi_2"),
+      timerRow("wft_c", "wfi_3"),
+    ];
     const { conn, calls } = fakeConn((sql) =>
       sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3") ? rows : [],
     );
@@ -857,7 +893,10 @@ describe("WorkflowWorkerSupervisor shutdown", () => {
           started();
           await held;
         }
-        return { firedTimerIds: [`wft_${instanceId.slice(-1)}`], affectedInstanceIds: [instanceId] };
+        return {
+          firedTimerIds: [`wft_${instanceId.slice(-1)}`],
+          affectedInstanceIds: [instanceId],
+        };
       },
       executeScheduledActivity: async () => ({ executed: true }),
     };
@@ -886,7 +925,9 @@ describe("WorkflowWorkerSupervisor shutdown", () => {
   it("reports timed_out rather than hanging when the in-flight item outlasts the budget", async () => {
     const never = new Promise<void>(() => undefined);
     const { conn } = fakeConn((sql) =>
-      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3") ? [timerRow("wft_a")] : [],
+      sql.includes("workflow_timers") && sql.includes("SET claimed_by = $3")
+        ? [timerRow("wft_a")]
+        : [],
     );
     let started!: () => void;
     const inFlight = new Promise<void>((r) => (started = r));
@@ -996,15 +1037,22 @@ describe("consoleWorkflowWorkerEvents", () => {
     const warns: string[] = [];
     const errors: string[] = [];
     vi.spyOn(console, "log").mockImplementation((...a: unknown[]) => void logs.push(String(a[0])));
-    vi.spyOn(console, "warn").mockImplementation((...a: unknown[]) => void warns.push(String(a[0])));
-    vi.spyOn(console, "error").mockImplementation((...a: unknown[]) => void errors.push(String(a[0])));
+    vi.spyOn(console, "warn").mockImplementation(
+      (...a: unknown[]) => void warns.push(String(a[0])),
+    );
+    vi.spyOn(console, "error").mockImplementation(
+      (...a: unknown[]) => void errors.push(String(a[0])),
+    );
     const sink = consoleWorkflowWorkerEvents();
     sink.onStarted?.("timer", { workerId: "w1", batchLimit: 20, leaseMs: 30_000 });
     sink.onNotStarted?.("job", "no_job_handlers");
     sink.onItemFailed?.("activity", "wfa_a", "boom");
     sink.onBacklog?.("timer", 20, 3);
     sink.onNoProgress?.("timer", ["wft_a"], 0);
-    sink.onDrained?.({ outcome: "timed_out", workers: [{ kind: "timer", stopped: false, released: 0 }] });
+    sink.onDrained?.({
+      outcome: "timed_out",
+      workers: [{ kind: "timer", stopped: false, released: 0 }],
+    });
     expect(logs[0]).toContain("[workflow-workers] timer worker started");
     expect(warns[0]).toContain("job worker not started (no_job_handlers)");
     expect(errors[0]).toContain("wfa_a failed and was released for retry: boom");

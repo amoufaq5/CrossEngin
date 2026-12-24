@@ -62,7 +62,12 @@ const BUNDLE = "a".repeat(64);
 const OTHER_BUNDLE = "b".repeat(64);
 const SIGNED_AT = "2026-05-16T12:00:00.000Z";
 
-function sign(manifest = fixtureManifest(), kp = generateEd25519Keypair(), version = "1.0.0", bundleSha256 = BUNDLE) {
+function sign(
+  manifest = fixtureManifest(),
+  kp = generateEd25519Keypair(),
+  version = "1.0.0",
+  bundleSha256 = BUNDLE,
+) {
   return {
     kp,
     sig: signPackRelease({
@@ -90,8 +95,12 @@ describe("packReleaseClaimFor", () => {
   });
 
   it("refuses a version that is not semver and a bundle digest that is not sha256 hex", () => {
-    expect(() => packReleaseClaimFor({ manifest: fixtureManifest(), version: "v1", bundleSha256: BUNDLE })).toThrow();
-    expect(() => packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: "XYZ" })).toThrow();
+    expect(() =>
+      packReleaseClaimFor({ manifest: fixtureManifest(), version: "v1", bundleSha256: BUNDLE }),
+    ).toThrow();
+    expect(() =>
+      packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: "XYZ" }),
+    ).toThrow();
   });
 });
 
@@ -99,14 +108,22 @@ describe("canonicalReleaseBytes", () => {
   const signer = { publicKeyFingerprint: "f".repeat(64), signedAt: SIGNED_AT };
 
   it("opens with the release form as the domain tag, distinct from the manifest tag", () => {
-    const claim = packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: BUNDLE });
+    const claim = packReleaseClaimFor({
+      manifest: fixtureManifest(),
+      version: "1.0.0",
+      bundleSha256: BUNDLE,
+    });
     const decoded = new TextDecoder().decode(canonicalReleaseBytes(claim, signer));
     expect(decoded.startsWith(`${PACK_RELEASE_FORM}\n`)).toBe(true);
     expect(decoded.startsWith("crossengin.pack.v1\n")).toBe(false);
   });
 
   it("is canonical JSON of one object over the claim, the fingerprint and signedAt, keys sorted", () => {
-    const claim = packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: BUNDLE });
+    const claim = packReleaseClaimFor({
+      manifest: fixtureManifest(),
+      version: "1.0.0",
+      bundleSha256: BUNDLE,
+    });
     const decoded = new TextDecoder().decode(canonicalReleaseBytes(claim, signer));
     const body = JSON.parse(decoded.slice(PACK_RELEASE_FORM.length + 1)) as Record<string, unknown>;
     expect(Object.keys(body)).toEqual([
@@ -122,7 +139,11 @@ describe("canonicalReleaseBytes", () => {
   });
 
   it("changes when any bound fact changes", () => {
-    const claim = packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: BUNDLE });
+    const claim = packReleaseClaimFor({
+      manifest: fixtureManifest(),
+      version: "1.0.0",
+      bundleSha256: BUNDLE,
+    });
     const base = Buffer.from(canonicalReleaseBytes(claim, signer));
     const variants = [
       canonicalReleaseBytes({ ...claim, version: "1.0.1" }, signer),
@@ -141,12 +162,18 @@ describe("signPackRelease", () => {
     const { sig } = sign();
     expect(PackSignatureSchema.parse(sig)).toEqual(sig);
     expect(sig.algorithm).toBe("ed25519");
-    expect(sig.release).toMatchObject({ form: PACK_RELEASE_FORM, version: "1.0.0", bundleSha256: BUNDLE });
+    expect(sig.release).toMatchObject({
+      form: PACK_RELEASE_FORM,
+      version: "1.0.0",
+      bundleSha256: BUNDLE,
+    });
   });
 
   it("round-trips through verifyPackReleaseSignature", () => {
     const { kp, sig } = sign();
-    expect(verifyPackReleaseSignature({ signature: sig, publicKeyBase64: kp.publicKeyBase64 })).toBe(true);
+    expect(
+      verifyPackReleaseSignature({ signature: sig, publicKeyBase64: kp.publicKeyBase64 }),
+    ).toBe(true);
   });
 });
 
@@ -155,19 +182,32 @@ describe("verifyPackReleaseSignature", () => {
   // when the attacker also rewrites the claim to match the new submission.
   it.each<[string, (s: PackSignature) => PackSignature]>([
     ["a different version", (s) => ({ ...s, release: { ...s.release!, version: "9.9.9" } })],
-    ["a different bundle", (s) => ({ ...s, release: { ...s.release!, bundleSha256: OTHER_BUNDLE } })],
-    ["a different manifest digest", (s) => ({ ...s, release: { ...s.release!, manifestSha256: "c".repeat(64) } })],
-    ["a different pack id", (s) => ({ ...s, release: { ...s.release!, packId: "com.crossengin.other" } })],
+    [
+      "a different bundle",
+      (s) => ({ ...s, release: { ...s.release!, bundleSha256: OTHER_BUNDLE } }),
+    ],
+    [
+      "a different manifest digest",
+      (s) => ({ ...s, release: { ...s.release!, manifestSha256: "c".repeat(64) } }),
+    ],
+    [
+      "a different pack id",
+      (s) => ({ ...s, release: { ...s.release!, packId: "com.crossengin.other" } }),
+    ],
     ["a different signedAt", (s) => ({ ...s, signedAt: "2026-05-17T12:00:00.000Z" })],
   ])("refuses a claim rewritten to name %s", (_label, rewrite) => {
     const { kp, sig } = sign();
-    expect(verifyPackReleaseSignature({ signature: rewrite(sig), publicKeyBase64: kp.publicKeyBase64 })).toBe(false);
+    expect(
+      verifyPackReleaseSignature({ signature: rewrite(sig), publicKeyBase64: kp.publicKeyBase64 }),
+    ).toBe(false);
   });
 
   it("refuses a manifest-only signature, which carries no release", () => {
     const { kp, sig } = sign();
     const { release: _release, ...legacy } = sig;
-    expect(verifyPackReleaseSignature({ signature: legacy, publicKeyBase64: kp.publicKeyBase64 })).toBe(false);
+    expect(
+      verifyPackReleaseSignature({ signature: legacy, publicKeyBase64: kp.publicKeyBase64 }),
+    ).toBe(false);
   });
 
   it("refuses a legacy signature made over the manifest bytes, even with a release attached", () => {
@@ -180,16 +220,30 @@ describe("verifyPackReleaseSignature", () => {
     const legacyBytes = canonicalManifestBytes(manifest);
     const { sig } = sign(manifest, kp);
     const legacySig = signEd25519(kp.privateKeyBase64, kp.publicKeyBase64, legacyBytes);
-    expect(verifyPackReleaseSignature({ signature: { ...sig, signature: legacySig }, publicKeyBase64: kp.publicKeyBase64 })).toBe(false);
+    expect(
+      verifyPackReleaseSignature({
+        signature: { ...sig, signature: legacySig },
+        publicKeyBase64: kp.publicKeyBase64,
+      }),
+    ).toBe(false);
   });
 
   it("cannot read an envelope body as a manifest, so the two messages differ in shape as well as tag", () => {
     // The second, independent leg of the separation: even under one tag, a manifest-only signature
     // could verify as a release only if some valid manifest canonicalised to the envelope's body.
-    const claim = packReleaseClaimFor({ manifest: fixtureManifest(), version: "1.0.0", bundleSha256: BUNDLE });
+    const claim = packReleaseClaimFor({
+      manifest: fixtureManifest(),
+      version: "1.0.0",
+      bundleSha256: BUNDLE,
+    });
     const body = JSON.parse(
       new TextDecoder()
-        .decode(canonicalReleaseBytes(claim, { publicKeyFingerprint: "f".repeat(64), signedAt: SIGNED_AT }))
+        .decode(
+          canonicalReleaseBytes(claim, {
+            publicKeyFingerprint: "f".repeat(64),
+            signedAt: SIGNED_AT,
+          }),
+        )
         .slice(PACK_RELEASE_FORM.length + 1),
     ) as unknown;
     expect(PackManifestSchema.safeParse(body).success).toBe(false);
@@ -198,10 +252,15 @@ describe("verifyPackReleaseSignature", () => {
   it("refuses a signature from a different key, and a fingerprint that does not match the key", () => {
     const { sig } = sign();
     const other = generateEd25519Keypair();
-    expect(verifyPackReleaseSignature({ signature: sig, publicKeyBase64: other.publicKeyBase64 })).toBe(false);
+    expect(
+      verifyPackReleaseSignature({ signature: sig, publicKeyBase64: other.publicKeyBase64 }),
+    ).toBe(false);
     const { kp, sig: sig2 } = sign();
     expect(
-      verifyPackReleaseSignature({ signature: { ...sig2, publicKeyFingerprint: "0".repeat(64) }, publicKeyBase64: kp.publicKeyBase64 }),
+      verifyPackReleaseSignature({
+        signature: { ...sig2, publicKeyFingerprint: "0".repeat(64) },
+        publicKeyBase64: kp.publicKeyBase64,
+      }),
     ).toBe(false);
   });
 });
@@ -209,7 +268,11 @@ describe("verifyPackReleaseSignature", () => {
 describe("signPackReleaseWithStore", () => {
   it("signs and verifies via KeyStore round-trip", async () => {
     const store = new InMemoryKeyStore();
-    const record = await store.createKey({ tenantId: TENANT, algorithm: "ed25519", purpose: "pack_signing" });
+    const record = await store.createKey({
+      tenantId: TENANT,
+      algorithm: "ed25519",
+      purpose: "pack_signing",
+    });
     const sig = await signPackReleaseWithStore({
       manifest: fixtureManifest(),
       version: "1.0.0",
@@ -219,12 +282,18 @@ describe("signPackReleaseWithStore", () => {
       tenantId: TENANT,
       signedAt: SIGNED_AT,
     });
-    expect(verifyPackReleaseSignature({ signature: sig, publicKeyBase64: record.publicKeyBase64! })).toBe(true);
+    expect(
+      verifyPackReleaseSignature({ signature: sig, publicKeyBase64: record.publicKeyBase64! }),
+    ).toBe(true);
   });
 
   it("rejects a wrong-purpose key (webhook_signing)", async () => {
     const store = new InMemoryKeyStore();
-    const record = await store.createKey({ tenantId: TENANT, algorithm: "hmac-sha256", purpose: "webhook_signing" });
+    const record = await store.createKey({
+      tenantId: TENANT,
+      algorithm: "hmac-sha256",
+      purpose: "webhook_signing",
+    });
     await expect(
       signPackReleaseWithStore({
         manifest: fixtureManifest(),
@@ -240,7 +309,11 @@ describe("signPackReleaseWithStore", () => {
 
   it("rejects cross-tenant signing", async () => {
     const store = new InMemoryKeyStore();
-    const record = await store.createKey({ tenantId: TENANT, algorithm: "ed25519", purpose: "pack_signing" });
+    const record = await store.createKey({
+      tenantId: TENANT,
+      algorithm: "ed25519",
+      purpose: "pack_signing",
+    });
     await expect(
       signPackReleaseWithStore({
         manifest: fixtureManifest(),

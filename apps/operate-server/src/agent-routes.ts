@@ -12,11 +12,7 @@ import type { Manifest } from "@crossengin/kernel";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 import { z } from "zod";
 
-import {
-  agentAutonomyTable,
-  GRANTABLE_ACTIONS,
-  type AgentOperation,
-} from "./agent-autonomy.js";
+import { agentAutonomyTable, GRANTABLE_ACTIONS, type AgentOperation } from "./agent-autonomy.js";
 import {
   AGENT_STATUS_TRANSITIONS,
   AGENT_STATUSES,
@@ -93,9 +89,10 @@ export interface AgentRoutesContext {
    * question): a company assigned an industry pack is served the pack, so its agents are checked
    * against the pack's roles, permissions and entities. Absent, or answering `null`, uses `manifest`.
    */
-  readonly servedFor?: (
-    tenantId: string,
-  ) => Promise<{ readonly manifest: Manifest; readonly operations: ReadonlyMap<string, AgentOperation> } | null>;
+  readonly servedFor?: (tenantId: string) => Promise<{
+    readonly manifest: Manifest;
+    readonly operations: ReadonlyMap<string, AgentOperation>;
+  } | null>;
   readonly audit: AgentAuditor;
   readonly now?: () => Date;
   readonly newId?: () => string;
@@ -104,8 +101,14 @@ export interface AgentRoutesContext {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MAX_AUTOMATIC_WRITES = 400;
 
-function json(status: number, body: unknown, headers?: Readonly<Record<string, string>>): HandlerOutput {
-  return headers === undefined ? { kind: "json", status, body } : { kind: "json", status, body, headers };
+function json(
+  status: number,
+  body: unknown,
+  headers?: Readonly<Record<string, string>>,
+): HandlerOutput {
+  return headers === undefined
+    ? { kind: "json", status, body }
+    : { kind: "json", status, body, headers };
 }
 
 function refuse(status: number, error: string, detail: string): HandlerOutput {
@@ -127,7 +130,12 @@ function rolesOf(ctx: AgentRoutesContext, principal: ResolvedPrincipal | null): 
 }
 
 type Admitted =
-  | { readonly ok: true; readonly tenantId: string; readonly personId: string; readonly roles: readonly string[] }
+  | {
+      readonly ok: true;
+      readonly tenantId: string;
+      readonly personId: string;
+      readonly roles: readonly string[];
+    }
   | { readonly ok: false; readonly output: HandlerOutput };
 
 function admit(ctx: AgentRoutesContext, principal: ResolvedPrincipal | null): Admitted {
@@ -144,7 +152,10 @@ function admit(ctx: AgentRoutesContext, principal: ResolvedPrincipal | null): Ad
   }
   const roles = rolesOf(ctx, principal);
   if (!roles.some((r) => ctx.adminRoles.has(r))) {
-    return { ok: false, output: refuse(403, "forbidden", "managing agents needs an --agent-admin-role role") };
+    return {
+      ok: false,
+      output: refuse(403, "forbidden", "managing agents needs an --agent-admin-role role"),
+    };
   }
   return { ok: true, tenantId, personId, roles };
 }
@@ -183,7 +194,9 @@ export function checkAgentPolicy(
   ctx: Pick<AgentRoutesContext, "manifest" | "operations">,
   grantorRoles: readonly string[],
   policy: z.infer<typeof PolicyBody>,
-): { readonly ok: true; readonly policy: CheckedPolicy } | { readonly ok: false; readonly error: string; readonly detail: string } {
+):
+  | { readonly ok: true; readonly policy: CheckedPolicy }
+  | { readonly ok: false; readonly error: string; readonly detail: string } {
   const secondary = [...new Set(policy.secondaryRoles.filter((r) => r !== policy.primaryRole))];
   const all = [policy.primaryRole, ...secondary];
   const declared = new Set(Object.keys(ctx.manifest.roles ?? {}));
@@ -210,7 +223,8 @@ export function checkAgentPolicy(
   );
   const grantable = new Set<string>();
   for (const op of ctx.operations.values()) {
-    if ((GRANTABLE_ACTIONS as readonly string[]).includes(op.action)) grantable.add(`${op.entity}.${op.action}`);
+    if ((GRANTABLE_ACTIONS as readonly string[]).includes(op.action))
+      grantable.add(`${op.entity}.${op.action}`);
   }
   for (const write of writes) {
     if (!AUTOMATIC_WRITE_RE.test(write) || !grantable.has(write)) {
@@ -244,7 +258,10 @@ export function checkAgentPolicy(
       };
     }
   }
-  return { ok: true, policy: { primaryRole: policy.primaryRole, secondaryRoles: secondary, automaticWrites: writes } };
+  return {
+    ok: true,
+    policy: { primaryRole: policy.primaryRole, secondaryRoles: secondary, automaticWrites: writes },
+  };
 }
 
 function agentView(agent: AgentRecord): Record<string, unknown> {
@@ -310,7 +327,11 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
       });
       return null;
     } catch {
-      return refuse(503, "audit_unavailable", "the change could not be recorded, so it was not made");
+      return refuse(
+        503,
+        "audit_unavailable",
+        "the change could not be recorded, so it was not made",
+      );
     }
   };
 
@@ -330,7 +351,8 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     const a = admit(ctx, principal);
     if (!a.ok) return a.output;
     const body = CreateBody.safeParse(parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const checked = checkAgentPolicy(await servedTo(ctx, a.tenantId), a.roles, body.data);
     if (!checked.ok) return refuse(422, checked.error, checked.detail);
     const agentId = newId();
@@ -366,7 +388,10 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     if (agent === null) return refuse(404, "agent_not_found", "no such agent");
     return json(200, {
       agent: agentView(agent),
-      autonomy: agentAutonomyTable((await servedTo(ctx, a.tenantId)).operations, new Set(agent.automaticWrites)),
+      autonomy: agentAutonomyTable(
+        (await servedTo(ctx, a.tenantId)).operations,
+        new Set(agent.automaticWrites),
+      ),
     });
   };
 
@@ -376,17 +401,20 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     const agentId = agentIdOf(params);
     if (agentId === null) return refuse(404, "agent_not_found", "no such agent");
     const body = PolicyBody.safeParse(parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const checked = checkAgentPolicy(await servedTo(ctx, a.tenantId), a.roles, body.data);
     if (!checked.ok) return refuse(422, checked.error, checked.detail);
     const existing = await ctx.store.get(a.tenantId, agentId);
     if (existing === null) return refuse(404, "agent_not_found", "no such agent");
-    if (existing.status === "revoked") return refuse(409, "agent_revoked", "a revoked agent cannot be changed");
+    if (existing.status === "revoked")
+      return refuse(409, "agent_revoked", "a revoked agent cannot be changed");
     const refused = await audited(a, "admin.agent_policy_changed", agentId, { ...checked.policy });
     if (refused !== null) return refused;
     const updated = await ctx.store.updatePolicy(a.tenantId, agentId, checked.policy, a.personId);
     ctx.directory.forget(a.tenantId, agentId);
-    if (updated === null) return refuse(409, "agent_revoked", "the agent was revoked before the change landed");
+    if (updated === null)
+      return refuse(409, "agent_revoked", "the agent was revoked before the change landed");
     return json(200, { agent: agentView(updated) });
   };
 
@@ -396,22 +424,34 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     const agentId = agentIdOf(params);
     if (agentId === null) return refuse(404, "agent_not_found", "no such agent");
     const body = StatusBody.safeParse(parsedBody ?? {});
-    if (!body.success) return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
+    if (!body.success)
+      return refuse(400, "invalid_request", body.error.issues[0]?.message ?? "invalid body");
     const to: AgentStatus = body.data.status;
     const from = AGENT_STATUSES.filter((s) => AGENT_STATUS_TRANSITIONS[s].includes(to));
     const existing = await ctx.store.get(a.tenantId, agentId);
     if (existing === null) return refuse(404, "agent_not_found", "no such agent");
     if (!from.includes(existing.status)) {
-      return refuse(409, "agent_status_conflict", `an agent cannot move from '${existing.status}' to '${to}'`);
+      return refuse(
+        409,
+        "agent_status_conflict",
+        `an agent cannot move from '${existing.status}' to '${to}'`,
+      );
     }
-    const refused = await audited(a, "admin.agent_status_changed", agentId, { from: existing.status, to });
+    const refused = await audited(a, "admin.agent_status_changed", agentId, {
+      from: existing.status,
+      to,
+    });
     if (refused !== null) return refused;
     const updated = await ctx.store.setStatus(a.tenantId, agentId, to, from, a.personId);
     // Forgotten whatever the outcome, so this process stops honouring a suspended or revoked token at
     // once rather than within the cache's lifetime.
     ctx.directory.forget(a.tenantId, agentId);
     if (updated === null) {
-      return refuse(409, "agent_status_conflict", "the agent's status changed before this change landed");
+      return refuse(
+        409,
+        "agent_status_conflict",
+        "the agent's status changed before this change landed",
+      );
     }
     return json(200, { agent: agentView(updated) });
   };
@@ -423,13 +463,15 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     if (agentId === null) return refuse(404, "agent_not_found", "no such agent");
     const existing = await ctx.store.get(a.tenantId, agentId);
     if (existing === null) return refuse(404, "agent_not_found", "no such agent");
-    if (existing.status === "revoked") return refuse(409, "agent_revoked", "a revoked agent has no token to rotate");
+    if (existing.status === "revoked")
+      return refuse(409, "agent_revoked", "a revoked agent has no token to rotate");
     const minted = mintAgentToken(a.tenantId, agentId);
     const refused = await audited(a, "admin.agent_token_rotated", agentId, {});
     if (refused !== null) return refused;
     const updated = await ctx.store.rotateToken(a.tenantId, agentId, minted.sha256, a.personId);
     ctx.directory.forget(a.tenantId, agentId);
-    if (updated === null) return refuse(409, "agent_revoked", "the agent was revoked before the rotation landed");
+    if (updated === null)
+      return refuse(409, "agent_revoked", "the agent was revoked before the rotation landed");
     return json(200, { agent: agentView(updated), token: minted.token }, NO_STORE);
   };
 
@@ -444,7 +486,10 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
       name: policyNow.name,
       roles: policyNow.roles,
       automaticWrites: [...policyNow.automaticWrites].sort(),
-      autonomy: agentAutonomyTable((await servedTo(ctx, principal.tenantId)).operations, policyNow.automaticWrites),
+      autonomy: agentAutonomyTable(
+        (await servedTo(ctx, principal.tenantId)).operations,
+        policyNow.automaticWrites,
+      ),
     });
   };
 
@@ -452,10 +497,22 @@ export function buildAgentRoutes(ctx: AgentRoutesContext): readonly ExtraGateway
     { route: route("admin.agents.list", "GET", ["v1", "admin", "agents"]), handler: list },
     { route: route("admin.agents.create", "POST", ["v1", "admin", "agents"]), handler: create },
     { route: route("admin.agents.read", "GET", ["v1", "admin", "agents", id]), handler: read },
-    { route: route("admin.agents.policy", "POST", ["v1", "admin", "agents", id, "policy"]), handler: policy },
-    { route: route("admin.agents.status", "POST", ["v1", "admin", "agents", id, "status"]), handler: status },
     {
-      route: route("admin.agents.rotate_token", "POST", ["v1", "admin", "agents", id, "rotate-token"]),
+      route: route("admin.agents.policy", "POST", ["v1", "admin", "agents", id, "policy"]),
+      handler: policy,
+    },
+    {
+      route: route("admin.agents.status", "POST", ["v1", "admin", "agents", id, "status"]),
+      handler: status,
+    },
+    {
+      route: route("admin.agents.rotate_token", "POST", [
+        "v1",
+        "admin",
+        "agents",
+        id,
+        "rotate-token",
+      ]),
       handler: rotate,
     },
     { route: route("agent.self.read", "GET", ["v1", "agent", "self"]), handler: self },

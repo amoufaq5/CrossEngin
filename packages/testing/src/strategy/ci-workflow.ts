@@ -76,7 +76,11 @@ export const CI_WORKFLOW_TOP_LEVEL_KEYS: readonly string[] = Object.freeze([
 export const CI_WORKFLOW_REQUIRED_KEYS: readonly string[] = Object.freeze(["name", "on", "jobs"]);
 
 /** The only per-job keys. `services:` and `strategy:` are caught by this rather than by name. */
-export const CI_JOB_YAML_KEYS: readonly string[] = Object.freeze(["runs-on", "timeout-minutes", "steps"]);
+export const CI_JOB_YAML_KEYS: readonly string[] = Object.freeze([
+  "runs-on",
+  "timeout-minutes",
+  "steps",
+]);
 
 /** The per-job keys every job must hold; `timeout-minutes:` is compared rather than required. */
 export const CI_REQUIRED_JOB_YAML_KEYS: readonly string[] = Object.freeze(["runs-on", "steps"]);
@@ -214,7 +218,10 @@ export class CiWorkflowUnreadable extends Error {
 /** A quoted scalar compares equal to its bare spelling; both are legal YAML for one value. */
 function scalar(raw: string): string {
   const v = raw.trim();
-  if (v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))) {
+  if (
+    v.length >= 2 &&
+    ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'")))
+  ) {
     return v.slice(1, -1);
   }
   return v;
@@ -313,11 +320,16 @@ export function parseCiWorkflow(text: string): ParsedCiWorkflow {
       // refused rather than read: the comparison below is over entries, and a scalar would compare
       // as an empty map — the vacuous direction.
       if (region === "permissions") {
-        if ((top[2] ?? "").trim() !== "") return refuse(i, "a permissions: scalar; write it as a block of scopes");
+        if ((top[2] ?? "").trim() !== "")
+          return refuse(i, "a permissions: scalar; write it as a block of scopes");
         permissions = new Map();
       }
       if (region === "concurrency") {
-        if ((top[2] ?? "").trim() !== "") return refuse(i, "a concurrency: scalar; write it as a block with group: and cancel-in-progress:");
+        if ((top[2] ?? "").trim() !== "")
+          return refuse(
+            i,
+            "a concurrency: scalar; write it as a block with group: and cancel-in-progress:",
+          );
         concurrency = new Map();
       }
       continue;
@@ -476,7 +488,8 @@ export function parseCiWorkflow(text: string): ParsedCiWorkflow {
 const SCHEDULE_BODY_REFUSAL =
   "a schedule: trigger's body — its cron has no field on CiJob to be compared against, so declare " +
   "one before adding a scheduled trigger rather than widening this reader";
-const BLOCK_SCALAR_REFUSAL = "a block scalar, which cannot be compared against a declaration as one string";
+const BLOCK_SCALAR_REFUSAL =
+  "a block scalar, which cannot be compared against a declaration as one string";
 const UNKNOWN_STEP_KEY_REFUSAL = "a step key other than name:, uses:, with: or run:";
 const TWO_BODIES_REFUSAL = "a step carrying both uses: and run:";
 
@@ -629,7 +642,8 @@ export function auditCiWorkflow(
       }
     }
 
-    const wantTimeout = declared.timeoutMinutes === null ? null : declared.timeoutMinutes.toString();
+    const wantTimeout =
+      declared.timeoutMinutes === null ? null : declared.timeoutMinutes.toString();
     if (actual.timeoutMinutes !== wantTimeout) {
       findings.push({
         kind: "job_timeout_differs",
@@ -714,7 +728,8 @@ export function auditCiWorkflow(
   // not is a widening nobody reviewed here, and one the declaration names and the workflow drops is
   // a narrowing the jobs may not survive. Absent on one side and present on the other is a finding
   // too, since an absent block is the repository's default rather than "no permissions".
-  const declaredPerms = pipeline.permissions === null ? null : new Map(Object.entries(pipeline.permissions));
+  const declaredPerms =
+    pipeline.permissions === null ? null : new Map(Object.entries(pipeline.permissions));
   if (!sameEntries(declaredPerms, parsed.permissions)) {
     findings.push({
       kind: "permissions_differ",
@@ -753,7 +768,10 @@ export function auditCiWorkflow(
   return findings;
 }
 
-function sameEntries(a: ReadonlyMap<string, string> | null, b: ReadonlyMap<string, string> | null): boolean {
+function sameEntries(
+  a: ReadonlyMap<string, string> | null,
+  b: ReadonlyMap<string, string> | null,
+): boolean {
   if (a === null || b === null) return a === b;
   if (a.size !== b.size) return false;
   for (const [k, v] of a) if (b.get(k) !== v) return false;
@@ -824,10 +842,13 @@ export function auditExceptionDisagreements(
   if (declared.size !== exceptions.length) out.push("an advisory is declared twice");
   const ignored = new Set(inputs.ignoredAdvisories ?? []);
   if (inputs.ignoredAdvisories === null && exceptions.length > 0) {
-    out.push("package.json has no pnpm.auditConfig.ignoreGhsas, so no declared exception is applied");
+    out.push(
+      "package.json has no pnpm.auditConfig.ignoreGhsas, so no declared exception is applied",
+    );
   }
   for (const a of ignored) {
-    if (!declared.has(a)) out.push(`package.json ignores ${a}, which no CI_AUDIT_EXCEPTIONS entry justifies`);
+    if (!declared.has(a))
+      out.push(`package.json ignores ${a}, which no CI_AUDIT_EXCEPTIONS entry justifies`);
   }
   for (const a of declared) {
     if (inputs.ignoredAdvisories !== null && !ignored.has(a)) {
@@ -838,12 +859,16 @@ export function auditExceptionDisagreements(
   for (const e of exceptions) {
     if (e.reason === "dev_tooling_not_shipped") {
       if (e.via === null || !names.has(e.via)) {
-        out.push(`${e.advisory} is dev_tooling_not_shipped through ${String(e.via)}, which is not a workspace member`);
+        out.push(
+          `${e.advisory} is dev_tooling_not_shipped through ${String(e.via)}, which is not a workspace member`,
+        );
         continue;
       }
       for (const m of inputs.members) {
         if (m.dependencies.includes(e.via)) {
-          out.push(`${e.advisory} is dev_tooling_not_shipped through ${e.via}, which ${m.name} lists in its dependencies`);
+          out.push(
+            `${e.advisory} is dev_tooling_not_shipped through ${e.via}, which ${m.name} lists in its dependencies`,
+          );
         }
         // The premise has a second door the `via` check cannot see (ADR-0482): a member listing the
         // vulnerable package *itself* as a runtime dependency puts it in that member's closure

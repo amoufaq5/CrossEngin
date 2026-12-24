@@ -1,6 +1,13 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
-import type { SubjectAccessRequestChange, SubjectErasureProofInput } from "@crossengin/operate-runtime";
-import { TombstoneRecordSchema, verifyTombstoneHashes, type TombstoneRecord } from "@crossengin/tenant-lifecycle";
+import type {
+  SubjectAccessRequestChange,
+  SubjectErasureProofInput,
+} from "@crossengin/operate-runtime";
+import {
+  TombstoneRecordSchema,
+  verifyTombstoneHashes,
+  type TombstoneRecord,
+} from "@crossengin/tenant-lifecycle";
 import { describe, expect, it } from "vitest";
 
 import { buildSubjectErasureWiring } from "./subject-erasure-wiring.js";
@@ -12,10 +19,21 @@ const PROOF: SubjectErasureProofInput = {
   executedAt: "2026-03-02T10:00:00.000Z",
   executedBy: "00000000-0000-4000-8000-0000000000bb",
   approvedBy: "00000000-0000-4000-8000-0000000000aa",
-  subject: { identifiers: [{ entity: "Contact", field: "email" }], identifierDigest: "ab".repeat(32), digestKeyVersion: 1 },
+  subject: {
+    identifiers: [{ entity: "Contact", field: "email" }],
+    identifierDigest: "ab".repeat(32),
+    digestKeyVersion: 1,
+  },
   entries: [
     { entity: "Contact", recordId: "c1", relation: "subject", outcome: "deleted" },
-    { entity: "Staff", recordId: "s1", relation: "subject", outcome: "anonymised", fields: ["given_name"], obligation: "financial_transactions_7y" },
+    {
+      entity: "Staff",
+      recordId: "s1",
+      relation: "subject",
+      outcome: "anonymised",
+      fields: ["given_name"],
+      obligation: "financial_transactions_7y",
+    },
   ],
   referencing: [{ entity: "Claim", recordId: "k1", via: "staff_id -> Staff" }],
 };
@@ -42,7 +60,12 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
       currentTransaction: () => TX,
     });
     const described = wiring.describe(PROOF);
-    const out = await wiring.finishWithin({ proof: PROOF, from: ["verified"], completedAt: PROOF.executedAt, completedBy: PROOF.executedBy });
+    const out = await wiring.finishWithin({
+      proof: PROOF,
+      from: ["verified"],
+      completedAt: PROOF.executedAt,
+      completedBy: PROOF.executedBy,
+    });
     expect(out.chainSequenceNumber).toBe(12);
     expect(written[0]?.tx).toBe(TX);
     expect(moved[0]?.tx).toBe(TX);
@@ -69,7 +92,12 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
       currentTransaction: () => undefined,
     });
     await expect(
-      wiring.finishWithin({ proof: PROOF, from: ["verified"], completedAt: PROOF.executedAt, completedBy: PROOF.executedBy }),
+      wiring.finishWithin({
+        proof: PROOF,
+        from: ["verified"],
+        completedAt: PROOF.executedAt,
+        completedBy: PROOF.executedBy,
+      }),
     ).rejects.toThrow(/inside the erasure's own transaction/);
   });
 
@@ -80,7 +108,12 @@ describe("buildSubjectErasureWiring (ADR-0615)", () => {
       currentTransaction: () => TX,
     });
     await expect(
-      wiring.finishWithin({ proof: PROOF, from: ["verified"], completedAt: PROOF.executedAt, completedBy: PROOF.executedBy }),
+      wiring.finishWithin({
+        proof: PROOF,
+        from: ["verified"],
+        completedAt: PROOF.executedAt,
+        completedBy: PROOF.executedBy,
+      }),
     ).rejects.toThrow(/without a chain anchor/);
   });
 });

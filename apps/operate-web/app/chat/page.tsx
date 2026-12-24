@@ -42,7 +42,13 @@ function channelTitle(c: ChatChannel, schema: UiSchema | null, selfId: string | 
   return others.length > 0 ? others.join(", ") : tr("teamChat.justYou");
 }
 
-function PersonPicker({ onPick, exclude }: { onPick: (p: ChatPerson) => void; exclude: ReadonlySet<string> }) {
+function PersonPicker({
+  onPick,
+  exclude,
+}: {
+  onPick: (p: ChatPerson) => void;
+  exclude: ReadonlySet<string>;
+}) {
   const [q, setQ] = useState("");
   const [people, setPeople] = useState<ChatPerson[]>([]);
   useEffect(() => {
@@ -59,11 +65,21 @@ function PersonPicker({ onPick, exclude }: { onPick: (p: ChatPerson) => void; ex
   }, [q, exclude]);
   return (
     <div>
-      <input className="field" value={q} placeholder={tr("teamChat.findPerson")} aria-label={tr("teamChat.findPerson")} onChange={(e) => setQ(e.target.value)} />
+      <input
+        className="field"
+        value={q}
+        placeholder={tr("teamChat.findPerson")}
+        aria-label={tr("teamChat.findPerson")}
+        onChange={(e) => setQ(e.target.value)}
+      />
       <ul className="mt-1 max-h-48 overflow-auto">
         {people.map((p) => (
           <li key={p.userId}>
-            <button type="button" className="w-full rounded px-2 py-1 text-start text-sm hover:bg-surface-soft" onClick={() => onPick(p)}>
+            <button
+              type="button"
+              className="w-full rounded px-2 py-1 text-start text-sm hover:bg-surface-soft"
+              onClick={() => onPick(p)}
+            >
               {personLabel(p)}
             </button>
           </li>
@@ -83,45 +99,91 @@ function NewChannelForm({ onCreated }: { onCreated: (c: ChatChannel) => void }) 
       className="flex flex-col gap-2 rounded-lg border border-line p-3"
       onSubmit={(e) => {
         e.preventDefault();
-        createChannel({ kind: isPrivate ? "private" : "public", name: name.trim(), ...(topic.trim() !== "" ? { topic: topic.trim() } : {}) })
+        createChannel({
+          kind: isPrivate ? "private" : "public",
+          name: name.trim(),
+          ...(topic.trim() !== "" ? { topic: topic.trim() } : {}),
+        })
           .then((r) => onCreated(r.channel))
           .catch((err: unknown) => setError(failureSentence(err)));
       }}
     >
-      <label className="label" htmlFor="chat-new-name">{tr("teamChat.channelName")}</label>
-      <input id="chat-new-name" className="field" value={name} onChange={(e) => setName(e.target.value.toLowerCase())} pattern="[a-z0-9][a-z0-9_-]{0,79}" required />
+      <label className="label" htmlFor="chat-new-name">
+        {tr("teamChat.channelName")}
+      </label>
+      <input
+        id="chat-new-name"
+        className="field"
+        value={name}
+        onChange={(e) => setName(e.target.value.toLowerCase())}
+        pattern="[a-z0-9][a-z0-9_-]{0,79}"
+        required
+      />
       <p className="text-[11px] text-ink-faint">{tr("teamChat.channelNameHint")}</p>
-      <label className="label" htmlFor="chat-new-topic">{tr("teamChat.topicOptional")}</label>
-      <input id="chat-new-topic" className="field" value={topic} maxLength={500} onChange={(e) => setTopic(e.target.value)} />
+      <label className="label" htmlFor="chat-new-topic">
+        {tr("teamChat.topicOptional")}
+      </label>
+      <input
+        id="chat-new-topic"
+        className="field"
+        value={topic}
+        maxLength={500}
+        onChange={(e) => setTopic(e.target.value)}
+      />
       <label className="flex items-center gap-2 text-sm text-ink">
         <input type="checkbox" checked={isPrivate} onChange={(e) => setPrivate(e.target.checked)} />
         {tr("teamChat.privateChannel")}
       </label>
-      {error !== null && <p role="alert" className="text-xs text-red-700">{error}</p>}
-      <button type="submit" className="btn-primary">{tr("teamChat.createChannel")}</button>
+      {error !== null && (
+        <p role="alert" className="text-xs text-red-700">
+          {error}
+        </p>
+      )}
+      <button type="submit" className="btn-primary">
+        {tr("teamChat.createChannel")}
+      </button>
     </form>
   );
 }
 
-function NewDirectForm({ selfId, onOpened }: { selfId: string | null; onOpened: (c: ChatChannel) => void }) {
+function NewDirectForm({
+  selfId,
+  onOpened,
+}: {
+  selfId: string | null;
+  onOpened: (c: ChatChannel) => void;
+}) {
   const [chosen, setChosen] = useState<ChatPerson[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const exclude = useMemo(() => new Set([...(selfId !== null ? [selfId] : []), ...chosen.map((p) => p.userId)]), [selfId, chosen]);
+  const exclude = useMemo(
+    () => new Set([...(selfId !== null ? [selfId] : []), ...chosen.map((p) => p.userId)]),
+    [selfId, chosen],
+  );
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-line p-3">
       {chosen.length > 0 && (
         <ul className="flex flex-wrap gap-1">
           {chosen.map((p) => (
             <li key={p.userId}>
-              <button type="button" className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700" onClick={() => setChosen((c) => c.filter((x) => x.userId !== p.userId))}>
+              <button
+                type="button"
+                className="rounded-full bg-brand-50 px-2 py-0.5 text-xs text-brand-700"
+                onClick={() => setChosen((c) => c.filter((x) => x.userId !== p.userId))}
+              >
                 {tr("teamChat.removePerson", { name: personLabel(p) })}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {chosen.length < 7 && <PersonPicker exclude={exclude} onPick={(p) => setChosen((c) => [...c, p])} />}
-      {error !== null && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {chosen.length < 7 && (
+        <PersonPicker exclude={exclude} onPick={(p) => setChosen((c) => [...c, p])} />
+      )}
+      {error !== null && (
+        <p role="alert" className="text-xs text-red-700">
+          {error}
+        </p>
+      )}
       <button
         type="button"
         className="btn-primary"
@@ -156,7 +218,8 @@ function ChannelHeader({
   const [topic, setTopic] = useState(channel.topic ?? "");
   const [error, setError] = useState<string | null>(null);
   const named = channel.kind === "public" || channel.kind === "private";
-  const slug = channel.kind === "record" ? slugForEntityName(schema, channel.recordEntity ?? "") : undefined;
+  const slug =
+    channel.kind === "record" ? slugForEntityName(schema, channel.recordEntity ?? "") : undefined;
 
   useEffect(() => {
     setPanel("none");
@@ -175,25 +238,44 @@ function ChannelHeader({
     <div className="mb-3 border-b border-line pb-3">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-bold text-ink">{channelTitle(channel, schema, selfId)}</h2>
-        {channel.kind === "private" && <span className="rounded bg-surface-soft px-1.5 text-[11px] text-ink-muted">{tr("teamChat.private")}</span>}
+        {channel.kind === "private" && (
+          <span className="rounded bg-surface-soft px-1.5 text-[11px] text-ink-muted">
+            {tr("teamChat.private")}
+          </span>
+        )}
         {slug !== undefined && (
-          <Link href={`/e/${slug}/${encodeURIComponent(channel.recordId ?? "")}`} className="text-xs font-medium text-brand-700 hover:underline">
+          <Link
+            href={`/e/${slug}/${encodeURIComponent(channel.recordId ?? "")}`}
+            className="text-xs font-medium text-brand-700 hover:underline"
+          >
             {tr("teamChat.openRecord")}
           </Link>
         )}
         <div className="ms-auto flex gap-2">
           {channel.kind !== "record" && (
-            <button type="button" className="btn-ghost text-xs" onClick={() => setPanel(panel === "members" ? "none" : "members")}>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() => setPanel(panel === "members" ? "none" : "members")}
+            >
               {tr("teamChat.members")}
             </button>
           )}
           {named && channel.member && (
-            <button type="button" className="btn-ghost text-xs" onClick={() => setPanel(panel === "invite" ? "none" : "invite")}>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() => setPanel(panel === "invite" ? "none" : "invite")}
+            >
               {tr("teamChat.addPeople")}
             </button>
           )}
           {named && channel.role === "owner" && (
-            <button type="button" className="btn-ghost text-xs" onClick={() => setPanel(panel === "edit" ? "none" : "edit")}>
+            <button
+              type="button"
+              className="btn-ghost text-xs"
+              onClick={() => setPanel(panel === "edit" ? "none" : "edit")}
+            >
               {tr("teamChat.editTopic")}
             </button>
           )}
@@ -212,14 +294,24 @@ function ChannelHeader({
           )}
         </div>
       </div>
-      {channel.topic !== null && <p className="mt-1 text-sm text-ink-muted" dir="auto">{channel.topic}</p>}
-      {error !== null && <p role="alert" className="mt-2 text-xs text-red-700">{error}</p>}
+      {channel.topic !== null && (
+        <p className="mt-1 text-sm text-ink-muted" dir="auto">
+          {channel.topic}
+        </p>
+      )}
+      {error !== null && (
+        <p role="alert" className="mt-2 text-xs text-red-700">
+          {error}
+        </p>
+      )}
       {panel === "members" && (
         <ul className="mt-2 flex flex-wrap gap-2 text-sm">
           {members.map((m) => (
             <li key={m.userId} className="rounded-full bg-surface-soft px-2 py-0.5">
               {personLabel(m)}
-              {m.role === "owner" && <span className="ms-1 text-[11px] text-ink-faint">{tr("teamChat.owner")}</span>}
+              {m.role === "owner" && (
+                <span className="ms-1 text-[11px] text-ink-faint">{tr("teamChat.owner")}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -252,8 +344,16 @@ function ChannelHeader({
               .catch((err: unknown) => setError(failureSentence(err)));
           }}
         >
-          <input className="field" value={topic} maxLength={500} aria-label={tr("teamChat.topicOptional")} onChange={(e) => setTopic(e.target.value)} />
-          <button type="submit" className="btn-primary">{tr("common.save")}</button>
+          <input
+            className="field"
+            value={topic}
+            maxLength={500}
+            aria-label={tr("teamChat.topicOptional")}
+            onChange={(e) => setTopic(e.target.value)}
+          />
+          <button type="submit" className="btn-primary">
+            {tr("common.save")}
+          </button>
         </form>
       )}
     </div>
@@ -278,12 +378,18 @@ function ChannelButton({
         type="button"
         onClick={onSelect}
         className={`flex w-full items-center rounded-lg px-2 py-1.5 text-start text-sm ${
-          selected ? "bg-brand-50 font-semibold text-brand-700" : unread > 0 ? "font-semibold text-ink hover:bg-surface-soft" : "text-ink-muted hover:bg-surface-soft"
+          selected
+            ? "bg-brand-50 font-semibold text-brand-700"
+            : unread > 0
+              ? "font-semibold text-ink hover:bg-surface-soft"
+              : "text-ink-muted hover:bg-surface-soft"
         }`}
       >
         <span className="truncate">{title}</span>
         {unread > 0 && (
-          <span className="ms-auto rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">{formatCount(unread)}</span>
+          <span className="ms-auto rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">
+            {formatCount(unread)}
+          </span>
         )}
       </button>
     </li>
@@ -301,7 +407,9 @@ export default function ChatPage() {
   const [form, setForm] = useState<"none" | "channel" | "direct" | "browse">("none");
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{ message: ChatMessage; channel: ChatChannel }[] | null>(null);
+  const [results, setResults] = useState<{ message: ChatMessage; channel: ChatChannel }[] | null>(
+    null,
+  );
 
   const refresh = useCallback(() => {
     fetchChannels()
@@ -328,13 +436,20 @@ export default function ChatPage() {
     setSelectedId(id);
     setHighlight(message);
     setResults(null);
-    window.history.replaceState(null, "", `/chat?channel=${id}${message !== null ? `&message=${message}` : ""}`);
+    window.history.replaceState(
+      null,
+      "",
+      `/chat?channel=${id}${message !== null ? `&message=${message}` : ""}`,
+    );
   }
 
   // A conversation opened from a link or a search result may be one the person has not joined (a
   // public channel, a record discussion): it is shown from the list when it is there, else read on its
   // own.
-  const selected = channels.find((c) => c.id === selectedId) ?? publicChannels.find((c) => c.id === selectedId) ?? (opened?.id === selectedId ? opened : null);
+  const selected =
+    channels.find((c) => c.id === selectedId) ??
+    publicChannels.find((c) => c.id === selectedId) ??
+    (opened?.id === selectedId ? opened : null);
   useEffect(() => {
     if (selectedId === null || selected !== null) return;
     let alive = true;
@@ -354,7 +469,10 @@ export default function ChatPage() {
     <>
       <Topbar title={tr("teamChat.title")} subtitle={tr("teamChat.subtitle")} />
       <div className="flex min-h-[70vh] flex-col gap-4 p-4 md:flex-row">
-        <nav className="flex w-full shrink-0 flex-col gap-4 md:w-72" aria-label={tr("teamChat.conversations")}>
+        <nav
+          className="flex w-full shrink-0 flex-col gap-4 md:w-72"
+          aria-label={tr("teamChat.conversations")}
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -364,17 +482,36 @@ export default function ChatPage() {
                 .catch((err: unknown) => setError(failureSentence(err)));
             }}
           >
-            <input className="field" type="search" value={query} placeholder={tr("teamChat.searchMessages")} aria-label={tr("teamChat.searchMessages")} onChange={(e) => setQuery(e.target.value)} />
+            <input
+              className="field"
+              type="search"
+              value={query}
+              placeholder={tr("teamChat.searchMessages")}
+              aria-label={tr("teamChat.searchMessages")}
+              onChange={(e) => setQuery(e.target.value)}
+            />
           </form>
-          {error !== null && <p role="alert" className="text-xs text-red-700">{error}</p>}
+          {error !== null && (
+            <p role="alert" className="text-xs text-red-700">
+              {error}
+            </p>
+          )}
 
           <section>
             <div className="mb-1 flex items-center">
               <h3 className="label">{tr("teamChat.channels")}</h3>
-              <button type="button" className="ms-auto text-xs text-brand-700 hover:underline" onClick={() => setForm(form === "browse" ? "none" : "browse")}>
+              <button
+                type="button"
+                className="ms-auto text-xs text-brand-700 hover:underline"
+                onClick={() => setForm(form === "browse" ? "none" : "browse")}
+              >
                 {tr("teamChat.browse")}
               </button>
-              <button type="button" className="ms-2 text-xs text-brand-700 hover:underline" onClick={() => setForm(form === "channel" ? "none" : "channel")}>
+              <button
+                type="button"
+                className="ms-2 text-xs text-brand-700 hover:underline"
+                onClick={() => setForm(form === "channel" ? "none" : "channel")}
+              >
                 {tr("teamChat.newChannel")}
               </button>
             </div>
@@ -389,10 +526,16 @@ export default function ChatPage() {
             )}
             {form === "browse" && (
               <ul className="mb-2 rounded-lg border border-line p-2">
-                {publicChannels.length === 0 && <li className="text-xs text-ink-muted">{tr("teamChat.noOtherChannels")}</li>}
+                {publicChannels.length === 0 && (
+                  <li className="text-xs text-ink-muted">{tr("teamChat.noOtherChannels")}</li>
+                )}
                 {publicChannels.map((c) => (
                   <li key={c.id} className="flex items-center gap-2 py-0.5 text-sm">
-                    <button type="button" className="truncate text-start text-ink hover:underline" onClick={() => select(c.id)}>
+                    <button
+                      type="button"
+                      className="truncate text-start text-ink hover:underline"
+                      onClick={() => select(c.id)}
+                    >
                       {channelTitle(c, schema, selfId)}
                     </button>
                     <button
@@ -415,7 +558,13 @@ export default function ChatPage() {
             )}
             <ul>
               {named.map((c) => (
-                <ChannelButton key={c.id} channel={c} title={channelTitle(c, schema, selfId)} selected={c.id === selectedId} onSelect={() => select(c.id)} />
+                <ChannelButton
+                  key={c.id}
+                  channel={c}
+                  title={channelTitle(c, schema, selfId)}
+                  selected={c.id === selectedId}
+                  onSelect={() => select(c.id)}
+                />
               ))}
             </ul>
           </section>
@@ -423,7 +572,11 @@ export default function ChatPage() {
           <section>
             <div className="mb-1 flex items-center">
               <h3 className="label">{tr("teamChat.directMessages")}</h3>
-              <button type="button" className="ms-auto text-xs text-brand-700 hover:underline" onClick={() => setForm(form === "direct" ? "none" : "direct")}>
+              <button
+                type="button"
+                className="ms-auto text-xs text-brand-700 hover:underline"
+                onClick={() => setForm(form === "direct" ? "none" : "direct")}
+              >
                 {tr("teamChat.newMessage")}
               </button>
             </div>
@@ -439,7 +592,13 @@ export default function ChatPage() {
             )}
             <ul>
               {direct.map((c) => (
-                <ChannelButton key={c.id} channel={c} title={channelTitle(c, schema, selfId)} selected={c.id === selectedId} onSelect={() => select(c.id)} />
+                <ChannelButton
+                  key={c.id}
+                  channel={c}
+                  title={channelTitle(c, schema, selfId)}
+                  selected={c.id === selectedId}
+                  onSelect={() => select(c.id)}
+                />
               ))}
             </ul>
           </section>
@@ -449,7 +608,13 @@ export default function ChatPage() {
               <h3 className="label mb-1">{tr("teamChat.recordDiscussions")}</h3>
               <ul>
                 {records.map((c) => (
-                  <ChannelButton key={c.id} channel={c} title={channelTitle(c, schema, selfId)} selected={c.id === selectedId} onSelect={() => select(c.id)} />
+                  <ChannelButton
+                    key={c.id}
+                    channel={c}
+                    title={channelTitle(c, schema, selfId)}
+                    selected={c.id === selectedId}
+                    onSelect={() => select(c.id)}
+                  />
                 ))}
               </ul>
             </section>
@@ -460,18 +625,32 @@ export default function ChatPage() {
           {results !== null ? (
             <div>
               <div className="mb-2 flex items-center">
-                <h2 className="text-base font-bold text-ink">{tr("teamChat.searchResults", { count: results.length })}</h2>
-                <button type="button" className="ms-auto text-xs text-ink-muted hover:text-ink" onClick={() => setResults(null)}>
+                <h2 className="text-base font-bold text-ink">
+                  {tr("teamChat.searchResults", { count: results.length })}
+                </h2>
+                <button
+                  type="button"
+                  className="ms-auto text-xs text-ink-muted hover:text-ink"
+                  onClick={() => setResults(null)}
+                >
                   {tr("common.close")}
                 </button>
               </div>
               <ul className="flex flex-col gap-2">
                 {results.map((r) => (
                   <li key={r.message.id}>
-                    <button type="button" className="w-full rounded-lg border border-line px-3 py-2 text-start hover:bg-surface-soft" onClick={() => select(r.channel.id, r.message.id)}>
-                      <span className="text-xs text-ink-faint">{channelTitle(r.channel, schema, selfId)}</span>
+                    <button
+                      type="button"
+                      className="w-full rounded-lg border border-line px-3 py-2 text-start hover:bg-surface-soft"
+                      onClick={() => select(r.channel.id, r.message.id)}
+                    >
+                      <span className="text-xs text-ink-faint">
+                        {channelTitle(r.channel, schema, selfId)}
+                      </span>
                       <span className="block text-sm text-ink" dir="auto">
-                        <span className="font-semibold">{r.message.authorName ?? tr("teamChat.someone")}</span>
+                        <span className="font-semibold">
+                          {r.message.authorName ?? tr("teamChat.someone")}
+                        </span>
                         {tr("teamChat.resultSeparator")}
                         {r.message.body ?? ""}
                       </span>
@@ -492,7 +671,13 @@ export default function ChatPage() {
                   refresh();
                 }}
               />
-              <ChatConversation key={selectedId} channelId={selectedId} selfId={selfId} highlightMessageId={highlight} onActivity={refresh} />
+              <ChatConversation
+                key={selectedId}
+                channelId={selectedId}
+                selfId={selfId}
+                highlightMessageId={highlight}
+                onActivity={refresh}
+              />
             </>
           ) : (
             <p className="m-auto text-sm text-ink-muted">{tr("teamChat.pickConversation")}</p>

@@ -23,8 +23,16 @@ export const ROW_LIMIT_MAX = 5000;
 export interface ReportDefinition {
   readonly entity: string;
   readonly columns: readonly { readonly field: string; readonly via?: string }[];
-  readonly filters: readonly { readonly field: string; readonly op: FilterOp; readonly value: string }[];
-  readonly groupBy: readonly { readonly field: string; readonly via?: string; readonly bucket?: DateBucket }[];
+  readonly filters: readonly {
+    readonly field: string;
+    readonly op: FilterOp;
+    readonly value: string;
+  }[];
+  readonly groupBy: readonly {
+    readonly field: string;
+    readonly via?: string;
+    readonly bucket?: DateBucket;
+  }[];
   readonly aggregates: readonly { readonly fn: AggregateFn; readonly field?: string }[];
   readonly sort: readonly { readonly key: string; readonly direction: "asc" | "desc" }[];
   readonly limit: number;
@@ -39,31 +47,77 @@ export type Scalar = string | number | boolean | null;
 export type AggregateValue =
   | { readonly count: number }
   | { readonly value: string | null }
-  | { readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[] };
+  | {
+      readonly byCurrency: readonly { readonly currency: string | null; readonly value: string }[];
+    };
 
-export type WithheldReason = "field_not_readable" | "target_field_not_readable" | "target_not_readable" | "currency_not_readable";
+export type WithheldReason =
+  | "field_not_readable"
+  | "target_field_not_readable"
+  | "target_not_readable"
+  | "currency_not_readable";
 
 export interface ReportResult {
   readonly entity: string;
   readonly mode: "detail" | "grouped" | "totals";
-  readonly columns: readonly { readonly key: string; readonly field: string; readonly via: string | null; readonly kind: string; readonly target: string | null; readonly withheld: WithheldReason | null }[];
-  readonly groups: readonly { readonly key: string; readonly field: string; readonly via: string | null; readonly bucket: DateBucket | null; readonly kind: string; readonly target: string | null; readonly labelWithheld: WithheldReason | null }[];
-  readonly aggregates: readonly { readonly key: string; readonly fn: AggregateFn; readonly field: string | null; readonly measure: "count" | "number" | "money" | "temporal"; readonly withheld: WithheldReason | null }[];
+  readonly columns: readonly {
+    readonly key: string;
+    readonly field: string;
+    readonly via: string | null;
+    readonly kind: string;
+    readonly target: string | null;
+    readonly withheld: WithheldReason | null;
+  }[];
+  readonly groups: readonly {
+    readonly key: string;
+    readonly field: string;
+    readonly via: string | null;
+    readonly bucket: DateBucket | null;
+    readonly kind: string;
+    readonly target: string | null;
+    readonly labelWithheld: WithheldReason | null;
+  }[];
+  readonly aggregates: readonly {
+    readonly key: string;
+    readonly fn: AggregateFn;
+    readonly field: string | null;
+    readonly measure: "count" | "number" | "money" | "temporal";
+    readonly withheld: WithheldReason | null;
+  }[];
   readonly rows: readonly (
     | { readonly id: string | null; readonly cells: Readonly<Record<string, Scalar>> }
-    | { readonly keys: Readonly<Record<string, Scalar>>; readonly labels: Readonly<Record<string, Scalar>>; readonly values: Readonly<Record<string, AggregateValue>> }
+    | {
+        readonly keys: Readonly<Record<string, Scalar>>;
+        readonly labels: Readonly<Record<string, Scalar>>;
+        readonly values: Readonly<Record<string, AggregateValue>>;
+      }
   )[];
   readonly totals: Readonly<Record<string, AggregateValue>>;
   readonly rowsShown: number;
   readonly rowsTotal: number;
   readonly truncated: boolean;
-  readonly scan: { readonly recordsRead: number; readonly complete: boolean; readonly ceiling: number };
+  readonly scan: {
+    readonly recordsRead: number;
+    readonly complete: boolean;
+    readonly ceiling: number;
+  };
   /** Where the groups and totals were computed (ADR-0591); absent from a server that predates it. */
   readonly aggregation?:
-    | { readonly path: "database"; readonly groupsRead: number; readonly groupCount: number; readonly groupCeiling: number; readonly groupsComplete: boolean }
+    | {
+        readonly path: "database";
+        readonly groupsRead: number;
+        readonly groupCount: number;
+        readonly groupCeiling: number;
+        readonly groupsComplete: boolean;
+      }
     | { readonly path: "memory"; readonly reason: string; readonly field: string | null };
   readonly hops: { readonly unread: number; readonly ceiling: number };
-  readonly withheld: readonly { readonly key: string; readonly entity: string; readonly field: string; readonly reason: WithheldReason }[];
+  readonly withheld: readonly {
+    readonly key: string;
+    readonly entity: string;
+    readonly field: string;
+    readonly reason: WithheldReason;
+  }[];
   readonly unreadableValues: number;
   readonly runAt: string;
 }
@@ -108,7 +162,10 @@ const BASE = "/api/v1/report-builder";
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
-    headers: { accept: "application/json", ...(init?.body !== undefined ? { "content-type": "application/json" } : {}) },
+    headers: {
+      accept: "application/json",
+      ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
+    },
   });
   if (!res.ok) return failure(res);
   if (res.status === 204) return undefined as T;
@@ -127,8 +184,15 @@ export function saveReport(input: SavedReportInput): Promise<SavedReport> {
   return call<SavedReport>("/reports", { method: "POST", body: JSON.stringify(input) });
 }
 
-export function editReport(id: string, expectedVersion: number, input: SavedReportInput): Promise<SavedReport> {
-  return call<SavedReport>(`/reports/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ ...input, expectedVersion }) });
+export function editReport(
+  id: string,
+  expectedVersion: number,
+  input: SavedReportInput,
+): Promise<SavedReport> {
+  return call<SavedReport>(`/reports/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify({ ...input, expectedVersion }),
+  });
 }
 
 export function deleteReport(id: string): Promise<void> {
@@ -163,8 +227,16 @@ interface DeclaredReportBase {
 }
 
 export type DeclaredReport =
-  | (DeclaredReportBase & { readonly runnable: true; readonly definition: ReportDefinition; readonly omitted: readonly string[] })
-  | (DeclaredReportBase & { readonly runnable: false; readonly reason: string; readonly detail: string });
+  | (DeclaredReportBase & {
+      readonly runnable: true;
+      readonly definition: ReportDefinition;
+      readonly omitted: readonly string[];
+    })
+  | (DeclaredReportBase & {
+      readonly runnable: false;
+      readonly reason: string;
+      readonly detail: string;
+    });
 
 export interface ReportCatalog {
   readonly saved: readonly SavedReport[];
@@ -177,8 +249,12 @@ export async function listReports(): Promise<ReportCatalog> {
   return { saved: body.data, declared: body.declared ?? [] };
 }
 
-export function runDeclaredReport(id: string): Promise<ReportResult & { readonly report: DeclaredReport }> {
-  return call<ReportResult & { readonly report: DeclaredReport }>(`/declared/${encodeURIComponent(id)}/run`);
+export function runDeclaredReport(
+  id: string,
+): Promise<ReportResult & { readonly report: DeclaredReport }> {
+  return call<ReportResult & { readonly report: DeclaredReport }>(
+    `/declared/${encodeURIComponent(id)}/run`,
+  );
 }
 
 /** Where the browser downloads a declared report's CSV. */
@@ -199,8 +275,12 @@ export function isDeclaredOmittedPart(v: string): v is DeclaredOmittedPart {
   return (DECLARED_OMITTED_PARTS as readonly string[]).includes(v);
 }
 
-export function runSavedReport(id: string): Promise<ReportResult & { readonly report: SavedReport }> {
-  return call<ReportResult & { readonly report: SavedReport }>(`/reports/${encodeURIComponent(id)}/run`);
+export function runSavedReport(
+  id: string,
+): Promise<ReportResult & { readonly report: SavedReport }> {
+  return call<ReportResult & { readonly report: SavedReport }>(
+    `/reports/${encodeURIComponent(id)}/run`,
+  );
 }
 
 /** Where the browser downloads a saved report's CSV, with headings in the page's language. */
@@ -239,7 +319,11 @@ export function columnKey(field: string, via: string | undefined): string {
   return via === undefined ? field : `${field}.${via}`;
 }
 
-export function groupKey(field: string, via: string | undefined, bucket: DateBucket | undefined): string {
+export function groupKey(
+  field: string,
+  via: string | undefined,
+  bucket: DateBucket | undefined,
+): string {
   return `${columnKey(field, via)}${bucket === undefined ? "" : `:${bucket}`}`;
 }
 
@@ -250,7 +334,10 @@ export function aggregateKey(fn: AggregateFn, field: string | undefined): string
 /** The keys a definition may be sorted by, as the server will accept them. */
 export function sortKeys(d: ReportDefinition): readonly string[] {
   if (d.groupBy.length > 0) {
-    return [...d.groupBy.map((g) => groupKey(g.field, g.via, g.bucket)), ...d.aggregates.map((a) => aggregateKey(a.fn, a.field))];
+    return [
+      ...d.groupBy.map((g) => groupKey(g.field, g.via, g.bucket)),
+      ...d.aggregates.map((a) => aggregateKey(a.fn, a.field)),
+    ];
   }
   return d.columns.filter((c) => c.via === undefined).map((c) => c.field);
 }
@@ -258,7 +345,11 @@ export function sortKeys(d: ReportDefinition): readonly string[] {
 /** Drops parts of a definition that no longer apply after its shape changed (a sort on a removed column). */
 export function tidyDefinition(d: ReportDefinition): ReportDefinition {
   const keys = new Set(sortKeys(d));
-  return { ...d, columns: d.groupBy.length > 0 ? [] : d.columns, sort: d.sort.filter((s) => keys.has(s.key)) };
+  return {
+    ...d,
+    columns: d.groupBy.length > 0 ? [] : d.columns,
+    sort: d.sort.filter((s) => keys.has(s.key)),
+  };
 }
 
 /** The fields of a referenced entity a column may be read through, the same ones the server allows. */

@@ -1490,7 +1490,9 @@ describe("validateManifest — files", () => {
     expect(() => validateManifest(withFiles({ "Patient Record": fileFixture }))).toThrow(
       /must be camelCase/,
     );
-    expect(() => validateManifest(withFiles({ Patient: fileFixture }))).toThrow(/must be camelCase/);
+    expect(() => validateManifest(withFiles({ Patient: fileFixture }))).toThrow(
+      /must be camelCase/,
+    );
     expect(() => validateManifest(withFiles({ patient_record: fileFixture }))).toThrow(
       /must be camelCase/,
     );
@@ -1498,15 +1500,23 @@ describe("validateManifest — files", () => {
 
   it("rejects a retention override naming an undeclared compliance pack", () => {
     const files = {
-      patientRecord: { ...fileFixture, retention: { minYears: 7, compliancePackOverride: "hipaa" } },
+      patientRecord: {
+        ...fileFixture,
+        retention: { minYears: 7, compliancePackOverride: "hipaa" },
+      },
     };
     expect(() => validateManifest(withFiles(files))).toThrow(/not declared in manifest.meta/);
-    expect(() => validateManifest(withFiles(files, ["pci"]))).toThrow(/not declared in manifest.meta/);
+    expect(() => validateManifest(withFiles(files, ["pci"]))).toThrow(
+      /not declared in manifest.meta/,
+    );
   });
 
   it("accepts a retention override naming a declared compliance pack", () => {
     const files = {
-      patientRecord: { ...fileFixture, retention: { minYears: 7, compliancePackOverride: "hipaa" } },
+      patientRecord: {
+        ...fileFixture,
+        retention: { minYears: 7, compliancePackOverride: "hipaa" },
+      },
     };
     expect(() => validateManifest(withFiles(files, ["hipaa"]))).not.toThrow();
   });

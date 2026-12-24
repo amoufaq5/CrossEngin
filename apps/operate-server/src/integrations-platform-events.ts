@@ -38,8 +38,14 @@ export function membershipEvent(
     event === "user.invited"
       ? { en: "was invited to this workspace", ar: "— تمت الدعوة إلى مساحة العمل هذه" }
       : event === "user.activated"
-        ? { en: "can now sign in to this workspace", ar: "— يمكنه الآن تسجيل الدخول إلى مساحة العمل هذه" }
-        : { en: "can no longer sign in to this workspace", ar: "— لم يعد بإمكانه تسجيل الدخول إلى مساحة العمل هذه" };
+        ? {
+            en: "can now sign in to this workspace",
+            ar: "— يمكنه الآن تسجيل الدخول إلى مساحة العمل هذه",
+          }
+        : {
+            en: "can no longer sign in to this workspace",
+            ar: "— لم يعد بإمكانه تسجيل الدخول إلى مساحة العمل هذه",
+          };
   return {
     event,
     occurredAt,
@@ -66,7 +72,11 @@ export function membershipEvent(
 export function membershipEventPublisher(
   service: IntegrationService,
   now: () => Date = () => new Date(),
-): (tx: PgConnection, membership: MembershipRecord, change: "granted" | "transitioned") => Promise<void> {
+): (
+  tx: PgConnection,
+  membership: MembershipRecord,
+  change: "granted" | "transitioned",
+) => Promise<void> {
   return async (tx, membership, change) => {
     const event = membershipEvent(membership, change, now().toISOString());
     if (event !== null) await service.publish(event, tx);
@@ -90,16 +100,32 @@ const TENANT_STATUS_WHAT: Readonly<Record<string, { readonly en: string; readonl
  */
 export function tenantStatusEvent(transition: TenantTransition, occurredAt: string): OutboundEvent {
   const tenant = transition.tenant;
-  const event: ProducedPlatformEvent = tenant.status === "suspended" ? "tenant.suspended" : "tenant.updated";
-  const what = TENANT_STATUS_WHAT[tenant.status] ?? { en: `is now ${tenant.status}`, ar: `— الحالة الآن: ${tenant.status}` };
+  const event: ProducedPlatformEvent =
+    tenant.status === "suspended" ? "tenant.suspended" : "tenant.updated";
+  const what = TENANT_STATUS_WHAT[tenant.status] ?? {
+    en: `is now ${tenant.status}`,
+    ar: `— الحالة الآن: ${tenant.status}`,
+  };
   return {
     event,
     occurredAt,
     tenantId: tenant.id,
     sourceEntity: null,
     sourceId: tenant.id,
-    summary: { title: "Workspace", recordLabel: tenant.name, what: what.en, path: null, ar: { title: "مساحة العمل", what: what.ar } },
-    data: { tenantId: tenant.id, slug: tenant.slug, name: tenant.name, status: tenant.status, previousStatus: transition.previousStatus },
+    summary: {
+      title: "Workspace",
+      recordLabel: tenant.name,
+      what: what.en,
+      path: null,
+      ar: { title: "مساحة العمل", what: what.ar },
+    },
+    data: {
+      tenantId: tenant.id,
+      slug: tenant.slug,
+      name: tenant.name,
+      status: tenant.status,
+      previousStatus: transition.previousStatus,
+    },
   };
 }
 
@@ -120,7 +146,11 @@ export function tenantStatusEventPublisher(
  * design's id, name, hash, source, review standing and the design it revises — not the manifest
  * itself, which can be large and is read through the API by whoever needs it.
  */
-export function manifestEvent(record: TenantManifestRecord, event: "manifest.proposed" | "manifest.applied", occurredAt: string): OutboundEvent {
+export function manifestEvent(
+  record: TenantManifestRecord,
+  event: "manifest.proposed" | "manifest.applied",
+  occurredAt: string,
+): OutboundEvent {
   const what =
     event === "manifest.proposed"
       ? { en: "was proposed", ar: "— تم الاقتراح" }
@@ -131,7 +161,13 @@ export function manifestEvent(record: TenantManifestRecord, event: "manifest.pro
     tenantId: record.tenantId,
     sourceEntity: null,
     sourceId: record.id,
-    summary: { title: "Design", recordLabel: record.name, what: what.en, path: "/setup", ar: { title: "تصميم", what: what.ar } },
+    summary: {
+      title: "Design",
+      recordLabel: record.name,
+      what: what.en,
+      path: "/setup",
+      ar: { title: "تصميم", what: what.ar },
+    },
     data: {
       manifestId: record.id,
       name: record.name,
@@ -172,7 +208,11 @@ const BILLING_PATH = "/admin/billing";
  * that wrote the row and only when it was written. Stripe retries an event it got no 2xx for, so the
  * Stripe event id is the idempotency key: a retried event names the delivery the first one queued.
  */
-export function subscriptionChangedEvent(row: SubscriptionUpsertRow, stripeEventId: string | null, occurredAt: string): OutboundEvent {
+export function subscriptionChangedEvent(
+  row: SubscriptionUpsertRow,
+  stripeEventId: string | null,
+  occurredAt: string,
+): OutboundEvent {
   return {
     event: "billing.subscription_changed",
     occurredAt,
@@ -192,27 +232,43 @@ export function subscriptionChangedEvent(row: SubscriptionUpsertRow, stripeEvent
       planId: row.planId,
       currentPeriodEnd: row.currentPeriodEnd,
       trialEnd: row.trialEnd,
-      lines: (row.lines ?? []).map((l) => ({ kind: l.kind, module: l.module, band: l.band, interval: l.interval, quantity: l.quantity, pack: l.pack ?? null })),
+      lines: (row.lines ?? []).map((l) => ({
+        kind: l.kind,
+        module: l.module,
+        band: l.band,
+        interval: l.interval,
+        quantity: l.quantity,
+        pack: l.pack ?? null,
+      })),
     },
     ...(stripeEventId !== null ? { idempotencyKey: `stripe:${stripeEventId}` } : {}),
   };
 }
 
 /** The three Stripe invoice events and the platform event each becomes. */
-export const STRIPE_INVOICE_EVENTS: Readonly<Record<string, "billing.invoice_issued" | "billing.invoice_paid" | "billing.invoice_failed">> = Object.freeze({
+export const STRIPE_INVOICE_EVENTS: Readonly<
+  Record<string, "billing.invoice_issued" | "billing.invoice_paid" | "billing.invoice_failed">
+> = Object.freeze({
   "invoice.finalized": "billing.invoice_issued",
   "invoice.paid": "billing.invoice_paid",
   "invoice.payment_failed": "billing.invoice_failed",
 });
 
-const INVOICE_WHAT: Readonly<Record<"billing.invoice_issued" | "billing.invoice_paid" | "billing.invoice_failed", { readonly en: string; readonly ar: string }>> = {
+const INVOICE_WHAT: Readonly<
+  Record<
+    "billing.invoice_issued" | "billing.invoice_paid" | "billing.invoice_failed",
+    { readonly en: string; readonly ar: string }
+  >
+> = {
   "billing.invoice_issued": { en: "was issued", ar: "— صدرت" },
   "billing.invoice_paid": { en: "was paid", ar: "— تم الدفع" },
   "billing.invoice_failed": { en: "could not be paid", ar: "— تعذّر الدفع" },
 };
 
 function rec(v: unknown): Record<string, unknown> | null {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  return v !== null && typeof v === "object" && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
 }
 function str(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
@@ -229,7 +285,10 @@ function num(v: unknown): number | null {
  * a company, or two keys name different ones: an invoice is then not reported to anybody, rather than
  * to a guessed company.
  */
-export function invoiceTenantId(invoice: Readonly<Record<string, unknown>>, metadataKeys: readonly string[]): string | null {
+export function invoiceTenantId(
+  invoice: Readonly<Record<string, unknown>>,
+  metadataKeys: readonly string[],
+): string | null {
   const sources = [
     rec(rec(rec(invoice["parent"])?.["subscription_details"])?.["metadata"]),
     rec(rec(invoice["subscription_details"])?.["metadata"]),
@@ -237,10 +296,18 @@ export function invoiceTenantId(invoice: Readonly<Record<string, unknown>>, meta
   ];
   for (const meta of sources) {
     if (meta === null) continue;
-    const named = new Set(metadataKeys.map((k) => str(meta[k])).filter((v): v is string => v !== null).map((v) => v.toLowerCase()));
+    const named = new Set(
+      metadataKeys
+        .map((k) => str(meta[k]))
+        .filter((v): v is string => v !== null)
+        .map((v) => v.toLowerCase()),
+    );
     if (named.size === 1) {
       const id = [...named][0] ?? null;
-      return id !== null && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id) ? id : null;
+      return id !== null &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
+        ? id
+        : null;
     }
     if (named.size > 1) return null;
   }
@@ -253,7 +320,11 @@ export function invoiceTenantId(invoice: Readonly<Record<string, unknown>>, meta
  * currency and amounts in Stripe's minor units — the company's own bill — and **not** the hosted
  * invoice URL or PDF link, which open the invoice for anyone who holds them.
  */
-export function stripeInvoiceEvent(stripeEvent: Readonly<Record<string, unknown>>, metadataKeys: readonly string[], now: Date): OutboundEvent | null {
+export function stripeInvoiceEvent(
+  stripeEvent: Readonly<Record<string, unknown>>,
+  metadataKeys: readonly string[],
+  now: Date,
+): OutboundEvent | null {
   const type = str(stripeEvent["type"]);
   const event = type === null ? undefined : STRIPE_INVOICE_EVENTS[type];
   if (event === undefined) return null;
@@ -265,7 +336,8 @@ export function stripeInvoiceEvent(stripeEvent: Readonly<Record<string, unknown>
   const number = str(invoice["number"]);
   const what = INVOICE_WHAT[event];
   const subscriptionId =
-    str(rec(rec(invoice["parent"])?.["subscription_details"])?.["subscription"]) ?? str(invoice["subscription"]);
+    str(rec(rec(invoice["parent"])?.["subscription_details"])?.["subscription"]) ??
+    str(invoice["subscription"]);
   const stripeEventId = str(stripeEvent["id"]);
   return {
     event,

@@ -1291,7 +1291,7 @@ export function formatIntegrityProof(report: IntegrityProofReport): string {
     lines.push(
       witnessMemoryShowsAnchors(report.witnessMemory)
         ? "  truncation: not checkable, and this scope HAD anchors — do NOT run the checkpoint" +
-          " scheduler, which would anchor past the gap and make this unprovable"
+            " scheduler, which would anchor past the gap and make this unprovable"
         : anchorAuditHasFindings(report.anchorAudit)
           ? "  truncation: not checkable (no checkpoint this audit will stand behind — see below)"
           : "  truncation: not checkable (no checkpoint yet — run the checkpoint scheduler)",
@@ -1404,9 +1404,7 @@ export interface IntegrityProofLifecycle {
 }
 
 /** The scopes from a static config: its tenant ids, plus the platform chain when opted in. */
-export function integrityConfigScopes(
-  config: IntegrityProofConfig,
-): readonly (string | null)[] {
+export function integrityConfigScopes(config: IntegrityProofConfig): readonly (string | null)[] {
   const scopes: (string | null)[] = [...config.tenants];
   if (config.includePlatform) scopes.push(null);
   return scopes;

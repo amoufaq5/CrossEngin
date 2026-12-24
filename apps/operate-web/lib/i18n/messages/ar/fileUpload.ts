@@ -19,7 +19,8 @@ export const fileUpload: TranslationOf<typeof en> = {
   "fileUpload.stageHashing": "جارٍ قراءة الملف…",
   "fileUpload.stageRequesting": "جارٍ تحضير الرفع…",
   "fileUpload.stageSending": "جارٍ الرفع…",
-  "fileUpload.storageFix": "حاول مرة أخرى. إن تكرر ذلك فأبلغ مشغّل المنصة: يجب أن يسمح تخزين الملفات بالرفع من عنوان هذه الوحدة.",
+  "fileUpload.storageFix":
+    "حاول مرة أخرى. إن تكرر ذلك فأبلغ مشغّل المنصة: يجب أن يسمح تخزين الملفات بالرفع من عنوان هذه الوحدة.",
   "fileUpload.storageNotServed": "لا يتوفر في هذا النشر تخزين للملفات، فلا يمكن إرفاق ملف هنا.",
   "fileUpload.storageRefused": "رفض تخزين الملفات عملية الرفع (HTTP {status}).",
   "fileUpload.storageUnreachable": "لم يصل الملف إلى تخزين الملفات.",

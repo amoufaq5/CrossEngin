@@ -1,8 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  ed25519PublicKeyFingerprint,
-  generateEd25519Keypair,
-} from "@crossengin/crypto";
+import { ed25519PublicKeyFingerprint, generateEd25519Keypair } from "@crossengin/crypto";
 import { PostgresKeyRegistry } from "@crossengin/crypto-pg";
 import { trustedChainKeys } from "@crossengin/forensics";
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
@@ -27,10 +24,7 @@ function fakeCryptoKeysConn(): PgConnection {
   }
 
   function makeClient(): PgConnection {
-    const query = async (
-      sql: string,
-      params?: readonly unknown[],
-    ): Promise<PgQueryResult> => {
+    const query = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       const p = params ?? [];
       if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
 
@@ -124,9 +118,7 @@ describe("deriveAuditChainKeyId", () => {
   });
 
   it("is stable against known fingerprints (all-zero / all-f)", () => {
-    expect(deriveAuditChainKeyId("0".repeat(64))).toBe(
-      `key_ed25519_${"0".repeat(26)}`,
-    );
+    expect(deriveAuditChainKeyId("0".repeat(64))).toBe(`key_ed25519_${"0".repeat(26)}`);
     expect(deriveAuditChainKeyId("f".repeat(64))).toMatch(KEY_ID_REGEX);
   });
 });
@@ -134,10 +126,7 @@ describe("deriveAuditChainKeyId", () => {
 describe("auditChainKeyRegistryRecord", () => {
   it("builds a valid ed25519 / evidence_sealing / active record", () => {
     const { publicKeyBase64 } = generateEd25519Keypair();
-    const record = auditChainKeyRegistryRecord(
-      { publicKeyBase64 },
-      { now: FIXED_NOW },
-    );
+    const record = auditChainKeyRegistryRecord({ publicKeyBase64 }, { now: FIXED_NOW });
     expect(record.algorithm).toBe("ed25519");
     expect(record.purpose).toBe("evidence_sealing");
     expect(record.status).toBe("active");
@@ -158,20 +147,14 @@ describe("auditChainKeyRegistryRecord", () => {
 
   it("honors an explicit tenantId", () => {
     const { publicKeyBase64 } = generateEd25519Keypair();
-    const record = auditChainKeyRegistryRecord(
-      { publicKeyBase64 },
-      { tenantId: TENANT_A },
-    );
+    const record = auditChainKeyRegistryRecord({ publicKeyBase64 }, { tenantId: TENANT_A });
     expect(record.tenantId).toBe(TENANT_A);
   });
 
   it("honors an explicit keyId override", () => {
     const { publicKeyBase64 } = generateEd25519Keypair();
     const override = `key_ed25519_${"A".repeat(26)}`;
-    const record = auditChainKeyRegistryRecord(
-      { publicKeyBase64 },
-      { keyId: override },
-    );
+    const record = auditChainKeyRegistryRecord({ publicKeyBase64 }, { keyId: override });
     expect(record.keyId).toBe(override);
   });
 });
@@ -207,11 +190,7 @@ describe("registerAuditChainKey", () => {
     const registry = new PostgresKeyRegistry(fakeCryptoKeysConn());
     const { publicKeyBase64 } = generateEd25519Keypair();
     const override = `key_ed25519_${"B".repeat(26)}`;
-    const record = await registerAuditChainKey(
-      registry,
-      { publicKeyBase64 },
-      { keyId: override },
-    );
+    const record = await registerAuditChainKey(registry, { publicKeyBase64 }, { keyId: override });
     expect(record.keyId).toBe(override);
     const byId = await registry.getByKeyId(override);
     expect(byId?.publicKeyBase64).toBe(publicKeyBase64);

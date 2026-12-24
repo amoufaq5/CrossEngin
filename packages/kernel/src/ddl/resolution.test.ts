@@ -48,7 +48,10 @@ describe("resolvedFieldNames", () => {
 
   it("includes fields from a manifest-declared custom trait", () => {
     const traits: Trait[] = [
-      { name: "geocoded", fields: [{ name: "lat", type: { kind: "decimal", precision: 9, scale: 6 } }] },
+      {
+        name: "geocoded",
+        fields: [{ name: "lat", type: { kind: "decimal", precision: 9, scale: 6 } }],
+      },
     ];
     const names = resolvedFieldNames(entity({ traits: ["geocoded"] }), traits);
     expect(names.has("lat")).toBe(true);
@@ -132,7 +135,10 @@ describe("resolvedClassifiedFields", () => {
   // The whole reason this function exists. A reader that asks `entity.fields` answers `[]` here,
   // and two readers did: the gateway's redaction registry and the write mask, both failing open.
   it("finds a classified field a CUSTOM TRAIT contributes, which the entity's own fields do not", () => {
-    const e = entity({ traits: ["contact_bearing"], fields: [{ name: "qty", type: { kind: "integer" } }] });
+    const e = entity({
+      traits: ["contact_bearing"],
+      fields: [{ name: "qty", type: { kind: "integer" } }],
+    });
     expect(resolvedClassifiedFields(e, [classifiedTrait])).toEqual([
       { field: "personal_email", classification: "pii" },
     ]);
@@ -150,7 +156,10 @@ describe("resolvedClassifiedFields", () => {
   });
 
   it("omits a trait's unclassified field", () => {
-    const e = entity({ traits: ["contact_bearing"], fields: [{ name: "qty", type: { kind: "integer" } }] });
+    const e = entity({
+      traits: ["contact_bearing"],
+      fields: [{ name: "qty", type: { kind: "integer" } }],
+    });
     const names = resolvedClassifiedFields(e, [classifiedTrait]).map((c) => c.field);
     expect(names).not.toContain("nickname");
   });
@@ -159,14 +168,26 @@ describe("resolvedClassifiedFields", () => {
   // the table rather than something this function assumes: if one gained a class, it would appear
   // here and in every reader, which is the behaviour the function exists to guarantee.
   it("answers empty for built-in traits, none of whose fields are classified today", () => {
-    expect(resolvedClassifiedFields(entity({ traits: ["auditable", "soft_deletable", "versioned"], fields: [{ name: "qty", type: { kind: "integer" } }] }), [])).toEqual([]);
+    expect(
+      resolvedClassifiedFields(
+        entity({
+          traits: ["auditable", "soft_deletable", "versioned"],
+          fields: [{ name: "qty", type: { kind: "integer" } }],
+        }),
+        [],
+      ),
+    ).toEqual([]);
   });
 
   it("lets the entity's own classification win over a trait supplying the same field name", () => {
     const shadowed = entity({
       traits: ["contact_bearing"],
       fields: [
-        { name: "personal_email", type: { kind: "text", maxLength: 200 }, classification: "regulated" },
+        {
+          name: "personal_email",
+          type: { kind: "text", maxLength: 200 },
+          classification: "regulated",
+        },
       ],
     });
     expect(resolvedClassifiedFields(shadowed, [classifiedTrait])).toEqual([

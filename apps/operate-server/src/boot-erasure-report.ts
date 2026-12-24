@@ -223,39 +223,39 @@ const STORE_ANSWER: Readonly<
             `cycle to make the deletion runnable.`,
         }
       : hasTargets(input.targetCount)
-      ? {
-          verdict: "column_tables",
-          detail:
-            `--store pg-columns holds a tenant's records in ` +
-            `${String(input.targetCount)} typed table(s) in schema ${input.schema} — entity tables ` +
-            `and m2m join tables, none of them in META_TABLES — and the shared-table erasure now ` +
-            `empties each by tenant_id, counts the rows with count(*) and confirms their absence ` +
-            `before the tombstone commits to the figure. None of them is retainable: a statutory ` +
-            `obligation over a tenant's own records is not expressible, because both retention sets ` +
-            `are constants over META_TABLES. A tenant serving its own activated manifest has its ` +
-            `tables in t_<hex> instead, which tenant_schema's erasure covers and this figure does ` +
-            `not.` +
-            (input.relaxedCascades.length > 0
-              ? ` ${String(input.relaxedCascades.length)} reference(s) are emptied parent-first to ` +
-                `break a cycle (${input.relaxedCascades.join(", ")}), each ON DELETE CASCADE, so ` +
-                `the tombstone's row count understates those children by however many it cascaded.`
-              : ""),
-        }
-      : {
-          // The one odd pair, and the reason it is reported rather than refused: it is also the
-          // expected answer for a deployment that serves only per-tenant activated manifests, whose
-          // boot pack may legitimately declare nothing. So the remedy named is not a schema — a
-          // wrong schema cannot produce this — but *which manifest loaded*, because the wrong pack
-          // and an entity-less one read identically from here.
-          verdict: "no_targets",
-          detail:
-            `--store pg-columns writes a tenant's records to typed tables in schema ` +
-            `${input.schema} and this manifest declares none, so an Article 17 deletion will sign ` +
-            `a proof whose scope names no table of the tenant's own. That is correct for a ` +
-            `manifest with no entities, and expected where every tenant serves its own activated ` +
-            `manifest from t_<hex>; check that the manifest this server loaded is the one ` +
-            `intended, because the wrong pack reads identically here.`,
-        },
+        ? {
+            verdict: "column_tables",
+            detail:
+              `--store pg-columns holds a tenant's records in ` +
+              `${String(input.targetCount)} typed table(s) in schema ${input.schema} — entity tables ` +
+              `and m2m join tables, none of them in META_TABLES — and the shared-table erasure now ` +
+              `empties each by tenant_id, counts the rows with count(*) and confirms their absence ` +
+              `before the tombstone commits to the figure. None of them is retainable: a statutory ` +
+              `obligation over a tenant's own records is not expressible, because both retention sets ` +
+              `are constants over META_TABLES. A tenant serving its own activated manifest has its ` +
+              `tables in t_<hex> instead, which tenant_schema's erasure covers and this figure does ` +
+              `not.` +
+              (input.relaxedCascades.length > 0
+                ? ` ${String(input.relaxedCascades.length)} reference(s) are emptied parent-first to ` +
+                  `break a cycle (${input.relaxedCascades.join(", ")}), each ON DELETE CASCADE, so ` +
+                  `the tombstone's row count understates those children by however many it cascaded.`
+                : ""),
+          }
+        : {
+            // The one odd pair, and the reason it is reported rather than refused: it is also the
+            // expected answer for a deployment that serves only per-tenant activated manifests, whose
+            // boot pack may legitimately declare nothing. So the remedy named is not a schema — a
+            // wrong schema cannot produce this — but *which manifest loaded*, because the wrong pack
+            // and an entity-less one read identically from here.
+            verdict: "no_targets",
+            detail:
+              `--store pg-columns writes a tenant's records to typed tables in schema ` +
+              `${input.schema} and this manifest declares none, so an Article 17 deletion will sign ` +
+              `a proof whose scope names no table of the tenant's own. That is correct for a ` +
+              `manifest with no entities, and expected where every tenant serves its own activated ` +
+              `manifest from t_<hex>; check that the manifest this server loaded is the one ` +
+              `intended, because the wrong pack reads identically here.`,
+          },
 };
 
 /**

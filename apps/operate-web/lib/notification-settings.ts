@@ -48,7 +48,9 @@ export const PUSH_SETTINGS_CHANNEL = "push_mobile" as const;
 export type SettingsChannel = (typeof SETTINGS_CHANNELS)[number] | typeof PUSH_SETTINGS_CHANNEL;
 
 /** Whether the page shows the push column, from `GET /v1/account/push`. */
-export function pushColumnShown(push: { readonly configured: boolean; readonly subscriptions: number } | null): boolean {
+export function pushColumnShown(
+  push: { readonly configured: boolean; readonly subscriptions: number } | null,
+): boolean {
   return push !== null && push.configured && push.subscriptions > 0;
 }
 
@@ -105,10 +107,16 @@ export function channelConfigured(grid: PreferenceGrid, channel: SettingsChannel
 
 /** Whether a row is locked on: a category no preference can switch off. */
 export function categoryLocked(grid: PreferenceGrid, category: SettingsCategory): boolean {
-  return SETTINGS_CHANNELS.some((channel) => cellOf(grid, category, channel)?.suppressible === false);
+  return SETTINGS_CHANNELS.some(
+    (channel) => cellOf(grid, category, channel)?.suppressible === false,
+  );
 }
 
-async function call<T>(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: "GET" | "PUT" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(path, {
     method,
     headers:
@@ -185,7 +193,11 @@ export type CodeSend =
       readonly state: "not_available";
       readonly reason: "sms_not_configured" | "voice_not_configured" | "unavailable";
     }
-  | { readonly state: "send_failed"; readonly channel?: PhoneCodeChannel; readonly errorCode: string | null };
+  | {
+      readonly state: "send_failed";
+      readonly channel?: PhoneCodeChannel;
+      readonly errorCode: string | null;
+    };
 
 export function getOwnPhone(): Promise<OwnPhone> {
   return call("GET", PHONE);
@@ -200,9 +212,11 @@ export function setOwnPhone(
 }
 
 /** Asks for a new confirmation code for the number on record, by a text or by a call. */
-export function sendPhoneCode(
-  channel: PhoneCodeChannel = "sms",
-): Promise<{ readonly state: "sent"; readonly channel: PhoneCodeChannel; readonly expiresAt: string }> {
+export function sendPhoneCode(channel: PhoneCodeChannel = "sms"): Promise<{
+  readonly state: "sent";
+  readonly channel: PhoneCodeChannel;
+  readonly expiresAt: string;
+}> {
   return call("POST", `${PHONE}/code`, { channel });
 }
 
@@ -214,7 +228,10 @@ export function confirmPhone(code: string): Promise<OwnPhone> {
 const LANGUAGE = "/api/v1/account/language";
 
 /** The language the caller's emails and texts are written in, or null for the workspace's. */
-export function getOwnLanguage(): Promise<{ readonly locale: string | null; readonly languages: readonly string[] }> {
+export function getOwnLanguage(): Promise<{
+  readonly locale: string | null;
+  readonly languages: readonly string[];
+}> {
   return call("GET", LANGUAGE);
 }
 

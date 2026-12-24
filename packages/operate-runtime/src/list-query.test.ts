@@ -139,7 +139,9 @@ describe("parseListQuery", () => {
 
   it("parses an in filter from a comma-separated value", () => {
     const q = parseListQuery({ "status[in]": "active, archived ,draft" }, config).query;
-    expect(q.filters).toEqual([{ field: "status", op: "in", value: ["active", "archived", "draft"] }]);
+    expect(q.filters).toEqual([
+      { field: "status", op: "in", value: ["active", "archived", "draft"] },
+    ]);
   });
 
   it("parses a contains filter (typeahead search)", () => {
@@ -298,11 +300,17 @@ describe("parseListQuery — the record's own id (ADR-0599)", () => {
   };
 
   it("serves `id` and `id[in]` on an entity whose view does not declare the column", () => {
-    expect(parseListQuery({ id: "rec_1" }, config).query.filters).toEqual([{ field: "id", op: "eq", value: "rec_1" }]);
-    expect(parseListQuery({ "id[eq]": "rec_1" }, config).query.filters).toEqual([{ field: "id", op: "eq", value: "rec_1" }]);
+    expect(parseListQuery({ id: "rec_1" }, config).query.filters).toEqual([
+      { field: "id", op: "eq", value: "rec_1" },
+    ]);
+    expect(parseListQuery({ "id[eq]": "rec_1" }, config).query.filters).toEqual([
+      { field: "id", op: "eq", value: "rec_1" },
+    ]);
     const r = parseListQuery({ "id[in]": "rec_1, rec_2,,rec_3" }, config);
     expect(r.unserved).toEqual([]);
-    expect(r.query.filters).toEqual([{ field: "id", op: "in", value: ["rec_1", "rec_2", "rec_3"] }]);
+    expect(r.query.filters).toEqual([
+      { field: "id", op: "in", value: ["rec_1", "rec_2", "rec_3"] },
+    ]);
     expect(parseListQuery({ "id[in]": ["rec_1", "rec_2"] }, config).query.filters).toEqual([
       { field: "id", op: "in", value: ["rec_1", "rec_2"] },
     ]);
@@ -312,7 +320,12 @@ describe("parseListQuery — the record's own id (ADR-0599)", () => {
     for (const op of FILTER_OPS.filter((o) => !(ID_FILTER_OPS as readonly string[]).includes(o))) {
       const r = parseListQuery({ [`id[${op}]`]: "rec_1" }, config);
       expect(r.unserved, op).toEqual([
-        { surface: "filter", reason: "operator_not_served", field: "id", servedOperators: ["eq", "in"] },
+        {
+          surface: "filter",
+          reason: "operator_not_served",
+          field: "id",
+          servedOperators: ["eq", "in"],
+        },
       ]);
       expect(r.query.filters, op).toEqual([]);
     }
@@ -362,11 +375,15 @@ describe("withheldAddressing", () => {
   });
 
   it("flags a sort on a withheld field, and not one on an ordinary field", () => {
-    expect(withheldAddressing(query({ sort: [{ field: "handle", direction: "asc" }] }), WITHHELD)).toEqual({
+    expect(
+      withheldAddressing(query({ sort: [{ field: "handle", direction: "asc" }] }), WITHHELD),
+    ).toEqual({
       surface: "sort",
       field: "handle",
     });
-    expect(withheldAddressing(query({ sort: [{ field: "name", direction: "asc" }] }), WITHHELD)).toBeNull();
+    expect(
+      withheldAddressing(query({ sort: [{ field: "name", direction: "asc" }] }), WITHHELD),
+    ).toBeNull();
   });
 
   it("flags a withheld field anywhere in a multi-key sort", () => {
@@ -380,14 +397,24 @@ describe("withheldAddressing", () => {
   });
 
   it("flags a filter on a withheld field, whichever operator it carries", () => {
-    expect(withheldAddressing(query({ filters: [{ field: "mrn", op: "eq", value: "MRN-1" }] }), WITHHELD)).toEqual({
+    expect(
+      withheldAddressing(
+        query({ filters: [{ field: "mrn", op: "eq", value: "MRN-1" }] }),
+        WITHHELD,
+      ),
+    ).toEqual({
       surface: "filter",
       field: "mrn",
     });
     expect(
-      withheldAddressing(query({ filters: [{ field: "handle", op: "contains", value: "ab" }] }), WITHHELD),
+      withheldAddressing(
+        query({ filters: [{ field: "handle", op: "contains", value: "ab" }] }),
+        WITHHELD,
+      ),
     ).toEqual({ surface: "filter", field: "handle" });
-    expect(withheldAddressing(query({ filters: [{ field: "ward", op: "eq", value: "A" }] }), WITHHELD)).toBeNull();
+    expect(
+      withheldAddressing(query({ filters: [{ field: "ward", op: "eq", value: "A" }] }), WITHHELD),
+    ).toBeNull();
   });
 
   it("flags a search whose field set reaches a withheld field", () => {
@@ -396,7 +423,9 @@ describe("withheldAddressing", () => {
   });
 
   it("does not flag a search over ordinary fields, nor an absent one", () => {
-    expect(withheldAddressing(query({ search: { term: "ada", fields: ["name"] } }), WITHHELD)).toBeNull();
+    expect(
+      withheldAddressing(query({ search: { term: "ada", fields: ["name"] } }), WITHHELD),
+    ).toBeNull();
     expect(withheldAddressing(query(), WITHHELD)).toBeNull();
   });
 

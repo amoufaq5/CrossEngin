@@ -1,4 +1,8 @@
-import type { ContentCategory, NotificationChannel, NotificationDispatch } from "@crossengin/notifications";
+import type {
+  ContentCategory,
+  NotificationChannel,
+  NotificationDispatch,
+} from "@crossengin/notifications";
 import { isCategorySuppressible } from "@crossengin/notifications";
 
 import {
@@ -17,7 +21,11 @@ import {
   type ApplicantInterviewMode,
   type InterviewPlace,
 } from "./applicant-notices.js";
-import type { ContentRecipient, DispatchContentResolution, DispatchContentSource } from "./delivery-content.js";
+import type {
+  ContentRecipient,
+  DispatchContentResolution,
+  DispatchContentSource,
+} from "./delivery-content.js";
 import type { DispatchContent } from "./delivery-senders.js";
 import { RECRUITING_NOTICE_TEMPLATES, recruitingNoticeContent } from "./recruiting-notices.js";
 import { formatCalendarDay, localDayOf } from "@crossengin/tenant-lifecycle";
@@ -185,7 +193,11 @@ export interface BuiltinNoticeKind {
    * buzzes for summaries teaches its owner to switch it off. It reaches only browsers the person
    * turned notifications on in, and it never says what the notice is (`web-push-notice.ts`).
    */
-  readonly copies: { readonly email: boolean; readonly sms: boolean; readonly push_mobile: boolean };
+  readonly copies: {
+    readonly email: boolean;
+    readonly sms: boolean;
+    readonly push_mobile: boolean;
+  };
   /** The notice in a language, from its correlation id; null when the id does not parse. */
   readonly read: (
     correlationId: string | null,
@@ -221,24 +233,28 @@ function designKind(decision: "approved" | "rejected"): BuiltinNoticeKind {
         return decision === "approved"
           ? {
               title: "تمت الموافقة على تصميم قدّمته",
-              detail: "وافق المراجع على تصميم نظام قدّمته. افتح الإشعارات في وحدة التحكم لمعرفة التفاصيل وتفعيله.",
+              detail:
+                "وافق المراجع على تصميم نظام قدّمته. افتح الإشعارات في وحدة التحكم لمعرفة التفاصيل وتفعيله.",
               href: "/notifications",
             }
           : {
               title: "رُفض تصميم قدّمته",
-              detail: "رفض المراجع تصميم نظام قدّمته. افتح الإشعارات في وحدة التحكم لقراءة ملاحظاته.",
+              detail:
+                "رفض المراجع تصميم نظام قدّمته. افتح الإشعارات في وحدة التحكم لقراءة ملاحظاته.",
               href: "/notifications",
             };
       }
       return decision === "approved"
         ? {
             title: "A design you submitted was approved",
-            detail: "A reviewer approved a system design you submitted. Open your notifications in the console to see it and activate it.",
+            detail:
+              "A reviewer approved a system design you submitted. Open your notifications in the console to see it and activate it.",
             href: "/notifications",
           }
         : {
             title: "A design you submitted was rejected",
-            detail: "A reviewer rejected a system design you submitted. Open your notifications in the console to read their notes.",
+            detail:
+              "A reviewer rejected a system design you submitted. Open your notifications in the console to read their notes.",
             href: "/notifications",
           };
     },
@@ -254,7 +270,11 @@ const CHAT_MENTION_KIND: BuiltinNoticeKind = {
     if (en === null || language === "en") return en;
     const kind = parts(correlationId)[0];
     const where = kind === "direct" ? "رسالة مباشرة" : kind === "record" ? "نقاش على سجل" : "قناة";
-    return { title: `ورد ذكرك في ${where}`, detail: "افتح المحادثة لقراءة الرسالة.", href: en.href };
+    return {
+      title: `ورد ذكرك في ${where}`,
+      detail: "افتح المحادثة لقراءة الرسالة.",
+      href: en.href,
+    };
   },
 };
 
@@ -299,7 +319,11 @@ const SUBJECT_ACCESS_DEADLINE_KIND: BuiltinNoticeKind = {
   // remedy is a person's act in the console, not something a phone at midnight changes.
   copies: { email: true, sms: false, push_mobile: true },
   read: (correlationId, language, ctx) => {
-    const en = automationEnglish(AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline, correlationId, ctx);
+    const en = automationEnglish(
+      AUTOMATION_NOTICE_TEMPLATES.subjectAccessDeadline,
+      correlationId,
+      ctx,
+    );
     if (en === null || language === "en") return en;
     const [stage = "", requestId = "", dueOn = ""] = parts(correlationId);
     return stage === "breached"
@@ -317,8 +341,14 @@ const SUBJECT_ACCESS_DEADLINE_KIND: BuiltinNoticeKind = {
 };
 
 /** A day on the controller's calendar, written in the reader's language. */
-function extensionDeadlineDay(facts: ExtensionNoticeFacts, language: BuiltinNoticeLanguage): string {
-  return formatNoticeDay(formatCalendarDay(localDayOf(facts.deadlineAt, facts.deadlineTimeZone ?? "UTC")), language);
+function extensionDeadlineDay(
+  facts: ExtensionNoticeFacts,
+  language: BuiltinNoticeLanguage,
+): string {
+  return formatNoticeDay(
+    formatCalendarDay(localDayOf(facts.deadlineAt, facts.deadlineTimeZone ?? "UTC")),
+    language,
+  );
 }
 
 /**
@@ -458,7 +488,9 @@ const LOT_DRIFT_KIND: BuiltinNoticeKind = {
 };
 
 /** The Arabic of each industry-pack reminder (ADR-0604), keyed as `PACK_REMINDERS` is. */
-const PACK_REMINDER_ARABIC: Readonly<Record<PackReminderKey, { readonly noun: string; readonly detail: string }>> = Object.freeze({
+const PACK_REMINDER_ARABIC: Readonly<
+  Record<PackReminderKey, { readonly noun: string; readonly detail: string }>
+> = Object.freeze({
   construction_schedule: {
     noun: "مشروع أو أمر عمل",
     detail:
@@ -511,7 +543,8 @@ const BANK_FEED_KIND: BuiltinNoticeKind = {
     return event === "file_refused"
       ? {
           title: "رُفض ملف كشف حساب في مجلد SFTP",
-          detail: "تعذّر استيراد ملف كشف حساب التقطه مصدر SFTP، فلم تُكتب أي من حركاته. لن يُعاد تجربته حتى يتغير الملف. تذكر صفحة الربط المصرفي اسم الملف وسبب الرفض.",
+          detail:
+            "تعذّر استيراد ملف كشف حساب التقطه مصدر SFTP، فلم تُكتب أي من حركاته. لن يُعاد تجربته حتى يتغير الملف. تذكر صفحة الربط المصرفي اسم الملف وسبب الرفض.",
           href: en.href,
         }
       : {
@@ -608,12 +641,14 @@ const REPORT_DELIVERED_KIND: BuiltinNoticeKind = {
     return state === "too_large"
       ? {
           title: "شُغّل تقرير مجدول ونتيجته أكبر من أن تُحفظ",
-          detail: "شُغّل تقرير محفوظ تتلقاه وفق جدول، وكانت نتيجته أكبر مما يُحفظ. افتح التقرير لتشغيله بنفسك.",
+          detail:
+            "شُغّل تقرير محفوظ تتلقاه وفق جدول، وكانت نتيجته أكبر مما يُحفظ. افتح التقرير لتشغيله بنفسك.",
           href: en.href,
         }
       : {
           title: "تقرير مجدول جاهز",
-          detail: "شُغّل تقرير محفوظ تتلقاه وفق جدول. افتحه لترى النتيجة كما سمحت بها صلاحياتك عند تشغيله؛ تُحفظ النتيجة مدة محدودة.",
+          detail:
+            "شُغّل تقرير محفوظ تتلقاه وفق جدول. افتحه لترى النتيجة كما سمحت بها صلاحياتك عند تشغيله؛ تُحفظ النتيجة مدة محدودة.",
           href: en.href,
         };
   },
@@ -629,10 +664,14 @@ const REPORT_RUN_REFUSED_KIND: BuiltinNoticeKind = {
     if (en === null || language === "en") return en;
     const [, , code = ""] = parts(correlationId);
     const sentences: Readonly<Record<string, string>> = {
-      report_owner_not_active: "لم يُشغَّل تقريرك المجدول لأن حسابك غير نشط. لم يُرسَل شيء إلى أحد.",
-      report_owner_not_member: "لم يُشغَّل تقريرك المجدول لأنك لم تعد عضوًا نشطًا في هذه الشركة. لم يُرسَل شيء إلى أحد.",
-      report_entity_not_listable: "لم يُشغَّل تقريرك المجدول لأن أدوارك لم تعد تسمح لك بعرض السجلات التي يتناولها. لم يُرسَل شيء إلى أحد.",
-      report_gateway_unavailable: "لم يُشغَّل تقريرك المجدول لأن الخادم لم يتمكن من خدمة نظام هذه الشركة حينها. سيُشغَّل في موعده التالي.",
+      report_owner_not_active:
+        "لم يُشغَّل تقريرك المجدول لأن حسابك غير نشط. لم يُرسَل شيء إلى أحد.",
+      report_owner_not_member:
+        "لم يُشغَّل تقريرك المجدول لأنك لم تعد عضوًا نشطًا في هذه الشركة. لم يُرسَل شيء إلى أحد.",
+      report_entity_not_listable:
+        "لم يُشغَّل تقريرك المجدول لأن أدوارك لم تعد تسمح لك بعرض السجلات التي يتناولها. لم يُرسَل شيء إلى أحد.",
+      report_gateway_unavailable:
+        "لم يُشغَّل تقريرك المجدول لأن الخادم لم يتمكن من خدمة نظام هذه الشركة حينها. سيُشغَّل في موعده التالي.",
       report_run_failed: "لم يُشغَّل تقريرك المجدول بسبب خطأ في الخادم. سيُشغَّل في موعده التالي.",
     };
     return {
@@ -655,7 +694,10 @@ const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
   reader: MEMBER,
   copies: { email: true, sms: false, push_mobile: false },
   read: (correlationId, language) => {
-    const en = recruitingNoticeContent(RECRUITING_NOTICE_TEMPLATES.applicationReceived, correlationId);
+    const en = recruitingNoticeContent(
+      RECRUITING_NOTICE_TEMPLATES.applicationReceived,
+      correlationId,
+    );
     if (en === null) return null;
     if (language === "en") return { title: en.title, detail: en.detail, href: en.href };
     const prefix = "New application: ";
@@ -669,10 +711,11 @@ const APPLICATION_RECEIVED_KIND: BuiltinNoticeKind = {
   },
 };
 
-
 // ── An applicant's own messages (ADR-0571) ──────────────────────────────────────────────────────
 
-const APPLICANT_MODE: Readonly<Record<BuiltinNoticeLanguage, Readonly<Record<ApplicantInterviewMode, string>>>> = {
+const APPLICANT_MODE: Readonly<
+  Record<BuiltinNoticeLanguage, Readonly<Record<ApplicantInterviewMode, string>>>
+> = {
   en: {
     video: "by video call; the company will send you the link",
     phone_call: "by phone; the company will call you",
@@ -699,19 +742,28 @@ export function interviewHow(
     return language === "ar" ? `حضوريًا في: ${place.location}` : `in person at: ${place.location}`;
   }
   if (mode === "video" && place?.meetingLink != null) {
-    return language === "ar" ? `عبر مكالمة فيديو على الرابط: ${place.meetingLink}` : `by video call, at this link: ${place.meetingLink}`;
+    return language === "ar"
+      ? `عبر مكالمة فيديو على الرابط: ${place.meetingLink}`
+      : `by video call, at this link: ${place.meetingLink}`;
   }
   return APPLICANT_MODE[language][mode];
 }
 
 /** The Intl locale a time is written in: Arabic with the Western digits the console uses by default. */
-const INTL_LOCALE: Readonly<Record<BuiltinNoticeLanguage, string>> = { en: "en-GB", ar: "ar-u-nu-latn" };
+const INTL_LOCALE: Readonly<Record<BuiltinNoticeLanguage, string>> = {
+  en: "en-GB",
+  ar: "ar-u-nu-latn",
+};
 
 /**
  * An interview's time in the company's zone, with the zone named so an applicant elsewhere can
  * convert it. A zone this runtime does not know is UTC, named as such — never a guess.
  */
-export function formatInterviewTime(at: Date, language: BuiltinNoticeLanguage, timeZone: string | null): string {
+export function formatInterviewTime(
+  at: Date,
+  language: BuiltinNoticeLanguage,
+  timeZone: string | null,
+): string {
   const write = (zone: string): string =>
     `${new Intl.DateTimeFormat(INTL_LOCALE[language], { dateStyle: "full", timeStyle: "short", timeZone: zone }).format(at)} (${zone})`;
   if (timeZone !== null && timeZone.trim() !== "") {
@@ -726,9 +778,10 @@ export function formatInterviewTime(at: Date, language: BuiltinNoticeLanguage, t
 
 /** A calendar day (`YYYY-MM-DD`) written out, with no zone: a day kept until is not an instant. */
 export function formatNoticeDay(day: string, language: BuiltinNoticeLanguage): string {
-  return new Intl.DateTimeFormat(INTL_LOCALE[language], { dateStyle: "long", timeZone: "UTC" }).format(
-    new Date(`${day}T00:00:00.000Z`),
-  );
+  return new Intl.DateTimeFormat(INTL_LOCALE[language], {
+    dateStyle: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${day}T00:00:00.000Z`));
 }
 
 function companyOf(ctx: NoticeReadContext, language: BuiltinNoticeLanguage): string {
@@ -757,7 +810,10 @@ const ACKNOWLEDGEMENT_KIND: BuiltinNoticeKind = {
       };
     }
     return {
-      title: n.openingTitle === null ? "We received your application" : `We received your application: ${n.openingTitle}`,
+      title:
+        n.openingTitle === null
+          ? "We received your application"
+          : `We received your application: ${n.openingTitle}`,
       detail: `Thank you for applying for ${opening} at ${company}. Your application has reached the people who review it, and ${company} will be in touch about what happens next. You do not need to apply again.`,
       href: null,
     };
@@ -837,7 +893,10 @@ const DECISION_KIND: BuiltinNoticeKind = {
   producer: "careers_applicant",
   // An offer is the one decision after which the company is about to employ them; a link that removes
   // their details then would be an odd thing to hand them, and the hire keeps the record regardless.
-  reader: { kind: "applicant", offersWithdrawal: (correlationId) => parseDecision(correlationId)?.decision !== "offer" },
+  reader: {
+    kind: "applicant",
+    offersWithdrawal: (correlationId) => parseDecision(correlationId)?.decision !== "offer",
+  },
   copies: { email: false, sms: false, push_mobile: false },
   read: (correlationId, language, ctx) => {
     const n = parseDecision(correlationId);
@@ -845,12 +904,19 @@ const DECISION_KIND: BuiltinNoticeKind = {
     const text = decisionText(n, language, ctx);
     if (text === null || n.interviewsCancelled === 0) return text;
     // The interviews the decision cancelled, said here rather than in a cancellation each (ADR-0573).
-    return { ...text, detail: `${text.detail} ${interviewsCancelledSentence(n.interviewsCancelled, language, ctx)}` };
+    return {
+      ...text,
+      detail: `${text.detail} ${interviewsCancelledSentence(n.interviewsCancelled, language, ctx)}`,
+    };
   },
 };
 
 /** The sentence a decision adds when it cancelled the interviews still booked for the application. */
-function interviewsCancelledSentence(count: number, language: BuiltinNoticeLanguage, ctx: NoticeReadContext): string {
+function interviewsCancelledSentence(
+  count: number,
+  language: BuiltinNoticeLanguage,
+  ctx: NoticeReadContext,
+): string {
   const company = companyOf(ctx, language);
   if (language === "ar") {
     return count === 1
@@ -1017,7 +1083,8 @@ export function escapeHtml(value: string): string {
 
 /** An absolute console link, or null when no console URL is configured. */
 export function consoleLink(consoleUrl: string | null, path: string | null): string | null {
-  if (consoleUrl === null || path === null || !path.startsWith("/") || path.startsWith("//")) return null;
+  if (consoleUrl === null || path === null || !path.startsWith("/") || path.startsWith("//"))
+    return null;
   return `${consoleUrl.replace(/\/+$/, "")}${path}`;
 }
 
@@ -1029,7 +1096,11 @@ export function composeNoticeEmail(input: NoticeMessageInput): DispatchContent {
   // A notice in a category nobody may opt out of offers no way to opt out: pointing at a settings
   // page that cannot turn it off would be a remedy that does not work (ADR-0334).
   const suppressible = isCategorySuppressible(input.category);
-  const footer = suppressible ? (settings !== null ? `${frame.manage} ${settings}` : null) : frame.always;
+  const footer = suppressible
+    ? settings !== null
+      ? `${frame.manage} ${settings}`
+      : null
+    : frame.always;
   const sentBy = input.sender.fromName !== null ? frame.sentBy(input.sender.fromName) : null;
 
   const plain = [
@@ -1091,7 +1162,9 @@ export function unsubscribeHeaders(
       ],
     };
   }
-  return settingsUrl !== null ? { headers: [{ name: "List-Unsubscribe", value: `<${settingsUrl}>` }] } : {};
+  return settingsUrl !== null
+    ? { headers: [{ name: "List-Unsubscribe", value: `<${settingsUrl}>` }] }
+    : {};
 }
 
 /**
@@ -1137,16 +1210,20 @@ const APPLICANT_FRAME: Readonly<
   >
 > = {
   en: {
-    withdrawLink: (c, link) => `If you would rather ${c} did not keep your details, you can withdraw your consent here and they will be removed: ${link}`,
-    withdrawWrite: (c) => `If you would rather ${c} did not keep your details, write to ${c} and ask for them to be removed.`,
+    withdrawLink: (c, link) =>
+      `If you would rather ${c} did not keep your details, you can withdraw your consent here and they will be removed: ${link}`,
+    withdrawWrite: (c) =>
+      `If you would rather ${c} did not keep your details, write to ${c} and ask for them to be removed.`,
     replies: (c) => `You can reply to this message to reach ${c}.`,
     noReplies: (c) => `Replies to this message are not read; contact ${c} directly.`,
     why: (c) => `You are receiving this because you applied to ${c} through its careers page.`,
-    whyAccess: (c) => `You are receiving this because you asked ${c} for access to your personal data.`,
+    whyAccess: (c) =>
+      `You are receiving this because you asked ${c} for access to your personal data.`,
     theCompany: "the company",
   },
   ar: {
-    withdrawLink: (c, link) => `إن كنت تفضّل ألّا تحتفظ ${c} ببياناتك، يمكنك سحب موافقتك من هنا وستُحذف بياناتك: ${link}`,
+    withdrawLink: (c, link) =>
+      `إن كنت تفضّل ألّا تحتفظ ${c} ببياناتك، يمكنك سحب موافقتك من هنا وستُحذف بياناتك: ${link}`,
     withdrawWrite: (c) => `إن كنت تفضّل ألّا تحتفظ ${c} ببياناتك، راسل ${c} واطلب حذفها.`,
     replies: (c) => `يمكنك الرد على هذه الرسالة للتواصل مع ${c}.`,
     noReplies: (c) => `لا تُقرأ الردود على هذه الرسالة؛ تواصل مع ${c} مباشرةً.`,
@@ -1239,7 +1316,10 @@ export interface BuiltinNoticeContentOptions {
 
 export interface RequesterContentOptions {
   /** The extension's facts from the request, or null when it carries none any more. */
-  readonly extensionFacts: (tenantId: string, requestId: string) => Promise<ExtensionNoticeFacts | null>;
+  readonly extensionFacts: (
+    tenantId: string,
+    requestId: string,
+  ) => Promise<ExtensionNoticeFacts | null>;
 }
 
 export interface ApplicantContentOptions {
@@ -1255,7 +1335,10 @@ export interface ApplicantContentOptions {
    * Where one interview happens, read from its record at send time (ADR-0573). Absent, or a read that
    * fails, costs the place and never the message: the email then says the company will send it.
    */
-  readonly interviewPlace?: (tenantId: string, interviewId: string) => Promise<InterviewPlace | null>;
+  readonly interviewPlace?: (
+    tenantId: string,
+    interviewId: string,
+  ) => Promise<InterviewPlace | null>;
 }
 
 /**
@@ -1264,7 +1347,10 @@ export interface ApplicantContentOptions {
  */
 export function builtinNoticeContent(
   opts: BuiltinNoticeContentOptions,
-): (dispatch: NotificationDispatch, recipient?: ContentRecipient) => Promise<DispatchContentResolution | null> {
+): (
+  dispatch: NotificationDispatch,
+  recipient?: ContentRecipient,
+) => Promise<DispatchContentResolution | null> {
   // The sender identity is a settings read, and a dispatch is now rendered once per recipient (the
   // language and the unsubscribe link are theirs): one read per dispatch object, not per recipient.
   const senders = new WeakMap<NotificationDispatch, Promise<SenderIdentity>>();
@@ -1305,14 +1391,18 @@ export function builtinNoticeContent(
     // the inbox shows such a notice by its template name rather than guessing at it.
     if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
     const unsubscribeUrl =
-      dispatch.channel === "email" && recipient?.userId !== undefined && recipient.userId !== null && opts.unsubscribeLink !== undefined
-        ? safeLink(() =>
-            opts.unsubscribeLink?.({
-              tenantId: dispatch.tenantId,
-              userId: recipient.userId ?? "",
-              category: dispatch.category,
-              channel: dispatch.channel,
-            }) ?? null,
+      dispatch.channel === "email" &&
+      recipient?.userId !== undefined &&
+      recipient.userId !== null &&
+      opts.unsubscribeLink !== undefined
+        ? safeLink(
+            () =>
+              opts.unsubscribeLink?.({
+                tenantId: dispatch.tenantId,
+                userId: recipient.userId ?? "",
+                category: dispatch.category,
+                channel: dispatch.channel,
+              }) ?? null,
           )
         : null;
     const input: NoticeMessageInput = {
@@ -1340,7 +1430,10 @@ function safeLink(build: () => string | null): string | null {
 }
 
 /** The language a notice is written in for one recipient: theirs, then the dispatch's, then English. */
-export function recipientLanguage(recipient: ContentRecipient | undefined, dispatchLocale: string): BuiltinNoticeLanguage {
+export function recipientLanguage(
+  recipient: ContentRecipient | undefined,
+  dispatchLocale: string,
+): BuiltinNoticeLanguage {
   return noticeLanguageOf(recipient?.locale) ?? noticeLanguageOf(dispatchLocale) ?? "en";
 }
 
@@ -1365,10 +1458,14 @@ async function applicantContent(
   // A zone that cannot be read costs the zone, never the message: the time is then written in UTC.
   const timeZone = await opts.timeZone(dispatch.tenantId).catch((): string | null => null);
   const interviewId =
-    dispatch.templateId === APPLICANT_NOTICE_TEMPLATES.interview ? (parseInterview(dispatch.correlationId)?.interviewId ?? null) : null;
+    dispatch.templateId === APPLICANT_NOTICE_TEMPLATES.interview
+      ? (parseInterview(dispatch.correlationId)?.interviewId ?? null)
+      : null;
   const interviewPlace =
     interviewId !== null && opts.interviewPlace !== undefined
-      ? await opts.interviewPlace(dispatch.tenantId, interviewId).catch((): InterviewPlace | null => null)
+      ? await opts
+          .interviewPlace(dispatch.tenantId, interviewId)
+          .catch((): InterviewPlace | null => null)
       : null;
   const text = kind.read(dispatch.correlationId, language, {
     jobName: () => null,
@@ -1380,10 +1477,15 @@ async function applicantContent(
   let withdrawal: { readonly link: string | null } | null = null;
   if (reader.offersWithdrawal(dispatch.correlationId)) {
     // No link costs the link, never the message: the body then says to write to the company.
-    const link = await opts.withdrawalLink(dispatch.tenantId, audience.candidateId).catch((): string | null => null);
+    const link = await opts
+      .withdrawalLink(dispatch.tenantId, audience.candidateId)
+      .catch((): string | null => null);
     withdrawal = { link };
   }
-  return { kind: "rendered", content: composeApplicantEmail({ text, language, sender, withdrawal }) };
+  return {
+    kind: "rendered",
+    content: composeApplicantEmail({ text, language, sender, withdrawal }),
+  };
 }
 
 /**
@@ -1402,9 +1504,9 @@ async function requesterContent(
   if (dispatch.channel !== "email" || audience === null || opts === undefined) {
     return { kind: "not_rendered", reason: "channel_not_rendered_here" };
   }
-  const extension = await opts.extensionFacts(dispatch.tenantId, audience.requestId).catch(
-    (): ExtensionNoticeFacts | null => null,
-  );
+  const extension = await opts
+    .extensionFacts(dispatch.tenantId, audience.requestId)
+    .catch((): ExtensionNoticeFacts | null => null);
   const text = kind.read(dispatch.correlationId, language, {
     jobName: () => null,
     companyName: sender.fromName,
@@ -1414,7 +1516,13 @@ async function requesterContent(
   if (text === null) return { kind: "not_rendered", reason: "template_unreadable" };
   return {
     kind: "rendered",
-    content: composeApplicantEmail({ text, language, sender, withdrawal: null, footer: "access_request" }),
+    content: composeApplicantEmail({
+      text,
+      language,
+      sender,
+      withdrawal: null,
+      footer: "access_request",
+    }),
   };
 }
 
@@ -1430,10 +1538,16 @@ function pushContent(
   dispatch: NotificationDispatch,
   jobName: (jobId: string) => string | null,
 ): DispatchContentResolution {
-  if (!isBuiltinNoticeTemplate(dispatch.templateId)) return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  if (!isBuiltinNoticeTemplate(dispatch.templateId))
+    return { kind: "not_rendered", reason: "channel_not_rendered_here" };
   const kind = BUILTIN_NOTICE_KINDS[dispatch.templateId];
-  if (kind.reader.kind !== "member") return { kind: "not_rendered", reason: "channel_not_rendered_here" };
-  const text = kind.read(dispatch.correlationId, "en", { jobName, companyName: null, timeZone: null });
+  if (kind.reader.kind !== "member")
+    return { kind: "not_rendered", reason: "channel_not_rendered_here" };
+  const text = kind.read(dispatch.correlationId, "en", {
+    jobName,
+    companyName: null,
+    timeZone: null,
+  });
   const notice = WEB_PUSH_NOTICE[noticeLanguageOf(dispatch.locale) ?? "en"];
   return {
     kind: "rendered",
@@ -1448,10 +1562,14 @@ function pushContent(
 
 /** The built-in notices first, then whatever source rendered everything else before. */
 export function builtinFirst(
-  builtin: (dispatch: NotificationDispatch, recipient?: ContentRecipient) => Promise<DispatchContentResolution | null>,
+  builtin: (
+    dispatch: NotificationDispatch,
+    recipient?: ContentRecipient,
+  ) => Promise<DispatchContentResolution | null>,
   fallback: DispatchContentSource,
 ): DispatchContentSource {
-  return async (dispatch, recipient) => (await builtin(dispatch, recipient)) ?? fallback(dispatch, recipient);
+  return async (dispatch, recipient) =>
+    (await builtin(dispatch, recipient)) ?? fallback(dispatch, recipient);
 }
 
 /**

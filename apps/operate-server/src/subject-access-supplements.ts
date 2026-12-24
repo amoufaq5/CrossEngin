@@ -1,4 +1,10 @@
-import { isoInstant, readRowsWithUnreadable, requireIsoInstant, textIdentity, type PgConnection } from "@crossengin/kernel-pg";
+import {
+  isoInstant,
+  readRowsWithUnreadable,
+  requireIsoInstant,
+  textIdentity,
+  type PgConnection,
+} from "@crossengin/kernel-pg";
 import {
   RECRUITING_ENTITY,
   type SubjectAccessSection,
@@ -8,7 +14,11 @@ import {
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 import { APPLICANT_NOTICE_TEMPLATES, applicantAudienceOf } from "./applicant-notices.js";
-import { BUILTIN_NOTICE_KINDS, isBuiltinNoticeTemplate, noticeLanguageOf } from "./builtin-notice-content.js";
+import {
+  BUILTIN_NOTICE_KINDS,
+  isBuiltinNoticeTemplate,
+  noticeLanguageOf,
+} from "./builtin-notice-content.js";
 
 /*
  * What a subject-access export holds about a person beside their entity records (ADR-0573, on
@@ -42,7 +52,9 @@ const ID_CHUNK = 200;
 const APPLICANT_TEMPLATES: readonly string[] = Object.values(APPLICANT_NOTICE_TEMPLATES);
 
 /** The ids of every record in a `subject` or `owned` section, by entity. */
-export function ownRecordIds(sections: readonly SubjectAccessSection[]): ReadonlyMap<string, readonly string[]> {
+export function ownRecordIds(
+  sections: readonly SubjectAccessSection[],
+): ReadonlyMap<string, readonly string[]> {
   const out = new Map<string, string[]>();
   for (const section of sections) {
     if (section.relation === "references") continue;
@@ -182,7 +194,11 @@ function rowToAttempt(row: DeliveryAttemptRow): DeliveryAttempt {
 }
 
 function rowToChannel(row: DiscussionChannelRow): DiscussionChannel {
-  return { id: need(row, "id"), recordEntity: need(row, "record_entity"), recordId: need(row, "record_id") };
+  return {
+    id: need(row, "id"),
+    recordEntity: need(row, "record_entity"),
+    recordId: need(row, "record_id"),
+  };
 }
 
 function rowToMessage(row: DiscussionMessageRow): DiscussionMessage {
@@ -206,10 +222,25 @@ export interface SupplementRead<T> {
 
 /** The reads the supplements need, each under the tenant's own context (every table here is RLS-isolated). */
 export interface SubjectAccessSupplementReads {
-  applicantDispatches(tenantId: string, candidateIds: readonly string[], limit: number): Promise<SupplementRead<ApplicantDispatch>>;
-  deliveryAttempts(tenantId: string, dispatchUuids: readonly string[]): Promise<SupplementRead<DeliveryAttempt>>;
-  discussionChannels(tenantId: string, entity: string, recordIds: readonly string[]): Promise<SupplementRead<DiscussionChannel>>;
-  discussionMessages(tenantId: string, channelIds: readonly string[], limit: number): Promise<SupplementRead<DiscussionMessage>>;
+  applicantDispatches(
+    tenantId: string,
+    candidateIds: readonly string[],
+    limit: number,
+  ): Promise<SupplementRead<ApplicantDispatch>>;
+  deliveryAttempts(
+    tenantId: string,
+    dispatchUuids: readonly string[],
+  ): Promise<SupplementRead<DeliveryAttempt>>;
+  discussionChannels(
+    tenantId: string,
+    entity: string,
+    recordIds: readonly string[],
+  ): Promise<SupplementRead<DiscussionChannel>>;
+  discussionMessages(
+    tenantId: string,
+    channelIds: readonly string[],
+    limit: number,
+  ): Promise<SupplementRead<DiscussionMessage>>;
 }
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
@@ -225,7 +256,8 @@ export class PostgresSubjectAccessSupplementReads implements SubjectAccessSupple
     options: { readonly schema?: string } = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.dispatches = `"${schema}"."notification_dispatches"`;
     this.deliveries = `"${schema}"."notification_deliveries"`;
     this.channels = `"${schema}"."chat_channels"`;
@@ -249,12 +281,17 @@ export class PostgresSubjectAccessSupplementReads implements SubjectAccessSupple
           LIMIT $4`,
         [tenantId, APPLICANT_TEMPLATES, candidateIds, limit],
       );
-      const read = readRowsWithUnreadable(res.rows, rowToDispatch, (r) => textIdentity(r, "dispatch_id"));
+      const read = readRowsWithUnreadable(res.rows, rowToDispatch, (r) =>
+        textIdentity(r, "dispatch_id"),
+      );
       return { rows: read.records, unreadable: read.unreadable.length };
     });
   }
 
-  async deliveryAttempts(tenantId: string, dispatchUuids: readonly string[]): Promise<SupplementRead<DeliveryAttempt>> {
+  async deliveryAttempts(
+    tenantId: string,
+    dispatchUuids: readonly string[],
+  ): Promise<SupplementRead<DeliveryAttempt>> {
     if (dispatchUuids.length === 0) return { rows: [], unreadable: 0 };
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const rows: DeliveryAttempt[] = [];
@@ -267,7 +304,9 @@ export class PostgresSubjectAccessSupplementReads implements SubjectAccessSupple
             ORDER BY d.dispatch_id, d.attempt_number`,
           [tenantId, chunk],
         );
-        const read = readRowsWithUnreadable(res.rows, rowToAttempt, (r) => textIdentity(r, "dispatch_id"));
+        const read = readRowsWithUnreadable(res.rows, rowToAttempt, (r) =>
+          textIdentity(r, "dispatch_id"),
+        );
         rows.push(...read.records);
         unreadable += read.unreadable.length;
       }
@@ -354,11 +393,15 @@ async function applicantMessages(
   }
   const truncated = dispatches.length > cap;
   const shown = dispatches.slice(0, cap);
-  const attempts = await reads.deliveryAttempts(tenantId, shown.map((d) => d.id));
+  const attempts = await reads.deliveryAttempts(
+    tenantId,
+    shown.map((d) => d.id),
+  );
   const lastAttempt = new Map<string, DeliveryAttempt>();
   for (const a of attempts.rows) {
     const prior = lastAttempt.get(a.dispatchId);
-    if (prior === undefined || a.attemptNumber > prior.attemptNumber) lastAttempt.set(a.dispatchId, a);
+    if (prior === undefined || a.attemptNumber > prior.attemptNumber)
+      lastAttempt.set(a.dispatchId, a);
   }
   // A name or zone that cannot be read costs that word, never the export: "the company", UTC.
   const companyName = await render.companyName(tenantId).catch((): string | null => null);
@@ -367,7 +410,11 @@ async function applicantMessages(
   const items = shown.map((d) => {
     const language = noticeLanguageOf(d.locale) ?? "en";
     const text = isBuiltinNoticeTemplate(d.templateId)
-      ? BUILTIN_NOTICE_KINDS[d.templateId].read(d.correlationId, language, { jobName: () => null, companyName, timeZone })
+      ? BUILTIN_NOTICE_KINDS[d.templateId].read(d.correlationId, language, {
+          jobName: () => null,
+          companyName,
+          timeZone,
+        })
       : null;
     if (text === null) unrendered += 1;
     const attempt = lastAttempt.get(d.id);
@@ -381,7 +428,12 @@ async function applicantMessages(
       delivery:
         attempt === undefined
           ? null
-          : { outcome: attempt.outcome, errorCode: attempt.errorCode, sentAt: attempt.sentAt, attempts: attempt.attemptNumber },
+          : {
+              outcome: attempt.outcome,
+              errorCode: attempt.errorCode,
+              sentAt: attempt.sentAt,
+              attempts: attempt.attemptNumber,
+            },
       subject: text?.title ?? null,
       body: text?.detail ?? null,
     };
@@ -460,7 +512,12 @@ export function buildSubjectAccessSupplements(deps: {
   return async ({ tenantId, sections }) => {
     const own = ownRecordIds(sections);
     const out: SubjectAccessSupplement[] = [];
-    const messages = await applicantMessages(deps.reads, deps.render, tenantId, own.get(RECRUITING_ENTITY.candidate) ?? []);
+    const messages = await applicantMessages(
+      deps.reads,
+      deps.render,
+      tenantId,
+      own.get(RECRUITING_ENTITY.candidate) ?? [],
+    );
     if (messages !== null) out.push(messages);
     if (deps.chat) {
       const discussions = await recordDiscussions(deps.reads, tenantId, own);

@@ -1,4 +1,9 @@
-import { createPublicKey, generateKeyPairSync, sign as cryptoSign, type KeyObject } from "node:crypto";
+import {
+  createPublicKey,
+  generateKeyPairSync,
+  sign as cryptoSign,
+  type KeyObject,
+} from "node:crypto";
 
 import {
   bitString,
@@ -90,19 +95,34 @@ export class ZatcaCsrRefused extends Error {
 
 /** DTG §3.3.3: the checks ZATCA states for the CSR inputs, applied before anything is signed. */
 export function validateZatcaCsrInput(input: ZatcaCsrInput): void {
-  if (!/^3\d{13}3$/.test(input.vatNumber)) throw new ZatcaCsrRefused("vatNumber", "must be 15 digits, starting and ending with 3");
+  if (!/^3\d{13}3$/.test(input.vatNumber))
+    throw new ZatcaCsrRefused("vatNumber", "must be 15 digits, starting and ending with 3");
   if (!/^[01]{4}$/.test(input.invoiceTypes) || input.invoiceTypes === "0000") {
-    throw new ZatcaCsrRefused("invoiceTypes", "must be four binary digits, not all zero (e.g. 1100)");
+    throw new ZatcaCsrRefused(
+      "invoiceTypes",
+      "must be four binary digits, not all zero (e.g. 1100)",
+    );
   }
   if (!/^1-[^|]+\|2-[^|]+\|3-[^|]+$/.test(input.serialNumber)) {
     throw new ZatcaCsrRefused("serialNumber", "must read 1-<provider>|2-<model>|3-<serial>");
   }
   if (input.vatNumber[10] === "1" && !/^\d{10}$/.test(input.organizationUnit)) {
-    throw new ZatcaCsrRefused("organizationUnit", "a VAT group member's unit name must be its 10-digit TIN");
+    throw new ZatcaCsrRefused(
+      "organizationUnit",
+      "a VAT group member's unit name must be its 10-digit TIN",
+    );
   }
-  if (!/^[A-Z]{2}$/.test(input.country)) throw new ZatcaCsrRefused("country", "must be an ISO 3166 alpha-2 code");
-  for (const f of ["commonName", "organizationUnit", "organizationName", "location", "industry"] as const) {
-    if (input[f].trim().length === 0) throw new ZatcaCsrRefused(f, "is required (DTG: all CSR fields are mandatory)");
+  if (!/^[A-Z]{2}$/.test(input.country))
+    throw new ZatcaCsrRefused("country", "must be an ISO 3166 alpha-2 code");
+  for (const f of [
+    "commonName",
+    "organizationUnit",
+    "organizationName",
+    "location",
+    "industry",
+  ] as const) {
+    if (input[f].trim().length === 0)
+      throw new ZatcaCsrRefused(f, "is required (DTG: all CSR fields are mandatory)");
   }
 }
 
@@ -111,7 +131,10 @@ function rdn(type: string, value: Der): Der {
 }
 
 /** A fresh secp256k1 key pair, PEM. The private half never leaves the caller except sealed. */
-export function generateZatcaKeyPair(): { readonly privateKeyPem: string; readonly publicKeyPem: string } {
+export function generateZatcaKeyPair(): {
+  readonly privateKeyPem: string;
+  readonly publicKeyPem: string;
+} {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "secp256k1" });
   return {
     privateKeyPem: privateKey.export({ type: "sec1", format: "pem" }).toString(),
@@ -137,14 +160,21 @@ export function buildZatcaCsr(input: ZatcaCsrInput, privateKey: KeyObject): stri
     rdn(OID.businessCategory, utf8String(input.industry)),
   );
   const extensions = sequence(
-    sequence(oid(OID.certificateTemplateName), octetString(printableString(ZATCA_CERTIFICATE_TEMPLATES[input.environment]))),
+    sequence(
+      oid(OID.certificateTemplateName),
+      octetString(printableString(ZATCA_CERTIFICATE_TEMPLATES[input.environment])),
+    ),
     // GeneralNames ::= SEQUENCE OF GeneralName; directoryName [4] is explicit because Name is a CHOICE.
     sequence(oid(OID.subjectAltName), octetString(sequence(contextConstructed(4, dirName)))),
   );
   const attributes = contextConstructed(0, sequence(oid(OID.extensionRequest), set(extensions)));
   const info = sequence(integer(0), subject, spki, attributes);
   const signature = cryptoSign("sha256", info, privateKey);
-  const csr = sequence(info, sequence(oid(OID.ecdsaWithSha256)), bitString(new Uint8Array(signature)));
+  const csr = sequence(
+    info,
+    sequence(oid(OID.ecdsaWithSha256)),
+    bitString(new Uint8Array(signature)),
+  );
   const b64 = Buffer.from(csr).toString("base64");
   const lines = b64.match(/.{1,64}/g) ?? [];
   return `-----BEGIN CERTIFICATE REQUEST-----\n${lines.join("\n")}\n-----END CERTIFICATE REQUEST-----\n`;

@@ -17,10 +17,7 @@ interface Captured {
   params: readonly unknown[] | undefined;
 }
 
-function conn(
-  rows: readonly Record<string, unknown>[],
-  capture?: Captured[],
-): PgConnection {
+function conn(rows: readonly Record<string, unknown>[], capture?: Captured[]): PgConnection {
   const c: PgConnection = {
     query: vi.fn(async (sql: string, params?: readonly unknown[]) => {
       if (capture !== undefined) capture.push({ sql, params });
@@ -46,11 +43,7 @@ const d: ScopedWriteDiagnosis = {
 
 describe("SCOPED_WRITE_REFUSALS", () => {
   it("is the three things a zero-row scoped write can mean, and nothing else", () => {
-    expect([...SCOPED_WRITE_REFUSALS]).toEqual([
-      "row_absent",
-      "wrong_scope",
-      "guard_refused",
-    ]);
+    expect([...SCOPED_WRITE_REFUSALS]).toEqual(["row_absent", "wrong_scope", "guard_refused"]);
   });
 });
 
@@ -119,9 +112,7 @@ describe("classifyScopedWriteRefusal", () => {
     const capture: Captured[] = [];
     await classifyScopedWriteRefusal(conn([], capture), 0, { ...d, tenantId: TENANT });
     expect(capture).toHaveLength(1);
-    expect(capture[0]?.sql).toBe(
-      "SELECT tenant_id FROM meta.feature_flags WHERE flag_id = $1",
-    );
+    expect(capture[0]?.sql).toBe("SELECT tenant_id FROM meta.feature_flags WHERE flag_id = $1");
     expect(capture[0]?.params).toEqual(["ff_checkout1"]);
   });
 
@@ -149,9 +140,7 @@ describe("classifyScopedWriteRefusal", () => {
 describe("assertScopedWriteLanded", () => {
   it("returns without issuing anything when the write landed", async () => {
     const capture: Captured[] = [];
-    await expect(
-      assertScopedWriteLanded(conn([], capture), 1, d),
-    ).resolves.toBeUndefined();
+    await expect(assertScopedWriteLanded(conn([], capture), 1, d)).resolves.toBeUndefined();
     expect(capture).toEqual([]);
   });
 
@@ -172,9 +161,9 @@ describe("assertScopedWriteLanded", () => {
 
   it("puts the reason in the message, so a log line names it without a catcher", async () => {
     await expect(assertScopedWriteLanded(conn([]), 0, d)).rejects.toThrow(/row_absent/);
-    await expect(
-      assertScopedWriteLanded(conn([{ tenant_id: null }]), 0, d),
-    ).rejects.toThrow(/guard_refused/);
+    await expect(assertScopedWriteLanded(conn([{ tenant_id: null }]), 0, d)).rejects.toThrow(
+      /guard_refused/,
+    );
   });
 
   it("reaches every declared reason", async () => {

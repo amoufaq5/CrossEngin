@@ -1,4 +1,9 @@
-import { sign as cryptoSign, verify as cryptoVerify, type KeyObject, type X509Certificate } from "node:crypto";
+import {
+  sign as cryptoSign,
+  verify as cryptoVerify,
+  type KeyObject,
+  type X509Certificate,
+} from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 import { canonicalize, el } from "@crossengin/xml";
@@ -77,7 +82,11 @@ export const SAML_LOGOUT_REFUSALS = [
 export type SamlLogoutRefusal = (typeof SAML_LOGOUT_REFUSALS)[number];
 
 type Refused = { readonly ok: false; readonly refusal: SamlLogoutRefusal; readonly detail: string };
-const no = (refusal: SamlLogoutRefusal, detail: string): Refused => ({ ok: false, refusal, detail });
+const no = (refusal: SamlLogoutRefusal, detail: string): Refused => ({
+  ok: false,
+  refusal,
+  detail,
+});
 
 // ---- writing ---------------------------------------------------------------------------------------
 
@@ -109,7 +118,11 @@ export function buildSamlLogoutRequestXml(input: SamlLogoutRequestInput): string
       NotOnOrAfter: until.toISOString(),
     },
     el("saml:Issuer", null, input.issuer),
-    el("saml:NameID", input.nameIdFormat === null ? null : { Format: input.nameIdFormat }, input.nameId),
+    el(
+      "saml:NameID",
+      input.nameIdFormat === null ? null : { Format: input.nameIdFormat },
+      input.nameId,
+    ),
     input.sessionIndex === null ? null : el("samlp:SessionIndex", null, input.sessionIndex),
   );
   return canonicalize(tree, "inclusive");
@@ -155,15 +168,24 @@ export function buildSignedRedirectUrl(input: {
   readonly signingKey: KeyObject;
   readonly sigAlg?: typeof SAML_SIGALG_RSA_SHA256 | typeof SAML_SIGALG_RSA_SHA512;
 }): string {
-  if (input.relayState !== null && Buffer.byteLength(input.relayState, "utf8") > SAML_RELAY_STATE_MAX_BYTES) {
+  if (
+    input.relayState !== null &&
+    Buffer.byteLength(input.relayState, "utf8") > SAML_RELAY_STATE_MAX_BYTES
+  ) {
     throw new Error(`RelayState must not exceed ${SAML_RELAY_STATE_MAX_BYTES.toString()} bytes`);
   }
   const sigAlg = input.sigAlg ?? SAML_SIGALG_RSA_SHA256;
-  const parts = [`${input.parameter}=${encodeURIComponent(deflateRawSync(Buffer.from(input.xml, "utf8")).toString("base64"))}`];
+  const parts = [
+    `${input.parameter}=${encodeURIComponent(deflateRawSync(Buffer.from(input.xml, "utf8")).toString("base64"))}`,
+  ];
   if (input.relayState !== null) parts.push(`RelayState=${encodeURIComponent(input.relayState)}`);
   parts.push(`SigAlg=${encodeURIComponent(sigAlg)}`);
   const signed = parts.join("&");
-  const signature = cryptoSign(SIGALG_HASH[sigAlg] ?? "sha256", Buffer.from(signed, "utf8"), input.signingKey).toString("base64");
+  const signature = cryptoSign(
+    SIGALG_HASH[sigAlg] ?? "sha256",
+    Buffer.from(signed, "utf8"),
+    input.signingKey,
+  ).toString("base64");
   const query = `${signed}&Signature=${encodeURIComponent(signature)}`;
   return input.endpoint.includes("?") ? `${input.endpoint}&${query}` : `${input.endpoint}?${query}`;
 }
@@ -195,22 +217,30 @@ function formDecode(raw: string): string | null {
  * signature. A repeated binding parameter is refused: which copy was signed and which is read would
  * otherwise be two different answers.
  */
-export function readRedirectQuery(rawQuery: string): { readonly ok: true; readonly message: SamlRedirectMessage } | Refused {
-  if (rawQuery.length > 32 * 1024) return no("query_malformed", "the query string is too long to be a logout message");
+export function readRedirectQuery(
+  rawQuery: string,
+): { readonly ok: true; readonly message: SamlRedirectMessage } | Refused {
+  if (rawQuery.length > 32 * 1024)
+    return no("query_malformed", "the query string is too long to be a logout message");
   const raw = new Map<string, string>();
   for (const piece of rawQuery.split("&")) {
     if (piece === "") continue;
     const eq = piece.indexOf("=");
     const key = formDecode(eq < 0 ? piece : piece.slice(0, eq));
-    if (key === null) return no("query_malformed", "a query parameter name is not URL-encoded correctly");
-    if (!["SAMLRequest", "SAMLResponse", "RelayState", "SigAlg", "Signature"].includes(key)) continue;
+    if (key === null)
+      return no("query_malformed", "a query parameter name is not URL-encoded correctly");
+    if (!["SAMLRequest", "SAMLResponse", "RelayState", "SigAlg", "Signature"].includes(key))
+      continue;
     if (raw.has(key)) return no("query_malformed", `${key} appears more than once`);
     raw.set(key, eq < 0 ? "" : piece.slice(eq + 1));
   }
   const request = raw.get("SAMLRequest");
   const response = raw.get("SAMLResponse");
   if ((request === undefined) === (response === undefined)) {
-    return no("query_malformed", "a logout message carries exactly one of SAMLRequest and SAMLResponse");
+    return no(
+      "query_malformed",
+      "a logout message carries exactly one of SAMLRequest and SAMLResponse",
+    );
   }
   const parameter = request !== undefined ? "SAMLRequest" : "SAMLResponse";
   const encodedMessage = (request ?? response) as string;
@@ -222,11 +252,17 @@ export function readRedirectQuery(rawQuery: string): { readonly ok: true; readon
     const inflated = inflateRawSync(deflated, { maxOutputLength: SAML_LOGOUT_MAX_INFLATED_BYTES });
     xml = new TextDecoder("utf-8", { fatal: true }).decode(inflated);
   } catch {
-    return no("query_malformed", `${parameter} does not inflate to UTF-8 XML within ${(SAML_LOGOUT_MAX_INFLATED_BYTES / 1024).toString()} KiB`);
+    return no(
+      "query_malformed",
+      `${parameter} does not inflate to UTF-8 XML within ${(SAML_LOGOUT_MAX_INFLATED_BYTES / 1024).toString()} KiB`,
+    );
   }
   const encodedRelay = raw.get("RelayState");
   const relayState = encodedRelay === undefined ? null : formDecode(encodedRelay);
-  if (encodedRelay !== undefined && (relayState === null || Buffer.byteLength(relayState, "utf8") > SAML_RELAY_STATE_MAX_BYTES)) {
+  if (
+    encodedRelay !== undefined &&
+    (relayState === null || Buffer.byteLength(relayState, "utf8") > SAML_RELAY_STATE_MAX_BYTES)
+  ) {
     return no("query_malformed", "RelayState is not URL-encoded correctly or exceeds 80 bytes");
   }
   const encodedSigAlg = raw.get("SigAlg");
@@ -234,7 +270,8 @@ export function readRedirectQuery(rawQuery: string): { readonly ok: true; readon
   const sigAlg = encodedSigAlg === undefined ? null : formDecode(encodedSigAlg);
   const signatureText = encodedSignature === undefined ? null : formDecode(encodedSignature);
   const signature = signatureText === null ? null : strictBase64(signatureText);
-  if (encodedSignature !== undefined && signature === null) return no("query_malformed", "Signature is not base64");
+  if (encodedSignature !== undefined && signature === null)
+    return no("query_malformed", "Signature is not base64");
   const signed = [`${parameter}=${encodedMessage}`];
   if (encodedRelay !== undefined) signed.push(`RelayState=${encodedRelay}`);
   if (encodedSigAlg !== undefined) signed.push(`SigAlg=${encodedSigAlg}`);
@@ -250,24 +287,43 @@ export function verifyRedirectSignature(
   certificates: readonly X509Certificate[],
 ): { readonly ok: true; readonly certificateIndex: number } | Refused {
   if (message.signature === null || message.sigAlg === null) {
-    return no("signature_absent", "the logout message is not signed; an identity provider's logout messages must be");
+    return no(
+      "signature_absent",
+      "the logout message is not signed; an identity provider's logout messages must be",
+    );
   }
   const hash = SIGALG_HASH[message.sigAlg];
-  if (hash === undefined) return no("signature_algorithm_refused", `SigAlg ${message.sigAlg} is not rsa-sha256 or rsa-sha512`);
+  if (hash === undefined)
+    return no(
+      "signature_algorithm_refused",
+      `SigAlg ${message.sigAlg} is not rsa-sha256 or rsa-sha512`,
+    );
   const usable = certificates.filter((c) => samlCertificateKeyRefusal(c) === null);
-  if (usable.length === 0) return no("no_usable_certificate", "no configured certificate holds an RSA key of 2048 bits or more");
+  if (usable.length === 0)
+    return no(
+      "no_usable_certificate",
+      "no configured certificate holds an RSA key of 2048 bits or more",
+    );
   for (let i = 0; i < certificates.length; i++) {
     const cert = certificates[i];
     if (cert === undefined || !usable.includes(cert)) continue;
     let good: boolean;
     try {
-      good = cryptoVerify(hash, Buffer.from(message.signedOctets, "utf8"), cert.publicKey, message.signature);
+      good = cryptoVerify(
+        hash,
+        Buffer.from(message.signedOctets, "utf8"),
+        cert.publicKey,
+        message.signature,
+      );
     } catch {
       good = false;
     }
     if (good) return { ok: true, certificateIndex: i };
   }
-  return no("signature_invalid", "no configured certificate verifies the logout message's signature");
+  return no(
+    "signature_invalid",
+    "no configured certificate verifies the logout message's signature",
+  );
 }
 
 export interface SamlLogoutExpectations {
@@ -294,26 +350,38 @@ function readCommon(
   expected: SamlLogoutExpectations,
 ): { readonly id: string } | Refused {
   const root = doc.root;
-  if (!isElement(doc, root, SAML_NS.protocol, local)) return no("not_a_logout_message", `the message is not a samlp:${local}`);
-  if (attribute(root, "Version") !== "2.0") return no("version_unsupported", "the message is not SAML 2.0");
+  if (!isElement(doc, root, SAML_NS.protocol, local))
+    return no("not_a_logout_message", `the message is not a samlp:${local}`);
+  if (attribute(root, "Version") !== "2.0")
+    return no("version_unsupported", "the message is not SAML 2.0");
   if (doc.elements.some((n) => isElement(doc, n, SAML_NS.dsig, "Signature"))) {
-    return no("embedded_signature", "a message sent by the HTTP-Redirect binding must not carry an XML signature");
+    return no(
+      "embedded_signature",
+      "a message sent by the HTTP-Redirect binding must not carry an XML signature",
+    );
   }
   const id = attribute(root, "ID");
-  if (id === null || !ID_RE.test(id)) return no("message_malformed", "the message's ID is not an xs:ID");
+  if (id === null || !ID_RE.test(id))
+    return no("message_malformed", "the message's ID is not an xs:ID");
   const issuer = onlyChild(doc, root, SAML_NS.assertion, "Issuer");
-  const issuerText = issuer === null ? null : simpleText(issuer)?.trim() ?? null;
-  if (issuerText !== expected.idpEntityId) return no("issuer_mismatch", `the message was issued by ${issuerText ?? "(nobody)"}`);
+  const issuerText = issuer === null ? null : (simpleText(issuer)?.trim() ?? null);
+  if (issuerText !== expected.idpEntityId)
+    return no("issuer_mismatch", `the message was issued by ${issuerText ?? "(nobody)"}`);
   // The URL the browser was sent to is outside the signed octets, so the message must name it.
   if (attribute(root, "Destination") !== expected.destination) {
-    return no("destination_mismatch", `the message is addressed to ${attribute(root, "Destination") ?? "(nowhere)"}`);
+    return no(
+      "destination_mismatch",
+      `the message is addressed to ${attribute(root, "Destination") ?? "(nowhere)"}`,
+    );
   }
   const issued = instant(attribute(root, "IssueInstant"));
-  if (issued === null) return no("message_malformed", "the message's IssueInstant is not a UTC instant");
+  if (issued === null)
+    return no("message_malformed", "the message's IssueInstant is not a UTC instant");
   const nowMs = expected.now.getTime();
   const skewMs = expected.clockSkewSeconds * 1000;
   if (issued > nowMs + skewMs) return no("not_yet_valid", "the message was issued in the future");
-  if (nowMs - issued > expected.maxMessageAgeSeconds * 1000 + skewMs) return no("message_too_old", "the message was issued too long ago");
+  if (nowMs - issued > expected.maxMessageAgeSeconds * 1000 + skewMs)
+    return no("message_too_old", "the message was issued too long ago");
   return { id };
 }
 
@@ -326,7 +394,10 @@ export interface SamlLogoutRequestRead {
 }
 
 /** Reads an identity provider's `LogoutRequest` (already inflated, its binding signature verified). */
-export function readSamlLogoutRequest(xml: string, expected: SamlLogoutExpectations): SamlLogoutRequestRead | Refused {
+export function readSamlLogoutRequest(
+  xml: string,
+  expected: SamlLogoutExpectations,
+): SamlLogoutRequestRead | Refused {
   let doc: SamlDocument;
   try {
     doc = parseSamlDocument(xml);
@@ -341,21 +412,29 @@ export function readSamlLogoutRequest(xml: string, expected: SamlLogoutExpectati
     const until = attribute(root, "NotOnOrAfter");
     if (until !== null) {
       const ms = instant(until);
-      if (ms === null) return no("message_malformed", "the request's NotOnOrAfter is not a UTC instant");
-      if (expected.now.getTime() - expected.clockSkewSeconds * 1000 >= ms) return no("expired", "the logout request has expired");
+      if (ms === null)
+        return no("message_malformed", "the request's NotOnOrAfter is not a UTC instant");
+      if (expected.now.getTime() - expected.clockSkewSeconds * 1000 >= ms)
+        return no("expired", "the logout request has expired");
     }
     if (childrenNamed(doc, root, SAML_NS.assertion, "EncryptedID").length > 0) {
       return no("name_id_encrypted", "an encrypted NameID in a logout request is not accepted");
     }
     const nameIdEl = onlyChild(doc, root, SAML_NS.assertion, "NameID");
-    const nameId = nameIdEl === null ? null : simpleText(nameIdEl)?.trim() ?? null;
+    const nameId = nameIdEl === null ? null : (simpleText(nameIdEl)?.trim() ?? null);
     if (nameIdEl === null || nameId === null || nameId === "" || nameId.length > 1024) {
       return no("name_id_absent", "the logout request names no subject");
     }
     const sessionIndexes = childrenNamed(doc, root, SAML_NS.protocol, "SessionIndex")
       .map((s) => simpleText(s)?.trim() ?? "")
       .filter((s) => s !== "");
-    return { ok: true, id: common.id, nameId, nameIdFormat: attribute(nameIdEl, "Format"), sessionIndexes };
+    return {
+      ok: true,
+      id: common.id,
+      nameId,
+      nameIdFormat: attribute(nameIdEl, "Format"),
+      sessionIndexes,
+    };
   } catch (err) {
     if (err instanceof SamlXmlRefused) return no("message_malformed", err.detail);
     throw err;
@@ -388,13 +467,22 @@ export function readSamlLogoutResponse(
     const root = doc.root;
     const inResponseTo = attribute(root, "InResponseTo");
     if (inResponseTo === null || !expected.inResponseToPattern.test(inResponseTo)) {
-      return no("in_response_to_invalid", "the logout response does not answer a request this service provider writes");
+      return no(
+        "in_response_to_invalid",
+        "the logout response does not answer a request this service provider writes",
+      );
     }
     const status = onlyChild(doc, root, SAML_NS.protocol, "Status");
     const code = status === null ? null : onlyChild(doc, status, SAML_NS.protocol, "StatusCode");
     const value = code === null ? null : attribute(code, "Value");
     if (value === null) return no("message_malformed", "the logout response carries no status");
-    return { ok: true, id: common.id, inResponseTo, statusCode: value, success: value === SAML_STATUS_SUCCESS_URI };
+    return {
+      ok: true,
+      id: common.id,
+      inResponseTo,
+      statusCode: value,
+      success: value === SAML_STATUS_SUCCESS_URI,
+    };
   } catch (err) {
     if (err instanceof SamlXmlRefused) return no("message_malformed", err.detail);
     throw err;

@@ -41,11 +41,7 @@ function compliantEvidence(framework = "soc2_type2"): ControlEvidence[] {
       { schema: "meta", pgcryptoInstalled: true, total: 2, plaintext: 0, issues: [] },
       AT,
     ),
-    evidenceFromForensicChain(
-      "audit.tamper_evident_log",
-      { valid: true, brokenAt: null },
-      AT,
-    ),
+    evidenceFromForensicChain("audit.tamper_evident_log", { valid: true, brokenAt: null }, AT),
     evidenceFromDrReadiness(
       "resilience.dr_readiness",
       { ready: true, unevidencedAxes: [], unreadableEvidenceAxes: [], counts: { totalIssues: 0 } },
@@ -213,10 +209,7 @@ describe("formatCertificationReport", () => {
 describe("CertificationEngine", () => {
   it("certify + certifyAll produce distinct sealed reports", () => {
     const engine = new CertificationEngine({ ...fixtures(), tenantId: TENANT });
-    const reports = engine.certifyAll(
-      ["soc2_type2", "hipaa_security_rule"],
-      compliantEvidence(),
-    );
+    const reports = engine.certifyAll(["soc2_type2", "hipaa_security_rule"], compliantEvidence());
     expect(reports).toHaveLength(2);
     const [soc2, hipaa] = reports;
     if (soc2 === undefined || hipaa === undefined) {

@@ -13,7 +13,11 @@ const TENANT = "11111111-1111-4111-8111-111111111111";
 const PERSON = "22222222-2222-4222-8222-222222222222";
 const PRICING = { inputPerMillionTokens: 1, outputPerMillionTokens: 2 };
 
-function provider(chunks: readonly CompletionChunk[], seen: CompletionRequest[], priced = true): DesignCompletionProvider {
+function provider(
+  chunks: readonly CompletionChunk[],
+  seen: CompletionRequest[],
+  priced = true,
+): DesignCompletionProvider {
   return {
     ...(priced ? { pricing: PRICING } : {}),
     async *complete(req: CompletionRequest): AsyncIterable<CompletionChunk> {
@@ -45,7 +49,13 @@ function harness(over: Partial<AiAssistOptions> = {}, recordThrows = false) {
   return { seam, seen, events };
 }
 
-const ASK = { tenantId: TENANT, principalId: PERSON, entity: "Vendor", system: "sys", user: "cols" };
+const ASK = {
+  tenantId: TENANT,
+  principalId: PERSON,
+  entity: "Vendor",
+  system: "sys",
+  user: "cols",
+};
 
 describe("buildImportMappingAssist", () => {
   it("asks under the import_mapping feature's bounds and records the call without its content", async () => {
@@ -75,14 +85,20 @@ describe("buildImportMappingAssist", () => {
   it("refuses to serve an answer whose record could not be written", async () => {
     const { seam } = harness({}, true);
     const answer = await seam.ask(ASK);
-    expect(answer).toMatchObject({ ok: false, output: { status: 503, body: { error: "ai_action_unrecorded" } } });
+    expect(answer).toMatchObject({
+      ok: false,
+      output: { status: 503, body: { error: "ai_action_unrecorded" } },
+    });
   });
 
   it("records a refused call too, and answers it with the shared refusal mapping", async () => {
     const unpricedSeen: CompletionRequest[] = [];
     const { seam, events } = harness({ provider: provider([text("x")], unpricedSeen, false) });
     const answer = await seam.ask(ASK);
-    expect(answer).toMatchObject({ ok: false, output: { status: 503, body: { error: "provider_unpriced" } } });
+    expect(answer).toMatchObject({
+      ok: false,
+      output: { status: 503, body: { error: "provider_unpriced" } },
+    });
     expect(unpricedSeen).toHaveLength(0);
     expect(events.map((e) => e.outcome)).toEqual(["provider_unpriced"]);
   });

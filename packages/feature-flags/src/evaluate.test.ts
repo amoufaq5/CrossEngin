@@ -13,12 +13,7 @@ import {
   type FlagEvaluationContext,
 } from "./evaluate.js";
 import { EVALUATION_REASONS, FlagEvaluationSchema, type EvaluationReason } from "./evaluations.js";
-import {
-  FLAG_KINDS,
-  FLAG_STATUSES,
-  FlagDefinitionSchema,
-  type FlagDefinition,
-} from "./flags.js";
+import { FLAG_KINDS, FLAG_STATUSES, FlagDefinitionSchema, type FlagDefinition } from "./flags.js";
 import { KillSwitchSchema, type KillSwitch } from "./kill-switches.js";
 import { FLAG_EVALUATION_REASON_PRODUCERS } from "./producers.js";
 import {
@@ -197,7 +192,9 @@ describe("evaluateFlag — precedence", () => {
   });
 
   it("refuses to answer when the kill switches could not be read, rather than reading them as none", () => {
-    const d = run(flagOf(), { killSwitches: { fault: "kill_switch_unreadable", detail: "one row refused" } });
+    const d = run(flagOf(), {
+      killSwitches: { fault: "kill_switch_unreadable", detail: "one row refused" },
+    });
     expect(d).toMatchObject({
       reason: "error_returned_default",
       errorCode: "kill_switch_unreadable",
@@ -246,12 +243,19 @@ describe("evaluateFlag — precedence", () => {
       ],
     });
     const d = run(flag, { rules: [ruleOf({ servedValueJson: '"rule"' })] });
-    expect(d).toMatchObject({ reason: "all_users_match", value: "rule", matchedRuleId: "ftr_rule000001" });
+    expect(d).toMatchObject({
+      reason: "all_users_match",
+      value: "rule",
+      matchedRuleId: "ftr_rule000001",
+    });
   });
 
   it("refuses rules on a fault rather than reading them as an empty set", () => {
     const d = run(flagOf(), { rules: { fault: "targeting_unresolved", detail: "rule_missing" } });
-    expect(d).toMatchObject({ reason: "error_returned_default", errorCode: "targeting_unresolved" });
+    expect(d).toMatchObject({
+      reason: "error_returned_default",
+      errorCode: "targeting_unresolved",
+    });
   });
 
   it("refuses a rule that belongs to another flag or tenant", () => {
@@ -290,7 +294,9 @@ describe("evaluateFlag — precedence", () => {
   });
 
   it("refuses a rule serving a variant the flag does not declare", () => {
-    const d = run(flagOf(), { rules: [ruleOf({ servedValueJson: null, servedVariantKey: "ghost" })] });
+    const d = run(flagOf(), {
+      rules: [ruleOf({ servedValueJson: null, servedVariantKey: "ghost" })],
+    });
     expect(d.errorCode).toBe("variant_unknown");
   });
 
@@ -423,8 +429,18 @@ describe("producer census", () => {
     [flagOf(), rule({ kind: "all_users" })],
     [flagOf(), rule({ kind: "specific_tenants", tenantIds: [TENANT] })],
     [flagOf(), rule({ kind: "specific_principals", principalIds: [PRINCIPAL] })],
-    [flagOf(), rule({ kind: "tenant_attribute_equals", attributePath: "tier", expectedValue: "enterprise" })],
-    [flagOf(), rule({ kind: "principal_attribute_in", attributePath: "primaryRole", allowedValues: ["erp_admin"] })],
+    [
+      flagOf(),
+      rule({ kind: "tenant_attribute_equals", attributePath: "tier", expectedValue: "enterprise" }),
+    ],
+    [
+      flagOf(),
+      rule({
+        kind: "principal_attribute_in",
+        attributePath: "primaryRole",
+        allowedValues: ["erp_admin"],
+      }),
+    ],
     [
       flagOf(),
       rule({
@@ -454,7 +470,9 @@ describe("producer census", () => {
   ];
 
   const produced = new Set<EvaluationReason>(
-    scenarios.map(([flag, o]) => evaluateFlag({ key: "checkout.new_flow", flag }, context, o).reason),
+    scenarios.map(
+      ([flag, o]) => evaluateFlag({ key: "checkout.new_flow", flag }, context, o).reason,
+    ),
   );
 
   it("produces exactly the reasons the map names evaluate_flag", () => {
@@ -521,10 +539,15 @@ describe("FlagEvaluationSchema — the two reasons ADR-0489 added", () => {
     errorMessage: null,
   };
   it("rollout_bucket_match requires a variant and refuses a rule", () => {
-    expect(FlagEvaluationSchema.safeParse({ ...base, reason: "rollout_bucket_match" }).success).toBe(false);
     expect(
-      FlagEvaluationSchema.safeParse({ ...base, reason: "rollout_bucket_match", servedVariantKey: "on" })
-        .success,
+      FlagEvaluationSchema.safeParse({ ...base, reason: "rollout_bucket_match" }).success,
+    ).toBe(false);
+    expect(
+      FlagEvaluationSchema.safeParse({
+        ...base,
+        reason: "rollout_bucket_match",
+        servedVariantKey: "on",
+      }).success,
     ).toBe(true);
     expect(
       FlagEvaluationSchema.safeParse({
@@ -536,10 +559,15 @@ describe("FlagEvaluationSchema — the two reasons ADR-0489 added", () => {
     ).toBe(false);
   });
   it("all_users_match requires the rule", () => {
-    expect(FlagEvaluationSchema.safeParse({ ...base, reason: "all_users_match" }).success).toBe(false);
+    expect(FlagEvaluationSchema.safeParse({ ...base, reason: "all_users_match" }).success).toBe(
+      false,
+    );
     expect(
-      FlagEvaluationSchema.safeParse({ ...base, reason: "all_users_match", matchedRuleId: "ftr_rule000001" })
-        .success,
+      FlagEvaluationSchema.safeParse({
+        ...base,
+        reason: "all_users_match",
+        matchedRuleId: "ftr_rule000001",
+      }).success,
     ).toBe(true);
   });
 });

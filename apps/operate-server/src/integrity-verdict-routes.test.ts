@@ -72,7 +72,8 @@ class FakeVerdictSource implements IntegrityVerdictSourceLike {
     if (this.throwOnRead !== null) throw this.throwOnRead;
     let visible = this.inScope(query.scope);
     if (query.verdict !== undefined) visible = visible.filter((r) => r.verdict === query.verdict);
-    if (query.from !== undefined) visible = visible.filter((r) => r.verifiedAt >= (query.from ?? ""));
+    if (query.from !== undefined)
+      visible = visible.filter((r) => r.verifiedAt >= (query.from ?? ""));
     if (query.to !== undefined) visible = visible.filter((r) => r.verifiedAt < (query.to ?? ""));
     return { data: visible, nextCursor: null };
   }
@@ -114,7 +115,9 @@ function makeCtx(overrides: Partial<IntegrityVerdictRoutesContext> = {}): Harnes
   const source = new FakeVerdictSource();
   const ctx = {
     source,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     platformRoles: new Set([PLATFORM_ROLE]),
     tenantRoles: new Set([TENANT_ROLE]),
     clock: () => NOW,
@@ -123,7 +126,10 @@ function makeCtx(overrides: Partial<IntegrityVerdictRoutesContext> = {}): Harnes
   return { ctx, source };
 }
 
-function principal(role: string | null, tenantId: string | null = TENANT): ResolvedPrincipal | null {
+function principal(
+  role: string | null,
+  tenantId: string | null = TENANT,
+): ResolvedPrincipal | null {
   if (role === null) return null;
   return {
     principalId: OPERATOR,
@@ -240,7 +246,9 @@ describe("integrity-verdict-routes — authorisation", () => {
 
   it("resolves the platform grant from the platform role and the tenant grant from the tenant role", () => {
     const { ctx } = makeCtx();
-    expect(resolveIntegrityVerdictGrant(ctx, principal(PLATFORM_ROLE))).toEqual({ kind: "platform" });
+    expect(resolveIntegrityVerdictGrant(ctx, principal(PLATFORM_ROLE))).toEqual({
+      kind: "platform",
+    });
     expect(resolveIntegrityVerdictGrant(ctx, principal(TENANT_ROLE))).toEqual({
       kind: "tenant",
       tenantId: TENANT,
@@ -273,8 +281,12 @@ describe("integrity-verdict-routes — authorisation", () => {
 
 describe("integrity-verdict-routes — scope", () => {
   it("defaults a platform grant to every tenant and a tenant grant to its own", () => {
-    expect(resolveRequestedScope({ kind: "platform" }, undefined, undefined)).toEqual({ kind: "all" });
-    expect(resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, undefined, undefined)).toEqual({
+    expect(resolveRequestedScope({ kind: "platform" }, undefined, undefined)).toEqual({
+      kind: "all",
+    });
+    expect(
+      resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, undefined, undefined),
+    ).toEqual({
       kind: "tenant",
       tenantId: TENANT,
     });
@@ -291,10 +303,12 @@ describe("integrity-verdict-routes — scope", () => {
   });
 
   it("refuses a tenant grant asking for the platform chain or for every tenant", () => {
-    expect(resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, "platform", undefined)).toMatchObject(
-      { error: "forbidden" },
-    );
-    expect(resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, "all", undefined)).toMatchObject({
+    expect(
+      resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, "platform", undefined),
+    ).toMatchObject({ error: "forbidden" });
+    expect(
+      resolveRequestedScope({ kind: "tenant", tenantId: TENANT }, "all", undefined),
+    ).toMatchObject({
       error: "forbidden",
     });
   });
@@ -374,10 +388,12 @@ describe("integrity-verdict-routes — window and filters", () => {
   });
 
   it("rejects a range wider than the configured cap", () => {
-    expect(resolveWindow("2020-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", NOW, 366)).toMatchObject(
-      { error: "invalid_request" },
-    );
-    expect(resolveWindow("2026-09-01T00:00:00.000Z", "2026-09-20T00:00:00.000Z", NOW, 7)).toMatchObject({
+    expect(
+      resolveWindow("2020-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", NOW, 366),
+    ).toMatchObject({ error: "invalid_request" });
+    expect(
+      resolveWindow("2026-09-01T00:00:00.000Z", "2026-09-20T00:00:00.000Z", NOW, 7),
+    ).toMatchObject({
       error: "invalid_request",
     });
   });
@@ -526,7 +542,9 @@ describe("integrity-verdict-routes — a hand-edited row", () => {
   it("refuses the whole page rather than serving it without the unreadable row", async () => {
     const { ctx, source } = makeCtx();
     source.seed();
-    source.throwOnRead = new Error("stored integrity verdict aiv_00000001 disagrees with its report: verdict verified vs compromised");
+    source.throwOnRead = new Error(
+      "stored integrity verdict aiv_00000001 disagrees with its report: verdict verified vs compromised",
+    );
     const out = await call(ctx, "auditIntegrity.verdicts.list");
     expect(out.status).toBe(500);
     expect(out.body["error"]).toBe("stored_verdict_invalid");
@@ -537,7 +555,11 @@ describe("integrity-verdict-routes — a hand-edited row", () => {
     const { ctx, source } = makeCtx();
     const record = source.seed();
     source.throwOnRead = new Error("report JSONB is not parseable");
-    for (const op of ["auditIntegrity.verdicts.get", "auditIntegrity.verdicts.stats", "auditIntegrity.verdicts.latest"]) {
+    for (const op of [
+      "auditIntegrity.verdicts.get",
+      "auditIntegrity.verdicts.stats",
+      "auditIntegrity.verdicts.latest",
+    ]) {
       const out = await call(ctx, op, principal(PLATFORM_ROLE), {
         params: { verdictId: record.verdictId },
       });

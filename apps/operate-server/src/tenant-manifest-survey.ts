@@ -1,23 +1,50 @@
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
-import { approveClassTransitions, formatSegregationOfDuties, type ReportSurface } from "@crossengin/operate-runtime";
-import { planDocumentIntegrity, type DocumentUniqueIndex, type TenantServing } from "@crossengin/operate-runtime-pg";
+import {
+  approveClassTransitions,
+  formatSegregationOfDuties,
+  type ReportSurface,
+} from "@crossengin/operate-runtime";
+import {
+  planDocumentIntegrity,
+  type DocumentUniqueIndex,
+  type TenantServing,
+} from "@crossengin/operate-runtime-pg";
 
 import type { StoreKind } from "./cli.js";
-import { decidePhiStorage, surveyPhiFields, type PhiStorageDecision, type PhiStorageVerdict } from "./column-encryption.js";
+import {
+  decidePhiStorage,
+  surveyPhiFields,
+  type PhiStorageDecision,
+  type PhiStorageVerdict,
+} from "./column-encryption.js";
 import {
   formatCursorDisclosure,
   type CursorDisclosureDecision,
   type CursorDisclosureVerdict,
 } from "./cursor-encryption.js";
-import { formatListSurfaceReport, surveyListSurfaces, type ListSurfaceReport, type ListSurfaceVerdict } from "./list-surface-survey.js";
-import { formatManifestSectionSurvey, surveyManifestSections, type ManifestSectionSurvey } from "./manifest-section-survey.js";
-import { designJobReportHasFinding, formatDesignJobReport, type DesignJobReport } from "./tenant-jobs.js";
-import { formatReportSurfaceSurvey, surveyReportSurfaces, type ReportSurfaceSurvey } from "./report-surface-survey.js";
 import {
-  formatSensitiveFieldSurvey,
-  type SensitiveFieldSurvey,
-} from "./sensitive-field-policy.js";
+  formatListSurfaceReport,
+  surveyListSurfaces,
+  type ListSurfaceReport,
+  type ListSurfaceVerdict,
+} from "./list-surface-survey.js";
+import {
+  formatManifestSectionSurvey,
+  surveyManifestSections,
+  type ManifestSectionSurvey,
+} from "./manifest-section-survey.js";
+import {
+  designJobReportHasFinding,
+  formatDesignJobReport,
+  type DesignJobReport,
+} from "./tenant-jobs.js";
+import {
+  formatReportSurfaceSurvey,
+  surveyReportSurfaces,
+  type ReportSurfaceSurvey,
+} from "./report-surface-survey.js";
+import { formatSensitiveFieldSurvey, type SensitiveFieldSurvey } from "./sensitive-field-policy.js";
 import {
   formatUniqueEnforcementReport,
   surveyUniqueEnforcement,
@@ -72,18 +99,27 @@ import {
  *
  * `stranded` is not a member: that arm throws before a gateway is compiled, so no survey runs.
  */
-export const TENANT_SERVED_FROM = ["own_schema", "own_schema_retained", "fallback", "shared"] as const;
+export const TENANT_SERVED_FROM = [
+  "own_schema",
+  "own_schema_retained",
+  "fallback",
+  "shared",
+] as const;
 export type TenantServedFrom = (typeof TENANT_SERVED_FROM)[number];
 
 /** `ensureServing`'s answer as a served-from fact. Total over the non-throwing arms. */
-const SERVED_FROM_BY_SERVING: Readonly<Record<Exclude<TenantServing["kind"], "stranded">, TenantServedFrom>> = {
+const SERVED_FROM_BY_SERVING: Readonly<
+  Record<Exclude<TenantServing["kind"], "stranded">, TenantServedFrom>
+> = {
   applied: "own_schema",
   retained: "own_schema_retained",
   refused: "fallback",
 };
 
 /** `null` is a deployment with no per-tenant schema registry, which serves every tenant from one store. */
-export function servedFromOf(kind: Exclude<TenantServing["kind"], "stranded"> | null): TenantServedFrom {
+export function servedFromOf(
+  kind: Exclude<TenantServing["kind"], "stranded"> | null,
+): TenantServedFrom {
   return kind === null ? "shared" : SERVED_FROM_BY_SERVING[kind];
 }
 
@@ -181,7 +217,10 @@ export interface TenantSurveyContext {
    * declaration is the database's or that none is, and the over-enforcement finding reads the
    * members.
    */
-  readonly documentUniqueIndexes: readonly Pick<DocumentUniqueIndex, "name" | "entity" | "field" | "scope">[];
+  readonly documentUniqueIndexes: readonly Pick<
+    DocumentUniqueIndex,
+    "name" | "entity" | "field" | "scope"
+  >[];
   /**
    * What the tenant's manifest does to its jobs, judged as the job source will judge it
    * (`reportDesignJobs`, ADR-0548). Computed by the caller because the judgement reads this binary's
@@ -240,7 +279,12 @@ export interface TenantManifestSurveyReport extends TenantSurveyBase {
 }
 
 /** The kinds whose finding is judged against the deployment's own answer. */
-type InheritedKind = "list_surfaces" | "unique_enforcement" | "unserved_sections" | "view_permissions" | "report_surfaces";
+type InheritedKind =
+  | "list_surfaces"
+  | "unique_enforcement"
+  | "unserved_sections"
+  | "view_permissions"
+  | "report_surfaces";
 
 interface SignedSurveys {
   readonly listSurfaces: ListSurfaceReport;
@@ -255,7 +299,9 @@ const SIGNATURES: Readonly<Record<InheritedKind, (s: SignedSurveys) => readonly 
   list_surfaces: (s) =>
     LIST_SURFACE_IS_FINDING[s.listSurfaces.verdict]
       ? [
-          ...s.listSurfaces.gaps.map((g) => `${g.entity}.${g.field}:${[...g.surfaces].sort().join(",")}`),
+          ...s.listSurfaces.gaps.map(
+            (g) => `${g.entity}.${g.field}:${[...g.surfaces].sort().join(",")}`,
+          ),
           ...s.listSurfaces.narrowedSearchEntities.map((e) => `q:${e}`),
         ]
       : [],
@@ -288,7 +334,8 @@ function contributes(r: TenantManifestSurveyReport, kind: InheritedKind): boolea
  */
 function tenantUniqueness(manifest: Manifest, entity: string, field: string): string {
   const e = (manifest.entities ?? []).find((x) => x.name === entity);
-  if (e === undefined || !resolvedFields(e, manifest.traits ?? []).some((f) => f.name === field)) return "absent";
+  if (e === undefined || !resolvedFields(e, manifest.traits ?? []).some((f) => f.name === field))
+    return "absent";
   const mine = planDocumentIntegrity(manifest, "meta.operate_entity_records").uniqueIndexes.find(
     (i) => i.entity === entity && i.field === field,
   );
@@ -302,7 +349,9 @@ function documentStoreGap(
   const liveNames = new Set(live.map((i) => i.name));
   const mine = planDocumentIntegrity(tenant, "meta.operate_entity_records");
   return {
-    uniqueByLock: mine.uniqueIndexes.filter((i) => !liveNames.has(i.name)).map((i) => `${i.entity}.${i.field}`),
+    uniqueByLock: mine.uniqueIndexes
+      .filter((i) => !liveNames.has(i.name))
+      .map((i) => `${i.entity}.${i.field}`),
     overEnforced: live
       .filter((i) => {
         const declared = tenantUniqueness(tenant, i.entity, i.field);
@@ -341,12 +390,15 @@ export function surveyTenantManifest(
   });
   const mine = signed(manifest);
   const theirs = signed(ctx.deploymentManifest);
-  const inheritedOf = (kind: InheritedKind): ReadonlySet<string> => new Set(SIGNATURES[kind](theirs));
+  const inheritedOf = (kind: InheritedKind): ReadonlySet<string> =>
+    new Set(SIGNATURES[kind](theirs));
   return {
     ...base,
     servedFrom: ctx.servedFrom,
     ...mine,
-    documentStoreGap: onDocumentStore ? documentStoreGap(manifest, ctx.documentUniqueIndexes) : null,
+    documentStoreGap: onDocumentStore
+      ? documentStoreGap(manifest, ctx.documentUniqueIndexes)
+      : null,
     inherited: {
       list_surfaces: inheritedOf("list_surfaces"),
       unique_enforcement: inheritedOf("unique_enforcement"),
@@ -356,7 +408,11 @@ export function surveyTenantManifest(
     },
     sod: {
       differs: !sameSet(tenantGated, approveClassTransitions(ctx.deploymentManifest)),
-      line: formatSegregationOfDuties(manifest, ctx.segregationOfDuties.enabled, ctx.segregationOfDuties.removalsRead),
+      line: formatSegregationOfDuties(
+        manifest,
+        ctx.segregationOfDuties.enabled,
+        ctx.segregationOfDuties.removalsRead,
+      ),
     },
     jobs: ctx.designJobs,
     atRest: decidePhiStorage({
@@ -386,7 +442,9 @@ export const TENANT_SURVEY_FINDING_KINDS = [
 ] as const;
 export type TenantSurveyFindingKind = (typeof TENANT_SURVEY_FINDING_KINDS)[number];
 
-const FINDING_HOLDS: Readonly<Record<TenantSurveyFindingKind, (r: TenantManifestSurveyReport) => boolean>> = {
+const FINDING_HOLDS: Readonly<
+  Record<TenantSurveyFindingKind, (r: TenantManifestSurveyReport) => boolean>
+> = {
   // The four conditions ADR-0339 and ADR-0357 measured as live defects — a field no role can read,
   // a field no role can write, a field writable by somebody who cannot read it (the blind overwrite),
   // and an entity no role can create — not `totalSensitive > 0`, which is the healthy state.
@@ -402,7 +460,8 @@ const FINDING_HOLDS: Readonly<Record<TenantSurveyFindingKind, (r: TenantManifest
   served_from: (r) => SERVED_FROM_IS_FINDING[r.servedFrom],
   list_surfaces: (r) => contributes(r, "list_surfaces"),
   unique_enforcement: (r) => contributes(r, "unique_enforcement"),
-  document_store_gap: (r) => r.documentStoreGap !== null && r.documentStoreGap.overEnforced.length > 0,
+  document_store_gap: (r) =>
+    r.documentStoreGap !== null && r.documentStoreGap.overEnforced.length > 0,
   unserved_sections: (r) => contributes(r, "unserved_sections"),
   view_permissions: (r) => contributes(r, "view_permissions"),
   report_surfaces: (r) => contributes(r, "report_surfaces"),
@@ -412,7 +471,9 @@ const FINDING_HOLDS: Readonly<Record<TenantSurveyFindingKind, (r: TenantManifest
 };
 
 /** The kinds this report holds a finding of, in the census order. */
-export function tenantSurveyFindings(report: TenantManifestSurveyReport): readonly TenantSurveyFindingKind[] {
+export function tenantSurveyFindings(
+  report: TenantManifestSurveyReport,
+): readonly TenantSurveyFindingKind[] {
   return TENANT_SURVEY_FINDING_KINDS.filter((k) => FINDING_HOLDS[k](report));
 }
 
@@ -507,7 +568,8 @@ export function formatTenantManifestSurvey(
         blocks.push(formatListSurfaceReport(report.listSurfaces));
         break;
       case "unique_enforcement":
-        if (report.uniqueEnforcement !== null) blocks.push(formatUniqueEnforcementReport(report.uniqueEnforcement));
+        if (report.uniqueEnforcement !== null)
+          blocks.push(formatUniqueEnforcementReport(report.uniqueEnforcement));
         break;
       case "document_store_gap": {
         const gap = report.documentStoreGap;
@@ -533,13 +595,19 @@ export function formatTenantManifestSurvey(
       case "segregation_of_duties":
         blocks.push(
           `${report.sod.line} — this tenant's approve-class transitions differ from the deployment's` +
-            (report.segregationEnabled ? "; the rule reads them per manifest, so these are the ones gated" : ""),
+            (report.segregationEnabled
+              ? "; the rule reads them per manifest, so these are the ones gated"
+              : ""),
         );
         break;
       case "jobs":
         // One line per job, from the same sentences the activate route returns, so an operator and
         // the person who activated the design read one account of it.
-        blocks.push(formatDesignJobReport(report.jobs).map((line) => `[jobs] ${line}`).join("\n"));
+        blocks.push(
+          formatDesignJobReport(report.jobs)
+            .map((line) => `[jobs] ${line}`)
+            .join("\n"),
+        );
         break;
       case "at_rest":
         blocks.push(atRestSentence(report));

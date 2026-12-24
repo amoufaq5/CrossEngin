@@ -1,11 +1,17 @@
 import type { AuditLogEntry } from "@crossengin/auth";
 import { pepperRingOf } from "@crossengin/crypto";
 import { dataSubjectIdentifiers } from "@crossengin/kernel/manifest";
-import { DEFAULT_SUBJECT_ACCESS_CEILING, type SubjectAccessRequestStore } from "@crossengin/operate-runtime";
+import {
+  DEFAULT_SUBJECT_ACCESS_CEILING,
+  type SubjectAccessRequestStore,
+} from "@crossengin/operate-runtime";
 import { describe, expect, it } from "vitest";
 
 import { loadBuiltinPack } from "./manifest-source.js";
-import { buildSubjectAccessOptions, SUBJECT_ACCESS_EXPORTED_OPERATION } from "./subject-access-recorder.js";
+import {
+  buildSubjectAccessOptions,
+  SUBJECT_ACCESS_EXPORTED_OPERATION,
+} from "./subject-access-recorder.js";
 
 const PEPPER = pepperRingOf("pepper-for-the-subject-access-test-0123456789");
 const TENANT_A = "01890a5d-ac96-774b-bcce-b302099a8057";
@@ -35,7 +41,9 @@ describe("buildSubjectAccessOptions", () => {
     const a = o.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test");
     expect(a).toMatch(/^[0-9a-f]{64}$/);
     expect(o.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test")).toBe(a);
-    expect(o.digestIdentifier(TENANT_B, "Employee", "work_email", "alice@example.test")).not.toBe(a);
+    expect(o.digestIdentifier(TENANT_B, "Employee", "work_email", "alice@example.test")).not.toBe(
+      a,
+    );
     expect(o.digestIdentifier(TENANT_A, "Contact", "email", "alice@example.test")).not.toBe(a);
     const otherPepper = buildSubjectAccessOptions({
       roles: [],
@@ -43,7 +51,9 @@ describe("buildSubjectAccessOptions", () => {
       pepper: pepperRingOf("another-pepper-for-the-subject-test-9876543210"),
       emit: async () => {},
     });
-    expect(otherPepper.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test")).not.toBe(a);
+    expect(
+      otherPepper.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test"),
+    ).not.toBe(a);
   });
 
   it("records the digest, its key version and the counts, attributed to the person, and never the value", async () => {
@@ -66,7 +76,12 @@ describe("buildSubjectAccessOptions", () => {
     expect(entry?.operation).toBe(SUBJECT_ACCESS_EXPORTED_OPERATION);
     expect(entry?.tenantId).toBe(TENANT_A);
     expect(entry?.actor.userId).toBe(ACTOR);
-    expect(entry?.after).toMatchObject({ field: "work_email", identifierDigest: digest, digestKeyVersion: PEPPER.version, recordCount: 3 });
+    expect(entry?.after).toMatchObject({
+      field: "work_email",
+      identifierDigest: digest,
+      digestKeyVersion: PEPPER.version,
+      recordCount: 3,
+    });
     expect(JSON.stringify(entry)).not.toContain("alice");
   });
 });
@@ -77,12 +92,26 @@ describe("the request wiring (ADR-0595)", () => {
 
   it("digests under the current version, refuses a version the ring does not hold, and checks a retired one under its own key", () => {
     const current = pepperRingOf("pepper-for-the-subject-access-test-0123456789");
-    const o = buildSubjectAccessOptions({ roles: ["dpo"], ceiling: null, pepper: current, emit: async () => {}, requests: { store, warningDays: 7 } });
+    const o = buildSubjectAccessOptions({
+      roles: ["dpo"],
+      ceiling: null,
+      pepper: current,
+      emit: async () => {},
+      requests: { store, warningDays: 7 },
+    });
     const r = o.requests!;
     expect(r.digestKeyVersion).toBe(current.version);
-    const d = r.digestIdentifierAt(current.version, TENANT_A, "Employee", "work_email", "alice@example.test");
+    const d = r.digestIdentifierAt(
+      current.version,
+      TENANT_A,
+      "Employee",
+      "work_email",
+      "alice@example.test",
+    );
     expect(d).toBe(o.digestIdentifier(TENANT_A, "Employee", "work_email", "alice@example.test"));
-    expect(r.digestIdentifierAt(current.version + 5, TENANT_A, "Employee", "work_email", "x")).toBeNull();
+    expect(
+      r.digestIdentifierAt(current.version + 5, TENANT_A, "Employee", "work_email", "x"),
+    ).toBeNull();
   });
 
   it("records each act as an audit row naming the request and never the identifier", async () => {
@@ -129,10 +158,21 @@ describe("the shipped packs' data-subject identifiers (ADR-0488)", () => {
       census[pack] = dataSubjectIdentifiers(manifest).map((i) => `${i.entity}.${i.field}`);
     }
     // `Candidate.email` since ADR-0564: a candidate is a record about a person, found by the address they applied with.
-    const core = ["Contact.email", "Employee.work_email", "Employee.personal_email", "Employee.national_id", "Lead.email", "Candidate.email"];
+    const core = [
+      "Contact.email",
+      "Employee.work_email",
+      "Employee.personal_email",
+      "Employee.national_id",
+      "Lead.email",
+      "Candidate.email",
+    ];
     expect(census["erp-core"]).toEqual(core);
     expect(census["erp-healthcare"]).toEqual([...core, "Patient.mrn", "Patient.email"]);
-    expect(census["erp-government"]).toEqual([...core, "Citizen.national_id", "Citizen.contact_email"]);
+    expect(census["erp-government"]).toEqual([
+      ...core,
+      "Citizen.national_id",
+      "Citizen.contact_email",
+    ]);
     expect(census["erp-education"]).toEqual([...core, "Student.student_email"]);
     // An order's customer email, a supplier's and a subcontractor's contact are mentions of a person
     // or a company's address, not a record *about* a person, so none is an identifier.

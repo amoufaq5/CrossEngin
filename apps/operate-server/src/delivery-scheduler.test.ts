@@ -1,7 +1,11 @@
 import type { DeliveryAttempt, NotificationDispatch } from "@crossengin/notifications";
 import { describe, expect, it } from "vitest";
 
-import type { DeliveryDrainOptions, DeliveryStoreLike, RecipientResolverLike } from "./delivery-drain.js";
+import type {
+  DeliveryDrainOptions,
+  DeliveryStoreLike,
+  RecipientResolverLike,
+} from "./delivery-drain.js";
 import { DeliveryScheduler } from "./delivery-scheduler.js";
 import type { DigestAssemblyOptions } from "./digest-assembler.js";
 import { InAppSender, SenderRegistry } from "./delivery-senders.js";
@@ -82,7 +86,14 @@ class FakeStore implements DeliveryStoreLike {
 const resolver: RecipientResolverLike = {
   async resolveAudience() {
     return [
-      { userId: USER, email: "a@x.test", phoneE164: null, displayName: null, primaryRole: "erp_admin", secondaryRoles: [] },
+      {
+        userId: USER,
+        email: "a@x.test",
+        phoneE164: null,
+        displayName: null,
+        primaryRole: "erp_admin",
+        secondaryRoles: [],
+      },
     ];
   },
   async preferencesFor() {

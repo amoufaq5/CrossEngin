@@ -133,9 +133,9 @@ describe("PostgresEstimateInflationStore", () => {
   });
 
   it("validates the schema name and the tenant id", async () => {
-    expect(() => new PostgresEstimateInflationStore(fakePg().conn, { schema: "meta; DROP" })).toThrow(
-      /invalid schema/,
-    );
+    expect(
+      () => new PostgresEstimateInflationStore(fakePg().conn, { schema: "meta; DROP" }),
+    ).toThrow(/invalid schema/);
     const store = new PostgresEstimateInflationStore(fakePg().conn);
     await expect(store.load("not-a-uuid!!")).rejects.toThrow(/invalid tenantId/);
   });

@@ -39,25 +39,41 @@ describe("evaluateEntitlement", () => {
   });
 
   it("past_due allows reads but blocks writes (grace)", () => {
-    expect(evaluateEntitlement(ent("past_due"), "read")).toMatchObject({ allowed: true, status: "past_due" });
-    expect(evaluateEntitlement(ent("past_due"), "write")).toMatchObject({ allowed: false, reason: "subscription_past_due" });
+    expect(evaluateEntitlement(ent("past_due"), "read")).toMatchObject({
+      allowed: true,
+      status: "past_due",
+    });
+    expect(evaluateEntitlement(ent("past_due"), "write")).toMatchObject({
+      allowed: false,
+      reason: "subscription_past_due",
+    });
   });
 
   it("blocks everything for paused / canceled / unpaid / incomplete", () => {
     for (const s of ["paused", "canceled", "unpaid", "incomplete"] as const) {
       expect(evaluateEntitlement(ent(s), "read").allowed).toBe(false);
-      expect(evaluateEntitlement(ent(s), "write")).toMatchObject({ allowed: false, reason: `subscription_${s}` });
+      expect(evaluateEntitlement(ent(s), "write")).toMatchObject({
+        allowed: false,
+        reason: `subscription_${s}`,
+      });
     }
   });
 
   it("blocks a tenant with no subscription", () => {
-    expect(evaluateEntitlement(null, "read")).toMatchObject({ allowed: false, reason: "no_subscription" });
+    expect(evaluateEntitlement(null, "read")).toMatchObject({
+      allowed: false,
+      reason: "no_subscription",
+    });
   });
 });
 
 describe("entitlementProblem", () => {
   it("is a 402 problem+json envelope carrying the status + reason", () => {
-    const out = entitlementProblem({ allowed: false, status: "canceled", reason: "subscription_canceled" });
+    const out = entitlementProblem({
+      allowed: false,
+      status: "canceled",
+      reason: "subscription_canceled",
+    });
     expect(out.status).toBe(402);
     expect(out.headers?.["content-type"]).toBe("application/problem+json");
     const body = (out as Extract<HandlerOutput, { kind: "json" }>).body as Record<string, unknown>;
@@ -106,22 +122,31 @@ describe("withEntitlement", () => {
 describe("withRecordLimit (plan record caps)", () => {
   async function storeWith(count: number): Promise<InMemoryEntityStore> {
     const store = new InMemoryEntityStore();
-    for (let i = 0; i < count; i += 1) await store.create(TENANT, "Product", { id: `p${i}`, name: `P${i}` });
+    for (let i = 0; i < count; i += 1)
+      await store.create(TENANT, "Product", { id: `p${i}`, name: `P${i}` });
     return store;
   }
   const created: Handler = () => ({ kind: "json", status: 201, body: { ok: true } });
 
   it("allows a create under the cap", async () => {
     const store = await storeWith(2);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
-    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", maxRecordsPerEntity: 5 }],
+    ]);
+    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(
+      inputFor(TENANT),
+    );
     expect(out.status).toBe(201);
   });
 
   it("denies a create at the cap with 402 record_limit_reached", async () => {
     const store = await storeWith(5);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
-    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", maxRecordsPerEntity: 5 }],
+    ]);
+    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(
+      inputFor(TENANT),
+    );
     expect(out.status).toBe(402);
     const body = (out as Extract<HandlerOutput, { kind: "json" }>).body as Record<string, unknown>;
     expect(body.reason).toBe("record_limit_reached");
@@ -132,22 +157,35 @@ describe("withRecordLimit (plan record caps)", () => {
   it("ignores the cap when the plan sets none", async () => {
     const store = await storeWith(100);
     const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active" }]]);
-    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(TENANT));
+    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(
+      inputFor(TENANT),
+    );
     expect(out.status).toBe(201);
   });
 
   it("applies the write-status policy before the cap (lapsed → status 402)", async () => {
     const store = await storeWith(0);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "canceled", maxRecordsPerEntity: 5 }]]);
-    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(TENANT));
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "canceled", maxRecordsPerEntity: 5 }],
+    ]);
+    const out = await withRecordLimit(created, { resolver, store, entity: "Product" })(
+      inputFor(TENANT),
+    );
     expect(out.status).toBe(402);
-    expect(((out as Extract<HandlerOutput, { kind: "json" }>).body as Record<string, unknown>).reason).toBe("subscription_canceled");
+    expect(
+      ((out as Extract<HandlerOutput, { kind: "json" }>).body as Record<string, unknown>).reason,
+    ).toBe("subscription_canceled");
   });
 
   it("passes an unauthenticated request through", async () => {
     const store = await storeWith(9);
-    const resolver = new InMemoryEntitlementResolver([[TENANT, { status: "active", maxRecordsPerEntity: 5 }]]);
-    expect((await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(null))).status).toBe(201);
+    const resolver = new InMemoryEntitlementResolver([
+      [TENANT, { status: "active", maxRecordsPerEntity: 5 }],
+    ]);
+    expect(
+      (await withRecordLimit(created, { resolver, store, entity: "Product" })(inputFor(null)))
+        .status,
+    ).toBe(201);
   });
 });
 
@@ -163,15 +201,23 @@ describe("the read-only grace after a lapse (ADR-0524)", () => {
       expect(evaluateEntitlement(e, "read", at(13.9))).toMatchObject({ allowed: true, status });
       const write = evaluateEntitlement(e, "write", at(1));
       expect(write.allowed).toBe(false);
-      expect(write.reason).toBe(status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only");
+      expect(write.reason).toBe(
+        status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only",
+      );
     }
   });
 
   it("blocks reads and writes once the grace has run", () => {
     for (const status of ["past_due", "canceled", "unpaid"] as const) {
       const e = { status, lapsedAt };
-      expect(evaluateEntitlement(e, "read", at(14))).toMatchObject({ allowed: false, reason: "subscription_grace_expired" });
-      expect(evaluateEntitlement(e, "write", at(30))).toMatchObject({ allowed: false, reason: "subscription_grace_expired" });
+      expect(evaluateEntitlement(e, "read", at(14))).toMatchObject({
+        allowed: false,
+        reason: "subscription_grace_expired",
+      });
+      expect(evaluateEntitlement(e, "write", at(30))).toMatchObject({
+        allowed: false,
+        reason: "subscription_grace_expired",
+      });
     }
   });
 
@@ -187,7 +233,9 @@ describe("the read-only grace after a lapse (ADR-0524)", () => {
   });
 
   it("allows everything while trialing or active whatever the lapse field says", () => {
-    expect(evaluateEntitlement({ status: "active", lapsedAt }, "write", at(100)).allowed).toBe(true);
+    expect(evaluateEntitlement({ status: "active", lapsedAt }, "write", at(100)).allowed).toBe(
+      true,
+    );
   });
 
   it("states the grace end and the access word", () => {
@@ -215,18 +263,31 @@ describe("a module-priced subscription admits the ERP only with an ERP Core line
   });
 
   it("refuses a CRM-only subscription", () => {
-    expect(evaluateEntitlement({ status: "active", lines: [line("crm_pharma")] }, "read")).toMatchObject({
+    expect(
+      evaluateEntitlement({ status: "active", lines: [line("crm_pharma")] }, "read"),
+    ).toMatchObject({
       allowed: false,
       reason: "erp_module_not_subscribed",
     });
   });
 
   it("admits a subscription with an ERP Core line", () => {
-    expect(evaluateEntitlement({ status: "active", lines: [line("erp_core"), line("crm_pharma")] }, "write").allowed).toBe(true);
+    expect(
+      evaluateEntitlement(
+        { status: "active", lines: [line("erp_core"), line("crm_pharma")] },
+        "write",
+      ).allowed,
+    ).toBe(true);
   });
 
   it("does not apply to a subscription none of whose lines the catalog recognises", () => {
-    const unknown = { ...line("erp_core"), kind: "unknown" as const, module: null, band: null, interval: null };
+    const unknown = {
+      ...line("erp_core"),
+      kind: "unknown" as const,
+      module: null,
+      band: null,
+      interval: null,
+    };
     expect(evaluateEntitlement({ status: "active", lines: [unknown] }, "write").allowed).toBe(true);
   });
 });

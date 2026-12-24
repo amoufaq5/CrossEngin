@@ -17,9 +17,9 @@ interface Captured {
 }
 
 /** Records every statement and answers empty, so a read's *shape* is the whole observation. */
-function capturingConn(into: Captured[]): never extends never
-  ? ConstructorParameters<typeof PostgresDrFailoverStore>[0]
-  : never {
+function capturingConn(
+  into: Captured[],
+): never extends never ? ConstructorParameters<typeof PostgresDrFailoverStore>[0] : never {
   const conn = {
     query: async (sql: string, params?: readonly unknown[]) => {
       into.push({ sql, params });

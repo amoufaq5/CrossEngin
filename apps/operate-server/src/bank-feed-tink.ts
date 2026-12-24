@@ -47,10 +47,17 @@ export const TINK_LINK_ACTOR_CLIENT_ID = "df05e4b379934cd09963197cc855bfe9";
 export const TINK_MAX_PAGES = 50;
 export const TINK_WEBHOOK_TOLERANCE_SECONDS = 5 * 60;
 
-const DELEGATE_SCOPE = "authorization:read,authorization:grant,credentials:refresh,credentials:read,credentials:write,providers:read,user:read";
+const DELEGATE_SCOPE =
+  "authorization:read,authorization:grant,credentials:refresh,credentials:read,credentials:write,providers:read,user:read";
 const DATA_SCOPE = "accounts:read,balances:read,transactions:read,provider-consents:read";
 /** A consent in one of these states will not refresh until a person reconnects it. */
-const CONSENT_ENDED_STATUSES = new Set(["AUTHENTICATION_ERROR", "SESSION_EXPIRED", "DELETED", "PERMANENT_ERROR", "DISABLED"]);
+const CONSENT_ENDED_STATUSES = new Set([
+  "AUTHENTICATION_ERROR",
+  "SESSION_EXPIRED",
+  "DELETED",
+  "PERMANENT_ERROR",
+  "DISABLED",
+]);
 
 export interface TinkProviderOptions {
   readonly clientId: string;
@@ -65,9 +72,15 @@ export interface TinkProviderOptions {
 export function tinkAmount(value: unknown): string | null {
   const v = rec(value);
   const raw = v["unscaledValue"];
-  const unscaled = typeof raw === "string" ? raw : typeof raw === "number" && Number.isSafeInteger(raw) ? raw.toString() : "";
+  const unscaled =
+    typeof raw === "string"
+      ? raw
+      : typeof raw === "number" && Number.isSafeInteger(raw)
+        ? raw.toString()
+        : "";
   const scale = Number(v["scale"] ?? NaN);
-  if (!/^-?\d{1,18}$/.test(unscaled) || !Number.isInteger(scale) || scale < -10 || scale > 18) return null;
+  if (!/^-?\d{1,18}$/.test(unscaled) || !Number.isInteger(scale) || scale < -10 || scale > 18)
+    return null;
   const negative = unscaled.startsWith("-");
   let digits = negative ? unscaled.slice(1) : unscaled;
   let text: string;
@@ -85,7 +98,12 @@ export function tinkAmount(value: unknown): string | null {
 }
 
 /** Tink's signature over `t.body`, within the tolerance, compared in constant time. */
-export function verifyTinkSignature(body: Uint8Array, header: string | null, secret: string, nowSeconds: number): boolean {
+export function verifyTinkSignature(
+  body: Uint8Array,
+  header: string | null,
+  secret: string,
+  nowSeconds: number,
+): boolean {
   if (header === null) return false;
   let t: string | null = null;
   const sigs: string[] = [];
@@ -94,7 +112,12 @@ export function verifyTinkSignature(body: Uint8Array, header: string | null, sec
     if (k === "t" && v !== undefined) t = v;
     if (k === "v1" && v !== undefined) sigs.push(v);
   }
-  if (t === null || !/^\d{1,12}$/.test(t) || Math.abs(nowSeconds - Number(t)) > TINK_WEBHOOK_TOLERANCE_SECONDS) return false;
+  if (
+    t === null ||
+    !/^\d{1,12}$/.test(t) ||
+    Math.abs(nowSeconds - Number(t)) > TINK_WEBHOOK_TOLERANCE_SECONDS
+  )
+    return false;
   const expected = createHmac("sha256", secret).update(`${t}.`).update(body).digest();
   return sigs.some((s) => {
     if (!/^[0-9a-f]{64}$/i.test(s)) return false;
@@ -130,28 +153,50 @@ export class TinkProvider implements BankFeedProvider {
     return this.options.market ?? "GB";
   }
 
-  private async form(path: string, fields: Record<string, string>, bearer: string | null): Promise<Readonly<Record<string, unknown>>> {
+  private async form(
+    path: string,
+    fields: Record<string, string>,
+    bearer: string | null,
+  ): Promise<Readonly<Record<string, unknown>>> {
     const r = await requestJson(this.fetchFn, "Tink", `${this.baseUrl}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", ...(bearer !== null ? { authorization: `Bearer ${bearer}` } : {}) },
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...(bearer !== null ? { authorization: `Bearer ${bearer}` } : {}),
+      },
       body: new URLSearchParams(fields).toString(),
     });
     if (r.status >= 200 && r.status < 300) return rec(r.body);
     if (r.status === 400 || r.status === 401 || r.status === 404) {
-      const code = str(rec(r.body)["errorCode"]) ?? str(rec(r.body)["error"]) ?? `http_${r.status.toString()}`;
-      throw new BankFeedError(path.includes("authorization-grant") && r.status === 404 ? "consent_ended" : "rejected", `tink_${code.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`, `Tink refused the request (${r.status.toString()})`);
+      const code =
+        str(rec(r.body)["errorCode"]) ?? str(rec(r.body)["error"]) ?? `http_${r.status.toString()}`;
+      throw new BankFeedError(
+        path.includes("authorization-grant") && r.status === 404 ? "consent_ended" : "rejected",
+        `tink_${code.toLowerCase().replace(/[^a-z0-9_]/g, "_")}`,
+        `Tink refused the request (${r.status.toString()})`,
+      );
     }
-    throw new BankFeedError("rejected", `tink_http_${r.status.toString()}`, `Tink refused the request (${r.status.toString()})`);
+    throw new BankFeedError(
+      "rejected",
+      `tink_http_${r.status.toString()}`,
+      `Tink refused the request (${r.status.toString()})`,
+    );
   }
 
   private async clientToken(scope: string): Promise<string> {
     const body = await this.form(
       "/api/v1/oauth/token",
-      { client_id: this.options.clientId, client_secret: this.options.clientSecret, grant_type: "client_credentials", scope },
+      {
+        client_id: this.options.clientId,
+        client_secret: this.options.clientSecret,
+        grant_type: "client_credentials",
+        scope,
+      },
       null,
     );
     const token = str(body["access_token"]);
-    if (token === null) throw new BankFeedError("rejected", "tink_token_refused", "Tink issued no client token");
+    if (token === null)
+      throw new BankFeedError("rejected", "tink_token_refused", "Tink issued no client token");
     return token;
   }
 
@@ -161,19 +206,41 @@ export class TinkProvider implements BankFeedProvider {
     if (userId === null) {
       const r = await requestJson(this.fetchFn, "Tink", `${this.baseUrl}/api/v1/user/create`, {
         method: "POST",
-        headers: { authorization: `Bearer ${await this.clientToken("user:create")}`, "content-type": "application/json" },
-        body: JSON.stringify({ external_user_id: tinkExternalUserId(ctx.tenantToken), market: this.market, locale: "en_US" }),
+        headers: {
+          authorization: `Bearer ${await this.clientToken("user:create")}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          external_user_id: tinkExternalUserId(ctx.tenantToken),
+          market: this.market,
+          locale: "en_US",
+        }),
       });
       userId = str(rec(r.body)["user_id"]);
-      if (r.status >= 300 || userId === null) throw new BankFeedError("rejected", "tink_user_refused", `Tink did not create the user (${r.status.toString()})`);
+      if (r.status >= 300 || userId === null)
+        throw new BankFeedError(
+          "rejected",
+          "tink_user_refused",
+          `Tink did not create the user (${r.status.toString()})`,
+        );
     }
     const grant = await this.form(
       "/api/v1/oauth/authorization-grant/delegate",
-      { actor_client_id: TINK_LINK_ACTOR_CLIENT_ID, user_id: userId, id_hint: ctx.connectionId, scope: DELEGATE_SCOPE },
+      {
+        actor_client_id: TINK_LINK_ACTOR_CLIENT_ID,
+        user_id: userId,
+        id_hint: ctx.connectionId,
+        scope: DELEGATE_SCOPE,
+      },
       await this.clientToken("authorization:grant"),
     );
     const code = str(grant["code"]);
-    if (code === null) throw new BankFeedError("rejected", "tink_grant_refused", "Tink issued no authorization code");
+    if (code === null)
+      throw new BankFeedError(
+        "rejected",
+        "tink_grant_refused",
+        "Tink issued no authorization code",
+      );
     const nonce = randomBytes(16).toString("hex");
     const state = `${ctx.connectionId}.${nonce}`;
     const credentialsId = str(held["credentialsId"]);
@@ -188,65 +255,153 @@ export class TinkProvider implements BankFeedProvider {
     });
     const flow = credentialsId !== null ? "update-consent" : "connect-accounts";
     return {
-      credentials: { userId, stateDigest: createHash("sha256").update(state).digest("hex"), ...(credentialsId !== null ? { credentialsId } : {}) },
+      credentials: {
+        userId,
+        stateDigest: createHash("sha256").update(state).digest("hex"),
+        ...(credentialsId !== null ? { credentialsId } : {}),
+      },
       lookupHandle: userId,
-      action: { kind: "redirect", url: `${this.linkUrl}/1.0/transactions/${flow}?${qs.toString()}` },
+      action: {
+        kind: "redirect",
+        url: `${this.linkUrl}/1.0/transactions/${flow}?${qs.toString()}`,
+      },
     };
   }
 
-  async complete(pending: ProviderCredentials, returned: Readonly<Record<string, string>>): Promise<BankFeedConnectComplete> {
+  async complete(
+    pending: ProviderCredentials,
+    returned: Readonly<Record<string, string>>,
+  ): Promise<BankFeedConnectComplete> {
     const p = rec(pending);
     if (returned["error"] !== undefined) {
-      throw new BankFeedError("rejected", "tink_link_error", `Tink Link returned ${returned["error"].slice(0, 60)}`);
+      throw new BankFeedError(
+        "rejected",
+        "tink_link_error",
+        `Tink Link returned ${returned["error"].slice(0, 60)}`,
+      );
     }
-    if (createHash("sha256").update(returned["state"] ?? "").digest("hex") !== p["stateDigest"]) {
-      throw new BankFeedError("rejected", "tink_state_mismatch", "the returned state is not this connection's");
+    if (
+      createHash("sha256")
+        .update(returned["state"] ?? "")
+        .digest("hex") !== p["stateDigest"]
+    ) {
+      throw new BankFeedError(
+        "rejected",
+        "tink_state_mismatch",
+        "the returned state is not this connection's",
+      );
     }
     const userId = str(p["userId"]);
     const credentialsId = returned["credentials_id"] ?? str(p["credentialsId"]);
-    if (userId === null || credentialsId === null || credentialsId === undefined || !/^[A-Za-z0-9_-]{1,100}$/.test(credentialsId)) {
-      throw new BankFeedError("rejected", "tink_credentials_missing", "Tink Link returned no credentials id");
+    if (
+      userId === null ||
+      credentialsId === null ||
+      credentialsId === undefined ||
+      !/^[A-Za-z0-9_-]{1,100}$/.test(credentialsId)
+    ) {
+      throw new BankFeedError(
+        "rejected",
+        "tink_credentials_missing",
+        "Tink Link returned no credentials id",
+      );
     }
     const credentials = { userId, credentialsId };
-    const consent = await this.consent({ current: () => credentials, replace: () => Promise.resolve() });
+    const consent = await this.consent({
+      current: () => credentials,
+      replace: () => Promise.resolve(),
+    });
     return { credentials, lookupHandle: userId, consentExpiresAt: consent };
   }
 
   private async userToken(creds: CredentialHolder): Promise<string> {
     const userId = str(rec(creds.current())["userId"]);
-    if (userId === null) throw new BankFeedError("consent_ended", "tink_no_user", "this connection holds no Tink user");
-    const grant = await this.form("/api/v1/oauth/authorization-grant", { user_id: userId, scope: DATA_SCOPE }, await this.clientToken("authorization:grant"));
+    if (userId === null)
+      throw new BankFeedError(
+        "consent_ended",
+        "tink_no_user",
+        "this connection holds no Tink user",
+      );
+    const grant = await this.form(
+      "/api/v1/oauth/authorization-grant",
+      { user_id: userId, scope: DATA_SCOPE },
+      await this.clientToken("authorization:grant"),
+    );
     const code = str(grant["code"]);
-    if (code === null) throw new BankFeedError("rejected", "tink_grant_refused", "Tink issued no authorization code for the user");
+    if (code === null)
+      throw new BankFeedError(
+        "rejected",
+        "tink_grant_refused",
+        "Tink issued no authorization code for the user",
+      );
     const token = await this.form(
       "/api/v1/oauth/token",
-      { code, client_id: this.options.clientId, client_secret: this.options.clientSecret, grant_type: "authorization_code" },
+      {
+        code,
+        client_id: this.options.clientId,
+        client_secret: this.options.clientSecret,
+        grant_type: "authorization_code",
+      },
       null,
     );
     const access = str(token["access_token"]);
-    if (access === null) throw new BankFeedError("rejected", "tink_token_refused", "Tink issued no user token");
+    if (access === null)
+      throw new BankFeedError("rejected", "tink_token_refused", "Tink issued no user token");
     return access;
   }
 
   private async get(path: string, token: string): Promise<Readonly<Record<string, unknown>>> {
-    const r = await requestJson(this.fetchFn, "Tink", `${this.baseUrl}${path}`, { method: "GET", headers: { authorization: `Bearer ${token}`, accept: "application/json" } });
+    const r = await requestJson(this.fetchFn, "Tink", `${this.baseUrl}${path}`, {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+    });
     if (r.status === 200) return rec(r.body);
-    if (r.status === 401 || r.status === 403) throw new BankFeedError("consent_ended", "tink_unauthorised", `Tink refused the user's access (${r.status.toString()})`);
-    throw new BankFeedError("rejected", `tink_http_${r.status.toString()}`, `Tink refused the request (${r.status.toString()})`);
+    if (r.status === 401 || r.status === 403)
+      throw new BankFeedError(
+        "consent_ended",
+        "tink_unauthorised",
+        `Tink refused the user's access (${r.status.toString()})`,
+      );
+    throw new BankFeedError(
+      "rejected",
+      `tink_http_${r.status.toString()}`,
+      `Tink refused the request (${r.status.toString()})`,
+    );
   }
 
   /** The consent's session expiry, or a stop when its state says a person must reconnect. */
   private async consent(creds: CredentialHolder, token?: string): Promise<string | null> {
     const credentialsId = str(rec(creds.current())["credentialsId"]);
-    const body = await this.get("/api/v1/provider-consents", token ?? (await this.userToken(creds)));
-    const list = Array.isArray(body["providerConsents"]) ? (body["providerConsents"] as unknown[]).map(rec) : [];
+    const body = await this.get(
+      "/api/v1/provider-consents",
+      token ?? (await this.userToken(creds)),
+    );
+    const list = Array.isArray(body["providerConsents"])
+      ? (body["providerConsents"] as unknown[]).map(rec)
+      : [];
     const mine = list.find((c) => c["credentialsId"] === credentialsId);
-    if (mine === undefined) throw new BankFeedError("consent_ended", "tink_consent_missing", "Tink holds no consent for this connection");
+    if (mine === undefined)
+      throw new BankFeedError(
+        "consent_ended",
+        "tink_consent_missing",
+        "Tink holds no consent for this connection",
+      );
     const status = str(mine["status"]) ?? "";
-    if (CONSENT_ENDED_STATUSES.has(status)) throw new BankFeedError("consent_ended", `tink_${status.toLowerCase()}`, `the Tink consent is ${status}`);
-    if (status === "TEMPORARY_ERROR") throw new BankFeedError("retryable", "tink_temporary_error", "the Tink consent is in a temporary error");
+    if (CONSENT_ENDED_STATUSES.has(status))
+      throw new BankFeedError(
+        "consent_ended",
+        `tink_${status.toLowerCase()}`,
+        `the Tink consent is ${status}`,
+      );
+    if (status === "TEMPORARY_ERROR")
+      throw new BankFeedError(
+        "retryable",
+        "tink_temporary_error",
+        "the Tink consent is in a temporary error",
+      );
     const expiry = mine["sessionExpiryDate"];
-    return typeof expiry === "number" && Number.isFinite(expiry) ? new Date(expiry).toISOString() : null;
+    return typeof expiry === "number" && Number.isFinite(expiry)
+      ? new Date(expiry).toISOString()
+      : null;
   }
 
   async accounts(creds: CredentialHolder): Promise<readonly FeedAccount[]> {
@@ -256,12 +411,19 @@ export class TinkProvider implements BankFeedProvider {
     for (let page = 0; page < TINK_MAX_PAGES; page += 1) {
       const qs = pageToken !== null ? `?pageToken=${encodeURIComponent(pageToken)}` : "";
       const body = await this.get(`/data/v2/accounts${qs}`, token);
-      for (const a of Array.isArray(body["accounts"]) ? (body["accounts"] as unknown[]).map(rec) : []) {
+      for (const a of Array.isArray(body["accounts"])
+        ? (body["accounts"] as unknown[]).map(rec)
+        : []) {
         const id = str(a["id"]);
         const currency = str(rec(rec(rec(a["balances"])["booked"])["amount"])["currencyCode"]);
         if (id === null || currency === null) continue;
         const iban = str(rec(rec(a["identifiers"])["iban"])["iban"]);
-        out.push({ providerAccountId: id, name: str(a["name"]), currency: currency.toUpperCase(), identifiers: iban !== null ? { iban } : {} });
+        out.push({
+          providerAccountId: id,
+          name: str(a["name"]),
+          currency: currency.toUpperCase(),
+          identifiers: iban !== null ? { iban } : {},
+        });
       }
       pageToken = str(body["nextPageToken"]);
       if (pageToken === null) break;
@@ -269,7 +431,12 @@ export class TinkProvider implements BankFeedProvider {
     return out;
   }
 
-  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null, now: Date): Promise<BankFeedSyncPage> {
+  async sync(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    state: string | null,
+    now: Date,
+  ): Promise<BankFeedSyncPage> {
     const token = await this.userToken(creds);
     const consentExpiresAt = await this.consent(creds, token);
     const from = windowStart(state, now);
@@ -277,10 +444,18 @@ export class TinkProvider implements BankFeedProvider {
     const transactions: FeedTransaction[] = [];
     let pageToken: string | null = null;
     for (let page = 0; page < TINK_MAX_PAGES; page += 1) {
-      const qs = new URLSearchParams({ accountIdIn: account.providerAccountId, statusIn: "BOOKED", pageSize: "100", bookedDateGte: from, bookedDateLte: to });
+      const qs = new URLSearchParams({
+        accountIdIn: account.providerAccountId,
+        statusIn: "BOOKED",
+        pageSize: "100",
+        bookedDateGte: from,
+        bookedDateLte: to,
+      });
       if (pageToken !== null) qs.set("pageToken", pageToken);
       const body = await this.get(`/data/v2/transactions?${qs.toString()}`, token);
-      for (const t of Array.isArray(body["transactions"]) ? (body["transactions"] as unknown[]).map(rec) : []) {
+      for (const t of Array.isArray(body["transactions"])
+        ? (body["transactions"] as unknown[]).map(rec)
+        : []) {
         if (t["status"] !== "BOOKED" || t["accountId"] !== account.providerAccountId) continue;
         const id = str(t["id"]);
         const bookingDate = isoDateOf(rec(t["dates"])["booked"]);

@@ -239,7 +239,8 @@ export class PostgresTeamChatStore {
     options: TeamChatStoreOptions,
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.channels = `"${schema}"."chat_channels"`;
     this.members = `"${schema}"."chat_members"`;
     this.messages = `"${schema}"."chat_messages"`;
@@ -253,14 +254,20 @@ export class PostgresTeamChatStore {
   /** The company's active people, optionally narrowed by a name or address fragment or by ids. */
   async people(
     tenantId: string,
-    query: { readonly term?: string; readonly ids?: readonly string[]; readonly limit?: number } = {},
+    query: {
+      readonly term?: string;
+      readonly ids?: readonly string[];
+      readonly limit?: number;
+    } = {},
   ): Promise<readonly ChatPerson[]> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const params: unknown[] = [tenantId];
       const where = ["m.tenant_id = $1", "m.status = 'active'", "u.status = 'active'"];
       if (query.term !== undefined && query.term.length > 0) {
         params.push(likePattern(query.term));
-        where.push(`(u.display_name ILIKE $${params.length.toString()} OR u.email ILIKE $${params.length.toString()})`);
+        where.push(
+          `(u.display_name ILIKE $${params.length.toString()} OR u.email ILIKE $${params.length.toString()})`,
+        );
       }
       if (query.ids !== undefined) {
         params.push([...query.ids]);
@@ -290,7 +297,11 @@ export class PostgresTeamChatStore {
     });
   }
 
-  async membership(tenantId: string, channelId: string, userId: string): Promise<ChatMembership | null> {
+  async membership(
+    tenantId: string,
+    channelId: string,
+    userId: string,
+  ): Promise<ChatMembership | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
         `SELECT channel_id, user_id, role, last_read_seq, joined_at FROM ${this.members}
@@ -303,7 +314,10 @@ export class PostgresTeamChatStore {
   }
 
   /** The members of each named channel, for listing a conversation's people. */
-  async membersOf(tenantId: string, channelIds: readonly string[]): Promise<readonly ChatMembership[]> {
+  async membersOf(
+    tenantId: string,
+    channelIds: readonly string[],
+  ): Promise<readonly ChatMembership[]> {
     if (channelIds.length === 0) return [];
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
@@ -312,12 +326,20 @@ export class PostgresTeamChatStore {
           ORDER BY joined_at, user_id`,
         [tenantId, [...channelIds]],
       );
-      return readRows(res.rows, rowToMembership, (r) => textIdentity(r, "channel_id"), this.onUnreadable);
+      return readRows(
+        res.rows,
+        rowToMembership,
+        (r) => textIdentity(r, "channel_id"),
+        this.onUnreadable,
+      );
     });
   }
 
   /** Every conversation this person belongs to, most recently active first. */
-  async channelsFor(tenantId: string, userId: string): Promise<readonly ChatChannelWithMembership[]> {
+  async channelsFor(
+    tenantId: string,
+    userId: string,
+  ): Promise<readonly ChatChannelWithMembership[]> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
         `SELECT ${CHANNEL_COLUMNS}, m.channel_id, m.user_id, m.role, m.last_read_seq, m.joined_at
@@ -405,7 +427,11 @@ export class PostgresTeamChatStore {
   /** The direct conversation between exactly these people, opened when it does not exist yet. */
   async openDirect(
     tenantId: string,
-    input: { readonly directKey: string; readonly createdBy: string; readonly memberIds: readonly string[] },
+    input: {
+      readonly directKey: string;
+      readonly createdBy: string;
+      readonly memberIds: readonly string[];
+    },
   ): Promise<{ readonly channel: ChatChannel; readonly created: boolean }> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const inserted = await tx.query<Record<string, unknown>>(
@@ -433,7 +459,11 @@ export class PostgresTeamChatStore {
     });
   }
 
-  async recordChannel(tenantId: string, entity: string, recordId: string): Promise<ChatChannel | null> {
+  async recordChannel(
+    tenantId: string,
+    entity: string,
+    recordId: string,
+  ): Promise<ChatChannel | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
         `SELECT ${CHANNEL_COLUMNS} FROM ${this.channels} c
@@ -488,7 +518,12 @@ export class PostgresTeamChatStore {
   }
 
   /** Adds a member; `false` when they already were one. */
-  async addMember(tenantId: string, channelId: string, userId: string, role: ChatMemberRole): Promise<boolean> {
+  async addMember(
+    tenantId: string,
+    channelId: string,
+    userId: string,
+    role: ChatMemberRole,
+  ): Promise<boolean> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query(
         `INSERT INTO ${this.members} (tenant_id, channel_id, user_id, role)
@@ -531,7 +566,8 @@ export class PostgresTeamChatStore {
         const row = res.rows[0];
         return row === undefined ? null : rowToChannel(row);
       } catch (err) {
-        if ((err as { code?: unknown }).code === "23505") throw new ChatConflict("chat_channel_name_taken");
+        if ((err as { code?: unknown }).code === "23505")
+          throw new ChatConflict("chat_channel_name_taken");
         throw err;
       }
     });
@@ -664,14 +700,22 @@ export class PostgresTeamChatStore {
       if (row === undefined) return { kind: "not_found" } as const;
       // The search index follows the text in the same transaction: an edit replaces the words, a
       // delete empties them (ADR-0574).
-      await tx.query(`DELETE FROM ${this.terms} WHERE tenant_id = $1 AND message_id = $2::uuid`, [tenantId, input.messageId]);
+      await tx.query(`DELETE FROM ${this.terms} WHERE tenant_id = $1 AND message_id = $2::uuid`, [
+        tenantId,
+        input.messageId,
+      ]);
       if (input.body !== null) await this.indexTerms(tx, tenantId, input.messageId, input.body);
       return { kind: "edited", message: rowToMessage(row) } as const;
     });
   }
 
   /** Writes a message's search words (ADR-0574), in the caller's transaction. */
-  private async indexTerms(tx: PgConnection, tenantId: string, messageId: string, body: string): Promise<void> {
+  private async indexTerms(
+    tx: PgConnection,
+    tenantId: string,
+    messageId: string,
+    body: string,
+  ): Promise<void> {
     const terms = chatMessageTerms(body).map((t) => t.toString("hex"));
     if (terms.length === 0) return;
     await tx.query(
@@ -688,7 +732,11 @@ export class PostgresTeamChatStore {
    * body has no word (only punctuation or emoji) is passed once and does not hold the walk. Answers
    * how many were visited and indexed, and the id the next call starts after.
    */
-  async indexUnindexed(tenantId: string, batch: number, after: string | null): Promise<ChatIndexBatch> {
+  async indexUnindexed(
+    tenantId: string,
+    batch: number,
+    after: string | null,
+  ): Promise<ChatIndexBatch> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const params: unknown[] = [tenantId, batch];
       let cursor = "";
@@ -741,7 +789,10 @@ export class PostgresTeamChatStore {
 
   /** Every tenant id, for the backfill. `meta.tenants` carries no RLS. */
   async tenantIds(): Promise<readonly string[]> {
-    const r = await this.conn.query<{ id: unknown }>(`SELECT id FROM ${this.tenants} ORDER BY id`, []);
+    const r = await this.conn.query<{ id: unknown }>(
+      `SELECT id FROM ${this.tenants} ORDER BY id`,
+      [],
+    );
     return r.rows.flatMap((row) => (typeof row.id === "string" ? [row.id] : []));
   }
 
@@ -769,7 +820,12 @@ export class PostgresTeamChatStore {
   }
 
   /** One thread's replies, oldest first. */
-  async thread(tenantId: string, channelId: string, parentId: string, limit: number): Promise<readonly ChatMessage[]> {
+  async thread(
+    tenantId: string,
+    channelId: string,
+    parentId: string,
+    limit: number,
+  ): Promise<readonly ChatMessage[]> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
         `SELECT ${MESSAGE_COLUMNS} FROM ${this.messages} msg
@@ -803,7 +859,12 @@ export class PostgresTeamChatStore {
    * Moves a member's read position forward, never past the channel's counter and never back.
    * `null` when the person is not a member.
    */
-  async markRead(tenantId: string, channelId: string, userId: string, uptoSeq: number | null): Promise<number | null> {
+  async markRead(
+    tenantId: string,
+    channelId: string,
+    userId: string,
+    uptoSeq: number | null,
+  ): Promise<number | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const res = await tx.query<Record<string, unknown>>(
         `UPDATE ${this.members} m
@@ -924,7 +985,9 @@ export async function backfillChatSearchIndex(
   try {
     tenantIds = await store.tenantIds();
   } catch (err) {
-    log(`[chat] search index backfill could not list tenants: ${err instanceof Error ? err.message : String(err)}; search stays unindexed in this process`);
+    log(
+      `[chat] search index backfill could not list tenants: ${err instanceof Error ? err.message : String(err)}; search stays unindexed in this process`,
+    );
     return 0;
   }
   for (const tenantId of tenantIds) {
@@ -938,11 +1001,16 @@ export async function backfillChatSearchIndex(
       }
     } catch (err) {
       failed += 1;
-      log(`[chat] search index backfill failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`);
+      log(
+        `[chat] search index backfill failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
   if (total > 0) log(`[chat] search index: ${String(total)} earlier messages indexed`);
   if (failed === 0) store.markSearchIndexComplete();
-  else log(`[chat] search index incomplete for ${String(failed)} tenant(s); search stays unindexed in this process until a later boot completes it`);
+  else
+    log(
+      `[chat] search index incomplete for ${String(failed)} tenant(s); search stays unindexed in this process until a later boot completes it`,
+    );
   return total;
 }

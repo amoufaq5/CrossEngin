@@ -34,7 +34,10 @@ function inner(p: ResolvedPrincipal | null): PrincipalResolver {
   return { resolve: async () => p };
 }
 
-function directory(standing: SessionStanding | null, calls: string[] = []): SessionStandingDirectory {
+function directory(
+  standing: SessionStanding | null,
+  calls: string[] = [],
+): SessionStandingDirectory {
   return {
     standingOf: async (userId: string) => {
       calls.push(userId);
@@ -60,7 +63,8 @@ describe("tokenSessionEpoch", () => {
   });
 
   it("refuses a malformed claim rather than reading it leniently", () => {
-    for (const bad of [-1, 1.5, "3", null, true]) expect(tokenSessionEpoch({ sep: bad })).toBeNull();
+    for (const bad of [-1, 1.5, "3", null, true])
+      expect(tokenSessionEpoch({ sep: bad })).toBeNull();
   });
 });
 
@@ -68,14 +72,20 @@ describe("sessionStandingRefusal", () => {
   const active: SessionStanding = { status: "active", sessionEpoch: 2 };
 
   it("admits an active person whose token carries the current generation", () => {
-    expect(sessionStandingRefusal({ standing: active, mintedHere: true, tokenEpoch: 2 })).toBeNull();
+    expect(
+      sessionStandingRefusal({ standing: active, mintedHere: true, tokenEpoch: 2 }),
+    ).toBeNull();
   });
 
   it("refuses a person whose meta.users.status is not active, whatever minted the token", () => {
     for (const status of ["suspended", "deleted"]) {
       for (const mintedHere of [true, false]) {
         expect(
-          sessionStandingRefusal({ standing: { status, sessionEpoch: 2 }, mintedHere, tokenEpoch: 2 }),
+          sessionStandingRefusal({
+            standing: { status, sessionEpoch: 2 },
+            mintedHere,
+            tokenEpoch: 2,
+          }),
         ).toBe("user_not_active");
       }
     }
@@ -94,14 +104,18 @@ describe("sessionStandingRefusal", () => {
   });
 
   it("does not read the generation of a token this deployment did not mint", () => {
-    expect(sessionStandingRefusal({ standing: active, mintedHere: false, tokenEpoch: null })).toBeNull();
+    expect(
+      sessionStandingRefusal({ standing: active, mintedHere: false, tokenEpoch: null }),
+    ).toBeNull();
   });
 
   it("refuses a session minted here whose user row is gone, and leaves a foreign one to the membership check", () => {
     expect(sessionStandingRefusal({ standing: null, mintedHere: true, tokenEpoch: 0 })).toBe(
       "user_unknown",
     );
-    expect(sessionStandingRefusal({ standing: null, mintedHere: false, tokenEpoch: null })).toBeNull();
+    expect(
+      sessionStandingRefusal({ standing: null, mintedHere: false, tokenEpoch: null }),
+    ).toBeNull();
   });
 });
 
@@ -113,7 +127,9 @@ describe("withSessionStandingCheck", () => {
       loginKid: KID,
       onRefused: (u, r) => refused.push([u, r]),
     });
-    expect(await resolver.resolve(bearerInput({ sep: 0 }))).toEqual({ refusedAs: "principal_disabled" });
+    expect(await resolver.resolve(bearerInput({ sep: 0 }))).toEqual({
+      refusedAs: "principal_disabled",
+    });
     expect(refused).toEqual([[USER, "user_not_active"]]);
   });
 
@@ -123,7 +139,9 @@ describe("withSessionStandingCheck", () => {
       directory: directory(standing),
       loginKid: KID,
     });
-    expect(await resolver.resolve(bearerInput({ sep: 0 }))).toEqual({ refusedAs: "principal_disabled" });
+    expect(await resolver.resolve(bearerInput({ sep: 0 }))).toEqual({
+      refusedAs: "principal_disabled",
+    });
     expect(await resolver.resolve(bearerInput({ sep: 1 }))).toEqual(person());
   });
 
@@ -185,10 +203,13 @@ describe("withSessionStandingCheck", () => {
   it("passes an inner refusal and an unknown principal through untouched", async () => {
     const calls: string[] = [];
     for (const answer of [null, { refusedAs: "principal_locked" as const }]) {
-      const resolver = withSessionStandingCheck({ resolve: async () => answer }, {
-        directory: directory({ status: "active", sessionEpoch: 0 }, calls),
-        loginKid: KID,
-      });
+      const resolver = withSessionStandingCheck(
+        { resolve: async () => answer },
+        {
+          directory: directory({ status: "active", sessionEpoch: 0 }, calls),
+          loginKid: KID,
+        },
+      );
       expect(await resolver.resolve(bearerInput({}))).toEqual(answer);
     }
     expect(calls).toEqual([]);
@@ -199,9 +220,12 @@ describe("CachedSessionStandingDirectory", () => {
   it("serves within the TTL, re-reads after it, and forgets on demand", async () => {
     let ms = 0;
     const calls: string[] = [];
-    const cache = new CachedSessionStandingDirectory(directory({ status: "active", sessionEpoch: 0 }, calls), {
-      now: () => new Date(ms),
-    });
+    const cache = new CachedSessionStandingDirectory(
+      directory({ status: "active", sessionEpoch: 0 }, calls),
+      {
+        now: () => new Date(ms),
+      },
+    );
     await cache.standingOf(USER);
     await cache.standingOf(USER.toUpperCase());
     expect(calls).toHaveLength(1);

@@ -35,7 +35,9 @@ describe("userIdentityFromStore", () => {
   });
 
   function readerOf(
-    answer: (id: string) => Promise<{ readonly displayName: string | null; readonly email: string } | null>,
+    answer: (
+      id: string,
+    ) => Promise<{ readonly displayName: string | null; readonly email: string } | null>,
   ): UserIdentityReader {
     return {
       getById: async (id) => {
@@ -79,10 +81,13 @@ describe("userIdentityFromStore", () => {
     // console after an operator has just provisioned them — `CachedAbacAttributeDirectory`'s
     // reasoning, which this copies.
     const clock = fakeClock();
-    const resolve = userIdentityFromStore(readerOf(async () => null), {
-      onError: record,
-      now: clock.now,
-    });
+    const resolve = userIdentityFromStore(
+      readerOf(async () => null),
+      {
+        onError: record,
+        now: clock.now,
+      },
+    );
     expect(await resolve(ADA)).toBeNull();
     clock.advance(DEFAULT_USER_IDENTITY_ABSENCE_TTL_MS - 1);
     await resolve(ADA);
@@ -227,7 +232,9 @@ describe("userIdentityFromStore", () => {
     it("drops a cached absence, which is the provisioning case", async () => {
       let provisioned = false;
       const resolve = userIdentityFromStore(
-        readerOf(async () => (provisioned ? { displayName: null, email: "bob@example.test" } : null)),
+        readerOf(async () =>
+          provisioned ? { displayName: null, email: "bob@example.test" } : null,
+        ),
         { onError: record },
       );
       expect(await resolve(BOB)).toBeNull();

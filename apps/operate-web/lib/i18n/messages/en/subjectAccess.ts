@@ -1,7 +1,9 @@
 export const subjectAccess = {
   "subjectAccess.title": "Subject access",
-  "subjectAccess.subtitle": "Requests from people asking what you hold about them, or asking you to erase it, each with its legal deadline",
-  "subjectAccess.notServed": "Subject access requests are not turned on for this deployment. Ask the platform operator.",
+  "subjectAccess.subtitle":
+    "Requests from people asking what you hold about them, or asking you to erase it, each with its legal deadline",
+  "subjectAccess.notServed":
+    "Subject access requests are not turned on for this deployment. Ask the platform operator.",
   "subjectAccess.loading": "Loading…",
   "subjectAccess.submitTitle": "Record a request",
   "subjectAccess.submitHelp":
@@ -14,7 +16,8 @@ export const subjectAccess = {
   "subjectAccess.erasure.help":
     "Only the person who verified the request can erase. Plan first: the plan lists every record of this person and what happens to it, as each record type declares. Nothing is written until you erase, and the erase runs exactly the plan you reviewed, in one transaction, or nothing.",
   "subjectAccess.erasure.alsoIdentifiedBy": "Also search for the same value in",
-  "subjectAccess.erasure.alsoHelp": "Tick another field only if this value identifies the same person there too.",
+  "subjectAccess.erasure.alsoHelp":
+    "Tick another field only if this value identifies the same person there too.",
   "subjectAccess.erasure.plan": "Plan the erasure",
   "subjectAccess.erasure.counts":
     "{deleted} records deleted, {anonymised} anonymised, {retained} kept under a legal obligation; {referencing} other records refer to them and are left alone.",
@@ -26,19 +29,23 @@ export const subjectAccess = {
   "subjectAccess.erasure.outcome.retained": "Kept",
   "subjectAccess.erasure.fields": "Fields replaced: {fields}",
   "subjectAccess.erasure.obligation": "Kept under: {obligation}",
-  "subjectAccess.erasure.referencingHelp": "These records refer to the person's records and are not changed:",
+  "subjectAccess.erasure.referencingHelp":
+    "These records refer to the person's records and are not changed:",
   "subjectAccess.erasure.referenceCleared": "its link is cleared",
   "subjectAccess.erasure.planDigest": "Plan digest:",
-  "subjectAccess.erasure.warning": "Erasing cannot be undone. Deleted records are gone, and anonymised fields keep no trace of the old values.",
+  "subjectAccess.erasure.warning":
+    "Erasing cannot be undone. Deleted records are gone, and anonymised fields keep no trace of the old values.",
   "subjectAccess.erasure.erase": "Erase, as planned",
-  "subjectAccess.erasure.doneNotice": "Request {id} was answered: the person was erased and the proof was recorded.",
+  "subjectAccess.erasure.doneNotice":
+    "Request {id} was answered: the person was erased and the proof was recorded.",
   "subjectAccess.erasure.proof": "Proof (tombstone)",
   "subjectAccess.erasure.manifestDigest": "Erasure manifest digest",
   "subjectAccess.erasure.chainSequence": "Audit chain entry",
   "subjectAccess.identifiedBy": "Identified by",
   "subjectAccess.value": "Value",
   "subjectAccess.notes": "How the request arrived (optional)",
-  "subjectAccess.noIdentifiers": "This workspace's design marks no field as identifying a person, so no request can be recorded.",
+  "subjectAccess.noIdentifiers":
+    "This workspace's design marks no field as identifying a person, so no request can be recorded.",
   "subjectAccess.submit": "Record the request",
   "subjectAccess.submittedNotice": "Request {id} was recorded. Its deadline is {at}.",
   "subjectAccess.show": "Show",
@@ -55,17 +62,20 @@ export const subjectAccess = {
   "subjectAccess.exportDigest": "Export digest",
   "subjectAccess.rejectedReason": "Reason for refusal",
   "subjectAccess.downloadExport": "Download the export",
-  "subjectAccess.verifyHelp": "Confirm the requester is the person they say they are. Someone other than the person who recorded the request must do this.",
+  "subjectAccess.verifyHelp":
+    "Confirm the requester is the person they say they are. Someone other than the person who recorded the request must do this.",
   "subjectAccess.verify": "Identity verified",
   "subjectAccess.verifiedNotice": "Request {id} was verified.",
   "subjectAccess.fulfilValue": "The identifier value, again",
-  "subjectAccess.fulfilHelp": "It must be the value the request was recorded with. The export runs with your access and its digest is kept on the request.",
+  "subjectAccess.fulfilHelp":
+    "It must be the value the request was recorded with. The export runs with your access and its digest is kept on the request.",
   "subjectAccess.fulfil": "Fulfil with the export",
   "subjectAccess.fulfilledNotice": "Request {id} was fulfilled.",
   "subjectAccess.rejectReason": "Why the request is refused",
   "subjectAccess.reject": "Refuse",
   "subjectAccess.rejectedNotice": "Request {id} was refused.",
-  "subjectAccess.rejectedLateNotice": "Request {id} was refused after its deadline, so it is recorded as answered late.",
+  "subjectAccess.rejectedLateNotice":
+    "Request {id} was refused after its deadline, so it is recorded as answered late.",
   "subjectAccess.extendBy": "Extend by",
   "subjectAccess.oneMonth": "One month",
   "subjectAccess.twoMonths": "Two months",
@@ -86,7 +96,8 @@ export const subjectAccess = {
   "subjectAccess.contactEmail": "Requester's email address (optional)",
   "subjectAccess.contactEmailHelp":
     "Used only to tell the requester if the deadline is extended, as Article 12(3) requires. It is not shown again.",
-  "subjectAccess.notExtendable": "This deadline cannot be extended: it was extended already, or it has passed.",
+  "subjectAccess.notExtendable":
+    "This deadline cannot be extended: it was extended already, or it has passed.",
   "subjectAccess.status.submitted": "Recorded",
   "subjectAccess.status.verified": "Identity verified",
   "subjectAccess.status.in_progress": "In progress",

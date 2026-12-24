@@ -23,13 +23,25 @@ describe("classifyHttpStatus", () => {
 
 describe("LocalProviderError.isRetryable", () => {
   it("treats transient kinds as retryable", () => {
-    for (const kind of ["rate_limit_error", "server_error", "service_unavailable", "network_error", "timeout_error", "model_not_loaded"] as const) {
+    for (const kind of [
+      "rate_limit_error",
+      "server_error",
+      "service_unavailable",
+      "network_error",
+      "timeout_error",
+      "model_not_loaded",
+    ] as const) {
       expect(new LocalProviderError({ kind, message: "x" }).isRetryable()).toBe(true);
     }
   });
 
   it("treats client errors as non-retryable", () => {
-    for (const kind of ["invalid_request_error", "authentication_error", "not_found_error", "unknown_error"] as const) {
+    for (const kind of [
+      "invalid_request_error",
+      "authentication_error",
+      "not_found_error",
+      "unknown_error",
+    ] as const) {
       expect(new LocalProviderError({ kind, message: "x" }).isRetryable()).toBe(false);
     }
   });

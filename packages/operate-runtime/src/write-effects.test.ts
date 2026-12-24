@@ -1,11 +1,20 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFAULT_DRAIN_PAGE_SIZE, isReadCeilingExceeded, ReadCeilingExceeded } from "./list-drain.js";
+import {
+  DEFAULT_DRAIN_PAGE_SIZE,
+  isReadCeilingExceeded,
+  ReadCeilingExceeded,
+} from "./list-drain.js";
 import { settlementCoverageGuard } from "./write-guards.js";
 import { PostingRefused } from "./posting-period.js";
 import type { FinanceSettings, TenantSettings } from "./settings.js";
 import type { TaxRemittanceWiring } from "./tax-remittance.js";
-import { InMemoryEntityStore, ReferenceNotFound, type EntityRecord, type EntityStore } from "./store.js";
+import {
+  InMemoryEntityStore,
+  ReferenceNotFound,
+  type EntityRecord,
+  type EntityStore,
+} from "./store.js";
 import {
   bankCashPlacementEffect,
   bankCashPlacementReversalEffect,
@@ -37,9 +46,21 @@ const clock = { now: () => new Date("2026-06-21T00:00:00.000Z") };
  * A posted recognition entry `<number>-AR` debiting AR and crediting revenue for `total`, which is
  * what the credit-note effect mirrors — its only path since ADR-0475 deleted the two-line fallback.
  */
-async function seedRecognition(store: InMemoryEntityStore, number: string, total: number, currency = "USD"): Promise<void> {
-  const entry = await store.create(TENANT, "JournalEntry", { entry_number: `${number}-AR`, state: "posted", source: "invoice" });
-  for (const [account, debit, credit] of [["ar", total, 0], ["revenue", 0, total]] as const) {
+async function seedRecognition(
+  store: InMemoryEntityStore,
+  number: string,
+  total: number,
+  currency = "USD",
+): Promise<void> {
+  const entry = await store.create(TENANT, "JournalEntry", {
+    entry_number: `${number}-AR`,
+    state: "posted",
+    source: "invoice",
+  });
+  for (const [account, debit, credit] of [
+    ["ar", total, 0],
+    ["revenue", 0, total],
+  ] as const) {
     await store.create(TENANT, "JournalLine", {
       journal_entry_id: String(entry.id),
       ledger_account_id: account,
@@ -89,7 +110,11 @@ async function postedEntryWithLines() {
   return { store, id, entry };
 }
 
-function reverseInput(store: InMemoryEntityStore, id: string, before: Record<string, unknown>): WriteEffectInput {
+function reverseInput(
+  store: InMemoryEntityStore,
+  id: string,
+  before: Record<string, unknown>,
+): WriteEffectInput {
   return {
     operation: "update",
     entity: "JournalEntry",
@@ -128,8 +153,12 @@ describe("journalReversalEffect", () => {
   it("negates each line by swapping debit↔credit (and the functional pair)", async () => {
     const { store, id, entry } = await postedEntryWithLines();
     await effect(reverseInput(store, id, entry));
-    const rev = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "JE-2026-00007-REV")!;
-    const revLines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === rev.id);
+    const rev = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "JE-2026-00007-REV",
+    )!;
+    const revLines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === rev.id,
+    );
     expect(revLines.length).toBe(2);
     const cash = revLines.find((l) => l.ledger_account_id === "cash")!;
     expect(cash.debit).toBe(0);
@@ -173,8 +202,20 @@ describe("invoiceVoidCreditNoteEffect", () => {
     return { store, id, inv };
   }
 
-  function voidInput(store: InMemoryEntityStore, id: string, before: Record<string, unknown>): WriteEffectInput {
-    return { operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "void" }, store };
+  function voidInput(
+    store: InMemoryEntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput {
+    return {
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "void" },
+      store,
+    };
   }
 
   it("creates a credit note linked to the voided invoice with mirrored totals", async () => {
@@ -194,7 +235,9 @@ describe("invoiceVoidCreditNoteEffect", () => {
   it("mirrors each invoice line onto the credit note", async () => {
     const { store, id, inv } = await issuedInvoice();
     await effect(voidInput(store, id, inv));
-    const cn = (await store.list(TENANT, "Invoice")).find((i) => i.document_type === "credit_note")!;
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (i) => i.document_type === "credit_note",
+    )!;
     const cnLines = (await store.list(TENANT, "InvoiceLine")).filter((l) => l.invoice_id === cn.id);
     expect(cnLines.length).toBe(1);
     expect(cnLines[0]?.line_total).toBe(105);
@@ -216,7 +259,9 @@ describe("invoiceVoidCreditNoteEffect", () => {
   it("issues a partial credit note for a credit_amount below the total", async () => {
     const { store, id, inv } = await issuedInvoice();
     await effect(voidInput(store, id, { ...inv, credit_amount: 40 }));
-    const cn = (await store.list(TENANT, "Invoice")).find((i) => i.document_type === "credit_note")!;
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (i) => i.document_type === "credit_note",
+    )!;
     expect(cn.total).toBe(40);
     expect(cn.notes).toBe("Partial credit note for INV-2026-00005");
     const cnLines = (await store.list(TENANT, "InvoiceLine")).filter((l) => l.invoice_id === cn.id);
@@ -232,7 +277,9 @@ describe("invoiceVoidCreditNoteEffect", () => {
   it("credits the full total when credit_amount >= total", async () => {
     const { store, id, inv } = await issuedInvoice();
     await effect(voidInput(store, id, { ...inv, credit_amount: 999 }));
-    const cn = (await store.list(TENANT, "Invoice")).find((i) => i.document_type === "credit_note")!;
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (i) => i.document_type === "credit_note",
+    )!;
     expect(cn.total).toBe(105);
     expect(cn.notes).toBe("Credit note for INV-2026-00005");
   });
@@ -254,19 +301,37 @@ describe("creditNoteGlPostingEffect (AR↔GL bridge)", () => {
     await seedRecognition(store, "INV-2026-00009", 200, "EUR");
     return { store, id: String(inv.id), inv };
   }
-  const voidIt = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>): WriteEffectInput =>
-    ({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "void" }, store });
+  const voidIt = (
+    store: InMemoryEntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput => ({
+    operation: "transition",
+    entity: "Invoice",
+    tenantId: TENANT,
+    id,
+    before,
+    after: { ...before, state: "void" },
+    store,
+  });
   const linesOf = async (store: InMemoryEntityStore, number: string) => {
     const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === number);
-    return entry === undefined ? [] : (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    return entry === undefined
+      ? []
+      : (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
   };
 
   it("posts the mirror of the recognition entry for the full credit, on its accounts and currency", async () => {
     const { store, id, inv } = await issued();
     await effect(voidIt(store, id, inv));
     const lines = await linesOf(store, "INV-2026-00009-CN-GL");
-    expect(lines.map((l) => [l.ledger_account_id, Number(l.debit), Number(l.credit)]).sort()).toEqual(
-      [["ar", 0, 200], ["revenue", 200, 0]].sort(),
+    expect(
+      lines.map((l) => [l.ledger_account_id, Number(l.debit), Number(l.credit)]).sort(),
+    ).toEqual(
+      [
+        ["ar", 0, 200],
+        ["revenue", 200, 0],
+      ].sort(),
     );
     expect(lines.every((l) => l.currency === "EUR")).toBe(true);
   });
@@ -291,7 +356,13 @@ describe("creditNoteGlPostingEffect (AR↔GL bridge)", () => {
     // `functional = amount`, so a EUR invoice's credit carried EUR as functional, and it reversed no
     // tax. `compile.ts` never selected it; with no recognition there is nothing to mirror.
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-N", state: "sent", document_type: "invoice", currency: "EUR", total: 50 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-N",
+      state: "sent",
+      document_type: "invoice",
+      currency: "EUR",
+      total: 50,
+    });
     await effect(voidIt(store, String(inv.id), inv));
     expect(await store.list(TENANT, "JournalEntry")).toEqual([]);
   });
@@ -313,19 +384,38 @@ describe("recognitionGlPostingEffect (tax split)", () => {
     clock,
   });
   const issue = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>) =>
-    invoiceRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "sent" }, store });
+    invoiceRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "sent" },
+      store,
+    });
 
   it("splits revenue and tax on a taxed invoice (AR = subtotal + tax)", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-T", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-T",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     await issue(store, String(inv.id), inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(3);
     expect(lines.find((l) => l.ledger_account_id === "ar")!.debit).toBe(120);
     expect(lines.find((l) => l.ledger_account_id === "revenue")!.credit).toBe(100);
     expect(lines.find((l) => l.ledger_account_id === "tax_payable")!.credit).toBe(20);
-    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(lines.reduce((s, l) => s + Number(l.credit), 0));
+    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l.credit), 0),
+    );
   });
 
   // Ported from the deleted `paymentGlPostingEffect` block, which held the only assertion anywhere
@@ -335,7 +425,14 @@ describe("recognitionGlPostingEffect (tax split)", () => {
   // The branch is reachable through the shipped Invoice wiring (compile.ts sets it for credit_note).
   it("skips a credit note reaching its recognized state (a credit note reverses, it doesn't recognize)", async () => {
     const store = new InMemoryEntityStore();
-    const cn = await store.create(TENANT, "Invoice", { invoice_number: "CN-R", state: "draft", document_type: "credit_note", subtotal: 100, tax_total: 20, total: 120 });
+    const cn = await store.create(TENANT, "Invoice", {
+      invoice_number: "CN-R",
+      state: "draft",
+      document_type: "credit_note",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     await issue(store, String(cn.id), cn);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
     expect((await store.list(TENANT, "JournalLine")).length).toBe(0);
@@ -343,10 +440,17 @@ describe("recognitionGlPostingEffect (tax split)", () => {
 
   it("degrades to a single net line when there's no tax / the split doesn't reconcile", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-U", state: "draft", document_type: "invoice", total: 50 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-U",
+      state: "draft",
+      document_type: "invoice",
+      total: 50,
+    });
     await issue(store, String(inv.id), inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(2);
     expect(lines.find((l) => l.ledger_account_id === "ar")!.debit).toBe(50);
     expect(lines.find((l) => l.ledger_account_id === "revenue")!.credit).toBe(50);
@@ -367,10 +471,26 @@ describe("recognitionGlPostingEffect (tax split)", () => {
       clock,
     });
     const store = new InMemoryEntityStore();
-    const bill = await store.create(TENANT, "Bill", { bill_number: "BILL-T", state: "draft", subtotal: 200, tax_total: 10, total: 210 });
-    await billRec({ operation: "transition", entity: "Bill", tenantId: TENANT, id: String(bill.id), before: bill, after: { ...bill, state: "approved" }, store });
+    const bill = await store.create(TENANT, "Bill", {
+      bill_number: "BILL-T",
+      state: "draft",
+      subtotal: 200,
+      tax_total: 10,
+      total: 210,
+    });
+    await billRec({
+      operation: "transition",
+      entity: "Bill",
+      tenantId: TENANT,
+      id: String(bill.id),
+      before: bill,
+      after: { ...bill, state: "approved" },
+      store,
+    });
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.find((l) => l.ledger_account_id === "ap")!.credit).toBe(210);
     expect(lines.find((l) => l.ledger_account_id === "expense")!.debit).toBe(200);
     expect(lines.find((l) => l.ledger_account_id === "tax_input")!.debit).toBe(10);
@@ -395,15 +515,42 @@ describe("computeLineTaxBreakdown", () => {
     expect(b.netTotal).toBe(400);
     expect(b.taxTotal).toBe(65); // (300×20%) + (100×5%) = 60 + 5
     expect(b.groups).toEqual([
-      { label: "VAT20", tax: 60, accountCode: null, jurisdiction: null, withholding: false, selfAssessed: false },
-      { label: "VAT5", tax: 5, accountCode: null, jurisdiction: null, withholding: false, selfAssessed: false },
+      {
+        label: "VAT20",
+        tax: 60,
+        accountCode: null,
+        jurisdiction: null,
+        withholding: false,
+        selfAssessed: false,
+      },
+      {
+        label: "VAT5",
+        tax: 5,
+        accountCode: null,
+        jurisdiction: null,
+        withholding: false,
+        selfAssessed: false,
+      },
     ]);
   });
 
   it("carries the per-code GL account code onto its group", () => {
     const codes = new Map([["wht", { rate: 10, label: "WHT10", accountCode: "2155" }]]);
-    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: "wht", flatRatePct: null }], codes, 2);
-    expect(b.groups).toEqual([{ label: "WHT10", tax: 10, accountCode: "2155", jurisdiction: null, withholding: false, selfAssessed: false }]);
+    const b = computeLineTaxBreakdown(
+      [{ net: 100, taxCodeId: "wht", flatRatePct: null }],
+      codes,
+      2,
+    );
+    expect(b.groups).toEqual([
+      {
+        label: "WHT10",
+        tax: 10,
+        accountCode: "2155",
+        jurisdiction: null,
+        withholding: false,
+        selfAssessed: false,
+      },
+    ]);
   });
 
   it("separates withholding tax from regular tax in the totals", () => {
@@ -423,16 +570,43 @@ describe("computeLineTaxBreakdown", () => {
     expect(b.taxTotal).toBe(200); // VAT only, part of total
     expect(b.withholdingTotal).toBe(100); // WHT contra, not part of total
     expect(b.groups).toEqual([
-      { label: "VAT20", tax: 200, accountCode: null, jurisdiction: null, withholding: false, selfAssessed: false },
-      { label: "WHT10", tax: 100, accountCode: "2155", jurisdiction: null, withholding: true, selfAssessed: false },
+      {
+        label: "VAT20",
+        tax: 200,
+        accountCode: null,
+        jurisdiction: null,
+        withholding: false,
+        selfAssessed: false,
+      },
+      {
+        label: "WHT10",
+        tax: 100,
+        accountCode: "2155",
+        jurisdiction: null,
+        withholding: true,
+        selfAssessed: false,
+      },
     ]);
   });
 
   it("falls back to the flat rate when no code, labelled by rate", () => {
-    const b = computeLineTaxBreakdown([{ net: 100, taxCodeId: null, flatRatePct: 10 }], new Map(), 2);
+    const b = computeLineTaxBreakdown(
+      [{ net: 100, taxCodeId: null, flatRatePct: 10 }],
+      new Map(),
+      2,
+    );
     expect(b.taxTotal).toBe(10);
     expect(b.withholdingTotal).toBe(0);
-    expect(b.groups).toEqual([{ label: "10%", tax: 10, accountCode: null, jurisdiction: null, withholding: false, selfAssessed: false }]);
+    expect(b.groups).toEqual([
+      {
+        label: "10%",
+        tax: 10,
+        accountCode: null,
+        jurisdiction: null,
+        withholding: false,
+        selfAssessed: false,
+      },
+    ]);
   });
 
   it("ignores zero-rate lines", () => {
@@ -472,10 +646,18 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
 
   it("owes the cent up when the true tax is an exact half-cent", () => {
     // 0.70 × 5% = 0.035 exactly. Half-away-from-zero owes 0.04; the double form answered 0.03.
-    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: null, flatRatePct: 5 }], new Map(), 2);
+    const b = computeLineTaxBreakdown(
+      [{ net: 0.7, taxCodeId: null, flatRatePct: 5 }],
+      new Map(),
+      2,
+    );
     expect(b.taxTotal).toBe(0.04);
     // 13.40 × 7.5% = 1.005 exactly -> 1.01, not 1.00.
-    const c = computeLineTaxBreakdown([{ net: 13.4, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 2);
+    const c = computeLineTaxBreakdown(
+      [{ net: 13.4, taxCodeId: null, flatRatePct: 7.5 }],
+      new Map(),
+      2,
+    );
     expect(c.taxTotal).toBe(1.01);
   });
 
@@ -489,8 +671,11 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
         pairs++;
         const want = exactCents(netCents, rate);
         const got = Math.round(
-          computeLineTaxBreakdown([{ net: netCents / 100, taxCodeId: null, flatRatePct: rate }], new Map(), 2)
-            .taxTotal * 100,
+          computeLineTaxBreakdown(
+            [{ net: netCents / 100, taxCodeId: null, flatRatePct: rate }],
+            new Map(),
+            2,
+          ).taxTotal * 100,
         );
         if (got !== want) {
           divergent++;
@@ -507,7 +692,11 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // No declared field can produce a 4th decimal, but truncating one is not the safe failure:
     // 1234.56 @ 0.0625% truncated to 0.063% answers 0.78 where the exact figure is 0.77 — wrong,
     // and in the over direction. The fallback keeps the rate the caller stated.
-    const b = computeLineTaxBreakdown([{ net: 1234.56, taxCodeId: null, flatRatePct: 0.0625 }], new Map(), 2);
+    const b = computeLineTaxBreakdown(
+      [{ net: 1234.56, taxCodeId: null, flatRatePct: 0.0625 }],
+      new Map(),
+      2,
+    );
     expect(b.taxTotal).toBe(0.77);
     expect(b.taxTotal).not.toBe(0.78);
   });
@@ -519,7 +708,11 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // crumb. (The *accumulation* half of this change is belt-and-braces rather than a fix:
     // measured, summing 2-dp doubles and rounding once first disagrees with an integer sum at
     // 10^6 lines of ~1000 units, which no document reaches.)
-    const lines = Array.from({ length: 100 }, () => ({ net: 0.7, taxCodeId: null, flatRatePct: 5 }));
+    const lines = Array.from({ length: 100 }, () => ({
+      net: 0.7,
+      taxCodeId: null,
+      flatRatePct: 5,
+    }));
     const b = computeLineTaxBreakdown(lines, new Map(), 2);
     expect(b.netTotal).toBe(70);
     expect(b.taxTotal).toBe(4);
@@ -530,8 +723,14 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
     // recognition effect's reconciliation gate and the cent lands unmitigated on the AR control
     // amount (total − withholdingTotal) and on the document's stamped withholding_total, which a
     // WHT certificate's amount is prefilled from. 0.70 @ 5% withholding: 0.04, so AR is 0.66.
-    const codes = new Map([["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }]]);
-    const b = computeLineTaxBreakdown([{ net: 0.7, taxCodeId: "wht", flatRatePct: null }], codes, 2);
+    const codes = new Map([
+      ["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }],
+    ]);
+    const b = computeLineTaxBreakdown(
+      [{ net: 0.7, taxCodeId: "wht", flatRatePct: null }],
+      codes,
+      2,
+    );
     expect(b.withholdingTotal).toBe(0.04);
     expect(b.taxTotal).toBe(0);
     // In minor units, and deliberately: `0.7 - 0.04` is 0.6599999999999999, which is the drift this
@@ -546,15 +745,27 @@ describe("computeLineTaxBreakdown — the half-cent boundary", () => {
 describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0528)", () => {
   it("keeps a KWD line's fils and rounds a JPY line to the yen, where USD rounds to the cent", () => {
     // 13.405 × 7.5% = 1.005375. KWD owes 1.005; USD (net 13.41) owes 1.01; JPY 1340 owes 101.
-    expect(computeLineTaxBreakdown([{ net: 13.405, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 3).taxTotal).toBe(1.005);
-    expect(computeLineTaxBreakdown([{ net: 13.41, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 2).taxTotal).toBe(1.01);
-    expect(computeLineTaxBreakdown([{ net: 1340, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 0).taxTotal).toBe(101);
+    expect(
+      computeLineTaxBreakdown([{ net: 13.405, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 3)
+        .taxTotal,
+    ).toBe(1.005);
+    expect(
+      computeLineTaxBreakdown([{ net: 13.41, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 2)
+        .taxTotal,
+    ).toBe(1.01);
+    expect(
+      computeLineTaxBreakdown([{ net: 1340, taxCodeId: null, flatRatePct: 7.5 }], new Map(), 0)
+        .taxTotal,
+    ).toBe(101);
   });
 
   it("owes the fils up at an exact half-fils, never the cent", () => {
     // 0.070 × 5% = 0.0035 exactly → 0.004 in KWD; a two-place answer of 0.00 would lose four fils
     // a line, and 0.01 would overstate it by six.
-    expect(computeLineTaxBreakdown([{ net: 0.07, taxCodeId: null, flatRatePct: 5 }], new Map(), 3).taxTotal).toBe(0.004);
+    expect(
+      computeLineTaxBreakdown([{ net: 0.07, taxCodeId: null, flatRatePct: 5 }], new Map(), 3)
+        .taxTotal,
+    ).toBe(0.004);
   });
 
   it("is exact over the same sweep in fils, and never errs upward", () => {
@@ -570,7 +781,11 @@ describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0528)",
     for (const rate of [5, 7.5, 2.28, 0.175, 12.5, 15, 20]) {
       for (const netFils of [7, 70, 1250, 13405, 99999, 1000001, 123456789]) {
         const got = Math.round(
-          computeLineTaxBreakdown([{ net: netFils / 1000, taxCodeId: null, flatRatePct: rate }], new Map(), 3).taxTotal * 1000,
+          computeLineTaxBreakdown(
+            [{ net: netFils / 1000, taxCodeId: null, flatRatePct: rate }],
+            new Map(),
+            3,
+          ).taxTotal * 1000,
         );
         if (got !== exactFils(netFils, rate)) divergent++;
       }
@@ -579,8 +794,14 @@ describe("computeLineTaxBreakdown — the currency's own minor unit (ADR-0528)",
   });
 
   it("splits a KWD withholding figure to the fils, so AR is total less withholding exactly", () => {
-    const codes = new Map([["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }]]);
-    const b = computeLineTaxBreakdown([{ net: 100.125, taxCodeId: "wht", flatRatePct: null }], codes, 3);
+    const codes = new Map([
+      ["wht", { rate: 5, label: "WHT5", accountCode: "2155", withholding: true }],
+    ]);
+    const b = computeLineTaxBreakdown(
+      [{ net: 100.125, taxCodeId: "wht", flatRatePct: null }],
+      codes,
+      3,
+    );
     expect(b.withholdingTotal).toBe(5.006); // 5.00625 → 5.006
     expect(Math.round(b.netTotal * 1000) - Math.round(b.withholdingTotal * 1000)).toBe(95119);
   });
@@ -598,27 +819,62 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
     controlDescription: "AR",
     netDescription: "Revenue",
     taxDescription: "Tax payable",
-    taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+    taxLines: {
+      entity: "InvoiceLine",
+      refField: "invoice_id",
+      netField: "line_total",
+      withholdingAccountRef: "wht_receivable",
+    },
     stampWithholdingField: "withholding_total",
     clock,
   });
   const issue = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>) =>
-    invoiceRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "sent" }, store });
+    invoiceRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "sent" },
+      store,
+    });
 
   it("posts a code's tax line to its own GL account, others to the default", async () => {
     const store = new InMemoryEntityStore();
     // The output-VAT code carries its own liability account; the reduced code doesn't.
     await store.create(TENANT, "LedgerAccount", { id: "acc_vat_out", account_code: "2150" });
-    await store.create(TENANT, "TaxCode", { id: "std", code: "VAT20", rate_pct: 20, gl_account_code: "2150" });
+    await store.create(TENANT, "TaxCode", {
+      id: "std",
+      code: "VAT20",
+      rate_pct: 20,
+      gl_account_code: "2150",
+    });
     await store.create(TENANT, "TaxCode", { id: "red", code: "VAT5", rate_pct: 5 });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-PA", state: "draft", document_type: "invoice", subtotal: 400, tax_total: 65, total: 465 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-PA",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 400,
+      tax_total: 65,
+      total: 465,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 300, tax_code_id: "std" });
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "red" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 300,
+      tax_code_id: "std",
+    });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "red",
+    });
 
     await issue(store, invId, inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     // VAT20 → its own account; VAT5 → the default tax_payable.
     const vat20 = lines.find((l) => l.description === "Tax payable (VAT20)")!;
     const vat5 = lines.find((l) => l.description === "Tax payable (VAT5)")!;
@@ -626,7 +882,9 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
     expect(vat20.credit).toBe(60);
     expect(vat5.ledger_account_id).toBe("tax_payable");
     expect(vat5.credit).toBe(5);
-    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(lines.reduce((s, l) => s + Number(l.credit), 0));
+    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l.credit), 0),
+    );
   });
 
   it("uses the per-jurisdiction default account when the code has no own account", async () => {
@@ -641,21 +899,54 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+      },
       resolveJurisdictionAccounts: async () => ({ UK: "2201", DE: "2202" }),
       clock,
     });
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "LedgerAccount", { id: "acc_uk", account_code: "2201" });
     // A UK-jurisdiction code with no gl_account_code → posts to the UK default (2201).
-    await store.create(TENANT, "TaxCode", { id: "ukvat", code: "UKVAT", rate_pct: 20, jurisdiction: "UK" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-J", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    await store.create(TENANT, "TaxCode", {
+      id: "ukvat",
+      code: "UKVAT",
+      rate_pct: 20,
+      jurisdiction: "UK",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-J",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "ukvat" });
-    await jurisRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id: invId, before: inv, after: { ...inv, state: "sent" }, store });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "ukvat",
+    });
+    await jurisRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id: invId,
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
-    expect(lines.find((l) => l.description === "Tax payable (UKVAT)")!.ledger_account_id).toBe("acc_uk");
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
+    expect(lines.find((l) => l.description === "Tax payable (UKVAT)")!.ledger_account_id).toBe(
+      "acc_uk",
+    );
   });
 
   it("prefers the code's own gl_account_code over the per-jurisdiction default", async () => {
@@ -670,52 +961,127 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+      },
       resolveJurisdictionAccounts: async () => ({ UK: "2201" }),
       clock,
     });
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "LedgerAccount", { id: "acc_uk", account_code: "2201" });
     await store.create(TENANT, "LedgerAccount", { id: "acc_own", account_code: "2250" });
-    await store.create(TENANT, "TaxCode", { id: "ukvat", code: "UKVAT", rate_pct: 20, jurisdiction: "UK", gl_account_code: "2250" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-JO", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    await store.create(TENANT, "TaxCode", {
+      id: "ukvat",
+      code: "UKVAT",
+      rate_pct: 20,
+      jurisdiction: "UK",
+      gl_account_code: "2250",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-JO",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "ukvat" });
-    await jurisRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id: invId, before: inv, after: { ...inv, state: "sent" }, store });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "ukvat",
+    });
+    await jurisRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id: invId,
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
-    expect(lines.find((l) => l.description === "Tax payable (UKVAT)")!.ledger_account_id).toBe("acc_own");
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
+    expect(lines.find((l) => l.description === "Tax payable (UKVAT)")!.ledger_account_id).toBe(
+      "acc_own",
+    );
   });
 
   it("falls back to the default tax account when the code's gl_account_code doesn't resolve", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "TaxCode", { id: "std", code: "VAT20", rate_pct: 20, gl_account_code: "9999" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-PB", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    await store.create(TENANT, "TaxCode", {
+      id: "std",
+      code: "VAT20",
+      rate_pct: 20,
+      gl_account_code: "9999",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-PB",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "std" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "std",
+    });
     await issue(store, invId, inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
-    expect(lines.find((l) => l.description === "Tax payable (VAT20)")!.ledger_account_id).toBe("tax_payable");
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
+    expect(lines.find((l) => l.description === "Tax payable (VAT20)")!.ledger_account_id).toBe(
+      "tax_payable",
+    );
   });
 
   it("withholds from AR as a control-side contra when a withholding code is applied", async () => {
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "LedgerAccount", { id: "acc_wht", account_code: "1450" });
-    await store.create(TENANT, "TaxCode", { id: "wht", code: "WHT5", rate_pct: 5, kind: "withholding", gl_account_code: "1450" });
+    await store.create(TENANT, "TaxCode", {
+      id: "wht",
+      code: "WHT5",
+      rate_pct: 5,
+      kind: "withholding",
+      gl_account_code: "1450",
+    });
     // Net 1000, no VAT → total = 1000. WHT 5% = 50 withheld: AR 950 + WHT receivable 50.
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-W2", state: "draft", document_type: "invoice", subtotal: 1000, tax_total: 0, total: 1000 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-W2",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 1000,
+      tax_total: 0,
+      total: 1000,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 1000, tax_code_id: "wht" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 1000,
+      tax_code_id: "wht",
+    });
     await issue(store, invId, inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.find((l) => l.ledger_account_id === "ar")!.debit).toBe(950);
     const wht = lines.find((l) => l.description === "Withholding (WHT5)")!;
     expect(wht.ledger_account_id).toBe("acc_wht");
     expect(wht.debit).toBe(50); // same side as the control (debit), a contra asset
     expect(lines.find((l) => l.ledger_account_id === "revenue")!.credit).toBe(1000);
-    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(lines.reduce((s, l) => s + Number(l.credit), 0));
+    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l.credit), 0),
+    );
   });
 
   it("stamps the withholding total onto the invoice when configured", async () => {
@@ -730,16 +1096,45 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+      },
       stampWithholdingField: "withholding_total",
       clock,
     });
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "TaxCode", { id: "wht", code: "WHT5", rate_pct: 5, kind: "withholding" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-WS", state: "draft", document_type: "invoice", subtotal: 1000, tax_total: 0, total: 1000 });
+    await store.create(TENANT, "TaxCode", {
+      id: "wht",
+      code: "WHT5",
+      rate_pct: 5,
+      kind: "withholding",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-WS",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 1000,
+      tax_total: 0,
+      total: 1000,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 1000, tax_code_id: "wht" });
-    await stampingRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id: invId, before: inv, after: { ...inv, state: "sent" }, store });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 1000,
+      tax_code_id: "wht",
+    });
+    await stampingRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id: invId,
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
     const after = await store.get(TENANT, "Invoice", invId);
     expect(after?.withholding_total).toBe(50);
   });
@@ -756,16 +1151,40 @@ describe("recognitionGlPostingEffect — per-TaxCode GL account", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+      },
       stampWithholdingField: "withholding_total",
       clock,
     });
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "TaxCode", { id: "vat", code: "VAT20", rate_pct: 20, kind: "vat" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-NS", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-NS",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "vat" });
-    await stampingRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id: invId, before: inv, after: { ...inv, state: "sent" }, store });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "vat",
+    });
+    await stampingRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id: invId,
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
     const after = await store.get(TENANT, "Invoice", invId);
     expect(after?.withholding_total).toBeUndefined();
   });
@@ -783,61 +1202,126 @@ describe("recognitionGlPostingEffect — line-level tax codes", () => {
     controlDescription: "AR",
     netDescription: "Revenue",
     taxDescription: "Tax payable",
-    taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+    taxLines: {
+      entity: "InvoiceLine",
+      refField: "invoice_id",
+      netField: "line_total",
+      withholdingAccountRef: "wht_receivable",
+    },
     clock,
   });
   const issue = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>) =>
-    invoiceRec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "sent" }, store });
+    invoiceRec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "sent" },
+      store,
+    });
 
   it("posts one tax line per TaxCode from the invoice's lines", async () => {
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "TaxCode", { id: "std", code: "VAT20", rate_pct: 20 });
     await store.create(TENANT, "TaxCode", { id: "red", code: "VAT5", rate_pct: 5 });
     // 300 @ 20% = 60, 100 @ 5% = 5 → subtotal 400, tax 65, total 465
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-LT", state: "draft", document_type: "invoice", subtotal: 400, tax_total: 65, total: 465 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-LT",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 400,
+      tax_total: 65,
+      total: 465,
+    });
     const invId = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 300, tax_code_id: "std" });
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 100, tax_code_id: "red" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 300,
+      tax_code_id: "std",
+    });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 100,
+      tax_code_id: "red",
+    });
 
     await issue(store, invId, inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(4); // AR + revenue + 2 tax lines
     expect(lines.find((l) => l.ledger_account_id === "ar")!.debit).toBe(465);
     expect(lines.find((l) => l.ledger_account_id === "revenue")!.credit).toBe(400);
     const taxLines = lines.filter((l) => l.ledger_account_id === "tax_payable");
-    expect(taxLines.map((l) => l.description).sort()).toEqual(["Tax payable (VAT20)", "Tax payable (VAT5)"]);
+    expect(taxLines.map((l) => l.description).sort()).toEqual([
+      "Tax payable (VAT20)",
+      "Tax payable (VAT5)",
+    ]);
     expect(taxLines.reduce((s, l) => s + Number(l.credit), 0)).toBe(65);
-    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(lines.reduce((s, l) => s + Number(l.credit), 0));
+    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l.credit), 0),
+    );
   });
 
   it("falls back to the document-level split when lines don't reconcile to total", async () => {
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "TaxCode", { id: "std", code: "VAT20", rate_pct: 20 });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-MM", state: "draft", document_type: "invoice", subtotal: 100, tax_total: 20, total: 120 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-MM",
+      state: "draft",
+      document_type: "invoice",
+      subtotal: 100,
+      tax_total: 20,
+      total: 120,
+    });
     const invId = String(inv.id);
     // A line that doesn't add up to the document total → use the document split.
-    await store.create(TENANT, "InvoiceLine", { invoice_id: invId, line_total: 999, tax_code_id: "std" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: invId,
+      line_total: 999,
+      tax_code_id: "std",
+    });
     await issue(store, invId, inv);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(3);
     expect(lines.find((l) => l.ledger_account_id === "tax_payable")!.credit).toBe(20);
-    expect(lines.find((l) => l.ledger_account_id === "tax_payable")!.description).toBe("Tax payable");
+    expect(lines.find((l) => l.ledger_account_id === "tax_payable")!.description).toBe(
+      "Tax payable",
+    );
   });
 });
 
 describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
   const effect = paymentSettlementGlPostingEffect({ clock });
   const complete = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>) =>
-    effect({ operation: "transition", entity: "Payment", tenantId: TENANT, id, before, after: { ...before, state: "completed" }, store });
+    effect({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "completed" },
+      store,
+    });
 
   it("settles an inbound payment: debit cash, credit AR (partial amount)", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-1", state: "pending", direction: "inbound", amount: 40 });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-1",
+      state: "pending",
+      direction: "inbound",
+      amount: 40,
+    });
     await complete(store, String(pay.id), pay);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(2);
     expect(lines.find((l) => l.ledger_account_id === "cash")!.debit).toBe(40);
     expect(lines.find((l) => l.ledger_account_id === "accounts_receivable")!.credit).toBe(40);
@@ -845,10 +1329,18 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
 
   it("books a realized FX gain when cash received exceeds the AR cleared", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-2", state: "pending", direction: "inbound", amount: 100, cash_amount: 105 });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-2",
+      state: "pending",
+      direction: "inbound",
+      amount: 100,
+      cash_amount: 105,
+    });
     await complete(store, String(pay.id), pay);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     // The payment's own amount moves on both sides; the cash is worth more in the base currency than
     // the receivable it cleared, and the difference is a functional-only gain. It used to be posted as
     // transaction amounts, which put 5 of base currency into the payment's own currency balance.
@@ -865,10 +1357,18 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
 
   it("books a realized FX loss when cash received is short of the AR cleared", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-3", state: "pending", direction: "inbound", amount: 100, cash_amount: 95 });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-3",
+      state: "pending",
+      direction: "inbound",
+      amount: 100,
+      cash_amount: 95,
+    });
     await complete(store, String(pay.id), pay);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     const fx = lines.find((l) => l.ledger_account_id === "fx_gain_loss")!;
     expect([fx.debit, fx.credit, fx.functional_debit]).toEqual([0, 0, 5]); // loss
     const sum = (k: string) => lines.reduce((s, l) => s + Number(l[k]), 0);
@@ -878,19 +1378,33 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
 
   it("settles an outbound payment: debit AP, credit cash", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-4", state: "pending", direction: "outbound", amount: 80 });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-4",
+      state: "pending",
+      direction: "outbound",
+      amount: 80,
+    });
     await complete(store, String(pay.id), pay);
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.find((l) => l.ledger_account_id === "accounts_payable")!.debit).toBe(80);
     expect(lines.find((l) => l.ledger_account_id === "cash")!.credit).toBe(80);
   });
 
   it("posts a bank's fee to bank charges and the net to cash, settling the whole amount (ADR-0505)", async () => {
-    const sum = (ls: readonly Record<string, unknown>[], k: string) => ls.reduce((s, l) => s + Number(l[k]), 0);
+    const sum = (ls: readonly Record<string, unknown>[], k: string) =>
+      ls.reduce((s, l) => s + Number(l[k]), 0);
     // Money in: the customer sent 100.00, the bank kept 2.00, 98.00 arrived.
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-F", state: "pending", direction: "inbound", amount: "100.00", fee_amount: "2.00" });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-F",
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      fee_amount: "2.00",
+    });
     await complete(store, String(pay.id), pay);
     const lines = await store.list(TENANT, "JournalLine");
     expect(lines.map((l) => [l.ledger_account_id, l.debit, l.credit])).toEqual([
@@ -901,7 +1415,13 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
     expect(sum(lines, "functional_debit")).toBe(sum(lines, "functional_credit"));
     // Money out: a supplier was paid 100.00 and the bank charged 2.00 on top, so 102.00 left.
     const out = new InMemoryEntityStore();
-    const o = await out.create(TENANT, "Payment", { payment_number: "PAY-G", state: "pending", direction: "outbound", amount: "100.00", fee_amount: "2.00" });
+    const o = await out.create(TENANT, "Payment", {
+      payment_number: "PAY-G",
+      state: "pending",
+      direction: "outbound",
+      amount: "100.00",
+      fee_amount: "2.00",
+    });
     await complete(out, String(o.id), o);
     const outLines = await out.list(TENANT, "JournalLine");
     expect(outLines.map((l) => [l.ledger_account_id, l.debit, l.credit])).toEqual([
@@ -915,7 +1435,14 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
   it("values a fee at the rate the stated cash implies, so the entry balances in the base currency", async () => {
     const store = new InMemoryEntityStore();
     // EUR 100 settled, EUR 2 kept, EUR 98 arrived as 107.80 of base currency (1.10).
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-H", state: "pending", direction: "inbound", amount: "100.00", fee_amount: "2.00", cash_amount: "107.80" });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-H",
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      fee_amount: "2.00",
+      cash_amount: "107.80",
+    });
     await complete(store, String(pay.id), pay);
     const lines = await store.list(TENANT, "JournalLine");
     const fee = lines.find((l) => l.ledger_account_id === "bank_charges")!;
@@ -929,19 +1456,50 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
 
   it("posts a bank line's cash to its bank account's own ledger account (ADR-0506)", async () => {
     const store = new InMemoryEntityStore();
-    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "active", is_postable: true });
-    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ledger_account_id: ledger.id });
+    const ledger = await store.create(TENANT, "LedgerAccount", {
+      account_code: "1010",
+      account_type: "asset",
+      status: "active",
+      is_postable: true,
+    });
+    const bank = await store.create(TENANT, "BankAccount", {
+      name: "EUR ops",
+      currency: "EUR",
+      ledger_account_id: ledger.id,
+    });
     const plain = await store.create(TENANT, "BankAccount", { name: "Other", currency: "EUR" });
-    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: "100.00", currency: "EUR" });
-    const otherLine = await store.create(TENANT, "BankStatementLine", { bank_account_id: plain.id, amount: "100.00", currency: "EUR" });
-    const p1 = await store.create(TENANT, "Payment", { payment_number: "PAY-B1", state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: line.id });
+    const line = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: bank.id,
+      amount: "100.00",
+      currency: "EUR",
+    });
+    const otherLine = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: plain.id,
+      amount: "100.00",
+      currency: "EUR",
+    });
+    const p1 = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-B1",
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      bank_statement_line_id: line.id,
+    });
     await complete(store, String(p1.id), p1);
-    const p2 = await store.create(TENANT, "Payment", { payment_number: "PAY-B2", state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: otherLine.id });
+    const p2 = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-B2",
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      bank_statement_line_id: otherLine.id,
+    });
     await complete(store, String(p2.id), p2);
     const entries = await store.list(TENANT, "JournalEntry");
     const debitOf = async (n: string) => {
       const e = entries.find((x) => x.entry_number === `${n}-SETTLE`)!;
-      return (await store.list(TENANT, "JournalLine")).find((l) => l.journal_entry_id === e.id && Number(l.debit) > 0)!.ledger_account_id;
+      return (await store.list(TENANT, "JournalLine")).find(
+        (l) => l.journal_entry_id === e.id && Number(l.debit) > 0,
+      )!.ledger_account_id;
     };
     expect(await debitOf("PAY-B1")).toBe(ledger.id);
     // A bank account naming no ledger account posts to the tenant's cash account, as before.
@@ -950,24 +1508,54 @@ describe("paymentSettlementGlPostingEffect (partial + FX)", () => {
 
   it("refuses rather than posting elsewhere when the bank account's ledger account can no longer hold cash", async () => {
     const store = new InMemoryEntityStore();
-    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "archived", is_postable: true });
-    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ledger_account_id: ledger.id });
-    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: "100.00", currency: "EUR" });
-    const p = await store.create(TENANT, "Payment", { state: "pending", direction: "inbound", amount: "100.00", bank_statement_line_id: line.id });
-    await expect(complete(store, String(p.id), p)).rejects.toMatchObject({ status: 409, error: "bank_account_ledger_unusable" });
+    const ledger = await store.create(TENANT, "LedgerAccount", {
+      account_code: "1010",
+      account_type: "asset",
+      status: "archived",
+      is_postable: true,
+    });
+    const bank = await store.create(TENANT, "BankAccount", {
+      name: "EUR ops",
+      currency: "EUR",
+      ledger_account_id: ledger.id,
+    });
+    const line = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: bank.id,
+      amount: "100.00",
+      currency: "EUR",
+    });
+    const p = await store.create(TENANT, "Payment", {
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      bank_statement_line_id: line.id,
+    });
+    await expect(complete(store, String(p.id), p)).rejects.toMatchObject({
+      status: 409,
+      error: "bank_account_ledger_unusable",
+    });
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
 
   it("refuses to post a fee that is not less than an inbound amount", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { state: "pending", direction: "inbound", amount: "10.00", fee_amount: "10.00" });
+    const pay = await store.create(TENANT, "Payment", {
+      state: "pending",
+      direction: "inbound",
+      amount: "10.00",
+      fee_amount: "10.00",
+    });
     await expect(complete(store, String(pay.id), pay)).rejects.toThrow(/fee_amount/);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
 
   it("does nothing unless the payment moves into completed", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { state: "completed", direction: "inbound", amount: 10 });
+    const pay = await store.create(TENANT, "Payment", {
+      state: "completed",
+      direction: "inbound",
+      amount: 10,
+    });
     await complete(store, String(pay.id), pay);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
@@ -978,22 +1566,65 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
   const reclass = bankCashPlacementEffect({ clock, shareEntity: "PaymentBankLine" });
   const refundBank = bankCashPlacementReversalEffect({ clock });
   const refundSettle = postingReversalEffect({
-    entity: "Payment", fromStates: ["completed"], toState: "refunded", numberField: "payment_number",
-    sourceSuffix: "-SETTLE", reversalSuffix: "-REFUND", sourceLabel: "payment", clock,
+    entity: "Payment",
+    fromStates: ["completed"],
+    toState: "refunded",
+    numberField: "payment_number",
+    sourceSuffix: "-SETTLE",
+    reversalSuffix: "-REFUND",
+    sourceLabel: "payment",
+    clock,
   });
 
   async function setup(direction: "inbound" | "outbound", ledgerOnBank = true) {
     const store = new InMemoryEntityStore();
-    const ledger = await store.create(TENANT, "LedgerAccount", { account_code: "1015", account_type: "asset", status: "active", is_postable: true });
-    const bank = await store.create(TENANT, "BankAccount", { name: "EUR ops", currency: "EUR", ...(ledgerOnBank ? { ledger_account_id: ledger.id } : {}) });
-    const line = await store.create(TENANT, "BankStatementLine", { bank_account_id: bank.id, amount: direction === "inbound" ? "98.00" : "-102.00", currency: "EUR" });
-    const pending = await store.create(TENANT, "Payment", { payment_number: "PAY-L", state: "pending", direction, amount: "100.00", fee_amount: "2.00", currency: "EUR", cash_amount: direction === "inbound" ? "107.80" : "112.20" });
+    const ledger = await store.create(TENANT, "LedgerAccount", {
+      account_code: "1015",
+      account_type: "asset",
+      status: "active",
+      is_postable: true,
+    });
+    const bank = await store.create(TENANT, "BankAccount", {
+      name: "EUR ops",
+      currency: "EUR",
+      ...(ledgerOnBank ? { ledger_account_id: ledger.id } : {}),
+    });
+    const line = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: bank.id,
+      amount: direction === "inbound" ? "98.00" : "-102.00",
+      currency: "EUR",
+    });
+    const pending = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-L",
+      state: "pending",
+      direction,
+      amount: "100.00",
+      fee_amount: "2.00",
+      currency: "EUR",
+      cash_amount: direction === "inbound" ? "107.80" : "112.20",
+    });
     const completed = { ...pending, state: "completed" };
-    await settle({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pending.id), before: pending, after: completed, store });
+    await settle({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pending.id),
+      before: pending,
+      after: completed,
+      store,
+    });
     await store.update(TENANT, "Payment", String(pending.id), { state: "completed" });
     const link = async () => {
       const after = { ...completed, bank_statement_line_id: line.id, updated_by: "u-1" };
-      await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id: String(pending.id), before: completed, after, store });
+      await reclass({
+        operation: "update",
+        entity: "Payment",
+        tenantId: TENANT,
+        id: String(pending.id),
+        before: completed,
+        after,
+        store,
+      });
       return after;
     };
     return { store, ledger, line, id: String(pending.id), completed, link };
@@ -1002,7 +1633,12 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
     const by = new Map<string, number>();
     for (const l of await store.list(TENANT, "JournalLine")) {
       const k = String(l.ledger_account_id);
-      by.set(k, Math.round(((by.get(k) ?? 0) + Number(l.functional_debit) - Number(l.functional_credit)) * 100) / 100);
+      by.set(
+        k,
+        Math.round(
+          ((by.get(k) ?? 0) + Number(l.functional_debit) - Number(l.functional_credit)) * 100,
+        ) / 100,
+      );
     }
     return by;
   };
@@ -1010,9 +1646,22 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
   it("moves the settlement's cash line, as posted, to the bank account's ledger account", async () => {
     const { store, ledger, link } = await setup("inbound");
     await link();
-    const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "PAY-L-BANK")!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
-    expect(lines.map((l) => [l.ledger_account_id, l.debit, l.credit, l.functional_debit, l.functional_credit, l.fx_rate])).toEqual([
+    const entry = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "PAY-L-BANK",
+    )!;
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
+    expect(
+      lines.map((l) => [
+        l.ledger_account_id,
+        l.debit,
+        l.credit,
+        l.functional_debit,
+        l.functional_credit,
+        l.fx_rate,
+      ]),
+    ).toEqual([
       [ledger.id, 98, 0, 107.8, 0, "1.1000000000"],
       ["cash", 0, 98, 0, 107.8, "1.1000000000"],
     ]);
@@ -1031,15 +1680,33 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
   it("posts nothing when the bank account names no ledger account, or the cash is already there", async () => {
     const plain = await setup("inbound", false);
     await plain.link();
-    expect((await plain.store.list(TENANT, "JournalEntry")).map((e) => e.entry_number)).toEqual(["PAY-L-SETTLE"]);
+    expect((await plain.store.list(TENANT, "JournalEntry")).map((e) => e.entry_number)).toEqual([
+      "PAY-L-SETTLE",
+    ]);
   });
 
   it("does nothing for a payment not yet posted, or one already naming a line", async () => {
     const { store, line, completed, id } = await setup("inbound");
     const pending = { ...completed, state: "pending" };
-    await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id, before: pending, after: { ...pending, bank_statement_line_id: line.id }, store });
+    await reclass({
+      operation: "update",
+      entity: "Payment",
+      tenantId: TENANT,
+      id,
+      before: pending,
+      after: { ...pending, bank_statement_line_id: line.id },
+      store,
+    });
     const named = { ...completed, bank_statement_line_id: "other" };
-    await reclass({ operation: "update", entity: "Payment", tenantId: TENANT, id, before: named, after: { ...named, bank_statement_line_id: line.id }, store });
+    await reclass({
+      operation: "update",
+      entity: "Payment",
+      tenantId: TENANT,
+      id,
+      before: named,
+      after: { ...named, bank_statement_line_id: line.id },
+      store,
+    });
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
   });
 
@@ -1048,28 +1715,89 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
     const linked = await link();
     const refunded = { ...linked, state: "refunded" };
     for (const e of [refundSettle, refundBank]) {
-      await e({ operation: "transition", entity: "Payment", tenantId: TENANT, id, before: linked, after: refunded, store });
+      await e({
+        operation: "transition",
+        entity: "Payment",
+        tenantId: TENANT,
+        id,
+        before: linked,
+        after: refunded,
+        store,
+      });
     }
     const b = await balances(store);
-    expect([b.get("cash"), b.get(String(ledger.id)), b.get("accounts_receivable"), b.get("bank_charges")]).toEqual([0, 0, 0, 0]);
-    expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number).sort()).toEqual(
-      ["PAY-L-BANK", "PAY-L-BANK-REFUND", "PAY-L-REFUND", "PAY-L-SETTLE"],
-    );
+    expect([
+      b.get("cash"),
+      b.get(String(ledger.id)),
+      b.get("accounts_receivable"),
+      b.get("bank_charges"),
+    ]).toEqual([0, 0, 0, 0]);
+    expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number).sort()).toEqual([
+      "PAY-L-BANK",
+      "PAY-L-BANK-REFUND",
+      "PAY-L-REFUND",
+      "PAY-L-SETTLE",
+    ]);
   });
 
   it("splits a payment's cash across the bank accounts its shares name, at settlement (ADR-0508)", async () => {
     const store = new InMemoryEntityStore();
-    const settleShared = paymentSettlementGlPostingEffect({ clock, shareEntity: "PaymentBankLine" });
-    const ledgerA = await store.create(TENANT, "LedgerAccount", { account_code: "1010", account_type: "asset", status: "active", is_postable: true });
-    const bankA = await store.create(TENANT, "BankAccount", { name: "A", currency: "EUR", ledger_account_id: ledgerA.id });
+    const settleShared = paymentSettlementGlPostingEffect({
+      clock,
+      shareEntity: "PaymentBankLine",
+    });
+    const ledgerA = await store.create(TENANT, "LedgerAccount", {
+      account_code: "1010",
+      account_type: "asset",
+      status: "active",
+      is_postable: true,
+    });
+    const bankA = await store.create(TENANT, "BankAccount", {
+      name: "A",
+      currency: "EUR",
+      ledger_account_id: ledgerA.id,
+    });
     const bankB = await store.create(TENANT, "BankAccount", { name: "B", currency: "EUR" });
-    const lineA = await store.create(TENANT, "BankStatementLine", { bank_account_id: bankA.id, amount: "70.00", currency: "EUR" });
-    const lineB = await store.create(TENANT, "BankStatementLine", { bank_account_id: bankB.id, amount: "30.00", currency: "EUR" });
-    const pay = await store.create(TENANT, "Payment", { payment_number: "PAY-S", state: "pending", direction: "inbound", amount: "100.00", currency: "EUR", cash_amount: "110.01" });
-    await store.create(TENANT, "PaymentBankLine", { payment_id: pay.id, bank_statement_line_id: lineA.id, amount: "70.00" });
-    await store.create(TENANT, "PaymentBankLine", { payment_id: pay.id, bank_statement_line_id: lineB.id, amount: "30.00" });
-    await settleShared({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: pay, after: { ...pay, state: "completed" }, store });
-    const cash = (await store.list(TENANT, "JournalLine")).filter((l) => l.description === "Settlement — cash");
+    const lineA = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: bankA.id,
+      amount: "70.00",
+      currency: "EUR",
+    });
+    const lineB = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: bankB.id,
+      amount: "30.00",
+      currency: "EUR",
+    });
+    const pay = await store.create(TENANT, "Payment", {
+      payment_number: "PAY-S",
+      state: "pending",
+      direction: "inbound",
+      amount: "100.00",
+      currency: "EUR",
+      cash_amount: "110.01",
+    });
+    await store.create(TENANT, "PaymentBankLine", {
+      payment_id: pay.id,
+      bank_statement_line_id: lineA.id,
+      amount: "70.00",
+    });
+    await store.create(TENANT, "PaymentBankLine", {
+      payment_id: pay.id,
+      bank_statement_line_id: lineB.id,
+      amount: "30.00",
+    });
+    await settleShared({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pay.id),
+      before: pay,
+      after: { ...pay, state: "completed" },
+      store,
+    });
+    const cash = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.description === "Settlement — cash",
+    );
     expect(cash.map((l) => [l.ledger_account_id, l.debit, l.functional_debit])).toEqual([
       [ledgerA.id, 70, 77.01],
       ["cash", 30, 33],
@@ -1078,26 +1806,67 @@ describe("bankCashPlacementEffect (ADR-0507, ADR-0508)", () => {
 
   it("moves cash for each share added after completion, and a refund reverses every move (ADR-0508)", async () => {
     const { store, ledger, line, id, completed } = await setup("inbound");
-    const other = await store.create(TENANT, "LedgerAccount", { account_code: "1020", account_type: "asset", status: "active", is_postable: true });
-    const otherBank = await store.create(TENANT, "BankAccount", { name: "Other", currency: "EUR", ledger_account_id: other.id });
-    const otherLine = await store.create(TENANT, "BankStatementLine", { bank_account_id: otherBank.id, amount: "40.00", currency: "EUR" });
+    const other = await store.create(TENANT, "LedgerAccount", {
+      account_code: "1020",
+      account_type: "asset",
+      status: "active",
+      is_postable: true,
+    });
+    const otherBank = await store.create(TENANT, "BankAccount", {
+      name: "Other",
+      currency: "EUR",
+      ledger_account_id: other.id,
+    });
+    const otherLine = await store.create(TENANT, "BankStatementLine", {
+      bank_account_id: otherBank.id,
+      amount: "40.00",
+      currency: "EUR",
+    });
     const share = async (lineId: unknown, amount: string) => {
-      const sh = await store.create(TENANT, "PaymentBankLine", { payment_id: id, bank_statement_line_id: lineId, amount, created_by: "u-2" });
-      await reclass({ operation: "create", entity: "PaymentBankLine", tenantId: TENANT, id: String(sh.id), before: null, after: sh, store });
+      const sh = await store.create(TENANT, "PaymentBankLine", {
+        payment_id: id,
+        bank_statement_line_id: lineId,
+        amount,
+        created_by: "u-2",
+      });
+      await reclass({
+        operation: "create",
+        entity: "PaymentBankLine",
+        tenantId: TENANT,
+        id: String(sh.id),
+        before: null,
+        after: sh,
+        store,
+      });
     };
     await share(line.id, "58.00");
     await share(otherLine.id, "40.00");
     const b = await balances(store);
     // 98.00 of cash at 1.10: 58.00 → 63.80 and 40.00 → 44.00, nothing left in the default account.
-    expect([b.get("cash"), b.get(String(ledger.id)), b.get(String(other.id))]).toEqual([0, 63.8, 44]);
+    expect([b.get("cash"), b.get(String(ledger.id)), b.get(String(other.id))]).toEqual([
+      0, 63.8, 44,
+    ]);
     const numbers = (await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number);
     expect(numbers).toEqual(expect.arrayContaining(["PAY-L-BANK", "PAY-L-BANK-2"]));
     const refunded = { ...completed, state: "refunded" };
     for (const e of [refundSettle, refundBank]) {
-      await e({ operation: "transition", entity: "Payment", tenantId: TENANT, id, before: completed, after: refunded, store });
+      await e({
+        operation: "transition",
+        entity: "Payment",
+        tenantId: TENANT,
+        id,
+        before: completed,
+        after: refunded,
+        store,
+      });
     }
     const after = await balances(store);
-    expect([after.get("cash"), after.get(String(ledger.id)), after.get(String(other.id)), after.get("accounts_receivable")]).toEqual([0, 0, 0, 0]);
+    expect([
+      after.get("cash"),
+      after.get(String(ledger.id)),
+      after.get(String(other.id)),
+      after.get("accounts_receivable"),
+    ]).toEqual([0, 0, 0, 0]);
     expect((await store.list(TENANT, "JournalEntry")).map((e) => e.entry_number)).toEqual(
       expect.arrayContaining(["PAY-L-BANK-REFUND", "PAY-L-BANK-2-REFUND"]),
     );
@@ -1114,12 +1883,29 @@ describe("paymentApplicationEffect", () => {
   });
   async function setup() {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-A", state: "sent", total: 120 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-A",
+      state: "sent",
+      total: 120,
+    });
     return { store, invId: String(inv.id) };
   }
   const completePayment = async (store: InMemoryEntityStore, invId: string, amount: number) => {
-    const pay = await store.create(TENANT, "Payment", { invoice_id: invId, direction: "inbound", amount, state: "completed" });
-    return effect({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: { state: "pending" }, after: { ...(await store.get(TENANT, "Payment", String(pay.id)))! }, store });
+    const pay = await store.create(TENANT, "Payment", {
+      invoice_id: invId,
+      direction: "inbound",
+      amount,
+      state: "completed",
+    });
+    return effect({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pay.id),
+      before: { state: "pending" },
+      after: { ...(await store.get(TENANT, "Payment", String(pay.id)))! },
+      store,
+    });
   };
 
   it("leaves the invoice unsettled while partial payments don't cover the total", async () => {
@@ -1146,8 +1932,20 @@ describe("paymentApplicationEffect", () => {
 
   it("ignores a payment with no document link", async () => {
     const store = new InMemoryEntityStore();
-    const pay = await store.create(TENANT, "Payment", { direction: "inbound", amount: 10, state: "completed" });
-    await effect({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: { state: "pending" }, after: { ...pay }, store });
+    const pay = await store.create(TENANT, "Payment", {
+      direction: "inbound",
+      amount: 10,
+      state: "completed",
+    });
+    await effect({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pay.id),
+      before: { state: "pending" },
+      after: { ...pay },
+      store,
+    });
     // no throw, nothing to settle
     expect((await store.list(TENANT, "Invoice")).length).toBe(0);
   });
@@ -1163,7 +1961,11 @@ describe("unrealizedFxRevaluationEffect", () => {
     return { store, usdId: String(usd.id), eurId: String(eur.id) };
   }
 
-  function closeInput(store: InMemoryEntityStore, id: string, extra: Record<string, unknown> = {}): WriteEffectInput {
+  function closeInput(
+    store: InMemoryEntityStore,
+    id: string,
+    extra: Record<string, unknown> = {},
+  ): WriteEffectInput {
     return {
       operation: "transition",
       entity: "FiscalPeriod",
@@ -1177,7 +1979,11 @@ describe("unrealizedFxRevaluationEffect", () => {
 
   it("does nothing unless a period moves into closed", async () => {
     const { store } = await fxStore();
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "open", end_date: "2026-06-30", name: "2026-06" });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "open",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     await effect({
       operation: "transition",
       entity: "FiscalPeriod",
@@ -1194,21 +2000,59 @@ describe("unrealizedFxRevaluationEffect", () => {
     // Every posting carries its period now, so a period-only read of the prior revaluations would
     // drain the whole month's journal and refuse a busy tenant's close at the ceiling.
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     for (const n of [1, 2, 3]) {
-      await store.create(TENANT, "JournalEntry", { entry_number: `INV-${n}-AR`, source: "invoice", state: "posted", fiscal_period_id: String(period.id) });
+      await store.create(TENANT, "JournalEntry", {
+        entry_number: `INV-${n}-AR`,
+        source: "invoice",
+        state: "posted",
+        fiscal_period_id: String(period.id),
+      });
     }
-    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 2 })(closeInput(store, String(period.id)));
-    expect((await store.list(TENANT, "JournalEntry")).filter((e) => e.source === "fx_revaluation").length).toBe(2);
+    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 2 })(
+      closeInput(store, String(period.id)),
+    );
+    expect(
+      (await store.list(TENANT, "JournalEntry")).filter((e) => e.source === "fx_revaluation")
+        .length,
+    ).toBe(2);
   });
 
   it("posts a balanced FXREVAL entry for an open foreign-currency invoice (rate > 1)", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
 
@@ -1224,7 +2068,9 @@ describe("unrealizedFxRevaluationEffect", () => {
     expect(entry.source).toBe("fx_revaluation");
     expect(entry.fiscal_period_id).toBe(String(period.id));
 
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(2);
     const totalDebit = lines.reduce((s, l) => s + Number(l.functional_debit), 0);
     const totalCredit = lines.reduce((s, l) => s + Number(l.functional_credit), 0);
@@ -1241,23 +2087,63 @@ describe("unrealizedFxRevaluationEffect", () => {
 
   it("uses the latest rate on/before the period end date", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-05-01" });
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.2, rate_date: "2026-06-29" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-05-01",
+    });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.2,
+      rate_date: "2026-06-29",
+    });
     // A later rate after the period end must be ignored.
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 2.0, rate_date: "2026-07-15" });
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 2.0,
+      rate_date: "2026-07-15",
+    });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
-    const arLine = (await store.list(TENANT, "JournalLine")).find((l) => Number(l.functional_debit) > 0)!;
+    const arLine = (await store.list(TENANT, "JournalLine")).find(
+      (l) => Number(l.functional_debit) > 0,
+    )!;
     expect(Number(arLine.functional_debit)).toBeCloseTo(200, 6); // 1000 × (1.2 − 1)
   });
 
   it("posts no entry when there are no foreign-currency documents", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "USD" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "USD",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
@@ -1266,8 +2152,17 @@ describe("unrealizedFxRevaluationEffect", () => {
   it("skips a currency with no eligible period-end rate (no entry)", async () => {
     const { store } = await fxStore();
     // No ExchangeRate rows at all → the EUR balance cannot be revalued.
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
@@ -1275,25 +2170,64 @@ describe("unrealizedFxRevaluationEffect", () => {
 
   it("nets open balance against completed payments before revaluing", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    await store.create(TENANT, "Payment", { invoice_id: String(inv.id), direction: "inbound", amount: 400, state: "completed" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    await store.create(TENANT, "Payment", {
+      invoice_id: String(inv.id),
+      direction: "inbound",
+      amount: 400,
+      state: "completed",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
-    const arLine = (await store.list(TENANT, "JournalLine")).find((l) => Number(l.functional_debit) > 0)!;
+    const arLine = (await store.list(TENANT, "JournalLine")).find(
+      (l) => Number(l.functional_debit) > 0,
+    )!;
     expect(Number(arLine.functional_debit)).toBeCloseTo(60, 6); // open 600 × (1.1 − 1)
   });
 
   it("mirrors AP: a higher rate raises a foreign payable → loss → debit unrealized FX, credit AP", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    await store.create(TENANT, "Bill", { bill_number: "BILL-1", state: "approved", total: 1000, currency: "EUR" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    await store.create(TENANT, "Bill", {
+      bill_number: "BILL-1",
+      state: "approved",
+      total: 1000,
+      currency: "EUR",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
 
     await effect(closeInput(store, String(period.id)));
-    const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "2026-06-FXREVAL")!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const entry = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "2026-06-FXREVAL",
+    )!;
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(2);
     const totalDebit = lines.reduce((s, l) => s + Number(l.functional_debit), 0);
     const totalCredit = lines.reduce((s, l) => s + Number(l.functional_credit), 0);
@@ -1327,50 +2261,140 @@ describe("unrealizedFxRevaluationEffect — booking rate", () => {
 
   it("revalues against the document's booking_rate, not a flat 1", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.2, rate_date: "2026-06-29" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.2,
+      rate_date: "2026-06-29",
+    });
     // Booked at 1.1; period-end 1.2 → delta = 1000 × (1.2 − 1.1) = 100 (not 200).
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR", booking_rate: 1.1 });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+      booking_rate: 1.1,
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     await effect(close(store, String(period.id)));
-    const arLine = (await store.list(TENANT, "JournalLine")).find((l) => Number(l.functional_debit) > 0)!;
+    const arLine = (await store.list(TENANT, "JournalLine")).find(
+      (l) => Number(l.functional_debit) > 0,
+    )!;
     expect(Number(arLine.functional_debit)).toBeCloseTo(100, 6);
   });
 
   it("posts no entry when the period-end rate equals the booking rate (no movement)", async () => {
     const { store, usdId, eurId } = await fxStore();
-    await store.create(TENANT, "ExchangeRate", { from_currency_id: eurId, to_currency_id: usdId, rate: 1.1, rate_date: "2026-06-29" });
-    await store.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR", booking_rate: 1.1 });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    await store.create(TENANT, "ExchangeRate", {
+      from_currency_id: eurId,
+      to_currency_id: usdId,
+      rate: 1.1,
+      rate_date: "2026-06-29",
+    });
+    await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+      booking_rate: 1.1,
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     await effect(close(store, String(period.id)));
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
 });
 
 describe("bookingRateStampEffect", () => {
-  const effect = bookingRateStampEffect({ entity: "Invoice", triggerState: "sent", dateField: "issue_date", functionalCurrency: "USD", clock });
+  const effect = bookingRateStampEffect({
+    entity: "Invoice",
+    triggerState: "sent",
+    dateField: "issue_date",
+    functionalCurrency: "USD",
+    clock,
+  });
 
   async function store() {
     const s = new InMemoryEntityStore();
     const usd = await s.create(TENANT, "Currency", { code: "USD", name: "USD" });
     const eur = await s.create(TENANT, "Currency", { code: "EUR", name: "EUR" });
-    await s.create(TENANT, "ExchangeRate", { from_currency_id: String(eur.id), to_currency_id: String(usd.id), rate: 1.15, rate_date: "2026-05-20" });
-    await s.create(TENANT, "ExchangeRate", { from_currency_id: String(eur.id), to_currency_id: String(usd.id), rate: 1.25, rate_date: "2026-07-01" });
+    await s.create(TENANT, "ExchangeRate", {
+      from_currency_id: String(eur.id),
+      to_currency_id: String(usd.id),
+      rate: 1.15,
+      rate_date: "2026-05-20",
+    });
+    await s.create(TENANT, "ExchangeRate", {
+      from_currency_id: String(eur.id),
+      to_currency_id: String(usd.id),
+      rate: 1.25,
+      rate_date: "2026-07-01",
+    });
     return s;
   }
-  const issue = (s: InMemoryEntityStore, id: string, before: Record<string, unknown>): WriteEffectInput =>
-    ({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before, after: { ...before, state: "sent" }, store: s });
+  const issue = (
+    s: InMemoryEntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput => ({
+    operation: "transition",
+    entity: "Invoice",
+    tenantId: TENANT,
+    id,
+    before,
+    after: { ...before, state: "sent" },
+    store: s,
+  });
 
   it("stamps the latest rate on/before the issue date for a foreign invoice", async () => {
     const s = await store();
-    const inv = await s.create(TENANT, "Invoice", { invoice_number: "INV-1", state: "draft", currency: "EUR", issue_date: "2026-06-01", total: 100 });
-    await effect(issue(s, String(inv.id), { invoice_number: "INV-1", state: "draft", currency: "EUR", issue_date: "2026-06-01", total: 100 }));
-    expect(Number((await s.get(TENANT, "Invoice", String(inv.id)))!.booking_rate)).toBeCloseTo(1.15, 6); // not the 2026-07 rate
+    const inv = await s.create(TENANT, "Invoice", {
+      invoice_number: "INV-1",
+      state: "draft",
+      currency: "EUR",
+      issue_date: "2026-06-01",
+      total: 100,
+    });
+    await effect(
+      issue(s, String(inv.id), {
+        invoice_number: "INV-1",
+        state: "draft",
+        currency: "EUR",
+        issue_date: "2026-06-01",
+        total: 100,
+      }),
+    );
+    expect(Number((await s.get(TENANT, "Invoice", String(inv.id)))!.booking_rate)).toBeCloseTo(
+      1.15,
+      6,
+    ); // not the 2026-07 rate
   });
 
   it("leaves a functional-currency invoice unstamped", async () => {
     const s = await store();
-    const inv = await s.create(TENANT, "Invoice", { invoice_number: "INV-2", state: "draft", currency: "USD", issue_date: "2026-06-01", total: 100 });
-    await effect(issue(s, String(inv.id), { invoice_number: "INV-2", state: "draft", currency: "USD", issue_date: "2026-06-01", total: 100 }));
+    const inv = await s.create(TENANT, "Invoice", {
+      invoice_number: "INV-2",
+      state: "draft",
+      currency: "USD",
+      issue_date: "2026-06-01",
+      total: 100,
+    });
+    await effect(
+      issue(s, String(inv.id), {
+        invoice_number: "INV-2",
+        state: "draft",
+        currency: "USD",
+        issue_date: "2026-06-01",
+        total: 100,
+      }),
+    );
     expect((await s.get(TENANT, "Invoice", String(inv.id)))!.booking_rate).toBeUndefined();
   });
 });
@@ -1395,43 +2419,83 @@ describe("whtCertificateClearingEffect", () => {
     clock,
   });
   const confirm = (store: InMemoryEntityStore, id: string, before: Record<string, unknown>) =>
-    effect({ operation: "transition", entity: "WhtCertificate", tenantId: TENANT, id, before, after: { ...before, state: "confirmed" }, store });
+    effect({
+      operation: "transition",
+      entity: "WhtCertificate",
+      tenantId: TENANT,
+      id,
+      before,
+      after: { ...before, state: "confirmed" },
+      store,
+    });
 
   async function setup() {
     const store = new InMemoryEntityStore();
     await store.create(TENANT, "LedgerAccount", { id: "acc_wht", account_code: "1450" });
     await store.create(TENANT, "LedgerAccount", { id: "acc_rec", account_code: "1460" });
-    const cert = await store.create(TENANT, "WhtCertificate", { certificate_number: "WHT-1", state: "draft", amount: 50, currency: "USD" });
+    const cert = await store.create(TENANT, "WhtCertificate", {
+      certificate_number: "WHT-1",
+      state: "draft",
+      amount: 50,
+      currency: "USD",
+    });
     return { store, cert };
   }
 
   it("reclasses the withheld tax: debit recoverable, credit WHT receivable", async () => {
     const { store, cert } = await setup();
     await confirm(store, String(cert.id), cert);
-    const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "WHT-1-WHT")!;
+    const entry = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "WHT-1-WHT",
+    )!;
     expect(entry.state).toBe("posted");
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.length).toBe(2);
     expect(lines.find((l) => l.ledger_account_id === "acc_rec")!.debit).toBe(50);
     expect(lines.find((l) => l.ledger_account_id === "acc_wht")!.credit).toBe(50);
-    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(lines.reduce((s, l) => s + Number(l.credit), 0));
+    expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
+      lines.reduce((s, l) => s + Number(l.credit), 0),
+    );
   });
 
   it("fires only on the →confirmed edge, once", async () => {
     const { store, cert } = await setup();
     // A non-confirming update does nothing.
-    await effect({ operation: "update", entity: "WhtCertificate", tenantId: TENANT, id: String(cert.id), before: cert, after: { ...cert, certificate_ref: "X" }, store });
+    await effect({
+      operation: "update",
+      entity: "WhtCertificate",
+      tenantId: TENANT,
+      id: String(cert.id),
+      before: cert,
+      after: { ...cert, certificate_ref: "X" },
+      store,
+    });
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
     // Confirm posts once; re-confirming (already confirmed) does not double-post.
     await confirm(store, String(cert.id), cert);
     const confirmed = { ...cert, state: "confirmed" };
-    await effect({ operation: "update", entity: "WhtCertificate", tenantId: TENANT, id: String(cert.id), before: confirmed, after: { ...confirmed, certificate_ref: "Y" }, store });
+    await effect({
+      operation: "update",
+      entity: "WhtCertificate",
+      tenantId: TENANT,
+      id: String(cert.id),
+      before: confirmed,
+      after: { ...confirmed, certificate_ref: "Y" },
+      store,
+    });
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
   });
 
   it("skips a zero-amount certificate", async () => {
     const store = new InMemoryEntityStore();
-    const cert = await store.create(TENANT, "WhtCertificate", { certificate_number: "WHT-0", state: "draft", amount: 0, currency: "USD" });
+    const cert = await store.create(TENANT, "WhtCertificate", {
+      certificate_number: "WHT-0",
+      state: "draft",
+      amount: 0,
+      currency: "USD",
+    });
     await confirm(store, String(cert.id), cert);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
@@ -1481,7 +2545,9 @@ describe("amounts that arrive as wire decimals", () => {
   it("issues a PARTIAL credit note for a string credit_amount (was silently crediting the full total)", async () => {
     const { store, id, inv } = await issuedWithStringCreditAmount();
     await credit(voidIt(store, id, inv));
-    const cn = (await store.list(TENANT, "Invoice")).find((i) => i.document_type === "credit_note")!;
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (i) => i.document_type === "credit_note",
+    )!;
     // Asserted through `Number` deliberately: an effect still *computes* in doubles and writes
     // whatever it computed, and the partial branch writes a number where the full branch copies
     // the source string. The store boundary is what makes the stored value canonical, so these
@@ -1493,8 +2559,12 @@ describe("amounts that arrive as wire decimals", () => {
   it("posts the GL entry for the string partial amount, not the full total", async () => {
     const { store, id, inv } = await issuedWithStringCreditAmount();
     await creditGl(voidIt(store, id, inv));
-    const entry = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "INV-WIRE-1-CN-GL")!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const entry = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "INV-WIRE-1-CN-GL",
+    )!;
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(40);
     expect(lines.reduce((s, l) => s + Number(l.credit), 0)).toBe(40);
   });
@@ -1509,7 +2579,9 @@ describe("amounts that arrive as wire decimals", () => {
       credit_amount: "999.00",
     });
     await credit(voidIt(store, String(inv.id), inv));
-    const cn = (await store.list(TENANT, "Invoice")).find((i) => i.document_type === "credit_note")!;
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (i) => i.document_type === "credit_note",
+    )!;
     expect(Number(cn.total)).toBe(105);
     expect(cn.notes).toBe("Credit note for INV-WIRE-2");
   });
@@ -1526,7 +2598,12 @@ describe("amounts that arrive as wire decimals", () => {
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax payable",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+      },
       clock,
     });
     const store = new InMemoryEntityStore();
@@ -1555,10 +2632,14 @@ describe("amounts that arrive as wire decimals", () => {
       store,
     });
     const entry = (await store.list(TENANT, "JournalEntry"))[0]!;
-    const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === entry.id);
+    const lines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === entry.id,
+    );
     expect(lines.find((l) => l.ledger_account_id === "revenue")!.credit).toBe(200);
     expect(
-      lines.filter((l) => l.ledger_account_id === "tax_payable").reduce((s, l) => s + Number(l.credit), 0),
+      lines
+        .filter((l) => l.ledger_account_id === "tax_payable")
+        .reduce((s, l) => s + Number(l.credit), 0),
     ).toBe(20);
     expect(lines.reduce((s, l) => s + Number(l.debit), 0)).toBe(
       lines.reduce((s, l) => s + Number(l.credit), 0),
@@ -1603,17 +2684,34 @@ function pagedAt(inner: InMemoryEntityStore, size: number): EntityStore {
 describe("journalReversalEffect — the whole line set", () => {
   async function fiveLineEntry() {
     const store = new InMemoryEntityStore();
-    const entry = await store.create(TENANT, "JournalEntry", { entry_number: "JE-BIG", state: "posted" });
+    const entry = await store.create(TENANT, "JournalEntry", {
+      entry_number: "JE-BIG",
+      state: "posted",
+    });
     const id = String(entry.id);
     for (const debit of [10, 10, 10]) {
-      await store.create(TENANT, "JournalLine", { journal_entry_id: id, ledger_account_id: "cash", debit, credit: 0 });
+      await store.create(TENANT, "JournalLine", {
+        journal_entry_id: id,
+        ledger_account_id: "cash",
+        debit,
+        credit: 0,
+      });
     }
     for (const credit of [15, 15]) {
-      await store.create(TENANT, "JournalLine", { journal_entry_id: id, ledger_account_id: "revenue", debit: 0, credit });
+      await store.create(TENANT, "JournalLine", {
+        journal_entry_id: id,
+        ledger_account_id: "revenue",
+        debit: 0,
+        credit,
+      });
     }
     return { store, id, entry };
   }
-  const reverse = (store: EntityStore, id: string, before: Record<string, unknown>): WriteEffectInput => ({
+  const reverse = (
+    store: EntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput => ({
     operation: "transition",
     entity: "JournalEntry",
     tenantId: TENANT,
@@ -1626,8 +2724,12 @@ describe("journalReversalEffect — the whole line set", () => {
   it("mirrors every line across a multi-page read, so the reversal balances", async () => {
     const { store, id, entry } = await fiveLineEntry();
     await journalReversalEffect({ clock })(reverse(pagedAt(store, 2), id, entry));
-    const rev = (await store.list(TENANT, "JournalEntry")).find((e) => e.entry_number === "JE-BIG-REV")!;
-    const revLines = (await store.list(TENANT, "JournalLine")).filter((l) => l.journal_entry_id === rev.id);
+    const rev = (await store.list(TENANT, "JournalEntry")).find(
+      (e) => e.entry_number === "JE-BIG-REV",
+    )!;
+    const revLines = (await store.list(TENANT, "JournalLine")).filter(
+      (l) => l.journal_entry_id === rev.id,
+    );
     expect(revLines.length).toBe(5);
     expect(revLines.reduce((s, l) => s + Number(l.debit), 0)).toBe(30);
     expect(revLines.reduce((s, l) => s + Number(l.credit), 0)).toBe(30);
@@ -1635,21 +2737,25 @@ describe("journalReversalEffect — the whole line set", () => {
 
   it("refuses rather than posting an unbalanced mirror when the line ceiling is reached", async () => {
     const { store, id, entry } = await fiveLineEntry();
-    await expect(journalReversalEffect({ clock, maxLines: 3 })(reverse(store, id, entry))).rejects.toThrow(
-      ReadCeilingExceeded,
-    );
+    await expect(
+      journalReversalEffect({ clock, maxLines: 3 })(reverse(store, id, entry)),
+    ).rejects.toThrow(ReadCeilingExceeded);
     // **Nothing at all was written — the reversal entry included.** The header's `create` sits below
     // the drain for exactly this: `writeTxn` falls through to `body(ctx.store)` on a store that is
     // not transactional, so a refusal there rolls nothing back, and a header written first would
     // leave a second posted entry with no lines behind every refusal (and a third on retry).
-    expect((await store.list(TENANT, "JournalEntry")).some((e) => e.entry_number === "JE-BIG-REV")).toBe(false);
+    expect(
+      (await store.list(TENANT, "JournalEntry")).some((e) => e.entry_number === "JE-BIG-REV"),
+    ).toBe(false);
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
     expect((await store.list(TENANT, "JournalLine")).length).toBe(5);
   });
 
   it("names the entity, the ceiling and what it could not compute", async () => {
     const { store, id, entry } = await fiveLineEntry();
-    const err = await refusalFrom(() => journalReversalEffect({ clock, maxLines: 3 })(reverse(store, id, entry)));
+    const err = await refusalFrom(() =>
+      journalReversalEffect({ clock, maxLines: 3 })(reverse(store, id, entry)),
+    );
     expect(err.entity).toBe("JournalLine");
     expect(err.ceiling).toBe(3);
     // A literal, never the document number it used to interpolate: `writeTxn` puts this string in a
@@ -1682,7 +2788,11 @@ describe("invoiceVoidCreditNoteEffect — the whole line set", () => {
     }
     return { store, id, inv };
   }
-  const voidIt = (store: EntityStore, id: string, before: Record<string, unknown>): WriteEffectInput => ({
+  const voidIt = (
+    store: EntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput => ({
     operation: "transition",
     entity: "Invoice",
     tenantId: TENANT,
@@ -1694,8 +2804,12 @@ describe("invoiceVoidCreditNoteEffect — the whole line set", () => {
 
   it("copies every line across a multi-page read, so the header total equals the sum of lines", async () => {
     const { store, id, inv } = await fourLineInvoice();
-    await invoiceVoidCreditNoteEffect({ lineEntity: "InvoiceLine", clock })(voidIt(pagedAt(store, 2), id, inv));
-    const cn = (await store.list(TENANT, "Invoice")).find((r) => r.document_type === "credit_note")!;
+    await invoiceVoidCreditNoteEffect({ lineEntity: "InvoiceLine", clock })(
+      voidIt(pagedAt(store, 2), id, inv),
+    );
+    const cn = (await store.list(TENANT, "Invoice")).find(
+      (r) => r.document_type === "credit_note",
+    )!;
     const cnLines = (await store.list(TENANT, "InvoiceLine")).filter((l) => l.invoice_id === cn.id);
     expect(cnLines.length).toBe(4);
     expect(cnLines.reduce((s, l) => s + Number(l.line_total), 0)).toBe(Number(cn.total));
@@ -1704,11 +2818,15 @@ describe("invoiceVoidCreditNoteEffect — the whole line set", () => {
   it("refuses rather than issuing a credit note whose lines do not add up to its total", async () => {
     const { store, id, inv } = await fourLineInvoice();
     await expect(
-      invoiceVoidCreditNoteEffect({ lineEntity: "InvoiceLine", clock, maxLines: 2 })(voidIt(store, id, inv)),
+      invoiceVoidCreditNoteEffect({ lineEntity: "InvoiceLine", clock, maxLines: 2 })(
+        voidIt(store, id, inv),
+      ),
     ).rejects.toThrow(ReadCeilingExceeded);
     // No credit note either: the header is written below the drain, so a refusal leaves the voided
     // invoice alone rather than leaving a credit note the customer could be sent.
-    expect((await store.list(TENANT, "Invoice")).some((r) => r.document_type === "credit_note")).toBe(false);
+    expect(
+      (await store.list(TENANT, "Invoice")).some((r) => r.document_type === "credit_note"),
+    ).toBe(false);
     expect((await store.list(TENANT, "InvoiceLine")).length).toBe(4);
   });
 });
@@ -1723,7 +2841,11 @@ describe("recognitionGlPostingEffect — the whole line set (withholding past th
    */
   async function withholdingInvoice() {
     const store = new InMemoryEntityStore();
-    const wht = await store.create(TENANT, "TaxCode", { code: "WHT10", rate_pct: 10, kind: "withholding" });
+    const wht = await store.create(TENANT, "TaxCode", {
+      code: "WHT10",
+      rate_pct: 10,
+      kind: "withholding",
+    });
     const inv = await store.create(TENANT, "Invoice", {
       invoice_number: "INV-WHT",
       state: "draft",
@@ -1733,8 +2855,18 @@ describe("recognitionGlPostingEffect — the whole line set (withholding past th
       total: 400,
     });
     const id = String(inv.id);
-    await store.create(TENANT, "InvoiceLine", { invoice_id: id, position: 1, line_total: 400, tax_code_id: String(wht.id) });
-    await store.create(TENANT, "InvoiceLine", { invoice_id: id, position: 2, line_total: 1000, tax_code_id: String(wht.id) });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: id,
+      position: 1,
+      line_total: 400,
+      tax_code_id: String(wht.id),
+    });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: id,
+      position: 2,
+      line_total: 1000,
+      tax_code_id: String(wht.id),
+    });
     await store.create(TENANT, "InvoiceLine", { invoice_id: id, position: 3, line_total: -1000 });
     return { store, id, inv };
   }
@@ -1750,11 +2882,21 @@ describe("recognitionGlPostingEffect — the whole line set (withholding past th
       controlDescription: "AR",
       netDescription: "Revenue",
       taxDescription: "Tax",
-      taxLines: { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable", ...(maxRows === undefined ? {} : { maxRows }) },
+      taxLines: {
+        entity: "InvoiceLine",
+        refField: "invoice_id",
+        netField: "line_total",
+        withholdingAccountRef: "wht_receivable",
+        ...(maxRows === undefined ? {} : { maxRows }),
+      },
       stampWithholdingField: "withholding_total",
       clock,
     });
-  const issue = (store: EntityStore, id: string, before: Record<string, unknown>): WriteEffectInput => ({
+  const issue = (
+    store: EntityStore,
+    id: string,
+    before: Record<string, unknown>,
+  ): WriteEffectInput => ({
     operation: "transition",
     entity: "Invoice",
     tenantId: TENANT,
@@ -1769,9 +2911,14 @@ describe("recognitionGlPostingEffect — the whole line set (withholding past th
     await recognize()(issue(pagedAt(store, 1), id, inv));
     const lines = await store.list(TENANT, "JournalLine");
     expect(Number(lines.find((l) => l.ledger_account_id === "ar")!.debit)).toBeCloseTo(260, 6);
-    expect(Number(lines.find((l) => l.ledger_account_id === "revenue")!.credit)).toBeCloseTo(400, 6);
+    expect(Number(lines.find((l) => l.ledger_account_id === "revenue")!.credit)).toBeCloseTo(
+      400,
+      6,
+    );
     expect(
-      lines.filter((l) => String(l.description ?? "").startsWith("Withholding")).reduce((s, l) => s + Number(l.debit), 0),
+      lines
+        .filter((l) => String(l.description ?? "").startsWith("Withholding"))
+        .reduce((s, l) => s + Number(l.debit), 0),
     ).toBeCloseTo(140, 6);
     expect(Number((await store.get(TENANT, "Invoice", id))!.withholding_total)).toBeCloseTo(140, 6);
   });
@@ -1799,10 +2946,19 @@ describe("paymentApplicationEffect — the whole payment set", () => {
   /** 400 covered by three payments of 200, with a stored −300 row that the posting cleared nothing for. */
   async function correctedInvoice() {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-NEG", state: "sent", total: 400 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-NEG",
+      state: "sent",
+      total: 400,
+    });
     const invId = String(inv.id);
     for (const amount of [200, 200, 200]) {
-      await store.create(TENANT, "Payment", { invoice_id: invId, direction: "inbound", amount, state: "completed" });
+      await store.create(TENANT, "Payment", {
+        invoice_id: invId,
+        direction: "inbound",
+        amount,
+        state: "completed",
+      });
     }
     const correction = await store.create(TENANT, "Payment", {
       invoice_id: invId,
@@ -1812,7 +2968,11 @@ describe("paymentApplicationEffect — the whole payment set", () => {
     });
     return { store, invId, correctionId: String(correction.id), correction };
   }
-  const complete = (store: EntityStore, id: string, record: Record<string, unknown>): WriteEffectInput => ({
+  const complete = (
+    store: EntityStore,
+    id: string,
+    record: Record<string, unknown>,
+  ): WriteEffectInput => ({
     operation: "transition",
     entity: "Payment",
     tenantId: TENANT,
@@ -1839,7 +2999,9 @@ describe("paymentApplicationEffect — the whole payment set", () => {
     // A cap of 3 reads three of the four rows. The figure would cover the total either way now (a
     // negative row counts nothing, ADR-0468), and the refusal still stands: a decision from a prefix
     // is not a decision, `READ_CEILING_EFFECT.effect`.
-    await expect(apply(3)(complete(store, correctionId, correction))).rejects.toThrow(ReadCeilingExceeded);
+    await expect(apply(3)(complete(store, correctionId, correction))).rejects.toThrow(
+      ReadCeilingExceeded,
+    );
     const doc = (await store.get(TENANT, "Invoice", invId))!;
     expect(doc.state).toBe("sent");
     expect(doc.paid_at).toBeUndefined();
@@ -1847,11 +3009,20 @@ describe("paymentApplicationEffect — the whole payment set", () => {
 
   it("still settles a document its payments genuinely cover", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-OK", state: "sent", total: 400 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-OK",
+      state: "sent",
+      total: 400,
+    });
     const invId = String(inv.id);
     let last: Record<string, unknown> = {};
     for (const amount of [100, 100, 100, 100]) {
-      last = await store.create(TENANT, "Payment", { invoice_id: invId, direction: "inbound", amount, state: "completed" });
+      last = await store.create(TENANT, "Payment", {
+        invoice_id: invId,
+        direction: "inbound",
+        amount,
+        state: "completed",
+      });
     }
     await apply()(complete(pagedAt(store, 1), String(last.id), last));
     expect((await store.get(TENANT, "Invoice", invId))!.state).toBe("paid");
@@ -1862,14 +3033,28 @@ describe("paymentApplicationEffect — the whole payment set", () => {
     // property kept is the drain's: a figure from page 1 is not the figure, so 500 × 0.5 (250) on
     // the first page and 150 × 1 on the second settle 400 only because the second page is read.
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-500", state: "sent", total: 400 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-500",
+      state: "sent",
+      total: 400,
+    });
     const invId = String(inv.id);
     for (let i = 0; i < DEFAULT_DRAIN_PAGE_SIZE; i += 1) {
-      await store.create(TENANT, "Payment", { invoice_id: invId, direction: "inbound", amount: 0.5, state: "completed" });
+      await store.create(TENANT, "Payment", {
+        invoice_id: invId,
+        direction: "inbound",
+        amount: 0.5,
+        state: "completed",
+      });
     }
     let last: Record<string, unknown> = {};
     for (let i = 0; i < 150; i += 1) {
-      last = await store.create(TENANT, "Payment", { invoice_id: invId, direction: "inbound", amount: 1, state: "completed" });
+      last = await store.create(TENANT, "Payment", {
+        invoice_id: invId,
+        direction: "inbound",
+        amount: 1,
+        state: "completed",
+      });
     }
     await apply()(complete(store, String(last.id), last));
     expect((await store.get(TENANT, "Invoice", invId))!.state).toBe("paid"); // 250 + 150 = 400
@@ -1895,10 +3080,19 @@ describe("unrealizedFxRevaluationEffect — the whole payment and document sets"
         currency: "EUR",
       });
       if (withPayments) {
-        await store.create(TENANT, "Payment", { invoice_id: String(inv.id), direction: "inbound", amount: 500, state: "completed" });
+        await store.create(TENANT, "Payment", {
+          invoice_id: String(inv.id),
+          direction: "inbound",
+          amount: 500,
+          state: "completed",
+        });
       }
     }
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     return { store, periodId: String(period.id) };
   }
   const close = (store: EntityStore, id: string): WriteEffectInput => ({
@@ -1913,15 +3107,21 @@ describe("unrealizedFxRevaluationEffect — the whole payment and document sets"
 
   it("nets every payment page against every document page (one pass, no payment rows retained)", async () => {
     const { store, periodId } = await threeHalfPaidInvoices(true);
-    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock })(close(pagedAt(store, 1), periodId));
-    const arLine = (await store.list(TENANT, "JournalLine")).find((l) => Number(l.functional_debit) > 0)!;
+    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock })(
+      close(pagedAt(store, 1), periodId),
+    );
+    const arLine = (await store.list(TENANT, "JournalLine")).find(
+      (l) => Number(l.functional_debit) > 0,
+    )!;
     expect(Number(arLine.functional_debit)).toBeCloseTo(150, 6); // open 3 × 500 = 1500 × (1.1 − 1)
   });
 
   it("refuses on the payment read rather than revaluing documents as if unpaid", async () => {
     const { store, periodId } = await threeHalfPaidInvoices(true);
     const err = await refusalFrom(() =>
-      unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 1 })(close(store, periodId)),
+      unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 1 })(
+        close(store, periodId),
+      ),
     );
     expect(err.entity).toBe("Payment");
     expect(err.computing).toBe("an unrealized FX revaluation");
@@ -1932,7 +3132,9 @@ describe("unrealizedFxRevaluationEffect — the whole payment and document sets"
     // No payments, so the payment drain completes and the three open invoices exceed the ceiling.
     const { store, periodId } = await threeHalfPaidInvoices(false);
     const err = await refusalFrom(() =>
-      unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 2 })(close(store, periodId)),
+      unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock, maxRows: 2 })(
+        close(store, periodId),
+      ),
     );
     expect(err.entity).toBe("Invoice");
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
@@ -1953,16 +3155,53 @@ describe("unrealizedFxRevaluationEffect — the whole payment and document sets"
     // shared map keyed by document id, which would see 400 + 900 against this id and skip both
     // documents as overpaid.
     const shared = "shared-doc-id";
-    await store.create(TENANT, "Invoice", { id: shared, invoice_number: "INV-1", state: "sent", total: 1000, currency: "EUR" });
-    await store.create(TENANT, "Bill", { id: shared, bill_number: "BILL-1", state: "approved", total: 1000, currency: "EUR" });
-    await store.create(TENANT, "Payment", { invoice_id: shared, direction: "inbound", amount: 400, state: "completed" });
-    await store.create(TENANT, "Payment", { bill_id: shared, direction: "outbound", amount: 900, state: "completed" });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
-    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock })(close(pagedAt(store, 1), String(period.id)));
+    await store.create(TENANT, "Invoice", {
+      id: shared,
+      invoice_number: "INV-1",
+      state: "sent",
+      total: 1000,
+      currency: "EUR",
+    });
+    await store.create(TENANT, "Bill", {
+      id: shared,
+      bill_number: "BILL-1",
+      state: "approved",
+      total: 1000,
+      currency: "EUR",
+    });
+    await store.create(TENANT, "Payment", {
+      invoice_id: shared,
+      direction: "inbound",
+      amount: 400,
+      state: "completed",
+    });
+    await store.create(TENANT, "Payment", {
+      bill_id: shared,
+      direction: "outbound",
+      amount: 900,
+      state: "completed",
+    });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
+    await unrealizedFxRevaluationEffect({ functionalCurrency: "USD", clock })(
+      close(pagedAt(store, 1), String(period.id)),
+    );
     const lines = await store.list(TENANT, "JournalLine");
     // AR open 600 → a 60 gain; AP open 100 → a 10 loss.
-    expect(Number(lines.find((l) => l.description === "Unrealized FX revaluation — AR EUR")!.functional_debit)).toBeCloseTo(60, 6);
-    expect(Number(lines.find((l) => l.description === "Unrealized FX revaluation — AP EUR")!.functional_credit)).toBeCloseTo(10, 6);
+    expect(
+      Number(
+        lines.find((l) => l.description === "Unrealized FX revaluation — AR EUR")!.functional_debit,
+      ),
+    ).toBeCloseTo(60, 6);
+    expect(
+      Number(
+        lines.find((l) => l.description === "Unrealized FX revaluation — AP EUR")!
+          .functional_credit,
+      ),
+    ).toBeCloseTo(10, 6);
   });
 });
 
@@ -2019,7 +3258,10 @@ describe("lookupPeriodEndRate — the latest eligible rate, asked for rather tha
       after: { ...inv, state: "sent" },
       store,
     });
-    expect(Number((await store.get(TENANT, "Invoice", invId))!.booking_rate)).toBeCloseTo(latest, 6);
+    expect(Number((await store.get(TENANT, "Invoice", invId))!.booking_rate)).toBeCloseTo(
+      latest,
+      6,
+    );
   });
 
   it("asks for one row, so the answer does not depend on how the store pages", async () => {
@@ -2033,7 +3275,10 @@ describe("lookupPeriodEndRate — the latest eligible rate, asked for rather tha
       after: { ...inv, state: "sent" },
       store: pagedAt(store, 1),
     });
-    expect(Number((await store.get(TENANT, "Invoice", invId))!.booking_rate)).toBeCloseTo(latest, 6);
+    expect(Number((await store.get(TENANT, "Invoice", invId))!.booking_rate)).toBeCloseTo(
+      latest,
+      6,
+    );
   });
 });
 
@@ -2045,7 +3290,10 @@ describe("resolveAccountId — no positional fallback", () => {
     const unnarrowed: EntityStore = {
       listPage: (t, e, q) =>
         e === "LedgerAccount"
-          ? Promise.resolve({ records: [{ id: "SOME-OTHER-ACCOUNT", account_code: "9999" }], nextCursor: null })
+          ? Promise.resolve({
+              records: [{ id: "SOME-OTHER-ACCOUNT", account_code: "9999" }],
+              nextCursor: null,
+            })
           : store.listPage(t, e, q),
       get: (t, e, id) => store.get(t, e, id),
       create: (t, e, r) => store.create(t, e, r),
@@ -2080,11 +3328,19 @@ describe("paymentApplicationEffect — one coverage predicate, two readers", () 
     settleableStates: ["sent", "overdue"],
     clock,
   });
-  const guard = settlementCoverageGuard({ entity: "Invoice", refField: "invoice_id", settledBy: "inbound" });
+  const guard = settlementCoverageGuard({
+    entity: "Invoice",
+    refField: "invoice_id",
+    settledBy: "inbound",
+  });
 
   async function settleAttempt(total: number, paid: number) {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-P", state: "sent", total });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-P",
+      state: "sent",
+      total,
+    });
     const invId = String(inv["id"]);
     const pay = await store.create(TENANT, "Payment", {
       invoice_id: invId,
@@ -2105,7 +3361,11 @@ describe("paymentApplicationEffect — one coverage predicate, two readers", () 
     // Asked of a document still in `sent`, so the guard's own second conjunct cannot mask the
     // answer: a fresh store with the same payment, and the by-hand mark the guard would vet.
     const fresh = new InMemoryEntityStore();
-    const inv2 = await fresh.create(TENANT, "Invoice", { invoice_number: "INV-P", state: "sent", total });
+    const inv2 = await fresh.create(TENANT, "Invoice", {
+      invoice_number: "INV-P",
+      state: "sent",
+      total,
+    });
     await fresh.create(TENANT, "Payment", {
       invoice_id: String(inv2["id"]),
       direction: "inbound",
@@ -2160,19 +3420,43 @@ describe("entersState — a one-step create reaches the state, so the effect fir
   // None of the 1117 pre-existing tests in this package failed on the defect, because every fixture
   // here reaches its state through `operation: "transition"`. That is the point of this block.
 
-  const create = (entity: string, after: Record<string, unknown>, store: EntityStore, id: string): WriteEffectInput =>
-    ({ operation: "create", entity, tenantId: TENANT, id, before: null, after, store });
+  const create = (
+    entity: string,
+    after: Record<string, unknown>,
+    store: EntityStore,
+    id: string,
+  ): WriteEffectInput => ({
+    operation: "create",
+    entity,
+    tenantId: TENANT,
+    id,
+    before: null,
+    after,
+    store,
+  });
 
   it("recognitionGlPostingEffect posts on an invoice created already sent", async () => {
     const store = new InMemoryEntityStore();
     const rec = recognitionGlPostingEffect({
-      entity: "Invoice", triggerState: "sent", controlSide: "debit", numberField: "invoice_number",
-      controlAccountRef: "ar", netAccountRef: "revenue", taxAccountRef: "tax_payable",
-      controlDescription: "AR", netDescription: "Revenue", taxDescription: "Tax", clock,
+      entity: "Invoice",
+      triggerState: "sent",
+      controlSide: "debit",
+      numberField: "invoice_number",
+      controlAccountRef: "ar",
+      netAccountRef: "revenue",
+      taxAccountRef: "tax_payable",
+      controlDescription: "AR",
+      netDescription: "Revenue",
+      taxDescription: "Tax",
+      clock,
     });
     const inv = await store.create(TENANT, "Invoice", {
-      invoice_number: "INV-BORN-SENT", state: "sent", document_type: "invoice",
-      subtotal: 77, tax_total: 0, total: 77,
+      invoice_number: "INV-BORN-SENT",
+      state: "sent",
+      document_type: "invoice",
+      subtotal: 77,
+      tax_total: 0,
+      total: 77,
     });
     await rec(create("Invoice", inv, store, String(inv.id)));
     const lines = await store.list(TENANT, "JournalLine");
@@ -2186,13 +3470,24 @@ describe("entersState — a one-step create reaches the state, so the effect fir
     const usd = await store.create(TENANT, "Currency", { code: "USD", name: "USD" });
     const eur = await store.create(TENANT, "Currency", { code: "EUR", name: "EUR" });
     await store.create(TENANT, "ExchangeRate", {
-      from_currency_id: String(eur.id), to_currency_id: String(usd.id), rate: 1.15, rate_date: "2026-05-20",
+      from_currency_id: String(eur.id),
+      to_currency_id: String(usd.id),
+      rate: 1.15,
+      rate_date: "2026-05-20",
     });
     const stamp = bookingRateStampEffect({
-      entity: "Invoice", triggerState: "sent", dateField: "issue_date", functionalCurrency: "USD", clock,
+      entity: "Invoice",
+      triggerState: "sent",
+      dateField: "issue_date",
+      functionalCurrency: "USD",
+      clock,
     });
     const inv = await store.create(TENANT, "Invoice", {
-      invoice_number: "INV-FX", state: "sent", currency: "EUR", issue_date: "2026-06-01", total: 10,
+      invoice_number: "INV-FX",
+      state: "sent",
+      currency: "EUR",
+      issue_date: "2026-06-01",
+      total: 10,
     });
     await stamp(create("Invoice", inv, store, String(inv.id)));
     const after = await store.get(TENANT, "Invoice", String(inv.id));
@@ -2201,9 +3496,17 @@ describe("entersState — a one-step create reaches the state, so the effect fir
 
   it("paymentSettlementGlPostingEffect posts on a payment created already completed", async () => {
     const store = new InMemoryEntityStore();
-    const settle = paymentSettlementGlPostingEffect({ cashAccountRef: "cash", arAccountRef: "ar", clock });
+    const settle = paymentSettlementGlPostingEffect({
+      cashAccountRef: "cash",
+      arAccountRef: "ar",
+      clock,
+    });
     const pay = await store.create(TENANT, "Payment", {
-      payment_number: "PAY-1", state: "completed", direction: "inbound", amount: 50, currency: "USD",
+      payment_number: "PAY-1",
+      state: "completed",
+      direction: "inbound",
+      amount: 50,
+      currency: "USD",
     });
     await settle(create("Payment", pay, store, String(pay.id)));
     const lines = await store.list(TENANT, "JournalLine");
@@ -2214,12 +3517,24 @@ describe("entersState — a one-step create reaches the state, so the effect fir
 
   it("paymentApplicationEffect settles the document for a payment created already completed", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-APP", state: "sent", total: 50 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-APP",
+      state: "sent",
+      total: 50,
+    });
     const apply = paymentApplicationEffect({
-      refField: "invoice_id", settledBy: "inbound", documentEntity: "Invoice", settleableStates: ["sent", "overdue"], clock,
+      refField: "invoice_id",
+      settledBy: "inbound",
+      documentEntity: "Invoice",
+      settleableStates: ["sent", "overdue"],
+      clock,
     });
     const pay = await store.create(TENANT, "Payment", {
-      payment_number: "PAY-2", state: "completed", direction: "inbound", amount: 50, invoice_id: String(inv.id),
+      payment_number: "PAY-2",
+      state: "completed",
+      direction: "inbound",
+      amount: 50,
+      invoice_id: String(inv.id),
     });
     await apply(create("Payment", pay, store, String(pay.id)));
     const after = await store.get(TENANT, "Invoice", String(inv.id));
@@ -2231,7 +3546,10 @@ describe("entersState — a one-step create reaches the state, so the effect fir
     const store = new InMemoryEntityStore();
     const clear = whtCertificateClearingEffect({ clock });
     const cert = await store.create(TENANT, "WhtCertificate", {
-      certificate_number: "WHT-1", state: "confirmed", amount: 12, currency: "USD",
+      certificate_number: "WHT-1",
+      state: "confirmed",
+      amount: 12,
+      currency: "USD",
     });
     await clear(create("WhtCertificate", cert, store, String(cert.id)));
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
@@ -2243,16 +3561,37 @@ describe("entersState — a one-step create reaches the state, so the effect fir
     // that the widening did not introduce a second posting.
     const store = new InMemoryEntityStore();
     const rec = recognitionGlPostingEffect({
-      entity: "Invoice", triggerState: "sent", controlSide: "debit", numberField: "invoice_number",
-      controlAccountRef: "ar", netAccountRef: "revenue", taxAccountRef: "tax_payable",
-      controlDescription: "AR", netDescription: "Revenue", taxDescription: "Tax", clock,
+      entity: "Invoice",
+      triggerState: "sent",
+      controlSide: "debit",
+      numberField: "invoice_number",
+      controlAccountRef: "ar",
+      netAccountRef: "revenue",
+      taxAccountRef: "tax_payable",
+      controlDescription: "AR",
+      netDescription: "Revenue",
+      taxDescription: "Tax",
+      clock,
     });
     const inv = await store.create(TENANT, "Invoice", {
-      invoice_number: "INV-ONCE", state: "sent", document_type: "invoice", subtotal: 5, tax_total: 0, total: 5,
+      invoice_number: "INV-ONCE",
+      state: "sent",
+      document_type: "invoice",
+      subtotal: 5,
+      tax_total: 0,
+      total: 5,
     });
     const id = String(inv.id);
     await rec(create("Invoice", inv, store, id));
-    await rec({ operation: "transition", entity: "Invoice", tenantId: TENANT, id, before: inv, after: { ...inv, state: "sent" }, store });
+    await rec({
+      operation: "transition",
+      entity: "Invoice",
+      tenantId: TENANT,
+      id,
+      before: inv,
+      after: { ...inv, state: "sent" },
+      store,
+    });
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
   });
 });
@@ -2276,12 +3615,29 @@ describe("entersState — the three prior-state effects stay inert on a create",
   // that something refuses the create, not which — but the fence is weaker than a single-mutation
   // one and that is worth knowing before relying on it.
 
-  const create = (entity: string, after: Record<string, unknown>, store: EntityStore, id: string): WriteEffectInput =>
-    ({ operation: "create", entity, tenantId: TENANT, id, before: null, after, store });
+  const create = (
+    entity: string,
+    after: Record<string, unknown>,
+    store: EntityStore,
+    id: string,
+  ): WriteEffectInput => ({
+    operation: "create",
+    entity,
+    tenantId: TENANT,
+    id,
+    before: null,
+    after,
+    store,
+  });
 
   it("journalReversalEffect writes nothing for an entry created already reversed", async () => {
     const store = new InMemoryEntityStore();
-    const entry = await store.create(TENANT, "JournalEntry", { entry_number: "JE-X", state: "reversed", book_id: "b", fiscal_period_id: "p" });
+    const entry = await store.create(TENANT, "JournalEntry", {
+      entry_number: "JE-X",
+      state: "reversed",
+      book_id: "b",
+      fiscal_period_id: "p",
+    });
     await journalReversalEffect({ clock })(create("JournalEntry", entry, store, String(entry.id)));
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(1);
     expect((await store.list(TENANT, "JournalLine")).length).toBe(0);
@@ -2289,15 +3645,27 @@ describe("entersState — the three prior-state effects stay inert on a create",
 
   it("invoiceVoidCreditNoteEffect writes nothing for an invoice created already void", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-V", state: "void", document_type: "invoice", total: 10 });
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-V",
+      state: "void",
+      document_type: "invoice",
+      total: 10,
+    });
     await invoiceVoidCreditNoteEffect({ clock })(create("Invoice", inv, store, String(inv.id)));
     expect((await store.list(TENANT, "Invoice")).length).toBe(1);
   });
 
   it("creditNoteGlPostingEffect writes nothing for an invoice created already void", async () => {
     const store = new InMemoryEntityStore();
-    const inv = await store.create(TENANT, "Invoice", { invoice_number: "INV-V2", state: "void", document_type: "invoice", total: 10 });
-    await creditNoteGlPostingEffect({ clock, recognitionEntrySuffix: "-AR" })(create("Invoice", inv, store, String(inv.id)));
+    const inv = await store.create(TENANT, "Invoice", {
+      invoice_number: "INV-V2",
+      state: "void",
+      document_type: "invoice",
+      total: 10,
+    });
+    await creditNoteGlPostingEffect({ clock, recognitionEntrySuffix: "-AR" })(
+      create("Invoice", inv, store, String(inv.id)),
+    );
     expect((await store.list(TENANT, "JournalEntry")).length).toBe(0);
   });
 });
@@ -2323,11 +3691,23 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
       taxDescription: "Tax",
       contraDocumentType: { field: "document_type", value: "credit_note" },
       taxLines: opts.sale
-        ? { entity: "InvoiceLine", refField: "invoice_id", netField: "line_total", withholdingAccountRef: "wht_receivable" }
-        : { entity: "BillLine", refField: "bill_id", netField: "amount", withholdingAccountRef: "wht_payable" },
+        ? {
+            entity: "InvoiceLine",
+            refField: "invoice_id",
+            netField: "line_total",
+            withholdingAccountRef: "wht_receivable",
+          }
+        : {
+            entity: "BillLine",
+            refField: "bill_id",
+            netField: "amount",
+            withholdingAccountRef: "wht_payable",
+          },
       ...(opts.stamp === false ? {} : { stampWithholdingField: "withholding_total" }),
       ...(opts.codes !== undefined ? { resolveAccountCodes: async () => opts.codes ?? {} } : {}),
-      ...(opts.jurisdictions !== undefined ? { resolveJurisdictionAccounts: async () => opts.jurisdictions ?? {} } : {}),
+      ...(opts.jurisdictions !== undefined
+        ? { resolveJurisdictionAccounts: async () => opts.jurisdictions ?? {} }
+        : {}),
       clock,
     });
   }
@@ -2370,8 +3750,20 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     wht: Record<string, unknown> = {},
     extra: Record<string, unknown> = {},
   ): Promise<EntityRecord> {
-    await store.create(TENANT, "TaxCode", { id: "vat", code: "VAT20", rate_pct: 20, kind: "vat", jurisdiction: "UK" });
-    await store.create(TENANT, "TaxCode", { id: "wht", code: "WHT10", rate_pct: 10, kind: "withholding", ...wht });
+    await store.create(TENANT, "TaxCode", {
+      id: "vat",
+      code: "VAT20",
+      rate_pct: 20,
+      kind: "vat",
+      jurisdiction: "UK",
+    });
+    await store.create(TENANT, "TaxCode", {
+      id: "wht",
+      code: "WHT10",
+      rate_pct: 10,
+      kind: "withholding",
+      ...wht,
+    });
     const doc = await store.create(TENANT, sale ? "Invoice" : "Bill", {
       [sale ? "invoice_number" : "bill_number"]: sale ? "INV-1" : "BILL-1",
       state: "draft",
@@ -2389,7 +3781,12 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     return doc;
   }
 
-  const recognise = (effect: ReturnType<typeof recognition>, store: EntityStore, doc: EntityRecord, sale: boolean) =>
+  const recognise = (
+    effect: ReturnType<typeof recognition>,
+    store: EntityStore,
+    doc: EntityRecord,
+    sale: boolean,
+  ) =>
     effect({
       operation: "transition",
       entity: sale ? "Invoice" : "Bill",
@@ -2405,9 +3802,19 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     await chart(store);
     const inv = await document(store, true);
     await recognise(recognition({ sale: true, codes: SALE_CODES }), store, inv, true);
-    expect(await balances(store)).toEqual({ acc_ar: 105, acc_whtr: 5, acc_rev: -100, acc_out: -10 });
+    expect(await balances(store)).toEqual({
+      acc_ar: 105,
+      acc_whtr: 5,
+      acc_rev: -100,
+      acc_out: -10,
+    });
 
-    const cert = await store.create(TENANT, "WhtCertificate", { certificate_number: "C-1", state: "draft", amount: 5, currency: "USD" });
+    const cert = await store.create(TENANT, "WhtCertificate", {
+      certificate_number: "C-1",
+      state: "draft",
+      amount: 5,
+      currency: "USD",
+    });
     await whtCertificateClearingEffect({
       resolveAccountCodes: async () => ({ whtReceivable: "1310", taxRecoverable: "1320" }),
       clock,
@@ -2420,7 +3827,13 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
       after: { ...cert, state: "confirmed" },
       store,
     });
-    expect(await balances(store)).toEqual({ acc_ar: 105, acc_whtr: 0, acc_rec: 5, acc_rev: -100, acc_out: -10 });
+    expect(await balances(store)).toEqual({
+      acc_ar: 105,
+      acc_whtr: 0,
+      acc_rec: 5,
+      acc_rev: -100,
+      acc_out: -10,
+    });
   });
 
   it("credits the WHT payable on a purchase, not input tax", async () => {
@@ -2455,7 +3868,12 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     await chart(store);
     await store.create(TENANT, "LedgerAccount", { id: "acc_uk", account_code: "2201" });
     const inv = await document(store, true, { jurisdiction: "UK" });
-    await recognise(recognition({ sale: true, codes: SALE_CODES, jurisdictions: { UK: "2201" } }), store, inv, true);
+    await recognise(
+      recognition({ sale: true, codes: SALE_CODES, jurisdictions: { UK: "2201" } }),
+      store,
+      inv,
+      true,
+    );
     expect(await balances(store)).toEqual({ acc_ar: 105, acc_whtr: 5, acc_rev: -100, acc_uk: -10 });
   });
 
@@ -2463,7 +3881,12 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const store = new InMemoryEntityStore();
     const inv = await document(store, true);
     await recognise(recognition({ sale: true }), store, inv, true);
-    expect(await balances(store)).toEqual({ ar: 105, wht_receivable: 5, revenue: -100, tax_payable: -10 });
+    expect(await balances(store)).toEqual({
+      ar: 105,
+      wht_receivable: 5,
+      revenue: -100,
+      tax_payable: -10,
+    });
 
     const billStore = new InMemoryEntityStore();
     const bill = await document(billStore, false);
@@ -2473,8 +3896,15 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
 
   it("is refused by a store that enforces references when the default resolves to no account", async () => {
     class EnforcingStore extends InMemoryEntityStore {
-      override async create(tenantId: string, entity: string, record: Record<string, unknown>): Promise<EntityRecord> {
-        if (entity === "JournalLine" && (await this.get(tenantId, "LedgerAccount", String(record.ledger_account_id))) === null) {
+      override async create(
+        tenantId: string,
+        entity: string,
+        record: Record<string, unknown>,
+      ): Promise<EntityRecord> {
+        if (
+          entity === "JournalLine" &&
+          (await this.get(tenantId, "LedgerAccount", String(record.ledger_account_id))) === null
+        ) {
           throw new ReferenceNotFound("JournalLine", "ledger_account_id", "LedgerAccount");
         }
         return super.create(tenantId, entity, record);
@@ -2485,7 +3915,9 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const inv = await document(store, true);
     // Every account but the withholding one is configured.
     const { withholding: _unset, ...codes } = SALE_CODES;
-    await expect(recognise(recognition({ sale: true, codes }), store, inv, true)).rejects.toBeInstanceOf(ReferenceNotFound);
+    await expect(
+      recognise(recognition({ sale: true, codes }), store, inv, true),
+    ).rejects.toBeInstanceOf(ReferenceNotFound);
     // The control: configured, the same document posts.
     const posted = new EnforcingStore();
     await chart(posted);
@@ -2506,7 +3938,11 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
       tax_total: 10,
       total: 110,
     });
-    await store.create(TENANT, "InvoiceLine", { invoice_id: String(inv.id), line_total: 100, tax_code_id: "vat" });
+    await store.create(TENANT, "InvoiceLine", {
+      invoice_id: String(inv.id),
+      line_total: 100,
+      tax_code_id: "vat",
+    });
     await recognise(recognition({ sale: true, codes: SALE_CODES }), store, inv, true);
     expect(await balances(store)).toEqual({ acc_ar: 110, acc_rev: -100, acc_out: -10 });
   });
@@ -2516,7 +3952,12 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     await chart(store);
     const note = await document(store, true, {}, { document_type: "credit_note" });
     await recognise(recognition({ sale: true, codes: SALE_CODES }), store, note, true);
-    expect(await balances(store)).toEqual({ acc_ar: -105, acc_whtr: -5, acc_rev: 100, acc_out: 10 });
+    expect(await balances(store)).toEqual({
+      acc_ar: -105,
+      acc_whtr: -5,
+      acc_rev: 100,
+      acc_out: 10,
+    });
   });
 
   /** A bill of 100: one line of `lines` nets each, every line under its own code. */
@@ -2535,8 +3976,17 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     let n = 0;
     for (const l of lines) {
       n += 1;
-      const code = await store.create(TENANT, "TaxCode", { id: `code_${n}`, code: `WHT-${n}`, kind: "withholding", ...l.code });
-      await store.create(TENANT, "BillLine", { bill_id: String(doc.id), amount: l.net, tax_code_id: String(code.id) });
+      const code = await store.create(TENANT, "TaxCode", {
+        id: `code_${n}`,
+        code: `WHT-${n}`,
+        kind: "withholding",
+        ...l.code,
+      });
+      await store.create(TENANT, "BillLine", {
+        bill_id: String(doc.id),
+        amount: l.net,
+        tax_code_id: String(code.id),
+      });
     }
     return doc;
   }
@@ -2547,7 +3997,9 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const doc = await bill(store, [{ net: 100, code: { rate_pct: 10 } }]);
     await recognise(recognition({ sale: false, codes: PURCHASE_CODES }), store, doc, false);
     expect(await balances(store)).toEqual({ acc_ap: -90, acc_whtp: -10, acc_exp: 100 });
-    const ap = (await store.list(TENANT, "JournalLine")).find((l) => l.ledger_account_id === "acc_ap")!;
+    const ap = (await store.list(TENANT, "JournalLine")).find(
+      (l) => l.ledger_account_id === "acc_ap",
+    )!;
     expect(Number(ap.credit)).toBe(90);
     expect(Number((await store.get(TENANT, "Bill", String(doc.id)))!.withholding_total)).toBe(10);
   });
@@ -2558,11 +4010,20 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const store = new InMemoryEntityStore();
     await chart(store);
     const doc = await bill(store, [{ net: 100, code: { rate_pct: 10 } }]);
-    const refused = await recognise(recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }), store, doc, false).then(
+    const refused = await recognise(
+      recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }),
+      store,
+      doc,
+      false,
+    ).then(
       () => null,
       (e: unknown) => e,
     );
-    expect(refused).toMatchObject({ name: "PostingRefused", status: 409, error: "withholding_unrecorded" });
+    expect(refused).toMatchObject({
+      name: "PostingRefused",
+      status: 409,
+      error: "withholding_unrecorded",
+    });
     expect((refused as Error).message).toContain("declare withholding_total on Bill");
     expect(await store.list(TENANT, "JournalEntry")).toEqual([]);
     expect(await store.list(TENANT, "JournalLine")).toEqual([]);
@@ -2574,9 +4035,24 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const store = new InMemoryEntityStore();
     await chart(store);
     await store.create(TENANT, "TaxCode", { id: "vat", code: "VAT10", rate_pct: 10, kind: "vat" });
-    const doc = await store.create(TENANT, "Bill", { bill_number: "BILL-V", state: "draft", subtotal: 100, tax_total: 10, total: 110 });
-    await store.create(TENANT, "BillLine", { bill_id: String(doc.id), amount: 100, tax_code_id: "vat" });
-    await recognise(recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }), store, doc, false);
+    const doc = await store.create(TENANT, "Bill", {
+      bill_number: "BILL-V",
+      state: "draft",
+      subtotal: 100,
+      tax_total: 10,
+      total: 110,
+    });
+    await store.create(TENANT, "BillLine", {
+      bill_id: String(doc.id),
+      amount: 100,
+      tax_code_id: "vat",
+    });
+    await recognise(
+      recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }),
+      store,
+      doc,
+      false,
+    );
     expect(await balances(store)).toEqual({ acc_ap: -110, acc_exp: 100, acc_in: 10 });
   });
 
@@ -2613,7 +4089,12 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
     const store = new InMemoryEntityStore();
     await chart(store);
     const doc = await bill(store, [{ net: 0.04, code: { rate_pct: 10 } }]);
-    await recognise(recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }), store, doc, false);
+    await recognise(
+      recognition({ sale: false, codes: PURCHASE_CODES, stamp: false }),
+      store,
+      doc,
+      false,
+    );
     expect(await balances(store)).toEqual({ acc_ap: -0.04, acc_exp: 0.04 });
   });
 
@@ -2631,7 +4112,11 @@ describe("recognitionGlPostingEffect — where withholding posts", () => {
       total: 110,
       withholding_total: 110,
     });
-    await store.create(TENANT, "BillLine", { bill_id: String(doc.id), amount: 100, tax_code_id: "vat" });
+    await store.create(TENANT, "BillLine", {
+      bill_id: String(doc.id),
+      amount: 100,
+      tax_code_id: "vat",
+    });
     await recognise(recognition({ sale: false, codes: PURCHASE_CODES }), store, doc, false);
     expect(await balances(store)).toEqual({ acc_ap: -110, acc_exp: 100, acc_in: 10 });
     expect(Number((await store.get(TENANT, "Bill", String(doc.id)))!.withholding_total)).toBe(0);
@@ -2661,11 +4146,25 @@ describe("bill withholding — what is owed is the total less the stamped withho
   });
 
   async function approvedBill(store: InMemoryEntityStore): Promise<string> {
-    const doc = await store.create(TENANT, "Bill", { bill_number: "BILL-P", state: "approved", total: 100, withholding_total: 10 });
+    const doc = await store.create(TENANT, "Bill", {
+      bill_number: "BILL-P",
+      state: "approved",
+      total: 100,
+      withholding_total: 10,
+    });
     return String(doc.id);
   }
-  async function complete(store: InMemoryEntityStore, billId: string, amount: number): Promise<string> {
-    const pay = await store.create(TENANT, "Payment", { bill_id: billId, direction: "outbound", amount, state: "completed" });
+  async function complete(
+    store: InMemoryEntityStore,
+    billId: string,
+    amount: number,
+  ): Promise<string> {
+    const pay = await store.create(TENANT, "Payment", {
+      bill_id: billId,
+      direction: "outbound",
+      amount,
+      state: "completed",
+    });
     await apply({
       operation: "transition",
       entity: "Payment",
@@ -2680,7 +4179,15 @@ describe("bill withholding — what is owed is the total less the stamped withho
   async function refund(store: InMemoryEntityStore, paymentId: string): Promise<void> {
     const before = (await store.get(TENANT, "Payment", paymentId))!;
     const after = await store.update(TENANT, "Payment", paymentId, { state: "refunded" });
-    await apply({ operation: "transition", entity: "Payment", tenantId: TENANT, id: paymentId, before, after: after!, store });
+    await apply({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: paymentId,
+      before,
+      after: after!,
+      store,
+    });
   }
   const state = async (store: InMemoryEntityStore, id: string): Promise<unknown> =>
     (await store.get(TENANT, "Bill", id))!.state;
@@ -2727,7 +4234,11 @@ describe("bill withholding — what is owed is the total less the stamped withho
       currency: "EUR",
       booking_rate: 1.1,
     });
-    const period = await store.create(TENANT, "FiscalPeriod", { status: "closing", end_date: "2026-06-30", name: "2026-06" });
+    const period = await store.create(TENANT, "FiscalPeriod", {
+      status: "closing",
+      end_date: "2026-06-30",
+      name: "2026-06",
+    });
     const revalue = async (withholdingField: string | undefined): Promise<number> => {
       await unrealizedFxRevaluationEffect({
         functionalCurrency: "USD",
@@ -2754,8 +4265,10 @@ describe("bill withholding — what is owed is the total less the stamped withho
         (l) => l.description === "Unrealized FX revaluation — AP EUR",
       )!;
       const credit = Number(ap.functional_credit);
-      for (const l of await store.list(TENANT, "JournalLine")) await store.remove(TENANT, "JournalLine", String(l.id));
-      for (const e of await store.list(TENANT, "JournalEntry")) await store.remove(TENANT, "JournalEntry", String(e.id));
+      for (const l of await store.list(TENANT, "JournalLine"))
+        await store.remove(TENANT, "JournalLine", String(l.id));
+      for (const e of await store.list(TENANT, "JournalEntry"))
+        await store.remove(TENANT, "JournalEntry", String(e.id));
       return credit;
     };
     // 90 open × (1.2 − 1.1) = 9; reading the gross would revalue 100 and credit AP 10.
@@ -2774,15 +4287,27 @@ class WriteRecordingStore extends InMemoryEntityStore {
     if (this.armed) this.writes.push(`create ${entity}`);
     return super.create(tenantId, entity, data);
   }
-  override update(tenantId: string, entity: string, id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+  override update(
+    tenantId: string,
+    entity: string,
+    id: string,
+    patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
     if (this.armed) this.writes.push(`update ${entity}`);
     return super.update(tenantId, entity, id, patch);
   }
 }
 
-const REMIT_WIRING: TaxRemittanceWiring = { entity: "TaxReturn", stateField: "state", reverseTransition: "reverse_payment" };
+const REMIT_WIRING: TaxRemittanceWiring = {
+  entity: "TaxReturn",
+  stateField: "state",
+  reverseTransition: "reverse_payment",
+};
 
-function remitSettings(finance: Partial<FinanceSettings> = {}, currency: string | null = "USD"): TenantSettings {
+function remitSettings(
+  finance: Partial<FinanceSettings> = {},
+  currency: string | null = "USD",
+): TenantSettings {
   return {
     ...(currency !== null ? { defaults: { currency } } : {}),
     finance: {
@@ -2796,10 +4321,27 @@ function remitSettings(finance: Partial<FinanceSettings> = {}, currency: string 
   };
 }
 
-async function remitFixture(opts: { readonly lines?: ReadonlyArray<{ role: "output" | "input" | "wht"; d: number; c: number; currency?: string; fd?: number; fc?: number; entryState?: string }> } = {}) {
+async function remitFixture(
+  opts: {
+    readonly lines?: ReadonlyArray<{
+      role: "output" | "input" | "wht";
+      d: number;
+      c: number;
+      currency?: string;
+      fd?: number;
+      fc?: number;
+      entryState?: string;
+    }>;
+  } = {},
+) {
   const store = new WriteRecordingStore();
   const ids: Record<string, string> = {};
-  for (const [role, code] of [["output", "2200"], ["input", "1400"], ["cash", "1000"], ["wht", "2210"]] as const) {
+  for (const [role, code] of [
+    ["output", "2200"],
+    ["input", "1400"],
+    ["cash", "1000"],
+    ["wht", "2210"],
+  ] as const) {
     ids[role] = String((await store.create(TENANT, "LedgerAccount", { account_code: code }))["id"]);
   }
   const lines = opts.lines ?? [
@@ -2807,7 +4349,10 @@ async function remitFixture(opts: { readonly lines?: ReadonlyArray<{ role: "outp
     { role: "input", d: 300, c: 0 },
   ];
   for (const [i, l] of lines.entries()) {
-    const e = await store.create(TENANT, "JournalEntry", { entry_number: `SEED-${i}`, state: l.entryState ?? "posted" });
+    const e = await store.create(TENANT, "JournalEntry", {
+      entry_number: `SEED-${i}`,
+      state: l.entryState ?? "posted",
+    });
     await store.create(TENANT, "JournalLine", {
       journal_entry_id: String(e["id"]),
       ledger_account_id: ids[l.role],
@@ -2834,9 +4379,22 @@ async function remitFixture(opts: { readonly lines?: ReadonlyArray<{ role: "outp
   return { store, ids, returnId: String(tr["id"]), filed: tr };
 }
 
-function payInput(store: EntityStore, id: string, before: EntityRecord, changes: EntityRecord = {}): WriteEffectInput {
+function payInput(
+  store: EntityStore,
+  id: string,
+  before: EntityRecord,
+  changes: EntityRecord = {},
+): WriteEffectInput {
   const merged = { ...before, ...changes };
-  return { operation: "transition", entity: "TaxReturn", tenantId: TENANT, id, before: merged, after: { ...merged, state: "paid" }, store };
+  return {
+    operation: "transition",
+    entity: "TaxReturn",
+    tenantId: TENANT,
+    id,
+    before: merged,
+    after: { ...merged, state: "paid" },
+    store,
+  };
 }
 
 async function refusalOf(run: Promise<void>): Promise<PostingRefused> {
@@ -2854,7 +4412,11 @@ describe("taxRemittanceGlPostingEffect", () => {
 
   it("posts the entry, its lines and the stamp, dated by the clock", async () => {
     const { store, ids, returnId, filed } = await remitFixture();
-    const effect = taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()), clock });
+    const effect = taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+      clock,
+    });
     store.armed = true;
     await effect(payInput(store, returnId, filed));
     expect(store.writes).toEqual([
@@ -2864,10 +4426,24 @@ describe("taxRemittanceGlPostingEffect", () => {
       "create JournalLine",
       "update TaxReturn",
     ]);
-    const entry = (await store.listPage(TENANT, "JournalEntry", { limit: 10, cursor: null, sort: [], filters: [{ field: "entry_number", op: "eq", value: "TR-9-REMIT-1" }] })).records[0]!;
+    const entry = (
+      await store.listPage(TENANT, "JournalEntry", {
+        limit: 10,
+        cursor: null,
+        sort: [],
+        filters: [{ field: "entry_number", op: "eq", value: "TR-9-REMIT-1" }],
+      })
+    ).records[0]!;
     expect(entry["entry_date"]).toBe("2026-06-21");
     expect(entry["currency"]).toBeUndefined();
-    const lines = (await store.listPage(TENANT, "JournalLine", { limit: 10, cursor: null, sort: [], filters: [{ field: "journal_entry_id", op: "eq", value: String(entry["id"]) }] })).records;
+    const lines = (
+      await store.listPage(TENANT, "JournalLine", {
+        limit: 10,
+        cursor: null,
+        sort: [],
+        filters: [{ field: "journal_entry_id", op: "eq", value: String(entry["id"]) }],
+      })
+    ).records;
     expect(lines.map((l) => [l["ledger_account_id"], l["debit"], l["credit"]])).toEqual([
       [ids["output"], 1000, 0],
       [ids["input"], 0, 300],
@@ -2885,36 +4461,79 @@ describe("taxRemittanceGlPostingEffect", () => {
       wiring: REMIT_WIRING,
       settingsStore: settled(remitSettings({ taxRemittancePosting: "manual_journal" })),
     })(payInput(store, returnId, filed, { net_payable: 1 }));
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING })(payInput(store, returnId, filed, { net_payable: 1 }));
+    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING })(
+      payInput(store, returnId, filed, { net_payable: 1 }),
+    );
     expect(store.writes).toEqual([]);
   });
 
   it.each<[string, TenantSettings, EntityRecord, string]>([
     ["figures that disagree", remitSettings(), { net_payable: 650 }, "tax_return_figures_disagree"],
     ["no functional currency", remitSettings({}, null), {}, "functional_currency_undeclared"],
-    ["a foreign-currency return", remitSettings(), { currency: "EUR" }, "tax_return_currency_not_functional"],
-    ["an unresolved account", remitSettings({ taxInputAccountCode: "nope" }), {}, "tax_remittance_account_unresolved"],
-    ["jurisdiction routing", remitSettings({ taxAccountsByJurisdiction: { x: "2201" } }), {}, "tax_remittance_routing_unsupported"],
-    ["more than the ledger holds", remitSettings(), { output_tax: 1001, net_payable: 701 }, "tax_remittance_exceeds_ledger"],
-    ["more input tax than the ledger holds", remitSettings(), { input_tax: 301, net_payable: 699 }, "tax_remittance_exceeds_ledger"],
+    [
+      "a foreign-currency return",
+      remitSettings(),
+      { currency: "EUR" },
+      "tax_return_currency_not_functional",
+    ],
+    [
+      "an unresolved account",
+      remitSettings({ taxInputAccountCode: "nope" }),
+      {},
+      "tax_remittance_account_unresolved",
+    ],
+    [
+      "jurisdiction routing",
+      remitSettings({ taxAccountsByJurisdiction: { x: "2201" } }),
+      {},
+      "tax_remittance_routing_unsupported",
+    ],
+    [
+      "more than the ledger holds",
+      remitSettings(),
+      { output_tax: 1001, net_payable: 701 },
+      "tax_remittance_exceeds_ledger",
+    ],
+    [
+      "more input tax than the ledger holds",
+      remitSettings(),
+      { input_tax: 301, net_payable: 699 },
+      "tax_remittance_exceeds_ledger",
+    ],
   ])("refuses %s before any write", async (_n, settings, changes, code) => {
     const { store, returnId, filed } = await remitFixture();
     store.armed = true;
-    const r = await refusalOf(taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(settings) })(payInput(store, returnId, filed, changes)));
+    const r = await refusalOf(
+      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(settings) })(
+        payInput(store, returnId, filed, changes),
+      ),
+    );
     expect(r.error).toBe(code);
     expect(store.writes).toEqual([]);
   });
 
   it("refuses a tax code routing a VAT return's tax to its own account, and ignores a withholding code for it", async () => {
     const { store, returnId, filed } = await remitFixture();
-    const effect = taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()), taxCodes: true });
-    await store.create(TENANT, "TaxCode", { code: "WHT", kind: "withholding", gl_account_code: "2299" });
+    const effect = taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+      taxCodes: true,
+    });
+    await store.create(TENANT, "TaxCode", {
+      code: "WHT",
+      kind: "withholding",
+      gl_account_code: "2299",
+    });
     store.armed = true;
     // A withholding code's account matters only to a withholding return.
     await effect(payInput(store, returnId, filed));
     expect(store.writes[0]).toBe("create JournalEntry");
     const fresh = await remitFixture();
-    await fresh.store.create(TENANT, "TaxCode", { code: "S", kind: "standard", gl_account_code: "2201" });
+    await fresh.store.create(TENANT, "TaxCode", {
+      code: "S",
+      kind: "standard",
+      gl_account_code: "2201",
+    });
     fresh.store.armed = true;
     const r = await refusalOf(effect(payInput(fresh.store, fresh.returnId, fresh.filed)));
     expect(r.error).toBe("tax_remittance_routing_unsupported");
@@ -2922,19 +4541,42 @@ describe("taxRemittanceGlPostingEffect", () => {
   });
 
   it("refuses a withholding return when a withholding code names another account, and posts when it names the default", async () => {
-    const effect = taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()), taxCodes: true });
-    const withholding = { return_type: "withholding", output_tax: 0, input_tax: 0, net_payable: 100 };
+    const effect = taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+      taxCodes: true,
+    });
+    const withholding = {
+      return_type: "withholding",
+      output_tax: 0,
+      input_tax: 0,
+      net_payable: 100,
+    };
     const routed = await remitFixture({ lines: [{ role: "wht", d: 0, c: 500 }] });
-    await routed.store.create(TENANT, "TaxCode", { code: "WHT", kind: "withholding", gl_account_code: "2299" });
+    await routed.store.create(TENANT, "TaxCode", {
+      code: "WHT",
+      kind: "withholding",
+      gl_account_code: "2299",
+    });
     routed.store.armed = true;
-    const r = await refusalOf(effect(payInput(routed.store, routed.returnId, routed.filed, withholding)));
+    const r = await refusalOf(
+      effect(payInput(routed.store, routed.returnId, routed.filed, withholding)),
+    );
     expect(r.error).toBe("tax_remittance_routing_unsupported");
     expect(routed.store.writes).toEqual([]);
 
     const own = await remitFixture({ lines: [{ role: "wht", d: 0, c: 500 }] });
-    await own.store.create(TENANT, "TaxCode", { code: "WHT", kind: "withholding", gl_account_code: "2210" });
+    await own.store.create(TENANT, "TaxCode", {
+      code: "WHT",
+      kind: "withholding",
+      gl_account_code: "2210",
+    });
     // A regular code's account is no withholding return's concern.
-    await own.store.create(TENANT, "TaxCode", { code: "S", kind: "standard", gl_account_code: "2201" });
+    await own.store.create(TENANT, "TaxCode", {
+      code: "S",
+      kind: "standard",
+      gl_account_code: "2201",
+    });
     own.store.armed = true;
     await effect(payInput(own.store, own.returnId, own.filed, withholding));
     expect(own.store.writes[0]).toBe("create JournalEntry");
@@ -2943,10 +4585,17 @@ describe("taxRemittanceGlPostingEffect", () => {
   it("stamps a nil return with no entry number, so no earlier payment's number survives it", async () => {
     const { store, returnId, filed } = await remitFixture();
     await store.update(TENANT, "TaxReturn", returnId, { remittance_entry_number: "TR-9-REMIT-1" });
-    const nil = { output_tax: 0, input_tax: 0, net_payable: 0, remittance_entry_number: "TR-9-REMIT-1" };
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()), clock })(
-      payInput(store, returnId, filed, nil),
-    );
+    const nil = {
+      output_tax: 0,
+      input_tax: 0,
+      net_payable: 0,
+      remittance_entry_number: "TR-9-REMIT-1",
+    };
+    await taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+      clock,
+    })(payInput(store, returnId, filed, nil));
     const paid = await store.get(TENANT, "TaxReturn", returnId);
     expect(paid?.["remitted_at"]).toBe("2026-06-21T00:00:00.000Z");
     expect(paid?.["remittance_entry_number"] ?? null).toBeNull();
@@ -2965,9 +4614,10 @@ describe("taxRemittanceGlPostingEffect", () => {
       if (entity === "JournalLine") events.push("read JournalLine");
       return listPage(t, entity, q);
     };
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(
-      payInput(store, returnId, filed),
-    );
+    await taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    })(payInput(store, returnId, filed));
     const bounded = [ids["output"]!, ids["input"]!].sort();
     const firstRead = events.indexOf("read JournalLine");
     expect(events.slice(0, firstRead)).toEqual([
@@ -2979,28 +4629,57 @@ describe("taxRemittanceGlPostingEffect", () => {
   });
 
   it("counts a reversed entry's lines and not a draft entry's", async () => {
-    const reversed = await remitFixture({ lines: [{ role: "output", d: 0, c: 1000, entryState: "reversed" }, { role: "input", d: 300, c: 0 }] });
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(
-      payInput(reversed.store, reversed.returnId, reversed.filed),
-    );
-    const draft = await remitFixture({ lines: [{ role: "output", d: 0, c: 1000, entryState: "draft" }, { role: "input", d: 300, c: 0 }] });
+    const reversed = await remitFixture({
+      lines: [
+        { role: "output", d: 0, c: 1000, entryState: "reversed" },
+        { role: "input", d: 300, c: 0 },
+      ],
+    });
+    await taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    })(payInput(reversed.store, reversed.returnId, reversed.filed));
+    const draft = await remitFixture({
+      lines: [
+        { role: "output", d: 0, c: 1000, entryState: "draft" },
+        { role: "input", d: 300, c: 0 },
+      ],
+    });
     draft.store.armed = true;
     const r = await refusalOf(
-      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(payInput(draft.store, draft.returnId, draft.filed)),
+      taxRemittanceGlPostingEffect({
+        wiring: REMIT_WIRING,
+        settingsStore: settled(remitSettings()),
+      })(payInput(draft.store, draft.returnId, draft.filed)),
     );
     expect(r.error).toBe("tax_remittance_exceeds_ledger");
     expect(draft.store.writes).toEqual([]);
   });
 
   it("reads a foreign line at its functional amounts and refuses one that has none", async () => {
-    const converted = await remitFixture({ lines: [{ role: "output", d: 0, c: 900, currency: "EUR", fc: 1000 }, { role: "input", d: 300, c: 0 }] });
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(
-      payInput(converted.store, converted.returnId, converted.filed),
-    );
-    const bare = await remitFixture({ lines: [{ role: "output", d: 0, c: 1000 }, { role: "output", d: 0, c: 5, currency: "EUR", fc: 0 }, { role: "input", d: 300, c: 0 }] });
+    const converted = await remitFixture({
+      lines: [
+        { role: "output", d: 0, c: 900, currency: "EUR", fc: 1000 },
+        { role: "input", d: 300, c: 0 },
+      ],
+    });
+    await taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    })(payInput(converted.store, converted.returnId, converted.filed));
+    const bare = await remitFixture({
+      lines: [
+        { role: "output", d: 0, c: 1000 },
+        { role: "output", d: 0, c: 5, currency: "EUR", fc: 0 },
+        { role: "input", d: 300, c: 0 },
+      ],
+    });
     bare.store.armed = true;
     const r = await refusalOf(
-      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(payInput(bare.store, bare.returnId, bare.filed)),
+      taxRemittanceGlPostingEffect({
+        wiring: REMIT_WIRING,
+        settingsStore: settled(remitSettings()),
+      })(payInput(bare.store, bare.returnId, bare.filed)),
     );
     expect(r.error).toBe("tax_ledger_unconverted");
     expect(bare.store.writes).toEqual([]);
@@ -3008,21 +4687,35 @@ describe("taxRemittanceGlPostingEffect", () => {
 
   it("refuses an overlapping return, and a taken entry number, before any write", async () => {
     const overlap = await remitFixture();
-    await overlap.store.create(TENANT, "TaxReturn", { ...overlap.filed, id: undefined, return_number: "TR-8", state: "amended", period_start: "2026-03-31", period_end: "2026-06-30" });
+    await overlap.store.create(TENANT, "TaxReturn", {
+      ...overlap.filed,
+      id: undefined,
+      return_number: "TR-8",
+      state: "amended",
+      period_start: "2026-03-31",
+      period_end: "2026-06-30",
+    });
     overlap.store.armed = true;
     const o = await refusalOf(
-      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(payInput(overlap.store, overlap.returnId, overlap.filed)),
+      taxRemittanceGlPostingEffect({
+        wiring: REMIT_WIRING,
+        settingsStore: settled(remitSettings()),
+      })(payInput(overlap.store, overlap.returnId, overlap.filed)),
     );
     expect(o.error).toBe("tax_return_period_overlaps");
     expect(overlap.store.writes).toEqual([]);
 
     const taken = await remitFixture();
-    await taken.store.create(TENANT, "JournalEntry", { entry_number: "TR-9-REMIT-4", state: "posted" });
+    await taken.store.create(TENANT, "JournalEntry", {
+      entry_number: "TR-9-REMIT-4",
+      state: "posted",
+    });
     taken.store.armed = true;
     const t = await refusalOf(
-      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(
-        payInput(taken.store, taken.returnId, taken.filed, { remittance_count: 3 }),
-      ),
+      taxRemittanceGlPostingEffect({
+        wiring: REMIT_WIRING,
+        settingsStore: settled(remitSettings()),
+      })(payInput(taken.store, taken.returnId, taken.filed, { remittance_count: 3 })),
     );
     expect(t.error).toBe("tax_remittance_number_taken");
     expect(taken.store.writes).toEqual([]);
@@ -3030,17 +4723,36 @@ describe("taxRemittanceGlPostingEffect", () => {
 
   it("ignores a draft or ready return's period, which has declared nothing yet", async () => {
     const f = await remitFixture();
-    await f.store.create(TENANT, "TaxReturn", { ...f.filed, id: undefined, return_number: "TR-8", state: "ready" });
-    await taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(payInput(f.store, f.returnId, f.filed));
-    expect((await f.store.get(TENANT, "TaxReturn", f.returnId))?.["remittance_entry_number"]).toBe("TR-9-REMIT-1");
+    await f.store.create(TENANT, "TaxReturn", {
+      ...f.filed,
+      id: undefined,
+      return_number: "TR-8",
+      state: "ready",
+    });
+    await taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    })(payInput(f.store, f.returnId, f.filed));
+    expect((await f.store.get(TENANT, "TaxReturn", f.returnId))?.["remittance_entry_number"]).toBe(
+      "TR-9-REMIT-1",
+    );
   });
 
   it("refuses posting into a closed period before any write", async () => {
     const { store, returnId, filed } = await remitFixture();
-    await store.create(TENANT, "FiscalPeriod", { start_date: "2026-06-01", end_date: "2026-06-30", status: "closed" });
+    await store.create(TENANT, "FiscalPeriod", {
+      start_date: "2026-06-01",
+      end_date: "2026-06-30",
+      status: "closed",
+    });
     store.armed = true;
     const r = await refusalOf(
-      taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()), periods: {}, clock })(payInput(store, returnId, filed)),
+      taxRemittanceGlPostingEffect({
+        wiring: REMIT_WIRING,
+        settingsStore: settled(remitSettings()),
+        periods: {},
+        clock,
+      })(payInput(store, returnId, filed)),
     );
     expect(r.error).toBe("period_locked");
     expect(store.writes).toEqual([]);
@@ -3049,9 +4761,10 @@ describe("taxRemittanceGlPostingEffect", () => {
   it("treats a remittance_count that is not a count as a fault rather than a refusal", async () => {
     const { store, returnId, filed } = await remitFixture();
     store.armed = true;
-    const run = taxRemittanceGlPostingEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) })(
-      payInput(store, returnId, filed, { remittance_count: "two" }),
-    );
+    const run = taxRemittanceGlPostingEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    })(payInput(store, returnId, filed, { remittance_count: "two" }));
     await expect(run).rejects.toThrow(/not a count/);
     await expect(run).rejects.not.toBeInstanceOf(PostingRefused);
     expect(store.writes).toEqual([]);
@@ -3060,7 +4773,11 @@ describe("taxRemittanceGlPostingEffect", () => {
 
 describe("the reverse_payment effects", () => {
   const settled = (settings: TenantSettings) => ({ get: () => Promise.resolve(settings) });
-  const reverseInput = (store: EntityStore, id: string, record: EntityRecord): WriteEffectInput => ({
+  const reverseInput = (
+    store: EntityStore,
+    id: string,
+    record: EntityRecord,
+  ): WriteEffectInput => ({
     operation: "transition",
     entity: "TaxReturn",
     tenantId: TENANT,
@@ -3072,11 +4789,16 @@ describe("the reverse_payment effects", () => {
 
   it("refuses, in on_mark_paid mode, a return paid with nothing posted or stamped here", async () => {
     const { store, returnId, filed } = await remitFixture();
-    const check = taxRemittanceReversalCheckEffect({ wiring: REMIT_WIRING, settingsStore: settled(remitSettings()) });
+    const check = taxRemittanceReversalCheckEffect({
+      wiring: REMIT_WIRING,
+      settingsStore: settled(remitSettings()),
+    });
     const r = await refusalOf(check(reverseInput(store, returnId, filed)));
     expect(r.error).toBe("tax_remittance_paid_outside_posting");
     // Controls: a nil return's stamp, and manual_journal mode, both let it reverse.
-    await check(reverseInput(store, returnId, { ...filed, remitted_at: "2026-06-01T00:00:00.000Z" }));
+    await check(
+      reverseInput(store, returnId, { ...filed, remitted_at: "2026-06-01T00:00:00.000Z" }),
+    );
     await taxRemittanceReversalCheckEffect({
       wiring: REMIT_WIRING,
       settingsStore: settled(remitSettings({ taxRemittancePosting: "manual_journal" })),
@@ -3085,9 +4807,14 @@ describe("the reverse_payment effects", () => {
 
   it("clears the entry number with the stamp, and does so on an unstamped return too", async () => {
     const { store, returnId, filed } = await remitFixture();
-    await store.update(TENANT, "TaxReturn", returnId, { remittance_entry_number: "TR-9-REMIT-1", remittance_count: 1 });
+    await store.update(TENANT, "TaxReturn", returnId, {
+      remittance_entry_number: "TR-9-REMIT-1",
+      remittance_count: 1,
+    });
     const clear = taxRemittanceStampClearEffect({ wiring: REMIT_WIRING, clock });
-    await clear(reverseInput(store, returnId, { ...filed, remittance_entry_number: "TR-9-REMIT-1" }));
+    await clear(
+      reverseInput(store, returnId, { ...filed, remittance_entry_number: "TR-9-REMIT-1" }),
+    );
     const cleared = await store.get(TENANT, "TaxReturn", returnId);
     expect(cleared?.["remittance_entry_number"] ?? null).toBeNull();
     expect(cleared?.["remitted_at"] ?? null).toBeNull();
@@ -3152,7 +4879,12 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
   class LockRecordingStore extends InMemoryEntityStore {
     readonly locks: { readonly entity: string; readonly id: string; readonly lock: string }[] = [];
     readonly plainGets: { readonly entity: string; readonly id: string }[] = [];
-    override async getLocked(tenantId: string, entity: string, id: string, lock: "share" | "exclusive"): Promise<EntityRecord | null> {
+    override async getLocked(
+      tenantId: string,
+      entity: string,
+      id: string,
+      lock: "share" | "exclusive",
+    ): Promise<EntityRecord | null> {
       this.locks.push({ entity, id, lock });
       return super.getLocked(tenantId, entity, id, lock);
     }
@@ -3162,7 +4894,11 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     }
   }
 
-  async function invoice(store: InMemoryEntityStore, dueDate: string | undefined, state = "sent"): Promise<string> {
+  async function invoice(
+    store: InMemoryEntityStore,
+    dueDate: string | undefined,
+    state = "sent",
+  ): Promise<string> {
     const inv = await store.create(TENANT, "Invoice", {
       invoice_number: "INV-R",
       state,
@@ -3172,7 +4908,11 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     });
     return String(inv.id);
   }
-  async function complete(store: InMemoryEntityStore, invId: string, actor: string | undefined): Promise<string> {
+  async function complete(
+    store: InMemoryEntityStore,
+    invId: string,
+    actor: string | undefined,
+  ): Promise<string> {
     const pay = await store.create(TENANT, "Payment", {
       invoice_id: invId,
       direction: "inbound",
@@ -3191,12 +4931,28 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     });
     return String(pay.id);
   }
-  async function refund(store: InMemoryEntityStore, paymentId: string, actor: string): Promise<void> {
+  async function refund(
+    store: InMemoryEntityStore,
+    paymentId: string,
+    actor: string,
+  ): Promise<void> {
     const before = (await store.get(TENANT, "Payment", paymentId))!;
-    const after = await store.update(TENANT, "Payment", paymentId, { state: "refunded", updated_by: actor });
-    await apply({ operation: "transition", entity: "Payment", tenantId: TENANT, id: paymentId, before, after: after!, store });
+    const after = await store.update(TENANT, "Payment", paymentId, {
+      state: "refunded",
+      updated_by: actor,
+    });
+    await apply({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: paymentId,
+      before,
+      after: after!,
+      store,
+    });
   }
-  const doc = async (store: InMemoryEntityStore, id: string) => (await store.get(TENANT, "Invoice", id))!;
+  const doc = async (store: InMemoryEntityStore, id: string) =>
+    (await store.get(TENANT, "Invoice", id))!;
 
   it("stamps the settling payment's actor as the document's updated_by", async () => {
     const store = new InMemoryEntityStore();
@@ -3240,19 +4996,48 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
   });
 
   it("re-opens into reopenState when no overdue state is configured — the pre-ADR-0475 behaviour", async () => {
-    const legacy = paymentApplicationEffect({ ...config, overdueState: undefined, dueDateField: undefined });
+    const legacy = paymentApplicationEffect({
+      ...config,
+      overdueState: undefined,
+      dueDateField: undefined,
+    });
     const store = new InMemoryEntityStore();
     const id = await invoice(store, "2026-06-01");
-    const pay = await store.create(TENANT, "Payment", { invoice_id: id, direction: "inbound", amount: 100, state: "completed" });
-    await legacy({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: { state: "pending" }, after: pay, store });
+    const pay = await store.create(TENANT, "Payment", {
+      invoice_id: id,
+      direction: "inbound",
+      amount: 100,
+      state: "completed",
+    });
+    await legacy({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pay.id),
+      before: { state: "pending" },
+      after: pay,
+      store,
+    });
     const after = await store.update(TENANT, "Payment", String(pay.id), { state: "refunded" });
-    await legacy({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before: pay, after: after!, store });
+    await legacy({
+      operation: "transition",
+      entity: "Payment",
+      tenantId: TENANT,
+      id: String(pay.id),
+      before: pay,
+      after: after!,
+      store,
+    });
     expect((await doc(store, id)).state).toBe("sent");
   });
 
   it("refuses to be configured with an overdue state and no due date, or the reverse", () => {
-    expect(() => paymentApplicationEffect({ ...config, dueDateField: undefined })).toThrow(/together/);
-    expect(() => paymentApplicationEffect({ ...config, overdueState: undefined })).toThrow(/together/);
+    expect(() => paymentApplicationEffect({ ...config, dueDateField: undefined })).toThrow(
+      /together/,
+    );
+    expect(() => paymentApplicationEffect({ ...config, overdueState: undefined })).toThrow(
+      /together/,
+    );
   });
 
   it("reopenStateFor compares the due date's day against today", () => {
@@ -3260,7 +5045,9 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     expect(reopenStateFor({ due_date: "2026-06-20" }, "2026-06-21", c)).toBe("overdue");
     expect(reopenStateFor({ due_date: "2026-06-21T23:00:00.000Z" }, "2026-06-21", c)).toBe("sent");
     expect(reopenStateFor({ due_date: "not a date" }, "2026-06-21", c)).toBe("sent");
-    expect(reopenStateFor({ due_date: "2026-06-20" }, "2026-06-21", { reopenState: "sent" })).toBe("sent");
+    expect(reopenStateFor({ due_date: "2026-06-20" }, "2026-06-21", { reopenState: "sent" })).toBe(
+      "sent",
+    );
   });
 
   it("reads the document under an exclusive lock on both the settle and the refund path", async () => {
@@ -3283,7 +5070,12 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     // `sent`, returned, and the invoice was then marked paid with nothing applied.
     const store = new InMemoryEntityStore();
     const id = await invoice(store, "2026-07-15");
-    const pay = await store.create(TENANT, "Payment", { invoice_id: id, direction: "inbound", amount: 100, state: "completed" });
+    const pay = await store.create(TENANT, "Payment", {
+      invoice_id: id,
+      direction: "inbound",
+      amount: 100,
+      state: "completed",
+    });
     let releaseMarkPaid!: () => void;
     const markPaidHolds = new Promise<void>((r) => (releaseMarkPaid = r));
     let markPaidLocked!: () => void;
@@ -3298,7 +5090,15 @@ describe("paymentApplicationEffect — attribution, past-due re-open and the doc
     const refundDone = store.withTransaction(TENANT, async (tx) => {
       const before = (await tx.get(TENANT, "Payment", String(pay.id)))!;
       const after = await tx.update(TENANT, "Payment", String(pay.id), { state: "refunded" });
-      await apply({ operation: "transition", entity: "Payment", tenantId: TENANT, id: String(pay.id), before, after: after!, store: tx });
+      await apply({
+        operation: "transition",
+        entity: "Payment",
+        tenantId: TENANT,
+        id: String(pay.id),
+        before,
+        after: after!,
+        store: tx,
+      });
     });
     // The refund is parked on the lock: the invoice is still `sent` and unreleased.
     await new Promise((r) => setTimeout(r, 20));

@@ -102,8 +102,7 @@ export function verifyCampaignRowShape(
   campaign: AccessReviewCampaign,
 ): readonly AccessReviewDriftIssue[] {
   const issues: AccessReviewDriftIssue[] = [];
-  const resolved =
-    campaign.decidedItems + campaign.autoRevokedItems + campaign.exceptionItems;
+  const resolved = campaign.decidedItems + campaign.autoRevokedItems + campaign.exceptionItems;
   if (resolved > campaign.totalItems) {
     issues.push({
       kind: "counter_overflow",
@@ -462,10 +461,7 @@ export class AccessReviewReplayer {
     return (await this.replayCampaign(tenantId, campaignId)).issues;
   }
 
-  async summarize(
-    tenantId: string,
-    campaignId: string,
-  ): Promise<AccessReviewCampaignSummary> {
+  async summarize(tenantId: string, campaignId: string): Promise<AccessReviewCampaignSummary> {
     const replay = await this.replayCampaign(tenantId, campaignId);
     return {
       campaigns: replay.found ? 1 : 0,
@@ -492,10 +488,7 @@ export class AccessReviewReplayer {
     return {
       tenantId,
       replays,
-      unreadableCampaigns: unreadableIssues(
-        "unreadable_campaign_row",
-        campaigns.unreadable,
-      ),
+      unreadableCampaigns: unreadableIssues("unreadable_campaign_row", campaigns.unreadable),
     };
   }
 }

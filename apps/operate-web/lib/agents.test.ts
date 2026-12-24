@@ -3,9 +3,17 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { AGENT_STATUS_TRANSITIONS, AGENT_STATUSES, AGENT_TASK_BOUNDS, grantKey, summariseAutonomy } from "./agents";
+import {
+  AGENT_STATUS_TRANSITIONS,
+  AGENT_STATUSES,
+  AGENT_TASK_BOUNDS,
+  grantKey,
+  summariseAutonomy,
+} from "./agents";
 
-const SERVER = fileURLToPath(new URL("../../operate-server/src/agent-identity.ts", import.meta.url));
+const SERVER = fileURLToPath(
+  new URL("../../operate-server/src/agent-identity.ts", import.meta.url),
+);
 
 describe("the agents console's mirrors", () => {
   const source = readFileSync(SERVER, "utf8");

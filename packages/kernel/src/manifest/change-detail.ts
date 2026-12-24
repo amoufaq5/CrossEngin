@@ -67,7 +67,12 @@ function commonFields(old: Manifest, next: Manifest): readonly CommonField[] {
     for (const [name, after] of fieldsByName(entity, nextTraits)) {
       const prior = before.get(name);
       if (prior === undefined) continue;
-      out.push({ entity: entity.name, before: prior.field, after: after.field, source: after.source });
+      out.push({
+        entity: entity.name,
+        before: prior.field,
+        after: after.field,
+        source: after.source,
+      });
     }
   }
   return out;
@@ -105,7 +110,8 @@ function orderedKeys(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(orderedKeys);
   if (value === null || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value).sort()) out[key] = orderedKeys((value as Record<string, unknown>)[key]);
+  for (const key of Object.keys(value).sort())
+    out[key] = orderedKeys((value as Record<string, unknown>)[key]);
   return out;
 }
 
@@ -237,7 +243,10 @@ export interface FieldDataSubjectChange {
  * removing it means a later request keyed on that field is refused rather than answered, and adding
  * it widens what one export discloses.
  */
-export function fieldDataSubjectChanges(old: Manifest, next: Manifest): readonly FieldDataSubjectChange[] {
+export function fieldDataSubjectChanges(
+  old: Manifest,
+  next: Manifest,
+): readonly FieldDataSubjectChange[] {
   const out: FieldDataSubjectChange[] = [];
   for (const { entity, before, after, source } of commonFields(old, next)) {
     const was = before.dataSubject === true;
@@ -283,7 +292,9 @@ export function roleInheritanceChanges(
  * never through `fieldWriteGrant`'s `create ?? update` fallback: an inherited `update` grant's
  * obligation is already reported under `update`.
  */
-function obligationsOf(permissions: EntityPermissionSet | undefined): ReadonlyMap<string, string | null> {
+function obligationsOf(
+  permissions: EntityPermissionSet | undefined,
+): ReadonlyMap<string, string | null> {
   const map = new Map<string, string | null>();
   if (permissions === undefined) return map;
   const crud = [
@@ -324,7 +335,10 @@ export interface AbacObligationChange {
  * that appears or disappears with no obligation on either side is a role change, which the
  * caller's own permission comparison already reports; it is not repeated here.
  */
-export function abacObligationChanges(old: Manifest, next: Manifest): readonly AbacObligationChange[] {
+export function abacObligationChanges(
+  old: Manifest,
+  next: Manifest,
+): readonly AbacObligationChange[] {
   const before = old.permissions ?? {};
   const after = next.permissions ?? {};
   const entities = [...new Set([...Object.keys(after), ...Object.keys(before)])];

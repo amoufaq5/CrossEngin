@@ -410,7 +410,12 @@ export async function surveyDataKeyRows(
       return { readable: false, reason: `this role may not SELECT ${table}` };
     }
     if (opts.tenantId !== undefined) {
-      return await surveyPerTenant(conn, schema, { kind: "listed", tenants: [opts.tenantId] }, random);
+      return await surveyPerTenant(
+        conn,
+        schema,
+        { kind: "listed", tenants: [opts.tenantId] },
+        random,
+      );
     }
     const visibility = await probeSessionPolicyVisibility(conn, schema, "tenant_data_keys");
     if (visibility === null) {
@@ -518,14 +523,20 @@ async function surveyPerTenant(
     const ids = tenantRows.rows.map((r) => String(r.id));
     examined = ids.slice(0, ceiling);
     if (ids.length > ceiling) {
-      const total = await conn.query<{ n: unknown }>(`SELECT count(*) AS n FROM ${schema}.tenants`, []);
+      const total = await conn.query<{ n: unknown }>(
+        `SELECT count(*) AS n FROM ${schema}.tenants`,
+        [],
+      );
       unexaminedTenants = asInt(total.rows[0]?.n ?? 0, "count") - ceiling;
       incompleteReason =
         `this role is confined by ${schema}.tenant_data_keys' isolation policy, so each tenant is read ` +
         `under its own context, and ${ceilingClause(ceiling)}`;
     }
   }
-  const groups = new Map<string, { group: Omit<DataKeyRowGroup, "samples">; samples: DataKeyRowSample[] }>();
+  const groups = new Map<
+    string,
+    { group: Omit<DataKeyRowGroup, "samples">; samples: DataKeyRowSample[] }
+  >();
   const unreadable: UnreadableRow[] = [];
   await conn.transaction(async (tx) => {
     for (const tenantId of examined) {
@@ -538,7 +549,9 @@ async function surveyPerTenant(
           LIMIT 1`,
         [tenantId],
       );
-      const read = readRowsWithUnreadable(result.rows, asSample, (r) => textIdentity(r, "tenant_id"));
+      const read = readRowsWithUnreadable(result.rows, asSample, (r) =>
+        textIdentity(r, "tenant_id"),
+      );
       unreadable.push(...read.unreadable);
       const sample = read.records[0];
       if (sample === undefined) continue;
@@ -594,7 +607,10 @@ export type KeylessCiphertextCheck =
  * mode, and in envelope mode the seed `buildEnvelopeKeySource` would provision that tenant from —
  * `null` once the ring no longer holds it, which is the per-request `ColumnKeySeedUnavailable`.
  */
-export function keylessCiphertextSecret(mode: ColumnKeyMode, ring: ColumnSecretRing): Uint8Array | null {
+export function keylessCiphertextSecret(
+  mode: ColumnKeyMode,
+  ring: ColumnSecretRing,
+): Uint8Array | null {
   return mode === "derived" ? ring.current : seedSecretOf(ring);
 }
 
@@ -655,18 +671,37 @@ export async function checkKeylessCiphertext(
     const columns: CiphertextColumn[] = (await introspectEncryptedColumns(conn, bootSchema))
       .filter((c) => c.encryptedStorage)
       .map((c) => ({ table: c.table, column: c.column }));
-    const base = { checked: true as const, schema: bootSchema, columns: columns.length, keyHeld: secret !== null };
+    const base = {
+      checked: true as const,
+      schema: bootSchema,
+      columns: columns.length,
+      keyHeld: secret !== null,
+    };
     if (columns.length === 0) return { ...base, found: 0, opened: 0, unexaminedTenants: 0 };
     const keyTable = await conn.query<{ present: unknown }>(
       "SELECT to_regclass($1) IS NOT NULL AS present",
       [`${keySchema}.tenant_data_keys`],
     );
     const keyTablePresent = keyTable.rows[0]?.present === true;
-    const scan: KeylessScan = { keySchema, bootSchema, columns, keyTablePresent, keyFor, keyHeld: base.keyHeld, wanted };
+    const scan: KeylessScan = {
+      keySchema,
+      bootSchema,
+      columns,
+      keyTablePresent,
+      keyFor,
+      keyHeld: base.keyHeld,
+      wanted,
+    };
     if (opts.tenantId !== undefined) {
       // The per-tenant read is right whatever the confinement: its own `tenant_id = $1` filters an
       // owner's read exactly as the policy filters a confined one, so the probe would decide nothing.
-      return { ...base, ...(await keylessPerTenant(conn, { ...scan, source: { kind: "listed", tenants: [opts.tenantId] } })) };
+      return {
+        ...base,
+        ...(await keylessPerTenant(conn, {
+          ...scan,
+          source: { kind: "listed", tenants: [opts.tenantId] },
+        })),
+      };
     }
     let confined = false;
     for (const table of new Set(columns.map((c) => c.table))) {
@@ -674,7 +709,10 @@ export async function checkKeylessCiphertext(
       if (v === null || sessionWouldBeConfined(v)) confined = true;
     }
     return confined
-      ? { ...base, ...(await keylessPerTenant(conn, { ...scan, source: { kind: "every", ceiling } })) }
+      ? {
+          ...base,
+          ...(await keylessPerTenant(conn, { ...scan, source: { kind: "every", ceiling } })),
+        }
       : { ...base, ...(await keylessUnconfined(conn, scan)), unexaminedTenants: 0 };
   } catch (err) {
     return { checked: false, reason: message(err) };
@@ -692,7 +730,11 @@ interface KeylessScan {
 }
 
 /** `opened` or `refused`; any other failure is rethrown, so the whole check reads `unchecked`. */
-async function tryDecrypt(conn: PgConnection, ciphertext: unknown, key: string): Promise<"opened" | "refused"> {
+async function tryDecrypt(
+  conn: PgConnection,
+  ciphertext: unknown,
+  key: string,
+): Promise<"opened" | "refused"> {
   try {
     await conn.query(DECRYPT_SQL, [ciphertext, key]);
     return "opened";
@@ -740,7 +782,11 @@ async function keylessUnconfined(
 async function keylessPerTenant(
   conn: PgConnection,
   scan: KeylessScan & { readonly source: PerTenantSource },
-): Promise<{ readonly found: number; readonly opened: number; readonly unexaminedTenants: number }> {
+): Promise<{
+  readonly found: number;
+  readonly opened: number;
+  readonly unexaminedTenants: number;
+}> {
   let ids: readonly string[];
   let examined: readonly string[];
   if (scan.source.kind === "listed") {
@@ -796,7 +842,10 @@ async function keylessPerTenant(
   if (!decided) {
     unexaminedTenants = examined.length - reached;
     if (scan.source.kind === "every" && ids.length > scan.source.ceiling) {
-      const total = await conn.query<{ n: unknown }>(`SELECT count(*) AS n FROM ${scan.keySchema}.tenants`, []);
+      const total = await conn.query<{ n: unknown }>(
+        `SELECT count(*) AS n FROM ${scan.keySchema}.tenants`,
+        [],
+      );
       unexaminedTenants += asInt(total.rows[0]?.n ?? 0, "count") - scan.source.ceiling;
     }
   }
@@ -820,10 +869,16 @@ function trySample(
   } catch {
     return "no_secret";
   }
-  const dek = unwrapDataKey(kek, sample.wrappedKey, dataKeyWrapAad(sample.tenantId, sample.generation));
+  const dek = unwrapDataKey(
+    kek,
+    sample.wrappedKey,
+    dataKeyWrapAad(sample.tenantId, sample.generation),
+  );
   if (dek === null) return "did_not_open";
   if (compareTo === undefined) return "opened_matches";
-  return dataKeyToColumnKey(dek) === compareTo(sample.tenantId) ? "opened_matches" : "opened_differs";
+  return dataKeyToColumnKey(dek) === compareTo(sample.tenantId)
+    ? "opened_matches"
+    : "opened_differs";
 }
 
 function byKekGeneration(groups: readonly DataKeyRowGroup[]): Map<number, DataKeyRowGroup[]> {
@@ -844,7 +899,9 @@ function ringHolds(ring: ColumnSecretRing): string {
 
 /** Which variable holds the ring's secret for `g`, which the remedy has to name. */
 function variableFor(ring: ColumnSecretRing, g: number): string {
-  return g === ring.currentGeneration ? COLUMN_ENCRYPTION_SECRET_VAR : COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR;
+  return g === ring.currentGeneration
+    ? COLUMN_ENCRYPTION_SECRET_VAR
+    : COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR;
 }
 
 function unheldRemedy(ring: ColumnSecretRing, g: number): string {
@@ -897,7 +954,10 @@ function mismatchRemedy(ring: ColumnSecretRing, g: number): string {
   );
 }
 
-function assessEnvelope(ring: ColumnSecretRing, groups: readonly DataKeyRowGroup[]): ColumnKeyFinding[] {
+function assessEnvelope(
+  ring: ColumnSecretRing,
+  groups: readonly DataKeyRowGroup[],
+): ColumnKeyFinding[] {
   const kekFor = kekResolverFor(ring);
   const findings: ColumnKeyFinding[] = [];
   for (const [g, atGeneration] of byKekGeneration(groups)) {
@@ -962,7 +1022,10 @@ function assessEnvelope(ring: ColumnSecretRing, groups: readonly DataKeyRowGroup
   return findings;
 }
 
-function assessDerived(ring: ColumnSecretRing, groups: readonly DataKeyRowGroup[]): ColumnKeyFinding[] {
+function assessDerived(
+  ring: ColumnSecretRing,
+  groups: readonly DataKeyRowGroup[],
+): ColumnKeyFinding[] {
   const findings: ColumnKeyFinding[] = [];
   const random = groups.filter((g) => g.provenance === "random");
   if (random.length > 0) {
@@ -983,12 +1046,16 @@ function assessDerived(ring: ColumnSecretRing, groups: readonly DataKeyRowGroup[
   // secret, so it is this deployment's derived key exactly when that is the secret in hand — and
   // the KEK is derived from the same secret, so opening the row under it at the row's own KEK
   // generation proves which secret this is.
-  const kekFor = (tenantId: string, g: number): Uint8Array => deriveTenantKek(ring.current, tenantId, g);
-  const derivedKey = (tenantId: string): string => dataKeyToColumnKey(derivedSeed(ring.current, tenantId));
+  const kekFor = (tenantId: string, g: number): Uint8Array =>
+    deriveTenantKek(ring.current, tenantId, g);
+  const derivedKey = (tenantId: string): string =>
+    dataKeyToColumnKey(derivedSeed(ring.current, tenantId));
   const seeded = groups.filter((g) => g.provenance === "seeded_from_derived");
   for (const [g, atGeneration] of byKekGeneration(seeded)) {
     const tenants = tenantsIn(atGeneration);
-    const outcomes = atGeneration.flatMap((grp) => grp.samples.map((s) => trySample(s, kekFor, derivedKey)));
+    const outcomes = atGeneration.flatMap((grp) =>
+      grp.samples.map((s) => trySample(s, kekFor, derivedKey)),
+    );
     if (outcomes.length === 0) continue;
     const matched = outcomes.filter((o) => o === "opened_matches").length;
     const differed = outcomes.filter((o) => o === "opened_differs").length;
@@ -1086,7 +1153,9 @@ function assessKeylessCiphertext(
       mode === "derived"
         ? `${COLUMN_ENCRYPTION_SECRET_VAR} (the key derived mode reads every such tenant with)`
         : `the generation-1 secret this ring holds (${
-            ring.currentGeneration === 1 ? COLUMN_ENCRYPTION_SECRET_VAR : COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR
+            ring.currentGeneration === 1
+              ? COLUMN_ENCRYPTION_SECRET_VAR
+              : COLUMN_ENCRYPTION_SECRET_PREVIOUS_VAR
           }), which ${COLUMN_KEY_MODE_FLAG} envelope seeds each such tenant's first data key from — permanently`;
     findings.push({
       condition: "ciphertext_key_mismatch",
@@ -1150,7 +1219,11 @@ export function assessColumnKeyConsistency(input: {
         "cannot open will fail with a 500",
     });
   } else {
-    findings.push(...(mode === "envelope" ? assessEnvelope(ring, survey.groups) : assessDerived(ring, survey.groups)));
+    findings.push(
+      ...(mode === "envelope"
+        ? assessEnvelope(ring, survey.groups)
+        : assessDerived(ring, survey.groups)),
+    );
     // A group with tenants and no sample was not examined: every one of its sample rows was refused.
     // Those refusals are already counted below, so the group adds no second finding.
     if (survey.unreadable.length > 0) {
@@ -1178,7 +1251,11 @@ export function assessColumnKeyConsistency(input: {
   }
   findings.push(...assessKeylessCiphertext(mode, ring, ciphertext, scope));
   const effects = findings.map((f) => COLUMN_KEY_CONDITION_EFFECT[f.condition]);
-  const verdict = effects.includes("refuse") ? "refuse" : effects.includes("unknown") ? "unknown" : "consistent";
+  const verdict = effects.includes("refuse")
+    ? "refuse"
+    : effects.includes("unknown")
+      ? "unknown"
+      : "consistent";
   return {
     verdict,
     mode,
@@ -1228,7 +1305,9 @@ export interface ColumnKeyConsistencyLine {
   readonly text: string;
 }
 
-const EFFECT_LEVEL: Readonly<Record<"refuse" | "warn" | "unknown", ColumnKeyConsistencyLine["level"]>> = {
+const EFFECT_LEVEL: Readonly<
+  Record<"refuse" | "warn" | "unknown", ColumnKeyConsistencyLine["level"]>
+> = {
   refuse: "error",
   warn: "warn",
   unknown: "warn",
@@ -1246,12 +1325,15 @@ function keylessClause(check: KeylessCiphertextCheck, scope: ColumnKeySurveyScop
     // One tenant: "a tenant without a key row" would read as a census of others, which was not taken.
     if (check.columns === 0) return `${where} has no at-rest-encrypted column`;
     if (check.found === 0) return `it holds no ciphertext without a key row in ${where}`;
-    if (!check.keyHeld) return `it holds ciphertext without a key row in ${where} that this ring cannot read (reported above)`;
+    if (!check.keyHeld)
+      return `it holds ciphertext without a key row in ${where} that this ring cannot read (reported above)`;
     return `its ciphertext without a key row opened under the key this configuration reads it with, in ${where}`;
   }
-  if (check.columns === 0) return `${where} has no at-rest-encrypted column, so no tenant without a key row holds ciphertext`;
+  if (check.columns === 0)
+    return `${where} has no at-rest-encrypted column, so no tenant without a key row holds ciphertext`;
   if (check.found === 0) return `no tenant without a key row holds ciphertext in ${where}`;
-  if (!check.keyHeld) return `tenants without a key row hold ciphertext in ${where} that this ring cannot read (reported above)`;
+  if (!check.keyHeld)
+    return `tenants without a key row hold ciphertext in ${where} that this ring cannot read (reported above)`;
   return `ciphertext held by a tenant without a key row opened under the key this configuration reads it with, in ${where}`;
 }
 
@@ -1343,7 +1425,8 @@ export async function surveyColumnKeyConsistency(
   },
 ): Promise<ColumnKeyConsistency> {
   const { mode, ring, keySchema, dataSchema, scope } = input;
-  const narrowing = scope.kind === "tenant" ? { tenantId: scope.tenantId } : { ceiling: scope.ceiling };
+  const narrowing =
+    scope.kind === "tenant" ? { tenantId: scope.tenantId } : { ceiling: scope.ceiling };
   return assessColumnKeyConsistency({
     mode,
     ring,

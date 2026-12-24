@@ -53,16 +53,11 @@ function canonicalJson(variables: Record<string, string>): string {
 
 // Deterministic by construction: the table carries a UNIQUE (tenant_id, idempotency_key), so
 // re-deciding a proposal the same way twice collapses onto the one notification already queued.
-export function designDecisionIdempotencyKey(
-  proposalId: string,
-  decision: DesignDecision,
-): string {
+export function designDecisionIdempotencyKey(proposalId: string, decision: DesignDecision): string {
   return `design_review:${proposalId}:${decision}`;
 }
 
-export function designNotificationVariables(
-  notice: DesignDecisionNotice,
-): Record<string, string> {
+export function designNotificationVariables(notice: DesignDecisionNotice): Record<string, string> {
   return {
     decidedAt: notice.decidedAt,
     decision: notice.decision,
@@ -77,10 +72,7 @@ export function designNotificationVariables(
 export function buildDesignDecisionDispatch(
   notice: DesignDecisionNotice,
 ): DesignNotificationDispatch {
-  const idempotencyKey = designDecisionIdempotencyKey(
-    notice.proposalId,
-    notice.decision,
-  );
+  const idempotencyKey = designDecisionIdempotencyKey(notice.proposalId, notice.decision);
   const variablesSha256 = sha256(canonicalJson(designNotificationVariables(notice)));
 
   return {

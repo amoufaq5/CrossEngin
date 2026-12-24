@@ -1,9 +1,23 @@
-import { createDecipheriv, createHash, constants, privateDecrypt, randomBytes, type KeyObject } from "node:crypto";
+import {
+  createDecipheriv,
+  createHash,
+  constants,
+  privateDecrypt,
+  randomBytes,
+  type KeyObject,
+} from "node:crypto";
 
 import type { XmlElement } from "@crossengin/xml";
 
 import { strictBase64 } from "./saml-signature.js";
-import { SAML_NS, attribute, childrenNamed, isElement, simpleText, type SamlDocument } from "./saml-xml.js";
+import {
+  SAML_NS,
+  attribute,
+  childrenNamed,
+  isElement,
+  simpleText,
+  type SamlDocument,
+} from "./saml-xml.js";
 
 /**
  * Decrypting a SAML `EncryptedAssertion` (ADR-0581): XML Encryption with RSA-OAEP key transport and
@@ -52,14 +66,19 @@ const ELEMENT_TYPE = `${XMLENC_NS}Element`;
 const ENCRYPTED_KEY_TYPE = `${XMLENC_NS}EncryptedKey`;
 
 export type SamlContentAlgorithm =
-  | { readonly mode: "gcm"; readonly keyBytes: 16 | 32; readonly cipher: "aes-128-gcm" | "aes-256-gcm" }
+  | {
+      readonly mode: "gcm";
+      readonly keyBytes: 16 | 32;
+      readonly cipher: "aes-128-gcm" | "aes-256-gcm";
+    }
   | { readonly mode: "cbc"; readonly keyBytes: 32; readonly cipher: "aes-256-cbc" };
 
-export const SAML_CONTENT_ALGORITHMS: Readonly<Record<string, SamlContentAlgorithm>> = Object.freeze({
-  [`${XMLENC11_NS}aes128-gcm`]: { mode: "gcm", keyBytes: 16, cipher: "aes-128-gcm" },
-  [`${XMLENC11_NS}aes256-gcm`]: { mode: "gcm", keyBytes: 32, cipher: "aes-256-gcm" },
-  [`${XMLENC_NS}aes256-cbc`]: { mode: "cbc", keyBytes: 32, cipher: "aes-256-cbc" },
-});
+export const SAML_CONTENT_ALGORITHMS: Readonly<Record<string, SamlContentAlgorithm>> =
+  Object.freeze({
+    [`${XMLENC11_NS}aes128-gcm`]: { mode: "gcm", keyBytes: 16, cipher: "aes-128-gcm" },
+    [`${XMLENC11_NS}aes256-gcm`]: { mode: "gcm", keyBytes: 32, cipher: "aes-256-gcm" },
+    [`${XMLENC_NS}aes256-cbc`]: { mode: "cbc", keyBytes: 32, cipher: "aes-256-cbc" },
+  });
 
 export const SAML_KEY_TRANSPORT_RSA_OAEP_MGF1P = `${XMLENC_NS}rsa-oaep-mgf1p`;
 export const SAML_KEY_TRANSPORT_RSA_OAEP = `${XMLENC11_NS}rsa-oaep`;
@@ -99,7 +118,10 @@ export type SamlDecryption =
   | { readonly ok: true; readonly plaintext: string; readonly keyIndex: number }
   | { readonly ok: false; readonly refusal: SamlEncryptionRefusal; readonly detail: string };
 
-const refuse = (refusal: SamlEncryptionRefusal, detail: string): { ok: false; refusal: SamlEncryptionRefusal; detail: string } => ({
+const refuse = (
+  refusal: SamlEncryptionRefusal,
+  detail: string,
+): { ok: false; refusal: SamlEncryptionRefusal; detail: string } => ({
   ok: false,
   refusal,
   detail,
@@ -116,17 +138,27 @@ function elementChildren(node: XmlElement): XmlElement[] | null {
   return out;
 }
 
-function onlyOf(kids: readonly XmlElement[], doc: SamlDocument, allowed: ReadonlyArray<readonly [string, string]>): boolean {
+function onlyOf(
+  kids: readonly XmlElement[],
+  doc: SamlDocument,
+  allowed: ReadonlyArray<readonly [string, string]>,
+): boolean {
   return kids.every((k) => allowed.some(([ns, local]) => isElement(doc, k, ns, local)));
 }
 
 function cipherValueOf(doc: SamlDocument, owner: XmlElement, what: string): Buffer | string {
   const cipherData = childrenNamed(doc, owner, XMLENC_NS, "CipherData");
   const only = cipherData[0];
-  if (cipherData.length !== 1 || only === undefined) return `${what} must carry exactly one CipherData`;
+  if (cipherData.length !== 1 || only === undefined)
+    return `${what} must carry exactly one CipherData`;
   const kids = elementChildren(only);
   const value = kids?.[0];
-  if (kids === null || kids.length !== 1 || value === undefined || !isElement(doc, value, XMLENC_NS, "CipherValue")) {
+  if (
+    kids === null ||
+    kids.length !== 1 ||
+    value === undefined ||
+    !isElement(doc, value, XMLENC_NS, "CipherValue")
+  ) {
     return `${what}'s CipherData must hold one inline CipherValue (a CipherReference is not followed)`;
   }
   const bytes = strictBase64(simpleText(value) ?? "");
@@ -137,7 +169,9 @@ function cipherValueOf(doc: SamlDocument, owner: XmlElement, what: string): Buff
 function readKeyTransport(
   doc: SamlDocument,
   encryptedKey: XmlElement,
-): { oaepDigest: "sha1" | "sha256"; mgfDigest: "sha1" | "sha256"; cipher: Buffer } | { refusal: SamlEncryptionRefusal; detail: string } {
+):
+  | { oaepDigest: "sha1" | "sha256"; mgfDigest: "sha1" | "sha256"; cipher: Buffer }
+  | { refusal: SamlEncryptionRefusal; detail: string } {
   const kids = elementChildren(encryptedKey);
   if (
     kids === null ||
@@ -149,22 +183,32 @@ function readKeyTransport(
       [XMLENC_NS, "CarriedKeyName"],
     ])
   ) {
-    return { refusal: "encryption_malformed", detail: "the EncryptedKey holds something other than its method, key info and cipher data" };
+    return {
+      refusal: "encryption_malformed",
+      detail: "the EncryptedKey holds something other than its method, key info and cipher data",
+    };
   }
   const methods = childrenNamed(doc, encryptedKey, XMLENC_NS, "EncryptionMethod");
   const method = methods[0];
   if (methods.length !== 1 || method === undefined) {
-    return { refusal: "encryption_malformed", detail: "the EncryptedKey must name exactly one EncryptionMethod" };
+    return {
+      refusal: "encryption_malformed",
+      detail: "the EncryptedKey must name exactly one EncryptionMethod",
+    };
   }
   const algorithm = attribute(method, "Algorithm");
-  if (algorithm !== SAML_KEY_TRANSPORT_RSA_OAEP_MGF1P && algorithm !== SAML_KEY_TRANSPORT_RSA_OAEP) {
+  if (
+    algorithm !== SAML_KEY_TRANSPORT_RSA_OAEP_MGF1P &&
+    algorithm !== SAML_KEY_TRANSPORT_RSA_OAEP
+  ) {
     return {
       refusal: "key_transport_refused",
       detail: `key transport ${algorithm ?? "(none)"} is not RSA-OAEP; RSA PKCS#1 v1.5 (rsa-1_5) is refused`,
     };
   }
   const methodKids = elementChildren(method);
-  if (methodKids === null) return { refusal: "encryption_malformed", detail: "the key transport method carries text" };
+  if (methodKids === null)
+    return { refusal: "encryption_malformed", detail: "the key transport method carries text" };
   let oaepDigest: "sha1" | "sha256" = "sha1";
   let mgfDigest: "sha1" | "sha256" = "sha1";
   let digestSeen = false;
@@ -173,17 +217,35 @@ function readKeyTransport(
     if (isElement(doc, k, SAML_NS.dsig, "DigestMethod") && !digestSeen) {
       digestSeen = true;
       const d = OAEP_DIGESTS[attribute(k, "Algorithm") ?? ""];
-      if (d === undefined) return { refusal: "key_transport_refused", detail: `OAEP digest ${attribute(k, "Algorithm") ?? "(none)"} is not SHA-1 or SHA-256` };
+      if (d === undefined)
+        return {
+          refusal: "key_transport_refused",
+          detail: `OAEP digest ${attribute(k, "Algorithm") ?? "(none)"} is not SHA-1 or SHA-256`,
+        };
       oaepDigest = d;
-    } else if (isElement(doc, k, XMLENC11_NS, "MGF") && !mgfSeen && algorithm === SAML_KEY_TRANSPORT_RSA_OAEP) {
+    } else if (
+      isElement(doc, k, XMLENC11_NS, "MGF") &&
+      !mgfSeen &&
+      algorithm === SAML_KEY_TRANSPORT_RSA_OAEP
+    ) {
       mgfSeen = true;
       const m = MGF_ALGORITHMS[attribute(k, "Algorithm") ?? ""];
-      if (m === undefined) return { refusal: "key_transport_refused", detail: `mask generation ${attribute(k, "Algorithm") ?? "(none)"} is not MGF1 with SHA-1 or SHA-256` };
+      if (m === undefined)
+        return {
+          refusal: "key_transport_refused",
+          detail: `mask generation ${attribute(k, "Algorithm") ?? "(none)"} is not MGF1 with SHA-1 or SHA-256`,
+        };
       mgfDigest = m;
     } else if (isElement(doc, k, XMLENC_NS, "OAEPparams")) {
-      return { refusal: "key_transport_refused", detail: "an OAEP label (OAEPparams) is not accepted" };
+      return {
+        refusal: "key_transport_refused",
+        detail: "an OAEP label (OAEPparams) is not accepted",
+      };
     } else {
-      return { refusal: "encryption_malformed", detail: "the key transport method carries an unexpected or repeated child" };
+      return {
+        refusal: "encryption_malformed",
+        detail: "the key transport method carries an unexpected or repeated child",
+      };
     }
   }
   const cipher = cipherValueOf(doc, encryptedKey, "the EncryptedKey");
@@ -195,24 +257,45 @@ function readKeyTransport(
  * Reads an `EncryptedAssertion` into the parts decryption needs, or refuses it. Pure and decrypts
  * nothing, so a caller can learn the content algorithm (and refuse CBC) before any private key is used.
  */
-export function readEncryptedAssertion(doc: SamlDocument, encryptedAssertion: XmlElement): SamlEncryptionRead {
+export function readEncryptedAssertion(
+  doc: SamlDocument,
+  encryptedAssertion: XmlElement,
+): SamlEncryptionRead {
   const kids = elementChildren(encryptedAssertion);
-  if (kids === null || !onlyOf(kids, doc, [[XMLENC_NS, "EncryptedData"], [XMLENC_NS, "EncryptedKey"]])) {
-    return refuse("encryption_malformed", "an EncryptedAssertion may hold one EncryptedData and at most one EncryptedKey");
+  if (
+    kids === null ||
+    !onlyOf(kids, doc, [
+      [XMLENC_NS, "EncryptedData"],
+      [XMLENC_NS, "EncryptedKey"],
+    ])
+  ) {
+    return refuse(
+      "encryption_malformed",
+      "an EncryptedAssertion may hold one EncryptedData and at most one EncryptedKey",
+    );
   }
   const datas = kids.filter((k) => isElement(doc, k, XMLENC_NS, "EncryptedData"));
   const siblingKeys = kids.filter((k) => isElement(doc, k, XMLENC_NS, "EncryptedKey"));
   const data = datas[0];
   if (datas.length !== 1 || data === undefined || siblingKeys.length > 1) {
-    return refuse("encryption_malformed", "an EncryptedAssertion may hold one EncryptedData and at most one EncryptedKey");
+    return refuse(
+      "encryption_malformed",
+      "an EncryptedAssertion may hold one EncryptedData and at most one EncryptedKey",
+    );
   }
   // Exactly one EncryptedKey in the whole EncryptedAssertion, wherever it sits.
-  const allKeys = doc.elements.filter((n) => isElement(doc, n, XMLENC_NS, "EncryptedKey") && isWithin(doc, n, encryptedAssertion));
+  const allKeys = doc.elements.filter(
+    (n) => isElement(doc, n, XMLENC_NS, "EncryptedKey") && isWithin(doc, n, encryptedAssertion),
+  );
   if (allKeys.length !== 1) {
-    return refuse("encryption_malformed", `an EncryptedAssertion must carry exactly one EncryptedKey, not ${allKeys.length.toString()}`);
+    return refuse(
+      "encryption_malformed",
+      `an EncryptedAssertion must carry exactly one EncryptedKey, not ${allKeys.length.toString()}`,
+    );
   }
   const type = attribute(data, "Type");
-  if (type !== null && type !== ELEMENT_TYPE) return refuse("encryption_malformed", `the EncryptedData's Type is ${type}, not Element`);
+  if (type !== null && type !== ELEMENT_TYPE)
+    return refuse("encryption_malformed", `the EncryptedData's Type is ${type}, not Element`);
 
   const dataKids = elementChildren(data);
   if (
@@ -223,11 +306,18 @@ export function readEncryptedAssertion(doc: SamlDocument, encryptedAssertion: Xm
       [XMLENC_NS, "CipherData"],
     ])
   ) {
-    return refuse("encryption_malformed", "the EncryptedData holds something other than its method, key info and cipher data");
+    return refuse(
+      "encryption_malformed",
+      "the EncryptedData holds something other than its method, key info and cipher data",
+    );
   }
   const methods = childrenNamed(doc, data, XMLENC_NS, "EncryptionMethod");
   const method = methods[0];
-  if (methods.length !== 1 || method === undefined) return refuse("encryption_malformed", "the EncryptedData must name exactly one EncryptionMethod");
+  if (methods.length !== 1 || method === undefined)
+    return refuse(
+      "encryption_malformed",
+      "the EncryptedData must name exactly one EncryptionMethod",
+    );
   const methodKids = elementChildren(method);
   if (methodKids === null || methodKids.length > 0) {
     return refuse("encryption_malformed", "the content encryption method carries children");
@@ -242,7 +332,8 @@ export function readEncryptedAssertion(doc: SamlDocument, encryptedAssertion: Xm
   }
 
   const keyInfos = childrenNamed(doc, data, SAML_NS.dsig, "KeyInfo");
-  if (keyInfos.length > 1) return refuse("encryption_malformed", "the EncryptedData carries more than one KeyInfo");
+  if (keyInfos.length > 1)
+    return refuse("encryption_malformed", "the EncryptedData carries more than one KeyInfo");
   const keyInfo = keyInfos[0];
   let encryptedKey: XmlElement;
   const sibling = siblingKeys[0];
@@ -258,14 +349,26 @@ export function readEncryptedAssertion(doc: SamlDocument, encryptedAssertion: Xm
             (attribute(k, "Type") === null || attribute(k, "Type") === ENCRYPTED_KEY_TYPE) &&
             k.children.every((c) => c.kind === "text" && c.value.trim() === ""),
         );
-      if (!ok) return refuse("encryption_malformed", "with the EncryptedKey beside the data, its KeyInfo may only hold a RetrievalMethod");
+      if (!ok)
+        return refuse(
+          "encryption_malformed",
+          "with the EncryptedKey beside the data, its KeyInfo may only hold a RetrievalMethod",
+        );
     }
     encryptedKey = sibling;
   } else {
     const kiKids = keyInfo === undefined ? null : elementChildren(keyInfo);
     const inner = kiKids?.[0];
-    if (kiKids === null || kiKids.length !== 1 || inner === undefined || !isElement(doc, inner, XMLENC_NS, "EncryptedKey")) {
-      return refuse("encryption_malformed", "the EncryptedData's KeyInfo must hold the one EncryptedKey");
+    if (
+      kiKids === null ||
+      kiKids.length !== 1 ||
+      inner === undefined ||
+      !isElement(doc, inner, XMLENC_NS, "EncryptedKey")
+    ) {
+      return refuse(
+        "encryption_malformed",
+        "the EncryptedData's KeyInfo must hold the one EncryptedKey",
+      );
     }
     encryptedKey = inner;
   }
@@ -288,7 +391,8 @@ export function readEncryptedAssertion(doc: SamlDocument, encryptedAssertion: Xm
 }
 
 function isWithin(doc: SamlDocument, node: XmlElement, ancestor: XmlElement): boolean {
-  for (let n: XmlElement | null = node; n !== null; n = doc.parentOf(n)) if (n === ancestor) return true;
+  for (let n: XmlElement | null = node; n !== null; n = doc.parentOf(n))
+    if (n === ancestor) return true;
   return false;
 }
 
@@ -310,7 +414,11 @@ function mgf1(seed: Buffer, length: number, hash: "sha1" | "sha256"): Buffer {
  * is visited whatever it holds and the outcome is one flag, so the work does not depend on where a
  * malformed encoding first goes wrong.
  */
-export function oaepDecode(em: Buffer, hash: "sha1" | "sha256", mgfHash: "sha1" | "sha256"): Buffer | null {
+export function oaepDecode(
+  em: Buffer,
+  hash: "sha1" | "sha256",
+  mgfHash: "sha1" | "sha256",
+): Buffer | null {
   const hLen = hash === "sha1" ? 20 : 32;
   const k = em.length;
   if (k < 2 * hLen + 2) return null;
@@ -352,7 +460,10 @@ function rsaRaw(key: KeyObject, ciphertext: Buffer): Buffer | null {
 }
 
 /** The content key, or random bytes of the right length when no key unwraps it (see "Oracles"). */
-function unwrapContentKey(parts: SamlEncryptionParts, keys: readonly KeyObject[]): { key: Buffer; index: number } {
+function unwrapContentKey(
+  parts: SamlEncryptionParts,
+  keys: readonly KeyObject[],
+): { key: Buffer; index: number } {
   let found: Buffer | null = null;
   let index = -1;
   for (let i = 0; i < keys.length; i++) {
@@ -365,7 +476,9 @@ function unwrapContentKey(parts: SamlEncryptionParts, keys: readonly KeyObject[]
       index = i;
     }
   }
-  return found === null ? { key: randomBytes(parts.content.keyBytes), index: -1 } : { key: found, index };
+  return found === null
+    ? { key: randomBytes(parts.content.keyBytes), index: -1 }
+    : { key: found, index };
 }
 
 /**
@@ -380,7 +493,10 @@ export function decryptSamlAssertion(input: {
   const { parts } = input;
   if (parts.content.mode === "cbc" && !input.ciphertextAuthenticated) {
     // Unreachable through `verifySamlResponse`, which refuses first; kept so this function is safe alone.
-    return refuse("encryption_algorithm_refused", "AES-CBC is decrypted only when a verified signature covers the ciphertext");
+    return refuse(
+      "encryption_algorithm_refused",
+      "AES-CBC is decrypted only when a verified signature covers the ciphertext",
+    );
   }
   const { key, index } = unwrapContentKey(parts, input.keys);
   const data = parts.cipherValue;
@@ -388,26 +504,39 @@ export function decryptSamlAssertion(input: {
   try {
     const content = parts.content;
     if (content.mode === "gcm") {
-      if (data.length < 12 + 16) return refuse("decryption_failed", "the GCM ciphertext is shorter than its nonce and tag");
+      if (data.length < 12 + 16)
+        return refuse("decryption_failed", "the GCM ciphertext is shorter than its nonce and tag");
       const iv = data.subarray(0, 12);
       const tag = data.subarray(data.length - 16);
       const decipher = createDecipheriv(content.cipher, key, iv, { authTagLength: 16 });
       decipher.setAuthTag(tag);
-      plain = Buffer.concat([decipher.update(data.subarray(12, data.length - 16)), decipher.final()]);
+      plain = Buffer.concat([
+        decipher.update(data.subarray(12, data.length - 16)),
+        decipher.final(),
+      ]);
     } else {
-      if (data.length < 32 || data.length % 16 !== 0) return refuse("decryption_failed", "the CBC ciphertext is not whole blocks after its IV");
+      if (data.length < 32 || data.length % 16 !== 0)
+        return refuse("decryption_failed", "the CBC ciphertext is not whole blocks after its IV");
       const decipher = createDecipheriv(content.cipher, key, data.subarray(0, 16));
       decipher.setAutoPadding(false);
       const padded = Buffer.concat([decipher.update(data.subarray(16)), decipher.final()]);
       // XML Encryption padding: the last octet is the pad length (1–16); the others are arbitrary.
       const pad = padded[padded.length - 1] ?? 0;
-      if (pad < 1 || pad > 16 || pad > padded.length) return refuse("decryption_failed", "the CBC padding is not valid");
+      if (pad < 1 || pad > 16 || pad > padded.length)
+        return refuse("decryption_failed", "the CBC padding is not valid");
       plain = padded.subarray(0, padded.length - pad);
     }
   } catch {
-    return refuse("decryption_failed", "the assertion did not decrypt under this service provider's key");
+    return refuse(
+      "decryption_failed",
+      "the assertion did not decrypt under this service provider's key",
+    );
   }
-  if (index < 0) return refuse("decryption_failed", "the assertion did not decrypt under this service provider's key");
+  if (index < 0)
+    return refuse(
+      "decryption_failed",
+      "the assertion did not decrypt under this service provider's key",
+    );
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true }).decode(plain);

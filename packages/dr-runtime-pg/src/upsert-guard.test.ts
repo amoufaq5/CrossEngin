@@ -36,9 +36,7 @@ describe("failoverStatusGuard", () => {
   });
 
   it("renders no pair for a terminal status, with no special case in the renderer", () => {
-    const terminal = FAILOVER_STATUSES.filter(
-      (s) => FAILOVER_TRANSITIONS[s].length === 0,
-    );
+    const terminal = FAILOVER_STATUSES.filter((s) => FAILOVER_TRANSITIONS[s].length === 0);
     expect(terminal.length).toBeGreaterThan(0);
     for (const s of terminal) {
       expect(sql).not.toContain(`('${s}', `);
@@ -66,9 +64,7 @@ describe("observationNotStaleGuard", () => {
   it("refuses an older observation and admits an equal one", () => {
     // `>=` rather than `>`: an injected clock makes two writes in one tick, and a forward transition
     // recorded at the same instant is the ordinary case, not a replay.
-    expect(observationNotStaleGuard(T)).toBe(
-      `EXCLUDED.recorded_at >= ${T}.recorded_at`,
-    );
+    expect(observationNotStaleGuard(T)).toBe(`EXCLUDED.recorded_at >= ${T}.recorded_at`);
   });
 
   it("guards recorded_at and not triggered_at, which is the declaration and immutable", () => {
@@ -94,12 +90,8 @@ describe("drillUpsertGuard", () => {
   });
 
   it("refuses to withdraw a recorded result back to the planned outcome", () => {
-    expect(sql).toContain(
-      `EXCLUDED.outcome IS DISTINCT FROM '${PLANNED_DRILL_OUTCOME}'`,
-    );
-    expect(sql).toContain(
-      "dr_drill_executions.outcome IS NOT DISTINCT FROM EXCLUDED.outcome",
-    );
+    expect(sql).toContain(`EXCLUDED.outcome IS DISTINCT FROM '${PLANNED_DRILL_OUTCOME}'`);
+    expect(sql).toContain("dr_drill_executions.outcome IS NOT DISTINCT FROM EXCLUDED.outcome");
   });
 
   it("refuses to un-execute an executed drill", () => {
@@ -158,9 +150,11 @@ describe("scopeUnchangedGuard", () => {
 
   it("is the first clause of both composite guards, so a wrong scope is refused before anything else", () => {
     expect(failoverUpsertGuard(T).startsWith(scopeUnchangedGuard(T))).toBe(true);
-    expect(drillUpsertGuard("dr_drill_executions").startsWith(
-      scopeUnchangedGuard("dr_drill_executions"),
-    )).toBe(true);
+    expect(
+      drillUpsertGuard("dr_drill_executions").startsWith(
+        scopeUnchangedGuard("dr_drill_executions"),
+      ),
+    ).toBe(true);
   });
 
   it("keeps the clauses it was added beside", () => {
@@ -188,7 +182,9 @@ describe("refuseUnlessWritten", () => {
 
   it("names a stale observation when the stored row is newer", async () => {
     const conn = mockConnection(undefined, {
-      rows: [{ state: "succeeded", recorded_at: new Date("2026-06-02T13:00:00.000Z"), tenant_id: null }],
+      rows: [
+        { state: "succeeded", recorded_at: new Date("2026-06-02T13:00:00.000Z"), tenant_id: null },
+      ],
       rowCount: 1,
     });
     await expect(refuseUnlessWritten(conn, 0, d)).rejects.toMatchObject({
@@ -203,7 +199,9 @@ describe("refuseUnlessWritten", () => {
     // cannot even re-parse. Comparing it against an ISO string would make every refusal read as an
     // illegal transition — the wrong half of the diagnosis, every time.
     const conn = mockConnection(undefined, {
-      rows: [{ state: "queued", recorded_at: new Date("2026-06-02T11:00:00.000Z"), tenant_id: null }],
+      rows: [
+        { state: "queued", recorded_at: new Date("2026-06-02T11:00:00.000Z"), tenant_id: null },
+      ],
       rowCount: 1,
     });
     await expect(refuseUnlessWritten(conn, 0, d)).rejects.toMatchObject({
@@ -215,7 +213,9 @@ describe("refuseUnlessWritten", () => {
     // `recordedAt` satisfies `z.string().datetime({ offset: true })`, so `2026-06-02T14:00:00+03:00`
     // is a legal spelling of 11:00Z — *earlier* than a stored 12:00Z, though it sorts later as text.
     const conn = mockConnection(undefined, {
-      rows: [{ state: "succeeded", recorded_at: new Date("2026-06-02T12:00:00.000Z"), tenant_id: null }],
+      rows: [
+        { state: "succeeded", recorded_at: new Date("2026-06-02T12:00:00.000Z"), tenant_id: null },
+      ],
       rowCount: 1,
     });
     await expect(
@@ -265,7 +265,13 @@ describe("refuseUnlessWritten", () => {
    */
   it("names `wrong_scope` when a platform write found a tenant's row", async () => {
     const conn = mockConnection(undefined, {
-      rows: [{ state: "succeeded", recorded_at: new Date("2026-06-02T13:00:00.000Z"), tenant_id: TENANT }],
+      rows: [
+        {
+          state: "succeeded",
+          recorded_at: new Date("2026-06-02T13:00:00.000Z"),
+          tenant_id: TENANT,
+        },
+      ],
       rowCount: 1,
     });
     await expect(refuseUnlessWritten(conn, 0, d)).rejects.toMatchObject({
@@ -278,16 +284,22 @@ describe("refuseUnlessWritten", () => {
       rows: [{ state: "queued", recorded_at: d.recordedAt, tenant_id: null }],
       rowCount: 1,
     });
-    await expect(
-      refuseUnlessWritten(conn, 0, { ...d, tenantId: TENANT }),
-    ).rejects.toMatchObject({ reason: "wrong_scope" });
+    await expect(refuseUnlessWritten(conn, 0, { ...d, tenantId: TENANT })).rejects.toMatchObject({
+      reason: "wrong_scope",
+    });
   });
 
   it("prefers `wrong_scope` over a stale observation on the same row", async () => {
     // The stored row is both in another scope *and* newer. Reporting the staleness would describe
     // a conflict with a row this write had no business touching.
     const conn = mockConnection(undefined, {
-      rows: [{ state: "succeeded", recorded_at: new Date("2026-06-02T13:00:00.000Z"), tenant_id: TENANT }],
+      rows: [
+        {
+          state: "succeeded",
+          recorded_at: new Date("2026-06-02T13:00:00.000Z"),
+          tenant_id: TENANT,
+        },
+      ],
       rowCount: 1,
     });
     await expect(refuseUnlessWritten(conn, 0, d)).rejects.toMatchObject({
@@ -325,10 +337,7 @@ describe("the guard is a performance of the contract, not a copy of it", () => {
   });
 
   it("renders as many pairs as the map has edges", () => {
-    const edges = FAILOVER_STATUSES.reduce(
-      (n, s) => n + FAILOVER_TRANSITIONS[s].length,
-      0,
-    );
+    const edges = FAILOVER_STATUSES.reduce((n, s) => n + FAILOVER_TRANSITIONS[s].length, 0);
     const rendered = failoverStatusGuard(T).match(/\('[a-z_]+', '[a-z_]+'\)/g) ?? [];
     expect(rendered).toHaveLength(edges);
   });

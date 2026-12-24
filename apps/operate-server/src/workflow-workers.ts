@@ -194,7 +194,12 @@ export interface WorkflowWorkerEvents {
    * One tenant's timer or activity claim raised. Those claims run per tenant too since ADR-0611, each
    * tenant in its own transaction, so this is the job event's twin for the other two kinds.
    */
-  onTenantClaimFailed?(kind: "timer" | "activity", tenantId: string, err: unknown, suppressed: number): void;
+  onTenantClaimFailed?(
+    kind: "timer" | "activity",
+    tenantId: string,
+    err: unknown,
+    suppressed: number,
+  ): void;
   onDrained?(report: WorkflowWorkerDrainReport): void;
 }
 
@@ -289,7 +294,9 @@ export interface WorkflowWorkerSupervisorInput {
    * `rateLimit` for that company, and a run over a limit stays `pending`. Asked per company, because a
    * company's own design may redeclare them. Absent, no job is limited.
    */
-  readonly jobLimitsFor?: (tenantId: string) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
+  readonly jobLimitsFor?: (
+    tenantId: string,
+  ) => readonly JobClaimLimit[] | Promise<readonly JobClaimLimit[]>;
   /** Honour durable job cancellations: pre-flight clear, mid-flight abort, and reap the abandoned. */
   readonly jobCancellation?: boolean;
   readonly schema?: string;
@@ -395,7 +402,10 @@ export class WorkflowWorkerSupervisor {
   private readonly supervised: readonly Supervised[];
   private readonly events: WorkflowWorkerEvents;
   private readonly config: WorkflowWorkerConfig;
-  private readonly refusals: readonly { kind: WorkflowWorkerKind; refusal: WorkflowWorkerRefusal }[];
+  private readonly refusals: readonly {
+    kind: WorkflowWorkerKind;
+    refusal: WorkflowWorkerRefusal;
+  }[];
   private readonly drainSleep: (ms: number) => Promise<void>;
   private readonly workerId: string;
   /** One per kind, so a failing timer claim does not consume the activity claim's window. */
@@ -472,7 +482,11 @@ export class WorkflowWorkerSupervisor {
             onTenantClaimFailed: (failure) =>
               this.reportTenantClaimFailure("timer", failure.tenantId, failure.error),
           }),
-          claimRenewer: buildClaimRenewer(input.conn, { leaseMs: config.leaseMs, now, ...schemaOpt }),
+          claimRenewer: buildClaimRenewer(input.conn, {
+            leaseMs: config.leaseMs,
+            now,
+            ...schemaOpt,
+          }),
           processor: this.timerProcessor(input, timerLedger, renewIntervalMs, now, sleep),
           batchLimit: config.batchLimit,
           leaseMs: config.leaseMs,
@@ -573,7 +587,11 @@ export class WorkflowWorkerSupervisor {
               this.reportTenantClaimFailure("job", failure.tenantId, failure.error),
           }),
           processor: this.jobProcessor(jobEngine, input, watcher, renewIntervalMs, now, sleep),
-          claimRenewer: buildJobClaimRenewer(input.conn, { leaseMs: config.leaseMs, now, ...schemaOpt }),
+          claimRenewer: buildJobClaimRenewer(input.conn, {
+            leaseMs: config.leaseMs,
+            now,
+            ...schemaOpt,
+          }),
           batchLimit: config.batchLimit,
           leaseMs: config.leaseMs,
           idlePollMs: config.idlePollMs,
@@ -603,7 +621,10 @@ export class WorkflowWorkerSupervisor {
   }
 
   /** Why each absent worker is absent — reported at `start()`, and readable before it. */
-  get notStarted(): readonly { readonly kind: WorkflowWorkerKind; readonly refusal: WorkflowWorkerRefusal }[] {
+  get notStarted(): readonly {
+    readonly kind: WorkflowWorkerKind;
+    readonly refusal: WorkflowWorkerRefusal;
+  }[] {
     return this.refusals;
   }
 
@@ -737,7 +758,8 @@ export class WorkflowWorkerSupervisor {
   private reportTenantClaimFailure(kind: WorkflowWorkerKind, tenantId: string, err: unknown): void {
     const key = `${kind}:${tenantId}`;
     const throttle =
-      this.tenantClaimThrottles.get(key) ?? new NoticeThrottle(this.config.noticeIntervalMs, this.clockMs);
+      this.tenantClaimThrottles.get(key) ??
+      new NoticeThrottle(this.config.noticeIntervalMs, this.clockMs);
     this.tenantClaimThrottles.set(key, throttle);
     const suppressed = throttle.admit();
     if (suppressed === null) return;
@@ -828,7 +850,9 @@ export class WorkflowWorkerSupervisor {
   private jobProcessor(
     jobEngine: JobExecutingEngine,
     input: WorkflowWorkerSupervisorInput,
-    watcher: { isCancelRequested(o: { jobId: string; tenantId: string }): Promise<boolean> } | undefined,
+    watcher:
+      | { isCancelRequested(o: { jobId: string; tenantId: string }): Promise<boolean> }
+      | undefined,
     renewIntervalMs: number,
     now: () => Date,
     sleep: (ms: number) => Promise<void>,
@@ -947,7 +971,10 @@ export function consoleWorkflowWorkerEvents(): WorkflowWorkerEvents {
       ),
     onDrained: (report) => {
       const detail = report.workers
-        .map((w) => `${w.kind} ${w.stopped ? "stopped" : "still in flight"}, released ${w.released.toString()}`)
+        .map(
+          (w) =>
+            `${w.kind} ${w.stopped ? "stopped" : "still in flight"}, released ${w.released.toString()}`,
+        )
         .join("; ");
       if (report.outcome === "drained") {
         console.log(`[workflow-workers] drained: ${detail}`);

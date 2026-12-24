@@ -75,12 +75,22 @@ export function addCalendarMonthsUtc(at: Date | string, n: number): Date {
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   const day = Math.min(d.getUTCDate(), lastDay);
   return new Date(
-    Date.UTC(year, month, day, d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds()),
+    Date.UTC(
+      year,
+      month,
+      day,
+      d.getUTCHours(),
+      d.getUTCMinutes(),
+      d.getUTCSeconds(),
+      d.getUTCMilliseconds(),
+    ),
   );
 }
 
 function addPeriod(day: CalendarDay, period: DeadlinePeriod): CalendarDay {
-  return period.unit === "months" ? addCalendarMonths(day, period.amount) : addCalendarDays(day, period.amount);
+  return period.unit === "months"
+    ? addCalendarMonths(day, period.amount)
+    : addCalendarDays(day, period.amount);
 }
 
 /**
@@ -95,11 +105,14 @@ export function deadlineFor(
   timeZone = "UTC",
 ): string {
   const at = typeof submittedAt === "string" ? new Date(submittedAt) : submittedAt;
-  if (!Number.isFinite(at.getTime())) throw new Error("deadlineFor: submittedAt is not a readable instant");
+  if (!Number.isFinite(at.getTime()))
+    throw new Error("deadlineFor: submittedAt is not a readable instant");
   if (extendedBy !== 0) {
     if (rule.extension === null) throw new Error("this legal basis grants no extension");
     if (!Number.isInteger(extendedBy) || extendedBy < 1 || extendedBy > rule.extension.amount) {
-      throw new Error(`an extension is 1..${rule.extension.amount.toString()} ${rule.extension.unit}`);
+      throw new Error(
+        `an extension is 1..${rule.extension.amount.toString()} ${rule.extension.unit}`,
+      );
     }
   }
   // Counted on the controller's calendar (ADR-0600): the receipt day is the day in `timeZone`, the
@@ -118,5 +131,10 @@ export function maxDeadlineFor(
   extended: boolean,
   timeZone = "UTC",
 ): string {
-  return deadlineFor(submittedAt, rule, extended && rule.extension !== null ? rule.extension.amount : 0, timeZone);
+  return deadlineFor(
+    submittedAt,
+    rule,
+    extended && rule.extension !== null ? rule.extension.amount : 0,
+    timeZone,
+  );
 }

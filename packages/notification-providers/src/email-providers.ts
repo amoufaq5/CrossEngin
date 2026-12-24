@@ -115,7 +115,7 @@ export class SendGridEmailSender implements ChannelSender {
     this.apiKey = opts.apiKey;
     this.fromAddress = opts.fromAddress;
     this.fromName = opts.fromName ?? null;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.baseUrl = opts.baseUrl ?? SENDGRID_API_BASE_URL;
     this.compose = opts.compose ?? defaultEmailComposer;
     this.clock = opts.clock ?? ((): Date => new Date());
@@ -167,7 +167,8 @@ export class SendGridEmailSender implements ChannelSender {
         ...classified,
         httpStatus: response.status,
         bytesSent,
-        errorMessage: sendGridErrorMessage(text) ?? `SendGrid responded ${response.status.toString()}`,
+        errorMessage:
+          sendGridErrorMessage(text) ?? `SendGrid responded ${response.status.toString()}`,
         retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, this.clock()),
       });
     }
@@ -185,7 +186,11 @@ export function sendGridErrorMessage(body: string): string | null {
   const errors = parsed?.["errors"];
   if (!Array.isArray(errors)) return null;
   const messages = errors
-    .map((e) => (typeof e === "object" && e !== null ? stringField(e as Record<string, unknown>, "message") : null))
+    .map((e) =>
+      typeof e === "object" && e !== null
+        ? stringField(e as Record<string, unknown>, "message")
+        : null,
+    )
     .filter((m): m is string => m !== null);
   return messages.length === 0 ? null : messages.join("; ");
 }
@@ -235,7 +240,7 @@ export class MailgunEmailSender implements ChannelSender {
     this.domain = opts.domain;
     this.fromAddress = opts.fromAddress;
     this.fromName = opts.fromName ?? null;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.baseUrl = opts.baseUrl ?? MAILGUN_API_BASE_URL;
     this.compose = opts.compose ?? defaultEmailComposer;
     this.clock = opts.clock ?? ((): Date => new Date());
@@ -285,7 +290,8 @@ export class MailgunEmailSender implements ChannelSender {
         ...classified,
         httpStatus: response.status,
         bytesSent,
-        errorMessage: stringField(parsed, "message") ?? `Mailgun responded ${response.status.toString()}`,
+        errorMessage:
+          stringField(parsed, "message") ?? `Mailgun responded ${response.status.toString()}`,
         retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, this.clock()),
       });
     }
@@ -340,7 +346,10 @@ export class PostmarkEmailSender implements ChannelSender {
   private readonly clock: () => Date;
 
   constructor(opts: PostmarkEmailSenderOptions) {
-    if (!/^[0-9a-fA-F-]{20,64}$/.test(opts.serverToken) && opts.serverToken !== "POSTMARK_API_TEST") {
+    if (
+      !/^[0-9a-fA-F-]{20,64}$/.test(opts.serverToken) &&
+      opts.serverToken !== "POSTMARK_API_TEST"
+    ) {
       throw new Error("PostmarkEmailSender: serverToken must be a Postmark server API token");
     }
     if (opts.messageStream !== undefined && !/^[a-z0-9-]{1,30}$/.test(opts.messageStream)) {
@@ -351,7 +360,7 @@ export class PostmarkEmailSender implements ChannelSender {
     this.messageStream = opts.messageStream ?? "outbound";
     this.fromAddress = opts.fromAddress;
     this.fromName = opts.fromName ?? null;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.baseUrl = opts.baseUrl ?? POSTMARK_API_BASE_URL;
     this.compose = opts.compose ?? defaultEmailComposer;
     this.clock = opts.clock ?? ((): Date => new Date());
@@ -368,7 +377,9 @@ export class PostmarkEmailSender implements ChannelSender {
       TextBody: m.textBody,
       ...(m.htmlBody !== undefined ? { HtmlBody: m.htmlBody } : {}),
       ...(replyTo !== null ? { ReplyTo: replyTo } : {}),
-      ...(headers.length > 0 ? { Headers: headers.map((h) => ({ Name: h.name, Value: h.value })) } : {}),
+      ...(headers.length > 0
+        ? { Headers: headers.map((h) => ({ Name: h.name, Value: h.value })) }
+        : {}),
       MessageStream: this.messageStream,
       Metadata: correlation(request),
     });
@@ -400,7 +411,8 @@ export class PostmarkEmailSender implements ChannelSender {
         ...classified,
         httpStatus: response.status,
         bytesSent,
-        errorMessage: stringField(parsed, "Message") ?? `Postmark responded ${response.status.toString()}`,
+        errorMessage:
+          stringField(parsed, "Message") ?? `Postmark responded ${response.status.toString()}`,
         retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, this.clock()),
       });
     }

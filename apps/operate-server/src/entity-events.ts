@@ -24,7 +24,9 @@ export class PostgresEntityEventSink implements EntityEventSink {
   constructor(
     private readonly conn: PgConnection,
     /** Fixed, or asked per event's tenant (ADR-0541): a company's served manifest decides its jobs. */
-    private readonly jobs: readonly JobDeclaration[] | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
+    private readonly jobs:
+      | readonly JobDeclaration[]
+      | ((tenantId: string) => Promise<readonly JobDeclaration[]>),
     private readonly options: PostgresEntityEventSinkOptions = {},
   ) {}
 
@@ -49,7 +51,10 @@ export class PostgresEntityEventSink implements EntityEventSink {
         now,
         ...schemaOpt,
       });
-      this.options.onEnqueue?.(event, enqueued.map((e) => e.runId));
+      this.options.onEnqueue?.(
+        event,
+        enqueued.map((e) => e.runId),
+      );
     } catch (err) {
       this.options.onError?.(err);
     }

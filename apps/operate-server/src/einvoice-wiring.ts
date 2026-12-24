@@ -4,7 +4,11 @@ import type { SettingsStore, WriteGuard } from "@crossengin/operate-runtime";
 import type { AmbientTransactions } from "./ambient-transaction.js";
 import { buildEinvoiceRejectionDispatch, type NoticeRecorder } from "./automation-notices.js";
 import { einvoiceGuard } from "./einvoice-guard.js";
-import { EINVOICE_CERTIFICATE_WARN_DAYS, einvoiceCertificateStanding, resolveEinvoiceSecret } from "./einvoice-model.js";
+import {
+  EINVOICE_CERTIFICATE_WARN_DAYS,
+  einvoiceCertificateStanding,
+  resolveEinvoiceSecret,
+} from "./einvoice-model.js";
 import type { EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { EinvoiceService } from "./einvoice-service.js";
 import { PostgresEinvoiceStore, type EinvoiceStorePort } from "./einvoice-store.js";
@@ -51,19 +55,28 @@ export function buildEinvoicing(input: {
   if (!secret.ok) throw new EinvoicingRefused(secret.detail);
   const store = new PostgresEinvoiceStore(input.conn, {
     ...input.schemaOpt,
-    onUnreadable: (row) => log.error(`[einvoicing] a stored e-invoice ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
+    onUnreadable: (row) =>
+      log.error(
+        `[einvoicing] a stored e-invoice ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`,
+      ),
   });
   const service = new EinvoiceService({
     store,
     secret: secret.secret,
     fetch: (url, init) => fetch(url, init),
     onRejected: (doc) => {
-      log.warn(`[einvoicing] tenant ${doc.tenantId}: e-invoice ${doc.documentId} for ${doc.sourceId} was rejected by the authority (${doc.messages.length.toString()} message(s))`);
+      log.warn(
+        `[einvoicing] tenant ${doc.tenantId}: e-invoice ${doc.documentId} for ${doc.sourceId} was rejected by the authority (${doc.messages.length.toString()} message(s))`,
+      );
       const recorder = input.notices();
       if (recorder === null) return;
-      recorder.record(buildEinvoiceRejectionDispatch(doc.tenantId, doc, new Date().toISOString())).catch((err: unknown) => {
-        log.error(`[einvoicing] the rejection notice for ${doc.documentId} could not be recorded: ${err instanceof Error ? err.message : String(err)}`);
-      });
+      recorder
+        .record(buildEinvoiceRejectionDispatch(doc.tenantId, doc, new Date().toISOString()))
+        .catch((err: unknown) => {
+          log.error(
+            `[einvoicing] the rejection notice for ${doc.documentId} could not be recorded: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
     },
   });
   // Said at boot rather than discovered as a refused submission (ADR-0539): a certificate's expiry is
@@ -98,7 +111,11 @@ export function buildEinvoicing(input: {
       store,
       service,
       settings: input.settings,
-      received: { store: received, settings: input.settings, currentTx: () => input.ambient?.current() },
+      received: {
+        store: received,
+        settings: input.settings,
+        currentTx: () => input.ambient?.current(),
+      },
     },
   };
 }
@@ -133,7 +150,9 @@ export async function surveyEinvoiceCertificates(input: {
   try {
     ids = await input.tenantIds();
   } catch (err) {
-    input.log.error(`[einvoicing] the certificate survey could not list tenants: ${err instanceof Error ? err.message : String(err)}`);
+    input.log.error(
+      `[einvoicing] the certificate survey could not list tenants: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
   const truncated = ids.length > EINVOICE_CERTIFICATE_SURVEY_CEILING;
@@ -148,7 +167,9 @@ export async function surveyEinvoiceCertificates(input: {
       unit = await input.store.activeUnit(tenantId);
     } catch (err) {
       unreadable += 1;
-      input.log.error(`[einvoicing] tenant ${tenantId}: the e-invoicing unit could not be read: ${err instanceof Error ? err.message : String(err)}`);
+      input.log.error(
+        `[einvoicing] tenant ${tenantId}: the e-invoicing unit could not be read: ${err instanceof Error ? err.message : String(err)}`,
+      );
       continue;
     }
     if (unit === null) continue;
@@ -173,7 +194,9 @@ export async function surveyEinvoiceCertificates(input: {
     `[einvoicing] certificates: ${units.toString()} unit certificate(s) across ${examined.length.toString()} tenant(s); ` +
       `${expired.toString()} expired, ${expiring.toString()} expiring within ${warnDays.toString()} days` +
       (unreadable > 0 ? `, ${unreadable.toString()} tenant(s) unreadable` : "") +
-      (truncated ? `; stopped at ${EINVOICE_CERTIFICATE_SURVEY_CEILING.toString()} tenants — run 'operate-server einvoice status' per tenant for the rest` : ""),
+      (truncated
+        ? `; stopped at ${EINVOICE_CERTIFICATE_SURVEY_CEILING.toString()} tenants — run 'operate-server einvoice status' per tenant for the rest`
+        : ""),
   );
   return { examined: examined.length, units, expiring, expired, unreadable, truncated };
 }

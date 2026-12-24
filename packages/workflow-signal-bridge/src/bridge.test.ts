@@ -29,13 +29,15 @@ function buildEngine(
   };
 }
 
-function buildBridge(opts: {
-  engine?: SignalSubmitter;
-  signalName?: string;
-  correlationPath?: string;
-  secretBytes?: Uint8Array;
-  toleranceSeconds?: number;
-} = {}) {
+function buildBridge(
+  opts: {
+    engine?: SignalSubmitter;
+    signalName?: string;
+    correlationPath?: string;
+    secretBytes?: Uint8Array;
+    toleranceSeconds?: number;
+  } = {},
+) {
   const secretResolver = new StaticSecretResolver(
     [{ tenantId: null, sourceSystem: null, secretBytes: opts.secretBytes ?? SECRET }],
     { defaultToleranceSeconds: opts.toleranceSeconds ?? 300 },
@@ -60,13 +62,14 @@ function signedBody(body: unknown, secret = SECRET, ts = NOW_SECONDS) {
 
 describe("WorkflowSignalBridge — constructor", () => {
   it("rejects empty signalName", () => {
-    expect(() =>
-      new WorkflowSignalBridge({
-        engine: buildEngine(),
-        secretResolver: new StaticSecretResolver([]),
-        correlationExtractor: fieldPathExtractor("x"),
-        signalName: "",
-      }),
+    expect(
+      () =>
+        new WorkflowSignalBridge({
+          engine: buildEngine(),
+          secretResolver: new StaticSecretResolver([]),
+          correlationExtractor: fieldPathExtractor("x"),
+          signalName: "",
+        }),
     ).toThrow(/non-empty signalName/);
   });
 });
@@ -83,9 +86,7 @@ describe("WorkflowSignalBridge.handle — success path", () => {
       tenantId: TENANT,
     });
     expect(result.kind).toBe("advanced");
-    expect(result.deliveries).toEqual([
-      { instanceId: "wfi_inst0001", signalId: "wfs_sig00001" },
-    ]);
+    expect(result.deliveries).toEqual([{ instanceId: "wfi_inst0001", signalId: "wfs_sig00001" }]);
     expect(result.matchedInstanceIds).toEqual(["wfi_inst0001"]);
     expect(engine.calls).toBe(1);
   });
@@ -126,9 +127,7 @@ describe("WorkflowSignalBridge.handle — success path", () => {
     });
     expect(result.kind).toBe("deduplicated");
     expect(result.deduplicated).toBe(true);
-    expect(result.deliveries).toEqual([
-      { instanceId: "wfi_inst0001", signalId: "wfs_sig00001" },
-    ]);
+    expect(result.deliveries).toEqual([{ instanceId: "wfi_inst0001", signalId: "wfs_sig00001" }]);
     expect(result.matchedInstanceIds).toEqual(["wfi_inst0001"]);
   });
 

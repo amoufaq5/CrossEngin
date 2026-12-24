@@ -35,7 +35,10 @@ function back(req: NextRequest, outcome: SsoOutcome): NextResponse {
   return res;
 }
 
-export async function POST(req: NextRequest, context: { params: Promise<{ tenant: string }> }): Promise<NextResponse> {
+export async function POST(
+  req: NextRequest,
+  context: { params: Promise<{ tenant: string }> },
+): Promise<NextResponse> {
   const { tenant } = await context.params;
   if (!isTenantIdSegment(tenant)) return back(req, "refused");
   const binding = decodeBindingCookie(req.cookies.get(SAML_BINDING_COOKIE)?.value);
@@ -45,7 +48,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ tenant
   const form = new URLSearchParams(new TextDecoder().decode(read.bytes));
   const samlResponse = form.get("SAMLResponse");
   const relayState = form.get("RelayState");
-  if (samlResponse === null || samlResponse === "" || relayState === null || !SAML_RELAY_STATE_RE.test(relayState)) {
+  if (
+    samlResponse === null ||
+    samlResponse === "" ||
+    relayState === null ||
+    !SAML_RELAY_STATE_RE.test(relayState)
+  ) {
     return back(req, "refused");
   }
 
@@ -54,7 +62,12 @@ export async function POST(req: NextRequest, context: { params: Promise<{ tenant
     upstream = await fetch(`${UPSTREAM_BASE_URL}/v1/auth/saml/acs`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ tenantId: tenant, samlResponse, relayState, binding: binding.binding }),
+      body: JSON.stringify({
+        tenantId: tenant,
+        samlResponse,
+        relayState,
+        binding: binding.binding,
+      }),
       cache: "no-store",
       signal: AbortSignal.timeout(ACS_UPSTREAM_TIMEOUT_MS),
     });

@@ -50,12 +50,11 @@ describe("AccessReviewRuntime", () => {
 
   it("plans auto-revocations with the runtime's system actor", () => {
     const rt = runtimeAt(AFTER_DEADLINE);
-    const items = generateItems(
-      makeCampaign(),
-      [makeGrant()],
-      [makePrincipal()],
-      { ids: new CountingIdGenerator(), now: BEFORE_DEADLINE, assignReviewers: false },
-    );
+    const items = generateItems(makeCampaign(), [makeGrant()], [makePrincipal()], {
+      ids: new CountingIdGenerator(),
+      now: BEFORE_DEADLINE,
+      assignReviewers: false,
+    });
     const decisions = rt.planAutoRevocations(items, makeCampaign());
     expect(decisions).toHaveLength(1);
     expect(decisions[0]?.decidedByUserId).toBe(UUID.system);

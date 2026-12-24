@@ -33,7 +33,13 @@ describe("entityRouteSpecs", () => {
 
   it("adds a transition route per lifecycle transition", () => {
     const specs = entityRouteSpecs(invoice, [
-      { name: "send", stateField: "state", toState: "sent", fromStates: ["draft"], initialState: "draft" },
+      {
+        name: "send",
+        stateField: "state",
+        toState: "sent",
+        fromStates: ["draft"],
+        initialState: "draft",
+      },
     ]);
     const send = specs.find((s) => s.action === "transition")!;
     expect(send.operationId).toBe("invoice.send");
@@ -87,7 +93,17 @@ describe("deprecated slug aliases (ADR-0546)", () => {
     const currency = (core.entities ?? []).find((e) => e.name === "Currency")!;
     const canonical = entityRouteSpecs(currency, []).map(routeFromSpec);
     const aliases = slugAliasRoutes(canonical, slugAliasMap(["Currency"]), [1]);
-    expect(aliases.map((r) => [r.method, r.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*")).join("/"), r.operationId])).toEqual([
+    expect(
+      aliases.map((r) => [
+        r.method,
+        r.pathSegments
+          .map((s) =>
+            s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*",
+          )
+          .join("/"),
+        r.operationId,
+      ]),
+    ).toEqual([
       ["GET", "v1/currencys", "currency.list"],
       ["POST", "v1/currencys", "currency.create"],
       ["GET", "v1/currencys/{id}", "currency.read"],
@@ -104,16 +120,29 @@ describe("deprecated slug aliases (ADR-0546)", () => {
   it("rewrites slug positions only, never a transition name that spells one", () => {
     const route = routeFromSpec(
       entityRouteSpecs((core.entities ?? []).find((e) => e.name === "Currency")!, [
-        { name: "currencies", stateField: "state", toState: "x", fromStates: ["a"], initialState: "a" },
+        {
+          name: "currencies",
+          stateField: "state",
+          toState: "x",
+          fromStates: ["a"],
+          initialState: "a",
+        },
       ]).find((s) => s.action === "transition")!,
     );
     const [alias] = slugAliasRoutes([route], slugAliasMap(["Currency"]), [1]);
-    expect(alias!.pathSegments.map((s) => (s.kind === "literal" ? s.value : "{}"))).toEqual(["v1", "currencys", "{}", "currencies"]);
+    expect(alias!.pathSegments.map((s) => (s.kind === "literal" ? s.value : "{}"))).toEqual([
+      "v1",
+      "currencys",
+      "{}",
+      "currencies",
+    ]);
   });
 
   it("gives an association route every old/new combination but the canonical one", () => {
     const route = {
-      ...routeFromSpec(entityRouteSpecs((core.entities ?? []).find((e) => e.name === "Currency")!, [])[2]!),
+      ...routeFromSpec(
+        entityRouteSpecs((core.entities ?? []).find((e) => e.name === "Currency")!, [])[2]!,
+      ),
       pathSegments: [
         { kind: "literal" as const, value: "v1" },
         { kind: "literal" as const, value: "currencies" },
@@ -122,10 +151,10 @@ describe("deprecated slug aliases (ADR-0546)", () => {
       ],
     };
     const aliases = slugAliasRoutes([route], slugAliasMap(["Currency", "Opportunity"]), [1, 3]);
-    expect(aliases.map((r) => [1, 3].map((i) => (r.pathSegments[i] as { value: string }).value).join("|")).sort()).toEqual([
-      "currencies|opportunitys",
-      "currencys|opportunities",
-      "currencys|opportunitys",
-    ]);
+    expect(
+      aliases
+        .map((r) => [1, 3].map((i) => (r.pathSegments[i] as { value: string }).value).join("|"))
+        .sort(),
+    ).toEqual(["currencies|opportunitys", "currencys|opportunities", "currencys|opportunitys"]);
   });
 });

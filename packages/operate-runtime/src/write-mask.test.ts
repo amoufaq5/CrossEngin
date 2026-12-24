@@ -124,7 +124,10 @@ describe("buildClassifiedFieldIndex", () => {
   });
 
   it("tolerates a manifest with no entities", () => {
-    expect(buildClassifiedFieldIndex({ meta: { name: "e", version: "1.0.0" } } as unknown as Manifest).size).toBe(0);
+    expect(
+      buildClassifiedFieldIndex({ meta: { name: "e", version: "1.0.0" } } as unknown as Manifest)
+        .size,
+    ).toBe(0);
   });
 });
 
@@ -143,7 +146,10 @@ describe("buildClassifiedFieldIndex — a trait contributes a real column, so it
           { name: "contact_note", type: { kind: "text", maxLength: 200 } },
         ],
       },
-      { name: "unapplied", fields: [{ name: "secret", type: { kind: "text", maxLength: 8 }, classification: "phi" }] },
+      {
+        name: "unapplied",
+        fields: [{ name: "secret", type: { kind: "text", maxLength: 8 }, classification: "phi" }],
+      },
     ],
     entities: [
       {
@@ -306,7 +312,9 @@ describe("maskWrite — classified (opt-in, ADR-0329's symmetric rule)", () => {
   });
 
   it("permits it for a wholesale privilegedRoles holder", () => {
-    expect(mask("classified", "compliance", ["given_name"], { privilegedRoles: ["compliance"] })).toBeNull();
+    expect(
+      mask("classified", "compliance", ["given_name"], { privilegedRoles: ["compliance"] }),
+    ).toBeNull();
   });
 
   it("permits it for a per-class privilegedRolesByClass holder", () => {
@@ -529,7 +537,11 @@ describe("maskWrite — an abac obligation is refused in both modes", () => {
 // ---------------------------------------------------------------------------
 
 describe("maskWrite — the record the obligation's policy is about", () => {
-  const STORED: Readonly<Record<string, unknown>> = { id: "pat-1", mrn: "MRN-1", care_team: ["dr-a"] };
+  const STORED: Readonly<Record<string, unknown>> = {
+    id: "pat-1",
+    mrn: "MRN-1",
+    care_team: ["dr-a"],
+  };
 
   it("hands the record to the evaluator verbatim, beside the policy key and the field", () => {
     const seen: AbacEvaluationInput[] = [];
@@ -576,8 +588,11 @@ describe("maskWrite — the record the obligation's policy is about", () => {
   it("an evaluator that needs the record defers without it and admits with it", () => {
     // The pair the handler's re-ask is built on, at this layer: one evaluator, two answers,
     // differing in nothing but whether the record was supplied.
-    const needsRecord: AbacEvaluator = (input) => (input.record === undefined ? "deferred" : "satisfied");
-    expect(abacMask("explicit_only", "clinician", ["mrn"], needsRecord)?.abacOutcome).toBe("deferred");
+    const needsRecord: AbacEvaluator = (input) =>
+      input.record === undefined ? "deferred" : "satisfied";
+    expect(abacMask("explicit_only", "clinician", ["mrn"], needsRecord)?.abacOutcome).toBe(
+      "deferred",
+    );
     expect(abacMask("explicit_only", "clinician", ["mrn"], needsRecord, STORED)).toBeNull();
   });
 
@@ -595,9 +610,9 @@ describe("maskWrite — the record the obligation's policy is about", () => {
     // A `clerk` is not named by `mrn`'s grant, so no evaluation happens and the record — which may
     // be a row they have no business being asked about — does not reach the deployment's policy.
     const seen: AbacEvaluationInput[] = [];
-    expect(abacMask("explicit_only", "clerk", ["mrn"], answering("satisfied", seen), STORED)?.rule).toBe(
-      "explicit_update_grant",
-    );
+    expect(
+      abacMask("explicit_only", "clerk", ["mrn"], answering("satisfied", seen), STORED)?.rule,
+    ).toBe("explicit_update_grant");
     expect(seen).toEqual([]);
   });
 });
@@ -668,7 +683,9 @@ describe("maskWrite — the create arm selects a different grant from the update
     const createOnly: EntityPermissions = {
       create: { roles: ["clerk", "clinician"] },
       update: { roles: ["clerk", "clinician"] },
-      fields: { nickname: { read: { roles: ["clerk", "clinician"] }, create: { roles: ["clinician"] } } },
+      fields: {
+        nickname: { read: { roles: ["clerk", "clinician"] }, create: { roles: ["clinician"] } },
+      },
     };
     const only = (role: RoleName, writeOp: FieldWriteOperation) =>
       maskWrite({
@@ -796,7 +813,9 @@ describe("maskWrite — the refusal names which arm refused", () => {
     const createOnly: EntityPermissions = {
       create: { roles: ["clerk", "clinician"] },
       update: { roles: ["clerk", "clinician"] },
-      fields: { nickname: { read: { roles: ["clerk", "clinician"] }, create: { roles: ["clinician"] } } },
+      fields: {
+        nickname: { read: { roles: ["clerk", "clinician"] }, create: { roles: ["clinician"] } },
+      },
     };
     const refusal = maskWrite({
       mode: "classified",
@@ -819,7 +838,9 @@ describe("maskWrite — the refusal names which arm refused", () => {
     const obligated: EntityPermissions = {
       create: { roles: ["clerk", "clinician"] },
       update: { roles: ["clerk", "clinician"] },
-      fields: { mrn: { read: { roles: ["clinician"] }, create: { roles: ["clinician"], abac: ABAC_KEY } } },
+      fields: {
+        mrn: { read: { roles: ["clinician"] }, create: { roles: ["clinician"], abac: ABAC_KEY } },
+      },
     };
     expect(
       maskWrite({

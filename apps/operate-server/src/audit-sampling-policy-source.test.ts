@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AuditSamplingSettings, SettingsStore, TenantSettings } from "@crossengin/operate-runtime";
+import type {
+  AuditSamplingSettings,
+  SettingsStore,
+  TenantSettings,
+} from "@crossengin/operate-runtime";
 
 import type { ActiveTenantSource } from "./checkpoint-scheduler.js";
 import {
@@ -65,7 +69,10 @@ describe("TenantAuditPolicyCache", () => {
       [TENANT_A]: { auditSampling: { sampleRate: 0.1, outcomes: ["deny"] } },
       [TENANT_B]: { auditSampling: { operations: ["product.get"] } },
     });
-    const cache = new TenantAuditPolicyCache({ settingsStore: store, tenants: tenantSource([TENANT_A, TENANT_B]) });
+    const cache = new TenantAuditPolicyCache({
+      settingsStore: store,
+      tenants: tenantSource([TENANT_A, TENANT_B]),
+    });
     await cache.refresh();
 
     expect(cache.get(TENANT_A)).toEqual({ sampleRate: 0.1, outcomes: ["deny"] });
@@ -78,7 +85,10 @@ describe("TenantAuditPolicyCache", () => {
       [TENANT_A]: { auditSampling: { sampleRate: 0 } },
       [TENANT_B]: { company: { name: "Acme" } },
     });
-    const cache = new TenantAuditPolicyCache({ settingsStore: store, tenants: tenantSource([TENANT_A, TENANT_B]) });
+    const cache = new TenantAuditPolicyCache({
+      settingsStore: store,
+      tenants: tenantSource([TENANT_A, TENANT_B]),
+    });
     await cache.refresh();
 
     expect(cache.get(TENANT_B)).toBeUndefined();
@@ -110,8 +120,13 @@ describe("TenantAuditPolicyCache", () => {
   });
 
   it("a later refresh drops a tenant that no longer sets a policy", async () => {
-    const byTenant: Record<string, TenantSettings> = { [TENANT_A]: { auditSampling: { sampleRate: 0 } } };
-    const cache = new TenantAuditPolicyCache({ settingsStore: fakeSettingsStore(byTenant), tenants: tenantSource([TENANT_A]) });
+    const byTenant: Record<string, TenantSettings> = {
+      [TENANT_A]: { auditSampling: { sampleRate: 0 } },
+    };
+    const cache = new TenantAuditPolicyCache({
+      settingsStore: fakeSettingsStore(byTenant),
+      tenants: tenantSource([TENANT_A]),
+    });
     await cache.refresh();
     expect(cache.get(TENANT_A)).toEqual({ sampleRate: 0 });
 
@@ -123,7 +138,11 @@ describe("TenantAuditPolicyCache", () => {
 });
 
 describe("TenantAuditPolicyRefresher", () => {
-  function fakeScheduler(): { scheduler: IntervalScheduler; tick: () => void; cleared: () => boolean } {
+  function fakeScheduler(): {
+    scheduler: IntervalScheduler;
+    tick: () => void;
+    cleared: () => boolean;
+  } {
     let fn: (() => void) | null = null;
     let handle: object | null = null;
     return {
@@ -144,7 +163,10 @@ describe("TenantAuditPolicyRefresher", () => {
 
   it("refreshes the cache immediately on start and on each interval tick, and stops cleanly", async () => {
     const store = fakeSettingsStore({ [TENANT_A]: { auditSampling: { sampleRate: 0.3 } } });
-    const cache = new TenantAuditPolicyCache({ settingsStore: store, tenants: tenantSource([TENANT_A]) });
+    const cache = new TenantAuditPolicyCache({
+      settingsStore: store,
+      tenants: tenantSource([TENANT_A]),
+    });
     let refreshes = 0;
     const original = cache.refresh.bind(cache);
     cache.refresh = async (): Promise<void> => {
@@ -154,7 +176,11 @@ describe("TenantAuditPolicyRefresher", () => {
 
     const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
     const f = fakeScheduler();
-    const refresher = new TenantAuditPolicyRefresher({ cache, intervalMs: 60_000, scheduler: f.scheduler });
+    const refresher = new TenantAuditPolicyRefresher({
+      cache,
+      intervalMs: 60_000,
+      scheduler: f.scheduler,
+    });
     refresher.start();
     await flush();
     expect(refreshes).toBe(1); // refreshOnStart

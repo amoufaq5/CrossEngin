@@ -43,8 +43,10 @@ const STATUS_KEY: Readonly<Record<EmailIdentityStatus, MessageKey>> = {
 };
 
 const input = "w-full rounded-lg border border-line px-3 py-1.5 text-sm";
-const primary = "rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
-const secondary = "rounded-lg border border-line px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50";
+const primary =
+  "rounded-lg bg-brand px-4 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
+const secondary =
+  "rounded-lg border border-line px-4 py-1.5 text-sm font-medium text-ink disabled:opacity-50";
 
 export default function MessageSenderPage() {
   const [settings, setSettings] = useState<MessageSenderSettings | null>(null);
@@ -102,16 +104,24 @@ export default function MessageSenderPage() {
     <div>
       <Topbar title={tr("adminMessageSender.title")} subtitle={tr("adminMessageSender.subtitle")} />
       <div className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6">
-        {notServed && <p className="text-sm text-ink-muted">{tr("adminMessageSender.notServed")}</p>}
+        {notServed && (
+          <p className="text-sm text-ink-muted">{tr("adminMessageSender.notServed")}</p>
+        )}
         {error !== null && <p className="text-sm text-red-700">{error}</p>}
         {message !== null && <p className="text-sm text-ink-muted">{message}</p>}
-        {settings === null && !notServed && error === null && <p className="text-sm text-ink-muted">{tr("adminMessageSender.loading")}</p>}
+        {settings === null && !notServed && error === null && (
+          <p className="text-sm text-ink-muted">{tr("adminMessageSender.loading")}</p>
+        )}
 
         {email !== undefined && (
           <section className="space-y-3 rounded-xl border border-line bg-white p-4">
-            <h2 className="text-sm font-semibold text-ink">{tr("adminMessageSender.emailTitle")}</h2>
+            <h2 className="text-sm font-semibold text-ink">
+              {tr("adminMessageSender.emailTitle")}
+            </h2>
             {!email.platformConfigured ? (
-              <p className="text-sm text-ink-muted">{tr("adminMessageSender.emailPlatformNotConfigured")}</p>
+              <p className="text-sm text-ink-muted">
+                {tr("adminMessageSender.emailPlatformNotConfigured")}
+              </p>
             ) : (
               <>
                 <p className="text-sm text-ink">
@@ -125,19 +135,39 @@ export default function MessageSenderPage() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-sm text-ink">
                     {tr("adminMessageSender.domainLabel")}
-                    <input dir="ltr" className={input} value={domain} disabled={email.domain !== null} onChange={(ev) => setDomain(ev.target.value)} />
+                    <input
+                      dir="ltr"
+                      className={input}
+                      value={domain}
+                      disabled={email.domain !== null}
+                      onChange={(ev) => setDomain(ev.target.value)}
+                    />
                   </label>
                   <label className="block text-sm text-ink">
                     {tr("adminMessageSender.fromAddressLabel")}
-                    <input dir="ltr" className={input} value={fromAddress} onChange={(ev) => setFromAddress(ev.target.value)} />
+                    <input
+                      dir="ltr"
+                      className={input}
+                      value={fromAddress}
+                      onChange={(ev) => setFromAddress(ev.target.value)}
+                    />
                   </label>
                   <label className="block text-sm text-ink">
                     {tr("adminMessageSender.fromNameLabel")}
-                    <input className={input} value={fromName} onChange={(ev) => setFromName(ev.target.value)} />
+                    <input
+                      className={input}
+                      value={fromName}
+                      onChange={(ev) => setFromName(ev.target.value)}
+                    />
                   </label>
                   <label className="block text-sm text-ink">
                     {tr("adminMessageSender.replyToLabel")}
-                    <input dir="ltr" className={input} value={replyTo} onChange={(ev) => setReplyTo(ev.target.value)} />
+                    <input
+                      dir="ltr"
+                      className={input}
+                      value={replyTo}
+                      onChange={(ev) => setReplyTo(ev.target.value)}
+                    />
                   </label>
                 </div>
                 <button
@@ -155,28 +185,52 @@ export default function MessageSenderPage() {
                     )
                   }
                 >
-                  {busy ? tr("adminMessageSender.working") : email.domain === null ? tr("adminMessageSender.claim") : tr("adminMessageSender.updateFrom")}
+                  {busy
+                    ? tr("adminMessageSender.working")
+                    : email.domain === null
+                      ? tr("adminMessageSender.claim")
+                      : tr("adminMessageSender.updateFrom")}
                 </button>
 
                 {email.domain !== null && (
                   <div className="space-y-3 border-t border-line pt-3">
                     <p className="text-sm text-ink">
                       <span className="me-2">{tr("adminMessageSender.statusLabel")}</span>
-                      <span className={email.identityStatus === "verified" ? "font-semibold text-green-700" : "font-semibold text-amber-800"}>
-                        {email.identityStatus === null ? tr("adminMessageSender.status.unknown") : tr(STATUS_KEY[email.identityStatus])}
+                      <span
+                        className={
+                          email.identityStatus === "verified"
+                            ? "font-semibold text-green-700"
+                            : "font-semibold text-amber-800"
+                        }
+                      >
+                        {email.identityStatus === null
+                          ? tr("adminMessageSender.status.unknown")
+                          : tr(STATUS_KEY[email.identityStatus])}
                       </span>
                     </p>
-                    {email.checkedAt !== null && <p className="text-xs text-ink-muted">{tr("adminMessageSender.checkedAt", { when: when(email.checkedAt) })}</p>}
+                    {email.checkedAt !== null && (
+                      <p className="text-xs text-ink-muted">
+                        {tr("adminMessageSender.checkedAt", { when: when(email.checkedAt) })}
+                      </p>
+                    )}
                     {email.identityStatus !== "verified" && email.dnsRecords.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-xs text-ink-muted">{tr("adminMessageSender.dnsIntro")}</p>
+                        <p className="text-xs text-ink-muted">
+                          {tr("adminMessageSender.dnsIntro")}
+                        </p>
                         <div className="overflow-x-auto">
                           <table className="w-full text-xs" dir="ltr">
                             <thead>
                               <tr className="text-start text-ink-faint">
-                                <th className="py-1 pe-3 text-start">{tr("adminMessageSender.dnsType")}</th>
-                                <th className="py-1 pe-3 text-start">{tr("adminMessageSender.dnsName")}</th>
-                                <th className="py-1 text-start">{tr("adminMessageSender.dnsValue")}</th>
+                                <th className="py-1 pe-3 text-start">
+                                  {tr("adminMessageSender.dnsType")}
+                                </th>
+                                <th className="py-1 pe-3 text-start">
+                                  {tr("adminMessageSender.dnsName")}
+                                </th>
+                                <th className="py-1 text-start">
+                                  {tr("adminMessageSender.dnsValue")}
+                                </th>
                               </tr>
                             </thead>
                             <tbody>
@@ -193,7 +247,12 @@ export default function MessageSenderPage() {
                       </div>
                     )}
                     <div className="flex flex-wrap gap-3">
-                      <button type="button" className={secondary} disabled={busy} onClick={() => act(checkEmailDomain)}>
+                      <button
+                        type="button"
+                        className={secondary}
+                        disabled={busy}
+                        onClick={() => act(checkEmailDomain)}
+                      >
                         {tr("adminMessageSender.check")}
                       </button>
                       {email.mode === "platform" ? (
@@ -206,7 +265,12 @@ export default function MessageSenderPage() {
                           {tr("adminMessageSender.useOwn")}
                         </button>
                       ) : (
-                        <button type="button" className={secondary} disabled={busy} onClick={() => act(() => setEmailMode("platform"))}>
+                        <button
+                          type="button"
+                          className={secondary}
+                          disabled={busy}
+                          onClick={() => act(() => setEmailMode("platform"))}
+                        >
                           {tr("adminMessageSender.usePlatform")}
                         </button>
                       )}
@@ -215,14 +279,17 @@ export default function MessageSenderPage() {
                         className="text-sm text-red-700 underline disabled:opacity-50"
                         disabled={busy}
                         onClick={() => {
-                          if (window.confirm(tr("adminMessageSender.confirmRelease"))) act(releaseEmailDomain);
+                          if (window.confirm(tr("adminMessageSender.confirmRelease")))
+                            act(releaseEmailDomain);
                         }}
                       >
                         {tr("adminMessageSender.release")}
                       </button>
                     </div>
                     {email.mode === "platform" && email.identityStatus !== "verified" && (
-                      <p className="text-xs text-ink-muted">{tr("adminMessageSender.ownNeedsVerified")}</p>
+                      <p className="text-xs text-ink-muted">
+                        {tr("adminMessageSender.ownNeedsVerified")}
+                      </p>
                     )}
                     <p className="text-xs text-ink-muted">{tr("adminMessageSender.noFallback")}</p>
                   </div>
@@ -236,7 +303,9 @@ export default function MessageSenderPage() {
           <section className="space-y-3 rounded-xl border border-line bg-white p-4">
             <h2 className="text-sm font-semibold text-ink">{tr("adminMessageSender.smsTitle")}</h2>
             {!sms.platformConfigured ? (
-              <p className="text-sm text-ink-muted">{tr("adminMessageSender.smsPlatformNotConfigured")}</p>
+              <p className="text-sm text-ink-muted">
+                {tr("adminMessageSender.smsPlatformNotConfigured")}
+              </p>
             ) : (
               <>
                 <p className="text-sm text-ink">
@@ -245,7 +314,9 @@ export default function MessageSenderPage() {
                       sms.mode === "assigned_number" && sms.assignedNumber !== null
                         ? tr("adminMessageSender.smsFromAssigned", { number: sms.assignedNumber })
                         : sms.mode === "subaccount" && sms.subaccount !== null
-                          ? tr("adminMessageSender.smsFromSubaccount", { number: sms.subaccount.fromNumber ?? "" })
+                          ? tr("adminMessageSender.smsFromSubaccount", {
+                              number: sms.subaccount.fromNumber ?? "",
+                            })
                           : tr("adminMessageSender.smsFromPlatform"),
                   })}
                 </p>
@@ -256,54 +327,108 @@ export default function MessageSenderPage() {
                 </p>
                 <div className="flex flex-wrap gap-3">
                   {sms.assignedNumber !== null && sms.mode !== "assigned_number" && (
-                    <button type="button" className={primary} disabled={busy} onClick={() => act(() => setSmsMode("assigned_number"))}>
+                    <button
+                      type="button"
+                      className={primary}
+                      disabled={busy}
+                      onClick={() => act(() => setSmsMode("assigned_number"))}
+                    >
                       {tr("adminMessageSender.useAssigned")}
                     </button>
                   )}
                   {sms.mode !== "platform" && (
-                    <button type="button" className={secondary} disabled={busy} onClick={() => act(() => setSmsMode("platform"))}>
+                    <button
+                      type="button"
+                      className={secondary}
+                      disabled={busy}
+                      onClick={() => act(() => setSmsMode("platform"))}
+                    >
                       {tr("adminMessageSender.useSmsPlatform")}
                     </button>
                   )}
                 </div>
 
                 <div className="space-y-3 border-t border-line pt-3">
-                  <h3 className="text-sm font-semibold text-ink">{tr("adminMessageSender.subaccountTitle")}</h3>
+                  <h3 className="text-sm font-semibold text-ink">
+                    {tr("adminMessageSender.subaccountTitle")}
+                  </h3>
                   {sms.subaccount !== null && (
                     <p className="text-sm text-ink" dir="auto">
-                      {tr("adminMessageSender.subaccountConfigured", { sid: sms.subaccount.accountSid, number: sms.subaccount.fromNumber ?? "" })}
+                      {tr("adminMessageSender.subaccountConfigured", {
+                        sid: sms.subaccount.accountSid,
+                        number: sms.subaccount.fromNumber ?? "",
+                      })}
                     </p>
                   )}
                   {!sms.subaccountSealing ? (
-                    <p className="text-sm text-ink-muted">{tr("adminMessageSender.subaccountSecretUnset")}</p>
+                    <p className="text-sm text-ink-muted">
+                      {tr("adminMessageSender.subaccountSecretUnset")}
+                    </p>
                   ) : (
                     <>
                       <div className="grid gap-3 sm:grid-cols-3">
                         <label className="block text-sm text-ink">
                           {tr("adminMessageSender.accountSidLabel")}
-                          <input dir="ltr" className={input} value={accountSid} onChange={(ev) => setAccountSid(ev.target.value)} />
+                          <input
+                            dir="ltr"
+                            className={input}
+                            value={accountSid}
+                            onChange={(ev) => setAccountSid(ev.target.value)}
+                          />
                         </label>
                         <label className="block text-sm text-ink">
                           {tr("adminMessageSender.authTokenLabel")}
-                          <input dir="ltr" type="password" autoComplete="off" className={input} value={authToken} onChange={(ev) => setAuthToken(ev.target.value)} />
+                          <input
+                            dir="ltr"
+                            type="password"
+                            autoComplete="off"
+                            className={input}
+                            value={authToken}
+                            onChange={(ev) => setAuthToken(ev.target.value)}
+                          />
                         </label>
                         <label className="block text-sm text-ink">
                           {tr("adminMessageSender.fromNumberLabel")}
-                          <input dir="ltr" className={input} value={fromNumber} onChange={(ev) => setFromNumber(ev.target.value)} />
+                          <input
+                            dir="ltr"
+                            className={input}
+                            value={fromNumber}
+                            onChange={(ev) => setFromNumber(ev.target.value)}
+                          />
                         </label>
                       </div>
-                      <p className="text-xs text-ink-muted">{tr("adminMessageSender.authTokenHint")}</p>
+                      <p className="text-xs text-ink-muted">
+                        {tr("adminMessageSender.authTokenHint")}
+                      </p>
                       <div className="flex flex-wrap gap-3">
                         <button
                           type="button"
                           className={primary}
-                          disabled={busy || accountSid.trim() === "" || authToken.trim() === "" || fromNumber.trim() === ""}
-                          onClick={() => act(() => saveSubaccount({ accountSid: accountSid.trim(), authToken: authToken.trim(), fromNumber: fromNumber.trim() }))}
+                          disabled={
+                            busy ||
+                            accountSid.trim() === "" ||
+                            authToken.trim() === "" ||
+                            fromNumber.trim() === ""
+                          }
+                          onClick={() =>
+                            act(() =>
+                              saveSubaccount({
+                                accountSid: accountSid.trim(),
+                                authToken: authToken.trim(),
+                                fromNumber: fromNumber.trim(),
+                              }),
+                            )
+                          }
                         >
                           {tr("adminMessageSender.saveSubaccount")}
                         </button>
                         {sms.subaccount !== null && sms.mode !== "subaccount" && (
-                          <button type="button" className={secondary} disabled={busy} onClick={() => act(() => setSmsMode("subaccount"))}>
+                          <button
+                            type="button"
+                            className={secondary}
+                            disabled={busy}
+                            onClick={() => act(() => setSmsMode("subaccount"))}
+                          >
                             {tr("adminMessageSender.useSubaccount")}
                           </button>
                         )}
@@ -313,7 +438,8 @@ export default function MessageSenderPage() {
                             className="text-sm text-red-700 underline disabled:opacity-50"
                             disabled={busy}
                             onClick={() => {
-                              if (window.confirm(tr("adminMessageSender.confirmRemoveSubaccount"))) act(removeSubaccount);
+                              if (window.confirm(tr("adminMessageSender.confirmRemoveSubaccount")))
+                                act(removeSubaccount);
                             }}
                           >
                             {tr("adminMessageSender.removeSubaccount")}

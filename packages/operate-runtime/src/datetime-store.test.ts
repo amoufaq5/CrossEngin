@@ -286,7 +286,11 @@ describe("withDatetimeWireType passes a page's narrowing through", () => {
         return { ...(await super.listPage(...args)), searchNarrowedBy: ["mrn"] };
       }
     }
-    const page = await withDatetimeWireType(new Narrowing(), INDEX).listPage("t1", "Encounter", QUERY);
+    const page = await withDatetimeWireType(new Narrowing(), INDEX).listPage(
+      "t1",
+      "Encounter",
+      QUERY,
+    );
     expect(page.searchNarrowedBy).toEqual(["mrn"]);
   });
 });

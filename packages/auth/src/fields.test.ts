@@ -56,7 +56,14 @@ function readUnclassified(
   names: readonly string[],
   abac?: AbacEnforcement,
 ): ReturnType<typeof computeClassifiedFieldRedaction> {
-  return computeClassifiedFieldRedaction(p, perms, roles, names.map((name) => ({ name })), {}, abac);
+  return computeClassifiedFieldRedaction(
+    p,
+    perms,
+    roles,
+    names.map((name) => ({ name })),
+    {},
+    abac,
+  );
 }
 
 const PERMS: EntityPermissions = {
@@ -82,23 +89,16 @@ describe("the read path over unclassified fields", () => {
   });
 
   it("redacts a field a role cannot read", () => {
-    const r = readUnclassified(
-      principal("technician"),
-      PERMS,
-      ROLES,
-      ["internal_notes", "narcotic_schedule"],
-    );
+    const r = readUnclassified(principal("technician"), PERMS, ROLES, [
+      "internal_notes",
+      "narcotic_schedule",
+    ]);
     expect(r.readable).toEqual(["internal_notes"]);
     expect(r.redacted).toEqual(["narcotic_schedule"]);
   });
 
   it("respects inheritance (manager can read pharmacist-restricted fields)", () => {
-    const r = readUnclassified(
-      principal("manager"),
-      PERMS,
-      ROLES,
-      ["narcotic_schedule"],
-    );
+    const r = readUnclassified(principal("manager"), PERMS, ROLES, ["narcotic_schedule"]);
     expect(r.readable).toEqual(["narcotic_schedule"]);
     expect(r.redacted).toEqual([]);
   });
@@ -117,34 +117,25 @@ describe("validateWriteMask", () => {
   });
 
   it("rejects a patch touching a forbidden field (technician cannot update narcotic_schedule)", () => {
-    const r = validateWriteMask(
-      principal("technician"),
-      PERMS,
-      ROLES,
-      ["narcotic_schedule"],
-    );
+    const r = validateWriteMask(principal("technician"), PERMS, ROLES, ["narcotic_schedule"]);
     expect(r.ok).toBe(false);
     expect(r.rejectedField).toBe("narcotic_schedule");
   });
 
   it("rejects on the first forbidden field encountered", () => {
-    const r = validateWriteMask(
-      principal("technician"),
-      PERMS,
-      ROLES,
-      ["internal_notes", "narcotic_schedule"],
-    );
+    const r = validateWriteMask(principal("technician"), PERMS, ROLES, [
+      "internal_notes",
+      "narcotic_schedule",
+    ]);
     expect(r.ok).toBe(false);
     expect(r.rejectedField).toBe("internal_notes");
   });
 
   it("accepts when all touched fields are permitted", () => {
-    const r = validateWriteMask(
-      principal("pharmacist"),
-      PERMS,
-      ROLES,
-      ["internal_notes", "narcotic_schedule"],
-    );
+    const r = validateWriteMask(principal("pharmacist"), PERMS, ROLES, [
+      "internal_notes",
+      "narcotic_schedule",
+    ]);
     expect(r.ok).toBe(true);
   });
 });
@@ -824,9 +815,9 @@ describe("the four field functions — unresolved abac attributes", () => {
     expect(
       computeClassifiedFieldRedaction(p, PERMS, ROLES, [{ name: "narcotic_schedule" }]).readable,
     ).toEqual(["narcotic_schedule"]);
-    expect(
-      validateClassifiedWriteMask(p, PERMS, ROLES, [{ name: "narcotic_schedule" }]),
-    ).toEqual({ ok: true });
+    expect(validateClassifiedWriteMask(p, PERMS, ROLES, [{ name: "narcotic_schedule" }])).toEqual({
+      ok: true,
+    });
   });
 
   it("leaves the classification default untouched, since no evaluator is involved in it", () => {
@@ -1156,12 +1147,10 @@ describe("FieldRedactionResult.deferred", () => {
   const MIXED_CLASSIFIED: readonly ClassifiedField[] = MIXED_NAMES.map((name) => ({ name }));
 
   it("is empty when no field carries an obligation", () => {
-    const r = readUnclassified(
-      principal("technician"),
-      PERMS,
-      ROLES,
-      ["internal_notes", "narcotic_schedule"],
-    );
+    const r = readUnclassified(principal("technician"), PERMS, ROLES, [
+      "internal_notes",
+      "narcotic_schedule",
+    ]);
     // `narcotic_schedule` is redacted on roles, so there is something in `redacted` and still
     // nothing to re-ask about: an empty `deferred` beside a non-empty `redacted` is the common case
     // and is exactly what lets the caller stop after one pass.
@@ -1170,9 +1159,7 @@ describe("FieldRedactionResult.deferred", () => {
   });
 
   it("is empty for a field list with no rules at all", () => {
-    expect(readUnclassified(principal("technician"), PERMS, ROLES, ["a"]).deferred).toEqual(
-      [],
-    );
+    expect(readUnclassified(principal("technician"), PERMS, ROLES, ["a"]).deferred).toEqual([]);
     expect(
       computeClassifiedFieldRedaction(principal("front_desk"), NO_FIELD_PERMS, CLINICAL_ROLES, [
         { name: "status" },
@@ -1721,7 +1708,10 @@ describe("computeClassifiedFieldRedactionForRecords", () => {
         evaluateBatch: (inputs) =>
           // Correct outcomes, reversed indices: exactly the mis-assembled batch the echoed index
           // exists to catch, and the whole page is refused rather than half-trusted.
-          inputs.map((_input, index) => ({ index: inputs.length - 1 - index, outcome: "satisfied" })),
+          inputs.map((_input, index) => ({
+            index: inputs.length - 1 - index,
+            outcome: "satisfied",
+          })),
       },
       RECORDS,
     );
@@ -1783,10 +1773,6 @@ describe("computeClassifiedFieldRedactionForRecords", () => {
       },
       RECORDS,
     );
-    expect(out.map((r) => r.readable)).toEqual([
-      ["status"],
-      ["mrn", "dob", "status"],
-      ["status"],
-    ]);
+    expect(out.map((r) => r.readable)).toEqual([["status"], ["mrn", "dob", "status"], ["status"]]);
   });
 });

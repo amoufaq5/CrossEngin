@@ -87,9 +87,7 @@ describe("PostgresAccessReviewItemStore.upsert", () => {
   it("throws when the campaign FK cannot be resolved", async () => {
     const conn = new FakeConn(() => ({ rows: [], rowCount: 0 }));
     const store = new PostgresAccessReviewItemStore(conn);
-    await expect(store.upsert(makeItem())).rejects.toThrow(
-      /access review campaign not found/,
-    );
+    await expect(store.upsert(makeItem())).rejects.toThrow(/access review campaign not found/);
   });
 
   it("listByCampaign joins to filter by natural campaign id", async () => {

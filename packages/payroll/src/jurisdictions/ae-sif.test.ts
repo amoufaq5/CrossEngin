@@ -10,7 +10,12 @@ function employee(personCode: string): PaymentFileEntry["employee"] {
     birthDate: null,
     hireDate: "2020-01-01",
     terminationDate: null,
-    jurisdictionFacts: { emirate: "dubai", pensionScheme: "none", pensionRegistrationDate: null, molPersonCode: personCode },
+    jurisdictionFacts: {
+      emirate: "dubai",
+      pensionScheme: "none",
+      pensionRegistrationDate: null,
+      molPersonCode: personCode,
+    },
   };
 }
 
@@ -25,7 +30,11 @@ function fixture(): PaymentFileInput {
       periodNumber: 3,
     },
     currency: "AED",
-    employerFacts: { employerUniqueId: "0000000123456", employerBankRoutingCode: "802420101", employerReference: "Acme Trading" },
+    employerFacts: {
+      employerUniqueId: "0000000123456",
+      employerBankRoutingCode: "802420101",
+      employerReference: "Acme Trading",
+    },
     createdAt: "2026-03-26T11:30:15",
     entries: [
       {
@@ -36,7 +45,11 @@ function fixture(): PaymentFileInput {
         allowancesMinor: 250_000,
         deductionsMinor: 0,
         daysOnLeave: 0,
-        bankFacts: { agentRoutingCode: "802420101", accountWithAgent: "AE250260001015023456701", variableIncomeMinor: 250_000 },
+        bankFacts: {
+          agentRoutingCode: "802420101",
+          accountWithAgent: "AE250260001015023456701",
+          variableIncomeMinor: 250_000,
+        },
       },
       {
         employee: employee("00915012345664"),
@@ -85,7 +98,10 @@ describe("UAE WPS Salary Information File", () => {
   it("totals the SCR to the sum of fixed and variable income over every EDR", () => {
     const lines = file(fixture()).content.trimEnd().split("\n");
     const edr = lines.filter((l) => l.startsWith("EDR,")).map((l) => l.split(","));
-    const sum = edr.reduce((t, f) => t + Math.round(Number(f[7]) * 100) + Math.round(Number(f[8]) * 100), 0);
+    const sum = edr.reduce(
+      (t, f) => t + Math.round(Number(f[7]) * 100) + Math.round(Number(f[8]) * 100),
+      0,
+    );
     const scr = lines.at(-1)?.split(",") ?? [];
     expect(Math.round(Number(scr[7]) * 100)).toBe(sum);
     expect(Number(scr[6])).toBe(edr.length);
@@ -99,13 +115,19 @@ describe("UAE WPS Salary Information File", () => {
   });
   it("leaves the employer reference empty when none is given", () => {
     const input = fixture();
-    const out = file({ ...input, employerFacts: { employerUniqueId: "0000000123456", employerBankRoutingCode: "802420101" } });
+    const out = file({
+      ...input,
+      employerFacts: { employerUniqueId: "0000000123456", employerBankRoutingCode: "802420101" },
+    });
     expect(out.content.trimEnd().split("\n").at(-1)?.endsWith(",AED,")).toBe(true);
   });
 });
 
 describe("UAE SIF refusals", () => {
-  const withEntry = (patch: Partial<PaymentFileEntry>, bank?: Record<string, unknown>): PaymentFileInput => {
+  const withEntry = (
+    patch: Partial<PaymentFileEntry>,
+    bank?: Record<string, unknown>,
+  ): PaymentFileInput => {
     const input = fixture();
     const first = input.entries[0];
     if (first === undefined) throw new Error("fixture has no entry");
@@ -123,20 +145,45 @@ describe("UAE SIF refusals", () => {
       { employerReference: "x".repeat(36) },
       { other: 1 },
     ]) {
-      expect(refusal({ ...input, employerFacts: { ...input.employerFacts, ...patch } }).code).toBe("payment_facts_invalid");
+      expect(refusal({ ...input, employerFacts: { ...input.employerFacts, ...patch } }).code).toBe(
+        "payment_facts_invalid",
+      );
     }
   });
   it("refuses a bad creation time or a period across months", () => {
     expect(refusal({ ...fixture(), createdAt: "2026-03-26" }).code).toBe("payment_facts_invalid");
-    expect(refusal({ ...fixture(), createdAt: "2026-03-26T25:00:00" }).code).toBe("payment_facts_invalid");
+    expect(refusal({ ...fixture(), createdAt: "2026-03-26T25:00:00" }).code).toBe(
+      "payment_facts_invalid",
+    );
     const input = fixture();
-    expect(refusal({ ...input, period: { ...input.period, periodEnd: "2026-04-02" } }).code).toBe("payment_facts_invalid");
+    expect(refusal({ ...input, period: { ...input.period, periodEnd: "2026-04-02" } }).code).toBe(
+      "payment_facts_invalid",
+    );
   });
   it("refuses bad bank facts and amounts", () => {
-    expect(refusal(withEntry({}, { agentRoutingCode: "1", accountWithAgent: "AE250260001015023456701" })).code).toBe("payment_facts_invalid");
-    expect(refusal(withEntry({}, { agentRoutingCode: "802420101", accountWithAgent: "AE260260001015023456701" })).code).toBe("payment_facts_invalid");
     expect(
-      refusal(withEntry({}, { agentRoutingCode: "802420101", accountWithAgent: "AE250260001015023456701", variableIncomeMinor: 700_000 })).code,
+      refusal(withEntry({}, { agentRoutingCode: "1", accountWithAgent: "AE250260001015023456701" }))
+        .code,
+    ).toBe("payment_facts_invalid");
+    expect(
+      refusal(
+        withEntry(
+          {},
+          { agentRoutingCode: "802420101", accountWithAgent: "AE260260001015023456701" },
+        ),
+      ).code,
+    ).toBe("payment_facts_invalid");
+    expect(
+      refusal(
+        withEntry(
+          {},
+          {
+            agentRoutingCode: "802420101",
+            accountWithAgent: "AE250260001015023456701",
+            variableIncomeMinor: 700_000,
+          },
+        ),
+      ).code,
     ).toBe("payment_facts_invalid");
     expect(refusal(withEntry({ netMinor: -1 })).code).toBe("payment_facts_invalid");
     expect(refusal(withEntry({ daysOnLeave: 40 })).code).toBe("payment_facts_invalid");

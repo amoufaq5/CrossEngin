@@ -251,8 +251,7 @@ function refuse(
  */
 
 export const ADDRESS_NORMALIZATION_RULES = ["email", "phone", "opaque"] as const;
-export type AddressNormalizationRule =
-  (typeof ADDRESS_NORMALIZATION_RULES)[number];
+export type AddressNormalizationRule = (typeof ADDRESS_NORMALIZATION_RULES)[number];
 
 /**
  * Which rule each channel's address takes. `sms` and `voice_call` are both telephone numbers and
@@ -336,8 +335,7 @@ export function normalizePhoneAddress(raw: string): string {
   return withoutScheme.startsWith("+") ? `+${digits}` : digits;
 }
 
-const UUID_SHAPED =
-  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const UUID_SHAPED = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 /**
  * Trims, and lowercases only a UUID.
@@ -356,10 +354,7 @@ export function normalizeOpaqueAddress(raw: string): string {
   return UUID_SHAPED.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
 
-export function normalizeRecipientAddress(
-  channel: NotificationChannel,
-  raw: string,
-): string {
+export function normalizeRecipientAddress(channel: NotificationChannel, raw: string): string {
   switch (CHANNEL_ADDRESS_NORMALIZATION[channel]) {
     case "email":
       return normalizeEmailAddress(raw);
@@ -395,9 +390,7 @@ export function suppressionIdFor(input: {
   return `supp_${digest.slice(0, SUPPRESSION_ID_HEX_LENGTH)}`;
 }
 
-export function suppressionNotes(
-  event: RecognizedBounceEvent,
-): string | undefined {
+export function suppressionNotes(event: RecognizedBounceEvent): string | undefined {
   const parts = [`${event.source} ${event.kind}`];
   if (event.providerCode !== null) parts.push(`code=${event.providerCode}`);
   if (event.providerMessageId !== null) {
@@ -425,10 +418,7 @@ export function planSuppression(input: {
   const appliedAt = input.appliedAt.toISOString();
   // Normalised here, once, before anything else reads it — so the id, the stored address and the
   // uniqueness tuple are all derived from the same canonical string (see the rules above).
-  const recipientAddress = normalizeRecipientAddress(
-    input.channel,
-    input.recipientAddress,
-  );
+  const recipientAddress = normalizeRecipientAddress(input.channel, input.recipientAddress);
   const candidate = {
     id: suppressionIdFor({
       tenantId: input.tenantId,
@@ -465,10 +455,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>;
 }
 
-function stringAt(
-  record: Record<string, unknown>,
-  key: string,
-): string | null {
+function stringAt(record: Record<string, unknown>, key: string): string | null {
   const value = record[key];
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -553,10 +540,7 @@ export function recognizeSesEvent(body: string): SesRecognition {
     }
     const bounceType = stringAt(bounce, "bounceType");
     const subType = stringAt(bounce, "bounceSubType");
-    const addresses = emailAddressesFrom(
-      bounce["bouncedRecipients"],
-      "emailAddress",
-    );
+    const addresses = emailAddressesFrom(bounce["bouncedRecipients"], "emailAddress");
     if (addresses.length === 0) {
       return {
         ok: false,
@@ -594,16 +578,12 @@ export function recognizeSesEvent(body: string): SesRecognition {
         reason: "Complaint event has no complaint object",
       };
     }
-    const addresses = emailAddressesFrom(
-      complaint["complainedRecipients"],
-      "emailAddress",
-    );
+    const addresses = emailAddressesFrom(complaint["complainedRecipients"], "emailAddress");
     if (addresses.length === 0) {
       return {
         ok: false,
         refusal: "recipient_missing",
-        reason:
-          "Complaint event lists no complainedRecipients with an emailAddress",
+        reason: "Complaint event lists no complainedRecipients with an emailAddress",
       };
     }
     return {
@@ -631,10 +611,7 @@ export function recognizeSesEvent(body: string): SesRecognition {
 // ---------------------------------------------------------------------------
 
 /** Twilio message statuses that report a failure rather than progress. */
-export const TWILIO_FAILED_STATUSES: readonly string[] = [
-  "failed",
-  "undelivered",
-];
+export const TWILIO_FAILED_STATUSES: readonly string[] = ["failed", "undelivered"];
 
 /**
  * Every `MessageStatus` Twilio defines, so an unknown one is refused rather than declared harmless
@@ -681,9 +658,7 @@ export const TWILIO_MESSAGE_CALLBACK_STATUSES: readonly string[] = [
  * describes a phone that is switched off and the second describes our own account, and neither is
  * a reason to stop writing to the address.
  */
-export const TWILIO_SUPPRESSION_REASONS: Readonly<
-  Record<string, SuppressionReason>
-> = {
+export const TWILIO_SUPPRESSION_REASONS: Readonly<Record<string, SuppressionReason>> = {
   "21211": "hard_bounce",
   "21214": "hard_bounce",
   "21217": "hard_bounce",
@@ -858,9 +833,7 @@ export const TWILIO_CALL_CALLBACK_STATUSES: readonly string[] = [
  * for symmetry with `TWILIO_SUPPRESSION_REASONS` and so a future code with a different reason has
  * somewhere to go.
  */
-export const TWILIO_VOICE_SUPPRESSION_REASONS: Readonly<
-  Record<string, SuppressionReason>
-> = {
+export const TWILIO_VOICE_SUPPRESSION_REASONS: Readonly<Record<string, SuppressionReason>> = {
   "13223": "hard_bounce",
   "13224": "hard_bounce",
   "13225": "hard_bounce",
@@ -946,9 +919,7 @@ export type TwilioAnsweredBy = (typeof TWILIO_ANSWERED_BY_VALUES)[number];
  * window, with no answered call between, is ever evidence enough to plan a row. This module still
  * writes nothing and still plans nothing from one sample; it has stopped throwing the sample away.
  */
-export const VOICE_ANSWERED_BY_VERDICTS: Readonly<
-  Record<TwilioAnsweredBy, string>
-> = {
+export const VOICE_ANSWERED_BY_VERDICTS: Readonly<Record<TwilioAnsweredBy, string>> = {
   human: "a human answered; the call was delivered",
   machine_start: "voicemail answered; the notice was recorded, which is a delivery",
   machine_end_beep: "voicemail answered after its greeting; the notice was recorded",
@@ -995,17 +966,14 @@ export const VOICE_ANSWERED_BY_VERDICTS: Readonly<
  * which is pii under this repo's classification rules, and `bounce-webhook-routes.ts` forwards
  * these strings to `onRefusal`; the number's *length* is as much as any of them says.
  */
-export function recognizeTwilioVoiceStatusCallback(
-  body: string,
-): TwilioRecognition {
+export function recognizeTwilioVoiceStatusCallback(body: string): TwilioRecognition {
   const params = new URLSearchParams(body);
   const status = params.get("CallStatus");
   if (status === null || status.length === 0) {
     // The one misconfiguration that will actually happen: `TWILIO_VOICE_STATUS_CALLBACK_URL`
     // pointed at the `/twilio` path segment. Worth naming, because the symptom is otherwise a
     // silent 400 on every call with no hint of which end is wrong.
-    const messaging =
-      params.get("MessageStatus") ?? params.get("SmsStatus");
+    const messaging = params.get("MessageStatus") ?? params.get("SmsStatus");
     if (messaging !== null) {
       return {
         ok: false,
@@ -1054,9 +1022,7 @@ export function recognizeTwilioVoiceStatusCallback(
       ok: false,
       refusal: "event_not_suppressible",
       reason: `CallStatus ${status} reports no failure${verdict}`,
-      ...(known
-        ? observationFor(answeredBy, params.get("To"), params.get("CallSid"))
-        : {}),
+      ...(known ? observationFor(answeredBy, params.get("To"), params.get("CallSid")) : {}),
     };
   }
 
@@ -1237,10 +1203,7 @@ export function handleBounceWebhook(
     case "ses": {
       const recognized = recognizeSesEvent(request.body);
       if (!recognized.ok) return refuse(recognized.refusal, recognized.reason);
-      const mapped = sesReasonFor(
-        recognized.event,
-        options.transientSuppressionHours,
-      );
+      const mapped = sesReasonFor(recognized.event, options.transientSuppressionHours);
       if (mapped === null) {
         return refuse(
           "event_not_suppressible",
@@ -1248,12 +1211,8 @@ export function handleBounceWebhook(
         );
       }
       const expiresAt =
-        mapped.reason === "soft_bounce_exceeded" &&
-        options.transientSuppressionHours !== undefined
-          ? new Date(
-              request.now.getTime() +
-                options.transientSuppressionHours * 3_600_000,
-            )
+        mapped.reason === "soft_bounce_exceeded" && options.transientSuppressionHours !== undefined
+          ? new Date(request.now.getTime() + options.transientSuppressionHours * 3_600_000)
           : mapped.expiresAt;
       return planAll(request, recognized.event, mapped.reason, expiresAt);
     }
@@ -1311,7 +1270,11 @@ function planSignals(
   let first: RecognizedBounceEvent | null = null;
   for (const { event, reason } of recognized.signals) {
     const resolved: SuppressionReason | null =
-      reason === "transient" ? (hours !== undefined && hours > 0 ? "soft_bounce_exceeded" : null) : reason;
+      reason === "transient"
+        ? hours !== undefined && hours > 0
+          ? "soft_bounce_exceeded"
+          : null
+        : reason;
     if (resolved === null) continue;
     const expiresAt =
       resolved === "soft_bounce_exceeded" && hours !== undefined
@@ -1328,7 +1291,10 @@ function planSignals(
     first ??= event;
   }
   if (first === null) {
-    return refuse("event_not_suppressible", "every signal was transient and transient bounces do not suppress here");
+    return refuse(
+      "event_not_suppressible",
+      "every signal was transient and transient bounces do not suppress here",
+    );
   }
   return { accepted: true, event: first, suppressions };
 }

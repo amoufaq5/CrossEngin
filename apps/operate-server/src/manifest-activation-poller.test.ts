@@ -351,9 +351,13 @@ describe("ManifestActivationPoller", () => {
 
   it("rejects an interval below one second", () => {
     const opts = { source: scriptedSource({}), cache: fakeCache() };
-    expect(() => new ManifestActivationPoller({ ...opts, intervalMs: 999 })).toThrow(/at least 1000/);
+    expect(() => new ManifestActivationPoller({ ...opts, intervalMs: 999 })).toThrow(
+      /at least 1000/,
+    );
     expect(() => new ManifestActivationPoller({ ...opts, intervalMs: 0 })).toThrow(/at least 1000/);
-    expect(() => new ManifestActivationPoller({ ...opts, intervalMs: Number.NaN })).toThrow(/at least 1000/);
+    expect(() => new ManifestActivationPoller({ ...opts, intervalMs: Number.NaN })).toThrow(
+      /at least 1000/,
+    );
     expect(() => new ManifestActivationPoller({ ...opts, intervalMs: 1_000 })).not.toThrow();
   });
 });
@@ -384,7 +388,8 @@ function fakeWatermarkDb(rows: Record<string, unknown>[]): {
       state.transactions += 1;
       return fn(conn);
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return {
@@ -463,16 +468,20 @@ describe("PostgresActivationWatermarkSource", () => {
 
   it("honors a custom schema and rejects an invalid identifier", async () => {
     const db = fakeWatermarkDb([]);
-    await new PostgresActivationWatermarkSource(db.conn, { schema: "ops_meta" }).activationWatermarks();
+    await new PostgresActivationWatermarkSource(db.conn, {
+      schema: "ops_meta",
+    }).activationWatermarks();
     expect(db.captured[1]?.sql).toContain("FROM ops_meta.operate_tenant_manifests");
 
-    expect(() => new PostgresActivationWatermarkSource(db.conn, { schema: "meta; DROP TABLE x" })).toThrow(
-      /invalid schema identifier/,
-    );
+    expect(
+      () => new PostgresActivationWatermarkSource(db.conn, { schema: "meta; DROP TABLE x" }),
+    ).toThrow(/invalid schema identifier/);
   });
 
   it("feeds the poller end to end", async () => {
-    const rows: Record<string, unknown>[] = [{ tenant_id: TENANT_A, watermark: new Date(Date.UTC(2026, 7, 1)) }];
+    const rows: Record<string, unknown>[] = [
+      { tenant_id: TENANT_A, watermark: new Date(Date.UTC(2026, 7, 1)) },
+    ];
     const db = fakeWatermarkDb(rows);
     const cache = fakeCache();
     const poller = new ManifestActivationPoller({

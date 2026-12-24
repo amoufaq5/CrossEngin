@@ -7,7 +7,8 @@ export const adminMessageSender: TranslationOf<typeof en> = {
   "adminMessageSender.notServed": "المرسِل الخاص بك غير مفعَّل على هذا النشر. أبلغ مشغّل المنصة.",
   "adminMessageSender.loading": "جارٍ التحميل…",
   "adminMessageSender.emailTitle": "البريد الإلكتروني",
-  "adminMessageSender.emailPlatformNotConfigured": "لا ترسل هذه المنصة بريدًا إلكترونيًا، فلا يوجد ما تختاره هنا.",
+  "adminMessageSender.emailPlatformNotConfigured":
+    "لا ترسل هذه المنصة بريدًا إلكترونيًا، فلا يوجد ما تختاره هنا.",
   "adminMessageSender.emailCurrent": "تُرسَل الإشعارات من: {sender}",
   "adminMessageSender.emailFromPlatform": "عنوان المنصة",
   "adminMessageSender.emailFromOwn": "{address} (نطاقك)",
@@ -25,7 +26,8 @@ export const adminMessageSender: TranslationOf<typeof en> = {
   "adminMessageSender.status.temporary_failure": "فشل مؤقت: تعذّرت قراءة السجلات",
   "adminMessageSender.status.not_started": "لم يبدأ",
   "adminMessageSender.status.unknown": "لم يُتحقق بعد",
-  "adminMessageSender.dnsIntro": "أضف هذه السجلات الثلاثة لدى مزوّد DNS. يكتمل التحقق عادةً خلال ساعة، وقد يستغرق حتى ثلاثة أيام.",
+  "adminMessageSender.dnsIntro":
+    "أضف هذه السجلات الثلاثة لدى مزوّد DNS. يكتمل التحقق عادةً خلال ساعة، وقد يستغرق حتى ثلاثة أيام.",
   "adminMessageSender.dnsType": "النوع",
   "adminMessageSender.dnsName": "الاسم",
   "adminMessageSender.dnsValue": "القيمة",
@@ -34,11 +36,14 @@ export const adminMessageSender: TranslationOf<typeof en> = {
   "adminMessageSender.useOwn": "الإرسال من هذا النطاق",
   "adminMessageSender.usePlatform": "الإرسال من عنوان المنصة",
   "adminMessageSender.release": "إزالة النطاق",
-  "adminMessageSender.confirmRelease": "أتريد إزالة النطاق؟ ستعود الإشعارات إلى عنوان المنصة، وتعني إضافته مجددًا إضافة سجلات DNS جديدة.",
+  "adminMessageSender.confirmRelease":
+    "أتريد إزالة النطاق؟ ستعود الإشعارات إلى عنوان المنصة، وتعني إضافته مجددًا إضافة سجلات DNS جديدة.",
   "adminMessageSender.ownNeedsVerified": "يمكنك التحول إلى نطاقك بعد التحقق منه.",
-  "adminMessageSender.noFallback": "ما دمت ترسل من نطاقك، لا يُرسَل شيء من عنوان المنصة بدلًا منه: إذا توقف التحقق من النطاق، تنتظر الإشعارات ولا تُرسَل حتى يُصلَح.",
+  "adminMessageSender.noFallback":
+    "ما دمت ترسل من نطاقك، لا يُرسَل شيء من عنوان المنصة بدلًا منه: إذا توقف التحقق من النطاق، تنتظر الإشعارات ولا تُرسَل حتى يُصلَح.",
   "adminMessageSender.smsTitle": "الرسائل النصية",
-  "adminMessageSender.smsPlatformNotConfigured": "لا ترسل هذه المنصة رسائل نصية، فلا يوجد ما تختاره هنا.",
+  "adminMessageSender.smsPlatformNotConfigured":
+    "لا ترسل هذه المنصة رسائل نصية، فلا يوجد ما تختاره هنا.",
   "adminMessageSender.smsCurrent": "تُرسَل الرسائل النصية من: {sender}",
   "adminMessageSender.smsFromPlatform": "رقم المنصة",
   "adminMessageSender.smsFromAssigned": "{number} (مخصَّص لك)",
@@ -48,7 +53,8 @@ export const adminMessageSender: TranslationOf<typeof en> = {
   "adminMessageSender.useAssigned": "الإرسال من الرقم المخصَّص",
   "adminMessageSender.subaccountTitle": "حساب Twilio الخاص بك",
   "adminMessageSender.subaccountConfigured": "الحساب {sid}، يرسل من {number}.",
-  "adminMessageSender.subaccountSecretUnset": "لا تستطيع هذه المنصة حفظ رمز Twilio بأمان بعد (لم يضبط المشغّل MESSAGE_SENDER_SECRET)، فلا يمكن إضافة حسابك.",
+  "adminMessageSender.subaccountSecretUnset":
+    "لا تستطيع هذه المنصة حفظ رمز Twilio بأمان بعد (لم يضبط المشغّل MESSAGE_SENDER_SECRET)، فلا يمكن إضافة حسابك.",
   "adminMessageSender.accountSidLabel": "معرّف الحساب (Account SID)",
   "adminMessageSender.authTokenLabel": "رمز المصادقة",
   "adminMessageSender.authTokenHint": "يُحفظ مشفّرًا ولا يُعرض مرة أخرى. حفظ رمز جديد يستبدله.",
@@ -56,7 +62,8 @@ export const adminMessageSender: TranslationOf<typeof en> = {
   "adminMessageSender.saveSubaccount": "حفظ الحساب",
   "adminMessageSender.useSubaccount": "الإرسال من حساب Twilio الخاص بك",
   "adminMessageSender.removeSubaccount": "إزالة الحساب",
-  "adminMessageSender.confirmRemoveSubaccount": "أتريد إزالة حساب Twilio الخاص بك؟ ستعود الرسائل النصية إلى رقم المنصة.",
+  "adminMessageSender.confirmRemoveSubaccount":
+    "أتريد إزالة حساب Twilio الخاص بك؟ ستعود الرسائل النصية إلى رقم المنصة.",
   "adminMessageSender.useSmsPlatform": "الإرسال من رقم المنصة",
   "adminMessageSender.voiceNote": "تأتي المكالمات الصوتية دائمًا من رقم المنصة.",
   "adminMessageSender.saved": "تم الحفظ.",

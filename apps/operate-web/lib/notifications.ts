@@ -200,7 +200,8 @@ function toNotification(raw: unknown): TenantNotification | null {
 export async function listNotifications(query: NotificationQuery = {}): Promise<NotificationPage> {
   const p = new URLSearchParams();
   if (query.channel && query.channel.trim() !== "") p.set("channel", query.channel.trim());
-  if (query.templateId && query.templateId.trim() !== "") p.set("templateId", query.templateId.trim());
+  if (query.templateId && query.templateId.trim() !== "")
+    p.set("templateId", query.templateId.trim());
   if (query.limit !== undefined) p.set("limit", String(query.limit));
   if (query.cursor) p.set("cursor", query.cursor);
   const qs = p.toString();
@@ -357,7 +358,10 @@ export async function fetchUnreadPartition(
  * the two requests appears in `prev.unreadIds` and `next.readIds`, and the newer answer is the true
  * one. `examined` adds, because the two pages are disjoint windows of one listing.
  */
-export function mergeUnreadPartitions(prev: UnreadPartition, next: UnreadPartition): UnreadPartition {
+export function mergeUnreadPartitions(
+  prev: UnreadPartition,
+  next: UnreadPartition,
+): UnreadPartition {
   const readIds = new Set<string>();
   const unreadIds = new Set<string>();
   for (const id of prev.readIds) if (!next.unreadIds.has(id)) readIds.add(id);
@@ -392,7 +396,10 @@ export async function fetchUnreadPartitionCovering(
   channel: string | undefined,
   atLeast: number,
   from: UnreadPartition | null = null,
-  fetchPage: (channel: string | undefined, window: UnreadPartitionWindow) => Promise<UnreadPartition> = fetchUnreadPartition,
+  fetchPage: (
+    channel: string | undefined,
+    window: UnreadPartitionWindow,
+  ) => Promise<UnreadPartition> = fetchUnreadPartition,
 ): Promise<UnreadPartition> {
   let acc = from;
   for (;;) {
@@ -441,7 +448,9 @@ export function extendPartitionOnto(
  * build behind ADR-0476 — is a floor and keeps its "+".
  */
 export function unreadCountLabel(c: UnreadCount): string {
-  return c.exact ? tr("notifications.nUnread", { count: c.unread }) : tr("notifications.nUnreadAtLeast", { count: c.unread });
+  return c.exact
+    ? tr("notifications.nUnread", { count: c.unread })
+    : tr("notifications.nUnreadAtLeast", { count: c.unread });
 }
 
 /**
@@ -594,7 +603,8 @@ export function mergeNoticePages(
   pages: ReadonlyArray<ReadonlyArray<TenantNotification>>,
 ): ReadonlyArray<TenantNotification> {
   const byId = new Map<string, TenantNotification>();
-  for (const page of pages) for (const n of page) if (!byId.has(n.dispatchId)) byId.set(n.dispatchId, n);
+  for (const page of pages)
+    for (const n of page) if (!byId.has(n.dispatchId)) byId.set(n.dispatchId, n);
   return [...byId.values()].sort(byDecidedAtDesc);
 }
 
@@ -603,7 +613,9 @@ export function mergeNoticePages(
  * template fails the whole read, deliberately: a page showing the approvals and silently missing the
  * rejections would be a wrong answer, where a refusal is one the page can say.
  */
-export async function listSetupNotices(limitPerTemplate: number): Promise<ReadonlyArray<TenantNotification>> {
+export async function listSetupNotices(
+  limitPerTemplate: number,
+): Promise<ReadonlyArray<TenantNotification>> {
   const pages = await Promise.all(
     SETUP_NOTICE_TEMPLATE_IDS.map((templateId) =>
       listNotifications({ channel: "in_app", templateId, limit: limitPerTemplate }),
@@ -717,21 +729,15 @@ export const NOTICE_READ_STATE_TITLE: Readonly<
  * `READ_STATE_FAILURE_HEADING` already make.
  */
 export const UNEXAMINED_TITLE_BY_KIND: Readonly<Record<ReadStateKind, string>> = Object.freeze({
-  available:
-    tr("notifications.readStateUnknownNoticeArrived"),
-  unmounted:
-    tr("notifications.readStateUnknownNoticeDeployment"),
-  ungranted:
-    tr("notifications.readStateUnknownNoticeRead"),
-  unavailable:
-    tr("notifications.readStateUnknownNoticeServer"),
+  available: tr("notifications.readStateUnknownNoticeArrived"),
+  unmounted: tr("notifications.readStateUnknownNoticeDeployment"),
+  ungranted: tr("notifications.readStateUnknownNoticeRead"),
+  unavailable: tr("notifications.readStateUnknownNoticeServer"),
 });
 
 /** The one producer of a row's read-state title, over both maps above. */
 export function noticeReadStateTitle(state: NoticeReadState, kind: ReadStateKind): string {
-  return state === "unexamined"
-    ? UNEXAMINED_TITLE_BY_KIND[kind]
-    : NOTICE_READ_STATE_TITLE[state];
+  return state === "unexamined" ? UNEXAMINED_TITLE_BY_KIND[kind] : NOTICE_READ_STATE_TITLE[state];
 }
 
 // ---------------------------------------------------------------------------
@@ -807,8 +813,7 @@ export function describeReadStateFailure(e: unknown): ReadStateFailure {
     if (e.status === 404) {
       return {
         kind: "unmounted",
-        detail:
-          tr("notifications.deploymentDoesNotServeNotification"),
+        detail: tr("notifications.deploymentDoesNotServeNotification"),
       };
     }
     if (e.status === 403) {
@@ -818,8 +823,7 @@ export function describeReadStateFailure(e: unknown): ReadStateFailure {
       // claimed as the cause: enumerating causes is how an error arm comes to rule the real one out.
       return {
         kind: "ungranted",
-        detail:
-          tr("notifications.surfaceGovernedReadStateRoutes", { v0: sentence(e.message) }),
+        detail: tr("notifications.surfaceGovernedReadStateRoutes", { v0: sentence(e.message) }),
       };
     }
   }

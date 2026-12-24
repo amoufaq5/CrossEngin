@@ -179,7 +179,11 @@ export function normalizePhoneInput(raw: string): string | null {
 
 export type PhoneBodyDecision =
   | { readonly kind: "ok"; readonly phoneE164: string | null; readonly expected: string | null }
-  | { readonly kind: "invalid"; readonly code: "invalid_request" | "phone_number_invalid"; readonly detail: string };
+  | {
+      readonly kind: "invalid";
+      readonly code: "invalid_request" | "phone_number_invalid";
+      readonly detail: string;
+    };
 
 /**
  * `{phoneE164: string | null, expected: string | null}`.
@@ -202,7 +206,11 @@ export function decidePhoneBody(body: Record<string, unknown> | null): PhoneBody
     }
   }
   if (!Object.prototype.hasOwnProperty.call(body, "phoneE164")) {
-    return { kind: "invalid", code: "invalid_request", detail: "phoneE164 is required (null clears it)" };
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "phoneE164 is required (null clears it)",
+    };
   }
   if (!Object.prototype.hasOwnProperty.call(body, "expected")) {
     return {
@@ -214,11 +222,19 @@ export function decidePhoneBody(body: Record<string, unknown> | null): PhoneBody
   const rawPhone = body["phoneE164"];
   const rawExpected = body["expected"];
   if (rawExpected !== null && typeof rawExpected !== "string") {
-    return { kind: "invalid", code: "invalid_request", detail: "expected must be a string or null" };
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "expected must be a string or null",
+    };
   }
   if (rawPhone === null) return { kind: "ok", phoneE164: null, expected: rawExpected };
   if (typeof rawPhone !== "string") {
-    return { kind: "invalid", code: "invalid_request", detail: "phoneE164 must be a string or null" };
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "phoneE164 must be a string or null",
+    };
   }
   const phoneE164 = normalizePhoneInput(rawPhone);
   if (phoneE164 === null) {
@@ -239,7 +255,10 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function rolesOf(ctx: AccountPhoneRoutesContext, principal: ResolvedPrincipal | null): readonly string[] {
+function rolesOf(
+  ctx: AccountPhoneRoutesContext,
+  principal: ResolvedPrincipal | null,
+): readonly string[] {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
@@ -250,7 +269,10 @@ function personOf(
   principal: ResolvedPrincipal | null,
 ): { readonly userId: string } | HandlerOutput {
   if (principal === null) {
-    return json(401, { error: "authentication_required", detail: "sign in to change your phone number" });
+    return json(401, {
+      error: "authentication_required",
+      detail: "sign in to change your phone number",
+    });
   }
   if (!selfGranted(ctx.allowedRoles, rolesOf(ctx, principal))) {
     return json(403, {
@@ -273,7 +295,10 @@ function personOf(
  */
 export type PhoneVerificationAvailability = "available" | "no_sender_configured" | "unavailable";
 
-function senderFor(ctx: AccountPhoneRoutesContext, channel: PhoneCodeChannel): ChannelSender | null {
+function senderFor(
+  ctx: AccountPhoneRoutesContext,
+  channel: PhoneCodeChannel,
+): ChannelSender | null {
   return channel === "sms" ? ctx.verification.sms() : ctx.verification.voice();
 }
 
@@ -308,7 +333,10 @@ function view(
 }
 
 function unavailable(): HandlerOutput {
-  return json(503, { error: "account_unavailable", detail: "your account could not be read just now" });
+  return json(503, {
+    error: "account_unavailable",
+    detail: "your account could not be read just now",
+  });
 }
 
 function buildReadHandler(ctx: AccountPhoneRoutesContext): Handler {
@@ -324,7 +352,10 @@ function buildReadHandler(ctx: AccountPhoneRoutesContext): Handler {
       return unavailable();
     }
     if (user === null) {
-      return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+      return json(404, {
+        error: "user_unknown",
+        detail: "this credential names a user that no longer exists",
+      });
     }
     return json(200, view(ctx, user, record));
   };
@@ -338,7 +369,10 @@ export function phoneCodeText(code: string, language: BuiltinNoticeLanguage): st
     : `Your phone confirmation code is ${code}. It expires in ${minutes} minutes. If you did not ask for it, ignore this text.`;
 }
 
-const SPOKEN_DIGIT_SEPARATOR: Readonly<Record<BuiltinNoticeLanguage, string>> = { en: ". ", ar: "، " };
+const SPOKEN_DIGIT_SEPARATOR: Readonly<Record<BuiltinNoticeLanguage, string>> = {
+  en: ". ",
+  ar: "، ",
+};
 
 /**
  * The words a confirmation call speaks (ADR-0583): the code read digit by digit, with a pause after
@@ -364,7 +398,11 @@ export type CodeSendOutcome =
       readonly state: "not_available";
       readonly reason: "sms_not_configured" | "voice_not_configured" | "unavailable";
     }
-  | { readonly state: "send_failed"; readonly channel: PhoneCodeChannel; readonly errorCode: string | null };
+  | {
+      readonly state: "send_failed";
+      readonly channel: PhoneCodeChannel;
+      readonly errorCode: string | null;
+    };
 
 /**
  * Records a fresh code for the person's current number and texts it, or calls it and reads it out.
@@ -406,9 +444,13 @@ async function sendCode(
   if (recorded === null) {
     const latest = await ctx.verification.store.get(input.userId).catch(() => before);
     const at = nextSendAllowedAt(latest, input.phoneE164, now);
-    return { state: "rate_limited", retryAfterSeconds: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)) };
+    return {
+      state: "rate_limited",
+      retryAfterSeconds: Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 1000)),
+    };
   }
-  const language = noticeLanguageOf(await ctx.verification.localeOf(input.userId).catch(() => null)) ?? "en";
+  const language =
+    noticeLanguageOf(await ctx.verification.localeOf(input.userId).catch(() => null)) ?? "en";
   const voice = input.channel === "voice";
   const result = await sendWithTimeout(
     sender,
@@ -452,18 +494,23 @@ function codeSendRefusal(outcome: Exclude<CodeSendOutcome, { state: "sent" }>): 
         headers: { "retry-after": outcome.retryAfterSeconds.toString() },
       };
     case "already_confirmed":
-      return json(409, { error: "phone_already_confirmed", detail: "this number is already confirmed" });
+      return json(409, {
+        error: "phone_already_confirmed",
+        detail: "this number is already confirmed",
+      });
     case "not_available":
       if (outcome.reason === "sms_not_configured") {
         return json(503, {
           error: "phone_sms_not_configured",
-          detail: "this server cannot send text messages, so a code cannot be texted; ask for a call if one is offered",
+          detail:
+            "this server cannot send text messages, so a code cannot be texted; ask for a call if one is offered",
         });
       }
       if (outcome.reason === "voice_not_configured") {
         return json(503, {
           error: "phone_voice_not_configured",
-          detail: "this server cannot place voice calls, so a code cannot be read out; ask for a text if one is offered",
+          detail:
+            "this server cannot place voice calls, so a code cannot be read out; ask for a text if one is offered",
         });
       }
       return json(503, {
@@ -494,7 +541,10 @@ async function activeNumberOf(
     return unavailable();
   }
   if (user === null) {
-    return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+    return json(404, {
+      error: "user_unknown",
+      detail: "this credential names a user that no longer exists",
+    });
   }
   if (user.status !== "active") {
     return json(403, {
@@ -503,7 +553,10 @@ async function activeNumberOf(
     });
   }
   if (user.phoneE164 === null) {
-    return json(409, { error: "phone_number_absent", detail: "there is no phone number on record to confirm" });
+    return json(409, {
+      error: "phone_number_absent",
+      detail: "there is no phone number on record to confirm",
+    });
   }
   return { user, phoneE164: user.phoneE164 };
 }
@@ -514,7 +567,10 @@ function buildSendCodeHandler(ctx: AccountPhoneRoutesContext): Handler {
     if (!("userId" in person)) return person;
     const named = subjectKeyIn(parsedBody);
     if (named !== null) {
-      return json(400, { error: "invalid_request", detail: `${named} is not accepted here; the subject is taken from the credential` });
+      return json(400, {
+        error: "invalid_request",
+        detail: `${named} is not accepted here; the subject is taken from the credential`,
+      });
     }
     const channel = codeChannelIn(parsedBody);
     if (channel === null) {
@@ -547,15 +603,24 @@ function buildConfirmHandler(ctx: AccountPhoneRoutesContext): Handler {
     if (!("userId" in person)) return person;
     const named = subjectKeyIn(parsedBody);
     if (named !== null) {
-      return json(400, { error: "invalid_request", detail: `${named} is not accepted here; the subject is taken from the credential` });
+      return json(400, {
+        error: "invalid_request",
+        detail: `${named} is not accepted here; the subject is taken from the credential`,
+      });
     }
     const code = normalizePhoneCode(parsedBody?.["code"]);
     if (code === null) {
-      return json(400, { error: "phone_code_malformed", detail: "a code is the six digits the text message or the call carried" });
+      return json(400, {
+        error: "phone_code_malformed",
+        detail: "a code is the six digits the text message or the call carried",
+      });
     }
     const ring = ctx.verification.ring;
     if (ring === null) {
-      return json(503, { error: "phone_verification_unavailable", detail: "this server has no key to confirm phone numbers with" });
+      return json(503, {
+        error: "phone_verification_unavailable",
+        detail: "this server has no key to confirm phone numbers with",
+      });
     }
     const held = await activeNumberOf(ctx, person.userId);
     if (!("phoneE164" in held)) return held;
@@ -564,25 +629,39 @@ function buildConfirmHandler(ctx: AccountPhoneRoutesContext): Handler {
     try {
       const current = await ctx.verification.store.get(person.userId);
       if (phoneConfirmed(current, held.phoneE164)) {
-        return json(409, { error: "phone_already_confirmed", detail: "this number is already confirmed" });
+        return json(409, {
+          error: "phone_already_confirmed",
+          detail: "this number is already confirmed",
+        });
       }
       // The attempt is spent before the code is compared, so guesses racing each other cannot each
       // read an unspent count (`reserveAttempt`).
-      reserved = await ctx.verification.store.reserveAttempt({ userId: person.userId, phoneE164: held.phoneE164, now });
+      reserved = await ctx.verification.store.reserveAttempt({
+        userId: person.userId,
+        phoneE164: held.phoneE164,
+        now,
+      });
     } catch {
       return unavailable();
     }
     if (reserved === null || reserved.codeHash === null) {
       return json(409, {
         error: "phone_code_absent",
-        detail: "there is no live code for this number: it expired, every try was used, or none was sent; ask for a new one",
+        detail:
+          "there is no live code for this number: it expired, every try was used, or none was sent; ask for a new one",
       });
     }
     if (!phoneCodeMatches(ring, person.userId, held.phoneE164, code, reserved.codeHash)) {
-      const attemptsLeft = Math.max(0, pendingCodeFor(reserved, held.phoneE164, now)?.attemptsLeft ?? 0);
+      const attemptsLeft = Math.max(
+        0,
+        pendingCodeFor(reserved, held.phoneE164, now)?.attemptsLeft ?? 0,
+      );
       return json(422, {
         error: "phone_code_wrong",
-        detail: attemptsLeft > 0 ? "that is not the code that was sent" : "that is not the code that was sent, and no tries are left; ask for a new one",
+        detail:
+          attemptsLeft > 0
+            ? "that is not the code that was sent"
+            : "that is not the code that was sent, and no tries are left; ask for a new one",
         attemptsLeft,
       });
     }
@@ -597,7 +676,10 @@ function buildConfirmHandler(ctx: AccountPhoneRoutesContext): Handler {
         at: now.toISOString(),
       });
     } catch {
-      return json(503, { error: "audit_unavailable", detail: "a phone number cannot be confirmed while the change cannot be recorded" });
+      return json(503, {
+        error: "audit_unavailable",
+        detail: "a phone number cannot be confirmed while the change cannot be recorded",
+      });
     }
     let confirmed: PhoneVerificationRecord | null;
     try {
@@ -612,7 +694,10 @@ function buildConfirmHandler(ctx: AccountPhoneRoutesContext): Handler {
     }
     if (confirmed === null) {
       // A re-send replaced the code between the attempt and the confirmation.
-      return json(409, { error: "phone_code_absent", detail: "the code was replaced by a newer one; use the newest text" });
+      return json(409, {
+        error: "phone_code_absent",
+        detail: "the code was replaced by a newer one; use the newest text",
+      });
     }
     return json(200, view(ctx, held.user, confirmed));
   };
@@ -652,7 +737,10 @@ function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
       return unavailable();
     }
     if (current === null) {
-      return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+      return json(404, {
+        error: "user_unknown",
+        detail: "this credential names a user that no longer exists",
+      });
     }
     if (current.status !== "active") {
       // The standing check refuses a suspended person's session within its cache TTL; this is the
@@ -697,7 +785,11 @@ function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
 
     let written: UserRecord | null;
     try {
-      written = await ctx.store.setPhoneIfUnchanged(person.userId, decided.expected, decided.phoneE164);
+      written = await ctx.store.setPhoneIfUnchanged(
+        person.userId,
+        decided.expected,
+        decided.phoneE164,
+      );
     } catch {
       return unavailable();
     }
@@ -705,7 +797,10 @@ function buildSetHandler(ctx: AccountPhoneRoutesContext): Handler {
       // The premise failed between the read and the write: say which, from the row as it is now.
       const now = await ctx.store.getById(person.userId).catch(() => null);
       if (now === null) {
-        return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+        return json(404, {
+          error: "user_unknown",
+          detail: "this credential names a user that no longer exists",
+        });
       }
       if (now.status !== "active") {
         return json(403, {
@@ -775,13 +870,23 @@ function route(
 }
 
 /** `GET` and `PUT /v1/account/phone`. Refuses to build with no auditor, for the class comment's reason. */
-export function buildAccountPhoneRoutes(ctx: AccountPhoneRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildAccountPhoneRoutes(
+  ctx: AccountPhoneRoutesContext,
+): readonly ExtraGatewayRoute[] {
   if (typeof ctx.audit !== "function") {
-    throw new Error("the phone route requires an auditor: a change of where alerts go must be recordable");
+    throw new Error(
+      "the phone route requires an auditor: a change of where alerts go must be recordable",
+    );
   }
   return [
-    { route: route("account.phone.read", "GET", ["v1", "account", "phone"]), handler: buildReadHandler(ctx) },
-    { route: route("account.phone.set", "PUT", ["v1", "account", "phone"]), handler: buildSetHandler(ctx) },
+    {
+      route: route("account.phone.read", "GET", ["v1", "account", "phone"]),
+      handler: buildReadHandler(ctx),
+    },
+    {
+      route: route("account.phone.set", "PUT", ["v1", "account", "phone"]),
+      handler: buildSetHandler(ctx),
+    },
     {
       route: route("account.phone.code.send", "POST", ["v1", "account", "phone", "code"]),
       handler: buildSendCodeHandler(ctx),

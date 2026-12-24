@@ -1,8 +1,4 @@
-import type {
-  DeliveryOutcome,
-  NotificationChannel,
-  ProviderKind,
-} from "@crossengin/notifications";
+import type { DeliveryOutcome, NotificationChannel, ProviderKind } from "@crossengin/notifications";
 
 import {
   CHANNEL_MISMATCH_ERROR_CODE,
@@ -107,10 +103,7 @@ export interface VoiceTwimlOptions {
   readonly pauseSeconds: number;
 }
 
-export function renderVoiceTwiml(
-  spokenText: string,
-  opts: VoiceTwimlOptions,
-): string {
+export function renderVoiceTwiml(spokenText: string, opts: VoiceTwimlOptions): string {
   const language = voiceLanguageFor(opts.language);
   const build = (text: string): string => {
     const say = `<Say language="${language}">${text}</Say>`;
@@ -130,10 +123,7 @@ export function renderVoiceTwiml(
   // slice is taken on the escaped text and then trimmed back off any half-written entity, because
   // `&am` is also not XML.
   const overhead = rendered.length - escaped.length * opts.repeatCount;
-  const budget = Math.max(
-    0,
-    Math.floor((MAX_TWIML_CHARACTERS - overhead) / opts.repeatCount),
-  );
+  const budget = Math.max(0, Math.floor((MAX_TWIML_CHARACTERS - overhead) / opts.repeatCount));
   const clipped = escaped.slice(0, budget).replace(/&[A-Za-z#0-9]*$/, "");
   return build(clipped);
 }
@@ -269,27 +259,17 @@ export class TwilioVoiceSender implements ChannelSender {
     if (opts.accountSid.length === 0) {
       throw new Error("TwilioVoiceSender: accountSid is required");
     }
-    const hasApiKey =
-      opts.apiKeySid !== undefined && opts.apiKeySecret !== undefined;
-    const hasAuthToken =
-      opts.authToken !== undefined && opts.authToken.length > 0;
+    const hasApiKey = opts.apiKeySid !== undefined && opts.apiKeySecret !== undefined;
+    const hasAuthToken = opts.authToken !== undefined && opts.authToken.length > 0;
     if (!hasApiKey && !hasAuthToken) {
-      throw new Error(
-        "TwilioVoiceSender: supply either apiKeySid + apiKeySecret or authToken",
-      );
+      throw new Error("TwilioVoiceSender: supply either apiKeySid + apiKeySecret or authToken");
     }
     // A caller id that is not E.164 is rejected by Twilio on every single call, so it fails here.
     if (!isE164(opts.fromNumber)) {
-      throw new Error(
-        "TwilioVoiceSender: fromNumber must be an E.164 number (+15550000000)",
-      );
+      throw new Error("TwilioVoiceSender: fromNumber must be an E.164 number (+15550000000)");
     }
     const repeatCount = opts.repeatCount ?? DEFAULT_VOICE_REPEAT_COUNT;
-    if (
-      !Number.isInteger(repeatCount) ||
-      repeatCount < 1 ||
-      repeatCount > MAX_VOICE_REPEAT_COUNT
-    ) {
+    if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > MAX_VOICE_REPEAT_COUNT) {
       throw new Error(
         `TwilioVoiceSender: repeatCount must be an integer in 1..${String(MAX_VOICE_REPEAT_COUNT)}`,
       );
@@ -298,22 +278,17 @@ export class TwilioVoiceSender implements ChannelSender {
     if (!LOCALE_PATTERN.test(language)) {
       // The fallback language is interpolated into a TwiML attribute, so an unvalidated one would be
       // the one string in the document that escaping never saw.
-      throw new Error(
-        "TwilioVoiceSender: language must look like en or en-US",
-      );
+      throw new Error("TwilioVoiceSender: language must look like en or en-US");
     }
     this.accountSid = opts.accountSid;
     this.authUser = hasApiKey ? (opts.apiKeySid as string) : opts.accountSid;
-    this.authPass = hasApiKey
-      ? (opts.apiKeySecret as string)
-      : (opts.authToken as string);
+    this.authPass = hasApiKey ? (opts.apiKeySecret as string) : (opts.authToken as string);
     this.fromNumber = opts.fromNumber;
     this.statusCallbackUrl = opts.statusCallbackUrl ?? null;
     this.machineDetection = opts.machineDetection ?? null;
     this.repeatCount = repeatCount;
     this.language = language;
-    this.fetchImpl =
-      opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.baseUrl = opts.baseUrl ?? TWILIO_API_BASE_URL;
     this.compose = opts.compose ?? defaultVoiceComposer;
   }
@@ -353,9 +328,7 @@ export class TwilioVoiceSender implements ChannelSender {
             StatusCallbackEvent: "completed",
           }
         : {}),
-      ...(this.machineDetection !== null
-        ? { MachineDetection: this.machineDetection }
-        : {}),
+      ...(this.machineDetection !== null ? { MachineDetection: this.machineDetection } : {}),
     });
     return { form, twimlChars: twiml.length };
   }
@@ -406,18 +379,15 @@ export class TwilioVoiceSender implements ChannelSender {
 
     // A transport failure propagates, as in the other senders: the drain records `failed` /
     // `sender_threw` and retries on the existing ladder.
-    const response = await this.fetchImpl(
-      `${this.baseUrl}${twilioCallsPath(this.accountSid)}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: basicAuthHeader(this.authUser, this.authPass),
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: form,
+    const response = await this.fetchImpl(`${this.baseUrl}${twilioCallsPath(this.accountSid)}`, {
+      method: "POST",
+      headers: {
+        authorization: basicAuthHeader(this.authUser, this.authPass),
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "application/json",
       },
-    );
+      body: form,
+    });
     const text = await response.text();
 
     if (!response.ok) {
@@ -431,8 +401,7 @@ export class TwilioVoiceSender implements ChannelSender {
         bytesSent,
         errorCode: classified.errorCode,
         errorMessage: truncateErrorMessage(
-          parsed.message ??
-            `Twilio responded ${response.status.toString()} with no message`,
+          parsed.message ?? `Twilio responded ${response.status.toString()} with no message`,
         ),
       };
     }
@@ -460,9 +429,7 @@ export class TwilioVoiceSender implements ChannelSender {
         httpStatus: response.status,
         bytesSent,
         errorCode: classified.errorCode,
-        errorMessage: truncateErrorMessage(
-          `Twilio returned call status ${status}`,
-        ),
+        errorMessage: truncateErrorMessage(`Twilio returned call status ${status}`),
       };
     }
 
@@ -477,11 +444,7 @@ export class TwilioVoiceSender implements ChannelSender {
     };
   }
 
-  private refuse(
-    errorCode: string,
-    message: string,
-    httpStatus: number | null,
-  ): SendResult {
+  private refuse(errorCode: string, message: string, httpStatus: number | null): SendResult {
     return {
       outcome: "failed",
       provider: this.provider,

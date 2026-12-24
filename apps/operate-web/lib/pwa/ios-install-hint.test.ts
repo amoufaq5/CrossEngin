@@ -28,8 +28,17 @@ const ANDROID_CHROME =
 const DESKTOP_CHROME =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-function env(userAgent: string, over: Partial<InstallHintEnvironment> = {}): InstallHintEnvironment {
-  return { userAgent, maxTouchPoints: 5, navigatorStandalone: false, displayModeStandalone: false, ...over };
+function env(
+  userAgent: string,
+  over: Partial<InstallHintEnvironment> = {},
+): InstallHintEnvironment {
+  return {
+    userAgent,
+    maxTouchPoints: 5,
+    navigatorStandalone: false,
+    displayModeStandalone: false,
+    ...over,
+  };
 }
 
 describe("the iOS install hint (ADR-0563)", () => {
@@ -43,7 +52,13 @@ describe("the iOS install hint (ADR-0563)", () => {
   });
 
   it("is not shown in another iOS browser or in an in-app view, where the sentence would be wrong", () => {
-    for (const ua of [IPHONE_CHROME, IPHONE_FIREFOX, IPHONE_EDGE, IPHONE_FACEBOOK, IPHONE_GOOGLE_APP]) {
+    for (const ua of [
+      IPHONE_CHROME,
+      IPHONE_FIREFOX,
+      IPHONE_EDGE,
+      IPHONE_FACEBOOK,
+      IPHONE_GOOGLE_APP,
+    ]) {
       expect(shouldShowIosInstallHint(env(ua), false), ua).toBe(false);
     }
   });
@@ -56,14 +71,21 @@ describe("the iOS install hint (ADR-0563)", () => {
   });
 
   it("is not shown once installed, nor once dismissed", () => {
-    expect(shouldShowIosInstallHint(env(IPHONE_SAFARI, { navigatorStandalone: true }), false)).toBe(false);
-    expect(shouldShowIosInstallHint(env(IPHONE_SAFARI, { displayModeStandalone: true }), false)).toBe(false);
+    expect(shouldShowIosInstallHint(env(IPHONE_SAFARI, { navigatorStandalone: true }), false)).toBe(
+      false,
+    );
+    expect(
+      shouldShowIosInstallHint(env(IPHONE_SAFARI, { displayModeStandalone: true }), false),
+    ).toBe(false);
     expect(shouldShowIosInstallHint(env(IPHONE_SAFARI), true)).toBe(false);
   });
 
   it("remembers a dismissal, and reads a storage that throws as not dismissed rather than failing", () => {
     const values = new Map<string, string>();
-    const storage = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => void values.set(k, v) };
+    const storage = {
+      getItem: (k: string) => values.get(k) ?? null,
+      setItem: (k: string, v: string) => void values.set(k, v),
+    };
     expect(readHintDismissed(storage)).toBe(false);
     writeHintDismissed(storage);
     expect(values.get(IOS_INSTALL_HINT_STORAGE_KEY)).toBe("1");

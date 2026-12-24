@@ -34,7 +34,10 @@ export const EG_TAX_BANDS: readonly EgTaxBand[] = [
  * 800,001–900,000 the first 200,000 at 20 %; 900,001–1,200,000 the first 400,000 at 22.5 %; above
  * 1,200,000 the first 1,200,000 at 25 % and the rest at 27.5 %.
  */
-export const EG_TAX_COLUMNS: readonly { readonly upToPounds: number | null; readonly mergedThrough: number }[] = [
+export const EG_TAX_COLUMNS: readonly {
+  readonly upToPounds: number | null;
+  readonly mergedThrough: number;
+}[] = [
   { upToPounds: 600_000, mergedThrough: 0 },
   { upToPounds: 700_000, mergedThrough: 1 },
   { upToPounds: 800_000, mergedThrough: 2 },
@@ -69,15 +72,18 @@ export const EG_2026_RULE_SET: RuleSetDescriptor = {
   effectiveTo: EG_TAX_YEAR_2026.end,
   sources: [
     {
-      title: "PwC Worldwide Tax Summaries: Egypt, taxes on personal income (brackets, EGP 20,000 exemption)",
+      title:
+        "PwC Worldwide Tax Summaries: Egypt, taxes on personal income (brackets, EGP 20,000 exemption)",
       url: "https://taxsummaries.pwc.com/egypt/individual/taxes-on-personal-income",
     },
     {
-      title: "NPI Egypt: Personal income tax brackets and the falling-bracket rule (Law 7 of 2024, rounding to ten pounds)",
+      title:
+        "NPI Egypt: Personal income tax brackets and the falling-bracket rule (Law 7 of 2024, rounding to ten pounds)",
       url: "https://npiegypt.com/articles/tax-alerts/personal-income-tax-brackets-egypt",
     },
     {
-      title: "PwC Worldwide Tax Summaries: Egypt, other taxes (social insurance 11% / 18.75%, 2026 bounds, Martyrs' Fund)",
+      title:
+        "PwC Worldwide Tax Summaries: Egypt, other taxes (social insurance 11% / 18.75%, 2026 bounds, Martyrs' Fund)",
       url: "https://taxsummaries.pwc.com/Egypt/Individual/Other-taxes",
     },
     {

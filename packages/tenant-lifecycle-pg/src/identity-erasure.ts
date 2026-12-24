@@ -67,7 +67,8 @@ export function anonymisedUserEmail(userId: string): string {
 
 /** Throws on a schema that is not a plain identifier: it is interpolated into every statement here. */
 function schemaOf(schema: string): void {
-  if (!IDENT_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!IDENT_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
 }
 
 function toInt(value: unknown): number {
@@ -203,7 +204,9 @@ export async function eraseFormerMembersWithin(
 ): Promise<IdentityErasure> {
   const schema = opts.schema ?? "meta";
   schemaOf(schema);
-  const candidates = [...new Set(members.filter((m) => UUID_RE.test(m)).map((m) => m.toLowerCase()))].sort();
+  const candidates = [
+    ...new Set(members.filter((m) => UUID_RE.test(m)).map((m) => m.toLowerCase())),
+  ].sort();
   const empty: IdentityErasure = {
     examined: candidates.length,
     deleted: 0,
@@ -282,6 +285,8 @@ export async function eraseFormerMembersWithin(
 
 function sqlState(err: unknown): string | null {
   const code =
-    typeof err === "object" && err !== null && "code" in err ? (err as { code: unknown }).code : null;
+    typeof err === "object" && err !== null && "code" in err
+      ? (err as { code: unknown }).code
+      : null;
   return typeof code === "string" ? code : null;
 }

@@ -1,4 +1,9 @@
-import { IRREGULAR_ENGLISH_PLURALS, entityWords, manifestLabelKeys, type Manifest } from "@crossengin/kernel/manifest";
+import {
+  IRREGULAR_ENGLISH_PLURALS,
+  entityWords,
+  manifestLabelKeys,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 import { buildUiSchema, localizeUiSchema } from "@crossengin/operate-runtime";
 import { buildErpConstructionPack } from "@crossengin/pack-erp-construction";
 import { buildErpCorePack } from "@crossengin/pack-erp-core";
@@ -10,7 +15,12 @@ import { buildErpPharmaPack } from "@crossengin/pack-erp-pharma";
 import { buildErpRetailPack } from "@crossengin/pack-erp-retail";
 import { describe, expect, it } from "vitest";
 
-import { BUILTIN_PACK_NAMES, PACK_ALIASES, builtinPackAncestry, loadBuiltinPack } from "./manifest-source.js";
+import {
+  BUILTIN_PACK_NAMES,
+  PACK_ALIASES,
+  builtinPackAncestry,
+  loadBuiltinPack,
+} from "./manifest-source.js";
 
 // ADR-0551: the fence over every built-in pack's labels, measured on the manifest this server
 // actually serves — each pack resolved through its `meta.extends` lineage by `loadBuiltinPack` —
@@ -38,13 +48,17 @@ const ALIAS_OF_SLUG: Readonly<Record<string, string>> = Object.fromEntries(
 
 /** The `{name}` placeholders of a message, in order of first appearance — ICU's argument names. */
 function placeholders(text: string): readonly string[] {
-  return [...new Set([...text.matchAll(/\{\s*([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!))].sort();
+  return [
+    ...new Set([...text.matchAll(/\{\s*([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]!)),
+  ].sort();
 }
 
 /** The plural categories an ICU `plural` argument names, or `[]` for a message with none. */
 function pluralCategories(text: string): readonly string[] {
   if (!/,\s*plural\s*,/.test(text)) return [];
-  return [...text.matchAll(/(?:^|[\s,}])(=\d+|zero|one|two|few|many|other)\s*\{/g)].map((m) => m[1]!).sort();
+  return [...text.matchAll(/(?:^|[\s,}])(=\d+|zero|one|two|few|many|other)\s*\{/g)]
+    .map((m) => m[1]!)
+    .sort();
 }
 
 /**
@@ -66,19 +80,27 @@ function strayKeys(own: Manifest, bundle: Readonly<Record<string, string>>): rea
   const stray: string[] = [];
   for (const key of Object.keys(bundle)) {
     if (declared.has(key)) continue;
-    const scoped = /^entity\.([A-Z][A-Za-z0-9]*)\.(field|transition)\.([a-z0-9_]+)(?:\.value\.([A-Za-z0-9_]+))?$/.exec(key);
+    const scoped =
+      /^entity\.([A-Z][A-Za-z0-9]*)\.(field|transition)\.([a-z0-9_]+)(?:\.value\.([A-Za-z0-9_]+))?$/.exec(
+        key,
+      );
     const entity = scoped === null ? undefined : byEntity.get(scoped[1]!);
     if (scoped === null || entity === undefined) {
       stray.push(key);
       continue;
     }
     if (scoped[2] === "transition") {
-      if (scoped[4] !== undefined || !transitions.get(entity.name)?.has(scoped[3]!)) stray.push(key);
+      if (scoped[4] !== undefined || !transitions.get(entity.name)?.has(scoped[3]!))
+        stray.push(key);
       continue;
     }
     const field = entity.fields.find((f) => f.name === scoped[3]);
     if (field === undefined) stray.push(key);
-    else if (scoped[4] !== undefined && !(field.type.kind === "enum" && field.type.values.includes(scoped[4]))) stray.push(key);
+    else if (
+      scoped[4] !== undefined &&
+      !(field.type.kind === "enum" && field.type.values.includes(scoped[4]))
+    )
+      stray.push(key);
   }
   return stray;
 }
@@ -127,7 +149,9 @@ describe("every built-in pack's Arabic labels (ADR-0532, ADR-0551)", () => {
         for (const [key, text] of Object.entries(ar)) {
           expect(text, key).toMatch(ARABIC_LETTER);
           expect(placeholders(text), key).toEqual(placeholders(en[key] ?? ""));
-          expect(pluralCategories(text).length > 0, key).toBe(pluralCategories(en[key] ?? "").length > 0);
+          expect(pluralCategories(text).length > 0, key).toBe(
+            pluralCategories(en[key] ?? "").length > 0,
+          );
         }
       });
 
@@ -153,7 +177,8 @@ describe("every built-in pack's Arabic labels (ADR-0532, ADR-0551)", () => {
           check(`${e.name} module`, e.moduleLabel);
           for (const f of e.fields) {
             check(`${e.name}.${f.name}`, f.label);
-            for (const [v, l] of Object.entries(f.enumLabels ?? {})) check(`${e.name}.${f.name}=${v}`, l);
+            for (const [v, l] of Object.entries(f.enumLabels ?? {}))
+              check(`${e.name}.${f.name}=${v}`, l);
           }
           for (const t of e.transitions) check(`${e.name} → ${t.name}`, t.label);
         }

@@ -18,10 +18,18 @@ import {
   withdrawalLinkParams,
 } from "./recruiting";
 
-const PACK = fileURLToPath(new URL("../../../packages/pack-erp-core/src/recruiting.ts", import.meta.url));
-const ROUTES = fileURLToPath(new URL("../../operate-server/src/recruiting-routes.ts", import.meta.url));
-const CONSENT = fileURLToPath(new URL("../../operate-server/src/careers-consent.ts", import.meta.url));
-const RUNTIME = fileURLToPath(new URL("../../../packages/operate-runtime/src/recruiting.ts", import.meta.url));
+const PACK = fileURLToPath(
+  new URL("../../../packages/pack-erp-core/src/recruiting.ts", import.meta.url),
+);
+const ROUTES = fileURLToPath(
+  new URL("../../operate-server/src/recruiting-routes.ts", import.meta.url),
+);
+const CONSENT = fileURLToPath(
+  new URL("../../operate-server/src/careers-consent.ts", import.meta.url),
+);
+const RUNTIME = fileURLToPath(
+  new URL("../../../packages/operate-runtime/src/recruiting.ts", import.meta.url),
+);
 
 /** The pack's `job_application_lifecycle` transitions, read from its source as text. */
 function packTransitions(): Record<string, { from: string[]; to: string }> {
@@ -29,7 +37,9 @@ function packTransitions(): Record<string, { from: string[]; to: string }> {
   const start = source.indexOf("JOB_APPLICATION_LIFECYCLE_WORKFLOW");
   const body = source.slice(start, source.indexOf("CANDIDATE_LIFECYCLE_WORKFLOW", start));
   const out: Record<string, { from: string[]; to: string }> = {};
-  for (const m of body.matchAll(/name: "([a-z_]+)",\s*from: (\[[^\]]*\]|"[a-z_]+"),\s*to: "([a-z_]+)"/g)) {
+  for (const m of body.matchAll(
+    /name: "([a-z_]+)",\s*from: (\[[^\]]*\]|"[a-z_]+"),\s*to: "([a-z_]+)"/g,
+  )) {
     const from = [...(m[2] ?? "").matchAll(/"([a-z_]+)"/g)].map((x) => x[1] ?? "");
     out[m[1] ?? ""] = { from, to: m[3] ?? "" };
   }
@@ -73,7 +83,9 @@ describe("the recruiting client", () => {
       { check: "experience", outcome: "maybe" },
       "nonsense",
     ]);
-    expect(reasons).toEqual([{ check: "skills", outcome: "fail", key: null, missing: ["sql"], detail: "missing" }]);
+    expect(reasons).toEqual([
+      { check: "skills", outcome: "fail", key: null, missing: ["sql"], detail: "missing" },
+    ]);
     expect(readFitReasons(null)).toEqual([]);
   });
 
@@ -83,13 +95,21 @@ describe("the recruiting client", () => {
     expect(parseQuestionsJson('{"key":"a"}').ok).toBe(false);
     expect(parseQuestionsJson('[{"key":"Bad Key","question":"q","kind":"text"}]').ok).toBe(false);
     expect(parseQuestionsJson('[{"key":"a","question":"q","kind":"essay"}]').ok).toBe(false);
-    expect(parseQuestionsJson('[{"key":"a","question":"q","kind":"text"},{"key":"a","question":"r","kind":"text"}]').ok).toBe(false);
-    const good = parseQuestionsJson('[{"key":"licence","question":"Licensed?","kind":"yes_no","knockout":{"equals":true}}]');
+    expect(
+      parseQuestionsJson(
+        '[{"key":"a","question":"q","kind":"text"},{"key":"a","question":"r","kind":"text"}]',
+      ).ok,
+    ).toBe(false);
+    const good = parseQuestionsJson(
+      '[{"key":"licence","question":"Licensed?","kind":"yes_no","knockout":{"equals":true}}]',
+    );
     expect(good.ok).toBe(true);
   });
 
   it("builds the apply link only when the page is published", () => {
-    expect(careersPageUrl("https://app.example.com/", "/careers/acme")).toBe("https://app.example.com/careers/acme");
+    expect(careersPageUrl("https://app.example.com/", "/careers/acme")).toBe(
+      "https://app.example.com/careers/acme",
+    );
     expect(careersPageUrl("https://app.example.com", null)).toBeNull();
   });
 });
@@ -109,15 +129,30 @@ describe("taking back consent (ADR-0570)", () => {
     // The token grammar the server verifies, so the page and the server cannot disagree about it.
     expect(source).toContain("/^([1-9][0-9]{0,5})\\.([A-Za-z0-9_-]{43})$/");
     const token = `2.${"A".repeat(43)}`;
-    expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=${token}`))).toEqual({ candidateId: "rec_1", token });
+    expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=${token}`))).toEqual({
+      candidateId: "rec_1",
+      token,
+    });
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1`))).toBeNull();
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec 1&t=${token}`))).toBeNull();
     expect(withdrawalLinkParams(new URLSearchParams(`c=rec_1&t=2.short`))).toBeNull();
     // A new link carries both in the fragment (ADR-0573); one sent before carries them in the query.
-    expect(withdrawalLinkFromAddress("", `#c=rec_1&t=${token}`)).toEqual({ candidateId: "rec_1", token });
-    expect(withdrawalLinkFromAddress(`?c=rec_1&t=${token}`, "")).toEqual({ candidateId: "rec_1", token });
-    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, `#c=rec_1&t=${token}`)).toEqual({ candidateId: "rec_1", token });
-    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, "#c=rec_1")).toEqual({ candidateId: "rec_2", token });
+    expect(withdrawalLinkFromAddress("", `#c=rec_1&t=${token}`)).toEqual({
+      candidateId: "rec_1",
+      token,
+    });
+    expect(withdrawalLinkFromAddress(`?c=rec_1&t=${token}`, "")).toEqual({
+      candidateId: "rec_1",
+      token,
+    });
+    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, `#c=rec_1&t=${token}`)).toEqual({
+      candidateId: "rec_1",
+      token,
+    });
+    expect(withdrawalLinkFromAddress(`?c=rec_2&t=${token}`, "#c=rec_1")).toEqual({
+      candidateId: "rec_2",
+      token,
+    });
     expect(withdrawalLinkFromAddress("", "")).toBeNull();
   });
 });
@@ -125,7 +160,9 @@ describe("taking back consent (ADR-0570)", () => {
 describe("interviewPlaceBody (ADR-0573)", () => {
   it("sends the address in person, the link by video, and nothing by phone or when blank", () => {
     expect(interviewPlaceBody("in_person", " Tower 2 ")).toEqual({ location: "Tower 2" });
-    expect(interviewPlaceBody("video", "https://meet.example.com/a")).toEqual({ meeting_link: "https://meet.example.com/a" });
+    expect(interviewPlaceBody("video", "https://meet.example.com/a")).toEqual({
+      meeting_link: "https://meet.example.com/a",
+    });
     expect(interviewPlaceBody("phone_call", "x")).toEqual({});
     expect(interviewPlaceBody("video", "  ")).toEqual({});
   });

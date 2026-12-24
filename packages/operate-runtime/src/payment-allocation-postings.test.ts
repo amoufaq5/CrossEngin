@@ -15,7 +15,10 @@ const ACCOUNT = "00000000-0000-4000-8000-0000000000ac";
 const manifest = buildErpCorePack();
 
 type Body = Record<string, unknown>;
-type Call = (opId: string, opts?: { params?: Record<string, string>; body?: Body }) => Promise<HandlerOutput>;
+type Call = (
+  opId: string,
+  opts?: { params?: Record<string, string>; body?: Body },
+) => Promise<HandlerOutput>;
 
 function principal(): ResolvedPrincipal {
   return {
@@ -30,7 +33,10 @@ function principal(): ResolvedPrincipal {
   };
 }
 
-function caller(store: InMemoryEntityStore, opts: { unguarded?: boolean; allowUncoveredSettlement?: boolean }): Call {
+function caller(
+  store: InMemoryEntityStore,
+  opts: { unguarded?: boolean; allowUncoveredSettlement?: boolean },
+): Call {
   const server = compileOperateServer(manifest, {
     store,
     clock: { now: () => new Date("2026-06-15T12:00:00.000Z") },
@@ -38,7 +44,9 @@ function caller(store: InMemoryEntityStore, opts: { unguarded?: boolean; allowUn
     principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" }),
     // The deployment before this guard existed: no guard at all, the effects as they are.
     ...(opts.unguarded === true ? { writeGuards: [] } : {}),
-    ...(opts.allowUncoveredSettlement !== undefined ? { allowUncoveredSettlement: opts.allowUncoveredSettlement } : {}),
+    ...(opts.allowUncoveredSettlement !== undefined
+      ? { allowUncoveredSettlement: opts.allowUncoveredSettlement }
+      : {}),
   });
   return async (opId, o = {}) => {
     const spec = server.routeSpecs.find((s) => s.operationId === opId);
@@ -57,7 +65,13 @@ function caller(store: InMemoryEntityStore, opts: { unguarded?: boolean; allowUn
       clientIp: "203.0.113.1",
       edgeTrust: "untrusted",
     });
-    return handler({ request, route: routeFromSpec(spec), principal: principal(), params: o.params ?? {}, parsedBody: o.body ?? null });
+    return handler({
+      request,
+      route: routeFromSpec(spec),
+      principal: principal(),
+      params: o.params ?? {},
+      parsedBody: o.body ?? null,
+    });
   };
 }
 
@@ -66,7 +80,11 @@ interface Harness {
   readonly call: Call;
   /** The same store, served by a deployment with no write guards — how a bad row came to be stored. */
   readonly legacy: Call;
-  ok(opId: string, opts?: { params?: Record<string, string>; body?: Body }, via?: Call): Promise<EntityRecord>;
+  ok(
+    opId: string,
+    opts?: { params?: Record<string, string>; body?: Body },
+    via?: Call,
+  ): Promise<EntityRecord>;
 }
 
 function harness(opts: { allowUncoveredSettlement?: boolean } = {}): Harness {
@@ -76,7 +94,9 @@ function harness(opts: { allowUncoveredSettlement?: boolean } = {}): Harness {
   const ok: Harness["ok"] = async (opId, o, via = call) => {
     const out = await via(opId, o);
     if (out.kind !== "json" || out.status >= 300) {
-      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+      throw new Error(
+        `${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`,
+      );
     }
     return out.body as EntityRecord;
   };
@@ -102,7 +122,15 @@ async function balances(h: Harness): Promise<Record<string, bigint>> {
 
 async function sentInvoice(h: Harness, total: string): Promise<string> {
   const inv = await h.ok("invoice.create", {
-    body: { account_id: ACCOUNT, currency: "USD", subtotal: total, tax_total: "0.00", total, issue_date: "2026-06-05", due_date: "2026-07-15" },
+    body: {
+      account_id: ACCOUNT,
+      currency: "USD",
+      subtotal: total,
+      tax_total: "0.00",
+      total,
+      issue_date: "2026-06-05",
+      due_date: "2026-07-15",
+    },
   });
   await h.ok("invoice.send", { params: { id: String(inv["id"]) } });
   return String(inv["id"]);
@@ -110,7 +138,14 @@ async function sentInvoice(h: Harness, total: string): Promise<string> {
 
 async function approvedBill(h: Harness, total: string): Promise<string> {
   const bill = await h.ok("bill.create", {
-    body: { vendor_id: ACCOUNT, bill_date: "2026-06-15", due_date: "2026-07-15", subtotal: total, tax_total: "0.00", total },
+    body: {
+      vendor_id: ACCOUNT,
+      bill_date: "2026-06-15",
+      due_date: "2026-07-15",
+      subtotal: total,
+      tax_total: "0.00",
+      total,
+    },
   });
   await h.ok("bill.approve", { params: { id: String(bill["id"]) } });
   return String(bill["id"]);
@@ -143,17 +178,35 @@ async function stateOf(h: Harness, entity: string, id: string): Promise<unknown>
 
 describe("the four bad shapes are refused at create and nothing is stored", () => {
   const shapes: [string, (inv: string, bill: string) => Body, string][] = [
-    ["an outbound payment naming an invoice", (inv) => ({ direction: "outbound", invoice_id: inv, amount: "10.00" }), "payment_direction_mismatch"],
-    ["an inbound payment naming a bill", (_inv, bill) => ({ direction: "inbound", bill_id: bill, amount: "10.00" }), "payment_direction_mismatch"],
-    ["a payment naming both", (inv, bill) => ({ direction: "inbound", invoice_id: inv, bill_id: bill, amount: "10.00" }), "payment_names_several_documents"],
-    ["a negative amount", (inv) => ({ direction: "inbound", invoice_id: inv, amount: "-30.00" }), "payment_amount_negative"],
+    [
+      "an outbound payment naming an invoice",
+      (inv) => ({ direction: "outbound", invoice_id: inv, amount: "10.00" }),
+      "payment_direction_mismatch",
+    ],
+    [
+      "an inbound payment naming a bill",
+      (_inv, bill) => ({ direction: "inbound", bill_id: bill, amount: "10.00" }),
+      "payment_direction_mismatch",
+    ],
+    [
+      "a payment naming both",
+      (inv, bill) => ({ direction: "inbound", invoice_id: inv, bill_id: bill, amount: "10.00" }),
+      "payment_names_several_documents",
+    ],
+    [
+      "a negative amount",
+      (inv) => ({ direction: "inbound", invoice_id: inv, amount: "-30.00" }),
+      "payment_amount_negative",
+    ],
   ];
   for (const [label, body, code] of shapes) {
     it(`${label} → 422 ${code}`, async () => {
       const h = harness();
       const inv = await sentInvoice(h, "100.00");
       const bill = await approvedBill(h, "100.00");
-      expect(errorOf(await h.call("payment.create", { body: { currency: "USD", ...body(inv, bill) } }))).toEqual([422, code]);
+      expect(
+        errorOf(await h.call("payment.create", { body: { currency: "USD", ...body(inv, bill) } })),
+      ).toEqual([422, code]);
       expect(await h.store.list(TENANT, "Payment")).toEqual([]);
     });
   }
@@ -174,7 +227,11 @@ describe("the four bad shapes are refused at create and nothing is stored", () =
     const h = harness({ allowUncoveredSettlement: true });
     const inv = await sentInvoice(h, "100.00");
     expect(
-      errorOf(await h.call("payment.create", { body: { currency: "USD", direction: "outbound", invoice_id: inv, amount: "10.00" } })),
+      errorOf(
+        await h.call("payment.create", {
+          body: { currency: "USD", direction: "outbound", invoice_id: inv, amount: "10.00" },
+        }),
+      ),
     ).toEqual([422, "payment_direction_mismatch"]);
   });
 });
@@ -186,7 +243,11 @@ describe("a bad row stored before the guard existed", () => {
     const bill = await approvedBill(h, "100.00");
     // The pre-upgrade deployment completed it: AR received 100 through the AR side, and both
     // documents were left paid.
-    const pay = await completed(h, { direction: "inbound", invoice_id: inv, bill_id: bill, amount: "100.00" }, h.legacy);
+    const pay = await completed(
+      h,
+      { direction: "inbound", invoice_id: inv, bill_id: bill, amount: "100.00" },
+      h.legacy,
+    );
     await h.store.update(TENANT, "Bill", bill, { state: "paid" });
     expect(await stateOf(h, "Bill", bill)).toBe("paid");
     const before = await balances(h);
@@ -206,25 +267,40 @@ describe("a bad row stored before the guard existed", () => {
     const h = harness();
     const inv = await sentInvoice(h, "100.00");
     const bill = await approvedBill(h, "100.00");
-    const pay = await completed(h, { direction: "outbound", invoice_id: inv, bill_id: bill, amount: "100.00" }, h.legacy);
-    expect(errorOf(await h.call("payment.update", { params: { id: pay }, body: { amount: "60.00" } }))).toEqual([
-      422,
-      "payment_locked",
-    ]);
+    const pay = await completed(
+      h,
+      { direction: "outbound", invoice_id: inv, bill_id: bill, amount: "100.00" },
+      h.legacy,
+    );
+    expect(
+      errorOf(await h.call("payment.update", { params: { id: pay }, body: { amount: "60.00" } })),
+    ).toEqual([422, "payment_locked"]);
   });
 
   it("a bad pending row is refused at completion, and completes once corrected", async () => {
     const h = harness();
     const inv = await sentInvoice(h, "100.00");
     const bill = await approvedBill(h, "100.00");
-    const p = await h.ok("payment.create", {
-      body: { currency: "USD", direction: "inbound", invoice_id: inv, bill_id: bill, amount: "100.00" },
-    }, h.legacy);
+    const p = await h.ok(
+      "payment.create",
+      {
+        body: {
+          currency: "USD",
+          direction: "inbound",
+          invoice_id: inv,
+          bill_id: bill,
+          amount: "100.00",
+        },
+      },
+      h.legacy,
+    );
     const id = String(p["id"]);
     await h.ok("payment.submit", { params: { id } }, h.legacy);
     const refused = await h.call("payment.complete", { params: { id } });
     expect(errorOf(refused)).toEqual([422, "payment_names_several_documents"]);
-    expect(String((refused as { body: { detail?: string } }).body.detail)).toMatch(/before completing it$/);
+    expect(String((refused as { body: { detail?: string } }).body.detail)).toMatch(
+      /before completing it$/,
+    );
     expect(await stateOf(h, "Payment", id)).toBe("pending");
     expect(await h.store.list(TENANT, "JournalEntry")).toHaveLength(2);
 
@@ -259,7 +335,10 @@ describe("a stored negative row counts nothing", () => {
     const bill = await approvedBill(h, "200.00");
     await completed(h, { direction: "outbound", bill_id: bill, amount: "50.00" }, h.call);
     await storedCompleted(h, { direction: "outbound", bill_id: bill, amount: "-50.00" });
-    expect(errorOf(await h.call("bill.void", { params: { id: bill } }))).toEqual([409, "document_partly_settled"]);
+    expect(errorOf(await h.call("bill.void", { params: { id: bill } }))).toEqual([
+      409,
+      "document_partly_settled",
+    ]);
     expect((await balances(h))["accounts_payable"]).toBe(-150000n);
   });
 });
@@ -294,14 +373,25 @@ describe("the fold counts exactly what the settlement posting cleared", () => {
     const arCleared = movement("Settlement — accounts receivable", "credit");
     const apCleared = movement("Settlement — accounts payable", "debit");
 
-    const read = await readAppliedPayments(h.store, TENANT, [declaredSettlementSpec("Invoice"), declaredSettlementSpec("Bill")], {
-      ceiling: 1000,
-    });
-    const bucket = (i: number): bigint => [...read.applied[i]!.values()].reduce((s, v) => s + u(v.toFixed(2)), 0n);
+    const read = await readAppliedPayments(
+      h.store,
+      TENANT,
+      [declaredSettlementSpec("Invoice"), declaredSettlementSpec("Bill")],
+      {
+        ceiling: 1000,
+      },
+    );
+    const bucket = (i: number): bigint =>
+      [...read.applied[i]!.values()].reduce((s, v) => s + u(v.toFixed(2)), 0n);
     const payments = await h.store.list(TENANT, "Payment");
     const unapplied = (direction: string, refField: string): bigint =>
       payments
-        .filter((p) => p["state"] === "completed" && p["direction"] === direction && typeof p[refField] !== "string")
+        .filter(
+          (p) =>
+            p["state"] === "completed" &&
+            p["direction"] === direction &&
+            typeof p[refField] !== "string",
+        )
         .reduce((s, p) => s + (u(p["amount"]) > 0n ? u(p["amount"]) : 0n), 0n);
 
     expect(read.complete).toBe(true);

@@ -134,10 +134,9 @@ export async function introspectPartitionedEncryptedTables(
   conn: PgConnection,
   schema: string,
 ): Promise<readonly string[]> {
-  const result = await conn.query<PartitionedEncryptedTableRow>(
-    PARTITIONED_ENCRYPTED_TABLE_QUERY,
-    [schema],
-  );
+  const result = await conn.query<PartitionedEncryptedTableRow>(PARTITIONED_ENCRYPTED_TABLE_QUERY, [
+    schema,
+  ]);
   // The `LIKE` is a substring test; the directive parser is what decides, so a comment merely
   // mentioning the directive name does not refuse a rotation. Same two-step as its sibling.
   const seen = new Set<string>();
@@ -401,10 +400,7 @@ export function pgpSymEncryptLiteral(plaintext: string, keyRef: string): string 
   return pgpSymEncryptExpr(quoteLiteral(plaintext), keyRef);
 }
 
-export const ENCRYPTION_DRIFT_KINDS = [
-  "plaintext_at_rest",
-  "pgcrypto_missing",
-] as const;
+export const ENCRYPTION_DRIFT_KINDS = ["plaintext_at_rest", "pgcrypto_missing"] as const;
 export type EncryptionDriftKind = (typeof ENCRYPTION_DRIFT_KINDS)[number];
 
 export interface EncryptionDriftIssue {

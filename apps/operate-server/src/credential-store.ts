@@ -56,7 +56,11 @@ export interface SessionStanding {
  * attempt must not be evaluated.
  */
 export type AttemptReservation =
-  | { readonly reserved: true; readonly failedAttempts: number; readonly lockedUntil: string | null }
+  | {
+      readonly reserved: true;
+      readonly failedAttempts: number;
+      readonly lockedUntil: string | null;
+    }
   | { readonly reserved: false };
 
 export interface TenantRef {

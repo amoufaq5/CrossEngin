@@ -167,12 +167,7 @@ function parseRows(
   rows: readonly Record<string, unknown>[],
   onUnreadable: UnreadableRowReporter,
 ): readonly NotificationTemplate[] {
-  return readRows(
-    rows,
-    templateFromRow,
-    (row) => textIdentity(row, "ntpl_id"),
-    onUnreadable,
-  );
+  return readRows(rows, templateFromRow, (row) => textIdentity(row, "ntpl_id"), onUnreadable);
 }
 
 /**

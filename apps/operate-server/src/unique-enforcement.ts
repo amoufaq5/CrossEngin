@@ -355,9 +355,9 @@ export interface UniqueEnforcementReport {
  * packs, so today this function has exactly one live branch and is written for the other three
  * because the alternative is a silent miscount the first time one appears.
  */
-function declaredScope(unique: boolean | { readonly scope: readonly string[] } | undefined):
-  | readonly string[]
-  | null {
+function declaredScope(
+  unique: boolean | { readonly scope: readonly string[] } | undefined,
+): readonly string[] | null {
   if (unique === undefined || unique === false) return null;
   if (unique === true) return [];
   return unique.scope;
@@ -384,7 +384,9 @@ export function surveyUniqueEnforcement(
   observed: readonly ObservedUniqueRefusal[],
 ): UniqueEnforcementReport {
   const { blanketReason, encryptsAtRest } = STORE_ENFORCEMENT[storeKind];
-  const observedReason = new Map(observed.map((o) => [`${o.entity}.${o.field}`, o.reason] as const));
+  const observedReason = new Map(
+    observed.map((o) => [`${o.entity}.${o.field}`, o.reason] as const),
+  );
   const traits = manifest.traits ?? [];
   const withheld: WithheldUniqueField[] = [];
   let declaredCount = 0;

@@ -566,18 +566,18 @@ describe("template-store — upsert", () => {
   it("refuses to author a platform-wide template, before any SQL", async () => {
     const { conn, captured } = fakeTemplateDb();
     const store = new PostgresTemplateStore(conn);
-    await expect(
-      store.upsert(TENANT_A, templateOf({ tenantId: null })),
-    ).rejects.toThrow(/platform-wide/);
+    await expect(store.upsert(TENANT_A, templateOf({ tenantId: null }))).rejects.toThrow(
+      /platform-wide/,
+    );
     expect(captured).toHaveLength(0);
   });
 
   it("refuses to author another tenant's template, before any SQL", async () => {
     const { conn, captured } = fakeTemplateDb();
     const store = new PostgresTemplateStore(conn);
-    await expect(
-      store.upsert(TENANT_A, templateOf({ tenantId: TENANT_B })),
-    ).rejects.toThrow(/does not match caller tenant/);
+    await expect(store.upsert(TENANT_A, templateOf({ tenantId: TENANT_B }))).rejects.toThrow(
+      /does not match caller tenant/,
+    );
     expect(captured).toHaveLength(0);
   });
 
@@ -757,9 +757,9 @@ describe("template-store — identifier + parameter discipline", () => {
     const store = new PostgresTemplateStore(conn);
     const evil = "robert'); DROP TABLE tenants;--";
     await expect(store.find(evil, queryOf())).rejects.toThrow(/invalid tenantId/);
-    await expect(
-      store.upsert(evil, templateOf({ tenantId: evil })),
-    ).rejects.toThrow(/invalid tenantId/);
+    await expect(store.upsert(evil, templateOf({ tenantId: evil }))).rejects.toThrow(
+      /invalid tenantId/,
+    );
     await expect(store.listForTenant(evil, noUnreadable)).rejects.toThrow(/invalid tenantId/);
     expect(captured).toHaveLength(0);
   });

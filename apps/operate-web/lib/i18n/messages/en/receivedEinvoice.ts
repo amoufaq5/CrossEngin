@@ -4,7 +4,8 @@ export const receivedEinvoice = {
   "receivedEinvoice.title": "Receive a supplier's e-invoice",
   "receivedEinvoice.intro":
     "Upload the e-invoice file your supplier issued (Saudi ZATCA XML, UAE PINT AE XML or Egyptian ETA JSON). It is checked, then recorded as a draft bill under your name when you submit it. The original is kept with the bill.",
-  "receivedEinvoice.fileTooLarge": "This file is larger than {v0} MB, which is more than an e-invoice can be.",
+  "receivedEinvoice.fileTooLarge":
+    "This file is larger than {v0} MB, which is more than an e-invoice can be.",
   "receivedEinvoice.format": "Format",
   "receivedEinvoice.formatZatca": "Saudi e-invoice (ZATCA)",
   "receivedEinvoice.formatPintAe": "UAE e-invoice (PINT AE)",
@@ -31,10 +32,12 @@ export const receivedEinvoice = {
   "receivedEinvoice.outcomeNotApplicable": "not applicable",
   "receivedEinvoice.outcomeNotChecked": "not checked",
   "receivedEinvoice.adjusts": "This adjusts invoice {v0}.",
-  "receivedEinvoice.finerThanCurrency": "Amounts finer than the currency is paid in, which a bill does not round away from the signed original: {v0}. Record this bill by hand at the amounts paid.",
+  "receivedEinvoice.finerThanCurrency":
+    "Amounts finer than the currency is paid in, which a bill does not round away from the signed original: {v0}. Record this bill by hand at the amounts paid.",
   "receivedEinvoice.vendorMatched": "Vendor {v0} has this supplier's tax number.",
   "receivedEinvoice.vendorAmbiguous": "{v0} vendors match this supplier; pick one.",
-  "receivedEinvoice.vendorNew": "No vendor has this supplier's tax number ({v0}, {v1}). Add the vendor first, then pick it.",
+  "receivedEinvoice.vendorNew":
+    "No vendor has this supplier's tax number ({v0}, {v1}). Add the vendor first, then pick it.",
   "receivedEinvoice.vendorNotSearched": "Vendors were not searched: {reason}.",
   "receivedEinvoice.dueDate": "Due date (the document states none)",
   "receivedEinvoice.lines": "Lines ({v0})",
@@ -46,11 +49,13 @@ export const receivedEinvoice = {
   "receivedEinvoice.lineNone": "no match; pick one or leave it empty",
   "receivedEinvoice.lineNotSearched": "not searched",
   "receivedEinvoice.withheld": "Not filled, because you may not set them: {v0}",
-  "receivedEinvoice.fixedNote": "Amounts, dates, the currency and line descriptions come from the e-invoice and cannot be changed here.",
+  "receivedEinvoice.fixedNote":
+    "Amounts, dates, the currency and line descriptions come from the e-invoice and cannot be changed here.",
   "receivedEinvoice.submit": "Record as a draft bill",
   "receivedEinvoice.recorded": "Recorded as a draft bill.",
   "receivedEinvoice.openBill": "Open the bill",
   "receivedEinvoice.recordTitle": "Recorded from a supplier's e-invoice",
   "receivedEinvoice.downloadOriginal": "Download the original e-invoice",
-  "receivedEinvoice.retained": "The original is kept as a tax record and is not deleted with the bill.",
+  "receivedEinvoice.retained":
+    "The original is kept as a tax record and is not deleted with the bill.",
 } as const;

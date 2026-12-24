@@ -62,7 +62,12 @@ async function realChain(count: number, key = generateEd25519Keypair()) {
     const sealed = await buildChainEntry({
       sequenceNumber: seq,
       priorEntryHash: prior,
-      entry: { kind: "audit_event", recordedAt: AT, actorReference: "svc", payloadBytes: `p${seq.toString()}` },
+      entry: {
+        kind: "audit_event",
+        recordedAt: AT,
+        actorReference: "svc",
+        payloadBytes: `p${seq.toString()}`,
+      },
       signingKeyFingerprint: fingerprint,
       sign: async (bytes) => signEd25519(key.privateKeyBase64, key.publicKeyBase64, bytes),
     });
@@ -82,14 +87,18 @@ const AT = "2026-06-01T00:00:00.000Z";
 const TENANT = "11111111-1111-1111-1111-111111111111";
 
 /** Captures INSERTs into meta.certification_reports (platform-wide, no round-trip needed for these tests). */
-function fakeConn(captured: { sql: string; params: readonly unknown[] | undefined }[]): PgConnection {
+function fakeConn(
+  captured: { sql: string; params: readonly unknown[] | undefined }[],
+): PgConnection {
   const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]) => {
       captured.push({ sql, params });
       return { rows: [], rowCount: 0 } as PgQueryResult;
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => {}) as PgConnection["close"],
   };
   return conn;
@@ -404,8 +413,10 @@ describe("PostgresAccessReviewEvidenceReader", () => {
         }
         return { rows: [], rowCount: 0 } as PgQueryResult;
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-      withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+        fn(conn)) as PgConnection["transaction"],
+      withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+        fn()) as PgConnection["withAdvisoryLock"],
       close: (async () => {}) as PgConnection["close"],
     };
     return conn;
@@ -463,7 +474,9 @@ describe("PostgresAccessReviewEvidenceReader", () => {
     const reader = new PostgresAccessReviewEvidenceReader(recordingConn([], captured), TENANT);
     await reader.latestSealed("soc2_type2");
     const select = captured.find((c) => c.sql.includes("FROM meta.access_review_evidence"));
-    expect(select?.sql).toContain("status IN ('sealed', 'submitted_to_auditor', 'accepted_by_auditor')");
+    expect(select?.sql).toContain(
+      "status IN ('sealed', 'submitted_to_auditor', 'accepted_by_auditor')",
+    );
   });
 
   it("orders totally, so two packs sharing a period end cannot flip", async () => {
@@ -504,9 +517,7 @@ describe("PostgresAccessReviewEvidenceReader", () => {
       recordingConn([{ ...sealedRow, total_items_across_campaigns: null }], []),
       TENANT,
     );
-    await expect(reader.latestSealed("soc2_type2")).rejects.toThrow(
-      /total_items_across_campaigns/,
-    );
+    await expect(reader.latestSealed("soc2_type2")).rejects.toThrow(/total_items_across_campaigns/);
   });
 
   it("rejects a schema identifier that is not a bare identifier", () => {
@@ -622,7 +633,10 @@ describe("buildCertificationLifecycle", () => {
 
     const lc = buildCertificationLifecycle(
       conn,
-      parseCertificationConfig({ tenantId: TENANT, frameworks: ["soc2_type2", "hipaa_security_rule"] }),
+      parseCertificationConfig({
+        tenantId: TENANT,
+        frameworks: ["soc2_type2", "hipaa_security_rule"],
+      }),
       { sources: [satisfiedEncryptionSource(), drSource, arSource, forensicSource], ...fixtures() },
     );
     const reports = await lc.certifyOnce();

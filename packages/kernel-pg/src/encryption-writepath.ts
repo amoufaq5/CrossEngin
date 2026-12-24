@@ -218,12 +218,9 @@ export function formatKeyRotationPlan(plans: readonly KeyRotationPlan[]): string
     // is where the dropped columns are reported.
     return "No ciphertext (BYTEA) columns to re-encrypt.";
   }
-  const lines: string[] = [
-    `Key rotation plan: ${plans.length.toString()} column(s) to re-encrypt`,
-  ];
+  const lines: string[] = [`Key rotation plan: ${plans.length.toString()} column(s) to re-encrypt`];
   for (const plan of plans) {
-    const counted =
-      plan.rowsToRewrite === null ? "" : ` — ${plan.rowsToRewrite.toString()} row(s)`;
+    const counted = plan.rowsToRewrite === null ? "" : ` — ${plan.rowsToRewrite.toString()} row(s)`;
     lines.push(`-- ${plan.table}.${plan.column} (${plan.dataClass ?? "?"})${counted}`);
     lines.push(plan.statement.sql);
   }
@@ -559,10 +556,7 @@ export class KeyRotationMigrator {
         column: plan.column,
         scope,
       });
-      const result = await on.query<{ readonly rows_to_rewrite: unknown }>(
-        count.sql,
-        count.params,
-      );
+      const result = await on.query<{ readonly rows_to_rewrite: unknown }>(count.sql, count.params);
       plans.push({
         ...plan,
         rowsToRewrite: readCount(
@@ -813,9 +807,11 @@ export class KeyRotationMigrator {
         reason: "rls_would_confine_this_session",
         detail:
           `row-level security confines '${visibility.role}' on ${schema}.${table}` +
-          (visibility.rlsForced ? " (FORCE ROW LEVEL SECURITY, which confines the owner too)" : "") +
+          (visibility.rlsForced
+            ? " (FORCE ROW LEVEL SECURITY, which confines the owner too)"
+            : "") +
           "; a session with no tenant context, or another tenant's, counts 0 rows — which is " +
-          "byte-identical to \"this tenant holds no ciphertext\" — and a session confined to " +
+          'byte-identical to "this tenant holds no ciphertext" — and a session confined to ' +
           "exactly this tenant would rotate correctly but cannot be told apart from the first one " +
           "from here, so the refusal is up front rather than after the count",
       });

@@ -158,7 +158,15 @@ describe("canonicalPgDefault", () => {
   });
 
   it("agrees on the literal defaults the catalog actually uses", () => {
-    for (const declared of ["'active'", "'eu'", "'small'", "'simple'", "false", "0", "'[]'::jsonb"]) {
+    for (const declared of [
+      "'active'",
+      "'eu'",
+      "'small'",
+      "'simple'",
+      "false",
+      "0",
+      "'[]'::jsonb",
+    ]) {
       const live = declared.includes("::") ? declared : `${declared}::text`;
       expect(canonicalPgDefault(declared)).toBe(canonicalPgDefault(live));
     }
@@ -492,7 +500,11 @@ describe("makeObjectName", () => {
     // The real catalog case: naive truncation at 63 characters drops `_check` altogether, which would
     // report a correct constraint as undeclared.
     expect(
-      makeObjectName("access_review_templates", "default_remediation_days_from_completion", "check"),
+      makeObjectName(
+        "access_review_templates",
+        "default_remediation_days_from_completion",
+        "check",
+      ),
     ).toBe("access_review_templates_default_remediation_days_from_com_check");
     expect(
       makeObjectName("access_review_decisions", "attestation_signing_key_fingerprint", "check"),
@@ -542,7 +554,9 @@ describe("expectedCheckConstraintNames", () => {
   };
 
   it("is empty for a table with no checks at all", () => {
-    expect([...expectedCheckConstraintNames({ ...table, columns: [table.columns[0]!] })]).toEqual([]);
+    expect([...expectedCheckConstraintNames({ ...table, columns: [table.columns[0]!] })]).toEqual(
+      [],
+    );
   });
 
   it("derives the name Postgres gives a single-column check", () => {

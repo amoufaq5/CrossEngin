@@ -26,7 +26,9 @@ function facts(over: Partial<TestRunnerFacts> = {}): TestRunnerFacts {
   });
 }
 
-const LEGACY_EXEMPTION = { "apps/legacy": { reason: "r".repeat(30), consequence: "c".repeat(100) } };
+const LEGACY_EXEMPTION = {
+  "apps/legacy": { reason: "r".repeat(30), consequence: "c".repeat(100) },
+};
 
 describe("the declared shape", () => {
   it("names the filenames vitest reads", () => {
@@ -124,7 +126,10 @@ describe("auditTestRunnerConfig", () => {
   });
 
   it("reports a half-wired exempt member too", () => {
-    const v = auditTestRunnerConfig([facts({ dir: "apps/legacy", testScript: null })], LEGACY_EXEMPTION);
+    const v = auditTestRunnerConfig(
+      [facts({ dir: "apps/legacy", testScript: null })],
+      LEGACY_EXEMPTION,
+    );
     expect(v.map((x) => x.kind)).toEqual(["exempt_but_wired"]);
     expect(v[0]?.detail).toContain('no "test" script');
   });
@@ -143,9 +148,9 @@ describe("auditTestRunnerConfig", () => {
     // this would read `exempt_but_wired`; with neither config nor script it reads `no_runner`.
     expect(auditTestRunnerConfig([facts({ dir: "apps/operate-web" })])).toEqual([]);
     expect(
-      auditTestRunnerConfig([facts({ dir: "apps/operate-web", testRunnerConfig: null, testScript: null })]).map(
-        (x) => x.kind,
-      ),
+      auditTestRunnerConfig([
+        facts({ dir: "apps/operate-web", testRunnerConfig: null, testScript: null }),
+      ]).map((x) => x.kind),
     ).toEqual(["no_runner", "tests_without_runner"]);
   });
 

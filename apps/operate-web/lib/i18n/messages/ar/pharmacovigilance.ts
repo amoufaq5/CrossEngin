@@ -6,11 +6,16 @@ export const pharmacovigilance: TranslationOf<typeof en> = {
   "pharmacovigilance.subtitle": "الأحداث الضائرة وشكاوى الجودة ومهل الإبلاغ عنها",
   "pharmacovigilance.tabCases": "الحالات المفتوحة",
   "pharmacovigilance.tabSubmissions": "الإرسالات المستحقة",
-  "pharmacovigilance.packNotHeld": "لا تملك مساحة العمل هذه سجلات اليقظة الدوائية في حزمة توزيع الأدوية.",
-  "pharmacovigilance.noAccess": "ليست لديك صلاحية الوصول إلى حالات السلامة. اطلب من المسؤول دور مسؤول اليقظة الدوائية أو الشخص المؤهل.",
-  "pharmacovigilance.partial": "توقفت هذه الصفحة عن القراءة بعد أول {count} سجل من كل نوع؛ والقوائم أدناه تشملها وحدها.",
-  "pharmacovigilance.summary": "متأخرة: {overdue}. مستحقة خلال يومين: {dueSoon}. بلا إرسال مخطط: {unplanned}.",
-  "pharmacovigilance.intro": "اليوم صفر هو أول يوم وصلت فيه المعلومة إلى أي شخص في شركتك، ومنهم مندوبو المبيعات. وتُحسب المهل بالأيام التقويمية منه.",
+  "pharmacovigilance.packNotHeld":
+    "لا تملك مساحة العمل هذه سجلات اليقظة الدوائية في حزمة توزيع الأدوية.",
+  "pharmacovigilance.noAccess":
+    "ليست لديك صلاحية الوصول إلى حالات السلامة. اطلب من المسؤول دور مسؤول اليقظة الدوائية أو الشخص المؤهل.",
+  "pharmacovigilance.partial":
+    "توقفت هذه الصفحة عن القراءة بعد أول {count} سجل من كل نوع؛ والقوائم أدناه تشملها وحدها.",
+  "pharmacovigilance.summary":
+    "متأخرة: {overdue}. مستحقة خلال يومين: {dueSoon}. بلا إرسال مخطط: {unplanned}.",
+  "pharmacovigilance.intro":
+    "اليوم صفر هو أول يوم وصلت فيه المعلومة إلى أي شخص في شركتك، ومنهم مندوبو المبيعات. وتُحسب المهل بالأيام التقويمية منه.",
   "pharmacovigilance.allCases": "كل الحالات",
   "pharmacovigilance.noOpenCase": "لا توجد حالة سلامة مفتوحة.",
   "pharmacovigilance.case": "الحالة",
@@ -39,7 +44,8 @@ export const pharmacovigilance: TranslationOf<typeof en> = {
   "pharmacovigilance.basis": "أساس المهلة",
   "pharmacovigilance.export": "ملف XML وفق E2B(R3)",
   "pharmacovigilance.markSubmitted": "تحديد أنه أُرسل",
-  "pharmacovigilance.submitHint": "حدّد يوم الإرسال في سجل الإرسال (وسبب التأخير إن تأخر) قبل تحديد أنه أُرسل.",
+  "pharmacovigilance.submitHint":
+    "حدّد يوم الإرسال في سجل الإرسال (وسبب التأخير إن تأخر) قبل تحديد أنه أُرسل.",
   "pharmacovigilance.mah": "حامل ترخيص التسويق",
   "pharmacovigilance.highlighted": "تُعرض الحالة المذكورة في الإشعار.",
 };

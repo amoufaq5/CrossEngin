@@ -83,7 +83,8 @@ export const ERP_HEALTHCARE_ARABIC_LABELS: Readonly<Record<string, string>> = {
 
   // ---- role descriptions (a role's name is its own `label.ar`) --------------------------------
   "role.clinical_admin.description": "صلاحيات كاملة على المرضى والزيارات والملاحظات السريرية.",
-  "role.clinician.description": "يطّلع على بيانات المرضى، ويُجري الزيارات، ويسجّل الملاحظات السريرية (معلومات صحية محمية).",
+  "role.clinician.description":
+    "يطّلع على بيانات المرضى، ويُجري الزيارات، ويسجّل الملاحظات السريرية (معلومات صحية محمية).",
   "role.front_desk.description": "يحجز مواعيد الزيارات ويدير البيانات الديموغرافية للمرضى.",
   "role.hipaa_auditor.description": "اطلاع فقط على السجلات السريرية لأغراض مراجعة الامتثال.",
 };
@@ -100,7 +101,10 @@ function englishFor(key: string): string {
   const module = MODULE_ENGLISH[key];
   if (module !== undefined) return module;
   const role = /^role\.([a-z0-9_]+)\.description$/.exec(key)?.[1];
-  const description = role === undefined ? undefined : Object.values(ERP_HEALTHCARE_ROLES).find((r) => r.name === role)?.description;
+  const description =
+    role === undefined
+      ? undefined
+      : Object.values(ERP_HEALTHCARE_ROLES).find((r) => r.name === role)?.description;
   if (description !== undefined) return description;
   throw new Error(`erp-healthcare i18n: no English for '${key}'`);
 }

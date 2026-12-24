@@ -40,7 +40,10 @@ const INTROSPECT_COLUMNS_SQL = `SELECT c.relname AS table_name,
  * exist yet simply yields no rows — the caller treats that as "everything is new",
  * which is exactly right on a first activation.
  */
-export async function introspectTenantSchema(conn: PgConnection, schema: string): Promise<LiveSchema> {
+export async function introspectTenantSchema(
+  conn: PgConnection,
+  schema: string,
+): Promise<LiveSchema> {
   const res = await conn.query<{
     table_name: unknown;
     column_name: unknown;
@@ -181,7 +184,10 @@ export interface TenantSchemaChange {
   readonly sql: string | null;
 }
 
-function entityChangesFor(plan: EntityTablePlan, live: ReadonlyMap<string, LiveColumn>): TenantSchemaChange[] {
+function entityChangesFor(
+  plan: EntityTablePlan,
+  live: ReadonlyMap<string, LiveColumn>,
+): TenantSchemaChange[] {
   const qualified = qualifyTable(plan.schema, plan.table);
   const out: TenantSchemaChange[] = [];
   const planned = new Set<string>();
@@ -212,7 +218,11 @@ function entityChangesFor(plan: EntityTablePlan, live: ReadonlyMap<string, LiveC
 
     // A money column widened to a finer scale (ADR-0528) holds every existing value exactly, so it is
     // applied rather than reported: not blocking, and `applyTenantManifestSchema` runs its SQL.
-    if (want !== null && want !== existing.formattedType && isLosslessNumericWidening(existing.formattedType, wantRaw)) {
+    if (
+      want !== null &&
+      want !== existing.formattedType &&
+      isLosslessNumericWidening(existing.formattedType, wantRaw)
+    ) {
       out.push({
         kind: "numeric_widening",
         table: plan.table,
@@ -312,7 +322,8 @@ export function diffTenantSchema(
       kind: "undeclared_table",
       table,
       column: null,
-      detail: "the table exists but the manifest declares no entity or relation for it; it is left in place",
+      detail:
+        "the table exists but the manifest declares no entity or relation for it; it is left in place",
       blocking: false,
       sql: null,
     });
@@ -321,7 +332,9 @@ export function diffTenantSchema(
 }
 
 /** The blocking subset — what makes an application refuse rather than proceed. */
-export function blockingChanges(changes: readonly TenantSchemaChange[]): readonly TenantSchemaChange[] {
+export function blockingChanges(
+  changes: readonly TenantSchemaChange[],
+): readonly TenantSchemaChange[] {
   return changes.filter((c) => c.blocking);
 }
 

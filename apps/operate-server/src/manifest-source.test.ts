@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  BUILTIN_PACK_NAMES,
-  loadBuiltinPack,
-  loadManifestFromJson,
-} from "./manifest-source.js";
+import { BUILTIN_PACK_NAMES, loadBuiltinPack, loadManifestFromJson } from "./manifest-source.js";
 
 describe("loadBuiltinPack", () => {
   it("resolves the retail pack's meta.extends lineage (core merged in)", async () => {

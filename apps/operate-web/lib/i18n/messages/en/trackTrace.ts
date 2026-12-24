@@ -1,10 +1,14 @@
 export const trackTrace = {
   "trackTrace.title": "Track and trace",
   "trackTrace.subtitle": "What this workspace owes the drug track-and-trace authorities",
-  "trackTrace.noAccess": "You don't have access to track-and-trace reporting. Ask an administrator for a role that has it.",
-  "trackTrace.notServed": "Track-and-trace reporting is not switched on for this deployment. Tell a platform operator.",
-  "trackTrace.intro": "Each serialised receipt, shipment, return and destruction is queued for the authority of the warehouse's market and sent with retries. A rejected report, or one that ran out of retries, needs a person.",
-  "trackTrace.unverified": "The connections to these authorities follow their published material where there is any, and none has been tested against the authority itself. Check the authority's own portal before relying on a report shown as accepted here.",
+  "trackTrace.noAccess":
+    "You don't have access to track-and-trace reporting. Ask an administrator for a role that has it.",
+  "trackTrace.notServed":
+    "Track-and-trace reporting is not switched on for this deployment. Tell a platform operator.",
+  "trackTrace.intro":
+    "Each serialised receipt, shipment, return and destruction is queued for the authority of the warehouse's market and sent with retries. A rejected report, or one that ran out of retries, needs a person.",
+  "trackTrace.unverified":
+    "The connections to these authorities follow their published material where there is any, and none has been tested against the authority itself. Check the authority's own portal before relying on a report shown as accepted here.",
   "trackTrace.authority_rsd": "Saudi Arabia — SFDA RSD",
   "trackTrace.authority_tatmeen": "UAE — Tatmeen",
   "trackTrace.authority_eda": "Egypt — EDA",
@@ -26,9 +30,12 @@ export const trackTrace = {
   "trackTrace.kind_disaggregate": "Unpacked from a case or pallet",
   "trackTrace.pendingSentence": "Waiting to be sent, or being sent again after a failure.",
   "trackTrace.acceptedSentence": "The authority accepted this report.",
-  "trackTrace.rejectedSentence": "The authority refused this report. Read its message, correct the cause, then send it again.",
-  "trackTrace.unencodableSentence": "This report could not be written in the authority's format. Correct the missing GLN or company-prefix length and report these packs by hand.",
-  "trackTrace.deadSentence": "The authority did not answer after every retry. Once it is reachable again, send it again.",
+  "trackTrace.rejectedSentence":
+    "The authority refused this report. Read its message, correct the cause, then send it again.",
+  "trackTrace.unencodableSentence":
+    "This report could not be written in the authority's format. Correct the missing GLN or company-prefix length and report these packs by hand.",
+  "trackTrace.deadSentence":
+    "The authority did not answer after every retry. Once it is reachable again, send it again.",
   "trackTrace.filterAll": "All",
   "trackTrace.needsAttention": "Needs attention",
   "trackTrace.none": "No reports to show.",
@@ -44,13 +51,17 @@ export const trackTrace = {
   "trackTrace.nextAttempt": "Next attempt {when}",
   "trackTrace.sendAgain": "Send again",
   "trackTrace.queued": "Queued to be sent again.",
-  "trackTrace.counts": "Pending {pending} · accepted {accepted} · rejected {rejected} · gave up {dead}",
+  "trackTrace.counts":
+    "Pending {pending} · accepted {accepted} · rejected {rejected} · gave up {dead}",
   "trackTrace.back": "Pharma distribution",
   "trackTrace.unitsTitle": "Cases and pallets",
-  "trackTrace.unitsIntro": "A case or pallet is labelled with an SSCC. Pack a pack into a case by setting its unit, stack cases on a pallet, close each case and then the pallet, and load the closed top unit onto an open shipment: every pack in it is picked at once. A supplier's case or pallet is recorded on its goods receipt with the packs in it, and posting the receipt closes it, so it can be loaded as it came or reopened and unpacked. A shipped unit is a record and does not change.",
-  "trackTrace.unitsAggregation": "Closing a case or pallet reports its packing to the EDA and Tatmeen, and reopening it reports the unpacking; a receipt's report says which pack arrived in which supplier case and pallet. The RSD is told none of this: its services take packs only, so its reports list the packs.",
+  "trackTrace.unitsIntro":
+    "A case or pallet is labelled with an SSCC. Pack a pack into a case by setting its unit, stack cases on a pallet, close each case and then the pallet, and load the closed top unit onto an open shipment: every pack in it is picked at once. A supplier's case or pallet is recorded on its goods receipt with the packs in it, and posting the receipt closes it, so it can be loaded as it came or reopened and unpacked. A shipped unit is a record and does not change.",
+  "trackTrace.unitsAggregation":
+    "Closing a case or pallet reports its packing to the EDA and Tatmeen, and reopening it reports the unpacking; a receipt's report says which pack arrived in which supplier case and pallet. The RSD is told none of this: its services take packs only, so its reports list the packs.",
   "trackTrace.unitsNone": "No cases or pallets labelled yet.",
-  "trackTrace.unitsIncomplete": "Showing the first {count} units; open the full list to see the rest.",
+  "trackTrace.unitsIncomplete":
+    "Showing the first {count} units; open the full list to see the rest.",
   "trackTrace.unitsAll": "All cases and pallets",
   "trackTrace.unitSscc": "SSCC",
   "trackTrace.unitLevel": "Level",

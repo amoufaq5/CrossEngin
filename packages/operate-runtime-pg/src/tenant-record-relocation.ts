@@ -37,7 +37,10 @@ export interface RelocationReport {
 }
 
 /** Why a relocation refused before writing anything. */
-export const RELOCATION_REFUSALS = ["shape_differs_and_holds_rows", "table_absent_and_holds_rows"] as const;
+export const RELOCATION_REFUSALS = [
+  "shape_differs_and_holds_rows",
+  "table_absent_and_holds_rows",
+] as const;
 export type RelocationRefusalReason = (typeof RELOCATION_REFUSALS)[number];
 
 export class RelocationRefused extends Error {
@@ -84,10 +87,13 @@ async function tableShapes(
   tx: PgConnection,
   schemas: readonly string[],
 ): Promise<ReadonlyMap<string, readonly ColumnShape[]>> {
-  const result = await tx.query<{ schema: unknown; table: unknown; column: unknown; type: unknown; not_null: unknown }>(
-    COLUMN_SHAPE_SQL,
-    [schemas],
-  );
+  const result = await tx.query<{
+    schema: unknown;
+    table: unknown;
+    column: unknown;
+    type: unknown;
+    not_null: unknown;
+  }>(COLUMN_SHAPE_SQL, [schemas]);
   const out = new Map<string, ColumnShape[]>();
   for (const row of result.rows) {
     const key = `${String(row.schema)}.${String(row.table)}`;
@@ -111,7 +117,12 @@ function qualified(schema: string, table: string): string {
   return `${quoteIdent(schema)}.${quoteIdent(table)}`;
 }
 
-async function countRows(tx: PgConnection, schema: string, table: string, tenantId: string): Promise<number> {
+async function countRows(
+  tx: PgConnection,
+  schema: string,
+  table: string,
+  tenantId: string,
+): Promise<number> {
   const result = await tx.query<{ n: unknown }>(
     `SELECT count(*) AS n FROM ${qualified(schema, table)} WHERE tenant_id = $1`,
     [tenantId],
@@ -191,7 +202,8 @@ export async function relocateTenantRecords(
     }
     movable.push(table);
   }
-  if (shapeDiffers.length > 0) throw new RelocationRefused("shape_differs_and_holds_rows", shapeDiffers);
+  if (shapeDiffers.length > 0)
+    throw new RelocationRefused("shape_differs_and_holds_rows", shapeDiffers);
   if (absent.length > 0) throw new RelocationRefused("table_absent_and_holds_rows", absent);
 
   // References the target's order gave up, by table: inserted NULL, then filled from the source.
@@ -208,7 +220,10 @@ export async function relocateTenantRecords(
   }
 
   const movableSet = new Set(movable);
-  const insertOrder = [...toPlan.targets].reverse().map((t) => t.table).filter((t) => movableSet.has(t));
+  const insertOrder = [...toPlan.targets]
+    .reverse()
+    .map((t) => t.table)
+    .filter((t) => movableSet.has(t));
   const moved: RelocatedTable[] = [];
   for (const table of insertOrder) {
     const expected = held.get(table) ?? 0;
@@ -262,6 +277,9 @@ export async function tenantHoldsColumnRecords(
   const probes = present.map(
     (t) => `(SELECT 1 FROM ${qualified(side.schema, t.table)} WHERE tenant_id = $1 LIMIT 1)`,
   );
-  const result = await tx.query(`SELECT 1 AS held FROM (${probes.join(" UNION ALL ")}) AS p LIMIT 1`, [tenantId]);
+  const result = await tx.query(
+    `SELECT 1 AS held FROM (${probes.join(" UNION ALL ")}) AS p LIMIT 1`,
+    [tenantId],
+  );
   return result.rows.length > 0;
 }

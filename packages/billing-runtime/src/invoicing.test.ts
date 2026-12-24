@@ -49,10 +49,14 @@ describe("hasBillableUsage", () => {
   });
 
   it("is true when a meter has overage on a zero-base plan", () => {
-    expect(hasBillableUsage({ ...basePlan, basePriceCents: 0 }, [{ meter: "ai_call", usedUnits: 700 }])).toBe(true);
+    expect(
+      hasBillableUsage({ ...basePlan, basePriceCents: 0 }, [{ meter: "ai_call", usedUnits: 700 }]),
+    ).toBe(true);
   });
 
   it("is false for a zero-base plan with in-quota usage", () => {
-    expect(hasBillableUsage({ ...basePlan, basePriceCents: 0 }, [{ meter: "ai_call", usedUnits: 100 }])).toBe(false);
+    expect(
+      hasBillableUsage({ ...basePlan, basePriceCents: 0 }, [{ meter: "ai_call", usedUnits: 100 }]),
+    ).toBe(false);
   });
 });

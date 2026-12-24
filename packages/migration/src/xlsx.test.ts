@@ -29,7 +29,8 @@ function refused(result: XlsxParseResult): Extract<XlsxParseResult, { ok: false 
   return result;
 }
 
-const DATE_STYLES = '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="22"/></cellXfs>';
+const DATE_STYLES =
+  '<numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="22"/></cellXfs>';
 
 describe("parseXlsx on files real spreadsheet programs wrote", () => {
   it("reads LibreOffice's two-sheet workbook, listing both sheets and defaulting to the first", () => {
@@ -43,10 +44,37 @@ describe("parseXlsx on files real spreadsheet programs wrote", () => {
   it("reads the chosen sheet: shared strings, numbers, dates and formulas as their calculated values", () => {
     const r = ok(parseXlsx(fixture("libreoffice-two-sheets.xlsx"), { sheet: "Accounts" }));
     expect(r.dateSystem).toBe(1900);
-    expect(r.headers).toEqual(["Name", "Billing email", "Postal code", "Customer since", "Credit limit", "Legal name"]);
+    expect(r.headers).toEqual([
+      "Name",
+      "Billing email",
+      "Postal code",
+      "Customer since",
+      "Credit limit",
+      "Legal name",
+    ]);
     expect(r.rows).toEqual([
-      { rowNumber: 2, cells: ["Acme Trading", "billing@acme.example", "11564", "2024-03-15", "2500.5", "Acme Trading LLC"] },
-      { rowNumber: 3, cells: ["Beta Supplies", "ap@beta.example", "11600", "1999-12-31", "0.3", "Beta Supplies FZE"] },
+      {
+        rowNumber: 2,
+        cells: [
+          "Acme Trading",
+          "billing@acme.example",
+          "11564",
+          "2024-03-15",
+          "2500.5",
+          "Acme Trading LLC",
+        ],
+      },
+      {
+        rowNumber: 3,
+        cells: [
+          "Beta Supplies",
+          "ap@beta.example",
+          "11600",
+          "1999-12-31",
+          "0.3",
+          "Beta Supplies FZE",
+        ],
+      },
     ]);
   });
 
@@ -55,7 +83,10 @@ describe("parseXlsx on files real spreadsheet programs wrote", () => {
     expect(r.dateSystem).toBe(1904);
     expect(r.headers).toEqual(["name", "active", "joined", "stamp", "opens", "hours", "total"]);
     expect(r.rows).toEqual([
-      { rowNumber: 2, cells: ["Gamma", "true", "2026-01-02", "2026-01-02T13:45:30", "09:30:00", "1.5", "42"] },
+      {
+        rowNumber: 2,
+        cells: ["Gamma", "true", "2026-01-02", "2026-01-02T13:45:30", "09:30:00", "1.5", "42"],
+      },
       { rowNumber: 4, cells: ["Delta", "false", "", "", "", "", ""] },
     ]);
     expect(r.blankRowsSkipped).toBe(1);
@@ -89,7 +120,10 @@ describe("parseXlsx on hand-built workbooks", () => {
         minimalWorkbook(
           '<row r="1"><c t="inlineStr"><is><t>name</t></is></c><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>' +
             '<row r="2"><c r="A2" t="inlineStr"><is><r><t>Ac</t></r><r><t>me</t></r></is></c></row>',
-          { sharedStrings: '<si><t xml:space="preserve"> code </t></si><si><r><t>ci</t></r><r><t>ty</t></r><rPh><t>x</t></rPh></si>' },
+          {
+            sharedStrings:
+              '<si><t xml:space="preserve"> code </t></si><si><r><t>ci</t></r><r><t>ty</t></r><rPh><t>x</t></rPh></si>',
+          },
         ),
       ),
     );
@@ -102,22 +136,40 @@ describe("parseXlsx on hand-built workbooks", () => {
     const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
     const book = (activeTab: number, secondState: string) =>
       writeTestZip([
-        { name: "xl/workbook.xml", data: `<workbook ${ns} xmlns:r="${rel}"><bookViews><workbookView activeTab="${activeTab.toString()}"/></bookViews><sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" state="${secondState}" r:id="rId2"/></sheets></workbook>` },
-        { name: "xl/_rels/workbook.xml.rels", data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/worksheet" Target="/xl/worksheets/sheet2.xml"/></Relationships>` },
-        { name: "xl/worksheets/sheet1.xml", data: `<worksheet ${ns}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>first</t></is></c></row></sheetData></worksheet>` },
-        { name: "xl/worksheets/sheet2.xml", data: `<worksheet ${ns}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>second</t></is></c></row></sheetData></worksheet>` },
+        {
+          name: "xl/workbook.xml",
+          data: `<workbook ${ns} xmlns:r="${rel}"><bookViews><workbookView activeTab="${activeTab.toString()}"/></bookViews><sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" state="${secondState}" r:id="rId2"/></sheets></workbook>`,
+        },
+        {
+          name: "xl/_rels/workbook.xml.rels",
+          data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${rel}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${rel}/worksheet" Target="/xl/worksheets/sheet2.xml"/></Relationships>`,
+        },
+        {
+          name: "xl/worksheets/sheet1.xml",
+          data: `<worksheet ${ns}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>first</t></is></c></row></sheetData></worksheet>`,
+        },
+        {
+          name: "xl/worksheets/sheet2.xml",
+          data: `<worksheet ${ns}><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>second</t></is></c></row></sheetData></worksheet>`,
+        },
       ]);
     expect(ok(parseXlsx(book(1, "visible"))).headers).toEqual(["second"]);
     expect(ok(parseXlsx(book(1, "hidden"))).headers).toEqual(["first"]);
     expect(ok(parseXlsx(book(0, "visible"))).headers).toEqual(["first"]);
-    expect(ok(parseXlsx(book(0, "hidden"), { sheet: "Second" })).sheets.find((x) => x.name === "Second")?.hidden).toBe(true);
+    expect(
+      ok(parseXlsx(book(0, "hidden"), { sheet: "Second" })).sheets.find((x) => x.name === "Second")
+        ?.hidden,
+    ).toBe(true);
   });
 
   it("converts date serials in the 1900 system, refusing its fictitious 29 February", () => {
     const sheet = (v: string) =>
-      minimalWorkbook(`<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="1"><v>${v}</v></c></row>`, {
-        styles: DATE_STYLES,
-      });
+      minimalWorkbook(
+        `<row r="1"><c r="A1" t="inlineStr"><is><t>d</t></is></c></row><row r="2"><c r="A2" s="1"><v>${v}</v></c></row>`,
+        {
+          styles: DATE_STYLES,
+        },
+      );
     expect(ok(parseXlsx(sheet("1"))).rows[0]?.cells).toEqual(["1900-01-01"]);
     expect(ok(parseXlsx(sheet("59"))).rows[0]?.cells).toEqual(["1900-02-28"]);
     expect(ok(parseXlsx(sheet("61"))).rows[0]?.cells).toEqual(["1900-03-01"]);
@@ -162,7 +214,11 @@ describe("parseXlsx on hand-built workbooks", () => {
 
   it("refuses a value in a column with no header, naming the cell", () => {
     const r = refused(
-      parseXlsx(minimalWorkbook('<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row><row r="2"><c r="C2"><v>1</v></c></row>')),
+      parseXlsx(
+        minimalWorkbook(
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c></row><row r="2"><c r="C2"><v>1</v></c></row>',
+        ),
+      ),
     );
     expect(r.refusal).toBe("value_without_header");
     expect(r.cell).toBe("C2");
@@ -170,48 +226,78 @@ describe("parseXlsx on hand-built workbooks", () => {
 
   it("refuses a blank or duplicated header, naming the columns", () => {
     const blank = refused(
-      parseXlsx(minimalWorkbook('<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="C1" t="inlineStr"><is><t>c</t></is></c></row>')),
+      parseXlsx(
+        minimalWorkbook(
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>a</t></is></c><c r="C1" t="inlineStr"><is><t>c</t></is></c></row>',
+        ),
+      ),
     );
     expect(blank.refusal).toBe("header_blank");
     expect(blank.detail).toContain("column B");
     const dup = refused(
-      parseXlsx(minimalWorkbook('<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>name</t></is></c></row>')),
+      parseXlsx(
+        minimalWorkbook(
+          '<row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>name</t></is></c></row>',
+        ),
+      ),
     );
     expect(dup.refusal).toBe("header_duplicate");
     expect(dup.detail).toContain("column A and column B");
   });
 
   it("refuses an out-of-order or malformed cell reference, and an unknown shared string", () => {
-    expect(refused(parseXlsx(minimalWorkbook('<row r="1"><c r="B1"><v>1</v></c><c r="A1"><v>2</v></c></row>'))).refusal).toBe(
-      "cell_reference_invalid",
-    );
-    expect(refused(parseXlsx(minimalWorkbook('<row r="1"><c r="A2"><v>1</v></c></row>'))).refusal).toBe("cell_reference_invalid");
-    expect(refused(parseXlsx(minimalWorkbook('<row r="1"><c r="A1" t="s"><v>5</v></c></row>'))).refusal).toBe("shared_string_unknown");
+    expect(
+      refused(
+        parseXlsx(minimalWorkbook('<row r="1"><c r="B1"><v>1</v></c><c r="A1"><v>2</v></c></row>')),
+      ).refusal,
+    ).toBe("cell_reference_invalid");
+    expect(
+      refused(parseXlsx(minimalWorkbook('<row r="1"><c r="A2"><v>1</v></c></row>'))).refusal,
+    ).toBe("cell_reference_invalid");
+    expect(
+      refused(parseXlsx(minimalWorkbook('<row r="1"><c r="A1" t="s"><v>5</v></c></row>'))).refusal,
+    ).toBe("shared_string_unknown");
   });
 
   it("refuses a part carrying a DTD or an undeclared entity, rather than expanding it", () => {
     const dtd = writeTestZip([
-      { name: "xl/workbook.xml", data: '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><workbook/>' },
+      {
+        name: "xl/workbook.xml",
+        data: '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><workbook/>',
+      },
     ]);
     expect(refused(parseXlsx(dtd)).refusal).toBe("part_unreadable");
-    const entity = minimalWorkbook('<row r="1"><c r="A1" t="inlineStr"><is><t>&lol;</t></is></c></row>');
+    const entity = minimalWorkbook(
+      '<row r="1"><c r="A1" t="inlineStr"><is><t>&lol;</t></is></c></row>',
+    );
     expect(refused(parseXlsx(entity)).refusal).toBe("part_unreadable");
   });
 
   it("refuses an empty sheet, too many rows and too many columns", () => {
     expect(refused(parseXlsx(minimalWorkbook(""))).refusal).toBe("empty_file");
-    const rows = Array.from({ length: 5 }, (_, i) => `<row r="${(i + 1).toString()}"><c r="A${(i + 1).toString()}"><v>1</v></c></row>`).join("");
+    const rows = Array.from(
+      { length: 5 },
+      (_, i) => `<row r="${(i + 1).toString()}"><c r="A${(i + 1).toString()}"><v>1</v></c></row>`,
+    ).join("");
     const limits = { ...DEFAULT_XLSX_LIMITS, maxRows: 3, maxColumns: 2 };
     expect(refused(parseXlsx(minimalWorkbook(rows), { limits })).refusal).toBe("too_many_rows");
-    expect(refused(parseXlsx(minimalWorkbook('<row r="1"><c r="C1"><v>1</v></c></row>'), { limits })).refusal).toBe("too_many_columns");
+    expect(
+      refused(parseXlsx(minimalWorkbook('<row r="1"><c r="C1"><v>1</v></c></row>'), { limits }))
+        .refusal,
+    ).toBe("too_many_columns");
   });
 
   it("refuses an old .xls or password-protected workbook, a ZIP that is not a workbook, and a file over the limit", () => {
     const ole = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]);
     expect(refused(parseXlsx(ole)).refusal).toBe("xls_not_supported");
-    expect(refused(parseXlsx(writeTestZip([{ name: "readme.txt", data: "hi" }]))).refusal).toBe("not_a_workbook");
+    expect(refused(parseXlsx(writeTestZip([{ name: "readme.txt", data: "hi" }]))).refusal).toBe(
+      "not_a_workbook",
+    );
     expect(refused(parseXlsx(new TextEncoder().encode("a,b\n1,2\n"))).refusal).toBe("not_a_zip");
-    expect(refused(parseXlsx(minimalWorkbook(""), { limits: { ...DEFAULT_XLSX_LIMITS, maxBytes: 100 } })).refusal).toBe("too_large");
+    expect(
+      refused(parseXlsx(minimalWorkbook(""), { limits: { ...DEFAULT_XLSX_LIMITS, maxBytes: 100 } }))
+        .refusal,
+    ).toBe("too_large");
   });
 
   it("refuses a workbook bomb: a sheet that inflates past the cap", () => {
@@ -226,8 +312,16 @@ describe("the cell vocabulary", () => {
     expect(parseCellReference("A1")).toEqual({ column: 0, row: 1 });
     expect(parseCellReference("AB12")).toEqual({ column: 27, row: 12 });
     expect(parseCellReference("XFD1048576")).toEqual({ column: 16_383, row: 1_048_576 });
-    for (const bad of ["a1", "A0", "1A", "XFE1", ""]) expect(parseCellReference(bad), bad).toBeNull();
-    expect([0, 25, 26, 27, 701, 702].map(columnLetters)).toEqual(["A", "Z", "AA", "AB", "ZZ", "AAA"]);
+    for (const bad of ["a1", "A0", "1A", "XFE1", ""])
+      expect(parseCellReference(bad), bad).toBeNull();
+    expect([0, 25, 26, 27, 701, 702].map(columnLetters)).toEqual([
+      "A",
+      "Z",
+      "AA",
+      "AB",
+      "ZZ",
+      "AAA",
+    ]);
   });
 
   it("tells dates, date-times, times and durations from numbers by their format code", () => {

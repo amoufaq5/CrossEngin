@@ -1,4 +1,8 @@
-import { DEFAULT_SECURITY_HEADERS, PROBLEM_TYPES, type SecurityHeaderName } from "@crossengin/api-gateway";
+import {
+  DEFAULT_SECURITY_HEADERS,
+  PROBLEM_TYPES,
+  type SecurityHeaderName,
+} from "@crossengin/api-gateway";
 
 import type { RawHttpResponse } from "./http.js";
 import type { ServerErrorEvent } from "./server.js";

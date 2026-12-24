@@ -9,7 +9,11 @@ import type {
   UpdateSubscriptionItemPriceInput,
 } from "@crossengin/billing-stripe";
 import { ACCEPTED_MODULE_CATALOG, type SubscriptionLine } from "@crossengin/operate-runtime";
-import type { BillingSnapshot, SubscriptionUpsertRow, TrialStartRecord } from "@crossengin/operate-runtime-pg";
+import type {
+  BillingSnapshot,
+  SubscriptionUpsertRow,
+  TrialStartRecord,
+} from "@crossengin/operate-runtime-pg";
 import { describe, expect, it } from "vitest";
 
 import type { DispatchInput } from "./notification-store.js";
@@ -37,7 +41,11 @@ const USER = "22222222-2222-4222-8222-222222222222";
 const NOW = new Date("2026-12-16T12:00:00.000Z");
 const catalog = ACCEPTED_MODULE_CATALOG;
 
-function line(module: "erp_core" | "erp_industry_pack" | "crm_pharma", band: "u10" | "u25" | "u200", over: Partial<SubscriptionLine> = {}): SubscriptionLine {
+function line(
+  module: "erp_core" | "erp_industry_pack" | "crm_pharma",
+  band: "u10" | "u25" | "u200",
+  over: Partial<SubscriptionLine> = {},
+): SubscriptionLine {
   return {
     itemId: `si_${module}`,
     priceId: `price_${module}_${band}`,
@@ -53,8 +61,16 @@ function line(module: "erp_core" | "erp_industry_pack" | "crm_pharma", band: "u1
   };
 }
 
-function snap(status: BillingSnapshot["entitlement"]["status"], lines: SubscriptionLine[], extra: Partial<BillingSnapshot["entitlement"]> = {}): BillingSnapshot {
-  return { entitlement: { status, lines, ...extra }, stripeSubscriptionId: "sub_1", stripeCustomerId: "cus_1" };
+function snap(
+  status: BillingSnapshot["entitlement"]["status"],
+  lines: SubscriptionLine[],
+  extra: Partial<BillingSnapshot["entitlement"]> = {},
+): BillingSnapshot {
+  return {
+    entitlement: { status, lines, ...extra },
+    stripeSubscriptionId: "sub_1",
+    stripeCustomerId: "cus_1",
+  };
 }
 
 class FakeStripe implements ModuleBillingStripe {
@@ -102,11 +118,23 @@ class FakeStripe implements ModuleBillingStripe {
       ...sub,
       items: [
         ...sub.items,
-        { id: `si_${sub.items.length}`, priceId: input.priceId, lookupKey: key, recurringInterval: key.endsWith("_year") ? "year" : "month", priceMetadata: {}, metadata: {}, quantity: input.metered === true ? null : 1, currentPeriodEnd: null },
+        {
+          id: `si_${sub.items.length}`,
+          priceId: input.priceId,
+          lookupKey: key,
+          recurringInterval: key.endsWith("_year") ? "year" : "month",
+          priceMetadata: {},
+          metadata: {},
+          quantity: input.metered === true ? null : 1,
+          currentPeriodEnd: null,
+        },
       ],
     };
   }
-  async updateSubscriptionMetadata(id: string, metadata: Readonly<Record<string, string>>): Promise<void> {
+  async updateSubscriptionMetadata(
+    id: string,
+    metadata: Readonly<Record<string, string>>,
+  ): Promise<void> {
     this.metadataUpdates.push({ id, metadata });
   }
   async createCustomer(input: CreateCustomerInput): Promise<StripeCustomer> {
@@ -117,7 +145,9 @@ class FakeStripe implements ModuleBillingStripe {
   async searchCustomersByMetadata(key: string, value: string): Promise<readonly StripeCustomer[]> {
     return this.searchable.get(`${key}:${value}`) ?? [];
   }
-  async createModuleSubscription(input: CreateModuleSubscriptionInput): Promise<StripeSubscription> {
+  async createModuleSubscription(
+    input: CreateModuleSubscriptionInput,
+  ): Promise<StripeSubscription> {
     this.maybeFail();
     this.subscriptions.push(input);
     return subscription("sub_trial", "trialing", input.metadata);
@@ -141,7 +171,11 @@ function allPrices(): StripePriceSummary[] {
   }));
 }
 
-function subscription(id: string, status: StripeSubscription["status"], metadata: Readonly<Record<string, string>> = { tenant_id: TENANT }): StripeSubscription {
+function subscription(
+  id: string,
+  status: StripeSubscription["status"],
+  metadata: Readonly<Record<string, string>> = { tenant_id: TENANT },
+): StripeSubscription {
   return {
     id,
     customerId: "cus_new",
@@ -187,7 +221,12 @@ class Notices {
   }
 }
 
-function reconciler(s: BillingSnapshot | null, users: number, stripe: FakeStripe | null, results: BandReconcileResult[] = []) {
+function reconciler(
+  s: BillingSnapshot | null,
+  users: number,
+  stripe: FakeStripe | null,
+  results: BandReconcileResult[] = [],
+) {
   const notices = new Notices();
   const writer = new Writer();
   const r = new BandReconciler({
@@ -195,7 +234,10 @@ function reconciler(s: BillingSnapshot | null, users: number, stripe: FakeStripe
     snapshots: { snapshot: async () => s },
     counter: { activeMemberships: async () => users },
     stripe,
-    prices: stripe === null ? null : new StripePriceDirectory(stripe, catalogLookupKeys(catalog), () => NOW),
+    prices:
+      stripe === null
+        ? null
+        : new StripePriceDirectory(stripe, catalogLookupKeys(catalog), () => NOW),
     writer,
     notices,
     now: () => NOW,
@@ -207,9 +249,17 @@ function reconciler(s: BillingSnapshot | null, users: number, stripe: FakeStripe
 describe("BandReconciler", () => {
   it("moves ERP Core and the industry pack up a band at once, prorated, on the 11th active user", async () => {
     const stripe = new FakeStripe();
-    const { r, notices, writer } = reconciler(snap("active", [line("erp_core", "u10"), line("erp_industry_pack", "u10")]), 11, stripe);
+    const { r, notices, writer } = reconciler(
+      snap("active", [line("erp_core", "u10"), line("erp_industry_pack", "u10")]),
+      11,
+      stripe,
+    );
     const result = await r.reconcile(TENANT);
-    expect(result.kind === "reconciled" ? result.lines.map((l) => [l.module, l.outcome, l.target]) : null).toEqual([
+    expect(
+      result.kind === "reconciled"
+        ? result.lines.map((l) => [l.module, l.outcome, l.target])
+        : null,
+    ).toEqual([
       ["erp_core", "moved_up", "u25"],
       ["erp_industry_pack", "moved_up", "u25"],
     ]);
@@ -220,7 +270,10 @@ describe("BandReconciler", () => {
         prorationBehavior: "always_invoice",
         idempotencyKey: "crossengin-band-up-si_erp_core-u25",
       },
-      expect.objectContaining({ itemId: "si_erp_industry_pack", priceId: "price_crossengin_erp_industry_pack_u25_month" }),
+      expect.objectContaining({
+        itemId: "si_erp_industry_pack",
+        priceId: "price_crossengin_erp_industry_pack_u25_month",
+      }),
     ]);
     expect(notices.recorded.map((n) => [n.templateId, n.correlationId])).toEqual([
       ["automation.billing_band", "moved_up:erp_core:u10:u25:11"],
@@ -232,16 +285,24 @@ describe("BandReconciler", () => {
 
   it("never counts or moves the CRM line, whose users the CRM counts", async () => {
     const stripe = new FakeStripe();
-    const { r } = reconciler(snap("active", [line("erp_core", "u25"), line("crm_pharma", "u10")]), 11, stripe);
+    const { r } = reconciler(
+      snap("active", [line("erp_core", "u25"), line("crm_pharma", "u10")]),
+      11,
+      stripe,
+    );
     const result = await r.reconcile(TENANT);
-    expect(result.kind === "reconciled" ? result.lines.map((l) => l.module) : null).toEqual(["erp_core"]);
+    expect(result.kind === "reconciled" ? result.lines.map((l) => l.module) : null).toEqual([
+      "erp_core",
+    ]);
     expect(stripe.updates).toEqual([]);
   });
 
   it("calls nothing and reports the move when no Stripe API key is configured", async () => {
     const { r, notices } = reconciler(snap("active", [line("erp_core", "u10")]), 11, null);
     const result = await r.reconcile(TENANT);
-    expect(result.kind === "reconciled" ? result.lines[0]?.outcome : null).toBe("move_up_not_configured");
+    expect(result.kind === "reconciled" ? result.lines[0]?.outcome : null).toBe(
+      "move_up_not_configured",
+    );
     expect(notices.recorded).toEqual([]);
     expect(formatBandResult(result)).toContain("move_up_not_configured");
   });
@@ -276,7 +337,10 @@ describe("BandReconciler", () => {
     stripe.failNext = 1;
     const { r, notices } = reconciler(snap("active", [line("erp_core", "u10")]), 11, stripe);
     const result = await r.reconcile(TENANT);
-    expect(result.kind === "reconciled" ? result.lines[0] : null).toMatchObject({ outcome: "move_up_failed", detail: "stripe unreachable" });
+    expect(result.kind === "reconciled" ? result.lines[0] : null).toMatchObject({
+      outcome: "move_up_failed",
+      detail: "stripe unreachable",
+    });
     expect(notices.recorded).toEqual([]);
   });
 
@@ -284,7 +348,10 @@ describe("BandReconciler", () => {
     const stripe = new FakeStripe([]);
     const { r } = reconciler(snap("active", [line("erp_core", "u10")]), 11, stripe);
     const result = await r.reconcile(TENANT);
-    expect(result.kind === "reconciled" ? result.lines[0] : null).toMatchObject({ outcome: "price_missing", detail: "crossengin_erp_core_u25_month" });
+    expect(result.kind === "reconciled" ? result.lines[0] : null).toMatchObject({
+      outcome: "price_missing",
+      detail: "crossengin_erp_core_u25_month",
+    });
   });
 
   it("lets a move down wait for renewal, and makes it in the last day with no proration", async () => {
@@ -293,16 +360,29 @@ describe("BandReconciler", () => {
     const waits = await far.r.reconcile(TENANT);
     expect(waits.kind === "reconciled" ? waits.lines[0]?.outcome : null).toBe("downgrade_waits");
     expect(stripe.updates).toEqual([]);
-    const near = reconciler(snap("active", [line("erp_core", "u25", { currentPeriodEnd: "2026-12-17T06:00:00.000Z" })]), 5, stripe);
+    const near = reconciler(
+      snap("active", [line("erp_core", "u25", { currentPeriodEnd: "2026-12-17T06:00:00.000Z" })]),
+      5,
+      stripe,
+    );
     const moved = await near.r.reconcile(TENANT);
     expect(moved.kind === "reconciled" ? moved.lines[0]?.outcome : null).toBe("moved_down");
-    expect(stripe.updates[0]).toMatchObject({ priceId: "price_crossengin_erp_core_u10_month", prorationBehavior: "none" });
+    expect(stripe.updates[0]).toMatchObject({
+      priceId: "price_crossengin_erp_core_u10_month",
+      prorationBehavior: "none",
+    });
   });
 
   it("answers no_subscription and not_module_priced without counting", async () => {
     const results: BandReconcileResult[] = [];
     await reconciler(null, 3, new FakeStripe(), results).r.reconcile(TENANT);
-    const single = { ...line("erp_core", "u10"), kind: "unknown" as const, module: null, band: null, interval: null };
+    const single = {
+      ...line("erp_core", "u10"),
+      kind: "unknown" as const,
+      module: null,
+      band: null,
+      interval: null,
+    };
     await reconciler(snap("active", [single]), 30, new FakeStripe(), results).r.reconcile(TENANT);
     expect(results.map((x) => x.kind)).toEqual(["no_subscription", "not_module_priced"]);
   });
@@ -334,7 +414,9 @@ describe("BandReconciler", () => {
     await Promise.all([first, second]);
     expect(passes).toBe(2);
     // The fake's snapshot does not move, so both passes ask; Stripe's idempotency key makes them one move.
-    expect(new Set(stripe.updates.map((u) => u.idempotencyKey))).toEqual(new Set(["crossengin-band-up-si_erp_core-u25"]));
+    expect(new Set(stripe.updates.map((u) => u.idempotencyKey))).toEqual(
+      new Set(["crossengin-band-up-si_erp_core-u25"]),
+    );
   });
 });
 
@@ -358,7 +440,9 @@ class MemTrials implements TrialStore {
     return this.rows.get(id) ?? null;
   }
   async due(now: Date): Promise<readonly TrialStartRecord[]> {
-    return [...this.rows.values()].filter((r) => r.status !== "started" && Date.parse(r.nextAttemptAt) <= now.getTime());
+    return [...this.rows.values()].filter(
+      (r) => r.status !== "started" && Date.parse(r.nextAttemptAt) <= now.getTime(),
+    );
   }
   async unstartedCount(): Promise<number> {
     return [...this.rows.values()].filter((r) => r.status !== "started").length;
@@ -369,11 +453,22 @@ class MemTrials implements TrialStore {
   }
   async markStarted(id: string, customerId: string, subId: string): Promise<void> {
     const r = this.rows.get(id)!;
-    this.rows.set(id, { ...r, status: "started", stripeCustomerId: customerId, stripeSubscriptionId: subId, lastError: null });
+    this.rows.set(id, {
+      ...r,
+      status: "started",
+      stripeCustomerId: customerId,
+      stripeSubscriptionId: subId,
+      lastError: null,
+    });
   }
   async markFailed(id: string, error: string, next: Date): Promise<void> {
     const r = this.rows.get(id)!;
-    this.rows.set(id, { ...r, attempts: r.attempts + 1, lastError: error, nextAttemptAt: next.toISOString() });
+    this.rows.set(id, {
+      ...r,
+      attempts: r.attempts + 1,
+      lastError: error,
+      nextAttemptAt: next.toISOString(),
+    });
   }
 }
 
@@ -383,7 +478,10 @@ function starter(stripe: FakeStripe | null, trials = new MemTrials(), clock = { 
   const s = new TrialStarter({
     catalog,
     stripe,
-    prices: stripe === null ? null : new StripePriceDirectory(stripe, catalogLookupKeys(catalog), () => clock.now),
+    prices:
+      stripe === null
+        ? null
+        : new StripePriceDirectory(stripe, catalogLookupKeys(catalog), () => clock.now),
     trials,
     identities: { identity: async () => ({ companyName: "Acme", email: "owner@acme.test" }) },
     writer,
@@ -426,8 +524,12 @@ describe("TrialStarter", () => {
     const clock = { now: NOW };
     const { s, trials } = starter(stripe, new MemTrials(), clock);
     const answer = await s.start({ tenantId: TENANT, userId: USER });
-    expect(answer).toMatchObject({ outcome: "pending", reason: "stripe unreachable", nextAttemptAt: "2026-12-16T12:01:00.000Z" });
-    expect((await trials.get(TENANT))).toMatchObject({ status: "pending", attempts: 1 });
+    expect(answer).toMatchObject({
+      outcome: "pending",
+      reason: "stripe unreachable",
+      nextAttemptAt: "2026-12-16T12:01:00.000Z",
+    });
+    expect(await trials.get(TENANT)).toMatchObject({ status: "pending", attempts: 1 });
     expect(await s.retryDue()).toEqual([]);
     clock.now = new Date(NOW.getTime() + 61_000);
     const retried = await s.retryDue();
@@ -448,19 +550,44 @@ describe("TrialStarter", () => {
       return original(input);
     };
     await s.start({ tenantId: TENANT, userId: USER });
-    expect((await trials.get(TENANT))).toMatchObject({ status: "customer_created", stripeCustomerId: "cus_new" });
+    expect(await trials.get(TENANT)).toMatchObject({
+      status: "customer_created",
+      stripeCustomerId: "cus_new",
+    });
     await s.retryDue(); // not yet due
     expect(stripe.customers).toHaveLength(1);
   });
 
   /** A subscription the Pharma CRM made first: one customer, a CRM line, all three tenant keys. */
-  function crmFirst(stripe: FakeStripe, interval: "month" | "year" = "month", status: StripeSubscription["status"] = "trialing", meta: Record<string, string> = { tenant_id: TENANT, erp_tenant_id: TENANT, crm_tenant_id: TENANT }): void {
-    stripe.searchable.set(`crm_tenant_id:${TENANT}`, [{ id: "cus_crm", email: "owner@acme.test", name: "Acme" }]);
+  function crmFirst(
+    stripe: FakeStripe,
+    interval: "month" | "year" = "month",
+    status: StripeSubscription["status"] = "trialing",
+    meta: Record<string, string> = {
+      tenant_id: TENANT,
+      erp_tenant_id: TENANT,
+      crm_tenant_id: TENANT,
+    },
+  ): void {
+    stripe.searchable.set(`crm_tenant_id:${TENANT}`, [
+      { id: "cus_crm", email: "owner@acme.test", name: "Acme" },
+    ]);
     const key = catalog.lookupKey("crm_pharma", "u10", interval);
     stripe.existing.push({
       ...subscription("sub_crm", status, meta),
       customerId: "cus_crm",
-      items: [{ id: "si_crm", priceId: `price_${key}`, lookupKey: key, recurringInterval: interval, priceMetadata: {}, metadata: {}, quantity: 1, currentPeriodEnd: null }],
+      items: [
+        {
+          id: "si_crm",
+          priceId: `price_${key}`,
+          lookupKey: key,
+          recurringInterval: interval,
+          priceMetadata: {},
+          metadata: {},
+          quantity: 1,
+          currentPeriodEnd: null,
+        },
+      ],
     });
   }
 
@@ -473,12 +600,28 @@ describe("TrialStarter", () => {
     expect(stripe.customers).toEqual([]);
     expect(stripe.subscriptions).toEqual([]);
     expect(stripe.added).toEqual([
-      expect.objectContaining({ subscriptionId: "sub_crm", priceId: "price_crossengin_erp_core_u10_month", prorationBehavior: "none" }),
-      expect.objectContaining({ subscriptionId: "sub_crm", priceId: "price_crossengin_ai_overage_month", metered: true }),
+      expect.objectContaining({
+        subscriptionId: "sub_crm",
+        priceId: "price_crossengin_erp_core_u10_month",
+        prorationBehavior: "none",
+      }),
+      expect.objectContaining({
+        subscriptionId: "sub_crm",
+        priceId: "price_crossengin_ai_overage_month",
+        metered: true,
+      }),
     ]);
     expect(stripe.metadataUpdates).toEqual([]);
-    expect(writer.rows[0]?.lines?.map((l) => l.module ?? l.kind)).toEqual(["crm_pharma", "erp_core", "ai_overage"]);
-    expect(await trials.get(TENANT)).toMatchObject({ status: "started", stripeCustomerId: "cus_crm", stripeSubscriptionId: "sub_crm" });
+    expect(writer.rows[0]?.lines?.map((l) => l.module ?? l.kind)).toEqual([
+      "crm_pharma",
+      "erp_core",
+      "ai_overage",
+    ]);
+    expect(await trials.get(TENANT)).toMatchObject({
+      status: "started",
+      stripeCustomerId: "cus_crm",
+      stripeSubscriptionId: "sub_crm",
+    });
   });
 
   it("adds nothing twice when a retry finds the lines already there", async () => {
@@ -521,7 +664,9 @@ describe("TrialStarter", () => {
     const stripe = new FakeStripe();
     crmFirst(stripe, "month", "active", { crm_tenant_id: TENANT });
     await starter(stripe).s.start({ tenantId: TENANT, userId: USER });
-    expect(stripe.metadataUpdates).toEqual([{ id: "sub_crm", metadata: { tenant_id: TENANT, erp_tenant_id: TENANT } }]);
+    expect(stripe.metadataUpdates).toEqual([
+      { id: "sub_crm", metadata: { tenant_id: TENANT, erp_tenant_id: TENANT } },
+    ]);
 
     const other = new FakeStripe();
     crmFirst(other, "month", "active", { tenant_id: "99999999-9999-4999-8999-999999999999" });
@@ -542,7 +687,9 @@ describe("TrialStarter", () => {
 
   it("calls nothing and records nothing with no Stripe configured", async () => {
     const { s, trials } = starter(null);
-    expect(await s.start({ tenantId: TENANT, userId: USER })).toEqual({ outcome: "not_configured" });
+    expect(await s.start({ tenantId: TENANT, userId: USER })).toEqual({
+      outcome: "not_configured",
+    });
     expect(trials.rows.size).toBe(0);
   });
 
@@ -555,8 +702,17 @@ describe("TrialStarter", () => {
 
 describe("AI allowance, ceiling and overage", () => {
   it("gives the allowance by ERP Core band and the default ceiling past it", () => {
-    const terms = aiBillingTerms(catalog, snap("active", [line("erp_core", "u25")]), DEFAULT_AI_OVERAGE_CEILING_USD);
-    expect(terms).toEqual({ allowanceUsd: 25, ceilingUsd: 225, billsOverage: true, reason: "module_billed" });
+    const terms = aiBillingTerms(
+      catalog,
+      snap("active", [line("erp_core", "u25")]),
+      DEFAULT_AI_OVERAGE_CEILING_USD,
+    );
+    expect(terms).toEqual({
+      allowanceUsd: 25,
+      ceilingUsd: 225,
+      billsOverage: true,
+      reason: "module_billed",
+    });
     expect(DEFAULT_AI_OVERAGE_CEILING_USD).toBe(200);
   });
 
@@ -570,7 +726,9 @@ describe("AI allowance, ceiling and overage", () => {
   });
 
   it("gives a bring-your-own-key company no allowance and no charges", () => {
-    expect(aiBillingTerms(catalog, snap("active", [line("erp_core", "u10")], { aiByok: true }), 200)).toMatchObject({
+    expect(
+      aiBillingTerms(catalog, snap("active", [line("erp_core", "u10")], { aiByok: true }), 200),
+    ).toMatchObject({
       allowanceUsd: 0,
       ceilingUsd: null,
       billsOverage: false,
@@ -601,14 +759,22 @@ describe("AI allowance, ceiling and overage", () => {
       periodKeyFor: () => "2026-12",
       now: () => NOW,
     });
-    expect(await reporter.report(TENANT)).toEqual({ tenantId: TENANT, outcome: "reported", deltaCents: 180, billedCents: 300 });
+    expect(await reporter.report(TENANT)).toEqual({
+      tenantId: TENANT,
+      outcome: "reported",
+      deltaCents: 180,
+      billedCents: 300,
+    });
     expect(stripe.meterEvents[0]).toMatchObject({
       eventName: "crossengin_ai_overage",
       customerId: "cus_1",
       value: 180,
       identifier: `crossengin-ai-overage-${TENANT}-2026-12-300`,
     });
-    expect(await reporter.report(TENANT)).toMatchObject({ outcome: "already_reported", billedCents: 300 });
+    expect(await reporter.report(TENANT)).toMatchObject({
+      outcome: "already_reported",
+      billedCents: 300,
+    });
   });
 
   it("caches the per-tenant ceiling briefly", async () => {
@@ -633,14 +799,30 @@ describe("AI allowance, ceiling and overage", () => {
 
 describe("the [billing] boot line", () => {
   it("says it is off when it is off", () => {
-    expect(formatModuleBillingSurvey({ enabled: false, stripeApiKey: true, webhook: true, notices: true, overageCeilingUsd: 200, unstartedTrials: null })).toMatchObject({
+    expect(
+      formatModuleBillingSurvey({
+        enabled: false,
+        stripeApiKey: true,
+        webhook: true,
+        notices: true,
+        overageCeilingUsd: 200,
+        unstartedTrials: null,
+      }),
+    ).toMatchObject({
       level: "info",
       line: expect.stringContaining("module billing: off"),
     });
   });
 
   it("warns when there is no API key, no webhook or a trial still waiting", () => {
-    const out = formatModuleBillingSurvey({ enabled: true, stripeApiKey: false, webhook: true, notices: true, overageCeilingUsd: 200, unstartedTrials: 2 });
+    const out = formatModuleBillingSurvey({
+      enabled: true,
+      stripeApiKey: false,
+      webhook: true,
+      notices: true,
+      overageCeilingUsd: 200,
+      unstartedTrials: 2,
+    });
     expect(out.level).toBe("warn");
     expect(out.line).toContain("no band is moved");
     expect(out.line).toContain("2 approved compan(ies)");
@@ -651,9 +833,17 @@ describe("GET /v1/meta/billing", () => {
   const ctx = (over: Partial<Parameters<typeof buildBillingSummaryHandler>[0]> = {}) =>
     buildBillingSummaryHandler({
       catalog,
-      snapshots: { snapshot: async () => snap("active", [line("erp_core", "u10"), line("crm_pharma", "u25")], { trialEnd: "2026-12-20T00:00:00.000Z" }) },
+      snapshots: {
+        snapshot: async () =>
+          snap("active", [line("erp_core", "u10"), line("crm_pharma", "u25")], {
+            trialEnd: "2026-12-20T00:00:00.000Z",
+          }),
+      },
       counter: { activeMemberships: async () => 11 },
-      ledger: { state: async () => ({ dollarsUsed: 4.256, overageBilledCents: 0 }), recordBilled: async () => undefined },
+      ledger: {
+        state: async () => ({ dollarsUsed: 4.256, overageBilledCents: 0 }),
+        recordBilled: async () => undefined,
+      },
       trials: null,
       overageCeilingUsd: 200,
       periodKeyFor: () => "2026-12",
@@ -662,7 +852,12 @@ describe("GET /v1/meta/billing", () => {
       ...over,
     });
   const input = (tenantId: string | null) =>
-    ({ principal: tenantId === null ? null : { tenantId }, request: {}, route: {}, params: {} }) as unknown as Parameters<ReturnType<typeof ctx>>[0];
+    ({
+      principal: tenantId === null ? null : { tenantId },
+      request: {},
+      route: {},
+      params: {},
+    }) as unknown as Parameters<ReturnType<typeof ctx>>[0];
 
   it("shows the lines, the user count against each ERP cap, the access and the AI allowance", async () => {
     const out = await ctx()(input(TENANT));
@@ -677,8 +872,21 @@ describe("GET /v1/meta/billing", () => {
       ai: { allowanceUsd: 10, usedUsd: 4.26, ceilingUsd: 210, billsOverage: true },
     });
     expect(body["modules"]).toEqual([
-      expect.objectContaining({ module: "erp_core", band: "u10", maxUsers: 10, users: 11, overBand: true, countedHere: true }),
-      expect.objectContaining({ module: "crm_pharma", band: "u25", users: null, countedHere: false, overBand: false }),
+      expect.objectContaining({
+        module: "erp_core",
+        band: "u10",
+        maxUsers: 10,
+        users: 11,
+        overBand: true,
+        countedHere: true,
+      }),
+      expect.objectContaining({
+        module: "crm_pharma",
+        band: "u25",
+        users: null,
+        countedHere: false,
+        overBand: false,
+      }),
     ]);
   });
 

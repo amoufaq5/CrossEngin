@@ -1,4 +1,8 @@
-import { renderPathTemplate, pathTemplateCollisions, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  renderPathTemplate,
+  pathTemplateCollisions,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import { manifestHash } from "@crossengin/kernel/manifest";
 import {
   buildOpenApiDocument,
@@ -93,7 +97,8 @@ async function emitFor(pack: string): Promise<PackEmit> {
     undescribableFields:
       doc === null
         ? 0
-        : ((doc["x-crossengin-undescribable-fields"] as readonly unknown[] | undefined) ?? []).length,
+        : ((doc["x-crossengin-undescribable-fields"] as readonly unknown[] | undefined) ?? [])
+            .length,
   };
 }
 
@@ -181,11 +186,16 @@ describe("the collision refusal is empty today and reachable from a manifest", (
     requestSchemaSha256: null,
     responseSchemaSha256: null,
   });
-  const PAIR = [route("notification.read", "id"), route("notifications.read_state.mark", "dispatchId")];
+  const PAIR = [
+    route("notification.read", "id"),
+    route("notifications.read_state.mark", "dispatchId"),
+  ];
 
   it("renders two DIFFERENT named templates, which is why a named comparison would miss it", () => {
     const [a, b] = PAIR;
-    expect(renderPathTemplate(a!.pathSegments, "openapi").template).toBe("/v1/notifications/{id}/read");
+    expect(renderPathTemplate(a!.pathSegments, "openapi").template).toBe(
+      "/v1/notifications/{id}/read",
+    );
     expect(renderPathTemplate(b!.pathSegments, "openapi").template).toBe(
       "/v1/notifications/{dispatchId}/read",
     );
@@ -193,7 +203,11 @@ describe("the collision refusal is empty today and reachable from a manifest", (
 
   it("refuses the document, naming both operation ids", () => {
     const emit = buildOpenApiDocument({
-      manifest: { manifestVersion: "1.0", meta: { name: "t", slug: "t/x", version: "1" }, entities: [] },
+      manifest: {
+        manifestVersion: "1.0",
+        meta: { name: "t", slug: "t/x", version: "1" },
+        entities: [],
+      },
       routes: PAIR,
       routeSpecs: [],
       writeSurfaces: new Map(),
@@ -205,7 +219,7 @@ describe("the collision refusal is empty today and reachable from a manifest", (
       writeAudit: null,
       writeRefusals: { checks: false, stateConditionedEntities: new Set() },
       routeRefusals: new Map(),
-    routeDescriptions: new Map(),
+      routeDescriptions: new Map(),
     });
     expect(emit.document).toBeNull();
     expect(emit.refused?.kind).toBe("path_collision");
@@ -226,7 +240,9 @@ describe("the collision refusal is empty today and reachable from a manifest", (
 
 describe("coverageFromMountedSurfaces", () => {
   it("names the method and the path of each mounted surface, so a client can find the login", () => {
-    const gaps = coverageFromMountedSurfaces(new Set<OutOfRegistrySurfaceKind>(["credential_login"]));
+    const gaps = coverageFromMountedSurfaces(
+      new Set<OutOfRegistrySurfaceKind>(["credential_login"]),
+    );
     expect(gaps).toHaveLength(1);
     expect(gaps[0]?.kind).toBe("surface_outside_registry");
     // `ordering` and never `shape`: all five declare `describable: true`, so the follow-up is

@@ -100,7 +100,12 @@ describe("PostgresUsageRecordStore.listUnsynced / markSynced", () => {
   it("marks a record synced by its idempotency key and keeps the first report on a re-mark", async () => {
     const { conn, calls } = fakePg();
     const key = record("33333333-3333-3333-3333-333333333333").idempotencyKey;
-    await new PostgresUsageRecordStore(conn).markSynced(TENANT, key, "mbur_1", "2026-07-02T00:00:00.000Z");
+    await new PostgresUsageRecordStore(conn).markSynced(
+      TENANT,
+      key,
+      "mbur_1",
+      "2026-07-02T00:00:00.000Z",
+    );
     const update = calls.find((c) => c.sql.includes("UPDATE"))!;
     expect(update.sql).toContain("COALESCE(synced_to_stripe_at, $2)");
     expect(update.sql).toContain("WHERE idempotency_key = $1");
@@ -113,7 +118,12 @@ describe("PostgresUsageRecordStore.listUnsynced / markSynced", () => {
   it("throws when no row carries the key, rather than marking nothing in silence", async () => {
     const { conn } = fakePg([], { writeRowCount: () => 0 });
     await expect(
-      new PostgresUsageRecordStore(conn).markSynced(TENANT, "tenant=x", "mbur_1", "2026-07-02T00:00:00.000Z"),
+      new PostgresUsageRecordStore(conn).markSynced(
+        TENANT,
+        "tenant=x",
+        "mbur_1",
+        "2026-07-02T00:00:00.000Z",
+      ),
     ).rejects.toThrow(/no usage record carries/);
   });
 });
@@ -141,7 +151,9 @@ describe("UsageStripeSync", () => {
     expect(reporter.calls[0]?.subscriptionItemId).toBe("si_ai");
     expect(reporter.calls[0]?.quantity).toBe(200); // 200.4 rounded
     expect(reporter.calls[0]?.idempotencyKey).toBeDefined();
-    const mark = calls.find((c) => c.sql.includes("UPDATE") && c.sql.includes("synced_to_stripe_at"));
+    const mark = calls.find(
+      (c) => c.sql.includes("UPDATE") && c.sql.includes("synced_to_stripe_at"),
+    );
     expect(mark?.params[0]).toBe(record("33333333-3333-3333-3333-333333333333").idempotencyKey);
   });
 
@@ -149,9 +161,7 @@ describe("UsageStripeSync", () => {
     const rows = [
       {
         id: "33333333-3333-3333-3333-333333333333",
-        record: JSON.stringify(
-          record("33333333-3333-3333-3333-333333333333", "integration_call"),
-        ),
+        record: JSON.stringify(record("33333333-3333-3333-3333-333333333333", "integration_call")),
       },
     ];
     const { conn } = fakePg([rows]);

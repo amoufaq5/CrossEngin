@@ -22,11 +22,7 @@ import {
   SET_PLATFORM_AUDIT_WRITE_SQL,
   SET_TENANT_CONTEXT_SQL,
 } from "./tenant-context.js";
-import {
-  ChainAppendInputSchema,
-  rowToChainEntry,
-  type ChainAppendInput,
-} from "./records.js";
+import { ChainAppendInputSchema, rowToChainEntry, type ChainAppendInput } from "./records.js";
 import {
   checkpointFromTail,
   verifyChainSuffix,
@@ -307,10 +303,7 @@ export class PostgresChainLogReader {
    * The scope's own tail. `tenantId` is a parameter and not inferred from the transaction, because
    * an append in a **caller's** transaction (`appendWithin`) has no context this class set.
    */
-  protected async tailWithin(
-    tx: PgConnection,
-    tenantId: string | null,
-  ): Promise<ChainTail | null> {
+  protected async tailWithin(tx: PgConnection, tenantId: string | null): Promise<ChainTail | null> {
     const scope = scopeFilter(tenantId);
     const result = await tx.query<Record<string, unknown>>(
       `SELECT sequence_number, entry_hash FROM ${this.schema}.${TABLE}
@@ -326,10 +319,7 @@ export class PostgresChainLogReader {
   }
 
   /** A read-only transaction with the tenant's RLS context set (platform reads skip it). */
-  protected scoped<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  protected scoped<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       if (tenantId !== null) await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);
@@ -449,10 +439,7 @@ export class PostgresChainLogStore extends PostgresChainLogReader {
    * whose `WITH CHECK` also demands `tenant_id IS NULL`, so holding it buys no route into any
    * tenant's chain. Neither elevation carries the other.
    */
-  private serialized<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  private serialized<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       await tx.query("SELECT pg_advisory_xact_lock($1)", [advisoryKeyFor(tenantId)]);

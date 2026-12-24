@@ -28,9 +28,9 @@ describe("resolveTenantSchemaOwner", () => {
   it("is null when unset or empty, and the name when it is a role name the role scripts accept", () => {
     expect(resolveTenantSchemaOwner({})).toBeNull();
     expect(resolveTenantSchemaOwner({ [TENANT_SCHEMA_OWNER_VAR]: "" })).toBeNull();
-    expect(resolveTenantSchemaOwner({ [TENANT_SCHEMA_OWNER_VAR]: SHIPPED_TENANT_SCHEMA_OWNER })).toBe(
-      "crossengin_tenant_schemas",
-    );
+    expect(
+      resolveTenantSchemaOwner({ [TENANT_SCHEMA_OWNER_VAR]: SHIPPED_TENANT_SCHEMA_OWNER }),
+    ).toBe("crossengin_tenant_schemas");
   });
 
   it("refuses a name the app-role step would refuse, rather than booting with one nothing provisions", () => {
@@ -109,7 +109,10 @@ describe("adoptProvisionedTenantSchemaOwner + the unset case on a confined role"
 
   it("the marker is the one app-role.sql writes and reads", async () => {
     const { readFileSync } = await import("node:fs");
-    const sql = readFileSync(new URL("../../../deploy/postgres/roles/app-role.sql", import.meta.url), "utf8");
+    const sql = readFileSync(
+      new URL("../../../deploy/postgres/roles/app-role.sql", import.meta.url),
+      "utf8",
+    );
     expect(sql).toContain(`\\set tenant_marker '${TENANT_SCHEMA_OWNER_MARKER}'`);
   });
 
@@ -142,8 +145,20 @@ describe("adoptProvisionedTenantSchemaOwner + the unset case on a confined role"
       formatTenantSchemaOwner(null, null),
       formatTenantSchemaOwner(null, null, { servingCreates: false }),
       formatTenantSchemaOwner(null, null, { servingCreates: null }),
-      formatTenantSchemaOwner("o", { kind: "unready", role: "o", absent: true, settable: false, creates: false }),
-      formatTenantSchemaOwner("o", { kind: "unready", role: "o", absent: false, settable: true, creates: false }),
+      formatTenantSchemaOwner("o", {
+        kind: "unready",
+        role: "o",
+        absent: true,
+        settable: false,
+        creates: false,
+      }),
+      formatTenantSchemaOwner("o", {
+        kind: "unready",
+        role: "o",
+        absent: false,
+        settable: true,
+        creates: false,
+      }),
     ];
     for (const s of said) {
       expect(s.line).not.toMatch(/served from the JSONB fallback|refused to the JSONB fallback/);
@@ -153,11 +168,11 @@ describe("adoptProvisionedTenantSchemaOwner + the unset case on a confined role"
 
   it("says when the owner was adopted rather than declared", () => {
     const ready = { kind: "ready", role: SHIPPED_TENANT_SCHEMA_OWNER } as const;
-    expect(formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "provisioned" }).line).toContain(
-      "adopted because the app-role step provisioned it",
-    );
-    expect(formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "declared" }).line).not.toContain(
-      "adopted",
-    );
+    expect(
+      formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "provisioned" }).line,
+    ).toContain("adopted because the app-role step provisioned it");
+    expect(
+      formatTenantSchemaOwner(SHIPPED_TENANT_SCHEMA_OWNER, ready, { source: "declared" }).line,
+    ).not.toContain("adopted");
   });
 });

@@ -21,7 +21,11 @@ export interface WhtCurrencySubtotal {
 
 export interface WhtReconciliation {
   /** Summed over every currency; a quantity only when one currency is present — `byCurrency` is the per-currency form. */
-  readonly totals: { readonly withheld: number; readonly certified: number; readonly uncertified: number };
+  readonly totals: {
+    readonly withheld: number;
+    readonly certified: number;
+    readonly uncertified: number;
+  };
   readonly byCurrency: readonly WhtCurrencySubtotal[];
   readonly rows: readonly WhtReconRow[];
 }
@@ -81,7 +85,11 @@ export function computeWhtReconciliation(input: {
   const cn = input.creditNote;
 
   // Exact ledger units throughout; the rows and totals become numbers only as they are returned.
-  const rows: (WhtReconRow & { readonly gapUnits: bigint; readonly withheldUnits: bigint; readonly certifiedUnits: bigint })[] = [];
+  const rows: (WhtReconRow & {
+    readonly gapUnits: bigint;
+    readonly withheldUnits: bigint;
+    readonly certifiedUnits: bigint;
+  })[] = [];
   let totalWithheld = 0n;
   let totalCertified = 0n;
   for (const inv of input.invoices) {
@@ -95,7 +103,8 @@ export function computeWhtReconciliation(input: {
     if (withheld <= 0n) continue;
     const certified = units(input.certifiedByInvoice.get(id) ?? 0);
     const gap = withheld - certified;
-    const status: WhtReconRow["status"] = gap <= 0n ? "certified" : certified > 0n ? "partial" : "uncertified";
+    const status: WhtReconRow["status"] =
+      gap <= 0n ? "certified" : certified > 0n ? "partial" : "uncertified";
     const numberRaw = inv[numberField];
     const currencyRaw = inv[currencyField];
     rows.push({
@@ -113,7 +122,9 @@ export function computeWhtReconciliation(input: {
     totalWithheld += withheld;
     totalCertified += certified;
   }
-  rows.sort((a, b) => (a.gapUnits === b.gapUnits ? a.number.localeCompare(b.number) : b.gapUnits > a.gapUnits ? 1 : -1));
+  rows.sort((a, b) =>
+    a.gapUnits === b.gapUnits ? a.number.localeCompare(b.number) : b.gapUnits > a.gapUnits ? 1 : -1,
+  );
 
   // Per-currency subtotals: a null currency groups under the "" key. Ordered by
   // descending uncertified exposure, then currency ascending.

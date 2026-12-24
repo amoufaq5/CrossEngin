@@ -185,7 +185,11 @@ export interface OpenApiRouteDescription {
     readonly content?: { readonly mediaType: string; readonly schema: JsonSchema };
     readonly headers?: readonly OpenApiRouteHeader[];
   };
-  readonly requestBody?: { readonly required: boolean; readonly mediaType: string; readonly schema: JsonSchema };
+  readonly requestBody?: {
+    readonly required: boolean;
+    readonly mediaType: string;
+    readonly schema: JsonSchema;
+  };
   readonly requestHeaders?: readonly OpenApiRouteHeader[];
 }
 
@@ -202,14 +206,22 @@ const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 /** Why a description cannot be emitted as written, or `null` when it can. */
 export function routeDescriptionProblem(description: OpenApiRouteDescription): string | null {
   const { success } = description;
-  if (success.status === "204" && success.content !== undefined) return "a 204 carries no body, so it declares no content";
-  if (success.status !== "204" && success.content === undefined) return `a ${success.status} declares the body it carries`;
-  const checkHeaders = (headers: readonly OpenApiRouteHeader[], ignored: ReadonlySet<string>, where: string): string | null => {
+  if (success.status === "204" && success.content !== undefined)
+    return "a 204 carries no body, so it declares no content";
+  if (success.status !== "204" && success.content === undefined)
+    return `a ${success.status} declares the body it carries`;
+  const checkHeaders = (
+    headers: readonly OpenApiRouteHeader[],
+    ignored: ReadonlySet<string>,
+    where: string,
+  ): string | null => {
     const seen = new Set<string>();
     for (const h of headers) {
       const lower = h.name.toLowerCase();
-      if (!HTTP_TOKEN.test(h.name)) return `${where} header ${JSON.stringify(h.name)} is not an HTTP field name`;
-      if (ignored.has(lower)) return `${where} header ${h.name} is one OpenAPI 3.1 ignores, so declaring it describes nothing`;
+      if (!HTTP_TOKEN.test(h.name))
+        return `${where} header ${JSON.stringify(h.name)} is not an HTTP field name`;
+      if (ignored.has(lower))
+        return `${where} header ${h.name} is one OpenAPI 3.1 ignores, so declaring it describes nothing`;
       if (seen.has(lower)) return `${where} header ${h.name} is declared twice`;
       seen.add(lower);
     }
@@ -234,7 +246,16 @@ export function routeDescriptionProblem(description: OpenApiRouteDescription): s
  * because one entry would then need two descriptions. A further status is a member here and a
  * branch in the emitter, which is the point of the union.
  */
-export const OPENAPI_ROUTE_REFUSAL_STATUSES = ["400", "403", "404", "409", "412", "422", "428", "503"] as const;
+export const OPENAPI_ROUTE_REFUSAL_STATUSES = [
+  "400",
+  "403",
+  "404",
+  "409",
+  "412",
+  "422",
+  "428",
+  "503",
+] as const;
 export type OpenApiRouteRefusalStatus = (typeof OPENAPI_ROUTE_REFUSAL_STATUSES)[number];
 
 /**
@@ -302,7 +323,8 @@ export const SHARED_AI_ROUTE_REFUSALS = {
   providerUnpriced: {
     status: "503",
     code: "provider_unpriced",
-    sentence: "The AI provider publishes no price, so no request ceiling can be enforced and nothing was sent.",
+    sentence:
+      "The AI provider publishes no price, so no request ceiling can be enforced and nothing was sent.",
   },
 } as const satisfies Readonly<Record<string, OpenApiRouteRefusal>>;
 
@@ -373,7 +395,11 @@ const deprecationHeaderObject = (deprecatedAtMs: number): Readonly<Record<string
     "This path is a deprecated spelling of the operation (RFC 9745): the instant it was deprecated, as `@` " +
     "and epoch seconds. Move to the canonical path.",
   required: true,
-  schema: { type: "string", pattern: "^@[0-9]+$", examples: [`@${String(Math.floor(deprecatedAtMs / 1000))}`] },
+  schema: {
+    type: "string",
+    pattern: "^@[0-9]+$",
+    examples: [`@${String(Math.floor(deprecatedAtMs / 1000))}`],
+  },
 });
 
 const routeRefusalArm = (refusal: OpenApiRouteRefusal): ResponseArm => ({
@@ -523,7 +549,11 @@ const ref = (name: string): JsonSchema => ({ $ref: `#/components/schemas/${name}
 const SUBJECT_ACCESS_REQUEST_SCHEMA: JsonSchema = {
   type: "object",
   description: "A `dataSubject` identifier field and the value to find the person by.",
-  properties: { entity: { type: "string" }, field: { type: "string" }, value: { type: "string", description: "At most 1024 characters." } },
+  properties: {
+    entity: { type: "string" },
+    field: { type: "string" },
+    value: { type: "string", description: "At most 1024 characters." },
+  },
   required: ["entity", "field", "value"],
   additionalProperties: false,
 };
@@ -625,7 +655,9 @@ const composeResponse = (arms: readonly ResponseArm[]): Readonly<Record<string, 
   const headerNames = uniqueInOrder(arms.flatMap((a) => Object.keys(a.headers ?? {})));
   const headers: Record<string, ArmHeader> = {};
   for (const name of headerNames) {
-    const declared = arms.flatMap((a) => (a.headers?.[name] !== undefined ? [a.headers[name]] : []));
+    const declared = arms.flatMap((a) =>
+      a.headers?.[name] !== undefined ? [a.headers[name]] : [],
+    );
     headers[name] = {
       description: declared.map((h) => h.description).join(" "),
       required: declared.length === arms.length && declared.every((h) => h.required),
@@ -813,7 +845,9 @@ const tenantStateProblemSchema = (decl: OpenApiTenantStatusDeclaration): JsonSch
   required: ["type", "title", "status", "detail", "tenantStatus", "reason"],
 });
 
-const tenantStatusUnavailableProblemSchema = (decl: OpenApiTenantStatusDeclaration): JsonSchema => ({
+const tenantStatusUnavailableProblemSchema = (
+  decl: OpenApiTenantStatusDeclaration,
+): JsonSchema => ({
   type: "object",
   description:
     "The tenant-status gate could not establish the workspace's lifecycle state, so the request was " +
@@ -986,7 +1020,12 @@ interface ActionHandlerRefusals {
   readonly audited: boolean;
 }
 
-const NO_REFUSALS = { conflicts: [], whenStateConditioned: [], whenReferenced: [], unprocessable: [] } as const;
+const NO_REFUSALS = {
+  conflicts: [],
+  whenStateConditioned: [],
+  whenReferenced: [],
+  unprocessable: [],
+} as const;
 
 export const ACTION_HANDLER_REFUSALS: Readonly<Record<RouteAction, ActionHandlerRefusals>> = {
   list: { ...NO_REFUSALS, notFound: false, checked: false, audited: false },
@@ -1010,7 +1049,12 @@ export const ACTION_HANDLER_REFUSALS: Readonly<Record<RouteAction, ActionHandler
     notFound: true,
     conflicts: ["conflict", "unique_violation"],
     whenStateConditioned: ["state_changed"],
-    unprocessable: ["validation_failed", "field_not_declared", "field_server_owned", "reference_not_found"],
+    unprocessable: [
+      "validation_failed",
+      "field_not_declared",
+      "field_server_owned",
+      "reference_not_found",
+    ],
     checked: true,
     audited: true,
   },
@@ -1227,7 +1271,10 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
   // One component per code, so two routes declaring one code must declare one body. A second,
   // different declaration would leave one of the two routes described by the other's schema, which
   // is a body the server does not send — refused rather than resolved by whichever came first.
-  const declaredRefusalSchemas = new Map<string, { readonly schema: JsonSchema; readonly operationId: string }>();
+  const declaredRefusalSchemas = new Map<
+    string,
+    { readonly schema: JsonSchema; readonly operationId: string }
+  >();
   for (const [operationId, refusals] of input.routeRefusals) {
     for (const refusal of refusals) {
       const name = routeRefusalComponent(refusal.code);
@@ -1263,8 +1310,10 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       ...(handled.notFound ? ["404"] : []),
       // Over-approximated: whether this entity's state-conditioned or referenced arms apply is decided
       // below, and a declaration colliding with an arm that might is refused rather than guessed.
-      ...(handled.conflicts.length + handled.whenStateConditioned.length + handled.whenReferenced.length > 0 ||
-      handled.checked
+      ...(handled.conflicts.length +
+        handled.whenStateConditioned.length +
+        handled.whenReferenced.length >
+        0 || handled.checked
         ? ["409"]
         : []),
       ...(handled.unprocessable.length > 0 || handled.checked ? ["422"] : []),
@@ -1294,26 +1343,38 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
         document: null,
         refused: {
           kind: "route_description_conflict",
-          detail: "a route description was supplied for an operation whose success this emitter already describes",
+          detail:
+            "a route description was supplied for an operation whose success this emitter already describes",
           operationIds: [operationId],
         },
       };
     }
     const problem = routeDescriptionProblem(description);
     if (problem !== null) {
-      return { document: null, refused: { kind: "route_description_invalid", detail: problem, operationIds: [operationId] } };
+      return {
+        document: null,
+        refused: {
+          kind: "route_description_invalid",
+          detail: problem,
+          operationIds: [operationId],
+        },
+      };
     }
   }
   const schemas: Record<string, JsonSchema> = {
     Problem: problemSchema,
     HandlerError: handlerErrorSchema,
-    ...(input.residency !== null ? { [RESIDENCY_PROBLEM_COMPONENT]: residencyProblemSchema() } : {}),
+    ...(input.residency !== null
+      ? { [RESIDENCY_PROBLEM_COMPONENT]: residencyProblemSchema() }
+      : {}),
   };
   // The refusal bodies only some deployments answer, added after the operations are built and only
   // if one referenced them: a schema no operation can produce would be a dead component.
   const tenantStatusDecl = input.tenantStatus;
   const lazySchemas: Readonly<Record<string, () => JsonSchema>> = {
-    ...Object.fromEntries([...declaredRefusalSchemas].map(([name, { schema }]) => [name, () => schema])),
+    ...Object.fromEntries(
+      [...declaredRefusalSchemas].map(([name, { schema }]) => [name, () => schema]),
+    ),
     [VALIDATION_FAILED_COMPONENT]: () => validationFailedSchema,
     ...(tenantStatusDecl !== null
       ? {
@@ -1329,15 +1390,21 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
   // references it, so a component no operation uses is never emitted.
   const responseComponents: Record<string, Readonly<Record<string, unknown>>> = {};
   const armSchemas = new Set<string>();
-  const useResponse = (name: string, arms: readonly ResponseArm[]): Readonly<Record<string, unknown>> => {
+  const useResponse = (
+    name: string,
+    arms: readonly ResponseArm[],
+  ): Readonly<Record<string, unknown>> => {
     if (responseComponents[name] === undefined) {
       responseComponents[name] = composeResponse(arms);
-      for (const arm of arms) for (const schema of [...arm.problem, ...arm.json]) armSchemas.add(schema);
+      for (const arm of arms)
+        for (const schema of [...arm.problem, ...arm.json]) armSchemas.add(schema);
     }
     return responseRef(name);
   };
   if (input.residency !== null) {
-    responseComponents[RESIDENCY_MISDIRECTED_RESPONSE] = residencyMisdirectedResponse(input.residency);
+    responseComponents[RESIDENCY_MISDIRECTED_RESPONSE] = residencyMisdirectedResponse(
+      input.residency,
+    );
   }
   // The entities another entity references, which are the ones whose delete a store can refuse
   // `record_referenced`. Over the resolved fields, so a trait's reference counts (ADR-0361).
@@ -1360,7 +1427,12 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
         },
       };
     }
-    const built = entitySchemas(entity, traits, entityLifecycleShape(input.manifest, entity.name), surface);
+    const built = entitySchemas(
+      entity,
+      traits,
+      entityLifecycleShape(input.manifest, entity.name),
+      surface,
+    );
     const base = entityCamel(entity.name);
     const name = `${base.charAt(0).toUpperCase()}${base.slice(1)}`;
     schemas[name] = built.response;
@@ -1383,7 +1455,9 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
 
     const spec = specByOperation.get(route.operationId);
     const entityName =
-      spec === undefined ? null : `${entityCamel(spec.entity).charAt(0).toUpperCase()}${entityCamel(spec.entity).slice(1)}`;
+      spec === undefined
+        ? null
+        : `${entityCamel(spec.entity).charAt(0).toUpperCase()}${entityCamel(spec.entity).slice(1)}`;
 
     // A path parameter is `required: true` by the specification — OpenAPI permits no other value —
     // and carries the matcher's own pattern where the segment declares one, anchored, so a
@@ -1432,7 +1506,10 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       ...(tenantStatus !== null ? [tenantStateForbiddenArm(tenantStatus)] : []),
       ...declaredArms("403"),
     ];
-    responses["403"] = useResponse(`${FORBIDDEN_RESPONSE}${forbiddenArms.map((a) => a.key).join("")}`, forbiddenArms);
+    responses["403"] = useResponse(
+      `${FORBIDDEN_RESPONSE}${forbiddenArms.map((a) => a.key).join("")}`,
+      forbiddenArms,
+    );
     if (isList) responses["400"] = LIST_QUERY_REFUSED_RESPONSE;
 
     if (spec !== undefined) {
@@ -1490,12 +1567,20 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     if (unavailableArms.length > 0) {
       // A declared 503 always admits the gateway's own, and on a route that is not the entity
       // handler (and not an association write, whose one 503 is the audit's) that route's own too.
-      const isAssociationWrite = input.writeAudit?.associationWriteOperationIds.has(route.operationId) === true;
-      if (spec === undefined && !isAssociationWrite && !unavailableArms.includes(RESIDENCY_UNAVAILABLE_ARM)) {
+      const isAssociationWrite =
+        input.writeAudit?.associationWriteOperationIds.has(route.operationId) === true;
+      if (
+        spec === undefined &&
+        !isAssociationWrite &&
+        !unavailableArms.includes(RESIDENCY_UNAVAILABLE_ARM)
+      ) {
         unavailableArms.push(ROUTE_OWN_UNAVAILABLE_ARM);
       }
       unavailableArms.push(GATEWAY_UNAVAILABLE_ARM);
-      responses["503"] = useResponse(`Unavailable${unavailableArms.map((a) => a.key).join("")}`, unavailableArms);
+      responses["503"] = useResponse(
+        `Unavailable${unavailableArms.map((a) => a.key).join("")}`,
+        unavailableArms,
+      );
     }
 
     // A deprecated slug alias (ADR-0546) is the same operation at an old spelling of its path. OpenAPI
@@ -1505,7 +1590,9 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     const alias = isPathAliasRoute(route);
     const aliasSlugs = alias
       ? route.pathSegments.flatMap((seg, i) =>
-          seg.kind === "literal" && (i === 1 || i === 3) && legacySlugs.has(seg.value) ? [seg.value] : [],
+          seg.kind === "literal" && (i === 1 || i === 3) && legacySlugs.has(seg.value)
+            ? [seg.value]
+            : [],
         )
       : [];
     const operation: Record<string, unknown> = {
@@ -1534,13 +1621,18 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     } else if (route.operationId === SUBJECT_ACCESS_OPERATION_ID) {
       // Described here because this module owns its shape (ADR-0488): an export is not an entity's
       // record, so no `RouteSpec` names it, and a generated client must learn the body it posts.
-      operation["requestBody"] = { required: true, content: { "application/json": { schema: SUBJECT_ACCESS_REQUEST_SCHEMA } } };
+      operation["requestBody"] = {
+        required: true,
+        content: { "application/json": { schema: SUBJECT_ACCESS_REQUEST_SCHEMA } },
+      };
       responses["200"] = {
-        description: "Every record this tenant holds about the subject, as one self-describing document.",
+        description:
+          "Every record this tenant holds about the subject, as one self-describing document.",
         content: { "application/json": { schema: SUBJECT_ACCESS_EXPORT_SCHEMA } },
       };
       responses["400"] = {
-        description: "The body is malformed, or names a field this tenant's manifest does not declare.",
+        description:
+          "The body is malformed, or names a field this tenant's manifest does not declare.",
         content: { "application/json": { schema: ref("HandlerError") } },
       };
       responses["422"] = {
@@ -1559,7 +1651,11 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
       responses[success.status] = {
         description: success.description,
         ...(success.headers !== undefined && success.headers.length > 0
-          ? { headers: Object.fromEntries(success.headers.map((h) => [h.name, responseHeaderObject(h)])) }
+          ? {
+              headers: Object.fromEntries(
+                success.headers.map((h) => [h.name, responseHeaderObject(h)]),
+              ),
+            }
           : {}),
         ...(success.content !== undefined
           ? { content: { [success.content.mediaType]: { schema: success.content.schema } } }
@@ -1623,12 +1719,23 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     // are built per operation; the refusal entries are shared components a `$ref` points at, which
     // cannot carry a header for one operation without forking every one of them.
     // Only where the gateway sends it: `withDeprecationHeader` skips an instant it cannot parse.
-    const deprecatedAt = alias && route.deprecatedSince !== null ? Date.parse(route.deprecatedSince) : Number.NaN;
+    const deprecatedAt =
+      alias && route.deprecatedSince !== null ? Date.parse(route.deprecatedSince) : Number.NaN;
     if (Number.isFinite(deprecatedAt)) {
       for (const [status, entry] of Object.entries(responses)) {
-        if (!status.startsWith("2") || entry === null || typeof entry !== "object" || "$ref" in entry) continue;
-        const prior = (entry as { readonly headers?: Readonly<Record<string, unknown>> }).headers ?? {};
-        responses[status] = { ...entry, headers: { ...prior, Deprecation: deprecationHeaderObject(deprecatedAt) } };
+        if (
+          !status.startsWith("2") ||
+          entry === null ||
+          typeof entry !== "object" ||
+          "$ref" in entry
+        )
+          continue;
+        const prior =
+          (entry as { readonly headers?: Readonly<Record<string, unknown>> }).headers ?? {};
+        responses[status] = {
+          ...entry,
+          headers: { ...prior, Deprecation: deprecationHeaderObject(deprecatedAt) },
+        };
       }
     }
 
@@ -1712,7 +1819,9 @@ export const buildOpenApiDocument = (input: OpenApiEmitInput): OpenApiEmit => {
     security: security.requirement,
     paths,
     "x-crossengin-coverage": coverage,
-    ...(undescribableFields.length > 0 ? { "x-crossengin-undescribable-fields": undescribableFields } : {}),
+    ...(undescribableFields.length > 0
+      ? { "x-crossengin-undescribable-fields": undescribableFields }
+      : {}),
   };
   return { document, refused: null };
 };

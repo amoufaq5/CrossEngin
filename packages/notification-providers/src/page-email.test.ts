@@ -81,10 +81,7 @@ const hangingFetch: FetchLike = (_url, init) =>
 
 const ACCEPTED = JSON.stringify({ MessageId: "0100018c-ses-message-id" });
 
-function sender(
-  fetchImpl: FetchLike,
-  over: Partial<EmailPageSenderOptions> = {},
-): EmailPageSender {
+function sender(fetchImpl: FetchLike, over: Partial<EmailPageSenderOptions> = {}): EmailPageSender {
   return new EmailPageSender({
     region: "eu-west-1",
     fromAddress: FROM,
@@ -220,9 +217,7 @@ describe("send", () => {
   it("posts a Simple SES v2 message to the regional endpoint", async () => {
     const fake = new SignalFetch(200, ACCEPTED);
     await sender(fake.fn).send(CONTENT, TO);
-    expect(fake.only.url).toBe(
-      "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
-    );
+    expect(fake.only.url).toBe("https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails");
     expect(fake.only.method).toBe("POST");
     const payload = fake.payload as {
       FromEmailAddress: string;

@@ -48,7 +48,16 @@ export interface DedupStats {
  * persists.
  */
 export class UsageMeter {
-  private readonly buckets = new Map<string, { tenantId: string; subscriptionId: string; meter: MeterId; quantity: number; eventCount: number }>();
+  private readonly buckets = new Map<
+    string,
+    {
+      tenantId: string;
+      subscriptionId: string;
+      meter: MeterId;
+      quantity: number;
+      eventCount: number;
+    }
+  >();
   private readonly seen = new Map<string, number>();
   private readonly retentionMs: number;
   private readonly maxKeys: number;
@@ -59,7 +68,9 @@ export class UsageMeter {
     this.retentionMs = options.dedupRetentionMs ?? DEFAULT_DEDUP_RETENTION_MS;
     this.maxKeys = options.maxDedupKeys ?? DEFAULT_MAX_DEDUP_KEYS;
     if (!(this.retentionMs > 0) || !Number.isInteger(this.maxKeys) || this.maxKeys < 1) {
-      throw new Error("UsageMeter: dedupRetentionMs must be > 0 and maxDedupKeys a positive integer");
+      throw new Error(
+        "UsageMeter: dedupRetentionMs must be > 0 and maxDedupKeys a positive integer",
+      );
     }
   }
 

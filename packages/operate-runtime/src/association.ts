@@ -13,21 +13,31 @@ import {
   type RoleName,
 } from "@crossengin/auth";
 import type { PathSegment, ResolvedPrincipal, RouteDefinition } from "@crossengin/api-gateway";
-import { principalAbacAttributes, principalActorId, principalUserId } from "@crossengin/api-gateway";
+import {
+  principalAbacAttributes,
+  principalActorId,
+  principalUserId,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE } from "./list-query.js";
 import { entityCamel, resourceSlug, routeId } from "./slugs.js";
 import type { EntityRecord, EntityStore } from "./store.js";
-import { auditUnavailable, isEntityAuditUnrecorded, type EntityWriteAuditor } from "./entity-audit.js";
+import {
+  auditUnavailable,
+  isEntityAuditUnrecorded,
+  type EntityWriteAuditor,
+} from "./entity-audit.js";
 
 /**
  * Parses an association list's `?limit` — the cap on how many linked records to
  * fetch. Clamped to `MAX_PAGE_SIZE`, defaulting to `DEFAULT_PAGE_SIZE`. A caller
  * that wants the exact total uses the sibling `…/count` route (unbounded).
  */
-function parseAssocLimit(query: Readonly<Record<string, string | readonly string[]>> | undefined): number {
+function parseAssocLimit(
+  query: Readonly<Record<string, string | readonly string[]>> | undefined,
+): number {
   const raw = query?.["limit"];
   const value = Array.isArray(raw) ? raw[0] : raw;
   const n = Number(value);
@@ -41,7 +51,9 @@ function parseAssocLimit(query: Readonly<Record<string, string | readonly string
  * negative values reset to 0, so a stale/forged cursor is safe (it just starts
  * over rather than erroring).
  */
-function parseAssocCursor(query: Readonly<Record<string, string | readonly string[]>> | undefined): number {
+function parseAssocCursor(
+  query: Readonly<Record<string, string | readonly string[]>> | undefined,
+): number {
   const raw = query?.["cursor"];
   const value = Array.isArray(raw) ? raw[0] : raw;
   const n = Number(value);
@@ -116,7 +128,13 @@ interface RelationLike {
   readonly right?: string;
 }
 
-function assocSpec(owner: string, related: string, left: string, right: string, ownerIsLeft: boolean): AssociationRouteSpec {
+function assocSpec(
+  owner: string,
+  related: string,
+  left: string,
+  right: string,
+  ownerIsLeft: boolean,
+): AssociationRouteSpec {
   return {
     operationId: `${entityCamel(owner)}.${entityCamel(related)}.list`,
     method: "GET",
@@ -227,7 +245,10 @@ function forbidden(decision: AuthorizationDecision, structuralReason?: string): 
   });
 }
 
-function authPrincipal(resolved: ResolvedPrincipal | null, principalRoles: AssociationHandlerContext["principalRoles"]): Principal {
+function authPrincipal(
+  resolved: ResolvedPrincipal | null,
+  principalRoles: AssociationHandlerContext["principalRoles"],
+): Principal {
   const { primaryRole, secondaryRoles } = principalRoles(resolved);
   return {
     kind: "user",
@@ -267,7 +288,10 @@ function admitted(
  * refused ones dropped. Its cursor needs no addressing guard and cannot be unsettled by the
  * filtering — see the two comments inside.
  */
-export function buildAssociationListHandler(spec: AssociationRouteSpec, ctx: AssociationHandlerContext): Handler {
+export function buildAssociationListHandler(
+  spec: AssociationRouteSpec,
+  ctx: AssociationHandlerContext,
+): Handler {
   return async ({ request, principal, params }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null) return json(401, { error: "tenant_required" });
@@ -285,7 +309,9 @@ export function buildAssociationListHandler(spec: AssociationRouteSpec, ctx: Ass
       entity: spec.relatedEntity,
       operation: "list",
       ...(ctx.abacEvaluator !== undefined ? { abacEvaluator: ctx.abacEvaluator } : {}),
-      ...(ctx.abacBatchEvaluator !== undefined ? { abacBatchEvaluator: ctx.abacBatchEvaluator } : {}),
+      ...(ctx.abacBatchEvaluator !== undefined
+        ? { abacBatchEvaluator: ctx.abacBatchEvaluator }
+        : {}),
     };
     const decision = rbacCheck(check);
     const obligationOutstanding =
@@ -295,7 +321,10 @@ export function buildAssociationListHandler(spec: AssociationRouteSpec, ctx: Ass
     if (!decision.allowed && !obligationOutstanding) return forbidden(decision);
 
     if (!isAssociationReader(ctx.store)) {
-      return json(501, { error: "associations_unsupported", detail: "the entity store does not support associations" });
+      return json(501, {
+        error: "associations_unsupported",
+        detail: "the entity store does not support associations",
+      });
     }
 
     const ownerId = params["id"] ?? "";
@@ -313,7 +342,9 @@ export function buildAssociationListHandler(spec: AssociationRouteSpec, ctx: Ass
     const offset = parseAssocCursor(query);
     const allIds = links.map((l) => (spec.ownerIsLeft ? l.rightId : l.leftId));
     const pageIds = allIds.slice(offset, offset + limit);
-    const records = await Promise.all(pageIds.map((id) => ctx.store.get(tenantId, spec.relatedEntity, id)));
+    const records = await Promise.all(
+      pageIds.map((id) => ctx.store.get(tenantId, spec.relatedEntity, id)),
+    );
     const loaded = records.filter((r): r is EntityRecord => r !== null);
     // One `rbacCheckForRecords` over the loaded related records, never a loop of `rbacCheck`: the
     // entity, grant and role arms do not depend on the record, so they are resolved once for the
@@ -352,11 +383,23 @@ export interface AssociationCountRouteSpec {
   readonly ownerIsLeft: boolean;
 }
 
-function countSpec(owner: string, related: string, left: string, right: string, ownerIsLeft: boolean): AssociationCountRouteSpec {
+function countSpec(
+  owner: string,
+  related: string,
+  left: string,
+  right: string,
+  ownerIsLeft: boolean,
+): AssociationCountRouteSpec {
   return {
     operationId: `${entityCamel(owner)}.${entityCamel(related)}.count`,
     method: "GET",
-    pathSegments: [lit("v1"), lit(resourceSlug(owner)), ID_PARAM, lit(resourceSlug(related)), lit("count")],
+    pathSegments: [
+      lit("v1"),
+      lit(resourceSlug(owner)),
+      ID_PARAM,
+      lit(resourceSlug(related)),
+      lit("count"),
+    ],
     ownerEntity: owner,
     relatedEntity: related,
     left,
@@ -370,7 +413,9 @@ function countSpec(owner: string, related: string, left: string, right: string, 
  * (each side counts the other), or one for a self-relation. Duplicate owner→related pairs are de-duped
  * by operationId, mirroring `manifestAssociationRoutes`.
  */
-export function manifestAssociationCountRoutes(manifest: Manifest): readonly AssociationCountRouteSpec[] {
+export function manifestAssociationCountRoutes(
+  manifest: Manifest,
+): readonly AssociationCountRouteSpec[] {
   const relations = (manifest.relations ?? []) as ReadonlyArray<RelationLike>;
   const out: AssociationCountRouteSpec[] = [];
   const seen = new Set<string>();
@@ -415,7 +460,10 @@ const COUNT_HAS_NO_ROWS_TO_FILTER =
  * `{count}`: the number of the owner's association links (`countLinks` narrowed to the owner side). A
  * store without count support returns `501 associations_unsupported` rather than a fabricated zero.
  */
-export function buildAssociationCountHandler(spec: AssociationCountRouteSpec, ctx: AssociationHandlerContext): Handler {
+export function buildAssociationCountHandler(
+  spec: AssociationCountRouteSpec,
+  ctx: AssociationHandlerContext,
+): Handler {
   return async ({ principal, params }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null) return json(401, { error: "tenant_required" });
@@ -445,7 +493,10 @@ export function buildAssociationCountHandler(spec: AssociationCountRouteSpec, ct
     }
 
     if (!isAssociationCounter(ctx.store)) {
-      return json(501, { error: "associations_unsupported", detail: "the entity store does not support associations" });
+      return json(501, {
+        error: "associations_unsupported",
+        detail: "the entity store does not support associations",
+      });
     }
 
     const ownerId = params["id"] ?? "";
@@ -461,7 +512,13 @@ export function buildAssociationCountHandler(spec: AssociationCountRouteSpec, ct
 
 /** The write side of the association API — link / unlink two rows across a `many_to_many` relation. */
 export interface AssociationWriter {
-  link(tenantId: string, leftEntity: string, rightEntity: string, leftId: string, rightId: string): Promise<void>;
+  link(
+    tenantId: string,
+    leftEntity: string,
+    rightEntity: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<void>;
   unlink(
     tenantId: string,
     leftEntity: string,
@@ -508,7 +565,13 @@ function writeSpec(
     operationId: `${entityCamel(owner)}.${entityCamel(related)}.${action}`,
     action,
     method: action === "link" ? "PUT" : "DELETE",
-    pathSegments: [lit("v1"), lit(resourceSlug(owner)), ID_PARAM, lit(resourceSlug(related)), RELATED_ID_PARAM],
+    pathSegments: [
+      lit("v1"),
+      lit(resourceSlug(owner)),
+      ID_PARAM,
+      lit(resourceSlug(related)),
+      RELATED_ID_PARAM,
+    ],
     ownerEntity: owner,
     relatedEntity: related,
     left,
@@ -518,7 +581,9 @@ function writeSpec(
 }
 
 /** The link + unlink routes derived from a manifest's `many_to_many` relations (both directions). */
-export function manifestAssociationWriteRoutes(manifest: Manifest): readonly AssociationWriteRouteSpec[] {
+export function manifestAssociationWriteRoutes(
+  manifest: Manifest,
+): readonly AssociationWriteRouteSpec[] {
   const relations = (manifest.relations ?? []) as ReadonlyArray<RelationLike>;
   const out: AssociationWriteRouteSpec[] = [];
   const seen = new Set<string>();
@@ -531,7 +596,8 @@ export function manifestAssociationWriteRoutes(manifest: Manifest): readonly Ass
     if (rel.kind !== "many_to_many" || rel.left === undefined || rel.right === undefined) continue;
     for (const action of ["link", "unlink"] as const) {
       add(writeSpec(rel.left, rel.right, rel.left, rel.right, true, action));
-      if (rel.left !== rel.right) add(writeSpec(rel.right, rel.left, rel.left, rel.right, false, action));
+      if (rel.left !== rel.right)
+        add(writeSpec(rel.right, rel.left, rel.left, rel.right, false, action));
     }
   }
   return out;
@@ -563,7 +629,10 @@ export function associationWriteRouteFromSpec(spec: AssociationWriteRouteSpec): 
  * existed. Maps the `{id}` (owner) + `{relatedId}` to the relation's (left, right) via `ownerIsLeft`.
  * `501 associations_unsupported` when the store can't write associations.
  */
-export function buildAssociationWriteHandler(spec: AssociationWriteRouteSpec, ctx: AssociationHandlerContext): Handler {
+export function buildAssociationWriteHandler(
+  spec: AssociationWriteRouteSpec,
+  ctx: AssociationHandlerContext,
+): Handler {
   return async ({ request, principal, params }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null) return json(401, { error: "tenant_required" });
@@ -588,7 +657,10 @@ export function buildAssociationWriteHandler(spec: AssociationWriteRouteSpec, ct
     if (!decision.allowed) return forbidden(decision);
 
     if (!isAssociationWriter(ctx.store)) {
-      return json(501, { error: "associations_unsupported", detail: "the entity store does not support associations" });
+      return json(501, {
+        error: "associations_unsupported",
+        detail: "the entity store does not support associations",
+      });
     }
 
     const ownerId = params["id"] ?? "";

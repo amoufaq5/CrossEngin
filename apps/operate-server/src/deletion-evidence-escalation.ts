@@ -594,10 +594,7 @@ export interface DeletionEscalatorOptions {
    * time this runs the incident is durable and the page has gone out, so a failed note is a thinner
    * record and not a failed escalation — ADR-0327's rule for `appendPagedNote`.
    */
-  readonly note?: (
-    incidentId: string,
-    note: EscalationTimelineNote,
-  ) => void | Promise<void>;
+  readonly note?: (incidentId: string, note: EscalationTimelineNote) => void | Promise<void>;
   readonly clock?: () => Date;
   /**
    * The second argument is the **subject's** id — the request id for a request episode, the
@@ -926,9 +923,7 @@ export class DeletionEvidenceEscalator {
           // The episode's opening reading, so a later tick has something to compare against on the
           // record rather than in this process. Absent for every subject that has no kind, which is
           // what `currentStallKindOf` answers null for.
-          ...(about.stallKind === undefined
-            ? {}
-            : { [STALL_KIND_METADATA_KEY]: about.stallKind }),
+          ...(about.stallKind === undefined ? {} : { [STALL_KIND_METADATA_KEY]: about.stallKind }),
         },
       } satisfies IncidentDeclarationRequest);
       const page = planPageDirective(this.opts.config.alertPolicy, severity, record.id);

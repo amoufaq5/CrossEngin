@@ -15,7 +15,10 @@ const AGENT = "0190a000-0000-7000-8000-0000000000a1";
 const manifest = buildErpCorePack();
 const operations = agentOperationIndex(manifestRouteSpecs(manifest));
 
-function principal(roles: readonly string[], over: Partial<ResolvedPrincipal> = {}): ResolvedPrincipal {
+function principal(
+  roles: readonly string[],
+  over: Partial<ResolvedPrincipal> = {},
+): ResolvedPrincipal {
   return {
     principalId: PERSON,
     tenantId: TENANT,
@@ -56,7 +59,12 @@ function harness(opts: { readonly auditFails?: boolean } = {}) {
           createdAt: "2026-12-01T00:00:00.000Z",
           updatedAt: "2026-12-01T00:00:00.000Z",
           updatedBy: null,
-          task: { instructions: null, runEveryMinutes: null, maxStepsPerRun: 12, monthlyBudgetUsd: 5 },
+          task: {
+            instructions: null,
+            runEveryMinutes: null,
+            maxStepsPerRun: 12,
+            monthlyBudgetUsd: 5,
+          },
         };
         agents.set(rec.id, rec);
         return rec;
@@ -98,7 +106,12 @@ function harness(opts: { readonly auditFails?: boolean } = {}) {
     newId: () => AGENT,
   });
   const byId = new Map(routes.map((r) => [r.route.operationId, r.handler]));
-  const call = (op: string, p: ResolvedPrincipal | null, body?: unknown, params: Record<string, string> = {}) =>
+  const call = (
+    op: string,
+    p: ResolvedPrincipal | null,
+    body?: unknown,
+    params: Record<string, string> = {},
+  ) =>
     byId.get(op)!({ principal: p, parsedBody: body, params } as unknown as HandlerInput) as Promise<
       HandlerOutput & { readonly status: number; readonly body: Record<string, unknown> }
     >;
@@ -116,15 +129,23 @@ describe("creating an agent", () => {
       automaticWrites: ["Bill.create"],
     });
     expect(res.status).toBe(201);
-    expect(parseAgentToken(res.body["token"] as string)).toEqual({ tenantId: TENANT, agentId: AGENT });
+    expect(parseAgentToken(res.body["token"] as string)).toEqual({
+      tenantId: TENANT,
+      agentId: AGENT,
+    });
     expect(h.audit.map((a) => a.operation)).toEqual(["admin.agent_created"]);
     expect(h.agents.get(AGENT)?.createdBy).toBe(PERSON);
-    expect((res as { headers?: Record<string, string> }).headers?.["cache-control"]).toBe("no-store");
+    expect((res as { headers?: Record<string, string> }).headers?.["cache-control"]).toBe(
+      "no-store",
+    );
   });
 
   it("refuses a role the creator does not hold", async () => {
     const h = harness();
-    const res = await h.call("admin.agents.create", principal(["erp_admin"]), { name: "x", primaryRole: "controller" });
+    const res = await h.call("admin.agents.create", principal(["erp_admin"]), {
+      name: "x",
+      primaryRole: "controller",
+    });
     expect(res).toMatchObject({ status: 422, body: { error: "agent_role_escalation" } });
     expect(h.agents.size).toBe(0);
   });
@@ -140,10 +161,18 @@ describe("creating an agent", () => {
   it("refuses a malformed grant and one the roles could never use", async () => {
     const h = harness();
     expect(
-      await h.call("admin.agents.create", admin, { name: "x", primaryRole: "ap_clerk", automaticWrites: ["Bill.delete"] }),
+      await h.call("admin.agents.create", admin, {
+        name: "x",
+        primaryRole: "ap_clerk",
+        automaticWrites: ["Bill.delete"],
+      }),
     ).toMatchObject({ status: 422, body: { error: "automatic_write_invalid" } });
     expect(
-      await h.call("admin.agents.create", admin, { name: "x", primaryRole: "ap_clerk", automaticWrites: ["Employee.create"] }),
+      await h.call("admin.agents.create", admin, {
+        name: "x",
+        primaryRole: "ap_clerk",
+        automaticWrites: ["Employee.create"],
+      }),
     ).toMatchObject({ status: 422, body: { error: "automatic_write_not_permitted" } });
   });
 
@@ -158,10 +187,18 @@ describe("creating an agent", () => {
     const h = harness();
     const body = { name: "x", primaryRole: "ap_clerk" };
     expect(
-      await h.call("admin.agents.create", principal(["erp_admin"], { principalKind: "service_account" }), body),
+      await h.call(
+        "admin.agents.create",
+        principal(["erp_admin"], { principalKind: "service_account" }),
+        body,
+      ),
     ).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
     expect(
-      await h.call("admin.agents.create", principal(["erp_admin"], { principalKind: "agent", principalId: AGENT }), body),
+      await h.call(
+        "admin.agents.create",
+        principal(["erp_admin"], { principalKind: "agent", principalId: AGENT }),
+        body,
+      ),
     ).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
     expect(await h.call("admin.agents.create", principal(["ap_clerk"]), body)).toMatchObject({
       status: 403,
@@ -180,9 +217,15 @@ describe("managing an agent", () => {
   it("suspends, reactivates and revokes, forgetting the cached policy each time", async () => {
     const h = await created();
     const params = { agentId: AGENT };
-    expect((await h.call("admin.agents.status", admin, { status: "suspended" }, params)).status).toBe(200);
-    expect((await h.call("admin.agents.status", admin, { status: "active" }, params)).status).toBe(200);
-    expect((await h.call("admin.agents.status", admin, { status: "revoked" }, params)).status).toBe(200);
+    expect(
+      (await h.call("admin.agents.status", admin, { status: "suspended" }, params)).status,
+    ).toBe(200);
+    expect((await h.call("admin.agents.status", admin, { status: "active" }, params)).status).toBe(
+      200,
+    );
+    expect((await h.call("admin.agents.status", admin, { status: "revoked" }, params)).status).toBe(
+      200,
+    );
     expect(await h.call("admin.agents.status", admin, { status: "active" }, params)).toMatchObject({
       status: 409,
       body: { error: "agent_status_conflict" },
@@ -206,7 +249,12 @@ describe("managing an agent", () => {
     expect(ok.status).toBe(200);
     expect(h.agents.get(AGENT)?.automaticWrites).toEqual(["Bill.create", "Bill.update"]);
     expect(
-      await h.call("admin.agents.policy", principal(["erp_admin"]), { primaryRole: "ap_clerk" }, params),
+      await h.call(
+        "admin.agents.policy",
+        principal(["erp_admin"]),
+        { primaryRole: "ap_clerk" },
+        params,
+      ),
     ).toMatchObject({ status: 422, body: { error: "agent_role_escalation" } });
   });
 
@@ -228,9 +276,18 @@ describe("GET /v1/agent/self", () => {
       roles: ["ap_clerk"],
       automaticWrites: new Set(["Bill.create"]),
     });
-    const me = await h.call("agent.self.read", principal(["ap_clerk"], { principalKind: "agent", principalId: AGENT }));
-    expect(me).toMatchObject({ status: 200, body: { agentId: AGENT, automaticWrites: ["Bill.create"] } });
-    expect(await h.call("agent.self.read", admin)).toMatchObject({ status: 403, body: { error: "not_an_agent" } });
+    const me = await h.call(
+      "agent.self.read",
+      principal(["ap_clerk"], { principalKind: "agent", principalId: AGENT }),
+    );
+    expect(me).toMatchObject({
+      status: 200,
+      body: { agentId: AGENT, automaticWrites: ["Bill.create"] },
+    });
+    expect(await h.call("agent.self.read", admin)).toMatchObject({
+      status: 403,
+      body: { error: "not_an_agent" },
+    });
   });
 });
 
@@ -243,7 +300,11 @@ describe("checkAgentPolicy", () => {
     });
     expect(out).toEqual({
       ok: true,
-      policy: { primaryRole: "ap_clerk", secondaryRoles: [], automaticWrites: ["Bill.create", "Bill.update"] },
+      policy: {
+        primaryRole: "ap_clerk",
+        secondaryRoles: [],
+        automaticWrites: ["Bill.create", "Bill.update"],
+      },
     });
   });
 });

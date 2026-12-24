@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { CSV_REFUSALS, DEFAULT_CSV_LIMITS, parseCsv, utf8ByteLength, type CsvParseResult } from "./csv.js";
+import {
+  CSV_REFUSALS,
+  DEFAULT_CSV_LIMITS,
+  parseCsv,
+  utf8ByteLength,
+  type CsvParseResult,
+} from "./csv.js";
 
 function ok(result: CsvParseResult): Extract<CsvParseResult, { ok: true }> {
   if (!result.ok) throw new Error(`expected a parse, got ${result.refusal}: ${result.detail}`);
@@ -62,11 +68,17 @@ describe("parseCsv", () => {
   });
 
   it("refuses an unterminated quote at the row it opened on", () => {
-    expect(refused(parseCsv('a,b\n1,"open\n2,3\n'))).toMatchObject({ refusal: "unterminated_quote", rowNumber: 2 });
+    expect(refused(parseCsv('a,b\n1,"open\n2,3\n'))).toMatchObject({
+      refusal: "unterminated_quote",
+      rowNumber: 2,
+    });
   });
 
   it("refuses a quote inside an unquoted cell rather than guessing", () => {
-    expect(refused(parseCsv('a,b\n5" pipe,2\n'))).toMatchObject({ refusal: "quote_in_unquoted_field", rowNumber: 2 });
+    expect(refused(parseCsv('a,b\n5" pipe,2\n'))).toMatchObject({
+      refusal: "quote_in_unquoted_field",
+      rowNumber: 2,
+    });
   });
 
   it("refuses text after a closing quote", () => {
@@ -125,6 +137,11 @@ describe("parseCsv", () => {
         "xlsx_not_supported",
       ].sort(),
     );
-    expect(DEFAULT_CSV_LIMITS).toEqual({ maxBytes: 1_048_576, maxRows: 2_000, maxColumns: 100, maxCellChars: 10_000 });
+    expect(DEFAULT_CSV_LIMITS).toEqual({
+      maxBytes: 1_048_576,
+      maxRows: 2_000,
+      maxColumns: 100,
+      maxCellChars: 10_000,
+    });
   });
 });

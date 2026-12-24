@@ -164,9 +164,7 @@ export const MUTABLE_DEFINITION_STATUSES: ReadonlySet<DefinitionStatus> = (() =>
     }
     return false;
   };
-  return new Set(
-    (Object.keys(DEFINITION_TRANSITIONS) as DefinitionStatus[]).filter(reaches),
-  );
+  return new Set((Object.keys(DEFINITION_TRANSITIONS) as DefinitionStatus[]).filter(reaches));
 })();
 
 export const DEFINITION_PUBLICATION_DECISIONS = [
@@ -184,8 +182,7 @@ export const DEFINITION_PUBLICATION_DECISIONS = [
   "unchanged",
   "refused",
 ] as const;
-export type DefinitionPublicationDecision =
-  (typeof DEFINITION_PUBLICATION_DECISIONS)[number];
+export type DefinitionPublicationDecision = (typeof DEFINITION_PUBLICATION_DECISIONS)[number];
 
 export const DEFINITION_PUBLICATION_REFUSALS = [
   /** The proposal's `wfd_…` id is already filed under a different key or version. */
@@ -212,8 +209,7 @@ export const DEFINITION_PUBLICATION_REFUSALS = [
    */
   "status_transition_forbidden",
 ] as const;
-export type DefinitionPublicationRefusal =
-  (typeof DEFINITION_PUBLICATION_REFUSALS)[number];
+export type DefinitionPublicationRefusal = (typeof DEFINITION_PUBLICATION_REFUSALS)[number];
 
 export interface DefinitionPublicationInput {
   readonly proposed: WorkflowDefinition;
@@ -358,13 +354,8 @@ export function planDefinitionPublication(
     };
   }
 
-  const highest = [...scope].sort((a, b) =>
-    compareDefinitionVersions(b.version, a.version),
-  )[0];
-  if (
-    highest !== undefined &&
-    compareDefinitionVersions(proposed.version, highest.version) <= 0
-  ) {
+  const highest = [...scope].sort((a, b) => compareDefinitionVersions(b.version, a.version))[0];
+  if (highest !== undefined && compareDefinitionVersions(proposed.version, highest.version) <= 0) {
     return refuse(
       "version_not_monotonic",
       `${proposed.definitionKey} already holds ${highest.version}; ${proposed.version} would never be resolved by key`,
@@ -384,10 +375,7 @@ export function planDefinitionPublication(
  * invite callers to classify a change as "no behaviour difference", which is a judgement the digest
  * already makes and makes better.
  */
-export function nextDefinitionVersion(
-  current: string,
-  bump: "major" | "minor",
-): string {
+export function nextDefinitionVersion(current: string, bump: "major" | "minor"): string {
   const [major = 0, minor = 0] = current.split(".").map((p) => Number.parseInt(p, 10));
   if (!Number.isFinite(major) || !Number.isFinite(minor)) {
     throw new Error(`cannot bump unparseable version: ${JSON.stringify(current)}`);

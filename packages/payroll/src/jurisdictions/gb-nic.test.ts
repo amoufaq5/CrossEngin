@@ -10,7 +10,8 @@ import {
 
 const weekly = GB_2026_27_NIC_THRESHOLDS.weekly;
 const monthly = GB_2026_27_NIC_THRESHOLDS.monthly;
-const nic = (pence: number, cat: keyof typeof GB_2026_27_NIC_RATES, t = weekly) => calculateNic(pence, t, GB_2026_27_NIC_RATES[cat]);
+const nic = (pence: number, cat: keyof typeof GB_2026_27_NIC_RATES, t = weekly) =>
+  calculateNic(pence, t, GB_2026_27_NIC_RATES[cat]);
 
 describe("thresholds", () => {
   it("are what HMRC's rule derives from the annual figures, for every frequency", () => {
@@ -63,10 +64,18 @@ describe("HMRC worked examples (NI guidance for software developers 2026-27, app
 
 describe("boundaries", () => {
   it("charges nothing at or below the ST", () => {
-    expect(nic(9_600, "A")).toMatchObject({ employeePence: 0, employerPence: 0, reachedLel: false });
+    expect(nic(9_600, "A")).toMatchObject({
+      employeePence: 0,
+      employerPence: 0,
+      reachedLel: false,
+    });
   });
   it("charges the employer just above the ST, below the LEL", () => {
-    expect(nic(9_700, "A")).toMatchObject({ employeePence: 0, employerPence: 15, reachedLel: false });
+    expect(nic(9_700, "A")).toMatchObject({
+      employeePence: 0,
+      employerPence: 15,
+      reachedLel: false,
+    });
   });
   it("records the LEL as reached exactly at it", () => {
     expect(nic(12_900, "A").reachedLel).toBe(true);
@@ -80,7 +89,12 @@ describe("boundaries", () => {
     expect(nic(96_800, "A").employeePence).toBe(5_802);
   });
   it("splits earnings into the four bands", () => {
-    expect(nicBands(100_000, weekly)).toEqual({ stToFust: 38_500, ptToFust: 23_900, fustToUel: 48_600, aboveUel: 3_300 });
+    expect(nicBands(100_000, weekly)).toEqual({
+      stToFust: 38_500,
+      ptToFust: 23_900,
+      fustToUel: 48_600,
+      aboveUel: 3_300,
+    });
     expect(nicBands(-5, weekly)).toEqual({ stToFust: 0, ptToFust: 0, fustToUel: 0, aboveUel: 0 });
   });
 });
@@ -99,13 +113,19 @@ describe("category letters", () => {
     expect(nic(pay, "C", monthly)).toMatchObject({ employeePence: 0, employerPence: 68_745 });
   });
   it("J and Z: deferment at 2%", () => {
-    expect(nic(pay, "J", monthly)).toMatchObject({ employeePence: 6_282 + 1_622, employerPence: 68_745 });
+    expect(nic(pay, "J", monthly)).toMatchObject({
+      employeePence: 6_282 + 1_622,
+      employerPence: 68_745,
+    });
     expect(nic(pay, "Z", monthly)).toMatchObject({ employeePence: 7_904, employerPence: 12_165 });
   });
   it("H, M and V: no employer contribution up to the UEL", () => {
     // employer (5000 − 4189) × 15% = 121.65
     for (const cat of ["H", "M", "V"] as const) {
-      expect(nic(pay, cat, monthly), cat).toMatchObject({ employeePence: 26_750, employerPence: 12_165 });
+      expect(nic(pay, cat, monthly), cat).toMatchObject({
+        employeePence: 26_750,
+        employerPence: 12_165,
+      });
     }
   });
   it("F: Freeport relief up to the FUST only", () => {

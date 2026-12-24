@@ -42,11 +42,7 @@ function syntheticRowId(n: number): string {
  * table and passes while the real database stores nothing. Per branch, because the two statements
  * bind different counts, and a bare total would pass whichever branch happened to match.
  */
-function assertModelsEveryParam(
-  params: readonly unknown[],
-  modelled: number,
-  table: string,
-): void {
+function assertModelsEveryParam(params: readonly unknown[], modelled: number, table: string): void {
   if (params.length !== modelled) {
     throw new Error(
       `fakeChainPg models ${modelled.toString()} columns of ${table} and the statement bound ` +
@@ -93,10 +89,7 @@ export function fakeChainPg(): PgConnection {
         : "new row violates row-level security policy (row tenant is not the session's)";
     };
 
-    const query = async (
-      sql: string,
-      params?: readonly unknown[],
-    ): Promise<PgQueryResult> => {
+    const query = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       const p = params ?? [];
       assertBindArity(sql, p);
       if (sql.includes("app.platform_audit_write")) {
@@ -277,7 +270,9 @@ export function fakeChainPg(): PgConnection {
       // A statement this fake could not really serve raises rather than answering an empty result
       // (ADR-0350): `{rows: []}` here is a well-formed answer to a question nobody asked, so an
       // assertion about what a read *found* would pass vacuously the moment its shape changed.
-      throw new Error(`fakeChainPg cannot serve this statement: ${sql.replace(/\s+/g, " ").trim()}`);
+      throw new Error(
+        `fakeChainPg cannot serve this statement: ${sql.replace(/\s+/g, " ").trim()}`,
+      );
     };
 
     const client: PgConnection = {

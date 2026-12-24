@@ -77,7 +77,8 @@ export const REQUESTER_WITHHELD_CODES = Object.freeze({
 } as const);
 
 /** The one shape an address must have to be written to — the route's own check, restated for the store. */
-export const REQUESTER_CONTACT_EMAIL_SQL_PATTERN = "^[^@[:space:]]{1,64}@[^@[:space:]]+\\.[^@[:space:]]+$";
+export const REQUESTER_CONTACT_EMAIL_SQL_PATTERN =
+  "^[^@[:space:]]{1,64}@[^@[:space:]]+\\.[^@[:space:]]+$";
 const REQUESTER_CONTACT_EMAIL = /^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$/;
 
 export function isSendableRequesterAddress(value: string | null | undefined): value is string {
@@ -100,7 +101,8 @@ export function buildExtensionNoticeDispatch(input: {
   readonly locale: string;
   readonly queuedAt: string;
 }): DispatchInput {
-  if (!REQUEST_ID.test(input.requestId)) throw new Error("an extension notice needs a sar_ request id");
+  if (!REQUEST_ID.test(input.requestId))
+    throw new Error("an extension notice needs a sar_ request id");
   const key = extensionNoticeKey(input.requestId);
   return {
     id: `disp_${sha256(key).slice(0, DISPATCH_ID_HEX)}`,
@@ -117,7 +119,9 @@ export function buildExtensionNoticeDispatch(input: {
       tenantId: input.tenantId,
       requestId: input.requestId,
     }),
-    variablesSha256: sha256(JSON.stringify([SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice, input.requestId])),
+    variablesSha256: sha256(
+      JSON.stringify([SUBJECT_ACCESS_NOTICE_TEMPLATES.extensionNotice, input.requestId]),
+    ),
     correlationId: input.requestId,
     idempotencyKey: key,
     status: "queued",

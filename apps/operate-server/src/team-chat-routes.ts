@@ -166,7 +166,10 @@ function personView(p: ChatPerson): Record<string, unknown> {
   return { userId: p.userId, displayName: p.displayName, email: p.email };
 }
 
-function messageView(m: ChatMessage, people: ReadonlyMap<string, ChatPerson>): Record<string, unknown> {
+function messageView(
+  m: ChatMessage,
+  people: ReadonlyMap<string, ChatPerson>,
+): Record<string, unknown> {
   return {
     id: m.id,
     channelId: m.channelId,
@@ -208,7 +211,12 @@ function channelView(
   };
 }
 
-export type RecordReadability = "readable" | "forbidden" | "not_found" | "not_served" | "unavailable";
+export type RecordReadability =
+  | "readable"
+  | "forbidden"
+  | "not_found"
+  | "not_served"
+  | "unavailable";
 
 /**
  * Whether `principal` may read one record now, by running the entity's own `read` as them. The body is
@@ -253,50 +261,84 @@ export async function recordReadability(
 function readabilityRefusal(r: Exclude<RecordReadability, "readable">): HandlerOutput {
   switch (r) {
     case "forbidden":
-      return refuse(403, "chat_record_not_readable", "you may not read this record, so you may not read its discussion");
+      return refuse(
+        403,
+        "chat_record_not_readable",
+        "you may not read this record, so you may not read its discussion",
+      );
     case "not_found":
       return refuse(404, "chat_record_not_found", "no such record");
     case "not_served":
       return refuse(404, "chat_record_not_served", "this deployment serves no such record type");
     case "unavailable":
-      return refuse(503, "chat_unavailable", "whether you may read this record could not be established");
+      return refuse(
+        503,
+        "chat_unavailable",
+        "whether you may read this record could not be established",
+      );
   }
 }
 
 /** A principal standing for another person, built from their membership in this company. */
-export function principalForPerson(tenantId: string, person: ChatPerson, now: Date): ResolvedPrincipal {
+export function principalForPerson(
+  tenantId: string,
+  person: ChatPerson,
+  now: Date,
+): ResolvedPrincipal {
   return {
     principalId: person.userId,
     tenantId,
     principalKind: "user",
     authScheme: "bearer_jwt",
-    grantedScopes: [person.primaryRole, ...person.secondaryRoles.filter((r) => r !== person.primaryRole)],
+    grantedScopes: [
+      person.primaryRole,
+      ...person.secondaryRoles.filter((r) => r !== person.primaryRole),
+    ],
     mfaProofAgeSeconds: null,
     resolvedAt: now.toISOString(),
   };
 }
 
 type ChannelAccess =
-  | { readonly kind: "ok"; readonly channel: ChatChannel; readonly membership: ChatMembership | null }
+  | {
+      readonly kind: "ok";
+      readonly channel: ChatChannel;
+      readonly membership: ChatMembership | null;
+    }
   | { readonly kind: "refused"; readonly output: HandlerOutput };
 
 const CHANNEL_NOT_FOUND = refuse(404, "chat_channel_not_found", "no such conversation");
 
-async function channelAccess(ctx: TeamChatRoutesContext, viewer: Viewer, channelId: string): Promise<ChannelAccess> {
+async function channelAccess(
+  ctx: TeamChatRoutesContext,
+  viewer: Viewer,
+  channelId: string,
+): Promise<ChannelAccess> {
   if (!isChatUuid(channelId)) return { kind: "refused", output: CHANNEL_NOT_FOUND };
   let channel: ChatChannel | null;
   let membership: ChatMembership | null;
   try {
     channel = await ctx.store.channel(viewer.tenantId, channelId);
-    membership = channel === null ? null : await ctx.store.membership(viewer.tenantId, channelId, viewer.userId);
+    membership =
+      channel === null
+        ? null
+        : await ctx.store.membership(viewer.tenantId, channelId, viewer.userId);
   } catch {
-    return { kind: "refused", output: refuse(503, "chat_unavailable", "the conversation could not be read") };
+    return {
+      kind: "refused",
+      output: refuse(503, "chat_unavailable", "the conversation could not be read"),
+    };
   }
   if (channel === null) return { kind: "refused", output: CHANNEL_NOT_FOUND };
   const open = channelOpenTo(channel.kind, membership !== null);
   if (open === false) return { kind: "refused", output: CHANNEL_NOT_FOUND };
   if (open === "ask_record") {
-    const r = await recordReadability(ctx, viewer.principal, channel.recordEntity ?? "", channel.recordId ?? "");
+    const r = await recordReadability(
+      ctx,
+      viewer.principal,
+      channel.recordEntity ?? "",
+      channel.recordId ?? "",
+    );
     if (r !== "readable") return { kind: "refused", output: readabilityRefusal(r) };
   }
   return { kind: "ok", channel, membership };
@@ -330,12 +372,18 @@ async function checkMentions(
   for (const id of ids) {
     const p = index.get(id);
     if (p === undefined) {
-      return refuse(422, "chat_mention_unknown", "a mentioned person is not an active person in this company");
+      return refuse(
+        422,
+        "chat_mention_unknown",
+        "a mentioned person is not an active person in this company",
+      );
     }
     people.push(p);
   }
   if (channel.kind === "private" || channel.kind === "direct") {
-    const members = new Set((await ctx.store.membersOf(viewer.tenantId, [channel.id])).map((m) => m.userId));
+    const members = new Set(
+      (await ctx.store.membersOf(viewer.tenantId, [channel.id])).map((m) => m.userId),
+    );
     if (people.some((p) => !members.has(p.userId))) {
       return refuse(
         422,
@@ -355,7 +403,11 @@ async function checkMentions(
         channel.recordId ?? "",
       );
       if (r === "unavailable") {
-        return refuse(503, "chat_unavailable", "whether a mentioned person may read this record could not be established");
+        return refuse(
+          503,
+          "chat_unavailable",
+          "whether a mentioned person may read this record could not be established",
+        );
       }
       if (r !== "readable") {
         return refuse(
@@ -417,7 +469,8 @@ async function postInto(
   const parentRaw = body?.["threadParentId"];
   let threadParentId: string | null = null;
   if (parentRaw !== undefined && parentRaw !== null) {
-    if (!isChatUuid(parentRaw)) return refuse(400, "invalid_request", "threadParentId must be a message id");
+    if (!isChatUuid(parentRaw))
+      return refuse(400, "invalid_request", "threadParentId must be a message id");
     threadParentId = parentRaw;
   }
   if (membership === null && (channel.kind === "private" || channel.kind === "direct")) {
@@ -428,9 +481,11 @@ async function postInto(
     if (isOutput(checked)) return checked;
     // Posting in a public channel or a record discussion joins it, so it appears in the person's list
     // and counts their unread replies; a mentioned person in a record discussion follows it too.
-    if (membership === null) await ctx.store.addMember(viewer.tenantId, channel.id, viewer.userId, "member");
+    if (membership === null)
+      await ctx.store.addMember(viewer.tenantId, channel.id, viewer.userId, "member");
     if (channel.kind === "record") {
-      for (const p of checked.people) await ctx.store.addMember(viewer.tenantId, channel.id, p.userId, "member");
+      for (const p of checked.people)
+        await ctx.store.addMember(viewer.tenantId, channel.id, p.userId, "member");
     }
     const posted = await ctx.store.postMessage(viewer.tenantId, {
       channelId: channel.id,
@@ -440,7 +495,11 @@ async function postInto(
       mentions: mentions.ids,
     });
     if ("kind" in posted) {
-      return refuse(422, "chat_thread_parent_invalid", "a reply must answer a top-level message in this conversation");
+      return refuse(
+        422,
+        "chat_thread_parent_invalid",
+        "a reply must answer a top-level message in this conversation",
+      );
     }
     // The author's own message is read by them.
     await ctx.store.markRead(viewer.tenantId, channel.id, viewer.userId, posted.seq);
@@ -465,7 +524,11 @@ function buildChannelsHandler(ctx: TeamChatRoutesContext): Handler {
       const visible = await visibleMemberships(ctx, viewer, mine);
       const directIds = visible.filter((v) => v.channel.kind === "direct").map((v) => v.channel.id);
       const directMembers = await ctx.store.membersOf(viewer.tenantId, directIds);
-      const people = await peopleIndex(ctx, viewer.tenantId, directMembers.map((m) => m.userId));
+      const people = await peopleIndex(
+        ctx,
+        viewer.tenantId,
+        directMembers.map((m) => m.userId),
+      );
       const joined = new Set(visible.map((v) => v.channel.id));
       return json(200, {
         channels: visible.map((v) =>
@@ -482,7 +545,9 @@ function buildChannelsHandler(ctx: TeamChatRoutesContext): Handler {
               : {}),
           }),
         ),
-        publicChannels: publicChannels.filter((c) => !joined.has(c.id)).map((c) => channelView(c, null)),
+        publicChannels: publicChannels
+          .filter((c) => !joined.has(c.id))
+          .map((c) => channelView(c, null)),
       });
     } catch {
       return refuse(503, "chat_unavailable", "your conversations could not be read");
@@ -499,12 +564,19 @@ async function visibleMemberships(
   viewer: Viewer,
   mine: readonly { readonly channel: ChatChannel; readonly membership: ChatMembership }[],
 ): Promise<readonly { readonly channel: ChatChannel; readonly membership: ChatMembership }[]> {
-  const records = mine.filter((m) => m.channel.kind === "record").slice(0, CHAT_RECORD_CHANNEL_CHECK_LIMIT);
+  const records = mine
+    .filter((m) => m.channel.kind === "record")
+    .slice(0, CHAT_RECORD_CHANNEL_CHECK_LIMIT);
   const readable = new Set<string>();
   const results = await Promise.all(
     records.map(async (m) => ({
       id: m.channel.id,
-      r: await recordReadability(ctx, viewer.principal, m.channel.recordEntity ?? "", m.channel.recordId ?? ""),
+      r: await recordReadability(
+        ctx,
+        viewer.principal,
+        m.channel.recordEntity ?? "",
+        m.channel.recordId ?? "",
+      ),
     })),
   );
   for (const { id, r } of results) if (r === "readable") readable.add(id);
@@ -538,22 +610,35 @@ function buildCreateChannelHandler(ctx: TeamChatRoutesContext): Handler {
     const body = input.parsedBody;
     const kind = body?.["kind"];
     if (kind !== "public" && kind !== "private") {
-      return refuse(400, "invalid_request", "kind must be public or private; use /v1/chat/direct for a direct conversation");
+      return refuse(
+        400,
+        "invalid_request",
+        "kind must be public or private; use /v1/chat/direct for a direct conversation",
+      );
     }
     const name = body?.["name"];
     if (typeof name !== "string" || !CHAT_CHANNEL_NAME_RE.test(name)) {
-      return refuse(400, "invalid_request", "name must be lower case letters, digits, - and _, 1 to 80 characters");
+      return refuse(
+        400,
+        "invalid_request",
+        "name must be lower case letters, digits, - and _, 1 to 80 characters",
+      );
     }
     const topic = decideTopic(body?.["topic"]);
     if (topic.kind === "invalid") return refuse(400, "invalid_request", topic.detail);
     const membersRaw = body?.["memberIds"] ?? [];
     const memberIds = decideMentions(membersRaw);
-    if (memberIds.kind === "invalid") return refuse(400, "invalid_request", "memberIds must be an array of user ids");
+    if (memberIds.kind === "invalid")
+      return refuse(400, "invalid_request", "memberIds must be an array of user ids");
     try {
       if (memberIds.ids.length > 0) {
         const index = await peopleIndex(ctx, viewer.tenantId, memberIds.ids);
         if (memberIds.ids.some((id) => !index.has(id))) {
-          return refuse(422, "chat_person_unknown", "a named person is not an active person in this company");
+          return refuse(
+            422,
+            "chat_person_unknown",
+            "a named person is not an active person in this company",
+          );
         }
       }
       const channel = await ctx.store.createNamedChannel(viewer.tenantId, {
@@ -563,10 +648,22 @@ function buildCreateChannelHandler(ctx: TeamChatRoutesContext): Handler {
         createdBy: viewer.userId,
         memberIds: memberIds.ids,
       });
-      return json(201, { channel: channelView(channel, { channelId: channel.id, userId: viewer.userId, role: "owner", lastReadSeq: 0, joinedAt: channel.createdAt }) });
+      return json(201, {
+        channel: channelView(channel, {
+          channelId: channel.id,
+          userId: viewer.userId,
+          role: "owner",
+          lastReadSeq: 0,
+          joinedAt: channel.createdAt,
+        }),
+      });
     } catch (err) {
       if (err instanceof ChatConflict) {
-        return refuse(409, "chat_channel_name_taken", "a channel by that name already exists in this company");
+        return refuse(
+          409,
+          "chat_channel_name_taken",
+          "a channel by that name already exists in this company",
+        );
       }
       return refuse(503, "chat_unavailable", "the channel could not be created");
     }
@@ -581,15 +678,24 @@ function buildUpdateChannelHandler(ctx: TeamChatRoutesContext): Handler {
     if (access.kind === "refused") return access.output;
     const { channel, membership } = access;
     if (!CHAT_RENAMEABLE_KINDS.has(channel.kind)) {
-      return refuse(409, "chat_channel_not_renameable", "only a public or private channel has a name and a topic");
+      return refuse(
+        409,
+        "chat_channel_not_renameable",
+        "only a public or private channel has a name and a topic",
+      );
     }
-    if (membership?.role !== "owner") return refuse(403, "chat_owner_required", "only the channel's owner may change it");
+    if (membership?.role !== "owner")
+      return refuse(403, "chat_owner_required", "only the channel's owner may change it");
     const body = input.parsedBody;
     const patch: { name?: string; topic?: string | null } = {};
     if (body?.["name"] !== undefined) {
       const name = body["name"];
       if (typeof name !== "string" || !CHAT_CHANNEL_NAME_RE.test(name)) {
-        return refuse(400, "invalid_request", "name must be lower case letters, digits, - and _, 1 to 80 characters");
+        return refuse(
+          400,
+          "invalid_request",
+          "name must be lower case letters, digits, - and _, 1 to 80 characters",
+        );
       }
       patch.name = name;
     }
@@ -604,7 +710,11 @@ function buildUpdateChannelHandler(ctx: TeamChatRoutesContext): Handler {
       return json(200, { channel: channelView(updated, membership) });
     } catch (err) {
       if (err instanceof ChatConflict) {
-        return refuse(409, "chat_channel_name_taken", "a channel by that name already exists in this company");
+        return refuse(
+          409,
+          "chat_channel_name_taken",
+          "a channel by that name already exists in this company",
+        );
       }
       return refuse(503, "chat_unavailable", "the channel could not be changed");
     }
@@ -622,7 +732,12 @@ function buildJoinHandler(ctx: TeamChatRoutesContext): Handler {
       return CHANNEL_NOT_FOUND;
     }
     try {
-      const joined = await ctx.store.addMember(viewer.tenantId, access.channel.id, viewer.userId, "member");
+      const joined = await ctx.store.addMember(
+        viewer.tenantId,
+        access.channel.id,
+        viewer.userId,
+        "member",
+      );
       return json(200, { joined, member: true });
     } catch {
       return refuse(503, "chat_unavailable", "the conversation could not be joined");
@@ -656,7 +771,11 @@ function buildMembersHandler(ctx: TeamChatRoutesContext): Handler {
     if (access.kind === "refused") return access.output;
     try {
       const members = await ctx.store.membersOf(viewer.tenantId, [access.channel.id]);
-      const people = await peopleIndex(ctx, viewer.tenantId, members.map((m) => m.userId));
+      const people = await peopleIndex(
+        ctx,
+        viewer.tenantId,
+        members.map((m) => m.userId),
+      );
       return json(200, {
         members: members
           .filter((m) => people.has(m.userId))
@@ -681,7 +800,8 @@ function buildInviteHandler(ctx: TeamChatRoutesContext): Handler {
         "people are added to a public or private channel; open a new direct conversation for a different group",
       );
     }
-    if (access.membership === null) return refuse(403, "chat_member_required", "join the channel before inviting someone");
+    if (access.membership === null)
+      return refuse(403, "chat_member_required", "join the channel before inviting someone");
     const userId = input.parsedBody?.["userId"];
     if (!isChatUuid(typeof userId === "string" ? userId.toLowerCase() : userId)) {
       return refuse(400, "invalid_request", "userId must be a user id");
@@ -690,7 +810,11 @@ function buildInviteHandler(ctx: TeamChatRoutesContext): Handler {
     try {
       const people = await peopleIndex(ctx, viewer.tenantId, [target]);
       if (!people.has(target)) {
-        return refuse(422, "chat_person_unknown", "that person is not an active person in this company");
+        return refuse(
+          422,
+          "chat_person_unknown",
+          "that person is not an active person in this company",
+        );
       }
       const added = await ctx.store.addMember(viewer.tenantId, access.channel.id, target, "member");
       return json(added ? 201 : 200, { added });
@@ -705,9 +829,11 @@ function buildDirectHandler(ctx: TeamChatRoutesContext): Handler {
     const viewer = viewerOf(input);
     if (isOutput(viewer)) return viewer;
     const ids = decideMentions(input.parsedBody?.["userIds"]);
-    if (ids.kind === "invalid") return refuse(400, "invalid_request", "userIds must be an array of user ids");
+    if (ids.kind === "invalid")
+      return refuse(400, "invalid_request", "userIds must be an array of user ids");
     const others = ids.ids.filter((id) => id !== viewer.userId);
-    if (others.length === 0) return refuse(400, "invalid_request", "name at least one other person");
+    if (others.length === 0)
+      return refuse(400, "invalid_request", "name at least one other person");
     if (others.length + 1 > CHAT_DIRECT_MAX_MEMBERS) {
       return refuse(
         400,
@@ -718,7 +844,11 @@ function buildDirectHandler(ctx: TeamChatRoutesContext): Handler {
     try {
       const people = await peopleIndex(ctx, viewer.tenantId, others);
       if (others.some((id) => !people.has(id))) {
-        return refuse(422, "chat_person_unknown", "a named person is not an active person in this company");
+        return refuse(
+          422,
+          "chat_person_unknown",
+          "a named person is not an active person in this company",
+        );
       }
       const all = [viewer.userId, ...others];
       const { channel, created } = await ctx.store.openDirect(viewer.tenantId, {
@@ -730,7 +860,10 @@ function buildDirectHandler(ctx: TeamChatRoutesContext): Handler {
       const named = await peopleIndex(ctx, viewer.tenantId, all);
       return json(created ? 201 : 200, {
         channel: channelView(channel, membership, {
-          members: all.map((id) => named.get(id)).filter((p): p is ChatPerson => p !== undefined).map(personView),
+          members: all
+            .map((id) => named.get(id))
+            .filter((p): p is ChatPerson => p !== undefined)
+            .map(personView),
         }),
       });
     } catch {
@@ -758,7 +891,8 @@ function buildMessagesHandler(ctx: TeamChatRoutesContext): Handler {
       return refuse(400, "invalid_request", `limit must be 1 to ${CHAT_PAGE_MAX.toString()}`);
     }
     const thread = first(query["thread"]);
-    if (thread !== undefined && !isChatUuid(thread)) return refuse(400, "invalid_request", "thread must be a message id");
+    if (thread !== undefined && !isChatUuid(thread))
+      return refuse(400, "invalid_request", "thread must be a message id");
     if ([before !== null, changedAfter !== null, thread !== undefined].filter(Boolean).length > 1) {
       return refuse(400, "invalid_request", "ask for one of before, changedAfter or thread");
     }
@@ -767,7 +901,12 @@ function buildMessagesHandler(ctx: TeamChatRoutesContext): Handler {
       let hasMore = false;
       let parent: ChatMessage | null = null;
       if (changedAfter !== null) {
-        messages = await ctx.store.changesSince(viewer.tenantId, channel.id, changedAfter, CHAT_PAGE_MAX * 2);
+        messages = await ctx.store.changesSince(
+          viewer.tenantId,
+          channel.id,
+          changedAfter,
+          CHAT_PAGE_MAX * 2,
+        );
         hasMore = messages.length === CHAT_PAGE_MAX * 2;
       } else if (thread !== undefined) {
         parent = await ctx.store.message(viewer.tenantId, thread);
@@ -776,11 +915,17 @@ function buildMessagesHandler(ctx: TeamChatRoutesContext): Handler {
         }
         messages = await ctx.store.thread(viewer.tenantId, channel.id, thread, CHAT_PAGE_MAX * 2);
       } else {
-        const page = await ctx.store.topLevelPage(viewer.tenantId, channel.id, { beforeSeq: before, limit });
+        const page = await ctx.store.topLevelPage(viewer.tenantId, channel.id, {
+          beforeSeq: before,
+          limit,
+        });
         hasMore = page.length === limit;
         messages = [...page].reverse();
       }
-      const ids = [...messages.map((m) => m.authorId), ...(parent !== null ? [parent.authorId] : [])];
+      const ids = [
+        ...messages.map((m) => m.authorId),
+        ...(parent !== null ? [parent.authorId] : []),
+      ];
       const people = await peopleIndex(ctx, viewer.tenantId, ids);
       return json(200, {
         channel: channelView(channel, membership),
@@ -847,15 +992,25 @@ function buildEditHandler(ctx: TeamChatRoutesContext): Handler {
         body: text.text,
         mentions: mentions.ids,
       });
-      if (result.kind === "not_found") return refuse(404, "chat_message_not_found", "no such message");
-      if (result.kind === "not_author") return refuse(403, "chat_not_author", "only a message's author may change it");
-      if (result.kind === "deleted") return refuse(409, "chat_message_deleted", "a deleted message cannot be changed");
+      if (result.kind === "not_found")
+        return refuse(404, "chat_message_not_found", "no such message");
+      if (result.kind === "not_author")
+        return refuse(403, "chat_not_author", "only a message's author may change it");
+      if (result.kind === "deleted")
+        return refuse(409, "chat_message_deleted", "a deleted message cannot be changed");
       if (found.channel.kind === "record") {
-        for (const p of checked.people) await ctx.store.addMember(viewer.tenantId, found.channel.id, p.userId, "member");
+        for (const p of checked.people)
+          await ctx.store.addMember(viewer.tenantId, found.channel.id, p.userId, "member");
       }
       // A person newly mentioned by the edit is told; one mentioned before already was (one notice
       // per message per person, by the ledger's idempotency key).
-      const notified = await notifyMentions(ctx, viewer, found.channel, result.message, checked.people);
+      const notified = await notifyMentions(
+        ctx,
+        viewer,
+        found.channel,
+        result.message,
+        checked.people,
+      );
       const people = await peopleIndex(ctx, viewer.tenantId, [viewer.userId]);
       return json(200, { message: messageView(result.message, people), notified });
     } catch {
@@ -880,9 +1035,12 @@ function buildDeleteHandler(ctx: TeamChatRoutesContext): Handler {
         body: null,
         mentions: [],
       });
-      if (result.kind === "not_found") return refuse(404, "chat_message_not_found", "no such message");
-      if (result.kind === "not_author") return refuse(403, "chat_not_author", "only a message's author may delete it");
-      if (result.kind === "deleted") return json(200, { message: messageView(found.message, new Map()), deleted: false });
+      if (result.kind === "not_found")
+        return refuse(404, "chat_message_not_found", "no such message");
+      if (result.kind === "not_author")
+        return refuse(403, "chat_not_author", "only a message's author may delete it");
+      if (result.kind === "deleted")
+        return json(200, { message: messageView(found.message, new Map()), deleted: false });
       const people = await peopleIndex(ctx, viewer.tenantId, [viewer.userId]);
       return json(200, { message: messageView(result.message, people), deleted: true });
     } catch {
@@ -910,7 +1068,12 @@ function buildReadHandler(ctx: TeamChatRoutesContext): Handler {
       if (access.membership === null && access.channel.kind === "record") {
         await ctx.store.addMember(viewer.tenantId, access.channel.id, viewer.userId, "member");
       }
-      const lastReadSeq = await ctx.store.markRead(viewer.tenantId, access.channel.id, viewer.userId, seq);
+      const lastReadSeq = await ctx.store.markRead(
+        viewer.tenantId,
+        access.channel.id,
+        viewer.userId,
+        seq,
+      );
       return json(200, { member: lastReadSeq !== null, lastReadSeq });
     } catch {
       return refuse(503, "chat_unavailable", "the read position could not be recorded");
@@ -924,22 +1087,37 @@ function buildSearchHandler(ctx: TeamChatRoutesContext): Handler {
     if (isOutput(viewer)) return viewer;
     const term = (first(queryOf(input)["q"]) ?? "").trim();
     if (term.length < CHAT_SEARCH_MIN_CHARS || term.length > 100) {
-      return refuse(400, "invalid_request", `q must be ${CHAT_SEARCH_MIN_CHARS.toString()} to 100 characters`);
+      return refuse(
+        400,
+        "invalid_request",
+        `q must be ${CHAT_SEARCH_MIN_CHARS.toString()} to 100 characters`,
+      );
     }
     try {
       const hits = await ctx.store.search(viewer.tenantId, viewer.userId, term, CHAT_SEARCH_LIMIT);
-      const channels = await ctx.store.channelsByIds(viewer.tenantId, [...new Set(hits.map((h) => h.channelId))]);
+      const channels = await ctx.store.channelsByIds(viewer.tenantId, [
+        ...new Set(hits.map((h) => h.channelId)),
+      ]);
       const allowed = new Map<string, ChatChannel>();
       for (const c of channels) {
         if (c.kind !== "record") {
           allowed.set(c.id, c);
           continue;
         }
-        const r = await recordReadability(ctx, viewer.principal, c.recordEntity ?? "", c.recordId ?? "");
+        const r = await recordReadability(
+          ctx,
+          viewer.principal,
+          c.recordEntity ?? "",
+          c.recordId ?? "",
+        );
         if (r === "readable") allowed.set(c.id, c);
       }
       const kept = hits.filter((h) => allowed.has(h.channelId));
-      const people = await peopleIndex(ctx, viewer.tenantId, kept.map((h) => h.authorId));
+      const people = await peopleIndex(
+        ctx,
+        viewer.tenantId,
+        kept.map((h) => h.authorId),
+      );
       return json(200, {
         results: kept.map((h) => {
           const c = allowed.get(h.channelId) as ChatChannel;
@@ -957,7 +1135,8 @@ function buildPeopleHandler(ctx: TeamChatRoutesContext): Handler {
     const viewer = viewerOf(input);
     if (isOutput(viewer)) return viewer;
     const term = (first(queryOf(input)["q"]) ?? "").trim();
-    if (term.length > 100) return refuse(400, "invalid_request", "q must be at most 100 characters");
+    if (term.length > 100)
+      return refuse(400, "invalid_request", "q must be at most 100 characters");
     try {
       const people = await ctx.store.people(viewer.tenantId, { term, limit: 50 });
       return json(200, { people: people.map(personView) });
@@ -967,7 +1146,9 @@ function buildPeopleHandler(ctx: TeamChatRoutesContext): Handler {
   };
 }
 
-function recordParams(input: HandlerInput): { readonly entity: string; readonly recordId: string } | HandlerOutput {
+function recordParams(
+  input: HandlerInput,
+): { readonly entity: string; readonly recordId: string } | HandlerOutput {
   const entity = input.params["entity"] ?? "";
   const recordId = input.params["recordId"] ?? "";
   if (!CHAT_ENTITY_RE.test(entity) || !CHAT_RECORD_ID_RE.test(recordId)) {
@@ -1026,7 +1207,9 @@ function route(
   segments: ReadonlyArray<string | { param: string }>,
 ): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -1050,24 +1233,66 @@ export function buildTeamChatRoutes(ctx: TeamChatRoutesContext): readonly ExtraG
   const O = TEAM_CHAT_OPERATIONS;
   const ch = { param: "channelId" } as const;
   return [
-    { route: route(O.channels, "GET", ["v1", "chat", "channels"]), handler: buildChannelsHandler(ctx) },
-    { route: route(O.createChannel, "POST", ["v1", "chat", "channels"]), handler: buildCreateChannelHandler(ctx) },
-    { route: route(O.updateChannel, "PATCH", ["v1", "chat", "channels", ch]), handler: buildUpdateChannelHandler(ctx) },
-    { route: route(O.join, "POST", ["v1", "chat", "channels", ch, "join"]), handler: buildJoinHandler(ctx) },
-    { route: route(O.leave, "POST", ["v1", "chat", "channels", ch, "leave"]), handler: buildLeaveHandler(ctx) },
-    { route: route(O.members, "GET", ["v1", "chat", "channels", ch, "members"]), handler: buildMembersHandler(ctx) },
-    { route: route(O.invite, "POST", ["v1", "chat", "channels", ch, "members"]), handler: buildInviteHandler(ctx) },
-    { route: route(O.read, "POST", ["v1", "chat", "channels", ch, "read"]), handler: buildReadHandler(ctx) },
-    { route: route(O.messages, "GET", ["v1", "chat", "channels", ch, "messages"]), handler: buildMessagesHandler(ctx) },
-    { route: route(O.post, "POST", ["v1", "chat", "channels", ch, "messages"]), handler: buildPostHandler(ctx) },
-    { route: route(O.edit, "PATCH", ["v1", "chat", "messages", { param: "messageId" }]), handler: buildEditHandler(ctx) },
-    { route: route(O.remove, "DELETE", ["v1", "chat", "messages", { param: "messageId" }]), handler: buildDeleteHandler(ctx) },
+    {
+      route: route(O.channels, "GET", ["v1", "chat", "channels"]),
+      handler: buildChannelsHandler(ctx),
+    },
+    {
+      route: route(O.createChannel, "POST", ["v1", "chat", "channels"]),
+      handler: buildCreateChannelHandler(ctx),
+    },
+    {
+      route: route(O.updateChannel, "PATCH", ["v1", "chat", "channels", ch]),
+      handler: buildUpdateChannelHandler(ctx),
+    },
+    {
+      route: route(O.join, "POST", ["v1", "chat", "channels", ch, "join"]),
+      handler: buildJoinHandler(ctx),
+    },
+    {
+      route: route(O.leave, "POST", ["v1", "chat", "channels", ch, "leave"]),
+      handler: buildLeaveHandler(ctx),
+    },
+    {
+      route: route(O.members, "GET", ["v1", "chat", "channels", ch, "members"]),
+      handler: buildMembersHandler(ctx),
+    },
+    {
+      route: route(O.invite, "POST", ["v1", "chat", "channels", ch, "members"]),
+      handler: buildInviteHandler(ctx),
+    },
+    {
+      route: route(O.read, "POST", ["v1", "chat", "channels", ch, "read"]),
+      handler: buildReadHandler(ctx),
+    },
+    {
+      route: route(O.messages, "GET", ["v1", "chat", "channels", ch, "messages"]),
+      handler: buildMessagesHandler(ctx),
+    },
+    {
+      route: route(O.post, "POST", ["v1", "chat", "channels", ch, "messages"]),
+      handler: buildPostHandler(ctx),
+    },
+    {
+      route: route(O.edit, "PATCH", ["v1", "chat", "messages", { param: "messageId" }]),
+      handler: buildEditHandler(ctx),
+    },
+    {
+      route: route(O.remove, "DELETE", ["v1", "chat", "messages", { param: "messageId" }]),
+      handler: buildDeleteHandler(ctx),
+    },
     { route: route(O.direct, "POST", ["v1", "chat", "direct"]), handler: buildDirectHandler(ctx) },
     { route: route(O.unread, "GET", ["v1", "chat", "unread"]), handler: buildUnreadHandler(ctx) },
     { route: route(O.search, "GET", ["v1", "chat", "search"]), handler: buildSearchHandler(ctx) },
     { route: route(O.people, "GET", ["v1", "chat", "people"]), handler: buildPeopleHandler(ctx) },
     {
-      route: route(O.record, "GET", ["v1", "chat", "records", { param: "entity" }, { param: "recordId" }]),
+      route: route(O.record, "GET", [
+        "v1",
+        "chat",
+        "records",
+        { param: "entity" },
+        { param: "recordId" },
+      ]),
       handler: buildRecordHandler(ctx),
     },
     {

@@ -28,7 +28,9 @@ const NOW = new Date("2026-12-12T12:00:00Z");
 
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const JWKS: Jwks = {
-  keys: [{ ...(rsa.publicKey.export({ format: "jwk" }) as object), kid: "k1", use: "sig", alg: "RS256" }],
+  keys: [
+    { ...(rsa.publicKey.export({ format: "jwk" }) as object), kid: "k1", use: "sig", alg: "RS256" },
+  ],
 };
 const DISCOVERY: OidcDiscovery = {
   issuer: ISSUER,
@@ -52,7 +54,12 @@ interface World {
   memberships: Map<string, { primaryRole: string; secondaryRoles: string[] }>;
   tenantStatus: string;
   claims: (nonce: string) => Record<string, unknown>;
-  exchange: (input: { code: string; codeVerifier: string; clientSecret: string | null; redirectUri: string }) => void;
+  exchange: (input: {
+    code: string;
+    codeVerifier: string;
+    clientSecret: string | null;
+    redirectUri: string;
+  }) => void;
   refusals: { refusal: OidcSignInRefusal; detail: string }[];
   audited: unknown[];
   stamped: string[];
@@ -73,8 +80,15 @@ function world(overrides: Partial<World> = {}): World {
       updatedBy: null,
     },
     links: new Map(),
-    users: new Map([["ada@example.test", { userId: USER, status: "active", sessionEpoch: 3, email: "ada@example.test" }]]),
-    memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] }]]),
+    users: new Map([
+      [
+        "ada@example.test",
+        { userId: USER, status: "active", sessionEpoch: 3, email: "ada@example.test" },
+      ],
+    ]),
+    memberships: new Map([
+      [`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["hr_manager"] }],
+    ]),
     tenantStatus: "active",
     claims: (nonce) => ({
       iss: ISSUER,
@@ -109,7 +123,8 @@ function context(w: World): OidcLoginRouteContext {
       get: async (tenantId) => (tenantId === TENANT ? w.provider : null),
       linkedUser: async (_t, _i, sub) => w.links.get(sub) ?? null,
       linkSubject: async (_t, _i, sub, userId): Promise<SubjectLinkOutcome> => {
-        for (const [s, u] of w.links) if (u === userId && s !== sub) return { kind: "user_linked_elsewhere" };
+        for (const [s, u] of w.links)
+          if (u === userId && s !== sub) return { kind: "user_linked_elsewhere" };
         w.links.set(sub, userId);
         return { kind: "linked", userId };
       },
@@ -131,7 +146,10 @@ function context(w: World): OidcLoginRouteContext {
     findUserById: async (id) => [...w.users.values()].find((u) => u.userId === id) ?? null,
     roleFor: async (tenantId, userId) => w.memberships.get(`${tenantId}:${userId}`) ?? null,
     platformAuthorityRoles: new Set(["platform_admin"]),
-    mint: (o) => ({ token: `minted:${o.userId}:${o.tenantId}:${o.sessionEpoch.toString()}`, expiresAt: "2026-12-12T13:00:00.000Z" }),
+    mint: (o) => ({
+      token: `minted:${o.userId}:${o.tenantId}:${o.sessionEpoch.toString()}`,
+      expiresAt: "2026-12-12T13:00:00.000Z",
+    }),
     onSuccess: async (userId) => {
       w.stamped.push(userId);
     },
@@ -156,18 +174,28 @@ const read = (r: { body: Uint8Array | null } | null): Record<string, unknown> =>
 
 async function startFlow(w: World, binding: string) {
   const handle = buildOidcLoginInterceptor(context(w));
-  const res = await handle(req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=${bindingHashOf(binding)}`), null);
+  const res = await handle(
+    req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=${bindingHashOf(binding)}`),
+    null,
+  );
   const url = new URL(String(read(res)["authorizationUrl"]));
   lastNonce = url.searchParams.get("nonce") ?? "";
   return { handle, res, url, state: url.searchParams.get("state") ?? "" };
 }
 
-async function callback(w: World, overrides: { binding?: string; state?: string; code?: string } = {}) {
+async function callback(
+  w: World,
+  overrides: { binding?: string; state?: string; code?: string } = {},
+) {
   const binding = "browser-binding-" + randomBytes(12).toString("base64url");
   const { handle, state } = await startFlow(w, binding);
   const res = await handle(
     req("POST", OIDC_CALLBACK_PATH),
-    bodyOf({ code: overrides.code ?? "code-1", state: overrides.state ?? state, binding: overrides.binding ?? binding }),
+    bodyOf({
+      code: overrides.code ?? "code-1",
+      state: overrides.state ?? state,
+      binding: overrides.binding ?? binding,
+    }),
   );
   return { res, state };
 }
@@ -190,14 +218,13 @@ describe("GET /v1/auth/oidc/start", () => {
 
   it("answers one 404 for an unknown tenant, a blocked one and one with no enabled provider", async () => {
     const bodies = new Set<string>();
-    for (const w of [
-      world(),
-      world({ tenantStatus: "suspended" }),
-      world({ provider: null }),
-    ]) {
+    for (const w of [world(), world({ tenantStatus: "suspended" }), world({ provider: null })]) {
       const handle = buildOidcLoginInterceptor(context(w));
       for (const t of ["acme", "nobody"]) {
-        const res = await handle(req("GET", `${OIDC_START_PATH}?tenant=${t}&binding_hash=${"a".repeat(43)}`), null);
+        const res = await handle(
+          req("GET", `${OIDC_START_PATH}?tenant=${t}&binding_hash=${"a".repeat(43)}`),
+          null,
+        );
         if (res?.status === 404) bodies.add(new TextDecoder().decode(res.body));
       }
     }
@@ -207,7 +234,9 @@ describe("GET /v1/auth/oidc/start", () => {
   it("refuses a missing or malformed binding hash with 400 and other methods with 405", async () => {
     const handle = buildOidcLoginInterceptor(context(world()));
     expect((await handle(req("GET", `${OIDC_START_PATH}?tenant=acme`), null))?.status).toBe(400);
-    expect((await handle(req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=short`), null))?.status).toBe(400);
+    expect(
+      (await handle(req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=short`), null))?.status,
+    ).toBe(400);
     expect((await handle(req("POST", OIDC_START_PATH), null))?.status).toBe(405);
     expect(await handle(req("GET", "/v1/auth/token"), null)).toBeNull();
   });
@@ -216,7 +245,10 @@ describe("GET /v1/auth/oidc/start", () => {
     const w = world();
     w.provider = { ...(w.provider as OidcProviderRecord), issuer: "https://down.example.test" };
     const handle = buildOidcLoginInterceptor(context(w));
-    const res = await handle(req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=${"a".repeat(43)}`), null);
+    const res = await handle(
+      req("GET", `${OIDC_START_PATH}?tenant=acme&binding_hash=${"a".repeat(43)}`),
+      null,
+    );
     expect(res?.status).toBe(503);
   });
 });
@@ -224,7 +256,8 @@ describe("GET /v1/auth/oidc/start", () => {
 describe("POST /v1/auth/oidc/callback — success", () => {
   it("exchanges the code with the sealed verifier and secret and mints the login's token", async () => {
     const w = world();
-    let seen: { codeVerifier: string; clientSecret: string | null; redirectUri: string } | null = null;
+    let seen: { codeVerifier: string; clientSecret: string | null; redirectUri: string } | null =
+      null;
     w.exchange = (input) => {
       seen = input;
     };
@@ -243,13 +276,20 @@ describe("POST /v1/auth/oidc/callback — success", () => {
     expect(seen!.codeVerifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(w.links.get("idp-subject-1")).toBe(USER);
     expect(w.stamped).toEqual([USER]);
-    expect(w.audited).toEqual([{ userId: USER, tenantId: TENANT, roles: ["erp_admin", "hr_manager"], issuer: ISSUER }]);
+    expect(w.audited).toEqual([
+      { userId: USER, tenantId: TENANT, roles: ["erp_admin", "hr_manager"], issuer: ISSUER },
+    ]);
   });
 
   it("resolves a returning subject through its link, even after the user's address changed", async () => {
     const w = world();
     w.links.set("idp-subject-1", USER);
-    w.users = new Map([["renamed@example.test", { userId: USER, status: "active", sessionEpoch: 1, email: "renamed@example.test" }]]);
+    w.users = new Map([
+      [
+        "renamed@example.test",
+        { userId: USER, status: "active", sessionEpoch: 1, email: "renamed@example.test" },
+      ],
+    ]);
     const { res } = await callback(w);
     expect(res?.status).toBe(200);
   });
@@ -267,7 +307,10 @@ describe("POST /v1/auth/oidc/callback — success", () => {
 });
 
 describe("POST /v1/auth/oidc/callback — refusals", () => {
-  const refusalOf = async (w: World, overrides: Parameters<typeof callback>[1] = {}): Promise<string> => {
+  const refusalOf = async (
+    w: World,
+    overrides: Parameters<typeof callback>[1] = {},
+  ): Promise<string> => {
     const { res } = await callback(w, overrides);
     if (res?.status !== 401) return `status ${String(res?.status)}`;
     expect(read(res)["type"]).toBe("https://crossengin.io/errors/sso-refused");
@@ -279,7 +322,9 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     const { state } = await callback(world());
     const tampered = `${state.slice(0, -2)}${state.endsWith("A") ? "B" : "A"}A`;
     expect(await refusalOf(w, { state: tampered })).toBe("state_invalid");
-    expect(await refusalOf(w, { state: state.replace(TENANT, OTHER_TENANT) })).toBe("state_invalid");
+    expect(await refusalOf(w, { state: state.replace(TENANT, OTHER_TENANT) })).toBe(
+      "state_invalid",
+    );
     expect(w.exchanges).toBe(0);
   });
 
@@ -293,7 +338,10 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     const w = world();
     const binding = "browser-binding-expiry-0001";
     const { state } = await startFlow(w, binding);
-    const late = buildOidcLoginInterceptor({ ...context(w), clock: () => new Date(NOW.getTime() + 601_000) });
+    const late = buildOidcLoginInterceptor({
+      ...context(w),
+      clock: () => new Date(NOW.getTime() + 601_000),
+    });
     await late(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c", state, binding }));
     expect(w.refusals.at(-1)?.refusal).toBe("state_invalid");
     expect(w.refusals.at(-1)?.detail).toContain("expired");
@@ -310,17 +358,102 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
 
   it.each([
     ["a replayed code", (w: World) => w, { code: "replayed" }, "code_refused"],
-    ["a wrong nonce", (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), nonce: "other" }) }), {}, "id_token_refused"],
-    ["a wrong audience", (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), aud: "x" }) }), {}, "id_token_refused"],
-    ["an expired token", (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), exp: Math.floor(NOW.getTime() / 1000) - 3600 }) }), {}, "id_token_refused"],
-    ["an unverified email", (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), email_verified: false }) }), {}, "email_unverified"],
-    ["a domain outside the allow-list", (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), email: "ada@elsewhere.test" }) }), {}, "email_domain_not_allowed"],
+    [
+      "a wrong nonce",
+      (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), nonce: "other" }) }),
+      {},
+      "id_token_refused",
+    ],
+    [
+      "a wrong audience",
+      (w: World) => ({ ...w, claims: (n: string) => ({ ...world().claims(n), aud: "x" }) }),
+      {},
+      "id_token_refused",
+    ],
+    [
+      "an expired token",
+      (w: World) => ({
+        ...w,
+        claims: (n: string) => ({
+          ...world().claims(n),
+          exp: Math.floor(NOW.getTime() / 1000) - 3600,
+        }),
+      }),
+      {},
+      "id_token_refused",
+    ],
+    [
+      "an unverified email",
+      (w: World) => ({
+        ...w,
+        claims: (n: string) => ({ ...world().claims(n), email_verified: false }),
+      }),
+      {},
+      "email_unverified",
+    ],
+    [
+      "a domain outside the allow-list",
+      (w: World) => ({
+        ...w,
+        claims: (n: string) => ({ ...world().claims(n), email: "ada@elsewhere.test" }),
+      }),
+      {},
+      "email_domain_not_allowed",
+    ],
     ["an address nobody holds", (w: World) => ({ ...w, users: new Map() }), {}, "user_unknown"],
-    ["a suspended user", (w: World) => ({ ...w, users: new Map([["ada@example.test", { userId: USER, status: "suspended", sessionEpoch: 0, email: "ada@example.test" }]]) }), {}, "user_not_active"],
-    ["a user with no membership", (w: World) => ({ ...w, memberships: new Map() }), {}, "no_active_membership"],
-    ["a role the scope cannot carry", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "hr manager", secondaryRoles: [] }]]) }), {}, "membership_role_unusable"],
-    ["a membership carrying platform authority as its primary role", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }]]) }), {}, "platform_authority_not_federated"],
-    ["a membership carrying platform authority as a secondary role", (w: World) => ({ ...w, memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }]]) }), {}, "platform_authority_not_federated"],
+    [
+      "a suspended user",
+      (w: World) => ({
+        ...w,
+        users: new Map([
+          [
+            "ada@example.test",
+            { userId: USER, status: "suspended", sessionEpoch: 0, email: "ada@example.test" },
+          ],
+        ]),
+      }),
+      {},
+      "user_not_active",
+    ],
+    [
+      "a user with no membership",
+      (w: World) => ({ ...w, memberships: new Map() }),
+      {},
+      "no_active_membership",
+    ],
+    [
+      "a role the scope cannot carry",
+      (w: World) => ({
+        ...w,
+        memberships: new Map([
+          [`${TENANT}:${USER}`, { primaryRole: "hr manager", secondaryRoles: [] }],
+        ]),
+      }),
+      {},
+      "membership_role_unusable",
+    ],
+    [
+      "a membership carrying platform authority as its primary role",
+      (w: World) => ({
+        ...w,
+        memberships: new Map([
+          [`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }],
+        ]),
+      }),
+      {},
+      "platform_authority_not_federated",
+    ],
+    [
+      "a membership carrying platform authority as a secondary role",
+      (w: World) => ({
+        ...w,
+        memberships: new Map([
+          [`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }],
+        ]),
+      }),
+      {},
+      "platform_authority_not_federated",
+    ],
   ] as const)("refuses %s", async (_label, shape, overrides, refusal) => {
     const w = shape(world()) as World;
     w.refusals = [];
@@ -339,10 +472,18 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
   it("refuses platform authority even through a subject linked before, and links nothing new (ADR-0590)", async () => {
     // A company's identity provider can assert a subject linked earlier as easily as an address, so
     // the rule holds for a returning subject too, and a refused first sign-in links nothing.
-    const linked = world({ memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }]]) });
+    const linked = world({
+      memberships: new Map([
+        [`${TENANT}:${USER}`, { primaryRole: "erp_admin", secondaryRoles: ["platform_admin"] }],
+      ]),
+    });
     linked.links.set("idp-subject-1", USER);
     expect(await refusalOf(linked)).toBe("platform_authority_not_federated");
-    const fresh = world({ memberships: new Map([[`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }]]) });
+    const fresh = world({
+      memberships: new Map([
+        [`${TENANT}:${USER}`, { primaryRole: "platform_admin", secondaryRoles: [] }],
+      ]),
+    });
     expect(await refusalOf(fresh)).toBe("platform_authority_not_federated");
     expect(fresh.links.size).toBe(0);
     expect(fresh.stamped).toEqual([]);
@@ -356,8 +497,17 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
 
   it("refuses a body it cannot read with a 400 and answers the same 401 body for every refusal", async () => {
     const handle = buildOidcLoginInterceptor(context(world()));
-    expect((await handle(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c" })))?.status).toBe(400);
-    expect((await handle(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c", state: "s", binding: "b".repeat(30), extra: 1 })))?.status).toBe(400);
+    expect((await handle(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c" })))?.status).toBe(
+      400,
+    );
+    expect(
+      (
+        await handle(
+          req("POST", OIDC_CALLBACK_PATH),
+          bodyOf({ code: "c", state: "s", binding: "b".repeat(30), extra: 1 }),
+        )
+      )?.status,
+    ).toBe(400);
     expect((await handle(req("GET", OIDC_CALLBACK_PATH), null))?.status).toBe(405);
   });
 
@@ -366,15 +516,33 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     const ctx = context(w);
     const handle = buildOidcLoginInterceptor({
       ...ctx,
-      issuers: { ...ctx.issuers, exchangeCode: async () => { throw new OidcProviderUnavailable("token_endpoint_unreachable", "x"); } },
+      issuers: {
+        ...ctx.issuers,
+        exchangeCode: async () => {
+          throw new OidcProviderUnavailable("token_endpoint_unreachable", "x");
+        },
+      },
     });
     const binding = "browser-binding-unreach-1";
     const { state } = await startFlow(w, binding);
-    expect((await handle(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c", state, binding })))?.status).toBe(503);
+    expect(
+      (await handle(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c", state, binding })))
+        ?.status,
+    ).toBe(503);
 
-    const unrecorded = buildOidcLoginInterceptor({ ...ctx, audit: { succeeded: async () => { throw new Error("down"); } } });
+    const unrecorded = buildOidcLoginInterceptor({
+      ...ctx,
+      audit: {
+        succeeded: async () => {
+          throw new Error("down");
+        },
+      },
+    });
     const { state: s2 } = await startFlow(w, binding);
-    const res = await unrecorded(req("POST", OIDC_CALLBACK_PATH), bodyOf({ code: "c", state: s2, binding }));
+    const res = await unrecorded(
+      req("POST", OIDC_CALLBACK_PATH),
+      bodyOf({ code: "c", state: s2, binding }),
+    );
     expect(res?.status).toBe(503);
     expect(read(res)["token"]).toBeUndefined();
   });
@@ -383,19 +551,50 @@ describe("POST /v1/auth/oidc/callback — refusals", () => {
     // Kept honest by the list rather than a count: a refusal added to the enum and to no test
     // above shows up here as the difference.
     const covered: readonly OidcSignInRefusal[] = [
-      "malformed_request", "state_invalid", "binding_mismatch", "provider_changed", "code_refused",
-      "id_token_refused", "email_unverified", "email_domain_not_allowed", "user_unknown",
-      "user_not_active", "subject_conflict", "no_active_membership", "membership_role_unusable",
-      "platform_authority_not_federated", "tenant_unknown", "tenant_blocks_access", "provider_absent",
+      "malformed_request",
+      "state_invalid",
+      "binding_mismatch",
+      "provider_changed",
+      "code_refused",
+      "id_token_refused",
+      "email_unverified",
+      "email_domain_not_allowed",
+      "user_unknown",
+      "user_not_active",
+      "subject_conflict",
+      "no_active_membership",
+      "membership_role_unusable",
+      "platform_authority_not_federated",
+      "tenant_unknown",
+      "tenant_blocks_access",
+      "provider_absent",
     ];
     expect([...covered].sort()).toEqual([...OIDC_SIGNIN_REFUSALS].sort());
   });
 
   it("refuses a state whose tenant was since deleted, blocked, or lost its provider", async () => {
     for (const [mutate, refusal] of [
-      [(_w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => ({ ...c, resolveTenant: async () => null }), "tenant_unknown"],
-      [(w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => { w.tenantStatus = "suspended"; return c; }, "tenant_blocks_access"],
-      [(w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => { w.provider = null; return c; }, "provider_absent"],
+      [
+        (_w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => ({
+          ...c,
+          resolveTenant: async () => null,
+        }),
+        "tenant_unknown",
+      ],
+      [
+        (w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => {
+          w.tenantStatus = "suspended";
+          return c;
+        },
+        "tenant_blocks_access",
+      ],
+      [
+        (w: World, c: OidcLoginRouteContext): OidcLoginRouteContext => {
+          w.provider = null;
+          return c;
+        },
+        "provider_absent",
+      ],
     ] as const) {
       const w = world();
       const binding = "browser-binding-lifecycle";

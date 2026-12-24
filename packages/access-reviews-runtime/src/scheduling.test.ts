@@ -164,8 +164,7 @@ describe("planNextOccurrence", () => {
     );
     // deadline keeps the same 14-day window
     const span =
-      Date.parse(next?.deadlineAt as string) -
-      Date.parse(next?.scheduledStartAt as string);
+      Date.parse(next?.deadlineAt as string) - Date.parse(next?.scheduledStartAt as string);
     expect(span).toBe(14 * 86_400_000);
     expect(() => AccessReviewCampaignSchema.parse(next)).not.toThrow();
   });
@@ -207,7 +206,12 @@ describe("completeCampaign", () => {
     escalationLevel: 0,
   };
   const resolved = (id: string) =>
-    makeItem({ id, status: "decided", decisionId: "ard_aaaaaaaa", decidedAt: "2026-01-09T00:00:00.000Z" });
+    makeItem({
+      id,
+      status: "decided",
+      decisionId: "ard_aaaaaaaa",
+      decidedAt: "2026-01-09T00:00:00.000Z",
+    });
 
   it("names the four statuses nobody is still waiting on", () => {
     expect([...RESOLVED_ITEM_STATUSES].sort()).toEqual([
@@ -238,7 +242,12 @@ describe("completeCampaign", () => {
       running(),
       [
         resolved("ari_00000001"),
-        makeItem({ id: "ari_00000002", status: "auto_revoked", autoRevokedAt: "2026-01-11T00:00:00.000Z", autoRevokeReason: "no_reviewer_response" }),
+        makeItem({
+          id: "ari_00000002",
+          status: "auto_revoked",
+          autoRevokedAt: "2026-01-11T00:00:00.000Z",
+          autoRevokeReason: "no_reviewer_response",
+        }),
       ],
       NOW,
     );
@@ -266,7 +275,18 @@ describe("completeCampaign", () => {
 
   it("refuses an unresolved item by name", () => {
     expect(() =>
-      completeCampaign(running(), [makeItem({ id: "ari_00000009", status: "in_review", openedForReviewAt: "2026-01-05T00:00:00.000Z", currentReviewer: reviewerState })], NOW),
+      completeCampaign(
+        running(),
+        [
+          makeItem({
+            id: "ari_00000009",
+            status: "in_review",
+            openedForReviewAt: "2026-01-05T00:00:00.000Z",
+            currentReviewer: reviewerState,
+          }),
+        ],
+        NOW,
+      ),
     ).toThrow(/unresolved/);
   });
 
@@ -275,7 +295,11 @@ describe("completeCampaign", () => {
       /not a valid transition/,
     );
     expect(() =>
-      completeCampaign(makeCampaign({ status: "completed", completedAt: "2026-01-15T00:00:00.000Z" }), [], NOW),
+      completeCampaign(
+        makeCampaign({ status: "completed", completedAt: "2026-01-15T00:00:00.000Z" }),
+        [],
+        NOW,
+      ),
     ).toThrow(/not a valid transition/);
   });
 
@@ -291,7 +315,12 @@ describe("completeCampaign", () => {
     const items = [
       resolved("ari_00000001"),
       makeItem({ id: "ari_00000002", status: "pending" }),
-      makeItem({ id: "ari_00000003", status: "escalated", openedForReviewAt: "2026-01-05T00:00:00.000Z", currentReviewer: reviewerState }),
+      makeItem({
+        id: "ari_00000003",
+        status: "escalated",
+        openedForReviewAt: "2026-01-05T00:00:00.000Z",
+        currentReviewer: reviewerState,
+      }),
     ];
     expect(unresolvedItems(items).map((i) => i.id)).toEqual(["ari_00000002", "ari_00000003"]);
   });

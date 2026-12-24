@@ -1,6 +1,18 @@
-import { parseFlags, parseNonNegativeIntegerFlag, type FlagSpec, type ParsedFlags } from "./cli-flags.js";
+import {
+  parseFlags,
+  parseNonNegativeIntegerFlag,
+  type FlagSpec,
+  type ParsedFlags,
+} from "./cli-flags.js";
 
-export const CROSSENGIN_PG_COMMANDS = ["apply", "drift", "inspect", "encrypt", "version", "help"] as const;
+export const CROSSENGIN_PG_COMMANDS = [
+  "apply",
+  "drift",
+  "inspect",
+  "encrypt",
+  "version",
+  "help",
+] as const;
 export type CrossenginPgCommand = (typeof CROSSENGIN_PG_COMMANDS)[number];
 
 /** The bounds `apply` and `drift` accept, as the CLI parsed them; absent means the library default. */
@@ -70,7 +82,12 @@ export function parseCrossenginPgArgs(argv: readonly string[]): CrossenginPgArgs
   const args = argv.slice(2);
   const first = args[0];
   if (first === undefined || first === "--help") {
-    return { ok: true, command: "help", flags: { positional: [], booleans: new Set(), values: new Map() }, bounds: {} };
+    return {
+      ok: true,
+      command: "help",
+      flags: { positional: [], booleans: new Set(), values: new Map() },
+      bounds: {},
+    };
   }
   if (first.startsWith("--")) {
     return { ok: false, error: `expected a command before ${first}` };
@@ -87,7 +104,10 @@ export function parseCrossenginPgArgs(argv: readonly string[]): CrossenginPgArgs
     "statement-timeout-ms": "statementTimeoutMs",
     "lock-retries": "lockRetries",
   } as const;
-  for (const [flag, key] of Object.entries(keys) as [keyof typeof keys, (typeof keys)[keyof typeof keys]][]) {
+  for (const [flag, key] of Object.entries(keys) as [
+    keyof typeof keys,
+    (typeof keys)[keyof typeof keys],
+  ][]) {
     const raw = parsed.flags.values.get(flag);
     if (raw === undefined) continue;
     const n = parseNonNegativeIntegerFlag(flag, raw);

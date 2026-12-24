@@ -80,7 +80,12 @@ describe("Anthropic metadata.user_id carries the tenant pseudonym (ADR-0456)", (
     const bodies: string[] = [];
     const smuggled = `ctp_${TENANT_A.replaceAll("-", "")}`;
     await expect(
-      drain(capturingProvider(bodies).complete({ ...request(TENANT_A, false), tenantPseudonym: smuggled })),
+      drain(
+        capturingProvider(bodies).complete({
+          ...request(TENANT_A, false),
+          tenantPseudonym: smuggled,
+        }),
+      ),
     ).rejects.toBeInstanceOf(MalformedTenantPseudonym);
     expect(bodies).toHaveLength(0);
   });
@@ -104,7 +109,12 @@ describe("Anthropic metadata.user_id carries the tenant pseudonym (ADR-0456)", (
   it("refuses at the provider before any byte is sent", async () => {
     const bodies: string[] = [];
     await expect(
-      drain(capturingProvider(bodies).complete({ ...request(TENANT_A, false), tenantPseudonym: TENANT_A })),
+      drain(
+        capturingProvider(bodies).complete({
+          ...request(TENANT_A, false),
+          tenantPseudonym: TENANT_A,
+        }),
+      ),
     ).rejects.toBeInstanceOf(MalformedTenantPseudonym);
     expect(bodies).toHaveLength(0);
   });

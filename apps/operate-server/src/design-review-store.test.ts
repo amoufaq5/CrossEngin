@@ -4,7 +4,11 @@ import type { PgConnection } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
 import { DesignerCannotApproveError } from "./design-review-routes.js";
-import { PostgresDesignReviewStore, withPlatformReview, type DesignReviewRecord } from "./design-review-store.js";
+import {
+  PostgresDesignReviewStore,
+  withPlatformReview,
+  type DesignReviewRecord,
+} from "./design-review-store.js";
 import type { DesignDecisionOutcome } from "./design-review-routes.js";
 
 /** The decided record, or null for any other outcome — the shape these tests asserted before ADR-0470. */
@@ -146,7 +150,8 @@ function fakeReviewDb(): FakeDb {
     if (sql.startsWith("SELECT review_status, status FROM")) {
       const row = writable().find((r) => r["id"] === p[0] && r["tenant_id"] === p[1]);
       return {
-        rows: row === undefined ? [] : [{ review_status: row["review_status"], status: row["status"] }],
+        rows:
+          row === undefined ? [] : [{ review_status: row["review_status"], status: row["status"] }],
         rowCount: row === undefined ? 0 : 1,
       };
     }
@@ -181,15 +186,18 @@ function fakeReviewDb(): FakeDb {
   };
 
   const tx: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, true)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, true)) as PgConnection["query"],
     transaction: (async () => {
       throw new Error("nested transaction not supported by fake");
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params, false)) as PgConnection["query"],
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params, false)) as PgConnection["query"],
     transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => {
       try {
         return await fn(tx);
@@ -198,7 +206,8 @@ function fakeReviewDb(): FakeDb {
         platformReview = false;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, captured, seed };
@@ -228,8 +237,10 @@ function scriptedManifestConn(manifestValue: unknown, id: string): PgConnection 
       if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
       return { rows: [row], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (t: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -364,7 +375,9 @@ describe("design-review-store — getById", () => {
     const found = await store.getById(String(rowB["id"]));
     expect(found?.tenantId).toBe(TENANT_B);
     expect(found?.name).toBe("b-side");
-    const select = captured.find((c) => c.sql.startsWith("SELECT") && c.sql.includes("WHERE id = $1"));
+    const select = captured.find(
+      (c) => c.sql.startsWith("SELECT") && c.sql.includes("WHERE id = $1"),
+    );
     expect(select?.inTx).toBe(true);
     expect(select?.params).toEqual([String(rowA["id"])]);
   });
@@ -407,11 +420,13 @@ describe("design-review-store — approve / reject", () => {
   it("approve sets every review field and returns the updated record", async () => {
     const { conn, captured, seed } = fakeReviewDb();
     const row = seed({ tenant_id: TENANT_B, review_status: "pending" });
-    const record = reviewOf(await new PostgresDesignReviewStore(conn).approve(String(row["id"]), {
-      reviewedBy: "ops@crossengin.dev",
-      notes: "looks good",
-      selfApproval: "refused",
-    }));
+    const record = reviewOf(
+      await new PostgresDesignReviewStore(conn).approve(String(row["id"]), {
+        reviewedBy: "ops@crossengin.dev",
+        notes: "looks good",
+        selfApproval: "refused",
+      }),
+    );
     expect(record?.reviewStatus).toBe("approved");
     expect(record?.reviewedBy).toBe("ops@crossengin.dev");
     expect(record?.reviewNotes).toBe("looks good");
@@ -472,10 +487,12 @@ describe("design-review-store — approve / reject", () => {
   it("reject sets review_status rejected with the reviewer and notes", async () => {
     const { conn, captured, seed } = fakeReviewDb();
     const row = seed({ tenant_id: TENANT_A, review_status: "pending" });
-    const record = reviewOf(await new PostgresDesignReviewStore(conn).reject(String(row["id"]), {
-      reviewedBy: "ops@crossengin.dev",
-      notes: "PHI field is unclassified",
-    }));
+    const record = reviewOf(
+      await new PostgresDesignReviewStore(conn).reject(String(row["id"]), {
+        reviewedBy: "ops@crossengin.dev",
+        notes: "PHI field is unclassified",
+      }),
+    );
     expect(record?.reviewStatus).toBe("rejected");
     expect(record?.reviewNotes).toBe("PHI field is unclassified");
     const update = captured.find((c) => c.sql.startsWith("UPDATE"));
@@ -490,8 +507,12 @@ describe("design-review-store — approve / reject", () => {
     const store = new PostgresDesignReviewStore(conn);
     const first = seed({ review_status: "pending" });
     const second = seed({ review_status: "pending" });
-    const omitted = reviewOf(await store.approve(String(first["id"]), { reviewedBy: "ops", selfApproval: "refused" }));
-    const explicit = reviewOf(await store.reject(String(second["id"]), { reviewedBy: "ops", notes: null }));
+    const omitted = reviewOf(
+      await store.approve(String(first["id"]), { reviewedBy: "ops", selfApproval: "refused" }),
+    );
+    const explicit = reviewOf(
+      await store.reject(String(second["id"]), { reviewedBy: "ops", notes: null }),
+    );
     expect(omitted?.reviewNotes).toBeNull();
     expect(explicit?.reviewNotes).toBeNull();
     const updates = captured.filter((c) => c.sql.startsWith("UPDATE"));
@@ -505,7 +526,9 @@ describe("design-review-store — approve / reject", () => {
     const { conn, seed } = fakeReviewDb();
     seed();
     const store = new PostgresDesignReviewStore(conn);
-    expect(await store.approve(randomUUID(), { reviewedBy: "ops", selfApproval: "refused" })).toEqual({
+    expect(
+      await store.approve(randomUUID(), { reviewedBy: "ops", selfApproval: "refused" }),
+    ).toEqual({
       kind: "not_found",
     });
     expect(await store.reject(randomUUID(), { reviewedBy: "ops" })).toEqual({ kind: "not_found" });
@@ -526,8 +549,9 @@ describe("design-review-store — approve / reject", () => {
       " WHERE id = $1 AND tenant_id = $2 RETURNING id";
     const params = [String(row["id"]), TENANT_A, "approved", "forged", null];
 
-    const withGrantOnly = await withPlatformReview(conn, async (tx) =>
-      (await tx.query(decisionSql, params)).rowCount,
+    const withGrantOnly = await withPlatformReview(
+      conn,
+      async (tx) => (await tx.query(decisionSql, params)).rowCount,
     );
     expect(withGrantOnly).toBe(0);
     expect(row["review_status"]).toBe("pending");
@@ -561,16 +585,20 @@ describe("design-review-store — approve / reject", () => {
     const store = new PostgresDesignReviewStore(conn);
     const own = seed({ review_status: "pending", designed_by: "designer-1" });
     const other = seed({ review_status: "pending", designed_by: "designer-1" });
-    const self = reviewOf(await store.approve(String(own["id"]), {
-      reviewedBy: "designer-1",
-      selfApproval: "permitted",
-    }));
+    const self = reviewOf(
+      await store.approve(String(own["id"]), {
+        reviewedBy: "designer-1",
+        selfApproval: "permitted",
+      }),
+    );
     expect(self?.reviewStatus).toBe("approved");
     expect(self?.designedBy).toBe("designer-1");
-    const distinct = reviewOf(await store.approve(String(other["id"]), {
-      reviewedBy: "reviewer-2",
-      selfApproval: "refused",
-    }));
+    const distinct = reviewOf(
+      await store.approve(String(other["id"]), {
+        reviewedBy: "reviewer-2",
+        selfApproval: "refused",
+      }),
+    );
     expect(distinct?.reviewStatus).toBe("approved");
   });
 
@@ -578,14 +606,16 @@ describe("design-review-store — approve / reject", () => {
     const { conn, seed } = fakeReviewDb();
     const store = new PostgresDesignReviewStore(conn);
     const own = seed({ review_status: "pending", designed_by: "designer-1" });
-    expect((reviewOf(await store.reject(String(own["id"]), { reviewedBy: "designer-1" })))?.reviewStatus).toBe(
-      "rejected",
-    );
+    expect(
+      reviewOf(await store.reject(String(own["id"]), { reviewedBy: "designer-1" }))?.reviewStatus,
+    ).toBe("rejected");
     const legacy = seed({ review_status: "pending" });
-    const approved = reviewOf(await store.approve(String(legacy["id"]), {
-      reviewedBy: "designer-1",
-      selfApproval: "refused",
-    }));
+    const approved = reviewOf(
+      await store.approve(String(legacy["id"]), {
+        reviewedBy: "designer-1",
+        selfApproval: "refused",
+      }),
+    );
     expect(approved?.reviewStatus).toBe("approved");
     expect(approved?.designedBy).toBeNull();
   });
@@ -598,7 +628,9 @@ describe("design-review-store — approve / reject", () => {
     const { conn, seed } = fakeReviewDb();
     const row = seed({ review_status: "not_required" });
     const store = new PostgresDesignReviewStore(conn);
-    expect(await store.approve(String(row["id"]), { reviewedBy: "ops", selfApproval: "refused" })).toEqual({
+    expect(
+      await store.approve(String(row["id"]), { reviewedBy: "ops", selfApproval: "refused" }),
+    ).toEqual({
       kind: "status_changed",
       current: "not_required",
     });
@@ -614,12 +646,18 @@ describe("design-review-store — approve / reject", () => {
     const { conn, seed } = fakeReviewDb();
     const row = seed({ review_status: "pending" });
     const store = new PostgresDesignReviewStore(conn);
-    const first = await store.approve(String(row["id"]), { reviewedBy: "rev-1", selfApproval: "refused" });
+    const first = await store.approve(String(row["id"]), {
+      reviewedBy: "rev-1",
+      selfApproval: "refused",
+    });
     const second = await store.reject(String(row["id"]), { reviewedBy: "rev-2" });
     expect(first.kind).toBe("decided");
     // A rejection may revoke an approval — that is the one second decision the map allows.
     expect(second.kind).toBe("decided");
-    const third = await store.approve(String(row["id"]), { reviewedBy: "rev-3", selfApproval: "refused" });
+    const third = await store.approve(String(row["id"]), {
+      reviewedBy: "rev-3",
+      selfApproval: "refused",
+    });
     expect(third).toEqual({ kind: "status_changed", current: "rejected" });
     expect(row["reviewed_by"]).toBe("rev-2");
   });
@@ -628,7 +666,9 @@ describe("design-review-store — approve / reject", () => {
     const { conn, captured, seed } = fakeReviewDb();
     const row = seed({ review_status: "approved", status: "active", reviewed_by: "rev-1" });
     const store = new PostgresDesignReviewStore(conn);
-    expect(await store.reject(String(row["id"]), { reviewedBy: "rev-2" })).toEqual({ kind: "manifest_active" });
+    expect(await store.reject(String(row["id"]), { reviewedBy: "rev-2" })).toEqual({
+      kind: "manifest_active",
+    });
     const update = captured.find((c) => c.sql.startsWith("UPDATE"));
     expect(update?.sql).toContain("AND status <> 'active'");
     expect(row["review_status"]).toBe("approved");
@@ -649,7 +689,10 @@ describe("design-review-store — markPending", () => {
   it("runs under app.current_tenant_id and never elevates to the platform flag", async () => {
     const { conn, captured, seed } = fakeReviewDb();
     const row = seed({ tenant_id: TENANT_A });
-    const record = await new PostgresDesignReviewStore(conn).markPending(TENANT_A, String(row["id"]));
+    const record = await new PostgresDesignReviewStore(conn).markPending(
+      TENANT_A,
+      String(row["id"]),
+    );
     expect(record?.reviewStatus).toBe("pending");
     expect(captured[0]?.sql).toContain("set_config('app.current_tenant_id', $1, true)");
     expect(captured[0]?.params).toEqual([TENANT_A]);
@@ -662,7 +705,10 @@ describe("design-review-store — markPending", () => {
   it("cannot mark another tenant's proposal", async () => {
     const { conn, seed } = fakeReviewDb();
     const row = seed({ tenant_id: TENANT_A });
-    const record = await new PostgresDesignReviewStore(conn).markPending(TENANT_B, String(row["id"]));
+    const record = await new PostgresDesignReviewStore(conn).markPending(
+      TENANT_B,
+      String(row["id"]),
+    );
     expect(record).toBeNull();
     expect(row["review_status"]).toBe("not_required");
   });
@@ -670,7 +716,9 @@ describe("design-review-store — markPending", () => {
   it("returns null for a missing id", async () => {
     const { conn, seed } = fakeReviewDb();
     seed({ tenant_id: TENANT_A });
-    expect(await new PostgresDesignReviewStore(conn).markPending(TENANT_A, randomUUID())).toBeNull();
+    expect(
+      await new PostgresDesignReviewStore(conn).markPending(TENANT_A, randomUUID()),
+    ).toBeNull();
   });
 });
 
@@ -678,7 +726,10 @@ describe("design-review-store — reviewStatusFor", () => {
   it("returns the tenant's own review status under a tenant context", async () => {
     const { conn, captured, seed } = fakeReviewDb();
     const row = seed({ tenant_id: TENANT_A, review_status: "approved" });
-    const status = await new PostgresDesignReviewStore(conn).reviewStatusFor(TENANT_A, String(row["id"]));
+    const status = await new PostgresDesignReviewStore(conn).reviewStatusFor(
+      TENANT_A,
+      String(row["id"]),
+    );
     expect(status).toBe("approved");
     expect(captured[0]?.sql).toContain("set_config('app.current_tenant_id', $1, true)");
     expect(captured.some((c) => c.sql.includes("app.platform_review"))).toBe(false);
@@ -699,7 +750,9 @@ describe("design-review-store — reviewStatusFor", () => {
 describe("design-review-store — row mapping", () => {
   it("accepts a JSONB manifest arriving as a parsed object", async () => {
     const id = randomUUID();
-    const store = new PostgresDesignReviewStore(scriptedManifestConn({ entities: { Product: {} } }, id));
+    const store = new PostgresDesignReviewStore(
+      scriptedManifestConn({ entities: { Product: {} } }, id),
+    );
     const record = await store.getById(id);
     expect(record?.manifest).toEqual({ entities: { Product: {} } });
     expect(record?.reviewStatus).toBe("pending");
@@ -707,7 +760,9 @@ describe("design-review-store — row mapping", () => {
 
   it("parses a JSONB manifest arriving as text", async () => {
     const id = randomUUID();
-    const store = new PostgresDesignReviewStore(scriptedManifestConn('{"entities":{"Store":{}}}', id));
+    const store = new PostgresDesignReviewStore(
+      scriptedManifestConn('{"entities":{"Store":{}}}', id),
+    );
     const record = await store.getById(id);
     expect(record?.manifest).toEqual({ entities: { Store: {} } });
   });
@@ -733,10 +788,12 @@ describe("design-review-store — row mapping", () => {
     expect(before?.reviewNotes).toBeNull();
     expect(before?.providerLabel).toBe("anthropic/claude-sonnet-4-6");
     expect(before?.createdAt).toBe((row["created_at"] as Date).toISOString());
-    const after = reviewOf(await new PostgresDesignReviewStore(conn).approve(String(row["id"]), {
-      reviewedBy: "ops",
-      selfApproval: "refused",
-    }));
+    const after = reviewOf(
+      await new PostgresDesignReviewStore(conn).approve(String(row["id"]), {
+        reviewedBy: "ops",
+        selfApproval: "refused",
+      }),
+    );
     expect(after?.reviewedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 });
@@ -744,7 +801,9 @@ describe("design-review-store — row mapping", () => {
 describe("design-review-store — construction + input validation", () => {
   it("rejects an invalid schema identifier", () => {
     const { conn } = fakeReviewDb();
-    expect(() => new PostgresDesignReviewStore(conn, { schema: "Bad-Schema" })).toThrow(/invalid schema/);
+    expect(() => new PostgresDesignReviewStore(conn, { schema: "Bad-Schema" })).toThrow(
+      /invalid schema/,
+    );
     expect(() => new PostgresDesignReviewStore(conn, { schema: "meta; DROP TABLE x" })).toThrow(
       /invalid schema/,
     );
@@ -753,10 +812,12 @@ describe("design-review-store — construction + input validation", () => {
   it("rejects a malformed tenant id before any SQL is issued", async () => {
     const { conn, captured } = fakeReviewDb();
     const store = new PostgresDesignReviewStore(conn);
-    await expect(store.markPending("robert'); DROP TABLE tenants;--", randomUUID())).rejects.toThrow(
+    await expect(
+      store.markPending("robert'); DROP TABLE tenants;--", randomUUID()),
+    ).rejects.toThrow(/invalid tenantId/);
+    await expect(store.reviewStatusFor("not-a-tenant", randomUUID())).rejects.toThrow(
       /invalid tenantId/,
     );
-    await expect(store.reviewStatusFor("not-a-tenant", randomUUID())).rejects.toThrow(/invalid tenantId/);
     expect(captured).toHaveLength(0);
   });
 });

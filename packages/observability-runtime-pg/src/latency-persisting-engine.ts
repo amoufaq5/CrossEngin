@@ -17,10 +17,7 @@ import {
 } from "./persisting-engine.js";
 import { PostgresSloEnforcementActionStore } from "./enforcement-action-store.js";
 import { PostgresSloLatencyEvaluationStore } from "./latency-evaluation-store.js";
-import {
-  enforcementActionFromDecision,
-  latencyEvaluationRecordFromVerdict,
-} from "./records.js";
+import { enforcementActionFromDecision, latencyEvaluationRecordFromVerdict } from "./records.js";
 
 export interface PersistentLatencySloEngineOptions extends LatencySloEngineOptions {
   readonly resolveTenantId?: (surface: string) => string | null;
@@ -37,9 +34,7 @@ export interface PersistentLatencySloEngine {
   evaluate(now?: Date): Promise<readonly PersistedDecision<LatencyEnforcementDecision>[]>;
 }
 
-function buildTenantMap(
-  options: PersistentLatencySloEngineOptions,
-): Map<string, string | null> {
+function buildTenantMap(options: PersistentLatencySloEngineOptions): Map<string, string | null> {
   const map = new Map<string, string | null>();
   for (const reg of options.registrations) {
     map.set(reg.slo.surface, reg.tenantId ?? null);
@@ -87,9 +82,7 @@ export function buildPersistentLatencySloEngine(
       const pageDelivery = await deliverReported(decision, options.deliverPages, onError);
       out.push({ ...decision, pageDelivery });
       const killSwitchTenant =
-        decision.kind === "breach_opened"
-          ? decision.plan.killSwitch?.tenantId ?? null
-          : null;
+        decision.kind === "breach_opened" ? (decision.plan.killSwitch?.tenantId ?? null) : null;
       const tenantId = tenantFor(decision.surface, killSwitchTenant);
 
       // The kill switch is stored by the engine, before the action row — see the availability engine.

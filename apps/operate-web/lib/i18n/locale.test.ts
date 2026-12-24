@@ -34,7 +34,11 @@ describe("digits and Intl tags", () => {
     expect(intlTag("ar", "arab")).toBe("ar-u-ca-gregory-nu-arab");
     expect(intlTag("en", "latn")).toBe("en-US");
     expect(new Intl.NumberFormat(intlTag("ar", "latn")).format(1234.5)).toMatch(/1.?234.5|1٬234٫5/);
-    expect(new Intl.DateTimeFormat(intlTag("ar", "latn"), { year: "numeric" }).format(new Date("2026-06-01T00:00:00Z"))).toContain("2026");
+    expect(
+      new Intl.DateTimeFormat(intlTag("ar", "latn"), { year: "numeric" }).format(
+        new Date("2026-06-01T00:00:00Z"),
+      ),
+    ).toContain("2026");
   });
 
   it("set the direction per language", () => {

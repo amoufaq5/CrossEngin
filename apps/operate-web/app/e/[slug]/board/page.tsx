@@ -16,7 +16,14 @@ import { decideMove, groupIntoColumns, moveTargets } from "@/lib/crm";
 import { formatCell } from "@/lib/format";
 import { backArrow, tr, trn } from "@/lib/i18n";
 import { invalidateReferenceCache } from "@/lib/reference-cache";
-import { entityBySlug, enumLabel, useSchema, viewerRoles, type UiBoardSchema, type UiEntitySchema } from "@/lib/schema";
+import {
+  entityBySlug,
+  enumLabel,
+  useSchema,
+  viewerRoles,
+  type UiBoardSchema,
+  type UiEntitySchema,
+} from "@/lib/schema";
 
 /** Most records a board loads, in pages of the list's own size. */
 const BOARD_RECORD_LIMIT = 600;
@@ -40,12 +47,15 @@ export default function BoardPage({ params }: { params: Promise<{ slug: string }
     return (
       <>
         <Topbar title={tr("common.unknownEntity")} />
-        <div className="px-4 py-6 text-sm text-ink-muted md:px-8">{trn("common.noEntityE", { slug })}</div>
+        <div className="px-4 py-6 text-sm text-ink-muted md:px-8">
+          {trn("common.noEntityE", { slug })}
+        </div>
       </>
     );
   }
   const boards = entity.boards ?? [];
-  const wanted = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("view");
+  const wanted =
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("view");
   const board = boards.find((b) => b.key === wanted) ?? boards[0];
   if (board === undefined) {
     return (
@@ -63,7 +73,15 @@ export default function BoardPage({ params }: { params: Promise<{ slug: string }
   return <Board entity={entity} board={board} boards={boards} />;
 }
 
-function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoardSchema; boards: readonly UiBoardSchema[] }) {
+function Board({
+  entity,
+  board,
+  boards,
+}: {
+  entity: UiEntitySchema;
+  board: UiBoardSchema;
+  boards: readonly UiBoardSchema[];
+}) {
   const { schema } = useSchema();
   const roles = viewerRoles(schema);
   const [records, setRecords] = useState<readonly Rec[]>([]);
@@ -126,7 +144,10 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
       invalidateReferenceCache(entity.slug);
       setNotice(tr("crm.moved", { action: decision.transition.label, to: columnLabel(board, to) }));
     } catch (e) {
-      setMoveError({ err: e, operation: `POST /v1/${entity.slug}/${id}/${decision.transition.name}` });
+      setMoveError({
+        err: e,
+        operation: `POST /v1/${entity.slug}/${id}/${decision.transition.name}`,
+      });
     } finally {
       setMoving(null);
     }
@@ -150,12 +171,19 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
                 {b.label}
               </Link>
             ))}
-          <button onClick={() => void load()} className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft">
+          <button
+            onClick={() => void load()}
+            className="ms-auto rounded-lg border border-line px-3 py-1.5 text-sm text-ink-muted hover:bg-surface-soft"
+          >
             {tr("common.refresh")}
           </button>
         </div>
         <p className="mb-3 text-xs text-ink-faint">{tr("crm.boardHint")}</p>
-        {notice !== null && <div className="mb-3 rounded-lg border border-line bg-surface-soft px-4 py-2 text-sm text-ink">{notice}</div>}
+        {notice !== null && (
+          <div className="mb-3 rounded-lg border border-line bg-surface-soft px-4 py-2 text-sm text-ink">
+            {notice}
+          </div>
+        )}
         {moveError !== null && (
           <div className="mb-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
             <RefusalNotice error={moveError.err} operation={moveError.operation} />
@@ -169,12 +197,22 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
           <p className="text-sm text-ink-muted">{tr("common.loading")}</p>
         ) : (
           <>
-            {truncated && <p className="mb-3 text-xs text-amber-700">{tr("crm.boardTruncated", { count: records.length })}</p>}
-            {grouped.outside > 0 && <p className="mb-3 text-xs text-ink-faint">{tr("crm.boardOutside", { count: grouped.outside })}</p>}
+            {truncated && (
+              <p className="mb-3 text-xs text-amber-700">
+                {tr("crm.boardTruncated", { count: records.length })}
+              </p>
+            )}
+            {grouped.outside > 0 && (
+              <p className="mb-3 text-xs text-ink-faint">
+                {tr("crm.boardOutside", { count: grouped.outside })}
+              </p>
+            )}
             <div className="flex gap-3 overflow-x-auto pb-4" role="list">
               {board.columns.map((column) => {
                 const cards = grouped.columns.get(column.state) ?? [];
-                const accepts = dragging !== null && moveTargets(entity, board, dragging.from, roles).includes(column.state);
+                const accepts =
+                  dragging !== null &&
+                  moveTargets(entity, board, dragging.from, roles).includes(column.state);
                 return (
                   <section
                     key={column.state}
@@ -193,7 +231,9 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
                   >
                     <h2 className="mb-2 flex items-center justify-between px-1 text-sm font-semibold text-ink">
                       <span>{column.label}</span>
-                      <span className="rounded-full bg-white px-2 text-xs font-medium tabular-nums text-ink-muted">{cards.length}</span>
+                      <span className="rounded-full bg-white px-2 text-xs font-medium tabular-nums text-ink-muted">
+                        {cards.length}
+                      </span>
                     </h2>
                     <div className="flex flex-col gap-2">
                       {cards.map((card) => {
@@ -212,8 +252,14 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
                             onDragEnd={() => setDragging(null)}
                             className={`rounded-lg border border-line bg-white p-3 text-sm shadow-sm ${moving === id ? "opacity-50" : ""} ${targets.length > 0 ? "cursor-grab" : ""}`}
                           >
-                            <Link href={`/e/${entity.slug}/${encodeURIComponent(id)}`} className="font-medium text-brand-600 hover:text-brand-700">
-                              {first !== undefined && card[first] !== undefined && card[first] !== null && card[first] !== ""
+                            <Link
+                              href={`/e/${entity.slug}/${encodeURIComponent(id)}`}
+                              className="font-medium text-brand-600 hover:text-brand-700"
+                            >
+                              {first !== undefined &&
+                              card[first] !== undefined &&
+                              card[first] !== null &&
+                              card[first] !== ""
                                 ? formatCell(card[first])
                                 : id}
                             </Link>
@@ -221,13 +267,25 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
                               {rest.map((name) => {
                                 const field = fieldOf(name);
                                 const value = card[name];
-                                if (field === undefined || value === undefined || value === null || value === "") return null;
+                                if (
+                                  field === undefined ||
+                                  value === undefined ||
+                                  value === null ||
+                                  value === ""
+                                )
+                                  return null;
                                 return (
                                   <div key={name} className="flex gap-1">
-                                    <dt className="text-ink-faint">{tr("crm.cardField", { label: field.label })}</dt>
+                                    <dt className="text-ink-faint">
+                                      {tr("crm.cardField", { label: field.label })}
+                                    </dt>
                                     <dd className="text-ink">
                                       {field.input === "reference" && field.referenceTarget ? (
-                                        <ReferenceLabel schema={schema} target={field.referenceTarget} id={String(value)} />
+                                        <ReferenceLabel
+                                          schema={schema}
+                                          target={field.referenceTarget}
+                                          id={String(value)}
+                                        />
                                       ) : field.input === "select" ? (
                                         enumLabel(field, String(value))
                                       ) : (
@@ -269,7 +327,9 @@ function Board({ entity, board, boards }: { entity: UiEntitySchema; board: UiBoa
                           </article>
                         );
                       })}
-                      {cards.length === 0 && <p className="px-1 text-xs text-ink-faint">{tr("crm.emptyColumn")}</p>}
+                      {cards.length === 0 && (
+                        <p className="px-1 text-xs text-ink-faint">{tr("crm.emptyColumn")}</p>
+                      )}
                     </div>
                   </section>
                 );

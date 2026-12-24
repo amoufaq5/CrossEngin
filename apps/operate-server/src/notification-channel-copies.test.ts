@@ -32,13 +32,20 @@ const mention = buildMentionDispatch({
 describe("copyChannelsFor", () => {
   it("writes copies only on a registered channel, and none with no drain", () => {
     expect(copyChannelsFor({ registeredChannels: ["in_app"], drainMounted: true })).toEqual([]);
-    expect(copyChannelsFor({ registeredChannels: ["in_app", "email", "sms"], drainMounted: true })).toEqual(["email", "sms"]);
-    expect(copyChannelsFor({ registeredChannels: ["in_app", "email", "sms"], drainMounted: false })).toEqual([]);
+    expect(
+      copyChannelsFor({ registeredChannels: ["in_app", "email", "sms"], drainMounted: true }),
+    ).toEqual(["email", "sms"]);
+    expect(
+      copyChannelsFor({ registeredChannels: ["in_app", "email", "sms"], drainMounted: false }),
+    ).toEqual([]);
   });
 });
 
 describe("buildChannelCopyPlanner", () => {
-  const planner = buildChannelCopyPlanner({ registeredChannels: ["in_app", "email", "sms"], drainMounted: true });
+  const planner = buildChannelCopyPlanner({
+    registeredChannels: ["in_app", "email", "sms"],
+    drainMounted: true,
+  });
 
   it("copies a mention to email only, keeping its audience, category and correlation", async () => {
     const copies = await planner(mention);

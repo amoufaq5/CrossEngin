@@ -1,5 +1,9 @@
 import { assertBindArity } from "@crossengin/testing";
-import { PLATFORM_WRITE_GRANTS, type PgConnection, type PgQueryResult } from "@crossengin/kernel-pg";
+import {
+  PLATFORM_WRITE_GRANTS,
+  type PgConnection,
+  type PgQueryResult,
+} from "@crossengin/kernel-pg";
 import { dataKeyWrapAad, wrapDataKey } from "@crossengin/crypto";
 
 import { TENANT_CONTEXT_GUC } from "./tenant-context.js";
@@ -61,9 +65,7 @@ export function fakeCryptoKeysPg(options: FakeCryptoKeysOptions = {}): PgConnect
       if (owner) return;
       if (tenantId === null) {
         if (!platformWrite) {
-          throw new FakeRlsViolation(
-            `a platform-scope row needs ${PLATFORM_WRITE_GRANTS.key}`,
-          );
+          throw new FakeRlsViolation(`a platform-scope row needs ${PLATFORM_WRITE_GRANTS.key}`);
         }
         return;
       }
@@ -74,10 +76,7 @@ export function fakeCryptoKeysPg(options: FakeCryptoKeysOptions = {}): PgConnect
       }
     }
 
-    const query = async (
-      sql: string,
-      params?: readonly unknown[],
-    ): Promise<PgQueryResult> => {
+    const query = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       const p = params ?? [];
       assertBindArity(sql, p);
 
@@ -319,9 +318,7 @@ export interface FakeDataKeysPg {
 /** Thrown where Postgres raises `new row violates row-level security policy`. */
 class FakeDataKeyRlsViolation extends Error {
   constructor(detail: string) {
-    super(
-      `new row violates row-level security policy for table "tenant_data_keys": ${detail}`,
-    );
+    super(`new row violates row-level security policy for table "tenant_data_keys": ${detail}`);
     this.name = "FakeDataKeyRlsViolation";
   }
 }
@@ -361,10 +358,7 @@ export function fakeDataKeysPg(options: FakeDataKeysOptions = {}): FakeDataKeysP
       );
     }
 
-    const query = async (
-      sql: string,
-      params?: readonly unknown[],
-    ): Promise<PgQueryResult> => {
+    const query = async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       const p = params ?? [];
       assertBindArity(sql, p);
       captured.push({ sql, params, inTx });
@@ -438,8 +432,7 @@ export function fakeDataKeysPg(options: FakeDataKeysOptions = {}): FakeDataKeysP
           );
         }
         const duplicate = rows.some(
-          (r) =>
-            r["tenant_id"] === row["tenant_id"] && r["generation"] === row["generation"],
+          (r) => r["tenant_id"] === row["tenant_id"] && r["generation"] === row["generation"],
         );
         if (duplicate) {
           const err = new Error(
@@ -480,9 +473,7 @@ export function fakeDataKeysPg(options: FakeDataKeysOptions = {}): FakeDataKeysP
           visible = visible.filter((r) => r["generation"] === want);
         }
         if (sql.includes("ORDER BY generation DESC")) {
-          visible = [...visible].sort(
-            (a, b) => Number(b["generation"]) - Number(a["generation"]),
-          );
+          visible = [...visible].sort((a, b) => Number(b["generation"]) - Number(a["generation"]));
         }
         if (/LIMIT 1/.test(sql)) visible = visible.slice(0, 1);
         return { rows: visible, rowCount: visible.length };

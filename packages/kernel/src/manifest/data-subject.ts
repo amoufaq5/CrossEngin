@@ -115,7 +115,12 @@ export function dataSubjectEdges(manifest: Manifest): readonly DataSubjectEdge[]
       const owned =
         ownedField.has(`${entity.name}.${field.name}->${target}`) ||
         ownedPair.has(`${entity.name}->${target}`);
-      out.push({ kind: owned ? "owned" : "references", entity: entity.name, field: field.name, target });
+      out.push({
+        kind: owned ? "owned" : "references",
+        entity: entity.name,
+        field: field.name,
+        target,
+      });
     }
   }
   return out;

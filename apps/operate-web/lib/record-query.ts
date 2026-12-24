@@ -48,7 +48,9 @@ export const LIST_FILTER_URL_PREFIX = "fl_";
  * page reads `fl_<field>[op]` back into the same API key — and the sort and search ride under the
  * names that page already reads.
  */
-export function consoleListHref(answer: Pick<RecordQueryAnswer, "slug" | "filters" | "sort" | "search">): string {
+export function consoleListHref(
+  answer: Pick<RecordQueryAnswer, "slug" | "filters" | "sort" | "search">,
+): string {
   const p = new URLSearchParams();
   for (const f of answer.filters) p.set(`${LIST_FILTER_URL_PREFIX}${f.key}`, f.value);
   if (answer.search !== null) p.set("q", answer.search);
@@ -90,7 +92,11 @@ const OP_WORDS: Readonly<Record<(typeof LIST_FILTER_OPS)[number], string>> = {
 };
 
 /** A filter chip's words, for the list page: `due date is less than / before 2026-09-14`. */
-export function describeListFilter(key: string, value: string, label: (field: string) => string): string {
+export function describeListFilter(
+  key: string,
+  value: string,
+  label: (field: string) => string,
+): string {
   const m = FILTER_KEY_RE.exec(key);
   const field = m?.[1] ?? key;
   const op = (m?.[2] ?? "eq") as (typeof LIST_FILTER_OPS)[number];
@@ -99,7 +105,13 @@ export function describeListFilter(key: string, value: string, label: (field: st
 }
 
 function unappliedOf(body: unknown): readonly RecordQueryUnapplied[] {
-  if (typeof body !== "object" || body === null || !("unapplied" in body) || !Array.isArray(body.unapplied)) return [];
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("unapplied" in body) ||
+    !Array.isArray(body.unapplied)
+  )
+    return [];
   const items: readonly unknown[] = body.unapplied;
   return items.filter(
     (u): u is RecordQueryUnapplied =>

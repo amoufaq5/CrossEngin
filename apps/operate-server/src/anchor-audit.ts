@@ -335,8 +335,7 @@ export async function auditAnchors(
     disagreeingCount: index === null ? null : disagreementCount,
     witnessSequence: signed > 0 ? signedWitness : witnessSequence,
     readableWitnessSequence: witnessSequence,
-    signatures:
-      trustedKeys === null ? null : { signed, unsigned, missigned, missignedCount },
+    signatures: trustedKeys === null ? null : { signed, unsigned, missigned, missignedCount },
   };
 }
 
@@ -399,7 +398,9 @@ export function formatAnchorAudit(report: AnchorAuditReport): readonly string[] 
       signatureClause(report.signatures),
   );
   if (report.refusedCount > 0) {
-    lines.push(`  REFUSED: ${report.refusedCount.toString()} checkpoint row(s) the contract refuses`);
+    lines.push(
+      `  REFUSED: ${report.refusedCount.toString()} checkpoint row(s) the contract refuses`,
+    );
     for (const u of report.refused) {
       lines.push(`    checkpoint ${u.identity ?? "<unidentified>"} (${u.detail})`);
     }
@@ -416,7 +417,8 @@ export function formatAnchorAudit(report: AnchorAuditReport): readonly string[] 
   if (disagreeingCount === 0) return lines;
   lines.push(`  DISAGREES WITH THE CHAIN: ${disagreeingCount.toString()} anchor(s)`);
   for (const d of report.disagreeing) {
-    const where = d.matchedAt === null ? "" : `, whose root hash is the entry at ${d.matchedAt.toString()}`;
+    const where =
+      d.matchedAt === null ? "" : `, whose root hash is the entry at ${d.matchedAt.toString()}`;
     lines.push(`    anchor at ${d.sequenceNumber.toString()}: ${d.kind}${where}`);
   }
   if (disagreeingCount > report.disagreeing.length) {
@@ -518,9 +520,7 @@ export function chainTruncation(
  */
 export function formatChainTruncation(check: ChainTruncationCheck): readonly string[] {
   if (check.checkpointSequence === null) {
-    return [
-      "truncation: not checkable (no checkpoint yet — run the checkpoint scheduler)",
-    ];
+    return ["truncation: not checkable (no checkpoint yet — run the checkpoint scheduler)"];
   }
   if (!check.truncated) {
     return [

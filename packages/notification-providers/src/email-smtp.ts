@@ -5,7 +5,13 @@ import {
   type ProviderKind,
 } from "@crossengin/notifications";
 
-import { defaultEmailComposer, type ChannelSender, type EmailComposer, type SendRequest, type SendResult } from "./email-ses.js";
+import {
+  defaultEmailComposer,
+  type ChannelSender,
+  type EmailComposer,
+  type SendRequest,
+  type SendResult,
+} from "./email-ses.js";
 import { buildMimeMessage } from "./email-mime.js";
 import {
   channelMismatch,
@@ -42,7 +48,13 @@ import {
  *   `failed` for a configuration we can fix, `dropped` for a message that is simply too large.
  */
 
-const CONFIGURATION_STAGES: ReadonlySet<SmtpStage> = new Set(["greeting", "ehlo", "starttls", "auth", "mail"]);
+const CONFIGURATION_STAGES: ReadonlySet<SmtpStage> = new Set([
+  "greeting",
+  "ehlo",
+  "starttls",
+  "auth",
+  "mail",
+]);
 
 export function classifySmtpRefusal(
   stage: SmtpStage,
@@ -53,18 +65,22 @@ export function classifySmtpRefusal(
     return { outcome: "failed", errorCode: `smtp_${stage}_refused_locally` };
   }
   const { code, enhanced } = reply;
-  const suffix = enhanced === null ? String(code) : `${String(code)}_${enhanced.replace(/\./g, "_")}`;
+  const suffix =
+    enhanced === null ? String(code) : `${String(code)}_${enhanced.replace(/\./g, "_")}`;
   if (code >= 400 && code < 500) {
     return {
       outcome: enhanced?.startsWith("4.7.") === true ? "rate_limited" : "failed",
       errorCode: `smtp_${suffix}`,
     };
   }
-  if (CONFIGURATION_STAGES.has(stage)) return { outcome: "failed", errorCode: `smtp_${stage}_${suffix}` };
+  if (CONFIGURATION_STAGES.has(stage))
+    return { outcome: "failed", errorCode: `smtp_${stage}_${suffix}` };
   if (stage === "rcpt") {
-    const mailboxEnhanced = enhanced !== null && (enhanced.startsWith("5.1.") || enhanced === "5.2.1");
+    const mailboxEnhanced =
+      enhanced !== null && (enhanced.startsWith("5.1.") || enhanced === "5.2.1");
     const mailboxBare = enhanced === null && (code === 550 || code === 551 || code === 553);
-    if (mailboxEnhanced || mailboxBare) return { outcome: "bounced_hard", errorCode: `smtp_${suffix}` };
+    if (mailboxEnhanced || mailboxBare)
+      return { outcome: "bounced_hard", errorCode: `smtp_${suffix}` };
   }
   return { outcome: "dropped", errorCode: `smtp_${suffix}` };
 }
@@ -115,16 +131,21 @@ export class SmtpEmailSender implements ChannelSender {
     if (opts.username !== undefined && opts.security === "none") {
       // Refused here as well as in the client, so the misconfiguration costs the channel at boot
       // rather than every send: credentials never travel in cleartext.
-      throw new Error("SmtpEmailSender: a username needs security starttls or tls; credentials are never sent in cleartext");
+      throw new Error(
+        "SmtpEmailSender: a username needs security starttls or tls; credentials are never sent in cleartext",
+      );
     }
     const domain = opts.fromAddress.slice(opts.fromAddress.lastIndexOf("@") + 1);
     const heloName = opts.heloName ?? domain;
-    if (!isSafeSmtpValue(heloName)) throw new Error("SmtpEmailSender: heloName is not a valid host name");
+    if (!isSafeSmtpValue(heloName))
+      throw new Error("SmtpEmailSender: heloName is not a valid host name");
     this.client = {
       host: opts.host.replace(/^\[|\]$/g, ""),
       port: opts.port,
       security: opts.security,
-      ...(opts.username !== undefined ? { username: opts.username, password: opts.password ?? "" } : {}),
+      ...(opts.username !== undefined
+        ? { username: opts.username, password: opts.password ?? "" }
+        : {}),
       heloName,
       maxMessageBytes: CHANNEL_CAPABILITIES.email.maxBodyBytes,
       ...(opts.connectTimeoutMs !== undefined ? { connectTimeoutMs: opts.connectTimeoutMs } : {}),

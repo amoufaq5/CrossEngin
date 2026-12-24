@@ -1,7 +1,15 @@
-import { MockLlmProvider, type CompletionChunk, type ProviderPricing } from "@crossengin/ai-providers";
+import {
+  MockLlmProvider,
+  type CompletionChunk,
+  type ProviderPricing,
+} from "@crossengin/ai-providers";
 import { describe, expect, it } from "vitest";
 
-import { DESIGN_OUTPUT_SHAPES, DESIGN_OUTPUT_WRAPPERS, classifyDesignOutput } from "./design-output.js";
+import {
+  DESIGN_OUTPUT_SHAPES,
+  DESIGN_OUTPUT_WRAPPERS,
+  classifyDesignOutput,
+} from "./design-output.js";
 import {
   DEFAULT_DESIGN_MAX_ATTEMPTS,
   DESIGN_SHAPE_RETRIABILITY,
@@ -67,7 +75,11 @@ describe("the retriability maps", () => {
 
 describe("planDesignRetry", () => {
   it("accepts a manifest and hands back its object", () => {
-    const plan = planDesignRetry({ diagnosis: diagnose(MANIFEST), attemptsMade: 1, maxAttempts: 3 });
+    const plan = planDesignRetry({
+      diagnosis: diagnose(MANIFEST),
+      attemptsMade: 1,
+      maxAttempts: 3,
+    });
     expect(plan.action).toBe("accept");
     if (plan.action !== "accept") return;
     expect(plan.object).not.toBeNull();
@@ -76,7 +88,9 @@ describe("planDesignRetry", () => {
   it("accepts a *fenced* manifest without spending another call on it", () => {
     const d = diagnose(FENCED_MANIFEST);
     expect(d.wrapper).toBe("code_fence");
-    expect(planDesignRetry({ diagnosis: d, attemptsMade: 1, maxAttempts: 3 }).action).toBe("accept");
+    expect(planDesignRetry({ diagnosis: d, attemptsMade: 1, maxAttempts: 3 }).action).toBe(
+      "accept",
+    );
   });
 
   it("refuses to retry a fenced array, however many attempts are left", () => {
@@ -137,7 +151,11 @@ describe("planDesignRetry", () => {
 
   it("allows at least one attempt however the limit is spelled", () => {
     for (const maxAttempts of [0, -5]) {
-      const plan = planDesignRetry({ diagnosis: diagnose(TRUNCATED), attemptsMade: 1, maxAttempts });
+      const plan = planDesignRetry({
+        diagnosis: diagnose(TRUNCATED),
+        attemptsMade: 1,
+        maxAttempts,
+      });
       expect(plan.action).toBe("stop");
       if (plan.action !== "stop") continue;
       expect(plan.reason).toBe("attempts_exhausted");
@@ -297,7 +315,10 @@ describe("runDesignWithRetry", () => {
   });
 
   it("a retry sequence cannot spend more than the per-request ceiling plus one attempt", async () => {
-    const { attempt } = scripted(Array.from({ length: 20 }, () => TRUNCATED), 0.004);
+    const { attempt } = scripted(
+      Array.from({ length: 20 }, () => TRUNCATED),
+      0.004,
+    );
     const report = await runDesignWithRetry(attempt, {
       maxAttempts: 20,
       ceiling: { maxDollars: 0.02 },
@@ -403,9 +424,12 @@ describe("runDesignWithRetry", () => {
   });
 
   it("does not pay a provider twice for the same wrong answer", async () => {
-    const report = await runDesignWithRetry(providerAttempt([FENCED_ARRAY, MANIFEST], [0.02, 0.02]), {
-      maxAttempts: 3,
-    });
+    const report = await runDesignWithRetry(
+      providerAttempt([FENCED_ARRAY, MANIFEST], [0.02, 0.02]),
+      {
+        maxAttempts: 3,
+      },
+    );
     expect(report.outcome).toBe("failed");
     expect(report.stopReason).toBe("wrong_question");
     expect(report.attemptsMade).toBe(1);

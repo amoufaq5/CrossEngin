@@ -30,9 +30,21 @@ export const PAYROLL_MODULE_ENGLISH = "Payroll";
 
 export const PAYROLL_JURISDICTION_VALUES = ["GB", "EG", "SA", "AE"] as const;
 export const PAY_FREQUENCY_VALUES = ["monthly", "weekly", "fortnightly", "four_weekly"] as const;
-export const PAYROLL_RUN_STATES = ["draft", "calculated", "approved", "posted", "paid", "reversed"] as const;
+export const PAYROLL_RUN_STATES = [
+  "draft",
+  "calculated",
+  "approved",
+  "posted",
+  "paid",
+  "reversed",
+] as const;
 export const PAYSLIP_STATES = ["calculated", "refused", "posted", "paid", "reversed"] as const;
-export const PAYSLIP_LINE_KINDS = ["earning", "deduction", "employer_contribution", "information"] as const;
+export const PAYSLIP_LINE_KINDS = [
+  "earning",
+  "deduction",
+  "employer_contribution",
+  "information",
+] as const;
 export const PAYSLIP_LIABILITIES = [
   "income_tax",
   "social_insurance_employee",
@@ -62,7 +74,12 @@ export const PAYROLL_PROFILE_ENTITY: Entity = {
   module: PAYROLL_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "employee_id", type: { kind: "reference", target: "Employee" }, required: true, unique: true },
+    {
+      name: "employee_id",
+      type: { kind: "reference", target: "Employee" },
+      required: true,
+      unique: true,
+    },
     {
       name: "jurisdiction",
       type: { kind: "enum", values: [...PAYROLL_JURISDICTION_VALUES] },
@@ -70,7 +87,12 @@ export const PAYROLL_PROFILE_ENTITY: Entity = {
       indexed: true,
     },
     // ISO 3166-1 alpha-2, upper case: decides GOSI/GPSSA treatment and the Saudi/Emirati national rules.
-    { name: "nationality", type: { kind: "text", maxLength: 2 }, required: true, classification: "pii" },
+    {
+      name: "nationality",
+      type: { kind: "text", maxLength: 2 },
+      required: true,
+      classification: "pii",
+    },
     {
       name: "pay_frequency",
       type: { kind: "enum", values: [...PAY_FREQUENCY_VALUES] },
@@ -109,10 +131,30 @@ export const PAY_COMPONENT_ENTITY: Entity = {
     { name: "label", type: { kind: "text", maxLength: 200 }, required: true },
     { name: "kind", type: { kind: "enum", values: ["earning", "deduction"] }, required: true },
     // On an earning these put it into a base; on a deduction they take it off that base (salary sacrifice).
-    { name: "taxable", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "insurable", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "pensionable", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "basic", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "taxable",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "insurable",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "pensionable",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "basic",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     { name: "jurisdiction", type: { kind: "enum", values: [...PAYROLL_JURISDICTION_VALUES] } },
     {
       name: "status",
@@ -129,8 +171,18 @@ export const EMPLOYEE_PAY_COMPONENT_ENTITY: Entity = {
   module: PAYROLL_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "profile_id", type: { kind: "reference", target: "PayrollProfile" }, required: true, indexed: true },
-    { name: "component_id", type: { kind: "reference", target: "PayComponent" }, required: true, indexed: true },
+    {
+      name: "profile_id",
+      type: { kind: "reference", target: "PayrollProfile" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "component_id",
+      type: { kind: "reference", target: "PayComponent" },
+      required: true,
+      indexed: true,
+    },
     { name: "amount", type: { ...MONEY, min: 0 }, required: true, classification: SALARY },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     { name: "effective_from", type: { kind: "date" }, required: true },
@@ -149,7 +201,12 @@ export const PAYROLL_RUN_ENTITY: Entity = {
       type: { kind: "text", maxLength: 50 },
       required: true,
       unique: true,
-      default: { kind: "sequence", sequence: "erp.payroll_run", format: "PR-{YYYY}-{SEQ:5}", resetPeriod: "yearly" },
+      default: {
+        kind: "sequence",
+        sequence: "erp.payroll_run",
+        format: "PR-{YYYY}-{SEQ:5}",
+        resetPeriod: "yearly",
+      },
     },
     {
       name: "jurisdiction",
@@ -201,10 +258,30 @@ export const PAYSLIP_ENTITY: Entity = {
   module: PAYROLL_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "run_id", type: { kind: "reference", target: "PayrollRun" }, required: true, indexed: true },
-    { name: "profile_id", type: { kind: "reference", target: "PayrollProfile" }, required: true, indexed: true },
-    { name: "employee_id", type: { kind: "reference", target: "Employee" }, required: true, indexed: true },
-    { name: "status", type: { kind: "enum", values: [...PAYSLIP_STATES] }, required: true, indexed: true },
+    {
+      name: "run_id",
+      type: { kind: "reference", target: "PayrollRun" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "profile_id",
+      type: { kind: "reference", target: "PayrollProfile" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "employee_id",
+      type: { kind: "reference", target: "Employee" },
+      required: true,
+      indexed: true,
+    },
+    {
+      name: "status",
+      type: { kind: "enum", values: [...PAYSLIP_STATES] },
+      required: true,
+      indexed: true,
+    },
     // A module's named refusal: why this employee could not be calculated, which blocks approval.
     { name: "refusal_code", type: { kind: "text", maxLength: 64 } },
     { name: "refusal_detail", type: { kind: "long_text" }, classification: SALARY },
@@ -232,7 +309,12 @@ export const PAYSLIP_LINE_ENTITY: Entity = {
   module: PAYROLL_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "payslip_id", type: { kind: "reference", target: "Payslip" }, required: true, indexed: true },
+    {
+      name: "payslip_id",
+      type: { kind: "reference", target: "Payslip" },
+      required: true,
+      indexed: true,
+    },
     { name: "line_number", type: { kind: "integer", min: 1 }, required: true },
     { name: "code", type: { kind: "text", maxLength: 64 }, required: true },
     { name: "label", type: { kind: "text", maxLength: 200 }, required: true },
@@ -240,8 +322,18 @@ export const PAYSLIP_LINE_ENTITY: Entity = {
     // Signed: a tax refund is a negative deduction.
     { name: "amount", type: MONEY, required: true, classification: SALARY },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
-    { name: "statutory", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
-    { name: "basic", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "statutory",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
+    {
+      name: "basic",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
     { name: "liability", type: { kind: "enum", values: [...PAYSLIP_LIABILITIES] } },
     { name: "basis", type: { kind: "long_text" }, classification: SALARY },
   ],
@@ -253,12 +345,36 @@ export const END_OF_SERVICE_SETTLEMENT_ENTITY: Entity = {
   module: PAYROLL_MODULE,
   traits: [...AUDITABLE],
   fields: [
-    { name: "profile_id", type: { kind: "reference", target: "PayrollProfile" }, required: true, indexed: true },
+    {
+      name: "profile_id",
+      type: { kind: "reference", target: "PayrollProfile" },
+      required: true,
+      indexed: true,
+    },
     { name: "termination_date", type: { kind: "date" }, required: true },
-    { name: "reason", type: { kind: "enum", values: [...END_OF_SERVICE_REASON_VALUES] }, required: true },
-    { name: "last_basic_monthly", type: { ...MONEY, min: 0 }, required: true, classification: SALARY },
-    { name: "last_monthly_wage", type: { ...MONEY, min: 0 }, required: true, classification: SALARY },
-    { name: "unpaid_leave_days", type: { kind: "integer", min: 0 }, required: true, default: { kind: "literal", value: 0 } },
+    {
+      name: "reason",
+      type: { kind: "enum", values: [...END_OF_SERVICE_REASON_VALUES] },
+      required: true,
+    },
+    {
+      name: "last_basic_monthly",
+      type: { ...MONEY, min: 0 },
+      required: true,
+      classification: SALARY,
+    },
+    {
+      name: "last_monthly_wage",
+      type: { ...MONEY, min: 0 },
+      required: true,
+      classification: SALARY,
+    },
+    {
+      name: "unpaid_leave_days",
+      type: { kind: "integer", min: 0 },
+      required: true,
+      default: { kind: "literal", value: 0 },
+    },
     { name: "currency", type: { kind: "text", maxLength: 3 }, required: true },
     {
       name: "status",
@@ -290,7 +406,12 @@ export const ERP_CORE_PAYROLL_ENTITIES: readonly Entity[] = [
   END_OF_SERVICE_SETTLEMENT_ENTITY,
 ];
 
-function m2o(from: string, field: string, to: string, onDelete: "restrict" | "cascade" | "set_null"): Relation {
+function m2o(
+  from: string,
+  field: string,
+  to: string,
+  onDelete: "restrict" | "cascade" | "set_null",
+): Relation {
   return { kind: "many_to_one", from, field, to, onDelete };
 }
 
@@ -465,7 +586,13 @@ export const PAYROLL_RUN_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       trigger: { kind: "userAction" },
       guards: permit("PayrollRun", "calculate"),
     },
-    { name: "approve", from: "calculated", to: "approved", trigger: { kind: "userAction" }, guards: permit("PayrollRun", "approve") },
+    {
+      name: "approve",
+      from: "calculated",
+      to: "approved",
+      trigger: { kind: "userAction" },
+      guards: permit("PayrollRun", "approve"),
+    },
     {
       name: "reopen",
       from: ["calculated", "approved"],
@@ -473,9 +600,27 @@ export const PAYROLL_RUN_LIFECYCLE_WORKFLOW: EntityLifecycleWorkflow = {
       trigger: { kind: "userAction" },
       guards: permit("PayrollRun", "reopen"),
     },
-    { name: "post", from: "approved", to: "posted", trigger: { kind: "userAction" }, guards: permit("PayrollRun", "post") },
-    { name: "pay", from: "posted", to: "paid", trigger: { kind: "userAction" }, guards: permit("PayrollRun", "pay") },
-    { name: "reverse", from: "posted", to: "reversed", trigger: { kind: "userAction" }, guards: permit("PayrollRun", "reverse") },
+    {
+      name: "post",
+      from: "approved",
+      to: "posted",
+      trigger: { kind: "userAction" },
+      guards: permit("PayrollRun", "post"),
+    },
+    {
+      name: "pay",
+      from: "posted",
+      to: "paid",
+      trigger: { kind: "userAction" },
+      guards: permit("PayrollRun", "pay"),
+    },
+    {
+      name: "reverse",
+      from: "posted",
+      to: "reversed",
+      trigger: { kind: "userAction" },
+      guards: permit("PayrollRun", "reverse"),
+    },
   ],
 };
 
@@ -650,17 +795,26 @@ const JURISDICTION_ENTITIES = ["PayrollProfile", "PayComponent", "PayrollRun"] a
  * a reverse-charge tax category and `field.jurisdiction` a tax jurisdiction, so payroll says its own
  * on its own entities.
  */
-function jurisdictionLabels(names: Readonly<Record<string, string>>, field: string): Record<string, string> {
+function jurisdictionLabels(
+  names: Readonly<Record<string, string>>,
+  field: string,
+): Record<string, string> {
   const out: Record<string, string> = {};
   for (const entity of JURISDICTION_ENTITIES) {
     out[`entity.${entity}.field.jurisdiction`] = field;
-    for (const [code, name] of Object.entries(names)) out[`entity.${entity}.field.jurisdiction.value.${code}`] = name;
+    for (const [code, name] of Object.entries(names))
+      out[`entity.${entity}.field.jurisdiction.value.${code}`] = name;
   }
   return out;
 }
 
 const JURISDICTION_LABELS_AR = jurisdictionLabels(
-  { GB: "المملكة المتحدة", EG: "مصر", SA: "المملكة العربية السعودية", AE: "الإمارات العربية المتحدة" },
+  {
+    GB: "المملكة المتحدة",
+    EG: "مصر",
+    SA: "المملكة العربية السعودية",
+    AE: "الإمارات العربية المتحدة",
+  },
   "دولة الرواتب",
 );
 
@@ -671,7 +825,10 @@ const JURISDICTION_LABELS_AR = jurisdictionLabels(
  */
 export const PAYROLL_ENGLISH_LABELS: Readonly<Record<string, string>> = {
   "module.payroll": PAYROLL_MODULE_ENGLISH,
-  ...jurisdictionLabels({ GB: "United Kingdom", EG: "Egypt", SA: "Saudi Arabia", AE: "United Arab Emirates" }, "Payroll country"),
+  ...jurisdictionLabels(
+    { GB: "United Kingdom", EG: "Egypt", SA: "Saudi Arabia", AE: "United Arab Emirates" },
+    "Payroll country",
+  ),
   // The generic keys no other entity uses; `value.AE` is a tax category's and keeps its own English.
   "value.GB": "United Kingdom",
   "value.EG": "Egypt",

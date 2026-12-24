@@ -17,9 +17,11 @@ const KNOWN_ROLES = new Set(Object.keys(ERP_HEALTHCARE_ROLES));
  * classified field added later lands in these assertions instead of slipping past a stale list.
  */
 const SENSITIVE_FIELDS = ERP_HEALTHCARE_ENTITIES.flatMap((entity) =>
-  entity.fields
-    .filter(isFieldSensitive)
-    .map((field) => ({ entity: entity.name, field: field.name, required: field.required === true })),
+  entity.fields.filter(isFieldSensitive).map((field) => ({
+    entity: entity.name,
+    field: field.name,
+    required: field.required === true,
+  })),
 );
 
 /** Every declared field grant, keyed back to its entity. */
@@ -101,7 +103,9 @@ describe("healthcare per-field grants", () => {
     for (const { entity, field, perm } of DECLARED_FIELD_GRANTS) {
       const readable = new Set(perm.read?.roles ?? []);
       for (const role of perm.update?.roles ?? []) {
-        expect(readable.has(role), `${entity}.${field}: ${role} may update but not read`).toBe(true);
+        expect(readable.has(role), `${entity}.${field}: ${role} may update but not read`).toBe(
+          true,
+        );
       }
     }
   });

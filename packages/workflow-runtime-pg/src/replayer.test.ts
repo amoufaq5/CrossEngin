@@ -7,10 +7,7 @@ import {
 import type { WorkflowDefinition, WorkflowEvent } from "@crossengin/workflow-engine";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  WorkflowDefinitionIdResolver,
-  WorkflowInstanceIdResolver,
-} from "./id-mapping.js";
+import { WorkflowDefinitionIdResolver, WorkflowInstanceIdResolver } from "./id-mapping.js";
 import {
   RESYNC_REFUSALS,
   WorkflowReplayer,
@@ -64,9 +61,30 @@ function fixtureDefinition(): WorkflowDefinition {
     description: "",
     status: "published",
     states: [
-      { name: "draft", kind: "initial", label: "D", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "awaiting", kind: "waiting", label: "W", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "approved", kind: "terminal_success", label: "A", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "draft",
+        kind: "initial",
+        label: "D",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "awaiting",
+        kind: "waiting",
+        label: "W",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "approved",
+        kind: "terminal_success",
+        label: "A",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -186,107 +204,105 @@ function signalReceivedEvent(): WorkflowEvent {
 
 function buildMockConnection(state: MockState): PgConnection {
   const query = vi.fn(async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
-      void params;
-      if (sql.includes("FROM pg_class c")) {
-        // `policies_active` is derived here, not taken from `MockState`, because the probe's
-        // verdict is `row_security_active` since ADR-0362 and an absent column reads as *not
-        // confined* — so every RLS refusal in this suite would stop firing while every other
-        // assertion kept passing. The derivation is Postgres's semantics over the facts this mock
-        // models; it has no FORCE flag, so `rls_forced` is false and an owner is exempt.
-        const exempt = state.isOwner;
-        return {
-          rows: [
-            {
-              role: "app",
-              policies_active: state.rlsEnabled && !exempt,
-              bypasses_rls: false,
-              is_owner: state.isOwner,
-              rls_enabled: state.rlsEnabled,
-              rls_forced: false,
-            },
-          ],
-          rowCount: 1,
-        };
-      }
-      if (sql.includes("SELECT instance_id FROM meta.workflow_instances")) {
-        // Keyset, not offset: the limit is the **last** bound parameter and `after` is the one
-        // before it when present. Modelled rather than ignored — a fake that returned the whole
-        // listing whatever the cursor said would make a paging bug untestable, which is how the
-        // `OFFSET` walk's skipping went unnoticed.
-        const sorted = [...state.instanceListing].sort();
-        const limit =
-          typeof params?.[params.length - 1] === "number"
-            ? (params[params.length - 1] as number)
-            : sorted.length;
-        const after = sql.includes("instance_id > $")
-          ? (params?.[params.length - 2] as string | undefined)
-          : undefined;
-        const page = sorted
-          .filter((id) => after === undefined || id > after)
-          .slice(0, limit);
-        return {
-          rows: page.map((id) => ({ instance_id: id })),
-          rowCount: page.length,
-        };
-      }
-      if (sql.includes("SELECT instance_id, status, current_state")) {
-        if (state.instanceRow === null) return { rows: [], rowCount: 0 };
-        return { rows: [state.instanceRow], rowCount: 1 };
-      }
-      if (sql.includes("SELECT id FROM meta.workflow_instances")) {
-        return { rows: [{ id: INSTANCE_UUID }], rowCount: 1 };
-      }
-      if (sql.includes("FROM meta.workflow_events") && sql.includes("ORDER BY")) {
-        return {
-          rows: state.events.map((e) => ({
-            event_id: e.id,
-            tenant_id: e.tenantId,
-            sequence_number: e.sequenceNumber,
-            kind: e.kind,
-            occurred_at: e.occurredAt,
-            actor_principal_id: e.actorPrincipalId,
-            actor_system_id: e.actorSystemId,
-            previous_state: e.previousState,
-            new_state: e.newState,
-            activity_id: e.activityId,
-            signal_id: e.signalId,
-            timer_id: e.timerId,
-            child_instance_id: e.childInstanceId,
-            variable_name: e.variableName,
-            payload: e.payload,
-            correlation_id: e.correlationId,
-            causation_event_id: e.causationEventId,
-            instance_text_id: e.instanceId,
-          })),
-          rowCount: state.events.length,
-        };
-      }
-      if (sql.includes("FROM meta.workflow_activities")) {
-        return { rows: state.activities, rowCount: state.activities.length };
-      }
-      if (sql.includes("FROM meta.workflow_signals")) {
-        return { rows: state.signals, rowCount: state.signals.length };
-      }
-      if (sql.includes("FROM meta.workflow_timers")) {
-        return { rows: state.timers, rowCount: state.timers.length };
-      }
-      if (sql.includes("UPDATE meta.workflow_instances")) {
-        state.updates.push({ sql, params });
-        // **`rowCount` follows the row's existence**, which the old fake did not model: it answered
-        // `1` unconditionally, so an `UPDATE … WHERE instance_id = $n` matching nothing looked
-        // exactly like one that matched — and the replayer's report of what it had repaired was
-        // asserted against that. ADR-0333's `INSERT 0 0` blind spot, in a fake.
-        return { rows: [], rowCount: state.instanceRow === null ? 0 : 1 };
-      }
-      if (sql.includes("INSERT")) {
-        state.updates.push({ sql, params });
-        return { rows: [], rowCount: 1 };
-      }
-      return { rows: [], rowCount: 0 };
-    });
+    void params;
+    if (sql.includes("FROM pg_class c")) {
+      // `policies_active` is derived here, not taken from `MockState`, because the probe's
+      // verdict is `row_security_active` since ADR-0362 and an absent column reads as *not
+      // confined* — so every RLS refusal in this suite would stop firing while every other
+      // assertion kept passing. The derivation is Postgres's semantics over the facts this mock
+      // models; it has no FORCE flag, so `rls_forced` is false and an owner is exempt.
+      const exempt = state.isOwner;
+      return {
+        rows: [
+          {
+            role: "app",
+            policies_active: state.rlsEnabled && !exempt,
+            bypasses_rls: false,
+            is_owner: state.isOwner,
+            rls_enabled: state.rlsEnabled,
+            rls_forced: false,
+          },
+        ],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes("SELECT instance_id FROM meta.workflow_instances")) {
+      // Keyset, not offset: the limit is the **last** bound parameter and `after` is the one
+      // before it when present. Modelled rather than ignored — a fake that returned the whole
+      // listing whatever the cursor said would make a paging bug untestable, which is how the
+      // `OFFSET` walk's skipping went unnoticed.
+      const sorted = [...state.instanceListing].sort();
+      const limit =
+        typeof params?.[params.length - 1] === "number"
+          ? (params[params.length - 1] as number)
+          : sorted.length;
+      const after = sql.includes("instance_id > $")
+        ? (params?.[params.length - 2] as string | undefined)
+        : undefined;
+      const page = sorted.filter((id) => after === undefined || id > after).slice(0, limit);
+      return {
+        rows: page.map((id) => ({ instance_id: id })),
+        rowCount: page.length,
+      };
+    }
+    if (sql.includes("SELECT instance_id, status, current_state")) {
+      if (state.instanceRow === null) return { rows: [], rowCount: 0 };
+      return { rows: [state.instanceRow], rowCount: 1 };
+    }
+    if (sql.includes("SELECT id FROM meta.workflow_instances")) {
+      return { rows: [{ id: INSTANCE_UUID }], rowCount: 1 };
+    }
+    if (sql.includes("FROM meta.workflow_events") && sql.includes("ORDER BY")) {
+      return {
+        rows: state.events.map((e) => ({
+          event_id: e.id,
+          tenant_id: e.tenantId,
+          sequence_number: e.sequenceNumber,
+          kind: e.kind,
+          occurred_at: e.occurredAt,
+          actor_principal_id: e.actorPrincipalId,
+          actor_system_id: e.actorSystemId,
+          previous_state: e.previousState,
+          new_state: e.newState,
+          activity_id: e.activityId,
+          signal_id: e.signalId,
+          timer_id: e.timerId,
+          child_instance_id: e.childInstanceId,
+          variable_name: e.variableName,
+          payload: e.payload,
+          correlation_id: e.correlationId,
+          causation_event_id: e.causationEventId,
+          instance_text_id: e.instanceId,
+        })),
+        rowCount: state.events.length,
+      };
+    }
+    if (sql.includes("FROM meta.workflow_activities")) {
+      return { rows: state.activities, rowCount: state.activities.length };
+    }
+    if (sql.includes("FROM meta.workflow_signals")) {
+      return { rows: state.signals, rowCount: state.signals.length };
+    }
+    if (sql.includes("FROM meta.workflow_timers")) {
+      return { rows: state.timers, rowCount: state.timers.length };
+    }
+    if (sql.includes("UPDATE meta.workflow_instances")) {
+      state.updates.push({ sql, params });
+      // **`rowCount` follows the row's existence**, which the old fake did not model: it answered
+      // `1` unconditionally, so an `UPDATE … WHERE instance_id = $n` matching nothing looked
+      // exactly like one that matched — and the replayer's report of what it had repaired was
+      // asserted against that. ADR-0333's `INSERT 0 0` blind spot, in a fake.
+      return { rows: [], rowCount: state.instanceRow === null ? 0 : 1 };
+    }
+    if (sql.includes("INSERT")) {
+      state.updates.push({ sql, params });
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  });
   const conn: PgConnection = {
     query: query as PgConnection["query"],
-    transaction: (async <T,>(
+    transaction: (async <T>(
       fn: (tx: PgConnection) => Promise<T>,
       options?: PgTransactionOptions,
     ): Promise<T> => {
@@ -315,8 +331,7 @@ function buildReplayer(
   instanceResolver.register("wfi_inst0001", INSTANCE_UUID);
   const definitionResolver = new WorkflowDefinitionIdResolver(conn);
   definitionResolver.register("wfd_def00001", "00000000-0000-4000-8000-000000000900");
-  const definitions =
-    opts.definitions ?? new Map([[fixtureDefinition().id, fixtureDefinition()]]);
+  const definitions = opts.definitions ?? new Map([[fixtureDefinition().id, fixtureDefinition()]]);
   return new WorkflowReplayer({ conn, definitions, instanceResolver, definitionResolver });
 }
 
@@ -496,9 +511,7 @@ describe("WorkflowReplayer.resyncInstance", () => {
     state.instanceRow = storedRow();
     const replayer = buildReplayer(state);
     await replayer.resyncInstance("wfi_inst0001");
-    const insert = state.updates.find((u) =>
-      u.sql.includes("INSERT INTO meta.workflow_signals"),
-    );
+    const insert = state.updates.find((u) => u.sql.includes("INSERT INTO meta.workflow_signals"));
     expect(insert?.params?.[5]).toBe("at_least_once");
     expect(insert?.params?.[6]).toBe("evt-1");
     expect(insert?.params?.[7]).toBe("procurement-gateway");
@@ -586,10 +599,9 @@ describe("WorkflowReplayer.resyncInstance", () => {
     ];
     const state = emptyState(events);
     state.instanceRow = storedRow();
-    const replayer = buildReplayer(
-      state,
-      { definitions: new Map([[withTimer().id, withTimer()]]) },
-    );
+    const replayer = buildReplayer(state, {
+      definitions: new Map([[withTimer().id, withTimer()]]),
+    });
     await replayer.resyncInstance("wfi_inst0001");
     const insert = state.updates.find((u) => u.sql.includes("INSERT INTO meta.workflow_timers"));
     expect(insert).toBeDefined();
@@ -608,7 +620,8 @@ describe("WorkflowReplayer.verifyInstance", () => {
     // and no separate SET TRANSACTION inside it.
     expect(state.txOptions).toEqual([SNAPSHOT_READ_ONLY]);
     expect(state.txStatements.some((q) => q.includes("SET TRANSACTION"))).toBe(false);
-    const inSnapshot = (fragment: string): boolean => state.txStatements.some((q) => q.includes(fragment));
+    const inSnapshot = (fragment: string): boolean =>
+      state.txStatements.some((q) => q.includes(fragment));
     // Both sides of every comparison come from the snapshot — the log and all four projections.
     expect(inSnapshot("FROM meta.workflow_events")).toBe(true);
     expect(inSnapshot("SELECT instance_id, status, current_state")).toBe(true);
@@ -1191,14 +1204,26 @@ describe("WorkflowReplayer.bulkResync", () => {
 
 describe("timerProjectionSignature", () => {
   it("encodes the recurrence position beside the status", () => {
-    expect(timerProjectionSignature({ status: "fired", fireCount: 3, nextFireAt: "2026-05-16T14:00:00.000Z" })).toBe(
-      "fired|3|2026-05-16T14:00:00.000Z",
-    );
+    expect(
+      timerProjectionSignature({
+        status: "fired",
+        fireCount: 3,
+        nextFireAt: "2026-05-16T14:00:00.000Z",
+      }),
+    ).toBe("fired|3|2026-05-16T14:00:00.000Z");
   });
 
   it("distinguishes a cron timer that stopped advancing from one that did not", () => {
-    const stalled = timerProjectionSignature({ status: "scheduled", fireCount: 1, nextFireAt: null });
-    const healthy = timerProjectionSignature({ status: "scheduled", fireCount: 4, nextFireAt: null });
+    const stalled = timerProjectionSignature({
+      status: "scheduled",
+      fireCount: 1,
+      nextFireAt: null,
+    });
+    const healthy = timerProjectionSignature({
+      status: "scheduled",
+      fireCount: 4,
+      nextFireAt: null,
+    });
     expect(stalled).not.toBe(healthy);
   });
 
@@ -1241,7 +1266,11 @@ describe("WorkflowReplayer — recurring timer drift", () => {
         sequenceNumber: 2,
         kind: "timer_scheduled",
         timerId: "wft_cron0001",
-        payload: { timerName: "heartbeat", fireAt: "2026-05-16T13:00:00.000Z", timerKind: "cron_schedule" },
+        payload: {
+          timerName: "heartbeat",
+          fireAt: "2026-05-16T13:00:00.000Z",
+          timerKind: "cron_schedule",
+        },
       },
       {
         ...base,
@@ -1266,7 +1295,9 @@ describe("WorkflowReplayer — recurring timer drift", () => {
 
   it("reports no drift when the row's fire_count matches the log", async () => {
     const state = { ...emptyState(), events: recurringEvents() };
-    state.timers = [{ timer_id: "wft_cron0001", status: "scheduled", fire_count: 1, next_fire_at: null }];
+    state.timers = [
+      { timer_id: "wft_cron0001", status: "scheduled", fire_count: 1, next_fire_at: null },
+    ];
     const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
     expect(report.timers.mismatchedIds).toEqual([]);
   });
@@ -1274,7 +1305,9 @@ describe("WorkflowReplayer — recurring timer drift", () => {
   it("reports drift when a recurring timer's row stopped advancing — status alone cannot see it", async () => {
     const state = { ...emptyState(), events: recurringEvents() };
     // Same status, stale count: this is exactly a cron timer that quietly stopped recurring.
-    state.timers = [{ timer_id: "wft_cron0001", status: "scheduled", fire_count: 0, next_fire_at: null }];
+    state.timers = [
+      { timer_id: "wft_cron0001", status: "scheduled", fire_count: 0, next_fire_at: null },
+    ];
     const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
     expect(report.timers.mismatchedIds).toEqual(["wft_cron0001"]);
     expect(report.drifted).toBe(true);
@@ -1458,7 +1491,9 @@ describe("WorkflowReplayer.probeVisibility", () => {
 
   it("names the replay in the exempt sentence too", async () => {
     const report = await buildReplayer(emptyState()).probeVisibility();
-    expect(report.tables[0]?.report.detail).toContain("a cross-tenant replay of the workflow projections sees every tenant's rows");
+    expect(report.tables[0]?.report.detail).toContain(
+      "a cross-tenant replay of the workflow projections sees every tenant's rows",
+    );
   });
 
   it("reports a table with RLS switched off as unguarded rather than as visible", async () => {
@@ -1602,7 +1637,9 @@ describe("describeVerifyReport", () => {
     state.instanceRow = storedRow({ status: "completed", variables: { secret: "do-not-print" } });
     const report = await buildReplayer(state).verifyInstance("wfi_inst0001");
     const lines = describeVerifyReport(report);
-    expect(lines.some((l) => l.startsWith("instance_fields [wfi_inst0001]:") && l.includes("status"))).toBe(true);
+    expect(
+      lines.some((l) => l.startsWith("instance_fields [wfi_inst0001]:") && l.includes("status")),
+    ).toBe(true);
     expect(lines.join("\n")).not.toContain("do-not-print");
     expect(lines.join("\n")).not.toContain("completed");
   });

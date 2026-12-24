@@ -1,4 +1,7 @@
-import { TENANT_LIFECYCLE_STATES, TENANT_LIFECYCLE_TRANSITIONS } from "@crossengin/tenant-lifecycle";
+import {
+  TENANT_LIFECYCLE_STATES,
+  TENANT_LIFECYCLE_TRANSITIONS,
+} from "@crossengin/tenant-lifecycle";
 import { z } from "zod";
 
 /**

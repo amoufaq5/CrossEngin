@@ -16,8 +16,10 @@ export const fileUpload = {
   "fileUpload.stageHashing": "Reading the file…",
   "fileUpload.stageRequesting": "Preparing the upload…",
   "fileUpload.stageSending": "Uploading…",
-  "fileUpload.storageFix": "Try again. If it keeps happening, tell a platform operator: file storage must allow uploads from this console's address.",
-  "fileUpload.storageNotServed": "This deployment has no file storage, so a file cannot be attached here.",
+  "fileUpload.storageFix":
+    "Try again. If it keeps happening, tell a platform operator: file storage must allow uploads from this console's address.",
+  "fileUpload.storageNotServed":
+    "This deployment has no file storage, so a file cannot be attached here.",
   "fileUpload.storageRefused": "File storage refused the upload (HTTP {status}).",
   "fileUpload.storageUnreachable": "The file did not reach file storage.",
 } as const;

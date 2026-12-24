@@ -15,8 +15,7 @@ export const ROLE_STORE_MANAGER: RoleDefinition = {
 export const ROLE_CASHIER: RoleDefinition = {
   name: "cashier",
   label: { en: "Cashier", ar: "أمين الصندوق" },
-  description:
-    "Rings up sales orders; reads products but not their wholesale cost.",
+  description: "Rings up sales orders; reads products but not their wholesale cost.",
 };
 
 export const ROLE_RETAIL_ANALYST: RoleDefinition = {

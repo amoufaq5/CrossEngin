@@ -33,11 +33,13 @@ export function approvalDetailLines(
   const lines: string[] = [];
   if (diff !== null) {
     for (const e of diff.addedEntities) lines.push(`+ entity ${e.name}`);
-    for (const e of diff.removedEntities) lines.push(`- entity ${e.name} (its table and rows go away)`);
+    for (const e of diff.removedEntities)
+      lines.push(`- entity ${e.name} (its table and rows go away)`);
     for (const m of diff.modifiedEntities) {
       const entity = m.entity.name;
       for (const f of m.diff.addedFields) lines.push(`+ field ${entity}.${f.name}`);
-      for (const f of m.diff.removedFields) lines.push(`- field ${entity}.${f} (stored values are dropped)`);
+      for (const f of m.diff.removedFields)
+        lines.push(`- field ${entity}.${f} (stored values are dropped)`);
       for (const f of m.diff.modifiedFields) {
         if (f.typeChange !== undefined) {
           lines.push(`~ field ${entity}.${f.name} type ${f.typeChange.from} → ${f.typeChange.to}`);
@@ -81,7 +83,9 @@ export function approvalDetailLines(
       ...s.removed.map((m) => `-${m}`),
       ...s.changed.map((m) => `~${m}`),
     ];
-    lines.push(`  section ${s.section}${members.length > 0 ? `: ${members.join(" ")}` : " changed"}`);
+    lines.push(
+      `  section ${s.section}${members.length > 0 ? `: ${members.join(" ")}` : " changed"}`,
+    );
   }
   if (lines.length <= MAX_APPROVAL_DETAIL_LINES) return lines;
   const shown = lines.slice(0, MAX_APPROVAL_DETAIL_LINES - 1);

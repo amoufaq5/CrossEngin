@@ -1,6 +1,6 @@
 export const inbox = {
   "inbox.ageUnknown": "age unknown",
-  "inbox.applied": "{singular} \"{label}\" — {transition} applied.",
+  "inbox.applied": '{singular} "{label}" — {transition} applied.',
   "inbox.itemPending": { one: "{count} item pending", other: "{count} items pending" },
   "inbox.itemsAwaitingActionAcrossAll": "Items awaiting {v0} action across all departments",
   "inbox.itemsAwaitingYourActionAcross": "Items awaiting your action across all departments",

@@ -9,5 +9,6 @@ export const designSummary: TranslationOf<typeof en> = {
   "designSummary.readFirst": "اقرأ أولًا",
   "designSummary.writeAiSummaryTheseFacts": "اكتب ملخصًا لهذه الحقائق بالذكاء الاصطناعي",
   "designSummary.writing": "جارٍ الكتابة…",
-  "designSummary.writtenAiFromFactsAbove": "كتبه الذكاء الاصطناعي من الحقائق أعلاه ({providerLabel})، فتحقق منه مقابلها",
+  "designSummary.writtenAiFromFactsAbove":
+    "كتبه الذكاء الاصطناعي من الحقائق أعلاه ({providerLabel})، فتحقق منه مقابلها",
 };

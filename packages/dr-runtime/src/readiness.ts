@@ -328,7 +328,13 @@ export function assessDrReadiness(input: DrReadinessInput): DrReadinessReport {
     const passing = isDrillPassing(record);
     const executedAndFailed = record.executedAt !== null && !passing;
     if (rpoBreached || rtoBreached || executedAndFailed) {
-      drillBreaches.push({ drillId: record.id, tier: record.tier, rpoBreached, rtoBreached, passing });
+      drillBreaches.push({
+        drillId: record.id,
+        tier: record.tier,
+        rpoBreached,
+        rtoBreached,
+        passing,
+      });
     }
   }
 

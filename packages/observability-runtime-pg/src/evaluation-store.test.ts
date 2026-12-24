@@ -23,7 +23,8 @@ interface Captured {
  */
 function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 

@@ -229,12 +229,17 @@ describe("residencyRefusal", () => {
     expect(env.response.status).toBe(421);
     expect(env.body.type).toBe(PROBLEM_TYPES.residency_misdirected);
     expect(env.body.type.startsWith("https://crossengin.io/errors/")).toBe(true);
-    expect(env.body.extensions).toEqual({ reason: "residency_misdirected", correctRegion: "eu-central" });
+    expect(env.body.extensions).toEqual({
+      reason: "residency_misdirected",
+      correctRegion: "eu-central",
+    });
     expect(env.response.headers["x-crossengin-region"]).toBe("eu-central");
     expect(env.response.headers["content-type"]).toBe("application/problem+json");
     expect(ProblemDetailsResponseSchema.parse(env.body)).toEqual(env.body);
     // The wire bytes are the body: a second serialization cannot drift from it.
-    expect(new TextDecoder().decode(env.response.bodyBytes ?? new Uint8Array())).toBe(JSON.stringify(env.body));
+    expect(new TextDecoder().decode(env.response.bodyBytes ?? new Uint8Array())).toBe(
+      JSON.stringify(env.body),
+    );
   });
 
   it("answers 403 naming no region, because the profile allows none it could name", () => {
@@ -266,7 +271,10 @@ describe("residencyRefusal", () => {
 
 describe("aiProviderResidencyRefusal", () => {
   it("answers 403 under its own type, with the old error code as an extension", () => {
-    const env = aiProviderResidencyRefusal({ decision: "forbidden", detail: "profile 'eu-only' does not permit it" });
+    const env = aiProviderResidencyRefusal({
+      decision: "forbidden",
+      detail: "profile 'eu-only' does not permit it",
+    });
     expect(env.response.status).toBe(403);
     expect(env.body.type).toBe(PROBLEM_TYPES.ai_provider_residency_forbidden);
     expect(env.body.extensions).toEqual({ error: "ai_provider_residency_forbidden" });
@@ -276,7 +284,10 @@ describe("aiProviderResidencyRefusal", () => {
   });
 
   it("separates an undeclared provider from a forbidden one by type, not only by code", () => {
-    const env = aiProviderResidencyRefusal({ decision: "undeclared", detail: "no --ai-provider-ref" });
+    const env = aiProviderResidencyRefusal({
+      decision: "undeclared",
+      detail: "no --ai-provider-ref",
+    });
     expect(env.response.status).toBe(403);
     expect(env.body.type).toBe(PROBLEM_TYPES.ai_provider_residency_undeclared);
     expect(env.body.extensions).toEqual({ error: "ai_provider_residency_undeclared" });
@@ -295,7 +306,9 @@ describe("aiProviderResidencyRefusal", () => {
   it("never answers with a region-routing type or status", () => {
     // The provider is a deployment-wide choice, so a 421 would send a client to a region that
     // refuses it the same way; and a region type would name the wrong question.
-    const regionTypes = new Set<string>(Object.values(RESIDENCY_REFUSALS).map((s) => PROBLEM_TYPES[s.key]));
+    const regionTypes = new Set<string>(
+      Object.values(RESIDENCY_REFUSALS).map((s) => PROBLEM_TYPES[s.key]),
+    );
     for (const spec of Object.values(AI_PROVIDER_RESIDENCY_REFUSALS)) {
       expect(spec.status).not.toBe(421);
       expect(regionTypes.has(PROBLEM_TYPES[spec.key])).toBe(false);

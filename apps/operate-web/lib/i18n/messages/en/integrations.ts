@@ -1,17 +1,24 @@
 export const integrations = {
   "integrations.title": "Integrations",
   "integrations.subtitle": "Send this workspace's events to a webhook, Slack or Microsoft Teams",
-  "integrations.notServed": "Integrations are not switched on for this deployment. Tell a platform operator.",
-  "integrations.intro": "Each connection receives the events you choose, as they happen. Slack and Teams messages name the record by its number and link back to it; they never carry a value marked personal, health, regulated or commercially sensitive. A webhook receives the record's other fields as signed JSON.",
-  "integrations.noConsoleLinks": "This deployment has no console address set, so Slack and Teams messages carry no link back to the record.",
+  "integrations.notServed":
+    "Integrations are not switched on for this deployment. Tell a platform operator.",
+  "integrations.intro":
+    "Each connection receives the events you choose, as they happen. Slack and Teams messages name the record by its number and link back to it; they never carry a value marked personal, health, regulated or commercially sensitive. A webhook receives the record's other fields as signed JSON.",
+  "integrations.noConsoleLinks":
+    "This deployment has no console address set, so Slack and Teams messages carry no link back to the record.",
   "integrations.none": "No connections yet.",
-  "integrations.full": "This workspace has the most connections it can hold. Remove one to add another.",
+  "integrations.full":
+    "This workspace has the most connections it can hold. Remove one to add another.",
   "integrations.kindWebhook": "Webhook",
   "integrations.kindSlack": "Slack",
   "integrations.kindTeams": "Microsoft Teams",
-  "integrations.hintWebhook": "Any https address. Each request is signed; check the CrossEngin-Signature header with the secret shown once after you save.",
-  "integrations.hintSlack": "In Slack, add an incoming webhook to the channel and paste its https://hooks.slack.com/services/… address.",
-  "integrations.hintTeams": "In Teams, create a Workflows flow that posts to the channel when a webhook request is received, and paste its address.",
+  "integrations.hintWebhook":
+    "Any https address. Each request is signed; check the CrossEngin-Signature header with the secret shown once after you save.",
+  "integrations.hintSlack":
+    "In Slack, add an incoming webhook to the channel and paste its https://hooks.slack.com/services/… address.",
+  "integrations.hintTeams":
+    "In Teams, create a Workflows flow that posts to the channel when a webhook request is received, and paste its address.",
   "integrations.urlPlaceholder": "https://…",
   "integrations.descriptionPlaceholder": "What this connection is for (optional)",
   "integrations.channelPlaceholder": "Channel name, for your own reference (optional)",
@@ -55,6 +62,7 @@ export const integrations = {
   "integrations.remove": "Remove",
   "integrations.confirmRemove": "Remove this connection? Its delivery log is removed with it.",
   "integrations.copySecretNow": "Copy this signing secret now. It is shown only once.",
-  "integrations.secretExplained": "Give it to the receiver, which checks each request's CrossEngin-Signature header with it. After a rotation the old secret keeps signing a second header, CrossEngin-Signature-Previous, for 24 hours.",
+  "integrations.secretExplained":
+    "Give it to the receiver, which checks each request's CrossEngin-Signature header with it. After a rotation the old secret keeps signing a second header, CrossEngin-Signature-Previous, for 24 hours.",
   "integrations.iHaveStored": "I have stored it",
 } as const;

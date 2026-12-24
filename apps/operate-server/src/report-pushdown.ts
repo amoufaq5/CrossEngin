@@ -129,7 +129,9 @@ export interface PushdownPlan {
   readonly keyRead: readonly KeyRead[];
 }
 
-export type PushdownDecision = PushdownPlan | { readonly kind: "memory"; readonly reason: ReportMemoryReason; readonly field: string | null };
+export type PushdownDecision =
+  | PushdownPlan
+  | { readonly kind: "memory"; readonly reason: ReportMemoryReason; readonly field: string | null };
 
 function memory(reason: ReportMemoryReason, field: string | null = null): PushdownDecision {
   return { kind: "memory", reason, field };
@@ -154,8 +156,11 @@ export function pushdownFor(
   // a filter to the list: `q` becomes a search and the others are overwritten by the run. Only
   // `filters` reach the aggregate, so such a key would be dropped here while the list reads it
   // otherwise; the record path answers it exactly as the list does.
-  const reserved = Object.keys(plan.listQuery).find((k) => (RESERVED_LIST_PARAMS as readonly string[]).includes(k.replace(/\[.*$/, "")));
-  if (reserved !== undefined) return memory("filter_not_expressible", reserved.replace(/\[.*$/, ""));
+  const reserved = Object.keys(plan.listQuery).find((k) =>
+    (RESERVED_LIST_PARAMS as readonly string[]).includes(k.replace(/\[.*$/, "")),
+  );
+  if (reserved !== undefined)
+    return memory("filter_not_expressible", reserved.replace(/\[.*$/, ""));
 
   // A detail report's rows are the list's own page, so its order must be one the list serves: one
   // sortable field (the list appends the id tie-break the record path also uses), or none on a list
@@ -165,9 +170,11 @@ export function pushdownFor(
     if (plan.sort.length > 1) return memory("sort_not_expressible", plan.sort[1]!.key);
     const only = plan.sort[0];
     if (only === undefined) {
-      if (listConfig.defaultSort.length > 0) return memory("sort_not_expressible", listConfig.defaultSort[0]!.field);
+      if (listConfig.defaultSort.length > 0)
+        return memory("sort_not_expressible", listConfig.defaultSort[0]!.field);
     } else {
-      if (!listConfig.sortableFields.includes(only.key)) return memory("sort_not_expressible", only.key);
+      if (!listConfig.sortableFields.includes(only.key))
+        return memory("sort_not_expressible", only.key);
       listSort = { field: only.key, direction: only.direction };
     }
   }
@@ -190,7 +197,8 @@ export function pushdownFor(
     if (measureOf.has(a.field)) continue;
     const info = fields.get(a.field);
     if (info === undefined) return memory("not_a_column", a.field);
-    const kind = a.measure === "temporal" ? (info.use === "datetime" ? "datetime" : "date") : "number";
+    const kind =
+      a.measure === "temporal" ? (info.use === "datetime" ? "datetime" : "date") : "number";
     measureOf.set(a.field, measures.length);
     measures.push({ field: a.field, kind, scale: a.scale });
   }
@@ -248,20 +256,32 @@ export function pushdownFor(
   };
 }
 
-function groupSpec(g: PlannedGroup): { readonly spec: AggregateGroupSpec; readonly read: KeyRead } | null {
+function groupSpec(
+  g: PlannedGroup,
+): { readonly spec: AggregateGroupSpec; readonly read: KeyRead } | null {
   const timeBucket = g.bucket === "hour" || g.bucket === "minute";
-  if (g.kind === "date") return timeBucket ? null : { spec: { field: g.field, kind: "date", bucket: g.bucket }, read: "text" };
+  if (g.kind === "date")
+    return timeBucket
+      ? null
+      : { spec: { field: g.field, kind: "date", bucket: g.bucket }, read: "text" };
   if (g.kind === "datetime") {
-    return g.bucket === null || timeBucket ? null : { spec: { field: g.field, kind: "datetime", bucket: g.bucket }, read: "text" };
+    return g.bucket === null || timeBucket
+      ? null
+      : { spec: { field: g.field, kind: "datetime", bucket: g.bucket }, read: "text" };
   }
   // A time of day, as it is or cut to its hour or minute, in the wire's canonical spelling (ADR-0598).
   if (g.kind === "time") {
-    return g.bucket === null || timeBucket ? { spec: { field: g.field, kind: "time", bucket: g.bucket }, read: "text" } : null;
+    return g.bucket === null || timeBucket
+      ? { spec: { field: g.field, kind: "time", bucket: g.bucket }, read: "text" }
+      : null;
   }
   if (g.bucket !== null) return null;
-  if (g.kind === "integer") return { spec: { field: g.field, kind: "text", bucket: null }, read: "number" };
-  if (g.kind === "boolean") return { spec: { field: g.field, kind: "text", bucket: null }, read: "boolean" };
-  if (TEXT_KEY_KINDS.has(g.kind)) return { spec: { field: g.field, kind: "text", bucket: null }, read: "text" };
+  if (g.kind === "integer")
+    return { spec: { field: g.field, kind: "text", bucket: null }, read: "number" };
+  if (g.kind === "boolean")
+    return { spec: { field: g.field, kind: "text", bucket: null }, read: "boolean" };
+  if (TEXT_KEY_KINDS.has(g.kind))
+    return { spec: { field: g.field, kind: "text", bucket: null }, read: "text" };
   // Anything not named above: the record path reads it.
   return null;
 }
@@ -277,7 +297,15 @@ function typedGroupKey(text: string | null, read: KeyRead): Scalar {
 }
 
 /** One group's parts folded into one accumulator per aggregate, as feeding its records would have. */
-function accsOf(plan: ReportPlan, pushed: PushdownPlan, group: EntityAggregateGroup): { readonly accs: Map<string, ReportAcc>; readonly unreadable: number; readonly records: number } {
+function accsOf(
+  plan: ReportPlan,
+  pushed: PushdownPlan,
+  group: EntityAggregateGroup,
+): {
+  readonly accs: Map<string, ReportAcc>;
+  readonly unreadable: number;
+  readonly records: number;
+} {
   const accs = new Map(plan.aggregates.map((a) => [a.key, newAcc()]));
   let unreadable = 0;
   let records = 0;
@@ -307,7 +335,8 @@ function accsOf(plan: ReportPlan, pushed: PushdownPlan, group: EntityAggregateGr
       } else if (a.money === "functional") {
         bucketKey = FUNCTIONAL_BUCKET;
       }
-      const units = (t: string | null): bigint | null => (t === null ? null : scaledUnits(t, a.scale));
+      const units = (t: string | null): bigint | null =>
+        t === null ? null : scaledUnits(t, a.scale);
       const sum = units(m.sum);
       if (sum === null) continue;
       mergeAccBucket(acc, bucketKey, { sum, min: units(m.min), max: units(m.max), n: m.n });
@@ -360,7 +389,12 @@ export function reportFromAggregate(
   }
   const computed =
     plan.mode === "totals"
-      ? finishTotalsReport(plan, groups[0]?.accs ?? new Map(plan.aggregates.map((x) => [x.key, newAcc()])), unreadable, records)
+      ? finishTotalsReport(
+          plan,
+          groups[0]?.accs ?? new Map(plan.aggregates.map((x) => [x.key, newAcc()])),
+          unreadable,
+          records,
+        )
       : finishGroupedReport(plan, groups, unreadable, {
           ...(totalAccs !== undefined ? { totals: totalAccs } : {}),
           groupCount: result.groupCount,
@@ -396,6 +430,12 @@ export function detailFromAggregate(
   return {
     computed: finishDetailReport(plan, rows, accs, folded?.unreadable ?? 0, records),
     recordsRead: records,
-    aggregation: { path: "database", groupsRead: 0, groupCount: 0, groupCeiling: pushed.query.groupCeiling, groupsComplete: true },
+    aggregation: {
+      path: "database",
+      groupsRead: 0,
+      groupCount: 0,
+      groupCeiling: pushed.query.groupCeiling,
+      groupsComplete: true,
+    },
   };
 }

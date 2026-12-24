@@ -42,9 +42,7 @@ export const TERMINAL_INSTANCE_STATUSES: ReadonlySet<InstanceStatus> = new Set([
   "compensated",
 ]);
 
-export const INSTANCE_TRANSITIONS: Readonly<
-  Record<InstanceStatus, readonly InstanceStatus[]>
-> = {
+export const INSTANCE_TRANSITIONS: Readonly<Record<InstanceStatus, readonly InstanceStatus[]>> = {
   created: ["running", "cancelled"],
   running: [
     "waiting_for_signal",
@@ -69,10 +67,8 @@ export const INSTANCE_TRANSITIONS: Readonly<
   compensated: [],
 };
 
-export const canTransitionInstance = (
-  from: InstanceStatus,
-  to: InstanceStatus,
-): boolean => INSTANCE_TRANSITIONS[from].includes(to);
+export const canTransitionInstance = (from: InstanceStatus, to: InstanceStatus): boolean =>
+  INSTANCE_TRANSITIONS[from].includes(to);
 
 export const RELATED_ENTITY_KINDS = [
   "purchase_request",
@@ -115,14 +111,23 @@ export const WorkflowInstanceSchema = z
     id: z.string().regex(/^wfi_[a-z0-9]{8,40}$/),
     tenantId: z.string().uuid(),
     definitionId: z.string().regex(/^wfd_[a-z0-9]{8,32}$/),
-    definitionKey: z.string().regex(/^[a-z][a-z0-9_.-]*$/).max(120),
+    definitionKey: z
+      .string()
+      .regex(/^[a-z][a-z0-9_.-]*$/)
+      .max(120),
     definitionVersion: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+$/),
     status: z.enum(INSTANCE_STATUSES),
-    currentState: z.string().regex(/^[a-z][a-z0-9_]*$/).max(80),
+    currentState: z
+      .string()
+      .regex(/^[a-z][a-z0-9_]*$/)
+      .max(80),
     variables: z.record(z.string(), z.unknown()).default({}),
     relatedEntity: RelatedEntityRefSchema.nullable(),
     correlationKey: z.string().max(200).nullable(),
-    parentInstanceId: z.string().regex(/^wfi_[a-z0-9]{8,40}$/).nullable(),
+    parentInstanceId: z
+      .string()
+      .regex(/^wfi_[a-z0-9]{8,40}$/)
+      .nullable(),
     startedAt: z.string().datetime({ offset: true }),
     startedByUserId: z.string().uuid().nullable(),
     startedBySystem: z.string().max(120).nullable(),
@@ -179,16 +184,11 @@ export const WorkflowInstanceSchema = z
       }
     }
     if (i.status === "failed") {
-      if (
-        i.failedAt === null ||
-        i.failureCode === null ||
-        i.failureMessage === null
-      ) {
+      if (i.failedAt === null || i.failureCode === null || i.failureMessage === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["failureCode"],
-          message:
-            "failed instance requires failedAt + failureCode + failureMessage",
+          message: "failed instance requires failedAt + failureCode + failureMessage",
         });
       }
     }
@@ -209,47 +209,33 @@ export const WorkflowInstanceSchema = z
       });
     }
     if (i.status === "compensated") {
-      if (
-        i.compensationStartedAt === null ||
-        i.compensationCompletedAt === null
-      ) {
+      if (i.compensationStartedAt === null || i.compensationCompletedAt === null) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["compensationCompletedAt"],
-          message:
-            "compensated instance requires compensationStartedAt + compensationCompletedAt",
+          message: "compensated instance requires compensationStartedAt + compensationCompletedAt",
         });
       }
     }
-    if (
-      i.status === "waiting_for_signal" &&
-      i.awaitingSignalNames.length === 0
-    ) {
+    if (i.status === "waiting_for_signal" && i.awaitingSignalNames.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["awaitingSignalNames"],
         message: "waiting_for_signal instance must have ≥ 1 awaitingSignalNames",
       });
     }
-    if (
-      i.status === "waiting_for_timer" &&
-      i.awaitingTimerNames.length === 0
-    ) {
+    if (i.status === "waiting_for_timer" && i.awaitingTimerNames.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["awaitingTimerNames"],
         message: "waiting_for_timer instance must have ≥ 1 awaitingTimerNames",
       });
     }
-    if (
-      i.status === "waiting_for_activity" &&
-      i.awaitingActivityIds.length === 0
-    ) {
+    if (i.status === "waiting_for_activity" && i.awaitingActivityIds.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["awaitingActivityIds"],
-        message:
-          "waiting_for_activity instance must have ≥ 1 awaitingActivityIds",
+        message: "waiting_for_activity instance must have ≥ 1 awaitingActivityIds",
       });
     }
     if (i.startedByUserId === null && i.startedBySystem === null) {
@@ -285,24 +271,13 @@ export const CLOSED_INSTANCE_STATUSES: ReadonlySet<InstanceStatus> = new Set(
 export const isInstanceClosed = (instance: WorkflowInstance): boolean =>
   CLOSED_INSTANCE_STATUSES.has(instance.status);
 
-export const isInstanceTimedOut = (
-  instance: WorkflowInstance,
-  now: Date,
-): boolean => {
+export const isInstanceTimedOut = (instance: WorkflowInstance, now: Date): boolean => {
   if (isInstanceTerminal(instance)) return false;
   return now.getTime() >= Date.parse(instance.timeoutAt);
 };
 
-export const elapsedSinceLastTransitionSeconds = (
-  instance: WorkflowInstance,
-  now: Date,
-): number =>
-  Math.max(
-    0,
-    Math.floor(
-      (now.getTime() - Date.parse(instance.lastTransitionAt)) / 1000,
-    ),
-  );
+export const elapsedSinceLastTransitionSeconds = (instance: WorkflowInstance, now: Date): number =>
+  Math.max(0, Math.floor((now.getTime() - Date.parse(instance.lastTransitionAt)) / 1000));
 
 /**
  * What a workflow-instance cancellation promises, per kind of outstanding work.
@@ -321,8 +296,7 @@ export const INSTANCE_CANCELLATION_WORK_KINDS = [
   "inbound_signal",
   "child_instance",
 ] as const;
-export type InstanceCancellationWorkKind =
-  (typeof INSTANCE_CANCELLATION_WORK_KINDS)[number];
+export type InstanceCancellationWorkKind = (typeof INSTANCE_CANCELLATION_WORK_KINDS)[number];
 
 export const INSTANCE_CANCELLATION_STRENGTHS = [
   "dropped",
@@ -330,8 +304,7 @@ export const INSTANCE_CANCELLATION_STRENGTHS = [
   "signalled",
   "not_cascaded",
 ] as const;
-export type InstanceCancellationStrength =
-  (typeof INSTANCE_CANCELLATION_STRENGTHS)[number];
+export type InstanceCancellationStrength = (typeof INSTANCE_CANCELLATION_STRENGTHS)[number];
 
 export const INSTANCE_CANCELLATION_GUARANTEES: Readonly<
   Record<InstanceCancellationStrength, string>
@@ -372,12 +345,8 @@ export const INSTANCE_CANCELLATION_EFFECTS: Readonly<
  * the distinction is identical: before the handler was entered the engine's refusal is total, and
  * after it the engine can only ask.
  */
-export const ACTIVITY_CANCELLATION_CHECKPOINTS = [
-  "before_handler",
-  "cooperative_abort",
-] as const;
-export type ActivityCancellationCheckpoint =
-  (typeof ACTIVITY_CANCELLATION_CHECKPOINTS)[number];
+export const ACTIVITY_CANCELLATION_CHECKPOINTS = ["before_handler", "cooperative_abort"] as const;
+export type ActivityCancellationCheckpoint = (typeof ACTIVITY_CANCELLATION_CHECKPOINTS)[number];
 
 /**
  * Whether cancelling this instance also *rolls it back*.
@@ -392,8 +361,7 @@ export type ActivityCancellationCheckpoint =
  * silence is exactly what must not choose this.
  */
 export const INSTANCE_CANCELLATION_DISPOSITIONS = ["compensate", "abandon"] as const;
-export type InstanceCancellationDisposition =
-  (typeof INSTANCE_CANCELLATION_DISPOSITIONS)[number];
+export type InstanceCancellationDisposition = (typeof INSTANCE_CANCELLATION_DISPOSITIONS)[number];
 
 /** What actually became of the rollback, recorded on the finalizing event. */
 export const INSTANCE_CANCELLATION_COMPENSATION_OUTCOMES = [
@@ -412,8 +380,7 @@ export const INSTANCE_CANCELLATION_OUTCOMES = [
   "refused_not_cancellable",
   "unknown_instance",
 ] as const;
-export type InstanceCancellationOutcome =
-  (typeof INSTANCE_CANCELLATION_OUTCOMES)[number];
+export type InstanceCancellationOutcome = (typeof INSTANCE_CANCELLATION_OUTCOMES)[number];
 
 export const InstanceCancellationRequestSchema = z
   .object({
@@ -436,9 +403,7 @@ export const InstanceCancellationRequestSchema = z
     }
   });
 /** A parsed request: both actor fields are present, one of them non-null. */
-export type InstanceCancellationRequest = z.infer<
-  typeof InstanceCancellationRequestSchema
->;
+export type InstanceCancellationRequest = z.infer<typeof InstanceCancellationRequestSchema>;
 
 /**
  * What a *caller* supplies. Distinct from `InstanceCancellationRequest` because `.default(null)`
@@ -446,9 +411,7 @@ export type InstanceCancellationRequest = z.infer<
  * so an entry point that takes the parsed type would demand `requestedBySystem: null` of every
  * caller who named a user. `disposition` is required in both, which is the point.
  */
-export type InstanceCancellationRequestInput = z.input<
-  typeof InstanceCancellationRequestSchema
->;
+export type InstanceCancellationRequestInput = z.input<typeof InstanceCancellationRequestSchema>;
 
 /** The outstanding work a cancellation has to answer for, as derived from an instance's log. */
 export interface InstanceCancellationWorkSurvey {
@@ -554,9 +517,7 @@ export const transitionInstance = (
   now: Date,
 ): WorkflowInstance => {
   if (!canTransitionInstance(instance.status, toStatus)) {
-    throw new Error(
-      `cannot transition instance from ${instance.status} to ${toStatus}`,
-    );
+    throw new Error(`cannot transition instance from ${instance.status} to ${toStatus}`);
   }
   return {
     ...instance,

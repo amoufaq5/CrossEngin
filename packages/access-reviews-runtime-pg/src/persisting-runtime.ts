@@ -61,10 +61,7 @@ export class PersistentAccessReviewRuntime {
     this.itemResolver = parts.itemResolver;
   }
 
-  async startCampaign(
-    campaign: AccessReviewCampaign,
-    now?: Date,
-  ): Promise<AccessReviewCampaign> {
+  async startCampaign(campaign: AccessReviewCampaign, now?: Date): Promise<AccessReviewCampaign> {
     const started = this.runtime.startCampaign(campaign, now ?? this.runtime.clock.now());
     await this.campaignStore.upsert(started);
     return started;
@@ -119,10 +116,7 @@ export class PersistentAccessReviewRuntime {
     readonly onSealError?: (err: unknown) => void;
   }): Promise<CampaignCloseOutcome> {
     const now = input.now ?? this.runtime.clock.now();
-    const items = await this.itemStore.listByCampaign(
-      input.campaign.tenantId,
-      input.campaign.id,
-    );
+    const items = await this.itemStore.listByCampaign(input.campaign.tenantId, input.campaign.id);
     const completed = this.runtime.completeCampaign(input.campaign, items, now);
     await this.campaignStore.upsert(completed);
     if (input.sealEvidence === false) {
@@ -161,12 +155,8 @@ export class PersistentAccessReviewRuntime {
     const now = input.now ?? this.runtime.clock.now();
     const { campaign } = input;
     const items =
-      input.items ??
-      (await this.itemStore.listByCampaign(campaign.tenantId, campaign.id));
-    const decisions = await this.decisionStore.listByCampaign(
-      campaign.tenantId,
-      campaign.id,
-    );
+      input.items ?? (await this.itemStore.listByCampaign(campaign.tenantId, campaign.id));
+    const decisions = await this.decisionStore.listByCampaign(campaign.tenantId, campaign.id);
     const compiled = compileCampaignEvidence({
       tenantId: campaign.tenantId,
       framework: campaign.framework,
@@ -264,16 +254,10 @@ export class PersistentAccessReviewRuntime {
       periodStartAt: campaign.startedAt ?? campaign.scheduledStartAt,
       periodEndAt: campaign.completedAt ?? "",
     });
-    const stored = await this.evidenceStore.getByEvidenceId(
-      campaign.tenantId,
-      evidenceId,
-    );
+    const stored = await this.evidenceStore.getByEvidenceId(campaign.tenantId, evidenceId);
     if (stored === null) return { outcome: "absent" };
     const items = await this.itemStore.listByCampaign(campaign.tenantId, campaign.id);
-    const decisions = await this.decisionStore.listByCampaign(
-      campaign.tenantId,
-      campaign.id,
-    );
+    const decisions = await this.decisionStore.listByCampaign(campaign.tenantId, campaign.id);
     const recompiled = compileCampaignEvidence({
       tenantId: stored.tenantId,
       framework: stored.framework,
@@ -309,7 +293,9 @@ export class PersistentAccessReviewRuntime {
     for (const decision of decisions) {
       const item = byId.get(decision.itemId);
       if (item === undefined) {
-        throw new Error(`auto-revocation decision ${decision.id} names an item outside the planned set`);
+        throw new Error(
+          `auto-revocation decision ${decision.id} names an item outside the planned set`,
+        );
       }
       const resolved = autoRevokedItem(item, decision, at);
       // Decision first: an item resolved with no decision behind it is an unattested revocation,
@@ -322,8 +308,7 @@ export class PersistentAccessReviewRuntime {
   }
 }
 
-export interface BuildPersistentAccessReviewRuntimeOptions
-  extends AccessReviewRuntimeOptions {
+export interface BuildPersistentAccessReviewRuntimeOptions extends AccessReviewRuntimeOptions {
   readonly runtime?: AccessReviewRuntime;
 }
 
@@ -336,11 +321,7 @@ export function buildPersistentAccessReviewRuntime(
   const itemResolver = new ItemUuidResolver();
   const campaignStore = new PostgresAccessReviewCampaignStore(conn, campaignResolver);
   const itemStore = new PostgresAccessReviewItemStore(conn, campaignResolver, itemResolver);
-  const decisionStore = new PostgresAccessReviewDecisionStore(
-    conn,
-    campaignResolver,
-    itemResolver,
-  );
+  const decisionStore = new PostgresAccessReviewDecisionStore(conn, campaignResolver, itemResolver);
   const evidenceStore = new PostgresAccessReviewEvidenceStore(conn);
   return new PersistentAccessReviewRuntime({
     runtime,

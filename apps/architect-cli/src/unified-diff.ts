@@ -202,7 +202,10 @@ export function fullUnifiedDiff(
  * Whether a diff is too long to be shown in full. A write-approval prompt must not offer `y` over a
  * diff it cut: the person would be approving bytes they were not shown (ADR-0484).
  */
-export function diffExceedsCap(lines: readonly string[], maxLines: number = MAX_DIFF_LINES): boolean {
+export function diffExceedsCap(
+  lines: readonly string[],
+  maxLines: number = MAX_DIFF_LINES,
+): boolean {
   return lines.length > maxLines;
 }
 

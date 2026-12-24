@@ -184,10 +184,19 @@ describe("PostgresActivityStore.upsert", () => {
   it("binds the same ceiling to max_attempts and into the retry policy", async () => {
     // `decideActivityRetry` reads `retryPolicy.maxAttempts` while `claimDueActivities` reads the
     // column, so the two disagreeing would give a worker a different licence than the planner.
-    const insert = await captureUpsert(fixtureActivity({ maxAttempts: 7, retryPolicy: {
-      strategy: "fixed_delay", maxAttempts: 7, initialDelaySeconds: 3, maxDelaySeconds: 3,
-      retryableErrorCodes: [], nonRetryableErrorCodes: [],
-    } }));
+    const insert = await captureUpsert(
+      fixtureActivity({
+        maxAttempts: 7,
+        retryPolicy: {
+          strategy: "fixed_delay",
+          maxAttempts: 7,
+          initialDelaySeconds: 3,
+          maxDelaySeconds: 3,
+          retryableErrorCodes: [],
+          nonRetryableErrorCodes: [],
+        },
+      }),
+    );
     expect(boundValue(insert, "max_attempts")).toBe(7);
     expect(JSON.parse(boundValue(insert, "retry_policy") as string).maxAttempts).toBe(7);
   });

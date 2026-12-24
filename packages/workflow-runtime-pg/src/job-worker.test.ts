@@ -44,13 +44,16 @@ function mockConn(
     query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (capture !== undefined) capture.push({ sql, params });
       // The pre-start reaffirmation: the claim this fake handed out is still this worker's.
-      if (sql.includes("SET claim_expires_at = $3")) return { rows: [], rowCount: rowsForClaim.length > 0 ? 1 : 0 };
+      if (sql.includes("SET claim_expires_at = $3"))
+        return { rows: [], rowCount: rowsForClaim.length > 0 ? 1 : 0 };
       if (sql.includes(".tenants WHERE status")) return { rows: [{ id: TENANT }], rowCount: 1 };
-      return sql.includes("RETURNING") ? { rows: rowsForClaim, rowCount: rowsForClaim.length } : { rows: [], rowCount: 0 };
+      return sql.includes("RETURNING")
+        ? { rows: rowsForClaim, rowCount: rowsForClaim.length }
+        : { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
     // Runs its callback: `observeJobCancellation` reads inside `withTenantContext` (ADR-0389),
     // and a fake that discarded this would make that read unobservable and answer `undefined`.
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
@@ -63,15 +66,21 @@ function mockConn(
  * tenant's context), so a test about what is claimed or swept reads the statements it is about.
  */
 const unexpected = (failure: { tenantId: string; error: unknown }): never => {
-  throw new Error(`unexpected tenant claim failure for ${failure.tenantId}: ${String(failure.error)}`);
+  throw new Error(
+    `unexpected tenant claim failure for ${failure.tenantId}: ${String(failure.error)}`,
+  );
 };
 
 /** The savepoint each tenant's claim runs under (ADR-0469) is scaffolding too. */
-const isSavepoint = (sql: string): boolean => /^\s*(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)\b/.test(sql);
+const isSavepoint = (sql: string): boolean =>
+  /^\s*(SAVEPOINT|RELEASE SAVEPOINT|ROLLBACK TO SAVEPOINT)\b/.test(sql);
 
 function work(capture: ReadonlyArray<{ sql: string; params: readonly unknown[] | undefined }>) {
   return capture.filter(
-    (c) => !c.sql.includes(".tenants WHERE status") && c.sql !== SET_TENANT_CONTEXT_SQL && !isSavepoint(c.sql),
+    (c) =>
+      !c.sql.includes(".tenants WHERE status") &&
+      c.sql !== SET_TENANT_CONTEXT_SQL &&
+      !isSavepoint(c.sql),
   );
 }
 
@@ -94,7 +103,10 @@ function recordingEngine(): {
 describe("buildJobClaimer", () => {
   it("claims per tenant and releases under the run's tenant, threading the schema", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const claimer = buildJobClaimer(mockConn([claimRow()], capture), { schema: "meta", onTenantClaimFailed: unexpected });
+    const claimer = buildJobClaimer(mockConn([claimRow()], capture), {
+      schema: "meta",
+      onTenantClaimFailed: unexpected,
+    });
     const jobs = await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
     expect(jobs[0]?.jobId).toBe("00000000-0000-4000-8000-0000000009a1");
     const claimAt = capture.findIndex((c) => c.sql.includes("FOR UPDATE SKIP LOCKED"));
@@ -115,7 +127,14 @@ describe("buildJobClaimer", () => {
       onTenantClaimFailed: unexpected,
       limitsFor: (tenantId) => {
         asked.push(tenantId);
-        return [{ jobId: "overdue-invoice-reminder", concurrency: 2, rate: null, keyFinerThanCompany: false }];
+        return [
+          {
+            jobId: "overdue-invoice-reminder",
+            concurrency: 2,
+            rate: null,
+            keyFinerThanCompany: false,
+          },
+        ];
       },
     });
     await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
@@ -126,7 +145,10 @@ describe("buildJobClaimer", () => {
 
   it("reaps cancellations per tenant under that tenant's context when asked to", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const claimer = buildJobClaimer(mockConn([], capture), { reapCancellations: true, onTenantClaimFailed: unexpected });
+    const claimer = buildJobClaimer(mockConn([], capture), {
+      reapCancellations: true,
+      onTenantClaimFailed: unexpected,
+    });
     await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
     const reapAt = capture.findIndex((c) => c.sql.includes("lease_reaped"));
     expect(reapAt).toBeGreaterThan(0);
@@ -222,12 +244,20 @@ describe("buildWorkflowJobWorker", () => {
         sql.includes("SET claim_expires_at = $3")
           ? (capture.push({ sql, params }), { rows: [], rowCount: 0 })
           : base.query(sql, params)) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
     };
-    const worker = buildWorkflowJobWorker({ conn, engine, workerId: "worker-A", now: () => new Date(NOW), onTenantClaimFailed: unexpected });
+    const worker = buildWorkflowJobWorker({
+      conn,
+      engine,
+      workerId: "worker-A",
+      now: () => new Date(NOW),
+      onTenantClaimFailed: unexpected,
+    });
     const result = await worker.runOnce();
-    expect(result.skipped).toEqual([{ jobId: "00000000-0000-4000-8000-0000000009a1", reason: "lease_lost" }]);
+    expect(result.skipped).toEqual([
+      { jobId: "00000000-0000-4000-8000-0000000009a1", reason: "lease_lost" },
+    ]);
     expect(executed).toEqual([]);
     const renew = capture.find((c) => c.sql.includes("SET claim_expires_at = $3"))!;
     expect(renew.params).toEqual([
@@ -253,11 +283,14 @@ describe("buildJobCancellationWatcher", () => {
     const conn: PgConnection = {
       query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
         capture.push({ sql, params });
-        return { rows: [{ cancel_requested_at: NOW, cancel_requested_by: "user:7", cancel_reason: null }], rowCount: 1 };
+        return {
+          rows: [{ cancel_requested_at: NOW, cancel_requested_by: "user:7", cancel_reason: null }],
+          rowCount: 1,
+        };
       }) as PgConnection["query"],
       // Runs its callback: `observeJobCancellation` reads inside `withTenantContext` (ADR-0389),
       // and a fake that discarded this would make that read unobservable and answer `undefined`.
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
@@ -329,7 +362,7 @@ describe("buildJobClaimer when one tenant's claim fails (ADR-0469)", () => {
         }
         return base.query(sql, params as unknown[]);
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
     };
     const claimer = buildJobClaimer(conn, {
@@ -337,7 +370,12 @@ describe("buildJobClaimer when one tenant's claim fails (ADR-0469)", () => {
       onReaped: (runs) => void reaped.push(...runs.map((r) => r.runId)),
       onTenantClaimFailed: (f) => void failures.push(f.tenantId),
     });
-    const claimed = await claimer.claim({ workerId: "worker-A", now: NOW, limit: 10, leaseMs: 30_000 });
+    const claimed = await claimer.claim({
+      workerId: "worker-A",
+      now: NOW,
+      limit: 10,
+      leaseMs: 30_000,
+    });
     expect(claimed).toEqual([]);
     expect(failures).toEqual([TENANT]);
     // The sweep "reaped" a run inside the savepoint, and the savepoint was rolled back with the claim.
@@ -347,7 +385,10 @@ describe("buildJobClaimer when one tenant's claim fails (ADR-0469)", () => {
 });
 
 describe("buildJobProcessor lease loss (ADR-0469)", () => {
-  function leaseEngine(): { engine: JobExecutingEngine; seen: Array<{ aborted: boolean; reason: unknown }> } {
+  function leaseEngine(): {
+    engine: JobExecutingEngine;
+    seen: Array<{ aborted: boolean; reason: unknown }>;
+  } {
     const seen: Array<{ aborted: boolean; reason: unknown }> = [];
     return {
       seen,
@@ -438,7 +479,12 @@ describe("buildJobProcessor cooperative cancellation", () => {
         cancelled = true; // the cancellation lands now, while the handler is in flight
         await gate.promise;
         seen.push(signal?.aborted);
-        return { runId, executed: true, disposition: "cancelled" as const, cancelledAt: "cooperative_abort" as const };
+        return {
+          runId,
+          executed: true,
+          disposition: "cancelled" as const,
+          cancelledAt: "cooperative_abort" as const,
+        };
       },
     };
 
@@ -538,7 +584,12 @@ describe("buildWorkflowJobWorker cancellation wiring", () => {
         capture.push({ sql, params });
         if (sql.includes(".tenants WHERE status")) return { rows: [{ id: TENANT }], rowCount: 1 };
         if (sql.includes("SELECT cancel_requested_at")) {
-          return { rows: [{ cancel_requested_at: NOW, cancel_requested_by: "user:7", cancel_reason: null }], rowCount: 1 };
+          return {
+            rows: [
+              { cancel_requested_at: NOW, cancel_requested_by: "user:7", cancel_reason: null },
+            ],
+            rowCount: 1,
+          };
         }
         if (sql.includes("FOR UPDATE SKIP LOCKED")) {
           return { rows: [claimRow()], rowCount: 1 };
@@ -547,7 +598,7 @@ describe("buildWorkflowJobWorker cancellation wiring", () => {
       }) as PgConnection["query"],
       // Runs its callback: `observeJobCancellation` reads inside `withTenantContext` (ADR-0389),
       // and a fake that discarded this would make that read unobservable and answer `undefined`.
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
       withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
       close: (async () => undefined) as PgConnection["close"],
@@ -566,6 +617,8 @@ describe("buildWorkflowJobWorker cancellation wiring", () => {
     expect(result.skipped).toEqual([
       { jobId: "00000000-0000-4000-8000-0000000009a1", reason: "cancel_requested" },
     ]);
-    expect(capture.some((c) => c.sql.includes("SET claimed_by = NULL, claim_expires_at = NULL"))).toBe(true);
+    expect(
+      capture.some((c) => c.sql.includes("SET claimed_by = NULL, claim_expires_at = NULL")),
+    ).toBe(true);
   });
 });

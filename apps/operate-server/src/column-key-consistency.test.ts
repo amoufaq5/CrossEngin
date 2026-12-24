@@ -42,7 +42,11 @@ const S3 = parseColumnEncryptionSecret("gen3-secret-QWERTYUIOPASDFGHJKLZXCVBNM-5
 
 const T = (n: number): string => `00000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
 
-function ring(current: Uint8Array, currentGeneration = 1, previous: Uint8Array | null = null): ColumnSecretRing {
+function ring(
+  current: Uint8Array,
+  currentGeneration = 1,
+  previous: Uint8Array | null = null,
+): ColumnSecretRing {
   return { current, currentGeneration, previous };
 }
 
@@ -123,7 +127,9 @@ function assess(
 
 describe("COLUMN_KEY_CONDITION_EFFECT", () => {
   it("refuses exactly the conditions that make a tenant's keys or ciphertext unopenable", () => {
-    expect(COLUMN_KEY_CONDITIONS.filter((c) => COLUMN_KEY_CONDITION_EFFECT[c] === "refuse")).toEqual([
+    expect(
+      COLUMN_KEY_CONDITIONS.filter((c) => COLUMN_KEY_CONDITION_EFFECT[c] === "refuse"),
+    ).toEqual([
       "ciphertext_key_mismatch",
       "derived_mode_over_random_keys",
       "derived_secret_not_seed",
@@ -161,7 +167,9 @@ describe("assessColumnKeyConsistency — derived mode", () => {
     const c = assess({
       mode: "derived",
       ring: ring(S1),
-      survey: read([group([sample(T(1), { wrapSecret: S1 }), sample(T(2), { wrapSecret: S1 })], 7)]),
+      survey: read([
+        group([sample(T(1), { wrapSecret: S1 }), sample(T(2), { wrapSecret: S1 })], 7),
+      ]),
     });
     expect(c.verdict).toBe("refuse");
     expect(c.findings).toHaveLength(1);
@@ -219,9 +227,17 @@ describe("assessColumnKeyConsistency — derived mode", () => {
     const good = [T(1), T(2)].map((t) =>
       sample(t, { wrapSecret: S1, provenance: "seeded_from_derived", dek: seededBy(S1, t) }),
     );
-    const bad = sample(T(3), { wrapSecret: S1, provenance: "seeded_from_derived", dek: seededBy(S1, T(3)) });
+    const bad = sample(T(3), {
+      wrapSecret: S1,
+      provenance: "seeded_from_derived",
+      dek: seededBy(S1, T(3)),
+    });
     const corrupt: DataKeyRowSample = { ...bad, wrappedKey: new Uint8Array(bad.wrappedKey.length) };
-    const c = assess({ mode: "derived", ring: ring(S1), survey: read([group([...good, corrupt])]) });
+    const c = assess({
+      mode: "derived",
+      ring: ring(S1),
+      survey: read([group([...good, corrupt])]),
+    });
     expect(c.verdict).toBe("consistent");
     expect(c.findings.map((f) => f.condition)).toEqual(["rows_unopenable"]);
     const lines = formatColumnKeyConsistency(c);
@@ -257,7 +273,9 @@ describe("assessColumnKeyConsistency — envelope mode", () => {
       survey: read([
         group([sample(T(1), { wrapSecret: S1, kekGeneration: 1 })]),
         group([sample(T(2), { wrapSecret: S2, kekGeneration: 2 })]),
-        group([sample(T(3), { wrapSecret: S2, kekGeneration: 2, provenance: "seeded_from_derived" })]),
+        group([
+          sample(T(3), { wrapSecret: S2, kekGeneration: 2, provenance: "seeded_from_derived" }),
+        ]),
       ]),
     });
     expect(c.verdict).toBe("consistent");
@@ -271,7 +289,11 @@ describe("assessColumnKeyConsistency — envelope mode", () => {
       survey: read([group([sample(T(1), { wrapSecret: S1 })], 12)]),
     });
     expect(c.verdict).toBe("refuse");
-    expect(c.findings[0]).toMatchObject({ condition: "kek_generation_unheld", tenants: 12, kekGeneration: 1 });
+    expect(c.findings[0]).toMatchObject({
+      condition: "kek_generation_unheld",
+      tenants: 12,
+      kekGeneration: 1,
+    });
     expect(c.findings[0]?.detail).toContain("set COLUMN_ENCRYPTION_SECRET_PREVIOUS");
   });
 
@@ -299,7 +321,11 @@ describe("assessColumnKeyConsistency — envelope mode", () => {
     const rows = [T(1), T(2), T(3)].map((t) => sample(t, { wrapSecret: S1 }));
     const c = assess({ mode: "envelope", ring: ring(S2), survey: read([group(rows, 9)]) });
     expect(c.verdict).toBe("refuse");
-    expect(c.findings[0]).toMatchObject({ condition: "kek_secret_mismatch", tenants: 9, kekGeneration: 1 });
+    expect(c.findings[0]).toMatchObject({
+      condition: "kek_secret_mismatch",
+      tenants: 9,
+      kekGeneration: 1,
+    });
     expect(c.findings[0]?.detail).toContain("COLUMN_ENCRYPTION_SECRET_GENERATION=2");
   });
 
@@ -327,7 +353,9 @@ describe("assessColumnKeyConsistency — envelope mode", () => {
       survey: read([group([sample(T(1), { wrapSecret: S2, kekGeneration: 2 })])]),
     });
     expect(c.findings[0]?.condition).toBe("kek_secret_mismatch");
-    expect(c.findings[0]?.detail).toContain("COLUMN_ENCRYPTION_SECRET is not the generation-2 secret");
+    expect(c.findings[0]?.detail).toContain(
+      "COLUMN_ENCRYPTION_SECRET is not the generation-2 secret",
+    );
     expect(c.findings[0]?.detail).not.toContain("COLUMN_ENCRYPTION_SECRET_GENERATION=");
   });
 
@@ -339,7 +367,11 @@ describe("assessColumnKeyConsistency — envelope mode", () => {
       return { ...r, wrappedKey: new Uint8Array(r.wrappedKey.length) };
     });
     const good = [T(4), T(5)].map((t) => sample(t, { wrapSecret: S1 }));
-    const c = assess({ mode: "envelope", ring: ring(S1), survey: read([group([...corrupt, ...good], 40)]) });
+    const c = assess({
+      mode: "envelope",
+      ring: ring(S1),
+      survey: read([group([...corrupt, ...good], 40)]),
+    });
     expect(c.verdict).toBe("consistent");
     expect(c.findings.map((f) => f.condition)).toEqual(["rows_unopenable"]);
   });
@@ -414,7 +446,11 @@ describe("the key-provenance line (ADR-0481)", () => {
   });
 
   it("says the counts are lower bounds when the survey did not examine every tenant", () => {
-    const c = assess({ mode: "envelope", ring: ring(S1), survey: read([group([sample(T(1), { wrapSecret: S1 })])], 4) });
+    const c = assess({
+      mode: "envelope",
+      ring: ring(S1),
+      survey: read([group([sample(T(1), { wrapSecret: S1 })])], 4),
+    });
     const line = formatColumnKeyConsistency(c).find((l) => l.text.includes("key provenance"));
     expect(line?.text).toContain("4 tenant(s) not examined, so these are lower bounds");
   });
@@ -424,9 +460,18 @@ describe("the key-provenance line (ADR-0481)", () => {
       formatColumnKeyConsistency(c).some((l) => l.text.includes("key provenance"));
     expect(has(assess({ mode: "derived", ring: ring(S1), survey: read([]) }))).toBe(false);
     expect(
-      has(assess({ mode: "envelope", ring: ring(S1), survey: twoRandomOneSeeded(), scope: { kind: "tenant", tenantId: T(1) } })),
+      has(
+        assess({
+          mode: "envelope",
+          ring: ring(S1),
+          survey: twoRandomOneSeeded(),
+          scope: { kind: "tenant", tenantId: T(1) },
+        }),
+      ),
     ).toBe(false);
-    expect(has(assess({ mode: "envelope", ring: ring(S1), survey: { readable: false, reason: "x" } }))).toBe(false);
+    expect(
+      has(assess({ mode: "envelope", ring: ring(S1), survey: { readable: false, reason: "x" } })),
+    ).toBe(false);
   });
 });
 
@@ -551,16 +596,26 @@ function fakeDb(opts: FakeOptions = {}): { conn: PgConnection; captured: Capture
     }
     if (sql.includes("SELECT id FROM meta.tenants")) {
       const limit = Number(params[0]);
-      return answer([...(opts.tenants ?? [])].sort().slice(0, limit).map((id) => ({ id })));
+      return answer(
+        [...(opts.tenants ?? [])]
+          .sort()
+          .slice(0, limit)
+          .map((id) => ({ id })),
+      );
     }
     if (sql.includes("WHERE tenant_id = $1")) {
       // The isolation policy: a confined session sees only the row of the tenant in context.
-      const visible = rows.filter((r) => r.tenantId === params[0] && (!opts.confined || r.tenantId === context));
+      const visible = rows.filter(
+        (r) => r.tenantId === params[0] && (!opts.confined || r.tenantId === context),
+      );
       return answer(visible.map(rowOf));
     }
     if (sql.includes("GROUP BY provenance, kek_generation")) {
       const seen = opts.confined ? [] : rows;
-      const counts = new Map<string, { provenance: string; kek_generation: number; tenants: string }>();
+      const counts = new Map<
+        string,
+        { provenance: string; kek_generation: number; tenants: string }
+      >();
       for (const r of seen) {
         const k = `${r.provenance}|${r.kekGeneration.toString()}`;
         const prev = counts.get(k);
@@ -638,12 +693,17 @@ describe("surveyDataKeyRows", () => {
     expect(SAMPLES_PER_GROUP).toBeGreaterThanOrEqual(5);
     expect(s.groups[0]?.samples).toHaveLength(5);
     // Samples are drawn at random, so the same tenants' rows do not decide every boot.
-    expect(captured.find((c) => c.sql.includes("row_number()"))?.sql).toContain("ORDER BY random()");
+    expect(captured.find((c) => c.sql.includes("row_number()"))?.sql).toContain(
+      "ORDER BY random()",
+    );
     expect(captured.some((c) => c.sql.includes("set_config"))).toBe(false);
   });
 
   it("reads each tenant under its own context when confined, instead of trusting an unscoped zero", async () => {
-    const rows = [sample(T(1), { wrapSecret: S1 }), sample(T(3), { wrapSecret: S1, provenance: "seeded_from_derived" })];
+    const rows = [
+      sample(T(1), { wrapSecret: S1 }),
+      sample(T(3), { wrapSecret: S1, provenance: "seeded_from_derived" }),
+    ];
     const { conn, captured } = fakeDb({ confined: true, rows, tenants: [T(1), T(2), T(3)] });
     const s = await surveyDataKeyRows(conn);
     if (!s.readable) throw new Error(s.reason);
@@ -660,10 +720,10 @@ describe("surveyDataKeyRows", () => {
 
   it("the confined route feeds a refusal the unscoped read would have missed", async () => {
     const rows = [sample(T(1), { wrapSecret: S1 })];
-    const confined = await surveyDataKeyRows(fakeDb({ confined: true, rows, tenants: [T(1)] }).conn);
-    expect(assess({ mode: "derived", ring: ring(S1), survey: confined }).verdict).toBe(
-      "refuse",
+    const confined = await surveyDataKeyRows(
+      fakeDb({ confined: true, rows, tenants: [T(1)] }).conn,
     );
+    expect(assess({ mode: "derived", ring: ring(S1), survey: confined }).verdict).toBe("refuse");
   });
 
   it("stops at the ceiling and reports the unexamined tenants", async () => {
@@ -695,7 +755,9 @@ describe("surveyDataKeyRows", () => {
   it("keeps a malformed key row as a finding instead of losing the survey to it", async () => {
     const good = sample(T(1), { wrapSecret: S1 });
     const broken = sample(T(2), { wrapSecret: S1 });
-    const { conn } = fakeDb({ rows: [good, { ...broken, provenance: "bogus" as DataKeyProvenance }] });
+    const { conn } = fakeDb({
+      rows: [good, { ...broken, provenance: "bogus" as DataKeyProvenance }],
+    });
     const s = await surveyDataKeyRows(conn);
     if (!s.readable) throw new Error(s.reason);
     expect(s.unreadable).toHaveLength(2); // the sample row and its count row
@@ -727,7 +789,9 @@ describe("surveyDataKeyRows", () => {
       const r = sample(t, { wrapSecret: S1 });
       return i < 35 ? { ...r, wrappedKey: new Uint8Array(r.wrappedKey.length) } : r;
     });
-    const s = await surveyDataKeyRows(fakeDb({ confined: true, rows, tenants }).conn, { random: () => 0 });
+    const s = await surveyDataKeyRows(fakeDb({ confined: true, rows, tenants }).conn, {
+      random: () => 0,
+    });
     if (!s.readable) throw new Error(s.reason);
     expect(s.groups[0]?.tenants).toBe(40);
     expect(s.groups[0]?.samples).toHaveLength(SAMPLES_PER_GROUP);
@@ -747,14 +811,21 @@ describe("surveyDataKeyRows", () => {
 // Tenants with no key row: the one question the key rows cannot answer.
 
 describe("assessColumnKeyConsistency — ciphertext of tenants with no key row", () => {
-  const checked = (over: Partial<Extract<KeylessCiphertextCheck, { checked: true }>>): KeylessCiphertextCheck => ({
+  const checked = (
+    over: Partial<Extract<KeylessCiphertextCheck, { checked: true }>>,
+  ): KeylessCiphertextCheck => ({
     ...(NO_CIPHERTEXT as Extract<KeylessCiphertextCheck, { checked: true }>),
     columns: 4,
     ...over,
   });
 
   it("refuses derived mode with no key rows whose ciphertext opens under none of its keys — a replaced secret", () => {
-    const c = assess({ mode: "derived", ring: ring(S2), survey: read([]), ciphertext: checked({ found: 3, opened: 0 }) });
+    const c = assess({
+      mode: "derived",
+      ring: ring(S2),
+      survey: read([]),
+      ciphertext: checked({ found: 3, opened: 0 }),
+    });
     expect(c.verdict).toBe("refuse");
     expect(c.findings.map((f) => f.condition)).toEqual(["ciphertext_key_mismatch"]);
     expect(c.findings[0]?.detail).toContain("3 tenant(s) sampled in public");
@@ -762,13 +833,25 @@ describe("assessColumnKeyConsistency — ciphertext of tenants with no key row",
   });
 
   it("refuses envelope mode for the same reason, naming the permanent seed", () => {
-    const c = assess({ mode: "envelope", ring: ring(S2), survey: read([]), ciphertext: checked({ found: 1, opened: 0 }) });
+    const c = assess({
+      mode: "envelope",
+      ring: ring(S2),
+      survey: read([]),
+      ciphertext: checked({ found: 1, opened: 0 }),
+    });
     expect(c.verdict).toBe("refuse");
-    expect(c.findings[0]?.detail).toContain("seeds each such tenant's first data key from — permanently");
+    expect(c.findings[0]?.detail).toContain(
+      "seeds each such tenant's first data key from — permanently",
+    );
   });
 
   it("is consistent when keyless ciphertext opens, and says what was checked (control)", () => {
-    const c = assess({ mode: "derived", ring: ring(S1), survey: read([]), ciphertext: checked({ found: 1, opened: 1 }) });
+    const c = assess({
+      mode: "derived",
+      ring: ring(S1),
+      survey: read([]),
+      ciphertext: checked({ found: 1, opened: 1 }),
+    });
     expect(c.verdict).toBe("consistent");
     const info = formatColumnKeyConsistency(c).find((l) => l.level === "info")?.text ?? "";
     expect(info).toContain("no stored data key rows");
@@ -776,8 +859,15 @@ describe("assessColumnKeyConsistency — ciphertext of tenants with no key row",
   });
 
   it("says so when no tenant without a key row holds ciphertext (control)", () => {
-    const c = assess({ mode: "derived", ring: ring(S1), survey: read([]), ciphertext: checked({}) });
-    expect(formatColumnKeyConsistency(c)[0]?.text).toContain("no tenant without a key row holds ciphertext in public");
+    const c = assess({
+      mode: "derived",
+      ring: ring(S1),
+      survey: read([]),
+      ciphertext: checked({}),
+    });
+    expect(formatColumnKeyConsistency(c)[0]?.text).toContain(
+      "no tenant without a key row holds ciphertext in public",
+    );
   });
 
   it("warns and does not refuse when the ring no longer holds the seed secret", () => {
@@ -789,11 +879,18 @@ describe("assessColumnKeyConsistency — ciphertext of tenants with no key row",
     });
     expect(c.verdict).toBe("consistent");
     expect(c.findings.map((f) => f.condition)).toEqual(["ciphertext_seed_unheld"]);
-    expect(formatColumnKeyConsistency(c).find((l) => l.level === "info")?.text).toContain("cannot read");
+    expect(formatColumnKeyConsistency(c).find((l) => l.level === "info")?.text).toContain(
+      "cannot read",
+    );
   });
 
   it("reports a corrupt keyless value beside one that opened", () => {
-    const c = assess({ mode: "derived", ring: ring(S1), survey: read([]), ciphertext: checked({ found: 2, opened: 1 }) });
+    const c = assess({
+      mode: "derived",
+      ring: ring(S1),
+      survey: read([]),
+      ciphertext: checked({ found: 2, opened: 1 }),
+    });
     expect(c.verdict).toBe("consistent");
     expect(c.findings.map((f) => f.condition)).toEqual(["rows_unopenable"]);
   });
@@ -803,7 +900,10 @@ describe("assessColumnKeyConsistency — ciphertext of tenants with no key row",
       mode: "derived",
       ring: ring(S1),
       survey: read([]),
-      ciphertext: { checked: false, reason: "function pgp_sym_decrypt_bytea(bytea, text) does not exist" },
+      ciphertext: {
+        checked: false,
+        reason: "function pgp_sym_decrypt_bytea(bytea, text) does not exist",
+      },
     });
     expect(c.verdict).toBe("unknown");
     expect(c.findings.map((f) => f.condition)).toEqual(["ciphertext_unchecked"]);
@@ -811,7 +911,12 @@ describe("assessColumnKeyConsistency — ciphertext of tenants with no key row",
   });
 
   it("is unknown when the scan stopped at its ceiling with nothing decided", () => {
-    const c = assess({ mode: "derived", ring: ring(S1), survey: read([]), ciphertext: checked({ unexaminedTenants: 9 }) });
+    const c = assess({
+      mode: "derived",
+      ring: ring(S1),
+      survey: read([]),
+      ciphertext: checked({ unexaminedTenants: 9 }),
+    });
     expect(c.verdict).toBe("unknown");
     expect(c.findings.at(-1)).toMatchObject({ condition: "survey_incomplete", tenants: 9 });
   });
@@ -848,7 +953,10 @@ function fakeCipherDb(opts: CipherFakeOptions = {}): { conn: PgConnection; captu
   const columns = opts.columns ?? [{ table: "patient", column: "mrn" }];
   const values = opts.ciphertext ?? [];
   let context: string | null = null;
-  const run = async (sql: string, params: readonly unknown[] = []): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> => {
+  const run = async (
+    sql: string,
+    params: readonly unknown[] = [],
+  ): Promise<{ rows: Record<string, unknown>[]; rowCount: number }> => {
     assertBindArity(sql, params);
     captured.push({ sql, params });
     const answer = (out: Record<string, unknown>[]) => ({ rows: out, rowCount: out.length });
@@ -882,16 +990,22 @@ function fakeCipherDb(opts: CipherFakeOptions = {}): { conn: PgConnection; captu
       ]);
     }
     if (sql.includes("pgp_sym_decrypt_bytea")) {
-      if (opts.decryptCode !== undefined) throw Object.assign(new Error("decrypt failed"), { code: opts.decryptCode });
-      const value = JSON.parse(Buffer.from(params[0] as Uint8Array).toString("utf8")) as { openedBy: string };
-      if (value.openedBy !== params[1]) throw Object.assign(new Error("Wrong key or corrupt data"), { code: "39000" });
+      if (opts.decryptCode !== undefined)
+        throw Object.assign(new Error("decrypt failed"), { code: opts.decryptCode });
+      const value = JSON.parse(Buffer.from(params[0] as Uint8Array).toString("utf8")) as {
+        openedBy: string;
+      };
+      if (value.openedBy !== params[1])
+        throw Object.assign(new Error("Wrong key or corrupt data"), { code: "39000" });
       return answer([{ n: 12 }]);
     }
     if (sql.includes("SELECT id FROM meta.tenants")) {
       return answer([...(opts.tenants ?? [])].slice(0, Number(params[0])).map((id) => ({ id })));
     }
-    if (sql.includes("count(*) AS n FROM meta.tenants")) return answer([{ n: (opts.tenants ?? []).length }]);
-    const blob = (v: { tenantId: string; openedBy: string }) => Buffer.from(JSON.stringify(v), "utf8");
+    if (sql.includes("count(*) AS n FROM meta.tenants"))
+      return answer([{ n: (opts.tenants ?? []).length }]);
+    const blob = (v: { tenantId: string; openedBy: string }) =>
+      Buffer.from(JSON.stringify(v), "utf8");
     if (sql.startsWith("SELECT ciphertext FROM (")) {
       const t = String(params[0]);
       const visible = values.filter((v) => v.tenantId === t && (!opts.confined || t === context));
@@ -899,7 +1013,11 @@ function fakeCipherDb(opts: CipherFakeOptions = {}): { conn: PgConnection; captu
     }
     if (sql.includes("t.tenant_id::text")) {
       const seen = opts.confined ? [] : values;
-      return answer(seen.slice(0, Number(params[0])).map((v) => ({ tenant_id: v.tenantId, ciphertext: blob(v) })));
+      return answer(
+        seen
+          .slice(0, Number(params[0]))
+          .map((v) => ({ tenant_id: v.tenantId, ciphertext: blob(v) })),
+      );
     }
     throw new Error(`fake: unexpected statement ${sql}`);
   };
@@ -918,7 +1036,8 @@ function fakeCipherDb(opts: CipherFakeOptions = {}): { conn: PgConnection; captu
   return { conn, captured };
 }
 
-const keyOf = (secret: Uint8Array, tenantId: string): string => Buffer.from(derivedSeed(secret, tenantId)).toString("base64");
+const keyOf = (secret: Uint8Array, tenantId: string): string =>
+  Buffer.from(derivedSeed(secret, tenantId)).toString("base64");
 
 describe("checkKeylessCiphertext", () => {
   const under = (secret: Uint8Array, ...tenants: string[]) =>
@@ -931,19 +1050,25 @@ describe("checkKeylessCiphertext", () => {
     expect(captured.filter((x) => x.sql.includes("pgp_sym_decrypt_bytea"))).toHaveLength(1);
     // Only tenants with no key row are asked, and the plaintext never comes back.
     expect(captured.find((x) => x.sql.includes("t.tenant_id::text"))?.sql).toContain("NOT EXISTS");
-    expect(captured.find((x) => x.sql.includes("pgp_sym_decrypt_bytea"))?.sql).toContain("octet_length");
+    expect(captured.find((x) => x.sql.includes("pgp_sym_decrypt_bytea"))?.sql).toContain(
+      "octet_length",
+    );
   });
 
   it("finds a replaced generation-1 secret that no key row could reveal", async () => {
     const { conn } = fakeCipherDb({ ciphertext: under(S1, T(1), T(2), T(3)) });
     const c = await checkKeylessCiphertext(conn, { bootSchema: "public", secret: S2 });
     expect(c).toMatchObject({ checked: true, found: 3, opened: 0 });
-    expect(assess({ mode: "derived", ring: ring(S2), survey: read([]), ciphertext: c }).verdict).toBe("refuse");
+    expect(
+      assess({ mode: "derived", ring: ring(S2), survey: read([]), ciphertext: c }).verdict,
+    ).toBe("refuse");
   });
 
   it("takes one value per tenant, so one tenant's many rows do not fill the sample", async () => {
     const values = [...under(S1, T(1)), ...under(S1, T(1)), ...under(S1, T(1)), ...under(S1, T(2))];
-    const { conn } = fakeCipherDb({ ciphertext: values.map((v, i) => (i < 3 ? { ...v, openedBy: "corrupt" } : v)) });
+    const { conn } = fakeCipherDb({
+      ciphertext: values.map((v, i) => (i < 3 ? { ...v, openedBy: "corrupt" } : v)),
+    });
     const c = await checkKeylessCiphertext(conn, { bootSchema: "public", secret: S1 });
     expect(c).toMatchObject({ found: 2, opened: 1 });
   });
@@ -964,7 +1089,9 @@ describe("checkKeylessCiphertext", () => {
 
   it("is unchecked, never throws, when pgcrypto is absent", async () => {
     const { conn } = fakeCipherDb({ ciphertext: under(S1, T(1)), decryptCode: "42883" });
-    await expect(checkKeylessCiphertext(conn, { bootSchema: "public", secret: S1 })).resolves.toMatchObject({
+    await expect(
+      checkKeylessCiphertext(conn, { bootSchema: "public", secret: S1 }),
+    ).resolves.toMatchObject({
       checked: false,
     });
   });
@@ -984,7 +1111,10 @@ describe("checkKeylessCiphertext", () => {
     });
     const c = await checkKeylessCiphertext(conn, { bootSchema: "public", secret: S1 });
     expect(c).toMatchObject({ checked: true, found: 1, opened: 1, unexaminedTenants: 0 });
-    expect(captured.filter((x) => x.sql.includes("set_config")).map((x) => x.params[0])).toEqual([T(1), T(2)]);
+    expect(captured.filter((x) => x.sql.includes("set_config")).map((x) => x.params[0])).toEqual([
+      T(1),
+      T(2),
+    ]);
     expect(captured.some((x) => x.sql.includes("RELEASE SAVEPOINT"))).toBe(true);
     expect(captured.some((x) => x.sql.includes("t.tenant_id::text"))).toBe(false);
   });
@@ -1016,7 +1146,10 @@ describe("checkKeylessCiphertext", () => {
  * first because the keyless sample's per-column branch also reads `WHERE tenant_id = $1`, which the
  * key fake would otherwise answer with key rows.
  */
-function fakeBoth(keys: FakeOptions, cipher: CipherFakeOptions): { conn: PgConnection; captured: Captured[] } {
+function fakeBoth(
+  keys: FakeOptions,
+  cipher: CipherFakeOptions,
+): { conn: PgConnection; captured: Captured[] } {
   const k = fakeDb(keys);
   const c = fakeCipherDb(cipher);
   const captured: Captured[] = [];
@@ -1052,7 +1185,9 @@ describe("a tenant scope (ADR-0460)", () => {
     expect(s.route).toBe("per_tenant");
     expect(s.groups.map((g) => g.tenants)).toEqual([1]);
     expect(s.groups[0]?.samples.map((x) => x.tenantId)).toEqual([T(1)]);
-    expect(captured.filter((c) => c.sql.includes("set_config")).map((c) => c.params[0])).toEqual([T(1)]);
+    expect(captured.filter((c) => c.sql.includes("set_config")).map((c) => c.params[0])).toEqual([
+      T(1),
+    ]);
     // Neither the tenant list nor the confinement probe is asked: the read is the same either way.
     expect(captured.some((c) => c.sql.includes("FROM meta.tenants"))).toBe(false);
     expect(captured.some((c) => c.sql.includes("row_security_active"))).toBe(false);
@@ -1065,9 +1200,15 @@ describe("a tenant scope (ADR-0460)", () => {
         { tenantId: T(2), openedBy: keyOf(S2, T(2)) },
       ],
     });
-    const c = await checkKeylessCiphertext(conn, { bootSchema: "public", secret: S1, tenantId: T(1) });
+    const c = await checkKeylessCiphertext(conn, {
+      bootSchema: "public",
+      secret: S1,
+      tenantId: T(1),
+    });
     expect(c).toMatchObject({ checked: true, found: 1, opened: 1, unexaminedTenants: 0 });
-    expect(captured.filter((x) => x.sql.includes("set_config")).map((x) => x.params[0])).toEqual([T(1)]);
+    expect(captured.filter((x) => x.sql.includes("set_config")).map((x) => x.params[0])).toEqual([
+      T(1),
+    ]);
     expect(captured.some((x) => x.sql.includes("t.tenant_id::text"))).toBe(false);
     expect(captured.some((x) => x.sql.includes("FROM meta.tenants"))).toBe(false);
   });
@@ -1092,9 +1233,13 @@ describe("a tenant scope (ADR-0460)", () => {
     // The remedy is the boot's own sentence, not a second spelling of it — offered as one of two,
     // because a per-tenant survey reads one row and one row cannot separate a wrong secret from a
     // corrupt row (ADR-0481; this asserted the conclusive form, which one sample cannot support).
-    expect(lines[0]?.text).toContain("Remedy, if the secret is wrong: if a new secret was meant as a rotation");
+    expect(lines[0]?.text).toContain(
+      "Remedy, if the secret is wrong: if a new secret was meant as a rotation",
+    );
     expect(lines[0]?.text).toContain("cannot tell a corrupt row from a wrong secret");
-    expect(lines[0]?.text).toContain("if the row is corrupt: restore the tenant's meta.tenant_data_keys row");
+    expect(lines[0]?.text).toContain(
+      "if the row is corrupt: restore the tenant's meta.tenant_data_keys row",
+    );
   });
 
   it("refuses for the named tenant only — another tenant's unopenable row is not its business", async () => {
@@ -1124,7 +1269,8 @@ describe("a tenant scope (ADR-0460)", () => {
   it("refuses a keyless tenant whose ciphertext the ring would mis-seed (control: the right ring opens it)", async () => {
     const both = (secret: Uint8Array) =>
       surveyColumnKeyConsistency(
-        fakeBoth({ rows: [] }, { ciphertext: [{ tenantId: T(3), openedBy: keyOf(S1, T(3)) }] }).conn,
+        fakeBoth({ rows: [] }, { ciphertext: [{ tenantId: T(3), openedBy: keyOf(S1, T(3)) }] })
+          .conn,
         {
           mode: "envelope",
           ring: ring(secret),
@@ -1198,7 +1344,9 @@ describe("the survey ceiling (ADR-0460)", () => {
     const line = formatColumnKeyConsistency(c).find((l) => l.text.includes("SURVEY_INCOMPLETE"));
     expect(line?.level).toBe("warn");
     expect(line?.text).toContain("2 tenant(s) were not examined");
-    expect(line?.text).toContain(`the survey stops at 3 tenants (${COLUMN_KEY_SURVEY_CEILING_FLAG}, 1000..100000)`);
+    expect(line?.text).toContain(
+      `the survey stops at 3 tenants (${COLUMN_KEY_SURVEY_CEILING_FLAG}, 1000..100000)`,
+    );
   });
 
   it("names the ceiling and the flag on the keyless scan's incomplete line", () => {
@@ -1215,7 +1363,10 @@ describe("the survey ceiling (ADR-0460)", () => {
 
   it("states no ceiling when it was not reached (control)", async () => {
     const tenants = [1, 2].map(T);
-    const { conn } = fakeBoth({ confined: true, rows: tenants.map((t) => sample(t, { wrapSecret: S1 })), tenants }, { columns: [] });
+    const { conn } = fakeBoth(
+      { confined: true, rows: tenants.map((t) => sample(t, { wrapSecret: S1 })), tenants },
+      { columns: [] },
+    );
     const c = await surveyColumnKeyConsistency(conn, {
       mode: "envelope",
       ring: ring(S1),
@@ -1224,7 +1375,11 @@ describe("the survey ceiling (ADR-0460)", () => {
       scope: { kind: "deployment", ceiling: 3 },
     });
     expect(c.verdict).toBe("consistent");
-    expect(formatColumnKeyConsistency(c).map((l) => l.text).join("\n")).not.toContain(COLUMN_KEY_SURVEY_CEILING_FLAG);
+    expect(
+      formatColumnKeyConsistency(c)
+        .map((l) => l.text)
+        .join("\n"),
+    ).not.toContain(COLUMN_KEY_SURVEY_CEILING_FLAG);
   });
 });
 
@@ -1255,10 +1410,15 @@ describe("the boot wiring", () => {
     const body = src.slice(start, src.indexOf("\n}\n", start));
     const survey = body.indexOf("await surveyColumnKeyConsistency(conn, {");
     expect(survey).toBeGreaterThan(0);
-    expect(body.slice(survey, body.indexOf("if (keyConsistency.verdict === \"refuse\")"))).toContain(
+    expect(body.slice(survey, body.indexOf('if (keyConsistency.verdict === "refuse")'))).toContain(
       'scope: { kind: "tenant", tenantId: options.tenantId }',
     );
-    for (const later of ["new PostgresDataKeyStore(", "probeTenantWriteStatus(", "surveyTenantRekey(", "rekeyTenant("]) {
+    for (const later of [
+      "new PostgresDataKeyStore(",
+      "probeTenantWriteStatus(",
+      "surveyTenantRekey(",
+      "rekeyTenant(",
+    ]) {
       expect(body.indexOf(later)).toBeGreaterThan(survey);
     }
   });

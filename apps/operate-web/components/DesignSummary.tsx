@@ -112,7 +112,11 @@ export function DesignSummaryPanel({
       <div className="border-t border-line pt-3">
         {narrative !== null ? (
           <div className="rounded-lg bg-surface-soft px-3 py-2">
-            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{trn("designSummary.writtenAiFromFactsAbove", { providerLabel: narrative.providerLabel })}</div>
+            <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+              {trn("designSummary.writtenAiFromFactsAbove", {
+                providerLabel: narrative.providerLabel,
+              })}
+            </div>
             <p className="text-sm text-ink">{narrative.text}</p>
           </div>
         ) : (
@@ -162,7 +166,9 @@ export function ProposalDesignSummary({ proposalId }: { proposalId: string }) {
       {summary !== null ? (
         <DesignSummaryPanel summary={summary} audience="tenant" proposalId={proposalId} />
       ) : (
-        <p className="text-sm text-ink-muted">{trn("designSummary.couldNotLoadSummary", { error })}</p>
+        <p className="text-sm text-ink-muted">
+          {trn("designSummary.couldNotLoadSummary", { error })}
+        </p>
       )}
     </div>
   );

@@ -49,7 +49,11 @@ export class PostgresTenantResidencyDirectory implements TenantResidencyDirector
   }
 
   /** Registers or replaces a tenant's residency profile (profile stored as JSONB). */
-  async upsert(tenantId: string, profile: ResidencyProfile, updatedBy: string | null = null): Promise<void> {
+  async upsert(
+    tenantId: string,
+    profile: ResidencyProfile,
+    updatedBy: string | null = null,
+  ): Promise<void> {
     const validated = ResidencyProfileSchema.parse(profile);
     await withTenantContext(this.conn, tenantId, async (tx) => {
       await tx.query(

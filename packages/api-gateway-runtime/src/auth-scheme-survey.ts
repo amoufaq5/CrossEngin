@@ -101,9 +101,7 @@ const GATE_SUBJECT: Readonly<Record<keyof AuthSchemeServingInput, string>> = Obj
 });
 
 /** The schemes this deployment can authenticate: served by the binary **and** configured here. */
-export function servedAuthSchemesFor(
-  input: AuthSchemeServingInput,
-): readonly AuthScheme[] {
+export function servedAuthSchemesFor(input: AuthSchemeServingInput): readonly AuthScheme[] {
   return AUTH_SCHEMES.filter((scheme) => {
     if (AUTH_SCHEME_SUPPORT[scheme].treatment !== "served") return false;
     // A served scheme with no gate is unreachable today and reads as *configured* if it ever
@@ -115,9 +113,7 @@ export function servedAuthSchemesFor(
 }
 
 /** The schemes carrying a given treatment, in `AUTH_SCHEMES` order. */
-export function authSchemesByTreatment(
-  treatment: AuthSchemeTreatment,
-): readonly AuthScheme[] {
+export function authSchemesByTreatment(treatment: AuthSchemeTreatment): readonly AuthScheme[] {
   return AUTH_SCHEMES.filter((s) => AUTH_SCHEME_SUPPORT[s].treatment === treatment);
 }
 

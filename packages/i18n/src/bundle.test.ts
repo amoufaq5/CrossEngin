@@ -60,7 +60,9 @@ describe("TranslationBundleSchema", () => {
         expect(r.error.issues[0]?.message).toMatch(/no 'en' locale/);
       }
     }
-    expect(TranslationBundleSchema.safeParse({ fr: { a: "A" }, de: { a: "A" } }).success).toBe(true);
+    expect(TranslationBundleSchema.safeParse({ fr: { a: "A" }, de: { a: "A" } }).success).toBe(
+      true,
+    );
   });
 
   it("names no gap for a locale holding more keys than the reference", () => {
@@ -71,15 +73,11 @@ describe("TranslationBundleSchema", () => {
   });
 
   it("rejects an invalid ICU message", () => {
-    expect(() =>
-      TranslationBundleSchema.parse({ en: { hello: "Hello {" } }),
-    ).toThrow();
+    expect(() => TranslationBundleSchema.parse({ en: { hello: "Hello {" } })).toThrow();
   });
 
   it("rejects a translation key with uppercase", () => {
-    expect(() =>
-      TranslationBundleSchema.parse({ en: { Hello: "Hi" } }),
-    ).toThrow();
+    expect(() => TranslationBundleSchema.parse({ en: { Hello: "Hi" } })).toThrow();
   });
 });
 

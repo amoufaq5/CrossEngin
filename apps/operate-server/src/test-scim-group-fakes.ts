@@ -19,9 +19,14 @@ import {
  */
 
 export interface MemoryScimPeople {
-  visible(userIds: readonly string[]): ReadonlyMap<string, { readonly linked: boolean; readonly email: string }>;
+  visible(
+    userIds: readonly string[],
+  ): ReadonlyMap<string, { readonly linked: boolean; readonly email: string }>;
   roles(userIds: readonly string[]): ReadonlyMap<string, MemberRoles>;
-  setRoles(userId: string, roles: { readonly secondaryRoles: readonly string[]; readonly groupRoles: readonly string[] }): void;
+  setRoles(
+    userId: string,
+    roles: { readonly secondaryRoles: readonly string[]; readonly groupRoles: readonly string[] },
+  ): void;
   link(userId: string, userName: string): void;
   endSessions(userId: string): void;
 }
@@ -39,7 +44,13 @@ export interface MemoryScimGroupState {
 const NOW = "2026-01-01T00:00:00.000Z";
 
 export function memoryScimGroupStore(people: MemoryScimPeople, connected = true) {
-  const state: MemoryScimGroupState = { connected, groups: new Map(), members: new Map(), children: new Map(), mappings: [] };
+  const state: MemoryScimGroupState = {
+    connected,
+    groups: new Map(),
+    members: new Map(),
+    children: new Map(),
+    mappings: [],
+  };
 
   const tx: ScimGroupTx = {
     lock: async () => state.connected,
@@ -47,10 +58,23 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
     backfillDisplayNameKeys: async () => undefined,
     groupMembers: async (id) => [...(state.members.get(id) ?? [])].sort(),
     insertGroup: async (input) => {
-      if ([...state.groups.values()].some((g) => displayNameKey(g.displayName) === displayNameKey(input.displayName))) {
-        throw Object.assign(new Error("duplicate"), { code: "23505", constraint: "scim_groups_tenant_display_name_key" });
+      if (
+        [...state.groups.values()].some(
+          (g) => displayNameKey(g.displayName) === displayNameKey(input.displayName),
+        )
+      ) {
+        throw Object.assign(new Error("duplicate"), {
+          code: "23505",
+          constraint: "scim_groups_tenant_display_name_key",
+        });
       }
-      const g: StoredScimGroup = { id: input.id, displayName: input.displayName, externalId: input.externalId, createdAt: NOW, updatedAt: NOW };
+      const g: StoredScimGroup = {
+        id: input.id,
+        displayName: input.displayName,
+        externalId: input.externalId,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
       state.groups.set(g.id, g);
       state.members.set(g.id, new Set());
       return g;
@@ -79,7 +103,9 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
     },
     groupsByIds: async (ids) => new Set(ids.filter((id) => state.groups.has(id))),
     groupEdges: async () =>
-      [...state.children.entries()].flatMap(([parentGroupId, set]) => [...set].map((childGroupId) => ({ parentGroupId, childGroupId }))),
+      [...state.children.entries()].flatMap(([parentGroupId, set]) =>
+        [...set].map((childGroupId) => ({ parentGroupId, childGroupId })),
+      ),
     addChildGroups: async (parent, ids) => {
       // As the Postgres store does: only this company's groups can be linked, and never to itself.
       if (!state.groups.has(parent) || ids.some((id) => !state.groups.has(id) || id === parent)) {
@@ -106,21 +132,28 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
       }
       return out;
     },
-    membersOfGroups: async (gids) => [...new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])]))],
+    membersOfGroups: async (gids) => [
+      ...new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])])),
+    ],
     membersOfGroupsPage: async (gids, after, limit) =>
       [...new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])]))]
         .filter((u) => after === null || u > after)
         .sort()
         .slice(0, limit),
-    countMembersOfGroups: async (gids) => new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])])).size,
+    countMembersOfGroups: async (gids) =>
+      new Set(gids.flatMap((g) => [...(state.members.get(g) ?? [])])).size,
     markMappingsRemoving: async (match, values) => {
       state.mappings = state.mappings.map((m) =>
-        m.match === match && values.includes(m.value) ? { ...m, removingSince: m.removingSince ?? NOW } : m,
+        m.match === match && values.includes(m.value)
+          ? { ...m, removingSince: m.removingSince ?? NOW }
+          : m,
       );
     },
     mappings: async () => [...state.mappings],
     upsertMapping: async (input) => {
-      const existing = state.mappings.find((m) => m.match === input.match && m.value === input.value);
+      const existing = state.mappings.find(
+        (m) => m.match === input.match && m.value === input.value,
+      );
       const m: ScimGroupRoleMapping = {
         id: existing?.id ?? `map-${(state.mappings.length + 1).toString()}`,
         match: input.match,
@@ -167,7 +200,10 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
 
   return {
     state,
-    inGroupTransaction: async <T>(_tenantId: string, fn: (t: ScimGroupTx) => Promise<T>): Promise<T> => {
+    inGroupTransaction: async <T>(
+      _tenantId: string,
+      fn: (t: ScimGroupTx) => Promise<T>,
+    ): Promise<T> => {
       const saved = snapshot();
       try {
         return await fn(tx);
@@ -176,13 +212,23 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
         state.members = saved.members;
         state.children = saved.children;
         state.mappings = saved.mappings;
-        if (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505") {
+        if (
+          typeof err === "object" &&
+          err !== null &&
+          (err as { code?: unknown }).code === "23505"
+        ) {
           throw new ScimGroupNameTaken();
         }
         throw err;
       }
     },
-    listGroups: async (_tenantId: string, filter: ScimGroupFilter | null, offset: number, limit: number, withMembers: boolean) => {
+    listGroups: async (
+      _tenantId: string,
+      filter: ScimGroupFilter | null,
+      offset: number,
+      limit: number,
+      withMembers: boolean,
+    ) => {
       const all = [...state.groups.values()].filter((g) => matches(g, filter));
       return {
         total: all.length,
@@ -198,42 +244,67 @@ export function memoryScimGroupStore(people: MemoryScimPeople, connected = true)
     },
     groupOverview: async (
       _tenantId: string,
-      page: { readonly after: { readonly displayName: string; readonly id: string } | null; readonly limit: number } = {
+      page: {
+        readonly after: { readonly displayName: string; readonly id: string } | null;
+        readonly limit: number;
+      } = {
         after: null,
         limit: 200,
       },
     ) => {
       const ordered = [...state.groups.values()].sort((a, b) =>
-        a.displayName === b.displayName ? (a.id < b.id ? -1 : 1) : a.displayName < b.displayName ? -1 : 1,
+        a.displayName === b.displayName
+          ? a.id < b.id
+            ? -1
+            : 1
+          : a.displayName < b.displayName
+            ? -1
+            : 1,
       );
       const after = page.after;
       const rest =
         after === null
           ? ordered
-          : ordered.filter((g) => g.displayName > after.displayName || (g.displayName === after.displayName && g.id > after.id));
+          : ordered.filter(
+              (g) =>
+                g.displayName > after.displayName ||
+                (g.displayName === after.displayName && g.id > after.id),
+            );
       const slice = rest.slice(0, page.limit);
-      const edges = [...state.children.entries()].flatMap(([parentGroupId, set]) => [...set].map((childGroupId) => ({ parentGroupId, childGroupId })));
+      const edges = [...state.children.entries()].flatMap(([parentGroupId, set]) =>
+        [...set].map((childGroupId) => ({ parentGroupId, childGroupId })),
+      );
       const onPage = new Set(slice.map((g) => g.id));
-      const related = [...GroupGraph.of(edges).ancestors(onPage)].filter((id) => !onPage.has(id)).flatMap((id) => {
-        const g = state.groups.get(id);
-        return g === undefined ? [] : [g];
-      });
+      const related = [...GroupGraph.of(edges).ancestors(onPage)]
+        .filter((id) => !onPage.has(id))
+        .flatMap((id) => {
+          const g = state.groups.get(id);
+          return g === undefined ? [] : [g];
+        });
       const matchedCounts = new Map(
         state.mappings.map((m) => [
           m.id,
           [...state.groups.values()].filter((g) =>
-            m.match === "external_id" ? g.externalId === m.value : displayNameKey(g.displayName) === displayNameKey(m.value),
+            m.match === "external_id"
+              ? g.externalId === m.value
+              : displayNameKey(g.displayName) === displayNameKey(m.value),
           ).length,
         ]),
       );
       const last = slice[slice.length - 1];
       return {
-        groups: slice.map((group) => ({ group, memberCount: state.members.get(group.id)?.size ?? 0 })),
+        groups: slice.map((group) => ({
+          group,
+          memberCount: state.members.get(group.id)?.size ?? 0,
+        })),
         mappings: [...state.mappings],
         edges,
         related,
         matchedCounts,
-        next: rest.length > page.limit && last !== undefined ? { displayName: last.displayName, id: last.id } : null,
+        next:
+          rest.length > page.limit && last !== undefined
+            ? { displayName: last.displayName, id: last.id }
+            : null,
       };
     },
   };

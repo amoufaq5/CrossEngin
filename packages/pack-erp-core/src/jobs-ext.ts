@@ -10,7 +10,13 @@ interface JobOpts {
   readonly alertChannel?: string;
 }
 
-function job(id: string, name: string, description: string, trigger: Trigger, opts: JobOpts = {}): JobDeclaration {
+function job(
+  id: string,
+  name: string,
+  description: string,
+  trigger: Trigger,
+  opts: JobOpts = {},
+): JobDeclaration {
   return {
     id,
     name,
@@ -21,9 +27,10 @@ function job(id: string, name: string, description: string, trigger: Trigger, op
       maxAttempts: 5,
       backoff: { kind: "exponential", initialDelay: "PT10S", maxDelay: "PT15M", jitter: true },
     },
-    onFailure: opts.alertChannel !== undefined
-      ? { strategy: "alert-and-dead-letter", alertChannel: opts.alertChannel }
-      : { strategy: "dead-letter" },
+    onFailure:
+      opts.alertChannel !== undefined
+        ? { strategy: "alert-and-dead-letter", alertChannel: opts.alertChannel }
+        : { strategy: "dead-letter" },
     idempotent: true,
     inputDataClass: opts.inputDataClass ?? "internal",
     outputDataClass: opts.outputDataClass ?? "internal",

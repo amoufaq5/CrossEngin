@@ -110,9 +110,7 @@ export function nullDroppedSortComponents(
   sort: readonly ListSort[],
   unserveable: readonly UnserveableListSurface[],
 ): KeysetCursor {
-  const dropped = new Set(
-    unserveable.filter((u) => u.surface === "sort").map((u) => u.field),
-  );
+  const dropped = new Set(unserveable.filter((u) => u.surface === "sort").map((u) => u.field));
   if (dropped.size === 0) return cursor;
   return {
     k: cursor.k.map((component, i) => {
@@ -201,8 +199,14 @@ function foldOf(adapter: ListSqlAdapter): (exprSql: string) => string {
   return (sql) => adapter.foldText(sql);
 }
 
-
-const SQL_OP: Record<string, string> = { eq: "=", ne: "<>", gt: ">", gte: ">=", lt: "<", lte: "<=" };
+const SQL_OP: Record<string, string> = {
+  eq: "=",
+  ne: "<>",
+  gt: ">",
+  gte: ">=",
+  lt: "<",
+  lte: "<=",
+};
 
 /**
  * The set of texts this module will hand to Postgres as a `numeric`.
@@ -358,9 +362,13 @@ function filterPredicate(
       // `…T10:00:00.000Z` — which is what the in-memory store's comparator already does.
       // Uncomparable members are dropped rather than bound: `'n/a'::numeric[]` raises, and a typed
       // field holds no row equal to a word, so dropping narrows the set rather than widening it.
-      const members = arr.map((v) => String(v)).filter((v) => comparableValue(adapter, filter.field, v));
+      const members = arr
+        .map((v) => String(v))
+        .filter((v) => comparableValue(adapter, filter.field, v));
       if (members.length === 0) return { sql: "FALSE" };
-      return { sql: `${expr} = ANY(${bind(params, members)}${adapter.castSuffix(filter.field)}[])` };
+      return {
+        sql: `${expr} = ANY(${bind(params, members)}${adapter.castSuffix(filter.field)}[])`,
+      };
     }
     // membership compares as text (always valid); cast the column to text
     return { sql: `${expr}::text = ANY(${bind(params, [...arr])}::text[])` };
@@ -508,11 +516,14 @@ function seekPredicate(
   // page two returned rows from an arbitrary position. Unreachable through a route today (`?sort`
   // takes one key and no shipped view declares a multi-key default) and wrong independently of who
   // calls it, which is why it is fixed here rather than fenced at the caller.
-  const usable: ReadonlyArray<{ readonly sort: ListSort; readonly sql: string; readonly at: number }> =
-    sort.flatMap((s, at) => {
-      const resolved = adapter.columnExpr(s.field);
-      return resolved.kind === "sql" ? [{ sort: s, sql: resolved.sql, at }] : [];
-    });
+  const usable: ReadonlyArray<{
+    readonly sort: ListSort;
+    readonly sql: string;
+    readonly at: number;
+  }> = sort.flatMap((s, at) => {
+    const resolved = adapter.columnExpr(s.field);
+    return resolved.kind === "sql" ? [{ sort: s, sql: resolved.sql, at }] : [];
+  });
   const clauses: string[] = [];
   for (let i = 0; i < usable.length; i += 1) {
     const key = usable[i]!;
@@ -625,5 +636,11 @@ export function buildListSql(
     orderParts.push(`${expr} ${s.direction === "desc" ? "DESC" : "ASC"} NULLS LAST`);
   }
   orderParts.push(`${adapter.idExpr} ASC`);
-  return { where: where.join(" AND "), orderBy: orderParts.join(", "), params, unserveable, searchNarrowedBy };
+  return {
+    where: where.join(" AND "),
+    orderBy: orderParts.join(", "),
+    params,
+    unserveable,
+    searchNarrowedBy,
+  };
 }

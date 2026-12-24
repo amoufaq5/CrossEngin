@@ -16,7 +16,12 @@ import type { PreferenceSubject, PreferenceWrite } from "./preference-store.js";
 const TENANT = "11111111-1111-1111-1111-111111111111";
 const USER = "44444444-4444-4444-4444-444444444444";
 const RING = pepperRingOf("p".repeat(16) + "abcdefghijklmnopqrstuvwxyz0123456789");
-const TARGET: UnsubscribeTarget = { tenantId: TENANT, userId: USER, category: "system_notice", channel: "email" };
+const TARGET: UnsubscribeTarget = {
+  tenantId: TENANT,
+  userId: USER,
+  category: "system_notice",
+  channel: "email",
+};
 const ONE_CLICK = new TextEncoder().encode("List-Unsubscribe=One-Click");
 
 function sealed(ring: PepperRing = RING, target: UnsubscribeTarget = TARGET): string {
@@ -34,7 +39,9 @@ describe("the unsubscribe token", () => {
     const token = sealed();
     expect(token).not.toContain(TENANT);
     expect(token).not.toContain(USER);
-    expect(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("latin1")).not.toContain("system_notice");
+    expect(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("latin1")).not.toContain(
+      "system_notice",
+    );
   });
 
   it("is refused when tampered with, sealed under another pepper, or malformed", () => {
@@ -50,7 +57,11 @@ describe("the unsubscribe token", () => {
 
   it("still opens after a pepper rotation that keeps the old version retired", () => {
     const token = sealed();
-    const rotated: PepperRing = { version: 2, pepper: "r".repeat(48), retired: new Map([[1, RING.pepper]]) };
+    const rotated: PepperRing = {
+      version: 2,
+      pepper: "r".repeat(48),
+      retired: new Map([[1, RING.pepper]]),
+    };
     expect(openUnsubscribeToken(rotated, token)).toEqual(TARGET);
   });
 
@@ -95,12 +106,22 @@ function interceptorWith(over: { ring?: PepperRing | null; fails?: "fk" | "down"
   return { intercept, writes, audited };
 }
 
-function req(method: string, token: string | null): { method: string; url: string; headers: Record<string, string> } {
-  return { method, url: token === null ? UNSUBSCRIBE_PATH : `${UNSUBSCRIBE_PATH}?t=${encodeURIComponent(token)}`, headers: {} };
+function req(
+  method: string,
+  token: string | null,
+): { method: string; url: string; headers: Record<string, string> } {
+  return {
+    method,
+    url: token === null ? UNSUBSCRIBE_PATH : `${UNSUBSCRIBE_PATH}?t=${encodeURIComponent(token)}`,
+    headers: {},
+  };
 }
 
 function json(res: { body: Uint8Array | null } | null): Record<string, unknown> {
-  return JSON.parse(new TextDecoder().decode(res?.body ?? new Uint8Array())) as Record<string, unknown>;
+  return JSON.parse(new TextDecoder().decode(res?.body ?? new Uint8Array())) as Record<
+    string,
+    unknown
+  >;
 }
 
 describe("POST /v1/public/notifications/unsubscribe", () => {
@@ -152,8 +173,13 @@ describe("POST /v1/public/notifications/unsubscribe", () => {
   });
 
   it("answers done for a person who no longer exists, and 503 for a refused write", async () => {
-    expect((await interceptorWith({ fails: "fk" }).intercept(req("POST", sealed()), ONE_CLICK))?.status).toBe(200);
-    const down = await interceptorWith({ fails: "down" }).intercept(req("POST", sealed()), ONE_CLICK);
+    expect(
+      (await interceptorWith({ fails: "fk" }).intercept(req("POST", sealed()), ONE_CLICK))?.status,
+    ).toBe(200);
+    const down = await interceptorWith({ fails: "down" }).intercept(
+      req("POST", sealed()),
+      ONE_CLICK,
+    );
     expect(down?.status).toBe(503);
     expect(json(down)["error"]).toBe("unsubscribe_unavailable");
   });
@@ -165,7 +191,11 @@ describe("POST /v1/public/notifications/unsubscribe", () => {
 
   it("falls through for every other path", async () => {
     const { intercept } = interceptorWith();
-    expect(await intercept({ method: "POST", url: "/v1/notifications", headers: {} }, ONE_CLICK)).toBeNull();
-    expect(await intercept({ method: "POST", url: `${UNSUBSCRIBE_PATH}x`, headers: {} }, ONE_CLICK)).toBeNull();
+    expect(
+      await intercept({ method: "POST", url: "/v1/notifications", headers: {} }, ONE_CLICK),
+    ).toBeNull();
+    expect(
+      await intercept({ method: "POST", url: `${UNSUBSCRIBE_PATH}x`, headers: {} }, ONE_CLICK),
+    ).toBeNull();
   });
 });

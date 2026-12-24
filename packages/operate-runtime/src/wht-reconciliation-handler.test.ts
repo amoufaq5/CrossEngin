@@ -27,9 +27,17 @@ function principal(role: string): ResolvedPrincipal {
   };
 }
 
-const CREDIT_NOTE = { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of" } as const;
+const CREDIT_NOTE = {
+  typeField: "document_type",
+  typeValue: "credit_note",
+  refField: "credit_note_of",
+} as const;
 
-function buildHandler(store: InMemoryEntityStore, maxRows?: number, opts: { creditNotes?: boolean } = {}) {
+function buildHandler(
+  store: InMemoryEntityStore,
+  maxRows?: number,
+  opts: { creditNotes?: boolean } = {},
+) {
   return buildWhtReconciliationHandler({
     store,
     principalRoles,
@@ -364,7 +372,10 @@ describe("buildWhtReconciliationHandler — the bounded declaration", () => {
 // together reported the withholding twice — once on a document that is void and once on a credit
 // note that reverses it — while the ledger held none of it.
 describe("buildWhtReconciliationHandler — voided invoices and their credit notes", () => {
-  async function voidedWithCreditNote(store: InMemoryEntityStore, opts: { readonly credited: number; readonly issueDate?: string }) {
+  async function voidedWithCreditNote(
+    store: InMemoryEntityStore,
+    opts: { readonly credited: number; readonly issueDate?: string },
+  ) {
     await store.create(TENANT, "Invoice", {
       id: "inv_v",
       invoice_number: "INV-V",
@@ -414,12 +425,20 @@ describe("buildWhtReconciliationHandler — voided invoices and their credit not
     const store = new InMemoryEntityStore();
     await voidedWithCreditNote(store, { credited: 4 });
     const body = bodyOf(await invoke(buildHandler(store, undefined, { creditNotes: true })));
-    expect(body.rows).toEqual([expect.objectContaining({ invoiceId: "inv_v", withheld: 6, gap: 6 })]);
+    expect(body.rows).toEqual([
+      expect.objectContaining({ invoiceId: "inv_v", withheld: 6, gap: 6 }),
+    ]);
   });
 
   it("drops a voided invoice no credit note names: it was voided before it was issued", async () => {
     const store = new InMemoryEntityStore();
-    await store.create(TENANT, "Invoice", { id: "inv_d", invoice_number: "INV-D", state: "void", withholding_total: 9, currency: "USD" });
+    await store.create(TENANT, "Invoice", {
+      id: "inv_d",
+      invoice_number: "INV-D",
+      state: "void",
+      withholding_total: 9,
+      currency: "USD",
+    });
     expect(bodyOf(await invoke(buildHandler(store))).rows).toEqual([]);
     // The same row in a live state is counted, so the drop is the state's and not the row's.
     await store.update(TENANT, "Invoice", "inv_d", { state: "sent" });
@@ -429,7 +448,12 @@ describe("buildWhtReconciliationHandler — voided invoices and their credit not
   it("nets a credit note issued outside the period against the invoice inside it", async () => {
     const store = new InMemoryEntityStore();
     await voidedWithCreditNote(store, { credited: 10, issueDate: "2026-07-02" });
-    const june = bodyOf(await invoke(buildHandler(store, undefined, { creditNotes: true }), { from: "2026-06-01", to: "2026-06-30" }));
+    const june = bodyOf(
+      await invoke(buildHandler(store, undefined, { creditNotes: true }), {
+        from: "2026-06-01",
+        to: "2026-06-30",
+      }),
+    );
     expect(june.rows).toEqual([]);
     expect(june.totals.withheld).toBe(0);
   });

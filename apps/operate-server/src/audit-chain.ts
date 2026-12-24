@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 import { STAGE_OUTCOMES, type PipelineExecution } from "@crossengin/api-gateway";
 import {
@@ -146,7 +145,10 @@ export type LiveAuditPolicyField = (typeof LIVE_AUDIT_POLICY_FIELDS)[number];
 export function widenWithLivePolicy(
   base: EffectiveAuditPolicy,
   live: TenantAuditPolicy | undefined,
-): { readonly effective: EffectiveAuditPolicy; readonly narrowingIgnored: readonly LiveAuditPolicyField[] } {
+): {
+  readonly effective: EffectiveAuditPolicy;
+  readonly narrowingIgnored: readonly LiveAuditPolicyField[];
+} {
   if (live === undefined) return { effective: base, narrowingIgnored: [] };
   const narrowingIgnored: LiveAuditPolicyField[] = [];
   let sampleRate = base.sampleRate;
@@ -254,8 +256,7 @@ export function ed25519ChainSigner(keypair: {
   }
   return {
     fingerprint,
-    sign: async (bytes) =>
-      signEd25519(keypair.privateKeyBase64, keypair.publicKeyBase64, bytes),
+    sign: async (bytes) => signEd25519(keypair.privateKeyBase64, keypair.publicKeyBase64, bytes),
   };
 }
 

@@ -141,8 +141,7 @@ export const COLUMN_SECRET_REFUSAL_REASONS = [
   "too_uniform",
   "unreplaced_placeholder",
 ] as const;
-export type ColumnSecretRefusalReason =
-  (typeof COLUMN_SECRET_REFUSAL_REASONS)[number];
+export type ColumnSecretRefusalReason = (typeof COLUMN_SECRET_REFUSAL_REASONS)[number];
 
 /**
  * The refusal for **every** deployment secret this module validates, not only the
@@ -170,9 +169,7 @@ export class ColumnSecretRefused extends Error {
   }
 }
 
-export function isColumnSecretRefusalReason(
-  value: unknown,
-): value is ColumnSecretRefusalReason {
+export function isColumnSecretRefusalReason(value: unknown): value is ColumnSecretRefusalReason {
   return (
     typeof value === "string" &&
     (COLUMN_SECRET_REFUSAL_REASONS as readonly string[]).includes(value)
@@ -307,9 +304,7 @@ function requireDerivationArguments(tenantId: string, generation: number): void 
     );
   }
   if (!Number.isInteger(generation) || generation < 1) {
-    throw new Error(
-      `generation must be an integer >= 1, got ${String(generation)}`,
-    );
+    throw new Error(`generation must be an integer >= 1, got ${String(generation)}`);
   }
 }
 
@@ -844,7 +839,8 @@ export function deriveMessageSenderSealingKey(secret: Uint8Array, tenantId: stri
  * applicant by design, so its key must be unrelated to every key that guards something the
  * applicant must never be able to produce, even though this one also comes from the pepper.
  */
-export const CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO = "crossengin.careers.consent-withdrawal.v1";
+export const CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO =
+  "crossengin.careers.consent-withdrawal.v1";
 
 /**
  * HKDF-SHA256(ikm = the credential pepper, salt = tenantId utf8, info =
@@ -857,7 +853,10 @@ export const CAREERS_CONSENT_WITHDRAWAL_DERIVATION_INFO = "crossengin.careers.co
  * was signed under, so a rotation does not break a link an applicant was sent last year. **Salted by
  * the tenant**, so a link for one company's candidate cannot be presented at another's.
  */
-export function deriveCareersConsentWithdrawalKey(pepper: Uint8Array, tenantId: string): Uint8Array {
+export function deriveCareersConsentWithdrawalKey(
+  pepper: Uint8Array,
+  tenantId: string,
+): Uint8Array {
   refuseWeakSecret(pepper, CREDENTIAL_PEPPER_LABEL);
   requireDerivationArguments(tenantId, DEFAULT_KEY_GENERATION);
   return new Uint8Array(

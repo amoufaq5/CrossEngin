@@ -1,8 +1,5 @@
 import type { PipelineExecution } from "@crossengin/api-gateway";
-import {
-  closeOutClosesAlert,
-  type IncidentCloseOut,
-} from "@crossengin/incident-response-runtime";
+import { closeOutClosesAlert, type IncidentCloseOut } from "@crossengin/incident-response-runtime";
 import type {
   EnforcementDecision,
   KillSwitchRelease,

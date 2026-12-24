@@ -4,11 +4,7 @@ export const REQUIRED_EXTENSIONS = ["pg_uuidv7"] as const;
 export const MIN_POSTGRES_MAJOR = 14;
 
 export interface PreconditionProblem {
-  readonly code:
-    | "MISSING_EXTENSION"
-    | "POSTGRES_TOO_OLD"
-    | "NO_CREATE_PRIVILEGE"
-    | "QUERY_FAILED";
+  readonly code: "MISSING_EXTENSION" | "POSTGRES_TOO_OLD" | "NO_CREATE_PRIVILEGE" | "QUERY_FAILED";
   readonly message: string;
   readonly remedy: string | null;
 }
@@ -37,7 +33,8 @@ export async function checkPgUuidv7Extension(
   if (row?.has_extension === true || row?.has_function === true) return null;
   return {
     code: "MISSING_EXTENSION",
-    message: "uuid_generate_v7() is required but is neither an installed extension nor a defined function",
+    message:
+      "uuid_generate_v7() is required but is neither an installed extension nor a defined function",
     remedy:
       "on self-managed Postgres run: CREATE EXTENSION IF NOT EXISTS pg_uuidv7; " +
       "on a managed provider without the extension (e.g. Supabase), define a pure-SQL " +
@@ -49,9 +46,7 @@ export async function checkPostgresVersion(
   conn: PgConnection,
   minMajor: number = MIN_POSTGRES_MAJOR,
 ): Promise<{ problem: PreconditionProblem | null; serverVersionNum: number | null }> {
-  const result = await conn.query<{ server_version_num: string }>(
-    "SHOW server_version_num",
-  );
+  const result = await conn.query<{ server_version_num: string }>("SHOW server_version_num");
   const raw = result.rows[0]?.server_version_num;
   if (raw === undefined) {
     return {
@@ -133,9 +128,7 @@ export async function checkCreatePrivilege(
   };
 }
 
-export async function listInstalledExtensions(
-  conn: PgConnection,
-): Promise<readonly string[]> {
+export async function listInstalledExtensions(conn: PgConnection): Promise<readonly string[]> {
   const result = await conn.query<{ extname: string }>(
     "SELECT extname FROM pg_extension ORDER BY extname",
   );

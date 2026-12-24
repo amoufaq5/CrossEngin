@@ -120,7 +120,12 @@ export function openAiEndUserField(baseUrl: string, api: OpenAiEndUserApi): Open
 export type FetchLike = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; text(): Promise<string>; body: ReadableStream<Uint8Array> | null }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+  body: ReadableStream<Uint8Array> | null;
+}>;
 
 export interface OpenAiProviderOptions {
   readonly apiKey: string;
@@ -254,7 +259,11 @@ export class OpenAiProvider implements LlmProvider {
       }
       // The stream reader only carries the model id into `computeUsageCost`, which
       // is total over arbitrary ids, so a non-catalogue id is safe here.
-      yield* readSseStream(watchdog.watch(response.body), model as OpenAiModel, this.pricingFor(model));
+      yield* readSseStream(
+        watchdog.watch(response.body),
+        model as OpenAiModel,
+        this.pricingFor(model),
+      );
     } catch (err) {
       throw asTimeout(err);
     } finally {
@@ -370,7 +379,10 @@ export class OpenAiProvider implements LlmProvider {
       throw fromNetworkError(err);
     }
     if (!response.ok) {
-      throw fromHttpResponse({ status: response.status, body: await watchdog.guard(response.text()) });
+      throw fromHttpResponse({
+        status: response.status,
+        body: await watchdog.guard(response.text()),
+      });
     }
     return response;
   }

@@ -66,20 +66,63 @@ interface SurveyCase {
 
 /** One input per verdict, shared by the reachability and partition tests below. */
 const CASES: readonly SurveyCase[] = [
-  { verdict: "handler_registered", jobs: [scheduled], ids: [scheduled.id], kinds: [], events: EMITS_BOTH, mounted: ALL_PRODUCERS },
-  { verdict: "served_by_kind_handler", jobs: [scheduled], ids: [], kinds: ["scheduled"], events: EMITS_BOTH, mounted: ALL_PRODUCERS },
+  {
+    verdict: "handler_registered",
+    jobs: [scheduled],
+    ids: [scheduled.id],
+    kinds: [],
+    events: EMITS_BOTH,
+    mounted: ALL_PRODUCERS,
+  },
+  {
+    verdict: "served_by_kind_handler",
+    jobs: [scheduled],
+    ids: [],
+    kinds: ["scheduled"],
+    events: EMITS_BOTH,
+    mounted: ALL_PRODUCERS,
+  },
   {
     verdict: "deprecated",
     jobs: [job("old", { kind: "scheduled", cron: "0 6 * * *" }, { deprecated: true })],
     ids: [],
     kinds: [],
-    events: EMITS_BOTH, mounted: ALL_PRODUCERS,
+    events: EMITS_BOTH,
+    mounted: ALL_PRODUCERS,
   },
-  { verdict: "no_producer", jobs: [workflowJob], ids: [], kinds: [], events: EMITS_BOTH, mounted: ALL_PRODUCERS },
-  { verdict: "event_unproducible", jobs: [evented], ids: [], kinds: [], events: [], mounted: ALL_PRODUCERS },
+  {
+    verdict: "no_producer",
+    jobs: [workflowJob],
+    ids: [],
+    kinds: [],
+    events: EMITS_BOTH,
+    mounted: ALL_PRODUCERS,
+  },
+  {
+    verdict: "event_unproducible",
+    jobs: [evented],
+    ids: [],
+    kinds: [],
+    events: [],
+    mounted: ALL_PRODUCERS,
+  },
   // The producer exists in the codebase and this deployment mounts none of the three.
-  { verdict: "producer_unmounted", jobs: [scheduled], ids: [], kinds: [], events: EMITS_BOTH, mounted: [] },
-  { verdict: "handler_missing", jobs: [scheduled], ids: [], kinds: [], events: EMITS_BOTH, mounted: ALL_PRODUCERS },
+  {
+    verdict: "producer_unmounted",
+    jobs: [scheduled],
+    ids: [],
+    kinds: [],
+    events: EMITS_BOTH,
+    mounted: [],
+  },
+  {
+    verdict: "handler_missing",
+    jobs: [scheduled],
+    ids: [],
+    kinds: [],
+    events: EMITS_BOTH,
+    mounted: ALL_PRODUCERS,
+  },
 ];
 
 function runCase(c: SurveyCase) {
@@ -221,8 +264,13 @@ describe("surveyManifestJobs", () => {
       mountedProducers: [],
       servedOnlyProducers: [],
     });
-    expect(survey.findings.map((f) => f.verdict)).toEqual(["producer_unmounted", "producer_unmounted"]);
-    expect(survey.findings[0]?.detail).toMatch(/A handler for it is registered here, so mounting the producer is the whole remedy/);
+    expect(survey.findings.map((f) => f.verdict)).toEqual([
+      "producer_unmounted",
+      "producer_unmounted",
+    ]);
+    expect(survey.findings[0]?.detail).toMatch(
+      /A handler for it is registered here, so mounting the producer is the whole remedy/,
+    );
     expect(survey.findings[0]?.detail).not.toMatch(/register a handler/);
     expect(survey.findings[1]?.detail).toMatch(/Both halves are the remedy/);
   });
@@ -355,7 +403,11 @@ describe("surveyManifestJobs", () => {
       mountedProducers: ALL_PRODUCERS,
       servedOnlyProducers: [],
     });
-    expect(survey.findings.map((f) => f.jobId)).toEqual(["on-payment", "sweep-invoices", "after-signup"]);
+    expect(survey.findings.map((f) => f.jobId)).toEqual([
+      "on-payment",
+      "sweep-invoices",
+      "after-signup",
+    ]);
     expect(survey.unservable).toEqual(["on-payment", "after-signup"]);
   });
 
@@ -390,7 +442,10 @@ describe("surveyManifestJobs", () => {
       mountedProducers: ALL_PRODUCERS,
       servedOnlyProducers: [],
     });
-    expect(survey.findings.map((f) => f.verdict)).toEqual(["handler_registered", "handler_missing"]);
+    expect(survey.findings.map((f) => f.verdict)).toEqual([
+      "handler_registered",
+      "handler_missing",
+    ]);
   });
 });
 
@@ -468,7 +523,11 @@ describe("event_unproducible", () => {
   });
 
   it("loses to deprecated, because a skipped declaration's unproducible name is not a finding", () => {
-    const old = job("old-hook", { kind: "event", eventName: "nothing.emits_this" }, { deprecated: true });
+    const old = job(
+      "old-hook",
+      { kind: "event", eventName: "nothing.emits_this" },
+      { deprecated: true },
+    );
     const survey = surveyManifestJobs({
       jobs: [old],
       handledJobIds: [],
@@ -524,12 +583,14 @@ describe("event_unproducible", () => {
     });
     expect(served.findings[0]?.verdict).toBe("handler_registered");
   });
-
 });
 
 describe("unproducibleJobKinds", () => {
   it("names only the kinds no producer enqueues", () => {
-    expect(unproducibleJobKinds([scheduled, evented, workflowJob, cdcJob])).toEqual(["workflow", "cdc"]);
+    expect(unproducibleJobKinds([scheduled, evented, workflowJob, cdcJob])).toEqual([
+      "workflow",
+      "cdc",
+    ]);
   });
 
   it("is empty for a manifest of producible jobs, as the shipped packs are", () => {
@@ -546,7 +607,11 @@ describe("unproducibleJobKinds", () => {
   });
 
   it("skips a deprecated declaration, which is never enqueued either way", () => {
-    const deprecatedCdc = job("on-row", { kind: "cdc", table: "t", operation: "any" }, { deprecated: true });
+    const deprecatedCdc = job(
+      "on-row",
+      { kind: "cdc", table: "t", operation: "any" },
+      { deprecated: true },
+    );
     expect(unproducibleJobKinds([deprecatedCdc])).toEqual([]);
   });
 

@@ -58,7 +58,9 @@ function withDirection(
 function withoutBillReference(): Manifest {
   return {
     ...core,
-    entities: coreEntities.map((e) => (e.name !== "Payment" ? e : { ...e, fields: e.fields.filter((f) => f.name !== "bill_id") })),
+    entities: coreEntities.map((e) =>
+      e.name !== "Payment" ? e : { ...e, fields: e.fields.filter((f) => f.name !== "bill_id") },
+    ),
   };
 }
 
@@ -68,7 +70,10 @@ function withoutBill(): Manifest {
     ...core,
     entities: coreEntities
       .filter((e) => e.name !== "Bill" && e.name !== "BillLine")
-      .map((e) => ({ ...e, fields: e.fields.filter((f) => !(f.type.kind === "reference" && f.type.target === "Bill")) })),
+      .map((e) => ({
+        ...e,
+        fields: e.fields.filter((f) => !(f.type.kind === "reference" && f.type.target === "Bill")),
+      })),
   };
 }
 
@@ -82,9 +87,17 @@ describe("paymentAllocationShape", () => {
   });
 
   it("is null with no Payment, and with no document the declaration names", () => {
-    expect(paymentAllocationShape({ ...core, entities: coreEntities.filter((e) => e.name !== "Payment") })).toBeNull();
     expect(
-      paymentAllocationShape({ ...core, entities: coreEntities.filter((e) => e.name !== "Invoice" && e.name !== "Bill") }),
+      paymentAllocationShape({
+        ...core,
+        entities: coreEntities.filter((e) => e.name !== "Payment"),
+      }),
+    ).toBeNull();
+    expect(
+      paymentAllocationShape({
+        ...core,
+        entities: coreEntities.filter((e) => e.name !== "Invoice" && e.name !== "Bill"),
+      }),
     ).toBeNull();
   });
 
@@ -104,10 +117,20 @@ describe("paymentAllocationShape", () => {
         fromCompile.filter((d) => paymentFields.has(d.refField)).map((d) => d.refField),
       );
     }
-    expect(paymentAllocationShape(core)!.references.map((d) => d.refField)).toEqual(["invoice_id", "bill_id"]);
-    expect(paymentAllocationShape(withoutBill())!.references.map((d) => d.refField)).toEqual(["invoice_id"]);
-    expect(paymentSettlementDocuments(withoutBillReference()).map((d) => d.refField)).toEqual(["invoice_id", "bill_id"]);
-    expect(paymentAllocationShape(withoutBillReference())!.references.map((d) => d.refField)).toEqual(["invoice_id"]);
+    expect(paymentAllocationShape(core)!.references.map((d) => d.refField)).toEqual([
+      "invoice_id",
+      "bill_id",
+    ]);
+    expect(paymentAllocationShape(withoutBill())!.references.map((d) => d.refField)).toEqual([
+      "invoice_id",
+    ]);
+    expect(paymentSettlementDocuments(withoutBillReference()).map((d) => d.refField)).toEqual([
+      "invoice_id",
+      "bill_id",
+    ]);
+    expect(
+      paymentAllocationShape(withoutBillReference())!.references.map((d) => d.refField),
+    ).toEqual(["invoice_id"]);
   });
 
   it("the wired application effects settle exactly the wiring's documents", () => {
@@ -169,7 +192,10 @@ describe("paymentAllocationViolation — the literal truth table", () => {
 
   for (const [direction, ref, amount, expected] of TABLE) {
     it(`${direction} × ${ref} × ${amount} → ${expected ?? "allowed"}`, () => {
-      const v = paymentAllocationViolation({ direction, amount: amounts[amount], ...refs[ref] }, shape);
+      const v = paymentAllocationViolation(
+        { direction, amount: amounts[amount], ...refs[ref] },
+        shape,
+      );
       expect(v === null ? null : v.case).toBe(expected);
     });
   }
@@ -177,18 +203,26 @@ describe("paymentAllocationViolation — the literal truth table", () => {
   it("a payment naming both documents is refused as naming several, whatever its direction", () => {
     // Check 1 precedes check 2: an outbound payment naming both would otherwise read as a mismatch
     // on the first reference.
-    expect(paymentAllocationViolation({ direction: "outbound", amount: "5.00", ...refs.both }, shape)?.code).toBe(
-      "payment_names_several_documents",
-    );
+    expect(
+      paymentAllocationViolation({ direction: "outbound", amount: "5.00", ...refs.both }, shape)
+        ?.code,
+    ).toBe("payment_names_several_documents");
   });
 
   it("a numeric invoice_id names nothing", () => {
-    expect(paymentAllocationViolation({ direction: "inbound", amount: "5.00", invoice_id: 42 }, shape)).toBeNull();
+    expect(
+      paymentAllocationViolation({ direction: "inbound", amount: "5.00", invoice_id: 42 }, shape),
+    ).toBeNull();
     // Beside a real bill reference it is not a second document: the bill alone is named.
     expect(
-      paymentAllocationViolation({ direction: "inbound", amount: "5.00", invoice_id: 42, bill_id: "bil_1" }, shape)?.case,
+      paymentAllocationViolation(
+        { direction: "inbound", amount: "5.00", invoice_id: 42, bill_id: "bil_1" },
+        shape,
+      )?.case,
     ).toBe("inbound_names_outbound_document");
-    expect(paymentAllocationViolation({ direction: "inbound", amount: "5.00", invoice_id: "" }, shape)).toBeNull();
+    expect(
+      paymentAllocationViolation({ direction: "inbound", amount: "5.00", invoice_id: "" }, shape),
+    ).toBeNull();
   });
 
   it("an unreadable amount passes, being the validator's to refuse", () => {
@@ -199,14 +233,20 @@ describe("paymentAllocationViolation — the literal truth table", () => {
 describe("a Payment whose direction cannot say inbound", () => {
   for (const [label, manifest, direction] of [
     ["declares no direction", withDirection(null), undefined],
-    ["declares the enum ['in','out']", withDirection({ kind: "enum", values: ["in", "out"] }), "in"],
+    [
+      "declares the enum ['in','out']",
+      withDirection({ kind: "enum", values: ["in", "out"] }),
+      "in",
+    ],
     ["declares an integer direction", withDirection({ kind: "integer" }), undefined],
   ] as const) {
     it(`${label}: every payment reads outbound, so naming an invoice is refused and a bill is allowed`, () => {
       const s = paymentAllocationShape(manifest)!;
       expect(s.directionExpressible).toBe(false);
       const base = { amount: "5.00", ...(direction === undefined ? {} : { direction }) };
-      expect(paymentAllocationViolation({ ...base, invoice_id: "inv_1" }, s)?.case).toBe("inbound_inexpressible");
+      expect(paymentAllocationViolation({ ...base, invoice_id: "inv_1" }, s)?.case).toBe(
+        "inbound_inexpressible",
+      );
       expect(paymentAllocationViolation({ ...base, bill_id: "bil_1" }, s)).toBeNull();
     });
   }
@@ -216,27 +256,34 @@ describe("a Payment whose direction cannot say inbound", () => {
     // inbound — so the posting clears AR for it. Saying "declares no 'inbound' direction" here was false.
     const s = paymentAllocationShape(withDirection({ kind: "text" }))!;
     expect(s.directionExpressible).toBe(true);
-    expect(paymentAllocationViolation({ direction: "inbound", amount: "10.00", invoice_id: "inv_1" }, s)).toBeNull();
-    expect(paymentAllocationViolation({ direction: "outbound", amount: "10.00", invoice_id: "inv_1" }, s)?.case).toBe(
-      "outbound_names_inbound_document",
-    );
+    expect(
+      paymentAllocationViolation({ direction: "inbound", amount: "10.00", invoice_id: "inv_1" }, s),
+    ).toBeNull();
+    expect(
+      paymentAllocationViolation({ direction: "outbound", amount: "10.00", invoice_id: "inv_1" }, s)
+        ?.case,
+    ).toBe("outbound_names_inbound_document");
   });
 });
 
 describe("a payment with no direction naming an invoice", () => {
   it("is told it carries no direction, not that it is outbound", () => {
-    const s = paymentAllocationShape(withDirection({ kind: "enum", values: ["inbound", "outbound"] }, false))!;
+    const s = paymentAllocationShape(
+      withDirection({ kind: "enum", values: ["inbound", "outbound"] }, false),
+    )!;
     expect(s.directionExpressible).toBe(true);
     for (const missing of [{}, { direction: null }, { direction: "" }]) {
-      expect(paymentAllocationViolation({ amount: "10.00", invoice_id: "inv_1", ...missing }, s)?.case).toBe(
-        "unset_names_inbound_document",
-      );
+      expect(
+        paymentAllocationViolation({ amount: "10.00", invoice_id: "inv_1", ...missing }, s)?.case,
+      ).toBe("unset_names_inbound_document");
     }
     // A stated outbound keeps its own sentence.
-    expect(paymentAllocationViolation({ direction: "outbound", amount: "10.00", invoice_id: "inv_1" }, s)?.case).toBe(
-      "outbound_names_inbound_document",
-    );
-    const detail = PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details.unset_names_inbound_document;
+    expect(
+      paymentAllocationViolation({ direction: "outbound", amount: "10.00", invoice_id: "inv_1" }, s)
+        ?.case,
+    ).toBe("outbound_names_inbound_document");
+    const detail =
+      PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details.unset_names_inbound_document;
     expect(detail.startsWith("a payment with no direction")).toBe(true);
     expect(detail).not.toContain("an outbound payment");
   });
@@ -251,29 +298,55 @@ describe("paymentAllocationGuard — the edge table", () => {
     before: Record<string, unknown> | null,
     after: Record<string, unknown>,
     entity = "Payment",
-  ) => guard({ operation, entity, tenantId: TENANT, id: operation === "create" ? null : "pay_1", before, after, store });
+  ) =>
+    guard({
+      operation,
+      entity,
+      tenantId: TENANT,
+      id: operation === "create" ? null : "pay_1",
+      before,
+      after,
+      store,
+    });
 
   it("refuses a bad create, with no completion suffix", async () => {
     const r = await run("create", null, { ...bad, state: "draft" });
-    expect(r).toEqual({ status: 422, error: "payment_direction_mismatch", detail: PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details.outbound_names_inbound_document });
+    expect(r).toEqual({
+      status: 422,
+      error: "payment_direction_mismatch",
+      detail:
+        PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details
+          .outbound_names_inbound_document,
+    });
   });
 
   it("allows an update to a bad draft that leaves the allocation fields alone", async () => {
-    expect(await run("update", { ...bad, state: "draft" }, { ...bad, state: "draft", reference: "note" })).toBeNull();
+    expect(
+      await run(
+        "update",
+        { ...bad, state: "draft" },
+        { ...bad, state: "draft", reference: "note" },
+      ),
+    ).toBeNull();
   });
 
   it("checks an update that changes the amount to a negative, with no suffix", async () => {
     const before = { direction: "inbound", amount: "10.00", invoice_id: "inv_1", state: "draft" };
     const r = await run("update", before, { ...before, amount: "-30.00" });
     expect(r?.error).toBe("payment_amount_negative");
-    expect(r?.detail).toBe(PAYMENT_ALLOCATION_REFUSALS.payment_amount_negative.details.amount_negative);
+    expect(r?.detail).toBe(
+      PAYMENT_ALLOCATION_REFUSALS.payment_amount_negative.details.amount_negative,
+    );
   });
 
   it("checks an update that changes the direction to the wrong side, with no suffix", async () => {
     const before = { direction: "inbound", amount: "10.00", invoice_id: "inv_1", state: "draft" };
     const r = await run("update", before, { ...before, direction: "outbound" });
     expect(r?.error).toBe("payment_direction_mismatch");
-    expect(r?.detail).toBe(PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details.outbound_names_inbound_document);
+    expect(r?.detail).toBe(
+      PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details
+        .outbound_names_inbound_document,
+    );
   });
 
   it("checks an update that changes a reference", async () => {
@@ -287,19 +360,28 @@ describe("paymentAllocationGuard — the edge table", () => {
     const r = await run("transition", { ...bad, state: "pending" }, { ...bad, state: "completed" });
     expect(r?.error).toBe("payment_direction_mismatch");
     expect(r?.detail).toBe(
-      PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details.outbound_names_inbound_document + PAYMENT_ALLOCATION_COMPLETION_SUFFIX,
+      PAYMENT_ALLOCATION_REFUSALS.payment_direction_mismatch.details
+        .outbound_names_inbound_document + PAYMENT_ALLOCATION_COMPLETION_SUFFIX,
     );
   });
 
   it("allows refund and fail on a bad row, and submit into pending", async () => {
-    expect(await run("transition", { ...bad, state: "completed" }, { ...bad, state: "refunded" })).toBeNull();
-    expect(await run("transition", { ...bad, state: "pending" }, { ...bad, state: "failed" })).toBeNull();
-    expect(await run("transition", { ...bad, state: "draft" }, { ...bad, state: "pending" })).toBeNull();
+    expect(
+      await run("transition", { ...bad, state: "completed" }, { ...bad, state: "refunded" }),
+    ).toBeNull();
+    expect(
+      await run("transition", { ...bad, state: "pending" }, { ...bad, state: "failed" }),
+    ).toBeNull();
+    expect(
+      await run("transition", { ...bad, state: "draft" }, { ...bad, state: "pending" }),
+    ).toBeNull();
   });
 
   it("allows a delete: `after` is `before`, so no edge is entered and nothing changes", async () => {
     expect(await run("delete", { ...bad, state: "draft" }, { ...bad, state: "draft" })).toBeNull();
-    expect(await run("delete", { ...bad, state: "completed" }, { ...bad, state: "completed" })).toBeNull();
+    expect(
+      await run("delete", { ...bad, state: "completed" }, { ...bad, state: "completed" }),
+    ).toBeNull();
   });
 
   it("a create landing in completed is refused without the suffix, which an update entering it carries", async () => {
@@ -308,7 +390,11 @@ describe("paymentAllocationGuard — the edge table", () => {
     const created = await run("create", null, { ...bad, state: "completed" });
     expect(created?.error).toBe("payment_direction_mismatch");
     expect(created?.detail?.endsWith(PAYMENT_ALLOCATION_COMPLETION_SUFFIX)).toBe(false);
-    const updated = await run("update", { ...bad, state: "pending" }, { ...bad, state: "completed" });
+    const updated = await run(
+      "update",
+      { ...bad, state: "pending" },
+      { ...bad, state: "completed" },
+    );
     expect(updated?.detail?.endsWith(PAYMENT_ALLOCATION_COMPLETION_SUFFIX)).toBe(true);
   });
 
@@ -330,51 +416,121 @@ describe("paymentAllocationGuard — the payment's currency against its document
     operation: WriteGuardInput["operation"],
     before: Record<string, unknown> | null,
     after: Record<string, unknown>,
-  ) => guard({ operation, entity: "Payment", tenantId: TENANT, id: "pay_1", before, after, store: await seeded() });
+  ) =>
+    guard({
+      operation,
+      entity: "Payment",
+      tenantId: TENANT,
+      id: "pay_1",
+      before,
+      after,
+      store: await seeded(),
+    });
 
   it("refuses a payment in another currency than the document it names", async () => {
-    const r = await run("create", null, { direction: "inbound", amount: "100.00", currency: "USD", invoice_id: "inv_eur" });
+    const r = await run("create", null, {
+      direction: "inbound",
+      amount: "100.00",
+      currency: "USD",
+      invoice_id: "inv_eur",
+    });
     expect(r).toEqual({
       status: 422,
       error: "payment_currency_mismatch",
       detail: PAYMENT_ALLOCATION_REFUSALS.payment_currency_mismatch.details.currency_differs,
     });
     expect(
-      (await run("create", null, { direction: "outbound", amount: "10.00", currency: "EUR", bill_id: "bil_usd" }))?.error,
+      (
+        await run("create", null, {
+          direction: "outbound",
+          amount: "10.00",
+          currency: "EUR",
+          bill_id: "bil_usd",
+        })
+      )?.error,
     ).toBe("payment_currency_mismatch");
   });
 
   it("allows the document's own currency, compared case-insensitively", async () => {
-    expect(await run("create", null, { direction: "inbound", amount: "100.00", currency: "EUR", invoice_id: "inv_eur" })).toBeNull();
-    expect(await run("create", null, { direction: "inbound", amount: "100.00", currency: "eur", invoice_id: "inv_eur" })).toBeNull();
+    expect(
+      await run("create", null, {
+        direction: "inbound",
+        amount: "100.00",
+        currency: "EUR",
+        invoice_id: "inv_eur",
+      }),
+    ).toBeNull();
+    expect(
+      await run("create", null, {
+        direction: "inbound",
+        amount: "100.00",
+        currency: "eur",
+        invoice_id: "inv_eur",
+      }),
+    ).toBeNull();
   });
 
   it("has nothing to compare where a side carries no currency, or the document does not exist", async () => {
-    expect(await run("create", null, { direction: "inbound", amount: "1.00", currency: "USD", invoice_id: "inv_none" })).toBeNull();
-    expect(await run("create", null, { direction: "inbound", amount: "1.00", invoice_id: "inv_eur" })).toBeNull();
-    expect(await run("create", null, { direction: "inbound", amount: "1.00", currency: "USD", invoice_id: "inv_gone" })).toBeNull();
-    expect(await run("create", null, { direction: "inbound", amount: "1.00", currency: "USD" })).toBeNull();
+    expect(
+      await run("create", null, {
+        direction: "inbound",
+        amount: "1.00",
+        currency: "USD",
+        invoice_id: "inv_none",
+      }),
+    ).toBeNull();
+    expect(
+      await run("create", null, { direction: "inbound", amount: "1.00", invoice_id: "inv_eur" }),
+    ).toBeNull();
+    expect(
+      await run("create", null, {
+        direction: "inbound",
+        amount: "1.00",
+        currency: "USD",
+        invoice_id: "inv_gone",
+      }),
+    ).toBeNull();
+    expect(
+      await run("create", null, { direction: "inbound", amount: "1.00", currency: "USD" }),
+    ).toBeNull();
   });
 
   it("checks an update that changes the currency, and entering completed carries the suffix", async () => {
-    const before = { direction: "inbound", amount: "100.00", currency: "EUR", invoice_id: "inv_eur", state: "draft" };
-    expect((await run("update", before, { ...before, currency: "USD" }))?.error).toBe("payment_currency_mismatch");
+    const before = {
+      direction: "inbound",
+      amount: "100.00",
+      currency: "EUR",
+      invoice_id: "inv_eur",
+      state: "draft",
+    };
+    expect((await run("update", before, { ...before, currency: "USD" }))?.error).toBe(
+      "payment_currency_mismatch",
+    );
     const stored = { ...before, currency: "USD", state: "pending" };
     const r = await run("transition", stored, { ...stored, state: "completed" });
     expect(r?.detail?.endsWith(PAYMENT_ALLOCATION_COMPLETION_SUFFIX)).toBe(true);
     // Refund of a stored cross-currency completed row stays exempt.
-    expect(await run("transition", { ...stored, state: "completed" }, { ...stored, state: "refunded" })).toBeNull();
+    expect(
+      await run("transition", { ...stored, state: "completed" }, { ...stored, state: "refunded" }),
+    ).toBeNull();
   });
 
   it("a shape-level refusal answers before the currency is read", async () => {
-    const r = await run("create", null, { direction: "outbound", amount: "100.00", currency: "USD", invoice_id: "inv_eur" });
+    const r = await run("create", null, {
+      direction: "outbound",
+      amount: "100.00",
+      currency: "USD",
+      invoice_id: "inv_eur",
+    });
     expect(r?.error).toBe("payment_direction_mismatch");
   });
 });
 
 describe("the refusal table", () => {
   it("is total over the codes and their cases, all 422", () => {
-    expect(Object.keys(PAYMENT_ALLOCATION_REFUSALS).sort()).toEqual([...PAYMENT_ALLOCATION_REFUSAL_CODES].sort());
+    expect(Object.keys(PAYMENT_ALLOCATION_REFUSALS).sort()).toEqual(
+      [...PAYMENT_ALLOCATION_REFUSAL_CODES].sort(),
+    );
     for (const code of PAYMENT_ALLOCATION_REFUSAL_CODES) {
       expect(PAYMENT_ALLOCATION_REFUSALS[code].status).toBe(422);
       expect(Object.keys(PAYMENT_ALLOCATION_REFUSALS[code].details).sort()).toEqual(
@@ -444,5 +600,9 @@ describe("the settlement posting reads direction through the one spelling", () =
 });
 
 // Keep the type import honest: the shape a caller builds by hand is the one the guard reads.
-const _typed: PaymentAllocationShape = { documents: [], references: [], directionExpressible: true };
+const _typed: PaymentAllocationShape = {
+  documents: [],
+  references: [],
+  directionExpressible: true,
+};
 void _typed;

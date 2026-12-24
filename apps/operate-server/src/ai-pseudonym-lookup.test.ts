@@ -42,15 +42,22 @@ interface FakeOptions {
 }
 
 /** Answers the two statements by shape and throws on anything else (CLAUDE.md, ADR-0350). */
-function fakeConn(opts: FakeOptions = {}): { conn: PgConnection; sql: string[]; closed: () => boolean } {
+function fakeConn(opts: FakeOptions = {}): {
+  conn: PgConnection;
+  sql: string[];
+  closed: () => boolean;
+} {
   const sql: string[] = [];
   let closed = false;
   const conn: PgConnection = {
-    query: async <T,>(text: string, params: readonly unknown[] = []) => {
+    query: async <T>(text: string, params: readonly unknown[] = []) => {
       assertBindArity(text, params);
       sql.push(text);
       if (text.includes("row_security_active")) {
-        return { rows: [{ confined: "confined" in opts ? opts.confined : false }] as unknown as T[], rowCount: 1 };
+        return {
+          rows: [{ confined: "confined" in opts ? opts.confined : false }] as unknown as T[],
+          rowCount: 1,
+        };
       }
       if (/FROM meta\.tenants/.test(text)) {
         const rows = opts.tenants ?? TENANTS;
@@ -71,13 +78,25 @@ function fakeConn(opts: FakeOptions = {}): { conn: PgConnection; sql: string[]; 
   return { conn, sql, closed: () => closed };
 }
 
-const options = (pseudonym: string) => ({ pseudonym, schema: null, format: "human" as const, help: false });
+const options = (pseudonym: string) => ({
+  pseudonym,
+  schema: null,
+  format: "human" as const,
+  help: false,
+});
 
 describe("parseAiPseudonymLookupArgs", () => {
   it("takes one well-formed pseudonym", () => {
     const p = pseudonymOf(A);
-    expect(parseAiPseudonymLookupArgs([p])).toEqual({ pseudonym: p, schema: null, format: "human", help: false });
-    expect(parseAiPseudonymLookupArgs([p, "--format=json", "--schema", "meta"]).format).toBe("json");
+    expect(parseAiPseudonymLookupArgs([p])).toEqual({
+      pseudonym: p,
+      schema: null,
+      format: "human",
+      help: false,
+    });
+    expect(parseAiPseudonymLookupArgs([p, "--format=json", "--schema", "meta"]).format).toBe(
+      "json",
+    );
   });
 
   it.each([
@@ -97,13 +116,19 @@ describe("parseAiPseudonymLookupArgs", () => {
 
   it("requires a pseudonym, and exactly one", () => {
     expect(() => parseAiPseudonymLookupArgs([])).toThrow(/requires a pseudonym/);
-    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), pseudonymOf(B)])).toThrow(/exactly one/);
+    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), pseudonymOf(B)])).toThrow(
+      /exactly one/,
+    );
   });
 
   it("refuses a secret on argv by name, and an unknown option", () => {
-    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), "--secret", "x"])).toThrow(/readable by anyone/);
+    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), "--secret", "x"])).toThrow(
+      /readable by anyone/,
+    );
     expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), "--yes"])).toThrow(/unknown option/);
-    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), "--schema", "meta; drop"])).toThrow(/invalid --schema/);
+    expect(() => parseAiPseudonymLookupArgs([pseudonymOf(A), "--schema", "meta; drop"])).toThrow(
+      /invalid --schema/,
+    );
   });
 
   it("answers --help without a pseudonym", () => {
@@ -116,7 +141,9 @@ describe("matchAiTenantPseudonym", () => {
 
   it("finds the one tenant that derives it, a deleted one included", () => {
     expect(matchAiTenantPseudonym(pseudonymOf(A), f, TENANTS).map((t) => t.id)).toEqual([A]);
-    expect(matchAiTenantPseudonym(pseudonymOf(GONE), f, TENANTS).map((t) => t.status)).toEqual(["deleted"]);
+    expect(matchAiTenantPseudonym(pseudonymOf(GONE), f, TENANTS).map((t) => t.status)).toEqual([
+      "deleted",
+    ]);
   });
 
   it("finds nothing for another deployment's secret", () => {
@@ -167,7 +194,11 @@ describe("runAiPseudonymLookup", () => {
   });
 
   it("names every cause a no_match cannot rule out", async () => {
-    const report = await runAiPseudonymLookup(options(pseudonymOf("not-a-catalogued-tenant")), ENV, () => fakeConn().conn);
+    const report = await runAiPseudonymLookup(
+      options(pseudonymOf("not-a-catalogued-tenant")),
+      ENV,
+      () => fakeConn().conn,
+    );
     expect(report.outcome).toBe("no_match");
     expect(report.detail).toContain("rotated");
     expect(report.detail).toContain("no meta.tenants row");
@@ -210,10 +241,14 @@ describe("runAiPseudonymLookup", () => {
   it("refuses a weak secret without connecting, and never prints it", async () => {
     let connected = false;
     const weak = "short";
-    const report = await runAiPseudonymLookup(options(pseudonymOf(A)), { CURSOR_ENCRYPTION_SECRET: weak }, () => {
-      connected = true;
-      return fakeConn().conn;
-    });
+    const report = await runAiPseudonymLookup(
+      options(pseudonymOf(A)),
+      { CURSOR_ENCRYPTION_SECRET: weak },
+      () => {
+        connected = true;
+        return fakeConn().conn;
+      },
+    );
     expect(report.outcome).toBe("secret_refused");
     expect(connected).toBe(false);
     expect(formatAiPseudonymLookupReport(report)).not.toContain(`: ${weak}`);
@@ -223,9 +258,10 @@ describe("runAiPseudonymLookup", () => {
     const sql: string[] = [];
     const conn: PgConnection = {
       ...fakeConn().conn,
-      query: async <T,>(text: string) => {
+      query: async <T>(text: string) => {
         sql.push(text);
-        if (text.includes("row_security_active")) return { rows: [{ confined: false }] as unknown as T[], rowCount: 1 };
+        if (text.includes("row_security_active"))
+          return { rows: [{ confined: false }] as unknown as T[], rowCount: 1 };
         return { rows: [] as T[], rowCount: 0 };
       },
     };
@@ -243,12 +279,16 @@ describe("the report never carries the secret", () => {
   });
 
   it("is answered by exactly one outcome", () => {
-    expect(AI_PSEUDONYM_LOOKUP_OUTCOMES.filter((o) => AI_PSEUDONYM_LOOKUP_ANSWERED[o])).toEqual(["match"]);
+    expect(AI_PSEUDONYM_LOOKUP_OUTCOMES.filter((o) => AI_PSEUDONYM_LOOKUP_ANSWERED[o])).toEqual([
+      "match",
+    ]);
   });
 });
 
 describe("the subcommand is reachable (text fences)", () => {
-  const bin = stripComments(readFileSync(resolve(import.meta.dirname, "../bin/operate-server.ts"), "utf8"));
+  const bin = stripComments(
+    readFileSync(resolve(import.meta.dirname, "../bin/operate-server.ts"), "utf8"),
+  );
 
   it("is dispatched by the binary and listed in the top-level help", () => {
     expect(bin).toContain('argv[0] === "ai-pseudonym-lookup"');
@@ -258,7 +298,10 @@ describe("the subcommand is reachable (text fences)", () => {
 
   it("is named where an operator reads the pseudonym boot line, beside the off mode", () => {
     const readme = readFileSync(resolve(import.meta.dirname, "../../../deploy/README.md"), "utf8");
-    const envExample = readFileSync(resolve(import.meta.dirname, "../../../deploy/.env.example"), "utf8");
+    const envExample = readFileSync(
+      resolve(import.meta.dirname, "../../../deploy/.env.example"),
+      "utf8",
+    );
     expect(readme).toContain("ai-pseudonym-lookup <ctp_…>");
     expect(readme).toContain("--ai-tenant-pseudonym off");
     expect(readme).toContain("`safety_identifier` on `api.openai.com`");
@@ -266,7 +309,9 @@ describe("the subcommand is reachable (text fences)", () => {
   });
 
   it("documents its exit codes and its env-only secret", () => {
-    expect(aiPseudonymLookupHelpText).toContain("CURSOR_ENCRYPTION_SECRET is read from the environment");
+    expect(aiPseudonymLookupHelpText).toContain(
+      "CURSOR_ENCRYPTION_SECRET is read from the environment",
+    );
     expect(aiPseudonymLookupHelpText).toContain("Exit: 0 on exactly one match");
   });
 });

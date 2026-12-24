@@ -18,7 +18,12 @@ describe("PlanCatalog", () => {
       features: ["core", "reporting"],
       stripePriceIds: ["price_pro_month", "price_pro_year"],
     },
-    { id: "enterprise", name: "Enterprise", features: ["core", "reporting", "sso"], stripePriceIds: ["price_ent"] },
+    {
+      id: "enterprise",
+      name: "Enterprise",
+      features: ["core", "reporting", "sso"],
+      stripePriceIds: ["price_ent"],
+    },
   ]);
 
   it("resolves a plan by its id", () => {
@@ -36,7 +41,10 @@ describe("PlanCatalog", () => {
   });
 
   it("returns the record cap + features for a plan", () => {
-    expect(catalog.limitsFor("pro")).toEqual({ maxRecordsPerEntity: 50000, features: ["core", "reporting"] });
+    expect(catalog.limitsFor("pro")).toEqual({
+      maxRecordsPerEntity: 50000,
+      features: ["core", "reporting"],
+    });
   });
 
   it("omits maxRecordsPerEntity for an unlimited plan", () => {

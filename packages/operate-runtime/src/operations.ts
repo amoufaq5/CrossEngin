@@ -40,10 +40,7 @@ function lit(value: string): PathSegment {
 
 const ID_PARAM: PathSegment = { kind: "parameter", name: "id", pattern: null };
 
-function transitionsForEntity(
-  manifest: Manifest,
-  entityName: string,
-): readonly TransitionSpec[] {
+function transitionsForEntity(manifest: Manifest, entityName: string): readonly TransitionSpec[] {
   const out: TransitionSpec[] = [];
   for (const workflow of Object.values(manifest.workflows ?? {})) {
     if (workflow.kind !== "entityLifecycle" || workflow.entity !== entityName) continue;
@@ -69,11 +66,47 @@ export function entityRouteSpecs(
   const collection = [lit("v1"), lit(slug)];
   const item = [...collection, ID_PARAM];
   const specs: RouteSpec[] = [
-    { entity: entity.name, action: "list", operationId: operationId(entity.name, "list"), method: "GET", pathSegments: collection, authOperation: "list", ...(listConfig !== undefined ? { listConfig } : {}) },
-    { entity: entity.name, action: "create", operationId: operationId(entity.name, "create"), method: "POST", pathSegments: collection, authOperation: "create" },
-    { entity: entity.name, action: "read", operationId: operationId(entity.name, "read"), method: "GET", pathSegments: item, authOperation: "read" },
-    { entity: entity.name, action: "update", operationId: operationId(entity.name, "update"), method: "PATCH", pathSegments: item, authOperation: "update" },
-    { entity: entity.name, action: "delete", operationId: operationId(entity.name, "delete"), method: "DELETE", pathSegments: item, authOperation: "delete" },
+    {
+      entity: entity.name,
+      action: "list",
+      operationId: operationId(entity.name, "list"),
+      method: "GET",
+      pathSegments: collection,
+      authOperation: "list",
+      ...(listConfig !== undefined ? { listConfig } : {}),
+    },
+    {
+      entity: entity.name,
+      action: "create",
+      operationId: operationId(entity.name, "create"),
+      method: "POST",
+      pathSegments: collection,
+      authOperation: "create",
+    },
+    {
+      entity: entity.name,
+      action: "read",
+      operationId: operationId(entity.name, "read"),
+      method: "GET",
+      pathSegments: item,
+      authOperation: "read",
+    },
+    {
+      entity: entity.name,
+      action: "update",
+      operationId: operationId(entity.name, "update"),
+      method: "PATCH",
+      pathSegments: item,
+      authOperation: "update",
+    },
+    {
+      entity: entity.name,
+      action: "delete",
+      operationId: operationId(entity.name, "delete"),
+      method: "DELETE",
+      pathSegments: item,
+      authOperation: "delete",
+    },
   ];
   for (const t of transitions) {
     specs.push({

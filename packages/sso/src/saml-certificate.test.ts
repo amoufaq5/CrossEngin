@@ -1,8 +1,16 @@
-import { createPrivateKey, createPublicKey, generateKeyPairSync, X509Certificate } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  X509Certificate,
+} from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { encodeSelfSignedCertificate, generateSamlServiceProviderCredential } from "./saml-certificate.js";
+import {
+  encodeSelfSignedCertificate,
+  generateSamlServiceProviderCredential,
+} from "./saml-certificate.js";
 import { parseSamlCertificate } from "./saml-messages.js";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
@@ -21,7 +29,11 @@ describe("the self-signed certificate encoder (ADR-0581)", () => {
     expect(cert.subject).toBe("CN=CrossEngin SAML SP");
     expect(cert.issuer).toBe(cert.subject);
     expect(cert.verify(publicKey)).toBe(true);
-    expect(cert.publicKey.export({ type: "spki", format: "der" }).equals(publicKey.export({ type: "spki", format: "der" }))).toBe(true);
+    expect(
+      cert.publicKey
+        .export({ type: "spki", format: "der" })
+        .equals(publicKey.export({ type: "spki", format: "der" })),
+    ).toBe(true);
     expect(new Date(cert.validFrom).toISOString()).toBe("2026-01-01T00:00:00.000Z");
     // Past 2049 the encoder switches to GeneralizedTime, which a UTCTime would get wrong by a century.
     expect(new Date(cert.validTo).toISOString()).toBe("2051-06-01T00:00:00.000Z");
@@ -32,7 +44,13 @@ describe("the self-signed certificate encoder (ADR-0581)", () => {
     const make = (): string =>
       new X509Certificate(
         Buffer.from(
-          encodeSelfSignedCertificate({ privateKey, publicKey, commonName: "x", notBefore: NOW, notAfter: new Date(NOW.getTime() + 86_400_000) }),
+          encodeSelfSignedCertificate({
+            privateKey,
+            publicKey,
+            commonName: "x",
+            notBefore: NOW,
+            notAfter: new Date(NOW.getTime() + 86_400_000),
+          }),
           "base64",
         ),
       ).serialNumber;
@@ -49,17 +67,36 @@ describe("the self-signed certificate encoder (ADR-0581)", () => {
     const key = createPrivateKey(c.privateKeyPem);
     expect(key.asymmetricKeyDetails?.modulusLength).toBe(3072);
     expect(
-      createPublicKey(key).export({ type: "spki", format: "der" }).equals(
-        new X509Certificate(Buffer.from(c.certificate, "base64")).publicKey.export({ type: "spki", format: "der" }),
-      ),
+      createPublicKey(key)
+        .export({ type: "spki", format: "der" })
+        .equals(
+          new X509Certificate(Buffer.from(c.certificate, "base64")).publicKey.export({
+            type: "spki",
+            format: "der",
+          }),
+        ),
     ).toBe(true);
   });
 
   it("refuses an empty name and an inverted window", () => {
     const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-    expect(() => encodeSelfSignedCertificate({ privateKey, publicKey, commonName: "", notBefore: NOW, notAfter: NOW })).toThrow();
     expect(() =>
-      encodeSelfSignedCertificate({ privateKey, publicKey, commonName: "x", notBefore: NOW, notAfter: new Date(NOW.getTime() - 1) }),
+      encodeSelfSignedCertificate({
+        privateKey,
+        publicKey,
+        commonName: "",
+        notBefore: NOW,
+        notAfter: NOW,
+      }),
+    ).toThrow();
+    expect(() =>
+      encodeSelfSignedCertificate({
+        privateKey,
+        publicKey,
+        commonName: "x",
+        notBefore: NOW,
+        notAfter: new Date(NOW.getTime() - 1),
+      }),
     ).toThrow();
   });
 });

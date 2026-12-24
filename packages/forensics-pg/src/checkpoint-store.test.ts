@@ -53,7 +53,6 @@ function recording(): { conn: PgConnection; seen: { sql: string; params: unknown
   return { conn: wrap(inner), seen };
 }
 
-
 describe("PostgresChainCheckpointStore", () => {
   it("records and reads back the latest checkpoint per scope", async () => {
     const store = new PostgresChainCheckpointStore(fakeChainPg());
@@ -197,7 +196,11 @@ describe("PostgresChainCheckpointStore provenance", () => {
   it("binds the signature and its fingerprint, and round-trips them through every read", async () => {
     const conn = fakeChainPg();
     const store = new PostgresChainCheckpointStore(conn);
-    const signed = { ...checkpoint(4, { provenance: "verified_full" }), signature: "c2lnbmF0dXJl", signingKeyFingerprint: "d".repeat(64) };
+    const signed = {
+      ...checkpoint(4, { provenance: "verified_full" }),
+      signature: "c2lnbmF0dXJl",
+      signingKeyFingerprint: "d".repeat(64),
+    };
     await store.record(TENANT_A, signed);
     expect((await store.latest(TENANT_A))?.signature).toBe("c2lnbmF0dXJl");
     expect((await store.getBySequence(TENANT_A, 4))?.signingKeyFingerprint).toBe("d".repeat(64));
@@ -827,9 +830,9 @@ describe("scanCheckpoints over a scope holding a refused checkpoint", () => {
   // dropped column looks like from here.
   it("refuses by name rather than looping when a page carries no id", async () => {
     const store = await checkpointsReadThrough([1, 2], [1, { id: undefined }]);
-    await expect(
-      store.scanCheckpoints(TENANT_A, () => undefined, { pageSize: 1 }),
-    ).rejects.toThrow(/sequence_number and id/);
+    await expect(store.scanCheckpoints(TENANT_A, () => undefined, { pageSize: 1 })).rejects.toThrow(
+      /sequence_number and id/,
+    );
   });
 });
 

@@ -1,5 +1,6 @@
 export const adminSettings = {
-  "adminSettings.accountCodesMapYourChart": "Account codes map to your chart of accounts (LedgerAccount): invoice issue posts AR / revenue / tax-payable; bill approval posts expense / input-tax / AP, with tax withheld from the supplier credited to WHT-payable; a completed payment settles cash against AR/AP, booking any cash-vs-balance gap to FX gain/loss. Tax a customer withheld from an invoice is debited to WHT-receivable, and confirming its WHT certificate reclasses it to tax-recoverable. A tax code that names its own GL account overrides the withholding codes. The monthly depreciation run debits depreciation expense and credits accumulated depreciation, and refuses until both are set. A goods receipt debits inventory (at standard cost) and credits GRNI, which the matched bill's approval clears; a shipment debits COGS against inventory; purchase price variance, stock adjustments and standard-cost revaluation post to inventory variance. Finance settings this form does not show are kept by a save.",
+  "adminSettings.accountCodesMapYourChart":
+    "Account codes map to your chart of accounts (LedgerAccount): invoice issue posts AR / revenue / tax-payable; bill approval posts expense / input-tax / AP, with tax withheld from the supplier credited to WHT-payable; a completed payment settles cash against AR/AP, booking any cash-vs-balance gap to FX gain/loss. Tax a customer withheld from an invoice is debited to WHT-receivable, and confirming its WHT certificate reclasses it to tax-recoverable. A tax code that names its own GL account overrides the withholding codes. The monthly depreciation run debits depreciation expense and credits accumulated depreciation, and refuses until both are set. A goods receipt debits inventory (at standard cost) and credits GRNI, which the matched bill's approval clears; a shipment debits COGS against inventory; purchase price variance, stock adjustments and standard-cost revaluation post to inventory variance. Finance settings this form does not show are kept by a save.",
   "adminSettings.accountingStandard": "Accounting standard",
   "adminSettings.add": "+ Add",
   "adminSettings.addFeature": "Add feature",
@@ -8,12 +9,14 @@ export const adminSettings = {
   "adminSettings.april": "April",
   "adminSettings.august": "August",
   "adminSettings.bankSpreadWindowDays1": "Bank spread window (days, 1–90)",
-  "adminSettings.bankSpreadWindowHowMany": "Bank spread window: how many days either side of a bank statement line's date the bank page looks for other lines that, with it, add up to one payment recorded by hand. Blank is 14 days. Widen it when your bank books one transfer as credits further apart; narrow it when sums of unrelated lines are being suggested.",
+  "adminSettings.bankSpreadWindowHowMany":
+    "Bank spread window: how many days either side of a bank statement line's date the bank page looks for other lines that, with it, add up to one payment recorded by hand. Blank is 14 days. Widen it when your bank books one transfer as credits further apart; narrow it when sums of unrelated lines are being suggested.",
   "adminSettings.billingEmail": "Billing email",
   "adminSettings.city": "City",
   "adminSettings.companyName": "Company name",
   "adminSettings.companyProfile": "Company profile",
-  "adminSettings.companyProfileRegionalDefaultsFinance": "Company profile, regional defaults, finance & tax posture, feature toggles, and document numbering.",
+  "adminSettings.companyProfileRegionalDefaultsFinance":
+    "Company profile, regional defaults, finance & tax posture, feature toggles, and document numbering.",
   "adminSettings.countryIso2": "Country (ISO-2)",
   "adminSettings.dateFormat": "Date format",
   "adminSettings.december": "December",
@@ -45,10 +48,12 @@ export const adminSettings = {
   "adminSettings.monday": "Monday",
   "adminSettings.multiCurrencyEnabled": "Multi-currency enabled",
   "adminSettings.noFeatureFlagsSetAdd": "No feature flags set. Add one below.",
-  "adminSettings.noPerJurisdictionAccountsAdd": "No per-jurisdiction accounts. Add one to override the default for a jurisdiction.",
+  "adminSettings.noPerJurisdictionAccountsAdd":
+    "No per-jurisdiction accounts. Add one to override the default for a jurisdiction.",
   "adminSettings.november": "November",
   "adminSettings.numberFormat": "Number format",
-  "adminSettings.numberingTokensBlankKeepsManifest": "Numbering tokens: {code} {code2} {code3} {code4} {code5}. Blank keeps the manifest default; overrides apply to new documents only.",
+  "adminSettings.numberingTokensBlankKeepsManifest":
+    "Numbering tokens: {code} {code2} {code3} {code4} {code5}. Blank keeps the manifest default; overrides apply to new documents only.",
   "adminSettings.october": "October",
   "adminSettings.payments": "Payments",
   "adminSettings.postMarkPaid": "post on mark paid",
@@ -64,10 +69,12 @@ export const adminSettings = {
   "adminSettings.start": "Start",
   "adminSettings.sunday": "Sunday",
   "adminSettings.taxAccountsJurisdiction": "Tax accounts by jurisdiction",
-  "adminSettings.taxCodeSTaxLine": "A tax code's tax line posts to its own account if set, else the account mapped here for its jurisdiction, else the default tax account above.",
+  "adminSettings.taxCodeSTaxLine":
+    "A tax code's tax line posts to its own account if set, else the account mapped here for its jurisdiction, else the default tax account above.",
   "adminSettings.taxId": "Tax ID",
   "adminSettings.taxReturnRemittance": "Tax return remittance",
-  "adminSettings.taxReturnRemittancePostMark": "Tax return remittance: with \"post on mark paid\", marking a tax return paid posts its remittance from the return's figures — output tax debited to tax payable, input tax credited to input tax, the net to cash (a withholding return clears WHT payable) — and a return the books, the currency or the account codes cannot serve is refused rather than posted. With manual journal (the default) marking a return paid posts nothing, and the remittance is a journal entry you write yourself. Before switching an existing workspace to posting, mark paid every filed or amended return whose remittance you already journalled, or reverse those journals, or the remittance is posted twice.",
+  "adminSettings.taxReturnRemittancePostMark":
+    'Tax return remittance: with "post on mark paid", marking a tax return paid posts its remittance from the return\'s figures — output tax debited to tax payable, input tax credited to input tax, the net to cash (a withholding return clears WHT payable) — and a return the books, the currency or the account codes cannot serve is refused rather than posted. With manual journal (the default) marking a return paid posts nothing, and the remittance is a journal entry you write yourself. Before switching an existing workspace to posting, mark paid every filed or amended return whose remittance you already journalled, or reverse those journals, or the remittance is posted twice.',
   "adminSettings.taxReturns": "Tax Returns",
   "adminSettings.thursday": "Thursday",
   "adminSettings.timezoneIana": "Timezone (IANA)",
@@ -99,7 +106,8 @@ export const adminSettings = {
   "adminSettings.einvPostalCode": "Postal code (SA, 5 digits)",
   "adminSettings.einvEmirate": "Emirate (UAE: AUH, DXB, SHJ, AJM, UAQ, RAK, FUJ)",
   "adminSettings.einvIban": "IBAN (UAE)",
-  "adminSettings.einvoicingSellerExplainer": "What a Saudi (ZATCA) or UAE (PINT AE) e-invoice states about you as the seller. Used only once an operator has onboarded an e-invoicing unit for this workspace; until then invoices are sent as before.",
+  "adminSettings.einvoicingSellerExplainer":
+    "What a Saudi (ZATCA) or UAE (PINT AE) e-invoice states about you as the seller. Used only once an operator has onboarded an e-invoicing unit for this workspace; until then invoices are sent as before.",
   "adminSettings.etaIssuer": "Egypt (ETA) issuer",
   "adminSettings.etaRegistrationNumber": "Tax registration number (9 digits)",
   "adminSettings.etaActivityCode": "Activity code (4 digits)",
@@ -111,5 +119,6 @@ export const adminSettings = {
   "adminSettings.etaPostalCode": "Postal code",
   "adminSettings.etaFloor": "Floor",
   "adminSettings.etaRoom": "Room",
-  "adminSettings.etaIssuerExplainer": "What an Egyptian e-document states about you as the issuer, as registered with the Egyptian Tax Authority. Used only once an operator has onboarded an ETA unit for this workspace.",
+  "adminSettings.etaIssuerExplainer":
+    "What an Egyptian e-document states about you as the issuer, as registered with the Egyptian Tax Authority. Used only once an operator has onboarded an ETA unit for this workspace.",
 } as const;

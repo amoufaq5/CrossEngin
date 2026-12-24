@@ -25,13 +25,15 @@ describe("construction entities", () => {
       "commercial_sensitive",
     );
     // the project code is NOT sensitive
-    expect(PROJECT_ENTITY.fields.find((f) => f.name === "project_code")?.classification).toBeUndefined();
+    expect(
+      PROJECT_ENTITY.fields.find((f) => f.name === "project_code")?.classification,
+    ).toBeUndefined();
   });
 
   it("classifies the subcontractor contact email as PII and tax id as commercial_sensitive", () => {
-    expect(SUBCONTRACTOR_ENTITY.fields.find((f) => f.name === "contact_email")?.classification).toBe(
-      "pii",
-    );
+    expect(
+      SUBCONTRACTOR_ENTITY.fields.find((f) => f.name === "contact_email")?.classification,
+    ).toBe("pii");
     expect(SUBCONTRACTOR_ENTITY.fields.find((f) => f.name === "tax_id")?.classification).toBe(
       "commercial_sensitive",
     );

@@ -113,7 +113,13 @@ describe("check", () => {
     store.seed(TENANT, "2026-08", 10);
     const budget = buildAiDesignBudget({ store, maxUsdPerMonth: 25, now: fixedNow(FIXED) });
     const check = await budget.check(TENANT);
-    expect(check).toEqual({ allowed: true, reason: "ok", spentUsd: 10, limitUsd: 25, remainingUsd: 15 });
+    expect(check).toEqual({
+      allowed: true,
+      reason: "ok",
+      spentUsd: 10,
+      limitUsd: 25,
+      remainingUsd: 15,
+    });
   });
 
   it("denies at exactly the ceiling", async () => {
@@ -135,7 +141,12 @@ describe("check", () => {
     store.seed(TENANT, "2026-08", 40);
     const budget = buildAiDesignBudget({ store, maxUsdPerMonth: 25, now: fixedNow(FIXED) });
     const check = await budget.check(TENANT);
-    expect(check).toMatchObject({ allowed: false, reason: "month_exceeded", spentUsd: 40, remainingUsd: 0 });
+    expect(check).toMatchObject({
+      allowed: false,
+      reason: "month_exceeded",
+      spentUsd: 40,
+      remainingUsd: 0,
+    });
   });
 
   it("fires onDenied with the tenant, spend, and limit", async () => {
@@ -315,7 +326,9 @@ describe("buildAiDesignBudget reserve", () => {
     const budget = buildAiDesignBudget({ store, maxUsdPerMonth: 10, now: fixedNow(FIXED) });
     const r = await budget.reserve(TENANT, 4);
     expect(r?.periodKey).toBe("2026-08");
-    expect(store.reserveCalls).toEqual([{ tenantId: TENANT, periodKey: "2026-08", dollars: 4, limit: 10 }]);
+    expect(store.reserveCalls).toEqual([
+      { tenantId: TENANT, periodKey: "2026-08", dollars: 4, limit: 10 },
+    ]);
     expect(store.totals.get(`${TENANT}|2026-08`)).toBe(4);
     await r?.settle(1.5);
     expect(store.totals.get(`${TENANT}|2026-08`)).toBeCloseTo(1.5, 9);
@@ -366,14 +379,23 @@ describe("a per-tenant ceiling from module billing (ADR-0526)", () => {
       now: fixedNow(FIXED),
       limitFor: async () => 210,
     });
-    expect(await budget.check(TENANT)).toMatchObject({ allowed: true, limitUsd: 210, remainingUsd: 180 });
+    expect(await budget.check(TENANT)).toMatchObject({
+      allowed: true,
+      limitUsd: 210,
+      remainingUsd: 180,
+    });
     expect(await budget.reserve(TENANT, 1)).not.toBeNull();
     expect(store.reserveCalls[0]?.limit).toBe(210);
   });
 
   it("falls back to the deployment's ceiling when the tenant has none of its own", async () => {
     const store = new FakeStore();
-    const budget = buildAiDesignBudget({ store, maxUsdPerMonth: 25, now: fixedNow(FIXED), limitFor: async () => null });
+    const budget = buildAiDesignBudget({
+      store,
+      maxUsdPerMonth: 25,
+      now: fixedNow(FIXED),
+      limitFor: async () => null,
+    });
     expect(await budget.check(TENANT)).toMatchObject({ allowed: true, limitUsd: 25 });
   });
 

@@ -20,7 +20,11 @@ import {
 import { printJson } from "./format.js";
 import type { RunContext } from "./commands.js";
 
-function buffers(env: NodeJS.ProcessEnv = {}): { ctx: RunContext; out: () => string; err: () => string } {
+function buffers(env: NodeJS.ProcessEnv = {}): {
+  ctx: RunContext;
+  out: () => string;
+  err: () => string;
+} {
   const out: string[] = [];
   const err: string[] = [];
   const ctx: RunContext = {
@@ -209,9 +213,19 @@ function reportWithTwoFailures(): ApplyReport {
     durationMs: 40,
     preconditions: { ok: true, problems: [], serverVersionNum: 150_004, extensions: ["pg_uuidv7"] },
     statements: [
-      record(0, "failed", "ALTER TABLE meta.incidents ADD COLUMN year INTEGER NOT NULL;", "contains null values"),
+      record(
+        0,
+        "failed",
+        "ALTER TABLE meta.incidents ADD COLUMN year INTEGER NOT NULL;",
+        "contains null values",
+      ),
       record(1, "executed", "ALTER TABLE meta.incidents ADD COLUMN note TEXT;"),
-      record(2, "failed", "CREATE UNIQUE INDEX incidents_year_key ON meta.incidents (year);", 'column "year" does not exist'),
+      record(
+        2,
+        "failed",
+        "CREATE UNIQUE INDEX incidents_year_key ON meta.incidents (year);",
+        'column "year" does not exist',
+      ),
       record(3, "executed", "CREATE INDEX incidents_note_idx ON meta.incidents (note);"),
     ],
     haltedAt: null,
@@ -261,7 +275,7 @@ describe("applyJsonPayload", () => {
           serverVersionNum: 150_004,
           extensions: ["pg_uuidv7"],
         },
-        statements: [record(0, "executed", "CREATE SCHEMA IF NOT EXISTS \"meta\";")],
+        statements: [record(0, "executed", 'CREATE SCHEMA IF NOT EXISTS "meta";')],
         haltedAt: null,
         firstFailureAt: null,
       },
@@ -360,7 +374,10 @@ describe("apply flags are read strictly (H-23)", () => {
     [["apply", "--plan", "yes"], "apply: --plan takes no value, or =true / =false; got 'yes'"],
     [["apply", "--plan=yes"], "apply: --plan takes no value, or =true / =false; got 'yes'"],
     [["apply", "--lock-timeout-ms"], "apply: --lock-timeout-ms needs a value"],
-    [["apply", "--lock-timeout-ms=5s"], "apply: --lock-timeout-ms must be a non-negative whole number; got '5s'"],
+    [
+      ["apply", "--lock-timeout-ms=5s"],
+      "apply: --lock-timeout-ms must be a non-negative whole number; got '5s'",
+    ],
     [["apply", "now"], "apply: unexpected argument 'now'"],
   ])("refuses %j before touching the environment", async (argv, message) => {
     // A database is named, so a refusal here cannot be the missing-environment refusal.
@@ -371,7 +388,11 @@ describe("apply flags are read strictly (H-23)", () => {
   });
 
   it("reads --plan=true, --plan=1 and a bare --plan as a plan, and --plan=false as not", () => {
-    for (const argv of [["apply", "--plan=true"], ["apply", "--plan=1"], ["apply", "--plan"]]) {
+    for (const argv of [
+      ["apply", "--plan=true"],
+      ["apply", "--plan=1"],
+      ["apply", "--plan"],
+    ]) {
       const r = readApplyFlags(parsed(...argv));
       expect(r.ok && r.flags.planOnly).toBe(true);
     }
@@ -383,7 +404,11 @@ describe("apply flags are read strictly (H-23)", () => {
     const r = readApplyFlags(
       parsed("apply", "--lock-timeout-ms=0", "--statement-timeout-ms", "60000", "--lock-retries=3"),
     );
-    expect(r.ok && r.flags.bounds).toEqual({ lockTimeoutMs: 0, statementTimeoutMs: 60000, lockRetries: 3 });
+    expect(r.ok && r.flags.bounds).toEqual({
+      lockTimeoutMs: 0,
+      statementTimeoutMs: 60000,
+      lockRetries: 3,
+    });
   });
 
   it("accepts what the compose migrate step passes", () => {
@@ -441,4 +466,3 @@ describe("apply --help", () => {
     expect(err()).toContain("apply: unknown flag --help");
   });
 });
-

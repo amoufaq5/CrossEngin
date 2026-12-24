@@ -223,7 +223,9 @@ describe("PostgresAccessReviewEvidenceStore.compile", () => {
   it("explains why rounding at the store boundary would be wrong", async () => {
     const conn = new FakeConn(responder());
     const bad = { ...makeCompiledEvidence(), overdueRate: 1 / 7 };
-    await expect(store(conn).compile(bad)).rejects.toThrow(/unverifiable against its own sealedSha256/);
+    await expect(store(conn).compile(bad)).rejects.toThrow(
+      /unverifiable against its own sealedSha256/,
+    );
   });
 
   it("accepts a draft record, the other pre-seal status", async () => {
@@ -239,7 +241,9 @@ describe("PostgresAccessReviewEvidenceStore.seal", () => {
     await store(conn).seal(makeSealedEvidence());
     const sql = conn.find("UPDATE meta.access_review_evidence")?.sql ?? "";
     expect(sql).toContain("AND status = 'compiled'");
-    expect(conn.calls.filter((c) => c.sql.includes("FROM meta.access_review_evidence"))).toHaveLength(0);
+    expect(
+      conn.calls.filter((c) => c.sql.includes("FROM meta.access_review_evidence")),
+    ).toHaveLength(0);
   });
 
   it("carries the strict scope predicate", async () => {
@@ -261,7 +265,12 @@ describe("PostgresAccessReviewEvidenceStore.seal", () => {
     // Everything before WHERE is the SET list, and no figure may be in it: a seal stamps the
     // digest onto figures already there rather than rewriting them alongside it.
     const setClause = sql.slice(0, sql.indexOf("WHERE"));
-    for (const col of ["completion_rate", "keep_rate", "total_items_across_campaigns", "campaign_ids"]) {
+    for (const col of [
+      "completion_rate",
+      "keep_rate",
+      "total_items_across_campaigns",
+      "campaign_ids",
+    ]) {
       expect(setClause).not.toContain(col);
     }
   });

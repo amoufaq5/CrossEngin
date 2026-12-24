@@ -35,8 +35,14 @@ function claimerOf(
 describe("processActivityBatch", () => {
   it("processes every claimed activity and reports success", async () => {
     const processed: string[] = [];
-    const processor: ActivityProcessor = { process: async (a) => void processed.push(a.activityId) };
-    const result = await processActivityBatch(claimerOf([activity("a"), activity("b")]), processor, OPTS);
+    const processor: ActivityProcessor = {
+      process: async (a) => void processed.push(a.activityId),
+    };
+    const result = await processActivityBatch(
+      claimerOf([activity("a"), activity("b")]),
+      processor,
+      OPTS,
+    );
     expect(processed).toEqual(["a", "b"]);
     expect(result).toEqual({ claimed: 2, succeeded: ["a", "b"], failed: [], skipped: [] });
   });
@@ -48,7 +54,11 @@ describe("processActivityBatch", () => {
         if (a.activityId === "b") throw new Error("boom");
       },
     };
-    const result = await processActivityBatch(claimerOf([activity("a"), activity("b")], released), processor, OPTS);
+    const result = await processActivityBatch(
+      claimerOf([activity("a"), activity("b")], released),
+      processor,
+      OPTS,
+    );
     expect(result.succeeded).toEqual(["a"]);
     expect(result.failed).toEqual([{ activityId: "b", error: "boom" }]);
     expect(released).toEqual(["b"]); // handed back for retry
@@ -77,13 +87,21 @@ describe("processActivityBatch", () => {
 
   it("swallows a release failure (the lease recovers the activity anyway)", async () => {
     const processor: ActivityProcessor = { process: async () => Promise.reject(new Error("boom")) };
-    const result = await processActivityBatch(claimerOf([activity("a")], [], true), processor, OPTS);
+    const result = await processActivityBatch(
+      claimerOf([activity("a")], [], true),
+      processor,
+      OPTS,
+    );
     expect(result.failed.map((f) => f.activityId)).toEqual(["a"]);
     expect(result.claimed).toBe(1);
   });
 
   it("reports an empty batch when nothing is claimed", async () => {
-    const result = await processActivityBatch(claimerOf([]), { process: async () => undefined }, OPTS);
+    const result = await processActivityBatch(
+      claimerOf([]),
+      { process: async () => undefined },
+      OPTS,
+    );
     expect(result).toEqual({ claimed: 0, succeeded: [], failed: [], skipped: [] });
   });
   it("releases the rest of the batch when the worker stops mid-batch", async () => {

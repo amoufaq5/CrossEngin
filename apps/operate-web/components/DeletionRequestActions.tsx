@@ -68,10 +68,15 @@ export function DeletionRequestActions({
   const refusal = (act: Act) =>
     failure?.act === act ? (
       <div className="mt-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs text-brand-700">
-        {failure.err instanceof ApiError && failure.err.code === "four_eyes_required" && act === "verify" && (
-          <p className="mb-1 font-semibold">{tr("deletionRequests.fourEyesVerify")}</p>
-        )}
-        <RefusalNotice error={failure.err} operation={`POST /v1/platform/deletion-requests/{id}/${act === "extend" ? "extend-deadline" : act}`} />
+        {failure.err instanceof ApiError &&
+          failure.err.code === "four_eyes_required" &&
+          act === "verify" && (
+            <p className="mb-1 font-semibold">{tr("deletionRequests.fourEyesVerify")}</p>
+          )}
+        <RefusalNotice
+          error={failure.err}
+          operation={`POST /v1/platform/deletion-requests/{id}/${act === "extend" ? "extend-deadline" : act}`}
+        />
       </div>
     ) : null;
 
@@ -79,12 +84,18 @@ export function DeletionRequestActions({
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       {actions.verify && (
         <div className="rounded-lg border border-line p-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("deletionRequests.verifyTitle")}</h4>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("deletionRequests.verifyTitle")}
+          </h4>
           <p className="mt-1 text-xs text-ink-muted">{tr("deletionRequests.verifyHelp")}</p>
           {submittedByViewer && (
-            <p className="mt-1 text-xs font-medium text-amber-700">{tr("deletionRequests.youSubmittedThis")}</p>
+            <p className="mt-1 text-xs font-medium text-amber-700">
+              {tr("deletionRequests.youSubmittedThis")}
+            </p>
           )}
-          <label className="label mt-2" htmlFor={`verify-method-${handle.requestId}`}>{tr("deletionRequests.verificationMethod")}</label>
+          <label className="label mt-2" htmlFor={`verify-method-${handle.requestId}`}>
+            {tr("deletionRequests.verificationMethod")}
+          </label>
           <select
             id={`verify-method-${handle.requestId}`}
             className="field"
@@ -92,7 +103,9 @@ export function DeletionRequestActions({
             onChange={(e) => setMethod(e.target.value as VerificationMethod)}
           >
             {VERIFICATION_METHODS.map((m) => (
-              <option key={m} value={m}>{codeLabel(m)}</option>
+              <option key={m} value={m}>
+                {codeLabel(m)}
+              </option>
             ))}
           </select>
           <button
@@ -107,9 +120,13 @@ export function DeletionRequestActions({
       )}
       {actions.reject && (
         <div className="rounded-lg border border-line p-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("deletionRequests.rejectTitle")}</h4>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("deletionRequests.rejectTitle")}
+          </h4>
           <p className="mt-1 text-xs text-ink-muted">{tr("deletionRequests.rejectHelp")}</p>
-          <label className="label mt-2" htmlFor={`reject-reason-${handle.requestId}`}>{tr("deletionRequests.reason")}</label>
+          <label className="label mt-2" htmlFor={`reject-reason-${handle.requestId}`}>
+            {tr("deletionRequests.reason")}
+          </label>
           <input
             id={`reject-reason-${handle.requestId}`}
             className="field"
@@ -129,9 +146,13 @@ export function DeletionRequestActions({
       )}
       {actions.extend && (
         <div className="rounded-lg border border-line p-3">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">{tr("deletionRequests.extendTitle")}</h4>
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-faint">
+            {tr("deletionRequests.extendTitle")}
+          </h4>
           <p className="mt-1 text-xs text-ink-muted">{tr("deletionRequests.extendHelp")}</p>
-          <label className="label mt-2" htmlFor={`extend-day-${handle.requestId}`}>{tr("deletionRequests.newDeadline")}</label>
+          <label className="label mt-2" htmlFor={`extend-day-${handle.requestId}`}>
+            {tr("deletionRequests.newDeadline")}
+          </label>
           <input
             id={`extend-day-${handle.requestId}`}
             type="date"
@@ -140,8 +161,14 @@ export function DeletionRequestActions({
             max={ceiling ?? undefined}
             onChange={(e) => setDay(e.target.value)}
           />
-          {ceiling !== null && <p className="mt-1 text-[11px] text-ink-faint">{tr("deletionRequests.latestAllowed", { day: ceiling })}</p>}
-          <label className="label mt-2" htmlFor={`extend-reason-${handle.requestId}`}>{tr("deletionRequests.extensionReason")}</label>
+          {ceiling !== null && (
+            <p className="mt-1 text-[11px] text-ink-faint">
+              {tr("deletionRequests.latestAllowed", { day: ceiling })}
+            </p>
+          )}
+          <label className="label mt-2" htmlFor={`extend-reason-${handle.requestId}`}>
+            {tr("deletionRequests.extensionReason")}
+          </label>
           <input
             id={`extend-reason-${handle.requestId}`}
             className="field"
@@ -151,10 +178,15 @@ export function DeletionRequestActions({
           />
           <button
             className={`${QUIET} mt-2`}
-            disabled={busy !== null || extensionReason.trim() === "" || extensionInstant(day) === null}
+            disabled={
+              busy !== null || extensionReason.trim() === "" || extensionInstant(day) === null
+            }
             onClick={() => {
               const at = extensionInstant(day);
-              if (at !== null) void run("extend", () => extendDeadline(handle.requestId, at, extensionReason.trim()));
+              if (at !== null)
+                void run("extend", () =>
+                  extendDeadline(handle.requestId, at, extensionReason.trim()),
+                );
             }}
           >
             {busy === "extend" ? tr("deletionRequests.extending") : tr("deletionRequests.extend")}

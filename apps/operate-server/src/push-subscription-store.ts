@@ -1,4 +1,9 @@
-import { readRows, textIdentity, type PgConnection, type UnreadableRowReporter } from "@crossengin/kernel-pg";
+import {
+  readRows,
+  textIdentity,
+  type PgConnection,
+  type UnreadableRowReporter,
+} from "@crossengin/kernel-pg";
 import { withTenantContext } from "@crossengin/operate-runtime-pg";
 
 /**
@@ -66,7 +71,11 @@ export interface PushSubscriptionSource {
 /** What the person's own routes read and write. */
 export interface OwnPushSubscriptionStore {
   countFor(tenantId: string, userId: string): Promise<number>;
-  subscribe(tenantId: string, userId: string, input: PushSubscriptionInput): Promise<PushSubscribeResult>;
+  subscribe(
+    tenantId: string,
+    userId: string,
+    input: PushSubscriptionInput,
+  ): Promise<PushSubscribeResult>;
   /** Removes the caller's own row for an endpoint; `true` when one was removed. */
   unsubscribe(tenantId: string, userId: string, endpoint: string): Promise<boolean>;
 }
@@ -120,7 +129,9 @@ function rowToSubscription(row: PushSubscriptionRow): PushSubscriptionRecord {
   };
 }
 
-export class PostgresPushSubscriptionStore implements OwnPushSubscriptionStore, PushSubscriptionSource {
+export class PostgresPushSubscriptionStore
+  implements OwnPushSubscriptionStore, PushSubscriptionSource
+{
   private readonly table: string;
   private readonly onUnreadable: UnreadableRowReporter;
   private readonly maxPerPerson: number;
@@ -130,7 +141,8 @@ export class PostgresPushSubscriptionStore implements OwnPushSubscriptionStore, 
     options: PushSubscriptionStoreOptions,
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `"${schema}"."notification_push_subscriptions"`;
     this.onUnreadable = options.onUnreadable;
     this.maxPerPerson = options.maxPerPerson ?? MAX_PUSH_SUBSCRIPTIONS_PER_PERSON;
@@ -142,7 +154,12 @@ export class PostgresPushSubscriptionStore implements OwnPushSubscriptionStore, 
         `SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1::uuid AND user_id = $2::uuid ORDER BY updated_at DESC, id DESC`,
         [tenantId, userId],
       );
-      return readRows(r.rows, rowToSubscription, (row) => textIdentity(row, "id"), this.onUnreadable);
+      return readRows(
+        r.rows,
+        rowToSubscription,
+        (row) => textIdentity(row, "id"),
+        this.onUnreadable,
+      );
     });
   }
 
@@ -164,7 +181,11 @@ export class PostgresPushSubscriptionStore implements OwnPushSubscriptionStore, 
    * direction that discloses nothing. The eviction runs in the same transaction, so the limit holds
    * against two tabs subscribing at once.
    */
-  async subscribe(tenantId: string, userId: string, input: PushSubscriptionInput): Promise<PushSubscribeResult> {
+  async subscribe(
+    tenantId: string,
+    userId: string,
+    input: PushSubscriptionInput,
+  ): Promise<PushSubscribeResult> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const upserted = await tx.query<{ readonly inserted: unknown }>(
         `INSERT INTO ${this.table} (tenant_id, user_id, endpoint, p256dh, auth_secret)` +

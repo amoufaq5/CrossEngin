@@ -1,7 +1,19 @@
 import { z } from "zod";
-import { PayrollRefusal, sumMinor, type PaymentFileInput, type PayrollPaymentFile } from "../contract.js";
+import {
+  PayrollRefusal,
+  sumMinor,
+  type PaymentFileInput,
+  type PayrollPaymentFile,
+} from "../contract.js";
 import { AeFactsSchema } from "./ae-facts.js";
-import { amountText, daysInclusive, epochDay, ibanChecksumValid, parseFacts, unsafeFieldChar } from "./gulf-common.js";
+import {
+  amountText,
+  daysInclusive,
+  epochDay,
+  ibanChecksumValid,
+  parseFacts,
+  unsafeFieldChar,
+} from "./gulf-common.js";
 
 /**
  * The UAE Wage Protection System Salary Information File (SIF), as the CBUAE layout is published
@@ -49,7 +61,10 @@ export const AeSifBankFactsSchema = z
 
 export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
   if (input.currency !== "AED") {
-    throw new PayrollRefusal("currency_mismatch", `the UAE SIF is in AED only, not ${input.currency}`);
+    throw new PayrollRefusal(
+      "currency_mismatch",
+      `the UAE SIF is in AED only, not ${input.currency}`,
+    );
   }
   const employerParse = AeSifEmployerFactsSchema.safeParse(input.employerFacts);
   if (!employerParse.success) {
@@ -59,12 +74,21 @@ export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
     );
   }
   const employer = employerParse.data;
-  if (employer.employerReference !== undefined && unsafeFieldChar(employer.employerReference, ",")) {
-    throw new PayrollRefusal("payment_facts_invalid", "employerReference must not contain a comma or line break");
+  if (
+    employer.employerReference !== undefined &&
+    unsafeFieldChar(employer.employerReference, ",")
+  ) {
+    throw new PayrollRefusal(
+      "payment_facts_invalid",
+      "employerReference must not contain a comma or line break",
+    );
   }
   const created = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(input.createdAt);
   if (created === null) {
-    throw new PayrollRefusal("payment_facts_invalid", "createdAt must be an ISO date-time with seconds");
+    throw new PayrollRefusal(
+      "payment_facts_invalid",
+      "createdAt must be an ISO date-time with seconds",
+    );
   }
   const [, cy = "", cmo = "", cd = "", ch = "", cmi = "", cs = ""] = created;
   const { periodStart, periodEnd } = input.period;
@@ -80,7 +104,10 @@ export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
     throw new PayrollRefusal("payment_facts_invalid", "createdAt has an impossible time");
   }
   if (days < 1 || periodStart.slice(0, 7) !== periodEnd.slice(0, 7)) {
-    throw new PayrollRefusal("payment_facts_invalid", "the SIF pay period must fall inside one calendar month");
+    throw new PayrollRefusal(
+      "payment_facts_invalid",
+      "the SIF pay period must fall inside one calendar month",
+    );
   }
   if (input.entries.length === 0) {
     throw new PayrollRefusal("payment_facts_invalid", "a SIF needs at least one employee");
@@ -98,11 +125,15 @@ export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
     try {
       personCode = parseFacts(AeFactsSchema, entry.employee.jurisdictionFacts, "AE").molPersonCode;
     } catch (e) {
-      if (e instanceof PayrollRefusal) throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
+      if (e instanceof PayrollRefusal)
+        throw new PayrollRefusal("payment_facts_invalid", `${at}: ${e.message}`);
       throw e;
     }
     if (seen.has(personCode)) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: the same person code appears twice in one file`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: the same person code appears twice in one file`,
+      );
     }
     seen.add(personCode);
     const bankParse = AeSifBankFactsSchema.safeParse(entry.bankFacts);
@@ -113,17 +144,36 @@ export function aeSifFile(input: PaymentFileInput): PayrollPaymentFile {
       );
     }
     const bank = bankParse.data;
-    if (bank.accountWithAgent.startsWith("AE") && !(UAE_IBAN.test(bank.accountWithAgent) && ibanChecksumValid(bank.accountWithAgent))) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: a UAE IBAN is AE, two check digits and 21 digits, and must pass the check`);
+    if (
+      bank.accountWithAgent.startsWith("AE") &&
+      !(UAE_IBAN.test(bank.accountWithAgent) && ibanChecksumValid(bank.accountWithAgent))
+    ) {
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: a UAE IBAN is AE, two check digits and 21 digits, and must pass the check`,
+      );
     }
     if (!Number.isSafeInteger(entry.netMinor) || entry.netMinor < 0) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: netMinor must be a non-negative whole number of fils`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: netMinor must be a non-negative whole number of fils`,
+      );
     }
     if (bank.variableIncomeMinor > entry.netMinor) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: variableIncomeMinor exceeds the net pay`);
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: variableIncomeMinor exceeds the net pay`,
+      );
     }
-    if (!Number.isSafeInteger(entry.daysOnLeave) || entry.daysOnLeave < 0 || entry.daysOnLeave > days) {
-      throw new PayrollRefusal("payment_facts_invalid", `${at}: daysOnLeave must be a whole number from 0 to the days in the period`);
+    if (
+      !Number.isSafeInteger(entry.daysOnLeave) ||
+      entry.daysOnLeave < 0 ||
+      entry.daysOnLeave > days
+    ) {
+      throw new PayrollRefusal(
+        "payment_facts_invalid",
+        `${at}: daysOnLeave must be a whole number from 0 to the days in the period`,
+      );
     }
     totals.push(entry.netMinor);
     rows.push(

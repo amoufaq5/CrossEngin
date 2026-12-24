@@ -1,5 +1,10 @@
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
 import {
@@ -19,7 +24,11 @@ import {
   type PlatformSenderFacts,
 } from "./message-sender-model.js";
 import type { SesIdentityClient, TwilioAccountChecker } from "./message-sender-providers.js";
-import { SenderDomainClaimed, SenderNumberAssignedElsewhere, type PostgresMessageSenderStore } from "./message-sender-store.js";
+import {
+  SenderDomainClaimed,
+  SenderNumberAssignedElsewhere,
+  type PostgresMessageSenderStore,
+} from "./message-sender-store.js";
 
 /**
  * Settings → Email and SMS sender (ADR-0587): a company's own email domain and SMS sender.
@@ -124,7 +133,11 @@ export interface MessageSenderRoutesContext {
   readonly ses: Pick<SesIdentityClient, "create" | "get" | "remove"> | null;
   readonly twilio: Pick<TwilioAccountChecker, "checkNumber">;
   /** The platform's own Twilio account, for checking a number it assigns; `null` when SMS is not configured. */
-  readonly platformTwilio: { readonly accountSid: string; readonly authUser: string; readonly authSecret: string } | null;
+  readonly platformTwilio: {
+    readonly accountSid: string;
+    readonly authUser: string;
+    readonly authSecret: string;
+  } | null;
   readonly platform: PlatformSenderFacts;
   /** `MESSAGE_SENDER_SECRET`, or `null` — a subaccount then cannot be saved. */
   readonly secret: Uint8Array | null;
@@ -149,9 +162,15 @@ function refuse(code: MessageSenderRouteRefusal, detail: string): HandlerOutput 
   return json(MESSAGE_SENDER_ROUTE_REFUSALS[code], { error: code, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string; pattern: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string; pattern: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: s.pattern },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: s.pattern },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -172,12 +191,18 @@ function route(operationId: string, method: RouteDefinition["method"], segments:
 }
 
 function record(body: unknown): Record<string, unknown> | null {
-  return body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  return body !== null && typeof body === "object" && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : null;
 }
 
-export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildMessageSenderRoutes(
+  ctx: MessageSenderRoutesContext,
+): readonly ExtraGatewayRoute[] {
   if (ctx.roles.size === 0) {
-    throw new Error("message sender routes require at least one --admin-role: with none, every request is refused");
+    throw new Error(
+      "message sender routes require at least one --admin-role: with none, every request is refused",
+    );
   }
   const now = (): Date => (ctx.clock ?? ((): Date => new Date()))();
 
@@ -189,32 +214,45 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     return [primaryRole, ...(secondaryRoles ?? [])].some((r) => roles.has(r));
   };
   const gate = (principal: ResolvedPrincipal | null, write: boolean): Gate => {
-    if (principal === null) return { ok: false, out: json(401, { error: "authentication_required" }) };
-    if (principal.tenantId === null) return { ok: false, out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }) };
-    if (!holds(principal, ctx.roles)) return { ok: false, out: json(403, { error: "forbidden", detail: "insufficient role" }) };
+    if (principal === null)
+      return { ok: false, out: json(401, { error: "authentication_required" }) };
+    if (principal.tenantId === null)
+      return {
+        ok: false,
+        out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }),
+      };
+    if (!holds(principal, ctx.roles))
+      return { ok: false, out: json(403, { error: "forbidden", detail: "insufficient role" }) };
     const userId = principalUserId(principal);
     if (write && userId === null) {
       return {
         ok: false,
         out: json(403, {
           error: "principal_names_no_person",
-          detail: "a sender change is attributed to the person who made it, and this credential names nobody; sign in as a user",
+          detail:
+            "a sender change is attributed to the person who made it, and this credential names nobody; sign in as a user",
         }),
       };
     }
     return { ok: true, tenantId: principal.tenantId, userId: userId ?? "" };
   };
 
-  const recorded = async (event: Omit<MessageSenderAuditEvent, "at">): Promise<HandlerOutput | null> => {
+  const recorded = async (
+    event: Omit<MessageSenderAuditEvent, "at">,
+  ): Promise<HandlerOutput | null> => {
     try {
       await ctx.audit({ ...event, at: now().toISOString() });
       return null;
     } catch {
-      return json(503, { error: "audit_unavailable", detail: "a sender change is refused while it cannot be recorded" });
+      return json(503, {
+        error: "audit_unavailable",
+        detail: "a sender change is refused while it cannot be recorded",
+      });
     }
   };
 
-  const current = async (tenantId: string): Promise<MessageSenderConfig> => (await ctx.store.get(tenantId)) ?? platformDefaultConfig(tenantId);
+  const current = async (tenantId: string): Promise<MessageSenderConfig> =>
+    (await ctx.store.get(tenantId)) ?? platformDefaultConfig(tenantId);
   const view = (c: MessageSenderConfig): HandlerOutput => json(200, senderView(c, ctx.platform));
   const changed = (tenantId: string): void => ctx.onChanged?.(tenantId);
 
@@ -228,30 +266,58 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const body = record(input.parsedBody);
-    if (body === null) return refuse("message_sender_body_invalid", "the body is a JSON object {domain, fromAddress, fromName?, replyTo?}");
+    if (body === null)
+      return refuse(
+        "message_sender_body_invalid",
+        "the body is a JSON object {domain, fromAddress, fromName?, replyTo?}",
+      );
     const ses = ctx.ses;
     if (ses === null || !ctx.platform.emailConfigured) {
-      return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES, and a company's own domain is verified in the platform's SES account (ADR-0587, ADR-0605)");
+      return refuse(
+        "platform_email_not_configured",
+        "this deployment does not send email through Amazon SES, and a company's own domain is verified in the platform's SES account (ADR-0587, ADR-0605)",
+      );
     }
     const domain = normaliseDomain(body["domain"]);
-    if (domain === null) return refuse("sender_domain_invalid", "domain is a DNS name such as mail.example.com");
+    if (domain === null)
+      return refuse("sender_domain_invalid", "domain is a DNS name such as mail.example.com");
     const fromAddress = normaliseAddress(body["fromAddress"]);
     if (fromAddress === null || addressDomain(fromAddress) !== domain) {
-      return refuse("sender_address_invalid", `fromAddress is a plain address at ${domain}, such as notices@${domain}`);
+      return refuse(
+        "sender_address_invalid",
+        `fromAddress is a plain address at ${domain}, such as notices@${domain}`,
+      );
     }
     const fromName = body["fromName"] === undefined ? null : normaliseDisplayName(body["fromName"]);
-    if (fromName === undefined) return refuse("message_sender_body_invalid", "fromName is at most 120 characters with no line breaks, quotes or angle brackets");
+    if (fromName === undefined)
+      return refuse(
+        "message_sender_body_invalid",
+        "fromName is at most 120 characters with no line breaks, quotes or angle brackets",
+      );
     const replyRaw = body["replyTo"];
-    const replyTo = replyRaw === undefined || replyRaw === null || replyRaw === "" ? null : normaliseAddress(replyRaw);
+    const replyTo =
+      replyRaw === undefined || replyRaw === null || replyRaw === ""
+        ? null
+        : normaliseAddress(replyRaw);
     if (replyTo === null && replyRaw !== undefined && replyRaw !== null && replyRaw !== "") {
       return refuse("sender_address_invalid", "replyTo is a plain email address");
     }
-    if (ctx.platform.platformEmailDomain !== null && (domain === ctx.platform.platformEmailDomain || ctx.platform.platformEmailDomain.endsWith(`.${domain}`))) {
-      return refuse("sender_domain_reserved", "this is the platform's own sending domain, which no company may claim");
+    if (
+      ctx.platform.platformEmailDomain !== null &&
+      (domain === ctx.platform.platformEmailDomain ||
+        ctx.platform.platformEmailDomain.endsWith(`.${domain}`))
+    ) {
+      return refuse(
+        "sender_domain_reserved",
+        "this is the platform's own sending domain, which no company may claim",
+      );
     }
     const before = await current(g.tenantId);
     if (before.emailDomain !== null && before.emailDomain !== domain) {
-      return refuse("sender_domain_change_requires_release", `this company has claimed ${before.emailDomain}; release it before claiming another domain`);
+      return refuse(
+        "sender_domain_change_requires_release",
+        `this company has claimed ${before.emailDomain}; release it before claiming another domain`,
+      );
     }
     if (before.emailDomain === domain) {
       // The same domain again: only the address, name and reply-to move; the identity stays as it is.
@@ -286,7 +352,13 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     try {
       const after = await ctx.store.claimDomain(
         g.tenantId,
-        { emailDomain: domain, emailFromAddress: fromAddress, emailFromName: fromName, emailReplyTo: replyTo, updatedBy: g.userId },
+        {
+          emailDomain: domain,
+          emailFromAddress: fromAddress,
+          emailFromName: fromName,
+          emailReplyTo: replyTo,
+          updatedBy: g.userId,
+        },
         async () => {
           const created = await ses.create(domain);
           if (created.ok) return { status: created.status, tokens: created.tokens };
@@ -298,7 +370,12 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
               ),
             );
           }
-          throw new ProvisionRefused(refuse("email_provider_unavailable", "the email provider did not create the domain identity; try again"));
+          throw new ProvisionRefused(
+            refuse(
+              "email_provider_unavailable",
+              "the email provider did not create the domain identity; try again",
+            ),
+          );
         },
       );
       changed(g.tenantId);
@@ -306,7 +383,10 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     } catch (err) {
       if (err instanceof ProvisionRefused) return err.out;
       if (err instanceof SenderDomainClaimed) {
-        return refuse("sender_domain_claimed", "another company has claimed this domain; ask the platform operator if it is yours");
+        return refuse(
+          "sender_domain_claimed",
+          "another company has claimed this domain; ask the platform operator if it is yours",
+        );
       }
       throw err;
     }
@@ -316,13 +396,21 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const before = await current(g.tenantId);
-    if (before.emailDomain === null) return refuse("sender_domain_unknown", "this company has claimed no domain");
-    if (ctx.ses === null) return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES");
+    if (before.emailDomain === null)
+      return refuse("sender_domain_unknown", "this company has claimed no domain");
+    if (ctx.ses === null)
+      return refuse(
+        "platform_email_not_configured",
+        "this deployment does not send email through Amazon SES",
+      );
     const observed = await ctx.ses.get(before.emailDomain);
     if (!observed.ok) {
-      return refuse("email_provider_unavailable", observed.kind === "not_found"
-        ? "the email provider holds no identity for this domain; release it and claim it again"
-        : "the email provider did not answer; try again");
+      return refuse(
+        "email_provider_unavailable",
+        observed.kind === "not_found"
+          ? "the email provider holds no identity for this domain; release it and claim it again"
+          : "the email provider did not answer; try again",
+      );
     }
     const denied = await recorded({
       operation: MESSAGE_SENDER_AUDIT_OPERATIONS.domainChecked,
@@ -344,9 +432,14 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const before = await current(g.tenantId);
-    if (before.emailDomain === null) return refuse("sender_domain_unknown", "this company has claimed no domain");
+    if (before.emailDomain === null)
+      return refuse("sender_domain_unknown", "this company has claimed no domain");
     const ses = ctx.ses;
-    if (ses === null) return refuse("platform_email_not_configured", "this deployment does not send email through Amazon SES");
+    if (ses === null)
+      return refuse(
+        "platform_email_not_configured",
+        "this deployment does not send email through Amazon SES",
+      );
     const denied = await recorded({
       operation: MESSAGE_SENDER_AUDIT_OPERATIONS.domainReleased,
       tenantId: g.tenantId,
@@ -363,7 +456,10 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
       return view(after ?? (await current(g.tenantId)));
     } catch (err) {
       if (err instanceof ReleaseRefused) {
-        return refuse("email_provider_unavailable", "the email provider did not delete the domain identity, so the domain stays claimed; try again");
+        return refuse(
+          "email_provider_unavailable",
+          "the email provider did not delete the domain identity, so the domain stays claimed; try again",
+        );
       }
       throw err;
     }
@@ -373,12 +469,17 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const mode = record(input.parsedBody)?.["mode"];
-    if (!isEmailSenderMode(mode)) return refuse("sender_mode_invalid", "mode is platform or own_domain");
+    if (!isEmailSenderMode(mode))
+      return refuse("sender_mode_invalid", "mode is platform or own_domain");
     const before = await current(g.tenantId);
     if (mode === "own_domain") {
-      if (before.emailDomain === null) return refuse("sender_domain_unknown", "claim a domain before sending from it");
+      if (before.emailDomain === null)
+        return refuse("sender_domain_unknown", "claim a domain before sending from it");
       if (before.emailIdentityStatus !== "verified") {
-        return refuse("sender_domain_unverified", "the domain is not verified yet; add the DNS records, then check again");
+        return refuse(
+          "sender_domain_unverified",
+          "the domain is not verified yet; add the DNS records, then check again",
+        );
       }
     }
     const denied = await recorded({
@@ -388,8 +489,15 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
       detail: { from: before.emailMode, to: mode, domain: before.emailDomain },
     });
     if (denied !== null) return denied;
-    const after = await ctx.store.setEmailMode(g.tenantId, { emailMode: mode, updatedBy: g.userId });
-    if (after === null) return refuse("sender_domain_unverified", "the domain stopped being verified before the change landed; check it again");
+    const after = await ctx.store.setEmailMode(g.tenantId, {
+      emailMode: mode,
+      updatedBy: g.userId,
+    });
+    if (after === null)
+      return refuse(
+        "sender_domain_unverified",
+        "the domain stopped being verified before the change landed; check it again",
+      );
     changed(g.tenantId);
     return view(after);
   };
@@ -397,24 +505,53 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
   const setSubaccount: Handler = async (input) => {
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
-    if (!ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
+    if (!ctx.platform.smsConfigured)
+      return refuse(
+        "platform_sms_not_configured",
+        "this deployment does not send SMS through Twilio",
+      );
     if (ctx.secret === null) {
-      return refuse("message_sender_secret_unset", "a Twilio token is sealed under MESSAGE_SENDER_SECRET, which this deployment has not set");
+      return refuse(
+        "message_sender_secret_unset",
+        "a Twilio token is sealed under MESSAGE_SENDER_SECRET, which this deployment has not set",
+      );
     }
     const body = record(input.parsedBody);
-    if (body === null) return refuse("message_sender_body_invalid", "the body is a JSON object {accountSid, authToken, fromNumber}");
+    if (body === null)
+      return refuse(
+        "message_sender_body_invalid",
+        "the body is a JSON object {accountSid, authToken, fromNumber}",
+      );
     const accountSid = typeof body["accountSid"] === "string" ? body["accountSid"].trim() : "";
-    if (!TWILIO_ACCOUNT_SID_PATTERN.test(accountSid)) return refuse("sender_account_sid_invalid", "accountSid is AC followed by 32 lowercase hexadecimal characters");
+    if (!TWILIO_ACCOUNT_SID_PATTERN.test(accountSid))
+      return refuse(
+        "sender_account_sid_invalid",
+        "accountSid is AC followed by 32 lowercase hexadecimal characters",
+      );
     const authToken = typeof body["authToken"] === "string" ? body["authToken"].trim() : "";
     if (!TWILIO_AUTH_TOKEN_PATTERN.test(authToken)) {
-      return refuse("sender_auth_token_invalid", "authToken is the account's 32-character auth token (an API key secret is not accepted here)");
+      return refuse(
+        "sender_auth_token_invalid",
+        "authToken is the account's 32-character auth token (an API key secret is not accepted here)",
+      );
     }
     const fromNumber = typeof body["fromNumber"] === "string" ? body["fromNumber"].trim() : "";
-    if (!E164_PATTERN.test(fromNumber)) return refuse("sender_phone_invalid", "fromNumber is in E.164 form, such as +971501234567");
-    const check = await ctx.twilio.checkNumber({ accountSid, authUser: accountSid, authSecret: authToken, phoneNumber: fromNumber });
+    if (!E164_PATTERN.test(fromNumber))
+      return refuse("sender_phone_invalid", "fromNumber is in E.164 form, such as +971501234567");
+    const check = await ctx.twilio.checkNumber({
+      accountSid,
+      authUser: accountSid,
+      authSecret: authToken,
+      phoneNumber: fromNumber,
+    });
     if (!check.ok) {
-      if (check.kind === "credentials_refused") return refuse("sender_subaccount_refused", "Twilio did not accept this account SID and token, or the account is not active");
-      if (check.kind === "number_not_owned") return refuse("sender_number_not_owned", "this Twilio account does not own that number");
+      if (check.kind === "credentials_refused")
+        return refuse(
+          "sender_subaccount_refused",
+          "Twilio did not accept this account SID and token, or the account is not active",
+        );
+      if (check.kind === "number_not_owned")
+        return refuse("sender_number_not_owned", "this Twilio account does not own that number");
       return refuse("sms_provider_unavailable", "Twilio did not answer; try again");
     }
     const denied = await recorded({
@@ -438,7 +575,8 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const before = await current(g.tenantId);
-    if (before.smsSubaccountSid === null) return refuse("sender_subaccount_unknown", "this company has no Twilio account configured");
+    if (before.smsSubaccountSid === null)
+      return refuse("sender_subaccount_unknown", "this company has no Twilio account configured");
     const denied = await recorded({
       operation: MESSAGE_SENDER_AUDIT_OPERATIONS.subaccountRemoved,
       tenantId: g.tenantId,
@@ -455,11 +593,19 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     const g = gate(input.principal, true);
     if (!g.ok) return g.out;
     const mode = record(input.parsedBody)?.["mode"];
-    if (!isSmsSenderMode(mode)) return refuse("sender_mode_invalid", "mode is platform, assigned_number or subaccount");
-    if (mode !== "platform" && !ctx.platform.smsConfigured) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
+    if (!isSmsSenderMode(mode))
+      return refuse("sender_mode_invalid", "mode is platform, assigned_number or subaccount");
+    if (mode !== "platform" && !ctx.platform.smsConfigured)
+      return refuse(
+        "platform_sms_not_configured",
+        "this deployment does not send SMS through Twilio",
+      );
     const before = await current(g.tenantId);
     if (mode === "assigned_number" && before.smsAssignedNumber === null) {
-      return refuse("sender_number_unassigned", "the platform operator has assigned this company no number");
+      return refuse(
+        "sender_number_unassigned",
+        "the platform operator has assigned this company no number",
+      );
     }
     if (mode === "subaccount" && before.smsSubaccountSid === null) {
       return refuse("sender_subaccount_unknown", "configure the company's Twilio account first");
@@ -472,7 +618,11 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     });
     if (denied !== null) return denied;
     const after = await ctx.store.setSmsMode(g.tenantId, { smsMode: mode, updatedBy: g.userId });
-    if (after === null) return refuse("sender_subaccount_unknown", "what this mode names was removed before the change landed");
+    if (after === null)
+      return refuse(
+        "sender_subaccount_unknown",
+        "what this mode names was removed before the change landed",
+      );
     changed(g.tenantId);
     return view(after);
   };
@@ -481,25 +631,44 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
   const assignNumber: Handler = async (input) => {
     const principal = input.principal;
     if (principal === null) return json(401, { error: "authentication_required" });
-    if (!holds(principal, ctx.platformRoles)) return json(403, { error: "forbidden", detail: "insufficient role" });
+    if (!holds(principal, ctx.platformRoles))
+      return json(403, { error: "forbidden", detail: "insufficient role" });
     const userId = principalUserId(principal);
     // The bootstrap api-key names nobody and is how an operator works before anyone signs in, so the
     // operator's act is attributed to the credential's principal id when no person is named.
     const actor = userId ?? principal.principalId;
     const tenantId = (input.params["id"] ?? "").toLowerCase();
     const body = record(input.parsedBody);
-    if (body === null || !("number" in body)) return refuse("message_sender_body_invalid", "the body is a JSON object {number} (null to take the number back)");
+    if (body === null || !("number" in body))
+      return refuse(
+        "message_sender_body_invalid",
+        "the body is a JSON object {number} (null to take the number back)",
+      );
     const raw = body["number"];
     const number = raw === null ? null : typeof raw === "string" ? raw.trim() : undefined;
     if (number === undefined || (number !== null && !E164_PATTERN.test(number))) {
-      return refuse("sender_phone_invalid", "number is in E.164 form, such as +971501234567, or null");
+      return refuse(
+        "sender_phone_invalid",
+        "number is in E.164 form, such as +971501234567, or null",
+      );
     }
     if (number !== null) {
-      if (ctx.platformTwilio === null) return refuse("platform_sms_not_configured", "this deployment does not send SMS through Twilio");
+      if (ctx.platformTwilio === null)
+        return refuse(
+          "platform_sms_not_configured",
+          "this deployment does not send SMS through Twilio",
+        );
       const check = await ctx.twilio.checkNumber({ ...ctx.platformTwilio, phoneNumber: number });
       if (!check.ok) {
-        if (check.kind === "number_not_owned") return refuse("sender_number_not_owned", "the platform's Twilio account does not own that number");
-        return refuse("sms_provider_unavailable", "Twilio did not answer for the platform's account; try again");
+        if (check.kind === "number_not_owned")
+          return refuse(
+            "sender_number_not_owned",
+            "the platform's Twilio account does not own that number",
+          );
+        return refuse(
+          "sms_provider_unavailable",
+          "Twilio did not answer for the platform's account; try again",
+        );
       }
     }
     const denied = await recorded({
@@ -510,14 +679,24 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
     });
     if (denied !== null) return denied;
     try {
-      const after = await ctx.store.assignNumber(tenantId, { smsAssignedNumber: number, updatedBy: actor });
+      const after = await ctx.store.assignNumber(tenantId, {
+        smsAssignedNumber: number,
+        updatedBy: actor,
+      });
       changed(tenantId);
       return view(after);
     } catch (err) {
       if (err instanceof SenderNumberAssignedElsewhere) {
-        return refuse("sender_number_assigned_elsewhere", "this number is already assigned to another company");
+        return refuse(
+          "sender_number_assigned_elsewhere",
+          "this number is already assigned to another company",
+        );
       }
-      if (typeof err === "object" && err !== null && (err as { readonly code?: unknown }).code === "23503") {
+      if (
+        typeof err === "object" &&
+        err !== null &&
+        (err as { readonly code?: unknown }).code === "23503"
+      ) {
         return refuse("sender_tenant_unknown", "no company has this id");
       }
       throw err;
@@ -529,14 +708,30 @@ export function buildMessageSenderRoutes(ctx: MessageSenderRoutesContext): reado
   return [
     { route: route(op.read, "GET", [...base]), handler: read },
     { route: route(op.claimDomain, "PUT", [...base, "email-domain"]), handler: claimDomain },
-    { route: route(op.checkDomain, "POST", [...base, "email-domain", "check"]), handler: checkDomain },
-    { route: route(op.releaseDomain, "POST", [...base, "email-domain", "release"]), handler: releaseDomain },
+    {
+      route: route(op.checkDomain, "POST", [...base, "email-domain", "check"]),
+      handler: checkDomain,
+    },
+    {
+      route: route(op.releaseDomain, "POST", [...base, "email-domain", "release"]),
+      handler: releaseDomain,
+    },
     { route: route(op.emailMode, "PUT", [...base, "email-mode"]), handler: emailMode },
     { route: route(op.setSubaccount, "PUT", [...base, "sms-subaccount"]), handler: setSubaccount },
-    { route: route(op.removeSubaccount, "POST", [...base, "sms-subaccount", "remove"]), handler: removeSubaccount },
+    {
+      route: route(op.removeSubaccount, "POST", [...base, "sms-subaccount", "remove"]),
+      handler: removeSubaccount,
+    },
     { route: route(op.smsMode, "PUT", [...base, "sms-mode"]), handler: smsMode },
     {
-      route: route(op.assignNumber, "PUT", ["v1", "platform", "tenants", { param: "id", pattern: UUID_PATTERN }, "message-sender", "sms-number"]),
+      route: route(op.assignNumber, "PUT", [
+        "v1",
+        "platform",
+        "tenants",
+        { param: "id", pattern: UUID_PATTERN },
+        "message-sender",
+        "sms-number",
+      ]),
       handler: assignNumber,
     },
   ];

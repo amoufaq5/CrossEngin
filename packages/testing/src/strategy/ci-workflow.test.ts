@@ -80,16 +80,19 @@ function addedKinds(text: string): readonly CiWorkflowFindingKind[] {
 
 /** A mutation that must land, so a fixture built on a string the file no longer holds fails loudly. */
 function mutate(from: string, to: string): string {
-  expect(WORKFLOW_TEXT.includes(from), `the workflow no longer contains ${JSON.stringify(from)}`).toBe(
-    true,
-  );
+  expect(
+    WORKFLOW_TEXT.includes(from),
+    `the workflow no longer contains ${JSON.stringify(from)}`,
+  ).toBe(true);
   return WORKFLOW_TEXT.replace(from, to);
 }
 
 describe("the vocabulary", () => {
   it("gives every finding kind a meaning", () => {
     // Total map, so a sixteenth kind is a compile error until it says what it claims.
-    expect(Object.keys(CI_WORKFLOW_FINDING_MEANINGS).sort()).toEqual([...CI_WORKFLOW_FINDING_KINDS].sort());
+    expect(Object.keys(CI_WORKFLOW_FINDING_MEANINGS).sort()).toEqual(
+      [...CI_WORKFLOW_FINDING_KINDS].sort(),
+    );
   });
 
   it("gives every finding kind a meaning that is not its own name", () => {
@@ -111,7 +114,13 @@ describe("the vocabulary", () => {
   });
 
   it("names the allow-lists it compares against", () => {
-    expect(CI_WORKFLOW_TOP_LEVEL_KEYS).toEqual(["name", "on", "permissions", "concurrency", "jobs"]);
+    expect(CI_WORKFLOW_TOP_LEVEL_KEYS).toEqual([
+      "name",
+      "on",
+      "permissions",
+      "concurrency",
+      "jobs",
+    ]);
     expect(CI_JOB_YAML_KEYS).toEqual(["runs-on", "timeout-minutes", "steps"]);
     expect(Object.isFrozen(CI_WORKFLOW_TOP_LEVEL_KEYS)).toBe(true);
     expect(Object.isFrozen(CI_JOB_YAML_KEYS)).toBe(true);
@@ -134,8 +143,12 @@ describe("the shipped workflow", () => {
     expect(job).toBeDefined();
     expect(job?.runsOn).toBe("ubuntu-latest");
     expect((job?.steps ?? []).length).toBeGreaterThanOrEqual(8);
-    expect((job?.steps ?? []).filter((s) => s.rendered.startsWith("run ")).length).toBeGreaterThanOrEqual(4);
-    expect((job?.steps ?? []).filter((s) => s.rendered.startsWith("uses ")).length).toBeGreaterThanOrEqual(3);
+    expect(
+      (job?.steps ?? []).filter((s) => s.rendered.startsWith("run ")).length,
+    ).toBeGreaterThanOrEqual(4);
+    expect(
+      (job?.steps ?? []).filter((s) => s.rendered.startsWith("uses ")).length,
+    ).toBeGreaterThanOrEqual(3);
     expect(parsed.triggers).toContain("pull_request");
     expect(parsed.pushBranches).toEqual([CI_MAIN_BRANCH]);
   });
@@ -253,7 +266,12 @@ describe("the declared pipeline", () => {
     // Plus `integration` for `deploy-smoke`, which drives a real Postgres and real containers, and
     // nothing for `lint`, which runs no test.
     // And `integration` for `migration-upgrade`, which applies two catalogs to a real Postgres.
-    expect(CI_PIPELINE.jobs.map((j) => j.runs)).toEqual([["unit"], [], ["integration"], ["integration"]]);
+    expect(CI_PIPELINE.jobs.map((j) => j.runs)).toEqual([
+      ["unit"],
+      [],
+      ["integration"],
+      ["integration"],
+    ]);
   });
 
   it("claims no services, which is why the workflow needs no Postgres", () => {
@@ -304,9 +322,9 @@ describe("the reader refuses rather than guessing", () => {
   });
 
   it("refuses a job with no steps", () => {
-    expect(() => parseCiWorkflow("name: ci\njobs:\n  verify:\n    runs-on: ubuntu-latest\n")).toThrow(
-      /has no steps/,
-    );
+    expect(() =>
+      parseCiWorkflow("name: ci\njobs:\n  verify:\n    runs-on: ubuntu-latest\n"),
+    ).toThrow(/has no steps/);
   });
 
   it("refuses a step with neither uses: nor run:", () => {
@@ -318,16 +336,18 @@ describe("the reader refuses rather than guessing", () => {
   it("refuses a run: block scalar", () => {
     // A multi-line command cannot be compared against a declaration as one string, and comparing
     // its first line would understate — the one direction a fence must never fail in.
-    expect(() => parseCiWorkflow(mutate("        run: pnpm -r test\n", "        run: |\n"))).toThrow(
-      /block scalar/,
-    );
+    expect(() =>
+      parseCiWorkflow(mutate("        run: pnpm -r test\n", "        run: |\n")),
+    ).toThrow(/block scalar/);
   });
 
   it("refuses a step carrying both uses: and run:", () => {
     expect(() =>
       parseCiWorkflow(
-        mutate("      - name: Install\n        run: pnpm install --frozen-lockfile\n",
-          "      - name: Install\n        uses: actions/checkout@v4\n        run: pnpm install --frozen-lockfile\n"),
+        mutate(
+          "      - name: Install\n        run: pnpm install --frozen-lockfile\n",
+          "      - name: Install\n        uses: actions/checkout@v4\n        run: pnpm install --frozen-lockfile\n",
+        ),
       ),
     ).toThrow(/both uses: and run:/);
   });
@@ -337,8 +357,10 @@ describe("the reader refuses rather than guessing", () => {
     // one silently would break the claim that every executing line is declared.
     expect(() =>
       parseCiWorkflow(
-        mutate("      - name: Test\n        run: pnpm -r test\n",
-          "      - name: Test\n        if: false\n        run: pnpm -r test\n"),
+        mutate(
+          "      - name: Test\n        run: pnpm -r test\n",
+          "      - name: Test\n        if: false\n        run: pnpm -r test\n",
+        ),
       ),
     ).toThrow(/step key other than/);
   });
@@ -351,9 +373,9 @@ describe("the reader refuses rather than guessing", () => {
 
   it("names the line it refused", () => {
     // A refusal that does not say where is a refusal somebody disables.
-    expect(() => parseCiWorkflow("name: ci\njobs:\n  verify:\n    steps:\n      - name: x\n")).toThrow(
-      /line 5/,
-    );
+    expect(() =>
+      parseCiWorkflow("name: ci\njobs:\n  verify:\n    steps:\n      - name: x\n"),
+    ).toThrow(/line 5/);
   });
 
   it("skips the body of an undeclared top-level key rather than refusing it", () => {
@@ -375,14 +397,14 @@ describe("the reader refuses rather than guessing", () => {
     // case is a *childless* `schedule:` — which GitHub itself rejects, so it is ADR-0375's
     // judgement with no case left. Naming the refusal is what gives the member a real case and
     // points at the missing `CiJob` field rather than at this reader.
-    expect(() =>
-      parseCiWorkflow("on:\n  schedule:\n    - cron: '0 0 * * *'\njobs:\n"),
-    ).toThrow(/cron has no field on CiJob/);
+    expect(() => parseCiWorkflow("on:\n  schedule:\n    - cron: '0 0 * * *'\njobs:\n")).toThrow(
+      /cron has no field on CiJob/,
+    );
     // The childless form still parses, so the other arm of that map stays reachable — it is what
     // `reports a trigger no job asked for` below exercises.
-    expect(parseCiWorkflow(mutate("  pull_request:\n", "  pull_request:\n  schedule:\n")).triggers).toContain(
-      "schedule",
-    );
+    expect(
+      parseCiWorkflow(mutate("  pull_request:\n", "  pull_request:\n  schedule:\n")).triggers,
+    ).toContain("schedule");
   });
 
   it("refuses a line inside jobs: that comes before any job id", () => {
@@ -395,20 +417,25 @@ describe("the reader refuses rather than guessing", () => {
     // `name:` has a value, so anything indented beneath it is a shape this reader does not have —
     // and unlike an *undeclared* key, `name` is one the audit compares, so skipping its body would
     // be a line consumed by nothing and reported by nobody.
-    expect(() => parseCiWorkflow("name: ci\n  nested: x\njobs:\n  v:\n    steps:\n      - run: x\n")).toThrow(
-      /unreadable at the top level \(region name\)/,
-    );
+    expect(() =>
+      parseCiWorkflow("name: ci\n  nested: x\njobs:\n  v:\n    steps:\n      - run: x\n"),
+    ).toThrow(/unreadable at the top level \(region name\)/);
   });
 
   it("reads a quoted scalar as its bare spelling", () => {
-    expect(addedKinds(mutate("    runs-on: ubuntu-latest\n", '    runs-on: "ubuntu-latest"\n'))).toEqual([]);
+    expect(
+      addedKinds(mutate("    runs-on: ubuntu-latest\n", '    runs-on: "ubuntu-latest"\n')),
+    ).toEqual([]);
   });
 });
 
 describe("the audit compares in both directions", () => {
   it("reports a step the workflow runs and the declaration does not", () => {
     const added = addedKinds(
-      mutate("      - name: Test\n", "      - name: Sneak\n        run: curl evil.example\n      - name: Test\n"),
+      mutate(
+        "      - name: Test\n",
+        "      - name: Sneak\n        run: curl evil.example\n      - name: Test\n",
+      ),
     );
     expect(added).toEqual(["step_undeclared"]);
   });
@@ -434,7 +461,9 @@ describe("the audit compares in both directions", () => {
   it("reports a changed action input, naming the input and both values", () => {
     // `String.replace` with a string pattern changes the first occurrence only, which is `verify`'s
     // — the line is in `lint` too, and the finding is expected once, for the job that changed.
-    const added = addedFindings(mutate("          node-version: 22\n", "          node-version: 18\n"));
+    const added = addedFindings(
+      mutate("          node-version: 22\n", "          node-version: 18\n"),
+    );
     expect(added.map((f) => f.kind)).toEqual(["action_input_differs"]);
     // The subject and the detail are what make the finding actionable rather than merely true: a
     // reader has to be told which input of which action, and what each side holds.
@@ -452,9 +481,7 @@ describe("the audit compares in both directions", () => {
   it("reports a services: block through the job-key allow-list", () => {
     // Not by name: `requiresServices: []` is the claim and any unlisted job key breaks it, so a
     // `strategy:` matrix lands here too without a second finding kind.
-    const added = addedKinds(
-      mutate("    steps:\n", "    services:\n      pg:\n    steps:\n"),
-    );
+    const added = addedKinds(mutate("    steps:\n", "    services:\n      pg:\n    steps:\n"));
     expect(added).toContain("job_key_undeclared");
   });
 
@@ -653,13 +680,18 @@ describe("the dependency audit's exceptions", () => {
 
   it("fires on an ignore nobody justified and on a justification nothing applies", () => {
     const inputs = readAuditExceptionInputs();
-    const extra = { ...inputs, ignoredAdvisories: [...(inputs.ignoredAdvisories ?? []), "GHSA-xxxx-yyyy-zzzz"] };
+    const extra = {
+      ...inputs,
+      ignoredAdvisories: [...(inputs.ignoredAdvisories ?? []), "GHSA-xxxx-yyyy-zzzz"],
+    };
     expect(auditExceptionDisagreements(CI_AUDIT_EXCEPTIONS, extra)).toEqual([
       "package.json ignores GHSA-xxxx-yyyy-zzzz, which no CI_AUDIT_EXCEPTIONS entry justifies",
     ]);
     const missing = { ...inputs, ignoredAdvisories: (inputs.ignoredAdvisories ?? []).slice(1) };
     expect(auditExceptionDisagreements(CI_AUDIT_EXCEPTIONS, missing)).toHaveLength(1);
-    expect(auditExceptionDisagreements(CI_AUDIT_EXCEPTIONS, { ...inputs, ignoredAdvisories: null })).toEqual([
+    expect(
+      auditExceptionDisagreements(CI_AUDIT_EXCEPTIONS, { ...inputs, ignoredAdvisories: null }),
+    ).toEqual([
       "package.json has no pnpm.auditConfig.ignoreGhsas, so no declared exception is applied",
     ]);
   });
@@ -678,9 +710,9 @@ describe("the dependency audit's exceptions", () => {
     expect(findings.length).toBe(
       CI_AUDIT_EXCEPTIONS.filter((e) => e.via === "@crossengin/testing").length,
     );
-    expect(findings.every((f) => f.includes("@crossengin/operate-server lists in its dependencies"))).toBe(
-      true,
-    );
+    expect(
+      findings.every((f) => f.includes("@crossengin/operate-server lists in its dependencies")),
+    ).toBe(true);
   });
 
   it("refuses a dev_tooling_not_shipped entry naming no member", () => {
@@ -702,32 +734,43 @@ describe("the token's scopes, the concurrency group and the job timeouts are dec
     expect(parsed.concurrency?.get("group")).toBe("ci-${{ github.ref }}");
     expect(parsed.concurrency?.get("cancel-in-progress")).toBe("true");
     expect(parsed.jobs.length).toBe(CI_PIPELINE.jobs.length);
-    for (const job of parsed.jobs) expect(job.timeoutMinutes, job.id).toBe(String(CI_JOB_TIMEOUT_MINUTES));
+    for (const job of parsed.jobs)
+      expect(job.timeoutMinutes, job.id).toBe(String(CI_JOB_TIMEOUT_MINUTES));
     expect(CI_PIPELINE.permissions).toEqual({ contents: "read" });
   });
 
   it("reports a workflow that drops the permissions block", () => {
-    expect(addedKinds(mutate("permissions:\n  contents: read\n\n", ""))).toEqual(["permissions_differ"]);
-  });
-
-  it("reports a widened or an added scope", () => {
-    expect(addedKinds(mutate("  contents: read\n", "  contents: write\n"))).toEqual(["permissions_differ"]);
-    expect(addedKinds(mutate("  contents: read\n", "  contents: read\n  packages: write\n"))).toEqual([
+    expect(addedKinds(mutate("permissions:\n  contents: read\n\n", ""))).toEqual([
       "permissions_differ",
     ]);
   });
 
+  it("reports a widened or an added scope", () => {
+    expect(addedKinds(mutate("  contents: read\n", "  contents: write\n"))).toEqual([
+      "permissions_differ",
+    ]);
+    expect(
+      addedKinds(mutate("  contents: read\n", "  contents: read\n  packages: write\n")),
+    ).toEqual(["permissions_differ"]);
+  });
+
   it("reports a declared block the workflow has dropped and one the declaration has dropped", () => {
     const parsed = readCiWorkflow();
-    expect(kinds(auditCiWorkflow({ ...CI_PIPELINE, permissions: null }, parsed))).toEqual(["permissions_differ"]);
-    expect(kinds(auditCiWorkflow({ ...CI_PIPELINE, concurrency: null }, parsed))).toEqual(["concurrency_differ"]);
+    expect(kinds(auditCiWorkflow({ ...CI_PIPELINE, permissions: null }, parsed))).toEqual([
+      "permissions_differ",
+    ]);
+    expect(kinds(auditCiWorkflow({ ...CI_PIPELINE, concurrency: null }, parsed))).toEqual([
+      "concurrency_differ",
+    ]);
   });
 
   it("reports a concurrency group or cancellation that is not the declared one", () => {
-    expect(addedKinds(mutate("  cancel-in-progress: true\n", "  cancel-in-progress: false\n"))).toEqual([
+    expect(
+      addedKinds(mutate("  cancel-in-progress: true\n", "  cancel-in-progress: false\n")),
+    ).toEqual(["concurrency_differ"]);
+    expect(addedKinds(mutate("  group: ci-${{ github.ref }}\n", "  group: ci\n"))).toEqual([
       "concurrency_differ",
     ]);
-    expect(addedKinds(mutate("  group: ci-${{ github.ref }}\n", "  group: ci\n"))).toEqual(["concurrency_differ"]);
   });
 
   it("reports a job whose timeout was removed or changed", () => {
@@ -742,12 +785,14 @@ describe("the token's scopes, the concurrency group and the job timeouts are dec
   });
 
   it("refuses a scalar permissions or concurrency rather than reading it as an empty map", () => {
-    expect(() => parseCiWorkflow(mutate("permissions:\n  contents: read\n", "permissions: read-all\n"))).toThrow(
-      /permissions: scalar/,
-    );
-    expect(() => parseCiWorkflow(mutate("permissions:\n  contents: read\n", "permissions:\n    contents: read\n"))).toThrow(
-      /inside the permissions: block/,
-    );
+    expect(() =>
+      parseCiWorkflow(mutate("permissions:\n  contents: read\n", "permissions: read-all\n")),
+    ).toThrow(/permissions: scalar/);
+    expect(() =>
+      parseCiWorkflow(
+        mutate("permissions:\n  contents: read\n", "permissions:\n    contents: read\n"),
+      ),
+    ).toThrow(/inside the permissions: block/);
   });
 
   it("refuses a timeout at or below a job's measured target, because it would fail a healthy run", () => {
@@ -758,7 +803,8 @@ describe("the token's scopes, the concurrency group and the job timeouts are dec
       CiPipelineSchema.safeParse({ ...CI_PIPELINE, jobs: [{ ...job, timeoutMinutes }] });
     expect(parse(job.targetMinutes).success).toBe(false);
     expect(parse(job.targetMinutes + 1).success).toBe(true);
-    for (const j of CI_PIPELINE.jobs) expect(CI_JOB_TIMEOUT_MINUTES).toBeGreaterThan(j.targetMinutes);
+    for (const j of CI_PIPELINE.jobs)
+      expect(CI_JOB_TIMEOUT_MINUTES).toBeGreaterThan(j.targetMinutes);
   });
 });
 
@@ -783,22 +829,33 @@ describe("the Node pin has one more reader", () => {
 describe("an excused package may not be a direct runtime dependency (ADR-0482)", () => {
   it("refuses dev_tooling_not_shipped when another member lists the package itself", () => {
     const inputs = readAuditExceptionInputs();
-    const vitest = CI_AUDIT_EXCEPTIONS.filter((e) => e.package === "vitest" && e.reason === "dev_tooling_not_shipped");
+    const vitest = CI_AUDIT_EXCEPTIONS.filter(
+      (e) => e.package === "vitest" && e.reason === "dev_tooling_not_shipped",
+    );
     expect(vitest.length).toBeGreaterThanOrEqual(1);
     const leaked = {
       ...inputs,
       members: inputs.members.map((m) =>
-        m.name === "@crossengin/operate-server" ? { ...m, dependencies: [...m.dependencies, "vitest"] } : m,
+        m.name === "@crossengin/operate-server"
+          ? { ...m, dependencies: [...m.dependencies, "vitest"] }
+          : m,
       ),
     };
     const findings = auditExceptionDisagreements(CI_AUDIT_EXCEPTIONS, leaked);
     expect(findings).toEqual(
-      vitest.map((e) => `${e.advisory} is dev_tooling_not_shipped, but @crossengin/operate-server lists vitest in its own dependencies`).sort(),
+      vitest
+        .map(
+          (e) =>
+            `${e.advisory} is dev_tooling_not_shipped, but @crossengin/operate-server lists vitest in its own dependencies`,
+        )
+        .sort(),
     );
   });
 
   it("allows the member the exception is declared through to list it, since that is the declaration", () => {
-    const testing = readAuditExceptionInputs().members.find((m) => m.name === "@crossengin/testing");
+    const testing = readAuditExceptionInputs().members.find(
+      (m) => m.name === "@crossengin/testing",
+    );
     expect(testing?.dependencies).toContain("vitest");
     expect(auditExceptionDisagreements()).toEqual([]);
   });

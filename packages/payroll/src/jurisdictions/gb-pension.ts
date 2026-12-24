@@ -1,5 +1,9 @@
 import { applyRate, type PayFrequency } from "../contract.js";
-import { GB_2026_27_QUALIFYING_EARNINGS, GB_PENSION_MINIMUM, GB_RELIEF_AT_SOURCE_NET_RATE } from "./gb-rules.js";
+import {
+  GB_2026_27_QUALIFYING_EARNINGS,
+  GB_PENSION_MINIMUM,
+  GB_RELIEF_AT_SOURCE_NET_RATE,
+} from "./gb-rules.js";
 
 /**
  * Workplace pension contributions. The member's percentage is the gross contribution, as automatic
@@ -63,14 +67,22 @@ export function sumPercent(a: string, b: string): string {
   return frac.length === 0 ? whole.toString() : `${whole}.${frac}`;
 }
 
-export function pensionBasePence(pensionablePence: number, basis: PensionBasis, frequency: PayFrequency): number {
+export function pensionBasePence(
+  pensionablePence: number,
+  basis: PensionBasis,
+  frequency: PayFrequency,
+): number {
   const pay = Math.max(0, pensionablePence);
   if (basis === "pensionable_pay") return pay;
   const band = GB_2026_27_QUALIFYING_EARNINGS[frequency];
   return Math.max(0, Math.min(pay, band.upper) - band.lower);
 }
 
-export function calculatePension(pensionablePence: number, facts: PensionFacts, frequency: PayFrequency): PensionResult {
+export function calculatePension(
+  pensionablePence: number,
+  facts: PensionFacts,
+  frequency: PayFrequency,
+): PensionResult {
   if (facts.scheme === "none") {
     return {
       basePence: 0,
@@ -83,12 +95,16 @@ export function calculatePension(pensionablePence: number, facts: PensionFacts, 
   }
   const base = pensionBasePence(pensionablePence, facts.basis, frequency);
   const gross = applyRate(base, percentToRate(facts.employeePct));
-  const deduction = facts.scheme === "relief_at_source" ? applyRate(gross, GB_RELIEF_AT_SOURCE_NET_RATE) : gross;
+  const deduction =
+    facts.scheme === "relief_at_source" ? applyRate(gross, GB_RELIEF_AT_SOURCE_NET_RATE) : gross;
   const employer = applyRate(base, percentToRate(facts.employerPct));
   const belowMinimum =
     facts.basis === "qualifying_earnings" &&
     (!percentAtLeast(facts.employerPct, GB_PENSION_MINIMUM.employerPct) ||
-      !percentAtLeast(sumPercent(facts.employeePct, facts.employerPct), GB_PENSION_MINIMUM.totalPct));
+      !percentAtLeast(
+        sumPercent(facts.employeePct, facts.employerPct),
+        GB_PENSION_MINIMUM.totalPct,
+      ));
   return {
     basePence: base,
     employeeGrossPence: gross,

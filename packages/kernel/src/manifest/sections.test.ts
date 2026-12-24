@@ -228,7 +228,8 @@ export function manifestSectionMemberKeyingsMatchSchema(): readonly string[] {
       continue;
     }
     const declared = MANIFEST_SECTION_MEMBER_KEYING[key as ManifestSectionName];
-    if (declared !== probed) out.push(`keying_differs: ${key} declared ${declared}, shape ${probed}`);
+    if (declared !== probed)
+      out.push(`keying_differs: ${key} declared ${declared}, shape ${probed}`);
   }
   for (const key of Object.keys(MANIFEST_SECTION_MEMBER_KEYING)) {
     if (!SCHEMA_SECTION_KEYS.includes(key)) out.push(`keying_not_in_schema: ${key}`);
@@ -541,7 +542,12 @@ describe("diffManifestSections", () => {
 
   it("ignores meta.manifestResolution, which the hash strips too", () => {
     const resolved = manifest({
-      meta: { ...meta, manifestResolution: { parents: [{ slug: "p", version: "1.0.0", hash: "h", parentId: "id" }] } },
+      meta: {
+        ...meta,
+        manifestResolution: {
+          parents: [{ slug: "p", version: "1.0.0", hash: "h", parentId: "id" }],
+        },
+      },
     });
     expect(diffManifestSections(manifest(), resolved)).toEqual([]);
   });
@@ -576,7 +582,8 @@ describe("diffManifestSections", () => {
    * to identical bytes and would have made their row pass while testing nothing.
    */
   it("reports exactly the sections whose canonical bytes moved, for all seventeen", () => {
-    const canonical = (value: unknown): string => JSON.stringify(canonicalizeForHash(value) ?? null);
+    const canonical = (value: unknown): string =>
+      JSON.stringify(canonicalizeForHash(value) ?? null);
     const full = (overrides: Record<string, unknown> = {}): Manifest =>
       ManifestSchema.parse({
         manifestVersion: "1.0",
@@ -663,7 +670,9 @@ describe("manifestSectionChangeMayWithhold", () => {
     const change = only(
       diffManifestSections(
         manifest({ jobs: { nightly: job } }),
-        manifest({ jobs: { nightly: { ...job, trigger: { kind: "scheduled", cron: "0 4 * * *" } } } }),
+        manifest({
+          jobs: { nightly: { ...job, trigger: { kind: "scheduled", cron: "0 4 * * *" } } },
+        }),
       ),
     );
     expect(manifestSectionChangeMayWithhold(change)).toBe(true);
@@ -788,10 +797,7 @@ describe("manifestSectionChangeMayWithhold", () => {
 
   it("is false for a validated_only section, not only an unread one", () => {
     const change = only(
-      diffManifestSections(
-        manifest({ files: { f: FILE_TYPE("10KB") } }),
-        manifest(),
-      ),
+      diffManifestSections(manifest({ files: { f: FILE_TYPE("10KB") } }), manifest()),
     );
     // `reports` was this test's subject until ADR-0598 served it; `files` is validated_only still.
     expect(change.section).toBe("files");

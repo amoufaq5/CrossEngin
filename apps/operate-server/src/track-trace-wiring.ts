@@ -3,10 +3,18 @@ import type { WriteEffect } from "@crossengin/operate-runtime";
 
 import type { AmbientTransactions } from "./ambient-transaction.js";
 import { trackTraceEffect } from "./track-trace-effect.js";
-import { resolveTrackTraceSecret, TRACK_TRACE_SECRET_VAR, type TrackTraceAuthority } from "./track-trace-model.js";
+import {
+  resolveTrackTraceSecret,
+  TRACK_TRACE_SECRET_VAR,
+  type TrackTraceAuthority,
+} from "./track-trace-model.js";
 import { TrackTraceService, type DrainReport } from "./track-trace-service.js";
 import { PostgresTrackTraceStore } from "./track-trace-store.js";
-import { referenceTransports, type FetchLike, type TrackTraceTransport } from "./track-trace-transports.js";
+import {
+  referenceTransports,
+  type FetchLike,
+  type TrackTraceTransport,
+} from "./track-trace-transports.js";
 
 /**
  * `--track-trace` (ADR-0543): the store, the service, the write effect that queues reports in the
@@ -46,7 +54,10 @@ export function buildTrackTrace(deps: {
   const log = deps.log ?? ((line: string): void => console.error(line));
   const store = new PostgresTrackTraceStore(deps.conn, {
     ...deps.schemaOpt,
-    onUnreadable: (row) => log(`[track-trace] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`),
+    onUnreadable: (row) =>
+      log(
+        `[track-trace] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}`,
+      ),
   });
   const transports = referenceTransports(deps.fetch ?? ((url, init) => fetch(url, init)));
   const service = new TrackTraceService({ store, secret: secret.secret, transports });
@@ -80,7 +91,9 @@ export class TrackTraceDrainScheduler {
     this.running = true;
     try {
       const reports = await this.service.drainAll((tenantId, err) =>
-        this.log(`[track-trace] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`),
+        this.log(
+          `[track-trace] drain failed for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+        ),
       );
       for (const r of reports) {
         console.info(
@@ -89,7 +102,9 @@ export class TrackTraceDrainScheduler {
       }
       return reports;
     } catch (err) {
-      this.log(`[track-trace] drain pass failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.log(
+        `[track-trace] drain pass failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return [];
     } finally {
       this.running = false;

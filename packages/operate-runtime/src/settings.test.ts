@@ -32,7 +32,9 @@ describe("TenantSettingsSchema", () => {
   it("rejects unknown keys and bad values", () => {
     expect(TenantSettingsSchema.safeParse({ bogus: true }).success).toBe(false);
     expect(TenantSettingsSchema.safeParse({ defaults: { currency: "USDX" } }).success).toBe(false);
-    expect(TenantSettingsSchema.safeParse({ defaults: { fiscalYearStartMonth: 13 } }).success).toBe(false);
+    expect(TenantSettingsSchema.safeParse({ defaults: { fiscalYearStartMonth: 13 } }).success).toBe(
+      false,
+    );
   });
 
   it("accepts finance, feature, and richer default settings", () => {
@@ -61,35 +63,54 @@ describe("TenantSettingsSchema", () => {
   });
 
   it("rejects invalid finance/feature/default values", () => {
-    expect(TenantSettingsSchema.safeParse({ finance: { accountingStandard: "gaap_xx" } }).success).toBe(false);
-    expect(TenantSettingsSchema.safeParse({ finance: { defaultPaymentTermsDays: -1 } }).success).toBe(false);
-    expect(TenantSettingsSchema.safeParse({ defaults: { dateFormat: "bogus" } }).success).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ finance: { accountingStandard: "gaap_xx" } }).success,
+    ).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ finance: { defaultPaymentTermsDays: -1 } }).success,
+    ).toBe(false);
+    expect(TenantSettingsSchema.safeParse({ defaults: { dateFormat: "bogus" } }).success).toBe(
+      false,
+    );
     expect(TenantSettingsSchema.safeParse({ features: { f1: "yes" } }).success).toBe(false);
   });
 
   it("bounds the bank spread window to whole days from 1 to 90 (ADR-0519)", () => {
     for (const days of [1, 14, 90]) {
-      expect(TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success).toBe(true);
+      expect(
+        TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success,
+      ).toBe(true);
     }
     for (const days of [0, 91, 2.5, -1, "14"]) {
-      expect(TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success).toBe(false);
+      expect(
+        TenantSettingsSchema.safeParse({ finance: { bankSpreadWindowDays: days } }).success,
+      ).toBe(false);
     }
   });
 
   it("accepts the two depreciation account codes and bounds them like every other code", () => {
     const parsed = TenantSettingsSchema.parse({
-      finance: { depreciationExpenseAccountCode: "6100", accumulatedDepreciationAccountCode: "1590" },
+      finance: {
+        depreciationExpenseAccountCode: "6100",
+        accumulatedDepreciationAccountCode: "1590",
+      },
     });
     expect(parsed.finance?.depreciationExpenseAccountCode).toBe("6100");
     expect(parsed.finance?.accumulatedDepreciationAccountCode).toBe("1590");
     expect(
-      TenantSettingsSchema.safeParse({ finance: { depreciationExpenseAccountCode: "x".repeat(33) } }).success,
+      TenantSettingsSchema.safeParse({
+        finance: { depreciationExpenseAccountCode: "x".repeat(33) },
+      }).success,
     ).toBe(false);
   });
 
   it("accepts an optional auditSampling policy and stays valid without one", () => {
     const withSampling = TenantSettingsSchema.parse({
-      auditSampling: { outcomes: ["deny", "error"], operations: ["product.list"], sampleRate: 0.25 },
+      auditSampling: {
+        outcomes: ["deny", "error"],
+        operations: ["product.list"],
+        sampleRate: 0.25,
+      },
     });
     expect(withSampling.auditSampling?.sampleRate).toBe(0.25);
     expect(withSampling.auditSampling?.outcomes).toEqual(["deny", "error"]);
@@ -99,7 +120,9 @@ describe("TenantSettingsSchema", () => {
   });
 
   it("rejects an invalid auditSampling policy", () => {
-    expect(TenantSettingsSchema.safeParse({ auditSampling: { sampleRate: 2 } }).success).toBe(false);
+    expect(TenantSettingsSchema.safeParse({ auditSampling: { sampleRate: 2 } }).success).toBe(
+      false,
+    );
     expect(TenantSettingsSchema.safeParse({ auditSampling: { bogus: true } }).success).toBe(false);
   });
 });
@@ -138,7 +161,9 @@ describe("sequenceSpecResolver", () => {
 
   it("overlays a matching numbering override", () => {
     const resolve = sequenceSpecResolver({
-      numbering: { "erp.invoice": { format: "INV/{YYYY}/{SEQ:4}", start: 500, resetPeriod: "yearly" } },
+      numbering: {
+        "erp.invoice": { format: "INV/{YYYY}/{SEQ:4}", start: 500, resetPeriod: "yearly" },
+      },
     });
     expect(resolve(spec)).toEqual({
       kind: "sequence",
@@ -178,15 +203,25 @@ describe("NotificationSettingsSchema", () => {
   });
 
   it("rejects a malformed time, an unknown behavior, and an unknown key", () => {
-    const base = { startTime: "22:00", endTime: "07:00", timezone: "UTC", behavior: "deliver_anyway" };
+    const base = {
+      startTime: "22:00",
+      endTime: "07:00",
+      timezone: "UTC",
+      behavior: "deliver_anyway",
+    };
     expect(
-      TenantSettingsSchema.safeParse({ notifications: { quietHours: { ...base, startTime: "25:00" } } }).success,
+      TenantSettingsSchema.safeParse({
+        notifications: { quietHours: { ...base, startTime: "25:00" } },
+      }).success,
     ).toBe(false);
     expect(
-      TenantSettingsSchema.safeParse({ notifications: { quietHours: { ...base, behavior: "nap" } } }).success,
+      TenantSettingsSchema.safeParse({
+        notifications: { quietHours: { ...base, behavior: "nap" } },
+      }).success,
     ).toBe(false);
     expect(
-      TenantSettingsSchema.safeParse({ notifications: { quietHours: { ...base, bogus: 1 } } }).success,
+      TenantSettingsSchema.safeParse({ notifications: { quietHours: { ...base, bogus: 1 } } })
+        .success,
     ).toBe(false);
   });
 
@@ -195,23 +230,43 @@ describe("NotificationSettingsSchema", () => {
       notifications: { emailFromName: "شركة أكمي", emailReplyTo: "ops@acme.test" },
     });
     expect(parsed.notifications?.emailFromName).toBe("شركة أكمي");
-    for (const emailFromName of ["Acme <ceo@acme.test>", "support@bank.test", 'A"B', "A\nBcc: x", ""]) {
-      expect(TenantSettingsSchema.safeParse({ notifications: { emailFromName } }).success, emailFromName).toBe(false);
+    for (const emailFromName of [
+      "Acme <ceo@acme.test>",
+      "support@bank.test",
+      'A"B',
+      "A\nBcc: x",
+      "",
+    ]) {
+      expect(
+        TenantSettingsSchema.safeParse({ notifications: { emailFromName } }).success,
+        emailFromName,
+      ).toBe(false);
     }
-    expect(TenantSettingsSchema.safeParse({ notifications: { emailReplyTo: "not-an-address" } }).success).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ notifications: { emailReplyTo: "not-an-address" } }).success,
+    ).toBe(false);
   });
 
   it("rejects an out-of-range digest maxItems and an unknown frequency", () => {
-    expect(TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 0 } } }).success).toBe(false);
-    expect(TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 1001 } } }).success).toBe(false);
-    expect(TenantSettingsSchema.safeParse({ notifications: { digest: { frequency: "yearly" } } }).success).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 0 } } }).success,
+    ).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ notifications: { digest: { maxItems: 1001 } } }).success,
+    ).toBe(false);
+    expect(
+      TenantSettingsSchema.safeParse({ notifications: { digest: { frequency: "yearly" } } })
+        .success,
+    ).toBe(false);
   });
 });
 
 describe("FINANCE_ACCOUNT_CODE_KEYS", () => {
   it("is exactly the finance settings ending AccountCode, read off the schema's shape", () => {
     const shapeKeys = Object.keys(FinanceSettingsSchema.shape);
-    expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(shapeKeys.filter((k) => k.endsWith("AccountCode")).sort());
+    expect([...FINANCE_ACCOUNT_CODE_KEYS].sort()).toEqual(
+      shapeKeys.filter((k) => k.endsWith("AccountCode")).sort(),
+    );
     expect(FINANCE_ACCOUNT_CODE_KEYS).toHaveLength(34);
     expect(new Set(FINANCE_ACCOUNT_CODE_KEYS).size).toBe(34);
   });
@@ -221,7 +276,12 @@ describe("FINANCE_ACCOUNT_CODE_KEYS", () => {
   });
 
   it("leaves out the finance settings that name no account", () => {
-    for (const key of ["accountingStandard", "rounding", "defaultTaxJurisdiction", "defaultPaymentTermsDays"]) {
+    for (const key of [
+      "accountingStandard",
+      "rounding",
+      "defaultTaxJurisdiction",
+      "defaultPaymentTermsDays",
+    ]) {
       expect(FINANCE_ACCOUNT_CODE_KEYS).not.toContain(key);
     }
   });
@@ -250,28 +310,49 @@ describe("financeAccountCodeIsSet", () => {
 describe("financeAccountCodesOf", () => {
   it("returns the set account codes and omits blank ones and other finance settings", () => {
     const settings = TenantSettingsSchema.parse({
-      finance: { arAccountCode: "1100", apAccountCode: "", cashAccountCode: "  ", rounding: "half_even" },
+      finance: {
+        arAccountCode: "1100",
+        apAccountCode: "",
+        cashAccountCode: "  ",
+        rounding: "half_even",
+      },
     });
     expect(financeAccountCodesOf(settings)).toEqual({ arAccountCode: "1100" });
   });
 
   it("is empty for a document with no finance section", () => {
     expect(financeAccountCodesOf(EMPTY_TENANT_SETTINGS)).toEqual({});
-    expect(financeAccountCodesOf(TenantSettingsSchema.parse({ company: { name: "Acme" } }))).toEqual({});
+    expect(
+      financeAccountCodesOf(TenantSettingsSchema.parse({ company: { name: "Acme" } })),
+    ).toEqual({});
   });
 });
 
 describe("mergeUnsetFinanceAccountCodes", () => {
   it("fills only the keys that are unset and says which", () => {
-    const settings = TenantSettingsSchema.parse({ finance: { arAccountCode: "AR-1", rounding: "half_even" } });
-    const out = mergeUnsetFinanceAccountCodes(settings, { arAccountCode: "1100", apAccountCode: "2000" });
+    const settings = TenantSettingsSchema.parse({
+      finance: { arAccountCode: "AR-1", rounding: "half_even" },
+    });
+    const out = mergeUnsetFinanceAccountCodes(settings, {
+      arAccountCode: "1100",
+      apAccountCode: "2000",
+    });
     expect(out.filled).toEqual(["apAccountCode"]);
-    expect(out.settings.finance).toEqual({ arAccountCode: "AR-1", rounding: "half_even", apAccountCode: "2000" });
+    expect(out.settings.finance).toEqual({
+      arAccountCode: "AR-1",
+      rounding: "half_even",
+      apAccountCode: "2000",
+    });
   });
 
   it("answers every code in effect afterwards: the admin's and the filled ones", () => {
-    const settings = TenantSettingsSchema.parse({ finance: { arAccountCode: "AR-1", taxPayableAccountCode: "" } });
-    const out = mergeUnsetFinanceAccountCodes(settings, { arAccountCode: "1100", apAccountCode: "2000" });
+    const settings = TenantSettingsSchema.parse({
+      finance: { arAccountCode: "AR-1", taxPayableAccountCode: "" },
+    });
+    const out = mergeUnsetFinanceAccountCodes(settings, {
+      arAccountCode: "1100",
+      apAccountCode: "2000",
+    });
     expect(out.inEffect).toEqual({ arAccountCode: "AR-1", apAccountCode: "2000" });
   });
 
@@ -290,7 +371,10 @@ describe("mergeUnsetFinanceAccountCodes", () => {
   });
 
   it("keeps every other section of the document", () => {
-    const settings = TenantSettingsSchema.parse({ company: { name: "Acme" }, defaults: { currency: "EUR" } });
+    const settings = TenantSettingsSchema.parse({
+      company: { name: "Acme" },
+      defaults: { currency: "EUR" },
+    });
     const out = mergeUnsetFinanceAccountCodes(settings, { cashAccountCode: "1000" });
     expect(out.settings.company?.name).toBe("Acme");
     expect(out.settings.defaults?.currency).toBe("EUR");
@@ -302,11 +386,15 @@ describe("mergeUnsetFinanceAccountCodes", () => {
     const out = mergeUnsetFinanceAccountCodes(settings, { arAccountCode: "1100" });
     expect(out.filled).toEqual([]);
     expect(out.settings).toBe(settings);
-    expect(mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, {}).settings).toBe(EMPTY_TENANT_SETTINGS);
+    expect(mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, {}).settings).toBe(
+      EMPTY_TENANT_SETTINGS,
+    );
   });
 
   it("returns a document the settings contract accepts", () => {
-    const codes = Object.fromEntries(FINANCE_ACCOUNT_CODE_KEYS.map((k, i) => [k, String(1000 + i)]));
+    const codes = Object.fromEntries(
+      FINANCE_ACCOUNT_CODE_KEYS.map((k, i) => [k, String(1000 + i)]),
+    );
     const out = mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, codes);
     expect(out.filled).toHaveLength(34);
     expect(Object.keys(out.inEffect)).toHaveLength(34);
@@ -325,7 +413,9 @@ describe("mergeUnsetFinanceAccountCodes", () => {
   });
 
   it("refuses a code the contract does not accept rather than storing it", () => {
-    expect(() => mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, { arAccountCode: "x".repeat(33) })).toThrow();
+    expect(() =>
+      mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, { arAccountCode: "x".repeat(33) }),
+    ).toThrow();
   });
 
   it("does not mutate the document it was given", () => {
@@ -365,7 +455,10 @@ describe("InMemorySettingsStore.fillUnsetFinanceAccountCodes", () => {
 
   it("writes nothing for a tenant when nothing is filled, and isolates tenants", async () => {
     const store = new InMemorySettingsStore();
-    expect(await store.fillUnsetFinanceAccountCodes("t1", {})).toEqual({ filled: [], inEffect: {} });
+    expect(await store.fillUnsetFinanceAccountCodes("t1", {})).toEqual({
+      filled: [],
+      inEffect: {},
+    });
     expect(await store.get("t1")).toEqual(EMPTY_TENANT_SETTINGS);
     await store.fillUnsetFinanceAccountCodes("t1", { apAccountCode: "2000" });
     expect(await store.get("t2")).toEqual(EMPTY_TENANT_SETTINGS);
@@ -377,12 +470,16 @@ describe("the tax remittance posting mode", () => {
     expect(TAX_REMITTANCE_POSTING_MODES).toEqual(["manual_journal", "on_mark_paid"]);
     expect(taxRemittancePostingMode(undefined)).toBe("manual_journal");
     expect(taxRemittancePostingMode({})).toBe("manual_journal");
-    expect(taxRemittancePostingMode({ taxRemittancePosting: "manual_journal" })).toBe("manual_journal");
+    expect(taxRemittancePostingMode({ taxRemittancePosting: "manual_journal" })).toBe(
+      "manual_journal",
+    );
     expect(taxRemittancePostingMode({ taxRemittancePosting: "on_mark_paid" })).toBe("on_mark_paid");
   });
 
   it("is accepted by the schema and refused out of the enum", () => {
-    expect(FinanceSettingsSchema.safeParse({ taxRemittancePosting: "on_mark_paid" }).success).toBe(true);
+    expect(FinanceSettingsSchema.safeParse({ taxRemittancePosting: "on_mark_paid" }).success).toBe(
+      true,
+    );
     expect(FinanceSettingsSchema.safeParse({ taxRemittancePosting: "always" }).success).toBe(false);
   });
 
@@ -401,7 +498,10 @@ describe("mergeUnsetFinanceAccountCodes and the remittance posting mode", () => 
   const withCurrency = TenantSettingsSchema.parse({ defaults: { currency: "USD" } });
 
   it("fills a requested mode where it is unset and the tenant declares a currency", () => {
-    const out = mergeUnsetFinanceAccountCodes(withCurrency, { cashAccountCode: "1000", taxRemittancePosting: "on_mark_paid" });
+    const out = mergeUnsetFinanceAccountCodes(withCurrency, {
+      cashAccountCode: "1000",
+      taxRemittancePosting: "on_mark_paid",
+    });
     expect(out.filled).toEqual(["cashAccountCode", "taxRemittancePosting"]);
     expect(out.settings.finance?.taxRemittancePosting).toBe("on_mark_paid");
     // The mode is not an account code, so it never appears among the codes in effect.
@@ -409,20 +509,27 @@ describe("mergeUnsetFinanceAccountCodes and the remittance posting mode", () => 
   });
 
   it("fills the mode alone, so a store writes the row for it when every code is already set", () => {
-    const out = mergeUnsetFinanceAccountCodes(withCurrency, { taxRemittancePosting: "on_mark_paid" });
+    const out = mergeUnsetFinanceAccountCodes(withCurrency, {
+      taxRemittancePosting: "on_mark_paid",
+    });
     expect(out.filled).toEqual(["taxRemittancePosting"]);
     expect(out.settings).not.toBe(withCurrency);
   });
 
   it("never replaces a mode an admin chose", () => {
-    const settings = TenantSettingsSchema.parse({ defaults: { currency: "USD" }, finance: { taxRemittancePosting: "manual_journal" } });
+    const settings = TenantSettingsSchema.parse({
+      defaults: { currency: "USD" },
+      finance: { taxRemittancePosting: "manual_journal" },
+    });
     const out = mergeUnsetFinanceAccountCodes(settings, { taxRemittancePosting: "on_mark_paid" });
     expect(out.filled).toEqual([]);
     expect(out.settings).toBe(settings);
   });
 
   it("leaves the mode unset for a tenant with no currency", () => {
-    const out = mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, { taxRemittancePosting: "on_mark_paid" });
+    const out = mergeUnsetFinanceAccountCodes(EMPTY_TENANT_SETTINGS, {
+      taxRemittancePosting: "on_mark_paid",
+    });
     expect(out.filled).toEqual([]);
     expect(out.settings.finance?.taxRemittancePosting).toBeUndefined();
   });
@@ -435,9 +542,18 @@ describe("mergeUnsetFinanceAccountCodes and the remittance posting mode", () => 
   it("stores a filled mode through the in-memory filler", async () => {
     const store = new InMemorySettingsStore();
     await store.put("t1", { defaults: { currency: "EUR" }, finance: { cashAccountCode: "1000" } });
-    const out = await store.fillUnsetFinanceAccountCodes("t1", { cashAccountCode: "9", taxRemittancePosting: "on_mark_paid" });
-    expect(out).toEqual({ filled: ["taxRemittancePosting"], inEffect: { cashAccountCode: "1000" } });
-    expect((await store.get("t1")).finance).toEqual({ cashAccountCode: "1000", taxRemittancePosting: "on_mark_paid" });
+    const out = await store.fillUnsetFinanceAccountCodes("t1", {
+      cashAccountCode: "9",
+      taxRemittancePosting: "on_mark_paid",
+    });
+    expect(out).toEqual({
+      filled: ["taxRemittancePosting"],
+      inEffect: { cashAccountCode: "1000" },
+    });
+    expect((await store.get("t1")).finance).toEqual({
+      cashAccountCode: "1000",
+      taxRemittancePosting: "on_mark_paid",
+    });
   });
 });
 
@@ -447,6 +563,8 @@ describe("applicantEmailsOn (ADR-0571)", () => {
     expect(applicantEmailsOn({ recruiting: { careersPage: true } })).toBe(false);
     expect(applicantEmailsOn({ recruiting: { applicantEmails: false } })).toBe(false);
     expect(applicantEmailsOn({ recruiting: { applicantEmails: true } })).toBe(true);
-    expect(TenantSettingsSchema.safeParse({ recruiting: { applicantEmails: "yes" } }).success).toBe(false);
+    expect(TenantSettingsSchema.safeParse({ recruiting: { applicantEmails: "yes" } }).success).toBe(
+      false,
+    );
   });
 });

@@ -72,7 +72,11 @@ function uniqueScope(unique: unknown): readonly string[] | null {
  * What `manifest` declares about `entity.field`: absent, or the field's unique scope (null for a
  * field that is not unique). Over `resolvedFields`, as the integrity plan is.
  */
-function fieldUniqueness(manifest: Manifest, entity: string, field: string): "absent" | readonly string[] | null {
+function fieldUniqueness(
+  manifest: Manifest,
+  entity: string,
+  field: string,
+): "absent" | readonly string[] | null {
   const e = (manifest.entities ?? []).find((x) => x.name === entity);
   if (e === undefined) return "absent";
   const f = resolvedFields(e, manifest.traits ?? []).find((x) => x.name === field);
@@ -91,14 +95,19 @@ export function planSellablePackUniqueIndexes(
   table: string,
 ): PackDocumentIndexPlan {
   const ordered = [...packs].sort((a, b) => a.alias.localeCompare(b.alias));
-  const planned = new Set(planDocumentIntegrity(deployment, table).uniqueIndexes.map((i) => i.name));
+  const planned = new Set(
+    planDocumentIntegrity(deployment, table).uniqueIndexes.map((i) => i.name),
+  );
   const indexes: PackUniqueIndex[] = [];
   const withheld: WithheldPackUniqueIndex[] = [];
   const withheldNames = new Set<string>();
   for (const pack of ordered) {
     for (const index of planDocumentIntegrity(pack.manifest, table).uniqueIndexes) {
       if (planned.has(index.name) || withheldNames.has(index.name)) continue;
-      const others: readonly Manifest[] = [deployment, ...ordered.filter((p) => p !== pack).map((p) => p.manifest)];
+      const others: readonly Manifest[] = [
+        deployment,
+        ...ordered.filter((p) => p !== pack).map((p) => p.manifest),
+      ];
       const wanted = JSON.stringify(index.scope);
       const conflict = others.find((m) => {
         const declared = fieldUniqueness(m, index.entity, index.field);

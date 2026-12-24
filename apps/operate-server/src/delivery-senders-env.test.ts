@@ -89,15 +89,11 @@ function expectNoKeyMaterial(messages: readonly string[]): void {
 }
 
 function fcmSkips(env: NodeJS.ProcessEnv): readonly string[] {
-  return buildSenderRegistryFromEnv(env).report.skipped.filter((s) =>
-    s.startsWith("push_mobile"),
-  );
+  return buildSenderRegistryFromEnv(env).report.skipped.filter((s) => s.startsWith("push_mobile"));
 }
 
 function voiceSkips(env: NodeJS.ProcessEnv): readonly string[] {
-  return buildSenderRegistryFromEnv(env).report.skipped.filter((s) =>
-    s.startsWith("voice"),
-  );
+  return buildSenderRegistryFromEnv(env).report.skipped.filter((s) => s.startsWith("voice"));
 }
 
 /** Voice shares the SMS account and credential and brings its own, voice-capable, caller id. */
@@ -107,7 +103,8 @@ const VOICE: NodeJS.ProcessEnv = {
   // A fully configured deployment, including the status callback — `twilio_voice` is a real bounce
   // source since ADR-0329, so omitting it is a warned half-configuration rather than the baseline.
   // The test that exercises the warning drops this key explicitly.
-  TWILIO_VOICE_STATUS_CALLBACK_URL: "https://api.example.test/v1/notifications/bounces/twilio_voice",
+  TWILIO_VOICE_STATUS_CALLBACK_URL:
+    "https://api.example.test/v1/notifications/bounces/twilio_voice",
 };
 
 /** Records where requests go and what they carried, for the wiring that is only observable there. */
@@ -598,12 +595,7 @@ describe("mobile push from the environment (ADR-0327)", () => {
 
   it("registers all four channels when all three providers are configured", () => {
     const { report } = buildSenderRegistryFromEnv({ ...SES, ...TWILIO, ...FCM_JSON });
-    expect([...report.channels].sort()).toEqual([
-      "email",
-      "in_app",
-      "push_mobile",
-      "sms",
-    ]);
+    expect([...report.channels].sort()).toEqual(["email", "in_app", "push_mobile", "sms"]);
     expect(report.skipped).toEqual([]);
   });
 
@@ -617,10 +609,10 @@ describe("mobile push from the environment (ADR-0327)", () => {
       const url = String(input);
       seen.push(url);
       return url.includes("/token")
-        ? new Response(
-            JSON.stringify({ access_token: "ya29.stub", expires_in: 3599 }),
-            { status: 200, headers: { "content-type": "application/json" } },
-          )
+        ? new Response(JSON.stringify({ access_token: "ya29.stub", expires_in: 3599 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
         : new Response("{}", { status: 500 });
     }) as typeof globalThis.fetch;
     try {
@@ -712,11 +704,12 @@ describe("voice from the environment (ADR-0328)", () => {
       },
     );
     expect(seen).toHaveLength(1);
-    expect(seen[0]?.url).toBe("http://127.0.0.1:9/twilio/2010-04-01/Accounts/AC00000000000000000000000000000000/Calls.json");
-    const expected = Buffer.from(
-      "SK00000000000000000000000000000000:shh",
-      "utf8",
-    ).toString("base64");
+    expect(seen[0]?.url).toBe(
+      "http://127.0.0.1:9/twilio/2010-04-01/Accounts/AC00000000000000000000000000000000/Calls.json",
+    );
+    const expected = Buffer.from("SK00000000000000000000000000000000:shh", "utf8").toString(
+      "base64",
+    );
     expect(seen[0]?.authorization).toBe(`Basic ${expected}`);
   });
 
@@ -809,7 +802,11 @@ describe("voice from the environment (ADR-0328)", () => {
     const skips = voiceSkips({ ...VOICE, TWILIO_VOICE_REPEAT_COUNT: "two" });
     expect(skips).toHaveLength(1);
     expect(skips[0]).toContain("TWILIO_VOICE_REPEAT_COUNT");
-    expect(buildSenderRegistryFromEnv({ ...VOICE, TWILIO_VOICE_REPEAT_COUNT: "two" }).registry.for("voice_call")).toBeNull();
+    expect(
+      buildSenderRegistryFromEnv({ ...VOICE, TWILIO_VOICE_REPEAT_COUNT: "two" }).registry.for(
+        "voice_call",
+      ),
+    ).toBeNull();
   });
 
   it("refuses a repeat count outside the sender's range", () => {
@@ -972,12 +969,7 @@ describe("voice from the environment (ADR-0328)", () => {
       TWILIO_VOICE_MACHINE_DETECTION: "nope",
     });
     expect(registry.for("voice_call")).toBeNull();
-    expect([...report.channels].sort()).toEqual([
-      "email",
-      "in_app",
-      "push_mobile",
-      "sms",
-    ]);
+    expect([...report.channels].sort()).toEqual(["email", "in_app", "push_mobile", "sms"]);
   });
 
   it("registers all five channels when every provider is configured", () => {
@@ -1069,9 +1061,9 @@ describe("FCM credentials from the GCE metadata server (ADR-0328)", () => {
       FCM_CREDENTIAL_SOURCE: "metadata_server",
     });
     expect(registry.for("push_mobile")).not.toBeNull();
-    expect(report.skipped.some((s) => s.includes("service-account key") && s.includes("ignored"))).toBe(
-      true,
-    );
+    expect(
+      report.skipped.some((s) => s.includes("service-account key") && s.includes("ignored")),
+    ).toBe(true);
   });
 
   it("refuses a plaintext metadata endpoint pointing off the instance", () => {
@@ -1166,12 +1158,7 @@ describe("FCM credentials from the GCE metadata server (ADR-0328)", () => {
       FCM_METADATA_ENDPOINT: "http://off.instance.example/token",
     });
     expect(registry.for("push_mobile")).toBeNull();
-    expect([...report.channels].sort()).toEqual([
-      "email",
-      "in_app",
-      "sms",
-      "voice_call",
-    ]);
+    expect([...report.channels].sort()).toEqual(["email", "in_app", "sms", "voice_call"]);
   });
 });
 
@@ -1210,7 +1197,12 @@ describe("renderedEmailComposer (ADR-0568)", () => {
   it("adds nothing for content that carries no identity", () => {
     const composed = renderedEmailComposer({
       ...base,
-      content: { subject: "s", body: "b", htmlBody: null, sender: { fromName: null, replyTo: null } },
+      content: {
+        subject: "s",
+        body: "b",
+        htmlBody: null,
+        sender: { fromName: null, replyTo: null },
+      },
     } as Parameters<typeof renderedEmailComposer>[0]);
     expect(composed).toEqual({ subject: "s", textBody: "b" });
   });

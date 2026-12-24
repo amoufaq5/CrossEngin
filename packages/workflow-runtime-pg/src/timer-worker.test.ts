@@ -48,16 +48,20 @@ function mockConn(
     query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       if (capture !== undefined) capture.push({ sql, params });
       // Each poll lists the tenants it claims for, then claims per tenant under its context.
-      if (/FROM [a-z_]+\.tenants WHERE status/.test(sql)) return { rows: [{ id: TENANT }], rowCount: 1 };
+      if (/FROM [a-z_]+\.tenants WHERE status/.test(sql))
+        return { rows: [{ id: TENANT }], rowCount: 1 };
       if (sql.includes("set_config")) return { rows: [], rowCount: 1 };
       // The pre-start reaffirmation: the claim this fake handed out is still this worker's.
-      if (sql.includes("SET claim_expires_at = $3")) return { rows: [], rowCount: rowsForClaim.length > 0 ? 1 : 0 };
+      if (sql.includes("SET claim_expires_at = $3"))
+        return { rows: [], rowCount: rowsForClaim.length > 0 ? 1 : 0 };
       // The claim is the only statement that RETURNs rows.
-      return sql.includes("RETURNING") ? { rows: rowsForClaim, rowCount: rowsForClaim.length } : { rows: [], rowCount: 0 };
+      return sql.includes("RETURNING")
+        ? { rows: rowsForClaim, rowCount: rowsForClaim.length }
+        : { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
     // Runs its callback: the release and renew run inside the row's tenant context now, and a fake
     // that discarded the callback would make both unobservable (ADR-0389).
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
@@ -65,7 +69,10 @@ function mockConn(
   return conn;
 }
 
-function recordingEngine(): { engine: TimerFiringEngine; fired: Array<{ instanceId: string; nowMs: number }> } {
+function recordingEngine(): {
+  engine: TimerFiringEngine;
+  fired: Array<{ instanceId: string; nowMs: number }>;
+} {
   const fired: Array<{ instanceId: string; nowMs: number }> = [];
   return {
     fired,
@@ -81,7 +88,10 @@ function recordingEngine(): { engine: TimerFiringEngine; fired: Array<{ instance
 describe("buildTimerClaimer", () => {
   it("claims via claimDueTimers (mapping rows) and passes the schema through", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    const claimer = buildTimerClaimer(mockConn([claimRow()], capture), { schema: "tenant_wf", onTenantClaimFailed: unexpected });
+    const claimer = buildTimerClaimer(mockConn([claimRow()], capture), {
+      schema: "tenant_wf",
+      onTenantClaimFailed: unexpected,
+    });
     const claimed = await claimer.claim({ workerId: "w", now: NOW, limit: 5, leaseMs: 30_000 });
     expect(claimed[0]?.timerId).toBe("wft_tim00001");
     // Tenants first, then that tenant's context, then a claim confined to it (ADR-0611): the
@@ -97,7 +107,11 @@ describe("buildTimerClaimer", () => {
 
   it("releases via releaseTimerClaim", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    await buildTimerClaimer(mockConn([], capture), { onTenantClaimFailed: unexpected }).release({ timerId: "wft_tim00001", workerId: "w", tenantId: "00000000-0000-4000-8000-000000000001" });
+    await buildTimerClaimer(mockConn([], capture), { onTenantClaimFailed: unexpected }).release({
+      timerId: "wft_tim00001",
+      workerId: "w",
+      tenantId: "00000000-0000-4000-8000-000000000001",
+    });
     expect(capture[0]!.sql).toContain("set_config('app.current_tenant_id'");
     expect(capture[1]!.sql).toContain("SET claimed_by = NULL");
   });
@@ -204,7 +218,9 @@ describe("buildWorkflowTimerWorker — end to end", () => {
     expect(result.claimed).toBe(1);
     expect(result.succeeded).toEqual(["wft_tim00001"]);
     // The claimed timer's instance was advanced from the log.
-    expect(fired).toEqual([{ instanceId: "00000000-0000-4000-8000-000000000123", nowMs: Date.parse(NOW) }]);
+    expect(fired).toEqual([
+      { instanceId: "00000000-0000-4000-8000-000000000123", nowMs: Date.parse(NOW) },
+    ]);
   });
 
   it("reaffirms the claim under the timer's tenant before firing, and skips a timer it lost", async () => {
@@ -218,10 +234,16 @@ describe("buildWorkflowTimerWorker — end to end", () => {
         sql.includes("SET claim_expires_at = $3")
           ? (capture.push({ sql, params }), { rows: [], rowCount: 0 })
           : base.query(sql, params)) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
         fn(conn)) as PgConnection["transaction"],
     };
-    const worker = buildWorkflowTimerWorker({ conn, engine, workerId: "worker-A", now: () => new Date(NOW), onTenantClaimFailed: unexpected });
+    const worker = buildWorkflowTimerWorker({
+      conn,
+      engine,
+      workerId: "worker-A",
+      now: () => new Date(NOW),
+      onTenantClaimFailed: unexpected,
+    });
     const result = await worker.runOnce();
     expect(result.skipped).toEqual([{ timerId: "wft_tim00001", reason: "lease_lost" }]);
     expect(fired).toEqual([]);
@@ -231,7 +253,13 @@ describe("buildWorkflowTimerWorker — end to end", () => {
 
   it("reports an empty poll when the queue is drained", async () => {
     const { engine } = recordingEngine();
-    const worker = buildWorkflowTimerWorker({ conn: mockConn([]), engine, workerId: "w", now: () => new Date(NOW), onTenantClaimFailed: unexpected });
+    const worker = buildWorkflowTimerWorker({
+      conn: mockConn([]),
+      engine,
+      workerId: "w",
+      now: () => new Date(NOW),
+      onTenantClaimFailed: unexpected,
+    });
     expect((await worker.runOnce()).claimed).toBe(0);
   });
 });

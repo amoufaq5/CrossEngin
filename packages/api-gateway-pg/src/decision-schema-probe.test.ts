@@ -9,10 +9,7 @@ import {
 
 type Row = { column_name: string; udt_name: string };
 
-function catalogConnection(
-  rows: readonly Row[],
-  capture?: string[],
-): PgConnection {
+function catalogConnection(rows: readonly Row[], capture?: string[]): PgConnection {
   return {
     query: vi.fn(async (sql: string): Promise<PgQueryResult> => {
       capture?.push(sql);
@@ -142,7 +139,9 @@ describe("probeDecisionSchema — an absent column", () => {
 describe("the remediation SQL", () => {
   it("drops the foreign key before changing the type, since a RESTRICT reference blocks it", () => {
     const fkIdx = DECISION_POLICY_COLUMN_SQL.findIndex((s) => s.includes("DROP CONSTRAINT"));
-    const typeIdx = DECISION_POLICY_COLUMN_SQL.findIndex((s) => s.includes("ALTER COLUMN policy_id TYPE"));
+    const typeIdx = DECISION_POLICY_COLUMN_SQL.findIndex((s) =>
+      s.includes("ALTER COLUMN policy_id TYPE"),
+    );
     expect(fkIdx).toBeGreaterThanOrEqual(0);
     expect(fkIdx).toBeLessThan(typeIdx);
   });

@@ -384,10 +384,7 @@ export function rowToEvidence(row: EvidenceRow): AccessReviewEvidence {
     revokeRate: requireNumeric(row.revoke_rate, "revoke_rate"),
     autoRevokeRate: requireNumeric(row.auto_revoke_rate, "auto_revoke_rate"),
     exceptionRate: requireNumeric(row.exception_rate, "exception_rate"),
-    strongAttestationRate: requireNumeric(
-      row.strong_attestation_rate,
-      "strong_attestation_rate",
-    ),
+    strongAttestationRate: requireNumeric(row.strong_attestation_rate, "strong_attestation_rate"),
     overdueRate: requireNumeric(row.overdue_rate, "overdue_rate"),
     status: row.status,
     compiledAt: toIso(row.compiled_at),

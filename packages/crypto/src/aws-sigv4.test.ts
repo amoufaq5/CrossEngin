@@ -168,7 +168,10 @@ describe("presignAwsV4", () => {
   });
 
   it("carries a session token in the query", () => {
-    const p = presignAwsV4({ ...base, credentials: { ...DOC_CREDENTIALS, sessionToken: "tok/en" } });
+    const p = presignAwsV4({
+      ...base,
+      credentials: { ...DOC_CREDENTIALS, sessionToken: "tok/en" },
+    });
     expect(p.query).toContain("X-Amz-Security-Token=tok%2Fen");
   });
 

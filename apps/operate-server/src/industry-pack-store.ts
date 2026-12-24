@@ -15,7 +15,8 @@ const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/;
  * The poller's grant, shared with `operate_tenant_manifests` (ADR-0409): both tables answer the same
  * question for it — has what this tenant is served changed — so one read elevation covers both.
  */
-const SET_MANIFEST_ACTIVATION_SQL = "SELECT set_config('app.platform_manifest_activation', 'on', true)";
+const SET_MANIFEST_ACTIVATION_SQL =
+  "SELECT set_config('app.platform_manifest_activation', 'on', true)";
 
 const COLUMNS =
   "tenant_id, pack, status, source, changed_by, reason, assigned_at, updated_at, revision";
@@ -54,7 +55,8 @@ function rowToAssignment(row: IndustryPackRow): IndustryPackAssignment {
     throw new IndustryPackRowUnreadable(tenantId, "source");
   }
   const revision = Number(row.revision);
-  if (!Number.isInteger(revision) || revision < 1) throw new IndustryPackRowUnreadable(tenantId, "revision");
+  if (!Number.isInteger(revision) || revision < 1)
+    throw new IndustryPackRowUnreadable(tenantId, "revision");
   return {
     tenantId,
     pack: String(row.pack),
@@ -91,7 +93,8 @@ export class PostgresIndustryPackStore {
 
   constructor(conn: PgConnection, opts: { readonly schema?: string } = {}) {
     const schema = opts.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.conn = conn;
     this.schema = schema;
   }
@@ -105,7 +108,11 @@ export class PostgresIndustryPackStore {
   }
 
   /** The row inside a transaction that already carries `tenantId`'s context, locked for the write. */
-  async getWithin(tx: PgConnection, tenantId: string, lock = false): Promise<IndustryPackAssignment | null> {
+  async getWithin(
+    tx: PgConnection,
+    tenantId: string,
+    lock = false,
+  ): Promise<IndustryPackAssignment | null> {
     const result = await tx.query<IndustryPackRow>(
       `SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1${lock ? " FOR UPDATE" : ""}`,
       [tenantId],
@@ -137,7 +144,15 @@ export class PostgresIndustryPackStore {
               ` updated_at = now(), revision = revision + 1,` +
               ` assigned_at = CASE WHEN pack = $2 THEN assigned_at ELSE now() END` +
               ` WHERE tenant_id = $1 AND revision = $7 RETURNING ${COLUMNS}`,
-            [write.tenantId, write.pack, write.status, write.source, write.changedBy, write.reason, expectedRevision],
+            [
+              write.tenantId,
+              write.pack,
+              write.status,
+              write.source,
+              write.changedBy,
+              write.reason,
+              expectedRevision,
+            ],
           );
     const row = result.rows[0];
     return row === undefined ? null : rowToAssignment(row);

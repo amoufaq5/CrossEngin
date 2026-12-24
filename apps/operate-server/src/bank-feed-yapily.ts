@@ -61,8 +61,15 @@ export class YapilyProvider implements BankFeedProvider {
     this.fetchFn = options.fetch ?? defaultBankFeedFetch;
   }
 
-  private async call(method: string, path: string, consent: string | null, body?: unknown): Promise<unknown> {
-    const basic = Buffer.from(`${this.options.applicationKey}:${this.options.applicationSecret}`).toString("base64");
+  private async call(
+    method: string,
+    path: string,
+    consent: string | null,
+    body?: unknown,
+  ): Promise<unknown> {
+    const basic = Buffer.from(
+      `${this.options.applicationKey}:${this.options.applicationSecret}`,
+    ).toString("base64");
     const r = await requestJson(this.fetchFn, "Yapily", `${this.baseUrl}${path}`, {
       method,
       headers: {
@@ -76,17 +83,32 @@ export class YapilyProvider implements BankFeedProvider {
     if (r.status >= 200 && r.status < 300) return r.body;
     const err = rec(rec(r.body)["error"]);
     const status = str(err["status"]) ?? "";
-    if (consent !== null && (r.status === 401 || r.status === 403 || /EXPIRED|REVOKED|REJECTED/i.test(status))) {
-      throw new BankFeedError("consent_ended", "yapily_consent_ended", `Yapily refused the consent (${r.status.toString()}); reconnect the bank`);
+    if (
+      consent !== null &&
+      (r.status === 401 || r.status === 403 || /EXPIRED|REVOKED|REJECTED/i.test(status))
+    ) {
+      throw new BankFeedError(
+        "consent_ended",
+        "yapily_consent_ended",
+        `Yapily refused the consent (${r.status.toString()}); reconnect the bank`,
+      );
     }
-    throw new BankFeedError("rejected", `yapily_http_${r.status.toString()}`, `Yapily refused the request (${r.status.toString()})`);
+    throw new BankFeedError(
+      "rejected",
+      `yapily_http_${r.status.toString()}`,
+      `Yapily refused the request (${r.status.toString()})`,
+    );
   }
 
   async start(ctx: BankFeedConnectContext): Promise<BankFeedConnectStart> {
     const reconnectInstitution = str(rec(ctx.reconnecting)["institutionId"]);
     const institutionId = str(ctx.input["institutionId"]) ?? reconnectInstitution;
     if (institutionId === null || !/^[A-Za-z0-9_-]{1,100}$/.test(institutionId)) {
-      throw new BankFeedError("rejected", "bank_feed_source_invalid", "institutionId is required: the Yapily institution the company banks with");
+      throw new BankFeedError(
+        "rejected",
+        "bank_feed_source_invalid",
+        "institutionId is required: the Yapily institution the company banks with",
+      );
     }
     const callback = `${ctx.returnUrl}?provider=yapily&connection=${ctx.connectionId}`;
     const created = rec(
@@ -97,14 +119,30 @@ export class YapilyProvider implements BankFeedProvider {
       }),
     );
     const url = str(rec(created["data"])["authorisationUrl"]);
-    if (url === null) throw new BankFeedError("rejected", "yapily_no_authorisation_url", "Yapily returned no authorisation URL");
-    return { credentials: { institutionId }, lookupHandle: null, action: { kind: "redirect", url } };
+    if (url === null)
+      throw new BankFeedError(
+        "rejected",
+        "yapily_no_authorisation_url",
+        "Yapily returned no authorisation URL",
+      );
+    return {
+      credentials: { institutionId },
+      lookupHandle: null,
+      action: { kind: "redirect", url },
+    };
   }
 
-  async complete(pending: ProviderCredentials, returned: Readonly<Record<string, string>>): Promise<BankFeedConnectComplete> {
+  async complete(
+    pending: ProviderCredentials,
+    returned: Readonly<Record<string, string>>,
+  ): Promise<BankFeedConnectComplete> {
     const consent = returned["consent"];
     if (consent === undefined || consent.length === 0) {
-      throw new BankFeedError("rejected", "yapily_consent_missing", "the bank returned no consent token (the person may have cancelled)");
+      throw new BankFeedError(
+        "rejected",
+        "yapily_consent_missing",
+        "the bank returned no consent token (the person may have cancelled)",
+      );
     }
     const credentials = { institutionId: rec(pending)["institutionId"] ?? null, consent };
     // The consent must open the accounts before it is kept.
@@ -114,7 +152,12 @@ export class YapilyProvider implements BankFeedProvider {
 
   private consentOf(creds: CredentialHolder): string {
     const c = str(rec(creds.current())["consent"]);
-    if (c === null) throw new BankFeedError("consent_ended", "yapily_consent_missing", "this connection holds no Yapily consent");
+    if (c === null)
+      throw new BankFeedError(
+        "consent_ended",
+        "yapily_consent_missing",
+        "this connection holds no Yapily consent",
+      );
     return c;
   }
 
@@ -124,7 +167,9 @@ export class YapilyProvider implements BankFeedProvider {
       const id = str(a["id"]);
       const currency = str(a["currency"]);
       if (id === null || currency === null) return [];
-      const ids = Array.isArray(a["accountIdentifications"]) ? (a["accountIdentifications"] as unknown[]).map(rec) : [];
+      const ids = Array.isArray(a["accountIdentifications"])
+        ? (a["accountIdentifications"] as unknown[]).map(rec)
+        : [];
       const iban = ids.find((i) => i["type"] === "IBAN");
       const number = ids.find((i) => i["type"] === "ACCOUNT_NUMBER");
       return [
@@ -133,15 +178,24 @@ export class YapilyProvider implements BankFeedProvider {
           name: str(a["nickname"]) ?? str(a["description"]),
           currency: currency.toUpperCase(),
           identifiers: {
-            ...(str(iban?.["identification"]) !== null ? { iban: str(iban?.["identification"]) as string } : {}),
-            ...(str(number?.["identification"]) !== null ? { accountNumber: str(number?.["identification"]) as string } : {}),
+            ...(str(iban?.["identification"]) !== null
+              ? { iban: str(iban?.["identification"]) as string }
+              : {}),
+            ...(str(number?.["identification"]) !== null
+              ? { accountNumber: str(number?.["identification"]) as string }
+              : {}),
           },
         },
       ];
     });
   }
 
-  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null, now: Date): Promise<BankFeedSyncPage> {
+  async sync(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    state: string | null,
+    now: Date,
+  ): Promise<BankFeedSyncPage> {
     const consent = this.consentOf(creds);
     const from = windowStart(state, now);
     const to = todayOf(now);
@@ -167,7 +221,10 @@ export class YapilyProvider implements BankFeedProvider {
         // across re-reads, which is what keeps a re-sync from writing a line twice.
         const id =
           str(t["id"]) ??
-          createHash("sha256").update(JSON.stringify([bookingDate, amount, description, reference])).digest("hex").slice(0, 40);
+          createHash("sha256")
+            .update(JSON.stringify([bookingDate, amount, description, reference]))
+            .digest("hex")
+            .slice(0, 40);
         transactions.push({
           externalId: `yap:${id}`.slice(0, 120),
           bookingDate,
@@ -180,7 +237,11 @@ export class YapilyProvider implements BankFeedProvider {
         });
       }
       const total = Number(rec(rec(body["meta"])["pagination"])["totalCount"]);
-      if (rows.length < YAPILY_PAGE_LIMIT || (Number.isFinite(total) && (page + 1) * YAPILY_PAGE_LIMIT >= total)) break;
+      if (
+        rows.length < YAPILY_PAGE_LIMIT ||
+        (Number.isFinite(total) && (page + 1) * YAPILY_PAGE_LIMIT >= total)
+      )
+        break;
     }
     const balances: FeedBalance[] = [];
     const b = rec(rec(await this.call("GET", `${path}/balances`, consent))["data"]);
@@ -189,7 +250,13 @@ export class YapilyProvider implements BankFeedProvider {
       const date = isoDateOf(bal["dateTime"]);
       const amount = decimalOf(rec(bal["balanceAmount"])["amount"]);
       if (date === null || amount === null) continue;
-      balances.push({ statementReference: `yap:closing:${date}`, closingDate: date, closingBalance: amount, currency: account.currency, fileFormat: "open_banking" });
+      balances.push({
+        statementReference: `yap:closing:${date}`,
+        closingDate: date,
+        closingBalance: amount,
+        currency: account.currency,
+        fileFormat: "open_banking",
+      });
     }
     return { transactions, balances, state: to, more: false };
   }

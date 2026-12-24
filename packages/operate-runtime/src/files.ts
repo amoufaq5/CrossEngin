@@ -123,7 +123,9 @@ export interface FileService {
     readonly checksumSha256: string | null;
     /** The field's classification, or `internal` for an unclassified field (ADR-0487). */
     readonly dataClass: DataClassification;
-  }): Promise<FileServiceResult<{ readonly file: StoredFileView; readonly upload: PresignedTransfer }>>;
+  }): Promise<
+    FileServiceResult<{ readonly file: StoredFileView; readonly upload: PresignedTransfer }>
+  >;
   completeUpload(
     tenantId: string,
     file: StoredFileView,
@@ -134,7 +136,11 @@ export interface FileService {
     file: StoredFileView,
     actor: FileActor,
   ): Promise<FileServiceResult<{ readonly download: PresignedTransfer }>>;
-  remove(tenantId: string, file: StoredFileView, actor: FileActor): Promise<FileServiceResult<object>>;
+  remove(
+    tenantId: string,
+    file: StoredFileView,
+    actor: FileActor,
+  ): Promise<FileServiceResult<object>>;
   get(tenantId: string, fileId: string): Promise<StoredFileView | null>;
   list(
     tenantId: string,
@@ -222,7 +228,8 @@ export async function fileReferenceRefusal(
   for (const { field, id } of named) {
     const file = found.get(id);
     if (file === undefined) problems.push({ field, fileId: id, reason: "not_found" });
-    else if (file.status !== "available") problems.push({ field, fileId: id, reason: "not_available" });
+    else if (file.status !== "available")
+      problems.push({ field, fileId: id, reason: "not_available" });
     else if (file.entity !== entity || file.field !== field) {
       problems.push({ field, fileId: id, reason: "uploaded_for_another_field" });
     }
@@ -251,7 +258,12 @@ function classifiedFieldOf(ctx: HandlerContext, entity: string, field: string): 
 }
 
 /** Whether the principal could write this field on a create or an update of its entity. */
-function mayWriteField(ctx: HandlerContext, principal: Principal, entity: string, field: string): boolean {
+function mayWriteField(
+  ctx: HandlerContext,
+  principal: Principal,
+  entity: string,
+  field: string,
+): boolean {
   const policy = ctx.policyForEntity?.(entity);
   for (const op of ["create", "update"] as const) {
     const entityOk = rbacCheck({
@@ -286,7 +298,12 @@ function mayWriteField(ctx: HandlerContext, principal: Principal, entity: string
  * would answer it. A record-bearing obligation cannot be discharged here (a file is not a record),
  * so it refuses, which is the fail-closed reading.
  */
-function mayReadField(ctx: HandlerContext, principal: Principal, entity: string, field: string): boolean {
+function mayReadField(
+  ctx: HandlerContext,
+  principal: Principal,
+  entity: string,
+  field: string,
+): boolean {
   const entityOk = rbacCheck({
     principal,
     permissions: ctx.permissions,
@@ -316,7 +333,10 @@ function actorOf(deps: FileRouteDeps, principal: ResolvedPrincipal, requestId: s
   };
 }
 
-function refused(result: { readonly refusal: FileServiceRefusal; readonly detail: string }): HandlerOutput {
+function refused(result: {
+  readonly refusal: FileServiceRefusal;
+  readonly detail: string;
+}): HandlerOutput {
   return json(REFUSAL_STATUS[result.refusal], { error: result.refusal, detail: result.detail });
 }
 
@@ -333,8 +353,12 @@ const NOT_FOUND = json(404, { error: "not_found", detail: "no file with that id 
 export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, Handler>> {
   const { ctx, files } = deps;
 
-  const tenantOf = (principal: ResolvedPrincipal | null): string | null => principal?.tenantId ?? null;
-  const noTenant = json(401, { error: "tenant_required", detail: "request principal has no tenant" });
+  const tenantOf = (principal: ResolvedPrincipal | null): string | null =>
+    principal?.tenantId ?? null;
+  const noTenant = json(401, {
+    error: "tenant_required",
+    detail: "request principal has no tenant",
+  });
 
   const loadOwned = async (
     tenantId: string,
@@ -355,7 +379,8 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const sizeBytes = body["sizeBytes"];
     const checksum = body["checksumSha256"] ?? null;
     const extra = Object.keys(body).filter(
-      (k) => !["entity", "field", "filename", "contentType", "sizeBytes", "checksumSha256"].includes(k),
+      (k) =>
+        !["entity", "field", "filename", "contentType", "sizeBytes", "checksumSha256"].includes(k),
     );
     if (
       typeof entity !== "string" ||
@@ -440,7 +465,10 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const file = await loadOwned(tenantId, params["id"]);
     if (file === null) return NOT_FOUND;
     if (!mayWriteField(ctx, deps.authPrincipal(principal), file.entity, file.field)) {
-      return json(403, { error: "forbidden", detail: `this principal may not write ${file.entity}.${file.field}` });
+      return json(403, {
+        error: "forbidden",
+        detail: `this principal may not write ${file.entity}.${file.field}`,
+      });
     }
     // Completing twice is the same request answered twice, not a conflict.
     if (file.status === "available") return json(200, { file: file });
@@ -455,7 +483,10 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const file = await loadOwned(tenantId, params["id"]);
     if (file === null) return NOT_FOUND;
     if (!mayReadField(ctx, deps.authPrincipal(principal), file.entity, file.field)) {
-      return json(403, { error: "forbidden", detail: `this principal may not read ${file.entity}.${file.field}` });
+      return json(403, {
+        error: "forbidden",
+        detail: `this principal may not read ${file.entity}.${file.field}`,
+      });
     }
     return json(200, { file: file });
   };
@@ -466,10 +497,16 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const file = await loadOwned(tenantId, params["id"]);
     if (file === null) return NOT_FOUND;
     if (!mayReadField(ctx, deps.authPrincipal(principal), file.entity, file.field)) {
-      return json(403, { error: "forbidden", detail: `this principal may not read ${file.entity}.${file.field}` });
+      return json(403, {
+        error: "forbidden",
+        detail: `this principal may not read ${file.entity}.${file.field}`,
+      });
     }
     if (file.status !== "available") {
-      return json(409, { error: "not_available", detail: `the file is ${file.status}, not available` });
+      return json(409, {
+        error: "not_available",
+        detail: `the file is ${file.status}, not available`,
+      });
     }
     const result = await files.issueDownload(tenantId, file, actorOf(deps, principal, request.id));
     if (!result.ok) return refused(result);
@@ -482,7 +519,12 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const limitRaw = firstQuery(request.query["limit"]);
     const after = firstQuery(request.query["after"]) ?? null;
     const limit = limitRaw === undefined ? 50 : Number(limitRaw);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200 || (after !== null && !isFileId(after))) {
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 200 ||
+      (after !== null && !isFileId(after))
+    ) {
       return json(400, {
         error: "invalid_request",
         detail: "limit is an integer 1..200 and after is a file id",
@@ -511,7 +553,10 @@ export function buildFileHandlers(deps: FileRouteDeps): Readonly<Record<string, 
     const file = await loadOwned(tenantId, params["id"]);
     if (file === null) return NOT_FOUND;
     if (!mayWriteField(ctx, deps.authPrincipal(principal), file.entity, file.field)) {
-      return json(403, { error: "forbidden", detail: `this principal may not write ${file.entity}.${file.field}` });
+      return json(403, {
+        error: "forbidden",
+        detail: `this principal may not write ${file.entity}.${file.field}`,
+      });
     }
     // A record that names the file would be left pointing at nothing, so the delete is refused while
     // one does. The scan reads the owning entity alone — a file cannot be referenced from another

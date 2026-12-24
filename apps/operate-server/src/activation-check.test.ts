@@ -34,9 +34,15 @@ function extending(entityName: string, over: Partial<Manifest> = {}): Record<str
   return manifest as unknown as Record<string, unknown>;
 }
 
-function withMeta(manifest: Record<string, unknown>, meta: Record<string, unknown>): Record<string, unknown> {
+function withMeta(
+  manifest: Record<string, unknown>,
+  meta: Record<string, unknown>,
+): Record<string, unknown> {
   const current = manifest["meta"];
-  return { ...manifest, meta: { ...(typeof current === "object" && current !== null ? current : {}), ...meta } };
+  return {
+    ...manifest,
+    meta: { ...(typeof current === "object" && current !== null ? current : {}), ...meta },
+  };
 }
 
 describe("buildActivationCheck", () => {
@@ -47,7 +53,10 @@ describe("buildActivationCheck", () => {
 
   it("refuses a parent this deployment does not serve, naming the permitted one", async () => {
     const check = buildActivationCheck(options());
-    const refusal = await check(TENANT, withMeta(extending("Widget"), { extends: ["operate-erp/retail"] }));
+    const refusal = await check(
+      TENANT,
+      withMeta(extending("Widget"), { extends: ["operate-erp/retail"] }),
+    );
     expect(refusal?.kind).toBe("lineage_parent_unknown");
     expect(refusal?.sentence).toContain("operate-erp/core");
     expect(refusal?.issues.join(" ")).toContain("operate-erp/retail");
@@ -55,7 +64,10 @@ describe("buildActivationCheck", () => {
 
   it("refuses a lineage cycle", async () => {
     const check = buildActivationCheck(options());
-    const refusal = await check(TENANT, withMeta(extending("Widget"), { slug: ERP_CORE_PACK_SLUG }));
+    const refusal = await check(
+      TENANT,
+      withMeta(extending("Widget"), { slug: ERP_CORE_PACK_SLUG }),
+    );
     expect(refusal?.kind).toBe("lineage_cycle");
   });
 

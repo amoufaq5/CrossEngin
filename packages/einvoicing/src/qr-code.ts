@@ -14,12 +14,24 @@ const ECL_FORMAT: Readonly<Record<QrErrorCorrection, number>> = { L: 1, M: 0 };
 
 // ISO/IEC 18004 Table 9, by level then version (index 0 unused).
 const ECC_PER_BLOCK: readonly (readonly number[])[] = [
-  [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
-  [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+  [
+    -1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30,
+    30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
+  ],
+  [
+    -1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+  ],
 ];
 const BLOCKS: readonly (readonly number[])[] = [
-  [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
-  [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+  [
+    -1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14,
+    15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25,
+  ],
+  [
+    -1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23,
+    25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49,
+  ],
 ];
 
 function rawDataModules(ver: number): number {
@@ -34,7 +46,9 @@ function rawDataModules(ver: number): number {
 
 function dataCodewords(ver: number, ecl: QrErrorCorrection): number {
   const e = ECL_INDEX[ecl];
-  return Math.floor(rawDataModules(ver) / 8) - (ECC_PER_BLOCK[e]?.[ver] ?? 0) * (BLOCKS[e]?.[ver] ?? 0);
+  return (
+    Math.floor(rawDataModules(ver) / 8) - (ECC_PER_BLOCK[e]?.[ver] ?? 0) * (BLOCKS[e]?.[ver] ?? 0)
+  );
 }
 
 function gfMul(x: number, y: number): number {
@@ -112,7 +126,8 @@ export function encodeQr(data: Uint8Array | string, options: QrOptions = {}): Qr
   }
   const ccBits = version <= 9 ? 8 : 16;
   const capacityBits = dataCodewords(version, ecl) * 8;
-  if (4 + ccBits + bytes.length * 8 > capacityBits) throw new Error("data does not fit the requested version");
+  if (4 + ccBits + bytes.length * 8 > capacityBits)
+    throw new Error("data does not fit the requested version");
   const bits: number[] = [];
   const put = (value: number, len: number): void => {
     for (let i = len - 1; i >= 0; i--) bits.push((value >>> i) & 1);
@@ -190,7 +205,9 @@ export function encodeQr(data: Uint8Array | string, options: QrOptions = {}): Qr
       if ((i === 0 && j === 0) || (i === 0 && j === n - 1) || (i === n - 1 && j === 0)) continue;
       const ax = align[i] ?? 0;
       const ay = align[j] ?? 0;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++)
+          set(ax + dx, ay + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
     }
   }
   const drawFormat = (mask: number): void => {
@@ -240,20 +257,29 @@ export function encodeQr(data: Uint8Array | string, options: QrOptions = {}): Qr
   }
   const maskFn = (m: number, x: number, y: number): boolean => {
     switch (m) {
-      case 0: return (x + y) % 2 === 0;
-      case 1: return y % 2 === 0;
-      case 2: return x % 3 === 0;
-      case 3: return (x + y) % 3 === 0;
-      case 4: return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0;
-      case 5: return ((x * y) % 2) + ((x * y) % 3) === 0;
-      case 6: return (((x * y) % 2) + ((x * y) % 3)) % 2 === 0;
-      default: return (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
+      case 0:
+        return (x + y) % 2 === 0;
+      case 1:
+        return y % 2 === 0;
+      case 2:
+        return x % 3 === 0;
+      case 3:
+        return (x + y) % 3 === 0;
+      case 4:
+        return (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0;
+      case 5:
+        return ((x * y) % 2) + ((x * y) % 3) === 0;
+      case 6:
+        return (((x * y) % 2) + ((x * y) % 3)) % 2 === 0;
+      default:
+        return (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
     }
   };
   const applyMask = (m: number): void => {
     for (let y = 0; y < size; y++) {
       const row = modules[y];
-      for (let x = 0; x < size; x++) if (row !== undefined && !(isFunction[y]?.[x] ?? true) && maskFn(m, x, y)) row[x] = !row[x];
+      for (let x = 0; x < size; x++)
+        if (row !== undefined && !(isFunction[y]?.[x] ?? true) && maskFn(m, x, y)) row[x] = !row[x];
     }
   };
   let mask = options.mask ?? -1;
@@ -321,7 +347,10 @@ export function qrToSvg(qr: QrCode, modulePx = 4): string {
   const parts: string[] = [];
   qr.modules.forEach((row, y) =>
     row.forEach((dark, x) => {
-      if (dark) parts.push(`M${(x + quiet) * modulePx} ${(y + quiet) * modulePx}h${modulePx}v${modulePx}h-${modulePx}z`);
+      if (dark)
+        parts.push(
+          `M${(x + quiet) * modulePx} ${(y + quiet) * modulePx}h${modulePx}v${modulePx}h-${modulePx}z`,
+        );
     }),
   );
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${dim}" height="${dim}" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges"><rect width="${dim}" height="${dim}" fill="#fff"/><path d="${parts.join("")}" fill="#000"/></svg>`;

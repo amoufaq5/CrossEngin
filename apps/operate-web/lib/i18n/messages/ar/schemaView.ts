@@ -26,5 +26,10 @@ export const schemaView: TranslationOf<typeof en> = {
   "schemaView.traits": "السمات",
   "schemaView.type": "النوع",
   "schemaView.v": "الإصدار {version}",
-  "schemaView.nGrants": { one: "صلاحية واحدة", two: "صلاحيتان", few: "{count} صلاحيات", other: "{count} صلاحية" },
+  "schemaView.nGrants": {
+    one: "صلاحية واحدة",
+    two: "صلاحيتان",
+    few: "{count} صلاحيات",
+    other: "{count} صلاحية",
+  },
 };

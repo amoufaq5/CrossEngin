@@ -54,7 +54,9 @@ export const POSTMORTEM_STATUSES = ["drafting", "review", "published", "amended"
 export type PostmortemStatus = (typeof POSTMORTEM_STATUSES)[number];
 
 /** The postmortem moves the console offers; a mirror of the contract's map, fenced in the test. */
-export const POSTMORTEM_TRANSITIONS: Readonly<Record<PostmortemStatus, ReadonlyArray<PostmortemStatus>>> = {
+export const POSTMORTEM_TRANSITIONS: Readonly<
+  Record<PostmortemStatus, ReadonlyArray<PostmortemStatus>>
+> = {
   drafting: ["review"],
   review: ["drafting", "published"],
   published: ["amended"],
@@ -148,7 +150,12 @@ export class IncidentError extends Error {
   readonly code: string | null;
   readonly detail: string;
   readonly blockers: ReadonlyArray<string>;
-  constructor(status: number, code: string | null, detail: string, blockers: ReadonlyArray<string>) {
+  constructor(
+    status: number,
+    code: string | null,
+    detail: string,
+    blockers: ReadonlyArray<string>,
+  ) {
     super(detail);
     this.name = "IncidentError";
     this.status = status;
@@ -168,7 +175,12 @@ export function incidentErrorFrom(status: number, text: string): IncidentError {
   try {
     body = JSON.parse(text);
   } catch {
-    return new IncidentError(status, null, text.trim() || tr("common.requestFailed", { status }), []);
+    return new IncidentError(
+      status,
+      null,
+      text.trim() || tr("common.requestFailed", { status }),
+      [],
+    );
   }
   const obj = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const code = typeof obj["error"] === "string" ? obj["error"] : null;
@@ -230,7 +242,11 @@ export async function listIncidents(params: {
     unreadable?: UnreadableRow[];
     page?: { nextCursor?: string | null };
   }>(`${BASE}${qs ? `?${qs}` : ""}`);
-  return { data: json.data, unreadable: json.unreadable ?? [], nextCursor: json.page?.nextCursor ?? null };
+  return {
+    data: json.data,
+    unreadable: json.unreadable ?? [],
+    nextCursor: json.page?.nextCursor ?? null,
+  };
 }
 
 export function getIncident(id: string): Promise<IncidentDetail> {
@@ -246,30 +262,50 @@ export function declareIncident(body: {
   return send("POST", BASE, body);
 }
 
-function act<T = StoredIncident>(id: string, suffix: string, body: unknown, method: "POST" | "PUT" = "POST"): Promise<T> {
+function act<T = StoredIncident>(
+  id: string,
+  suffix: string,
+  body: unknown,
+  method: "POST" | "PUT" = "POST",
+): Promise<T> {
   return send<T>(method, `${BASE}/${encodeURIComponent(id)}/${suffix}`, body);
 }
 
-export const assignRole = (id: string, body: { revision: number; role: string; userId: string; reason?: string }) =>
-  act(id, "roles", body);
-export const changeSeverity = (id: string, body: { revision: number; severity: Severity; reason: string }) =>
-  act(id, "severity", body);
+export const assignRole = (
+  id: string,
+  body: { revision: number; role: string; userId: string; reason?: string },
+) => act(id, "roles", body);
+export const changeSeverity = (
+  id: string,
+  body: { revision: number; severity: Severity; reason: string },
+) => act(id, "severity", body);
 export const transitionIncident = (
   id: string,
-  body: { revision: number; to: IncidentStatus; rootCause?: string; cancelledReason?: string; message?: string },
+  body: {
+    revision: number;
+    to: IncidentStatus;
+    rootCause?: string;
+    cancelledReason?: string;
+    message?: string;
+  },
 ) => act(id, "transition", body);
 export const addNote = (id: string, body: { revision: number; kind: string; message: string }) =>
   act(id, "notes", body);
-export const attestExternalCommunication = (id: string, body: { revision: number; reference: string }) =>
-  act(id, "external-communication", body);
+export const attestExternalCommunication = (
+  id: string,
+  body: { revision: number; reference: string },
+) => act(id, "external-communication", body);
 export const attachPostmortem = (id: string, body: { revision: number; postmortemId: string }) =>
   act(id, "postmortem", body);
 export const draftPostmortem = (id: string, body: Record<string, unknown>) =>
   act<StoredPostmortem>(id, "postmortems", body);
 export const reviewPostmortem = (id: string, pmId: string, body: { revision: number }) =>
   act<StoredPostmortem>(id, `postmortems/${encodeURIComponent(pmId)}/review`, body);
-export const transitionPostmortem = (id: string, pmId: string, body: { revision: number; to: PostmortemStatus }) =>
-  act<StoredPostmortem>(id, `postmortems/${encodeURIComponent(pmId)}/transition`, body);
+export const transitionPostmortem = (
+  id: string,
+  pmId: string,
+  body: { revision: number; to: PostmortemStatus },
+) => act<StoredPostmortem>(id, `postmortems/${encodeURIComponent(pmId)}/transition`, body);
 
 /**
  * The inputs a transition needs from the operator, beyond the revision — read off the blockers the
@@ -287,12 +323,16 @@ export function transitionInputsNeeded(blockers: ReadonlyArray<string>): {
   return {
     rootCause,
     cancelledReason,
-    otherBlockers: blockers.filter((b) => !b.startsWith("rootCause") && !b.startsWith("cancelledReason")),
+    otherBlockers: blockers.filter(
+      (b) => !b.startsWith("rootCause") && !b.startsWith("cancelledReason"),
+    ),
   };
 }
 
 /** Roles held now — assignments not handed off, which is what the contract counts toward triage. */
-export function activeRoles(assignments: ReadonlyArray<RoleAssignment>): ReadonlyArray<RoleAssignment> {
+export function activeRoles(
+  assignments: ReadonlyArray<RoleAssignment>,
+): ReadonlyArray<RoleAssignment> {
   return assignments.filter((a) => a.handedOffAt === null);
 }
 

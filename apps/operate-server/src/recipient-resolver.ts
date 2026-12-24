@@ -380,7 +380,9 @@ export class PostgresRecipientResolver {
     if (plan.kind === "roles") {
       params.push([...plan.roles]);
       const n = params.length;
-      conditions.push(`(m.primary_role = ANY($${n}::text[]) OR m.secondary_roles && $${n}::text[])`);
+      conditions.push(
+        `(m.primary_role = ANY($${n}::text[]) OR m.secondary_roles && $${n}::text[])`,
+      );
     } else if (plan.kind === "user") {
       params.push(plan.userId);
       conditions.push(`m.user_id = $${params.length}::uuid`);
@@ -405,9 +407,11 @@ export class PostgresRecipientResolver {
     audience: unknown,
   ): Promise<readonly ResolvedRecipient[]> {
     const applicant = applicantAudienceOf(audience);
-    if (applicant !== null) return this.resolveApplicant(tenantId, applicant.tenantId, applicant.candidateId);
+    if (applicant !== null)
+      return this.resolveApplicant(tenantId, applicant.tenantId, applicant.candidateId);
     const requester = requesterAudienceOf(audience);
-    if (requester !== null) return this.resolveRequester(tenantId, requester.tenantId, requester.requestId);
+    if (requester !== null)
+      return this.resolveRequester(tenantId, requester.tenantId, requester.requestId);
     const plan = this.planFor(tenantId, audience);
     if (plan === null) return [];
     if (plan.kind === "roles" && plan.roles.length === 0) return [];
@@ -452,7 +456,8 @@ export class PostgresRecipientResolver {
           email: "",
           withheld: {
             code: APPLICANT_WITHHELD_CODES.lookupUnavailable,
-            reason: "this deployment has no applicant address source, so an applicant's message cannot be sent",
+            reason:
+              "this deployment has no applicant address source, so an applicant's message cannot be sent",
           },
         },
       ];
@@ -487,14 +492,23 @@ export class PostgresRecipientResolver {
       { ...base, email: "", withheld: { code, reason } },
     ];
     if (this.requesters === undefined) {
-      return withheld(REQUESTER_WITHHELD_CODES.noAddress, "this deployment reads no requester address");
+      return withheld(
+        REQUESTER_WITHHELD_CODES.noAddress,
+        "this deployment reads no requester address",
+      );
     }
     const address = await this.requesters(tenantId, requestId);
     if (address === undefined) {
-      return withheld(REQUESTER_WITHHELD_CODES.requestGone, "the request this notice is about is no longer held");
+      return withheld(
+        REQUESTER_WITHHELD_CODES.requestGone,
+        "the request this notice is about is no longer held",
+      );
     }
     if (!isSendableRequesterAddress(address)) {
-      return withheld(REQUESTER_WITHHELD_CODES.noAddress, "the request names no address a notice can be sent to");
+      return withheld(
+        REQUESTER_WITHHELD_CODES.noAddress,
+        "the request names no address a notice can be sent to",
+      );
     }
     return [{ ...base, email: address }];
   }

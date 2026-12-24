@@ -213,7 +213,11 @@ export class ServingMetrics implements RequestObserver {
       end: (status) => {
         if (ended) return;
         ended = true;
-        this.recordRequest(this.operationLabel(slot.operation), status, this.monotonicMs() - startedAt);
+        this.recordRequest(
+          this.operationLabel(slot.operation),
+          status,
+          this.monotonicMs() - startedAt,
+        );
       },
     };
   }
@@ -251,7 +255,13 @@ export class ServingMetrics implements RequestObserver {
 
   recordQueueReadError(): void {
     this.queueReadErrors += 1;
-    this.queue = { ...this.queue, mode: "unavailable", jobs: null, dispatches: null, complete: false };
+    this.queue = {
+      ...this.queue,
+      mode: "unavailable",
+      jobs: null,
+      dispatches: null,
+      complete: false,
+    };
   }
 
   /** Marks the integrity proof as running in this process, so its gauges render. */
@@ -322,11 +332,19 @@ export class ServingMetrics implements RequestObserver {
 
     family("crossengin_build_info", "gauge", "The operate-server version this process runs.");
     out.push(sample("crossengin_build_info", { version: this.opts.version }, 1));
-    family("crossengin_process_start_time_seconds", "gauge", "When this process started, in Unix seconds.");
+    family(
+      "crossengin_process_start_time_seconds",
+      "gauge",
+      "When this process started, in Unix seconds.",
+    );
     out.push(sample("crossengin_process_start_time_seconds", {}, this.opts.startedAtMs / 1000));
     family("crossengin_process_uptime_seconds", "gauge", "Seconds since this process started.");
     out.push(
-      sample("crossengin_process_uptime_seconds", {}, Math.max(0, this.nowMs() - this.opts.startedAtMs) / 1000),
+      sample(
+        "crossengin_process_uptime_seconds",
+        {},
+        Math.max(0, this.nowMs() - this.opts.startedAtMs) / 1000,
+      ),
     );
 
     family(
@@ -344,7 +362,9 @@ export class ServingMetrics implements RequestObserver {
       "histogram",
       "Time from the listener receiving a request to its response being ready, by operationId.",
     );
-    for (const [operation, h] of [...this.latency.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    for (const [operation, h] of [...this.latency.entries()].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
       let cumulative = 0;
       for (let i = 0; i < LATENCY_BUCKETS_SECONDS.length; i += 1) {
         cumulative += h.buckets[i]!;
@@ -356,7 +376,13 @@ export class ServingMetrics implements RequestObserver {
           ),
         );
       }
-      out.push(sample("crossengin_http_request_duration_seconds_bucket", { operation, le: "+Inf" }, h.count));
+      out.push(
+        sample(
+          "crossengin_http_request_duration_seconds_bucket",
+          { operation, le: "+Inf" },
+          h.count,
+        ),
+      );
       out.push(sample("crossengin_http_request_duration_seconds_sum", { operation }, h.sum));
       out.push(sample("crossengin_http_request_duration_seconds_count", { operation }, h.count));
     }
@@ -383,12 +409,26 @@ export class ServingMetrics implements RequestObserver {
     if (pool !== null) {
       family("crossengin_db_pool_connections", "gauge", "Serving pool connections open, by state.");
       out.push(sample("crossengin_db_pool_connections", { state: "idle" }, pool.idle));
-      out.push(sample("crossengin_db_pool_connections", { state: "in_use" }, Math.max(0, pool.total - pool.idle)));
+      out.push(
+        sample(
+          "crossengin_db_pool_connections",
+          { state: "in_use" },
+          Math.max(0, pool.total - pool.idle),
+        ),
+      );
       family("crossengin_db_pool_connections_total", "gauge", "Serving pool connections open.");
       out.push(sample("crossengin_db_pool_connections_total", {}, pool.total));
-      family("crossengin_db_pool_waiting", "gauge", "Requests queued for a free serving pool connection.");
+      family(
+        "crossengin_db_pool_waiting",
+        "gauge",
+        "Requests queued for a free serving pool connection.",
+      );
       out.push(sample("crossengin_db_pool_waiting", {}, pool.waiting));
-      family("crossengin_db_pool_max", "gauge", "The serving pool's configured ceiling (--pg-pool-max).");
+      family(
+        "crossengin_db_pool_max",
+        "gauge",
+        "The serving pool's configured ceiling (--pg-pool-max).",
+      );
       out.push(sample("crossengin_db_pool_max", {}, pool.max));
     }
 
@@ -414,7 +454,9 @@ export class ServingMetrics implements RequestObserver {
         "gauge",
         "When the queue gauges were last read successfully, in Unix seconds.",
       );
-      out.push(sample("crossengin_queue_last_read_timestamp_seconds", {}, this.queueLastSuccessMs / 1000));
+      out.push(
+        sample("crossengin_queue_last_read_timestamp_seconds", {}, this.queueLastSuccessMs / 1000),
+      );
     }
     if (this.queue.mode !== "unavailable" && this.queue.durationMs !== undefined) {
       family(
@@ -425,7 +467,11 @@ export class ServingMetrics implements RequestObserver {
       out.push(sample("crossengin_queue_read_duration_seconds", {}, this.queue.durationMs / 1000));
     }
     if (this.queue.mode === "per_tenant") {
-      family("crossengin_queue_tenants_read", "gauge", "Tenants the last per-tenant queue read counted.");
+      family(
+        "crossengin_queue_tenants_read",
+        "gauge",
+        "Tenants the last per-tenant queue read counted.",
+      );
       out.push(sample("crossengin_queue_tenants_read", {}, this.queue.tenantsRead));
     }
     if (this.queue.jobs !== null) {
@@ -441,7 +487,9 @@ export class ServingMetrics implements RequestObserver {
         "Notification dispatches still in the drain's hands, by status (the drain backlog).",
       );
       for (const status of QUEUE_DISPATCH_STATUSES) {
-        out.push(sample("crossengin_notification_dispatches", { status }, this.queue.dispatches[status]));
+        out.push(
+          sample("crossengin_notification_dispatches", { status }, this.queue.dispatches[status]),
+        );
       }
     }
 
@@ -452,9 +500,12 @@ export class ServingMetrics implements RequestObserver {
         "Chain scopes by the integrity proof's latest verdict for each (counts only).",
       );
       const counts = new Map<IntegrityVerdict, number>(INTEGRITY_VERDICTS.map((v) => [v, 0]));
-      for (const verdict of this.integrityByScope.values()) counts.set(verdict, (counts.get(verdict) ?? 0) + 1);
+      for (const verdict of this.integrityByScope.values())
+        counts.set(verdict, (counts.get(verdict) ?? 0) + 1);
       for (const verdict of INTEGRITY_VERDICTS) {
-        out.push(sample("crossengin_integrity_proof_scopes", { verdict }, counts.get(verdict) ?? 0));
+        out.push(
+          sample("crossengin_integrity_proof_scopes", { verdict }, counts.get(verdict) ?? 0),
+        );
       }
       if (this.integrityLastPassMs !== null) {
         family(
@@ -463,10 +514,18 @@ export class ServingMetrics implements RequestObserver {
           "When the integrity proof last recorded a verdict, in Unix seconds.",
         );
         out.push(
-          sample("crossengin_integrity_proof_last_verdict_timestamp_seconds", {}, this.integrityLastPassMs / 1000),
+          sample(
+            "crossengin_integrity_proof_last_verdict_timestamp_seconds",
+            {},
+            this.integrityLastPassMs / 1000,
+          ),
         );
       }
-      family("crossengin_integrity_proof_errors_total", "counter", "Integrity proof scope passes that errored.");
+      family(
+        "crossengin_integrity_proof_errors_total",
+        "counter",
+        "Integrity proof scope passes that errored.",
+      );
       out.push(sample("crossengin_integrity_proof_errors_total", {}, this.integrityErrors));
       family(
         "crossengin_integrity_proof_skipped_total",
@@ -477,7 +536,11 @@ export class ServingMetrics implements RequestObserver {
     }
     const trace = this.traceSource?.() ?? null;
     if (trace !== null) {
-      family("crossengin_trace_spans_exported_total", "counter", "Spans the OTLP exporter delivered.");
+      family(
+        "crossengin_trace_spans_exported_total",
+        "counter",
+        "Spans the OTLP exporter delivered.",
+      );
       out.push(sample("crossengin_trace_spans_exported_total", {}, trace.exported));
       family(
         "crossengin_trace_spans_dropped_total",
@@ -485,7 +548,11 @@ export class ServingMetrics implements RequestObserver {
         "Spans dropped: the queue was full, a batch failed, or shutdown came first.",
       );
       out.push(sample("crossengin_trace_spans_dropped_total", {}, trace.dropped));
-      family("crossengin_trace_export_failures_total", "counter", "OTLP export batches that failed.");
+      family(
+        "crossengin_trace_export_failures_total",
+        "counter",
+        "OTLP export batches that failed.",
+      );
       out.push(sample("crossengin_trace_export_failures_total", {}, trace.failedBatches));
       family("crossengin_trace_spans_queued", "gauge", "Spans waiting for the next export batch.");
       out.push(sample("crossengin_trace_spans_queued", {}, trace.queued));
@@ -516,10 +583,16 @@ function sortedEntries(map: Map<string, number>): [string, number][] {
 }
 
 /** One sample line. Label values are escaped as the exposition format requires. */
-export function sample(name: string, labels: Readonly<Record<string, string>>, value: number): string {
+export function sample(
+  name: string,
+  labels: Readonly<Record<string, string>>,
+  value: number,
+): string {
   const keys = Object.keys(labels);
   const rendered =
-    keys.length === 0 ? "" : `{${keys.map((k) => `${k}="${escapeLabelValue(labels[k] ?? "")}"`).join(",")}}`;
+    keys.length === 0
+      ? ""
+      : `{${keys.map((k) => `${k}="${escapeLabelValue(labels[k] ?? "")}"`).join(",")}}`;
   return `${name}${rendered} ${formatValue(value)}`;
 }
 

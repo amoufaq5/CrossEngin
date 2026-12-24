@@ -112,12 +112,18 @@ export default function PlatformConsolePage() {
           <button
             onClick={load}
             className="rounded-lg border border-line px-3 py-2 text-sm text-ink-muted hover:bg-surface-soft"
-          >{tr("common.refresh")}</button>
-          <Link href="/platform/new" className="btn-primary ms-auto">{tr("common.newTenant")}</Link>
+          >
+            {tr("common.refresh")}
+          </button>
+          <Link href="/platform/new" className="btn-primary ms-auto">
+            {tr("common.newTenant")}
+          </Link>
         </div>
 
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("platform.couldNotLoadTenants", { error })}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {trn("platform.couldNotLoadTenants", { error })}
+          </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -136,12 +142,18 @@ export default function PlatformConsolePage() {
             <tbody className="divide-y divide-line">
               {busy && tenants.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-ink-faint">{tr("common.loading")}</td>
+                  <td colSpan={7} className="px-4 py-8 text-center text-ink-faint">
+                    {tr("common.loading")}
+                  </td>
                 </tr>
               )}
               {!busy && tenants.length === 0 && !error && (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-ink-faint">{trn("platform.noTenants", { v0: status !== "all" ? tr("platform.status", { status }) : "" })}</td>
+                  <td colSpan={7} className="px-4 py-8 text-center text-ink-faint">
+                    {trn("platform.noTenants", {
+                      v0: status !== "all" ? tr("platform.status", { status }) : "",
+                    })}
+                  </td>
                 </tr>
               )}
               {tenants.map((t) => (
@@ -158,14 +170,20 @@ export default function PlatformConsolePage() {
                   <td className="px-4 py-2.5">
                     <Badge value={t.status} />
                   </td>
-                  <td className="px-4 py-2.5 text-ink-muted">{t.tier ? tenantTierLabel(t.tier) : "—"}</td>
-                  <td className="px-4 py-2.5 text-ink-muted">{t.region ? tenantRegionLabel(t.region) : "—"}</td>
+                  <td className="px-4 py-2.5 text-ink-muted">
+                    {t.tier ? tenantTierLabel(t.tier) : "—"}
+                  </td>
+                  <td className="px-4 py-2.5 text-ink-muted">
+                    {t.region ? tenantRegionLabel(t.region) : "—"}
+                  </td>
                   <td className="px-4 py-2.5 text-ink-muted">{formatCell(t.createdAt, "date")}</td>
                   <td className="px-4 py-2.5 text-end">
                     <Link
                       href={`/platform/${encodeURIComponent(t.id)}`}
                       className="text-sm font-medium text-brand-600 hover:text-brand-700"
-                    >{tr("common.open")}</Link>
+                    >
+                      {tr("common.open")}
+                    </Link>
                   </td>
                 </tr>
               ))}
@@ -174,7 +192,12 @@ export default function PlatformConsolePage() {
         </div>
 
         <div className="mt-3 flex items-center gap-3">
-          <p className="text-xs text-ink-faint">{trn("common.shown", { length: tenants.length, v0: nextCursor !== null ? tr("common.moreAvailable") : "" })}</p>
+          <p className="text-xs text-ink-faint">
+            {trn("common.shown", {
+              length: tenants.length,
+              v0: nextCursor !== null ? tr("common.moreAvailable") : "",
+            })}
+          </p>
           {nextCursor !== null && (
             <button
               onClick={loadMore}

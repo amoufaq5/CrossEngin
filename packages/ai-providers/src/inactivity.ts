@@ -49,7 +49,9 @@ export interface InactivityWatchdog {
 export function resolveInactivityTimeoutMs(value: number | undefined): number {
   if (value === undefined) return DEFAULT_PROVIDER_INACTIVITY_TIMEOUT_MS;
   if (!Number.isFinite(value) || value < MIN_PROVIDER_INACTIVITY_TIMEOUT_MS) {
-    throw new Error(`inactivity timeout must be a finite number >= ${MIN_PROVIDER_INACTIVITY_TIMEOUT_MS.toString()}ms, got ${String(value)}`);
+    throw new Error(
+      `inactivity timeout must be a finite number >= ${MIN_PROVIDER_INACTIVITY_TIMEOUT_MS.toString()}ms, got ${String(value)}`,
+    );
   }
   return Math.floor(value);
 }

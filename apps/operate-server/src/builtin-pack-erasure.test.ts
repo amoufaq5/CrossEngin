@@ -23,7 +23,8 @@ describe("built-in packs declare what erasure does (ADR-0615)", () => {
       const byName = new Map((manifest.entities ?? []).map((e) => [e.name, e] as const));
       const undeclared = reached.filter((e) => byName.get(e)?.erasure === undefined);
       expect(undeclared).toEqual([]);
-      for (const e of reached) expect(byName.get(e)?.erasure?.reason.length ?? 0).toBeGreaterThan(0);
+      for (const e of reached)
+        expect(byName.get(e)?.erasure?.reason.length ?? 0).toBeGreaterThan(0);
       expect(erasureCascadeConflicts(manifest)).toEqual([]);
       expect(() => validateErasureDeclarations(manifest)).not.toThrow();
     });

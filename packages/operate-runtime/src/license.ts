@@ -81,7 +81,11 @@ export function b64urlDecode(encoded: string): string | null {
  * base64url-encoded canonical JSON of the claims and signature is the base64 Ed25519
  * signature over that payload *string*.
  */
-export function signLicense(privateKeyBase64: string, publicKeyBase64: string, claims: LicenseClaims): string {
+export function signLicense(
+  privateKeyBase64: string,
+  publicKeyBase64: string,
+  claims: LicenseClaims,
+): string {
   const payload = b64urlEncode(canonicalJson(claims));
   const signature = signEd25519(privateKeyBase64, publicKeyBase64, payload);
   return `${payload}.${signature}`;
@@ -169,7 +173,8 @@ export class LicenseEntitlementResolver implements EntitlementResolver {
     } = { status: claims.status };
     if (claims.planId !== undefined) entitlement.planId = claims.planId;
     if (claims.features !== undefined) entitlement.features = claims.features;
-    if (claims.maxRecordsPerEntity !== undefined) entitlement.maxRecordsPerEntity = claims.maxRecordsPerEntity;
+    if (claims.maxRecordsPerEntity !== undefined)
+      entitlement.maxRecordsPerEntity = claims.maxRecordsPerEntity;
     return entitlement;
   }
 }

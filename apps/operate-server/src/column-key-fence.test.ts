@@ -33,8 +33,10 @@ function fakeConn(captured: Captured[]): PgConnection {
       captured.push({ sql, params });
       return { rows: [], rowCount: 0 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (inner: PgConnection) => Promise<T>) => fn(tx)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (inner: PgConnection) => Promise<T>) =>
+      fn(tx)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return tx;
@@ -47,14 +49,14 @@ function fakeStore(current: number | null, fresh: StoredDataKey | null): Postgre
   } as unknown as PostgresDataKeyStore;
 }
 
-async function setKeyThrough(
-  conn: PgConnection,
-  key: string,
-): Promise<void> {
+async function setKeyThrough(conn: PgConnection, key: string): Promise<void> {
   await conn.transaction(async (tx) => {
     await tx.query("SELECT set_config('app.current_tenant_id', $1, true)", [TENANT]);
     await tx.query(SET_KEY, [COLUMN_ENCRYPTION_KEY_SETTING, key]);
-    await tx.query("INSERT INTO public.patient (mrn) VALUES (pgp_sym_encrypt($1, current_setting('app.column_encryption_key')))", ["x"]);
+    await tx.query(
+      "INSERT INTO public.patient (mrn) VALUES (pgp_sym_encrypt($1, current_setting('app.column_encryption_key')))",
+      ["x"],
+    );
   });
 }
 
@@ -166,7 +168,10 @@ describe("fenceColumnKeyGeneration", () => {
     const captured: Captured[] = [];
     const ledger = new ColumnKeyLedger();
     ledger.record(TENANT, OLD_KEY, 3);
-    const fenced = fenceColumnKeyGeneration(fakeConn(captured), { store: fakeStore(3, null), ledger });
+    const fenced = fenceColumnKeyGeneration(fakeConn(captured), {
+      store: fakeStore(3, null),
+      ledger,
+    });
     await fenced.transaction(async (tx) => {
       await tx.query("SELECT set_config($1, $2, true)", ["app.something_else", OLD_KEY]);
     });

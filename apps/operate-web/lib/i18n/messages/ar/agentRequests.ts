@@ -3,7 +3,8 @@ import type { agentRequests as en } from "../en/agentRequests";
 
 export const agentRequests: TranslationOf<typeof en> = {
   "agentRequests.agent": "وكيل",
-  "agentRequests.agentFilesRequestWhenServer": "يقدّم الوكيل طلبًا حين لا يسمح له الخادم بالتصرف وحده. الاعتماد ينفّذ الطلب باسمك مع كل الفحوص التي يمر بها طلبك أنت، ويُسجَّل باسمك. ترى الطلبات التي تسمح لك أدوارك بتنفيذها.",
+  "agentRequests.agentFilesRequestWhenServer":
+    "يقدّم الوكيل طلبًا حين لا يسمح له الخادم بالتصرف وحده. الاعتماد ينفّذ الطلب باسمك مع كل الفحوص التي يمر بها طلبك أنت، ويُسجَّل باسمك. ترى الطلبات التي تسمح لك أدوارك بتنفيذها.",
   "agentRequests.agentRequests": "طلبات الوكلاء",
   "agentRequests.approvedButDidNotGo": "اعتُمد لكنه لم يُنفَّذ: {v0}.",
   "agentRequests.asked": "طُلب {v0}{v1}{v2}{v3}",

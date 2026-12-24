@@ -120,7 +120,9 @@ function fakeRecipientDb(): FakeDb {
         const user = users.find((u) => u["id"] === m["user_id"]);
         if (user === undefined || user["status"] !== "active") continue;
         // The outer join on the person's number confirmation (ADR-0572).
-        const v = sql.includes("LEFT JOIN") ? verifications.find((r) => r["user_id"] === m["user_id"]) : undefined;
+        const v = sql.includes("LEFT JOIN")
+          ? verifications.find((r) => r["user_id"] === m["user_id"])
+          : undefined;
         joined.push({
           ...m,
           email: user["email"],
@@ -193,7 +195,13 @@ function fakeRecipientDb(): FakeDb {
 
 function seedDirectory(db: FakeDb): void {
   db.users.push(
-    { id: ADMIN, email: "admin@a.example", phone_e164: "+15550100", display_name: "A Admin", status: "active" },
+    {
+      id: ADMIN,
+      email: "admin@a.example",
+      phone_e164: "+15550100",
+      display_name: "A Admin",
+      status: "active",
+    },
     { id: SECONDARY_ADMIN, email: "second@a.example", display_name: null, status: "active" },
     { id: VIEWER, email: "viewer@a.example", display_name: "A Viewer", status: "active" },
     { id: SUSPENDED, email: "suspended@a.example", display_name: null, status: "suspended" },
@@ -201,7 +209,13 @@ function seedDirectory(db: FakeDb): void {
     { id: OTHER_TENANT_ADMIN, email: "admin@b.example", display_name: null, status: "active" },
   );
   db.memberships.push(
-    { user_id: ADMIN, tenant_id: TENANT_A, primary_role: "erp_admin", secondary_roles: [], status: "active" },
+    {
+      user_id: ADMIN,
+      tenant_id: TENANT_A,
+      primary_role: "erp_admin",
+      secondary_roles: [],
+      status: "active",
+    },
     {
       user_id: SECONDARY_ADMIN,
       tenant_id: TENANT_A,
@@ -209,9 +223,27 @@ function seedDirectory(db: FakeDb): void {
       secondary_roles: ["tenant_admin", "erp_accountant"],
       status: "active",
     },
-    { user_id: VIEWER, tenant_id: TENANT_A, primary_role: "erp_viewer", secondary_roles: [], status: "active" },
-    { user_id: SUSPENDED, tenant_id: TENANT_A, primary_role: "erp_admin", secondary_roles: [], status: "active" },
-    { user_id: REVOKED, tenant_id: TENANT_A, primary_role: "erp_admin", secondary_roles: [], status: "revoked" },
+    {
+      user_id: VIEWER,
+      tenant_id: TENANT_A,
+      primary_role: "erp_viewer",
+      secondary_roles: [],
+      status: "active",
+    },
+    {
+      user_id: SUSPENDED,
+      tenant_id: TENANT_A,
+      primary_role: "erp_admin",
+      secondary_roles: [],
+      status: "active",
+    },
+    {
+      user_id: REVOKED,
+      tenant_id: TENANT_A,
+      primary_role: "erp_admin",
+      secondary_roles: [],
+      status: "revoked",
+    },
     {
       user_id: OTHER_TENANT_ADMIN,
       tenant_id: TENANT_B,
@@ -254,9 +286,9 @@ function suppressionRow(overrides: Record<string, unknown> = {}): Record<string,
 describe("recipient-resolver — construction", () => {
   it("rejects a malicious schema name before any SQL runs", async () => {
     const db = fakeRecipientDb();
-    expect(() => new PostgresRecipientResolver(db.conn, { schema: "public; DROP TABLE x" })).toThrow(
-      /invalid schema/,
-    );
+    expect(
+      () => new PostgresRecipientResolver(db.conn, { schema: "public; DROP TABLE x" }),
+    ).toThrow(/invalid schema/);
     expect(() => new PostgresRecipientResolver(db.conn, { schema: "Bad-Schema" })).toThrow(
       /invalid schema/,
     );
@@ -267,7 +299,9 @@ describe("recipient-resolver — construction", () => {
   it("defaults to meta and interpolates a valid custom schema into every table reference", async () => {
     const db = fakeRecipientDb();
     await new PostgresRecipientResolver(db.conn).activeSuppressions(TENANT_A, "email", NOW);
-    expect(db.captured.find((c) => isRead(c))?.sql).toContain("FROM meta.notification_suppressions");
+    expect(db.captured.find((c) => isRead(c))?.sql).toContain(
+      "FROM meta.notification_suppressions",
+    );
     db.captured.length = 0;
     const resolver = new PostgresRecipientResolver(db.conn, { schema: "ops" });
     await resolver.resolveAudience(TENANT_A, { kind: "tenant_admins", tenantId: TENANT_A });
@@ -321,11 +355,13 @@ describe("recipient-resolver — tenant context", () => {
     const db = fakeRecipientDb();
     const resolver = new PostgresRecipientResolver(db.conn);
     const evil = "robert'); DROP TABLE users;--";
-    await expect(resolver.resolveAudience(evil, { kind: "specific_user", userId: ADMIN })).rejects.toThrow(
+    await expect(
+      resolver.resolveAudience(evil, { kind: "specific_user", userId: ADMIN }),
+    ).rejects.toThrow(/invalid tenantId/);
+    await expect(resolver.preferencesFor(evil, [ADMIN])).rejects.toThrow(/invalid tenantId/);
+    await expect(resolver.activeSuppressions(evil, "email", NOW)).rejects.toThrow(
       /invalid tenantId/,
     );
-    await expect(resolver.preferencesFor(evil, [ADMIN])).rejects.toThrow(/invalid tenantId/);
-    await expect(resolver.activeSuppressions(evil, "email", NOW)).rejects.toThrow(/invalid tenantId/);
     expect(db.captured).toHaveLength(0);
   });
 
@@ -724,9 +760,9 @@ describe("recipient-resolver — activeSuppressions", () => {
       suppressionRow({ recipient_address: "private@person.example", reason: "nope" }),
     );
     const resolver = new PostgresRecipientResolver(db.conn);
-    await expect(
-      resolver.activeSuppressions(TENANT_A, "email", NOW),
-    ).rejects.toThrow(/supp_hardbounce01/);
+    await expect(resolver.activeSuppressions(TENANT_A, "email", NOW)).rejects.toThrow(
+      /supp_hardbounce01/,
+    );
     await expect(resolver.activeSuppressions(TENANT_A, "email", NOW)).rejects.not.toThrow(
       /private@person\.example/,
     );
@@ -951,7 +987,12 @@ describe("recipient-resolver — identityFor", () => {
   it("returns null for an invited membership", async () => {
     const db = fakeRecipientDb();
     seedDirectory(db);
-    db.users.push({ id: STRANGER, email: "invited@a.example", display_name: null, status: "active" });
+    db.users.push({
+      id: STRANGER,
+      email: "invited@a.example",
+      display_name: null,
+      status: "active",
+    });
     db.memberships.push({
       user_id: STRANGER,
       tenant_id: TENANT_A,
@@ -1096,7 +1137,14 @@ describe("recipient-resolver — an applicant (ADR-0571)", () => {
     });
     const out = await resolver.resolveAudience(TENANT_A, audience);
     expect(out).toEqual([
-      { userId: "applicant:rec_cand1", email: "ann@example.test", phoneE164: null, displayName: null, primaryRole: "", secondaryRoles: [] },
+      {
+        userId: "applicant:rec_cand1",
+        email: "ann@example.test",
+        phoneE164: null,
+        displayName: null,
+        primaryRole: "",
+        secondaryRoles: [],
+      },
     ]);
     expect(asked).toEqual([`${TENANT_A}:rec_cand1`]);
     expect(db.captured).toEqual([]);
@@ -1105,11 +1153,20 @@ describe("recipient-resolver — an applicant (ADR-0571)", () => {
   it("answers a withheld recipient for an anonymised candidate, and with no source at all", async () => {
     const db = fakeRecipientDb();
     const anonymised = new PostgresRecipientResolver(db.conn, {
-      applicants: async () => ({ kind: "withheld", code: "applicant_anonymised", reason: "anonymised" }),
+      applicants: async () => ({
+        kind: "withheld",
+        code: "applicant_anonymised",
+        reason: "anonymised",
+      }),
     });
-    expect((await anonymised.resolveAudience(TENANT_A, audience))[0]).toMatchObject({ email: "", withheld: { code: "applicant_anonymised" } });
+    expect((await anonymised.resolveAudience(TENANT_A, audience))[0]).toMatchObject({
+      email: "",
+      withheld: { code: "applicant_anonymised" },
+    });
     const none = new PostgresRecipientResolver(db.conn);
-    expect((await none.resolveAudience(TENANT_A, audience))[0]?.withheld?.code).toBe("applicant_lookup_unavailable");
+    expect((await none.resolveAudience(TENANT_A, audience))[0]?.withheld?.code).toBe(
+      "applicant_lookup_unavailable",
+    );
   });
 
   it("resolves another tenant's candidate to nobody, and lets a failing lookup throw", async () => {
@@ -1128,7 +1185,11 @@ describe("recipient-resolver — an applicant (ADR-0571)", () => {
 });
 
 describe("recipient-resolver — a data subject who made an access request (ADR-0600)", () => {
-  const audience = { kind: "subject_access_requester", tenantId: TENANT_A, requestId: "sar_test00000001" };
+  const audience = {
+    kind: "subject_access_requester",
+    tenantId: TENANT_A,
+    requestId: "sar_test00000001",
+  };
 
   it("reads the contact address from the request at send time, and issues no directory query", async () => {
     const db = fakeRecipientDb();
@@ -1140,7 +1201,14 @@ describe("recipient-resolver — a data subject who made an access request (ADR-
       },
     });
     expect(await resolver.resolveAudience(TENANT_A, audience)).toEqual([
-      { userId: "requester:sar_test00000001", email: "ann@example.test", phoneE164: null, displayName: null, primaryRole: "", secondaryRoles: [] },
+      {
+        userId: "requester:sar_test00000001",
+        email: "ann@example.test",
+        phoneE164: null,
+        displayName: null,
+        primaryRole: "",
+        secondaryRoles: [],
+      },
     ]);
     expect(asked).toEqual([`${TENANT_A}:sar_test00000001`]);
     expect(db.captured).toEqual([]);
@@ -1148,14 +1216,22 @@ describe("recipient-resolver — a data subject who made an access request (ADR-
 
   it("withholds when there is no address, no request, an unsendable address or no source", async () => {
     const db = fakeRecipientDb();
-    const code = async (read: () => Promise<string | null | undefined>): Promise<string | undefined> =>
-      (await new PostgresRecipientResolver(db.conn, { requesters: read }).resolveAudience(TENANT_A, audience))[0]?.withheld?.code;
+    const code = async (
+      read: () => Promise<string | null | undefined>,
+    ): Promise<string | undefined> =>
+      (
+        await new PostgresRecipientResolver(db.conn, { requesters: read }).resolveAudience(
+          TENANT_A,
+          audience,
+        )
+      )[0]?.withheld?.code;
     expect(await code(async () => null)).toBe("requester_no_contact_address");
     expect(await code(async () => undefined)).toBe("requester_request_gone");
     expect(await code(async () => "not an address")).toBe("requester_no_contact_address");
-    expect((await new PostgresRecipientResolver(db.conn).resolveAudience(TENANT_A, audience))[0]?.withheld?.code).toBe(
-      "requester_no_contact_address",
-    );
+    expect(
+      (await new PostgresRecipientResolver(db.conn).resolveAudience(TENANT_A, audience))[0]
+        ?.withheld?.code,
+    ).toBe("requester_no_contact_address");
   });
 
   it("resolves another tenant's request to nobody, and lets a failing lookup throw", async () => {
@@ -1179,14 +1255,27 @@ describe("recipient-resolver — a confirmed number and a chosen language (ADR-0
     seedDirectory(db);
     const resolver = new PostgresRecipientResolver(db.conn);
     const read = async (): Promise<string | null> =>
-      (await resolver.resolveAudience(TENANT_A, { kind: "specific_user", userId: ADMIN }))[0]?.phoneE164 ?? null;
+      (await resolver.resolveAudience(TENANT_A, { kind: "specific_user", userId: ADMIN }))[0]
+        ?.phoneE164 ?? null;
     // ADMIN holds +15550100 and has never confirmed it.
     expect(await read()).toBeNull();
-    db.verifications.push({ user_id: ADMIN, phone_e164: "+15550199", confirmed_at: "2026-08-01T00:00:00.000Z" });
+    db.verifications.push({
+      user_id: ADMIN,
+      phone_e164: "+15550199",
+      confirmed_at: "2026-08-01T00:00:00.000Z",
+    });
     expect(await read()).toBeNull();
-    db.verifications[0] = { user_id: ADMIN, phone_e164: "+15550100", confirmed_at: "2026-08-01T00:00:00.000Z" };
+    db.verifications[0] = {
+      user_id: ADMIN,
+      phone_e164: "+15550100",
+      confirmed_at: "2026-08-01T00:00:00.000Z",
+    };
     expect(await read()).toBe("+15550100");
-    expect(db.captured.some((c) => c.sql.includes("LEFT JOIN meta.user_phone_verifications pv ON pv.user_id = u.id"))).toBe(true);
+    expect(
+      db.captured.some((c) =>
+        c.sql.includes("LEFT JOIN meta.user_phone_verifications pv ON pv.user_id = u.id"),
+      ),
+    ).toBe(true);
   });
 
   it("carries the person's chosen language, null when they chose none", async () => {
@@ -1202,9 +1291,29 @@ describe("recipient-resolver — a confirmed number and a chosen language (ADR-0
   });
 
   it("states the confirmation rule once, over the row", () => {
-    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1555", phone_confirmed_at: "x" })).toBe("+1555");
-    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1555", phone_confirmed_at: null })).toBeNull();
-    expect(confirmedPhoneOf({ phone_e164: "+1555", confirmed_phone_e164: "+1666", phone_confirmed_at: "x" })).toBeNull();
-    expect(confirmedPhoneOf({ phone_e164: null, confirmed_phone_e164: null, phone_confirmed_at: "x" })).toBeNull();
+    expect(
+      confirmedPhoneOf({
+        phone_e164: "+1555",
+        confirmed_phone_e164: "+1555",
+        phone_confirmed_at: "x",
+      }),
+    ).toBe("+1555");
+    expect(
+      confirmedPhoneOf({
+        phone_e164: "+1555",
+        confirmed_phone_e164: "+1555",
+        phone_confirmed_at: null,
+      }),
+    ).toBeNull();
+    expect(
+      confirmedPhoneOf({
+        phone_e164: "+1555",
+        confirmed_phone_e164: "+1666",
+        phone_confirmed_at: "x",
+      }),
+    ).toBeNull();
+    expect(
+      confirmedPhoneOf({ phone_e164: null, confirmed_phone_e164: null, phone_confirmed_at: "x" }),
+    ).toBeNull();
   });
 });

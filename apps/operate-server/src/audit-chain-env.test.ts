@@ -254,10 +254,12 @@ describe("resolveAuditChain", () => {
 
 describe("KEY_SOURCE_EXPOSES_A_LAYER", () => {
   it("is total over the sources, and only the env route is clean", () => {
-    expect(Object.keys(KEY_SOURCE_EXPOSES_A_LAYER).sort()).toEqual([...AUDIT_CHAIN_KEY_SOURCES].sort());
-    expect(
-      AUDIT_CHAIN_KEY_SOURCES.filter((s) => !KEY_SOURCE_EXPOSES_A_LAYER[s]),
-    ).toEqual(["env_only"]);
+    expect(Object.keys(KEY_SOURCE_EXPOSES_A_LAYER).sort()).toEqual(
+      [...AUDIT_CHAIN_KEY_SOURCES].sort(),
+    );
+    expect(AUDIT_CHAIN_KEY_SOURCES.filter((s) => !KEY_SOURCE_EXPOSES_A_LAYER[s])).toEqual([
+      "env_only",
+    ]);
   });
 });
 
@@ -320,7 +322,10 @@ describe("formatAuditChain", () => {
         file: AuditChainFileSchema.parse({ privateKeyBase64: A.privateKeyBase64 }),
       }),
       resolveAuditChain({ env: env(A.privateKeyBase64), file: null }),
-      resolveAuditChain({ env: env(), file: AuditChainFileSchema.parse({ privateKeyBase64: A.privateKeyBase64 }) }),
+      resolveAuditChain({
+        env: env(),
+        file: AuditChainFileSchema.parse({ privateKeyBase64: A.privateKeyBase64 }),
+      }),
     ];
     expect(arms.length).toBeGreaterThanOrEqual(7);
     for (const arm of arms) {
@@ -380,20 +385,28 @@ describe("chainTrustFromEnv (H-18)", () => {
       { [AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR]: ` ${B.publicKeyBase64},\n${A.publicKeyBase64} ` },
       A.publicKeyBase64,
     );
-    expect(new Set(trust.keys.keys())).toEqual(new Set([fp(A.publicKeyBase64), fp(B.publicKeyBase64)]));
+    expect(new Set(trust.keys.keys())).toEqual(
+      new Set([fp(A.publicKeyBase64), fp(B.publicKeyBase64)]),
+    );
     expect(trust.declared).toBe(2);
     expect(formatChainTrust(trust)).toContain(`2 from ${AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR}`);
   });
 
   it("pins an auditor's declared key with no seed in hand", () => {
-    const trust = chainTrustFromEnv({ [AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR]: B.publicKeyBase64 }, null);
+    const trust = chainTrustFromEnv(
+      { [AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR]: B.publicKeyBase64 },
+      null,
+    );
     expect([...trust.keys.keys()]).toEqual([fp(B.publicKeyBase64)]);
   });
 
   it("refuses a malformed declared key by position and variable, never by value", () => {
     const bad = "not-a-key";
     expect(() =>
-      chainTrustFromEnv({ [AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR]: `${B.publicKeyBase64},${bad}` }, A.publicKeyBase64),
+      chainTrustFromEnv(
+        { [AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR]: `${B.publicKeyBase64},${bad}` },
+        A.publicKeyBase64,
+      ),
     ).toThrow(new RegExp(`${AUDIT_CHAIN_TRUSTED_PUBLIC_KEYS_VAR}: trusted chain key #3`));
     const message = (() => {
       try {

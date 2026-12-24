@@ -36,7 +36,10 @@ export interface BuildTimerClaimerOptions {
  * role (ADR-0424). Per tenant works for that role and for an exempt one alike, so there is one path.
  * The rotation index lives here, so successive polls start with successive tenants.
  */
-export function buildTimerClaimer(conn: PgConnection, opts: BuildTimerClaimerOptions): TimerClaimer {
+export function buildTimerClaimer(
+  conn: PgConnection,
+  opts: BuildTimerClaimerOptions,
+): TimerClaimer {
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
   let startIndex = 0;
   return {
@@ -67,7 +70,13 @@ export function buildClaimRenewer(
   const now = opts.now ?? (() => new Date());
   const schemaOpt = opts.schema !== undefined ? { schema: opts.schema } : {};
   return {
-    renew: (o) => renewTimerClaim(conn, { ...o, now: now().toISOString(), leaseMs: opts.leaseMs, ...schemaOpt }),
+    renew: (o) =>
+      renewTimerClaim(conn, {
+        ...o,
+        now: now().toISOString(),
+        leaseMs: opts.leaseMs,
+        ...schemaOpt,
+      }),
   };
 }
 
@@ -95,7 +104,9 @@ export function buildTimerProcessor(
   const renewal = opts.renewal;
   return {
     process: async (timer: ClaimedTimer) => {
-      const fire = runInWorkflowTenant(timer.tenantId, () => engine.fireDueTimersForInstance(timer.instanceId, now().getTime()));
+      const fire = runInWorkflowTenant(timer.tenantId, () =>
+        engine.fireDueTimersForInstance(timer.instanceId, now().getTime()),
+      );
       if (renewal === undefined) {
         await fire;
         return;
@@ -139,7 +150,9 @@ export interface BuildWorkflowTimerWorkerInput {
  * and the poll loop. Many of these run against one queue; each claims a disjoint batch and fires
  * its instances. `now` drives both the claim's due-check and the fire's clock so they agree.
  */
-export function buildWorkflowTimerWorker(input: BuildWorkflowTimerWorkerInput): WorkflowTimerWorker {
+export function buildWorkflowTimerWorker(
+  input: BuildWorkflowTimerWorkerInput,
+): WorkflowTimerWorker {
   const claimer = buildTimerClaimer(input.conn, {
     ...(input.schema !== undefined ? { schema: input.schema } : {}),
     onTenantClaimFailed: input.onTenantClaimFailed,

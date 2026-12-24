@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SpanContext } from "@crossengin/observability";
-import {
-  RecordedSpanSchema,
-  TraceCollector,
-  childContext,
-  type RecordedSpan,
-} from "./tracing.js";
+import { RecordedSpanSchema, TraceCollector, childContext, type RecordedSpan } from "./tracing.js";
 
 const TRACE = "0af7651916cd43dd8448eb211c80319c";
 const gatewaySpanId = "b7ad6b7169203331";
@@ -34,10 +29,14 @@ const span = (
 
 describe("RecordedSpanSchema", () => {
   it("accepts a valid span", () => {
-    expect(RecordedSpanSchema.safeParse(span(gatewayCtx, "gateway", "POST /v1/orders", 0, 100)).success).toBe(true);
+    expect(
+      RecordedSpanSchema.safeParse(span(gatewayCtx, "gateway", "POST /v1/orders", 0, 100)).success,
+    ).toBe(true);
   });
   it("rejects endMs before startMs", () => {
-    expect(RecordedSpanSchema.safeParse(span(gatewayCtx, "gateway", "x", 100, 10)).success).toBe(false);
+    expect(RecordedSpanSchema.safeParse(span(gatewayCtx, "gateway", "x", 100, 10)).success).toBe(
+      false,
+    );
   });
   it("rejects a malformed trace id", () => {
     const bad = span({ traceId: "short", spanId: gatewaySpanId, sampled: true }, "g", "x", 0, 1);
@@ -136,7 +135,15 @@ describe("TraceCollector partial traces", () => {
 
   it("does not build a cycle from a self-parenting span", () => {
     const c = new TraceCollector();
-    c.record(span({ traceId: TRACE, spanId: gatewaySpanId, parentSpanId: gatewaySpanId, sampled: true }, "g", "loop", 0, 1));
+    c.record(
+      span(
+        { traceId: TRACE, spanId: gatewaySpanId, parentSpanId: gatewaySpanId, sampled: true },
+        "g",
+        "loop",
+        0,
+        1,
+      ),
+    );
     const forest = c.buildForest(TRACE);
     expect(forest).toHaveLength(1);
     expect(forest[0]?.children).toHaveLength(0);

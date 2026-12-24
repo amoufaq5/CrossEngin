@@ -34,7 +34,10 @@ import type { ColumnKeyLedger } from "./data-key-envelope.js";
 
 /** The tenant's data key row is gone: destroyed under Article 17 or by hand. */
 export class ColumnKeyRetired extends Error {
-  constructor(readonly tenantId: string, readonly cachedGeneration: number) {
+  constructor(
+    readonly tenantId: string,
+    readonly cachedGeneration: number,
+  ) {
     super(
       `tenant ${tenantId} has no data key row any more (this process held generation ` +
         `${cachedGeneration.toString()}): its column key was destroyed, so nothing can be written ` +
@@ -90,7 +93,9 @@ function fenceTransaction(tx: PgConnection, options: ColumnKeyFenceOptions): PgC
   return {
     query: query as PgConnection["query"],
     transaction: ((fn: (inner: PgConnection) => Promise<unknown>) =>
-      tx.transaction((inner) => fn(fenceTransaction(inner, options)))) as PgConnection["transaction"],
+      tx.transaction((inner) =>
+        fn(fenceTransaction(inner, options)),
+      )) as PgConnection["transaction"],
     withAdvisoryLock: tx.withAdvisoryLock.bind(tx) as PgConnection["withAdvisoryLock"],
     close: tx.close.bind(tx) as PgConnection["close"],
   };

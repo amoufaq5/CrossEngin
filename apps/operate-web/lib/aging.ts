@@ -59,15 +59,16 @@ export const FINANCE_ROLES: readonly string[] = [
 export const AGING_AS_OF_REFUSALS = ["as_of_not_served", "as_of_malformed"] as const;
 export type AgingAsOfRefusal = (typeof AGING_AS_OF_REFUSALS)[number];
 
-export const AGING_AS_OF_REFUSAL_MEANING: Readonly<Record<AgingAsOfRefusal, string>> = Object.freeze({
-  as_of_not_served:
-    tr("aging.reportAgesTodaySOpen"),
-  as_of_malformed: tr("aging.notDateServerCanRead"),
-});
+export const AGING_AS_OF_REFUSAL_MEANING: Readonly<Record<AgingAsOfRefusal, string>> =
+  Object.freeze({
+    as_of_not_served: tr("aging.reportAgesTodaySOpen"),
+    as_of_malformed: tr("aging.notDateServerCanRead"),
+  });
 
 /** The meaning of an `asOf` refusal, or `null` when the error is anything else. */
 export function agingAsOfRefusal(err: unknown): string | null {
-  if (typeof err !== "object" || err === null || !("status" in err) || err.status !== 400) return null;
+  if (typeof err !== "object" || err === null || !("status" in err) || err.status !== 400)
+    return null;
   const code = "code" in err && typeof err.code === "string" ? err.code : null;
   return code !== null && (AGING_AS_OF_REFUSALS as readonly string[]).includes(code)
     ? AGING_AS_OF_REFUSAL_MEANING[code as AgingAsOfRefusal]
@@ -81,5 +82,7 @@ export function agingAsOfRefusal(err: unknown): string | null {
  * and a date it rejects still gets the refusal's own sentence rather than a generic error.
  */
 export function earliestAgingAsOf(serverToday: string | null, now: Date = new Date()): string {
-  return serverToday !== null && /^\d{4}-\d{2}-\d{2}$/.test(serverToday) ? serverToday : now.toISOString().slice(0, 10);
+  return serverToday !== null && /^\d{4}-\d{2}-\d{2}$/.test(serverToday)
+    ? serverToday
+    : now.toISOString().slice(0, 10);
 }

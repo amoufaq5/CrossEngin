@@ -45,7 +45,8 @@ export function debitNoteReferenceGuard(config: DebitNoteGuardConfig = {}): Writ
   const stateField = config.stateField ?? "state";
   const adjustable = new Set(config.adjustableStates ?? ["sent", "paid", "overdue"]);
   const shared = config.sharedFields ?? ["account_id", "currency"];
-  const text = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+  const text = (v: unknown): string | null =>
+    typeof v === "string" && v.trim() !== "" ? v.trim() : null;
   return async (input) => {
     if (input.entity !== entity) return null;
     if (input.operation !== "create" && input.operation !== "update") return null;
@@ -75,7 +76,11 @@ export function debitNoteReferenceGuard(config: DebitNoteGuardConfig = {}): Writ
       };
     }
     if (ref === input.id) {
-      return { status: 422, error: "debit_note_reference_invalid", detail: "a debit note cannot adjust itself" };
+      return {
+        status: 422,
+        error: "debit_note_reference_invalid",
+        detail: "a debit note cannot adjust itself",
+      };
     }
     // Locked `share` until the write commits, for `precedingInvoiceGuard`'s reason (ADR-0563): the
     // void of the original holds it `exclusive`, so the two are decided in turn and a debit note

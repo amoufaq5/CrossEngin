@@ -91,20 +91,26 @@ describe("verifyAuditAnchors", () => {
     const original = entryOf(ID_A, { after: { limit: 5 } });
     const a = anchorFor(original, 0);
     const edited = entryOf(ID_A, { after: { limit: 500 } });
-    expect(verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS).tampered[0]?.verdict).toBe(
-      "hash_mismatch",
-    );
+    expect(
+      verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS).tampered[0]?.verdict,
+    ).toBe("hash_mismatch");
   });
 
   it("detects an actor swapped to hide who did it", () => {
     const original = entryOf(ID_A);
     const a = anchorFor(original, 0);
     const edited = entryOf(ID_A, {
-      actor: { kind: "user", userId: "someone-else" as UserId, sessionId: null, ip: null, userAgent: null },
+      actor: {
+        kind: "user",
+        userId: "someone-else" as UserId,
+        sessionId: null,
+        ip: null,
+        userAgent: null,
+      },
     });
-    expect(verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS).tampered[0]?.verdict).toBe(
-      "hash_mismatch",
-    );
+    expect(
+      verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS).tampered[0]?.verdict,
+    ).toBe("hash_mismatch");
   });
 
   it("detects a deleted anchor, the obvious way to hide an edit", () => {
@@ -120,7 +126,12 @@ describe("verifyAuditAnchors", () => {
     const e = entryOf(ID_A);
     const written = anchorFor(e, 0);
     const substituted: ChainedLogEntry = { ...written, entryHash: "hash-substituted" };
-    const report = verifyAuditAnchors(TENANT, [rowOf(e, written)], [substituted], NO_UNREADABLE_ROWS);
+    const report = verifyAuditAnchors(
+      TENANT,
+      [rowOf(e, written)],
+      [substituted],
+      NO_UNREADABLE_ROWS,
+    );
     expect(report.tampered[0]?.verdict).toBe("anchor_repointed");
   });
 
@@ -130,9 +141,10 @@ describe("verifyAuditAnchors", () => {
     const e = entryOf(ID_A);
     const written = anchorFor(e, 0);
     const other = anchorFor(entryOf(ID_B), 0);
-    expect(verifyAuditAnchors(TENANT, [rowOf(e, written)], [other], NO_UNREADABLE_ROWS).tampered[0]?.verdict).toBe(
-      "anchor_repointed",
-    );
+    expect(
+      verifyAuditAnchors(TENANT, [rowOf(e, written)], [other], NO_UNREADABLE_ROWS).tampered[0]
+        ?.verdict,
+    ).toBe("anchor_repointed");
   });
 
   it("reports an unanchored row as unproven, not as tampered", () => {
@@ -274,7 +286,9 @@ describe("formatAuditAnchorReport", () => {
   it("reports OK with the counts", () => {
     const e = entryOf(ID_A);
     const a = anchorFor(e, 0);
-    const text = formatAuditAnchorReport(verifyAuditAnchors(TENANT, [rowOf(e, a)], [a], NO_UNREADABLE_ROWS));
+    const text = formatAuditAnchorReport(
+      verifyAuditAnchors(TENANT, [rowOf(e, a)], [a], NO_UNREADABLE_ROWS),
+    );
     expect(text).toContain("OK");
     expect(text).toContain("verified: 1");
   });
@@ -283,7 +297,9 @@ describe("formatAuditAnchorReport", () => {
     const original = entryOf(ID_A);
     const a = anchorFor(original, 7);
     const edited = entryOf(ID_A, { operation: "x" });
-    const text = formatAuditAnchorReport(verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS));
+    const text = formatAuditAnchorReport(
+      verifyAuditAnchors(TENANT, [rowOf(edited, a)], [a], NO_UNREADABLE_ROWS),
+    );
     expect(text).toContain("FAILED");
     expect(text).toContain("hash_mismatch");
     expect(text).toContain(ID_A);
@@ -327,12 +343,22 @@ describe("verifyAuditAnchors — platform scope", () => {
     // platform row look witnessed — which is what would let a borrowed scope be laundered.
     const tenantScoped = entryOf(ID_A);
     const anchor = anchorFor(tenantScoped, 0);
-    const report = verifyAuditAnchors(null, [rowOf(platformEntry(ID_A), anchor)], [anchor], NO_UNREADABLE_ROWS);
+    const report = verifyAuditAnchors(
+      null,
+      [rowOf(platformEntry(ID_A), anchor)],
+      [anchor],
+      NO_UNREADABLE_ROWS,
+    );
     expect(report.tampered.map((t) => t.verdict)).toEqual(["hash_mismatch"]);
   });
 
   it("reports an unanchored platform row as unproven, not intact", () => {
-    const report = verifyAuditAnchors(null, [rowOf(platformEntry(ID_B), null)], [], NO_UNREADABLE_ROWS);
+    const report = verifyAuditAnchors(
+      null,
+      [rowOf(platformEntry(ID_B), null)],
+      [],
+      NO_UNREADABLE_ROWS,
+    );
     expect(report.ok).toBe(false);
     expect(report.unanchored).toBe(1);
     expect(report.tampered).toEqual([]);
@@ -341,7 +367,9 @@ describe("verifyAuditAnchors — platform scope", () => {
   it("names the platform rather than printing a null tenant id", () => {
     const entry = platformEntry(ID_A);
     const anchor = anchorFor(entry, 0);
-    const text = formatAuditAnchorReport(verifyAuditAnchors(null, [rowOf(entry, anchor)], [anchor], NO_UNREADABLE_ROWS));
+    const text = formatAuditAnchorReport(
+      verifyAuditAnchors(null, [rowOf(entry, anchor)], [anchor], NO_UNREADABLE_ROWS),
+    );
     expect(text).toContain("audit anchors for the platform: OK");
     expect(text).not.toContain("null");
   });

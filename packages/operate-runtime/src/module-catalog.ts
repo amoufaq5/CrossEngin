@@ -56,7 +56,9 @@ export const INDUSTRY_PACK_ITEM_METADATA_KEY = "crossengin_pack";
 export const INDUSTRY_PACK_NAME_MAX_LENGTH = 100;
 
 /** The pack an industry-pack line's own metadata names, or null when it names none readable. */
-export function industryPackNamedBy(itemMetadata: Readonly<Record<string, string>> | undefined): string | null {
+export function industryPackNamedBy(
+  itemMetadata: Readonly<Record<string, string>> | undefined,
+): string | null {
   const raw = itemMetadata?.[INDUSTRY_PACK_ITEM_METADATA_KEY];
   if (raw === undefined) return null;
   const trimmed = raw.trim();
@@ -120,7 +122,9 @@ export const CatalogCouponSchema = z
     appliesToModules: z.array(z.enum(BILLING_MODULE_IDS)).min(1).optional(),
     metadata: z
       .record(z.string().min(1).max(40), z.string().max(500))
-      .refine((m) => Object.keys(m).length <= 50, { message: "a coupon carries at most 50 metadata keys" })
+      .refine((m) => Object.keys(m).length <= 50, {
+        message: "a coupon carries at most 50 metadata keys",
+      })
       .default({}),
   })
   .strict()
@@ -167,15 +171,16 @@ export const MarketplacePlanTierByBandSchema = z
  * features, so this is a product decision stated once rather than something derived; a deployment
  * whose packs need a different line states its own `marketplacePlanTierByErpCoreBand`.
  */
-export const DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND: Readonly<Record<UserBandId, MarketplacePaidPlanTier>> =
-  Object.freeze({
-    u10: "base",
-    u25: "base",
-    u50: "professional",
-    u100: "professional",
-    u200: "enterprise",
-    quoted: "enterprise",
-  });
+export const DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND: Readonly<
+  Record<UserBandId, MarketplacePaidPlanTier>
+> = Object.freeze({
+  u10: "base",
+  u25: "base",
+  u50: "professional",
+  u100: "professional",
+  u200: "enterprise",
+  quoted: "enterprise",
+});
 
 export const ModuleCatalogDocumentSchema = z
   .object({
@@ -204,7 +209,9 @@ export const ModuleCatalogDocumentSchema = z
      * the prices `operate-server stripe-catalog` creates are recognised by their lookup key, so a
      * deployment that used it names none here.
      */
-    priceIds: z.record(z.string().min(1), z.string().regex(/^[a-z_]+:[a-z0-9]+:(month|year)$/)).default({}),
+    priceIds: z
+      .record(z.string().min(1), z.string().regex(/^[a-z_]+:[a-z0-9]+:(month|year)$/))
+      .default({}),
   })
   .strict();
 export type ModuleCatalogDocument = z.input<typeof ModuleCatalogDocumentSchema>;
@@ -250,7 +257,11 @@ function positiveInt(v: string | undefined): number | null {
 
 export class ModuleCatalog {
   readonly modules: readonly BillingModule[];
-  readonly trial: { readonly days: number; readonly module: BillingModuleId; readonly band: UserBandId };
+  readonly trial: {
+    readonly days: number;
+    readonly module: BillingModuleId;
+    readonly band: UserBandId;
+  };
   readonly nonProfitCoupon: { readonly id: string; readonly percentOff: number };
   /**
    * Every coupon the set-up command creates: the non-profit one (30% off every line, for ever, as it
@@ -283,12 +294,19 @@ export class ModuleCatalog {
     }
     for (const m of parsed.modules) {
       if (m.requires !== null && !byId.has(m.requires)) {
-        throw new Error(`module catalog: ${m.id} requires ${m.requires}, which the catalog does not declare`);
+        throw new Error(
+          `module catalog: ${m.id} requires ${m.requires}, which the catalog does not declare`,
+        );
       }
     }
     const trialModule = byId.get(parsed.trial.module);
-    if (trialModule === undefined || !trialModule.bands.some((b) => b.id === parsed.trial.band && b.maxUsers !== null)) {
-      throw new Error("module catalog: the trial must name a declared module and one of its capped bands");
+    if (
+      trialModule === undefined ||
+      !trialModule.bands.some((b) => b.id === parsed.trial.band && b.maxUsers !== null)
+    ) {
+      throw new Error(
+        "module catalog: the trial must name a declared module and one of its capped bands",
+      );
     }
     this.modules = parsed.modules;
     this.byId = byId;
@@ -309,12 +327,16 @@ export class ModuleCatalog {
       if (couponIds.has(c.id)) throw new Error(`module catalog: coupon ${c.id} is declared twice`);
       couponIds.add(c.id);
       for (const m of c.appliesToModules ?? []) {
-        if (!byId.has(m)) throw new Error(`module catalog: coupon ${c.id} applies to ${m}, which the catalog does not declare`);
+        if (!byId.has(m))
+          throw new Error(
+            `module catalog: coupon ${c.id} applies to ${m}, which the catalog does not declare`,
+          );
       }
     }
     this.coupons = coupons;
     this.allowance = parsed.aiAllowanceUsdByBand;
-    this.planTiers = parsed.marketplacePlanTierByErpCoreBand ?? DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND;
+    this.planTiers =
+      parsed.marketplacePlanTierByErpCoreBand ?? DEFAULT_MARKETPLACE_PLAN_TIER_BY_ERP_CORE_BAND;
     this.priceIds = parsed.priceIds;
   }
 
@@ -342,7 +364,9 @@ export class ModuleCatalog {
 
   /** The Stripe products a coupon is limited to, from its modules; null when it discounts every line. */
   couponProductIds(coupon: CatalogCoupon): readonly string[] | null {
-    return coupon.appliesToModules === undefined ? null : coupon.appliesToModules.map((m) => this.productId(m));
+    return coupon.appliesToModules === undefined
+      ? null
+      : coupon.appliesToModules.map((m) => this.productId(m));
   }
 
   aiOverageProductId(): string {
@@ -353,7 +377,11 @@ export class ModuleCatalog {
    * The line's price in US cents for the interval: the monthly price, or `ANNUAL_PRICE_MONTHS` of it
    * for a year. Null for the quoted band, which has no list price.
    */
-  unitAmountCents(module: BillingModuleId, band: UserBandId, interval: BillingInterval): number | null {
+  unitAmountCents(
+    module: BillingModuleId,
+    band: UserBandId,
+    interval: BillingInterval,
+  ): number | null {
     const b = this.band(module, band);
     if (b === undefined || b.monthlyUsd === null) return null;
     return b.monthlyUsd * 100 * (interval === "year" ? ANNUAL_PRICE_MONTHS : 1);
@@ -403,19 +431,30 @@ export class ModuleCatalog {
     const explicit = price.priceId !== null ? this.priceIds[price.priceId] : undefined;
     if (explicit !== undefined) {
       const [module, band, int] = explicit.split(":");
-      if (isModule(module) && isBand(band) && isInterval(int) && (interval === null || interval === int)) {
+      if (
+        isModule(module) &&
+        isBand(band) &&
+        isInterval(int) &&
+        (interval === null || interval === int)
+      ) {
         return this.moduleLine(module, band, int, price.metadata);
       }
     }
     if (price.lookupKey !== null) {
-      if (price.lookupKey === this.aiOverageLookupKey("month") || price.lookupKey === this.aiOverageLookupKey("year")) {
+      if (
+        price.lookupKey === this.aiOverageLookupKey("month") ||
+        price.lookupKey === this.aiOverageLookupKey("year")
+      ) {
         const keyed = price.lookupKey.endsWith("_year") ? "year" : "month";
         if (interval === null || interval === keyed) return { kind: "ai_overage", interval: keyed };
       }
       for (const m of this.modules) {
         for (const b of m.bands) {
           for (const int of BILLING_INTERVALS) {
-            if (price.lookupKey === this.lookupKey(m.id, b.id, int) && (interval === null || interval === int)) {
+            if (
+              price.lookupKey === this.lookupKey(m.id, b.id, int) &&
+              (interval === null || interval === int)
+            ) {
               return this.moduleLine(m.id, b.id, int, price.metadata);
             }
           }
@@ -423,7 +462,8 @@ export class ModuleCatalog {
       }
     }
     const md = price.metadata;
-    if (md["crossengin_kind"] === "ai_overage" && interval !== null) return { kind: "ai_overage", interval };
+    if (md["crossengin_kind"] === "ai_overage" && interval !== null)
+      return { kind: "ai_overage", interval };
     const module = md["crossengin_module"];
     const band = md["crossengin_band"];
     if (isModule(module) && isBand(band) && interval !== null && this.byId.has(module)) {
@@ -442,7 +482,10 @@ export class ModuleCatalog {
     if (!this.byId.has(module)) return { kind: "unknown" };
     // A quoted line's cap is its own: the quote says how many users it was written for. Absent, the
     // line is uncapped here — nothing can move a company above a quoted band, so the cap is only read.
-    const maxUsers = band === "quoted" ? positiveInt(metadata["crossengin_max_users"]) : (declared?.maxUsers ?? null);
+    const maxUsers =
+      band === "quoted"
+        ? positiveInt(metadata["crossengin_max_users"])
+        : (declared?.maxUsers ?? null);
     return { kind: "module", module, band, interval, maxUsers };
   }
 }
@@ -491,10 +534,18 @@ export const SubscriptionLineSchema = z
   .superRefine((l, ctx) => {
     const moduleFields = l.module !== null && l.band !== null && l.interval !== null;
     if ((l.kind === "module") !== moduleFields) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "a module line carries module, band and interval, and only it does", path: ["kind"] });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "a module line carries module, band and interval, and only it does",
+        path: ["kind"],
+      });
     }
     if (l.pack !== undefined && l.module !== "erp_industry_pack") {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: "only an industry-pack line names a pack", path: ["pack"] });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "only an industry-pack line names a pack",
+        path: ["pack"],
+      });
     }
   });
 

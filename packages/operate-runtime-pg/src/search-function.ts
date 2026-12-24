@@ -113,8 +113,7 @@ export const SEARCH_FUNCTION_SIGNATURE = `${SEARCH_FUNCTION}(text)`;
  * does, so trimming admits no false negative; normalising whitespace *inside* it would be the first
  * step of the SQL parser ADR-0292 refused to write, and is where a real difference could hide.
  */
-export const SEARCH_FUNCTION_BODY =
-  `SELECT ${SEARCH_FUNCTION_SCHEMA}.unaccent('${SEARCH_DICTIONARY}'::regdictionary, $1)`;
+export const SEARCH_FUNCTION_BODY = `SELECT ${SEARCH_FUNCTION_SCHEMA}.unaccent('${SEARCH_DICTIONARY}'::regdictionary, $1)`;
 
 /** `pg_proc.provolatile` for IMMUTABLE -- the one declared property that decides whether an index can exist. */
 export const SEARCH_FUNCTION_VOLATILITY = "i";
@@ -206,16 +205,17 @@ export type SearchFunctionState = (typeof SEARCH_FUNCTION_STATES)[number];
  *   1000 rows. What it blocks is creating a *new* index, which fails loudly at `ensureSchema`.
  * - `dictionary_absent` -- the body names a dictionary that is not there, so the first call raises.
  */
-export const SEARCH_FUNCTION_ANSWERS_TRUSTED: Readonly<Record<SearchFunctionState, boolean | null>> =
-  Object.freeze({
-    absent: false,
-    created: true,
-    matches: true,
-    body_differs: false,
-    volatility_differs: true,
-    dictionary_absent: false,
-    unreadable: null,
-  });
+export const SEARCH_FUNCTION_ANSWERS_TRUSTED: Readonly<
+  Record<SearchFunctionState, boolean | null>
+> = Object.freeze({
+  absent: false,
+  created: true,
+  matches: true,
+  body_differs: false,
+  volatility_differs: true,
+  dictionary_absent: false,
+  unreadable: null,
+});
 
 /**
  * Whether a **new** trigram index can be created from the function in this state.
@@ -329,7 +329,8 @@ export async function probeSearchFunction(conn: PgConnection): Promise<SearchFun
     // Trimmed, for the reason on `SEARCH_FUNCTION_BODY`: a hand-created function carrying the
     // identical statement inside `$$ … $$` tripped this on two spaces during the live run, and a
     // false "search may silently miss rows" costs more than it buys.
-    if (row.prosrc.trim() !== SEARCH_FUNCTION_BODY) return { state: "body_differs", detail: row.prosrc };
+    if (row.prosrc.trim() !== SEARCH_FUNCTION_BODY)
+      return { state: "body_differs", detail: row.prosrc };
     if (row.provolatile !== SEARCH_FUNCTION_VOLATILITY) {
       return { state: "volatility_differs", detail: row.provolatile };
     }
@@ -470,7 +471,11 @@ export async function probeSearchIndexReach(
     return { reach: "unknown", table, detail: "not a schema-qualified table name" };
   }
   try {
-    const res = await conn.query<{ readonly exempt: boolean; readonly present: boolean; readonly confined: boolean | null }>(
+    const res = await conn.query<{
+      readonly exempt: boolean;
+      readonly present: boolean;
+      readonly confined: boolean | null;
+    }>(
       `SELECT (r.rolsuper OR r.rolbypassrls) AS exempt,
               (to_regclass($1::text) IS NOT NULL) AS present,
               CASE WHEN to_regclass($1::text) IS NULL THEN NULL
@@ -479,7 +484,8 @@ export async function probeSearchIndexReach(
       [table],
     );
     const row = res.rows[0];
-    if (row === undefined) return { reach: "unknown", table, detail: "current_user has no pg_roles row" };
+    if (row === undefined)
+      return { reach: "unknown", table, detail: "current_user has no pg_roles row" };
     if (row.exempt) return { reach: "rls_exempt", table, detail: null };
     if (table === null) return { reach: "unknown", table, detail: "no served table was named" };
     if (!row.present || row.confined === null) {
@@ -519,10 +525,11 @@ export type SearchStoreKind = "pg" | "pg-columns";
  * the real `listPageOp` emits, so deleting that declaration fails a test rather than leaving the boot
  * line describing a predicate the store no longer issues.
  */
-const STORE_PREDICATE_CALLS_SEARCH_FUNCTION: Readonly<Record<SearchStoreKind, boolean>> = Object.freeze({
-  pg: false,
-  "pg-columns": true,
-});
+const STORE_PREDICATE_CALLS_SEARCH_FUNCTION: Readonly<Record<SearchStoreKind, boolean>> =
+  Object.freeze({
+    pg: false,
+    "pg-columns": true,
+  });
 
 /**
  * The clause appended to a healthy boot line, so it states a reach rather than claiming a plan.
@@ -665,7 +672,8 @@ function documentStoreLine(probe: SearchFunctionProbe, store: SearchStoreKind): 
   // Healthy states end there. The other three describe a fault in an object this store never calls,
   // so their remedy is for `--store pg-columns` and is printed there; printing it here would ask an
   // operator to repair something that changes no answer they can observe (ADR-0334).
-  const elsewhere = " Its state matters only to --store pg-columns, whose boot line names the remedy.";
+  const elsewhere =
+    " Its state matters only to --store pg-columns, whose boot line names the remedy.";
   switch (state) {
     case "created":
       return `[search] ${SEARCH_FUNCTION}: created — ${cost}`;

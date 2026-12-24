@@ -131,7 +131,9 @@ export function resolveColumnSecretRing(
  * The key-encryption-key resolver a `PostgresDataKeyStore` opens rows with. Throws for a generation
  * the ring holds no secret for, which the store reports as `DataKeyKekUnavailable`.
  */
-export function kekResolverFor(ring: ColumnSecretRing): (tenantId: string, g: number) => Uint8Array {
+export function kekResolverFor(
+  ring: ColumnSecretRing,
+): (tenantId: string, g: number) => Uint8Array {
   return (tenantId, kekGeneration) => {
     if (kekGeneration === ring.currentGeneration) {
       return deriveTenantKek(ring.current, tenantId, kekGeneration);

@@ -4,10 +4,7 @@ import type { Handler, HandlerInput } from "@crossengin/api-gateway-runtime";
 import type { PgConnection, RowRead } from "@crossengin/kernel-pg";
 import { PostgresLifecycleEventStore } from "@crossengin/tenant-lifecycle-pg";
 
-import {
-  tenantWideErasureHonours,
-  tenantWideErasureRefusal,
-} from "@crossengin/tenant-lifecycle";
+import { tenantWideErasureHonours, tenantWideErasureRefusal } from "@crossengin/tenant-lifecycle";
 import {
   DELETABLE_TOMBSTONE_KINDS,
   ROUTE_TOMBSTONE_KINDS,
@@ -141,8 +138,10 @@ function recordingPg(throws = false): {
       if (throws) throw new Error("relation does not exist");
       return { rows: [], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return { conn, statements };
@@ -177,7 +176,10 @@ function harness(
     readonly retireThrows?: boolean;
     readonly retires?: boolean;
     readonly listThrows?: boolean;
-    readonly listUnreadable?: readonly { readonly identity: string | null; readonly detail: string }[];
+    readonly listUnreadable?: readonly {
+      readonly identity: string | null;
+      readonly detail: string;
+    }[];
     readonly recordThrows?: boolean;
     readonly request?: ApprovingRequestLike | null;
     readonly requestReadThrows?: boolean;
@@ -200,7 +202,8 @@ function harness(
         requestMoves.push({ to, fields: { ...fields } });
         if (to === "in_progress" && behaviour.claimReturnsNull === true) return null;
         if (to === "rejected" && behaviour.rejectReturnsNull === true) return null;
-        if (to === "verified" && behaviour.releaseThrows === true) throw new Error("release refused");
+        if (to === "verified" && behaviour.releaseThrows === true)
+          throw new Error("release refused");
         return approvingOf({ status: to });
       },
     },
@@ -253,7 +256,10 @@ async function call(
   op: string,
   over: Partial<HandlerInput> = {},
 ): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
-  const out = await handlerFor(ctx, op)({
+  const out = await handlerFor(
+    ctx,
+    op,
+  )({
     request: {} as HandlerInput["request"],
     route: {} as HandlerInput["route"],
     principal: principal(),
@@ -272,7 +278,9 @@ describe("the route declarations", () => {
       routes.map((r) => ({
         method: r.route.method,
         path: r.route.pathSegments
-          .map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*"))
+          .map((s) =>
+            s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*",
+          )
           .join("/"),
       })),
     ).toEqual([
@@ -285,7 +293,9 @@ describe("the route declarations", () => {
     const routes = buildTenantDeletionRoutes(harness().ctx);
     // A retried delete generates a new tombstone id, erases nothing the second time, and the
     // assembler refuses scope_empty — a 409 for a request that already succeeded.
-    expect(routes.find((r) => r.route.operationId === DELETE)?.route.idempotencyRequired).toBe(true);
+    expect(routes.find((r) => r.route.operationId === DELETE)?.route.idempotencyRequired).toBe(
+      true,
+    );
     expect(routes.find((r) => r.route.operationId === LIST)?.route.idempotencyRequired).toBe(false);
   });
 });
@@ -314,7 +324,9 @@ describe("DeleteTenantInputSchema", () => {
 
   it("rejects unknown keys and a non-uuid confirmation", () => {
     expect(DeleteTenantInputSchema.safeParse({ ...BODY, extra: 1 }).success).toBe(false);
-    expect(DeleteTenantInputSchema.safeParse({ ...BODY, confirmTenantId: "nope" }).success).toBe(false);
+    expect(DeleteTenantInputSchema.safeParse({ ...BODY, confirmTenantId: "nope" }).success).toBe(
+      false,
+    );
   });
 
   it("offers only the kind a tenant-wide erasure can truthfully perform", () => {
@@ -323,10 +335,12 @@ describe("DeleteTenantInputSchema", () => {
     // behaviour: the pipeline destroys every table carrying the tenant's id and drops its schema, so
     // it cannot produce one data subject's erasure at all.
     expect([...DELETABLE_TOMBSTONE_KINDS]).toEqual(["tenant_deletion"]);
-    expect(DeleteTenantInputSchema.safeParse({ ...BODY, kind: "scheduled_purge" }).success).toBe(false);
-    expect(DeleteTenantInputSchema.safeParse({ ...BODY, kind: "data_subject_erasure" }).success).toBe(
+    expect(DeleteTenantInputSchema.safeParse({ ...BODY, kind: "scheduled_purge" }).success).toBe(
       false,
     );
+    expect(
+      DeleteTenantInputSchema.safeParse({ ...BODY, kind: "data_subject_erasure" }).success,
+    ).toBe(false);
   });
 
   it("is this route's remit minus the kinds the contracts map refuses, in both directions", () => {
@@ -369,9 +383,9 @@ describe("DeleteTenantInputSchema", () => {
   });
 
   it("refuses a misspelled subsystem at the edge rather than at the assembler", () => {
-    expect(DeleteTenantInputSchema.safeParse(attested({ subsystem: "objekt_storage" })).success).toBe(
-      false,
-    );
+    expect(
+      DeleteTenantInputSchema.safeParse(attested({ subsystem: "objekt_storage" })).success,
+    ).toBe(false);
   });
 
   it("refuses a misspelled outcome, which used to read as a missing attestation", () => {
@@ -388,7 +402,9 @@ describe("DeleteTenantInputSchema", () => {
 
   it("accepts a well-formed attestation for a real subsystem", () => {
     const parsed = DeleteTenantInputSchema.parse(
-      attested({ scope: { tables: ["meta.operate_entity_records"], rowCount: 9, storageBytes: 128 } }),
+      attested({
+        scope: { tables: ["meta.operate_entity_records"], rowCount: 9, storageBytes: 128 },
+      }),
     );
     expect(parsed.attestations[0]?.subsystem).toBe("shared_tables");
     expect(parsed.attestations[0]?.outcome).toBe("erased");
@@ -481,8 +497,16 @@ describe("the delete route", () => {
   it("refuses without a verified request for this tenant, before anything is claimed", async () => {
     const cases: Array<[Parameters<typeof harness>[1], number, string]> = [
       [{ request: null }, 404, "deletion_request_not_found"],
-      [{ request: approvingOf({ tenantId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }) }, 409, "deletion_request_for_another_tenant"],
-      [{ request: approvingOf({ status: "submitted", verifiedBy: null }) }, 409, "deletion_request_not_verified"],
+      [
+        { request: approvingOf({ tenantId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }) },
+        409,
+        "deletion_request_for_another_tenant",
+      ],
+      [
+        { request: approvingOf({ status: "submitted", verifiedBy: null }) },
+        409,
+        "deletion_request_not_verified",
+      ],
       [{ requestReadThrows: true }, 503, "deletion_request_unreadable"],
     ];
     for (const [behaviour, status, error] of cases) {
@@ -508,7 +532,9 @@ describe("the delete route", () => {
     expect(res.body["executeNotBefore"]).toBe("2026-10-08T13:00:00.000Z");
     expect(h.deleteCalls).toEqual([]);
     // Elapsed: the default request was verified a month before AT.
-    expect((await call(harness({ graceMs: 7 * 86_400_000 }).ctx, DELETE, { parsedBody: BODY })).status).toBe(200);
+    expect(
+      (await call(harness({ graceMs: 7 * 86_400_000 }).ctx, DELETE, { parsedBody: BODY })).status,
+    ).toBe(200);
   });
 
   it("claims the request before the drop and completes it with the proof after", async () => {
@@ -516,8 +542,15 @@ describe("the delete route", () => {
     const res = await call(h.ctx, DELETE, { parsedBody: BODY });
     expect(res.status).toBe(200);
     expect(h.requestMoves.map((m) => m.to)).toEqual(["in_progress", "completed"]);
-    expect(h.requestMoves[1]?.fields).toMatchObject({ tombstoneId: TOMB, completionSha256: "b".repeat(64) });
-    expect(res.body["deletionRequest"]).toEqual({ id: REQ, status: "completed", approvedBy: APPROVER });
+    expect(h.requestMoves[1]?.fields).toMatchObject({
+      tombstoneId: TOMB,
+      completionSha256: "b".repeat(64),
+    });
+    expect(res.body["deletionRequest"]).toEqual({
+      id: REQ,
+      status: "completed",
+      approvedBy: APPROVER,
+    });
   });
 
   it("deletes nothing when another caller claimed the request first", async () => {
@@ -616,10 +649,19 @@ describe("the delete route", () => {
     // recorded, and a retry needs no new verification.
     const RLS = [{ stage: "erase", reason: "rls_would_confine_this_session", detail: "meta.x" }];
     for (const [arm, behaviour, error] of [
-      ["a returned refusal", { outcome: { ok: false as const, refusals: RLS } }, "deletion_refused"],
+      [
+        "a returned refusal",
+        { outcome: { ok: false as const, refusals: RLS } },
+        "deletion_refused",
+      ],
       [
         "a proven rollback",
-        { deleteThrows: Object.assign(new Error("rolled back"), { name: "DeletionPipelineAborted", refusals: RLS }) },
+        {
+          deleteThrows: Object.assign(new Error("rolled back"), {
+            name: "DeletionPipelineAborted",
+            refusals: RLS,
+          }),
+        },
         "deletion_rolled_back",
       ],
     ] as const) {
@@ -647,7 +689,10 @@ describe("the delete route", () => {
         {
           outcome: {
             ok: false,
-            refusals: [...RLS, { stage: "assemble", reason: "scope_empty", detail: "nothing erased" }],
+            refusals: [
+              ...RLS,
+              { stage: "assemble", reason: "scope_empty", detail: "nothing erased" },
+            ],
           },
         },
       );
@@ -687,7 +732,11 @@ describe("the delete route", () => {
       // An unclassifiable refusal keeps the answer it had before ADR-0453.
       const h = harness(
         {},
-        { deleteThrows: Object.assign(new Error("rolled back"), { name: "DeletionPipelineAborted" }) },
+        {
+          deleteThrows: Object.assign(new Error("rolled back"), {
+            name: "DeletionPipelineAborted",
+          }),
+        },
       );
       const res = await call(h.ctx, DELETE, { parsedBody: BODY });
       expect(h.requestMoves.map((m) => m.to)).toEqual(["in_progress", "rejected"]);
@@ -730,12 +779,14 @@ describe("the delete route", () => {
       }),
     };
 
-    function wired(opts: {
-      readonly restoreThrows?: boolean;
-      readonly moved?: boolean;
-      readonly trailThrows?: boolean;
-      readonly noTrail?: boolean;
-    } = {}): {
+    function wired(
+      opts: {
+        readonly restoreThrows?: boolean;
+        readonly moved?: boolean;
+        readonly trailThrows?: boolean;
+        readonly noTrail?: boolean;
+      } = {},
+    ): {
       readonly over: Partial<TenantDeletionRoutesContext>;
       readonly restored: string[];
       readonly restoreErrors: string[];
@@ -758,7 +809,10 @@ describe("the delete route", () => {
         onRestoreError: (_err, id) => restoreErrors.push(id),
         ...(opts.noTrail === true
           ? {}
-          : { lifecycleEvents: new PostgresLifecycleEventStore(pg.conn), newEventId: () => EVENT_ID }),
+          : {
+              lifecycleEvents: new PostgresLifecycleEventStore(pg.conn),
+              newEventId: () => EVENT_ID,
+            }),
       };
       return { over, restored, restoreErrors, statements: pg.statements };
     }
@@ -820,9 +874,13 @@ describe("the delete route", () => {
       // Someone else moved the request first: it no longer reads `rejected`, so this refusal has no
       // standing to restore the tenant, and the response claims neither a restore nor a trail entry.
       const w = wired();
-      const res = await call(harness(w.over, { ...RETURNED, rejectReturnsNull: true }).ctx, DELETE, {
-        parsedBody: BODY,
-      });
+      const res = await call(
+        harness(w.over, { ...RETURNED, rejectReturnsNull: true }).ctx,
+        DELETE,
+        {
+          parsedBody: BODY,
+        },
+      );
       expect(res.status).toBe(409);
       expect(res.body["requestStatus"]).not.toBe("rejected");
       expect(res.body["tenantRestored"]).toBeNull();
@@ -832,9 +890,13 @@ describe("the delete route", () => {
 
     it("does not restore on an unproven failure, whose outcome is unknown", async () => {
       const w = wired();
-      const res = await call(harness(w.over, { deleteThrows: new Error("connection reset") }).ctx, DELETE, {
-        parsedBody: BODY,
-      });
+      const res = await call(
+        harness(w.over, { deleteThrows: new Error("connection reset") }).ctx,
+        DELETE,
+        {
+          parsedBody: BODY,
+        },
+      );
       expect(res.status).toBe(500);
       expect(w.restored).toEqual([]);
       expect(trailInsert(w.statements)).toEqual([]);
@@ -847,7 +909,12 @@ describe("the delete route", () => {
       const rls = [{ stage: "erase", reason: "rls_would_confine_this_session", detail: "meta.x" }];
       for (const behaviour of [
         { outcome: { ok: false as const, refusals: rls } },
-        { deleteThrows: Object.assign(new Error("rolled back"), { name: "DeletionPipelineAborted", refusals: rls }) },
+        {
+          deleteThrows: Object.assign(new Error("rolled back"), {
+            name: "DeletionPipelineAborted",
+            refusals: rls,
+          }),
+        },
       ]) {
         const res = await call(harness(w.over, behaviour).ctx, DELETE, { parsedBody: BODY });
         expect(res.status).toBe(409);
@@ -942,8 +1009,12 @@ describe("the delete route", () => {
   });
 
   it("401s with no principal, 403s an ungranted role and an empty grant", async () => {
-    expect((await call(harness().ctx, DELETE, { principal: null, parsedBody: BODY })).status).toBe(401);
-    const cashier = harness({ principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }) });
+    expect((await call(harness().ctx, DELETE, { principal: null, parsedBody: BODY })).status).toBe(
+      401,
+    );
+    const cashier = harness({
+      principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }),
+    });
     expect((await call(cashier.ctx, DELETE, { parsedBody: BODY })).status).toBe(403);
     expect(cashier.deleteCalls).toEqual([]);
     const ungranted = harness({ deleteRoles: new Set() });
@@ -976,11 +1047,16 @@ describe("the tombstones route", () => {
     // The change this read is about: the old 503 withheld the *readable* receipts too and wrote no
     // audit row at all, so the one read whose subject is a stored proof answered a tamper by
     // telling the operator nothing and recording nothing.
-    const h = harness({}, { listUnreadable: [{ identity: "tmb_bad1", detail: "scope: invalid_type" }] });
+    const h = harness(
+      {},
+      { listUnreadable: [{ identity: "tmb_bad1", detail: "scope: invalid_type" }] },
+    );
     const res = await call(h.ctx, LIST);
     expect(res.status).toBe(200);
     expect(res.body["data"]).toHaveLength(1);
-    expect(res.body["unreadable"]).toEqual([{ identity: "tmb_bad1", detail: "scope: invalid_type" }]);
+    expect(res.body["unreadable"]).toEqual([
+      { identity: "tmb_bad1", detail: "scope: invalid_type" },
+    ]);
     // And it is recorded, with the two figures apart rather than summed.
     expect(h.events[0]?.rowCount).toBe(1);
     expect(h.events[0]?.unreadableCount).toBe(1);
@@ -1105,7 +1181,10 @@ describe("the lifecycle receipt", () => {
   });
 
   it("says a trail was not recorded rather than omitting the field", async () => {
-    const h = harness({}, { outcome: { ...OK_OUTCOME, lifecycleEvent: null } as DeletionOutcomeLike });
+    const h = harness(
+      {},
+      { outcome: { ...OK_OUTCOME, lifecycleEvent: null } as DeletionOutcomeLike },
+    );
     const res = await call(h.ctx, DELETE, { parsedBody: BODY });
     expect(res.status).toBe(200);
     const receipt = res.body["lifecycleEvent"] as Record<string, unknown>;
@@ -1116,7 +1195,10 @@ describe("the lifecycle receipt", () => {
   });
 
   it("the deletion still succeeds when no trail was written", async () => {
-    const h = harness({}, { outcome: { ...OK_OUTCOME, lifecycleEvent: null } as DeletionOutcomeLike });
+    const h = harness(
+      {},
+      { outcome: { ...OK_OUTCOME, lifecycleEvent: null } as DeletionOutcomeLike },
+    );
     const res = await call(h.ctx, DELETE, { parsedBody: BODY });
     // The tombstone is the proof; the trail is the index to it. One missing does not unmake the other.
     expect(res.body["deleted"]).toBe(true);
@@ -1126,7 +1208,12 @@ describe("the lifecycle receipt", () => {
   it("lifecycleReceipt always answers with a recorded flag", () => {
     expect(lifecycleReceipt(null)["recorded"]).toBe(false);
     expect(
-      lifecycleReceipt({ id: "x", fromState: "pending_deletion", toState: "deleted", transitionLegal: true }),
+      lifecycleReceipt({
+        id: "x",
+        fromState: "pending_deletion",
+        toState: "deleted",
+        transitionLegal: true,
+      }),
     ).toEqual({
       recorded: true,
       id: "x",

@@ -30,8 +30,12 @@ function paye(code: string, payPence: number, over: Partial<PayeInput> = {}) {
 describe("periodOnePayAdjustmentPence (spec 4.3.1)", () => {
   it("matches the spec's constants for a unit of 500", () => {
     // (500 × £10 + £9) / 52 rounded up is £96.33 for code 500 itself; a 500 block in a larger code is £96.16.
-    expect(periodOnePayAdjustmentPence(1000, "week") - periodOnePayAdjustmentPence(500, "week")).toBe(9_616);
-    expect(periodOnePayAdjustmentPence(1000, "month") - periodOnePayAdjustmentPence(500, "month")).toBe(41_667);
+    expect(
+      periodOnePayAdjustmentPence(1000, "week") - periodOnePayAdjustmentPence(500, "week"),
+    ).toBe(9_616);
+    expect(
+      periodOnePayAdjustmentPence(1000, "month") - periodOnePayAdjustmentPence(500, "month"),
+    ).toBe(41_667);
   });
   it("gives 1257 as £241.92 a week and £1,048.26 a month", () => {
     expect(periodOnePayAdjustmentPence(1257, "week")).toBe(24_192);
@@ -51,7 +55,9 @@ describe("periodOnePayAdjustmentPence (spec 4.3.1)", () => {
 describe("band parameters", () => {
   it("derive the cumulative annual tax HMRC publishes in Appendices A and B", () => {
     expect(cumulativeAnnualTaxPence(rUK)).toEqual([0, 754_000, 4_251_600]);
-    expect(cumulativeAnnualTaxPence(scot)).toEqual([75_373, 335_153, 632_009, 1_948_205, 4_770_155]);
+    expect(cumulativeAnnualTaxPence(scot)).toEqual([
+      75_373, 335_153, 632_009, 1_948_205, 4_770_155,
+    ]);
   });
 });
 
@@ -105,27 +111,43 @@ describe("calculatePaye", () => {
 
   it("is cumulative across months", () => {
     // Month 2 with £3,000 again: pay to date £6,000 less free pay 2 × £1,048.26 = £3,903.48 → £780.60 to date.
-    const r = paye("1257L", 300_000, { tableNumber: 2, previousPayToDatePence: 300_000, previousTaxPaidPence: 39_020 });
+    const r = paye("1257L", 300_000, {
+      tableNumber: 2,
+      previousPayToDatePence: 300_000,
+      previousTaxPaidPence: 39_020,
+    });
     expect(r.taxPaidToDatePence).toBe(78_060);
     expect(r.taxThisPeriodPence).toBe(39_040);
   });
 
   it("refunds when tax to date falls", () => {
     // Nothing paid in month 2 after £3,000 in month 1: pay to date £3,000 less £2,096.52 → £903 at 20% = £180.60.
-    const r = paye("1257L", 0, { tableNumber: 2, previousPayToDatePence: 300_000, previousTaxPaidPence: 39_020 });
+    const r = paye("1257L", 0, {
+      tableNumber: 2,
+      previousPayToDatePence: 300_000,
+      previousTaxPaidPence: 39_020,
+    });
     expect(r.taxThisPeriodPence).toBe(18_060 - 39_020);
     expect(r.taxPaidToDatePence).toBe(18_060);
   });
 
   it("ignores the year to date on the week 1 / month 1 basis", () => {
-    const r = paye("1257L M1", 300_000, { tableNumber: 1, previousPayToDatePence: 900_000, previousTaxPaidPence: 120_000 });
+    const r = paye("1257L M1", 300_000, {
+      tableNumber: 1,
+      previousPayToDatePence: 900_000,
+      previousTaxPaidPence: 120_000,
+    });
     expect(r.taxThisPeriodPence).toBe(39_020);
     expect(r.cumulative).toBe(false);
     expect(r.taxPaidToDatePence).toBe(159_020);
   });
 
   it("does not refund on the week 1 basis", () => {
-    const r = paye("1257L W1", 0, { unit: "week", previousPayToDatePence: 900_000, previousTaxPaidPence: 120_000 });
+    const r = paye("1257L W1", 0, {
+      unit: "week",
+      previousPayToDatePence: 900_000,
+      previousTaxPaidPence: 120_000,
+    });
     expect(r.taxThisPeriodPence).toBe(0);
   });
 
@@ -158,7 +180,11 @@ describe("calculatePaye", () => {
 
   it("charges nothing under NT and refunds earlier tax when NT is cumulative", () => {
     expect(paye("NT", 300_000).taxThisPeriodPence).toBe(0);
-    const r = paye("NT", 300_000, { tableNumber: 3, previousPayToDatePence: 600_000, previousTaxPaidPence: 78_060 });
+    const r = paye("NT", 300_000, {
+      tableNumber: 3,
+      previousPayToDatePence: 600_000,
+      previousTaxPaidPence: 78_060,
+    });
     expect(r.taxThisPeriodPence).toBe(-78_060);
     expect(paye("NT W1", 300_000, { previousTaxPaidPence: 78_060 }).taxThisPeriodPence).toBe(0);
   });
@@ -177,12 +203,20 @@ describe("calculatePaye", () => {
     expect(m1.taxThisPeriodPence).toBe(25_000);
     expect(m1.regulatoryShortfallPence).toBe(1_680);
     // Month 2: liability to date on £1,000 + £1,668.18 is £533.60; £533.60 − £250 = £283.60 is again limited to £250.
-    const m2 = paye("K1000", 50_000, { tableNumber: 2, previousPayToDatePence: 50_000, previousTaxPaidPence: m1.taxPaidToDatePence });
+    const m2 = paye("K1000", 50_000, {
+      tableNumber: 2,
+      previousPayToDatePence: 50_000,
+      previousTaxPaidPence: m1.taxPaidToDatePence,
+    });
     expect(m2.taxThisPeriodPence).toBe(25_000);
     expect(m2.taxPaidToDatePence).toBe(50_000);
     // Month 3 with £2,000 recovers what the limit held back: pay to date £3,000 + 3 × £834.09 = £5,502.27 → £1,100.40
     // to date; £1,100.40 − £500 = £600.40, within the month's limit of £1,000.
-    const m3 = paye("K1000", 200_000, { tableNumber: 3, previousPayToDatePence: 100_000, previousTaxPaidPence: 50_000 });
+    const m3 = paye("K1000", 200_000, {
+      tableNumber: 3,
+      previousPayToDatePence: 100_000,
+      previousTaxPaidPence: 50_000,
+    });
     expect(m3.taxThisPeriodPence).toBe(60_040);
     expect(m3.regulatoryShortfallPence).toBe(0);
     expect(m3.taxPaidToDatePence).toBe(110_040);
@@ -195,7 +229,12 @@ describe("calculatePaye", () => {
   });
 
   it("operates a cumulative code non-cumulatively when forced (week 53)", () => {
-    const r = paye("1257L", 50_000, { unit: "week", forceNonCumulative: true, previousPayToDatePence: 2_600_000, previousTaxPaidPence: 268_000 });
+    const r = paye("1257L", 50_000, {
+      unit: "week",
+      forceNonCumulative: true,
+      previousPayToDatePence: 2_600_000,
+      previousTaxPaidPence: 268_000,
+    });
     expect(r.cumulative).toBe(false);
     expect(r.taxThisPeriodPence).toBe(5_160);
   });

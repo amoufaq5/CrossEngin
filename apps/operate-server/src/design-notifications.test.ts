@@ -75,9 +75,7 @@ describe("buildDesignDecisionDispatch", () => {
   });
 
   it("mints a disp_ id matching the dispatch id pattern", () => {
-    expect(buildDesignDecisionDispatch(APPROVED).id).toMatch(
-      /^disp_[A-Za-z0-9_-]{8,40}$/,
-    );
+    expect(buildDesignDecisionDispatch(APPROVED).id).toMatch(/^disp_[A-Za-z0-9_-]{8,40}$/);
   });
 
   it("derives the id deterministically from the idempotency key", () => {
@@ -98,9 +96,7 @@ describe("buildDesignDecisionDispatch", () => {
   it("keeps the id stable when only the notes change, since the key is unchanged", () => {
     const rewritten = buildDesignDecisionDispatch({ ...APPROVED, notes: "Different note" });
     expect(rewritten.id).toBe(buildDesignDecisionDispatch(APPROVED).id);
-    expect(rewritten.idempotencyKey).toBe(
-      buildDesignDecisionDispatch(APPROVED).idempotencyKey,
-    );
+    expect(rewritten.idempotencyKey).toBe(buildDesignDecisionDispatch(APPROVED).idempotencyKey);
   });
 
   it("correlates the dispatch back to the proposal", () => {
@@ -171,9 +167,7 @@ describe("buildDesignDecisionDispatch", () => {
   });
 
   it("honours an explicit locale", () => {
-    expect(
-      buildDesignDecisionDispatch({ ...APPROVED, locale: "fr-FR" }).locale,
-    ).toBe("fr-FR");
+    expect(buildDesignDecisionDispatch({ ...APPROVED, locale: "fr-FR" }).locale).toBe("fr-FR");
   });
 
   it("falls back to en for a malformed locale instead of failing the parse", () => {
@@ -214,9 +208,7 @@ describe("designNotificationVariables", () => {
 
 describe("variablesSha256", () => {
   it("is 64 lowercase hex characters", () => {
-    expect(buildDesignDecisionDispatch(APPROVED).variablesSha256).toMatch(
-      /^[0-9a-f]{64}$/,
-    );
+    expect(buildDesignDecisionDispatch(APPROVED).variablesSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("is deterministic for the same notice", () => {
@@ -234,8 +226,7 @@ describe("variablesSha256", () => {
 
   it("changes when the proposal name changes", () => {
     expect(
-      buildDesignDecisionDispatch({ ...APPROVED, proposalName: "Renamed" })
-        .variablesSha256,
+      buildDesignDecisionDispatch({ ...APPROVED, proposalName: "Renamed" }).variablesSha256,
     ).not.toBe(buildDesignDecisionDispatch(APPROVED).variablesSha256);
   });
 

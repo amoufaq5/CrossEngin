@@ -52,17 +52,13 @@ describe("rawToIncoming", () => {
   });
 
   it("defaults host and clientIp when absent", () => {
-    const incoming = rawToIncoming(
-      { method: "GET", url: "/", headers: {} },
-      null,
-      {
-        method: "GET",
-        scheme: "http",
-        id: "r",
-        receivedAt: "2026-06-03T12:00:00.000Z",
-        edgeTrust: "untrusted",
-      },
-    );
+    const incoming = rawToIncoming({ method: "GET", url: "/", headers: {} }, null, {
+      method: "GET",
+      scheme: "http",
+      id: "r",
+      receivedAt: "2026-06-03T12:00:00.000Z",
+      edgeTrust: "untrusted",
+    });
     expect(incoming.host).toBe("localhost");
     expect(incoming.clientIp).toBe("127.0.0.1");
   });

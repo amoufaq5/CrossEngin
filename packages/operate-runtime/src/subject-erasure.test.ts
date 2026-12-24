@@ -3,7 +3,11 @@ import { createHash } from "node:crypto";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import { buildIncomingRequest, type HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { RoleName } from "@crossengin/auth";
-import { SubjectAccessRequestSchema, type SubjectAccessRequest, type SubjectAccessStatus } from "@crossengin/data-lineage";
+import {
+  SubjectAccessRequestSchema,
+  type SubjectAccessRequest,
+  type SubjectAccessStatus,
+} from "@crossengin/data-lineage";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -84,7 +88,13 @@ const MANIFEST: Manifest = {
   relations: [
     { kind: "many_to_one", from: "Note", field: "contact_id", to: "Contact", onDelete: "cascade" },
     { kind: "many_to_one", from: "Claim", field: "staff_id", to: "Staff", onDelete: "restrict" },
-    { kind: "many_to_one", from: "Activity", field: "contact_id", to: "Contact", onDelete: "set_null" },
+    {
+      kind: "many_to_one",
+      from: "Activity",
+      field: "contact_id",
+      to: "Contact",
+      onDelete: "set_null",
+    },
   ],
   roles: { dpo: { name: "dpo" as RoleName }, clerk: { name: "clerk" as RoleName } },
   permissions: Object.fromEntries(
@@ -159,8 +169,13 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
   async read(tenantId: string, requestId: string): Promise<SubjectAccessRequest | null> {
     return this.rows.get(`${tenantId}/${requestId}`) ?? null;
   }
-  async list(tenantId: string): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: number }> {
-    return { records: [...this.rows.values()].filter((r) => r.tenantId === tenantId), unreadable: 0 };
+  async list(
+    tenantId: string,
+  ): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: number }> {
+    return {
+      records: [...this.rows.values()].filter((r) => r.tenantId === tenantId),
+      unreadable: 0,
+    };
   }
   async transition(
     tenantId: string,
@@ -173,7 +188,11 @@ class MemoryRequestStore implements SubjectAccessRequestStore {
     const { to, ...rest } = change;
     return this.put({ ...r, ...rest, status: to });
   }
-  async extend(tenantId: string, requestId: string, e: SubjectAccessRequestExtension): Promise<SubjectAccessRequest | null> {
+  async extend(
+    tenantId: string,
+    requestId: string,
+    e: SubjectAccessRequestExtension,
+  ): Promise<SubjectAccessRequest | null> {
     const r = await this.read(tenantId, requestId);
     if (r === null) return null;
     const { expectedDeadlineAt: _e, ...rest } = e;
@@ -215,7 +234,10 @@ function harness(manifest: Manifest = MANIFEST, erasure = true): Harness {
   const proofs: SubjectErasureProofInput[] = [];
   let seq = 0;
   const wiring: SubjectErasureWiring = {
-    describe: (proof) => ({ manifestSha256: "ab".repeat(32), tombstoneId: `tomb_${proof.requestId}` }),
+    describe: (proof) => ({
+      manifestSha256: "ab".repeat(32),
+      tombstoneId: `tomb_${proof.requestId}`,
+    }),
     finishWithin: async ({ proof, from, completedAt, completedBy }) => {
       if (h.failFinish) throw new Error("the proof could not be anchored");
       proofs.push(proof);
@@ -230,7 +252,10 @@ function harness(manifest: Manifest = MANIFEST, erasure = true): Harness {
   };
   const compiled = compileOperateServer(manifest, {
     store: entities,
-    principalRoles: (p) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous", secondaryRoles: p?.grantedScopes.slice(1) ?? [] }),
+    principalRoles: (p) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anonymous",
+      secondaryRoles: p?.grantedScopes.slice(1) ?? [],
+    }),
     clock: { now: () => new Date("2026-03-02T10:00:00.000Z") },
     entityAudit: {
       record: async (event) => {
@@ -301,14 +326,39 @@ function json(out: HandlerOutput): { status: number; body: Record<string, unknow
 const VALUE = "Ann@Example.test";
 const ALSO = [{ entity: "Staff", field: "work_email" }];
 
-async function seed(h: Harness): Promise<{ contact: string; note: string; staff: string; claim: string; activity: string }> {
-  const contact = String((await h.entities.create(TENANT, "Contact", { email: "ann@example.test", full_name: "Ann Lee" }))["id"]);
-  const note = String((await h.entities.create(TENANT, "Note", { contact_id: contact, body: "called about renewal" }))["id"]);
-  const staff = String(
-    (await h.entities.create(TENANT, "Staff", { work_email: "ANN@example.test", given_name: "Ann", grade: "B2" }))["id"],
+async function seed(
+  h: Harness,
+): Promise<{ contact: string; note: string; staff: string; claim: string; activity: string }> {
+  const contact = String(
+    (
+      await h.entities.create(TENANT, "Contact", {
+        email: "ann@example.test",
+        full_name: "Ann Lee",
+      })
+    )["id"],
   );
-  const claim = String((await h.entities.create(TENANT, "Claim", { staff_id: staff, amount: 120 }))["id"]);
-  const activity = String((await h.entities.create(TENANT, "Activity", { contact_id: contact, subject: "renewal call" }))["id"]);
+  const note = String(
+    (
+      await h.entities.create(TENANT, "Note", { contact_id: contact, body: "called about renewal" })
+    )["id"],
+  );
+  const staff = String(
+    (
+      await h.entities.create(TENANT, "Staff", {
+        work_email: "ANN@example.test",
+        given_name: "Ann",
+        grade: "B2",
+      })
+    )["id"],
+  );
+  const claim = String(
+    (await h.entities.create(TENANT, "Claim", { staff_id: staff, amount: 120 }))["id"],
+  );
+  const activity = String(
+    (await h.entities.create(TENANT, "Activity", { contact_id: contact, subject: "renewal call" }))[
+      "id"
+    ],
+  );
   // Somebody else, who must be untouched.
   await h.entities.create(TENANT, "Contact", { email: "bo@example.test", full_name: "Bo Diaz" });
   return { contact, note, staff, claim, activity };
@@ -316,7 +366,9 @@ async function seed(h: Harness): Promise<{ contact: string; note: string; staff:
 
 async function verifiedErasure(h: Harness): Promise<string> {
   const submitted = json(
-    await h.call("submit", person(ALICE), { body: { right: "erasure", entity: "Contact", field: "email", value: VALUE } }),
+    await h.call("submit", person(ALICE), {
+      body: { right: "erasure", entity: "Contact", field: "email", value: VALUE },
+    }),
   );
   expect(submitted.status).toBe(201);
   const request = submitted.body["request"] as Record<string, unknown>;
@@ -336,7 +388,12 @@ describe("per-person erasure (ADR-0615)", () => {
   it("plans every record the walk reaches, deciding each from its entity's declaration", async () => {
     const ids = await seed(h);
     const id = await verifiedErasure(h);
-    const out = json(await h.call("erasurePlan", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO } }));
+    const out = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO },
+      }),
+    );
     expect(out.status).toBe(200);
     const plan = out.body["plan"] as Record<string, unknown>;
     const entries = plan["entries"] as Record<string, unknown>[];
@@ -348,8 +405,16 @@ describe("per-person erasure (ADR-0615)", () => {
     const referencing = plan["referencing"] as Record<string, unknown>[];
     expect(referencing).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ entity: "Claim", recordId: ids.claim, afterErasure: "unchanged" }),
-        expect.objectContaining({ entity: "Activity", recordId: ids.activity, afterErasure: "reference_cleared" }),
+        expect.objectContaining({
+          entity: "Claim",
+          recordId: ids.claim,
+          afterErasure: "unchanged",
+        }),
+        expect.objectContaining({
+          entity: "Activity",
+          recordId: ids.activity,
+          afterErasure: "reference_cleared",
+        }),
       ]),
     );
     expect(String(plan["planSha256"])).toMatch(/^[0-9a-f]{64}$/);
@@ -361,9 +426,12 @@ describe("per-person erasure (ADR-0615)", () => {
   it("erases exactly the plan as the verifier, leaves everyone else alone, and completes the request", async () => {
     const ids = await seed(h);
     const id = await verifiedErasure(h);
-    const plan = json(await h.call("erasurePlan", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO } })).body[
-      "plan"
-    ] as Record<string, unknown>;
+    const plan = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO },
+      }),
+    ).body["plan"] as Record<string, unknown>;
     const out = json(
       await h.call("erase", person(BOB), {
         id,
@@ -378,11 +446,15 @@ describe("per-person erasure (ADR-0615)", () => {
     expect(await h.entities.get(TENANT, "Note", ids.note)).toBeNull();
     const staff = await h.entities.get(TENANT, "Staff", ids.staff);
     expect(staff?.["grade"]).toBe("B2");
-    expect(staff?.["given_name"]).toBe(`erased-${subjectErasureToken(TENANT, "Staff", ids.staff, "given_name")}`);
+    expect(staff?.["given_name"]).toBe(
+      `erased-${subjectErasureToken(TENANT, "Staff", ids.staff, "given_name")}`,
+    );
     // An optional identifier is cleared rather than marked.
     expect(staff?.["work_email"] ?? null).toBeNull();
     expect(await h.entities.get(TENANT, "Claim", ids.claim)).not.toBeNull();
-    expect((await h.entities.list(TENANT, "Contact")).map((c) => c["full_name"])).toEqual(["Bo Diaz"]);
+    expect((await h.entities.list(TENANT, "Contact")).map((c) => c["full_name"])).toEqual([
+      "Bo Diaz",
+    ]);
 
     // The proof lists every record and no value.
     expect(h.proofs).toHaveLength(1);
@@ -394,7 +466,11 @@ describe("per-person erasure (ADR-0615)", () => {
 
     // Every write left its audit row, with the person's values withheld.
     const rows = h.audits.filter((a) => a.requestId === "req_erasure000000001");
-    expect(rows.map((r) => `${r.entity}:${r.action}`).sort()).toEqual(["Contact:delete", "Note:delete", "Staff:update"]);
+    expect(rows.map((r) => `${r.entity}:${r.action}`).sort()).toEqual([
+      "Contact:delete",
+      "Note:delete",
+      "Staff:update",
+    ]);
     const text = JSON.stringify(rows);
     expect(text).not.toContain("example.test");
     expect(text).not.toContain("Ann Lee");
@@ -406,7 +482,10 @@ describe("per-person erasure (ADR-0615)", () => {
     const ids = await seed(h);
     const id = await verifiedErasure(h);
     const out = json(
-      await h.call("erase", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO, planSha256: "0".repeat(64) } }),
+      await h.call("erase", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO, planSha256: "0".repeat(64) },
+      }),
     );
     expect(out.status).toBe(409);
     expect(out.body["error"]).toBe("subject_erasure_plan_changed");
@@ -416,12 +495,18 @@ describe("per-person erasure (ADR-0615)", () => {
   it("rolls everything back when the proof cannot be written", async () => {
     const ids = await seed(h);
     const id = await verifiedErasure(h);
-    const plan = json(await h.call("erasurePlan", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO } })).body[
-      "plan"
-    ] as Record<string, unknown>;
+    const plan = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO },
+      }),
+    ).body["plan"] as Record<string, unknown>;
     h.failFinish = true;
     await expect(
-      h.call("erase", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO, planSha256: plan["planSha256"] } }),
+      h.call("erase", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO, planSha256: plan["planSha256"] },
+      }),
     ).rejects.toThrow("the proof could not be anchored");
     expect(await h.entities.get(TENANT, "Contact", ids.contact)).not.toBeNull();
     expect(await h.entities.get(TENANT, "Note", ids.note)).not.toBeNull();
@@ -441,7 +526,9 @@ describe("per-person erasure (ADR-0615)", () => {
   it("refuses a value that is not the one submitted", async () => {
     await seed(h);
     const id = await verifiedErasure(h);
-    const out = json(await h.call("erasurePlan", person(BOB), { id, body: { value: "someone@else.test" } }));
+    const out = json(
+      await h.call("erasurePlan", person(BOB), { id, body: { value: "someone@else.test" } }),
+    );
     expect(out.status).toBe(422);
     expect(out.body["error"]).toBe("subject_identifier_mismatch");
   });
@@ -475,16 +562,25 @@ describe("per-person erasure (ADR-0615)", () => {
     h = harness(deleteStaff);
     const ids = await seed(h);
     const id = await verifiedErasure(h);
-    const out = json(await h.call("erasurePlan", person(BOB), { id, body: { value: VALUE, alsoIdentifiedBy: ALSO } }));
+    const out = json(
+      await h.call("erasurePlan", person(BOB), {
+        id,
+        body: { value: VALUE, alsoIdentifiedBy: ALSO },
+      }),
+    );
     expect(out.status).toBe(409);
     expect(out.body["error"]).toBe("subject_erasure_delete_restricted");
-    expect(out.body["references"]).toEqual([{ entity: "Claim", recordId: ids.claim, via: "staff_id -> Staff" }]);
+    expect(out.body["references"]).toEqual([
+      { entity: "Claim", recordId: ids.claim, via: "staff_id -> Staff" },
+    ]);
   });
 
   it("refuses an erasure request on a deployment that does not run them", async () => {
     h = harness(MANIFEST, false);
     const out = json(
-      await h.call("submit", person(ALICE), { body: { right: "erasure", entity: "Contact", field: "email", value: VALUE } }),
+      await h.call("submit", person(ALICE), {
+        body: { right: "erasure", entity: "Contact", field: "email", value: VALUE },
+      }),
     );
     expect(out.status).toBe(422);
     expect(out.body["error"]).toBe("subject_erasure_not_served");

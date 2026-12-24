@@ -52,11 +52,25 @@ function manifest(overrides: Partial<PackManifest> = {}): PackManifest {
 }
 
 function compatibility(overrides: Partial<PackCompatibility> = {}): PackCompatibility {
-  return { minPlatformVersion: "1.0.0", allowedRegions: [], blockedRegions: [], requiredCompliancePacks: [], requiresDedicatedTenant: false, ...overrides };
+  return {
+    minPlatformVersion: "1.0.0",
+    allowedRegions: [],
+    blockedRegions: [],
+    requiredCompliancePacks: [],
+    requiresDedicatedTenant: false,
+    ...overrides,
+  };
 }
 
 function tenantContext(overrides: Partial<TenantContext> = {}): TenantContext {
-  return { platformVersion: "1.2.0", region: "us-east", planTier: "professional", compliancePacks: [], isDedicatedTenant: false, ...overrides };
+  return {
+    platformVersion: "1.2.0",
+    region: "us-east",
+    planTier: "professional",
+    compliancePacks: [],
+    isDedicatedTenant: false,
+    ...overrides,
+  };
 }
 
 /** Builds a signed pack + the publisher key the signature verifies against. */
@@ -139,7 +153,11 @@ describe("admitInstallation — gates", () => {
   it("rejects a manifest altered after its registered publisher signed it", () => {
     const s = signed();
     const decision = admitInstallation(
-      request({ pack: { ...s.pack, name: "Altered" }, signature: s.signature, publishers: s.publishers }),
+      request({
+        pack: { ...s.pack, name: "Altered" },
+        signature: s.signature,
+        publishers: s.publishers,
+      }),
       ctx,
     );
     expect(decision.outcome).toBe("rejected");
@@ -159,7 +177,12 @@ describe("admitInstallation — gates", () => {
   it("rejects a catalog entry naming a bundle the publisher did not sign", () => {
     const s = signed();
     const decision = admitInstallation(
-      request({ pack: s.pack, signature: s.signature, publishers: s.publishers, bundleSha256: "b".repeat(64) }),
+      request({
+        pack: s.pack,
+        signature: s.signature,
+        publishers: s.publishers,
+        bundleSha256: "b".repeat(64),
+      }),
       ctx,
     );
     expect(decision).toMatchObject({ outcome: "rejected", reason: "release_bundle_mismatch" });
@@ -181,7 +204,10 @@ describe("admitInstallation — gates", () => {
   it("rejects a manifest-only signature by name", () => {
     const s = signed();
     const { release: _release, ...legacy } = s.signature;
-    const decision = admitInstallation(request({ pack: s.pack, signature: legacy, publishers: s.publishers }), ctx);
+    const decision = admitInstallation(
+      request({ pack: s.pack, signature: legacy, publishers: s.publishers }),
+      ctx,
+    );
     expect(decision).toMatchObject({ outcome: "rejected", reason: "legacy_signature_form" });
   });
 
@@ -214,7 +240,10 @@ describe("admitInstallation — gates", () => {
   it("answers incompatible, not fact_unknown, when a known fact already refuses", () => {
     const decision = admitInstallation(
       request({
-        compatibility: compatibility({ minPlatformVersion: "2.0.0", requiresDedicatedTenant: true }),
+        compatibility: compatibility({
+          minPlatformVersion: "2.0.0",
+          requiresDedicatedTenant: true,
+        }),
         tenantContext: tenantContext({ isDedicatedTenant: null }),
       }),
       ctx,
@@ -228,7 +257,10 @@ describe("admitInstallation — gates", () => {
 
   it("honours the signed manifest's platform range though the catalog envelope admits", () => {
     const s = signed({ minPlatformVersion: "1.5.0" });
-    const decision = admitInstallation(request({ pack: s.pack, signature: s.signature, publishers: s.publishers }), ctx);
+    const decision = admitInstallation(
+      request({ pack: s.pack, signature: s.signature, publishers: s.publishers }),
+      ctx,
+    );
     expect(decision).toMatchObject({ outcome: "rejected", reason: "incompatible" });
   });
 
@@ -265,7 +297,11 @@ describe("admitInstallation — gates", () => {
   it("rejects a second active installation of the same pack", () => {
     const first = admitInstallation(request(), ctx);
     if (first.outcome !== "admitted") throw new Error("expected admitted");
-    const installed = completeInstallation(first.installation, { version: "1.0.0", installedBy: "u", at: NOW });
+    const installed = completeInstallation(first.installation, {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     const decision = admitInstallation(request({ existing: [installed] }), {
       now: NOW,
       installationId: "inst_00000002",
@@ -278,9 +314,16 @@ describe("admitInstallation — gates", () => {
   it("allows reinstalling after a prior uninstall", () => {
     const first = admitInstallation(request(), ctx);
     if (first.outcome !== "admitted") throw new Error("expected admitted");
-    const installed = completeInstallation(first.installation, { version: "1.0.0", installedBy: "u", at: NOW });
+    const installed = completeInstallation(first.installation, {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     const gone = completeUninstall(beginUninstall(installed), { uninstalledBy: "u", at: NOW });
-    const decision = admitInstallation(request({ existing: [gone] }), { now: NOW, installationId: "inst_00000002" });
+    const decision = admitInstallation(request({ existing: [gone] }), {
+      now: NOW,
+      installationId: "inst_00000002",
+    });
     expect(decision.outcome).toBe("admitted");
   });
 });
@@ -333,7 +376,11 @@ describe("lifecycle transitions", () => {
   }
 
   it("installing → installed records version/who/when", () => {
-    const done = completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW });
+    const done = completeInstallation(installing(), {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     expect(done.status).toBe("installed");
     expect(done.installedVersion).toBe("1.0.0");
     expect(done.installedAt).toBe(NOW);
@@ -347,27 +394,40 @@ describe("lifecycle transitions", () => {
   });
 
   it("installed → uninstalling → uninstalled", () => {
-    const done = completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW });
+    const done = completeInstallation(installing(), {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     const gone = completeUninstall(beginUninstall(done), { uninstalledBy: "u", at: NOW });
     expect(gone.status).toBe("uninstalled");
     expect(gone.uninstalledBy).toBe("u");
   });
 
   it("installed → updating → installed pins the new version", () => {
-    const done = completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW });
+    const done = completeInstallation(installing(), {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     const updated = completeUpdate(beginUpdate(done), { version: "1.1.0", at: NOW });
     expect(updated.status).toBe("installed");
     expect(updated.installedVersion).toBe("1.1.0");
   });
 
   it("throws on an illegal transition", () => {
-    expect(() => completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW })).not.toThrow();
-    const done = completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW });
+    expect(() =>
+      completeInstallation(installing(), { version: "1.0.0", installedBy: "u", at: NOW }),
+    ).not.toThrow();
+    const done = completeInstallation(installing(), {
+      version: "1.0.0",
+      installedBy: "u",
+      at: NOW,
+    });
     // installed → installed is not a legal transition
     expect(() => beginUpdate(beginUpdate(done))).toThrow(/illegal installation transition/);
   });
 });
-
 
 describe("UNINSTALL_PATH", () => {
   const STEPS = {
@@ -391,13 +451,18 @@ describe("UNINSTALL_PATH", () => {
   it("can withdraw every status an admission leaves an install in, since nothing completes one", () => {
     const admitted = admitInstallation(request(), ctx);
     const s = signed({ requiredScopes: ["records:read"] });
-    const pending = admitInstallation(request({ pack: s.pack, signature: s.signature, publishers: s.publishers }), ctx);
+    const pending = admitInstallation(
+      request({ pack: s.pack, signature: s.signature, publishers: s.publishers }),
+      ctx,
+    );
     if (admitted.outcome !== "admitted") throw new Error("expected admitted");
     if (pending.outcome !== "permission_pending") throw new Error("expected permission_pending");
     for (const d of [admitted, pending]) {
       expect(UNINSTALL_PATH[d.installation.status], d.installation.status).not.toBeNull();
     }
     const withdrawn = failInstallation(admitted.installation, INSTALL_WITHDRAWN_REASON);
-    expect(completeUninstall(withdrawn, { uninstalledBy: "u", at: NOW }).status).toBe("uninstalled");
+    expect(completeUninstall(withdrawn, { uninstalledBy: "u", at: NOW }).status).toBe(
+      "uninstalled",
+    );
   });
 });

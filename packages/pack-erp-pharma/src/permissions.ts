@@ -28,8 +28,18 @@ const read = { list: { roles: PHARMA_READERS }, read: { roles: PHARMA_READERS } 
 const roles = (...r: readonly string[]): { roles: string[] } => ({ roles: [...new Set(r)] });
 
 export const ERP_PHARMA_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
-  PharmaProduct: { ...read, create: roles(RA, ADMIN, "inventory_manager"), update: roles(RA, ADMIN, "inventory_manager"), delete: roles(ADMIN) },
-  ProductRegistration: { ...read, create: roles(RA, ADMIN), update: roles(RA, ADMIN), delete: roles(ADMIN) },
+  PharmaProduct: {
+    ...read,
+    create: roles(RA, ADMIN, "inventory_manager"),
+    update: roles(RA, ADMIN, "inventory_manager"),
+    delete: roles(ADMIN),
+  },
+  ProductRegistration: {
+    ...read,
+    create: roles(RA, ADMIN),
+    update: roles(RA, ADMIN),
+    delete: roles(ADMIN),
+  },
   PharmaLot: {
     ...read,
     create: roles(...WAREHOUSE, QP, ADMIN),
@@ -43,11 +53,36 @@ export const ERP_PHARMA_PERMISSIONS: Readonly<Record<string, EntityPermissions>>
       expire: roles(QP, "inventory_manager", ADMIN),
     },
   },
-  PharmaCustomer: { ...read, create: roles(RA, "sales_manager", ADMIN), update: roles(RA, "sales_manager", ADMIN), delete: roles(ADMIN) },
-  CustomerLicence: { ...read, create: roles(RA, ADMIN), update: roles(RA, ADMIN), delete: roles(ADMIN) },
-  PharmaStorageProfile: { ...read, create: roles(QP, "inventory_manager", ADMIN), update: roles(QP, "inventory_manager", ADMIN), delete: roles(ADMIN) },
-  ShipmentLot: { ...read, create: roles(...WAREHOUSE, ADMIN), update: roles(...WAREHOUSE, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
-  ReceiptLot: { ...read, create: roles(...WAREHOUSE, ADMIN), update: roles(...WAREHOUSE, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
+  PharmaCustomer: {
+    ...read,
+    create: roles(RA, "sales_manager", ADMIN),
+    update: roles(RA, "sales_manager", ADMIN),
+    delete: roles(ADMIN),
+  },
+  CustomerLicence: {
+    ...read,
+    create: roles(RA, ADMIN),
+    update: roles(RA, ADMIN),
+    delete: roles(ADMIN),
+  },
+  PharmaStorageProfile: {
+    ...read,
+    create: roles(QP, "inventory_manager", ADMIN),
+    update: roles(QP, "inventory_manager", ADMIN),
+    delete: roles(ADMIN),
+  },
+  ShipmentLot: {
+    ...read,
+    create: roles(...WAREHOUSE, ADMIN),
+    update: roles(...WAREHOUSE, ADMIN),
+    delete: roles(...WAREHOUSE, ADMIN),
+  },
+  ReceiptLot: {
+    ...read,
+    create: roles(...WAREHOUSE, ADMIN),
+    update: roles(...WAREHOUSE, ADMIN),
+    delete: roles(...WAREHOUSE, ADMIN),
+  },
   ControlledDrugApproval: {
     ...read,
     create: roles(...SALES, ADMIN),
@@ -60,7 +95,11 @@ export const ERP_PHARMA_PERMISSIONS: Readonly<Record<string, EntityPermissions>>
     create: roles(...SALES, ADMIN),
     update: roles(...SALES, ADMIN),
     delete: roles(ADMIN),
-    transitions: { approve: roles(RA, "controller"), reject: roles(RA, "controller"), withdraw: roles(...SALES, RA, ADMIN) },
+    transitions: {
+      approve: roles(RA, "controller"),
+      reject: roles(RA, "controller"),
+      withdraw: roles(...SALES, RA, ADMIN),
+    },
   },
   Recall: {
     ...read,
@@ -69,8 +108,18 @@ export const ERP_PHARMA_PERMISSIONS: Readonly<Record<string, EntityPermissions>>
     delete: roles(ADMIN),
     transitions: { initiate: roles(QP), close: roles(QP) },
   },
-  RecallLot: { ...read, create: roles(QP, RA, ADMIN), update: roles(QP, RA, ADMIN), delete: roles(QP, RA, ADMIN) },
-  RecallImpact: { ...read, create: roles(ADMIN), update: roles(QP, "sales_manager", ADMIN), delete: roles(ADMIN) },
+  RecallLot: {
+    ...read,
+    create: roles(QP, RA, ADMIN),
+    update: roles(QP, RA, ADMIN),
+    delete: roles(QP, RA, ADMIN),
+  },
+  RecallImpact: {
+    ...read,
+    create: roles(ADMIN),
+    update: roles(QP, "sales_manager", ADMIN),
+    delete: roles(ADMIN),
+  },
   PharmaReturn: {
     ...read,
     create: roles(...WAREHOUSE, "sales_manager", ADMIN),
@@ -85,5 +134,10 @@ export const ERP_PHARMA_PERMISSIONS: Readonly<Record<string, EntityPermissions>>
     delete: roles(ADMIN),
     transitions: { assess: roles(QP) },
   },
-  ExcursionLot: { ...read, create: roles(...WAREHOUSE, QP, ADMIN), update: roles(...WAREHOUSE, QP, ADMIN), delete: roles(QP, ADMIN) },
+  ExcursionLot: {
+    ...read,
+    create: roles(...WAREHOUSE, QP, ADMIN),
+    update: roles(...WAREHOUSE, QP, ADMIN),
+    delete: roles(QP, ADMIN),
+  },
 };

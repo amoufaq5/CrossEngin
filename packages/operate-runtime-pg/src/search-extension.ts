@@ -78,7 +78,13 @@ import {
  * third answer: the database answered the probe of `pg_extension` with an error, so nothing about
  * the extension was established and no `CREATE` was attempted.
  */
-export const SEARCH_EXTENSION_OUTCOMES = ["present", "created", "refused", "unreachable", "unreadable"] as const;
+export const SEARCH_EXTENSION_OUTCOMES = [
+  "present",
+  "created",
+  "refused",
+  "unreachable",
+  "unreadable",
+] as const;
 export type SearchExtensionOutcome = (typeof SEARCH_EXTENSION_OUTCOMES)[number];
 
 /**
@@ -104,7 +110,9 @@ export function isConnectionLevelError(err: unknown): boolean {
   // the server raises them only while *establishing* the session: the remedy is the connection
   // settings, and reading them as the database answering a catalog read would print
   // "?q= may answer 500" about a process that never got a session.
-  return code.startsWith("08") || code.startsWith("57P") || code.startsWith("28") || code === "3D000";
+  return (
+    code.startsWith("08") || code.startsWith("57P") || code.startsWith("28") || code === "3D000"
+  );
 }
 
 export interface SearchExtensionResult {
@@ -171,7 +179,11 @@ export async function ensureSearchExtension(
       ...extension,
       searchFunction: { state: "unreadable", detail: extension.detail },
       supersededIndexes: { indexes: null, detail: extension.detail },
-      indexReach: { reach: "unknown", table: reachTable, detail: "the database could not be reached" },
+      indexReach: {
+        reach: "unknown",
+        table: reachTable,
+        detail: "the database could not be reached",
+      },
     };
   }
   // After the extension, never before: the wrapper's body pins `public.unaccent`, so a function

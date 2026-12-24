@@ -26,9 +26,7 @@ export interface BuildErpHealthcarePackOptions {
  * entities (Account, Invoice) by name, so it cross-validates only once
  * resolved against a registry that supplies the core pack.
  */
-export function buildErpHealthcarePack(
-  opts: BuildErpHealthcarePackOptions = {},
-): Manifest {
+export function buildErpHealthcarePack(opts: BuildErpHealthcarePackOptions = {}): Manifest {
   return {
     manifestVersion: "1.0",
     meta: {

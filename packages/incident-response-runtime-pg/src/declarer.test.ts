@@ -225,7 +225,12 @@ describe("PostgresIncidentDeclarer", () => {
       ],
       timeline: [
         ...base.timeline,
-        { occurredAt: T0, actorUserId: "a", kind: "status_changed", message: "declared -> triaged" },
+        {
+          occurredAt: T0,
+          actorUserId: "a",
+          kind: "status_changed",
+          message: "declared -> triaged",
+        },
       ],
     });
     const capture: Captured[] = [];

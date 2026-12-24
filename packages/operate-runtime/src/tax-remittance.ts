@@ -20,13 +20,14 @@ import type { EntityRecord } from "./store.js";
 export type TaxRemittanceShape = "credit_invoice" | "sales_tax" | "withholding";
 
 /** `TaxReturn.return_type` → shape, over the five values `erp-core` declares. */
-export const TAX_RETURN_REMITTANCE_SHAPE: Readonly<Record<string, TaxRemittanceShape>> = Object.freeze({
-  vat: "credit_invoice",
-  gst: "credit_invoice",
-  consumption_tax: "credit_invoice",
-  sales_tax: "sales_tax",
-  withholding: "withholding",
-});
+export const TAX_RETURN_REMITTANCE_SHAPE: Readonly<Record<string, TaxRemittanceShape>> =
+  Object.freeze({
+    vat: "credit_invoice",
+    gst: "credit_invoice",
+    consumption_tax: "credit_invoice",
+    sales_tax: "sales_tax",
+    withholding: "withholding",
+  });
 
 /** What a credit-invoice return with a negative net does with the credit. */
 export const TAX_CREDIT_DISPOSITIONS = ["refund_received", "carried_forward"] as const;
@@ -118,7 +119,9 @@ function fromStates(t: TransitionLike): readonly unknown[] {
 }
 
 function reversesPayment(t: TransitionLike): boolean {
-  return t.name === REVERSE_TRANSITION && t.to === FILED_STATE && fromStates(t).includes(PAID_STATE);
+  return (
+    t.name === REVERSE_TRANSITION && t.to === FILED_STATE && fromStates(t).includes(PAID_STATE)
+  );
 }
 
 /**
@@ -130,13 +133,17 @@ export function taxRemittanceUnwiredReasons(manifest: Manifest): readonly string
   const reasons: string[] = [];
   const entities = manifest.entities ?? [];
   for (const name of TAX_REMITTANCE_ENTITIES) {
-    if (!entities.some((e) => e.name === name)) reasons.push(`the manifest declares no ${name} entity`);
+    if (!entities.some((e) => e.name === name))
+      reasons.push(`the manifest declares no ${name} entity`);
   }
   const taxReturn = entities.find((e) => e.name === "TaxReturn");
   if (taxReturn === undefined) return reasons;
 
   const declared = new Set(resolvedFields(taxReturn, manifest.traits ?? []).map((f) => f.name));
-  for (const field of [...TAX_RETURN_REMITTANCE_FIELDS.required, ...TAX_RETURN_REMITTANCE_FIELDS.stamps]) {
+  for (const field of [
+    ...TAX_RETURN_REMITTANCE_FIELDS.required,
+    ...TAX_RETURN_REMITTANCE_FIELDS.stamps,
+  ]) {
     if (!declared.has(field)) reasons.push(`TaxReturn declares no field '${field}'`);
   }
 
@@ -153,7 +160,9 @@ export function taxRemittanceUnwiredReasons(manifest: Manifest): readonly string
     reasons.push(`TaxReturn's lifecycle has no transition into '${PAID_STATE}'`);
   }
   if (!transitions.some(reversesPayment)) {
-    reasons.push(`TaxReturn's lifecycle has no '${REVERSE_TRANSITION}' transition from '${PAID_STATE}' to '${FILED_STATE}'`);
+    reasons.push(
+      `TaxReturn's lifecycle has no '${REVERSE_TRANSITION}' transition from '${PAID_STATE}' to '${FILED_STATE}'`,
+    );
   }
   return reasons;
 }
@@ -170,13 +179,14 @@ export function taxRemittanceWiring(manifest: Manifest): TaxRemittanceWiring | n
 export type TaxRemittanceRole = "output" | "input" | "withholding" | "cash";
 
 /** The finance setting naming each role's account. There are no literal fallbacks. */
-export const TAX_REMITTANCE_ACCOUNT_SETTINGS: Readonly<Record<TaxRemittanceRole, FinanceAccountCodeKey>> =
-  Object.freeze({
-    output: "taxPayableAccountCode",
-    input: "taxInputAccountCode",
-    withholding: "whtPayableAccountCode",
-    cash: "cashAccountCode",
-  });
+export const TAX_REMITTANCE_ACCOUNT_SETTINGS: Readonly<
+  Record<TaxRemittanceRole, FinanceAccountCodeKey>
+> = Object.freeze({
+  output: "taxPayableAccountCode",
+  input: "taxInputAccountCode",
+  withholding: "whtPayableAccountCode",
+  cash: "cashAccountCode",
+});
 
 export interface TaxRemittanceLeg {
   readonly role: TaxRemittanceRole;
@@ -236,11 +246,13 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
 > = Object.freeze({
   tax_return_type_unsupported: {
     status: 422,
-    detail: "this return_type has no remittance posting; record the remittance as a manual journal entry",
+    detail:
+      "this return_type has no remittance posting; record the remittance as a manual journal entry",
   },
   tax_return_figures_invalid: {
     status: 422,
-    detail: "output_tax, input_tax and net_payable must each be a decimal, and output_tax and input_tax not negative",
+    detail:
+      "output_tax, input_tax and net_payable must each be a decimal, and output_tax and input_tax not negative",
   },
   tax_return_figures_disagree: {
     status: 422,
@@ -253,7 +265,8 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
   },
   tax_return_credit_disposition_required: {
     status: 422,
-    detail: "a return whose net_payable is negative needs credit_disposition: refund_received or carried_forward",
+    detail:
+      "a return whose net_payable is negative needs credit_disposition: refund_received or carried_forward",
   },
   tax_return_credit_disposition_unexpected: {
     status: 422,
@@ -266,11 +279,13 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
   },
   functional_currency_undeclared: {
     status: 409,
-    detail: "set the tenant's default currency (settings defaults.currency) before a tax return can post a remittance",
+    detail:
+      "set the tenant's default currency (settings defaults.currency) before a tax return can post a remittance",
   },
   tax_return_currency_not_functional: {
     status: 409,
-    detail: "the return's currency is not the tenant's default currency; a remittance posts only in the functional currency",
+    detail:
+      "the return's currency is not the tenant's default currency; a remittance posts only in the functional currency",
   },
   tax_remittance_account_unresolved: {
     status: 409,
@@ -283,7 +298,8 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
   },
   tax_return_period_overlaps: {
     status: 409,
-    detail: "another filed, amended or paid return of this type for this jurisdiction covers part of the same period",
+    detail:
+      "another filed, amended or paid return of this type for this jurisdiction covers part of the same period",
   },
   tax_remittance_number_taken: {
     status: 409,
@@ -300,7 +316,8 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
   },
   tax_remittance_reverse_via_return: {
     status: 409,
-    detail: "this entry is a paid tax return's remittance; reverse it with the return's reverse_payment transition",
+    detail:
+      "this entry is a paid tax return's remittance; reverse it with the return's reverse_payment transition",
   },
   tax_remittance_reinstate_via_return: {
     status: 409,
@@ -309,7 +326,8 @@ export const TAX_REMITTANCE_REFUSALS: Readonly<
   },
   tax_ledger_unconverted: {
     status: 409,
-    detail: "a foreign-currency line on a tax account carries no functional amount, so the account's balance cannot be read",
+    detail:
+      "a foreign-currency line on a tax account carries no functional amount, so the account's balance cannot be read",
   },
   tax_remittance_exceeds_ledger: {
     status: 409,
@@ -322,7 +340,9 @@ export function taxRemittanceAccountUnresolvedDetail(role: TaxRemittanceRole): s
   return `${TAX_REMITTANCE_REFUSALS.tax_remittance_account_unresolved.detail}: set finance.${TAX_REMITTANCE_ACCOUNT_SETTINGS[role]}`;
 }
 
-export type TaxRemittancePlanResult = TaxRemittancePlan | { readonly refusal: TaxRemittanceRefusalCode };
+export type TaxRemittancePlanResult =
+  | TaxRemittancePlan
+  | { readonly refusal: TaxRemittanceRefusalCode };
 
 export function isTaxRemittanceRefusal(
   result: TaxRemittancePlanResult,
@@ -339,13 +359,17 @@ function calendarDate(value: unknown): string | null {
   if (m === null) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   const date = new Date(Date.UTC(y, mo - 1, d));
-  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d ? value : null;
+  return date.getUTCFullYear() === y && date.getUTCMonth() === mo - 1 && date.getUTCDate() === d
+    ? value
+    : null;
 }
 
 /** Absent, null and `""` are no disposition; a value outside the enum is its own answer. */
 function creditDisposition(value: unknown): TaxCreditDisposition | null | "unreadable" {
   if (value === undefined || value === null || value === "") return null;
-  return (TAX_CREDIT_DISPOSITIONS as readonly unknown[]).includes(value) ? (value as TaxCreditDisposition) : "unreadable";
+  return (TAX_CREDIT_DISPOSITIONS as readonly unknown[]).includes(value)
+    ? (value as TaxCreditDisposition)
+    : "unreadable";
 }
 
 /**
@@ -356,7 +380,8 @@ export function planTaxRemittance(record: EntityRecord): TaxRemittancePlanResult
   const returnType = record["return_type"];
   // An own-property lookup: `return_type: "constructor"` must not find Object.prototype's.
   const shape =
-    typeof returnType === "string" && Object.prototype.hasOwnProperty.call(TAX_RETURN_REMITTANCE_SHAPE, returnType)
+    typeof returnType === "string" &&
+    Object.prototype.hasOwnProperty.call(TAX_RETURN_REMITTANCE_SHAPE, returnType)
       ? TAX_RETURN_REMITTANCE_SHAPE[returnType]
       : undefined;
   if (shape === undefined) return { refusal: "tax_return_type_unsupported" };
@@ -364,11 +389,13 @@ export function planTaxRemittance(record: EntityRecord): TaxRemittancePlanResult
   const o = moneyUnits(record["output_tax"]);
   const i = moneyUnits(record["input_tax"]);
   const n = moneyUnits(record["net_payable"]);
-  if (o === null || i === null || n === null || o < 0n || i < 0n) return { refusal: "tax_return_figures_invalid" };
+  if (o === null || i === null || n === null || o < 0n || i < 0n)
+    return { refusal: "tax_return_figures_invalid" };
 
   const start = calendarDate(record["period_start"]);
   const end = calendarDate(record["period_end"]);
-  if (start === null || end === null || start > end) return { refusal: "tax_return_period_invalid" };
+  if (start === null || end === null || start > end)
+    return { refusal: "tax_return_period_invalid" };
 
   const disposition = creditDisposition(record["credit_disposition"]);
   if (disposition === "unreadable") return { refusal: "tax_return_credit_disposition_unexpected" };

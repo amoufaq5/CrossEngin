@@ -29,12 +29,7 @@
  * absence of a line.
  */
 
-import {
-  rbacCheck,
-  type Principal,
-  type RoleDefinition,
-  type RoleName,
-} from "@crossengin/auth";
+import { rbacCheck, type Principal, type RoleDefinition, type RoleName } from "@crossengin/auth";
 import type { Manifest } from "@crossengin/kernel/manifest";
 import type { ReportSurface } from "@crossengin/operate-runtime";
 

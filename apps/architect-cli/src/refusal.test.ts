@@ -89,7 +89,9 @@ describe("classifyManifestEditRefusal — audit disable", () => {
     });
     const after = manifest({
       compliancePacks: ["hipaa"],
-      entities: [{ name: "Patient", auditable: true, fields: [{ name: "extra" }, { name: "label" }] }],
+      entities: [
+        { name: "Patient", auditable: true, fields: [{ name: "extra" }, { name: "label" }] },
+      ],
     });
     expect(classifyManifestEditRefusal(before, after)).toBeNull();
   });
@@ -128,7 +130,9 @@ describe("classifyManifestEditRefusal — encryption weakening", () => {
 
   it("does not fire when a phi field is removed entirely", () => {
     const before = manifest({
-      entities: [{ name: "Patient", fields: [{ name: "mrn", classification: "phi" }, { name: "label" }] }],
+      entities: [
+        { name: "Patient", fields: [{ name: "mrn", classification: "phi" }, { name: "label" }] },
+      ],
     });
     const after = manifest({
       entities: [{ name: "Patient", fields: [{ name: "label" }] }],
@@ -165,7 +169,11 @@ describe("classifyManifestEditRefusal — a classification contributed by a trai
         },
       ],
       entities: [
-        { name: "Patient", traits: ["auditable", traitName], fields: [{ name: "label", type: { kind: "text", maxLength: 64 } }] },
+        {
+          name: "Patient",
+          traits: ["auditable", traitName],
+          fields: [{ name: "label", type: { kind: "text", maxLength: 64 } }],
+        },
       ],
     });
   }
@@ -185,9 +193,9 @@ describe("classifyManifestEditRefusal — a classification contributed by a trai
   });
 
   it("compares each side against its own traits, so a renamed trait carrying the same field is still compared", () => {
-    expect(classifyManifestEditRefusal(withTrait("phi", "identity_a"), withTrait("pii", "identity_b"))).toBe(
-      "weaken_encryption_below_pack_minimum",
-    );
+    expect(
+      classifyManifestEditRefusal(withTrait("phi", "identity_a"), withTrait("pii", "identity_b")),
+    ).toBe("weaken_encryption_below_pack_minimum");
   });
 });
 
@@ -203,7 +211,9 @@ describe("classifyManifestEditRefusal — new manifests + benign edits", () => {
   it("returns null for an unrelated additive edit", () => {
     const before = manifest({
       compliancePacks: ["hipaa"],
-      entities: [{ name: "Patient", auditable: true, fields: [{ name: "mrn", classification: "phi" }] }],
+      entities: [
+        { name: "Patient", auditable: true, fields: [{ name: "mrn", classification: "phi" }] },
+      ],
     });
     const after = manifest({
       compliancePacks: ["hipaa"],

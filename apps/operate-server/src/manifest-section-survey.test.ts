@@ -27,7 +27,10 @@ describe("surveyManifestSections", () => {
     const retail = await loadBuiltinPack("erp-retail");
     expect("dashboards" in retail).toBe(true);
     expect(retail.dashboards).toBeUndefined();
-    expect(surveyManifestSections({ ...retail, dashboards: {}, theme: {} } as unknown as Manifest).declared).toEqual([]);
+    expect(
+      surveyManifestSections({ ...retail, dashboards: {}, theme: {} } as unknown as Manifest)
+        .declared,
+    ).toEqual([]);
     for (const name of BUILTIN_PACK_NAMES) {
       expect(surveyManifestSections(await loadBuiltinPack(name)).declared).toEqual([]);
     }
@@ -58,7 +61,9 @@ describe("surveyManifestSections", () => {
 
 describe("formatManifestSectionSurvey", () => {
   it("says the census when nothing unserved is declared", async () => {
-    const line = formatManifestSectionSurvey(surveyManifestSections(await loadBuiltinPack("erp-core")));
+    const line = formatManifestSectionSurvey(
+      surveyManifestSections(await loadBuiltinPack("erp-core")),
+    );
     expect(line).toBe(
       "[manifest] 6 of 17 manifest sections are read by no request path in this binary" +
         " (validated_only: integrations, files, dashboards, search; unread: customWidgets," +
@@ -69,9 +74,14 @@ describe("formatManifestSectionSurvey", () => {
   it("names each declared one with the kernel's own sentence for its reach", async () => {
     const core = await loadBuiltinPack("erp-core");
     const line = formatManifestSectionSurvey(
-      surveyManifestSections({ ...core, dashboards: { d1: { name: "D1" } } } as unknown as Manifest),
+      surveyManifestSections({
+        ...core,
+        dashboards: { d1: { name: "D1" } },
+      } as unknown as Manifest),
     );
-    expect(line).toContain("this manifest declares 1 of them: dashboards (1 member(s)): validated for coherence;");
+    expect(line).toContain(
+      "this manifest declares 1 of them: dashboards (1 member(s)): validated for coherence;",
+    );
     expect(line.includes("\n")).toBe(false);
   });
 });

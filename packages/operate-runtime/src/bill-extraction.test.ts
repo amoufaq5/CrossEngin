@@ -38,7 +38,11 @@ const MANIFEST: Manifest = {
       fields: [
         { name: "name", type: { kind: "text", maxLength: 200 }, required: true },
         { name: "legal_name", type: { kind: "text", maxLength: 200 } },
-        { name: "tax_id", type: { kind: "text", maxLength: 64 }, classification: "commercial_sensitive" },
+        {
+          name: "tax_id",
+          type: { kind: "text", maxLength: 64 },
+          classification: "commercial_sensitive",
+        },
       ],
     },
     {
@@ -57,7 +61,12 @@ const MANIFEST: Manifest = {
         { name: "subtotal", type: { kind: "decimal", precision: 16, scale: 2 } },
         { name: "tax_total", type: { kind: "decimal", precision: 16, scale: 2 } },
         { name: "total", type: { kind: "decimal", precision: 16, scale: 2 } },
-        { name: "currency", type: { kind: "text", maxLength: 3 }, required: true, default: { kind: "literal", value: "USD" } },
+        {
+          name: "currency",
+          type: { kind: "text", maxLength: 3 },
+          required: true,
+          default: { kind: "literal", value: "USD" },
+        },
       ],
     },
     {
@@ -92,7 +101,10 @@ const MANIFEST: Manifest = {
   },
 };
 
-function principal(r: readonly string[], kind: ResolvedPrincipal["principalKind"] = "user"): ResolvedPrincipal {
+function principal(
+  r: readonly string[],
+  kind: ResolvedPrincipal["principalKind"] = "user",
+): ResolvedPrincipal {
   return {
     principalId: PERSON,
     tenantId: TENANT,
@@ -146,7 +158,10 @@ function harness(answer: BillDocumentRead | ((input: BillDocumentReadInput) => B
       },
     },
   });
-  const call = (p: ResolvedPrincipal | null, body: Record<string, unknown> | null): Promise<HandlerOutput> => {
+  const call = (
+    p: ResolvedPrincipal | null,
+    body: Record<string, unknown> | null,
+  ): Promise<HandlerOutput> => {
     const request = buildIncomingRequest({
       id: "req_bill0000000001",
       receivedAt: "2026-12-12T10:00:00.000Z",
@@ -159,15 +174,22 @@ function harness(answer: BillDocumentRead | ((input: BillDocumentReadInput) => B
       clientIp: "203.0.113.1",
       edgeTrust: "untrusted",
     });
-    return Promise.resolve(handler({ request, route: {} as never, principal: p, params: {}, parsedBody: body }));
+    return Promise.resolve(
+      handler({ request, route: {} as never, principal: p, params: {}, parsedBody: body }),
+    );
   };
   return { store, calls, call };
 }
 
-const read = (document: unknown): BillDocumentRead => ({ ok: true, document, provider: "local/test" });
+const read = (document: unknown): BillDocumentRead => ({
+  ok: true,
+  document,
+  provider: "local/test",
+});
 
 function answerOf(out: HandlerOutput): BillExtractionAnswer {
-  if (out.kind !== "json" || out.status !== 200) throw new Error(`expected 200, got ${JSON.stringify(out)}`);
+  if (out.kind !== "json" || out.status !== 200)
+    throw new Error(`expected 200, got ${JSON.stringify(out)}`);
   return out.body as BillExtractionAnswer;
 }
 
@@ -179,7 +201,9 @@ function errorOf(out: HandlerOutput): { status: number; error: string } {
 describe("bill extraction preconditions", () => {
   it("refuses a credential naming no person before anything is read", async () => {
     const h = harness(read(GOOD_DOC));
-    expect(errorOf(await h.call(principal(["ap_clerk"], "service_account"), { document: PNG }))).toEqual({
+    expect(
+      errorOf(await h.call(principal(["ap_clerk"], "service_account"), { document: PNG })),
+    ).toEqual({
       status: 403,
       error: "principal_names_no_person",
     });
@@ -188,20 +212,31 @@ describe("bill extraction preconditions", () => {
 
   it("refuses a person with no create grant on Bill before the model is called", async () => {
     const h = harness(read(GOOD_DOC));
-    expect(errorOf(await h.call(principal(["viewer"]), { document: PNG }))).toMatchObject({ status: 403, error: "forbidden" });
+    expect(errorOf(await h.call(principal(["viewer"]), { document: PNG }))).toMatchObject({
+      status: 403,
+      error: "forbidden",
+    });
     expect(h.calls).toHaveLength(0);
   });
 
   it("refuses a body that is not {document}", async () => {
     const h = harness(read(GOOD_DOC));
     expect(errorOf(await h.call(principal(["ap_clerk"]), null)).status).toBe(400);
-    expect(errorOf(await h.call(principal(["ap_clerk"]), { document: PNG, extra: 1 })).status).toBe(400);
+    expect(errorOf(await h.call(principal(["ap_clerk"]), { document: PNG, extra: 1 })).status).toBe(
+      400,
+    );
     expect(h.calls).toHaveLength(0);
   });
 
   it("passes the reader's own refusal through unchanged and hands it the person", async () => {
-    const h = harness({ ok: false, output: { kind: "json", status: 503, body: { error: "ai_unavailable", detail: "x" } } });
-    expect(errorOf(await h.call(principal(["ap_clerk"]), { document: PNG }))).toEqual({ status: 503, error: "ai_unavailable" });
+    const h = harness({
+      ok: false,
+      output: { kind: "json", status: 503, body: { error: "ai_unavailable", detail: "x" } },
+    });
+    expect(errorOf(await h.call(principal(["ap_clerk"]), { document: PNG }))).toEqual({
+      status: 503,
+      error: "ai_unavailable",
+    });
     expect(h.calls[0]).toMatchObject({ tenantId: TENANT, principalUserId: PERSON, document: PNG });
   });
 
@@ -230,15 +265,28 @@ describe("the proposal", () => {
     });
     // No vendor exists yet, so the person must pick or add one; the sequence number is the server's.
     expect(a.bill.stillRequired).toEqual(["vendor_id"]);
-    expect(a.vendor).toMatchObject({ status: "new", name: "ACME Supplies, Ltd.", taxId: "GB 123-456" });
+    expect(a.vendor).toMatchObject({
+      status: "new",
+      name: "ACME Supplies, Ltd.",
+      taxId: "GB 123-456",
+    });
     expect(a.lines).toEqual([
-      { fields: { description: "Widgets", quantity: "10", unit_price: "10.00", amount: "100.00" }, stillRequired: [] },
-      { fields: { description: "Delivery", quantity: "1", unit_price: "20", amount: "20" }, stillRequired: [] },
+      {
+        fields: { description: "Widgets", quantity: "10", unit_price: "10.00", amount: "100.00" },
+        stillRequired: [],
+      },
+      {
+        fields: { description: "Delivery", quantity: "1", unit_price: "20", amount: "20" },
+        stillRequired: [],
+      },
     ]);
     expect(a.documentReference).toBe("INV-7781");
     expect(a.checks.every((c) => c.agrees)).toBe(true);
     expect(a.issues).toEqual([]);
-    expect((await h.store.listPage(TENANT, "Bill", { limit: 10, cursor: null, sort: [], filters: [] })).records).toEqual([]);
+    expect(
+      (await h.store.listPage(TENANT, "Bill", { limit: 10, cursor: null, sort: [], filters: [] }))
+        .records,
+    ).toEqual([]);
   });
 
   it("withholds a field the person may not write, and every line when they may not create one", async () => {
@@ -251,10 +299,21 @@ describe("the proposal", () => {
   });
 
   it("reports a value the field cannot hold rather than proposing it", async () => {
-    const h = harness(read({ ...GOOD_DOC, billDate: "01/12/2026", lines: [{ description: "x", unitPrice: "ten" }] }));
+    const h = harness(
+      read({
+        ...GOOD_DOC,
+        billDate: "01/12/2026",
+        lines: [{ description: "x", unitPrice: "ten" }],
+      }),
+    );
     const a = answerOf(await h.call(principal(["ap_clerk"]), { document: PNG }));
     expect(a.bill.fields["bill_date"]).toBeUndefined();
-    expect(a.issues).toContainEqual({ entity: "Bill", field: "bill_date", read: "01/12/2026", reason: "not_a_valid_value" });
+    expect(a.issues).toContainEqual({
+      entity: "Bill",
+      field: "bill_date",
+      read: "01/12/2026",
+      reason: "not_a_valid_value",
+    });
     expect(a.issues).toContainEqual({
       entity: "BillLine",
       field: "unit_price",
@@ -270,15 +329,28 @@ describe("the proposal", () => {
     const h = harness(read({ ...GOOD_DOC, total: "150.00" }));
     const a = answerOf(await h.call(principal(["ap_clerk"]), { document: PNG }));
     expect(a.bill.fields["total"]).toBe("150.00");
-    expect(a.checks).toContainEqual({ check: "subtotal_plus_tax_is_total", agrees: false, computed: "144.00", stated: "150.00" });
+    expect(a.checks).toContainEqual({
+      check: "subtotal_plus_tax_is_total",
+      agrees: false,
+      computed: "144.00",
+      stated: "150.00",
+    });
   });
 });
 
 describe("vendor matching, as the person", () => {
   async function seeded(doc: unknown) {
     const h = harness(read(doc));
-    await h.store.create(TENANT, "Vendor", { id: "v1", name: "Acme Supplies Ltd", tax_id: "GB123456" });
-    await h.store.create(TENANT, "Vendor", { id: "v2", name: "Other Co", legal_name: "ACME SUPPLIES LTD." });
+    await h.store.create(TENANT, "Vendor", {
+      id: "v1",
+      name: "Acme Supplies Ltd",
+      tax_id: "GB123456",
+    });
+    await h.store.create(TENANT, "Vendor", {
+      id: "v2",
+      name: "Other Co",
+      legal_name: "ACME SUPPLIES LTD.",
+    });
     await h.store.create(TENANT, "Vendor", { id: "v3", name: "Third", tax_id: "XX999" });
     return h;
   }
@@ -286,7 +358,13 @@ describe("vendor matching, as the person", () => {
   it("matches by tax id first, normalised, and proposes the vendor", async () => {
     const h = await seeded(GOOD_DOC);
     const a = answerOf(await h.call(principal(["ap_clerk"]), { document: PNG }));
-    expect(a.vendor).toMatchObject({ status: "matched", by: "tax_id", vendorId: "v1", searched: 3, complete: true });
+    expect(a.vendor).toMatchObject({
+      status: "matched",
+      by: "tax_id",
+      vendorId: "v1",
+      searched: 3,
+      complete: true,
+    });
     expect(a.bill.fields["vendor_id"]).toBe("v1");
     expect(a.bill.stillRequired).toEqual([]);
   });
@@ -302,38 +380,63 @@ describe("vendor matching, as the person", () => {
   it("matches a single vendor by normalised name when no tax id is printed", async () => {
     const h = await seeded({ ...GOOD_DOC, vendorTaxId: null, vendorName: "third" });
     const a = answerOf(await h.call(principal(["ap_clerk"]), { document: PNG }));
-    expect(a.vendor).toMatchObject({ status: "matched", by: "name", vendorId: "v3", name: "Third" });
+    expect(a.vendor).toMatchObject({
+      status: "matched",
+      by: "name",
+      vendorId: "v3",
+      name: "Third",
+    });
   });
 
   it("does not search for a vendor the document does not name", async () => {
     const h = await seeded({ ...GOOD_DOC, vendorName: null, vendorTaxId: null });
-    expect(answerOf(await h.call(principal(["ap_clerk"]), { document: PNG })).vendor.status).toBe("not_searched");
+    expect(answerOf(await h.call(principal(["ap_clerk"]), { document: PNG })).vendor.status).toBe(
+      "not_searched",
+    );
   });
 });
 
 describe("helpers", () => {
   it("normalises names and tax ids", () => {
-    expect(normaliseVendorName("ACME Supplies, Ltd.")).toBe(normaliseVendorName("acme supplies ltd"));
+    expect(normaliseVendorName("ACME Supplies, Ltd.")).toBe(
+      normaliseVendorName("acme supplies ltd"),
+    );
     expect(normaliseTaxId("gb 123-456")).toBe("GB123456");
   });
 
   it("checks a line within one unit at the printed scale", () => {
     const checks = checkBillFigures(
-      BillDocumentSchema.parse({ lines: [{ quantity: "3", unitPrice: "0.3333", amount: "1.00" }, { quantity: 2, unitPrice: 5, amount: 11 }] }),
+      BillDocumentSchema.parse({
+        lines: [
+          { quantity: "3", unitPrice: "0.3333", amount: "1.00" },
+          { quantity: 2, unitPrice: 5, amount: 11 },
+        ],
+      }),
     );
     expect(checks.map((c) => c.agrees)).toEqual([true, false]);
   });
 
   it("is mounted only on a manifest with a Bill and a BillLine", () => {
     expect(manifestServesBillExtraction(MANIFEST)).toBe(true);
-    expect(manifestServesBillExtraction({ ...MANIFEST, entities: (MANIFEST.entities ?? []).filter((e) => e.name !== "BillLine") })).toBe(false);
+    expect(
+      manifestServesBillExtraction({
+        ...MANIFEST,
+        entities: (MANIFEST.entities ?? []).filter((e) => e.name !== "BillLine"),
+      }),
+    ).toBe(false);
   });
 
   it("declares its 400, 403, 422 and 503 refusals, and no 413/415/502 a declaration cannot carry (ADR-0559)", () => {
     expect(BILL_EXTRACTION_OPERATION_ID).toBe("ai.documentExtraction.bill");
-    expect(new Set(BILL_EXTRACTION_REFUSALS.map((r) => r.status))).toEqual(new Set(["400", "403", "422", "503"]));
+    expect(new Set(BILL_EXTRACTION_REFUSALS.map((r) => r.status))).toEqual(
+      new Set(["400", "403", "422", "503"]),
+    );
     expect(BILL_EXTRACTION_REFUSALS.map((r) => r.code)).toEqual(
-      expect.arrayContaining(["bill_extraction_request_invalid", "document_invalid", "request_cost_ceiling"]),
+      expect.arrayContaining([
+        "bill_extraction_request_invalid",
+        "document_invalid",
+        "request_cost_ceiling",
+      ]),
     );
   });
 });
@@ -347,11 +450,15 @@ describe("compiled", () => {
     });
 
   it("registers the route only when configured and the manifest has a Bill and a BillLine", () => {
-    const has = (c: ReturnType<typeof compile>) => c.routes.list().some((r) => r.operationId === BILL_EXTRACTION_OPERATION_ID);
+    const has = (c: ReturnType<typeof compile>) =>
+      c.routes.list().some((r) => r.operationId === BILL_EXTRACTION_OPERATION_ID);
     expect(has(compile(true))).toBe(true);
     expect(compile(true).handlers.resolve(BILL_EXTRACTION_OPERATION_ID)).not.toBeNull();
     expect(has(compile(false))).toBe(false);
-    const noLines = { ...MANIFEST, entities: (MANIFEST.entities ?? []).filter((e) => e.name !== "BillLine") };
+    const noLines = {
+      ...MANIFEST,
+      entities: (MANIFEST.entities ?? []).filter((e) => e.name !== "BillLine"),
+    };
     expect(has(compile(true, noLines))).toBe(false);
   });
 
@@ -380,7 +487,10 @@ describe("compiled", () => {
       return JSON.stringify(out.body);
     };
     const mounted = await documentOf(compile(true));
-    for (const r of BILL_EXTRACTION_REFUSALS) expect(mounted).toContain(routeRefusalComponent(r.code));
-    expect(await documentOf(compile(false))).not.toContain(routeRefusalComponent("document_extraction_vendor_not_acknowledged"));
+    for (const r of BILL_EXTRACTION_REFUSALS)
+      expect(mounted).toContain(routeRefusalComponent(r.code));
+    expect(await documentOf(compile(false))).not.toContain(
+      routeRefusalComponent("document_extraction_vendor_not_acknowledged"),
+    );
   });
 });

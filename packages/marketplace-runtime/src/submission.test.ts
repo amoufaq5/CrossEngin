@@ -52,7 +52,10 @@ function signRelease(m: PackManifest, version = "1.0.0", bundleSha256 = SHA): Pa
 }
 
 /** A submission of release 1.0.0 with bundle `SHA`, signed; overrides change what is *submitted*. */
-function submitInput(m: PackManifest, overrides: Partial<SubmitVersionInput> = {}): SubmitVersionInput {
+function submitInput(
+  m: PackManifest,
+  overrides: Partial<SubmitVersionInput> = {},
+): SubmitVersionInput {
   const signature = signRelease(m);
   return {
     packId: "com.acme.loyalty",
@@ -68,10 +71,15 @@ function submitInput(m: PackManifest, overrides: Partial<SubmitVersionInput> = {
   };
 }
 
-function engine(kind: PackAuthorKind = "community", publicKeyBase64 = keypair.publicKeyBase64): PackSubmissionEngine {
+function engine(
+  kind: PackAuthorKind = "community",
+  publicKeyBase64 = keypair.publicKeyBase64,
+): PackSubmissionEngine {
   return new PackSubmissionEngine({
     clock: new FixedClock("2026-06-15T00:00:00.000Z"),
-    publishers: new PackPublisherRegistry([parsePackPublisherSpec(`com.acme:${kind}:${publicKeyBase64}`)]),
+    publishers: new PackPublisherRegistry([
+      parsePackPublisherSpec(`com.acme:${kind}:${publicKeyBase64}`),
+    ]),
   });
 }
 
@@ -84,7 +92,12 @@ describe("PackSubmissionEngine.submit", () => {
 
   it("exempts a trusted (official) author's non-PHI pack from review", () => {
     const official = manifest({
-      author: { kind: "crossengin_official", name: "CrossEngin", email: "x@crossengin.io", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "crossengin_official",
+        name: "CrossEngin",
+        email: "x@crossengin.io",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
     const draft = engine("crossengin_official").submit(submitInput(official));
     expect(draft.securityReviewStatus).toBe("exempt");
@@ -92,11 +105,18 @@ describe("PackSubmissionEngine.submit", () => {
 
   it("requires review for a PHI pack even from a trusted author", () => {
     const phi = manifest({
-      author: { kind: "certified_partner", name: "Partner", email: "p@partner.example", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "certified_partner",
+        name: "Partner",
+        email: "p@partner.example",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
       requiresPhiAccess: true,
       handlesUserData: true,
     });
-    expect(engine("certified_partner").submit(submitInput(phi)).securityReviewStatus).toBe("pending");
+    expect(engine("certified_partner").submit(submitInput(phi)).securityReviewStatus).toBe(
+      "pending",
+    );
   });
 
   function refusal(fn: () => unknown): string | null {
@@ -104,37 +124,49 @@ describe("PackSubmissionEngine.submit", () => {
       fn();
       return null;
     } catch (err) {
-      return err instanceof PackSubmissionError ? err.reason : `not a PackSubmissionError: ${String(err)}`;
+      return err instanceof PackSubmissionError
+        ? err.reason
+        : `not a PackSubmissionError: ${String(err)}`;
     }
   }
 
   it("refuses a signer the platform has not registered, however valid its own signature", () => {
     const registeredElsewhere = generateEd25519Keypair();
-    expect(refusal(() => engine("community", registeredElsewhere.publicKeyBase64).submit(submitInput(manifest())))).toBe(
-      "publisher_unregistered",
-    );
+    expect(
+      refusal(() =>
+        engine("community", registeredElsewhere.publicKeyBase64).submit(submitInput(manifest())),
+      ),
+    ).toBe("publisher_unregistered");
   });
 
   it("refuses a manifest claiming an author kind above the publisher's registration", () => {
     const claimed = manifest({
-      author: { kind: "crossengin_official", name: "Not Really", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "crossengin_official",
+        name: "Not Really",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
-    expect(refusal(() => engine("community").submit(submitInput(claimed)))).toBe("author_kind_not_registered");
+    expect(refusal(() => engine("community").submit(submitInput(claimed)))).toBe(
+      "author_kind_not_registered",
+    );
   });
 
   it("refuses a packId that is not the signed manifest's id", () => {
-    expect(refusal(() => engine().submit(submitInput(manifest(), { packId: "com.acme.other" })))).toBe(
-      "pack_id_mismatch",
-    );
+    expect(
+      refusal(() => engine().submit(submitInput(manifest(), { packId: "com.acme.other" }))),
+    ).toBe("pack_id_mismatch");
   });
 
   it("refuses a manifest digest that is not the signed manifest's", () => {
     // Found live: an arbitrary digest beside a valid signature was stored as given. The digest is
     // derived from the bytes the signature covers, so a caller cannot name one of its own.
-    expect(refusal(() => engine().submit(submitInput(manifest(), { manifestSha256: "b".repeat(64) })))).toBe(
-      "manifest_digest_mismatch",
+    expect(
+      refusal(() => engine().submit(submitInput(manifest(), { manifestSha256: "b".repeat(64) }))),
+    ).toBe("manifest_digest_mismatch");
+    expect(engine().submit(submitInput(manifest())).manifestSha256).toBe(
+      packManifestDigest(manifest()),
     );
-    expect(engine().submit(submitInput(manifest())).manifestSha256).toBe(packManifestDigest(manifest()));
   });
 
   describe("a captured signature replayed onto another release (ADR-0452, measured live)", () => {
@@ -145,20 +177,27 @@ describe("PackSubmissionEngine.submit", () => {
     });
 
     it("refuses it with a different bundle", () => {
-      expect(refusal(() => engine().submit(submitInput(manifest(), { bundleSha256: "b".repeat(64) })))).toBe(
-        "release_bundle_mismatch",
-      );
+      expect(
+        refusal(() => engine().submit(submitInput(manifest(), { bundleSha256: "b".repeat(64) }))),
+      ).toBe("release_bundle_mismatch");
     });
 
     it("refuses it over a different manifest, even with that manifest's own digest beside it", () => {
       const other = manifest({ name: "Acme Loyalty 2" });
-      const replay = submitInput(manifest(), { manifest: other, manifestSha256: packManifestDigest(other) });
+      const replay = submitInput(manifest(), {
+        manifest: other,
+        manifestSha256: packManifestDigest(other),
+      });
       expect(refusal(() => engine().submit(replay))).toBe("release_manifest_mismatch");
     });
 
     it("refuses the exact shape measured live: new version, new bundle, an arbitrary digest", () => {
       // The caller's digest is compared first, so the arbitrary one is what is named.
-      const replay = submitInput(manifest(), { version: "9.9.9", bundleSha256: "b".repeat(64), manifestSha256: "c".repeat(64) });
+      const replay = submitInput(manifest(), {
+        version: "9.9.9",
+        bundleSha256: "b".repeat(64),
+        manifestSha256: "c".repeat(64),
+      });
       expect(refusal(() => engine().submit(replay))).toBe("manifest_digest_mismatch");
       // With the digest corrected, the version is what the signature refuses.
       const corrected = { ...replay, manifestSha256: packManifestDigest(manifest()) };
@@ -167,17 +206,28 @@ describe("PackSubmissionEngine.submit", () => {
 
     it("refuses an official publisher's replay, which would otherwise have been review-exempt", () => {
       const official = manifest({
-        author: { kind: "crossengin_official", name: "CrossEngin", email: "x@crossengin.io", verifiedAt: "2026-01-01T00:00:00.000Z" },
+        author: {
+          kind: "crossengin_official",
+          name: "CrossEngin",
+          email: "x@crossengin.io",
+          verifiedAt: "2026-01-01T00:00:00.000Z",
+        },
       });
-      expect(refusal(() => engine("crossengin_official").submit(submitInput(official, { version: "2.0.0" })))).toBe(
-        "release_version_mismatch",
-      );
+      expect(
+        refusal(() =>
+          engine("crossengin_official").submit(submitInput(official, { version: "2.0.0" })),
+        ),
+      ).toBe("release_version_mismatch");
     });
 
     it("admits the same facts when the publisher signed that release", () => {
       const signed = signRelease(manifest(), "9.9.9", "b".repeat(64));
       const draft = engine().submit(
-        submitInput(manifest(), { version: "9.9.9", bundleSha256: "b".repeat(64), signature: signed }),
+        submitInput(manifest(), {
+          version: "9.9.9",
+          bundleSha256: "b".repeat(64),
+          signature: signed,
+        }),
       );
       expect(draft).toMatchObject({ version: "9.9.9", bundleSha256: "b".repeat(64) });
       expect(draft.signature.release?.version).toBe("9.9.9");
@@ -186,14 +236,16 @@ describe("PackSubmissionEngine.submit", () => {
 
   it("refuses a manifest-only signature by name rather than as an invalid signature", () => {
     const { release: _release, ...legacy } = signRelease(manifest());
-    expect(refusal(() => engine().submit(submitInput(manifest(), { signature: legacy })))).toBe("legacy_signature_form");
+    expect(refusal(() => engine().submit(submitInput(manifest(), { signature: legacy })))).toBe(
+      "legacy_signature_form",
+    );
   });
 
   it("refuses a pack id outside the publisher's namespace", () => {
     const outside = manifest({ id: "org.rival.loyalty" });
-    expect(refusal(() => engine().submit(submitInput(outside, { packId: "org.rival.loyalty" })))).toBe(
-      "pack_outside_publisher_namespace",
-    );
+    expect(
+      refusal(() => engine().submit(submitInput(outside, { packId: "org.rival.loyalty" }))),
+    ).toBe("pack_outside_publisher_namespace");
   });
 });
 
@@ -236,7 +288,12 @@ describe("PackSubmissionEngine — review + publish", () => {
   it("publishes an exempt trusted author's pack straight through", () => {
     const e = engine("crossengin_official");
     const official = manifest({
-      author: { kind: "crossengin_official", name: "CrossEngin", email: "x@crossengin.io", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "crossengin_official",
+        name: "CrossEngin",
+        email: "x@crossengin.io",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
     const inReview = e.submitForReview(e.submit(submitInput(official)));
     expect(inReview.securityReviewStatus).toBe("exempt");
@@ -260,9 +317,16 @@ describe("PackSubmissionEngine — retire", () => {
   it("deprecates + withdraws a published version with a reason", () => {
     const e = engine("crossengin_official");
     const official = manifest({
-      author: { kind: "crossengin_official", name: "CrossEngin", email: "x@crossengin.io", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "crossengin_official",
+        name: "CrossEngin",
+        email: "x@crossengin.io",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
-    const published = e.publish(e.submitForReview(e.submit(submitInput(official))), { publishedBy: "bot" });
+    const published = e.publish(e.submitForReview(e.submit(submitInput(official))), {
+      publishedBy: "bot",
+    });
     const deprecated = e.deprecate(published, { reason: "superseded by 2.0" });
     expect(deprecated.status).toBe("deprecated");
     expect(deprecated.deprecatedReason).toBe("superseded by 2.0");
@@ -291,7 +355,11 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
   /** The edit ADR-0454 measured live: the version column and `signature.release.version` both rewritten. */
   function rewrittenToNineNineNine(e: PackSubmissionEngine) {
     const draft = e.submit(submitInput(manifest()));
-    return { ...draft, version: "9.9.9", signature: { ...draft.signature, release: { ...draft.signature.release!, version: "9.9.9" } } };
+    return {
+      ...draft,
+      version: "9.9.9",
+      signature: { ...draft.signature, release: { ...draft.signature.release!, version: "9.9.9" } },
+    };
   }
 
   it("verifies a row as submitted", () => {
@@ -310,18 +378,27 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
   it("refuses to record a review on, or publish, a rewritten row already in review", () => {
     const e = engine("crossengin_official");
     const official = manifest({
-      author: { kind: "crossengin_official", name: "CrossEngin", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "crossengin_official",
+        name: "CrossEngin",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
     const inReview = e.submitForReview(e.submit(submitInput(official)));
     const tampered = {
       ...inReview,
       version: "9.9.9",
-      signature: { ...inReview.signature, release: { ...inReview.signature.release!, version: "9.9.9" } },
+      signature: {
+        ...inReview.signature,
+        release: { ...inReview.signature.release!, version: "9.9.9" },
+      },
     };
-    expect(refusalOf(() => e.publish(tampered, { publishedBy: "bot" }))?.reason).toBe("stored_release_unverified");
-    expect(refusalOf(() => e.recordReview(tampered, { status: "passed", reviewer: "r" }))?.reason).toBe(
+    expect(refusalOf(() => e.publish(tampered, { publishedBy: "bot" }))?.reason).toBe(
       "stored_release_unverified",
     );
+    expect(
+      refusalOf(() => e.recordReview(tampered, { status: "passed", reviewer: "r" }))?.reason,
+    ).toBe("stored_release_unverified");
     // Control: the untampered row publishes.
     expect(e.publish(inReview, { publishedBy: "bot" }).status).toBe("published");
   });
@@ -329,9 +406,9 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
   it("checks the row before the transition, so a tampered row is not reported as merely illegal", () => {
     const e = engine();
     // publish from draft is illegal; the stored-release finding outranks it.
-    expect(refusalOf(() => e.publish(rewrittenToNineNineNine(e), { publishedBy: "bot" }))?.reason).toBe(
-      "stored_release_unverified",
-    );
+    expect(
+      refusalOf(() => e.publish(rewrittenToNineNineNine(e), { publishedBy: "bot" }))?.reason,
+    ).toBe("stored_release_unverified");
   });
 
   it("refuses a row whose signer is no longer registered", () => {
@@ -353,15 +430,20 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
     const tampered = {
       ...inReview,
       version: "9.9.9",
-      signature: { ...inReview.signature, release: { ...inReview.signature.release!, version: "9.9.9" } },
+      signature: {
+        ...inReview.signature,
+        release: { ...inReview.signature.release!, version: "9.9.9" },
+      },
     };
-    expect(refusalOf(() => e.recordReview(tampered, { status: "passed", reviewer: "r" }))?.reason).toBe(
-      "stored_release_unverified",
-    );
+    expect(
+      refusalOf(() => e.recordReview(tampered, { status: "passed", reviewer: "r" }))?.reason,
+    ).toBe("stored_release_unverified");
     const failed = e.recordReview(tampered, { status: "failed", reviewer: "r" });
     expect(failed.securityReviewStatus).toBe("failed");
     // A failed row cannot be published on any channel, which is what failing it buys.
-    expect(refusalOf(() => e.publish(failed, { publishedBy: "bot" }))?.reason).toBe("stored_release_unverified");
+    expect(refusalOf(() => e.publish(failed, { publishedBy: "bot" }))?.reason).toBe(
+      "stored_release_unverified",
+    );
   });
 
   /**
@@ -373,18 +455,27 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
     const inReview = e.submitForReview(e.submit(submitInput(manifest())));
     expect(inReview.securityReviewStatus).toBe("in_progress");
     const exempted = { ...inReview, securityReviewStatus: "exempt" as const };
-    expect(e.verifyStored(exempted)).toMatchObject({ ok: false, refusal: "review_exemption_unsupported" });
+    expect(e.verifyStored(exempted)).toMatchObject({
+      ok: false,
+      refusal: "review_exemption_unsupported",
+    });
     const err = refusalOf(() => e.publish(exempted, { publishedBy: "bot" }));
     expect(err?.reason).toBe("stored_release_unverified");
     expect(err?.storedRefusal).toBe("review_exemption_unsupported");
     // Control: the unedited row is not published either (review open), but for the honest reason.
-    expect(refusalOf(() => e.publish(inReview, { publishedBy: "bot" }))?.reason).toBe("review_not_cleared");
+    expect(refusalOf(() => e.publish(inReview, { publishedBy: "bot" }))?.reason).toBe(
+      "review_not_cleared",
+    );
   });
 
   it("accepts an 'exempt' review for a trusted publisher, which is what the engine writes", () => {
     const e = engine("certified_partner");
     const partner = manifest({
-      author: { kind: "certified_partner", name: "Partner", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "certified_partner",
+        name: "Partner",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
     const draft = e.submit(submitInput(partner));
     expect(draft.securityReviewStatus).toBe("exempt");
@@ -393,10 +484,17 @@ describe("PackSubmissionEngine — a stored row re-verified against the registry
 
   it("re-asks the exemption against the registry now: a namespace re-registered as community refuses it", () => {
     const partner = manifest({
-      author: { kind: "certified_partner", name: "Partner", verifiedAt: "2026-01-01T00:00:00.000Z" },
+      author: {
+        kind: "certified_partner",
+        name: "Partner",
+        verifiedAt: "2026-01-01T00:00:00.000Z",
+      },
     });
     const draft = engine("certified_partner").submit(submitInput(partner));
-    expect(engine("community").verifyStored(draft)).toMatchObject({ ok: false, refusal: "review_exemption_unsupported" });
+    expect(engine("community").verifyStored(draft)).toMatchObject({
+      ok: false,
+      refusal: "review_exemption_unsupported",
+    });
   });
 
   it("names every stored refusal a release can answer, plus the one coherence check", () => {

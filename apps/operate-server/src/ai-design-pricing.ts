@@ -45,9 +45,11 @@ export function parseDeclaredModelPrice(raw: string): DeclaredModelPrice {
   }
   const values = parts.map((p, i) => {
     const t = p.trim();
-    if (!NUMBER.test(t)) throw new AiModelPriceInvalid(raw, `field ${String(i + 1)} is not a non-negative number`);
+    if (!NUMBER.test(t))
+      throw new AiModelPriceInvalid(raw, `field ${String(i + 1)} is not a non-negative number`);
     const n = Number(t);
-    if (!Number.isFinite(n)) throw new AiModelPriceInvalid(raw, `field ${String(i + 1)} is not finite`);
+    if (!Number.isFinite(n))
+      throw new AiModelPriceInvalid(raw, `field ${String(i + 1)} is not finite`);
     return n;
   });
   const [input, output, cached] = values as [number, number, number | undefined];
@@ -126,7 +128,9 @@ export function decideAiDesignPricing(input: AiDesignPricingInput): AiDesignPric
       }
       return {
         refusal: null,
-        info: [`ai pricing: ${input.providerLabel} priced from ${AI_MODEL_PRICE_FLAG}; ${ceilings} are enforced against it`],
+        info: [
+          `ai pricing: ${input.providerLabel} priced from ${AI_MODEL_PRICE_FLAG}; ${ceilings} are enforced against it`,
+        ],
         warnings: [],
       };
     case "self_hosted_free":

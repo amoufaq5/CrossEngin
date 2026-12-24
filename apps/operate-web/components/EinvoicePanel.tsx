@@ -25,7 +25,15 @@ import { ApiError } from "@/lib/request-failure";
  * cancelled at ETA, which voids the invoice. Shown only on a deployment serving
  * e-invoicing (the route answers 404 otherwise) and only once the workspace holds an active unit.
  */
-export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceId: string; invoiceState: string; onChanged: () => void }) {
+export function EinvoicePanel({
+  invoiceId,
+  invoiceState,
+  onChanged,
+}: {
+  invoiceId: string;
+  invoiceState: string;
+  onChanged: () => void;
+}) {
   const [view, setView] = useState<EinvoiceInvoiceView | null>(null);
   const [served, setServed] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -56,7 +64,11 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
     (live.status === "pending" && live.kind === "zatca_standard") ||
     (live.kind === "eta" && (live.status === "pending" || live.status === "submitted")) ||
     (invoiceState === "draft" && live.sendable);
-  const canCancel = live !== null && live.kind === "eta" && (live.status === "valid" || live.status === "submitted") && live.authorityUuid != null;
+  const canCancel =
+    live !== null &&
+    live.kind === "eta" &&
+    (live.status === "valid" || live.status === "submitted") &&
+    live.authorityUuid != null;
   const authority =
     view.unit.jurisdiction === "SA"
       ? tr("einvoicePanel.authoritySa")
@@ -160,18 +172,27 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
             >
               {tr("einvoicePanel.cancelConfirm")}
             </button>
-            <button onClick={() => setCancelling(false)} disabled={busy} className="rounded-lg border border-line px-3 py-1.5 text-sm">
+            <button
+              onClick={() => setCancelling(false)}
+              disabled={busy}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm"
+            >
               {tr("einvoicePanel.cancelKeep")}
             </button>
           </div>
         </div>
       )}
       {voidRefusal !== null && (
-        <p className="mb-3 text-sm text-amber-700">{tr("einvoicePanel.cancelledNotVoided", { refusal: voidRefusal })}</p>
+        <p className="mb-3 text-sm text-amber-700">
+          {tr("einvoicePanel.cancelledNotVoided", { refusal: voidRefusal })}
+        </p>
       )}
       {failure !== null && failure instanceof ApiError && (
         <div className="mb-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
-          <RefusalNotice error={failure} operation={`POST /v1/einvoicing/invoices/${invoiceId}/${failedOperation}`} />
+          <RefusalNotice
+            error={failure}
+            operation={`POST /v1/einvoicing/invoices/${invoiceId}/${failedOperation}`}
+          />
         </div>
       )}
       {live === null ? (
@@ -181,7 +202,9 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
       )}
       {rejected.length > 0 && (
         <details className="mt-4">
-          <summary className="cursor-pointer text-xs font-medium text-ink-muted">{tr("einvoicePanel.earlierRejected", { count: rejected.length })}</summary>
+          <summary className="cursor-pointer text-xs font-medium text-ink-muted">
+            {tr("einvoicePanel.earlierRejected", { count: rejected.length })}
+          </summary>
           {rejected.map((d) => (
             <div key={d.documentId} className="mt-3 border-t border-line pt-3">
               <DocumentDetail doc={d} environment={environment} />
@@ -193,7 +216,13 @@ export function EinvoicePanel({ invoiceId, invoiceState, onChanged }: { invoiceI
   );
 }
 
-function DocumentDetail({ doc, environment }: { doc: EinvoiceDocumentSummary; environment: string }) {
+function DocumentDetail({
+  doc,
+  environment,
+}: {
+  doc: EinvoiceDocumentSummary;
+  environment: string;
+}) {
   const tone =
     doc.status === "rejected" || doc.status === "cancelled"
       ? "text-red-700"
@@ -247,23 +276,45 @@ function DocumentDetail({ doc, environment }: { doc: EinvoiceDocumentSummary; en
         {doc.messages.length > 0 && (
           <ul className="mt-3 space-y-1 text-xs">
             {doc.messages.map((m, i) => (
-              <li key={i} className={m.level === "error" ? "text-red-700" : m.level === "warning" ? "text-amber-700" : "text-ink-muted"}>
+              <li
+                key={i}
+                className={
+                  m.level === "error"
+                    ? "text-red-700"
+                    : m.level === "warning"
+                      ? "text-amber-700"
+                      : "text-ink-muted"
+                }
+              >
                 <span className="font-mono">{m.code}</span> {m.message}
               </li>
             ))}
           </ul>
         )}
         <div className="mt-3 flex gap-3 text-xs">
-          <a className="text-brand-700 underline" href={einvoiceXmlHref(doc.documentId, "submitted")}>
-            {doc.kind === "eta" ? tr("einvoicePanel.downloadSubmittedJson") : tr("einvoicePanel.downloadSubmitted")}
+          <a
+            className="text-brand-700 underline"
+            href={einvoiceXmlHref(doc.documentId, "submitted")}
+          >
+            {doc.kind === "eta"
+              ? tr("einvoicePanel.downloadSubmittedJson")
+              : tr("einvoicePanel.downloadSubmitted")}
           </a>
           {share !== null && doc.status === "valid" && (
-            <a className="text-brand-700 underline" href={share} target="_blank" rel="noopener noreferrer">
+            <a
+              className="text-brand-700 underline"
+              href={share}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               {tr("einvoicePanel.openOnPortal")}
             </a>
           )}
           {doc.hasAuthorityXml && (
-            <a className="text-brand-700 underline" href={einvoiceXmlHref(doc.documentId, "authority")}>
+            <a
+              className="text-brand-700 underline"
+              href={einvoiceXmlHref(doc.documentId, "authority")}
+            >
               {tr("einvoicePanel.downloadCleared")}
             </a>
           )}
@@ -291,7 +342,18 @@ export function QrCode({ rows }: { rows: readonly string[] }) {
     >
       <rect width={total} height={total} fill="#fff" />
       {rows.flatMap((row, y) =>
-        [...row].map((m, x) => (m === "1" ? <rect key={`${x.toString()}-${y.toString()}`} x={x + quiet} y={y + quiet} width={1} height={1} fill="#000" /> : null)),
+        [...row].map((m, x) =>
+          m === "1" ? (
+            <rect
+              key={`${x.toString()}-${y.toString()}`}
+              x={x + quiet}
+              y={y + quiet}
+              width={1}
+              height={1}
+              fill="#000"
+            />
+          ) : null,
+        ),
       )}
     </svg>
   );

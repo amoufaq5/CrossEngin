@@ -1,11 +1,7 @@
 import type { PgConnection } from "@crossengin/kernel-pg";
 import { setTenantContextWithin } from "@crossengin/operate-runtime-pg";
 
-import {
-  QUEUE_DISPATCH_STATUSES,
-  QUEUE_JOB_STATUSES,
-  type QueueSnapshot,
-} from "./metrics.js";
+import { QUEUE_DISPATCH_STATUSES, QUEUE_JOB_STATUSES, type QueueSnapshot } from "./metrics.js";
 
 /**
  * Reads the job queue and the notification drain backlog for the metrics surface (ADR-0597).
@@ -65,10 +61,12 @@ function countOf(value: unknown): number {
 
 export async function readQueueSnapshot(opts: QueueGaugeReaderOptions): Promise<QueueSnapshot> {
   const schema = opts.schema ?? "meta";
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const maxTenants = opts.maxTenants;
   const pageSize = opts.pageSize ?? DEFAULT_QUEUE_READ_PAGE_SIZE;
-  if (!Number.isInteger(pageSize) || pageSize < 1) throw new Error("queue gauges: pageSize must be a positive integer");
+  if (!Number.isInteger(pageSize) || pageSize < 1)
+    throw new Error("queue gauges: pageSize must be a positive integer");
   const now = opts.nowMs ?? Date.now;
   const startedAt = now();
   const jobsTable = `${schema}.job_runs`;
@@ -98,7 +96,15 @@ export async function readQueueSnapshot(opts: QueueGaugeReaderOptions): Promise<
     );
     accumulate(result.rows, jobs, dispatches);
     const readAtMs = now();
-    return { mode: "aggregate", complete: true, tenantsRead: 0, jobs, dispatches, readAtMs, durationMs: readAtMs - startedAt };
+    return {
+      mode: "aggregate",
+      complete: true,
+      tenantsRead: 0,
+      jobs,
+      dispatches,
+      readAtMs,
+      durationMs: readAtMs - startedAt,
+    };
   }
 
   // Confined on at least one of the two: count per tenant. `meta.tenants` carries no row security,
@@ -115,7 +121,9 @@ export async function readQueueSnapshot(opts: QueueGaugeReaderOptions): Promise<
         : `SELECT id::text AS id FROM ${schema}.tenants WHERE id > $2::uuid ORDER BY id LIMIT $1`,
       cursor === null ? [pageSize] : [pageSize, cursor],
     );
-    const ids = page.rows.map((r) => (typeof r.id === "string" ? r.id : "")).filter((id) => id.length > 0);
+    const ids = page.rows
+      .map((r) => (typeof r.id === "string" ? r.id : ""))
+      .filter((id) => id.length > 0);
     if (ids.length === 0) break;
     let batch = ids;
     if (maxTenants !== undefined && counted + ids.length > maxTenants) {
@@ -202,7 +210,10 @@ export class QueueGaugeScheduler {
   start(): void {
     if (this.timer !== null) return;
     void this.runOnce();
-    this.timer = setInterval(() => void this.runOnce(), this.opts.intervalMs ?? DEFAULT_QUEUE_READ_INTERVAL_MS);
+    this.timer = setInterval(
+      () => void this.runOnce(),
+      this.opts.intervalMs ?? DEFAULT_QUEUE_READ_INTERVAL_MS,
+    );
     this.timer.unref?.();
   }
 

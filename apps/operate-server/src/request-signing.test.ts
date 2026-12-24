@@ -123,7 +123,9 @@ describe("resolveRequestSigning", () => {
   });
 
   it("derives one key per id, and the derivation is the real one", async () => {
-    const specs = [`k1:erp_admin:tenant-a:${P1}`, `k2:ap_clerk:tenant-b:${P1}`].map(parseHmacKeySpec);
+    const specs = [`k1:erp_admin:tenant-a:${P1}`, `k2:ap_clerk:tenant-b:${P1}`].map(
+      parseHmacKeySpec,
+    );
     const r = resolveRequestSigning(specs, ENV_WITH_SECRET);
     expect(r.kind).toBe("configured");
     if (r.kind !== "configured") throw new Error("unreachable");
@@ -159,8 +161,14 @@ describe("resolveRequestSigning", () => {
   });
 
   it("the key ids are sorted, so a boot line does not depend on argv order", () => {
-    const a = resolveRequestSigning([`z:r:t:${P1}`, `a:r:t:${P1}`].map(parseHmacKeySpec), ENV_WITH_SECRET);
-    const b = resolveRequestSigning([`a:r:t:${P1}`, `z:r:t:${P1}`].map(parseHmacKeySpec), ENV_WITH_SECRET);
+    const a = resolveRequestSigning(
+      [`z:r:t:${P1}`, `a:r:t:${P1}`].map(parseHmacKeySpec),
+      ENV_WITH_SECRET,
+    );
+    const b = resolveRequestSigning(
+      [`a:r:t:${P1}`, `z:r:t:${P1}`].map(parseHmacKeySpec),
+      ENV_WITH_SECRET,
+    );
     if (a.kind !== "configured" || b.kind !== "configured") throw new Error("unreachable");
     expect(a.keyIds).toEqual(b.keyIds);
     expect(a.keyIds).toEqual(["a", "z"]);
@@ -173,7 +181,10 @@ describe("resolveRequestSigning", () => {
     // argv order, and here two specs for one id differ only in which role it holds, which the boot
     // line reports as one id either way. This is the weaker choice and is pinned so it is a decision
     // rather than an accident.
-    const r = resolveRequestSigning([`k1:r1:t1:${P1}`, `k1:r2:t2:${P1}`].map(parseHmacKeySpec), ENV_WITH_SECRET);
+    const r = resolveRequestSigning(
+      [`k1:r1:t1:${P1}`, `k1:r2:t2:${P1}`].map(parseHmacKeySpec),
+      ENV_WITH_SECRET,
+    );
     if (r.kind !== "configured") throw new Error("unreachable");
     expect(r.keyIds).toEqual(["k1"]);
   });
@@ -181,7 +192,10 @@ describe("resolveRequestSigning", () => {
 
 describe("formatRequestSigningSurvey", () => {
   it("names the key ids when configured, because a key id is not a secret", () => {
-    const r = resolveRequestSigning([`k1:r:t:${P1}`, `k2:r:t:${P1}`].map(parseHmacKeySpec), ENV_WITH_SECRET);
+    const r = resolveRequestSigning(
+      [`k1:r:t:${P1}`, `k2:r:t:${P1}`].map(parseHmacKeySpec),
+      ENV_WITH_SECRET,
+    );
     const line = formatRequestSigningSurvey(r);
     expect(line).toContain("verifying 2 key id(s)");
     expect(line).toContain("k1, k2");

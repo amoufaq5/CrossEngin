@@ -126,21 +126,13 @@ describe("evaluateBurnRate", () => {
   };
 
   it("reports no breach when nothing fires", () => {
-    const verdict = evaluateBurnRate(
-      0.99,
-      () => ({ total: 100, failed: 0 }),
-      [fast, slow],
-    );
+    const verdict = evaluateBurnRate(0.99, () => ({ total: 100, failed: 0 }), [fast, slow]);
     expect(verdict.breached).toBe(false);
     expect(verdict.worstSeverity).toBeNull();
   });
 
   it("selects the most severe firing threshold", () => {
-    const verdict = evaluateBurnRate(
-      0.99,
-      () => ({ total: 100, failed: 100 }),
-      [slow, fast],
-    );
+    const verdict = evaluateBurnRate(0.99, () => ({ total: 100, failed: 100 }), [slow, fast]);
     expect(verdict.breached).toBe(true);
     expect(verdict.worstSeverity).toBe("sev2");
     expect(verdict.worstThresholdId).toBe("fast");
@@ -149,8 +141,7 @@ describe("evaluateBurnRate", () => {
   it("falls back to a lower severity when only the slow burn fires", () => {
     const verdict = evaluateBurnRate(
       0.99,
-      (windowMs) =>
-        windowMs >= 3_600_000 ? { total: 100, failed: 8 } : { total: 50, failed: 4 },
+      (windowMs) => (windowMs >= 3_600_000 ? { total: 100, failed: 8 } : { total: 50, failed: 4 }),
       [fast, slow],
     );
     expect(verdict.worstSeverity).toBe("sev3");

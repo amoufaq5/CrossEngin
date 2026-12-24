@@ -67,9 +67,7 @@ function membership(
   return { status, abacAttributes };
 }
 
-function principal(
-  overrides: Partial<ResolvedPrincipal> = {},
-): ResolvedPrincipal {
+function principal(overrides: Partial<ResolvedPrincipal> = {}): ResolvedPrincipal {
   return {
     principalId: USER,
     tenantId: TENANT_A,
@@ -335,7 +333,9 @@ describe("CachedAbacAttributeDirectory", () => {
     const cached = new CachedAbacAttributeDirectory(inner, { now: clock.now });
     await expect(cached.attributesFor(TENANT_A, USER)).rejects.toThrow("connection refused");
     // Typed, so the gateway answers 503 rather than an unclassified 500 (ADR-0473).
-    await expect(cached.attributesFor(TENANT_A, USER)).rejects.toBeInstanceOf(PrincipalDirectoryUnavailable);
+    await expect(cached.attributesFor(TENANT_A, USER)).rejects.toBeInstanceOf(
+      PrincipalDirectoryUnavailable,
+    );
   });
 
   it("serves the last known value when a refresh throws", async () => {
@@ -459,9 +459,7 @@ describe("CachedAbacAttributeDirectory", () => {
  * pass through, never refuse, so a refusal here is a defect and not something to coerce past -- a
  * cast would be ADR-0362's type annotation standing in for a check.
  */
-function asPrincipal(
-  value: ResolvedPrincipal | PrincipalRefused | null,
-): ResolvedPrincipal | null {
+function asPrincipal(value: ResolvedPrincipal | PrincipalRefused | null): ResolvedPrincipal | null {
   if (isPrincipalRefused(value)) {
     throw new Error(`expected a principal, got a refusal: ${value.refusedAs}`);
   }
@@ -588,7 +586,9 @@ describe("withAbacAttributes", () => {
       now: clock.now,
     });
     const decorated = withAbacAttributes(resolverFor(principal()), directory);
-    await expect(decorated.resolve(RESOLVER_INPUT).then((v) => principalAbacAttributes(asPrincipal(v)))).resolves.toEqual({
+    await expect(
+      decorated.resolve(RESOLVER_INPUT).then((v) => principalAbacAttributes(asPrincipal(v))),
+    ).resolves.toEqual({
       department: "oncology",
     });
     await decorated.resolve(RESOLVER_INPUT);
@@ -627,7 +627,10 @@ describe("principalAbacAttributes", () => {
 describe("the composition order server.ts ships (ADR-0479)", () => {
   /** Revocation inside, attributes outside — the order `server.ts` composes since ADR-0479. */
   const shipped = (directory: AbacAttributeDirectory): PrincipalResolver =>
-    withAbacAttributes(withMembershipRevocationCheck(resolverFor(principal()), directory), directory);
+    withAbacAttributes(
+      withMembershipRevocationCheck(resolverFor(principal()), directory),
+      directory,
+    );
 
   it("refuses a revoked principal after ONE directory call, and never attaches attributes", async () => {
     const directory = directoryOf({});
@@ -639,7 +642,9 @@ describe("the composition order server.ts ships (ADR-0479)", () => {
 
   it("decorates an active principal, asking twice (the second is the cache's hit in production)", async () => {
     const directory = directoryOf({ [`${TENANT_A}|${USER}`]: { dept: "fin" } });
-    const resolved = (await shipped(directory).resolve(RESOLVER_INPUT)) as PrincipalWithAbacAttributes;
+    const resolved = (await shipped(directory).resolve(
+      RESOLVER_INPUT,
+    )) as PrincipalWithAbacAttributes;
     expect(resolved.abacAttributes).toEqual({ dept: "fin" });
     expect(directory.calls).toHaveLength(2);
   });

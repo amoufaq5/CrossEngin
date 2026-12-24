@@ -31,7 +31,9 @@ export const APPROVE_CLASS_TRANSITION_NAMES: ReadonlySet<string> = new Set([
   "mark_paid",
   "reimburse",
 ]);
-export const APPROVE_CLASS_QUALIFIED_TRANSITIONS: ReadonlySet<string> = new Set(["Payment.complete"]);
+export const APPROVE_CLASS_QUALIFIED_TRANSITIONS: ReadonlySet<string> = new Set([
+  "Payment.complete",
+]);
 
 export function isApproveClassTransition(entity: string, transition: string): boolean {
   return (
@@ -151,7 +153,10 @@ export function approvalContentFromManifest(manifest: Manifest): ApprovalContent
       if (!isApproveClassTransition(wf.entity, t.name)) continue;
       approving.add(wf.entity);
       const froms = Array.isArray(t.from) ? t.from : [t.from];
-      editorAttributable.set(`${wf.entity}.${t.name}`, new Set(froms.filter((f) => !entered.has(f))));
+      editorAttributable.set(
+        `${wf.entity}.${t.name}`,
+        new Set(froms.filter((f) => !entered.has(f))),
+      );
       if (froms.some((f) => entered.has(f))) editorUnread.add(`${wf.entity}.${t.name}`);
     }
   }
@@ -169,7 +174,8 @@ export function approvalContentFromManifest(manifest: Manifest): ApprovalContent
   const add = (parent: string, child: ApprovalContentChild): void => {
     if (!approving.has(parent)) return;
     const list = children.get(parent) ?? [];
-    if (!list.some((c) => c.entity === child.entity && c.parentField === child.parentField)) list.push(child);
+    if (!list.some((c) => c.entity === child.entity && c.parentField === child.parentField))
+      list.push(child);
     children.set(parent, list);
   };
   for (const r of manifest.relations ?? []) {
@@ -215,9 +221,12 @@ export interface ApprovalContentInput {
  * A child set that cannot be read in full, or a child entity whose authorship is not server-stamped,
  * is unverifiable rather than passed — the creator rule's own direction.
  */
-export async function approvalContentRefusal(input: ApprovalContentInput): Promise<MakerCheckerRefusal | null> {
+export async function approvalContentRefusal(
+  input: ApprovalContentInput,
+): Promise<MakerCheckerRefusal | null> {
   const { content, entity, transition, actorId } = input;
-  const same = (v: unknown): boolean => typeof v === "string" && v.toLowerCase() === actorId.toLowerCase();
+  const same = (v: unknown): boolean =>
+    typeof v === "string" && v.toLowerCase() === actorId.toLowerCase();
   if (content.editorAttributable.get(`${entity}.${transition}`)?.has(input.fromState) === true) {
     const editor = input.record[UPDATED_BY_FIELD];
     if (typeof editor !== "string" || editor.length === 0) {
@@ -246,7 +255,8 @@ export async function approvalContentRefusal(input: ApprovalContentInput): Promi
         for (const row of rows) {
           if (row[child.parentField] !== input.id || seen.found !== "none") continue;
           const author = row[CREATED_BY_FIELD];
-          if (!stamped || typeof author !== "string" || author.length === 0) seen.found = "unstamped";
+          if (!stamped || typeof author !== "string" || author.length === 0)
+            seen.found = "unstamped";
           else if (same(author) || same(row[UPDATED_BY_FIELD])) seen.found = "authored";
         }
       },
@@ -264,7 +274,8 @@ export async function approvalContentRefusal(input: ApprovalContentInput): Promi
           childEntity: child.entity,
           parentField: child.parentField,
           parentId: input.id,
-          parentCreatedAt: typeof input.record["created_at"] === "string" ? input.record["created_at"] : null,
+          parentCreatedAt:
+            typeof input.record["created_at"] === "string" ? input.record["created_at"] : null,
         });
       } catch (err) {
         removers = { kind: "unreadable", reason: err instanceof Error ? err.name : "unknown" };
@@ -313,7 +324,11 @@ export async function approvalContentRefusal(input: ApprovalContentInput): Promi
  * so its approval is refused until somebody re-creates it. Off, it names the flag and what it would
  * gate, because a control that is absent should be as legible as one that is present.
  */
-export function formatSegregationOfDuties(manifest: Manifest, enabled: boolean, removalsRead: boolean): string {
+export function formatSegregationOfDuties(
+  manifest: Manifest,
+  enabled: boolean,
+  removalsRead: boolean,
+): string {
   const gated = approveClassTransitions(manifest);
   const list = gated.length === 0 ? "none declared" : gated.join(", ");
   if (!enabled) {

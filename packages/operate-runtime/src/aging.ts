@@ -60,9 +60,13 @@ export function daysBetween(a: string, b: string): number {
 }
 
 /** The bucket label for a days-overdue value (first matching range). */
-export function bucketFor(daysOverdue: number, buckets: readonly AgingBucket[] = DEFAULT_AGING_BUCKETS): string {
+export function bucketFor(
+  daysOverdue: number,
+  buckets: readonly AgingBucket[] = DEFAULT_AGING_BUCKETS,
+): string {
   for (const b of buckets) {
-    if (daysOverdue >= b.minDays && (b.maxDays === null || daysOverdue <= b.maxDays)) return b.label;
+    if (daysOverdue >= b.minDays && (b.maxDays === null || daysOverdue <= b.maxDays))
+      return b.label;
   }
   return buckets[buckets.length - 1]?.label ?? "current";
 }
@@ -121,7 +125,8 @@ export function computeAging(input: AgingInput): AgingReport {
   const currencies = new Set<string>();
 
   const cn = input.creditNote;
-  const isCreditNote = (doc: EntityRecord): boolean => cn !== undefined && doc[cn.typeField] === cn.typeValue;
+  const isCreditNote = (doc: EntityRecord): boolean =>
+    cn !== undefined && doc[cn.typeField] === cn.typeValue;
   const byId = new Map<string, EntityRecord>();
   for (const doc of input.documents) byId.set(String(doc["id"] ?? ""), doc);
   const originalOf = (doc: EntityRecord): EntityRecord | null => {
@@ -131,9 +136,13 @@ export function computeAging(input: AgingInput): AgingReport {
   };
   const openOf = (doc: EntityRecord): bigint => {
     const id = String(doc["id"] ?? "");
-    const withheldRaw = input.withholdingField === undefined ? 0n : unitsOf(doc[input.withholdingField]);
+    const withheldRaw =
+      input.withholdingField === undefined ? 0n : unitsOf(doc[input.withholdingField]);
     const withheld = withheldRaw > 0n ? withheldRaw : 0n;
-    const owed = unitsOf(doc[totalField]) - withheld - (moneyUnits(input.appliedByDocument.get(id) ?? 0) ?? 0n);
+    const owed =
+      unitsOf(doc[totalField]) -
+      withheld -
+      (moneyUnits(input.appliedByDocument.get(id) ?? 0) ?? 0n);
     return isCreditNote(doc) ? -owed : owed;
   };
   // Each credited document's open balance, net of every credit note against it.
@@ -162,11 +171,15 @@ export function computeAging(input: AgingInput): AgingReport {
     const dueDate = typeof dueRaw === "string" && dueRaw.length > 0 ? dueRaw.slice(0, 10) : null;
     const daysOverdue = dueDate !== null ? Math.max(0, daysBetween(input.asOf, dueDate)) : 0;
     const bucket = bucketFor(daysOverdue, buckets);
-    const currency = typeof doc[currencyField] === "string" ? (doc[currencyField] as string) : "USD";
+    const currency =
+      typeof doc[currencyField] === "string" ? (doc[currencyField] as string) : "USD";
     currencies.add(currency);
     bucketUnits.set(bucket, (bucketUnits.get(bucket) ?? 0n) + open);
     openUnitsTotal += open;
-    const mine = perCurrency.get(currency) ?? { buckets: new Map(buckets.map((b) => [b.label, 0n])), open: 0n };
+    const mine = perCurrency.get(currency) ?? {
+      buckets: new Map(buckets.map((b) => [b.label, 0n])),
+      open: 0n,
+    };
     mine.buckets.set(bucket, (mine.buckets.get(bucket) ?? 0n) + open);
     mine.open += open;
     perCurrency.set(currency, mine);
@@ -193,7 +206,10 @@ export function computeAging(input: AgingInput): AgingReport {
     totalOpen: unitsToNumber(openUnitsTotal),
     currency: currencies.size === 1 ? [...currencies][0]! : null,
     totalsByCurrency: Object.fromEntries(
-      [...perCurrency].map(([currency, t]) => [currency, { totalsByBucket: asNumbers(t.buckets), totalOpen: unitsToNumber(t.open) }]),
+      [...perCurrency].map(([currency, t]) => [
+        currency,
+        { totalsByBucket: asNumbers(t.buckets), totalOpen: unitsToNumber(t.open) },
+      ]),
     ),
   };
 }

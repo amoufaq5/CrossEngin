@@ -17,7 +17,11 @@ import {
   type ReportDeliverySkipReason,
   type ReportRunTrigger,
 } from "./report-schedule-model.js";
-import type { ReportRun, ReportSchedule, ReportScheduleStorePort } from "./report-schedule-store.js";
+import type {
+  ReportRun,
+  ReportSchedule,
+  ReportScheduleStorePort,
+} from "./report-schedule-store.js";
 
 /**
  * Running a saved report on its schedule (ADR-0582).
@@ -84,7 +88,10 @@ export function personPrincipal(
     principalKind: "user",
     // In-process: no credential crossed the wire for this principal, which `anonymous` records.
     authScheme: "anonymous",
-    grantedScopes: [standing.primaryRole, ...standing.secondaryRoles.filter((r) => r !== standing.primaryRole)],
+    grantedScopes: [
+      standing.primaryRole,
+      ...standing.secondaryRoles.filter((r) => r !== standing.primaryRole),
+    ],
     mfaProofAgeSeconds: null,
     resolvedAt: now.toISOString(),
   };
@@ -94,7 +101,11 @@ export type ReportRunnerResolution =
   | { readonly kind: "runner"; readonly runner: ReportBuilderRunner }
   | { readonly kind: "unavailable"; readonly reason: string };
 
-export const REPORT_RUN_AUDIT_OPERATIONS = ["report.run_started", "report.run_finished", "report.schedule_changed"] as const;
+export const REPORT_RUN_AUDIT_OPERATIONS = [
+  "report.run_started",
+  "report.run_finished",
+  "report.schedule_changed",
+] as const;
 export type ReportRunAuditOperation = (typeof REPORT_RUN_AUDIT_OPERATIONS)[number];
 
 export interface ReportRunAuditEvent {
@@ -191,7 +202,11 @@ export async function runSavedReport(
     });
     if (status !== "delivered" && code !== null && isUserId(report.ownerId)) {
       await deps.notices.record(
-        buildReportRunRefusedDispatch(tenantId, { reportId, runId, ownerId: report.ownerId, code }, now().toISOString()),
+        buildReportRunRefusedDispatch(
+          tenantId,
+          { reportId, runId, ownerId: report.ownerId, code },
+          now().toISOString(),
+        ),
       );
     }
     await deps.audit({
@@ -200,7 +215,14 @@ export async function runSavedReport(
       reportId,
       runId,
       personId: input.requestedBy,
-      after: { status, code, recipientsDelivered: delivered, recipientsSkipped: skipped, ownerId: report.ownerId, trigger: input.trigger },
+      after: {
+        status,
+        code,
+        recipientsDelivered: delivered,
+        recipientsSkipped: skipped,
+        ownerId: report.ownerId,
+        trigger: input.trigger,
+      },
       at: now().toISOString(),
     });
     return { kind: "ran", runId, status, code, delivered, skipped };
@@ -238,8 +260,12 @@ export async function runSavedReport(
     if (ownerStanding.kind !== "active") {
       return await finish(
         "refused",
-        ownerStanding.kind === "user_not_active" ? "report_owner_not_active" : "report_owner_not_member",
-        ownerStanding.kind === "user_not_active" ? "the owner's account is suspended or retired" : "the owner holds no active membership here",
+        ownerStanding.kind === "user_not_active"
+          ? "report_owner_not_active"
+          : "report_owner_not_member",
+        ownerStanding.kind === "user_not_active"
+          ? "the owner's account is suspended or retired"
+          : "the owner holds no active membership here",
         0,
         0,
       );
@@ -250,8 +276,10 @@ export async function runSavedReport(
       requestIdFor(runId, 0),
       ownerStanding.locale ?? deps.defaultLocale,
     );
-    if (ownerRun.kind === "unavailable") return await finish("failed", "report_gateway_unavailable", ownerRun.detail, 0, 0);
-    if (ownerRun.kind === "refused") return await finish("refused", ownerRun.code, ownerRun.detail, 0, 0);
+    if (ownerRun.kind === "unavailable")
+      return await finish("failed", "report_gateway_unavailable", ownerRun.detail, 0, 0);
+    if (ownerRun.kind === "refused")
+      return await finish("refused", ownerRun.code, ownerRun.detail, 0, 0);
 
     let delivered = 0;
     let skipped = 0;
@@ -288,7 +316,11 @@ export async function runSavedReport(
         );
       }
     };
-    const skip = async (recipientId: string, reason: ReportDeliverySkipReason, locale: string): Promise<void> => {
+    const skip = async (
+      recipientId: string,
+      reason: ReportDeliverySkipReason,
+      locale: string,
+    ): Promise<void> => {
       await deps.schedules.recordDelivery(tenantId, {
         id: newId(),
         runId,
@@ -324,7 +356,13 @@ export async function runSavedReport(
       }
       const result = await runner.runForDelivery(principal, report, requestIdFor(runId, n), locale);
       if (result.kind !== "ran") {
-        await skip(recipientId, result.kind === "refused" && result.code === "report_not_found" ? "recipient_cannot_view" : "recipient_plan_refused", locale);
+        await skip(
+          recipientId,
+          result.kind === "refused" && result.code === "report_not_found"
+            ? "recipient_cannot_view"
+            : "recipient_plan_refused",
+          locale,
+        );
         continue;
       }
       await deliver(recipientId, locale, result);
@@ -365,7 +403,11 @@ export async function ineligibleRecipients(
   const out: string[] = [];
   for (const id of distinctRecipients(recipients, report.ownerId)) {
     const standing = await deps.people.standing(tenantId, id);
-    if (standing.kind !== "active" || runner.canView(personPrincipal(tenantId, id, standing, now()), report) !== true) out.push(id);
+    if (
+      standing.kind !== "active" ||
+      runner.canView(personPrincipal(tenantId, id, standing, now()), report) !== true
+    )
+      out.push(id);
   }
   return out;
 }
@@ -382,10 +424,17 @@ export interface ReportScheduleSchedulerOptions {
   readonly deps: ReportScheduleRunnerDeps;
   readonly tenants: { activeTenantIds(): Promise<readonly string[]> };
   readonly intervalMs?: number;
-  readonly onRun?: (event: { readonly tenantId: string; readonly reportId: string; readonly outcome: ReportRunBeginOutcome }) => void;
+  readonly onRun?: (event: {
+    readonly tenantId: string;
+    readonly reportId: string;
+    readonly outcome: ReportRunBeginOutcome;
+  }) => void;
   readonly onSweep?: (event: { readonly tenantId: string; readonly removed: number }) => void;
   /** Required: a scheduler that fails in silence is a report nobody receives and nobody is told about. */
-  readonly onError: (err: unknown, where: { readonly tenantId: string | null; readonly reportId: string | null }) => void;
+  readonly onError: (
+    err: unknown,
+    where: { readonly tenantId: string | null; readonly reportId: string | null },
+  ) => void;
 }
 
 /**
@@ -406,7 +455,10 @@ export class ReportScheduleScheduler {
 
   start(): void {
     if (this.handle !== null) return;
-    this.handle = setInterval(() => void this.tick(), this.opts.intervalMs ?? REPORT_SCHEDULE_TICK_MS);
+    this.handle = setInterval(
+      () => void this.tick(),
+      this.opts.intervalMs ?? REPORT_SCHEDULE_TICK_MS,
+    );
     (this.handle as { unref?: () => void }).unref?.();
   }
 
@@ -462,7 +514,13 @@ export class ReportScheduleScheduler {
     const seen = schedule.nextRunAt;
     if (seen === null) return;
     const next = nextRunAfter(schedule.rule, now);
-    const claimed = await this.opts.deps.schedules.claim(tenantId, schedule.id, seen, next === null ? null : next.toISOString(), now.toISOString());
+    const claimed = await this.opts.deps.schedules.claim(
+      tenantId,
+      schedule.id,
+      seen,
+      next === null ? null : next.toISOString(),
+      now.toISOString(),
+    );
     if (!claimed) return;
     const outcome = await runSavedReport(this.opts.deps, {
       tenantId,
@@ -494,16 +552,29 @@ export function runView(run: ReportRun): Record<string, unknown> {
 
 /** The reads a people directory needs, which `PostgresUserStore` answers with no SQL of its own here. */
 export interface ReportPeopleSource {
-  getById(id: string): Promise<{ readonly id: string; readonly email: string; readonly displayName: string | null; readonly status: string } | null>;
+  getById(id: string): Promise<{
+    readonly id: string;
+    readonly email: string;
+    readonly displayName: string | null;
+    readonly status: string;
+  } | null>;
   membershipFor(
     tenantId: string,
     userId: string,
-  ): Promise<{ readonly status: string; readonly primaryRole: string; readonly secondaryRoles: readonly string[] } | null>;
+  ): Promise<{
+    readonly status: string;
+    readonly primaryRole: string;
+    readonly secondaryRoles: readonly string[];
+  } | null>;
   membershipsForTenant(
     tenantId: string,
     query: { readonly status?: "active"; readonly limit?: number; readonly cursor?: string },
   ): Promise<{
-    readonly data: readonly { readonly userId: string; readonly primaryRole: string; readonly secondaryRoles: readonly string[] }[];
+    readonly data: readonly {
+      readonly userId: string;
+      readonly primaryRole: string;
+      readonly secondaryRoles: readonly string[];
+    }[];
     readonly nextCursor: string | null;
   }>;
   preferredLocaleOf(id: string): Promise<string | null | undefined>;
@@ -536,16 +607,23 @@ export class ReportPeopleDirectory implements ReportPeoplePort {
     const out: ReportPerson[] = [];
     let cursor: string | null = null;
     do {
-      const page: Awaited<ReturnType<ReportPeopleSource["membershipsForTenant"]>> = await this.source.membershipsForTenant(tenantId, {
-        status: "active",
-        limit: 200,
-        ...(cursor !== null ? { cursor } : {}),
-      });
+      const page: Awaited<ReturnType<ReportPeopleSource["membershipsForTenant"]>> =
+        await this.source.membershipsForTenant(tenantId, {
+          status: "active",
+          limit: 200,
+          ...(cursor !== null ? { cursor } : {}),
+        });
       for (const m of page.data) {
         if (out.length >= limit) return out;
         const user = await this.source.getById(m.userId);
         if (user === null || user.status !== "active") continue;
-        out.push({ userId: m.userId, displayName: user.displayName, email: user.email, primaryRole: m.primaryRole, secondaryRoles: m.secondaryRoles });
+        out.push({
+          userId: m.userId,
+          displayName: user.displayName,
+          email: user.email,
+          primaryRole: m.primaryRole,
+          secondaryRoles: m.secondaryRoles,
+        });
       }
       cursor = page.nextCursor;
     } while (cursor !== null && out.length < limit);

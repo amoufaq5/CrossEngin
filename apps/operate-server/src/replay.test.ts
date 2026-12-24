@@ -128,7 +128,14 @@ describe("runReplaySections", () => {
       conn,
       PLATFORM,
       ["access_reviews"],
-      { access_reviews: { run: async () => { called = true; return { complete: true, scanned: 0, refusal: null, findings: [] }; } } },
+      {
+        access_reviews: {
+          run: async () => {
+            called = true;
+            return { complete: true, scanned: 0, refusal: null, findings: [] };
+          },
+        },
+      },
       10,
     );
     expect(called).toBe(false);
@@ -207,7 +214,12 @@ describe("formatReplayReport", () => {
 describe("the subsystem list", () => {
   it("covers all six replayers that had no caller", () => {
     const expected: readonly ReplaySubsystem[] = [
-      "dr", "slo", "access_reviews", "gateway", "incidents", "workflow",
+      "dr",
+      "slo",
+      "access_reviews",
+      "gateway",
+      "incidents",
+      "workflow",
     ];
     expect([...REPLAY_SUBSYSTEMS].sort()).toEqual([...expected].sort());
   });
@@ -245,7 +257,9 @@ describe("selectReplaySubsystems (ADR-0483)", () => {
     const report = summarizeReplay(await runReplaySections(conn, TENANT, sel.selected, wired, 10));
     expect(report.ok).toBe(true);
     // Control: the old default — every subsystem — exits non-zero on the same healthy build.
-    const old = summarizeReplay(await runReplaySections(conn, TENANT, REPLAY_SUBSYSTEMS, wired, 10));
+    const old = summarizeReplay(
+      await runReplaySections(conn, TENANT, REPLAY_SUBSYSTEMS, wired, 10),
+    );
     expect(old.ok).toBe(false);
   });
 
@@ -258,7 +272,10 @@ describe("selectReplaySubsystems (ADR-0483)", () => {
   });
 
   it("prints nothing when nothing is omitted", () => {
-    const all = Object.fromEntries(REPLAY_SUBSYSTEMS.map((s) => [s, stub])) as Record<ReplaySubsystem, ReplaySubsystemRunner>;
+    const all = Object.fromEntries(REPLAY_SUBSYSTEMS.map((s) => [s, stub])) as Record<
+      ReplaySubsystem,
+      ReplaySubsystemRunner
+    >;
     expect(selectReplaySubsystems([], all, null)).toEqual({
       selected: [...REPLAY_SUBSYSTEMS],
       omitted: [],
@@ -269,7 +286,9 @@ describe("selectReplaySubsystems (ADR-0483)", () => {
   it("never selects nothing, because an empty report reads as ok having read nothing", async () => {
     const sel = selectReplaySubsystems([], {}, PLATFORM);
     expect(sel.selected).toEqual([...REPLAY_SUBSYSTEMS]);
-    expect(summarizeReplay(await runReplaySections(conn, PLATFORM, sel.selected, {}, 10)).ok).toBe(false);
+    expect(summarizeReplay(await runReplaySections(conn, PLATFORM, sel.selected, {}, 10)).ok).toBe(
+      false,
+    );
     expect(summarizeReplay([]).ok).toBe(true); // why the floor exists
   });
 });
@@ -284,9 +303,9 @@ describe("the --all-tenants sweep (ADR-0491)", () => {
   it("calls a tenant-only subsystem read when the tenant loop ran, even over zero tenants", () => {
     // Measured live before this: with no active tenant, access_reviews printed NOT READ and a clean
     // deployment's sweep exited 1.
-    expect(unreachableInSweep(["access_reviews", "dr", "incidents"], ["tenant", "platform", "unscoped"])).toEqual(
-      [],
-    );
+    expect(
+      unreachableInSweep(["access_reviews", "dr", "incidents"], ["tenant", "platform", "unscoped"]),
+    ).toEqual([]);
   });
 
   it("still names a subsystem no visited coverage can serve", () => {

@@ -43,8 +43,10 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
       setCatalog(c);
       setView(v);
     } catch (e) {
-      if (e instanceof PlatformError && e.status === 404 && detailNamesNoRoute(e.message)) setUnmounted(true);
-      else setLoadError(tr("industryPackPanel.industryPackCouldNotRead", { v0: failureSentence(e) }));
+      if (e instanceof PlatformError && e.status === 404 && detailNamesNoRoute(e.message))
+        setUnmounted(true);
+      else
+        setLoadError(tr("industryPackPanel.industryPackCouldNotRead", { v0: failureSentence(e) }));
     }
   }, [tenantId]);
 
@@ -76,7 +78,9 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
   if (unmounted) {
     return (
       <div className="mt-5 rounded-xl border border-line bg-white p-6 text-sm text-ink-muted">
-        <h2 className="text-sm font-bold tracking-tight text-ink">{tr("industryPackPanel.industryPack")}</h2>
+        <h2 className="text-sm font-bold tracking-tight text-ink">
+          {tr("industryPackPanel.industryPack")}
+        </h2>
         <p className="mt-1">{tr("industryPackPanel.apiDoesNotAssignIndustry")}</p>
       </div>
     );
@@ -88,10 +92,20 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
 
   return (
     <div className="mt-5 rounded-xl border border-line bg-white p-6">
-      <h2 className="text-sm font-bold tracking-tight text-ink">{tr("industryPackPanel.industryPack")}</h2>
-      {loadError !== null && <p className="mt-2 text-sm text-brand-700" role="alert">{loadError}</p>}
+      <h2 className="text-sm font-bold tracking-tight text-ink">
+        {tr("industryPackPanel.industryPack")}
+      </h2>
+      {loadError !== null && (
+        <p className="mt-2 text-sm text-brand-700" role="alert">
+          {loadError}
+        </p>
+      )}
       {view !== null && <p className="mt-1 text-sm text-ink">{describeStatus(view)}</p>}
-      {current?.reason != null && holdsPack && <p className="mt-1 text-xs text-ink-muted">{trn("industryPackPanel.reason", { reason: current.reason })}</p>}
+      {current?.reason != null && holdsPack && (
+        <p className="mt-1 text-xs text-ink-muted">
+          {trn("industryPackPanel.reason", { reason: current.reason })}
+        </p>
+      )}
 
       {catalog !== null && (
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -115,13 +129,17 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
             onClick={() => setConfirming("assign")}
             disabled={choice === "" || busy}
             className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
-          >{tr("industryPackPanel.assign")}</button>
+          >
+            {tr("industryPackPanel.assign")}
+          </button>
           {holdsPack && (
             <button
               onClick={() => setConfirming("remove")}
               disabled={busy}
               className="rounded-lg border border-line px-3 py-1.5 text-sm font-semibold text-ink hover:bg-surface disabled:opacity-60"
-            >{tr("industryPackPanel.remove")}</button>
+            >
+              {tr("industryPackPanel.remove")}
+            </button>
           )}
         </div>
       )}
@@ -129,39 +147,63 @@ export function IndustryPackPanel({ tenantId }: { tenantId: string }): ReactElem
       {confirming !== null && (
         <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <p className="font-medium">
-            {confirming === "assign" ? tr("industryPackPanel.assignCompany", { choice }) : tr("industryPackPanel.remove2", { v0: current?.pack ?? tr("common.pack") })}
+            {confirming === "assign"
+              ? tr("industryPackPanel.assignCompany", { choice })
+              : tr("industryPackPanel.remove2", { v0: current?.pack ?? tr("common.pack") })}
           </p>
           <ul className="mt-2 list-disc ps-5 text-xs">
-            {(confirming === "assign" && selected !== null ? assignmentConsequences(selected) : REMOVAL_CONSEQUENCES).map(
-              (line) => (
-                <li key={line}>{line}</li>
-              ),
-            )}
+            {(confirming === "assign" && selected !== null
+              ? assignmentConsequences(selected)
+              : REMOVAL_CONSEQUENCES
+            ).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
           </ul>
-          <label className="mt-3 block text-xs font-medium">{trn("industryPackPanel.reasonRecordedAuditLog", { input: <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              maxLength={500}
-              className="mt-1 block w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm text-ink"
-            /> })}</label>
+          <label className="mt-3 block text-xs font-medium">
+            {trn("industryPackPanel.reasonRecordedAuditLog", {
+              input: (
+                <input
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  maxLength={500}
+                  className="mt-1 block w-full rounded-lg border border-line bg-white px-2 py-1.5 text-sm text-ink"
+                />
+              ),
+            })}
+          </label>
           <div className="mt-3 flex gap-2">
             <button
               onClick={() => void submit()}
               disabled={busy || reason.trim() === ""}
               className="rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
             >
-              {busy ? tr("common.working") : confirming === "assign" ? tr("common.assign") : tr("common.remove")}
+              {busy
+                ? tr("common.working")
+                : confirming === "assign"
+                  ? tr("common.assign")
+                  : tr("common.remove")}
             </button>
-            <button onClick={() => setConfirming(null)} disabled={busy} className="rounded-lg px-3 py-1.5 text-sm">{tr("common.cancel")}</button>
+            <button
+              onClick={() => setConfirming(null)}
+              disabled={busy}
+              className="rounded-lg px-3 py-1.5 text-sm"
+            >
+              {tr("common.cancel")}
+            </button>
           </div>
         </div>
       )}
 
       {notice !== null && (
-        <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p>
+        <p className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+          {notice}
+        </p>
       )}
       {failure !== null && (
-        <p className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700" role="alert">
+        <p
+          className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700"
+          role="alert"
+        >
           {failure}
         </p>
       )}

@@ -95,15 +95,27 @@ function request(overrides: Partial<IncomingRequest> = {}): IncomingRequest {
   };
 }
 
-const ALWAYS_UNKNOWN: OpaqueTokenLookup = { async lookup() { return null; } };
+const ALWAYS_UNKNOWN: OpaqueTokenLookup = {
+  async lookup() {
+    return null;
+  },
+};
 /**
  * Configured and resolving nothing — the hmac counterpart of the empty JWKS key set, and for the
  * same reason: it makes the lookup *configured* without making any key id resolve, so a refusal
  * still comes from the credential rather than from the scheme.
  */
-const HMAC_NO_SUCH_KEY: HmacKeyLookup = { async lookup() { return null; } };
+const HMAC_NO_SUCH_KEY: HmacKeyLookup = {
+  async lookup() {
+    return null;
+  },
+};
 /** Configured and enrolling nothing — the mtls counterpart, for the same reason. */
-const MTLS_NO_SUCH_CLIENT: MtlsClientLookup = { async lookup() { return null; } };
+const MTLS_NO_SUCH_CLIENT: MtlsClientLookup = {
+  async lookup() {
+    return null;
+  },
+};
 const ENROLLED_FINGERPRINT = "b".repeat(64);
 /** Configured and enrolling exactly one certificate, so the served path can be exercised. */
 const MTLS_ONE_CLIENT: MtlsClientLookup = {

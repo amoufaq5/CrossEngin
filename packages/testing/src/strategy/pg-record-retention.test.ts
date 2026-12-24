@@ -255,9 +255,7 @@ describe("the platform's record outlives the tenant", () => {
   });
 
   it("protects exactly the sixteen this rule expects", () => {
-    expect([...EXPECTED_PLATFORM_RECORD_TABLES].sort()).toEqual(
-      [...readProtectedTables()].sort(),
-    );
+    expect([...EXPECTED_PLATFORM_RECORD_TABLES].sort()).toEqual([...readProtectedTables()].sort());
   });
 
   it("is not satisfied vacuously: the two sets really do overlap by name space", () => {
@@ -298,7 +296,9 @@ describe("the declared-undeletable half (M-01 slice)", () => {
     expect(undeletableTablesWithDeleteWriters()).toEqual([]);
     // Non-vacuity: the scan records DELETE references at all, so an empty answer is about these
     // six tables and not about a scan that stopped seeing the verb.
-    expect(scanWorkspaceSql().references.filter((r) => r.via === "delete").length).toBeGreaterThan(5);
+    expect(scanWorkspaceSql().references.filter((r) => r.via === "delete").length).toBeGreaterThan(
+      5,
+    );
   });
 
   it("reports an undeclared fence, a declaration with no fence, and a retained declaration", () => {

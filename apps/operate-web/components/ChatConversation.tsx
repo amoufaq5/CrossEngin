@@ -57,14 +57,20 @@ function MessageRow({
       className={`group rounded-lg px-3 py-2 ${highlighted ? "bg-amber-50" : "hover:bg-surface-soft"}`}
     >
       <div className="flex items-baseline gap-2">
-        <span className="text-sm font-semibold text-ink">{message.authorName ?? tr("teamChat.someone")}</span>
+        <span className="text-sm font-semibold text-ink">
+          {message.authorName ?? tr("teamChat.someone")}
+        </span>
         <span className="text-[11px] text-ink-faint">{when(message.createdAt)}</span>
         {message.editedAt !== null && message.deletedAt === null && (
           <span className="text-[11px] text-ink-faint">{tr("teamChat.edited")}</span>
         )}
         {own && !editing && (
           <span className="ms-auto hidden gap-2 group-hover:flex">
-            <button type="button" className="text-xs text-ink-muted hover:text-brand-700" onClick={() => setEditing(true)}>
+            <button
+              type="button"
+              className="text-xs text-ink-muted hover:text-brand-700"
+              onClick={() => setEditing(true)}
+            >
               {tr("common.edit")}
             </button>
             <button
@@ -116,7 +122,9 @@ function MessageRow({
           className="mt-1 text-xs font-medium text-brand-700 hover:underline"
           onClick={() => onOpenThread(message)}
         >
-          {message.replyCount > 0 ? tr("teamChat.replies", { count: message.replyCount }) : tr("teamChat.reply")}
+          {message.replyCount > 0
+            ? tr("teamChat.replies", { count: message.replyCount })
+            : tr("teamChat.reply")}
         </button>
       )}
     </li>
@@ -186,7 +194,8 @@ export function ChatConversation({
           if (page.messages.length === 0) return;
           const top = page.messages.filter((m) => m.threadParentId === null);
           const open = threadRef.current;
-          const inThread = open === null ? [] : page.messages.filter((m) => m.threadParentId === open.id);
+          const inThread =
+            open === null ? [] : page.messages.filter((m) => m.threadParentId === open.id);
           if (top.length > 0) setMessages((prev) => mergeMessages(prev, top));
           if (inThread.length > 0) setReplies((prev) => mergeMessages(prev, inThread));
           if (page.messages.some((m) => m.authorId !== selfId)) read();
@@ -203,7 +212,9 @@ export function ChatConversation({
 
   useEffect(() => {
     if (highlightMessageId !== null) {
-      document.getElementById(`chat-message-${highlightMessageId}`)?.scrollIntoView({ block: "center" });
+      document
+        .getElementById(`chat-message-${highlightMessageId}`)
+        ?.scrollIntoView({ block: "center" });
     } else if (!compact) {
       bottom.current?.scrollIntoView({ block: "end" });
     }
@@ -226,7 +237,11 @@ export function ChatConversation({
 
   async function send(body: string, mentions: string[], threadParentId?: string): Promise<boolean> {
     try {
-      const r = await postMessage(channelId, { body, mentions, ...(threadParentId !== undefined ? { threadParentId } : {}) });
+      const r = await postMessage(channelId, {
+        body,
+        mentions,
+        ...(threadParentId !== undefined ? { threadParentId } : {}),
+      });
       changed(r.message);
       if (threadParentId !== undefined) {
         setMessages((prev) =>
@@ -289,7 +304,9 @@ export function ChatConversation({
         </div>
       </div>
       {thread !== null && (
-        <aside className={`${compact ? "" : "w-80 shrink-0 border-s border-line ps-4"} flex flex-col`}>
+        <aside
+          className={`${compact ? "" : "w-80 shrink-0 border-s border-line ps-4"} flex flex-col`}
+        >
           <div className="mb-2 flex items-center">
             <h3 className="text-sm font-semibold text-ink">{tr("teamChat.thread")}</h3>
             <button
@@ -304,11 +321,24 @@ export function ChatConversation({
             </button>
           </div>
           <ul className="flex flex-col gap-0.5 border-b border-line pb-2">
-            <MessageRow message={thread} selfId={selfId} highlighted={false} onChanged={changed} onError={setError} />
+            <MessageRow
+              message={thread}
+              selfId={selfId}
+              highlighted={false}
+              onChanged={changed}
+              onError={setError}
+            />
           </ul>
           <ul className="flex max-h-96 flex-col gap-0.5 overflow-y-auto py-2">
             {replies.map((m) => (
-              <MessageRow key={m.id} message={m} selfId={selfId} highlighted={false} onChanged={changed} onError={setError} />
+              <MessageRow
+                key={m.id}
+                message={m}
+                selfId={selfId}
+                highlighted={false}
+                onChanged={changed}
+                onError={setError}
+              />
             ))}
           </ul>
           <ChatComposer

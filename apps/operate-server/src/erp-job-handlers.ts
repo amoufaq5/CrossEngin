@@ -23,7 +23,11 @@ import {
   type TenantStandingReader,
   unplannedCaseDeadline,
 } from "@crossengin/operate-runtime";
-import type { JobHandlerContext, JobHandlerProvider, JobHandlerResult } from "@crossengin/workflow-runtime-pg";
+import type {
+  JobHandlerContext,
+  JobHandlerProvider,
+  JobHandlerResult,
+} from "@crossengin/workflow-runtime-pg";
 
 import {
   buildActivityDueDispatch,
@@ -153,7 +157,8 @@ function sourceConfigured(jobId: string, options: ErpJobCoverageOptions): boolea
   if (jobId === "erp-core-fx-rate-refresh") return options.fxRatesSources.length > 0;
   if (jobId === "erp-core-einvoice-submission") return options.einvoicing === true;
   if (jobId === "erp-core-payment-gateway-sync") return options.paymentGatewaySync === true;
-  if (jobId === "erp-core-shipment-tracking-sync") return (options.shipmentTracking ?? null) !== null;
+  if (jobId === "erp-core-shipment-tracking-sync")
+    return (options.shipmentTracking ?? null) !== null;
   if (jobId === "erp-core-bank-statement-import") return options.bankFeeds === true;
   return false;
 }
@@ -199,14 +204,29 @@ const PARTIAL_COVERAGE: Readonly<Record<string, string>> = Object.freeze({
 
 const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freeze({
   // ── pack-erp-pharma (ADR-0533) ── read and report; they write nothing.
-  "erp-pharma-lot-expiry-alert": { fields: { PharmaLot: ["qa_status", "expires_on"] }, transitions: [], creates: [] },
-  "erp-pharma-licence-expiry-alert": {
-    fields: { CustomerLicence: ["account_id", "licence_type", "status", "valid_from", "expires_on"], PharmaCustomer: ["account_id"] },
+  "erp-pharma-lot-expiry-alert": {
+    fields: { PharmaLot: ["qa_status", "expires_on"] },
     transitions: [],
     creates: [],
   },
-  "erp-pharma-registration-expiry-alert": { fields: { ProductRegistration: ["status", "expires_on"] }, transitions: [], creates: [] },
-  "erp-pharma-recall-follow-up": { fields: { Recall: ["state"], RecallImpact: ["recall_id", "status"] }, transitions: [], creates: [] },
+  "erp-pharma-licence-expiry-alert": {
+    fields: {
+      CustomerLicence: ["account_id", "licence_type", "status", "valid_from", "expires_on"],
+      PharmaCustomer: ["account_id"],
+    },
+    transitions: [],
+    creates: [],
+  },
+  "erp-pharma-registration-expiry-alert": {
+    fields: { ProductRegistration: ["status", "expires_on"] },
+    transitions: [],
+    creates: [],
+  },
+  "erp-pharma-recall-follow-up": {
+    fields: { Recall: ["state"], RecallImpact: ["recall_id", "status"] },
+    transitions: [],
+    creates: [],
+  },
   // Reads the stored balances and everything they are derived from; writes nothing (ADR-0549).
   "erp-pharma-lot-balance-reconciliation": {
     fields: {
@@ -224,7 +244,19 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   // Reads and notifies; writes no entity record (ADR-0544).
   "erp-pharma-pv-deadlines": {
     fields: {
-      SafetyCase: ["state", "case_kind", "day_zero", "country_of_occurrence", "expectedness", "results_in_death", "life_threatening", "hospitalisation", "disability", "congenital_anomaly", "other_medically_important"],
+      SafetyCase: [
+        "state",
+        "case_kind",
+        "day_zero",
+        "country_of_occurrence",
+        "expectedness",
+        "results_in_death",
+        "life_threatening",
+        "hospitalisation",
+        "disability",
+        "congenital_anomaly",
+        "other_medically_important",
+      ],
       SafetyCaseSubmission: ["case_id", "follow_up_id", "state", "due_on"],
       SafetyCaseFollowUp: ["case_id", "received_on", "significant"],
     },
@@ -258,7 +290,15 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   "erp-core-fx-rate-refresh": {
     fields: {
       Currency: ["code", "is_active"],
-      ExchangeRate: ["from_currency_id", "to_currency_id", "rate_type", "rate_date", "rate", "source", "basis"],
+      ExchangeRate: [
+        "from_currency_id",
+        "to_currency_id",
+        "rate_type",
+        "rate_date",
+        "rate",
+        "source",
+        "basis",
+      ],
     },
     transitions: [],
     creates: ["ExchangeRate"],
@@ -286,7 +326,14 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
         "salvage_value",
       ],
       JournalEntry: ["entry_date", "source", "memo", "state"],
-      JournalLine: ["journal_entry_id", "ledger_account_id", "debit", "credit", "currency", "description"],
+      JournalLine: [
+        "journal_entry_id",
+        "ledger_account_id",
+        "debit",
+        "credit",
+        "currency",
+        "description",
+      ],
       LedgerAccount: ["account_code"],
     },
     transitions: [{ entity: "JournalEntry", transition: "post" }],
@@ -297,7 +344,14 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
       Item: ["status", "reorder_point", "reorder_quantity", "name"],
       StockLevel: ["item_id", "quantity_on_hand", "quantity_reserved", "quantity_incoming"],
       PurchaseOrder: ["vendor_id", "state", "order_date", "currency", "notes", "subtotal", "total"],
-      PurchaseOrderLine: ["purchase_order_id", "item_id", "quantity", "unit_price", "received_quantity", "line_total"],
+      PurchaseOrderLine: [
+        "purchase_order_id",
+        "item_id",
+        "quantity",
+        "unit_price",
+        "received_quantity",
+        "line_total",
+      ],
     },
     transitions: [],
     creates: ["PurchaseOrder", "PurchaseOrderLine"],
@@ -305,9 +359,22 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   "erp-core-sales-order-to-invoice": {
     fields: {
       SalesOrder: ["account_id", "state", "currency", "tax_total"],
-      SalesOrderLine: ["sales_order_id", "description", "quantity", "fulfilled_quantity", "unit_price"],
+      SalesOrderLine: [
+        "sales_order_id",
+        "description",
+        "quantity",
+        "fulfilled_quantity",
+        "unit_price",
+      ],
       Invoice: ["account_id", "currency", "issue_date", "subtotal", "tax_total", "total", "notes"],
-      InvoiceLine: ["invoice_id", "position", "description", "quantity", "unit_price", "line_total"],
+      InvoiceLine: [
+        "invoice_id",
+        "position",
+        "description",
+        "quantity",
+        "unit_price",
+        "line_total",
+      ],
     },
     transitions: [{ entity: "SalesOrder", transition: "invoice" }],
     creates: ["Invoice", "InvoiceLine"],
@@ -315,7 +382,17 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
   // ── outside connections (ADR-0604) ──
   "erp-core-payment-gateway-sync": {
     fields: {
-      Payment: ["direction", "method", "account_id", "invoice_id", "amount", "fee_amount", "currency", "state", "reference"],
+      Payment: [
+        "direction",
+        "method",
+        "account_id",
+        "invoice_id",
+        "amount",
+        "fee_amount",
+        "currency",
+        "state",
+        "reference",
+      ],
       Invoice: ["account_id", "currency", "invoice_number"],
     },
     transitions: [
@@ -325,19 +402,43 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
     creates: ["Payment"],
   },
   "erp-core-shipment-tracking-sync": {
-    fields: { Shipment: ["state", "carrier", "tracking_number", "tracking_status", "tracking_status_at", "delivered_at"] },
+    fields: {
+      Shipment: [
+        "state",
+        "carrier",
+        "tracking_number",
+        "tracking_status",
+        "tracking_status_at",
+        "delivered_at",
+      ],
+    },
     transitions: [{ entity: "Shipment", transition: "deliver" }],
     creates: [],
   },
   // ── industry packs (ADR-0604) ── read and remind; only the appointment sweep writes.
   "erp-construction-milestone-reminder": {
-    fields: { Project: ["status", "target_completion_date"], WorkOrder: ["status", "scheduled_date"] },
+    fields: {
+      Project: ["status", "target_completion_date"],
+      WorkOrder: ["status", "scheduled_date"],
+    },
     transitions: [],
     creates: [],
   },
-  "erp-education-enrollment-reminder": { fields: { Enrollment: ["status"] }, transitions: [], creates: [] },
-  "erp-government-case-sla-reminder": { fields: { Case: ["state", "sla_due_at"] }, transitions: [], creates: [] },
-  "erp-grocery-expiring-lots-reminder": { fields: { PerishableLot: ["state", "expiration_date"] }, transitions: [], creates: [] },
+  "erp-education-enrollment-reminder": {
+    fields: { Enrollment: ["status"] },
+    transitions: [],
+    creates: [],
+  },
+  "erp-government-case-sla-reminder": {
+    fields: { Case: ["state", "sla_due_at"] },
+    transitions: [],
+    creates: [],
+  },
+  "erp-grocery-expiring-lots-reminder": {
+    fields: { PerishableLot: ["state", "expiration_date"] },
+    transitions: [],
+    creates: [],
+  },
   "erp-healthcare-appointment-reminder": {
     fields: { Encounter: ["state", "scheduled_at"] },
     transitions: [{ entity: "Encounter", transition: "mark_no_show" }],
@@ -353,7 +454,15 @@ const REQUIREMENTS: Readonly<Record<string, HandlerRequirements>> = Object.freez
       WorkOrder: ["state", "item_id", "bom_id", "warehouse_id", "completed_quantity"],
       BillOfMaterials: ["output_quantity"],
       BomLine: ["bom_id", "component_item_id", "quantity", "scrap_pct"],
-      StockMovement: ["item_id", "warehouse_id", "movement_type", "quantity", "reference", "reason", "occurred_at"],
+      StockMovement: [
+        "item_id",
+        "warehouse_id",
+        "movement_type",
+        "quantity",
+        "reference",
+        "reason",
+        "occurred_at",
+      ],
     },
     transitions: [],
     creates: ["StockMovement"],
@@ -458,7 +567,9 @@ export function erpJobCoverage(
       continue;
     }
     if (options.segregationOfDuties) {
-      const fired = requirements.transitions.filter((t) => isApproveClassTransition(t.entity, t.transition));
+      const fired = requirements.transitions.filter((t) =>
+        isApproveClassTransition(t.entity, t.transition),
+      );
       if (fired.length > 0) {
         declined.push({
           jobId,
@@ -474,7 +585,9 @@ export function erpJobCoverage(
     const notes: string[] = [];
     const note = PARTIAL_COVERAGE[jobId];
     if (note !== undefined) notes.push(note);
-    const unapprovable = approveClass.filter((q) => requirements.creates.includes(q.slice(0, q.indexOf("."))));
+    const unapprovable = approveClass.filter((q) =>
+      requirements.creates.includes(q.slice(0, q.indexOf("."))),
+    );
     if (unapprovable.length > 0) {
       notes.push(
         `under --segregation-of-duties the records it creates name no creator, so ${unapprovable.join(", ")}` +
@@ -503,15 +616,25 @@ export function unionErpJobCoverage(coverages: readonly ErpJobCoverage[]): ErpJo
   const declined = new Map<string, JobHandlerAbsence>();
   const partial = new Map<string, JobHandlerAbsence>();
   for (const c of coverages) {
-    for (const d of c.declined) if (!handledSet.has(d.jobId) && !declined.has(d.jobId)) declined.set(d.jobId, d);
+    for (const d of c.declined)
+      if (!handledSet.has(d.jobId) && !declined.has(d.jobId)) declined.set(d.jobId, d);
     for (const p of c.partial) if (!partial.has(p.jobId)) partial.set(p.jobId, p);
   }
-  const sorted = <T extends { jobId: string }>(m: Map<string, T>): T[] => [...m.values()].sort((a, b) => a.jobId.localeCompare(b.jobId));
-  return { handled, declined: sorted(declined), partial: sorted(partial), actorRoles: coverages[0]!.actorRoles };
+  const sorted = <T extends { jobId: string }>(m: Map<string, T>): T[] =>
+    [...m.values()].sort((a, b) => a.jobId.localeCompare(b.jobId));
+  return {
+    handled,
+    declined: sorted(declined),
+    partial: sorted(partial),
+    actorRoles: coverages[0]!.actorRoles,
+  };
 }
 
 /** The actor roles and every role they inherit, as the manifest declares them. */
-function effectiveActorRoles(manifest: Manifest, actorRoles: readonly string[]): ReadonlySet<string> {
+function effectiveActorRoles(
+  manifest: Manifest,
+  actorRoles: readonly string[],
+): ReadonlySet<string> {
   const roles = manifest.roles ?? {};
   const out = new Set<string>();
   const visit = (name: string): void => {
@@ -531,17 +654,26 @@ function effectiveActorRoles(manifest: Manifest, actorRoles: readonly string[]):
  * as not held, because a job's principal carries no attributes and the obligation would answer
  * `undischargeable` on every run.
  */
-function ungrantedRequirements(manifest: Manifest, req: HandlerRequirements, actorRoles: readonly string[]): string[] {
+function ungrantedRequirements(
+  manifest: Manifest,
+  req: HandlerRequirements,
+  actorRoles: readonly string[],
+): string[] {
   const held = effectiveActorRoles(manifest, actorRoles);
-  const admits = (grant: { readonly roles: readonly string[]; readonly abac?: string } | undefined): boolean =>
+  const admits = (
+    grant: { readonly roles: readonly string[]; readonly abac?: string } | undefined,
+  ): boolean =>
     grant !== undefined && grant.abac === undefined && grant.roles.some((r) => held.has(r));
   const permissions = manifest.permissions ?? {};
   const out: string[] = [];
-  for (const entity of Object.keys(req.fields)) if (!admits(permissions[entity]?.list)) out.push(`list ${entity}`);
+  for (const entity of Object.keys(req.fields))
+    if (!admits(permissions[entity]?.list)) out.push(`list ${entity}`);
   for (const { entity, transition } of req.transitions) {
-    if (!admits(permissions[entity]?.transitions?.[transition])) out.push(`fire ${entity}.${transition}`);
+    if (!admits(permissions[entity]?.transitions?.[transition]))
+      out.push(`fire ${entity}.${transition}`);
   }
-  for (const entity of req.creates) if (!admits(permissions[entity]?.create)) out.push(`create ${entity}`);
+  for (const entity of req.creates)
+    if (!admits(permissions[entity]?.create)) out.push(`create ${entity}`);
   return out;
 }
 
@@ -559,7 +691,10 @@ function missingRequirements(manifest: Manifest, req: HandlerRequirements): stri
   }
   for (const { entity, transition } of req.transitions) {
     const found = Object.values(manifest.workflows ?? {}).some(
-      (wf) => wf.kind === "entityLifecycle" && wf.entity === entity && wf.transitions.some((t) => t.name === transition),
+      (wf) =>
+        wf.kind === "entityLifecycle" &&
+        wf.entity === entity &&
+        wf.transitions.some((t) => t.name === transition),
     );
     if (!found) missing.push(`transition ${entity}.${transition}`);
   }
@@ -644,7 +779,11 @@ export interface BankFeedSyncer {
 
 /** The slice of the e-invoicing service the submission job drives (ADR-0530). */
 export interface EinvoiceSubmitter {
-  submitPending(tenantId: string): Promise<{ readonly examined: number; readonly byStatus: Readonly<Record<string, number>>; readonly overdue: number }>;
+  submitPending(tenantId: string): Promise<{
+    readonly examined: number;
+    readonly byStatus: Readonly<Record<string, number>>;
+    readonly overdue: number;
+  }>;
 }
 
 interface Run {
@@ -664,7 +803,8 @@ interface Run {
 /** A sweep's outcome per record, so one refused record does not stop the others being written. */
 class Tally {
   readonly counts: Record<string, number> = {};
-  readonly refused: { readonly where: string; readonly status: number; readonly error: string }[] = [];
+  readonly refused: { readonly where: string; readonly status: number; readonly error: string }[] =
+    [];
 
   count(key: string, n = 1): void {
     this.counts[key] = (this.counts[key] ?? 0) + n;
@@ -707,7 +847,9 @@ const IMPLEMENTATIONS: Readonly<Record<string, Impl>> = Object.freeze({
 });
 
 /** The job ids this module has an implementation for — the domain `erpJobCoverage` decides over. */
-export const ERP_JOB_HANDLER_IDS: readonly string[] = Object.freeze(Object.keys(IMPLEMENTATIONS).sort());
+export const ERP_JOB_HANDLER_IDS: readonly string[] = Object.freeze(
+  Object.keys(IMPLEMENTATIONS).sort(),
+);
 
 /**
  * Every job id this binary knows: one it implements, or one it declines by name with a reason
@@ -734,7 +876,11 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
         try {
           admission = await input.admits(ctx.tenantId, jobId);
         } catch {
-          return failed("tenant_jobs_unresolved", "which jobs this company is served could not be read", true);
+          return failed(
+            "tenant_jobs_unresolved",
+            "which jobs this company is served could not be read",
+            true,
+          );
         }
         if (admission.kind === "not_served") {
           // Nothing read, nothing written: the reason names the job and the rule, never a record.
@@ -744,7 +890,11 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
         try {
           resolved = await input.resolveAccess(ctx.tenantId);
         } catch {
-          return failed("tenant_gateway_unresolved", "the tenant's gateway could not be resolved", true);
+          return failed(
+            "tenant_gateway_unresolved",
+            "the tenant's gateway could not be resolved",
+            true,
+          );
         }
         if (resolved.kind === "unavailable") {
           return failed("tenant_gateway_unavailable", resolved.reason, resolved.retryable);
@@ -781,7 +931,11 @@ export function buildErpJobProviders(input: ErpJobProvidersInput): readonly JobH
             return failed("tenant_not_writable", err.message, false);
           }
           if (err instanceof TenantStandingUnknown) {
-            return failed("tenant_standing_unknown", "the tenant's lifecycle state could not be read", true);
+            return failed(
+              "tenant_standing_unknown",
+              "the tenant's lifecycle state could not be read",
+              true,
+            );
           }
           // A ceiling is a property of the tenant's data and will be there next attempt too, so it
           // is a non-retryable failure rather than a throw — a throw is retried up to the job's
@@ -865,22 +1019,31 @@ function mul(a: bigint, aScale: number, b: bigint, bScale: number, scale: number
   const from = aScale + bScale;
   const negative = raw < 0n;
   const abs = negative ? -raw : raw;
-  const r = from > scale ? divRound(abs, 10n ** BigInt(from - scale)) : abs * 10n ** BigInt(scale - from);
+  const r =
+    from > scale ? divRound(abs, 10n ** BigInt(from - scale)) : abs * 10n ** BigInt(scale - from);
   return negative ? -r : r;
 }
 
 export function renderUnits(u: bigint, scale: number): string {
   const negative = u < 0n;
   const text = (negative ? -u : u).toString().padStart(scale + 1, "0");
-  const body = scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
+  const body =
+    scale === 0 ? text : `${text.slice(0, text.length - scale)}.${text.slice(text.length - scale)}`;
   return negative ? `-${body}` : body;
 }
 
 function aborted(run: Run): JobHandlerResult | null {
-  return run.ctx.signal.aborted ? failed("cancelled", "the run was cancelled while it ran", false) : null;
+  return run.ctx.signal.aborted
+    ? failed("cancelled", "the run was cancelled while it ran", false)
+    : null;
 }
 
-async function readAll(run: Run, entity: string, filters: readonly ListFilter[], computing: string) {
+async function readAll(
+  run: Run,
+  entity: string,
+  filters: readonly ListFilter[],
+  computing: string,
+) {
   return run.access.readAll(entity, { filters }, { ceiling: JOB_READ_CEILING, computing });
 }
 
@@ -918,7 +1081,8 @@ async function readAll(run: Run, entity: string, filters: readonly ListFilter[],
  * reported.
  */
 async function bankStatementSync(run: Run): Promise<JobHandlerResult | null> {
-  if (run.bankFeeds === null) return failed("bank_feeds_unconfigured", "--bank-feeds is not configured", false);
+  if (run.bankFeeds === null)
+    return failed("bank_feeds_unconfigured", "--bank-feeds is not configured", false);
   const sum = await run.bankFeeds.syncTenant(run.access, "schedule");
   run.tally.count("bank_feed_links", sum.links);
   run.tally.count("bank_statement_lines_imported", sum.imported);
@@ -931,9 +1095,11 @@ async function bankStatementSync(run: Run): Promise<JobHandlerResult | null> {
 }
 
 async function einvoiceSubmission(run: Run): Promise<JobHandlerResult | null> {
-  if (run.einvoicing === null) return failed("einvoicing_unconfigured", "--einvoicing is not configured", false);
+  if (run.einvoicing === null)
+    return failed("einvoicing_unconfigured", "--einvoicing is not configured", false);
   const result = await run.einvoicing.submitPending(run.ctx.tenantId);
-  for (const [status, n] of Object.entries(result.byStatus)) run.tally.count(`einvoice_${status}`, n);
+  for (const [status, n] of Object.entries(result.byStatus))
+    run.tally.count(`einvoice_${status}`, n);
   run.tally.count("einvoice_examined", result.examined);
   if (result.overdue > 0) {
     return failed(
@@ -950,7 +1116,8 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
     return failed("rates_source_unconfigured", "no --fx-rates-source is configured", false);
   }
   const targets = await fxRateTargets(run.access, run.settings);
-  if (targets.kind === "nothing_to_rate") return { status: "completed", output: { nothing_to_rate: 1 } };
+  if (targets.kind === "nothing_to_rate")
+    return { status: "completed", output: { nothing_to_rate: 1 } };
   if (targets.kind === "refused") return failed(targets.code, targets.message, false);
 
   const snapshots: FxRatesSnapshot[] = [];
@@ -958,7 +1125,8 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
     try {
       snapshots.push(await source.latest());
     } catch (err) {
-      if (err instanceof FxRatesUnavailable) return failed("rates_unavailable", `${source.name}: ${err.message}`, err.retryable);
+      if (err instanceof FxRatesUnavailable)
+        return failed("rates_unavailable", `${source.name}: ${err.message}`, err.retryable);
       throw err;
     }
   }
@@ -972,8 +1140,10 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
     signal: run.ctx.signal,
     tally: run.tally,
   });
-  if (recorded.kind === "cancelled") return failed("cancelled", "the run was cancelled while it ran", false);
-  if (recorded.kind === "functional_unquoted") return failed("functional_currency_unquoted", recorded.message, false);
+  if (recorded.kind === "cancelled")
+    return failed("cancelled", "the run was cancelled while it ran", false);
+  if (recorded.kind === "functional_unquoted")
+    return failed("functional_currency_unquoted", recorded.message, false);
   const done = conclude(run.tally);
   if (done.status !== "completed") return done;
   return {
@@ -994,7 +1164,11 @@ async function fxRateRefresh(run: Run): Promise<JobHandlerResult | null> {
 /** What a rate refresh rates, for one tenant: into its functional currency, from each other active one. */
 export type FxRateTargets =
   | { readonly kind: "nothing_to_rate" }
-  | { readonly kind: "refused"; readonly code: "functional_currency_unset" | "functional_currency_unrecorded"; readonly message: string }
+  | {
+      readonly kind: "refused";
+      readonly code: "functional_currency_unset" | "functional_currency_unrecorded";
+      readonly message: string;
+    }
   | {
       readonly kind: "ready";
       readonly functional: string;
@@ -1008,9 +1182,16 @@ export type FxRateTargets =
  * daily refresh and `operate-server fx-backfill` (ADR-0537), so the two decide alike which pairs a
  * tenant has and refuse alike when the functional currency is unset or has no Currency record.
  */
-export async function fxRateTargets(access: TenantEntityAccess, settings: SettingsStore): Promise<FxRateTargets> {
+export async function fxRateTargets(
+  access: TenantEntityAccess,
+  settings: SettingsStore,
+): Promise<FxRateTargets> {
   const currencies = (
-    await access.readAll("Currency", { filters: [] }, { ceiling: JOB_READ_CEILING, computing: "the currencies" })
+    await access.readAll(
+      "Currency",
+      { filters: [] },
+      { ceiling: JOB_READ_CEILING, computing: "the currencies" },
+    )
   ).filter((c) => c["is_active"] !== false);
   const codes = new Map<string, string>();
   for (const c of currencies) {
@@ -1037,7 +1218,9 @@ export async function fxRateTargets(access: TenantEntityAccess, settings: Settin
       message: `the functional currency ${functional} has no active Currency record, so no rate into it can name one`,
     };
   }
-  const foreign = [...codes.entries()].filter(([code]) => code !== functional).sort(([a], [b]) => a.localeCompare(b));
+  const foreign = [...codes.entries()]
+    .filter(([code]) => code !== functional)
+    .sort(([a], [b]) => a.localeCompare(b));
   if (foreign.length === 0) return { kind: "nothing_to_rate" };
   return { kind: "ready", functional, functionalId, foreign };
 }
@@ -1214,9 +1397,30 @@ function plusDays(day: string, days: number): string {
 async function pharmaLotExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
   const today = isoDate(run.at);
   const horizon = plusDays(today, 90);
-  const soon = await readAll(run, "PharmaLot", [{ field: "qa_status", value: "released" }, { field: "expires_on", op: "lte", value: horizon }], "batches expiring within 90 days");
-  for (const lot of soon) run.tally.count((str(lot, "expires_on") ?? "") < today ? "past_expiry_still_released" : "released_expiring_within_90_days");
-  const held = await readAll(run, "PharmaLot", [{ field: "qa_status", value: "quarantine" }, { field: "expires_on", op: "lt", value: today }], "quarantined batches past expiry");
+  const soon = await readAll(
+    run,
+    "PharmaLot",
+    [
+      { field: "qa_status", value: "released" },
+      { field: "expires_on", op: "lte", value: horizon },
+    ],
+    "batches expiring within 90 days",
+  );
+  for (const lot of soon)
+    run.tally.count(
+      (str(lot, "expires_on") ?? "") < today
+        ? "past_expiry_still_released"
+        : "released_expiring_within_90_days",
+    );
+  const held = await readAll(
+    run,
+    "PharmaLot",
+    [
+      { field: "qa_status", value: "quarantine" },
+      { field: "expires_on", op: "lt", value: today },
+    ],
+    "quarantined batches past expiry",
+  );
   run.tally.count("past_expiry_in_quarantine", held.length);
   return null;
 }
@@ -1225,18 +1429,29 @@ async function pharmaLotExpiryAlert(run: Run): Promise<JobHandlerResult | null> 
 async function pharmaLicenceExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
   const today = isoDate(run.at);
   const horizon = plusDays(today, 30);
-  const licences = await readAll(run, "CustomerLicence", [{ field: "status", value: "active" }], "active customer licences");
+  const licences = await readAll(
+    run,
+    "CustomerLicence",
+    [{ field: "status", value: "active" }],
+    "active customer licences",
+  );
   const validToday = new Set<string>();
   for (const l of licences) {
     const until = str(l, "expires_on") ?? "";
     const from = str(l, "valid_from");
-    if (until >= today && (from === null || from <= today) && str(l, "licence_type") !== "controlled_substances") {
+    if (
+      until >= today &&
+      (from === null || from <= today) &&
+      str(l, "licence_type") !== "controlled_substances"
+    ) {
       validToday.add(str(l, "account_id") ?? "");
       if (until <= horizon) run.tally.count("licences_expiring_within_30_days");
     }
   }
   const customers = await readAll(run, "PharmaCustomer", [], "licensed customers");
-  for (const c of customers) if (!validToday.has(str(c, "account_id") ?? "")) run.tally.count("customers_without_a_valid_licence");
+  for (const c of customers)
+    if (!validToday.has(str(c, "account_id") ?? ""))
+      run.tally.count("customers_without_a_valid_licence");
   run.tally.count("customers_examined", customers.length);
   return null;
 }
@@ -1244,18 +1459,44 @@ async function pharmaLicenceExpiryAlert(run: Run): Promise<JobHandlerResult | nu
 /** Marketing authorisations expiring within 90 days. */
 async function pharmaRegistrationExpiryAlert(run: Run): Promise<JobHandlerResult | null> {
   const today = isoDate(run.at);
-  const due = await readAll(run, "ProductRegistration", [{ field: "status", value: "active" }, { field: "expires_on", op: "lte", value: plusDays(today, 90) }], "registrations expiring within 90 days");
-  for (const r of due) run.tally.count((str(r, "expires_on") ?? "") < today ? "registrations_lapsed" : "registrations_expiring_within_90_days");
+  const due = await readAll(
+    run,
+    "ProductRegistration",
+    [
+      { field: "status", value: "active" },
+      { field: "expires_on", op: "lte", value: plusDays(today, 90) },
+    ],
+    "registrations expiring within 90 days",
+  );
+  for (const r of due)
+    run.tally.count(
+      (str(r, "expires_on") ?? "") < today
+        ? "registrations_lapsed"
+        : "registrations_expiring_within_90_days",
+    );
   return null;
 }
 
 /** For every initiated recall, the customer quantities not yet returned. */
 async function pharmaRecallFollowUp(run: Run): Promise<JobHandlerResult | null> {
-  const recalls = await readAll(run, "Recall", [{ field: "state", value: "initiated" }], "initiated recalls");
+  const recalls = await readAll(
+    run,
+    "Recall",
+    [{ field: "state", value: "initiated" }],
+    "initiated recalls",
+  );
   for (const recall of recalls) {
     const id = str(recall, "id");
     if (id === null) continue;
-    const open = await readAll(run, "RecallImpact", [{ field: "recall_id", value: id }, { field: "status", value: "open" }], "a recall's open customer quantities");
+    const open = await readAll(
+      run,
+      "RecallImpact",
+      [
+        { field: "recall_id", value: id },
+        { field: "status", value: "open" },
+      ],
+      "a recall's open customer quantities",
+    );
     if (open.length > 0) run.tally.count("recalls_with_open_customers");
     run.tally.count("open_customer_quantities", open.length);
   }
@@ -1274,7 +1515,11 @@ export const LOT_BALANCE_RECONCILIATION_BATCH = 500;
  * one run checks has every batch checked within `ceil(total / batch)` days and nothing is skipped for
  * ever. Pure, so the window is testable without a store.
  */
-export function lotReconciliationWindow(ids: readonly string[], at: Date, batch = LOT_BALANCE_RECONCILIATION_BATCH): readonly string[] {
+export function lotReconciliationWindow(
+  ids: readonly string[],
+  at: Date,
+  batch = LOT_BALANCE_RECONCILIATION_BATCH,
+): readonly string[] {
   const sorted = [...ids].sort();
   if (sorted.length <= batch) return sorted;
   const day = Math.floor(at.getTime() / 86_400_000);
@@ -1290,11 +1535,15 @@ export function lotReconciliationWindow(ids: readonly string[], at: Date, batch 
  * only, and an adapter that could write would be a second write path past the guards.
  */
 function readOnlyStoreOver(access: TenantEntityAccess, computing: string): EntityStore {
-  const refused = (op: string): Error => new Error(`the batch-balance reconciliation reads only; ${op} is not available to it`);
+  const refused = (op: string): Error =>
+    new Error(`the batch-balance reconciliation reads only; ${op} is not available to it`);
   const bounds = { ceiling: JOB_READ_CEILING, computing };
   return {
     list: async (_tenant, entity) => access.readAll(entity, {}, bounds),
-    listPage: async (_tenant, entity, query) => ({ records: await access.readAll(entity, { filters: query.filters ?? [] }, bounds), nextCursor: null }),
+    listPage: async (_tenant, entity, query) => ({
+      records: await access.readAll(entity, { filters: query.filters ?? [] }, bounds),
+      nextCursor: null,
+    }),
     get: async (_tenant, entity, id) => access.read(entity, id),
     getLocked: () => Promise.reject(refused("a row lock")),
     create: () => Promise.reject(refused("create")),
@@ -1333,8 +1582,17 @@ async function pharmaLotBalanceReconciliation(run: Run): Promise<JobHandlerResul
     run.tally.count("notices_not_configured", 1);
     return null;
   }
-  const drift = result.disagree.map((d) => ({ lotId: d.lotId, warehouseId: d.warehouseId, stored: d.stored, derived: d.derived }));
-  for (const dispatch of buildLotBalanceDriftDispatches(run.ctx.tenantId, drift, run.at.toISOString())) {
+  const drift = result.disagree.map((d) => ({
+    lotId: d.lotId,
+    warehouseId: d.warehouseId,
+    stored: d.stored,
+    derived: d.derived,
+  }));
+  for (const dispatch of buildLotBalanceDriftDispatches(
+    run.ctx.tenantId,
+    drift,
+    run.at.toISOString(),
+  )) {
     if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
   }
   return null;
@@ -1344,10 +1602,24 @@ async function pharmaLotBalanceReconciliation(run: Run): Promise<JobHandlerResul
 
 const PV_BATCH = 200;
 
-async function readInBatches(run: Run, entity: string, field: string, ids: readonly string[], extra: readonly ListFilter[], computing: string): Promise<EntityRecord[]> {
+async function readInBatches(
+  run: Run,
+  entity: string,
+  field: string,
+  ids: readonly string[],
+  extra: readonly ListFilter[],
+  computing: string,
+): Promise<EntityRecord[]> {
   const out: EntityRecord[] = [];
   for (let i = 0; i < ids.length; i += PV_BATCH) {
-    out.push(...(await readAll(run, entity, [{ field, op: "in", value: ids.slice(i, i + PV_BATCH) }, ...extra], computing)));
+    out.push(
+      ...(await readAll(
+        run,
+        entity,
+        [{ field, op: "in", value: ids.slice(i, i + PV_BATCH) }, ...extra],
+        computing,
+      )),
+    );
   }
   return out;
 }
@@ -1362,7 +1634,12 @@ async function readInBatches(run: Run, entity: string, field: string, ids: reado
 async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
   const today = isoDate(run.at);
   const notices: PvDeadlineNotice[] = [];
-  const due = await readAll(run, "SafetyCaseSubmission", [{ field: "state", value: "due" }], "planned safety submissions");
+  const due = await readAll(
+    run,
+    "SafetyCaseSubmission",
+    [{ field: "state", value: "due" }],
+    "planned safety submissions",
+  );
   const casesWithDueSubmission = new Set<string>();
   for (const sub of due) {
     const id = str(sub, "id");
@@ -1375,13 +1652,26 @@ async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
     }
     const standing = deadlineStanding(dueOn, today);
     run.tally.count(`submissions_${standing}`);
-    if (standing !== "pending") notices.push({ stage: standing, subject: "submission", subjectId: id, caseId, dueOn });
+    if (standing !== "pending")
+      notices.push({ stage: standing, subject: "submission", subjectId: id, caseId, dueOn });
   }
   const open = (
-    await readAll(run, "SafetyCase", [{ field: "state", op: "in", value: ["received", "triaged"] }], "safety cases awaiting a submission")
+    await readAll(
+      run,
+      "SafetyCase",
+      [{ field: "state", op: "in", value: ["received", "triaged"] }],
+      "safety cases awaiting a submission",
+    )
   ).filter((c) => !casesWithDueSubmission.has(str(c, "id") ?? ""));
   const openIds = open.map((c) => str(c, "id")).filter((id): id is string => id !== null);
-  const earlier = await readInBatches(run, "SafetyCaseSubmission", "case_id", openIds, [{ field: "state", op: "in", value: ["submitted", "acknowledged"] }], "earlier submissions of open cases");
+  const earlier = await readInBatches(
+    run,
+    "SafetyCaseSubmission",
+    "case_id",
+    openIds,
+    [{ field: "state", op: "in", value: ["submitted", "acknowledged"] }],
+    "earlier submissions of open cases",
+  );
   const reported = new Map<string, Set<string>>();
   for (const sub of earlier) {
     const caseId = str(sub, "case_id");
@@ -1391,7 +1681,14 @@ async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
     reported.set(caseId, covered);
   }
   const reopened = openIds.filter((id) => reported.has(id));
-  const followUps = await readInBatches(run, "SafetyCaseFollowUp", "case_id", reopened, [], "follow-ups of reopened cases");
+  const followUps = await readInBatches(
+    run,
+    "SafetyCaseFollowUp",
+    "case_id",
+    reopened,
+    [],
+    "follow-ups of reopened cases",
+  );
   for (const c of open) {
     const id = str(c, "id");
     if (id === null) continue;
@@ -1401,7 +1698,12 @@ async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
       clockStart = str(c, "day_zero")?.slice(0, 10) ?? null;
     } else {
       const pending = followUps
-        .filter((f) => str(f, "case_id") === id && f["significant"] === true && !covered.has(str(f, "id") ?? ""))
+        .filter(
+          (f) =>
+            str(f, "case_id") === id &&
+            f["significant"] === true &&
+            !covered.has(str(f, "id") ?? ""),
+        )
         .map((f) => str(f, "received_on")?.slice(0, 10) ?? "")
         .filter((d) => d.length === 10)
         .sort();
@@ -1418,7 +1720,8 @@ async function pharmaPvDeadlines(run: Run): Promise<JobHandlerResult | null> {
     const dueOn = pvAddDays(clockStart, unplannedCaseDeadline(c).days);
     const standing = deadlineStanding(dueOn, today);
     run.tally.count(`unplanned_cases_${standing}`);
-    if (standing !== "pending") notices.push({ stage: standing, subject: "case", subjectId: id, caseId: id, dueOn });
+    if (standing !== "pending")
+      notices.push({ stage: standing, subject: "case", subjectId: id, caseId: id, dueOn });
   }
   if (run.notices === null) {
     run.tally.count("notices_not_configured", notices.length);
@@ -1457,7 +1760,12 @@ export function activityDueStage(dueAt: string, at: Date): "due_today" | "overdu
  * nothing, and an activity with no person to tell is counted rather than sent anywhere.
  */
 async function activityDueReminder(run: Run): Promise<JobHandlerResult | null> {
-  const open = await readAll(run, "Activity", [{ field: "state", value: "open" }], "open activities");
+  const open = await readAll(
+    run,
+    "Activity",
+    [{ field: "state", value: "open" }],
+    "open activities",
+  );
   const at = run.at.toISOString();
   for (const activity of open) {
     const id = str(activity, "id");
@@ -1480,7 +1788,12 @@ async function activityDueReminder(run: Run): Promise<JobHandlerResult | null> {
     }
     const dispatch = buildActivityDueDispatch(
       run.ctx.tenantId,
-      { stage, activityId: id, dueAt: new Date(Date.parse(dueAt)).toISOString(), ownerUserId: owner },
+      {
+        stage,
+        activityId: id,
+        dueAt: new Date(Date.parse(dueAt)).toISOString(),
+        ownerUserId: owner,
+      },
       at,
     );
     if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
@@ -1491,7 +1804,12 @@ async function activityDueReminder(run: Run): Promise<JobHandlerResult | null> {
 // ---- depreciation -------------------------------------------------------------------------------
 
 /** The month before the fire month, as `YYYY-MM`, and its last day. */
-export function depreciationPeriod(at: Date): { readonly key: string; readonly year: number; readonly month: number; readonly endDate: string } {
+export function depreciationPeriod(at: Date): {
+  readonly key: string;
+  readonly year: number;
+  readonly month: number;
+  readonly endDate: string;
+} {
   const y = at.getUTCFullYear();
   const m = at.getUTCMonth(); // 0-based: the previous month is m, 1-based
   const year = m === 0 ? y - 1 : y;
@@ -1549,7 +1867,10 @@ export const DEPRECIATION_CATCH_UP_PERIODS = 12;
  * over every asset rather than the eligible ones, since a disposed asset's entries sit in the window too.
  */
 export function depreciationCatchUpWindow(assets: number): number {
-  return Math.max(1, Math.min(DEPRECIATION_CATCH_UP_PERIODS, Math.floor(JOB_READ_CEILING / Math.max(1, assets))));
+  return Math.max(
+    1,
+    Math.min(DEPRECIATION_CATCH_UP_PERIODS, Math.floor(JOB_READ_CEILING / Math.max(1, assets))),
+  );
 }
 
 type DepreciationPeriod = ReturnType<typeof depreciationPeriod>;
@@ -1581,7 +1902,9 @@ export function depreciationPeriodsDue(
   drafts: ReadonlySet<string>,
   periods: number = DEPRECIATION_CATCH_UP_PERIODS,
 ): readonly DepreciationPeriod[] {
-  const window = Array.from({ length: periods }, (_, i) => shiftDepreciationPeriod(current, i)).reverse();
+  const window = Array.from({ length: periods }, (_, i) =>
+    shiftDepreciationPeriod(current, i),
+  ).reverse();
   let latestPosted = -1;
   window.forEach((p, i) => {
     if (posted.has(p.key)) latestPosted = i;
@@ -1645,7 +1968,8 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
   // than by its date: a catch-up for a closed month is dated into an open one, and a draft a refused
   // run left must be found again whatever date it carries.
   const windowPeriods = depreciationCatchUpWindow(assets.length);
-  if (windowPeriods < DEPRECIATION_CATCH_UP_PERIODS) run.tally.count("catch_up_window_periods", windowPeriods);
+  if (windowPeriods < DEPRECIATION_CATCH_UP_PERIODS)
+    run.tally.count("catch_up_window_periods", windowPeriods);
   const windowStart = shiftDepreciationPeriod(period, windowPeriods - 1);
   const existing = await readAll(
     run,
@@ -1681,7 +2005,11 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
     if (m !== null && !byMarker.has(m[0])) byMarker.set(m[0], je);
   }
 
-  const charges: { readonly asset: EntityRecord; readonly period: DepreciationPeriod; readonly amount: bigint }[] = [];
+  const charges: {
+    readonly asset: EntityRecord;
+    readonly period: DepreciationPeriod;
+    readonly amount: bigint;
+  }[] = [];
   for (const asset of eligible) {
     const assetId = str(asset, "id") as string;
     const posted = new Set<string>();
@@ -1775,7 +2103,11 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
     // draft is re-dated there and posted, so the expense lands in the first open month instead of
     // never, and the draft does not outlive the refusal. The marker keeps naming the month charged.
     const lateDate = period.endDate;
-    if (posted.kind === "refused" && posted.error === "period_locked" && str(entry, "entry_date") !== lateDate) {
+    if (
+      posted.kind === "refused" &&
+      posted.error === "period_locked" &&
+      str(entry, "entry_date") !== lateDate
+    ) {
       const redated = await run.access.update("JournalEntry", entryId, { entry_date: lateDate });
       if (redated.kind === "refused") {
         run.tally.refuse(`JournalEntry ${entryId} re-date`, redated);
@@ -1794,7 +2126,12 @@ async function depreciationRun(run: Run): Promise<JobHandlerResult | null> {
 }
 
 async function accountId(run: Run, code: string): Promise<string | null> {
-  const rows = await readAll(run, "LedgerAccount", [{ field: "account_code", value: code }], "a ledger account by code");
+  const rows = await readAll(
+    run,
+    "LedgerAccount",
+    [{ field: "account_code", value: code }],
+    "a ledger account by code",
+  );
   return rows.length === 1 ? str(rows[0], "id") : null;
 }
 
@@ -1805,7 +2142,12 @@ const QTY_SCALE = 3;
 const PRICE_SCALE = 4;
 
 async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
-  const items = await readAll(run, "Item", [{ field: "status", value: "active" }], "the active items");
+  const items = await readAll(
+    run,
+    "Item",
+    [{ field: "status", value: "active" }],
+    "the active items",
+  );
   const watched = items.filter((i) => units(i["reorder_point"], QTY_SCALE) !== null);
   run.tally.count("items_with_reorder_point", watched.length);
   if (watched.length === 0) return null;
@@ -1829,15 +2171,26 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
     "the open purchase orders",
   );
   const openPoIds = new Set(openPos.map((p) => str(p, "id")));
-  const openPoLines = openPoIds.size === 0 ? [] : await linesOf(run, [...openPoIds].filter((x): x is string => x !== null));
+  const openPoLines =
+    openPoIds.size === 0
+      ? []
+      : await linesOf(
+          run,
+          [...openPoIds].filter((x): x is string => x !== null),
+        );
   const onOrder = new Set<string>();
   for (const line of openPoLines) {
-    const outstanding = (units(line["quantity"], QTY_SCALE) ?? 0n) - (units(line["received_quantity"], QTY_SCALE) ?? 0n);
+    const outstanding =
+      (units(line["quantity"], QTY_SCALE) ?? 0n) -
+      (units(line["received_quantity"], QTY_SCALE) ?? 0n);
     const item = str(line, "item_id");
     if (item !== null && outstanding > 0n) onOrder.add(item);
   }
 
-  const groups = new Map<string, { vendor: string; currency: string; lines: Record<string, unknown>[] }>();
+  const groups = new Map<
+    string,
+    { vendor: string; currency: string; lines: Record<string, unknown>[] }
+  >();
   for (const item of watched) {
     const itemId = str(item, "id") as string;
     const point = units(item["reorder_point"], QTY_SCALE) as bigint;
@@ -1857,7 +2210,11 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
     const qty = configured !== null && configured > 0n ? configured : point - level;
     if (qty <= 0n) continue;
     const key = `${supplier.vendor}\u0000${supplier.currency}`;
-    const group = groups.get(key) ?? { vendor: supplier.vendor, currency: supplier.currency, lines: [] };
+    const group = groups.get(key) ?? {
+      vendor: supplier.vendor,
+      currency: supplier.currency,
+      lines: [],
+    };
     group.lines.push({
       item_id: itemId,
       description: str(item, "name") ?? itemId,
@@ -1878,7 +2235,10 @@ async function inventoryReorder(run: Run): Promise<JobHandlerResult | null> {
     const stop = aborted(run);
     if (stop !== null) return stop;
     const groupPlaces = currencyMinorUnits(group.currency);
-    const subtotal = group.lines.reduce((s, l) => s + (units(l["line_total"], groupPlaces) ?? 0n), 0n);
+    const subtotal = group.lines.reduce(
+      (s, l) => s + (units(l["line_total"], groupPlaces) ?? 0n),
+      0n,
+    );
     // A previous attempt of this run may have created the header and not every line; finishing that
     // draft rather than opening a second is what makes the retry a retry.
     const reuse = openPos.find(
@@ -1938,16 +2298,32 @@ async function lastSupplier(
   run: Run,
   itemId: string,
 ): Promise<{ vendor: string; currency: string; unitPrice: bigint } | null> {
-  const lines = await readAll(run, "PurchaseOrderLine", [{ field: "item_id", value: itemId }], "an item's purchase history");
+  const lines = await readAll(
+    run,
+    "PurchaseOrderLine",
+    [{ field: "item_id", value: itemId }],
+    "an item's purchase history",
+  );
   if (lines.length === 0) return null;
-  const poIds = [...new Set(lines.map((l) => str(l, "purchase_order_id")).filter((x): x is string => x !== null))];
+  const poIds = [
+    ...new Set(
+      lines.map((l) => str(l, "purchase_order_id")).filter((x): x is string => x !== null),
+    ),
+  ];
   const pos: EntityRecord[] = [];
   for (let i = 0; i < poIds.length; i += 200) {
     pos.push(
-      ...(await readAll(run, "PurchaseOrder", [{ field: "id", op: "in", value: poIds.slice(i, i + 200) }], "an item's purchase orders")),
+      ...(await readAll(
+        run,
+        "PurchaseOrder",
+        [{ field: "id", op: "in", value: poIds.slice(i, i + 200) }],
+        "an item's purchase orders",
+      )),
     );
   }
-  const byId = new Map(pos.filter((p) => str(p, "state") !== "cancelled").map((p) => [str(p, "id"), p]));
+  const byId = new Map(
+    pos.filter((p) => str(p, "state") !== "cancelled").map((p) => [str(p, "id"), p]),
+  );
   let best: { po: EntityRecord; line: EntityRecord } | null = null;
   for (const line of lines) {
     const po = byId.get(str(line, "purchase_order_id"));
@@ -1958,7 +2334,9 @@ async function lastSupplier(
   const vendor = str(best.po, "vendor_id");
   const currency = str(best.po, "currency");
   const unitPrice = units(best.line["unit_price"], PRICE_SCALE);
-  return vendor === null || currency === null || unitPrice === null ? null : { vendor, currency, unitPrice };
+  return vendor === null || currency === null || unitPrice === null
+    ? null
+    : { vendor, currency, unitPrice };
 }
 
 function orderKey(po: EntityRecord): string {
@@ -1976,9 +2354,15 @@ function eventRecordId(ctx: JobHandlerContext): string | null {
 
 async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
   const soId = eventRecordId(run.ctx);
-  if (soId === null) return failed("event_record_missing", "the event names no sales order id", false);
+  if (soId === null)
+    return failed("event_record_missing", "the event names no sales order id", false);
   const so = await run.access.read("SalesOrder", soId);
-  if (so === null) return failed("sales_order_not_found", `sales order ${soId} does not exist in this tenant`, false);
+  if (so === null)
+    return failed(
+      "sales_order_not_found",
+      `sales order ${soId} does not exist in this tenant`,
+      false,
+    );
   const state = str(so, "state");
   if (state === "invoiced" || state === "closed") {
     run.tally.count("already_invoiced");
@@ -1990,9 +2374,16 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
   }
 
   const lines = [
-    ...(await readAll(run, "SalesOrderLine", [{ field: "sales_order_id", value: soId }], "a sales order's lines")),
-  ].sort(
-    (a, b) => `${str(a, "created_at") ?? ""}|${str(a, "id") ?? ""}`.localeCompare(`${str(b, "created_at") ?? ""}|${str(b, "id") ?? ""}`),
+    ...(await readAll(
+      run,
+      "SalesOrderLine",
+      [{ field: "sales_order_id", value: soId }],
+      "a sales order's lines",
+    )),
+  ].sort((a, b) =>
+    `${str(a, "created_at") ?? ""}|${str(a, "id") ?? ""}`.localeCompare(
+      `${str(b, "created_at") ?? ""}|${str(b, "id") ?? ""}`,
+    ),
   );
   const fulfilled = lines.filter((l) => (units(l["fulfilled_quantity"], QTY_SCALE) ?? 0n) > 0n);
   if (fulfilled.length === 0) {
@@ -2006,7 +2397,12 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
       false,
     );
   }
-  const partial = fulfilled.length < lines.length || fulfilled.some((l) => (units(l["fulfilled_quantity"], QTY_SCALE) ?? 0n) < (units(l["quantity"], QTY_SCALE) ?? 0n));
+  const partial =
+    fulfilled.length < lines.length ||
+    fulfilled.some(
+      (l) =>
+        (units(l["fulfilled_quantity"], QTY_SCALE) ?? 0n) < (units(l["quantity"], QTY_SCALE) ?? 0n),
+    );
   // Every figure in the order's own currency's minor unit (ADR-0528).
   const soPlaces = currencyMinorUnits(str(so, "currency") ?? "USD");
   const soTax = units(so["tax_total"], soPlaces) ?? 0n;
@@ -2040,7 +2436,12 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
   const candidates =
     accountIdOf === null
       ? []
-      : await readAll(run, "Invoice", [{ field: "account_id", value: accountIdOf }], "the account's invoices");
+      : await readAll(
+          run,
+          "Invoice",
+          [{ field: "account_id", value: accountIdOf }],
+          "the account's invoices",
+        );
   let invoice = candidates.find((i) => (str(i, "notes") ?? "").includes(marker)) ?? null;
   if (invoice === null) {
     // `due_date` is required and this handler sends none: `applySettingsDefaults` fills it from the
@@ -2078,7 +2479,12 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
     run.tally.count("invoice_resumed");
   }
   const invoiceId = str(invoice, "id") as string;
-  const present = await readAll(run, "InvoiceLine", [{ field: "invoice_id", value: invoiceId }], "an invoice's lines");
+  const present = await readAll(
+    run,
+    "InvoiceLine",
+    [{ field: "invoice_id", value: invoiceId }],
+    "an invoice's lines",
+  );
   const positions = new Set(present.map((l) => l["position"]));
   for (const line of invoiceLines) {
     if (positions.has(line.position)) continue;
@@ -2098,9 +2504,15 @@ async function salesOrderToInvoice(run: Run): Promise<JobHandlerResult | null> {
 
 async function workOrderCompletion(run: Run): Promise<JobHandlerResult | null> {
   const woId = eventRecordId(run.ctx);
-  if (woId === null) return failed("event_record_missing", "the event names no work order id", false);
+  if (woId === null)
+    return failed("event_record_missing", "the event names no work order id", false);
   const wo = await run.access.read("WorkOrder", woId);
-  if (wo === null) return failed("work_order_not_found", `work order ${woId} does not exist in this tenant`, false);
+  if (wo === null)
+    return failed(
+      "work_order_not_found",
+      `work order ${woId} does not exist in this tenant`,
+      false,
+    );
   if (str(wo, "state") !== "completed") {
     run.tally.count(`skipped_state_${str(wo, "state") ?? "unknown"}`);
     return null;
@@ -2115,7 +2527,11 @@ async function workOrderCompletion(run: Run): Promise<JobHandlerResult | null> {
   }
   const warehouse = str(wo, "warehouse_id");
   if (warehouse === null) {
-    return failed("work_order_has_no_warehouse", `work order ${woId} names no warehouse to move stock in`, false);
+    return failed(
+      "work_order_has_no_warehouse",
+      `work order ${woId} names no warehouse to move stock in`,
+      false,
+    );
   }
   const bomId = str(wo, "bom_id");
   if (bomId === null) {
@@ -2126,13 +2542,29 @@ async function workOrderCompletion(run: Run): Promise<JobHandlerResult | null> {
   const bom = await run.access.read("BillOfMaterials", bomId);
   const output = units(bom?.["output_quantity"], QTY_SCALE) ?? 0n;
   if (bom === null || output <= 0n) {
-    return failed("bom_unusable", `bill of materials ${bomId} is missing or has no output quantity`, false);
+    return failed(
+      "bom_unusable",
+      `bill of materials ${bomId} is missing or has no output quantity`,
+      false,
+    );
   }
-  const bomLines = await readAll(run, "BomLine", [{ field: "bom_id", value: bomId }], "a bill of materials' lines");
+  const bomLines = await readAll(
+    run,
+    "BomLine",
+    [{ field: "bom_id", value: bomId }],
+    "a bill of materials' lines",
+  );
 
   const reference = `WO:${woId}`;
-  const existing = await readAll(run, "StockMovement", [{ field: "reference", value: reference }], "a work order's movements");
-  const done = new Set(existing.map((m) => `${str(m, "movement_type") ?? ""}|${str(m, "item_id") ?? ""}`));
+  const existing = await readAll(
+    run,
+    "StockMovement",
+    [{ field: "reference", value: reference }],
+    "a work order's movements",
+  );
+  const done = new Set(
+    existing.map((m) => `${str(m, "movement_type") ?? ""}|${str(m, "item_id") ?? ""}`),
+  );
   const occurredAt = run.at.toISOString();
   // One issue per component, summed: the idempotency marker is (movement type, item), so two BOM
   // lines naming one component written as two movements would read as one already moved on a retry
@@ -2210,7 +2642,12 @@ async function remind(run: Run, key: PackReminderKey, found: readonly Found[]): 
     run.tally.count("notices_not_configured");
     return;
   }
-  for (const dispatch of buildPackReminderDispatches(run.ctx.tenantId, key, found, run.at.toISOString())) {
+  for (const dispatch of buildPackReminderDispatches(
+    run.ctx.tenantId,
+    key,
+    found,
+    run.at.toISOString(),
+  )) {
     if (await run.notices.record(dispatch)) run.tally.count("notices_raised");
   }
 }
@@ -2220,7 +2657,12 @@ async function constructionMilestoneReminder(run: Run): Promise<JobHandlerResult
   const today = isoDate(run.at);
   const horizon = plusDays(today, 14);
   const found: Found[] = [];
-  const projects = await readAll(run, "Project", [{ field: "status", value: "active" }], "the active projects");
+  const projects = await readAll(
+    run,
+    "Project",
+    [{ field: "status", value: "active" }],
+    "the active projects",
+  );
   for (const p of projects) {
     const id = str(p, "id");
     const target = str(p, "target_completion_date");
@@ -2233,7 +2675,12 @@ async function constructionMilestoneReminder(run: Run): Promise<JobHandlerResult
       found.push({ id, stage: "project_due_soon" });
     }
   }
-  const orders = await readAll(run, "WorkOrder", [{ field: "status", value: "scheduled" }], "the scheduled work orders");
+  const orders = await readAll(
+    run,
+    "WorkOrder",
+    [{ field: "status", value: "scheduled" }],
+    "the scheduled work orders",
+  );
   for (const w of orders) {
     const id = str(w, "id");
     const date = str(w, "scheduled_date");
@@ -2247,7 +2694,12 @@ async function constructionMilestoneReminder(run: Run): Promise<JobHandlerResult
 
 /** Enrollments still `enrolled`, never activated — the pack's only open-enrollment fact. */
 async function educationEnrollmentReminder(run: Run): Promise<JobHandlerResult | null> {
-  const pending = await readAll(run, "Enrollment", [{ field: "status", value: "enrolled" }], "the enrollments not yet activated");
+  const pending = await readAll(
+    run,
+    "Enrollment",
+    [{ field: "status", value: "enrolled" }],
+    "the enrollments not yet activated",
+  );
   const found: Found[] = [];
   for (const e of pending) {
     const id = str(e, "id");
@@ -2268,7 +2720,12 @@ export function caseSlaStage(slaDueAt: string, at: Date): "overdue" | "due_withi
 }
 
 async function governmentCaseSlaReminder(run: Run): Promise<JobHandlerResult | null> {
-  const open = await readAll(run, "Case", [{ field: "state", op: "in", value: ["intake", "under_review"] }], "the open cases");
+  const open = await readAll(
+    run,
+    "Case",
+    [{ field: "state", op: "in", value: ["intake", "under_review"] }],
+    "the open cases",
+  );
   const found: Found[] = [];
   for (const c of open) {
     const id = str(c, "id");
@@ -2323,7 +2780,12 @@ export const NO_SHOW_AFTER_MS = 24 * 60 * 60 * 1000;
  * `scheduled`, so a re-run finds nothing to move.
  */
 async function healthcareAppointmentReminder(run: Run): Promise<JobHandlerResult | null> {
-  const scheduled = await readAll(run, "Encounter", [{ field: "state", value: "scheduled" }], "the scheduled encounters");
+  const scheduled = await readAll(
+    run,
+    "Encounter",
+    [{ field: "state", value: "scheduled" }],
+    "the scheduled encounters",
+  );
   const now = run.at.getTime();
   for (const e of scheduled) {
     const id = str(e, "id");
@@ -2344,7 +2806,12 @@ async function healthcareAppointmentReminder(run: Run): Promise<JobHandlerResult
 
 /** Active items whose stock on hand, across warehouses, is below their reorder point. */
 async function retailLowStockReminder(run: Run): Promise<JobHandlerResult | null> {
-  const items = await readAll(run, "Item", [{ field: "status", value: "active" }], "the active items");
+  const items = await readAll(
+    run,
+    "Item",
+    [{ field: "status", value: "active" }],
+    "the active items",
+  );
   const watched = items.filter((i) => units(i["reorder_point"], QTY_SCALE) !== null);
   run.tally.count("items_with_reorder_point", watched.length);
   if (watched.length === 0) return null;
@@ -2352,13 +2819,15 @@ async function retailLowStockReminder(run: Run): Promise<JobHandlerResult | null
   const onHand = new Map<string, bigint>();
   for (const l of levels) {
     const item = str(l, "item_id");
-    if (item !== null) onHand.set(item, (onHand.get(item) ?? 0n) + (units(l["quantity_on_hand"], QTY_SCALE) ?? 0n));
+    if (item !== null)
+      onHand.set(item, (onHand.get(item) ?? 0n) + (units(l["quantity_on_hand"], QTY_SCALE) ?? 0n));
   }
   const found: Found[] = [];
   for (const item of watched) {
     const id = str(item, "id");
     if (id === null) continue;
-    if ((onHand.get(id) ?? 0n) < (units(item["reorder_point"], QTY_SCALE) as bigint)) found.push({ id, stage: "below_reorder_point" });
+    if ((onHand.get(id) ?? 0n) < (units(item["reorder_point"], QTY_SCALE) as bigint))
+      found.push({ id, stage: "below_reorder_point" });
   }
   run.tally.count("below_reorder_point", found.length);
   await remind(run, "retail_low_stock", found);
@@ -2392,13 +2861,19 @@ type ChargeSkip = (typeof CHARGE_SKIP_REASONS)[number];
  */
 async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
   const source = run.paymentGateway;
-  if (source === null) return failed("payment_gateway_unconfigured", "--payment-gateway-sync is not configured", false);
+  if (source === null)
+    return failed(
+      "payment_gateway_unconfigured",
+      "--payment-gateway-sync is not configured",
+      false,
+    );
   const tenantId = run.access.tenantId;
   let gw: OpenedPaymentGateway | null;
   try {
     gw = await source.open(tenantId);
   } catch (err) {
-    if (err instanceof GatewayKeyUnopenable) return failed("payment_gateway_key_unopenable", err.message, false);
+    if (err instanceof GatewayKeyUnopenable)
+      return failed("payment_gateway_key_unopenable", err.message, false);
     throw err;
   }
   if (gw === null) {
@@ -2411,8 +2886,15 @@ async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
     charges = await source.charges(gw.key, Math.floor(sinceMs / 1000));
   } catch (err) {
     if (err instanceof StripeUnavailable) {
-      await source.record(tenantId, { syncedThrough: null, lastSyncError: err.message.slice(0, 500) });
-      return failed(err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused", err.message, err.retryable);
+      await source.record(tenantId, {
+        syncedThrough: null,
+        lastSyncError: err.message.slice(0, 500),
+      });
+      return failed(
+        err.retryable ? "payment_gateway_unavailable" : "payment_gateway_refused",
+        err.message,
+        err.retryable,
+      );
     }
     throw err;
   }
@@ -2429,7 +2911,8 @@ async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
     const skip = await recordCharge(run, gw, charge);
     if (skip !== null) run.tally.count(`skipped_${skip}`);
     if (run.tally.refused.length > before || charge.status === "pending") {
-      earliestHeld = earliestHeld === null ? charge.created : Math.min(earliestHeld, charge.created);
+      earliestHeld =
+        earliestHeld === null ? charge.created : Math.min(earliestHeld, charge.created);
     }
     latest = latest === null ? charge.created : Math.max(latest, charge.created);
   }
@@ -2439,12 +2922,19 @@ async function paymentGatewaySync(run: Run): Promise<JobHandlerResult | null> {
     lastSyncError:
       run.tally.refused.length === 0
         ? null
-        : `${run.tally.refused.length.toString()} charge write(s) refused; the run's record in meta.job_runs names each`.slice(0, 500),
+        : `${run.tally.refused.length.toString()} charge write(s) refused; the run's record in meta.job_runs names each`.slice(
+            0,
+            500,
+          ),
   });
   return aborted(run);
 }
 
-async function recordCharge(run: Run, gw: OpenedPaymentGateway, charge: StripeCharge): Promise<ChargeSkip | null> {
+async function recordCharge(
+  run: Run,
+  gw: OpenedPaymentGateway,
+  charge: StripeCharge,
+): Promise<ChargeSkip | null> {
   if (charge.status !== "succeeded" || !charge.paid) return "not_settled";
   if (charge.livemode !== (gw.environment === "live")) return "livemode_mismatch";
   const ref = chargeInvoiceRef(charge);
@@ -2455,18 +2945,33 @@ async function recordCharge(run: Run, gw: OpenedPaymentGateway, charge: StripeCh
   if (amount === null) return "currency_unsupported";
   const code = charge.currency.toUpperCase();
 
-  const existing = await readAll(run, "Payment", [{ field: "reference", value: charge.id }], "the payment a charge was recorded as");
+  const existing = await readAll(
+    run,
+    "Payment",
+    [{ field: "reference", value: charge.id }],
+    "the payment a charge was recorded as",
+  );
   let payment = existing[0] ?? null;
   if (payment === null) {
     const invoice =
       ref.kind === "id"
         ? await run.access.read("Invoice", ref.value)
-        : ((await readAll(run, "Invoice", [{ field: "invoice_number", value: ref.value }], "the invoice a charge names"))[0] ?? null);
+        : ((
+            await readAll(
+              run,
+              "Invoice",
+              [{ field: "invoice_number", value: ref.value }],
+              "the invoice a charge names",
+            )
+          )[0] ?? null);
     if (invoice === null) return "invoice_not_found";
     if ((str(invoice, "currency") ?? "").toUpperCase() !== code) return "currency_mismatch";
     // Stripe's fee only when it is in the charge's own currency and below what was paid: the
     // allocation guard refuses an inbound fee at or above the amount (ADR-0505).
-    const fee = charge.fee !== null && charge.fee > 0 && charge.fee < net ? stripeAmountToDecimal(charge.fee, charge.currency) : null;
+    const fee =
+      charge.fee !== null && charge.fee > 0 && charge.fee < net
+        ? stripeAmountToDecimal(charge.fee, charge.currency)
+        : null;
     const created = await run.access.create("Payment", {
       direction: "inbound",
       method: "card",
@@ -2493,7 +2998,8 @@ async function recordCharge(run: Run, gw: OpenedPaymentGateway, charge: StripeCh
   }
   if (state !== "draft" && state !== "pending") return "payment_closed";
   for (const step of ["submit", "complete"] as const) {
-    if ((step === "submit" && state !== "draft") || (step === "complete" && state !== "pending")) continue;
+    if ((step === "submit" && state !== "draft") || (step === "complete" && state !== "pending"))
+      continue;
     const r = await run.access.transition("Payment", id, step);
     if (r.kind === "refused") {
       run.tally.refuse(`Payment ${id} (${charge.id}) ${step}`, r);
@@ -2518,8 +3024,14 @@ async function recordCharge(run: Run, gw: OpenedPaymentGateway, charge: StripeCh
  */
 async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> {
   const tracking = run.carrierTracking;
-  if (tracking === null) return failed("carrier_tracking_unconfigured", "--shipment-tracking is not configured", false);
-  const shipped = await readAll(run, "Shipment", [{ field: "state", value: "shipped" }], "the shipped shipments");
+  if (tracking === null)
+    return failed("carrier_tracking_unconfigured", "--shipment-tracking is not configured", false);
+  const shipped = await readAll(
+    run,
+    "Shipment",
+    [{ field: "state", value: "shipped" }],
+    "the shipped shipments",
+  );
   const ours: EntityRecord[] = [];
   for (const s of shipped) {
     if (str(s, "tracking_number") === null) run.tally.count("without_tracking_number");
@@ -2528,13 +3040,18 @@ async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> 
   }
   const byId = new Map(ours.map((s) => [str(s, "id") as string, s]));
   const window = lotReconciliationWindow([...byId.keys()], run.at, tracking.perRun);
-  if (window.length < ours.length) run.tally.count("not_asked_this_run", ours.length - window.length);
+  if (window.length < ours.length)
+    run.tally.count("not_asked_this_run", ours.length - window.length);
   for (const id of window) {
     if (aborted(run) !== null) return aborted(run);
     const s = byId.get(id)!;
     const answer = await tracking.client.track(str(s, "tracking_number") as string);
     if (answer.kind === "unavailable") {
-      return failed(answer.retryable ? "carrier_unavailable" : "carrier_refused", answer.detail, answer.retryable);
+      return failed(
+        answer.retryable ? "carrier_unavailable" : "carrier_refused",
+        answer.detail,
+        answer.retryable,
+      );
     }
     if (answer.kind === "not_found") {
       run.tally.count("not_found_by_carrier");
@@ -2543,8 +3060,10 @@ async function shipmentTrackingSync(run: Run): Promise<JobHandlerResult | null> 
     run.tally.count(`status_${answer.status}`);
     const patch: Record<string, unknown> = {};
     if (str(s, "tracking_status") !== answer.status) patch["tracking_status"] = answer.status;
-    if (answer.statusAt !== null && str(s, "tracking_status_at") !== answer.statusAt) patch["tracking_status_at"] = answer.statusAt;
-    if (answer.status === "delivered" && str(s, "delivered_at") === null) patch["delivered_at"] = answer.statusAt ?? run.at.toISOString();
+    if (answer.statusAt !== null && str(s, "tracking_status_at") !== answer.statusAt)
+      patch["tracking_status_at"] = answer.statusAt;
+    if (answer.status === "delivered" && str(s, "delivered_at") === null)
+      patch["delivered_at"] = answer.statusAt ?? run.at.toISOString();
     if (Object.keys(patch).length > 0) {
       const u = await run.access.update("Shipment", id, patch);
       if (u.kind === "refused") {

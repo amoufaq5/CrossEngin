@@ -41,9 +41,7 @@ export function encodeTwilioForm(
   const parts: string[] = [];
   for (const [key, value] of Object.entries(form)) {
     if (value === undefined) continue;
-    parts.push(
-      `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`,
-    );
+    parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`);
   }
   return parts.join("&");
 }
@@ -159,8 +157,7 @@ export function parseTwilioErrorBody(body: string): TwilioErrorBody {
     const rawMessage = parsed["message"];
     return {
       code: typeof rawCode === "number" && Number.isFinite(rawCode) ? rawCode : null,
-      message:
-        typeof rawMessage === "string" && rawMessage.length > 0 ? rawMessage : null,
+      message: typeof rawMessage === "string" && rawMessage.length > 0 ? rawMessage : null,
     };
   } catch {
     return { code: null, message: null };
@@ -212,32 +209,21 @@ export class TwilioSmsSender implements ChannelSender {
     if (opts.accountSid.length === 0) {
       throw new Error("TwilioSmsSender: accountSid is required");
     }
-    const hasApiKey =
-      opts.apiKeySid !== undefined && opts.apiKeySecret !== undefined;
+    const hasApiKey = opts.apiKeySid !== undefined && opts.apiKeySecret !== undefined;
     const hasAuthToken = opts.authToken !== undefined && opts.authToken.length > 0;
     if (!hasApiKey && !hasAuthToken) {
-      throw new Error(
-        "TwilioSmsSender: supply either apiKeySid + apiKeySecret or authToken",
-      );
+      throw new Error("TwilioSmsSender: supply either apiKeySid + apiKeySecret or authToken");
     }
-    if (
-      (opts.fromNumber === undefined) ===
-      (opts.messagingServiceSid === undefined)
-    ) {
-      throw new Error(
-        "TwilioSmsSender: supply exactly one of fromNumber or messagingServiceSid",
-      );
+    if ((opts.fromNumber === undefined) === (opts.messagingServiceSid === undefined)) {
+      throw new Error("TwilioSmsSender: supply exactly one of fromNumber or messagingServiceSid");
     }
     this.accountSid = opts.accountSid;
     this.authUser = hasApiKey ? (opts.apiKeySid as string) : opts.accountSid;
-    this.authPass = hasApiKey
-      ? (opts.apiKeySecret as string)
-      : (opts.authToken as string);
+    this.authPass = hasApiKey ? (opts.apiKeySecret as string) : (opts.authToken as string);
     this.fromNumber = opts.fromNumber ?? null;
     this.messagingServiceSid = opts.messagingServiceSid ?? null;
     this.statusCallbackUrl = opts.statusCallbackUrl ?? null;
-    this.fetchImpl =
-      opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.baseUrl = opts.baseUrl ?? TWILIO_API_BASE_URL;
     this.compose = opts.compose ?? defaultSmsComposer;
   }
@@ -255,9 +241,7 @@ export class TwilioSmsSender implements ChannelSender {
         ? { MessagingServiceSid: this.messagingServiceSid }
         : {}),
       Body: body,
-      ...(this.statusCallbackUrl !== null
-        ? { StatusCallback: this.statusCallbackUrl }
-        : {}),
+      ...(this.statusCallbackUrl !== null ? { StatusCallback: this.statusCallbackUrl } : {}),
     });
     return { form, bodyBytes: Buffer.byteLength(body, "utf8") };
   }
@@ -272,9 +256,7 @@ export class TwilioSmsSender implements ChannelSender {
         bytesSent: null,
         smsSegments: null,
         errorCode: CHANNEL_MISMATCH_ERROR_CODE,
-        errorMessage: truncateErrorMessage(
-          `twilio sender cannot send channel ${request.channel}`,
-        ),
+        errorMessage: truncateErrorMessage(`twilio sender cannot send channel ${request.channel}`),
       };
     }
 
@@ -283,18 +265,15 @@ export class TwilioSmsSender implements ChannelSender {
 
     // As in the SES sender, a transport failure propagates: the drain's `sendWithTimeout` records
     // `failed` / `sender_threw` and retries, so no code is invented for "the socket died".
-    const response = await this.fetchImpl(
-      `${this.baseUrl}${twilioMessagesPath(this.accountSid)}`,
-      {
-        method: "POST",
-        headers: {
-          authorization: basicAuthHeader(this.authUser, this.authPass),
-          "content-type": "application/x-www-form-urlencoded",
-          accept: "application/json",
-        },
-        body: form,
+    const response = await this.fetchImpl(`${this.baseUrl}${twilioMessagesPath(this.accountSid)}`, {
+      method: "POST",
+      headers: {
+        authorization: basicAuthHeader(this.authUser, this.authPass),
+        "content-type": "application/x-www-form-urlencoded",
+        accept: "application/json",
       },
-    );
+      body: form,
+    });
     const text = await response.text();
 
     if (!response.ok) {
@@ -309,8 +288,7 @@ export class TwilioSmsSender implements ChannelSender {
         smsSegments: null,
         errorCode: classified.errorCode,
         errorMessage: truncateErrorMessage(
-          parsed.message ??
-            `Twilio responded ${response.status.toString()} with no message`,
+          parsed.message ?? `Twilio responded ${response.status.toString()} with no message`,
         ),
       };
     }
@@ -359,9 +337,7 @@ export class TwilioSmsSender implements ChannelSender {
         bytesSent,
         smsSegments: segments,
         errorCode: classified.errorCode,
-        errorMessage: truncateErrorMessage(
-          `Twilio returned message status ${status}`,
-        ),
+        errorMessage: truncateErrorMessage(`Twilio returned message status ${status}`),
       };
     }
 
@@ -375,8 +351,7 @@ export class TwilioSmsSender implements ChannelSender {
       providerMessageId: sid,
       httpStatus: response.status,
       bytesSent,
-      smsSegments:
-        segments ?? Math.min(computeSmsSegments(bodyBytes), MAX_SMS_SEGMENTS),
+      smsSegments: segments ?? Math.min(computeSmsSegments(bodyBytes), MAX_SMS_SEGMENTS),
       errorCode: null,
       errorMessage: null,
     };

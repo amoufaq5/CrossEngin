@@ -41,7 +41,8 @@ function mockConn(calls: Call[]): PgConnection {
       if (sql.includes(SET_TENANT_CONTEXT_SQL)) return { rows: [], rowCount: 1 };
       return { rows: [{ run_id: params?.[3] }], rowCount: 1 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
@@ -62,8 +63,19 @@ const unexpectedError = (f: JobInvocationFailure): never => {
 describe("PostgresJobInvoker", () => {
   it("enqueues a userInvoked run for a matching action and maps the result", async () => {
     const calls: Call[] = [];
-    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], { now: NOW, servedJobIds: () => ["reindex-catalog"], onError: unexpectedError });
-    const outcome = await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: { scope: "all" }, idempotencyKey: "inv-1" });
+    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], {
+      now: NOW,
+      servedJobIds: () => ["reindex-catalog"],
+      onError: unexpectedError,
+    });
+    const outcome = await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: { scope: "all" },
+      idempotencyKey: "inv-1",
+    });
 
     expect(outcome.kind).toBe("enqueued");
     const runs = outcome.kind === "enqueued" ? outcome.runs : [];
@@ -79,8 +91,18 @@ describe("PostgresJobInvoker", () => {
 
   it("returns an empty list when no userInvoked job matches the action", async () => {
     const calls: Call[] = [];
-    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], { now: NOW, servedJobIds: () => ["reindex-catalog"], onError: unexpectedError });
-    const outcome = await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "unknown", data: {} });
+    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], {
+      now: NOW,
+      servedJobIds: () => ["reindex-catalog"],
+      onError: unexpectedError,
+    });
+    const outcome = await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "unknown",
+      data: {},
+    });
     expect(outcome).toEqual({ kind: "no_listener" });
     // Not one statement, so no transaction is opened and no context is set when nothing is planned.
     expect(calls).toHaveLength(0);
@@ -88,8 +110,19 @@ describe("PostgresJobInvoker", () => {
 
   it("establishes the tenant RLS context, with the tenant bound rather than interpolated", async () => {
     const calls: Call[] = [];
-    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], { now: NOW, servedJobIds: () => ["reindex-catalog"], onError: unexpectedError });
-    await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: {}, idempotencyKey: "inv-2" });
+    const invoker = new PostgresJobInvoker(mockConn(calls), [reindexJob], {
+      now: NOW,
+      servedJobIds: () => ["reindex-catalog"],
+      onError: unexpectedError,
+    });
+    await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: {},
+      idempotencyKey: "inv-2",
+    });
 
     // `meta.job_runs` carries exactly one ALL-scope isolation policy with a NULL WITH CHECK, so its
     // USING doubles as the write check: with no context the predicate is `tenant_id = NULL`, never
@@ -121,7 +154,13 @@ describe("PostgresJobInvoker served gating and enqueue failures (ADR-0469)", () 
       servedJobIds: () => [],
       onError: unexpectedError,
     });
-    const outcome = await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: {} });
+    const outcome = await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: {},
+    });
     expect(outcome).toEqual({ kind: "not_served", jobIds: ["reindex-catalog"] });
     expect(calls).toHaveLength(0);
   });
@@ -133,7 +172,13 @@ describe("PostgresJobInvoker served gating and enqueue failures (ADR-0469)", () 
       servedJobIds: () => ["reindex-catalog"],
       onError: unexpectedError,
     });
-    const outcome = await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: {} });
+    const outcome = await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: {},
+    });
     expect(outcome.kind).toBe("enqueued");
     if (outcome.kind !== "enqueued") return;
     expect(outcome.runs.map((r) => r.jobId)).toEqual(["reindex-catalog"]);
@@ -154,7 +199,9 @@ describe("PostgresJobInvoker served gating and enqueue failures (ADR-0469)", () 
       servedJobIds: () => ["reindex-catalog"],
       onError: (f) => void failures.push(f),
     });
-    const outcome = await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false,
+    const outcome = await invoker.invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
       tenantId: TENANT,
       action: "reindex-catalog",
       data: {},
@@ -171,7 +218,14 @@ describe("PostgresJobInvoker served gating and enqueue failures (ADR-0469)", () 
       now: NOW,
       servedJobIds: () => ["reindex-catalog"],
       onError: unexpectedError,
-    }).invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: {}, idempotencyKey: "inv-3" });
+    }).invoke({
+      callerRoles: [],
+      invokeRolesOverridden: false,
+      tenantId: TENANT,
+      action: "reindex-catalog",
+      data: {},
+      idempotencyKey: "inv-3",
+    });
     expect(ok.kind === "enqueued" ? ok.runs.map((r) => r.runId) : []).toEqual(failures[0]!.runIds);
   });
 });
@@ -196,9 +250,27 @@ describe("PostgresJobInvoker per company (ADR-0541)", () => {
         onError: unexpectedError,
       },
     );
-    expect((await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: TENANT, action: "reindex-catalog", data: {} })).kind).toBe("enqueued");
+    expect(
+      (
+        await invoker.invoke({
+          callerRoles: [],
+          invokeRolesOverridden: false,
+          tenantId: TENANT,
+          action: "reindex-catalog",
+          data: {},
+        })
+      ).kind,
+    ).toBe("enqueued");
     const other = "00000000-0000-4000-8000-000000000002";
-    expect(await invoker.invoke({ callerRoles: [], invokeRolesOverridden: false, tenantId: other, action: "reindex-catalog", data: {} })).toEqual({ kind: "no_listener" });
+    expect(
+      await invoker.invoke({
+        callerRoles: [],
+        invokeRolesOverridden: false,
+        tenantId: other,
+        action: "reindex-catalog",
+        data: {},
+      }),
+    ).toEqual({ kind: "no_listener" });
     expect(askedJobs).toEqual([TENANT, other]);
     expect(askedServed).toEqual([TENANT, other]);
     expect(inserts(calls).every((c) => c.params?.[0] === TENANT)).toBe(true);
@@ -232,8 +304,15 @@ describe("PostgresJobInvoker — a job's own invokeRoles (ADR-0554)", () => {
     onFailure: { strategy: "dead-letter" },
     invokeRoles: ["catalog_admin"],
   });
-  const make = (calls: Call[], jobs: readonly JobDeclaration[] | ((t: string) => Promise<readonly JobDeclaration[]>)) =>
-    new PostgresJobInvoker(mockConn(calls), jobs, { now: NOW, servedJobIds: () => ["reindex-catalog"], onError: unexpectedError });
+  const make = (
+    calls: Call[],
+    jobs: readonly JobDeclaration[] | ((t: string) => Promise<readonly JobDeclaration[]>),
+  ) =>
+    new PostgresJobInvoker(mockConn(calls), jobs, {
+      now: NOW,
+      servedJobIds: () => ["reindex-catalog"],
+      onError: unexpectedError,
+    });
 
   it("refuses a caller holding none of the declared roles, enqueuing nothing", async () => {
     const calls: Call[] = [];
@@ -244,7 +323,11 @@ describe("PostgresJobInvoker — a job's own invokeRoles (ADR-0554)", () => {
       callerRoles: ["erp_viewer"],
       invokeRolesOverridden: false,
     });
-    expect(outcome).toEqual({ kind: "role_required", jobIds: ["reindex-catalog"], requiredRoles: ["catalog_admin"] });
+    expect(outcome).toEqual({
+      kind: "role_required",
+      jobIds: ["reindex-catalog"],
+      requiredRoles: ["catalog_admin"],
+    });
     expect(calls).toEqual([]);
   });
 
@@ -262,7 +345,11 @@ describe("PostgresJobInvoker — a job's own invokeRoles (ADR-0554)", () => {
   });
 
   it("refuses before the served check, so an unserved job is not disclosed to a caller who may not start it", async () => {
-    const invoker = new PostgresJobInvoker(mockConn([]), [restricted], { now: NOW, servedJobIds: () => [], onError: unexpectedError });
+    const invoker = new PostgresJobInvoker(mockConn([]), [restricted], {
+      now: NOW,
+      servedJobIds: () => [],
+      onError: unexpectedError,
+    });
     const outcome = await invoker.invoke({
       tenantId: TENANT,
       action: "reindex-catalog",
@@ -287,10 +374,17 @@ describe("PostgresJobInvoker — a job's own invokeRoles (ADR-0554)", () => {
 
   it("reads each company's own declaration: one narrows, the other does not", async () => {
     const OTHER = "00000000-0000-4000-8000-000000000002";
-    const perCompany = async (t: string): Promise<readonly JobDeclaration[]> => (t === TENANT ? [restricted] : [reindexJob]);
+    const perCompany = async (t: string): Promise<readonly JobDeclaration[]> =>
+      t === TENANT ? [restricted] : [reindexJob];
     const invoker = make([], perCompany);
     const ask = (tenantId: string) =>
-      invoker.invoke({ tenantId, action: "reindex-catalog", data: {}, callerRoles: ["erp_viewer"], invokeRolesOverridden: false });
+      invoker.invoke({
+        tenantId,
+        action: "reindex-catalog",
+        data: {},
+        callerRoles: ["erp_viewer"],
+        invokeRolesOverridden: false,
+      });
     expect((await ask(TENANT)).kind).toBe("role_required");
     expect((await ask(OTHER)).kind).toBe("enqueued");
   });

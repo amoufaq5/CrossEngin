@@ -128,7 +128,10 @@ describe("CompletionRequestSchema", () => {
   it("parses a request with tools, cacheControl, and temperature", () => {
     const req = {
       task: "executor" as const,
-      messages: [{ role: "system" as const, content: "..." }, { role: "user" as const, content: "..." }],
+      messages: [
+        { role: "system" as const, content: "..." },
+        { role: "user" as const, content: "..." },
+      ],
       tools: [{ name: "x", description: "y", inputSchema: {} }],
       cacheControl: { systemPrompt: "stable" },
       temperature: 0.2,
@@ -172,9 +175,7 @@ describe("CompletionChunkSchema", () => {
     expect(() =>
       CompletionChunkSchema.parse({ kind: "tool_call_arg_delta", id: "a", delta: '{"x"' }),
     ).not.toThrow();
-    expect(() =>
-      CompletionChunkSchema.parse({ kind: "tool_call_end", id: "a" }),
-    ).not.toThrow();
+    expect(() => CompletionChunkSchema.parse({ kind: "tool_call_end", id: "a" })).not.toThrow();
     expect(() =>
       CompletionChunkSchema.parse({
         kind: "usage_final",
@@ -184,9 +185,7 @@ describe("CompletionChunkSchema", () => {
   });
 
   it("rejects unknown chunk kind", () => {
-    expect(() =>
-      CompletionChunkSchema.parse({ kind: "magic", text: "x" }),
-    ).toThrow();
+    expect(() => CompletionChunkSchema.parse({ kind: "magic", text: "x" })).toThrow();
   });
 });
 
@@ -212,9 +211,7 @@ describe("NormalizedCompletionSchema", () => {
 
 describe("EmbeddingRequestSchema / EmbeddingResponseSchema", () => {
   it("parses a minimal embedding request", () => {
-    expect(() =>
-      EmbeddingRequestSchema.parse({ texts: ["hello"], tenantId: "t" }),
-    ).not.toThrow();
+    expect(() => EmbeddingRequestSchema.parse({ texts: ["hello"], tenantId: "t" })).not.toThrow();
   });
 
   it("rejects empty texts array", () => {

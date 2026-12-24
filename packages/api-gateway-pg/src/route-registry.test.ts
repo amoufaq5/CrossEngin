@@ -142,7 +142,12 @@ describe("PostgresRouteRegistry — after loading", () => {
 
   it("parses path_segments delivered as JSON-text", async () => {
     const conn = mockConnection([
-      routeRow({ path_segments: JSON.stringify([{ kind: "literal", value: "v1" }, { kind: "literal", value: "tenants" }]) }),
+      routeRow({
+        path_segments: JSON.stringify([
+          { kind: "literal", value: "v1" },
+          { kind: "literal", value: "tenants" },
+        ]),
+      }),
     ]);
     const registry = new PostgresRouteRegistry({ conn });
     await registry.ensureLoaded();

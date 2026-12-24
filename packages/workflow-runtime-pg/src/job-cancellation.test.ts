@@ -68,9 +68,9 @@ function scripted(script: readonly Step[], capture?: Capture[]): PgConnection {
       i += 1;
       return step ?? affected(0);
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>): Promise<T> =>
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>): Promise<T> =>
       fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
@@ -93,13 +93,16 @@ const pendingLeased = {
 describe("requestJobCancellation — uncontended paths", () => {
   it("cancels a pending unclaimed run on the spot, re-asserting the no-live-lease premise in the UPDATE", async () => {
     const capture: Capture[] = [];
-    const result = await requestJobCancellation(scripted([rows(pendingUnclaimed), affected(1)], capture), {
-      runId: RUN,
-      tenantId: TENANT,
-      requestedBy: "user:7",
-      reason: "wrong period",
-      now: NOW,
-    });
+    const result = await requestJobCancellation(
+      scripted([rows(pendingUnclaimed), affected(1)], capture),
+      {
+        runId: RUN,
+        tenantId: TENANT,
+        requestedBy: "user:7",
+        reason: "wrong period",
+        now: NOW,
+      },
+    );
     expect(result).toEqual({
       runId: RUN,
       outcome: "cancelled",
@@ -123,7 +126,10 @@ describe("requestJobCancellation — uncontended paths", () => {
   it("records a request against a live lease and leaves the lease alone", async () => {
     const capture: Capture[] = [];
     const result = await requestJobCancellation(
-      scripted([rows(pendingLeased), rows({ status: "pending", cancel_requested_at: NOW })], capture),
+      scripted(
+        [rows(pendingLeased), rows({ status: "pending", cancel_requested_at: NOW })],
+        capture,
+      ),
       { runId: RUN, tenantId: TENANT, requestedBy: "user:7", now: NOW },
     );
     expect(result).toEqual({
@@ -238,7 +244,12 @@ describe("requestJobCancellation — interleavings", () => {
           rows(pendingUnclaimed),
           affected(0), // cancel_now lost
           affected(0), // request_cancel lost too — the row is terminal
-          rows({ status: "completed", claimed_by: null, claim_expires_at: null, cancel_requested_at: null }),
+          rows({
+            status: "completed",
+            claimed_by: null,
+            claim_expires_at: null,
+            cancel_requested_at: null,
+          }),
         ],
         capture,
       ),
@@ -266,10 +277,7 @@ describe("requestJobCancellation — interleavings", () => {
     const capture: Capture[] = [];
     const result = await requestJobCancellation(
       scripted(
-        [
-          rows({ ...pendingLeased, claim_expires_at: "2026-05-17T11:59:00.000Z" }),
-          affected(1),
-        ],
+        [rows({ ...pendingLeased, claim_expires_at: "2026-05-17T11:59:00.000Z" }), affected(1)],
         capture,
       ),
       { runId: RUN, tenantId: TENANT, requestedBy: "user:7", now: NOW },
@@ -304,7 +312,13 @@ describe("observeJobCancellation", () => {
     const capture: Capture[] = [];
     const observed = await observeJobCancellation(
       scripted(
-        [rows({ cancel_requested_at: NOW, cancel_requested_by: "user:7", cancel_reason: "duplicate" })],
+        [
+          rows({
+            cancel_requested_at: NOW,
+            cancel_requested_by: "user:7",
+            cancel_reason: "duplicate",
+          }),
+        ],
         capture,
       ),
       { runId: RUN, tenantId: TENANT },
@@ -322,7 +336,9 @@ describe("observeJobCancellation", () => {
     expect(
       (
         await observeJobCancellation(
-          scripted([rows({ cancel_requested_at: null, cancel_requested_by: null, cancel_reason: null })]),
+          scripted([
+            rows({ cancel_requested_at: null, cancel_requested_by: null, cancel_reason: null }),
+          ]),
           { runId: RUN, tenantId: TENANT },
         )
       ).cancelRequested,
@@ -463,7 +479,12 @@ describe("tenant RLS context", () => {
           rows(pendingUnclaimed),
           affected(0),
           affected(0),
-          rows({ status: "completed", claimed_by: null, claim_expires_at: null, cancel_requested_at: null }),
+          rows({
+            status: "completed",
+            claimed_by: null,
+            claim_expires_at: null,
+            cancel_requested_at: null,
+          }),
         ],
         capture,
       ),
@@ -531,7 +552,9 @@ describe("tenant RLS context", () => {
     const capture: Capture[] = [];
     await reapCancelledJobRuns(scripted([rows()], capture), { now: NOW, tenantId: TENANT });
     expect(capture[0]!.sql).toContain("AND tenant_id = $3::uuid");
-    expect(capture[0]!.sql.indexOf("tenant_id = $3")).toBeLessThan(capture[0]!.sql.indexOf("LIMIT $2"));
+    expect(capture[0]!.sql.indexOf("tenant_id = $3")).toBeLessThan(
+      capture[0]!.sql.indexOf("LIMIT $2"),
+    );
     expect(capture[0]!.params).toEqual([NOW, 50, TENANT]);
     // The caller's transaction owns the context (`claimDueJobsPerTenant`); a second one here would
     // be a nested statement the caller never asked for.

@@ -33,8 +33,26 @@ export const PINT_SAMPLE: PintAeInput = {
     address: { street: "Corniche", city: "Abu Dhabi", emirate: "AUH", country: "AE" },
   },
   lines: [
-    { id: "1", name: "Pallet racking", quantity: "4", unitPrice: "250.00", netAmount: "1000.00", itemType: "G", classificationCode: "94032000", vat: { category: "S", rate: "5" } },
-    { id: "2", name: "Installation", quantity: "1", unitPrice: "300.00", netAmount: "300.00", itemType: "S", classificationCode: "998719", vat: { category: "S", rate: "5" } },
+    {
+      id: "1",
+      name: "Pallet racking",
+      quantity: "4",
+      unitPrice: "250.00",
+      netAmount: "1000.00",
+      itemType: "G",
+      classificationCode: "94032000",
+      vat: { category: "S", rate: "5" },
+    },
+    {
+      id: "2",
+      name: "Installation",
+      quantity: "1",
+      unitPrice: "300.00",
+      netAmount: "300.00",
+      itemType: "S",
+      classificationCode: "998719",
+      vat: { category: "S", rate: "5" },
+    },
   ],
 };
 
@@ -51,7 +69,9 @@ describe("PINT AE", () => {
     const { document, totals } = buildPintAeDocument(PINT_SAMPLE);
     expect(document.name).toBe("Invoice");
     expect(textOf(at(document, "cbc:CustomizationID"))).toBe("urn:peppol:pint:billing-1@ae-1");
-    expect(textOf(at(document, "cac:AccountingSupplierParty/cac:Party/cbc:EndpointID"))).toBe("1001234567");
+    expect(textOf(at(document, "cac:AccountingSupplierParty/cac:Party/cbc:EndpointID"))).toBe(
+      "1001234567",
+    );
     expect(totals.tax.units).toBe(6500n);
     expect(textOf(at(document, "cac:LegalMonetaryTotal/cbc:PayableAmount"))).toBe("1365.00");
     expect(validatePintAeDocument(document)).toEqual([]);
@@ -68,7 +88,9 @@ describe("PINT AE", () => {
     });
     expect(document.name).toBe("CreditNote");
     expect(textOf(at(document, "cbc:CreditNoteTypeCode"))).toBe("381");
-    expect(textOf(at(document, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"))).toBe("INV-2026-00042");
+    expect(textOf(at(document, "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"))).toBe(
+      "INV-2026-00042",
+    );
     expect(validatePintAeDocument(parseXml(serializeDocument(document)))).toEqual([]);
   });
 
@@ -78,8 +100,13 @@ describe("PINT AE", () => {
   });
 
   it("refuses a credit note without a reference and names a missing emirate", () => {
-    expect(() => buildPintAeDocument({ ...PINT_SAMPLE, type: "credit_note" })).toThrow(PintAeInputRefused);
-    const { document } = buildPintAeDocument({ ...PINT_SAMPLE, buyer: { ...PINT_SAMPLE.buyer, address: { street: "x", city: "y", country: "AE" } } });
+    expect(() => buildPintAeDocument({ ...PINT_SAMPLE, type: "credit_note" })).toThrow(
+      PintAeInputRefused,
+    );
+    const { document } = buildPintAeDocument({
+      ...PINT_SAMPLE,
+      buyer: { ...PINT_SAMPLE.buyer, address: { street: "x", city: "y", country: "AE" } },
+    });
     expect(validatePintAeDocument(document).map((f) => f.rule)).toContain("aligned-ibrp-emirate");
   });
 });

@@ -275,7 +275,13 @@ export const ERP_EXT_WORKFLOWS: Readonly<Record<string, Workflow>> = {
 /** Transition names per entity, so the permission sets can grant them. */
 export const ERP_EXT_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   Lead: ["start_working", "qualify", "convert", "disqualify"],
-  Opportunity: ["advance_to_qualification", "advance_to_proposal", "advance_to_negotiation", "win", "lose"],
+  Opportunity: [
+    "advance_to_qualification",
+    "advance_to_proposal",
+    "advance_to_negotiation",
+    "win",
+    "lose",
+  ],
   Activity: ["complete", "cancel", "reopen"],
   Quote: ["send", "accept", "reject", "expire"],
   SalesOrder: ["confirm", "fulfill", "invoice", "close", "cancel"],

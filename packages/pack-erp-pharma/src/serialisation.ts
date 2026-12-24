@@ -23,7 +23,14 @@ import { PHARMA_READERS } from "./permissions.js";
  */
 
 /** A serialised pack's life. Only `in_stock` packs are picked, and only `shipped` ones come back. */
-export const PACK_SERIAL_STATUSES = ["expected", "in_stock", "picked", "shipped", "returned", "decommissioned"] as const;
+export const PACK_SERIAL_STATUSES = [
+  "expected",
+  "in_stock",
+  "picked",
+  "shipped",
+  "returned",
+  "decommissioned",
+] as const;
 
 /** Why a pack left the supply chain for good — the reasons each scheme's decommission carries. */
 export const PACK_SERIAL_DECOMMISSION_REASONS = [
@@ -54,7 +61,12 @@ export const PACK_SERIAL_ENTITY: Entity = {
   name: "PackSerial",
   traits: [...AUDITABLE],
   fields: [
-    { name: "pharma_product_id", type: { kind: "reference", target: "PharmaProduct" }, required: true, indexed: true },
+    {
+      name: "pharma_product_id",
+      type: { kind: "reference", target: "PharmaProduct" },
+      required: true,
+      indexed: true,
+    },
     // GS1 AI (21): up to 20 characters of GS1 character set 82. One pack per product and serial.
     {
       name: "serial_number",
@@ -62,13 +74,22 @@ export const PACK_SERIAL_ENTITY: Entity = {
       required: true,
       unique: { scope: ["pharma_product_id"] },
     },
-    { name: "pharma_lot_id", type: { kind: "reference", target: "PharmaLot" }, required: true, indexed: true },
+    {
+      name: "pharma_lot_id",
+      type: { kind: "reference", target: "PharmaLot" },
+      required: true,
+      indexed: true,
+    },
     // Where the pack came in: the receipt lot it was scanned into. Fixed once written.
     { name: "receipt_lot_id", type: { kind: "reference", target: "ReceiptLot" }, indexed: true },
     // The shipment lot it is picked onto; cleared to unpick it while the shipment is open.
     { name: "shipment_lot_id", type: { kind: "reference", target: "ShipmentLot" }, indexed: true },
     // The customer return it came back on.
-    { name: "pharma_return_id", type: { kind: "reference", target: "PharmaReturn" }, indexed: true },
+    {
+      name: "pharma_return_id",
+      type: { kind: "reference", target: "PharmaReturn" },
+      indexed: true,
+    },
     {
       name: "status",
       type: { kind: "enum", values: [...PACK_SERIAL_STATUSES] },
@@ -79,12 +100,19 @@ export const PACK_SERIAL_ENTITY: Entity = {
     { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, indexed: true },
     // The customer it was last shipped to — what a return is checked against.
     { name: "account_id", type: { kind: "reference", target: "Account" }, indexed: true },
-    { name: "decommission_reason", type: { kind: "enum", values: [...PACK_SERIAL_DECOMMISSION_REASONS] } },
+    {
+      name: "decommission_reason",
+      type: { kind: "enum", values: [...PACK_SERIAL_DECOMMISSION_REASONS] },
+    },
     // `Entity:id` of the document that last moved it.
     { name: "last_event_ref", type: { kind: "text", maxLength: 200 } },
     // The case or pallet (SSCC) the pack is packed in (ADR-0549). Set to pack it, cleared to unpack
     // it; one field, so a pack is in at most one unit by construction.
-    { name: "logistic_unit_id", type: { kind: "reference", target: "LogisticUnit" }, indexed: true },
+    {
+      name: "logistic_unit_id",
+      type: { kind: "reference", target: "LogisticUnit" },
+      indexed: true,
+    },
   ],
   indexes: [{ fields: ["pharma_lot_id", "status"] }],
 };
@@ -122,7 +150,12 @@ export const LOGISTIC_UNIT_ENTITY: Entity = {
     { name: "level", type: { kind: "enum", values: [...LOGISTIC_UNIT_LEVELS] }, required: true },
     // The SSCC's company prefix length, which its EPC URN splits the number on.
     prefixField(),
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, indexed: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      indexed: true,
+    },
     // The pallet a case is on. Only a case is ever on a pallet; a pallet is on nothing.
     { name: "parent_unit_id", type: { kind: "reference", target: "LogisticUnit" }, indexed: true },
     // The shipment a top-level unit is loaded onto; set while the shipment is open, fixed once it ships.
@@ -143,9 +176,18 @@ export const LOGISTIC_UNIT_ENTITY: Entity = {
       default: { kind: "literal", value: "packed_here" },
     },
     // The goods receipt a received unit arrived on; set for a received unit only, fixed once labelled.
-    { name: "goods_receipt_id", type: { kind: "reference", target: "GoodsReceipt" }, indexed: true },
+    {
+      name: "goods_receipt_id",
+      type: { kind: "reference", target: "GoodsReceipt" },
+      indexed: true,
+    },
     // Whether the unit's contents are final. Closing reports its packing, reopening its unpacking.
-    { name: "closed", type: { kind: "boolean" }, required: true, default: { kind: "literal", value: false } },
+    {
+      name: "closed",
+      type: { kind: "boolean" },
+      required: true,
+      default: { kind: "literal", value: false },
+    },
   ],
 };
 
@@ -153,7 +195,12 @@ export const TRACK_TRACE_LOCATION_ENTITY: Entity = {
   name: "TrackTraceLocation",
   traits: [...AUDITABLE],
   fields: [
-    { name: "warehouse_id", type: { kind: "reference", target: "Warehouse" }, required: true, unique: true },
+    {
+      name: "warehouse_id",
+      type: { kind: "reference", target: "Warehouse" },
+      required: true,
+      unique: true,
+    },
     glnField(),
     prefixField(),
     // The market the location is in, which decides the authority its events go to (SA → RSD,
@@ -192,9 +239,29 @@ const roles = (...r: readonly string[]): { roles: string[] } => ({ roles: [...ne
 
 export const ERP_PHARMA_SERIALISATION_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
   // A pack is scanned in, picked and returned by the warehouse; its state is the server's.
-  PackSerial: { ...read, create: roles(...WAREHOUSE, QP, ADMIN), update: roles(...WAREHOUSE, QP, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
-  TrackTraceLocation: { ...read, create: roles(RA, "inventory_manager", ADMIN), update: roles(RA, "inventory_manager", ADMIN), delete: roles(ADMIN) },
-  TrackTraceParty: { ...read, create: roles(RA, "sales_manager", ADMIN), update: roles(RA, "sales_manager", ADMIN), delete: roles(ADMIN) },
+  PackSerial: {
+    ...read,
+    create: roles(...WAREHOUSE, QP, ADMIN),
+    update: roles(...WAREHOUSE, QP, ADMIN),
+    delete: roles(...WAREHOUSE, ADMIN),
+  },
+  TrackTraceLocation: {
+    ...read,
+    create: roles(RA, "inventory_manager", ADMIN),
+    update: roles(RA, "inventory_manager", ADMIN),
+    delete: roles(ADMIN),
+  },
+  TrackTraceParty: {
+    ...read,
+    create: roles(RA, "sales_manager", ADMIN),
+    update: roles(RA, "sales_manager", ADMIN),
+    delete: roles(ADMIN),
+  },
   // A case or pallet is built, loaded and broken down by the warehouse (ADR-0549).
-  LogisticUnit: { ...read, create: roles(...WAREHOUSE, ADMIN), update: roles(...WAREHOUSE, ADMIN), delete: roles(...WAREHOUSE, ADMIN) },
+  LogisticUnit: {
+    ...read,
+    create: roles(...WAREHOUSE, ADMIN),
+    update: roles(...WAREHOUSE, ADMIN),
+    delete: roles(...WAREHOUSE, ADMIN),
+  },
 };

@@ -160,9 +160,7 @@ export async function classifyScopedWriteRefusal(
     };
   }
   const stored =
-    row["tenant_id"] === null || row["tenant_id"] === undefined
-      ? null
-      : String(row["tenant_id"]);
+    row["tenant_id"] === null || row["tenant_id"] === undefined ? null : String(row["tenant_id"]);
   if (stored !== d.tenantId) {
     return {
       reason: "wrong_scope",

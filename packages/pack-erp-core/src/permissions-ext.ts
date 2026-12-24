@@ -19,7 +19,13 @@ const ASSET_READERS = ["erp_admin", "erp_viewer", "asset_manager", "controller"]
 const ASSET_WRITERS = ["erp_admin", "asset_manager"];
 const ASSET_COST_READERS = ["erp_admin", "asset_manager", "controller"];
 
-const PRICING_READERS = ["erp_admin", "erp_viewer", "controller", "sales_manager", "procurement_manager"];
+const PRICING_READERS = [
+  "erp_admin",
+  "erp_viewer",
+  "controller",
+  "sales_manager",
+  "procurement_manager",
+];
 const PRICING_WRITERS = ["erp_admin", "controller"];
 
 const GL_READERS = ["erp_admin", "erp_viewer", "controller", "erp_accountant"];
@@ -85,7 +91,11 @@ interface CrudOpts {
   readonly fields?: Readonly<Record<string, FieldPermission>>;
 }
 
-function crud(readers: readonly string[], writers: readonly string[], opts: CrudOpts = {}): EntityPermissions {
+function crud(
+  readers: readonly string[],
+  writers: readonly string[],
+  opts: CrudOpts = {},
+): EntityPermissions {
   const perms: EntityPermissions = {
     list: { roles: [...readers] },
     read: { roles: [...readers] },
@@ -112,7 +122,10 @@ export const ERP_EXT_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = 
     fields: OPPORTUNITY_FIELDS,
   }),
   // An activity is the person's own working note: whoever logs one may also remove it (ADR-0565).
-  Activity: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "Activity", admins: SALES_WRITERS }),
+  Activity: crud(SALES_READERS, SALES_WRITERS, {
+    transitionsFor: "Activity",
+    admins: SALES_WRITERS,
+  }),
   Quote: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "Quote" }),
   QuoteLine: crud(SALES_READERS, SALES_WRITERS),
   SalesOrder: crud(SALES_READERS, SALES_WRITERS, { transitionsFor: "SalesOrder" }),

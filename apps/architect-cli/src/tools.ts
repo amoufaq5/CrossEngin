@@ -346,7 +346,9 @@ async function proposeManifestEditTool(
   let existingText: string | null;
   try {
     target = await confinePath(await root(), pathRaw, WRITABLE_FILE_EXTENSIONS, "write");
-    existingText = target.exists ? await readConfinedText(target, MAX_EXISTING_MANIFEST_BYTES) : null;
+    existingText = target.exists
+      ? await readConfinedText(target, MAX_EXISTING_MANIFEST_BYTES)
+      : null;
   } catch (err) {
     throw fileToolError("propose_manifest_edit", err, pathRaw);
   }
@@ -377,15 +379,21 @@ async function proposeManifestEditTool(
     };
   }
   const kernelDiff = existing !== null ? computeManifestDiff(existing, proposed) : null;
-  const diff =
-    kernelDiff ?? { addedEntities: proposed.entities ?? [], removedEntities: [], modifiedEntities: [] };
+  const diff = kernelDiff ?? {
+    addedEntities: proposed.entities ?? [],
+    removedEntities: [],
+    modifiedEntities: [],
+  };
   const diffSummary = {
     entitiesAdded: diff.addedEntities.length,
     entitiesRemoved: diff.removedEntities.length,
     entitiesModified: diff.modifiedEntities.length,
   };
   const newText = JSON.stringify(proposed, null, 2) + "\n";
-  const labels = { oldLabel: isNew ? "/dev/null" : `a/${relativePath}`, newLabel: `b/${relativePath}` };
+  const labels = {
+    oldLabel: isNew ? "/dev/null" : `a/${relativePath}`,
+    newLabel: `b/${relativePath}`,
+  };
   const fullDiff = fullUnifiedDiff(existingText ?? "", newText, labels);
   // A write is approved over its bytes, so a diff too long to show in full is not offered for
   // approval at all (ADR-0484): `y` over a cut diff approves lines nobody saw. Only an approver that
@@ -408,7 +416,9 @@ async function proposeManifestEditTool(
     newHash,
     diffSummary,
     details: approvalDetailLines(existing, proposed, kernelDiff),
-    unifiedDiff: diffExceedsCap(fullDiff) ? unifiedDiff(existingText ?? "", newText, labels) : fullDiff,
+    unifiedDiff: diffExceedsCap(fullDiff)
+      ? unifiedDiff(existingText ?? "", newText, labels)
+      : fullDiff,
   });
   if (!approved) {
     return {
@@ -422,7 +432,9 @@ async function proposeManifestEditTool(
     // The diff approved was against the text read above; a file changed while the prompt was open
     // would be overwritten with an edit nobody reviewed against it.
     const recheck = await confinePath(await root(), pathRaw, WRITABLE_FILE_EXTENSIONS, "write");
-    const nowText = recheck.exists ? await readConfinedText(recheck, MAX_EXISTING_MANIFEST_BYTES) : null;
+    const nowText = recheck.exists
+      ? await readConfinedText(recheck, MAX_EXISTING_MANIFEST_BYTES)
+      : null;
     if (recheck.real !== target.real || nowText !== existingText) {
       return {
         applied: false,
@@ -497,16 +509,19 @@ export async function executeToolCall(
       isError: true,
     };
   }
-  const input = call.input === undefined || call.input === null
-    ? {}
-    : typeof call.input === "object" && !Array.isArray(call.input)
-      ? (call.input as ToolInput)
-      : null;
+  const input =
+    call.input === undefined || call.input === null
+      ? {}
+      : typeof call.input === "object" && !Array.isArray(call.input)
+        ? (call.input as ToolInput)
+        : null;
   if (input === null) {
     return {
       id: call.id,
       name: call.name,
-      output: JSON.stringify({ error: `tool input must be a JSON object, got ${typeof call.input}` }),
+      output: JSON.stringify({
+        error: `tool input must be a JSON object, got ${typeof call.input}`,
+      }),
       isError: true,
     };
   }

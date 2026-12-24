@@ -9,7 +9,9 @@ const m = (slug: string): Manifest => ({ meta: { slug } }) as unknown as Manifes
 describe("manifest-scoped write effects (ADR-0543)", () => {
   const plain: WriteEffect = async () => undefined;
   const wanted: WriteEffect = async () => undefined;
-  const scoped = manifestScopedEffect((manifest) => ((manifest.meta as { slug: string }).slug === "pharma" ? wanted : null));
+  const scoped = manifestScopedEffect((manifest) =>
+    (manifest.meta as { slug: string }).slug === "pharma" ? wanted : null,
+  );
 
   it("keeps plain effects and serves a scoped one only to the manifest that wants it", () => {
     expect(resolveManifestScopedEffects([plain, scoped], m("pharma"))).toEqual([plain, wanted]);

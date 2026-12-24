@@ -12,7 +12,9 @@ import { InMemoryEntityStore } from "./store.js";
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const manifest = buildErpCorePack();
 
-const principalRoles = (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" });
+const principalRoles = (p: ResolvedPrincipal | null) => ({
+  primaryRole: p?.grantedScopes[0] ?? "anonymous",
+});
 
 function principal(role: string | null): ResolvedPrincipal | null {
   if (role === null) return null;
@@ -89,13 +91,23 @@ describe("auto-numbering through the create handler", () => {
     const a = bodyOf(
       await invoke(server, "invoice.create", {
         role: "erp_admin",
-        body: { account_id: "acc1", currency: "USD", issue_date: "2026-03-07", due_date: "2026-04-06" },
+        body: {
+          account_id: "acc1",
+          currency: "USD",
+          issue_date: "2026-03-07",
+          due_date: "2026-04-06",
+        },
       }),
     );
     const b = bodyOf(
       await invoke(server, "invoice.create", {
         role: "erp_admin",
-        body: { account_id: "acc1", currency: "USD", issue_date: "2026-03-07", due_date: "2026-04-06" },
+        body: {
+          account_id: "acc1",
+          currency: "USD",
+          issue_date: "2026-03-07",
+          due_date: "2026-04-06",
+        },
       }),
     );
     expect(a["invoice_number"]).toBe("INV-2026-00001");
@@ -107,7 +119,13 @@ describe("auto-numbering through the create handler", () => {
     const a = bodyOf(
       await invoke(server, "invoice.create", {
         role: "erp_admin",
-        body: { invoice_number: "LEGACY-9", account_id: "acc1", currency: "USD", issue_date: "2026-03-07", due_date: "2026-04-06" },
+        body: {
+          invoice_number: "LEGACY-9",
+          account_id: "acc1",
+          currency: "USD",
+          issue_date: "2026-03-07",
+          due_date: "2026-04-06",
+        },
       }),
     );
     expect(a["invoice_number"]).toBe("LEGACY-9");
@@ -115,11 +133,18 @@ describe("auto-numbering through the create handler", () => {
 
   it("applies an admin numbering override from settings", async () => {
     const { server, settings } = build();
-    await settings.put(TENANT, { numbering: { "erp.invoice": { format: "AR/{SEQ:4}", resetPeriod: "never" } } });
+    await settings.put(TENANT, {
+      numbering: { "erp.invoice": { format: "AR/{SEQ:4}", resetPeriod: "never" } },
+    });
     const a = bodyOf(
       await invoke(server, "invoice.create", {
         role: "erp_admin",
-        body: { account_id: "acc1", currency: "USD", issue_date: "2026-03-07", due_date: "2026-04-06" },
+        body: {
+          account_id: "acc1",
+          currency: "USD",
+          issue_date: "2026-03-07",
+          due_date: "2026-04-06",
+        },
       }),
     );
     expect(a["invoice_number"]).toBe("AR/0001");
@@ -143,13 +168,17 @@ describe("admin settings endpoints", () => {
       headers: { "if-match": "*" },
     });
     expect(put.status).toBe(200);
-    expect(bodyOf(await invoke(server, "admin.settings.read", { role: "erp_admin" })).company).toEqual({ name: "Acme Corp" });
+    expect(
+      bodyOf(await invoke(server, "admin.settings.read", { role: "erp_admin" })).company,
+    ).toEqual({ name: "Acme Corp" });
   });
 
   it("forbids a non-admin role", async () => {
     const { server } = build();
     expect((await invoke(server, "admin.settings.read", { role: "erp_viewer" })).status).toBe(403);
-    expect((await invoke(server, "admin.settings.update", { role: "erp_viewer", body: {} })).status).toBe(403);
+    expect(
+      (await invoke(server, "admin.settings.update", { role: "erp_viewer", body: {} })).status,
+    ).toBe(403);
   });
 
   it("401s an anonymous caller", async () => {

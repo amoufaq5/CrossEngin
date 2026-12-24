@@ -102,9 +102,7 @@ describe("computeEntityDiff — field modification", () => {
     const e1: Entity = { name: "X", fields: [{ name: "a", type: { kind: "text" } }] };
     const e2: Entity = {
       name: "X",
-      fields: [
-        { name: "a", type: { kind: "text" }, default: { kind: "literal", value: "x" } },
-      ],
+      fields: [{ name: "a", type: { kind: "text" }, default: { kind: "literal", value: "x" } }],
     };
     const diff = computeEntityDiff(e1, e2);
     expect(diff.modifiedFields[0]?.defaultChange?.from).toBeUndefined();
@@ -114,9 +112,7 @@ describe("computeEntityDiff — field modification", () => {
   it("detects default removed", () => {
     const e1: Entity = {
       name: "X",
-      fields: [
-        { name: "a", type: { kind: "text" }, default: { kind: "literal", value: "x" } },
-      ],
+      fields: [{ name: "a", type: { kind: "text" }, default: { kind: "literal", value: "x" } }],
     };
     const e2: Entity = { name: "X", fields: [{ name: "a", type: { kind: "text" } }] };
     const diff = computeEntityDiff(e1, e2);
@@ -220,12 +216,7 @@ describe("computeEntityDiff — traits", () => {
     };
     const e2: Entity = { name: "X", fields: [{ name: "a", type: { kind: "text" } }] };
     const diff = computeEntityDiff(e1, e2);
-    expect(diff.removedFields).toEqual([
-      "created_at",
-      "updated_at",
-      "created_by",
-      "updated_by",
-    ]);
+    expect(diff.removedFields).toEqual(["created_at", "updated_at", "created_by", "updated_by"]);
     expect(diff.destructive).toBe(true);
   });
 
@@ -242,12 +233,7 @@ describe("computeEntityDiff — traits", () => {
     };
     const diff = computeEntityDiff(e1, e2);
     expect(diff.addedFields.map((f) => f.name)).toEqual(["deleted_at", "deleted_by"]);
-    expect(diff.removedFields).toEqual([
-      "created_at",
-      "updated_at",
-      "created_by",
-      "updated_by",
-    ]);
+    expect(diff.removedFields).toEqual(["created_at", "updated_at", "created_by", "updated_by"]);
   });
 });
 
@@ -276,12 +262,18 @@ describe("computeEntityDiff — indexes", () => {
   it("detects a removed explicit index", () => {
     const e1: Entity = {
       name: "X",
-      fields: [{ name: "a", type: { kind: "text" } }, { name: "b", type: { kind: "text" } }],
+      fields: [
+        { name: "a", type: { kind: "text" } },
+        { name: "b", type: { kind: "text" } },
+      ],
       indexes: [{ fields: ["a", "b"] }],
     };
     const e2: Entity = {
       name: "X",
-      fields: [{ name: "a", type: { kind: "text" } }, { name: "b", type: { kind: "text" } }],
+      fields: [
+        { name: "a", type: { kind: "text" } },
+        { name: "b", type: { kind: "text" } },
+      ],
     };
     const diff = computeEntityDiff(e1, e2);
     expect(diff.removedIndexes).toHaveLength(1);

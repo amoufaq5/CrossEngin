@@ -126,9 +126,7 @@ describe("sigv4 primitives", () => {
       credentials: CREDENTIALS,
       now: FIXED_NOW,
     });
-    const signedHeaders = /SignedHeaders=([^,]+)/.exec(
-      headers["authorization"] ?? "",
-    )?.[1];
+    const signedHeaders = /SignedHeaders=([^,]+)/.exec(headers["authorization"] ?? "")?.[1];
     expect(signedHeaders).toBe("content-type;host;x-amz-content-sha256;x-amz-date");
     for (const name of (signedHeaders ?? "").split(";")) {
       expect(Object.keys(headers)).toContain(name);
@@ -222,9 +220,10 @@ describe("formatDisplayName", () => {
 
 describe("payload", () => {
   it("addresses the recipient and tags the dispatch", () => {
-    const payload = JSON.parse(
-      sender(new FakeFetch().fn).buildPayload(sendRequest()),
-    ) as Record<string, unknown>;
+    const payload = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as Record<
+      string,
+      unknown
+    >;
     expect(payload["Destination"]).toEqual({ ToAddresses: ["ops@example.test"] });
     expect(payload["EmailTags"]).toEqual([
       { Name: "dispatch_id", Value: "disp_0123456789abcdef0123456789abcdef" },
@@ -234,9 +233,10 @@ describe("payload", () => {
   });
 
   it("omits the configuration set unless one is configured", () => {
-    const without = JSON.parse(
-      sender(new FakeFetch().fn).buildPayload(sendRequest()),
-    ) as Record<string, unknown>;
+    const without = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as Record<
+      string,
+      unknown
+    >;
     expect(without["ConfigurationSetName"]).toBeUndefined();
     const with_ = JSON.parse(
       sender(new FakeFetch().fn, {
@@ -247,9 +247,9 @@ describe("payload", () => {
   });
 
   it("sends a text body by default and an html body when the composer supplies one", () => {
-    const text = JSON.parse(
-      sender(new FakeFetch().fn).buildPayload(sendRequest()),
-    ) as { Content: { Simple: { Body: Record<string, unknown> } } };
+    const text = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as {
+      Content: { Simple: { Body: Record<string, unknown> } };
+    };
     expect(text.Content.Simple.Body["Html"]).toBeUndefined();
     const html = JSON.parse(
       sender(new FakeFetch().fn, {
@@ -288,7 +288,10 @@ describe("payload", () => {
   });
 
   it("omits Headers and ReplyToAddresses when the composer gives none", () => {
-    const payload = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as Record<string, unknown> & {
+    const payload = JSON.parse(sender(new FakeFetch().fn).buildPayload(sendRequest())) as Record<
+      string,
+      unknown
+    > & {
       Content: { Simple: Record<string, unknown> };
     };
     expect(payload["ReplyToAddresses"]).toBeUndefined();
@@ -297,9 +300,7 @@ describe("payload", () => {
 
   it("sanitizes a tag value SES would reject", () => {
     const payload = JSON.parse(
-      sender(new FakeFetch().fn).buildPayload(
-        sendRequest({ dispatchId: "disp with spaces!" }),
-      ),
+      sender(new FakeFetch().fn).buildPayload(sendRequest({ dispatchId: "disp with spaces!" })),
     ) as { EmailTags: readonly { Name: string; Value: string }[] };
     expect(payload.EmailTags[0]?.Value).toBe("disp_with_spaces_");
   });
@@ -318,9 +319,7 @@ describe("send", () => {
     const result = await sender(fake.fn).send(sendRequest());
 
     expect(fake.only.method).toBe("POST");
-    expect(fake.only.url).toBe(
-      "https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails",
-    );
+    expect(fake.only.url).toBe("https://email.eu-west-1.amazonaws.com/v2/email/outbound-emails");
     expect(fake.only.headers["content-type"]).toBe("application/json");
     expect(fake.only.headers["host"]).toBe("email.eu-west-1.amazonaws.com");
     expect(fake.only.headers["x-amz-date"]).toBe("20260930T123456Z");
@@ -373,9 +372,7 @@ describe("send", () => {
   });
 
   it("maps throttling to rate_limited so the retry ladder backs off", async () => {
-    const fake = new FakeFetch([
-      { status: 429, body: '{"__type":"TooManyRequestsException"}' },
-    ]);
+    const fake = new FakeFetch([{ status: 429, body: '{"__type":"TooManyRequestsException"}' }]);
     const result = await sender(fake.fn).send(sendRequest());
     expect(result.outcome).toBe("rate_limited");
     expect(result.errorCode).toBe("ses_too_many_requests");
@@ -389,9 +386,7 @@ describe("send", () => {
   });
 
   it("lets a transport failure propagate for the drain's sendWithTimeout to classify", async () => {
-    await expect(sender(throwingFetch()).send(sendRequest())).rejects.toThrow(
-      "ECONNRESET",
-    );
+    await expect(sender(throwingFetch()).send(sendRequest())).rejects.toThrow("ECONNRESET");
   });
 });
 
@@ -405,9 +400,7 @@ describe("failure classification", () => {
       outcome: "failed",
       errorCode: "ses_not_authorized",
     });
-    expect(classifySesFailure(400, "MailFromDomainNotVerifiedException").outcome).toBe(
-      "failed",
-    );
+    expect(classifySesFailure(400, "MailFromDomainNotVerifiedException").outcome).toBe("failed");
   });
 
   it("treats any other 4xx as terminal, because the identical retry cannot succeed", () => {
@@ -434,9 +427,9 @@ describe("failure classification", () => {
 
 describe("error body parsing", () => {
   it("reads every spelling SES uses, and nulls for anything else", () => {
-    expect(
-      parseSesErrorBody('{"__type":"com.amazon.coral#MessageRejected"}').type,
-    ).toBe("MessageRejected");
+    expect(parseSesErrorBody('{"__type":"com.amazon.coral#MessageRejected"}').type).toBe(
+      "MessageRejected",
+    );
     expect(parseSesErrorBody('{"code":"Throttling","Message":"slow down"}')).toEqual({
       type: "Throttling",
       message: "slow down",

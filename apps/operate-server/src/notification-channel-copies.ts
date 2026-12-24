@@ -29,7 +29,11 @@ import type { DispatchInput } from "./notification-store.js";
  */
 
 /** The channels a built-in notice may be copied to. */
-export const NOTICE_COPY_CHANNELS = ["email", "sms", "push_mobile"] as const satisfies readonly NotificationChannel[];
+export const NOTICE_COPY_CHANNELS = [
+  "email",
+  "sms",
+  "push_mobile",
+] as const satisfies readonly NotificationChannel[];
 export type NoticeCopyChannel = (typeof NOTICE_COPY_CHANNELS)[number];
 
 export interface ChannelCopyPolicyOptions {
@@ -64,13 +68,19 @@ const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 /** The copy's idempotency key: readable where it fits, a digest of the in-app key where it does not. */
 export function copyIdempotencyKey(primaryKey: string, channel: NoticeCopyChannel): string {
   const readable = `${primaryKey}#${channel}`;
-  return readable.length <= MAX_IDEMPOTENCY_KEY_LENGTH ? readable : `copy#${channel}#${sha256(primaryKey)}`;
+  return readable.length <= MAX_IDEMPOTENCY_KEY_LENGTH
+    ? readable
+    : `copy#${channel}#${sha256(primaryKey)}`;
 }
 
 const DISPATCH_ID_HEX = 32;
 
 /** The copy itself: the in-app notice with its channel, key, id and locale replaced. */
-export function copyOf(primary: DispatchInput, channel: NoticeCopyChannel, language: BuiltinNoticeLanguage): DispatchInput {
+export function copyOf(
+  primary: DispatchInput,
+  channel: NoticeCopyChannel,
+  language: BuiltinNoticeLanguage,
+): DispatchInput {
   const idempotencyKey = copyIdempotencyKey(primary.idempotencyKey, channel);
   return {
     ...primary,

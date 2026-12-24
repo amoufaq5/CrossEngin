@@ -2,7 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { SystemWriteOrigin, TenantEntityAccess } from "@crossengin/operate-runtime";
 
-import { buildBankFeedDispatches, type BankFeedNoticeEvent, type NoticeRecorder } from "./automation-notices.js";
+import {
+  buildBankFeedDispatches,
+  type BankFeedNoticeEvent,
+  type NoticeRecorder,
+} from "./automation-notices.js";
 import {
   BANK_FEED_LEASE_MS,
   BankFeedError,
@@ -79,9 +83,15 @@ export class BankFeedRefusal extends Error {
 
 /** What a provider error means to a person who asked for something now. */
 function refusalOfProviderError(err: BankFeedError, during: string): BankFeedRefusal {
-  if (err.code === "bank_feed_source_invalid") return new BankFeedRefusal(422, "bank_feed_source_invalid", err.message);
-  if (err.kind === "retryable") return new BankFeedRefusal(503, "bank_feed_provider_unavailable", `${during}: ${err.message}`);
-  return new BankFeedRefusal(422, "bank_feed_consent_failed", `${during}: ${err.message} (${err.code})`);
+  if (err.code === "bank_feed_source_invalid")
+    return new BankFeedRefusal(422, "bank_feed_source_invalid", err.message);
+  if (err.kind === "retryable")
+    return new BankFeedRefusal(503, "bank_feed_provider_unavailable", `${during}: ${err.message}`);
+  return new BankFeedRefusal(
+    422,
+    "bank_feed_consent_failed",
+    `${during}: ${err.message} (${err.code})`,
+  );
 }
 
 export type BankFeedSyncReason = "schedule" | "sync_now" | "webhook" | "linked";
@@ -90,7 +100,10 @@ export type BankFeedSyncReason = "schedule" | "sync_now" | "webhook" | "linked";
 export type BankFeedAccessResolver = (
   tenantId: string,
   origin: SystemWriteOrigin,
-) => Promise<{ readonly kind: "access"; readonly access: TenantEntityAccess } | { readonly kind: "unavailable"; readonly reason: string }>;
+) => Promise<
+  | { readonly kind: "access"; readonly access: TenantEntityAccess }
+  | { readonly kind: "unavailable"; readonly reason: string }
+>;
 
 export interface BankFeedServiceOptions {
   readonly store: BankFeedStorePort;
@@ -161,14 +174,29 @@ export class BankFeedService {
 
   private provider(name: BankFeedProviderName): BankFeedProvider {
     const p = this.o.providers.get(name);
-    if (p === undefined) throw new BankFeedRefusal(400, "bank_feed_provider_unknown", `this deployment has no ${name} bank feed configured`);
+    if (p === undefined)
+      throw new BankFeedRefusal(
+        400,
+        "bank_feed_provider_unknown",
+        `this deployment has no ${name} bank feed configured`,
+      );
     return p;
   }
 
   private open(c: BankFeedConnection): SealedConnection {
-    const v = openBankFeedValue(this.o.secret, c.tenantId, c.connectionId, "credentials", c.credentialsSealed);
+    const v = openBankFeedValue(
+      this.o.secret,
+      c.tenantId,
+      c.connectionId,
+      "credentials",
+      c.credentialsSealed,
+    );
     if (v === null || typeof v !== "object") {
-      throw new BankFeedError("consent_ended", "bank_feed_credentials_unreadable", "the connection's stored credentials do not open under this deployment's BANK_FEED_SECRET");
+      throw new BankFeedError(
+        "consent_ended",
+        "bank_feed_credentials_unreadable",
+        "the connection's stored credentials do not open under this deployment's BANK_FEED_SECRET",
+      );
     }
     const r = v as Record<string, unknown>;
     return {
@@ -181,7 +209,11 @@ export class BankFeedService {
     return sealBankFeedValue(this.o.secret, tenantId, connectionId, "credentials", value);
   }
 
-  private context(c: { tenantId: string; connectionId: string }, input: Readonly<Record<string, unknown>>, reconnecting: ProviderCredentials | null): BankFeedConnectContext {
+  private context(
+    c: { tenantId: string; connectionId: string },
+    input: Readonly<Record<string, unknown>>,
+    reconnecting: ProviderCredentials | null,
+  ): BankFeedConnectContext {
     return {
       tenantId: c.tenantId,
       connectionId: c.connectionId,
@@ -210,16 +242,29 @@ export class BankFeedService {
     };
   }
 
-  private async connectionOrRefuse(tenantId: string, connectionId: string): Promise<BankFeedConnection> {
+  private async connectionOrRefuse(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<BankFeedConnection> {
     const c = await this.o.store.connection(tenantId, connectionId);
-    if (c === null) throw new BankFeedRefusal(404, "bank_feed_connection_unknown", "no bank-feed connection with that id in this workspace");
+    if (c === null)
+      throw new BankFeedRefusal(
+        404,
+        "bank_feed_connection_unknown",
+        "no bank-feed connection with that id in this workspace",
+      );
     return c;
   }
 
   // ── What a person sees ─────────────────────────────────────────────────────────────────────────
 
-  async overview(tenantId: string): Promise<{ connections: BankFeedConnectionView[]; links: BankFeedLinkView[] }> {
-    const [connections, links] = await Promise.all([this.o.store.connections(tenantId), this.o.store.links(tenantId)]);
+  async overview(
+    tenantId: string,
+  ): Promise<{ connections: BankFeedConnectionView[]; links: BankFeedLinkView[] }> {
+    const [connections, links] = await Promise.all([
+      this.o.store.connections(tenantId),
+      this.o.store.links(tenantId),
+    ]);
     const at = this.now().getTime();
     return {
       connections: connections.map((c) => ({
@@ -259,7 +304,8 @@ export class BankFeedService {
     try {
       start = await provider.start(ctx);
     } catch (err) {
-      if (err instanceof BankFeedError) throw refusalOfProviderError(err, `starting the ${providerName} connection`);
+      if (err instanceof BankFeedError)
+        throw refusalOfProviderError(err, `starting the ${providerName} connection`);
       throw err;
     }
     let connection = await this.o.store.insertConnection({
@@ -267,41 +313,67 @@ export class BankFeedService {
       connectionId,
       provider: providerName,
       status: "pending",
-      credentialsSealed: this.seal(tenantId, connectionId, { active: null, pending: start.credentials }),
+      credentialsSealed: this.seal(tenantId, connectionId, {
+        active: null,
+        pending: start.credentials,
+      }),
       lookupDigest: this.digestOf(providerName, start.lookupHandle),
       createdBy,
     });
     // A source with nothing for the browser to do (an SFTP drop) is completed at once: its "consent"
     // is the server accepting its pinned host key and credential.
-    if (start.action.kind === "none") connection = await this.completeConnection(connection, {}, input);
+    if (start.action.kind === "none")
+      connection = await this.completeConnection(connection, {}, input);
     return { connection: this.view(connection), action: start.action };
   }
 
-  async reconnect(tenantId: string, connectionId: string): Promise<{ connection: BankFeedConnectionView; action: unknown }> {
+  async reconnect(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<{ connection: BankFeedConnectionView; action: unknown }> {
     const c = await this.connectionOrRefuse(tenantId, connectionId);
-    if (c.status === "disabled") throw new BankFeedRefusal(409, "bank_feed_connection_not_active", "a disconnected feed cannot be reconnected; connect it again");
+    if (c.status === "disabled")
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_connection_not_active",
+        "a disconnected feed cannot be reconnected; connect it again",
+      );
     const provider = this.provider(c.provider);
     const sealed = this.open(c);
     if (provider.name === "sftp") {
-      throw new BankFeedRefusal(409, "bank_feed_connection_not_active", "an SFTP source is reconnected by connecting it again with its corrected settings");
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_connection_not_active",
+        "an SFTP source is reconnected by connecting it again with its corrected settings",
+      );
     }
     const ctx = this.context(c, {}, sealed.active);
     let start;
     try {
       start = await provider.start(ctx);
     } catch (err) {
-      if (err instanceof BankFeedError) throw refusalOfProviderError(err, `restarting the ${c.provider} consent`);
+      if (err instanceof BankFeedError)
+        throw refusalOfProviderError(err, `restarting the ${c.provider} consent`);
       throw err;
     }
     const next = await this.o.store.updateConnection(tenantId, connectionId, {
-      credentialsSealed: this.seal(tenantId, connectionId, { active: sealed.active, pending: start.credentials }),
-      ...(start.lookupHandle !== null ? { lookupDigest: this.digestOf(c.provider, start.lookupHandle) } : {}),
+      credentialsSealed: this.seal(tenantId, connectionId, {
+        active: sealed.active,
+        pending: start.credentials,
+      }),
+      ...(start.lookupHandle !== null
+        ? { lookupDigest: this.digestOf(c.provider, start.lookupHandle) }
+        : {}),
     });
     return { connection: this.view(next ?? c), action: start.action };
   }
 
   /** Finishes a consent with what the browser brought back (a code, a consent token, a public token). */
-  async complete(tenantId: string, connectionId: string, returned: Readonly<Record<string, string>>): Promise<BankFeedConnectionView> {
+  async complete(
+    tenantId: string,
+    connectionId: string,
+    returned: Readonly<Record<string, string>>,
+  ): Promise<BankFeedConnectionView> {
     const c = await this.connectionOrRefuse(tenantId, connectionId);
     return this.view(await this.completeConnection(c, returned, {}));
   }
@@ -312,21 +384,36 @@ export class BankFeedService {
     input: Readonly<Record<string, unknown>>,
   ): Promise<BankFeedConnection> {
     const sealed = this.open(c);
-    if (sealed.pending === null) throw new BankFeedRefusal(409, "bank_feed_connection_not_pending", "this connection is not waiting for a consent");
+    if (sealed.pending === null)
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_connection_not_pending",
+        "this connection is not waiting for a consent",
+      );
     const provider = this.provider(c.provider);
     let done;
     try {
-      done = await provider.complete(sealed.pending, returned, this.context(c, input, sealed.active));
+      done = await provider.complete(
+        sealed.pending,
+        returned,
+        this.context(c, input, sealed.active),
+      );
     } catch (err) {
-      if (err instanceof BankFeedError) throw refusalOfProviderError(err, `completing the ${c.provider} connection`);
+      if (err instanceof BankFeedError)
+        throw refusalOfProviderError(err, `completing the ${c.provider} connection`);
       throw err;
     }
     const next = await this.o.store.updateConnection(c.tenantId, c.connectionId, {
       status: "active",
       statusReason: null,
-      credentialsSealed: this.seal(c.tenantId, c.connectionId, { active: done.credentials, pending: null }),
+      credentialsSealed: this.seal(c.tenantId, c.connectionId, {
+        active: done.credentials,
+        pending: null,
+      }),
       consentExpiresAt: done.consentExpiresAt,
-      ...(done.lookupHandle !== null ? { lookupDigest: this.digestOf(c.provider, done.lookupHandle) } : {}),
+      ...(done.lookupHandle !== null
+        ? { lookupDigest: this.digestOf(c.provider, done.lookupHandle) }
+        : {}),
     });
     // A reconnection gives its accounts back their sync.
     await this.o.store.setLinksStatus(c.tenantId, c.connectionId, "active", null);
@@ -359,15 +446,27 @@ export class BankFeedService {
 
   private activeCredentials(c: BankFeedConnection): ProviderCredentials {
     if (c.status !== "active") {
-      throw new BankFeedRefusal(409, "bank_feed_connection_not_active", `this connection is ${c.status}${c.statusReason !== null ? ` (${c.statusReason})` : ""}`);
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_connection_not_active",
+        `this connection is ${c.status}${c.statusReason !== null ? ` (${c.statusReason})` : ""}`,
+      );
     }
     const sealed = this.open(c);
-    if (sealed.active === null) throw new BankFeedRefusal(409, "bank_feed_connection_not_active", "this connection holds no credentials");
+    if (sealed.active === null)
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_connection_not_active",
+        "this connection holds no credentials",
+      );
     return sealed.active;
   }
 
   /** The accounts the connection reaches, each with the bank account it is linked to, if any. */
-  async accounts(tenantId: string, connectionId: string): Promise<readonly (FeedAccount & { readonly linkedTo: string | null })[]> {
+  async accounts(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<readonly (FeedAccount & { readonly linkedTo: string | null })[]> {
     const c = await this.connectionOrRefuse(tenantId, connectionId);
     const creds = this.activeCredentials(c);
     let accounts;
@@ -382,7 +481,11 @@ export class BankFeedService {
     }
     const links = await this.o.store.links(tenantId);
     const byDigest = new Map(links.map((l) => [l.providerAccountDigest, l.bankAccountId]));
-    return accounts.map((a) => ({ ...a, linkedTo: byDigest.get(bankFeedDigest(this.o.secret, c.provider, a.providerAccountId)) ?? null }));
+    return accounts.map((a) => ({
+      ...a,
+      linkedTo:
+        byDigest.get(bankFeedDigest(this.o.secret, c.provider, a.providerAccountId)) ?? null,
+    }));
   }
 
   // ── Linking ────────────────────────────────────────────────────────────────────────────────────
@@ -405,14 +508,30 @@ export class BankFeedService {
     const c = await this.connectionOrRefuse(input.tenantId, input.connectionId);
     const accounts = await this.accounts(input.tenantId, input.connectionId);
     const feed = accounts.find((a) => a.providerAccountId === input.providerAccountId);
-    if (feed === undefined) throw new BankFeedRefusal(404, "bank_feed_account_unknown", "the connection does not reach an account with that id");
-    const currency = typeof input.bankAccount["currency"] === "string" ? input.bankAccount["currency"].toUpperCase() : "";
+    if (feed === undefined)
+      throw new BankFeedRefusal(
+        404,
+        "bank_feed_account_unknown",
+        "the connection does not reach an account with that id",
+      );
+    const currency =
+      typeof input.bankAccount["currency"] === "string"
+        ? input.bankAccount["currency"].toUpperCase()
+        : "";
     if (currency !== feed.currency.toUpperCase()) {
-      throw new BankFeedRefusal(422, "bank_feed_currency_mismatch", `the feed account is in ${feed.currency} and the bank account in ${currency || "no currency"}`);
+      throw new BankFeedRefusal(
+        422,
+        "bank_feed_currency_mismatch",
+        `the feed account is in ${feed.currency} and the bank account in ${currency || "no currency"}`,
+      );
     }
-    const known = typeof input.bankAccount["account_identifier"] === "string" ? normalIdentifier(input.bankAccount["account_identifier"]) : "";
+    const known =
+      typeof input.bankAccount["account_identifier"] === "string"
+        ? normalIdentifier(input.bankAccount["account_identifier"])
+        : "";
     const ids = feed.identifiers;
-    const named = ids.iban !== undefined || ids.accountNumber !== undefined || ids.mask !== undefined;
+    const named =
+      ids.iban !== undefined || ids.accountNumber !== undefined || ids.mask !== undefined;
     if (named) {
       if (known === "") {
         throw new BankFeedRefusal(
@@ -423,10 +542,19 @@ export class BankFeedService {
       }
       const agrees =
         (ids.iban !== undefined && normalIdentifier(ids.iban) === known) ||
-        (ids.accountNumber !== undefined && (normalIdentifier(ids.accountNumber) === known || known.endsWith(normalIdentifier(ids.accountNumber)))) ||
-        (ids.iban === undefined && ids.accountNumber === undefined && ids.mask !== undefined && known.endsWith(normalIdentifier(ids.mask)));
+        (ids.accountNumber !== undefined &&
+          (normalIdentifier(ids.accountNumber) === known ||
+            known.endsWith(normalIdentifier(ids.accountNumber)))) ||
+        (ids.iban === undefined &&
+          ids.accountNumber === undefined &&
+          ids.mask !== undefined &&
+          known.endsWith(normalIdentifier(ids.mask)));
       if (!agrees) {
-        throw new BankFeedRefusal(422, "bank_feed_account_mismatch", "the provider's account is not the account this bank account's identifier names");
+        throw new BankFeedRefusal(
+          422,
+          "bank_feed_account_mismatch",
+          "the provider's account is not the account this bank account's identifier names",
+        );
       }
     }
     let link;
@@ -437,15 +565,29 @@ export class BankFeedService {
         connectionId: c.connectionId,
         bankAccountId: input.bankAccountId,
         providerAccountDigest: bankFeedDigest(this.o.secret, c.provider, feed.providerAccountId),
-        providerAccountSealed: sealBankFeedValue(this.o.secret, input.tenantId, c.connectionId, "provider_account", feed.providerAccountId),
+        providerAccountSealed: sealBankFeedValue(
+          this.o.secret,
+          input.tenantId,
+          c.connectionId,
+          "provider_account",
+          feed.providerAccountId,
+        ),
         currency: feed.currency.toUpperCase(),
         createdBy: input.createdBy,
       });
     } catch (err) {
       if (err instanceof BankFeedLinkTaken) {
         throw err.which === "bank_account"
-          ? new BankFeedRefusal(409, "bank_feed_bank_account_linked", "this bank account already has a feed; unlink it first")
-          : new BankFeedRefusal(409, "bank_feed_account_linked", "this feed account is already linked to another bank account");
+          ? new BankFeedRefusal(
+              409,
+              "bank_feed_bank_account_linked",
+              "this bank account already has a feed; unlink it first",
+            )
+          : new BankFeedRefusal(
+              409,
+              "bank_feed_account_linked",
+              "this feed account is already linked to another bank account",
+            );
       }
       throw err;
     }
@@ -454,7 +596,11 @@ export class BankFeedService {
 
   async unlink(tenantId: string, linkId: string): Promise<void> {
     if (!(await this.o.store.deleteLink(tenantId, linkId))) {
-      throw new BankFeedRefusal(404, "bank_feed_link_unknown", "no bank-feed link with that id in this workspace");
+      throw new BankFeedRefusal(
+        404,
+        "bank_feed_link_unknown",
+        "no bank-feed link with that id in this workspace",
+      );
     }
   }
 
@@ -478,13 +624,25 @@ export class BankFeedService {
   private async endConsent(c: BankFeedConnection, err: BankFeedError): Promise<void> {
     if (c.status === "consent_ended" || c.status === "disabled") return;
     const reason = `${err.code}: ${err.message}`.slice(0, 300);
-    const next = await this.o.store.updateConnection(c.tenantId, c.connectionId, { status: "consent_ended", statusReason: reason });
-    await this.o.store.setLinksStatus(c.tenantId, c.connectionId, "stopped", "consent ended; reconnect the bank");
+    const next = await this.o.store.updateConnection(c.tenantId, c.connectionId, {
+      status: "consent_ended",
+      statusReason: reason,
+    });
+    await this.o.store.setLinksStatus(
+      c.tenantId,
+      c.connectionId,
+      "stopped",
+      "consent ended; reconnect the bank",
+    );
     this.log(`[bank-feeds] ${c.provider} connection ${c.connectionId} stopped: ${err.code}`);
     await this.notify(c, "consent_ended", next?.statusChangedAt ?? this.now().toISOString());
   }
 
-  private async notify(c: BankFeedConnection, event: BankFeedNoticeEvent, discriminator: string): Promise<void> {
+  private async notify(
+    c: BankFeedConnection,
+    event: BankFeedNoticeEvent,
+    discriminator: string,
+  ): Promise<void> {
     if (this.o.notices === null) return;
     for (const dispatch of buildBankFeedDispatches(
       c.tenantId,
@@ -495,7 +653,9 @@ export class BankFeedService {
       try {
         await this.o.notices.record(dispatch);
       } catch (e) {
-        this.log(`[bank-feeds] the ${event} notice for connection ${c.connectionId} could not be recorded: ${e instanceof Error ? e.name : "error"}`);
+        this.log(
+          `[bank-feeds] the ${event} notice for connection ${c.connectionId} could not be recorded: ${e instanceof Error ? e.name : "error"}`,
+        );
       }
     }
   }
@@ -503,27 +663,55 @@ export class BankFeedService {
   // ── Syncing ────────────────────────────────────────────────────────────────────────────────────
 
   private originOf(reason: BankFeedSyncReason): SystemWriteOrigin {
-    return { kind: "bank_feed", operation: reason === "webhook" ? "webhook" : "sync_now", syncId: randomUUID() };
+    return {
+      kind: "bank_feed",
+      operation: reason === "webhook" ? "webhook" : "sync_now",
+      syncId: randomUUID(),
+    };
   }
 
   /** "Sync now" for one link, as a person asked. */
   async syncNow(tenantId: string, linkId: string): Promise<BankFeedLinkView> {
     const link = await this.o.store.link(tenantId, linkId);
-    if (link === null) throw new BankFeedRefusal(404, "bank_feed_link_unknown", "no bank-feed link with that id in this workspace");
+    if (link === null)
+      throw new BankFeedRefusal(
+        404,
+        "bank_feed_link_unknown",
+        "no bank-feed link with that id in this workspace",
+      );
     const resolved = await this.o.accessFor(tenantId, this.originOf("sync_now"));
-    if (resolved.kind === "unavailable") throw new BankFeedRefusal(503, "bank_feeds_unavailable", resolved.reason);
+    if (resolved.kind === "unavailable")
+      throw new BankFeedRefusal(503, "bank_feeds_unavailable", resolved.reason);
     const out = await this.syncLink(tenantId, linkId, resolved.access, "sync_now");
-    if (out === "leased") throw new BankFeedRefusal(409, "bank_feed_sync_in_progress", "this account is already being synced");
+    if (out === "leased")
+      throw new BankFeedRefusal(
+        409,
+        "bank_feed_sync_in_progress",
+        "this account is already being synced",
+      );
     const after = await this.o.store.link(tenantId, linkId);
     return this.linkView(after ?? link);
   }
 
   /** Every active link of one company: the job's run, or a webhook's. */
-  async syncTenant(access: TenantEntityAccess, reason: BankFeedSyncReason, connectionId?: string): Promise<BankFeedSyncSummary> {
+  async syncTenant(
+    access: TenantEntityAccess,
+    reason: BankFeedSyncReason,
+    connectionId?: string,
+  ): Promise<BankFeedSyncSummary> {
     const links = (await this.o.store.links(access.tenantId)).filter(
-      (l) => l.status === "active" && (connectionId === undefined || l.connectionId === connectionId),
+      (l) =>
+        l.status === "active" && (connectionId === undefined || l.connectionId === connectionId),
     );
-    const sum = { links: links.length, imported: 0, alreadyImported: 0, refusedLines: 0, failedLinks: 0, stoppedLinks: 0, skippedLinks: 0 };
+    const sum = {
+      links: links.length,
+      imported: 0,
+      alreadyImported: 0,
+      refusedLines: 0,
+      failedLinks: 0,
+      stoppedLinks: 0,
+      skippedLinks: 0,
+    };
     for (const l of links) {
       const out = await this.syncLink(access.tenantId, l.linkId, access, reason);
       if (out === "leased") {
@@ -540,10 +728,15 @@ export class BankFeedService {
   }
 
   /** A webhook's sync for one company's connection, built with the webhook's own origin. */
-  async syncConnectionForWebhook(tenantId: string, connectionId: string): Promise<BankFeedSyncSummary | null> {
+  async syncConnectionForWebhook(
+    tenantId: string,
+    connectionId: string,
+  ): Promise<BankFeedSyncSummary | null> {
     const resolved = await this.o.accessFor(tenantId, this.originOf("webhook"));
     if (resolved.kind === "unavailable") {
-      this.log(`[bank-feeds] a webhook for connection ${connectionId} could not sync: ${resolved.reason}`);
+      this.log(
+        `[bank-feeds] a webhook for connection ${connectionId} could not sync: ${resolved.reason}`,
+      );
       return null;
     }
     return this.syncTenant(resolved.access, "webhook", connectionId);
@@ -587,21 +780,41 @@ export class BankFeedService {
         return result;
       }
       if (c.consentExpiresAt !== null && Date.parse(c.consentExpiresAt) <= this.now().getTime()) {
-        throw new BankFeedError("consent_ended", "consent_expired", `the bank consent expired at ${c.consentExpiresAt}`);
+        throw new BankFeedError(
+          "consent_ended",
+          "consent_expired",
+          `the bank consent expired at ${c.consentExpiresAt}`,
+        );
       }
       const provider = this.provider(c.provider);
-      const providerAccountId = openBankFeedValue(this.o.secret, tenantId, c.connectionId, "provider_account", link.providerAccountSealed);
+      const providerAccountId = openBankFeedValue(
+        this.o.secret,
+        tenantId,
+        c.connectionId,
+        "provider_account",
+        link.providerAccountSealed,
+      );
       if (typeof providerAccountId !== "string") {
-        throw new BankFeedError("rejected", "bank_feed_link_unreadable", "the link's stored account does not open under this deployment's BANK_FEED_SECRET");
+        throw new BankFeedError(
+          "rejected",
+          "bank_feed_link_unreadable",
+          "the link's stored account does not open under this deployment's BANK_FEED_SECRET",
+        );
       }
       const bankAccount = await access.read("BankAccount", link.bankAccountId);
       if (bankAccount === null) {
         stop = { status: "stopped", stopReason: "the bank account no longer exists" };
         result["outcome"] = "failed";
-        result["error"] = { code: "bank_account_unknown", message: "the linked bank account no longer exists" };
+        result["error"] = {
+          code: "bank_account_unknown",
+          message: "the linked bank account no longer exists",
+        };
         return result;
       }
-      const identifier = typeof bankAccount["account_identifier"] === "string" ? bankAccount["account_identifier"] : null;
+      const identifier =
+        typeof bankAccount["account_identifier"] === "string"
+          ? bankAccount["account_identifier"]
+          : null;
       const holder = this.holder(c, this.activeCredentials(c));
       await access.assertWritable();
       for (let page = 0; page < BANK_FEED_PAGES_PER_RUN; page += 1) {
@@ -615,14 +828,28 @@ export class BankFeedService {
         if (!written) break; // refused for a reason every line shares: keep the cursor where it was
         if (p.state !== null) state = p.state;
         synced = true;
-        if (p.consentExpiresAt !== undefined && p.consentExpiresAt !== null && p.consentExpiresAt !== c.consentExpiresAt) {
-          await this.o.store.updateConnection(tenantId, c.connectionId, { consentExpiresAt: p.consentExpiresAt });
+        if (
+          p.consentExpiresAt !== undefined &&
+          p.consentExpiresAt !== null &&
+          p.consentExpiresAt !== c.consentExpiresAt
+        ) {
+          await this.o.store.updateConnection(tenantId, c.connectionId, {
+            consentExpiresAt: p.consentExpiresAt,
+          });
         }
         for (const f of p.files ?? []) {
           if (f.outcome === "refused") {
             const refused = result["filesRefused"] as unknown[];
-            if (refused.length < BANK_FEED_RESULT_LIST_LIMIT) refused.push({ name: f.name, detail: f.detail });
-            await this.notify(c, "file_refused", createHash("sha256").update(`${f.name}\u0000${f.size.toString()}\u0000${f.mtime.toString()}`).digest("hex").slice(0, 16));
+            if (refused.length < BANK_FEED_RESULT_LIST_LIMIT)
+              refused.push({ name: f.name, detail: f.detail });
+            await this.notify(
+              c,
+              "file_refused",
+              createHash("sha256")
+                .update(`${f.name}\u0000${f.size.toString()}\u0000${f.mtime.toString()}`)
+                .digest("hex")
+                .slice(0, 16),
+            );
           } else {
             result["filesImported"] = Number(result["filesImported"]) + 1;
           }
@@ -637,7 +864,8 @@ export class BankFeedService {
         if (!p.more) break;
         await this.o.store.renewLink(tenantId, linkId, BANK_FEED_LEASE_MS);
       }
-      if (Number(result["imported"]) === 0 && (result["refused"] as unknown[]).length === 0) result["outcome"] = "no_change";
+      if (Number(result["imported"]) === 0 && (result["refused"] as unknown[]).length === 0)
+        result["outcome"] = "no_change";
       return result;
     } catch (err) {
       if (err instanceof BankFeedError) {
@@ -660,7 +888,10 @@ export class BankFeedService {
       // A tenant that may not be written, or an unexpected fault: recorded on the link, then rethrown
       // so the job's run says so too.
       result["outcome"] = "failed";
-      result["error"] = { code: err instanceof Error ? err.name : "error", message: err instanceof Error ? err.message.slice(0, 300) : "error" };
+      result["error"] = {
+        code: err instanceof Error ? err.name : "error",
+        message: err instanceof Error ? err.message.slice(0, 300) : "error",
+      };
       throw err;
     } finally {
       await this.o.store.releaseLink(tenantId, linkId, {
@@ -703,9 +934,14 @@ export class BankFeedService {
             { field: "booking_date", op: "lte", value: dates[dates.length - 1] ?? "" },
           ],
         },
-        { ceiling: BANK_FEED_HELD_READ_CEILING, computing: "the account's lines over the feed's dates" },
+        {
+          ceiling: BANK_FEED_HELD_READ_CEILING,
+          computing: "the account's lines over the feed's dates",
+        },
       );
-      const held = new Set(existing.map((e) => e["external_id"]).filter((x): x is string => typeof x === "string"));
+      const held = new Set(
+        existing.map((e) => e["external_id"]).filter((x): x is string => typeof x === "string"),
+      );
       for (const t of page.transactions) {
         if (held.has(t.externalId)) {
           result["alreadyImported"] = Number(result["alreadyImported"]) + 1;
@@ -728,7 +964,8 @@ export class BankFeedService {
         } else if (out.error === "unique_violation") {
           result["alreadyImported"] = Number(result["alreadyImported"]) + 1;
         } else {
-          if (refused.length < BANK_FEED_RESULT_LIST_LIMIT) refused.push({ externalId: t.externalId, error: out.error });
+          if (refused.length < BANK_FEED_RESULT_LIST_LIMIT)
+            refused.push({ externalId: t.externalId, error: out.error });
           if (out.status === 403 || out.status >= 500) return false;
         }
       }
@@ -739,15 +976,23 @@ export class BankFeedService {
         { filters: [{ field: "bank_account_id", value: link.bankAccountId }] },
         { ceiling: BANK_FEED_HELD_READ_CEILING, computing: "the account's recorded statements" },
       );
-      const held = new Set(existing.map((e) => e["statement_reference"]).filter((x): x is string => typeof x === "string"));
+      const held = new Set(
+        existing
+          .map((e) => e["statement_reference"])
+          .filter((x): x is string => typeof x === "string"),
+      );
       for (const b of page.balances) {
         if (held.has(b.statementReference)) continue;
         const out = await access.create("BankStatementBalance", {
           bank_account_id: link.bankAccountId,
           statement_reference: b.statementReference,
           file_format: b.fileFormat ?? "open_banking",
-          ...(b.openingDate !== undefined && b.openingDate !== null ? { opening_date: b.openingDate } : {}),
-          ...(b.openingBalance !== undefined && b.openingBalance !== null ? { opening_balance: b.openingBalance } : {}),
+          ...(b.openingDate !== undefined && b.openingDate !== null
+            ? { opening_date: b.openingDate }
+            : {}),
+          ...(b.openingBalance !== undefined && b.openingBalance !== null
+            ? { opening_balance: b.openingBalance }
+            : {}),
           closing_date: b.closingDate,
           closing_balance: b.closingBalance,
           currency: link.currency,
@@ -778,10 +1023,17 @@ export class BankFeedService {
     event: "changed" | "consent_ended",
     detail: string,
   ): Promise<"unknown" | "accepted"> {
-    const c = await this.o.store.connectionByDigest(tenantId, provider, bankFeedDigest(this.o.secret, provider, handle));
+    const c = await this.o.store.connectionByDigest(
+      tenantId,
+      provider,
+      bankFeedDigest(this.o.secret, provider, handle),
+    );
     if (c === null) return "unknown";
     if (event === "consent_ended") {
-      await this.endConsent(c, new BankFeedError("consent_ended", detail, `the provider reported ${detail}`));
+      await this.endConsent(
+        c,
+        new BankFeedError("consent_ended", detail, `the provider reported ${detail}`),
+      );
       return "accepted";
     }
     let current = c;
@@ -789,11 +1041,14 @@ export class BankFeedService {
       try {
         current = await this.completeConnection(c, {}, {});
       } catch (err) {
-        this.log(`[bank-feeds] a lean webhook could not complete connection ${c.connectionId}: ${err instanceof Error ? err.name : "error"}`);
+        this.log(
+          `[bank-feeds] a lean webhook could not complete connection ${c.connectionId}: ${err instanceof Error ? err.name : "error"}`,
+        );
         return "accepted";
       }
     }
-    if (current.status === "active") await this.syncConnectionForWebhook(tenantId, current.connectionId);
+    if (current.status === "active")
+      await this.syncConnectionForWebhook(tenantId, current.connectionId);
     return "accepted";
   }
 }

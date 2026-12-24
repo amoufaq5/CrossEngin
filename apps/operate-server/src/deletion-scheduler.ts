@@ -282,7 +282,9 @@ export interface DeletionSchedulerOptions {
   readonly batchSize?: number;
   readonly scheduler?: IntervalScheduler;
   readonly onError?: (err: unknown) => void;
-  readonly onRun?: (results: readonly { readonly requestId: string; readonly outcome: string }[]) => void;
+  readonly onRun?: (
+    results: readonly { readonly requestId: string; readonly outcome: string }[],
+  ) => void;
   readonly onReconciled?: (
     results: readonly { readonly requestId: string; readonly verdict: string }[],
   ) => void;
@@ -587,7 +589,8 @@ export class DeletionScheduler {
     // Separately, and after: a reconciliation pass must still happen on a tick whose `runDue` threw,
     // because the most likely reason a request is stranded is that a run failed.
     try {
-      const assessed = (await this.opts.reconciler?.reconcileStranded(this.opts.batchSize ?? 5)) ?? [];
+      const assessed =
+        (await this.opts.reconciler?.reconcileStranded(this.opts.batchSize ?? 5)) ?? [];
       // Only what was actually written. A `too_recent` or an operator-owned verdict is a standing
       // fact about a row, so reporting it from here would repeat it every single tick for as long as
       // the row exists — that is what `GET /v1/platform/deletion-requests/stranded` is for.

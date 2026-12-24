@@ -1,4 +1,9 @@
-import { ManifestSchema, resolvedClassifiedFields, resolvedFields, type Manifest } from "@crossengin/kernel";
+import {
+  ManifestSchema,
+  resolvedClassifiedFields,
+  resolvedFields,
+  type Manifest,
+} from "@crossengin/kernel";
 
 export const REVIEW_STATUSES = ["not_required", "pending", "approved", "rejected"] as const;
 
@@ -172,7 +177,10 @@ function normalizeEntities(value: unknown): readonly NormalizedEntity[] {
   });
 }
 
-function grantedRoles(permissions: Record<string, unknown> | null, operation: string): readonly string[] {
+function grantedRoles(
+  permissions: Record<string, unknown> | null,
+  operation: string,
+): readonly string[] {
   if (permissions === null) return [];
   return stringArray(recordOf(permissions[operation])?.["roles"]);
 }
@@ -206,7 +214,9 @@ export function assessManifestRisk(manifest: Record<string, unknown>): ManifestR
   // over own fields only, at `high`, so an unparseable proposal can never read `low` on the strength
   // of a count that could not see a trait (ADR-0337's falsely-true direction).
   const parsed = ManifestSchema.safeParse(manifest);
-  const entities = parsed.success ? resolvedEntities(parsed.data) : normalizeEntities(doc["entities"]);
+  const entities = parsed.success
+    ? resolvedEntities(parsed.data)
+    : normalizeEntities(doc["entities"]);
   const permissionEntries = new Map<string, Record<string, unknown> | null>(
     keyedEntries(doc["permissions"], "permission").map(([name, raw]) => [name, recordOf(raw)]),
   );

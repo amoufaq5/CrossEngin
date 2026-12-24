@@ -52,8 +52,18 @@ describe("healthcare entities", () => {
   });
 
   it("classifies the MRN and every demographic as PHI — a patient record's identifiers are PHI under HIPAA", () => {
-    for (const field of ["mrn", "given_name", "family_name", "date_of_birth", "sex", "email", "phone"]) {
-      expect(PATIENT_ENTITY.fields.find((f) => f.name === field)?.classification, field).toBe("phi");
+    for (const field of [
+      "mrn",
+      "given_name",
+      "family_name",
+      "date_of_birth",
+      "sex",
+      "email",
+      "phone",
+    ]) {
+      expect(PATIENT_ENTITY.fields.find((f) => f.name === field)?.classification, field).toBe(
+        "phi",
+      );
     }
     // `status` stays unclassified, as `Encounter.state` does: the pack encrypts the identifiers and
     // the clinical content, and a lifecycle value every list filters on is neither an identifier nor
@@ -63,8 +73,12 @@ describe("healthcare entities", () => {
   });
 
   it("classifies Observation clinical values as PHI", () => {
-    expect(OBSERVATION_ENTITY.fields.find((f) => f.name === "value_quantity")?.classification).toBe("phi");
-    expect(OBSERVATION_ENTITY.fields.find((f) => f.name === "value_text")?.classification).toBe("phi");
+    expect(OBSERVATION_ENTITY.fields.find((f) => f.name === "value_quantity")?.classification).toBe(
+      "phi",
+    );
+    expect(OBSERVATION_ENTITY.fields.find((f) => f.name === "value_text")?.classification).toBe(
+      "phi",
+    );
   });
 
   it("keeps every PHI-bearing entity on the auditable trait", () => {

@@ -237,7 +237,10 @@ export class LocalLlmProvider implements LlmProvider {
       throw fromNetworkError(err);
     }
     if (!response.ok) {
-      throw fromHttpResponse({ status: response.status, body: await watchdog.guard(response.text()) });
+      throw fromHttpResponse({
+        status: response.status,
+        body: await watchdog.guard(response.text()),
+      });
     }
     return response;
   }

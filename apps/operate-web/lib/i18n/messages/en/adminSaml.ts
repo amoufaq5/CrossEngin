@@ -1,32 +1,41 @@
 export const adminSaml = {
   "adminSaml.title": "SAML sign-in",
   "adminSaml.subtitle": "Let this workspace's people sign in with your identity provider",
-  "adminSaml.notServed": "SAML sign-in is not switched on for this deployment, or your role cannot configure it. Tell a platform operator.",
-  "adminSaml.intro": "Your identity provider vouches for who a person is; nobody is created by a sign-in. A person must already be a member of this workspace, and their address must be in one of the domains you allow. Whoever controls the identity provider you configure can sign in as any member it vouches for.",
+  "adminSaml.notServed":
+    "SAML sign-in is not switched on for this deployment, or your role cannot configure it. Tell a platform operator.",
+  "adminSaml.intro":
+    "Your identity provider vouches for who a person is; nobody is created by a sign-in. A person must already be a member of this workspace, and their address must be in one of the domains you allow. Whoever controls the identity provider you configure can sign in as any member it vouches for.",
   "adminSaml.spHeading": "Give these to your identity provider",
   "adminSaml.spEntityId": "Service provider entity ID",
   "adminSaml.spAcsUrl": "Assertion consumer service (ACS) URL, HTTP-POST",
   "adminSaml.spMetadataUrl": "Service provider metadata URL",
-  "adminSaml.spNote": "Ask the identity provider to sign the assertion with RSA-SHA256 and to send a persistent or email NameID. Once this workspace has service-provider keys, the identity provider may encrypt the assertion to the encryption certificate in the metadata, and send logout messages to the logout URL; import the metadata again after generating or rotating keys.",
+  "adminSaml.spNote":
+    "Ask the identity provider to sign the assertion with RSA-SHA256 and to send a persistent or email NameID. Once this workspace has service-provider keys, the identity provider may encrypt the assertion to the encryption certificate in the metadata, and send logout messages to the logout URL; import the metadata again after generating or rotating keys.",
   "adminSaml.spSloUrl": "Single logout service (SLO) URL, HTTP-Redirect",
   "adminSaml.idpSloUrl": "Identity provider logout URL (HTTP-Redirect)",
-  "adminSaml.sloUrlHint": "Optional. Leave blank to use the one in the metadata. Sign-out reaches the identity provider only when this is set and the workspace has keys.",
+  "adminSaml.sloUrlHint":
+    "Optional. Leave blank to use the one in the metadata. Sign-out reaches the identity provider only when this is set and the workspace has keys.",
   "adminSaml.encryptionRequired": "Encrypted assertions required",
   "adminSaml.encryptionOptional": "Encrypted assertions accepted, not required",
   "adminSaml.requireEncryptionCheckbox": "Refuse an assertion that is not encrypted",
   "adminSaml.requireEncryptionNeedsKeys": "Generate service-provider keys first.",
   "adminSaml.keysHeading": "Service-provider keys",
-  "adminSaml.keysIntro": "A signing key for logout messages and an encryption key the identity provider encrypts assertions to. They are generated and kept sealed on the server; only their certificates are shown and published in the metadata.",
-  "adminSaml.keysNone": "No keys yet. Without them, assertions cannot be encrypted and sign-out stays in this application.",
+  "adminSaml.keysIntro":
+    "A signing key for logout messages and an encryption key the identity provider encrypts assertions to. They are generated and kept sealed on the server; only their certificates are shown and published in the metadata.",
+  "adminSaml.keysNone":
+    "No keys yet. Without them, assertions cannot be encrypted and sign-out stays in this application.",
   "adminSaml.keySigning": "Signing",
   "adminSaml.keyEncryption": "Encryption",
   "adminSaml.keyPreviousEncryption": "Previous encryption",
-  "adminSaml.previousNote": "The previous encryption key still decrypts assertions, so the identity provider keeps working until it imports the new metadata. Retire it once it has.",
+  "adminSaml.previousNote":
+    "The previous encryption key still decrypts assertions, so the identity provider keeps working until it imports the new metadata. Retire it once it has.",
   "adminSaml.generateKeys": "Generate keys",
   "adminSaml.rotateKeys": "Rotate keys",
-  "adminSaml.rotateConfirm": "Rotate the keys? The identity provider must import the new metadata. The old encryption key keeps working until you retire it; the old signing key stops at once.",
+  "adminSaml.rotateConfirm":
+    "Rotate the keys? The identity provider must import the new metadata. The old encryption key keeps working until you retire it; the old signing key stops at once.",
   "adminSaml.retirePrevious": "Retire previous encryption key",
-  "adminSaml.retireConfirm": "Retire the previous encryption key? Assertions encrypted to it will be refused.",
+  "adminSaml.retireConfirm":
+    "Retire the previous encryption key? Assertions encrypted to it will be refused.",
   "adminSaml.keysGenerated": "Keys generated. Give the identity provider the metadata again.",
   "adminSaml.keysRotated": "Keys rotated. Give the identity provider the metadata again.",
   "adminSaml.previousRetired": "Previous encryption key retired.",
@@ -52,6 +61,7 @@ export const adminSaml = {
   "adminSaml.saving": "Saving…",
   "adminSaml.saved": "Saved.",
   "adminSaml.remove": "Remove identity provider",
-  "adminSaml.removeConfirm": "Remove the identity provider? People will no longer be able to sign in through it.",
+  "adminSaml.removeConfirm":
+    "Remove the identity provider? People will no longer be able to sign in through it.",
   "adminSaml.removed": "Removed.",
 } as const;

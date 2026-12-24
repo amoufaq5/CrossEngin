@@ -94,7 +94,11 @@ const LINEAGE = buildTenantManifestLineage({ slug: ERP_CORE_PACK_SLUG, manifest:
 const NO_PARENT_LINEAGE = buildTenantManifestLineage(null);
 
 /** A tenant manifest extending the boot pack, with one entity of its own. */
-function extendingManifest(slug: string, entityName: string, over: Partial<Manifest> = {}): Manifest {
+function extendingManifest(
+  slug: string,
+  entityName: string,
+  over: Partial<Manifest> = {},
+): Manifest {
   return {
     manifestVersion: "1.0",
     meta: { name: slug, slug, version: "1.0.0", extends: [ERP_CORE_PACK_SLUG] },
@@ -125,13 +129,21 @@ function compile(manifest: Manifest): OperateHttpServer {
 }
 
 /** The compiled server, or null — so the identity assertions below read as they always did. */
-async function serverOf(cache: TenantGatewayCache, tenantId: string): Promise<OperateHttpServer | null> {
+async function serverOf(
+  cache: TenantGatewayCache,
+  tenantId: string,
+): Promise<OperateHttpServer | null> {
   const resolved = await cache.serverFor(tenantId);
   return resolved.kind === "server" ? resolved.server : null;
 }
 
 function req(url: string, headers: RawHttpRequest["headers"]): RawHttpRequest {
-  return { method: "GET", url, headers: { host: "api.example.com", ...headers }, remoteAddress: "203.0.113.1" };
+  return {
+    method: "GET",
+    url,
+    headers: { host: "api.example.com", ...headers },
+    remoteAddress: "203.0.113.1",
+  };
 }
 
 interface FakeSource {
@@ -153,7 +165,9 @@ function fakeSource(byTenant: Record<string, Record<string, unknown> | null | Er
 
 function makeCache(
   source: NonNullable<TenantGatewayCacheOptions["source"]>,
-  extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
+  extra: Partial<TenantGatewayCacheCommonOptions> & {
+    readonly lineage?: TenantManifestLineage;
+  } = {},
 ): {
   cache: TenantGatewayCache;
   builds: Manifest[];
@@ -229,7 +243,10 @@ describe("resolveRequestTenant", () => {
   });
 
   it("routes by the claim over a conflicting x-tenant-id, leaving the gateway to refuse the mismatch", async () => {
-    const raw = req("/x", { authorization: `Bearer ${sessionFor(TENANT_2)}`, "x-tenant-id": TENANT_1 });
+    const raw = req("/x", {
+      authorization: `Bearer ${sessionFor(TENANT_2)}`,
+      "x-tenant-id": TENANT_1,
+    });
     expect(await resolveRequestTenant(raw, API_KEYS, VERIFY)).toBe(TENANT_2);
   });
 
@@ -242,7 +259,11 @@ describe("resolveRequestTenant", () => {
       publicKeyBase64: OTHER_SIGNER.publicKeyBase64,
     });
     expect(
-      await resolveRequestTenant(req("/x", { authorization: `Bearer ${forged}`, "x-tenant-id": TENANT_2 }), API_KEYS, VERIFY),
+      await resolveRequestTenant(
+        req("/x", { authorization: `Bearer ${forged}`, "x-tenant-id": TENANT_2 }),
+        API_KEYS,
+        VERIFY,
+      ),
     ).toBeNull();
     expect(
       await resolveRequestTenant(
@@ -254,24 +275,41 @@ describe("resolveRequestTenant", () => {
   });
 
   it("routes no Bearer at all when no JWT verifier is configured", async () => {
-    const raw = req("/x", { authorization: `Bearer ${sessionFor(TENANT_2)}`, "x-tenant-id": TENANT_2 });
+    const raw = req("/x", {
+      authorization: `Bearer ${sessionFor(TENANT_2)}`,
+      "x-tenant-id": TENANT_2,
+    });
     expect(await resolveRequestTenant(raw, API_KEYS, null)).toBeNull();
   });
 
   it("takes x-tenant-id for a VERIFIED token that names no tenant, canonical UUIDs only", async () => {
     const claimless = verdict({ kind: "verified", tenantId: null });
     const bearer = { authorization: "Bearer eyJ.jwt" };
-    expect(await resolveRequestTenant(req("/x", { ...bearer, "x-tenant-id": TENANT_2 }), API_KEYS, claimless)).toBe(
-      TENANT_2,
-    );
+    expect(
+      await resolveRequestTenant(
+        req("/x", { ...bearer, "x-tenant-id": TENANT_2 }),
+        API_KEYS,
+        claimless,
+      ),
+    ).toBe(TENANT_2);
     expect(await resolveRequestTenant(req("/x", bearer), API_KEYS, claimless)).toBeNull();
     expect(
-      await resolveRequestTenant(req("/x", { ...bearer, "x-tenant-id": "not-a-uuid" }), API_KEYS, claimless),
+      await resolveRequestTenant(
+        req("/x", { ...bearer, "x-tenant-id": "not-a-uuid" }),
+        API_KEYS,
+        claimless,
+      ),
     ).toBeNull();
     expect(
-      await resolveRequestTenant(req("/x", { ...bearer, "x-tenant-id": "deadbeef" }), API_KEYS, claimless),
+      await resolveRequestTenant(
+        req("/x", { ...bearer, "x-tenant-id": "deadbeef" }),
+        API_KEYS,
+        claimless,
+      ),
     ).toBeNull();
-    expect(await resolveRequestTenant(req("/x", { "x-tenant-id": TENANT_2 }), API_KEYS, claimless)).toBeNull();
+    expect(
+      await resolveRequestTenant(req("/x", { "x-tenant-id": TENANT_2 }), API_KEYS, claimless),
+    ).toBeNull();
   });
 
   it("refuses a claim that is not a canonical UUID and lowercases one that is", async () => {
@@ -310,28 +348,50 @@ describe("resolveRequestTenant", () => {
   it("looks up header names case-insensitively", async () => {
     const claimless = verdict({ kind: "verified", tenantId: null });
     expect(
-      await resolveRequestTenant(req("/x", { Authorization: "Bearer eyJ.jwt", "X-Tenant-Id": TENANT_1 }), API_KEYS, claimless),
+      await resolveRequestTenant(
+        req("/x", { Authorization: "Bearer eyJ.jwt", "X-Tenant-Id": TENANT_1 }),
+        API_KEYS,
+        claimless,
+      ),
     ).toBe(TENANT_1);
-    expect(await resolveRequestTenant(req("/x", { "X-API-KEY": "key-a" }), API_KEYS, VERIFY)).toBe(TENANT_1);
-    expect(await resolveRequestTenant(req("/x", { Authorization: "bearer key-b" }), API_KEYS, VERIFY)).toBe(TENANT_2);
+    expect(await resolveRequestTenant(req("/x", { "X-API-KEY": "key-a" }), API_KEYS, VERIFY)).toBe(
+      TENANT_1,
+    );
+    expect(
+      await resolveRequestTenant(req("/x", { Authorization: "bearer key-b" }), API_KEYS, VERIFY),
+    ).toBe(TENANT_2);
   });
 
   it("returns null for an unknown token and for no credentials at all", async () => {
-    expect(await resolveRequestTenant(req("/x", { "x-api-key": "key-nobody" }), API_KEYS, VERIFY)).toBeNull();
+    expect(
+      await resolveRequestTenant(req("/x", { "x-api-key": "key-nobody" }), API_KEYS, VERIFY),
+    ).toBeNull();
     expect(await resolveRequestTenant(req("/x", {}), API_KEYS, VERIFY)).toBeNull();
   });
 
   it("ignores a non-Bearer authorization scheme and an empty tenant header", async () => {
     const claimless = verdict({ kind: "verified", tenantId: null });
-    expect(await resolveRequestTenant(req("/x", { authorization: "Basic a2V5LWE=" }), API_KEYS, claimless)).toBeNull();
     expect(
-      await resolveRequestTenant(req("/x", { "x-tenant-id": "", "x-api-key": "key-a" }), API_KEYS, VERIFY),
+      await resolveRequestTenant(
+        req("/x", { authorization: "Basic a2V5LWE=" }),
+        API_KEYS,
+        claimless,
+      ),
+    ).toBeNull();
+    expect(
+      await resolveRequestTenant(
+        req("/x", { "x-tenant-id": "", "x-api-key": "key-a" }),
+        API_KEYS,
+        VERIFY,
+      ),
     ).toBe(TENANT_1);
   });
 
   it("takes the first value of an array-valued header", async () => {
     const raw = req("/x", { authorization: "Bearer eyJ.jwt", "x-tenant-id": [TENANT_2, TENANT_1] });
-    expect(await resolveRequestTenant(raw, API_KEYS, verdict({ kind: "verified", tenantId: null }))).toBe(TENANT_2);
+    expect(
+      await resolveRequestTenant(raw, API_KEYS, verdict({ kind: "verified", tenantId: null })),
+    ).toBe(TENANT_2);
   });
 });
 
@@ -351,8 +411,12 @@ describe("bearerTenantVerifier — the gateway's own verification, asked before 
   it("answers unverified for an expired token, a foreign audience and a foreign issuer", async () => {
     const later = bearerTenantVerifier(JWT, () => GATEWAY_NOW.getTime() + 2 * 3_600_000);
     expect(await later(sessionFor(TENANT_1))).toEqual({ kind: "unverified" });
-    expect(await VERIFY(sessionFor(TENANT_1, { audience: "someone-else" }))).toEqual({ kind: "unverified" });
-    expect(await VERIFY(sessionFor(TENANT_1, { issuer: "https://elsewhere.test" }))).toEqual({ kind: "unverified" });
+    expect(await VERIFY(sessionFor(TENANT_1, { audience: "someone-else" }))).toEqual({
+      kind: "unverified",
+    });
+    expect(await VERIFY(sessionFor(TENANT_1, { issuer: "https://elsewhere.test" }))).toEqual({
+      kind: "unverified",
+    });
   });
 
   it("answers unverified for a string that is not a JWT", async () => {
@@ -393,7 +457,9 @@ describe("buildPerTenantDispatch — a browser session reaches its tenant's own 
     dispatch: (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse>;
     defaultCalls: number[];
   } {
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const cache = new TenantGatewayCache({
       source,
       lineage: LINEAGE,
@@ -416,14 +482,20 @@ describe("buildPerTenantDispatch — a browser session reaches its tenant's own 
 
   it("serves the tenant's own entity to a session carrying only its token", async () => {
     const { dispatch, defaultCalls } = edge(VERIFY);
-    const res = await dispatch(req("/v1/widgets", { authorization: `Bearer ${sessionFor(TENANT_1)}` }), null);
+    const res = await dispatch(
+      req("/v1/widgets", { authorization: `Bearer ${sessionFor(TENANT_1)}` }),
+      null,
+    );
     expect(res.status).toBe(200);
     expect(defaultCalls).toHaveLength(0);
   });
 
   it("is the deployment's manifest without the verifier — the defect, held as the control", async () => {
     const { dispatch, defaultCalls } = edge(null);
-    const res = await dispatch(req("/v1/widgets", { authorization: `Bearer ${sessionFor(TENANT_1)}` }), null);
+    const res = await dispatch(
+      req("/v1/widgets", { authorization: `Bearer ${sessionFor(TENANT_1)}` }),
+      null,
+    );
     expect(res.status).toBe(404);
     expect(defaultCalls).toHaveLength(1);
   });
@@ -436,7 +508,12 @@ describe("buildPerTenantDispatch — a browser session reaches its tenant's own 
       [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
       [TENANT_2]: tinyManifest("t-two", "Gadget") as Record<string, unknown>,
     });
-    const cache = new TenantGatewayCache({ source, lineage: LINEAGE, build: (m) => compileWithJwt(m), now: () => 0 });
+    const cache = new TenantGatewayCache({
+      source,
+      lineage: LINEAGE,
+      build: (m) => compileWithJwt(m),
+      now: () => 0,
+    });
     const fallback = compileWithJwt(tinyManifest("default", "Fallback"));
     const dispatch = buildPerTenantDispatch({
       defaultDispatch: (r, b) => fallback.dispatch(r, b),
@@ -452,10 +529,17 @@ describe("buildPerTenantDispatch — a browser session reaches its tenant's own 
   it("does not read a tab-separated Bearer, which the gateway does not read either", async () => {
     // `Bearer<TAB>token` is no Bearer to the gateway, so it authenticates the api key beside it; a
     // routing that matched `\s+` would compile the session's tenant over the key's principal.
-    const raw = req("/x", { "x-api-key": "key-a", authorization: `Bearer\t${sessionFor(TENANT_2)}` });
+    const raw = req("/x", {
+      "x-api-key": "key-a",
+      authorization: `Bearer\t${sessionFor(TENANT_2)}`,
+    });
     expect(await resolveRequestTenant(raw, API_KEYS, VERIFY)).toBe(TENANT_1);
     expect(
-      await resolveRequestTenant(req("/x", { authorization: `Bearer\t${sessionFor(TENANT_2)}` }), API_KEYS, VERIFY),
+      await resolveRequestTenant(
+        req("/x", { authorization: `Bearer\t${sessionFor(TENANT_2)}` }),
+        API_KEYS,
+        VERIFY,
+      ),
     ).toBeNull();
   });
 
@@ -465,7 +549,10 @@ describe("buildPerTenantDispatch — a browser session reaches its tenant's own 
       signingSeedBase64: OTHER_SIGNER.privateKeyBase64,
       publicKeyBase64: OTHER_SIGNER.publicKeyBase64,
     });
-    const res = await dispatch(req("/v1/widgets", { authorization: `Bearer ${forged}`, "x-tenant-id": TENANT_1 }), null);
+    const res = await dispatch(
+      req("/v1/widgets", { authorization: `Bearer ${forged}`, "x-tenant-id": TENANT_1 }),
+      null,
+    );
     expect(res.status).toBe(401);
     expect(defaultCalls).toHaveLength(1);
   });
@@ -497,8 +584,15 @@ describe("buildPerTenantDispatch — the pre-authentication bound runs before th
       verifyCalls.push(token);
       return VERIFY(token);
     };
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
-    const cache = new TenantGatewayCache({ source, lineage: LINEAGE, build: (m) => compileLimited(m, limiter), now: () => 0 });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
+    const cache = new TenantGatewayCache({
+      source,
+      lineage: LINEAGE,
+      build: (m) => compileLimited(m, limiter),
+      now: () => 0,
+    });
     const fallback = compileLimited(tinyManifest("default", "Fallback"), limiter);
     const dispatch = buildPerTenantDispatch({
       defaultDispatch: (r, b) => fallback.dispatch(r, b),
@@ -524,7 +618,9 @@ describe("buildPerTenantDispatch — the pre-authentication bound runs before th
   it("refuses an over-limit request before its signature is verified", async () => {
     const { dispatch, verifyCalls } = limitedEdge(1);
     const token = sessionFor(TENANT_1);
-    expect((await dispatch(req("/v1/widgets", { authorization: `Bearer ${token}` }), null)).status).toBe(200);
+    expect(
+      (await dispatch(req("/v1/widgets", { authorization: `Bearer ${token}` }), null)).status,
+    ).toBe(200);
     expect(verifyCalls).toHaveLength(1);
     const second = await dispatch(req("/v1/widgets", { authorization: `Bearer ${token}` }), null);
     expect(second.status).toBe(429);
@@ -552,16 +648,20 @@ describe("resolveRequestTenant — one canonical spelling on both sides (ADR-047
   it("lowercases an api-key spec's uppercase tenant, in both credential positions", async () => {
     const upper = "00000000-0000-4000-8000-0000000000AB";
     const keys = [parseApiKeySpec(`key-u:operator:${upper}`)];
-    expect(await resolveRequestTenant(req("/x", { "x-api-key": "key-u" }), keys, null)).toBe(upper.toLowerCase());
-    expect(await resolveRequestTenant(req("/x", { authorization: "Bearer key-u" }), keys, null)).toBe(
+    expect(await resolveRequestTenant(req("/x", { "x-api-key": "key-u" }), keys, null)).toBe(
       upper.toLowerCase(),
     );
+    expect(
+      await resolveRequestTenant(req("/x", { authorization: "Bearer key-u" }), keys, null),
+    ).toBe(upper.toLowerCase());
   });
 });
 
 describe("TenantGatewayCache", () => {
   it("builds once per tenant then reuses the compiled server", async () => {
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const { cache, builds } = makeCache(source);
     const first = await serverOf(cache, TENANT_1);
     const second = await serverOf(cache, TENANT_1);
@@ -587,7 +687,9 @@ describe("TenantGatewayCache", () => {
 
   it("rebuilds after ttl expiry", async () => {
     let clock = 0;
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const { cache, builds } = makeCache(source, { ttlMs: 1_000, now: () => clock });
     const first = await serverOf(cache, TENANT_1);
     clock = 999;
@@ -601,7 +703,9 @@ describe("TenantGatewayCache", () => {
 
   it("defaults the ttl to 30s", async () => {
     let clock = 0;
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const { cache, builds } = makeCache(source, { now: () => clock });
     await cache.serverFor(TENANT_1);
     clock = 29_999;
@@ -756,7 +860,9 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
     expect(built.entities?.some((e) => e.name === "Invoice")).toBe(true);
     expect(Object.keys(built.roles ?? {})).toContain("operator");
     expect(Object.keys(built.roles ?? {})).toContain("erp_admin");
-    expect(Object.keys(built.workflows ?? {}).length).toBe(Object.keys(BOOT.workflows ?? {}).length);
+    expect(Object.keys(built.workflows ?? {}).length).toBe(
+      Object.keys(BOOT.workflows ?? {}).length,
+    );
   });
 
   it("routes an INHERITED entity: 403 with lineage against 404 without, over one URL", async () => {
@@ -812,7 +918,9 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
 
   it("resolution runs unconditionally and costs a no-extends manifest zero lookups", async () => {
     const ids: string[] = [];
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const { cache } = makeCache(source, {
       now: () => 0,
       lineage: {
@@ -841,7 +949,13 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
         },
       ],
       relations: [
-        { kind: "many_to_one", from: "Widget", to: "Currency", field: "currency_id", onDelete: "restrict" },
+        {
+          kind: "many_to_one",
+          from: "Widget",
+          to: "Currency",
+          field: "currency_id",
+          onDelete: "restrict",
+        },
       ],
     });
     // The premise: standalone it does not validate, which is why the resolve step precedes it.
@@ -870,7 +984,13 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
         },
       ],
       relations: [
-        { kind: "many_to_one", from: "Widget", to: "Nonexistent", field: "ghost_id", onDelete: "restrict" },
+        {
+          kind: "many_to_one",
+          from: "Widget",
+          to: "Nonexistent",
+          field: "ghost_id",
+          onDelete: "restrict",
+        },
       ],
     });
     const invalid: string[] = [];
@@ -913,7 +1033,9 @@ describe("TenantGatewayCache — a tenant's meta.extends is followed, not merely
 describe("TenantGatewayCache — a lineage that cannot be resolved is refused, never fallen back from", () => {
   function lineageCase(
     stored: Manifest,
-    extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
+    extra: Partial<TenantGatewayCacheCommonOptions> & {
+      readonly lineage?: TenantManifestLineage;
+    } = {},
   ): {
     cache: TenantGatewayCache;
     builds: Manifest[];
@@ -922,12 +1044,15 @@ describe("TenantGatewayCache — a lineage that cannot be resolved is refused, n
   } {
     const refusals: Array<{ tenantId: string; kind: GatewayBuildRefusalKind; detail: string }> = [];
     const invalid: string[] = [];
-    const { cache, builds } = makeCache(fakeSource({ [TENANT_1]: stored as Record<string, unknown> }), {
-      now: () => 0,
-      onBuildRefused: (tenantId, kind, detail) => refusals.push({ tenantId, kind, detail }),
-      onInvalidManifest: (tenantId) => invalid.push(tenantId),
-      ...extra,
-    });
+    const { cache, builds } = makeCache(
+      fakeSource({ [TENANT_1]: stored as Record<string, unknown> }),
+      {
+        now: () => 0,
+        onBuildRefused: (tenantId, kind, detail) => refusals.push({ tenantId, kind, detail }),
+        onInvalidManifest: (tenantId) => invalid.push(tenantId),
+        ...extra,
+      },
+    );
     return { cache, builds, refusals, invalid };
   }
 
@@ -989,7 +1114,10 @@ describe("TenantGatewayCache — a lineage that cannot be resolved is refused, n
   it("memoises all three lineage refusals: the source is read once within the window", async () => {
     const stored = extendingManifest("tenant/acme", "Widget");
     const cases: ReadonlyArray<readonly [GatewayBuildRefusalKind, Manifest]> = [
-      ["lineage_parent_unknown", { ...stored, meta: { ...stored.meta, extends: ["nope/missing"] } }],
+      [
+        "lineage_parent_unknown",
+        { ...stored, meta: { ...stored.meta, extends: ["nope/missing"] } },
+      ],
       ["lineage_cycle", { ...stored, meta: { ...stored.meta, slug: ERP_CORE_PACK_SLUG } }],
       ["lineage_override_undeclared", extendingManifest("tenant/acme", "Invoice")],
     ];
@@ -1082,7 +1210,11 @@ describe("TenantGatewayCache — a lineage that cannot be resolved is refused, n
       string,
       unknown
     >;
-    expect(body).toMatchObject({ status: 503, tenantId: TENANT_1, reason: "lineage_parent_unknown" });
+    expect(body).toMatchObject({
+      status: 503,
+      tenantId: TENANT_1,
+      reason: "lineage_parent_unknown",
+    });
     // The detail is log-only; the permitted parent and the thrown message stay out of the response.
     const text = new TextDecoder().decode(res.body ?? new Uint8Array());
     expect(text).not.toContain("nope/missing");
@@ -1154,7 +1286,11 @@ describe("buildPerTenantDispatch — two tenants, two manifests, one edge", () =
       {
         method: "POST",
         url: "/v1/widgets",
-        headers: { host: "api.example.com", "x-api-key": "key-a", "content-type": "application/json" },
+        headers: {
+          host: "api.example.com",
+          "x-api-key": "key-a",
+          "content-type": "application/json",
+        },
         remoteAddress: "203.0.113.1",
       },
       body,
@@ -1202,7 +1338,9 @@ describe("TenantGatewayCache — capacity", () => {
 describe("per-tenant gateways — observability parity", () => {
   it("emits a PipelineExecution per request when the build passes onExecution", async () => {
     const executions: { operationId: string | null; outcome: string }[] = [];
-    const source = fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const cache = new TenantGatewayCache({
       lineage: LINEAGE,
       source,
@@ -1236,14 +1374,18 @@ describe("per-tenant gateways — observability parity", () => {
 
 describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
   it("is total over the declared kinds, in both directions", () => {
-    expect(Object.keys(GATEWAY_BUILD_REFUSALS).sort()).toEqual([...GATEWAY_BUILD_REFUSAL_KINDS].sort());
+    expect(Object.keys(GATEWAY_BUILD_REFUSALS).sort()).toEqual(
+      [...GATEWAY_BUILD_REFUSAL_KINDS].sort(),
+    );
     for (const kind of GATEWAY_BUILD_REFUSAL_KINDS) {
       expect(typeof GATEWAY_BUILD_REFUSALS[kind].permanent).toBe("boolean");
     }
   });
 
   it("names exactly the deliberate refusals as permanent: four build, three lineage, one assignment", () => {
-    const permanent = GATEWAY_BUILD_REFUSAL_KINDS.filter((k) => GATEWAY_BUILD_REFUSALS[k].permanent);
+    const permanent = GATEWAY_BUILD_REFUSAL_KINDS.filter(
+      (k) => GATEWAY_BUILD_REFUSALS[k].permanent,
+    );
     expect([...permanent].sort()).toEqual([
       "abac_obligation_unevaluable",
       "column_encryption_unavailable",
@@ -1274,7 +1416,11 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
   });
 
   it("carries a kind for each of the three kernel lineage throws", () => {
-    for (const kind of ["lineage_cycle", "lineage_override_undeclared", "lineage_parent_unknown"] as const) {
+    for (const kind of [
+      "lineage_cycle",
+      "lineage_override_undeclared",
+      "lineage_parent_unknown",
+    ] as const) {
       expect(GATEWAY_BUILD_REFUSAL_KINDS).toContain(kind);
     }
   });
@@ -1287,7 +1433,9 @@ describe("GATEWAY_BUILD_REFUSALS — the permanence vocabulary", () => {
 /** A cache whose build always throws `err`, plus a counter of build attempts. */
 function refusingCache(
   err: unknown,
-  extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
+  extra: Partial<TenantGatewayCacheCommonOptions> & {
+    readonly lineage?: TenantManifestLineage;
+  } = {},
 ): {
   cache: TenantGatewayCache;
   attempts: () => number;
@@ -1314,7 +1462,9 @@ function refusingCache(
 
 describe("TenantGatewayCache — a build that fails is refused, never swapped for the deployment's gateway", () => {
   it("refuses a manifest the deployment cannot discharge the obligations of, via the real thrown class", async () => {
-    const source = fakeSource({ [TENANT_1]: obligationManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: obligationManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const refusals: GatewayBuildRefusalKind[] = [];
     const cache = new TenantGatewayCache({
       lineage: LINEAGE,
@@ -1334,7 +1484,11 @@ describe("TenantGatewayCache — a build that fails is refused, never swapped fo
       new ColumnEncryptionUnavailable("no key for Patient.mrn (phi)", ["Patient.mrn (phi)"]),
     );
     const resolved = await cache.serverFor(TENANT_1);
-    expect(resolved).toEqual({ kind: "refused", reason: "column_encryption_unavailable", retryAfterSeconds: 60 });
+    expect(resolved).toEqual({
+      kind: "refused",
+      reason: "column_encryption_unavailable",
+      retryAfterSeconds: 60,
+    });
     expect(refusals).toHaveLength(1);
   });
 
@@ -1386,7 +1540,9 @@ describe("TenantGatewayCache — a build that fails is refused, never swapped fo
   });
 
   it("floors the advertised retry at one second, so a sub-second window cannot advertise zero", async () => {
-    const { cache } = refusingCache(new ColumnEncryptionUnavailable("no key", []), { refusalRetryMs: 10 });
+    const { cache } = refusingCache(new ColumnEncryptionUnavailable("no key", []), {
+      refusalRetryMs: 10,
+    });
     expect(await cache.serverFor(TENANT_1)).toMatchObject({ retryAfterSeconds: 1 });
   });
 
@@ -1431,7 +1587,9 @@ describe("TenantGatewayCache — a build that fails is refused, never swapped fo
   it("does not throw when onBuildRefused is not wired", async () => {
     const cache = new TenantGatewayCache({
       lineage: LINEAGE,
-      source: fakeSource({ [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown> }),
+      source: fakeSource({
+        [TENANT_1]: tinyManifest("t-one", "Widget") as Record<string, unknown>,
+      }),
       build: (): OperateHttpServer => {
         throw new ColumnEncryptionUnavailable("no key", []);
       },
@@ -1444,7 +1602,9 @@ describe("TenantGatewayCache — a build that fails is refused, never swapped fo
 describe("buildPerTenantDispatch — a refused tenant gets 503 and never the default gateway", () => {
   function refusingEdge(
     err: unknown,
-    extra: Partial<TenantGatewayCacheCommonOptions> & { readonly lineage?: TenantManifestLineage } = {},
+    extra: Partial<TenantGatewayCacheCommonOptions> & {
+      readonly lineage?: TenantManifestLineage;
+    } = {},
   ): {
     dispatch: (raw: RawHttpRequest, body: Uint8Array | null) => Promise<RawHttpResponse>;
     defaultCalls: () => number;
@@ -1467,7 +1627,10 @@ describe("buildPerTenantDispatch — a refused tenant gets 503 and never the def
   }
 
   function bodyOf(res: RawHttpResponse): Record<string, unknown> {
-    return JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as Record<string, unknown>;
+    return JSON.parse(new TextDecoder().decode(res.body ?? new Uint8Array())) as Record<
+      string,
+      unknown
+    >;
   }
 
   it("answers 503 for a permanent refusal and does not call the default dispatch at all", async () => {
@@ -1494,7 +1657,9 @@ describe("buildPerTenantDispatch — a refused tenant gets 503 and never the def
     const { dispatch } = refusingEdge(new ColumnEncryptionUnavailable("no key", []));
     const res = await dispatch(req("/v1/widgets", { "x-api-key": "key-a" }), null);
     expect(res.headers["content-type"]).toBe("application/problem+json");
-    expect(res.headers["content-length"]).toBe((res.body ?? new Uint8Array()).byteLength.toString());
+    expect(res.headers["content-length"]).toBe(
+      (res.body ?? new Uint8Array()).byteLength.toString(),
+    );
     expect(bodyOf(res)).toMatchObject({
       type: "https://crossengin.io/problems/tenant-gateway-unavailable",
       status: 503,
@@ -1514,7 +1679,9 @@ describe("buildPerTenantDispatch — a refused tenant gets 503 and never the def
   it("leaks neither the error message nor any entity, field or classification name", async () => {
     const message =
       "refusing to serve: Patient.mrn (phi), Citizen.national_id (regulated) have no encryption key";
-    const { dispatch } = refusingEdge(new ColumnEncryptionUnavailable(message, ["Patient.mrn (phi)"]));
+    const { dispatch } = refusingEdge(
+      new ColumnEncryptionUnavailable(message, ["Patient.mrn (phi)"]),
+    );
     const res = await dispatch(req("/v1/widgets", { "x-api-key": "key-a" }), null);
     const text = new TextDecoder().decode(res.body ?? new Uint8Array());
     expect(text).not.toContain(message);
@@ -1524,7 +1691,9 @@ describe("buildPerTenantDispatch — a refused tenant gets 503 and never the def
   });
 
   it("leaks nothing from an ABAC obligation refusal either, which names policy keys", async () => {
-    const source = fakeSource({ [TENANT_1]: obligationManifest("t-one", "Widget") as Record<string, unknown> });
+    const source = fakeSource({
+      [TENANT_1]: obligationManifest("t-one", "Widget") as Record<string, unknown>,
+    });
     const cache = new TenantGatewayCache({
       source,
       lineage: LINEAGE,

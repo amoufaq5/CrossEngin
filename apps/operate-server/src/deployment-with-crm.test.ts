@@ -134,7 +134,9 @@ describe("deploy/with-crm — the order the CRM needs", () => {
     const erpChain = [...dependsOn(serviceBlock(BASE, "api")).entries()]
       .filter(([, cond]) => cond === "service_completed_successfully")
       .map(([name]) => name);
-    expect(erpChain.length, "the base api's one-shot chain was not found").toBeGreaterThanOrEqual(5);
+    expect(erpChain.length, "the base api's one-shot chain was not found").toBeGreaterThanOrEqual(
+      5,
+    );
     const crmMigrate = dependsOn(serviceBlock(OVERLAY, "crm-migrate"));
     for (const step of erpChain) {
       expect(crmMigrate.get(step), `crm-migrate does not wait for ${step}`).toBe(
@@ -199,19 +201,23 @@ describe("deploy/with-crm — no secret on a command line", () => {
     // `$$` is Compose's escape and leaves the variable for the container's shell, so argv carries the
     // name; a `${…}` there would put the value in argv, readable by anyone who can run `ps`.
     const text = live(OVERLAY);
-    const commandBlocks = [...text.matchAll(/^ {4}(command|entrypoint):([^\n]*\n(?: {6,}[^\n]*\n?)*)/gm)].map(
-      (m) => m[2] ?? "",
-    );
+    const commandBlocks = [
+      ...text.matchAll(/^ {4}(command|entrypoint):([^\n]*\n(?: {6,}[^\n]*\n?)*)/gm),
+    ].map((m) => m[2] ?? "");
     expect(commandBlocks.length).toBeGreaterThanOrEqual(2);
     for (const block of commandBlocks) {
-      expect(block.replace(/\$\$/g, ""), "a command interpolates a value").not.toMatch(/\$\{?[A-Za-z_]/);
+      expect(block.replace(/\$\$/g, ""), "a command interpolates a value").not.toMatch(
+        /\$\{?[A-Za-z_]/,
+      );
     }
   });
 
   it("mounts the agent keys read-only for the scheduler alone", () => {
     expect(serviceBlock(OVERLAY, "crm-scheduler")).toMatch(/:\/run\/secrets:ro$/m);
     expect(serviceBlock(OVERLAY, "crm-api")).not.toContain("/run/secrets");
-    expect(readFileSync(resolve(DEPLOY, "../.gitignore"), "utf8")).toContain("deploy/with-crm/secrets/");
+    expect(readFileSync(resolve(DEPLOY, "../.gitignore"), "utf8")).toContain(
+      "deploy/with-crm/secrets/",
+    );
   });
 });
 
@@ -219,13 +225,20 @@ describe("deploy/with-crm/.env.example documents what the overlay reads", () => 
   const assigned = new Set(
     [...OVERLAY_ENV.matchAll(/^#?([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1] ?? ""),
   );
-  const baseDocumented = new Set([...BASE_ENV.matchAll(/^#?\s?([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1] ?? ""));
+  const baseDocumented = new Set(
+    [...BASE_ENV.matchAll(/^#?\s?([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1] ?? ""),
+  );
 
   it("names every variable the overlay interpolates, here or in deploy/.env.example", () => {
-    const used = new Set([...live(OVERLAY).matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)].map((m) => m[1] ?? ""));
+    const used = new Set(
+      [...live(OVERLAY).matchAll(/\$\{([A-Z][A-Z0-9_]*)/g)].map((m) => m[1] ?? ""),
+    );
     expect(used.size).toBeGreaterThanOrEqual(8);
     for (const name of used) {
-      expect(assigned.has(name) || baseDocumented.has(name), `${name} is read and documented nowhere`).toBe(true);
+      expect(
+        assigned.has(name) || baseDocumented.has(name),
+        `${name} is read and documented nowhere`,
+      ).toBe(true);
     }
   });
 
@@ -237,7 +250,12 @@ describe("deploy/with-crm/.env.example documents what the overlay reads", () => 
 
   it("names the model as an exact tag and the memory ceilings the guide's table uses", () => {
     expect(OVERLAY_ENV).toMatch(/^OPERATE_AI_MODEL=qwen2\.5:7b-instruct-q4_K_M$/m);
-    for (const name of ["DB_MEMORY_LIMIT", "OLLAMA_MEMORY_LIMIT", "CRM_API_MEMORY_LIMIT", "CRM_SCHEDULER_MEMORY_LIMIT"]) {
+    for (const name of [
+      "DB_MEMORY_LIMIT",
+      "OLLAMA_MEMORY_LIMIT",
+      "CRM_API_MEMORY_LIMIT",
+      "CRM_SCHEDULER_MEMORY_LIMIT",
+    ]) {
       expect(assigned.has(name), name).toBe(true);
     }
   });
@@ -271,17 +289,25 @@ describe("the console's Android asset links (ADR-0614)", () => {
     expect(text).toMatch(/handle \/\.well-known\/assetlinks\.json \{\n\t+respond 404\n/);
     // Both served forms require a package name and a fingerprint of the expected shape, so a
     // malformed value falls through to that 404 rather than being served.
-    const matchers = [...text.matchAll(/^\t@twa_assetlinks_(?:one|two) \{[\s\S]*?\n\t\}/gm)].map((m) => m[0]);
+    const matchers = [...text.matchAll(/^\t@twa_assetlinks_(?:one|two) \{[\s\S]*?\n\t\}/gm)].map(
+      (m) => m[0],
+    );
     expect(matchers).toHaveLength(2);
     for (const m of matchers) {
       expect(m).toContain("{env.TWA_PACKAGE_NAME}.matches(");
-      expect(m).toContain('{env.TWA_SHA256_CERT_FINGERPRINT}.matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$")');
+      expect(m).toContain(
+        '{env.TWA_SHA256_CERT_FINGERPRINT}.matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$")',
+      );
     }
   });
 
   it("are configured from the environment, defaulted empty, and documented commented out", () => {
     const caddy = serviceBlock(BASE, "caddy");
-    for (const name of ["TWA_PACKAGE_NAME", "TWA_SHA256_CERT_FINGERPRINT", "TWA_SHA256_CERT_FINGERPRINT_2"]) {
+    for (const name of [
+      "TWA_PACKAGE_NAME",
+      "TWA_SHA256_CERT_FINGERPRINT",
+      "TWA_SHA256_CERT_FINGERPRINT_2",
+    ]) {
       expect(caddy, name).toContain(`${name}: \${${name}:-}`);
       expect(BASE_ENV, name).toMatch(new RegExp(`^#${name}=`, "m"));
     }
@@ -295,7 +321,9 @@ describe("deploy/with-crm/compose — the one command", () => {
     expect(text).toContain("files=(-f docker-compose.yml)");
     expect(text).toContain("files+=(-f docker-compose.ai.yml)");
     expect(text).toContain("files+=(-f with-crm/docker-compose.crm.yml)");
-    expect(text.indexOf("docker-compose.ai.yml")).toBeLessThan(text.indexOf("with-crm/docker-compose.crm.yml"));
+    expect(text.indexOf("docker-compose.ai.yml")).toBeLessThan(
+      text.indexOf("with-crm/docker-compose.crm.yml"),
+    );
     expect(text).toContain('if [ "${WITH_AI:-1}" != "0" ]');
   });
 

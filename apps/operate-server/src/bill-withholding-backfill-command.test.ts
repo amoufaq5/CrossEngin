@@ -46,7 +46,13 @@ describe("parseBillWithholdingBackfillArgs", () => {
   it("accepts --all-tenants with a manifest file", () => {
     expect(
       parseBillWithholdingBackfillArgs(["--manifest", "m.json", "--store", "pg", "--all-tenants"]),
-    ).toMatchObject({ manifestPath: "m.json", allTenants: true, tenantId: null, plan: false, format: "human" });
+    ).toMatchObject({
+      manifestPath: "m.json",
+      allTenants: true,
+      tenantId: null,
+      plan: false,
+      format: "human",
+    });
   });
 
   it("answers help without any required flag", () => {
@@ -55,7 +61,10 @@ describe("parseBillWithholdingBackfillArgs", () => {
 
   const refused: readonly (readonly [string, readonly string[]])[] = [
     ["no pack or manifest", ["--store", "pg", "--all-tenants"]],
-    ["both pack and manifest", ["--pack", "erp-core", "--manifest", "m.json", "--store", "pg", "--all-tenants"]],
+    [
+      "both pack and manifest",
+      ["--pack", "erp-core", "--manifest", "m.json", "--store", "pg", "--all-tenants"],
+    ],
     ["no store", ["--pack", "erp-core", "--all-tenants"]],
     ["the in-memory store", ["--pack", "erp-core", "--store", "memory", "--all-tenants"]],
     ["no scope", ["--pack", "erp-core", "--store", "pg"]],
@@ -63,7 +72,10 @@ describe("parseBillWithholdingBackfillArgs", () => {
     ["a malformed tenant", ["--pack", "erp-core", "--store", "pg", "--tenant", "x;drop"]],
     ["a bad format", ["--pack", "erp-core", "--store", "pg", "--all-tenants", "--format", "yaml"]],
     ["an unknown flag", ["--pack", "erp-core", "--store", "pg", "--all-tenants", "--confirm"]],
-    ["a flag missing its value", ["--pack", "erp-core", "--store", "pg", "--all-tenants", "--schema"]],
+    [
+      "a flag missing its value",
+      ["--pack", "erp-core", "--store", "pg", "--all-tenants", "--schema"],
+    ],
   ];
   for (const [name, argv] of refused) {
     it(`refuses ${name}`, () => {
@@ -193,7 +205,9 @@ describe("runBillWithholdingBackfill refusals", () => {
     const stripped = {
       ...core,
       entities: (core.entities ?? []).map((e) =>
-        e.name === "Bill" ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") } : e,
+        e.name === "Bill"
+          ? { ...e, fields: e.fields.filter((f) => f.name !== "withholding_total") }
+          : e,
       ),
     };
     const dir = await mkdtemp(join(tmpdir(), "backfill-"));
@@ -210,7 +224,9 @@ describe("runBillWithholdingBackfill refusals", () => {
   });
 
   it("refuses schema_not_provisioned on pg-columns when the schema is absent, and closes the connection", async () => {
-    const conn = fakeConn((sql) => (sql.includes("pg_namespace") ? rows([{ present: false }]) : rows([])));
+    const conn = fakeConn((sql) =>
+      sql.includes("pg_namespace") ? rows([{ present: false }]) : rows([]),
+    );
     const r = await runBillWithholdingBackfill({ ...base, store: "pg-columns" }, () => conn);
     expect(r.refusal).toMatchObject({ reason: "schema_not_provisioned" });
     expect(r.refusal?.detail).toContain("schema_absent public");
@@ -220,12 +236,17 @@ describe("runBillWithholdingBackfill refusals", () => {
 
   it("refuses a tenant serving its own activated manifest", async () => {
     const conn = fakeConn((sql) =>
-      sql.includes("operate_tenant_manifests") ? rows([{ manifest: { meta: { slug: "own" } } }]) : rows([]),
+      sql.includes("operate_tenant_manifests")
+        ? rows([{ manifest: { meta: { slug: "own" } } }])
+        : rows([]),
     );
     const r = await runBillWithholdingBackfill(base, () => conn);
     expect(r.refusal).toBeNull();
     expect(r.tenants).toEqual([
-      expect.objectContaining({ tenantId: TENANT, refusal: expect.objectContaining({ reason: "tenant_manifest_unsupported" }) }),
+      expect.objectContaining({
+        tenantId: TENANT,
+        refusal: expect.objectContaining({ reason: "tenant_manifest_unsupported" }),
+      }),
     ]);
     expect(r.ok).toBe(false);
   });
@@ -236,7 +257,10 @@ describe("runBillWithholdingBackfill refusals", () => {
       return rows([]);
     });
     const r = await runBillWithholdingBackfill(base, () => conn);
-    expect(r.tenants[0]?.refusal).toEqual({ reason: "tenant_manifest_unreadable", detail: "TypeError" });
+    expect(r.tenants[0]?.refusal).toEqual({
+      reason: "tenant_manifest_unreadable",
+      detail: "TypeError",
+    });
   });
 
   it("walks only tenants that can still pay a bill under --all-tenants, and reads each one's own manifest", async () => {
@@ -254,7 +278,10 @@ describe("runBillWithholdingBackfill refusals", () => {
       }
       return rows([]);
     });
-    const r = await runBillWithholdingBackfill({ ...base, tenantId: null, allTenants: true }, () => conn);
+    const r = await runBillWithholdingBackfill(
+      { ...base, tenantId: null, allTenants: true },
+      () => conn,
+    );
     expect(statusParams).toEqual([["active", "suspended", "archived"]]);
     expect(manifestReads).toEqual(expect.arrayContaining([TENANT, OTHER]));
     expect(r.tenants.map((t) => t.tenantId)).toEqual([TENANT, OTHER]);
@@ -273,7 +300,9 @@ describe("backfillColumnStore", () => {
     expect(built.kind).toBe("store");
     if (built.kind !== "store") return;
     await built.store.listPage(TENANT, "Bill", { sort: [], filters: [], limit: 10, cursor: null });
-    expect(statements.some((s) => s.includes("set_config") && s.includes("column_encryption_key"))).toBe(false);
+    expect(
+      statements.some((s) => s.includes("set_config") && s.includes("column_encryption_key")),
+    ).toBe(false);
     expect(statements.some((s) => /FROM\s+"?public"?\."?bill"?/i.test(s))).toBe(true);
   });
 
@@ -285,12 +314,18 @@ describe("backfillColumnStore", () => {
         e.name === "Bill"
           ? {
               ...e,
-              fields: e.fields.map((f) => (f.name === "currency" ? { ...f, classification: "phi" as const } : f)),
+              fields: e.fields.map((f) =>
+                f.name === "currency" ? { ...f, classification: "phi" as const } : f,
+              ),
             }
           : e,
       ),
     };
-    const built = backfillColumnStore(fakeConn(() => rows([])), encrypting, null);
+    const built = backfillColumnStore(
+      fakeConn(() => rows([])),
+      encrypting,
+      null,
+    );
     expect(built).toMatchObject({ kind: "refused" });
     expect(built.kind === "refused" ? built.detail : "").toContain("Bill.currency");
   });

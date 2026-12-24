@@ -153,7 +153,11 @@ export function buildActivationCheck(opts: ActivationCheckOptions): ActivationCh
       // An assignment naming a pack this deployment no longer sells: nothing this tenant activates
       // can be served until it is reassigned, so the activation is refused by that name.
       if (err instanceof Error && err.name === "IndustryPackUnservable") {
-        return { kind: "industry_pack_unservable", sentence: sentenceFor("industry_pack_unservable", null), issues: [] };
+        return {
+          kind: "industry_pack_unservable",
+          sentence: sentenceFor("industry_pack_unservable", null),
+          issues: [],
+        };
       }
       throw err;
     }

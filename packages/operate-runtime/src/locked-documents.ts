@@ -72,7 +72,14 @@ export interface LockedDocumentSpec {
   };
 }
 
-const SALES_ORDER_LOCKED_STATES = ["confirmed", "fulfilled", "invoiced", "closed", "placed", "returned"] as const;
+const SALES_ORDER_LOCKED_STATES = [
+  "confirmed",
+  "fulfilled",
+  "invoiced",
+  "closed",
+  "placed",
+  "returned",
+] as const;
 
 /** In the order `defaultWriteGuards` pushes them; `compile.ts` interleaves other guards between some. */
 export const LOCKED_DOCUMENT_SPECS: readonly LockedDocumentSpec[] = [
@@ -127,7 +134,11 @@ export const LOCKED_DOCUMENT_SPECS: readonly LockedDocumentSpec[] = [
     lockedError: "purchase_order_locked",
     childLockedError: "purchase_order_locked_lines",
     noun: "approved purchase order",
-    nounByState: { submitted: "submitted purchase order", received: "received purchase order", closed: "closed purchase order" },
+    nounByState: {
+      submitted: "submitted purchase order",
+      received: "received purchase order",
+      closed: "closed purchase order",
+    },
     corrections: { cancel: "cancel it instead" },
   },
   {
@@ -228,7 +239,11 @@ export function correctionHints(
     if (wf.kind !== "entityLifecycle" || wf.entity !== entity) continue;
     for (const state of lockedStates) {
       const clauses = wf.transitions
-        .filter((t) => corrections[t.name] !== undefined && (Array.isArray(t.from) ? t.from : [t.from]).includes(state))
+        .filter(
+          (t) =>
+            corrections[t.name] !== undefined &&
+            (Array.isArray(t.from) ? t.from : [t.from]).includes(state),
+        )
         .map((t) => corrections[t.name] as string);
       if (clauses.length > 0) hints[state] = clauses.join("; or ");
     }
@@ -246,20 +261,31 @@ export function lockedDocumentConfigs(
   const lifecycleField = lifecycleStateField(manifest, spec.entity);
   if (spec.stateFieldSource === "lifecycle" && lifecycleField === null) return [];
   const useLifecycle = spec.stateFieldSource !== "state" && lifecycleField !== null;
-  const plain = spec.stateFieldSource === "lifecycle_or_state" && lifecycleField === null ? spec.withoutLifecycle : undefined;
+  const plain =
+    spec.stateFieldSource === "lifecycle_or_state" && lifecycleField === null
+      ? spec.withoutLifecycle
+      : undefined;
   const base: LockedDocumentConfig = {
     entity: spec.entity,
     ...(useLifecycle ? { stateField: lifecycleField } : {}),
     lockedStates: spec.lockedStates,
     ...(plain !== undefined
-      ? { allowedUpdateTransitions: plain.allowedUpdateTransitions, ignoredFields: plain.ignoredFields }
+      ? {
+          allowedUpdateTransitions: plain.allowedUpdateTransitions,
+          ignoredFields: plain.ignoredFields,
+        }
       : {}),
     lockedError: spec.lockedError,
     ...(spec.childLockedError !== undefined ? { childLockedError: spec.childLockedError } : {}),
     noun: spec.noun,
     ...(spec.nounByState !== undefined ? { nounByState: spec.nounByState } : {}),
-    hintByState: plain !== undefined ? plain.hintByState : correctionHints(manifest, spec.entity, spec.lockedStates, spec.corrections),
-    ...(spec.fillableWhileLocked !== undefined ? { fillableWhileLocked: spec.fillableWhileLocked } : {}),
+    hintByState:
+      plain !== undefined
+        ? plain.hintByState
+        : correctionHints(manifest, spec.entity, spec.lockedStates, spec.corrections),
+    ...(spec.fillableWhileLocked !== undefined
+      ? { fillableWhileLocked: spec.fillableWhileLocked }
+      : {}),
   };
   const present = spec.children.filter((c) => entityNames.has(c.entity));
   if (present.length === 0) return [base];
@@ -272,5 +298,7 @@ export function lockedDocumentGuardsFor(
   entityNames: ReadonlySet<string>,
   entity: string,
 ): readonly WriteGuard[] {
-  return lockedDocumentConfigs(manifest, entityNames, lockedDocumentSpec(entity)).map(lockedDocumentGuard);
+  return lockedDocumentConfigs(manifest, entityNames, lockedDocumentSpec(entity)).map(
+    lockedDocumentGuard,
+  );
 }

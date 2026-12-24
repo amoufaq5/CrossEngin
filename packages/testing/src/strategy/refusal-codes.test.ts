@@ -20,7 +20,9 @@ import { REPO_ROOT } from "./workspace-sql-scan.js";
 const producers = readRefusalProducers();
 const scan = scanRefusalCodes(producers);
 const census = resolveRefusalCensus(scan, producers);
-const catalogKeys = readRefusalCatalogKeys(readFileSync(join(REPO_ROOT, REFUSAL_CATALOG_FILE), "utf8"));
+const catalogKeys = readRefusalCatalogKeys(
+  readFileSync(join(REPO_ROOT, REFUSAL_CATALOG_FILE), "utf8"),
+);
 
 describe("the refusal census over the workspace", () => {
   it("reads enough of the tree for a clean answer to mean something", () => {
@@ -47,7 +49,11 @@ describe("the refusal census over the workspace", () => {
   });
 
   it("has a catalog entry for every code the server can answer, and none for a code it no longer does", () => {
-    expect(compareRefusalCatalog(census, catalogKeys)).toEqual({ missing: [], stale: [], duplicated: [] });
+    expect(compareRefusalCatalog(census, catalogKeys)).toEqual({
+      missing: [],
+      stale: [],
+      duplicated: [],
+    });
   });
 });
 
@@ -55,22 +61,32 @@ describe("the census fails on the edits it exists for", () => {
   const file = "packages/operate-runtime/src/zz-new.ts";
 
   it("reports a new computed code nobody declared", () => {
-    const extra: ProducerSource = { file, text: "export const h = () => json(409, { error: whichever(), detail: 'x' });" };
+    const extra: ProducerSource = {
+      file,
+      text: "export const h = () => json(409, { error: whichever(), detail: 'x' });",
+    };
     const all = [...producers, extra];
-    const found = resolveRefusalCensus(scanRefusalCodes(all), all).findings.map((f) => `${f.kind} ${f.key}`);
+    const found = resolveRefusalCensus(scanRefusalCodes(all), all).findings.map(
+      (f) => `${f.kind} ${f.key}`,
+    );
     expect(found).toEqual([`undeclared_site ${file}::whichever()`]);
   });
 
   it("reports a new literal code the catalog does not explain", () => {
-    const extra: ProducerSource = { file, text: 'export const h = () => json(422, { error: "brand_new_refusal", detail: "x" });' };
+    const extra: ProducerSource = {
+      file,
+      text: 'export const h = () => json(422, { error: "brand_new_refusal", detail: "x" });',
+    };
     const all = [...producers, extra];
-    expect(compareRefusalCatalog(resolveRefusalCensus(scanRefusalCodes(all), all), catalogKeys).missing).toEqual([
-      "brand_new_refusal",
-    ]);
+    expect(
+      compareRefusalCatalog(resolveRefusalCensus(scanRefusalCodes(all), all), catalogKeys).missing,
+    ).toEqual(["brand_new_refusal"]);
   });
 
   it("reports a stale entry and a declaration whose site is gone", () => {
-    expect(compareRefusalCatalog(census, [...catalogKeys, "no_longer_emitted"]).stale).toEqual(["no_longer_emitted"]);
+    expect(compareRefusalCatalog(census, [...catalogKeys, "no_longer_emitted"]).stale).toEqual([
+      "no_longer_emitted",
+    ]);
     const findings = resolveRefusalCensus(scan, producers, {
       ...REFUSAL_CODE_SOURCES,
       [`${file}::gone`]: { occurrences: 1, sources: [{ kind: "forwarded", reason: "x" }] },
@@ -95,7 +111,14 @@ describe("the census fails on the edits it exists for", () => {
       ...REFUSAL_CODE_SOURCES,
       [key]: {
         occurrences: 1,
-        sources: [{ kind: "vocabulary", file: "apps/operate-server/src/ai-assist.ts", constant: "NO_SUCH_THING", take: "members" }],
+        sources: [
+          {
+            kind: "vocabulary",
+            file: "apps/operate-server/src/ai-assist.ts",
+            constant: "NO_SUCH_THING",
+            take: "members",
+          },
+        ],
       },
     }).findings;
     expect(findings.map((f) => f.kind)).toEqual(["vocabulary_unreadable"]);

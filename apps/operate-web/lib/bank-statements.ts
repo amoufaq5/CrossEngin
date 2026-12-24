@@ -77,7 +77,11 @@ export interface ImportResult {
     readonly notAddingUp: readonly string[];
   };
   /** On a dry run, the balances the file states. */
-  readonly balances?: readonly { readonly statementReference: string; readonly closingDate: string; readonly closingBalance: string }[];
+  readonly balances?: readonly {
+    readonly statementReference: string;
+    readonly closingDate: string;
+    readonly closingBalance: string;
+  }[];
 }
 
 /** One reason the statement and the ledger differ, as the server worked it out (ADR-0594). */
@@ -112,7 +116,11 @@ export interface LedgerReconciliation {
   readonly status: "agrees" | "differs" | "no_ledger_account" | "no_statement_balance";
   readonly currency: string;
   readonly comparedIn: "functional" | "transaction";
-  readonly ledgerAccount?: { readonly id: string; readonly code: string | null; readonly name: string | null };
+  readonly ledgerAccount?: {
+    readonly id: string;
+    readonly code: string | null;
+    readonly name: string | null;
+  };
   readonly statement: {
     readonly reference: string | null;
     readonly closingDate: string;
@@ -126,7 +134,9 @@ export interface LedgerReconciliation {
   readonly explained?: string;
   readonly unexplained?: string;
   readonly causes?: Readonly<Record<Exclude<LedgerCauseKey, "ledgerWithoutLine">, LedgerCause>> & {
-    readonly ledgerWithoutLine: LedgerCause & { readonly bySource?: readonly LedgerWithoutLineGroup[] };
+    readonly ledgerWithoutLine: LedgerCause & {
+      readonly bySource?: readonly LedgerWithoutLineGroup[];
+    };
   };
 }
 
@@ -139,13 +149,19 @@ export function ledgerReconciliation(
   pick: { readonly asOf?: string; readonly statementId?: string } = {},
 ): Promise<LedgerReconciliation> {
   const q = new URLSearchParams({ bankAccountId });
-  if (pick.statementId !== undefined && pick.statementId !== "") q.set("statementId", pick.statementId);
+  if (pick.statementId !== undefined && pick.statementId !== "")
+    q.set("statementId", pick.statementId);
   else if (pick.asOf !== undefined && pick.asOf !== "") q.set("asOf", pick.asOf);
   return call("GET", `/api/v1/bank-statements/ledger-reconciliation?${q.toString()}`);
 }
 
 /** How a recorded statement chains to the one before it (ADR-0599). */
-export type StatementContinuity = "first" | "continuous" | "balance_break" | "date_gap" | "opening_unstated";
+export type StatementContinuity =
+  | "first"
+  | "continuous"
+  | "balance_break"
+  | "date_gap"
+  | "opening_unstated";
 
 /** One recorded statement of a bank account, newest first. */
 export interface RecordedStatement {
@@ -426,7 +442,10 @@ export async function listBankLines(
  * A line's match options. `wide` asks the server to search more payments and lines than it does by
  * default (ADR-0515); it is still bounded, and the answer says which depth it searched at.
  */
-export function matchOptions(lineId: string, search: SearchDepth = "standard"): Promise<LineMatchOptions> {
+export function matchOptions(
+  lineId: string,
+  search: SearchDepth = "standard",
+): Promise<LineMatchOptions> {
   const q = search === "wide" ? "?search=wide" : "";
   return call("GET", `/api/v1/bank-statements/lines/${encodeURIComponent(lineId)}/candidates${q}`);
 }

@@ -67,7 +67,9 @@ const PROVISIONED_OWNER_QUESTION = `SELECT EXISTS (
  * exists **and** carries the marker only that step writes — and the answer is used only when the
  * variable is unset. A failed read answers `null`, the behaviour before this existed.
  */
-export async function adoptProvisionedTenantSchemaOwner(conn: PgConnection): Promise<string | null> {
+export async function adoptProvisionedTenantSchemaOwner(
+  conn: PgConnection,
+): Promise<string | null> {
   try {
     const result = await conn.query<Record<string, unknown>>(PROVISIONED_OWNER_QUESTION, [
       SHIPPED_TENANT_SCHEMA_OWNER,

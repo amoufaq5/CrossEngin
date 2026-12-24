@@ -5,7 +5,12 @@ import {
   UnadmittedExpressionDefaultError,
 } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
-import { joinTableColumns, joinTableName, resolvedFields, toTableName } from "@crossengin/kernel/ddl";
+import {
+  joinTableColumns,
+  joinTableName,
+  resolvedFields,
+  toTableName,
+} from "@crossengin/kernel/ddl";
 import {
   requiresEncryptionAtRest,
   type DataClassification,
@@ -396,7 +401,9 @@ export function relationDeleteIndex(manifest: Manifest): ReadonlyMap<string, OnD
  * reference contributed by a **trait** orders the tables too — the entity's
  * field list alone would miss it.
  */
-export function topologicalEntityOrder(plans: ReadonlyMap<string, EntityTablePlan>): readonly string[] {
+export function topologicalEntityOrder(
+  plans: ReadonlyMap<string, EntityTablePlan>,
+): readonly string[] {
   const names = [...plans.keys()];
   const present = new Set(names);
   const deps = new Map<string, Set<string>>();

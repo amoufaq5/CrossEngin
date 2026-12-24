@@ -574,9 +574,7 @@ describe("FallbackIncidentDeclarer — closeOut", () => {
     const d = new FallbackIncidentDeclarer({ primary: primary.declarer });
     const record = await d.declare(request());
     expect(await d.closeOut(record.id, CLOSE_OUT)).toBe("cancelled");
-    expect(primary.closedOut).toEqual([
-      { incidentId: record.id, reason: CLOSE_OUT.reason },
-    ]);
+    expect(primary.closedOut).toEqual([{ incidentId: record.id, reason: CLOSE_OUT.reason }]);
   });
 
   it("passes a human_owned close-out through unchanged", async () => {
@@ -637,9 +635,7 @@ describe("FallbackIncidentDeclarer — closeOut", () => {
       fallback: fallback.declarer,
     });
     expect(await d.closeOut("INC-2026-0042", CLOSE_OUT)).toBe("cancelled");
-    expect(primary.closedOut).toEqual([
-      { incidentId: "INC-2026-0042", reason: CLOSE_OUT.reason },
-    ]);
+    expect(primary.closedOut).toEqual([{ incidentId: "INC-2026-0042", reason: CLOSE_OUT.reason }]);
     expect(fallback.closedOut).toEqual([]);
   });
 

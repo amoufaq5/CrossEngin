@@ -33,7 +33,11 @@ function validate(installation: PackInstallation): PackInstallation {
 }
 
 /** A guarded status change — throws if the transition isn't allowed by the lifecycle. */
-function transition(installation: PackInstallation, to: InstallationStatus, patch: Partial<PackInstallation>): PackInstallation {
+function transition(
+  installation: PackInstallation,
+  to: InstallationStatus,
+  patch: Partial<PackInstallation>,
+): PackInstallation {
   if (!canTransitionInstallation(installation.status, to)) {
     throw new Error(`illegal installation transition ${installation.status} → ${to}`);
   }
@@ -52,11 +56,17 @@ export function admitInstallation(
   ctx: { readonly now: string; readonly installationId: string },
 ): InstallDecision {
   // 1. Already installed (an active, non-failed installation of this pack for the tenant).
-  if (activeInstallations(request.existing, request.tenantId).some((i) => i.packId === request.pack.id)) {
+  if (
+    activeInstallations(request.existing, request.tenantId).some(
+      (i) => i.packId === request.pack.id,
+    )
+  ) {
     return {
       outcome: "rejected",
       reason: "already_installed",
-      reasons: [`tenant '${request.tenantId}' already has an active installation of '${request.pack.id}'`],
+      reasons: [
+        `tenant '${request.tenantId}' already has an active installation of '${request.pack.id}'`,
+      ],
     };
   }
 
@@ -90,11 +100,16 @@ export function admitInstallation(
   }
 
   // 4. Elevated security review — a pack that trips the review triggers must have cleared review.
-  if (requiresElevatedReview(request.pack) && !REVIEW_CLEARED_STATUSES.includes(request.securityReviewStatus)) {
+  if (
+    requiresElevatedReview(request.pack) &&
+    !REVIEW_CLEARED_STATUSES.includes(request.securityReviewStatus)
+  ) {
     return {
       outcome: "rejected",
       reason: "review_required",
-      reasons: [`pack requires elevated security review; status is '${request.securityReviewStatus}'`],
+      reasons: [
+        `pack requires elevated security review; status is '${request.securityReviewStatus}'`,
+      ],
     };
   }
 
@@ -126,7 +141,11 @@ export function admitInstallation(
   const resolution = resolvePermissions({ request: scopeRequest, grants });
   // No required scopes ⇒ nothing to grant, go straight to installing; else await grants.
   if (resolution.satisfied) {
-    return { outcome: "admitted", installation: transition(requested, "installing", {}), resolution };
+    return {
+      outcome: "admitted",
+      installation: transition(requested, "installing", {}),
+      resolution,
+    };
   }
   return {
     outcome: "permission_pending",

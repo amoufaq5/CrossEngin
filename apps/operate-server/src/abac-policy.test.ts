@@ -787,7 +787,9 @@ describe("buildAbacEvaluator — the deferral", () => {
   it("defers for an empty record only when the declared field is the thing missing — it is not", () => {
     // An empty record *was* supplied, so the policy is answerable: the field is absent, which
     // denies. A deferral here would ask the caller to supply what they already did.
-    expect(evaluateWithRecord("k=user_id:eq_record:owner_id", { user_id: "u1" }, {})).toBe("denied");
+    expect(evaluateWithRecord("k=user_id:eq_record:owner_id", { user_id: "u1" }, {})).toBe(
+      "denied",
+    );
   });
 });
 
@@ -926,7 +928,9 @@ describe("buildAbacEvaluator — ne_record", () => {
   });
 
   it("denies when the record side is absent", () => {
-    expect(evaluateWithRecord("k=user_id:ne_record:owner_id", { user_id: "u1" }, {})).toBe("denied");
+    expect(evaluateWithRecord("k=user_id:ne_record:owner_id", { user_id: "u1" }, {})).toBe(
+      "denied",
+    );
   });
 
   it("is therefore not the negation of eq_record on an absence", () => {
@@ -1181,9 +1185,9 @@ describe("buildAbacEvaluator — a record supplied to a literal policy", () => {
   });
 
   it("cannot make a literal policy satisfy from the record alone", () => {
-    expect(
-      evaluateWithRecord("k=department:eq:clinical", {}, { department: "clinical" }),
-    ).toBe("denied");
+    expect(evaluateWithRecord("k=department:eq:clinical", {}, { department: "clinical" })).toBe(
+      "denied",
+    );
   });
 
   it("never reads the record for a literal policy, pinned by a throwing getter", () => {

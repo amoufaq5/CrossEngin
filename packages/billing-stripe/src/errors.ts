@@ -30,7 +30,11 @@ export class StripeError extends Error {
   }
 
   isRetryable(): boolean {
-    if (this.type === "rate_limit_error" || this.type === "network_error" || this.type === "timeout_error") {
+    if (
+      this.type === "rate_limit_error" ||
+      this.type === "network_error" ||
+      this.type === "timeout_error"
+    ) {
       return true;
     }
     if (this.httpStatus === null) return false;
@@ -80,7 +84,8 @@ export function stripeErrorFromHttpResponse(input: { status: number; body: strin
 export function stripeErrorFromNetworkError(err: unknown): StripeError {
   const message = err instanceof Error ? err.message : "network request failed";
   const isTimeout =
-    err instanceof Error && (err.name === "AbortError" || err.message.toLowerCase().includes("timeout"));
+    err instanceof Error &&
+    (err.name === "AbortError" || err.message.toLowerCase().includes("timeout"));
   return new StripeError({
     type: isTimeout ? "timeout_error" : "network_error",
     message,

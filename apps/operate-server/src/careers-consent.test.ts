@@ -9,7 +9,11 @@ import {
 
 const TENANT = "00000000-0000-4000-8000-0000000000a1";
 const OTHER = "00000000-0000-4000-8000-0000000000a2";
-const RING = { version: 3, pepper: "current-pepper-for-withdrawal-tests-0123456789", retired: new Map([[2, "retired-pepper-for-withdrawal-tests-9876543210"]]) };
+const RING = {
+  version: 3,
+  pepper: "current-pepper-for-withdrawal-tests-0123456789",
+  retired: new Map([[2, "retired-pepper-for-withdrawal-tests-9876543210"]]),
+};
 
 describe("consent-withdrawal tokens (ADR-0570)", () => {
   it("name the pepper version and verify for exactly the tenant and candidate they were signed for", () => {
@@ -21,7 +25,11 @@ describe("consent-withdrawal tokens (ADR-0570)", () => {
   });
 
   it("verify under a retired version the ring keeps, and not under one it dropped", () => {
-    const old = signConsentWithdrawalToken({ version: 2, pepper: RING.retired.get(2)!, retired: new Map() }, TENANT, "rec_1");
+    const old = signConsentWithdrawalToken(
+      { version: 2, pepper: RING.retired.get(2)!, retired: new Map() },
+      TENANT,
+      "rec_1",
+    );
     expect(verifyConsentWithdrawalToken(RING, TENANT, "rec_1", old)).toBe(true);
     const dropped = { version: 3, pepper: RING.pepper, retired: new Map<number, string>() };
     expect(verifyConsentWithdrawalToken(dropped, TENANT, "rec_1", old)).toBe(false);
@@ -33,7 +41,14 @@ describe("consent-withdrawal tokens (ADR-0570)", () => {
   });
 
   it("answer false, never throw, for anything malformed", () => {
-    for (const t of ["", "3", "3.", "x.abc", "0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", `3.${"A".repeat(44)}`]) {
+    for (const t of [
+      "",
+      "3",
+      "3.",
+      "x.abc",
+      "0.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      `3.${"A".repeat(44)}`,
+    ]) {
       expect(verifyConsentWithdrawalToken(RING, TENANT, "rec_1", t)).toBe(false);
     }
     const token = signConsentWithdrawalToken(RING, TENANT, "rec_1");
@@ -43,17 +58,41 @@ describe("consent-withdrawal tokens (ADR-0570)", () => {
 
   it("build the console path and an absolute link", () => {
     const token = signConsentWithdrawalToken(RING, TENANT, "rec_1");
-    expect(careersWithdrawalPath("acme", "rec_1", token)).toBe(`/careers/acme/withdraw#c=rec_1&t=${token}`);
-    expect(careersWithdrawalLink({ origin: "https://app.example.com/", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING })).toBe(
-      `https://app.example.com/careers/acme/withdraw#c=rec_1&t=${token}`,
+    expect(careersWithdrawalPath("acme", "rec_1", token)).toBe(
+      `/careers/acme/withdraw#c=rec_1&t=${token}`,
     );
-    expect(() => careersWithdrawalLink({ origin: "app.example.com", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING })).toThrow();
+    expect(
+      careersWithdrawalLink({
+        origin: "https://app.example.com/",
+        slug: "acme",
+        tenantId: TENANT,
+        candidateId: "rec_1",
+        ring: RING,
+      }),
+    ).toBe(`https://app.example.com/careers/acme/withdraw#c=rec_1&t=${token}`);
+    expect(() =>
+      careersWithdrawalLink({
+        origin: "app.example.com",
+        slug: "acme",
+        tenantId: TENANT,
+        candidateId: "rec_1",
+        ring: RING,
+      }),
+    ).toThrow();
     expect(() => careersWithdrawalPath("Not A Slug", "rec_1", token)).toThrow();
   });
 
   it("carry the candidate and the token in the fragment, which no server receives (ADR-0573)", () => {
     const token = signConsentWithdrawalToken(RING, TENANT, "rec_1");
-    const link = new URL(careersWithdrawalLink({ origin: "https://app.example.com", slug: "acme", tenantId: TENANT, candidateId: "rec_1", ring: RING }));
+    const link = new URL(
+      careersWithdrawalLink({
+        origin: "https://app.example.com",
+        slug: "acme",
+        tenantId: TENANT,
+        candidateId: "rec_1",
+        ring: RING,
+      }),
+    );
     // What a proxy logs is the path and the query: neither holds the token or the candidate.
     expect(link.search).toBe("");
     expect(`${link.pathname}${link.search}`).toBe("/careers/acme/withdraw");

@@ -10,7 +10,12 @@ import { useEffect, useState } from "react";
 
 import { Topbar } from "@/components/Topbar";
 import { localizeDigits, tr, type MessageKey } from "@/lib/i18n";
-import { fetchPayslipDocument, money, type PayslipDocument, type PayslipLineView } from "@/lib/payroll";
+import {
+  fetchPayslipDocument,
+  money,
+  type PayslipDocument,
+  type PayslipLineView,
+} from "@/lib/payroll";
 import { text } from "@/lib/recruiting";
 import { ApiError, requestFailureSentence } from "@/lib/request-failure";
 
@@ -33,7 +38,11 @@ export default function PayslipPage() {
       try {
         setDoc(await fetchPayslipDocument(id));
       } catch (e: unknown) {
-        setError(e instanceof ApiError && e.status === 404 ? tr("payroll.notFound") : requestFailureSentence(e));
+        setError(
+          e instanceof ApiError && e.status === 404
+            ? tr("payroll.notFound")
+            : requestFailureSentence(e),
+        );
       }
     })();
   }, [id]);
@@ -45,33 +54,66 @@ export default function PayslipPage() {
   return (
     <>
       <div className="print:hidden">
-        <Topbar title={tr("payroll.payslipTitle")} subtitle={doc ? tr("payroll.payslipSubtitle", { date: text(slip, "pay_date").slice(0, 10) }) : ""} />
+        <Topbar
+          title={tr("payroll.payslipTitle")}
+          subtitle={
+            doc ? tr("payroll.payslipSubtitle", { date: text(slip, "pay_date").slice(0, 10) }) : ""
+          }
+        />
       </div>
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
         <div className="flex gap-3 print:hidden">
-          <Link className="text-sm text-brand-700 underline" href="/payroll">{tr("payroll.back")}</Link>
+          <Link className="text-sm text-brand-700 underline" href="/payroll">
+            {tr("payroll.back")}
+          </Link>
           {doc && (
-            <button type="button" onClick={() => window.print()} className="rounded-lg border border-line px-3 py-1 text-sm hover:bg-surface-soft">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="rounded-lg border border-line px-3 py-1 text-sm hover:bg-surface-soft"
+            >
               {tr("payroll.print")}
             </button>
           )}
         </div>
-        {error && <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>}
+        {error && (
+          <div className="rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
+        )}
         {doc && (
           <article className="space-y-4 rounded-xl border border-line bg-white p-6 print:border-0 print:p-0">
             <header className="flex flex-wrap justify-between gap-4 border-b border-line pb-3">
               <div>
                 <h1 className="text-lg font-semibold text-ink">{tr("payroll.payslipTitle")}</h1>
-                {doc.company.name !== null && <p className="text-sm text-ink-muted">{tr("payroll.company")}: {doc.company.name}</p>}
+                {doc.company.name !== null && (
+                  <p className="text-sm text-ink-muted">
+                    {tr("payroll.company")}: {doc.company.name}
+                  </p>
+                )}
               </div>
               <dl className="text-sm">
-                <div>{tr("payroll.employee")}: <span className="font-medium">{doc.employee.name ?? ""}</span></div>
+                <div>
+                  {tr("payroll.employee")}:{" "}
+                  <span className="font-medium">{doc.employee.name ?? ""}</span>
+                </div>
                 {doc.employee.employeeNumber !== null && (
-                  <div>{tr("payroll.employeeNumber")}: {localizeDigits(doc.employee.employeeNumber)}</div>
+                  <div>
+                    {tr("payroll.employeeNumber")}: {localizeDigits(doc.employee.employeeNumber)}
+                  </div>
                 )}
-                <div>{tr("payroll.period")}: {localizeDigits(`${text(slip, "period_start").slice(0, 10)} – ${text(slip, "period_end").slice(0, 10)}`)}</div>
-                <div>{tr("payroll.payDate")}: {localizeDigits(text(slip, "pay_date").slice(0, 10))}</div>
-                <div>{tr("payroll.taxYear")}: {localizeDigits(text(slip, "tax_year"))}</div>
+                <div>
+                  {tr("payroll.period")}:{" "}
+                  {localizeDigits(
+                    `${text(slip, "period_start").slice(0, 10)} – ${text(slip, "period_end").slice(0, 10)}`,
+                  )}
+                </div>
+                <div>
+                  {tr("payroll.payDate")}: {localizeDigits(text(slip, "pay_date").slice(0, 10))}
+                </div>
+                <div>
+                  {tr("payroll.taxYear")}: {localizeDigits(text(slip, "tax_year"))}
+                </div>
               </dl>
             </header>
             {SECTIONS.map(({ kind, key }) => {
@@ -94,20 +136,40 @@ export default function PayslipPage() {
               );
             })}
             <section className="border-t border-line pt-3 text-sm">
-              <div className="flex justify-between"><span>{tr("payroll.totalGross")}</span><span className="tabular-nums">{amount(slip["gross"])}</span></div>
-              <div className="flex justify-between"><span>{tr("payroll.totalDeductions")}</span><span className="tabular-nums">{amount(slip["deductions_total"])}</span></div>
-              <div className="flex justify-between text-base font-semibold"><span>{tr("payroll.netPay")}</span><span className="tabular-nums">{amount(slip["net"])}</span></div>
-              <div className="flex justify-between text-ink-muted"><span>{tr("payroll.employerCost")}</span><span className="tabular-nums">{amount(slip["employer_cost"])}</span></div>
+              <div className="flex justify-between">
+                <span>{tr("payroll.totalGross")}</span>
+                <span className="tabular-nums">{amount(slip["gross"])}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>{tr("payroll.totalDeductions")}</span>
+                <span className="tabular-nums">{amount(slip["deductions_total"])}</span>
+              </div>
+              <div className="flex justify-between text-base font-semibold">
+                <span>{tr("payroll.netPay")}</span>
+                <span className="tabular-nums">{amount(slip["net"])}</span>
+              </div>
+              <div className="flex justify-between text-ink-muted">
+                <span>{tr("payroll.employerCost")}</span>
+                <span className="tabular-nums">{amount(slip["employer_cost"])}</span>
+              </div>
             </section>
             {doc.ruleSet !== null && (
               <footer className="border-t border-line pt-3 text-xs text-ink-muted">
                 <p>{tr("payroll.ruleSetLine", { id: doc.ruleSet.id })}</p>
-                {!doc.ruleSet.verified && <p className="text-amber-700">{tr("payroll.ruleSetUnverified")}</p>}
+                {!doc.ruleSet.verified && (
+                  <p className="text-amber-700">{tr("payroll.ruleSetUnverified")}</p>
+                )}
                 {doc.ruleSet.sources !== undefined && doc.ruleSet.sources.length > 0 && (
                   <p className="print:hidden">
                     {tr("payroll.sources")}:{" "}
                     {doc.ruleSet.sources.map((src, i) => (
-                      <a key={src.url} href={src.url} target="_blank" rel="noopener noreferrer" className="me-2 underline">
+                      <a
+                        key={src.url}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="me-2 underline"
+                      >
                         {src.title}
                         {i < (doc.ruleSet?.sources?.length ?? 0) - 1 ? "," : ""}
                       </a>

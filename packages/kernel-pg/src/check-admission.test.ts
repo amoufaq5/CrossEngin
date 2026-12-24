@@ -425,7 +425,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     ]);
     // ADR-0567's outbound-integration columns: the sealed values and the actor are `char_length >= 1`,
     // and a delivery's event name is a `BETWEEN` length bound — named, not absorbed into the ceiling.
-    const integrationChecks = unclassified.filter((d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries");
+    const integrationChecks = unclassified.filter(
+      (d) => d.table === "meta.webhook_endpoints" || d.table === "meta.webhook_deliveries",
+    );
     expect(integrationChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
       "meta.webhook_deliveries.event",
       "meta.webhook_endpoints.created_by",
@@ -470,10 +472,18 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     // ADR-0578's saved reports: text-length bounds on the name, description and actors, and the
     // definition's JSON shape, named for the same reason.
     const savedReportChecks = unclassified.filter((d) => d.table === "meta.saved_reports");
-    expect(savedReportChecks.map((d) => d.column).sort()).toEqual(["definition", "description", "name", "owner_id", "updated_by"]);
+    expect(savedReportChecks.map((d) => d.column).sort()).toEqual([
+      "definition",
+      "description",
+      "name",
+      "owner_id",
+      "updated_by",
+    ]);
     // ADR-0582's schedules, runs and deliveries: text bounds on the zone, the actors and the stored
     // result, the recipient cap and the body's size, named for the same reason.
-    const reportScheduleChecks = unclassified.filter((d) => d.table.startsWith("meta.saved_report_"));
+    const reportScheduleChecks = unclassified.filter((d) =>
+      d.table.startsWith("meta.saved_report_"),
+    );
     expect(reportScheduleChecks.map((d) => `${d.table}.${d.column}`).sort()).toEqual([
       "meta.saved_report_deliveries.csv_body",
       "meta.saved_report_deliveries.locale",
@@ -488,7 +498,9 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     ]);
     // ADR-0587's message senders: text-length bounds on the address, name, reply-to, sealed token and
     // actor, named for the same reason.
-    const messageSenderChecks = unclassified.filter((d) => d.table === "meta.tenant_message_senders");
+    const messageSenderChecks = unclassified.filter(
+      (d) => d.table === "meta.tenant_message_senders",
+    );
     expect(messageSenderChecks.map((d) => d.column).sort()).toEqual([
       "email_from_address",
       "email_from_name",
@@ -498,13 +510,21 @@ describe("declaredAdmissionChecks over the real catalog", () => {
     ]);
     // ADR-0604's payment-gateway connections: the last sync's refusal sentence and the actor, named for
     // the same reason.
-    const paymentGatewayChecks = unclassified.filter((d) => d.table === "meta.tenant_payment_gateways");
-    expect(paymentGatewayChecks.map((d) => d.column).sort()).toEqual(["created_by", "last_sync_error"]);
+    const paymentGatewayChecks = unclassified.filter(
+      (d) => d.table === "meta.tenant_payment_gateways",
+    );
+    expect(paymentGatewayChecks.map((d) => d.column).sort()).toEqual([
+      "created_by",
+      "last_sync_error",
+    ]);
     // ADR-0595's subject-access request: the extension reason's text bound, named for the same reason.
     const subjectAccessRequestChecks = unclassified.filter(
-      (d) => d.table === "meta.subject_access_requests" && d.expression !== instantRangeCheck(d.column),
+      (d) =>
+        d.table === "meta.subject_access_requests" && d.expression !== instantRangeCheck(d.column),
     );
-    expect(subjectAccessRequestChecks.map((d) => d.column).sort()).toEqual(["deadline_extension_reason"]);
+    expect(subjectAccessRequestChecks.map((d) => d.column).sort()).toEqual([
+      "deadline_extension_reason",
+    ]);
     // ADR-0616's bank-feed tables: text-length bounds and the result's JSON shape, named for the
     // same reason.
     const bankFeedChecks = unclassified.filter((d) => d.table.startsWith("meta.bank_feed_"));

@@ -169,10 +169,7 @@ describe("the declared shape", () => {
     ]);
     expect(UNREADABLE_ROW_REASONS.filter((r) => !bearing.has(r))).toEqual([]);
     // `page_refusal_declared` is the one reason bearing no consequence, because nothing is lost.
-    expect([...COST_BEARING_REASONS].sort()).toEqual([
-      "record_asserted_not_parsed",
-      "unmigrated",
-    ]);
+    expect([...COST_BEARING_REASONS].sort()).toEqual(["record_asserted_not_parsed", "unmigrated"]);
   });
 
   it("requires a declared refusal to name both its code and the file that answers it", () => {
@@ -253,7 +250,9 @@ describe("auditUnreadableRows", () => {
 
   it("passes a guarded site and a projection with no declaration", () => {
     expect(audit([site({ verdict: "guarded_by_primitive", evidence: [] })], [])).toEqual([]);
-    expect(audit([site({ verdict: "projection", recordType: null, evidence: [] })], [])).toEqual([]);
+    expect(audit([site({ verdict: "projection", recordType: null, evidence: [] })], [])).toEqual(
+      [],
+    );
   });
 
   it("reports an undeclared throwing map — the fence", () => {
@@ -270,9 +269,9 @@ describe("auditUnreadableRows", () => {
   });
 
   it("reports an asserted record and a dropped row as their own kinds", () => {
-    expect(audit([site({ verdict: "record_total", evidence: [] })], []).map((f) => f.kind)).toEqual([
-      "undeclared_asserted_record",
-    ]);
+    expect(audit([site({ verdict: "record_total", evidence: [] })], []).map((f) => f.kind)).toEqual(
+      ["undeclared_asserted_record"],
+    );
     const dropped = audit(
       [
         site({
@@ -421,7 +420,9 @@ describe("auditUnreadableRows", () => {
           }),
         ],
       ).map((f) => f.kind),
-      ...audit([site()], [declaration()], { unannotatedConversions: ["a::b::c"] }).map((f) => f.kind),
+      ...audit([site()], [declaration()], { unannotatedConversions: ["a::b::c"] }).map(
+        (f) => f.kind,
+      ),
     ]);
     expect([...reached].sort()).toEqual([...UNREADABLE_ROW_FINDING_KINDS].sort());
   });
@@ -782,7 +783,9 @@ describe("the pieces, on inputs the workspace does not hold", () => {
     expect(conversionName("(row) => rowToWidget(row)")).toBe("rowToWidget");
     expect(conversionName("(r) => ({ id: str(r.id) })")).toBe("<inline>");
     expect(conversionName("const n = intOf(row.count);", "row")).toBe("<inline>");
-    expect(conversionName("(row) => WidgetSchema.parse({ id: row.id })")).toBe("WidgetSchema.parse");
+    expect(conversionName("(row) => WidgetSchema.parse({ id: row.id })")).toBe(
+      "WidgetSchema.parse",
+    );
     expect(conversionName("(row) => compile(rowToWidget(row))")).toBe("rowToWidget");
   });
 
@@ -833,22 +836,52 @@ describe("the pieces, on inputs the workspace does not hold", () => {
   });
 
   it("never binds a call to a function in a package the file does not import (ADR-0598)", () => {
-    const pkg = (text: string, file: string, name: string): WorkspaceSourceFile => ({ package: name, file, text });
+    const pkg = (text: string, file: string, name: string): WorkspaceSourceFile => ({
+      package: name,
+      file,
+      text,
+    });
     const index = buildFunctionIndex([
-      pkg("export function keyOf(): string { return ''; }", "packages/a-pg/src/one.ts", "@crossengin/a-pg"),
-      pkg("const keyOf = (t: string): string => `${t}.x`;\nexport function use() { return keyOf('a'); }", "packages/c-pg/src/three.ts", "@crossengin/c-pg"),
-      pkg("export function nothingDeclared() { return keyOf('a'); }", "packages/d-pg/src/four.ts", "@crossengin/d-pg"),
-      pkg('import { keyOf as k } from "@crossengin/a-pg";\nexport function viaImport() { return k(); }', "packages/e-pg/src/five.ts", "@crossengin/e-pg"),
-      pkg('import { keyOf } from "../../a-pg/src/one.js";\nexport function viaRelative() { return keyOf(); }', "packages/f-pg/src/six.ts", "@crossengin/f-pg"),
+      pkg(
+        "export function keyOf(): string { return ''; }",
+        "packages/a-pg/src/one.ts",
+        "@crossengin/a-pg",
+      ),
+      pkg(
+        "const keyOf = (t: string): string => `${t}.x`;\nexport function use() { return keyOf('a'); }",
+        "packages/c-pg/src/three.ts",
+        "@crossengin/c-pg",
+      ),
+      pkg(
+        "export function nothingDeclared() { return keyOf('a'); }",
+        "packages/d-pg/src/four.ts",
+        "@crossengin/d-pg",
+      ),
+      pkg(
+        'import { keyOf as k } from "@crossengin/a-pg";\nexport function viaImport() { return k(); }',
+        "packages/e-pg/src/five.ts",
+        "@crossengin/e-pg",
+      ),
+      pkg(
+        'import { keyOf } from "../../a-pg/src/one.js";\nexport function viaRelative() { return keyOf(); }',
+        "packages/f-pg/src/six.ts",
+        "@crossengin/f-pg",
+      ),
     ]);
     // The workspace holds exactly one braced `keyOf`, and a file that neither declares nor imports
     // it does not call it: before ADR-0598 this resolved to `a-pg`'s.
     expect(resolveFunction(index, "packages/d-pg/src/four.ts", "keyOf")).toBeNull();
     // An expression-bodied arrow in the file is the file's own helper.
-    expect(resolveFunction(index, "packages/c-pg/src/three.ts", "keyOf")?.file).toBe("packages/c-pg/src/three.ts");
+    expect(resolveFunction(index, "packages/c-pg/src/three.ts", "keyOf")?.file).toBe(
+      "packages/c-pg/src/three.ts",
+    );
     // An import, by package name and under an alias, or by a relative path, is followed.
-    expect(resolveFunction(index, "packages/e-pg/src/five.ts", "k")?.file).toBe("packages/a-pg/src/one.ts");
-    expect(resolveFunction(index, "packages/f-pg/src/six.ts", "keyOf")?.file).toBe("packages/a-pg/src/one.ts");
+    expect(resolveFunction(index, "packages/e-pg/src/five.ts", "k")?.file).toBe(
+      "packages/a-pg/src/one.ts",
+    );
+    expect(resolveFunction(index, "packages/f-pg/src/six.ts", "keyOf")?.file).toBe(
+      "packages/a-pg/src/one.ts",
+    );
   });
 
   it("splits arguments at the top level only", () => {

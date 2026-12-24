@@ -1,6 +1,9 @@
 import type { Manifest } from "@crossengin/kernel/manifest";
 
-import { buildTenantManifestLineage, type TenantManifestLineage } from "./tenant-manifest-lineage.js";
+import {
+  buildTenantManifestLineage,
+  type TenantManifestLineage,
+} from "./tenant-manifest-lineage.js";
 
 /**
  * Industry packs sold per company on one shared deployment (ADR-0523).
@@ -125,7 +128,9 @@ export interface IndustryPackCatalogInput {
  * vertical packs qualify; on an `erp-retail` deployment only `erp-grocery` does, because healthcare
  * extends core and would take retail away.
  */
-export async function buildIndustryPackCatalog(input: IndustryPackCatalogInput): Promise<IndustryPackCatalog> {
+export async function buildIndustryPackCatalog(
+  input: IndustryPackCatalogInput,
+): Promise<IndustryPackCatalog> {
   const deploymentSlug = input.deploymentManifest.meta.slug;
   const deploymentEntities = new Map(
     (input.deploymentManifest.entities ?? []).map((e) => [e.name, JSON.stringify(e)] as const),
@@ -174,7 +179,9 @@ export function lineageForPack(
   pack: IndustryPackDefinition | null,
   deployment: TenantManifestLineage,
 ): TenantManifestLineage {
-  return pack === null ? deployment : buildTenantManifestLineage({ slug: pack.slug, manifest: pack.manifest });
+  return pack === null
+    ? deployment
+    : buildTenantManifestLineage({ slug: pack.slug, manifest: pack.manifest });
 }
 
 /** What a company is served, derived from its assignment and its active design. */
@@ -187,7 +194,11 @@ export interface TenantServing {
   /** The lineage `stored` resolves against: the served pack's, else the deployment's. */
   readonly lineage: TenantManifestLineage;
   /** The pack served, or `null`. */
-  readonly pack: { readonly alias: string; readonly slug: string; readonly status: IndustryPackStatus } | null;
+  readonly pack: {
+    readonly alias: string;
+    readonly slug: string;
+    readonly status: IndustryPackStatus;
+  } | null;
   /** Entities whose writes are refused: a lapsed pack's contributed entities, else empty. */
   readonly readOnlyEntities: ReadonlySet<string>;
 }
@@ -203,7 +214,9 @@ export class IndustryPackUnservable extends Error {
     readonly tenantId: string,
     readonly pack: string,
   ) {
-    super(`industry pack '${pack}' assigned to tenant ${tenantId} is not one this deployment serves`);
+    super(
+      `industry pack '${pack}' assigned to tenant ${tenantId} is not one this deployment serves`,
+    );
     this.name = "IndustryPackUnservable";
   }
 }
@@ -217,7 +230,12 @@ export function tenantServingFor(input: {
 }): TenantServing {
   const assignment = input.assignment;
   if (assignment === null || !INDUSTRY_PACK_STATUS_SERVES_PACK[assignment.status]) {
-    return { stored: input.design, lineage: input.deploymentLineage, pack: null, readOnlyEntities: new Set() };
+    return {
+      stored: input.design,
+      lineage: input.deploymentLineage,
+      pack: null,
+      readOnlyEntities: new Set(),
+    };
   }
   const pack = input.catalog?.packs.get(assignment.pack);
   if (pack === undefined) throw new IndustryPackUnservable(input.tenantId, assignment.pack);
@@ -289,7 +307,11 @@ function heldList(held: ReadonlyMap<string, number>): string {
 }
 
 /** Tenant states a pack may be changed in: a tenant on its way out is not sold anything. */
-const ASSIGNABLE_TENANT_STATUSES: ReadonlySet<string> = new Set(["active", "suspended", "archived"]);
+const ASSIGNABLE_TENANT_STATUSES: ReadonlySet<string> = new Set([
+  "active",
+  "suspended",
+  "archived",
+]);
 
 export type AssignmentDecision =
   | { readonly kind: "assign"; readonly pack: IndustryPackDefinition }
@@ -317,7 +339,10 @@ export function decideAssignment(input: {
   if (pack === undefined) {
     const blocked = input.catalog.unassignable.find((p) => p.alias === input.requested);
     if (blocked !== undefined) {
-      return refused("industry_pack_not_assignable", `pack '${blocked.alias}' cannot be sold here: ${blocked.reason}`);
+      return refused(
+        "industry_pack_not_assignable",
+        `pack '${blocked.alias}' cannot be sold here: ${blocked.reason}`,
+      );
     }
     return refused(
       "industry_pack_unknown",
@@ -326,7 +351,10 @@ export function decideAssignment(input: {
   }
   if (input.tenantStatus === null) return refused("tenant_not_found", "no tenant with that id");
   if (!ASSIGNABLE_TENANT_STATUSES.has(input.tenantStatus)) {
-    return refused("tenant_not_assignable", `the tenant is ${input.tenantStatus}, so its pack cannot be changed`);
+    return refused(
+      "tenant_not_assignable",
+      `the tenant is ${input.tenantStatus}, so its pack cannot be changed`,
+    );
   }
   const current = input.current;
   if (current !== null && INDUSTRY_PACK_STATUS_SERVES_PACK[current.status]) {
@@ -338,7 +366,10 @@ export function decideAssignment(input: {
     }
     return current.status === "active" ? { kind: "unchanged", pack } : { kind: "reactivate", pack };
   }
-  if (input.designExtends !== null && !(input.designExtends.length === 1 && input.designExtends[0] === pack.slug)) {
+  if (
+    input.designExtends !== null &&
+    !(input.designExtends.length === 1 && input.designExtends[0] === pack.slug)
+  ) {
     return refused(
       "active_design_extends_other_parent",
       `the tenant's active design extends ${JSON.stringify(input.designExtends)}, which a tenant given '${pack.alias}' ` +
@@ -388,7 +419,8 @@ export function decideRemoval(input: {
   readonly heldInContributed: ReadonlyMap<string, number>;
 }): RemovalDecision {
   const current = input.current;
-  if (current === null || !INDUSTRY_PACK_STATUS_SERVES_PACK[current.status]) return { kind: "not_assigned" };
+  if (current === null || !INDUSTRY_PACK_STATUS_SERVES_PACK[current.status])
+    return { kind: "not_assigned" };
   const pack = input.catalog.packs.get(current.pack);
   if (pack === undefined) {
     // The assigned pack left the catalog: the company cannot be served it, so the only removal
@@ -411,7 +443,10 @@ export const INDUSTRY_PACK_CHANGED_OPERATION = "platform.industry_pack_changed";
  * The boot lines: what this deployment sells, what it cannot sell and why, and where a company's
  * records go when it is given a pack — said either way, including when nothing is sellable.
  */
-export function formatIndustryPackCatalog(catalog: IndustryPackCatalog, storage: "document" | "column"): readonly string[] {
+export function formatIndustryPackCatalog(
+  catalog: IndustryPackCatalog,
+  storage: "document" | "column",
+): readonly string[] {
   const lines: string[] = [];
   const packs = [...catalog.packs.values()];
   lines.push(
@@ -422,7 +457,9 @@ export function formatIndustryPackCatalog(catalog: IndustryPackCatalog, storage:
             .map(
               (p) =>
                 `${p.alias} (+${p.addedEntities.length.toString()} entities` +
-                (p.overriddenEntities.length > 0 ? `, redefines ${p.overriddenEntities.join(", ")}` : "") +
+                (p.overriddenEntities.length > 0
+                  ? `, redefines ${p.overriddenEntities.join(", ")}`
+                  : "") +
                 ")",
             )
             .join("; "),

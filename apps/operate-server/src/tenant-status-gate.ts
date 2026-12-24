@@ -327,7 +327,9 @@ export function withTenantStatus(
 ): Handler {
   const prefixes = opts.exemptOperationPrefixes ?? DEFAULT_EXEMPT_OPERATION_PREFIXES;
   if (prefixes.some((p) => operationId.startsWith(p))) return handler;
-  const writeObligation = (opts.writeObligationOperationIds ?? DEFAULT_WRITE_OBLIGATION_OPERATION_IDS).has(operationId);
+  const writeObligation = (
+    opts.writeObligationOperationIds ?? DEFAULT_WRITE_OBLIGATION_OPERATION_IDS
+  ).has(operationId);
   return async (input) => {
     const tenantId = input.principal?.tenantId ?? null;
     if (tenantId === null) return handler(input);
@@ -465,5 +467,6 @@ export const WRITE_BLOCKING_STATES: readonly TenantLifecycleState[] =
   TENANT_LIFECYCLE_STATES.filter((s) => blocksWrites(s));
 
 /** Every state the gate refuses a read in. */
-export const READ_BLOCKING_STATES: readonly TenantLifecycleState[] =
-  TENANT_LIFECYCLE_STATES.filter((s) => blocksReads(s));
+export const READ_BLOCKING_STATES: readonly TenantLifecycleState[] = TENANT_LIFECYCLE_STATES.filter(
+  (s) => blocksReads(s),
+);

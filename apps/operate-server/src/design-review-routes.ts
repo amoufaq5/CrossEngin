@@ -10,10 +10,7 @@ import { z } from "zod";
 
 import { designLabelCollisions } from "./design-labels.js";
 import { revisionFragmentFor, type RevisionFragment } from "./design-revision.js";
-import {
-  LINEAGE_UNRESOLVED_WARNING_CODE,
-  type DiffBaseline,
-} from "./manifest-diff.js";
+import { LINEAGE_UNRESOLVED_WARNING_CODE, type DiffBaseline } from "./manifest-diff.js";
 
 export type ReviewStatusLike = "not_required" | "pending" | "approved" | "rejected";
 
@@ -34,7 +31,9 @@ const REVIEW_STATUS_VALUES: readonly ReviewStatusLike[] = [
  * concurrency (ADR-0470). One map rather than two lists, so the two cannot come to disagree about
  * which states are decidable — a total map over the two decisions, so a third is a compile error.
  */
-export const REVIEW_DECISION_FROM: Readonly<Record<"approved" | "rejected", readonly ReviewStatusLike[]>> = {
+export const REVIEW_DECISION_FROM: Readonly<
+  Record<"approved" | "rejected", readonly ReviewStatusLike[]>
+> = {
   approved: ["pending"],
   rejected: ["pending", "approved"],
 };
@@ -142,7 +141,11 @@ export class DesignerCannotApproveError extends Error {
  * support (ADR-0331). Such a proposal stays approvable, since refusing it would strand every
  * pending design on an upgraded deployment for want of a fact that was never written.
  */
-export const FOUR_EYES_OUTCOMES = ["distinct_principals", "designer_unrecorded", "self_approved"] as const;
+export const FOUR_EYES_OUTCOMES = [
+  "distinct_principals",
+  "designer_unrecorded",
+  "self_approved",
+] as const;
 export type FourEyesOutcome = (typeof FOUR_EYES_OUTCOMES)[number];
 
 /**
@@ -186,7 +189,10 @@ export function fourEyesOutcome(designedBy: string | null, reviewedBy: string): 
  * are one principal here — refused, which is the conservative reading of an identity that cannot
  * tell two people apart.
  */
-export function formatFourEyesLine(policy: SelfApprovalPolicy): { level: "info" | "warn"; line: string } {
+export function formatFourEyesLine(policy: SelfApprovalPolicy): {
+  level: "info" | "warn";
+  line: string;
+} {
   return policy === "refused"
     ? {
         level: "info",
@@ -258,7 +264,10 @@ export interface ManifestViewLike {
       readonly arabicLabel?: string | null;
       readonly arabicValues?: readonly { readonly value: string; readonly label: string }[];
     }[];
-    readonly permissions: readonly { readonly operation: string; readonly roles: readonly string[] }[];
+    readonly permissions: readonly {
+      readonly operation: string;
+      readonly roles: readonly string[];
+    }[];
     readonly lifecycle: {
       readonly stateField: string | null;
       readonly initialState: string | null;
@@ -466,7 +475,10 @@ export interface DesignReviewContext {
 }
 
 /** Says a diff in plain language, given the proposal it was computed for (ADR-0494). */
-export type ChangeSummarizer = (diff: ManifestDiffViewLike, manifest: Record<string, unknown>) => unknown;
+export type ChangeSummarizer = (
+  diff: ManifestDiffViewLike,
+  manifest: Record<string, unknown>,
+) => unknown;
 
 /**
  * Spreads to nothing unless a summarizer is wired AND a diff was computed: the summary is said
@@ -478,7 +490,9 @@ export function changeSummaryFragment(
   diff: { diff?: ManifestDiffViewLike },
   manifest: Record<string, unknown>,
 ): { changeSummary?: unknown } {
-  return summarize === undefined || diff.diff === undefined ? {} : { changeSummary: summarize(diff.diff, manifest) };
+  return summarize === undefined || diff.diff === undefined
+    ? {}
+    : { changeSummary: summarize(diff.diff, manifest) };
 }
 
 /** Spreads to nothing when no projector is wired, so the key is absent rather than undefined. */
@@ -551,11 +565,19 @@ export async function diffFragment(
   if (nextComposed.ok) {
     if (active === null) {
       return {
-        diff: { ...diffManifests(lineage.deploymentManifest, nextComposed.manifest), baseline: "deployment_manifest" },
+        diff: {
+          ...diffManifests(lineage.deploymentManifest, nextComposed.manifest),
+          baseline: "deployment_manifest",
+        },
       };
     }
     if (activeComposed !== null && activeComposed.ok) {
-      return { diff: { ...diffManifests(activeComposed.manifest, nextComposed.manifest), baseline: "active_manifest" } };
+      return {
+        diff: {
+          ...diffManifests(activeComposed.manifest, nextComposed.manifest),
+          baseline: "active_manifest",
+        },
+      };
     }
     return {
       diff: withLineageWarning(
@@ -607,7 +629,10 @@ function hasRole(ctx: DesignReviewContext, principal: ResolvedPrincipal | null):
 }
 
 /** 401 when unauthenticated, 403 when the caller lacks a platform-reviewer role, else null. */
-function guard(ctx: DesignReviewContext, principal: ResolvedPrincipal | null): HandlerOutput | null {
+function guard(
+  ctx: DesignReviewContext,
+  principal: ResolvedPrincipal | null,
+): HandlerOutput | null {
   if (principal === null) return json(401, { error: "authentication_required" });
   if (!hasRole(ctx, principal)) {
     return json(403, { error: "forbidden", detail: "insufficient role" });
@@ -641,7 +666,10 @@ function readListQuery(input: Parameters<Handler>[0]): DesignReviewListQueryLike
  * queue only needs the risk summary computed from it; the full manifest ships on the single
  * `platform.designReviews.get` response.
  */
-function toListItem(ctx: DesignReviewContext, record: DesignReviewRecordLike): Record<string, unknown> {
+function toListItem(
+  ctx: DesignReviewContext,
+  record: DesignReviewRecordLike,
+): Record<string, unknown> {
   const { manifest, ...rest } = record;
   return { ...rest, risk: ctx.assessRisk(manifest) };
 }
@@ -739,7 +767,8 @@ function buildDecisionHandler(ctx: DesignReviewContext, target: "approved" | "re
     const denial = guard(ctx, principal);
     if (denial !== null) return denial;
     const parsed = ReviewDecisionInputSchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     const id = params["id"] ?? "";
     const current = await ctx.store.getById(id);
     if (current === null) return json(404, { error: "review_not_found", detail: id });
@@ -762,7 +791,10 @@ function buildDecisionHandler(ctx: DesignReviewContext, target: "approved" | "re
       // placeholder id as a second person is the falsely-true four-eyes this refusal exists for.
       // `guard` above has already refused a null principal.
       if (principal !== null && !principalNamesAPerson(principal)) {
-        return json(403, { error: "four_eyes_unverifiable", detail: FOUR_EYES_UNVERIFIABLE_DETAIL });
+        return json(403, {
+          error: "four_eyes_unverifiable",
+          detail: FOUR_EYES_UNVERIFIABLE_DETAIL,
+        });
       }
       if (fourEyes === "self_approved") {
         return json(403, {

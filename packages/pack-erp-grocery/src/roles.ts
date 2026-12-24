@@ -9,8 +9,7 @@ export const ROLE_GROCERY_ADMIN: RoleDefinition = {
 export const ROLE_RECEIVING_CLERK: RoleDefinition = {
   name: "receiving_clerk",
   label: { en: "Receiving Clerk", ar: "موظف الاستلام" },
-  description:
-    "Receives and shelves perishable lots; reads suppliers but not lot cost.",
+  description: "Receives and shelves perishable lots; reads suppliers but not lot cost.",
 };
 
 export const ERP_GROCERY_ROLES: Readonly<Record<string, RoleDefinition>> = {

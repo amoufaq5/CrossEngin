@@ -229,7 +229,11 @@ export interface ChainVerificationReport {
   readonly fullBecause: ChainFullReason | null;
   /** The anchoring checkpoint's sequence when `mode === "from_checkpoint"`, else null. */
   readonly checkpointSequence: number | null;
-  readonly integrity: { readonly valid: boolean; readonly brokenAt: number | null; readonly reason?: string };
+  readonly integrity: {
+    readonly valid: boolean;
+    readonly brokenAt: number | null;
+    readonly reason?: string;
+  };
   readonly signatures: ChainSignatureVerdict;
 }
 
@@ -503,17 +507,25 @@ function anchorPhrase(report: ChainVerificationReport): string {
 export function formatChainVerification(report: ChainVerificationReport): string {
   const scope = report.tenantId ?? "platform";
   const lines: string[] = [];
-  lines.push(`chain verification: ${scope} [${anchorPhrase(report)}] — ${report.ok ? "OK" : "FAILED"}`);
   lines.push(
-    `  integrity: ${report.integrity.valid ? "valid" : `BROKEN at ${String(report.integrity.brokenAt)}` +
-      (report.integrity.reason ? ` (${report.integrity.reason})` : "")}`,
+    `chain verification: ${scope} [${anchorPhrase(report)}] — ${report.ok ? "OK" : "FAILED"}`,
+  );
+  lines.push(
+    `  integrity: ${
+      report.integrity.valid
+        ? "valid"
+        : `BROKEN at ${String(report.integrity.brokenAt)}` +
+          (report.integrity.reason ? ` (${report.integrity.reason})` : "")
+    }`,
   );
   lines.push(
     `  signatures: ${report.signatures.valid ? "valid" : "INVALID"} (${report.signatures.checked.toString()} checked)`,
   );
   const bad = report.signatures.results.filter((r) => !r.ok);
   for (const r of bad) {
-    lines.push(`    seq ${r.sequenceNumber.toString()}: ${r.reason ?? "invalid"} (fp ${r.fingerprint.slice(0, 12)})`);
+    lines.push(
+      `    seq ${r.sequenceNumber.toString()}: ${r.reason ?? "invalid"} (fp ${r.fingerprint.slice(0, 12)})`,
+    );
   }
   // Named here because `results` cannot say it: a refused row never becomes an
   // `EntrySignatureResult`, so a verdict failing on this axis alone has `results.every(ok)` true
@@ -526,7 +538,9 @@ export function formatChainVerification(report: ChainVerificationReport): string
     lines.push(`    unreadable row ${u.identity ?? "<unidentified>"} (${u.detail})`);
   }
   if (report.signatures.unresolvedFingerprints.length > 0) {
-    lines.push(`    unresolved keys: ${report.signatures.unresolvedFingerprints.length.toString()}`);
+    lines.push(
+      `    unresolved keys: ${report.signatures.unresolvedFingerprints.length.toString()}`,
+    );
   }
   // Said because the remedy differs by cause and an operator cannot tell them apart from the reason
   // alone: an entry signed by a key this deployment rotated away from is honest history, while one

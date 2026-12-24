@@ -1,4 +1,8 @@
-import { shouldAutoUpdate, type PackInstallation, type PermissionResolution } from "@crossengin/marketplace";
+import {
+  shouldAutoUpdate,
+  type PackInstallation,
+  type PermissionResolution,
+} from "@crossengin/marketplace";
 import type { ScopeKey } from "@crossengin/sdk";
 
 import { RandomIdGenerator, SystemClock, type Clock, type IdGenerator } from "./clock.js";
@@ -37,7 +41,10 @@ export class MarketplaceInstallEngine {
 
   /** Runs the admission pipeline, minting a fresh installation id + timestamp. */
   admit(request: InstallRequest): InstallDecision {
-    return admitInstallation(request, { now: this.clock.now(), installationId: this.idGenerator.next() });
+    return admitInstallation(request, {
+      now: this.clock.now(),
+      installationId: this.idGenerator.next(),
+    });
   }
 
   /** Grants scopes on a permission-pending installation (advancing to installing when satisfied). */

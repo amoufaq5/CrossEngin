@@ -110,9 +110,7 @@ describe("killSwitchUpdateAssignments", () => {
 
 describe("killSwitchRowValues", () => {
   it("supplies exactly one value per column", () => {
-    expect(killSwitchRowValues(killSwitch())).toHaveLength(
-      KILL_SWITCH_COLUMN_NAMES.length,
-    );
+    expect(killSwitchRowValues(killSwitch())).toHaveLength(KILL_SWITCH_COLUMN_NAMES.length);
   });
 
   it("binds the contract id to kill_switch_id", () => {
@@ -149,9 +147,7 @@ describe("killSwitchRowValues", () => {
     const values = killSwitchRowValues(releasedKillSwitch());
     expect(values[at("released_at")]).toBe(T2);
     expect(values[at("released_by_user_id")]).toBe(RELEASER);
-    expect(values[at("released_reason")]).toBe(
-      "error budget recovered; burn rate back under 1x",
-    );
+    expect(values[at("released_reason")]).toBe("error budget recovered; burn rate back under 1x");
   });
 
   it("refuses a record whose overriddenValueJson is not JSON", () => {
@@ -245,7 +241,6 @@ describe("rowToKillSwitch", () => {
     const row = { ...killSwitchRow(killSwitch()), expires_at: "2026-09-30T09:00:00.000Z" };
     expect(() => rowToKillSwitch(row)).toThrow();
   });
-
 });
 
 /**
@@ -277,10 +272,14 @@ describe("the fake refuses an unscoped write", () => {
 
   it("admits a write scoped by predicate and one scoped by supplied column", () => {
     expect(() =>
-      assertStatementIsScoped("UPDATE meta.feature_flags SET x = $1 WHERE id = $2 AND tenant_id IS NULL"),
+      assertStatementIsScoped(
+        "UPDATE meta.feature_flags SET x = $1 WHERE id = $2 AND tenant_id IS NULL",
+      ),
     ).not.toThrow();
     expect(() =>
-      assertStatementIsScoped("INSERT INTO meta.feature_flags (flag_id, tenant_id) VALUES ($1, $2)"),
+      assertStatementIsScoped(
+        "INSERT INTO meta.feature_flags (flag_id, tenant_id) VALUES ($1, $2)",
+      ),
     ).not.toThrow();
   });
 

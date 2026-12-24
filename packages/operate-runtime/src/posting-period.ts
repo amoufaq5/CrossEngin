@@ -89,10 +89,16 @@ export async function resolvePostingPeriod(
     },
   );
   if (!outcome.complete) {
-    throw new PostingRefused(422, "period_unresolvable", "more fiscal periods cover the posting date than could be read");
+    throw new PostingRefused(
+      422,
+      "period_unresolvable",
+      "more fiscal periods cover the posting date than could be read",
+    );
   }
   const lockedRows: EntityRecord[] = [];
-  const ids = [...new Set(covering.map((p) => p["id"]).filter((id): id is string => typeof id === "string"))].sort();
+  const ids = [
+    ...new Set(covering.map((p) => p["id"]).filter((id): id is string => typeof id === "string")),
+  ].sort();
   for (const id of ids) {
     const row = await store.getLocked(tenantId, c.periodEntity, id, "share");
     if (row !== null && coversDay(row, c.startField, c.endField, day)) lockedRows.push(row);
@@ -101,7 +107,8 @@ export async function resolvePostingPeriod(
   const candidates = ordinary.length > 0 ? ordinary : lockedRows;
   for (const p of candidates) {
     const status = p[c.statusField];
-    if (typeof status === "string" && c.lockedStates.includes(status)) return { kind: "locked", status };
+    if (typeof status === "string" && c.lockedStates.includes(status))
+      return { kind: "locked", status };
   }
   return { kind: "open", periodId: candidates.length === 1 ? String(candidates[0]!["id"]) : null };
 }
@@ -125,7 +132,10 @@ export function isAdjustmentPeriodCovering(
   const start = period[c.startField];
   const end = period[c.endField];
   return (
-    typeof start === "string" && typeof end === "string" && start.slice(0, 10) <= day && day <= end.slice(0, 10)
+    typeof start === "string" &&
+    typeof end === "string" &&
+    start.slice(0, 10) <= day &&
+    day <= end.slice(0, 10)
   );
 }
 
@@ -153,7 +163,12 @@ export class PostingRefused extends Error {
    */
   readonly facts: Readonly<Record<string, unknown>> | undefined;
 
-  constructor(status: number, error: string, detail: string, facts?: Readonly<Record<string, unknown>>) {
+  constructor(
+    status: number,
+    error: string,
+    detail: string,
+    facts?: Readonly<Record<string, unknown>>,
+  ) {
     super(`${error}: ${detail}`);
     this.name = "PostingRefused";
     this.status = status;
@@ -185,6 +200,7 @@ export async function postingPeriodFor(
 ): Promise<string | null> {
   if (config === undefined) return null;
   const period = await resolvePostingPeriod(store, tenantId, date, config);
-  if (period.kind === "locked") throw new PostingRefused(422, "period_locked", periodLockedDetail(period.status, date));
+  if (period.kind === "locked")
+    throw new PostingRefused(422, "period_locked", periodLockedDetail(period.status, date));
   return period.periodId;
 }

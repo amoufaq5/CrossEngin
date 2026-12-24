@@ -11,18 +11,25 @@ export const pharma = {
   "pharma.packNotHeld": "This workspace does not hold the pharma distribution pack.",
   "pharma.title": "Pharma distribution",
   "pharma.subtitle": "Batch expiry, quality release and recalls",
-  "pharma.noAccess": "You don't have access to batch records. Ask an administrator for a pharma role.",
+  "pharma.noAccess":
+    "You don't have access to batch records. Ask an administrator for a pharma role.",
   "pharma.partialFigures": "Partial figures. ",
-  "pharma.stoppedReading": "This page stopped reading after its first {count} records of a kind; the figures below cover those.",
-  "pharma.expiryIntro": "Batches still on the shelf (in quarantine or released), by months to expiry as of {day}.",
+  "pharma.stoppedReading":
+    "This page stopped reading after its first {count} records of a kind; the figures below cover those.",
+  "pharma.expiryIntro":
+    "Batches still on the shelf (in quarantine or released), by months to expiry as of {day}.",
   "pharma.monthsToExpiry": "Months to expiry",
   "pharma.batches": "Batches",
   "pharma.released": "Released",
   "pharma.inQuarantine": "In quarantine",
-  "pharma.unreadableExpiry": { one: "{count} batch carries no readable expiry date and is not counted.", other: "{count} batches carry no readable expiry date and are not counted." },
+  "pharma.unreadableExpiry": {
+    one: "{count} batch carries no readable expiry date and is not counted.",
+    other: "{count} batches carry no readable expiry date and are not counted.",
+  },
   "pharma.allBatches": "All batches",
   "pharma.qaEmpty": "No batch is waiting for a quality decision.",
-  "pharma.qaIntro": "Batches in quarantine. A batch may not be released by the person who received it.",
+  "pharma.qaIntro":
+    "Batches in quarantine. A batch may not be released by the person who received it.",
   "pharma.batch": "Batch",
   "pharma.expires": "Expires",
   "pharma.note": "Note",
@@ -31,12 +38,14 @@ export const pharma = {
   "pharma.noRecall": "No recall has been raised.",
   "pharma.recallDraftNoImpacts": "Affected customers are listed when the recall is initiated.",
   "pharma.recallNoCustomer": "No customer received a recalled batch.",
-  "pharma.recallSummary": "Customers: {customers}, still to return: {open}, units shipped in total: {quantity}.",
+  "pharma.recallSummary":
+    "Customers: {customers}, still to return: {open}, units shipped in total: {quantity}.",
   "pharma.customer": "Customer",
   "pharma.shipment": "Shipment",
   "pharma.quantity": "Quantity",
   "pharma.status": "Status",
   "pharma.unitsOnHand": "Units on hand",
   "pharma.recallHeld": "Units of the recalled batches still in our warehouses: {quantity}.",
-  "pharma.balancesUnread": "Units on hand are not shown: the stored batch balances could not be read.",
+  "pharma.balancesUnread":
+    "Units on hand are not shown: the stored batch balances could not be read.",
 } as const;

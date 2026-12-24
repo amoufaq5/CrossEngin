@@ -5,13 +5,22 @@ import { encodeQr, qrToSvg, type QrErrorCorrection } from "./qr-code.js";
 
 interface Fixture {
   readonly generator: string;
-  readonly cases: readonly { data: string; version: number; ecl: QrErrorCorrection; mask: number; size: number; rows: string[] }[];
+  readonly cases: readonly {
+    data: string;
+    version: number;
+    ecl: QrErrorCorrection;
+    mask: number;
+    size: number;
+    rows: string[];
+  }[];
 }
 
 // Matrices produced by an independent encoder (python-qrcode 8.x, see ADR-0530) for the same data, version,
 // level and mask. A module-for-module match covers data encoding, Reed–Solomon, interleaving,
 // placement, masking, and the format and version information.
-const fixture = JSON.parse(readFileSync(new URL("./qr-code.fixtures.json", import.meta.url), "utf8")) as Fixture;
+const fixture = JSON.parse(
+  readFileSync(new URL("./qr-code.fixtures.json", import.meta.url), "utf8"),
+) as Fixture;
 
 function rowsOf(modules: readonly (readonly boolean[])[]): string[] {
   return modules.map((r) => BigInt(`0b${r.map((c) => (c ? "1" : "0")).join("")}`).toString(16));

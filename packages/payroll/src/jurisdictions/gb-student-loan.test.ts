@@ -10,12 +10,16 @@ describe("periodic thresholds", () => {
     expect(periodicThresholdPence(t.plan2, "monthly")).toBe(244_875);
     expect(periodicThresholdPence(t.plan4, "monthly")).toBe(281_625);
     expect(periodicThresholdPence(t.plan5, "monthly")).toBe(208_333);
-    expect(periodicThresholdPence(GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds, "monthly")).toBe(175_000);
+    expect(
+      periodicThresholdPence(GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds, "monthly"),
+    ).toBe(175_000);
     expect(periodicThresholdPence(t.plan1, "weekly")).toBe(51_730);
     expect(periodicThresholdPence(t.plan2, "weekly")).toBe(56_509);
     expect(periodicThresholdPence(t.plan4, "weekly")).toBe(64_990);
     expect(periodicThresholdPence(t.plan5, "weekly")).toBe(48_076);
-    expect(periodicThresholdPence(GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds, "weekly")).toBe(40_384);
+    expect(
+      periodicThresholdPence(GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds, "weekly"),
+    ).toBe(40_384);
   });
   it("round down to the penny for fortnightly and four-weekly payrolls", () => {
     expect(periodicThresholdPence(t.plan2, "fortnightly")).toBe(113_019); // 29385 / 26 = 1130.1923

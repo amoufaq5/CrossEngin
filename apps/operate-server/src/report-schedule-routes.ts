@@ -1,11 +1,20 @@
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute, OpenApiRouteRefusal } from "@crossengin/operate-runtime";
 import type { z } from "zod";
 
 import type { ReportBuilderRunner } from "./report-builder-routes.js";
 import type { SavedReport, SavedReportStorePort } from "./report-builder-store.js";
-import { ReportScheduleBodySchema, nextRunAfter, type ReportScheduleRule } from "./report-schedule-model.js";
+import {
+  ReportScheduleBodySchema,
+  nextRunAfter,
+  type ReportScheduleRule,
+} from "./report-schedule-model.js";
 import {
   ineligibleRecipients,
   runSavedReport,
@@ -13,7 +22,11 @@ import {
   type ReportPeoplePort,
   type ReportScheduleRunnerDeps,
 } from "./report-schedule-runner.js";
-import type { ReportDeliverySummary, ReportSchedule, ReportScheduleStorePort } from "./report-schedule-store.js";
+import type {
+  ReportDeliverySummary,
+  ReportSchedule,
+  ReportScheduleStorePort,
+} from "./report-schedule-store.js";
 
 /**
  * The routes that schedule a saved report, run it now, and open what a run left for the caller
@@ -58,9 +71,15 @@ function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
 }
 
-function route(id: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  id: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
   );
   return {
     id: `rt_${id.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -86,10 +105,26 @@ const UNAVAILABLE: OpenApiRouteRefusal = {
   code: "report_builder_unavailable",
   sentence: "This gateway is not ready to answer.",
 };
-const REQUEST_INVALID: OpenApiRouteRefusal = { status: "400", code: "report_request_invalid", sentence: "The body is not what this route takes." };
-const NOT_FOUND: OpenApiRouteRefusal = { status: "404", code: "report_not_found", sentence: "No saved report with this id is shared with the caller." };
-const NOT_OWNER: OpenApiRouteRefusal = { status: "403", code: "report_not_owner", sentence: "Only the report's owner changes or deletes it." };
-const PERSON: OpenApiRouteRefusal = { status: "403", code: "report_person_required", sentence: "Only a signed-in person may keep a saved report." };
+const REQUEST_INVALID: OpenApiRouteRefusal = {
+  status: "400",
+  code: "report_request_invalid",
+  sentence: "The body is not what this route takes.",
+};
+const NOT_FOUND: OpenApiRouteRefusal = {
+  status: "404",
+  code: "report_not_found",
+  sentence: "No saved report with this id is shared with the caller.",
+};
+const NOT_OWNER: OpenApiRouteRefusal = {
+  status: "403",
+  code: "report_not_owner",
+  sentence: "Only the report's owner changes or deletes it.",
+};
+const PERSON: OpenApiRouteRefusal = {
+  status: "403",
+  code: "report_person_required",
+  sentence: "Only a signed-in person may keep a saved report.",
+};
 const SCHEDULE_NOT_FOUND: OpenApiRouteRefusal = {
   status: "404",
   code: "report_schedule_not_found",
@@ -108,10 +143,13 @@ const DELIVERY_NOT_FOUND: OpenApiRouteRefusal = {
 const NARROWED: OpenApiRouteRefusal = {
   status: "403",
   code: "report_delivery_access_narrowed",
-  sentence: "The caller's access has narrowed since the delivery ran, so it shows something they may no longer read.",
+  sentence:
+    "The caller's access has narrowed since the delivery ran, so it shows something they may no longer read.",
 };
 
-export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT_SCHEDULE_OPERATIONS, readonly OpenApiRouteRefusal[]>> = {
+export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<
+  Record<keyof typeof REPORT_SCHEDULE_OPERATIONS, readonly OpenApiRouteRefusal[]>
+> = {
   readSchedule: [UNAVAILABLE, NOT_FOUND, NOT_OWNER, SCHEDULE_NOT_FOUND],
   saveSchedule: [
     UNAVAILABLE,
@@ -125,7 +163,11 @@ export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT
       code: "report_schedule_recipient_ineligible",
       sentence: "A recipient is not an active person who can see the report under its sharing.",
     },
-    { status: "409", code: "report_schedule_version_conflict", sentence: "The schedule was changed since the caller loaded it." },
+    {
+      status: "409",
+      code: "report_schedule_version_conflict",
+      sentence: "The schedule was changed since the caller loaded it.",
+    },
   ],
   deleteSchedule: [UNAVAILABLE, NOT_FOUND, NOT_OWNER, SCHEDULE_NOT_FOUND, AUDIT],
   runScheduleNow: [
@@ -135,7 +177,11 @@ export const REPORT_SCHEDULE_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT
     PERSON,
     SCHEDULE_NOT_FOUND,
     AUDIT,
-    { status: "409", code: "report_run_already_running", sentence: "The report is already running." },
+    {
+      status: "409",
+      code: "report_run_already_running",
+      sentence: "The report is already running.",
+    },
   ],
   scheduleCandidates: [UNAVAILABLE, NOT_FOUND, NOT_OWNER],
   runHistory: [UNAVAILABLE, NOT_FOUND],
@@ -211,7 +257,10 @@ function issues(err: z.ZodError): string {
     .join("; ");
 }
 
-export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, runner: ReportBuilderRunner): readonly ExtraGatewayRoute[] {
+export function buildReportScheduleRoutes(
+  wiring: ReportScheduleRoutesWiring,
+  runner: ReportBuilderRunner,
+): readonly ExtraGatewayRoute[] {
   const now = wiring.now ?? wiring.run.now ?? ((): Date => new Date());
 
   interface Caller {
@@ -221,7 +270,8 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
   }
 
   const callerOf = (principal: ResolvedPrincipal | null): Caller => {
-    if (principal === null || principal.tenantId === null) throw new Answered(refuse(401, "tenant_required", "request principal has no tenant"));
+    if (principal === null || principal.tenantId === null)
+      throw new Answered(refuse(401, "tenant_required", "request principal has no tenant"));
     return { principal, tenantId: principal.tenantId, userId: principalUserId(principal) };
   };
 
@@ -239,24 +289,42 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
   /** The saved report this caller may open, or the 404 that does not say whether it exists. */
   const visible = async (c: Caller, id: string): Promise<SavedReport> => {
     const r = await wiring.reports.get(c.tenantId, id);
-    if (r === null) throw new Answered(refuse(404, "report_not_found", "no saved report with this id is shared with you"));
+    if (r === null)
+      throw new Answered(
+        refuse(404, "report_not_found", "no saved report with this id is shared with you"),
+      );
     const may = runner.canView(c.principal, r);
-    if (may === null) throw new Answered(refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"));
-    if (!may) throw new Answered(refuse(404, "report_not_found", "no saved report with this id is shared with you"));
+    if (may === null)
+      throw new Answered(
+        refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"),
+      );
+    if (!may)
+      throw new Answered(
+        refuse(404, "report_not_found", "no saved report with this id is shared with you"),
+      );
     return r;
   };
 
   const owned = async (c: Caller, id: string): Promise<SavedReport> => {
     const r = await visible(c, id);
-    if (c.userId === null || r.ownerId !== c.userId) throw new Answered(refuse(403, "report_not_owner", "only the report's owner schedules it"));
+    if (c.userId === null || r.ownerId !== c.userId)
+      throw new Answered(refuse(403, "report_not_owner", "only the report's owner schedules it"));
     return r;
   };
 
-  const audited = async (event: Parameters<ReportScheduleRunnerDeps["audit"]>[0]): Promise<void> => {
+  const audited = async (
+    event: Parameters<ReportScheduleRunnerDeps["audit"]>[0],
+  ): Promise<void> => {
     try {
       await wiring.run.audit(event);
     } catch {
-      throw new Answered(refuse(503, "report_audit_unavailable", "the change could not be recorded in the audit trail, so it was not made"));
+      throw new Answered(
+        refuse(
+          503,
+          "report_audit_unavailable",
+          "the change could not be recorded in the audit trail, so it was not made",
+        ),
+      );
     }
   };
 
@@ -271,11 +339,22 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
   const saveSchedule: Handler = guarded(async (input) => {
     const c = callerOf(input.principal);
     const r = await owned(c, input.params["reportId"] ?? "");
-    if (c.userId === null) return refuse(403, "report_person_required", "a schedule belongs to a person; this credential names nobody");
+    if (c.userId === null)
+      return refuse(
+        403,
+        "report_person_required",
+        "a schedule belongs to a person; this credential names nobody",
+      );
     const parsed = ReportScheduleBodySchema.safeParse(input.parsedBody ?? {});
     if (!parsed.success) return refuse(400, "report_request_invalid", issues(parsed.error));
     const body = parsed.data;
-    const ineligible = await ineligibleRecipients({ people: wiring.people, now }, runner, c.tenantId, r, body.recipients);
+    const ineligible = await ineligibleRecipients(
+      { people: wiring.people, now },
+      runner,
+      c.tenantId,
+      r,
+      body.recipients,
+    );
     if (ineligible.length > 0) {
       return json(400, {
         error: "report_schedule_recipient_ineligible",
@@ -283,7 +362,9 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
         recipients: ineligible,
       });
     }
-    const recipients = body.recipients.filter((id, i, all) => id !== c.userId && all.indexOf(id) === i);
+    const recipients = body.recipients.filter(
+      (id, i, all) => id !== c.userId && all.indexOf(id) === i,
+    );
     const next = body.enabled ? nextRunAfter(body.rule, now()) : null;
     await audited({
       operation: "report.schedule_changed",
@@ -291,14 +372,23 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
       reportId: r.id,
       runId: null,
       personId: c.userId,
-      after: { rule: ruleText(body.rule), recipients: recipients.length, enabled: body.enabled && next !== null },
+      after: {
+        rule: ruleText(body.rule),
+        recipients: recipients.length,
+        enabled: body.enabled && next !== null,
+      },
       at: now().toISOString(),
     });
     const saved = await wiring.schedules.put(
       c.tenantId,
       r.id,
       c.userId,
-      { rule: body.rule, recipients, enabled: body.enabled && next !== null, nextRunAt: next === null ? null : next.toISOString() },
+      {
+        rule: body.rule,
+        recipients,
+        enabled: body.enabled && next !== null,
+        nextRunAt: next === null ? null : next.toISOString(),
+      },
       body.expectedVersion ?? null,
     );
     if (saved.kind === "version_conflict") {
@@ -318,7 +408,8 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
     const c = callerOf(input.principal);
     const r = await owned(c, input.params["reportId"] ?? "");
     const existing = await wiring.schedules.get(c.tenantId, r.id);
-    if (existing === null) return refuse(404, "report_schedule_not_found", "this report has no schedule");
+    if (existing === null)
+      return refuse(404, "report_schedule_not_found", "this report has no schedule");
     await audited({
       operation: "report.schedule_changed",
       tenantId: c.tenantId,
@@ -335,9 +426,15 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
   const runScheduleNow: Handler = guarded(async (input) => {
     const c = callerOf(input.principal);
     const r = await owned(c, input.params["reportId"] ?? "");
-    if (c.userId === null) return refuse(403, "report_person_required", "a run belongs to a person; this credential names nobody");
+    if (c.userId === null)
+      return refuse(
+        403,
+        "report_person_required",
+        "a run belongs to a person; this credential names nobody",
+      );
     const s = await wiring.schedules.get(c.tenantId, r.id);
-    if (s === null) return refuse(404, "report_schedule_not_found", "this report has no schedule to run");
+    if (s === null)
+      return refuse(404, "report_schedule_not_found", "this report has no schedule to run");
     const outcome = await runSavedReport(
       { ...wiring.run, runnerFor: () => Promise.resolve({ kind: "runner", runner }) },
       {
@@ -349,18 +446,31 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
         recipients: s.recipients,
       },
     );
-    if (outcome.kind === "already_running") return refuse(409, "report_run_already_running", "this report is already running; wait for it to finish");
+    if (outcome.kind === "already_running")
+      return refuse(
+        409,
+        "report_run_already_running",
+        "this report is already running; wait for it to finish",
+      );
     if (outcome.kind === "audit_unavailable") {
-      return refuse(503, "report_audit_unavailable", "the run's start could not be recorded in the audit trail, so it did not run");
+      return refuse(
+        503,
+        "report_audit_unavailable",
+        "the run's start could not be recorded in the audit trail, so it did not run",
+      );
     }
-    if (outcome.kind === "report_gone") return refuse(404, "report_not_found", "no saved report with this id is shared with you");
+    if (outcome.kind === "report_gone")
+      return refuse(404, "report_not_found", "no saved report with this id is shared with you");
     return json(200, outcome);
   });
 
   const scheduleCandidates: Handler = guarded(async (input) => {
     const c = callerOf(input.principal);
     const r = await owned(c, input.params["reportId"] ?? "");
-    const members = await wiring.people.activeMembers(c.tenantId, REPORT_SCHEDULE_CANDIDATE_LIMIT + 1);
+    const members = await wiring.people.activeMembers(
+      c.tenantId,
+      REPORT_SCHEDULE_CANDIDATE_LIMIT + 1,
+    );
     const truncated = members.length > REPORT_SCHEDULE_CANDIDATE_LIMIT;
     const eligible: Record<string, unknown>[] = [];
     for (const m of members.slice(0, REPORT_SCHEDULE_CANDIDATE_LIMIT)) {
@@ -386,14 +496,19 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
     const r = await visible(c, input.params["reportId"] ?? "");
     const isOwner = c.userId !== null && r.ownerId === c.userId;
     const runs = isOwner ? await wiring.schedules.runs(c.tenantId, r.id, HISTORY_LIMIT) : [];
-    const mine = c.userId === null ? [] : await wiring.schedules.deliveriesOf(c.tenantId, r.id, c.userId, HISTORY_LIMIT);
+    const mine =
+      c.userId === null
+        ? []
+        : await wiring.schedules.deliveriesOf(c.tenantId, r.id, c.userId, HISTORY_LIMIT);
     return json(200, { runs: runs.map(runView), deliveries: mine.map(deliveryView), isOwner });
   });
 
   /** The caller's delivery, still theirs to read: the report still shown to them, every column still readable. */
   const openable = async (c: Caller, deliveryId: string) => {
     const notFound = (): never => {
-      throw new Answered(refuse(404, "report_delivery_not_found", "no delivery with this id was left for you"));
+      throw new Answered(
+        refuse(404, "report_delivery_not_found", "no delivery with this id was left for you"),
+      );
     };
     if (c.userId === null) return notFound();
     const d = await wiring.schedules.delivery(c.tenantId, deliveryId);
@@ -401,11 +516,18 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
     const r = await wiring.reports.get(c.tenantId, d.reportId);
     if (r === null) return notFound();
     const shown = runner.shownNow(c.principal, r);
-    if (shown.kind === "unavailable") throw new Answered(refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"));
+    if (shown.kind === "unavailable")
+      throw new Answered(
+        refuse(503, "report_builder_unavailable", "this gateway is not ready to answer"),
+      );
     if (shown.kind === "refused") {
       if (shown.code === "report_not_found") return notFound();
       throw new Answered(
-        refuse(403, "report_delivery_access_narrowed", `the report no longer runs for you (${shown.code}); run it yourself to see what you may read now`),
+        refuse(
+          403,
+          "report_delivery_access_narrowed",
+          `the report no longer runs for you (${shown.code}); run it yourself to see what you may read now`,
+        ),
       );
     }
     const lost = d.columnsShown.filter((k) => !shown.keys.has(k));
@@ -435,9 +557,18 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
     const c = callerOf(input.principal);
     const { d, r } = await openable(c, input.params["deliveryId"] ?? "");
     if (d.status !== "delivered" || d.csvBody === null) {
-      return refuse(404, "report_delivery_not_found", "this delivery kept no result; run the report yourself");
+      return refuse(
+        404,
+        "report_delivery_not_found",
+        "this delivery kept no result; run the report yourself",
+      );
     }
-    const fileName = `${r.name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50) || "report"}-${d.createdAt.slice(0, 10)}.csv`;
+    const fileName = `${
+      r.name
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 50) || "report"
+    }-${d.createdAt.slice(0, 10)}.csv`;
     return {
       kind: "bytes",
       status: 200,
@@ -455,19 +586,48 @@ export function buildReportScheduleRoutes(wiring: ReportScheduleRoutesWiring, ru
   const base = ["v1", "report-builder"] as const;
   const report = [...base, "reports", { param: "reportId" }] as const;
   return [
-    { route: route(O.readSchedule, "GET", [...report, "schedule"]), handler: readSchedule, refusals: R.readSchedule },
-    { route: route(O.saveSchedule, "PUT", [...report, "schedule"]), handler: saveSchedule, refusals: R.saveSchedule },
-    { route: route(O.deleteSchedule, "DELETE", [...report, "schedule"]), handler: deleteSchedule, refusals: R.deleteSchedule },
-    { route: route(O.runScheduleNow, "POST", [...report, "schedule", "run"]), handler: runScheduleNow, refusals: R.runScheduleNow },
+    {
+      route: route(O.readSchedule, "GET", [...report, "schedule"]),
+      handler: readSchedule,
+      refusals: R.readSchedule,
+    },
+    {
+      route: route(O.saveSchedule, "PUT", [...report, "schedule"]),
+      handler: saveSchedule,
+      refusals: R.saveSchedule,
+    },
+    {
+      route: route(O.deleteSchedule, "DELETE", [...report, "schedule"]),
+      handler: deleteSchedule,
+      refusals: R.deleteSchedule,
+    },
+    {
+      route: route(O.runScheduleNow, "POST", [...report, "schedule", "run"]),
+      handler: runScheduleNow,
+      refusals: R.runScheduleNow,
+    },
     {
       route: route(O.scheduleCandidates, "GET", [...report, "schedule", "candidates"]),
       handler: scheduleCandidates,
       refusals: R.scheduleCandidates,
     },
-    { route: route(O.runHistory, "GET", [...report, "runs"]), handler: runHistory, refusals: R.runHistory },
-    { route: route(O.openDelivery, "GET", [...base, "deliveries", { param: "deliveryId" }]), handler: openDelivery, refusals: R.openDelivery },
     {
-      route: route(O.exportDelivery, "GET", [...base, "deliveries", { param: "deliveryId" }, "csv"]),
+      route: route(O.runHistory, "GET", [...report, "runs"]),
+      handler: runHistory,
+      refusals: R.runHistory,
+    },
+    {
+      route: route(O.openDelivery, "GET", [...base, "deliveries", { param: "deliveryId" }]),
+      handler: openDelivery,
+      refusals: R.openDelivery,
+    },
+    {
+      route: route(O.exportDelivery, "GET", [
+        ...base,
+        "deliveries",
+        { param: "deliveryId" },
+        "csv",
+      ]),
       handler: exportDelivery,
       refusals: R.exportDelivery,
     },

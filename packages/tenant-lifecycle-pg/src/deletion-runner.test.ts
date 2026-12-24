@@ -406,7 +406,9 @@ describe("runOne", () => {
       behaviour: {
         outcome: {
           ok: false,
-          refusals: [{ stage: "input", reason: "declared_subsystem_unattested", detail: "backups" }],
+          refusals: [
+            { stage: "input", reason: "declared_subsystem_unattested", detail: "backups" },
+          ],
         } as DeleteTenantOutcome,
       },
       line: "input/declared_subsystem_unattested",
@@ -462,7 +464,9 @@ describe("runOne", () => {
       {
         outcome: {
           ok: false,
-          refusals: [{ stage: "erase", reason: "rls_would_confine_this_session", detail: "meta.x" }],
+          refusals: [
+            { stage: "erase", reason: "rls_would_confine_this_session", detail: "meta.x" },
+          ],
         },
       },
       {
@@ -491,7 +495,9 @@ describe("runOne", () => {
     );
     const result = await h.runner.runOne(requestOf());
     expect(result.outcome).toBe("rejected");
-    expect(result.detail).toContain("could not be restored from pending_deletion: tenant row locked");
+    expect(result.detail).toContain(
+      "could not be restored from pending_deletion: tenant row locked",
+    );
   });
 
   it("does not restore when the rejected write's read-back cannot be represented", async () => {
@@ -627,7 +633,10 @@ describe("runOne", () => {
 
   it("reports rejected when a refusal was recorded and the row cannot be read back", async () => {
     const h = harness({
-      outcome: { ok: false, refusals: [{ stage: "assemble", reason: "scope_empty", detail: "none" }] },
+      outcome: {
+        ok: false,
+        refusals: [{ stage: "assemble", reason: "scope_empty", detail: "none" }],
+      },
       unreadableOn: ["rejected"],
     });
     const result = await h.runner.runOne(requestOf());
@@ -746,7 +755,9 @@ describe("runDue", () => {
 
   it("forwards its reporter to the store, and runs the rest of the page", async () => {
     const h = harness({
-      dueUnreadable: [{ requestId: "dreq_bad123456789", detail: "status 'verified' requires verifiedBy" }],
+      dueUnreadable: [
+        { requestId: "dreq_bad123456789", detail: "status 'verified' requires verifiedBy" },
+      ],
       due: [requestOf({ id: "dreq_good12345678" })],
     });
     const results = await h.runner.runDue();

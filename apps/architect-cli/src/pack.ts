@@ -64,7 +64,10 @@ function namesKeyMaterial(flag: string): boolean {
  * The first flag `action` does not take, as a refusal message that never echoes the flag's value,
  * or `null` when every flag is one the action reads.
  */
-export function packFlagRefusal(action: PackAction, flags: ReadonlyMap<string, string | true>): string | null {
+export function packFlagRefusal(
+  action: PackAction,
+  flags: ReadonlyMap<string, string | true>,
+): string | null {
   const allowed = PACK_ACTION_FLAGS[action];
   for (const flag of flags.keys()) {
     if (allowed.includes(flag)) continue;
@@ -180,7 +183,11 @@ function runPackKeygen(command: ParsedCommand, ctx: RunContext): number {
   const kp = generateEd25519Keypair();
   const fingerprint = ed25519PublicKeyFingerprint(kp.publicKeyBase64);
   if (command.format === "json") {
-    printJson(ctx.io, { publicKeyBase64: kp.publicKeyBase64, publicKeyFingerprint: fingerprint, privateKeyBase64: kp.privateKeyBase64 });
+    printJson(ctx.io, {
+      publicKeyBase64: kp.publicKeyBase64,
+      publicKeyFingerprint: fingerprint,
+      privateKeyBase64: kp.privateKeyBase64,
+    });
     return 0;
   }
   ctx.io.stdout.write(
@@ -214,7 +221,10 @@ async function bundleFacts(
   try {
     bytes = await readFile(bundlePath as string);
   } catch (err) {
-    printError(ctx.io, `pack sign: cannot read --bundle ${bundlePath as string}: ${err instanceof Error ? err.message : String(err)}`);
+    printError(
+      ctx.io,
+      `pack sign: cannot read --bundle ${bundlePath as string}: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
   if (bytes.length === 0) {
@@ -224,12 +234,19 @@ async function bundleFacts(
   return { bundleSha256: sha256(new Uint8Array(bytes)), bundleSizeBytes: bytes.length };
 }
 
-async function readPackManifest(path: string, ctx: RunContext, action: PackAction = "sign"): Promise<PackManifest | null> {
+async function readPackManifest(
+  path: string,
+  ctx: RunContext,
+  action: PackAction = "sign",
+): Promise<PackManifest | null> {
   let raw: string;
   try {
     raw = await readFile(path, "utf8");
   } catch (err) {
-    printError(ctx.io, `pack ${action}: cannot read manifest ${path}: ${err instanceof Error ? err.message : String(err)}`);
+    printError(
+      ctx.io,
+      `pack ${action}: cannot read manifest ${path}: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return null;
   }
   let json: unknown;
@@ -241,7 +258,9 @@ async function readPackManifest(path: string, ctx: RunContext, action: PackActio
   }
   const parsed = PackManifestSchema.safeParse(json);
   if (!parsed.success) {
-    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`).join("; ");
+    const issues = parsed.error.issues
+      .map((i) => `${i.path.join(".") || "<root>"}: ${i.message}`)
+      .join("; ");
     printError(ctx.io, `pack ${action}: manifest ${path} is not a pack manifest: ${issues}`);
     return null;
   }
@@ -299,7 +318,8 @@ async function runPackSign(command: ParsedCommand, ctx: RunContext): Promise<num
     publicKeyBase64: key.publicKeyBase64,
   });
   const release = signature.release;
-  if (release === undefined) throw new Error("signPackRelease returned a signature with no release claim");
+  if (release === undefined)
+    throw new Error("signPackRelease returned a signature with no release claim");
   const out: PackSignOutput = {
     submission: {
       packId: release.packId,
@@ -309,7 +329,10 @@ async function runPackSign(command: ParsedCommand, ctx: RunContext): Promise<num
       ...(bundle.bundleSizeBytes !== undefined ? { bundleSizeBytes: bundle.bundleSizeBytes } : {}),
       signature,
     },
-    publisher: { publicKeyBase64: key.publicKeyBase64, publicKeyFingerprint: key.publicKeyFingerprint },
+    publisher: {
+      publicKeyBase64: key.publicKeyBase64,
+      publicKeyFingerprint: key.publicKeyFingerprint,
+    },
   };
   printJson(ctx.io, out);
   if (command.format === "human") {
@@ -334,10 +357,17 @@ const ReleaseSubmissionSchema = z.object({
   bundleSha256: z.string().regex(SHA256_HEX),
   signature: PackSignatureSchema,
 });
-const ReleaseFileSchema = z.union([z.object({ submission: ReleaseSubmissionSchema }), ReleaseSubmissionSchema]);
+const ReleaseFileSchema = z.union([
+  z.object({ submission: ReleaseSubmissionSchema }),
+  ReleaseSubmissionSchema,
+]);
 
 /** Refusals `pack verify` adds to the server's own, for inputs it could not read as a release. */
-export const PACK_VERIFY_INPUT_REFUSALS = ["manifest_unreadable", "release_unreadable", "bundle_unreadable"] as const;
+export const PACK_VERIFY_INPUT_REFUSALS = [
+  "manifest_unreadable",
+  "release_unreadable",
+  "bundle_unreadable",
+] as const;
 export type PackVerifyRefusal = PublisherRefusal | (typeof PACK_VERIFY_INPUT_REFUSALS)[number];
 
 export type PackVerifyResult =
@@ -368,13 +398,21 @@ async function runPackVerify(command: ParsedCommand, ctx: RunContext): Promise<n
     return 2;
   }
   if (command.repeatedFlags.size > 0) {
-    printError(ctx.io, `pack verify: --${[...command.repeatedFlags].sort()[0]!} is given more than once`);
+    printError(
+      ctx.io,
+      `pack verify: --${[...command.repeatedFlags].sort()[0]!} is given more than once`,
+    );
     return 2;
   }
   const manifestPath = command.positional[1];
   const releasePath = getStringFlag(command, "release");
   const publisherSpec = getStringFlag(command, "publisher-key");
-  if (manifestPath === undefined || releasePath === null || publisherSpec === null || command.positional.length > 2) {
+  if (
+    manifestPath === undefined ||
+    releasePath === null ||
+    publisherSpec === null ||
+    command.positional.length > 2
+  ) {
     printError(ctx.io, `pack verify: ${VERIFY_USAGE}`);
     return 2;
   }
@@ -393,7 +431,9 @@ async function runPackVerify(command: ParsedCommand, ctx: RunContext): Promise<n
     ctx.io.stdout.write(
       `verified ${result.packId}@${result.version}: signed by ${result.publisher.fingerprint} ` +
         `under namespace '${result.publisher.namespace}'` +
-        (result.bundleChecked ? ", bundle bytes match\n" : "; bundle bytes not checked (pass --bundle)\n"),
+        (result.bundleChecked
+          ? ", bundle bytes match\n"
+          : "; bundle bytes not checked (pass --bundle)\n"),
     );
   } else {
     printError(ctx.io, `pack verify: refused ${result.refusal}: ${result.detail}`);
@@ -410,17 +450,31 @@ async function verifyRelease(
 ): Promise<PackVerifyResult> {
   const manifest = await readPackManifest(manifestPath, ctx, "verify");
   if (manifest === null) {
-    return { ok: false, refusal: "manifest_unreadable", detail: `${manifestPath} could not be read as a pack manifest` };
+    return {
+      ok: false,
+      refusal: "manifest_unreadable",
+      detail: `${manifestPath} could not be read as a pack manifest`,
+    };
   }
   let submission: z.infer<typeof ReleaseSubmissionSchema>;
   try {
-    const parsed = ReleaseFileSchema.safeParse(JSON.parse(await readFile(releasePath, "utf8")) as unknown);
+    const parsed = ReleaseFileSchema.safeParse(
+      JSON.parse(await readFile(releasePath, "utf8")) as unknown,
+    );
     if (!parsed.success) {
-      return { ok: false, refusal: "release_unreadable", detail: `${releasePath} is not a pack sign output or submission` };
+      return {
+        ok: false,
+        refusal: "release_unreadable",
+        detail: `${releasePath} is not a pack sign output or submission`,
+      };
     }
     submission = "submission" in parsed.data ? parsed.data.submission : parsed.data;
   } catch {
-    return { ok: false, refusal: "release_unreadable", detail: `${releasePath} could not be read as JSON` };
+    return {
+      ok: false,
+      refusal: "release_unreadable",
+      detail: `${releasePath} could not be read as JSON`,
+    };
   }
   const bundlePath = getStringFlag(command, "bundle");
   let bundleSha256 = submission.bundleSha256;
@@ -449,7 +503,10 @@ async function verifyRelease(
     ok: true,
     packId: submission.packId,
     version: submission.version,
-    publisher: { namespace: byManifest.publisher.namespace, fingerprint: byManifest.publisher.fingerprint },
+    publisher: {
+      namespace: byManifest.publisher.namespace,
+      fingerprint: byManifest.publisher.fingerprint,
+    },
     bundleChecked: bundlePath !== null,
   };
 }

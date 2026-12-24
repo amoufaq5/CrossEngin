@@ -14,7 +14,10 @@ import { describe, expect, it } from "vitest";
 import { fakePg } from "./test-fakes.js";
 import { PostgresInstallationStore } from "./installation-store.js";
 import { UnreadableInstallationRowsError, type InstallationRow } from "./records.js";
-import { PersistentMarketplaceInstallEngine, type PersistentInstallRequest } from "./persistent-engine.js";
+import {
+  PersistentMarketplaceInstallEngine,
+  type PersistentInstallRequest,
+} from "./persistent-engine.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 const USER = "00000000-0000-4000-8000-0000000000aa";
@@ -81,7 +84,9 @@ function makeEngine(): {
 } {
   const { conn, rows } = fakePg();
   const store = new PostgresInstallationStore(conn);
-  const eng = new PersistentMarketplaceInstallEngine(store, { clock: new FixedClock("2026-05-16T12:00:00.000Z") });
+  const eng = new PersistentMarketplaceInstallEngine(store, {
+    clock: new FixedClock("2026-05-16T12:00:00.000Z"),
+  });
   return { engine: eng, store, rows };
 }
 
@@ -148,9 +153,7 @@ describe("PersistentMarketplaceInstallEngine", () => {
       /1 installation row\(s\) could not be represented/,
     );
     // The refusal names the row's id and its cause, and never the value that caused it.
-    await expect(engine.install(persistentRequest())).rejects.toThrow(
-      /status: invalid_enum_value/,
-    );
+    await expect(engine.install(persistentRequest())).rejects.toThrow(/status: invalid_enum_value/);
     await expect(engine.install(persistentRequest())).rejects.not.toThrow(/not_a_status/);
   });
 
@@ -199,6 +202,8 @@ describe("PersistentMarketplaceInstallEngine", () => {
     const decision = await engine.install(persistentRequest());
     if (decision.outcome !== "admitted") throw new Error("expected admitted");
     const gone = await engine.uninstall(decision.installation, USER);
-    await expect(engine.uninstall(gone, USER)).rejects.toThrow(/illegal installation transition uninstalled/);
+    await expect(engine.uninstall(gone, USER)).rejects.toThrow(
+      /illegal installation transition uninstalled/,
+    );
   });
 });

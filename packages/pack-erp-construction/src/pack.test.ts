@@ -140,7 +140,11 @@ describe("buildErpConstructionPack — resolved against core", () => {
   });
 
   it("throws when the parent pack is missing from the registry", async () => {
-    const empty: ManifestRegistry = { async getManifest() { return null; } };
+    const empty: ManifestRegistry = {
+      async getManifest() {
+        return null;
+      },
+    };
     await expect(
       resolveManifest(buildErpConstructionPack(), { registry: empty }),
     ).rejects.toThrow();

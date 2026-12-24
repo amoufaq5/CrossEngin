@@ -33,12 +33,16 @@ export function ChatNavLink({ pathname }: { pathname: string }) {
     <Link
       href="/chat"
       className={`mb-2 flex items-center rounded-lg px-3 py-2 text-sm font-medium transition ${
-        pathname === "/chat" ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700" : "text-ink-muted hover:bg-surface-soft hover:text-ink"
+        pathname === "/chat"
+          ? "border-s-2 border-brand bg-brand-50 font-semibold text-brand-700"
+          : "text-ink-muted hover:bg-surface-soft hover:text-ink"
       }`}
     >
       {trn("teamChat.navLink", {
         v0: total > 0 && (
-          <span className="ms-auto rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white">{formatCount(total)}</span>
+          <span className="ms-auto rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-white">
+            {formatCount(total)}
+          </span>
         ),
       })}
     </Link>

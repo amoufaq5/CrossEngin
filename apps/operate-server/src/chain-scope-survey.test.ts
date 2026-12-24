@@ -135,7 +135,9 @@ describe("surveyChainScopes", () => {
 
 describe("COVERAGE_REACHES_A_TENANT", () => {
   it("is a total map and partitions the coverages", () => {
-    expect(Object.keys(COVERAGE_REACHES_A_TENANT).sort()).toEqual([...CHAIN_SCOPE_COVERAGES].sort());
+    expect(Object.keys(COVERAGE_REACHES_A_TENANT).sort()).toEqual(
+      [...CHAIN_SCOPE_COVERAGES].sort(),
+    );
     const reaching = CHAIN_SCOPE_COVERAGES.filter((c) => COVERAGE_REACHES_A_TENANT[c]);
     const not = CHAIN_SCOPE_COVERAGES.filter((c) => !COVERAGE_REACHES_A_TENANT[c]);
     expect(reaching.length + not.length).toBe(CHAIN_SCOPE_COVERAGES.length);

@@ -1,5 +1,8 @@
 import type { DefaultValue, Field } from "@crossengin/types/meta-schema";
-import { admittedExpressionDefaultSql, UnadmittedExpressionDefaultError } from "./expression-default.js";
+import {
+  admittedExpressionDefaultSql,
+  UnadmittedExpressionDefaultError,
+} from "./expression-default.js";
 import { referenceColumnName } from "./identifiers.js";
 
 export function columnNameForField(field: Field): string {

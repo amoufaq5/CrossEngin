@@ -45,7 +45,10 @@ export async function runLicense(command: ParsedCommand, ctx: RunContext): Promi
     case "inspect":
       return runInspect(command, ctx);
     default:
-      printError(ctx.io, "license: expected an action. usage: crossengin license <keygen|mint|inspect>");
+      printError(
+        ctx.io,
+        "license: expected an action. usage: crossengin license <keygen|mint|inspect>",
+      );
       return 2;
   }
 }
@@ -53,9 +56,14 @@ export async function runLicense(command: ParsedCommand, ctx: RunContext): Promi
 function runKeygen(command: ParsedCommand, ctx: RunContext): number {
   const kp = generateEd25519Keypair();
   if (command.format === "json") {
-    printJson(ctx.io, { publicKeyBase64: kp.publicKeyBase64, privateKeyBase64: kp.privateKeyBase64 });
+    printJson(ctx.io, {
+      publicKeyBase64: kp.publicKeyBase64,
+      privateKeyBase64: kp.privateKeyBase64,
+    });
   } else {
-    ctx.io.stdout.write(`public key (ship to operators via --license-key):\n  ${kp.publicKeyBase64}\n`);
+    ctx.io.stdout.write(
+      `public key (ship to operators via --license-key):\n  ${kp.publicKeyBase64}\n`,
+    );
     ctx.io.stdout.write(`private key (KEEP SECRET — signs licenses):\n  ${kp.privateKeyBase64}\n`);
   }
   return 0;
@@ -95,16 +103,25 @@ async function runMint(command: ParsedCommand, ctx: RunContext): Promise<number>
     try {
       catalog = buildPlanCatalog(JSON.parse(await readFile(planCatalogFile, "utf8")));
     } catch (err) {
-      printError(ctx.io, `license mint: could not load --plan-catalog: ${err instanceof Error ? err.message : String(err)}`);
+      printError(
+        ctx.io,
+        `license mint: could not load --plan-catalog: ${err instanceof Error ? err.message : String(err)}`,
+      );
       return 1;
     }
   }
   const planLimits = planId !== null ? catalog.limitsFor(planId) : undefined;
 
   const explicitFeatures =
-    featuresRaw !== null ? featuresRaw.split(",").map((f) => f.trim()).filter((f) => f.length > 0) : undefined;
+    featuresRaw !== null
+      ? featuresRaw
+          .split(",")
+          .map((f) => f.trim())
+          .filter((f) => f.length > 0)
+      : undefined;
   const features = explicitFeatures ?? planLimits?.features;
-  const explicitMax = maxRaw !== null && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
+  const explicitMax =
+    maxRaw !== null && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
   const maxRecordsPerEntity = explicitMax ?? planLimits?.maxRecordsPerEntity;
 
   const claims: LicenseClaims = {
@@ -136,7 +153,10 @@ function runInspect(command: ParsedCommand, ctx: RunContext): number {
   const token = command.positional[1] ?? getStringFlag(command, "token");
   const publicKey = getStringFlag(command, "public-key");
   if (token === null || token === undefined) {
-    printError(ctx.io, "license inspect: missing token. usage: crossengin license inspect <token> --public-key <b64>");
+    printError(
+      ctx.io,
+      "license inspect: missing token. usage: crossengin license inspect <token> --public-key <b64>",
+    );
     return 2;
   }
   if (publicKey === null) {
@@ -152,7 +172,8 @@ function runInspect(command: ParsedCommand, ctx: RunContext): number {
     ctx.io.stdout.write(`  tenant:  ${result.claims!.tenantId}\n`);
     ctx.io.stdout.write(`  status:  ${result.claims!.status}\n`);
     ctx.io.stdout.write(`  expires: ${result.claims!.expiresAt}\n`);
-    if (result.claims!.planId !== undefined) ctx.io.stdout.write(`  plan:    ${result.claims!.planId}\n`);
+    if (result.claims!.planId !== undefined)
+      ctx.io.stdout.write(`  plan:    ${result.claims!.planId}\n`);
     if (result.claims!.maxRecordsPerEntity !== undefined) {
       ctx.io.stdout.write(`  cap:     ${result.claims!.maxRecordsPerEntity} records/entity\n`);
     }

@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import type { AuditLogEntry } from "@crossengin/auth";
-import { deriveSubjectAccessIdentifierKey, hmacSha256Hex, type PepperRing } from "@crossengin/crypto";
+import {
+  deriveSubjectAccessIdentifierKey,
+  hmacSha256Hex,
+  type PepperRing,
+} from "@crossengin/crypto";
 import {
   DEFAULT_SUBJECT_ACCESS_CEILING,
   type SubjectAccessExportEvent,
@@ -64,7 +68,13 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
     const retired = wiring.pepper.retired.get(version);
     return retired === undefined ? null : new TextEncoder().encode(retired);
   };
-  const digestUnder = (key: Uint8Array, tenantId: string, entity: string, field: string, value: string): string =>
+  const digestUnder = (
+    key: Uint8Array,
+    tenantId: string,
+    entity: string,
+    field: string,
+    value: string,
+  ): string =>
     hmacSha256Hex(deriveSubjectAccessIdentifierKey(key, tenantId), `${entity}.${field}\n${value}`);
   return {
     ...(wiring.requests !== undefined
@@ -72,7 +82,9 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
           requests: {
             store: wiring.requests.store,
             warningDays: wiring.requests.warningDays,
-            ...(wiring.requests.timeZoneFor !== undefined ? { timeZoneFor: wiring.requests.timeZoneFor } : {}),
+            ...(wiring.requests.timeZoneFor !== undefined
+              ? { timeZoneFor: wiring.requests.timeZoneFor }
+              : {}),
             ...(wiring.requests.queuesExtensionNotices !== undefined
               ? { queuesExtensionNotices: wiring.requests.queuesExtensionNotices }
               : {}),
@@ -110,7 +122,8 @@ export function buildSubjectAccessOptions(wiring: SubjectAccessWiring): SubjectA
     ...(wiring.supplements !== undefined ? { supplements: wiring.supplements } : {}),
     roles: new Set(wiring.roles),
     ceiling: wiring.ceiling ?? DEFAULT_SUBJECT_ACCESS_CEILING,
-    digestIdentifier: (tenantId, entity, field, value) => digestUnder(pepperBytes, tenantId, entity, field, value),
+    digestIdentifier: (tenantId, entity, field, value) =>
+      digestUnder(pepperBytes, tenantId, entity, field, value),
     record: async (event: SubjectAccessExportEvent): Promise<void> => {
       await wiring.emit(
         auditEntry({

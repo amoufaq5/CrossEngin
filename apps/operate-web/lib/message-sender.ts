@@ -7,7 +7,12 @@ import { handleUnauthorized } from "@/lib/unauthorized";
 
 export type EmailSenderMode = "platform" | "own_domain";
 export type SmsSenderMode = "platform" | "assigned_number" | "subaccount";
-export type EmailIdentityStatus = "pending" | "verified" | "failed" | "temporary_failure" | "not_started";
+export type EmailIdentityStatus =
+  | "pending"
+  | "verified"
+  | "failed"
+  | "temporary_failure"
+  | "not_started";
 
 export interface DnsRecord {
   readonly type: "CNAME";
@@ -33,7 +38,11 @@ export interface MessageSenderSettings {
   readonly sms: {
     readonly mode: SmsSenderMode;
     readonly assignedNumber: string | null;
-    readonly subaccount: { readonly accountSid: string; readonly fromNumber: string | null; readonly checkedAt: string | null } | null;
+    readonly subaccount: {
+      readonly accountSid: string;
+      readonly fromNumber: string | null;
+      readonly checkedAt: string | null;
+    } | null;
     readonly platformConfigured: boolean;
     readonly subaccountSealing: boolean;
   };
@@ -44,7 +53,10 @@ const BASE = "/api/v1/admin/message-sender";
 async function call<T>(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {

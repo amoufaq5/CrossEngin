@@ -15,7 +15,10 @@ import { SHIPPED_TENANT_SCHEMA_OWNER, TENANT_SCHEMA_OWNER_VAR } from "./tenant-s
  *   `22023 role "…" does not exist`. Matched on that exact message for that exact role, because
  *   `22023` is Postgres's generic invalid-parameter code and nothing else here may claim it.
  */
-export type TenantSchemaPrivilegeReason = "tenant_schema_owner_unset" | "privilege_missing" | "owner_role_absent";
+export type TenantSchemaPrivilegeReason =
+  | "tenant_schema_owner_unset"
+  | "privilege_missing"
+  | "owner_role_absent";
 
 const INVALID_PARAMETER_VALUE = "22023";
 
@@ -39,7 +42,12 @@ export class TenantSchemaPrivilegeRefused extends Error {
   readonly reason: TenantSchemaPrivilegeReason;
   readonly ownerRole: string | null;
 
-  constructor(tenantId: string, reason: TenantSchemaPrivilegeReason, ownerRole: string | null, cause: unknown) {
+  constructor(
+    tenantId: string,
+    reason: TenantSchemaPrivilegeReason,
+    ownerRole: string | null,
+    cause: unknown,
+  ) {
     const said = cause instanceof Error ? cause.message : String(cause);
     super(
       `tenant ${tenantId}'s own schema could not be created or migrated (${said}): ${remedyFor(reason, ownerRole)}`,
@@ -72,9 +80,13 @@ function remedyFor(reason: TenantSchemaPrivilegeReason, ownerRole: string | null
  * The reason a caught application failure belongs to, or `null` when it is not a refused privilege
  * (left as it was, so the cache keeps classifying it — `unknown` for anything nobody identified).
  */
-export function tenantSchemaPrivilegeReason(err: unknown, ownerRole: string | null): TenantSchemaPrivilegeReason | null {
+export function tenantSchemaPrivilegeReason(
+  err: unknown,
+  ownerRole: string | null,
+): TenantSchemaPrivilegeReason | null {
   const state = sqlstateOf(err);
-  if (state === INSUFFICIENT_PRIVILEGE) return ownerRole === null ? "tenant_schema_owner_unset" : "privilege_missing";
+  if (state === INSUFFICIENT_PRIVILEGE)
+    return ownerRole === null ? "tenant_schema_owner_unset" : "privilege_missing";
   if (
     state === INVALID_PARAMETER_VALUE &&
     ownerRole !== null &&

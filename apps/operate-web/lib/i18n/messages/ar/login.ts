@@ -11,7 +11,8 @@ export const login: TranslationOf<typeof en> = {
   "login.signing": "جارٍ تسجيل الدخول…",
   "login.signSingleSign": "الدخول بالدخول الموحّد",
   "login.singleSignCouldNotStarted": "تعذّر بدء الدخول الموحّد.",
-  "login.thoseCredentialsWereNotAccepted": "لم تُقبل بيانات الدخول هذه. تحقق من مساحة العمل والبريد الإلكتروني وكلمة المرور.",
+  "login.thoseCredentialsWereNotAccepted":
+    "لم تُقبل بيانات الدخول هذه. تحقق من مساحة العمل والبريد الإلكتروني وكلمة المرور.",
   "login.usesOnlyWorkspaceAbove": "يستخدم مساحة العمل المحددة أعلاه فقط.",
   "login.useYourWorkspaceCredentials": "استخدم بيانات الدخول الخاصة بمساحة عملك.",
   "login.workspace": "مساحة العمل {span}",

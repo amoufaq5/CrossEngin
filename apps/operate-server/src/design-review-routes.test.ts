@@ -85,7 +85,8 @@ class FakeReviewStore implements DesignReviewStoreLike {
     if (query.reviewStatus !== undefined) {
       visible = visible.filter((r) => r.reviewStatus === query.reviewStatus);
     }
-    if (query.tenantId !== undefined) visible = visible.filter((r) => r.tenantId === query.tenantId);
+    if (query.tenantId !== undefined)
+      visible = visible.filter((r) => r.tenantId === query.tenantId);
     visible.sort((a, b) => a.id.localeCompare(b.id));
     const limit = query.limit ?? 50;
     const offset = query.cursor === undefined ? 0 : Number.parseInt(query.cursor, 10);
@@ -131,13 +132,16 @@ class FakeReviewStore implements DesignReviewStoreLike {
     const before = this.records.get(id);
     if (before === undefined) return { kind: "not_found" };
     const record =
-      this.raceTo === null ? before : { ...before, reviewStatus: this.raceTo, reviewedBy: OTHER_REVIEWER };
+      this.raceTo === null
+        ? before
+        : { ...before, reviewStatus: this.raceTo, reviewedBy: OTHER_REVIEWER };
     this.raceTo = null;
     this.records.set(id, record);
     if (!REVIEW_DECISION_FROM[reviewStatus].includes(record.reviewStatus)) {
       return { kind: "status_changed", current: record.reviewStatus };
     }
-    if (reviewStatus === "rejected" && record.status === "active") return { kind: "manifest_active" };
+    if (reviewStatus === "rejected" && record.status === "active")
+      return { kind: "manifest_active" };
     const next: DesignReviewRecordLike = {
       ...record,
       reviewStatus,
@@ -162,7 +166,9 @@ class FakeReviewStore implements DesignReviewStoreLike {
 }
 
 function riskOf(manifest: Record<string, unknown>): RiskReportLike {
-  const entities = Array.isArray(manifest["entities"]) ? (manifest["entities"] as unknown[]).length : 0;
+  const entities = Array.isArray(manifest["entities"])
+    ? (manifest["entities"] as unknown[]).length
+    : 0;
   return {
     level: entities > 5 ? "high" : "low",
     findings: [],
@@ -181,7 +187,9 @@ function makeCtx(): Harness {
   const riskCalls: Record<string, unknown>[] = [];
   const ctx = {
     store,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     adminRoles: new Set(["platform_admin"]),
     selfApproval: "refused" as const,
     assessRisk: (manifest: Record<string, unknown>): RiskReportLike => {
@@ -195,8 +203,13 @@ function makeCtx(): Harness {
 function principal(role: string | null): ResolvedPrincipal | null {
   if (role === null) return null;
   return {
-    principalId: REVIEWER, tenantId: TENANT, principalKind: "user", authScheme: "api_key_header",
-    grantedScopes: [role], mfaProofAgeSeconds: null, resolvedAt: "2026-06-01T00:00:00.000Z",
+    principalId: REVIEWER,
+    tenantId: TENANT,
+    principalKind: "user",
+    authScheme: "api_key_header",
+    grantedScopes: [role],
+    mfaProofAgeSeconds: null,
+    resolvedAt: "2026-06-01T00:00:00.000Z",
   } as ResolvedPrincipal;
 }
 
@@ -358,7 +371,11 @@ describe("design-review-routes — list", () => {
 
   it("keeps the review fields the queue UI needs on each stripped item", async () => {
     const { ctx, store } = makeCtx();
-    const seeded = store.seed({ reviewStatus: "approved", reviewedBy: REVIEWER, reviewNotes: "ok" });
+    const seeded = store.seed({
+      reviewStatus: "approved",
+      reviewedBy: REVIEWER,
+      reviewNotes: "ok",
+    });
     const out = await call(ctx, "platform.designReviews.list");
     const item = (out.body["data"] as ReadonlyArray<Record<string, unknown>>)[0];
     expect(item?.["id"]).toBe(seeded.id);
@@ -398,7 +415,9 @@ describe("design-review-routes — list", () => {
   it("ignores an unknown reviewStatus rather than filtering on it", async () => {
     const { ctx, store } = makeCtx();
     store.seed();
-    const out = await call(ctx, "platform.designReviews.list", { query: { reviewStatus: "bogus" } });
+    const out = await call(ctx, "platform.designReviews.list", {
+      query: { reviewStatus: "bogus" },
+    });
     expect(store.listCalls[0]?.reviewStatus).toBeUndefined();
     expect(out.body["data"]).toHaveLength(1);
   });
@@ -429,7 +448,11 @@ describe("design-review-routes — stats", () => {
     const out = await call(ctx, "platform.designReviews.stats");
     expect(out.status).toBe(200);
     expect(out.body["counts"]).toEqual({
-      pending: 2, approved: 1, rejected: 1, notRequired: 1, total: 5,
+      pending: 2,
+      approved: 1,
+      rejected: 1,
+      notRequired: 1,
+      total: 5,
     });
   });
 });
@@ -453,11 +476,17 @@ describe("design-review-routes — get", () => {
     expect(clean.body["labelCollisions"]).toEqual([]);
     const colliding = store.seed({
       manifest: {
-        entities: [{ name: "Visit", fields: [{ name: "start_at" }, { name: "end_at" }, { name: "notes" }] }],
+        entities: [
+          { name: "Visit", fields: [{ name: "start_at" }, { name: "end_at" }, { name: "notes" }] },
+        ],
         i18n: {
           translations: {
             en: { "entity.Visit.field.start_at": "Start", "entity.Visit.field.end_at": "End" },
-            ar: { "entity.Visit.field.start_at": "الوقت", "field.end_at": "الوقت ", "field.notes": "ملاحظات" },
+            ar: {
+              "entity.Visit.field.start_at": "الوقت",
+              "field.end_at": "الوقت ",
+              "field.notes": "ملاحظات",
+            },
           },
         },
       },
@@ -614,8 +643,12 @@ describe("design-review-routes — reject", () => {
   it("supports the pending → approved → rejected → (409) sequence end to end", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
-    expect((await call(ctx, "platform.designReviews.approve", { params: { id: seeded.id } })).status).toBe(200);
-    expect((await call(ctx, "platform.designReviews.reject", { params: { id: seeded.id } })).status).toBe(200);
+    expect(
+      (await call(ctx, "platform.designReviews.approve", { params: { id: seeded.id } })).status,
+    ).toBe(200);
+    expect(
+      (await call(ctx, "platform.designReviews.reject", { params: { id: seeded.id } })).status,
+    ).toBe(200);
     const again = await call(ctx, "platform.designReviews.reject", { params: { id: seeded.id } });
     expect(again.status).toBe(409);
     expect(again.body["detail"]).toBe("rejected -> rejected");
@@ -679,7 +712,10 @@ describe("design-review-routes — decisions under concurrency and on an active 
   });
 
   it("keeps the decidable source states in one map both layers read", () => {
-    expect(REVIEW_DECISION_FROM).toEqual({ approved: ["pending"], rejected: ["pending", "approved"] });
+    expect(REVIEW_DECISION_FROM).toEqual({
+      approved: ["pending"],
+      rejected: ["pending", "approved"],
+    });
   });
 });
 
@@ -705,11 +741,15 @@ describe("design-review-routes — four-eyes needs a person (ADR-0470)", () => {
   it("403s an approval by a credential that names no person while self-approval is refused", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = (await findHandler(ctx, "platform.designReviews.approve")(
-      asServiceAccount(seeded.id),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "platform.designReviews.approve",
+    )(asServiceAccount(seeded.id))) as JsonOut;
     expect(out.status).toBe(403);
-    expect(out.body).toEqual({ error: "four_eyes_unverifiable", detail: FOUR_EYES_UNVERIFIABLE_DETAIL });
+    expect(out.body).toEqual({
+      error: "four_eyes_unverifiable",
+      detail: FOUR_EYES_UNVERIFIABLE_DETAIL,
+    });
     expect(store.approveCalls).toHaveLength(0);
     expect(store.records.get(seeded.id)?.reviewStatus).toBe("pending");
   });
@@ -718,18 +758,20 @@ describe("design-review-routes — four-eyes needs a person (ADR-0470)", () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
     const permitted: DesignReviewContext = { ...ctx, selfApproval: "permitted" };
-    const out = (await findHandler(permitted, "platform.designReviews.approve")(
-      asServiceAccount(seeded.id),
-    )) as JsonOut;
+    const out = (await findHandler(
+      permitted,
+      "platform.designReviews.approve",
+    )(asServiceAccount(seeded.id))) as JsonOut;
     expect(out.status).toBe(200);
   });
 
   it("lets the same credential reject, which withholds nothing", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = (await findHandler(ctx, "platform.designReviews.reject")(
-      asServiceAccount(seeded.id),
-    )) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "platform.designReviews.reject",
+    )(asServiceAccount(seeded.id))) as JsonOut;
     expect(out.status).toBe(200);
   });
 });
@@ -786,9 +828,14 @@ describe("design-review-routes — schema projection", () => {
   it("shows the reviewer what a revision dropped from the proposal it revises (ADR-0493)", async () => {
     const { ctx, store } = makeCtx();
     const base = store.seed({ manifest: DESIGN_EXAMPLE_MANIFEST, status: "active" });
-    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as { entities: { name: string }[] };
+    const dropped = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as {
+      entities: { name: string }[];
+    };
     dropped.entities = dropped.entities.filter((e) => e.name !== "ServiceVisit");
-    const revised = store.seed({ manifest: dropped as unknown as Record<string, unknown>, revisesId: base.id });
+    const revised = store.seed({
+      manifest: dropped as unknown as Record<string, unknown>,
+      revisesId: base.id,
+    });
     const out = await call(ctx, "platform.designReviews.get", { params: { id: revised.id } });
     expect(out.body["revision"]).toEqual({
       revisesId: base.id,
@@ -835,7 +882,9 @@ describe("design-review-routes — schema projection", () => {
     const { ctx } = makeCtx();
     const projector = recordingProjector();
     const withSchema: DesignReviewContext = { ...ctx, projectSchema: projector.project };
-    const out = await call(withSchema, "platform.designReviews.get", { params: { id: "aim_9999" } });
+    const out = await call(withSchema, "platform.designReviews.get", {
+      params: { id: "aim_9999" },
+    });
     expect(out.status).toBe(404);
     expect(out.body).toEqual({ error: "review_not_found", detail: "aim_9999" });
     expect(projector.calls).toHaveLength(0);
@@ -846,7 +895,12 @@ describe("design-review-routes — schema projection", () => {
     const projector = recordingProjector();
     const withSchema: DesignReviewContext = { ...ctx, projectSchema: projector.project };
     const seeded = store.seed();
-    const unauth = await call(withSchema, "platform.designReviews.get", { params: { id: seeded.id } }, null);
+    const unauth = await call(
+      withSchema,
+      "platform.designReviews.get",
+      { params: { id: seeded.id } },
+      null,
+    );
     expect(unauth.status).toBe(401);
     const forbidden = await call(
       withSchema,
@@ -863,10 +917,14 @@ describe("design-review-routes — schema projection", () => {
     const projector = recordingProjector();
     const withSchema: DesignReviewContext = { ...ctx, projectSchema: projector.project };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const approved = await call(withSchema, "platform.designReviews.approve", { params: { id: seeded.id } });
+    const approved = await call(withSchema, "platform.designReviews.approve", {
+      params: { id: seeded.id },
+    });
     expect(approved.status).toBe(200);
     expect(Object.keys(approved.body)).toEqual(["review", "fourEyes"]);
-    const rejected = await call(withSchema, "platform.designReviews.reject", { params: { id: seeded.id } });
+    const rejected = await call(withSchema, "platform.designReviews.reject", {
+      params: { id: seeded.id },
+    });
     expect(rejected.status).toBe(200);
     expect(Object.keys(rejected.body)).toEqual(["review"]);
     expect(projector.calls).toHaveLength(0);
@@ -939,9 +997,7 @@ const STUB_DIFF: ManifestDiffViewLike = {
  * gives the alias a reader.
  */
 type AssertNever<T extends never> = T;
-type UncoveredViewField = AssertNever<
-  Exclude<keyof ManifestDiffView, keyof ManifestDiffViewLike>
->;
+type UncoveredViewField = AssertNever<Exclude<keyof ManifestDiffView, keyof ManifestDiffViewLike>>;
 const UNCOVERED_VIEW_FIELDS: UncoveredViewField[] = [];
 
 /**
@@ -979,7 +1035,8 @@ interface DifferStub {
 }
 
 function recordingDiffer(): DifferStub {
-  const calls: Array<{ active: Record<string, unknown> | null; next: Record<string, unknown> }> = [];
+  const calls: Array<{ active: Record<string, unknown> | null; next: Record<string, unknown> }> =
+    [];
   return {
     calls,
     diff: (active, next): ManifestDiffViewLike => {
@@ -1017,9 +1074,13 @@ function otherTenantInput(id: string): HandlerInput {
     request: { query: {} } as never,
     route: {} as never,
     principal: {
-      principalId: REVIEWER, tenantId: OTHER_TENANT, principalKind: "user",
-      authScheme: "api_key_header", grantedScopes: ["platform_admin"],
-      mfaProofAgeSeconds: null, resolvedAt: "2026-06-01T00:00:00.000Z",
+      principalId: REVIEWER,
+      tenantId: OTHER_TENANT,
+      principalKind: "user",
+      authScheme: "api_key_header",
+      grantedScopes: ["platform_admin"],
+      mfaProofAgeSeconds: null,
+      resolvedAt: "2026-06-01T00:00:00.000Z",
     } as ResolvedPrincipal,
     params: { id },
     parsedBody: null,
@@ -1193,9 +1254,16 @@ describe("design-review-routes — activation diff", () => {
       activeManifests: active.source,
     };
     const seeded = store.seed();
-    const missing = await call(withDiff, "platform.designReviews.get", { params: { id: "aim_9999" } });
+    const missing = await call(withDiff, "platform.designReviews.get", {
+      params: { id: "aim_9999" },
+    });
     expect(missing.status).toBe(404);
-    const unauth = await call(withDiff, "platform.designReviews.get", { params: { id: seeded.id } }, null);
+    const unauth = await call(
+      withDiff,
+      "platform.designReviews.get",
+      { params: { id: seeded.id } },
+      null,
+    );
     expect(unauth.status).toBe(401);
     const forbidden = await call(
       withDiff,
@@ -1223,10 +1291,16 @@ describe("design-review-routes — activation diff", () => {
     for (const item of list.body["data"] as ReadonlyArray<Record<string, unknown>>) {
       expect("diff" in item).toBe(false);
     }
-    expect(Object.keys((await call(withDiff, "platform.designReviews.stats")).body)).toEqual(["counts"]);
-    const approved = await call(withDiff, "platform.designReviews.approve", { params: { id: seeded.id } });
+    expect(Object.keys((await call(withDiff, "platform.designReviews.stats")).body)).toEqual([
+      "counts",
+    ]);
+    const approved = await call(withDiff, "platform.designReviews.approve", {
+      params: { id: seeded.id },
+    });
     expect(Object.keys(approved.body)).toEqual(["review", "fourEyes"]);
-    const rejected = await call(withDiff, "platform.designReviews.reject", { params: { id: seeded.id } });
+    const rejected = await call(withDiff, "platform.designReviews.reject", {
+      params: { id: seeded.id },
+    });
     expect(Object.keys(rejected.body)).toEqual(["review"]);
     expect(differ.calls).toHaveLength(0);
     expect(active.asked).toHaveLength(0);
@@ -1246,7 +1320,13 @@ describe("design-review-routes — activation diff", () => {
     const seeded = store.seed();
     const out = await call(full, "platform.designReviews.get", { params: { id: seeded.id } });
     expect(out.status).toBe(200);
-    expect(Object.keys(out.body).sort()).toEqual(["diff", "labelCollisions", "review", "risk", "schema"]);
+    expect(Object.keys(out.body).sort()).toEqual([
+      "diff",
+      "labelCollisions",
+      "review",
+      "risk",
+      "schema",
+    ]);
     expect(out.body["schema"]).toBe(STUB_VIEW);
     expect(out.body["diff"]).toBe(STUB_DIFF);
   });
@@ -1326,7 +1406,9 @@ describe("design-review-routes — decision notification", () => {
     const notifier = recordingNotifier();
     const withNotify: DesignReviewContext = { ...ctx, notifyDecision: notifier.notify };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = await call(withNotify, "platform.designReviews.reject", { params: { id: seeded.id } });
+    const out = await call(withNotify, "platform.designReviews.reject", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(200);
     expect(notifier.calls).toHaveLength(1);
     expect(notifier.calls[0]?.decision).toBe("rejected");
@@ -1344,7 +1426,9 @@ describe("design-review-routes — decision notification", () => {
       onNotifyError: (_err, proposalId) => errors.push(proposalId),
     };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = await call(withNotify, "platform.designReviews.approve", { params: { id: seeded.id } });
+    const out = await call(withNotify, "platform.designReviews.approve", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(200);
     expect(Object.keys(out.body)).toEqual(["review", "fourEyes"]);
     expect((out.body["review"] as DesignReviewRecordLike).reviewStatus).toBe("approved");
@@ -1358,7 +1442,9 @@ describe("design-review-routes — decision notification", () => {
       notifyDecision: recordingNotifier("throw").notify,
     };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = await call(withNotify, "platform.designReviews.reject", { params: { id: seeded.id } });
+    const out = await call(withNotify, "platform.designReviews.reject", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(200);
     expect((out.body["review"] as DesignReviewRecordLike).reviewStatus).toBe("rejected");
   });
@@ -1368,7 +1454,9 @@ describe("design-review-routes — decision notification", () => {
     const notifier = recordingNotifier(false);
     const withNotify: DesignReviewContext = { ...ctx, notifyDecision: notifier.notify };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = await call(withNotify, "platform.designReviews.approve", { params: { id: seeded.id } });
+    const out = await call(withNotify, "platform.designReviews.approve", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(200);
     expect(Object.keys(out.body)).toEqual(["review", "fourEyes"]);
     expect(notifier.calls).toHaveLength(1);
@@ -1387,8 +1475,14 @@ describe("design-review-routes — decision notification", () => {
     const { ctx } = makeCtx();
     const notifier = recordingNotifier();
     const withNotify: DesignReviewContext = { ...ctx, notifyDecision: notifier.notify };
-    expect((await call(withNotify, "platform.designReviews.approve", { params: { id: "aim_9999" } })).status).toBe(404);
-    expect((await call(withNotify, "platform.designReviews.reject", { params: { id: "aim_9999" } })).status).toBe(404);
+    expect(
+      (await call(withNotify, "platform.designReviews.approve", { params: { id: "aim_9999" } }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await call(withNotify, "platform.designReviews.reject", { params: { id: "aim_9999" } }))
+        .status,
+    ).toBe(404);
     expect(notifier.calls).toHaveLength(0);
   });
 
@@ -1397,7 +1491,9 @@ describe("design-review-routes — decision notification", () => {
     const notifier = recordingNotifier();
     const withNotify: DesignReviewContext = { ...ctx, notifyDecision: notifier.notify };
     const seeded = store.seed({ reviewStatus: "rejected" });
-    const out = await call(withNotify, "platform.designReviews.approve", { params: { id: seeded.id } });
+    const out = await call(withNotify, "platform.designReviews.approve", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(409);
     expect(notifier.calls).toHaveLength(0);
   });
@@ -1407,9 +1503,25 @@ describe("design-review-routes — decision notification", () => {
     const notifier = recordingNotifier();
     const withNotify: DesignReviewContext = { ...ctx, notifyDecision: notifier.notify };
     const seeded = store.seed({ reviewStatus: "pending" });
-    expect((await call(withNotify, "platform.designReviews.approve", { params: { id: seeded.id } }, null)).status).toBe(401);
     expect(
-      (await call(withNotify, "platform.designReviews.approve", { params: { id: seeded.id } }, "tenant_admin")).status,
+      (
+        await call(
+          withNotify,
+          "platform.designReviews.approve",
+          { params: { id: seeded.id } },
+          null,
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await call(
+          withNotify,
+          "platform.designReviews.approve",
+          { params: { id: seeded.id } },
+          "tenant_admin",
+        )
+      ).status,
     ).toBe(403);
     expect(
       (
@@ -1429,9 +1541,13 @@ describe("design-review-routes — four-eyes", () => {
       request: { query: {} } as never,
       route: {} as never,
       principal: {
-        principalId: DESIGNER, tenantId: TENANT, principalKind: "user",
-        authScheme: "api_key_header", grantedScopes: ["platform_admin"],
-        mfaProofAgeSeconds: null, resolvedAt: "2026-06-01T00:00:00.000Z",
+        principalId: DESIGNER,
+        tenantId: TENANT,
+        principalKind: "user",
+        authScheme: "api_key_header",
+        grantedScopes: ["platform_admin"],
+        mfaProofAgeSeconds: null,
+        resolvedAt: "2026-06-01T00:00:00.000Z",
       } as ResolvedPrincipal,
       params: { id: seededId },
       parsedBody: null,
@@ -1441,7 +1557,10 @@ describe("design-review-routes — four-eyes", () => {
   it("403s an approval by the principal that requested the design, before the store is asked", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = (await findHandler(ctx, "platform.designReviews.approve")(asDesigner(seeded.id))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "platform.designReviews.approve",
+    )(asDesigner(seeded.id))) as JsonOut;
     expect(out.status).toBe(403);
     expect(out.body["error"]).toBe("designer_cannot_approve");
     expect(store.approveCalls).toHaveLength(0);
@@ -1451,7 +1570,10 @@ describe("design-review-routes — four-eyes", () => {
   it("lets the designer reject their own design, which withholds nothing", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = (await findHandler(ctx, "platform.designReviews.reject")(asDesigner(seeded.id))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "platform.designReviews.reject",
+    )(asDesigner(seeded.id))) as JsonOut;
     expect(out.status).toBe(200);
     expect(Object.keys(out.body)).toEqual(["review"]);
   });
@@ -1460,7 +1582,10 @@ describe("design-review-routes — four-eyes", () => {
     const { ctx, store } = makeCtx();
     const permitted: DesignReviewContext = { ...ctx, selfApproval: "permitted" };
     const seeded = store.seed({ reviewStatus: "pending" });
-    const out = (await findHandler(permitted, "platform.designReviews.approve")(asDesigner(seeded.id))) as JsonOut;
+    const out = (await findHandler(
+      permitted,
+      "platform.designReviews.approve",
+    )(asDesigner(seeded.id))) as JsonOut;
     expect(out.status).toBe(200);
     expect(out.body["fourEyes"]).toBe("self_approved");
     expect(store.approveCalls[0]?.input.selfApproval).toBe("permitted");
@@ -1469,7 +1594,10 @@ describe("design-review-routes — four-eyes", () => {
   it("admits an approval of a proposal with no recorded designer and says so rather than claiming two people", async () => {
     const { ctx, store } = makeCtx();
     const seeded = store.seed({ reviewStatus: "pending", designedBy: null });
-    const out = (await findHandler(ctx, "platform.designReviews.approve")(asDesigner(seeded.id))) as JsonOut;
+    const out = (await findHandler(
+      ctx,
+      "platform.designReviews.approve",
+    )(asDesigner(seeded.id))) as JsonOut;
     expect(out.status).toBe(200);
     expect(out.body["fourEyes"]).toBe("designer_unrecorded");
   });
@@ -1503,10 +1631,18 @@ describe("design-review-routes — four-eyes", () => {
 });
 
 describe("diffFragment — lineage", () => {
-  const DEPLOYMENT: Record<string, unknown> = { meta: { slug: "operate-erp/core" }, entities: [{ name: "Account" }] };
-  const RESOLVED: Record<string, unknown> = { meta: { slug: "acme/crm" }, entities: [{ name: "Account" }, { name: "Lead" }] };
+  const DEPLOYMENT: Record<string, unknown> = {
+    meta: { slug: "operate-erp/core" },
+    entities: [{ name: "Account" }],
+  };
+  const RESOLVED: Record<string, unknown> = {
+    meta: { slug: "acme/crm" },
+    entities: [{ name: "Account" }, { name: "Lead" }],
+  };
 
-  function lineage(fail: "never" | "next" | "active" = "never"): DiffLineageLike & { resolved: unknown[] } {
+  function lineage(
+    fail: "never" | "next" | "active" = "never",
+  ): DiffLineageLike & { resolved: unknown[] } {
     const resolved: unknown[] = [];
     return {
       resolved,
@@ -1524,15 +1660,29 @@ describe("diffFragment — lineage", () => {
     // Before: `diffManifests(null, next)` — no diff at all for the activation that decides whether a
     // design extends the pack or replaces it.
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource(null).source, TENANT, MANIFEST, lineage());
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource(null).source,
+      TENANT,
+      MANIFEST,
+      lineage(),
+    );
     expect(differ.calls).toEqual([{ active: DEPLOYMENT, next: RESOLVED }]);
     expect(out.diff?.baseline).toBe("deployment_manifest");
   });
 
   it("composes both sides when the tenant has a live manifest", async () => {
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource().source, TENANT, MANIFEST, lineage());
-    expect(differ.calls).toEqual([{ active: { ...ACTIVE_MANIFEST, resolved: true }, next: RESOLVED }]);
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource().source,
+      TENANT,
+      MANIFEST,
+      lineage(),
+    );
+    expect(differ.calls).toEqual([
+      { active: { ...ACTIVE_MANIFEST, resolved: true }, next: RESOLVED },
+    ]);
     expect(out.diff?.baseline).toBe("active_manifest");
   });
 
@@ -1541,7 +1691,13 @@ describe("diffFragment — lineage", () => {
     // entity read as added — on erp-core 51 entities and 377 grant warnings, with no warning that
     // the two sides were composed differently.
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource().source, TENANT, MANIFEST, lineage("active"));
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource().source,
+      TENANT,
+      MANIFEST,
+      lineage("active"),
+    );
     expect(differ.calls).toEqual([{ active: ACTIVE_MANIFEST, next: MANIFEST }]);
     expect(out.diff?.baseline).toBe("active_manifest");
     expect(out.diff?.impact).toBe("breaking");
@@ -1552,7 +1708,13 @@ describe("diffFragment — lineage", () => {
 
   it("compares stored against stored when the proposal does not compose and a live manifest exists", async () => {
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource().source, TENANT, MANIFEST, lineage("next"));
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource().source,
+      TENANT,
+      MANIFEST,
+      lineage("next"),
+    );
     expect(differ.calls).toEqual([{ active: ACTIVE_MANIFEST, next: MANIFEST }]);
     expect(out.diff?.warnings[0]?.code).toBe("lineage_unresolved");
     expect(out.diff?.warnings[0]?.message).toContain("between the two manifests as stored");
@@ -1560,7 +1722,13 @@ describe("diffFragment — lineage", () => {
 
   it("warns, breaking, when the proposal's own lineage cannot be composed", async () => {
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource(null).source, TENANT, MANIFEST, lineage("next"));
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource(null).source,
+      TENANT,
+      MANIFEST,
+      lineage("next"),
+    );
     expect(differ.calls).toEqual([{ active: DEPLOYMENT, next: MANIFEST }]);
     expect(out.diff?.impact).toBe("breaking");
     expect(out.diff?.warnings[0]?.code).toBe("lineage_unresolved");
@@ -1570,7 +1738,12 @@ describe("diffFragment — lineage", () => {
 
   it("keeps the unlined behaviour when no lineage is wired", async () => {
     const differ = recordingDiffer();
-    const out = await diffFragment(differ.diff, recordingActiveSource(null).source, TENANT, MANIFEST);
+    const out = await diffFragment(
+      differ.diff,
+      recordingActiveSource(null).source,
+      TENANT,
+      MANIFEST,
+    );
     expect(differ.calls).toEqual([{ active: null, next: MANIFEST }]);
     expect(out.diff).toBe(STUB_DIFF);
   });
@@ -1585,7 +1758,9 @@ describe("diffFragment — lineage", () => {
       diffLineage: lineage(),
     };
     const seeded = store.seed();
-    const out = await call(withLineage, "platform.designReviews.get", { params: { id: seeded.id } });
+    const out = await call(withLineage, "platform.designReviews.get", {
+      params: { id: seeded.id },
+    });
     expect((out.body["diff"] as ManifestDiffViewLike).baseline).toBe("deployment_manifest");
   });
 });
@@ -1606,7 +1781,9 @@ describe("design-review-routes — plain-language change summary (ADR-0494)", ()
       },
     };
     const seeded = store.seed();
-    const out = await call(withSummary, "platform.designReviews.get", { params: { id: seeded.id } });
+    const out = await call(withSummary, "platform.designReviews.get", {
+      params: { id: seeded.id },
+    });
     expect(out.status).toBe(200);
     expect(out.body["changeSummary"]).toEqual({ headline: "said" });
     expect(seen).toEqual([{ diff: STUB_DIFF, manifest: MANIFEST }]);
@@ -1623,7 +1800,9 @@ describe("design-review-routes — plain-language change summary (ADR-0494)", ()
       },
     };
     const seeded = store.seed();
-    const out = await call(withSummary, "platform.designReviews.get", { params: { id: seeded.id } });
+    const out = await call(withSummary, "platform.designReviews.get", {
+      params: { id: seeded.id },
+    });
     expect("changeSummary" in out.body).toBe(false);
     expect(asked).toBe(0);
   });

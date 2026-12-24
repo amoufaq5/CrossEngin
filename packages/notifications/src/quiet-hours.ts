@@ -20,13 +20,8 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
  * working hours), and then it belongs on the tenant's clock and no user may move it. The scope is
  * the tenant stating which one it has.
  */
-export const QUIET_HOURS_OVERRIDE_SCOPES = [
-  "none",
-  "timezone_only",
-  "full",
-] as const;
-export type QuietHoursOverrideScope =
-  (typeof QUIET_HOURS_OVERRIDE_SCOPES)[number];
+export const QUIET_HOURS_OVERRIDE_SCOPES = ["none", "timezone_only", "full"] as const;
+export type QuietHoursOverrideScope = (typeof QUIET_HOURS_OVERRIDE_SCOPES)[number];
 
 /**
  * The behavior used when a window exists but nothing supplies a behavior for it — a user who set a
@@ -34,8 +29,7 @@ export type QuietHoursOverrideScope =
  * `defer_to_morning` because that is the one behavior that neither delivers inside the window nor
  * loses the notice.
  */
-export const DEFAULT_QUIET_HOURS_BEHAVIOR: QuietHoursBehavior =
-  "defer_to_morning";
+export const DEFAULT_QUIET_HOURS_BEHAVIOR: QuietHoursBehavior = "defer_to_morning";
 
 const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -74,10 +68,7 @@ export const isValidTimeZone = (timeZone: string): boolean => {
   }
 };
 
-export const localMinutesInTimeZone = (
-  instant: Date,
-  timeZone: string,
-): number => {
+export const localMinutesInTimeZone = (instant: Date, timeZone: string): number => {
   const parts = formatterFor(timeZone).formatToParts(instant);
   let hour = 0;
   let minute = 0;
@@ -90,11 +81,7 @@ export const localMinutesInTimeZone = (
   return hour * 60 + minute;
 };
 
-export const USER_QUIET_HOURS_SOURCES = [
-  "user_set",
-  "admin_set",
-  "import",
-] as const;
+export const USER_QUIET_HOURS_SOURCES = ["user_set", "admin_set", "import"] as const;
 export type UserQuietHoursSource = (typeof USER_QUIET_HOURS_SOURCES)[number];
 
 export const UserQuietHoursPreferenceSchema = z
@@ -145,9 +132,7 @@ export const UserQuietHoursPreferenceSchema = z
       });
     }
   });
-export type UserQuietHoursPreference = z.infer<
-  typeof UserQuietHoursPreferenceSchema
->;
+export type UserQuietHoursPreference = z.infer<typeof UserQuietHoursPreferenceSchema>;
 
 export type QuietHoursFieldSource = "tenant" | "user" | "default" | "none";
 
@@ -216,24 +201,16 @@ export const resolveEffectiveQuietHours = (input: {
       ? user.timezone
       : null;
   const tenantZone =
-    input.tenant !== null && isValidTimeZone(input.tenant.timezone)
-      ? input.tenant.timezone
-      : null;
+    input.tenant !== null && isValidTimeZone(input.tenant.timezone) ? input.tenant.timezone : null;
   const timeZone = userZone ?? tenantZone;
   if (timeZone === null) return NO_QUIET_HOURS;
 
   const userBehavior = mayReplacePolicy && user !== null ? user.behavior : null;
-  const behavior =
-    userBehavior ?? input.tenant?.behavior ?? DEFAULT_QUIET_HOURS_BEHAVIOR;
+  const behavior = userBehavior ?? input.tenant?.behavior ?? DEFAULT_QUIET_HOURS_BEHAVIOR;
   const behaviorSource: QuietHoursFieldSource =
-    userBehavior !== null
-      ? "user"
-      : input.tenant !== null
-        ? "tenant"
-        : "default";
+    userBehavior !== null ? "user" : input.tenant !== null ? "tenant" : "default";
 
-  const userBypass =
-    mayReplacePolicy && user !== null ? user.bypassCategories : null;
+  const userBypass = mayReplacePolicy && user !== null ? user.bypassCategories : null;
   const bypassCategories = userBypass ?? input.tenant?.bypassCategories ?? [];
 
   return {
@@ -284,10 +261,7 @@ export const decideUserQuietHoursAction = (input: {
       localMinutesSinceMidnight: null,
     };
   }
-  const localMinutesSinceMidnight = localMinutesInTimeZone(
-    input.instant,
-    effective.timeZone,
-  );
+  const localMinutesSinceMidnight = localMinutesInTimeZone(input.instant, effective.timeZone);
   const decision = decideQuietHoursAction({
     config: effective.config,
     category: input.category,

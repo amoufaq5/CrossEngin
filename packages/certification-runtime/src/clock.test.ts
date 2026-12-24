@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  CountingIdGenerator,
-  FixedClock,
-  RandomIdGenerator,
-  SystemClock,
-} from "./clock.js";
+import { CountingIdGenerator, FixedClock, RandomIdGenerator, SystemClock } from "./clock.js";
 
 describe("clock", () => {
   it("SystemClock returns coherent now/nowMs/nowIso", () => {

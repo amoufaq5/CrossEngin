@@ -1,6 +1,4 @@
-import type {
-  LiveGrant,
-} from "@crossengin/access-reviews-runtime";
+import type { LiveGrant } from "@crossengin/access-reviews-runtime";
 import type { PrincipalUnderReview } from "@crossengin/access-reviews";
 import { CountingIdGenerator, FixedClock } from "@crossengin/access-reviews-runtime";
 import { describe, expect, it } from "vitest";
@@ -9,13 +7,7 @@ import {
   buildPersistentAccessReviewRuntime,
   PersistentAccessReviewRuntime,
 } from "./persisting-runtime.js";
-import {
-  FakeConn,
-  UUIDS,
-  evidenceRowFor,
-  makeCampaign,
-  makeSealedEvidence,
-} from "./test-fakes.js";
+import { FakeConn, UUIDS, evidenceRowFor, makeCampaign, makeSealedEvidence } from "./test-fakes.js";
 
 const NOW = new Date("2026-02-01T00:00:00.000Z");
 

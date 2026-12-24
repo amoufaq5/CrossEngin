@@ -32,7 +32,9 @@ describe("PostgresUsageRecordStore.record", () => {
     expect(insert?.sql).toContain("billing_usage_records");
     expect(insert?.sql).toContain("ON CONFLICT (idempotency_key) DO UPDATE");
     // The document's id is pinned to the row's, and a reported row is not overwritten.
-    expect(insert?.sql).toContain("jsonb_set(EXCLUDED.record, '{id}', to_jsonb(billing_usage_records.id::text))");
+    expect(insert?.sql).toContain(
+      "jsonb_set(EXCLUDED.record, '{id}', to_jsonb(billing_usage_records.id::text))",
+    );
     expect(insert?.sql).toContain("WHERE billing_usage_records.synced_to_stripe_at IS NULL");
     expect(insert?.params).toContain(700);
     expect(insert?.params).toContain("ai_call");
@@ -43,7 +45,9 @@ describe("PostgresUsageRecordStore.record", () => {
     await new PostgresUsageRecordStore(conn).record(record());
     const insert = calls.find((c) => c.sql.includes("INSERT INTO"))!;
     expect(insert.sql).toContain("$11::jsonb");
-    expect(insert.params.some((p) => typeof p === "string" && p.includes('"meter":"ai_call"'))).toBe(true);
+    expect(
+      insert.params.some((p) => typeof p === "string" && p.includes('"meter":"ai_call"')),
+    ).toBe(true);
   });
 });
 
@@ -57,7 +61,9 @@ describe("PostgresUsageRecordStore.record on an already-reported row", () => {
 
   it("refuses a re-close that would change a quantity Stripe was already told", async () => {
     const { conn } = fakePg([[{ same: false }]], { writeRowCount: blocked });
-    await expect(new PostgresUsageRecordStore(conn).record(record())).rejects.toBeInstanceOf(UsageAlreadyReported);
+    await expect(new PostgresUsageRecordStore(conn).record(record())).rejects.toBeInstanceOf(
+      UsageAlreadyReported,
+    );
   });
 
   it("asks the database to compare at the column's own scale (ADR-0483)", async () => {
@@ -73,7 +79,9 @@ describe("PostgresUsageRecordStore.record on an already-reported row", () => {
 
   it("refuses when the row is gone between the conflict and the compare", async () => {
     const { conn } = fakePg([[]], { writeRowCount: blocked });
-    await expect(new PostgresUsageRecordStore(conn).record(record())).rejects.toBeInstanceOf(UsageAlreadyReported);
+    await expect(new PostgresUsageRecordStore(conn).record(record())).rejects.toBeInstanceOf(
+      UsageAlreadyReported,
+    );
   });
 });
 
@@ -116,7 +124,10 @@ describe("PostgresUsageRecordStore.recordWindow", () => {
 
   it("opens no transaction for an empty window", async () => {
     const { conn, calls } = fakePg();
-    expect(await new PostgresUsageRecordStore(conn).recordWindow([])).toEqual({ inserted: 0, refused: [] });
+    expect(await new PostgresUsageRecordStore(conn).recordWindow([])).toEqual({
+      inserted: 0,
+      refused: [],
+    });
     expect(calls).toHaveLength(0);
   });
 
@@ -132,12 +143,19 @@ describe("PostgresUsageRecordStore.recordWindow", () => {
       }
       return base.conn.query(sql, params);
     }) as typeof base.conn.query;
-    const conn = { ...base.conn, query, transaction: (async (fn: (tx: typeof base.conn) => Promise<unknown>) => fn(conn)) as typeof base.conn.transaction };
+    const conn = {
+      ...base.conn,
+      query,
+      transaction: (async (fn: (tx: typeof base.conn) => Promise<unknown>) =>
+        fn(conn)) as typeof base.conn.transaction,
+    };
     return { conn, calls: base.calls };
   }
 
   function coded(code: string, constraint?: string): Error & { code: string; constraint?: string } {
-    const e = new Error(`insert or update violates something (tenant ${OTHER}, quantity 3)`) as Error & { code: string; constraint?: string };
+    const e = new Error(
+      `insert or update violates something (tenant ${OTHER}, quantity 3)`,
+    ) as Error & { code: string; constraint?: string };
     e.code = code;
     if (constraint !== undefined) e.constraint = constraint;
     return e;
@@ -172,14 +190,19 @@ describe("PostgresUsageRecordStore.recordWindow", () => {
   it("keeps every other tenant's record when one is refused by a constraint (ADR-0483)", async () => {
     // One unprovisioned tenant's foreign-key refusal used to roll back every tenant's record, and
     // since that refusal is permanent the window never wrote again.
-    const { conn, calls } = refusingFor(OTHER, coded("23503", "billing_usage_records_tenant_id_fkey"));
+    const { conn, calls } = refusingFor(
+      OTHER,
+      coded("23503", "billing_usage_records_tenant_id_fkey"),
+    );
     const written = await new PostgresUsageRecordStore(conn).recordWindow(window());
     expect(written.inserted).toBe(2);
     expect(written.refused).toHaveLength(1);
     expect(written.refused[0]?.record.tenantId).toBe(OTHER);
     expect(written.refused[0]?.sqlstate).toBe("23503");
     expect(written.refused[0]?.constraint).toBe("billing_usage_records_tenant_id_fkey");
-    expect(written.refused[0]?.detail).toBe("SQLSTATE 23503 on billing_usage_records_tenant_id_fkey");
+    expect(written.refused[0]?.detail).toBe(
+      "SQLSTATE 23503 on billing_usage_records_tenant_id_fkey",
+    );
     // The detail carries no value from the row: no tenant, no quantity.
     expect(written.refused[0]?.detail).not.toContain(OTHER);
     const statements = calls.map((c) => c.sql.trim().split(/\s+/).slice(0, 3).join(" "));
@@ -211,7 +234,12 @@ describe("PostgresUsageRecordStore.recordWindow", () => {
 describe("PostgresUsageRecordStore.sumForMeter", () => {
   it("returns the summed quantity within the RLS context", async () => {
     const { conn, calls } = fakePg([[{ total: "1234.5" }]]);
-    const total = await new PostgresUsageRecordStore(conn).sumForMeter(TENANT, SUB, "ai_call", new Date("2026-06-01T00:00:00.000Z"));
+    const total = await new PostgresUsageRecordStore(conn).sumForMeter(
+      TENANT,
+      SUB,
+      "ai_call",
+      new Date("2026-06-01T00:00:00.000Z"),
+    );
     expect(total).toBe(1234.5);
     expect(calls.some((c) => c.sql.includes("set_config"))).toBe(true);
     expect(calls.some((c) => c.sql.includes("SUM(quantity)"))).toBe(true);
@@ -219,6 +247,8 @@ describe("PostgresUsageRecordStore.sumForMeter", () => {
 
   it("returns 0 when there is no usage", async () => {
     const { conn } = fakePg([[{ total: "0" }]]);
-    expect(await new PostgresUsageRecordStore(conn).sumForMeter(TENANT, SUB, "job_run", new Date())).toBe(0);
+    expect(
+      await new PostgresUsageRecordStore(conn).sumForMeter(TENANT, SUB, "job_run", new Date()),
+    ).toBe(0);
   });
 });

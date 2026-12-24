@@ -41,7 +41,8 @@ export class ApiError extends Error {
     this.status = status;
     const problem = problemOf(body);
     this.code = problem.code;
-    this.detail = problem.detail ?? (body.trim() !== "" ? body : tr("common.requestFailed", { status }));
+    this.detail =
+      problem.detail ?? (body.trim() !== "" ? body : tr("common.requestFailed", { status }));
     this.problemType = problem.problemType;
     this.fields = problem.fields;
   }
@@ -71,15 +72,27 @@ function problemOf(text: string): ParsedProblem {
   if (typeof doc !== "object" || doc === null || Array.isArray(doc)) {
     return { code: null, detail: null, problemType: null, fields: NO_FIELDS };
   }
-  const extensions = "extensions" in doc && typeof doc.extensions === "object" && doc.extensions !== null ? doc.extensions : null;
+  const extensions =
+    "extensions" in doc && typeof doc.extensions === "object" && doc.extensions !== null
+      ? doc.extensions
+      : null;
   const extensionCode =
-    extensions !== null && "error" in extensions && typeof extensions.error === "string" && extensions.error.trim() !== ""
+    extensions !== null &&
+    "error" in extensions &&
+    typeof extensions.error === "string" &&
+    extensions.error.trim() !== ""
       ? extensions.error
       : null;
   const code =
-    "error" in doc && typeof doc.error === "string" && doc.error.trim() !== "" ? doc.error : extensionCode;
-  const problemType = "type" in doc && typeof doc.type === "string" && doc.type.trim() !== "" ? doc.type : null;
-  const fields: Readonly<Record<string, unknown>> = { ...(extensions as Record<string, unknown> | null), ...(doc as Record<string, unknown>) };
+    "error" in doc && typeof doc.error === "string" && doc.error.trim() !== ""
+      ? doc.error
+      : extensionCode;
+  const problemType =
+    "type" in doc && typeof doc.type === "string" && doc.type.trim() !== "" ? doc.type : null;
+  const fields: Readonly<Record<string, unknown>> = {
+    ...(extensions as Record<string, unknown> | null),
+    ...(doc as Record<string, unknown>),
+  };
   const detail =
     "detail" in doc && typeof doc.detail === "string" && doc.detail.trim() !== ""
       ? doc.detail
@@ -133,7 +146,12 @@ export function classifyRequestFailure(err: unknown): RequestFailure {
   if (err instanceof SyntaxError && !("status" in err)) {
     return { kind: "malformed_response", detail: message };
   }
-  if (!(err instanceof Error) || !("status" in err) || typeof err.status !== "number" || err.status === 0) {
+  if (
+    !(err instanceof Error) ||
+    !("status" in err) ||
+    typeof err.status !== "number" ||
+    err.status === 0
+  ) {
     return { kind: "unreachable", detail: message };
   }
   const status = err.status;

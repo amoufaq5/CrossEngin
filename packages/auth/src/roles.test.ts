@@ -97,9 +97,7 @@ describe("resolveEffectiveRoles", () => {
   });
 
   it("throws RoleInheritanceCycleError on a cycle", () => {
-    expect(() => resolveEffectiveRoles(principal("a"), ROLES)).toThrow(
-      RoleInheritanceCycleError,
-    );
+    expect(() => resolveEffectiveRoles(principal("a"), ROLES)).toThrow(RoleInheritanceCycleError);
   });
 });
 

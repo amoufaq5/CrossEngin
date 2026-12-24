@@ -218,7 +218,9 @@ export function readCascadingTenantTables(root: string = REPO_ROOT): readonly st
     if (line.includes("references: TENANT_FK")) out.push(current);
   }
   if (!sawAnyTenantColumn) {
-    throw new Error(`no tenant_id column found in ${CATALOG}; the parse no longer matches the source`);
+    throw new Error(
+      `no tenant_id column found in ${CATALOG}; the parse no longer matches the source`,
+    );
   }
   return out;
 }
@@ -402,41 +404,43 @@ export function readDeleteFencedTables(root: string = REPO_ROOT): readonly strin
  * entry must have no `DELETE` writer anywhere in the workspace (`undeletableTablesWithDeleteWriters`),
  * because a fence on a table with a legitimate tenant-context deleter breaks that route silently.
  */
-export const TENANT_UNDELETABLE_TABLES: readonly { readonly table: string; readonly reason: string }[] =
-  Object.freeze([
-    {
-      table: "crypto_audit",
-      reason: "the audit of key-management acts on the tenant's keys; deleting it hides a key change",
-    },
-    {
-      table: "dr_drill_executions",
-      reason: "disaster-recovery evidence a certification report reads; a drill must not be unrun",
-    },
-    {
-      table: "dr_failover_executions",
-      reason: "the record that a failover happened, read by DR readiness and certification",
-    },
-    {
-      table: "dr_readiness_snapshots",
-      reason: "the readiness history a certification control signs; deleting it rewrites the record",
-    },
-    {
-      table: "notification_suppressions",
-      reason:
-        "stops the platform re-sending to an address that hard-bounced or complained; a tenant " +
-        "deleting it re-opens a consent or deliverability block the platform owes the recipient",
-    },
-    {
-      table: "slo_enforcement_actions",
-      reason: "the SLO loop's record of the incidents, pages and kill switches it enacted",
-    },
-    {
-      table: "subject_access_requests",
-      reason:
-        "a data subject's access or portability request and its Article 12(3) deadline (ADR-0595); a " +
-        "tenant deleting a pending one removes the request the deadline sweep would report as breached",
-    },
-  ]);
+export const TENANT_UNDELETABLE_TABLES: readonly {
+  readonly table: string;
+  readonly reason: string;
+}[] = Object.freeze([
+  {
+    table: "crypto_audit",
+    reason: "the audit of key-management acts on the tenant's keys; deleting it hides a key change",
+  },
+  {
+    table: "dr_drill_executions",
+    reason: "disaster-recovery evidence a certification report reads; a drill must not be unrun",
+  },
+  {
+    table: "dr_failover_executions",
+    reason: "the record that a failover happened, read by DR readiness and certification",
+  },
+  {
+    table: "dr_readiness_snapshots",
+    reason: "the readiness history a certification control signs; deleting it rewrites the record",
+  },
+  {
+    table: "notification_suppressions",
+    reason:
+      "stops the platform re-sending to an address that hard-bounced or complained; a tenant " +
+      "deleting it re-opens a consent or deliverability block the platform owes the recipient",
+  },
+  {
+    table: "slo_enforcement_actions",
+    reason: "the SLO loop's record of the incidents, pages and kill switches it enacted",
+  },
+  {
+    table: "subject_access_requests",
+    reason:
+      "a data subject's access or portability request and its Article 12(3) deadline (ADR-0595); a " +
+      "tenant deleting a pending one removes the request the deadline sweep would report as breached",
+  },
+]);
 
 /** The tables the catalog fences with `tenantUndeletableRecord`, read as text. */
 export function readUndeletableTables(root: string = REPO_ROOT): readonly string[] {
@@ -459,9 +463,7 @@ export function undeletableTablesWithDeleteWriters(): readonly string[] {
 }
 
 /** Both directions of the rule. An empty array is the only passing result. */
-export function auditRecordRetention(
-  root: string = REPO_ROOT,
-): readonly RecordRetentionFinding[] {
+export function auditRecordRetention(root: string = REPO_ROOT): readonly RecordRetentionFinding[] {
   const protectedTables = new Set(readProtectedTables(root));
   const cascading = new Set(readCascadingTenantTables(root));
   const expected = new Set(EXPECTED_PLATFORM_RECORD_TABLES);

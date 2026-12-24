@@ -75,7 +75,10 @@ export class PostgresSubscriptionStore {
    * snapshot that changed nothing calls nothing), so an event queued for the change commits or rolls
    * back with it (ADR-0574's `billing.subscription_changed`). A throw from it rolls the row back.
    */
-  async insert(row: SubscriptionUpsertRow, within?: (tx: PgConnection) => Promise<void>): Promise<boolean> {
+  async insert(
+    row: SubscriptionUpsertRow,
+    within?: (tx: PgConnection) => Promise<void>,
+  ): Promise<boolean> {
     return withTenantContext(this.conn, row.tenantId, async (tx) => {
       const result = await tx.query(
         `INSERT INTO ${this.schema}.billing_subscriptions

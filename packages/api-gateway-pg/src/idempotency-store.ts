@@ -151,7 +151,10 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
    * `DO UPDATE` takes the row over only when its lease or its retention has lapsed. `RETURNING`
    * answers for the winner and nothing for the loser, who is then shown the row that beat it.
    */
-  async reserve(input: { tenantId: string; record: IdempotencyRecord }): Promise<IdempotencyReservation> {
+  async reserve(input: {
+    tenantId: string;
+    record: IdempotencyRecord;
+  }): Promise<IdempotencyReservation> {
     const r = input.record;
     const won = await scopedWrite(this.conn, input.tenantId, (tx) =>
       tx.query<{ readonly record_id: string }>(
@@ -208,7 +211,8 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
     replay: StoredIdempotentResponse | null;
   }): Promise<void> {
     const r = input.record;
-    const responseHeaders = input.replay === null ? null : JSON.stringify(input.replay.responseHeaders);
+    const responseHeaders =
+      input.replay === null ? null : JSON.stringify(input.replay.responseHeaders);
     const responseBody = input.replay?.responseBody ?? null;
     await scopedWrite(this.conn, input.tenantId, (tx) =>
       tx.query(
@@ -251,7 +255,11 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
   }
 
   /** Deletes this request's own in-progress reservation, and nothing it does not hold. */
-  async release(input: { tenantId: string; key: string; requestHashSha256: string }): Promise<void> {
+  async release(input: {
+    tenantId: string;
+    key: string;
+    requestHashSha256: string;
+  }): Promise<void> {
     await scopedWrite(this.conn, input.tenantId, (tx) =>
       tx.query(
         `DELETE FROM ${SCHEMA}.${TABLE}
@@ -336,10 +344,10 @@ export class PostgresIdempotencyStore implements IdempotencyStore {
    */
   async deleteExpired(now: Date, tenantId: string): Promise<number> {
     const result = await scopedWrite(this.conn, tenantId, (tx) =>
-      tx.query(
-        `DELETE FROM ${SCHEMA}.${TABLE} WHERE tenant_id = $1 AND expires_at < $2`,
-        [tenantId, now.toISOString()],
-      ),
+      tx.query(`DELETE FROM ${SCHEMA}.${TABLE} WHERE tenant_id = $1 AND expires_at < $2`, [
+        tenantId,
+        now.toISOString(),
+      ]),
     );
     return result.rowCount;
   }

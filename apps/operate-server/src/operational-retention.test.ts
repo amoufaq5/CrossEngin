@@ -125,9 +125,10 @@ describe("RETENTION_TABLE_SPECS", () => {
   });
 
   it("has a platform statement exactly where tenant_id is nullable", () => {
-    expect(
-      RETENTION_TABLES.filter((t) => RETENTION_TABLE_SPECS[t].platformSql !== null),
-    ).toEqual(["gateway_pipeline_executions", "rate_limit_decisions"]);
+    expect(RETENTION_TABLES.filter((t) => RETENTION_TABLE_SPECS[t].platformSql !== null)).toEqual([
+      "gateway_pipeline_executions",
+      "rate_limit_decisions",
+    ]);
   });
 });
 
@@ -158,7 +159,9 @@ describe("resolveRetentionPolicy", () => {
   });
 
   it("refuses pruning rate-limit decisions sooner than the executions that name them", () => {
-    expect(() => resolveRetentionPolicy(["rate_limit_decisions=7"])).toThrow(/must not be pruned sooner/);
+    expect(() => resolveRetentionPolicy(["rate_limit_decisions=7"])).toThrow(
+      /must not be pruned sooner/,
+    );
     expect(() =>
       resolveRetentionPolicy(["gateway_pipeline_executions=off", "rate_limit_decisions=60"]),
     ).toThrow(/off/);
@@ -210,7 +213,9 @@ describe("pruneOperationalTables", () => {
       now: () => NOW,
       batchSize: 2,
     });
-    expect(calls.filter((c) => c.sql.includes("gateway_pipeline") && c.tenant === T1)).toHaveLength(3);
+    expect(calls.filter((c) => c.sql.includes("gateway_pipeline") && c.tenant === T1)).toHaveLength(
+      3,
+    );
     const g = result.tables.find((t) => t.table === "gateway_pipeline_executions");
     expect(g?.deleted).toBe(5);
     expect(g?.truncatedScopes).toBe(0);
@@ -233,15 +238,30 @@ describe("pruneOperationalTables", () => {
 
   it("does not touch platform rows from a confined session, and says so", async () => {
     const { conn, calls } = fakeConn({ confined: true });
-    const result = await pruneOperationalTables({ conn, tenants: tenants([]), policy, now: () => NOW });
+    const result = await pruneOperationalTables({
+      conn,
+      tenants: tenants([]),
+      policy,
+      now: () => NOW,
+    });
     expect(calls).toHaveLength(0);
-    expect(result.tables.find((t) => t.table === "rate_limit_decisions")?.platform).toBe("confined");
+    expect(result.tables.find((t) => t.table === "rate_limit_decisions")?.platform).toBe(
+      "confined",
+    );
     expect(result.tables.find((t) => t.table === "job_runs")?.platform).toBe("not_applicable");
   });
 
   it("prunes platform rows, unscoped, from a session RLS does not confine", async () => {
-    const { conn, calls } = fakeConn({ confined: false, counts: { "rate_limit_decisions:platform": [4] } });
-    const result = await pruneOperationalTables({ conn, tenants: tenants([]), policy, now: () => NOW });
+    const { conn, calls } = fakeConn({
+      confined: false,
+      counts: { "rate_limit_decisions:platform": [4] },
+    });
+    const result = await pruneOperationalTables({
+      conn,
+      tenants: tenants([]),
+      policy,
+      now: () => NOW,
+    });
     const platformCalls = calls.filter((c) => c.tenant === null);
     expect(platformCalls.map((c) => c.sql.includes("tenant_id IS NULL"))).toEqual([true, true]);
     expect(result.tables.find((t) => t.table === "rate_limit_decisions")).toMatchObject({
@@ -331,10 +351,34 @@ describe("formatRetentionPass", () => {
     const line = formatRetentionPass({
       tenantsSwept: 2,
       tables: [
-        { table: "job_runs", deleted: 0, truncatedScopes: 0, platform: "not_applicable", failures: [] },
-        { table: "gateway_pipeline_executions", deleted: 5, truncatedScopes: 1, platform: "confined", failures: [] },
-        { table: "rate_limit_decisions", deleted: 0, truncatedScopes: 0, platform: "pruned", failures: [] },
-        { table: "notification_dispatches", deleted: 0, truncatedScopes: 0, platform: "off", failures: [] },
+        {
+          table: "job_runs",
+          deleted: 0,
+          truncatedScopes: 0,
+          platform: "not_applicable",
+          failures: [],
+        },
+        {
+          table: "gateway_pipeline_executions",
+          deleted: 5,
+          truncatedScopes: 1,
+          platform: "confined",
+          failures: [],
+        },
+        {
+          table: "rate_limit_decisions",
+          deleted: 0,
+          truncatedScopes: 0,
+          platform: "pruned",
+          failures: [],
+        },
+        {
+          table: "notification_dispatches",
+          deleted: 0,
+          truncatedScopes: 0,
+          platform: "off",
+          failures: [],
+        },
       ],
     });
     expect(line).toContain("over 2 tenant(s)");

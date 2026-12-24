@@ -72,7 +72,22 @@ describe("parseDecimal", () => {
   });
 
   it("rejects non-numerals, blanks and non-finite numbers", () => {
-    for (const bad of ["", "   ", "abc", "1.2.3", "1,2", "0x10", "+", "-", Number.NaN, Infinity, null, undefined, {}, true]) {
+    for (const bad of [
+      "",
+      "   ",
+      "abc",
+      "1.2.3",
+      "1,2",
+      "0x10",
+      "+",
+      "-",
+      Number.NaN,
+      Infinity,
+      null,
+      undefined,
+      {},
+      true,
+    ]) {
       expect(parseDecimal(bad)).toBeNull();
     }
   });
@@ -85,7 +100,10 @@ describe("parseDecimal", () => {
 describe("toDecimalWire", () => {
   it("pads to the declared scale, as Postgres prints numeric(p,s)", () => {
     expect(toDecimalWire(10, { precision: 16, scale: 2 })).toEqual({ ok: true, wire: "10.00" });
-    expect(toDecimalWire("1.5", { precision: 20, scale: 10 })).toEqual({ ok: true, wire: "1.5000000000" });
+    expect(toDecimalWire("1.5", { precision: 20, scale: 10 })).toEqual({
+      ok: true,
+      wire: "1.5000000000",
+    });
   });
 
   it("renders scale 0 with no point", () => {
@@ -94,12 +112,18 @@ describe("toDecimalWire", () => {
 
   it("rounds half away from zero, matching NUMERIC", () => {
     expect(toDecimalWire("0.005", { precision: 16, scale: 2 })).toEqual({ ok: true, wire: "0.01" });
-    expect(toDecimalWire("-0.005", { precision: 16, scale: 2 })).toEqual({ ok: true, wire: "-0.01" });
+    expect(toDecimalWire("-0.005", { precision: 16, scale: 2 })).toEqual({
+      ok: true,
+      wire: "-0.01",
+    });
     expect(toDecimalWire("0.004", { precision: 16, scale: 2 })).toEqual({ ok: true, wire: "0.00" });
   });
 
   it("renders a rounded-to-zero negative without a sign", () => {
-    expect(toDecimalWire("-0.001", { precision: 16, scale: 2 })).toEqual({ ok: true, wire: "0.00" });
+    expect(toDecimalWire("-0.001", { precision: 16, scale: 2 })).toEqual({
+      ok: true,
+      wire: "0.00",
+    });
   });
 
   it("keeps every digit of a value no double holds", () => {

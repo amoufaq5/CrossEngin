@@ -135,10 +135,7 @@ describe("ensure provisions when absent", () => {
     const fake = fakeDataKeysPg();
     const store = new PostgresDataKeyStore(fake.conn, kekFor);
     const first = await store.ensure(TENANT_A);
-    const other = await new PostgresDataKeyStore(
-      fakeDataKeysPg().conn,
-      kekFor,
-    ).ensure(TENANT_A);
+    const other = await new PostgresDataKeyStore(fakeDataKeysPg().conn, kekFor).ensure(TENANT_A);
     expect(first.provenance).toBe("random");
     expect(Buffer.from(first.dek).equals(Buffer.from(other.dek))).toBe(false);
   });
@@ -156,9 +153,7 @@ describe("ensure provisions when absent", () => {
     expect(Buffer.from(key.dek).equals(Buffer.from(seed))).toBe(true);
 
     const reread = await store.load(TENANT_A);
-    expect(Buffer.from(reread?.dek ?? new Uint8Array()).equals(Buffer.from(seed))).toBe(
-      true,
-    );
+    expect(Buffer.from(reread?.dek ?? new Uint8Array()).equals(Buffer.from(seed))).toBe(true);
   });
 
   it("records the configured kek generation rather than assuming 1", async () => {
@@ -377,9 +372,7 @@ describe("scope", () => {
     await store.load(TENANT_A);
     await store.destroy(TENANT_A);
 
-    const scoped = fake.captured.filter(
-      (c) => isTableRead(c.sql) || c.sql.includes("DELETE FROM"),
-    );
+    const scoped = fake.captured.filter((c) => isTableRead(c.sql) || c.sql.includes("DELETE FROM"));
     expect(scoped.length).toBeGreaterThan(0);
     for (const c of scoped) {
       expect(c.sql).toContain("tenant_id = $1");
@@ -406,9 +399,9 @@ describe("scope", () => {
 
   it("refuses an unscoped read, which as the owner would reach every tenant", async () => {
     const fake = fakeDataKeysPg({ owner: true });
-    await expect(
-      fake.conn.query("SELECT tenant_id FROM meta.tenant_data_keys"),
-    ).rejects.toThrow(/no tenant_id predicate/);
+    await expect(fake.conn.query("SELECT tenant_id FROM meta.tenant_data_keys")).rejects.toThrow(
+      /no tenant_id predicate/,
+    );
   });
 
   it("refuses an INSERT that does not name tenant_id", async () => {
@@ -703,7 +696,9 @@ describe("rekeyWithin", () => {
     expect(row.provenance).toBe("random");
     expect(Buffer.from(row.dek).equals(Buffer.from(next))).toBe(true);
     const insert = fake.captured.find((c) => c.sql.includes("INSERT INTO"));
-    expect(insert?.sql).toContain("(tenant_id, generation, wrapped_key, kek_generation, provenance)");
+    expect(insert?.sql).toContain(
+      "(tenant_id, generation, wrapped_key, kek_generation, provenance)",
+    );
     expect(insert?.params?.[1]).toBe(2);
     expect(insert?.params?.[4]).toBe("random");
   });
@@ -723,9 +718,7 @@ describe("rekeyWithin", () => {
     expect(row.generation).toBe(3);
     expect(row.priorGenerationsDestroyed).toBe(2);
     expect(
-      fake.rows
-        .filter((r) => r["tenant_id"] === TENANT_A)
-        .map((r) => r["generation"]),
+      fake.rows.filter((r) => r["tenant_id"] === TENANT_A).map((r) => r["generation"]),
     ).toEqual([3]);
   });
 
@@ -792,9 +785,9 @@ describe("rekeyWithin", () => {
     const fake = fakeDataKeysPg();
     const store = new PostgresDataKeyStore(fake.conn, kekFor);
     for (const bad of [0, -1, 1.5, Number.NaN]) {
-      await expect(
-        store.rekeyWithin(fake.conn, TENANT_A, generateDataKey(), bad),
-      ).rejects.toThrow(/fromGeneration/);
+      await expect(store.rekeyWithin(fake.conn, TENANT_A, generateDataKey(), bad)).rejects.toThrow(
+        /fromGeneration/,
+      );
     }
     expect(fake.captured).toHaveLength(0);
   });
@@ -802,18 +795,18 @@ describe("rekeyWithin", () => {
   it("refuses a malformed tenant id before any statement", async () => {
     const fake = fakeDataKeysPg();
     const store = new PostgresDataKeyStore(fake.conn, kekFor);
-    await expect(
-      store.rekeyWithin(fake.conn, "not a uuid;", generateDataKey(), 1),
-    ).rejects.toThrow(/invalid tenantId/);
+    await expect(store.rekeyWithin(fake.conn, "not a uuid;", generateDataKey(), 1)).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(fake.captured).toHaveLength(0);
   });
 
   it("lets a wrong-length key refuse before anything is written", async () => {
     const fake = fakeDataKeysPg({ seedRows: [storedRow(TENANT_A, generateDataKey())] });
     const store = new PostgresDataKeyStore(fake.conn, kekFor);
-    await expect(
-      rekey(fake, store, new Uint8Array(DATA_KEY_BYTES - 1), 1),
-    ).rejects.toThrow(/32 bytes/);
+    await expect(rekey(fake, store, new Uint8Array(DATA_KEY_BYTES - 1), 1)).rejects.toThrow(
+      /32 bytes/,
+    );
     expect(sqlOf(fake.captured).some((s) => s.includes("INSERT INTO"))).toBe(false);
     expect(sqlOf(fake.captured).some((s) => s.includes("DELETE FROM"))).toBe(false);
   });
@@ -1038,8 +1031,14 @@ describe("currentGenerationWithin", () => {
   it("answers the highest generation without unwrapping", async () => {
     const fake = fakeDataKeysPg({
       seedRows: [
-        storedDataKeyRow(KEK_GEN1, TENANT_A, generateDataKey(), { generation: 2, kekGeneration: 9 }),
-        storedDataKeyRow(KEK_GEN1, TENANT_A, generateDataKey(), { generation: 4, kekGeneration: 9 }),
+        storedDataKeyRow(KEK_GEN1, TENANT_A, generateDataKey(), {
+          generation: 2,
+          kekGeneration: 9,
+        }),
+        storedDataKeyRow(KEK_GEN1, TENANT_A, generateDataKey(), {
+          generation: 4,
+          kekGeneration: 9,
+        }),
       ],
     });
     // Generation 9 has no secret: answering at all proves nothing was unwrapped.

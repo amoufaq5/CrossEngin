@@ -108,7 +108,10 @@ describe("convertBalanced", () => {
       for (const side of ["d", "c"] as const) {
         expect(isWholeQuantum(l[side], quantum), `${String(i)}${side} whole`).toBe(true);
         const exact = multiplyDecimal(unitsToDecimal(lines[i]![side]), r);
-        expect(withinOneUnitAtScale(unitsToDecimal(l[side]), exact, places), `${String(i)}${side}`).toBe(true);
+        expect(
+          withinOneUnitAtScale(unitsToDecimal(l[side]), exact, places),
+          `${String(i)}${side}`,
+        ).toBe(true);
       }
     });
   };
@@ -122,7 +125,10 @@ describe("convertBalanced", () => {
       { d: 0n, c: 33330n },
     ];
     const usd = quantumOfCurrency("USD");
-    const naive = lines.map((l) => ({ d: convertUnits(l.d, positiveRate("1.5")!, usd), c: convertUnits(l.c, positiveRate("1.5")!, usd) }));
+    const naive = lines.map((l) => ({
+      d: convertUnits(l.d, positiveRate("1.5")!, usd),
+      c: convertUnits(l.c, positiveRate("1.5")!, usd),
+    }));
     expect(naive.reduce((a, l) => a + l.d - l.c, 0n)).not.toBe(0n);
     sound(lines, "1.5");
     // Into KWD the products are exact to the fils and nothing needs moving.
@@ -164,21 +170,53 @@ describe("convertBalanced", () => {
     const usd = quantumOfCurrency("USD");
     expect(convertUnits(-10n, half, usd)).toBe(-10n);
     expect(convertUnits(10n, half, usd)).toBe(10n);
-    const out = convertBalanced([{ d: -10n, c: 0n }, { d: 0n, c: -10n }], half, usd);
-    expect(out).toEqual([{ d: -10n, c: 0n }, { d: 0n, c: -10n }]);
-    expect(convertBalanced([{ d: 10n, c: 0n }, { d: 0n, c: 10n }], half, usd)).toEqual([{ d: 10n, c: 0n }, { d: 0n, c: 10n }]);
+    const out = convertBalanced(
+      [
+        { d: -10n, c: 0n },
+        { d: 0n, c: -10n },
+      ],
+      half,
+      usd,
+    );
+    expect(out).toEqual([
+      { d: -10n, c: 0n },
+      { d: 0n, c: -10n },
+    ]);
+    expect(
+      convertBalanced(
+        [
+          { d: 10n, c: 0n },
+          { d: 0n, c: 10n },
+        ],
+        half,
+        usd,
+      ),
+    ).toEqual([
+      { d: 10n, c: 0n },
+      { d: 0n, c: 10n },
+    ]);
     // Agreement on every half-unit product over a range, both signs and every quantum: each balanced
     // pair's legs are exactly what `convertUnits` gives the same amount.
     for (const quantum of [1n, 10n, 1000n]) {
       for (let a = -25n * quantum; a <= 25n * quantum; a += quantum) {
-        const [line] = convertBalanced([{ d: a, c: 0n }, { d: 0n, c: a }], half, quantum);
+        const [line] = convertBalanced(
+          [
+            { d: a, c: 0n },
+            { d: 0n, c: a },
+          ],
+          half,
+          quantum,
+        );
         expect(line!.d, `${String(a)}/${String(quantum)}`).toBe(convertUnits(a, half, quantum));
       }
     }
   });
 
   it("is the identity at rate 1", () => {
-    const lines = [{ d: 123n, c: 0n }, { d: 0n, c: 123n }];
+    const lines = [
+      { d: 123n, c: 0n },
+      { d: 0n, c: 123n },
+    ];
     expect(convertBalanced(lines, RATE_ONE, quantumOfCurrency("USD"))).toEqual(lines);
   });
 
@@ -188,7 +226,11 @@ describe("convertBalanced", () => {
       for (let n = 2; n <= 9; n += 1) {
         const parts = Array.from({ length: n }, (_, i) => BigInt(1 + ((i * 7919) % 997)));
         // In each currency's own minor unit: cents for USD, fils for KWD, yen for JPY.
-        for (const [places, step] of [[2, 10n], [3, 1n], [0, 1000n]] as const) {
+        for (const [places, step] of [
+          [2, 10n],
+          [3, 1n],
+          [0, 1000n],
+        ] as const) {
           const scaled = parts.map((p) => p * step);
           const total = scaled.reduce((a, b) => a + b, 0n);
           sound([{ d: total, c: 0n }, ...scaled.map((p) => ({ d: 0n, c: p }))], rate, places);
@@ -198,7 +240,9 @@ describe("convertBalanced", () => {
   });
 
   it("states the exact rate the guard reads", () => {
-    expect(parseDecimal(rateWire(positiveRate("1.1000000000")!))).toEqual(positiveRate("1.1000000000"));
+    expect(parseDecimal(rateWire(positiveRate("1.1000000000")!))).toEqual(
+      positiveRate("1.1000000000"),
+    );
   });
 });
 

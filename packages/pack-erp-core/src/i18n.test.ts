@@ -18,7 +18,8 @@ describe("the core pack's Arabic labels", () => {
   });
 
   it("are Arabic, and name nothing the pack does not declare", () => {
-    for (const [key, text] of Object.entries(ERP_CORE_ARABIC_LABELS)) expect(text, key).toMatch(ARABIC_LETTER);
+    for (const [key, text] of Object.entries(ERP_CORE_ARABIC_LABELS))
+      expect(text, key).toMatch(ARABIC_LETTER);
     // `module.general` names the department an entity with no module is grouped under.
     const declared = new Set([...keys, "module.general"]);
     const stray = Object.keys(ERP_CORE_ARABIC_LABELS).filter(
@@ -31,7 +32,9 @@ describe("the core pack's Arabic labels", () => {
     const i18n = buildErpCoreI18n();
     expect(pack.i18n).toEqual(i18n);
     expect(i18n.rtlLocales).toContain("ar");
-    expect(Object.keys(i18n.translations["ar"] ?? {}).sort()).toEqual(Object.keys(i18n.translations["en"] ?? {}).sort());
+    expect(Object.keys(i18n.translations["ar"] ?? {}).sort()).toEqual(
+      Object.keys(i18n.translations["en"] ?? {}).sort(),
+    );
   });
 
   it("give every role an Arabic label", () => {

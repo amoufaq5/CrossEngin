@@ -9,11 +9,7 @@ import {
 } from "./controls.js";
 import type { ControlEvidence } from "./evidence.js";
 
-export const CONTROL_STATUSES = [
-  "satisfied",
-  "deficient",
-  "not_assessed",
-] as const;
+export const CONTROL_STATUSES = ["satisfied", "deficient", "not_assessed"] as const;
 export type ControlStatus = (typeof CONTROL_STATUSES)[number];
 
 export const ControlAssessmentSchema = z
@@ -36,9 +32,7 @@ export function assessControl(
   evidence: readonly ControlEvidence[],
 ): ControlAssessment {
   const relevant = evidence.filter(
-    (e) =>
-      e.controlId === control.id &&
-      e.sourceKind === control.requiredEvidence,
+    (e) => e.controlId === control.id && e.sourceKind === control.requiredEvidence,
   );
   const findings: string[] = [];
   let status: ControlStatus;

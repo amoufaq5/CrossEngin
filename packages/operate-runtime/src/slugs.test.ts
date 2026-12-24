@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { entityCamel, legacyResourceSlug, operationId, resourceSlug, resourceSlugAlias, routeId } from "./slugs.js";
+import {
+  entityCamel,
+  legacyResourceSlug,
+  operationId,
+  resourceSlug,
+  resourceSlugAlias,
+  routeId,
+} from "./slugs.js";
 
 describe("slug + operationId conventions", () => {
   it("camel-cases the entity name for operationIds", () => {

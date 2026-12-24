@@ -11,7 +11,11 @@ import {
 import { expressionKey } from "./expression-render.js";
 import type { LiveSchema, LiveTable } from "./introspection.js";
 
-function liveTable(name: string, columns: LiveTable["columns"], extras: Partial<LiveTable> = {}): LiveTable {
+function liveTable(
+  name: string,
+  columns: LiveTable["columns"],
+  extras: Partial<LiveTable> = {},
+): LiveTable {
   return {
     schema: "meta",
     name,
@@ -50,8 +54,28 @@ describe("diffSchema", () => {
           { name: "name", dataType: "text", isNullable: false, defaultExpr: null },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -98,8 +122,28 @@ describe("diffSchema", () => {
           { name: "legacy", dataType: "text", isNullable: true, defaultExpr: null },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -117,8 +161,28 @@ describe("diffSchema", () => {
           { name: "name", dataType: "varchar(255)", isNullable: true, defaultExpr: "'anon'::text" },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -141,10 +205,37 @@ describe("diffSchema", () => {
         ],
         {
           indexes: [
-            { name: "tenants_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-            { name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+            {
+              name: "tenants_pkey",
+              columns: ["id"],
+              unique: true,
+              primary: true,
+              method: "btree",
+              predicate: null,
+              constraintBacked: true,
+              valid: true,
+            },
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
           ],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -164,9 +255,27 @@ describe("diffSchema", () => {
         ],
         {
           indexes: [
-            { name: "tenants_legacy_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+            {
+              name: "tenants_legacy_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
           ],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -185,8 +294,28 @@ describe("diffSchema", () => {
           { name: "name", dataType: "text", isNullable: false, defaultExpr: null },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "old_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "old_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -205,8 +334,28 @@ describe("diffSchema", () => {
           { name: "name", dataType: "text", isNullable: false, defaultExpr: null },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: false,
         },
       ),
@@ -225,8 +374,28 @@ describe("diffSchema", () => {
           { name: "name", dataType: "TEXT", isNullable: false, defaultExpr: null },
         ],
         {
-          indexes: [{ name: "tenants_name_idx", columns: ["name"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true }],
-          policies: [{ name: "tenants_policy", using: "true", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+          indexes: [
+            {
+              name: "tenants_name_idx",
+              columns: ["name"],
+              unique: false,
+              primary: false,
+              method: "btree",
+              predicate: null,
+              constraintBacked: false,
+              valid: true,
+            },
+          ],
+          policies: [
+            {
+              name: "tenants_policy",
+              using: "true",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
           rlsEnabled: true,
         },
       ),
@@ -284,9 +453,7 @@ describe("formatSchemaDiff", () => {
               constraintBacked: false,
             },
           ],
-          changedPolicies: [
-            { name: "p_changed", reasons: ["using"], detail: "USING (a) → (b)" },
-          ],
+          changedPolicies: [{ name: "p_changed", reasons: ["using"], detail: "USING (a) → (b)" }],
           addedForeignKeys: ["owner_id"],
           removedForeignKeys: [
             { name: "tenants_old_fkey", columns: ["old_id"], target: "meta.old(id)" },
@@ -359,7 +526,9 @@ describe("formatSchemaDiff", () => {
     expect(out).toContain("+ check constraint widgets_window_check");
     expect(out).toContain("+ foreign_key constraint widgets_pair_fkey");
     expect(out).toContain("- check constraint widgets_adhoc_check");
-    expect(out).toContain("~ check constraint widgets_bounds_check [expression] (a < b) → (a <= b)");
+    expect(out).toContain(
+      "~ check constraint widgets_bounds_check [expression] (a < b) → (a <= b)",
+    );
     expect(out).toContain("> column name_text → label");
     expect(out).toContain("> column slug → code [ambiguous: both names exist]");
     expect(out).toContain("RLS target=true live=false");
@@ -409,10 +578,46 @@ describe("diffSchema — no false drift on a correct schema", () => {
       { name: "code", dataType: "text", isNullable: false, defaultExpr: null },
     ],
     indexes: [
-      { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-      { name: "idx_widgets_status", columns: ["status"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
-      { name: "widgets_code_key", columns: ["code"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
-      { name: "widgets_id_code_key", columns: ["id", "code"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
+      {
+        name: "widgets_pkey",
+        columns: ["id"],
+        unique: true,
+        primary: true,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+      {
+        name: "idx_widgets_status",
+        columns: ["status"],
+        unique: false,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: false,
+        valid: true,
+      },
+      {
+        name: "widgets_code_key",
+        columns: ["code"],
+        unique: true,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
+      {
+        name: "widgets_id_code_key",
+        columns: ["id", "code"],
+        unique: true,
+        primary: false,
+        method: "btree",
+        predicate: null,
+        constraintBacked: true,
+        valid: true,
+      },
     ],
     policies: [],
     foreignKeys: [],
@@ -448,9 +653,7 @@ describe("diffSchema — no false drift on a correct schema", () => {
   it("still sees a real type change", () => {
     const drifted: LiveTable = {
       ...liveTable,
-      columns: liveTable.columns.map((c) =>
-        c.name === "code" ? { ...c, dataType: "uuid" } : c,
-      ),
+      columns: liveTable.columns.map((c) => (c.name === "code" ? { ...c, dataType: "uuid" } : c)),
     };
     const diff = diffSchema([target], { schema: "meta", tables: [drifted] });
     expect(diff.modifiedTables[0]?.changedColumns[0]?.reasons).toEqual(["type"]);
@@ -481,7 +684,16 @@ describe("diffSchema — no false drift on a correct schema", () => {
       ...liveTable,
       indexes: [
         ...liveTable.indexes,
-        { name: "idx_widgets_adhoc", columns: ["hash"], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
+        {
+          name: "idx_widgets_adhoc",
+          columns: ["hash"],
+          unique: false,
+          primary: false,
+          method: "btree",
+          predicate: null,
+          constraintBacked: false,
+          valid: true,
+        },
       ],
     };
     const diff = diffSchema([target], { schema: "meta", tables: [drifted] });
@@ -519,13 +731,7 @@ describe("diffSchema — no false drift on a correct schema", () => {
 
 describe("POLICY_DELTA_REASONS", () => {
   it("lists every way a policy can differ under an unchanged name", () => {
-    expect([...POLICY_DELTA_REASONS]).toEqual([
-      "using",
-      "check",
-      "command",
-      "roles",
-      "permissive",
-    ]);
+    expect([...POLICY_DELTA_REASONS]).toEqual(["using", "check", "command", "roles", "permissive"]);
   });
 });
 
@@ -574,7 +780,16 @@ describe("diffSchema — in-place index and policy changes", () => {
       ],
       {
         indexes: [
-          { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+          {
+            name: "widgets_pkey",
+            columns: ["id"],
+            unique: true,
+            primary: true,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
           {
             name: "idx_widgets_open",
             columns: ["status"],
@@ -585,7 +800,16 @@ describe("diffSchema — in-place index and policy changes", () => {
             constraintBacked: false,
             valid: true,
           },
-          { name: "idx_widgets_tags", columns: ["tags"], unique: false, primary: false, method: "gin", predicate: null, constraintBacked: false, valid: true },
+          {
+            name: "idx_widgets_tags",
+            columns: ["tags"],
+            unique: false,
+            primary: false,
+            method: "gin",
+            predicate: null,
+            constraintBacked: false,
+            valid: true,
+          },
           {
             name: "idx_widgets_pair",
             columns: ["tenant_id", "status"],
@@ -607,7 +831,16 @@ describe("diffSchema — in-place index and policy changes", () => {
             valid: true,
           },
         ],
-        policies: [{ name: "widgets_isolation", using: "(tenant_id IS NOT NULL)", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+        policies: [
+          {
+            name: "widgets_isolation",
+            using: "(tenant_id IS NOT NULL)",
+            check: null,
+            command: "ALL",
+            roles: ["PUBLIC"],
+            permissive: true,
+          },
+        ],
         rlsEnabled: true,
         ...over,
       },
@@ -712,7 +945,16 @@ describe("diffSchema — in-place index and policy changes", () => {
 
   it("sees a changed policy clause", () => {
     const changed = diffWith({
-      policies: [{ name: "widgets_isolation", using: "(tenant_id IS NULL)", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
+      policies: [
+        {
+          name: "widgets_isolation",
+          using: "(tenant_id IS NULL)",
+          check: null,
+          command: "ALL",
+          roles: ["PUBLIC"],
+          permissive: true,
+        },
+      ],
     }).modifiedTables[0]?.changedPolicies;
     expect(changed?.[0]?.name).toBe("widgets_isolation");
     expect(changed?.[0]?.reasons).toEqual(["using"]);
@@ -724,17 +966,23 @@ describe("diffSchema — in-place index and policy changes", () => {
     // correct index and policy as drifted.
     const noRenderings = diffSchema([target], { schema: "meta", tables: [liveWidgets()] });
     expect(noRenderings.hasDrift).toBe(false);
-    const drifted = diffSchema(
-      [target],
-      {
-        schema: "meta",
-        tables: [
-          liveWidgets({
-            policies: [{ name: "widgets_isolation", using: "(something else)", check: null, command: "ALL", roles: ["PUBLIC"], permissive: true }],
-          }),
-        ],
-      },
-    );
+    const drifted = diffSchema([target], {
+      schema: "meta",
+      tables: [
+        liveWidgets({
+          policies: [
+            {
+              name: "widgets_isolation",
+              using: "(something else)",
+              check: null,
+              command: "ALL",
+              roles: ["PUBLIC"],
+              permissive: true,
+            },
+          ],
+        }),
+      ],
+    });
     expect(drifted.hasDrift).toBe(false);
   });
 
@@ -883,7 +1131,10 @@ describe("diffSchema — a policy's permissiveness", () => {
       { name: "tenant_id", type: "UUID", notNull: true },
     ],
     primaryKey: ["id"],
-    rls: { enabled: true, policies: [{ name: "widgets_isolation", using: "tenant_id IS NOT NULL" }] },
+    rls: {
+      enabled: true,
+      policies: [{ name: "widgets_isolation", using: "tenant_id IS NOT NULL" }],
+    },
   };
   const RENDERED = {
     byRequest: new Map<string, string | null>([
@@ -900,7 +1151,16 @@ describe("diffSchema — a policy's permissiveness", () => {
       ],
       {
         indexes: [
-          { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+          {
+            name: "widgets_pkey",
+            columns: ["id"],
+            unique: true,
+            primary: true,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
         ],
         policies: [
           {
@@ -967,9 +1227,7 @@ describe("diffSchema — a policy's permissiveness", () => {
       ...target,
       rls: {
         enabled: true,
-        policies: [
-          { name: "widgets_isolation", using: "tenant_id IS NOT NULL", permissive: true },
-        ],
+        policies: [{ name: "widgets_isolation", using: "tenant_id IS NOT NULL", permissive: true }],
       },
     };
     expect(diffFor(explicit, liveWith(true)).hasDrift).toBe(false);
@@ -1051,8 +1309,26 @@ describe("diffSchema — table-level constraints", () => {
       ],
       {
         indexes: [
-          { name: "comms_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-          { name: "comms_pair_key", columns: ["tenant_id", "id"], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
+          {
+            name: "comms_pkey",
+            columns: ["id"],
+            unique: true,
+            primary: true,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
+          {
+            name: "comms_pair_key",
+            columns: ["tenant_id", "id"],
+            unique: true,
+            primary: false,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
         ],
         foreignKeys: [
           {
@@ -1107,9 +1383,7 @@ describe("diffSchema — table-level constraints", () => {
 
   it("reports a declared composite foreign key the database lacks", () => {
     const d = diffWith({ foreignKeys: [] }).modifiedTables[0];
-    expect(d?.addedConstraints).toEqual([
-      { name: "comms_incident_fkey", kind: "foreign_key" },
-    ]);
+    expect(d?.addedConstraints).toEqual([{ name: "comms_incident_fkey", kind: "foreign_key" }]);
     // And not as an undeclared one, which is what matching by column alone used to produce.
     expect(d?.removedForeignKeys).toEqual([]);
   });
@@ -1204,7 +1478,9 @@ describe("diffSchema — table-level constraints", () => {
       foreignKeys: liveComms().foreignKeys.map((f) => ({ ...f, targetTable: "tenants" })),
     }).modifiedTables[0]?.changedConstraints;
     expect(changed?.[0]?.reasons).toEqual(["target"]);
-    expect(changed?.[0]?.detail).toContain("meta.tenants(tenant_id, id) → meta.incidents(tenant_id, id)");
+    expect(changed?.[0]?.detail).toContain(
+      "meta.tenants(tenant_id, id) → meta.incidents(tenant_id, id)",
+    );
   });
 
   it("sees a changed ON DELETE", () => {
@@ -1305,17 +1581,12 @@ describe("diffSchema — table-level constraints", () => {
   });
 
   it("leaves a table declaring no constraints with all three fields empty", () => {
-    const d = diffSchema(
-      [{ schema: "meta", name: "t", columns: [{ name: "id", type: "UUID" }] }],
-      {
-        schema: "meta",
-        tables: [
-          liveTable("t", [
-            { name: "id", dataType: "uuid", isNullable: true, defaultExpr: null },
-          ]),
-        ],
-      },
-    );
+    const d = diffSchema([{ schema: "meta", name: "t", columns: [{ name: "id", type: "UUID" }] }], {
+      schema: "meta",
+      tables: [
+        liveTable("t", [{ name: "id", dataType: "uuid", isNullable: true, defaultExpr: null }]),
+      ],
+    });
     expect(d.hasDrift).toBe(false);
   });
 });
@@ -1355,9 +1626,36 @@ describe("diffSchema — renamed columns", () => {
       ],
       {
         indexes: [
-          { name: "flags_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
-          { name: "idx_flags_default", columns: [columnName], unique: false, primary: false, method: "btree", predicate: null, constraintBacked: false, valid: true },
-          { name: "flags_default_key", columns: [columnName], unique: true, primary: false, method: "btree", predicate: null, constraintBacked: true, valid: true },
+          {
+            name: "flags_pkey",
+            columns: ["id"],
+            unique: true,
+            primary: true,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
+          {
+            name: "idx_flags_default",
+            columns: [columnName],
+            unique: false,
+            primary: false,
+            method: "btree",
+            predicate: null,
+            constraintBacked: false,
+            valid: true,
+          },
+          {
+            name: "flags_default_key",
+            columns: [columnName],
+            unique: true,
+            primary: false,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
         ],
         ...over,
       },
@@ -1387,13 +1685,18 @@ describe("diffSchema — renamed columns", () => {
 
   it("marks it ambiguous when the database holds both names", () => {
     const both = liveFlags("default_value");
-    const d = diffSchema([target], liveSchema([{
-      ...both,
-      columns: [
-        ...both.columns,
-        { name: "default_json", dataType: "jsonb", isNullable: true, defaultExpr: null },
-      ],
-    }]));
+    const d = diffSchema(
+      [target],
+      liveSchema([
+        {
+          ...both,
+          columns: [
+            ...both.columns,
+            { name: "default_json", dataType: "jsonb", isNullable: true, defaultExpr: null },
+          ],
+        },
+      ]),
+    );
     expect(d.modifiedTables[0]?.renamedColumns).toEqual([
       { column: "default_json", from: "default_value", ambiguous: true },
     ]);
@@ -1402,14 +1705,17 @@ describe("diffSchema — renamed columns", () => {
   });
 
   it("compares the rest of the column against the live old one, under the new name", () => {
-    const d = diffSchema([target], liveSchema([
-      liveFlags("default_value", {
-        columns: [
-          { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
-          { name: "default_value", dataType: "text", isNullable: false, defaultExpr: null },
-        ],
-      }),
-    ]));
+    const d = diffSchema(
+      [target],
+      liveSchema([
+        liveFlags("default_value", {
+          columns: [
+            { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
+            { name: "default_value", dataType: "text", isNullable: false, defaultExpr: null },
+          ],
+        }),
+      ]),
+    );
     const delta = d.modifiedTables[0]?.changedColumns[0];
     expect(delta?.column).toBe("default_json");
     expect(delta?.reasons).toEqual(["type", "nullable"]);
@@ -1421,11 +1727,14 @@ describe("diffSchema — renamed columns", () => {
   });
 
   it("is an ordinary addition when neither name is live", () => {
-    const d = diffSchema([target], liveSchema([
-      liveTable("flags", [
-        { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
+    const d = diffSchema(
+      [target],
+      liveSchema([
+        liveTable("flags", [
+          { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
+        ]),
       ]),
-    ]));
+    );
     expect(d.modifiedTables[0]?.renamedColumns).toEqual([]);
     expect(d.modifiedTables[0]?.addedColumns).toEqual(["default_json"]);
   });
@@ -1451,7 +1760,10 @@ describe("diffSchema — a table-level foreign key matched by its columns", () =
     ],
   };
 
-  function liveComms(name: string, over: Partial<LiveTable["foreignKeys"][number]> = {}): LiveTable {
+  function liveComms(
+    name: string,
+    over: Partial<LiveTable["foreignKeys"][number]> = {},
+  ): LiveTable {
     return liveTable(
       "comms",
       [
@@ -1460,7 +1772,16 @@ describe("diffSchema — a table-level foreign key matched by its columns", () =
       ],
       {
         indexes: [
-          { name: "comms_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+          {
+            name: "comms_pkey",
+            columns: ["id"],
+            unique: true,
+            primary: true,
+            method: "btree",
+            predicate: null,
+            constraintBacked: true,
+            valid: true,
+          },
         ],
         foreignKeys: [
           {
@@ -1491,27 +1812,30 @@ describe("diffSchema — a table-level foreign key matched by its columns", () =
   });
 
   it("prefers the name when it matches, and carries no live name then", () => {
-    const d = diffSchema([target], liveSchema([
-      liveComms("comms_incident_fkey", { onDelete: "RESTRICT" }),
-    ]));
+    const d = diffSchema(
+      [target],
+      liveSchema([liveComms("comms_incident_fkey", { onDelete: "RESTRICT" })]),
+    );
     const delta = d.modifiedTables[0]?.changedConstraints[0];
     expect(delta?.reasons).toEqual(["on_delete"]);
     expect(delta?.liveName).toBeUndefined();
   });
 
   it("does not match a key over the same columns pointing somewhere else", () => {
-    const d = diffSchema([target], liveSchema([
-      liveComms("comms_other_fkey", { targetTable: "tenants" }),
-    ]));
+    const d = diffSchema(
+      [target],
+      liveSchema([liveComms("comms_other_fkey", { targetTable: "tenants" })]),
+    );
     const table = d.modifiedTables[0];
     expect(table?.addedConstraints).toEqual([{ name: "comms_incident_fkey", kind: "foreign_key" }]);
     expect(table?.removedForeignKeys.map((f) => f.name)).toEqual(["comms_other_fkey"]);
   });
 
   it("does not match a key over different columns", () => {
-    const d = diffSchema([target], liveSchema([
-      liveComms("comms_other_fkey", { columns: ["id", "tenant_id"] }),
-    ]));
+    const d = diffSchema(
+      [target],
+      liveSchema([liveComms("comms_other_fkey", { columns: ["id", "tenant_id"] })]),
+    );
     expect(d.modifiedTables[0]?.addedConstraints).toEqual([
       { name: "comms_incident_fkey", kind: "foreign_key" },
     ]);
@@ -1522,38 +1846,55 @@ describe("diffSchema — a table-level foreign key matched by its columns", () =
       schema: "meta",
       name: "comms",
       columns: [
-        { name: "tenant_id", type: "UUID", notNull: true, references: { schema: "meta", table: "tenants", column: "id", onDelete: "CASCADE" } },
+        {
+          name: "tenant_id",
+          type: "UUID",
+          notNull: true,
+          references: { schema: "meta", table: "tenants", column: "id", onDelete: "CASCADE" },
+        },
         { name: "id", type: "UUID", notNull: true },
       ],
       primaryKey: ["id"],
     };
-    const d = diffSchema([inline], liveSchema([
-      liveTable(
-        "comms",
-        [
-          { name: "tenant_id", dataType: "uuid", isNullable: false, defaultExpr: null },
-          { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
-        ],
-        {
-          indexes: [
-            { name: "comms_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+    const d = diffSchema(
+      [inline],
+      liveSchema([
+        liveTable(
+          "comms",
+          [
+            { name: "tenant_id", dataType: "uuid", isNullable: false, defaultExpr: null },
+            { name: "id", dataType: "uuid", isNullable: false, defaultExpr: null },
           ],
-          foreignKeys: [
-            {
-              // Not the name Postgres would pick, and it does not have to be: a column-level
-              // reference is matched by its column.
-              name: "whatever_it_was_called",
-              columns: ["tenant_id"],
-              targetSchema: "meta",
-              targetTable: "tenants",
-              targetColumns: ["id"],
-              onDelete: "CASCADE",
-              onUpdate: "NO ACTION",
-            },
-          ],
-        },
-      ),
-    ]));
+          {
+            indexes: [
+              {
+                name: "comms_pkey",
+                columns: ["id"],
+                unique: true,
+                primary: true,
+                method: "btree",
+                predicate: null,
+                constraintBacked: true,
+                valid: true,
+              },
+            ],
+            foreignKeys: [
+              {
+                // Not the name Postgres would pick, and it does not have to be: a column-level
+                // reference is matched by its column.
+                name: "whatever_it_was_called",
+                columns: ["tenant_id"],
+                targetSchema: "meta",
+                targetTable: "tenants",
+                targetColumns: ["id"],
+                onDelete: "CASCADE",
+                onUpdate: "NO ACTION",
+              },
+            ],
+          },
+        ),
+      ]),
+    );
     expect(d.hasDrift).toBe(false);
   });
 });
@@ -1598,7 +1939,16 @@ describe("diffSchema — column-level CHECK expressions", () => {
         ],
         {
           indexes: [
-            { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+            {
+              name: "widgets_pkey",
+              columns: ["id"],
+              unique: true,
+              primary: true,
+              method: "btree",
+              predicate: null,
+              constraintBacked: true,
+              valid: true,
+            },
           ],
           checkConstraints: checks,
         },
@@ -1644,7 +1994,11 @@ describe("diffSchema — column-level CHECK expressions", () => {
   });
 
   it("reports a declared inline CHECK the database does not hold", () => {
-    const d = diffSchema([TARGET], live([CORRECT[1] as LiveTable["checkConstraints"][number]]), RENDERED);
+    const d = diffSchema(
+      [TARGET],
+      live([CORRECT[1] as LiveTable["checkConstraints"][number]]),
+      RENDERED,
+    );
     expect(d.modifiedTables[0]?.missingColumnChecks).toEqual([
       {
         column: "kind",
@@ -1661,7 +2015,11 @@ describe("diffSchema — column-level CHECK expressions", () => {
       live([
         { name: "widgets_kind_check", expression: "(kind = 'a'::text)", columns: ["kind"] },
         CORRECT[1] as LiveTable["checkConstraints"][number],
-        { name: "widgets_adhoc_check", expression: "(amount_cents < 10)", columns: ["amount_cents"] },
+        {
+          name: "widgets_adhoc_check",
+          expression: "(amount_cents < 10)",
+          columns: ["amount_cents"],
+        },
       ]),
       RENDERED,
     );
@@ -1734,7 +2092,16 @@ describe("diffSchema — column-level CHECK expressions", () => {
           ],
           {
             indexes: [
-              { name: "widgets_pkey", columns: ["id"], unique: true, primary: true, method: "btree", predicate: null, constraintBacked: true, valid: true },
+              {
+                name: "widgets_pkey",
+                columns: ["id"],
+                unique: true,
+                primary: true,
+                method: "btree",
+                predicate: null,
+                constraintBacked: true,
+                valid: true,
+              },
             ],
             checkConstraints: [CORRECT[1] as LiveTable["checkConstraints"][number]],
           },

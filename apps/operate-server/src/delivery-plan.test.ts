@@ -28,13 +28,9 @@ import {
 const TENANT = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-08-23T12:00:00.000Z");
 
-const userId = (n: number): string =>
-  `2222222${n}-2222-4222-8222-222222222222`;
+const userId = (n: number): string => `2222222${n}-2222-4222-8222-222222222222`;
 
-const prefs = (
-  n: number,
-  entries: UserPreferenceMatrix["entries"] = [],
-): UserPreferenceMatrix => ({
+const prefs = (n: number, entries: UserPreferenceMatrix["entries"] = []): UserPreferenceMatrix => ({
   userId: userId(n),
   tenantId: TENANT,
   entries,
@@ -51,9 +47,7 @@ const recipient = (
   preferences: prefs(n, entries),
 });
 
-const dispatch = (
-  overrides: Partial<NotificationDispatch> = {},
-): NotificationDispatch => ({
+const dispatch = (overrides: Partial<NotificationDispatch> = {}): NotificationDispatch => ({
   id: "disp_drain0001",
   tenantId: TENANT,
   templateId: "order.shipped",
@@ -95,9 +89,7 @@ const suppression = (
   sourceDeliveryId: null,
 });
 
-const attempt = (
-  over: Partial<Parameters<typeof buildDeliveryAttempt>[0]> = {},
-): DeliveryAttempt =>
+const attempt = (over: Partial<Parameters<typeof buildDeliveryAttempt>[0]> = {}): DeliveryAttempt =>
   buildDeliveryAttempt({
     dispatch: dispatch(),
     recipientAddressSha256: sha256("a@example.com"),
@@ -129,12 +121,8 @@ describe("planDelivery", () => {
       suppressions: [],
       now: NOW,
     });
-    expect(plan.deliverable[0]?.recipientAddressSha256).toBe(
-      sha256("a@example.com"),
-    );
-    expect(plan.deliverable[0]?.recipientAddressSha256).toMatch(
-      /^[0-9a-f]{64}$/,
-    );
+    expect(plan.deliverable[0]?.recipientAddressSha256).toBe(sha256("a@example.com"));
+    expect(plan.deliverable[0]?.recipientAddressSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("routes a suppressed address to ineligible for a suppressible category", () => {
@@ -156,9 +144,7 @@ describe("planDelivery", () => {
     });
     expect(plan.deliverable).toHaveLength(0);
     expect(plan.ineligible[0]?.eligibility.reason).toBe("suppressed");
-    expect(plan.ineligible[0]?.eligibility.suppressionId).toBe(
-      "supp_hardbounce1",
-    );
+    expect(plan.ineligible[0]?.eligibility.suppressionId).toBe("supp_hardbounce1");
   });
 
   it("keeps a consent-suppressed address deliverable for a non-suppressible category", () => {
@@ -216,9 +202,7 @@ describe("planDelivery", () => {
       suppressions: [suppression("c@example.com")],
       now: NOW,
     });
-    expect(plan.deliverable.map((p) => p.recipient.address)).toEqual([
-      "a@example.com",
-    ]);
+    expect(plan.deliverable.map((p) => p.recipient.address)).toEqual(["a@example.com"]);
     expect(plan.ineligible.map((p) => p.eligibility.reason).sort()).toEqual([
       "not_opted_in",
       "suppressed",
@@ -268,9 +252,7 @@ describe("buildDeliveryAttempt", () => {
   it("derives a deterministic dlv_ + 32 hex id", () => {
     const a = attempt();
     expect(a.id).toMatch(/^dlv_[0-9a-f]{32}$/);
-    expect(a.id).toBe(
-      deliveryAttemptId("disp_drain0001", sha256("a@example.com"), 1),
-    );
+    expect(a.id).toBe(deliveryAttemptId("disp_drain0001", sha256("a@example.com"), 1));
     expect(attempt().id).toBe(a.id);
   });
 
@@ -385,9 +367,7 @@ describe("buildDeliveryAttempt", () => {
   });
 
   it("throws on a non-positive attemptNumber", () => {
-    expect(() => attempt({ attemptNumber: 0 })).toThrow(
-      /positive integer/,
-    );
+    expect(() => attempt({ attemptNumber: 0 })).toThrow(/positive integer/);
   });
 
   it("round-trips every delivery outcome paired with its retry decision", () => {
@@ -455,10 +435,7 @@ describe("dispatchStatusPath", () => {
   });
 
   it("finds the shortest path from queued to failed", () => {
-    expect(dispatchStatusPath("queued", "failed")).toEqual([
-      "rendering",
-      "failed",
-    ]);
+    expect(dispatchStatusPath("queued", "failed")).toEqual(["rendering", "failed"]);
   });
 
   it("walks sending to completed in one step", () => {
@@ -669,7 +646,6 @@ describe("advanceDispatch", () => {
       advance.deliveredCount + advance.failedCount + advance.suppressedCount,
     ).toBeLessThanOrEqual(advance.recipientCount);
   });
-
 });
 
 describe("planRetry", () => {
@@ -681,9 +657,7 @@ describe("planRetry", () => {
     });
     expect(decision.shouldRetry).toBe(true);
     expect(decision.nextRetryAt).toBe(
-      new Date(
-        NOW.getTime() + DEFAULT_INITIAL_BACKOFF_SECONDS * 1000,
-      ).toISOString(),
+      new Date(NOW.getTime() + DEFAULT_INITIAL_BACKOFF_SECONDS * 1000).toISOString(),
     );
   });
 

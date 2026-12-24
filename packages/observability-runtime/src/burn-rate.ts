@@ -27,27 +27,26 @@ export const BurnRateThresholdSchema = z
   });
 export type BurnRateThreshold = z.infer<typeof BurnRateThresholdSchema>;
 
-export const DEFAULT_BURN_RATE_THRESHOLDS: readonly BurnRateThreshold[] =
-  Object.freeze([
-    {
-      id: "fast-burn",
-      longWindow: "1h",
-      shortWindow: "5m",
-      burnRateMultiplier: 14.4,
-      severity: "sev2" as Severity,
-      minSamples: 20,
-      description: "Consumes 2% of a 30d budget in 1h — page immediately.",
-    },
-    {
-      id: "slow-burn",
-      longWindow: "6h",
-      shortWindow: "30m",
-      burnRateMultiplier: 6,
-      severity: "sev3" as Severity,
-      minSamples: 50,
-      description: "Consumes 10% of a 30d budget in 6h — open a ticket.",
-    },
-  ]);
+export const DEFAULT_BURN_RATE_THRESHOLDS: readonly BurnRateThreshold[] = Object.freeze([
+  {
+    id: "fast-burn",
+    longWindow: "1h",
+    shortWindow: "5m",
+    burnRateMultiplier: 14.4,
+    severity: "sev2" as Severity,
+    minSamples: 20,
+    description: "Consumes 2% of a 30d budget in 1h — page immediately.",
+  },
+  {
+    id: "slow-burn",
+    longWindow: "6h",
+    shortWindow: "30m",
+    burnRateMultiplier: 6,
+    severity: "sev3" as Severity,
+    minSamples: 50,
+    description: "Consumes 10% of a 30d budget in 6h — open a ticket.",
+  },
+]);
 
 export function burnRate(target: number, counts: WindowCounts): number {
   if (target <= 0 || target > 1) {
@@ -110,7 +109,10 @@ export function evaluateBurnRate(
   let worst: ThresholdEvaluation | null = null;
   for (const ev of evaluations) {
     if (!ev.firing) continue;
-    if (worst === null || SEVERITY_RANK[ev.threshold.severity] < SEVERITY_RANK[worst.threshold.severity]) {
+    if (
+      worst === null ||
+      SEVERITY_RANK[ev.threshold.severity] < SEVERITY_RANK[worst.threshold.severity]
+    ) {
       worst = ev;
     }
   }

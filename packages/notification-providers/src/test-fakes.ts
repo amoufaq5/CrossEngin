@@ -123,26 +123,28 @@ export function sesBounceEvent(input: {
     bounce: {
       bounceType: input.bounceType ?? "Permanent",
       bounceSubType: input.bounceSubType ?? "General",
-      bouncedRecipients: (input.addresses ?? ["gone@example.test"]).map(
-        (emailAddress) => ({ emailAddress }),
-      ),
+      bouncedRecipients: (input.addresses ?? ["gone@example.test"]).map((emailAddress) => ({
+        emailAddress,
+      })),
       timestamp: "2026-09-30T12:00:00.000Z",
       feedbackId: "fb-1",
     },
   });
 }
 
-export function sesComplaintEvent(input: {
-  readonly addresses?: readonly string[];
-  readonly feedbackType?: string;
-} = {}): string {
+export function sesComplaintEvent(
+  input: {
+    readonly addresses?: readonly string[];
+    readonly feedbackType?: string;
+  } = {},
+): string {
   return JSON.stringify({
     eventType: "Complaint",
     mail: { messageId: "0100018f-complaint" },
     complaint: {
-      complainedRecipients: (input.addresses ?? ["angry@example.test"]).map(
-        (emailAddress) => ({ emailAddress }),
-      ),
+      complainedRecipients: (input.addresses ?? ["angry@example.test"]).map((emailAddress) => ({
+        emailAddress,
+      })),
       complaintFeedbackType: input.feedbackType ?? "abuse",
       feedbackId: "fb-2",
     },
@@ -159,8 +161,6 @@ export function snsNotification(message: string): string {
   });
 }
 
-export function twilioStatusCallback(
-  params: Readonly<Record<string, string>>,
-): string {
+export function twilioStatusCallback(params: Readonly<Record<string, string>>): string {
   return new URLSearchParams(params).toString();
 }

@@ -260,7 +260,7 @@ export function parseAbacPolicySpec(raw: string): AbacPolicy {
       raw,
       arity === "list"
         ? `\`${operatorRaw}\` takes a non-empty comma-separated list of ` +
-          `${operandNoun(operatorRaw, true)}`
+            `${operandNoun(operatorRaw, true)}`
         : `\`${operatorRaw}\` takes exactly one non-empty ${operandNoun(operatorRaw, false)}`,
     );
   }
@@ -383,8 +383,7 @@ const OPERATOR_PREDICATES: Readonly<Record<AbacOperator, (sides: PredicateSides)
     attribute.kind === "scalar" && values.length === 1 && attribute.rendered === values[0],
   ne: ({ attribute, values }) =>
     attribute.kind === "scalar" && values.length === 1 && attribute.rendered !== values[0],
-  in: ({ attribute, values }) =>
-    attribute.kind === "scalar" && values.includes(attribute.rendered),
+  in: ({ attribute, values }) => attribute.kind === "scalar" && values.includes(attribute.rendered),
   present: ({ attribute }) => attribute.kind !== "absent",
   eq_record: ({ attribute, recordValues }) => {
     if (attribute.kind !== "scalar" || recordValues.length !== 1) return false;

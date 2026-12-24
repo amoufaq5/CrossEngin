@@ -71,7 +71,10 @@ describe("FIELD_RESPONSE_SCHEMAS / FIELD_REQUEST_SCHEMAS", () => {
 
   it("publishes no wire type for json and currency_amount, and none on a file field's response", () => {
     for (const kind of ["json", "currency_amount"] as const) {
-      for (const s of [fieldResponseSchema({ kind } as Field["type"]), fieldRequestSchema({ kind } as Field["type"])]) {
+      for (const s of [
+        fieldResponseSchema({ kind } as Field["type"]),
+        fieldRequestSchema({ kind } as Field["type"]),
+      ]) {
         expect(s?.type, kind).toBeUndefined();
         expect(Object.keys(s ?? {}), kind).toEqual(["description"]);
       }
@@ -84,8 +87,12 @@ describe("FIELD_RESPONSE_SCHEMAS / FIELD_REQUEST_SCHEMAS", () => {
     const request = fieldRequestSchema({ kind: "file" } as Field["type"]);
     expect(request?.type).toBe("string");
     expect(request?.format).toBe("uuid");
-    expect(new RegExp(request?.pattern ?? "").test("0190a4c8-7b2e-7c00-8a00-000000000001")).toBe(true);
-    expect(new RegExp(request?.pattern ?? "").test("0190A4C8-7B2E-7C00-8A00-000000000001")).toBe(false);
+    expect(new RegExp(request?.pattern ?? "").test("0190a4c8-7b2e-7c00-8a00-000000000001")).toBe(
+      true,
+    );
+    expect(new RegExp(request?.pattern ?? "").test("0190A4C8-7B2E-7C00-8A00-000000000001")).toBe(
+      false,
+    );
   });
 
   it("accepts a decimal as either a string or a number on the request, because the server does", () => {
@@ -147,7 +154,9 @@ describe("FIELD_RESPONSE_SCHEMAS / FIELD_REQUEST_SCHEMAS", () => {
   });
 
   it("wraps an array field, and propagates its element's undescribability", () => {
-    expect(fieldResponseSchema({ kind: "array", element: { kind: "text" } } as Field["type"])).toEqual({
+    expect(
+      fieldResponseSchema({ kind: "array", element: { kind: "text" } } as Field["type"]),
+    ).toEqual({
       type: "array",
       items: { type: "string" },
     });
@@ -159,8 +168,14 @@ describe("FIELD_RESPONSE_SCHEMAS / FIELD_REQUEST_SCHEMAS", () => {
 
 describe("omittableOnCreate", () => {
   it("treats a literal or expression default as omittable", () => {
-    expect(omittableOnCreate(field("a", { kind: "text" }, { default: { kind: "literal", value: "x" } }))).toBe(true);
-    expect(omittableOnCreate(field("b", { kind: "datetime" }, { default: { kind: "expression", expression: "now()" } }))).toBe(true);
+    expect(
+      omittableOnCreate(field("a", { kind: "text" }, { default: { kind: "literal", value: "x" } })),
+    ).toBe(true);
+    expect(
+      omittableOnCreate(
+        field("b", { kind: "datetime" }, { default: { kind: "expression", expression: "now()" } }),
+      ),
+    ).toBe(true);
   });
 
   it("treats a sequence default as omittable UNCONDITIONALLY, because validateBody does", () => {
@@ -303,8 +318,11 @@ describe("entitySchemas over the real erp-core pack", () => {
     // settings arm that read whether a settings STORE was wired, while the fill reads the tenant's
     // own settings VALUES. Every deployment wires a store — `ResolvedStores.settingsStore` is not
     // optional — so all three were understated on every tenant until its settings were populated.
-    const inv = entitySchemas(entity("Invoice"), traits, null, surfaceOf(entity("Invoice"))).create.required ?? [];
-    const bill = entitySchemas(entity("Bill"), traits, null, surfaceOf(entity("Bill"))).create.required ?? [];
+    const inv =
+      entitySchemas(entity("Invoice"), traits, null, surfaceOf(entity("Invoice"))).create
+        .required ?? [];
+    const bill =
+      entitySchemas(entity("Bill"), traits, null, surfaceOf(entity("Bill"))).create.required ?? [];
     expect(inv).toContain("currency");
     expect(inv).toContain("due_date");
     expect(bill).toContain("due_date");
@@ -341,7 +359,15 @@ describe("entitySchemas over the real erp-core pack", () => {
   it("offers no request a field the server owns, and offers create the caller's own id", () => {
     const v = entitySchemas(entity("Invoice"), traits, null, surfaceOf(entity("Invoice")));
     // Stamped by the server on the same request, or by a write effect on the posting edge.
-    for (const owned of ["created_at", "updated_at", "created_by", "updated_by", "booking_rate", "withholding_total", "paid_at"]) {
+    for (const owned of [
+      "created_at",
+      "updated_at",
+      "created_by",
+      "updated_by",
+      "booking_rate",
+      "withholding_total",
+      "paid_at",
+    ]) {
       expect(v.response.properties?.[owned], owned).toBeDefined();
       expect(v.create.properties?.[owned], owned).toBeUndefined();
       expect(v.update.properties?.[owned], owned).toBeUndefined();
@@ -403,7 +429,12 @@ describe("entitySchemas over the real erp-core pack", () => {
   it("follows the lifecycle's own state field, which is not always `state`", () => {
     const lifecycle = entityLifecycleShape(manifest, "Opportunity");
     expect(lifecycle?.stateField).toBe("stage");
-    const v = entitySchemas(entity("Opportunity"), traits, lifecycle, surfaceOf(entity("Opportunity")));
+    const v = entitySchemas(
+      entity("Opportunity"),
+      traits,
+      lifecycle,
+      surfaceOf(entity("Opportunity")),
+    );
     expect(v.create.properties?.["stage"]?.enum).toEqual([lifecycle?.initialState]);
     expect(v.update.properties?.["stage"]?.readOnly).toBe(true);
     expect(entityLifecycleShape(manifest, "Vendor")).toBeNull();
@@ -413,8 +444,8 @@ describe("entitySchemas over the real erp-core pack", () => {
     // `rec_` + base36 is the GENERATOR's shape and a caller-supplied id is kept, so the response
     // promises a string and no narrower shape; the create request carries the pattern the handler
     // enforces on a caller's id.
-    const id = entitySchemas(entity("Vendor"), traits, null, surfaceOf(entity("Vendor")))
-      .response.properties?.["id"];
+    const id = entitySchemas(entity("Vendor"), traits, null, surfaceOf(entity("Vendor"))).response
+      .properties?.["id"];
     expect(id?.type).toBe("string");
     expect(id?.pattern).toBeUndefined();
     expect(id?.description).toContain("rec_");

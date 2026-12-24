@@ -62,9 +62,15 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -114,20 +120,49 @@ const HireBody = z
   .strict();
 
 /** Where an override decision sends an application, from each stage it can be in. */
-const OVERRIDE_TRANSITION: Readonly<Record<"fit" | "not_fit", Readonly<Record<string, string | null>>>> = {
-  fit: { new: "shortlist", screening: "shortlist", talent_pool: "shortlist", rejected: "shortlist", shortlisted: null, interview: null, offer: null },
-  not_fit: { new: "move_to_pool", screening: "move_to_pool", shortlisted: "move_to_pool", interview: "move_to_pool", offer: "move_to_pool", rejected: "move_to_pool", talent_pool: null },
+const OVERRIDE_TRANSITION: Readonly<
+  Record<"fit" | "not_fit", Readonly<Record<string, string | null>>>
+> = {
+  fit: {
+    new: "shortlist",
+    screening: "shortlist",
+    talent_pool: "shortlist",
+    rejected: "shortlist",
+    shortlisted: null,
+    interview: null,
+    offer: null,
+  },
+  not_fit: {
+    new: "move_to_pool",
+    screening: "move_to_pool",
+    shortlisted: "move_to_pool",
+    interview: "move_to_pool",
+    offer: "move_to_pool",
+    rejected: "move_to_pool",
+    talent_pool: null,
+  },
 };
 
-export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcherOf: () => OperationDispatcher | null): readonly ExtraGatewayRoute[] {
+export function buildRecruitingRoutes(
+  wiring: RecruitingRoutesWiring,
+  dispatcherOf: () => OperationDispatcher | null,
+): readonly ExtraGatewayRoute[] {
   const now = wiring.now ?? (() => new Date());
 
-  const callerOf = (principal: ResolvedPrincipal | null): { principal: ResolvedPrincipal; tenantId: string; dispatcher: OperationDispatcher } | HandlerOutput => {
+  const callerOf = (
+    principal: ResolvedPrincipal | null,
+  ):
+    | { principal: ResolvedPrincipal; tenantId: string; dispatcher: OperationDispatcher }
+    | HandlerOutput => {
     if (principal === null || principal.tenantId === null) {
       return json(401, { error: "tenant_required", detail: "request principal has no tenant" });
     }
     const dispatcher = dispatcherOf();
-    if (dispatcher === null) return json(503, { error: "recruiting_unavailable", detail: "this gateway is not ready to answer" });
+    if (dispatcher === null)
+      return json(503, {
+        error: "recruiting_unavailable",
+        detail: "this gateway is not ready to answer",
+      });
     return { principal, tenantId: principal.tenantId, dispatcher };
   };
 
@@ -138,9 +173,21 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     params: Record<string, string>,
     body: Rec | null,
   ): Promise<Extract<HandlerOutput, { readonly kind: "json" }>> => {
-    const r = await c.dispatcher.dispatch({ operationId, principal: c.principal, params, body, requestId, at: now() });
+    const r = await c.dispatcher.dispatch({
+      operationId,
+      principal: c.principal,
+      params,
+      body,
+      requestId,
+      at: now(),
+    });
     if (r.kind === "not_served") {
-      throw new Refused(json(503, { error: "recruiting_unavailable", detail: `this deployment does not serve ${operationId}` }));
+      throw new Refused(
+        json(503, {
+          error: "recruiting_unavailable",
+          detail: `this deployment does not serve ${operationId}`,
+        }),
+      );
     }
     if (r.output.kind !== "json" || r.output.status >= 400) throw new Refused(r.output);
     return r.output;
@@ -152,7 +199,10 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
   ): Promise<HandlerOutput> => {
     const atomically = c.dispatcher.atomically;
     if (atomically === null) {
-      return json(503, { error: "recruiting_unavailable", detail: "this deployment's store cannot record this in one transaction" });
+      return json(503, {
+        error: "recruiting_unavailable",
+        detail: "this deployment's store cannot record this in one transaction",
+      });
     }
     try {
       return await atomically(c.tenantId, fn);
@@ -173,7 +223,10 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     const id = input.params["id"];
     const parsed = OverrideBody.safeParse(input.parsedBody ?? {});
     if (id === undefined || !parsed.success) {
-      return json(400, { error: "invalid_request", detail: "send {decision: fit|not_fit, reason} with a reason of 5 to 2000 characters" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "send {decision: fit|not_fit, reason} with a reason of 5 to 2000 characters",
+      });
     }
     const { decision, reason } = parsed.data;
     return inOneTransaction(c, async () => {
@@ -181,11 +234,28 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
       const stage = str(read.body as Rec, "stage");
       const transition = stage === null ? undefined : OVERRIDE_TRANSITION[decision][stage];
       if (transition === undefined) {
-        throw new Refused(json(409, { error: "recruiting_override_not_possible", detail: `an application that is ${stage ?? "in no stage"} cannot be overridden` }));
+        throw new Refused(
+          json(409, {
+            error: "recruiting_override_not_possible",
+            detail: `an application that is ${stage ?? "in no stage"} cannot be overridden`,
+          }),
+        );
       }
-      await dispatchAs(c, input.request.id, "jobApplication.update", { id }, { override_decision: decision, override_reason: reason });
-      const out = transition === null ? null : await dispatchAs(c, input.request.id, `jobApplication.${transition}`, { id }, {});
-      const after = out === null ? await dispatchAs(c, input.request.id, "jobApplication.read", { id }, null) : out;
+      await dispatchAs(
+        c,
+        input.request.id,
+        "jobApplication.update",
+        { id },
+        { override_decision: decision, override_reason: reason },
+      );
+      const out =
+        transition === null
+          ? null
+          : await dispatchAs(c, input.request.id, `jobApplication.${transition}`, { id }, {});
+      const after =
+        out === null
+          ? await dispatchAs(c, input.request.id, "jobApplication.read", { id }, null)
+          : out;
       return json(200, { application: after.body, moved: transition !== null });
     });
   };
@@ -196,43 +266,83 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     const id = input.params["id"];
     const parsed = HireBody.safeParse(input.parsedBody ?? {});
     if (id === undefined || !parsed.success) {
-      const fields = parsed.success ? [] : [...new Set(parsed.error.issues.map((i) => i.path.join(".")))];
-      return json(400, { error: "invalid_request", detail: "send {employeeNumber, workEmail, hireDate} and optionally positionId and departmentId", fields });
+      const fields = parsed.success
+        ? []
+        : [...new Set(parsed.error.issues.map((i) => i.path.join(".")))];
+      return json(400, {
+        error: "invalid_request",
+        detail:
+          "send {employeeNumber, workEmail, hireDate} and optionally positionId and departmentId",
+        fields,
+      });
     }
     const body = parsed.data;
     return inOneTransaction(c, async () => {
-      const application = (await dispatchAs(c, input.request.id, "jobApplication.read", { id }, null)).body as Rec;
+      const application = (
+        await dispatchAs(c, input.request.id, "jobApplication.read", { id }, null)
+      ).body as Rec;
       if (str(application, "stage") !== "offer") {
-        throw new Refused(json(409, { error: "recruiting_hire_needs_offer", detail: "only an application at the offer stage can be hired" }));
+        throw new Refused(
+          json(409, {
+            error: "recruiting_hire_needs_offer",
+            detail: "only an application at the offer stage can be hired",
+          }),
+        );
       }
       const candidateId = str(application, "candidate_id");
       const openingId = str(application, "opening_id");
       if (candidateId === null || openingId === null) {
-        throw new Refused(json(409, { error: "recruiting_hire_needs_offer", detail: "the application names no candidate or opening" }));
+        throw new Refused(
+          json(409, {
+            error: "recruiting_hire_needs_offer",
+            detail: "the application names no candidate or opening",
+          }),
+        );
       }
-      const candidate = (await dispatchAs(c, input.request.id, "candidate.read", { id: candidateId }, null)).body as Rec;
-      const opening = (await dispatchAs(c, input.request.id, "jobOpening.read", { id: openingId }, null)).body as Rec;
+      const candidate = (
+        await dispatchAs(c, input.request.id, "candidate.read", { id: candidateId }, null)
+      ).body as Rec;
+      const opening = (
+        await dispatchAs(c, input.request.id, "jobOpening.read", { id: openingId }, null)
+      ).body as Rec;
       await dispatchAs(c, input.request.id, "jobApplication.hire", { id }, {});
       const positionId = body.positionId ?? str(opening, "position_id");
       const departmentId = body.departmentId ?? str(opening, "department_id");
       const employmentType = str(opening, "employment_type");
-      const employee = await dispatchAs(c, input.request.id, "employee.create", {}, {
-        employee_number: body.employeeNumber,
-        given_name: str(candidate, "given_name"),
-        family_name: str(candidate, "family_name"),
-        work_email: body.workEmail,
-        ...(str(candidate, "email") !== null ? { personal_email: str(candidate, "email") } : {}),
-        ...(str(candidate, "phone") !== null ? { phone: str(candidate, "phone") } : {}),
-        hire_date: body.hireDate,
-        ...(positionId !== null ? { position_id: positionId } : {}),
-        ...(departmentId !== null ? { department_id: departmentId } : {}),
-        ...(employmentType !== null ? { employment_type: employmentType } : {}),
-      });
+      const employee = await dispatchAs(
+        c,
+        input.request.id,
+        "employee.create",
+        {},
+        {
+          employee_number: body.employeeNumber,
+          given_name: str(candidate, "given_name"),
+          family_name: str(candidate, "family_name"),
+          work_email: body.workEmail,
+          ...(str(candidate, "email") !== null ? { personal_email: str(candidate, "email") } : {}),
+          ...(str(candidate, "phone") !== null ? { phone: str(candidate, "phone") } : {}),
+          hire_date: body.hireDate,
+          ...(positionId !== null ? { position_id: positionId } : {}),
+          ...(departmentId !== null ? { department_id: departmentId } : {}),
+          ...(employmentType !== null ? { employment_type: employmentType } : {}),
+        },
+      );
       const employeeId = writtenRecordId(employee);
       if (employeeId === null) {
-        throw new Refused(json(500, { error: "recruiting_refused", detail: "the employee was written and answered with no id" }));
+        throw new Refused(
+          json(500, {
+            error: "recruiting_refused",
+            detail: "the employee was written and answered with no id",
+          }),
+        );
       }
-      await dispatchAs(c, input.request.id, "jobApplication.update", { id }, { employee_id: employeeId });
+      await dispatchAs(
+        c,
+        input.request.id,
+        "jobApplication.update",
+        { id },
+        { employee_id: employeeId },
+      );
       return json(201, { applicationId: id, employeeId, candidateId, openingId });
     });
   };
@@ -254,12 +364,16 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     const c = callerOf(input.principal);
     if ("kind" in c) return c;
     const id = input.params["id"];
-    if (id === undefined) return json(400, { error: "invalid_request", detail: "the candidate id is missing" });
+    if (id === undefined)
+      return json(400, { error: "invalid_request", detail: "the candidate id is missing" });
     // The caller's own read: a link is given to exactly who may read the candidate, and a candidate
     // they may not see answers what `candidate.read` answers them.
-    const candidate = (await dispatchAs(c, input.request.id, "candidate.read", { id }, null)).body as Rec;
-    const unavailable = (reason: WithdrawalLinkUnavailable): HandlerOutput => json(200, { path: null, unavailable: reason });
-    if (wiring.careers === undefined || !wiring.careers.served) return unavailable("careers_not_served");
+    const candidate = (await dispatchAs(c, input.request.id, "candidate.read", { id }, null))
+      .body as Rec;
+    const unavailable = (reason: WithdrawalLinkUnavailable): HandlerOutput =>
+      json(200, { path: null, unavailable: reason });
+    if (wiring.careers === undefined || !wiring.careers.served)
+      return unavailable("careers_not_served");
     if (wiring.careers.withdrawalToken === null) return unavailable("links_not_signed");
     if (str(candidate, "pool_status") === "anonymised") return unavailable("candidate_anonymised");
     const slug = await wiring.careers.resolveSlug(c.tenantId);
@@ -285,7 +399,13 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
   const O = RECRUITING_OPERATIONS;
   return [
     {
-      route: route(O.override, "POST", ["v1", "recruiting", "applications", { param: "id" }, "override"]),
+      route: route(O.override, "POST", [
+        "v1",
+        "recruiting",
+        "applications",
+        { param: "id" },
+        "override",
+      ]),
       handler: guarded(override),
     },
     {
@@ -294,7 +414,13 @@ export function buildRecruitingRoutes(wiring: RecruitingRoutesWiring, dispatcher
     },
     { route: route(O.careers, "GET", ["v1", "recruiting", "careers"]), handler: guarded(careers) },
     {
-      route: route(O.withdrawalLink, "GET", ["v1", "recruiting", "candidates", { param: "id" }, "withdrawal-link"]),
+      route: route(O.withdrawalLink, "GET", [
+        "v1",
+        "recruiting",
+        "candidates",
+        { param: "id" },
+        "withdrawal-link",
+      ]),
       handler: guarded(withdrawalLink),
     },
   ];

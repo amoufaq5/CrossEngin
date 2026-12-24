@@ -18,7 +18,11 @@ const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
 const NOW = new Date("2026-12-24T10:00:00.000Z");
 
-function entry(packId: string, version: string, requiresDedicatedTenant: boolean): PackCatalogEntry {
+function entry(
+  packId: string,
+  version: string,
+  requiresDedicatedTenant: boolean,
+): PackCatalogEntry {
   return {
     pack: { id: packId } as PackCatalogEntry["pack"],
     version,
@@ -68,9 +72,17 @@ function install(
   } as PackInstallation;
 }
 
-const CATALOG = catalogOf([entry("acme.dedicated", "1.0.0", true), entry("acme.plain", "1.0.0", false)]);
+const CATALOG = catalogOf([
+  entry("acme.dedicated", "1.0.0", true),
+  entry("acme.plain", "1.0.0", false),
+]);
 
-function harness(over: Partial<PackTenancyRevisitOptions> & { live?: string[]; installs?: Record<string, PackInstallation[]> }) {
+function harness(
+  over: Partial<PackTenancyRevisitOptions> & {
+    live?: string[];
+    installs?: Record<string, PackInstallation[]>;
+  },
+) {
   const reports: PackTenancyRevisitReport[] = [];
   const recorded: DispatchInput[] = [];
   const keys = new Set<string>();
@@ -138,10 +150,17 @@ describe("dedicatedInstallsOf", () => {
   });
 
   it("reports an install no installer completed against the pack, with no version", async () => {
-    const h = harness({ live: [A, B], installs: { [A]: [install(A, "acme.dedicated", "installing")] } });
+    const h = harness({
+      live: [A, B],
+      installs: { [A]: [install(A, "acme.dedicated", "installing")] },
+    });
     const r = await h.revisit.runOnce();
     expect(r?.findings.map((f) => [f.version, f.installedAt])).toEqual([[null, NOW.toISOString()]]);
-    const content = automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed, h.recorded[0]?.correlationId ?? null, () => null);
+    const content = automationNoticeContent(
+      AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
+      h.recorded[0]?.correlationId ?? null,
+      () => null,
+    );
     expect(content?.detail).toContain(`Company ${A} has acme.dedicated installed`);
   });
 });
@@ -188,7 +207,11 @@ describe("PackTenancyRevisit", () => {
     ]);
     expect(r?.noticesQueued).toBe(1);
     expect(h.recorded[0]?.templateId).toBe(AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed);
-    expect(h.recorded[0]?.audienceJson).toEqual({ kind: "role_in_tenant", tenantId: A, roleSlug: "platform_admin" });
+    expect(h.recorded[0]?.audienceJson).toEqual({
+      kind: "role_in_tenant",
+      tenantId: A,
+      roleSlug: "platform_admin",
+    });
     // The installation itself is untouched: the revisit holds no writer for it.
     expect(installs[A]?.[0]?.status).toBe("installed");
     // An unchanged tenant set is not revisited again.
@@ -245,13 +268,19 @@ describe("PackTenancyRevisit", () => {
     });
     const r = await h.revisit.runOnce();
     expect(r?.audiences).toBe(0);
-    const lines = formatPackTenancyRevisit(r!).map((l) => l.line).join("\n");
+    const lines = formatPackTenancyRevisit(r!)
+      .map((l) => l.line)
+      .join("\n");
     expect(lines).toContain("No platform administrator was found to notify");
     expect(lines).toContain("nothing is uninstalled");
   });
 
   it("reports with no notice store, as a deployment that writes no notices does", async () => {
-    const h = harness({ live: [A, B], installs: { [A]: [install(A, "acme.dedicated")] }, notices: () => null });
+    const h = harness({
+      live: [A, B],
+      installs: { [A]: [install(A, "acme.dedicated")] },
+      notices: () => null,
+    });
     const r = await h.revisit.runOnce();
     expect(r?.findings).toHaveLength(1);
     expect(r?.noticesQueued).toBe(0);
@@ -273,19 +302,33 @@ describe("the notice a platform administrator reads", () => {
   });
 
   it("refuses a correlation id it cannot read", () => {
-    expect(automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed, "x:y:z:disproven", () => null)).toBeNull();
     expect(
-      automationNoticeContent(AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed, `${A}:acme.dedicated:1.0.0:unknown`, () => null),
+      automationNoticeContent(
+        AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
+        "x:y:z:disproven",
+        () => null,
+      ),
+    ).toBeNull();
+    expect(
+      automationNoticeContent(
+        AUTOMATION_NOTICE_TEMPLATES.packTenancyLapsed,
+        `${A}:acme.dedicated:1.0.0:unknown`,
+        () => null,
+      ),
     ).toBeNull();
   });
 });
 
 describe("findPlatformAdminAudiences", () => {
   it("names each tenant and role with a holder, and skips a tenant that cannot be read", async () => {
-    const out = await findPlatformAdminAudiences([A, B], ["platform_admin", "platform_admin", "ops"], async (t, role) => {
-      if (t === B) throw new Error("down");
-      return role === "platform_admin" ? 1 : 0;
-    });
+    const out = await findPlatformAdminAudiences(
+      [A, B],
+      ["platform_admin", "platform_admin", "ops"],
+      async (t, role) => {
+        if (t === B) throw new Error("down");
+        return role === "platform_admin" ? 1 : 0;
+      },
+    );
     expect(out).toEqual([{ tenantId: A, roleSlug: "platform_admin" }]);
   });
 });

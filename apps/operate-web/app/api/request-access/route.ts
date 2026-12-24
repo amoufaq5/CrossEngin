@@ -37,9 +37,11 @@ const REQUEST_ACCESS_UPSTREAM_TIMEOUT_MS = proxyLimitsFromEnv(process.env).upstr
  */
 const MESSAGES: Readonly<Record<string, string>> = {
   received: "Request received. You'll hear from us by email.",
-  invalid_request: "Some details are missing or invalid. Check the highlighted fields and try again.",
+  invalid_request:
+    "Some details are missing or invalid. Check the highlighted fields and try again.",
   slug_reserved: "That workspace name is reserved. Choose another, or leave it blank.",
-  terms_changed: "The terms changed while this page was open. Read the current version and accept it again.",
+  terms_changed:
+    "The terms changed while this page was open. Read the current version and accept it again.",
   too_many_requests: "Too many requests are arriving right now. Try again in a minute.",
   queue_full: "We are not accepting new requests at the moment. Try again later.",
   intake_closed: "Sign-up is not open on this deployment.",
@@ -87,12 +89,19 @@ function readAnswer(raw: unknown, status: number): IntakeAnswer {
   const code = typeof error === "string" ? error : codeForStatus(status);
   const rawFields = doc["fields"];
   const fields = Array.isArray(rawFields)
-    ? (rawFields as readonly unknown[]).filter((f): f is string => typeof f === "string" && INTAKE_FIELDS.has(f))
+    ? (rawFields as readonly unknown[]).filter(
+        (f): f is string => typeof f === "string" && INTAKE_FIELDS.has(f),
+      )
     : [];
   return { code, fields };
 }
 
-function answer(status: number, code: string, fields: readonly string[], retryAfter: string | null): NextResponse {
+function answer(
+  status: number,
+  code: string,
+  fields: readonly string[],
+  retryAfter: string | null,
+): NextResponse {
   const message = MESSAGES[code] ?? FALLBACK_MESSAGE;
   const res = NextResponse.json(
     { ok: status === 202, code: code in MESSAGES ? code : "unknown", message, fields },
@@ -101,7 +110,8 @@ function answer(status: number, code: string, fields: readonly string[], retryAf
   res.headers.set("cache-control", "no-store");
   // Only a bare number of seconds: the value is forwarded to a browser, so a header the API might
   // one day send as a date is dropped rather than passed through unread.
-  if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim())) res.headers.set("retry-after", retryAfter.trim());
+  if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim()))
+    res.headers.set("retry-after", retryAfter.trim());
   return res;
 }
 
@@ -148,13 +158,23 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   } catch (err) {
     if (isUpstreamTimeout(err)) {
       return NextResponse.json(
-        { ok: false, code: "upstream_timeout", message: "The server did not answer in time. Try again shortly.", fields: [] },
+        {
+          ok: false,
+          code: "upstream_timeout",
+          message: "The server did not answer in time. Try again shortly.",
+          fields: [],
+        },
         { status: 504 },
       );
     }
     // The error is not included: it can name internal hosts and ports.
     return NextResponse.json(
-      { ok: false, code: "upstream_unreachable", message: "The server could not be reached. Try again shortly.", fields: [] },
+      {
+        ok: false,
+        code: "upstream_unreachable",
+        message: "The server could not be reached. Try again shortly.",
+        fields: [],
+      },
       { status: 502 },
     );
   }

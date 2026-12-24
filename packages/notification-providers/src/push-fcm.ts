@@ -114,10 +114,7 @@ export interface ComposedPush {
  * decides the `data` ids and may swap in another *catalog* notice — it cannot author text, because
  * `pushPayloadViolations` only accepts a notice the catalog declares.
  */
-export type PushComposer = (
-  request: SendRequest,
-  notice: PushNotice,
-) => ComposedPush;
+export type PushComposer = (request: SendRequest, notice: PushNotice) => ComposedPush;
 
 /** FCM requires every `data` value to be a string, including the attempt counter. */
 export const defaultPushComposer: PushComposer = (request, notice) => ({
@@ -231,8 +228,7 @@ function reportsNonRetryable(err: unknown): boolean {
 
 export const MIN_FCM_REGISTRATION_TOKEN_LENGTH = 32;
 
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FCM_TOKEN_CHARSET = /^[A-Za-z0-9_:.%-]+$/;
 
 /**
@@ -252,8 +248,7 @@ export function looksLikeFcmRegistrationToken(address: string): boolean {
   return FCM_TOKEN_CHARSET.test(address);
 }
 
-export const PUSH_RECIPIENT_REFUSED_ERROR_CODE =
-  "push_recipient_not_a_device_token";
+export const PUSH_RECIPIENT_REFUSED_ERROR_CODE = "push_recipient_not_a_device_token";
 
 // ---------------------------------------------------------------------------
 // Failure classification
@@ -264,10 +259,7 @@ export const PUSH_RECIPIENT_REFUSED_ERROR_CODE =
  * the token was rotated, or FCM has garbage-collected it. Terminal `bounced_hard`, which is also
  * the only signal that ever suppresses a push address — there is no bounce webhook for push.
  */
-export const FCM_PERMANENT_RECIPIENT_CODES: readonly string[] = [
-  "UNREGISTERED",
-  "NOT_FOUND",
-];
+export const FCM_PERMANENT_RECIPIENT_CODES: readonly string[] = ["UNREGISTERED", "NOT_FOUND"];
 
 /**
  * FCM error codes meaning *our* credentials or project are wrong rather than the token. Retryable
@@ -289,10 +281,7 @@ export const FCM_CONFIGURATION_CODES: readonly string[] = [
   "UNAUTHENTICATED",
 ];
 
-export const FCM_THROTTLE_CODES: readonly string[] = [
-  "QUOTA_EXCEEDED",
-  "RESOURCE_EXHAUSTED",
-];
+export const FCM_THROTTLE_CODES: readonly string[] = ["QUOTA_EXCEEDED", "RESOURCE_EXHAUSTED"];
 
 export interface FcmFailureClassification {
   readonly outcome: DeliveryOutcome;
@@ -333,10 +322,7 @@ export function fcmRefusedTheCredential(status: number, code: string | null): bo
   );
 }
 
-export function classifyFcmFailure(
-  status: number,
-  code: string | null,
-): FcmFailureClassification {
+export function classifyFcmFailure(status: number, code: string | null): FcmFailureClassification {
   const suffix = code === null ? null : fcmCode(code);
   if (status === 429 || (code !== null && FCM_THROTTLE_CODES.includes(code))) {
     return { outcome: "rate_limited", errorCode: suffix ?? "fcm_throttled" };
@@ -395,10 +381,7 @@ export function parseFcmErrorBody(body: string): FcmErrorBody {
     const rawMessage = record["message"];
     return {
       code,
-      message:
-        typeof rawMessage === "string" && rawMessage.length > 0
-          ? rawMessage
-          : null,
+      message: typeof rawMessage === "string" && rawMessage.length > 0 ? rawMessage : null,
     };
   } catch {
     return { code: null, message: null };
@@ -463,23 +446,17 @@ export class FcmPushSender implements ChannelSender {
         throw new Error("FcmPushSender: every notice needs a title and a body");
       }
     }
-    if (
-      opts.noticeLocales !== undefined &&
-      opts.noticeLocales.length !== notices.length
-    ) {
+    if (opts.noticeLocales !== undefined && opts.noticeLocales.length !== notices.length) {
       // A short locale list would silently send the wrong language rather than failing, so the two
       // must line up positionally or not be given at all.
-      throw new Error(
-        "FcmPushSender: noticeLocales must have one entry per notice",
-      );
+      throw new Error("FcmPushSender: noticeLocales must have one entry per notice");
     }
     this.projectId = opts.projectId;
     this.accessToken = opts.accessToken;
     this.invalidateToken = opts.invalidateToken;
     this.notices = notices;
     this.noticeLocales = opts.noticeLocales ?? [];
-    this.fetchImpl =
-      opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
     this.baseUrl = opts.baseUrl ?? FCM_API_BASE_URL;
     this.compose = opts.compose ?? defaultPushComposer;
   }
@@ -490,10 +467,7 @@ export class FcmPushSender implements ChannelSender {
   }
 
   composeFor(request: SendRequest): ComposedPush {
-    return this.compose(
-      request,
-      noticeForLocale(this.notices, request.locale, this.noticeLocales),
-    );
+    return this.compose(request, noticeForLocale(this.notices, request.locale, this.noticeLocales));
   }
 
   buildPayload(request: SendRequest, composed: ComposedPush): string {
@@ -597,8 +571,7 @@ export class FcmPushSender implements ChannelSender {
         bytesSent,
         errorCode: classified.errorCode,
         errorMessage: truncateErrorMessage(
-          parsed.message ??
-            `FCM responded ${response.status.toString()} with no message`,
+          parsed.message ?? `FCM responded ${response.status.toString()} with no message`,
         ),
       };
     }

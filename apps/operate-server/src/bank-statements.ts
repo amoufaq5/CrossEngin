@@ -235,7 +235,15 @@ function finish(
       `the file has ${lines.length.toString()} lines; import at most ${BANK_STATEMENT_MAX_LINES.toString()} at a time`,
     );
   }
-  return { format, accountIdentifier, currency, lines, skippedNotBooked, duplicatesInFile, balances };
+  return {
+    format,
+    accountIdentifier,
+    currency,
+    lines,
+    skippedNotBooked,
+    duplicatesInFile,
+    balances,
+  };
 }
 
 /** A statement's balances, with the check of whether its own lines carry opening to closing. */
@@ -404,7 +412,10 @@ function camtBalances(
       throw new BankStatementUnreadable(`${at}: no credit/debit indicator`);
     // `<Dt><Dt>…</Dt></Dt>` nests a same-named element, so the date is read as one pattern rather than
     // through `tag`, whose shortest match would stop at the inner closing tag.
-    const dt = /<(?:[A-Za-z0-9_]+:)?Dt(?:\s[^>]*)?>\s*<(?:[A-Za-z0-9_]+:)?(?:Dt|DtTm)(?:\s[^>]*)?>([^<]*)</.exec(bal);
+    const dt =
+      /<(?:[A-Za-z0-9_]+:)?Dt(?:\s[^>]*)?>\s*<(?:[A-Za-z0-9_]+:)?(?:Dt|DtTm)(?:\s[^>]*)?>([^<]*)</.exec(
+        bal,
+      );
     const dateRaw = dt === null ? null : decodeXml(dt[1] ?? "").trim();
     if (dateRaw === null) throw new BankStatementUnreadable(`${at}: no date`);
     const c = cents(amt[2] ?? "", at);
@@ -412,7 +423,9 @@ function camtBalances(
     currency ??= amt[1] ?? null;
     if (code === CAMT_CLOSING_CODE) {
       if (closing !== null)
-        throw new BankStatementUnreadable(`${where}: the statement states two booked closing balances`);
+        throw new BankStatementUnreadable(
+          `${where}: the statement states two booked closing balances`,
+        );
       closing = stated;
     } else if (openingIndex < openingRank) {
       opening = stated;
@@ -454,7 +467,13 @@ export function parseMt940(input: string): ParsedStatement {
   let n = 0;
   // The statement being read: a `:20:` starts one, and `:62F:`/`:62M:` states its closing balance.
   const balances: ParsedStatementBalance[] = [];
-  let block = { ref: null as string | null, number: null as string | null, opening: null as StatedBalance | null, net: 0n, count: 0 };
+  let block = {
+    ref: null as string | null,
+    number: null as string | null,
+    opening: null as StatedBalance | null,
+    net: 0n,
+    count: 0,
+  };
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
     if (f === undefined) continue;
@@ -464,7 +483,12 @@ export function parseMt940(input: string): ParsedStatement {
       block.number = clean(f.value, 20);
     } else if (f.tag === "62F" || f.tag === "62M") {
       const closing = mt940Balance(f.value, `:${f.tag}:`);
-      const reference = block.ref === null ? null : block.number === null ? block.ref : `${block.ref}/${block.number}`;
+      const reference =
+        block.ref === null
+          ? null
+          : block.number === null
+            ? block.ref
+            : `${block.ref}/${block.number}`;
       balances.push(
         statementBalance(
           reference,
@@ -540,8 +564,11 @@ export function parseMt940(input: string): ParsedStatement {
  * unreadable `:61:` line is.
  */
 function mt940Balance(value: string, where: string): StatedBalance & { readonly currency: string } {
-  const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})(\d{1,15}),(\d{0,3})$/.exec(value.split("\n")[0]?.trim() ?? "");
-  if (m === null) throw new BankStatementUnreadable(`${where}: not a balance (C/D, YYMMDD, currency, amount)`);
+  const m = /^([CD])(\d{2})(\d{2})(\d{2})([A-Z]{3})(\d{1,15}),(\d{0,3})$/.exec(
+    value.split("\n")[0]?.trim() ?? "",
+  );
+  if (m === null)
+    throw new BankStatementUnreadable(`${where}: not a balance (C/D, YYMMDD, currency, amount)`);
   const c = BigInt(m[6] ?? "0") * 1000n + BigInt((m[7] ?? "").padEnd(3, "0"));
   return {
     date: mt940Date([m[2] ?? "", m[3] ?? "", m[4] ?? ""], where),

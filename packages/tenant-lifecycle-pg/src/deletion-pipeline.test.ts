@@ -22,10 +22,7 @@ import {
 } from "./deletion-pipeline.js";
 import { deletionRefusalDisposition } from "./deletion-retry.js";
 import { PostgresLifecycleEventStore } from "./lifecycle-event-store.js";
-import {
-  RETAINED_SHARED_TABLES,
-  type BootSchemaErasureTarget,
-} from "./shared-table-erasure.js";
+import { RETAINED_SHARED_TABLES, type BootSchemaErasureTarget } from "./shared-table-erasure.js";
 import { PostgresTombstoneStore, type TombstoneAnchorer } from "./tombstone-store.js";
 
 const TENANT = "3f2a1b4c-5d6e-4f70-8192-a3b4c5d6e7f8";
@@ -154,18 +151,28 @@ function harness(
         return { rows, rowCount: rows.length };
       }
       if (sql.startsWith("SELECT id FROM meta.tenants")) {
-        return opts.tenantRow === false ? { rows: [], rowCount: 0 } : { rows: [{ id: TENANT }], rowCount: 1 };
+        return opts.tenantRow === false
+          ? { rows: [], rowCount: 0 }
+          : { rows: [{ id: TENANT }], rowCount: 1 };
       }
       if (sql.startsWith("UPDATE meta.tenants SET status = 'deleted'")) {
-        return opts.tenantRow === false ? { rows: [], rowCount: 0 } : { rows: [{ id: TENANT }], rowCount: 1 };
+        return opts.tenantRow === false
+          ? { rows: [], rowCount: 0 }
+          : { rows: [{ id: TENANT }], rowCount: 1 };
       }
-      if (sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE tenant_id")) {
+      if (
+        sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE tenant_id")
+      ) {
         const rows = (opts.members ?? []).map((user_id) => ({ user_id }));
         return { rows, rowCount: rows.length };
       }
-      if (sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE user_id")) {
+      if (
+        sql.startsWith("SELECT DISTINCT user_id FROM meta.user_tenant_membership WHERE user_id")
+      ) {
         const asked = (params?.[0] ?? []) as readonly string[];
-        const rows = (opts.membersElsewhere ?? []).filter((u) => asked.includes(u)).map((user_id) => ({ user_id }));
+        const rows = (opts.membersElsewhere ?? [])
+          .filter((u) => asked.includes(u))
+          .map((user_id) => ({ user_id }));
         return { rows, rowCount: rows.length };
       }
       if (sql.startsWith("SELECT id FROM meta.users")) {
@@ -177,7 +184,9 @@ function harness(
       }
       if (sql.startsWith("WITH d AS (DELETE FROM meta.users")) {
         if ((opts.referencedUsers ?? []).includes(String(params?.[0]))) {
-          throw Object.assign(new Error("update or delete violates foreign key"), { code: "23503" });
+          throw Object.assign(new Error("update or delete violates foreign key"), {
+            code: "23503",
+          });
         }
         return { rows: [{ n: 1 }], rowCount: 1 };
       }
@@ -233,7 +242,8 @@ function harness(
         throw err;
       }
     }) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   const anchorer: TombstoneAnchorer = {
@@ -244,7 +254,7 @@ function harness(
   };
   const erase: SchemaEraserWithin = async (tx) => {
     if (opts.eraseThrows === true) throw new Error("drop exploded");
-    await tx.query("DROP SCHEMA \"t_abc\" CASCADE;");
+    await tx.query('DROP SCHEMA "t_abc" CASCADE;');
     return {
       schema: "t_abc",
       erased: true,
@@ -269,9 +279,9 @@ function harness(
   };
 }
 
-function inputOf(over: Partial<Parameters<typeof deleteTenantAtomically>[3]> = {}): Parameters<
-  typeof deleteTenantAtomically
->[3] {
+function inputOf(
+  over: Partial<Parameters<typeof deleteTenantAtomically>[3]> = {},
+): Parameters<typeof deleteTenantAtomically>[3] {
   return {
     tenantId: TENANT,
     tombstoneId: "tomb_pipeline0001",
@@ -375,7 +385,12 @@ describe("deleteTenantAtomically", () => {
       attestedBy: "a-caller-who-guessed",
       attestedAt: AT,
     };
-    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ attestations: [lie] }));
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ attestations: [lie] }),
+    );
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.refusals).toEqual([
@@ -398,7 +413,12 @@ describe("deleteTenantAtomically", () => {
       attestedBy: "a-caller-who-declared-erases",
       attestedAt: AT,
     };
-    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ attestations: [claim] }));
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ attestations: [claim] }),
+    );
     expect(out.ok).toBe(false);
     if (out.ok) return;
     expect(out.refusals.map((r) => r.reason)).toEqual(["performed_subsystem_attested"]);
@@ -446,10 +466,14 @@ describe("deleteTenantAtomically", () => {
         const label = `${subsystem}=${disposition}`;
         expect(out.ok, label).toBe(false);
         if (out.ok) continue;
-        expect(out.refusals.map((r) => r.stage), label).toEqual(["input"]);
-        expect(out.refusals.map((r) => r.reason), label).toEqual([
-          "performed_subsystem_self_exempted",
-        ]);
+        expect(
+          out.refusals.map((r) => r.stage),
+          label,
+        ).toEqual(["input"]);
+        expect(
+          out.refusals.map((r) => r.reason),
+          label,
+        ).toEqual(["performed_subsystem_self_exempted"]);
         // Nothing ran: the whole claim `inputRefusals` makes about itself.
         expect(h.calls, label).toEqual([]);
       }
@@ -461,13 +485,23 @@ describe("deleteTenantAtomically", () => {
     // request destroyed the whole tenant under a signed proof saying one person's data was erased.
     // Nothing could catch it downstream — the kind's only refinement is that it reference a
     // deletion request, which it did, so the proof parsed, verified and anchored.
-    for (const kind of ["data_subject_erasure", "user_deletion", "abandoned_export_purge"] as const) {
+    for (const kind of [
+      "data_subject_erasure",
+      "user_deletion",
+      "abandoned_export_purge",
+    ] as const) {
       const h = harness({}, { sharedRows: SHARED_ROWS });
       const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ kind }));
       expect(out.ok, kind).toBe(false);
       if (out.ok) continue;
-      expect(out.refusals.map((r) => r.stage), kind).toEqual(["input"]);
-      expect(out.refusals.map((r) => r.reason), kind).toEqual(["kind_claims_a_narrower_subject"]);
+      expect(
+        out.refusals.map((r) => r.stage),
+        kind,
+      ).toEqual(["input"]);
+      expect(
+        out.refusals.map((r) => r.reason),
+        kind,
+      ).toEqual(["kind_claims_a_narrower_subject"]);
       // The sentence comes from the contracts map, so the refusal and the contract cannot
       // disagree about why the claim is wrong.
       expect(out.refusals[0]?.detail, kind).toContain(tenantWideErasureRefusal(kind) ?? "");
@@ -631,7 +665,12 @@ describe("deleteTenantAtomically", () => {
       inputOf({
         capabilities: { ...CAPABILITIES, caches: "erases" },
         attestations: [
-          { subsystem: "caches", outcome: "nothing_to_erase", attestedBy: "cache-op", attestedAt: AT },
+          {
+            subsystem: "caches",
+            outcome: "nothing_to_erase",
+            attestedBy: "cache-op",
+            attestedAt: AT,
+          },
         ],
       }),
     );
@@ -830,7 +869,10 @@ describe("deleteTenantAtomically", () => {
    * hashed proof names the Saudi rule — not the UAE one, and not the platform's billing rule.
    */
   it("keeps a Saudi tenant's e-invoices and names the Saudi rule in the stored proof", async () => {
-    const h = harness({}, { sharedRows: SHARED_ROWS, kinds: { "meta.einvoice_documents": ["zatca_standard"] } });
+    const h = harness(
+      {},
+      { sharedRows: SHARED_ROWS, kinds: { "meta.einvoice_documents": ["zatca_standard"] } },
+    );
     const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -844,7 +886,10 @@ describe("deleteTenantAtomically", () => {
     // The unit, which holds the sealed signing key, is erased with the tenant; the documents are not.
     expect(out.erasedSharedTables.examinedTables).toContain("meta.einvoice_units");
     expect(out.erasedSharedTables.examinedTables).not.toContain("meta.einvoice_documents");
-    expect(verifyTombstoneHashes(out.stored.record)).toEqual({ contentManifestOk: true, proofOk: true });
+    expect(verifyTombstoneHashes(out.stored.record)).toEqual({
+      contentManifestOk: true,
+      proofOk: true,
+    });
   });
 
   it("derives the record's retention prose from that attestation rather than a caller", async () => {
@@ -903,9 +948,12 @@ describe("deleteTenantAtomically", () => {
     const failing: PgConnection = {
       ...h.conn,
       transaction: (async () => {
-        throw Object.assign(new Error('password authentication failed for user "crossengin_eraser"'), {
-          code: "28P01",
-        });
+        throw Object.assign(
+          new Error('password authentication failed for user "crossengin_eraser"'),
+          {
+            code: "28P01",
+          },
+        );
       }) as PgConnection["transaction"],
     };
     const out = await deleteTenantAtomically(failing, h.store, h.erase, inputOf());
@@ -1061,7 +1109,9 @@ describe("deleteTenantAtomically", () => {
       ).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(DeletionPipelineAborted);
       const refusals = (err as DeletionPipelineAborted).refusals;
-      expect(refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["objects/object_erasure_failed"]);
+      expect(refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual([
+        "objects/object_erasure_failed",
+      ]);
       expect(refusals[0]?.detail).toContain("S3RequestFailed 503 SlowDown");
       expect(refusals[0]?.detail).not.toContain("Signature");
       expect(h.sql()).toContain("ROLLBACK");
@@ -1078,7 +1128,12 @@ describe("deleteTenantAtomically", () => {
           capabilities: OBJECT_CAPS,
           objectStorage: async () => ({ bucket: "b", fileCount: 0, storageBytes: 0, erasedAt: AT }),
           attestations: [
-            { subsystem: "object_storage", outcome: "nothing_to_erase", attestedBy: "x", attestedAt: AT },
+            {
+              subsystem: "object_storage",
+              outcome: "nothing_to_erase",
+              attestedBy: "x",
+              attestedAt: AT,
+            },
           ],
         }),
       );
@@ -1110,7 +1165,12 @@ describe("deleteTenantAtomically", () => {
 
     it("leaves a declared `erases` with no eraser refused before the transaction, as before", async () => {
       const h = harness({}, { sharedRows: SHARED_ROWS });
-      const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ capabilities: OBJECT_CAPS }));
+      const out = await deleteTenantAtomically(
+        h.conn,
+        h.store,
+        h.erase,
+        inputOf({ capabilities: OBJECT_CAPS }),
+      );
       expect(out.ok).toBe(false);
       if (out.ok) return;
       expect(out.refusals.map((r) => r.reason)).toEqual(["declared_subsystem_unattested"]);
@@ -1797,7 +1857,15 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
   const ACTOR = "0193a0f1-0000-7000-8000-000000000004";
 
   it("deletes a sole member, keeps one who belongs elsewhere, and names meta.users in the proof", async () => {
-    const h = harness({}, { sharedRows: SHARED_ROWS, members: [SOLE, SHARED], membersElsewhere: [SHARED], phoneRows: 1 });
+    const h = harness(
+      {},
+      {
+        sharedRows: SHARED_ROWS,
+        members: [SOLE, SHARED],
+        membersElsewhere: [SHARED],
+        phoneRows: 1,
+      },
+    );
     const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -1810,7 +1878,9 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
       phoneVerificationsDeleted: 1,
     });
     // Only the sole member's row is deleted; the shared one is never addressed by a DELETE.
-    const userDeletes = h.calls.filter((c) => c.sql.startsWith("WITH d AS (DELETE FROM meta.users"));
+    const userDeletes = h.calls.filter((c) =>
+      c.sql.startsWith("WITH d AS (DELETE FROM meta.users"),
+    );
     expect(userDeletes.map((c) => c.params[0])).toEqual([SOLE]);
     // Named in the signed scope, so the proof says the person's row went.
     expect(out.stored.record.scope.tables).toContain("meta.users");
@@ -1821,14 +1891,22 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
   });
 
   it("anonymises a sole member a retained record references, inside a savepoint", async () => {
-    const h = harness({}, { sharedRows: SHARED_ROWS, members: [REFERENCED], referencedUsers: [REFERENCED] });
+    const h = harness(
+      {},
+      { sharedRows: SHARED_ROWS, members: [REFERENCED], referencedUsers: [REFERENCED] },
+    );
     const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     expect(out.identities.anonymised).toBe(1);
     expect(out.identities.deleted).toBe(0);
     const at = h.sql().findIndex((q) => q.startsWith("WITH d AS (DELETE FROM meta.users"));
-    expect(h.sql().slice(at - 1, at + 4).map((q) => q.split(" ").slice(0, 3).join(" "))).toEqual([
+    expect(
+      h
+        .sql()
+        .slice(at - 1, at + 4)
+        .map((q) => q.split(" ").slice(0, 3).join(" ")),
+    ).toEqual([
       "SAVEPOINT ce_identity_erasure",
       "WITH d AS",
       "ROLLBACK TO SAVEPOINT",
@@ -1844,7 +1922,12 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
 
   it("keeps a member who executed or approved this deletion", async () => {
     const h = harness({}, { sharedRows: SHARED_ROWS, members: [ACTOR] });
-    const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf({ executedBy: ACTOR }));
+    const out = await deleteTenantAtomically(
+      h.conn,
+      h.store,
+      h.erase,
+      inputOf({ executedBy: ACTOR }),
+    );
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     expect(out.identities.keptAsDeletionActor).toBe(1);
@@ -1861,7 +1944,9 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
     const sql = h.sql();
     const lock = sql.indexOf("SELECT id FROM meta.tenants WHERE id = $1::uuid FOR UPDATE");
     const firstDelete = sql.findIndex((q) => q.startsWith("WITH deleted AS (DELETE FROM"));
-    const tombstone = sql.findIndex((q) => q.startsWith("INSERT INTO") && q.includes("tenant_tombstones"));
+    const tombstone = sql.findIndex(
+      (q) => q.startsWith("INSERT INTO") && q.includes("tenant_tombstones"),
+    );
     const retire = sql.findIndex((q) => q.startsWith("UPDATE meta.tenants SET status = 'deleted'"));
     expect(lock).toBeGreaterThan(0);
     expect(lock).toBeLessThan(firstDelete);
@@ -1883,10 +1968,16 @@ describe("the members a company leaves behind, and the company row (ADR-0610)", 
     const out = await deleteTenantAtomically(h.conn, h.store, h.erase, inputOf());
     expect(out.ok).toBe(false);
     if (out.ok) return;
-    expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual(["erase/table_privilege_missing"]);
+    expect(out.refusals.map((r) => `${r.stage}/${r.reason}`)).toEqual([
+      "erase/table_privilege_missing",
+    ]);
     expect(out.refusals[0]?.detail).toContain("meta.users.email (UPDATE)");
     // Retryable: established before the first destructive statement.
     expect(deletionRefusalDisposition(out.refusals)).toBe("retry");
-    expect(h.sql().map((q) => q.split(" ").slice(0, 2).join(" "))).toEqual(["BEGIN", "SELECT q.table_name,", "COMMIT"]);
+    expect(h.sql().map((q) => q.split(" ").slice(0, 2).join(" "))).toEqual([
+      "BEGIN",
+      "SELECT q.table_name,",
+      "COMMIT",
+    ]);
   });
 });

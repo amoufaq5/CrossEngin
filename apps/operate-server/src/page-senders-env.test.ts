@@ -51,9 +51,9 @@ describe("buildPageSendersFromEnv", () => {
 
   it("wires Slack only with a bot token", () => {
     expect(buildPageSendersFromEnv({}).report.kinds).not.toContain("slack");
-    expect(
-      buildPageSendersFromEnv({ [PAGE_SLACK_TOKEN_VAR]: "xoxb-1" }).report.kinds,
-    ).toContain("slack");
+    expect(buildPageSendersFromEnv({ [PAGE_SLACK_TOKEN_VAR]: "xoxb-1" }).report.kinds).toContain(
+      "slack",
+    );
   });
 
   it("ignores a variable set to whitespace", () => {
@@ -347,7 +347,10 @@ describe("buildPageDispatcher retry", () => {
     };
     const dispatcher = buildPageDispatcher(
       "test",
-      { senders: { pagerduty_phone: sender }, report: { kinds: ["pagerduty_phone"], skipped: [] } } as never,
+      {
+        senders: { pagerduty_phone: sender },
+        report: { kinds: ["pagerduty_phone"], skipped: [] },
+      } as never,
       () => undefined,
       // No real waiting: the budget is what is under test, not the wall clock.
       { sleep: async () => undefined },
@@ -376,7 +379,10 @@ describe("buildPageDispatcher retry", () => {
     };
     const dispatcher = buildPageDispatcher(
       "test",
-      { senders: { pagerduty_phone: sender }, report: { kinds: ["pagerduty_phone"], skipped: [] } } as never,
+      {
+        senders: { pagerduty_phone: sender },
+        report: { kinds: ["pagerduty_phone"], skipped: [] },
+      } as never,
       () => undefined,
       { sleep: async () => undefined },
     );

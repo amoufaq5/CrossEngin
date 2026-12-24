@@ -15,7 +15,12 @@
 
 import ts from "typescript";
 
-export type FindingKind = "jsx_text" | "jsx_attribute" | "string_literal" | "template_literal" | "jsx_arrow";
+export type FindingKind =
+  | "jsx_text"
+  | "jsx_attribute"
+  | "string_literal"
+  | "template_literal"
+  | "jsx_arrow";
 
 /**
  * A bare `←` or `→` in JSX text points one way in both languages, so in Arabic a forward arrow
@@ -28,7 +33,12 @@ function mirroredByItsElement(node: ts.Node): boolean {
   const el = node.parent;
   if (el === undefined || !ts.isJsxElement(el)) return false;
   for (const attr of el.openingElement.attributes.properties) {
-    if (ts.isJsxAttribute(attr) && attr.name.getText() === "className" && attr.initializer !== undefined && ts.isStringLiteral(attr.initializer)) {
+    if (
+      ts.isJsxAttribute(attr) &&
+      attr.name.getText() === "className" &&
+      attr.initializer !== undefined &&
+      ts.isStringLiteral(attr.initializer)
+    ) {
       if (/(^|\s)rtl:-?scale-x-100/.test(attr.initializer.text)) return true;
     }
   }
@@ -185,7 +195,8 @@ const TECHNICAL_CONSTRUCTORS: ReadonlySet<string> = new Set([
 ]);
 
 /** Variable and property names whose string values are codes, classes or addresses. */
-const TECHNICAL_NAME = /^(className|class|cls|classes|tone|tones|href|path|pathname|url|key|id|code|codes|type|kind|variant|status|method|operationId|slug|field|fields|entity|format|currency|accept|mime|mimeType|contentType|cookie|header|headers|param|query|sort|filter|ring|chip|badge|color|style|icon|role|roles|grant|scope|channel|source|pattern|regex|selector|testId|fill|stroke|d|viewBox|sample)$/i;
+const TECHNICAL_NAME =
+  /^(className|class|cls|classes|tone|tones|href|path|pathname|url|key|id|code|codes|type|kind|variant|status|method|operationId|slug|field|fields|entity|format|currency|accept|mime|mimeType|contentType|cookie|header|headers|param|query|sort|filter|ring|chip|badge|color|style|icon|role|roles|grant|scope|channel|source|pattern|regex|selector|testId|fill|stroke|d|viewBox|sample)$/i;
 
 /** Words that are Tailwind utilities on their own (`"hidden"`, `"truncate"`), never prose in this app. */
 const CSS_WORDS: ReadonlySet<string> = new Set([
@@ -232,12 +243,28 @@ const CSS_TOKEN = /^!?[a-z0-9:[\]/._%#()&>~*+,=-]+$/;
 export function isHumanTemplate(node: ts.TemplateExpression): boolean {
   const pieces = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)];
   const head = node.head.text.trim();
-  if (/^(https?:|\/|\.\/|@\/|#|\?|&)/.test(head) || /^(GET|POST|PUT|PATCH|DELETE|HEAD) \//.test(head)) return false;
+  if (
+    /^(https?:|\/|\.\/|@\/|#|\?|&)/.test(head) ||
+    /^(GET|POST|PUT|PATCH|DELETE|HEAD) \//.test(head)
+  )
+    return false;
   // A class list with a substitution in it.
-  const words = pieces.join(" ").split(/\s+/).filter((w) => w !== "");
-  if (words.length > 0 && words.every((w) => CSS_TOKEN.test(w)) && words.some((w) => /[-:[\]/0-9]/.test(w))) return false;
+  const words = pieces
+    .join(" ")
+    .split(/\s+/)
+    .filter((w) => w !== "");
+  if (
+    words.length > 0 &&
+    words.every((w) => CSS_TOKEN.test(w)) &&
+    words.some((w) => /[-:[\]/0-9]/.test(w))
+  )
+    return false;
   if (isHumanText(pieces.join(" "))) return true;
-  return pieces.some((p) => /[A-Za-z]{2,}\s|\s[A-Za-z]{2,}/.test(p) && !p.split(/\s+/).every((w) => w === "" || /[-:[\]/0-9]/.test(w)));
+  return pieces.some(
+    (p) =>
+      /[A-Za-z]{2,}\s|\s[A-Za-z]{2,}/.test(p) &&
+      !p.split(/\s+/).every((w) => w === "" || /[-:[\]/0-9]/.test(w)),
+  );
 }
 
 /** Whether a string, as written, is something a person reads. */
@@ -264,7 +291,8 @@ export function isHumanText(raw: string): boolean {
   // A Tailwind class list: every token is a utility, and at least one carries a utility's shape.
   const tokens = s.split(" ");
   if (tokens.every((tok) => CSS_TOKEN.test(tok))) {
-    if (tokens.some((tok) => /[-:[\]/0-9]/.test(tok)) || tokens.every((tok) => CSS_WORDS.has(tok))) return false;
+    if (tokens.some((tok) => /[-:[\]/0-9]/.test(tok)) || tokens.every((tok) => CSS_WORDS.has(tok)))
+      return false;
   }
   return true;
 }
@@ -332,7 +360,8 @@ function calleeName(expr: ts.Expression): string | null {
 
 function nameOf(node: ts.Node | undefined): string | null {
   if (node === undefined) return null;
-  if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isPrivateIdentifier(node)) return node.text;
+  if (ts.isIdentifier(node) || ts.isStringLiteral(node) || ts.isPrivateIdentifier(node))
+    return node.text;
   return null;
 }
 
@@ -341,7 +370,11 @@ export function technicalContext(node: ts.Node): string | null {
   let child: ts.Node = node;
   let parent: ts.Node | undefined = node.parent;
   while (parent !== undefined) {
-    if (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent) || ts.isExternalModuleReference(parent)) {
+    if (
+      ts.isImportDeclaration(parent) ||
+      ts.isExportDeclaration(parent) ||
+      ts.isExternalModuleReference(parent)
+    ) {
       return "module";
     }
     if (ts.isLiteralTypeNode(parent) || ts.isTypeNode(parent)) return "type";
@@ -357,7 +390,8 @@ export function technicalContext(node: ts.Node): string | null {
       if (name !== null && TECHNICAL_NAME.test(name)) return `variable:${name}`;
       return null;
     }
-    if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child) return "element_access";
+    if (ts.isElementAccessExpression(parent) && parent.argumentExpression === child)
+      return "element_access";
     if (ts.isBinaryExpression(parent)) {
       const op = parent.operatorToken.kind;
       if (
@@ -383,7 +417,10 @@ export function technicalContext(node: ts.Node): string | null {
     }
     if (ts.isJsxAttribute(parent)) {
       const name = ts.isIdentifier(parent.name) ? parent.name.text : parent.name.getText();
-      if (TECHNICAL_ATTRIBUTES.has(name) || /^(data-|aria-(?!label|description|placeholder|roledescription|valuetext))/.test(name)) {
+      if (
+        TECHNICAL_ATTRIBUTES.has(name) ||
+        /^(data-|aria-(?!label|description|placeholder|roledescription|valuetext))/.test(name)
+      ) {
         return `attribute:${name}`;
       }
       return null;
@@ -421,7 +458,8 @@ export function technicalContext(node: ts.Node): string | null {
 export function inJsxChildPosition(node: ts.Node): boolean {
   let child: ts.Node = node;
   for (let p: ts.Node | undefined = node.parent; p !== undefined; child = p, p = p.parent) {
-    if (ts.isJsxExpression(p)) return p.parent !== undefined && (ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent));
+    if (ts.isJsxExpression(p))
+      return p.parent !== undefined && (ts.isJsxElement(p.parent) || ts.isJsxFragment(p.parent));
     if (ts.isConditionalExpression(p)) {
       if (p.condition === child) return false;
       continue;
@@ -486,7 +524,11 @@ export function isExemptNode(source: ts.SourceFile, node: ts.Node): boolean {
     return EXEMPT_MARKER.test(lines[line] ?? "") || EXEMPT_MARKER.test(lines[line - 1] ?? "");
   };
   if (covers(node.getStart(source))) return true;
-  for (let p: ts.Node | undefined = node.parent; p !== undefined && !ts.isSourceFile(p); p = p.parent) {
+  for (
+    let p: ts.Node | undefined = node.parent;
+    p !== undefined && !ts.isSourceFile(p);
+    p = p.parent
+  ) {
     if (ts.isStatement(p) || ts.isPropertyAssignment(p)) {
       if (covers(p.getStart(source))) return true;
       if (ts.isStatement(p)) break;
@@ -500,7 +542,15 @@ export function isExemptNode(source: ts.SourceFile, node: ts.Node): boolean {
  * single capitalised hyphenated word as a header name, which is right for `Content-Type` and wrong
  * for `{ label: "Asia-Pacific" }` — the one literal of that shape that reached a page.
  */
-const PROSE_PROPERTIES: ReadonlySet<string> = new Set(["label", "title", "description", "placeholder", "hint", "message", "heading"]);
+const PROSE_PROPERTIES: ReadonlySet<string> = new Set([
+  "label",
+  "title",
+  "description",
+  "placeholder",
+  "hint",
+  "message",
+  "heading",
+]);
 
 function namedAsProse(node: ts.Node): boolean {
   // Through `x ? "a" : "b"`, `x ?? "a"` and parentheses, to the property the value lands in.
@@ -511,7 +561,8 @@ function namedAsProse(node: ts.Node): boolean {
     (ts.isParenthesizedExpression(p) ||
       (ts.isConditionalExpression(p) && p.condition !== child) ||
       (ts.isBinaryExpression(p) &&
-        (p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || p.operatorToken.kind === ts.SyntaxKind.BarBarToken)))
+        (p.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          p.operatorToken.kind === ts.SyntaxKind.BarBarToken)))
   ) {
     child = p;
     p = p.parent;
@@ -529,13 +580,20 @@ export function scanSource(fileName: string, text: string): LiteralFinding[] {
   const push = (k: FindingKind, value: string, node: ts.Node): void => {
     const start = node.getStart(source);
     if (isExemptNode(source, node)) return;
-    out.push({ kind: k, text: value, line: source.getLineAndCharacterOfPosition(start).line + 1, start, end: node.getEnd() });
+    out.push({
+      kind: k,
+      text: value,
+      line: source.getLineAndCharacterOfPosition(start).line + 1,
+      start,
+      end: node.getEnd(),
+    });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isJsxText(node)) {
       const cleaned = cleanJsxText(node.text);
       if (cleaned.trim() !== "" && /[A-Za-z]/.test(cleaned)) push("jsx_text", cleaned.trim(), node);
-      else if (BARE_ARROW.test(cleaned) && !mirroredByItsElement(node)) push("jsx_arrow", cleaned.trim(), node);
+      else if (BARE_ARROW.test(cleaned) && !mirroredByItsElement(node))
+        push("jsx_arrow", cleaned.trim(), node);
       return;
     }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {

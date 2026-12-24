@@ -325,7 +325,9 @@ describe("a person's close stands while the same finding does (ADR-0610)", () =>
   });
 
   it("is the same fingerprint for the same defects in any order and with repeats", () => {
-    expect(findingFingerprint({ defects: ["b", "a", "a"] })).toBe(findingFingerprint({ defects: ["a", "b"] }));
+    expect(findingFingerprint({ defects: ["b", "a", "a"] })).toBe(
+      findingFingerprint({ defects: ["a", "b"] }),
+    );
     expect(isAcknowledged(null, SAME)).toBe(false);
   });
 });
@@ -1423,11 +1425,7 @@ describe("onSweepStall (ADR-0329)", () => {
     // A half-up database flips between the two kinds from one audit tick to the next, and that is
     // one episode with one cause. A kind in the key would declare a second incident and page a
     // second time for a flap — ADR-0328's mistake, in a new place.
-    expect([first.action, second.action, third.action]).toEqual([
-      "declared",
-      "adopted",
-      "adopted",
-    ]);
+    expect([first.action, second.action, third.action]).toEqual(["declared", "adopted", "adopted"]);
     expect(declared).toHaveLength(1);
     expect(new Set(asked).size).toBe(1);
   });
@@ -1464,7 +1462,12 @@ describe("onSweepStall (ADR-0329)", () => {
             metadata: n.note.metadata,
           })),
         ];
-        open = { id: INC, severity: "sev2", status: "declared", timeline } as unknown as IncidentRecord;
+        open = {
+          id: INC,
+          severity: "sev2",
+          status: "declared",
+          timeline,
+        } as unknown as IncidentRecord;
       };
       const escalator = new DeletionEvidenceEscalator({
         declarer: {
@@ -1598,7 +1601,9 @@ describe("onSweepStall (ADR-0329)", () => {
     });
 
     it("reports the flip even with no writer wired", async () => {
-      const h = harness({ open: incidentOf(INC, "sev2", { [STALL_KIND_METADATA_KEY]: "no_pages" }) });
+      const h = harness({
+        open: incidentOf(INC, "sev2", { [STALL_KIND_METADATA_KEY]: "no_pages" }),
+      });
       const outcome = await h.escalator.onSweepStall(STALL);
       expect(outcome.stallKindFlip).toEqual({ from: "no_pages", to: "pinned_cursor" });
       expect(outcome.detail).toContain("stall kind no_pages -> pinned_cursor");
@@ -1632,10 +1637,7 @@ describe("onSweepStall (ADR-0329)", () => {
 
     it("asks for no note on a request or tombstone adoption", async () => {
       const notes: unknown[] = [];
-      const h = harness(
-        { open: incidentOf() },
-        configOf(),
-      );
+      const h = harness({ open: incidentOf() }, configOf());
       // `harness` wires no `note` seam, so the assertion that matters is the outcome's own shape:
       // a subject with no kind reports no flip, rather than reporting one from null.
       const outcome = await h.escalator.onVerdict(verdictOf());

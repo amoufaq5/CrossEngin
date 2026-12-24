@@ -85,7 +85,8 @@ export default function PlatformIncidentsPage(): ReactElement {
       setUnreadable((u) => [...u, ...page.unreadable]);
       setNextCursor(page.nextCursor);
     } catch (e: unknown) {
-      if (generation.current === mine) setError(tr("platformIncidents.couldNotLoadMore", { v0: requestFailureSentence(e) }));
+      if (generation.current === mine)
+        setError(tr("platformIncidents.couldNotLoadMore", { v0: requestFailureSentence(e) }));
     }
   }
 
@@ -104,17 +105,30 @@ export default function PlatformIncidentsPage(): ReactElement {
 
   return (
     <>
-      <Topbar title={tr("common.incidents")} subtitle={tr("platformIncidents.declaredIncidentsAcrossEveryTenant")} />
+      <Topbar
+        title={tr("common.incidents")}
+        subtitle={tr("platformIncidents.declaredIncidentsAcrossEveryTenant")}
+      />
       <div className="px-8 py-6">
         <div className="mb-4 flex flex-wrap items-center gap-3">
-          <select className="field w-auto" value={status} onChange={(e) => setStatus(e.target.value)} aria-label={tr("common.status")}>
+          <select
+            className="field w-auto"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+            aria-label={tr("common.status")}
+          >
             {STATUS_FILTERS.map((s) => (
               <option key={s} value={s}>
                 {s === "all" ? tr("platformIncidents.allStatuses") : codeLabel(s)}
               </option>
             ))}
           </select>
-          <select className="field w-auto" value={severity} onChange={(e) => setSeverity(e.target.value)} aria-label={tr("common.severity")}>
+          <select
+            className="field w-auto"
+            value={severity}
+            onChange={(e) => setSeverity(e.target.value)}
+            aria-label={tr("common.severity")}
+          >
             {SEVERITY_FILTERS.map((s) => (
               <option key={s} value={s}>
                 {s === "all" ? tr("platformIncidents.allSeverities") : s}
@@ -124,37 +138,78 @@ export default function PlatformIncidentsPage(): ReactElement {
           <button
             onClick={() => setFormOpen((o) => !o)}
             className="ms-auto rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-700"
-          >{tr("platformIncidents.declareIncident")}</button>
+          >
+            {tr("platformIncidents.declareIncident")}
+          </button>
         </div>
 
         {formOpen && (
           <div className="mb-5 rounded-xl border border-line bg-white p-6">
-            <h2 className="text-sm font-bold tracking-tight text-ink">{tr("platformIncidents.declareIncident2")}</h2>
-            <p className="mt-1 text-sm text-ink-muted">{tr("platformIncidents.youRecordedItsDeclarerEscalator")}</p>
+            <h2 className="text-sm font-bold tracking-tight text-ink">
+              {tr("platformIncidents.declareIncident2")}
+            </h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              {tr("platformIncidents.youRecordedItsDeclarerEscalator")}
+            </p>
             <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="md:col-span-2">
-                <label className="label" htmlFor="incident-title">{tr("common.title")}</label>
-                <input id="incident-title" className="field" maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />
+                <label className="label" htmlFor="incident-title">
+                  {tr("common.title")}
+                </label>
+                <input
+                  id="incident-title"
+                  className="field"
+                  maxLength={200}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
               </div>
               <div>
-                <label className="label" htmlFor="incident-severity">{tr("common.severity")}</label>
-                <select id="incident-severity" className="field" value={newSeverity} onChange={(e) => setNewSeverity(e.target.value as Severity)}>
+                <label className="label" htmlFor="incident-severity">
+                  {tr("common.severity")}
+                </label>
+                <select
+                  id="incident-severity"
+                  className="field"
+                  value={newSeverity}
+                  onChange={(e) => setNewSeverity(e.target.value as Severity)}
+                >
                   {SEVERITIES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="label" htmlFor="incident-category">{tr("platformIncidents.category")}</label>
-                <select id="incident-category" className="field" value={category} onChange={(e) => setCategory(e.target.value)}>
+                <label className="label" htmlFor="incident-category">
+                  {tr("platformIncidents.category")}
+                </label>
+                <select
+                  id="incident-category"
+                  className="field"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                >
                   {INCIDENT_CATEGORIES.map((c) => (
-                    <option key={c} value={c}>{codeLabel(c)}</option>
+                    <option key={c} value={c}>
+                      {codeLabel(c)}
+                    </option>
                   ))}
                 </select>
               </div>
               <div className="md:col-span-2">
-                <label className="label" htmlFor="incident-detail">{tr("platformIncidents.whatHappening")}</label>
-                <textarea id="incident-detail" className="field" rows={3} maxLength={5000} value={detail} onChange={(e) => setDetail(e.target.value)} />
+                <label className="label" htmlFor="incident-detail">
+                  {tr("platformIncidents.whatHappening")}
+                </label>
+                <textarea
+                  id="incident-detail"
+                  className="field"
+                  rows={3}
+                  maxLength={5000}
+                  value={detail}
+                  onChange={(e) => setDetail(e.target.value)}
+                />
               </div>
             </div>
             {formError && <p className="mt-3 text-sm text-brand-700">{formError}</p>}
@@ -171,12 +226,19 @@ export default function PlatformIncidentsPage(): ReactElement {
         )}
 
         {error && (
-          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{error}</div>
+          <div className="mb-4 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+            {error}
+          </div>
         )}
         {unreadable.length > 0 && (
           // Never dropped from the page: a row the contract refuses is an incident somebody edited into a state
           // it forbids, which is exactly one an operator needs to know about.
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("platformIncidents.incidentRecordSCouldNot", { length: unreadable.length, v0: unreadable.map((u) => u.identity ?? tr("platformIncidents.noId")).join(", ") })}</div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {trn("platformIncidents.incidentRecordSCouldNot", {
+              length: unreadable.length,
+              v0: unreadable.map((u) => u.identity ?? tr("platformIncidents.noId")).join(", "),
+            })}
+          </div>
         )}
 
         <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -193,25 +255,38 @@ export default function PlatformIncidentsPage(): ReactElement {
             <tbody>
               {busy && rows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">{tr("common.loading")}</td>
+                  <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">
+                    {tr("common.loading")}
+                  </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">{tr("platformIncidents.noIncidentsMatch")}</td>
+                  <td colSpan={5} className="px-4 py-6 text-center text-ink-muted">
+                    {tr("platformIncidents.noIncidentsMatch")}
+                  </td>
                 </tr>
               ) : (
                 rows.map(({ incident }) => (
                   <tr key={incident.id} className="border-t border-line">
                     <td className="px-4 py-2">
-                      <Link href={`/platform/incidents/${encodeURIComponent(incident.id)}`} className="font-medium text-ink hover:underline">
+                      <Link
+                        href={`/platform/incidents/${encodeURIComponent(incident.id)}`}
+                        className="font-medium text-ink hover:underline"
+                      >
                         {incident.id}
                       </Link>
                       <div className="text-xs text-ink-muted">{incident.title}</div>
                     </td>
                     <td className="px-4 py-2 font-mono text-xs">{incident.severity}</td>
-                    <td className="px-4 py-2"><Badge value={incident.status} /></td>
-                    <td className="px-4 py-2 text-ink-muted">{formatCell(incident.declaredAt, "date")}</td>
-                    <td className="px-4 py-2 text-ink-muted">{incident.externalCommunication === null ? "—" : tr("common.attested")}</td>
+                    <td className="px-4 py-2">
+                      <Badge value={incident.status} />
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {formatCell(incident.declaredAt, "date")}
+                    </td>
+                    <td className="px-4 py-2 text-ink-muted">
+                      {incident.externalCommunication === null ? "—" : tr("common.attested")}
+                    </td>
                   </tr>
                 ))
               )}
@@ -220,7 +295,12 @@ export default function PlatformIncidentsPage(): ReactElement {
         </div>
         {nextCursor !== null && (
           <div className="mt-4">
-            <button onClick={() => void loadMore()} className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft">{tr("common.loadMore")}</button>
+            <button
+              onClick={() => void loadMore()}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm font-medium text-ink hover:bg-surface-soft"
+            >
+              {tr("common.loadMore")}
+            </button>
           </div>
         )}
       </div>

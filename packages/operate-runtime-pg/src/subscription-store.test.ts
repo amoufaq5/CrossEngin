@@ -28,9 +28,10 @@ function fakePg(): { conn: PgConnection; inserts: Captured[]; tenantCtx: () => s
     throw new Error(`unexpected SQL: ${sql}`);
   };
   const conn: PgConnection = {
-    query: ((sql: string, params?: readonly unknown[]) => run(sql, params)) as PgConnection["query"],
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-    withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+    query: ((sql: string, params?: readonly unknown[]) =>
+      run(sql, params)) as PgConnection["query"],
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+    withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
     close: async () => undefined,
   };
   return { conn, inserts, tenantCtx: () => tenantCtx };
@@ -124,7 +125,12 @@ describe("PostgresSubscriptionStore", () => {
     });
     expect(written).toBe(true);
     const { sql, params } = inserts[0]!;
-    expect(params.slice(9)).toEqual(["[]", "2026-11-01T00:00:00.000Z", "2026-11-01T00:00:00.000Z", true]);
+    expect(params.slice(9)).toEqual([
+      "[]",
+      "2026-11-01T00:00:00.000Z",
+      "2026-11-01T00:00:00.000Z",
+      true,
+    ]);
     expect(sql).toContain("LEAST(billing_subscriptions.lapsed_at, EXCLUDED.lapsed_at)");
     expect(sql).toContain("EXCLUDED.stripe_event_at >= billing_subscriptions.stripe_event_at");
   });
@@ -132,9 +138,11 @@ describe("PostgresSubscriptionStore", () => {
   it("answers false when the guard refused a stale snapshot", async () => {
     const conn: PgConnection = {
       query: (async (sql: string) =>
-        sql.includes("set_config") ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 0 }) as PgConnection["query"],
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+        sql.includes("set_config")
+          ? { rows: [], rowCount: 0 }
+          : { rows: [], rowCount: 0 }) as PgConnection["query"],
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
       close: async () => undefined,
     };
     const written = await new PostgresSubscriptionStore(conn).insert({
@@ -154,7 +162,9 @@ describe("PostgresSubscriptionStore", () => {
 
   it("rejects an invalid schema identifier", () => {
     const { conn } = fakePg();
-    expect(() => new PostgresSubscriptionStore(conn, { schema: "meta; DROP" })).toThrow(/invalid schema/);
+    expect(() => new PostgresSubscriptionStore(conn, { schema: "meta; DROP" })).toThrow(
+      /invalid schema/,
+    );
   });
 
   it("resolveCustomerId returns the latest non-null customer id under the tenant context", async () => {
@@ -173,8 +183,8 @@ describe("PostgresSubscriptionStore", () => {
         }
         throw new Error(`unexpected SQL: ${sql}`);
       }) as PgConnection["query"],
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
       close: async () => undefined,
     };
     expect(await new PostgresSubscriptionStore(conn).resolveCustomerId(TENANT)).toBe("cus_live");
@@ -186,8 +196,8 @@ describe("PostgresSubscriptionStore", () => {
         if (sql.includes("set_config")) return { rows: [], rowCount: 0 };
         return { rows: [], rowCount: 0 };
       }) as PgConnection["query"],
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
       close: async () => undefined,
     };
     expect(await new PostgresSubscriptionStore(conn).resolveCustomerId(TENANT)).toBeNull();
@@ -209,9 +219,12 @@ describe("work in the write's own transaction (ADR-0574)", () => {
   } as const;
   function connAnswering(rowCount: number): PgConnection {
     const conn: PgConnection = {
-      query: (async (sql: string) => (sql.includes("set_config") ? { rows: [], rowCount: 0 } : { rows: [], rowCount })) as PgConnection["query"],
-      transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
-      withAdvisoryLock: async <T,>(_k: bigint, fn: () => Promise<T>) => fn(),
+      query: (async (sql: string) =>
+        sql.includes("set_config")
+          ? { rows: [], rowCount: 0 }
+          : { rows: [], rowCount }) as PgConnection["query"],
+      transaction: async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn),
+      withAdvisoryLock: async <T>(_k: bigint, fn: () => Promise<T>) => fn(),
       close: async () => undefined,
     };
     return conn;
@@ -219,9 +232,16 @@ describe("work in the write's own transaction (ADR-0574)", () => {
   it("runs `within` on the same connection, and only when the row was written", async () => {
     const seen: PgConnection[] = [];
     const conn = connAnswering(1);
-    expect(await new PostgresSubscriptionStore(conn).insert(row, async (tx) => void seen.push(tx))).toBe(true);
+    expect(
+      await new PostgresSubscriptionStore(conn).insert(row, async (tx) => void seen.push(tx)),
+    ).toBe(true);
     expect(seen).toEqual([conn]);
-    expect(await new PostgresSubscriptionStore(connAnswering(0)).insert(row, async (tx) => void seen.push(tx))).toBe(false);
+    expect(
+      await new PostgresSubscriptionStore(connAnswering(0)).insert(
+        row,
+        async (tx) => void seen.push(tx),
+      ),
+    ).toBe(false);
     expect(seen).toHaveLength(1);
   });
   it("lets a throw from `within` fail the write", async () => {

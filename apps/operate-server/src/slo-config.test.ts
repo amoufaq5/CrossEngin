@@ -78,10 +78,12 @@ function allocatingConnection(capture: { sql: string }[], firstSequence: number)
       }
       return affected;
     }) as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as
-      PgConnection["transaction"],
-    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) => fn()) as
-      PgConnection["withAdvisoryLock"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
+    withAdvisoryLock: vi.fn(async <T>(_key: bigint, fn: () => Promise<T>) =>
+      fn(),
+    ) as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
   return conn;
@@ -158,7 +160,10 @@ describe("parseSloConfig", () => {
 
   it("accepts a latency-only config", () => {
     const cfg = parseSloConfig(
-      validConfig({ availability: undefined, latency: [{ slo: latencySlo(SURFACE), category: "performance" }] }),
+      validConfig({
+        availability: undefined,
+        latency: [{ slo: latencySlo(SURFACE), category: "performance" }],
+      }),
     );
     expect(cfg.availability).toBeUndefined();
     expect(cfg.latency).toHaveLength(1);
@@ -187,13 +192,15 @@ describe("parseSloConfig", () => {
     expect(() => parseSloConfig(validConfig({ availability: [], latency: [] }))).toThrow(
       /at least one of availability\/latency/,
     );
-    expect(() =>
-      parseSloConfig({ alertPolicy: policy, systemActorUserId: SYSTEM_ACTOR }),
-    ).toThrow(/at least one of availability\/latency/);
+    expect(() => parseSloConfig({ alertPolicy: policy, systemActorUserId: SYSTEM_ACTOR })).toThrow(
+      /at least one of availability\/latency/,
+    );
   });
 
   it("rejects a non-uuid system actor and unknown top-level keys", () => {
-    expect(() => parseSloConfig(validConfig({ systemActorUserId: "not-a-uuid" } as Partial<SloConfig>))).toThrow();
+    expect(() =>
+      parseSloConfig(validConfig({ systemActorUserId: "not-a-uuid" } as Partial<SloConfig>)),
+    ).toThrow();
     expect(() => parseSloConfig({ ...(validConfig() as object), bogus: true })).toThrow();
   });
 
@@ -207,7 +214,10 @@ describe("parseSloConfig", () => {
     expect(() => parseSloConfig(withTenant("acme"))).toThrow(/tenantId must be a tenant uuid/);
     expect(() =>
       parseSloConfig(
-        validConfig({ availability: undefined, latency: [{ slo: latencySlo(SURFACE), tenantId: "acme" }] } as Partial<SloConfig>),
+        validConfig({
+          availability: undefined,
+          latency: [{ slo: latencySlo(SURFACE), tenantId: "acme" }],
+        } as Partial<SloConfig>),
       ),
     ).toThrow(/tenantId must be a tenant uuid/);
     const parsed = (() => {
@@ -220,9 +230,10 @@ describe("parseSloConfig", () => {
     })();
     expect(parsed?.issues?.[0]?.path).toEqual(["availability", 0, "tenantId"]);
     // Accept paths: a uuid, the platform's null, and absent.
-    expect(parseSloConfig(withTenant("11111111-1111-4111-8111-111111111111")).availability?.[0]?.tenantId).toBe(
-      "11111111-1111-4111-8111-111111111111",
-    );
+    expect(
+      parseSloConfig(withTenant("11111111-1111-4111-8111-111111111111")).availability?.[0]
+        ?.tenantId,
+    ).toBe("11111111-1111-4111-8111-111111111111");
     expect(parseSloConfig(withTenant(null)).availability?.[0]?.tenantId).toBeNull();
     expect(parseSloConfig(validConfig()).availability?.[0]?.tenantId).toBeUndefined();
   });
@@ -248,7 +259,9 @@ describe("loadSloConfig", () => {
   });
 
   it("throws a clear error on a missing file", async () => {
-    await expect(loadSloConfig("/no/such/slo-config.json")).rejects.toThrow(/failed to read SLO config/);
+    await expect(loadSloConfig("/no/such/slo-config.json")).rejects.toThrow(
+      /failed to read SLO config/,
+    );
   });
 
   it("throws a clear error on invalid JSON", async () => {
@@ -262,12 +275,17 @@ describe("loadSloConfig", () => {
 describe("buildSloEnforcement", () => {
   it("builds only the engines whose registrations are present", () => {
     const clock = new FixedClock(new Date(END));
-    const availOnly = buildSloEnforcement(parseSloConfig(validConfig()), { onDeclarationError: recordDeclarationError, clock });
+    const availOnly = buildSloEnforcement(parseSloConfig(validConfig()), {
+      onDeclarationError: recordDeclarationError,
+      clock,
+    });
     expect(availOnly.engines.availability).not.toBeNull();
     expect(availOnly.engines.latency).toBeNull();
 
     const latOnly = buildSloEnforcement(
-      parseSloConfig(validConfig({ availability: undefined, latency: [{ slo: latencySlo(SURFACE) }] })),
+      parseSloConfig(
+        validConfig({ availability: undefined, latency: [{ slo: latencySlo(SURFACE) }] }),
+      ),
       { onDeclarationError: recordDeclarationError, clock },
     );
     expect(latOnly.engines.availability).toBeNull();
@@ -276,7 +294,10 @@ describe("buildSloEnforcement", () => {
 
   it("drives a breach_opened decision from a failure burst fed through the observer sink", async () => {
     const clock = new FixedClock(new Date(END));
-    const enforcement = buildSloEnforcement(parseSloConfig(validConfig()), { onDeclarationError: recordDeclarationError, clock });
+    const enforcement = buildSloEnforcement(parseSloConfig(validConfig()), {
+      onDeclarationError: recordDeclarationError,
+      clock,
+    });
     const sink = enforcement.observer.asExecutionSink();
     for (let i = 0; i < 25; i += 1) {
       sink(makeExecution(503, "error", new Date(Date.parse(END) - i * 1_000).toISOString()));
@@ -306,7 +327,11 @@ describe("buildSloEnforcement", () => {
   });
 
   it("reports itself unpersisted without a connection", () => {
-    expect(buildSloEnforcement(parseSloConfig(validConfig()), { onDeclarationError: recordDeclarationError }).persisted).toBe(false);
+    expect(
+      buildSloEnforcement(parseSloConfig(validConfig()), {
+        onDeclarationError: recordDeclarationError,
+      }).persisted,
+    ).toBe(false);
   });
 
   it("persists evaluations, actions and the incident itself over a connection", async () => {
@@ -341,7 +366,11 @@ describe("buildSloEnforcement", () => {
           latency: [{ slo: latencySlo("GET /v1/items") }],
         }),
       ),
-      { onDeclarationError: recordDeclarationError, clock, conn: allocatingConnection(capture, 88) },
+      {
+        onDeclarationError: recordDeclarationError,
+        clock,
+        conn: allocatingConnection(capture, 88),
+      },
     );
     expect(enforcement.engines.availability).not.toBeNull();
     expect(enforcement.engines.latency).not.toBeNull();
@@ -505,9 +534,10 @@ describe("defaultRecoverPages", () => {
 
   it("answers [] without a lookup when the decision carries no incident id", async () => {
     const { declarer, lookups } = declarerFor({ record: record("sev3") });
-    const pages = await defaultRecoverPages(gradedPolicy, declarer)(
-      recovered({ incidentId: null }),
-    );
+    const pages = await defaultRecoverPages(
+      gradedPolicy,
+      declarer,
+    )(recovered({ incidentId: null }));
     expect(pages).toEqual([]);
     expect(lookups).toEqual([]);
   });
@@ -625,8 +655,14 @@ describe("buildSloEnforcement — escalation and delivered pages (M-23, ADR-0415
   }
 
   it("parses an escalation and refuses one sooner than a minute", () => {
-    const reg = { slo: availabilitySlo(SURFACE), escalation: { afterMs: 1_800_000, severity: "sev1" } };
-    expect(parseSloConfig(validConfig({ availability: [reg] } as Partial<SloConfig>)).availability?.[0]?.escalation).toEqual({
+    const reg = {
+      slo: availabilitySlo(SURFACE),
+      escalation: { afterMs: 1_800_000, severity: "sev1" },
+    };
+    expect(
+      parseSloConfig(validConfig({ availability: [reg] } as Partial<SloConfig>)).availability?.[0]
+        ?.escalation,
+    ).toEqual({
       afterMs: 1_800_000,
       severity: "sev1",
     });

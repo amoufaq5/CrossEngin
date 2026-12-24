@@ -49,7 +49,10 @@ const DECLARATION: TombstoneCapabilityDeclaration = {
   caches: "absent",
 };
 
-const COVERAGE = { examinedTables: ["meta.orders", "meta.users"], retainedTables: ["meta.invoices"] };
+const COVERAGE = {
+  examinedTables: ["meta.orders", "meta.users"],
+  retainedTables: ["meta.invoices"],
+};
 
 const RECORD_STORAGE: TombstoneRecordStorageDeclaration = {
   model: "typed_tables",
@@ -64,9 +67,7 @@ const coversNothing = (version: TombstoneProofVersion): boolean =>
  * The accepting shape for one storage model, branched on the single rule the schema enforces, so a
  * fourth model is exercised by the loop below rather than silently untested.
  */
-const canonicalRecordStorage = (
-  model: RecordStorageModel,
-): TombstoneRecordStorageDeclaration =>
+const canonicalRecordStorage = (model: RecordStorageModel): TombstoneRecordStorageDeclaration =>
   model === "typed_tables"
     ? { model, schema: "public", relationCount: 54 }
     : { model, schema: null, relationCount: 0 };
@@ -315,10 +316,9 @@ describe("TombstoneRecordStorageDeclarationSchema", () => {
   it("answers for every model, so a fourth is exercised rather than silently untested", () => {
     for (const model of RECORD_STORAGE_MODELS) {
       const canonical = canonicalRecordStorage(model);
-      expect(
-        TombstoneRecordStorageDeclarationSchema.safeParse(canonical).success,
-        model,
-      ).toBe(true);
+      expect(TombstoneRecordStorageDeclarationSchema.safeParse(canonical).success, model).toBe(
+        true,
+      );
       // Whatever a fourth model's own rule turns out to be, this pair has to stay refused for it
       // until somebody decides otherwise here: a signed claim must not name typed relations and a
       // schema for them while declaring a model that has none.
@@ -376,9 +376,9 @@ describe("TombstoneRecordSchema", () => {
   });
 
   it("rejects executedBy == approvedBy (four-eyes)", () => {
-    expect(() =>
-      TombstoneRecordSchema.parse({ ...base, approvedBy: "u-executor" }),
-    ).toThrow(/four-eyes/);
+    expect(() => TombstoneRecordSchema.parse({ ...base, approvedBy: "u-executor" })).toThrow(
+      /four-eyes/,
+    );
   });
 
   it("rejects data_subject_erasure without relatedDeletionRequestId", () => {
@@ -486,9 +486,7 @@ describe("TombstoneRecordSchema", () => {
   });
 
   it("rejects malformed tombstone id", () => {
-    expect(() =>
-      TombstoneRecordSchema.parse({ ...base, id: "tomb_short" }),
-    ).toThrow();
+    expect(() => TombstoneRecordSchema.parse({ ...base, id: "tomb_short" })).toThrow();
   });
 
   it("defaults proofVersion to v1 for a row written before ADR-0329", () => {
@@ -507,9 +505,9 @@ describe("TombstoneRecordSchema", () => {
   });
 
   it("rejects proofVersion v2 with no declaration", () => {
-    expect(() =>
-      TombstoneRecordSchema.parse({ ...base, proofVersion: "v2" }),
-    ).toThrow(/commits to a capabilityDeclaration/);
+    expect(() => TombstoneRecordSchema.parse({ ...base, proofVersion: "v2" })).toThrow(
+      /commits to a capabilityDeclaration/,
+    );
   });
 
   it("rejects a declaration on a v1 record (it would be outside the signed bytes)", () => {
@@ -647,8 +645,13 @@ describe("TombstoneRecordSchema", () => {
   });
 
   it("refuses erasure coverage on every version whose bytes omit it", () => {
-    for (const version of TOMBSTONE_PROOF_VERSIONS.filter((v) => !proofVersionCoversErasureCoverage(v))) {
-      const r = TombstoneRecordSchema.safeParse({ ...recordFor(version), erasureCoverage: COVERAGE });
+    for (const version of TOMBSTONE_PROOF_VERSIONS.filter(
+      (v) => !proofVersionCoversErasureCoverage(v),
+    )) {
+      const r = TombstoneRecordSchema.safeParse({
+        ...recordFor(version),
+        erasureCoverage: COVERAGE,
+      });
       expect(r.success, version).toBe(false);
     }
   });
@@ -660,7 +663,9 @@ describe("TombstoneRecordSchema", () => {
       { examinedTables: ["orders"], retainedTables: [] },
       { examinedTables: ["meta.invoices"], retainedTables: ["meta.invoices"] },
     ]) {
-      expect(TombstoneErasureCoverageSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+      expect(TombstoneErasureCoverageSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(
+        false,
+      );
     }
     expect(TombstoneErasureCoverageSchema.safeParse(COVERAGE).success).toBe(true);
   });

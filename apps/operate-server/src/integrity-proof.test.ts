@@ -93,7 +93,13 @@ function chainOk(over: Partial<ChainVerificationReport> = {}): ChainVerification
     fullBecause: null,
     checkpointSequence: 3,
     integrity: { valid: true, brokenAt: null },
-    signatures: { valid: true, checked: 4, results: [], unresolvedFingerprints: [], unreadable: [] },
+    signatures: {
+      valid: true,
+      checked: 4,
+      results: [],
+      unresolvedFingerprints: [],
+      unreadable: [],
+    },
     ...over,
   };
 }
@@ -383,7 +389,15 @@ describe("IntegrityProofScheduler — verdicts", () => {
 describe("IntegrityProofScheduler — passes", () => {
   it("skips a scope with no chain entries and no audit rows", async () => {
     const empty = report({
-      chain: chainOk({ signatures: { valid: true, checked: 0, results: [], unresolvedFingerprints: [], unreadable: [] } }),
+      chain: chainOk({
+        signatures: {
+          valid: true,
+          checked: 0,
+          results: [],
+          unresolvedFingerprints: [],
+          unreadable: [],
+        },
+      }),
       anchors: anchors({ checked: 0, verified: 0 }),
       truncation: noTruncation({ checkpointSequence: null, tailSequence: null }),
     });
@@ -407,7 +421,15 @@ describe("IntegrityProofScheduler — passes", () => {
     // Rows pointing at a chain with nothing in it is the anchor_missing case — very much not empty.
     const r = report({
       verdict: "compromised",
-      chain: chainOk({ signatures: { valid: true, checked: 0, results: [], unresolvedFingerprints: [], unreadable: [] } }),
+      chain: chainOk({
+        signatures: {
+          valid: true,
+          checked: 0,
+          results: [],
+          unresolvedFingerprints: [],
+          unreadable: [],
+        },
+      }),
       anchors: anchors({ ok: false, checked: 1, verified: 0, tampered: [tamperedResult] }),
       truncation: noTruncation({ checkpointSequence: null, tailSequence: null }),
     });
@@ -636,7 +658,11 @@ describe("formatIntegrityProof", () => {
   it("names why a pass folded from genesis, beside the count it examined", () => {
     const text = formatIntegrityProof(
       report({
-        chain: chainOk({ mode: "full", fullBecause: "anchor_unverified", checkpointSequence: null }),
+        chain: chainOk({
+          mode: "full",
+          fullBecause: "anchor_unverified",
+          checkpointSequence: null,
+        }),
       }),
     );
     expect(text).toContain("chain [full: anchor_unverified]");
@@ -661,7 +687,10 @@ describe("formatIntegrityProof", () => {
 
   it("names where the chain broke", () => {
     const text = formatIntegrityProof(
-      report({ verdict: "compromised", chain: chainOk({ ok: false, integrity: { valid: false, brokenAt: 5 } }) }),
+      report({
+        verdict: "compromised",
+        chain: chainOk({ ok: false, integrity: { valid: false, brokenAt: 5 } }),
+      }),
     );
     expect(text).toContain("BROKEN at 5");
   });
@@ -689,23 +718,55 @@ describe("INTEGRITY_VERDICTS", () => {
 
 describe("integrityVerdictFor", () => {
   it("verified: the chain holds and every row matches its anchor", () => {
-    expect(integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("verified");
+    expect(
+      integrityVerdictFor(
+        chainOk(),
+        anchors(),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("verified");
   });
 
   it("verified: the platform chain, which has no rows to anchor", () => {
-    expect(integrityVerdictFor(chainOk(), null, noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("verified");
+    expect(
+      integrityVerdictFor(
+        chainOk(),
+        null,
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("verified");
   });
 
   it("compromised: a row no longer matches its anchor", () => {
     expect(
-      integrityVerdictFor(chainOk(), anchors({ ok: false, tampered: [tamperedResult] }), noTruncation(), [], noAnchorFindings(), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        anchors({ ok: false, tampered: [tamperedResult] }),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
     ).toBe("compromised");
   });
 
   it("unproven: nothing disproven, but some rows carry no anchor", () => {
-    expect(integrityVerdictFor(chainOk(), anchors({ ok: false, unanchored: 1 }), noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe(
-      "unproven",
-    );
+    expect(
+      integrityVerdictFor(
+        chainOk(),
+        anchors({ ok: false, unanchored: 1 }),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("unproven");
   });
 
   it("compromised beats unproven when both are present", () => {
@@ -725,16 +786,42 @@ describe("integrityVerdictFor", () => {
     // The anchors it holds cannot attest to anything once the chain they live in is broken, so a
     // clean anchor report must not soften the verdict.
     const broken = chainOk({ ok: false, integrity: { valid: false, brokenAt: 2 } });
-    expect(integrityVerdictFor(broken, anchors(), noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
-    expect(integrityVerdictFor(broken, null, noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
+    expect(
+      integrityVerdictFor(
+        broken,
+        anchors(),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("compromised");
+    expect(
+      integrityVerdictFor(broken, null, noTruncation(), [], noAnchorFindings(), noWitnessMemory()),
+    ).toBe("compromised");
   });
 
   it("compromised: valid links but an unverifiable signature", () => {
     const unsigned = chainOk({
       ok: false,
-      signatures: { valid: false, checked: 4, results: [], unresolvedFingerprints: [], unreadable: [] },
+      signatures: {
+        valid: false,
+        checked: 4,
+        results: [],
+        unresolvedFingerprints: [],
+        unreadable: [],
+      },
     });
-    expect(integrityVerdictFor(unsigned, anchors(), noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
+    expect(
+      integrityVerdictFor(
+        unsigned,
+        anchors(),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("compromised");
   });
 
   it("compromised: a chain row the contract refuses, through the chain half", () => {
@@ -752,24 +839,60 @@ describe("integrityVerdictFor", () => {
         unreadable: [refusedRow],
       },
     });
-    expect(integrityVerdictFor(refused, anchors(), noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
-    expect(integrityVerdictFor(refused, null, noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
+    expect(
+      integrityVerdictFor(
+        refused,
+        anchors(),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("compromised");
+    expect(
+      integrityVerdictFor(refused, null, noTruncation(), [], noAnchorFindings(), noWitnessMemory()),
+    ).toBe("compromised");
   });
 
   it("compromised: an audit row the reader refuses, where an unanchored one is only unproven", () => {
     const refused = anchors({
       ok: false,
-      unreadable: [{ identity: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", detail: "operation: too_small" }],
+      unreadable: [
+        { identity: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", detail: "operation: too_small" },
+      ],
     });
-    expect(integrityVerdictFor(chainOk(), refused, noTruncation(), [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
     expect(
-      integrityVerdictFor(chainOk(), anchors({ ok: false, unanchored: 1 }), noTruncation(), [], noAnchorFindings(), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        refused,
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("compromised");
+    expect(
+      integrityVerdictFor(
+        chainOk(),
+        anchors({ ok: false, unanchored: 1 }),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
     ).toBe("unproven");
   });
 
   it("treats a zero-row anchor report as verified, not unproven", () => {
     expect(
-      integrityVerdictFor(chainOk(), anchors({ checked: 0, verified: 0 }), noTruncation(), [], noAnchorFindings(), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        anchors({ checked: 0, verified: 0 }),
+        noTruncation(),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
     ).toBe("verified");
   });
 
@@ -777,9 +900,19 @@ describe("integrityVerdictFor", () => {
     // `record` begins with `ChainCheckpointSchema.parse`, so no checkpoint this binary writes can
     // be one it cannot read back — the same premise that makes a refused chain entry conclusive,
     // one table across (ADR-0373).
-    const refusedAnchor: UnreadableRow = { identity: "4", detail: "provenance: invalid_enum_value" };
+    const refusedAnchor: UnreadableRow = {
+      identity: "4",
+      detail: "provenance: invalid_enum_value",
+    };
     expect(
-      integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], refusedAnchors(refusedAnchor), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        anchors(),
+        noTruncation(),
+        [],
+        refusedAnchors(refusedAnchor),
+        noWitnessMemory(),
+      ),
     ).toBe("compromised");
   });
 
@@ -797,18 +930,28 @@ describe("integrityVerdictFor", () => {
       // changes — which is what makes this the refusal's own answer.
       witnessSequence: 4,
     });
-    expect(integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], audit, noWitnessMemory())).toBe(
-      "compromised",
-    );
+    expect(
+      integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], audit, noWitnessMemory()),
+    ).toBe("compromised");
   });
 
   it("compromised for a refused anchor even where there is nothing anchored to check", () => {
     // Asked **before** `anchors === null`, so the finding does not depend on whether anything else
     // in the scope happened to be anchored. The platform chain is the live case: it carries
     // escalation rows and frequently nothing else.
-    const refusedAnchor: UnreadableRow = { identity: "4", detail: "provenance: invalid_enum_value" };
+    const refusedAnchor: UnreadableRow = {
+      identity: "4",
+      detail: "provenance: invalid_enum_value",
+    };
     expect(
-      integrityVerdictFor(chainOk(), null, noTruncation(), [], refusedAnchors(refusedAnchor), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        null,
+        noTruncation(),
+        [],
+        refusedAnchors(refusedAnchor),
+        noWitnessMemory(),
+      ),
     ).toBe("compromised");
     expect(
       integrityVerdictFor(
@@ -832,9 +975,9 @@ describe("integrityVerdictFor", () => {
       scanned: 1,
       disagreeing: [{ kind: "sequence_relocated", sequenceNumber: 99, matchedAt: 4 }],
     });
-    expect(integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], audit, noWitnessMemory())).toBe(
-      "compromised",
-    );
+    expect(
+      integrityVerdictFor(chainOk(), anchors(), noTruncation(), [], audit, noWitnessMemory()),
+    ).toBe("compromised");
     expect(audit.refusedCount).toBe(0);
   });
 
@@ -860,7 +1003,9 @@ describe("integrityVerdictFor", () => {
     // the platform chain frequently has nothing anchored, and the coverage question is about a
     // different table, so the anchor half must not be able to answer it.
     const incomplete = anchorAudit({ scanned: 5, complete: false });
-    expect(integrityVerdictFor(chainOk(), null, noTruncation(), [], incomplete, noWitnessMemory())).toBe("unproven");
+    expect(
+      integrityVerdictFor(chainOk(), null, noTruncation(), [], incomplete, noWitnessMemory()),
+    ).toBe("unproven");
     expect(
       integrityVerdictFor(
         chainOk(),
@@ -893,22 +1038,40 @@ describe("integrityVerdictFor — truncation", () => {
   it("compromised when the chain ends before a checkpoint it was committed to", () => {
     // The decisive case: every link and signature still verifies, because a truncated chain is a
     // shorter well-formed chain. Only the checkpoint reveals that history went missing.
-    expect(integrityVerdictFor(chainOk(), anchors(), cut, [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
+    expect(
+      integrityVerdictFor(chainOk(), anchors(), cut, [], noAnchorFindings(), noWitnessMemory()),
+    ).toBe("compromised");
   });
 
   it("outranks a clean chain and clean anchors", () => {
-    expect(integrityVerdictFor(chainOk({ ok: true }), anchors({ ok: true }), cut, [], noAnchorFindings(), noWitnessMemory())).toBe(
-      "compromised",
-    );
+    expect(
+      integrityVerdictFor(
+        chainOk({ ok: true }),
+        anchors({ ok: true }),
+        cut,
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
+    ).toBe("compromised");
   });
 
   it("compromised on the platform chain too", () => {
-    expect(integrityVerdictFor(chainOk(), null, cut, [], noAnchorFindings(), noWitnessMemory())).toBe("compromised");
+    expect(
+      integrityVerdictFor(chainOk(), null, cut, [], noAnchorFindings(), noWitnessMemory()),
+    ).toBe("compromised");
   });
 
   it("not truncated when the tail is at or beyond the checkpoint", () => {
     expect(
-      integrityVerdictFor(chainOk(), anchors(), noTruncation({ checkpointSequence: 4, tailSequence: 4 }), [], noAnchorFindings(), noWitnessMemory()),
+      integrityVerdictFor(
+        chainOk(),
+        anchors(),
+        noTruncation({ checkpointSequence: 4, tailSequence: 4 }),
+        [],
+        noAnchorFindings(),
+        noWitnessMemory(),
+      ),
     ).toBe("verified");
   });
 
@@ -1024,7 +1187,14 @@ describe("COMPROMISE_CAUSES", () => {
     },
   };
   const verdictOf = (e: CompromiseEvidence) =>
-    integrityVerdictFor(e.chain, e.anchors, e.truncation, e.chainRowsRefused, e.anchorAudit, e.witnessMemory);
+    integrityVerdictFor(
+      e.chain,
+      e.anchors,
+      e.truncation,
+      e.chainRowsRefused,
+      e.anchorAudit,
+      e.witnessMemory,
+    );
   /** The causes that read `witnessMemory.outcome`, which is one field and so names one of them. */
   const MEMORY_CAUSES = ["witness_regressed", "verdict_disagrees_with_chain"] as const;
 
@@ -1114,7 +1284,9 @@ describe("COMPROMISE_CAUSES", () => {
       };
       const causes = compromiseCauses(evidence({ witnessMemory: memory }));
       const grade = STORED_VERDICT_CENSUS_GRADE[outcome];
-      expect(causes, outcome).toEqual(grade === "disproves" ? ["stored_verdict_absent_from_chain"] : []);
+      expect(causes, outcome).toEqual(
+        grade === "disproves" ? ["stored_verdict_absent_from_chain"] : [],
+      );
       expect(verdictOf(evidence({ witnessMemory: memory })), outcome).toBe(
         grade === "disproves" ? "compromised" : grade === "unproven" ? "unproven" : "verified",
       );
@@ -1221,9 +1393,7 @@ describe("COMPROMISE_CAUSES", () => {
     // counted two and the fence would have had to be written down to 2 and then been vacuous. The
     // semicolon is the second half of that: a quoted fragment in prose carries none.
     const source = await readFile(new URL("./integrity-proof.ts", import.meta.url), "utf8");
-    const code = source
-      .split("\n")
-      .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
+    const code = source.split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line));
     const answered = code.filter((line) => line.includes('return "compromised";'));
     expect(answered).toHaveLength(1);
     expect(answered[0]).toMatch(/causes\.length > 0\) return "compromised";/);
@@ -1259,7 +1429,10 @@ describe("truncation in the verdict payload and format", () => {
     // Both halves of that sentence are false for a refused anchor — there **is** a checkpoint, and
     // `record` is `ON CONFLICT … DO NOTHING`, so running the scheduler leaves the unreadable row
     // exactly where it is (ADR-0334: a remedy that cannot work is worse than naming none).
-    const refusedAnchor: UnreadableRow = { identity: "4", detail: "provenance: invalid_enum_value" };
+    const refusedAnchor: UnreadableRow = {
+      identity: "4",
+      detail: "provenance: invalid_enum_value",
+    };
     const text = formatIntegrityProof(
       report({
         verdict: "compromised",
@@ -1352,7 +1525,10 @@ describe("truncation in the verdict payload and format", () => {
     // refusal. (This said "the anchor table is read before the audit rows are looked at" until
     // ADR-0407 reversed that order; the placement is unaffected, because what it depends on is the
     // field's presence and not its freshness.)
-    const refusedAnchor: UnreadableRow = { identity: "4", detail: "provenance: invalid_enum_value" };
+    const refusedAnchor: UnreadableRow = {
+      identity: "4",
+      detail: "provenance: invalid_enum_value",
+    };
     const text = formatIntegrityProof(
       report({ verdict: "compromised", anchors: null, anchorAudit: refusedAnchors(refusedAnchor) }),
     );
@@ -1394,7 +1570,13 @@ describe("IntegrityProofScheduler — emptiness is judged by the tail, not the s
         tenantId: null,
         mode: "from_checkpoint",
         checkpointSequence: 11,
-        signatures: { valid: true, checked: 0, results: [], unresolvedFingerprints: [], unreadable: [] },
+        signatures: {
+          valid: true,
+          checked: 0,
+          results: [],
+          unresolvedFingerprints: [],
+          unreadable: [],
+        },
       }),
       truncation: noTruncation({ checkpointSequence: 11, tailSequence: 11 }),
     });
@@ -1519,7 +1701,7 @@ describe("IntegrityProofScheduler — a refused row is not an empty scope", () =
     const refused: UnreadableRow = { identity: "2", detail: "kind: invalid_enum_value" };
     const outcomeFor = async (over: Partial<IntegrityProofReport>): Promise<string | undefined> => {
       const s = new IntegrityProofScheduler({
-      onPassSkipped: () => {},
+        onPassSkipped: () => {},
         prove: async () =>
           report({ ...emptyChain, anchors: anchors({ checked: 0, verified: 0 }), ...over }),
         scopes: () => [TENANT_A],
@@ -1549,7 +1731,10 @@ describe("IntegrityProofScheduler — a refused row is not an empty scope", () =
     // keeping: a refused anchor leaves `checkpointSequence` null, so `truncated` is **false** and
     // the truncation half says nothing — which satisfied every other conjunct and had the report
     // discarded before `onPass`, `record`, `onFinding` and `escalate`.
-    const refusedAnchor: UnreadableRow = { identity: "4", detail: "provenance: invalid_enum_value" };
+    const refusedAnchor: UnreadableRow = {
+      identity: "4",
+      detail: "provenance: invalid_enum_value",
+    };
     const s = new IntegrityProofScheduler({
       onPassSkipped: () => {},
       prove: async () =>
@@ -1572,9 +1757,13 @@ describe("IntegrityProofScheduler — a refused row is not an empty scope", () =
     // of it.
     const outcomeFor = async (audit: AnchorAuditReport): Promise<string | undefined> => {
       const s = new IntegrityProofScheduler({
-      onPassSkipped: () => {},
+        onPassSkipped: () => {},
         prove: async () =>
-          report({ ...emptyChain, anchors: anchors({ checked: 0, verified: 0 }), anchorAudit: audit }),
+          report({
+            ...emptyChain,
+            anchors: anchors({ checked: 0, verified: 0 }),
+            anchorAudit: audit,
+          }),
         scopes: () => [TENANT_A],
         intervalMs: 1000,
       });
@@ -1647,7 +1836,11 @@ describe("IntegrityProofScheduler — a destroyed scope whose baseline was empti
     const deps = depsFor({ kind: "read", claims: [storedRow] });
     const proof = await proveScopeIntegrity(TENANT_A, deps);
     expect(proof.witnessMemory.outcome).toBe("no_prior_verdict");
-    expect(proof.witnessMemory.census).toMatchObject({ outcome: "absent_from_chain", rows: 1, absent: 1 });
+    expect(proof.witnessMemory.census).toMatchObject({
+      outcome: "absent_from_chain",
+      rows: 1,
+      absent: 1,
+    });
     expect(compromiseCauses(proof)).toEqual(["stored_verdict_absent_from_chain"]);
     expect(proof.verdict).toBe("compromised");
     expect(formatIntegrityProof(proof)).toContain("stored verdicts: HISTORY DESTROYED — 1 of 1");
@@ -1821,7 +2014,7 @@ describe("IntegrityProofScheduler — a proven truncation is not an empty scope"
     const outcomes: (string | undefined)[] = [];
     for (const verdict of ["compromised", "unproven"] as const) {
       const s = new IntegrityProofScheduler({
-      onPassSkipped: () => {},
+        onPassSkipped: () => {},
         prove: async () => report({ ...emptyShape, verdict }),
         scopes: () => [TENANT_A],
         intervalMs: 1000,
@@ -1997,7 +2190,9 @@ describe("a chain row the contract refuses", () => {
       fp === FINGERPRINT ? { publicKeyBase64: keypair.publicKeyBase64 } : null,
   } as unknown as Parameters<typeof verifyChainFull>[1];
 
-  function checkpoints(checkpoint: ChainCheckpoint): Parameters<typeof verifyChainFromCheckpoint>[2] {
+  function checkpoints(
+    checkpoint: ChainCheckpoint,
+  ): Parameters<typeof verifyChainFromCheckpoint>[2] {
     return { latest: async () => checkpoint } as unknown as Parameters<
       typeof verifyChainFromCheckpoint
     >[2];
@@ -2021,7 +2216,11 @@ describe("a chain row the contract refuses", () => {
     // What the fold alone says about this array — true of it, false of the table it came from.
     expect(verifyChainIntegrity(held).reason).toBe("sequence gap");
 
-    const report = await verifyChainFull(reader({ entries: held, unreadable: [REFUSED] }), registry, TENANT_A);
+    const report = await verifyChainFull(
+      reader({ entries: held, unreadable: [REFUSED] }),
+      registry,
+      TENANT_A,
+    );
     expect(report.integrity.brokenAt).toBe(1);
     expect(report.integrity.reason).toBe(
       "1 entry the contract refuses (first: kind: invalid_enum_value)",
@@ -2048,7 +2247,11 @@ describe("a chain row the contract refuses", () => {
 
   it("counts the entries it examined and not the rows on disk", async () => {
     const entries = await signedChain(2);
-    const report = await verifyChainFull(reader({ entries, unreadable: [REFUSED] }), registry, TENANT_A);
+    const report = await verifyChainFull(
+      reader({ entries, unreadable: [REFUSED] }),
+      registry,
+      TENANT_A,
+    );
     expect(report.signatures.checked).toBe(2);
     expect(report.signatures.unreadable).toEqual([REFUSED]);
   });
@@ -2056,7 +2259,10 @@ describe("a chain row the contract refuses", () => {
   it("reports no position when the refused row does not name one", async () => {
     const entries = await signedChain(1);
     const report = await verifyChainFull(
-      reader({ entries, unreadable: [{ identity: null, detail: "sequence_number: invalid_type" }] }),
+      reader({
+        entries,
+        unreadable: [{ identity: null, detail: "sequence_number: invalid_type" }],
+      }),
       registry,
       TENANT_A,
     );
@@ -2155,7 +2361,9 @@ describe("a chain row the contract refuses", () => {
     // And the anchor half's read is where the row is, so that is where the verdict comes from.
     expect(proof.chainRowsRefused).toEqual([belowAnchor]);
     expect(proof.verdict).toBe("compromised");
-    expect(formatIntegrityProof(proof)).toContain("unreadable chain entry 2 (kind: invalid_enum_value)");
+    expect(formatIntegrityProof(proof)).toContain(
+      "unreadable chain entry 2 (kind: invalid_enum_value)",
+    );
   });
 
   // The anchor itself, on **both** modes. `proveScopeIntegrity` no longer reads `latest()` at all —
@@ -2329,7 +2537,8 @@ describe("proveScopeIntegrity — the witness is an anchor the chain does not co
           payloadBytes: `event-${n.toString()}`,
         },
         signingKeyFingerprint: FINGERPRINT,
-        sign: async (bytes) => signEd25519(keypair.privateKeyBase64, keypair.publicKeyBase64, bytes),
+        sign: async (bytes) =>
+          signEd25519(keypair.privateKeyBase64, keypair.publicKeyBase64, bytes),
       });
       prior = sealed.entry.entryHash;
       out.push(sealed.entry);
@@ -2370,7 +2579,11 @@ describe("proveScopeIntegrity — the witness is an anchor the chain does not co
       checkpointAt(4, entries[4]!.entryHash),
     ]);
     expect(proof.anchorAudit.disagreeing).toEqual([]);
-    expect(proof.truncation).toMatchObject({ checkpointSequence: 4, tailSequence: 4, truncated: false });
+    expect(proof.truncation).toMatchObject({
+      checkpointSequence: 4,
+      tailSequence: 4,
+      truncated: false,
+    });
     expect(proof.verdict).toBe("verified");
   });
 
@@ -2406,7 +2619,11 @@ describe("proveScopeIntegrity — the witness is an anchor the chain does not co
 
     const proof = await proveOver(cut, [anchor]);
     expect(proof.anchorAudit.disagreeing).toEqual([]);
-    expect(proof.truncation).toMatchObject({ checkpointSequence: 4, tailSequence: 2, truncated: true });
+    expect(proof.truncation).toMatchObject({
+      checkpointSequence: 4,
+      tailSequence: 2,
+      truncated: true,
+    });
     expect(compromiseCauses(proof)).toEqual(["chain_truncated"]);
     expect(formatIntegrityProof(proof)).toContain("TRUNCATED: checkpoint at 4");
   });
@@ -2477,10 +2694,7 @@ describe("DEFAULT_INTEGRITY_PROOF_CONFIG", () => {
     const empty = IntegrityProofConfigSchema.parse({});
     const differing = (
       Object.keys(DEFAULT_INTEGRITY_PROOF_CONFIG) as (keyof IntegrityProofConfig)[]
-    ).filter(
-      (k) =>
-        JSON.stringify(DEFAULT_INTEGRITY_PROOF_CONFIG[k]) !== JSON.stringify(empty[k]),
-    );
+    ).filter((k) => JSON.stringify(DEFAULT_INTEGRITY_PROOF_CONFIG[k]) !== JSON.stringify(empty[k]));
     expect(differing).toEqual(["allTenants"]);
     expect(DEFAULT_INTEGRITY_PROOF_CONFIG.allTenants).toBe(true);
     expect(Object.keys(DEFAULT_INTEGRITY_PROOF_CONFIG).sort()).toEqual(Object.keys(empty).sort());
@@ -2848,7 +3062,9 @@ describe("proveScopeIntegrity reads the larger side of each comparison second", 
     expect(entries).toHaveLength(4); // the side effect ran, so the window was exercised
     expect(proof.anchorAudit.witnessSequence).toBe(3);
     expect(proof.truncation.truncated).toBe(false);
-    expect(compromiseCauses(proof as unknown as CompromiseEvidence)).not.toContain("chain_truncated");
+    expect(compromiseCauses(proof as unknown as CompromiseEvidence)).not.toContain(
+      "chain_truncated",
+    );
     expect(proof.verdict).toBe("verified");
   });
 });
@@ -2857,7 +3073,13 @@ describe("periodicFullFoldSchedule (H-18)", () => {
   it("folds fully on the first pass and every Nth after it, per scope", () => {
     const due = periodicFullFoldSchedule(3);
     expect([1, 2, 3, 4, 5, 6, 7].map(() => due(TENANT_A))).toEqual([
-      true, false, false, true, false, false, true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
     ]);
     // A scope joining late starts at its own first pass, not at the others' phase.
     expect(due(null)).toBe(true);
@@ -2896,7 +3118,9 @@ describe("periodicFullFoldSchedule (H-18)", () => {
       .split("\n")
       .filter((l) => !l.trim().startsWith("//"))
       .join("\n");
-    expect(body).toMatch(/witnessMemory: \(s: string \| null\) => attestedWitnessFrom\(verdicts, s\),\s*storedVerdicts: \(s: string \| null\) => storedVerdictCensusFrom\(verdicts, s\),/);
+    expect(body).toMatch(
+      /witnessMemory: \(s: string \| null\) => attestedWitnessFrom\(verdicts, s\),\s*storedVerdicts: \(s: string \| null\) => storedVerdictCensusFrom\(verdicts, s\),/,
+    );
   });
 
   it("defaults to a day of hourly passes", () => {

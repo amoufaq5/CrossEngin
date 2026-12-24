@@ -6,7 +6,9 @@ const base = { id: "b1", name: "Field Service", status: "active" };
 
 describe("revisionStanding (ADR-0493)", () => {
   it("says the base is gone rather than that nothing was removed", () => {
-    expect(revisionStanding({ revisesId: "b1", base: null, removed: null })).toEqual({ kind: "base_gone" });
+    expect(revisionStanding({ revisesId: "b1", base: null, removed: null })).toEqual({
+      kind: "base_gone",
+    });
   });
 
   it("keeps 'could not compare' apart from 'removes nothing'", () => {

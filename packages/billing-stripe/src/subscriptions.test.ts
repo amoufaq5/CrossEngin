@@ -28,7 +28,9 @@ describe("mapStripeSubscriptionStatus", () => {
   });
 
   it("throws on an unknown status", () => {
-    expect(() => mapStripeSubscriptionStatus("mystery")).toThrow(/Unknown Stripe subscription status/);
+    expect(() => mapStripeSubscriptionStatus("mystery")).toThrow(
+      /Unknown Stripe subscription status/,
+    );
   });
 });
 

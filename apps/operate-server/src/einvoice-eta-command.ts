@@ -57,28 +57,49 @@ interface Opts {
 
 function parse(argv: readonly string[]): Opts {
   const values = new Map<string, string>();
-  const known = ["--tenant", "--unit", "--environment", "--client-id", "--certificate-file", "--signer-url", "--endpoint", "--identity-endpoint", "--schema", "--format"];
+  const known = [
+    "--tenant",
+    "--unit",
+    "--environment",
+    "--client-id",
+    "--certificate-file",
+    "--signer-url",
+    "--endpoint",
+    "--identity-endpoint",
+    "--schema",
+    "--format",
+  ];
   for (let i = 1; i < argv.length; i += 2) {
     const flag = argv[i] ?? "";
     const value = argv[i + 1];
-    if (!known.includes(flag) || value === undefined) throw new Usage(`unknown or incomplete argument: ${flag}`);
+    if (!known.includes(flag) || value === undefined)
+      throw new Usage(`unknown or incomplete argument: ${flag}`);
     values.set(flag, value);
   }
   const tenantId = values.get("--tenant");
-  if (tenantId === undefined || !UUID.test(tenantId)) throw new Usage("--tenant <uuid> is required");
+  if (tenantId === undefined || !UUID.test(tenantId))
+    throw new Usage("--tenant <uuid> is required");
   const env = values.get("--environment");
-  if (env !== "sandbox" && env !== "production") throw new Usage("--environment must be sandbox (ETA preproduction) or production");
+  if (env !== "sandbox" && env !== "production")
+    throw new Usage("--environment must be sandbox (ETA preproduction) or production");
   const unitId = values.get("--unit") ?? "";
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(unitId)) throw new Usage("--unit must be lowercase letters, digits and hyphens");
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(unitId))
+    throw new Usage("--unit must be lowercase letters, digits and hyphens");
   const clientId = values.get("--client-id") ?? "";
-  if (!/^[A-Za-z0-9._-]{1,200}$/.test(clientId)) throw new Usage("--client-id <the ERP system's client id> is required");
+  if (!/^[A-Za-z0-9._-]{1,200}$/.test(clientId))
+    throw new Usage("--client-id <the ERP system's client id> is required");
   const certificateFile = values.get("--certificate-file");
   if (certificateFile === undefined) throw new Usage("--certificate-file <path> is required");
   const endpoint = values.get("--endpoint") ?? ETA_ENDPOINTS[env].api;
   const identityEndpoint = values.get("--identity-endpoint") ?? ETA_ENDPOINTS[env].identity;
   const signerUrl = values.get("--signer-url") ?? null;
-  for (const [flag, url] of [["--endpoint", endpoint], ["--identity-endpoint", identityEndpoint], ["--signer-url", signerUrl]] as const) {
-    if (url !== null && !isAcceptableEinvoiceEndpoint(url)) throw new Usage(`${flag} must be an https URL (http only to a loopback host)`);
+  for (const [flag, url] of [
+    ["--endpoint", endpoint],
+    ["--identity-endpoint", identityEndpoint],
+    ["--signer-url", signerUrl],
+  ] as const) {
+    if (url !== null && !isAcceptableEinvoiceEndpoint(url))
+      throw new Usage(`${flag} must be an https URL (http only to a loopback host)`);
   }
   const format = values.get("--format") ?? "human";
   if (format !== "human" && format !== "json") throw new Usage("--format must be human or json");
@@ -105,7 +126,10 @@ export function readCertificateText(text: string): string {
   return der.toString("base64");
 }
 
-export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCommandIo & { readonly readFile?: (path: string) => string }): Promise<number> {
+export async function etaOnboardCommand(
+  argv: readonly string[],
+  io: EinvoiceCommandIo & { readonly readFile?: (path: string) => string },
+): Promise<number> {
   let opts: Opts;
   try {
     opts = parse(argv);
@@ -123,13 +147,17 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
   }
   const clientSecret = io.env["ETA_CLIENT_SECRET"];
   if (clientSecret === undefined || clientSecret === "") {
-    io.stderr("error: ETA_CLIENT_SECRET is not set (the ERP system's client secret from the ETA portal)\n");
+    io.stderr(
+      "error: ETA_CLIENT_SECRET is not set (the ERP system's client secret from the ETA portal)\n",
+    );
     return 2;
   }
   const signingKey = io.env["ETA_SIGNING_KEY"];
   const signerToken = io.env["ETA_SIGNER_TOKEN"];
   if ((signingKey === undefined || signingKey === "") === (opts.signerUrl === null)) {
-    io.stderr("error: give exactly one signer: ETA_SIGNING_KEY (a key held here) or --signer-url with ETA_SIGNER_TOKEN\n");
+    io.stderr(
+      "error: give exactly one signer: ETA_SIGNING_KEY (a key held here) or --signer-url with ETA_SIGNER_TOKEN\n",
+    );
     return 2;
   }
   if (opts.signerUrl !== null && (signerToken === undefined || signerToken === "")) {
@@ -138,24 +166,38 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
   }
   let certificate: string;
   try {
-    certificate = readCertificateText((io.readFile ?? ((p: string) => readFileSync(p, "utf8")))(opts.certificateFile));
+    certificate = readCertificateText(
+      (io.readFile ?? ((p: string) => readFileSync(p, "utf8")))(opts.certificateFile),
+    );
   } catch (err) {
-    io.stderr(`error: --certificate-file does not hold an X.509 certificate (${err instanceof Error ? err.message : String(err)})\n`);
+    io.stderr(
+      `error: --certificate-file does not hold an X.509 certificate (${err instanceof Error ? err.message : String(err)})\n`,
+    );
     return 2;
   }
   const fetchFn: FetchLike = io.fetch ?? ((url, init) => fetch(url, init));
   const conn: PgConnection = (io.connect ?? (() => createNodePgConnection(parsePgEnvConfig())))();
-  const out = (value: unknown, human: string): void => io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
+  const out = (value: unknown, human: string): void =>
+    io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
   try {
-    const settings = await new PostgresSettingsStore(conn, opts.schema ?? undefined).get(opts.tenantId);
+    const settings = await new PostgresSettingsStore(conn, opts.schema ?? undefined).get(
+      opts.tenantId,
+    );
     const rin = settings.einvoicing?.eta?.registrationNumber;
     if (rin === undefined) {
-      io.stderr("refused: einvoice_seller_incomplete: set this tenant's Egyptian e-invoicing settings (einvoicing.eta) first\n");
+      io.stderr(
+        "refused: einvoice_seller_incomplete: set this tenant's Egyptian e-invoicing settings (einvoicing.eta) first\n",
+      );
       return 1;
     }
     // 1. The credentials: a token from ETA's identity service.
     try {
-      await new EtaClient(opts.endpoint, opts.identityEndpoint, { clientId: opts.clientId, clientSecret }, fetchFn).accessToken();
+      await new EtaClient(
+        opts.endpoint,
+        opts.identityEndpoint,
+        { clientId: opts.clientId, clientSecret },
+        fetchFn,
+      ).accessToken();
     } catch (err) {
       if (err instanceof EtaIdentityRefused) {
         io.stderr(`refused: einvoice_credentials_refused: ${err.message}\n`);
@@ -168,16 +210,27 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
     let signature: string;
     if (signingKey !== undefined && signingKey !== "") {
       try {
-        signature = signEtaCades(probe, { privateKey: createPrivateKey(signingKey), certificate: new Uint8Array(Buffer.from(certificate, "base64")) }, new Date());
+        signature = signEtaCades(
+          probe,
+          {
+            privateKey: createPrivateKey(signingKey),
+            certificate: new Uint8Array(Buffer.from(certificate, "base64")),
+          },
+          new Date(),
+        );
       } catch (err) {
-        io.stderr(`error: ETA_SIGNING_KEY is not a usable RSA private key (${err instanceof Error ? err.message : String(err)})\n`);
+        io.stderr(
+          `error: ETA_SIGNING_KEY is not a usable RSA private key (${err instanceof Error ? err.message : String(err)})\n`,
+        );
         return 2;
       }
     } else {
       try {
         signature = await new RemoteEtaSigner(opts.signerUrl!, signerToken!, fetchFn).sign(probe);
       } catch (err) {
-        io.stderr(`refused: einvoice_signer_unreachable: ${err instanceof Error ? err.message : String(err)}\n`);
+        io.stderr(
+          `refused: einvoice_signer_unreachable: ${err instanceof Error ? err.message : String(err)}\n`,
+        );
         return 1;
       }
     }
@@ -189,13 +242,18 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
       return 1;
     }
     if (check.registrationNumber !== null && check.registrationNumber !== rin) {
-      io.stderr(`refused: einvoice_signature_invalid: the certificate names taxpayer ${check.registrationNumber}, and this tenant is ${rin}\n`);
+      io.stderr(
+        `refused: einvoice_signature_invalid: the certificate names taxpayer ${check.registrationNumber}, and this tenant is ${rin}\n`,
+      );
       return 1;
     }
     // 3. The unit, every secret sealed.
     const store = new PostgresEinvoiceStore(conn, {
       ...(opts.schema !== null ? { schema: opts.schema } : {}),
-      onUnreadable: (row) => io.stderr(`[einvoice] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}\n`),
+      onUnreadable: (row) =>
+        io.stderr(
+          `[einvoice] a stored row ${row.identity ?? "(unidentified)"} could not be read: ${row.detail}\n`,
+        ),
     });
     const creds: EtaUnitCredentials = {
       clientId: opts.clientId,
@@ -213,13 +271,21 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
       egsSerial: null,
       privateKeySealed:
         signingKey !== undefined && signingKey !== ""
-          ? sealEinvoiceSecret(secret.secret, opts.tenantId, opts.unitId, "private_key", createPrivateKey(signingKey).export({ format: "pem", type: "pkcs8" }).toString())
+          ? sealEinvoiceSecret(
+              secret.secret,
+              opts.tenantId,
+              opts.unitId,
+              "private_key",
+              createPrivateKey(signingKey).export({ format: "pem", type: "pkcs8" }).toString(),
+            )
           : null,
       aspCredentialsSealed: null,
       createdBy: "operator:cli",
     });
     if (created === null) {
-      io.stderr(`refused: einvoice_unit_exists: unit ${opts.unitId} already exists for this tenant\n`);
+      io.stderr(
+        `refused: einvoice_unit_exists: unit ${opts.unitId} already exists for this tenant\n`,
+      );
       return 1;
     }
     let active;
@@ -228,19 +294,35 @@ export async function etaOnboardCommand(argv: readonly string[], io: EinvoiceCom
         status: "active",
         certificate,
         complianceTokenSealed: null,
-        productionTokenSealed: sealEinvoiceSecret(secret.secret, opts.tenantId, opts.unitId, "production_token", JSON.stringify(creds)),
+        productionTokenSealed: sealEinvoiceSecret(
+          secret.secret,
+          opts.tenantId,
+          opts.unitId,
+          "production_token",
+          JSON.stringify(creds),
+        ),
       });
     } catch (err) {
       // One active unit per tenant (uq_einvoice_units_one_active): the new one stays `onboarding`.
       if (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505") {
-        io.stderr(`refused: einvoice_unit_exists: this tenant already has an active e-invoicing unit; unit ${opts.unitId} was left onboarding\n`);
+        io.stderr(
+          `refused: einvoice_unit_exists: this tenant already has an active e-invoicing unit; unit ${opts.unitId} was left onboarding\n`,
+        );
         return 1;
       }
       throw err;
     }
     if (active === null) throw new Error(`unit ${opts.unitId} disappeared during onboarding`);
     out(
-      { unit: { unitId: active.unitId, jurisdiction: active.jurisdiction, environment: active.environment, status: active.status }, certificateRin: check.registrationNumber },
+      {
+        unit: {
+          unitId: active.unitId,
+          jurisdiction: active.jurisdiction,
+          environment: active.environment,
+          status: active.status,
+        },
+        certificateRin: check.registrationNumber,
+      },
       `registered Egyptian unit ${active.unitId} (${active.environment}, ${active.status}); certificate names ${check.organizationIdentifier ?? "no registration number"}`,
     );
     return 0;

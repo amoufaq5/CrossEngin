@@ -77,7 +77,8 @@ export function gtinCheckDigitValid(gtin: string): boolean {
   const check = digits.pop() as number;
   let sum = 0;
   // From the right, the digit next to the check digit is weighted 3.
-  for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += (digits[i] as number) * w;
+  for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3)
+    sum += (digits[i] as number) * w;
   return (10 - (sum % 10)) % 10 === check;
 }
 
@@ -87,7 +88,8 @@ export function ssccCheckDigitValid(sscc: string): boolean {
   const digits = sscc.split("").map(Number);
   const check = digits.pop() as number;
   let sum = 0;
-  for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3) sum += (digits[i] as number) * w;
+  for (let i = digits.length - 1, w = 3; i >= 0; i--, w = w === 3 ? 1 : 3)
+    sum += (digits[i] as number) * w;
   return (10 - (sum % 10)) % 10 === check;
 }
 
@@ -141,7 +143,10 @@ function rawPairs(text: string): [string, string][] | Gs1Parse {
     const ai = text.slice(i, i + 2) as keyof typeof GS1_AIS;
     const spec = GS1_AIS[ai] as AiSpec | undefined;
     if (spec === undefined) {
-      return fail("gs1_unknown_ai", `the code carries an application identifier this reader does not know ('${text.slice(i, i + 4)}…'), so nothing after it can be read`);
+      return fail(
+        "gs1_unknown_ai",
+        `the code carries an application identifier this reader does not know ('${text.slice(i, i + 4)}…'), so nothing after it can be read`,
+      );
     }
     i += 2;
     if (spec.fixed !== null) {
@@ -160,23 +165,33 @@ function rawPairs(text: string): [string, string][] | Gs1Parse {
 /** Parses one scanned GS1 element string. */
 export function parseGs1(input: string): Gs1Parse {
   let text = input.trim();
-  if (text.startsWith("]d2") || text.startsWith("]C1") || text.startsWith("]Q3")) text = text.slice(3);
+  if (text.startsWith("]d2") || text.startsWith("]C1") || text.startsWith("]Q3"))
+    text = text.slice(3);
   if (text.length === 0) return fail("gs1_empty", "nothing was scanned");
   const pairs = humanReadablePairs(text) ?? rawPairs(text);
   if (!Array.isArray(pairs)) return pairs;
   const found: Partial<Record<AiSpec["field"], string>> = {};
   for (const [ai, value] of pairs) {
     const spec = GS1_AIS[ai as keyof typeof GS1_AIS] as AiSpec | undefined;
-    if (spec === undefined) return fail("gs1_unknown_ai", `application identifier (${ai}) is not one this reader knows`);
-    if (found[spec.field] !== undefined) return fail("gs1_ai_repeated", `application identifier (${ai}) appears twice`);
-    if (!spec.pattern.test(value)) return fail("gs1_value_malformed", `the value of (${ai}) is not a valid ${spec.field}`);
+    if (spec === undefined)
+      return fail("gs1_unknown_ai", `application identifier (${ai}) is not one this reader knows`);
+    if (found[spec.field] !== undefined)
+      return fail("gs1_ai_repeated", `application identifier (${ai}) appears twice`);
+    if (!spec.pattern.test(value))
+      return fail("gs1_value_malformed", `the value of (${ai}) is not a valid ${spec.field}`);
     found[spec.field] = value;
   }
   if (found.gtin !== undefined && !gtinCheckDigitValid(found.gtin)) {
-    return fail("gs1_gtin_check_digit", "the GTIN's check digit is wrong, so the code was misread or is not genuine; scan it again");
+    return fail(
+      "gs1_gtin_check_digit",
+      "the GTIN's check digit is wrong, so the code was misread or is not genuine; scan it again",
+    );
   }
   if (found.sscc !== undefined && !ssccCheckDigitValid(found.sscc)) {
-    return fail("gs1_sscc_check_digit", "the SSCC's check digit is wrong, so the label was misread or is not genuine; scan it again");
+    return fail(
+      "gs1_sscc_check_digit",
+      "the SSCC's check digit is wrong, so the label was misread or is not genuine; scan it again",
+    );
   }
   let expiry: { iso: string; defaulted: boolean } | null = null;
   if (found.expiry !== undefined) {

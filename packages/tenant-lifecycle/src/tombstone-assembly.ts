@@ -557,7 +557,8 @@ export const DeletionAttestationSchema = z
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["retentionObligation"],
-          message: "a 'retained' attestation must name the obligation keeping the data ('none' is not one)",
+          message:
+            "a 'retained' attestation must name the obligation keeping the data ('none' is not one)",
         });
       }
     } else if (v.retentionObligation !== undefined) {
@@ -711,9 +712,7 @@ function dedupeSorted(values: readonly string[]): string[] {
  * provenance rule rather than a convenience: what enters a `DeletionScope` is what a subsystem
  * destroyed, so the half it kept contributes nothing here and cannot be read as part of the erasure.
  */
-export function composeDeletionScope(
-  attestations: readonly DeletionAttestation[],
-): DeletionScope {
+export function composeDeletionScope(attestations: readonly DeletionAttestation[]): DeletionScope {
   const lists: Record<string, string[]> = {
     schemas: [],
     tables: [],
@@ -932,8 +931,8 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
       reason: "record_storage_outside_proof",
       detail:
         "a record-storage declaration was given on the requiredSubsystems path, whose bytes are" +
-        " crossengin.tombstone.content.v1 and cover no declaration; declare capabilities instead,"
-        + " or carry no record storage",
+        " crossengin.tombstone.content.v1 and cover no declaration; declare capabilities instead," +
+        " or carry no record storage",
     });
   }
 
@@ -969,7 +968,9 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
   }
 
   const required = new Set(
-    declaration !== undefined ? requiredSubsystemsFor(declaration) : (input.requiredSubsystems ?? []),
+    declaration !== undefined
+      ? requiredSubsystemsFor(declaration)
+      : (input.requiredSubsystems ?? []),
   );
   for (const subsystem of [...required].sort()) {
     if (!seen.has(subsystem)) {
@@ -1027,7 +1028,8 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
     // and refusing here says why rather than reporting a schema violation.
     refusals.push({
       reason: "scope_empty",
-      detail: "every subsystem reported nothing erased and nothing retained; there is no deletion to attest",
+      detail:
+        "every subsystem reported nothing erased and nothing retained; there is no deletion to attest",
     });
   }
 
@@ -1038,7 +1040,9 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
     id: input.id,
     kind: input.kind,
     tenantId: input.tenantId,
-    ...(input.subjectIdentifier !== undefined ? { subjectIdentifier: input.subjectIdentifier } : {}),
+    ...(input.subjectIdentifier !== undefined
+      ? { subjectIdentifier: input.subjectIdentifier }
+      : {}),
     ...(input.relatedDeletionRequestId !== undefined
       ? { relatedDeletionRequestId: input.relatedDeletionRequestId }
       : {}),
@@ -1111,9 +1115,7 @@ export function assembleTombstone(input: TombstoneAssemblyInput): TombstoneAssem
       refusals: [
         {
           reason: "record_invalid",
-          detail: validated.error.issues
-            .map((i) => `${i.path.join(".")}: ${i.message}`)
-            .join("; "),
+          detail: validated.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "),
         },
       ],
     };

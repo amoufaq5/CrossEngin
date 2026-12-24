@@ -23,7 +23,9 @@ import type { TenantStatusDirectory } from "./tenant-status-gate.js";
  *   knowing must not admit the write (fail closed), and it must not dead-letter work a database blip
  *   kept from being checked.
  */
-export function tenantStandingFromDirectory(directory: TenantStatusDirectory): TenantStandingReader {
+export function tenantStandingFromDirectory(
+  directory: TenantStatusDirectory,
+): TenantStandingReader {
   return async (tenantId: string): Promise<TenantStanding> => {
     let status;
     try {

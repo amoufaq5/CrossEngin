@@ -47,7 +47,10 @@ export const ACCOUNT_ENTITY: Entity = {
     { name: "vat_number", type: { kind: "text", maxLength: 15 } },
     {
       name: "registration_scheme",
-      type: { kind: "enum", values: ["CRN", "MOM", "MLS", "700", "SAG", "NAT", "GCC", "IQA", "PAS", "OTH", "TL"] },
+      type: {
+        kind: "enum",
+        values: ["CRN", "MOM", "MLS", "700", "SAG", "NAT", "GCC", "IQA", "PAS", "OTH", "TL"],
+      },
     },
     { name: "registration_id", type: { kind: "text", maxLength: 50 } },
     { name: "street", type: { kind: "text", maxLength: 200 } },
@@ -55,7 +58,10 @@ export const ACCOUNT_ENTITY: Entity = {
     { name: "district", type: { kind: "text", maxLength: 127 } },
     { name: "city", type: { kind: "text", maxLength: 127 } },
     { name: "postal_code", type: { kind: "text", maxLength: 10 } },
-    { name: "emirate", type: { kind: "enum", values: ["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"] } },
+    {
+      name: "emirate",
+      type: { kind: "enum", values: ["AUH", "DXB", "SHJ", "AJM", "UAQ", "RAK", "FUJ"] },
+    },
     // An Egyptian e-document states the receiver's governorate beside the region/city (ADR-0545).
     { name: "governorate", type: { kind: "text", maxLength: 100 } },
   ],
@@ -64,7 +70,11 @@ export const ACCOUNT_ENTITY: Entity = {
 
 export const CONTACT_ENTITY: Entity = {
   name: "Contact",
-  erasure: { action: "delete", reason: "A customer contact is held for the relationship alone; no law keeps it, and activities and leads that named it are detached." },
+  erasure: {
+    action: "delete",
+    reason:
+      "A customer contact is held for the relationship alone; no law keeps it, and activities and leads that named it are detached.",
+  },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -86,7 +96,14 @@ export const CONTACT_ENTITY: Entity = {
       classification: "pii",
     },
     { name: "title", type: { kind: "text", maxLength: 100 } },
-    { name: "email", type: { kind: "email" }, required: true, indexed: true, classification: "pii", dataSubject: true },
+    {
+      name: "email",
+      type: { kind: "email" },
+      required: true,
+      indexed: true,
+      classification: "pii",
+      dataSubject: true,
+    },
     { name: "phone", type: { kind: "phone" }, classification: "pii" },
     {
       name: "is_primary",
@@ -171,14 +188,20 @@ export const INVOICE_ENTITY: Entity = {
     // Tax withheld by the customer at recognition (a contra to AR; not part of `total`).
     // Stamped by the recognition effect from the lines' withholding TaxCodes; used to
     // prefill a WHT certificate's amount.
-    { name: "withholding_total", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
+    {
+      name: "withholding_total",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+    },
     { name: "issue_date", type: { kind: "date" }, required: true },
     { name: "due_date", type: { kind: "date" }, required: true, indexed: true },
     { name: "sent_at", type: { kind: "datetime" } },
     { name: "paid_at", type: { kind: "datetime" } },
     // Optional partial-credit amount: when set below `total` and the invoice is
     // voided, the auto credit note (and its GL posting) are for this amount.
-    { name: "credit_amount", type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 } },
+    {
+      name: "credit_amount",
+      type: { kind: "decimal", precision: 15, scale: 3, money: "transaction", min: 0 },
+    },
     { name: "notes", type: { kind: "long_text" } },
   ],
   indexes: [{ fields: ["state", "due_date"] }],

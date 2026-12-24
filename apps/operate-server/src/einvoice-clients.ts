@@ -25,7 +25,10 @@ export type SubmissionAnswer =
   /** ZATCA answered 303: clearance is switched off, so the document must be reported instead. */
   | { readonly kind: "clearance_deactivated" };
 
-export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
+export type FetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body?: string },
+) => Promise<{
   readonly status: number;
   text(): Promise<string>;
 }>;
@@ -43,7 +46,9 @@ function basic(cred: ZatcaCsidCredentials): string {
 function parseJson(text: string): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(text);
-    return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return typeof v === "object" && v !== null && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -72,7 +77,11 @@ export function zatcaMessages(body: Record<string, unknown> | null): EinvoiceMes
   if (out.length === 0 && Array.isArray(body?.["errors"])) {
     for (const e of body["errors"] as unknown[]) {
       const o = (e ?? {}) as Record<string, unknown>;
-      out.push({ level: "error", code: scalarText(o["code"], "unstated"), message: scalarText(o["message"]) });
+      out.push({
+        level: "error",
+        code: scalarText(o["code"], "unstated"),
+        message: scalarText(o["message"]),
+      });
     }
   }
   return out;
@@ -96,7 +105,9 @@ export class ZatcaApiRefused extends Error {
     readonly status: number,
     readonly messages: readonly EinvoiceMessage[],
   ) {
-    super(`ZATCA refused the request (${status.toString()})${messages.length > 0 ? `: ${messages.map((m) => m.code).join(", ")}` : ""}`);
+    super(
+      `ZATCA refused the request (${status.toString()})${messages.length > 0 ? `: ${messages.map((m) => m.code).join(", ")}` : ""}`,
+    );
     this.name = "ZatcaApiRefused";
   }
 }
@@ -114,7 +125,13 @@ export class ZatcaClient {
   ) {}
 
   private headers(extra: Record<string, string>): Record<string, string> {
-    return { "Accept-Version": ZATCA_ACCEPT_VERSION, "Accept-Language": "en", "Content-Type": "application/json", Accept: "application/json", ...extra };
+    return {
+      "Accept-Version": ZATCA_ACCEPT_VERSION,
+      "Accept-Language": "en",
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      ...extra,
+    };
   }
 
   /** `POST /compliance`: a compliance CSID for a CSR, authorised by a one-time password from the portal. */
@@ -144,7 +161,11 @@ export class ZatcaClient {
    * Basic auth, `OTP` as a header, `{csr}` as the body); **not exercised against ZATCA**. The answer
    * has the production CSID's shape, so it is read by the same parser.
    */
-  async renewProductionCsid(current: ZatcaCsidCredentials, csrBase64: string, otp: string): Promise<CsidIssued> {
+  async renewProductionCsid(
+    current: ZatcaCsidCredentials,
+    csrBase64: string,
+    otp: string,
+  ): Promise<CsidIssued> {
     const res = await this.fetch(joinUrl(this.baseUrl, "/production/csids"), {
       method: "PATCH",
       headers: this.headers({ Authorization: basic(current), OTP: otp }),
@@ -158,20 +179,25 @@ export class ZatcaClient {
     if (status !== 200 || body === null) throw new ZatcaApiRefused(status, zatcaMessages(body));
     const token = body["binarySecurityToken"];
     const secret = body["secret"];
-    if (typeof token !== "string" || typeof secret !== "string") throw new ZatcaApiRefused(status, []);
+    if (typeof token !== "string" || typeof secret !== "string")
+      throw new ZatcaApiRefused(status, []);
     const requestId = body["requestID"];
     return {
       credentials: {
         binarySecurityToken: token,
         secret,
-        requestId: typeof requestId === "string" || typeof requestId === "number" ? String(requestId) : null,
+        requestId:
+          typeof requestId === "string" || typeof requestId === "number" ? String(requestId) : null,
       },
       certificate: Buffer.from(token, "base64").toString("utf8").trim(),
     };
   }
 
   /** `POST /compliance/invoices`: one of the sample documents a unit must pass before going live. */
-  async complianceCheck(cred: ZatcaCsidCredentials, doc: ZatcaInvoiceSubmission): Promise<SubmissionAnswer> {
+  async complianceCheck(
+    cred: ZatcaCsidCredentials,
+    doc: ZatcaInvoiceSubmission,
+  ): Promise<SubmissionAnswer> {
     return this.submit("/compliance/invoices", cred, doc, {});
   }
 
@@ -211,16 +237,27 @@ export class ZatcaClient {
     if (res.status === 200 || res.status === 202) {
       const cleared = body?.["clearedInvoice"];
       const status = scalarText(body?.["clearanceStatus"] ?? body?.["reportingStatus"]);
-      if (status === "NOT_CLEARED" || status === "NOT_REPORTED") return { kind: "rejected", messages: zatcaMessages(body) };
+      if (status === "NOT_CLEARED" || status === "NOT_REPORTED")
+        return { kind: "rejected", messages: zatcaMessages(body) };
       return {
         kind: "accepted",
         messages: zatcaMessages(body),
-        authorityXml: typeof cleared === "string" ? Buffer.from(cleared, "base64").toString("utf8") : null,
+        authorityXml:
+          typeof cleared === "string" ? Buffer.from(cleared, "base64").toString("utf8") : null,
       };
     }
     if (res.status === 400) return { kind: "rejected", messages: zatcaMessages(body) };
-    if (res.status === 401 || res.status === 403) return { kind: "unreachable", failure: `authority_unauthorized_${res.status.toString()}`, retryable: false };
-    return { kind: "unreachable", failure: `authority_http_${res.status.toString()}`, retryable: res.status >= 500 || res.status === 429 };
+    if (res.status === 401 || res.status === 403)
+      return {
+        kind: "unreachable",
+        failure: `authority_unauthorized_${res.status.toString()}`,
+        retryable: false,
+      };
+    return {
+      kind: "unreachable",
+      failure: `authority_http_${res.status.toString()}`,
+      retryable: res.status >= 500 || res.status === 429,
+    };
   }
 }
 
@@ -250,7 +287,12 @@ export class ReferenceAspTransport implements AspTransport {
     private readonly fetch: FetchLike,
   ) {}
 
-  async submit(input: { readonly documentUuid: string; readonly documentNumber: string; readonly xml: string; readonly token: string }): Promise<SubmissionAnswer> {
+  async submit(input: {
+    readonly documentUuid: string;
+    readonly documentNumber: string;
+    readonly xml: string;
+    readonly token: string;
+  }): Promise<SubmissionAnswer> {
     let res: { readonly status: number; text(): Promise<string> };
     try {
       res = await this.fetch(joinUrl(this.endpoint, "/documents"), {
@@ -272,12 +314,26 @@ export class ReferenceAspTransport implements AspTransport {
       ? (body["messages"] as unknown[]).map((m) => {
           const o = (m ?? {}) as Record<string, unknown>;
           const level = o["level"] === "warning" || o["level"] === "info" ? o["level"] : "error";
-          return { level, code: scalarText(o["code"], "unstated").slice(0, 120), message: scalarText(o["message"]).slice(0, 2000) };
+          return {
+            level,
+            code: scalarText(o["code"], "unstated").slice(0, 120),
+            message: scalarText(o["message"]).slice(0, 2000),
+          };
         })
       : [];
-    if (res.status >= 200 && res.status < 300) return { kind: "accepted", messages, authorityXml: null };
+    if (res.status >= 200 && res.status < 300)
+      return { kind: "accepted", messages, authorityXml: null };
     if (res.status === 400 || res.status === 422) return { kind: "rejected", messages };
-    if (res.status === 401 || res.status === 403) return { kind: "unreachable", failure: `asp_unauthorized_${res.status.toString()}`, retryable: false };
-    return { kind: "unreachable", failure: `asp_http_${res.status.toString()}`, retryable: res.status >= 500 || res.status === 429 };
+    if (res.status === 401 || res.status === 403)
+      return {
+        kind: "unreachable",
+        failure: `asp_unauthorized_${res.status.toString()}`,
+        retryable: false,
+      };
+    return {
+      kind: "unreachable",
+      failure: `asp_http_${res.status.toString()}`,
+      retryable: res.status >= 500 || res.status === 429,
+    };
   }
 }

@@ -16,11 +16,7 @@ import {
   type PlanDrillInput,
   type RecordDrillResultInput,
 } from "./drills.js";
-import {
-  assessDrReadiness,
-  type DrReadinessInput,
-  type DrReadinessReport,
-} from "./readiness.js";
+import { assessDrReadiness, type DrReadinessInput, type DrReadinessReport } from "./readiness.js";
 
 export interface DrRuntimeOptions {
   readonly clock?: Clock;

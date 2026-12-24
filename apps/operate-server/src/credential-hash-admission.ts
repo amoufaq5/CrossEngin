@@ -84,13 +84,15 @@ export async function probeCredentialHashAdmission(
   input: { readonly schema: string; readonly pepperVersion: number },
 ): Promise<CredentialHashAdmission> {
   const { schema, pepperVersion } = input;
-  if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+  if (!SCHEMA_RE.test(schema))
+    throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
   const base = { pepperVersion, refusing: [] as string[] };
   if (pepperVersion === LEGACY_PEPPER_VERSION) {
     return {
       ...base,
       verdict: "not_applicable",
-      detail: "the legacy pepper version writes no k$ segment, so the stored-hash CHECK has nothing new to admit",
+      detail:
+        "the legacy pepper version writes no k$ segment, so the stored-hash CHECK has nothing new to admit",
     };
   }
   const sample = sampleKeyedPasswordHash(pepperVersion);
@@ -149,7 +151,7 @@ export async function probeCredentialHashAdmission(
     return {
       ...base,
       verdict: "unreadable",
-      detail: `the stored-hash CHECK could not be asked: ${err instanceof Error ? err.message.split("\n")[0] ?? "" : String(err)}`,
+      detail: `the stored-hash CHECK could not be asked: ${err instanceof Error ? (err.message.split("\n")[0] ?? "") : String(err)}`,
     };
   }
 }
@@ -160,7 +162,10 @@ export async function probeCredentialHashAdmission(
  * leaves the column under no rule at all. It names the live constraint in the `DROP` and reuses
  * the name in the `ADD`.
  */
-export function credentialHashAdmissionRemedy(schema: string, admission: CredentialHashAdmission): string {
+export function credentialHashAdmissionRemedy(
+  schema: string,
+  admission: CredentialHashAdmission,
+): string {
   const relation = `"${schema}"."${TABLE}"`;
   const declared = declaredCredentialHashCheck();
   const lines = ["BEGIN;"];

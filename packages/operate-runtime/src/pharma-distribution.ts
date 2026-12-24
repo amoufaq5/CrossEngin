@@ -93,7 +93,11 @@ export const PHARMA_REFUSAL_STATUS = Object.freeze({
 
 export type PharmaRefusal = keyof typeof PHARMA_REFUSAL_STATUS;
 
-function refuse(code: PharmaRefusal, detail: string, facts?: Readonly<Record<string, unknown>>): WriteGuardBlock {
+function refuse(
+  code: PharmaRefusal,
+  detail: string,
+  facts?: Readonly<Record<string, unknown>>,
+): WriteGuardBlock {
   return facts === undefined
     ? { status: PHARMA_REFUSAL_STATUS[code], error: code, detail }
     : { status: PHARMA_REFUSAL_STATUS[code], error: code, detail, facts };
@@ -102,8 +106,22 @@ function refuse(code: PharmaRefusal, detail: string, facts?: Readonly<Record<str
 /** The fields each rule reads, so a tenant's own manifest lacking one is not wired over it. */
 export const PHARMA_DISTRIBUTION_REQUIREMENTS = Object.freeze({
   PharmaProduct: ["item_id", "gtin", "storage_class", "controlled_schedule", "tracking_level"],
-  ProductRegistration: ["pharma_product_id", "market", "expires_on", "public_price", "currency", "status"],
-  PharmaLot: ["pharma_product_id", "item_id", "lot_number", "manufactured_on", "expires_on", "qa_status"],
+  ProductRegistration: [
+    "pharma_product_id",
+    "market",
+    "expires_on",
+    "public_price",
+    "currency",
+    "status",
+  ],
+  PharmaLot: [
+    "pharma_product_id",
+    "item_id",
+    "lot_number",
+    "manufactured_on",
+    "expires_on",
+    "qa_status",
+  ],
   PharmaCustomer: ["account_id", "market", "minimum_shelf_life_days"],
   CustomerLicence: [
     "account_id",
@@ -127,7 +145,14 @@ export const PHARMA_DISTRIBUTION_REQUIREMENTS = Object.freeze({
   ShipmentLot: ["shipment_id", "sales_order_line_id", "pharma_lot_id", "quantity"],
   ReceiptLot: ["goods_receipt_id", "purchase_order_line_id", "pharma_lot_id", "quantity"],
   ControlledDrugApproval: ["sales_order_id", "state"],
-  PriceException: ["account_id", "pharma_product_id", "max_unit_price", "currency", "valid_until", "state"],
+  PriceException: [
+    "account_id",
+    "pharma_product_id",
+    "max_unit_price",
+    "currency",
+    "valid_until",
+    "state",
+  ],
   Recall: ["state"],
   RecallLot: ["recall_id", "pharma_lot_id"],
   RecallImpact: ["recall_id", "pharma_lot_id", "account_id", "shipment_id", "quantity", "status"],
@@ -135,7 +160,15 @@ export const PHARMA_DISTRIBUTION_REQUIREMENTS = Object.freeze({
   TemperatureExcursion: ["state", "disposition"],
   ExcursionLot: ["excursion_id", "pharma_lot_id"],
   Item: ["tracking", "expiry_tracked"],
-  StockMovement: ["item_id", "warehouse_id", "movement_type", "quantity", "lot_number", "expiry_date", "destination_warehouse_id"],
+  StockMovement: [
+    "item_id",
+    "warehouse_id",
+    "movement_type",
+    "quantity",
+    "lot_number",
+    "expiry_date",
+    "destination_warehouse_id",
+  ],
   Shipment: ["sales_order_id", "warehouse_id", "state"],
   SalesOrder: ["account_id", "currency", "state"],
   SalesOrderLine: ["sales_order_id", "item_id", "quantity", "fulfilled_quantity", "unit_price"],
@@ -196,7 +229,12 @@ function units(v: unknown): bigint | null {
 }
 
 /** Every row a filtered list answers, page by page. A pharmaceutical fact set is small per key. */
-async function all(store: EntityStore, tenantId: string, entity: string, filters: readonly ListFilter[]): Promise<EntityRecord[]> {
+async function all(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+): Promise<EntityRecord[]> {
   const out: EntityRecord[] = [];
   let cursor: string | null = null;
   for (let pages = 0; pages < 200; pages++) {
@@ -205,7 +243,9 @@ async function all(store: EntityStore, tenantId: string, entity: string, filters
     if (page.nextCursor === null || page.nextCursor === cursor) return out;
     cursor = page.nextCursor;
   }
-  throw new Error(`pharma: more than 40,000 ${entity} rows answer one key; refusing to decide from a prefix`);
+  throw new Error(
+    `pharma: more than 40,000 ${entity} rows answer one key; refusing to decide from a prefix`,
+  );
 }
 
 const eq = (field: string, value: string): ListFilter => ({ field, op: "eq", value });
@@ -233,7 +273,9 @@ class Facts {
 
   async productForItem(itemId: string | null): Promise<EntityRecord | null> {
     if (itemId === null) return null;
-    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.product, [eq("item_id", itemId)]);
+    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.product, [
+      eq("item_id", itemId),
+    ]);
     return rows[0] ?? null;
   }
 
@@ -247,13 +289,17 @@ class Facts {
 
   async storageProfile(warehouseId: string | null): Promise<EntityRecord | null> {
     if (warehouseId === null) return null;
-    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.storage, [eq("warehouse_id", warehouseId)]);
+    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.storage, [
+      eq("warehouse_id", warehouseId),
+    ]);
     return rows[0] ?? null;
   }
 
   async customer(accountId: string | null): Promise<EntityRecord | null> {
     if (accountId === null) return null;
-    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.customer, [eq("account_id", accountId)]);
+    const rows = await all(this.store, this.tenantId, PHARMA_ENTITY.customer, [
+      eq("account_id", accountId),
+    ]);
     return rows[0] ?? null;
   }
 }
@@ -269,7 +315,16 @@ const OUTBOUND_TYPES = new Set(["issue", "transfer_out", "sample_disbursement"])
  * else. Only `released` stock is sold, issued, disbursed as a sample or moved to a sellable place.
  */
 const STATUS_PERMITS: Readonly<Record<string, ReadonlySet<string>>> = Object.freeze({
-  released: new Set(["receipt", "issue", "transfer_in", "transfer_out", "adjustment", "return", "sample_disbursement", "destruction"]),
+  released: new Set([
+    "receipt",
+    "issue",
+    "transfer_in",
+    "transfer_out",
+    "adjustment",
+    "return",
+    "sample_disbursement",
+    "destruction",
+  ]),
   quarantine: new Set(["receipt", "adjustment", "return", "destruction"]),
   rejected: new Set(["return", "destruction"]),
   recalled: new Set(["return", "destruction"]),
@@ -287,7 +342,11 @@ const STORAGE_SUPPORT_FIELD: Readonly<Record<string, string>> = Object.freeze({
   frozen: "supports_frozen",
 });
 
-function storageRefusal(product: EntityRecord, profile: EntityRecord | null, warehouseLabel: string): WriteGuardBlock | null {
+function storageRefusal(
+  product: EntityRecord,
+  profile: EntityRecord | null,
+  warehouseLabel: string,
+): WriteGuardBlock | null {
   if (profile === null) return null;
   const storageClass = text(product, "storage_class") ?? "ambient";
   const field = STORAGE_SUPPORT_FIELD[storageClass];
@@ -299,7 +358,11 @@ function storageRefusal(product: EntityRecord, profile: EntityRecord | null, war
     );
   }
   const schedule = text(product, "controlled_schedule") ?? "none";
-  if (schedule !== "none" && profile["controlled_drug_vault"] !== true && !isQuarantineArea(profile)) {
+  if (
+    schedule !== "none" &&
+    profile["controlled_drug_vault"] !== true &&
+    !isQuarantineArea(profile)
+  ) {
     return refuse(
       "pharma_controlled_storage_required",
       `this product is a controlled drug (${schedule}), and ${warehouseLabel} is not a controlled-drug store`,
@@ -329,9 +392,13 @@ export async function lotBalance(
   warehouseId: string,
   excludeShipmentLotId: string | null = null,
 ): Promise<LotBalance> {
-  if (!facts.storedBalances) return derivedLotBalance(facts, lot, warehouseId, excludeShipmentLotId);
+  if (!facts.storedBalances)
+    return derivedLotBalance(facts, lot, warehouseId, excludeShipmentLotId);
   const lotId = String(lot["id"]);
-  const rows = await all(facts.store, facts.tenantId, "PharmaLotBalance", [eq("pharma_lot_id", lotId), eq("warehouse_id", warehouseId)]);
+  const rows = await all(facts.store, facts.tenantId, "PharmaLotBalance", [
+    eq("pharma_lot_id", lotId),
+    eq("warehouse_id", warehouseId),
+  ]);
   const row = rows.length === 1 ? rows[0]! : null;
   if (row === null) return derivedLotBalance(facts, lot, warehouseId, excludeShipmentLotId);
   const onHand = units(row["quantity_on_hand"]) ?? 0n;
@@ -376,13 +443,21 @@ export async function derivedLotBalance(
     ]);
     for (const m of moves) onHand += movementDelta(m) ?? 0n;
   }
-  for (const r of await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [eq("pharma_lot_id", lotId)])) {
+  for (const r of await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     const gr = await facts.get("GoodsReceipt", text(r, "goods_receipt_id"));
-    if (gr !== null && text(gr, "status") === "posted" && text(gr, "warehouse_id") === warehouseId) {
+    if (
+      gr !== null &&
+      text(gr, "status") === "posted" &&
+      text(gr, "warehouse_id") === warehouseId
+    ) {
       onHand += units(r["quantity"]) ?? 0n;
     }
   }
-  for (const s of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [eq("pharma_lot_id", lotId)])) {
+  for (const s of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     if (excludeShipmentLotId !== null && String(s["id"]) === excludeShipmentLotId) continue;
     const shipment = await facts.get("Shipment", text(s, "shipment_id"));
     if (shipment === null || text(shipment, "warehouse_id") !== warehouseId) continue;
@@ -395,7 +470,9 @@ export async function derivedLotBalance(
 }
 
 async function underOpenExcursion(facts: Facts, lotId: string): Promise<boolean> {
-  for (const link of await all(facts.store, facts.tenantId, PHARMA_ENTITY.excursionLot, [eq("pharma_lot_id", lotId)])) {
+  for (const link of await all(facts.store, facts.tenantId, PHARMA_ENTITY.excursionLot, [
+    eq("pharma_lot_id", lotId),
+  ])) {
     const ex = await facts.get(PHARMA_ENTITY.excursion, text(link, "excursion_id"));
     if (ex !== null && text(ex, "state") === "open") return true;
   }
@@ -403,7 +480,11 @@ async function underOpenExcursion(facts: Facts, lotId: string): Promise<boolean>
 }
 
 /** Why a batch may not leave a sellable location today, or null. */
-async function saleabilityRefusal(facts: Facts, lot: EntityRecord, on: string): Promise<WriteGuardBlock | null> {
+async function saleabilityRefusal(
+  facts: Facts,
+  lot: EntityRecord,
+  on: string,
+): Promise<WriteGuardBlock | null> {
   const lotNumber = text(lot, "lot_number");
   const status = text(lot, "qa_status") ?? "quarantine";
   if (status !== "released") {
@@ -415,7 +496,10 @@ async function saleabilityRefusal(facts: Facts, lot: EntityRecord, on: string): 
   }
   const expires = day(lot["expires_on"]);
   if (expires !== null && expires < on) {
-    return refuse("pharma_lot_expired", `batch ${lotNumber ?? "?"} expired on ${expires}`, { lotNumber, expiresOn: expires });
+    return refuse("pharma_lot_expired", `batch ${lotNumber ?? "?"} expired on ${expires}`, {
+      lotNumber,
+      expiresOn: expires,
+    });
   }
   if (await underOpenExcursion(facts, String(lot["id"]))) {
     return refuse(
@@ -452,7 +536,13 @@ async function fefoRefusal(
   const earlier = candidates
     .filter((c) => String(c["id"]) !== String(lot["id"]))
     .map((c) => ({ c, expires: day(c["expires_on"]) }))
-    .filter((x): x is { c: EntityRecord; expires: string } => x.expires !== null && x.expires < chosenExpiry && x.expires >= minimumExpiry && x.expires >= on)
+    .filter(
+      (x): x is { c: EntityRecord; expires: string } =>
+        x.expires !== null &&
+        x.expires < chosenExpiry &&
+        x.expires >= minimumExpiry &&
+        x.expires >= on,
+    )
     .sort((a, b) => (a.expires < b.expires ? -1 : a.expires > b.expires ? 1 : 0));
   for (const { c, expires } of earlier) {
     if (await underOpenExcursion(facts, String(c["id"]))) continue;
@@ -462,7 +552,12 @@ async function fefoRefusal(
       return refuse(
         "pharma_fefo_violation",
         `batch ${text(c, "lot_number") ?? "?"} expires earlier (${expires}) and ${renderUnits(free, QTY_SCALE)} of it is free in this warehouse; take it first (first expiry, first out)`,
-        { earlierLotId: String(c["id"]), earlierLotNumber: text(c, "lot_number"), earlierExpiresOn: expires, available: renderUnits(free, QTY_SCALE) },
+        {
+          earlierLotId: String(c["id"]),
+          earlierLotNumber: text(c, "lot_number"),
+          earlierExpiresOn: expires,
+          available: renderUnits(free, QTY_SCALE),
+        },
       );
     }
   }
@@ -480,7 +575,9 @@ const SCHEDULE_AUTHORISATION: Readonly<Record<string, string>> = Object.freeze({
 });
 
 async function validLicences(facts: Facts, accountId: string, on: string): Promise<EntityRecord[]> {
-  const rows = await all(facts.store, facts.tenantId, PHARMA_ENTITY.licence, [eq("account_id", accountId)]);
+  const rows = await all(facts.store, facts.tenantId, PHARMA_ENTITY.licence, [
+    eq("account_id", accountId),
+  ]);
   return rows.filter((l) => {
     if (text(l, "status") !== "active") return false;
     const from = day(l["valid_from"]);
@@ -490,7 +587,12 @@ async function validLicences(facts: Facts, accountId: string, on: string): Promi
 }
 
 /** Why this account may not be sold this product today, or null. */
-async function licenceRefusal(facts: Facts, accountId: string | null, product: EntityRecord | null, on: string): Promise<WriteGuardBlock | null> {
+async function licenceRefusal(
+  facts: Facts,
+  accountId: string | null,
+  product: EntityRecord | null,
+  on: string,
+): Promise<WriteGuardBlock | null> {
   if (accountId === null) return null;
   const licences = await validLicences(facts, accountId, on);
   if (!licences.some((l) => GENERAL_LICENCE_TYPES.has(text(l, "licence_type") ?? ""))) {
@@ -537,9 +639,14 @@ async function registrationAndPriceRefusal(
       { accountId },
     );
   }
-  const regs = await all(facts.store, facts.tenantId, PHARMA_ENTITY.registration, [eq("pharma_product_id", String(product["id"]))]);
+  const regs = await all(facts.store, facts.tenantId, PHARMA_ENTITY.registration, [
+    eq("pharma_product_id", String(product["id"])),
+  ]);
   const reg = regs.find(
-    (r) => text(r, "market")?.toUpperCase() === market && text(r, "status") === "active" && (day(r["expires_on"]) ?? "") >= on,
+    (r) =>
+      text(r, "market")?.toUpperCase() === market &&
+      text(r, "status") === "active" &&
+      (day(r["expires_on"]) ?? "") >= on,
   );
   if (reg === undefined) {
     return refuse(
@@ -589,7 +696,11 @@ async function registrationAndPriceRefusal(
  * `updated_by` as the handler stamps it for this transition (ADR-0421); a write naming no person —
  * an api-key, a job — cannot show it was someone else, so it is refused rather than assumed.
  */
-function fourEyesRefusal(input: WriteGuardInput, forbidden: readonly (string | null)[], act: string): WriteGuardBlock | null {
+function fourEyesRefusal(
+  input: WriteGuardInput,
+  forbidden: readonly (string | null)[],
+  act: string,
+): WriteGuardBlock | null {
   const actor = text(input.after, "updated_by");
   if (actor === null) {
     return refuse(
@@ -598,7 +709,10 @@ function fourEyesRefusal(input: WriteGuardInput, forbidden: readonly (string | n
     );
   }
   if (forbidden.some((f) => f !== null && f === actor)) {
-    return refuse("pharma_four_eyes", `${act} must be done by a different person from the one who raised or received it`);
+    return refuse(
+      "pharma_four_eyes",
+      `${act} must be done by a different person from the one who raised or received it`,
+    );
   }
   return null;
 }
@@ -613,12 +727,21 @@ function productGuard(): WriteGuard {
     if (input.entity === PHARMA_ENTITY.product) {
       const a = input.after;
       const b = input.before;
-      if (b !== null && text(a, "gtin") === text(b, "gtin") && text(a, "item_id") === text(b, "item_id") && text(a, "tracking_level") === text(b, "tracking_level")) {
+      if (
+        b !== null &&
+        text(a, "gtin") === text(b, "gtin") &&
+        text(a, "item_id") === text(b, "item_id") &&
+        text(a, "tracking_level") === text(b, "tracking_level")
+      ) {
         return null;
       }
       const gtin = text(a, "gtin");
       if (gtin === null || !/^\d{14}$/.test(gtin) || !gtinCheckDigitValid(gtin)) {
-        return refuse("pharma_gtin_invalid", "gtin is the 14-digit GS1 GTIN with a valid check digit (pad a GTIN-13 with a leading zero)", { gtin });
+        return refuse(
+          "pharma_gtin_invalid",
+          "gtin is the 14-digit GS1 GTIN with a valid check digit (pad a GTIN-13 with a leading zero)",
+          { gtin },
+        );
       }
       const item = await facts.get("Item", text(a, "item_id"));
       if (item === null) return null;
@@ -627,13 +750,19 @@ function productGuard(): WriteGuard {
         return refuse(
           "pharma_item_tracking_mismatch",
           `a pharmaceutical product traced by ${level} needs its item tracked by ${level} with expiry tracked; set the item's tracking to '${level}' and expiry_tracked to true first`,
-          { trackingLevel: level, itemTracking: text(item, "tracking"), itemExpiryTracked: item["expiry_tracked"] === true },
+          {
+            trackingLevel: level,
+            itemTracking: text(item, "tracking"),
+            itemExpiryTracked: item["expiry_tracked"] === true,
+          },
         );
       }
       return null;
     }
     if (input.entity === "Item" && input.operation === "update" && input.before !== null) {
-      const changed = text(input.after, "tracking") !== text(input.before, "tracking") || input.after["expiry_tracked"] !== input.before["expiry_tracked"];
+      const changed =
+        text(input.after, "tracking") !== text(input.before, "tracking") ||
+        input.after["expiry_tracked"] !== input.before["expiry_tracked"];
       if (!changed || input.id === null) return null;
       const product = await facts.productForItem(input.id);
       if (product === null) return null;
@@ -666,14 +795,23 @@ function lotGuard(config: PharmaDistributionConfig): WriteGuard {
       const made = day(a["manufactured_on"]);
       const expires = day(a["expires_on"]);
       if (made !== null && expires !== null && made >= expires) {
-        return refuse("pharma_lot_dates_invalid", "a batch expires after it is manufactured", { manufacturedOn: made, expiresOn: expires });
+        return refuse("pharma_lot_dates_invalid", "a batch expires after it is manufactured", {
+          manufacturedOn: made,
+          expiresOn: expires,
+        });
       }
       return null;
     }
     const b = input.before;
     if (b === null) return null;
     if (input.operation === "update") {
-      for (const f of ["pharma_product_id", "item_id", "lot_number", "expires_on", "manufactured_on"]) {
+      for (const f of [
+        "pharma_product_id",
+        "item_id",
+        "lot_number",
+        "expires_on",
+        "manufactured_on",
+      ]) {
         const before = f.endsWith("_on") ? day(b[f]) : text(b, f);
         const after = f.endsWith("_on") ? day(a[f]) : text(a, f);
         if (before !== after) {
@@ -686,23 +824,37 @@ function lotGuard(config: PharmaDistributionConfig): WriteGuard {
       }
       return null;
     }
-    if (input.operation === "transition" && text(a, "qa_status") === "released" && text(b, "qa_status") !== "released") {
+    if (
+      input.operation === "transition" &&
+      text(a, "qa_status") === "released" &&
+      text(b, "qa_status") !== "released"
+    ) {
       const receivers = new Set<string | null>([text(b, "created_by")]);
       const lotNumber = text(b, "lot_number");
       const itemId = text(b, "item_id");
       if (lotNumber !== null && itemId !== null) {
-        for (const m of await all(facts.store, facts.tenantId, "StockMovement", [eq("item_id", itemId), eq("lot_number", lotNumber), eq("movement_type", "receipt")])) {
+        for (const m of await all(facts.store, facts.tenantId, "StockMovement", [
+          eq("item_id", itemId),
+          eq("lot_number", lotNumber),
+          eq("movement_type", "receipt"),
+        ])) {
           receivers.add(text(m, "created_by"));
         }
       }
-      for (const r of await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [eq("pharma_lot_id", String(b["id"]))])) {
+      for (const r of await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [
+        eq("pharma_lot_id", String(b["id"])),
+      ])) {
         receivers.add(text(r, "created_by"));
       }
       const fourEyes = fourEyesRefusal(input, [...receivers], "Releasing a batch");
       if (fourEyes !== null) return fourEyes;
       const expires = day(b["expires_on"]);
       if (expires !== null && expires < today(config)) {
-        return refuse("pharma_lot_expired", `batch ${lotNumber ?? "?"} expired on ${expires}; it can only be destroyed`, { expiresOn: expires });
+        return refuse(
+          "pharma_lot_expired",
+          `batch ${lotNumber ?? "?"} expired on ${expires}; it can only be destroyed`,
+          { expiresOn: expires },
+        );
       }
     }
     return null;
@@ -720,7 +872,10 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
     const type = text(m, "movement_type") ?? "";
     const lotNumber = text(m, "lot_number");
     if (lotNumber === null) {
-      return refuse("pharma_lot_required", "every stock movement of a pharmaceutical product names its batch (lot_number)");
+      return refuse(
+        "pharma_lot_required",
+        "every stock movement of a pharmaceutical product names its batch (lot_number)",
+      );
     }
     const lot = await facts.lotByNumber(String(product["id"]), lotNumber);
     if (lot === null) {
@@ -733,16 +888,22 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
     const lotExpiry = day(lot["expires_on"]);
     const movedExpiry = day(m["expiry_date"]);
     if (movedExpiry !== null && movedExpiry !== lotExpiry) {
-      return refuse("pharma_lot_expiry_mismatch", `batch ${lotNumber} expires on ${lotExpiry ?? "?"}, not ${movedExpiry}`, {
-        lotNumber,
-        expiresOn: lotExpiry,
-      });
+      return refuse(
+        "pharma_lot_expiry_mismatch",
+        `batch ${lotNumber} expires on ${lotExpiry ?? "?"}, not ${movedExpiry}`,
+        {
+          lotNumber,
+          expiresOn: lotExpiry,
+        },
+      );
     }
     const warehouseId = text(m, "warehouse_id");
     const here = await facts.storageProfile(warehouseId);
     const destination = await facts.storageProfile(text(m, "destination_warehouse_id"));
     // Into a quarantine area is always allowed: that is where stock that may not be sold goes.
-    const intoQuarantine = (type === "transfer_in" && isQuarantineArea(here)) || (type === "transfer_out" && isQuarantineArea(destination));
+    const intoQuarantine =
+      (type === "transfer_in" && isQuarantineArea(here)) ||
+      (type === "transfer_out" && isQuarantineArea(destination));
     const status = text(lot, "qa_status") ?? "quarantine";
     if (!intoQuarantine && !(STATUS_PERMITS[status]?.has(type) ?? false)) {
       return refuse(
@@ -765,7 +926,10 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
     const outbound = OUTBOUND_TYPES.has(type) && !intoQuarantine;
     if (outbound) {
       if ((type === "issue" || type === "sample_disbursement") && isQuarantineArea(here)) {
-        return refuse("pharma_quarantine_location", "nothing is issued from a quarantine area; restock it to a saleable location after a qualified person decides");
+        return refuse(
+          "pharma_quarantine_location",
+          "nothing is issued from a quarantine area; restock it to a saleable location after a qualified person decides",
+        );
       }
       const saleable = await saleabilityRefusal(facts, lot, on);
       if (saleable !== null) return saleable;
@@ -773,12 +937,19 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
     const delta = movementDelta(m);
     if (delta !== null && delta < 0n && warehouseId !== null) {
       const balance = await lotBalance(facts, lot, warehouseId);
-      const free = type === "destruction" || type === "return" ? balance.onHand : balance.onHand - balance.allocated;
+      const free =
+        type === "destruction" || type === "return"
+          ? balance.onHand
+          : balance.onHand - balance.allocated;
       if (free < -delta) {
         return refuse(
           "pharma_lot_insufficient",
           `batch ${lotNumber} has ${renderUnits(free < 0n ? 0n : free, QTY_SCALE)} free in this warehouse and this movement takes ${renderUnits(-delta, QTY_SCALE)}`,
-          { lotNumber, available: renderUnits(free < 0n ? 0n : free, QTY_SCALE), requested: renderUnits(-delta, QTY_SCALE) },
+          {
+            lotNumber,
+            available: renderUnits(free < 0n ? 0n : free, QTY_SCALE),
+            requested: renderUnits(-delta, QTY_SCALE),
+          },
         );
       }
       if (type === "issue" && warehouseId !== null) {
@@ -790,7 +961,10 @@ function movementGuard(config: PharmaDistributionConfig): WriteGuard {
   };
 }
 
-async function lineContext(facts: Facts, lineId: string | null): Promise<{ line: EntityRecord; order: EntityRecord; product: EntityRecord | null } | null> {
+async function lineContext(
+  facts: Facts,
+  lineId: string | null,
+): Promise<{ line: EntityRecord; order: EntityRecord; product: EntityRecord | null } | null> {
   const line = await facts.get("SalesOrderLine", lineId);
   if (line === null) return null;
   const order = await facts.get("SalesOrder", text(line, "sales_order_id"));
@@ -812,22 +986,32 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
     if (shipment === null) return null;
     const shipmentState = text(shipment, "state") ?? "pending";
     if (!OPEN_SHIPMENT_STATES.has(shipmentState)) {
-      return refuse("pharma_allocation_locked", `this shipment is ${shipmentState}; the batches it carried are a record and no longer change`, {
-        shipmentState,
-      });
+      return refuse(
+        "pharma_allocation_locked",
+        `this shipment is ${shipmentState}; the batches it carried are a record and no longer change`,
+        {
+          shipmentState,
+        },
+      );
     }
     if (input.before !== null && input.operation !== "delete") {
       const moved = text(input.before, "shipment_id") !== text(rec, "shipment_id");
       const prior = await facts.get("Shipment", text(input.before, "shipment_id"));
       if (moved && prior !== null && !OPEN_SHIPMENT_STATES.has(text(prior, "state") ?? "pending")) {
-        return refuse("pharma_allocation_locked", "a batch picked onto a shipped shipment stays on it");
+        return refuse(
+          "pharma_allocation_locked",
+          "a batch picked onto a shipped shipment stays on it",
+        );
       }
     }
     if (input.operation === "delete") return null;
     const ctx = await lineContext(facts, text(rec, "sales_order_line_id"));
     const lot = await facts.get(PHARMA_ENTITY.lot, text(rec, "pharma_lot_id"));
     if (ctx === null || lot === null) return null;
-    if (text(ctx.line, "sales_order_id") !== text(shipment, "sales_order_id") || text(lot, "item_id") !== text(ctx.line, "item_id")) {
+    if (
+      text(ctx.line, "sales_order_id") !== text(shipment, "sales_order_id") ||
+      text(lot, "item_id") !== text(ctx.line, "item_id")
+    ) {
       return refuse(
         "pharma_allocation_mismatch",
         "a picked batch is of the order line's item, and the order line is on the shipment's sales order",
@@ -835,7 +1019,10 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
     }
     const warehouseId = text(shipment, "warehouse_id");
     if (warehouseId === null) {
-      return refuse("pharma_shipment_warehouse_unset", "set the shipment's warehouse before picking batches onto it");
+      return refuse(
+        "pharma_shipment_warehouse_unset",
+        "set the shipment's warehouse before picking batches onto it",
+      );
     }
     const on = today(config);
     const saleable = await saleabilityRefusal(facts, lot, on);
@@ -857,17 +1044,23 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
     const qty = units(rec["quantity"]) ?? 0n;
     const self = input.id;
     let pickedForLine = 0n;
-    for (const other of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [eq("sales_order_line_id", String(ctx.line["id"]))])) {
+    for (const other of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [
+      eq("sales_order_line_id", String(ctx.line["id"])),
+    ])) {
       if (self !== null && String(other["id"]) === self) continue;
       const sh = await facts.get("Shipment", text(other, "shipment_id"));
-      if (sh !== null && OPEN_SHIPMENT_STATES.has(text(sh, "state") ?? "pending")) pickedForLine += units(other["quantity"]) ?? 0n;
+      if (sh !== null && OPEN_SHIPMENT_STATES.has(text(sh, "state") ?? "pending"))
+        pickedForLine += units(other["quantity"]) ?? 0n;
     }
     const remainder = remainderOf(ctx.line);
     if (pickedForLine + qty > remainder) {
       return refuse(
         "pharma_allocation_exceeds_line",
         `the order line has ${renderUnits(remainder, QTY_SCALE)} left to ship and ${renderUnits(pickedForLine, QTY_SCALE)} is already picked`,
-        { remaining: renderUnits(remainder, QTY_SCALE), picked: renderUnits(pickedForLine, QTY_SCALE) },
+        {
+          remaining: renderUnits(remainder, QTY_SCALE),
+          picked: renderUnits(pickedForLine, QTY_SCALE),
+        },
       );
     }
     const balance = await lotBalance(facts, lot, warehouseId, self);
@@ -876,7 +1069,11 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
       return refuse(
         "pharma_lot_insufficient",
         `batch ${text(lot, "lot_number") ?? "?"} has ${renderUnits(free < 0n ? 0n : free, QTY_SCALE)} free in this warehouse`,
-        { lotNumber: text(lot, "lot_number"), available: renderUnits(free < 0n ? 0n : free, QTY_SCALE), requested: renderUnits(qty, QTY_SCALE) },
+        {
+          lotNumber: text(lot, "lot_number"),
+          available: renderUnits(free < 0n ? 0n : free, QTY_SCALE),
+          requested: renderUnits(qty, QTY_SCALE),
+        },
       );
     }
     return fefoRefusal(facts, lot, warehouseId, on, minimumExpiry, self);
@@ -886,7 +1083,8 @@ function shipmentLotGuard(config: PharmaDistributionConfig): WriteGuard {
 /** A shipment of pharmaceutical lines ships only the batches picked for it, all still saleable. */
 function shipmentGuard(config: PharmaDistributionConfig): WriteGuard {
   return async (input) => {
-    if (input.entity !== "Shipment" || input.operation === "delete" || input.operation === "create") return null;
+    if (input.entity !== "Shipment" || input.operation === "delete" || input.operation === "create")
+      return null;
     // A stored batch balance counts a pick against the warehouse its shipment ships from (ADR-0542), so
     // that warehouse is fixed once batches are picked: moving it would leave the picks counted where
     // the stock is not. Unpick, change the warehouse, pick again.
@@ -894,22 +1092,31 @@ function shipmentGuard(config: PharmaDistributionConfig): WriteGuard {
       config.storedLotBalances === true &&
       input.id !== null &&
       text(input.before, "warehouse_id") !== text(input.after, "warehouse_id") &&
-      (await all(input.store, input.tenantId, PHARMA_ENTITY.shipmentLot, [eq("shipment_id", input.id)])).length > 0
+      (
+        await all(input.store, input.tenantId, PHARMA_ENTITY.shipmentLot, [
+          eq("shipment_id", input.id),
+        ])
+      ).length > 0
     ) {
       return refuse(
         "pharma_allocation_locked",
         "batches are picked onto this shipment from its warehouse; remove the picks before changing the warehouse",
       );
     }
-    if (text(input.after, "state") !== "shipped" || text(input.before, "state") === "shipped") return null;
+    if (text(input.after, "state") !== "shipped" || text(input.before, "state") === "shipped")
+      return null;
     const facts = new Facts(input.store, input.tenantId);
     const shipmentId = input.id;
     const orderId = text(input.after, "sales_order_id");
     if (shipmentId === null || orderId === null) return null;
     const order = await facts.get("SalesOrder", orderId);
-    const picks = await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [eq("shipment_id", shipmentId)]);
+    const picks = await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [
+      eq("shipment_id", shipmentId),
+    ]);
     const on = today(config);
-    for (const line of await all(facts.store, facts.tenantId, "SalesOrderLine", [eq("sales_order_id", orderId)])) {
+    for (const line of await all(facts.store, facts.tenantId, "SalesOrderLine", [
+      eq("sales_order_id", orderId),
+    ])) {
       const product = await facts.productForItem(text(line, "item_id"));
       if (product === null) continue;
       const remainder = remainderOf(line);
@@ -920,7 +1127,11 @@ function shipmentGuard(config: PharmaDistributionConfig): WriteGuard {
         return refuse(
           "pharma_shipment_not_allocated",
           `order line '${text(line, "description") ?? String(line["id"])}' ships ${renderUnits(remainder, QTY_SCALE)} and ${renderUnits(picked, QTY_SCALE)} is picked by batch; pick the batches (ShipmentLot) for the whole line first`,
-          { salesOrderLineId: String(line["id"]), remaining: renderUnits(remainder, QTY_SCALE), picked: renderUnits(picked, QTY_SCALE) },
+          {
+            salesOrderLineId: String(line["id"]),
+            remaining: renderUnits(remainder, QTY_SCALE),
+            picked: renderUnits(picked, QTY_SCALE),
+          },
         );
       }
       const licence = await licenceRefusal(facts, text(order, "account_id"), product, on);
@@ -945,14 +1156,23 @@ function receiptGuard(): WriteGuard {
       const gr = await facts.get("GoodsReceipt", text(rec, "goods_receipt_id"));
       if (gr === null) return null;
       if (text(gr, "status") !== "draft") {
-        return refuse("pharma_allocation_locked", `this goods receipt is ${text(gr, "status") ?? "?"}; the batches it received are a record and no longer change`);
+        return refuse(
+          "pharma_allocation_locked",
+          `this goods receipt is ${text(gr, "status") ?? "?"}; the batches it received are a record and no longer change`,
+        );
       }
       if (input.operation === "delete") return null;
       const line = await facts.get("PurchaseOrderLine", text(rec, "purchase_order_line_id"));
       const lot = await facts.get(PHARMA_ENTITY.lot, text(rec, "pharma_lot_id"));
       if (line === null || lot === null) return null;
-      if (text(line, "purchase_order_id") !== text(gr, "purchase_order_id") || text(lot, "item_id") !== text(line, "item_id")) {
-        return refuse("pharma_allocation_mismatch", "a received batch is of the order line's item, and the order line is on the receipt's purchase order");
+      if (
+        text(line, "purchase_order_id") !== text(gr, "purchase_order_id") ||
+        text(lot, "item_id") !== text(line, "item_id")
+      ) {
+        return refuse(
+          "pharma_allocation_mismatch",
+          "a received batch is of the order line's item, and the order line is on the receipt's purchase order",
+        );
       }
       if (text(lot, "qa_status") !== "quarantine") {
         return refuse(
@@ -962,17 +1182,28 @@ function receiptGuard(): WriteGuard {
       }
       const product = await facts.productForItem(text(line, "item_id"));
       const profile = await facts.storageProfile(text(gr, "warehouse_id"));
-      if (product !== null && !isQuarantineArea(profile)) return storageRefusal(product, profile, "the receipt's warehouse");
+      if (product !== null && !isQuarantineArea(profile))
+        return storageRefusal(product, profile, "the receipt's warehouse");
       return null;
     }
     if (input.entity !== "GoodsReceipt" || input.operation === "delete") return null;
-    if (text(input.after, "status") !== "posted" || text(input.before, "status") === "posted" || input.id === null) return null;
+    if (
+      text(input.after, "status") !== "posted" ||
+      text(input.before, "status") === "posted" ||
+      input.id === null
+    )
+      return null;
     const poId = text(input.after, "purchase_order_id");
     if (poId === null) return null;
-    const picks = await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [eq("goods_receipt_id", input.id)]);
-    for (const line of await all(facts.store, facts.tenantId, "PurchaseOrderLine", [eq("purchase_order_id", poId)])) {
+    const picks = await all(facts.store, facts.tenantId, PHARMA_ENTITY.receiptLot, [
+      eq("goods_receipt_id", input.id),
+    ]);
+    for (const line of await all(facts.store, facts.tenantId, "PurchaseOrderLine", [
+      eq("purchase_order_id", poId),
+    ])) {
       if ((await facts.productForItem(text(line, "item_id"))) === null) continue;
-      const outstanding = (units(line["quantity"]) ?? 0n) - (units(line["received_quantity"]) ?? 0n);
+      const outstanding =
+        (units(line["quantity"]) ?? 0n) - (units(line["received_quantity"]) ?? 0n);
       if (outstanding <= 0n) continue;
       const received = picks
         .filter((p) => text(p, "purchase_order_line_id") === String(line["id"]))
@@ -981,7 +1212,11 @@ function receiptGuard(): WriteGuard {
         return refuse(
           "pharma_receipt_not_allocated",
           `order line '${text(line, "description") ?? String(line["id"])}' receives ${renderUnits(outstanding, QTY_SCALE)} and ${renderUnits(received, QTY_SCALE)} is recorded by batch; record the batches (ReceiptLot) for the whole line first`,
-          { purchaseOrderLineId: String(line["id"]), outstanding: renderUnits(outstanding, QTY_SCALE), recorded: renderUnits(received, QTY_SCALE) },
+          {
+            purchaseOrderLineId: String(line["id"]),
+            outstanding: renderUnits(outstanding, QTY_SCALE),
+            recorded: renderUnits(received, QTY_SCALE),
+          },
         );
       }
     }
@@ -994,10 +1229,19 @@ function salesGuard(config: PharmaDistributionConfig): WriteGuard {
   return async (input) => {
     const facts = new Facts(input.store, input.tenantId);
     const on = today(config);
-    if (input.entity === "SalesOrderLine" && (input.operation === "create" || input.operation === "update")) {
+    if (
+      input.entity === "SalesOrderLine" &&
+      (input.operation === "create" || input.operation === "update")
+    ) {
       const a = input.after;
       const b = input.before;
-      if (b !== null && text(a, "item_id") === text(b, "item_id") && toUnits(a["unit_price"], 4) === toUnits(b["unit_price"], 4) && a["unit_price"] !== undefined && text(a, "sales_order_id") === text(b, "sales_order_id")) {
+      if (
+        b !== null &&
+        text(a, "item_id") === text(b, "item_id") &&
+        toUnits(a["unit_price"], 4) === toUnits(b["unit_price"], 4) &&
+        a["unit_price"] !== undefined &&
+        text(a, "sales_order_id") === text(b, "sales_order_id")
+      ) {
         return null;
       }
       const product = await facts.productForItem(text(a, "item_id"));
@@ -1007,13 +1251,26 @@ function salesGuard(config: PharmaDistributionConfig): WriteGuard {
       if (accountId === null) return null;
       const licence = await licenceRefusal(facts, accountId, product, on);
       if (licence !== null) return licence;
-      return registrationAndPriceRefusal(facts, accountId, product, a["unit_price"], text(order, "currency"), on);
+      return registrationAndPriceRefusal(
+        facts,
+        accountId,
+        product,
+        a["unit_price"],
+        text(order, "currency"),
+        on,
+      );
     }
-    if (input.entity === "SalesOrder" && input.operation === "transition" && text(input.after, "state") === "confirmed") {
+    if (
+      input.entity === "SalesOrder" &&
+      input.operation === "transition" &&
+      text(input.after, "state") === "confirmed"
+    ) {
       if (input.id === null) return null;
       const accountId = text(input.after, "account_id");
       let controlled = false;
-      for (const line of await all(facts.store, facts.tenantId, "SalesOrderLine", [eq("sales_order_id", input.id)])) {
+      for (const line of await all(facts.store, facts.tenantId, "SalesOrderLine", [
+        eq("sales_order_id", input.id),
+      ])) {
         const product = await facts.productForItem(text(line, "item_id"));
         if (product === null) continue;
         const licence = await licenceRefusal(facts, accountId, product, on);
@@ -1021,7 +1278,9 @@ function salesGuard(config: PharmaDistributionConfig): WriteGuard {
         if ((text(product, "controlled_schedule") ?? "none") !== "none") controlled = true;
       }
       if (controlled) {
-        const approvals = await all(facts.store, facts.tenantId, PHARMA_ENTITY.controlledApproval, [eq("sales_order_id", input.id)]);
+        const approvals = await all(facts.store, facts.tenantId, PHARMA_ENTITY.controlledApproval, [
+          eq("sales_order_id", input.id),
+        ]);
         if (!approvals.some((x) => text(x, "state") === "approved")) {
           return refuse(
             "pharma_controlled_approval_required",
@@ -1031,7 +1290,11 @@ function salesGuard(config: PharmaDistributionConfig): WriteGuard {
       }
       return null;
     }
-    if (input.entity === "Invoice" && (input.operation === "create" || (input.operation === "transition" && text(input.after, "state") === "sent"))) {
+    if (
+      input.entity === "Invoice" &&
+      (input.operation === "create" ||
+        (input.operation === "transition" && text(input.after, "state") === "sent"))
+    ) {
       const accountId = text(input.after, "account_id");
       if (accountId === null || (await facts.customer(accountId)) === null) return null;
       return licenceRefusal(facts, accountId, null, on);
@@ -1049,7 +1312,10 @@ function decisionGuard(): WriteGuard {
       const rec = input.operation === "delete" ? (b ?? input.after) : input.after;
       const recall = await facts.get(PHARMA_ENTITY.recall, text(rec, "recall_id"));
       if (recall !== null && text(recall, "state") !== "draft") {
-        return refuse("pharma_recall_locked", "the batches of a recall are fixed once it is initiated; open a further recall for more batches");
+        return refuse(
+          "pharma_recall_locked",
+          "the batches of a recall are fixed once it is initiated; open a further recall for more batches",
+        );
       }
       return null;
     }
@@ -1058,31 +1324,53 @@ function decisionGuard(): WriteGuard {
     switch (input.entity) {
       case PHARMA_ENTITY.controlledApproval: {
         const order = await facts.get("SalesOrder", text(b, "sales_order_id"));
-        return fourEyesRefusal(input, [text(b, "created_by"), text(order, "created_by")], "Deciding a controlled-drug order");
+        return fourEyesRefusal(
+          input,
+          [text(b, "created_by"), text(order, "created_by")],
+          "Deciding a controlled-drug order",
+        );
       }
       case PHARMA_ENTITY.priceException:
-        return to === "approved" || to === "rejected" ? fourEyesRefusal(input, [text(b, "created_by")], "Deciding a price exception") : null;
+        return to === "approved" || to === "rejected"
+          ? fourEyesRefusal(input, [text(b, "created_by")], "Deciding a price exception")
+          : null;
       case PHARMA_ENTITY.return: {
-        const fourEyes = fourEyesRefusal(input, [text(b, "created_by")], "Deciding a customer return");
+        const fourEyes = fourEyesRefusal(
+          input,
+          [text(b, "created_by")],
+          "Deciding a customer return",
+        );
         if (fourEyes !== null) return fourEyes;
         if (to === "restocked") {
           const lot = await facts.get(PHARMA_ENTITY.lot, text(b, "pharma_lot_id"));
           if (lot !== null && text(lot, "qa_status") !== "released") {
-            return refuse("pharma_lot_not_released", `batch ${text(lot, "lot_number") ?? "?"} is ${text(lot, "qa_status") ?? "?"}; returned stock is restocked only into a released batch`);
+            return refuse(
+              "pharma_lot_not_released",
+              `batch ${text(lot, "lot_number") ?? "?"} is ${text(lot, "qa_status") ?? "?"}; returned stock is restocked only into a released batch`,
+            );
           }
         }
         return null;
       }
       case PHARMA_ENTITY.excursion: {
         if (text(input.after, "disposition") === null) {
-          return refuse("pharma_excursion_disposition_required", "set the excursion's disposition before assessing it");
+          return refuse(
+            "pharma_excursion_disposition_required",
+            "set the excursion's disposition before assessing it",
+          );
         }
         return fourEyesRefusal(input, [text(b, "created_by")], "Assessing a temperature excursion");
       }
       case PHARMA_ENTITY.recall: {
         if (to !== "initiated" || input.id === null) return null;
-        const lots = await all(facts.store, facts.tenantId, PHARMA_ENTITY.recallLot, [eq("recall_id", input.id)]);
-        if (lots.length === 0) return refuse("pharma_recall_has_no_lots", "name the recalled batches (RecallLot) before initiating the recall");
+        const lots = await all(facts.store, facts.tenantId, PHARMA_ENTITY.recallLot, [
+          eq("recall_id", input.id),
+        ]);
+        if (lots.length === 0)
+          return refuse(
+            "pharma_recall_has_no_lots",
+            "name the recalled batches (RecallLot) before initiating the recall",
+          );
         return null;
       }
       default:
@@ -1092,8 +1380,19 @@ function decisionGuard(): WriteGuard {
 }
 
 /** The guards, in the order they are asked. Wired by `compileOperateServer` when the pack is present. */
-export function pharmaDistributionGuards(config: PharmaDistributionConfig = {}): readonly WriteGuard[] {
-  return [productGuard(), lotGuard(config), movementGuard(config), receiptGuard(), shipmentLotGuard(config), shipmentGuard(config), salesGuard(config), decisionGuard()];
+export function pharmaDistributionGuards(
+  config: PharmaDistributionConfig = {},
+): readonly WriteGuard[] {
+  return [
+    productGuard(),
+    lotGuard(config),
+    movementGuard(config),
+    receiptGuard(),
+    shipmentLotGuard(config),
+    shipmentGuard(config),
+    salesGuard(config),
+    decisionGuard(),
+  ];
 }
 
 // ---- effects ------------------------------------------------------------------------------------
@@ -1104,7 +1403,9 @@ function stampFor(input: WriteEffectInput, config: PharmaDistributionConfig): En
 }
 
 function entered(input: WriteEffectInput, field: string, state: string): boolean {
-  return input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state;
+  return (
+    input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state
+  );
 }
 
 /**
@@ -1115,23 +1416,44 @@ function entered(input: WriteEffectInput, field: string, state: string): boolean
  */
 function recallEffect(config: PharmaDistributionConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== PHARMA_ENTITY.recall || !entered(input, "state", "initiated") || input.id === null) return;
+    if (
+      input.entity !== PHARMA_ENTITY.recall ||
+      !entered(input, "state", "initiated") ||
+      input.id === null
+    )
+      return;
     const facts = new Facts(input.store, input.tenantId);
     const stamp = stampFor(input, config);
-    for (const link of await all(facts.store, facts.tenantId, PHARMA_ENTITY.recallLot, [eq("recall_id", input.id)])) {
+    for (const link of await all(facts.store, facts.tenantId, PHARMA_ENTITY.recallLot, [
+      eq("recall_id", input.id),
+    ])) {
       const lotId = text(link, "pharma_lot_id");
       const lot = await facts.get(PHARMA_ENTITY.lot, lotId);
       if (lot === null || lotId === null) continue;
       const status = text(lot, "qa_status");
       if (status === "quarantine" || status === "released") {
-        await input.store.update(input.tenantId, PHARMA_ENTITY.lot, lotId, { qa_status: "recalled", updated_at: stamp["updated_at"], ...(stamp["updated_by"] !== undefined ? { updated_by: stamp["updated_by"] } : {}) });
+        await input.store.update(input.tenantId, PHARMA_ENTITY.lot, lotId, {
+          qa_status: "recalled",
+          updated_at: stamp["updated_at"],
+          ...(stamp["updated_by"] !== undefined ? { updated_by: stamp["updated_by"] } : {}),
+        });
       }
       const byShipment = new Map<string, bigint>();
-      for (const pick of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [eq("pharma_lot_id", lotId)])) {
+      for (const pick of await all(facts.store, facts.tenantId, PHARMA_ENTITY.shipmentLot, [
+        eq("pharma_lot_id", lotId),
+      ])) {
         const shipmentId = text(pick, "shipment_id");
         const shipment = await facts.get("Shipment", shipmentId);
-        if (shipment === null || shipmentId === null || !SHIPPED_STATES.has(text(shipment, "state") ?? "")) continue;
-        byShipment.set(shipmentId, (byShipment.get(shipmentId) ?? 0n) + (units(pick["quantity"]) ?? 0n));
+        if (
+          shipment === null ||
+          shipmentId === null ||
+          !SHIPPED_STATES.has(text(shipment, "state") ?? "")
+        )
+          continue;
+        byShipment.set(
+          shipmentId,
+          (byShipment.get(shipmentId) ?? 0n) + (units(pick["quantity"]) ?? 0n),
+        );
       }
       for (const [shipmentId, qty] of byShipment) {
         const shipment = await facts.get("Shipment", shipmentId);
@@ -1152,7 +1474,9 @@ function recallEffect(config: PharmaDistributionConfig): WriteEffect {
   };
 }
 
-const EXCURSION_DISPOSITION_STATUS: Readonly<Record<string, { from: readonly string[]; to: string }>> = Object.freeze({
+const EXCURSION_DISPOSITION_STATUS: Readonly<
+  Record<string, { from: readonly string[]; to: string }>
+> = Object.freeze({
   lots_quarantined: { from: ["released"], to: "quarantine" },
   lots_rejected: { from: ["quarantine", "released"], to: "rejected" },
 });
@@ -1160,21 +1484,34 @@ const EXCURSION_DISPOSITION_STATUS: Readonly<Record<string, { from: readonly str
 /** An assessed excursion that quarantines or rejects its batches moves their QA status with it. */
 function excursionEffect(config: PharmaDistributionConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== PHARMA_ENTITY.excursion || !entered(input, "state", "assessed") || input.id === null) return;
+    if (
+      input.entity !== PHARMA_ENTITY.excursion ||
+      !entered(input, "state", "assessed") ||
+      input.id === null
+    )
+      return;
     const rule = EXCURSION_DISPOSITION_STATUS[text(input.after, "disposition") ?? ""];
     if (rule === undefined) return;
     const stamp = stampFor(input, config);
-    for (const link of await all(input.store, input.tenantId, PHARMA_ENTITY.excursionLot, [eq("excursion_id", input.id)])) {
+    for (const link of await all(input.store, input.tenantId, PHARMA_ENTITY.excursionLot, [
+      eq("excursion_id", input.id),
+    ])) {
       const lotId = text(link, "pharma_lot_id");
       if (lotId === null) continue;
       const lot = await input.store.get(input.tenantId, PHARMA_ENTITY.lot, lotId);
       if (lot === null || !rule.from.includes(text(lot, "qa_status") ?? "")) continue;
-      await input.store.update(input.tenantId, PHARMA_ENTITY.lot, lotId, { qa_status: rule.to, updated_at: stamp["updated_at"], ...(stamp["updated_by"] !== undefined ? { updated_by: stamp["updated_by"] } : {}) });
+      await input.store.update(input.tenantId, PHARMA_ENTITY.lot, lotId, {
+        qa_status: rule.to,
+        updated_at: stamp["updated_at"],
+        ...(stamp["updated_by"] !== undefined ? { updated_by: stamp["updated_by"] } : {}),
+      });
     }
   };
 }
 
-export function pharmaDistributionEffects(config: PharmaDistributionConfig = {}): readonly WriteEffect[] {
+export function pharmaDistributionEffects(
+  config: PharmaDistributionConfig = {},
+): readonly WriteEffect[] {
   return [recallEffect(config), excursionEffect(config)];
 }
 

@@ -31,7 +31,8 @@ export function OwnIndustryPack(): ReactElement | null {
   if (view === null) return null;
   return (
     <p className="mt-2 rounded-lg border border-line bg-white px-3 py-2 text-sm text-ink">
-      <span className="font-medium">{tr("ownIndustryPack.industryPack")}</span> {describeStatus(view)}
+      <span className="font-medium">{tr("ownIndustryPack.industryPack")}</span>{" "}
+      {describeStatus(view)}
     </p>
   );
 }

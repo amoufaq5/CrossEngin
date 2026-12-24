@@ -210,7 +210,9 @@ export function addressFor(
       // mailed again on every notice. A phone needs nothing: `phone_e164`'s CHECK is already E.164,
       // which is the form a Twilio `To` normalises to. An empty address is no address: a withheld
       // applicant carries one (ADR-0571), and a provider must never be handed it.
-      return recipient.email.trim() === "" ? null : normalizeRecipientAddress("email", recipient.email);
+      return recipient.email.trim() === ""
+        ? null
+        : normalizeRecipientAddress("email", recipient.email);
     case "sms":
     case "voice_call":
       return recipient.phoneE164;
@@ -228,8 +230,12 @@ export function addressFor(
  * Who content is rendered for: a member's id and chosen language, or — for a recipient the resolver
  * does not name as a person (an applicant, ADR-0571) — no id, so no one-click link is made for them.
  */
-export function contentRecipientOf(resolved: ResolvedRecipient | undefined, userId: string): ContentRecipient {
-  const isPerson = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(userId);
+export function contentRecipientOf(
+  resolved: ResolvedRecipient | undefined,
+  userId: string,
+): ContentRecipient {
+  const isPerson =
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(userId);
   return { userId: isPerson ? userId : null, locale: resolved?.locale ?? null };
 }
 
@@ -270,10 +276,7 @@ export function emptyPreferenceMatrix(
  * representation. `dropped` is the terminal outcome that means exactly this — gave up — and it
  * keeps the original errorCode, so the audit still says why.
  */
-export function terminalOutcomeFor(
-  outcome: DeliveryOutcome,
-  willRetry: boolean,
-): DeliveryOutcome {
+export function terminalOutcomeFor(outcome: DeliveryOutcome, willRetry: boolean): DeliveryOutcome {
   if (willRetry) return outcome;
   return RETRYABLE_DELIVERY_OUTCOMES.has(outcome) ? "dropped" : outcome;
 }
@@ -568,11 +571,7 @@ async function drainDispatch(
     tenantId,
     resolved.map((r) => r.userId),
   );
-  const suppressions = await opts.resolver.activeSuppressions(
-    tenantId,
-    dispatch.channel,
-    now(),
-  );
+  const suppressions = await opts.resolver.activeSuppressions(tenantId, dispatch.channel, now());
 
   // A dispatch still `rendering` was taken again after its claim lapsed: the drain that held it
   // may have sent to some recipients before it died, and their attempts are on record.
@@ -583,7 +582,8 @@ async function drainDispatch(
 
   const recipients: DrainRecipient[] = [];
   const unaddressable: string[] = [];
-  const withheld: { readonly userId: string; readonly code: string; readonly reason: string }[] = [];
+  const withheld: { readonly userId: string; readonly code: string; readonly reason: string }[] =
+    [];
   for (const r of resolved) {
     if (r.withheld !== undefined) {
       withheld.push({ userId: r.userId, code: r.withheld.code, reason: r.withheld.reason });
@@ -671,14 +671,15 @@ async function drainDispatch(
   // Quiet hours is a tenant policy over the dispatch's own category + priority, so the action is
   // the same for every recipient; only a digest pool is per-user.
   const policy = await policyFor(opts, tenantId);
-  const decision = isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
-    ? SEND_NOW
-    : decideThrottle({
-        policy,
-        category: dispatch.category,
-        priority: dispatch.priority,
-        now: now(),
-      });
+  const decision =
+    isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
+      ? SEND_NOW
+      : decideThrottle({
+          policy,
+          category: dispatch.category,
+          priority: dispatch.priority,
+          now: now(),
+        });
 
   let deferred = 0;
   let batched = 0;
@@ -726,9 +727,21 @@ async function drainDispatch(
     // be fresh when a send that may take `sendTimeoutMs` begins, not only after it.
     await heartbeat();
     const sentAt = now().toISOString();
-    const content = await contentFor(opts, dispatch, contentRecipientOf(resolvedByUser.get(target.recipient.userId), target.recipient.userId));
+    const content = await contentFor(
+      opts,
+      dispatch,
+      contentRecipientOf(resolvedByUser.get(target.recipient.userId), target.recipient.userId),
+    );
     if (content === null && isApplicantDispatch(dispatch)) {
-      await record(unrenderedApplicantAttempt(dispatch, target.recipientAddressSha256, 1, provider, now().toISOString()));
+      await record(
+        unrenderedApplicantAttempt(
+          dispatch,
+          target.recipientAddressSha256,
+          1,
+          provider,
+          now().toISOString(),
+        ),
+      );
       dropped += 1;
       continue;
     }
@@ -829,7 +842,9 @@ async function drainRetry(
     );
     // An applicant anonymised between the first attempt and this one is said as such (ADR-0571): their
     // audience is one candidate, so a withheld answer is the answer about this recipient.
-    const applicantWithheld = isApplicantDispatch(dispatch) ? resolved.find((r) => r.withheld !== undefined)?.withheld : undefined;
+    const applicantWithheld = isApplicantDispatch(dispatch)
+      ? resolved.find((r) => r.withheld !== undefined)?.withheld
+      : undefined;
     const at = now().toISOString();
     const settled = buildDeliveryAttempt({
       dispatch,
@@ -855,21 +870,31 @@ async function drainRetry(
   // A retry landing back inside quiet hours must defer again, not slip through the window the
   // first pass respected.
   const policy = await policyFor(opts, tenantId);
-  const decision = isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
-    ? SEND_NOW
-    : decideThrottle({
-        policy,
-        category: dispatch.category,
-        priority: dispatch.priority,
-        now: now(),
-      });
+  const decision =
+    isDigestSummary(dispatch) || isApplicantDispatch(dispatch)
+      ? SEND_NOW
+      : decideThrottle({
+          policy,
+          category: dispatch.category,
+          priority: dispatch.priority,
+          now: now(),
+        });
   if (decision.action !== "send_now") {
     const releaseAt =
       decision.action === "batch"
-        ? await batchRelease(opts, tenantId, dispatch, policy, target.recipient.userId, decision, now(), {
-            dispatchRowId: due.rowId,
-            recipientAddressSha256: due.recipientAddressSha256,
-          })
+        ? await batchRelease(
+            opts,
+            tenantId,
+            dispatch,
+            policy,
+            target.recipient.userId,
+            decision,
+            now(),
+            {
+              dispatchRowId: due.rowId,
+              recipientAddressSha256: due.recipientAddressSha256,
+            },
+          )
         : decision.releaseAt;
     const throttled = throttledAttempt(
       dispatch,
@@ -888,7 +913,10 @@ async function drainRetry(
   const retryContent = await contentFor(
     opts,
     dispatch,
-    contentRecipientOf(resolved.find((r) => r.userId === target.recipient.userId), target.recipient.userId),
+    contentRecipientOf(
+      resolved.find((r) => r.userId === target.recipient.userId),
+      target.recipient.userId,
+    ),
   );
   if (retryContent === null && isApplicantDispatch(dispatch)) {
     const unrendered = unrenderedApplicantAttempt(

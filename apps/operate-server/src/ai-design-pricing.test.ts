@@ -29,13 +29,19 @@ function input(over: Partial<AiDesignPricingInput>): AiDesignPricingInput {
 
 describe("parseDeclaredModelPrice", () => {
   it("reads input and output, and an optional cached-input rate", () => {
-    expect(parseDeclaredModelPrice("3:15")).toEqual({ inputUsdPerMillion: 3, outputUsdPerMillion: 15 });
+    expect(parseDeclaredModelPrice("3:15")).toEqual({
+      inputUsdPerMillion: 3,
+      outputUsdPerMillion: 15,
+    });
     expect(parseDeclaredModelPrice("0.25:1.5:0.025")).toEqual({
       inputUsdPerMillion: 0.25,
       outputUsdPerMillion: 1.5,
       cachedInputUsdPerMillion: 0.025,
     });
-    expect(parseDeclaredModelPrice("0:0")).toEqual({ inputUsdPerMillion: 0, outputUsdPerMillion: 0 });
+    expect(parseDeclaredModelPrice("0:0")).toEqual({
+      inputUsdPerMillion: 0,
+      outputUsdPerMillion: 0,
+    });
   });
 
   it("refuses a wrong field count, a negative, a non-number and an exponent", () => {
@@ -64,14 +70,18 @@ describe("decideAiDesignPricing", () => {
   });
 
   it("serves an unpriced model under the hatch and warns that the ceiling bounds nothing", () => {
-    const d = decideAiDesignPricing(input({ pricing: "unpriced", pricingAsOf: null, allowUnpricedModel: true }));
+    const d = decideAiDesignPricing(
+      input({ pricing: "unpriced", pricingAsOf: null, allowUnpricedModel: true }),
+    );
     expect(d.refusal).toBeNull();
     expect(d.warnings[0]).toMatch(/admit every request/);
     expect(d.warnings[0]).toContain(AI_ALLOW_UNPRICED_MODEL_FLAG);
   });
 
   it("serves a self-hosted model and says its ceilings bound nothing rather than refusing", () => {
-    const d = decideAiDesignPricing(input({ pricing: "self_hosted_free", pricingAsOf: null, maxRequestDollars: null }));
+    const d = decideAiDesignPricing(
+      input({ pricing: "self_hosted_free", pricingAsOf: null, maxRequestDollars: null }),
+    );
     expect(d.refusal).toBeNull();
     expect(d.warnings[0]).toMatch(/bound nothing/);
     expect(d.warnings[0]).toContain("the $50/tenant/month ceiling");
@@ -81,8 +91,12 @@ describe("decideAiDesignPricing", () => {
     const fresh = decideAiDesignPricing(input({ pricingAsOf: "2026-11-03" }));
     expect(fresh.info[0]).toContain("checked 2026-11-03");
     expect(fresh.warnings).toEqual([]);
-    const edge = new Date(Date.parse("2026-01-01T00:00:00Z") + AI_PRICING_STALE_AFTER_DAYS * 86_400_000);
-    expect(decideAiDesignPricing(input({ pricingAsOf: "2026-01-01", now: edge })).warnings).toEqual([]);
+    const edge = new Date(
+      Date.parse("2026-01-01T00:00:00Z") + AI_PRICING_STALE_AFTER_DAYS * 86_400_000,
+    );
+    expect(decideAiDesignPricing(input({ pricingAsOf: "2026-01-01", now: edge })).warnings).toEqual(
+      [],
+    );
     const stale = decideAiDesignPricing(input({ pricingAsOf: "2026-08-01" }));
     expect(stale.warnings[0]).toMatch(/109 days ago/);
     expect(stale.warnings[0]).toContain(AI_MODEL_PRICE_FLAG);
@@ -90,7 +104,11 @@ describe("decideAiDesignPricing", () => {
 
   it("treats a declared price as enforced", () => {
     const d = decideAiDesignPricing(
-      input({ pricing: "declared", pricingAsOf: null, declaredPrice: { inputUsdPerMillion: 0, outputUsdPerMillion: 0.5 } }),
+      input({
+        pricing: "declared",
+        pricingAsOf: null,
+        declaredPrice: { inputUsdPerMillion: 0, outputUsdPerMillion: 0.5 },
+      }),
     );
     expect(d.refusal).toBeNull();
     expect(d.warnings).toEqual([]);
@@ -99,7 +117,11 @@ describe("decideAiDesignPricing", () => {
 
   it("says a declared $0 price bounds nothing rather than calling it enforced", () => {
     const d = decideAiDesignPricing(
-      input({ pricing: "declared", pricingAsOf: null, declaredPrice: { inputUsdPerMillion: 0, outputUsdPerMillion: 0 } }),
+      input({
+        pricing: "declared",
+        pricingAsOf: null,
+        declaredPrice: { inputUsdPerMillion: 0, outputUsdPerMillion: 0 },
+      }),
     );
     expect(d.refusal).toBeNull();
     expect(d.info).toEqual([]);
@@ -135,7 +157,9 @@ describe("buildDesignProviderFromEnv — pricing provenance", () => {
   });
 
   it("calls an undeclared local model self-hosted-free and a declared one declared", () => {
-    expect(buildDesignProviderFromEnv({ LOCAL_LLM_BASE_URL: "http://127.0.0.1:11434" })?.pricing).toBe("self_hosted_free");
+    expect(
+      buildDesignProviderFromEnv({ LOCAL_LLM_BASE_URL: "http://127.0.0.1:11434" })?.pricing,
+    ).toBe("self_hosted_free");
     expect(
       buildDesignProviderFromEnv(
         { LOCAL_LLM_BASE_URL: "http://127.0.0.1:11434" },

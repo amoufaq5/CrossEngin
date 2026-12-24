@@ -51,28 +51,45 @@ const KNOWN = ["--tenant", "--since", "--schema", "--format"];
 export function parsePaymentGatewayArgs(argv: readonly string[]): PaymentGatewayCommandOptions {
   const action = argv[0];
   if (action !== "connect" && action !== "disable" && action !== "status") {
-    throw new PaymentGatewayCommandUsage(`unknown payment-gateway action ${JSON.stringify(action ?? "")}`);
+    throw new PaymentGatewayCommandUsage(
+      `unknown payment-gateway action ${JSON.stringify(action ?? "")}`,
+    );
   }
   const values = new Map<string, string>();
   for (let i = 1; i < argv.length; i += 2) {
     const flag = argv[i] ?? "";
     const value = argv[i + 1];
-    if (!flag.startsWith("--") || value === undefined) throw new PaymentGatewayCommandUsage(`expected --flag value, got ${JSON.stringify(flag)}`);
+    if (!flag.startsWith("--") || value === undefined)
+      throw new PaymentGatewayCommandUsage(`expected --flag value, got ${JSON.stringify(flag)}`);
     if (!KNOWN.includes(flag)) throw new PaymentGatewayCommandUsage(`unknown argument: ${flag}`);
     values.set(flag, value);
   }
   const tenantId = values.get("--tenant");
-  if (tenantId === undefined || !UUID.test(tenantId)) throw new PaymentGatewayCommandUsage("--tenant <uuid> is required");
+  if (tenantId === undefined || !UUID.test(tenantId))
+    throw new PaymentGatewayCommandUsage("--tenant <uuid> is required");
   const since = values.get("--since") ?? null;
   if (since !== null) {
-    if (action !== "connect") throw new PaymentGatewayCommandUsage("--since is taken by connect only");
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(since) || !Number.isFinite(Date.parse(since))) {
-      throw new PaymentGatewayCommandUsage("--since is an ISO instant with an offset, e.g. 2026-12-01T00:00:00Z");
+    if (action !== "connect")
+      throw new PaymentGatewayCommandUsage("--since is taken by connect only");
+    if (
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(since) ||
+      !Number.isFinite(Date.parse(since))
+    ) {
+      throw new PaymentGatewayCommandUsage(
+        "--since is an ISO instant with an offset, e.g. 2026-12-01T00:00:00Z",
+      );
     }
   }
   const format = values.get("--format") ?? "human";
-  if (format !== "human" && format !== "json") throw new PaymentGatewayCommandUsage("--format must be human or json");
-  return { action, tenantId: tenantId.toLowerCase(), since: since === null ? null : new Date(Date.parse(since)).toISOString(), schema: values.get("--schema") ?? null, format };
+  if (format !== "human" && format !== "json")
+    throw new PaymentGatewayCommandUsage("--format must be human or json");
+  return {
+    action,
+    tenantId: tenantId.toLowerCase(),
+    since: since === null ? null : new Date(Date.parse(since)).toISOString(),
+    schema: values.get("--schema") ?? null,
+    format,
+  };
 }
 
 export interface PaymentGatewayCommandIo {
@@ -82,7 +99,10 @@ export interface PaymentGatewayCommandIo {
   readonly connect?: () => PgConnection;
 }
 
-export async function paymentGatewayCommand(argv: readonly string[], io: PaymentGatewayCommandIo): Promise<number> {
+export async function paymentGatewayCommand(
+  argv: readonly string[],
+  io: PaymentGatewayCommandIo,
+): Promise<number> {
   if (argv[0] === undefined || argv[0] === "--help" || argv[0] === "help") {
     io.stdout(paymentGatewayHelpText);
     return 0;
@@ -107,7 +127,9 @@ export async function paymentGatewayCommand(argv: readonly string[], io: Payment
   if (opts.action === "connect") {
     key = io.env[STRIPE_RESTRICTED_KEY_VAR] ?? "";
     if (key === "") {
-      io.stderr(`error: connect reads the key from ${STRIPE_RESTRICTED_KEY_VAR}, which is not set\n`);
+      io.stderr(
+        `error: connect reads the key from ${STRIPE_RESTRICTED_KEY_VAR}, which is not set\n`,
+      );
       return 2;
     }
     const c = checkRestrictedKey(key);
@@ -122,9 +144,13 @@ export async function paymentGatewayCommand(argv: readonly string[], io: Payment
     check = c;
   }
   const conn = (io.connect ?? (() => createNodePgConnection(parsePgEnvConfig())))();
-  const out = (value: unknown, human: string): void => io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
+  const out = (value: unknown, human: string): void =>
+    io.stdout(opts.format === "json" ? `${JSON.stringify(value, null, 2)}\n` : `${human}\n`);
   try {
-    const store = new PostgresPaymentGatewayStore(conn, opts.schema !== null ? { schema: opts.schema } : {});
+    const store = new PostgresPaymentGatewayStore(
+      conn,
+      opts.schema !== null ? { schema: opts.schema } : {},
+    );
     if (opts.action === "connect") {
       const c = await store.upsert({
         tenantId: opts.tenantId,
@@ -136,7 +162,15 @@ export async function paymentGatewayCommand(argv: readonly string[], io: Payment
         createdBy: "operator:cli",
       });
       out(
-        { connection: { provider: c.provider, environment: c.environment, keyHint: c.keyHint, status: c.status, syncedThrough: c.syncedThrough } },
+        {
+          connection: {
+            provider: c.provider,
+            environment: c.environment,
+            keyHint: c.keyHint,
+            status: c.status,
+            syncedThrough: c.syncedThrough,
+          },
+        },
         `connected stripe (${c.environment}, key ending ${c.keyHint}); charges created from ${c.syncedThrough ?? "now"} are recorded by erp-core-payment-gateway-sync`,
       );
       return 0;
@@ -147,7 +181,10 @@ export async function paymentGatewayCommand(argv: readonly string[], io: Payment
         io.stderr("error: the tenant has no stripe connection\n");
         return 1;
       }
-      out({ connection: { provider: c.provider, status: c.status } }, "stripe disabled; nothing is synced until it is connected again");
+      out(
+        { connection: { provider: c.provider, status: c.status } },
+        "stripe disabled; nothing is synced until it is connected again",
+      );
       return 0;
     }
     const c = await store.get(opts.tenantId, "stripe");

@@ -1,5 +1,9 @@
 import { sha256, signAwsV4Headers, type AwsCredentials } from "@crossengin/crypto";
-import { computeSmsSegments, type NotificationChannel, type ProviderKind } from "@crossengin/notifications";
+import {
+  computeSmsSegments,
+  type NotificationChannel,
+  type ProviderKind,
+} from "@crossengin/notifications";
 
 import type { ChannelSender, SendRequest } from "./email-ses.js";
 import {
@@ -63,7 +67,10 @@ function notE164(provider: ProviderKind, address: string): SmsSendResult {
   };
 }
 
-function withSegments<T extends object>(result: T, segments: number | null): T & { smsSegments: number | null } {
+function withSegments<T extends object>(
+  result: T,
+  segments: number | null,
+): T & { smsSegments: number | null } {
   return { ...result, smsSegments: segments };
 }
 
@@ -111,19 +118,24 @@ export class VonageSmsSender implements ChannelSender {
   private readonly compose: SmsComposer;
 
   constructor(opts: VonageSmsSenderOptions) {
-    if (!/^[A-Za-z0-9]{6,32}$/.test(opts.apiKey)) throw new Error("VonageSmsSender: apiKey is required");
+    if (!/^[A-Za-z0-9]{6,32}$/.test(opts.apiKey))
+      throw new Error("VonageSmsSender: apiKey is required");
     if (opts.apiSecret.length < 8) throw new Error("VonageSmsSender: apiSecret is required");
     if (!E164_PATTERN.test(opts.from) && !/^[A-Za-z0-9 ]{1,11}$/.test(opts.from)) {
-      throw new Error("VonageSmsSender: from must be an E.164 number or an alphanumeric sender id of at most 11 characters");
+      throw new Error(
+        "VonageSmsSender: from must be an E.164 number or an alphanumeric sender id of at most 11 characters",
+      );
     }
     this.opts = opts;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.compose = opts.compose ?? defaultSmsComposer;
   }
 
   async send(request: SendRequest): Promise<SmsSendResult> {
-    if (request.channel !== "sms") return withSegments(channelMismatch(this.provider, request.channel), null);
-    if (!E164_PATTERN.test(request.recipientAddress)) return notE164(this.provider, request.recipientAddress);
+    if (request.channel !== "sms")
+      return withSegments(channelMismatch(this.provider, request.channel), null);
+    if (!E164_PATTERN.test(request.recipientAddress))
+      return notE164(this.provider, request.recipientAddress);
     const { text, bytes } = bodyFields(this.compose, request);
     const form = encodeTwilioForm({
       api_key: this.opts.apiKey,
@@ -135,31 +147,47 @@ export class VonageSmsSender implements ChannelSender {
       // sent as `text` arrives as question marks.
       ...(/^[\u0020-\u007e\n\r]*$/.test(text) ? {} : { type: "unicode" }),
       "client-ref": request.dispatchId.slice(0, 100),
-      ...(this.opts.statusCallbackUrl !== undefined ? { callback: this.opts.statusCallbackUrl } : {}),
+      ...(this.opts.statusCallbackUrl !== undefined
+        ? { callback: this.opts.statusCallbackUrl }
+        : {}),
     });
     const bytesSent = Buffer.byteLength(form, "utf8");
-    const response = await this.fetchImpl(`${this.opts.baseUrl ?? VONAGE_SMS_BASE_URL}${VONAGE_SMS_PATH}`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: form,
-    });
+    const response = await this.fetchImpl(
+      `${this.opts.baseUrl ?? VONAGE_SMS_BASE_URL}${VONAGE_SMS_PATH}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: form,
+      },
+    );
     const now = this.opts.clock?.() ?? new Date();
     const parsed = safeJson(await response.text());
     if (!response.ok) {
-      const classified = classifyProviderFailure("vonage", response.status, null, VONAGE_SMS_CODE_SETS);
+      const classified = classifyProviderFailure(
+        "vonage",
+        response.status,
+        null,
+        VONAGE_SMS_CODE_SETS,
+      );
       return withSegments(
         providerResult(this.provider, {
           ...classified,
           httpStatus: response.status,
           bytesSent,
-          errorMessage: stringField(parsed, "error-text") ?? `Vonage responded ${response.status.toString()}`,
+          errorMessage:
+            stringField(parsed, "error-text") ?? `Vonage responded ${response.status.toString()}`,
           retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, now),
         }),
         null,
       );
     }
     const messages = Array.isArray(parsed?.["messages"]) ? (parsed["messages"] as unknown[]) : [];
-    const parts = messages.filter((m): m is Record<string, unknown> => typeof m === "object" && m !== null);
+    const parts = messages.filter(
+      (m): m is Record<string, unknown> => typeof m === "object" && m !== null,
+    );
     const failedPart = parts.find((p) => stringField(p, "status") !== "0");
     if (parts.length === 0 || failedPart !== undefined) {
       const code = failedPart === undefined ? null : stringField(failedPart, "status");
@@ -237,8 +265,10 @@ export interface AwsSmsSenderBaseOptions {
 }
 
 function requireAws(label: string, opts: AwsSmsSenderBaseOptions): void {
-  if (!/^[a-z]{2}(-[a-z]+)+-[0-9]$/.test(opts.region)) throw new Error(`${label}: region must be an AWS region such as eu-west-1`);
-  if (opts.credentials.accessKeyId.length === 0) throw new Error(`${label}: credentials.accessKeyId is required`);
+  if (!/^[a-z]{2}(-[a-z]+)+-[0-9]$/.test(opts.region))
+    throw new Error(`${label}: region must be an AWS region such as eu-west-1`);
+  if (opts.credentials.accessKeyId.length === 0)
+    throw new Error(`${label}: credentials.accessKeyId is required`);
   if (opts.credentials.secretAccessKey.length < 12) {
     throw new Error(`${label}: credentials.secretAccessKey must be at least 12 characters`);
   }
@@ -247,7 +277,12 @@ function requireAws(label: string, opts: AwsSmsSenderBaseOptions): void {
 export function xmlText(xml: string, tag: string): string | null {
   const m = new RegExp(`<${tag}>([^<]{1,1000})</${tag}>`).exec(xml);
   if (m === null || m[1] === undefined) return null;
-  return m[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  return m[1]
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 export interface SnsSmsSenderOptions extends AwsSmsSenderBaseOptions {
@@ -273,14 +308,16 @@ export class SnsSmsSender implements ChannelSender {
       throw new Error("SnsSmsSender: originationNumber must be E.164");
     }
     this.opts = opts;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.compose = opts.compose ?? defaultSmsComposer;
   }
 
   buildForm(request: SendRequest, text: string): string {
     const attributes: [string, string][] = [["AWS.SNS.SMS.SMSType", "Transactional"]];
-    if (this.opts.senderId !== undefined) attributes.push(["AWS.SNS.SMS.SenderID", this.opts.senderId]);
-    if (this.opts.originationNumber !== undefined) attributes.push(["AWS.MM.SMS.OriginationNumber", this.opts.originationNumber]);
+    if (this.opts.senderId !== undefined)
+      attributes.push(["AWS.SNS.SMS.SenderID", this.opts.senderId]);
+    if (this.opts.originationNumber !== undefined)
+      attributes.push(["AWS.MM.SMS.OriginationNumber", this.opts.originationNumber]);
     const form: Record<string, string> = {
       Action: "Publish",
       Version: "2010-03-31",
@@ -297,8 +334,10 @@ export class SnsSmsSender implements ChannelSender {
   }
 
   async send(request: SendRequest): Promise<SmsSendResult> {
-    if (request.channel !== "sms") return withSegments(channelMismatch(this.provider, request.channel), null);
-    if (!E164_PATTERN.test(request.recipientAddress)) return notE164(this.provider, request.recipientAddress);
+    if (request.channel !== "sms")
+      return withSegments(channelMismatch(this.provider, request.channel), null);
+    if (!E164_PATTERN.test(request.recipientAddress))
+      return notE164(this.provider, request.recipientAddress);
     const { text, bytes } = bodyFields(this.compose, request);
     const form = this.buildForm(request, text);
     const bytesSent = Buffer.byteLength(form, "utf8");
@@ -397,27 +436,39 @@ export class AwsEumSmsSender implements ChannelSender {
 
   constructor(opts: AwsEumSmsSenderOptions) {
     requireAws("AwsEumSmsSender", opts);
-    if (opts.originationIdentity !== undefined && !/^[A-Za-z0-9_:/+.-]{1,256}$/.test(opts.originationIdentity)) {
+    if (
+      opts.originationIdentity !== undefined &&
+      !/^[A-Za-z0-9_:/+.-]{1,256}$/.test(opts.originationIdentity)
+    ) {
       throw new Error("AwsEumSmsSender: originationIdentity is not a valid identity or ARN");
     }
-    if (opts.configurationSetName !== undefined && !/^[A-Za-z0-9_:/-]{1,256}$/.test(opts.configurationSetName)) {
+    if (
+      opts.configurationSetName !== undefined &&
+      !/^[A-Za-z0-9_:/-]{1,256}$/.test(opts.configurationSetName)
+    ) {
       throw new Error("AwsEumSmsSender: configurationSetName is not a valid name or ARN");
     }
     this.opts = opts;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.compose = opts.compose ?? defaultSmsComposer;
   }
 
   async send(request: SendRequest): Promise<SmsSendResult> {
-    if (request.channel !== "sms") return withSegments(channelMismatch(this.provider, request.channel), null);
-    if (!E164_PATTERN.test(request.recipientAddress)) return notE164(this.provider, request.recipientAddress);
+    if (request.channel !== "sms")
+      return withSegments(channelMismatch(this.provider, request.channel), null);
+    if (!E164_PATTERN.test(request.recipientAddress))
+      return notE164(this.provider, request.recipientAddress);
     const { text, bytes } = bodyFields(this.compose, request);
     const payload = JSON.stringify({
       DestinationPhoneNumber: request.recipientAddress,
       MessageBody: text,
       MessageType: "TRANSACTIONAL",
-      ...(this.opts.originationIdentity !== undefined ? { OriginationIdentity: this.opts.originationIdentity } : {}),
-      ...(this.opts.configurationSetName !== undefined ? { ConfigurationSetName: this.opts.configurationSetName } : {}),
+      ...(this.opts.originationIdentity !== undefined
+        ? { OriginationIdentity: this.opts.originationIdentity }
+        : {}),
+      ...(this.opts.configurationSetName !== undefined
+        ? { ConfigurationSetName: this.opts.configurationSetName }
+        : {}),
       // Echoed on every event the configuration set publishes, so a webhook event names its dispatch.
       Context: { dispatch_id: request.dispatchId, tenant_id: request.tenantId },
     });
@@ -459,7 +510,9 @@ export class AwsEumSmsSender implements ChannelSender {
           httpStatus: response.status,
           bytesSent,
           errorMessage:
-            stringField(parsed, "message") ?? stringField(parsed, "Message") ?? `End User Messaging responded ${response.status.toString()}`,
+            stringField(parsed, "message") ??
+            stringField(parsed, "Message") ??
+            `End User Messaging responded ${response.status.toString()}`,
           retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, now),
         }),
         null,
@@ -492,7 +545,12 @@ export class AwsEumSmsSender implements ChannelSender {
 export const BIRD_REGIONS = ["us1", "eu1"] as const;
 export type BirdRegion = (typeof BIRD_REGIONS)[number];
 export const BIRD_SMS_PATH = "/v1/sms/messages";
-export const BIRD_SMS_CATEGORIES = ["transactional", "service", "authentication", "marketing"] as const;
+export const BIRD_SMS_CATEGORIES = [
+  "transactional",
+  "service",
+  "authentication",
+  "marketing",
+] as const;
 export type BirdSmsCategory = (typeof BIRD_SMS_CATEGORIES)[number];
 
 export function birdBaseUrl(region: BirdRegion): string {
@@ -500,7 +558,13 @@ export function birdBaseUrl(region: BirdRegion): string {
 }
 
 export const BIRD_CODE_SETS: ProviderCodeSets = {
-  configuration: ["auth_error", "billing_error", "permission_error", "not_found_error", "misdirected_error"],
+  configuration: [
+    "auth_error",
+    "billing_error",
+    "permission_error",
+    "not_found_error",
+    "misdirected_error",
+  ],
   throttle: ["rate_limit_error"],
 };
 
@@ -525,21 +589,28 @@ export class BirdSmsSender implements ChannelSender {
 
   constructor(opts: BirdSmsSenderOptions) {
     const m = /^bk_(us1|eu1)_[A-Za-z0-9_-]{8,}$/.exec(opts.apiKey);
-    if (m === null) throw new Error("BirdSmsSender: apiKey must be a regional Bird key (bk_us1_… or bk_eu1_…)");
-    if (opts.from !== undefined && !E164_PATTERN.test(opts.from) && !/^[A-Za-z0-9 ]{1,11}$/.test(opts.from)) {
+    if (m === null)
+      throw new Error("BirdSmsSender: apiKey must be a regional Bird key (bk_us1_… or bk_eu1_…)");
+    if (
+      opts.from !== undefined &&
+      !E164_PATTERN.test(opts.from) &&
+      !/^[A-Za-z0-9 ]{1,11}$/.test(opts.from)
+    ) {
       throw new Error("BirdSmsSender: from must be an E.164 number or an alphanumeric sender id");
     }
     this.opts = opts;
     // The key names its region and Bird refuses a key on the other region's host, so the host is
     // derived from the key rather than configured beside it.
     this.baseUrl = opts.baseUrl ?? birdBaseUrl(m[1] as BirdRegion);
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.compose = opts.compose ?? defaultSmsComposer;
   }
 
   async send(request: SendRequest): Promise<SmsSendResult> {
-    if (request.channel !== "sms") return withSegments(channelMismatch(this.provider, request.channel), null);
-    if (!E164_PATTERN.test(request.recipientAddress)) return notE164(this.provider, request.recipientAddress);
+    if (request.channel !== "sms")
+      return withSegments(channelMismatch(this.provider, request.channel), null);
+    if (!E164_PATTERN.test(request.recipientAddress))
+      return notE164(this.provider, request.recipientAddress);
     const { text, bytes } = bodyFields(this.compose, request);
     const payload = JSON.stringify({
       to: request.recipientAddress,
@@ -562,13 +633,19 @@ export class BirdSmsSender implements ChannelSender {
     const parsed = safeJson(await response.text());
     if (!response.ok) {
       const error = recordField(parsed, "error");
-      const classified = classifyProviderFailure("bird", response.status, stringField(error, "type"), BIRD_CODE_SETS);
+      const classified = classifyProviderFailure(
+        "bird",
+        response.status,
+        stringField(error, "type"),
+        BIRD_CODE_SETS,
+      );
       return withSegments(
         providerResult(this.provider, {
           ...classified,
           httpStatus: response.status,
           bytesSent,
-          errorMessage: stringField(error, "message") ?? `Bird responded ${response.status.toString()}`,
+          errorMessage:
+            stringField(error, "message") ?? `Bird responded ${response.status.toString()}`,
           retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, now),
         }),
         null,
@@ -582,7 +659,9 @@ export class BirdSmsSender implements ChannelSender {
         httpStatus: response.status,
         bytesSent,
       }),
-      Number.isInteger(count) && count > 0 ? Math.min(count, MAX_SMS_SEGMENTS) : countedSegments(bytes),
+      Number.isInteger(count) && count > 0
+        ? Math.min(count, MAX_SMS_SEGMENTS)
+        : countedSegments(bytes),
     );
   }
 }

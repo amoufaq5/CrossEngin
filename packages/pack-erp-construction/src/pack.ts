@@ -26,9 +26,7 @@ export interface BuildErpConstructionPackOptions {
  * `Account` entity by name, so it cross-validates only once resolved against a
  * registry that supplies the core pack.
  */
-export function buildErpConstructionPack(
-  opts: BuildErpConstructionPackOptions = {},
-): Manifest {
+export function buildErpConstructionPack(opts: BuildErpConstructionPackOptions = {}): Manifest {
   return {
     manifestVersion: "1.0",
     meta: {
@@ -39,9 +37,7 @@ export function buildErpConstructionPack(
         opts.description ??
         "Construction vertical (Project, Subcontractor, WorkOrder) extending ERP Core — ties jobsite projects and their work orders to the core billing Account, with commercial-sensitive budget/cost + PII subcontractor-contact fields redacted by classification.",
       extends: [ERP_CORE_PACK_SLUG],
-      compliancePacks: [
-        ...(opts.compliancePacks ?? DEFAULT_CONSTRUCTION_COMPLIANCE_PACKS),
-      ],
+      compliancePacks: [...(opts.compliancePacks ?? DEFAULT_CONSTRUCTION_COMPLIANCE_PACKS)],
     },
     entities: [...ERP_CONSTRUCTION_ENTITIES],
     relations: [...ERP_CONSTRUCTION_RELATIONS],

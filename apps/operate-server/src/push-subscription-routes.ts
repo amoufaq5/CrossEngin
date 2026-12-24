@@ -49,7 +49,12 @@ export type PushTestSender = (
   tenantId: string,
   userId: string,
   locale: string | null,
-) => Promise<{ readonly delivered: number; readonly gone: number; readonly failed: number; readonly devices: number }>;
+) => Promise<{
+  readonly delivered: number;
+  readonly gone: number;
+  readonly failed: number;
+  readonly devices: number;
+}>;
 
 export interface PushSubscriptionRoutesContext {
   readonly store: OwnPushSubscriptionStore;
@@ -80,7 +85,10 @@ function json(status: number, body: unknown): HandlerOutput {
   return { kind: "json", status, body };
 }
 
-function rolesOf(ctx: PushSubscriptionRoutesContext, principal: ResolvedPrincipal | null): readonly string[] {
+function rolesOf(
+  ctx: PushSubscriptionRoutesContext,
+  principal: ResolvedPrincipal | null,
+): readonly string[] {
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
   return [primaryRole, ...(secondaryRoles ?? [])];
 }
@@ -90,10 +98,16 @@ function personOf(
   principal: ResolvedPrincipal | null,
 ): { readonly userId: string; readonly tenantId: string } | HandlerOutput {
   if (principal === null) {
-    return json(401, { error: "authentication_required", detail: "sign in to change notifications on this device" });
+    return json(401, {
+      error: "authentication_required",
+      detail: "sign in to change notifications on this device",
+    });
   }
   if (!selfGranted(ctx.allowedRoles, rolesOf(ctx, principal))) {
-    return json(403, { error: "forbidden", detail: "notification settings are not granted to this role" });
+    return json(403, {
+      error: "forbidden",
+      detail: "notification settings are not granted to this role",
+    });
   }
   if (principal.principalKind !== "user" || !UUID_RE.test(principal.principalId)) {
     return json(403, {
@@ -127,7 +141,10 @@ function notConfigured(): HandlerOutput {
 }
 
 function unavailable(): HandlerOutput {
-  return json(503, { error: "account_unavailable", detail: "your notification settings could not be read just now" });
+  return json(503, {
+    error: "account_unavailable",
+    detail: "your notification settings could not be read just now",
+  });
 }
 
 /** The base64url form a key is stored in, whichever base64 alphabet and padding the browser used. */
@@ -136,8 +153,18 @@ function canonicalKey(bytes: Uint8Array): string {
 }
 
 export type PushSubscriptionBodyDecision =
-  | { readonly kind: "ok"; readonly endpoint: string; readonly p256dh: string; readonly authSecret: string; readonly pushService: string }
-  | { readonly kind: "invalid"; readonly code: "invalid_request" | "push_subscription_invalid" | "push_endpoint_refused"; readonly detail: string };
+  | {
+      readonly kind: "ok";
+      readonly endpoint: string;
+      readonly p256dh: string;
+      readonly authSecret: string;
+      readonly pushService: string;
+    }
+  | {
+      readonly kind: "invalid";
+      readonly code: "invalid_request" | "push_subscription_invalid" | "push_endpoint_refused";
+      readonly detail: string;
+    };
 
 /**
  * `{endpoint, keys: {p256dh, auth}}` — `PushSubscription.toJSON()` exactly, so the console sends what
@@ -148,19 +175,34 @@ export function decidePushSubscriptionBody(
   body: Record<string, unknown> | null,
   opts: { readonly allowLoopback: boolean },
 ): PushSubscriptionBodyDecision {
-  if (body === null) return { kind: "invalid", code: "invalid_request", detail: "a JSON body is required" };
+  if (body === null)
+    return { kind: "invalid", code: "invalid_request", detail: "a JSON body is required" };
   const endpoint = body["endpoint"];
   const keys = body["keys"];
-  if (typeof endpoint !== "string" || typeof keys !== "object" || keys === null || Array.isArray(keys)) {
-    return { kind: "invalid", code: "invalid_request", detail: "endpoint and keys {p256dh, auth} are required" };
+  if (
+    typeof endpoint !== "string" ||
+    typeof keys !== "object" ||
+    keys === null ||
+    Array.isArray(keys)
+  ) {
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "endpoint and keys {p256dh, auth} are required",
+    };
   }
   const p256dh = (keys as Record<string, unknown>)["p256dh"];
   const auth = (keys as Record<string, unknown>)["auth"];
   if (typeof p256dh !== "string" || typeof auth !== "string") {
-    return { kind: "invalid", code: "invalid_request", detail: "keys.p256dh and keys.auth must be strings" };
+    return {
+      kind: "invalid",
+      code: "invalid_request",
+      detail: "keys.p256dh and keys.auth must be strings",
+    };
   }
   const checked = checkPushEndpoint(endpoint, { allowLoopback: opts.allowLoopback });
-  if (!checked.ok) return { kind: "invalid", code: "push_endpoint_refused", detail: checked.reason };
+  if (!checked.ok)
+    return { kind: "invalid", code: "push_endpoint_refused", detail: checked.reason };
   const decoded = decodeWebPushKeys(p256dh, auth);
   if (decoded === null) {
     return {
@@ -207,7 +249,9 @@ function buildSubscribeHandler(ctx: PushSubscriptionRoutesContext): Handler {
       const refused = refuseSubjectKeys(parsedBody);
       if (refused !== null) return refused;
     }
-    const decided = decidePushSubscriptionBody(parsedBody, { allowLoopback: ctx.allowLoopbackEndpoints });
+    const decided = decidePushSubscriptionBody(parsedBody, {
+      allowLoopback: ctx.allowLoopbackEndpoints,
+    });
     if (decided.kind === "invalid") {
       if (decided.code === "push_endpoint_refused") {
         return json(400, { error: "push_endpoint_refused", detail: decided.detail });
@@ -224,7 +268,10 @@ function buildSubscribeHandler(ctx: PushSubscriptionRoutesContext): Handler {
       return unavailable();
     }
     if (status === null) {
-      return json(404, { error: "user_unknown", detail: "this credential names a user that no longer exists" });
+      return json(404, {
+        error: "user_unknown",
+        detail: "this credential names a user that no longer exists",
+      });
     }
     if (status !== "active") {
       return json(403, {
@@ -264,7 +311,8 @@ function buildUnsubscribeHandler(ctx: PushSubscriptionRoutesContext): Handler {
   return async ({ principal, parsedBody }): Promise<HandlerOutput> => {
     const person = personOf(ctx, principal);
     if (!("userId" in person)) return person;
-    if (parsedBody === null) return json(400, { error: "invalid_request", detail: "a JSON body is required" });
+    if (parsedBody === null)
+      return json(400, { error: "invalid_request", detail: "a JSON body is required" });
     const refused = refuseSubjectKeys(parsedBody);
     if (refused !== null) return refused;
     const endpoint = parsedBody["endpoint"];
@@ -313,12 +361,14 @@ function buildTestHandler(ctx: PushSubscriptionRoutesContext): Handler {
     if (last !== undefined && now - last < PUSH_TEST_INTERVAL_MS) {
       return json(429, {
         error: "push_test_too_soon",
-        detail: "a test notification was sent a moment ago; wait half a minute before sending another",
+        detail:
+          "a test notification was sent a moment ago; wait half a minute before sending another",
       });
     }
     lastTest.set(key, now);
     if (lastTest.size > 10_000) lastTest.clear();
-    const locale = parsedBody !== null && typeof parsedBody["locale"] === "string" ? parsedBody["locale"] : null;
+    const locale =
+      parsedBody !== null && typeof parsedBody["locale"] === "string" ? parsedBody["locale"] : null;
     try {
       const sent = await ctx.testSend(person.tenantId, person.userId, locale);
       return json(200, sent);
@@ -328,7 +378,11 @@ function buildTestHandler(ctx: PushSubscriptionRoutesContext): Handler {
   };
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: readonly string[]): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: readonly string[],
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((value) => ({ kind: "literal", value }));
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -351,20 +405,36 @@ function route(operationId: string, method: RouteDefinition["method"], segments:
 }
 
 /** The four device routes. Refuses to build with no auditor, for the class comment's reason. */
-export function buildPushSubscriptionRoutes(ctx: PushSubscriptionRoutesContext): readonly ExtraGatewayRoute[] {
+export function buildPushSubscriptionRoutes(
+  ctx: PushSubscriptionRoutesContext,
+): readonly ExtraGatewayRoute[] {
   if (typeof ctx.audit !== "function") {
-    throw new Error("the push subscription routes require an auditor: adding a destination must be recordable");
+    throw new Error(
+      "the push subscription routes require an auditor: adding a destination must be recordable",
+    );
   }
   return [
-    { route: route("account.push.read", "GET", ["v1", "account", "push"]), handler: buildReadHandler(ctx) },
+    {
+      route: route("account.push.read", "GET", ["v1", "account", "push"]),
+      handler: buildReadHandler(ctx),
+    },
     {
       route: route("account.push.subscribe", "PUT", ["v1", "account", "push", "subscription"]),
       handler: buildSubscribeHandler(ctx),
     },
     {
-      route: route("account.push.unsubscribe", "POST", ["v1", "account", "push", "subscription", "remove"]),
+      route: route("account.push.unsubscribe", "POST", [
+        "v1",
+        "account",
+        "push",
+        "subscription",
+        "remove",
+      ]),
       handler: buildUnsubscribeHandler(ctx),
     },
-    { route: route("account.push.test", "POST", ["v1", "account", "push", "test"]), handler: buildTestHandler(ctx) },
+    {
+      route: route("account.push.test", "POST", ["v1", "account", "push", "test"]),
+      handler: buildTestHandler(ctx),
+    },
   ];
 }

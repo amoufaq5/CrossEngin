@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { OidcClientSecretUnopenable, openSealedClientSecret, sealClientSecret } from "./oidc-provider-secret.js";
+import {
+  OidcClientSecretUnopenable,
+  openSealedClientSecret,
+  sealClientSecret,
+} from "./oidc-provider-secret.js";
 import {
   OIDC_STATE_TTL_SECONDS,
   bindingHashOf,
@@ -40,7 +44,10 @@ describe("sealOidcState / openOidcState", () => {
 
   it("does not open under another tenant, another secret, or after an edit", () => {
     const state = sealOidcState(SECRET, payload());
-    expect(openOidcState(SECRET, state.replace(T1, T2), NOW)).toEqual({ ok: false, reason: "unopenable" });
+    expect(openOidcState(SECRET, state.replace(T1, T2), NOW)).toEqual({
+      ok: false,
+      reason: "unopenable",
+    });
     expect(openOidcState(OTHER_SECRET, state, NOW)).toEqual({ ok: false, reason: "unopenable" });
     // A character in the middle of the ciphertext: the last base64url character can carry only
     // padding bits, so editing it can decode to the same bytes and would test nothing.
@@ -50,9 +57,19 @@ describe("sealOidcState / openOidcState", () => {
   });
 
   it("refuses an expired state and malformed input without throwing", () => {
-    const state = sealOidcState(SECRET, payload({ expiresAt: Math.floor(NOW.getTime() / 1000) - 1 }));
+    const state = sealOidcState(
+      SECRET,
+      payload({ expiresAt: Math.floor(NOW.getTime() / 1000) - 1 }),
+    );
     expect(openOidcState(SECRET, state, NOW)).toEqual({ ok: false, reason: "expired" });
-    for (const bad of ["", "st1", "st2.x.y", `st1.not-a-uuid.AAAA`, `st1.${T1}.!!!`, `st1.${T1}.AA`]) {
+    for (const bad of [
+      "",
+      "st1",
+      "st2.x.y",
+      `st1.not-a-uuid.AAAA`,
+      `st1.${T1}.!!!`,
+      `st1.${T1}.AA`,
+    ]) {
       expect(openOidcState(SECRET, bad, NOW).ok, bad).toBe(false);
     }
   });

@@ -12,7 +12,13 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { safeNextPath } from "@/lib/session";
 
-export { SSO_OUTCOMES, SSO_PARAM, ssoNotice, ssoReturnPath, type SsoOutcome } from "@/lib/oidc-notice";
+export {
+  SSO_OUTCOMES,
+  SSO_PARAM,
+  ssoNotice,
+  ssoReturnPath,
+  type SsoOutcome,
+} from "@/lib/oidc-notice";
 
 /** The binding cookie. Separate from the session cookie, short-lived, and scoped to the callback. */
 export const OIDC_BINDING_COOKIE = "operate_oidc";
@@ -64,7 +70,9 @@ export function encodeBindingCookie(binding: string, next: string): string {
  * `safeNextPath` on the way out as well as in: the cookie is the browser's to edit, and the one place
  * a value is used to navigate is where it must be judged.
  */
-export function decodeBindingCookie(value: string | undefined): { readonly binding: string; readonly next: string } | null {
+export function decodeBindingCookie(
+  value: string | undefined,
+): { readonly binding: string; readonly next: string } | null {
   if (value === undefined) return null;
   const dot = value.indexOf(".");
   if (dot <= 0) return null;

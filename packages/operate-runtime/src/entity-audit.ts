@@ -2,7 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { ClassifiedField } from "@crossengin/auth";
-import { SENSITIVE_DATA_CLASSIFICATIONS, type DataClassification } from "@crossengin/types/meta-schema";
+import {
+  SENSITIVE_DATA_CLASSIFICATIONS,
+  type DataClassification,
+} from "@crossengin/types/meta-schema";
 
 import type { EntityRecord } from "./store.js";
 import type { SystemWriteOrigin } from "./system-writer.js";
@@ -97,7 +100,14 @@ export interface EntityWriteAuditEvent {
   readonly inTransaction: boolean;
 }
 
-export const ENTITY_AUDIT_ACTIONS = ["create", "update", "delete", "transition", "link", "unlink"] as const;
+export const ENTITY_AUDIT_ACTIONS = [
+  "create",
+  "update",
+  "delete",
+  "transition",
+  "link",
+  "unlink",
+] as const;
 export type EntityAuditAction = (typeof ENTITY_AUDIT_ACTIONS)[number];
 
 /** Where a deployment puts an entity write's record. One method; the handler owns the shape. */
@@ -141,7 +151,10 @@ export type ChildRemovers =
  * than a 2xx that would claim a record nobody made.
  */
 export class EntityAuditUnrecorded extends Error {
-  constructor(readonly reason: string, options?: { readonly cause?: unknown }) {
+  constructor(
+    readonly reason: string,
+    options?: { readonly cause?: unknown },
+  ) {
     super(`entity write could not be recorded in the audit trail: ${reason}`);
     this.name = "EntityAuditUnrecorded";
     if (options?.cause !== undefined) (this as { cause?: unknown }).cause = options.cause;
@@ -167,7 +180,9 @@ export function auditWithholdsClass(classification: DataClassification): boolean
   return SENSITIVE_DATA_CLASSIFICATIONS.has(classification);
 }
 
-function withheldClasses(fields: readonly ClassifiedField[]): ReadonlyMap<string, DataClassification> {
+function withheldClasses(
+  fields: readonly ClassifiedField[],
+): ReadonlyMap<string, DataClassification> {
   const out = new Map<string, DataClassification>();
   for (const f of fields) {
     if (f.classification !== undefined && auditWithholdsClass(f.classification)) {
@@ -240,7 +255,10 @@ interface ErasureAuditScope {
 const ERASURE_AUDIT_SCOPE = new AsyncLocalStorage<ErasureAuditScope>();
 
 /** Runs `fn` so every entity write it makes is recorded with its values withheld. */
-export function runAsSubjectErasure<T>(keep: ErasureAuditScope["keep"], fn: () => Promise<T>): Promise<T> {
+export function runAsSubjectErasure<T>(
+  keep: ErasureAuditScope["keep"],
+  fn: () => Promise<T>,
+): Promise<T> {
   return ERASURE_AUDIT_SCOPE.run({ keep }, fn);
 }
 
@@ -256,7 +274,8 @@ function erasureRedact(
   if (record === null) return null;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
-    out[key] = key === "id" || keep.has(key) ? value : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
+    out[key] =
+      key === "id" || keep.has(key) ? value : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
   }
   return out;
 }
@@ -272,9 +291,10 @@ export function erasureAuditPayloads(
     diff = {};
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (auditValuesEqual(before[key], after[key])) continue;
-      diff[key] = key === "id" || keep.has(key)
-        ? { from: before[key] ?? null, to: after[key] ?? null }
-        : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
+      diff[key] =
+        key === "id" || keep.has(key)
+          ? { from: before[key] ?? null, to: after[key] ?? null }
+          : { [REDACTED_VALUE_KEY]: AUDIT_ERASURE_MARKER };
     }
   }
   return { before: erasureRedact(before, keep), after: erasureRedact(after, keep), diff };

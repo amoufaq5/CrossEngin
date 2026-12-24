@@ -8,10 +8,7 @@ import {
   IncidentRowUnreadableError,
   PostgresIncidentStore,
 } from "./incident-store.js";
-import {
-  IncidentTimelineRewriteError,
-  PersistentIncidentEngine,
-} from "./persisting-engine.js";
+import { IncidentTimelineRewriteError, PersistentIncidentEngine } from "./persisting-engine.js";
 import { INCIDENT_COLUMN_NAMES } from "./records.js";
 import {
   EMPTY,
@@ -221,7 +218,10 @@ describe("prepare (ADR-0486)", () => {
     const row = incidentRow({ ...declaredIncident(), severity: "sev1" }, 3);
     row["status"] = "triaged";
     const capture: Captured[] = [];
-    const conn = mockConnection(capture, respondTo([["WHERE incident_id = $1", { rows: [row], rowCount: 1 }]]));
+    const conn = mockConnection(
+      capture,
+      respondTo([["WHERE incident_id = $1", { rows: [row], rowCount: 1 }]]),
+    );
     const engine = new PersistentIncidentEngine({ conn, clock: new FixedClock(new Date(T1)) });
     let ran = false;
     const err = await engine

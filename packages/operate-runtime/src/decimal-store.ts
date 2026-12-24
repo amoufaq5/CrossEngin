@@ -125,7 +125,9 @@ export function withDecimalWireType<S extends EntityStore>(store: S, index: Deci
   // The three plain reads, and only those, may keep an unreadable stored value (ADR-0598).
   const read = (entity: string, record: EntityRecord): EntityRecord => {
     const specs = index.get(entity);
-    return specs === undefined ? record : convert(entity, specs, record, "stored", unreadableStoredValuesKept());
+    return specs === undefined
+      ? record
+      : convert(entity, specs, record, "stored", unreadableStoredValuesKept());
   };
 
   // `Object.create` rather than a fresh object literal: a store also implements interfaces this
@@ -163,7 +165,9 @@ export function withDecimalWireType<S extends EntityStore>(store: S, index: Deci
         map(entity, patch, "inbound"),
         map(entity, expected, "inbound"),
       );
-      return result.kind === "updated" ? { kind: "updated", record: map(entity, result.record, "stored") } : result;
+      return result.kind === "updated"
+        ? { kind: "updated", record: map(entity, result.record, "stored") }
+        : result;
     },
     remove(tenantId, entity, id) {
       return store.remove(tenantId, entity, id);

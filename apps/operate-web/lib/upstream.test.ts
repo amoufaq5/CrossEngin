@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { HOP_BY_HOP_OR_BODY_DESCRIBING, NULL_BODY_STATUSES, forwardedResponseHeaders } from "./upstream";
+import {
+  HOP_BY_HOP_OR_BODY_DESCRIBING,
+  NULL_BODY_STATUSES,
+  forwardedResponseHeaders,
+} from "./upstream";
 
 // `forwardedResponseHeaders` was a private function in the proxy route, which imports `next`, so no
 // test could reach it (ADR-0398 fenced it with a live probe that nothing re-runs). It lives in
@@ -77,7 +81,9 @@ describe("forwardedResponseHeaders", () => {
     const res = new Response(null, { status: 204 });
     expect(res.headers.get("content-type")).toBeNull();
     expect(forwardedResponseHeaders(res)["content-type"]).toBe("application/json");
-    expect(forwardedResponseHeaders(upstream({ "content-type": "text/csv" }))["content-type"]).toBe("text/csv");
+    expect(forwardedResponseHeaders(upstream({ "content-type": "text/csv" }))["content-type"]).toBe(
+      "text/csv",
+    );
   });
 
   it("names every hop-by-hop field in lowercase, since Headers lowercases what it iterates", () => {
@@ -86,12 +92,15 @@ describe("forwardedResponseHeaders", () => {
 });
 
 describe("NULL_BODY_STATUSES", () => {
-  it.each([204, 205, 304])("holds %i, for which Response refuses even an empty string", (status) => {
-    expect(NULL_BODY_STATUSES.has(status)).toBe(true);
-    // The reason the set exists: every DELETE through the proxy was a thrown TypeError (ADR-0398).
-    expect(() => new Response("", { status })).toThrow();
-    expect(() => new Response(null, { status })).not.toThrow();
-  });
+  it.each([204, 205, 304])(
+    "holds %i, for which Response refuses even an empty string",
+    (status) => {
+      expect(NULL_BODY_STATUSES.has(status)).toBe(true);
+      // The reason the set exists: every DELETE through the proxy was a thrown TypeError (ADR-0398).
+      expect(() => new Response("", { status })).toThrow();
+      expect(() => new Response(null, { status })).not.toThrow();
+    },
+  );
 
   it("does not hold an ordinary status, whose body must pass through", () => {
     for (const status of [200, 201, 400, 404, 500]) {

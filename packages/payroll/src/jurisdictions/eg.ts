@@ -75,23 +75,37 @@ function statutory(
 
 function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const { employee, period, lines } = input;
-  if (employee.jurisdiction !== "EG") refuse("facts_invalid", `employee jurisdiction is ${employee.jurisdiction}, not EG`);
-  if (input.currency !== "EGP") refuse("currency_mismatch", `EG payroll is calculated in EGP, not ${input.currency}`);
+  if (employee.jurisdiction !== "EG")
+    refuse("facts_invalid", `employee jurisdiction is ${employee.jurisdiction}, not EG`);
+  if (input.currency !== "EGP")
+    refuse("currency_mismatch", `EG payroll is calculated in EGP, not ${input.currency}`);
   if (period.frequency !== "monthly") refuse("period_invalid", "EG payroll is monthly");
   const ruleSet = ruleSetFor(egPayroll, period.payDate);
   if (period.taxYear !== EG_TAX_YEAR_2026.label) {
-    refuse("period_invalid", `pay date ${period.payDate} falls in tax year ${EG_TAX_YEAR_2026.label}, not ${period.taxYear}`);
+    refuse(
+      "period_invalid",
+      `pay date ${period.payDate} falls in tax year ${EG_TAX_YEAR_2026.label}, not ${period.taxYear}`,
+    );
   }
   const payMonth = Number(period.payDate.slice(5, 7));
   if (period.periodNumber !== payMonth) {
-    refuse("period_invalid", `pay date ${period.payDate} is month ${payMonth}, but the period is numbered ${period.periodNumber}`);
+    refuse(
+      "period_invalid",
+      `pay date ${period.payDate} is month ${payMonth}, but the period is numbered ${period.periodNumber}`,
+    );
   }
   if (input.yearToDate.taxYear !== period.taxYear) {
-    refuse("period_invalid", `year-to-date figures are for ${input.yearToDate.taxYear}, not ${period.taxYear}`);
+    refuse(
+      "period_invalid",
+      `year-to-date figures are for ${input.yearToDate.taxYear}, not ${period.taxYear}`,
+    );
   }
   const parsed = EgPayrollFactsSchema.safeParse(employee.jurisdictionFacts);
   if (!parsed.success) {
-    refuse("facts_invalid", `EG facts: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`);
+    refuse(
+      "facts_invalid",
+      `EG facts: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ")}`,
+    );
   }
   const facts = parsed.data;
 
@@ -107,9 +121,14 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const wage = Math.max(0, base("insurable"));
   let insurableWage = 0;
   if (facts.insurable && wage > 0) {
-    insurableWage = Math.min(Math.max(wage, si.minimumInsurableWagePiastres), si.maximumInsurableWagePiastres);
+    insurableWage = Math.min(
+      Math.max(wage, si.minimumInsurableWagePiastres),
+      si.maximumInsurableWagePiastres,
+    );
     if (wage < si.minimumInsurableWagePiastres) {
-      warnings.push(`insurable wage ${formatEgp(wage)} is below the 2026 minimum; contributions are on ${formatEgp(insurableWage)}`);
+      warnings.push(
+        `insurable wage ${formatEgp(wage)} is below the 2026 minimum; contributions are on ${formatEgp(insurableWage)}`,
+      );
     }
   } else if (facts.insurable) {
     warnings.push("no insurable wage this month, so no social insurance was calculated");
@@ -179,10 +198,18 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     );
   }
 
-  const deductionTotal = sumMinor(out.filter((l) => l.kind === "deduction").map((l) => l.amountMinor));
-  const employerTotal = sumMinor(out.filter((l) => l.kind === "employer_contribution").map((l) => l.amountMinor));
+  const deductionTotal = sumMinor(
+    out.filter((l) => l.kind === "deduction").map((l) => l.amountMinor),
+  );
+  const employerTotal = sumMinor(
+    out.filter((l) => l.kind === "employer_contribution").map((l) => l.amountMinor),
+  );
   const net = gross - deductionTotal;
-  if (net < 0) refuse("negative_net_pay", `deductions of ${formatEgp(deductionTotal)} exceed gross pay of ${formatEgp(gross)}`);
+  if (net < 0)
+    refuse(
+      "negative_net_pay",
+      `deductions of ${formatEgp(deductionTotal)} exceed gross pay of ${formatEgp(gross)}`,
+    );
 
   const ytd = input.yearToDate.figures;
   const figures: Record<string, number> = { ...ytd };

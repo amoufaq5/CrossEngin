@@ -68,9 +68,7 @@ describe("dataKeyWrapAad", () => {
   });
 
   it("differs per tenant", () => {
-    expect(text(dataKeyWrapAad(TENANT, 1))).not.toBe(
-      text(dataKeyWrapAad(OTHER_TENANT, 1)),
-    );
+    expect(text(dataKeyWrapAad(TENANT, 1))).not.toBe(text(dataKeyWrapAad(OTHER_TENANT, 1)));
   });
 
   it("differs per generation", () => {

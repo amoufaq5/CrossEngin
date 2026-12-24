@@ -173,7 +173,12 @@ describe("every statement runs under the session's own tenant (M-17)", () => {
   it("scopes the insert, the update and both reads, and says so in the predicate as well", async () => {
     const conn = mockConnection(() => ({ rows: [sessionRow()], rowCount: 1 }));
     const store = new PostgresArchitectSessionStore(conn);
-    await store.startSession({ tenantId: TENANT, sessionId: "cli-abc", model: "m", systemPromptSha256: null });
+    await store.startSession({
+      tenantId: TENANT,
+      sessionId: "cli-abc",
+      model: "m",
+      systemPromptSha256: null,
+    });
     await store.endSession({
       tenantId: TENANT,
       id: SESSION_UUID,

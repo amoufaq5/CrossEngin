@@ -75,7 +75,8 @@ function str(v: unknown): string | null {
 function instant(v: unknown): string | null {
   if (v === null || v === undefined) return null;
   const d = v instanceof Date ? v : typeof v === "string" ? new Date(v) : null;
-  if (d === null || Number.isNaN(d.getTime())) throw new Error("a timestamp column is not an instant");
+  if (d === null || Number.isNaN(d.getTime()))
+    throw new Error("a timestamp column is not an instant");
   return d.toISOString();
 }
 
@@ -87,7 +88,8 @@ function oneOf<T extends string>(v: unknown, set: readonly T[], column: string):
 function tokensOf(v: unknown): readonly string[] {
   if (v === null || v === undefined) return [];
   const arr: unknown = typeof v === "string" ? JSON.parse(v) : v;
-  if (!Array.isArray(arr) || arr.some((t) => typeof t !== "string")) throw new Error("email_dkim_tokens is not a list of strings");
+  if (!Array.isArray(arr) || arr.some((t) => typeof t !== "string"))
+    throw new Error("email_dkim_tokens is not a list of strings");
   return arr as string[];
 }
 
@@ -101,7 +103,8 @@ export function rowToSenderConfig(row: SenderRow): MessageSenderConfig {
   if (tenantId === null) throw new Error("tenant_id is empty");
   const status = row.email_identity_status;
   const revision = Number(row.revision);
-  if (!Number.isInteger(revision) || revision < 1) throw new Error("revision is not a positive integer");
+  if (!Number.isInteger(revision) || revision < 1)
+    throw new Error("revision is not a positive integer");
   return {
     tenantId,
     emailMode: oneOf(row.email_mode, EMAIL_SENDER_MODES, "email_mode"),
@@ -109,7 +112,10 @@ export function rowToSenderConfig(row: SenderRow): MessageSenderConfig {
     emailFromAddress: str(row.email_from_address),
     emailFromName: str(row.email_from_name),
     emailReplyTo: str(row.email_reply_to),
-    emailIdentityStatus: status === null || status === undefined ? null : oneOf(status, EMAIL_IDENTITY_STATUSES, "email_identity_status"),
+    emailIdentityStatus:
+      status === null || status === undefined
+        ? null
+        : oneOf(status, EMAIL_IDENTITY_STATUSES, "email_identity_status"),
     emailDkimTokens: tokensOf(row.email_dkim_tokens),
     emailClaimedAt: instant(row.email_claimed_at),
     emailCheckedAt: instant(row.email_checked_at),
@@ -174,7 +180,8 @@ export class PostgresMessageSenderStore {
     options: MessageSenderStoreOptions = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.table = `"${schema}"."tenant_message_senders"`;
   }
 
@@ -183,13 +190,19 @@ export class PostgresMessageSenderStore {
   }
 
   private async read(tx: PgConnection, tenantId: string): Promise<MessageSenderConfig | null> {
-    const r = await tx.query<SenderRow>(`SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1::uuid`, [tenantId]);
+    const r = await tx.query<SenderRow>(
+      `SELECT ${COLUMNS} FROM ${this.table} WHERE tenant_id = $1::uuid`,
+      [tenantId],
+    );
     const row = r.rows[0];
     return row === undefined ? null : rowToSenderConfig(row);
   }
 
   private async ensureRow(tx: PgConnection, tenantId: string): Promise<void> {
-    await tx.query(`INSERT INTO ${this.table} (tenant_id) VALUES ($1::uuid) ON CONFLICT (tenant_id) DO NOTHING`, [tenantId]);
+    await tx.query(
+      `INSERT INTO ${this.table} (tenant_id) VALUES ($1::uuid) ON CONFLICT (tenant_id) DO NOTHING`,
+      [tenantId],
+    );
   }
 
   /**
@@ -203,7 +216,10 @@ export class PostgresMessageSenderStore {
   async claimDomain(
     tenantId: string,
     claim: EmailDomainClaim,
-    provision: () => Promise<{ readonly status: EmailIdentityStatus; readonly tokens: readonly string[] }>,
+    provision: () => Promise<{
+      readonly status: EmailIdentityStatus;
+      readonly tokens: readonly string[];
+    }>,
   ): Promise<MessageSenderConfig> {
     try {
       return await withTenantContext(this.conn, tenantId, async (tx) => {
@@ -213,7 +229,14 @@ export class PostgresMessageSenderStore {
             " email_identity_status = NULL, email_dkim_tokens = NULL, email_claimed_at = now(), email_checked_at = NULL," +
             " email_mode = 'platform', updated_by = $6, revision = revision + 1, updated_at = now()" +
             " WHERE tenant_id = $1::uuid",
-          [tenantId, claim.emailDomain, claim.emailFromAddress, claim.emailFromName, claim.emailReplyTo, claim.updatedBy],
+          [
+            tenantId,
+            claim.emailDomain,
+            claim.emailFromAddress,
+            claim.emailFromName,
+            claim.emailReplyTo,
+            claim.updatedBy,
+          ],
         );
         const provisioned = await provision();
         const observed: EmailIdentityObservation = {
@@ -232,22 +255,40 @@ export class PostgresMessageSenderStore {
     }
   }
 
-  async updateEmailFrom(tenantId: string, update: EmailFromUpdate): Promise<MessageSenderConfig | null> {
+  async updateEmailFrom(
+    tenantId: string,
+    update: EmailFromUpdate,
+  ): Promise<MessageSenderConfig | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const r = await tx.query(
         `UPDATE ${this.table} SET email_from_address = $2, email_from_name = $3, email_reply_to = $4, updated_by = $5,` +
           " revision = revision + 1, updated_at = now() WHERE tenant_id = $1::uuid AND email_domain IS NOT NULL",
-        [tenantId, update.emailFromAddress, update.emailFromName, update.emailReplyTo, update.updatedBy],
+        [
+          tenantId,
+          update.emailFromAddress,
+          update.emailFromName,
+          update.emailReplyTo,
+          update.updatedBy,
+        ],
       );
       return (r.rowCount ?? 0) === 0 ? null : this.read(tx, tenantId);
     });
   }
 
-  private async writeObservation(tx: PgConnection, tenantId: string, observed: EmailIdentityObservation): Promise<number> {
+  private async writeObservation(
+    tx: PgConnection,
+    tenantId: string,
+    observed: EmailIdentityObservation,
+  ): Promise<number> {
     const r = await tx.query(
       `UPDATE ${this.table} SET email_identity_status = $3, email_dkim_tokens = $4::jsonb, email_checked_at = now()` +
         " WHERE tenant_id = $1::uuid AND email_domain = $2",
-      [tenantId, observed.emailDomain, observed.emailIdentityStatus, JSON.stringify(observed.emailDkimTokens)],
+      [
+        tenantId,
+        observed.emailDomain,
+        observed.emailIdentityStatus,
+        JSON.stringify(observed.emailDkimTokens),
+      ],
     );
     return r.rowCount ?? 0;
   }
@@ -258,7 +299,10 @@ export class PostgresMessageSenderStore {
    * the company sends from it leaves `email_mode` alone on purpose — the drain then refuses to send
    * rather than falling back to the platform's address (ADR-0587).
    */
-  async recordIdentityStatus(tenantId: string, observed: EmailIdentityObservation): Promise<MessageSenderConfig | null> {
+  async recordIdentityStatus(
+    tenantId: string,
+    observed: EmailIdentityObservation,
+  ): Promise<MessageSenderConfig | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const n = await this.writeObservation(tx, tenantId, observed);
       return n === 0 ? null : this.read(tx, tenantId);
@@ -270,7 +314,11 @@ export class PostgresMessageSenderStore {
    * (deleting the SES identity) called before commit, so a domain whose identity could not be deleted
    * stays claimed rather than leaving a verified identity another company could inherit.
    */
-  async releaseDomain(tenantId: string, updatedBy: string, release: (domain: string) => Promise<void>): Promise<MessageSenderConfig | null> {
+  async releaseDomain(
+    tenantId: string,
+    updatedBy: string,
+    release: (domain: string) => Promise<void>,
+  ): Promise<MessageSenderConfig | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       const before = await this.read(tx, tenantId);
       if (before === null || before.emailDomain === null) return null;
@@ -290,7 +338,10 @@ export class PostgresMessageSenderStore {
    * the statement's own predicate so a concurrent release or a failed check cannot be raced past.
    * `null` when the predicate refused (no row, no domain, or not verified).
    */
-  async setEmailMode(tenantId: string, change: { readonly emailMode: EmailSenderMode; readonly updatedBy: string }): Promise<MessageSenderConfig | null> {
+  async setEmailMode(
+    tenantId: string,
+    change: { readonly emailMode: EmailSenderMode; readonly updatedBy: string },
+  ): Promise<MessageSenderConfig | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       await this.ensureRow(tx, tenantId);
       const r = await tx.query(
@@ -308,7 +359,13 @@ export class PostgresMessageSenderStore {
       await tx.query(
         `UPDATE ${this.table} SET sms_subaccount_sid = $2, sms_subaccount_token_sealed = $3, sms_subaccount_from_number = $4,` +
           " sms_subaccount_checked_at = now(), updated_by = $5, revision = revision + 1, updated_at = now() WHERE tenant_id = $1::uuid",
-        [tenantId, sub.smsSubaccountSid, sub.smsSubaccountTokenSealed, sub.smsSubaccountFromNumber, sub.updatedBy],
+        [
+          tenantId,
+          sub.smsSubaccountSid,
+          sub.smsSubaccountTokenSealed,
+          sub.smsSubaccountFromNumber,
+          sub.updatedBy,
+        ],
       );
       const after = await this.read(tx, tenantId);
       if (after === null) throw new Error("the subaccount row is not readable");
@@ -330,7 +387,10 @@ export class PostgresMessageSenderStore {
   }
 
   /** Chooses where SMS comes from; the mode lands only when what it names is configured. */
-  async setSmsMode(tenantId: string, change: { readonly smsMode: SmsSenderMode; readonly updatedBy: string }): Promise<MessageSenderConfig | null> {
+  async setSmsMode(
+    tenantId: string,
+    change: { readonly smsMode: SmsSenderMode; readonly updatedBy: string },
+  ): Promise<MessageSenderConfig | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
       await this.ensureRow(tx, tenantId);
       const r = await tx.query(
@@ -347,7 +407,10 @@ export class PostgresMessageSenderStore {
    * The platform operator assigns one of the platform account's numbers to a company, or takes it
    * back (`null`), which moves a company sending from it back to the platform's default.
    */
-  async assignNumber(tenantId: string, change: { readonly smsAssignedNumber: string | null; readonly updatedBy: string }): Promise<MessageSenderConfig> {
+  async assignNumber(
+    tenantId: string,
+    change: { readonly smsAssignedNumber: string | null; readonly updatedBy: string },
+  ): Promise<MessageSenderConfig> {
     try {
       return await withTenantContext(this.conn, tenantId, async (tx) => {
         await this.ensureRow(tx, tenantId);

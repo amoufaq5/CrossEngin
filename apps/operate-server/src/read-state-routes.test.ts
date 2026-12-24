@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ResolvedPrincipal } from "@crossengin/api-gateway";
 import type { Handler, HandlerInput } from "@crossengin/api-gateway-runtime";
-import { EMPTY_READ_STATE_INDEX, partitionByRead, type ReadStateIndex } from "@crossengin/notifications";
+import {
+  EMPTY_READ_STATE_INDEX,
+  partitionByRead,
+  type ReadStateIndex,
+} from "@crossengin/notifications";
 
 import {
   ASSERTABLE_READ_SOURCES,
@@ -208,7 +212,9 @@ describe("the route declarations", () => {
       routes.map((r) => [
         r.route.method,
         r.route.pathSegments
-          .map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*"))
+          .map((s) =>
+            s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*",
+          )
           .join("/"),
       ]),
     ).toEqual([
@@ -573,7 +579,11 @@ describe("the unread count consults the notices", () => {
       queuedAt: new Date(Date.parse("2026-05-01T00:00:00.000Z") + i * 60_000).toISOString(),
     }));
     const index: ReadStateIndex = {
-      readDispatchIds: new Set([many[10]!.dispatchId, many[100]!.dispatchId, many[250]!.dispatchId]),
+      readDispatchIds: new Set([
+        many[10]!.dispatchId,
+        many[100]!.dispatchId,
+        many[250]!.dispatchId,
+      ]),
       readThroughMs: null,
     };
     const res = await call(ctxFor({ notices: noticeSource(many, { index }).notices }), UNREAD);
@@ -684,7 +694,11 @@ describe("the unread count consults the notices", () => {
     });
     expect(UNREAD_PARTITION_WINDOW_MAX).toBe(200);
     expect(decidePartitionWindow("", "")).toEqual({ kind: "ok", limit: 200, cursor: undefined });
-    expect(decidePartitionWindow("1", undefined)).toEqual({ kind: "ok", limit: 1, cursor: undefined });
+    expect(decidePartitionWindow("1", undefined)).toEqual({
+      kind: "ok",
+      limit: 1,
+      cursor: undefined,
+    });
   });
 
   it("counts nothing and reports self scope when the viewer's identity cannot resolve", async () => {

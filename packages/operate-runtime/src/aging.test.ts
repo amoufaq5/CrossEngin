@@ -29,10 +29,18 @@ describe("computeAging", () => {
     { id: "i3", invoice_number: "INV-3", total: 50, due_date: "2026-01-01", currency: "USD" }, // 104 overdue → 90+
     { id: "i4", invoice_number: "INV-4", total: 80, due_date: "2026-04-01", currency: "USD" }, // fully paid → excluded
   ];
-  const applied = new Map([["i2", 50], ["i4", 80]]); // i2 partially paid, i4 fully paid
+  const applied = new Map([
+    ["i2", 50],
+    ["i4", 80],
+  ]); // i2 partially paid, i4 fully paid
 
   it("computes open balances, buckets, and totals, excluding settled docs", () => {
-    const r = computeAging({ documents: docs, appliedByDocument: applied, asOf, numberField: "invoice_number" });
+    const r = computeAging({
+      documents: docs,
+      appliedByDocument: applied,
+      asOf,
+      numberField: "invoice_number",
+    });
     expect(r.documents.map((d) => d.id)).toEqual(["i3", "i2", "i1"]); // sorted by daysOverdue desc
     const i2 = r.documents.find((d) => d.id === "i2")!;
     expect(i2.open).toBe(150); // 200 - 50
@@ -46,7 +54,12 @@ describe("computeAging", () => {
   });
 
   it("treats a document with no due date as current", () => {
-    const r = computeAging({ documents: [{ id: "x", total: 10, currency: "USD" }], appliedByDocument: new Map(), asOf, numberField: "id" });
+    const r = computeAging({
+      documents: [{ id: "x", total: 10, currency: "USD" }],
+      appliedByDocument: new Map(),
+      asOf,
+      numberField: "id",
+    });
     expect(r.documents[0]?.bucket).toBe("current");
     expect(r.documents[0]?.daysOverdue).toBe(0);
   });
@@ -69,7 +82,13 @@ describe("computeAging", () => {
 describe("computeAging — withholding and credit notes", () => {
   const asOf = "2026-06-15";
   const cn = { typeField: "document_type", typeValue: "credit_note", refField: "credit_note_of" };
-  const original = { id: "i1", invoice_number: "INV-1", total: 110, due_date: "2026-05-01", state: "void" };
+  const original = {
+    id: "i1",
+    invoice_number: "INV-1",
+    total: 110,
+    due_date: "2026-05-01",
+    state: "void",
+  };
 
   it("does not count withheld tax as open", () => {
     const r = computeAging({
@@ -90,14 +109,34 @@ describe("computeAging — withholding and credit notes", () => {
 
   it("drops a fully credited pair and keeps a partially credited one, aged by the original's due date", () => {
     const full = computeAging({
-      documents: [original, { id: "c1", invoice_number: "INV-1-CN", total: 110, document_type: "credit_note", credit_note_of: "i1", due_date: asOf }],
+      documents: [
+        original,
+        {
+          id: "c1",
+          invoice_number: "INV-1-CN",
+          total: 110,
+          document_type: "credit_note",
+          credit_note_of: "i1",
+          due_date: asOf,
+        },
+      ],
       appliedByDocument: new Map(),
       asOf,
       creditNote: cn,
     });
     expect(full.documents).toEqual([]);
     const partial = computeAging({
-      documents: [original, { id: "c1", invoice_number: "INV-1-CN", total: 55, document_type: "credit_note", credit_note_of: "i1", due_date: asOf }],
+      documents: [
+        original,
+        {
+          id: "c1",
+          invoice_number: "INV-1-CN",
+          total: 55,
+          document_type: "credit_note",
+          credit_note_of: "i1",
+          due_date: asOf,
+        },
+      ],
       appliedByDocument: new Map(),
       asOf,
       numberField: "invoice_number",
@@ -111,9 +150,20 @@ describe("computeAging — withholding and credit notes", () => {
   });
 
   it("reports an unpaired credit note as a negative balance, and without the shape as an ordinary document", () => {
-    const doc = { id: "c9", invoice_number: "CN-9", total: 30, document_type: "credit_note", due_date: asOf };
-    expect(computeAging({ documents: [doc], appliedByDocument: new Map(), asOf, creditNote: cn }).totalOpen).toBe(-30);
-    expect(computeAging({ documents: [doc], appliedByDocument: new Map(), asOf }).totalOpen).toBe(30);
+    const doc = {
+      id: "c9",
+      invoice_number: "CN-9",
+      total: 30,
+      document_type: "credit_note",
+      due_date: asOf,
+    };
+    expect(
+      computeAging({ documents: [doc], appliedByDocument: new Map(), asOf, creditNote: cn })
+        .totalOpen,
+    ).toBe(-30);
+    expect(computeAging({ documents: [doc], appliedByDocument: new Map(), asOf }).totalOpen).toBe(
+      30,
+    );
   });
 });
 
@@ -132,8 +182,14 @@ describe("computeAging — money", () => {
     });
     expect(r.currency).toBeNull();
     expect(r.totalsByCurrency).toEqual({
-      EUR: { totalOpen: 110.5, totalsByBucket: { current: 110.5, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 } },
-      USD: { totalOpen: 40, totalsByBucket: { current: 40, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 } },
+      EUR: {
+        totalOpen: 110.5,
+        totalsByBucket: { current: 110.5, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
+      },
+      USD: {
+        totalOpen: 40,
+        totalsByBucket: { current: 40, "1-30": 0, "31-60": 0, "61-90": 0, "90+": 0 },
+      },
     });
   });
 

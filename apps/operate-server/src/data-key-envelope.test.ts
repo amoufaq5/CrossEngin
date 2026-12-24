@@ -94,8 +94,7 @@ function fakeStore(
         tenantId,
         generation: 1,
         kekGeneration: 1,
-        provenance:
-          behaviour.provenance ?? (seed === undefined ? "random" : "seeded_from_derived"),
+        provenance: behaviour.provenance ?? (seed === undefined ? "random" : "seeded_from_derived"),
         dek: seed ?? behaviour.dek ?? RANDOM_DEK,
       };
     },
@@ -876,7 +875,11 @@ describe("load-first resolution, the ledger and the opportunistic re-wrap", () =
 
   it("reads an existing row without taking ensure's exclusive lock", async () => {
     const { calls, store } = storeWithRow(1, 1);
-    const source = buildEnvelopeKeySource({ store, secret: SECRET, mayHoldCiphertext: async () => true });
+    const source = buildEnvelopeKeySource({
+      store,
+      secret: SECRET,
+      mayHoldCiphertext: async () => true,
+    });
     await source(TENANT_A);
     expect(calls).toEqual(["load"]);
   });

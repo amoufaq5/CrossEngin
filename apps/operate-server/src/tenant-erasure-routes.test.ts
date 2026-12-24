@@ -185,10 +185,14 @@ describe("EraseSchemaInputSchema", () => {
   it("requires both an approver and a confirmed tenant id", () => {
     expect(EraseSchemaInputSchema.safeParse(BODY).success).toBe(true);
     expect(EraseSchemaInputSchema.safeParse({ relatedDeletionRequestId: REQ }).success).toBe(false);
-    expect(EraseSchemaInputSchema.safeParse({ ...BODY, relatedDeletionRequestId: "x" }).success).toBe(false);
+    expect(
+      EraseSchemaInputSchema.safeParse({ ...BODY, relatedDeletionRequestId: "x" }).success,
+    ).toBe(false);
     expect(EraseSchemaInputSchema.safeParse({ confirmTenantId: TENANT }).success).toBe(false);
     expect(EraseSchemaInputSchema.safeParse({ ...BODY, extra: 1 }).success).toBe(false);
-    expect(EraseSchemaInputSchema.safeParse({ ...BODY, confirmTenantId: "nope" }).success).toBe(false);
+    expect(EraseSchemaInputSchema.safeParse({ ...BODY, confirmTenantId: "nope" }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -236,7 +240,9 @@ describe("the survey route", () => {
 
   it("401s with no principal, 403s an ungranted role, 403s an empty grant", async () => {
     expect((await call(harness().ctx, SURVEY, { principal: null })).status).toBe(401);
-    const cashier = harness({ principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }) });
+    const cashier = harness({
+      principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }),
+    });
     expect((await call(cashier.ctx, SURVEY)).status).toBe(403);
     const ungranted = harness({ adminRoles: new Set() });
     expect((await call(ungranted.ctx, SURVEY)).status).toBe(403);
@@ -327,7 +333,9 @@ describe("the erase route", () => {
   it("400s a missing or malformed body before touching the eraser", async () => {
     const { ctx, eraseCalls } = harness();
     expect((await call(ctx, ERASE, { parsedBody: null })).status).toBe(400);
-    expect((await call(ctx, ERASE, { parsedBody: { relatedDeletionRequestId: "" } })).status).toBe(400);
+    expect((await call(ctx, ERASE, { parsedBody: { relatedDeletionRequestId: "" } })).status).toBe(
+      400,
+    );
     expect(eraseCalls).toEqual([]);
   });
 
@@ -451,8 +459,12 @@ describe("the erase route", () => {
   });
 
   it("401s with no principal and 403s an ungranted role", async () => {
-    expect((await call(harness().ctx, ERASE, { principal: null, parsedBody: BODY })).status).toBe(401);
-    const cashier = harness({ principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }) });
+    expect((await call(harness().ctx, ERASE, { principal: null, parsedBody: BODY })).status).toBe(
+      401,
+    );
+    const cashier = harness({
+      principalRoles: () => ({ primaryRole: "cashier", secondaryRoles: [] }),
+    });
     const res = await call(cashier.ctx, ERASE, { parsedBody: BODY });
     expect(res.status).toBe(403);
     expect(cashier.eraseCalls).toEqual([]);
@@ -478,7 +490,10 @@ describe("erasureAttestation", () => {
   it("reports nothing_to_erase with NO scope, so figures cannot describe a non-deletion", () => {
     // The assembler refuses a scope on anything but `erased`, so emitting one here would be refused
     // rather than believed — but not emitting it is what makes the attestation honest at the source.
-    for (const e of [erasureOf({ erased: false }), erasureOf({ erased: false, alreadyAbsent: true })]) {
+    for (const e of [
+      erasureOf({ erased: false }),
+      erasureOf({ erased: false, alreadyAbsent: true }),
+    ]) {
       const a = erasureAttestation(e, "op/1");
       expect(a.outcome).toBe("nothing_to_erase");
       expect(a.scope).toBeUndefined();

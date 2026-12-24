@@ -13,5 +13,7 @@ const ResidencyFileSchema = z.object({
  */
 export function loadResidencyDirectory(json: string): InMemoryTenantResidencyDirectory {
   const parsed = ResidencyFileSchema.parse(JSON.parse(json));
-  return new InMemoryTenantResidencyDirectory(parsed.tenants.map((t) => [t.tenantId, t.profile] as const));
+  return new InMemoryTenantResidencyDirectory(
+    parsed.tenants.map((t) => [t.tenantId, t.profile] as const),
+  );
 }

@@ -55,7 +55,10 @@ class FakeFiles implements FileService {
     return m;
   }
 
-  seed(tenantId: string, file: Partial<StoredFileView> & { entity: string; field: string }): StoredFileView {
+  seed(
+    tenantId: string,
+    file: Partial<StoredFileView> & { entity: string; field: string },
+  ): StoredFileView {
     const f: StoredFileView = {
       id: nextId(),
       filename: "r.pdf",
@@ -85,7 +88,12 @@ class FakeFiles implements FileService {
     return {
       ok: true as const,
       file,
-      upload: { url: "https://store.test/put", method: "PUT" as const, headers: {}, expiresAt: "2026-12-12T10:05:00.000Z" },
+      upload: {
+        url: "https://store.test/put",
+        method: "PUT" as const,
+        headers: {},
+        expiresAt: "2026-12-12T10:05:00.000Z",
+      },
     };
   }
 
@@ -100,7 +108,12 @@ class FakeFiles implements FileService {
     this.acts.push("download");
     return {
       ok: true as const,
-      download: { url: "https://store.test/get", method: "GET" as const, headers: {}, expiresAt: "2026-12-12T10:05:00.000Z" },
+      download: {
+        url: "https://store.test/get",
+        method: "GET" as const,
+        headers: {},
+        expiresAt: "2026-12-12T10:05:00.000Z",
+      },
     };
   }
 
@@ -194,7 +207,10 @@ describe("the /v1/files routes", () => {
     const paths = withFiles.routes
       .list()
       .filter((r) => r.operationId.startsWith("files."))
-      .map((r) => `${r.method} ${r.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*")).join("/")}`);
+      .map(
+        (r) =>
+          `${r.method} ${r.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*")).join("/")}`,
+      );
     expect(paths.sort()).toEqual([
       "DELETE v1/files/{id}",
       "GET v1/files",
@@ -208,18 +224,33 @@ describe("the /v1/files routes", () => {
   it("authorises an upload by the field's write grant, not by a role of its own", async () => {
     const files = new FakeFiles();
     const server = serverWith(files);
-    const body = { entity: "Expense", field: "receipt", filename: "r.pdf", contentType: "application/pdf", sizeBytes: 10 };
+    const body = {
+      entity: "Expense",
+      field: "receipt",
+      filename: "r.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 10,
+    };
     // `hr_manager` may create an Expense; `erp_viewer` may only read one.
     const ok = await call(server, FILE_OPERATION_IDS.requestUpload, { role: "hr_manager", body });
     expect(ok.status).toBe(201);
-    const refused = await call(server, FILE_OPERATION_IDS.requestUpload, { role: "erp_viewer", body });
+    const refused = await call(server, FILE_OPERATION_IDS.requestUpload, {
+      role: "erp_viewer",
+      body,
+    });
     expect(refused.status).toBe(403);
     expect(files.acts).toEqual(["request:req_files00000001"]);
   });
 
   it("refuses an upload for a field that is not a file field, a disallowed type, and an oversize file", async () => {
     const server = serverWith(new FakeFiles());
-    const base = { entity: "Expense", field: "receipt", filename: "r.pdf", contentType: "application/pdf", sizeBytes: 10 };
+    const base = {
+      entity: "Expense",
+      field: "receipt",
+      filename: "r.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 10,
+    };
     const notFile = await call(server, FILE_OPERATION_IDS.requestUpload, {
       role: "erp_admin",
       body: { ...base, field: "description" },
@@ -230,24 +261,47 @@ describe("the /v1/files routes", () => {
       body: { ...base, contentType: "text/html" },
     });
     expect(bodyOf(type)["error"]).toBe("content_type_not_allowed");
-    const big = await call(server, FILE_OPERATION_IDS.requestUpload, { role: "erp_admin", body: { ...base, sizeBytes: 1001 } });
+    const big = await call(server, FILE_OPERATION_IDS.requestUpload, {
+      role: "erp_admin",
+      body: { ...base, sizeBytes: 1001 },
+    });
     expect(bodyOf(big)["error"]).toBe("file_too_large");
-    for (const bad of [{ ...base, filename: "../x" }, { ...base, checksumSha256: "ABC" }, { ...base, tenantId: TENANT }]) {
-      expect((await call(server, FILE_OPERATION_IDS.requestUpload, { role: "erp_admin", body: bad })).status).toBe(400);
+    for (const bad of [
+      { ...base, filename: "../x" },
+      { ...base, checksumSha256: "ABC" },
+      { ...base, tenantId: TENANT },
+    ]) {
+      expect(
+        (await call(server, FILE_OPERATION_IDS.requestUpload, { role: "erp_admin", body: bad }))
+          .status,
+      ).toBe(400);
     }
   });
 
   it("refuses a download of a file still uploading, and serves one that is available", async () => {
     const files = new FakeFiles();
     const server = serverWith(files);
-    const pending = files.seed(TENANT, { entity: "Expense", field: "receipt", status: "uploading" });
+    const pending = files.seed(TENANT, {
+      entity: "Expense",
+      field: "receipt",
+      status: "uploading",
+    });
     const ready = files.seed(TENANT, { entity: "Expense", field: "receipt" });
-    const p = await call(server, FILE_OPERATION_IDS.download, { role: "erp_viewer", params: { id: pending.id } });
+    const p = await call(server, FILE_OPERATION_IDS.download, {
+      role: "erp_viewer",
+      params: { id: pending.id },
+    });
     expect(bodyOf(p)["error"]).toBe("not_available");
-    const r = await call(server, FILE_OPERATION_IDS.download, { role: "erp_viewer", params: { id: ready.id } });
+    const r = await call(server, FILE_OPERATION_IDS.download, {
+      role: "erp_viewer",
+      params: { id: ready.id },
+    });
     expect(r.status).toBe(200);
     // `store_manager` holds no Expense grant at all.
-    const denied = await call(server, FILE_OPERATION_IDS.download, { role: "store_manager", params: { id: ready.id } });
+    const denied = await call(server, FILE_OPERATION_IDS.download, {
+      role: "store_manager",
+      params: { id: ready.id },
+    });
     expect(denied.status).toBe(403);
   });
 
@@ -255,17 +309,30 @@ describe("the /v1/files routes", () => {
     const files = new FakeFiles();
     const server = serverWith(files);
     const theirs = files.seed(OTHER_TENANT, { entity: "Expense", field: "receipt" });
-    const out = await call(server, FILE_OPERATION_IDS.read, { role: "erp_admin", params: { id: theirs.id } });
+    const out = await call(server, FILE_OPERATION_IDS.read, {
+      role: "erp_admin",
+      params: { id: theirs.id },
+    });
     expect(out.status).toBe(404);
   });
 
   it("completes an upload once and answers a second completion with the same file", async () => {
     const files = new FakeFiles();
     const server = serverWith(files);
-    const pending = files.seed(TENANT, { entity: "Expense", field: "receipt", status: "uploading" });
-    const first = await call(server, FILE_OPERATION_IDS.completeUpload, { role: "hr_manager", params: { id: pending.id } });
+    const pending = files.seed(TENANT, {
+      entity: "Expense",
+      field: "receipt",
+      status: "uploading",
+    });
+    const first = await call(server, FILE_OPERATION_IDS.completeUpload, {
+      role: "hr_manager",
+      params: { id: pending.id },
+    });
     expect(first.status).toBe(200);
-    const second = await call(server, FILE_OPERATION_IDS.completeUpload, { role: "hr_manager", params: { id: pending.id } });
+    const second = await call(server, FILE_OPERATION_IDS.completeUpload, {
+      role: "hr_manager",
+      params: { id: pending.id },
+    });
     expect(second.status).toBe(200);
     expect(files.acts.filter((a) => a === "complete")).toHaveLength(1);
   });
@@ -279,7 +346,10 @@ describe("the /v1/files routes", () => {
     expect((bodyOf(admin)["data"] as unknown[]).length).toBe(2);
     const outsider = await call(server, FILE_OPERATION_IDS.list, { role: "store_manager" });
     expect(bodyOf(outsider)["data"]).toEqual([]);
-    const bad = await call(server, FILE_OPERATION_IDS.list, { role: "erp_admin", query: { limit: "0" } });
+    const bad = await call(server, FILE_OPERATION_IDS.list, {
+      role: "erp_admin",
+      query: { limit: "0" },
+    });
     expect(bad.status).toBe(400);
   });
 });
@@ -294,12 +364,18 @@ describe("a file field's value", () => {
     expect(out.status).toBe(422);
     expect(bodyOf(out)["error"]).toBe("file_storage_unavailable");
     // A body naming no file is untouched by the rule.
-    expect((await call(server, "expense.create", { role: "erp_admin", body: expense(undefined) })).status).toBe(201);
+    expect(
+      (await call(server, "expense.create", { role: "erp_admin", body: expense(undefined) }))
+        .status,
+    ).toBe(201);
   });
 
   it("must be a file id — arbitrary JSON is a type error", async () => {
     const server = serverWith(new FakeFiles());
-    const out = await call(server, "expense.create", { role: "erp_admin", body: expense({ url: "x" }) });
+    const out = await call(server, "expense.create", {
+      role: "erp_admin",
+      body: expense({ url: "x" }),
+    });
     expect(out.status).toBe(422);
     expect(bodyOf(out)["error"]).toBe("validation_failed");
   });
@@ -308,7 +384,11 @@ describe("a file field's value", () => {
     const files = new FakeFiles();
     const server = serverWith(files);
     const ok = files.seed(TENANT, { entity: "Expense", field: "receipt" });
-    const pending = files.seed(TENANT, { entity: "Expense", field: "receipt", status: "uploading" });
+    const pending = files.seed(TENANT, {
+      entity: "Expense",
+      field: "receipt",
+      status: "uploading",
+    });
     const elsewhere = files.seed(TENANT, { entity: "Bill", field: "attachment" });
     const theirs = files.seed(OTHER_TENANT, { entity: "Expense", field: "receipt" });
     const reasons = async (id: string): Promise<unknown> => {
@@ -324,10 +404,21 @@ describe("a file field's value", () => {
   it("is checked on an update too", async () => {
     const files = new FakeFiles();
     const server = serverWith(files);
-    const created = await call(server, "expense.create", { role: "erp_admin", body: expense(undefined) });
+    const created = await call(server, "expense.create", {
+      role: "erp_admin",
+      body: expense(undefined),
+    });
     const id = String(bodyOf(created)["id"]);
-    const pending = files.seed(TENANT, { entity: "Expense", field: "receipt", status: "uploading" });
-    const out = await call(server, "expense.update", { role: "erp_admin", params: { id }, body: { receipt: pending.id } });
+    const pending = files.seed(TENANT, {
+      entity: "Expense",
+      field: "receipt",
+      status: "uploading",
+    });
+    const out = await call(server, "expense.update", {
+      role: "erp_admin",
+      params: { id },
+      body: { receipt: pending.id },
+    });
     expect(bodyOf(out)["error"]).toBe("file_reference_invalid");
   });
 
@@ -335,16 +426,25 @@ describe("a file field's value", () => {
     const files = new FakeFiles();
     const server = serverWith(files);
     const file = files.seed(TENANT, { entity: "Expense", field: "receipt" });
-    const created = await call(server, "expense.create", { role: "erp_admin", body: expense(file.id) });
+    const created = await call(server, "expense.create", {
+      role: "erp_admin",
+      body: expense(file.id),
+    });
     expect(created.status).toBe(201);
-    const refused = await call(server, FILE_OPERATION_IDS.remove, { role: "erp_admin", params: { id: file.id } });
+    const refused = await call(server, FILE_OPERATION_IDS.remove, {
+      role: "erp_admin",
+      params: { id: file.id },
+    });
     expect(bodyOf(refused)["error"]).toBe("file_referenced");
     await call(server, "expense.update", {
       role: "erp_admin",
       params: { id: String(bodyOf(created)["id"]) },
       body: { receipt: null },
     });
-    const removed = await call(server, FILE_OPERATION_IDS.remove, { role: "erp_admin", params: { id: file.id } });
+    const removed = await call(server, FILE_OPERATION_IDS.remove, {
+      role: "erp_admin",
+      params: { id: file.id },
+    });
     expect(removed.status).toBe(204);
     expect(files.acts).toContain("remove");
   });
@@ -357,14 +457,29 @@ describe("a file field encrypted at rest", () => {
       entities: (manifest.entities ?? []).map((e) =>
         e.name !== "Expense"
           ? e
-          : { ...e, fields: e.fields.map((f) => (f.name === "receipt" ? { ...f, classification: "phi" as const } : f)) },
+          : {
+              ...e,
+              fields: e.fields.map((f) =>
+                f.name === "receipt" ? { ...f, classification: "phi" as const } : f,
+              ),
+            },
       ),
     };
     const files = new FakeFiles();
-    const server = compileOperateServer(classified, { store: new InMemoryEntityStore(), principalRoles, files });
+    const server = compileOperateServer(classified, {
+      store: new InMemoryEntityStore(),
+      principalRoles,
+      files,
+    });
     const out = await call(server, FILE_OPERATION_IDS.requestUpload, {
       role: "erp_admin",
-      body: { entity: "Expense", field: "receipt", filename: "r.pdf", contentType: "application/pdf", sizeBytes: 10 },
+      body: {
+        entity: "Expense",
+        field: "receipt",
+        filename: "r.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 10,
+      },
     });
     expect(out.status).toBe(422);
     expect(bodyOf(out)["error"]).toBe("file_classification_unsupported");

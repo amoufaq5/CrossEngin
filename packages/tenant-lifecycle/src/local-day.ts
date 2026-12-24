@@ -95,7 +95,8 @@ interface LocalParts {
 
 function partsIn(ms: number, timeZone: string): LocalParts {
   const fmt = formatterFor(timeZone);
-  if (fmt === null) throw new Error(`time zone ${JSON.stringify(timeZone)} cannot be resolved here`);
+  if (fmt === null)
+    throw new Error(`time zone ${JSON.stringify(timeZone)} cannot be resolved here`);
   const out: Record<string, number> = {};
   for (const p of fmt.formatToParts(new Date(ms))) {
     if (p.type !== "literal") out[p.type] = Number(p.value);
@@ -172,6 +173,13 @@ export function formatCalendarDay(day: CalendarDay): string {
  * The deadline for a request received at `receivedAt` and owed within `days` days, counted in
  * `timeZone`: the last millisecond of the local day `days` days after the local day of receipt.
  */
-export function localDayDeadline(receivedAt: Date | string, days: number, timeZone: string): string {
-  return endOfLocalDay(addCalendarDays(localDayOf(receivedAt, timeZone), days), timeZone).toISOString();
+export function localDayDeadline(
+  receivedAt: Date | string,
+  days: number,
+  timeZone: string,
+): string {
+  return endOfLocalDay(
+    addCalendarDays(localDayOf(receivedAt, timeZone), days),
+    timeZone,
+  ).toISOString();
 }

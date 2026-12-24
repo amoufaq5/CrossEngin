@@ -84,9 +84,7 @@ export function deliveryAttemptId(
   recipientAddressSha256: string,
   attemptNumber: number,
 ): string {
-  const digest = sha256(
-    `${dispatchId}:${recipientAddressSha256}:${attemptNumber}`,
-  );
+  const digest = sha256(`${dispatchId}:${recipientAddressSha256}:${attemptNumber}`);
   return `dlv_${digest.slice(0, 32)}`;
 }
 
@@ -107,9 +105,7 @@ export function buildDeliveryAttempt(input: {
   readonly bytesSent?: number | null;
 }): DeliveryAttempt {
   if (!Number.isInteger(input.attemptNumber) || input.attemptNumber < 1) {
-    throw new Error(
-      `attemptNumber must be a positive integer, got ${input.attemptNumber}`,
-    );
+    throw new Error(`attemptNumber must be a positive integer, got ${input.attemptNumber}`);
   }
 
   const nextRetryAt = input.nextRetryAt ?? null;
@@ -128,15 +124,12 @@ export function buildDeliveryAttempt(input: {
     input.outcome === "bounced_hard" ||
     input.outcome === "bounced_soft" ||
     input.outcome === "failed";
-  const errorCode =
-    input.errorCode ?? (needsErrorCode ? DEFAULT_DELIVERY_ERROR_CODE : null);
+  const errorCode = input.errorCode ?? (needsErrorCode ? DEFAULT_DELIVERY_ERROR_CODE : null);
 
   const explicitSegments = input.smsSegments ?? null;
   const smsSegments =
     explicitSegments ??
-    (input.dispatch.channel === "sms" && input.outcome === "delivered"
-      ? 1
-      : null);
+    (input.dispatch.channel === "sms" && input.outcome === "delivered" ? 1 : null);
 
   const latencyMs =
     input.sentAt !== null && input.finalizedAt !== null
@@ -144,11 +137,7 @@ export function buildDeliveryAttempt(input: {
       : null;
 
   return {
-    id: deliveryAttemptId(
-      input.dispatch.id,
-      input.recipientAddressSha256,
-      input.attemptNumber,
-    ),
+    id: deliveryAttemptId(input.dispatch.id, input.recipientAddressSha256, input.attemptNumber),
     dispatchId: input.dispatch.id,
     tenantId: input.dispatch.tenantId,
     channel: input.dispatch.channel,
@@ -220,10 +209,7 @@ const isFailureOutcome = (attempt: DeliveryAttempt): boolean => {
     return false;
   }
   if (TERMINAL_DELIVERY_OUTCOMES.has(attempt.outcome)) return true;
-  return (
-    RETRYABLE_DELIVERY_OUTCOMES.has(attempt.outcome) &&
-    attempt.nextRetryAt === null
-  );
+  return RETRYABLE_DELIVERY_OUTCOMES.has(attempt.outcome) && attempt.nextRetryAt === null;
 };
 
 export function advanceDispatch(input: {
@@ -239,9 +225,7 @@ export function advanceDispatch(input: {
   const latest = new Map<string, DeliveryAttempt>();
   for (const attempt of input.attempts) latest.set(attempt.recipientAddressSha256, attempt);
 
-  const suppressedAddresses = new Set(
-    input.plan.ineligible.map((p) => p.recipientAddressSha256),
-  );
+  const suppressedAddresses = new Set(input.plan.ineligible.map((p) => p.recipientAddressSha256));
   for (const [address, attempt] of latest) {
     if (attempt.outcome === "suppressed") suppressedAddresses.add(address);
   }
@@ -302,18 +286,26 @@ export function planRetry(input: {
     outcome: input.outcome,
     attemptNumber: input.attemptNumber,
     maxAttempts: input.maxAttempts ?? DEFAULT_MAX_DELIVERY_ATTEMPTS,
-    initialBackoffSeconds:
-      input.initialBackoffSeconds ?? DEFAULT_INITIAL_BACKOFF_SECONDS,
+    initialBackoffSeconds: input.initialBackoffSeconds ?? DEFAULT_INITIAL_BACKOFF_SECONDS,
     now: input.now,
   });
   const asked = input.retryAfterMs;
-  if (!decision.shouldRetry || decision.nextRetryAt === null || asked === undefined || asked === null) {
+  if (
+    !decision.shouldRetry ||
+    decision.nextRetryAt === null ||
+    asked === undefined ||
+    asked === null
+  ) {
     return decision;
   }
   if (!Number.isFinite(asked) || asked <= 0) return decision;
   const providerAt = input.now.getTime() + Math.min(asked, MAX_RETRY_AFTER_HONOURED_MS);
   if (providerAt <= Date.parse(decision.nextRetryAt)) return decision;
-  return { ...decision, nextRetryAt: new Date(providerAt).toISOString(), reason: `${decision.reason}; retry_after_honoured` };
+  return {
+    ...decision,
+    nextRetryAt: new Date(providerAt).toISOString(),
+    reason: `${decision.reason}; retry_after_honoured`,
+  };
 }
 
 /** The longest `Retry-After` the drain honours: the backoff ladder's own one-hour ceiling. */

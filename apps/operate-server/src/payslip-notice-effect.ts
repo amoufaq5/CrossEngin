@@ -46,7 +46,12 @@ function text(r: EntityRecord | null | undefined, field: string): string | null 
 export function payslipNoticeEffect(deps: PayslipNoticeEffectDeps): WriteEffect {
   const clock = deps.clock ?? ((): Date => new Date());
   const effect: WriteEffect = async (input) => {
-    if (input.entity !== PAYROLL_ENTITY.run || input.operation !== "transition" || input.id === null) return;
+    if (
+      input.entity !== PAYROLL_ENTITY.run ||
+      input.operation !== "transition" ||
+      input.id === null
+    )
+      return;
     if (input.before?.["status"] === "paid" || input.after["status"] !== "paid") return;
     const payDate = (text(input.after, "pay_date") ?? "").slice(0, 10);
     const payslips: EntityRecord[] = [];
@@ -68,12 +73,22 @@ export function payslipNoticeEffect(deps: PayslipNoticeEffectDeps): WriteEffect 
       const profileId = text(slip, "profile_id");
       if (slipId === null || profileId === null) continue;
       if (!profiles.has(profileId)) {
-        profiles.set(profileId, await input.store.get(input.tenantId, PAYROLL_ENTITY.profile, profileId));
+        profiles.set(
+          profileId,
+          await input.store.get(input.tenantId, PAYROLL_ENTITY.profile, profileId),
+        );
       }
       const userId = text(profiles.get(profileId), "user_id")?.toLowerCase() ?? null;
       if (userId === null || !UUID.test(userId)) continue;
-      const dispatch = buildPayslipReadyDispatch(input.tenantId, { payslipId: slipId, payDate, userId }, now);
-      const isNew = tx !== undefined ? await deps.notices.recordWithin(tx, dispatch) : await deps.notices.record(dispatch);
+      const dispatch = buildPayslipReadyDispatch(
+        input.tenantId,
+        { payslipId: slipId, payDate, userId },
+        now,
+      );
+      const isNew =
+        tx !== undefined
+          ? await deps.notices.recordWithin(tx, dispatch)
+          : await deps.notices.record(dispatch);
       if (isNew) recorded += 1;
     }
     if (recorded > 0) deps.onRecorded?.(input.tenantId, recorded);

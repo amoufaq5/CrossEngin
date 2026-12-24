@@ -52,7 +52,9 @@ export const GbPayrollFactsSchema = z
     studentLoanPlans: z
       .array(z.enum(STUDENT_LOAN_PLANS))
       .max(STUDENT_LOAN_PLANS.length)
-      .refine((plans) => new Set(plans).size === plans.length, { message: "a student loan plan is listed twice" })
+      .refine((plans) => new Set(plans).size === plans.length, {
+        message: "a student loan plan is listed twice",
+      })
       .default([]),
     postgraduateLoan: z.boolean().default(false),
     pension: z
@@ -66,7 +68,12 @@ export const GbPayrollFactsSchema = z
       .refine((p) => Number(p.employeePct) <= 100 && Number(p.employerPct) <= 100, {
         message: "a pension percentage exceeds 100",
       })
-      .default({ scheme: "none", employeePct: "0", employerPct: "0", basis: "qualifying_earnings" }),
+      .default({
+        scheme: "none",
+        employeePct: "0",
+        employerPct: "0",
+        basis: "qualifying_earnings",
+      }),
     /** RTI payroll ID; up to 35 characters. */
     payrollId: z.string().min(1).max(35).optional(),
     /** Company director: NICs on an annual earnings period, which this module does not implement. */
@@ -96,27 +103,42 @@ function statutory(
 
 function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
   const { employee, period, lines } = input;
-  if (employee.jurisdiction !== "GB") refuse("facts_invalid", `employee jurisdiction is ${employee.jurisdiction}, not GB`);
-  if (input.currency !== "GBP") refuse("currency_mismatch", `GB payroll is calculated in GBP, not ${input.currency}`);
+  if (employee.jurisdiction !== "GB")
+    refuse("facts_invalid", `employee jurisdiction is ${employee.jurisdiction}, not GB`);
+  if (input.currency !== "GBP")
+    refuse("currency_mismatch", `GB payroll is calculated in GBP, not ${input.currency}`);
   const ruleSet = ruleSetFor(gbPayroll, period.payDate);
   if (period.taxYear !== GB_TAX_YEAR_2026_27.label) {
-    refuse("period_invalid", `pay date ${period.payDate} falls in tax year ${GB_TAX_YEAR_2026_27.label}, not ${period.taxYear}`);
+    refuse(
+      "period_invalid",
+      `pay date ${period.payDate} falls in tax year ${GB_TAX_YEAR_2026_27.label}, not ${period.taxYear}`,
+    );
   }
   if (input.yearToDate.taxYear !== period.taxYear) {
-    refuse("period_invalid", `year-to-date figures are for ${input.yearToDate.taxYear}, not ${period.taxYear}`);
+    refuse(
+      "period_invalid",
+      `year-to-date figures are for ${input.yearToDate.taxYear}, not ${period.taxYear}`,
+    );
   }
 
   const parsedFacts = GbPayrollFactsSchema.safeParse(employee.jurisdictionFacts);
   if (!parsedFacts.success) refuse("facts_invalid", `GB facts: ${issuePaths(parsedFacts.error)}`);
   const facts = parsedFacts.data;
   if (facts.director) {
-    refuse("facts_invalid", "directors' NICs use an annual earnings period, which the GB module does not implement");
+    refuse(
+      "facts_invalid",
+      "directors' NICs use an annual earnings period, which the GB module does not implement",
+    );
   }
   const code = parseTaxCode(facts.taxCode);
-  if (code === null || !isUsableCode(code, GB_2026_27_PAYE)) refuse("facts_invalid", "taxCode is not a code HMRC issues");
+  if (code === null || !isUsableCode(code, GB_2026_27_PAYE))
+    refuse("facts_invalid", "taxCode is not a code HMRC issues");
 
   const table = payeTableFor(period.frequency, period.payDate, GB_TAX_YEAR_2026_27.start);
-  if ((period.frequency === "weekly" || period.frequency === "monthly") && period.periodNumber !== table.taxPeriod) {
+  if (
+    (period.frequency === "weekly" || period.frequency === "monthly") &&
+    period.periodNumber !== table.taxPeriod
+  ) {
     refuse(
       "period_invalid",
       `pay date ${period.payDate} is tax ${table.unit} ${table.taxPeriod}, but the period is numbered ${period.periodNumber}`,
@@ -125,8 +147,15 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
 
   const ytd = input.yearToDate.figures;
   const cumulative = !code.nonCumulative && !table.extraWeek;
-  if (cumulative && period.periodNumber > 1 && (ytd["taxable_pay"] === undefined || ytd["tax_paid"] === undefined)) {
-    refuse("period_invalid", "a cumulative tax code needs taxable_pay and tax_paid to date after the first period");
+  if (
+    cumulative &&
+    period.periodNumber > 1 &&
+    (ytd["taxable_pay"] === undefined || ytd["tax_paid"] === undefined)
+  ) {
+    refuse(
+      "period_invalid",
+      "a cumulative tax code needs taxable_pay and tax_paid to date after the first period",
+    );
   }
   const prev = (key: string): number => ytd[key] ?? 0;
 
@@ -159,7 +188,8 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     previousTaxPaidPence: prev("tax_paid"),
     forceNonCumulative: table.extraWeek,
   });
-  if (table.extraWeek) warnings.push(`tax week ${table.taxPeriod} payment taxed on the non-cumulative basis`);
+  if (table.extraWeek)
+    warnings.push(`tax week ${table.taxPeriod} payment taxed on the non-cumulative basis`);
   if (paye.regulatoryShortfallPence > 0) {
     warnings.push(
       `the 50% regulatory limit held tax back by ${formatGbp(paye.regulatoryShortfallPence)}` +
@@ -173,11 +203,22 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
 
   const plan = operatedPlan(facts.studentLoanPlans);
   if (facts.studentLoanPlans.length > 1) {
-    warnings.push(`several student loan plans held; ${plan} (the lowest threshold) is operated until an SL1 says otherwise`);
+    warnings.push(
+      `several student loan plans held; ${plan} (the lowest threshold) is operated until an SL1 says otherwise`,
+    );
   }
-  const planThreshold = plan === null ? 0 : periodicThresholdPence(GB_2026_27_STUDENT_LOANS.thresholdsPounds[plan], period.frequency);
-  const studentLoan = plan === null ? 0 : loanDeductionPence(niEarnings, planThreshold, GB_2026_27_STUDENT_LOANS.planRate);
-  const pglThreshold = periodicThresholdPence(GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds, period.frequency);
+  const planThreshold =
+    plan === null
+      ? 0
+      : periodicThresholdPence(GB_2026_27_STUDENT_LOANS.thresholdsPounds[plan], period.frequency);
+  const studentLoan =
+    plan === null
+      ? 0
+      : loanDeductionPence(niEarnings, planThreshold, GB_2026_27_STUDENT_LOANS.planRate);
+  const pglThreshold = periodicThresholdPence(
+    GB_2026_27_STUDENT_LOANS.postgraduateThresholdPounds,
+    period.frequency,
+  );
   const postgraduate = facts.postgraduateLoan
     ? loanDeductionPence(niEarnings, pglThreshold, GB_2026_27_STUDENT_LOANS.postgraduateRate)
     : 0;
@@ -196,7 +237,16 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     `code ${formatTaxCode(code)}, ${paye.cumulative ? `cumulative ${table.unit} ${table.cumulativeNumber}` : "non-cumulative"}: ` +
     `${paye.explanation}; taxable pay ${paye.cumulative ? "to date " : ""}${formatGbp(paye.taxablePayPence)}` +
     (paye.taxThisPeriodPence < 0 ? `; refund of ${formatGbp(-paye.taxThisPeriodPence)}` : "");
-  out.push(statutory("income_tax", "Income tax (PAYE)", "deduction", paye.taxThisPeriodPence, taxBasis, "income_tax"));
+  out.push(
+    statutory(
+      "income_tax",
+      "Income tax (PAYE)",
+      "deduction",
+      paye.taxThisPeriodPence,
+      taxBasis,
+      "income_tax",
+    ),
+  );
   out.push(
     statutory(
       "ni_employee",
@@ -233,7 +283,8 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     );
   }
   if (facts.pension.scheme !== "none") {
-    const where = facts.pension.basis === "qualifying_earnings" ? "qualifying earnings" : "pensionable pay";
+    const where =
+      facts.pension.basis === "qualifying_earnings" ? "qualifying earnings" : "pensionable pay";
     out.push(
       statutory(
         "pension_employee",
@@ -282,10 +333,18 @@ function calculate(input: PayrollCalculationInput): PayrollCalculationResult {
     }
   }
 
-  const deductionTotal = sumMinor(out.filter((l) => l.kind === "deduction").map((l) => l.amountMinor));
-  const employerTotal = sumMinor(out.filter((l) => l.kind === "employer_contribution").map((l) => l.amountMinor));
+  const deductionTotal = sumMinor(
+    out.filter((l) => l.kind === "deduction").map((l) => l.amountMinor),
+  );
+  const employerTotal = sumMinor(
+    out.filter((l) => l.kind === "employer_contribution").map((l) => l.amountMinor),
+  );
   const net = gross - deductionTotal;
-  if (net < 0) refuse("negative_net_pay", `deductions of ${formatGbp(deductionTotal)} exceed gross pay of ${formatGbp(gross)}`);
+  if (net < 0)
+    refuse(
+      "negative_net_pay",
+      `deductions of ${formatGbp(deductionTotal)} exceed gross pay of ${formatGbp(gross)}`,
+    );
 
   const figures: Record<string, number> = { ...ytd };
   const add = (key: string, value: number): void => {

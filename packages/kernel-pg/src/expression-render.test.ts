@@ -41,8 +41,9 @@ function probeConnection(
   };
   return {
     query: vi.fn() as PgConnection["query"],
-    transaction: vi.fn(async <T>(fn: (c: PgConnection) => Promise<T>) => fn(tx)) as
-      PgConnection["transaction"],
+    transaction: vi.fn(async <T>(fn: (c: PgConnection) => Promise<T>) =>
+      fn(tx),
+    ) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -80,7 +81,9 @@ describe("stripCheckWrapper", () => {
 
   it("unwraps an IN list Postgres rewrote into = ANY", () => {
     expect(
-      stripCheckWrapper("CHECK ((status <> ALL (ARRAY['closed'::text, 'cancelled'::text]))) NOT VALID"),
+      stripCheckWrapper(
+        "CHECK ((status <> ALL (ARRAY['closed'::text, 'cancelled'::text]))) NOT VALID",
+      ),
     ).toBe("(status <> ALL (ARRAY['closed'::text, 'cancelled'::text]))");
   });
 
@@ -138,7 +141,9 @@ describe("renderExpressions", () => {
       'CREATE TEMP TABLE "_crossengin_probe_0" (LIKE "meta"."widgets")',
       'CREATE TEMP TABLE "_crossengin_probe_1" (LIKE "meta"."gadgets")',
     ]);
-    const secondCopy = sqls.indexOf('CREATE TEMP TABLE "_crossengin_probe_1" (LIKE "meta"."gadgets")');
+    const secondCopy = sqls.indexOf(
+      'CREATE TEMP TABLE "_crossengin_probe_1" (LIKE "meta"."gadgets")',
+    );
     expect(sqls.slice(0, secondCopy).slice(-3)).toEqual([
       "ROLLBACK TO SAVEPOINT crossengin_expr_table",
       "RELEASE SAVEPOINT crossengin_expr_table",
@@ -150,8 +155,12 @@ describe("renderExpressions", () => {
     const capture: Captured[] = [];
     const conn = probeConnection(capture, rendering("CHECK ((a = 1)) NOT VALID"));
     await renderExpressions(conn, "meta", [{ table: "widgets", expr: "a = 1" }]);
-    expect(capture[0]?.sql).toBe(`SET LOCAL lock_timeout = '${String(DEFAULT_PROBE_LOCK_TIMEOUT_MS)}ms'`);
-    await renderExpressions(conn, "meta", [{ table: "widgets", expr: "a = 1" }], { lockTimeoutMs: 0 });
+    expect(capture[0]?.sql).toBe(
+      `SET LOCAL lock_timeout = '${String(DEFAULT_PROBE_LOCK_TIMEOUT_MS)}ms'`,
+    );
+    await renderExpressions(conn, "meta", [{ table: "widgets", expr: "a = 1" }], {
+      lockTimeoutMs: 0,
+    });
     expect(capture.filter((c) => c.sql === "SET LOCAL lock_timeout = '0ms'")).toHaveLength(1);
   });
 
@@ -378,13 +387,20 @@ describe("columnsReferencedAfterAdding (ADR-0609)", () => {
 
   it("adds the plan's columns to a copy of the table before attaching the CHECK, and reads conkey", async () => {
     const capture: Captured[] = [];
-    const conn = probeConnection(capture, rendering("CHECK (x) NOT VALID", ["recipient_count", "bounces_count"]));
+    const conn = probeConnection(
+      capture,
+      rendering("CHECK (x) NOT VALID", ["recipient_count", "bounces_count"]),
+    );
     const answers = await columnsReferencedAfterAdding(conn, "meta", [REQ]);
     expect(answers.get("k1")).toEqual(["recipient_count", "bounces_count"]);
     const sqls = capture.map((c) => c.sql);
-    const copy = sqls.findIndex((q) => q.startsWith("CREATE TEMP TABLE") && q.includes('LIKE "meta"."comms"'));
+    const copy = sqls.findIndex(
+      (q) => q.startsWith("CREATE TEMP TABLE") && q.includes('LIKE "meta"."comms"'),
+    );
     const added = sqls.findIndex((q) => q.includes('ADD COLUMN "bounces_count" NUMERIC(16,3)'));
-    const check = sqls.findIndex((q) => q.includes("CHECK (bounces_count <= recipient_count) NOT VALID"));
+    const check = sqls.findIndex((q) =>
+      q.includes("CHECK (bounces_count <= recipient_count) NOT VALID"),
+    );
     expect(copy).toBeGreaterThanOrEqual(0);
     expect(added).toBeGreaterThan(copy);
     expect(check).toBeGreaterThan(added);

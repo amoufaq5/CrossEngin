@@ -1,6 +1,12 @@
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
-import type { Entity, Field, FieldType, PrimitiveFieldType, Trait } from "@crossengin/types/meta-schema";
+import type {
+  Entity,
+  Field,
+  FieldType,
+  PrimitiveFieldType,
+  Trait,
+} from "@crossengin/types/meta-schema";
 
 import {
   CALLER_RECORD_ID_PATTERN,
@@ -119,7 +125,10 @@ export const FIELD_RESPONSE_SCHEMAS: {
     type: Extract<PrimitiveFieldType, { kind: K }>,
   ) => JsonSchema | null;
 } = {
-  text: (t) => ({ type: "string", ...(t.maxLength !== undefined ? { description: `max ${String(t.maxLength)} characters` } : {}) }),
+  text: (t) => ({
+    type: "string",
+    ...(t.maxLength !== undefined ? { description: `max ${String(t.maxLength)} characters` } : {}),
+  }),
   long_text: () => ({ type: "string" }),
   integer: () => ({ type: "integer" }),
   decimal: (t) => ({
@@ -245,9 +254,7 @@ export const FIELD_REQUEST_SCHEMAS: {
 
 const wrap = (
   type: FieldType,
-  map:
-    | typeof FIELD_RESPONSE_SCHEMAS
-    | typeof FIELD_REQUEST_SCHEMAS,
+  map: typeof FIELD_RESPONSE_SCHEMAS | typeof FIELD_REQUEST_SCHEMAS,
 ): JsonSchema | null => {
   if (type.kind === "array") {
     const element = map[type.element.kind](type.element as never);
@@ -319,7 +326,10 @@ export interface EntityLifecycleShape {
  * An entity's lifecycle shape, or `null` for an entity with none. The first `entityLifecycle` wins,
  * which is `lifecycleStateField`'s reading and the guard compile's: one entity, one lifecycle.
  */
-export function entityLifecycleShape(manifest: Manifest, entityName: string): EntityLifecycleShape | null {
+export function entityLifecycleShape(
+  manifest: Manifest,
+  entityName: string,
+): EntityLifecycleShape | null {
   for (const wf of Object.values(manifest.workflows ?? {})) {
     if (wf.kind === "entityLifecycle" && wf.entity === entityName) {
       return { stateField: wf.stateField, initialState: wf.initialState };

@@ -21,7 +21,10 @@ const TENANT = "00000000-0000-4000-8000-000000000001";
  * and a `transaction` returning `undefined` drops the statement under test entirely.
  */
 type Statement = { sql: string; params: readonly unknown[] | undefined };
-type Handler = (sql: string, params: readonly unknown[] | undefined) => PgQueryResult<Record<string, unknown>>;
+type Handler = (
+  sql: string,
+  params: readonly unknown[] | undefined,
+) => PgQueryResult<Record<string, unknown>>;
 
 function mockConnection(
   handler: Handler,
@@ -63,7 +66,8 @@ function mockConnection(
 /** The statement under test, found by what it *is* rather than by its position after the setting. */
 function issued(captured: readonly Statement[]): Statement {
   const found = captured.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 
@@ -297,10 +301,16 @@ describe("PostgresIdempotencyStore.put", () => {
 describe("PostgresIdempotencyStore.reserve", () => {
   it("wins an unseen key with one conditional upsert that writes an in-progress row", async () => {
     const captured: Statement[] = [];
-    const conn = mockConnection(() => ({ rows: [{ record_id: "idem_abcdefghijklmn" }], rowCount: 1 }), {
-      capture: captured,
+    const conn = mockConnection(
+      () => ({ rows: [{ record_id: "idem_abcdefghijklmn" }], rowCount: 1 }),
+      {
+        capture: captured,
+      },
+    );
+    const result = await new PostgresIdempotencyStore(conn).reserve({
+      tenantId: TENANT,
+      record: fixtureRecord(),
     });
-    const result = await new PostgresIdempotencyStore(conn).reserve({ tenantId: TENANT, record: fixtureRecord() });
     expect(result).toEqual({ reserved: true });
     const stmt = issued(captured);
     expect(stmt.sql).toContain("ON CONFLICT (record_id) DO UPDATE");
@@ -315,16 +325,26 @@ describe("PostgresIdempotencyStore.reserve", () => {
   it("loses to a live holder and returns that holder's row", async () => {
     const holder = fixtureRecord({ requestHashSha256: "c".repeat(64) });
     const conn = mockConnection((sql) =>
-      sql.includes("INSERT") ? { rows: [], rowCount: 0 } : { rows: [recordToRow(holder)], rowCount: 1 },
+      sql.includes("INSERT")
+        ? { rows: [], rowCount: 0 }
+        : { rows: [recordToRow(holder)], rowCount: 1 },
     );
-    const result = await new PostgresIdempotencyStore(conn).reserve({ tenantId: TENANT, record: fixtureRecord() });
+    const result = await new PostgresIdempotencyStore(conn).reserve({
+      tenantId: TENANT,
+      record: fixtureRecord(),
+    });
     expect(result.reserved).toBe(false);
     if (!result.reserved) expect(result.existing.requestHashSha256).toBe("c".repeat(64));
   });
 
   it("does not claim a reservation when the holder vanished between the two statements", async () => {
-    const conn = mockConnection((sql) => (sql.includes("INSERT") ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 0 }));
-    const result = await new PostgresIdempotencyStore(conn).reserve({ tenantId: TENANT, record: fixtureRecord() });
+    const conn = mockConnection((sql) =>
+      sql.includes("INSERT") ? { rows: [], rowCount: 0 } : { rows: [], rowCount: 0 },
+    );
+    const result = await new PostgresIdempotencyStore(conn).reserve({
+      tenantId: TENANT,
+      record: fixtureRecord(),
+    });
     expect(result.reserved).toBe(false);
     if (!result.reserved) expect(result.existing.status).toBe("in_progress");
   });
@@ -337,7 +357,11 @@ describe("PostgresIdempotencyStore.complete", () => {
     const body = new TextEncoder().encode('{"id":"tenant_1"}');
     await new PostgresIdempotencyStore(conn).complete({
       tenantId: TENANT,
-      record: fixtureRecord({ status: "completed_success", responseStatus: 201, completedAt: "2026-05-16T12:00:01.000Z" }),
+      record: fixtureRecord({
+        status: "completed_success",
+        responseStatus: 201,
+        completedAt: "2026-05-16T12:00:01.000Z",
+      }),
       replay: { responseHeaders: { "content-type": "application/json" }, responseBody: body },
     });
     const stmt = issued(captured);
@@ -365,7 +389,11 @@ describe("PostgresIdempotencyStore.release", () => {
   it("deletes only this request's own in-progress row", async () => {
     const captured: Statement[] = [];
     const conn = mockConnection(() => ({ rows: [], rowCount: 1 }), { capture: captured });
-    await new PostgresIdempotencyStore(conn).release({ tenantId: TENANT, key: "key-1", requestHashSha256: "a".repeat(64) });
+    await new PostgresIdempotencyStore(conn).release({
+      tenantId: TENANT,
+      key: "key-1",
+      requestHashSha256: "a".repeat(64),
+    });
     const stmt = issued(captured);
     expect(stmt.sql).toContain("status = 'in_progress'");
     expect(stmt.sql).toContain("request_hash_sha256 = $3");
@@ -384,7 +412,9 @@ describe("PostgresIdempotencyStore.get with a retained replay", () => {
     const conn = mockConnection(() => ({ rows: [withReplay], rowCount: 1 }));
     const got = await new PostgresIdempotencyStore(conn).get({ tenantId: TENANT, key: "key-1" });
     expect(got?.replay?.responseHeaders).toEqual({ "content-type": "application/json" });
-    expect(new TextDecoder().decode(got?.replay?.responseBody ?? new Uint8Array())).toBe('{"id":"tenant_1"}');
+    expect(new TextDecoder().decode(got?.replay?.responseBody ?? new Uint8Array())).toBe(
+      '{"id":"tenant_1"}',
+    );
 
     const bare = mockConnection(() => ({ rows: [recordToRow(fixtureRecord())], rowCount: 1 }));
     const none = await new PostgresIdempotencyStore(bare).get({ tenantId: TENANT, key: "key-1" });
@@ -392,7 +422,11 @@ describe("PostgresIdempotencyStore.get with a retained replay", () => {
   });
 
   it("treats a headers value that is not an object of strings as no retained body", async () => {
-    const row = { ...recordToRow(fixtureRecord()), response_headers: { "x-n": 5 }, response_body: Buffer.from("x") };
+    const row = {
+      ...recordToRow(fixtureRecord()),
+      response_headers: { "x-n": 5 },
+      response_body: Buffer.from("x"),
+    };
     const conn = mockConnection(() => ({ rows: [row], rowCount: 1 }));
     const got = await new PostgresIdempotencyStore(conn).get({ tenantId: TENANT, key: "key-1" });
     expect(got?.replay).toBeUndefined();

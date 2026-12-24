@@ -13,12 +13,15 @@ import { LEDGER_MONEY_SCALE } from "./money.js";
 
 describe("ISO 4217 minor units (ADR-0528)", () => {
   it("answers three for every circulating thousandths currency", () => {
-    for (const code of ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"]) expect(isoMinorUnits(code), code).toBe(3);
+    for (const code of ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"])
+      expect(isoMinorUnits(code), code).toBe(3);
   });
 
   it("answers zero for the no-minor-unit currencies and two for the rest of the Gulf", () => {
-    for (const code of ["JPY", "KRW", "VND", "CLP", "ISK"]) expect(isoMinorUnits(code), code).toBe(0);
-    for (const code of ["AED", "SAR", "QAR", "EGP", "USD", "EUR", "GBP"]) expect(isoMinorUnits(code), code).toBe(2);
+    for (const code of ["JPY", "KRW", "VND", "CLP", "ISK"])
+      expect(isoMinorUnits(code), code).toBe(0);
+    for (const code of ["AED", "SAR", "QAR", "EGP", "USD", "EUR", "GBP"])
+      expect(isoMinorUnits(code), code).toBe(2);
   });
 
   it("normalises the code it is given and answers null for what ISO does not list", () => {
@@ -45,7 +48,8 @@ describe("ISO 4217 minor units (ADR-0528)", () => {
   });
 
   it("lists no code both with and without a minor unit, and every code as three upper-case letters", () => {
-    for (const code of ISO_4217_NO_MINOR_UNIT) expect(ISO_4217_MINOR_UNITS.has(code), code).toBe(false);
+    for (const code of ISO_4217_NO_MINOR_UNIT)
+      expect(ISO_4217_MINOR_UNITS.has(code), code).toBe(false);
     for (const [code, places] of ISO_4217_MINOR_UNITS) {
       expect(code, code).toMatch(/^[A-Z]{3}$/);
       expect([0, 2, 3, 4], code).toContain(places);

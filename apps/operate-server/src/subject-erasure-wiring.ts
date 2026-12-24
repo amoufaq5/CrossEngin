@@ -68,7 +68,9 @@ export function buildSubjectErasureWiring(deps: SubjectErasureWiringDeps): Subje
       const tx = deps.currentTransaction();
       if (tx === undefined) {
         // Outside a transaction the proof would commit on its own, whatever happened to the records.
-        throw new Error("a per-person erasure's proof must be written inside the erasure's own transaction");
+        throw new Error(
+          "a per-person erasure's proof must be written inside the erasure's own transaction",
+        );
       }
       const manifest = manifestOf(proof);
       const record = buildSubjectErasureTombstone({ manifest, approvedBy: proof.approvedBy });
@@ -76,13 +78,19 @@ export function buildSubjectErasureWiring(deps: SubjectErasureWiringDeps): Subje
       if (stored.chainSequenceNumber === null) {
         throw new Error("the erasure's proof was stored without a chain anchor");
       }
-      const request = await deps.requests.transitionWithin(tx, proof.tenantId, proof.requestId, from, {
-        to: "complete",
-        completedAt,
-        completedBy,
-        // What answered the request: the digest of the erasure's manifest, as an export's bundle digest is.
-        bundleSha256: subjectErasureManifestSha256(manifest),
-      });
+      const request = await deps.requests.transitionWithin(
+        tx,
+        proof.tenantId,
+        proof.requestId,
+        from,
+        {
+          to: "complete",
+          completedAt,
+          completedBy,
+          // What answered the request: the digest of the erasure's manifest, as an export's bundle digest is.
+          bundleSha256: subjectErasureManifestSha256(manifest),
+        },
+      );
       return { request, chainSequenceNumber: stored.chainSequenceNumber };
     },
   };

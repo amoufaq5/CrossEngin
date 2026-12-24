@@ -116,15 +116,19 @@ describe("auditTypecheckConfig", () => {
   });
 
   it("skips a package with no src directory", () => {
-    expect(auditTypecheckConfig([facts({ hasSrcDirectory: false, typecheckConfigText: null })])).toEqual(
-      [],
-    );
+    expect(
+      auditTypecheckConfig([facts({ hasSrcDirectory: false, typecheckConfigText: null })]),
+    ).toEqual([]);
   });
 
   it("skips an exempt directory", () => {
     expect(
       auditTypecheckConfig([
-        facts({ dir: "apps/operate-web", typecheckScript: "tsc --noEmit", typecheckConfigText: null }),
+        facts({
+          dir: "apps/operate-web",
+          typecheckScript: "tsc --noEmit",
+          typecheckConfigText: null,
+        }),
       ]),
     ).toEqual([]);
   });

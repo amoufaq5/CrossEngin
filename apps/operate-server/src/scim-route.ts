@@ -164,14 +164,22 @@ export interface ScimInterceptorContext {
    * this process's cached session standing so the old session stops here at once, not after its TTL.
    */
   readonly onSessionsEnded?: (userId: string) => void;
-  readonly onRefusal?: (info: { readonly tenantId: string | null; readonly status: number; readonly detail: string }) => void;
+  readonly onRefusal?: (info: {
+    readonly tenantId: string | null;
+    readonly status: number;
+    readonly detail: string;
+  }) => void;
   readonly onError?: (err: unknown) => void;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY_BYTES = 256 * 1024;
 
-function scimJson(status: number, body: unknown, extra: Readonly<Record<string, string>> = {}): RawHttpResponse {
+function scimJson(
+  status: number,
+  body: unknown,
+  extra: Readonly<Record<string, string>> = {},
+): RawHttpResponse {
   return {
     status,
     headers: { "content-type": SCIM_CONTENT_TYPE, "cache-control": "no-store", ...extra },
@@ -179,7 +187,10 @@ function scimJson(status: number, body: unknown, extra: Readonly<Record<string, 
   };
 }
 
-function errorResponse(err: ScimError, extra: Readonly<Record<string, string>> = {}): RawHttpResponse {
+function errorResponse(
+  err: ScimError,
+  extra: Readonly<Record<string, string>> = {},
+): RawHttpResponse {
   return scimJson(err.status, scimErrorBody(err), extra);
 }
 
@@ -213,13 +224,17 @@ function route(path: string): ScimRoute {
   const rest = path.slice(SCIM_BASE_PATH.length).replace(/\/+$/, "");
   let segments: string[];
   try {
-    segments = rest.split("/").filter((s) => s !== "").map((s) => decodeURIComponent(s));
+    segments = rest
+      .split("/")
+      .filter((s) => s !== "")
+      .map((s) => decodeURIComponent(s));
   } catch {
     // A malformed escape names no endpoint: a 404 rather than the catch-all 500.
     return { kind: "unsupported", what: rest.replace(/^\/+/, "") };
   }
   const first = (segments[0] ?? "").toLowerCase();
-  if (segments.length === 1 && first === "serviceproviderconfig") return { kind: "service_provider_config" };
+  if (segments.length === 1 && first === "serviceproviderconfig")
+    return { kind: "service_provider_config" };
   if (first === "resourcetypes") {
     if (segments.length === 1) return { kind: "resource_types" };
     if (segments.length === 2 && segments[1] === "User") return { kind: "resource_type_user" };
@@ -241,7 +256,11 @@ function route(path: string): ScimRoute {
   return { kind: "unsupported", what: segments.join("/") || "/" };
 }
 
-function readJson(body: Uint8Array | null): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly err: ScimError } {
+function readJson(
+  body: Uint8Array | null,
+):
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly err: ScimError } {
   if (body === null || body.length === 0) {
     return { ok: false, err: scimError(400, "invalidSyntax", "the request needs a JSON body") };
   }
@@ -274,7 +293,11 @@ export function buildScimInterceptor(
     const connection = await ctx.store.connection(named.tenantId);
     if (connection === null || connection.tokenSha256 === null) return null;
     if (!digestsEqual(scimTokenDigest(token), connection.tokenSha256)) return null;
-    return { tenantId: connection.tenantId, connectionId: connection.id, defaultRole: connection.defaultRole };
+    return {
+      tenantId: connection.tenantId,
+      connectionId: connection.id,
+      defaultRole: connection.defaultRole,
+    };
   };
 
   const record = async (event: ScimAuditEvent): Promise<RawHttpResponse | null> => {
@@ -283,14 +306,17 @@ export function buildScimInterceptor(
       return null;
     } catch (err) {
       ctx.onError?.(err);
-      return errorResponse(scimError(503, null, "the change could not be recorded, so it was not made; try again"));
+      return errorResponse(
+        scimError(503, null, "the change could not be recorded, so it was not made; try again"),
+      );
     }
   };
 
   /** The default role, checked again at the moment it is granted: the company's manifest may have moved. */
   const grantableRole = async (auth: ScimAuthenticated): Promise<string | ScimError> => {
     const roles = await ctx.rolesFor(auth.tenantId);
-    if (roles === null) return scimError(503, null, "this company's roles cannot be read right now; try again");
+    if (roles === null)
+      return scimError(503, null, "this company's roles cannot be read right now; try again");
     if (!roles.has(auth.defaultRole) || ctx.platformAuthorityRoles.has(auth.defaultRole)) {
       return scimError(
         409,
@@ -307,7 +333,11 @@ export function buildScimInterceptor(
     return `${ctx.scheme}://${host}`;
   };
 
-  const readMember = async (tenantId: string, id: string, withGroups: boolean): Promise<ScimMember | null> =>
+  const readMember = async (
+    tenantId: string,
+    id: string,
+    withGroups: boolean,
+  ): Promise<ScimMember | null> =>
     UUID_RE.test(id) ? ctx.store.member(tenantId, id.toLowerCase(), withGroups) : null;
 
   const notFound = (tenantId: string): RawHttpResponse =>
@@ -315,7 +345,11 @@ export function buildScimInterceptor(
 
   /* ------------------------------------------------------------------------------- create */
 
-  const create = async (raw: RawHttpRequest, auth: ScimAuthenticated, body: unknown): Promise<RawHttpResponse> => {
+  const create = async (
+    raw: RawHttpRequest,
+    auth: ScimAuthenticated,
+    body: unknown,
+  ): Promise<RawHttpResponse> => {
     const desired = readUserBody(body);
     if ("status" in desired) return refuse(auth.tenantId, desired);
     const role = await grantableRole(auth);
@@ -324,7 +358,10 @@ export function buildScimInterceptor(
     // naming that same address is the provider adopting them (handled below) and not a duplicate.
     const sameName = await ctx.store.memberByUserName(auth.tenantId, desired.userName);
     if (sameName !== null && (sameName.linked || sameName.email !== desired.email)) {
-      return refuse(auth.tenantId, scimError(409, "uniqueness", "a member of this company already has this userName"));
+      return refuse(
+        auth.tenantId,
+        scimError(409, "uniqueness", "a member of this company already has this userName"),
+      );
     }
     const existing = await ctx.store.userByEmail(desired.email);
     let plan: ScimWritePlan;
@@ -336,7 +373,11 @@ export function buildScimInterceptor(
       if (existing.status !== "active") {
         return refuse(
           auth.tenantId,
-          scimError(409, "uniqueness", "this address belongs to an account the platform operator suspended or retired"),
+          scimError(
+            409,
+            "uniqueness",
+            "this address belongs to an account the platform operator suspended or retired",
+          ),
         );
       }
       const here = await ctx.store.membership(auth.tenantId, existing.id);
@@ -358,7 +399,11 @@ export function buildScimInterceptor(
         if (member.linked) {
           return refuse(
             auth.tenantId,
-            scimError(409, "uniqueness", "this address belongs to a member the provider already manages under another userName"),
+            scimError(
+              409,
+              "uniqueness",
+              "this address belongs to a member the provider already manages under another userName",
+            ),
           );
         }
         const refusal = await sharedPersonRefusal(auth.tenantId, member, desired);
@@ -383,7 +428,13 @@ export function buildScimInterceptor(
             ),
           );
         }
-        plan = { kind: "adopt", userId: existing.id, desired, grantRole: role, writeUserFields: true };
+        plan = {
+          kind: "adopt",
+          userId: existing.id,
+          desired,
+          grantRole: role,
+          writeUserFields: true,
+        };
       }
       operation = "scim.user_linked";
     }
@@ -392,7 +443,10 @@ export function buildScimInterceptor(
       tenantId: auth.tenantId,
       connectionId: auth.connectionId,
       userId: plan.kind === "adopt" ? plan.userId : null,
-      after: { role: plan.kind === "adopt" && plan.grantRole === null ? null : role, active: desired.active },
+      after: {
+        role: plan.kind === "adopt" && plan.grantRole === null ? null : role,
+        active: desired.active,
+      },
     });
     if (refused !== null) return refused;
     return write(raw, auth, plan, 201);
@@ -425,14 +479,17 @@ export function buildScimInterceptor(
     try {
       outcome = await ctx.store.apply(auth.tenantId, plan);
     } catch (err) {
-      if (err instanceof ScimUniquenessConflict) return refuse(auth.tenantId, scimError(409, "uniqueness", err.message));
+      if (err instanceof ScimUniquenessConflict)
+        return refuse(auth.tenantId, scimError(409, "uniqueness", err.message));
       throw err;
     }
     if (outcome.activated) ctx.onMembershipActivated?.(auth.tenantId);
     if (plan.kind !== "deprovision") ctx.onUserIdentityChanged?.(outcome.userId);
-    if (status === 204) return { status: 204, headers: { "cache-control": "no-store" }, body: null };
+    if (status === 204)
+      return { status: 204, headers: { "cache-control": "no-store" }, body: null };
     const member = await ctx.store.member(auth.tenantId, outcome.userId);
-    if (member === null) return errorResponse(scimError(500, null, "the user was written and cannot be read back"));
+    if (member === null)
+      return errorResponse(scimError(500, null, "the user was written and cannot be read back"));
     const resource = renderScimUser(member, origin(raw));
     const location = (resource["meta"] as { location: string }).location;
     return scimJson(status, resource, status === 201 ? { location } : {});
@@ -450,7 +507,11 @@ export function buildScimInterceptor(
     if (desired.active && member.userStatus !== "active") {
       return refuse(
         auth.tenantId,
-        scimError(403, null, "the platform operator suspended or retired this person, so this company cannot switch them on"),
+        scimError(
+          403,
+          null,
+          "the platform operator suspended or retired this person, so this company cannot switch them on",
+        ),
       );
     }
     const userChanges = userLevelChanges(member, desired);
@@ -459,14 +520,20 @@ export function buildScimInterceptor(
     if (userChanges.includes("email")) {
       const holder = await ctx.store.userByEmail(desired.email);
       if (holder !== null && holder.id !== member.userId) {
-        return refuse(auth.tenantId, scimError(409, "uniqueness", "another person already holds this email address"));
+        return refuse(
+          auth.tenantId,
+          scimError(409, "uniqueness", "another person already holds this email address"),
+        );
       }
     }
     const linkFields = linkChanges(member, desired);
     if (linkFields.includes("userName")) {
       const holder = await ctx.store.memberByUserName(auth.tenantId, desired.userName);
       if (holder !== null && holder.userId !== member.userId) {
-        return refuse(auth.tenantId, scimError(409, "uniqueness", "another member of this company already has this userName"));
+        return refuse(
+          auth.tenantId,
+          scimError(409, "uniqueness", "another member of this company already has this userName"),
+        );
       }
     }
     const activeChange = desired.active !== wasActive;
@@ -489,13 +556,27 @@ export function buildScimInterceptor(
       after: { changed, active: desired.active },
     });
     if (refused !== null) return refused;
-    return write(raw, auth, { kind: "adopt", userId: member.userId, desired, grantRole: null, writeUserFields: userChanges.length > 0 }, 200);
+    return write(
+      raw,
+      auth,
+      {
+        kind: "adopt",
+        userId: member.userId,
+        desired,
+        grantRole: null,
+        writeUserFields: userChanges.length > 0,
+      },
+      200,
+    );
   };
 
   /* -------------------------------------------------------------------------------- groups */
 
   /** Every audit row a group change owes, recorded before its first write (ADR-0580). */
-  const recordGroupPlan = async (auth: ScimAuthenticated, plan: ScimGroupAuditPlan): Promise<void> => {
+  const recordGroupPlan = async (
+    auth: ScimAuthenticated,
+    plan: ScimGroupAuditPlan,
+  ): Promise<void> => {
     if (plan.event !== null) {
       await ctx.audit({
         operation: plan.event.kind as ScimAuditOperation,
@@ -512,7 +593,12 @@ export function buildScimInterceptor(
         tenantId: auth.tenantId,
         connectionId: auth.connectionId,
         userId: c.userId,
-        after: { added: c.added, removed: c.removed, sessionsEnded: c.removed.length > 0, groupId: plan.event?.groupId ?? null },
+        after: {
+          added: c.added,
+          removed: c.removed,
+          sessionsEnded: c.removed.length > 0,
+          groupId: plan.event?.groupId ?? null,
+        },
       });
     }
   };
@@ -528,7 +614,11 @@ export function buildScimInterceptor(
     status: 200 | 201 | 204,
   ): Promise<RawHttpResponse> => {
     const served = await ctx.rolesFor(auth.tenantId);
-    if (served === null) return refuse(auth.tenantId, scimError(503, null, "this company's roles cannot be read right now; try again"));
+    if (served === null)
+      return refuse(
+        auth.tenantId,
+        scimError(503, null, "this company's roles cannot be read right now; try again"),
+      );
     const grantable = new Set([...served].filter((role) => !ctx.platformAuthorityRoles.has(role)));
     let outcome;
     try {
@@ -538,9 +628,12 @@ export function buildScimInterceptor(
     } catch (err) {
       if (err instanceof ScimGroupAuditRefused) {
         ctx.onError?.(err.refusal);
-        return errorResponse(scimError(503, null, "the change could not be recorded, so it was not made; try again"));
+        return errorResponse(
+          scimError(503, null, "the change could not be recorded, so it was not made; try again"),
+        );
       }
-      if (err instanceof ScimGroupNameTaken) return refuse(auth.tenantId, scimError(409, "uniqueness", err.message));
+      if (err instanceof ScimGroupNameTaken)
+        return refuse(auth.tenantId, scimError(409, "uniqueness", err.message));
       throw err;
     }
     if (!outcome.ok) return refuse(auth.tenantId, outcome.error);
@@ -548,7 +641,8 @@ export function buildScimInterceptor(
       ctx.onUserIdentityChanged?.(c.userId);
       if (c.removed.length > 0) ctx.onSessionsEnded?.(c.userId);
     }
-    if (status === 204 || outcome.group === null) return { status: 204, headers: { "cache-control": "no-store" }, body: null };
+    if (status === 204 || outcome.group === null)
+      return { status: 204, headers: { "cache-control": "no-store" }, body: null };
     const resource = renderScimGroup(outcome.group, outcome.members, origin(raw));
     const location = (resource["meta"] as { location: string }).location;
     return scimJson(status, resource, status === 201 ? { location } : {});
@@ -563,7 +657,11 @@ export function buildScimInterceptor(
       if (auth === null) {
         const limited = ctx.onAuthFailure?.(raw) ?? null;
         if (limited !== null) return limited;
-        ctx.onRefusal?.({ tenantId: null, status: 401, detail: "SCIM credential did not authenticate" });
+        ctx.onRefusal?.({
+          tenantId: null,
+          status: 401,
+          detail: "SCIM credential did not authenticate",
+        });
         return errorResponse(scimError(401, null, "a valid SCIM bearer token is required"), {
           "www-authenticate": 'Bearer realm="scim"',
         });
@@ -582,19 +680,31 @@ export function buildScimInterceptor(
       const params = new URLSearchParams(query);
       const method = raw.method.toUpperCase();
       const r = route(path);
-      const writing = method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
+      const writing =
+        method === "POST" || method === "PUT" || method === "PATCH" || method === "DELETE";
       if (writing && ctx.blocksWrites(status)) {
-        return refuse(auth.tenantId, scimError(403, null, `this company is ${status.replaceAll("_", " ")}, so its people cannot be changed`));
+        return refuse(
+          auth.tenantId,
+          scimError(
+            403,
+            null,
+            `this company is ${status.replaceAll("_", " ")}, so its people cannot be changed`,
+          ),
+        );
       }
       const o = origin(raw);
       const onlyGet = (doc: () => unknown): RawHttpResponse =>
-        method === "GET" ? scimJson(200, doc()) : refuse(auth.tenantId, scimError(405, null, `${method} is not supported here`));
+        method === "GET"
+          ? scimJson(200, doc())
+          : refuse(auth.tenantId, scimError(405, null, `${method} is not supported here`));
 
       switch (r.kind) {
         case "service_provider_config":
           return onlyGet(() => serviceProviderConfig(o));
         case "resource_types":
-          return onlyGet(() => renderListResponse([userResourceType(o), groupResourceType(o)], 2, 1));
+          return onlyGet(() =>
+            renderListResponse([userResourceType(o), groupResourceType(o)], 2, 1),
+          );
         case "resource_type_user":
           return onlyGet(() => userResourceType(o));
         case "resource_type_group":
@@ -606,16 +716,33 @@ export function buildScimInterceptor(
         case "schema_group":
           return onlyGet(() => groupSchema(o));
         case "unsupported":
-          return refuse(auth.tenantId, scimError(404, null, `${SCIM_BASE_PATH}/${r.what} is not a SCIM endpoint this service serves`));
+          return refuse(
+            auth.tenantId,
+            scimError(
+              404,
+              null,
+              `${SCIM_BASE_PATH}/${r.what} is not a SCIM endpoint this service serves`,
+            ),
+          );
         case "groups": {
           if (method === "GET") {
             const filter = readGroupFilter(params.get("filter"));
             if (filter !== null && "status" in filter) return refuse(auth.tenantId, filter);
             const page = readPage(params.get("startIndex"), params.get("count"));
-            const result = await ctx.store.listGroups(auth.tenantId, filter, page.startIndex - 1, page.count, !membersExcluded(params));
+            const result = await ctx.store.listGroups(
+              auth.tenantId,
+              filter,
+              page.startIndex - 1,
+              page.count,
+              !membersExcluded(params),
+            );
             return scimJson(
               200,
-              renderListResponse(result.groups.map((g) => renderScimGroup(g.group, g.members, o)), result.total, page.startIndex),
+              renderListResponse(
+                result.groups.map((g) => renderScimGroup(g.group, g.members, o)),
+                result.total,
+                page.startIndex,
+              ),
             );
           }
           if (method === "POST") {
@@ -625,17 +752,23 @@ export function buildScimInterceptor(
             if ("status" in desired) return refuse(auth.tenantId, desired);
             return await groupChange(raw, auth, { kind: "create", id: randomUUID(), desired }, 201);
           }
-          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on /Groups`));
+          return refuse(
+            auth.tenantId,
+            scimError(405, null, `${method} is not supported on /Groups`),
+          );
         }
         case "group": {
-          if (!UUID_RE.test(r.id)) return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
+          if (!UUID_RE.test(r.id))
+            return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
           const id = r.id.toLowerCase();
           if (method === "GET") {
             const found = await ctx.store.group(auth.tenantId, id, !membersExcluded(params));
-            if (found === null) return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
+            if (found === null)
+              return refuse(auth.tenantId, scimError(404, null, "no such group in this company"));
             return scimJson(200, renderScimGroup(found.group, found.members, o));
           }
-          if (method === "DELETE") return await groupChange(raw, auth, { kind: "delete", groupId: id }, 204);
+          if (method === "DELETE")
+            return await groupChange(raw, auth, { kind: "delete", groupId: id }, 204);
           if (method === "PUT" || method === "PATCH") {
             const parsed = readJson(body);
             if (!parsed.ok) return refuse(auth.tenantId, parsed.err);
@@ -648,22 +781,41 @@ export function buildScimInterceptor(
             if ("status" in ops) return refuse(auth.tenantId, ops);
             return await groupChange(raw, auth, { kind: "patch", groupId: id, ops }, 204);
           }
-          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on a group`));
+          return refuse(
+            auth.tenantId,
+            scimError(405, null, `${method} is not supported on a group`),
+          );
         }
         case "users": {
           if (method === "GET") {
             const filter = readUserFilter(params.get("filter"));
             if (filter !== null && "status" in filter) return refuse(auth.tenantId, filter);
             const page = readPage(params.get("startIndex"), params.get("count"));
-            const result = await ctx.store.listMembers(auth.tenantId, filter, page.startIndex - 1, page.count, !userGroupsExcluded(params));
-            return scimJson(200, renderListResponse(result.members.map((m) => renderScimUser(m, o)), result.total, page.startIndex));
+            const result = await ctx.store.listMembers(
+              auth.tenantId,
+              filter,
+              page.startIndex - 1,
+              page.count,
+              !userGroupsExcluded(params),
+            );
+            return scimJson(
+              200,
+              renderListResponse(
+                result.members.map((m) => renderScimUser(m, o)),
+                result.total,
+                page.startIndex,
+              ),
+            );
           }
           if (method === "POST") {
             const parsed = readJson(body);
             if (!parsed.ok) return refuse(auth.tenantId, parsed.err);
             return await create(raw, auth, parsed.value);
           }
-          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on /Users`));
+          return refuse(
+            auth.tenantId,
+            scimError(405, null, `${method} is not supported on /Users`),
+          );
         }
         case "user": {
           // A User carries its read-only groups (ADR-0602) unless the provider asked for them to be
@@ -686,11 +838,17 @@ export function buildScimInterceptor(
           if (method === "PUT" || method === "PATCH") {
             const parsed = readJson(body);
             if (!parsed.ok) return refuse(auth.tenantId, parsed.err);
-            const desired = method === "PUT" ? readUserBody(parsed.value) : applyScimPatch(desiredFromMember(member), parsed.value);
+            const desired =
+              method === "PUT"
+                ? readUserBody(parsed.value)
+                : applyScimPatch(desiredFromMember(member), parsed.value);
             if ("status" in desired) return refuse(auth.tenantId, desired);
             return await update(raw, auth, member, desired);
           }
-          return refuse(auth.tenantId, scimError(405, null, `${method} is not supported on a user`));
+          return refuse(
+            auth.tenantId,
+            scimError(405, null, `${method} is not supported on a user`),
+          );
         }
       }
     } catch (err) {

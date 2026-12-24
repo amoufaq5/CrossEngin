@@ -41,7 +41,14 @@ export type XmlNode = XmlElement | XmlText;
 export function el(
   name: string,
   attributes: Readonly<Record<string, string | undefined>> | null,
-  ...children: readonly (XmlNode | string | null | undefined | false | readonly (XmlNode | string | null | undefined | false)[])[]
+  ...children: readonly (
+    | XmlNode
+    | string
+    | null
+    | undefined
+    | false
+    | readonly (XmlNode | string | null | undefined | false)[]
+  )[]
 ): XmlElement {
   const attrs: XmlAttribute[] = [];
   for (const [k, v] of Object.entries(attributes ?? {})) {
@@ -53,7 +60,8 @@ export function el(
     kids.push(typeof c === "string" ? { kind: "text", value: c } : c);
   };
   for (const c of children) {
-    if (Array.isArray(c)) for (const x of c as readonly (XmlNode | string | null | undefined | false)[]) push(x);
+    if (Array.isArray(c))
+      for (const x of c as readonly (XmlNode | string | null | undefined | false)[]) push(x);
     else push(c as XmlNode | string | null | undefined | false);
   }
   return { kind: "element", name, attributes: attrs, children: kids };
@@ -91,7 +99,11 @@ function declPrefix(a: XmlAttribute): string {
 
 /** Text escaping per Canonical XML: `&`, `<`, `>` and CR. */
 export function escapeText(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\r/g, "&#xD;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\r/g, "&#xD;");
 }
 
 /** Attribute-value escaping per Canonical XML: `&`, `<`, `"`, TAB, LF and CR. */
@@ -166,7 +178,9 @@ export function canonicalize(
   options: CanonicalizeOptions = {},
 ): string {
   const out: string[] = [];
-  const inclusivePrefixes = (options.inclusivePrefixes ?? []).map((p) => (p === "#default" ? "" : p));
+  const inclusivePrefixes = (options.inclusivePrefixes ?? []).map((p) =>
+    p === "#default" ? "" : p,
+  );
   const walk = (node: XmlElement, docScope: Scope, rendered: Scope): void => {
     const scope = scopeAt(node, docScope);
     const toRender = new Map<string, string>();
@@ -188,7 +202,8 @@ export function canonicalize(
       }
     } else {
       const used = new Set<string>([prefixOf(node.name)]);
-      for (const a of node.attributes) if (!isNsDecl(a) && prefixOf(a.name) !== "") used.add(prefixOf(a.name));
+      for (const a of node.attributes)
+        if (!isNsDecl(a) && prefixOf(a.name) !== "") used.add(prefixOf(a.name));
       for (const p of used) {
         if (p === "xml") continue;
         const uri = scope.get(p);
@@ -211,7 +226,13 @@ export function canonicalize(
     for (const [p, uri] of toRender) nextRendered.set(p, uri);
     out.push("<", node.name);
     for (const p of [...toRender.keys()].sort(compareCodeUnits)) {
-      out.push(" ", p === "" ? "xmlns" : `xmlns:${p}`, '="', escapeAttribute(toRender.get(p) ?? ""), '"');
+      out.push(
+        " ",
+        p === "" ? "xmlns" : `xmlns:${p}`,
+        '="',
+        escapeAttribute(toRender.get(p) ?? ""),
+        '"',
+      );
     }
     const attrs = node.attributes.filter((a) => !isNsDecl(a));
     const keyed = attrs.map((a) => ({ a, k: attrSortKey(a, scope) }));
@@ -246,7 +267,8 @@ export function serializeDocument(root: XmlElement): string {
 
 export function childElements(node: XmlElement, name?: string): XmlElement[] {
   const out: XmlElement[] = [];
-  for (const c of node.children) if (c.kind === "element" && (name === undefined || c.name === name)) out.push(c);
+  for (const c of node.children)
+    if (c.kind === "element" && (name === undefined || c.name === name)) out.push(c);
   return out;
 }
 
@@ -296,10 +318,15 @@ export function attr(node: XmlElement | null, name: string): string | null {
 }
 
 /** A copy of the tree without every element `drop` answers true for (descendants of the root). */
-export function without(root: XmlElement, drop: (node: XmlElement, parent: XmlElement) => boolean): XmlElement {
+export function without(
+  root: XmlElement,
+  drop: (node: XmlElement, parent: XmlElement) => boolean,
+): XmlElement {
   const walk = (node: XmlElement): XmlElement => ({
     ...node,
-    children: node.children.filter((c) => c.kind === "text" || !drop(c, node)).map((c) => (c.kind === "text" ? c : walk(c))),
+    children: node.children
+      .filter((c) => c.kind === "text" || !drop(c, node))
+      .map((c) => (c.kind === "text" ? c : walk(c))),
   });
   return walk(root);
 }
@@ -398,7 +425,8 @@ function decodeEntities(s: string, offset: number): string {
     if (e === "quot") return '"';
     if (e === "apos") return "'";
     const cp = e.startsWith("#x") ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-    if (!Number.isFinite(cp) || !isXmlChar(cp)) throw new XmlParseError("character reference to a character XML does not allow", offset);
+    if (!Number.isFinite(cp) || !isXmlChar(cp))
+      throw new XmlParseError("character reference to a character XML does not allow", offset);
     return String.fromCodePoint(cp);
   });
 }
@@ -412,15 +440,19 @@ function decodeEntities(s: string, offset: number): string {
  */
 function namespaceDeclarationRefusal(name: string, value: string): string | null {
   if (name === "xmlns") {
-    return value === XML_NAMESPACE || value === XMLNS_NAMESPACE ? "the default namespace may not be a reserved name" : null;
+    return value === XML_NAMESPACE || value === XMLNS_NAMESPACE
+      ? "the default namespace may not be a reserved name"
+      : null;
   }
   if (!name.startsWith("xmlns:")) return null;
   const prefix = name.slice("xmlns:".length);
   if (prefix === "") return "a namespace declaration with an empty prefix";
   if (prefix === "xmlns") return "the xmlns prefix may not be declared";
-  if (prefix === "xml") return value === XML_NAMESPACE ? null : "the xml prefix may not be bound to another namespace";
+  if (prefix === "xml")
+    return value === XML_NAMESPACE ? null : "the xml prefix may not be bound to another namespace";
   if (value === "") return `prefix ${prefix} may not be undeclared`;
-  if (value === XML_NAMESPACE || value === XMLNS_NAMESPACE) return `prefix ${prefix} may not be bound to a reserved namespace`;
+  if (value === XML_NAMESPACE || value === XMLNS_NAMESPACE)
+    return `prefix ${prefix} may not be bound to a reserved namespace`;
   return null;
 }
 
@@ -464,7 +496,8 @@ export function parseXml(input: string, options: ParseXmlOptions = {}): XmlEleme
     }
     i++;
     depth++;
-    if (depth > maxDepth) throw new XmlParseError(`elements nested deeper than ${maxDepth.toString()}`, i);
+    if (depth > maxDepth)
+      throw new XmlParseError(`elements nested deeper than ${maxDepth.toString()}`, i);
     const m = NAME_RE.exec(src.slice(i));
     if (m === null) throw new XmlParseError("bad element name", i);
     const name = m[0];
@@ -514,7 +547,8 @@ export function parseXml(input: string, options: ParseXmlOptions = {}): XmlEleme
         // the scan at 0 (ADR-0577).
         if (end < 0) throw new XmlParseError(`unterminated end tag for ${name}`, i);
         const closing = src.slice(i + 2, end).trim();
-        if (closing !== name) throw new XmlParseError(`mismatched end tag ${closing} for ${name}`, i);
+        if (closing !== name)
+          throw new XmlParseError(`mismatched end tag ${closing} for ${name}`, i);
         i = end + 1;
         depth--;
         return { kind: "element", name, attributes, children };

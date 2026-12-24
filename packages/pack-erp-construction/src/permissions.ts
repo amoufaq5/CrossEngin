@@ -1,11 +1,6 @@
 import type { EntityPermissions } from "@crossengin/auth";
 
-const ALL_CONSTRUCTION = [
-  "construction_admin",
-  "project_manager",
-  "foreman",
-  "cost_analyst",
-];
+const ALL_CONSTRUCTION = ["construction_admin", "project_manager", "foreman", "cost_analyst"];
 const MANAGERS = ["construction_admin", "project_manager"];
 const FIELD_CREW = ["construction_admin", "project_manager", "foreman"];
 const ADMIN_ONLY = ["construction_admin"];
@@ -87,9 +82,7 @@ export const WORK_ORDER_PERMISSIONS: EntityPermissions = {
   },
 };
 
-export const ERP_CONSTRUCTION_PERMISSIONS: Readonly<
-  Record<string, EntityPermissions>
-> = {
+export const ERP_CONSTRUCTION_PERMISSIONS: Readonly<Record<string, EntityPermissions>> = {
   Project: PROJECT_PERMISSIONS,
   Subcontractor: SUBCONTRACTOR_PERMISSIONS,
   WorkOrder: WORK_ORDER_PERMISSIONS,

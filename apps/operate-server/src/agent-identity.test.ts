@@ -64,7 +64,13 @@ describe("agent tokens", () => {
   });
 
   it("refuses anything that is not a well-formed agent token", () => {
-    for (const t of ["", "cea_", `cea_${TENANT}_${AGENT}`, `ce_${TENANT}_${AGENT}_${"a".repeat(43)}`, "devkey"]) {
+    for (const t of [
+      "",
+      "cea_",
+      `cea_${TENANT}_${AGENT}`,
+      `ce_${TENANT}_${AGENT}_${"a".repeat(43)}`,
+      "devkey",
+    ]) {
       expect(parseAgentToken(t)).toBeNull();
     }
   });
@@ -150,7 +156,11 @@ describe("withAgentCredentials", () => {
       tenantId: found!.tenantId,
       authScheme: "api_key_header",
     });
-    expect(principal).toMatchObject({ principalId: AGENT, principalKind: "agent", tenantId: TENANT });
+    expect(principal).toMatchObject({
+      principalId: AGENT,
+      principalKind: "agent",
+      tenantId: TENANT,
+    });
   });
 
   it("never lets a cea_ value fall through to the api-key specs", async () => {
@@ -167,18 +177,25 @@ describe("withAgentCredentials", () => {
       },
       new AgentDirectory(source(null, "0".repeat(64))),
     );
-    expect(await wired.opaqueTokenLookup.lookup(REQ, mintAgentToken(TENANT, AGENT).token)).toBeNull();
+    expect(
+      await wired.opaqueTokenLookup.lookup(REQ, mintAgentToken(TENANT, AGENT).token),
+    ).toBeNull();
     expect(asked).toBe(false);
   });
 
   it("leaves every other credential to the wiring it decorates", async () => {
     const wired = withAgentCredentials(base, new AgentDirectory(source(null, "0".repeat(64))));
-    expect(await wired.opaqueTokenLookup.lookup(REQ, "devkey")).toMatchObject({ principalRef: "devkey" });
+    expect(await wired.opaqueTokenLookup.lookup(REQ, "devkey")).toMatchObject({
+      principalRef: "devkey",
+    });
   });
 });
 
 describe("PostgresAgentStore", () => {
-  function conn(rows: Record<string, unknown>[]): { calls: { sql: string; params: unknown[] }[]; conn: never } {
+  function conn(rows: Record<string, unknown>[]): {
+    calls: { sql: string; params: unknown[] }[];
+    conn: never;
+  } {
     const calls: { sql: string; params: unknown[] }[] = [];
     const c = {
       async query(sql: string, params: unknown[] = []) {
@@ -225,7 +242,9 @@ describe("PostgresAgentStore", () => {
   it("reports an unreadable row and keeps the rest of the list", async () => {
     const reported: string[] = [];
     const { conn: c } = conn([row, { ...row, id: "bad", status: "rogue" }]);
-    const store = new PostgresAgentStore(c, { onUnreadable: (r) => reported.push(r.identity ?? "") });
+    const store = new PostgresAgentStore(c, {
+      onUnreadable: (r) => reported.push(r.identity ?? ""),
+    });
     const list = await store.list(TENANT);
     expect(list.map((a) => a.id)).toEqual([AGENT]);
     expect(reported).toEqual(["bad"]);
@@ -241,6 +260,9 @@ describe("PostgresAgentStore", () => {
   });
 
   it("refuses an invalid schema identifier", () => {
-    expect(() => new PostgresAgentStore(conn([]).conn, { schema: "x;drop", onUnreadable: () => undefined })).toThrow();
+    expect(
+      () =>
+        new PostgresAgentStore(conn([]).conn, { schema: "x;drop", onUnreadable: () => undefined }),
+    ).toThrow();
   });
 });

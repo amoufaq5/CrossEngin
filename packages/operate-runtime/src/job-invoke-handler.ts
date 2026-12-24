@@ -52,7 +52,11 @@ export type JobInvocationOutcome =
    * anything is enqueued and before whether the job is served, so a caller who may not start a job
    * learns nothing about this deployment's handlers.
    */
-  | { readonly kind: "role_required"; readonly jobIds: readonly string[]; readonly requiredRoles: readonly string[] }
+  | {
+      readonly kind: "role_required";
+      readonly jobIds: readonly string[];
+      readonly requiredRoles: readonly string[];
+    }
   | { readonly kind: "not_served"; readonly jobIds: readonly string[] }
   | { readonly kind: "queue_unavailable" };
 
@@ -129,7 +133,10 @@ export interface JobInvokeGateOptions {
 }
 
 /** The role set governing an action: its per-action override, else the default (or undefined ⇒ open). */
-function effectiveAllowedRoles(action: string, gate: JobInvokeGateOptions): ReadonlySet<string> | undefined {
+function effectiveAllowedRoles(
+  action: string,
+  gate: JobInvokeGateOptions,
+): ReadonlySet<string> | undefined {
   return gate.rolesByAction?.get(action) ?? gate.allowedRoles;
 }
 
@@ -156,14 +163,18 @@ function callerRoleNames(
  * principal has no tenant. Own-tenant only — the caller's principal tenant is authoritative, never a
  * body field. When `gate.allowedRoles` is set, only those roles may invoke (fail-closed).
  */
-export function buildJobInvokeHandler(invoker: JobInvoker, gate: JobInvokeGateOptions = {}): Handler {
+export function buildJobInvokeHandler(
+  invoker: JobInvoker,
+  gate: JobInvokeGateOptions = {},
+): Handler {
   return async ({ principal, parsedBody }) => {
     const tenantId = principal?.tenantId ?? null;
     if (tenantId === null) return json(401, { error: "tenant_required" });
 
     const body = parsedBody ?? {};
     const action = typeof body["action"] === "string" ? body["action"].trim() : "";
-    if (action.length === 0) return json(400, { error: "invalid_request", detail: "action is required" });
+    if (action.length === 0)
+      return json(400, { error: "invalid_request", detail: "action is required" });
 
     const callerRoles = callerRoleNames(principal, gate.principalRoles);
     const allowed = effectiveAllowedRoles(action, gate);
@@ -197,7 +208,10 @@ export function buildJobInvokeHandler(invoker: JobInvoker, gate: JobInvokeGateOp
     });
     switch (outcome.kind) {
       case "no_listener":
-        return json(404, { error: "no_job_for_action", detail: `no userInvoked job listens for action '${action}'` });
+        return json(404, {
+          error: "no_job_for_action",
+          detail: `no userInvoked job listens for action '${action}'`,
+        });
       case "role_required":
         return json(403, {
           error: "job_invoke_role_required",

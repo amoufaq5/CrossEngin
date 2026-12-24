@@ -42,7 +42,10 @@ export default function PeriodClosePage() {
         // The role panel only for a role refusal: a tenant-status-gate 403 ("Workspace unavailable")
         // used to read as one, because this matched `message.startsWith("403")` (ADR-0478).
         if (classifyRequestFailure(e).kind === "role_refused") setForbidden(true);
-        else setError(tr("reportsPeriodClose.couldNotLoadFiscalPeriods", { v0: requestFailureSentence(e) }));
+        else
+          setError(
+            tr("reportsPeriodClose.couldNotLoadFiscalPeriods", { v0: requestFailureSentence(e) }),
+          );
         setLoading(false);
       });
   }
@@ -69,7 +72,9 @@ export default function PeriodClosePage() {
   }
 
   async function close(period: FiscalPeriodRow) {
-    if (!confirm(tr("reportsPeriodClose.closePostsUnrealizedFxRevaluation", { name: period.name }))) {
+    if (
+      !confirm(tr("reportsPeriodClose.closePostsUnrealizedFxRevaluation", { name: period.name }))
+    ) {
       return;
     }
     setBusy(true);
@@ -79,7 +84,12 @@ export default function PeriodClosePage() {
       load();
       view({ ...period, status: "closed" });
     } catch (e: unknown) {
-      setError(tr("reportsPeriodClose.couldNotClose", { name: period.name, v0: requestFailureSentence(e) }));
+      setError(
+        tr("reportsPeriodClose.couldNotClose", {
+          name: period.name,
+          v0: requestFailureSentence(e),
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -87,12 +97,19 @@ export default function PeriodClosePage() {
 
   return (
     <>
-      <Topbar title={tr("common.periodClose")} subtitle={tr("reportsPeriodClose.closeFiscalPeriodReviewIts")} />
+      <Topbar
+        title={tr("common.periodClose")}
+        subtitle={tr("reportsPeriodClose.closeFiscalPeriodReviewIts")}
+      />
       <div className="px-8 py-6">
-        {loading && <p className="text-sm text-ink-muted">{tr("reportsPeriodClose.loadingPeriods")}</p>}
+        {loading && (
+          <p className="text-sm text-ink-muted">{tr("reportsPeriodClose.loadingPeriods")}</p>
+        )}
 
         {forbidden && (
-          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("reportsPeriodClose.youDonTHaveAccess")}</div>
+          <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+            {tr("reportsPeriodClose.youDonTHaveAccess")}
+          </div>
         )}
 
         {error && (
@@ -102,7 +119,9 @@ export default function PeriodClosePage() {
         )}
 
         {periods && !forbidden && !periodsComplete && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{trn("reportsPeriodClose.tenantHasMoreFiscalPeriods", { length: periods.length })}</div>
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            {trn("reportsPeriodClose.tenantHasMoreFiscalPeriods", { length: periods.length })}
+          </div>
         )}
         {periods && !forbidden && (
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
@@ -146,12 +165,16 @@ function PeriodList({
 }) {
   if (periods.length === 0) {
     return (
-      <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("reportsPeriodClose.noFiscalPeriodsDefined")}</div>
+      <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+        {tr("reportsPeriodClose.noFiscalPeriodsDefined")}
+      </div>
     );
   }
   return (
     <section>
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">{tr("reportsPeriodClose.fiscalPeriods")}</h2>
+      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">
+        {tr("reportsPeriodClose.fiscalPeriods")}
+      </h2>
       <div className="overflow-hidden rounded-xl border border-line bg-white">
         <table className="w-full text-sm">
           <thead>
@@ -167,14 +190,21 @@ function PeriodList({
               const open = OPEN_PERIOD_STATES.includes(p.status);
               const active = p.id === selectedId;
               return (
-                <tr key={p.id} className={`${i > 0 ? "border-t border-line" : ""} ${active ? "bg-brand-50/40" : ""}`}>
+                <tr
+                  key={p.id}
+                  className={`${i > 0 ? "border-t border-line" : ""} ${active ? "bg-brand-50/40" : ""}`}
+                >
                   <td className="px-4 py-2.5">
-                    <button className="font-medium text-ink hover:text-brand-700" onClick={() => onView(p)}>
+                    <button
+                      className="font-medium text-ink hover:text-brand-700"
+                      onClick={() => onView(p)}
+                    >
                       {p.name}
                     </button>
                   </td>
                   <td className="px-4 py-2.5 text-ink-muted">
-                    {p.startDate ? formatCell(p.startDate, "date") : "—"} – {p.endDate ? formatCell(p.endDate, "date") : "—"}
+                    {p.startDate ? formatCell(p.startDate, "date") : "—"} –{" "}
+                    {p.endDate ? formatCell(p.endDate, "date") : "—"}
                   </td>
                   <td className="px-4 py-2.5">
                     <StatusBadge status={p.status} />
@@ -185,9 +215,16 @@ function PeriodList({
                         disabled={busy}
                         onClick={() => onClose(p)}
                         className="rounded-lg bg-brand px-3 py-1 text-xs font-semibold text-white hover:bg-brand-600 disabled:opacity-50"
-                      >{tr("reportsPeriodClose.closePeriod")}</button>
+                      >
+                        {tr("reportsPeriodClose.closePeriod")}
+                      </button>
                     ) : (
-                      <button onClick={() => onView(p)} className="text-xs text-ink-muted hover:text-ink">{tr("reportsPeriodClose.viewEntry")}</button>
+                      <button
+                        onClick={() => onView(p)}
+                        className="text-xs text-ink-muted hover:text-ink"
+                      >
+                        {tr("reportsPeriodClose.viewEntry")}
+                      </button>
                     )}
                   </td>
                 </tr>
@@ -213,18 +250,26 @@ function EntryPanel({
 }) {
   if (period === null) {
     return (
-      <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">{tr("reportsPeriodClose.selectPeriodViewItsFx")}</div>
+      <div className="rounded-xl border border-line bg-surface-soft px-4 py-10 text-center text-sm text-ink-muted">
+        {tr("reportsPeriodClose.selectPeriodViewItsFx")}
+      </div>
     );
   }
   return (
     <section>
-      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">{trn("reportsPeriodClose.fxRevaluation", { name: period.name })}</h2>
+      <h2 className="mb-3 text-sm font-bold uppercase tracking-wide text-ink">
+        {trn("reportsPeriodClose.fxRevaluation", { name: period.name })}
+      </h2>
       {loading && <p className="text-sm text-ink-muted">{tr("reportsPeriodClose.loadingEntry")}</p>}
       {!loading && error !== null && (
-        <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">{trn("reportsPeriodClose.periodSFxRevaluationEntry", { error })}</div>
+        <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-brand-700">
+          {trn("reportsPeriodClose.periodSFxRevaluationEntry", { error })}
+        </div>
       )}
       {!loading && error === null && entry === null && (
-        <div className="rounded-xl border border-line bg-surface-soft px-4 py-8 text-center text-sm text-ink-muted">{tr("reportsPeriodClose.noFxRevaluationWasPosted")}</div>
+        <div className="rounded-xl border border-line bg-surface-soft px-4 py-8 text-center text-sm text-ink-muted">
+          {tr("reportsPeriodClose.noFxRevaluationWasPosted")}
+        </div>
       )}
       {!loading && entry !== null && (
         <div className="overflow-hidden rounded-xl border border-line bg-white">
@@ -236,7 +281,9 @@ function EntryPanel({
             </div>
           </div>
           {entry.linesTruncated && (
-            <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">{trn("reportsPeriodClose.entryHasMoreLinesThan", { length: entry.lines.length })}</div>
+            <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+              {trn("reportsPeriodClose.entryHasMoreLinesThan", { length: entry.lines.length })}
+            </div>
           )}
           <table className="w-full text-sm">
             <thead>
@@ -252,24 +299,49 @@ function EntryPanel({
                   <td className="px-4 py-2.5">
                     <div className="text-ink">{l.accountName ?? l.ledgerAccountId ?? "—"}</div>
                     {l.description && <div className="text-xs text-ink-faint">{l.description}</div>}
-                    {l.currency && <div className="text-xs text-ink-faint">{trn("reportsPeriodClose.revalues", { currency: l.currency })}</div>}
+                    {l.currency && (
+                      <div className="text-xs text-ink-faint">
+                        {trn("reportsPeriodClose.revalues", { currency: l.currency })}
+                      </div>
+                    )}
                   </td>
-                  <td className="px-4 py-2.5 text-end text-ink">{l.debit !== "0.00" ? formatCell(l.debit, "money", functionalCurrency()) : "—"}</td>
-                  <td className="px-4 py-2.5 text-end text-ink">{l.credit !== "0.00" ? formatCell(l.credit, "money", functionalCurrency()) : "—"}</td>
+                  <td className="px-4 py-2.5 text-end text-ink">
+                    {l.debit !== "0.00" ? formatCell(l.debit, "money", functionalCurrency()) : "—"}
+                  </td>
+                  <td className="px-4 py-2.5 text-end text-ink">
+                    {l.credit !== "0.00"
+                      ? formatCell(l.credit, "money", functionalCurrency())
+                      : "—"}
+                  </td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-line bg-surface-soft font-semibold text-ink">
-                <td className="px-4 py-2.5 text-end">{trn("reportsPeriodClose.totals", { v0: entry.balanced === null ? (
-                    <span className="font-normal text-amber-700">{tr("reportsPeriodClose.balanceNotDetermined")}</span>
-                  ) : entry.balanced ? (
-                    <span className="text-emerald-600">{tr("reportsPeriodClose.balanced")}</span>
-                  ) : (
-                    <span className="text-brand-700">{tr("reportsPeriodClose.unbalanced")}</span>
-                  ) })}</td>
-                <td className="px-4 py-2.5 text-end">{formatCell(entry.totalDebit, "money", functionalCurrency())}</td>
-                <td className="px-4 py-2.5 text-end">{formatCell(entry.totalCredit, "money", functionalCurrency())}</td>
+                <td className="px-4 py-2.5 text-end">
+                  {trn("reportsPeriodClose.totals", {
+                    v0:
+                      entry.balanced === null ? (
+                        <span className="font-normal text-amber-700">
+                          {tr("reportsPeriodClose.balanceNotDetermined")}
+                        </span>
+                      ) : entry.balanced ? (
+                        <span className="text-emerald-600">
+                          {tr("reportsPeriodClose.balanced")}
+                        </span>
+                      ) : (
+                        <span className="text-brand-700">
+                          {tr("reportsPeriodClose.unbalanced")}
+                        </span>
+                      ),
+                  })}
+                </td>
+                <td className="px-4 py-2.5 text-end">
+                  {formatCell(entry.totalDebit, "money", functionalCurrency())}
+                </td>
+                <td className="px-4 py-2.5 text-end">
+                  {formatCell(entry.totalCredit, "money", functionalCurrency())}
+                </td>
               </tr>
             </tfoot>
           </table>

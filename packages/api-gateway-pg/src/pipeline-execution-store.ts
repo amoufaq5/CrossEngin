@@ -27,8 +27,7 @@ const TABLE = "gateway_pipeline_executions";
  * Both arms are needed for that reason: one because the split now demands a grant, the other
  * because nothing ever supplied the context a tenant row has always needed.
  */
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 export const SET_PLATFORM_RECORD_WRITE_SQL = setPlatformWriteSql("record");
 
@@ -148,7 +147,6 @@ export class PostgresPipelineExecutionStore {
           execution.bytesIn,
           execution.bytesOut,
         ],
-    
       ),
     );
   }

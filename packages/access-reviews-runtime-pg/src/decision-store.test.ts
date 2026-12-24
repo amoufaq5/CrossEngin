@@ -33,7 +33,10 @@ const typedPhraseDecision = (): AccessReviewDecision =>
 function insertColumns(sql: string): readonly string[] {
   const list = /INSERT INTO meta\.access_review_decisions \(([^)]*)\)/.exec(sql);
   if (list === null) throw new Error("no INSERT column list in the captured SQL");
-  return (list[1] ?? "").split(",").map((c) => c.trim()).filter((c) => c.length > 0);
+  return (list[1] ?? "")
+    .split(",")
+    .map((c) => c.trim())
+    .filter((c) => c.length > 0);
 }
 
 function valuesPlaceholders(sql: string): number {
@@ -103,7 +106,8 @@ describe("PostgresAccessReviewDecisionStore.record", () => {
     // Read by position **through the statement's own column list** rather than by a hand-counted
     // index: this assertion used to name 11/12/16/17 as literals, and inserting one column shifted
     // three of the four onto a neighbour of the same declared type.
-    const at = (column: string): unknown => params[insertColumns(insert?.sql ?? "").indexOf(column)];
+    const at = (column: string): unknown =>
+      params[insertColumns(insert?.sql ?? "").indexOf(column)];
     expect(at("attestation_kind")).toBe("click_through_acknowledgement");
     expect(at("attestation_phrase")).toBeNull();
     expect(at("attestation_signature_sha256")).toBeNull();
@@ -144,9 +148,7 @@ describe("PostgresAccessReviewDecisionStore.record", () => {
   it("selects attestation_phrase, so the write and the read agree about the column", async () => {
     const { conn, store } = resolvedStore();
     await store.listByItem(UUIDS.tenant, "ari_00000001");
-    expect(conn.find("FROM meta.access_review_decisions d")?.sql).toContain(
-      "d.attestation_phrase",
-    );
+    expect(conn.find("FROM meta.access_review_decisions d")?.sql).toContain("d.attestation_phrase");
   });
 
   it("casts ip_address to inet in SQL", async () => {
@@ -172,9 +174,7 @@ describe("PostgresAccessReviewDecisionStore.record", () => {
   it("throws when the item FK cannot be resolved", async () => {
     const conn = new FakeConn(() => ({ rows: [], rowCount: 0 }));
     const store = new PostgresAccessReviewDecisionStore(conn);
-    await expect(store.record(makeDecision())).rejects.toThrow(
-      /access review item not found/,
-    );
+    await expect(store.record(makeDecision())).rejects.toThrow(/access review item not found/);
   });
 
   it("listByItem filters by natural item id via join", async () => {
@@ -250,9 +250,7 @@ describe("PostgresAccessReviewDecisionStore.record", () => {
       UUIDS.tenant,
       "arc_00000001",
     );
-    expect(found).toEqual([
-      { decisionId: "ard_0000cafe", itemCampaignId: "arc_00000099" },
-    ]);
+    expect(found).toEqual([{ decisionId: "ard_0000cafe", itemCampaignId: "arc_00000099" }]);
   });
 
   it("sets the tenant context, so a non-owner is not confined to zero rows", async () => {

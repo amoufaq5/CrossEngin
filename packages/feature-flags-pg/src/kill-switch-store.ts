@@ -32,8 +32,7 @@ const TABLE = "feature_flag_kill_switches";
 const PLACEHOLDERS = killSwitchPlaceholders();
 const UPDATE_ASSIGNMENTS = killSwitchUpdateAssignments();
 
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 /**
  * The elevation a platform-wide write needs on `meta.feature_flags` and
@@ -71,11 +70,7 @@ export const SET_PLATFORM_CONFIG_WRITE_SQL = setPlatformWriteSql("config");
  * `guardedWrite` and `release`, and what a zero-row result means there is
  * `assertScopedWriteLanded`'s question.
  */
-export {
-  scopeFilter,
-  scopeFilterWithPlatform,
-  type ScopeFilter,
-} from "@crossengin/kernel-pg";
+export { scopeFilter, scopeFilterWithPlatform, type ScopeFilter } from "@crossengin/kernel-pg";
 
 export function assertTenantId(tenantId: string): void {
   assertScopeTenantId(tenantId);
@@ -210,10 +205,7 @@ export class PostgresKillSwitchStore {
     });
   }
 
-  async load(
-    killSwitchId: string,
-    tenantId: string | null = null,
-  ): Promise<KillSwitch | null> {
+  async load(killSwitchId: string, tenantId: string | null = null): Promise<KillSwitch | null> {
     const scope = scopeFilterWithPlatform(tenantId, 2);
     return this.scoped(tenantId, async (tx) => {
       const result = await tx.query<Record<string, unknown>>(
@@ -295,9 +287,7 @@ export class PostgresKillSwitchStore {
    */
   async release(killSwitch: KillSwitch): Promise<void> {
     if (killSwitch.status !== "released") {
-      throw new Error(
-        `release() needs a released record, got status '${killSwitch.status}'`,
-      );
+      throw new Error(`release() needs a released record, got status '${killSwitch.status}'`);
     }
     const values = killSwitchRowValues(killSwitch);
     const scope = scopeFilter(killSwitch.tenantId, KILL_SWITCH_PARAM_COUNT + 1);
@@ -414,10 +404,7 @@ export class PostgresKillSwitchStore {
    * not claim the write elevation: it does not need it, and a privilege claimed for no reason is
    * one a future statement in the same transaction inherits.
    */
-  private scoped<T>(
-    tenantId: string | null,
-    fn: (tx: PgConnection) => Promise<T>,
-  ): Promise<T> {
+  private scoped<T>(tenantId: string | null, fn: (tx: PgConnection) => Promise<T>): Promise<T> {
     if (tenantId !== null) assertTenantId(tenantId);
     return this.conn.transaction(async (tx) => {
       if (tenantId !== null) await tx.query(SET_TENANT_CONTEXT_SQL, [tenantId]);

@@ -42,8 +42,10 @@ function fakeConn(
       const rows = sql.includes("dr_drill_executions") ? drillRows : [];
       return { rows, rowCount: rows.length } as PgQueryResult;
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => {}) as PgConnection["close"],
   };
   return conn;
@@ -218,23 +220,29 @@ describe("buildDrReadinessLifecycle", () => {
     // It read the two execution streams and wrote a readiness snapshot row.
     expect(captured.some((s) => s.includes("dr_failover_executions"))).toBe(true);
     expect(captured.some((s) => s.includes("dr_drill_executions"))).toBe(true);
-    expect(captured.some((s) => s.includes("INSERT INTO") && s.includes("dr_readiness_snapshots"))).toBe(true);
+    expect(
+      captured.some((s) => s.includes("INSERT INTO") && s.includes("dr_readiness_snapshots")),
+    ).toBe(true);
   });
 
   it("exposes a scheduler that starts + stops over an injected timer", () => {
     let started = false;
-    const lifecycle = buildDrReadinessLifecycle(fakeConn([]), parseDrReadinessConfig({ input: {} }), {
-      onUnreadableExecution: EXPECT_ALL_READABLE,
-      scheduler: {
-        setInterval: () => {
-          started = true;
-          return 1;
-        },
-        clearInterval: () => {
-          started = false;
+    const lifecycle = buildDrReadinessLifecycle(
+      fakeConn([]),
+      parseDrReadinessConfig({ input: {} }),
+      {
+        onUnreadableExecution: EXPECT_ALL_READABLE,
+        scheduler: {
+          setInterval: () => {
+            started = true;
+            return 1;
+          },
+          clearInterval: () => {
+            started = false;
+          },
         },
       },
-    });
+    );
     lifecycle.scheduler.start();
     expect(started).toBe(true);
     lifecycle.scheduler.stop();
@@ -256,10 +264,7 @@ describe("an execution row the contract refuses", () => {
   const FORBIDDEN_OUTCOME = "zzz-not-an-outcome";
 
   function page(): readonly unknown[] {
-    return [
-      drillDbRow(READABLE, "not_executed"),
-      drillDbRow(UNREADABLE, FORBIDDEN_OUTCOME),
-    ];
+    return [drillDbRow(READABLE, "not_executed"), drillDbRow(UNREADABLE, FORBIDDEN_OUTCOME)];
   }
 
   it("still records a snapshot, and reports the row rather than throwing", async () => {
@@ -417,12 +422,15 @@ describe("an execution row the contract refuses", () => {
     // `["drills", "drills", "drills"]`.
     const seen: UnreadableDrExecution[] = [];
     const lifecycle = buildDrReadinessLifecycle(
-      fakeConn([], [
-        drillDbRow(READABLE, "not_executed"),
-        drillDbRow("drl_00000003", FORBIDDEN_OUTCOME),
-        drillDbRow("drl_00000004", FORBIDDEN_OUTCOME),
-        drillDbRow("drl_00000005", FORBIDDEN_OUTCOME),
-      ]),
+      fakeConn(
+        [],
+        [
+          drillDbRow(READABLE, "not_executed"),
+          drillDbRow("drl_00000003", FORBIDDEN_OUTCOME),
+          drillDbRow("drl_00000004", FORBIDDEN_OUTCOME),
+          drillDbRow("drl_00000005", FORBIDDEN_OUTCOME),
+        ],
+      ),
       fullyEvidencedConfig(),
       { onUnreadableExecution: (row) => seen.push(row) },
     );

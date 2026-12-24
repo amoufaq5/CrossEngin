@@ -137,11 +137,19 @@ function tombstoneOf(id = TOMB): StoredTombstone {
       },
     ],
     // `shared_tables` erases and attests (ADR-0329); the contract refuses declaring it absent.
-    capabilities: { tenant_schema: "erases", shared_tables: "erases", object_storage: "absent", backups: "absent", search_indexes: "absent", caches: "absent" },
+    capabilities: {
+      tenant_schema: "erases",
+      shared_tables: "erases",
+      object_storage: "absent",
+      backups: "absent",
+      search_indexes: "absent",
+      caches: "absent",
+    },
     recordStorage: RECORD_STORAGE,
     attestations: [ATTESTATION, SHARED_ATTESTATION],
   });
-  if (!assembled.ok) throw new Error(`fixture does not assemble: ${JSON.stringify(assembled.refusals)}`);
+  if (!assembled.ok)
+    throw new Error(`fixture does not assemble: ${JSON.stringify(assembled.refusals)}`);
   return {
     // The store replaces the caller's anchors with the chain entry it appended (ADR-0318). Anchors are
     // not part of the content manifest, which is why it can.
@@ -274,7 +282,14 @@ function unreferencedTombstone(id = "tomb_unref0001aaaa"): StoredTombstone {
       },
     ],
     // `shared_tables` erases and attests (ADR-0329); the contract refuses declaring it absent.
-    capabilities: { tenant_schema: "erases", shared_tables: "erases", object_storage: "absent", backups: "absent", search_indexes: "absent", caches: "absent" },
+    capabilities: {
+      tenant_schema: "erases",
+      shared_tables: "erases",
+      object_storage: "absent",
+      backups: "absent",
+      search_indexes: "absent",
+      caches: "absent",
+    },
     recordStorage: RECORD_STORAGE,
     attestations: [ATTESTATION, SHARED_ATTESTATION],
   });
@@ -489,11 +504,10 @@ function harness(
     unanswered: async (limit?: number): Promise<DeadlineRequestPage> => {
       unansweredCalls.push(limit);
       return deadlinePage(
-        behaviour.unansweredRows ??
-          [
-            ...(behaviour.unanswered ?? []).map(readableRequestRow),
-            ...(behaviour.unansweredUnreadable ?? []).map(refusedRequestRow),
-          ],
+        behaviour.unansweredRows ?? [
+          ...(behaviour.unanswered ?? []).map(readableRequestRow),
+          ...(behaviour.unansweredUnreadable ?? []).map(refusedRequestRow),
+        ],
         limit,
       );
     },
@@ -507,11 +521,10 @@ function harness(
     rejectedAfterDeadline: async (limit?: number): Promise<DeadlineRequestPage> => {
       lateRefusalCalls.push(limit);
       return deadlinePage(
-        behaviour.lateRefusalRows ??
-          [
-            ...(behaviour.lateRefusals ?? []).map(readableRequestRow),
-            ...(behaviour.lateRefusalUnreadable ?? []).map(refusedRequestRow),
-          ],
+        behaviour.lateRefusalRows ?? [
+          ...(behaviour.lateRefusals ?? []).map(readableRequestRow),
+          ...(behaviour.lateRefusalUnreadable ?? []).map(refusedRequestRow),
+        ],
         limit,
       );
     },
@@ -742,14 +755,17 @@ describe("assess", () => {
 
   it("does not query for evidence it has no use for", async () => {
     let asked = 0;
-    const h = harness({}, {
-      tombstones: {
-        findForRequest: async (): Promise<RowRead<StoredTombstone>> => {
-          asked += 1;
-          return { records: [], unreadable: [] };
-        },
-      } as unknown as PostgresTombstoneStore,
-    });
+    const h = harness(
+      {},
+      {
+        tombstones: {
+          findForRequest: async (): Promise<RowRead<StoredTombstone>> => {
+            asked += 1;
+            return { records: [], unreadable: [] };
+          },
+        } as unknown as PostgresTombstoneStore,
+      },
+    );
     await h.reconciler.assess(requestOf({ status: "completed", tombstoneId: TOMB }));
     expect(asked).toBe(0);
   });
@@ -957,7 +973,11 @@ describe("verifyStoredEvidence", () => {
     // and neither commits to why a tenant's data survived. So a stored proof's answer to "what did
     // you keep, and under what obligation" could be rewritten with every hash byte-identical.
     const honest = retainingTombstone();
-    expect(verifyStoredEvidence(honest)).toEqual({ ok: true, defects: [], matchesAttestations: true });
+    expect(verifyStoredEvidence(honest)).toEqual({
+      ok: true,
+      defects: [],
+      matchesAttestations: true,
+    });
     const edited: StoredTombstone = {
       ...honest,
       record: { ...honest.record, retainedDataReference: "backup-vault://elsewhere" },
@@ -981,7 +1001,11 @@ describe("verifyStoredEvidence", () => {
     // is what makes the scope's silence about them read as honest.
     const honest = tombstoneOf();
     expect(honest.record.proofVersion).toBe("v4");
-    expect(verifyStoredEvidence(honest)).toEqual({ ok: true, defects: [], matchesAttestations: true });
+    expect(verifyStoredEvidence(honest)).toEqual({
+      ok: true,
+      defects: [],
+      matchesAttestations: true,
+    });
     const edited: StoredTombstone = {
       ...honest,
       record: {
@@ -1519,7 +1543,13 @@ describe("auditDeadlines", () => {
   it("assesses a request that completed between the waiting read and the completions read once", async () => {
     // The same interleaving as the refusal case one column over: `completed` is absorbing, so the
     // request is in both lists and the later read's view must win.
-    const WAITING = requestOf({ ...LATE_COMPLETION, status: "in_progress", completedAt: null, completionSha256: null, tombstoneId: null });
+    const WAITING = requestOf({
+      ...LATE_COMPLETION,
+      status: "in_progress",
+      completedAt: null,
+      completionSha256: null,
+      tombstoneId: null,
+    });
     const h = harness({ unanswered: [WAITING], lateCompletions: [LATE_COMPLETION] });
     const page = await h.reconciler.auditDeadlines();
     expect(page.examined).toBe(1);
@@ -1607,9 +1637,7 @@ describe("formatDeadlineFinding", () => {
   });
 
   it("distinguishes a breach still running from one already answered", () => {
-    const running = formatDeadlineFinding(
-      assessOf("breached", { msPastDeadline: 5 * 86_400_000 }),
-    );
+    const running = formatDeadlineFinding(assessOf("breached", { msPastDeadline: 5 * 86_400_000 }));
     expect(running).toContain("5d past its Article 12(3) deadline and still unanswered");
 
     const answered = formatDeadlineFinding(
@@ -1653,8 +1681,9 @@ describe("formatDeadlineFinding", () => {
   it("says a met deadline was met, and whether anybody was answered", () => {
     // Both standings that land in the last arm are `reported: false`, so this is reachable only
     // from a direct call — and "is within" is false of a request that has already been answered.
-    expect(formatDeadlineFinding(assessOf("within_deadline", { msPastDeadline: -9 * 86_400_000 })))
-      .toContain("is within its Article 12(3) deadline");
+    expect(
+      formatDeadlineFinding(assessOf("within_deadline", { msPastDeadline: -9 * 86_400_000 })),
+    ).toContain("is within its Article 12(3) deadline");
     expect(
       formatDeadlineFinding(
         assessOf("answered_in_time", {
@@ -1680,9 +1709,7 @@ describe("formatDeadlineFinding", () => {
   it("carries no subject identifier, legal basis or note", () => {
     // ADR-0310's rule: a finding's notice carries the handle and the fact, never the record's
     // content. This line reaches a deployment log and an incident note.
-    const line = formatDeadlineFinding(
-      assessOf("breached", { msPastDeadline: 86_400_000 }),
-    );
+    const line = formatDeadlineFinding(assessOf("breached", { msPastDeadline: 86_400_000 }));
     expect(line).not.toContain("subject@example.test");
     expect(line).not.toContain("article_17");
   });
@@ -1772,7 +1799,10 @@ describe("auditTombstones", () => {
     });
 
     it("calls the proof dangling when its subject access request is gone", async () => {
-      const h = harness({ scan: [sarTombstone()] }, { subjectAccessRequestExists: async () => false });
+      const h = harness(
+        { scan: [sarTombstone()] },
+        { subjectAccessRequestExists: async () => false },
+      );
       const page = await h.reconciler.auditTombstones();
       expect(page.findings[0]?.reference).toBe("dangling");
     });
@@ -1957,9 +1987,7 @@ describe("auditTombstones", () => {
   it("asks for the default page size when the caller says nothing", async () => {
     const h = harness({ scan: [] });
     await h.reconciler.auditTombstones();
-    expect(h.scanCalls).toEqual([
-      { limit: DEFAULT_TOMBSTONE_AUDIT_LIMIT, afterTombstoneId: null },
-    ]);
+    expect(h.scanCalls).toEqual([{ limit: DEFAULT_TOMBSTONE_AUDIT_LIMIT, afterTombstoneId: null }]);
   });
 
   it("never transitions a request, whatever it finds", async () => {
@@ -2081,7 +2109,11 @@ describe("verifyTombstone", () => {
   });
 
   it("agrees with the sweep on the same row, in both directions", async () => {
-    const clean = harness({ scan: [tombstoneOf()], evidence: [tombstoneOf()], knownRequestIds: [REQ] });
+    const clean = harness({
+      scan: [tombstoneOf()],
+      evidence: [tombstoneOf()],
+      knownRequestIds: [REQ],
+    });
     expect((await clean.reconciler.auditTombstones()).findings).toEqual([]);
     expect((await clean.reconciler.verifyTombstone(TOMB)).outcome).toBe("verified");
 
@@ -2336,7 +2368,11 @@ describe("pendingDeletionRequests (H-20's list)", () => {
   const page = (records: readonly GdprDeletionRequest[], rowsRead = records.length) => ({
     unanswered: async (limit: number) => {
       seen.push(limit);
-      return { records, unreadable: [{ requestId: "dreq_bad000000001", detail: "status: x" }], rowsRead };
+      return {
+        records,
+        unreadable: [{ requestId: "dreq_bad000000001", detail: "status: x" }],
+        rowsRead,
+      };
     },
   });
   const seen: number[] = [];

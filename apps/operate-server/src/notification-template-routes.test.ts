@@ -41,7 +41,8 @@ function emailContent(overrides: Record<string, unknown> = {}): Record<string, u
   return {
     channel: "email",
     subject: "Invoice {{number}}",
-    htmlBody: '<p>Hello <strong>{{name}}</strong> — <a href="https://app.test/invoices/{{number}}">view</a></p>',
+    htmlBody:
+      '<p>Hello <strong>{{name}}</strong> — <a href="https://app.test/invoices/{{number}}">view</a></p>',
     plaintextBody: "Hello {{name}}",
     ...overrides,
   };
@@ -143,9 +144,7 @@ class FakeTemplateStore implements NotificationTemplateStoreLike {
     const next: NotificationTemplate = {
       ...current,
       status: request.to,
-      ...(request.to === "approved"
-        ? { approvedAt: request.at, approvedBy: request.actorId }
-        : {}),
+      ...(request.to === "approved" ? { approvedAt: request.at, approvedBy: request.actorId } : {}),
       ...(request.to === "draft" ? { approvedAt: null, approvedBy: null } : {}),
       ...(request.to === "deprecated" ? { deprecatedAt: request.at } : {}),
     };
@@ -163,7 +162,9 @@ function makeCtx(overrides: Partial<NotificationTemplateRoutesContext> = {}): Ha
   const store = new FakeTemplateStore();
   const ctx: NotificationTemplateRoutesContext = {
     store,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     authorRoles: new Set([AUTHOR_ROLE]),
     approverRoles: new Set([APPROVER_ROLE]),
     newTemplateId: () => TEMPLATE_ID,
@@ -277,15 +278,24 @@ describe("buildNotificationTemplateRoutes", () => {
 
   it("refuses a caller whose user id is not a uuid — an author must be a person", async () => {
     const { ctx } = makeCtx();
-    const out = await call(ctx, "notificationTemplates.create", principal(AUTHOR_ROLE, { principalId: "svc-key-1" }), {
-      body: draftBody(),
-    });
+    const out = await call(
+      ctx,
+      "notificationTemplates.create",
+      principal(AUTHOR_ROLE, { principalId: "svc-key-1" }),
+      {
+        body: draftBody(),
+      },
+    );
     expect(out.status).toBe(403);
   });
 
   it("refuses a caller with no resolvable tenant", async () => {
     const { ctx } = makeCtx();
-    const out = await call(ctx, "notificationTemplates.list", principal(AUTHOR_ROLE, { tenantId: null }));
+    const out = await call(
+      ctx,
+      "notificationTemplates.list",
+      principal(AUTHOR_ROLE, { tenantId: null }),
+    );
     expect(out.status).toBe(403);
   });
 });
@@ -372,7 +382,9 @@ describe("authored content the route refuses to store", () => {
 
   it("refuses a script tag in an html body", async () => {
     const out = await create(
-      draftBody({ content: emailContent({ htmlBody: "<p>hi</p><script>fetch('//evil.test')</script>" }) }),
+      draftBody({
+        content: emailContent({ htmlBody: "<p>hi</p><script>fetch('//evil.test')</script>" }),
+      }),
     );
     expect(out.status).toBe(422);
     expect(out.body["error"]).toBe("template_content_rejected");
@@ -381,7 +393,9 @@ describe("authored content the route refuses to store", () => {
 
   it("refuses an event handler attribute, which no denylist of tags would catch", async () => {
     const out = await create(
-      draftBody({ content: emailContent({ htmlBody: '<img src="https://a.test/x.png" onerror="alert(1)">' }) }),
+      draftBody({
+        content: emailContent({ htmlBody: '<img src="https://a.test/x.png" onerror="alert(1)">' }),
+      }),
     );
     expect(out.status).toBe(422);
     expect(
@@ -427,7 +441,9 @@ describe("authored content the route refuses to store", () => {
 
   it("refuses a data: uri", async () => {
     const out = await create(
-      draftBody({ content: emailContent({ htmlBody: '<img src="data:text/html;base64,PHNjcmlwdD4=">' }) }),
+      draftBody({
+        content: emailContent({ htmlBody: '<img src="data:text/html;base64,PHNjcmlwdD4=">' }),
+      }),
     );
     expect(out.status).toBe(422);
     expect(refusalCodes(out)).toContain("unsafe_markup");
@@ -561,14 +577,20 @@ describe("validateTemplateContent helpers", () => {
       mayAuthorNonSuppressible: false,
     });
     expect(new Set(refusals.map((r) => r.code))).toEqual(
-      new Set(["category_not_permitted", "undeclared_placeholder", "unsafe_markup", "untrusted_url"]),
+      new Set([
+        "category_not_permitted",
+        "undeclared_placeholder",
+        "unsafe_markup",
+        "untrusted_url",
+      ]),
     );
   });
 });
 
 describe("a placeholder may only sit where it is substituted escaped (ADR-0476)", () => {
   const codes = (html: string) => htmlMarkupRefusals("content.htmlBody", html).map((r) => r.code);
-  const details = (html: string) => htmlMarkupRefusals("content.htmlBody", html).map((r) => r.detail);
+  const details = (html: string) =>
+    htmlMarkupRefusals("content.htmlBody", html).map((r) => r.detail);
 
   it.each([
     ["an opening tag name", "<p>ok</p><{{x}}>"],
@@ -584,7 +606,9 @@ describe("a placeholder may only sit where it is substituted escaped (ADR-0476)"
 
   it("names the construct rather than echoing the markup", () => {
     expect(details("<p>ok</p><{{x}}>")).toContain("placeholder in a tag name");
-    expect(details("<a {{x}}=1>l</a>")).toContain("placeholder in a tag outside a quoted attribute value");
+    expect(details("<a {{x}}=1>l</a>")).toContain(
+      "placeholder in a tag outside a quoted attribute value",
+    );
     expect(details("<a title={{x}}>l</a>")).toContain(
       "placeholder in a tag outside a quoted attribute value",
     );

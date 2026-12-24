@@ -19,9 +19,7 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const MIN_DIGEST_MAX_ITEMS = 1;
 export const MAX_DIGEST_MAX_ITEMS = 1000;
 
-export const DIGEST_WINDOW_MINUTES: Readonly<
-  Record<DigestFrequency, number | null>
-> = {
+export const DIGEST_WINDOW_MINUTES: Readonly<Record<DigestFrequency, number | null>> = {
   immediate: null,
   every_15_minutes: 15,
   hourly: 60,
@@ -39,11 +37,7 @@ export interface NotificationPolicy {
 export const NotificationPolicySchema = z.object({
   quietHours: QuietHoursConfigSchema.nullable(),
   digestFrequency: z.enum(DIGEST_FREQUENCIES),
-  digestMaxItems: z
-    .number()
-    .int()
-    .min(MIN_DIGEST_MAX_ITEMS)
-    .max(MAX_DIGEST_MAX_ITEMS),
+  digestMaxItems: z.number().int().min(MIN_DIGEST_MAX_ITEMS).max(MAX_DIGEST_MAX_ITEMS),
 });
 
 export const DEFAULT_NOTIFICATION_POLICY: NotificationPolicy = {
@@ -53,11 +47,7 @@ export const DEFAULT_NOTIFICATION_POLICY: NotificationPolicy = {
 };
 
 const DigestFrequencySchema = z.enum(DIGEST_FREQUENCIES);
-const DigestMaxItemsSchema = z
-  .number()
-  .int()
-  .min(MIN_DIGEST_MAX_ITEMS)
-  .max(MAX_DIGEST_MAX_ITEMS);
+const DigestMaxItemsSchema = z.number().int().min(MIN_DIGEST_MAX_ITEMS).max(MAX_DIGEST_MAX_ITEMS);
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -123,19 +113,14 @@ function hhmmToMinutes(hhmm: string): number {
   if (!HHMM.test(hhmm)) {
     throw new Error(`expected a HH:MM time of day, got ${hhmm}`);
   }
-  return (
-    Number.parseInt(hhmm.slice(0, 2), 10) * 60 + Number.parseInt(hhmm.slice(3, 5), 10)
-  );
+  return Number.parseInt(hhmm.slice(0, 2), 10) * 60 + Number.parseInt(hhmm.slice(3, 5), 10);
 }
 
 export function isBatchableFrequency(frequency: DigestFrequency): boolean {
   return DIGEST_WINDOW_MINUTES[frequency] !== null;
 }
 
-export function nextDigestDispatchAt(
-  frequency: DigestFrequency,
-  now: Date,
-): string {
+export function nextDigestDispatchAt(frequency: DigestFrequency, now: Date): string {
   const windowMinutes = DIGEST_WINDOW_MINUTES[frequency];
   if (windowMinutes === null) {
     throw new Error(
@@ -175,9 +160,7 @@ export function nextQuietHoursEnd(config: QuietHoursConfig, now: Date): string {
   const baseMs = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
   const current = localMinutesSinceMidnight(new Date(baseMs), config.timezone);
   const delta = (target - current + DAY_MINUTES) % DAY_MINUTES;
-  const candidate = new Date(
-    baseMs + (delta === 0 ? DAY_MINUTES : delta) * MINUTE_MS,
-  );
+  const candidate = new Date(baseMs + (delta === 0 ? DAY_MINUTES : delta) * MINUTE_MS);
   if (
     candidate.getTime() > now.getTime() &&
     localMinutesSinceMidnight(candidate, config.timezone) === target
@@ -229,10 +212,7 @@ export function decideThrottle(input: {
     config,
     category: input.category,
     priority: input.priority,
-    localMinutesSinceMidnight: localMinutesSinceMidnight(
-      input.now,
-      config.timezone,
-    ),
+    localMinutesSinceMidnight: localMinutesSinceMidnight(input.now, config.timezone),
   });
 
   switch (decision.action) {
@@ -268,13 +248,7 @@ export function digestIdFor(input: {
   readonly windowStart: string;
 }): string {
   const digest = sha256(
-    [
-      input.tenantId,
-      input.userId,
-      input.channel,
-      input.frequency,
-      input.windowStart,
-    ].join("|"),
+    [input.tenantId, input.userId, input.channel, input.frequency, input.windowStart].join("|"),
   );
   return `dgst_${digest.slice(0, 32)}`;
 }

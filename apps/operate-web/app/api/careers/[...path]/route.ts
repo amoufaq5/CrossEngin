@@ -43,14 +43,16 @@ function careersPath(segments: readonly string[]): string | null {
   if (segments.length === 1) return segments[0] ?? null;
   if (segments.length === 2 && segments[1] === WITHDRAWAL_SEGMENT) return segments.join("/");
   if (segments.length === 3 && segments[1] === "jobs") return segments.join("/");
-  if (segments.length === 4 && segments[1] === "jobs" && segments[3] === "applications") return segments.join("/");
+  if (segments.length === 4 && segments[1] === "jobs" && segments[3] === "applications")
+    return segments.join("/");
   return null;
 }
 
 function answer(status: number, body: unknown, retryAfter: string | null = null): NextResponse {
   const res = NextResponse.json(body, { status });
   res.headers.set("cache-control", "no-store");
-  if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim())) res.headers.set("retry-after", retryAfter.trim());
+  if (retryAfter !== null && /^\d{1,6}$/.test(retryAfter.trim()))
+    res.headers.set("retry-after", retryAfter.trim());
   return res;
 }
 
@@ -69,23 +71,39 @@ export async function GET(_req: NextRequest, { params }: Ctx): Promise<NextRespo
 export async function POST(req: NextRequest, { params }: Ctx): Promise<NextResponse> {
   // A page elsewhere posting here would apply in a visitor's name; refused before anything is read.
   const refusal = crossSiteRefusal(provenanceOf(req));
-  if (refusal !== null) return answer(403, { error: "cross_site_request", detail: CROSS_SITE_REFUSAL_DETAIL, fields: [] });
+  if (refusal !== null)
+    return answer(403, {
+      error: "cross_site_request",
+      detail: CROSS_SITE_REFUSAL_DETAIL,
+      fields: [],
+    });
   const path = careersPath((await params).path);
   if (path === null) return answer(404, { error: "careers_not_found" });
   const withdrawal = path.endsWith(`/${WITHDRAWAL_SEGMENT}`);
-  if (!withdrawal && !path.endsWith("/applications")) return answer(404, { error: "careers_not_found" });
-  const read = await readCappedBody(req, withdrawal ? WITHDRAWAL_BODY_MAX_BYTES : CAREERS_BODY_MAX_BYTES);
+  if (!withdrawal && !path.endsWith("/applications"))
+    return answer(404, { error: "careers_not_found" });
+  const read = await readCappedBody(
+    req,
+    withdrawal ? WITHDRAWAL_BODY_MAX_BYTES : CAREERS_BODY_MAX_BYTES,
+  );
   if (!read.ok) return answer(413, { error: "careers_application_too_large", fields: [] });
   return forward("POST", path, read.bytes);
 }
 
-async function forward(method: "GET" | "POST", path: string, body: Uint8Array<ArrayBuffer> | null): Promise<NextResponse> {
+async function forward(
+  method: "GET" | "POST",
+  path: string,
+  body: Uint8Array<ArrayBuffer> | null,
+): Promise<NextResponse> {
   let upstream: Response;
   let doc: unknown = null;
   try {
     upstream = await fetch(`${UPSTREAM_BASE_URL}/v1/public/careers/${path}`, {
       method,
-      headers: { accept: "application/json", ...(body !== null ? { "content-type": "application/json" } : {}) },
+      headers: {
+        accept: "application/json",
+        ...(body !== null ? { "content-type": "application/json" } : {}),
+      },
       ...(body !== null ? { body } : {}),
       cache: "no-store",
       signal: AbortSignal.timeout(CAREERS_UPSTREAM_TIMEOUT_MS),
@@ -107,10 +125,14 @@ async function forward(method: "GET" | "POST", path: string, body: Uint8Array<Ar
   }
   // An application's answer is a code and the fields to fix, and never the server's own wording.
   const o = doc !== null && typeof doc === "object" ? (doc as Record<string, unknown>) : {};
-  const fields = Array.isArray(o["fields"]) ? (o["fields"] as unknown[]).filter((f): f is string => typeof f === "string" && f.length <= 80) : [];
+  const fields = Array.isArray(o["fields"])
+    ? (o["fields"] as unknown[]).filter((f): f is string => typeof f === "string" && f.length <= 80)
+    : [];
   return answer(
     upstream.status,
-    upstream.status === 202 ? { status: "received" } : { error: typeof o["error"] === "string" ? o["error"] : "unknown", fields },
+    upstream.status === 202
+      ? { status: "received" }
+      : { error: typeof o["error"] === "string" ? o["error"] : "unknown", fields },
     upstream.headers.get("retry-after"),
   );
 }

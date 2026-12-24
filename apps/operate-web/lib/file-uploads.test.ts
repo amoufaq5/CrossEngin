@@ -78,7 +78,10 @@ describe("an upload", () => {
   };
 
   function respond(status: number, body: unknown): Response {
-    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
   }
 
   it("requests, sends straight to the bucket with the presigned headers minus the browser's, then completes", async () => {
@@ -93,13 +96,19 @@ describe("an upload", () => {
             upload: {
               url: "https://files.example.com/bucket/t_x/files/2026/12/id?X-Amz-Signature=s",
               method: "PUT",
-              headers: { "content-length": "5", "content-type": "application/pdf", host: "files.example.com" },
+              headers: {
+                "content-length": "5",
+                "content-type": "application/pdf",
+                host: "files.example.com",
+              },
               expiresAt: "2026-12-23T10:05:00.000Z",
             },
           });
         }
-        if (url.startsWith("https://files.example.com/")) return new Response(null, { status: 200 });
-        if (url === `/api/v1/files/${stored.id}/complete`) return respond(200, { file: { ...stored, status: "available" } });
+        if (url.startsWith("https://files.example.com/"))
+          return new Response(null, { status: 200 });
+        if (url === `/api/v1/files/${stored.id}/complete`)
+          return respond(200, { file: { ...stored, status: "available" } });
         throw new Error(`unexpected ${url}`);
       }),
     );
@@ -110,9 +119,17 @@ describe("an upload", () => {
     expect(done.status).toBe("available");
     expect(stages).toEqual(["hashing", "requesting", "sending", "completing"]);
     const request = JSON.parse(String(calls[0]?.init?.body)) as Record<string, unknown>;
-    expect(request).toMatchObject({ entity: "Expense", field: "receipt", filename: "receipt.pdf", contentType: "application/pdf", sizeBytes: 5 });
+    expect(request).toMatchObject({
+      entity: "Expense",
+      field: "receipt",
+      filename: "receipt.pdf",
+      contentType: "application/pdf",
+      sizeBytes: 5,
+    });
     // SHA-256 of "hello".
-    expect(request["checksumSha256"]).toBe("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824");
+    expect(request["checksumSha256"]).toBe(
+      "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    );
     expect(calls[1]?.init?.method).toBe("PUT");
     expect(calls[1]?.init?.headers).toEqual({ "content-type": "application/pdf" });
     expect(calls[1]?.init?.credentials).toBe("omit");
@@ -124,7 +141,15 @@ describe("an upload", () => {
       "fetch",
       vi.fn(async (url: string) => {
         if (url === "/api/v1/files") {
-          return respond(201, { file: stored, upload: { url: "https://files.example.com/o", method: "PUT", headers: {}, expiresAt: "" } });
+          return respond(201, {
+            file: stored,
+            upload: {
+              url: "https://files.example.com/o",
+              method: "PUT",
+              headers: {},
+              expiresAt: "",
+            },
+          });
         }
         put += 1;
         if (put === 1) return new Response(null, { status: 403 });
@@ -132,7 +157,10 @@ describe("an upload", () => {
       }),
     );
     const file = new File(["hello"], "receipt.pdf", { type: "application/pdf" });
-    await expect(uploadFile("Expense", "receipt", file)).rejects.toMatchObject({ name: "StorageTransferError", status: 403 });
+    await expect(uploadFile("Expense", "receipt", file)).rejects.toMatchObject({
+      name: "StorageTransferError",
+      status: 403,
+    });
     const second = await uploadFile("Expense", "receipt", file).catch((e: unknown) => e);
     expect(second).toBeInstanceOf(StorageTransferError);
     expect((second as StorageTransferError).status).toBeNull();
@@ -144,11 +172,17 @@ describe("an upload", () => {
       "fetch",
       vi.fn(async (url: string) => {
         urls.push(url);
-        return respond(422, { error: "content_type_not_allowed", detail: "this deployment accepts uploads of: application/pdf" });
+        return respond(422, {
+          error: "content_type_not_allowed",
+          detail: "this deployment accepts uploads of: application/pdf",
+        });
       }),
     );
     const file = new File(["x"], "a.exe", { type: "application/x-msdownload" });
-    await expect(uploadFile("Expense", "receipt", file)).rejects.toMatchObject({ status: 422, code: "content_type_not_allowed" });
+    await expect(uploadFile("Expense", "receipt", file)).rejects.toMatchObject({
+      status: 422,
+      code: "content_type_not_allowed",
+    });
     expect(urls).toEqual(["/api/v1/files"]);
   });
 });

@@ -22,7 +22,9 @@ import {
 import { SHARED_TABLE_ERASURE_REFUSAL_REASONS } from "./shared-table-erasure.js";
 
 /** Every stage the map answers for, read off the map rather than restated (ADR-0477). */
-const MAPPED_STAGES = Object.keys(DELETION_REFUSAL_RETRYABILITY) as readonly (keyof typeof DELETION_REFUSAL_RETRYABILITY)[];
+const MAPPED_STAGES = Object.keys(
+  DELETION_REFUSAL_RETRYABILITY,
+) as readonly (keyof typeof DELETION_REFUSAL_RETRYABILITY)[];
 
 describe("DELETION_REFUSAL_RETRYABILITY", () => {
   it("answers every pipeline stage except `store`, which no refusal is raised from", () => {
@@ -58,7 +60,9 @@ describe("DELETION_REFUSAL_RETRYABILITY", () => {
       sorted(PIPELINE_INPUT_REFUSAL_REASONS),
     );
     expect(sorted(Object.keys(DELETION_REFUSAL_RETRYABILITY.erase))).toEqual(
-      sorted([...new Set([...SHARED_TABLE_ERASURE_REFUSAL_REASONS, ...SCHEMA_ERASER_REFUSAL_REASONS])]),
+      sorted([
+        ...new Set([...SHARED_TABLE_ERASURE_REFUSAL_REASONS, ...SCHEMA_ERASER_REFUSAL_REASONS]),
+      ]),
     );
     expect(sorted(Object.keys(DELETION_REFUSAL_RETRYABILITY.assemble))).toEqual(
       sorted(ASSEMBLY_REFUSAL_REASONS),
@@ -134,9 +138,7 @@ describe("DELETION_REFUSAL_RETRYABILITY", () => {
   });
 
   it("has both dispositions in use, so neither half is a dead branch", () => {
-    const all = MAPPED_STAGES.flatMap((s) =>
-      Object.values(DELETION_REFUSAL_RETRYABILITY[s]),
-    );
+    const all = MAPPED_STAGES.flatMap((s) => Object.values(DELETION_REFUSAL_RETRYABILITY[s]));
     expect(new Set(all)).toEqual(new Set(DELETION_REFUSAL_DISPOSITIONS));
   });
 });
@@ -170,7 +172,9 @@ describe("deletionRefusalDisposition", () => {
   it("keys the reason by its stage, so one name under two stages is two answers", () => {
     // `table_missing` is an erase reason; under `assemble` it is unknown, and unknown is final.
     expect(deletionRefusalDisposition([{ stage: "erase", reason: "table_missing" }])).toBe("retry");
-    expect(deletionRefusalDisposition([{ stage: "assemble", reason: "table_missing" }])).toBe("final");
+    expect(deletionRefusalDisposition([{ stage: "assemble", reason: "table_missing" }])).toBe(
+      "final",
+    );
   });
 });
 
@@ -185,11 +189,17 @@ describe("formatRefusalReasons", () => {
     // Duplicates collapse, and a long list is cut on a whole code, never mid-code.
     expect(
       formatRefusalReasons(
-        Array.from({ length: 100 }, () => ({ stage: "erase", reason: "rls_would_confine_this_session" })),
+        Array.from({ length: 100 }, () => ({
+          stage: "erase",
+          reason: "rls_would_confine_this_session",
+        })),
       ),
     ).toBe("erase/rls_would_confine_this_session");
     const long = formatRefusalReasons(
-      Array.from({ length: 100 }, (_, i) => ({ stage: "erase", reason: `reason_${"x".repeat(i % 26)}` })),
+      Array.from({ length: 100 }, (_, i) => ({
+        stage: "erase",
+        reason: `reason_${"x".repeat(i % 26)}`,
+      })),
     );
     expect(long.length).toBeLessThanOrEqual(500);
     expect(long).toMatch(RELEASE_REASONS_RE);
@@ -219,7 +229,9 @@ describe("formatRefusalReasons", () => {
 describe("deletionRetryBackoffMs (ADR-0458)", () => {
   it("doubles from the base and stops at the cap", () => {
     const at = [1, 2, 3, 4, 6, 7, 8, 50].map((n) => deletionRetryBackoffMs(n));
-    expect(at).toEqual([60_000, 120_000, 240_000, 480_000, 1_920_000, 3_600_000, 3_600_000, 3_600_000]);
+    expect(at).toEqual([
+      60_000, 120_000, 240_000, 480_000, 1_920_000, 3_600_000, 3_600_000, 3_600_000,
+    ]);
     expect(DEFAULT_DELETION_RETRY_BACKOFF).toEqual({ baseMs: 60_000, capMs: 3_600_000 });
   });
 

@@ -70,11 +70,7 @@ function requireAeadKey(key: Uint8Array): void {
  *
  * @throws Error when `key` is not `AEAD_KEY_BYTES` long.
  */
-export function aeadSeal(
-  key: Uint8Array,
-  plaintext: Uint8Array,
-  aad: Uint8Array,
-): Uint8Array {
+export function aeadSeal(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): Uint8Array {
   requireAeadKey(key);
   const nonce = randomBytes(AEAD_NONCE_BYTES);
   const cipher = createCipheriv(AEAD_ALGORITHM, key, nonce, {
@@ -105,18 +101,11 @@ export function aeadSeal(
  *
  * @throws Error when `key` is not `AEAD_KEY_BYTES` long — a deployment bug, not input.
  */
-export function aeadOpen(
-  key: Uint8Array,
-  sealed: Uint8Array,
-  aad: Uint8Array,
-): Uint8Array | null {
+export function aeadOpen(key: Uint8Array, sealed: Uint8Array, aad: Uint8Array): Uint8Array | null {
   requireAeadKey(key);
   if (sealed.length < AEAD_MIN_SEALED_BYTES) return null;
   const nonce = sealed.subarray(0, AEAD_NONCE_BYTES);
-  const ciphertext = sealed.subarray(
-    AEAD_NONCE_BYTES,
-    sealed.length - AEAD_TAG_BYTES,
-  );
+  const ciphertext = sealed.subarray(AEAD_NONCE_BYTES, sealed.length - AEAD_TAG_BYTES);
   const tag = sealed.subarray(sealed.length - AEAD_TAG_BYTES);
   const decipher = createDecipheriv(AEAD_ALGORITHM, key, nonce, {
     authTagLength: AEAD_TAG_BYTES,

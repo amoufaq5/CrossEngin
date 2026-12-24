@@ -295,14 +295,21 @@ export class MeteringFlushScheduler {
       written += await this.drainPending();
       const now = this.clock();
       if (now.getTime() > this.lastFlushAt.getTime()) {
-        const period: UsagePeriod = { start: this.lastFlushAt.toISOString(), end: now.toISOString() };
-        const records = takeUsageWindow(this.opts.engine, this.opts.observer.meteredSubscriptions(), {
-          period,
-          source: this.opts.source,
-          recordedAt: now.toISOString(),
-          ids: this.ids,
-          writer: this.writer,
-        });
+        const period: UsagePeriod = {
+          start: this.lastFlushAt.toISOString(),
+          end: now.toISOString(),
+        };
+        const records = takeUsageWindow(
+          this.opts.engine,
+          this.opts.observer.meteredSubscriptions(),
+          {
+            period,
+            source: this.opts.source,
+            recordedAt: now.toISOString(),
+            ids: this.ids,
+            writer: this.writer,
+          },
+        );
         this.lastFlushAt = now;
         if (records.length > 0) this.pending.push(records);
       }
@@ -367,7 +374,9 @@ export function buildRequestMetering(
 ): RequestMetering {
   const engine = buildPersistentBillingEngine(conn, {
     meter: new UsageMeter({
-      ...(config.dedupRetentionMs !== undefined ? { dedupRetentionMs: config.dedupRetentionMs } : {}),
+      ...(config.dedupRetentionMs !== undefined
+        ? { dedupRetentionMs: config.dedupRetentionMs }
+        : {}),
       ...(config.maxDedupKeys !== undefined ? { maxDedupKeys: config.maxDedupKeys } : {}),
     }),
   });

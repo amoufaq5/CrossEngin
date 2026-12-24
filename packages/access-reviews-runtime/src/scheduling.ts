@@ -11,9 +11,7 @@ import {
 } from "@crossengin/access-reviews";
 import type { IdGenerator } from "./clock.js";
 
-export const STARTABLE_CAMPAIGN_STATUSES: ReadonlySet<CampaignStatus> = new Set([
-  "scheduled",
-]);
+export const STARTABLE_CAMPAIGN_STATUSES: ReadonlySet<CampaignStatus> = new Set(["scheduled"]);
 
 export const TERMINAL_CAMPAIGN_STATUSES: ReadonlySet<CampaignStatus> = new Set([
   "completed",
@@ -21,27 +19,18 @@ export const TERMINAL_CAMPAIGN_STATUSES: ReadonlySet<CampaignStatus> = new Set([
   "cancelled",
 ]);
 
-const startsAtOrBefore = (
-  campaign: AccessReviewCampaign,
-  now: Date,
-): boolean => Date.parse(campaign.scheduledStartAt) <= now.getTime();
+const startsAtOrBefore = (campaign: AccessReviewCampaign, now: Date): boolean =>
+  Date.parse(campaign.scheduledStartAt) <= now.getTime();
 
-export const isDueToStart = (
-  campaign: AccessReviewCampaign,
-  now: Date,
-): boolean =>
+export const isDueToStart = (campaign: AccessReviewCampaign, now: Date): boolean =>
   STARTABLE_CAMPAIGN_STATUSES.has(campaign.status) && startsAtOrBefore(campaign, now);
 
 export const dueCampaigns = (
   campaigns: readonly AccessReviewCampaign[],
   now: Date,
-): readonly AccessReviewCampaign[] =>
-  campaigns.filter((campaign) => isDueToStart(campaign, now));
+): readonly AccessReviewCampaign[] => campaigns.filter((campaign) => isDueToStart(campaign, now));
 
-export const startCampaign = (
-  campaign: AccessReviewCampaign,
-  now: Date,
-): AccessReviewCampaign => {
+export const startCampaign = (campaign: AccessReviewCampaign, now: Date): AccessReviewCampaign => {
   if (!canTransitionCampaign(campaign.status, "in_progress")) {
     throw new Error(
       `cannot start campaign ${campaign.id}: ${campaign.status} -> in_progress is not a valid transition`,
@@ -69,9 +58,7 @@ export const RESOLVED_ITEM_STATUSES: ReadonlySet<ReviewItemStatus> = new Set([
   "deferred_to_next_campaign",
 ]);
 
-export const unresolvedItems = (
-  items: readonly AccessReviewItem[],
-): readonly AccessReviewItem[] =>
+export const unresolvedItems = (items: readonly AccessReviewItem[]): readonly AccessReviewItem[] =>
   items.filter((item) => !RESOLVED_ITEM_STATUSES.has(item.status));
 
 /**
@@ -87,8 +74,7 @@ export const isCampaignCompletable = (
   campaign: AccessReviewCampaign,
   items: readonly AccessReviewItem[],
 ): boolean =>
-  canTransitionCampaign(campaign.status, "completed") &&
-  unresolvedItems(items).length === 0;
+  canTransitionCampaign(campaign.status, "completed") && unresolvedItems(items).length === 0;
 
 /**
  * Moves a campaign to `completed`, stamping `completedAt`.
@@ -128,16 +114,10 @@ export const completeCampaign = (
   });
 };
 
-export const isCampaignOverdue = (
-  campaign: AccessReviewCampaign,
-  now: Date,
-): boolean =>
+export const isCampaignOverdue = (campaign: AccessReviewCampaign, now: Date): boolean =>
   !TERMINAL_CAMPAIGN_STATUSES.has(campaign.status) && isPastDeadline(campaign, now);
 
-export const isCampaignPastGrace = (
-  campaign: AccessReviewCampaign,
-  now: Date,
-): boolean =>
+export const isCampaignPastGrace = (campaign: AccessReviewCampaign, now: Date): boolean =>
   !TERMINAL_CAMPAIGN_STATUSES.has(campaign.status) && isPastGracePeriod(campaign, now);
 
 export const overdueCampaigns = (
@@ -160,8 +140,7 @@ export const planNextOccurrence = (
   if (campaign.status !== "completed") return null;
   const nextStart = computeNextScheduledStart(campaign);
   if (nextStart === null) return null;
-  const durationMs =
-    Date.parse(campaign.deadlineAt) - Date.parse(campaign.scheduledStartAt);
+  const durationMs = Date.parse(campaign.deadlineAt) - Date.parse(campaign.scheduledStartAt);
   const nextDeadline = new Date(Date.parse(nextStart) + durationMs).toISOString();
   const nowIso = now.toISOString();
   return AccessReviewCampaignSchema.parse({

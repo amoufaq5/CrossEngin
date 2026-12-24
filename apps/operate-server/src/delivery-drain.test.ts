@@ -85,7 +85,14 @@ function dispatch(overrides: Partial<NotificationDispatch> = {}): NotificationDi
 }
 
 function recipient(userId: string, email: string): ResolvedRecipient {
-  return { userId, email, phoneE164: null, displayName: null, primaryRole: "erp_admin", secondaryRoles: [] };
+  return {
+    userId,
+    email,
+    phoneE164: null,
+    displayName: null,
+    primaryRole: "erp_admin",
+    secondaryRoles: [],
+  };
 }
 
 class FakeStore implements DeliveryStoreLike {
@@ -330,9 +337,7 @@ describe("delivery-drain — drainTenant", () => {
 
   it("records a suppressed attempt when the category IS suppressible", async () => {
     const store = new FakeStore();
-    store.claims = [
-      { rowId: "row-1", dispatch: dispatch({ category: "operational_digest" }) },
-    ];
+    store.claims = [{ rowId: "row-1", dispatch: dispatch({ category: "operational_digest" }) }];
     const resolver = new FakeResolver([
       recipient(USER_A, "a@x.test"),
       recipient(USER_B, "b@x.test"),
@@ -454,10 +459,7 @@ describe("delivery-drain — drainTenant", () => {
       ]),
     ]);
 
-    const report = await drainTenant(
-      { ...opts(store, resolver, senders), maxAttempts: 1 },
-      TENANT,
-    );
+    const report = await drainTenant({ ...opts(store, resolver, senders), maxAttempts: 1 }, TENANT);
 
     expect(store.attempts[0]?.outcome).toBe("dropped");
     expect(store.attempts[0]?.nextRetryAt).toBeNull();
@@ -503,7 +505,13 @@ describe("delivery-drain — drainTenant", () => {
       attempts.push(...store.attempts);
     }
 
-    expect(attempts.map((a) => a.outcome)).toEqual(["failed", "failed", "failed", "failed", "dropped"]);
+    expect(attempts.map((a) => a.outcome)).toEqual([
+      "failed",
+      "failed",
+      "failed",
+      "failed",
+      "dropped",
+    ]);
     expect(new Set(attempts.map((a) => a.errorCode))).toEqual(new Set(["no_sender_configured"]));
     const backoffSeconds = attempts
       .slice(0, 4)
@@ -746,7 +754,10 @@ describe("delivery-drain — crash recovery, retry settlement and addressing (H-
     const sms = new ScriptedSender([DELIVERED_RESULT]);
     Object.assign(sms, { channel: "sms", provider: "twilio" });
     const withPhone = { ...recipient(USER_A, "a@x.test"), phoneE164: "+15550100" };
-    await drainTenant(opts(store, new FakeResolver([withPhone]), new SenderRegistry([sms])), TENANT);
+    await drainTenant(
+      opts(store, new FakeResolver([withPhone]), new SenderRegistry([sms])),
+      TENANT,
+    );
     expect(sms.seen.map((r) => r.recipientAddress)).toEqual(["+15550100"]);
   });
 
@@ -759,12 +770,18 @@ describe("delivery-drain — crash recovery, retry settlement and addressing (H-
       {
         ...opts(
           store,
-          new FakeResolver([{ ...recipient(USER_A, "a@x.test"), locale: "ar" }, recipient(USER_B, "b@x.test")]),
+          new FakeResolver([
+            { ...recipient(USER_A, "a@x.test"), locale: "ar" },
+            recipient(USER_B, "b@x.test"),
+          ]),
           new SenderRegistry([sender]),
         ),
         content: async (_d, r) => {
           asked.push(r);
-          return { kind: "rendered", content: { subject: "S", body: `for ${r?.userId ?? "?"}`, htmlBody: null } };
+          return {
+            kind: "rendered",
+            content: { subject: "S", body: `for ${r?.userId ?? "?"}`, htmlBody: null },
+          };
         },
       },
       TENANT,
@@ -777,8 +794,14 @@ describe("delivery-drain — crash recovery, retry settlement and addressing (H-
   });
 
   it("names no person to the content source for a recipient that is not one", () => {
-    expect(contentRecipientOf(undefined, "applicant:rec_cand1")).toEqual({ userId: null, locale: null });
-    expect(contentRecipientOf({ ...recipient(USER_A, "a@x.test"), locale: "ar" }, USER_A)).toEqual({ userId: USER_A, locale: "ar" });
+    expect(contentRecipientOf(undefined, "applicant:rec_cand1")).toEqual({
+      userId: null,
+      locale: null,
+    });
+    expect(contentRecipientOf({ ...recipient(USER_A, "a@x.test"), locale: "ar" }, USER_A)).toEqual({
+      userId: USER_A,
+      locale: "ar",
+    });
   });
 
   it("sends with no content when the source declines or throws", async () => {
@@ -793,7 +816,11 @@ describe("delivery-drain — crash recovery, retry settlement and addressing (H-
       const sender = new ScriptedSender([DELIVERED_RESULT]);
       await drainTenant(
         {
-          ...opts(store, new FakeResolver([recipient(USER_A, "a@x.test")]), new SenderRegistry([sender])),
+          ...opts(
+            store,
+            new FakeResolver([recipient(USER_A, "a@x.test")]),
+            new SenderRegistry([sender]),
+          ),
           content: source,
         },
         TENANT,
@@ -844,7 +871,14 @@ describe("delivery-drain — drainTenants", () => {
     };
 
     const report = await drainTenants(
-      { store: failing, resolver, senders: new SenderRegistry([new InAppSender()]), clock: () => NOW, onUnreadable: noUnreadable, onError: (_e, t) => errors.push(t) },
+      {
+        store: failing,
+        resolver,
+        senders: new SenderRegistry([new InAppSender()]),
+        clock: () => NOW,
+        onUnreadable: noUnreadable,
+        onError: (_e, t) => errors.push(t),
+      },
       ["bad", TENANT],
     );
 
@@ -1211,9 +1245,7 @@ describe("delivery-drain — a digest summary is never re-pooled", () => {
 
   it("does not exempt a notice that only borrows the digest template id", async () => {
     const store = new FakeStore();
-    store.claims = [
-      { rowId: "row-1", dispatch: dispatch({ templateId: DIGEST_TEMPLATE_ID }) },
-    ];
+    store.claims = [{ rowId: "row-1", dispatch: dispatch({ templateId: DIGEST_TEMPLATE_ID }) }];
     const resolver = new FakeResolver([recipient(USER_A, "a@x.test")]);
 
     const report = await drainTenant(nightBatchOpts(store, resolver), TENANT);
@@ -1259,7 +1291,10 @@ describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
   it("issues no heartbeat while the fan-out stays inside a third of the lease", async () => {
     const store = new FakeStore();
     store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
-    const resolver = new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]);
+    const resolver = new FakeResolver([
+      recipient(USER_A, "a@x.test"),
+      recipient(USER_B, "b@x.test"),
+    ]);
     await drainTenant({ ...opts(store, resolver), clock: steppingClock(1) }, TENANT);
     expect(store.attempts).toHaveLength(2);
     expect(store.renewals).toEqual([]);
@@ -1304,7 +1339,11 @@ describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
         log.push(`renew:${rowId}`);
         return super.renewClaim(t, rowId);
       }
-      override async advance(t: string, rowId: string, update: DispatchAdvanceUpdate): Promise<boolean> {
+      override async advance(
+        t: string,
+        rowId: string,
+        update: DispatchAdvanceUpdate,
+      ): Promise<boolean> {
         log.push(`advance:${rowId}`);
         return super.advance(t, rowId, update);
       }
@@ -1318,7 +1357,10 @@ describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
     const recipients = Array.from({ length: 6 }, (_, i) =>
       recipient(`4444444${i.toString()}-4444-4444-8444-444444444444`, `u${i.toString()}@x.test`),
     );
-    await drainTenant({ ...opts(store, new FakeResolver(recipients)), clock: steppingClock(2_000) }, TENANT);
+    await drainTenant(
+      { ...opts(store, new FakeResolver(recipients)), clock: steppingClock(2_000) },
+      TENANT,
+    );
     const firstAdvance = log.indexOf("advance:row-1");
     expect(firstAdvance).toBeGreaterThan(0);
     expect(log.slice(0, firstAdvance)).toContain("renew:row-2");
@@ -1331,7 +1373,10 @@ describe("delivery-drain — claim heartbeat (ADR-0476)", () => {
     store.claimLeaseMs = 3;
     store.renewalOutcome = false;
     store.claims = [{ rowId: "row-1", dispatch: dispatch() }];
-    const resolver = new FakeResolver([recipient(USER_A, "a@x.test"), recipient(USER_B, "b@x.test")]);
+    const resolver = new FakeResolver([
+      recipient(USER_A, "a@x.test"),
+      recipient(USER_B, "b@x.test"),
+    ]);
     const errors: string[] = [];
     await drainTenant(
       {
@@ -1357,7 +1402,10 @@ describe("delivery-drain — an applicant's email (ADR-0571)", () => {
       correlationId: "rec_app1:",
       idempotencyKey: "recruiting.applicant.acknowledgement:rec_app1:received",
     });
-  const applicant = (email: string, withheld?: { code: string; reason: string }): ResolvedRecipient => ({
+  const applicant = (
+    email: string,
+    withheld?: { code: string; reason: string },
+  ): ResolvedRecipient => ({
     userId: "applicant:rec_cand1",
     email,
     phoneE164: null,
@@ -1371,13 +1419,26 @@ describe("delivery-drain — an applicant's email (ADR-0571)", () => {
     Object.assign(s, { channel: "email", provider: "ses" });
     return s;
   }
-  const rendered = async () => ({ kind: "rendered" as const, content: { subject: "S", body: "B", htmlBody: null } });
+  const rendered = async () => ({
+    kind: "rendered" as const,
+    content: { subject: "S", body: "B", htmlBody: null },
+  });
 
   it("sends to the address the candidate holds now", async () => {
     const store = new FakeStore();
     store.claims = [{ rowId: "row-1", dispatch: applicantDispatch() }];
     const sender = emailSender();
-    await drainTenant({ ...opts(store, new FakeResolver([applicant("Ann@Example.test")]), new SenderRegistry([sender])), content: rendered }, TENANT);
+    await drainTenant(
+      {
+        ...opts(
+          store,
+          new FakeResolver([applicant("Ann@Example.test")]),
+          new SenderRegistry([sender]),
+        ),
+        content: rendered,
+      },
+      TENANT,
+    );
     expect(sender.seen.map((r) => r.recipientAddress)).toEqual(["ann@example.test"]);
     expect(store.attempts[0]?.outcome).toBe("delivered");
   });
@@ -1388,13 +1449,19 @@ describe("delivery-drain — an applicant's email (ADR-0571)", () => {
     const sender = emailSender();
     await drainTenant(
       {
-        ...opts(store, new FakeResolver([applicant("", { code: "applicant_anonymised", reason: "anonymised" })]), new SenderRegistry([sender])),
+        ...opts(
+          store,
+          new FakeResolver([applicant("", { code: "applicant_anonymised", reason: "anonymised" })]),
+          new SenderRegistry([sender]),
+        ),
         content: rendered,
       },
       TENANT,
     );
     expect(sender.seen).toEqual([]);
-    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([["dropped", "applicant_anonymised"]]);
+    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([
+      ["dropped", "applicant_anonymised"],
+    ]);
     expect(() => DeliveryAttemptSchema.parse(store.attempts[0])).not.toThrow();
   });
 
@@ -1405,12 +1472,17 @@ describe("delivery-drain — an applicant's email (ADR-0571)", () => {
     await drainTenant(
       {
         ...opts(store, new FakeResolver([applicant("a@x.test")]), new SenderRegistry([sender])),
-        content: async () => ({ kind: "not_rendered" as const, reason: "template_unreadable" as const }),
+        content: async () => ({
+          kind: "not_rendered" as const,
+          reason: "template_unreadable" as const,
+        }),
       },
       TENANT,
     );
     expect(sender.seen).toEqual([]);
-    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([["dropped", "applicant_notice_unrendered"]]);
+    expect(store.attempts.map((a) => [a.outcome, a.errorCode])).toEqual([
+      ["dropped", "applicant_notice_unrendered"],
+    ]);
   });
 
   it("is not held by the company's quiet hours, which are its rules for its own people", async () => {
@@ -1423,7 +1495,13 @@ describe("delivery-drain — an applicant's email (ADR-0571)", () => {
         clock: () => new Date("2026-08-23T23:30:00.000Z"),
         content: rendered,
         policySource: async () => ({
-          quietHours: { startTime: "22:00", endTime: "07:00", timezone: "UTC", behavior: "defer_to_morning", bypassCategories: [] },
+          quietHours: {
+            startTime: "22:00",
+            endTime: "07:00",
+            timezone: "UTC",
+            behavior: "defer_to_morning",
+            bypassCategories: [],
+          },
           digestFrequency: "hourly",
           digestMaxItems: 50,
         }),

@@ -79,7 +79,8 @@ function handlerOf(ctx: JobCancelRoutesContext): Handler {
 function inputFor(over: Partial<HandlerInput> = {}): HandlerInput {
   return {
     request: {} as HandlerInput["request"],
-    route: buildJobCancelRoutes(ctxFor(recordingCanceller().canceller))[0]?.route as HandlerInput["route"],
+    route: buildJobCancelRoutes(ctxFor(recordingCanceller().canceller))[0]
+      ?.route as HandlerInput["route"],
     principal: principal(),
     params: { runId: RUN },
     parsedBody: null,
@@ -107,20 +108,13 @@ describe("the route declaration", () => {
       route?.pathSegments.map((s) =>
         s.kind === "literal" ? s.value : s.kind === "parameter" ? `:${s.name}` : "*",
       ),
-    ).toEqual([
-      "v1",
-      "meta",
-      "jobs",
-      "runs",
-      ":runId",
-      "cancel",
-    ]);
+    ).toEqual(["v1", "meta", "jobs", "runs", ":runId", "cancel"]);
   });
 
   it("does not require an idempotency key, because the record itself is idempotent", () => {
-    expect(buildJobCancelRoutes(ctxFor(recordingCanceller().canceller))[0]?.route.idempotencyRequired).toBe(
-      false,
-    );
+    expect(
+      buildJobCancelRoutes(ctxFor(recordingCanceller().canceller))[0]?.route.idempotencyRequired,
+    ).toBe(false);
   });
 });
 
@@ -150,7 +144,10 @@ describe("readCancelReason", () => {
   });
 
   it("trims a reason and refuses a non-string or an over-long one", () => {
-    expect(readCancelReason({ reason: "  superseded  " })).toEqual({ ok: true, reason: "superseded" });
+    expect(readCancelReason({ reason: "  superseded  " })).toEqual({
+      ok: true,
+      reason: "superseded",
+    });
     expect(readCancelReason({ reason: 7 }).ok).toBe(false);
     expect(readCancelReason({ reason: "x".repeat(MAX_CANCEL_REASON_LENGTH + 1) }).ok).toBe(false);
     expect(readCancelReason({ reason: "x".repeat(MAX_CANCEL_REASON_LENGTH) }).ok).toBe(true);
@@ -226,7 +223,10 @@ describe("the cancel handler", () => {
   });
 
   it("reports an accepted-but-unfinished cancellation as 202", async () => {
-    const { canceller } = recordingCanceller({ outcome: "cancellation_requested", status: "running" });
+    const { canceller } = recordingCanceller({
+      outcome: "cancellation_requested",
+      status: "running",
+    });
     const res = await callWith(ctxFor(canceller));
     expect(res.status).toBe(202);
     expect(res.body["status"]).toBe("running");
@@ -244,7 +244,11 @@ describe("the cancel handler", () => {
   });
 
   it("reports another tenant's run as not_found", async () => {
-    const { canceller } = recordingCanceller({ outcome: "not_found", status: null, requestedAt: null });
+    const { canceller } = recordingCanceller({
+      outcome: "not_found",
+      status: null,
+      requestedAt: null,
+    });
     const res = await callWith(ctxFor(canceller));
     expect(res.status).toBe(404);
   });

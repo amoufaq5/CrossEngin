@@ -57,7 +57,11 @@ export interface ScimError {
   readonly detail: string;
 }
 
-export function scimError(status: number, scimType: ScimErrorType | null, detail: string): ScimError {
+export function scimError(
+  status: number,
+  scimType: ScimErrorType | null,
+  detail: string,
+): ScimError {
   return { status, scimType, detail };
 }
 
@@ -209,7 +213,8 @@ function optionalText(value: unknown, max: number, what: string): string | null 
   if (typeof value !== "string") return scimError(400, "invalidValue", `${what} must be a string`);
   const trimmed = value.trim();
   if (trimmed === "") return null;
-  if (trimmed.length > max) return scimError(400, "invalidValue", `${what} is longer than ${max.toString()} characters`);
+  if (trimmed.length > max)
+    return scimError(400, "invalidValue", `${what} is longer than ${max.toString()} characters`);
   return trimmed;
 }
 
@@ -236,7 +241,8 @@ function pickEmail(emails: unknown, userName: string): string | ScimError {
   if (emails !== undefined && emails !== null) {
     if (!Array.isArray(emails)) return scimError(400, "invalidValue", "emails must be an array");
     const entries = emails.filter(
-      (e): e is { value: unknown; primary?: unknown } => typeof e === "object" && e !== null && "value" in e,
+      (e): e is { value: unknown; primary?: unknown } =>
+        typeof e === "object" && e !== null && "value" in e,
     );
     const chosen = entries.find((e) => scimBoolean(e.primary) === true) ?? entries[0];
     if (chosen !== undefined) {
@@ -262,7 +268,10 @@ function composeDisplayName(
 ): string | null {
   if (displayName !== null) return displayName;
   if (formatted !== null) return formatted.slice(0, SCIM_LIMITS.displayName);
-  const joined = [givenName, familyName].filter((p): p is string => p !== null).join(" ").trim();
+  const joined = [givenName, familyName]
+    .filter((p): p is string => p !== null)
+    .join(" ")
+    .trim();
   return joined === "" ? null : joined.slice(0, SCIM_LIMITS.displayName);
 }
 
@@ -343,10 +352,17 @@ function canonicalPath(path: string): string {
   const prefix = `${SCIM_SCHEMA.user}:`;
   if (p.toLowerCase().startsWith(prefix.toLowerCase())) p = p.slice(prefix.length);
   // A value filter's quoted value keeps its case; everything else in a path is case-insensitive.
-  return p.replace(/^([^[]*)/, (m) => m.toLowerCase()).replace(/\](\.[A-Za-z]+)$/, (m) => m.toLowerCase());
+  return p
+    .replace(/^([^[]*)/, (m) => m.toLowerCase())
+    .replace(/\](\.[A-Za-z]+)$/, (m) => m.toLowerCase());
 }
 
-function setAttribute(target: MutableDesired, path: string, value: unknown, remove: boolean): ScimError | null {
+function setAttribute(
+  target: MutableDesired,
+  path: string,
+  value: unknown,
+  remove: boolean,
+): ScimError | null {
   const text = (max: number, what: string): string | null | ScimError =>
     remove ? null : optionalText(value, max, what);
   switch (path) {
@@ -366,7 +382,10 @@ function setAttribute(target: MutableDesired, path: string, value: unknown, remo
     }
     case "displayname":
     case "name.formatted": {
-      const v = text(SCIM_LIMITS.displayName, path === "displayname" ? "displayName" : "name.formatted");
+      const v = text(
+        SCIM_LIMITS.displayName,
+        path === "displayname" ? "displayName" : "name.formatted",
+      );
       if (isScimError(v)) return v;
       target.displayName = v;
       return null;
@@ -446,18 +465,27 @@ export function applyScimPatch(current: ScimDesired, body: unknown): ScimDesired
   const b = body as Record<string, unknown>;
   const schemas = b["schemas"];
   if (!Array.isArray(schemas) || !schemas.includes(SCIM_SCHEMA.patchOp)) {
-    return scimError(400, "invalidSyntax", `a PATCH body must name the schema ${SCIM_SCHEMA.patchOp}`);
+    return scimError(
+      400,
+      "invalidSyntax",
+      `a PATCH body must name the schema ${SCIM_SCHEMA.patchOp}`,
+    );
   }
   const ops = b["Operations"] ?? b["operations"];
   if (!Array.isArray(ops) || ops.length === 0) {
     return scimError(400, "invalidSyntax", "a PATCH body needs at least one operation");
   }
   if (ops.length > SCIM_LIMITS.patchOperations) {
-    return scimError(400, "invalidSyntax", `a PATCH may carry at most ${SCIM_LIMITS.patchOperations.toString()} operations`);
+    return scimError(
+      400,
+      "invalidSyntax",
+      `a PATCH may carry at most ${SCIM_LIMITS.patchOperations.toString()} operations`,
+    );
   }
   const next: MutableDesired = { ...current };
   for (const raw of ops) {
-    if (typeof raw !== "object" || raw === null) return scimError(400, "invalidSyntax", "an operation must be an object");
+    if (typeof raw !== "object" || raw === null)
+      return scimError(400, "invalidSyntax", "an operation must be an object");
     const op = raw as Record<string, unknown>;
     const kind = typeof op["op"] === "string" ? op["op"].toLowerCase() : "";
     if (kind !== "add" && kind !== "replace" && kind !== "remove") {
@@ -485,7 +513,11 @@ export function applyScimPatch(current: ScimDesired, body: unknown): ScimDesired
     // `groups` is read-only on a User (RFC 7644 §3.5.2: a write to it is `mutability`); a person's
     // groups change through the Group resource. A path-less replace carrying it is ignored, as a PUT is.
     if (/^groups(\[|\.|$)/.test(canonical)) {
-      return scimError(400, "mutability", "groups is read-only on a User; change a person's groups on the Group resource");
+      return scimError(
+        400,
+        "mutability",
+        "groups is read-only on a User; change a person's groups on the Group resource",
+      );
     }
     if (!KEPT_PATHS.has(canonical)) continue;
     const err = setAttribute(next, canonical, op["value"], kind === "remove");
@@ -516,13 +548,18 @@ export function readUserFilter(raw: string | null): ScimUserFilter | null | Scim
   if (raw === null || raw.trim() === "") return null;
   const trimmed = raw.trim();
   const workEmail = /^emails\[type eq "work"\]\.value\s+eq\s+"(.*)"$/i.exec(trimmed);
-  if (workEmail !== null) return { attribute: "email", value: normalizeEmail(workEmail[1] as string) };
+  if (workEmail !== null)
+    return { attribute: "email", value: normalizeEmail(workEmail[1] as string) };
   // One clause, `attribute eq "value"`, the value a quoted string with no unescaped quote inside —
   // so `userName eq "a" and active eq true` and `userName eq "a" or …` are not read as one strange
   // value but refused as the compound filters they are.
   const clause = /^(\S+)\s+eq\s+"((?:[^"\\]|\\.)*)"$/i.exec(trimmed);
   if (clause === null) {
-    return scimError(400, "invalidFilter", 'only a single `attribute eq "value"` filter is supported');
+    return scimError(
+      400,
+      "invalidFilter",
+      'only a single `attribute eq "value"` filter is supported',
+    );
   }
   const attr = (clause[1] as string).toLowerCase();
   const value = (clause[2] as string).replace(/\\(.)/g, "$1");
@@ -541,17 +578,25 @@ export function readUserFilter(raw: string | null): ScimUserFilter | null | Scim
     case "emails":
       return { attribute: "email", value: normalizeEmail(value) };
     default:
-      return scimError(400, "invalidFilter", `filtering on ${clause[1] as string} is not supported`);
+      return scimError(
+        400,
+        "invalidFilter",
+        `filtering on ${clause[1] as string} is not supported`,
+      );
   }
 }
 
 /** RFC 7644 §3.4.2.4: `startIndex` is 1-based and below 1 means 1; `count` is clamped, 0 is allowed. */
-export function readPage(startIndex: string | null, count: string | null): { startIndex: number; count: number } {
+export function readPage(
+  startIndex: string | null,
+  count: string | null,
+): { startIndex: number; count: number } {
   const s = startIndex === null ? 1 : Number.parseInt(startIndex, 10);
   const c = count === null ? SCIM_LIMITS.listDefault : Number.parseInt(count, 10);
   return {
     startIndex: Number.isFinite(s) && s >= 1 ? s : 1,
-    count: Number.isFinite(c) && c >= 0 ? Math.min(c, SCIM_LIMITS.listMax) : SCIM_LIMITS.listDefault,
+    count:
+      Number.isFinite(c) && c >= 0 ? Math.min(c, SCIM_LIMITS.listMax) : SCIM_LIMITS.listDefault,
   };
 }
 
@@ -567,7 +612,12 @@ export function userGroupsExcluded(params: URLSearchParams): boolean {
       const prefix = `${SCIM_SCHEMA.user}:`.toLowerCase();
       return t.startsWith(prefix) ? t.slice(prefix.length) : t;
     });
-  if (names(params.get("excludedAttributes") ?? "").some((n) => n === "groups" || n.startsWith("groups."))) return true;
+  if (
+    names(params.get("excludedAttributes") ?? "").some(
+      (n) => n === "groups" || n.startsWith("groups."),
+    )
+  )
+    return true;
   const attributes = params.get("attributes");
   if (attributes === null || attributes.trim() === "") return false;
   return !names(attributes).some((n) => n === "groups" || n.startsWith("groups."));
@@ -601,7 +651,10 @@ export function serviceProviderConfig(origin: string): Record<string, unknown> {
         primary: true,
       },
     ],
-    meta: { resourceType: "ServiceProviderConfig", location: `${origin}${SCIM_BASE_PATH}/ServiceProviderConfig` },
+    meta: {
+      resourceType: "ServiceProviderConfig",
+      location: `${origin}${SCIM_BASE_PATH}/ServiceProviderConfig`,
+    },
   };
 }
 
@@ -613,7 +666,10 @@ export function userResourceType(origin: string): Record<string, unknown> {
     endpoint: "/Users",
     description: "A person, and their membership in this company",
     schema: SCIM_SCHEMA.user,
-    meta: { resourceType: "ResourceType", location: `${origin}${SCIM_BASE_PATH}/ResourceTypes/User` },
+    meta: {
+      resourceType: "ResourceType",
+      location: `${origin}${SCIM_BASE_PATH}/ResourceTypes/User`,
+    },
   };
 }
 
@@ -652,7 +708,8 @@ export function userSchema(origin: string): Record<string, unknown> {
     schemas: [SCIM_SCHEMA.schema],
     id: SCIM_SCHEMA.user,
     name: "User",
-    description: "The attributes this service keeps; any other attribute a provider sends is ignored",
+    description:
+      "The attributes this service keeps; any other attribute a provider sends is ignored",
     attributes: [
       attribute("userName", "string", { required: true, uniqueness: "server" }),
       attribute("externalId", "string", { caseExact: true }),
@@ -666,7 +723,11 @@ export function userSchema(origin: string): Record<string, unknown> {
       attribute("displayName", "string"),
       attribute("emails", "complex", {
         multiValued: true,
-        subAttributes: [attribute("value", "string"), attribute("type", "string"), attribute("primary", "boolean")],
+        subAttributes: [
+          attribute("value", "string"),
+          attribute("type", "string"),
+          attribute("primary", "boolean"),
+        ],
       }),
       attribute("active", "boolean"),
       // Read-only (RFC 7643 §4.1.2, ADR-0602): a person's groups are changed on the Group resource.
@@ -677,16 +738,25 @@ export function userSchema(origin: string): Record<string, unknown> {
           attribute("value", "string", { mutability: "readOnly" }),
           attribute("$ref", "reference", { mutability: "readOnly", referenceTypes: ["Group"] }),
           attribute("display", "string", { mutability: "readOnly" }),
-          attribute("type", "string", { mutability: "readOnly", canonicalValues: ["direct", "indirect"] }),
+          attribute("type", "string", {
+            mutability: "readOnly",
+            canonicalValues: ["direct", "indirect"],
+          }),
         ],
       }),
     ],
-    meta: { resourceType: "Schema", location: `${origin}${SCIM_BASE_PATH}/Schemas/${SCIM_SCHEMA.user}` },
+    meta: {
+      resourceType: "Schema",
+      location: `${origin}${SCIM_BASE_PATH}/Schemas/${SCIM_SCHEMA.user}`,
+    },
   };
 }
 
 /** The user-level fields that differ between what a member is and what a provider wants. */
-export function userLevelChanges(member: ScimMember, desired: ScimDesired): readonly ("email" | "displayName")[] {
+export function userLevelChanges(
+  member: ScimMember,
+  desired: ScimDesired,
+): readonly ("email" | "displayName")[] {
   const out: ("email" | "displayName")[] = [];
   if (normalizeEmail(member.email) !== desired.email) out.push("email");
   if ((member.displayName ?? null) !== desired.displayName) out.push("displayName");

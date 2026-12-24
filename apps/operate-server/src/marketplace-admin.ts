@@ -16,7 +16,10 @@ import {
   type SecurityReviewStatus,
   type TenantContext,
 } from "@crossengin/marketplace";
-import type { PersistentMarketplaceInstallEngine, PostgresInstallationStore } from "@crossengin/marketplace-runtime-pg";
+import type {
+  PersistentMarketplaceInstallEngine,
+  PostgresInstallationStore,
+} from "@crossengin/marketplace-runtime-pg";
 import { z } from "zod";
 
 import { MARKETPLACE_FACT_REMEDIES } from "./marketplace-tenant-context.js";
@@ -84,7 +87,8 @@ export function loadPackCatalog(json: string): InMemoryPackCatalog {
       const { publisherPublicKeyBase64, ...rest } = entry;
       if (
         publisherPublicKeyBase64 !== undefined &&
-        ed25519PublicKeyFingerprint(publisherPublicKeyBase64) !== entry.signature.publicKeyFingerprint
+        ed25519PublicKeyFingerprint(publisherPublicKeyBase64) !==
+          entry.signature.publicKeyFingerprint
       ) {
         throw new Error(
           `catalog entry ${entry.pack.id}@${entry.version} states a publisher key that did not produce its signature`,
@@ -103,7 +107,10 @@ export interface PackCatalogFinding {
 }
 
 /** The catalog entries the registry would refuse at install, so an operator hears it at boot. */
-export function surveyPackCatalog(catalog: PackCatalog, publishers: PackPublisherRegistry): readonly PackCatalogFinding[] {
+export function surveyPackCatalog(
+  catalog: PackCatalog,
+  publishers: PackPublisherRegistry,
+): readonly PackCatalogFinding[] {
   const out: PackCatalogFinding[] = [];
   for (const e of catalog.list()) {
     const v = verifyPackPublisher({
@@ -112,7 +119,8 @@ export function surveyPackCatalog(catalog: PackCatalog, publishers: PackPublishe
       registry: publishers,
       submitted: { version: e.version, bundleSha256: e.bundleSha256 },
     });
-    if (!v.ok) out.push({ packId: e.pack.id, version: e.version, refusal: v.refusal, detail: v.detail });
+    if (!v.ok)
+      out.push({ packId: e.pack.id, version: e.version, refusal: v.refusal, detail: v.detail });
   }
   return out;
 }
@@ -123,7 +131,10 @@ export function surveyPackCatalog(catalog: PackCatalog, publishers: PackPublishe
  * carries a signature that does verify against a registered key, so that label would undercount the
  * signed entries and assert something false about exactly the ones the findings name.
  */
-export function formatPackCatalogSurvey(total: number, findings: readonly PackCatalogFinding[]): string {
+export function formatPackCatalogSurvey(
+  total: number,
+  findings: readonly PackCatalogFinding[],
+): string {
   return `[marketplace] pack catalog: ${total.toString()} version(s), ${(total - findings.length).toString()} installable as catalogued, ${findings.length.toString()} refused at install`;
 }
 
@@ -162,7 +173,10 @@ function json(status: number, body: unknown): HandlerOutput {
 }
 
 /** Returns the tenant id when the principal is an admin, `""` when denied, `null` when unauthenticated. */
-function authorize(ctx: MarketplaceAdminContext, principal: ResolvedPrincipal | null): string | null {
+function authorize(
+  ctx: MarketplaceAdminContext,
+  principal: ResolvedPrincipal | null,
+): string | null {
   const tenantId = principal?.tenantId ?? null;
   if (tenantId === null) return null;
   const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
@@ -182,10 +196,15 @@ export function buildPackInstallHandler(ctx: MarketplaceAdminContext): Handler {
     if (requestedBy === null) return json(401, { error: "principal_required" });
 
     const parsed = InstallBodySchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
 
     const entry = ctx.catalog.get(parsed.data.packId, parsed.data.version);
-    if (entry === undefined) return json(404, { error: "pack_not_found", detail: `${parsed.data.packId}@${parsed.data.version}` });
+    if (entry === undefined)
+      return json(404, {
+        error: "pack_not_found",
+        detail: `${parsed.data.packId}@${parsed.data.version}`,
+      });
 
     const decision = await ctx.engine.install({
       tenantId,
@@ -204,7 +223,10 @@ export function buildPackInstallHandler(ctx: MarketplaceAdminContext): Handler {
       // An unknown fact is answered with what would make it known: the remedy is the operator's (a
       // flag, a residency profile, a readable manifest), and a bare list of facts would leave the
       // person who hit the refusal to work out which.
-      const unknownFacts = (decision.undetermined ?? []).map((fact) => ({ fact, remedy: MARKETPLACE_FACT_REMEDIES[fact] }));
+      const unknownFacts = (decision.undetermined ?? []).map((fact) => ({
+        fact,
+        remedy: MARKETPLACE_FACT_REMEDIES[fact],
+      }));
       return json(409, {
         status: "rejected",
         reason: decision.reason,
@@ -213,7 +235,11 @@ export function buildPackInstallHandler(ctx: MarketplaceAdminContext): Handler {
       });
     }
     const status = decision.outcome === "admitted" ? 201 : 200;
-    return json(status, { status: decision.outcome, installation: decision.installation, effect: PACK_INSTALL_EFFECT });
+    return json(status, {
+      status: decision.outcome,
+      installation: decision.installation,
+      effect: PACK_INSTALL_EFFECT,
+    });
   };
 }
 
@@ -256,14 +282,23 @@ export function buildPackUninstallHandler(ctx: MarketplaceAdminContext): Handler
       const gone = await ctx.engine.uninstall(installation, uninstalledBy);
       return json(200, { status: gone.status, installation: gone });
     } catch (err) {
-      return json(409, { error: "invalid_transition", detail: err instanceof Error ? err.message : String(err) });
+      return json(409, {
+        error: "invalid_transition",
+        detail: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -284,12 +319,26 @@ function route(operationId: string, method: RouteDefinition["method"], segments:
 }
 
 /** The marketplace admin routes to inject via the gateway's `extraRoutes` hook. */
-export function buildMarketplaceAdminRoutes(ctx: MarketplaceAdminContext): readonly ExtraGatewayRoute[] {
+export function buildMarketplaceAdminRoutes(
+  ctx: MarketplaceAdminContext,
+): readonly ExtraGatewayRoute[] {
   return [
-    { route: route("admin.packs.list", "GET", ["v1", "admin", "packs"]), handler: buildPackListHandler(ctx) },
-    { route: route("admin.packs.install", "POST", ["v1", "admin", "packs", "install"]), handler: buildPackInstallHandler(ctx) },
     {
-      route: route("admin.packs.uninstall", "POST", ["v1", "admin", "packs", { param: "id" }, "uninstall"]),
+      route: route("admin.packs.list", "GET", ["v1", "admin", "packs"]),
+      handler: buildPackListHandler(ctx),
+    },
+    {
+      route: route("admin.packs.install", "POST", ["v1", "admin", "packs", "install"]),
+      handler: buildPackInstallHandler(ctx),
+    },
+    {
+      route: route("admin.packs.uninstall", "POST", [
+        "v1",
+        "admin",
+        "packs",
+        { param: "id" },
+        "uninstall",
+      ]),
       handler: buildPackUninstallHandler(ctx),
     },
   ];

@@ -3,7 +3,11 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 import type { Entity } from "@crossengin/types/meta-schema";
 import { describe, expect, it } from "vitest";
 
-import { UnadmittedDefaultError, columnPlanForEntity, columnPlansForManifest } from "./column-plan.js";
+import {
+  UnadmittedDefaultError,
+  columnPlanForEntity,
+  columnPlansForManifest,
+} from "./column-plan.js";
 import { ColumnMappedEntityStore } from "./column-store.js";
 import { emitManifestSchemaDdl } from "./entity-ddl.js";
 import { applyTenantManifestSchema } from "./tenant-schema-apply.js";
@@ -59,7 +63,13 @@ describe("expression defaults reaching entity DDL", () => {
     const entity: Entity = {
       name: "Note",
       traits: ["auditable"],
-      fields: [{ name: "at", type: { kind: "datetime" }, default: { kind: "expression", expression: "now()" } }],
+      fields: [
+        {
+          name: "at",
+          type: { kind: "datetime" },
+          default: { kind: "expression", expression: "now()" },
+        },
+      ],
     };
     const plan = columnPlanForEntity(entity, { schema: "app" });
     const ddl = emitManifestSchemaDdl(new Map([["Note", plan]])).join("\n");
@@ -90,9 +100,22 @@ describe("expression defaults reaching entity DDL", () => {
   });
 
   it("refuses a payload a custom trait carries, which the plan resolves", () => {
-    const entity: Entity = { name: "Note", traits: ["stamped"], fields: [{ name: "t", type: { kind: "text" } }] };
+    const entity: Entity = {
+      name: "Note",
+      traits: ["stamped"],
+      fields: [{ name: "t", type: { kind: "text" } }],
+    };
     const traits = [
-      { name: "stamped", fields: [{ name: "label", type: { kind: "text" }, default: { kind: "expression", expression: L31 } }] },
+      {
+        name: "stamped",
+        fields: [
+          {
+            name: "label",
+            type: { kind: "text" },
+            default: { kind: "expression", expression: L31 },
+          },
+        ],
+      },
     ];
     expect(() => columnPlanForEntity(entity, { schema: "app", traits: traits as never })).toThrow(
       /Note\.label/,

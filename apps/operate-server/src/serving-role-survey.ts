@@ -181,7 +181,7 @@ export function formatServingRoleSurvey(
             " shared-table erasure will refuse every deletion with rls_would_confine_this_session" +
             " (a confined DELETE reports 0 rows while they remain); set DELETION_PGUSER and" +
             " DELETION_PGPASSWORD to the database owner so the deletion pipeline alone runs" +
-            " unconfined (ADR-0453) — deploy/README.md, \"The database roles\"",
+            ' unconfined (ADR-0453) — deploy/README.md, "The database roles"',
         );
       }
       break;

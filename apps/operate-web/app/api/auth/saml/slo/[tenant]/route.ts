@@ -42,11 +42,14 @@ function isNavigableUrl(value: string): boolean {
   }
 }
 
-export async function GET(req: NextRequest, context: { params: Promise<{ tenant: string }> }): Promise<NextResponse> {
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ tenant: string }> },
+): Promise<NextResponse> {
   const { tenant } = await context.params;
   if (!isTenantIdSegment(tenant)) return new NextResponse("Not found", { status: 404 });
   const raw = req.url;
-  const query = raw.includes("?") ? raw.slice(raw.indexOf("?") + 1).split("#")[0] ?? "" : "";
+  const query = raw.includes("?") ? (raw.slice(raw.indexOf("?") + 1).split("#")[0] ?? "") : "";
   if (query === "" || query.length > SLO_MAX_QUERY_BYTES) return toLogin(req, "unavailable", false);
 
   let upstream: Response;

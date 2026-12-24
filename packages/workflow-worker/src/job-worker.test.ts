@@ -45,7 +45,12 @@ describe("WorkflowJobWorker.runOnce", () => {
       now: () => new Date("2026-05-17T12:00:00.000Z"),
     });
     const result = await worker.runOnce();
-    expect(seen).toEqual({ workerId: "worker-A", now: "2026-05-17T12:00:00.000Z", limit: 7, leaseMs: 15_000 });
+    expect(seen).toEqual({
+      workerId: "worker-A",
+      now: "2026-05-17T12:00:00.000Z",
+      limit: 7,
+      leaseMs: 15_000,
+    });
     expect(processed).toEqual(["a"]);
     expect(result.succeeded).toEqual(["a"]);
   });
@@ -93,7 +98,10 @@ describe("WorkflowJobWorker loop", () => {
   it("backs off to the idle delay after a batch that claimed work and finished none of it", async () => {
     // A run whose processing throws is released and re-claimed; with the active delay (0 by default)
     // that was a claim/throw/release loop at round-trip speed. Only a batch that made progress drains.
-    const claimer: JobClaimer = { claim: async () => [job("poison")], release: async () => undefined };
+    const claimer: JobClaimer = {
+      claim: async () => [job("poison")],
+      release: async () => undefined,
+    };
     const sleeps: number[] = [];
     let resolveDone!: () => void;
     const done = new Promise<void>((r) => (resolveDone = r));

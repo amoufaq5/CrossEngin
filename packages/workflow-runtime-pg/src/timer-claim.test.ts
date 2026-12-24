@@ -1,7 +1,12 @@
 import type { PgConnection, PgQueryResult } from "@crossengin/kernel-pg";
 import { describe, expect, it } from "vitest";
 
-import { claimDueTimers, claimDueTimersPerTenant, releaseTimerClaim, renewTimerClaim } from "./timer-claim.js";
+import {
+  claimDueTimers,
+  claimDueTimersPerTenant,
+  releaseTimerClaim,
+  renewTimerClaim,
+} from "./timer-claim.js";
 import { SET_TENANT_CONTEXT_SQL } from "./tenant-context.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
@@ -22,7 +27,7 @@ function mockConnection(
       if (capture !== undefined) capture.push({ sql, params });
       return { rows, rowCount: rows.length };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
       fn(conn)) as PgConnection["transaction"],
     withAdvisoryLock: (async () => undefined) as unknown as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
@@ -48,14 +53,21 @@ describe("claimDueTimers", () => {
   it("claims with FOR UPDATE SKIP LOCKED over due scheduled timers, binding worker/now/limit", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     const conn = mockConnection([timerRow], capture);
-    const claimed = await claimDueTimers(conn, { workerId: "worker-A", now: NOW, limit: 5, leaseMs: 30_000 });
+    const claimed = await claimDueTimers(conn, {
+      workerId: "worker-A",
+      now: NOW,
+      limit: 5,
+      leaseMs: 30_000,
+    });
 
     const { sql, params } = capture[0]!;
     expect(sql).toContain("FOR UPDATE SKIP LOCKED");
     expect(sql).toContain("status = 'scheduled'");
     expect(sql).toContain("fire_at <= $1::timestamptz");
     // A lapsed lease is re-claimable.
-    expect(sql).toContain("claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1");
+    expect(sql).toContain(
+      "claimed_by IS NULL OR claim_expires_at IS NULL OR claim_expires_at < $1",
+    );
     expect(params?.[0]).toBe(NOW);
     expect(params?.[1]).toBe(5);
     expect(params?.[2]).toBe("worker-A");
@@ -99,8 +111,12 @@ describe("claimDueTimers", () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
     await claimDueTimers(mockConnection([], capture), { workerId: "w", now: NOW });
     expect(capture[0]!.params?.[1]).toBe(20); // default limit
-    await expect(claimDueTimers(mockConnection([]), { workerId: "w", now: NOW, limit: 0 })).rejects.toThrow(/invalid limit/);
-    await expect(claimDueTimers(mockConnection([]), { workerId: "w", now: NOW, leaseMs: -1 })).rejects.toThrow(/invalid leaseMs/);
+    await expect(
+      claimDueTimers(mockConnection([]), { workerId: "w", now: NOW, limit: 0 }),
+    ).rejects.toThrow(/invalid limit/);
+    await expect(
+      claimDueTimers(mockConnection([]), { workerId: "w", now: NOW, leaseMs: -1 }),
+    ).rejects.toThrow(/invalid leaseMs/);
   });
 
   it("rejects an unsafe schema identifier", async () => {
@@ -148,16 +164,33 @@ describe("renewTimerClaim", () => {
   });
 
   it("returns false when the lease was lost (no row updated)", async () => {
-    const lost = await renewTimerClaim(mockConnection([]), { timerId: "wft_tim00001", workerId: "worker-A", tenantId: TENANT, now: NOW });
+    const lost = await renewTimerClaim(mockConnection([]), {
+      timerId: "wft_tim00001",
+      workerId: "worker-A",
+      tenantId: TENANT,
+      now: NOW,
+    });
     expect(lost).toBe(false);
   });
 
   it("rejects an invalid leaseMs / schema", async () => {
     await expect(
-      renewTimerClaim(mockConnection([]), { timerId: "t", workerId: "w", tenantId: TENANT, now: NOW, leaseMs: 0 }),
+      renewTimerClaim(mockConnection([]), {
+        timerId: "t",
+        workerId: "w",
+        tenantId: TENANT,
+        now: NOW,
+        leaseMs: 0,
+      }),
     ).rejects.toThrow(/invalid leaseMs/);
     await expect(
-      renewTimerClaim(mockConnection([]), { timerId: "t", workerId: "w", tenantId: TENANT, now: NOW, schema: "x; DROP" }),
+      renewTimerClaim(mockConnection([]), {
+        timerId: "t",
+        workerId: "w",
+        tenantId: TENANT,
+        now: NOW,
+        schema: "x; DROP",
+      }),
     ).rejects.toThrow(/invalid schema/);
   });
 });
@@ -176,7 +209,11 @@ describe("claimDueTimers — confined to one tenant (ADR-0611)", () => {
 
   it("adds the tenant to the due predicate when one is named, bound as the fifth parameter", async () => {
     const capture: Array<{ sql: string; params: readonly unknown[] | undefined }> = [];
-    await claimDueTimers(mockConnection([row(TENANT)], capture), { workerId: "w", now: NOW, tenantId: TENANT });
+    await claimDueTimers(mockConnection([row(TENANT)], capture), {
+      workerId: "w",
+      now: NOW,
+      tenantId: TENANT,
+    });
     expect(capture[0]!.sql).toContain("AND tenant_id = $5::uuid");
     expect(capture[0]!.params?.[4]).toBe(TENANT);
   });
@@ -209,7 +246,8 @@ describe("claimDueTimers — confined to one tenant (ADR-0611)", () => {
         if (params?.[4] === OTHER) throw new Error("boom");
         return { rows: [row(String(params?.[4]))], rowCount: 1 };
       }) as PgConnection["query"],
-      transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn)) as PgConnection["transaction"],
+      transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> =>
+        fn(conn)) as PgConnection["transaction"],
     };
     const result = await claimDueTimersPerTenant(conn, {
       workerId: "w",

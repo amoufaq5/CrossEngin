@@ -27,7 +27,14 @@ import {
   type AssociationHandlerContext,
   type AssociationWriteRouteSpec,
 } from "./association.js";
-import type { ConditionalRemove, ConditionalUpdate, EntityRecord, EntityStore, ListPage, ListQuery } from "./store.js";
+import type {
+  ConditionalRemove,
+  ConditionalUpdate,
+  EntityRecord,
+  EntityStore,
+  ListPage,
+  ListQuery,
+} from "./store.js";
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
@@ -38,14 +45,16 @@ function m2mManifest(rels: ReadonlyArray<{ left: string; right: string }>): Mani
 describe("manifestAssociationRoutes", () => {
   it("derives two routes per m2m relation (each side lists the other)", () => {
     const routes = manifestAssociationRoutes(m2mManifest([{ left: "Tag", right: "Product" }]));
-    expect(routes.map((r) => r.operationId).sort()).toEqual(["product.tag.list", "tag.product.list"]);
-    const tagProduct = routes.find((r) => r.operationId === "tag.product.list")!;
-    expect(tagProduct.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*"))).toEqual([
-      "v1",
-      "tags",
-      "{id}",
-      "products",
+    expect(routes.map((r) => r.operationId).sort()).toEqual([
+      "product.tag.list",
+      "tag.product.list",
     ]);
+    const tagProduct = routes.find((r) => r.operationId === "tag.product.list")!;
+    expect(
+      tagProduct.pathSegments.map((s) =>
+        s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*",
+      ),
+    ).toEqual(["v1", "tags", "{id}", "products"]);
     expect(tagProduct.ownerIsLeft).toBe(true);
     expect(routes.find((r) => r.operationId === "product.tag.list")!.ownerIsLeft).toBe(false);
   });
@@ -73,16 +82,18 @@ describe("isAssociationReader", () => {
 class FakeStore implements EntityStore {
   readonly records = new Map<string, EntityRecord>();
   links: ReadonlyArray<{ leftId: string; rightId: string }> = [];
-  lastListLinks: { left: string; right: string; opts: { leftId?: string; rightId?: string } } | null = null;
+  lastListLinks: {
+    left: string;
+    right: string;
+    opts: { leftId?: string; rightId?: string };
+  } | null = null;
 
   seed(entity: string, id: string, record: EntityRecord): void {
     this.records.set(`${entity}:${id}`, record);
   }
   async list(_t: string, entity: string): Promise<readonly EntityRecord[]> {
     const prefix = `${entity}:`;
-    return [...this.records.entries()]
-      .filter(([k]) => k.startsWith(prefix))
-      .map(([, v]) => v);
+    return [...this.records.entries()].filter(([k]) => k.startsWith(prefix)).map(([, v]) => v);
   }
   async listPage(_t: string, _entity: string, _query: ListQuery): Promise<ListPage> {
     return { records: [], nextCursor: null };
@@ -93,10 +104,20 @@ class FakeStore implements EntityStore {
   async create(_t: string, _e: string, r: EntityRecord): Promise<EntityRecord> {
     return r;
   }
-  async update(_t: string, _e: string, _id: string, patch: EntityRecord): Promise<EntityRecord | null> {
+  async update(
+    _t: string,
+    _e: string,
+    _id: string,
+    patch: EntityRecord,
+  ): Promise<EntityRecord | null> {
     return patch;
   }
-  async updateIf(_t: string, _e: string, _id: string, patch: EntityRecord): Promise<ConditionalUpdate> {
+  async updateIf(
+    _t: string,
+    _e: string,
+    _id: string,
+    patch: EntityRecord,
+  ): Promise<ConditionalUpdate> {
     return { kind: "updated", record: patch };
   }
   async remove(): Promise<boolean> {
@@ -118,7 +139,11 @@ class FakeStore implements EntityStore {
     return this.links;
   }
   linkCount = 0;
-  lastCountLinks: { left: string; right: string; opts: { leftId?: string; rightId?: string } } | null = null;
+  lastCountLinks: {
+    left: string;
+    right: string;
+    opts: { leftId?: string; rightId?: string };
+  } | null = null;
   async countLinks(
     _t: string,
     left: string,
@@ -130,10 +155,22 @@ class FakeStore implements EntityStore {
   }
   linked: Array<{ left: string; right: string; leftId: string; rightId: string }> = [];
   unlinked: Array<{ left: string; right: string; leftId: string; rightId: string }> = [];
-  async link(_t: string, left: string, right: string, leftId: string, rightId: string): Promise<void> {
+  async link(
+    _t: string,
+    left: string,
+    right: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<void> {
     this.linked.push({ left, right, leftId, rightId });
   }
-  async unlink(_t: string, left: string, right: string, leftId: string, rightId: string): Promise<boolean> {
+  async unlink(
+    _t: string,
+    left: string,
+    right: string,
+    leftId: string,
+    rightId: string,
+  ): Promise<boolean> {
     this.unlinked.push({ left, right, leftId, rightId });
     return true;
   }
@@ -148,7 +185,9 @@ const roles = new Map<RoleName, RoleDefinition>([
   ["cashier" as RoleName, { name: "cashier" } as RoleDefinition],
   ["editor" as RoleName, { name: "editor" } as RoleDefinition],
 ]);
-const principalRoles = (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" });
+const principalRoles = (p: ResolvedPrincipal | null) => ({
+  primaryRole: p?.grantedScopes[0] ?? "anon",
+});
 
 function principal(role: string | null): ResolvedPrincipal | null {
   if (role === null) return null;
@@ -211,7 +250,11 @@ describe("buildAssociationListHandler", () => {
       { id: "prod-a", name: "A" },
       { id: "prod-b", name: "B" },
     ]);
-    expect(store.lastListLinks).toEqual({ left: "Tag", right: "Product", opts: { leftId: "tag-1" } });
+    expect(store.lastListLinks).toEqual({
+      left: "Tag",
+      right: "Product",
+      opts: { leftId: "tag-1" },
+    });
   });
 
   it("caps the fetched related records at ?limit", async () => {
@@ -235,7 +278,10 @@ describe("buildAssociationListHandler", () => {
         parsedBody: null,
       }),
     );
-    const body = out.kind === "json" ? (out.body as { data: unknown[]; page: { nextCursor: string | null } }) : null;
+    const body =
+      out.kind === "json"
+        ? (out.body as { data: unknown[]; page: { nextCursor: string | null } })
+        : null;
     expect(body?.data).toEqual([{ id: "prod-a" }, { id: "prod-b" }]);
     // A third link remains, so the page advertises a next cursor at offset 2.
     expect(body?.page.nextCursor).toBe("2");
@@ -260,7 +306,10 @@ describe("buildAssociationListHandler", () => {
         parsedBody: null,
       }),
     );
-    const body = out.kind === "json" ? (out.body as { data: unknown[]; page: { nextCursor: string | null } }) : null;
+    const body =
+      out.kind === "json"
+        ? (out.body as { data: unknown[]; page: { nextCursor: string | null } })
+        : null;
     expect(body?.data).toEqual([{ id: "prod-c" }]);
     expect(body?.page.nextCursor).toBeNull();
   });
@@ -286,7 +335,9 @@ describe("buildAssociationListHandler", () => {
     };
     const out = await invoke(bare, "viewer");
     expect(out.status).toBe(501);
-    expect(out.kind === "json" ? (out.body as { error: string }).error : "").toBe("associations_unsupported");
+    expect(out.kind === "json" ? (out.body as { error: string }).error : "").toBe(
+      "associations_unsupported",
+    );
   });
 });
 
@@ -301,13 +352,11 @@ describe("manifestAssociationWriteRoutes", () => {
     ]);
     const link = routes.find((r) => r.operationId === "tag.product.link")!;
     expect(link.method).toBe("PUT");
-    expect(link.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*"))).toEqual([
-      "v1",
-      "tags",
-      "{id}",
-      "products",
-      "{relatedId}",
-    ]);
+    expect(
+      link.pathSegments.map((s) =>
+        s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*",
+      ),
+    ).toEqual(["v1", "tags", "{id}", "products", "{relatedId}"]);
     expect(routes.find((r) => r.operationId === "tag.product.unlink")!.method).toBe("DELETE");
   });
 });
@@ -320,9 +369,9 @@ describe("isAssociationWriter", () => {
   });
 });
 
-const linkSpec = manifestAssociationWriteRoutes(m2mManifest([{ left: "Tag", right: "Product" }])).find(
-  (r) => r.operationId === "tag.product.link",
-)! as AssociationWriteRouteSpec;
+const linkSpec = manifestAssociationWriteRoutes(
+  m2mManifest([{ left: "Tag", right: "Product" }]),
+).find((r) => r.operationId === "tag.product.link")! as AssociationWriteRouteSpec;
 
 function invokeWrite(
   store: EntityStore,
@@ -333,31 +382,48 @@ function invokeWrite(
   const ctx: AssociationHandlerContext = { store, permissions, roles, principalRoles };
   const handler = buildAssociationWriteHandler(spec, ctx);
   return Promise.resolve(
-    handler({ request: {} as never, route: {} as never, principal: principal(role), params, parsedBody: null }),
+    handler({
+      request: {} as never,
+      route: {} as never,
+      principal: principal(role),
+      params,
+      parsedBody: null,
+    }),
   );
 }
 
 describe("buildAssociationWriteHandler", () => {
   it("401s without a tenant; 403s when the caller can't update the owner", async () => {
-    expect((await invokeWrite(new FakeStore(), linkSpec, null, { id: "t", relatedId: "p" })).status).toBe(401);
-    expect((await invokeWrite(new FakeStore(), linkSpec, "viewer", { id: "t", relatedId: "p" })).status).toBe(403);
+    expect(
+      (await invokeWrite(new FakeStore(), linkSpec, null, { id: "t", relatedId: "p" })).status,
+    ).toBe(401);
+    expect(
+      (await invokeWrite(new FakeStore(), linkSpec, "viewer", { id: "t", relatedId: "p" })).status,
+    ).toBe(403);
   });
 
   it("links, mapping owner {id} → left and {relatedId} → right, returning 204", async () => {
     const store = new FakeStore();
     const out = await invokeWrite(store, linkSpec, "editor", { id: "tag-1", relatedId: "prod-a" });
     expect(out.status).toBe(204);
-    expect(store.linked).toEqual([{ left: "Tag", right: "Product", leftId: "tag-1", rightId: "prod-a" }]);
+    expect(store.linked).toEqual([
+      { left: "Tag", right: "Product", leftId: "tag-1", rightId: "prod-a" },
+    ]);
   });
 
   it("unlinks via the DELETE spec, returning 204", async () => {
-    const unlinkSpec = manifestAssociationWriteRoutes(m2mManifest([{ left: "Tag", right: "Product" }])).find(
-      (r) => r.operationId === "tag.product.unlink",
-    )! as AssociationWriteRouteSpec;
+    const unlinkSpec = manifestAssociationWriteRoutes(
+      m2mManifest([{ left: "Tag", right: "Product" }]),
+    ).find((r) => r.operationId === "tag.product.unlink")! as AssociationWriteRouteSpec;
     const store = new FakeStore();
-    const out = await invokeWrite(store, unlinkSpec, "editor", { id: "tag-1", relatedId: "prod-a" });
+    const out = await invokeWrite(store, unlinkSpec, "editor", {
+      id: "tag-1",
+      relatedId: "prod-a",
+    });
     expect(out.status).toBe(204);
-    expect(store.unlinked).toEqual([{ left: "Tag", right: "Product", leftId: "tag-1", rightId: "prod-a" }]);
+    expect(store.unlinked).toEqual([
+      { left: "Tag", right: "Product", leftId: "tag-1", rightId: "prod-a" },
+    ]);
   });
 
   it("501s when the store can't write associations", async () => {
@@ -372,22 +438,25 @@ describe("buildAssociationWriteHandler", () => {
       removeIf: async () => ({ kind: "not_found" }),
       getLocked: async () => null,
     };
-    expect((await invokeWrite(bare, linkSpec, "editor", { id: "t", relatedId: "p" })).status).toBe(501);
+    expect((await invokeWrite(bare, linkSpec, "editor", { id: "t", relatedId: "p" })).status).toBe(
+      501,
+    );
   });
 });
 
 describe("manifestAssociationCountRoutes", () => {
   it("derives two count routes per m2m relation (each side counts the other)", () => {
     const routes = manifestAssociationCountRoutes(m2mManifest([{ left: "Tag", right: "Product" }]));
-    expect(routes.map((r) => r.operationId).sort()).toEqual(["product.tag.count", "tag.product.count"]);
-    const tagProduct = routes.find((r) => r.operationId === "tag.product.count")!;
-    expect(tagProduct.pathSegments.map((s) => (s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*"))).toEqual([
-      "v1",
-      "tags",
-      "{id}",
-      "products",
-      "count",
+    expect(routes.map((r) => r.operationId).sort()).toEqual([
+      "product.tag.count",
+      "tag.product.count",
     ]);
+    const tagProduct = routes.find((r) => r.operationId === "tag.product.count")!;
+    expect(
+      tagProduct.pathSegments.map((s) =>
+        s.kind === "literal" ? s.value : s.kind === "parameter" ? `{${s.name}}` : "*",
+      ),
+    ).toEqual(["v1", "tags", "{id}", "products", "count"]);
     expect(tagProduct.ownerIsLeft).toBe(true);
     expect(routes.find((r) => r.operationId === "product.tag.count")!.ownerIsLeft).toBe(false);
   });
@@ -409,7 +478,10 @@ describe("manifestAssociationCountRoutes", () => {
         { left: "Tag", right: "Product" },
       ]),
     );
-    expect(routes.map((r) => r.operationId).sort()).toEqual(["product.tag.count", "tag.product.count"]);
+    expect(routes.map((r) => r.operationId).sort()).toEqual([
+      "product.tag.count",
+      "tag.product.count",
+    ]);
   });
 });
 
@@ -421,11 +493,15 @@ describe("isAssociationCounter", () => {
   });
 });
 
-const countSpecFixture = manifestAssociationCountRoutes(m2mManifest([{ left: "Tag", right: "Product" }])).find(
-  (r) => r.operationId === "tag.product.count",
-)!;
+const countSpecFixture = manifestAssociationCountRoutes(
+  m2mManifest([{ left: "Tag", right: "Product" }]),
+).find((r) => r.operationId === "tag.product.count")!;
 
-function invokeCount(store: EntityStore, role: string | null, id = "tag-1"): Promise<HandlerOutput> {
+function invokeCount(
+  store: EntityStore,
+  role: string | null,
+  id = "tag-1",
+): Promise<HandlerOutput> {
   const ctx: AssociationHandlerContext = { store, permissions, roles, principalRoles };
   const handler = buildAssociationCountHandler(countSpecFixture, ctx);
   return Promise.resolve(
@@ -462,7 +538,9 @@ describe("buildAssociationCountHandler", () => {
     };
     const out = await invokeCount(bare, "viewer");
     expect(out.status).toBe(501);
-    expect(out.kind === "json" ? (out.body as { error: string }).error : "").toBe("associations_unsupported");
+    expect(out.kind === "json" ? (out.body as { error: string }).error : "").toBe(
+      "associations_unsupported",
+    );
   });
 
   it("200s with the link count, narrowing countLinks to the owner (left) id", async () => {
@@ -471,7 +549,11 @@ describe("buildAssociationCountHandler", () => {
     const out = await invokeCount(store, "viewer", "tag-1");
     expect(out.status).toBe(200);
     expect(out.kind === "json" ? (out.body as { count: number }).count : -1).toBe(3);
-    expect(store.lastCountLinks).toEqual({ left: "Tag", right: "Product", opts: { leftId: "tag-1" } });
+    expect(store.lastCountLinks).toEqual({
+      left: "Tag",
+      right: "Product",
+      opts: { leftId: "tag-1" },
+    });
   });
 });
 
@@ -510,9 +592,19 @@ function answering(outcome: AbacOutcome, seen?: AbacEvaluationInput[]): AbacEval
   };
 }
 
-function call(handler: Handler, role: string, params: Record<string, string>): Promise<HandlerOutput> {
+function call(
+  handler: Handler,
+  role: string,
+  params: Record<string, string>,
+): Promise<HandlerOutput> {
   return Promise.resolve(
-    handler({ request: {} as never, route: {} as never, principal: principal(role), params, parsedBody: null }),
+    handler({
+      request: {} as never,
+      route: {} as never,
+      principal: principal(role),
+      params,
+      parsedBody: null,
+    }),
   );
 }
 
@@ -569,7 +661,8 @@ describe("association handlers — abac obligation", () => {
     },
     {
       name: "count",
-      build: (ctx: AssociationHandlerContext): Handler => buildAssociationCountHandler(countSpecFixture, ctx),
+      build: (ctx: AssociationHandlerContext): Handler =>
+        buildAssociationCountHandler(countSpecFixture, ctx),
       params: { id: "tag-1" },
       entity: "Product",
       operation: "list",
@@ -578,7 +671,8 @@ describe("association handlers — abac obligation", () => {
     },
     {
       name: "write",
-      build: (ctx: AssociationHandlerContext): Handler => buildAssociationWriteHandler(linkSpec, ctx),
+      build: (ctx: AssociationHandlerContext): Handler =>
+        buildAssociationWriteHandler(linkSpec, ctx),
       params: { id: "tag-1", relatedId: "prod-a" },
       // The write family authorizes `update` on the *owner* entity.
       entity: "Tag",
@@ -591,7 +685,11 @@ describe("association handlers — abac obligation", () => {
   for (const family of families) {
     it(`${family.name}: 403s undischargeable with no evaluator configured`, async () => {
       const store = new FakeStore();
-      const out = await call(family.build(abacCtx(store)), family.name === "write" ? "editor" : "viewer", family.params);
+      const out = await call(
+        family.build(abacCtx(store)),
+        family.name === "write" ? "editor" : "viewer",
+        family.params,
+      );
       expect(out.status).toBe(403);
       expect(abacBody(out)["abacPolicyKey"]).toBe(ABAC_KEY);
       expect(abacBody(out)["abacOutcome"]).toBe("undischargeable");
@@ -797,9 +895,13 @@ describe("buildAssociationListHandler — a record-bearing obligation filters th
   });
 
   it("reports nothing about what it withheld", async () => {
-    const out = await call(buildAssociationListHandler(spec, abacCtx(linkedStore(), OWN_WARD)), "viewer", {
-      id: "tag-1",
-    });
+    const out = await call(
+      buildAssociationListHandler(spec, abacCtx(linkedStore(), OWN_WARD)),
+      "viewer",
+      {
+        id: "tag-1",
+      },
+    );
     expect(Object.keys(abacBody(out)).sort()).toEqual(["data", "page"]);
     expect(Object.keys(abacBody(out)["page"] as object).sort()).toEqual(["limit", "nextCursor"]);
   });
@@ -845,7 +947,10 @@ describe("buildAssociationListHandler — a record-bearing obligation filters th
 describe("buildAssociationCountHandler — a record-bearing obligation is refused with its reason", () => {
   it("names why a count cannot filter the way its sibling list route does", async () => {
     const out = await call(
-      buildAssociationCountHandler(countSpecFixture, abacCtx(new FakeStore(), answering("deferred"))),
+      buildAssociationCountHandler(
+        countSpecFixture,
+        abacCtx(new FakeStore(), answering("deferred")),
+      ),
       "viewer",
       { id: "tag-1" },
     );

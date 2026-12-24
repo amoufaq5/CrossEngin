@@ -16,7 +16,13 @@ import {
 
 const ROWS: PreviewRow[] = [
   { rowNumber: 2, ok: true, body: { name: "Acme" }, idempotencyKey: "import:aaa" },
-  { rowNumber: 3, ok: false, errors: [{ code: "required", detail: "name is required", field: "name", column: "Vendor Name" }] },
+  {
+    rowNumber: 3,
+    ok: false,
+    errors: [
+      { code: "required", detail: "name is required", field: "name", column: "Vendor Name" },
+    ],
+  },
   { rowNumber: 4, ok: true, body: { name: "Beta" }, idempotencyKey: "import:bbb" },
   { rowNumber: 5, ok: true, body: { name: "=Gamma" }, idempotencyKey: "import:ccc" },
 ];
@@ -31,7 +37,10 @@ const PREVIEW: ImportPreview = {
   rows: ROWS,
 };
 
-function poster(answers: Record<string, { status: number; replay?: boolean; text: string }>, seen: string[] = []): RowPoster {
+function poster(
+  answers: Record<string, { status: number; replay?: boolean; text: string }>,
+  seen: string[] = [],
+): RowPoster {
   return async (path, body, key) => {
     seen.push(`${path} ${key} ${JSON.stringify(body)}`);
     const a = answers[key];
@@ -51,7 +60,10 @@ describe("commitRows", () => {
         {
           "import:aaa": { status: 201, text: '{"id":"rec_1"}' },
           "import:bbb": { status: 201, replay: true, text: '{"id":"rec_0"}' },
-          "import:ccc": { status: 409, text: '{"error":"unique_violation","detail":"name is taken"}' },
+          "import:ccc": {
+            status: 409,
+            text: '{"error":"unique_violation","detail":"name is taken"}',
+          },
         },
         seen,
       ),
@@ -67,13 +79,24 @@ describe("commitRows", () => {
     expect(out.outcomes).toEqual([
       { rowNumber: 2, kind: "created", id: "rec_1" },
       { rowNumber: 4, kind: "replayed", id: "rec_0" },
-      { rowNumber: 5, kind: "refused", status: 409, code: "unique_violation", detail: "name is taken" },
+      {
+        rowNumber: 5,
+        kind: "refused",
+        status: 409,
+        code: "unique_violation",
+        detail: "name is taken",
+      },
     ]);
     expect(summarizeCommit(out.outcomes)).toEqual({ created: 1, replayed: 1, refused: 1 });
   });
 
   it("records a network failure against its row and goes on", async () => {
-    const out = await commitRows("/v1/vendors", ROWS, poster({ "import:bbb": { status: 201, text: "{}" } }), () => {});
+    const out = await commitRows(
+      "/v1/vendors",
+      ROWS,
+      poster({ "import:bbb": { status: 201, text: "{}" } }),
+      () => {},
+    );
     expect(out.outcomes.map((o) => o.kind)).toEqual(["refused", "created", "refused"]);
     expect(out.outcomes[0]).toMatchObject({ code: "unreachable", status: 0 });
   });
@@ -83,7 +106,10 @@ describe("commitRows", () => {
     const out = await commitRows(
       "/v1/vendors",
       ROWS,
-      poster({ "import:aaa": { status: 201, text: "{}" }, "import:bbb": { status: 201, text: "{}" } }),
+      poster({
+        "import:aaa": { status: 201, text: "{}" },
+        "import:bbb": { status: 201, text: "{}" },
+      }),
       () => {
         n += 1;
       },
@@ -140,7 +166,8 @@ describe("the file formats (ADR-0585)", () => {
     expect(importFormatOf("records.json")).toBe("jsonl");
     expect(importFormatOf("Book1.xlsx")).toBe("xlsx");
     expect(importFormatOf("Book1.xlsm")).toBe("xlsx");
-    for (const name of ["old.xls", "sheet.ods", "numbers.numbers", "noext"]) expect(importFormatOf(name), name).toBeNull();
+    for (const name of ["old.xls", "sheet.ods", "numbers.numbers", "noext"])
+      expect(importFormatOf(name), name).toBeNull();
   });
 
   it("encodes bytes as base64 the server decodes, across the chunk boundary", () => {
@@ -151,7 +178,12 @@ describe("the file formats (ADR-0585)", () => {
 
   it("sends the sheet for a workbook only, and the mapping only when there is one", () => {
     const xlsx = { format: "xlsx" as const, content: "UEsD", bytes: 3 };
-    expect(importRequestBody("Account", xlsx, "Accounts")).toEqual({ entity: "Account", format: "xlsx", content: "UEsD", sheet: "Accounts" });
+    expect(importRequestBody("Account", xlsx, "Accounts")).toEqual({
+      entity: "Account",
+      format: "xlsx",
+      content: "UEsD",
+      sheet: "Accounts",
+    });
     expect(importRequestBody("Account", xlsx, null, { Name: "name" })).toEqual({
       entity: "Account",
       format: "xlsx",
@@ -159,7 +191,11 @@ describe("the file formats (ADR-0585)", () => {
       mapping: { Name: "name" },
     });
     const jsonl = { format: "jsonl" as const, content: '{"a":1}', bytes: 7 };
-    expect(importRequestBody("Account", jsonl, "Accounts")).toEqual({ entity: "Account", format: "jsonl", content: '{"a":1}' });
+    expect(importRequestBody("Account", jsonl, "Accounts")).toEqual({
+      entity: "Account",
+      format: "jsonl",
+      content: '{"a":1}',
+    });
   });
 
   it("offers only the sheets that hold cells", () => {
@@ -168,7 +204,10 @@ describe("the file formats (ADR-0585)", () => {
       { name: "Chart", kind: "chartsheet" as const, hidden: false },
       { name: "Accounts", kind: "worksheet" as const, hidden: true },
     ];
-    expect(pickableSheets({ ...PREVIEW_ANALYSIS, sheets }).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
+    expect(pickableSheets({ ...PREVIEW_ANALYSIS, sheets }).map((s) => s.name)).toEqual([
+      "Notes",
+      "Accounts",
+    ]);
     expect(pickableSheets(PREVIEW_ANALYSIS)).toEqual([]);
   });
 });

@@ -86,7 +86,9 @@ async function harness(manifest: Manifest, settings?: TenantSettings) {
       requestRemittancePosting: true,
     });
   const rowsOf = (entity: string): Promise<EntityRecord[]> =>
-    store.listPage(TENANT, entity, { limit: 500, cursor: null, sort: [], filters: [] }).then((p) => [...p.records]);
+    store
+      .listPage(TENANT, entity, { limit: 500, cursor: null, sort: [], filters: [] })
+      .then((p) => [...p.records]);
   const accounts = (): Promise<EntityRecord[]> => rowsOf("LedgerAccount");
   return { store, settingsStore, audited, compiled, ensure, accounts, rowsOf };
 }
@@ -128,7 +130,11 @@ describe.each(BUILTIN_PACK_NAMES.map((p) => [p]))("the starter chart on %s", (pa
     expect(h.audited).toHaveLength(41);
     for (const e of h.audited) {
       expect(e.entity).toBe("LedgerAccount");
-      expect(e.origin).toEqual({ kind: "provisioning", operation: "starter_chart", provisioningId: PROVISIONING });
+      expect(e.origin).toEqual({
+        kind: "provisioning",
+        operation: "starter_chart",
+        provisioningId: PROVISIONING,
+      });
     }
   });
 
@@ -172,9 +178,15 @@ describe("the starter chart's refusals and settings", () => {
   });
 
   it("never replaces an account code the admin already chose, and leaves a renamed account alone", async () => {
-    const h = await harness(await loadBuiltinPack("erp-core"), { finance: { arAccountCode: "1199" } });
+    const h = await harness(await loadBuiltinPack("erp-core"), {
+      finance: { arAccountCode: "1199" },
+    });
     const access = h.compiled.systemEntityAccess.forTenant(TENANT, provisioningActor());
-    const mine = await access.create("LedgerAccount", { account_code: "4000", name: "Fees", account_type: "revenue" });
+    const mine = await access.create("LedgerAccount", {
+      account_code: "4000",
+      name: "Fees",
+      account_type: "revenue",
+    });
     expect(mine.kind).toBe("written");
     const receivable = await access.create("LedgerAccount", {
       account_code: "1199",
@@ -212,7 +224,9 @@ describe("the starter chart's refusals and settings", () => {
     expect(report.existing).toEqual(["4000"]);
     expect(report.created).toHaveLength(40);
     expect(report.refused).toEqual([]);
-    expect(report.settingsSkipped).toEqual([{ key: "revenueAccountCode", code: "4000", reason: "type_mismatch" }]);
+    expect(report.settingsSkipped).toEqual([
+      { key: "revenueAccountCode", code: "4000", reason: "type_mismatch" },
+    ]);
     expect(report.settingsFilled).not.toContain("revenueAccountCode");
     expect(report.settingsFilled).toHaveLength(33);
     expect(report.settingsDangling).toEqual([]);
@@ -238,7 +252,9 @@ describe("the starter chart's refusals and settings", () => {
   });
 
   it("reports an admin-set code that names no account as dangling, and the run as partial", async () => {
-    const h = await harness(await loadBuiltinPack("erp-core"), { finance: { arAccountCode: "AR" } });
+    const h = await harness(await loadBuiltinPack("erp-core"), {
+      finance: { arAccountCode: "AR" },
+    });
     const report = await h.ensure();
     expect(report.outcome).toBe("partial");
     expect(report.created).toHaveLength(41);
@@ -255,7 +271,10 @@ describe("the starter chart's refusals and settings", () => {
 describe("an invoice on erp-core, with and without the starter chart", () => {
   async function sendInvoice(h: Awaited<ReturnType<typeof harness>>) {
     const access = h.compiled.systemEntityAccess.forTenant(TENANT, provisioningActor());
-    const account = await access.create("Account", { name: "Acme", billing_email: "billing@acme.test" });
+    const account = await access.create("Account", {
+      name: "Acme",
+      billing_email: "billing@acme.test",
+    });
     if (account.kind !== "written") throw new Error(`account refused: ${account.error}`);
     const invoice = await access.create("Invoice", {
       account_id: String(account.record?.["id"]),
@@ -273,7 +292,9 @@ describe("an invoice on erp-core, with and without the starter chart", () => {
   it("posts to the chart's receivable and revenue accounts once the chart exists", async () => {
     const h = await harness(await loadBuiltinPack("erp-core"));
     expect((await h.ensure()).outcome).toBe("complete");
-    const byCode = new Map((await h.accounts()).map((a) => [String(a["account_code"]), String(a["id"])]));
+    const byCode = new Map(
+      (await h.accounts()).map((a) => [String(a["account_code"]), String(a["id"])]),
+    );
 
     const { sent } = await sendInvoice(h);
     expect(sent).toMatchObject({ kind: "written", status: 200 });
@@ -288,7 +309,11 @@ describe("an invoice on erp-core, with and without the starter chart", () => {
   it("is refused by name without the chart, and nothing is posted or moved", async () => {
     const h = await harness(await loadBuiltinPack("erp-core"));
     const { id, sent } = await sendInvoice(h);
-    expect(sent).toMatchObject({ kind: "refused", status: 409, error: "server_reference_unresolved" });
+    expect(sent).toMatchObject({
+      kind: "refused",
+      status: 409,
+      error: "server_reference_unresolved",
+    });
     expect(await h.rowsOf("JournalLine")).toEqual([]);
     expect(await h.rowsOf("JournalEntry")).toEqual([]);
     expect((await h.store.get(TENANT, "Invoice", id))?.["state"]).toBe("draft");

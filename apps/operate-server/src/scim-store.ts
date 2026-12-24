@@ -48,7 +48,10 @@ export function scimTokenDigest(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
 }
 
-export function mintScimToken(tenantId: string): { readonly token: string; readonly sha256: string } {
+export function mintScimToken(tenantId: string): {
+  readonly token: string;
+  readonly sha256: string;
+} {
   const token = `${SCIM_TOKEN_PREFIX}${tenantId.toLowerCase()}_${randomBytes(32).toString("base64url")}`;
   return { token, sha256: scimTokenDigest(token) };
 }
@@ -122,7 +125,9 @@ export interface PostgresScimStoreOptions {
 }
 
 function pgCode(err: unknown): string | null {
-  return typeof err === "object" && err !== null && typeof (err as { code?: unknown }).code === "string"
+  return typeof err === "object" &&
+    err !== null &&
+    typeof (err as { code?: unknown }).code === "string"
     ? (err as { code: string }).code
     : null;
 }
@@ -153,13 +158,19 @@ function nullableText(value: unknown): string | null {
   // object — which no column this reads holds — as JSON rather than "[object Object]".
   if (typeof value === "string") return value;
   if (value instanceof Date) return value.toISOString();
-  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean") return String(value);
+  if (typeof value === "number" || typeof value === "bigint" || typeof value === "boolean")
+    return String(value);
   return JSON.stringify(value);
 }
 
 /** The later of the instants that can move a member's SCIM view, so `meta.lastModified` moves with it. */
 function latest(...instants: (string | null)[]): string {
-  return instants.filter((i): i is string => i !== null).sort().at(-1) ?? new Date(0).toISOString();
+  return (
+    instants
+      .filter((i): i is string => i !== null)
+      .sort()
+      .at(-1) ?? new Date(0).toISOString()
+  );
 }
 
 export class PostgresScimStore {
@@ -177,12 +188,16 @@ export class PostgresScimStore {
     private readonly conn: PgConnection,
     private readonly userStore: Pick<
       PostgresUserStore,
-      "provisionWithin" | "grantMembershipWithin" | "transitionMembershipStatusWithin" | "membershipFor"
+      | "provisionWithin"
+      | "grantMembershipWithin"
+      | "transitionMembershipStatusWithin"
+      | "membershipFor"
     >,
     options: PostgresScimStoreOptions = {},
   ) {
     const schema = options.schema ?? "meta";
-    if (!SCHEMA_RE.test(schema)) throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
+    if (!SCHEMA_RE.test(schema))
+      throw new Error(`invalid schema identifier: ${JSON.stringify(schema)}`);
     this.connections = `${schema}.scim_connections`;
     this.links = `${schema}.scim_users`;
     this.users = `${schema}.users`;
@@ -262,7 +277,10 @@ export class PostgresScimStore {
   }
 
   /** Revokes the token. `null` when there was no live token to revoke. */
-  async revokeToken(input: { readonly tenantId: string; readonly updatedBy: string }): Promise<ScimConnection | null> {
+  async revokeToken(input: {
+    readonly tenantId: string;
+    readonly updatedBy: string;
+  }): Promise<ScimConnection | null> {
     const result = await withTenantContext(this.conn, input.tenantId, (tx) =>
       tx.query<Record<string, unknown>>(
         `UPDATE ${this.connections} SET token_sha256 = NULL, token_revoked_at = now(),` +
@@ -301,7 +319,10 @@ export class PostgresScimStore {
 
   private rowToMember(row: Record<string, unknown>): ScimMember {
     const linked = row["user_name"] !== null && row["user_name"] !== undefined;
-    const membershipUpdated = requireIsoInstant(row["membership_updated_at"], "user_tenant_membership.updated_at");
+    const membershipUpdated = requireIsoInstant(
+      row["membership_updated_at"],
+      "user_tenant_membership.updated_at",
+    );
     const userUpdated = requireIsoInstant(row["user_updated_at"], "users.updated_at");
     return {
       userId: String(row["id"]),
@@ -315,7 +336,10 @@ export class PostgresScimStore {
       familyName: nullableText(row["family_name"]),
       groupRoles: textArray(row["group_roles"]),
       linked,
-      createdAt: requireIsoInstant(row["membership_created_at"], "user_tenant_membership.created_at"),
+      createdAt: requireIsoInstant(
+        row["membership_created_at"],
+        "user_tenant_membership.created_at",
+      ),
       lastModified: latest(membershipUpdated, userUpdated, isoInstant(row["link_updated_at"])),
     };
   }
@@ -337,7 +361,10 @@ export class PostgresScimStore {
     );
   }
 
-  private filterClause(filter: ScimUserFilter | null): { readonly sql: string; readonly params: unknown[] } {
+  private filterClause(filter: ScimUserFilter | null): {
+    readonly sql: string;
+    readonly params: unknown[];
+  } {
     if (filter === null) return { sql: "", params: [] };
     switch (filter.attribute) {
       case "userName":
@@ -375,16 +402,30 @@ export class PostgresScimStore {
           ` LIMIT $${(n + 2).toString()} OFFSET $${(n + 3).toString()}`,
         [tenantId, ...clause.params, limit, offset],
       );
-      const members = readRows(page.rows, (row) => this.rowToMember(row), (row) => textIdentity(row, "id"), this.onUnreadable);
+      const members = readRows(
+        page.rows,
+        (row) => this.rowToMember(row),
+        (row) => textIdentity(row, "id"),
+        this.onUnreadable,
+      );
       if (!withGroups) return { total, members };
-      const groups = await this.userGroupsWithin(tx, tenantId, members.map((m) => m.userId));
+      const groups = await this.userGroupsWithin(
+        tx,
+        tenantId,
+        members.map((m) => m.userId),
+      );
       return { total, members: members.map((m) => ({ ...m, groups: groups.get(m.userId) ?? [] })) };
     });
   }
 
   async member(tenantId: string, userId: string, withGroups = true): Promise<ScimMember | null> {
     return withTenantContext(this.conn, tenantId, async (tx) => {
-      const row = (await tx.query<Record<string, unknown>>(`${this.memberSelect(" AND u.id = $2::uuid")}`, [tenantId, userId])).rows[0];
+      const row = (
+        await tx.query<Record<string, unknown>>(`${this.memberSelect(" AND u.id = $2::uuid")}`, [
+          tenantId,
+          userId,
+        ])
+      ).rows[0];
       if (row === undefined) return null;
       const member = this.rowToMember(row);
       if (!withGroups) return member;
@@ -395,12 +436,20 @@ export class PostgresScimStore {
 
   /** The member this company's provider already calls `userName`, if any — linked or by address. */
   async memberByUserName(tenantId: string, userName: string): Promise<ScimMember | null> {
-    const page = await this.listMembers(tenantId, { attribute: "userName", value: userName }, 0, 1, false);
+    const page = await this.listMembers(
+      tenantId,
+      { attribute: "userName", value: userName },
+      0,
+      1,
+      false,
+    );
     return page.members[0] ?? null;
   }
 
   /** A `meta.users` row by address, with no tenant scope (the table carries none). */
-  async userByEmail(email: string): Promise<{ readonly id: string; readonly status: string } | null> {
+  async userByEmail(
+    email: string,
+  ): Promise<{ readonly id: string; readonly status: string } | null> {
     const result = await this.conn.query<{ readonly id: unknown; readonly status: unknown }>(
       `SELECT id, status FROM ${this.users} WHERE email = $1`,
       [email],
@@ -426,18 +475,29 @@ export class PostgresScimStore {
     plan: ScimWritePlan,
   ): Promise<{ readonly userId: string; readonly activated: boolean }> {
     try {
-      return await withTenantContext(this.conn, tenantId, (tx) => this.applyWithin(tx, tenantId, plan));
+      return await withTenantContext(this.conn, tenantId, (tx) =>
+        this.applyWithin(tx, tenantId, plan),
+      );
     } catch (err) {
       if (err instanceof ScimUniquenessConflict) throw err;
       if (pgCode(err) === "23505") {
         const constraint = constraintOf(err);
         if (constraint.includes("scim_users")) {
-          throw new ScimUniquenessConflict("userName", "another member of this company already has this userName");
+          throw new ScimUniquenessConflict(
+            "userName",
+            "another member of this company already has this userName",
+          );
         }
-        throw new ScimUniquenessConflict("email", "another person already holds this email address");
+        throw new ScimUniquenessConflict(
+          "email",
+          "another person already holds this email address",
+        );
       }
       if (err instanceof Error && err.name === "DuplicateUserError") {
-        throw new ScimUniquenessConflict("email", "another person already holds this email address");
+        throw new ScimUniquenessConflict(
+          "email",
+          "another person already holds this email address",
+        );
       }
       throw err;
     }
@@ -453,15 +513,15 @@ export class PostgresScimStore {
       // every group here and loses the roles groups gave them, beside the membership revocation.
       await this.lockConnectionWithin(tx, tenantId);
       await this.dropGroupRolesWithin(tx, tenantId, plan.userId);
-      await tx.query(`DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, [
-        tenantId,
-        plan.userId,
-      ]);
+      await tx.query(
+        `DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
+        [tenantId, plan.userId],
+      );
       await this.moveMembership(tx, tenantId, plan.userId, "revoked");
-      await tx.query(`DELETE FROM ${this.links} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`, [
-        tenantId,
-        plan.userId,
-      ]);
+      await tx.query(
+        `DELETE FROM ${this.links} WHERE tenant_id = $1::uuid AND user_id = $2::uuid`,
+        [tenantId, plan.userId],
+      );
       return { userId: plan.userId, activated: false };
     }
     const { desired } = plan;
@@ -469,7 +529,10 @@ export class PostgresScimStore {
     if (plan.kind === "create_user") {
       const created = await this.userStore.provisionWithin(
         tx,
-        { email: desired.email, ...(desired.displayName !== null ? { displayName: desired.displayName } : {}) },
+        {
+          email: desired.email,
+          ...(desired.displayName !== null ? { displayName: desired.displayName } : {}),
+        },
         { tenantId, primaryRole: plan.role, secondaryRoles: [], abacAttributes: {}, status },
       );
       await this.writeLink(tx, tenantId, created.user.id, desired);
@@ -507,12 +570,24 @@ export class PostgresScimStore {
     userId: string,
     to: MembershipStatus,
   ): Promise<boolean> {
-    const from: MembershipStatus[] = to === "active" ? ["invited", "revoked"] : ["active", "invited"];
-    const moved = await this.userStore.transitionMembershipStatusWithin(tx, tenantId, userId, to, from);
+    const from: MembershipStatus[] =
+      to === "active" ? ["invited", "revoked"] : ["active", "invited"];
+    const moved = await this.userStore.transitionMembershipStatusWithin(
+      tx,
+      tenantId,
+      userId,
+      to,
+      from,
+    );
     return moved !== null && to === "active";
   }
 
-  private async writeLink(tx: PgConnection, tenantId: string, userId: string, desired: ScimDesired): Promise<void> {
+  private async writeLink(
+    tx: PgConnection,
+    tenantId: string,
+    userId: string,
+    desired: ScimDesired,
+  ): Promise<void> {
     const link = {
       tenantId,
       userId,
@@ -535,12 +610,19 @@ export class PostgresScimStore {
 
   /** Takes the company's provisioning lock: its connection row. `false` when it has none. */
   private async lockConnectionWithin(tx: PgConnection, tenantId: string): Promise<boolean> {
-    const result = await tx.query(`SELECT id FROM ${this.connections} WHERE tenant_id = $1::uuid FOR UPDATE`, [tenantId]);
+    const result = await tx.query(
+      `SELECT id FROM ${this.connections} WHERE tenant_id = $1::uuid FOR UPDATE`,
+      [tenantId],
+    );
     return result.rows.length > 0;
   }
 
   /** Removes from a person's membership the secondary roles groups gave, and forgets that they did. */
-  private async dropGroupRolesWithin(tx: PgConnection, tenantId: string, userId: string): Promise<void> {
+  private async dropGroupRolesWithin(
+    tx: PgConnection,
+    tenantId: string,
+    userId: string,
+  ): Promise<void> {
     const roles = await this.memberRolesWithin(tx, tenantId, [userId]);
     const current = roles.get(userId);
     if (current === undefined || current.groupRoles.length === 0) return;
@@ -573,7 +655,10 @@ export class PostgresScimStore {
       updatedBy: String(row["updated_by"]),
       createdAt: instantText(row["created_at"]),
       updatedAt: instantText(row["updated_at"]),
-      removingSince: row["removing_since"] === null || row["removing_since"] === undefined ? null : instantText(row["removing_since"]),
+      removingSince:
+        row["removing_since"] === null || row["removing_since"] === undefined
+          ? null
+          : instantText(row["removing_since"]),
     };
   }
 
@@ -600,11 +685,19 @@ export class PostgresScimStore {
     }
     const anyGroups = [...direct.values()].some((g) => g.length > 0);
     if (!anyGroups) return new Map([...direct.keys()].map((u) => [u, []]));
-    const edges = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+    const edges = await tx.query<{
+      readonly parent_group_id: unknown;
+      readonly child_group_id: unknown;
+    }>(
       `SELECT parent_group_id, child_group_id FROM ${this.groupChildren} WHERE tenant_id = $1::uuid`,
       [tenantId],
     );
-    const graph = GroupGraph.of(edges.rows.map((r) => ({ parentGroupId: String(r.parent_group_id), childGroupId: String(r.child_group_id) })));
+    const graph = GroupGraph.of(
+      edges.rows.map((r) => ({
+        parentGroupId: String(r.parent_group_id),
+        childGroupId: String(r.child_group_id),
+      })),
+    );
     const reached = graph.ancestors([...direct.values()].flat());
     const named = await tx.query<{ readonly id: unknown; readonly display_name: unknown }>(
       `SELECT id, display_name FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = ANY($2::uuid[])`,
@@ -664,14 +757,16 @@ export class PostgresScimStore {
     try {
       return await withTenantContext(this.conn, tenantId, (tx) => fn(this.groupTx(tx, tenantId)));
     } catch (err) {
-      if (pgCode(err) === "23505" && constraintOf(err).includes("scim_groups")) throw new ScimGroupNameTaken();
+      if (pgCode(err) === "23505" && constraintOf(err).includes("scim_groups"))
+        throw new ScimGroupNameTaken();
       throw err;
     }
   }
 
   private groupTx(tx: PgConnection, tenantId: string): ScimGroupTx {
     const groupColumns = "id, display_name, external_id, created_at, updated_at";
-    const mappingColumns = "id, match_kind, match_value, role, created_by, updated_by, created_at, updated_at, removing_since";
+    const mappingColumns =
+      "id, match_kind, match_value, role, created_by, updated_by, created_at, updated_at, removing_since";
     const one = async (sql: string, params: unknown[]): Promise<StoredScimGroup | null> => {
       const row = (await tx.query<Record<string, unknown>>(sql, params)).rows[0];
       return row === undefined ? null : this.rowToGroup(row);
@@ -679,14 +774,20 @@ export class PostgresScimStore {
     return {
       lock: () => this.lockConnectionWithin(tx, tenantId),
       groupById: (id) =>
-        one(`SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]),
+        one(
+          `SELECT ${groupColumns} FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          [tenantId, id],
+        ),
       backfillDisplayNameKeys: async () => {
         const missing = await tx.query<{ readonly id: unknown; readonly display_name: unknown }>(
           `SELECT id, display_name FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name_key IS NULL ORDER BY created_at, id`,
           [tenantId],
         );
         if (missing.rows.length === 0) return;
-        const named = missing.rows.map((r) => ({ id: String(r["id"]), name: String(r["display_name"]) }));
+        const named = missing.rows.map((r) => ({
+          id: String(r["id"]),
+          name: String(r["display_name"]),
+        }));
         const wanted = named.map((n) => ({ id: n.id, key: displayNameKey(n.name) }));
         const held = await tx.query<{ readonly display_name_key: unknown }>(
           `SELECT display_name_key FROM ${this.groups} WHERE tenant_id = $1::uuid AND display_name_key = ANY($2::text[])`,
@@ -719,7 +820,13 @@ export class PostgresScimStore {
           await tx.query<Record<string, unknown>>(
             `INSERT INTO ${this.groups} (id, tenant_id, display_name, external_id, display_name_key)` +
               ` VALUES ($1::uuid, $2::uuid, $3, $4, $5) RETURNING ${groupColumns}`,
-            [input.id, tenantId, input.displayName, input.externalId, displayNameKey(input.displayName)],
+            [
+              input.id,
+              tenantId,
+              input.displayName,
+              input.externalId,
+              displayNameKey(input.displayName),
+            ],
           )
         ).rows[0];
         if (row === undefined) throw new Error("INSERT INTO scim_groups did not return a row");
@@ -745,8 +852,14 @@ export class PostgresScimStore {
           `DELETE FROM ${this.groupChildren} WHERE tenant_id = $1::uuid AND (parent_group_id = $2::uuid OR child_group_id = $2::uuid)`,
           [tenantId, id],
         );
-        await tx.query(`DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid`, [tenantId, id]);
-        await tx.query(`DELETE FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [tenantId, id]);
+        await tx.query(
+          `DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid`,
+          [tenantId, id],
+        );
+        await tx.query(`DELETE FROM ${this.groups} WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
+          tenantId,
+          id,
+        ]);
       },
       addMembers: async (groupId, userIds) => {
         if (userIds.length === 0) return;
@@ -755,10 +868,10 @@ export class PostgresScimStore {
             " SELECT $1::uuid, $2::uuid, u FROM unnest($3::uuid[]) AS u ON CONFLICT DO NOTHING",
           [tenantId, groupId, [...userIds]],
         );
-        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
-          tenantId,
-          groupId,
-        ]);
+        await tx.query(
+          `UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          [tenantId, groupId],
+        );
       },
       removeMembers: async (groupId, userIds) => {
         if (userIds.length === 0) return;
@@ -766,10 +879,10 @@ export class PostgresScimStore {
           `DELETE FROM ${this.groupMembers} WHERE tenant_id = $1::uuid AND group_id = $2::uuid AND user_id = ANY($3::uuid[])`,
           [tenantId, groupId, [...userIds]],
         );
-        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
-          tenantId,
-          groupId,
-        ]);
+        await tx.query(
+          `UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          [tenantId, groupId],
+        );
       },
       groupsByIds: async (ids) => {
         if (ids.length === 0) return new Set<string>();
@@ -780,11 +893,17 @@ export class PostgresScimStore {
         return new Set(result.rows.map((r) => String(r.id)));
       },
       groupEdges: async () => {
-        const result = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+        const result = await tx.query<{
+          readonly parent_group_id: unknown;
+          readonly child_group_id: unknown;
+        }>(
           `SELECT parent_group_id, child_group_id FROM ${this.groupChildren} WHERE tenant_id = $1::uuid ORDER BY parent_group_id, child_group_id`,
           [tenantId],
         );
-        return result.rows.map((r) => ({ parentGroupId: String(r.parent_group_id), childGroupId: String(r.child_group_id) }));
+        return result.rows.map((r) => ({
+          parentGroupId: String(r.parent_group_id),
+          childGroupId: String(r.child_group_id),
+        }));
       },
       addChildGroups: async (parentId, childIds) => {
         if (childIds.length === 0) return;
@@ -799,12 +918,14 @@ export class PostgresScimStore {
           [tenantId, parentId, [...childIds]],
         );
         if ((inserted.rowCount ?? 0) !== childIds.length) {
-          throw new Error("a nested group link named a group that is not this company's, or one already linked");
+          throw new Error(
+            "a nested group link named a group that is not this company's, or one already linked",
+          );
         }
-        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
-          tenantId,
-          parentId,
-        ]);
+        await tx.query(
+          `UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          [tenantId, parentId],
+        );
       },
       removeChildGroups: async (parentId, childIds) => {
         if (childIds.length === 0) return;
@@ -812,10 +933,10 @@ export class PostgresScimStore {
           `DELETE FROM ${this.groupChildren} WHERE tenant_id = $1::uuid AND parent_group_id = $2::uuid AND child_group_id = ANY($3::uuid[])`,
           [tenantId, parentId, [...childIds]],
         );
-        await tx.query(`UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, [
-          tenantId,
-          parentId,
-        ]);
+        await tx.query(
+          `UPDATE ${this.groups} SET updated_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+          [tenantId, parentId],
+        );
       },
       visibleMembers: async (userIds) => {
         if (userIds.length === 0) return new Map();
@@ -825,7 +946,10 @@ export class PostgresScimStore {
         );
         const out = new Map<string, { readonly linked: boolean; readonly email: string }>();
         for (const row of result.rows) {
-          out.set(String(row["id"]), { linked: row["user_name"] !== null && row["user_name"] !== undefined, email: String(row["email"]) });
+          out.set(String(row["id"]), {
+            linked: row["user_name"] !== null && row["user_name"] !== undefined,
+            email: String(row["email"]),
+          });
         }
         return out;
       },
@@ -926,14 +1050,18 @@ export class PostgresScimStore {
       memberRoles: (userIds) => this.memberRolesWithin(tx, tenantId, userIds),
       setMemberRoles: (userId, roles) => this.setMemberRolesWithin(tx, tenantId, userId, roles),
       endSessions: async (userId) => {
-        await tx.query(`UPDATE ${this.users} SET session_epoch = session_epoch + 1, updated_at = now() WHERE id = $1::uuid`, [
-          userId,
-        ]);
+        await tx.query(
+          `UPDATE ${this.users} SET session_epoch = session_epoch + 1, updated_at = now() WHERE id = $1::uuid`,
+          [userId],
+        );
       },
     };
   }
 
-  private groupFilterClause(filter: ScimGroupFilter | null): { readonly sql: string; readonly params: unknown[] } {
+  private groupFilterClause(filter: ScimGroupFilter | null): {
+    readonly sql: string;
+    readonly params: unknown[];
+  } {
     if (filter === null) return { sql: "", params: [] };
     switch (filter.attribute) {
       case "displayName":
@@ -946,7 +1074,9 @@ export class PostgresScimStore {
       case "externalId":
         return { sql: " AND g.external_id = $2", params: [filter.value] };
       case "id":
-        return filter.value === "" ? { sql: " AND false", params: [] } : { sql: " AND g.id = $2::uuid", params: [filter.value] };
+        return filter.value === ""
+          ? { sql: " AND false", params: [] }
+          : { sql: " AND g.id = $2::uuid", params: [filter.value] };
     }
   }
 
@@ -957,7 +1087,13 @@ export class PostgresScimStore {
     offset: number,
     limit: number,
     withMembers: boolean,
-  ): Promise<{ readonly total: number; readonly groups: readonly { readonly group: StoredScimGroup; readonly members: ScimGroupMembers | null }[] }> {
+  ): Promise<{
+    readonly total: number;
+    readonly groups: readonly {
+      readonly group: StoredScimGroup;
+      readonly members: ScimGroupMembers | null;
+    }[];
+  }> {
     const clause = this.groupFilterClause(filter);
     const n = clause.params.length;
     return withTenantContext(this.conn, tenantId, async (tx) => {
@@ -987,7 +1123,10 @@ export class PostgresScimStore {
           members.set(g, [...(members.get(g) ?? []), String(r.user_id)]);
         }
         // The groups inside each group, served back as members of type Group (ADR-0592).
-        const nested = await tx.query<{ readonly parent_group_id: unknown; readonly child_group_id: unknown }>(
+        const nested = await tx.query<{
+          readonly parent_group_id: unknown;
+          readonly child_group_id: unknown;
+        }>(
           `SELECT parent_group_id, child_group_id FROM ${this.groupChildren}` +
             " WHERE tenant_id = $1::uuid AND parent_group_id = ANY($2::uuid[]) ORDER BY parent_group_id, child_group_id",
           [tenantId, groups.map((g) => g.id)],
@@ -1001,7 +1140,9 @@ export class PostgresScimStore {
         total,
         groups: groups.map((group) => ({
           group,
-          members: withMembers ? { users: members.get(group.id) ?? [], groups: children.get(group.id) ?? [] } : null,
+          members: withMembers
+            ? { users: members.get(group.id) ?? [], groups: children.get(group.id) ?? [] }
+            : null,
         })),
       };
     });
@@ -1012,7 +1153,10 @@ export class PostgresScimStore {
     tenantId: string,
     id: string,
     withMembers: boolean,
-  ): Promise<{ readonly group: StoredScimGroup; readonly members: ScimGroupMembers | null } | null> {
+  ): Promise<{
+    readonly group: StoredScimGroup;
+    readonly members: ScimGroupMembers | null;
+  } | null> {
     const page = await this.listGroups(tenantId, { attribute: "id", value: id }, 0, 1, withMembers);
     return page.groups[0] ?? null;
   }
@@ -1041,7 +1185,10 @@ export class PostgresScimStore {
    */
   async groupOverview(
     tenantId: string,
-    page: { readonly after: { readonly displayName: string; readonly id: string } | null; readonly limit: number },
+    page: {
+      readonly after: { readonly displayName: string; readonly id: string } | null;
+      readonly limit: number;
+    },
   ): Promise<{
     readonly groups: readonly { readonly group: StoredScimGroup; readonly memberCount: number }[];
     readonly mappings: readonly ScimGroupRoleMapping[];
@@ -1060,9 +1207,15 @@ export class PostgresScimStore {
         [tenantId, page.after?.displayName ?? null, page.after?.id ?? null, page.limit + 1],
       );
       const pageRows = rows.rows.slice(0, page.limit);
-      const groups = pageRows.map((r) => ({ group: this.rowToGroup(r), memberCount: Number(r["member_count"] ?? 0) }));
+      const groups = pageRows.map((r) => ({
+        group: this.rowToGroup(r),
+        memberCount: Number(r["member_count"] ?? 0),
+      }));
       const last = groups[groups.length - 1];
-      const next = rows.rows.length > page.limit && last !== undefined ? { displayName: last.group.displayName, id: last.group.id } : null;
+      const next =
+        rows.rows.length > page.limit && last !== undefined
+          ? { displayName: last.group.displayName, id: last.group.id }
+          : null;
 
       const groupTx = this.groupTx(tx, tenantId);
       const mappings = await groupTx.mappings();
@@ -1072,7 +1225,9 @@ export class PostgresScimStore {
       const related = await this.groupsByIdWithin(tx, tenantId, above);
 
       // How many groups each mapping names, over the whole company rather than this page.
-      const externalIds = [...new Set(mappings.filter((m) => m.match === "external_id").map((m) => m.value))];
+      const externalIds = [
+        ...new Set(mappings.filter((m) => m.match === "external_id").map((m) => m.value)),
+      ];
       const names = mappings.filter((m) => m.match === "display_name").map((m) => m.value);
       const byExternal = new Map<string, number>();
       const byKey = new Map<string, number>();

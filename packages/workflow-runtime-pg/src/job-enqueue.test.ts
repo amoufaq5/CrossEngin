@@ -53,15 +53,20 @@ interface Call {
  * future stray `set_config` invisible — and the assertions below select by predicate rather than by
  * index for the same reason, which is ADR-0370's lesson about a fake read by literal position.
  */
-function mockConn(opts: { readonly insertRowCount?: number; readonly calls?: Call[] }): PgConnection {
+function mockConn(opts: {
+  readonly insertRowCount?: number;
+  readonly calls?: Call[];
+}): PgConnection {
   const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
       opts.calls?.push({ sql, params });
       const rowCount = opts.insertRowCount ?? 1;
       return { rows: rowCount > 0 ? [{ run_id: params?.[3] }] : [], rowCount };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -91,7 +96,10 @@ describe("enqueueJobsForEvent", () => {
     const calls: Call[] = [];
     const results = await enqueueJobsForEvent(mockConn({ calls }), {
       event: EVENT,
-      jobs: [job("decrement-inventory"), job("reminder", { trigger: { kind: "scheduled", cron: "0 9 * * *" } })],
+      jobs: [
+        job("decrement-inventory"),
+        job("reminder", { trigger: { kind: "scheduled", cron: "0 9 * * *" } }),
+      ],
       now: NOW,
     });
 
@@ -118,7 +126,11 @@ describe("enqueueJobsForEvent", () => {
     const calls: Call[] = [];
     await enqueueJobsForEvent(mockConn({ calls }), {
       event: EVENT,
-      jobs: [job("review-request", { trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "PT2H" } })],
+      jobs: [
+        job("review-request", {
+          trigger: { kind: "delayed", afterEvent: "retail.order_placed", delay: "PT2H" },
+        }),
+      ],
       now: NOW,
     });
     expect(inserts(calls)).toHaveLength(1);
@@ -148,7 +160,12 @@ describe("enqueueJobsForEvent", () => {
 
   it("rejects an invalid schema identifier", async () => {
     await expect(
-      enqueueJobsForEvent(mockConn({}), { event: EVENT, jobs: [job("j")], now: NOW, schema: "x;y" }),
+      enqueueJobsForEvent(mockConn({}), {
+        event: EVENT,
+        jobs: [job("j")],
+        now: NOW,
+        schema: "x;y",
+      }),
     ).rejects.toThrow(/invalid schema/);
   });
 });
@@ -265,7 +282,12 @@ describe("enqueueScheduledJobs", () => {
 
   it("rejects an invalid schema identifier", async () => {
     await expect(
-      enqueueScheduledJobs(mockConn({}), { jobs: [reminder], tenantId: TENANT, now: NOW, schema: "x;y" }),
+      enqueueScheduledJobs(mockConn({}), {
+        jobs: [reminder],
+        tenantId: TENANT,
+        now: NOW,
+        schema: "x;y",
+      }),
     ).rejects.toThrow(/invalid schema/);
   });
 });
@@ -306,7 +328,12 @@ describe("the tenant RLS context every producer writes inside", () => {
   it("sets it from the invocation's tenant", async () => {
     const calls: Call[] = [];
     await enqueueUserInvokedJob(mockConn({ calls }), {
-      invocation: { tenantId: TENANT, action: "reindex-catalog", data: {}, idempotencyKey: "inv-2" },
+      invocation: {
+        tenantId: TENANT,
+        action: "reindex-catalog",
+        data: {},
+        idempotencyKey: "inv-2",
+      },
       jobs: [job("reindex", { trigger: { kind: "userInvoked", action: "reindex-catalog" } })],
       now: NOW,
     });

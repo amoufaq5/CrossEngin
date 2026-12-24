@@ -31,17 +31,20 @@ import {
   expressionKey,
   type RenderedExpressions,
 } from "./expression-render.js";
-import type {
-  ForeignKeyAction,
-  LiveColumn,
-  LiveSchema,
-  LiveTable,
-} from "./introspection.js";
+import type { ForeignKeyAction, LiveColumn, LiveSchema, LiveTable } from "./introspection.js";
 
 export interface ColumnDelta {
   readonly column: string;
-  readonly target: { readonly type: string; readonly nullable: boolean; readonly defaultExpr: string | null };
-  readonly live: { readonly type: string; readonly nullable: boolean; readonly defaultExpr: string | null };
+  readonly target: {
+    readonly type: string;
+    readonly nullable: boolean;
+    readonly defaultExpr: string | null;
+  };
+  readonly live: {
+    readonly type: string;
+    readonly nullable: boolean;
+    readonly defaultExpr: string | null;
+  };
   readonly reasons: readonly ("type" | "nullable" | "default")[];
 }
 
@@ -106,13 +109,7 @@ export interface IndexDelta {
   readonly constraintBacked: boolean;
 }
 
-export const POLICY_DELTA_REASONS = [
-  "using",
-  "check",
-  "command",
-  "roles",
-  "permissive",
-] as const;
+export const POLICY_DELTA_REASONS = ["using", "check", "command", "roles", "permissive"] as const;
 export type PolicyDeltaReason = (typeof POLICY_DELTA_REASONS)[number];
 
 export interface PolicyDelta {
@@ -221,7 +218,11 @@ export interface SchemaDiff {
 }
 
 function compareColumn(
-  target: { readonly type: string; readonly notNull?: boolean; readonly default?: string | undefined },
+  target: {
+    readonly type: string;
+    readonly notNull?: boolean;
+    readonly default?: string | undefined;
+  },
   live: LiveColumn,
 ): ColumnDelta["reasons"] {
   const reasons: ColumnDelta["reasons"][number][] = [];
@@ -239,7 +240,6 @@ function compareColumn(
   }
   return reasons;
 }
-
 
 function sameColumns(declared: readonly string[], live: readonly string[]): boolean {
   if (declared.length !== live.length) return false;
@@ -576,7 +576,12 @@ function diffOneTable(
   const runtimePrefix = target.runtimeIndexPrefix;
   for (const idx of liveIndexes.values()) {
     if (idx.primary) continue;
-    if (runtimePrefix !== undefined && runtimePrefix.length > 0 && idx.name.startsWith(runtimePrefix)) continue;
+    if (
+      runtimePrefix !== undefined &&
+      runtimePrefix.length > 0 &&
+      idx.name.startsWith(runtimePrefix)
+    )
+      continue;
     if (!expected.indexes.has(idx.name) && !expected.constraints.has(idx.name)) {
       removedIndexes.push(idx.name);
     }
@@ -585,7 +590,7 @@ function diffOneTable(
   // Indexes that exist under the right name but are not the index that was declared. Until the
   // definition was compared, renaming nothing and editing a predicate reconciled to no change.
   const changedIndexes: IndexDelta[] = [];
-  for (const idx of (target.indexes ?? [])) {
+  for (const idx of target.indexes ?? []) {
     const liveIdx = liveIndexes.get(idx.name);
     if (liveIdx === undefined) continue;
     const reasons: IndexDeltaReason[] = [];
@@ -610,7 +615,9 @@ function diffOneTable(
     }
     if (!liveIdx.valid) {
       reasons.push("invalid");
-      details.push("Postgres marks the live index invalid (a failed concurrent build) and uses it for nothing");
+      details.push(
+        "Postgres marks the live index invalid (a failed concurrent build) and uses it for nothing",
+      );
     }
     if (reasons.length > 0) {
       changedIndexes.push({
@@ -640,9 +647,7 @@ function diffOneTable(
   }
 
   const livePolicies = new Map(live.policies.map((p) => [p.name, p] as const));
-  const targetPolicies = new Map(
-    (target.rls?.policies ?? []).map((p) => [p.name, p] as const),
-  );
+  const targetPolicies = new Map((target.rls?.policies ?? []).map((p) => [p.name, p] as const));
   const addedPolicies: string[] = [];
   const removedPolicies: string[] = [];
   for (const name of targetPolicies.keys()) {
@@ -862,10 +867,7 @@ export function diffSchema(
     removedTables,
     modifiedTables,
     unchangedTables,
-    hasDrift:
-      addedTables.length > 0 ||
-      removedTables.length > 0 ||
-      modifiedTables.length > 0,
+    hasDrift: addedTables.length > 0 || removedTables.length > 0 || modifiedTables.length > 0,
   };
 }
 
@@ -932,9 +934,7 @@ export function formatSchemaDiff(diff: SchemaDiff): string {
         );
       }
       if (m.rlsTargetEnabled !== m.rlsLiveEnabled) {
-        lines.push(
-          `          ! RLS target=${m.rlsTargetEnabled} live=${m.rlsLiveEnabled}`,
-        );
+        lines.push(`          ! RLS target=${m.rlsTargetEnabled} live=${m.rlsLiveEnabled}`);
       }
     }
   }

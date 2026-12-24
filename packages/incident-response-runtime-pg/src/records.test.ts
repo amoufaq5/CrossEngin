@@ -36,9 +36,7 @@ describe("INCIDENT_COLUMN_NAMES", () => {
 
 describe("incidentRowValues", () => {
   it("supplies exactly one value per column", () => {
-    expect(incidentRowValues(declaredIncident(), 1, T0)).toHaveLength(
-      INCIDENT_COLUMN_NAMES.length,
-    );
+    expect(incidentRowValues(declaredIncident(), 1, T0)).toHaveLength(INCIDENT_COLUMN_NAMES.length);
   });
 
   it("derives year and sequence_number from the incident id", () => {

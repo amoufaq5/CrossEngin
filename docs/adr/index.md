@@ -1,10 +1,10 @@
 # ADR index
 
-591 records. Generated from the ADR files themselves — regenerate rather than
+610 records. Generated from the ADR files themselves — regenerate rather than
 hand-edit, so a title or status change in an ADR cannot silently drift from this table:
 `python3 docs/adr/generate-index.py`.
 
-- **Accepted:** 512  **Proposed:** 79
+- **Accepted:** 531  **Proposed:** 79
 - ADRs **0080–0085** were reserved by ADR-0077 for Phase 3 P3–P8 and never written;
   those milestones landed under other numbers. The gap is permanent and intentional.
 - ADR-0046 is the Phase 2 plan; **ADR-0077 is the Phase 3 plan (P1–P8)**. Phase 4 has no
@@ -603,3 +603,22 @@ hand-edit, so a title or status change in an ADR cannot silently drift from this
 | [0595](0595-subject-access-request-with-a-deadline.md) | A data subject's access request is a tracked request with a deadline | — | Accepted | 2026-12-24 |
 | [0596](0596-streamed-backup-copy-and-full-upgrade-seed.md) | The off-host copy streams, and the upgrade test seeds every table it can | — | Accepted | 2026-12-24 |
 | [0597](0597-prometheus-metrics-on-a-separate-listener.md) | The API exposes Prometheus metrics on a separate listener | — | Accepted | 2026-12-24 |
+| [0598](0598-report-builder-follow-ups-and-declared-reports.md) | Report builder follow-ups, and a manifest's own reports run | — | Accepted | 2026-12-24 |
+| [0599](0599-bank-statement-history-ledger-sources-and-revalued-opening-stock.md) | Bank statement history, where unmatched ledger postings came from, `id[in]`, and opening stock for a revalued item | — | Accepted | 2026-12-24 |
+| [0600](0600-subject-access-follow-ups.md) | Access and deletion requests count from the controller's day, and the subject is told of an extension | — | Accepted | 2026-12-24 |
+| [0601](0601-the-marketplace-facts-get-a-release-version-a-plan-tier-and-a-revisit.md) | The marketplace's facts get a release version, a plan tier and a revisit | — | Accepted | 2026-12-24 |
+| [0602](0602-scim-user-groups-and-bounded-mappings.md) | SCIM follow-ups — a person's groups, bounded mapping changes, a paged overview, and case-blind group names | — | Accepted | 2026-12-24 |
+| [0603](0603-trace-context-pack-labels-and-a-full-queue-walk.md) | Requests carry a W3C trace, pack routes are labelled, and the queue gauges walk every tenant | — | Accepted | 2026-12-24 |
+| [0604](0604-declared-jobs-that-did-nothing.md) | Declared jobs that did nothing | — | Accepted | 2026-12-24 |
+| [0605](0605-every-declared-notification-provider-has-a-client.md) | Every declared notification provider has a client, chosen one per channel | — | Accepted | 2026-12-24 |
+| [0606](0606-payroll-in-the-erp.md) | Payroll in the ERP | — | Accepted | 2026-12-24 |
+| [0607](0607-payroll-rules-gb-and-eg.md) | Payroll rules for the UK (2026-27) and Egypt (2026) | — | Accepted | 2026-12-24 |
+| [0608](0608-saudi-and-emirati-payroll-rules.md) | Saudi and Emirati payroll rules | — | Accepted | 2026-12-24 |
+| [0609](0609-new-column-checks-storage-class-and-two-tenant-upgrade-seed.md) | A CHECK over new columns is planned, the off-host copy takes a storage class, and the upgrade test seeds a company schema and a second tenant | — | Accepted | 2026-12-24 |
+| [0610](0610-company-erasure-reaches-its-members-and-signs-what-it-examined.md) | A company erasure reaches its members, and signs what it examined | — | Accepted | 2026-12-24 |
+| [0611](0611-workflow-tenant-scope-job-due-time-and-bounded-claim-locks.md) | The workflow engine reads under its tenant, a job run has a due time, and a claim's locks end with each company | — | Accepted | 2026-12-24 |
+| [0612](0612-rotatable-cursor-keys-and-single-snapshot-reads.md) | Rotatable cursor keys, and reads compared in one snapshot | — | Accepted | 2026-12-24 |
+| [0613](0613-one-source-per-concept.md) | One source per concept, and an explicit map where two genuinely differ | — | Accepted | 2026-12-24 |
+| [0614](0614-erp-and-crm-on-one-vm.md) | The ERP and the pharma CRM run together on one VM, with local AI | — | Accepted | 2026-12-24 |
+| [0615](0615-one-persons-erasure.md) | One person's erasure inside a company | — | Accepted | 2026-12-24 |
+| [0616](0616-bank-feeds.md) | Bank statement lines arrive from bank feeds and SFTP drops, not only from uploaded files | — | Accepted | 2026-12-24 |

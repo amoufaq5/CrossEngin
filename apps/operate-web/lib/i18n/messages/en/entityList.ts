@@ -12,11 +12,13 @@ export const entityList = {
   "entityList.fields": { one: "{module} · {count} field", other: "{module} · {count} fields" },
   "entityList.filter": "Filter…",
   "entityList.filtered": "Filtered by:",
-  "entityList.holdsFirstRowsMoreMatch": "{span} holds the first {rows} rows and more {v0} match this filter — the export stops at {CSV_EXPORT_MAX}. Narrow the filter, or select the rows you need, to get the rest.",
+  "entityList.holdsFirstRowsMoreMatch":
+    "{span} holds the first {rows} rows and more {v0} match this filter — the export stops at {CSV_EXPORT_MAX}. Narrow the filter, or select the rows you need, to get the rest.",
   "entityList.loaded": " (of {length} loaded)",
   "entityList.new": "New {singular}",
   "entityList.noRecords": "No records.",
-  "entityList.noSelectedRecordsStateWhere": "No selected records are in a state where \"{name}\" applies.",
+  "entityList.noSelectedRecordsStateWhere":
+    'No selected records are in a state where "{name}" applies.',
   "entityList.removeFilter": "Remove filter {k}",
   "entityList.required": "{label} is required",
   "entityList.select": "Select {id}",

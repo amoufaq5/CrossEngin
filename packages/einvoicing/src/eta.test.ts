@@ -14,10 +14,20 @@ import {
   validateEtaDocument,
   type EtaDocumentInput,
 } from "./eta-document.js";
-import { etaCanonical, etaMember, etaNumber, etaObject, etaText, parseEtaDocument, parseEtaJson, renderEtaJson } from "./eta-json.js";
+import {
+  etaCanonical,
+  etaMember,
+  etaNumber,
+  etaObject,
+  etaText,
+  parseEtaDocument,
+  parseEtaJson,
+  renderEtaJson,
+} from "./eta-json.js";
 import { render } from "./decimal.js";
 
-const fixture = (name: string): string => readFileSync(new URL(`./eta-fixtures/${name}`, import.meta.url), "utf8");
+const fixture = (name: string): string =>
+  readFileSync(new URL(`./eta-fixtures/${name}`, import.meta.url), "utf8");
 
 describe("ETA canonical serialisation", () => {
   it("reproduces ETA's own serialised sample byte for byte (one-doc.json → one-doc-serialized.json.txt)", () => {
@@ -36,11 +46,15 @@ describe("ETA canonical serialisation", () => {
       ["references", ["X1", "X2"]],
       ["lines", [etaObject([["n", etaNumber("1")]]), etaObject([["n", etaNumber("2")]])]],
     ]);
-    expect(etaCanonical(doc)).toBe('"REFERENCES""REFERENCES""X1""REFERENCES""X2""LINES""LINES""N""1""LINES""N""2"');
+    expect(etaCanonical(doc)).toBe(
+      '"REFERENCES""REFERENCES""X1""REFERENCES""X2""LINES""LINES""N""1""LINES""N""2"',
+    );
   });
 
   it("writes a string as a JSON literal, so a quote in a value cannot end it", () => {
-    expect(etaCanonical(etaObject([["name", 'A "quoted" name']]))).toBe('"NAME""A \\"quoted\\" name"');
+    expect(etaCanonical(etaObject([["name", 'A "quoted" name']]))).toBe(
+      '"NAME""A \\"quoted\\" name"',
+    );
   });
 
   it("round-trips JSON text with member order and number literals intact", () => {
@@ -51,7 +65,10 @@ describe("ETA canonical serialisation", () => {
 
 describe("ETA CAdES-BES", () => {
   it("verifies ETA's own sample signature against the canonical form of its sample document", () => {
-    const r = verifyEtaCades(fixture("one-doc-I.signature.txt"), fixture("one-doc-serialized.json.txt"));
+    const r = verifyEtaCades(
+      fixture("one-doc-I.signature.txt"),
+      fixture("one-doc-serialized.json.txt"),
+    );
     expect(r.problems).toEqual([]);
     expect(r.valid).toBe(true);
     // The sample's signing certificate names 313717919 — the sample document's *receiver*, not its
@@ -62,7 +79,10 @@ describe("ETA CAdES-BES", () => {
   });
 
   it("refuses ETA's sample signature over a document one character different", () => {
-    const r = verifyEtaCades(fixture("one-doc-I.signature.txt"), fixture("one-doc-serialized.json.txt").replace("Computer1", "Computer9"));
+    const r = verifyEtaCades(
+      fixture("one-doc-I.signature.txt"),
+      fixture("one-doc-serialized.json.txt").replace("Computer1", "Computer9"),
+    );
     expect(r.valid).toBe(false);
     expect(r.problems).toContain("message_digest_mismatch");
   });
@@ -81,7 +101,11 @@ describe("ETA CAdES-BES", () => {
   it("refuses a signature made by another key under the same certificate", () => {
     const a = createTestEtaSigner("123456789");
     const b = createTestEtaSigner("123456789");
-    const forged = signEtaCades('"A""1"', { privateKey: b.privateKey, certificate: a.certificate }, new Date());
+    const forged = signEtaCades(
+      '"A""1"',
+      { privateKey: b.privateKey, certificate: a.certificate },
+      new Date(),
+    );
     expect(verifyEtaCades(forged, '"A""1"').problems).toContain("signature_invalid");
   });
 
@@ -99,17 +123,46 @@ const input = (over: Partial<EtaDocumentInput> = {}): EtaDocumentInput => ({
     type: "B",
     id: "123456789",
     name: "Seller Co",
-    address: { branchId: "0", country: "EG", governate: "Cairo", regionCity: "Nasr City", street: "1 Main St", buildingNumber: "12" },
+    address: {
+      branchId: "0",
+      country: "EG",
+      governate: "Cairo",
+      regionCity: "Nasr City",
+      street: "1 Main St",
+      buildingNumber: "12",
+    },
   },
   receiver: {
     type: "B",
     id: "987654321",
     name: "Buyer Co",
-    address: { country: "EG", governate: "Giza", regionCity: "Dokki", street: "2 Side St", buildingNumber: "3" },
+    address: {
+      country: "EG",
+      governate: "Giza",
+      regionCity: "Dokki",
+      street: "2 Side St",
+      buildingNumber: "3",
+    },
   },
   lines: [
-    { description: "Widget", itemType: "EGS", itemCode: "EG-123456789-1001", unitType: "EA", quantity: "3", unitPrice: "33.335", tax: { taxType: "T1", subType: "V009", rate: "14" } },
-    { description: "Service", itemType: "GS1", itemCode: "10003752", unitType: "EA", quantity: "1", unitPrice: "50", tax: { taxType: "T4", subType: "W010", rate: "3" } },
+    {
+      description: "Widget",
+      itemType: "EGS",
+      itemCode: "EG-123456789-1001",
+      unitType: "EA",
+      quantity: "3",
+      unitPrice: "33.335",
+      tax: { taxType: "T1", subType: "V009", rate: "14" },
+    },
+    {
+      description: "Service",
+      itemType: "GS1",
+      itemCode: "10003752",
+      unitType: "EA",
+      quantity: "1",
+      unitPrice: "50",
+      tax: { taxType: "T4", subType: "W010", rate: "3" },
+    },
   ],
   ...over,
 });
@@ -131,7 +184,9 @@ describe("ETA document builder", () => {
   });
 
   it("states a credit note's references and refuses one with none", () => {
-    const { document } = buildEtaDocument(input({ type: "credit_note", references: ["ABCDEFGHJKMNPQRSTVWXYZ0110"] }));
+    const { document } = buildEtaDocument(
+      input({ type: "credit_note", references: ["ABCDEFGHJKMNPQRSTVWXYZ0110"] }),
+    );
     expect(etaText(document, "documentType")).toBe("C");
     expect(etaMember(document, "references")).toEqual(["ABCDEFGHJKMNPQRSTVWXYZ0110"]);
     expect(() => buildEtaDocument(input({ type: "debit_note" }))).toThrow(EtaInputRefused);
@@ -140,7 +195,10 @@ describe("ETA document builder", () => {
   it("refuses a subtype that is not of its tax type", () => {
     const bad = input();
     expect(() =>
-      buildEtaDocument({ ...bad, lines: [{ ...bad.lines[0]!, tax: { taxType: "T1", subType: "W010", rate: "14" } }] }),
+      buildEtaDocument({
+        ...bad,
+        lines: [{ ...bad.lines[0]!, tax: { taxType: "T1", subType: "W010", rate: "14" } }],
+      }),
     ).toThrow(/not a subtype of T1/);
   });
 
@@ -156,7 +214,9 @@ describe("ETA document builder", () => {
   });
 
   it("finds what its own rules check, by name", () => {
-    const { document } = buildEtaDocument(input({ activityCode: "4620", receiver: { type: "B", id: "123456789", name: "Self" } }));
+    const { document } = buildEtaDocument(
+      input({ activityCode: "4620", receiver: { type: "B", id: "123456789", name: "Self" } }),
+    );
     const rules = validateEtaDocument(document).map((f) => f.rule);
     expect(rules).toContain("eta-receiver-not-issuer");
     for (const r of rules) expect(ETA_RULES_CHECKED).toContain(r);
@@ -165,9 +225,21 @@ describe("ETA document builder", () => {
   it("requires a person receiver's national ID at or above the threshold", () => {
     const big = input({
       receiver: { type: "P", name: "Person" },
-      lines: [{ description: "Car", itemType: "GS1", itemCode: "10000000", unitType: "EA", quantity: "1", unitPrice: "60000", tax: null }],
+      lines: [
+        {
+          description: "Car",
+          itemType: "GS1",
+          itemCode: "10000000",
+          unitType: "EA",
+          quantity: "1",
+          unitPrice: "60000",
+          tax: null,
+        },
+      ],
     });
-    expect(validateEtaDocument(buildEtaDocument(big).document).map((f) => f.rule)).toContain("eta-receiver-identified");
+    expect(validateEtaDocument(buildEtaDocument(big).document).map((f) => f.rule)).toContain(
+      "eta-receiver-identified",
+    );
     expect(render(computeEtaTotals(big.lines).totalAmount)).toBe("60000.00000");
   });
 });

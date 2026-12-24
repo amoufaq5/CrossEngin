@@ -28,7 +28,10 @@ class FakeStore {
   }
 }
 
-function enroller(): { markPending: (t: string, id: string) => Promise<void>; calls: [string, string][] } {
+function enroller(): {
+  markPending: (t: string, id: string) => Promise<void>;
+  calls: [string, string][];
+} {
   const calls: [string, string][] = [];
   return {
     calls,
@@ -66,7 +69,8 @@ describe("enrolNewProposalsForReview", () => {
           throw new Error("ledger down");
         },
       },
-      onError: (err, id) => errors.push(`${id}:${err instanceof Error ? err.message : String(err)}`),
+      onError: (err, id) =>
+        errors.push(`${id}:${err instanceof Error ? err.message : String(err)}`),
     });
     const proposal = await wrapped.create(TENANT, { name: "x" } as never);
     expect(proposal.id).toBe("prop_1");
@@ -82,7 +86,9 @@ describe("enrolNewProposalsForReview", () => {
         },
       },
     });
-    await expect(wrapped.create(TENANT, { name: "x" } as never)).resolves.toMatchObject({ id: "prop_1" });
+    await expect(wrapped.create(TENANT, { name: "x" } as never)).resolves.toMatchObject({
+      id: "prop_1",
+    });
   });
 
   it("passes every other method through to the underlying store", async () => {

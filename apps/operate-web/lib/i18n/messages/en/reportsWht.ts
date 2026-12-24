@@ -12,8 +12,10 @@ export const reportsWht = {
   "reportsWht.to": "To{input}",
   "reportsWht.uncertified": "Uncertified",
   "reportsWht.withheld": "Withheld",
-  "reportsWht.withheldVsCertifiedUncertifiedExposure": "Withheld vs certified — uncertified exposure",
+  "reportsWht.withheldVsCertifiedUncertifiedExposure":
+    "Withheld vs certified — uncertified exposure",
   "reportsWht.withholdingHistory": "withholding history",
-  "reportsWht.withholdingRecordedCurrenciesTotalsPer": "Withholding is recorded in {length} currencies; totals are per currency below.",
+  "reportsWht.withholdingRecordedCurrenciesTotalsPer":
+    "Withholding is recorded in {length} currencies; totals are per currency below.",
   "reportsWht.withholdingTax": "Withholding tax",
 } as const;

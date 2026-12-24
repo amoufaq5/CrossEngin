@@ -36,9 +36,7 @@ const slo: Slo = {
 
 const policy: AlertPolicy = {
   id: "default",
-  routes: [
-    { severity: "P1", channels: [{ kind: "pagerduty_phone", serviceKey: "svc-oncall" }] },
-  ],
+  routes: [{ severity: "P1", channels: [{ kind: "pagerduty_phone", serviceKey: "svc-oncall" }] }],
 };
 
 const registration: SloRegistration = {
@@ -47,7 +45,10 @@ const registration: SloRegistration = {
   rollback: { flagId: "ff_checkout01", safeValueJson: "false" },
 };
 
-function makeEngine(clock: FixedClock, registrations: readonly SloRegistration[] = [registration]): SloEnforcementEngine {
+function makeEngine(
+  clock: FixedClock,
+  registrations: readonly SloRegistration[] = [registration],
+): SloEnforcementEngine {
   return new SloEnforcementEngine({
     onDeclarationError: recordDeclarationError,
     alertPolicy: policy,
@@ -135,7 +136,11 @@ describe("SloEnforcementEngine — quiet paths", () => {
     const clock = new FixedClock(BASE);
     const engine = makeEngine(clock);
     for (let i = 0; i < 100; i += 1) {
-      engine.recordOutcome({ surface: SURFACE, outcome: "ok", at: new Date(BASE.getTime() - i * 1_000).toISOString() });
+      engine.recordOutcome({
+        surface: SURFACE,
+        outcome: "ok",
+        at: new Date(BASE.getTime() - i * 1_000).toISOString(),
+      });
     }
     expect(await engine.evaluate()).toHaveLength(0);
   });
@@ -149,7 +154,11 @@ describe("SloEnforcementEngine — quiet paths", () => {
     };
     const engine = makeEngine(clock, [{ slo: latencyOnly }]);
     for (let i = 0; i < 25; i += 1) {
-      engine.recordOutcome({ surface: "GET /v1/items", outcome: "error", at: new Date(BASE.getTime() - i * 1_000).toISOString() });
+      engine.recordOutcome({
+        surface: "GET /v1/items",
+        outcome: "error",
+        at: new Date(BASE.getTime() - i * 1_000).toISOString(),
+      });
     }
     expect(await engine.evaluate()).toHaveLength(0);
   });
@@ -391,14 +400,17 @@ describe("SloEnforcementEngine — a restart adopts the incident it already open
 
   it("declares normally when the store holds nothing for this surface", async () => {
     const declarer = new StubDeclarer(57);
-    declarer.open.set("availability:some.other.surface", await declarer.declare({
-      title: "elsewhere",
-      severity: "sev3",
-      category: "availability",
-      declaredBy: "x",
-      detail: "d",
-      declaredAt: BASE.toISOString(),
-    }));
+    declarer.open.set(
+      "availability:some.other.surface",
+      await declarer.declare({
+        title: "elsewhere",
+        severity: "sev3",
+        category: "availability",
+        declaredBy: "x",
+        detail: "d",
+        declaredAt: BASE.toISOString(),
+      }),
+    );
     const engine = engineWith(new FixedClock(BASE), declarer);
     burst(engine, 25, BASE.getTime());
     expect((await engine.evaluate())[0]?.kind).toBe("breach_opened");
@@ -591,7 +603,9 @@ describe("SloEnforcementEngine — a rollback that cannot be recorded never cost
     const decision = (await engine.evaluate())[0];
     if (decision?.kind !== "breach_opened") throw new Error("expected breach");
     const ks = decision.plan.killSwitch;
-    expect(ks?.justification).toMatch(/^SLO enforcement recorded a kill switch for ff_checkout01 after /);
+    expect(ks?.justification).toMatch(
+      /^SLO enforcement recorded a kill switch for ff_checkout01 after /,
+    );
     for (const text of [ks?.justification, ks?.impactScopeNotes]) {
       expect(text).not.toMatch(/rolled|rollback|safe value|nothing applies|applied/i);
     }
@@ -675,7 +689,12 @@ describe("SloEnforcementEngine — a breach that persists is escalated once (M-2
       burst(engine, 25, clock.nowMs());
       kinds.push((await engine.evaluate(clock.now()))[0]?.kind ?? "none");
     }
-    expect(kinds).toEqual(["breach_escalated", "breach_ongoing", "breach_ongoing", "breach_ongoing"]);
+    expect(kinds).toEqual([
+      "breach_escalated",
+      "breach_ongoing",
+      "breach_ongoing",
+      "breach_ongoing",
+    ]);
   });
 
   it("still re-pages when the regrade fails, reporting the failure and not retrying each tick", async () => {
@@ -791,7 +810,12 @@ describe("SloEnforcementEngine — a recovered breach releases its kill switch (
 
   async function openAndRecover(
     behaviour: "released" | "not_active" | "throw" | "absent",
-  ): Promise<{ recovered: unknown; released: { id: string }[]; phases: string[]; ksId: string | null }> {
+  ): Promise<{
+    recovered: unknown;
+    released: { id: string }[];
+    phases: string[];
+    ksId: string | null;
+  }> {
     const clock = new FixedClock(BASE);
     const released: { id: string; tenantId: string | null; actor: string }[] = [];
     const { engine, phases } = engineFor(clock, released, behaviour);
@@ -861,9 +885,9 @@ describe("SloEnforcementEngine — a recovered breach releases its kill switch (
     await short.engine.evaluate();
     expect(short.recorded[0]?.expiresAt).toBe(new Date(BASE.getTime() + 600_000).toISOString());
 
-    expect(() => engineFor(new FixedClock(BASE), [], "absent", { killSwitchTtlMs: 59_999 })).toThrow(
-      /killSwitchTtlMs/,
-    );
+    expect(() =>
+      engineFor(new FixedClock(BASE), [], "absent", { killSwitchTtlMs: 59_999 }),
+    ).toThrow(/killSwitchTtlMs/);
   });
 });
 
@@ -891,8 +915,8 @@ describe("SloEnforcementEngine — construction (ADR-0483)", () => {
       thresholds: custom,
     });
     expect(engine.declaredSeverities).toEqual(["sev1"]);
-    expect(makeEngine(new FixedClock(BASE)).declaredSeverities).toEqual(
-      [...new Set(DEFAULT_BURN_RATE_THRESHOLDS.map((t) => t.severity))],
-    );
+    expect(makeEngine(new FixedClock(BASE)).declaredSeverities).toEqual([
+      ...new Set(DEFAULT_BURN_RATE_THRESHOLDS.map((t) => t.severity)),
+    ]);
   });
 });

@@ -58,7 +58,8 @@ const SCHEMA_KEYS = Object.keys(FinanceSettingsSchema.shape)
   .filter((k) => k.endsWith("AccountCode"))
   .sort();
 const codeOf = (key: FinanceAccountCodeKey): string => STARTER_ACCOUNTS_BY_SETTING[key].code;
-const typeOfCode = (code: string): string => STARTER_CHART.find((a) => a.code === code)?.accountType ?? "asset";
+const typeOfCode = (code: string): string =>
+  STARTER_CHART.find((a) => a.code === code)?.accountType ?? "asset";
 
 /** A stored account as the real create handler leaves it: defaults applied. */
 function account(code: string, overrides: Readonly<Record<string, unknown>> = {}): EntityRecord {
@@ -118,11 +119,14 @@ function fakeAccess(options: FakeOptions = {}) {
     readAll(entity, query, bounds) {
       if (entity === "TaxReturn") {
         taxReturnReads.push({ query, ceiling: bounds.ceiling });
-        if (options.taxReturnReadError !== undefined) return Promise.reject(options.taxReturnReadError);
+        if (options.taxReturnReadError !== undefined)
+          return Promise.reject(options.taxReturnReadError);
         const filter = query.filters?.[0];
         const wanted = new Set(Array.isArray(filter?.value) ? filter.value.map(String) : []);
         const field = filter?.field ?? "";
-        return Promise.resolve((options.taxReturns ?? []).filter((r) => wanted.has(String(r[field]))));
+        return Promise.resolve(
+          (options.taxReturns ?? []).filter((r) => wanted.has(String(r[field]))),
+        );
       }
       expect(entity).toBe(STARTER_CHART_ENTITY);
       const index = readIndex;
@@ -189,7 +193,9 @@ describe("the starter chart", () => {
     const field = ledgerAccountEntity().fields.find((f) => f.name === "account_code");
     const maxLength = field?.type.kind === "text" ? field.type.maxLength : undefined;
     expect(maxLength).toBe(32);
-    expect(STARTER_CHART).toHaveLength(SCHEMA_KEYS.length + STARTER_ACCOUNTS_WITHOUT_SETTING.length);
+    expect(STARTER_CHART).toHaveLength(
+      SCHEMA_KEYS.length + STARTER_ACCOUNTS_WITHOUT_SETTING.length,
+    );
     expect(STARTER_CHART).toHaveLength(41);
     expect(new Set(CODES).size).toBe(41);
     for (const code of CODES) {
@@ -204,7 +210,10 @@ describe("the starter chart", () => {
       name: "Withholding tax payable",
       accountType: "liability",
     });
-    expect(STARTER_ACCOUNTS_BY_SETTING.taxPayableAccountCode).toMatchObject({ code: "2200", accountType: "liability" });
+    expect(STARTER_ACCOUNTS_BY_SETTING.taxPayableAccountCode).toMatchObject({
+      code: "2200",
+      accountType: "liability",
+    });
     expect(STARTER_ACCOUNTS_BY_SETTING.taxInputAccountCode.accountType).toBe("asset");
   });
 
@@ -259,7 +268,11 @@ describe("ensureStarterChart", () => {
     for (const body of fake.bodies) {
       expect(Object.keys(body).sort()).toEqual(["account_code", "account_type", "name"]);
     }
-    expect(fake.bodies[0]).toEqual({ account_code: "1000", name: "Cash and bank", account_type: "asset" });
+    expect(fake.bodies[0]).toEqual({
+      account_code: "1000",
+      name: "Cash and bank",
+      account_type: "asset",
+    });
   });
 
   it("reads the chart codes before writing and again after, each with one in-filter", async () => {
@@ -278,7 +291,9 @@ describe("ensureStarterChart", () => {
     const sent = fake.bodies.map((b) => b["account_code"]);
     expect(sent).not.toContain("1100");
     expect(sent).not.toContain("4000");
-    expect(report.settingsFilled).toEqual(expect.arrayContaining(["arAccountCode", "revenueAccountCode"]));
+    expect(report.settingsFilled).toEqual(
+      expect.arrayContaining(["arAccountCode", "revenueAccountCode"]),
+    );
   });
 
   it("is refused when every create is refused and nothing existed", async () => {
@@ -295,7 +310,9 @@ describe("ensureStarterChart", () => {
   });
 
   it("is partial, not refused, when every create is refused but one code already existed", async () => {
-    const results = Object.fromEntries(CODES.filter((c) => c !== "1100").map((c) => [c, refusal(403, "forbidden")]));
+    const results = Object.fromEntries(
+      CODES.filter((c) => c !== "1100").map((c) => [c, refusal(403, "forbidden")]),
+    );
     const report = await run(fakeAccess({ seed: [account("1100")], results }));
     expect(report.outcome).toBe("partial");
     expect(report.existing).toEqual(["1100"]);
@@ -306,16 +323,22 @@ describe("ensureStarterChart", () => {
     [402, "subscription_required"],
     [403, "forbidden"],
     [422, "validation_failed"],
-  ])("reports a %s refusal as partial and fills no setting for that account", async (status, error) => {
-    const settings = new InMemorySettingsStore();
-    const report = await run(fakeAccess({ results: { "1100": refusal(status, error) } }), settings);
-    expect(report.outcome).toBe("partial");
-    expect(report.refused).toEqual([{ code: "1100", status, error }]);
-    expect(report.created).toHaveLength(40);
-    expect(report.settingsFilled).not.toContain("arAccountCode");
-    expect(report.settingsFilled).toHaveLength(33);
-    expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
-  });
+  ])(
+    "reports a %s refusal as partial and fills no setting for that account",
+    async (status, error) => {
+      const settings = new InMemorySettingsStore();
+      const report = await run(
+        fakeAccess({ results: { "1100": refusal(status, error) } }),
+        settings,
+      );
+      expect(report.outcome).toBe("partial");
+      expect(report.refused).toEqual([{ code: "1100", status, error }]);
+      expect(report.created).toHaveLength(40);
+      expect(report.settingsFilled).not.toContain("arAccountCode");
+      expect(report.settingsFilled).toHaveLength(33);
+      expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
+    },
+  );
 
   it("counts a 409 unique_violation as existing when the re-read finds the code", async () => {
     const fake = fakeAccess({
@@ -335,7 +358,10 @@ describe("ensureStarterChart", () => {
 
   it("refuses a 409 unique_violation the re-read does not find, and fills no setting for it", async () => {
     const settings = new InMemorySettingsStore();
-    const report = await run(fakeAccess({ results: { "2000": refusal(409, "unique_violation") } }), settings);
+    const report = await run(
+      fakeAccess({ results: { "2000": refusal(409, "unique_violation") } }),
+      settings,
+    );
     expect(report.outcome).toBe("partial");
     expect(report.refused).toEqual([{ code: "2000", status: 409, error: "unique_violation" }]);
     expect(report.existing).toEqual([]);
@@ -359,29 +385,39 @@ describe("ensureStarterChart", () => {
     ["type_mismatch", account("4000", { account_type: "expense" })],
     ["archived", account("4000", { status: "archived" })],
     ["not_postable", account("4000", { is_postable: false })],
-  ] as const)("skips a setting whose existing account is %s, and fills the rest", async (reason, existing) => {
-    const settings = new InMemorySettingsStore();
-    const report = await run(fakeAccess({ seed: [existing] }), settings);
-    expect(report.outcome).toBe("partial");
-    expect(report.existing).toEqual(["4000"]);
-    expect(report.settingsSkipped).toEqual([{ key: "revenueAccountCode", code: "4000", reason }]);
-    expect(report.settingsFilled).not.toContain("revenueAccountCode");
-    expect(report.settingsFilled).toHaveLength(33);
-    expect((await settings.get(TENANT)).finance?.revenueAccountCode).toBeUndefined();
-  });
+  ] as const)(
+    "skips a setting whose existing account is %s, and fills the rest",
+    async (reason, existing) => {
+      const settings = new InMemorySettingsStore();
+      const report = await run(fakeAccess({ seed: [existing] }), settings);
+      expect(report.outcome).toBe("partial");
+      expect(report.existing).toEqual(["4000"]);
+      expect(report.settingsSkipped).toEqual([{ key: "revenueAccountCode", code: "4000", reason }]);
+      expect(report.settingsFilled).not.toContain("revenueAccountCode");
+      expect(report.settingsFilled).toHaveLength(33);
+      expect((await settings.get(TENANT)).finance?.revenueAccountCode).toBeUndefined();
+    },
+  );
 
   it("skips a setting whose code two accounts carry, as duplicated", async () => {
     const settings = new InMemorySettingsStore();
     const report = await run(fakeAccess({ seed: [account("1100"), account("1100")] }), settings);
     expect(report.outcome).toBe("partial");
-    expect(report.settingsSkipped).toEqual([{ key: "arAccountCode", code: "1100", reason: "duplicated" }]);
+    expect(report.settingsSkipped).toEqual([
+      { key: "arAccountCode", code: "1100", reason: "duplicated" },
+    ]);
     expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
   });
 
   it("does not report a skipped setting an admin had already set", async () => {
     const settings = new InMemorySettingsStore();
     await settings.put(TENANT, { finance: { revenueAccountCode: "REV" } });
-    const fake = fakeAccess({ seed: [account("4000", { account_type: "expense" }), account("REV", { account_type: "revenue" })] });
+    const fake = fakeAccess({
+      seed: [
+        account("4000", { account_type: "expense" }),
+        account("REV", { account_type: "revenue" }),
+      ],
+    });
     const report = await run(fake, settings);
     expect(report.settingsSkipped).toEqual([]);
     expect(report.settingsDangling).toEqual([]);
@@ -425,7 +461,9 @@ describe("ensureStarterChart", () => {
   });
 
   it("writes nothing when the first read is past the ceiling", async () => {
-    const fake = fakeAccess({ readErrors: { 0: new ReadCeilingExceeded(STARTER_CHART_ENTITY, 1000, "x") } });
+    const fake = fakeAccess({
+      readErrors: { 0: new ReadCeilingExceeded(STARTER_CHART_ENTITY, 1000, "x") },
+    });
     const settings = new InMemorySettingsStore();
     const report = await run(fake, settings);
     expect(report.outcome).toBe("duplicates_present");
@@ -436,7 +474,9 @@ describe("ensureStarterChart", () => {
   });
 
   it("keeps what it created and fills nothing when the re-read is past the ceiling", async () => {
-    const fake = fakeAccess({ readErrors: { 1: new ReadCeilingExceeded(STARTER_CHART_ENTITY, 1000, "x") } });
+    const fake = fakeAccess({
+      readErrors: { 1: new ReadCeilingExceeded(STARTER_CHART_ENTITY, 1000, "x") },
+    });
     const settings = new InMemorySettingsStore();
     const report = await run(fake, settings);
     expect(report.outcome).toBe("duplicates_present");
@@ -481,7 +521,9 @@ describe("ensureStarterChart", () => {
     const settings = new InMemorySettingsStore();
     const report = await run(fake, settings);
     expect(report.outcome).toBe("partial");
-    expect(report.settingsSkipped).toEqual([{ key: "arAccountCode", code: "1100", reason: "absent" }]);
+    expect(report.settingsSkipped).toEqual([
+      { key: "arAccountCode", code: "1100", reason: "absent" },
+    ]);
     expect(report.settingsFilled).not.toContain("arAccountCode");
     expect((await settings.get(TENANT)).finance?.arAccountCode).toBeUndefined();
   });
@@ -490,7 +532,10 @@ describe("ensureStarterChart", () => {
     const settings = filler((_t, codes) => {
       const inEffect: Partial<Record<FinanceAccountCodeKey, string>> = { ...codes };
       delete inEffect.cashAccountCode;
-      return Promise.resolve({ filled: Object.keys(inEffect) as FinanceAccountCodeKey[], inEffect });
+      return Promise.resolve({
+        filled: Object.keys(inEffect) as FinanceAccountCodeKey[],
+        inEffect,
+      });
     });
     const report = await run(fakeAccess(), settings);
     expect(report.refused).toEqual([]);
@@ -514,7 +559,10 @@ describe("ensureStarterChart", () => {
         this.name = "SettingsRowUnreadable";
       }
     }
-    const fake = fakeAccess({ seed: [account("1000")], results: { "1100": refusal(403, "forbidden") } });
+    const fake = fakeAccess({
+      seed: [account("1000")],
+      results: { "1100": refusal(403, "forbidden") },
+    });
     const report = await run(
       fake,
       filler(() => Promise.reject(new SettingsRowUnreadable())),
@@ -537,13 +585,18 @@ describe("ensureStarterChart", () => {
     expect(report.outcome).toBe("partial");
     expect(report.settingsDangling).toEqual([{ key: "arAccountCode", code: "AR" }]);
     expect(report.refused).toEqual([]);
-    expect(fake.reads[2]).toEqual({ filters: [{ field: "account_code", op: "in", value: ["AR"] }] });
+    expect(fake.reads[2]).toEqual({
+      filters: [{ field: "account_code", op: "in", value: ["AR"] }],
+    });
   });
 
   it("does not report an admin-set code naming a non-chart account that exists", async () => {
     const settings = new InMemorySettingsStore();
     await settings.put(TENANT, { finance: { arAccountCode: "AR-CUSTOM", rounding: "half_even" } });
-    const report = await run(fakeAccess({ seed: [account("AR-CUSTOM", { account_type: "asset" })] }), settings);
+    const report = await run(
+      fakeAccess({ seed: [account("AR-CUSTOM", { account_type: "asset" })] }),
+      settings,
+    );
     expect(report.outcome).toBe("complete");
     expect(report.settingsDangling).toEqual([]);
     expect(report.settingsFilled).not.toContain("arAccountCode");
@@ -557,15 +610,18 @@ describe("ensureStarterChart", () => {
   it.each([
     ["a failing read", new Error("connection reset")],
     ["a ceiling", new ReadCeilingExceeded(STARTER_CHART_ENTITY, 1000, "x")],
-  ])("answers settingsDangling null, and partial, when the extra read hits %s", async (_label, error) => {
-    const settings = new InMemorySettingsStore();
-    await settings.put(TENANT, { finance: { arAccountCode: "AR-CUSTOM" } });
-    const report = await run(fakeAccess({ readErrors: { 2: error } }), settings);
-    expect(report.settingsDangling).toBeNull();
-    expect(report.outcome).toBe("partial");
-    expect(report.refused).toEqual([]);
-    expect(report.settingsFilled).toHaveLength(33);
-  });
+  ])(
+    "answers settingsDangling null, and partial, when the extra read hits %s",
+    async (_label, error) => {
+      const settings = new InMemorySettingsStore();
+      await settings.put(TENANT, { finance: { arAccountCode: "AR-CUSTOM" } });
+      const report = await run(fakeAccess({ readErrors: { 2: error } }), settings);
+      expect(report.settingsDangling).toBeNull();
+      expect(report.outcome).toBe("partial");
+      expect(report.refused).toEqual([]);
+      expect(report.settingsFilled).toHaveLength(33);
+    },
+  );
 
   it.each(["", "  "])("treats a blank admin code (%j) as unset and fills it", async (blank) => {
     const settings = new InMemorySettingsStore();
@@ -583,7 +639,13 @@ describe("ensureStarterChart", () => {
     const writes = fake.bodies.length;
     const second = await run(fake, settings);
     expect(fake.bodies).toHaveLength(writes);
-    expect(second).toMatchObject({ outcome: "complete", created: [], refused: [], settingsFilled: [], settingsSkipped: [] });
+    expect(second).toMatchObject({
+      outcome: "complete",
+      created: [],
+      refused: [],
+      settingsFilled: [],
+      settingsSkipped: [],
+    });
     expect(second.existing).toEqual(CODES);
   });
 
@@ -592,12 +654,23 @@ describe("ensureStarterChart", () => {
     await run(fakeAccess({ results: { "1100": refusal(503, "store_unavailable") } }), settings);
     const second = fakeAccess({ seed: CODES.filter((c) => c !== "1100").map((c) => account(c)) });
     const report = await run(second, settings);
-    expect(report).toMatchObject({ outcome: "complete", created: ["1100"], settingsFilled: ["arAccountCode"] });
+    expect(report).toMatchObject({
+      outcome: "complete",
+      created: ["1100"],
+      settingsFilled: ["arAccountCode"],
+    });
   });
 
   it("reaches every outcome it declares", () => {
     expect([...STARTER_CHART_OUTCOMES].sort()).toEqual(
-      ["complete", "duplicates_present", "not_served", "partial", "refused", "settings_unwritten"].sort(),
+      [
+        "complete",
+        "duplicates_present",
+        "not_served",
+        "partial",
+        "refused",
+        "settings_unwritten",
+      ].sort(),
     );
   });
 
@@ -621,7 +694,12 @@ describe("ensureStarterChart", () => {
       requestRemittancePosting: true,
     };
     const first = await ensureStarterChart(input);
-    expect(first).toMatchObject({ outcome: "complete", refused: [], settingsSkipped: [], settingsDangling: [] });
+    expect(first).toMatchObject({
+      outcome: "complete",
+      refused: [],
+      settingsSkipped: [],
+      settingsDangling: [],
+    });
     expect(first.created).toEqual(CODES);
     const rows = await compiled.systemEntityAccess
       .forTenant(TENANT, ACTOR)
@@ -629,14 +707,25 @@ describe("ensureStarterChart", () => {
     expect(rows).toHaveLength(41);
     expect(rows.every((r) => r["currency"] === "USD" && r["status"] === "active")).toBe(true);
     const second = await ensureStarterChart(input);
-    expect(second).toMatchObject({ outcome: "complete", created: [], settingsFilled: [], settingsSkipped: [] });
+    expect(second).toMatchObject({
+      outcome: "complete",
+      created: [],
+      settingsFilled: [],
+      settingsSkipped: [],
+    });
     expect(second.existing).toEqual(CODES);
   });
 
   describe("the tax remittance posting mode (ADR-0467)", () => {
-    const WIRING: TaxRemittanceWiring = { entity: "TaxReturn", stateField: "state", reverseTransition: "reverse_payment" };
+    const WIRING: TaxRemittanceWiring = {
+      entity: "TaxReturn",
+      stateField: "state",
+      reverseTransition: "reverse_payment",
+    };
 
-    async function storeWith(document: Parameters<InMemorySettingsStore["put"]>[1]): Promise<InMemorySettingsStore> {
+    async function storeWith(
+      document: Parameters<InMemorySettingsStore["put"]>[1],
+    ): Promise<InMemorySettingsStore> {
       const settings = new InMemorySettingsStore();
       await settings.put(TENANT, document);
       return settings;
@@ -665,22 +754,35 @@ describe("ensureStarterChart", () => {
       // The mode is reported beside the account codes, never among them.
       expect(report.settingsFilled).toEqual([...FINANCE_ACCOUNT_CODE_KEYS]);
       expect(fake.taxReturnReads).toEqual([
-        { query: { filters: [{ field: "state", op: "in", value: ["filed", "amended", "paid"] }] }, ceiling: 1000 },
+        {
+          query: { filters: [{ field: "state", op: "in", value: ["filed", "amended", "paid"] }] },
+          ceiling: 1000,
+        },
       ]);
     });
 
     it("filled: on a tenant whose every code is already set, the mode alone is written", async () => {
       const settings = new InMemorySettingsStore();
       await run(fakeAccess(), settings);
-      await settings.put(TENANT, { ...(await settings.get(TENANT)), defaults: { currency: "USD" } });
-      const report = await run(fakeAccess({ seed: STARTER_CHART.map((a) => account(a.code)) }), settings, WIRING);
+      await settings.put(TENANT, {
+        ...(await settings.get(TENANT)),
+        defaults: { currency: "USD" },
+      });
+      const report = await run(
+        fakeAccess({ seed: STARTER_CHART.map((a) => account(a.code)) }),
+        settings,
+        WIRING,
+      );
       expect(report.settingsFilled).toEqual([]);
       expect(report.remittancePosting).toBe("filled");
       expect((await settings.get(TENANT)).finance?.taxRemittancePosting).toBe("on_mark_paid");
     });
 
     it("already_set: a mode an admin chose is kept, and no return is read", async () => {
-      const settings = await storeWith({ defaults: { currency: "USD" }, finance: { taxRemittancePosting: "manual_journal" } });
+      const settings = await storeWith({
+        defaults: { currency: "USD" },
+        finance: { taxRemittancePosting: "manual_journal" },
+      });
       const fake = fakeAccess();
       const report = await run(fake, settings, WIRING);
       expect(report.remittancePosting).toBe("already_set");
@@ -691,7 +793,11 @@ describe("ensureStarterChart", () => {
     it("skipped_returns_outstanding: a filed or amended return withholds the mode", async () => {
       for (const state of ["filed", "amended"]) {
         const settings = await storeWith({ defaults: { currency: "USD" } });
-        const report = await run(fakeAccess({ taxReturns: [{ id: "rec_tr1", state }] }), settings, WIRING);
+        const report = await run(
+          fakeAccess({ taxReturns: [{ id: "rec_tr1", state }] }),
+          settings,
+          WIRING,
+        );
         expect(report.remittancePosting).toBe("skipped_returns_outstanding");
         expect((await settings.get(TENANT)).finance?.taxRemittancePosting).toBeUndefined();
         // The account codes are still filled: the skip is about the mode alone.
@@ -702,7 +808,9 @@ describe("ensureStarterChart", () => {
     it("skipped_returns_outstanding: more returns than the read's ceiling is the same answer", async () => {
       const settings = await storeWith({ defaults: { currency: "USD" } });
       const fake = fakeAccess({ taxReturnReadError: new ReadCeilingExceeded("TaxReturn", 1, "x") });
-      expect((await run(fake, settings, WIRING)).remittancePosting).toBe("skipped_returns_outstanding");
+      expect((await run(fake, settings, WIRING)).remittancePosting).toBe(
+        "skipped_returns_outstanding",
+      );
     });
 
     it("control: a draft or ready return, or a paid one whose remittance was recorded here, does not withhold the mode", async () => {
@@ -712,13 +820,17 @@ describe("ensureStarterChart", () => {
         { id: "rec_tr1", state: "ready" },
         { id: "rec_tr2", state: "paid", remitted_at: "2026-02-01T00:00:00.000Z" },
       ];
-      expect((await run(fakeAccess({ taxReturns: returns }), settings, WIRING)).remittancePosting).toBe("filled");
+      expect(
+        (await run(fakeAccess({ taxReturns: returns }), settings, WIRING)).remittancePosting,
+      ).toBe("filled");
     });
 
     it("skipped_returns_outstanding: a paid return with no remittance recorded here was journalled by hand", async () => {
       const settings = await storeWith({ defaults: { currency: "USD" } });
       const fake = fakeAccess({ taxReturns: [{ id: "rec_tr1", state: "paid" }] });
-      expect((await run(fake, settings, WIRING)).remittancePosting).toBe("skipped_returns_outstanding");
+      expect((await run(fake, settings, WIRING)).remittancePosting).toBe(
+        "skipped_returns_outstanding",
+      );
       expect((await settings.get(TENANT)).finance?.taxRemittancePosting).toBeUndefined();
     });
 
@@ -731,8 +843,13 @@ describe("ensureStarterChart", () => {
       expect((await settings.get(TENANT)).finance?.taxRemittancePosting).toBeUndefined();
       expect(fake.taxReturnReads).toEqual([]);
       // A mode an admin chose is still reported as chosen.
-      const chosen = await storeWith({ defaults: { currency: "USD" }, finance: { taxRemittancePosting: "manual_journal" } });
-      expect((await run(fakeAccess(), chosen, WIRING, false)).remittancePosting).toBe("already_set");
+      const chosen = await storeWith({
+        defaults: { currency: "USD" },
+        finance: { taxRemittancePosting: "manual_journal" },
+      });
+      expect((await run(fakeAccess(), chosen, WIRING, false)).remittancePosting).toBe(
+        "already_set",
+      );
     });
 
     it("skipped_functional_currency_undeclared: no defaults.currency, and no return is read", async () => {
@@ -751,9 +868,9 @@ describe("ensureStarterChart", () => {
       expect((await run(fake, unwired, null)).remittancePosting).toBe("skipped_unwired");
       expect(fake.taxReturnReads).toEqual([]);
       const notServed = await storeWith({ defaults: { currency: "USD" } });
-      expect((await run(fakeAccess({ servesTaxReturn: false }), notServed, WIRING)).remittancePosting).toBe(
-        "skipped_unwired",
-      );
+      expect(
+        (await run(fakeAccess({ servesTaxReturn: false }), notServed, WIRING)).remittancePosting,
+      ).toBe("skipped_unwired");
       expect((await unwired.get(TENANT)).finance?.taxRemittancePosting).toBeUndefined();
     });
 
@@ -771,14 +888,20 @@ describe("ensureStarterChart", () => {
       const settings: ChartSettings = {
         fillUnsetFinanceAccountCodes: (_t, codes) => {
           const { taxRemittancePosting: _mode, ...accountCodes } = codes;
-          return Promise.resolve({ filled: Object.keys(accountCodes) as FinanceAccountCodeKey[], inEffect: accountCodes });
+          return Promise.resolve({
+            filled: Object.keys(accountCodes) as FinanceAccountCodeKey[],
+            inEffect: accountCodes,
+          });
         },
         get: () => {
           reads += 1;
           return Promise.resolve(
             reads === 1
               ? { defaults: { currency: "USD" } }
-              : { defaults: { currency: "USD" }, finance: { taxRemittancePosting: "manual_journal" as const } },
+              : {
+                  defaults: { currency: "USD" },
+                  finance: { taxRemittancePosting: "manual_journal" as const },
+                },
           );
         },
       };
@@ -788,7 +911,9 @@ describe("ensureStarterChart", () => {
         reads += 1;
         return Promise.resolve(reads === 1 ? { defaults: { currency: "USD" } } : {});
       };
-      expect((await run(fakeAccess(), settings, WIRING)).remittancePosting).toBe("skipped_functional_currency_undeclared");
+      expect((await run(fakeAccess(), settings, WIRING)).remittancePosting).toBe(
+        "skipped_functional_currency_undeclared",
+      );
     });
 
     it("asks the fill for the mode exactly when the decision is to request it", async () => {
@@ -801,7 +926,11 @@ describe("ensureStarterChart", () => {
         get: () => Promise.resolve(document),
       });
       await run(fakeAccess(), recording({ defaults: { currency: "USD" } }), WIRING);
-      await run(fakeAccess({ taxReturns: [{ id: "r", state: "filed" }] }), recording({ defaults: { currency: "USD" } }), WIRING);
+      await run(
+        fakeAccess({ taxReturns: [{ id: "r", state: "filed" }] }),
+        recording({ defaults: { currency: "USD" } }),
+        WIRING,
+      );
       await run(fakeAccess(), recording({}), WIRING);
       expect(requests).toEqual(["on_mark_paid", undefined, undefined]);
     });
@@ -852,7 +981,11 @@ describe("ensureStarterChart", () => {
       expect(first.remittancePosting).toBe("filled");
 
       const OTHER = "22222222-2222-4222-8222-222222222222";
-      await store.create(OTHER, "TaxReturn", { id: "rec_tr_filed", return_number: "TAX-1", state: "filed" });
+      await store.create(OTHER, "TaxReturn", {
+        id: "rec_tr_filed",
+        return_number: "TAX-1",
+        state: "filed",
+      });
       const withReturn = new InMemorySettingsStore();
       await withReturn.put(OTHER, { defaults: { currency: "USD" } });
       const second = await ensureStarterChart({ ...input, tenantId: OTHER, settings: withReturn });
@@ -888,7 +1021,10 @@ describe("starterChartActorCapability (ADR-0480)", () => {
 
   it("warns when no role is configured, and is not_served without a LedgerAccount", () => {
     expect(starterChartActorCapability(core, []).kind).toBe("cannot_create");
-    const bare = { ...core, entities: (core.entities ?? []).filter((e) => e.name !== "LedgerAccount") };
+    const bare = {
+      ...core,
+      entities: (core.entities ?? []).filter((e) => e.name !== "LedgerAccount"),
+    };
     const cap = starterChartActorCapability(bare, ["erp_admin"]);
     expect(cap).toEqual({ kind: "not_served" });
     expect(formatStarterChartActorCapability(cap).level).toBe("info");

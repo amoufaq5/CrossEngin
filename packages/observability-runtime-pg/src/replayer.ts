@@ -83,7 +83,11 @@ export function verifyEnforcementActionShape(
   if (action.killSwitchId !== null && action.flagId === null) {
     at("kill_switch_without_flag", "kill switch recorded without the flag it overrides");
   }
-  if (action.decision === "breach_opened" && action.flagId !== null && action.killSwitchId === null) {
+  if (
+    action.decision === "breach_opened" &&
+    action.flagId !== null &&
+    action.killSwitchId === null
+  ) {
     at(
       "rollback_unrecorded",
       `a rollback of ${action.flagId} was declared and no kill switch was recorded for it`,

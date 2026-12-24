@@ -102,9 +102,10 @@ describe("estimateRequestCost", () => {
   it("refuses a CJK prompt a ceiling would have admitted on its character count alone", () => {
     const text = "汉".repeat(40_000);
     const ceiling = { maxDollars: 0.04 };
-    expect(admitRequestCost(ceiling, { pricing: PAID, promptChars: text.length, maxOutputTokens: 0 }).outcome).toBe(
-      "admit",
-    );
+    expect(
+      admitRequestCost(ceiling, { pricing: PAID, promptChars: text.length, maxOutputTokens: 0 })
+        .outcome,
+    ).toBe("admit");
     expect(
       admitRequestCost(ceiling, {
         pricing: PAID,
@@ -125,7 +126,11 @@ describe("estimateRequestCost", () => {
   });
 
   it("discounts cached input tokens at the cached rate", () => {
-    const plain = estimateRequestCost({ pricing: PAID_CACHED, promptChars: 3500, maxOutputTokens: 0 });
+    const plain = estimateRequestCost({
+      pricing: PAID_CACHED,
+      promptChars: 3500,
+      maxOutputTokens: 0,
+    });
     const cached = estimateRequestCost({
       pricing: PAID_CACHED,
       promptChars: 3500,
@@ -305,7 +310,11 @@ describe("StreamCostMeter", () => {
   });
 
   it("never aborts a free-priced provider", () => {
-    const m = new StreamCostMeter({ pricing: FREE, ceiling: { maxDollars: 0 }, inputTokens: 10_000 });
+    const m = new StreamCostMeter({
+      pricing: FREE,
+      ceiling: { maxDollars: 0 },
+      inputTokens: 10_000,
+    });
     expect(m.accrueChars(5_000_000)).toBe("continue");
   });
 
@@ -318,13 +327,32 @@ describe("StreamCostMeter", () => {
 
 describe("attachment input tokens (ADR-0498)", () => {
   it("adds the attachments' bound to the text estimate and prices it", () => {
-    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: 5_000 })).toBe(6000);
-    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, promptText: ["x".repeat(3500)], attachmentInputTokens: 10 })).toBe(1010);
-    const withImage = estimateRequestCost({ pricing: PAID, promptChars: 0, maxOutputTokens: 0, attachmentInputTokens: 1_000_000 });
-    expect(withImage.kind === "bounded" && withImage.dollars).toBeCloseTo(PAID.inputPerMillionTokens, 10);
+    expect(
+      estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: 5_000 }),
+    ).toBe(6000);
+    expect(
+      estimateInputTokens({
+        pricing: PAID,
+        promptChars: 3500,
+        promptText: ["x".repeat(3500)],
+        attachmentInputTokens: 10,
+      }),
+    ).toBe(1010);
+    const withImage = estimateRequestCost({
+      pricing: PAID,
+      promptChars: 0,
+      maxOutputTokens: 0,
+      attachmentInputTokens: 1_000_000,
+    });
+    expect(withImage.kind === "bounded" && withImage.dollars).toBeCloseTo(
+      PAID.inputPerMillionTokens,
+      10,
+    );
   });
 
   it("treats an absent bound as zero and never lowers the estimate", () => {
-    expect(estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: -5 })).toBe(1000);
+    expect(
+      estimateInputTokens({ pricing: PAID, promptChars: 3500, attachmentInputTokens: -5 }),
+    ).toBe(1000);
   });
 });

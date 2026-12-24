@@ -48,13 +48,15 @@ interface CapturedCall {
   body: string;
 }
 
-function buildFetch(opts: {
-  status?: number;
-  responseBody?: string;
-  asStream?: boolean;
-  capture?: CapturedCall[];
-  throwOnce?: Error;
-} = {}): FetchLike {
+function buildFetch(
+  opts: {
+    status?: number;
+    responseBody?: string;
+    asStream?: boolean;
+    capture?: CapturedCall[];
+    throwOnce?: Error;
+  } = {},
+): FetchLike {
   const status = opts.status ?? 200;
   const responseBody = opts.responseBody ?? STREAM_SAMPLE;
   let didThrow = false;
@@ -163,7 +165,11 @@ describe("AnthropicProvider — constructor", () => {
   it("refuses an inactivity timeout that is not a positive number", () => {
     expect(
       () =>
-        new AnthropicProvider({ apiKey: API_KEY, defaultModel: "claude-sonnet-4-6", inactivityTimeoutMs: 0 }),
+        new AnthropicProvider({
+          apiKey: API_KEY,
+          defaultModel: "claude-sonnet-4-6",
+          inactivityTimeoutMs: 0,
+        }),
     ).toThrow(/inactivity timeout/);
   });
 });
@@ -359,7 +365,9 @@ describe("AnthropicProvider.complete (streaming)", () => {
       defaultModel: "claude-sonnet-4-6",
       fetch: buildFetch({
         status: 401,
-        responseBody: JSON.stringify({ error: { type: "authentication_error", message: "bad key" } }),
+        responseBody: JSON.stringify({
+          error: { type: "authentication_error", message: "bad key" },
+        }),
       }),
     });
     await expect(async () => {
@@ -436,9 +444,9 @@ describe("AnthropicProvider.embed", () => {
       apiKey: API_KEY,
       defaultModel: "claude-sonnet-4-6",
     });
-    await expect(
-      provider.embed({ texts: ["hello"], tenantId: TENANT }),
-    ).rejects.toMatchObject({ kind: "invalid_request_error" });
+    await expect(provider.embed({ texts: ["hello"], tenantId: TENANT })).rejects.toMatchObject({
+      kind: "invalid_request_error",
+    });
   });
 });
 

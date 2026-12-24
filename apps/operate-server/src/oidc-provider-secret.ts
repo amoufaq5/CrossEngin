@@ -18,7 +18,11 @@ const AAD_TAG = "crossengin.oidc-client-secret.v1";
 const aadFor = (tenantId: string): Uint8Array =>
   new TextEncoder().encode(JSON.stringify([AAD_TAG, tenantId]));
 
-export function sealClientSecret(secret: Uint8Array, tenantId: string, clientSecret: string): string {
+export function sealClientSecret(
+  secret: Uint8Array,
+  tenantId: string,
+  clientSecret: string,
+): string {
   const sealed = aeadSeal(
     deriveOidcClientSecretKey(secret, tenantId),
     new TextEncoder().encode(clientSecret),
@@ -42,7 +46,11 @@ export class OidcClientSecretUnopenable extends Error {
   }
 }
 
-export function openSealedClientSecret(secret: Uint8Array, tenantId: string, sealed: string): string {
+export function openSealedClientSecret(
+  secret: Uint8Array,
+  tenantId: string,
+  sealed: string,
+): string {
   const opened = aeadOpen(
     deriveOidcClientSecretKey(secret, tenantId),
     Buffer.from(sealed, "base64url"),

@@ -24,13 +24,26 @@ class FakeStripeApi {
   readonly requests: { method: string; path: string; body: string }[] = [];
   readonly idempotencyKeys: string[] = [];
 
-  fetch = async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
+  fetch = async (
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: string },
+  ) => {
     const u = new URL(url);
     const body = new URLSearchParams(init.body ?? "");
     this.requests.push({ method: init.method, path: u.pathname, body: init.body ?? "" });
-    if (init.headers["idempotency-key"] !== undefined) this.idempotencyKeys.push(init.headers["idempotency-key"]);
-    const ok = (json: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(json) });
-    const notFound = () => ({ ok: false, status: 404, text: async () => JSON.stringify({ error: { type: "invalid_request_error", message: "No such object" } }) });
+    if (init.headers["idempotency-key"] !== undefined)
+      this.idempotencyKeys.push(init.headers["idempotency-key"]);
+    const ok = (json: unknown) => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(json),
+    });
+    const notFound = () => ({
+      ok: false,
+      status: 404,
+      text: async () =>
+        JSON.stringify({ error: { type: "invalid_request_error", message: "No such object" } }),
+    });
     if (init.method === "GET" && u.pathname.startsWith("/v1/products/")) {
       const p = this.products.get(decodeURIComponent(u.pathname.slice("/v1/products/".length)));
       return p === undefined ? notFound() : ok(p);
@@ -52,7 +65,11 @@ class FakeStripeApi {
         unit_amount: Number(body.get("unit_amount")),
         currency: body.get("currency"),
         active: true,
-        recurring: { interval: body.get("recurring[interval]"), usage_type: body.get("recurring[usage_type]"), meter: body.get("recurring[meter]") },
+        recurring: {
+          interval: body.get("recurring[interval]"),
+          usage_type: body.get("recurring[usage_type]"),
+          meter: body.get("recurring[meter]"),
+        },
       };
       this.prices.push(p);
       return ok(p);
@@ -66,25 +83,36 @@ class FakeStripeApi {
       return ok(u.searchParams.getAll("expand[]").includes("applies_to") ? c : rest);
     }
     if (init.method === "POST" && u.pathname === "/v1/coupons") {
-      const products = [...body.keys()].filter((k) => k.startsWith("applies_to[products]")).map((k) => body.get(k));
+      const products = [...body.keys()]
+        .filter((k) => k.startsWith("applies_to[products]"))
+        .map((k) => body.get(k));
       const metadata = Object.fromEntries(
-        [...body.keys()].filter((k) => k.startsWith("metadata[")).map((k) => [k.slice(9, -1), body.get(k)]),
+        [...body.keys()]
+          .filter((k) => k.startsWith("metadata["))
+          .map((k) => [k.slice(9, -1), body.get(k)]),
       );
       const c: Record<string, unknown> = {
         id: body.get("id"),
         name: body.get("name"),
         percent_off: Number(body.get("percent_off")),
         duration: body.get("duration"),
-        duration_in_months: body.has("duration_in_months") ? Number(body.get("duration_in_months")) : null,
+        duration_in_months: body.has("duration_in_months")
+          ? Number(body.get("duration_in_months"))
+          : null,
         metadata,
         ...(products.length > 0 ? { applies_to: { products } } : {}),
       };
       this.coupons.set(String(c["id"]), c);
       return ok(c);
     }
-    if (init.method === "GET" && u.pathname === "/v1/billing/meters") return ok({ data: this.meters });
+    if (init.method === "GET" && u.pathname === "/v1/billing/meters")
+      return ok({ data: this.meters });
     if (init.method === "POST" && u.pathname === "/v1/billing/meters") {
-      const m = { id: `mtr_${this.meters.length.toString()}`, event_name: body.get("event_name"), status: "active" };
+      const m = {
+        id: `mtr_${this.meters.length.toString()}`,
+        event_name: body.get("event_name"),
+        status: "active",
+      };
       this.meters.push(m);
       return ok(m);
     }
@@ -92,18 +120,32 @@ class FakeStripeApi {
   };
 
   client(): StripeClient {
-    return new StripeClient({ apiKey: "sk_test_x", fetchImpl: this.fetch, baseUrl: "http://stripe.test" });
+    return new StripeClient({
+      apiKey: "sk_test_x",
+      fetchImpl: this.fetch,
+      baseUrl: "http://stripe.test",
+    });
   }
 }
 
 describe("setUpStripeCatalog", () => {
   it("plans without writing: everything would be created on an empty account", async () => {
     const api = new FakeStripeApi();
-    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, { apply: false });
+    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, {
+      apply: false,
+    });
     expect(report.applied).toBe(false);
     expect(api.requests.filter((r) => r.method === "POST")).toEqual([]);
-    const counts = report.actions.reduce<Record<string, number>>((acc, a) => ({ ...acc, [`${a.kind}:${a.state}`]: (acc[`${a.kind}:${a.state}`] ?? 0) + 1 }), {});
-    expect(counts).toEqual({ "product:would_create": 4, "meter:would_create": 1, "price:would_create": 32, "coupon:would_create": 2 });
+    const counts = report.actions.reduce<Record<string, number>>(
+      (acc, a) => ({ ...acc, [`${a.kind}:${a.state}`]: (acc[`${a.kind}:${a.state}`] ?? 0) + 1 }),
+      {},
+    );
+    expect(counts).toEqual({
+      "product:would_create": 4,
+      "meter:would_create": 1,
+      "price:would_create": 32,
+      "coupon:would_create": 2,
+    });
   });
 
   it("creates four products, one meter, thirty-two prices and the two coupons, and a second run creates nothing", async () => {
@@ -113,7 +155,10 @@ describe("setUpStripeCatalog", () => {
     expect(api.products.size).toBe(4);
     expect(api.meters).toHaveLength(1);
     expect(api.prices).toHaveLength(32);
-    expect(api.coupons.get("crossengin_nonprofit_30")).toMatchObject({ percent_off: 30, duration: "forever" });
+    expect(api.coupons.get("crossengin_nonprofit_30")).toMatchObject({
+      percent_off: 30,
+      duration: "forever",
+    });
     expect(api.coupons.get("crossengin_nonprofit_30")?.["applies_to"]).toBeUndefined();
     expect(api.coupons.get("crossengin_crm_pharma_first_month_free")).toMatchObject({
       percent_off: 100,
@@ -134,9 +179,14 @@ describe("setUpStripeCatalog", () => {
     const api = new FakeStripeApi();
     await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, { apply: true });
     const byKey = new Map(api.prices.map((p) => [String(p["lookup_key"]), p]));
-    expect(byKey.get("crossengin_erp_core_u10_month")).toMatchObject({ unit_amount: 14_900, currency: "usd" });
+    expect(byKey.get("crossengin_erp_core_u10_month")).toMatchObject({
+      unit_amount: 14_900,
+      currency: "usd",
+    });
     expect(byKey.get("crossengin_erp_core_u10_year")).toMatchObject({ unit_amount: 149_000 });
-    expect(byKey.get("crossengin_erp_industry_pack_u200_month")).toMatchObject({ unit_amount: 59_000 });
+    expect(byKey.get("crossengin_erp_industry_pack_u200_month")).toMatchObject({
+      unit_amount: 59_000,
+    });
     expect(byKey.get("crossengin_crm_pharma_u100_year")).toMatchObject({ unit_amount: 1_199_000 });
     expect(byKey.get("crossengin_ai_overage_month")).toMatchObject({
       unit_amount: 1,
@@ -161,32 +211,44 @@ describe("setUpStripeCatalog", () => {
       state: "mismatch",
       detail: "price_old: amount 12900 ≠ 14900",
     });
-    expect(api.prices.filter((p) => p["lookup_key"] === "crossengin_erp_core_u10_month")).toHaveLength(1);
+    expect(
+      api.prices.filter((p) => p["lookup_key"] === "crossengin_erp_core_u10_month"),
+    ).toHaveLength(1);
     expect(formatCatalogSetupReport(report)).toContain("mismatch");
   });
 });
 
 describe("the stripe-catalog command's inputs", () => {
   it("parses --apply, --plan-catalog and --format, and refuses anything else", () => {
-    expect(parseStripeCatalogArgs(["--apply", "--format", "json"])).toEqual({ help: false, apply: true, planCatalogFile: null, format: "json" });
+    expect(parseStripeCatalogArgs(["--apply", "--format", "json"])).toEqual({
+      help: false,
+      apply: true,
+      planCatalogFile: null,
+      format: "json",
+    });
     expect(() => parseStripeCatalogArgs(["--key", "sk"])).toThrow(/unknown argument/);
   });
 
   it("reads the key from the environment, refusing two that differ", () => {
     expect(resolveStripeCatalogKey({ STRIPE_SECRET_KEY: "sk_a" })).toBe("sk_a");
-    expect(resolveStripeCatalogKey({ STRIPE_API_KEY: "sk_a", STRIPE_SECRET_KEY: "sk_a" })).toBe("sk_a");
-    expect(() => resolveStripeCatalogKey({ STRIPE_API_KEY: "sk_a", STRIPE_SECRET_KEY: "sk_b" })).toThrow(/differ/);
+    expect(resolveStripeCatalogKey({ STRIPE_API_KEY: "sk_a", STRIPE_SECRET_KEY: "sk_a" })).toBe(
+      "sk_a",
+    );
+    expect(() =>
+      resolveStripeCatalogKey({ STRIPE_API_KEY: "sk_a", STRIPE_SECRET_KEY: "sk_b" }),
+    ).toThrow(/differ/);
     expect(() => resolveStripeCatalogKey({})).toThrow(/needs STRIPE_API_KEY/);
   });
 
   it("admits https anywhere and plain http only on loopback", () => {
     expect(resolveStripeApiBaseUrl(undefined)).toBeNull();
     expect(resolveStripeApiBaseUrl("http://127.0.0.1:12111/")).toBe("http://127.0.0.1:12111");
-    expect(resolveStripeApiBaseUrl("https://stripe-mock.internal")).toBe("https://stripe-mock.internal");
+    expect(resolveStripeApiBaseUrl("https://stripe-mock.internal")).toBe(
+      "https://stripe-mock.internal",
+    );
     expect(() => resolveStripeApiBaseUrl("http://stripe.example.com")).toThrow(/loopback/);
   });
 });
-
 
 describe("the stripe-catalog command end to end", () => {
   function io(env: Record<string, string | undefined>, fetchImpl?: FakeStripeApi["fetch"]) {
@@ -229,7 +291,10 @@ describe("the stripe-catalog command end to end", () => {
     expect(run.err.join("")).toContain("needs STRIPE_API_KEY");
     expect(api.requests).toHaveLength(0);
 
-    const secret = io({ STRIPE_API_KEY: "sk_live_secret_value", STRIPE_API_BASE_URL: "http://stripe.example.com" }, api.fetch);
+    const secret = io(
+      { STRIPE_API_KEY: "sk_live_secret_value", STRIPE_API_BASE_URL: "http://stripe.example.com" },
+      api.fetch,
+    );
     expect(await runStripeCatalogCommand([], secret.io)).toBe(2);
     expect(secret.err.join("")).not.toContain("sk_live_secret_value");
   });
@@ -245,11 +310,14 @@ describe("the stripe-catalog command end to end", () => {
 // coupon whose terms differ is reported, never changed.
 describe("setUpStripeCatalog — coupons", () => {
   const CRM = "crossengin_crm_pharma_first_month_free";
-  const posts = (api: FakeStripeApi): number => api.requests.filter((r) => r.method === "POST").length;
+  const posts = (api: FakeStripeApi): number =>
+    api.requests.filter((r) => r.method === "POST").length;
 
   it("plans the CRM coupon with its terms and the product it is limited to", async () => {
     const api = new FakeStripeApi();
-    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, { apply: false });
+    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, {
+      apply: false,
+    });
     expect(report.actions.find((a) => a.key === CRM)).toEqual({
       kind: "coupon",
       key: CRM,
@@ -259,11 +327,23 @@ describe("setUpStripeCatalog — coupons", () => {
   });
 
   it.each([
-    ["an unrestricted coupon", { applies_to: undefined }, "applies to every product ≠ crossengin_crm_pharma"],
-    ["another product", { applies_to: { products: ["crossengin_erp_core"] } }, "applies to crossengin_erp_core ≠ crossengin_crm_pharma"],
+    [
+      "an unrestricted coupon",
+      { applies_to: undefined },
+      "applies to every product ≠ crossengin_crm_pharma",
+    ],
+    [
+      "another product",
+      { applies_to: { products: ["crossengin_erp_core"] } },
+      "applies to crossengin_erp_core ≠ crossengin_crm_pharma",
+    ],
     ["another duration", { duration: "forever" }, "duration forever ≠ once"],
     ["another percentage", { percent_off: 50 }, "percent off 50 ≠ 100"],
-    ["other declared metadata", { metadata: { crossengin_module: "erp_core", crossengin_offer: "first_month_free" } }, 'metadata crossengin_module "erp_core" ≠ "crm_pharma"'],
+    [
+      "other declared metadata",
+      { metadata: { crossengin_module: "erp_core", crossengin_offer: "first_month_free" } },
+      'metadata crossengin_module "erp_core" ≠ "crm_pharma"',
+    ],
   ])("reports %s and changes nothing", async (_label, over, detail) => {
     const api = new FakeStripeApi();
     await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, { apply: true });
@@ -293,8 +373,14 @@ describe("setUpStripeCatalog — coupons", () => {
 
   it("finds the non-profit coupon an earlier version created, with no metadata, as matching", async () => {
     const api = new FakeStripeApi();
-    api.coupons.set("crossengin_nonprofit_30", { id: "crossengin_nonprofit_30", percent_off: 30, duration: "forever" });
-    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, { apply: false });
+    api.coupons.set("crossengin_nonprofit_30", {
+      id: "crossengin_nonprofit_30",
+      percent_off: 30,
+      duration: "forever",
+    });
+    const report = await setUpStripeCatalog(api.client(), ACCEPTED_MODULE_CATALOG, {
+      apply: false,
+    });
     expect(report.actions.find((a) => a.key === "crossengin_nonprofit_30")?.state).toBe("exists");
   });
 });

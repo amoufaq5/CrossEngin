@@ -23,10 +23,7 @@ import {
   isAnthropicModel,
   type AnthropicModel,
 } from "@crossengin/ai-providers-anthropic";
-import {
-  DEFAULT_LOCAL_MODEL,
-  LocalLlmProvider,
-} from "@crossengin/ai-providers-local";
+import { DEFAULT_LOCAL_MODEL, LocalLlmProvider } from "@crossengin/ai-providers-local";
 import {
   OPENAI_PRICING_AS_OF,
   OpenAiProvider,
@@ -471,7 +468,10 @@ export interface DesignParentPack {
 }
 
 /** The parent a design over `manifest` extends: its slug, entity names, runnable jobs and labels. */
-export function designParentPackOf(manifest: Manifest, jobs: readonly JobDeclaration[]): DesignParentPack {
+export function designParentPackOf(
+  manifest: Manifest,
+  jobs: readonly JobDeclaration[],
+): DesignParentPack {
   return {
     slug: manifest.meta.slug,
     // `?? []`: `ManifestSchema.entities` is optional, and a parent declaring no entity forbids nothing.
@@ -531,7 +531,7 @@ export function buildDesignSystemPrompt(opts: {
     "- roles: record keyed by role name (snake_case); each value { name (MUST equal its record key), label: { en: string }, description }.",
     "- permissions: record keyed by entity name; each value { list, read, create, update, delete }, each of those { roles: [...] }. Grant only roles declared in roles, for entities declared in entities.",
     '- workflows: record keyed by workflow name (snake_case). Give every entity that moves through stages one, as { kind: "entityLifecycle", entity: EntityName, stateField: field_name, initialState: state_name, states: [...], transitions: [...] }.',
-    '- stateField MUST name one of that entity\'s own declared fields. Declare an enum field on the entity whose values are exactly the state names, and point stateField at it.',
+    "- stateField MUST name one of that entity's own declared fields. Declare an enum field on the entity whose values are exactly the state names, and point stateField at it.",
     '- Each state: { name (snake_case), label: { en: string }, category: "active"|"terminal" }. initialState must be one of them; every state must be reachable from initialState by following transitions; no transition may lead out of a "terminal" state.',
     '- Each transition: { name (snake_case), from: state_name | [state_names], to: state_name, trigger: { kind: "userAction" } }. Every from and every to MUST be the name of a declared state.',
     "- Say who may fire each transition: permissions.<Entity>.transitions = { <transition_name>: { roles: [...] } }. A name used there must be a transition declared in that entity's workflow, and the roles must be declared in roles.",
@@ -614,7 +614,9 @@ export function parentLineageIssues(
 export function designJobSpecLines(parent: DesignParentPack | null): readonly string[] {
   if (parent === null) return [];
   if (parent.jobs.length === 0) {
-    return ["- Declare no jobs: a job names its work by id only, and this deployment runs none a design could redeclare."];
+    return [
+      "- Declare no jobs: a job names its work by id only, and this deployment runs none a design could redeclare.",
+    ];
   }
   const listed = parent.jobs.map((j) => `${j.id} (${describeTrigger(j.trigger)})`).join("; ");
   return [
@@ -646,7 +648,10 @@ function describeTrigger(trigger: JobDeclaration["trigger"]): string {
  * retry like `parentLineageIssues`. Read over the design's own (unresolved) `jobs`, because an
  * inherited job is the parent's and runs as it runs.
  */
-export function designJobIssues(manifest: Manifest, parent: DesignParentPack | null): readonly string[] {
+export function designJobIssues(
+  manifest: Manifest,
+  parent: DesignParentPack | null,
+): readonly string[] {
   if (parent === null) return [];
   const runs = new Map(parent.jobs.map((j) => [j.id, j] as const));
   const issues: string[] = [];
@@ -663,7 +668,9 @@ export function designJobIssues(manifest: Manifest, parent: DesignParentPack | n
     if (comparison.kind === "withheld") {
       issues.push(
         `jobs.${job.id}: ${comparison.fields.join(", ")} must stay as this deployment declares it (${
-          comparison.reason === "trigger_differs" ? "the handler is written for that trigger's input" : "a data class may be raised, never lowered"
+          comparison.reason === "trigger_differs"
+            ? "the handler is written for that trigger's input"
+            : "a data class may be raised, never lowered"
         }); change only the schedule or the retry policy, or remove the declaration`,
       );
     }
@@ -690,7 +697,8 @@ export function designJobIssues(manifest: Manifest, parent: DesignParentPack | n
 export function moneyMarkerIssues(manifest: Manifest): readonly string[] {
   const issues: string[] = [];
   for (const [entity, fields] of moneyFieldIndexFromManifest(manifest)) {
-    if (fields.transaction.length === 0 || fields.ownCurrency || fields.parents.length > 0) continue;
+    if (fields.transaction.length === 0 || fields.ownCurrency || fields.parents.length > 0)
+      continue;
     issues.push(
       `${entity}: ${fields.transaction.join(", ")} ${fields.transaction.length === 1 ? "is" : "are"} money: "transaction", but ${entity} has no field named ${MONEY_CURRENCY_FIELD} and references no entity that has one, so the amount has no currency — add { "name": "${MONEY_CURRENCY_FIELD}", "type": { "kind": "text", "maxLength": 3 } } to ${entity}, or mark the field money: "functional" if it is in the company's own currency`,
     );
@@ -802,7 +810,10 @@ function correctiveForShape(shape: DesignOutputShape, wrapper: DesignOutputWrapp
  * The ensured roles the model did not declare itself, which `ensureRolesInManifest` grafted in. Only
  * those are excused from the label rule: a role the model wrote, the model labels.
  */
-function graftedRoleNames(raw: Record<string, unknown>, ensureRoles: readonly string[]): readonly string[] {
+function graftedRoleNames(
+  raw: Record<string, unknown>,
+  ensureRoles: readonly string[],
+): readonly string[] {
   const declared = isRecord(raw["roles"]) ? (raw["roles"] as Record<string, unknown>) : {};
   return ensureRoles.filter((role) => !isRecord(declared[role]));
 }
@@ -859,11 +870,12 @@ function graftFieldCreateArms(
  * declare (ADR-0560). Any other role is title-cased in English and given a generic Arabic label
  * carrying its identifier. `erp_admin` matches core's own label, for a standalone design.
  */
-const GRAFTED_ROLE_LABELS: Readonly<Record<string, { readonly en: string; readonly ar: string }>> = Object.freeze({
-  platform_admin: { en: "Platform Administrator", ar: "مسؤول المنصة" },
-  erp_admin: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
-  tenant_admin: { en: "Tenant Administrator", ar: "مسؤول المستأجر" },
-});
+const GRAFTED_ROLE_LABELS: Readonly<Record<string, { readonly en: string; readonly ar: string }>> =
+  Object.freeze({
+    platform_admin: { en: "Platform Administrator", ar: "مسؤول المنصة" },
+    erp_admin: { en: "ERP Administrator", ar: "مدير نظام تخطيط الموارد" },
+    tenant_admin: { en: "Tenant Administrator", ar: "مسؤول المستأجر" },
+  });
 
 const GRAFTED_ROLE_DESCRIPTION = Object.freeze({
   en: "Deployment operator role (auto-granted).",
@@ -877,7 +889,10 @@ const GRAFTED_ROLE_DESCRIPTION = Object.freeze({
  */
 export function graftedRoleLabel(role: string): { readonly en: string; readonly ar: string } {
   if (Object.hasOwn(GRAFTED_ROLE_LABELS, role)) return { ...GRAFTED_ROLE_LABELS[role]! };
-  return { en: role.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), ar: `مشغّل النشر (${role})` };
+  return {
+    en: role.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    ar: `مشغّل النشر (${role})`,
+  };
 }
 
 /**
@@ -896,7 +911,10 @@ function withGraftedRoleDescriptions(i18n: unknown, roles: readonly string[]): u
       continue;
     }
     const next: Record<string, unknown> = { ...bundle };
-    const text = locale === "ar" || locale.startsWith("ar-") ? GRAFTED_ROLE_DESCRIPTION.ar : GRAFTED_ROLE_DESCRIPTION.en;
+    const text =
+      locale === "ar" || locale.startsWith("ar-")
+        ? GRAFTED_ROLE_DESCRIPTION.ar
+        : GRAFTED_ROLE_DESCRIPTION.en;
     for (const role of roles) {
       const key = `role.${role}.description`;
       if (!(key in next)) next[key] = text;
@@ -925,7 +943,9 @@ export function ensureRolesInManifest(
 ): Record<string, unknown> {
   if (ensureRoles.length === 0) return manifest;
   const out: Record<string, unknown> = { ...manifest };
-  const roles: Record<string, unknown> = isRecord(out["roles"]) ? { ...(out["roles"] as Record<string, unknown>) } : {};
+  const roles: Record<string, unknown> = isRecord(out["roles"])
+    ? { ...(out["roles"] as Record<string, unknown>) }
+    : {};
   const bareGrafts: string[] = [];
   for (const role of ensureRoles) {
     if (!isRecord(roles[role])) {
@@ -955,7 +975,9 @@ export function ensureRolesInManifest(
   for (const entityName of entityNames) {
     const entityPerms: Record<string, unknown> = isRecord(permissions[entityName])
       ? { ...(permissions[entityName] as Record<string, unknown>) }
-      : Object.fromEntries(["list", "read", "create", "update", "delete"].map((op) => [op, { roles: [] }]));
+      : Object.fromEntries(
+          ["list", "read", "create", "update", "delete"].map((op) => [op, { roles: [] }]),
+        );
     const graftGrant = (grant: unknown): unknown => {
       if (!isRecord(grant) || !Array.isArray(grant["roles"])) return grant;
       const merged = [...(grant["roles"] as unknown[])];
@@ -1093,7 +1115,9 @@ export async function designManifest(opts: {
   if (opts.description.length > MAX_DESIGN_DESCRIPTION_CHARS) {
     return fail(
       "description_too_long",
-      [`description is ${opts.description.length} chars; the limit is ${MAX_DESIGN_DESCRIPTION_CHARS}`],
+      [
+        `description is ${opts.description.length} chars; the limit is ${MAX_DESIGN_DESCRIPTION_CHARS}`,
+      ],
       0,
       null,
     );
@@ -1123,7 +1147,9 @@ export async function designManifest(opts: {
     if (revisionBase === null) {
       return fail(
         "revision_base_unreadable",
-        ["the proposal being revised no longer parses as a manifest, so it cannot be shown to the model"],
+        [
+          "the proposal being revised no longer parses as a manifest, so it cannot be shown to the model",
+        ],
         0,
         null,
       );
@@ -1258,8 +1284,7 @@ export async function designManifest(opts: {
         maxOutputTokens: maxTokens,
         inflation,
       };
-      const estimate =
-        ceiling !== null ? admitRequestCost(ceiling, estimateInput) : null;
+      const estimate = ceiling !== null ? admitRequestCost(ceiling, estimateInput) : null;
       if (estimate !== null && estimate.outcome === "refuse") {
         // Terminal, not retryable: the prompt only ever grows across attempts, so the
         // next estimate cannot come out lower than this one.
@@ -1350,14 +1375,19 @@ export async function designManifest(opts: {
       } catch (err) {
         // The reservation stands, which over-counts by the difference: the safe direction for a
         // ledger whose under-count is the hole this exists to close.
-        console.warn("[ai-design] could not settle the monthly charge; the reservation stands", err);
+        console.warn(
+          "[ai-design] could not settle the monthly charge; the reservation stands",
+          err,
+        );
       }
     }
 
     if (streamError !== null) {
       record(
         "provider_error",
-        [`provider error: ${streamError instanceof Error ? streamError.message : String(streamError)}`],
+        [
+          `provider error: ${streamError instanceof Error ? streamError.message : String(streamError)}`,
+        ],
         text.length,
         null,
         null,
@@ -1492,9 +1522,18 @@ export async function designManifest(opts: {
     }
 
     const manifest: Manifest = parsed.data;
-    const lineageIssues = [...parentLineageIssues(manifest, opts.parentPack), ...designJobIssues(manifest, opts.parentPack)];
+    const lineageIssues = [
+      ...parentLineageIssues(manifest, opts.parentPack),
+      ...designJobIssues(manifest, opts.parentPack),
+    ];
     if (lineageIssues.length > 0) {
-      record("cross_validation_failed", lineageIssues, text.length, classified.shape, classified.wrapper);
+      record(
+        "cross_validation_failed",
+        lineageIssues,
+        text.length,
+        classified.shape,
+        classified.wrapper,
+      );
       messages.push({ role: "assistant", content: truncate(text, MAX_ASSISTANT_ECHO_CHARS) });
       messages.push({ role: "user", content: correctiveMessage(issues) });
       continue;
@@ -1524,7 +1563,9 @@ export async function designManifest(opts: {
       if (removals.length > 0) {
         record(
           "revision_removed_content",
-          removals.slice(0, MAX_FEEDBACK_ISSUES).map((r) => `revision removed ${formatRevisionRemoval(r)}`),
+          removals
+            .slice(0, MAX_FEEDBACK_ISSUES)
+            .map((r) => `revision removed ${formatRevisionRemoval(r)}`),
           text.length,
           classified.shape,
           classified.wrapper,
@@ -1645,7 +1686,9 @@ export function buildDesignDesigner(opts: {
       description: input.description,
       tenantId: input.tenantId,
       parentPack:
-        typeof opts.parentPack === "function" ? await opts.parentPack(input.tenantId) : opts.parentPack,
+        typeof opts.parentPack === "function"
+          ? await opts.parentPack(input.tenantId)
+          : opts.parentPack,
       ...(opts.tenantPseudonymFor !== null
         ? { tenantPseudonym: opts.tenantPseudonymFor(input.tenantId) }
         : {}),
@@ -1665,7 +1708,9 @@ export function buildDesignDesigner(opts: {
       ...(opts.maxTokens !== undefined ? { maxTokens: opts.maxTokens } : {}),
       ...(opts.providerLabel !== undefined ? { providerLabel: opts.providerLabel } : {}),
       ...(opts.ensureRoles !== undefined ? { ensureRoles: opts.ensureRoles } : {}),
-      ...(opts.maxRequestDollars !== undefined ? { maxRequestDollars: opts.maxRequestDollars } : {}),
+      ...(opts.maxRequestDollars !== undefined
+        ? { maxRequestDollars: opts.maxRequestDollars }
+        : {}),
       ...(listener !== undefined ? { onProgress: listener } : {}),
     });
   };
@@ -1676,7 +1721,12 @@ export function buildDesignDesigner(opts: {
  * a ceiling over a model priced at $0 is satisfied by every request, so it reads as enforced and
  * enforces nothing.
  */
-export const AI_PRICING_PROVENANCES = ["catalogue", "declared", "self_hosted_free", "unpriced"] as const;
+export const AI_PRICING_PROVENANCES = [
+  "catalogue",
+  "declared",
+  "self_hosted_free",
+  "unpriced",
+] as const;
 export type AiPricingProvenance = (typeof AI_PRICING_PROVENANCES)[number];
 
 /** A price an operator declares for the configured model, USD per million tokens. */
@@ -1729,7 +1779,10 @@ export interface DesignProviderBuildOptions {
  */
 function resolveLocalBaseUrl(
   env: NodeJS.ProcessEnv,
-): { readonly kind: "absent" } | { readonly kind: "malformed"; readonly raw: string } | { readonly kind: "present"; readonly baseUrl: string } {
+):
+  | { readonly kind: "absent" }
+  | { readonly kind: "malformed"; readonly raw: string }
+  | { readonly kind: "present"; readonly baseUrl: string } {
   const raw = env["LOCAL_LLM_BASE_URL"] ?? env["OLLAMA_BASE_URL"] ?? "";
   if (raw.length === 0) return { kind: "absent" };
   let parsed: URL;
@@ -1750,8 +1803,11 @@ export function buildDesignProviderFromEnv(
 ): DesignProviderBuild | null {
   const declared = opts?.declaredPrice;
   const timeout =
-    opts?.inactivityTimeoutMs !== undefined ? { inactivityTimeoutMs: opts.inactivityTimeoutMs } : {};
-  const cachedRate = (d: DeclaredModelPrice): number => d.cachedInputUsdPerMillion ?? d.inputUsdPerMillion;
+    opts?.inactivityTimeoutMs !== undefined
+      ? { inactivityTimeoutMs: opts.inactivityTimeoutMs }
+      : {};
+  const cachedRate = (d: DeclaredModelPrice): number =>
+    d.cachedInputUsdPerMillion ?? d.inputUsdPerMillion;
   // Self-hosted first, and refused outright when its base URL is unusable. Unlike an API key, a
   // local base URL has exactly one meaning in this process — "run the model on our own hardware" —
   // so honouring a stray ANTHROPIC_API_KEY instead would ship the tenant's business description to
@@ -1761,7 +1817,8 @@ export function buildDesignProviderFromEnv(
   if (local.kind === "present") {
     // No catalogue to gate against: a local server names its own models. Undeclared, its price is
     // zero per token, so no cost ceiling bounds it — which the boot line says rather than implies.
-    const model: string = opts?.model !== undefined && opts.model.length > 0 ? opts.model : DEFAULT_LOCAL_MODEL;
+    const model: string =
+      opts?.model !== undefined && opts.model.length > 0 ? opts.model : DEFAULT_LOCAL_MODEL;
     const apiKey = env["LOCAL_LLM_API_KEY"];
     const provider = new LocalLlmProvider({
       defaultModel: model,

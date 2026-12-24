@@ -28,7 +28,11 @@ function principal(): ResolvedPrincipal {
 
 // A save that says nothing about the revision it replaces is refused (ADR-0553), so the helper's
 // default is the explicit unconditional `*`; a test about the precondition passes its own headers.
-async function put(ctx: AdminContext, body: Record<string, unknown>, headers: Record<string, string> = { "if-match": "*" }) {
+async function put(
+  ctx: AdminContext,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = { "if-match": "*" },
+) {
   const out = await buildAdminSettingsUpdateHandler(ctx)({
     request: { headers } as never,
     route: {} as never,
@@ -37,7 +41,11 @@ async function put(ctx: AdminContext, body: Record<string, unknown>, headers: Re
     parsedBody: body,
   });
   if (out.kind !== "json") throw new Error("expected json");
-  return { status: out.status, body: out.body as Record<string, unknown>, etag: out.headers?.["etag"] ?? null };
+  return {
+    status: out.status,
+    body: out.body as Record<string, unknown>,
+    etag: out.headers?.["etag"] ?? null,
+  };
 }
 
 async function get(ctx: AdminContext) {
@@ -49,7 +57,11 @@ async function get(ctx: AdminContext) {
     parsedBody: null,
   });
   if (out.kind !== "json") throw new Error("expected json");
-  return { status: out.status, body: out.body as Record<string, unknown>, etag: out.headers?.["etag"] ?? null };
+  return {
+    status: out.status,
+    body: out.body as Record<string, unknown>,
+    etag: out.headers?.["etag"] ?? null,
+  };
 }
 
 function context(withJurisdictions: boolean) {
@@ -83,8 +95,15 @@ describe("PUT /v1/admin/settings checks finance.defaultTaxJurisdiction (ADR-0480
 
   it("refuses an inactive jurisdiction and an ambiguous code, as the posting would", async () => {
     const inactive = context(true);
-    await inactive.store.create(TENANT, "TaxJurisdiction", { code: "UK", name: "UK", country: "GB", is_active: false });
-    expect((await put(inactive.ctx, { finance: { defaultTaxJurisdiction: "UK" } })).status).toBe(422);
+    await inactive.store.create(TENANT, "TaxJurisdiction", {
+      code: "UK",
+      name: "UK",
+      country: "GB",
+      is_active: false,
+    });
+    expect((await put(inactive.ctx, { finance: { defaultTaxJurisdiction: "UK" } })).status).toBe(
+      422,
+    );
     const twice = context(true);
     await twice.store.create(TENANT, "TaxJurisdiction", { code: "UK", name: "A", country: "GB" });
     await twice.store.create(TENANT, "TaxJurisdiction", { code: "UK", name: "B", country: "GB" });
@@ -113,7 +132,10 @@ describe("a settings save is conditional on the revision it read (ADR-0546)", ()
     await settingsStore.put(TENANT, { company: { name: "Acme" } });
     const loaded = await get(ctx);
     // The starter chart fills codes between the page's load and its save.
-    await settingsStore.fillUnsetFinanceAccountCodes(TENANT, { arAccountCode: "1100", revenueAccountCode: "4000" });
+    await settingsStore.fillUnsetFinanceAccountCodes(TENANT, {
+      arAccountCode: "1100",
+      revenueAccountCode: "4000",
+    });
     const r = await put(ctx, { company: { name: "Acme Ltd" } }, { "if-match": loaded.etag! });
     expect([r.status, r.body["error"]]).toEqual([412, "settings_changed"]);
     expect(r.body["currentRevision"]).toBe(settingsRevision(await settingsStore.get(TENANT)));
@@ -220,7 +242,8 @@ describe("the settings write refuses a time zone the runtime cannot resolve (ADR
 
 describe("the settings write declares what it answers (ADR-0553)", () => {
   it("declares the 428, both 400s and the 412, and the 422 only where jurisdictions are checked", () => {
-    const codes = (r: readonly { status: string; code: string }[]) => r.map((x) => `${x.status} ${x.code}`).sort();
+    const codes = (r: readonly { status: string; code: string }[]) =>
+      r.map((x) => `${x.status} ${x.code}`).sort();
     expect(codes(adminSettingsUpdateRefusals({ jurisdictionsChecked: false }))).toEqual([
       "400 invalid_if_match",
       "400 invalid_settings",
@@ -236,7 +259,8 @@ describe("the settings write declares what it answers (ADR-0553)", () => {
   it("names, for every refusal it declares, a code the handler really answers", async () => {
     const { ctx } = context(true);
     const seen = new Map<string, number>();
-    const note = (r: { status: number; body: Record<string, unknown> }) => seen.set(String(r.body["error"]), r.status);
+    const note = (r: { status: number; body: Record<string, unknown> }) =>
+      seen.set(String(r.body["error"]), r.status);
     note(await put(ctx, {}, {}));
     note(await put(ctx, {}, { "if-match": "abc" }));
     note(await put(ctx, { bogus: true }));

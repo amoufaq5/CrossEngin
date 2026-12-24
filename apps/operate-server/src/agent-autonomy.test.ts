@@ -40,7 +40,13 @@ function policies(writes: readonly string[] | null): AgentPolicySource {
     async policy(): Promise<AgentPolicy | null> {
       return writes === null
         ? null
-        : { agentId: AGENT, tenantId: TENANT, name: "a", roles: ["ap_clerk"], automaticWrites: new Set(writes) };
+        : {
+            agentId: AGENT,
+            tenantId: TENANT,
+            name: "a",
+            roles: ["ap_clerk"],
+            automaticWrites: new Set(writes),
+          };
     },
   };
 }
@@ -69,23 +75,39 @@ describe("the autonomy rule", () => {
   });
 
   it("indexes every erp-core entity operation", () => {
-    expect(index.get("bill.create")).toEqual({ entity: "Bill", action: "create", transition: null });
+    expect(index.get("bill.create")).toEqual({
+      entity: "Bill",
+      action: "create",
+      transition: null,
+    });
     expect([...index.values()].some((o) => o.action === "transition")).toBe(true);
   });
 
   it("answers a create by the grant, and a transition always with approval", () => {
     expect(decideAgentAutonomy(index, "bill.create", new Set()).level).toBe("approval");
-    expect(decideAgentAutonomy(index, "bill.create", new Set(["Bill.create"])).level).toBe("automatic");
-    const transition = [...index].find(([, o]) => o.entity === "Bill" && o.action === "transition")![0];
-    expect(decideAgentAutonomy(index, transition, new Set(["Bill.create", "Bill.update"])).level).toBe("approval");
-    expect(decideAgentAutonomy(index, "bill.delete", new Set(["Bill.create"])).level).toBe("approval");
+    expect(decideAgentAutonomy(index, "bill.create", new Set(["Bill.create"])).level).toBe(
+      "automatic",
+    );
+    const transition = [...index].find(
+      ([, o]) => o.entity === "Bill" && o.action === "transition",
+    )![0];
+    expect(
+      decideAgentAutonomy(index, transition, new Set(["Bill.create", "Bill.update"])).level,
+    ).toBe("approval");
+    expect(decideAgentAutonomy(index, "bill.delete", new Set(["Bill.create"])).level).toBe(
+      "approval",
+    );
     expect(decideAgentAutonomy(index, "bill.list", new Set()).level).toBe("automatic");
   });
 
   it("is person-only for every route that is not an entity route, except the agent's own reads", () => {
-    expect(decideAgentAutonomy(index, "platform.tenants.create", new Set()).level).toBe("person_only");
+    expect(decideAgentAutonomy(index, "platform.tenants.create", new Set()).level).toBe(
+      "person_only",
+    );
     expect(decideAgentAutonomy(index, "admin.settings.put", new Set()).level).toBe("person_only");
-    expect(decideAgentAutonomy(index, "a.route.added.next.year", new Set()).level).toBe("person_only");
+    expect(decideAgentAutonomy(index, "a.route.added.next.year", new Set()).level).toBe(
+      "person_only",
+    );
     for (const op of AGENT_READABLE_OPERATIONS) {
       expect(decideAgentAutonomy(index, op, new Set()).level).toBe("automatic");
     }
@@ -95,7 +117,9 @@ describe("the autonomy rule", () => {
     const rows = agentAutonomyTable(index, new Set(["Bill.create"]));
     expect(rows).toHaveLength(index.size);
     expect(rows.find((r) => r.operationId === "bill.create")?.level).toBe("automatic");
-    expect(rows.map((r) => r.operationId)).toEqual([...rows.map((r) => r.operationId)].sort((a, b) => a.localeCompare(b)));
+    expect(rows.map((r) => r.operationId)).toEqual(
+      [...rows.map((r) => r.operationId)].sort((a, b) => a.localeCompare(b)),
+    );
   });
 });
 
@@ -111,9 +135,15 @@ describe("applyAgentAutonomyGate", () => {
     expect((await call(gated("bill.list", policies([])), agent())).status).toBe(200);
     expect((await call(gated("bill.create", policies(["Bill.create"])), agent())).status).toBe(200);
     const approval = await call(gated("bill.create", policies([])), agent());
-    expect(approval).toMatchObject({ status: 403, body: { error: AGENT_REFUSAL_CODES.approval, operationId: "bill.create" } });
+    expect(approval).toMatchObject({
+      status: 403,
+      body: { error: AGENT_REFUSAL_CODES.approval, operationId: "bill.create" },
+    });
     const personOnly = await call(gated("platform.tenants.create", policies([])), agent());
-    expect(personOnly).toMatchObject({ status: 403, body: { error: AGENT_REFUSAL_CODES.personOnly } });
+    expect(personOnly).toMatchObject({
+      status: 403,
+      body: { error: AGENT_REFUSAL_CODES.personOnly },
+    });
   });
 
   it("refuses an agent it cannot find a policy for, and refuses every agent with no source", async () => {
@@ -129,7 +159,8 @@ describe("applyAgentAutonomyGate", () => {
 
   it("wraps every registered operation", () => {
     const registry = new HandlerRegistry();
-    for (const op of ["a", "b", "c"]) registry.register(op, async () => ({ kind: "json", status: 200, body: {} }));
+    for (const op of ["a", "b", "c"])
+      registry.register(op, async () => ({ kind: "json", status: 200, body: {} }));
     expect(applyAgentAutonomyGate(registry, { index, policies: null })).toBe(3);
   });
 

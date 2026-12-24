@@ -1,4 +1,9 @@
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import {
   computeResponseRedaction,
   type Handler,
@@ -6,7 +11,13 @@ import {
   type PrincipalRoles,
   type RedactionRegistry,
 } from "@crossengin/api-gateway-runtime";
-import { fieldLabelKeys, manifestLabel, pickManifestLocale, titleCaseIdentifier, type Manifest } from "@crossengin/kernel/manifest";
+import {
+  fieldLabelKeys,
+  manifestLabel,
+  pickManifestLocale,
+  titleCaseIdentifier,
+  type Manifest,
+} from "@crossengin/kernel/manifest";
 import {
   AggregateDeclined,
   keepingUnreadableStoredValues,
@@ -35,7 +46,11 @@ import {
   type ReportPlan,
   type ReportWithheld,
 } from "./report-builder-model.js";
-import { SAVED_REPORT_CATALOG_LIMIT, type SavedReport, type SavedReportStorePort } from "./report-builder-store.js";
+import {
+  SAVED_REPORT_CATALOG_LIMIT,
+  type SavedReport,
+  type SavedReportStorePort,
+} from "./report-builder-store.js";
 import { declaredReportAdmits, declaredReports, type DeclaredReport } from "./report-declared.js";
 import {
   detailFromAggregate,
@@ -102,9 +117,15 @@ function refuse(status: number, error: string, detail: string): HandlerOutput {
   return json(status, { error, detail });
 }
 
-function route(id: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  id: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: "[a-zA-Z0-9_-]{1,64}" },
   );
   return {
     id: `rt_${id.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -146,44 +167,103 @@ export interface ReportBuilderWiring {
 }
 
 const PLAN_REFUSAL_DECLARATIONS: readonly OpenApiRouteRefusal[] = [
-  { status: "400", code: "report_definition_invalid", sentence: "The definition is not one report: a column, group, total or sort is missing, repeated or mixed." },
-  { status: "400", code: "report_entity_unknown", sentence: "This deployment serves no list of the entity the report is over." },
-  { status: "400", code: "report_field_unknown", sentence: "The report names a field the entity does not declare." },
-  { status: "400", code: "report_field_not_reportable", sentence: "The report does with a field what its kind does not allow." },
-  { status: "400", code: "report_filter_not_served", sentence: "The entity's list does not filter by that field or operator." },
-  { status: "403", code: "report_field_not_readable", sentence: "The report filters, groups or sorts by a field the caller may not read." },
-  { status: "400", code: "report_money_currency_unknown", sentence: "A money total cannot be kept per currency because the entity carries no currency." },
-  { status: "400", code: "report_sort_key_unknown", sentence: "The report sorts by something it does not show." },
+  {
+    status: "400",
+    code: "report_definition_invalid",
+    sentence:
+      "The definition is not one report: a column, group, total or sort is missing, repeated or mixed.",
+  },
+  {
+    status: "400",
+    code: "report_entity_unknown",
+    sentence: "This deployment serves no list of the entity the report is over.",
+  },
+  {
+    status: "400",
+    code: "report_field_unknown",
+    sentence: "The report names a field the entity does not declare.",
+  },
+  {
+    status: "400",
+    code: "report_field_not_reportable",
+    sentence: "The report does with a field what its kind does not allow.",
+  },
+  {
+    status: "400",
+    code: "report_filter_not_served",
+    sentence: "The entity's list does not filter by that field or operator.",
+  },
+  {
+    status: "403",
+    code: "report_field_not_readable",
+    sentence: "The report filters, groups or sorts by a field the caller may not read.",
+  },
+  {
+    status: "400",
+    code: "report_money_currency_unknown",
+    sentence: "A money total cannot be kept per currency because the entity carries no currency.",
+  },
+  {
+    status: "400",
+    code: "report_sort_key_unknown",
+    sentence: "The report sorts by something it does not show.",
+  },
 ];
 
 const RUN_REFUSALS: readonly OpenApiRouteRefusal[] = [
   ...PLAN_REFUSAL_DECLARATIONS,
-  { status: "403", code: "report_entity_not_listable", sentence: "The caller may not list the entity the report is over." },
+  {
+    status: "403",
+    code: "report_entity_not_listable",
+    sentence: "The caller may not list the entity the report is over.",
+  },
 ];
 
 /** One sentence per code across every route: the API description holds one body per code. */
-const REQUEST_INVALID: OpenApiRouteRefusal = { status: "400", code: "report_request_invalid", sentence: "The body is not what this route takes." };
-const NOT_FOUND: OpenApiRouteRefusal = { status: "404", code: "report_not_found", sentence: "No report with this id is shared with the caller." };
+const REQUEST_INVALID: OpenApiRouteRefusal = {
+  status: "400",
+  code: "report_request_invalid",
+  sentence: "The body is not what this route takes.",
+};
+const NOT_FOUND: OpenApiRouteRefusal = {
+  status: "404",
+  code: "report_not_found",
+  sentence: "No report with this id is shared with the caller.",
+};
 const NOT_RUNNABLE: OpenApiRouteRefusal = {
   status: "409",
   code: "report_not_runnable",
   sentence: "The manifest declares a report this engine does not compute; its listing says why.",
 };
-const NOT_OWNER: OpenApiRouteRefusal = { status: "403", code: "report_not_owner", sentence: "Only the report's owner changes or deletes it." };
+const NOT_OWNER: OpenApiRouteRefusal = {
+  status: "403",
+  code: "report_not_owner",
+  sentence: "Only the report's owner changes or deletes it.",
+};
 const SHARING_INVALID: OpenApiRouteRefusal = {
   status: "400",
   code: "report_sharing_invalid",
   sentence: "The sharing names no role, an undeclared role, or roles it does not use.",
 };
 
-export const REPORT_BUILDER_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT_BUILDER_OPERATIONS, readonly OpenApiRouteRefusal[]>> = {
+export const REPORT_BUILDER_ROUTE_REFUSALS: Readonly<
+  Record<keyof typeof REPORT_BUILDER_OPERATIONS, readonly OpenApiRouteRefusal[]>
+> = {
   preview: [REQUEST_INVALID, ...RUN_REFUSALS],
   listSaved: [],
   save: [
     REQUEST_INVALID,
     SHARING_INVALID,
-    { status: "403", code: "report_person_required", sentence: "Only a signed-in person may keep a saved report." },
-    { status: "409", code: "report_catalog_full", sentence: "The company keeps as many saved reports as it may." },
+    {
+      status: "403",
+      code: "report_person_required",
+      sentence: "Only a signed-in person may keep a saved report.",
+    },
+    {
+      status: "409",
+      code: "report_catalog_full",
+      sentence: "The company keeps as many saved reports as it may.",
+    },
     ...RUN_REFUSALS,
   ],
   readSaved: [NOT_FOUND],
@@ -192,7 +272,11 @@ export const REPORT_BUILDER_ROUTE_REFUSALS: Readonly<Record<keyof typeof REPORT_
     SHARING_INVALID,
     NOT_OWNER,
     NOT_FOUND,
-    { status: "409", code: "report_version_conflict", sentence: "The report was edited since the caller loaded it." },
+    {
+      status: "409",
+      code: "report_version_conflict",
+      sentence: "The report was edited since the caller loaded it.",
+    },
     ...RUN_REFUSALS,
   ],
   deleteSaved: [NOT_OWNER, NOT_FOUND],
@@ -231,12 +315,36 @@ function issues(err: z.ZodError): string {
 /** The aggregate words a CSV heading is built with, in the two languages the console speaks. */
 const AGGREGATE_WORDS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   en: {
-    count: "Count", sum: "Sum of {f}", min: "Lowest {f}", max: "Highest {f}", avg: "Average {f}", currency: "Totals currency", total: "Total",
-    functional: "functional", id: "ID", day: "day", month: "month", year: "year", hour: "hour", minute: "hour and minute",
+    count: "Count",
+    sum: "Sum of {f}",
+    min: "Lowest {f}",
+    max: "Highest {f}",
+    avg: "Average {f}",
+    currency: "Totals currency",
+    total: "Total",
+    functional: "functional",
+    id: "ID",
+    day: "day",
+    month: "month",
+    year: "year",
+    hour: "hour",
+    minute: "hour and minute",
   },
   ar: {
-    count: "العدد", sum: "مجموع {f}", min: "أدنى {f}", max: "أعلى {f}", avg: "متوسط {f}", currency: "عملة الإجماليات", total: "الإجمالي",
-    functional: "العملة الوظيفية", id: "المعرّف", day: "اليوم", month: "الشهر", year: "السنة", hour: "الساعة", minute: "الساعة والدقيقة",
+    count: "العدد",
+    sum: "مجموع {f}",
+    min: "أدنى {f}",
+    max: "أعلى {f}",
+    avg: "متوسط {f}",
+    currency: "عملة الإجماليات",
+    total: "الإجمالي",
+    functional: "العملة الوظيفية",
+    id: "المعرّف",
+    day: "اليوم",
+    month: "الشهر",
+    year: "السنة",
+    hour: "الساعة",
+    minute: "الساعة والدقيقة",
   },
 };
 
@@ -258,7 +366,12 @@ export type ReportDeliveryRun =
       readonly shownKeys: readonly string[];
       readonly withheldKeys: readonly string[];
     }
-  | { readonly kind: "refused"; readonly status: number; readonly code: string; readonly detail: string }
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      readonly code: string;
+      readonly detail: string;
+    }
   | { readonly kind: "unavailable"; readonly detail: string };
 
 /** Which columns a report shows a person now, or why it does not run for them now. */
@@ -278,7 +391,12 @@ export interface ReportBuilderRunner {
   /** Whether this principal, with the roles they hold now, may open the saved report; null before the gateway is built. */
   canView(principal: ResolvedPrincipal, saved: SavedReport): boolean | null;
   /** Runs the saved report as this principal and renders its CSV in `locale`. */
-  runForDelivery(principal: ResolvedPrincipal, saved: SavedReport, requestId: string, locale: string | null): Promise<ReportDeliveryRun>;
+  runForDelivery(
+    principal: ResolvedPrincipal,
+    saved: SavedReport,
+    requestId: string,
+    locale: string | null,
+  ): Promise<ReportDeliveryRun>;
   /** The keys the report shows this principal now: the planned columns, groups and totals. */
   shownNow(principal: ResolvedPrincipal, saved: SavedReport): ReportShownNow;
   /** The roles the deployment's principal wiring reads off a principal. */
@@ -292,7 +410,9 @@ export interface ReportBuilderRunner {
 export function shownKeysOf(p: ReportPlan): readonly string[] {
   return [
     ...p.columns.filter((c) => c.withheld === null).map((c) => c.key),
-    ...p.groups.flatMap((g) => (g.via !== null && g.labelWithheld === null ? [g.key, `${g.key}#label`] : [g.key])),
+    ...p.groups.flatMap((g) =>
+      g.via !== null && g.labelWithheld === null ? [g.key, `${g.key}#label`] : [g.key],
+    ),
     ...p.aggregates.filter((a) => a.withheld === null).map((a) => a.key),
   ];
 }
@@ -321,10 +441,15 @@ export function buildReportBuilder(
     readonly requestId: string;
   }
 
-  const callerOf = (principal: ResolvedPrincipal | null, requestId: string): Caller | HandlerOutput => {
-    if (principal === null || principal.tenantId === null) return refuse(401, "tenant_required", "request principal has no tenant");
+  const callerOf = (
+    principal: ResolvedPrincipal | null,
+    requestId: string,
+  ): Caller | HandlerOutput => {
+    if (principal === null || principal.tenantId === null)
+      return refuse(401, "tenant_required", "request principal has no tenant");
     const facts = factsOf();
-    if (facts === null) return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
+    if (facts === null)
+      return refuse(503, "report_builder_unavailable", "this gateway is not ready to answer");
     const r = wiring.principalRoles(principal);
     return {
       principal,
@@ -360,7 +485,12 @@ export function buildReportBuilder(
     return new Set([...r.redacted, ...r.deferred]);
   };
 
-  const dispatch = async (c: Caller, opId: string, params: Record<string, string>, query?: Record<string, string>): Promise<HandlerOutput> => {
+  const dispatch = async (
+    c: Caller,
+    opId: string,
+    params: Record<string, string>,
+    query?: Record<string, string>,
+  ): Promise<HandlerOutput> => {
     const r = await c.facts.dispatcher.dispatch({
       operationId: opId,
       principal: c.principal,
@@ -370,7 +500,10 @@ export function buildReportBuilder(
       requestId: c.requestId,
       at: now(),
     });
-    if (r.kind === "not_served") throw new Answered(refuse(503, "report_builder_unavailable", `this deployment does not serve ${opId}`));
+    if (r.kind === "not_served")
+      throw new Answered(
+        refuse(503, "report_builder_unavailable", `this deployment does not serve ${opId}`),
+      );
     return r.output;
   };
 
@@ -378,7 +511,11 @@ export function buildReportBuilder(
   const plan = (c: Caller, d: ReportDefinition): ReportPlan | HandlerOutput => {
     const entry = c.facts.recordQuery.catalog.get(d.entity);
     if (entry !== undefined && !listable(c, d.entity)) {
-      return refuse(403, "report_entity_not_listable", `your roles may not list ${d.entity}, so no report over it runs for you`);
+      return refuse(
+        403,
+        "report_entity_not_listable",
+        `your roles may not list ${d.entity}, so no report over it runs for you`,
+      );
     }
     const planned = planReport({
       definition: d,
@@ -391,7 +528,10 @@ export function buildReportBuilder(
   };
 
   /** The records the viewer's list returns, drained to the read ceiling, and whether it reached the end. */
-  const drain = async (c: Caller, p: ReportPlan): Promise<{ readonly records: Rec[]; readonly complete: boolean }> => {
+  const drain = async (
+    c: Caller,
+    p: ReportPlan,
+  ): Promise<{ readonly records: Rec[]; readonly complete: boolean }> => {
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const pageSize = Math.max(1, Math.min(500, entry?.listConfig.maxLimit ?? 100));
     const records: Rec[] = [];
@@ -400,11 +540,16 @@ export function buildReportBuilder(
     // "the read reached the end".
     let cutInsidePage = false;
     for (;;) {
-      const out = await dispatch(c, operationId(p.entity, "list"), {}, {
-        ...p.listQuery,
-        limit: String(pageSize),
-        ...(cursor !== null ? { cursor } : {}),
-      });
+      const out = await dispatch(
+        c,
+        operationId(p.entity, "list"),
+        {},
+        {
+          ...p.listQuery,
+          limit: String(pageSize),
+          ...(cursor !== null ? { cursor } : {}),
+        },
+      );
       if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
       const page = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       for (const r of page.data ?? []) {
@@ -425,19 +570,28 @@ export function buildReportBuilder(
    * own order and cursor (ADR-0598), until the report's limit or the end. The list appends the id
    * tie-break and seals and opens its own cursor, so nothing about paging is re-implemented here.
    */
-  const listRows = async (c: Caller, p: ReportPlan, sort: PushdownPlan["listSort"]): Promise<Rec[]> => {
+  const listRows = async (
+    c: Caller,
+    p: ReportPlan,
+    sort: PushdownPlan["listSort"],
+  ): Promise<Rec[]> => {
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const pageSize = Math.max(1, Math.min(500, entry?.listConfig.maxLimit ?? 100));
     const rows: Rec[] = [];
     let cursor: string | null = null;
     for (;;) {
       const want = Math.min(pageSize, p.limit - rows.length);
-      const out = await dispatch(c, operationId(p.entity, "list"), {}, {
-        ...p.listQuery,
-        ...(sort !== null ? { sort: sort.field, order: sort.direction } : {}),
-        limit: String(want),
-        ...(cursor !== null ? { cursor } : {}),
-      });
+      const out = await dispatch(
+        c,
+        operationId(p.entity, "list"),
+        {},
+        {
+          ...p.listQuery,
+          ...(sort !== null ? { sort: sort.field, order: sort.direction } : {}),
+          limit: String(want),
+          ...(cursor !== null ? { cursor } : {}),
+        },
+      );
       if (out.kind !== "json" || out.status >= 400) throw new Answered(out);
       const page = out.body as { data?: Rec[]; page?: { nextCursor?: string | null } };
       for (const r of page.data ?? []) if (rows.length < p.limit) rows.push(r);
@@ -459,20 +613,36 @@ export function buildReportBuilder(
   const pushedDown = async (
     c: Caller,
     p: ReportPlan,
-  ): Promise<{ readonly computed: ComputedReport; readonly recordsRead: number; readonly aggregation: ReportAggregation } | { readonly memory: ReportMemoryReason; readonly field: string | null }> => {
+  ): Promise<
+    | {
+        readonly computed: ComputedReport;
+        readonly recordsRead: number;
+        readonly aggregation: ReportAggregation;
+      }
+    | { readonly memory: ReportMemoryReason; readonly field: string | null }
+  > => {
     if (wiring.pushdown === false) return { memory: "pushdown_disabled", field: null };
     const entry = c.facts.recordQuery.catalog.get(p.entity);
     const decision = entry === undefined ? null : pushdownFor(p, manifest, entry.listConfig);
     if (decision === null || decision.kind === "memory") {
-      return { memory: decision?.reason ?? "store_does_not_aggregate", field: decision?.field ?? null };
+      return {
+        memory: decision?.reason ?? "store_does_not_aggregate",
+        field: decision?.field ?? null,
+      };
     }
     const aggregator = c.facts.aggregator;
     if (aggregator === null) return { memory: "store_does_not_aggregate", field: null };
     // Asked of the evaluator for this request (ADR-0598): only an obligation the list answers per
     // row drops rows, and a total in SQL would count the ones it drops. An obligation answered
     // without a record either serves every row or refuses the list whole, which the probe answers.
-    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity)) return { memory: "row_policy", field: null };
-    const probe = await dispatch(c, operationId(p.entity, "list"), {}, { ...p.listQuery, limit: "1" });
+    if (c.facts.recordQuery.listDropsRowsFor(c.principal, p.entity))
+      return { memory: "row_policy", field: null };
+    const probe = await dispatch(
+      c,
+      operationId(p.entity, "list"),
+      {},
+      { ...p.listQuery, limit: "1" },
+    );
     if (probe.kind !== "json" || probe.status >= 400) throw new Answered(probe);
     try {
       if (p.mode === "detail") {
@@ -483,11 +653,16 @@ export function buildReportBuilder(
       const result = await aggregator.aggregateRecords(c.tenantId, p.entity, decision.query);
       const totals =
         result.groupCount > result.groups.length && decision.query.groups.length > 0
-          ? await aggregator.aggregateRecords(c.tenantId, p.entity, { ...decision.query, groups: [], order: [] })
+          ? await aggregator.aggregateRecords(c.tenantId, p.entity, {
+              ...decision.query,
+              groups: [],
+              order: [],
+            })
           : null;
       return reportFromAggregate(p, decision, result, totals);
     } catch (err) {
-      if (err instanceof AggregateDeclined) return { memory: memoryReasonForDecline(err.reason), field: err.field };
+      if (err instanceof AggregateDeclined)
+        return { memory: memoryReasonForDecline(err.reason), field: err.field };
       throw err;
     }
   };
@@ -532,7 +707,8 @@ export function buildReportBuilder(
         } else if (out.kind === "json" && out.status === 403) {
           perTarget.set(id, { kind: "refused" });
           // One refusal is the grant's answer for every record of the target; asking again repeats it.
-          for (const other of ids) if (!perTarget.has(other)) perTarget.set(other, { kind: "refused" });
+          for (const other of ids)
+            if (!perTarget.has(other)) perTarget.set(other, { kind: "refused" });
           break;
         } else if (out.kind === "json" && out.status < 500) {
           perTarget.set(id, { kind: "absent" });
@@ -545,10 +721,22 @@ export function buildReportBuilder(
     const withheld: ReportWithheld[] = [...p.withheld];
     for (const target of finished.targetsRefused) {
       for (const col of p.columns) {
-        if (col.target === target && col.via !== null) withheld.push({ key: col.key, entity: target, field: col.via, reason: "target_not_readable" });
+        if (col.target === target && col.via !== null)
+          withheld.push({
+            key: col.key,
+            entity: target,
+            field: col.via,
+            reason: "target_not_readable",
+          });
       }
       for (const g of p.groups) {
-        if (g.target === target && g.via !== null) withheld.push({ key: g.key, entity: target, field: g.via, reason: "target_not_readable" });
+        if (g.target === target && g.via !== null)
+          withheld.push({
+            key: g.key,
+            entity: target,
+            field: g.via,
+            reason: "target_not_readable",
+          });
       }
     }
     return {
@@ -563,7 +751,12 @@ export function buildReportBuilder(
         aggregates: p.aggregates,
         rows: p.mode === "detail" ? finished.detailRows : finished.groupedRows,
         totals: computed.totals,
-        rowsShown: p.mode === "detail" ? finished.detailRows.length : p.mode === "grouped" ? finished.groupedRows.length : computed.rowsTotal,
+        rowsShown:
+          p.mode === "detail"
+            ? finished.detailRows.length
+            : p.mode === "grouped"
+              ? finished.groupedRows.length
+              : computed.rowsTotal,
         rowsTotal: computed.rowsTotal,
         truncated: computed.truncated,
         scan: { recordsRead, complete, ceiling: REPORT_READ_CEILING },
@@ -599,18 +792,37 @@ export function buildReportBuilder(
   });
 
   const sharingRefusal = (sharing: string, roles: readonly string[]): HandlerOutput | null => {
-    if (sharing === "roles" && roles.length === 0) return refuse(400, "report_sharing_invalid", "a report shared with roles names at least one role");
-    if (sharing !== "roles" && roles.length > 0) return refuse(400, "report_sharing_invalid", "roles are named only when the report is shared with roles");
+    if (sharing === "roles" && roles.length === 0)
+      return refuse(
+        400,
+        "report_sharing_invalid",
+        "a report shared with roles names at least one role",
+      );
+    if (sharing !== "roles" && roles.length > 0)
+      return refuse(
+        400,
+        "report_sharing_invalid",
+        "roles are named only when the report is shared with roles",
+      );
     const unknown = roles.filter((r) => !declaredRoles.has(r));
-    if (unknown.length > 0) return refuse(400, "report_sharing_invalid", `this deployment declares no role ${unknown.join(", ")}`);
-    if (new Set(roles).size !== roles.length) return refuse(400, "report_sharing_invalid", "a role is named twice");
+    if (unknown.length > 0)
+      return refuse(
+        400,
+        "report_sharing_invalid",
+        `this deployment declares no role ${unknown.join(", ")}`,
+      );
+    if (new Set(roles).size !== roles.length)
+      return refuse(400, "report_sharing_invalid", "a role is named twice");
     return null;
   };
 
   /** A saved report this caller may open, or the 404 that does not say whether it exists. */
   const visible = async (c: Caller, id: string): Promise<SavedReport> => {
     const r = await wiring.store.get(c.tenantId, id);
-    if (r === null || !canView(c, r)) throw new Answered(refuse(404, "report_not_found", "no saved report with this id is shared with you"));
+    if (r === null || !canView(c, r))
+      throw new Answered(
+        refuse(404, "report_not_found", "no saved report with this id is shared with you"),
+      );
     return r;
   };
 
@@ -632,16 +844,23 @@ export function buildReportBuilder(
     builtIn: true,
     canEdit: false,
     runnable: r.runnable,
-    ...(r.runnable ? { definition: r.definition, omitted: r.omitted } : { reason: r.reason, detail: r.detail }),
+    ...(r.runnable
+      ? { definition: r.definition, omitted: r.omitted }
+      : { reason: r.reason, detail: r.detail }),
   });
 
   /** A runnable declared report this caller may run, or the refusal. */
   const runnableDeclared = (c: Caller, id: string): Extract<DeclaredReport, { runnable: true }> => {
     const r = declared.find((x) => x.id === id);
     if (r === undefined || !canViewDeclared(c, r)) {
-      throw new Answered(refuse(404, "report_not_found", "no report with this id is shared with you"));
+      throw new Answered(
+        refuse(404, "report_not_found", "no report with this id is shared with you"),
+      );
     }
-    if (!r.runnable) throw new Answered(json(409, { error: "report_not_runnable", detail: r.detail, reason: r.reason }));
+    if (!r.runnable)
+      throw new Answered(
+        json(409, { error: "report_not_runnable", detail: r.detail, reason: r.reason }),
+      );
     return r;
   };
 
@@ -694,7 +913,12 @@ export function buildReportBuilder(
   const save: Handler = guarded(async (input) => {
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
-    if (c.userId === null) return refuse(403, "report_person_required", "a saved report belongs to a person; this credential names nobody");
+    if (c.userId === null)
+      return refuse(
+        403,
+        "report_person_required",
+        "a saved report belongs to a person; this credential names nobody",
+      );
     const parsed = SavedBody.safeParse(input.parsedBody ?? {});
     if (!parsed.success) return refuse(400, "report_request_invalid", issues(parsed.error));
     const body = parsed.data;
@@ -705,7 +929,11 @@ export function buildReportBuilder(
     const p = plan(c, body.definition);
     if ("kind" in p) return p;
     if ((await wiring.store.count(c.tenantId)) >= SAVED_REPORT_CATALOG_LIMIT) {
-      return refuse(409, "report_catalog_full", `the company keeps ${SAVED_REPORT_CATALOG_LIMIT.toString()} saved reports; delete one first`);
+      return refuse(
+        409,
+        "report_catalog_full",
+        `the company keeps ${SAVED_REPORT_CATALOG_LIMIT.toString()} saved reports; delete one first`,
+      );
     }
     const saved = await wiring.store.create(c.tenantId, c.userId, {
       name: body.name,
@@ -727,7 +955,8 @@ export function buildReportBuilder(
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
     const existing = await visible(c, input.params["reportId"] ?? "");
-    if (c.userId === null || existing.ownerId !== c.userId) return refuse(403, "report_not_owner", "only the report's owner edits it");
+    if (c.userId === null || existing.ownerId !== c.userId)
+      return refuse(403, "report_not_owner", "only the report's owner edits it");
     const parsed = EditBody.safeParse(input.parsedBody ?? {});
     if (!parsed.success) return refuse(400, "report_request_invalid", issues(parsed.error));
     const body = parsed.data;
@@ -736,14 +965,21 @@ export function buildReportBuilder(
     if (bad !== null) return bad;
     const p = plan(c, body.definition);
     if ("kind" in p) return p;
-    const result = await wiring.store.update(c.tenantId, existing.id, body.expectedVersion, c.userId, {
-      name: body.name,
-      description: blankToNull(body.description),
-      sharing: body.sharing,
-      sharedRoles: roles,
-      definition: body.definition,
-    });
-    if (result.kind === "not_found") return refuse(404, "report_not_found", "no saved report with this id is shared with you");
+    const result = await wiring.store.update(
+      c.tenantId,
+      existing.id,
+      body.expectedVersion,
+      c.userId,
+      {
+        name: body.name,
+        description: blankToNull(body.description),
+        sharing: body.sharing,
+        sharedRoles: roles,
+        definition: body.definition,
+      },
+    );
+    if (result.kind === "not_found")
+      return refuse(404, "report_not_found", "no saved report with this id is shared with you");
     if (result.kind === "version_conflict") {
       return json(409, {
         error: "report_version_conflict",
@@ -758,7 +994,8 @@ export function buildReportBuilder(
     const c = callerOf(input.principal, input.request.id);
     if ("kind" in c) return c;
     const existing = await visible(c, input.params["reportId"] ?? "");
-    if (c.userId === null || existing.ownerId !== c.userId) return refuse(403, "report_not_owner", "only the report's owner deletes it");
+    if (c.userId === null || existing.ownerId !== c.userId)
+      return refuse(403, "report_not_owner", "only the report's owner deletes it");
     await wiring.store.remove(c.tenantId, existing.id);
     return { kind: "empty", status: 204 };
   });
@@ -774,17 +1011,36 @@ export function buildReportBuilder(
   });
 
   /** The CSV of one run, headed in `requestedLocale` (the manifest's default when it names none it carries). */
-  const csvOf = (p: ReportPlan, result: Awaited<ReturnType<typeof runKeeping>>, requestedLocale: string | null): string => {
+  const csvOf = (
+    p: ReportPlan,
+    result: Awaited<ReturnType<typeof runKeeping>>,
+    requestedLocale: string | null,
+  ): string => {
     const locale = pickManifestLocale(manifest, requestedLocale);
     const words = AGGREGATE_WORDS[locale.toLowerCase().startsWith("ar") ? "ar" : "en"]!;
     const label = (entity: string, field: string): string =>
-      field === "id" ? words["id"]! : manifestLabel(manifest, locale, fieldLabelKeys(entity, field), titleCaseIdentifier(field));
+      field === "id"
+        ? words["id"]!
+        : manifestLabel(
+            manifest,
+            locale,
+            fieldLabelKeys(entity, field),
+            titleCaseIdentifier(field),
+          );
     const headings: CsvHeadings = {
-      column: (col) => (col.via === null ? label(p.entity, col.field) : `${label(p.entity, col.field)} › ${label(col.target ?? p.entity, col.via)}`),
-      group: (g) => `${label(p.entity, g.field)}${g.bucket === null ? "" : ` (${words[g.bucket]!})`}`,
+      column: (col) =>
+        col.via === null
+          ? label(p.entity, col.field)
+          : `${label(p.entity, col.field)} › ${label(col.target ?? p.entity, col.via)}`,
+      group: (g) =>
+        `${label(p.entity, g.field)}${g.bucket === null ? "" : ` (${words[g.bucket]!})`}`,
       // The key column names the reference; the label beside it says which of its fields is shown.
-      groupLabel: (g) => `${label(p.entity, g.field)} › ${label(g.target ?? p.entity, g.via ?? g.field)}`,
-      aggregate: (a) => (a.fn === "count" ? words["count"]! : words[a.fn]!.replace("{f}", label(p.entity, a.field ?? ""))),
+      groupLabel: (g) =>
+        `${label(p.entity, g.field)} › ${label(g.target ?? p.entity, g.via ?? g.field)}`,
+      aggregate: (a) =>
+        a.fn === "count"
+          ? words["count"]!
+          : words[a.fn]!.replace("{f}", label(p.entity, a.field ?? "")),
       currency: words["currency"]!,
       total: words["total"]!,
       functionalCurrency: words["functional"]!,
@@ -801,11 +1057,19 @@ export function buildReportBuilder(
     const result = await run(c, p);
     const raw = input.request.query["locale"];
     const requested = Array.isArray(raw) ? raw[0] : raw;
-    return csvResponse(csvOf(p, result, typeof requested === "string" ? requested : null), saved.name);
+    return csvResponse(
+      csvOf(p, result, typeof requested === "string" ? requested : null),
+      saved.name,
+    );
   });
 
   const csvResponse = (csv: string, name: string): HandlerOutput => {
-    const fileName = `${name.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "report"}.csv`;
+    const fileName = `${
+      name
+        .replace(/[^A-Za-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60) || "report"
+    }.csv`;
     return {
       kind: "bytes",
       status: 200,
@@ -828,7 +1092,10 @@ export function buildReportBuilder(
   };
 
   const refusalOf = (out: HandlerOutput): { status: number; code: string; detail: string } => {
-    const body = out.kind === "json" && typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
+    const body =
+      out.kind === "json" && typeof out.body === "object" && out.body !== null
+        ? (out.body as Record<string, unknown>)
+        : {};
     return {
       status: out.kind === "json" ? out.status : 500,
       code: typeof body["error"] === "string" ? body["error"] : "report_run_failed",
@@ -845,7 +1112,13 @@ export function buildReportBuilder(
     runForDelivery: async (principal, saved, requestId, locale) => {
       const c = backgroundCaller(principal, requestId);
       if (c === null) return { kind: "unavailable", detail: "this gateway is not ready to answer" };
-      if (!canView(c, saved)) return { kind: "refused", status: 404, code: "report_not_found", detail: "the report is not shared with this person" };
+      if (!canView(c, saved))
+        return {
+          kind: "refused",
+          status: 404,
+          code: "report_not_found",
+          detail: "the report is not shared with this person",
+        };
       const p = plan(c, saved.definition);
       if ("kind" in p) return { kind: "refused", ...refusalOf(p) };
       try {
@@ -856,7 +1129,9 @@ export function buildReportBuilder(
           rowsTotal: result.computed.rowsTotal,
           truncated: result.computed.truncated || !result.body.scan.complete,
           // A target the reader may not read is found only by running, so its columns leave the shown set here.
-          shownKeys: shownKeysOf(p).filter((k) => !result.body.withheld.some((w) => w.key === k || `${w.key}#label` === k)),
+          shownKeys: shownKeysOf(p).filter(
+            (k) => !result.body.withheld.some((w) => w.key === k || `${w.key}#label` === k),
+          ),
           withheldKeys: [...new Set(result.body.withheld.map((w) => w.key))],
         };
       } catch (err) {
@@ -873,10 +1148,17 @@ export function buildReportBuilder(
       // A column read through a reference is only shown while the target is still listable for them:
       // the snapshot holds the label the target answered at run time.
       const unreadableTargets = new Set([
-        ...p.columns.filter((x) => x.via !== null && x.target !== null && !listable(c, x.target)).map((x) => x.key),
-        ...p.groups.filter((x) => x.via !== null && x.target !== null && !listable(c, x.target)).map((x) => `${x.key}#label`),
+        ...p.columns
+          .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
+          .map((x) => x.key),
+        ...p.groups
+          .filter((x) => x.via !== null && x.target !== null && !listable(c, x.target))
+          .map((x) => `${x.key}#label`),
       ]);
-      return { kind: "shown", keys: new Set(shownKeysOf(p).filter((k) => !unreadableTargets.has(k))) };
+      return {
+        kind: "shown",
+        keys: new Set(shownKeysOf(p).filter((k) => !unreadableTargets.has(k))),
+      };
     },
     rolesOf: (principal) => {
       const r = wiring.principalRoles(principal);
@@ -888,16 +1170,52 @@ export function buildReportBuilder(
   const R = REPORT_BUILDER_ROUTE_REFUSALS;
   const base = ["v1", "report-builder"] as const;
   const routes: readonly ExtraGatewayRoute[] = [
-    { route: route(O.preview, "POST", [...base, "preview"]), handler: preview, refusals: R.preview },
-    { route: route(O.listSaved, "GET", [...base, "reports"]), handler: listSaved, refusals: R.listSaved },
+    {
+      route: route(O.preview, "POST", [...base, "preview"]),
+      handler: preview,
+      refusals: R.preview,
+    },
+    {
+      route: route(O.listSaved, "GET", [...base, "reports"]),
+      handler: listSaved,
+      refusals: R.listSaved,
+    },
     { route: route(O.save, "POST", [...base, "reports"]), handler: save, refusals: R.save },
-    { route: route(O.readSaved, "GET", [...base, "reports", { param: "reportId" }]), handler: readSaved, refusals: R.readSaved },
-    { route: route(O.editSaved, "PUT", [...base, "reports", { param: "reportId" }]), handler: editSaved, refusals: R.editSaved },
-    { route: route(O.deleteSaved, "DELETE", [...base, "reports", { param: "reportId" }]), handler: deleteSaved, refusals: R.deleteSaved },
-    { route: route(O.runSaved, "GET", [...base, "reports", { param: "reportId" }, "run"]), handler: runSaved, refusals: R.runSaved },
-    { route: route(O.exportSaved, "GET", [...base, "reports", { param: "reportId" }, "export"]), handler: exportSaved, refusals: R.exportSaved },
-    { route: route(O.runDeclared, "GET", [...base, "declared", { param: "reportId" }, "run"]), handler: runDeclared, refusals: R.runDeclared },
-    { route: route(O.exportDeclared, "GET", [...base, "declared", { param: "reportId" }, "export"]), handler: exportDeclared, refusals: R.exportDeclared },
+    {
+      route: route(O.readSaved, "GET", [...base, "reports", { param: "reportId" }]),
+      handler: readSaved,
+      refusals: R.readSaved,
+    },
+    {
+      route: route(O.editSaved, "PUT", [...base, "reports", { param: "reportId" }]),
+      handler: editSaved,
+      refusals: R.editSaved,
+    },
+    {
+      route: route(O.deleteSaved, "DELETE", [...base, "reports", { param: "reportId" }]),
+      handler: deleteSaved,
+      refusals: R.deleteSaved,
+    },
+    {
+      route: route(O.runSaved, "GET", [...base, "reports", { param: "reportId" }, "run"]),
+      handler: runSaved,
+      refusals: R.runSaved,
+    },
+    {
+      route: route(O.exportSaved, "GET", [...base, "reports", { param: "reportId" }, "export"]),
+      handler: exportSaved,
+      refusals: R.exportSaved,
+    },
+    {
+      route: route(O.runDeclared, "GET", [...base, "declared", { param: "reportId" }, "run"]),
+      handler: runDeclared,
+      refusals: R.runDeclared,
+    },
+    {
+      route: route(O.exportDeclared, "GET", [...base, "declared", { param: "reportId" }, "export"]),
+      handler: exportDeclared,
+      refusals: R.exportDeclared,
+    },
   ];
   return { routes, runner };
 }

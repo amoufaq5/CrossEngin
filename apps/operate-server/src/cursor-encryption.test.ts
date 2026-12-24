@@ -349,7 +349,11 @@ function manifestWith(parts: {
       {
         name: "Patient",
         fields: [
-          { name: "mrn", type: { kind: "text" }, ...(classification !== null ? { classification } : {}) },
+          {
+            name: "mrn",
+            type: { kind: "text" },
+            ...(classification !== null ? { classification } : {}),
+          },
           { name: "room", type: { kind: "text" } },
         ],
       },
@@ -362,7 +366,9 @@ function manifestWith(parts: {
               entity: "Patient",
               columns: (parts.columns ?? ["mrn", "room"]).map((field) => ({
                 field,
-                ...(field === "mrn" && parts.sortable !== undefined ? { sortable: parts.sortable } : {}),
+                ...(field === "mrn" && parts.sortable !== undefined
+                  ? { sortable: parts.sortable }
+                  : {}),
                 ...(field === "mrn" && parts.hidden !== undefined ? { hidden: parts.hidden } : {}),
               })),
             },
@@ -466,11 +472,24 @@ describe("surveySortableClassifiedFields", () => {
       manifestVersion: "1.0",
       meta: { name: "Fixture", slug: "fixture/pack", version: "1.0.0" },
       traits: [
-        { name: "contactable", fields: [{ name: "work_email", type: { kind: "email" }, classification: "pii" }] },
+        {
+          name: "contactable",
+          fields: [{ name: "work_email", type: { kind: "email" }, classification: "pii" }],
+        },
       ],
-      entities: [{ name: "Staff", traits: ["contactable"], fields: [{ name: "label", type: { kind: "text" } }] }],
+      entities: [
+        {
+          name: "Staff",
+          traits: ["contactable"],
+          fields: [{ name: "label", type: { kind: "text" } }],
+        },
+      ],
       views: {
-        staff: { kind: "list", entity: "Staff", columns: [{ field: "work_email" }, { field: "label" }] },
+        staff: {
+          kind: "list",
+          entity: "Staff",
+          columns: [{ field: "work_email" }, { field: "label" }],
+        },
       },
     } as unknown as Manifest;
     expect(surveySortableClassifiedFields(manifest)).toEqual([
@@ -481,9 +500,9 @@ describe("surveySortableClassifiedFields", () => {
   it("reports one finding for a field a view declares as two columns", () => {
     // Iterating the resolved fields rather than `sortableFields` is what makes this free: a view
     // may legitimately repeat a field, and two findings would double every count beside it.
-    expect(surveySortableClassifiedFields(manifestWith({ columns: ["mrn", "mrn", "room"] }))).toEqual(
-      [{ entity: "Patient", field: "mrn", classification: "pii" }],
-    );
+    expect(
+      surveySortableClassifiedFields(manifestWith({ columns: ["mrn", "mrn", "room"] })),
+    ).toEqual([{ entity: "Patient", field: "mrn", classification: "pii" }]);
   });
 
   it("answers empty for a manifest with no entities at all", () => {
@@ -595,9 +614,9 @@ describe("decideCursorDisclosure", () => {
   });
 
   it("maps each sealing mode to its own verdict once a member exists", () => {
-    expect(CURSOR_SEALING_MODES.map((mode) => decideCursorDisclosure({ mode, fields: ONE }).verdict)).toEqual(
-      ["sealed", "plaintext_accepted", "plaintext_disclosing"],
-    );
+    expect(
+      CURSOR_SEALING_MODES.map((mode) => decideCursorDisclosure({ mode, fields: ONE }).verdict),
+    ).toEqual(["sealed", "plaintext_accepted", "plaintext_disclosing"]);
   });
 
   it("reads mayServe off the map rather than deciding it per branch", () => {
@@ -619,14 +638,19 @@ describe("formatCursorDisclosure", () => {
   it("leads with the verdict, so a boot log is greppable", () => {
     for (const mode of CURSOR_SEALING_MODES) {
       const decision = decideCursorDisclosure({ mode, fields: ONE });
-      expect(formatCursorDisclosure(decision).startsWith(`cursor disclosure: ${decision.verdict} —`)).toBe(
-        true,
-      );
+      expect(
+        formatCursorDisclosure(decision).startsWith(`cursor disclosure: ${decision.verdict} —`),
+      ).toBe(true);
     }
   });
 
   it("gives every verdict its own line", () => {
-    const lines = new Set([line("sealed"), line("plaintext_accepted"), line("absent"), line("absent", [])]);
+    const lines = new Set([
+      line("sealed"),
+      line("plaintext_accepted"),
+      line("absent"),
+      line("absent", []),
+    ]);
     expect(lines.size).toBe(CURSOR_DISCLOSURE_VERDICTS.length);
   });
 
@@ -697,7 +721,9 @@ describe("formatCursorDisclosure", () => {
     const text = line("absent", fields);
     expect(text).toContain(`${fields.length.toString()} classified field(s)`);
     expect(text).toContain("(+3 more)");
-    expect(text).toContain(`E${CURSOR_DISCLOSURE_FIELD_LIMIT.toString()}.f${CURSOR_DISCLOSURE_FIELD_LIMIT.toString()}`);
+    expect(text).toContain(
+      `E${CURSOR_DISCLOSURE_FIELD_LIMIT.toString()}.f${CURSOR_DISCLOSURE_FIELD_LIMIT.toString()}`,
+    );
     expect(text).not.toContain(`E${(CURSOR_DISCLOSURE_FIELD_LIMIT + 1).toString()}.`);
   });
 
@@ -758,11 +784,18 @@ describe("the cursor key ring (ADR-0612)", () => {
     expect(r.ring).toEqual({ current: 1, previous: null });
     expect(r.legacyPlaintext).toBe("refused");
     expect(r.sealer?.seal(PLAIN, CTX).startsWith("s2.1.")).toBe(true);
-    expect(r.sealer?.open(PLAIN, CTX)).toEqual({ kind: "refused", reason: "plaintext_not_accepted" });
+    expect(r.sealer?.open(PLAIN, CTX)).toEqual({
+      kind: "refused",
+      reason: "plaintext_not_accepted",
+    });
   });
 
   it("accepts plaintext only when asked", () => {
-    const r = resolveCursorSealing({ secret: SECRET, allowDisclosure: false, acceptPlaintext: true });
+    const r = resolveCursorSealing({
+      secret: SECRET,
+      allowDisclosure: false,
+      acceptPlaintext: true,
+    });
     expect(r.legacyPlaintext).toBe("accepted");
     expect(r.sealer?.open(PLAIN, CTX)).toEqual({ kind: "plain", value: PLAIN });
   });
@@ -786,7 +819,10 @@ describe("the cursor key ring (ADR-0612)", () => {
     expect(after.sealer?.open(cursor, CTX)).toEqual({ kind: "opened", value: PLAIN });
     expect(after.sealer?.seal(PLAIN, CTX).startsWith("s2.2.")).toBe(true);
     now = Date.parse("2026-12-25T00:00:01Z");
-    expect(after.sealer?.open(cursor, CTX)).toEqual({ kind: "refused", reason: "key_generation_not_held" });
+    expect(after.sealer?.open(cursor, CTX)).toEqual({
+      kind: "refused",
+      reason: "key_generation_not_held",
+    });
     // The current generation is unaffected by the window.
     expect(after.sealer?.open(after.sealer.seal(PLAIN, CTX), CTX).kind).toBe("opened");
   });
@@ -810,9 +846,17 @@ describe("the cursor key ring (ADR-0612)", () => {
   });
 
   it("refuses a previous secret with no window, an unreadable window, or one over seven days", () => {
-    const base = { secret: SECRET, allowDisclosure: false, previousSecret: OLD, generation: "2", now: () => T0 };
+    const base = {
+      secret: SECRET,
+      allowDisclosure: false,
+      previousSecret: OLD,
+      generation: "2",
+      now: () => T0,
+    };
     expect(() => resolveCursorSealing(base)).toThrow(/previous_until_absent/);
-    expect(() => resolveCursorSealing({ ...base, previousUntil: "2026-12-25" })).toThrow(/previous_until_malformed/);
+    expect(() => resolveCursorSealing({ ...base, previousUntil: "2026-12-25" })).toThrow(
+      /previous_until_malformed/,
+    );
     expect(() => resolveCursorSealing({ ...base, previousUntil: "2026-12-25T00:00:00" })).toThrow(
       /previous_until_malformed/,
     );
@@ -848,9 +892,9 @@ describe("the cursor key ring (ADR-0612)", () => {
 
   it("refuses a malformed generation", () => {
     for (const generation of ["0", "-1", "01", "2.5", "x", "1000001"]) {
-      expect(() => resolveCursorSealing({ secret: SECRET, allowDisclosure: false, generation })).toThrow(
-        /generation_malformed/,
-      );
+      expect(() =>
+        resolveCursorSealing({ secret: SECRET, allowDisclosure: false, generation }),
+      ).toThrow(/generation_malformed/);
     }
   });
 
@@ -865,8 +909,18 @@ describe("the cursor key ring (ADR-0612)", () => {
     });
     expect(closed.ring?.previous?.open).toBe(false);
     expect(closed.warnings.join(" ")).toContain("opens nothing");
-    expect(resolveCursorSealing({ secret: SECRET, allowDisclosure: false, previousUntil: "2026-12-25T00:00:00Z" }).warnings).toHaveLength(1);
-    const unsealed = resolveCursorSealing({ secret: null, allowDisclosure: true, acceptPlaintext: true });
+    expect(
+      resolveCursorSealing({
+        secret: SECRET,
+        allowDisclosure: false,
+        previousUntil: "2026-12-25T00:00:00Z",
+      }).warnings,
+    ).toHaveLength(1);
+    const unsealed = resolveCursorSealing({
+      secret: null,
+      allowDisclosure: true,
+      acceptPlaintext: true,
+    });
     expect(unsealed.legacyPlaintext).toBe("not_applicable");
     expect(unsealed.warnings.join(" ")).toContain("--accept-plaintext-cursors");
   });
@@ -887,11 +941,19 @@ describe("the cursor key ring (ADR-0612)", () => {
     expect(line).not.toContain(SECRET);
     expect(line).not.toContain(OLD);
     try {
-      resolveCursorSealing({ secret: SECRET, allowDisclosure: false, previousSecret: OLD, now: () => T0, previousUntil: "x" });
+      resolveCursorSealing({
+        secret: SECRET,
+        allowDisclosure: false,
+        previousSecret: OLD,
+        now: () => T0,
+        previousUntil: "x",
+      });
     } catch (err) {
       expect((err as Error).message).not.toContain(OLD);
       expect((err as Error).message).not.toContain(SECRET);
     }
-    expect(formatCursorKeyRing(resolveCursorSealing({ secret: null, allowDisclosure: false }))).toBeNull();
+    expect(
+      formatCursorKeyRing(resolveCursorSealing({ secret: null, allowDisclosure: false })),
+    ).toBeNull();
   });
 });

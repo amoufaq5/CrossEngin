@@ -66,7 +66,9 @@ function bundleFor(
   if (translations === undefined) return {};
   const exact = Object.entries(translations).find(([l]) => l.toLowerCase() === locale);
   if (exact !== undefined) return exact[1];
-  return Object.entries(translations).find(([l]) => localeBase(l) === localeBase(locale))?.[1] ?? {};
+  return (
+    Object.entries(translations).find(([l]) => localeBase(l) === localeBase(locale))?.[1] ?? {}
+  );
 }
 
 function stated(bundle: Readonly<Record<string, string>>, key: string): boolean {
@@ -105,7 +107,8 @@ function declaredKeys(manifest: Manifest): Set<string> {
     }
     for (const field of entity.fields) {
       if (field.type.kind !== "enum") continue;
-      for (const v of field.type.values) for (const k of valueLabelKeys(entity.name, field.name, v)) keys.add(k);
+      for (const v of field.type.values)
+        for (const k of valueLabelKeys(entity.name, field.name, v)) keys.add(k);
     }
     for (const t of lifecycleTransitions.get(entity.name) ?? []) {
       for (const k of transitionLabelKeys(entity.name, t)) keys.add(k);
@@ -145,10 +148,14 @@ export interface DesignLabelCheckOptions {
  * entities; and a key naming nothing the design declares, which under a parent relabels the parent's
  * things and otherwise labels nothing.
  */
-export function designLabelIssues(manifest: Manifest, opts: DesignLabelCheckOptions): readonly string[] {
+export function designLabelIssues(
+  manifest: Manifest,
+  opts: DesignLabelCheckOptions,
+): readonly string[] {
   const translations = manifest.i18n?.translations;
   const ar = bundleFor(translations, DESIGN_LABEL_LOCALE);
-  const parentAr = opts.parent === null ? {} : bundleFor(opts.parent.translations, DESIGN_LABEL_LOCALE);
+  const parentAr =
+    opts.parent === null ? {} : bundleFor(opts.parent.translations, DESIGN_LABEL_LOCALE);
   const issues: string[] = [];
 
   const lifecycleTransitions = transitionsByEntity(manifest);
@@ -170,7 +177,8 @@ export function designLabelIssues(manifest: Manifest, opts: DesignLabelCheckOpti
         for (const v of field.type.values) need(valueLabelKeys(entity.name, field.name, v));
       }
     }
-    for (const t of lifecycleTransitions.get(entity.name) ?? []) need(transitionLabelKeys(entity.name, t));
+    for (const t of lifecycleTransitions.get(entity.name) ?? [])
+      need(transitionLabelKeys(entity.name, t));
     if (missing.length > 0) {
       issues.push(
         `${entity.name}: no Arabic label for ${missing.join(", ")} — add each key to i18n.translations.ar, written in Arabic`,
@@ -190,7 +198,9 @@ export function designLabelIssues(manifest: Manifest, opts: DesignLabelCheckOpti
     if (!stated(ar, key) && !stated(parentAr, key)) roleGaps.push(key);
   }
   if (roleGaps.length > 0) {
-    issues.push(`roles: no Arabic label for ${roleGaps.join(", ")} — give every role label { en, ar } and its description in i18n.translations.ar`);
+    issues.push(
+      `roles: no Arabic label for ${roleGaps.join(", ")} — give every role label { en, ar } and its description in i18n.translations.ar`,
+    );
   }
 
   for (const [key, text] of Object.entries(ar)) {
@@ -199,11 +209,15 @@ export function designLabelIssues(manifest: Manifest, opts: DesignLabelCheckOpti
     }
   }
   if (notArabic.length > 0) {
-    issues.push(`not written in Arabic: ${notArabic.join(", ")} — an Arabic label must be Arabic text`);
+    issues.push(
+      `not written in Arabic: ${notArabic.join(", ")} — an Arabic label must be Arabic text`,
+    );
   }
 
   const allowed = declaredKeys(manifest);
-  const parentKeys = new Set(Object.values(opts.parent?.translations ?? {}).flatMap((b) => Object.keys(b)));
+  const parentKeys = new Set(
+    Object.values(opts.parent?.translations ?? {}).flatMap((b) => Object.keys(b)),
+  );
   const restated = new Set<string>();
   const stray = new Set<string>();
   for (const bundle of Object.values(translations ?? {})) {
@@ -248,15 +262,26 @@ function derivedEnglishFor(key: string, manifest: Record<string, unknown>): stri
   const role = /^role\.([^.]+)\.description$/.exec(key)?.[1];
   if (role !== undefined) {
     const roles = manifest["roles"];
-    const def = typeof roles === "object" && roles !== null ? (roles as Record<string, unknown>)[role] : undefined;
-    const description = typeof def === "object" && def !== null ? (def as Record<string, unknown>)["description"] : undefined;
-    return typeof description === "string" && description.trim() !== "" ? description : titleCaseIdentifier(role);
+    const def =
+      typeof roles === "object" && roles !== null
+        ? (roles as Record<string, unknown>)[role]
+        : undefined;
+    const description =
+      typeof def === "object" && def !== null
+        ? (def as Record<string, unknown>)["description"]
+        : undefined;
+    return typeof description === "string" && description.trim() !== ""
+      ? description
+      : titleCaseIdentifier(role);
   }
   const slug = /^module\.(.+)$/.exec(key)?.[1];
   if (slug !== undefined) {
     const entities = Array.isArray(manifest["entities"]) ? (manifest["entities"] as unknown[]) : [];
     for (const entity of entities) {
-      const module = typeof entity === "object" && entity !== null ? (entity as Record<string, unknown>)["module"] : undefined;
+      const module =
+        typeof entity === "object" && entity !== null
+          ? (entity as Record<string, unknown>)["module"]
+          : undefined;
       if (typeof module === "string" && moduleSlug(module) === slug) return module;
     }
   }
@@ -281,13 +306,17 @@ export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<s
   const i18n = manifest["i18n"];
   if (typeof i18n !== "object" || i18n === null || Array.isArray(i18n)) return manifest;
   const translations = (i18n as Record<string, unknown>)["translations"];
-  if (typeof translations !== "object" || translations === null || Array.isArray(translations)) return manifest;
+  if (typeof translations !== "object" || translations === null || Array.isArray(translations))
+    return manifest;
   const bundles = translations as Record<string, unknown>;
   const rawEn = bundles["en"];
   const en: Record<string, unknown> =
-    typeof rawEn === "object" && rawEn !== null && !Array.isArray(rawEn) ? { ...(rawEn as Record<string, unknown>) } : {};
+    typeof rawEn === "object" && rawEn !== null && !Array.isArray(rawEn)
+      ? { ...(rawEn as Record<string, unknown>) }
+      : {};
   for (const [locale, bundle] of Object.entries(bundles)) {
-    if (locale === "en" || typeof bundle !== "object" || bundle === null || Array.isArray(bundle)) continue;
+    if (locale === "en" || typeof bundle !== "object" || bundle === null || Array.isArray(bundle))
+      continue;
     for (const key of Object.keys(bundle)) {
       if (key in en) continue;
       const english = derivedEnglishFor(key, manifest);
@@ -295,7 +324,8 @@ export function normalizeDesignI18n(manifest: Record<string, unknown>): Record<s
     }
   }
   const ordered: Record<string, unknown> = { en };
-  for (const [locale, bundle] of Object.entries(bundles)) if (locale !== "en") ordered[locale] = bundle;
+  for (const [locale, bundle] of Object.entries(bundles))
+    if (locale !== "en") ordered[locale] = bundle;
   return { ...manifest, i18n: { ...(i18n as Record<string, unknown>), translations: ordered } };
 }
 
@@ -321,16 +351,21 @@ export interface DesignLabelCollision {
  * should see before approving. Read over the raw stored manifest, so it never throws: anything not
  * shaped like a manifest contributes nothing.
  */
-export function designLabelCollisions(manifest: Record<string, unknown>): readonly DesignLabelCollision[] {
+export function designLabelCollisions(
+  manifest: Record<string, unknown>,
+): readonly DesignLabelCollision[] {
   const i18n = manifest["i18n"];
   const translations =
     typeof i18n === "object" && i18n !== null && !Array.isArray(i18n)
       ? (i18n as Record<string, unknown>)["translations"]
       : undefined;
-  if (typeof translations !== "object" || translations === null || Array.isArray(translations)) return [];
+  if (typeof translations !== "object" || translations === null || Array.isArray(translations))
+    return [];
   const entities = Array.isArray(manifest["entities"]) ? (manifest["entities"] as unknown[]) : [];
   const out: DesignLabelCollision[] = [];
-  for (const [locale, rawBundle] of Object.entries(translations as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [locale, rawBundle] of Object.entries(translations as Record<string, unknown>).sort(
+    ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+  )) {
     if (typeof rawBundle !== "object" || rawBundle === null || Array.isArray(rawBundle)) continue;
     const bundle = rawBundle as Record<string, unknown>;
     for (const entity of entities) {
@@ -340,7 +375,10 @@ export function designLabelCollisions(manifest: Record<string, unknown>): readon
       if (typeof name !== "string" || !Array.isArray(fields)) continue;
       const byLabel = new Map<string, { label: string; fields: string[] }>();
       for (const field of fields) {
-        const fieldName = typeof field === "object" && field !== null ? (field as Record<string, unknown>)["name"] : undefined;
+        const fieldName =
+          typeof field === "object" && field !== null
+            ? (field as Record<string, unknown>)["name"]
+            : undefined;
         if (typeof fieldName !== "string") continue;
         const text = fieldLabelKeys(name, fieldName)
           .map((k) => bundle[k])

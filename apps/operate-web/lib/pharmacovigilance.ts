@@ -31,7 +31,11 @@ export function addCalendarDays(day: string, days: number): string {
  * `@crossengin/operate-runtime`'s `pharmacovigilance.ts`, which this app does not depend on;
  * `pharmacovigilance.test.ts` pins both to the same cases.
  */
-export function deadlineStanding(dueOn: string, today: string, soonDays = PV_DUE_SOON_DAYS): DeadlineStanding {
+export function deadlineStanding(
+  dueOn: string,
+  today: string,
+  soonDays = PV_DUE_SOON_DAYS,
+): DeadlineStanding {
   if (dueOn < today) return "overdue";
   if (dueOn <= addCalendarDays(today, soonDays)) return "due_soon";
   return "pending";
@@ -120,7 +124,8 @@ export function openCaseRows(
         dueSubmissions: dates.length,
       };
     });
-  const rank = (r: CaseRow): number => (r.standing === "overdue" ? 0 : r.standing === "due_soon" ? 1 : r.standing === "pending" ? 2 : 3);
+  const rank = (r: CaseRow): number =>
+    r.standing === "overdue" ? 0 : r.standing === "due_soon" ? 1 : r.standing === "pending" ? 2 : 3;
   return rows.sort(
     (a, b) =>
       rank(a) - rank(b) ||
@@ -157,7 +162,9 @@ export function caseKindLabel(kind: string): string {
 }
 
 /** The transitions this page offers on a case, by its state; anything else is done on the record page. */
-export function caseActions(state: string): ReadonlyArray<"triage" | "approve" | "record_submission"> {
+export function caseActions(
+  state: string,
+): ReadonlyArray<"triage" | "approve" | "record_submission"> {
   if (state === "received") return ["triage"];
   if (state === "triaged") return ["approve"];
   if (state === "reviewed") return ["record_submission"];

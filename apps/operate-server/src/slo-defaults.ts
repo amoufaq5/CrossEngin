@@ -25,7 +25,10 @@ export const DEFAULT_SLO_SYSTEM_ACTOR = "00000000-0000-0000-0000-000000000000";
 export const DEFAULT_SLO_ALERT_POLICY: AlertPolicy = {
   id: "operate-default",
   routes: [
-    { severity: "P1", channels: [{ kind: "pagerduty_phone", serviceKey: "operate-default-oncall" }] },
+    {
+      severity: "P1",
+      channels: [{ kind: "pagerduty_phone", serviceKey: "operate-default-oncall" }],
+    },
     { severity: "P2", channels: [{ kind: "slack", channel: "#slo-alerts" }] },
     { severity: "P3", channels: [{ kind: "slack", channel: "#slo-alerts" }] },
   ],
@@ -91,7 +94,12 @@ export function deriveSloConfig(manifest: Manifest, opts: SloDefaultsOptions = {
           id: `${idBase}-latency`,
           surface: spec.operationId,
           targets: [
-            { kind: "latency", endpointClass: isRead ? "read" : "write", p95: isRead ? readP95 : writeP95, window },
+            {
+              kind: "latency",
+              endpointClass: isRead ? "read" : "write",
+              p95: isRead ? readP95 : writeP95,
+              window,
+            },
           ],
         },
         ...tenantPart,
@@ -109,7 +117,9 @@ export function deriveSloConfig(manifest: Manifest, opts: SloDefaultsOptions = {
   return SloConfigSchema.parse({
     alertPolicy: opts.alertPolicy ?? DEFAULT_SLO_ALERT_POLICY,
     systemActorUserId: opts.systemActorUserId ?? DEFAULT_SLO_SYSTEM_ACTOR,
-    ...(opts.evaluateIntervalMs !== undefined ? { evaluateIntervalMs: opts.evaluateIntervalMs } : {}),
+    ...(opts.evaluateIntervalMs !== undefined
+      ? { evaluateIntervalMs: opts.evaluateIntervalMs }
+      : {}),
     availability,
     latency,
   });
@@ -171,17 +181,27 @@ export async function loadSloDefaultsOverride(path: string): Promise<SloDefaults
 /** Maps an override file into `deriveSloConfig` options (drops the undefined keys). */
 export function sloDefaultsOptionsFromOverride(override: SloDefaultsOverride): SloDefaultsOptions {
   return {
-    ...(override.systemActorUserId !== undefined ? { systemActorUserId: override.systemActorUserId } : {}),
+    ...(override.systemActorUserId !== undefined
+      ? { systemActorUserId: override.systemActorUserId }
+      : {}),
     ...(override.alertPolicy !== undefined ? { alertPolicy: override.alertPolicy } : {}),
-    ...(override.evaluateIntervalMs !== undefined ? { evaluateIntervalMs: override.evaluateIntervalMs } : {}),
+    ...(override.evaluateIntervalMs !== undefined
+      ? { evaluateIntervalMs: override.evaluateIntervalMs }
+      : {}),
     ...(override.window !== undefined ? { window: override.window } : {}),
-    ...(override.readAvailability !== undefined ? { readAvailability: override.readAvailability } : {}),
-    ...(override.writeAvailability !== undefined ? { writeAvailability: override.writeAvailability } : {}),
+    ...(override.readAvailability !== undefined
+      ? { readAvailability: override.readAvailability }
+      : {}),
+    ...(override.writeAvailability !== undefined
+      ? { writeAvailability: override.writeAvailability }
+      : {}),
     ...(override.readP95 !== undefined ? { readP95: override.readP95 } : {}),
     ...(override.writeP95 !== undefined ? { writeP95: override.writeP95 } : {}),
     ...(override.includeLatency !== undefined ? { includeLatency: override.includeLatency } : {}),
     ...(override.tenantId !== undefined ? { tenantId: override.tenantId } : {}),
-    ...(override.extraAvailability !== undefined ? { extraAvailability: override.extraAvailability } : {}),
+    ...(override.extraAvailability !== undefined
+      ? { extraAvailability: override.extraAvailability }
+      : {}),
     ...(override.extraLatency !== undefined ? { extraLatency: override.extraLatency } : {}),
   };
 }

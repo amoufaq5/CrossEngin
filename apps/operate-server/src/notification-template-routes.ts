@@ -224,9 +224,36 @@ export function authoredFields(content: TemplateContent): readonly AuthoredField
  * exactly the ones that get used.
  */
 const ALLOWED_MARKUP_TAGS: ReadonlySet<string> = new Set([
-  "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "hr", "i", "img",
-  "li", "ol", "p", "pre", "small", "span", "strong", "table", "tbody", "td", "tfoot", "th",
-  "thead", "tr", "u", "ul",
+  "a",
+  "b",
+  "blockquote",
+  "br",
+  "code",
+  "div",
+  "em",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "hr",
+  "i",
+  "img",
+  "li",
+  "ol",
+  "p",
+  "pre",
+  "small",
+  "span",
+  "strong",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "u",
+  "ul",
 ]);
 
 /**
@@ -235,18 +262,50 @@ const ALLOWED_MARKUP_TAGS: ReadonlySet<string> = new Set([
  * page. Every `on*` handler is excluded by virtue of not being listed.
  */
 const ALLOWED_MARKUP_ATTRS: ReadonlySet<string> = new Set([
-  "align", "alt", "class", "colspan", "dir", "height", "href", "lang", "rel", "rowspan", "src",
-  "title", "width",
+  "align",
+  "alt",
+  "class",
+  "colspan",
+  "dir",
+  "height",
+  "href",
+  "lang",
+  "rel",
+  "rowspan",
+  "src",
+  "title",
+  "width",
 ]);
 
 /** SSML has its own vocabulary; `audio` is excluded because it fetches a remote file. */
 const ALLOWED_SSML_TAGS: ReadonlySet<string> = new Set([
-  "break", "emphasis", "lang", "p", "phoneme", "prosody", "s", "say-as", "speak", "sub", "voice",
+  "break",
+  "emphasis",
+  "lang",
+  "p",
+  "phoneme",
+  "prosody",
+  "s",
+  "say-as",
+  "speak",
+  "sub",
+  "voice",
 ]);
 
 const ALLOWED_SSML_ATTRS: ReadonlySet<string> = new Set([
-  "alias", "alphabet", "format", "interpret-as", "level", "name", "ph", "pitch", "rate",
-  "strength", "time", "volume", "xml:lang",
+  "alias",
+  "alphabet",
+  "format",
+  "interpret-as",
+  "level",
+  "name",
+  "ph",
+  "pitch",
+  "rate",
+  "strength",
+  "time",
+  "volume",
+  "xml:lang",
 ]);
 
 const URL_ATTRS: ReadonlySet<string> = new Set(["href", "src"]);
@@ -306,7 +365,11 @@ export function pinsTrustedOrigin(value: string): boolean {
 function urlRefusals(path: string, value: string): readonly ContentRefusal[] {
   const out: ContentRefusal[] = [];
   if (/[\s<>"'`\\]/.test(value)) {
-    out.push({ code: "untrusted_url", field: path, detail: "contains whitespace or markup characters" });
+    out.push({
+      code: "untrusted_url",
+      field: path,
+      detail: "contains whitespace or markup characters",
+    });
   }
   if (!pinsTrustedOrigin(value)) {
     out.push({
@@ -407,11 +470,19 @@ export function payloadTemplateRefusals(path: string, text: string): readonly Co
   try {
     const parsed: unknown = JSON.parse(probe);
     if (typeof parsed !== "object" || parsed === null) {
-      return [{ code: "unparseable_payload_template", field: path, detail: "must render a JSON object or array" }];
+      return [
+        {
+          code: "unparseable_payload_template",
+          field: path,
+          detail: "must render a JSON object or array",
+        },
+      ];
     }
     return [];
   } catch {
-    return [{ code: "unparseable_payload_template", field: path, detail: "does not render valid JSON" }];
+    return [
+      { code: "unparseable_payload_template", field: path, detail: "does not render valid JSON" },
+    ];
   }
 }
 
@@ -610,7 +681,10 @@ function requireGrant(
   const grant = resolveTemplateGrant(ctx, principal);
   if (grant === null) return json(403, { error: "forbidden", detail: "insufficient role" });
   if (need === "approver" && grant.kind !== "approver") {
-    return json(403, { error: "forbidden", detail: "a template decision requires an approver role" });
+    return json(403, {
+      error: "forbidden",
+      detail: "a template decision requires an approver role",
+    });
   }
   return grant;
 }
@@ -888,12 +962,7 @@ export function buildNotificationTemplateRoutes(
   return [
     v("notificationTemplates.list", "GET", base, buildListHandler(ctx)),
     v("notificationTemplates.create", "POST", base, buildCreateHandler(ctx)),
-    v(
-      "notificationTemplates.get",
-      "GET",
-      [...base, { param: "ntplId" }],
-      buildGetHandler(ctx),
-    ),
+    v("notificationTemplates.get", "GET", [...base, { param: "ntplId" }], buildGetHandler(ctx)),
     ...TEMPLATE_TRANSITION_ROUTES.map((t) =>
       v(
         t.op,

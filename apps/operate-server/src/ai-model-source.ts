@@ -170,7 +170,11 @@ export function resolveAiSetting<T>(
 }
 
 /** `(from --flag)`, `(from VAR)`, or the `both` sentence; empty for `none`. */
-export function aiSettingSource(resolved: ResolvedAiSetting<unknown>, flag: string, variable: string): string {
+export function aiSettingSource(
+  resolved: ResolvedAiSetting<unknown>,
+  flag: string,
+  variable: string,
+): string {
   switch (resolved.source) {
     case "argv":
       return ` (from ${flag})`;

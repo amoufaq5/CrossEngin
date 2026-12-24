@@ -53,7 +53,12 @@ const CAMT = `<?xml version="1.0" encoding="UTF-8"?>
 describe("parseCamt053", () => {
   it("reads booked entries signed by their indicator, with the bank's own id", () => {
     const s = parseCamt053(CAMT);
-    expect(s).toMatchObject({ format: "camt053", accountIdentifier: "DE89370400440532013000", currency: "EUR", skippedNotBooked: 1 });
+    expect(s).toMatchObject({
+      format: "camt053",
+      accountIdentifier: "DE89370400440532013000",
+      currency: "EUR",
+      skippedNotBooked: 1,
+    });
     expect(s.lines).toHaveLength(2);
     expect(s.lines[0]).toEqual({
       externalId: "BANK-0001",
@@ -65,23 +70,40 @@ describe("parseCamt053", () => {
       counterparty: "Acme & Sons",
       reference: "INV-2026-00042",
     });
-    expect(s.lines[1]).toMatchObject({ amount: "-80.50", bookingDate: "2026-12-11", reference: "BILL-77", counterparty: "Office Supplies Ltd" });
+    expect(s.lines[1]).toMatchObject({
+      amount: "-80.50",
+      bookingDate: "2026-12-11",
+      reference: "BILL-77",
+      counterparty: "Office Supplies Ltd",
+    });
     expect(s.lines[1]?.externalId).toMatch(/^fp:[0-9a-f]{32}:1$/);
   });
 
   it("gives the same fingerprint on a re-import, and different ones to identical lines in one file", () => {
-    const twice = CAMT.replace("</Stmt>", `${/<Ntry>\s*<Amt Ccy="EUR">80\.5[\s\S]*?<\/Ntry>/.exec(CAMT)?.[0] ?? ""}</Stmt>`);
+    const twice = CAMT.replace(
+      "</Stmt>",
+      `${/<Ntry>\s*<Amt Ccy="EUR">80\.5[\s\S]*?<\/Ntry>/.exec(CAMT)?.[0] ?? ""}</Stmt>`,
+    );
     const a = parseCamt053(twice);
     const b = parseCamt053(twice);
     expect(a.lines.map((l) => l.externalId)).toEqual(b.lines.map((l) => l.externalId));
-    expect(a.lines.filter((l) => l.amount === "-80.50").map((l) => l.externalId.slice(-2))).toEqual([":1", ":2"]);
+    expect(a.lines.filter((l) => l.amount === "-80.50").map((l) => l.externalId.slice(-2))).toEqual(
+      [":1", ":2"],
+    );
   });
 
   it("refuses the whole file for one unreadable entry, or for two accounts", () => {
-    expect(() => parseCamt053(CAMT.replace("1250.00", "1250.005"))).toThrow(BankStatementUnreadable);
-    expect(() => parseCamt053(CAMT.replace("<CdtDbtInd>CRDT</CdtDbtInd>", ""))).toThrow(/credit\/debit/);
+    expect(() => parseCamt053(CAMT.replace("1250.00", "1250.005"))).toThrow(
+      BankStatementUnreadable,
+    );
+    expect(() => parseCamt053(CAMT.replace("<CdtDbtInd>CRDT</CdtDbtInd>", ""))).toThrow(
+      /credit\/debit/,
+    );
     expect(() => parseCamt053(CAMT.replace("2026-12-10", "2026-02-30"))).toThrow(/date/);
-    const two = CAMT.replace("</Stmt>", `</Stmt><Stmt><Acct><Id><IBAN>GB00OTHER</IBAN></Id></Acct></Stmt>`);
+    const two = CAMT.replace(
+      "</Stmt>",
+      `</Stmt><Stmt><Acct><Id><IBAN>GB00OTHER</IBAN></Id></Acct></Stmt>`,
+    );
     expect(() => parseCamt053(two)).toThrow(/more than one account/);
     expect(() => parseCamt053("<Document/>")).toThrow(/not a CAMT.053/);
   });
@@ -103,8 +125,19 @@ const MT940 = `{1:F01BANKDEFFXXXX0000000000}{2:I940BANKDEFFXXXXN}{4:
 describe("parseMt940", () => {
   it("reads each :61: line with its :86: details, and the account and currency", () => {
     const s = parseMt940(MT940);
-    expect(s).toMatchObject({ format: "mt940", accountIdentifier: "DE89370400440532013000", currency: "EUR" });
-    expect(s.lines.map((l) => [l.externalId.startsWith("fp:") ? "fp" : l.externalId, l.bookingDate, l.amount, l.reference])).toEqual([
+    expect(s).toMatchObject({
+      format: "mt940",
+      accountIdentifier: "DE89370400440532013000",
+      currency: "EUR",
+    });
+    expect(
+      s.lines.map((l) => [
+        l.externalId.startsWith("fp:") ? "fp" : l.externalId,
+        l.bookingDate,
+        l.amount,
+        l.reference,
+      ]),
+    ).toEqual([
       ["BANK-0001", "2026-12-10", "1250.00", "INV-2026-00042"],
       ["BANK-0002", "2026-12-11", "-80.50", null],
       ["fp", "2026-12-31", "-10.00", null],
@@ -125,28 +158,40 @@ describe("parseMt940", () => {
 
 describe("parseBankCsv", () => {
   it("reads a signed amount column or a credit/debit pair", () => {
-    const signed = parseBankCsv("Date,Description,Amount,Reference,Id\n2026-12-10,Acme,1250.00,INV-1,T1\n2026-12-11,Rent,-900,,T2\n");
+    const signed = parseBankCsv(
+      "Date,Description,Amount,Reference,Id\n2026-12-10,Acme,1250.00,INV-1,T1\n2026-12-11,Rent,-900,,T2\n",
+    );
     expect(signed.lines.map((l) => [l.externalId, l.amount, l.reference])).toEqual([
       ["T1", "1250.00", "INV-1"],
       ["T2", "-900.00", null],
     ]);
-    const pair = parseBankCsv("booking_date,details,money in,money out\n2026-12-10,Acme,12.5,\n2026-12-11,Rent,,900\n");
+    const pair = parseBankCsv(
+      "booking_date,details,money in,money out\n2026-12-10,Acme,12.5,\n2026-12-11,Rent,,900\n",
+    );
     expect(pair.lines.map((l) => l.amount)).toEqual(["12.50", "-900.00"]);
   });
 
   it("refuses an ambiguous date or amount rather than guessing which reading was meant", () => {
     expect(() => parseBankCsv("date,amount\n03/04/2026,10\n")).toThrow(/row 2.*YYYY-MM-DD/);
-    expect(() => parseBankCsv("date,amount\n2026-04-03,\"1.234,56\"\n")).toThrow(/row 2.*decimal/);
+    expect(() => parseBankCsv('date,amount\n2026-04-03,"1.234,56"\n')).toThrow(/row 2.*decimal/);
     expect(() => parseBankCsv("date,credit,debit\n2026-04-03,5,6\n")).toThrow(/exactly one/);
     expect(() => parseBankCsv("when,amount\n2026-04-03,5\n")).toThrow(/no date column/);
   });
 
   it("reads a fils of a three-decimal currency, and refuses a line finer than its own currency (ADR-0528)", () => {
-    const kwd = parseBankCsv("date,amount,currency\n2026-12-10,150.145,KWD\n2026-12-11,-0.005,KWD\n");
+    const kwd = parseBankCsv(
+      "date,amount,currency\n2026-12-10,150.145,KWD\n2026-12-11,-0.005,KWD\n",
+    );
     expect(kwd.lines.map((l) => l.amount)).toEqual(["150.145", "-0.005"]);
-    expect(parseBankCsv("date,amount,currency\n2026-12-10,12.50,USD\n").lines.map((l) => l.amount)).toEqual(["12.50"]);
-    expect(() => parseBankStatement("csv", "date,amount,currency\n2026-12-10,10.005,USD\n")).toThrow(/finer than USD's 2 decimal places/);
-    expect(() => parseBankStatement("csv", "date,amount,currency\n2026-12-10,1.5,JPY\n")).toThrow(/finer than JPY's 0 decimal places/);
+    expect(
+      parseBankCsv("date,amount,currency\n2026-12-10,12.50,USD\n").lines.map((l) => l.amount),
+    ).toEqual(["12.50"]);
+    expect(() =>
+      parseBankStatement("csv", "date,amount,currency\n2026-12-10,10.005,USD\n"),
+    ).toThrow(/finer than USD's 2 decimal places/);
+    expect(() => parseBankStatement("csv", "date,amount,currency\n2026-12-10,1.5,JPY\n")).toThrow(
+      /finer than JPY's 0 decimal places/,
+    );
     expect(() => parseBankCsv("date,amount\n2026-12-10,1.2345\n")).toThrow(/row 2.*decimal/);
   });
 
@@ -183,15 +228,25 @@ describe("statement balances (ADR-0594)", () => {
       },
     ]);
     // The pending entry is not a booked line, so it is not in the net either way.
-    expect(parseCamt053(withBalances("1000.00", "2164.50")).balances[0]).toMatchObject({ addsUp: false, linesNet: "1169.50" });
+    expect(parseCamt053(withBalances("1000.00", "2164.50")).balances[0]).toMatchObject({
+      addsUp: false,
+      linesNet: "1169.50",
+    });
   });
 
   it("states no balance for a statement without a booked closing, and refuses an unreadable or doubled one", () => {
     expect(parseCamt053(CAMT).balances).toEqual([]);
-    expect(() => parseCamt053(withBalances("1000.00", "2169.505"))).toThrow(BankStatementUnreadable);
-    expect(() => parseCamt053(withBalances("1000.00", "2169.50").replace(">2169.50</Amt><CdtDbtInd>CRDT</CdtDbtInd>", ">2169.50</Amt>"))).toThrow(
+    expect(() => parseCamt053(withBalances("1000.00", "2169.505"))).toThrow(
       BankStatementUnreadable,
     );
+    expect(() =>
+      parseCamt053(
+        withBalances("1000.00", "2169.50").replace(
+          ">2169.50</Amt><CdtDbtInd>CRDT</CdtDbtInd>",
+          ">2169.50</Amt>",
+        ),
+      ),
+    ).toThrow(BankStatementUnreadable);
     const doubled = withBalances(
       "1000.00",
       "2169.50",
@@ -214,7 +269,9 @@ describe("statement balances (ADR-0594)", () => {
         addsUp: true,
       }),
     ]);
-    expect(() => parseMt940(MT940.replace(":62F:C261231EUR2159,50", ":62F:C2612EUR2159,50"))).toThrow(BankStatementUnreadable);
+    expect(() =>
+      parseMt940(MT940.replace(":62F:C261231EUR2159,50", ":62F:C2612EUR2159,50")),
+    ).toThrow(BankStatementUnreadable);
   });
 
   it("states no balance for a CSV export", () => {
@@ -249,6 +306,10 @@ describe("statement balances (ADR-0594)", () => {
       `<Bal><Tp><CdOrPrtry><Cd>OPBD</Cd></CdOrPrtry></Tp><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Dt><Dt>2026-12-09</Dt></Dt></Bal>
       <Bal><Tp><CdOrPrtry><Cd>CLBD</Cd>`,
     );
-    expect(parseCamt053(both).balances[0]).toMatchObject({ openingDate: "2026-12-09", openingBalance: "1000.00", addsUp: true });
+    expect(parseCamt053(both).balances[0]).toMatchObject({
+      openingDate: "2026-12-09",
+      openingBalance: "1000.00",
+      addsUp: true,
+    });
   });
 });

@@ -8,7 +8,8 @@ export const platformNew: TranslationOf<typeof en> = {
   "platformNew.enterprise": "مؤسسي",
   "platformNew.europe": "أوروبا",
   "platformNew.middleEast": "الشرق الأوسط",
-  "platformNew.n249CharactersLowercaseLetter": "من 2 إلى 49 حرفًا: يبدأ بحرف لاتيني صغير، ثم أحرف لاتينية صغيرة أو أرقام أو شرطات",
+  "platformNew.n249CharactersLowercaseLetter":
+    "من 2 إلى 49 حرفًا: يبدأ بحرف لاتيني صغير، ثم أحرف لاتينية صغيرة أو أرقام أو شرطات",
   "platformNew.name": "الاسم {span}",
   "platformNew.nameRequired": "الاسم مطلوب",
   "platformNew.prem": "محلي",
@@ -20,6 +21,7 @@ export const platformNew: TranslationOf<typeof en> = {
   "platformNew.southAmerica": "أمريكا الجنوبية",
   "platformNew.tenantDetailsWereRejected": "رُفضت بيانات المستأجر.",
   "platformNew.tenantSlugAlreadyExists": "يوجد مستأجر بهذا الاسم المختصر مسبقًا.",
-  "platformNew.uniqueUrlSafeIdentifierUsed": "معرّف فريد صالح للاستخدام في الروابط، ويُستخدم اسمًا لمساحة العمل عند تسجيل الدخول. يبدأ بحرف.",
+  "platformNew.uniqueUrlSafeIdentifierUsed":
+    "معرّف فريد صالح للاستخدام في الروابط، ويُستخدم اسمًا لمساحة العمل عند تسجيل الدخول. يبدأ بحرف.",
   "platformNew.unitedStates": "الولايات المتحدة",
 };

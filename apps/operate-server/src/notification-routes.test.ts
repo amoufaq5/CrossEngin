@@ -26,7 +26,8 @@ const PROPOSAL = "aim_0001";
 
 class FakeNotificationSource implements TenantNotificationSourceLike {
   readonly rows: TenantNotificationLike[] = [];
-  readonly calls: Array<{ tenantId: string; query: TenantNotificationListQueryLike | undefined }> = [];
+  readonly calls: Array<{ tenantId: string; query: TenantNotificationListQueryLike | undefined }> =
+    [];
   private seq = 0;
 
   seed(overrides: Partial<TenantNotificationLike> = {}): TenantNotificationLike {
@@ -83,7 +84,10 @@ function recordingResolver(
   const calls: Array<{ tenantId: string; proposalId: string }> = [];
   return {
     calls,
-    resolve: async (tenantId: string, proposalId: string): Promise<ProposalNoticeContentLike | null> => {
+    resolve: async (
+      tenantId: string,
+      proposalId: string,
+    ): Promise<ProposalNoticeContentLike | null> => {
       calls.push({ tenantId, proposalId });
       if (result === "throw") throw new Error("proposal store unreachable");
       return result;
@@ -100,7 +104,9 @@ function makeCtx(): Harness {
   const source = new FakeNotificationSource();
   const ctx = {
     source,
-    principalRoles: (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anon" }),
+    principalRoles: (p: ResolvedPrincipal | null) => ({
+      primaryRole: p?.grantedScopes[0] ?? "anon",
+    }),
     // No identity resolver here, so the only list is the tenant's — which the self grant alone may
     // not read (ADR-0476). These tests are about the tenant list, so the role holds both grants.
     selfRoles: new Set(["tenant_admin"]),
@@ -109,11 +115,19 @@ function makeCtx(): Harness {
   return { ctx, source };
 }
 
-function principal(role: string | null, tenantId: string | null = TENANT): ResolvedPrincipal | null {
+function principal(
+  role: string | null,
+  tenantId: string | null = TENANT,
+): ResolvedPrincipal | null {
   if (role === null) return null;
   return {
-    principalId: TENANT_USER, tenantId, principalKind: "user", authScheme: "api_key_header",
-    grantedScopes: [role], mfaProofAgeSeconds: null, resolvedAt: "2026-06-01T00:00:00.000Z",
+    principalId: TENANT_USER,
+    tenantId,
+    principalKind: "user",
+    authScheme: "api_key_header",
+    grantedScopes: [role],
+    mfaProofAgeSeconds: null,
+    resolvedAt: "2026-06-01T00:00:00.000Z",
   } as ResolvedPrincipal;
 }
 
@@ -433,10 +447,14 @@ describe("notification-routes — automationFragment (ADR-0500)", () => {
 
   it("carries the resolver's copy for a notice it recognises", () => {
     const calls: Array<[string, string | null]> = [];
-    const out = automationFragment((t, c) => {
-      calls.push([t, c]);
-      return content;
-    }, "automation.job_failed", "job:code:run");
+    const out = automationFragment(
+      (t, c) => {
+        calls.push([t, c]);
+        return content;
+      },
+      "automation.job_failed",
+      "job:code:run",
+    );
     expect(out).toEqual({ automation: content });
     expect(calls).toEqual([["automation.job_failed", "job:code:run"]]);
   });
@@ -452,7 +470,9 @@ describe("notification-routes — digestFragment", () => {
   };
 
   it("omits the key entirely when no resolver is wired", async () => {
-    expect(await digestFragment(undefined, "notification.digest", "notification.digest", "t", DIGEST_ID)).toEqual({});
+    expect(
+      await digestFragment(undefined, "notification.digest", "notification.digest", "t", DIGEST_ID),
+    ).toEqual({});
   });
 
   it("omits the key when no digest template id is configured", async () => {
@@ -475,7 +495,13 @@ describe("notification-routes — digestFragment", () => {
 
   it("resolves the rendered copy for a digest notification", async () => {
     expect(
-      await digestFragment(async () => rendered, "notification.digest", "notification.digest", "t", DIGEST_ID),
+      await digestFragment(
+        async () => rendered,
+        "notification.digest",
+        "notification.digest",
+        "t",
+        DIGEST_ID,
+      ),
     ).toEqual({ digest: rendered });
   });
 
@@ -496,7 +522,13 @@ describe("notification-routes — digestFragment", () => {
 
   it("degrades to null for a digest notice with no correlation id", async () => {
     expect(
-      await digestFragment(async () => rendered, "notification.digest", "notification.digest", "t", null),
+      await digestFragment(
+        async () => rendered,
+        "notification.digest",
+        "notification.digest",
+        "t",
+        null,
+      ),
     ).toEqual({ digest: null });
   });
 
@@ -516,7 +548,13 @@ describe("notification-routes — digestFragment", () => {
 
   it("degrades to null when the pool no longer resolves", async () => {
     expect(
-      await digestFragment(async () => null, "notification.digest", "notification.digest", "t", DIGEST_ID),
+      await digestFragment(
+        async () => null,
+        "notification.digest",
+        "notification.digest",
+        "t",
+        DIGEST_ID,
+      ),
     ).toEqual({ digest: null });
   });
 });
@@ -547,7 +585,10 @@ describe("notification-routes — recipient scoping", () => {
 
   it("filters to the caller's own address hashes", async () => {
     const ctx = ctxOf({ resolveIdentity: async () => ({ addressHashes: [HASH_A, HASH_B] }) });
-    expect(await recipientFilterFor(ctx, principalOf(PRINCIPAL), "t", "self")).toEqual([HASH_A, HASH_B]);
+    expect(await recipientFilterFor(ctx, principalOf(PRINCIPAL), "t", "self")).toEqual([
+      HASH_A,
+      HASH_B,
+    ]);
   });
 
   it("shows nothing — not everything — for an unresolvable identity", async () => {
@@ -733,7 +774,15 @@ describe("notification-routes — tenant-scope audit", () => {
     const { ctx, events } = auditedCtx();
     await call(
       ctx,
-      { query: { scope: "tenant", channel: "in_app", templateId: "design_review.approved", limit: "5", cursor: "c1" } },
+      {
+        query: {
+          scope: "tenant",
+          channel: "in_app",
+          templateId: "design_review.approved",
+          limit: "5",
+          cursor: "c1",
+        },
+      },
       AUDITED_ROLE,
     );
     expect(events[0]?.filters).toEqual({
@@ -832,7 +881,10 @@ describe("notification-routes — own-inbox grant (ADR-0476)", () => {
   });
 
   it("falls back to the AI design roles only when no read-state role is granted", () => {
-    expect(notificationListGrant([], ["erp_admin"])).toEqual({ roles: ["erp_admin"], source: "ai_design" });
+    expect(notificationListGrant([], ["erp_admin"])).toEqual({
+      roles: ["erp_admin"],
+      source: "ai_design",
+    });
   });
 
   it("says which grant governs at boot, and warns on the fallback", () => {

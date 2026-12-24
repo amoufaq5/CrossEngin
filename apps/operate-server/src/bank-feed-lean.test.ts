@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { LeanProvider } from "./bank-feed-lean.js";
-import { BankFeedError, type BankFeedConnectContext, type BankFeedFetch, type CredentialHolder } from "./bank-feed-model.js";
+import {
+  BankFeedError,
+  type BankFeedConnectContext,
+  type BankFeedFetch,
+  type CredentialHolder,
+} from "./bank-feed-model.js";
 
 interface Seen {
   readonly method: string;
@@ -10,14 +15,29 @@ interface Seen {
   readonly body?: string;
 }
 
-function fakeLean(routes: (url: URL, init: Seen) => { status: number; body: unknown } | null): { fetch: BankFeedFetch; seen: Seen[] } {
+function fakeLean(routes: (url: URL, init: Seen) => { status: number; body: unknown } | null): {
+  fetch: BankFeedFetch;
+  seen: Seen[];
+} {
   const seen: Seen[] = [];
   const fetch: BankFeedFetch = async (url, init) => {
-    const s: Seen = { method: init.method, url, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) };
+    const s: Seen = {
+      method: init.method,
+      url,
+      headers: init.headers,
+      ...(init.body !== undefined ? { body: init.body } : {}),
+    };
     seen.push(s);
     const u = new URL(url);
     if (u.pathname === "/oauth2/token") {
-      return { status: 200, text: async () => JSON.stringify({ access_token: `tok-${new URLSearchParams(init.body).get("scope") ?? ""}`, expires_in: 3600 }) };
+      return {
+        status: 200,
+        text: async () =>
+          JSON.stringify({
+            access_token: `tok-${new URLSearchParams(init.body).get("scope") ?? ""}`,
+            expires_in: 3600,
+          }),
+      };
     }
     const r = routes(u, s);
     return { status: r?.status ?? 404, text: async () => JSON.stringify(r?.body ?? {}) };
@@ -39,11 +59,21 @@ const ctx: BankFeedConnectContext = {
   input: {},
 };
 
-const base = { clientId: "cid", clientSecret: "csecret", environment: "sandbox" as const, authUrl: "http://auth.test", apiUrl: "http://api.test" };
+const base = {
+  clientId: "cid",
+  clientSecret: "csecret",
+  environment: "sandbox" as const,
+  authUrl: "http://auth.test",
+  apiUrl: "http://api.test",
+};
 
 describe("LeanProvider", () => {
   it("creates a customer named by the tenant token and hands the Link SDK a customer-scoped token", async () => {
-    const { fetch, seen } = fakeLean((u) => (u.pathname === "/customers/v1" ? { status: 200, body: { customer_id: "cust-1", app_user_id: "TOKEN" } } : null));
+    const { fetch, seen } = fakeLean((u) =>
+      u.pathname === "/customers/v1"
+        ? { status: 200, body: { customer_id: "cust-1", app_user_id: "TOKEN" } }
+        : null,
+    );
     const p = new LeanProvider({ ...base, fetch });
     const start = await p.start(ctx);
     expect(start.credentials).toEqual({ customerId: "cust-1" });
@@ -66,9 +96,30 @@ describe("LeanProvider", () => {
           body: {
             data: {
               transactions: [
-                { transaction_id: "t1", status: "BOOKED", booking_date_time: "2026-12-01T10:00:00Z", amount: { amount: 100.5, currency: "SAR" }, credit_debit_indicator: "CREDIT", transaction_information: "Customer payment", debtor_account: { name: "ACME" } },
-                { transaction_id: "t2", status: "BOOKED", booking_date_time: "2026-12-02T10:00:00Z", amount: { amount: "25.000", currency: "SAR" }, credit_debit_indicator: "DEBIT", creditor_account: { name: "Supplier" } },
-                { transaction_id: "t3", status: "PENDING", booking_date_time: "2026-12-03T10:00:00Z", amount: { amount: 9, currency: "SAR" }, credit_debit_indicator: "DEBIT" },
+                {
+                  transaction_id: "t1",
+                  status: "BOOKED",
+                  booking_date_time: "2026-12-01T10:00:00Z",
+                  amount: { amount: 100.5, currency: "SAR" },
+                  credit_debit_indicator: "CREDIT",
+                  transaction_information: "Customer payment",
+                  debtor_account: { name: "ACME" },
+                },
+                {
+                  transaction_id: "t2",
+                  status: "BOOKED",
+                  booking_date_time: "2026-12-02T10:00:00Z",
+                  amount: { amount: "25.000", currency: "SAR" },
+                  credit_debit_indicator: "DEBIT",
+                  creditor_account: { name: "Supplier" },
+                },
+                {
+                  transaction_id: "t3",
+                  status: "PENDING",
+                  booking_date_time: "2026-12-03T10:00:00Z",
+                  amount: { amount: 9, currency: "SAR" },
+                  credit_debit_indicator: "DEBIT",
+                },
               ],
               page: { number: 0, size: 100, total_pages: 1 },
             },
@@ -81,8 +132,18 @@ describe("LeanProvider", () => {
           body: {
             data: {
               balances: [
-                { type: "INTERIM_AVAILABLE", date_time: "2026-12-03T00:00:00Z", amount: { amount: 1, currency: "SAR" }, credit_debit_indicator: "CREDIT" },
-                { type: "CLOSING_BOOKED", date_time: "2026-12-02T23:59:59Z", amount: { amount: 75.5, currency: "SAR" }, credit_debit_indicator: "CREDIT" },
+                {
+                  type: "INTERIM_AVAILABLE",
+                  date_time: "2026-12-03T00:00:00Z",
+                  amount: { amount: 1, currency: "SAR" },
+                  credit_debit_indicator: "CREDIT",
+                },
+                {
+                  type: "CLOSING_BOOKED",
+                  date_time: "2026-12-02T23:59:59Z",
+                  amount: { amount: 75.5, currency: "SAR" },
+                  credit_debit_indicator: "CREDIT",
+                },
               ],
               page: { total_pages: 1 },
             },
@@ -92,27 +153,50 @@ describe("LeanProvider", () => {
       return null;
     });
     const p = new LeanProvider({ ...base, fetch });
-    const page = await p.sync(holder({ customerId: "c", entityId: "e" }), { providerAccountId: "acc", currency: "SAR", bankAccountIdentifier: null }, null, new Date("2026-12-04T00:00:00Z"));
+    const page = await p.sync(
+      holder({ customerId: "c", entityId: "e" }),
+      { providerAccountId: "acc", currency: "SAR", bankAccountIdentifier: null },
+      null,
+      new Date("2026-12-04T00:00:00Z"),
+    );
     expect(page.transactions.map((t) => [t.externalId, t.amount, t.counterparty])).toEqual([
       ["lean:t1", "100.5", "ACME"],
       ["lean:t2", "-25.000", "Supplier"],
     ]);
-    expect(page.balances).toEqual([{ statementReference: "lean:closing:2026-12-02", closingDate: "2026-12-02", closingBalance: "75.5", currency: "SAR" }]);
+    expect(page.balances).toEqual([
+      {
+        statementReference: "lean:closing:2026-12-02",
+        closingDate: "2026-12-02",
+        closingBalance: "75.5",
+        currency: "SAR",
+      },
+    ]);
     expect(page.state).toBe("2026-12-04");
     expect(page.more).toBe(false);
   });
 
   it("reads CONSENT_EXPIRED as an ended consent and a pending retrieval as retryable", async () => {
-    const expired = new LeanProvider({ ...base, fetch: fakeLean(() => ({ status: 403, body: { status: "CONSENT_EXPIRED" } })).fetch });
-    await expect(expired.accounts(holder({ entityId: "e" }))).rejects.toMatchObject({ kind: "consent_ended" });
-    const pending = new LeanProvider({ ...base, fetch: fakeLean(() => ({ status: 202, body: { status: "PENDING" } })).fetch });
+    const expired = new LeanProvider({
+      ...base,
+      fetch: fakeLean(() => ({ status: 403, body: { status: "CONSENT_EXPIRED" } })).fetch,
+    });
+    await expect(expired.accounts(holder({ entityId: "e" }))).rejects.toMatchObject({
+      kind: "consent_ended",
+    });
+    const pending = new LeanProvider({
+      ...base,
+      fetch: fakeLean(() => ({ status: 202, body: { status: "PENDING" } })).fetch,
+    });
     const err = await pending.accounts(holder({ entityId: "e" })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BankFeedError);
     expect((err as BankFeedError).kind).toBe("retryable");
   });
 
   it("caches the api token", async () => {
-    const { fetch, seen } = fakeLean(() => ({ status: 200, body: { data: { accounts: [], page: { total_pages: 1 } } } }));
+    const { fetch, seen } = fakeLean(() => ({
+      status: 200,
+      body: { data: { accounts: [], page: { total_pages: 1 } } },
+    }));
     const p = new LeanProvider({ ...base, fetch });
     await p.accounts(holder({ entityId: "e" }));
     await p.accounts(holder({ entityId: "e" }));
@@ -120,14 +204,38 @@ describe("LeanProvider", () => {
   });
 
   it("finishes a connection only when Lean records an entity, and reports an inactive consent", async () => {
-    const none = new LeanProvider({ ...base, fetch: fakeLean(() => ({ status: 200, body: [] })).fetch });
-    await expect(none.complete({ customerId: "c" }, {})).rejects.toMatchObject({ kind: "retryable" });
+    const none = new LeanProvider({
+      ...base,
+      fetch: fakeLean(() => ({ status: 200, body: [] })).fetch,
+    });
+    await expect(none.complete({ customerId: "c" }, {})).rejects.toMatchObject({
+      kind: "retryable",
+    });
     const ok = new LeanProvider({
       ...base,
-      fetch: fakeLean(() => ({ status: 200, body: [{ id: "ent-1", consents: [{ consent_status: "ACTIVE", expiration_date_time: "2027-03-01T00:00:00Z" }] }] })).fetch,
+      fetch: fakeLean(() => ({
+        status: 200,
+        body: [
+          {
+            id: "ent-1",
+            consents: [{ consent_status: "ACTIVE", expiration_date_time: "2027-03-01T00:00:00Z" }],
+          },
+        ],
+      })).fetch,
     });
-    await expect(ok.complete({ customerId: "c" }, {})).resolves.toMatchObject({ credentials: { customerId: "c", entityId: "ent-1" }, consentExpiresAt: "2027-03-01T00:00:00Z" });
-    const revoked = new LeanProvider({ ...base, fetch: fakeLean(() => ({ status: 200, body: [{ id: "ent-1", consents: [{ consent_status: "REVOKED" }] }] })).fetch });
-    await expect(revoked.complete({ customerId: "c" }, {})).rejects.toMatchObject({ kind: "consent_ended" });
+    await expect(ok.complete({ customerId: "c" }, {})).resolves.toMatchObject({
+      credentials: { customerId: "c", entityId: "ent-1" },
+      consentExpiresAt: "2027-03-01T00:00:00Z",
+    });
+    const revoked = new LeanProvider({
+      ...base,
+      fetch: fakeLean(() => ({
+        status: 200,
+        body: [{ id: "ent-1", consents: [{ consent_status: "REVOKED" }] }],
+      })).fetch,
+    });
+    await expect(revoked.complete({ customerId: "c" }, {})).rejects.toMatchObject({
+      kind: "consent_ended",
+    });
   });
 });

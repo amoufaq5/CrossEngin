@@ -152,7 +152,10 @@ describe("servedSurface", () => {
 describe("undescribableRegisteredRoutes", () => {
   it("names a wildcard route and nothing else", () => {
     const found = undescribableRegisteredRoutes([
-      route("ok.read", [{ kind: "literal", value: "a" }, { kind: "parameter", name: "id", pattern: null }]),
+      route("ok.read", [
+        { kind: "literal", value: "a" },
+        { kind: "parameter", name: "id", pattern: null },
+      ]),
       route("files.get", [{ kind: "literal", value: "f" }, { kind: "wildcard" }]),
     ]);
     expect(found).toEqual([{ operationId: "files.get", reason: "wildcard_path" }]);

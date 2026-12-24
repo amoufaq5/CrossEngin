@@ -47,7 +47,6 @@ export class PostgresCertificationReportStore {
           JSON.stringify(valid.report),
           valid.generatedAt,
         ],
-    
       ),
     );
   }

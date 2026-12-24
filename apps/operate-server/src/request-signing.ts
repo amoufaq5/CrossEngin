@@ -44,7 +44,11 @@ export const REQUEST_SIGNING_ABSENCES = ["no_keys", "secret_absent", "secret_ref
 export type RequestSigningAbsence = (typeof REQUEST_SIGNING_ABSENCES)[number];
 
 export type RequestSigningResolution =
-  | { readonly kind: "configured"; readonly lookup: HmacKeyLookup; readonly keyIds: readonly string[] }
+  | {
+      readonly kind: "configured";
+      readonly lookup: HmacKeyLookup;
+      readonly keyIds: readonly string[];
+    }
   | { readonly kind: "absent"; readonly absence: RequestSigningAbsence; readonly detail: string };
 
 /**

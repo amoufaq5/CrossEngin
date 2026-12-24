@@ -17,19 +17,29 @@ import {
   type ResolvedPreference,
 } from "./notification-settings";
 
-const TEMPLATES = fileURLToPath(new URL("../../../packages/notifications/src/templates.ts", import.meta.url));
-const CHANNELS = fileURLToPath(new URL("../../../packages/notifications/src/channels.ts", import.meta.url));
-const STORE = fileURLToPath(new URL("../../operate-server/src/preference-store.ts", import.meta.url));
+const TEMPLATES = fileURLToPath(
+  new URL("../../../packages/notifications/src/templates.ts", import.meta.url),
+);
+const CHANNELS = fileURLToPath(
+  new URL("../../../packages/notifications/src/channels.ts", import.meta.url),
+);
+const STORE = fileURLToPath(
+  new URL("../../operate-server/src/preference-store.ts", import.meta.url),
+);
 
 function members(file: string, constant: string): string[] {
-  const m = new RegExp(`export const ${constant} = \\[([^\\]]*)\\]`).exec(readFileSync(file, "utf8"));
+  const m = new RegExp(`export const ${constant} = \\[([^\\]]*)\\]`).exec(
+    readFileSync(file, "utf8"),
+  );
   expect(m, constant).not.toBeNull();
   return [...(m?.[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((x) => x[1] ?? "");
 }
 
 describe("the page's vocabulary against the contract", () => {
   it("lists every category the contract has, so no kind of notice is missing from the page", () => {
-    expect([...SETTINGS_CATEGORIES].sort()).toEqual(members(TEMPLATES, "CONTENT_CATEGORIES").sort());
+    expect([...SETTINGS_CATEGORIES].sort()).toEqual(
+      members(TEMPLATES, "CONTENT_CATEGORIES").sort(),
+    );
   });
 
   it("lists only channels the contract has", () => {
@@ -59,7 +69,10 @@ function cell(over: Partial<ResolvedPreference> = {}): ResolvedPreference {
   };
 }
 
-function grid(resolved: ResolvedPreference[], configuredChannels: string[] | null = ["in_app"]): PreferenceGrid {
+function grid(
+  resolved: ResolvedPreference[],
+  configuredChannels: string[] | null = ["in_app"],
+): PreferenceGrid {
   return { updatedAt: "2026-01-01T00:00:00.000Z", resolved, configuredChannels };
 }
 
@@ -111,7 +124,9 @@ describe("the push column (ADR-0583)", () => {
 describe("codeChannelsOf (ADR-0583)", () => {
   const own = { phoneE164: "+97142345678", confirmed: false, pendingCode: null } as const;
   it("reads the server's channels, and an older server's answer as a text when available", () => {
-    expect(codeChannelsOf({ ...own, verification: "available", codeChannels: ["voice"] })).toEqual(["voice"]);
+    expect(codeChannelsOf({ ...own, verification: "available", codeChannels: ["voice"] })).toEqual([
+      "voice",
+    ]);
     expect(codeChannelsOf({ ...own, verification: "available" })).toEqual(["sms"]);
     expect(codeChannelsOf({ ...own, verification: "unavailable" })).toEqual([]);
   });

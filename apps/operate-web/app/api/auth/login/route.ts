@@ -47,7 +47,8 @@ function readRequest(raw: unknown): LoginRequest | null {
   const tenant = body["tenant"];
   const email = body["email"];
   const password = body["password"];
-  if (typeof tenant !== "string" || typeof email !== "string" || typeof password !== "string") return null;
+  if (typeof tenant !== "string" || typeof email !== "string" || typeof password !== "string")
+    return null;
   if (tenant.trim() === "" || email.trim() === "" || password === "") return null;
   return { tenant: tenant.trim(), email: email.trim(), password };
 }

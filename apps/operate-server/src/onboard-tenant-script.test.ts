@@ -21,9 +21,11 @@ const code = script
 /** The text of the `if [ -n "$EXISTING" ]; then … else` arm that resolves the tenant. */
 function existingTenantArm(): string {
   const start = code.indexOf('if [ -n "$EXISTING" ]; then\n  # Read first');
-  const fromComment = start === -1 ? code.indexOf('if [ -n "$EXISTING" ]; then\n  TENANT_JSON=$(get') : start;
+  const fromComment =
+    start === -1 ? code.indexOf('if [ -n "$EXISTING" ]; then\n  TENANT_JSON=$(get') : start;
   const end = code.indexOf("\nelse\n", fromComment);
-  if (fromComment === -1 || end === -1) throw new Error("the --existing tenant arm is not where this fence looks");
+  if (fromComment === -1 || end === -1)
+    throw new Error("the --existing tenant arm is not where this fence looks");
   return code.slice(fromComment, end);
 }
 
@@ -50,7 +52,9 @@ describe("deploy/onboard-tenant.sh --existing (ADR-0479)", () => {
 
   it("does not touch the starter chart for an existing workspace", () => {
     const chart = code.indexOf("/starter-chart");
-    const guard = code.indexOf('if [ -n "$EXISTING" ]; then\n  echo "chart    not touched (--existing)');
+    const guard = code.indexOf(
+      'if [ -n "$EXISTING" ]; then\n  echo "chart    not touched (--existing)',
+    );
     expect(guard).toBeGreaterThan(-1);
     // The guard precedes the only chart request, so the chart is reachable only in the `elif`s.
     const chartCall = code.indexOf('post "/v1/platform/tenants/$TENANT_ID/starter-chart"');
@@ -59,7 +63,7 @@ describe("deploy/onboard-tenant.sh --existing (ADR-0479)", () => {
   });
 
   it("stops before the password when the server warns about the role, in both forms", () => {
-    const warnExit = code.indexOf('stopped before setting a password');
+    const warnExit = code.indexOf("stopped before setting a password");
     const password = code.indexOf("PASSWORD=$(python3");
     expect(warnExit).toBeGreaterThan(-1);
     expect(password).toBeGreaterThan(warnExit);

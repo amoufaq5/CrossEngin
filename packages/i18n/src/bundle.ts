@@ -43,13 +43,15 @@ export function translationKeyGaps(
 ): readonly TranslationKeyGap[] {
   const locales = Object.keys(bundle).sort();
   const gaps: TranslationKeyGap[] = [];
-  const reference = referenceLocale !== null && bundle[referenceLocale] !== undefined ? referenceLocale : null;
+  const reference =
+    referenceLocale !== null && bundle[referenceLocale] !== undefined ? referenceLocale : null;
   if (reference !== null) {
     const referenceKeys = Object.keys(bundle[reference] ?? {});
     for (const locale of locales) {
       if (locale === reference) continue;
       const held = bundle[locale] ?? {};
-      for (const key of referenceKeys) if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference });
+      for (const key of referenceKeys)
+        if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference });
     }
     return gaps;
   }
@@ -57,7 +59,8 @@ export function translationKeyGaps(
   for (const locale of locales) for (const key of Object.keys(bundle[locale] ?? {})) union.add(key);
   for (const locale of locales) {
     const held = bundle[locale] ?? {};
-    for (const key of [...union].sort()) if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference: null });
+    for (const key of [...union].sort())
+      if (!Object.hasOwn(held, key)) gaps.push({ locale, key, reference: null });
   }
   return gaps;
 }
@@ -76,7 +79,11 @@ export function translationKeyGapMessage(gap: TranslationKeyGap): string {
  */
 export const TranslationBundleSchema = TranslationBundleShapeSchema.superRefine((bundle, ctx) => {
   for (const gap of translationKeyGaps(bundle, DEFAULT_REFERENCE_LOCALE)) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [gap.locale, gap.key], message: translationKeyGapMessage(gap) });
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [gap.locale, gap.key],
+      message: translationKeyGapMessage(gap),
+    });
   }
 });
 export type TranslationBundle = z.infer<typeof TranslationBundleSchema>;
@@ -101,11 +108,13 @@ export const DEFAULT_RENDERER_MISSING_STRATEGY: MissingTranslationStrategyOption
   markerTemplate: "[{locale}]",
 });
 
-export const DEFAULT_VALIDATION_MISSING_STRATEGY: MissingTranslationStrategyOptions = Object.freeze({
-  strategy: "show_marker",
-  defaultLocale: "en",
-  markerTemplate: "[Translation needed: {key}]",
-});
+export const DEFAULT_VALIDATION_MISSING_STRATEGY: MissingTranslationStrategyOptions = Object.freeze(
+  {
+    strategy: "show_marker",
+    defaultLocale: "en",
+    markerTemplate: "[Translation needed: {key}]",
+  },
+);
 
 export interface LookupInput {
   readonly bundle: TranslationBundle;

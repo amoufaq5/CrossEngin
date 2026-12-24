@@ -40,7 +40,8 @@ function harness(settings: TenantSettings = {}, opts: { transactional?: boolean 
   const store = new InMemoryEntityStore();
   // A store with no transaction, on which a write effect's refusal rolls nothing back — so an
   // effect that writes before it has validated leaves a partial document behind.
-  if (opts.transactional === false) Object.defineProperty(store, "withTransaction", { value: undefined });
+  if (opts.transactional === false)
+    Object.defineProperty(store, "withTransaction", { value: undefined });
   const settingsStore = new InMemorySettingsStore();
   void settingsStore.put(TENANT, settings);
   const clock = { now: () => new Date("2026-06-15T12:00:00.000Z") };
@@ -77,7 +78,9 @@ function harness(settings: TenantSettings = {}, opts: { transactional?: boolean 
   const ok = async (opId: string, opts?: Opts): Promise<EntityRecord> => {
     const out = await call(opId, opts);
     if (out.kind !== "json" || out.status >= 300) {
-      throw new Error(`${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`);
+      throw new Error(
+        `${opId} → ${out.kind === "json" ? `${out.status} ${JSON.stringify(out.body)}` : out.kind}`,
+      );
     }
     return out.body as EntityRecord;
   };
@@ -91,13 +94,18 @@ function harness(settings: TenantSettings = {}, opts: { transactional?: boolean 
     const out: Record<string, number> = {};
     for (const line of await store.list(TENANT, "JournalLine")) {
       const acct = String(line["ledger_account_id"]);
-      out[acct] = (out[acct] ?? 0) + Math.round(Number(line["debit"] ?? 0) * 100) - Math.round(Number(line["credit"] ?? 0) * 100);
+      out[acct] =
+        (out[acct] ?? 0) +
+        Math.round(Number(line["debit"] ?? 0) * 100) -
+        Math.round(Number(line["credit"] ?? 0) * 100);
     }
     for (const k of Object.keys(out)) if (out[k] === 0) delete out[k];
     return out;
   };
   const onHand = async (itemId: string, warehouseId: string): Promise<string | null> => {
-    const levels = (await store.list(TENANT, "StockLevel")).filter((l) => l["item_id"] === itemId && l["warehouse_id"] === warehouseId);
+    const levels = (await store.list(TENANT, "StockLevel")).filter(
+      (l) => l["item_id"] === itemId && l["warehouse_id"] === warehouseId,
+    );
     if (levels.length > 1) throw new Error("two levels");
     return levels[0] === undefined ? null : String(levels[0]["quantity_on_hand"]);
   };
@@ -120,8 +128,16 @@ async function setup(h: H, opts: { std?: string | null; itemType?: string } = {}
   return { itemId: String(item["id"]), whId: String(wh["id"]), vendorId: String(vendor["id"]) };
 }
 
-async function purchaseOrder(h: H, s: { itemId: string; vendorId: string }, qty: string, price: string, approve = true) {
-  const po = await h.ok("purchaseOrder.create", { body: { vendor_id: s.vendorId, order_date: "2026-06-01" } });
+async function purchaseOrder(
+  h: H,
+  s: { itemId: string; vendorId: string },
+  qty: string,
+  price: string,
+  approve = true,
+) {
+  const po = await h.ok("purchaseOrder.create", {
+    body: { vendor_id: s.vendorId, order_date: "2026-06-01" },
+  });
   const poId = String(po["id"]);
   const line = await h.ok("purchaseOrderLine.create", {
     body: { purchase_order_id: poId, item_id: s.itemId, quantity: qty, unit_price: price },
@@ -135,26 +151,48 @@ async function purchaseOrder(h: H, s: { itemId: string; vendorId: string }, qty:
 
 async function receive(h: H, poId: string, whId: string): Promise<string> {
   const gr = await h.ok("goodsReceipt.create", {
-    body: { purchase_order_id: poId, warehouse_id: whId, received_date: "2026-06-15", status: "posted" },
+    body: {
+      purchase_order_id: poId,
+      warehouse_id: whId,
+      received_date: "2026-06-15",
+      status: "posted",
+    },
   });
   return String(gr["id"]);
 }
 
-async function ship(h: H, s: { itemId: string; whId: string }, qty: string): Promise<{ soLineId: string; shipmentId: string }> {
+async function ship(
+  h: H,
+  s: { itemId: string; whId: string },
+  qty: string,
+): Promise<{ soLineId: string; shipmentId: string }> {
   const so = await h.ok("salesOrder.create", {
     body: { account_id: "00000000-0000-4000-8000-0000000000ac", order_date: "2026-06-15" },
   });
   const soId = String(so["id"]);
   const line = await h.ok("salesOrderLine.create", {
-    body: { sales_order_id: soId, item_id: s.itemId, description: "w", quantity: qty, unit_price: "20.0000" },
+    body: {
+      sales_order_id: soId,
+      item_id: s.itemId,
+      description: "w",
+      quantity: qty,
+      unit_price: "20.0000",
+    },
   });
-  const sh = await h.ok("shipment.create", { body: { sales_order_id: soId, warehouse_id: s.whId } });
+  const sh = await h.ok("shipment.create", {
+    body: { sales_order_id: soId, warehouse_id: s.whId },
+  });
   const shipmentId = String(sh["id"]);
   for (const t of ["pick", "pack"]) await h.ok(`shipment.${t}`, { params: { id: shipmentId } });
   return { soLineId: String(line["id"]), shipmentId };
 }
 
-async function bill(h: H, vendorId: string, poId: string | null, lines: { poLineId: string | null; qty: string; price: string; itemId?: string }[]) {
+async function bill(
+  h: H,
+  vendorId: string,
+  poId: string | null,
+  lines: { poLineId: string | null; qty: string; price: string; itemId?: string }[],
+) {
   let total = 0;
   for (const l of lines) total += Number(l.qty) * Number(l.price);
   const b = await h.ok("bill.create", {
@@ -218,19 +256,38 @@ describe("exact arithmetic", () => {
 
 describe("inventoryShape", () => {
   it("wires every group on erp-core", () => {
-    expect(inventoryShape(manifest)).toEqual({ ledger: true, goodsReceipt: true, shipment: true, billMatch: true });
+    expect(inventoryShape(manifest)).toEqual({
+      ledger: true,
+      goodsReceipt: true,
+      shipment: true,
+      billMatch: true,
+    });
   });
 
   it("says what it does at boot, and names the settings that relax its refusals", () => {
     expect(inventoryPostsToLedger(manifest)).toBe(true);
-    const line = formatInventoryAccounting(inventoryShape(manifest), inventoryPostsToLedger(manifest));
+    const line = formatInventoryAccounting(
+      inventoryShape(manifest),
+      inventoryPostsToLedger(manifest),
+    );
     expect(line).toContain("Dr COGS / Cr inventory");
     expect(line).toContain("inventory.allowNegativeStock");
-    expect(formatInventoryAccounting({ ledger: false, goodsReceipt: false, shipment: false, billMatch: false }, true)).toContain("off");
+    expect(
+      formatInventoryAccounting(
+        { ledger: false, goodsReceipt: false, shipment: false, billMatch: false },
+        true,
+      ),
+    ).toContain("off");
     // Without a ledger no document posting is wired, so the line must not claim receipts move stock.
-    const noLedger = { ...manifest, entities: (manifest.entities ?? []).filter((e) => e.name !== "JournalLine") };
+    const noLedger = {
+      ...manifest,
+      entities: (manifest.entities ?? []).filter((e) => e.name !== "JournalLine"),
+    };
     expect(inventoryPostsToLedger(noLedger)).toBe(false);
-    const bare = formatInventoryAccounting(inventoryShape(noLedger), inventoryPostsToLedger(noLedger));
+    const bare = formatInventoryAccounting(
+      inventoryShape(noLedger),
+      inventoryPostsToLedger(noLedger),
+    );
     expect(bare).toContain("goods receipts and shipments move no stock");
     expect(bare).not.toContain("Dr COGS");
   });
@@ -246,7 +303,9 @@ describe("inventoryShape", () => {
       billMatch: false,
     });
     const noMatch = (manifest.entities ?? []).map((e) =>
-      e.name === "BillLine" ? { ...e, fields: e.fields.filter((f) => f.name !== "purchase_order_line_id") } : e,
+      e.name === "BillLine"
+        ? { ...e, fields: e.fields.filter((f) => f.name !== "purchase_order_line_id") }
+        : e,
     );
     expect(inventoryShape({ ...manifest, entities: noMatch }).billMatch).toBe(false);
   });
@@ -259,10 +318,18 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const po = await purchaseOrder(h, s, "5", "12.0000");
     await receive(h, po.poId, s.whId);
     expect(await h.onHand(s.itemId, s.whId)).toBe("5.000");
-    expect(String((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"])).toBe("5.000");
+    expect(
+      String((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"]),
+    ).toBe("5.000");
     const movements = await h.store.list(TENANT, "StockMovement");
-    expect(movements.map((m) => [m["movement_type"], m["quantity"]])).toEqual([["receipt", "5.000"]]);
-    expect(await h.balances()).toEqual({ inventory: 5000, goods_received_not_invoiced: -6000, inventory_variance: 1000 });
+    expect(movements.map((m) => [m["movement_type"], m["quantity"]])).toEqual([
+      ["receipt", "5.000"],
+    ]);
+    expect(await h.balances()).toEqual({
+      inventory: 5000,
+      goods_received_not_invoiced: -6000,
+      inventory_variance: 1000,
+    });
   });
 
   it("posts a favourable variance as a credit", async () => {
@@ -270,7 +337,11 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const s = await setup(h);
     const po = await purchaseOrder(h, s, "2", "9.5000");
     await receive(h, po.poId, s.whId);
-    expect(await h.balances()).toEqual({ inventory: 2000, goods_received_not_invoiced: -1900, inventory_variance: -100 });
+    expect(await h.balances()).toEqual({
+      inventory: 2000,
+      goods_received_not_invoiced: -1900,
+      inventory_variance: -100,
+    });
   });
 
   it("refuses an order that is not approved, and writes nothing", async () => {
@@ -278,7 +349,12 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const s = await setup(h);
     const po = await purchaseOrder(h, s, "5", "12.0000", false);
     const r = await h.refused("goodsReceipt.create", {
-      body: { purchase_order_id: po.poId, warehouse_id: s.whId, received_date: "2026-06-15", status: "posted" },
+      body: {
+        purchase_order_id: po.poId,
+        warehouse_id: s.whId,
+        received_date: "2026-06-15",
+        status: "posted",
+      },
     });
     expect(r).toEqual({ status: 422, error: "goods_receipt_order_not_open" });
     expect(await h.store.list(TENANT, "StockMovement")).toEqual([]);
@@ -290,7 +366,12 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const s = await setup(h, { std: null });
     const po = await purchaseOrder(h, s, "5", "12.0000");
     const r = await h.refused("goodsReceipt.create", {
-      body: { purchase_order_id: po.poId, warehouse_id: s.whId, received_date: "2026-06-15", status: "posted" },
+      body: {
+        purchase_order_id: po.poId,
+        warehouse_id: s.whId,
+        received_date: "2026-06-15",
+        status: "posted",
+      },
     });
     expect(r).toEqual({ status: 422, error: "standard_cost_unset" });
     expect(await h.store.list(TENANT, "StockLevel")).toEqual([]);
@@ -302,7 +383,9 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const po = await purchaseOrder(h, s, "5", "12.0000");
     await receive(h, po.poId, s.whId);
     expect(await h.store.list(TENANT, "StockMovement")).toEqual([]);
-    expect(Number((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"])).toBe(0);
+    expect(
+      Number((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"]),
+    ).toBe(0);
     expect(await h.balances()).toEqual({});
   });
 
@@ -321,16 +404,22 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const s = await setup(h);
     const po = await purchaseOrder(h, s, "5", "12.0000");
     const grId = await receive(h, po.poId, s.whId);
-    expect(await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "draft" } })).toEqual({
+    expect(
+      await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "draft" } }),
+    ).toEqual({
       status: 422,
       error: "goods_receipt_locked",
     });
-    expect(await h.refused("goodsReceipt.update", { params: { id: grId }, body: { notes: "x" } })).toEqual({
+    expect(
+      await h.refused("goodsReceipt.update", { params: { id: grId }, body: { notes: "x" } }),
+    ).toEqual({
       status: 422,
       error: "goods_receipt_locked",
     });
     await h.ok("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
-    expect(await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "posted" } })).toEqual({
+    expect(
+      await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "posted" } }),
+    ).toEqual({
       status: 422,
       error: "goods_receipt_locked",
     });
@@ -343,7 +432,9 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const grId = await receive(h, po.poId, s.whId);
     await h.ok("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } });
     expect(await h.onHand(s.itemId, s.whId)).toBe("0.000");
-    expect(String((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"])).toBe("0.000");
+    expect(
+      String((await h.store.get(TENANT, "PurchaseOrderLine", po.lineId))?.["received_quantity"]),
+    ).toBe("0.000");
     expect(await h.balances()).toEqual({});
   });
 
@@ -352,9 +443,16 @@ describe("a goods receipt receives stock and posts it at standard", () => {
     const s = await setup(h);
     const po = await purchaseOrder(h, s, "5", "12.0000");
     const grId = await receive(h, po.poId, s.whId);
-    const b = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "5", price: "12.0000" }]);
+    const b = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "5", price: "12.0000" },
+    ]);
     await h.ok("bill.approve", { params: { id: b } });
-    expect(await h.refused("goodsReceipt.update", { params: { id: grId }, body: { status: "cancelled" } })).toEqual({
+    expect(
+      await h.refused("goodsReceipt.update", {
+        params: { id: grId },
+        body: { status: "cancelled" },
+      }),
+    ).toEqual({
       status: 409,
       error: "goods_receipt_billed",
     });
@@ -370,8 +468,14 @@ describe("a shipment issues stock and posts COGS at standard", () => {
     const out = await ship(h, s, "3");
     await h.ok("shipment.ship", { params: { id: out.shipmentId } });
     expect(await h.onHand(s.itemId, s.whId)).toBe("2.000");
-    expect(String((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["fulfilled_quantity"])).toBe("3.000");
-    expect(await h.balances()).toEqual({ inventory: 2000, goods_received_not_invoiced: -5000, cost_of_goods_sold: 3000 });
+    expect(
+      String((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["fulfilled_quantity"]),
+    ).toBe("3.000");
+    expect(await h.balances()).toEqual({
+      inventory: 2000,
+      goods_received_not_invoiced: -5000,
+      cost_of_goods_sold: 3000,
+    });
   });
 
   it("refuses to take stock below zero, and writes nothing", async () => {
@@ -392,11 +496,21 @@ describe("a shipment issues stock and posts COGS at standard", () => {
     const po = await purchaseOrder(h, s, "4", "10.0000");
     await receive(h, po.poId, s.whId);
     const out = await ship(h, s, "3");
-    const soId = String((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["sales_order_id"]);
+    const soId = String(
+      (await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["sales_order_id"],
+    );
     await h.ok("salesOrderLine.create", {
-      body: { sales_order_id: soId, item_id: s.itemId, description: "w2", quantity: "2", unit_price: "20.0000" },
+      body: {
+        sales_order_id: soId,
+        item_id: s.itemId,
+        description: "w2",
+        quantity: "2",
+        unit_price: "20.0000",
+      },
     });
-    expect((await h.refused("shipment.ship", { params: { id: out.shipmentId } })).error).toBe("stock_insufficient");
+    expect((await h.refused("shipment.ship", { params: { id: out.shipmentId } })).error).toBe(
+      "stock_insufficient",
+    );
   });
 
   it("refuses before writing anything, so a store with no transaction is left whole", async () => {
@@ -405,12 +519,24 @@ describe("a shipment issues stock and posts COGS at standard", () => {
     const po = await purchaseOrder(h, s, "4", "10.0000");
     await receive(h, po.poId, s.whId);
     const out = await ship(h, s, "3");
-    const soId = String((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["sales_order_id"]);
+    const soId = String(
+      (await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["sales_order_id"],
+    );
     await h.ok("salesOrderLine.create", {
-      body: { sales_order_id: soId, item_id: s.itemId, description: "w2", quantity: "2", unit_price: "20.0000" },
+      body: {
+        sales_order_id: soId,
+        item_id: s.itemId,
+        description: "w2",
+        quantity: "2",
+        unit_price: "20.0000",
+      },
     });
-    expect((await h.refused("shipment.ship", { params: { id: out.shipmentId } })).error).toBe("stock_insufficient");
-    expect(Number((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["fulfilled_quantity"])).toBe(0);
+    expect((await h.refused("shipment.ship", { params: { id: out.shipmentId } })).error).toBe(
+      "stock_insufficient",
+    );
+    expect(
+      Number((await h.store.get(TENANT, "SalesOrderLine", out.soLineId))?.["fulfilled_quantity"]),
+    ).toBe(0);
     expect(await h.onHand(s.itemId, s.whId)).toBe("4.000");
     expect((await h.store.list(TENANT, "StockMovement")).length).toBe(1);
   });
@@ -426,10 +552,20 @@ describe("a shipment issues stock and posts COGS at standard", () => {
 
   it("ships nothing for a line with no item, and posts nothing", async () => {
     const h = harness();
-    const so = await h.ok("salesOrder.create", { body: { account_id: "00000000-0000-4000-8000-0000000000ac", order_date: "2026-06-15" } });
-    await h.ok("salesOrderLine.create", { body: { sales_order_id: so["id"], description: "consulting", quantity: "1", unit_price: "5.0000" } });
+    const so = await h.ok("salesOrder.create", {
+      body: { account_id: "00000000-0000-4000-8000-0000000000ac", order_date: "2026-06-15" },
+    });
+    await h.ok("salesOrderLine.create", {
+      body: {
+        sales_order_id: so["id"],
+        description: "consulting",
+        quantity: "1",
+        unit_price: "5.0000",
+      },
+    });
     const sh = await h.ok("shipment.create", { body: { sales_order_id: so["id"] } });
-    for (const t of ["pick", "pack", "ship"]) await h.ok(`shipment.${t}`, { params: { id: String(sh["id"]) } });
+    for (const t of ["pick", "pack", "ship"])
+      await h.ok(`shipment.${t}`, { params: { id: String(sh["id"]) } });
     expect(await h.store.list(TENANT, "StockMovement")).toEqual([]);
     expect(await h.balances()).toEqual({});
   });
@@ -440,7 +576,13 @@ describe("direct movements and level edits", () => {
     const h = harness();
     const s = await setup(h);
     await h.ok("stockMovement.create", {
-      body: { item_id: s.itemId, warehouse_id: s.whId, movement_type: "adjustment", quantity: "2", occurred_at: "2026-06-15T12:00:00.000Z" },
+      body: {
+        item_id: s.itemId,
+        warehouse_id: s.whId,
+        movement_type: "adjustment",
+        quantity: "2",
+        occurred_at: "2026-06-15T12:00:00.000Z",
+      },
     });
     expect(await h.onHand(s.itemId, s.whId)).toBe("2.000");
     expect(await h.balances()).toEqual({ inventory: 2000, inventory_variance: -2000 });
@@ -449,39 +591,74 @@ describe("direct movements and level edits", () => {
   it("refuses a direct issue below zero and a directional movement with a non-positive quantity", async () => {
     const h = harness();
     const s = await setup(h);
-    const base = { item_id: s.itemId, warehouse_id: s.whId, occurred_at: "2026-06-15T12:00:00.000Z" };
-    expect((await h.refused("stockMovement.create", { body: { ...base, movement_type: "issue", quantity: "1" } })).error).toBe(
-      "stock_insufficient",
-    );
-    expect((await h.refused("stockMovement.create", { body: { ...base, movement_type: "issue", quantity: "-1" } })).error).toBe(
-      "stock_movement_quantity_invalid",
-    );
+    const base = {
+      item_id: s.itemId,
+      warehouse_id: s.whId,
+      occurred_at: "2026-06-15T12:00:00.000Z",
+    };
+    expect(
+      (
+        await h.refused("stockMovement.create", {
+          body: { ...base, movement_type: "issue", quantity: "1" },
+        })
+      ).error,
+    ).toBe("stock_insufficient");
+    expect(
+      (
+        await h.refused("stockMovement.create", {
+          body: { ...base, movement_type: "issue", quantity: "-1" },
+        })
+      ).error,
+    ).toBe("stock_movement_quantity_invalid");
   });
 
   it("the movement ledger is append-only", async () => {
     const h = harness();
     const s = await setup(h);
     const m = await h.ok("stockMovement.create", {
-      body: { item_id: s.itemId, warehouse_id: s.whId, movement_type: "receipt", quantity: "1", occurred_at: "2026-06-15T12:00:00.000Z" },
+      body: {
+        item_id: s.itemId,
+        warehouse_id: s.whId,
+        movement_type: "receipt",
+        quantity: "1",
+        occurred_at: "2026-06-15T12:00:00.000Z",
+      },
     });
     const id = String(m["id"]);
-    expect((await h.refused("stockMovement.update", { params: { id }, body: { quantity: "9" } })).error).toBe("stock_movement_immutable");
-    expect((await h.refused("stockMovement.delete", { params: { id } })).error).toBe("stock_movement_immutable");
+    expect(
+      (await h.refused("stockMovement.update", { params: { id }, body: { quantity: "9" } })).error,
+    ).toBe("stock_movement_immutable");
+    expect((await h.refused("stockMovement.delete", { params: { id } })).error).toBe(
+      "stock_movement_immutable",
+    );
   });
 
   it("a level set by hand records an adjustment movement and posts it", async () => {
     const h = harness();
     const s = await setup(h);
-    const level = await h.ok("stockLevel.create", { body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "5" } });
-    await h.ok("stockLevel.update", { params: { id: String(level["id"]) }, body: { quantity_on_hand: "8" } });
-    const adjustments = (await h.store.list(TENANT, "StockMovement")).map((m) => [m["movement_type"], m["quantity"]]);
+    const level = await h.ok("stockLevel.create", {
+      body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "5" },
+    });
+    await h.ok("stockLevel.update", {
+      params: { id: String(level["id"]) },
+      body: { quantity_on_hand: "8" },
+    });
+    const adjustments = (await h.store.list(TENANT, "StockMovement")).map((m) => [
+      m["movement_type"],
+      m["quantity"],
+    ]);
     expect(adjustments).toEqual([
       ["adjustment", "5.000"],
       ["adjustment", "3.000"],
     ]);
     expect(await h.balances()).toEqual({ inventory: 8000, inventory_variance: -8000 });
     expect(
-      (await h.refused("stockLevel.update", { params: { id: String(level["id"]) }, body: { warehouse_id: "elsewhere" } })).error,
+      (
+        await h.refused("stockLevel.update", {
+          params: { id: String(level["id"]) },
+          body: { warehouse_id: "elsewhere" },
+        })
+      ).error,
     ).toBe("stock_level_key_immutable");
   });
 
@@ -491,7 +668,11 @@ describe("direct movements and level edits", () => {
     const po = await purchaseOrder(h, s, "5", "10.0000");
     await receive(h, po.poId, s.whId);
     await h.ok("item.update", { params: { id: s.itemId }, body: { standard_cost: "12.5000" } });
-    expect(await h.balances()).toEqual({ inventory: 6250, goods_received_not_invoiced: -5000, inventory_variance: -1250 });
+    expect(await h.balances()).toEqual({
+      inventory: 6250,
+      goods_received_not_invoiced: -5000,
+      inventory_variance: -1250,
+    });
   });
 });
 
@@ -506,7 +687,13 @@ describe("the inventory account stays equal to on-hand × standard", () => {
     const out = await ship(h, s, "2.25");
     await h.ok("shipment.ship", { params: { id: out.shipmentId } });
     await h.ok("stockMovement.create", {
-      body: { item_id: s.itemId, warehouse_id: s.whId, movement_type: "adjustment", quantity: "-0.5", occurred_at: "2026-06-15T12:00:00.000Z" },
+      body: {
+        item_id: s.itemId,
+        warehouse_id: s.whId,
+        movement_type: "adjustment",
+        quantity: "-0.5",
+        occurred_at: "2026-06-15T12:00:00.000Z",
+      },
     });
     await h.ok("item.update", { params: { id: s.itemId }, body: { standard_cost: "4.0000" } });
     await h.ok("goodsReceipt.update", { params: { id: gr2 }, body: { status: "cancelled" } });
@@ -514,10 +701,14 @@ describe("the inventory account stays equal to on-hand × standard", () => {
     expect(qty).toBe(4.25);
     // Every posting rounds per movement, so the tie-out holds to one cent per movement at most.
     const movements = (await h.store.list(TENANT, "StockMovement")).length;
-    expect(Math.abs((await h.balances())["inventory"]! - Math.round(qty * 4 * 100))).toBeLessThanOrEqual(movements);
+    expect(
+      Math.abs((await h.balances())["inventory"]! - Math.round(qty * 4 * 100)),
+    ).toBeLessThanOrEqual(movements);
     // Every entry balances exactly.
     for (const e of await h.store.list(TENANT, "JournalEntry")) {
-      const lines = (await h.store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === e["id"]);
+      const lines = (await h.store.list(TENANT, "JournalLine")).filter(
+        (l) => l["journal_entry_id"] === e["id"],
+      );
       const d = lines.reduce((a, l) => a + Math.round(Number(l["debit"]) * 100), 0);
       const c = lines.reduce((a, l) => a + Math.round(Number(l["credit"]) * 100), 0);
       expect(d, String(e["entry_number"])).toBe(c);
@@ -536,35 +727,63 @@ describe("three-way match on bill approval", () => {
   it("a matched bill approves and clears GRNI, leaving expense with the variance only", async () => {
     const h = harness();
     const { s, po } = await received(h);
-    const b = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "5", price: "12.0000" }]);
+    const b = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "5", price: "12.0000" },
+    ]);
     await h.ok("bill.approve", { params: { id: b } });
-    expect(await h.balances()).toEqual({ inventory: 5000, inventory_variance: 1000, accounts_payable: -6000 });
+    expect(await h.balances()).toEqual({
+      inventory: 5000,
+      inventory_variance: 1000,
+      accounts_payable: -6000,
+    });
   });
 
   it("refuses a price outside the tolerance, and admits it inside", async () => {
     const strict = harness();
     const a = await received(strict);
-    const b1 = await bill(strict, a.s.vendorId, a.po.poId, [{ poLineId: a.po.lineId, qty: "5", price: "13.0000" }]);
-    expect(await strict.refused("bill.approve", { params: { id: b1 } })).toEqual({ status: 422, error: "match_price_variance" });
+    const b1 = await bill(strict, a.s.vendorId, a.po.poId, [
+      { poLineId: a.po.lineId, qty: "5", price: "13.0000" },
+    ]);
+    expect(await strict.refused("bill.approve", { params: { id: b1 } })).toEqual({
+      status: 422,
+      error: "match_price_variance",
+    });
     expect((await strict.store.get(TENANT, "Bill", b1))?.["state"]).toBe("draft");
 
     const tolerant = harness({ inventory: { matchPriceTolerancePct: 10 } });
     const t = await received(tolerant);
-    const b2 = await bill(tolerant, t.s.vendorId, t.po.poId, [{ poLineId: t.po.lineId, qty: "5", price: "13.0000" }]);
+    const b2 = await bill(tolerant, t.s.vendorId, t.po.poId, [
+      { poLineId: t.po.lineId, qty: "5", price: "13.0000" },
+    ]);
     await tolerant.ok("bill.approve", { params: { id: b2 } });
     // GRNI clears at the order price; the 5.00 bill-over-order difference stays in expense.
-    expect(await tolerant.balances()).toEqual({ inventory: 5000, inventory_variance: 1000, expense: 500, accounts_payable: -6500 });
+    expect(await tolerant.balances()).toEqual({
+      inventory: 5000,
+      inventory_variance: 1000,
+      expense: 500,
+      accounts_payable: -6500,
+    });
   });
 
   it("refuses billing more than was received, counting every standing bill", async () => {
     const h = harness();
     const { s, po } = await received(h, "5");
-    const over = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "6", price: "12.0000" }]);
-    expect((await h.refused("bill.approve", { params: { id: over } })).error).toBe("match_quantity_exceeds_received");
-    const first = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "4", price: "12.0000" }]);
+    const over = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "6", price: "12.0000" },
+    ]);
+    expect((await h.refused("bill.approve", { params: { id: over } })).error).toBe(
+      "match_quantity_exceeds_received",
+    );
+    const first = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "4", price: "12.0000" },
+    ]);
     await h.ok("bill.approve", { params: { id: first } });
-    const second = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "2", price: "12.0000" }]);
-    expect((await h.refused("bill.approve", { params: { id: second } })).error).toBe("match_quantity_exceeds_received");
+    const second = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "2", price: "12.0000" },
+    ]);
+    expect((await h.refused("bill.approve", { params: { id: second } })).error).toBe(
+      "match_quantity_exceeds_received",
+    );
     // A voided bill no longer stands, so the remainder can be billed.
     await h.ok("bill.void", { params: { id: first } });
     await h.ok("bill.approve", { params: { id: second } });
@@ -574,13 +793,21 @@ describe("three-way match on bill approval", () => {
     const h = harness();
     const { s, po } = await received(h);
     const other = await purchaseOrder(h, s, "1", "12.0000");
-    const b = await bill(h, s.vendorId, other.poId, [{ poLineId: po.lineId, qty: "1", price: "12.0000" }]);
-    expect((await h.refused("bill.approve", { params: { id: b } })).error).toBe("match_order_mismatch");
-    const otherItem = await h.ok("item.create", { body: { sku: "SKU-2", name: "Gadget", standard_cost: "1.0000" } });
+    const b = await bill(h, s.vendorId, other.poId, [
+      { poLineId: po.lineId, qty: "1", price: "12.0000" },
+    ]);
+    expect((await h.refused("bill.approve", { params: { id: b } })).error).toBe(
+      "match_order_mismatch",
+    );
+    const otherItem = await h.ok("item.create", {
+      body: { sku: "SKU-2", name: "Gadget", standard_cost: "1.0000" },
+    });
     const b2 = await bill(h, s.vendorId, po.poId, [
       { poLineId: po.lineId, qty: "1", price: "12.0000", itemId: String(otherItem["id"]) },
     ]);
-    expect((await h.refused("bill.approve", { params: { id: b2 } })).error).toBe("match_item_mismatch");
+    expect((await h.refused("bill.approve", { params: { id: b2 } })).error).toBe(
+      "match_item_mismatch",
+    );
   });
 
   it("a bill line naming no order line is not matched", async () => {
@@ -595,9 +822,15 @@ describe("three-way match on bill approval", () => {
     const h = harness();
     const s = await setup(h, { itemType: "service" });
     const po = await purchaseOrder(h, s, "3", "50.0000");
-    const over = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "4", price: "50.0000" }]);
-    expect((await h.refused("bill.approve", { params: { id: over } })).error).toBe("match_quantity_exceeds_ordered");
-    const fine = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "3", price: "50.0000" }]);
+    const over = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "4", price: "50.0000" },
+    ]);
+    expect((await h.refused("bill.approve", { params: { id: over } })).error).toBe(
+      "match_quantity_exceeds_ordered",
+    );
+    const fine = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "3", price: "50.0000" },
+    ]);
     await h.ok("bill.approve", { params: { id: fine } });
     expect(await h.balances()).toEqual({ expense: 15000, accounts_payable: -15000 });
   });
@@ -605,10 +838,16 @@ describe("three-way match on bill approval", () => {
   it("voiding a matched bill reverses its GRNI clearing with its recognition", async () => {
     const h = harness();
     const { s, po } = await received(h);
-    const b = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "5", price: "12.0000" }]);
+    const b = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "5", price: "12.0000" },
+    ]);
     await h.ok("bill.approve", { params: { id: b } });
     await h.ok("bill.void", { params: { id: b } });
-    expect(await h.balances()).toEqual({ inventory: 5000, goods_received_not_invoiced: -6000, inventory_variance: 1000 });
+    expect(await h.balances()).toEqual({
+      inventory: 5000,
+      goods_received_not_invoiced: -6000,
+      inventory_variance: 1000,
+    });
   });
 });
 
@@ -618,26 +857,41 @@ describe("a received order cannot be billed around its receipt", () => {
     const s = await setup(h);
     const po = await purchaseOrder(h, s, "5", "12.0000");
     await receive(h, po.poId, s.whId);
-    const unlinked = await bill(h, s.vendorId, po.poId, [{ poLineId: null, qty: "5", price: "12.0000", itemId: s.itemId }]);
-    expect(await h.refused("bill.approve", { params: { id: unlinked } })).toEqual({ status: 422, error: "match_order_line_unset" });
+    const unlinked = await bill(h, s.vendorId, po.poId, [
+      { poLineId: null, qty: "5", price: "12.0000", itemId: s.itemId },
+    ]);
+    expect(await h.refused("bill.approve", { params: { id: unlinked } })).toEqual({
+      status: 422,
+      error: "match_order_line_unset",
+    });
     expect((await h.store.get(TENANT, "Bill", unlinked))?.["state"]).toBe("draft");
     // The same line naming its order line approves and clears what the receipt credited.
-    const linked = await bill(h, s.vendorId, po.poId, [{ poLineId: po.lineId, qty: "5", price: "12.0000", itemId: s.itemId }]);
+    const linked = await bill(h, s.vendorId, po.poId, [
+      { poLineId: po.lineId, qty: "5", price: "12.0000", itemId: s.itemId },
+    ]);
     await h.ok("bill.approve", { params: { id: linked } });
-    expect(await h.balances()).toEqual({ inventory: 5000, inventory_variance: 1000, accounts_payable: -6000 });
+    expect(await h.balances()).toEqual({
+      inventory: 5000,
+      inventory_variance: 1000,
+      accounts_payable: -6000,
+    });
   });
 
   it("does not refuse where no receipt credited anything: unreceived, or received and cancelled", async () => {
     const h = harness();
     const s = await setup(h);
     const open = await purchaseOrder(h, s, "5", "12.0000");
-    const b1 = await bill(h, s.vendorId, open.poId, [{ poLineId: null, qty: "5", price: "12.0000", itemId: s.itemId }]);
+    const b1 = await bill(h, s.vendorId, open.poId, [
+      { poLineId: null, qty: "5", price: "12.0000", itemId: s.itemId },
+    ]);
     await h.ok("bill.approve", { params: { id: b1 } });
 
     const cancelled = await purchaseOrder(h, s, "2", "12.0000");
     const gr = await receive(h, cancelled.poId, s.whId);
     await h.ok("goodsReceipt.update", { params: { id: gr }, body: { status: "cancelled" } });
-    const b2 = await bill(h, s.vendorId, cancelled.poId, [{ poLineId: null, qty: "2", price: "12.0000", itemId: s.itemId }]);
+    const b2 = await bill(h, s.vendorId, cancelled.poId, [
+      { poLineId: null, qty: "2", price: "12.0000", itemId: s.itemId },
+    ]);
     await h.ok("bill.approve", { params: { id: b2 } });
   });
 });
@@ -646,28 +900,46 @@ describe("what a client may not write", () => {
   it("refuses a hand-written received_quantity, which would let a bill match goods no receipt moved", async () => {
     const h = harness();
     const s = await setup(h);
-    const po = await h.ok("purchaseOrder.create", { body: { vendor_id: s.vendorId, order_date: "2026-06-01" } });
-    const body = { purchase_order_id: String(po["id"]), item_id: s.itemId, quantity: "5", unit_price: "12.0000" };
-    expect(await h.refused("purchaseOrderLine.create", { body: { ...body, received_quantity: "5" } })).toEqual({
+    const po = await h.ok("purchaseOrder.create", {
+      body: { vendor_id: s.vendorId, order_date: "2026-06-01" },
+    });
+    const body = {
+      purchase_order_id: String(po["id"]),
+      item_id: s.itemId,
+      quantity: "5",
+      unit_price: "12.0000",
+    };
+    expect(
+      await h.refused("purchaseOrderLine.create", { body: { ...body, received_quantity: "5" } }),
+    ).toEqual({
       status: 422,
       error: "field_server_owned",
     });
     const line = await h.ok("purchaseOrderLine.create", { body });
     expect(
-      await h.refused("purchaseOrderLine.update", { params: { id: String(line["id"]) }, body: { received_quantity: "5" } }),
+      await h.refused("purchaseOrderLine.update", {
+        params: { id: String(line["id"]) },
+        body: { received_quantity: "5" },
+      }),
     ).toEqual({ status: 422, error: "field_server_owned" });
   });
 
   it("refuses a second stock level for one item in one warehouse, which would make every movement ambiguous", async () => {
     const h = harness();
     const s = await setup(h);
-    await h.ok("stockLevel.create", { body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "1" } });
+    await h.ok("stockLevel.create", {
+      body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "1" },
+    });
     expect(
-      await h.refused("stockLevel.create", { body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "1" } }),
+      await h.refused("stockLevel.create", {
+        body: { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: "1" },
+      }),
     ).toEqual({ status: 409, error: "stock_level_exists" });
     expect(await h.onHand(s.itemId, s.whId)).toBe("1.000");
     const other = await h.ok("warehouse.create", { body: { code: "WH2", name: "Second" } });
-    await h.ok("stockLevel.create", { body: { item_id: s.itemId, warehouse_id: String(other["id"]), quantity_on_hand: "1" } });
+    await h.ok("stockLevel.create", {
+      body: { item_id: s.itemId, warehouse_id: String(other["id"]), quantity_on_hand: "1" },
+    });
   });
 });
 
@@ -676,9 +948,21 @@ describe("a stock level stored before the decimal wire type", () => {
     const h = harness();
     const s = await setup(h);
     // Written beneath the decorator, as a document stored before ADR-0332 holds it.
-    await h.store.create(TENANT, "StockLevel", { item_id: s.itemId, warehouse_id: s.whId, quantity_on_hand: 5, quantity_reserved: 0, quantity_incoming: 0 });
+    await h.store.create(TENANT, "StockLevel", {
+      item_id: s.itemId,
+      warehouse_id: s.whId,
+      quantity_on_hand: 5,
+      quantity_reserved: 0,
+      quantity_incoming: 0,
+    });
     await h.ok("stockMovement.create", {
-      body: { item_id: s.itemId, warehouse_id: s.whId, movement_type: "issue", quantity: "1", occurred_at: "2026-06-15T12:00:00.000Z" },
+      body: {
+        item_id: s.itemId,
+        warehouse_id: s.whId,
+        movement_type: "issue",
+        quantity: "1",
+        occurred_at: "2026-06-15T12:00:00.000Z",
+      },
     });
     expect(await h.onHand(s.itemId, s.whId)).toBe("4.000");
   });
@@ -701,21 +985,40 @@ describe("a posting in another currency carries its rate (ADR-0475)", () => {
   }
 
   async function eurSetup(h: H, rate: string | null) {
-    const usd = await h.ok("currency.create", { body: { code: "USD", name: "US Dollar", decimal_places: 2 } });
-    const eur = await h.ok("currency.create", { body: { code: "EUR", name: "Euro", decimal_places: 2 } });
+    const usd = await h.ok("currency.create", {
+      body: { code: "USD", name: "US Dollar", decimal_places: 2 },
+    });
+    const eur = await h.ok("currency.create", {
+      body: { code: "EUR", name: "Euro", decimal_places: 2 },
+    });
     if (rate !== null) {
       await h.ok("exchangeRate.create", {
-        body: { from_currency_id: eur["id"], to_currency_id: usd["id"], rate_date: "2026-06-01", rate },
+        body: {
+          from_currency_id: eur["id"],
+          to_currency_id: usd["id"],
+          rate_date: "2026-06-01",
+          rate,
+        },
       });
     }
     const item = await h.ok("item.create", {
-      body: { sku: "SKU-E", name: "Euro widget", item_type: "stock", standard_cost: "10.0000", currency: "EUR" },
+      body: {
+        sku: "SKU-E",
+        name: "Euro widget",
+        item_type: "stock",
+        standard_cost: "10.0000",
+        currency: "EUR",
+      },
     });
     const wh = await h.ok("warehouse.create", { body: { code: "WH1", name: "Main" } });
     const vendor = await h.ok("vendor.create", { body: { vendor_code: "V1", name: "Acme" } });
-    const po = await h.ok("purchaseOrder.create", { body: { vendor_id: vendor["id"], order_date: "2026-06-01", currency: "EUR" } });
+    const po = await h.ok("purchaseOrder.create", {
+      body: { vendor_id: vendor["id"], order_date: "2026-06-01", currency: "EUR" },
+    });
     const poId = String(po["id"]);
-    await h.ok("purchaseOrderLine.create", { body: { purchase_order_id: poId, item_id: item["id"], quantity: "5", unit_price: "12.0000" } });
+    await h.ok("purchaseOrderLine.create", {
+      body: { purchase_order_id: poId, item_id: item["id"], quantity: "5", unit_price: "12.0000" },
+    });
     await h.ok("purchaseOrder.submit", { params: { id: poId } });
     await h.ok("purchaseOrder.approve", { params: { id: poId } });
     return { poId, whId: String(wh["id"]), itemId: String(item["id"]) };
@@ -726,10 +1029,18 @@ describe("a posting in another currency carries its rate (ADR-0475)", () => {
     const s = await eurSetup(h, "1.1");
     await receive(h, s.poId, s.whId);
     // The transaction amounts are unchanged — EUR 50 at standard, EUR 60 at order, EUR 10 variance.
-    expect(await h.balances()).toEqual({ inventory: 5000, goods_received_not_invoiced: -6000, inventory_variance: 1000 });
+    expect(await h.balances()).toEqual({
+      inventory: 5000,
+      goods_received_not_invoiced: -6000,
+      inventory_variance: 1000,
+    });
     // And the functional amounts are those at 1.1, where they used to equal the EUR figures at fx_rate 1.
     const f = await functional(h);
-    expect(f.balances).toEqual({ inventory: 5500, goods_received_not_invoiced: -6600, inventory_variance: 1100 });
+    expect(f.balances).toEqual({
+      inventory: 5500,
+      goods_received_not_invoiced: -6600,
+      inventory_variance: 1100,
+    });
     expect(f.rates).toEqual(["1.1"]);
   });
 
@@ -737,7 +1048,12 @@ describe("a posting in another currency carries its rate (ADR-0475)", () => {
     const h = harness({ defaults: { currency: "USD" } });
     const s = await eurSetup(h, null);
     const r = await h.refused("goodsReceipt.create", {
-      body: { purchase_order_id: s.poId, warehouse_id: s.whId, received_date: "2026-06-15", status: "posted" },
+      body: {
+        purchase_order_id: s.poId,
+        warehouse_id: s.whId,
+        received_date: "2026-06-15",
+        status: "posted",
+      },
     });
     expect(r).toEqual({ status: 409, error: "exchange_rate_unresolved" });
     expect(await h.store.list(TENANT, "JournalEntry")).toEqual([]);
@@ -750,7 +1066,11 @@ describe("a posting in another currency carries its rate (ADR-0475)", () => {
     const s = await eurSetup(h, null);
     await receive(h, s.poId, s.whId);
     const f = await functional(h);
-    expect(f.balances).toEqual({ inventory: 5000, goods_received_not_invoiced: -6000, inventory_variance: 1000 });
+    expect(f.balances).toEqual({
+      inventory: 5000,
+      goods_received_not_invoiced: -6000,
+      inventory_variance: 1000,
+    });
     expect(f.rates).toEqual(["1"]);
   });
 });

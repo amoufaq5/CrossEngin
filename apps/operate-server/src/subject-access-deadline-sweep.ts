@@ -31,11 +31,17 @@ export interface SubjectAccessDeadlineSource {
     tenantId: string,
     statuses: readonly SubjectAccessStatus[],
     limit: number,
-  ): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: readonly UnreadableRow[] }>;
+  ): Promise<{
+    readonly records: readonly SubjectAccessRequest[];
+    readonly unreadable: readonly UnreadableRow[];
+  }>;
   answeredLate(
     tenantId: string,
     limit: number,
-  ): Promise<{ readonly records: readonly SubjectAccessRequest[]; readonly unreadable: readonly UnreadableRow[] }>;
+  ): Promise<{
+    readonly records: readonly SubjectAccessRequest[];
+    readonly unreadable: readonly UnreadableRow[];
+  }>;
 }
 
 export interface SubjectAccessDeadlineFinding {
@@ -79,7 +85,10 @@ export async function sweepSubjectAccessDeadlines(
   for (const r of [...waiting.records, ...late.records]) byId.set(r.id, r);
   const findings: SubjectAccessDeadlineFinding[] = [];
   for (const r of byId.values()) {
-    const assessed = assessSubjectAccessDeadline(r, { now: opts.now, warningDays: opts.warningDays });
+    const assessed = assessSubjectAccessDeadline(r, {
+      now: opts.now,
+      warningDays: opts.warningDays,
+    });
     if (!isDeadlineFinding(assessed.standing)) continue;
     findings.push({
       requestId: r.id,
@@ -91,8 +100,10 @@ export async function sweepSubjectAccessDeadlines(
       extended: r.deadlineExtendedAt !== null,
     });
   }
-  const rowsRead = (page: { readonly records: readonly unknown[]; readonly unreadable: readonly unknown[] }): number =>
-    page.records.length + page.unreadable.length;
+  const rowsRead = (page: {
+    readonly records: readonly unknown[];
+    readonly unreadable: readonly unknown[];
+  }): number => page.records.length + page.unreadable.length;
   return {
     tenantId,
     examined: byId.size,
@@ -108,7 +119,10 @@ function days(ms: number): string {
 }
 
 /** One line per finding, naming the request and never the subject. */
-export function formatSubjectAccessDeadlineFinding(tenantId: string, f: SubjectAccessDeadlineFinding): string {
+export function formatSubjectAccessDeadlineFinding(
+  tenantId: string,
+  f: SubjectAccessDeadlineFinding,
+): string {
   const when =
     f.msPastDeadline === null
       ? "the record does not state a readable instant"

@@ -121,16 +121,26 @@ describe("sweepDanglingLinksForTenants", () => {
 
   it("marks a dry run and threads it to every tenant's sweep", async () => {
     const { pruner, calls } = fakePruner({ "Product Tag": { pruned: 1, kept: 0 } });
-    const multi = await sweepDanglingLinksForTenants(pruner, [{ left: "Product", right: "Tag" }], [TENANT], {
-      dryRun: true,
-    });
+    const multi = await sweepDanglingLinksForTenants(
+      pruner,
+      [{ left: "Product", right: "Tag" }],
+      [TENANT],
+      {
+        dryRun: true,
+      },
+    );
     expect(multi.dryRun).toBe(true);
     expect(calls.every((c) => c.dryRun)).toBe(true);
   });
 
   it("returns an empty multi-report when there are no tenants", async () => {
     const { pruner, calls } = fakePruner({});
-    const multi = await sweepDanglingLinksForTenants(pruner, [{ left: "Product", right: "Tag" }], [], {});
+    const multi = await sweepDanglingLinksForTenants(
+      pruner,
+      [{ left: "Product", right: "Tag" }],
+      [],
+      {},
+    );
     expect(calls).toHaveLength(0);
     expect(multi).toEqual({ tenants: [], totalPruned: 0, totalKept: 0, dryRun: false });
   });
@@ -182,7 +192,12 @@ describe("formatMultiTenantReport", () => {
   });
 
   it("marks a dry run", () => {
-    const out = formatMultiTenantReport({ tenants: [], totalPruned: 0, totalKept: 0, dryRun: true });
+    const out = formatMultiTenantReport({
+      tenants: [],
+      totalPruned: 0,
+      totalKept: 0,
+      dryRun: true,
+    });
     expect(out).toContain("dry-run — nothing deleted");
     expect(out).toContain("no tenants to sweep");
   });

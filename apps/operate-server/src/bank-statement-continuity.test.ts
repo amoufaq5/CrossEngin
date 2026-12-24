@@ -60,14 +60,22 @@ describe("statementChain (ADR-0599)", () => {
       link("a", "2026-12-01", 0n, "2026-12-04", 50n),
       link("b", "2026-12-07", 50n, "2026-12-08", 60n),
     ]);
-    expect(b).toMatchObject({ continuity: "date_gap", breakUnits: null, uncoveredDays: 2, uncoveredFrom: "2026-12-05" });
+    expect(b).toMatchObject({
+      continuity: "date_gap",
+      breakUnits: null,
+      uncoveredDays: 2,
+      uncoveredFrom: "2026-12-05",
+    });
     expect(inUncoveredDays(b!, "2026-12-06")).toBe(true);
     expect(inUncoveredDays(b!, "2026-12-07")).toBe(false);
     expect(inUncoveredDays(b!, "2026-12-04")).toBe(false);
   });
 
   it("cannot check a statement that states no opening balance, and says so", () => {
-    const [, b] = statementChain([link("a", null, null, "2026-12-04", 50n), link("b", null, null, "2026-12-08", 60n)]);
+    const [, b] = statementChain([
+      link("a", null, null, "2026-12-04", 50n),
+      link("b", null, null, "2026-12-08", 60n),
+    ]);
     expect(b).toMatchObject({ continuity: "opening_unstated", uncoveredDays: 0 });
   });
 
@@ -82,6 +90,12 @@ describe("statementChain (ADR-0599)", () => {
   });
 
   it("names five continuities", () => {
-    expect(STATEMENT_CONTINUITIES).toEqual(["first", "continuous", "balance_break", "date_gap", "opening_unstated"]);
+    expect(STATEMENT_CONTINUITIES).toEqual([
+      "first",
+      "continuous",
+      "balance_break",
+      "date_gap",
+      "opening_unstated",
+    ]);
   });
 });

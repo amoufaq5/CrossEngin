@@ -1,6 +1,11 @@
 import { randomBytes } from "node:crypto";
 
-import { PROBLEM_TYPES, type ForwardedProto, type HttpMethod, type PipelineExecution } from "@crossengin/api-gateway";
+import {
+  PROBLEM_TYPES,
+  type ForwardedProto,
+  type HttpMethod,
+  type PipelineExecution,
+} from "@crossengin/api-gateway";
 import type {
   AbacBatchEvaluator,
   AbacEvaluator,
@@ -35,9 +40,16 @@ import { buildCrmRoutes, crmRoutesWired } from "./crm-routes.js";
 import { buildRecruitingRoutes, type RecruitingCareersWiring } from "./recruiting-routes.js";
 import { buildEinvoiceRoutes, type EinvoiceRoutesWiring } from "./einvoice-routes.js";
 import { buildTeamChatRoutes, type ChatNoticeSink } from "./team-chat-routes.js";
-import { buildReportBuilder, type ReportBuilderGatewayFacts, type ReportBuilderRunner } from "./report-builder-routes.js";
+import {
+  buildReportBuilder,
+  type ReportBuilderGatewayFacts,
+  type ReportBuilderRunner,
+} from "./report-builder-routes.js";
 import type { SavedReportStorePort } from "./report-builder-store.js";
-import { buildReportScheduleRoutes, type ReportScheduleRoutesWiring } from "./report-schedule-routes.js";
+import {
+  buildReportScheduleRoutes,
+  type ReportScheduleRoutesWiring,
+} from "./report-schedule-routes.js";
 import type { TeamChatStorePort } from "./team-chat-store.js";
 import { buildOperationDispatcher, type OperationDispatcher } from "./operation-dispatch.js";
 import {
@@ -87,7 +99,13 @@ import {
   withDefaultSecurityHeaders,
   type ProblemEnvelope,
 } from "@crossengin/api-gateway-runtime";
-import { parseMethod, rawToIncoming, splitTarget, type RawHttpRequest, type RawHttpResponse } from "./http.js";
+import {
+  parseMethod,
+  rawToIncoming,
+  splitTarget,
+  type RawHttpRequest,
+  type RawHttpResponse,
+} from "./http.js";
 import {
   buildPrincipalWiring,
   withForeignPlatformRolesDropped,
@@ -382,7 +400,12 @@ export class OperateHttpServer {
   ): Promise<RawHttpResponse> {
     const method = parseMethod(raw.method);
     if (method === null) {
-      return problem(405, METHOD_NOT_ALLOWED_TYPE, "Method not allowed", `unsupported method ${raw.method}`);
+      return problem(
+        405,
+        METHOD_NOT_ALLOWED_TYPE,
+        "Method not allowed",
+        `unsupported method ${raw.method}`,
+      );
     }
     // Before the webhook and the gateway alike: both verify a credential, which is the work this
     // bound exists to cap, and neither has run yet.
@@ -395,7 +418,11 @@ export class OperateHttpServer {
       }
     }
     // Signature-authenticated webhook ingress bypasses the gateway auth pipeline.
-    if (this.webhookRoute !== null && method === this.webhookRoute.method && splitTarget(raw.url).path === this.webhookRoute.path) {
+    if (
+      this.webhookRoute !== null &&
+      method === this.webhookRoute.method &&
+      splitTarget(raw.url).path === this.webhookRoute.path
+    ) {
       return this.webhookRoute.handle(body, raw.headers);
     }
     // Data-residency edge routing (pre-auth): route/deny by the request's tenant hint before dispatch.
@@ -435,7 +462,11 @@ export class OperateHttpServer {
         reason: last?.reason ?? null,
       });
     }
-    const out: RawHttpResponse = { status: response.status, headers: { ...response.headers }, body: response.bodyBytes };
+    const out: RawHttpResponse = {
+      status: response.status,
+      headers: { ...response.headers },
+      body: response.bodyBytes,
+    };
     if (response.status >= 500) this.reported.add(out);
     return out;
   }
@@ -447,7 +478,10 @@ export class OperateHttpServer {
    * naming a tenant with no profile, passes here whatever the credential's tenant requires. The
    * decision is `applyResidencyGate` (`residency-gate.ts`), on the authenticated tenant.
    */
-  private async checkResidency(raw: RawHttpRequest, requestId: string): Promise<RawHttpResponse | null> {
+  private async checkResidency(
+    raw: RawHttpRequest,
+    requestId: string,
+  ): Promise<RawHttpResponse | null> {
     if (this.regionGuard === null) return null;
     const header = this.regionGuard.tenantHeader ?? DEFAULT_TENANT_HINT_HEADER;
     const raw0 = raw.headers[header];
@@ -467,12 +501,19 @@ export class OperateHttpServer {
     const decision = decideRegionRouting(profile, this.regionGuard.region);
     if (decision.action === "redirect") {
       return preAuthResidencyResponse(
-        residencyRefusal({ decision: "misdirected", detail: decision.reason, correctRegion: decision.region }),
+        residencyRefusal({
+          decision: "misdirected",
+          detail: decision.reason,
+          correctRegion: decision.region,
+        }),
         requestId,
       );
     }
     if (decision.action === "deny") {
-      return preAuthResidencyResponse(residencyRefusal({ decision: "forbidden", detail: decision.reason }), requestId);
+      return preAuthResidencyResponse(
+        residencyRefusal({ decision: "forbidden", detail: decision.reason }),
+        requestId,
+      );
     }
     return null;
   }
@@ -503,7 +544,11 @@ export function logServerError(event: ServerErrorEvent): void {
  */
 export function logGatewayInternalError(
   err: unknown,
-  at: { readonly requestId: string; readonly stage: string; readonly answered: "500" | "503" | "success" },
+  at: {
+    readonly requestId: string;
+    readonly stage: string;
+    readonly answered: "500" | "503" | "success";
+  },
 ): void {
   const detail = err instanceof Error ? (err.stack ?? err.message) : "non_error_thrown";
   if (at.answered === "success") {
@@ -541,7 +586,9 @@ function headerScheme(raw: RawHttpRequest): ForwardedProto | null {
 }
 
 function problem(status: number, type: string, title: string, detail: string): RawHttpResponse {
-  const body = new TextEncoder().encode(JSON.stringify({ type, title, status, detail, extensions: {} }));
+  const body = new TextEncoder().encode(
+    JSON.stringify({ type, title, status, detail, extensions: {} }),
+  );
   return {
     status,
     headers: {
@@ -885,7 +932,9 @@ export interface BuiltOperateHttpServer {
  * `OperateHttpServer`: builds the gateway (routes + handlers + redaction from
  * the manifest) wired to the auth resolver derived from the API keys.
  */
-export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): BuiltOperateHttpServer {
+export function buildOperateHttpServer(
+  options: BuildOperateHttpServerOptions,
+): BuiltOperateHttpServer {
   // Before anything is compiled, and here rather than in `node.ts`, because this function is also
   // what compiles a *per-tenant* activated manifest — the same placement that gives a per-tenant
   // gateway the tenant-status gate (ADR-0334). A tenant whose own manifest declares an obligation
@@ -926,7 +975,10 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
    * it carried `onInvalidManifest` and `onBuildRefused` and nothing else, both failure-only, so
    * ADR-0340's check only reaches an operator because it *throws*. A report had nowhere to go.
    */
-  let pendingSurvey: { sensitive: SensitiveFieldSurvey; cursorDisclosure: CursorDisclosureDecision } | null = null;
+  let pendingSurvey: {
+    sensitive: SensitiveFieldSurvey;
+    cursorDisclosure: CursorDisclosureDecision;
+  } | null = null;
   if (options.onSurvey !== undefined) {
     // Computed only when something reads them, which is `--abac-policy`'s rule (ADR-0341: the
     // producer exists exactly when a consumer does). Not a micro-optimisation: `serve()` surveys
@@ -1062,7 +1114,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     : [];
   // E-invoicing (ADR-0530, ADR-0531) ── begin
   const einvoiceRoutes =
-    options.einvoicing !== undefined ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value) : [];
+    options.einvoicing !== undefined
+      ? buildEinvoiceRoutes(options.einvoicing, () => bankDispatcherCell.value)
+      : [];
   // E-invoicing ── end
   // Team chat (ADR-0566), reading this gateway's facts through the proposal routes' cell.
   const teamChatRoutes =
@@ -1085,7 +1139,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
             store: options.reportBuilder.store,
             manifest: options.manifest,
             principalRoles: wiring.principalRoles,
-            ...(options.reportBuilder.pushdown !== undefined ? { pushdown: options.reportBuilder.pushdown } : {}),
+            ...(options.reportBuilder.pushdown !== undefined
+              ? { pushdown: options.reportBuilder.pushdown }
+              : {}),
             ...(options.now !== undefined ? { now: options.now } : {}),
           },
           () => reportFactsCell.value,
@@ -1108,7 +1164,9 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ? buildRecruitingRoutes(
         {
           ...(options.now !== undefined ? { now: options.now } : {}),
-          ...(options.recruitingCareers !== undefined ? { careers: options.recruitingCareers } : {}),
+          ...(options.recruitingCareers !== undefined
+            ? { careers: options.recruitingCareers }
+            : {}),
         },
         () => bankDispatcherCell.value,
       )
@@ -1143,9 +1201,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     principalRoles: wiring.principalRoles,
     principalResolver: standingChecked,
     opaqueTokenLookup: wiring.opaqueTokenLookup,
-    ...(options.mtlsClients !== undefined
-      ? { mtlsClientLookup: options.mtlsClients.lookup }
-      : {}),
+    ...(options.mtlsClients !== undefined ? { mtlsClientLookup: options.mtlsClients.lookup } : {}),
     ...(options.requestSigning !== undefined
       ? {
           hmacKeyLookup: options.requestSigning.lookup,
@@ -1163,9 +1219,7 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
         }
       : {}),
     ...(options.allocator !== undefined ? { allocator: options.allocator } : {}),
-    ...(options.openApiCoverage !== undefined
-      ? { openApiCoverage: options.openApiCoverage }
-      : {}),
+    ...(options.openApiCoverage !== undefined ? { openApiCoverage: options.openApiCoverage } : {}),
     ...(options.settingsStore !== undefined ? { settingsStore: options.settingsStore } : {}),
     ...(options.userIdentity !== undefined ? { userIdentity: options.userIdentity } : {}),
     // `as readonly RoleName[]` and not `as never`: the widening from `readonly string[]` needs a
@@ -1175,16 +1229,30 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.adminRoles !== undefined
       ? { adminRoles: options.adminRoles as readonly RoleName[] }
       : {}),
-    ...(options.entitlementResolver !== undefined ? { entitlementResolver: options.entitlementResolver } : {}),
+    ...(options.entitlementResolver !== undefined
+      ? { entitlementResolver: options.entitlementResolver }
+      : {}),
     ...(options.billingPortal !== undefined ? { billingPortal: options.billingPortal } : {}),
-    ...(options.additionalWriteEffects !== undefined ? { additionalWriteEffects: options.additionalWriteEffects } : {}),
-    ...(options.additionalWriteGuards !== undefined ? { additionalWriteGuards: options.additionalWriteGuards } : {}),
+    ...(options.additionalWriteEffects !== undefined
+      ? { additionalWriteEffects: options.additionalWriteEffects }
+      : {}),
+    ...(options.additionalWriteGuards !== undefined
+      ? { additionalWriteGuards: options.additionalWriteGuards }
+      : {}),
     ...(options.jobInvoker !== undefined ? { jobInvoker: options.jobInvoker } : {}),
-    ...(options.jobInvokeRoles !== undefined ? { jobInvokeRoles: options.jobInvokeRoles as never } : {}),
-    ...(options.jobInvokeActionRoles !== undefined ? { jobInvokeActionRoles: options.jobInvokeActionRoles } : {}),
+    ...(options.jobInvokeRoles !== undefined
+      ? { jobInvokeRoles: options.jobInvokeRoles as never }
+      : {}),
+    ...(options.jobInvokeActionRoles !== undefined
+      ? { jobInvokeActionRoles: options.jobInvokeActionRoles }
+      : {}),
     ...(extraRoutes !== undefined ? { extraRoutes } : {}),
-    ...(options.rateLimitChecker !== undefined ? { rateLimitChecker: options.rateLimitChecker } : {}),
-    ...(options.idempotencyStore !== undefined ? { idempotencyStore: options.idempotencyStore } : {}),
+    ...(options.rateLimitChecker !== undefined
+      ? { rateLimitChecker: options.rateLimitChecker }
+      : {}),
+    ...(options.idempotencyStore !== undefined
+      ? { idempotencyStore: options.idempotencyStore }
+      : {}),
     // The gateway already reports a 5xx with the stage it ended at; this is the cause's stack,
     // keyed by the same request id, which a thrown handler otherwise left in no log.
     onInternalError: logGatewayInternalError,
@@ -1203,7 +1271,13 @@ export function buildOperateHttpServer(options: BuildOperateHttpServerOptions): 
     ...(options.billExtraction !== undefined ? { billExtraction: options.billExtraction } : {}),
     // A supplier's e-invoice read into a proposed bill (ADR-0577), mounted with e-invoicing.
     ...(options.einvoicing?.received !== undefined
-      ? { receivedEinvoices: { findReceived: options.einvoicing.received.store.find.bind(options.einvoicing.received.store) } }
+      ? {
+          receivedEinvoices: {
+            findReceived: options.einvoicing.received.store.find.bind(
+              options.einvoicing.received.store,
+            ),
+          },
+        }
       : {}),
     ...(options.files !== undefined ? { files: options.files } : {}),
     ...(options.abac !== undefined ? { abacEvaluator: options.abac.evaluator } : {}),

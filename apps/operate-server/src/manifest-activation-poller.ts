@@ -214,7 +214,9 @@ export function combinedWatermarkSource(
 ): ActivationWatermarkSource {
   return {
     async activationWatermarks() {
-      const parts = await Promise.all(sources.map(async (s) => [s.label, await s.source.activationWatermarks()] as const));
+      const parts = await Promise.all(
+        sources.map(async (s) => [s.label, await s.source.activationWatermarks()] as const),
+      );
       const out = new Map<string, string>();
       for (const [label, map] of parts) {
         for (const [tenantId, watermark] of map) {

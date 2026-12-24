@@ -10,9 +10,7 @@ import {
 
 const TENANT = "00000000-0000-4000-8000-000000000001";
 
-function definitionFixture(
-  overrides: Partial<WorkflowDefinition> = {},
-): WorkflowDefinition {
+function definitionFixture(overrides: Partial<WorkflowDefinition> = {}): WorkflowDefinition {
   return {
     id: "wfd_def00001",
     tenantId: null,
@@ -22,8 +20,22 @@ function definitionFixture(
     description: "",
     status: "published",
     states: [
-      { name: "start", kind: "initial", label: "S", onEntryActions: [], onExitActions: [], slaSeconds: null },
-      { name: "end", kind: "terminal_success", label: "E", onEntryActions: [], onExitActions: [], slaSeconds: null },
+      {
+        name: "start",
+        kind: "initial",
+        label: "S",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
+      {
+        name: "end",
+        kind: "terminal_success",
+        label: "E",
+        onEntryActions: [],
+        onExitActions: [],
+        slaSeconds: null,
+      },
     ],
     transitions: [
       {
@@ -53,7 +65,9 @@ function definitionFixture(
   };
 }
 
-function event(o: Partial<WorkflowEvent> & { kind: WorkflowEvent["kind"]; sequenceNumber: number }): WorkflowEvent {
+function event(
+  o: Partial<WorkflowEvent> & { kind: WorkflowEvent["kind"]; sequenceNumber: number },
+): WorkflowEvent {
   return {
     id: o.id ?? `wfe_${o.sequenceNumber.toString().padStart(8, "0")}`,
     instanceId: o.instanceId ?? "wfi_00000001",
@@ -87,7 +101,11 @@ describe("listCompensatableActivities", () => {
         kind: "activity_scheduled",
         sequenceNumber: 0,
         activityId: "wfa_act00001",
-        payload: { kind: "http_call", definitionActivityKey: "charge_card", compensationActivityKey: "refund_card" },
+        payload: {
+          kind: "http_call",
+          definitionActivityKey: "charge_card",
+          compensationActivityKey: "refund_card",
+        },
       }),
       event({
         kind: "activity_completed",
@@ -135,7 +153,13 @@ describe("listCompensatableActivities", () => {
   });
 
   it("includes side-effect kinds (http_call, db_write, ai_call, send_notification, child_workflow)", () => {
-    const kinds = ["http_call", "db_write", "ai_call", "send_notification", "child_workflow"] as const;
+    const kinds = [
+      "http_call",
+      "db_write",
+      "ai_call",
+      "send_notification",
+      "child_workflow",
+    ] as const;
     const events: WorkflowEvent[] = [];
     let seq = 0;
     for (let i = 0; i < kinds.length; i++) {
@@ -160,7 +184,12 @@ describe("listCompensatableActivities admits only work that completed", () => {
       kind: "activity_scheduled",
       sequenceNumber: seq,
       activityId,
-      payload: { kind: "http_call", definitionActivityKey: "charge", compensationActivityKey: "refund", attemptNumber: attempt },
+      payload: {
+        kind: "http_call",
+        definitionActivityKey: "charge",
+        compensationActivityKey: "refund",
+        attemptNumber: attempt,
+      },
     });
 
   it("excludes an activity that failed outright, so a charge that never happened is not refunded", () => {
@@ -177,7 +206,12 @@ describe("listCompensatableActivities admits only work that completed", () => {
       scheduled(0, "wfa_act00001"),
       event({ kind: "activity_timed_out", sequenceNumber: 1, activityId: "wfa_act00001" }),
       scheduled(2, "wfa_act00002"),
-      event({ kind: "activity_cancelled", sequenceNumber: 3, activityId: "wfa_act00002", payload: { checkpoint: "before_handler" } }),
+      event({
+        kind: "activity_cancelled",
+        sequenceNumber: 3,
+        activityId: "wfa_act00002",
+        payload: { checkpoint: "before_handler" },
+      }),
     ]);
     expect(out).toEqual([]);
   });
@@ -189,7 +223,12 @@ describe("listCompensatableActivities admits only work that completed", () => {
       scheduled(2, "wfa_att00002", 2),
       event({ kind: "activity_failed", sequenceNumber: 3, activityId: "wfa_att00002" }),
       scheduled(4, "wfa_att00003", 3),
-      event({ kind: "activity_completed", sequenceNumber: 5, activityId: "wfa_att00003", occurredAt: "2026-05-16T12:05:00.000Z" }),
+      event({
+        kind: "activity_completed",
+        sequenceNumber: 5,
+        activityId: "wfa_att00003",
+        occurredAt: "2026-05-16T12:05:00.000Z",
+      }),
     ]);
     expect(out.map((a) => a.activityId)).toEqual(["wfa_att00003"]);
     expect(out[0]?.completedAt).toBe("2026-05-16T12:05:00.000Z");
@@ -199,7 +238,12 @@ describe("listCompensatableActivities admits only work that completed", () => {
     const out = listCompensatableActivities([
       scheduled(0, "wfa_act00001"),
       event({ kind: "activity_started", sequenceNumber: 1, activityId: "wfa_act00001" }),
-      event({ kind: "activity_cancelled", sequenceNumber: 2, activityId: "wfa_act00001", payload: { checkpoint: "cooperative_abort" } }),
+      event({
+        kind: "activity_cancelled",
+        sequenceNumber: 2,
+        activityId: "wfa_act00001",
+        payload: { checkpoint: "cooperative_abort" },
+      }),
       event({ kind: "activity_completed", sequenceNumber: 3, activityId: "wfa_act00001" }),
     ]);
     expect(out.map((a) => a.activityId)).toEqual(["wfa_act00001"]);

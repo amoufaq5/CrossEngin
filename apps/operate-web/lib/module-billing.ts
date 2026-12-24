@@ -100,10 +100,15 @@ export function formatDate(iso: string | null): string {
 }
 
 /** The access sentence for a lapsed company, or null when access is full. */
-export function accessSentence(s: Pick<ModuleBillingSummary, "access" | "status" | "graceEndsAt">): string | null {
+export function accessSentence(
+  s: Pick<ModuleBillingSummary, "access" | "status" | "graceEndsAt">,
+): string | null {
   if (s.access === "full") return null;
   if (s.access === "read_only") {
-    return tr("moduleBilling.readOnlyUntil", { status: s.status ?? tr("moduleBilling.notActive"), until: formatDate(s.graceEndsAt) });
+    return tr("moduleBilling.readOnlyUntil", {
+      status: s.status ?? tr("moduleBilling.notActive"),
+      until: formatDate(s.graceEndsAt),
+    });
   }
   return tr("moduleBilling.readOnlyEnded", { status: s.status ?? tr("moduleBilling.notActive") });
 }
@@ -115,18 +120,28 @@ export function usd(amount: number): string {
 /** The AI line: allowance used, what happens past it, or why there is none. */
 export function aiSentence(ai: ModuleBillingSummary["ai"], status: string | null): string {
   if (ai.byok) return tr("moduleBilling.aiByok");
-  const used = tr("moduleBilling.aiUsed", { used: usd(ai.usedUsd), allowance: usd(ai.allowanceUsd) });
+  const used = tr("moduleBilling.aiUsed", {
+    used: usd(ai.usedUsd),
+    allowance: usd(ai.allowanceUsd),
+  });
   if (status === "trialing") return tr("moduleBilling.aiTrialStops", { used });
   if (!ai.billsOverage) return tr("moduleBilling.aiUsedSentence", { used });
   const pct = Math.round(ai.markup * 100);
-  const ceiling = ai.ceilingUsd !== null ? tr("moduleBilling.aiCeiling", { ceiling: usd(ai.ceilingUsd) }) : "";
-  const billed = ai.overageBilledUsd > 0 ? tr("moduleBilling.aiBilledSoFar", { billed: usd(ai.overageBilledUsd) }) : "";
+  const ceiling =
+    ai.ceilingUsd !== null ? tr("moduleBilling.aiCeiling", { ceiling: usd(ai.ceilingUsd) }) : "";
+  const billed =
+    ai.overageBilledUsd > 0
+      ? tr("moduleBilling.aiBilledSoFar", { billed: usd(ai.overageBilledUsd) })
+      : "";
   return tr("moduleBilling.aiOverage", { used, pct: pct.toString(), ceiling, billed });
 }
 
 /** The trial row's sentence when the trial has not started yet, or null. */
 export function trialStartSentence(t: ModuleBillingSummary["trialStart"]): string | null {
   if (t === null || t.status === "started") return null;
-  const when = t.nextAttemptAt !== null ? tr("moduleBilling.nextTry", { at: formatDate(t.nextAttemptAt) }) : "";
+  const when =
+    t.nextAttemptAt !== null
+      ? tr("moduleBilling.nextTry", { at: formatDate(t.nextAttemptAt) })
+      : "";
   return tr("moduleBilling.trialNotStarted", { count: t.attempts, when });
 }

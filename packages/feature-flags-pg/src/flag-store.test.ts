@@ -14,10 +14,7 @@ import {
   flagUpdateAssignments,
   rowToFeatureFlag,
 } from "./flag-store.js";
-import {
-  SET_PLATFORM_CONFIG_WRITE_SQL,
-  SET_TENANT_CONTEXT_SQL,
-} from "./kill-switch-store.js";
+import { SET_PLATFORM_CONFIG_WRITE_SQL, SET_TENANT_CONTEXT_SQL } from "./kill-switch-store.js";
 import {
   type Captured,
   EMPTY,
@@ -121,17 +118,20 @@ describe("PostgresFeatureFlagStore construction", () => {
 
   it("honours an override schema", async () => {
     const capture: Captured[] = [];
-    const store = new PostgresFeatureFlagStore(mockConnection(capture, () => EMPTY), {
-      schema: "other_meta",
-    });
+    const store = new PostgresFeatureFlagStore(
+      mockConnection(capture, () => EMPTY),
+      {
+        schema: "other_meta",
+      },
+    );
     await store.load(FLAG_ID);
     expect(capture[0]?.sql).toContain("other_meta.feature_flags");
   });
 
   it("refuses a schema name that is not a bare identifier", () => {
-    expect(
-      () => new PostgresFeatureFlagStore(mockConnection(), { schema: 'meta"; DROP' }),
-    ).toThrow(/invalid schema identifier/);
+    expect(() => new PostgresFeatureFlagStore(mockConnection(), { schema: 'meta"; DROP' })).toThrow(
+      /invalid schema identifier/,
+    );
   });
 });
 
@@ -224,9 +224,7 @@ describe("insert", () => {
 
   it("sets the tenant context before inserting a tenant-scoped flag", async () => {
     const capture: Captured[] = [];
-    await new PostgresFeatureFlagStore(mockConnection(capture)).insert(
-      flag({ tenantId: TENANT }),
-    );
+    await new PostgresFeatureFlagStore(mockConnection(capture)).insert(flag({ tenantId: TENANT }));
     expect(capture).toHaveLength(2);
     expect(capture[0]?.sql).toBe(SET_TENANT_CONTEXT_SQL);
     expect(capture[0]?.params).toEqual([TENANT]);
@@ -245,15 +243,10 @@ describe("insert", () => {
 describe("update", () => {
   it("updates every non-key column, matching the id and the updated_at it read", async () => {
     const capture: Captured[] = [];
-    await new PostgresFeatureFlagStore(mockConnection(capture)).update(
-      flag({ updatedAt: T2 }),
-      T1,
-    );
+    await new PostgresFeatureFlagStore(mockConnection(capture)).update(flag({ updatedAt: T2 }), T1);
     expect(written(capture).sql).toContain(`SET ${flagUpdateAssignments()}`);
     expect(written(capture).sql).toContain("WHERE flag_id = $1 AND tenant_id IS NULL");
-    expect(written(capture).sql).toContain(
-      `AND updated_at = $${FEATURE_FLAG_PARAM_COUNT + 1}`,
-    );
+    expect(written(capture).sql).toContain(`AND updated_at = $${FEATURE_FLAG_PARAM_COUNT + 1}`);
     expect(written(capture).params).toHaveLength(FEATURE_FLAG_PARAM_COUNT + 1);
     expect(written(capture).params?.[FEATURE_FLAG_PARAM_COUNT]).toBe(T1);
   });
@@ -295,17 +288,16 @@ describe("update", () => {
     /** Answers the `UPDATE` with zero rows and the diagnosing `SELECT` with `rows`. */
     function refusing(rows: readonly Record<string, unknown>[]) {
       return mockConnection(undefined, (sql) =>
-        sql.includes("SELECT tenant_id FROM")
-          ? { rows, rowCount: rows.length }
-          : EMPTY,
+        sql.includes("SELECT tenant_id FROM") ? { rows, rowCount: rows.length } : EMPTY,
       );
     }
 
     it("names `row_absent` when no row anywhere carries the id", async () => {
       const store = new PostgresFeatureFlagStore(refusing([]));
-      const err = await store
-        .update(flag({ updatedAt: T2 }), T1)
-        .then(() => null, (e: unknown) => e);
+      const err = await store.update(flag({ updatedAt: T2 }), T1).then(
+        () => null,
+        (e: unknown) => e,
+      );
       expect(err).toBeInstanceOf(FeatureFlagConflictError);
       expect((err as FeatureFlagConflictError).reason).toBe("row_absent");
       expect((err as FeatureFlagConflictError).storedTenantId).toBeNull();
@@ -314,9 +306,10 @@ describe("update", () => {
 
     it("names `wrong_scope` when the row belongs to another tenant", async () => {
       const store = new PostgresFeatureFlagStore(refusing([{ tenant_id: TENANT }]));
-      const err = await store
-        .update(flag({ tenantId: null, updatedAt: T2 }), T1)
-        .then(() => null, (e: unknown) => e);
+      const err = await store.update(flag({ tenantId: null, updatedAt: T2 }), T1).then(
+        () => null,
+        (e: unknown) => e,
+      );
       expect((err as FeatureFlagConflictError).reason).toBe("wrong_scope");
       expect((err as FeatureFlagConflictError).scopeTenantId).toBeNull();
       expect((err as FeatureFlagConflictError).storedTenantId).toBe(TENANT);
@@ -326,9 +319,10 @@ describe("update", () => {
 
     it("names `wrong_scope` in the other direction too", async () => {
       const store = new PostgresFeatureFlagStore(refusing([{ tenant_id: null }]));
-      const err = await store
-        .update(flag({ tenantId: TENANT, updatedAt: T2 }), T1)
-        .then(() => null, (e: unknown) => e);
+      const err = await store.update(flag({ tenantId: TENANT, updatedAt: T2 }), T1).then(
+        () => null,
+        (e: unknown) => e,
+      );
       expect((err as FeatureFlagConflictError).reason).toBe("wrong_scope");
       expect((err as FeatureFlagConflictError).scopeTenantId).toBe(TENANT);
       expect((err as FeatureFlagConflictError).storedTenantId).toBeNull();
@@ -336,9 +330,10 @@ describe("update", () => {
 
     it("names `guard_refused`, with the stale timestamp, when the row is in scope", async () => {
       const store = new PostgresFeatureFlagStore(refusing([{ tenant_id: null }]));
-      const err = await store
-        .update(flag({ updatedAt: T2 }), T1)
-        .then(() => null, (e: unknown) => e);
+      const err = await store.update(flag({ updatedAt: T2 }), T1).then(
+        () => null,
+        (e: unknown) => e,
+      );
       expect((err as FeatureFlagConflictError).reason).toBe("guard_refused");
       expect((err as FeatureFlagConflictError).expectedUpdatedAt).toBe(T1);
       expect((err as Error).message).toMatch(new RegExp(`${FLAG_ID}.*${T1}`));
@@ -404,9 +399,9 @@ describe("transition", () => {
   it("refuses a target no status can transition to", async () => {
     const capture: Captured[] = [];
     const store = new PostgresFeatureFlagStore(mockConnection(capture));
-    await expect(
-      store.transition(flag({ status: "draft", updatedAt: T2 }), T1),
-    ).rejects.toThrow(/no status can transition to 'draft'/);
+    await expect(store.transition(flag({ status: "draft", updatedAt: T2 }), T1)).rejects.toThrow(
+      /no status can transition to 'draft'/,
+    );
     expect(capture).toHaveLength(0);
   });
 
@@ -459,9 +454,9 @@ describe("loadByKey", () => {
 describe("listForEnvironment", () => {
   it("asks for containment over the JSONB array, newest first, limit 100 by default", async () => {
     const capture: Captured[] = [];
-    await new PostgresFeatureFlagStore(
-      mockConnection(capture, () => EMPTY),
-    ).listForEnvironment("production");
+    await new PostgresFeatureFlagStore(mockConnection(capture, () => EMPTY)).listForEnvironment(
+      "production",
+    );
     expect(capture[0]?.sql).toContain("WHERE environments @> $1::jsonb");
     expect(capture[0]?.sql).toContain("ORDER BY created_at DESC");
     expect(capture[0]?.sql).not.toContain("status = 'active'");
@@ -470,9 +465,10 @@ describe("listForEnvironment", () => {
 
   it("binds a caller's limit", async () => {
     const capture: Captured[] = [];
-    await new PostgresFeatureFlagStore(
-      mockConnection(capture, () => EMPTY),
-    ).listForEnvironment("sandbox", 5);
+    await new PostgresFeatureFlagStore(mockConnection(capture, () => EMPTY)).listForEnvironment(
+      "sandbox",
+      5,
+    );
     expect(capture[0]?.params).toEqual(['["sandbox"]', 5]);
   });
 
@@ -652,17 +648,20 @@ describe("the scope predicate every read carries beside RLS", () => {
 
   it("scopes the environment list before its LIMIT, so another scope cannot displace the page", async () => {
     const platform: Captured[] = [];
-    await new PostgresFeatureFlagStore(
-      mockConnection(platform, () => EMPTY),
-    ).listForEnvironment("production", 5);
+    await new PostgresFeatureFlagStore(mockConnection(platform, () => EMPTY)).listForEnvironment(
+      "production",
+      5,
+    );
     expect(where(read(platform))).toContain("tenant_id IS NULL");
     expect(read(platform).sql).toContain("LIMIT $2");
     expect(read(platform).params).toEqual(['["production"]', 5]);
 
     const tenant: Captured[] = [];
-    await new PostgresFeatureFlagStore(
-      mockConnection(tenant, () => EMPTY),
-    ).listForEnvironment("production", 5, TENANT);
+    await new PostgresFeatureFlagStore(mockConnection(tenant, () => EMPTY)).listForEnvironment(
+      "production",
+      5,
+      TENANT,
+    );
     expect(where(read(tenant))).toContain("(tenant_id = $2 OR tenant_id IS NULL)");
     expect(read(tenant).sql).toContain("LIMIT $3");
     expect(read(tenant).params).toEqual(['["production"]', TENANT, 5]);

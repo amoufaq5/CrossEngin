@@ -10,13 +10,22 @@ import { GB_2026_27_STUDENT_LOANS, type StudentLoanPlan } from "./gb-rules.js";
  * threshold is used (special rules for student loans). A postgraduate loan is deducted alongside.
  */
 
-const PERIODS_PER_YEAR: Readonly<Record<PayFrequency, number>> = { weekly: 52, fortnightly: 26, four_weekly: 13, monthly: 12 };
+const PERIODS_PER_YEAR: Readonly<Record<PayFrequency, number>> = {
+  weekly: 52,
+  fortnightly: 26,
+  four_weekly: 13,
+  monthly: 12,
+};
 
 export function periodicThresholdPence(annualPounds: number, frequency: PayFrequency): number {
   return Math.floor((annualPounds * 100) / PERIODS_PER_YEAR[frequency]);
 }
 
-export function loanDeductionPence(earningsPence: number, thresholdPence: number, rate: string): number {
+export function loanDeductionPence(
+  earningsPence: number,
+  thresholdPence: number,
+  rate: string,
+): number {
   if (earningsPence <= thresholdPence) return 0;
   const raw = applyRate(earningsPence - thresholdPence, rate, "down");
   return Math.floor(raw / 100) * 100;
@@ -26,7 +35,11 @@ export function loanDeductionPence(earningsPence: number, thresholdPence: number
 export function operatedPlan(plans: readonly StudentLoanPlan[]): StudentLoanPlan | null {
   let best: StudentLoanPlan | null = null;
   for (const p of plans) {
-    if (best === null || GB_2026_27_STUDENT_LOANS.thresholdsPounds[p] < GB_2026_27_STUDENT_LOANS.thresholdsPounds[best]) best = p;
+    if (
+      best === null ||
+      GB_2026_27_STUDENT_LOANS.thresholdsPounds[p] < GB_2026_27_STUDENT_LOANS.thresholdsPounds[best]
+    )
+      best = p;
   }
   return best;
 }

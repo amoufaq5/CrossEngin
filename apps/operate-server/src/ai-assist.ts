@@ -102,7 +102,9 @@ export function parseAiFeatureCeilings(
   for (const raw of raws) {
     const eq = raw.indexOf("=");
     if (eq <= 0) {
-      throw new AiFeatureCeilingInvalid(`${AI_FEATURE_CEILING_FLAG} ${JSON.stringify(raw)}: expected <feature>=<usd>`);
+      throw new AiFeatureCeilingInvalid(
+        `${AI_FEATURE_CEILING_FLAG} ${JSON.stringify(raw)}: expected <feature>=<usd>`,
+      );
     }
     const feature = raw.slice(0, eq);
     const amount = raw.slice(eq + 1);
@@ -112,7 +114,9 @@ export function parseAiFeatureCeilings(
       );
     }
     if (!/^\d+(\.\d+)?$/.test(amount)) {
-      throw new AiFeatureCeilingInvalid(`${AI_FEATURE_CEILING_FLAG} ${feature}: ${JSON.stringify(amount)} is not a dollar amount`);
+      throw new AiFeatureCeilingInvalid(
+        `${AI_FEATURE_CEILING_FLAG} ${feature}: ${JSON.stringify(amount)} is not a dollar amount`,
+      );
     }
     const usd = Number(amount);
     if (usd < AI_FEATURE_CEILING_MIN_USD || usd > AI_FEATURE_CEILING_MAX_USD) {
@@ -231,11 +235,16 @@ export interface AiAssistOptions {
   readonly onSettleError?: (err: unknown) => void;
 }
 
-function refuse(refusal: AiAssistRefusal, detail: string, usage: AiAssistUsage | null): AiAssistResult {
+function refuse(
+  refusal: AiAssistRefusal,
+  detail: string,
+  usage: AiAssistUsage | null,
+): AiAssistResult {
   return { ok: false, refusal, detail, usage };
 }
 
-const RESIDENCY_UNREADABLE_DETAIL = "this tenant's residency profile could not be read; nothing was sent";
+const RESIDENCY_UNREADABLE_DETAIL =
+  "this tenant's residency profile could not be read; nothing was sent";
 
 /**
  * The response a route answers a refused call with. Residency goes through the registry's own
@@ -274,7 +283,8 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
         return {
           ok: false,
           refusal: "residency_refused",
-          detail: residency.decision === "unresolved" ? RESIDENCY_UNREADABLE_DETAIL : residency.detail,
+          detail:
+            residency.decision === "unresolved" ? RESIDENCY_UNREADABLE_DETAIL : residency.detail,
           usage: null,
           residency,
         };
@@ -283,7 +293,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
     const pricing = opts.provider.pricing;
     if (pricing === undefined) {
       // Fail closed, as the designer does: a ceiling that cannot be computed is not a ceiling.
-      return refuse("provider_unpriced", "the AI provider publishes no price, so no request ceiling can be enforced", null);
+      return refuse(
+        "provider_unpriced",
+        "the AI provider publishes no price, so no request ceiling can be enforced",
+        null,
+      );
     }
     const ceiling: PerRequestCostCeiling = { maxDollars: ceilingFor(req.feature) };
     const attachments = req.attachments ?? [];
@@ -292,7 +306,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
     if (attachments.length > 0) {
       const support = opts.provider.attachmentSupport;
       if (support === undefined) {
-        return refuse("attachment_unsupported", `${opts.providerLabel} takes no attachment; nothing was sent`, null);
+        return refuse(
+          "attachment_unsupported",
+          `${opts.providerLabel} takes no attachment; nothing was sent`,
+          null,
+        );
       }
       const refused = attachmentRefusal(support, attachments);
       if (refused !== null) {
@@ -302,7 +320,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
           null,
         );
       }
-      const bound = attachmentInputTokenBound(support, attachments, opts.provider.capabilities?.maxContextTokens);
+      const bound = attachmentInputTokenBound(
+        support,
+        attachments,
+        opts.provider.capabilities?.maxContextTokens,
+      );
       if (bound.kind === "unbounded") {
         // Fail closed, as an unpriced provider does: an input that cannot be bounded is not estimated low.
         return refuse("request_cost_ceiling", `${bound.reason}; nothing was sent`, null);
@@ -312,9 +334,16 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
     }
     const messages: LlmMessage[] = [
       { role: "system", content: req.system },
-      { role: "user", content: req.user, ...(attachments.length > 0 ? { attachments: [...attachments] } : {}) },
+      {
+        role: "user",
+        content: req.user,
+        ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
+      },
     ];
-    const inflation = Math.max(1, (await opts.budget?.inflationFor?.(req.tenantId).catch(() => 1)) ?? 1);
+    const inflation = Math.max(
+      1,
+      (await opts.budget?.inflationFor?.(req.tenantId).catch(() => 1)) ?? 1,
+    );
     const estimateInput = {
       pricing,
       promptChars: req.system.length + req.user.length,
@@ -343,7 +372,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       try {
         reservation = await opts.budget.reserve(req.tenantId, estimatedDollars);
       } catch {
-        return refuse("monthly_budget_exhausted", "the monthly AI budget could not be charged; no request was sent", null);
+        return refuse(
+          "monthly_budget_exhausted",
+          "the monthly AI budget could not be charged; no request was sent",
+          null,
+        );
       }
       if (reservation === null) {
         return refuse(
@@ -355,14 +388,18 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
     }
 
     const meter =
-      estimate.kind === "bounded" ? new StreamCostMeter({ pricing, ceiling, inputTokens: estimate.inputTokens }) : null;
+      estimate.kind === "bounded"
+        ? new StreamCostMeter({ pricing, ceiling, inputTokens: estimate.inputTokens })
+        : null;
     const request: CompletionRequest = {
       task: "planner",
       messages,
       maxTokens: req.maxOutputTokens,
       jsonMode: req.jsonMode,
       tenantId: req.tenantId,
-      ...(opts.tenantPseudonymFor !== null ? { tenantPseudonym: opts.tenantPseudonymFor(req.tenantId) } : {}),
+      ...(opts.tenantPseudonymFor !== null
+        ? { tenantPseudonym: opts.tenantPseudonymFor(req.tenantId) }
+        : {}),
       sessionId: `assist-${req.feature}`,
       model: opts.model,
     };
@@ -401,7 +438,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       // arrived and then broke; the input alone when nothing came back.
       const actual =
         usage?.cost ??
-        (overCost && meter !== null ? meter.dollars : text.length > 0 ? reservation.dollars : inputOnlyDollars);
+        (overCost && meter !== null
+          ? meter.dollars
+          : text.length > 0
+            ? reservation.dollars
+            : inputOnlyDollars);
       try {
         await reservation.settle(actual);
       } catch (err) {
@@ -410,7 +451,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       }
     }
     if (usage !== null && estimate.kind === "bounded") {
-      const verdict = reconcileRequestCost({ ceiling, estimatedDollars, actualDollars: usage.cost });
+      const verdict = reconcileRequestCost({
+        ceiling,
+        estimatedDollars,
+        actualDollars: usage.cost,
+      });
       if (verdict.ratio !== undefined) {
         await opts.budget?.observeInflation?.(req.tenantId, verdict.ratio).catch(() => undefined);
       }
@@ -428,7 +473,11 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
       );
     }
     if (oversized) {
-      return refuse("response_too_long", `the answer exceeded ${String(req.maxResponseChars)} characters`, usage);
+      return refuse(
+        "response_too_long",
+        `the answer exceeded ${String(req.maxResponseChars)} characters`,
+        usage,
+      );
     }
     return { ok: true, text, usage, providerLabel: opts.providerLabel, model: opts.model };
   };
@@ -445,7 +494,9 @@ export function buildAiAssist(opts: AiAssistOptions): AiAssist {
 
 /** The boot line: the provider, whether classified values may reach it, and each feature's ceiling. */
 export function formatAiAssist(assist: AiAssist): string {
-  const ceilings = AI_ASSIST_FEATURES.map((f) => `${f} $${assist.ceilingFor(f).toFixed(3)}`).join(", ");
+  const ceilings = AI_ASSIST_FEATURES.map((f) => `${f} $${assist.ceilingFor(f).toFixed(3)}`).join(
+    ", ",
+  );
   const values = assist.mayReceiveClassifiedValues
     ? "classified field values may be sent (self-hosted)"
     : "classified field values are never sent (not self-hosted)";
@@ -494,7 +545,11 @@ export function buildAiActionRecorder(
           model: event.model,
           outcome: event.outcome,
           ...(event.usage !== null
-            ? { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens, costUsd: event.usage.cost }
+            ? {
+                inputTokens: event.usage.inputTokens,
+                outputTokens: event.usage.outputTokens,
+                costUsd: event.usage.cost,
+              }
             : {}),
         },
       }),

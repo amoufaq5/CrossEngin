@@ -220,7 +220,11 @@ export interface StarterChartReport {
   readonly version: string;
   readonly created: readonly string[];
   readonly existing: readonly string[];
-  readonly refused: ReadonlyArray<{ readonly code: string; readonly status: number; readonly error: string }>;
+  readonly refused: ReadonlyArray<{
+    readonly code: string;
+    readonly status: number;
+    readonly error: string;
+  }>;
   readonly settingsFilled: readonly string[];
   readonly settingsSkipped: ReadonlyArray<{
     readonly key: string;
@@ -249,12 +253,9 @@ export type StarterRemittancePosting =
 const REMITTANCE_POSTING_SENTENCE: Record<StarterRemittancePosting, string> = {
   filled: tr("platform.taxReturnsNowPostTheir"),
   already_set: tr("platform.taxRemittancePostingWasAlready"),
-  skipped_existing_tenant:
-    tr("platform.taxRemittancePostingWasLeft"),
-  skipped_returns_outstanding:
-    tr("platform.taxRemittancePostingWasLeft2"),
-  skipped_functional_currency_undeclared:
-    tr("platform.taxRemittancePostingWasLeft3"),
+  skipped_existing_tenant: tr("platform.taxRemittancePostingWasLeft"),
+  skipped_returns_outstanding: tr("platform.taxRemittancePostingWasLeft2"),
+  skipped_functional_currency_undeclared: tr("platform.taxRemittancePostingWasLeft3"),
   skipped_unwired: tr("platform.taxRemittancePostingNotAvailable"),
 };
 
@@ -266,7 +267,12 @@ export type StarterChartOutcome =
   | "duplicates_present"
   | "settings_unwritten";
 
-export type StarterSettingSkipReason = "type_mismatch" | "archived" | "not_postable" | "duplicated" | "absent";
+export type StarterSettingSkipReason =
+  | "type_mismatch"
+  | "archived"
+  | "not_postable"
+  | "duplicated"
+  | "absent";
 
 /** What a chart report says, in words. One reader for the approval banner and the tenant panel, so the two cannot disagree. */
 export interface StarterChartDescription {
@@ -285,24 +291,36 @@ const SKIP_REASON_SENTENCE: Readonly<Record<StarterSettingSkipReason, (code: str
 };
 
 export function describeStarterChart(report: StarterChartReport): StarterChartDescription {
-  const counts =
-    tr("platform.createdAlreadyPresentRefusedFinance", { length: report.created.length, length2: report.existing.length, length3: report.refused.length, length4: report.settingsFilled.length });
+  const counts = tr("platform.createdAlreadyPresentRefusedFinance", {
+    length: report.created.length,
+    length2: report.existing.length,
+    length3: report.refused.length,
+    length4: report.settingsFilled.length,
+  });
   const refusedLine =
     report.refused.length === 0
       ? []
-      : [tr("platform.refused", { v0: report.refused.map((r) => `${r.code} (${r.status} ${r.error})`).join(", ") })];
-  const allForbidden = report.refused.length > 0 && report.refused.every((r) => r.status === 403 && r.error === "forbidden");
+      : [
+          tr("platform.refused", {
+            v0: report.refused.map((r) => `${r.code} (${r.status} ${r.error})`).join(", "),
+          }),
+        ];
+  const allForbidden =
+    report.refused.length > 0 &&
+    report.refused.every((r) => r.status === 403 && r.error === "forbidden");
   // A per-account 403 is the write path refusing the role the chart is written as, not the
   // operator: the route itself already admitted them.
-  const forbiddenCause =
-    tr("platform.roleDeploymentWritesChartJob");
+  const forbiddenCause = tr("platform.roleDeploymentWritesChartJob");
   const skipped = report.settingsSkipped.map(
-    (s) => `${s.key} left unset: ${SKIP_REASON_SENTENCE[s.reason](s.code)}, so the setting was left for you to choose.`,
+    (s) =>
+      `${s.key} left unset: ${SKIP_REASON_SENTENCE[s.reason](s.code)}, so the setting was left for you to choose.`,
   );
   const dangling =
     report.settingsDangling === null
       ? [tr("platform.whetherEveryFinanceSettingNames")]
-      : report.settingsDangling.map((d) => tr("platform.namesAccountWhichDoesNot", { key: d.key, code: d.code }));
+      : report.settingsDangling.map((d) =>
+          tr("platform.namesAccountWhichDoesNot", { key: d.key, code: d.code }),
+        );
   const inPlace = report.created.length + report.existing.length;
   const remittance =
     report.remittancePosting === undefined || report.remittancePosting === null
@@ -327,7 +345,13 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
               ? tr("platform.ledgerAccountsPlaceWhetherEvery", { inPlace })
               : tr("platform.ledgerAccountsPlaceSomeFinance", { inPlace }),
         counts,
-        details: [...refusedLine, ...(allForbidden ? [forbiddenCause] : []), ...skipped, ...dangling, ...remittance],
+        details: [
+          ...refusedLine,
+          ...(allForbidden ? [forbiddenCause] : []),
+          ...skipped,
+          ...dangling,
+          ...remittance,
+        ],
       };
     case "refused":
       return {
@@ -348,10 +372,12 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
     case "duplicates_present":
       return {
         complete: false,
-        headline:
-          tr("platform.moreThan1000Accounts", { v0: report.created.length > 0
-            ? tr("platform.accountsWereCreatedThenNo", { length: report.created.length })
-            : tr("platform.nothingWasWritten") }),
+        headline: tr("platform.moreThan1000Accounts", {
+          v0:
+            report.created.length > 0
+              ? tr("platform.accountsWereCreatedThenNo", { length: report.created.length })
+              : tr("platform.nothingWasWritten"),
+        }),
         counts,
         details: [],
       };
@@ -361,7 +387,10 @@ export function describeStarterChart(report: StarterChartReport): StarterChartDe
         headline:
           report.settingsError === "SettingsRowUnreadable"
             ? tr("platform.accountsPlaceWorkspaceSStored", { inPlace })
-            : tr("platform.accountsPlaceFinanceSettingsCould", { inPlace, v0: report.settingsError ?? tr("common.unknownLower") }),
+            : tr("platform.accountsPlaceFinanceSettingsCould", {
+                inPlace,
+                v0: report.settingsError ?? tr("common.unknownLower"),
+              }),
         counts,
         details: refusedLine,
       };

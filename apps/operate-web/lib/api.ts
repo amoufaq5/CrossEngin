@@ -56,7 +56,10 @@ export async function listRecords(slug: string, query = ""): Promise<ListResult>
   if (Array.isArray(json)) {
     return { data: json as Array<Record<string, unknown>>, nextCursor: null };
   }
-  const obj = json as { data?: Array<Record<string, unknown>>; page?: { nextCursor?: string | null } };
+  const obj = json as {
+    data?: Array<Record<string, unknown>>;
+    page?: { nextCursor?: string | null };
+  };
   return { data: obj.data ?? [], nextCursor: obj.page?.nextCursor ?? null };
 }
 
@@ -88,7 +91,11 @@ export async function listAssociations(
 }
 
 /** The exact number of m2m-linked records: `GET /v1/<ownerSlug>/<id>/<relatedSlug>/count`. */
-export async function countAssociation(ownerSlug: string, id: string, relatedSlug: string): Promise<number> {
+export async function countAssociation(
+  ownerSlug: string,
+  id: string,
+  relatedSlug: string,
+): Promise<number> {
   const suffix = `/${encodeURIComponent(id)}/${relatedSlug}/count`;
   const res = await fetch(apiPath(ownerSlug, suffix), { headers: { accept: "application/json" } });
   await checkResponse(res);
@@ -98,17 +105,33 @@ export async function countAssociation(ownerSlug: string, id: string, relatedSlu
 }
 
 /** Links a related record via a m2m relation: `PUT /v1/<ownerSlug>/<id>/<relatedSlug>/<relatedId>`. */
-export async function linkAssociation(ownerSlug: string, id: string, relatedSlug: string, relatedId: string): Promise<void> {
+export async function linkAssociation(
+  ownerSlug: string,
+  id: string,
+  relatedSlug: string,
+  relatedId: string,
+): Promise<void> {
   const suffix = `/${encodeURIComponent(id)}/${relatedSlug}/${encodeURIComponent(relatedId)}`;
-  const res = await fetch(apiPath(ownerSlug, suffix), { method: "PUT", headers: { accept: "application/json" } });
+  const res = await fetch(apiPath(ownerSlug, suffix), {
+    method: "PUT",
+    headers: { accept: "application/json" },
+  });
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
 }
 
 /** Unlinks a related record via a m2m relation: `DELETE /v1/<ownerSlug>/<id>/<relatedSlug>/<relatedId>`. */
-export async function unlinkAssociation(ownerSlug: string, id: string, relatedSlug: string, relatedId: string): Promise<void> {
+export async function unlinkAssociation(
+  ownerSlug: string,
+  id: string,
+  relatedSlug: string,
+  relatedId: string,
+): Promise<void> {
   const suffix = `/${encodeURIComponent(id)}/${relatedSlug}/${encodeURIComponent(relatedId)}`;
-  const res = await fetch(apiPath(ownerSlug, suffix), { method: "DELETE", headers: { accept: "application/json" } });
+  const res = await fetch(apiPath(ownerSlug, suffix), {
+    method: "DELETE",
+    headers: { accept: "application/json" },
+  });
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
 }
@@ -162,11 +185,14 @@ export async function runTransition(
   id: string,
   transition: string,
 ): Promise<Record<string, unknown>> {
-  const res = await fetch(apiPath(slug, `/${encodeURIComponent(id)}/${encodeURIComponent(transition)}`), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
+  const res = await fetch(
+    apiPath(slug, `/${encodeURIComponent(id)}/${encodeURIComponent(transition)}`),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
+  );
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
   return (await res.json()) as Record<string, unknown>;
@@ -195,7 +221,10 @@ export async function getSettings(): Promise<LoadedSettings> {
  * a `null` tag — a load whose response carried none — is answered 428 `if_match_required` rather
  * than replacing blindly; the page always saves from a load, so it always has one to send.
  */
-export async function putSettings(settings: Record<string, unknown>, etag: string | null): Promise<LoadedSettings> {
+export async function putSettings(
+  settings: Record<string, unknown>,
+  etag: string | null,
+): Promise<LoadedSettings> {
   const res = await fetch("/api/v1/admin/settings", {
     method: "PUT",
     headers: { "content-type": "application/json", ...(etag !== null ? { "if-match": etag } : {}) },
@@ -208,7 +237,9 @@ export async function putSettings(settings: Record<string, unknown>, etag: strin
 
 export async function fetchAging(asOf?: string): Promise<AgingResponse> {
   const query = asOf ? `?asOf=${encodeURIComponent(asOf)}` : "";
-  const res = await fetch(`/api/v1/meta/aging${query}`, { headers: { accept: "application/json" } });
+  const res = await fetch(`/api/v1/meta/aging${query}`, {
+    headers: { accept: "application/json" },
+  });
   await checkResponse(res);
   if (!res.ok) throw new ApiError(res.status, await safeText(res));
   return (await res.json()) as AgingResponse;
@@ -250,7 +281,10 @@ export async function createBillingPortalSession(): Promise<{ url: string }> {
   return (await res.json()) as { url: string };
 }
 
-export async function fetchWhtReconciliation(from?: string, to?: string): Promise<WhtReconciliation> {
+export async function fetchWhtReconciliation(
+  from?: string,
+  to?: string,
+): Promise<WhtReconciliation> {
   const params = new URLSearchParams();
   if (from) params.set("from", from);
   if (to) params.set("to", to);

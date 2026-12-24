@@ -14,9 +14,11 @@ export interface AppendMessageInput {
   readonly role: "system" | "user" | "assistant" | "tool";
   readonly content: string;
   readonly toolCallId: string | null;
-  readonly toolUses:
-    | ReadonlyArray<{ readonly id: string; readonly name: string; readonly input: unknown }>
-    | null;
+  readonly toolUses: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly input: unknown;
+  }> | null;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
   readonly cachedInputTokens: number | null;
@@ -123,7 +125,10 @@ export class PostgresArchitectMessageStore {
     return rowToRecord(row);
   }
 
-  async listForSession(tenantId: string, sessionId: string): Promise<readonly ArchitectMessageRecord[]> {
+  async listForSession(
+    tenantId: string,
+    sessionId: string,
+  ): Promise<readonly ArchitectMessageRecord[]> {
     const result = await withTenantContext(this.conn, tenantId, (tx) =>
       tx.query<Row>(
         `SELECT * FROM ${SCHEMA}.${TABLE}

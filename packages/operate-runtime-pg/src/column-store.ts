@@ -56,7 +56,12 @@ import {
   type ColumnExpr,
   type ListSqlAdapter,
 } from "./list-sql.js";
-import { buildAggregateSql, guardedTimeText, runAggregateSql, type AggregateFieldSqlAdapter } from "./aggregate-sql.js";
+import {
+  buildAggregateSql,
+  guardedTimeText,
+  runAggregateSql,
+  type AggregateFieldSqlAdapter,
+} from "./aggregate-sql.js";
 import { ROW_LOCK_CLAUSE } from "./entity-ops.js";
 import { guardedTimestamptzCast, isDatetimeComparable } from "./temporal-sql.js";
 import {
@@ -327,7 +332,8 @@ export type UniqueIndexRefusalCause = (typeof UNIQUE_INDEX_REFUSAL_CAUSES)[numbe
 
 /** Decided by SQLSTATE: `23505` is duplicates, a lock or statement timeout is `timed_out`. */
 export function uniqueIndexRefusalCause(err: unknown): UniqueIndexRefusalCause {
-  if ((err as { readonly code?: unknown } | null)?.code === PG_UNIQUE_VIOLATION) return "duplicates";
+  if ((err as { readonly code?: unknown } | null)?.code === PG_UNIQUE_VIOLATION)
+    return "duplicates";
   if (applyStatementStop(err) !== null) return "timed_out";
   return "other";
 }
@@ -478,7 +484,9 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
   private readonly deletePolicies: ReadonlyMap<string, OnDelete>;
   private readonly joinPlans: readonly JoinTablePlan[];
   private readonly joinIndex: ReadonlyMap<string, JoinTablePlan>;
-  private readonly onUniqueIndexRefused: ColumnMappedEntityStoreOptions["onUniqueIndexRefused"] | null;
+  private readonly onUniqueIndexRefused:
+    | ColumnMappedEntityStoreOptions["onUniqueIndexRefused"]
+    | null;
   private readonly onLookupIndexRefused:
     | ((entity: string, sql: string, detail: string) => void)
     | null;
@@ -658,7 +666,9 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     }
     // After the unique indexes, because the plan drops a lookup a unique index already serves.
     // `CONCURRENTLY`, so a table already holding rows keeps taking writes while each one builds.
-    for (const r of await ensureDeclaredIndexes(this.conn, this.declaredIndexes.indexes, { build: true })) {
+    for (const r of await ensureDeclaredIndexes(this.conn, this.declaredIndexes.indexes, {
+      build: true,
+    })) {
       if (r.outcome === "built" || r.outcome === "present") continue;
       this.onLookupIndexRefused?.(r.index.entity, r.index.sql, r.detail ?? r.outcome);
     }
@@ -676,7 +686,9 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
     } catch (err) {
       const stop = applyStatementStop(err);
       if (stop === null || schema === undefined) throw err;
-      const planned = new Set([...this.plans.values()].map((p) => p.table).concat(this.joinPlans.map((j) => j.table)));
+      const planned = new Set(
+        [...this.plans.values()].map((p) => p.table).concat(this.joinPlans.map((j) => j.table)),
+      );
       const { tables, action } = describeBootDdlStatement(stmt, schema, planned);
       throw new BootDdlStopped(stop, tables, action, err);
     }
@@ -696,25 +708,32 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
   private async numericWidenings(schema: string): Promise<{ column: string; sql: string }[]> {
     const wanted = new Map<string, Map<string, string>>();
     for (const plan of this.plans.values()) {
-      const cols = plan.columns.filter((c) => !c.encryptAtRest && numericTypmod(c.sqlType) !== null);
+      const cols = plan.columns.filter(
+        (c) => !c.encryptAtRest && numericTypmod(c.sqlType) !== null,
+      );
       if (cols.length > 0) wanted.set(plan.table, new Map(cols.map((c) => [c.column, c.sqlType])));
     }
     if (wanted.size === 0) return [];
-    const res = await this.conn.query<{ table_name: unknown; column_name: unknown; column_type: unknown }>(
-      NUMERIC_COLUMN_TYPE_SQL,
-      [schema, [...wanted.keys()]],
-    );
+    const res = await this.conn.query<{
+      table_name: unknown;
+      column_name: unknown;
+      column_type: unknown;
+    }>(NUMERIC_COLUMN_TYPE_SQL, [schema, [...wanted.keys()]]);
     // The live types first, keyed by table and column; the comparison then walks the plan, so no
     // step past this line can throw on a row (every value is a `String`).
     const liveTypes = new Map(
-      res.rows.map((r) => [`${String(r.table_name)}\u0000${String(r.column_name)}`, String(r.column_type)] as const),
+      res.rows.map(
+        (r) =>
+          [`${String(r.table_name)}\u0000${String(r.column_name)}`, String(r.column_type)] as const,
+      ),
     );
     const out: { column: string; sql: string }[] = [];
     for (const [table, columns] of wanted) {
       for (const [column, want] of columns) {
         const live = liveTypes.get(`${table}\u0000${column}`);
         if (live === undefined) continue;
-        if (!numericNarrowerThanPlanned(live, want) || !isLosslessNumericWidening(live, want)) continue;
+        if (!numericNarrowerThanPlanned(live, want) || !isLosslessNumericWidening(live, want))
+          continue;
         out.push({
           column: `${schema}.${table}.${column} (${live} → ${want})`,
           sql: numericWideningSql(`${quoteIdent(schema)}.${quoteIdent(table)}`, column, want),
@@ -971,14 +990,19 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
    * anything — and the caller then reads the records, which this store decrypts.
    */
   private aggregateFields(idx: ReadonlyMap<string, ColumnMapping>): AggregateFieldSqlAdapter {
-    const column = (field: string): { readonly sql: string; readonly sqlType: string } | ColumnExpr => {
+    const column = (
+      field: string,
+    ): { readonly sql: string; readonly sqlType: string } | ColumnExpr => {
       if (field === "id") return { sql: quoteIdent("id"), sqlType: "TEXT" };
       const m = idx.get(field);
       if (m === undefined) return columnUnavailable("not_a_column");
       if (m.encryptAtRest) return columnUnavailable("encrypted_at_rest");
       return { sql: quoteIdent(m.column), sqlType: m.sqlType.toUpperCase() };
     };
-    const map = (field: string, f: (c: { readonly sql: string; readonly sqlType: string }) => string): ColumnExpr => {
+    const map = (
+      field: string,
+      f: (c: { readonly sql: string; readonly sqlType: string }) => string,
+    ): ColumnExpr => {
       const c = column(field);
       return "kind" in c ? c : sqlColumn(f(c));
     };
@@ -994,17 +1018,29 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
       text: (field) => map(field, (c) => `${c.sql}::text`),
       // `to_char`, not `::text`: a `DATE`'s text output follows the session's `DateStyle`.
       dateText: (field) =>
-        map(field, (c) => (c.sqlType === "DATE" ? `to_char(${c.sql}, 'YYYY-MM-DD')` : `${c.sql}::text`)),
+        map(field, (c) =>
+          c.sqlType === "DATE" ? `to_char(${c.sql}, 'YYYY-MM-DD')` : `${c.sql}::text`,
+        ),
       instant: (field) =>
-        map(field, (c) => (c.sqlType.startsWith("TIMESTAMP") ? c.sql : `(${guardedTimestamptzCast(`${c.sql}::text`)})`)),
+        map(field, (c) =>
+          c.sqlType.startsWith("TIMESTAMP")
+            ? c.sql
+            : `(${guardedTimestamptzCast(`${c.sql}::text`)})`,
+        ),
       numeric: (field) =>
         map(field, (c) =>
-          /^(NUMERIC|INTEGER|BIGINT|SMALLINT)\b/.test(c.sqlType) ? `${c.sql}::numeric` : `(${guardedNumericCast(`${c.sql}::text`)})`,
+          /^(NUMERIC|INTEGER|BIGINT|SMALLINT)\b/.test(c.sqlType)
+            ? `${c.sql}::numeric`
+            : `(${guardedNumericCast(`${c.sql}::text`)})`,
         ),
       // A `TIME` column's text output is the wire spelling itself; any other column is read through
       // the same guard the document store uses (ADR-0598).
       timeText: (field) =>
-        map(field, (c) => (/^TIME\b(?!STAMP)/.test(c.sqlType) ? `${c.sql}::text` : `(${guardedTimeText(`${c.sql}::text`)})`)),
+        map(field, (c) =>
+          /^TIME\b(?!STAMP)/.test(c.sqlType)
+            ? `${c.sql}::text`
+            : `(${guardedTimeText(`${c.sql}::text`)})`,
+        ),
     };
   }
 
@@ -1012,7 +1048,11 @@ export class ColumnMappedEntityStore implements TransactionalEntityStore, Entity
    * Groups and totals one entity's rows in one statement (ADR-0591), under the tenant's context and
    * an explicit `tenant_id` predicate, exactly as a list page is read.
    */
-  async aggregateRecords(tenantId: string, entity: string, query: EntityAggregateQuery): Promise<EntityAggregateResult> {
+  async aggregateRecords(
+    tenantId: string,
+    entity: string,
+    query: EntityAggregateQuery,
+  ): Promise<EntityAggregateResult> {
     const plan = this.planFor(entity);
     const idx = this.indexFor(entity);
     const built = buildAggregateSql(

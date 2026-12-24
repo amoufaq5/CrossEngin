@@ -199,7 +199,11 @@ function publicKeyOf(jwk: Jwk, algorithm: AcceptedIdTokenAlgorithm): KeyObject |
   const shape = KEY_SHAPE[algorithm];
   const material: Record<string, string> = { kty: shape.kty };
   const fields =
-    algorithm === "RS256" ? (["n", "e"] as const) : algorithm === "ES256" ? (["x", "y"] as const) : (["x"] as const);
+    algorithm === "RS256"
+      ? (["n", "e"] as const)
+      : algorithm === "ES256"
+        ? (["x", "y"] as const)
+        : (["x"] as const);
   for (const f of fields) {
     const v = jwk[f];
     if (typeof v !== "string" || v === "" || !B64URL_RE.test(v)) return null;
@@ -261,12 +265,18 @@ export function verifyIdToken(input: VerifyIdTokenInput): IdTokenVerification {
   const headerBytes = decodeSegment(h);
   const payloadBytes = decodeSegment(p);
   const signature = decodeSegment(s);
-  if (headerBytes === null || payloadBytes === null || signature === null || signature.length === 0) {
+  if (
+    headerBytes === null ||
+    payloadBytes === null ||
+    signature === null ||
+    signature.length === 0
+  ) {
     return refuse("malformed", "a segment is not base64url");
   }
   const header = parseJsonObject(headerBytes);
   const claims = parseJsonObject(payloadBytes);
-  if (header === null || claims === null) return refuse("malformed", "the header or payload is not a JSON object");
+  if (header === null || claims === null)
+    return refuse("malformed", "the header or payload is not a JSON object");
 
   const alg = header["alg"];
   if (!isAcceptedAlgorithm(alg)) {
@@ -278,7 +288,8 @@ export function verifyIdToken(input: VerifyIdTokenInput): IdTokenVerification {
   // An extension the token says must be understood, and this verifier understands none.
   if (header["crit"] !== undefined) return refuse("critical_header", "the header carries crit");
   const kidRaw = header["kid"];
-  if (kidRaw !== undefined && typeof kidRaw !== "string") return refuse("malformed", "kid is not a string");
+  if (kidRaw !== undefined && typeof kidRaw !== "string")
+    return refuse("malformed", "kid is not a string");
   const selection = selectSigningKey(input.jwks, alg, kidRaw ?? null);
   if (!selection.ok) {
     return refuse(
@@ -298,10 +309,14 @@ export function verifyIdToken(input: VerifyIdTokenInput): IdTokenVerification {
     );
   }
   if (!signatureVerifies(alg, key, Buffer.from(`${h}.${p}`, "ascii"), signature)) {
-    return refuse("signature_invalid", `the ${alg} signature does not verify under the issuer's key`);
+    return refuse(
+      "signature_invalid",
+      `the ${alg} signature does not verify under the issuer's key`,
+    );
   }
 
-  if (claims["iss"] !== input.expected.issuer) return refuse("issuer_mismatch", "iss is not the configured issuer");
+  if (claims["iss"] !== input.expected.issuer)
+    return refuse("issuer_mismatch", "iss is not the configured issuer");
   const aud = claims["aud"];
   const audiences = typeof aud === "string" ? [aud] : Array.isArray(aud) ? aud : [];
   if (!audiences.includes(input.expected.clientId)) {
@@ -310,30 +325,44 @@ export function verifyIdToken(input: VerifyIdTokenInput): IdTokenVerification {
   // Step 4-5: a token for several audiences must say which party it was issued to, and that party
   // must be this client — otherwise a token minted for a co-audience could be replayed here.
   const azp = claims["azp"];
-  if ((audiences.length > 1 && azp === undefined) || (azp !== undefined && azp !== input.expected.clientId)) {
-    return refuse("azp_mismatch", "azp is absent for a multi-audience token or names another client");
+  if (
+    (audiences.length > 1 && azp === undefined) ||
+    (azp !== undefined && azp !== input.expected.clientId)
+  ) {
+    return refuse(
+      "azp_mismatch",
+      "azp is absent for a multi-audience token or names another client",
+    );
   }
 
   const nowS = input.now.getTime() / 1000;
   const skew = input.clockSkewSeconds;
   const exp = claims["exp"];
   const iat = claims["iat"];
-  if (!isNumericDate(exp) || !isNumericDate(iat)) return refuse("malformed", "exp and iat must be NumericDates");
+  if (!isNumericDate(exp) || !isNumericDate(iat))
+    return refuse("malformed", "exp and iat must be NumericDates");
   if (exp + skew <= nowS) return refuse("expired", "exp has passed");
   if (iat - skew > nowS) return refuse("issued_in_future", "iat is in the future");
   if (nowS - iat > input.maxIssuedAgeSeconds + skew) {
-    return refuse("issued_too_long_ago", `iat is more than ${input.maxIssuedAgeSeconds.toString()}s old`);
+    return refuse(
+      "issued_too_long_ago",
+      `iat is more than ${input.maxIssuedAgeSeconds.toString()}s old`,
+    );
   }
   const nbf = claims["nbf"];
   if (nbf !== undefined && (!isNumericDate(nbf) || nbf - skew > nowS)) {
     return refuse("not_yet_valid", "nbf is in the future or not a NumericDate");
   }
-  if (claims["nonce"] !== input.expected.nonce) return refuse("nonce_mismatch", "nonce is not the one this sign-in sent");
+  if (claims["nonce"] !== input.expected.nonce)
+    return refuse("nonce_mismatch", "nonce is not the one this sign-in sent");
 
   const atHash = claims["at_hash"];
   if (atHash !== undefined && input.accessToken !== null) {
     if (typeof atHash !== "string" || atHash !== atHashOf(input.accessToken, alg)) {
-      return refuse("at_hash_mismatch", "at_hash does not match the access token returned beside it");
+      return refuse(
+        "at_hash_mismatch",
+        "at_hash does not match the access token returned beside it",
+      );
     }
   }
 

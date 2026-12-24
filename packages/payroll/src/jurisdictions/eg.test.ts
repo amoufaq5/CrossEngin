@@ -20,13 +20,15 @@ const earning = (code: string, amountMinor: number, insurable = true): PayLineIn
   basic: code === "basic",
 });
 
-function input(over: {
-  facts?: Record<string, unknown>;
-  lines?: PayLineInput[];
-  period?: Partial<PayrollCalculationInput["period"]>;
-  ytd?: Record<string, number>;
-  currency?: string;
-} = {}): PayrollCalculationInput {
+function input(
+  over: {
+    facts?: Record<string, unknown>;
+    lines?: PayLineInput[];
+    period?: Partial<PayrollCalculationInput["period"]>;
+    ytd?: Record<string, number>;
+    currency?: string;
+  } = {},
+): PayrollCalculationInput {
   return PayrollCalculationInputSchema.parse({
     employee: {
       employeeId: "emp-1",
@@ -52,7 +54,8 @@ function input(over: {
   });
 }
 
-const line = (r: ReturnType<typeof egPayroll.calculate>, code: string) => r.lines.find((l) => l.code === code);
+const line = (r: ReturnType<typeof egPayroll.calculate>, code: string) =>
+  r.lines.find((l) => l.code === code);
 
 function refusal(fn: () => unknown): PayrollRefusalCode {
   try {
@@ -94,7 +97,9 @@ describe("egPayroll module", () => {
   });
 
   it("adds to year-to-date figures", () => {
-    const r = egPayroll.calculate(input({ ytd: { gross_pay: 3_000_000, tax_paid: 318_500, other: 7 } }));
+    const r = egPayroll.calculate(
+      input({ ytd: { gross_pay: 3_000_000, tax_paid: 318_500, other: 7 } }),
+    );
     expect(r.yearToDate.figures["gross_pay"]).toBe(4_500_000);
     expect(r.yearToDate.figures["tax_paid"]).toBe(477_750);
     expect(r.yearToDate.figures["other"]).toBe(7);
@@ -114,12 +119,24 @@ describe("egPayroll module", () => {
   });
 
   it("uses the bounds exactly at the floor and the ceiling", () => {
-    expect(line(egPayroll.calculate(input({ lines: [earning("basic", 270_000)] })), "social_insurance_employee")!.amountMinor).toBe(29_700);
-    expect(line(egPayroll.calculate(input({ lines: [earning("basic", 1_670_000)] })), "social_insurance_employee")!.amountMinor).toBe(183_700);
+    expect(
+      line(
+        egPayroll.calculate(input({ lines: [earning("basic", 270_000)] })),
+        "social_insurance_employee",
+      )!.amountMinor,
+    ).toBe(29_700);
+    expect(
+      line(
+        egPayroll.calculate(input({ lines: [earning("basic", 1_670_000)] })),
+        "social_insurance_employee",
+      )!.amountMinor,
+    ).toBe(183_700);
   });
 
   it("calculates no social insurance for an uninsured employee, and taxes the whole of pay", () => {
-    const r = egPayroll.calculate(input({ facts: { insurable: false }, lines: [earning("basic", 8_500_000)] }));
+    const r = egPayroll.calculate(
+      input({ facts: { insurable: false }, lines: [earning("basic", 8_500_000)] }),
+    );
     expect(line(r, "social_insurance_employee")).toBeUndefined();
     expect(line(r, "social_insurance_employer")).toBeUndefined();
     // 85,000 × 12 − 20,000 = 1,000,000 → 240,000 a year → 20,000 a month
@@ -127,13 +144,19 @@ describe("egPayroll module", () => {
   });
 
   it("applies the falling-bracket rule to a high salary", () => {
-    const r = egPayroll.calculate(input({ facts: { insurable: false }, lines: [earning("basic", 11_000_000)] }));
+    const r = egPayroll.calculate(
+      input({ facts: { insurable: false }, lines: [earning("basic", 11_000_000)] }),
+    );
     // 110,000 × 12 − 20,000 = 1,300,000 → 327,500 a year → 27,291.67 a month
     expect(line(r, "salary_tax")!.amountMinor).toBe(2_729_167);
   });
 
   it("withholds no salary tax for a recorded exemption", () => {
-    const r = egPayroll.calculate(input({ facts: { insurable: true, insuranceNumber: "1", taxExemptReason: "diplomatic agent" } }));
+    const r = egPayroll.calculate(
+      input({
+        facts: { insurable: true, insuranceNumber: "1", taxExemptReason: "diplomatic agent" },
+      }),
+    );
     expect(line(r, "salary_tax")!.amountMinor).toBe(0);
     expect(line(r, "salary_tax")!.basis).toContain("diplomatic agent");
     expect(r.warnings.join(" ")).toContain("no salary tax withheld");
@@ -152,23 +175,43 @@ describe("egPayroll module", () => {
 
 describe("refusals", () => {
   it("refuses another currency, a weekly payroll and a date outside 2026", () => {
-    expect(refusal(() => egPayroll.calculate(input({ currency: "USD" })))).toBe("currency_mismatch");
-    expect(refusal(() => egPayroll.calculate(input({ period: { frequency: "weekly" } })))).toBe("period_invalid");
-    expect(refusal(() => egPayroll.calculate(input({ period: { payDate: "2027-01-31", periodNumber: 1 } })))).toBe("rule_set_not_found");
-    expect(refusal(() => egPayroll.calculate(input({ period: { taxYear: "2025" } })))).toBe("period_invalid");
+    expect(refusal(() => egPayroll.calculate(input({ currency: "USD" })))).toBe(
+      "currency_mismatch",
+    );
+    expect(refusal(() => egPayroll.calculate(input({ period: { frequency: "weekly" } })))).toBe(
+      "period_invalid",
+    );
+    expect(
+      refusal(() =>
+        egPayroll.calculate(input({ period: { payDate: "2027-01-31", periodNumber: 1 } })),
+      ),
+    ).toBe("rule_set_not_found");
+    expect(refusal(() => egPayroll.calculate(input({ period: { taxYear: "2025" } })))).toBe(
+      "period_invalid",
+    );
   });
 
   it("refuses a period number that is not the pay date's month", () => {
-    expect(refusal(() => egPayroll.calculate(input({ period: { periodNumber: 4 } })))).toBe("period_invalid");
+    expect(refusal(() => egPayroll.calculate(input({ period: { periodNumber: 4 } })))).toBe(
+      "period_invalid",
+    );
   });
 
   it("refuses year-to-date figures from another year", () => {
-    expect(refusal(() => egPayroll.calculate({ ...input(), yearToDate: { taxYear: "2025", figures: {} } }))).toBe("period_invalid");
+    expect(
+      refusal(() =>
+        egPayroll.calculate({ ...input(), yearToDate: { taxYear: "2025", figures: {} } }),
+      ),
+    ).toBe("period_invalid");
   });
 
   it("refuses a GB employee", () => {
     const value = input();
-    expect(refusal(() => egPayroll.calculate({ ...value, employee: { ...value.employee, jurisdiction: "GB" } }))).toBe("facts_invalid");
+    expect(
+      refusal(() =>
+        egPayroll.calculate({ ...value, employee: { ...value.employee, jurisdiction: "GB" } }),
+      ),
+    ).toBe("facts_invalid");
   });
 
   const malformed: [string, Record<string, unknown>][] = [

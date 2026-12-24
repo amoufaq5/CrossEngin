@@ -113,12 +113,25 @@ describe("PostgresChainLogStore.append", () => {
   it("rejects a malformed tenant id and a bad schema", async () => {
     const { store } = await newStore();
     await expect(
-      store.append({ tenantId: "not-a-uuid" as string, kind: "audit_event", actorReference: "x", recordedAt: AT, payload: "p" }),
+      store.append({
+        tenantId: "not-a-uuid" as string,
+        kind: "audit_event",
+        actorReference: "x",
+        recordedAt: AT,
+        payload: "p",
+      }),
     ).rejects.toThrow();
     const keyStore = new InMemoryKeyStore();
-    const rec = await keyStore.createKey({ tenantId: null, algorithm: "ed25519", purpose: "evidence_sealing" });
+    const rec = await keyStore.createKey({
+      tenantId: null,
+      algorithm: "ed25519",
+      purpose: "evidence_sealing",
+    });
     expect(
-      () => new PostgresChainLogStore(fakeChainPg(), keyStoreChainSigner(keyStore, rec, null), { schema: "Bad-Schema" }),
+      () =>
+        new PostgresChainLogStore(fakeChainPg(), keyStoreChainSigner(keyStore, rec, null), {
+          schema: "Bad-Schema",
+        }),
     ).toThrow(/schema/);
   });
 });
@@ -167,7 +180,9 @@ describe("PostgresChainLogStore checkpoint anchoring", () => {
     // The pair this test used to assert as one fact: it anchored, and then it VERIFIED from that
     // anchor and reported the suffix clear. The second half was the defect — `unverified` says
     // nothing vouched for the prefix, so a verdict bounded on it describes a chain nobody folded.
-    await expect(store.verifyFromCheckpoint(TENANT_A, cp)).rejects.toThrow(/provenance is unverified/);
+    await expect(store.verifyFromCheckpoint(TENANT_A, cp)).rejects.toThrow(
+      /provenance is unverified/,
+    );
   });
 
   it("verifyFromCheckpoint clears the suffix from an anchor something verified", async () => {
@@ -314,7 +329,11 @@ describe("PostgresChainLogStore checkpoint anchoring", () => {
 
 async function newSignerAndKey() {
   const keyStore = new InMemoryKeyStore();
-  const record = await keyStore.createKey({ tenantId: null, algorithm: "ed25519", purpose: "evidence_sealing" });
+  const record = await keyStore.createKey({
+    tenantId: null,
+    algorithm: "ed25519",
+    purpose: "evidence_sealing",
+  });
   const publicKeyBase64 = await keyStore.getPublicMaterial(record.handle);
   return { signer: keyStoreChainSigner(keyStore, record, null), publicKeyBase64 };
 }
@@ -361,7 +380,9 @@ describe("PostgresChainLogReader (signer-free)", () => {
   });
 
   it("rejects a bad schema on the reader too", () => {
-    expect(() => new PostgresChainLogReader(fakeChainPg(), { schema: "Bad-Schema" })).toThrow(/schema/);
+    expect(() => new PostgresChainLogReader(fakeChainPg(), { schema: "Bad-Schema" })).toThrow(
+      /schema/,
+    );
   });
 });
 
@@ -511,7 +532,9 @@ describe("a stored row the contract refuses", () => {
     const verdict = await reader.verify(TENANT_A);
 
     expect(verdict.brokenAt).toBe(1);
-    expect(verdict.reason).toBe("2 entries the contract refuses (first: actorReference: too_small)");
+    expect(verdict.reason).toBe(
+      "2 entries the contract refuses (first: actorReference: too_small)",
+    );
   });
 
   it("unreadableEntryVerdict answers null when every row read, so the fold decides", () => {
@@ -668,7 +691,10 @@ describe("scope predicates on reads", () => {
     expect((await reader.loadChain(null)).entries).toHaveLength(1);
     expect((await reader.loadChain(TENANT_A)).entries).toHaveLength(1);
     expect(await reader.tail(null)).toEqual({ sequenceNumber: 0, entryHash: platform0.entryHash });
-    expect(await reader.tail(TENANT_A)).toEqual({ sequenceNumber: 0, entryHash: tenant0.entryHash });
+    expect(await reader.tail(TENANT_A)).toEqual({
+      sequenceNumber: 0,
+      entryHash: tenant0.entryHash,
+    });
     // Two independent single-entry chains, each valid — where one interleaved chain of
     // [0, 0] reports a sequence gap.
     expect(await reader.verify(null)).toEqual({ valid: true, brokenAt: null });
@@ -784,7 +810,11 @@ function entryHashRewritingConn(inner: PgConnection, sequenceNumber: number): Pg
 describe("the content-hash recompute", () => {
   it("verify() catches a rewritten tail entry_hash that the link fold passes", async () => {
     const keyStore = new InMemoryKeyStore();
-    const record = await keyStore.createKey({ tenantId: null, algorithm: "ed25519", purpose: "evidence_sealing" });
+    const record = await keyStore.createKey({
+      tenantId: null,
+      algorithm: "ed25519",
+      purpose: "evidence_sealing",
+    });
     const signer = keyStoreChainSigner(keyStore, record, null);
     const inner = fakeChainPg();
     const writer = new PostgresChainLogStore(inner, signer);
@@ -803,12 +833,20 @@ describe("the content-hash recompute", () => {
 
   it("verifyFromCheckpoint recomputes the suffix it reads, too", async () => {
     const keyStore = new InMemoryKeyStore();
-    const record = await keyStore.createKey({ tenantId: null, algorithm: "ed25519", purpose: "evidence_sealing" });
+    const record = await keyStore.createKey({
+      tenantId: null,
+      algorithm: "ed25519",
+      purpose: "evidence_sealing",
+    });
     const signer = keyStoreChainSigner(keyStore, record, null);
     const inner = fakeChainPg();
     const writer = new PostgresChainLogStore(inner, signer);
     await append(writer, TENANT_A, 0);
-    const cp = await writer.createCheckpoint(TENANT_A, { checkpointedBy: "a", checkpointedAt: AT, provenance: "verified_full" });
+    const cp = await writer.createCheckpoint(TENANT_A, {
+      checkpointedBy: "a",
+      checkpointedAt: AT,
+      provenance: "verified_full",
+    });
     await append(writer, TENANT_A, 1);
     await append(writer, TENANT_A, 2);
     const reader = new PostgresChainLogReader(entryHashRewritingConn(inner, 2));

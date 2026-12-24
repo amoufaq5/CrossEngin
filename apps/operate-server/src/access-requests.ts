@@ -9,7 +9,12 @@ import {
   type PgConnection,
   type UnreadableRowReporter,
 } from "@crossengin/kernel-pg";
-import { STARTER_CHART_VERSION, type ExtraGatewayRoute, type StarterChartReport, type TenantSettings } from "@crossengin/operate-runtime";
+import {
+  STARTER_CHART_VERSION,
+  type ExtraGatewayRoute,
+  type StarterChartReport,
+  type TenantSettings,
+} from "@crossengin/operate-runtime";
 import { setTenantContextWithin, type PostgresSettingsStore } from "@crossengin/operate-runtime-pg";
 import { z } from "zod";
 
@@ -17,7 +22,11 @@ import { MAX_PASSWORD_LENGTH, passwordLength } from "./credential-routes.js";
 import type { PostgresCredentialStore } from "./credential-store.js";
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
 import { checkMembershipRoles } from "./membership-role-fence.js";
-import { DuplicateTenantError, type PostgresTenantStore, type TenantCreationEvent } from "./platform-admin.js";
+import {
+  DuplicateTenantError,
+  type PostgresTenantStore,
+  type TenantCreationEvent,
+} from "./platform-admin.js";
 import { CreateTenantInputSchema, type TenantRecord } from "./platform-tenants.js";
 import {
   DuplicateMembershipError,
@@ -125,7 +134,10 @@ export const AccessRequestRecordSchema = z
     const noApprovedRefs = r.approvedTenantId === null && r.approvedUserId === null;
     const ok =
       r.status === "pending"
-        ? r.decidedAt === null && r.decidedBy === null && r.decisionReason === null && noApprovedRefs
+        ? r.decidedAt === null &&
+          r.decidedBy === null &&
+          r.decisionReason === null &&
+          noApprovedRefs
         : r.status === "approved"
           ? decided && approvedRefs
           : decided && noApprovedRefs;
@@ -326,7 +338,9 @@ export class PostgresAccessRequestStore {
         ],
       );
       const row = result.rows[0];
-      return row === undefined ? { inserted: false, id: null } : { inserted: true, id: String(row.id) };
+      return row === undefined
+        ? { inserted: false, id: null }
+        : { inserted: true, id: String(row.id) };
     });
   }
 
@@ -659,7 +673,11 @@ export function buildAccessRequestIntake(
     const now = clock();
     const retryAfter = ctx.window.admit(now.getTime());
     if (retryAfter !== null) {
-      return intakeJson(429, { error: "too_many_requests" }, { "retry-after": retryAfter.toString() });
+      return intakeJson(
+        429,
+        { error: "too_many_requests" },
+        { "retry-after": retryAfter.toString() },
+      );
     }
 
     // 2. Field paths and nothing else from the parse: an anonymous caller is told which field to
@@ -676,13 +694,16 @@ export function buildAccessRequestIntake(
     }
     const parsed = IntakeBodySchema.safeParse(raw_body);
     if (!parsed.success) {
-      const fields = [...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== ""))];
+      const fields = [
+        ...new Set(parsed.error.issues.map((i) => i.path.join(".")).filter((p) => p !== "")),
+      ];
       return intakeJson(400, { error: "invalid_request", fields });
     }
     const req = parsed.data;
 
     // 3. A filled honeypot is a bot: answered as a success so it learns nothing, and stored nowhere.
-    if (req.ce_hp_extra !== undefined && req.ce_hp_extra.trim() !== "") return intakeJson(202, RECEIVED);
+    if (req.ce_hp_extra !== undefined && req.ce_hp_extra.trim() !== "")
+      return intakeJson(202, RECEIVED);
 
     // 4. The page that showed the terms is stale; the client reloads and the customer re-accepts.
     if (req.termsVersion !== terms.termsVersion) return intakeJson(409, { error: "terms_changed" });
@@ -746,7 +767,13 @@ export type AccessRequestOrigin = NonNullable<TenantCreationEvent["origin"]>;
 export interface AccessRequestRoutesContext {
   readonly store: Pick<
     PostgresAccessRequestStore,
-    "get" | "list" | "counts" | "lockPendingWithin" | "markApprovedWithin" | "reject" | "rejectAllPending"
+    | "get"
+    | "list"
+    | "counts"
+    | "lockPendingWithin"
+    | "markApprovedWithin"
+    | "reject"
+    | "rejectAllPending"
   >;
   readonly tenants: Pick<PostgresTenantStore, "create">;
   readonly users: Pick<
@@ -806,12 +833,17 @@ export interface AccessRequestRoutesContext {
    * answer only says how far the trial got, and a step Stripe did not take is retried by the
    * deployment's own scheduler.
    */
-  readonly startTrial?: (input: { readonly tenantId: string; readonly userId: string }) => Promise<unknown>;
+  readonly startTrial?: (input: {
+    readonly tenantId: string;
+    readonly userId: string;
+  }) => Promise<unknown>;
   readonly clock?: () => Date;
 }
 
 function json(status: number, body: unknown, headers?: Record<string, string>): HandlerOutput {
-  return headers === undefined ? { kind: "json", status, body } : { kind: "json", status, headers, body };
+  return headers === undefined
+    ? { kind: "json", status, body }
+    : { kind: "json", status, headers, body };
 }
 
 function rolesOf(ctx: AccessRequestRoutesContext, principal: ResolvedPrincipal | null): string[] {
@@ -845,7 +877,8 @@ function unrecordablePrincipal(principal: ResolvedPrincipal): HandlerOutput | nu
   if (DECIDED_BY_SHAPE.test(principal.principalId)) return null;
   return json(403, {
     error: "principal_not_recordable",
-    detail: "a decision is recorded against the deciding principal's id, and this credential's id is not a uuid",
+    detail:
+      "a decision is recorded against the deciding principal's id, and this credential's id is not a uuid",
   });
 }
 
@@ -900,7 +933,10 @@ function buildListHandler(ctx: AccessRequestRoutesContext): Handler {
     if (denial !== null) return denial;
     const query = input.request.query ?? {};
     const statusRaw = firstQueryValue(query["status"]);
-    if (statusRaw !== undefined && !(ACCESS_REQUEST_STATUSES as readonly string[]).includes(statusRaw)) {
+    if (
+      statusRaw !== undefined &&
+      !(ACCESS_REQUEST_STATUSES as readonly string[]).includes(statusRaw)
+    ) {
       return json(400, { error: "invalid_query", detail: `unknown status '${statusRaw}'` });
     }
     const limitRaw = firstQueryValue(query["limit"]);
@@ -924,7 +960,10 @@ function buildListHandler(ctx: AccessRequestRoutesContext): Handler {
       );
     } catch (err) {
       if (err instanceof AccessRequestCursorInvalid) {
-        return json(400, { error: "invalid_query", detail: "cursor is not one this server issued" });
+        return json(400, {
+          error: "invalid_query",
+          detail: "cursor is not one this server issued",
+        });
       }
       throw err;
     }
@@ -945,17 +984,22 @@ const ReasonBodySchema = z.object({ reason: z.string().trim().min(1).max(500) })
 function buildRejectHandler(ctx: AccessRequestRoutesContext): Handler {
   return async ({ principal, params, parsedBody }) => {
     const denial = adminGuard(ctx, principal);
-    if (denial !== null || principal === null) return denial ?? json(401, { error: "authentication_required" });
+    if (denial !== null || principal === null)
+      return denial ?? json(401, { error: "authentication_required" });
     const unshaped = unrecordablePrincipal(principal);
     if (unshaped !== null) return unshaped;
     const body = ReasonBodySchema.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return json(400, { error: "invalid_request", detail: "reason is required (1..500 characters)" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "reason is required (1..500 characters)",
+      });
     }
     const id = params["id"] ?? "";
     const request = await ctx.store.get(id);
     if (request === null) return json(404, { error: "access_request_not_found" });
-    if (request.status !== "pending") return json(409, { error: "not_pending", status: request.status });
+    if (request.status !== "pending")
+      return json(409, { error: "not_pending", status: request.status });
     const event: Omit<AccessRequestAuditEvent, "at"> = {
       operation: ACCESS_REQUEST_REJECTED_OPERATION,
       requestId: id,
@@ -980,12 +1024,16 @@ function buildRejectHandler(ctx: AccessRequestRoutesContext): Handler {
 function buildRejectPendingHandler(ctx: AccessRequestRoutesContext): Handler {
   return async ({ principal, parsedBody }) => {
     const denial = adminGuard(ctx, principal);
-    if (denial !== null || principal === null) return denial ?? json(401, { error: "authentication_required" });
+    if (denial !== null || principal === null)
+      return denial ?? json(401, { error: "authentication_required" });
     const unshaped = unrecordablePrincipal(principal);
     if (unshaped !== null) return unshaped;
     const body = ReasonBodySchema.safeParse(parsedBody ?? {});
     if (!body.success) {
-      return json(400, { error: "invalid_request", detail: "reason is required (1..500 characters)" });
+      return json(400, {
+        error: "invalid_request",
+        detail: "reason is required (1..500 characters)",
+      });
     }
     const unrecordable = await record(ctx, {
       operation: ACCESS_REQUESTS_BULK_REJECTED_OPERATION,
@@ -1017,7 +1065,10 @@ const ApproveBodySchema = z
       .optional(),
     // Length is checked after the parse so the refusal can be its own code; the ceiling here only
     // stops an absurd body before anything reads it.
-    password: z.string().max(MAX_PASSWORD_LENGTH * 4).optional(),
+    password: z
+      .string()
+      .max(MAX_PASSWORD_LENGTH * 4)
+      .optional(),
     defaultCurrency: z.string().optional(),
     paymentTermsDays: z.number().int().min(0).max(365).optional(),
     attachExistingUser: z.boolean().optional(),
@@ -1092,7 +1143,11 @@ async function provisionChart(
   principalId: string,
 ): Promise<StarterChartAnswer> {
   try {
-    return await ctx.provisionStarterChart(tenantId, { provisioningId: requestId, principalId, newWorkspace: true });
+    return await ctx.provisionStarterChart(tenantId, {
+      provisioningId: requestId,
+      principalId,
+      newWorkspace: true,
+    });
   } catch (err) {
     // The error's name and never its message: a driver message can quote a value.
     const error = err instanceof Error ? err.name : "unknown";
@@ -1129,14 +1184,18 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
     }
     const body = parsed.data;
     if (body.defaultCurrency !== undefined && !CURRENCY_RE.test(body.defaultCurrency)) {
-      return json(400, { error: "currency_invalid", detail: "a currency is three uppercase letters" });
+      return json(400, {
+        error: "currency_invalid",
+        detail: "a currency is three uppercase letters",
+      });
     }
 
     // 2. The request, as it stands now.
     const id = params["id"] ?? "";
     const request = await ctx.store.get(id);
     if (request === null) return json(404, { error: "access_request_not_found" });
-    if (request.status !== "pending") return json(409, { error: "not_pending", status: request.status });
+    if (request.status !== "pending")
+      return json(409, { error: "not_pending", status: request.status });
     const now = (ctx.clock ?? ((): Date => new Date()))();
     // An early refusal only: it saves a tenant INSERT for a request plainly lapsed. The decision is
     // made inside the transaction by the database's clock (`lockPendingWithin`), so a request this
@@ -1182,7 +1241,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         attachedExistingUser: false,
         starterChart: wantsChart,
         ...(wantsChart
-          ? { starterChartActingRoles: [...ctx.starterChartActingRoles], starterChartVersion: STARTER_CHART_VERSION }
+          ? {
+              starterChartActingRoles: [...ctx.starterChartActingRoles],
+              starterChartVersion: STARTER_CHART_VERSION,
+            }
           : {}),
       },
     };
@@ -1225,7 +1287,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         });
       }
       if (existing.status !== "active") {
-        return json(409, { error: "user_not_active", existingUser: { id: existing.id, status: existing.status } });
+        return json(409, {
+          error: "user_not_active",
+          existingUser: { id: existing.id, status: existing.status },
+        });
       }
       // Account-takeover hazard. Anybody can file a request under any address, so an attacker can
       // file one under a victim's, have it approved and receive the password; the victim's own later
@@ -1247,7 +1312,11 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
       }
     } else {
       const length = body.password === undefined ? 0 : passwordLength(body.password);
-      if (body.password === undefined || length < ctx.minPasswordLength || length > MAX_PASSWORD_LENGTH) {
+      if (
+        body.password === undefined ||
+        length < ctx.minPasswordLength ||
+        length > MAX_PASSWORD_LENGTH
+      ) {
         return json(400, {
           error: "password_invalid",
           detail:
@@ -1261,7 +1330,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
       if (hash === null) {
         return json(
           503,
-          { error: "password_work_unavailable", detail: "too many password derivations are running; retry shortly" },
+          {
+            error: "password_work_unavailable",
+            detail: "too many password derivations are running; retry shortly",
+          },
           { "retry-after": "1" },
         );
       }
@@ -1292,7 +1364,9 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
     };
     const settings: TenantSettings = {
       company: { name, email },
-      ...(body.defaultCurrency !== undefined ? { defaults: { currency: body.defaultCurrency } } : {}),
+      ...(body.defaultCurrency !== undefined
+        ? { defaults: { currency: body.defaultCurrency } }
+        : {}),
       ...(body.paymentTermsDays !== undefined
         ? { finance: { defaultPaymentTermsDays: body.paymentTermsDays } }
         : {}),
@@ -1302,7 +1376,8 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
     // `recordCreation`: the creation record, the membership and the settings are each refused by
     // their table's isolation policy without it, and an injected recorder is not a contract about
     // what it leaves set on `tx`. `meta.users` and `meta.access_requests` carry no RLS.
-    let user: { readonly id: string; readonly email: string; readonly status: string } | null = null;
+    let user: { readonly id: string; readonly email: string; readonly status: string } | null =
+      null;
     let membership: MembershipRecord | null = null;
     let tenant: TenantRecord;
     try {
@@ -1322,7 +1397,12 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         }
         await setTenantContextWithin(tx, created.id);
         try {
-          await ctx.recordCreation(tx, { tenant: created, principalId: principal.principalId, at, origin });
+          await ctx.recordCreation(tx, {
+            tenant: created,
+            principalId: principal.principalId,
+            at,
+            origin,
+          });
         } catch (err) {
           throw new ApprovalUnrecordable(err);
         }
@@ -1343,7 +1423,11 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
             grant,
           );
           membership = provisioned.membership;
-          user = { id: provisioned.user.id, email: provisioned.user.email, status: provisioned.user.status };
+          user = {
+            id: provisioned.user.id,
+            email: provisioned.user.email,
+            status: provisioned.user.status,
+          };
           if (hash !== null) {
             const set = await ctx.credentials.setCredentialWithin(tx, provisioned.user.id, hash);
             if (!set) throw new Error("the user provisioned in this transaction was not found");
@@ -1360,7 +1444,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
       });
     } catch (err) {
       if (err instanceof ApprovalUnrecordable) {
-        console.error("[access-request] tenant creation not recorded, so not performed:", err.underlying);
+        console.error(
+          "[access-request] tenant creation not recorded, so not performed:",
+          err.underlying,
+        );
         return json(503, {
           error: "audit_unavailable",
           detail: "a tenant cannot be created while its creation cannot be recorded",
@@ -1377,7 +1464,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
           ctx,
           recorded,
           "user_not_active",
-          json(409, { error: "user_not_active", existingUser: { id: existing?.id ?? null, status: err.status } }),
+          json(409, {
+            error: "user_not_active",
+            existingUser: { id: existing?.id ?? null, status: err.status },
+          }),
         );
       }
       // A concurrent approval of the same request that won the tenant (or user) INSERT before this
@@ -1392,7 +1482,10 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         // unclassified 500: the transaction has rolled back either way, so nothing was created and
         // the 409 below is still true of this attempt, only less specific about why.
         const now = await ctx.store.get(request.id).catch((reread: unknown) => {
-          console.error("[access-request] could not re-read the request after a duplicate:", reread);
+          console.error(
+            "[access-request] could not re-read the request after a duplicate:",
+            reread,
+          );
           return undefined;
         });
         if (now === null || (now !== undefined && now.status !== "pending")) {
@@ -1400,16 +1493,31 @@ function buildApproveHandler(ctx: AccessRequestRoutesContext): Handler {
         }
       }
       if (err instanceof DuplicateTenantError) {
-        return recordRefusal(ctx, recorded, "tenant_exists", json(409, { error: "tenant_exists", slug }));
+        return recordRefusal(
+          ctx,
+          recorded,
+          "tenant_exists",
+          json(409, { error: "tenant_exists", slug }),
+        );
       }
       if (err instanceof DuplicateUserError) {
         return recordRefusal(ctx, recorded, "user_exists", json(409, { error: "user_exists" }));
       }
       if (err instanceof DuplicateMembershipError) {
-        return recordRefusal(ctx, recorded, "membership_exists", json(409, { error: "membership_exists" }));
+        return recordRefusal(
+          ctx,
+          recorded,
+          "membership_exists",
+          json(409, { error: "membership_exists" }),
+        );
       }
       if (err instanceof UnknownPrincipalError) {
-        return recordRefusal(ctx, recorded, "unknown_principal", json(422, { error: "unknown_principal" }));
+        return recordRefusal(
+          ctx,
+          recorded,
+          "unknown_principal",
+          json(422, { error: "unknown_principal" }),
+        );
       }
       throw err;
     }
@@ -1493,7 +1601,10 @@ export function buildAccessRequestRoutes(
   const base = ["v1", "platform", "access-requests"] as const;
   const idSeg = { param: "id", pattern: UUID_SEGMENT_PATTERN };
   return [
-    { route: route("platform.access_requests.list", "GET", [...base]), handler: buildListHandler(ctx) },
+    {
+      route: route("platform.access_requests.list", "GET", [...base]),
+      handler: buildListHandler(ctx),
+    },
     // Ahead of every `{id}` route; the uuid pattern on `{id}` is what actually separates them.
     {
       route: route("platform.access_requests.stats", "GET", [...base, "stats"]),
@@ -1556,7 +1667,10 @@ export class AccessRequestSweeper {
     this.timer = null;
   }
 
-  async runOnce(): Promise<{ readonly expiredDeleted: number; readonly decidedDeleted: number } | null> {
+  async runOnce(): Promise<{
+    readonly expiredDeleted: number;
+    readonly decidedDeleted: number;
+  } | null> {
     try {
       const result = await this.options.store.sweep({
         now: (this.options.clock ?? ((): Date => new Date()))(),

@@ -64,10 +64,7 @@ export function insertColumnList(sql: string): readonly string[] {
 }
 
 /** Required columns of `table` that `sql` does not name. Empty is the only passing answer. */
-export function missingRequiredColumns(
-  table: TableDefinition,
-  sql: string,
-): readonly string[] {
+export function missingRequiredColumns(table: TableDefinition, sql: string): readonly string[] {
   const named = new Set(insertColumnList(sql));
   return requiredColumnNames(table).filter((name) => !named.has(name));
 }

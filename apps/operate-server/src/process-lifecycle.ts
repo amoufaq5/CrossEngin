@@ -45,7 +45,10 @@ function describe(reason: unknown): string {
   return String(reason);
 }
 
-export function installProcessLifecycle(proc: ProcessLike, opts: ProcessLifecycleOptions): ProcessLifecycle {
+export function installProcessLifecycle(
+  proc: ProcessLike,
+  opts: ProcessLifecycleOptions,
+): ProcessLifecycle {
   let rejections = 0;
   let closing: Promise<void> | null = null;
   const shutdown = (code: number): void => {
@@ -58,7 +61,9 @@ export function installProcessLifecycle(proc: ProcessLike, opts: ProcessLifecycl
         setTimeout(fn, ms).unref();
       });
     setTimer(() => {
-      opts.log(`[process] shutdown exceeded ${String(opts.deadlineMs)} ms; exiting with work still running`);
+      opts.log(
+        `[process] shutdown exceeded ${String(opts.deadlineMs)} ms; exiting with work still running`,
+      );
       proc.exit(code === 0 ? 1 : code);
     }, opts.deadlineMs);
     closing = opts.close().then(
@@ -73,7 +78,9 @@ export function installProcessLifecycle(proc: ProcessLike, opts: ProcessLifecycl
   proc.on("SIGTERM", () => shutdown(0));
   proc.on("unhandledRejection", (reason) => {
     rejections += 1;
-    opts.log(`[process] unhandled rejection #${String(rejections)} (serving continues): ${describe(reason)}`);
+    opts.log(
+      `[process] unhandled rejection #${String(rejections)} (serving continues): ${describe(reason)}`,
+    );
   });
   proc.on("uncaughtException", (err) => {
     opts.log(`[process] uncaught exception, shutting down: ${describe(err)}`);

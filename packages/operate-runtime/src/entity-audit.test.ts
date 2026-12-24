@@ -73,7 +73,11 @@ describe("entityAuditPayloads", () => {
   });
 
   it("does not report a structurally equal value as changed, whatever its key order", () => {
-    const p = entityAuditPayloads({ id: "x", meta: { a: 1, b: [1, 2] } }, { id: "x", meta: { b: [1, 2], a: 1 } }, []);
+    const p = entityAuditPayloads(
+      { id: "x", meta: { a: 1, b: [1, 2] } },
+      { id: "x", meta: { b: [1, 2], a: 1 } },
+      [],
+    );
     expect(p.diff).toEqual({});
     expect(auditValuesEqual([1, { a: 1 }], [1, { a: 1 }])).toBe(true);
     expect(auditValuesEqual([1, 2], [2, 1])).toBe(false);
@@ -97,7 +101,14 @@ describe("entityAuditPayloads", () => {
     expect(stands.status).toBe(503);
     expect(JSON.stringify(rolled)).toContain("was not made");
     expect(JSON.stringify(stands)).toContain("was made");
-    expect(ENTITY_AUDIT_ACTIONS).toEqual(["create", "update", "delete", "transition", "link", "unlink"]);
+    expect(ENTITY_AUDIT_ACTIONS).toEqual([
+      "create",
+      "update",
+      "delete",
+      "transition",
+      "link",
+      "unlink",
+    ]);
   });
 });
 
@@ -111,7 +122,11 @@ const CLINIC = {
         { name: "id", type: { kind: "uuid" } },
         { name: "family_name", type: { kind: "text", maxLength: 100 } },
         { name: "mrn", type: { kind: "text", maxLength: 32 }, classification: "phi" },
-        { name: "status", type: { kind: "text", maxLength: 20 }, default: { kind: "literal", value: "registered" } },
+        {
+          name: "status",
+          type: { kind: "text", maxLength: 20 },
+          default: { kind: "literal", value: "registered" },
+        },
       ],
     },
   ],
@@ -137,7 +152,9 @@ const CLINIC = {
   },
 } as unknown as Manifest;
 
-const principalRoles = (p: ResolvedPrincipal | null) => ({ primaryRole: p?.grantedScopes[0] ?? "anonymous" });
+const principalRoles = (p: ResolvedPrincipal | null) => ({
+  primaryRole: p?.grantedScopes[0] ?? "anonymous",
+});
 
 function principal(role: string): ResolvedPrincipal {
   return {
@@ -161,7 +178,10 @@ class CapturingAuditor implements EntityWriteAuditor {
   }
 }
 
-function serverWith(store: InMemoryEntityStore, auditor?: EntityWriteAuditor): CompiledOperateServer {
+function serverWith(
+  store: InMemoryEntityStore,
+  auditor?: EntityWriteAuditor,
+): CompiledOperateServer {
   return compileOperateServer(CLINIC, {
     store,
     principalRoles,
@@ -264,7 +284,9 @@ describe("entity writes are recorded", () => {
     const store = new InMemoryEntityStore();
     const id = await seededPatient(store);
     const auditor = new CapturingAuditor();
-    expect((await call(serverWith(store, auditor), "patient.delete", { params: { id } })).status).toBe(204);
+    expect(
+      (await call(serverWith(store, auditor), "patient.delete", { params: { id } })).status,
+    ).toBe(204);
     const e = auditor.events[0]!;
     expect(e).toMatchObject({ action: "delete", recordId: id, after: null, diff: null });
     expect(e.before!["family_name"]).toBe("Lovelace");
@@ -274,9 +296,15 @@ describe("entity writes are recorded", () => {
     const store = new InMemoryEntityStore();
     const id = await seededPatient(store);
     const auditor = new CapturingAuditor();
-    expect((await call(serverWith(store, auditor), "patient.admit", { params: { id } })).status).toBe(200);
+    expect(
+      (await call(serverWith(store, auditor), "patient.admit", { params: { id } })).status,
+    ).toBe(200);
     const e = auditor.events[0]!;
-    expect(e).toMatchObject({ action: "transition", detail: "admit", operationId: "patient.admit" });
+    expect(e).toMatchObject({
+      action: "transition",
+      detail: "admit",
+      operationId: "patient.admit",
+    });
     expect(e.diff!["status"]).toEqual({ from: "registered", to: "admitted" });
   });
 
@@ -294,7 +322,9 @@ describe("entity writes are recorded", () => {
       writeEffects: [
         async (input) => {
           if (input.operation === "transition" && input.id !== null) {
-            await input.store.update(input.tenantId, input.entity, input.id, { family_name: "Stamped" });
+            await input.store.update(input.tenantId, input.entity, input.id, {
+              family_name: "Stamped",
+            });
           }
         },
       ],
@@ -310,15 +340,22 @@ describe("entity writes are recorded", () => {
   it("records nothing for a write that was refused", async () => {
     const auditor = new CapturingAuditor();
     const srv = serverWith(new InMemoryEntityStore(), auditor);
-    expect((await call(srv, "patient.create", { role: "viewer", body: { family_name: "x" } })).status).toBe(403);
-    expect((await call(srv, "patient.update", { params: { id: "missing" }, body: { family_name: "x" } })).status).toBe(404);
+    expect(
+      (await call(srv, "patient.create", { role: "viewer", body: { family_name: "x" } })).status,
+    ).toBe(403);
+    expect(
+      (await call(srv, "patient.update", { params: { id: "missing" }, body: { family_name: "x" } }))
+        .status,
+    ).toBe(404);
     expect(auditor.events).toHaveLength(0);
   });
 
   it("refuses with 503 and rolls the write back when the record cannot be made", async () => {
     const store = new InMemoryEntityStore();
     const auditor = new CapturingAuditor(new EntityAuditUnrecorded("emitter down"));
-    const out = await call(serverWith(store, auditor), "patient.create", { body: { family_name: "Ada" } });
+    const out = await call(serverWith(store, auditor), "patient.create", {
+      body: { family_name: "Ada" },
+    });
     expect(out.status).toBe(503);
     expect(body(out)["error"]).toBe("audit_unavailable");
     expect(JSON.stringify(body(out))).toContain("was not made");
@@ -329,7 +366,9 @@ describe("entity writes are recorded", () => {
     const store = new InMemoryEntityStore();
     const id = await seededPatient(store);
     const srv = serverWith(store, new CapturingAuditor(new EntityAuditUnrecorded("emitter down")));
-    expect((await call(srv, "patient.update", { params: { id }, body: { family_name: "King" } })).status).toBe(503);
+    expect(
+      (await call(srv, "patient.update", { params: { id }, body: { family_name: "King" } })).status,
+    ).toBe(503);
     expect((await call(srv, "patient.admit", { params: { id } })).status).toBe(503);
     const stored = (await store.get(TENANT, "Patient", id))!;
     expect(stored["family_name"]).toBe("Lovelace");
@@ -338,9 +377,13 @@ describe("entity writes are recorded", () => {
 
   it("treats any other recorder failure as a failed write, still rolled back", async () => {
     const store = new InMemoryEntityStore();
-    const out = await call(serverWith(store, new CapturingAuditor(new Error("boom"))), "patient.create", {
-      body: { family_name: "Ada" },
-    });
+    const out = await call(
+      serverWith(store, new CapturingAuditor(new Error("boom"))),
+      "patient.create",
+      {
+        body: { family_name: "Ada" },
+      },
+    );
     expect(out.status).toBe(500);
     expect(await store.list(TENANT, "Patient")).toHaveLength(0);
   });
@@ -372,9 +415,13 @@ describe("association writes are recorded", () => {
   const m2m = {
     relations: [{ kind: "many_to_many", left: "Tag", right: "Product" }],
   } as unknown as Manifest;
-  const spec = manifestAssociationWriteRoutes(m2m).find((r) => r.operationId === "tag.product.link")!;
+  const spec = manifestAssociationWriteRoutes(m2m).find(
+    (r) => r.operationId === "tag.product.link",
+  )!;
   const permissions = { Tag: { update: { roles: ["editor"] } } } as unknown as PermissionMap;
-  const roles = new Map<RoleName, RoleDefinition>([["editor" as RoleName, { name: "editor" } as RoleDefinition]]);
+  const roles = new Map<RoleName, RoleDefinition>([
+    ["editor" as RoleName, { name: "editor" } as RoleDefinition],
+  ]);
   const linked: string[] = [];
   const store = {
     link: async (_t: string, _l: string, _r: string, leftId: string, rightId: string) => {
@@ -384,9 +431,18 @@ describe("association writes are recorded", () => {
   } as unknown as EntityStore;
 
   function invoke(auditor: EntityWriteAuditor): Promise<HandlerOutput> {
-    const ctx: AssociationHandlerContext = { store, permissions, roles, principalRoles, entityAudit: auditor };
+    const ctx: AssociationHandlerContext = {
+      store,
+      permissions,
+      roles,
+      principalRoles,
+      entityAudit: auditor,
+    };
     return Promise.resolve(
-      buildAssociationWriteHandler(spec, ctx)({
+      buildAssociationWriteHandler(
+        spec,
+        ctx,
+      )({
         request: { id: "req_assoc0000001" } as never,
         route: {} as never,
         principal: principal("editor"),

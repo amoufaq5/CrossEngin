@@ -1,13 +1,6 @@
 import type { PgConnection } from "./connection.js";
-import {
-  ensureMigrationLog,
-  isStatementApplied,
-  recordStatement,
-} from "./migration-log.js";
-import {
-  type PreconditionReport,
-  checkPreconditions,
-} from "./preconditions.js";
+import { ensureMigrationLog, isStatementApplied, recordStatement } from "./migration-log.js";
+import { type PreconditionReport, checkPreconditions } from "./preconditions.js";
 import { excerptStatement, hashStatement } from "./statement-hash.js";
 
 export const ADVISORY_LOCK_KEY: bigint = 8_675_309n;
@@ -319,7 +312,9 @@ export class MigrationApplier {
               // Only a lock timeout is retried: the statement rolled back having changed nothing,
               // and the session holding the lock may well be gone in a second.
               const retriable =
-                transactional && applyStatementStop(err) === "lock_timeout" && attempts <= this.lockRetries;
+                transactional &&
+                applyStatementStop(err) === "lock_timeout" &&
+                attempts <= this.lockRetries;
               if (!retriable) throw err;
               await this.sleep(1_000 * 2 ** (attempts - 1));
             }
@@ -346,17 +341,12 @@ export class MigrationApplier {
           const postgres = err instanceof Error ? err.message : String(err);
           const stoppedBy = transactional ? applyStatementStop(err) : null;
           const errorMessage =
-            stoppedBy === null ? postgres : this.stopMessage(stoppedBy, subject, attempts, postgres);
+            stoppedBy === null
+              ? postgres
+              : this.stopMessage(stoppedBy, subject, attempts, postgres);
           // Logged as `succeeded = false`, which `isStatementApplied` does not count as applied, so
           // the next run re-attempts this statement. Continuing past it must not weaken that.
-          await recordStatement(
-            this.connection,
-            this.schema,
-            sql,
-            durationMs,
-            false,
-            errorMessage,
-          );
+          await recordStatement(this.connection, this.schema, sql, durationMs, false, errorMessage);
           records.push({
             index,
             statementHash,

@@ -51,11 +51,16 @@ export interface Entitlement {
 export const LAPSED_READ_ONLY_GRACE_DAYS = 14;
 
 /** The statuses that keep read access for the grace period once they carry a `lapsedAt`. */
-export const GRACE_ELIGIBLE_STATUSES: readonly EntitlementStatus[] = ["past_due", "canceled", "unpaid"];
+export const GRACE_ELIGIBLE_STATUSES: readonly EntitlementStatus[] = [
+  "past_due",
+  "canceled",
+  "unpaid",
+];
 
 /** Where the read-only grace ends for this entitlement, or null when it has none. */
 export function graceEndsAt(entitlement: Entitlement): string | null {
-  if (!GRACE_ELIGIBLE_STATUSES.includes(entitlement.status) || entitlement.lapsedAt === undefined) return null;
+  if (!GRACE_ELIGIBLE_STATUSES.includes(entitlement.status) || entitlement.lapsedAt === undefined)
+    return null;
   const start = Date.parse(entitlement.lapsedAt);
   if (Number.isNaN(start)) return null;
   return new Date(start + LAPSED_READ_ONLY_GRACE_DAYS * 86_400_000).toISOString();
@@ -64,7 +69,10 @@ export function graceEndsAt(entitlement: Entitlement): string | null {
 export type EntitlementAccess = "full" | "read_only" | "blocked";
 
 /** What the policy grants, as one word for a billing screen. */
-export function entitlementAccess(entitlement: Entitlement | null, now: Date = new Date()): EntitlementAccess {
+export function entitlementAccess(
+  entitlement: Entitlement | null,
+  now: Date = new Date(),
+): EntitlementAccess {
   if (evaluateEntitlement(entitlement, "write", now).allowed) return "full";
   if (evaluateEntitlement(entitlement, "read", now).allowed) return "read_only";
   return "blocked";
@@ -106,24 +114,33 @@ export function evaluateEntitlement(
 ): EntitlementDecision {
   if (entitlement === null) return { allowed: false, reason: "no_subscription" };
   const status = entitlement.status;
-  if (isModulePriced(entitlement.lines) && !(entitlement.lines ?? []).some((l) => l.module === "erp_core")) {
+  if (
+    isModulePriced(entitlement.lines) &&
+    !(entitlement.lines ?? []).some((l) => l.module === "erp_core")
+  ) {
     return { allowed: false, status, reason: "erp_module_not_subscribed" };
   }
   const graceEnd = graceEndsAt(entitlement);
   if (graceEnd !== null) {
-    if (now.getTime() >= Date.parse(graceEnd)) return { allowed: false, status, reason: "subscription_grace_expired" };
+    if (now.getTime() >= Date.parse(graceEnd))
+      return { allowed: false, status, reason: "subscription_grace_expired" };
     // `past_due` keeps the code it always had; a lapsed status that used to block everything now
     // reads for the grace period, and its write refusal says so rather than reusing a code that
     // meant "blocked" before (ADR-0524).
-    const writeReason = status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only";
-    return op === "read" ? { allowed: true, status } : { allowed: false, status, reason: writeReason };
+    const writeReason =
+      status === "past_due" ? "subscription_past_due" : "subscription_lapsed_read_only";
+    return op === "read"
+      ? { allowed: true, status }
+      : { allowed: false, status, reason: writeReason };
   }
   switch (status) {
     case "active":
     case "trialing":
       return { allowed: true, status };
     case "past_due":
-      return op === "read" ? { allowed: true, status } : { allowed: false, status, reason: "subscription_past_due" };
+      return op === "read"
+        ? { allowed: true, status }
+        : { allowed: false, status, reason: "subscription_past_due" };
     default:
       return { allowed: false, status, reason: `subscription_${status}` };
   }
@@ -171,7 +188,11 @@ export function entitlementProblem(decision: EntitlementDecision): HandlerOutput
  * dispatching (the gateway maps the 4xx to a `deny` and halts). An unauthenticated request
  * (no tenant) is passed through untouched — auth/RBAC own that case.
  */
-export function withEntitlement(handler: Handler, op: OperationKind, resolver: EntitlementResolver): Handler {
+export function withEntitlement(
+  handler: Handler,
+  op: OperationKind,
+  resolver: EntitlementResolver,
+): Handler {
   return async (input) => {
     const tenantId = input.principal?.tenantId ?? null;
     if (tenantId === null) return handler(input);
@@ -226,7 +247,12 @@ export function withRecordLimit(handler: Handler, config: RecordLimitConfig): Ha
     const cap = entitlement?.maxRecordsPerEntity;
     if (entitlement !== null && typeof cap === "number" && cap >= 0) {
       // Read at most cap+1 rows: length >= cap ⟺ the tenant is already at/over the cap.
-      const page = await config.store.listPage(tenantId, config.entity, { limit: cap + 1, cursor: null, sort: [], filters: [] });
+      const page = await config.store.listPage(tenantId, config.entity, {
+        limit: cap + 1,
+        cursor: null,
+        sort: [],
+        filters: [],
+      });
       if (page.records.length >= cap) return recordLimitProblem(config.entity, cap);
     }
     return handler(input);

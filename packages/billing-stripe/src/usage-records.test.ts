@@ -29,7 +29,10 @@ const USAGE_JSON = JSON.stringify({
 describe("StripeClient.createUsageRecord", () => {
   it("POSTs to the subscription item's usage_records with the quantity + action", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch(capture, USAGE_JSON) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch(capture, USAGE_JSON),
+    });
     const record = await client.createUsageRecord({
       subscriptionItemId: "si_abc",
       quantity: 200,
@@ -48,14 +51,24 @@ describe("StripeClient.createUsageRecord", () => {
 
   it("sends the idempotency key as Stripe's Idempotency-Key header", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch(capture, USAGE_JSON) });
-    await client.createUsageRecord({ subscriptionItemId: "si_abc", quantity: 5, idempotencyKey: "usg_key_2" });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch(capture, USAGE_JSON),
+    });
+    await client.createUsageRecord({
+      subscriptionItemId: "si_abc",
+      quantity: 5,
+      idempotencyKey: "usg_key_2",
+    });
     expect(capture[0]?.headers["idempotency-key"]).toBe("usg_key_2");
   });
 
   it("defaults action to increment and omits the header when no key is given", async () => {
     const capture: CapturedCall[] = [];
-    const client = new StripeClient({ apiKey: API_KEY, fetchImpl: buildFetch(capture, USAGE_JSON) });
+    const client = new StripeClient({
+      apiKey: API_KEY,
+      fetchImpl: buildFetch(capture, USAGE_JSON),
+    });
     await client.createUsageRecord({ subscriptionItemId: "si_abc", quantity: 5 });
     expect(capture[0]?.body).toContain("action=increment");
     expect(capture[0]?.headers["idempotency-key"]).toBeUndefined();

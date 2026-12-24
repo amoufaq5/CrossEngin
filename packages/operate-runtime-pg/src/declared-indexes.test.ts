@@ -46,7 +46,10 @@ const MANIFEST = {
 } as unknown as Manifest;
 
 describe("planColumnStoreIndexes", () => {
-  const plan = planColumnStoreIndexes(MANIFEST, columnPlansForManifest(MANIFEST, { schema: "public" }));
+  const plan = planColumnStoreIndexes(
+    MANIFEST,
+    columnPlansForManifest(MANIFEST, { schema: "public" }),
+  );
   const keysOf = plan.indexes.map((i) => i.sql.replace(/^.* ON "public"\."invoice" \(|\);$/g, ""));
 
   it("leads every index with tenant_id and names a real column", () => {
@@ -85,7 +88,10 @@ describe("planColumnStoreIndexes", () => {
 
   it("keeps a name under 63 bytes and deterministic", () => {
     for (const i of plan.indexes) expect(i.name.length).toBeLessThanOrEqual(63);
-    const again = planColumnStoreIndexes(MANIFEST, columnPlansForManifest(MANIFEST, { schema: "public" }));
+    const again = planColumnStoreIndexes(
+      MANIFEST,
+      columnPlansForManifest(MANIFEST, { schema: "public" }),
+    );
     expect(again.indexes.map((i) => i.name)).toEqual(plan.indexes.map((i) => i.name));
   });
 });
@@ -102,17 +108,28 @@ describe("planDocumentStoreIndexes", () => {
   });
 
   it("refuses a field whose list predicate is a guarded cast, which an index on the text cannot serve", () => {
-    expect(plan.skipped).toContainEqual({ entity: "Invoice", fields: ["total"], reason: "cast_predicate" });
+    expect(plan.skipped).toContainEqual({
+      entity: "Invoice",
+      fields: ["total"],
+      reason: "cast_predicate",
+    });
     expect(plan.indexes.some((i) => i.fields.includes("total"))).toBe(false);
   });
 
   it("does not report a declaration it cannot read as emitted", () => {
-    expect(plan.skipped).toContainEqual({ entity: "Invoice", fields: ["ghost"], reason: "unknown_field" });
+    expect(plan.skipped).toContainEqual({
+      entity: "Invoice",
+      fields: ["ghost"],
+      reason: "unknown_field",
+    });
   });
 
   it("names a lookup index under a prefix no unique index name carries, so a stale one can be told apart", () => {
-    for (const i of plan.indexes) expect(i.name.startsWith(DOCUMENT_LOOKUP_INDEX_PREFIX)).toBe(true);
-    expect(documentUniqueIndexName("Invoice", "number", []).startsWith(DOCUMENT_LOOKUP_INDEX_PREFIX)).toBe(false);
+    for (const i of plan.indexes)
+      expect(i.name.startsWith(DOCUMENT_LOOKUP_INDEX_PREFIX)).toBe(true);
+    expect(
+      documentUniqueIndexName("Invoice", "number", []).startsWith(DOCUMENT_LOOKUP_INDEX_PREFIX),
+    ).toBe(false);
   });
 });
 
@@ -123,7 +140,9 @@ describe("the two plans over resolved erp-core", () => {
     const plan = planColumnStoreIndexes(core, columnPlansForManifest(core, { schema: "public" }));
     expect(plan.indexes.length).toBeGreaterThan(100);
     expect(plan.skipped.filter((s) => s.reason === "encrypted_at_rest")).toEqual([]);
-    expect(formatDeclaredIndexPlan("pg-columns", plan)).toMatch(/^declared indexes on --store pg-columns: \d+ \(/);
+    expect(formatDeclaredIndexPlan("pg-columns", plan)).toMatch(
+      /^declared indexes on --store pg-columns: \d+ \(/,
+    );
   });
 
   it("skips only cast-compared fields on the document store", () => {
@@ -154,7 +173,7 @@ function fakeConn(answer: (sql: string) => { rows: Record<string, unknown>[] } |
       if (out instanceof Error) throw out;
       return { rows: out.rows, rowCount: out.rows.length };
     },
-    transaction: async <T,>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
+    transaction: async <T>(fn: (tx: PgConnection) => Promise<T>): Promise<T> => fn(conn),
   } as unknown as PgConnection;
   return { conn, sqls };
 }
@@ -170,28 +189,39 @@ describe("ensureDeclaredIndexes", () => {
   });
 
   it("reports a role that does not own the table as not_owner, and never throws", async () => {
-    const denied = Object.assign(new Error("must be owner of table operate_entity_records"), { code: "42501" });
+    const denied = Object.assign(new Error("must be owner of table operate_entity_records"), {
+      code: "42501",
+    });
     const { conn } = fakeConn((sql) => (sql.startsWith("CREATE") ? denied : { rows: [] }));
     const out = await ensureDeclaredIndexes(conn, indexes, { build: true });
-    expect(out[0]).toMatchObject({ outcome: "not_owner", detail: "must be owner of table operate_entity_records" });
+    expect(out[0]).toMatchObject({
+      outcome: "not_owner",
+      detail: "must be owner of table operate_entity_records",
+    });
     expect(formatDeclaredIndexResults(out, "run the owner step")).toBe(
       "declared index pass: 1 not_owner — run the owner step",
     );
   });
 
   it("reports a build, and a present index without the remedy", async () => {
-    const built = await ensureDeclaredIndexes(fakeConn(() => ({ rows: [] })).conn, indexes, { build: true });
+    const built = await ensureDeclaredIndexes(fakeConn(() => ({ rows: [] })).conn, indexes, {
+      build: true,
+    });
     expect(built[0]!.outcome).toBe("built");
     const present = await ensureDeclaredIndexes(
       fakeConn(() => ({ rows: [{ valid: true }] })).conn,
       indexes,
       { build: true },
     );
-    expect(formatDeclaredIndexResults(present, "never shown")).toBe("declared index pass: 1 present");
+    expect(formatDeclaredIndexResults(present, "never shown")).toBe(
+      "declared index pass: 1 present",
+    );
   });
 
   it("calls any other failure failed", async () => {
-    const { conn } = fakeConn((sql) => (sql.startsWith("CREATE") ? new Error("disk full") : { rows: [] }));
+    const { conn } = fakeConn((sql) =>
+      sql.startsWith("CREATE") ? new Error("disk full") : { rows: [] },
+    );
     const out = await ensureDeclaredIndexes(conn, indexes, { build: true });
     expect(out[0]!.outcome).toBe("failed");
   });

@@ -39,7 +39,10 @@ interface Fake {
  * the cross-tenant `deletedTenants` sweep and the probe's catalog queries genuinely carry no
  * `tenant_id`, and both say so at their call sites.
  */
-function fakePg(rows: readonly Record<string, unknown>[] = [], opts: { readonly allowUnscoped?: boolean } = {}): Fake {
+function fakePg(
+  rows: readonly Record<string, unknown>[] = [],
+  opts: { readonly allowUnscoped?: boolean } = {},
+): Fake {
   const calls: { sql: string; params: readonly unknown[] }[] = [];
   const conn: PgConnection = {
     query: (async (sql: string, params?: readonly unknown[]) => {
@@ -196,14 +199,16 @@ describe("assertAppendOnlyStatement", () => {
 
   it("refuses ON CONFLICT DO UPDATE — an append in its syntax, a rewrite in its effect", () => {
     expect(() =>
-      assertAppendOnlyStatement("INSERT INTO t (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET r=$2"),
+      assertAppendOnlyStatement(
+        "INSERT INTO t (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET r=$2",
+      ),
     ).toThrow(LifecycleEventRefused);
   });
 
   it("refuses an UPDATE and a DELETE", () => {
-    expect(() => assertAppendOnlyStatement("UPDATE meta.tenant_lifecycle_events SET reason=$1")).toThrow(
-      /append-only/,
-    );
+    expect(() =>
+      assertAppendOnlyStatement("UPDATE meta.tenant_lifecycle_events SET reason=$1"),
+    ).toThrow(/append-only/);
     expect(() => assertAppendOnlyStatement("DELETE FROM meta.tenant_lifecycle_events")).toThrow(
       /append-only/,
     );
@@ -359,7 +364,10 @@ describe("append", () => {
     // `appendWithin` runs in the deletion pipeline's transaction, which is already erasing this very
     // tenant — so the scope is the same one and `set_config(…, true)` cannot leak past the commit.
     const fake = fakePg();
-    await new PostgresLifecycleEventStore(fake.conn).appendWithin(fake.conn, eventOf({ tenantId: TENANT }));
+    await new PostgresLifecycleEventStore(fake.conn).appendWithin(
+      fake.conn,
+      eventOf({ tenantId: TENANT }),
+    );
     const scope = fake.calls.find((c) => c.sql === SET_TENANT_CONTEXT_SQL);
     expect(scope?.params).toEqual([TENANT]);
     expect(SET_TENANT_CONTEXT_SQL).toContain(", true)");
@@ -367,9 +375,7 @@ describe("append", () => {
 
   it("refuses a non-uuid event id, because the column is UUID", async () => {
     const store = new PostgresLifecycleEventStore(fakePg().conn);
-    await expect(store.append(eventOf({ id: "evt_not_a_uuid" }))).rejects.toThrow(
-      /must be a uuid/,
-    );
+    await expect(store.append(eventOf({ id: "evt_not_a_uuid" }))).rejects.toThrow(/must be a uuid/);
   });
 
   it("refuses a non-uuid tenant id", async () => {
@@ -563,7 +569,9 @@ describe("reads", () => {
     const fake = fakePg([refusedRow(), rowOf()], { allowUnscoped: true });
     const page = await new PostgresLifecycleEventStore(fake.conn).deletedTenants();
     expect(page.records.map((e) => e.id)).toEqual([EVENT_ID]);
-    expect(page.unreadable).toEqual([{ identity: EVENT_ID, detail: "toState: invalid_enum_value" }]);
+    expect(page.unreadable).toEqual([
+      { identity: EVENT_ID, detail: "toState: invalid_enum_value" },
+    ]);
   });
 
   it("deletedTenants answers an empty unreadable list for a page it read whole", async () => {
@@ -710,7 +718,9 @@ describe("probeLifecycleTrail", () => {
     const out = await probeLifecycleTrail(
       catalogFake({
         fks: [],
-        policies: [{ polcmd: "*", using_expr: "current_setting('app.platform_audit', true) = 'on'" }],
+        policies: [
+          { polcmd: "*", using_expr: "current_setting('app.platform_audit', true) = 'on'" },
+        ],
       }),
     );
     expect(out.platformReadable).toBe(false);

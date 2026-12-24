@@ -136,7 +136,8 @@ function local(name: string): string {
 
 function kids(node: XmlElement, name?: string): XmlElement[] {
   const out: XmlElement[] = [];
-  for (const c of node.children) if (c.kind === "element" && (name === undefined || local(c.name) === name)) out.push(c);
+  for (const c of node.children)
+    if (c.kind === "element" && (name === undefined || local(c.name) === name)) out.push(c);
   return out;
 }
 
@@ -147,7 +148,8 @@ function kid(node: XmlElement, name: string): XmlElement | null {
 /** An attribute by local name, so `r:id` and an unprefixed `id` are not confused only if both exist. */
 function attribute(node: XmlElement, name: string): string | null {
   for (const a of node.attributes) if (a.name === name) return a.value;
-  for (const a of node.attributes) if (!a.name.startsWith("xmlns") && local(a.name) === name) return a.value;
+  for (const a of node.attributes)
+    if (!a.name.startsWith("xmlns") && local(a.name) === name) return a.value;
   return null;
 }
 
@@ -182,7 +184,11 @@ function readPart(zip: ZipArchive, path: string, required: boolean): XmlElement 
   try {
     return parseXml(decode(bytes), { maxDepth: XML_MAX_DEPTH });
   } catch (err) {
-    if (err instanceof XmlParseError) throw new XlsxRefused("part_unreadable", `${path} is not XML this import reads: ${err.message}`);
+    if (err instanceof XmlParseError)
+      throw new XlsxRefused(
+        "part_unreadable",
+        `${path} is not XML this import reads: ${err.message}`,
+      );
     throw err;
   }
 }
@@ -205,7 +211,11 @@ interface Relationship {
   readonly type: string;
 }
 
-function relationships(zip: ZipArchive, relsPath: string, basePart: string): Map<string, Relationship> {
+function relationships(
+  zip: ZipArchive,
+  relsPath: string,
+  basePart: string,
+): Map<string, Relationship> {
   const out = new Map<string, Relationship>();
   const root = readPart(zip, relsPath, false);
   if (root === null) return out;
@@ -220,7 +230,9 @@ function relationships(zip: ZipArchive, relsPath: string, basePart: string): Map
 }
 
 /** `A1` → zero-based column and the row number; null when it is not a cell reference. */
-export function parseCellReference(ref: string): { readonly column: number; readonly row: number } | null {
+export function parseCellReference(
+  ref: string,
+): { readonly column: number; readonly row: number } | null {
   const m = /^([A-Z]{1,3})([1-9]\d{0,6})$/.exec(ref);
   if (m === null) return null;
   let column = 0;
@@ -258,7 +270,9 @@ const BUILTIN_FORMAT_KIND: ReadonlyMap<number, NumberFormatKind> = new Map([
   [45, "time"],
   [46, "number"], // [h]:mm:ss — elapsed, a duration
   [47, "time"],
-  ...[27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 57, 58].map((id) => [id, "date"] as const),
+  ...[27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 57, 58].map(
+    (id) => [id, "date"] as const,
+  ),
   ...[32, 33, 55, 56].map((id) => [id, "time"] as const),
 ]);
 
@@ -331,7 +345,8 @@ export function serialToText(
   dateSystem: 1900 | 1904,
   leapBugCompatible = true,
 ): string | { readonly reason: string } {
-  if (!Number.isFinite(serial) || serial < 0) return { reason: "is negative, which no date or time is" };
+  if (!Number.isFinite(serial) || serial < 0)
+    return { reason: "is negative, which no date or time is" };
   const whole = Math.floor(serial);
   const fraction = serial - whole;
   let ms = Math.round(fraction * MS_PER_DAY);
@@ -357,7 +372,8 @@ export function serialToText(
     if (days > MAX_SERIAL_1900) return { reason: "is past 9999-12-31" };
     epochMs = Date.UTC(1899, 11, 30) + days * MS_PER_DAY;
   } else {
-    if (days === 0) return { reason: "is day 0, which a spreadsheet shows as 1900-01-00 and is no date" };
+    if (days === 0)
+      return { reason: "is day 0, which a spreadsheet shows as 1900-01-00 and is no date" };
     if (days === 60) return { reason: "is 1900-02-29, a date that does not exist" };
     if (days > MAX_SERIAL_1900) return { reason: "is past 9999-12-31" };
     epochMs = Date.UTC(1899, 11, days < 60 ? 31 : 30) + days * MS_PER_DAY;
@@ -397,7 +413,13 @@ function cellValue(c: XmlElement, ref: string, row: number, ctx: CellContext): s
     case "s": {
       const index = Number(raw);
       const s = Number.isInteger(index) ? ctx.shared[index] : undefined;
-      if (s === undefined) throw new XlsxRefused("shared_string_unknown", `cell ${ref} names shared string ${raw}, which the workbook does not have`, ref, row);
+      if (s === undefined)
+        throw new XlsxRefused(
+          "shared_string_unknown",
+          `cell ${ref} names shared string ${raw}, which the workbook does not have`,
+          ref,
+          row,
+        );
       return s;
     }
     case "str":
@@ -406,24 +428,50 @@ function cellValue(c: XmlElement, ref: string, row: number, ctx: CellContext): s
     case "b":
       if (raw === "1" || raw.toLowerCase() === "true") return "true";
       if (raw === "0" || raw.toLowerCase() === "false") return "false";
-      throw new XlsxRefused("number_unreadable", `cell ${ref} is a boolean holding ${JSON.stringify(raw)}`, ref, row);
+      throw new XlsxRefused(
+        "number_unreadable",
+        `cell ${ref} is a boolean holding ${JSON.stringify(raw)}`,
+        ref,
+        row,
+      );
     case "e":
-      throw new XlsxRefused("cell_error_value", `cell ${ref} holds the error ${raw}; fix it in the spreadsheet, save, and import again`, ref, row);
+      throw new XlsxRefused(
+        "cell_error_value",
+        `cell ${ref} holds the error ${raw}; fix it in the spreadsheet, save, and import again`,
+        ref,
+        row,
+      );
     case "n": {
       if (raw.trim() === "") return "";
       const n = Number(raw);
       if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(raw.trim()) || !Number.isFinite(n)) {
-        throw new XlsxRefused("number_unreadable", `cell ${ref} is a number holding ${JSON.stringify(raw)}`, ref, row);
+        throw new XlsxRefused(
+          "number_unreadable",
+          `cell ${ref} is a number holding ${JSON.stringify(raw)}`,
+          ref,
+          row,
+        );
       }
       const style = Number(attribute(c, "s") ?? "0");
       const kind = ctx.styles[Number.isInteger(style) ? style : 0] ?? "number";
       if (kind === "number") return displayNumber(n);
       const out = serialToText(n, kind, ctx.dateSystem, ctx.leapBugCompatible);
-      if (typeof out !== "string") throw new XlsxRefused("date_out_of_range", `cell ${ref} is formatted as a date but its value ${out.reason}`, ref, row);
+      if (typeof out !== "string")
+        throw new XlsxRefused(
+          "date_out_of_range",
+          `cell ${ref} is formatted as a date but its value ${out.reason}`,
+          ref,
+          row,
+        );
       return out;
     }
     default:
-      throw new XlsxRefused("number_unreadable", `cell ${ref} has the type ${JSON.stringify(type)}, which this import does not read`, ref, row);
+      throw new XlsxRefused(
+        "number_unreadable",
+        `cell ${ref} has the type ${JSON.stringify(type)}, which this import does not read`,
+        ref,
+        row,
+      );
   }
 }
 
@@ -444,9 +492,13 @@ function openWorkbook(bytes: Uint8Array, limits: XlsxLimits) {
   const zip = openZip(bytes, limits.zip);
   const pkgRels = relationships(zip, "_rels/.rels", "");
   const office = [...pkgRels.values()].find((r) => r.type.endsWith(REL_OFFICE_DOCUMENT));
-  const workbookPath = office?.target ?? (zip.entries.has("xl/workbook.xml") ? "xl/workbook.xml" : null);
+  const workbookPath =
+    office?.target ?? (zip.entries.has("xl/workbook.xml") ? "xl/workbook.xml" : null);
   if (workbookPath === null || !zip.entries.has(workbookPath)) {
-    throw new XlsxRefused("not_a_workbook", "the file is a ZIP archive but not an Excel workbook; it has no workbook part");
+    throw new XlsxRefused(
+      "not_a_workbook",
+      "the file is a ZIP archive but not an Excel workbook; it has no workbook part",
+    );
   }
   const workbook = readPart(zip, workbookPath, true);
   const dir = workbookPath.split("/").slice(0, -1).join("/");
@@ -459,25 +511,53 @@ function openWorkbook(bytes: Uint8Array, limits: XlsxLimits) {
   const compatibility = pr === null ? null : attribute(pr, "dateCompatibility");
   const leapBugCompatible = !(compatibility === "0" || compatibility === "false");
   const sheetsEl = kid(workbook, "sheets");
-  const sheets: (XlsxSheet & { readonly part: string | null })[] = (sheetsEl === null ? [] : kids(sheetsEl, "sheet")).map((s) => {
+  const sheets: (XlsxSheet & { readonly part: string | null })[] = (
+    sheetsEl === null ? [] : kids(sheetsEl, "sheet")
+  ).map((s) => {
     const rel = rels.get(attribute(s, "id") ?? "");
-    const kind = rel === undefined ? "other" : rel.type.endsWith(REL_WORKSHEET) ? "worksheet" : rel.type.endsWith(REL_CHARTSHEET) ? "chartsheet" : "other";
+    const kind =
+      rel === undefined
+        ? "other"
+        : rel.type.endsWith(REL_WORKSHEET)
+          ? "worksheet"
+          : rel.type.endsWith(REL_CHARTSHEET)
+            ? "chartsheet"
+            : "other";
     const state = attribute(s, "state");
-    return { name: attribute(s, "name") ?? "", kind, hidden: state === "hidden" || state === "veryHidden", part: rel?.target ?? null };
+    return {
+      name: attribute(s, "name") ?? "",
+      kind,
+      hidden: state === "hidden" || state === "veryHidden",
+      part: rel?.target ?? null,
+    };
   });
-  const partOf = (type: string): string | null => [...rels.values()].find((r) => r.type.endsWith(type))?.target ?? null;
+  const partOf = (type: string): string | null =>
+    [...rels.values()].find((r) => r.type.endsWith(type))?.target ?? null;
   // The sheet that was open when the file was saved, which is the one a person saw last.
   const views = kid(workbook, "bookViews");
   const view = views === null ? null : kid(views, "workbookView");
   const activeTab = Number((view === null ? null : attribute(view, "activeTab")) ?? "0");
   const active = Number.isInteger(activeTab) ? (sheets[activeTab] ?? null) : null;
-  return { zip, sheets, active, dateSystem, leapBugCompatible, sharedStringsPath: partOf("/sharedStrings"), stylesPath: partOf("/styles") };
+  return {
+    zip,
+    sheets,
+    active,
+    dateSystem,
+    leapBugCompatible,
+    sharedStringsPath: partOf("/sharedStrings"),
+    stylesPath: partOf("/styles"),
+  };
 }
 
 export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): XlsxParseResult {
   const limits = options.limits ?? DEFAULT_XLSX_LIMITS;
   let listed: readonly XlsxSheet[] | null = null;
-  const refuse = (refusal: XlsxRefusal, detail: string, cell: string | null = null, rowNumber: number | null = null): XlsxParseResult => ({
+  const refuse = (
+    refusal: XlsxRefusal,
+    detail: string,
+    cell: string | null = null,
+    rowNumber: number | null = null,
+  ): XlsxParseResult => ({
     ok: false,
     refusal,
     detail,
@@ -486,7 +566,10 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
     sheets: listed,
   });
   if (bytes.length > limits.maxBytes) {
-    return refuse("too_large", `the file is ${bytes.length.toString()} bytes; the limit is ${limits.maxBytes.toString()}`);
+    return refuse(
+      "too_large",
+      `the file is ${bytes.length.toString()} bytes; the limit is ${limits.maxBytes.toString()}`,
+    );
   }
   try {
     const wb = openWorkbook(bytes, limits);
@@ -496,21 +579,36 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
         ? wb.sheets.find((s) => s.name === options.sheet)
         : wb.active !== null && wb.active.kind === "worksheet" && !wb.active.hidden
           ? wb.active
-          : (wb.sheets.find((s) => s.kind === "worksheet" && !s.hidden) ?? wb.sheets.find((s) => s.kind === "worksheet"));
+          : (wb.sheets.find((s) => s.kind === "worksheet" && !s.hidden) ??
+            wb.sheets.find((s) => s.kind === "worksheet"));
     if (chosen === undefined) {
       return options.sheet !== undefined
-        ? refuse("sheet_unknown", `the workbook has no sheet named ${JSON.stringify(options.sheet)}`)
+        ? refuse(
+            "sheet_unknown",
+            `the workbook has no sheet named ${JSON.stringify(options.sheet)}`,
+          )
         : refuse("empty_file", "the workbook has no worksheet");
     }
     if (chosen.kind !== "worksheet" || chosen.part === null) {
-      return refuse("sheet_not_worksheet", `the sheet ${JSON.stringify(chosen.name)} is a chart or other sheet, not one holding cells`);
+      return refuse(
+        "sheet_not_worksheet",
+        `the sheet ${JSON.stringify(chosen.name)} is a chart or other sheet, not one holding cells`,
+      );
     }
-    const sharedRoot = wb.sharedStringsPath === null ? null : readPart(wb.zip, wb.sharedStringsPath, false);
+    const sharedRoot =
+      wb.sharedStringsPath === null ? null : readPart(wb.zip, wb.sharedStringsPath, false);
     const shared = sharedRoot === null ? [] : kids(sharedRoot, "si").map(stringItemText);
-    const styles = styleKinds(wb.stylesPath === null ? null : readPart(wb.zip, wb.stylesPath, false));
+    const styles = styleKinds(
+      wb.stylesPath === null ? null : readPart(wb.zip, wb.stylesPath, false),
+    );
     const sheetRoot = readPart(wb.zip, chosen.part, true);
     const data = kid(sheetRoot, "sheetData");
-    const ctx: CellContext = { shared, styles, dateSystem: wb.dateSystem, leapBugCompatible: wb.leapBugCompatible };
+    const ctx: CellContext = {
+      shared,
+      styles,
+      dateSystem: wb.dateSystem,
+      leapBugCompatible: wb.leapBugCompatible,
+    };
 
     // Every row that holds a value, as row number → column → text.
     const filled: { row: number; cells: Map<number, { ref: string; value: string }> }[] = [];
@@ -519,7 +617,12 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
       const rAttr = attribute(rowEl, "r");
       const rowNumber = rAttr === null ? previousRow + 1 : Number(rAttr);
       if (!Number.isInteger(rowNumber) || rowNumber <= previousRow || rowNumber > 1_048_576) {
-        throw new XlsxRefused("cell_reference_invalid", `a row is numbered ${JSON.stringify(rAttr)} after row ${previousRow.toString()}`, null, previousRow);
+        throw new XlsxRefused(
+          "cell_reference_invalid",
+          `a row is numbered ${JSON.stringify(rAttr)} after row ${previousRow.toString()}`,
+          null,
+          previousRow,
+        );
       }
       previousRow = rowNumber;
       const cells = new Map<number, { ref: string; value: string }>();
@@ -531,7 +634,12 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
         else {
           const parsed = parseCellReference(refAttr);
           if (parsed === null || parsed.row !== rowNumber || parsed.column <= previousColumn) {
-            throw new XlsxRefused("cell_reference_invalid", `row ${rowNumber.toString()} holds a cell referenced as ${JSON.stringify(refAttr)}`, refAttr, rowNumber);
+            throw new XlsxRefused(
+              "cell_reference_invalid",
+              `row ${rowNumber.toString()} holds a cell referenced as ${JSON.stringify(refAttr)}`,
+              refAttr,
+              rowNumber,
+            );
           }
           column = parsed.column;
         }
@@ -539,7 +647,12 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
         const ref = `${columnLetters(column)}${rowNumber.toString()}`;
         const value = cellValue(c, ref, rowNumber, ctx);
         if (value.length > limits.maxCellChars) {
-          throw new XlsxRefused("cell_too_long", `cell ${ref} is ${value.length.toString()} characters; the limit is ${limits.maxCellChars.toString()}`, ref, rowNumber);
+          throw new XlsxRefused(
+            "cell_too_long",
+            `cell ${ref} is ${value.length.toString()} characters; the limit is ${limits.maxCellChars.toString()}`,
+            ref,
+            rowNumber,
+          );
         }
         if (value !== "") cells.set(column, { ref, value });
       }
@@ -554,27 +667,56 @@ export function parseXlsx(bytes: Uint8Array, options: XlsxParseOptions = {}): Xl
       }
     }
     const header = filled[0];
-    if (header === undefined) return refuse("empty_file", `the sheet ${JSON.stringify(chosen.name)} holds no values`);
+    if (header === undefined)
+      return refuse("empty_file", `the sheet ${JSON.stringify(chosen.name)} holds no values`);
     const width = Math.max(...header.cells.keys()) + 1;
     if (width > limits.maxColumns) {
-      return refuse("too_many_columns", `the header has ${width.toString()} columns; the limit is ${limits.maxColumns.toString()}`, null, header.row);
+      return refuse(
+        "too_many_columns",
+        `the header has ${width.toString()} columns; the limit is ${limits.maxColumns.toString()}`,
+        null,
+        header.row,
+      );
     }
-    const headers = Array.from({ length: width }, (_, c) => (header.cells.get(c)?.value ?? "").trim());
-    const headerProblem = checkHeaders(headers, limits.maxColumns, (c) => `column ${columnLetters(c)}`);
-    if (headerProblem !== null) return refuse(headerProblem.refusal, headerProblem.detail, null, header.row);
+    const headers = Array.from({ length: width }, (_, c) =>
+      (header.cells.get(c)?.value ?? "").trim(),
+    );
+    const headerProblem = checkHeaders(
+      headers,
+      limits.maxColumns,
+      (c) => `column ${columnLetters(c)}`,
+    );
+    if (headerProblem !== null)
+      return refuse(headerProblem.refusal, headerProblem.detail, null, header.row);
 
     const rows: TabularRow[] = [];
     for (const f of filled.slice(1)) {
       for (const [column, cell] of f.cells) {
         if (column >= width) {
-          return refuse("value_without_header", `cell ${cell.ref} holds a value in a column with no header`, cell.ref, f.row);
+          return refuse(
+            "value_without_header",
+            `cell ${cell.ref} holds a value in a column with no header`,
+            cell.ref,
+            f.row,
+          );
         }
       }
-      rows.push({ rowNumber: f.row, cells: Array.from({ length: width }, (_, c) => f.cells.get(c)?.value ?? "") });
+      rows.push({
+        rowNumber: f.row,
+        cells: Array.from({ length: width }, (_, c) => f.cells.get(c)?.value ?? ""),
+      });
     }
     const last = rows[rows.length - 1];
     const blankRowsSkipped = last === undefined ? 0 : last.rowNumber - header.row - rows.length;
-    return { ok: true, sheets: listed, sheet: chosen.name, dateSystem: wb.dateSystem, headers, rows, blankRowsSkipped };
+    return {
+      ok: true,
+      sheets: listed,
+      sheet: chosen.name,
+      dateSystem: wb.dateSystem,
+      headers,
+      rows,
+      blankRowsSkipped,
+    };
   } catch (err) {
     if (err instanceof XlsxRefused) return refuse(err.refusal, err.detail, err.cell, err.rowNumber);
     if (err instanceof ZipRefused) return refuse(err.refusal, err.detail);

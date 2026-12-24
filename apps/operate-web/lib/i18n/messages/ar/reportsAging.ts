@@ -16,9 +16,11 @@ export const reportsAging: TranslationOf<typeof en> = {
   "reportsAging.nothingOutstanding": "لا توجد مبالغ مستحقة.",
   "reportsAging.receivablesPayables": "الذمم المدينة والدائنة حتى {v0}",
   "reportsAging.receivablesPayablesAging": "أعمار الذمم المدينة والدائنة",
-  "reportsAging.theseDocumentsMoreThanOne": "هذه المستندات بأكثر من عملة، ولا يجمعها هذا الخادم لكل عملة على حدة، لذا تجمع الأرقام أدناه مبالغ بعملات مختلفة معًا.",
+  "reportsAging.theseDocumentsMoreThanOne":
+    "هذه المستندات بأكثر من عملة، ولا يجمعها هذا الخادم لكل عملة على حدة، لذا تجمع الأرقام أدناه مبالغ بعملات مختلفة معًا.",
   "reportsAging.today": "اليوم",
-  "reportsAging.todayLaterDateReportAges": "اليوم أو تاريخ لاحق: يحسب التقرير أعمار المستندات المفتوحة اليوم، لذا لا يستطيع بيان ما كان مفتوحًا في تاريخ سابق.",
+  "reportsAging.todayLaterDateReportAges":
+    "اليوم أو تاريخ لاحق: يحسب التقرير أعمار المستندات المفتوحة اليوم، لذا لا يستطيع بيان ما كان مفتوحًا في تاريخ سابق.",
   "reportsAging.totalOpen": "إجمالي المفتوح",
   "reportsAging.totalOpen2": "إجمالي المفتوح · {currency}",
 };

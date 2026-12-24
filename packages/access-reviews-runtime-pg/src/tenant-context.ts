@@ -1,7 +1,6 @@
 import { SNAPSHOT_READ_ONLY, type PgConnection } from "@crossengin/kernel-pg";
 
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 /**
  * The `tenant_id` predicate every read in this package carries, **beside** RLS rather than instead

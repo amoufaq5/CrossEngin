@@ -183,8 +183,12 @@ export function SchemaView({ schema }: { schema: ManifestView }) {
             {schema.meta.name !== null && (
               <span className="text-sm font-bold text-ink">{schema.meta.name}</span>
             )}
-            {schema.meta.slug !== null && <span className="chip font-mono">{schema.meta.slug}</span>}
-            {schema.meta.version !== null && <span className="chip">{trn("schemaView.v", { version: schema.meta.version })}</span>}
+            {schema.meta.slug !== null && (
+              <span className="chip font-mono">{schema.meta.slug}</span>
+            )}
+            {schema.meta.version !== null && (
+              <span className="chip">{trn("schemaView.v", { version: schema.meta.version })}</span>
+            )}
           </div>
           {schema.meta.description !== null && (
             <p className="mt-1 text-sm text-ink-muted">{schema.meta.description}</p>
@@ -256,12 +260,16 @@ function EntityBlock({
         <ArabicLabel text={entity.arabicLabel} className="text-sm font-semibold text-ink-muted" />
         <span className="font-mono text-xs text-ink-faint">{entity.name}</span>
         {entity.auditable && (
-          <span className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">{tr("schemaView.auditable")}</span>
+          <span className="inline-flex items-center rounded-md bg-surface-sunken px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide text-ink-muted">
+            {tr("schemaView.auditable")}
+          </span>
         )}
         {entity.lifecycle !== null && <span className="chip">{tr("schemaView.lifecycle")}</span>}
         <span className="ms-auto flex flex-wrap items-center gap-2">
           {sensitive > 0 && (
-            <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">{trn("schemaView.sensitive", { sensitive })}</span>
+            <span className="inline-flex items-center rounded-md bg-brand-50 px-2 py-0.5 text-[11px] font-bold text-brand-700">
+              {trn("schemaView.sensitive", { sensitive })}
+            </span>
           )}
           <span className="text-xs text-ink-faint">
             {tr("common.nFields", { count: entity.fields.length })}
@@ -276,7 +284,9 @@ function EntityBlock({
           {entity.lifecycle !== null && <LifecyclePanel lifecycle={entity.lifecycle} />}
           {entity.traits.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{tr("schemaView.traits")}</span>
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
+                {tr("schemaView.traits")}
+              </span>
               {entity.traits.map((t) => (
                 <span key={t} className="chip font-mono">
                   {t}
@@ -315,8 +325,7 @@ function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
                   <div className="flex flex-wrap gap-1">
                     {f.arabicValues.map((v) => (
                       <span key={v.value} className="chip">
-                        <span className="font-mono">{v.value}</span>{" "}
-                        <ArabicLabel text={v.label} />
+                        <span className="font-mono">{v.value}</span> <ArabicLabel text={v.label} />
                       </span>
                     ))}
                   </div>
@@ -343,7 +352,9 @@ function FieldsTable({ fields }: { fields: ReadonlyArray<FieldView> }) {
               </td>
               <td className="whitespace-nowrap">
                 {f.required ? (
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-ink">{tr("schemaView.required2")}</span>
+                  <span className="text-[11px] font-bold uppercase tracking-wide text-ink">
+                    {tr("schemaView.required2")}
+                  </span>
                 ) : (
                   <span className="text-ink-faint">—</span>
                 )}
@@ -367,7 +378,9 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
             <div
               key={p.operation}
               className={`min-w-[9rem] rounded-lg border px-3 py-2 ${
-                p.roles.length === 0 ? "border-dashed border-line bg-surface-soft" : "border-line bg-white"
+                p.roles.length === 0
+                  ? "border-dashed border-line bg-surface-soft"
+                  : "border-line bg-white"
               }`}
             >
               <div className="text-[11px] font-bold uppercase tracking-wide text-ink-muted">
@@ -375,7 +388,9 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
               </div>
               <div className="mt-1 flex flex-wrap gap-1">
                 {p.roles.length === 0 ? (
-                  <span className="text-xs font-medium text-ink-faint">{tr("schemaView.noRoles")}</span>
+                  <span className="text-xs font-medium text-ink-faint">
+                    {tr("schemaView.noRoles")}
+                  </span>
                 ) : (
                   p.roles.map((r) => (
                     <span key={r} className="chip font-mono">
@@ -395,11 +410,15 @@ function PermissionMatrix({ permissions }: { permissions: ReadonlyArray<Permissi
 function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
   return (
     <div>
-      <div className="label">{trn("schemaView.lifecycle2", { v0: lifecycle.stateField !== null && (
-          <span className="ms-2 font-mono text-[11px] font-medium normal-case tracking-normal text-ink-faint">
-            {lifecycle.stateField}
-          </span>
-        ) })}</div>
+      <div className="label">
+        {trn("schemaView.lifecycle2", {
+          v0: lifecycle.stateField !== null && (
+            <span className="ms-2 font-mono text-[11px] font-medium normal-case tracking-normal text-ink-faint">
+              {lifecycle.stateField}
+            </span>
+          ),
+        })}
+      </div>
       <div className="rounded-lg border border-line bg-surface-soft px-3 py-2.5">
         <div className="overflow-x-auto">
           <div className="flex min-w-max flex-wrap items-center gap-1.5">
@@ -416,7 +435,11 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
                   }`}
                 >
                   {s.label}
-                  {initial && <span className="text-[10px] font-bold uppercase opacity-80">{tr("schemaView.initial")}</span>}
+                  {initial && (
+                    <span className="text-[10px] font-bold uppercase opacity-80">
+                      {tr("schemaView.initial")}
+                    </span>
+                  )}
                 </span>
               );
             })}
@@ -434,7 +457,8 @@ function LifecyclePanel({ lifecycle }: { lifecycle: LifecycleView }) {
                 <ArabicLabel text={t.arabicLabel} />
                 <span className="text-ink-muted">
                   {t.from.length === 0 ? tr("common.anyLower") : t.from.join(" | ")}{" "}
-                  <span className="text-brand-600">{forwardArrow()}</span> {t.to === "" ? "—" : t.to}
+                  <span className="text-brand-600">{forwardArrow()}</span>{" "}
+                  {t.to === "" ? "—" : t.to}
                 </span>
               </li>
             ))}
@@ -503,7 +527,9 @@ function RolesSection({ roles }: { roles: ReadonlyArray<RoleView> }) {
                 <p className="w-full text-xs text-ink-muted">{r.description}</p>
               )}
               {r.arabicDescription !== undefined && r.arabicDescription !== null && (
-                <p lang="ar" dir="rtl" className="w-full text-xs text-ink-muted">{r.arabicDescription}</p>
+                <p lang="ar" dir="rtl" className="w-full text-xs text-ink-muted">
+                  {r.arabicDescription}
+                </p>
               )}
             </li>
           ))}

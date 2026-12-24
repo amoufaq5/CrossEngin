@@ -1,8 +1,16 @@
 import { quoteIdent } from "@crossengin/kernel/ddl";
 import type { PgConnection } from "@crossengin/kernel-pg";
 
-import { isTenantSchemaName, tenantSchemaName, DEFAULT_TENANT_SCHEMA_PREFIX } from "./tenant-schema.js";
-import { TENANT_SCHEMA_LOCK_SQL, resolveTenantSchema, type TenantSchemaOptions } from "./tenant-schema-apply.js";
+import {
+  isTenantSchemaName,
+  tenantSchemaName,
+  DEFAULT_TENANT_SCHEMA_PREFIX,
+} from "./tenant-schema.js";
+import {
+  TENANT_SCHEMA_LOCK_SQL,
+  resolveTenantSchema,
+  type TenantSchemaOptions,
+} from "./tenant-schema-apply.js";
 
 /**
  * Erasing a tenant's own schema, which is what makes a tenant deletion true.
@@ -195,10 +203,12 @@ export async function probeCascadeCollateral(
   tx: PgConnection,
   schema: string,
 ): Promise<readonly ExternalDependent[]> {
-  const before = await tx.query<{ oid: unknown; nspname: unknown; ident: unknown; relkind: unknown }>(
-    EXTERNAL_RELATIONS_SQL,
-    [schema],
-  );
+  const before = await tx.query<{
+    oid: unknown;
+    nspname: unknown;
+    ident: unknown;
+    relkind: unknown;
+  }>(EXTERNAL_RELATIONS_SQL, [schema]);
   await tx.query(`SAVEPOINT ${ERASURE_PROBE_SAVEPOINT}`);
   try {
     await tx.query(`DROP SCHEMA ${quoteIdent(schema)} CASCADE`);
@@ -231,7 +241,10 @@ export async function surveyTenantSchemaWithCollateral(
   conn: PgConnection,
   tenantId: string,
   opts: TenantSchemaOptions = {},
-): Promise<{ readonly survey: TenantSchemaSurvey; readonly collateral: readonly ExternalDependent[] }> {
+): Promise<{
+  readonly survey: TenantSchemaSurvey;
+  readonly collateral: readonly ExternalDependent[];
+}> {
   const schema = resolveTenantSchema(tenantId, opts);
   return conn.transaction(async (tx) => {
     const survey = await surveyTenantSchema(tx, tenantId, opts);
@@ -308,7 +321,10 @@ export function planTenantSchemaErasure(
       reason: "not_a_tenant_schema",
       detail: `${survey.schema} is not a tenant schema for prefix '${prefix}'; refusing to drop it`,
     });
-  } else if (UUID_RE.test(survey.tenantId) && survey.schema !== tenantSchemaName(survey.tenantId, prefix)) {
+  } else if (
+    UUID_RE.test(survey.tenantId) &&
+    survey.schema !== tenantSchemaName(survey.tenantId, prefix)
+  ) {
     refusals.push({
       reason: "schema_not_this_tenant",
       detail:

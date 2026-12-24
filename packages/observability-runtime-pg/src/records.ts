@@ -1,10 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import {
-  assertScopeTenantId,
-  setPlatformWriteSql,
-  type PgConnection,
-} from "@crossengin/kernel-pg";
+import { assertScopeTenantId, setPlatformWriteSql, type PgConnection } from "@crossengin/kernel-pg";
 import { SeveritySchema } from "@crossengin/incident-response";
 import { INCIDENT_CLOSE_OUTS } from "@crossengin/incident-response-runtime";
 import type {
@@ -68,11 +64,7 @@ export const SloEvaluationRecordSchema = z
   .strict();
 export type SloEvaluationRecord = z.infer<typeof SloEvaluationRecordSchema>;
 
-export const SLO_ENFORCEMENT_DECISIONS = [
-  "breach_opened",
-  "breach_ongoing",
-  "recovered",
-] as const;
+export const SLO_ENFORCEMENT_DECISIONS = ["breach_opened", "breach_ongoing", "recovered"] as const;
 
 export const SloEnforcementActionRecordSchema = z
   .object({
@@ -84,8 +76,14 @@ export const SloEnforcementActionRecordSchema = z
     decision: z.enum(SLO_ENFORCEMENT_DECISIONS),
     severity: SeveritySchema.nullable(),
     incidentId: z.string().regex(/^INC-\d{4}-\d{4,8}$/),
-    killSwitchId: z.string().regex(/^fks_[a-z0-9]{8,40}$/).nullable(),
-    flagId: z.string().regex(/^ff_[a-z0-9]{8,32}$/).nullable(),
+    killSwitchId: z
+      .string()
+      .regex(/^fks_[a-z0-9]{8,40}$/)
+      .nullable(),
+    flagId: z
+      .string()
+      .regex(/^ff_[a-z0-9]{8,32}$/)
+      .nullable(),
     paged: z.boolean(),
     pageChannelCount: z.number().int().nonnegative(),
     thresholdId: z.string().min(1).nullable(),
@@ -115,9 +113,7 @@ export const SloEnforcementActionRecordSchema = z
       });
     }
   });
-export type SloEnforcementActionRecord = z.infer<
-  typeof SloEnforcementActionRecordSchema
->;
+export type SloEnforcementActionRecord = z.infer<typeof SloEnforcementActionRecordSchema>;
 
 export interface EvaluationRecordInput {
   readonly sloId: string;
@@ -129,9 +125,7 @@ export interface EvaluationRecordInput {
   readonly evaluationId?: string;
 }
 
-export function evaluationRecordFromVerdict(
-  input: EvaluationRecordInput,
-): SloEvaluationRecord {
+export function evaluationRecordFromVerdict(input: EvaluationRecordInput): SloEvaluationRecord {
   return SloEvaluationRecordSchema.parse({
     evaluationId: input.evaluationId ?? generateEvaluationId(),
     tenantId: input.tenantId,
@@ -187,7 +181,9 @@ export function enforcementActionFromDecision(
   };
   const delivered = input.pageDelivery?.deliveredChannels ?? 0;
   if (!Number.isInteger(delivered) || delivered < 0) {
-    throw new Error(`a page delivery tally must be a non-negative integer, got ${String(delivered)}`);
+    throw new Error(
+      `a page delivery tally must be a non-negative integer, got ${String(delivered)}`,
+    );
   }
   const pageFields = { paged: delivered > 0, pageChannelCount: delivered };
 
@@ -263,9 +259,7 @@ export const SloLatencyEvaluationRecordSchema = z
     evaluatedAt: Iso8601,
   })
   .strict();
-export type SloLatencyEvaluationRecord = z.infer<
-  typeof SloLatencyEvaluationRecordSchema
->;
+export type SloLatencyEvaluationRecord = z.infer<typeof SloLatencyEvaluationRecordSchema>;
 
 export interface LatencyEvaluationRecordInput {
   readonly sloId: string;
@@ -308,8 +302,7 @@ export function latencyEvaluationRecordFromVerdict(
  * Reads were left unwrapped when this comment was written, on the ground that scoping them is "a
  * separate change about owner-independence". That change is `scopeFilter` + `scopedRead` below.
  */
-export const SET_TENANT_CONTEXT_SQL =
-  "SELECT set_config('app.current_tenant_id', $1, true)";
+export const SET_TENANT_CONTEXT_SQL = "SELECT set_config('app.current_tenant_id', $1, true)";
 
 export const SET_PLATFORM_RECORD_WRITE_SQL = setPlatformWriteSql("record");
 

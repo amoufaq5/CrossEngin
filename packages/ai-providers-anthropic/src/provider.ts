@@ -37,7 +37,12 @@ export const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com";
 export type FetchLike = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; text(): Promise<string>; body: ReadableStream<Uint8Array> | null }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+  body: ReadableStream<Uint8Array> | null;
+}>;
 
 export interface AnthropicProviderOptions {
   readonly apiKey: string;
@@ -139,7 +144,10 @@ export class AnthropicProvider implements LlmProvider {
         throw fromNetworkError(err);
       }
       if (!response.ok) {
-        throw fromHttpResponse({ status: response.status, body: await watchdog.guard(response.text()) });
+        throw fromHttpResponse({
+          status: response.status,
+          body: await watchdog.guard(response.text()),
+        });
       }
       if (response.body === null) {
         throw new AnthropicError({
@@ -190,7 +198,10 @@ export class AnthropicProvider implements LlmProvider {
         throw fromNetworkError(err);
       }
       if (!response.ok) {
-        throw fromHttpResponse({ status: response.status, body: await watchdog.guard(response.text()) });
+        throw fromHttpResponse({
+          status: response.status,
+          body: await watchdog.guard(response.text()),
+        });
       }
       text = await watchdog.guard(response.text());
     } catch (err) {
@@ -212,7 +223,10 @@ export class AnthropicProvider implements LlmProvider {
     }
   }
 
-  async chunksFromTextStream(sse: string, model?: AnthropicModel): Promise<readonly CompletionChunk[]> {
+  async chunksFromTextStream(
+    sse: string,
+    model?: AnthropicModel,
+  ): Promise<readonly CompletionChunk[]> {
     return [...chunksFromSse(sse, model ?? this.defaultModel)];
   }
 

@@ -28,10 +28,20 @@ const NOW_SECONDS = Math.floor(Date.parse(NOW) / 1000);
 const b64url = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-function token(kp: { privateKeyBase64: string; publicKeyBase64: string }, kid: string, claims: Record<string, unknown>): string {
-  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })));
+function token(
+  kp: { privateKeyBase64: string; publicKeyBase64: string },
+  kid: string,
+  claims: Record<string, unknown>,
+): string {
+  const header = b64url(
+    new TextEncoder().encode(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid })),
+  );
   const payload = b64url(new TextEncoder().encode(JSON.stringify(claims)));
-  const sig = signEd25519(kp.privateKeyBase64, kp.publicKeyBase64, new TextEncoder().encode(`${header}.${payload}`));
+  const sig = signEd25519(
+    kp.privateKeyBase64,
+    kp.publicKeyBase64,
+    new TextEncoder().encode(`${header}.${payload}`),
+  );
   return `${header}.${payload}.${sig.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
 }
 
@@ -74,7 +84,11 @@ function runtimeWith(resolver: PrincipalResolver, jwks: InMemoryJwksProvider): G
   return new GatewayRuntime({
     requiredJwtClaims: new Set(REQUIRED_JWT_CLAIMS),
     routes: new InMemoryRouteRegistry().register(route),
-    handlers: new HandlerRegistry().register("tenants.create", () => ({ kind: "json", status: 201, body: {} })),
+    handlers: new HandlerRegistry().register("tenants.create", () => ({
+      kind: "json",
+      status: 201,
+      body: {},
+    })),
     principalResolver: resolver,
     idempotencyStore: new InMemoryIdempotencyStore(),
     rateLimitChecker: new InMemoryRateLimitChecker({ limit: 100 }),
@@ -105,8 +119,18 @@ describe("a resolver is handed the verified bearer token", () => {
         };
       },
     };
-    const rt = runtimeWith(resolver, new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] }));
-    const t = token(kp, kid, { iss: ISSUER, aud: AUDIENCE, sub: USER, tenant_id: TENANT, exp: NOW_SECONDS + 600, sep: 3 });
+    const rt = runtimeWith(
+      resolver,
+      new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] }),
+    );
+    const t = token(kp, kid, {
+      iss: ISSUER,
+      aud: AUDIENCE,
+      sub: USER,
+      tenant_id: TENANT,
+      exp: NOW_SECONDS + 600,
+      sep: 3,
+    });
     const { response } = await rt.handleRequest(request({ authorization: `Bearer ${t}` }));
     expect(response.status).toBe(201);
     expect(seen).toHaveLength(1);
@@ -125,7 +149,10 @@ describe("a resolver is handed the verified bearer token", () => {
         return null;
       },
     };
-    const rt = runtimeWith(resolver, new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] }));
+    const rt = runtimeWith(
+      resolver,
+      new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] }),
+    );
     const t = token(kp, kid, { iss: ISSUER, aud: AUDIENCE, sub: USER, exp: NOW_SECONDS + 600 });
     const { response, execution } = await rt.handleRequest(
       request({ authorization: `Bearer ${t}`, "x-tenant-id": TENANT }),

@@ -120,11 +120,18 @@ function json(status: number, body: unknown): HandlerOutput {
 
 const UNRECORDABLE = json(503, {
   error: "unrecordable",
-  detail: "an AI call on this workspace's behalf must be recorded, and it could not be; nothing is answered",
+  detail:
+    "an AI call on this workspace's behalf must be recorded, and it could not be; nothing is answered",
 });
 
 function buildHandler(ctx: RefusalExplanationContext): Handler {
-  return async ({ principal, parsedBody }: { principal: ResolvedPrincipal | null; parsedBody: unknown }) => {
+  return async ({
+    principal,
+    parsedBody,
+  }: {
+    principal: ResolvedPrincipal | null;
+    parsedBody: unknown;
+  }) => {
     if (principal === null) return json(401, { error: "authentication_required" });
     const userId = principalUserId(principal);
     const tenantId = principal.tenantId;
@@ -134,11 +141,15 @@ function buildHandler(ctx: RefusalExplanationContext): Handler {
         detail: "an AI explanation is asked for by a signed-in person, not a shared credential",
       });
     }
-    if (ctx.aiAssist === null) return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
+    if (ctx.aiAssist === null)
+      return json(503, { error: "ai_unavailable", detail: "no AI provider configured" });
     if (ctx.record === null) return UNRECORDABLE;
     const parsed = RequestSchema.safeParse(parsedBody ?? {});
     if (!parsed.success) {
-      return json(400, { error: "invalid_request", detail: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) });
+      return json(400, {
+        error: "invalid_request",
+        detail: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`),
+      });
     }
     const assist = ctx.aiAssist;
     const prompt = refusalExplanationPrompt(parsed.data, assist.mayReceiveClassifiedValues);
@@ -152,7 +163,11 @@ function buildHandler(ctx: RefusalExplanationContext): Handler {
       jsonMode: false,
     });
     const explanation = result.ok ? result.text.trim() : "";
-    const outcome = result.ok ? (explanation === "" ? "provider_error" : "answered") : result.refusal;
+    const outcome = result.ok
+      ? explanation === ""
+        ? "provider_error"
+        : "answered"
+      : result.refusal;
     try {
       await ctx.record({
         feature: "refusal_explanation",
@@ -168,7 +183,10 @@ function buildHandler(ctx: RefusalExplanationContext): Handler {
     }
     if (!result.ok) return aiAssistRefusalOutput(result);
     if (explanation === "") {
-      return json(502, { error: "explanation_unusable", detail: "the AI service answered with nothing to show" });
+      return json(502, {
+        error: "explanation_unusable",
+        detail: "the AI service answered with nothing to show",
+      });
     }
     return json(200, {
       explanation,
@@ -215,11 +233,14 @@ export const REFUSAL_EXPLANATION_REFUSALS: readonly OpenApiRouteRefusal[] = [
   {
     status: "503",
     code: "unrecordable",
-    sentence: "An AI call on this workspace's behalf must be recorded and it could not be, so nothing is answered.",
+    sentence:
+      "An AI call on this workspace's behalf must be recorded and it could not be, so nothing is answered.",
   },
 ];
 
-export function buildRefusalExplanationRoutes(ctx: RefusalExplanationContext): readonly ExtraGatewayRoute[] {
+export function buildRefusalExplanationRoutes(
+  ctx: RefusalExplanationContext,
+): readonly ExtraGatewayRoute[] {
   return [
     {
       route: route(REFUSAL_EXPLANATION_OPERATION, REFUSAL_EXPLANATION_PATH),

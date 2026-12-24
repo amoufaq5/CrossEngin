@@ -1,4 +1,10 @@
-import { aeadOpen, aeadSeal, ColumnSecretRefused, deriveMessageSenderSealingKey, parseMessageSenderSecret } from "@crossengin/crypto";
+import {
+  aeadOpen,
+  aeadSeal,
+  ColumnSecretRefused,
+  deriveMessageSenderSealingKey,
+  parseMessageSenderSecret,
+} from "@crossengin/crypto";
 
 /**
  * A company's own email domain and SMS sender (ADR-0587): the vocabulary, the checks and the sealing.
@@ -23,7 +29,13 @@ export type SmsSenderMode = (typeof SMS_SENDER_MODES)[number];
  * (`PENDING`, `SUCCESS`, `FAILED`, `TEMPORARY_FAILURE`, `NOT_STARTED`), with `SUCCESS` named for what
  * it means here.
  */
-export const EMAIL_IDENTITY_STATUSES = ["pending", "verified", "failed", "temporary_failure", "not_started"] as const;
+export const EMAIL_IDENTITY_STATUSES = [
+  "pending",
+  "verified",
+  "failed",
+  "temporary_failure",
+  "not_started",
+] as const;
 export type EmailIdentityStatus = (typeof EMAIL_IDENTITY_STATUSES)[number];
 
 export function isEmailSenderMode(v: unknown): v is EmailSenderMode {
@@ -105,7 +117,11 @@ export interface DnsRecord {
 export function dkimRecords(domain: string, tokens: readonly string[]): readonly DnsRecord[] {
   return tokens
     .filter((t) => /^[a-z0-9]{1,64}$/i.test(t))
-    .map((t) => ({ type: "CNAME" as const, name: `${t}._domainkey.${domain}`, value: `${t}.dkim.amazonses.com` }));
+    .map((t) => ({
+      type: "CNAME" as const,
+      name: `${t}._domainkey.${domain}`,
+      value: `${t}.dkim.amazonses.com`,
+    }));
 }
 
 // ── Sealing ────────────────────────────────────────────────────────────────────────────────────────
@@ -118,7 +134,9 @@ export type MessageSenderSecretResolution =
   | { readonly kind: "refused"; readonly detail: string }
   | { readonly kind: "ok"; readonly secret: Uint8Array };
 
-export function resolveMessageSenderSecret(env: Readonly<Record<string, string | undefined>>): MessageSenderSecretResolution {
+export function resolveMessageSenderSecret(
+  env: Readonly<Record<string, string | undefined>>,
+): MessageSenderSecretResolution {
   const raw = env[MESSAGE_SENDER_SECRET_VAR];
   if (raw === undefined || raw.trim() === "") return { kind: "absent" };
   try {
@@ -130,18 +148,38 @@ export function resolveMessageSenderSecret(env: Readonly<Record<string, string |
 }
 
 function aad(tenantId: string, accountSid: string): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify(["crossengin.message-sender.subaccount-token.v1", tenantId, accountSid]));
+  return new TextEncoder().encode(
+    JSON.stringify(["crossengin.message-sender.subaccount-token.v1", tenantId, accountSid]),
+  );
 }
 
 /** Seals a subaccount's auth token under the tenant's key, bound to the tenant and the account SID. */
-export function sealSubaccountToken(secret: Uint8Array, tenantId: string, accountSid: string, token: string): string {
-  const sealed = aeadSeal(deriveMessageSenderSealingKey(secret, tenantId), new TextEncoder().encode(token), aad(tenantId, accountSid));
+export function sealSubaccountToken(
+  secret: Uint8Array,
+  tenantId: string,
+  accountSid: string,
+  token: string,
+): string {
+  const sealed = aeadSeal(
+    deriveMessageSenderSealingKey(secret, tenantId),
+    new TextEncoder().encode(token),
+    aad(tenantId, accountSid),
+  );
   return Buffer.from(sealed).toString("base64url");
 }
 
 /** `null` when the token does not open — a rotated `MESSAGE_SENDER_SECRET`, or a row copied elsewhere. */
-export function openSubaccountToken(secret: Uint8Array, tenantId: string, accountSid: string, sealed: string): string | null {
-  const opened = aeadOpen(deriveMessageSenderSealingKey(secret, tenantId), Buffer.from(sealed, "base64url"), aad(tenantId, accountSid));
+export function openSubaccountToken(
+  secret: Uint8Array,
+  tenantId: string,
+  accountSid: string,
+  sealed: string,
+): string | null {
+  const opened = aeadOpen(
+    deriveMessageSenderSealingKey(secret, tenantId),
+    Buffer.from(sealed, "base64url"),
+    aad(tenantId, accountSid),
+  );
   return opened === null ? null : new TextDecoder().decode(opened);
 }
 
@@ -208,7 +246,10 @@ export interface PlatformSenderFacts {
  * What the console is shown: every fact but the sealed token, which no route returns. The
  * subaccount's SID is shown (it is an identifier, printed on every Twilio invoice), its token never.
  */
-export function senderView(c: MessageSenderConfig, platform: PlatformSenderFacts): Record<string, unknown> {
+export function senderView(
+  c: MessageSenderConfig,
+  platform: PlatformSenderFacts,
+): Record<string, unknown> {
   return {
     revision: c.revision,
     updatedAt: c.revision === 0 ? null : c.updatedAt,
@@ -230,7 +271,11 @@ export function senderView(c: MessageSenderConfig, platform: PlatformSenderFacts
       subaccount:
         c.smsSubaccountSid === null
           ? null
-          : { accountSid: c.smsSubaccountSid, fromNumber: c.smsSubaccountFromNumber, checkedAt: c.smsSubaccountCheckedAt },
+          : {
+              accountSid: c.smsSubaccountSid,
+              fromNumber: c.smsSubaccountFromNumber,
+              checkedAt: c.smsSubaccountCheckedAt,
+            },
       platformConfigured: platform.smsConfigured,
       subaccountSealing: platform.subaccountSealing,
     },

@@ -37,7 +37,8 @@ function oid(dotted: string): Buffer {
   const out: number[] = [a * 40 + b];
   for (const p of rest) {
     const stack: number[] = [p & 0x7f];
-    for (let v = Math.floor(p / 128); v > 0; v = Math.floor(v / 128)) stack.unshift((v & 0x7f) | 0x80);
+    for (let v = Math.floor(p / 128); v > 0; v = Math.floor(v / 128))
+      stack.unshift((v & 0x7f) | 0x80);
     out.push(...stack);
   }
   return tlv(0x06, Buffer.from(out));
@@ -48,10 +49,13 @@ function certificateTime(d: Date): Buffer {
   const year = d.getUTCFullYear();
   const body = `${p(year % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`;
   // UTCTime covers 1950–2049; GeneralizedTime past that (RFC 5280 §4.1.2.5).
-  return year < 2050 ? tlv(0x17, Buffer.from(body)) : tlv(0x18, Buffer.from(`${String(year)}${body.slice(2)}`));
+  return year < 2050
+    ? tlv(0x17, Buffer.from(body))
+    : tlv(0x18, Buffer.from(`${String(year)}${body.slice(2)}`));
 }
 
-const name = (cn: string): Buffer => seq(tlv(0x31, seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(cn, "utf8")))));
+const name = (cn: string): Buffer =>
+  seq(tlv(0x31, seq(oid("2.5.4.3"), tlv(0x0c, Buffer.from(cn, "utf8")))));
 const SHA256_WITH_RSA = (): Buffer => seq(oid("1.2.840.113549.1.1.11"), nul());
 
 /** A positive DER INTEGER of 16 random bytes: the top bit clear and the first byte non-zero, so it is minimal. */
@@ -76,7 +80,8 @@ export function encodeSelfSignedCertificate(input: SelfSignedCertificateInput): 
   if (input.commonName.length === 0 || input.commonName.length > 64) {
     throw new Error("a certificate common name must be 1 to 64 characters");
   }
-  if (input.notAfter.getTime() <= input.notBefore.getTime()) throw new Error("notAfter must be later than notBefore");
+  if (input.notAfter.getTime() <= input.notBefore.getTime())
+    throw new Error("notAfter must be later than notBefore");
   const spki = input.publicKey.export({ type: "spki", format: "der" });
   const subject = name(input.commonName);
   const tbs = seq(
@@ -89,7 +94,11 @@ export function encodeSelfSignedCertificate(input: SelfSignedCertificateInput): 
     spki,
   );
   const signature = cryptoSign("sha256", tbs, input.privateKey);
-  return seq(tbs, SHA256_WITH_RSA(), tlv(0x03, Buffer.concat([Buffer.from([0x00]), signature]))).toString("base64");
+  return seq(
+    tbs,
+    SHA256_WITH_RSA(),
+    tlv(0x03, Buffer.concat([Buffer.from([0x00]), signature])),
+  ).toString("base64");
 }
 
 /** How long a generated service-provider certificate is valid. Rotation is generating a new one. */
@@ -113,11 +122,21 @@ export function generateSamlServiceProviderCredential(input: {
   readonly validDays?: number;
   readonly modulusLength?: number;
 }): SamlServiceProviderCredential {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: input.modulusLength ?? 3072 });
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: input.modulusLength ?? 3072,
+  });
   const notBefore = new Date(input.now.getTime() - 5 * 60_000);
-  const notAfter = new Date(input.now.getTime() + (input.validDays ?? SAML_SP_CERTIFICATE_DAYS) * 86_400_000);
+  const notAfter = new Date(
+    input.now.getTime() + (input.validDays ?? SAML_SP_CERTIFICATE_DAYS) * 86_400_000,
+  );
   return {
     privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    certificate: encodeSelfSignedCertificate({ privateKey, publicKey, commonName: input.commonName, notBefore, notAfter }),
+    certificate: encodeSelfSignedCertificate({
+      privateKey,
+      publicKey,
+      commonName: input.commonName,
+      notBefore,
+      notAfter,
+    }),
   };
 }

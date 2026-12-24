@@ -20,8 +20,14 @@ const OTHER_TENANT = "00000000-0000-4000-8000-000000000002";
 
 /** One deployment secret, one key for every tenant: the per-tenant source is the app's business. */
 const KEY = new Uint8Array(32).fill(7);
-const sealer = buildCursorSealer(singleGenerationKeyRing(() => KEY, 1), { legacyPlaintext: "accept" });
-const refusing = buildCursorSealer(singleGenerationKeyRing(() => KEY, 1), { legacyPlaintext: "refuse" });
+const sealer = buildCursorSealer(
+  singleGenerationKeyRing(() => KEY, 1),
+  { legacyPlaintext: "accept" },
+);
+const refusing = buildCursorSealer(
+  singleGenerationKeyRing(() => KEY, 1),
+  { legacyPlaintext: "refuse" },
+);
 
 /** The body of an `s2.` cursor: everything after `s2.<generation>.`. */
 function bodyOf(sealed: string): string {
@@ -96,7 +102,10 @@ describe("cursor seal — the disclosure is closed", () => {
 
 describe("cursor seal — a legacy plaintext cursor passes through only when accepted", () => {
   it("is refused by name under the refusing policy, the deployment default (ADR-0612)", () => {
-    expect(refusing.open(PLAIN, ctx())).toEqual({ kind: "refused", reason: "plaintext_not_accepted" });
+    expect(refusing.open(PLAIN, ctx())).toEqual({
+      kind: "refused",
+      reason: "plaintext_not_accepted",
+    });
   });
 
   it("is reported as plain, with the value unchanged, under the accepting policy", () => {
@@ -140,9 +149,12 @@ describe("cursor seal — a prefixed value that will not open is refused", () =>
   });
 
   it("refuses a seal made under a different key", () => {
-    const rotated = buildCursorSealer(singleGenerationKeyRing(() => new Uint8Array(32).fill(9), 1), {
-      legacyPlaintext: "refuse",
-    });
+    const rotated = buildCursorSealer(
+      singleGenerationKeyRing(() => new Uint8Array(32).fill(9), 1),
+      {
+        legacyPlaintext: "refuse",
+      },
+    );
     expect(sealer.open(rotated.seal(PLAIN, ctx()), ctx()).kind).toBe("refused");
   });
 });
@@ -222,13 +234,18 @@ describe("cursor seal — generations (ADR-0612)", () => {
       keyFor: (_t, g) => (g === 2 ? NEW_KEY : g === 1 && previousHeld ? OLD_KEY : null),
     };
   }
-  const before = buildCursorSealer(singleGenerationKeyRing(() => OLD_KEY, 1), { legacyPlaintext: "refuse" });
+  const before = buildCursorSealer(
+    singleGenerationKeyRing(() => OLD_KEY, 1),
+    { legacyPlaintext: "refuse" },
+  );
 
   it("names the sealing generation in the tag", () => {
     expect(before.seal(PLAIN, ctx()).startsWith("s2.1.")).toBe(true);
-    expect(buildCursorSealer(ring(true), { legacyPlaintext: "refuse" }).seal(PLAIN, ctx()).startsWith("s2.2.")).toBe(
-      true,
-    );
+    expect(
+      buildCursorSealer(ring(true), { legacyPlaintext: "refuse" })
+        .seal(PLAIN, ctx())
+        .startsWith("s2.2."),
+    ).toBe(true);
   });
 
   it("opens a cursor sealed before a rotation while the previous generation is held", () => {
@@ -246,11 +263,15 @@ describe("cursor seal — generations (ADR-0612)", () => {
 
   it("opens an ADR-0346 s1 cursor as generation 1, and refuses it when generation 1 is gone", () => {
     const legacy = legacySealed(PLAIN, ctx(), OLD_KEY);
-    expect(buildCursorSealer(ring(true), { legacyPlaintext: "refuse" }).open(legacy, ctx())).toEqual({
+    expect(
+      buildCursorSealer(ring(true), { legacyPlaintext: "refuse" }).open(legacy, ctx()),
+    ).toEqual({
       kind: "opened",
       value: PLAIN,
     });
-    expect(buildCursorSealer(ring(false), { legacyPlaintext: "refuse" }).open(legacy, ctx())).toEqual({
+    expect(
+      buildCursorSealer(ring(false), { legacyPlaintext: "refuse" }).open(legacy, ctx()),
+    ).toEqual({
       kind: "refused",
       reason: "key_generation_not_held",
     });
@@ -280,20 +301,40 @@ describe("cursor seal — generations (ADR-0612)", () => {
       { current: 1, keyFor: () => ((asked += 1), KEY) },
       { legacyPlaintext: "accept" },
     );
-    for (const raw of ["s2.01.AAAA", "s2.0.AAAA", "s2.-1.AAAA", "s2.x.AAAA", "s2.AAAA", "s2.99999999.AAAA", "s2.."]) {
-      expect(counting.open(raw, ctx())).toEqual({ kind: "refused", reason: "not_for_this_request" });
+    for (const raw of [
+      "s2.01.AAAA",
+      "s2.0.AAAA",
+      "s2.-1.AAAA",
+      "s2.x.AAAA",
+      "s2.AAAA",
+      "s2.99999999.AAAA",
+      "s2..",
+    ]) {
+      expect(counting.open(raw, ctx())).toEqual({
+        kind: "refused",
+        reason: "not_for_this_request",
+      });
     }
     expect(asked).toBe(0);
   });
 
   it("refuses an envelope a later binary minted, even when plaintext is accepted", () => {
     // A plaintext keyset is base64url and never contains a `.`, so `s3.` is a sealed claim.
-    expect(sealer.open("s3.1.AAAA", ctx())).toEqual({ kind: "refused", reason: "not_for_this_request" });
-    expect(sealer.open("s10.AAAA", ctx())).toEqual({ kind: "refused", reason: "not_for_this_request" });
+    expect(sealer.open("s3.1.AAAA", ctx())).toEqual({
+      kind: "refused",
+      reason: "not_for_this_request",
+    });
+    expect(sealer.open("s10.AAAA", ctx())).toEqual({
+      kind: "refused",
+      reason: "not_for_this_request",
+    });
   });
 
   it("refuses to seal under a ring that does not hold its current generation", () => {
-    const broken = buildCursorSealer({ current: 3, keyFor: () => null }, { legacyPlaintext: "refuse" });
+    const broken = buildCursorSealer(
+      { current: 3, keyFor: () => null },
+      { legacyPlaintext: "refuse" },
+    );
     expect(() => broken.seal(PLAIN, ctx())).toThrow(/current generation 3/);
   });
 

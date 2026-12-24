@@ -26,9 +26,7 @@ export interface BuildErpEducationPackOptions {
  * entity by name, so it cross-validates only once resolved against a
  * registry that supplies the core pack.
  */
-export function buildErpEducationPack(
-  opts: BuildErpEducationPackOptions = {},
-): Manifest {
+export function buildErpEducationPack(opts: BuildErpEducationPackOptions = {}): Manifest {
   return {
     manifestVersion: "1.0",
     meta: {
@@ -39,9 +37,7 @@ export function buildErpEducationPack(
         opts.description ??
         "Education vertical (Student, Course, Enrollment) extending ERP Core — ties student records to the core billing Account, with FERPA education records (student contact info + recorded grades) classified as PII.",
       extends: [ERP_CORE_PACK_SLUG],
-      compliancePacks: [
-        ...(opts.compliancePacks ?? DEFAULT_EDUCATION_COMPLIANCE_PACKS),
-      ],
+      compliancePacks: [...(opts.compliancePacks ?? DEFAULT_EDUCATION_COMPLIANCE_PACKS)],
     },
     entities: [...ERP_EDUCATION_ENTITIES],
     relations: [...ERP_EDUCATION_RELATIONS],

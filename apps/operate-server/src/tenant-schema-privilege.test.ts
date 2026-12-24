@@ -47,20 +47,29 @@ describe("tenantSchemaPrivilegeReason", () => {
     const denied = pgError("42501", "permission denied for database crossengin");
     expect(tenantSchemaPrivilegeReason(denied, null)).toBe("tenant_schema_owner_unset");
     expect(tenantSchemaPrivilegeReason(denied, "owner_x")).toBe("privilege_missing");
-    expect(tenantSchemaPrivilegeReason(pgError("42501", 'permission denied to set role "owner_x"'), "owner_x")).toBe(
-      "privilege_missing",
-    );
+    expect(
+      tenantSchemaPrivilegeReason(
+        pgError("42501", 'permission denied to set role "owner_x"'),
+        "owner_x",
+      ),
+    ).toBe("privilege_missing");
   });
 
   it("claims a 22023 only for the configured owner's own role-does-not-exist message", () => {
-    expect(tenantSchemaPrivilegeReason(pgError("22023", 'role "owner_x" does not exist'), "owner_x")).toBe(
-      "owner_role_absent",
-    );
+    expect(
+      tenantSchemaPrivilegeReason(pgError("22023", 'role "owner_x" does not exist'), "owner_x"),
+    ).toBe("owner_role_absent");
     // 22023 is Postgres's generic invalid-parameter code: another role, another sentence or no owner
     // configured is not this refusal, and must stay unclassified.
-    expect(tenantSchemaPrivilegeReason(pgError("22023", 'role "someone" does not exist'), "owner_x")).toBeNull();
-    expect(tenantSchemaPrivilegeReason(pgError("22023", "invalid value for parameter"), "owner_x")).toBeNull();
-    expect(tenantSchemaPrivilegeReason(pgError("22023", 'role "owner_x" does not exist'), null)).toBeNull();
+    expect(
+      tenantSchemaPrivilegeReason(pgError("22023", 'role "someone" does not exist'), "owner_x"),
+    ).toBeNull();
+    expect(
+      tenantSchemaPrivilegeReason(pgError("22023", "invalid value for parameter"), "owner_x"),
+    ).toBeNull();
+    expect(
+      tenantSchemaPrivilegeReason(pgError("22023", 'role "owner_x" does not exist'), null),
+    ).toBeNull();
   });
 
   it("leaves every other failure unclassified", () => {
@@ -97,7 +106,9 @@ describe("ensureTenantServing", () => {
       MANIFEST,
     ).catch((e: unknown) => e)) as TenantSchemaPrivilegeRefused;
     expect(err.reason).toBe("owner_role_absent");
-    expect(err.message).toContain(`${TENANT_SCHEMA_OWNER_VAR}=owner_x names a role that does not exist`);
+    expect(err.message).toContain(
+      `${TENANT_SCHEMA_OWNER_VAR}=owner_x names a role that does not exist`,
+    );
   });
 
   it("rethrows anything else exactly as it was", async () => {
@@ -111,7 +122,9 @@ describe("the gateway cache's answer for it", () => {
     let builds = 0;
     const refused: string[] = [];
     const cache = new TenantGatewayCache({
-      source: { activeManifestFor: () => Promise.resolve(MANIFEST as unknown as Record<string, unknown>) },
+      source: {
+        activeManifestFor: () => Promise.resolve(MANIFEST as unknown as Record<string, unknown>),
+      },
       lineage: buildTenantManifestLineage(null),
       build: async (manifest, tenantId) => {
         builds += 1;

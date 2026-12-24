@@ -49,7 +49,10 @@ export interface OpenAiToolCall {
 /** A user message's content when it carries an attachment (ADR-0498). */
 export type OpenAiContentPart =
   | { readonly type: "text"; readonly text: string }
-  | { readonly type: "image_url"; readonly image_url: { readonly url: string; readonly detail: "high" } };
+  | {
+      readonly type: "image_url";
+      readonly image_url: { readonly url: string; readonly detail: "high" };
+    };
 
 export interface OpenAiMessage {
   readonly role: "system" | "user" | "assistant" | "tool";
@@ -112,16 +115,19 @@ export const OPENAI_ATTACHMENT_SUPPORT: AttachmentSupport = {
   "image/png": {
     accepted: true,
     inputTokenBound: 50_000,
-    basis: "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
+    basis:
+      "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
   },
   "image/jpeg": {
     accepted: true,
     inputTokenBound: 50_000,
-    basis: "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
+    basis:
+      "the largest documented high-detail per-image count among catalogued chat models (48,169), rounded up",
   },
   "application/pdf": {
     accepted: false,
-    reason: "this client sends no PDF part: the Chat Completions file part has not been verified against the API",
+    reason:
+      "this client sends no PDF part: the Chat Completions file part has not been verified against the API",
   },
 };
 
@@ -223,7 +229,12 @@ function toOpenAiMessage(m: LlmMessage): OpenAiMessage {
       ? m.content
       : [
           ...(m.content.length > 0 ? [{ type: "text" as const, text: m.content }] : []),
-          ...attachments.map((att): OpenAiContentPart => ({ type: "image_url", image_url: { url: attachmentDataUri(att), detail: "high" } })),
+          ...attachments.map(
+            (att): OpenAiContentPart => ({
+              type: "image_url",
+              image_url: { url: attachmentDataUri(att), detail: "high" },
+            }),
+          ),
         ];
   return {
     role: "user",

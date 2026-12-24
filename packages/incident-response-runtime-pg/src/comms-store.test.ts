@@ -242,9 +242,9 @@ describe("listForIncident", () => {
   it("rejects a non-positive limit before querying", async () => {
     const capture: Captured[] = [];
     const store = new PostgresCustomerCommsStore(mockConnection(capture));
-    await expect(
-      store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0),
-    ).rejects.toThrow(/positive/);
+    await expect(store.listForIncident("INC-2026-0007", EXPECT_ALL_READABLE, 0)).rejects.toThrow(
+      /positive/,
+    );
     expect(capture).toHaveLength(0);
   });
 

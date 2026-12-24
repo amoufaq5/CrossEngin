@@ -68,7 +68,11 @@ export const PV_REFUSAL_STATUS = Object.freeze({
 
 export type PvRefusal = keyof typeof PV_REFUSAL_STATUS;
 
-function refuse(code: PvRefusal, detail: string, facts?: Readonly<Record<string, unknown>>): WriteGuardBlock {
+function refuse(
+  code: PvRefusal,
+  detail: string,
+  facts?: Readonly<Record<string, unknown>>,
+): WriteGuardBlock {
   return facts === undefined
     ? { status: PV_REFUSAL_STATUS[code], error: code, detail }
     : { status: PV_REFUSAL_STATUS[code], error: code, detail, facts };
@@ -153,7 +157,11 @@ export const PV_EFFECT_STAMPS: readonly EffectStamp[] = Object.freeze([
 export type PvAuthority = "sfda" | "ede" | "eda" | "other";
 
 /** The authority a case occurring in a country reports to, for the markets this pack serves first. */
-export const PV_COUNTRY_AUTHORITY: Readonly<Record<string, PvAuthority>> = Object.freeze({ SA: "sfda", AE: "ede", EG: "eda" });
+export const PV_COUNTRY_AUTHORITY: Readonly<Record<string, PvAuthority>> = Object.freeze({
+  SA: "sfda",
+  AE: "ede",
+  EG: "eda",
+});
 
 export function authorityForCountry(country: string | null): PvAuthority {
   return (country !== null ? PV_COUNTRY_AUTHORITY[country.toUpperCase()] : undefined) ?? "other";
@@ -184,10 +192,17 @@ export function isSeriousCase(c: EntityRecord): boolean {
 }
 
 export function caseFacts(c: EntityRecord): PvCaseFacts {
-  return { caseKind: text(c, "case_kind") ?? "adverse_event", serious: isSeriousCase(c), expectedness: text(c, "expectedness") ?? "unknown" };
+  return {
+    caseKind: text(c, "case_kind") ?? "adverse_event",
+    serious: isSeriousCase(c),
+    expectedness: text(c, "expectedness") ?? "unknown",
+  };
 }
 
-const QUALITY_KINDS: ReadonlySet<string> = new Set(["quality_complaint", "adverse_event_with_quality_defect"]);
+const QUALITY_KINDS: ReadonlySet<string> = new Set([
+  "quality_complaint",
+  "adverse_event_with_quality_defect",
+]);
 
 /** Whether a case reports a product quality defect, which the recall flow and SFDA's one day read. */
 export function isQualityCase(caseKind: string): boolean {
@@ -199,15 +214,27 @@ export function authorityDeadline(authority: PvAuthority, facts: PvCaseFacts): P
   const expected = facts.expectedness === "expected";
   switch (authority) {
     case "sfda":
-      if (isQualityCase(facts.caseKind)) return { days: 1, basis: "SFDA GVP v4.1 VI.C.3: product quality — immediately (within 1 day)" };
-      if (facts.caseKind === "lack_of_efficacy") return { days: 15, basis: "SFDA GVP v4.1 VI.C.3: lack of efficacy — 15 days" };
+      if (isQualityCase(facts.caseKind))
+        return {
+          days: 1,
+          basis: "SFDA GVP v4.1 VI.C.3: product quality — immediately (within 1 day)",
+        };
+      if (facts.caseKind === "lack_of_efficacy")
+        return { days: 15, basis: "SFDA GVP v4.1 VI.C.3: lack of efficacy — 15 days" };
       if (facts.serious) return { days: 15, basis: "SFDA GVP v4.1 VI.C.3: serious — 15 days" };
       return expected
         ? { days: 90, basis: "SFDA GVP v4.1 VI.C.3: non-serious expected — 90 days" }
-        : { days: 15, basis: "SFDA GVP v4.1 VI.C.3: non-serious unexpected (or not assessed) — 15 days" };
+        : {
+            days: 15,
+            basis: "SFDA GVP v4.1 VI.C.3: non-serious unexpected (or not assessed) — 15 days",
+          };
     case "ede":
       return facts.serious || isQualityCase(facts.caseKind)
-        ? { days: 5, basis: "EDE Resolution 27/2026 GVP: serious — initial report within 5 days, final within 15" }
+        ? {
+            days: 5,
+            basis:
+              "EDE Resolution 27/2026 GVP: serious — initial report within 5 days, final within 15",
+          }
         : { days: 90, basis: "EDE Resolution 27/2026 GVP: non-serious — 90 days" };
     case "eda":
       return facts.serious || isQualityCase(facts.caseKind)
@@ -258,7 +285,11 @@ export const PV_DUE_SOON_DAYS = 2;
 export type PvDeadlineStanding = "overdue" | "due_soon" | "pending";
 
 /** Where a due date stands on a day: past due, due within two days (today included), or later. */
-export function deadlineStanding(dueOn: string, today: string, soonDays = PV_DUE_SOON_DAYS): PvDeadlineStanding {
+export function deadlineStanding(
+  dueOn: string,
+  today: string,
+  soonDays = PV_DUE_SOON_DAYS,
+): PvDeadlineStanding {
   if (dueOn < today) return "overdue";
   if (dueOn <= pvAddDays(today, soonDays)) return "due_soon";
   return "pending";
@@ -296,7 +327,12 @@ export function pvAddDays(isoDay: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-async function all(store: EntityStore, tenantId: string, entity: string, filters: readonly ListFilter[]): Promise<EntityRecord[]> {
+async function all(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+): Promise<EntityRecord[]> {
   const out: EntityRecord[] = [];
   let cursor: string | null = null;
   for (let pages = 0; pages < 100; pages++) {
@@ -310,13 +346,24 @@ async function all(store: EntityStore, tenantId: string, entity: string, filters
 
 const eq = (field: string, value: string): ListFilter => ({ field, op: "eq", value });
 
-async function get(store: EntityStore, tenantId: string, entity: string, id: string | null): Promise<EntityRecord | null> {
+async function get(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  id: string | null,
+): Promise<EntityRecord | null> {
   return id === null ? null : store.get(tenantId, entity, id);
 }
 
 /** The submissions of a case that still count: every one not cancelled. */
-async function liveSubmissions(store: EntityStore, tenantId: string, caseId: string): Promise<EntityRecord[]> {
-  return (await all(store, tenantId, PV_ENTITY.submission, [eq("case_id", caseId)])).filter((s) => text(s, "state") !== "cancelled");
+async function liveSubmissions(
+  store: EntityStore,
+  tenantId: string,
+  caseId: string,
+): Promise<EntityRecord[]> {
+  return (await all(store, tenantId, PV_ENTITY.submission, [eq("case_id", caseId)])).filter(
+    (s) => text(s, "state") !== "cancelled",
+  );
 }
 
 // ---- the case -----------------------------------------------------------------------------------
@@ -347,7 +394,12 @@ export const PV_CASE_CONTENT_FIELDS = [
   "outcome",
 ] as const;
 
-const LOCKED_CASE_STATES: ReadonlySet<string> = new Set(["reviewed", "submitted", "closed", "invalid"]);
+const LOCKED_CASE_STATES: ReadonlySet<string> = new Set([
+  "reviewed",
+  "submitted",
+  "closed",
+  "invalid",
+]);
 
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -364,18 +416,29 @@ export function missingMinimumCriteria(c: EntityRecord): string[] {
   if ((text(c, "case_kind") ?? "") !== "quality_complaint") {
     const sex = text(c, "patient_sex");
     const age = text(c, "patient_age_group");
-    if ((sex === null || sex === "unknown") && (age === null || age === "unknown")) missing.push("patient_sex_or_age_group");
+    if ((sex === null || sex === "unknown") && (age === null || age === "unknown"))
+      missing.push("patient_sex_or_age_group");
   }
   return missing;
 }
 
-function fourEyes(input: WriteGuardInput, forbidden: readonly (string | null)[], act: string): WriteGuardBlock | null {
+function fourEyes(
+  input: WriteGuardInput,
+  forbidden: readonly (string | null)[],
+  act: string,
+): WriteGuardBlock | null {
   const actor = text(input.after, "updated_by");
   if (actor === null) {
-    return refuse("pv_actor_unattributed", `${act} must be done by a named person, so that it can be shown to be a second person`);
+    return refuse(
+      "pv_actor_unattributed",
+      `${act} must be done by a named person, so that it can be shown to be a second person`,
+    );
   }
   if (forbidden.some((f) => f !== null && f === actor)) {
-    return refuse("pv_four_eyes", `${act} must be done by someone other than whoever entered, triaged or last changed the case`);
+    return refuse(
+      "pv_four_eyes",
+      `${act} must be done by someone other than whoever entered, triaged or last changed the case`,
+    );
   }
   return null;
 }
@@ -401,31 +464,71 @@ function caseGuard(config: PharmacovigilanceConfig): WriteGuard {
         }
       }
       const dayZero = day(a["day_zero"]);
-      if (dayZero !== null && dayZero > today) return refuse("pv_day_zero_in_future", "day zero is the day the report was first received, which cannot be after today");
+      if (dayZero !== null && dayZero > today)
+        return refuse(
+          "pv_day_zero_in_future",
+          "day zero is the day the report was first received, which cannot be after today",
+        );
       const onset = day(a["event_onset_on"]);
-      if (onset !== null && onset > today) return refuse("pv_date_invalid", "the event cannot have started after today");
-      if (a["reporter_is_patient"] === true && (text(a, "reporter_name") !== null || text(a, "reporter_contact") !== null)) {
+      if (onset !== null && onset > today)
+        return refuse("pv_date_invalid", "the event cannot have started after today");
+      if (
+        a["reporter_is_patient"] === true &&
+        (text(a, "reporter_name") !== null || text(a, "reporter_contact") !== null)
+      ) {
         return refuse(
           "pv_patient_identity_not_recorded",
           "a reporter who is the patient is recorded by qualification and country only: their name or contact would identify the patient",
         );
       }
       const lotId = text(a, "pharma_lot_id");
-      if (lotId !== null && (b === null || lotId !== text(b, "pharma_lot_id") || text(a, "pharma_product_id") !== text(b, "pharma_product_id"))) {
+      if (
+        lotId !== null &&
+        (b === null ||
+          lotId !== text(b, "pharma_lot_id") ||
+          text(a, "pharma_product_id") !== text(b, "pharma_product_id"))
+      ) {
         const lot = await get(input.store, input.tenantId, "PharmaLot", lotId);
         if (lot !== null && text(lot, "pharma_product_id") !== text(a, "pharma_product_id")) {
-          return refuse("pv_lot_product_mismatch", "the batch named is not a batch of the product named");
+          return refuse(
+            "pv_lot_product_mismatch",
+            "the batch named is not a batch of the product named",
+          );
         }
       }
       const assessment = text(a, "quality_assessment");
-      if (b !== null && text(b, "recall_id") !== null && assessment !== "recall_required" && text(b, "quality_assessment") === "recall_required") {
-        return refuse("pv_recall_already_raised", "a recall has been raised from this case; decide it on the recall itself");
+      if (
+        b !== null &&
+        text(b, "recall_id") !== null &&
+        assessment !== "recall_required" &&
+        text(b, "quality_assessment") === "recall_required"
+      ) {
+        return refuse(
+          "pv_recall_already_raised",
+          "a recall has been raised from this case; decide it on the recall itself",
+        );
       }
-      if (assessment === "recall_required" && (b === null || text(b, "quality_assessment") !== "recall_required")) {
-        if (!isQualityCase(text(a, "case_kind") ?? "")) return refuse("pv_recall_needs_quality_complaint", "only a case reporting a quality defect raises a recall");
-        if (lotId === null) return refuse("pv_recall_needs_lot", "name the batch (pharma_lot_id) the defect is in before requiring a recall");
-        if (text(a, "proposed_recall_class") === null) return refuse("pv_recall_class_required", "set the proposed recall class before requiring a recall");
-        if (text(b, "state") === "invalid") return refuse("pv_case_invalid", "a case found not to be valid raises nothing");
+      if (
+        assessment === "recall_required" &&
+        (b === null || text(b, "quality_assessment") !== "recall_required")
+      ) {
+        if (!isQualityCase(text(a, "case_kind") ?? ""))
+          return refuse(
+            "pv_recall_needs_quality_complaint",
+            "only a case reporting a quality defect raises a recall",
+          );
+        if (lotId === null)
+          return refuse(
+            "pv_recall_needs_lot",
+            "name the batch (pharma_lot_id) the defect is in before requiring a recall",
+          );
+        if (text(a, "proposed_recall_class") === null)
+          return refuse(
+            "pv_recall_class_required",
+            "set the proposed recall class before requiring a recall",
+          );
+        if (text(b, "state") === "invalid")
+          return refuse("pv_case_invalid", "a case found not to be valid raises nothing");
       }
       return null;
     }
@@ -437,15 +540,26 @@ function caseGuard(config: PharmacovigilanceConfig): WriteGuard {
     if (to === "triaged" && text(b, "state") === "received") {
       const missing = missingMinimumCriteria(a);
       if (missing.length > 0) {
-        return refuse("pv_minimum_criteria_unmet", "the case does not yet hold the minimum information for a report; invalidate it or complete it", { missing });
+        return refuse(
+          "pv_minimum_criteria_unmet",
+          "the case does not yet hold the minimum information for a report; invalidate it or complete it",
+          { missing },
+        );
       }
       return null;
     }
     if (to === "reviewed" && id !== null) {
-      const eyes = fourEyes(input, [text(b, "created_by"), text(b, "triaged_by"), text(b, "updated_by")], "Reviewing a safety case");
+      const eyes = fourEyes(
+        input,
+        [text(b, "created_by"), text(b, "triaged_by"), text(b, "updated_by")],
+        "Reviewing a safety case",
+      );
       if (eyes !== null) return eyes;
       if ((await liveSubmissions(input.store, input.tenantId, id)).length === 0) {
-        return refuse("pv_no_submission_planned", "plan the case's submissions (to the marketing authorisation holder, the authority, or both) before reviewing it");
+        return refuse(
+          "pv_no_submission_planned",
+          "plan the case's submissions (to the marketing authorisation holder, the authority, or both) before reviewing it",
+        );
       }
       return null;
     }
@@ -453,15 +567,32 @@ function caseGuard(config: PharmacovigilanceConfig): WriteGuard {
       const live = await liveSubmissions(input.store, input.tenantId, id);
       const outstanding = live.filter((s) => text(s, "state") === "due").map((s) => s["id"]);
       if (live.length === 0 || outstanding.length > 0) {
-        return refuse("pv_submissions_outstanding", "every planned submission must be submitted before the case is", { outstanding });
+        return refuse(
+          "pv_submissions_outstanding",
+          "every planned submission must be submitted before the case is",
+          { outstanding },
+        );
       }
       return null;
     }
-    if (to === "triaged" && (text(b, "state") === "submitted" || text(b, "state") === "closed") && id !== null) {
-      const followUps = (await all(input.store, input.tenantId, PV_ENTITY.followUp, [eq("case_id", id)])).filter((f) => f["significant"] === true);
-      const covered = new Set((await liveSubmissions(input.store, input.tenantId, id)).map((s) => text(s, "follow_up_id")));
+    if (
+      to === "triaged" &&
+      (text(b, "state") === "submitted" || text(b, "state") === "closed") &&
+      id !== null
+    ) {
+      const followUps = (
+        await all(input.store, input.tenantId, PV_ENTITY.followUp, [eq("case_id", id)])
+      ).filter((f) => f["significant"] === true);
+      const covered = new Set(
+        (await liveSubmissions(input.store, input.tenantId, id)).map((s) =>
+          text(s, "follow_up_id"),
+        ),
+      );
       if (!followUps.some((f) => !covered.has(text(f, "id")))) {
-        return refuse("pv_reopen_needs_follow_up", "a case is reopened for a significant follow-up that no submission yet carries; record the follow-up first");
+        return refuse(
+          "pv_reopen_needs_follow_up",
+          "a case is reopened for a significant follow-up that no submission yet carries; record the follow-up first",
+        );
       }
       return null;
     }
@@ -473,22 +604,40 @@ function caseGuard(config: PharmacovigilanceConfig): WriteGuard {
 
 function followUpGuard(config: PharmacovigilanceConfig): WriteGuard {
   return async (input) => {
-    if (input.entity !== PV_ENTITY.followUp || input.operation === "delete" || input.operation === "transition") return null;
+    if (
+      input.entity !== PV_ENTITY.followUp ||
+      input.operation === "delete" ||
+      input.operation === "transition"
+    )
+      return null;
     const a = input.after;
     const c = await get(input.store, input.tenantId, PV_ENTITY.case, text(a, "case_id"));
     if (c === null) return null;
-    if (text(c, "state") === "invalid") return refuse("pv_case_invalid", "a case found not to be valid takes no follow-up");
+    if (text(c, "state") === "invalid")
+      return refuse("pv_case_invalid", "a case found not to be valid takes no follow-up");
     if (input.before !== null && text(input.before, "case_id") !== text(a, "case_id")) {
       return refuse("pv_follow_up_mismatch", "a follow-up stays with the case it was recorded for");
     }
     const received = day(a["received_on"]);
     const dayZero = day(c["day_zero"]);
-    if (received !== null && (received > todayOf(config) || (dayZero !== null && received < dayZero))) {
-      return refuse("pv_date_invalid", "a follow-up is received on or after the case's day zero, and not after today");
+    if (
+      received !== null &&
+      (received > todayOf(config) || (dayZero !== null && received < dayZero))
+    ) {
+      return refuse(
+        "pv_date_invalid",
+        "a follow-up is received on or after the case's day zero, and not after today",
+      );
     }
     if (input.before !== null && input.id !== null) {
-      const carried = (await liveSubmissions(input.store, input.tenantId, text(c, "id") ?? "")).some((s) => text(s, "follow_up_id") === input.id);
-      if (carried) return refuse("pv_follow_up_locked", "a follow-up a submission carries is fixed; record a further follow-up instead");
+      const carried = (
+        await liveSubmissions(input.store, input.tenantId, text(c, "id") ?? "")
+      ).some((s) => text(s, "follow_up_id") === input.id);
+      if (carried)
+        return refuse(
+          "pv_follow_up_locked",
+          "a follow-up a submission carries is fixed; record a further follow-up instead",
+        );
     }
     return null;
   };
@@ -497,7 +646,12 @@ function followUpGuard(config: PharmacovigilanceConfig): WriteGuard {
 // ---- submissions --------------------------------------------------------------------------------
 
 /** What a submission may still change once it is submitted. */
-const AFTER_SUBMISSION_FIELDS: ReadonlySet<string> = new Set(["acknowledged_on", "acknowledgement_reference", "updated_at", "updated_by"]);
+const AFTER_SUBMISSION_FIELDS: ReadonlySet<string> = new Set([
+  "acknowledged_on",
+  "acknowledgement_reference",
+  "updated_at",
+  "updated_by",
+]);
 
 function submissionGuard(config: PharmacovigilanceConfig): WriteGuard {
   return async (input) => {
@@ -511,13 +665,20 @@ function submissionGuard(config: PharmacovigilanceConfig): WriteGuard {
       if (b !== null) {
         const state = text(b, "state") ?? "due";
         if (state !== "due") {
-          const changed = Object.keys(a).filter((k) => !AFTER_SUBMISSION_FIELDS.has(k) && !same(a[k], b[k]));
+          const changed = Object.keys(a).filter(
+            (k) => !AFTER_SUBMISSION_FIELDS.has(k) && !same(a[k], b[k]),
+          );
           if (state !== "submitted" || changed.length > 0) {
-            return refuse("pv_submission_locked", "a submitted, acknowledged or cancelled submission is fixed; only its acknowledgement may be recorded", { fields: changed });
+            return refuse(
+              "pv_submission_locked",
+              "a submitted, acknowledged or cancelled submission is fixed; only its acknowledgement may be recorded",
+              { fields: changed },
+            );
           }
           return null;
         }
-        if (text(b, "case_id") !== text(a, "case_id")) return refuse("pv_follow_up_mismatch", "a submission stays with its case");
+        if (text(b, "case_id") !== text(a, "case_id"))
+          return refuse("pv_follow_up_mismatch", "a submission stays with its case");
       }
       if (c === null) return null;
       if (b === null && (text(c, "state") === "invalid" || text(c, "state") === "closed")) {
@@ -526,18 +687,29 @@ function submissionGuard(config: PharmacovigilanceConfig): WriteGuard {
       const followUpId = text(a, "follow_up_id");
       if (followUpId !== null) {
         const f = await get(input.store, input.tenantId, PV_ENTITY.followUp, followUpId);
-        if (f !== null && text(f, "case_id") !== text(c, "id")) return refuse("pv_follow_up_mismatch", "the follow-up named belongs to another case");
+        if (f !== null && text(f, "case_id") !== text(c, "id"))
+          return refuse("pv_follow_up_mismatch", "the follow-up named belongs to another case");
       }
       const kind = text(a, "recipient_kind");
       const facts = caseFacts(c);
       if (kind === "authority") {
-        if (text(a, "authority") === null) return refuse("pv_recipient_incomplete", "name the authority a submission to an authority goes to");
+        if (text(a, "authority") === null)
+          return refuse(
+            "pv_recipient_incomplete",
+            "name the authority a submission to an authority goes to",
+          );
       } else if (kind === "marketing_authorisation_holder") {
         const days = int(a["exchange_agreement_days"]);
         if (text(a, "mah_name") === null || days === null) {
-          return refuse("pv_recipient_incomplete", "a submission to the marketing authorisation holder names the holder and the exchange agreement's days");
+          return refuse(
+            "pv_recipient_incomplete",
+            "a submission to the marketing authorisation holder names the holder and the exchange agreement's days",
+          );
         }
-        const ceiling = authorityDeadline(authorityForCountry(text(c, "country_of_occurrence")), facts);
+        const ceiling = authorityDeadline(
+          authorityForCountry(text(c, "country_of_occurrence")),
+          facts,
+        );
         if (days > ceiling.days) {
           return refuse(
             "pv_exchange_days_exceed_authority",
@@ -551,9 +723,15 @@ function submissionGuard(config: PharmacovigilanceConfig): WriteGuard {
           (s) =>
             text(s, "follow_up_id") === followUpId &&
             text(s, "recipient_kind") === kind &&
-            (kind === "authority" ? text(s, "authority") === text(a, "authority") : text(s, "mah_name") === text(a, "mah_name")),
+            (kind === "authority"
+              ? text(s, "authority") === text(a, "authority")
+              : text(s, "mah_name") === text(a, "mah_name")),
         );
-        if (dup) return refuse("pv_submission_duplicate", "this report to this recipient is already planned");
+        if (dup)
+          return refuse(
+            "pv_submission_duplicate",
+            "this report to this recipient is already planned",
+          );
       }
       return null;
     }
@@ -562,45 +740,76 @@ function submissionGuard(config: PharmacovigilanceConfig): WriteGuard {
     const to = text(a, "state");
     if (to === "submitted") {
       if (c !== null && text(c, "state") !== "reviewed" && text(c, "state") !== "submitted") {
-        return refuse("pv_case_not_reviewed", "a report is submitted only after a second person has reviewed the case");
+        return refuse(
+          "pv_case_not_reviewed",
+          "a report is submitted only after a second person has reviewed the case",
+        );
       }
       const submittedOn = day(a["submitted_on"]);
-      if (submittedOn === null) return refuse("pv_submitted_on_required", "set the date the report was sent (submitted_on) before marking it submitted");
+      if (submittedOn === null)
+        return refuse(
+          "pv_submitted_on_required",
+          "set the date the report was sent (submitted_on) before marking it submitted",
+        );
       const clockStart = day(b["clock_start_on"]);
       if (submittedOn > today || (clockStart !== null && submittedOn < clockStart)) {
-        return refuse("pv_date_invalid", "a report is sent on or after its clock started, and not after today");
+        return refuse(
+          "pv_date_invalid",
+          "a report is sent on or after its clock started, and not after today",
+        );
       }
       const due = day(b["due_on"]);
       const reason = text(a, "late_reason");
       if (due !== null && submittedOn > due && (reason === null || reason.length < 10)) {
-        return refuse("pv_late_reason_required", `this report was due on ${due}; record why it was late (late_reason) and it is recorded as late`, { dueOn: due });
+        return refuse(
+          "pv_late_reason_required",
+          `this report was due on ${due}; record why it was late (late_reason) and it is recorded as late`,
+          { dueOn: due },
+        );
       }
       return null;
     }
     if (to === "cancelled" && (text(a, "cancel_reason") ?? "").length < 5) {
-      return refuse("pv_cancel_reason_required", "record why this submission is not needed (cancel_reason)");
+      return refuse(
+        "pv_cancel_reason_required",
+        "record why this submission is not needed (cancel_reason)",
+      );
     }
     return null;
   };
 }
 
 /** The guards, wired by `compileOperateServer` when the pack's pharmacovigilance entities are present. */
-export function pharmacovigilanceGuards(config: PharmacovigilanceConfig = {}): readonly WriteGuard[] {
+export function pharmacovigilanceGuards(
+  config: PharmacovigilanceConfig = {},
+): readonly WriteGuard[] {
   return [caseGuard(config), followUpGuard(config), submissionGuard(config)];
 }
 
 // ---- effects ------------------------------------------------------------------------------------
 
 function entered(input: WriteEffectInput, field: string, state: string): boolean {
-  return input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state;
+  return (
+    input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state
+  );
 }
 
-async function stamp(input: WriteEffectInput, entity: string, id: string, patch: EntityRecord): Promise<void> {
+async function stamp(
+  input: WriteEffectInput,
+  entity: string,
+  id: string,
+  patch: EntityRecord,
+): Promise<void> {
   await input.store.update(input.tenantId, entity, id, patch);
 }
 
 /** The clock start and due date of one submission, from its case and its follow-up. */
-async function deadlineStamp(store: EntityStore, tenantId: string, sub: EntityRecord, c: EntityRecord): Promise<EntityRecord> {
+async function deadlineStamp(
+  store: EntityStore,
+  tenantId: string,
+  sub: EntityRecord,
+  c: EntityRecord,
+): Promise<EntityRecord> {
   const followUp = await get(store, tenantId, PV_ENTITY.followUp, text(sub, "follow_up_id"));
   const clockStart = day(followUp?.["received_on"]) ?? day(c["day_zero"]);
   const deadline = submissionDeadline({
@@ -631,33 +840,51 @@ function stampEffect(): WriteEffect {
     if (input.id === null) return;
     if (input.entity === PV_ENTITY.case) {
       const actor = text(input.after, "updated_by");
-      if (input.operation === "transition" && entered(input, "state", "triaged") && text(input.before, "state") === "received") {
+      if (
+        input.operation === "transition" &&
+        entered(input, "state", "triaged") &&
+        text(input.before, "state") === "received"
+      ) {
         await stamp(input, PV_ENTITY.case, input.id, { triaged_by: actor });
       }
       if (input.operation === "transition" && entered(input, "state", "reviewed")) {
         await stamp(input, PV_ENTITY.case, input.id, { reviewed_by: actor });
       }
       if (input.operation === "update") {
-        for (const sub of await all(input.store, input.tenantId, PV_ENTITY.submission, [eq("case_id", input.id)])) {
+        for (const sub of await all(input.store, input.tenantId, PV_ENTITY.submission, [
+          eq("case_id", input.id),
+        ])) {
           if (text(sub, "state") !== "due") continue;
           const next = await deadlineStamp(input.store, input.tenantId, sub, input.after);
-          if (changedStamp(sub, next)) await stamp(input, PV_ENTITY.submission, String(sub["id"]), next);
+          if (changedStamp(sub, next))
+            await stamp(input, PV_ENTITY.submission, String(sub["id"]), next);
         }
       }
       return;
     }
     if (input.entity === PV_ENTITY.submission) {
-      if (input.operation === "create" || (input.operation === "update" && text(input.after, "state") === "due")) {
-        const c = await get(input.store, input.tenantId, PV_ENTITY.case, text(input.after, "case_id"));
+      if (
+        input.operation === "create" ||
+        (input.operation === "update" && text(input.after, "state") === "due")
+      ) {
+        const c = await get(
+          input.store,
+          input.tenantId,
+          PV_ENTITY.case,
+          text(input.after, "case_id"),
+        );
         if (c === null) return;
         const next = await deadlineStamp(input.store, input.tenantId, input.after, c);
-        if (changedStamp(input.after, next)) await stamp(input, PV_ENTITY.submission, input.id, next);
+        if (changedStamp(input.after, next))
+          await stamp(input, PV_ENTITY.submission, input.id, next);
         return;
       }
       if (input.operation === "transition" && entered(input, "state", "submitted")) {
         const due = day(input.after["due_on"]);
         const sent = day(input.after["submitted_on"]);
-        await stamp(input, PV_ENTITY.submission, input.id, { submitted_late: due !== null && sent !== null && sent > due });
+        await stamp(input, PV_ENTITY.submission, input.id, {
+          submitted_late: due !== null && sent !== null && sent > due,
+        });
       }
     }
   };
@@ -672,8 +899,13 @@ function stampEffect(): WriteEffect {
  */
 function recallEffect(config: PharmacovigilanceConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== PV_ENTITY.case || input.operation !== "update" || input.id === null) return;
-    if (!entered(input, "quality_assessment", "recall_required") || text(input.after, "recall_id") !== null) return;
+    if (input.entity !== PV_ENTITY.case || input.operation !== "update" || input.id === null)
+      return;
+    if (
+      !entered(input, "quality_assessment", "recall_required") ||
+      text(input.after, "recall_id") !== null
+    )
+      return;
     const lotId = text(input.after, "pharma_lot_id");
     const recallClass = text(input.after, "proposed_recall_class");
     if (lotId === null || recallClass === null) return;
@@ -693,11 +925,19 @@ function recallEffect(config: PharmacovigilanceConfig): WriteEffect {
     });
     const recallId = text(recall, "id");
     if (recallId === null) return;
-    await input.store.create(input.tenantId, "RecallLot", { recall_id: recallId, pharma_lot_id: lotId, created_at: now, updated_at: now, ...by });
+    await input.store.create(input.tenantId, "RecallLot", {
+      recall_id: recallId,
+      pharma_lot_id: lotId,
+      created_at: now,
+      updated_at: now,
+      ...by,
+    });
     await stamp(input, PV_ENTITY.case, input.id, { recall_id: recallId });
   };
 }
 
-export function pharmacovigilanceEffects(config: PharmacovigilanceConfig = {}): readonly WriteEffect[] {
+export function pharmacovigilanceEffects(
+  config: PharmacovigilanceConfig = {},
+): readonly WriteEffect[] {
   return [stampEffect(), recallEffect(config)];
 }

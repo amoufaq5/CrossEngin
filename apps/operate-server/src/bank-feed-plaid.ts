@@ -1,4 +1,10 @@
-import { createHash, createPublicKey, timingSafeEqual, verify as verifySignature, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  timingSafeEqual,
+  verify as verifySignature,
+  type KeyObject,
+} from "node:crypto";
 
 import {
   BankFeedError,
@@ -85,23 +91,47 @@ export class PlaidProvider implements BankFeedProvider {
     this.now = options.now ?? (() => new Date());
   }
 
-  private async call(path: string, body: Record<string, unknown>): Promise<Readonly<Record<string, unknown>>> {
+  private async call(
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<Readonly<Record<string, unknown>>> {
     const r = await requestJson(this.fetchFn, "Plaid", `${this.baseUrl}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ client_id: this.options.clientId, secret: this.options.secret, ...body }),
+      body: JSON.stringify({
+        client_id: this.options.clientId,
+        secret: this.options.secret,
+        ...body,
+      }),
     });
     const out = rec(r.body);
     if (r.status === 200) return out;
     const code = str(out["error_code"]) ?? `http_${r.status.toString()}`;
     if (CONSENT_ENDED.has(code)) {
-      throw new BankFeedError("consent_ended", `plaid_${code.toLowerCase()}`, `Plaid says the item needs to be reconnected (${code})`);
+      throw new BankFeedError(
+        "consent_ended",
+        `plaid_${code.toLowerCase()}`,
+        `Plaid says the item needs to be reconnected (${code})`,
+      );
     }
-    if (code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION") throw new BankFeedError("retryable", "plaid_sync_mutation", "Plaid's data changed during the sync");
+    if (code === "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION")
+      throw new BankFeedError(
+        "retryable",
+        "plaid_sync_mutation",
+        "Plaid's data changed during the sync",
+      );
     if (code === "PRODUCT_NOT_READY" || out["error_type"] === "RATE_LIMIT_EXCEEDED") {
-      throw new BankFeedError("retryable", `plaid_${code.toLowerCase()}`, `Plaid is not ready (${code})`);
+      throw new BankFeedError(
+        "retryable",
+        `plaid_${code.toLowerCase()}`,
+        `Plaid is not ready (${code})`,
+      );
     }
-    throw new BankFeedError("rejected", `plaid_${code.toLowerCase()}`, `Plaid refused the request (${code})`);
+    throw new BankFeedError(
+      "rejected",
+      `plaid_${code.toLowerCase()}`,
+      `Plaid refused the request (${code})`,
+    );
   }
 
   async start(ctx: BankFeedConnectContext): Promise<BankFeedConnectStart> {
@@ -112,12 +142,19 @@ export class PlaidProvider implements BankFeedProvider {
       language: "en",
       user: { client_user_id: ctx.connectionId },
       redirect_uri: ctx.returnUrl,
-      ...(this.options.webhookBaseUrl !== null ? { webhook: `${this.options.webhookBaseUrl}/v1/webhooks/bank-feeds/plaid/${ctx.tenantToken}` } : {}),
+      ...(this.options.webhookBaseUrl !== null
+        ? {
+            webhook: `${this.options.webhookBaseUrl}/v1/webhooks/bank-feeds/plaid/${ctx.tenantToken}`,
+          }
+        : {}),
       // Update mode (a reconnect) names the item's access token and no products.
-      ...(reconnectToken !== null ? { access_token: reconnectToken } : { products: ["transactions"] }),
+      ...(reconnectToken !== null
+        ? { access_token: reconnectToken }
+        : { products: ["transactions"] }),
     });
     const linkToken = str(created["link_token"]);
-    if (linkToken === null) throw new BankFeedError("rejected", "plaid_no_link_token", "Plaid returned no link token");
+    if (linkToken === null)
+      throw new BankFeedError("rejected", "plaid_no_link_token", "Plaid returned no link token");
     return {
       credentials: reconnectToken !== null ? { reconnecting: ctx.reconnecting } : {},
       lookupHandle: null,
@@ -125,7 +162,10 @@ export class PlaidProvider implements BankFeedProvider {
     };
   }
 
-  async complete(pending: ProviderCredentials, returned: Readonly<Record<string, string>>): Promise<BankFeedConnectComplete> {
+  async complete(
+    pending: ProviderCredentials,
+    returned: Readonly<Record<string, string>>,
+  ): Promise<BankFeedConnectComplete> {
     const previous = rec(rec(pending)["reconnecting"]);
     const publicToken = returned["public_token"];
     let accessToken: string;
@@ -134,14 +174,26 @@ export class PlaidProvider implements BankFeedProvider {
       // Update mode returns no public token: the item and its access token are the ones it held.
       const held = str(previous["accessToken"]);
       const heldItem = str(previous["itemId"]);
-      if (held === null || heldItem === null) throw new BankFeedError("rejected", "plaid_public_token_missing", "Plaid Link returned no public token");
+      if (held === null || heldItem === null)
+        throw new BankFeedError(
+          "rejected",
+          "plaid_public_token_missing",
+          "Plaid Link returned no public token",
+        );
       accessToken = held;
       itemId = heldItem;
     } else {
-      const exchanged = await this.call("/item/public_token/exchange", { public_token: publicToken });
+      const exchanged = await this.call("/item/public_token/exchange", {
+        public_token: publicToken,
+      });
       const a = str(exchanged["access_token"]);
       const i = str(exchanged["item_id"]);
-      if (a === null || i === null) throw new BankFeedError("rejected", "plaid_exchange_failed", "Plaid returned no access token");
+      if (a === null || i === null)
+        throw new BankFeedError(
+          "rejected",
+          "plaid_exchange_failed",
+          "Plaid returned no access token",
+        );
       accessToken = a;
       itemId = i;
     }
@@ -155,7 +207,12 @@ export class PlaidProvider implements BankFeedProvider {
 
   private tokenOf(creds: CredentialHolder): string {
     const t = str(rec(creds.current())["accessToken"]);
-    if (t === null) throw new BankFeedError("consent_ended", "plaid_no_access_token", "this connection holds no Plaid access token");
+    if (t === null)
+      throw new BankFeedError(
+        "consent_ended",
+        "plaid_no_access_token",
+        "this connection holds no Plaid access token",
+      );
     return t;
   }
 
@@ -167,11 +224,22 @@ export class PlaidProvider implements BankFeedProvider {
       const currency = str(rec(a["balances"])["iso_currency_code"]);
       if (id === null || currency === null) return [];
       const mask = str(a["mask"]);
-      return [{ providerAccountId: id, name: str(a["official_name"]) ?? str(a["name"]), currency: currency.toUpperCase(), identifiers: mask !== null ? { mask } : {} }];
+      return [
+        {
+          providerAccountId: id,
+          name: str(a["official_name"]) ?? str(a["name"]),
+          currency: currency.toUpperCase(),
+          identifiers: mask !== null ? { mask } : {},
+        },
+      ];
     });
   }
 
-  async sync(creds: CredentialHolder, account: BankFeedSyncAccount, state: string | null): Promise<BankFeedSyncPage> {
+  async sync(
+    creds: CredentialHolder,
+    account: BankFeedSyncAccount,
+    state: string | null,
+  ): Promise<BankFeedSyncPage> {
     const accessToken = this.tokenOf(creds);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const transactions: FeedTransaction[] = [];
@@ -181,9 +249,15 @@ export class PlaidProvider implements BankFeedProvider {
       let more = false;
       try {
         for (let page = 0; page < PLAID_SYNC_PAGES_PER_CALL; page += 1) {
-          const body = await this.call("/transactions/sync", { access_token: accessToken, count: PLAID_SYNC_COUNT, ...(cursor !== null ? { cursor } : {}) });
+          const body = await this.call("/transactions/sync", {
+            access_token: accessToken,
+            count: PLAID_SYNC_COUNT,
+            ...(cursor !== null ? { cursor } : {}),
+          });
           const mine = (key: string): Readonly<Record<string, unknown>>[] =>
-            (Array.isArray(body[key]) ? (body[key] as unknown[]).map(rec) : []).filter((t) => t["account_id"] === account.providerAccountId);
+            (Array.isArray(body[key]) ? (body[key] as unknown[]).map(rec) : []).filter(
+              (t) => t["account_id"] === account.providerAccountId,
+            );
           for (const t of mine("added")) {
             if (t["pending"] === true) continue;
             const id = str(t["transaction_id"]);
@@ -213,25 +287,47 @@ export class PlaidProvider implements BankFeedProvider {
           more = body["has_more"] === true;
           if (!more) break;
         }
-        return { transactions, balances: [], state: cursor, more, removedExternalIds: removed, modifiedExternalIds: modified };
+        return {
+          transactions,
+          balances: [],
+          state: cursor,
+          more,
+          removedExternalIds: removed,
+          modifiedExternalIds: modified,
+        };
       } catch (err) {
         // Plaid's rule: data that changed mid-pagination restarts the loop from where this call began.
-        if (err instanceof BankFeedError && err.code === "plaid_sync_mutation" && attempt < 2) continue;
+        if (err instanceof BankFeedError && err.code === "plaid_sync_mutation" && attempt < 2)
+          continue;
         throw err;
       }
     }
-    throw new BankFeedError("retryable", "plaid_sync_mutation", "Plaid's data kept changing during the sync");
+    throw new BankFeedError(
+      "retryable",
+      "plaid_sync_mutation",
+      "Plaid's data kept changing during the sync",
+    );
   }
 
   private async keyFor(kid: string): Promise<KeyObject | null> {
     const cached = this.keys.get(kid);
     const nowS = Math.floor(this.now().getTime() / 1000);
-    if (cached !== undefined && (cached.expiredAt === null || cached.expiredAt > nowS)) return cached.key;
+    if (cached !== undefined && (cached.expiredAt === null || cached.expiredAt > nowS))
+      return cached.key;
     const got = rec((await this.call("/webhook_verification_key/get", { key_id: kid }))["key"]);
-    if (got["alg"] !== "ES256" || got["crv"] !== "P-256" || str(got["x"]) === null || str(got["y"]) === null) return null;
+    if (
+      got["alg"] !== "ES256" ||
+      got["crv"] !== "P-256" ||
+      str(got["x"]) === null ||
+      str(got["y"]) === null
+    )
+      return null;
     const expired = typeof got["expired_at"] === "number" ? got["expired_at"] : null;
     if (expired !== null && expired <= nowS) return null;
-    const key = createPublicKey({ key: { kty: "EC", crv: "P-256", x: got["x"] as string, y: got["y"] as string }, format: "jwk" });
+    const key = createPublicKey({
+      key: { kty: "EC", crv: "P-256", x: got["x"] as string, y: got["y"] as string },
+      format: "jwk",
+    });
     this.keys.set(kid, { key, expiredAt: expired });
     return key;
   }
@@ -261,15 +357,28 @@ export class PlaidProvider implements BankFeedProvider {
     }
     if (key === null) return { ok: false, reason: "key" };
     const signature = Buffer.from(s, "base64url");
-    if (signature.length !== 64 || !verifySignature("sha256", Buffer.from(`${h}.${p}`), { key, dsaEncoding: "ieee-p1363" }, signature)) {
+    if (
+      signature.length !== 64 ||
+      !verifySignature(
+        "sha256",
+        Buffer.from(`${h}.${p}`),
+        { key, dsaEncoding: "ieee-p1363" },
+        signature,
+      )
+    ) {
       return { ok: false, reason: "signature" };
     }
     const iat = payload["iat"];
     const nowS = Math.floor(this.now().getTime() / 1000);
-    if (typeof iat !== "number" || iat > nowS + 60 || nowS - iat > PLAID_WEBHOOK_MAX_AGE_SECONDS) return { ok: false, reason: "stale" };
+    if (typeof iat !== "number" || iat > nowS + 60 || nowS - iat > PLAID_WEBHOOK_MAX_AGE_SECONDS)
+      return { ok: false, reason: "stale" };
     const claimed = str(payload["request_body_sha256"]);
     const actual = createHash("sha256").update(body).digest("hex");
-    if (claimed === null || claimed.length !== actual.length || !timingSafeEqual(Buffer.from(claimed), Buffer.from(actual))) {
+    if (
+      claimed === null ||
+      claimed.length !== actual.length ||
+      !timingSafeEqual(Buffer.from(claimed), Buffer.from(actual))
+    ) {
       return { ok: false, reason: "body" };
     }
     return { ok: true };

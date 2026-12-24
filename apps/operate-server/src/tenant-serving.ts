@@ -35,7 +35,9 @@ export interface TenantServingResolver extends TenantServingSource {
    * The serving and the resolved manifest together, from one read of the assignment and the design,
    * so a caller deciding from both (the company's jobs, ADR-0541) cannot read them at two moments.
    */
-  servedManifestFor(tenantId: string): Promise<{ readonly serving: TenantServing; readonly manifest: Manifest | null }>;
+  servedManifestFor(
+    tenantId: string,
+  ): Promise<{ readonly serving: TenantServing; readonly manifest: Manifest | null }>;
   /** The parent a design for this company extends: its pack, else the deployment's manifest. */
   parentPackFor(tenantId: string): Promise<DesignParentPack | null>;
 }
@@ -47,7 +49,9 @@ export interface TenantServingResolverInput {
   readonly catalog: IndustryPackCatalog | null;
   readonly assignments: { get(tenantId: string): Promise<IndustryPackAssignment | null> } | null;
   /** The company's active design, or `null` when per-tenant manifests are off. */
-  readonly designs: { activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null> } | null;
+  readonly designs: {
+    activeManifestFor(tenantId: string): Promise<Record<string, unknown> | null>;
+  } | null;
   /**
    * The declarations of one manifest this binary runs for a company served it — the jobs a design
    * over it may redeclare (ADR-0548). Required: the designer's prompt and its corrective check are
@@ -56,7 +60,9 @@ export interface TenantServingResolverInput {
   readonly runnableJobsOf: (manifest: Manifest) => readonly JobDeclaration[];
 }
 
-export function buildTenantServingResolver(input: TenantServingResolverInput): TenantServingResolver {
+export function buildTenantServingResolver(
+  input: TenantServingResolverInput,
+): TenantServingResolver {
   const parentOf = (manifest: Manifest): DesignParentPack =>
     designParentPackOf(manifest, input.runnableJobsOf(manifest));
   const manifestOf = async (serving: TenantServing): Promise<Manifest | null> => {
@@ -75,7 +81,9 @@ export function buildTenantServingResolver(input: TenantServingResolverInput): T
   };
   const servingFor = async (tenantId: string): Promise<TenantServing> => {
     const [assignment, design] = await Promise.all([
-      input.assignments === null || input.catalog === null ? Promise.resolve(null) : input.assignments.get(tenantId),
+      input.assignments === null || input.catalog === null
+        ? Promise.resolve(null)
+        : input.assignments.get(tenantId),
       input.designs === null ? Promise.resolve(null) : input.designs.activeManifestFor(tenantId),
     ]);
     return tenantServingFor({

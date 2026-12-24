@@ -153,18 +153,12 @@ describe("NotificationDispatchSchema", () => {
 
 describe("TERMINAL_DISPATCH_STATUSES", () => {
   it("names the three statuses nothing moves out of", () => {
-    expect([...TERMINAL_DISPATCH_STATUSES].sort()).toEqual([
-      "cancelled",
-      "completed",
-      "failed",
-    ]);
+    expect([...TERMINAL_DISPATCH_STATUSES].sort()).toEqual(["cancelled", "completed", "failed"]);
   });
 
   it("agrees with the transition map — a terminal status has no successors", () => {
     for (const status of DISPATCH_STATUSES) {
-      const hasSuccessors = DISPATCH_STATUSES.some((to) =>
-        canTransitionDispatch(status, to),
-      );
+      const hasSuccessors = DISPATCH_STATUSES.some((to) => canTransitionDispatch(status, to));
       expect(isDispatchTerminal(status)).toBe(!hasSuccessors);
     }
   });
@@ -208,9 +202,9 @@ describe("NotificationDispatchSchema — completedAt pairing", () => {
   it("forbids completedAt on every non-terminal status", () => {
     for (const status of DISPATCH_STATUSES) {
       if (isDispatchTerminal(status)) continue;
-      expect(() =>
-        NotificationDispatchSchema.parse({ ...baseDispatch, status }),
-      ).toThrow(/must not have completedAt/);
+      expect(() => NotificationDispatchSchema.parse({ ...baseDispatch, status })).toThrow(
+        /must not have completedAt/,
+      );
     }
   });
 
@@ -273,9 +267,7 @@ describe("dispatchHandoffAt", () => {
       sent("2026-05-16T10:00:05.000Z", "dlv_hand00008"),
       sent("2026-05-16T10:00:01.000Z", "dlv_hand00009"),
     ];
-    expect(dispatchHandoffAt(attempts)).toBe(
-      dispatchHandoffAt([...attempts].reverse()),
-    );
+    expect(dispatchHandoffAt(attempts)).toBe(dispatchHandoffAt([...attempts].reverse()));
   });
 });
 
@@ -285,9 +277,9 @@ describe("DeliveryAttemptSchema", () => {
   });
 
   it("rejects initial with attemptNumber != 1", () => {
-    expect(() =>
-      DeliveryAttemptSchema.parse({ ...baseAttempt, attemptNumber: 2 }),
-    ).toThrow(/initial attempt must have attemptNumber=1/);
+    expect(() => DeliveryAttemptSchema.parse({ ...baseAttempt, attemptNumber: 2 })).toThrow(
+      /initial attempt must have attemptNumber=1/,
+    );
   });
 
   it("rejects retry with attemptNumber 1", () => {
@@ -341,9 +333,9 @@ describe("DeliveryAttemptSchema", () => {
   });
 
   it("rejects latencyMs mismatch with finalizedAt - sentAt", () => {
-    expect(() =>
-      DeliveryAttemptSchema.parse({ ...baseAttempt, latencyMs: 9999 }),
-    ).toThrow(/does not match/);
+    expect(() => DeliveryAttemptSchema.parse({ ...baseAttempt, latencyMs: 9999 })).toThrow(
+      /does not match/,
+    );
   });
 });
 
@@ -441,9 +433,7 @@ describe("summarizeDispatches", () => {
       ...baseAttempt,
       id: `dlv_xxx${i.toString().padStart(5, "0")}`,
       latencyMs: ms,
-      finalizedAt: new Date(
-        Date.parse(baseAttempt.sentAt as string) + ms,
-      ).toISOString(),
+      finalizedAt: new Date(Date.parse(baseAttempt.sentAt as string) + ms).toISOString(),
     }));
     const s = summarizeDispatches([baseDispatch], attempts);
     expect(s.p99LatencyMs).toBe(500);

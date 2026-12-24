@@ -79,7 +79,10 @@ describe("RemoteJwksProvider — caching + rotation", () => {
     let clock = 1000;
     const provider = new RemoteJwksProvider({
       url: "https://idp/jwks",
-      fetch: stubFetch([jwksDoc("k1", kp1.publicKeyBase64), jwksDoc("k2", kp2.publicKeyBase64)], counter),
+      fetch: stubFetch(
+        [jwksDoc("k1", kp1.publicKeyBase64), jwksDoc("k2", kp2.publicKeyBase64)],
+        counter,
+      ),
       minRefetchMs: 10_000,
       cacheTtlMs: 300_000,
       now: () => clock,
@@ -100,10 +103,16 @@ describe("RemoteJwksProvider — caching + rotation", () => {
     let calls = 0;
     const fetch: FetchLike = async () => {
       calls += 1;
-      if (calls === 1) return { ok: true, status: 200, json: async () => jwksDoc("k1", kp.publicKeyBase64) };
+      if (calls === 1)
+        return { ok: true, status: 200, json: async () => jwksDoc("k1", kp.publicKeyBase64) };
       return { ok: false, status: 503, json: async () => ({}) };
     };
-    const provider = new RemoteJwksProvider({ url: "https://idp/jwks", fetch, cacheTtlMs: 1000, now: () => clock });
+    const provider = new RemoteJwksProvider({
+      url: "https://idp/jwks",
+      fetch,
+      cacheTtlMs: 1000,
+      now: () => clock,
+    });
     expect(await provider.getPublicKeyForKid("k1")).toBe(kp.publicKeyBase64);
     clock += 5000; // stale → refetch (which fails) → serve stale
     expect(await provider.getPublicKeyForKid("k1")).toBe(kp.publicKeyBase64);
@@ -111,7 +120,11 @@ describe("RemoteJwksProvider — caching + rotation", () => {
 });
 
 describe("JwksRefreshPoller", () => {
-  function fakeScheduler(): { scheduler: IntervalScheduler; tick: () => void; cleared: () => boolean } {
+  function fakeScheduler(): {
+    scheduler: IntervalScheduler;
+    tick: () => void;
+    cleared: () => boolean;
+  } {
     let fn: (() => void) | null = null;
     let handle: object | null = null;
     return {
@@ -147,7 +160,12 @@ describe("JwksRefreshPoller", () => {
     let count = 0;
     const provider = { refresh: async () => void (count += 1) };
     const f = fakeScheduler();
-    const poller = new JwksRefreshPoller({ provider, intervalMs: 1000, refreshOnStart: false, scheduler: f.scheduler });
+    const poller = new JwksRefreshPoller({
+      provider,
+      intervalMs: 1000,
+      refreshOnStart: false,
+      scheduler: f.scheduler,
+    });
     poller.start();
     expect(count).toBe(0);
     poller.stop();
@@ -156,9 +174,18 @@ describe("JwksRefreshPoller", () => {
 
   it("routes a refresh error to onError without throwing", async () => {
     const errors: unknown[] = [];
-    const provider = { refresh: async () => { throw new Error("boom"); } };
+    const provider = {
+      refresh: async () => {
+        throw new Error("boom");
+      },
+    };
     const f = fakeScheduler();
-    const poller = new JwksRefreshPoller({ provider, intervalMs: 1000, scheduler: f.scheduler, onError: (e) => errors.push(e) });
+    const poller = new JwksRefreshPoller({
+      provider,
+      intervalMs: 1000,
+      scheduler: f.scheduler,
+      onError: (e) => errors.push(e),
+    });
     poller.start();
     await Promise.resolve();
     await Promise.resolve();
@@ -176,13 +203,29 @@ describe("operate-server — authenticates a JWT via a remote JWKS", () => {
     const counter = { n: 0 };
     const manifest = await loadBuiltinPack("erp-retail");
 
-    const header = b64url(Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "k1" })).toString("base64"));
+    const header = b64url(
+      Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: "k1" })).toString("base64"),
+    );
     const payload = b64url(
       Buffer.from(
-        JSON.stringify({ iss: ISS, aud: AUD, sub: "u1", tenant_id: "00000000-0000-4000-8000-000000000001", scope: "store_manager", exp: nowS + 3600, nbf: nowS - 60 }),
+        JSON.stringify({
+          iss: ISS,
+          aud: AUD,
+          sub: "u1",
+          tenant_id: "00000000-0000-4000-8000-000000000001",
+          scope: "store_manager",
+          exp: nowS + 3600,
+          nbf: nowS - 60,
+        }),
       ).toString("base64"),
     );
-    const sig = b64url(signEd25519(kp.privateKeyBase64, kp.publicKeyBase64, new TextEncoder().encode(`${header}.${payload}`)));
+    const sig = b64url(
+      signEd25519(
+        kp.privateKeyBase64,
+        kp.publicKeyBase64,
+        new TextEncoder().encode(`${header}.${payload}`),
+      ),
+    );
     const token = `${header}.${payload}.${sig}`;
 
     const { httpServer } = buildOperateHttpServer({
@@ -207,7 +250,11 @@ describe("operate-server — authenticates a JWT via a remote JWKS", () => {
       {
         method: "GET",
         url: "/v1/products",
-        headers: { authorization: `Bearer ${token}`, host: "api.example.com", "x-tenant-id": "00000000-0000-4000-8000-000000000001" },
+        headers: {
+          authorization: `Bearer ${token}`,
+          host: "api.example.com",
+          "x-tenant-id": "00000000-0000-4000-8000-000000000001",
+        },
         remoteAddress: "203.0.113.1",
       },
       null,

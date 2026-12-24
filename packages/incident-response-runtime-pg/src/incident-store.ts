@@ -109,7 +109,9 @@ export class IncidentRowUnreadableError extends Error {
     readonly incidentId: string,
     readonly detail: string,
   ) {
-    super(`incident '${incidentId}' is stored in a state the incident contract refuses (${detail})`);
+    super(
+      `incident '${incidentId}' is stored in a state the incident contract refuses (${detail})`,
+    );
     this.name = "IncidentRowUnreadableError";
   }
 }
@@ -424,7 +426,11 @@ export class PostgresIncidentStore {
    * millisecond would otherwise tie on.
    */
   async listPage(query: IncidentPageQuery): Promise<IncidentPage> {
-    if (!Number.isInteger(query.limit) || query.limit <= 0 || query.limit > INCIDENT_PAGE_MAX_LIMIT) {
+    if (
+      !Number.isInteger(query.limit) ||
+      query.limit <= 0 ||
+      query.limit > INCIDENT_PAGE_MAX_LIMIT
+    ) {
       throw new Error(`limit must be an integer in 1..${String(INCIDENT_PAGE_MAX_LIMIT)}`);
     }
     const result = await this.conn.query<Record<string, unknown>>(

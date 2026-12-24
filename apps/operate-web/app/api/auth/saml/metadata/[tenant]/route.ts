@@ -12,7 +12,10 @@ export const dynamic = "force-dynamic";
 
 const UPSTREAM_TIMEOUT_MS = proxyLimitsFromEnv(process.env).upstreamTimeoutMs;
 
-export async function GET(_req: NextRequest, context: { params: Promise<{ tenant: string }> }): Promise<NextResponse> {
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ tenant: string }> },
+): Promise<NextResponse> {
   const { tenant } = await context.params;
   if (!isTenantIdSegment(tenant)) return new NextResponse("Not found", { status: 404 });
   let upstream: Response;
@@ -25,9 +28,13 @@ export async function GET(_req: NextRequest, context: { params: Promise<{ tenant
   } catch {
     return new NextResponse("The API could not be reached.", { status: 502 });
   }
-  if (!upstream.ok) return new NextResponse("Not found", { status: upstream.status === 404 ? 404 : 502 });
+  if (!upstream.ok)
+    return new NextResponse("Not found", { status: upstream.status === 404 ? 404 : 502 });
   return new NextResponse(await upstream.text(), {
     status: 200,
-    headers: { "content-type": "application/samlmetadata+xml; charset=utf-8", "cache-control": "public, max-age=300" },
+    headers: {
+      "content-type": "application/samlmetadata+xml; charset=utf-8",
+      "cache-control": "public, max-age=300",
+    },
   });
 }

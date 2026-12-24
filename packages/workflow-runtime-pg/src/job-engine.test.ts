@@ -99,8 +99,10 @@ function mockConnection(opts: {
       const rowCount = opts.updateRowCount ?? 1;
       return { rows: [], rowCount };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -134,9 +136,13 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
         return { status: "completed", output: { sent: 3 } };
       },
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow()], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow()], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
 
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
 
@@ -156,7 +162,9 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
     expect(select.params).toEqual([RUN, TENANT]);
     const update = statements(calls)[1]!;
     expect(update.sql).toContain("status = 'completed'");
-    expect(update.sql).toContain("WHERE run_id = $1 AND tenant_id = $2::uuid AND status = 'pending'");
+    expect(update.sql).toContain(
+      "WHERE run_id = $1 AND tenant_id = $2::uuid AND status = 'pending'",
+    );
     expect(update.params?.[4]).toBe(JSON.stringify({ sent: 3 }));
   });
 
@@ -164,7 +172,9 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
     const registry = new JobHandlerRegistry().register("overdue-invoice-reminder", {
       handler: async () => ({ status: "completed" }),
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [] }), registry, { now: FIXED_NOW });
+    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [] }), registry, {
+      now: FIXED_NOW,
+    });
     expect(await engine.executeJobRun(RUN, TENANT, UNFENCED)).toEqual({
       runId: RUN,
       executed: false,
@@ -211,7 +221,12 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
 
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
 
-    expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 2 });
+    expect(result).toEqual({
+      runId: RUN,
+      executed: true,
+      disposition: "retry_scheduled",
+      attempts: 2,
+    });
     const update = statements(calls)[1]!;
     expect(update.sql).toContain("attempts = attempts + 1");
     expect(update.sql).toContain("claimed_by = NULL, claim_expires_at = NULL");
@@ -231,7 +246,12 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
 
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
 
-    expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 3 });
+    expect(result).toEqual({
+      runId: RUN,
+      executed: true,
+      disposition: "retry_scheduled",
+      attempts: 3,
+    });
     const update = statements(calls)[1]!;
     expect(update.sql).toContain("due_at = $4::timestamptz");
     // The due time moves; the start time is the handler's, never a backoff.
@@ -302,13 +322,25 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
       handler: async () => {
         throw new Error("connection reset");
       },
-      retry: { maxAttempts: 3, backoff: { kind: "constant", initialDelay: "PT30S", jitter: false } },
+      retry: {
+        maxAttempts: 3,
+        backoff: { kind: "constant", initialDelay: "PT30S", jitter: false },
+      },
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 1 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 1 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
-    expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 2 });
+    expect(result).toEqual({
+      runId: RUN,
+      executed: true,
+      disposition: "retry_scheduled",
+      attempts: 2,
+    });
     const update = statements(calls)[1]!;
     expect(update.sql).toContain("SET attempts = attempts + 1");
     expect(String(update.params?.[2])).toContain("handler_threw");
@@ -324,11 +356,20 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
       },
       maxAttempts: 3,
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 3 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 3 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
-    expect(result).toMatchObject({ executed: true, disposition: "dead-lettered", attempts: 3, deadLetter: "recorded" });
+    expect(result).toMatchObject({
+      executed: true,
+      disposition: "dead-lettered",
+      attempts: 3,
+      deadLetter: "recorded",
+    });
     expect(statements(calls).some((c) => c.sql.includes("dead_letter_jobs"))).toBe(true);
   });
 
@@ -349,9 +390,12 @@ describe("PostgresJobRunEngine.executeJobRun", () => {
   });
 
   it("rejects an invalid schema identifier", () => {
-    expect(() => new PostgresJobRunEngine(mockConnection({ readRows: [] }), new JobHandlerRegistry(), { schema: "x;y" })).toThrow(
-      /invalid schema/,
-    );
+    expect(
+      () =>
+        new PostgresJobRunEngine(mockConnection({ readRows: [] }), new JobHandlerRegistry(), {
+          schema: "x;y",
+        }),
+    ).toThrow(/invalid schema/);
   });
 });
 
@@ -363,9 +407,13 @@ describe("PostgresJobRunEngine — the claim fences the run", () => {
 
   it("reads and finalizes only under the caller's claim", async () => {
     const calls: Call[] = [];
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow()], calls }), completing, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow()], calls }),
+      completing,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, { claimedBy: WORKER });
     expect(result).toMatchObject({ executed: true, disposition: "completed" });
     const [read, finalize] = statements(calls);
@@ -436,7 +484,10 @@ describe("PostgresJobRunEngine — the claim fences the run", () => {
   it("fences the terminal-failure and cancellation writes", async () => {
     const calls: Call[] = [];
     const engine = new PostgresJobRunEngine(
-      mockConnection({ readRows: [runRow({ cancel_requested_at: "2026-05-17T11:00:00Z" })], calls }),
+      mockConnection({
+        readRows: [runRow({ cancel_requested_at: "2026-05-17T11:00:00Z" })],
+        calls,
+      }),
       completing,
       { now: FIXED_NOW },
     );
@@ -461,9 +512,13 @@ describe("PostgresJobRunEngine — the claim fences the run", () => {
 
   it("adds no predicate for a caller that declares it holds no claim", async () => {
     const calls: Call[] = [];
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow()], calls }), completing, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow()], calls }),
+      completing,
+      {
+        now: FIXED_NOW,
+      },
+    );
     await engine.executeJobRun(RUN, TENANT, UNFENCED);
     expect(statements(calls).every((c) => !c.sql.includes("claimed_by = $"))).toBe(true);
   });
@@ -499,7 +554,13 @@ describe("PostgresJobRunEngine — cancellation", () => {
     expect(invoked).toBe(0);
     expect(statements(calls)[0]!.sql).toContain("cancel_requested_at");
     expect(statements(calls)[1]!.sql).toContain("SET status = 'cancelled'");
-    expect(statements(calls)[1]!.params).toEqual([RUN, TENANT, "2026-05-17T12:00:00.000Z", null, "before_handler"]);
+    expect(statements(calls)[1]!.params).toEqual([
+      RUN,
+      TENANT,
+      "2026-05-17T12:00:00.000Z",
+      null,
+      "before_handler",
+    ]);
   });
 
   it("reports not_claimable when another actor finalized the cancellation first", async () => {
@@ -554,7 +615,10 @@ describe("PostgresJobRunEngine — cancellation", () => {
       { now: FIXED_NOW },
     );
 
-    const result = await engine.executeJobRun(RUN, TENANT, { ...UNFENCED, signal: controller.signal });
+    const result = await engine.executeJobRun(RUN, TENANT, {
+      ...UNFENCED,
+      signal: controller.signal,
+    });
     expect(result).toEqual({
       runId: RUN,
       executed: true,
@@ -579,7 +643,10 @@ describe("PostgresJobRunEngine — cancellation", () => {
       }),
       { now: FIXED_NOW },
     );
-    const result = await engine.executeJobRun(RUN, TENANT, { ...UNFENCED, signal: controller.signal });
+    const result = await engine.executeJobRun(RUN, TENANT, {
+      ...UNFENCED,
+      signal: controller.signal,
+    });
     expect(result.disposition).toBe("cancelled");
     expect(calls.some((c) => c.sql.includes("attempts = attempts + 1"))).toBe(false);
     expect(calls.some((c) => c.sql.includes("status = $3"))).toBe(false);
@@ -598,7 +665,10 @@ describe("PostgresJobRunEngine — cancellation", () => {
       }),
       { now: FIXED_NOW },
     );
-    const result = await engine.executeJobRun(RUN, TENANT, { ...UNFENCED, signal: controller.signal });
+    const result = await engine.executeJobRun(RUN, TENANT, {
+      ...UNFENCED,
+      signal: controller.signal,
+    });
     expect(result).toEqual({ runId: RUN, executed: true, disposition: "completed", attempts: 1 });
   });
 
@@ -629,7 +699,9 @@ describe("PostgresJobRunEngine — cancellation", () => {
       }),
       { now: FIXED_NOW },
     );
-    expect(await engine.executeJobRun(RUN, TENANT, { ...UNFENCED, signal: controller.signal })).toEqual({
+    expect(
+      await engine.executeJobRun(RUN, TENANT, { ...UNFENCED, signal: controller.signal }),
+    ).toEqual({
       runId: RUN,
       executed: true,
       disposition: "not_claimable",
@@ -667,8 +739,10 @@ function deadLetterConnection(opts: {
       }
       return { rows: [], rowCount: opts.updateRowCount ?? 1 };
     }) as PgConnection["query"],
-    transaction: (async <T,>(fn: (tx: PgConnection) => Promise<T>) => fn(conn)) as PgConnection["transaction"],
-    withAdvisoryLock: (async <T,>(_k: bigint, fn: () => Promise<T>) => fn()) as PgConnection["withAdvisoryLock"],
+    transaction: (async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn)) as PgConnection["transaction"],
+    withAdvisoryLock: (async <T>(_k: bigint, fn: () => Promise<T>) =>
+      fn()) as PgConnection["withAdvisoryLock"],
     close: (async () => undefined) as PgConnection["close"],
   };
   return conn;
@@ -680,11 +754,13 @@ function deadLetterCall(calls: readonly Call[]): Call {
   return found;
 }
 
-const failing = (retryable: boolean): JobHandler => async () => ({
-  status: "failed",
-  error: { code: "smtp_down", message: "relay refused" },
-  retryable,
-});
+const failing =
+  (retryable: boolean): JobHandler =>
+  async () => ({
+    status: "failed",
+    error: { code: "smtp_down", message: "relay refused" },
+    retryable,
+  });
 
 describe("JOB_DEAD_LETTER_REASONS", () => {
   it("is total over the two terminal failure dispositions and uses only declared reasons", () => {
@@ -817,7 +893,11 @@ describe("PostgresJobRunEngine dead-letter rows", () => {
     );
     await engine.executeJobRun(RUN, TENANT, UNFENCED);
     const finalError: unknown = JSON.parse(String(deadLetterCall(calls).params?.[5]));
-    expect(finalError).toMatchObject({ kind: "retryable", message: "relay refused", code: "smtp_down" });
+    expect(finalError).toMatchObject({
+      kind: "retryable",
+      message: "relay refused",
+      code: "smtp_down",
+    });
   });
 
   it("falls back to the error code when the handler gave no message, since message must be non-empty", async () => {
@@ -841,7 +921,10 @@ describe("PostgresJobRunEngine dead-letter rows", () => {
       handler: failing(false),
     });
     const engine = new PostgresJobRunEngine(
-      deadLetterConnection({ readRows: [runRow({ input_redacted: { since: "2026-01-01" } })], calls }),
+      deadLetterConnection({
+        readRows: [runRow({ input_redacted: { since: "2026-01-01" } })],
+        calls,
+      }),
       registry,
       { now: FIXED_NOW },
     );
@@ -911,7 +994,10 @@ describe("PostgresJobRunEngine dead-letter rows", () => {
     const engine = new PostgresJobRunEngine(
       deadLetterConnection({ readRows: [runRow()], calls, insertThrows: true }),
       registry,
-      { now: FIXED_NOW, onDeadLetterError: (err, detail) => seen.push([detail.runId, String(err)]) },
+      {
+        now: FIXED_NOW,
+        onDeadLetterError: (err, detail) => seen.push([detail.runId, String(err)]),
+      },
     );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
     expect(result.disposition).toBe("failed");
@@ -1134,7 +1220,11 @@ describe("PostgresJobRunEngine — tenant context per statement", () => {
 });
 
 describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () => {
-  const failing: JobHandler = async () => ({ status: "failed", error: { code: "smtp_down" }, retryable: true });
+  const failing: JobHandler = async () => ({
+    status: "failed",
+    error: { code: "smtp_down" },
+    retryable: true,
+  });
 
   it("retries under the company's ceiling where the registered one would dead-letter", async () => {
     const calls: Call[] = [];
@@ -1147,12 +1237,21 @@ describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () =>
         return { retry: { maxAttempts: 5 } };
       },
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 2 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 2 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
     expect(asked).toEqual([TENANT]);
-    expect(result).toEqual({ runId: RUN, executed: true, disposition: "retry_scheduled", attempts: 3 });
+    expect(result).toEqual({
+      runId: RUN,
+      executed: true,
+      disposition: "retry_scheduled",
+      attempts: 3,
+    });
   });
 
   it("dead-letters under the company's lower ceiling, and applies its failure strategy", async () => {
@@ -1163,9 +1262,13 @@ describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () =>
       onFailure: { strategy: "dead-letter" },
       governanceFor: async () => ({ maxAttempts: 1, onFailure: { strategy: "swallow-and-log" } }),
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 1 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 1 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
     expect(result.disposition).toBe("dead-lettered");
     expect(result.deadLetter).toBe("suppressed");
@@ -1178,9 +1281,13 @@ describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () =>
       retry: { maxAttempts: 2 },
       governanceFor: async () => null,
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 2 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 2 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     expect((await engine.executeJobRun(RUN, TENANT, UNFENCED)).disposition).toBe("dead-lettered");
   });
 
@@ -1197,9 +1304,13 @@ describe("PostgresJobRunEngine — a company's own governance (ADR-0548)", () =>
         throw new Error("connection reset");
       },
     });
-    const engine = new PostgresJobRunEngine(mockConnection({ readRows: [runRow({ attempts: 1 })], calls }), registry, {
-      now: FIXED_NOW,
-    });
+    const engine = new PostgresJobRunEngine(
+      mockConnection({ readRows: [runRow({ attempts: 1 })], calls }),
+      registry,
+      {
+        now: FIXED_NOW,
+      },
+    );
     const result = await engine.executeJobRun(RUN, TENANT, UNFENCED);
     expect(ran).toBe(0);
     expect(result.disposition).toBe("retry_scheduled");

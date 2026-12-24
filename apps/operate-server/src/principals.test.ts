@@ -1,4 +1,8 @@
-import { isPrincipalRefused, type IncomingRequest, type ResolvedPrincipal } from "@crossengin/api-gateway";
+import {
+  isPrincipalRefused,
+  type IncomingRequest,
+  type ResolvedPrincipal,
+} from "@crossengin/api-gateway";
 import type { PrincipalResolver, PrincipalResolverInput } from "@crossengin/api-gateway-runtime";
 import { describe, expect, it } from "vitest";
 
@@ -33,7 +37,12 @@ describe("parseApiKeySpec", () => {
 
   it("never quotes the token of a malformed spec, and still quotes the rest of it", () => {
     const token = ["tok", "en", "Secret", "Value"].join("_");
-    for (const raw of [`${token}:cashier`, `${token}:cashier:${TENANT}:a:b`, token, `${token}::${TENANT}`]) {
+    for (const raw of [
+      `${token}:cashier`,
+      `${token}:cashier:${TENANT}:a:b`,
+      token,
+      `${token}::${TENANT}`,
+    ]) {
       let message = "";
       try {
         parseApiKeySpec(raw);
@@ -52,8 +61,12 @@ describe("parseApiKeySpec", () => {
     // Not derivable by comparing against the placeholder: a spec may name that very UUID, and then
     // it means a real provisioned user who holds it.
     expect(parseApiKeySpec(`k1:cashier:${TENANT}`).namesPrincipal).toBe(false);
-    expect(parseApiKeySpec(`k1:cashier:${TENANT}:00000000-0000-4000-8000-0000000000bb`).namesPrincipal).toBe(true);
-    expect(parseApiKeySpec(`k1:cashier:${TENANT}:00000000-0000-4000-8000-0000000000aa`).namesPrincipal).toBe(true);
+    expect(
+      parseApiKeySpec(`k1:cashier:${TENANT}:00000000-0000-4000-8000-0000000000bb`).namesPrincipal,
+    ).toBe(true);
+    expect(
+      parseApiKeySpec(`k1:cashier:${TENANT}:00000000-0000-4000-8000-0000000000aa`).namesPrincipal,
+    ).toBe(true);
   });
 
   it("shares one principal id across every unnamed key, which is why the kind must say so", () => {
@@ -83,7 +96,11 @@ describe("buildPrincipalWiring", () => {
 
   it("resolves the ref to a ResolvedPrincipal", async () => {
     const principal = await wiring.principalResolver.resolve({ principalRef: "k1" } as never);
-    expect(principal).toMatchObject({ tenantId: TENANT, grantedScopes: ["cashier"], authScheme: "api_key_header" });
+    expect(principal).toMatchObject({
+      tenantId: TENANT,
+      grantedScopes: ["cashier"],
+      authScheme: "api_key_header",
+    });
   });
 
   it("bridges scopes to the primary role AND the secondary list", () => {
@@ -163,11 +180,21 @@ describe("formatScopeRoleReading", () => {
     // An api-key-only deployment reads one scope and always did, so there is no change to report
     // and no survey to run. Deliberately not an affirmative line: a census of which memberships
     // grant a secondary role is the unscoped read ADR-0365 refused by measurement.
-    expect(formatScopeRoleReading({ credentialLogin: false, externalJwks: false, idpPlatformRoles: false })).toBeNull();
+    expect(
+      formatScopeRoleReading({
+        credentialLogin: false,
+        externalJwks: false,
+        idpPlatformRoles: false,
+      }),
+    ).toBeNull();
   });
 
   it("names the membership's list for a deployment that mints its own tokens", () => {
-    const read = formatScopeRoleReading({ credentialLogin: true, externalJwks: false, idpPlatformRoles: false });
+    const read = formatScopeRoleReading({
+      credentialLogin: true,
+      externalJwks: false,
+      idpPlatformRoles: false,
+    });
     expect(read?.message).toContain("every role its membership grants");
     expect(read?.message).toContain("primary role first");
     // Not a warning: this clause is the capability, not the widening.
@@ -179,7 +206,11 @@ describe("formatScopeRoleReading", () => {
     // only report it, because the resolver did not know which key verified the token. It does now,
     // so the platform roles are removed and the line says so rather than warning about a widening
     // that no longer happens.
-    const read = formatScopeRoleReading({ credentialLogin: false, externalJwks: true, idpPlatformRoles: false });
+    const read = formatScopeRoleReading({
+      credentialLogin: false,
+      externalJwks: true,
+      idpPlatformRoles: false,
+    });
     expect(read?.message).toContain("did not mint");
     expect(read?.message).toContain("EXCEPT a platform role");
     expect(read?.message).toContain("--idp-platform-roles");
@@ -187,7 +218,11 @@ describe("formatScopeRoleReading", () => {
   });
 
   it("warns when --idp-platform-roles lets an IdP grant a platform role", () => {
-    const read = formatScopeRoleReading({ credentialLogin: false, externalJwks: true, idpPlatformRoles: true });
+    const read = formatScopeRoleReading({
+      credentialLogin: false,
+      externalJwks: true,
+      idpPlatformRoles: true,
+    });
     expect(read?.message).toContain("--platform-admin-role");
     expect(read?.message).toContain("provision and delete tenants");
     expect(read?.level).toBe("warn");
@@ -196,7 +231,11 @@ describe("formatScopeRoleReading", () => {
   it("says both when both are configured, because both are true", () => {
     // Reachable: `--credential-login` refuses `--jwks-url` at parse, so the combination is this
     // deployment's own key beside a foreign `--jwks-key`/`--jwks-file` entry.
-    const read = formatScopeRoleReading({ credentialLogin: true, externalJwks: true, idpPlatformRoles: true });
+    const read = formatScopeRoleReading({
+      credentialLogin: true,
+      externalJwks: true,
+      idpPlatformRoles: true,
+    });
     expect(read?.message).toContain("every role its membership grants");
     expect(read?.message).toContain("did not mint");
     // The widening decides the level wherever it is present.
@@ -215,7 +254,10 @@ describe("withForeignPlatformRolesDropped (H-04)", () => {
     resolvedAt: "2026-11-18T00:00:00.000Z",
   };
   const inner = (p: ResolvedPrincipal): PrincipalResolver => ({ resolve: async () => p });
-  const input = (kid: string | undefined, authScheme: PrincipalResolverInput["authScheme"] = "bearer_jwt"): PrincipalResolverInput => ({
+  const input = (
+    kid: string | undefined,
+    authScheme: PrincipalResolverInput["authScheme"] = "bearer_jwt",
+  ): PrincipalResolverInput => ({
     tenantId: base.tenantId,
     principalRef: base.principalId,
     scopes: base.grantedScopes,
@@ -226,14 +268,20 @@ describe("withForeignPlatformRolesDropped (H-04)", () => {
 
   it("removes a platform role from a token another key signed, and reports it", async () => {
     const seen: [string, readonly string[]][] = [];
-    const r = withForeignPlatformRolesDropped(inner(base), { ...policy, onDropped: (k, rs) => seen.push([k, rs]) });
+    const r = withForeignPlatformRolesDropped(inner(base), {
+      ...policy,
+      onDropped: (k, rs) => seen.push([k, rs]),
+    });
     const out = await r.resolve(input("idp-1"));
     expect(out !== null && !("refusedAs" in out) ? out.grantedScopes : null).toEqual(["erp_admin"]);
     expect(seen).toEqual([["idp-1", ["platform_admin"]]]);
   });
 
   it("removes it as the PRIMARY role too, since a foreign scope list is a set", async () => {
-    const r = withForeignPlatformRolesDropped(inner({ ...base, grantedScopes: ["platform_admin"] }), policy);
+    const r = withForeignPlatformRolesDropped(
+      inner({ ...base, grantedScopes: ["platform_admin"] }),
+      policy,
+    );
     const out = await r.resolve(input("idp-1"));
     expect(out !== null && !("refusedAs" in out) ? out.grantedScopes : null).toEqual([]);
   });
@@ -242,11 +290,18 @@ describe("withForeignPlatformRolesDropped (H-04)", () => {
     const r = withForeignPlatformRolesDropped(inner(base), policy);
     expect(await r.resolve(input("login-v1"))).toEqual(base);
     const apiKey = { ...base, authScheme: "api_key_header" as const };
-    expect(await withForeignPlatformRolesDropped(inner(apiKey), policy).resolve(input(undefined, "api_key_header"))).toEqual(apiKey);
+    expect(
+      await withForeignPlatformRolesDropped(inner(apiKey), policy).resolve(
+        input(undefined, "api_key_header"),
+      ),
+    ).toEqual(apiKey);
   });
 
   it("treats every bearer token as foreign when the deployment mints none", async () => {
-    const r = withForeignPlatformRolesDropped(inner(base), { trustedKid: null, platformRoles: new Set(["platform_admin"]) });
+    const r = withForeignPlatformRolesDropped(inner(base), {
+      trustedKid: null,
+      platformRoles: new Set(["platform_admin"]),
+    });
     const out = await r.resolve(input("login-v1"));
     expect(out !== null && !("refusedAs" in out) ? out.grantedScopes : null).toEqual(["erp_admin"]);
   });

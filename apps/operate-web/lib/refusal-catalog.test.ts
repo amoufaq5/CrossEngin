@@ -2,10 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import { REFUSAL_CATALOG, type RefusalFields } from "./refusal-catalog";
 import { REFUSAL_CATALOG_AR } from "./refusal-catalog-ar";
-import { explainRefusal, explainRequestBody, refusalFacts, REFUSAL_CATALOGS } from "./refusal-explain";
+import {
+  explainRefusal,
+  explainRequestBody,
+  refusalFacts,
+  REFUSAL_CATALOGS,
+} from "./refusal-explain";
 import { ApiError } from "./request-failure";
 
-const render = (t: string | ((f: RefusalFields) => string), f: RefusalFields): string => (typeof t === "string" ? t : t(f));
+const render = (t: string | ((f: RefusalFields) => string), f: RefusalFields): string =>
+  typeof t === "string" ? t : t(f);
 
 // The catalog's totality against what the server emits is the workspace rule
 // `packages/testing/src/strategy/refusal-codes.ts`; this file checks what each entry says.
@@ -13,7 +19,12 @@ describe("every catalog entry", () => {
   const entries = Object.entries(REFUSAL_CATALOG);
   const shapes: readonly RefusalFields[] = [
     {},
-    { field: "tax_id", referencedBy: "Invoice", allowedFrom: ["draft"], reference: { target: "LedgerAccount" } },
+    {
+      field: "tax_id",
+      referencedBy: "Invoice",
+      allowedFrom: ["draft"],
+      reference: { target: "LedgerAccount" },
+    },
     { field: 7, allowedFrom: "draft", reference: null },
   ];
 
@@ -51,7 +62,13 @@ describe("the Arabic catalog", () => {
       referencedBy: "Invoice",
       allowedFrom: ["draft"],
       reference: { target: "LedgerAccount" },
-      shortfall: { sku: "SKU-1", warehouseCode: "WH1", available: "2", requested: "5", lotNumber: "L7" },
+      shortfall: {
+        sku: "SKU-1",
+        warehouseCode: "WH1",
+        available: "2",
+        requested: "5",
+        lotNumber: "L7",
+      },
       lotNumber: "L7",
       recordedExpiry: "2027-01-31",
       mismatch: "quantity",
@@ -68,17 +85,20 @@ describe("the Arabic catalog", () => {
     expect(en.filter((k) => !ar.includes(k))).toEqual([]);
   });
 
-  it.each(Object.entries(REFUSAL_CATALOG_AR))("%s renders an Arabic sentence and remedy for any body shape", (_code, entry) => {
-    for (const fields of shapes) {
-      for (const text of [render(entry.what, fields), render(entry.fix, fields)]) {
-        expect(text.trim().length).toBeGreaterThan(5);
-        expect(text).toMatch(ARABIC_LETTER);
-        expect(text).toMatch(/[.؟]$/);
-        expect(text.replace(/«[^»]*»/g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
-        expect(text).not.toMatch(/\b(undefined|null|NaN)\b/);
+  it.each(Object.entries(REFUSAL_CATALOG_AR))(
+    "%s renders an Arabic sentence and remedy for any body shape",
+    (_code, entry) => {
+      for (const fields of shapes) {
+        for (const text of [render(entry.what, fields), render(entry.fix, fields)]) {
+          expect(text.trim().length).toBeGreaterThan(5);
+          expect(text).toMatch(ARABIC_LETTER);
+          expect(text).toMatch(/[.؟]$/);
+          expect(text.replace(/«[^»]*»/g, "")).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+          expect(text).not.toMatch(/\b(undefined|null|NaN)\b/);
+        }
       }
-    }
-  });
+    },
+  );
 
   it("reads the same structured field its English twin reads", () => {
     const fields = { field: "tax_id" };
@@ -98,7 +118,9 @@ describe("the Arabic catalog", () => {
 
 describe("explainRefusal", () => {
   it("is null for an error that names nothing the catalog knows, which is what offers the model", () => {
-    expect(explainRefusal(new ApiError(500, JSON.stringify({ error: "a_code_nobody_declared" })))).toBeNull();
+    expect(
+      explainRefusal(new ApiError(500, JSON.stringify({ error: "a_code_nobody_declared" }))),
+    ).toBeNull();
     expect(explainRefusal(new ApiError(502, "<html>bad gateway</html>"))).toBeNull();
     expect(explainRefusal(new TypeError("fetch failed"))).toBeNull();
   });
@@ -119,12 +141,19 @@ describe("explainRefusal", () => {
 
 describe("explainRequestBody", () => {
   it("asks nothing about a catalogued refusal or about a request that got no answer", () => {
-    expect(explainRequestBody(new ApiError(422, JSON.stringify({ error: "period_locked", detail: "x" })))).toBeNull();
+    expect(
+      explainRequestBody(
+        new ApiError(422, JSON.stringify({ error: "period_locked", detail: "x" })),
+      ),
+    ).toBeNull();
     expect(explainRequestBody(new TypeError("fetch failed"))).toBeNull();
   });
 
   it("sends the code, the status, a well-formed operation and the message for an uncatalogued refusal", () => {
-    const err = new ApiError(502, JSON.stringify({ error: "a_code_nobody_declared", detail: "the upstream said no" }));
+    const err = new ApiError(
+      502,
+      JSON.stringify({ error: "a_code_nobody_declared", detail: "the upstream said no" }),
+    );
     expect(explainRequestBody(err, "POST /v1/invoices/rec_1/send")).toEqual({
       code: "a_code_nobody_declared",
       status: 502,
@@ -132,7 +161,10 @@ describe("explainRequestBody", () => {
       detail: "the upstream said no",
     });
     // A malformed operation is dropped rather than sent, and a proxy's page has no code.
-    const page = explainRequestBody(new ApiError(504, "<html>gateway timeout</html>"), "post nowhere");
+    const page = explainRequestBody(
+      new ApiError(504, "<html>gateway timeout</html>"),
+      "post nowhere",
+    );
     expect(page).toEqual({ code: null, status: 504, detail: "<html>gateway timeout</html>" });
   });
 });

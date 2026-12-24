@@ -17,7 +17,10 @@ const CONFIG: S3ObjectStoreConfig = {
   region: "eu-central-1",
   bucket: "crossengin-files",
   addressing: "path",
-  credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" },
+  credentials: {
+    accessKeyId: "AKIDEXAMPLE",
+    secretAccessKey: "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",
+  },
 };
 const NOW = new Date("2026-12-12T10:00:00Z");
 
@@ -46,31 +49,49 @@ function fakeBucket(initial: Record<string, string> = {}): {
   const objects = new Map(Object.entries(initial));
   const calls: Call[] = [];
   const fetch: S3Fetch = (url, init) => {
-    const body = typeof init.body === "string" ? init.body : init.body === undefined ? null : "<bytes>";
+    const body =
+      typeof init.body === "string" ? init.body : init.body === undefined ? null : "<bytes>";
     calls.push({ url, method: init.method, headers: init.headers, body });
     const u = new URL(url);
     const key = decodeURIComponent(u.pathname.replace(/^\/crossengin-files\/?/, ""));
     if (init.method === "GET" && u.searchParams.get("list-type") === "2") {
       const prefix = u.searchParams.get("prefix") ?? "";
-      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort().slice(0, 2);
+      const keys = [...objects.keys()]
+        .filter((k) => k.startsWith(prefix))
+        .sort()
+        .slice(0, 2);
       const contents = keys
-        .map((k) => `<Contents><Key>${k}</Key><Size>${(objects.get(k) ?? "").length.toString()}</Size></Contents>`)
+        .map(
+          (k) =>
+            `<Contents><Key>${k}</Key><Size>${(objects.get(k) ?? "").length.toString()}</Size></Contents>`,
+        )
         .join("");
       return Promise.resolve(
-        response(200, `<ListBucketResult><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`),
+        response(
+          200,
+          `<ListBucketResult><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`,
+        ),
       );
     }
     if (init.method === "POST" && u.searchParams.has("delete")) {
       const keys = [...(body ?? "").matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1] ?? "");
       for (const k of keys) objects.delete(k);
       return Promise.resolve(
-        response(200, `<DeleteResult>${keys.map((k) => `<Deleted><Key>${k}</Key></Deleted>`).join("")}</DeleteResult>`),
+        response(
+          200,
+          `<DeleteResult>${keys.map((k) => `<Deleted><Key>${k}</Key></Deleted>`).join("")}</DeleteResult>`,
+        ),
       );
     }
     if (init.method === "HEAD") {
       const v = objects.get(key);
       if (v === undefined) return Promise.resolve(response(404));
-      return Promise.resolve(response(200, "", { "content-length": v.length.toString(), "content-type": "application/pdf" }));
+      return Promise.resolve(
+        response(200, "", {
+          "content-length": v.length.toString(),
+          "content-type": "application/pdf",
+        }),
+      );
     }
     if (init.method === "GET") {
       const v = objects.get(key);
@@ -88,7 +109,9 @@ function fakeBucket(initial: Record<string, string> = {}): {
 describe("S3ObjectStore construction", () => {
   it("refuses an endpoint with a path, a non-http scheme, or a malformed bucket", () => {
     const f = fakeBucket().fetch;
-    expect(() => new S3ObjectStore({ ...CONFIG, endpoint: "https://h.test/base" }, f)).toThrow(/origin/);
+    expect(() => new S3ObjectStore({ ...CONFIG, endpoint: "https://h.test/base" }, f)).toThrow(
+      /origin/,
+    );
     expect(() => new S3ObjectStore({ ...CONFIG, endpoint: "ftp://h.test" }, f)).toThrow(/http/);
     expect(() => new S3ObjectStore({ ...CONFIG, bucket: "Bad_Bucket" }, f)).toThrow(/bucket/);
   });
@@ -103,8 +126,12 @@ describe("presigned requests", () => {
       checksumSha256: "a".repeat(64),
       expiresSeconds: 300,
     });
-    expect(p.url.startsWith("https://s3.example.test/crossengin-files/t_abc/files/2026/12/f.pdf?")).toBe(true);
-    expect(p.url).toContain("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost%3Bx-amz-checksum-sha256");
+    expect(
+      p.url.startsWith("https://s3.example.test/crossengin-files/t_abc/files/2026/12/f.pdf?"),
+    ).toBe(true);
+    expect(p.url).toContain(
+      "X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost%3Bx-amz-checksum-sha256",
+    );
     expect(p.url).toContain("X-Amz-Expires=300");
     expect(p.headers).toEqual({
       "content-length": "10",
@@ -116,16 +143,29 @@ describe("presigned requests", () => {
 
   it("omits the checksum header when none was declared", () => {
     const s = new S3ObjectStore(CONFIG, fakeBucket().fetch, () => NOW);
-    const p = s.presignPut("k", { contentType: "image/png", contentLength: 1, checksumSha256: null, expiresSeconds: 60 });
+    const p = s.presignPut("k", {
+      contentType: "image/png",
+      contentLength: 1,
+      checksumSha256: null,
+      expiresSeconds: 60,
+    });
     expect(p.headers["x-amz-checksum-sha256"]).toBeUndefined();
     expect(p.url).toContain("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost&");
   });
 
   it("puts the bucket in the host for virtual-host addressing", () => {
-    const s = new S3ObjectStore({ ...CONFIG, addressing: "virtual_host" }, fakeBucket().fetch, () => NOW);
+    const s = new S3ObjectStore(
+      { ...CONFIG, addressing: "virtual_host" },
+      fakeBucket().fetch,
+      () => NOW,
+    );
     const p = s.presignGet("t_abc/x y.pdf", { filename: "x y.pdf", expiresSeconds: 60 });
-    expect(p.url.startsWith("https://crossengin-files.s3.example.test/t_abc/x%20y.pdf?")).toBe(true);
-    expect(p.url).toContain("response-content-disposition=attachment%3B%20filename%2A%3DUTF-8%27%27x%2520y.pdf");
+    expect(p.url.startsWith("https://crossengin-files.s3.example.test/t_abc/x%20y.pdf?")).toBe(
+      true,
+    );
+    expect(p.url).toContain(
+      "response-content-disposition=attachment%3B%20filename%2A%3DUTF-8%27%27x%2520y.pdf",
+    );
   });
 
   it("renders a non-ASCII filename through RFC 8187 rather than quoting", () => {
@@ -137,11 +177,17 @@ describe("signed operations", () => {
   it("HEADs an object, asking for its checksum, and answers null for an absent one", async () => {
     const b = fakeBucket({ "t_1/a.pdf": "0123456789" });
     const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
-    expect(await s.head("t_1/a.pdf")).toEqual({ size: 10, contentType: "application/pdf", checksumSha256: null });
+    expect(await s.head("t_1/a.pdf")).toEqual({
+      size: 10,
+      contentType: "application/pdf",
+      checksumSha256: null,
+    });
     expect(await s.head("t_1/missing")).toBeNull();
     const call = b.calls[0];
     expect(call?.headers["x-amz-checksum-mode"]).toBe("ENABLED");
-    expect(call?.headers["authorization"]).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20261212\/eu-central-1\/s3\/aws4_request, SignedHeaders=host;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/);
+    expect(call?.headers["authorization"]).toMatch(
+      /^AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE\/20261212\/eu-central-1\/s3\/aws4_request, SignedHeaders=host;x-amz-checksum-mode;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
+    );
     // `host` is signed and not sent: the HTTP client sets it from the URL.
     expect(call?.headers["host"]).toBeUndefined();
   });
@@ -158,12 +204,17 @@ describe("signed operations", () => {
     const s = new S3ObjectStore(CONFIG, b.fetch, () => NOW);
     await s.deleteObjects(["a"]);
     const call = b.calls.find((c) => c.method === "POST");
-    expect(call?.headers["content-md5"]).toBe(createHash("md5").update(call?.body ?? "").digest("base64"));
+    expect(call?.headers["content-md5"]).toBe(
+      createHash("md5")
+        .update(call?.body ?? "")
+        .digest("base64"),
+    );
     expect(b.objects.size).toBe(0);
   });
 
   it("maps a refusal to S3RequestFailed carrying the code and no URL", async () => {
-    const fetch: S3Fetch = () => Promise.resolve(response(403, "<Error><Code>SignatureDoesNotMatch</Code></Error>"));
+    const fetch: S3Fetch = () =>
+      Promise.resolve(response(403, "<Error><Code>SignatureDoesNotMatch</Code></Error>"));
     const s = new S3ObjectStore(CONFIG, fetch, () => NOW);
     const err = await s.listPage("t_1/", null).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(S3RequestFailed);
@@ -172,7 +223,11 @@ describe("signed operations", () => {
   });
 
   it("answers unreachable for a transport failure", async () => {
-    const s = new S3ObjectStore(CONFIG, () => Promise.reject(new Error("ECONNREFUSED https://x")), () => NOW);
+    const s = new S3ObjectStore(
+      CONFIG,
+      () => Promise.reject(new Error("ECONNREFUSED https://x")),
+      () => NOW,
+    );
     await expect(s.head("k")).rejects.toMatchObject({ code: "unreachable", status: 0 });
   });
 });
@@ -212,7 +267,9 @@ describe("erasePrefix", () => {
     const b = fakeBucket({ "t_1/a": "a" });
     const lying: S3Fetch = (url, init) => {
       if (init.method === "POST") {
-        return Promise.resolve(response(200, "<DeleteResult><Deleted><Key>t_1/a</Key></Deleted></DeleteResult>"));
+        return Promise.resolve(
+          response(200, "<DeleteResult><Deleted><Key>t_1/a</Key></Deleted></DeleteResult>"),
+        );
       }
       return b.fetch(url, init);
     };
@@ -224,7 +281,12 @@ describe("erasePrefix", () => {
     const b = fakeBucket({ "t_1/a": "a" });
     const erroring: S3Fetch = (url, init) => {
       if (init.method === "POST") {
-        return Promise.resolve(response(200, "<DeleteResult><Error><Key>t_1/a</Key><Code>AccessDenied</Code></Error></DeleteResult>"));
+        return Promise.resolve(
+          response(
+            200,
+            "<DeleteResult><Error><Key>t_1/a</Key><Code>AccessDenied</Code></Error></DeleteResult>",
+          ),
+        );
       }
       return b.fetch(url, init);
     };

@@ -17,7 +17,11 @@ function timer(id: string): ClaimedTimer {
   };
 }
 
-function claimerOf(timers: readonly ClaimedTimer[], released: string[] = [], releaseThrows = false): TimerClaimer {
+function claimerOf(
+  timers: readonly ClaimedTimer[],
+  released: string[] = [],
+  releaseThrows = false,
+): TimerClaimer {
   return {
     claim: async () => timers,
     release: async ({ timerId }) => {
@@ -43,7 +47,11 @@ describe("processTimerBatch", () => {
         if (t.timerId === "b") throw new Error("boom");
       },
     };
-    const result = await processTimerBatch(claimerOf([timer("a"), timer("b")], released), processor, OPTS);
+    const result = await processTimerBatch(
+      claimerOf([timer("a"), timer("b")], released),
+      processor,
+      OPTS,
+    );
     expect(result.succeeded).toEqual(["a"]);
     expect(result.failed).toEqual([{ timerId: "b", error: "boom" }]);
     expect(released).toEqual(["b"]); // handed back for retry
@@ -52,7 +60,10 @@ describe("processTimerBatch", () => {
   it("releases under the claimed timer's own tenant", async () => {
     const seen: string[] = [];
     const claimer: TimerClaimer = {
-      claim: async () => [timer("a"), { ...timer("b"), tenantId: "00000000-0000-4000-8000-000000000002" }],
+      claim: async () => [
+        timer("a"),
+        { ...timer("b"), tenantId: "00000000-0000-4000-8000-000000000002" },
+      ],
       release: async ({ timerId, tenantId }) => void seen.push(`${timerId}@${tenantId}`),
     };
     const processor: TimerProcessor = {
@@ -110,7 +121,10 @@ describe("processTimerBatch", () => {
       claimerOf([timer("a")]),
       { process: async () => undefined },
       OPTS,
-      { shouldContinue: () => false, onSkipped: (t, reason) => void seen.push(`${t.timerId}:${reason}`) },
+      {
+        shouldContinue: () => false,
+        onSkipped: (t, reason) => void seen.push(`${t.timerId}:${reason}`),
+      },
     );
     expect(seen).toEqual(["a:worker_stopping"]);
     expect(result.succeeded).toEqual([]);

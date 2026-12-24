@@ -3,7 +3,13 @@ import type { Manifest } from "@crossengin/kernel/manifest";
 
 import { currencyMinorUnits } from "./currency-minor-units.js";
 import { parseDecimal } from "./decimal.js";
-import { isWholeQuantum, LEDGER_MONEY_SCALE, moneyFinerThanLedger, moneyUnits, quantumOfCurrency } from "./money.js";
+import {
+  isWholeQuantum,
+  LEDGER_MONEY_SCALE,
+  moneyFinerThanLedger,
+  moneyUnits,
+  quantumOfCurrency,
+} from "./money.js";
 import type { WriteGuard } from "./write-guards.js";
 
 /**
@@ -34,7 +40,9 @@ export function moneyFieldIndexFromManifest(manifest: Manifest): MoneyFieldIndex
   const traits = manifest.traits ?? [];
   const entities = manifest.entities ?? [];
   const carriesCurrency = new Set(
-    entities.filter((e) => resolvedFields(e, traits).some((f) => f.name === MONEY_CURRENCY_FIELD)).map((e) => e.name),
+    entities
+      .filter((e) => resolvedFields(e, traits).some((f) => f.name === MONEY_CURRENCY_FIELD))
+      .map((e) => e.name),
   );
   const out = new Map<string, MoneyEntityFields>();
   for (const entity of entities) {
@@ -67,7 +75,7 @@ export interface MoneyMinorUnitGuardConfig {
 
 /** A value a client wrote, as a sentence fragment that cannot carry a long payload. */
 function shown(value: unknown): string {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value);
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? String(value));
   return text.length > 40 ? `${text.slice(0, 40)}…` : text;
 }
 
@@ -88,15 +96,23 @@ export function moneyMinorUnitGuard(config: MoneyMinorUnitGuardConfig): WriteGua
     if (input.operation !== "create" && input.operation !== "update") return null;
     const fields = config.index.get(input.entity);
     if (fields === undefined) return null;
-    const changed = (f: string): boolean => input.before === null || input.before[f] !== input.after[f];
+    const changed = (f: string): boolean =>
+      input.before === null || input.before[f] !== input.after[f];
     const currencyChanged = fields.ownCurrency && changed(MONEY_CURRENCY_FIELD);
     const fractional = (f: string): boolean => {
       const units = moneyUnits(input.after[f]);
-      return moneyFinerThanLedger(input.after[f]) || (units !== null && units % 10n ** BigInt(LEDGER_MONEY_SCALE) !== 0n);
+      return (
+        moneyFinerThanLedger(input.after[f]) ||
+        (units !== null && units % 10n ** BigInt(LEDGER_MONEY_SCALE) !== 0n)
+      );
     };
     const due = (f: string): boolean =>
-      input.after[f] !== undefined && input.after[f] !== null && input.after[f] !== "" &&
-      parseDecimal(input.after[f]) !== null && (currencyChanged || changed(f)) && fractional(f);
+      input.after[f] !== undefined &&
+      input.after[f] !== null &&
+      input.after[f] !== "" &&
+      parseDecimal(input.after[f]) !== null &&
+      (currencyChanged || changed(f)) &&
+      fractional(f);
 
     const transaction = fields.transaction.filter(due);
     if (transaction.length > 0) {

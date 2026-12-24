@@ -91,10 +91,8 @@ export class DrillExecutor {
       outcome: input.outcome,
       executedAt: input.executedAt ?? this.clock.nowIso(),
       executedBy: input.executedBy,
-      measuredRpoSeconds:
-        input.measuredRpoSeconds ?? record.measuredRpoSeconds,
-      measuredRtoSeconds:
-        input.measuredRtoSeconds ?? record.measuredRtoSeconds,
+      measuredRpoSeconds: input.measuredRpoSeconds ?? record.measuredRpoSeconds,
+      measuredRtoSeconds: input.measuredRtoSeconds ?? record.measuredRtoSeconds,
       findings: input.findings !== undefined ? [...input.findings] : record.findings,
       ...(input.reportUrl !== undefined ? { reportUrl: input.reportUrl } : {}),
     });

@@ -5,7 +5,11 @@ import {
   type Manifest,
   type ManifestRegistry,
 } from "@crossengin/kernel/manifest";
-import { ERP_CORE_ARABIC_LABELS, ERP_CORE_PACK_SLUG, buildErpCorePack } from "@crossengin/pack-erp-core";
+import {
+  ERP_CORE_ARABIC_LABELS,
+  ERP_CORE_PACK_SLUG,
+  buildErpCorePack,
+} from "@crossengin/pack-erp-core";
 import { describe, expect, it } from "vitest";
 
 import { buildErpRetailI18n, ERP_RETAIL_ARABIC_LABELS } from "./i18n.js";
@@ -27,9 +31,10 @@ function registry(): ManifestRegistry {
 }
 
 /** Every label the pack inherits: what a generic key here must not replace. */
-const INHERITED: Readonly<Record<string, string>> = { ...ERP_CORE_ARABIC_LABELS, };
+const INHERITED: Readonly<Record<string, string>> = { ...ERP_CORE_ARABIC_LABELS };
 
-const resolved = (): Promise<Manifest> => resolveManifest(buildErpRetailPack(), { registry: registry() });
+const resolved = (): Promise<Manifest> =>
+  resolveManifest(buildErpRetailPack(), { registry: registry() });
 
 // ADR-0551: the retail pack's own labels in Arabic, merged over what it inherits through `meta.extends`.
 // The fence over every built-in pack, resolved as the server serves it, is in operate-server's
@@ -39,7 +44,9 @@ describe("the retail pack's Arabic labels", () => {
   const keys = manifestLabelKeys(pack);
 
   it("cover every key the pack declares, with what it inherits", () => {
-    const missing = keys.filter((k) => typeof ERP_RETAIL_ARABIC_LABELS[k] !== "string" && typeof INHERITED[k] !== "string");
+    const missing = keys.filter(
+      (k) => typeof ERP_RETAIL_ARABIC_LABELS[k] !== "string" && typeof INHERITED[k] !== "string",
+    );
     expect(missing).toEqual([]);
   });
 
@@ -54,11 +61,14 @@ describe("the retail pack's Arabic labels", () => {
   });
 
   it("are Arabic, and ride on the pack's i18n section with an English bundle holding the same keys", () => {
-    for (const [key, text] of Object.entries(ERP_RETAIL_ARABIC_LABELS)) expect(text, key).toMatch(ARABIC_LETTER);
+    for (const [key, text] of Object.entries(ERP_RETAIL_ARABIC_LABELS))
+      expect(text, key).toMatch(ARABIC_LETTER);
     const i18n = buildErpRetailI18n();
     expect(pack.i18n).toEqual(i18n);
     expect(i18n.rtlLocales).toContain("ar");
-    expect(Object.keys(i18n.translations["ar"] ?? {}).sort()).toEqual(Object.keys(i18n.translations["en"] ?? {}).sort());
+    expect(Object.keys(i18n.translations["ar"] ?? {}).sort()).toEqual(
+      Object.keys(i18n.translations["en"] ?? {}).sort(),
+    );
   });
 
   it("give every role the pack declares an Arabic label", () => {
@@ -72,7 +82,9 @@ describe("the retail pack's Arabic labels", () => {
     const m = await resolved();
     const ar = m.i18n?.translations["ar"] ?? {};
     expect(manifestLabelKeys(m).filter((k) => typeof ar[k] !== "string")).toEqual([]);
-    const ownRoleDescriptions = new Set(Object.keys(pack.roles ?? {}).map((r) => `role.${r}.description`));
+    const ownRoleDescriptions = new Set(
+      Object.keys(pack.roles ?? {}).map((r) => `role.${r}.description`),
+    );
     for (const [key, text] of Object.entries(INHERITED)) {
       if (!ownRoleDescriptions.has(key)) expect(ar[key], key).toBe(text);
     }
@@ -82,6 +94,8 @@ describe("the retail pack's Arabic labels", () => {
     const m = await resolved();
     const label = (keys: readonly string[]): string => manifestLabel(m, "ar", keys, "?");
     expect(label(["entity.Store.field.status.value.open", "value.open"])).toBe("مفتوح");
-    expect(label(["entity.FiscalPeriod.field.status.value.open", "value.open"])).toBe(ERP_CORE_ARABIC_LABELS["value.open"]);
+    expect(label(["entity.FiscalPeriod.field.status.value.open", "value.open"])).toBe(
+      ERP_CORE_ARABIC_LABELS["value.open"],
+    );
   });
 });

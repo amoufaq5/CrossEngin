@@ -91,17 +91,21 @@ export class VonageVoiceSender implements ChannelSender {
     if (!/^[0-9a-fA-F-]{36}$/.test(opts.applicationId)) {
       throw new Error("VonageVoiceSender: applicationId must be the application's UUID");
     }
-    if (!E164_PATTERN.test(opts.fromNumber)) throw new Error("VonageVoiceSender: fromNumber must be E.164");
+    if (!E164_PATTERN.test(opts.fromNumber))
+      throw new Error("VonageVoiceSender: fromNumber must be E.164");
     let key: KeyObject;
     try {
       key = createPrivateKey(opts.privateKeyPem);
     } catch {
       throw new Error("VonageVoiceSender: privateKeyPem is not a readable private key");
     }
-    if (key.asymmetricKeyType !== "rsa") throw new Error("VonageVoiceSender: privateKeyPem must be the application's RSA key");
+    if (key.asymmetricKeyType !== "rsa")
+      throw new Error("VonageVoiceSender: privateKeyPem must be the application's RSA key");
     const repeatCount = opts.repeatCount ?? DEFAULT_VOICE_REPEAT_COUNT;
     if (!Number.isInteger(repeatCount) || repeatCount < 1 || repeatCount > MAX_VOICE_REPEAT_COUNT) {
-      throw new Error(`VonageVoiceSender: repeatCount must be 1..${MAX_VOICE_REPEAT_COUNT.toString()}`);
+      throw new Error(
+        `VonageVoiceSender: repeatCount must be 1..${MAX_VOICE_REPEAT_COUNT.toString()}`,
+      );
     }
     if (opts.eventUrl !== undefined && !/^https:\/\//.test(opts.eventUrl)) {
       throw new Error("VonageVoiceSender: eventUrl must be https");
@@ -109,13 +113,15 @@ export class VonageVoiceSender implements ChannelSender {
     this.key = key;
     this.opts = opts;
     this.repeatCount = repeatCount;
-    this.fetchImpl = opts.fetchImpl ?? (globalThis.fetch);
+    this.fetchImpl = opts.fetchImpl ?? globalThis.fetch;
     this.compose = opts.compose ?? defaultVoiceComposer;
   }
 
   buildPayload(request: SendRequest): string {
     /* eslint-disable-next-line no-control-regex -- control characters are not speech */
-    const text = this.compose(request).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, MAX_VONAGE_TALK_CHARACTERS);
+    const text = this.compose(request)
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .slice(0, MAX_VONAGE_TALK_CHARACTERS);
     return JSON.stringify({
       to: [{ type: "phone", number: request.recipientAddress.slice(1) }],
       from: { type: "phone", number: this.opts.fromNumber.slice(1) },
@@ -143,12 +149,23 @@ export class VonageVoiceSender implements ChannelSender {
     const payload = this.buildPayload(request);
     const bytesSent = Buffer.byteLength(payload, "utf8");
     const now = this.opts.clock?.() ?? new Date();
-    const jwt = signVonageApplicationJwt({ key: this.key, applicationId: this.opts.applicationId, now });
-    const response = await this.fetchImpl(`${this.opts.baseUrl ?? VONAGE_API_BASE_URL}${VONAGE_CALLS_PATH}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json", accept: "application/json" },
-      body: payload,
+    const jwt = signVonageApplicationJwt({
+      key: this.key,
+      applicationId: this.opts.applicationId,
+      now,
     });
+    const response = await this.fetchImpl(
+      `${this.opts.baseUrl ?? VONAGE_API_BASE_URL}${VONAGE_CALLS_PATH}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${jwt}`,
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        body: payload,
+      },
+    );
     const parsed = safeJson(await response.text());
     if (!response.ok) {
       const classified = classifyProviderFailure("vonage_voice", response.status, null, {});
@@ -156,7 +173,8 @@ export class VonageVoiceSender implements ChannelSender {
         ...classified,
         httpStatus: response.status,
         bytesSent,
-        errorMessage: stringField(parsed, "title") ?? `Vonage responded ${response.status.toString()}`,
+        errorMessage:
+          stringField(parsed, "title") ?? `Vonage responded ${response.status.toString()}`,
         retryAfterMs: deliveryRetryAfterMs(response, classified.outcome, now),
       });
     }

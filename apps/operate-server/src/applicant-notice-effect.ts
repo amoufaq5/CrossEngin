@@ -80,7 +80,9 @@ function text(r: EntityRecord | null | undefined, field: string): string | null 
 
 /** Entered `state` by this write: not there before, there after. */
 function entered(input: WriteEffectInput, field: string, state: string): boolean {
-  return input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state;
+  return (
+    input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state
+  );
 }
 
 /** The person (or approved agent request) a write is attributed to, or null for the system writer. */
@@ -89,7 +91,9 @@ function actorOf(input: WriteEffectInput): string | null {
 }
 
 const INTERVIEW_MODE_OF: Readonly<Record<string, ApplicantInterviewMode>> = Object.freeze(
-  Object.fromEntries(Object.keys(APPLICANT_INTERVIEW_MODES).map((m) => [m, m as ApplicantInterviewMode])),
+  Object.fromEntries(
+    Object.keys(APPLICANT_INTERVIEW_MODES).map((m) => [m, m as ApplicantInterviewMode]),
+  ),
 );
 
 /** An interview's place as one comparable string: the address and the link, as the email would read them. */
@@ -109,12 +113,18 @@ interface Planned {
   readonly idempotencyKey: string;
 }
 
-async function applicationOf(input: WriteEffectInput, applicationId: string | null): Promise<EntityRecord | null> {
+async function applicationOf(
+  input: WriteEffectInput,
+  applicationId: string | null,
+): Promise<EntityRecord | null> {
   if (applicationId === null) return null;
   return input.store.get(input.tenantId, RECRUITING_ENTITY.application, applicationId);
 }
 
-async function openingTitleOf(input: WriteEffectInput, application: EntityRecord): Promise<string | null> {
+async function openingTitleOf(
+  input: WriteEffectInput,
+  application: EntityRecord,
+): Promise<string | null> {
   const openingId = text(application, "opening_id");
   if (openingId === null) return null;
   return text(await input.store.get(input.tenantId, RECRUITING_ENTITY.opening, openingId), "title");
@@ -134,13 +144,23 @@ async function planAcknowledgement(input: WriteEffectInput): Promise<Planned | n
   return {
     candidateId,
     templateId: APPLICANT_NOTICE_TEMPLATES.acknowledgement,
-    correlationId: acknowledgementCorrelation({ applicationId: input.id, openingTitle: await openingTitleOf(input, application) }),
-    idempotencyKey: applicantNoticeKey(APPLICANT_NOTICE_TEMPLATES.acknowledgement, input.id, "received"),
+    correlationId: acknowledgementCorrelation({
+      applicationId: input.id,
+      openingTitle: await openingTitleOf(input, application),
+    }),
+    idempotencyKey: applicantNoticeKey(
+      APPLICANT_NOTICE_TEMPLATES.acknowledgement,
+      input.id,
+      "received",
+    ),
   };
 }
 
 /** The decision a person's transition makes, or null when it makes none the applicant is told of. */
-async function decisionOf(input: WriteEffectInput, candidateId: string): Promise<{ decision: ApplicantDecision; keptUntil: string | null } | null> {
+async function decisionOf(
+  input: WriteEffectInput,
+  candidateId: string,
+): Promise<{ decision: ApplicantDecision; keptUntil: string | null } | null> {
   if (entered(input, "stage", "rejected")) return { decision: "not_selected", keptUntil: null };
   if (entered(input, "stage", "offer")) return { decision: "offer", keptUntil: null };
   if (!entered(input, "stage", "talent_pool")) return null;
@@ -171,9 +191,15 @@ async function planDecision(input: WriteEffectInput): Promise<Planned | null> {
       openingTitle: await openingTitleOf(input, application),
       // The recruiting effects ran first and cancelled the interviews still booked for this
       // application (ADR-0573); the decision says so, and no separate cancellation follows it.
-      ...(decided.decision !== "offer" ? { interviewsCancelled: interviewsCancelledBy(input).length } : {}),
+      ...(decided.decision !== "offer"
+        ? { interviewsCancelled: interviewsCancelledBy(input).length }
+        : {}),
     }),
-    idempotencyKey: applicantNoticeKey(APPLICANT_NOTICE_TEMPLATES.decision, input.id, decided.decision),
+    idempotencyKey: applicantNoticeKey(
+      APPLICANT_NOTICE_TEMPLATES.decision,
+      input.id,
+      decided.decision,
+    ),
   };
 }
 
@@ -189,7 +215,8 @@ async function planInterview(input: WriteEffectInput, now: Date): Promise<Planne
   const current = input.operation === "delete" ? (input.before ?? {}) : input.after;
   const before = input.before;
   const wasScheduled = before !== null && text(before, "interview_status") === "scheduled";
-  const isScheduled = input.operation !== "delete" && text(current, "interview_status") === "scheduled";
+  const isScheduled =
+    input.operation !== "delete" && text(current, "interview_status") === "scheduled";
   let stage: ApplicantInterviewStage | null = null;
   let qualifier = "";
   const at = text(current, "interview_at");
@@ -202,13 +229,26 @@ async function planInterview(input: WriteEffectInput, now: Date): Promise<Planne
     // time so it is never the first one's key, which the ledger already holds.
     stage = "invited";
     qualifier = `invited:${Date.parse(at).toString()}`;
-  } else if (input.operation === "update" && wasScheduled && isScheduled && text(before, "interview_at") !== at) {
+  } else if (
+    input.operation === "update" &&
+    wasScheduled &&
+    isScheduled &&
+    text(before, "interview_at") !== at
+  ) {
     stage = "moved";
     qualifier = `moved:${Date.parse(at).toString()}`;
-  } else if (wasScheduled && (input.operation === "delete" || text(current, "interview_status") === "cancelled")) {
+  } else if (
+    wasScheduled &&
+    (input.operation === "delete" || text(current, "interview_status") === "cancelled")
+  ) {
     stage = "cancelled";
     qualifier = "cancelled";
-  } else if (input.operation === "update" && wasScheduled && isScheduled && placeOf(before) !== placeOf(current)) {
+  } else if (
+    input.operation === "update" &&
+    wasScheduled &&
+    isScheduled &&
+    placeOf(before) !== placeOf(current)
+  ) {
     // The address or the link changed with the time unchanged (ADR-0573): an invitation that said the
     // company would send the link is followed by the link. Keyed by the new place, so each change is
     // told once and changing it back is told again.
@@ -237,7 +277,10 @@ async function planInterview(input: WriteEffectInput, now: Date): Promise<Planne
 }
 
 /** What a write asks to be sent; pure apart from the store reads it needs. Exported for the tests. */
-export async function planApplicantNotice(input: WriteEffectInput, now: Date): Promise<Planned | null> {
+export async function planApplicantNotice(
+  input: WriteEffectInput,
+  now: Date,
+): Promise<Planned | null> {
   switch (input.entity) {
     case RECRUITING_ENTITY.application:
       return (await planAcknowledgement(input)) ?? (await planDecision(input));
@@ -261,7 +304,10 @@ export function applicantNoticeEffect(deps: ApplicantNoticeEffectDeps): WriteEff
     const planned = await planApplicantNotice(input, now);
     if (planned === null) return;
     const tx = deps.currentTransaction();
-    const settings = tx !== undefined ? await deps.settingsWithin(tx, input.tenantId) : await deps.settings(input.tenantId);
+    const settings =
+      tx !== undefined
+        ? await deps.settingsWithin(tx, input.tenantId)
+        : await deps.settings(input.tenantId);
     if (!applicantEmailsOn(settings)) return;
     const dispatch = buildApplicantDispatch({
       tenantId: input.tenantId,
@@ -273,7 +319,10 @@ export function applicantNoticeEffect(deps: ApplicantNoticeEffectDeps): WriteEff
       locale: noticeLanguageOf(settings.defaults?.locale ?? null) ?? "en",
       now: now.toISOString(),
     });
-    const isNew = tx !== undefined ? await deps.notices.recordWithin(tx, dispatch) : await deps.notices.record(dispatch);
+    const isNew =
+      tx !== undefined
+        ? await deps.notices.recordWithin(tx, dispatch)
+        : await deps.notices.record(dispatch);
     if (isNew) deps.onRecorded?.(input.tenantId, planned.templateId);
   };
   return manifestScopedEffect((manifest) => (recruitingWired(manifest) ? effect : null));

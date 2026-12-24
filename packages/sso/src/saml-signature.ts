@@ -1,8 +1,20 @@
-import { createHash, timingSafeEqual, verify as verifySignature, type X509Certificate } from "node:crypto";
+import {
+  createHash,
+  timingSafeEqual,
+  verify as verifySignature,
+  type X509Certificate,
+} from "node:crypto";
 
 import { canonicalize, without, type XmlElement } from "@crossengin/xml";
 
-import { SAML_NS, attribute, childrenNamed, isElement, simpleText, type SamlDocument } from "./saml-xml.js";
+import {
+  SAML_NS,
+  attribute,
+  childrenNamed,
+  isElement,
+  simpleText,
+  type SamlDocument,
+} from "./saml-xml.js";
 
 /**
  * XML Signature verification for one enveloped signature, as SAML uses it (ADR-0576) — and nothing
@@ -72,16 +84,19 @@ const fail = (refusal: SamlSignatureRefusal, detail: string): SamlSignatureVerif
  */
 export function strictBase64(text: string): Buffer | null {
   const compact = text.replace(/[\s]/g, "");
-  if (compact.length === 0 || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null;
+  if (compact.length === 0 || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact))
+    return null;
   return Buffer.from(compact, "base64");
 }
 
 /** Whether a certificate's key can verify a SAML signature here: RSA of at least 2048 bits. */
 export function samlCertificateKeyRefusal(cert: X509Certificate): string | null {
   const key = cert.publicKey;
-  if (key.asymmetricKeyType !== "rsa") return `the certificate's key is ${key.asymmetricKeyType ?? "unknown"}, not RSA`;
+  if (key.asymmetricKeyType !== "rsa")
+    return `the certificate's key is ${key.asymmetricKeyType ?? "unknown"}, not RSA`;
   const bits = key.asymmetricKeyDetails?.modulusLength ?? 0;
-  if (bits < SAML_MIN_RSA_BITS) return `the certificate's RSA key is ${bits.toString()} bits; at least ${SAML_MIN_RSA_BITS.toString()} are required`;
+  if (bits < SAML_MIN_RSA_BITS)
+    return `the certificate's RSA key is ${bits.toString()} bits; at least ${SAML_MIN_RSA_BITS.toString()} are required`;
   return null;
 }
 
@@ -91,12 +106,17 @@ function inclusivePrefixesOf(doc: SamlDocument, method: XmlElement): readonly st
   if (kids.length === 0) return [];
   if (kids.length > 1) return null;
   const only = kids[0];
-  if (only?.kind !== "element" || !isElement(doc, only, SAML_NS.excC14n, "InclusiveNamespaces")) return null;
+  if (only?.kind !== "element" || !isElement(doc, only, SAML_NS.excC14n, "InclusiveNamespaces"))
+    return null;
   const list = attribute(only, "PrefixList") ?? "";
   return list.split(/\s+/).filter((p) => p !== "");
 }
 
-function onlyElementChildren(doc: SamlDocument, node: XmlElement, allowed: readonly string[]): boolean {
+function onlyElementChildren(
+  doc: SamlDocument,
+  node: XmlElement,
+  allowed: readonly string[],
+): boolean {
   for (const c of node.children) {
     if (c.kind === "text") {
       if (c.value.trim() !== "") return false;
@@ -118,58 +138,107 @@ export function verifyEnvelopedSignature(input: {
   readonly certificates: readonly X509Certificate[];
 }): SamlSignatureVerification {
   const { doc, signature } = input;
-  if (!isElement(doc, signature, SAML_NS.dsig, "Signature")) return fail("signature_malformed", "not a ds:Signature");
+  if (!isElement(doc, signature, SAML_NS.dsig, "Signature"))
+    return fail("signature_malformed", "not a ds:Signature");
   // ds:Object is where a wrapping attack hides a second copy of the signed content; nothing SAML
   // needs lives there, so its presence is a refusal rather than something to ignore.
   if (!onlyElementChildren(doc, signature, ["SignedInfo", "SignatureValue", "KeyInfo"])) {
-    return fail("signature_malformed", "a Signature may hold SignedInfo, SignatureValue and KeyInfo only");
+    return fail(
+      "signature_malformed",
+      "a Signature may hold SignedInfo, SignatureValue and KeyInfo only",
+    );
   }
   const signedInfos = childrenNamed(doc, signature, SAML_NS.dsig, "SignedInfo");
   const values = childrenNamed(doc, signature, SAML_NS.dsig, "SignatureValue");
   const signedInfo = signedInfos[0];
   const valueEl = values[0];
-  if (signedInfos.length !== 1 || values.length !== 1 || signedInfo === undefined || valueEl === undefined) {
-    return fail("signature_malformed", "a Signature needs exactly one SignedInfo and one SignatureValue");
+  if (
+    signedInfos.length !== 1 ||
+    values.length !== 1 ||
+    signedInfo === undefined ||
+    valueEl === undefined
+  ) {
+    return fail(
+      "signature_malformed",
+      "a Signature needs exactly one SignedInfo and one SignatureValue",
+    );
   }
-  if (!onlyElementChildren(doc, signedInfo, ["CanonicalizationMethod", "SignatureMethod", "Reference"])) {
-    return fail("signature_malformed", "SignedInfo holds something other than its method and one Reference");
+  if (
+    !onlyElementChildren(doc, signedInfo, [
+      "CanonicalizationMethod",
+      "SignatureMethod",
+      "Reference",
+    ])
+  ) {
+    return fail(
+      "signature_malformed",
+      "SignedInfo holds something other than its method and one Reference",
+    );
   }
 
   const c14nMethods = childrenNamed(doc, signedInfo, SAML_NS.dsig, "CanonicalizationMethod");
   const c14n = c14nMethods[0];
-  if (c14nMethods.length !== 1 || c14n === undefined || attribute(c14n, "Algorithm") !== SAML_NS.excC14n) {
-    return fail("canonicalization_refused", "SignedInfo must be canonicalised by Exclusive C14N without comments");
+  if (
+    c14nMethods.length !== 1 ||
+    c14n === undefined ||
+    attribute(c14n, "Algorithm") !== SAML_NS.excC14n
+  ) {
+    return fail(
+      "canonicalization_refused",
+      "SignedInfo must be canonicalised by Exclusive C14N without comments",
+    );
   }
   const signedInfoPrefixes = inclusivePrefixesOf(doc, c14n);
-  if (signedInfoPrefixes === null) return fail("canonicalization_refused", "the canonicalisation method carries an unexpected child");
+  if (signedInfoPrefixes === null)
+    return fail(
+      "canonicalization_refused",
+      "the canonicalisation method carries an unexpected child",
+    );
 
   const sigMethods = childrenNamed(doc, signedInfo, SAML_NS.dsig, "SignatureMethod");
   const sigMethod = sigMethods[0];
   const sigAlgorithm = sigMethod === undefined ? null : attribute(sigMethod, "Algorithm");
   const sigHash = sigAlgorithm === null ? undefined : SAML_SIGNATURE_METHODS[sigAlgorithm];
   if (sigMethods.length !== 1 || sigHash === undefined) {
-    return fail("signature_algorithm_refused", `signature method ${sigAlgorithm ?? "(none)"} is not rsa-sha256 or rsa-sha512`);
+    return fail(
+      "signature_algorithm_refused",
+      `signature method ${sigAlgorithm ?? "(none)"} is not rsa-sha256 or rsa-sha512`,
+    );
   }
 
   const references = childrenNamed(doc, signedInfo, SAML_NS.dsig, "Reference");
   const reference = references[0];
   if (references.length !== 1 || reference === undefined) {
-    return fail("reference_invalid", `SignedInfo must carry exactly one Reference, not ${references.length.toString()}`);
+    return fail(
+      "reference_invalid",
+      `SignedInfo must carry exactly one Reference, not ${references.length.toString()}`,
+    );
   }
   if (!onlyElementChildren(doc, reference, ["Transforms", "DigestMethod", "DigestValue"])) {
-    return fail("reference_invalid", "the Reference holds something other than its transforms and digest");
+    return fail(
+      "reference_invalid",
+      "the Reference holds something other than its transforms and digest",
+    );
   }
   const uri = attribute(reference, "URI") ?? "";
   const match = /^#([A-Za-z_][\w.-]*)$/.exec(uri);
   const target = match?.[1] === undefined ? undefined : input.idIndex.get(match[1]);
-  if (target === undefined) return fail("reference_invalid", `the Reference URI ${JSON.stringify(uri)} names no element`);
+  if (target === undefined)
+    return fail("reference_invalid", `the Reference URI ${JSON.stringify(uri)} names no element`);
   if (doc.parentOf(signature) !== target) {
-    return fail("reference_invalid", "the Signature is not enveloped in the element its Reference names");
+    return fail(
+      "reference_invalid",
+      "the Signature is not enveloped in the element its Reference names",
+    );
   }
 
   const transformsEls = childrenNamed(doc, reference, SAML_NS.dsig, "Transforms");
   const transforms = transformsEls[0];
-  if (transformsEls.length !== 1 || transforms === undefined || !onlyElementChildren(doc, transforms, ["Transform"])) {
+  if (
+    transformsEls.length !== 1 ||
+    transforms === undefined ||
+    !onlyElementChildren(doc, transforms, ["Transform"])
+  ) {
     return fail("transform_refused", "the Reference must carry one Transforms list");
   }
   const steps = childrenNamed(doc, transforms, SAML_NS.dsig, "Transform");
@@ -182,29 +251,42 @@ export function verifyEnvelopedSignature(input: {
     first.children.some((c) => c.kind === "element") ||
     attribute(second, "Algorithm") !== SAML_NS.excC14n
   ) {
-    return fail("transform_refused", "the transforms must be exactly enveloped-signature then Exclusive C14N");
+    return fail(
+      "transform_refused",
+      "the transforms must be exactly enveloped-signature then Exclusive C14N",
+    );
   }
   const referencePrefixes = inclusivePrefixesOf(doc, second);
-  if (referencePrefixes === null) return fail("transform_refused", "the Exclusive C14N transform carries an unexpected child");
+  if (referencePrefixes === null)
+    return fail("transform_refused", "the Exclusive C14N transform carries an unexpected child");
 
   const digestMethods = childrenNamed(doc, reference, SAML_NS.dsig, "DigestMethod");
   const digestMethod = digestMethods[0];
   const digestAlgorithm = digestMethod === undefined ? null : attribute(digestMethod, "Algorithm");
   const digestHash = digestAlgorithm === null ? undefined : SAML_DIGEST_METHODS[digestAlgorithm];
   if (digestMethods.length !== 1 || digestHash === undefined) {
-    return fail("digest_algorithm_refused", `digest method ${digestAlgorithm ?? "(none)"} is not SHA-256 or SHA-512`);
+    return fail(
+      "digest_algorithm_refused",
+      `digest method ${digestAlgorithm ?? "(none)"} is not SHA-256 or SHA-512`,
+    );
   }
   const digestValues = childrenNamed(doc, reference, SAML_NS.dsig, "DigestValue");
   const digestText = digestValues[0] === undefined ? null : simpleText(digestValues[0]);
   const expectedDigest = digestText === null ? null : strictBase64(digestText);
-  if (digestValues.length !== 1 || expectedDigest === null) return fail("signature_malformed", "the DigestValue is not base64");
+  if (digestValues.length !== 1 || expectedDigest === null)
+    return fail("signature_malformed", "the DigestValue is not base64");
 
   const valueText = simpleText(valueEl);
   const signatureBytes = valueText === null ? null : strictBase64(valueText);
-  if (signatureBytes === null) return fail("signature_malformed", "the SignatureValue is not base64");
+  if (signatureBytes === null)
+    return fail("signature_malformed", "the SignatureValue is not base64");
 
   const usable = input.certificates.filter((c) => samlCertificateKeyRefusal(c) === null);
-  if (usable.length === 0) return fail("no_usable_certificate", "no configured certificate holds an RSA key of 2048 bits or more");
+  if (usable.length === 0)
+    return fail(
+      "no_usable_certificate",
+      "no configured certificate holds an RSA key of 2048 bits or more",
+    );
 
   let canonicalSignedInfo: string;
   let canonicalTarget: string;
@@ -220,7 +302,10 @@ export function verifyEnvelopedSignature(input: {
       { inclusivePrefixes: referencePrefixes },
     );
   } catch (err) {
-    return fail("signature_malformed", `the signed content could not be canonicalised: ${(err as Error).message}`);
+    return fail(
+      "signature_malformed",
+      `the signed content could not be canonicalised: ${(err as Error).message}`,
+    );
   }
 
   let certificateIndex = -1;
@@ -229,7 +314,12 @@ export function verifyEnvelopedSignature(input: {
     if (cert === undefined || !usable.includes(cert)) continue;
     let good: boolean;
     try {
-      good = verifySignature(sigHash, Buffer.from(canonicalSignedInfo, "utf8"), cert.publicKey, signatureBytes);
+      good = verifySignature(
+        sigHash,
+        Buffer.from(canonicalSignedInfo, "utf8"),
+        cert.publicKey,
+        signatureBytes,
+      );
     } catch {
       good = false;
     }
@@ -238,10 +328,14 @@ export function verifyEnvelopedSignature(input: {
       break;
     }
   }
-  if (certificateIndex < 0) return fail("signature_invalid", "no configured certificate verifies the SignedInfo");
+  if (certificateIndex < 0)
+    return fail("signature_invalid", "no configured certificate verifies the SignedInfo");
 
   const actualDigest = createHash(digestHash).update(canonicalTarget, "utf8").digest();
-  if (actualDigest.length !== expectedDigest.length || !timingSafeEqual(actualDigest, expectedDigest)) {
+  if (
+    actualDigest.length !== expectedDigest.length ||
+    !timingSafeEqual(actualDigest, expectedDigest)
+  ) {
     return fail("digest_mismatch", "the signed element's digest does not match the Reference");
   }
   return { ok: true, signedElement: target, certificateIndex };

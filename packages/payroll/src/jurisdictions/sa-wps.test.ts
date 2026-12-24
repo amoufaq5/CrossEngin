@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { PayrollRefusal, type PaymentFileEntry, type PaymentFileInput } from "../contract.js";
 import { saPayroll } from "./sa.js";
 
-function employee(id: string, nationality: string, nationalId: string): PaymentFileEntry["employee"] {
+function employee(
+  id: string,
+  nationality: string,
+  nationalId: string,
+): PaymentFileEntry["employee"] {
   return {
     employeeId: id,
     jurisdiction: "SA",
@@ -106,13 +110,19 @@ describe("Saudi WPS wages file", () => {
   });
   it("carries a debit date when given", () => {
     const input = fixture();
-    const out = file({ ...input, employerFacts: { ...input.employerFacts, debitDate: "2026-03-26" } });
+    const out = file({
+      ...input,
+      employerFacts: { ...input.employerFacts, debitDate: "2026-03-26" },
+    });
     expect(out.content.split("\n")[0]?.split("\t")[6]).toBe("20260326");
   });
 });
 
 describe("Saudi WPS refusals", () => {
-  const withEntry = (patch: Partial<PaymentFileEntry>, bank?: Record<string, unknown>): PaymentFileInput => {
+  const withEntry = (
+    patch: Partial<PaymentFileEntry>,
+    bank?: Record<string, unknown>,
+  ): PaymentFileInput => {
     const input = fixture();
     const first = input.entries[0];
     if (first === undefined) throw new Error("fixture has no entry");
@@ -135,29 +145,47 @@ describe("Saudi WPS refusals", () => {
       { debitDate: "2026-03-20" },
       { unexpected: true },
     ]) {
-      expect(refusal({ ...input, employerFacts: { ...input.employerFacts, ...patch } }).code).toBe("payment_facts_invalid");
+      expect(refusal({ ...input, employerFacts: { ...input.employerFacts, ...patch } }).code).toBe(
+        "payment_facts_invalid",
+      );
     }
   });
   it("refuses a value date before the sending date", () => {
-    expect(refusal({ ...fixture(), createdAt: "2026-03-28T09:00:00Z" }).code).toBe("payment_facts_invalid");
+    expect(refusal({ ...fixture(), createdAt: "2026-03-28T09:00:00Z" }).code).toBe(
+      "payment_facts_invalid",
+    );
   });
   it("refuses an entry whose amounts do not add up", () => {
     expect(refusal(withEntry({ netMinor: 1_000_000 })).code).toBe("payment_facts_invalid");
     expect(refusal(withEntry({ deductionsMinor: -1 })).code).toBe("payment_facts_invalid");
   });
   it("refuses bad bank facts", () => {
-    expect(refusal(withEntry({}, { account: "SA0000000000000000000000", housingAllowanceMinor: 0 })).code).toBe("payment_facts_invalid");
-    expect(refusal(withEntry({}, { account: "SA4420000001234567891234", housingAllowanceMinor: 400_000 })).code).toBe("payment_facts_invalid");
-    expect(refusal(withEntry({}, { account: "SA4420000001234567891234" })).code).toBe("payment_facts_invalid");
-  });
-  it("accepts a 20-digit prepaid record number", () => {
-    expect(file(withEntry({}, { account: "12345678901234567890", housingAllowanceMinor: 250_000 })).content).toContain(
-      "\t12345678901234567890\t",
+    expect(
+      refusal(withEntry({}, { account: "SA0000000000000000000000", housingAllowanceMinor: 0 }))
+        .code,
+    ).toBe("payment_facts_invalid");
+    expect(
+      refusal(
+        withEntry({}, { account: "SA4420000001234567891234", housingAllowanceMinor: 400_000 }),
+      ).code,
+    ).toBe("payment_facts_invalid");
+    expect(refusal(withEntry({}, { account: "SA4420000001234567891234" })).code).toBe(
+      "payment_facts_invalid",
     );
   });
+  it("accepts a 20-digit prepaid record number", () => {
+    expect(
+      file(withEntry({}, { account: "12345678901234567890", housingAllowanceMinor: 250_000 }))
+        .content,
+    ).toContain("\t12345678901234567890\t");
+  });
   it("refuses a name with a tab, an ID that disagrees with nationality, a duplicate and an empty file", () => {
-    expect(refusal(withEntry({ displayName: "Ahmed\tAl-Saud" })).code).toBe("payment_facts_invalid");
-    expect(refusal(withEntry({ employee: employee("e1", "SA", "2012345678") })).code).toBe("payment_facts_invalid");
+    expect(refusal(withEntry({ displayName: "Ahmed\tAl-Saud" })).code).toBe(
+      "payment_facts_invalid",
+    );
+    expect(refusal(withEntry({ employee: employee("e1", "SA", "2012345678") })).code).toBe(
+      "payment_facts_invalid",
+    );
     const input = fixture();
     const first = input.entries[0];
     if (first === undefined) throw new Error("fixture has no entry");

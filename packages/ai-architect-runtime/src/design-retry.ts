@@ -85,13 +85,12 @@ export const DESIGN_WRAPPER_RECOVERIES = [
 export type DesignWrapperRecovery = (typeof DESIGN_WRAPPER_RECOVERIES)[number];
 
 /** Total over `DESIGN_OUTPUT_WRAPPERS`. */
-export const DESIGN_WRAPPER_RECOVERY: Readonly<
-  Record<DesignOutputWrapper, DesignWrapperRecovery>
-> = {
-  none: "not_wrapped",
-  code_fence: "mechanically_recovered",
-  surrounding_prose: "mechanically_recovered",
-};
+export const DESIGN_WRAPPER_RECOVERY: Readonly<Record<DesignOutputWrapper, DesignWrapperRecovery>> =
+  {
+    none: "not_wrapped",
+    code_fence: "mechanically_recovered",
+    surrounding_prose: "mechanically_recovered",
+  };
 
 export const DESIGN_RETRY_STOP_REASONS = [
   "accepted",

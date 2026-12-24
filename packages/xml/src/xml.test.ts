@@ -9,8 +9,12 @@ import { XmlParseError, canonicalize, el, namespaceScopes, parseXml } from "./xm
 describe("canonicalize — additions for XML signatures", () => {
   it("sorts xml:lang by its namespace and never declares the xml prefix", () => {
     const tree = parseXml('<a:R xmlns:a="urn:a" xml:lang="en" z="1"><a:C/></a:R>');
-    expect(canonicalize(tree, "exclusive")).toBe('<a:R xmlns:a="urn:a" z="1" xml:lang="en"><a:C></a:C></a:R>');
-    expect(canonicalize(tree, "inclusive")).toBe('<a:R xmlns:a="urn:a" z="1" xml:lang="en"><a:C></a:C></a:R>');
+    expect(canonicalize(tree, "exclusive")).toBe(
+      '<a:R xmlns:a="urn:a" z="1" xml:lang="en"><a:C></a:C></a:R>',
+    );
+    expect(canonicalize(tree, "inclusive")).toBe(
+      '<a:R xmlns:a="urn:a" z="1" xml:lang="en"><a:C></a:C></a:R>',
+    );
   });
 
   it("renders an InclusiveNamespaces prefix that is in scope but not visibly used", () => {
@@ -23,14 +27,16 @@ describe("canonicalize — additions for XML signatures", () => {
       '<a:C xmlns:a="urn:a" xmlns:xs="urn:xs">v</a:C>',
     );
     // A prefix not in scope contributes nothing, and #default names the default namespace.
-    expect(canonicalize(child, "exclusive", scope, { inclusivePrefixes: ["nope", "#default"] })).toBe(
-      '<a:C xmlns:a="urn:a">v</a:C>',
-    );
+    expect(
+      canonicalize(child, "exclusive", scope, { inclusivePrefixes: ["nope", "#default"] }),
+    ).toBe('<a:C xmlns:a="urn:a">v</a:C>');
   });
 
-  it("does not render xmlns=\"\" at an apex, and does render it to undo an output ancestor's default", () => {
+  it('does not render xmlns="" at an apex, and does render it to undo an output ancestor\'s default', () => {
     expect(canonicalize(parseXml('<R xmlns=""><C/></R>'))).toBe("<R><C></C></R>");
-    expect(canonicalize(parseXml('<R xmlns="urn:x"><C xmlns=""/></R>'))).toBe('<R xmlns="urn:x"><C xmlns=""></C></R>');
+    expect(canonicalize(parseXml('<R xmlns="urn:x"><C xmlns=""/></R>'))).toBe(
+      '<R xmlns="urn:x"><C xmlns=""></C></R>',
+    );
     expect(canonicalize(parseXml('<R xmlns="urn:x"><C xmlns=""/></R>'), "exclusive")).toBe(
       '<R xmlns="urn:x"><C xmlns=""></C></R>',
     );
@@ -39,7 +45,9 @@ describe("canonicalize — additions for XML signatures", () => {
   it("leaves documents without these features byte-identical in both modes", () => {
     const tree = el("p:A", { "xmlns:p": "urn:p", b: "2", a: "1" }, el("p:B", null, "x & y"));
     expect(canonicalize(tree)).toBe('<p:A xmlns:p="urn:p" a="1" b="2"><p:B>x &amp; y</p:B></p:A>');
-    expect(canonicalize(tree, "exclusive")).toBe('<p:A xmlns:p="urn:p" a="1" b="2"><p:B>x &amp; y</p:B></p:A>');
+    expect(canonicalize(tree, "exclusive")).toBe(
+      '<p:A xmlns:p="urn:p" a="1" b="2"><p:B>x &amp; y</p:B></p:A>',
+    );
   });
 });
 
@@ -89,8 +97,12 @@ describe("parseXml — refusals of untrusted input", () => {
     expect(() => parseXml('<R xmlns:xmlns="urn:x"/>')).toThrow(/xmlns prefix/);
     expect(() => parseXml('<R xmlns:="urn:x"/>')).toThrow(/empty prefix/);
     expect(() => parseXml('<R xmlns:p=""/>')).toThrow(/undeclared/);
-    expect(() => parseXml('<R xmlns:p="http://www.w3.org/XML/1998/namespace"/>')).toThrow(/reserved/);
+    expect(() => parseXml('<R xmlns:p="http://www.w3.org/XML/1998/namespace"/>')).toThrow(
+      /reserved/,
+    );
     expect(() => parseXml('<R xmlns="http://www.w3.org/2000/xmlns/"/>')).toThrow(/reserved/);
-    expect(() => parseXml('<R xmlns:xml="http://www.w3.org/XML/1998/namespace" xmlns=""/>')).not.toThrow();
+    expect(() =>
+      parseXml('<R xmlns:xml="http://www.w3.org/XML/1998/namespace" xmlns=""/>'),
+    ).not.toThrow();
   });
 });

@@ -1,10 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import {
-  BOUNCE_SECRET_ENV_VAR,
-  buildBounceSecretResolverFromEnv,
-} from "./bounce-webhook-env.js";
+import { BOUNCE_SECRET_ENV_VAR, buildBounceSecretResolverFromEnv } from "./bounce-webhook-env.js";
 
 const SECRET = "0123456789abcdef0123456789abcdef";
 const TENANT = "11111111-1111-1111-1111-111111111111";
@@ -36,9 +33,7 @@ describe("buildBounceSecretResolverFromEnv", () => {
     // The derivation is the deployment contract: if this changes, every edge has to change with it.
     const { resolver } = buildBounceSecretResolverFromEnv({ [BOUNCE_SECRET_ENV_VAR]: SECRET });
     const expected = new Uint8Array(
-      createHmac("sha256", Buffer.from(SECRET, "utf8"))
-        .update(`bounce-webhook:${TENANT}`)
-        .digest(),
+      createHmac("sha256", Buffer.from(SECRET, "utf8")).update(`bounce-webhook:${TENANT}`).digest(),
     );
     expect(resolver?.(TENANT)).toEqual(expected);
   });

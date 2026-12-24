@@ -95,9 +95,9 @@ describe("ParsedAuthCredentialSchema", () => {
   });
 
   it("rejects bearer_jwt without tokenSha256", () => {
-    expect(() =>
-      ParsedAuthCredentialSchema.parse({ ...baseJwt, tokenSha256: null }),
-    ).toThrow(/bearer_jwt requires tokenSha256/);
+    expect(() => ParsedAuthCredentialSchema.parse({ ...baseJwt, tokenSha256: null })).toThrow(
+      /bearer_jwt requires tokenSha256/,
+    );
   });
 
   it("rejects api_key_header without prefix + secret", () => {
@@ -494,12 +494,7 @@ describe("AUTH_SCHEME_SUPPORT", () => {
   });
 
   it("the served schemes are the ones the runtime authenticates", () => {
-    expect(SERVED_AUTH_SCHEMES).toEqual([
-      "bearer_jwt",
-      "api_key_header",
-      "mtls",
-      "hmac_signature",
-    ]);
+    expect(SERVED_AUTH_SCHEMES).toEqual(["bearer_jwt", "api_key_header", "mtls", "hmac_signature"]);
   });
 
   /**
@@ -562,10 +557,12 @@ describe("AUTH_SCHEME_SUPPORT", () => {
    * operator seeing this digest in a log from an edge in `client_auth mode request` could otherwise
    * enrol it and authenticate every certificate-less request as that principal.
    */
-  it("refuses sha256(\"\") as a forwarded fingerprint, because no certificate is zero bytes", () => {
+  it('refuses sha256("") as a forwarded fingerprint, because no certificate is zero bytes', () => {
     expect(CLIENT_CERT_FINGERPRINT_PATTERN.test(EMPTY_CERTIFICATE_FINGERPRINT)).toBe(true);
     expect(parseForwardedClientCertFingerprint(EMPTY_CERTIFICATE_FINGERPRINT)).toBeNull();
-    expect(parseForwardedClientCertFingerprint(EMPTY_CERTIFICATE_FINGERPRINT.toUpperCase())).toBeNull();
+    expect(
+      parseForwardedClientCertFingerprint(EMPTY_CERTIFICATE_FINGERPRINT.toUpperCase()),
+    ).toBeNull();
     // Non-vacuity: a different well-formed fingerprint is accepted, so the refusal is about this
     // value and not about the parser having stopped working.
     expect(parseForwardedClientCertFingerprint("a".repeat(64))).toBe("a".repeat(64));

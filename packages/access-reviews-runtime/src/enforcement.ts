@@ -90,9 +90,7 @@ export const planAutoRevocations = (
   if (!REVOKING_AUTO_POLICIES.has(campaign.autoRevokePolicy)) return [];
   const requireGracePeriod = opts.requireGracePeriod ?? false;
   return items
-    .filter((item) =>
-      isAutoRevocable(item, campaign, opts.now, requireGracePeriod),
-    )
+    .filter((item) => isAutoRevocable(item, campaign, opts.now, requireGracePeriod))
     .map((item) => buildRevokeDecision(item, campaign, opts));
 };
 
@@ -109,10 +107,14 @@ export const autoRevokedItem = (
   now: Date,
 ): AccessReviewItem => {
   if (decision.itemId !== item.id) {
-    throw new Error(`auto-revocation decision ${decision.id} is for ${decision.itemId}, not ${item.id}`);
+    throw new Error(
+      `auto-revocation decision ${decision.id} is for ${decision.itemId}, not ${item.id}`,
+    );
   }
   if (!canTransitionItem(item.status, "auto_revoked")) {
-    throw new Error(`access-review item ${item.id} cannot move from ${item.status} to auto_revoked`);
+    throw new Error(
+      `access-review item ${item.id} cannot move from ${item.status} to auto_revoked`,
+    );
   }
   return AccessReviewItemSchema.parse({
     ...item,

@@ -173,9 +173,9 @@ describe("findOpenFor", () => {
       undefined,
       respondTo([["SELECT", { rows: [row, row], rowCount: 2 }]]),
     );
-    await expect(
-      new PostgresIncidentStore(conn).findOpenFor("availability:x"),
-    ).rejects.toThrow(/more than one open incident for signal 'availability:x'/);
+    await expect(new PostgresIncidentStore(conn).findOpenFor("availability:x")).rejects.toThrow(
+      /more than one open incident for signal 'availability:x'/,
+    );
   });
 });
 
@@ -183,7 +183,9 @@ describe("findLatestEndedFor (ADR-0610)", () => {
   it("asks for the newest ended incident for the signal, deterministically ordered", async () => {
     const capture: Captured[] = [];
     const conn = mockConnection(capture, respondTo([["SELECT", EMPTY]]));
-    expect(await new PostgresIncidentStore(conn).findLatestEndedFor("deletion_evidence:r1")).toBeNull();
+    expect(
+      await new PostgresIncidentStore(conn).findLatestEndedFor("deletion_evidence:r1"),
+    ).toBeNull();
     expect(capture[0]?.sql).toContain("WHERE auto_declared_for = $1");
     expect(capture[0]?.sql).toContain("status IN ('closed', 'cancelled')");
     expect(capture[0]?.sql).toContain("ORDER BY declared_at DESC, incident_id DESC");
@@ -248,9 +250,9 @@ describe("update", () => {
 
   it("throws IncidentRevisionConflictError when nothing matched", async () => {
     const conn = mockConnection(undefined, () => ({ rows: [], rowCount: 0 }));
-    await expect(
-      new PostgresIncidentStore(conn).update(declaredIncident(), 1, T0),
-    ).rejects.toThrow(IncidentRevisionConflictError);
+    await expect(new PostgresIncidentStore(conn).update(declaredIncident(), 1, T0)).rejects.toThrow(
+      IncidentRevisionConflictError,
+    );
   });
 
   it("names the incident and the revision it expected", async () => {
@@ -307,13 +309,17 @@ describe("listOpen", () => {
 
   it("defaults to 100", async () => {
     const capture: Captured[] = [];
-    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listOpen(EXPECT_ALL_READABLE);
+    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listOpen(
+      EXPECT_ALL_READABLE,
+    );
     expect(capture[0]?.params).toEqual([100]);
   });
 
   it("rejects a non-positive limit", async () => {
     const conn = mockConnection(undefined, () => EMPTY);
-    await expect(new PostgresIncidentStore(conn).listOpen(EXPECT_ALL_READABLE, 0)).rejects.toThrow(/limit/);
+    await expect(new PostgresIncidentStore(conn).listOpen(EXPECT_ALL_READABLE, 0)).rejects.toThrow(
+      /limit/,
+    );
   });
 
   it("parses every returned row", async () => {
@@ -355,27 +361,37 @@ describe("listForTenant", () => {
 
   it("orders newest first", async () => {
     const capture: Captured[] = [];
-    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listForTenant("t1", EXPECT_ALL_READABLE);
+    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listForTenant(
+      "t1",
+      EXPECT_ALL_READABLE,
+    );
     expect(capture[0]?.sql).toContain("ORDER BY declared_at DESC");
   });
 
   it("rejects a non-positive limit", async () => {
     const conn = mockConnection(undefined, () => EMPTY);
-    await expect(new PostgresIncidentStore(conn).listForTenant("t1", EXPECT_ALL_READABLE, -1)).rejects.toThrow(/limit/);
+    await expect(
+      new PostgresIncidentStore(conn).listForTenant("t1", EXPECT_ALL_READABLE, -1),
+    ).rejects.toThrow(/limit/);
   });
 });
 
 describe("listRecent", () => {
   it("orders newest first with a bound limit", async () => {
     const capture: Captured[] = [];
-    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listRecent(EXPECT_ALL_READABLE, 5);
+    await new PostgresIncidentStore(mockConnection(capture, () => EMPTY)).listRecent(
+      EXPECT_ALL_READABLE,
+      5,
+    );
     expect(capture[0]?.sql).toContain("ORDER BY declared_at DESC");
     expect(capture[0]?.params).toEqual([5]);
   });
 
   it("rejects a non-positive limit", async () => {
     const conn = mockConnection(undefined, () => EMPTY);
-    await expect(new PostgresIncidentStore(conn).listRecent(EXPECT_ALL_READABLE, 0)).rejects.toThrow(/limit/);
+    await expect(
+      new PostgresIncidentStore(conn).listRecent(EXPECT_ALL_READABLE, 0),
+    ).rejects.toThrow(/limit/);
   });
 });
 
@@ -403,12 +419,7 @@ describe("appendPagedNote", () => {
   const T1 = "2026-09-30T10:05:00.000Z";
 
   /** A connection that answers the load with `record` and lets the update affect `rowCount` rows. */
-  function loading(
-    record: IncidentRecord,
-    revision = 1,
-    capture?: Captured[],
-    updateRowCount = 1,
-  ) {
+  function loading(record: IncidentRecord, revision = 1, capture?: Captured[], updateRowCount = 1) {
     return mockConnection(capture, (sql) =>
       sql.includes("SELECT")
         ? { rows: [incidentRow(record, revision)], rowCount: 1 }
@@ -425,9 +436,10 @@ describe("appendPagedNote", () => {
   it("reads the incident, appends one paged entry and writes it back", async () => {
     const capture: Captured[] = [];
     const record = declaredIncident();
-    const outcome = await new PostgresIncidentStore(
-      loading(record, 1, capture),
-    ).appendPagedNote(record.id, { facts: FACTS, actorUserId: "system-slo", at: T1 });
+    const outcome = await new PostgresIncidentStore(loading(record, 1, capture)).appendPagedNote(
+      record.id,
+      { facts: FACTS, actorUserId: "system-slo", at: T1 },
+    );
     expect(outcome).toEqual({ recorded: true, reason: null });
     expect(capture[0]?.sql).toContain("WHERE incident_id = $1");
     expect(capture[1]?.sql).toContain("UPDATE meta.incidents");
@@ -527,13 +539,12 @@ describe("appendPagedNote", () => {
   it("retries a lost revision race and reports a conflict once the attempts run out", async () => {
     const capture: Captured[] = [];
     const record = declaredIncident();
-    const outcome = await new PostgresIncidentStore(
-      loading(record, 1, capture, 0),
-    ).appendPagedNote(record.id, { facts: FACTS, actorUserId: "system-slo", at: T1 });
-    expect(outcome).toEqual({ recorded: false, reason: "revision_conflict" });
-    expect(capture.filter((c) => c.sql.includes("UPDATE"))).toHaveLength(
-      PAGED_NOTE_MAX_ATTEMPTS,
+    const outcome = await new PostgresIncidentStore(loading(record, 1, capture, 0)).appendPagedNote(
+      record.id,
+      { facts: FACTS, actorUserId: "system-slo", at: T1 },
     );
+    expect(outcome).toEqual({ recorded: false, reason: "revision_conflict" });
+    expect(capture.filter((c) => c.sql.includes("UPDATE"))).toHaveLength(PAGED_NOTE_MAX_ATTEMPTS);
   });
 
   it("re-reads the row on each retry rather than re-writing a stale one", async () => {
@@ -544,9 +555,7 @@ describe("appendPagedNote", () => {
       actorUserId: "system-slo",
       at: T1,
     });
-    expect(capture.filter((c) => c.sql.includes("SELECT"))).toHaveLength(
-      PAGED_NOTE_MAX_ATTEMPTS,
-    );
+    expect(capture.filter((c) => c.sql.includes("SELECT"))).toHaveLength(PAGED_NOTE_MAX_ATTEMPTS);
   });
 
   it("lands on a retry when the second attempt wins the row", async () => {
@@ -578,20 +587,28 @@ describe("appendPagedNote", () => {
     });
     const stamps = capture
       .filter((c) => c.sql.includes("UPDATE"))
-      .map((c) => (JSON.parse(String(c.params?.[INCIDENT_COLUMN_NAMES.indexOf("timeline")])) as TimelineEntry[]).at(-1)?.occurredAt);
+      .map(
+        (c) =>
+          (
+            JSON.parse(
+              String(c.params?.[INCIDENT_COLUMN_NAMES.indexOf("timeline")]),
+            ) as TimelineEntry[]
+          ).at(-1)?.occurredAt,
+      );
     expect(new Set(stamps)).toEqual(new Set([T1]));
   });
 
   it("reports the contract's refusal of impossible counts without retrying", async () => {
     const capture: Captured[] = [];
     const record = declaredIncident();
-    const outcome = await new PostgresIncidentStore(
-      loading(record, 1, capture),
-    ).appendPagedNote(record.id, {
-      facts: { channels: ["slack"], delivered: 9, attempted: 1 },
-      actorUserId: "system-slo",
-      at: T1,
-    });
+    const outcome = await new PostgresIncidentStore(loading(record, 1, capture)).appendPagedNote(
+      record.id,
+      {
+        facts: { channels: ["slack"], delivered: 9, attempted: 1 },
+        actorUserId: "system-slo",
+        at: T1,
+      },
+    );
     expect(outcome.recorded).toBe(false);
     expect(outcome.reason).toMatch(/^note_refused: /);
     expect(capture.some((c) => c.sql.includes("UPDATE"))).toBe(false);
@@ -614,7 +631,7 @@ describe("appendPagedNote", () => {
 
   it("reports an unexpected read failure rather than raising it", async () => {
     const conn = mockConnection(undefined, () => {
-      throw new Error("relation \"meta.incidents\" does not exist");
+      throw new Error('relation "meta.incidents" does not exist');
     });
     const outcome = await new PostgresIncidentStore(conn).appendPagedNote("INC-2026-0007", {
       facts: FACTS,
@@ -639,18 +656,21 @@ describe("appendPagedNote", () => {
       },
       "sev3",
     );
-    const outcome = await new PostgresIncidentStore(
-      loading(closed, 2, capture),
-    ).appendPagedNote(closed.id, {
-      facts: { channels: ["pagerduty_phone"], delivered: 1, attempted: 1, operation: "resolve" },
-      actorUserId: "system-slo",
-      at: T1,
-    });
+    const outcome = await new PostgresIncidentStore(loading(closed, 2, capture)).appendPagedNote(
+      closed.id,
+      {
+        facts: { channels: ["pagerduty_phone"], delivered: 1, attempted: 1, operation: "resolve" },
+        actorUserId: "system-slo",
+        at: T1,
+      },
+    );
     expect(outcome.recorded).toBe(true);
     expect(appended(capture).at(-1)?.message).toBe("resolved the alert on pagerduty_phone");
-    expect(capture.find((c) => c.sql.includes("UPDATE"))?.params?.[
-      INCIDENT_COLUMN_NAMES.indexOf("status")
-    ]).toBe("closed");
+    expect(
+      capture.find((c) => c.sql.includes("UPDATE"))?.params?.[
+        INCIDENT_COLUMN_NAMES.indexOf("status")
+      ],
+    ).toBe("closed");
   });
 
   it("records an unroutable page, which reached nobody over no channel", async () => {
@@ -661,9 +681,7 @@ describe("appendPagedNote", () => {
       actorUserId: "system-slo",
       at: T1,
     });
-    expect(appended(capture).at(-1)?.message).toBe(
-      "PAGED NOBODY — no page channel was attempted",
-    );
+    expect(appended(capture).at(-1)?.message).toBe("PAGED NOBODY — no page channel was attempted");
   });
 
   it("falls back to the current instant when none is given", async () => {
@@ -765,9 +783,20 @@ describe("appendPagedNote — its clock and its append-only guard (ADR-0328)", (
 });
 
 describe("listPage (ADR-0486)", () => {
-  function storeOver(rows: readonly Record<string, unknown>[], capture?: Captured[]): PostgresIncidentStore {
+  function storeOver(
+    rows: readonly Record<string, unknown>[],
+    capture?: Captured[],
+  ): PostgresIncidentStore {
     return new PostgresIncidentStore(
-      mockConnection(capture, respondTo([["ORDER BY declared_at DESC, incident_id DESC", { rows: [...rows], rowCount: rows.length }]])),
+      mockConnection(
+        capture,
+        respondTo([
+          [
+            "ORDER BY declared_at DESC, incident_id DESC",
+            { rows: [...rows], rowCount: rows.length },
+          ],
+        ]),
+      ),
     );
   }
   const at = (minute: number): string => `2026-09-30T10:${String(minute).padStart(2, "0")}:00.000Z`;

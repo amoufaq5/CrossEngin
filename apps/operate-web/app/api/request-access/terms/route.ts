@@ -72,7 +72,13 @@ function readTerms(raw: unknown): AccessRequestTermsAnswer {
   const version = doc["termsVersion"];
   const termsUrl = safeLink(doc["termsUrl"]);
   const privacyUrl = safeLink(doc["privacyUrl"]);
-  if (typeof version !== "string" || version.trim() === "" || termsUrl === null || privacyUrl === null) return closed;
+  if (
+    typeof version !== "string" ||
+    version.trim() === "" ||
+    termsUrl === null ||
+    privacyUrl === null
+  )
+    return closed;
   return {
     open: true,
     termsVersion: version,
@@ -115,7 +121,10 @@ export async function GET(): Promise<NextResponse> {
       return NextResponse.json(readTerms(null), { headers: { "cache-control": "no-store" } });
     }
     return NextResponse.json(
-      { error: "upstream_refused", message: "The server could not answer right now. Try again shortly." },
+      {
+        error: "upstream_refused",
+        message: "The server could not answer right now. Try again shortly.",
+      },
       { status: 502, headers: { "cache-control": "no-store" } },
     );
   }

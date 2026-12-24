@@ -3,7 +3,13 @@ import { formatTaxCode, parseTaxCode } from "./gb-tax-code.js";
 
 describe("parseTaxCode", () => {
   it("reads suffix codes with every suffix letter", () => {
-    expect(parseTaxCode("1257L")).toEqual({ kind: "suffix", regime: "rUK", number: 1257, suffix: "L", nonCumulative: false });
+    expect(parseTaxCode("1257L")).toEqual({
+      kind: "suffix",
+      regime: "rUK",
+      number: 1257,
+      suffix: "L",
+      nonCumulative: false,
+    });
     expect(parseTaxCode("1383M")).toMatchObject({ kind: "suffix", number: 1383, suffix: "M" });
     expect(parseTaxCode("1131N")).toMatchObject({ kind: "suffix", number: 1131, suffix: "N" });
     expect(parseTaxCode("500T")).toMatchObject({ kind: "suffix", number: 500, suffix: "T" });
@@ -20,14 +26,34 @@ describe("parseTaxCode", () => {
     expect(parseTaxCode("C1257L")).toMatchObject({ regime: "wales", number: 1257 });
     expect(parseTaxCode("SK100")).toMatchObject({ kind: "k", regime: "scotland", number: 100 });
     expect(parseTaxCode("CBR")).toEqual({ kind: "br", regime: "wales", nonCumulative: false });
-    expect(parseTaxCode("SD3")).toEqual({ kind: "d", regime: "scotland", index: 3, nonCumulative: false });
+    expect(parseTaxCode("SD3")).toEqual({
+      kind: "d",
+      regime: "scotland",
+      index: 3,
+      nonCumulative: false,
+    });
   });
 
   it("reads K, BR, D and NT codes", () => {
-    expect(parseTaxCode("K475")).toEqual({ kind: "k", regime: "rUK", number: 475, nonCumulative: false });
+    expect(parseTaxCode("K475")).toEqual({
+      kind: "k",
+      regime: "rUK",
+      number: 475,
+      nonCumulative: false,
+    });
     expect(parseTaxCode("BR")).toEqual({ kind: "br", regime: "rUK", nonCumulative: false });
-    expect(parseTaxCode("D0")).toEqual({ kind: "d", regime: "rUK", index: 0, nonCumulative: false });
-    expect(parseTaxCode("D1")).toEqual({ kind: "d", regime: "rUK", index: 1, nonCumulative: false });
+    expect(parseTaxCode("D0")).toEqual({
+      kind: "d",
+      regime: "rUK",
+      index: 0,
+      nonCumulative: false,
+    });
+    expect(parseTaxCode("D1")).toEqual({
+      kind: "d",
+      regime: "rUK",
+      index: 1,
+      nonCumulative: false,
+    });
     expect(parseTaxCode("NT")).toEqual({ kind: "nt", nonCumulative: false });
   });
 
@@ -40,7 +66,20 @@ describe("parseTaxCode", () => {
   });
 
   it("refuses what HMRC does not issue", () => {
-    for (const bad of ["", "K0", "K0475", "SNT", "CNT", "1257", "L", "1257Q", "DX", "1234567L", "S", "SBRX1"]) {
+    for (const bad of [
+      "",
+      "K0",
+      "K0475",
+      "SNT",
+      "CNT",
+      "1257",
+      "L",
+      "1257Q",
+      "DX",
+      "1234567L",
+      "S",
+      "SBRX1",
+    ]) {
       expect(parseTaxCode(bad), bad).toBeNull();
     }
   });

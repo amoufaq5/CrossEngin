@@ -137,7 +137,8 @@ export function taxRuleFacts(row: EntityRecord): TaxRuleFacts | null {
     id,
     taxCodeId: code,
     appliesTo,
-    rateCategory: typeof row["rate_category"] === "string" ? (row["rate_category"] as string) : "standard",
+    rateCategory:
+      typeof row["rate_category"] === "string" ? (row["rate_category"] as string) : "standard",
     ratePct: rate,
     reverseCharge: row["reverse_charge"] === true,
     effectiveFrom: from,
@@ -182,11 +183,18 @@ export function determineLines(input: {
    * defaulting to "not withholding" would silently skip.
    */
   readonly isWithholding: (codeId: string) => boolean;
-}): { readonly lines: readonly DeterminationLine[]; readonly rates: ReadonlyMap<string, DeterminedCodeRate> } {
+}): {
+  readonly lines: readonly DeterminationLine[];
+  readonly rates: ReadonlyMap<string, DeterminedCodeRate>;
+} {
   const { applicable, side, jurisdictionCode, date } = input;
   const mayDefault = input.mayDefault ?? (() => true);
   const standardCodes = [
-    ...new Set(applicable.filter((r) => r.rateCategory === "standard" && mayDefault(r.taxCodeId)).map((r) => r.taxCodeId)),
+    ...new Set(
+      applicable
+        .filter((r) => r.rateCategory === "standard" && mayDefault(r.taxCodeId))
+        .map((r) => r.taxCodeId),
+    ),
   ];
   const lines = input.lines.map((line): DeterminationLine => {
     if (line.taxCodeId !== null) return line;
@@ -216,7 +224,9 @@ export function determineLines(input: {
           `in force on ${date}`,
       );
     }
-    const outcomes = new Set(forCode.map((r) => `${r.ratePct.toString()}|${String(r.reverseCharge)}`));
+    const outcomes = new Set(
+      forCode.map((r) => `${r.ratePct.toString()}|${String(r.reverseCharge)}`),
+    );
     if (outcomes.size > 1) {
       throw refused(
         409,
@@ -243,7 +253,12 @@ export function determineLines(input: {
       );
     }
     if (rule.reverseCharge) {
-      rates.set(code, side === "sales" ? { rate: 0, selfAssessed: false } : { rate: rule.ratePct, selfAssessed: true });
+      rates.set(
+        code,
+        side === "sales"
+          ? { rate: 0, selfAssessed: false }
+          : { rate: rule.ratePct, selfAssessed: true },
+      );
     } else {
       rates.set(code, { rate: rule.ratePct, selfAssessed: false });
     }
@@ -271,7 +286,12 @@ export async function resolveTaxJurisdiction(
   });
   const matches = page.records.filter((r) => r["code"] === code);
   const jurisdiction = matches.length === 1 ? matches[0]! : null;
-  if (jurisdiction === null || jurisdiction["is_active"] === false || typeof jurisdiction["id"] !== "string") return null;
+  if (
+    jurisdiction === null ||
+    jurisdiction["is_active"] === false ||
+    typeof jurisdiction["id"] !== "string"
+  )
+    return null;
   return jurisdiction;
 }
 
@@ -292,7 +312,12 @@ export async function determineDocumentTax(input: {
   const declared = (await c.resolveJurisdictionCode(input.tenantId))?.trim();
   if (declared === undefined || declared.length === 0) return { kind: "off" };
 
-  const jurisdiction = await resolveTaxJurisdiction(input.store, input.tenantId, declared, c.jurisdictionEntity);
+  const jurisdiction = await resolveTaxJurisdiction(
+    input.store,
+    input.tenantId,
+    declared,
+    c.jurisdictionEntity,
+  );
   if (jurisdiction === null) {
     throw refused(
       409,
@@ -321,7 +346,8 @@ export async function determineDocumentTax(input: {
       }
     },
   );
-  if (!outcome.complete) throw new ReadCeilingExceeded(c.ruleEntity, c.maxRules, "a document's tax determination");
+  if (!outcome.complete)
+    throw new ReadCeilingExceeded(c.ruleEntity, c.maxRules, "a document's tax determination");
   if (unreadable > 0) {
     throw refused(
       409,
@@ -339,7 +365,10 @@ export async function determineDocumentTax(input: {
     const label = codeRows.get(id)?.["code"];
     return typeof label === "string" && label.length > 0 ? label : id;
   };
-  for (const id of new Set([...input.lines.map((l) => l.taxCodeId), ...applicable.map((r) => r.taxCodeId)])) {
+  for (const id of new Set([
+    ...input.lines.map((l) => l.taxCodeId),
+    ...applicable.map((r) => r.taxCodeId),
+  ])) {
     if (id !== null) codeRows.set(id, await input.store.get(input.tenantId, c.codeEntity, id));
   }
   const determined = determineLines({
@@ -363,5 +392,11 @@ export async function determineDocumentTax(input: {
       );
     }
   }
-  return { kind: "determined", jurisdictionCode: declared, date, lines: determined.lines, rates: determined.rates };
+  return {
+    kind: "determined",
+    jurisdictionCode: declared,
+    date,
+    lines: determined.lines,
+    rates: determined.rates,
+  };
 }

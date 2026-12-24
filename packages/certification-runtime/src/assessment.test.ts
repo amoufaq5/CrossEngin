@@ -33,11 +33,7 @@ function fullyCompliantEvidence(): ControlEvidence[] {
       { schema: "meta", pgcryptoInstalled: true, total: 2, plaintext: 0, issues: [] },
       AT,
     ),
-    evidenceFromForensicChain(
-      "audit.tamper_evident_log",
-      { valid: true, brokenAt: null },
-      AT,
-    ),
+    evidenceFromForensicChain("audit.tamper_evident_log", { valid: true, brokenAt: null }, AT),
     evidenceFromDrReadiness(
       "resilience.dr_readiness",
       { ready: true, unevidencedAxes: [], unreadableEvidenceAxes: [], counts: { totalIssues: 0 } },
@@ -47,9 +43,7 @@ function fullyCompliantEvidence(): ControlEvidence[] {
 }
 
 describe("assessControl", () => {
-  const enc = DEFAULT_CONTROL_CATALOG.find(
-    (c) => c.id === "data.encryption_at_rest",
-  )!;
+  const enc = DEFAULT_CONTROL_CATALOG.find((c) => c.id === "data.encryption_at_rest")!;
 
   it("not_assessed when no matching evidence", () => {
     const a = assessControl(enc, "soc2_type2", []);
@@ -134,9 +128,7 @@ describe("assessFramework", () => {
 
   it("cfr_21_part_11 scopes out the DR-readiness control", () => {
     const fa = assessFramework("cfr_21_part_11", []);
-    expect(fa.controls.map((c) => c.controlId)).not.toContain(
-      "resilience.dr_readiness",
-    );
+    expect(fa.controls.map((c) => c.controlId)).not.toContain("resilience.dr_readiness");
     expect(fa.counts.total).toBe(3);
   });
 

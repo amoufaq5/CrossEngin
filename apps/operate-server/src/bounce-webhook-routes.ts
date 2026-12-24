@@ -12,10 +12,7 @@ import {
 import type { SuppressionRecord } from "@crossengin/notifications";
 
 import type { RawHttpRequest, RawHttpResponse } from "./http.js";
-import {
-  SuppressionWriteConflictError,
-  type SuppressionWriteBatch,
-} from "./suppression-store.js";
+import { SuppressionWriteConflictError, type SuppressionWriteBatch } from "./suppression-store.js";
 
 /**
  * The public end of ADR-0274's suppression loop: a provider POSTs a bounce, `handleBounceWebhook`
@@ -79,10 +76,7 @@ export interface BounceWebhookTarget {
  * Postgres store (and a test can hand it a recorder).
  */
 export interface SuppressionWriterLike {
-  writeAll(
-    tenantId: string,
-    records: readonly SuppressionRecord[],
-  ): Promise<SuppressionWriteBatch>;
+  writeAll(tenantId: string, records: readonly SuppressionRecord[]): Promise<SuppressionWriteBatch>;
 }
 
 /**
@@ -256,11 +250,7 @@ function notify(ctx: BounceWebhookRoutesContext, info: BounceWebhookRefusalInfo)
 }
 
 /** An error an observer must not be able to turn into a different outcome. */
-function report(
-  ctx: BounceWebhookRoutesContext,
-  err: unknown,
-  target: BounceWebhookTarget,
-): void {
+function report(ctx: BounceWebhookRoutesContext, err: unknown, target: BounceWebhookTarget): void {
   try {
     ctx.onError?.(err, target);
   } catch {
@@ -570,7 +560,10 @@ async function writeSuppressions(
   } catch (err) {
     report(ctx, err, target);
     if (err instanceof SuppressionWriteConflictError) {
-      return { ok: false, response: { status: 503, body: { error: "suppression_write_conflict" } } };
+      return {
+        ok: false,
+        response: { status: 503, body: { error: "suppression_write_conflict" } },
+      };
     }
     return { ok: false, response: { status: 500, body: { error: "suppression_write_failed" } } };
   }

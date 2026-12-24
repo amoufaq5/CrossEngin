@@ -1395,7 +1395,9 @@ describe("table column shapes", () => {
     );
     expect(check?.kind).toBe("check");
     if (check?.kind === "check") {
-      expect(check.expression).toContain("publicly_visible = (external_comms_reference IS NOT NULL)");
+      expect(check.expression).toContain(
+        "publicly_visible = (external_comms_reference IS NOT NULL)",
+      );
     }
   });
 
@@ -1994,7 +1996,9 @@ describe("table column shapes", () => {
     expect(col("signature")?.notNull).toBeUndefined();
     expect(col("signing_key_fingerprint")?.notNull).toBeUndefined();
     expect(col("signature")?.check).toBe("char_length(signature) >= 1");
-    expect(col("signing_key_fingerprint")?.check).toBe("signing_key_fingerprint ~ '^[0-9a-f]{64}$'");
+    expect(col("signing_key_fingerprint")?.check).toBe(
+      "signing_key_fingerprint ~ '^[0-9a-f]{64}$'",
+    );
     expect(META_FORENSIC_CHAIN_CHECKPOINTS.constraints).toEqual([
       {
         kind: "check",
@@ -2133,8 +2137,9 @@ describe("table column shapes", () => {
     );
     expect(names).toContain("incident_communications_delay_reason_check");
     expect(
-      META_INCIDENT_COMMUNICATIONS.columns.find((c) => c.name === "breach_notification_delay_reason")
-        ?.notNull,
+      META_INCIDENT_COMMUNICATIONS.columns.find(
+        (c) => c.name === "breach_notification_delay_reason",
+      )?.notNull,
     ).toBeFalsy();
     for (const c of META_INCIDENT_COMMUNICATIONS.constraints ?? []) {
       expect(c.name.length, c.name).toBeLessThanOrEqual(63);
@@ -3609,9 +3614,9 @@ describe("META_ACCESS_REQUESTS", () => {
 
 describe("a runtime index namespace", () => {
   it("is declared on exactly the one table a serving store indexes at run time", () => {
-    expect(META_TABLES.filter((t) => t.runtimeIndexPrefix !== undefined).map((t) => t.name)).toEqual([
-      "operate_entity_records",
-    ]);
+    expect(
+      META_TABLES.filter((t) => t.runtimeIndexPrefix !== undefined).map((t) => t.name),
+    ).toEqual(["operate_entity_records"]);
   });
 
   it("is never carried by a declared index or constraint, so the reconciler cannot skip a declared one", () => {
@@ -3650,8 +3655,12 @@ describe("regular-expression repetition bounds in a CHECK (ADR-0490)", () => {
     let regexChecks = 0;
     for (const t of META_TABLES) {
       const exprs = [
-        ...t.columns.flatMap((c) => (c.check === undefined ? [] : [`${t.name}.${c.name}`, c.check])),
-        ...(t.constraints ?? []).flatMap((k) => ("expression" in k ? [`${t.name}.${k.name}`, k.expression] : [])),
+        ...t.columns.flatMap((c) =>
+          c.check === undefined ? [] : [`${t.name}.${c.name}`, c.check],
+        ),
+        ...(t.constraints ?? []).flatMap((k) =>
+          "expression" in k ? [`${t.name}.${k.name}`, k.expression] : [],
+        ),
       ];
       for (let i = 0; i < exprs.length; i += 2) {
         const where = exprs[i] as string;

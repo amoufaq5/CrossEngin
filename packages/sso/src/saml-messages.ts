@@ -14,7 +14,11 @@ import {
   simpleText,
   type SamlDocument,
 } from "./saml-xml.js";
-import { SAML_NAMEID_EMAIL, SAML_NAMEID_PERSISTENT, SAML_NAMEID_UNSPECIFIED } from "./saml-response.js";
+import {
+  SAML_NAMEID_EMAIL,
+  SAML_NAMEID_PERSISTENT,
+  SAML_NAMEID_UNSPECIFIED,
+} from "./saml-response.js";
 
 /**
  * The messages a service provider writes and the metadata it reads (ADR-0576): an `AuthnRequest` for
@@ -128,7 +132,10 @@ function singleEntity(doc: SamlDocument): XmlElement | string {
  */
 export function parseSamlIdpMetadata(xml: string): SamlIdpMetadataParse {
   if (Buffer.byteLength(xml, "utf8") > SAML_METADATA_MAX_BYTES) {
-    return { ok: false, detail: `the metadata is larger than ${(SAML_METADATA_MAX_BYTES / 1024).toString()} KiB` };
+    return {
+      ok: false,
+      detail: `the metadata is larger than ${(SAML_METADATA_MAX_BYTES / 1024).toString()} KiB`,
+    };
   }
   let doc: SamlDocument;
   try {
@@ -140,7 +147,8 @@ export function parseSamlIdpMetadata(xml: string): SamlIdpMetadataParse {
   const entity = singleEntity(doc);
   if (typeof entity === "string") return { ok: false, detail: entity };
   const entityId = attribute(entity, "entityID");
-  if (entityId === null || entityId.trim() === "") return { ok: false, detail: "the EntityDescriptor has no entityID" };
+  if (entityId === null || entityId.trim() === "")
+    return { ok: false, detail: "the EntityDescriptor has no entityID" };
   const idps = childrenNamed(doc, entity, SAML_NS.metadata, "IDPSSODescriptor").filter((d) =>
     (attribute(d, "protocolSupportEnumeration") ?? "").split(/\s+/).includes(SAML_NS.protocol),
   );
@@ -153,7 +161,10 @@ export function parseSamlIdpMetadata(xml: string): SamlIdpMetadataParse {
   );
   const ssoUrl = redirect === undefined ? null : attribute(redirect, "Location");
   if (ssoUrl === null || ssoUrl === "") {
-    return { ok: false, detail: "the identity provider offers no SingleSignOnService for the HTTP-Redirect binding" };
+    return {
+      ok: false,
+      detail: "the identity provider offers no SingleSignOnService for the HTTP-Redirect binding",
+    };
   }
   const certificates: string[] = [];
   for (const kd of childrenNamed(doc, idp, SAML_NS.metadata, "KeyDescriptor")) {
@@ -163,14 +174,16 @@ export function parseSamlIdpMetadata(xml: string): SamlIdpMetadataParse {
       for (const xd of childrenNamed(doc, ki, SAML_NS.dsig, "X509Data")) {
         for (const xc of childrenNamed(doc, xd, SAML_NS.dsig, "X509Certificate")) {
           const der = strictBase64(simpleText(xc) ?? "");
-          if (der === null) return { ok: false, detail: "an X509Certificate in the metadata is not base64" };
+          if (der === null)
+            return { ok: false, detail: "an X509Certificate in the metadata is not base64" };
           const b64 = der.toString("base64");
           if (!certificates.includes(b64)) certificates.push(b64);
         }
       }
     }
   }
-  if (certificates.length === 0) return { ok: false, detail: "the metadata names no signing certificate" };
+  if (certificates.length === 0)
+    return { ok: false, detail: "the metadata names no signing certificate" };
   const sloService = childrenNamed(doc, idp, SAML_NS.metadata, "SingleLogoutService").find(
     (s) => attribute(s, "Binding") === SAML_HTTP_REDIRECT_BINDING,
   );
@@ -211,12 +224,18 @@ export interface SamlSpMetadataInput {
   readonly sloUrl?: string | null;
 }
 
-function keyDescriptor(use: "signing" | "encryption", certificate: string, withMethods: boolean): XmlElement {
+function keyDescriptor(
+  use: "signing" | "encryption",
+  certificate: string,
+  withMethods: boolean,
+): XmlElement {
   return el(
     "md:KeyDescriptor",
     { use },
     el("ds:KeyInfo", null, el("ds:X509Data", null, el("ds:X509Certificate", null, certificate))),
-    withMethods ? SAML_SP_ENCRYPTION_METHODS.map((alg) => el("md:EncryptionMethod", { Algorithm: alg })) : null,
+    withMethods
+      ? SAML_SP_ENCRYPTION_METHODS.map((alg) => el("md:EncryptionMethod", { Algorithm: alg }))
+      : null,
   );
 }
 
@@ -241,7 +260,10 @@ export function buildSamlSpMetadata(input: SamlSpMetadataInput): string {
       encryption.map((c) => keyDescriptor("encryption", c, true)),
       signing === null || input.sloUrl === undefined || input.sloUrl === null
         ? null
-        : el("md:SingleLogoutService", { Binding: SAML_HTTP_REDIRECT_BINDING, Location: input.sloUrl }),
+        : el("md:SingleLogoutService", {
+            Binding: SAML_HTTP_REDIRECT_BINDING,
+            Location: input.sloUrl,
+          }),
       el("md:NameIDFormat", null, SAML_NAMEID_PERSISTENT),
       el("md:NameIDFormat", null, SAML_NAMEID_EMAIL),
       el("md:AssertionConsumerService", {

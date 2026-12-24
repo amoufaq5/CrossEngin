@@ -4,7 +4,11 @@ const AUDITABLE = ["auditable"] as const;
 
 export const STUDENT_ENTITY: Entity = {
   name: "Student",
-  erasure: { action: "delete", reason: "No retention period is modelled for student records here, so the record goes with the person." },
+  erasure: {
+    action: "delete",
+    reason:
+      "No retention period is modelled for student records here, so the record goes with the person.",
+  },
   traits: [...AUDITABLE],
   fields: [
     {
@@ -34,7 +38,12 @@ export const STUDENT_ENTITY: Entity = {
       required: true,
       classification: "pii",
     },
-    { name: "enrollment_year", type: { kind: "integer", min: 1900, max: 2200 }, required: true, indexed: true },
+    {
+      name: "enrollment_year",
+      type: { kind: "integer", min: 1900, max: 2200 },
+      required: true,
+      indexed: true,
+    },
     {
       name: "status",
       type: { kind: "enum", values: ["active", "inactive", "graduated", "withdrawn"] },

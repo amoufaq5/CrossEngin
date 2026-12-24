@@ -64,9 +64,7 @@ const ACCEPTED = (): FakeFetch =>
 
 describe("request shape helpers", () => {
   it("builds the v1 send path for a project", () => {
-    expect(fcmSendPath(PROJECT_ID)).toBe(
-      `/v1/projects/${PROJECT_ID}/messages:send`,
-    );
+    expect(fcmSendPath(PROJECT_ID)).toBe(`/v1/projects/${PROJECT_ID}/messages:send`);
   });
 
   it("url-encodes a project id in the path", () => {
@@ -74,9 +72,7 @@ describe("request shape helpers", () => {
   });
 
   it("keeps only the message id out of a returned resource name", () => {
-    expect(
-      parseFcmMessageName('{"name":"projects/p/messages/0:17590%31bd"}'),
-    ).toBe("0:17590%31bd");
+    expect(parseFcmMessageName('{"name":"projects/p/messages/0:17590%31bd"}')).toBe("0:17590%31bd");
   });
 
   it("returns null for a 200 body it cannot read", () => {
@@ -88,9 +84,7 @@ describe("request shape helpers", () => {
 describe("the notice catalog", () => {
   it("serves the single default notice to every locale", () => {
     for (const locale of ["en-US", "ar-SA", "de-DE"]) {
-      expect(noticeForLocale([DEFAULT_PUSH_NOTICE], locale)).toEqual(
-        DEFAULT_PUSH_NOTICE,
-      );
+      expect(noticeForLocale([DEFAULT_PUSH_NOTICE], locale)).toEqual(DEFAULT_PUSH_NOTICE);
     }
   });
 
@@ -152,7 +146,7 @@ describe("the reference-only (PHI-safe) rule", () => {
         composed: {
           notice: { title: "Lab result for Jane Roe", body: DEFAULT_PUSH_NOTICE.body },
           data: {},
-          },
+        },
         notices,
         request,
         serializedBytes: 200,
@@ -234,21 +228,17 @@ describe("the reference-only (PHI-safe) rule", () => {
 
 describe("construction", () => {
   it("rejects a missing project id", () => {
-    expect(() => sender(new FakeFetch().fn, { projectId: "" })).toThrow(
-      /projectId/,
-    );
+    expect(() => sender(new FakeFetch().fn, { projectId: "" })).toThrow(/projectId/);
   });
 
   it("rejects an empty notice catalog, which could never send", () => {
-    expect(() => sender(new FakeFetch().fn, { notices: [] })).toThrow(
-      /notices must not be empty/,
-    );
+    expect(() => sender(new FakeFetch().fn, { notices: [] })).toThrow(/notices must not be empty/);
   });
 
   it("rejects a notice with no title or no body", () => {
-    expect(() =>
-      sender(new FakeFetch().fn, { notices: [{ title: "", body: "b" }] }),
-    ).toThrow(/title and a body/);
+    expect(() => sender(new FakeFetch().fn, { notices: [{ title: "", body: "b" }] })).toThrow(
+      /title and a body/,
+    );
   });
 
   it("rejects a locale list that does not line up with the catalog", () => {
@@ -261,9 +251,7 @@ describe("construction", () => {
   });
 
   it("exposes the catalog it will accept a notice from", () => {
-    expect(sender(new FakeFetch().fn).noticeCatalog()).toEqual([
-      DEFAULT_PUSH_NOTICE,
-    ]);
+    expect(sender(new FakeFetch().fn).noticeCatalog()).toEqual([DEFAULT_PUSH_NOTICE]);
   });
 });
 
@@ -273,12 +261,8 @@ describe("send", () => {
     const result = await sender(fake.fn).send(pushRequest());
 
     expect(fake.only.method).toBe("POST");
-    expect(fake.only.url).toBe(
-      `${FCM_API_BASE_URL}/v1/projects/${PROJECT_ID}/messages:send`,
-    );
-    expect(fake.only.headers["authorization"]).toBe(
-      "Bearer ya29.test-access-token",
-    );
+    expect(fake.only.url).toBe(`${FCM_API_BASE_URL}/v1/projects/${PROJECT_ID}/messages:send`);
+    expect(fake.only.headers["authorization"]).toBe("Bearer ya29.test-access-token");
     expect(fake.only.headers["content-type"]).toBe("application/json");
     expect(fake.only.headers["accept"]).toBe("application/json");
 
@@ -291,9 +275,7 @@ describe("send", () => {
     };
     expect(body.message.token).toBe(TEST_FCM_REGISTRATION_TOKEN);
     expect(body.message.notification).toEqual(DEFAULT_PUSH_NOTICE);
-    expect(body.message.data["dispatch_id"]).toBe(
-      "disp_0123456789abcdef0123456789abcdef",
-    );
+    expect(body.message.data["dispatch_id"]).toBe("disp_0123456789abcdef0123456789abcdef");
 
     expect(result.outcome).toBe("delivered");
     expect(result.provider).toBe("fcm");
@@ -308,11 +290,13 @@ describe("send", () => {
     await sender(fake.fn, {
       notices: [DEFAULT_PUSH_NOTICE, { title: "CrossEngin", body: "Vous avez un avis." }],
       noticeLocales: ["en-US", "fr-FR"],
-    }).send(sendRequest({
-      channel: "push_mobile",
-      recipientAddress: TEST_FCM_REGISTRATION_TOKEN,
-      locale: "fr-FR",
-    }));
+    }).send(
+      sendRequest({
+        channel: "push_mobile",
+        recipientAddress: TEST_FCM_REGISTRATION_TOKEN,
+        locale: "fr-FR",
+      }),
+    );
     expect(fake.only.body).toContain("Vous avez un avis.");
   });
 
@@ -405,7 +389,11 @@ describe("send", () => {
       {
         status: 401,
         body: JSON.stringify({
-          error: { code: 401, message: "Request had invalid authentication credentials.", status: "UNAUTHENTICATED" },
+          error: {
+            code: 401,
+            message: "Request had invalid authentication credentials.",
+            status: "UNAUTHENTICATED",
+          },
         }),
       },
     ]);
@@ -419,7 +407,11 @@ describe("send", () => {
       {
         status: 400,
         body: JSON.stringify({
-          error: { code: 400, message: "Invalid value at 'message.token'", status: "INVALID_ARGUMENT" },
+          error: {
+            code: 400,
+            message: "Invalid value at 'message.token'",
+            status: "INVALID_ARGUMENT",
+          },
         }),
       },
     ]);
@@ -432,12 +424,12 @@ describe("send", () => {
     const quota = new FakeFetch([
       {
         status: 429,
-        body: JSON.stringify({ error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" } }),
+        body: JSON.stringify({
+          error: { status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" },
+        }),
       },
     ]);
-    expect((await sender(quota.fn).send(pushRequest())).outcome).toBe(
-      "rate_limited",
-    );
+    expect((await sender(quota.fn).send(pushRequest())).outcome).toBe("rate_limited");
 
     const down = new FakeFetch([{ status: 503, body: "" }]);
     const result = await sender(down.fn).send(pushRequest());
@@ -496,18 +488,14 @@ describe("registration token shape", () => {
   });
 
   it("rejects anything shorter than a token can be", () => {
-    expect(
-      looksLikeFcmRegistrationToken("a".repeat(MIN_FCM_REGISTRATION_TOKEN_LENGTH - 1)),
-    ).toBe(false);
-    expect(
-      looksLikeFcmRegistrationToken("a".repeat(MIN_FCM_REGISTRATION_TOKEN_LENGTH)),
-    ).toBe(true);
+    expect(looksLikeFcmRegistrationToken("a".repeat(MIN_FCM_REGISTRATION_TOKEN_LENGTH - 1))).toBe(
+      false,
+    );
+    expect(looksLikeFcmRegistrationToken("a".repeat(MIN_FCM_REGISTRATION_TOKEN_LENGTH))).toBe(true);
   });
 
   it("rejects a token carrying characters FCM never mints", () => {
-    expect(looksLikeFcmRegistrationToken(`${"a".repeat(40)} ${"b".repeat(40)}`)).toBe(
-      false,
-    );
+    expect(looksLikeFcmRegistrationToken(`${"a".repeat(40)} ${"b".repeat(40)}`)).toBe(false);
     expect(looksLikeFcmRegistrationToken(`${"a".repeat(40)}@example.test`)).toBe(false);
   });
 
@@ -675,11 +663,7 @@ describe("FcmPushSender — a permanently ungrantable token (ADR-0327)", () => {
 });
 
 describe("FcmPushSender — invalidating a credential FCM refused (ADR-0327)", () => {
-  function senderAnswering(
-    status: number,
-    body: string,
-    invalidated: number[],
-  ): FcmPushSender {
+  function senderAnswering(status: number, body: string, invalidated: number[]): FcmPushSender {
     return new FcmPushSender({
       projectId: "p-1",
       accessToken: async () => "tok",
@@ -692,9 +676,11 @@ describe("FcmPushSender — invalidating a credential FCM refused (ADR-0327)", (
     const invalidated: number[] = [];
     // A key revoked mid-token-life otherwise leaves every send 401ing until the token expires on
     // its own, with the retry budget spent re-presenting a token the provider already refused.
-    await senderAnswering(401, JSON.stringify({ error: { status: "UNAUTHENTICATED" } }), invalidated).send(
-      pushRequest(),
-    );
+    await senderAnswering(
+      401,
+      JSON.stringify({ error: { status: "UNAUTHENTICATED" } }),
+      invalidated,
+    ).send(pushRequest());
     expect(invalidated).toHaveLength(1);
   });
 

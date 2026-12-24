@@ -67,12 +67,18 @@ export interface ModuleBillingWiring {
 function logBand(result: BandReconcileResult): void {
   const line = formatBandResult(result);
   if (line === null) return;
-  const needsOperator = result.kind === "reconciled" && result.lines.some((l) => BAND_OUTCOME_NEEDS_OPERATOR[l.outcome]);
+  const needsOperator =
+    result.kind === "reconciled" &&
+    result.lines.some((l) => BAND_OUTCOME_NEEDS_OPERATOR[l.outcome]);
   if (needsOperator) console.warn(`[billing] ${line}`);
   else console.info(`[billing] ${line}`);
 }
 
-function logTrial(event: { readonly tenantId: string; readonly outcome: TrialStartAnswer["outcome"]; readonly detail: string | null }): void {
+function logTrial(event: {
+  readonly tenantId: string;
+  readonly outcome: TrialStartAnswer["outcome"];
+  readonly detail: string | null;
+}): void {
   const line = `[billing] trial for tenant ${event.tenantId}: ${event.outcome}${event.detail !== null ? ` (${event.detail})` : ""}`;
   if (event.outcome === "started" || event.outcome === "not_configured") console.info(line);
   else console.warn(line);
@@ -91,7 +97,9 @@ function logOverage(report: OverageReport): void {
       );
       return;
     case "failed":
-      console.warn(`[billing] AI overage for tenant ${report.tenantId}: not reported (${report.reason}); retried next hour`);
+      console.warn(
+        `[billing] AI overage for tenant ${report.tenantId}: not reported (${report.reason}); retried next hour`,
+      );
       return;
     default:
       return;
@@ -108,8 +116,12 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
   const stripe =
     input.stripeApiKey === null
       ? null
-      : new StripeClient({ apiKey: input.stripeApiKey, ...(input.stripeBaseUrl !== null ? { baseUrl: input.stripeBaseUrl } : {}) });
-  const prices = stripe === null ? null : new StripePriceDirectory(stripe, catalogLookupKeys(input.catalog));
+      : new StripeClient({
+          apiKey: input.stripeApiKey,
+          ...(input.stripeBaseUrl !== null ? { baseUrl: input.stripeBaseUrl } : {}),
+        });
+  const prices =
+    stripe === null ? null : new StripePriceDirectory(stripe, catalogLookupKeys(input.catalog));
   const ceilings = new AiCeilingResolver(input.catalog, snapshots, input.overageCeilingUsd);
   const reconciler = new BandReconciler({
     catalog: input.catalog,
@@ -136,7 +148,9 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
       logTrial(event);
     },
     onUnreadable: (row) => {
-      console.warn(`[billing] a trial row could not be read (${row.identity ?? "unidentified"}: ${row.detail}); skipped`);
+      console.warn(
+        `[billing] a trial row could not be read (${row.identity ?? "unidentified"}: ${row.detail}); skipped`,
+      );
     },
   });
   const overage = new AiOverageReporter({
@@ -167,7 +181,9 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
     overageCeilingUsd: input.overageCeilingUsd,
     periodKeyFor: monthlyPeriodKey,
     onError: (err, tenantId) => {
-      console.error(`[billing] summary for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(
+        `[billing] summary for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     },
   });
   return {
@@ -181,7 +197,9 @@ export function wireModuleBilling(input: ModuleBillingWiringInput): ModuleBillin
     onCompanyChanged: (tenantId) => {
       ceilings.forget(tenantId);
       reconciler.trigger(tenantId, (err) => {
-        console.error(`[billing] band check for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`);
+        console.error(
+          `[billing] band check for tenant ${tenantId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
       });
     },
     survey: async () => {

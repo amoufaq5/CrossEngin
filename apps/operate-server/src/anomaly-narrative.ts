@@ -30,19 +30,31 @@ const SYSTEM_PROMPT = [
 ].join(" ");
 
 /** Whether a value of this classification may go into a prompt on this deployment (ADR-0492's rule). */
-function mayCarry(classification: UnusualEntryFact["classification"], assist: Pick<AiAssist, "mayReceiveClassifiedValues">): boolean {
+function mayCarry(
+  classification: UnusualEntryFact["classification"],
+  assist: Pick<AiAssist, "mayReceiveClassifiedValues">,
+): boolean {
   if (classification === null) return true;
   if (!SENSITIVE_DATA_CLASSIFICATIONS.has(classification)) return true;
   return assist.mayReceiveClassifiedValues;
 }
 
-function recordLabel(ref: UnusualEntryRecordRef, assist: Pick<AiAssist, "mayReceiveClassifiedValues">): string {
-  const number = ref.number !== null && mayCarry(ref.numberClassification, assist) ? ref.number : null;
+function recordLabel(
+  ref: UnusualEntryRecordRef,
+  assist: Pick<AiAssist, "mayReceiveClassifiedValues">,
+): string {
+  const number =
+    ref.number !== null && mayCarry(ref.numberClassification, assist) ? ref.number : null;
   return number !== null ? `${ref.entity} ${number}` : `${ref.entity} id ${ref.id}`;
 }
 
-function factLine(f: UnusualEntryFact, assist: Pick<AiAssist, "mayReceiveClassifiedValues">): string {
-  const value = mayCarry(f.classification, assist) ? f.value : `[withheld: ${f.classification ?? "classified"}]`;
+function factLine(
+  f: UnusualEntryFact,
+  assist: Pick<AiAssist, "mayReceiveClassifiedValues">,
+): string {
+  const value = mayCarry(f.classification, assist)
+    ? f.value
+    : `[withheld: ${f.classification ?? "classified"}]`;
   return `${f.entity} ${f.id} ${f.field}=${value}`;
 }
 
@@ -57,9 +69,13 @@ export function anomalyNarrativePrompt(
 ): { readonly system: string; readonly user: string } {
   const shown = report.findings.slice(0, NARRATIVE_MAX_FINDINGS);
   const lines: string[] = [];
-  lines.push(`Findings: ${report.findings.length.toString()}${shown.length < report.findings.length ? ` (the first ${shown.length.toString()} are listed)` : ""}.`);
+  lines.push(
+    `Findings: ${report.findings.length.toString()}${shown.length < report.findings.length ? ` (the first ${shown.length.toString()} are listed)` : ""}.`,
+  );
   if (!report.complete) {
-    lines.push(`The scan stopped at its row ceiling on: ${report.bounded.join(", ")}, so other entries may exist.`);
+    lines.push(
+      `The scan stopped at its row ceiling on: ${report.bounded.join(", ")}, so other entries may exist.`,
+    );
   }
   const skipped = report.detectors.filter((d) => d.status !== "ran").map((d) => d.detector);
   if (skipped.length > 0) lines.push(`Rules not run for this reader: ${skipped.join(", ")}.`);
@@ -67,7 +83,8 @@ export function anomalyNarrativePrompt(
   for (const f of shown) {
     lines.push(`- Rule ${f.detector}: ${UNUSUAL_ENTRY_DETECTOR_DESCRIPTIONS[f.detector]}`);
     lines.push(`  Records: ${f.records.map((r) => recordLabel(r, assist)).join("; ")}`);
-    if (f.facts.length > 0) lines.push(`  Facts: ${f.facts.map((x) => factLine(x, assist)).join("; ")}`);
+    if (f.facts.length > 0)
+      lines.push(`  Facts: ${f.facts.map((x) => factLine(x, assist)).join("; ")}`);
   }
   return { system: SYSTEM_PROMPT, user: lines.join("\n") };
 }
@@ -128,6 +145,11 @@ export function buildAnomalyNarrator(opts: AnomalyNarratorOptions): UnusualEntri
         },
       };
     }
-    return { ok: true, text: result.text.trim(), providerLabel: result.providerLabel, model: result.model };
+    return {
+      ok: true,
+      text: result.text.trim(),
+      providerLabel: result.providerLabel,
+      model: result.model,
+    };
   };
 }

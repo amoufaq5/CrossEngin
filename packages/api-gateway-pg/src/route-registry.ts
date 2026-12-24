@@ -143,7 +143,10 @@ export class PostgresRouteRegistry implements RouteRegistry {
   private readonly conn: PgConnection;
   private readonly cacheTtlMs: number;
   private readonly clock: () => number;
-  private cache: { readonly loadedAtMs: number; readonly compiled: readonly CompiledRoute[] } | null = null;
+  private cache: {
+    readonly loadedAtMs: number;
+    readonly compiled: readonly CompiledRoute[];
+  } | null = null;
   private pendingLoad: Promise<readonly CompiledRoute[]> | null = null;
 
   constructor(opts: PostgresRouteRegistryOptions) {

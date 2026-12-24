@@ -284,7 +284,10 @@ export function useSchema(): SchemaState {
  * bookmark made before the correction keeps working; every link this app builds uses `slug`.
  */
 export function entityBySlug(schema: UiSchema | null, slug: string): UiEntitySchema | undefined {
-  return schema?.entities.find((e) => e.slug === slug) ?? schema?.entities.find((e) => e.legacySlug === slug);
+  return (
+    schema?.entities.find((e) => e.slug === slug) ??
+    schema?.entities.find((e) => e.legacySlug === slug)
+  );
 }
 
 export function entityByName(schema: UiSchema | null, name: string): UiEntitySchema | undefined {
@@ -309,13 +312,20 @@ export interface ReverseReference {
  * extra schema. Restricted to entities the viewer may list, and to fields the server exposes as
  * filterable (so the `?<field>=<id>` query actually narrows).
  */
-export function reverseReferences(schema: UiSchema | null, targetName: string): readonly ReverseReference[] {
+export function reverseReferences(
+  schema: UiSchema | null,
+  targetName: string,
+): readonly ReverseReference[] {
   if (schema === null) return [];
   const out: ReverseReference[] = [];
   for (const entity of schema.entities) {
     if (!canAccess(schema, entity, "list")) continue;
     for (const field of entity.fields) {
-      if (field.input === "reference" && field.referenceTarget === targetName && entity.filterableFields.includes(field.name)) {
+      if (
+        field.input === "reference" &&
+        field.referenceTarget === targetName &&
+        entity.filterableFields.includes(field.name)
+      ) {
         out.push({ entity, field });
       }
     }
@@ -358,7 +368,11 @@ function intersects(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /** Can the viewer perform `op` on this entity? With no viewer (dev mode), everything is visible. */
-export function canAccess(schema: UiSchema | null, entity: UiEntitySchema, op: AccessOp = "read"): boolean {
+export function canAccess(
+  schema: UiSchema | null,
+  entity: UiEntitySchema,
+  op: AccessOp = "read",
+): boolean {
   const roles = viewerRoles(schema);
   if (roles.length === 0) return true;
   return intersects(roles, entity.access[op]);
@@ -367,7 +381,9 @@ export function canAccess(schema: UiSchema | null, entity: UiEntitySchema, op: A
 /** Entities the viewer may at least read, preserving schema order. */
 export function accessibleEntities(schema: UiSchema | null): readonly UiEntitySchema[] {
   if (schema === null) return [];
-  return schema.entities.filter((e) => canAccess(schema, e, "read") || canAccess(schema, e, "list"));
+  return schema.entities.filter(
+    (e) => canAccess(schema, e, "read") || canAccess(schema, e, "list"),
+  );
 }
 
 /** Lifecycle transitions the viewer's role may fire, across all readable entities. */
@@ -409,7 +425,10 @@ export function parseValidationErrors(errMessage: string): readonly FieldValidat
   const idx = errMessage.indexOf(":");
   if (idx === -1) return null;
   try {
-    const body = JSON.parse(errMessage.slice(idx + 1).trim()) as { error?: string; fields?: FieldValidationError[] };
+    const body = JSON.parse(errMessage.slice(idx + 1).trim()) as {
+      error?: string;
+      fields?: FieldValidationError[];
+    };
     return body.error === "validation_failed" && Array.isArray(body.fields) ? body.fields : null;
   } catch {
     return null;
@@ -516,6 +535,9 @@ export function enumLabel(field: UiFieldSchema | undefined, value: string): stri
 
 /** The label for a record's lifecycle state, from its entity's state field. */
 export function stateLabel(entity: UiEntitySchema, value: string): string {
-  const field = entity.stateField === null ? undefined : entity.fields.find((f) => f.name === entity.stateField);
+  const field =
+    entity.stateField === null
+      ? undefined
+      : entity.fields.find((f) => f.name === entity.stateField);
   return enumLabel(field, value);
 }

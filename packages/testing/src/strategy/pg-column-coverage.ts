@@ -298,15 +298,11 @@ export function auditPgColumnCoverage(
 }
 
 export function formatPgColumnViolations(violations: readonly PgColumnViolation[]): string {
-  return violations
-    .map((v) => `${v.file}:${v.line} [${v.kind}] ${v.detail}`)
-    .join("\n");
+  return violations.map((v) => `${v.file}:${v.line} [${v.kind}] ${v.detail}`).join("\n");
 }
 
 export function formatUnresolvedStatements(unresolved: readonly UnresolvedStatement[]): string {
-  return unresolved
-    .map((u) => `${u.file}:${u.line} [${u.kind}] ${u.snippet}`)
-    .join("\n");
+  return unresolved.map((u) => `${u.file}:${u.line} [${u.kind}] ${u.snippet}`).join("\n");
 }
 
 /* ------------------------------------------------------- catalog extraction */
@@ -770,7 +766,6 @@ export function parseCatalogSource(source: string): readonly CatalogTable[] {
   return tables;
 }
 
-
 /** The `policies` array inside a table's `rls` block. */
 function parsePolicies(rlsBody: string | null): readonly CatalogPolicy[] {
   if (rlsBody === null) return [];
@@ -1011,7 +1006,8 @@ export function collectModuleBindings(code: string): ModuleBindings {
       const field = new RegExp(`\\b${property}\\s*:\\s*("[^"]*"|'[^']*'|\`[^\`]*\`)`).exec(entry);
       return field === null ? null : literalBody(field[1] ?? "");
     });
-    if (picked.every((v): v is string => v !== null && v !== "")) bindArray(into, m[1] ?? "", picked);
+    if (picked.every((v): v is string => v !== null && v !== ""))
+      bindArray(into, m[1] ?? "", picked);
   }
   // A getter — `private get table(): string { return \`${this.schema}.audit_log\`; }` — which is how
   // roughly half of `apps/operate-server`'s stores name their table. Reading only assignments left
@@ -1030,7 +1026,12 @@ export function collectImportedNames(code: string): ReadonlySet<string> {
   const names = new Set<string>();
   for (const m of code.matchAll(/\bimport\s*(?:type\s*)?\{([^}]*)\}\s*from/g)) {
     for (const part of (m[1] ?? "").split(",")) {
-      const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/).pop() ?? "";
+      const name =
+        part
+          .trim()
+          .replace(/^type\s+/, "")
+          .split(/\s+as\s+/)
+          .pop() ?? "";
       if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
     }
   }
@@ -1172,7 +1173,14 @@ export interface StatementTarget {
  * declaration for that table, so a Phase-1 table with no writer would slip the fence it exists for.
  * A keyword is unambiguous SQL; a string that looks like a table name is not.
  */
-export const TABLE_REFERENCE_VIAS = ["from", "join", "into", "update", "delete", "truncate"] as const;
+export const TABLE_REFERENCE_VIAS = [
+  "from",
+  "join",
+  "into",
+  "update",
+  "delete",
+  "truncate",
+] as const;
 export type TableReferenceVia = (typeof TABLE_REFERENCE_VIAS)[number];
 
 export const TableReferenceSchema = z.object({
@@ -1347,8 +1355,11 @@ export function extractSqlStatements(
     }
     if (target === null) continue;
     targets.push({ file, line, kind: "insert", ...target });
-    pushColumns(code.slice(open + 1, end - 1), { file, line, kind: "insert", ...target }, index, (t) =>
-      splitTopLevel(t),
+    pushColumns(
+      code.slice(open + 1, end - 1),
+      { file, line, kind: "insert", ...target },
+      index,
+      (t) => splitTopLevel(t),
     );
 
     // The conflict clause belongs to this INSERT, so it is read from its tail rather than matched
@@ -1390,7 +1401,8 @@ export function extractSqlStatements(
     if (target === null) continue;
     // Only a bare table reference: an alias or a join makes a bare column's table ambiguous.
     const after = code.slice(index + m[0].length);
-    if (!/^(\s*$|[\s`,);]|\s+(WHERE|ORDER|LIMIT|GROUP|HAVING|OFFSET|FOR|UNION)\b)/i.test(after)) continue;
+    if (!/^(\s*$|[\s`,);]|\s+(WHERE|ORDER|LIMIT|GROUP|HAVING|OFFSET|FOR|UNION)\b)/i.test(after))
+      continue;
     const list = substituteBindings(m[1] ?? "", bindings);
     if (list === null || list.includes("*")) continue;
     const segments = splitTopLevel(list);
@@ -1398,7 +1410,13 @@ export function extractSqlStatements(
     const columns = segments.map((seg) => parseColumnName(seg));
     if (!columns.every((c): c is string => c !== null)) continue;
     statements.push(
-      SqlStatementSchema.parse({ file, line: lineAt(code, index), kind: "select", ...target, columns }),
+      SqlStatementSchema.parse({
+        file,
+        line: lineAt(code, index),
+        kind: "select",
+        ...target,
+        columns,
+      }),
     );
   }
 
@@ -1529,8 +1547,7 @@ export const PG_SCAN_GAPS: readonly PgScanGap[] = [
   {
     file: "packages/feature-flags-pg/src/kill-switch-store.ts",
     expression: "UPDATE_ASSIGNMENTS",
-    reason:
-      "rendered from KILL_SWITCH_COLUMN_NAMES, which this file's INSERT names in full",
+    reason: "rendered from KILL_SWITCH_COLUMN_NAMES, which this file's INSERT names in full",
   },
   {
     file: "packages/incident-response-runtime-pg/src/incident-store.ts",
@@ -1550,8 +1567,7 @@ export const PG_SCAN_GAPS: readonly PgScanGap[] = [
   {
     file: "packages/incident-response-runtime-pg/src/runbook-store.ts",
     expression: "UPDATE_ASSIGNMENTS",
-    reason:
-      "rendered from RUNBOOK_EXECUTION_COLUMN_NAMES, which this file's INSERT names in full",
+    reason: "rendered from RUNBOOK_EXECUTION_COLUMN_NAMES, which this file's INSERT names in full",
   },
   {
     file: "packages/workflow-runtime-pg/src/definition-store.ts",
@@ -1586,7 +1602,8 @@ export const PG_SCAN_GAPS: readonly PgScanGap[] = [
   {
     file: "packages/kernel-pg/src/encryption-migration.ts",
     expression: "${table}",
-    reason: "the table is the caller's — the encryption migration runs against any table, catalogued or not",
+    reason:
+      "the table is the caller's — the encryption migration runs against any table, catalogued or not",
   },
   {
     file: "packages/kernel-pg/src/encryption-writepath.ts",

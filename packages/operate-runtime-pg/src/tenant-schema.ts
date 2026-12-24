@@ -70,9 +70,14 @@ export const DEFAULT_TENANT_SCHEMA_PREFIX = "t_";
  * replaced with underscores so the whole name fits in 34 characters, leaving the
  * full identifier budget to the prefix.
  */
-export function tenantSchemaName(tenantId: string, prefix: string = DEFAULT_TENANT_SCHEMA_PREFIX): string {
+export function tenantSchemaName(
+  tenantId: string,
+  prefix: string = DEFAULT_TENANT_SCHEMA_PREFIX,
+): string {
   if (!UUID_RE.test(tenantId)) {
-    throw new Error(`tenant schema requires a canonical UUID tenant id, got ${JSON.stringify(tenantId)}`);
+    throw new Error(
+      `tenant schema requires a canonical UUID tenant id, got ${JSON.stringify(tenantId)}`,
+    );
   }
   if (!PREFIX_RE.test(prefix)) {
     throw new Error(`invalid tenant schema prefix: ${JSON.stringify(prefix)}`);

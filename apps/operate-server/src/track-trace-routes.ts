@@ -1,5 +1,10 @@
 import type { Handler, HandlerOutput, PrincipalRoles } from "@crossengin/api-gateway-runtime";
-import { principalUserId, type PathSegment, type ResolvedPrincipal, type RouteDefinition } from "@crossengin/api-gateway";
+import {
+  principalUserId,
+  type PathSegment,
+  type ResolvedPrincipal,
+  type RouteDefinition,
+} from "@crossengin/api-gateway";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
 
 import {
@@ -67,9 +72,15 @@ function refuse(code: keyof typeof TRACK_TRACE_ROUTE_REFUSALS, detail: string): 
   return json(TRACK_TRACE_ROUTE_REFUSALS[code], { error: code, detail });
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string; pattern: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string; pattern: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: s.pattern },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: s.pattern },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,
@@ -105,7 +116,9 @@ function view(e: TrackTraceEvent, withPayload: boolean): Record<string, unknown>
     lastAttemptAt: e.lastAttemptAt,
     authorityReference: e.authorityReference,
     messages: e.messages,
-    requeueable: (e.status === "rejected" || e.status === "dead") && e.contentType !== UNENCODABLE_CONTENT_TYPE,
+    requeueable:
+      (e.status === "rejected" || e.status === "dead") &&
+      e.contentType !== UNENCODABLE_CONTENT_TYPE,
     createdAt: e.createdAt,
     ...(withPayload ? { contentType: e.contentType, payload: e.payload } : {}),
   };
@@ -117,14 +130,23 @@ function one(q: unknown): string | undefined {
 
 export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly ExtraGatewayRoute[] {
   if (ctx.roles.size === 0) {
-    throw new Error("track-and-trace routes require at least one --track-trace-role: with none, every request is refused");
+    throw new Error(
+      "track-and-trace routes require at least one --track-trace-role: with none, every request is refused",
+    );
   }
   const now = (): string => (ctx.clock ?? ((): Date => new Date()))().toISOString();
 
-  type Gate = { readonly ok: true; readonly tenantId: string } | { readonly ok: false; readonly out: HandlerOutput };
+  type Gate =
+    | { readonly ok: true; readonly tenantId: string }
+    | { readonly ok: false; readonly out: HandlerOutput };
   const gate = (principal: ResolvedPrincipal | null): Gate => {
-    if (principal === null) return { ok: false, out: json(401, { error: "authentication_required" }) };
-    if (principal.tenantId === null) return { ok: false, out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }) };
+    if (principal === null)
+      return { ok: false, out: json(401, { error: "authentication_required" }) };
+    if (principal.tenantId === null)
+      return {
+        ok: false,
+        out: json(401, { error: "tenant_required", detail: "request principal has no tenant" }),
+      };
     const { primaryRole, secondaryRoles } = ctx.principalRoles(principal);
     if (![primaryRole, ...(secondaryRoles ?? [])].some((r) => ctx.roles.has(r))) {
       return { ok: false, out: json(403, { error: "forbidden", detail: "insufficient role" }) };
@@ -135,12 +157,18 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
   const summary: Handler = async (input) => {
     const g = gate(input.principal);
     if (!g.ok) return g.out;
-    const [connections, counts] = await Promise.all([ctx.store.connections(g.tenantId), ctx.store.counts(g.tenantId)]);
+    const [connections, counts] = await Promise.all([
+      ctx.store.connections(g.tenantId),
+      ctx.store.counts(g.tenantId),
+    ]);
     return json(200, {
       authorities: TRACK_TRACE_AUTHORITIES.map((authority) => {
         const c = connections.find((x) => x.authority === authority) ?? null;
         const byStatus = Object.fromEntries(
-          TRACK_TRACE_EVENT_STATUSES.map((s) => [s, counts.find((n) => n.authority === authority && n.status === s)?.count ?? 0]),
+          TRACK_TRACE_EVENT_STATUSES.map((s) => [
+            s,
+            counts.find((n) => n.authority === authority && n.status === s)?.count ?? 0,
+          ]),
         );
         return {
           authority,
@@ -148,7 +176,13 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
           connection:
             c === null
               ? null
-              : { environment: c.environment, status: c.status, senderGln: c.senderGln, endpointHost: hostOf(c.endpoint), updatedAt: c.updatedAt },
+              : {
+                  environment: c.environment,
+                  status: c.status,
+                  senderGln: c.senderGln,
+                  endpointHost: hostOf(c.endpoint),
+                  updatedAt: c.updatedAt,
+                },
           counts: byStatus,
         };
       }),
@@ -161,15 +195,28 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
     const status = one(input.request.query["status"]);
     const authority = one(input.request.query["authority"]);
     const limitRaw = one(input.request.query["limit"]);
-    if (status !== undefined && !(TRACK_TRACE_EVENT_STATUSES as readonly string[]).includes(status)) {
-      return refuse("track_trace_filter_invalid", `status must be one of ${TRACK_TRACE_EVENT_STATUSES.join(", ")}`);
+    if (
+      status !== undefined &&
+      !(TRACK_TRACE_EVENT_STATUSES as readonly string[]).includes(status)
+    ) {
+      return refuse(
+        "track_trace_filter_invalid",
+        `status must be one of ${TRACK_TRACE_EVENT_STATUSES.join(", ")}`,
+      );
     }
-    if (authority !== undefined && !(TRACK_TRACE_AUTHORITIES as readonly string[]).includes(authority)) {
-      return refuse("track_trace_filter_invalid", `authority must be one of ${TRACK_TRACE_AUTHORITIES.join(", ")}`);
+    if (
+      authority !== undefined &&
+      !(TRACK_TRACE_AUTHORITIES as readonly string[]).includes(authority)
+    ) {
+      return refuse(
+        "track_trace_filter_invalid",
+        `authority must be one of ${TRACK_TRACE_AUTHORITIES.join(", ")}`,
+      );
     }
     let limit = 50;
     if (limitRaw !== undefined) {
-      if (!/^\d{1,4}$/.test(limitRaw) || Number(limitRaw) < 1) return refuse("track_trace_filter_invalid", "limit is a whole number from 1");
+      if (!/^\d{1,4}$/.test(limitRaw) || Number(limitRaw) < 1)
+        return refuse("track_trace_filter_invalid", "limit is a whole number from 1");
       limit = Math.min(MAX_LIMIT, Number(limitRaw));
     }
     const events = await ctx.store.events(g.tenantId, {
@@ -195,12 +242,14 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
     if (userId === null) {
       return json(403, {
         error: "principal_names_no_person",
-        detail: "queueing a report again is attributed to the person who did it, and this credential names nobody; sign in as a user",
+        detail:
+          "queueing a report again is attributed to the person who did it, and this credential names nobody; sign in as a user",
       });
     }
     const id = input.params["id"] ?? "";
     const current = await ctx.store.event(g.tenantId, id);
-    if (current === null) return refuse("track_trace_event_unknown", "no such event for this tenant");
+    if (current === null)
+      return refuse("track_trace_event_unknown", "no such event for this tenant");
     if (current.contentType === UNENCODABLE_CONTENT_TYPE) {
       return refuse(
         "track_trace_event_unencodable",
@@ -208,7 +257,10 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
       );
     }
     if (current.status !== "rejected" && current.status !== "dead") {
-      return refuse("track_trace_event_not_requeueable", `the event is ${current.status}; only a rejected or dead event is queued again`);
+      return refuse(
+        "track_trace_event_not_requeueable",
+        `the event is ${current.status}; only a rejected or dead event is queued again`,
+      );
     }
     try {
       await ctx.audit({
@@ -220,10 +272,17 @@ export function buildTrackTraceRoutes(ctx: TrackTraceRoutesContext): readonly Ex
         detail: { authority: current.authority, from: current.status, attempts: current.attempts },
       });
     } catch {
-      return json(503, { error: "audit_unavailable", detail: "a report cannot be queued again while the act cannot be recorded" });
+      return json(503, {
+        error: "audit_unavailable",
+        detail: "a report cannot be queued again while the act cannot be recorded",
+      });
     }
     const after = await ctx.store.requeue(g.tenantId, id);
-    if (after === null) return refuse("track_trace_event_not_requeueable", "the event changed while it was being queued again");
+    if (after === null)
+      return refuse(
+        "track_trace_event_not_requeueable",
+        "the event changed while it was being queued again",
+      );
     return json(200, view(after, false));
   };
 

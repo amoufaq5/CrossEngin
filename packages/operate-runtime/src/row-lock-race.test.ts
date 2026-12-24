@@ -41,7 +41,11 @@ function principal(role: string): ResolvedPrincipal {
   };
 }
 
-function serverOver(manifest: Manifest, store: InMemoryEntityStore, effects: readonly WriteEffect[] = []): CompiledOperateServer {
+function serverOver(
+  manifest: Manifest,
+  store: InMemoryEntityStore,
+  effects: readonly WriteEffect[] = [],
+): CompiledOperateServer {
   return compileOperateServer(manifest, {
     store,
     clock: { now: () => new Date("2026-06-15T12:00:00.000Z") },
@@ -112,8 +116,13 @@ class HeldStore extends InMemoryEntityStore {
     return page;
   }
 
-  override async create(tenantId: string, entity: string, record: EntityRecord): Promise<EntityRecord> {
-    if (entity === "JournalLine" && this.beforeLineCreate !== null) await this.beforeLineCreate.at();
+  override async create(
+    tenantId: string,
+    entity: string,
+    record: EntityRecord,
+  ): Promise<EntityRecord> {
+    if (entity === "JournalLine" && this.beforeLineCreate !== null)
+      await this.beforeLineCreate.at();
     return super.create(tenantId, entity, record);
   }
 
@@ -139,8 +148,14 @@ async function balancedDraft(server: CompiledOperateServer): Promise<string> {
   });
   expect(je.status).toBe(201);
   const id = String((je as { body: EntityRecord }).body["id"]);
-  for (const [debit, credit] of [["10.00", "0.00"], ["0.00", "10.00"]]) {
-    expect((await invoke(server, "erp_admin", "journalLine.create", { body: line(id, debit!, credit!) })).status).toBe(201);
+  for (const [debit, credit] of [
+    ["10.00", "0.00"],
+    ["0.00", "10.00"],
+  ]) {
+    expect(
+      (await invoke(server, "erp_admin", "journalLine.create", { body: line(id, debit!, credit!) }))
+        .status,
+    ).toBe(201);
   }
   return id;
 }
@@ -157,8 +172,13 @@ function line(entryId: string, debit: string, credit: string): Record<string, un
   };
 }
 
-async function sums(store: InMemoryEntityStore, entryId: string): Promise<[number, number, number]> {
-  const lines = (await store.list(TENANT, "JournalLine")).filter((l) => l["journal_entry_id"] === entryId);
+async function sums(
+  store: InMemoryEntityStore,
+  entryId: string,
+): Promise<[number, number, number]> {
+  const lines = (await store.list(TENANT, "JournalLine")).filter(
+    (l) => l["journal_entry_id"] === entryId,
+  );
   const dr = lines.reduce((s, l) => s + Number(l["debit"] ?? 0), 0);
   const cr = lines.reduce((s, l) => s + Number(l["credit"] ?? 0), 0);
   return [lines.length, dr, cr];
@@ -176,7 +196,9 @@ describe("a line written while its parent is posted", () => {
     store.afterLinesRead = hold;
     const post = invoke(server, "erp_admin", "journalEntry.post", { params: { id } });
     await hold.reached;
-    const added = invoke(server, "erp_admin", "journalLine.create", { body: line(id, "999.00", "0.00") });
+    const added = invoke(server, "erp_admin", "journalLine.create", {
+      body: line(id, "999.00", "0.00"),
+    });
     const [p, a] = await Promise.all([post, added]);
     expect(p.status).toBe(200);
     expect(statusAndError(a)[0]).toBe(422);
@@ -192,7 +214,9 @@ describe("a line written while its parent is posted", () => {
     const id = await balancedDraft(server);
     const hold = new Hold();
     store.beforeLineCreate = hold;
-    const added = invoke(server, "erp_admin", "journalLine.create", { body: line(id, "999.00", "0.00") });
+    const added = invoke(server, "erp_admin", "journalLine.create", {
+      body: line(id, "999.00", "0.00"),
+    });
     await hold.reached;
     const post = invoke(server, "erp_admin", "journalEntry.post", { params: { id } });
     const [a, p] = await Promise.all([added, post]);
@@ -206,7 +230,14 @@ describe("a line written while its parent is posted", () => {
 describe("a delete racing a transition", () => {
   async function cartOrder(server: CompiledOperateServer): Promise<string> {
     const created = await invoke(server, "retail_admin", "salesOrder.create", {
-      body: { store_id: "st1", order_number: "SO-DEL", state: "cart", channel: "in_store", currency: "USD", total: 0 },
+      body: {
+        store_id: "st1",
+        order_number: "SO-DEL",
+        state: "cart",
+        channel: "in_store",
+        currency: "USD",
+        total: 0,
+      },
     });
     expect(created.status).toBe(201);
     return String((created as { body: EntityRecord }).body["id"]);
@@ -218,7 +249,8 @@ describe("a delete racing a transition", () => {
     const fired: string[] = [];
     const server = serverOver(retail, store, [
       async (input) => {
-        if (input.operation === "transition" && input.transitionTo === "placed") fired.push(String(input.id));
+        if (input.operation === "transition" && input.transitionTo === "placed")
+          fired.push(String(input.id));
       },
     ]);
     const id = await cartOrder(server);
@@ -238,7 +270,9 @@ describe("a delete racing a transition", () => {
     const store = new HeldStore();
     const server = serverOver(retail, store);
     const id = await cartOrder(server);
-    expect((await invoke(server, "retail_admin", "salesOrder.delete", { params: { id } })).status).toBe(204);
+    expect(
+      (await invoke(server, "retail_admin", "salesOrder.delete", { params: { id } })).status,
+    ).toBe(204);
     expect(await store.get(TENANT, "SalesOrder", id)).toBeNull();
   });
 });
@@ -249,7 +283,11 @@ describe("two transitions on one record", () => {
     // `transition_conflict`; with it the loser does not read until the winner commits, so it is
     // refused from the state it can see.
     class SlowRead extends InMemoryEntityStore {
-      override async get(tenantId: string, entity: string, id: string): Promise<EntityRecord | null> {
+      override async get(
+        tenantId: string,
+        entity: string,
+        id: string,
+      ): Promise<EntityRecord | null> {
         const read = await super.get(tenantId, entity, id);
         if (entity === "SalesOrder") await new Promise((resolve) => setTimeout(resolve, 10));
         return read;
@@ -258,7 +296,14 @@ describe("two transitions on one record", () => {
     const store = new SlowRead();
     const server = serverOver(retail, store);
     const created = await invoke(server, "retail_admin", "salesOrder.create", {
-      body: { store_id: "st1", order_number: "SO-TT", state: "cart", channel: "in_store", currency: "USD", total: 0 },
+      body: {
+        store_id: "st1",
+        order_number: "SO-TT",
+        state: "cart",
+        channel: "in_store",
+        currency: "USD",
+        total: 0,
+      },
     });
     const id = String((created as { body: EntityRecord }).body["id"]);
     const outs = await Promise.all([
@@ -335,7 +380,9 @@ describe("InMemoryEntityStore row locks", () => {
         throw new Error("boom");
       }),
     ).rejects.toThrow("boom");
-    const read = await store.withTransaction(TENANT, (tx) => tx.getLocked(key.t, key.e, id, "exclusive"));
+    const read = await store.withTransaction(TENANT, (tx) =>
+      tx.getLocked(key.t, key.e, id, "exclusive"),
+    );
     expect(read?.["n"]).toBe(1);
   });
 
@@ -356,9 +403,13 @@ describe("InMemoryEntityStore.removeIf", () => {
   it("removes only while every expected field still holds what it was read as", async () => {
     const store = new InMemoryEntityStore();
     const id = String((await store.create(TENANT, "Doc", { state: "draft" }))["id"]);
-    expect(await store.removeIf(TENANT, "Doc", id, { state: "sent" })).toEqual({ kind: "precondition_failed" });
+    expect(await store.removeIf(TENANT, "Doc", id, { state: "sent" })).toEqual({
+      kind: "precondition_failed",
+    });
     expect(await store.get(TENANT, "Doc", id)).not.toBeNull();
-    expect(await store.removeIf(TENANT, "Doc", id, { state: "draft" })).toEqual({ kind: "removed" });
+    expect(await store.removeIf(TENANT, "Doc", id, { state: "draft" })).toEqual({
+      kind: "removed",
+    });
     expect(await store.get(TENANT, "Doc", id)).toBeNull();
     expect(await store.removeIf(TENANT, "Doc", id, {})).toEqual({ kind: "not_found" });
   });

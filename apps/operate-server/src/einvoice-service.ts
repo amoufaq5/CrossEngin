@@ -37,7 +37,11 @@ import {
   type SubmissionAnswer,
 } from "./einvoice-clients.js";
 import { EtaFlow, type EtaSigner } from "./einvoice-eta.js";
-import { EinvoiceRefused, mapEinvoiceDocument, type EinvoiceSourceRecords } from "./einvoice-mapping.js";
+import {
+  EinvoiceRefused,
+  mapEinvoiceDocument,
+  type EinvoiceSourceRecords,
+} from "./einvoice-mapping.js";
 import {
   EINVOICE_CERTIFICATE_WARN_DAYS,
   einvoiceCertificateStanding,
@@ -144,19 +148,34 @@ export class EinvoiceService {
       now: this.now,
       ...(deps.onRejected !== undefined ? { onRejected: deps.onRejected } : {}),
       ...(deps.etaSignerFor !== undefined ? { signerFor: deps.etaSignerFor } : {}),
-      ...(deps.etaValidationPolls !== undefined ? { validationPolls: deps.etaValidationPolls } : {}),
-      ...(deps.etaValidationPollDelayMs !== undefined ? { validationPollDelayMs: deps.etaValidationPollDelayMs } : {}),
+      ...(deps.etaValidationPolls !== undefined
+        ? { validationPolls: deps.etaValidationPolls }
+        : {}),
+      ...(deps.etaValidationPollDelayMs !== undefined
+        ? { validationPollDelayMs: deps.etaValidationPollDelayMs }
+        : {}),
     });
   }
 
-  private open(unit: EinvoiceUnit, field: "private_key" | "compliance_token" | "production_token" | "asp_credentials", sealed: string | null): string {
-    if (sealed === null) throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `e-invoicing unit ${unit.unitId} holds no ${field.replace("_", " ")}; finish onboarding it`);
+  private open(
+    unit: EinvoiceUnit,
+    field: "private_key" | "compliance_token" | "production_token" | "asp_credentials",
+    sealed: string | null,
+  ): string {
+    if (sealed === null)
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_not_ready",
+        `e-invoicing unit ${unit.unitId} holds no ${field.replace("_", " ")}; finish onboarding it`,
+      );
     return openEinvoiceSecret(this.deps.secret, unit.tenantId, unit.unitId, field, sealed);
   }
 
   private csid(unit: EinvoiceUnit, which: "compliance" | "production"): ZatcaCsidCredentials {
     const sealed = which === "production" ? unit.productionTokenSealed : unit.complianceTokenSealed;
-    return JSON.parse(this.open(unit, which === "production" ? "production_token" : "compliance_token", sealed)) as ZatcaCsidCredentials;
+    return JSON.parse(
+      this.open(unit, which === "production" ? "production_token" : "compliance_token", sealed),
+    ) as ZatcaCsidCredentials;
   }
 
   /**
@@ -168,11 +187,19 @@ export class EinvoiceService {
   async issue(req: IssueRequest): Promise<EinvoiceDocument> {
     const unit = await this.deps.store.activeUnit(req.tenantId);
     if (unit === null) {
-      throw new EinvoiceRefused(409, "einvoice_unit_absent", "this workspace has no active e-invoicing unit; onboard one first");
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_absent",
+        "this workspace has no active e-invoicing unit; onboard one first",
+      );
     }
     if (unit.jurisdiction === "EG") return this.eta.issue({ ...req, unit });
     const mapped = mapEinvoiceDocument(unit.jurisdiction, req.records);
-    if (mapped.jurisdiction === "AE" && mapped.input.billingReference !== undefined && mapped.type === "invoice") {
+    if (
+      mapped.jurisdiction === "AE" &&
+      mapped.input.billingReference !== undefined &&
+      mapped.type === "invoice"
+    ) {
       await this.requireIssuedPreceding(req.tenantId, req.records.original);
     }
     const number = String(req.records.invoice["invoice_number"]);
@@ -182,29 +209,91 @@ export class EinvoiceService {
         // Synchronous: the build signs and validates in memory under the unit lock, so a throw is a
         // rejection of the promise the store awaits, exactly as an async body's would be.
         Promise.resolve().then(() => {
-        const uuid = randomUUID();
-        if (mapped.jurisdiction === "SA") {
-          if (locked.status !== "active" || locked.certificate === null) {
-            throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `unit ${locked.unitId} holds no production CSID`);
-          }
-          const link = nextLink({ lastIcv: locked.lastIcv, lastHash: locked.lastInvoiceHash });
-          const input: ZatcaInvoiceInput = { ...mapped.input, uuid, icv: link.icv, previousInvoiceHash: link.previousInvoiceHash };
-          const { document } = buildZatcaInvoice(input);
-          const privateKey = loadEcPrivateKey(this.open(locked, "private_key", locked.privateKeySealed));
-          const stamped = stampZatcaInvoice({
-            document,
-            privateKey,
-            certificate: readStampCertificate(locked.certificate),
-            signingTime: signingTime(at),
-            simplified: mapped.kind === "zatca_simplified",
-          });
-          // Checked on the stamped document: a simplified invoice is not valid without its stamp
-          // (BR-KSA-60), and a refusal here still spends nothing — the lock's transaction rolls back.
-          const findings = validateZatcaInvoice(stamped.document, { today: riyadhToday(at), requireStamp: true });
-          if (findings.length > 0) {
-            throw new EinvoiceRefused(422, "einvoice_invalid", "the document breaks the authority's rules this platform checks", {
-              findings: findings.map((f) => ({ rule: f.rule, message: f.message })),
+          const uuid = randomUUID();
+          if (mapped.jurisdiction === "SA") {
+            if (locked.status !== "active" || locked.certificate === null) {
+              throw new EinvoiceRefused(
+                409,
+                "einvoice_unit_not_ready",
+                `unit ${locked.unitId} holds no production CSID`,
+              );
+            }
+            const link = nextLink({ lastIcv: locked.lastIcv, lastHash: locked.lastInvoiceHash });
+            const input: ZatcaInvoiceInput = {
+              ...mapped.input,
+              uuid,
+              icv: link.icv,
+              previousInvoiceHash: link.previousInvoiceHash,
+            };
+            const { document } = buildZatcaInvoice(input);
+            const privateKey = loadEcPrivateKey(
+              this.open(locked, "private_key", locked.privateKeySealed),
+            );
+            const stamped = stampZatcaInvoice({
+              document,
+              privateKey,
+              certificate: readStampCertificate(locked.certificate),
+              signingTime: signingTime(at),
+              simplified: mapped.kind === "zatca_simplified",
             });
+            // Checked on the stamped document: a simplified invoice is not valid without its stamp
+            // (BR-KSA-60), and a refusal here still spends nothing — the lock's transaction rolls back.
+            const findings = validateZatcaInvoice(stamped.document, {
+              today: riyadhToday(at),
+              requireStamp: true,
+            });
+            if (findings.length > 0) {
+              throw new EinvoiceRefused(
+                422,
+                "einvoice_invalid",
+                "the document breaks the authority's rules this platform checks",
+                {
+                  findings: findings.map((f) => ({ rule: f.rule, message: f.message })),
+                },
+              );
+            }
+            return {
+              document: {
+                tenantId: req.tenantId,
+                documentId: eid(),
+                unitId: locked.unitId,
+                sourceId: req.sourceId,
+                sourceNumber: number,
+                documentKind: mapped.kind,
+                documentType: mapped.type,
+                icv: link.icv,
+                documentUuid: uuid,
+                previousInvoiceHash: link.previousInvoiceHash,
+                invoiceHash: stamped.invoiceHash,
+                documentXml: serializeDocument(stamped.document),
+                qr: stamped.qr,
+                reportDeadlineAt:
+                  mapped.kind === "zatca_simplified"
+                    ? iso(new Date(at.getTime() + ZATCA_REPORTING_WINDOW_MS))
+                    : null,
+                createdBy: req.createdBy,
+              },
+              nextHead: (() => {
+                const head = advance(
+                  { lastIcv: locked.lastIcv, lastHash: locked.lastInvoiceHash },
+                  link,
+                  stamped.invoiceHash,
+                );
+                return { lastIcv: head.lastIcv, lastInvoiceHash: head.lastHash };
+              })(),
+            };
+          }
+          const { document } = buildPintAeDocument({ ...mapped.input, uuid });
+          const findings = validatePintAeDocument(document);
+          if (findings.length > 0) {
+            throw new EinvoiceRefused(
+              422,
+              "einvoice_invalid",
+              "the document breaks the PINT AE rules this platform checks",
+              {
+                findings: findings.map((f) => ({ rule: f.rule, message: f.message })),
+              },
+            );
           }
           return {
             document: {
@@ -213,51 +302,21 @@ export class EinvoiceService {
               unitId: locked.unitId,
               sourceId: req.sourceId,
               sourceNumber: number,
-              documentKind: mapped.kind,
+              documentKind: "pint_ae",
               documentType: mapped.type,
-              icv: link.icv,
+              icv: null,
               documentUuid: uuid,
-              previousInvoiceHash: link.previousInvoiceHash,
-              invoiceHash: stamped.invoiceHash,
-              documentXml: serializeDocument(stamped.document),
-              qr: stamped.qr,
-              reportDeadlineAt: mapped.kind === "zatca_simplified" ? iso(new Date(at.getTime() + ZATCA_REPORTING_WINDOW_MS)) : null,
+              previousInvoiceHash: null,
+              invoiceHash: null,
+              documentXml: serializeDocument(document),
+              qr: null,
+              reportDeadlineAt: null,
               createdBy: req.createdBy,
             },
-            nextHead: (() => {
-              const head = advance({ lastIcv: locked.lastIcv, lastHash: locked.lastInvoiceHash }, link, stamped.invoiceHash);
-              return { lastIcv: head.lastIcv, lastInvoiceHash: head.lastHash };
-            })(),
+            nextHead: null,
           };
-        }
-        const { document } = buildPintAeDocument({ ...mapped.input, uuid });
-        const findings = validatePintAeDocument(document);
-        if (findings.length > 0) {
-          throw new EinvoiceRefused(422, "einvoice_invalid", "the document breaks the PINT AE rules this platform checks", {
-            findings: findings.map((f) => ({ rule: f.rule, message: f.message })),
-          });
-        }
-        return {
-          document: {
-            tenantId: req.tenantId,
-            documentId: eid(),
-            unitId: locked.unitId,
-            sourceId: req.sourceId,
-            sourceNumber: number,
-            documentKind: "pint_ae",
-            documentType: mapped.type,
-            icv: null,
-            documentUuid: uuid,
-            previousInvoiceHash: null,
-            invoiceHash: null,
-            documentXml: serializeDocument(document),
-            qr: null,
-            reportDeadlineAt: null,
-            createdBy: req.createdBy,
-          },
-          nextHead: null,
-        };
-      }));
+        }),
+      );
     } catch (err) {
       if (err instanceof ZatcaInputRefused || err instanceof PintAeInputRefused) {
         throw new EinvoiceRefused(422, "einvoice_invalid", err.message);
@@ -265,7 +324,11 @@ export class EinvoiceService {
       // Two issues of one invoice at once: the partial unique index on (tenant, source) admits one live
       // document, and the loser's insert is refused — its chain link rolled back with it.
       if (typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505") {
-        throw new EinvoiceRefused(409, "einvoice_issue_in_progress", "this invoice is being issued by another request; ask again");
+        throw new EinvoiceRefused(
+          409,
+          "einvoice_issue_in_progress",
+          "this invoice is being issued by another request; ask again",
+        );
       }
       throw err;
     }
@@ -278,11 +341,17 @@ export class EinvoiceService {
    * the buyer never received. An invoice with no document at all was issued before this workspace's
    * unit existed, and its number and date still identify it to the buyer, so it is admitted.
    */
-  private async requireIssuedPreceding(tenantId: string, preceding: Readonly<Record<string, unknown>> | null): Promise<void> {
+  private async requireIssuedPreceding(
+    tenantId: string,
+    preceding: Readonly<Record<string, unknown>> | null,
+  ): Promise<void> {
     const id = preceding?.["id"];
     if (typeof id !== "string" || id.length === 0) return;
     const documents = await this.deps.store.documentsForSource(tenantId, id);
-    if (documents.length > 0 && !documents.some((d) => statusAdmitsSending(d.documentKind, d.status))) {
+    if (
+      documents.length > 0 &&
+      !documents.some((d) => statusAdmitsSending(d.documentKind, d.status))
+    ) {
       throw new EinvoiceRefused(
         409,
         "einvoice_preceding_invoice_not_issued",
@@ -293,32 +362,58 @@ export class EinvoiceService {
   }
 
   /** Submits one pending document to its authority and records what came back. */
-  async submit(doc: EinvoiceDocument, opts: { readonly awaitValidation?: boolean } = {}): Promise<EinvoiceDocument> {
+  async submit(
+    doc: EinvoiceDocument,
+    opts: { readonly awaitValidation?: boolean } = {},
+  ): Promise<EinvoiceDocument> {
     if (doc.documentKind === "eta") {
       if (doc.status !== "pending" && doc.status !== "submitted") return doc;
       const etaUnit = await this.deps.store.getUnit(doc.tenantId, doc.unitId);
-      if (etaUnit === null) throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
-      if (opts.awaitValidation === true) return doc.status === "pending" ? this.eta.submitAndSettle(etaUnit, doc) : this.eta.refresh(etaUnit, doc);
-      return doc.status === "pending" ? this.eta.submit(etaUnit, doc) : this.eta.refresh(etaUnit, doc);
+      if (etaUnit === null)
+        throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
+      if (opts.awaitValidation === true)
+        return doc.status === "pending"
+          ? this.eta.submitAndSettle(etaUnit, doc)
+          : this.eta.refresh(etaUnit, doc);
+      return doc.status === "pending"
+        ? this.eta.submit(etaUnit, doc)
+        : this.eta.refresh(etaUnit, doc);
     }
     if (doc.status !== "pending") return doc;
     const unit = await this.deps.store.getUnit(doc.tenantId, doc.unitId);
-    if (unit === null) throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
+    if (unit === null)
+      throw new Error(`the unit ${doc.unitId} of document ${doc.documentId} does not exist`);
     const answer = await this.answer(unit, doc);
     const outcome = this.outcomeOf(doc, answer);
-    const recorded = (await this.deps.store.recordOutcome(doc.tenantId, doc.documentId, outcome)) ?? (await this.deps.store.documentById(doc.tenantId, doc.documentId)) ?? doc;
-    if (recorded.status === "rejected" && doc.status === "pending" && outcome.status === "rejected") this.deps.onRejected?.(recorded);
+    const recorded =
+      (await this.deps.store.recordOutcome(doc.tenantId, doc.documentId, outcome)) ??
+      (await this.deps.store.documentById(doc.tenantId, doc.documentId)) ??
+      doc;
+    if (recorded.status === "rejected" && doc.status === "pending" && outcome.status === "rejected")
+      this.deps.onRejected?.(recorded);
     return recorded;
   }
 
   private async answer(unit: EinvoiceUnit, doc: EinvoiceDocument): Promise<SubmissionAnswer> {
     if (doc.documentKind === "pint_ae") {
-      const creds = JSON.parse(this.open(unit, "asp_credentials", unit.aspCredentialsSealed)) as AspCredentials;
-      const transport = this.deps.aspTransport?.(unit) ?? new ReferenceAspTransport(unit.endpoint, this.deps.fetch);
-      return transport.submit({ documentUuid: doc.documentUuid, documentNumber: doc.sourceNumber, xml: doc.documentXml, token: creds.token });
+      const creds = JSON.parse(
+        this.open(unit, "asp_credentials", unit.aspCredentialsSealed),
+      ) as AspCredentials;
+      const transport =
+        this.deps.aspTransport?.(unit) ?? new ReferenceAspTransport(unit.endpoint, this.deps.fetch);
+      return transport.submit({
+        documentUuid: doc.documentUuid,
+        documentNumber: doc.sourceNumber,
+        xml: doc.documentXml,
+        token: creds.token,
+      });
     }
     const client = new ZatcaClient(unit.endpoint, this.deps.fetch);
-    const submission = { invoiceHash: doc.invoiceHash ?? "", uuid: doc.documentUuid, xml: doc.documentXml };
+    const submission = {
+      invoiceHash: doc.invoiceHash ?? "",
+      uuid: doc.documentUuid,
+      xml: doc.documentXml,
+    };
     const creds = this.csid(unit, "production");
     if (doc.documentKind === "zatca_standard") {
       const cleared = await client.clear(creds, submission);
@@ -331,7 +426,13 @@ export class EinvoiceService {
   private outcomeOf(doc: EinvoiceDocument, answer: SubmissionAnswer): EinvoiceOutcome {
     if (answer.kind === "accepted") {
       const status: EinvoiceDocumentStatus =
-        doc.documentKind === "pint_ae" ? "accepted" : doc.documentKind === "zatca_standard" && answer.authorityXml !== null ? "cleared" : doc.documentKind === "zatca_standard" ? "cleared" : "reported";
+        doc.documentKind === "pint_ae"
+          ? "accepted"
+          : doc.documentKind === "zatca_standard" && answer.authorityXml !== null
+            ? "cleared"
+            : doc.documentKind === "zatca_standard"
+              ? "cleared"
+              : "reported";
       return {
         status,
         messages: answer.messages,
@@ -342,17 +443,41 @@ export class EinvoiceService {
     }
     if (answer.kind === "rejected") {
       const messages: EinvoiceMessage[] =
-        answer.messages.length > 0 ? [...answer.messages] : [{ level: "error", code: "rejected_without_reason", message: "the authority rejected the document and stated no reason" }];
+        answer.messages.length > 0
+          ? [...answer.messages]
+          : [
+              {
+                level: "error",
+                code: "rejected_without_reason",
+                message: "the authority rejected the document and stated no reason",
+              },
+            ];
       return { status: "rejected", messages, authorityXml: null, qr: null, lastFailure: null };
     }
     if (answer.kind === "clearance_deactivated") {
-      return { status: "pending", messages: doc.messages, authorityXml: null, qr: null, lastFailure: "clearance_deactivated" };
+      return {
+        status: "pending",
+        messages: doc.messages,
+        authorityXml: null,
+        qr: null,
+        lastFailure: "clearance_deactivated",
+      };
     }
-    return { status: "pending", messages: doc.messages, authorityXml: null, qr: null, lastFailure: answer.failure };
+    return {
+      status: "pending",
+      messages: doc.messages,
+      authorityXml: null,
+      qr: null,
+      lastFailure: answer.failure,
+    };
   }
 
   /** Every pending document of one tenant, oldest first, up to {@link EINVOICE_SUBMIT_BATCH}. */
-  async submitPending(tenantId: string): Promise<{ readonly examined: number; readonly byStatus: Readonly<Record<string, number>>; readonly overdue: number }> {
+  async submitPending(tenantId: string): Promise<{
+    readonly examined: number;
+    readonly byStatus: Readonly<Record<string, number>>;
+    readonly overdue: number;
+  }> {
     const pending = await this.deps.store.pendingDocuments(tenantId, EINVOICE_SUBMIT_BATCH);
     const byStatus: Record<string, number> = {};
     let overdue = 0;
@@ -360,11 +485,19 @@ export class EinvoiceService {
     for (const doc of pending) {
       const after = await this.submit(doc);
       byStatus[after.status] = (byStatus[after.status] ?? 0) + 1;
-      if (after.status === "pending" && after.reportDeadlineAt !== null && Date.parse(after.reportDeadlineAt) < nowMs) overdue += 1;
+      if (
+        after.status === "pending" &&
+        after.reportDeadlineAt !== null &&
+        Date.parse(after.reportDeadlineAt) < nowMs
+      )
+        overdue += 1;
     }
     // Egyptian documents ETA is still validating (ADR-0545): one status read each, so a document whose
     // issue answered 202 is decided by the next run even if nobody asks again.
-    const awaiting = await this.deps.store.documentsAwaitingValidation(tenantId, EINVOICE_SUBMIT_BATCH);
+    const awaiting = await this.deps.store.documentsAwaitingValidation(
+      tenantId,
+      EINVOICE_SUBMIT_BATCH,
+    );
     for (const doc of awaiting) {
       const after = await this.submit(doc);
       byStatus[after.status] = (byStatus[after.status] ?? 0) + 1;
@@ -390,11 +523,19 @@ export class EinvoiceService {
     readonly settings: TenantSettings;
     readonly csr: Omit<ZatcaCsrInput, "environment" | "vatNumber" | "organizationName" | "country">;
     readonly createdBy: string | null;
-  }): Promise<{ readonly unit: EinvoiceUnit; readonly checks: readonly { readonly document: string; readonly result: string }[] }> {
+  }): Promise<{
+    readonly unit: EinvoiceUnit;
+    readonly checks: readonly { readonly document: string; readonly result: string }[];
+  }> {
     const s = input.settings.einvoicing ?? {};
-    const orgName = s.sellerName ?? input.settings.company?.legalName ?? input.settings.company?.name;
+    const orgName =
+      s.sellerName ?? input.settings.company?.legalName ?? input.settings.company?.name;
     if (s.vatNumber === undefined || orgName === undefined) {
-      throw new EinvoiceRefused(422, "einvoice_seller_incomplete", "set the seller's e-invoicing VAT number and name before onboarding");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_seller_incomplete",
+        "set the seller's e-invoicing VAT number and name before onboarding",
+      );
     }
     const client = new ZatcaClient(input.endpoint, this.deps.fetch);
     let unit = await this.deps.store.getUnit(input.tenantId, input.unitId);
@@ -408,29 +549,59 @@ export class EinvoiceService {
         status: "onboarding",
         endpoint: input.endpoint,
         egsSerial: input.csr.serialNumber,
-        privateKeySealed: sealEinvoiceSecret(this.deps.secret, input.tenantId, input.unitId, "private_key", keys.privateKeyPem),
+        privateKeySealed: sealEinvoiceSecret(
+          this.deps.secret,
+          input.tenantId,
+          input.unitId,
+          "private_key",
+          keys.privateKeyPem,
+        ),
         aspCredentialsSealed: null,
         createdBy: input.createdBy,
       });
-      if (unit === null) throw new Error(`unit ${input.unitId} was created by another run; run again`);
+      if (unit === null)
+        throw new Error(`unit ${input.unitId} was created by another run; run again`);
     }
-    if (unit.jurisdiction !== "SA") throw new EinvoiceRefused(409, "einvoice_unit_jurisdiction", `unit ${unit.unitId} is not a Saudi unit`);
+    if (unit.jurisdiction !== "SA")
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_jurisdiction",
+        `unit ${unit.unitId} is not a Saudi unit`,
+      );
     if (unit.status === "active") return { unit, checks: [] };
     const privateKey = loadEcPrivateKey(this.open(unit, "private_key", unit.privateKeySealed));
     if (unit.complianceTokenSealed === null) {
       let csrPem: string;
       try {
-        csrPem = buildZatcaCsr({ ...input.csr, environment: input.environment, vatNumber: s.vatNumber, organizationName: orgName, country: "SA" }, privateKey);
+        csrPem = buildZatcaCsr(
+          {
+            ...input.csr,
+            environment: input.environment,
+            vatNumber: s.vatNumber,
+            organizationName: orgName,
+            country: "SA",
+          },
+          privateKey,
+        );
       } catch (err) {
-        if (err instanceof ZatcaCsrRefused) throw new EinvoiceRefused(422, "einvoice_csr_invalid", err.message);
+        if (err instanceof ZatcaCsrRefused)
+          throw new EinvoiceRefused(422, "einvoice_csr_invalid", err.message);
         throw err;
       }
-      const issued = await this.csidCall(() => client.complianceCsid(csrForZatcaApi(csrPem), input.otp));
+      const issued = await this.csidCall(() =>
+        client.complianceCsid(csrForZatcaApi(csrPem), input.otp),
+      );
       unit =
         (await this.deps.store.updateUnitCredentials(input.tenantId, input.unitId, {
           status: "onboarding",
           certificate: issued.certificate,
-          complianceTokenSealed: sealEinvoiceSecret(this.deps.secret, input.tenantId, input.unitId, "compliance_token", JSON.stringify(issued.credentials)),
+          complianceTokenSealed: sealEinvoiceSecret(
+            this.deps.secret,
+            input.tenantId,
+            input.unitId,
+            "compliance_token",
+            JSON.stringify(issued.credentials),
+          ),
           productionTokenSealed: null,
         })) ?? unit;
     }
@@ -440,14 +611,43 @@ export class EinvoiceService {
     let head = { lastIcv: 0, lastHash: unit.lastInvoiceHash };
     for (const sample of complianceSamples(input.csr.invoiceTypes)) {
       const link = nextLink(head);
-      const zInput = sampleInput(input.settings, orgName, s.vatNumber, sample.kind, sample.type, link.icv, link.previousInvoiceHash, this.now());
+      const zInput = sampleInput(
+        input.settings,
+        orgName,
+        s.vatNumber,
+        sample.kind,
+        sample.type,
+        link.icv,
+        link.previousInvoiceHash,
+        this.now(),
+      );
       const { document } = buildZatcaInvoice(zInput);
-      const stamped = stampZatcaInvoice({ document, privateKey, certificate, signingTime: signingTime(this.now()), simplified: sample.kind === "simplified" });
-      const answer = await client.complianceCheck(compliance, { invoiceHash: stamped.invoiceHash, uuid: zInput.uuid, xml: serializeDocument(stamped.document) });
+      const stamped = stampZatcaInvoice({
+        document,
+        privateKey,
+        certificate,
+        signingTime: signingTime(this.now()),
+        simplified: sample.kind === "simplified",
+      });
+      const answer = await client.complianceCheck(compliance, {
+        invoiceHash: stamped.invoiceHash,
+        uuid: zInput.uuid,
+        xml: serializeDocument(stamped.document),
+      });
       checks.push({ document: `${sample.kind} ${sample.type}`, result: answer.kind });
       if (answer.kind !== "accepted") {
-        const reasons = answer.kind === "rejected" ? answer.messages.map((m) => `${m.code}: ${m.message}`).join("; ") : answer.kind === "unreachable" ? answer.failure : "clearance deactivated";
-        throw new EinvoiceRefused(422, "einvoice_compliance_check_failed", `ZATCA's compliance check refused the sample ${sample.kind} ${sample.type}: ${reasons}`, { checks });
+        const reasons =
+          answer.kind === "rejected"
+            ? answer.messages.map((m) => `${m.code}: ${m.message}`).join("; ")
+            : answer.kind === "unreachable"
+              ? answer.failure
+              : "clearance deactivated";
+        throw new EinvoiceRefused(
+          422,
+          "einvoice_compliance_check_failed",
+          `ZATCA's compliance check refused the sample ${sample.kind} ${sample.type}: ${reasons}`,
+          { checks },
+        );
       }
       head = advance(head, link, stamped.invoiceHash);
     }
@@ -456,7 +656,13 @@ export class EinvoiceService {
       status: "active",
       certificate: production.certificate,
       complianceTokenSealed: unit.complianceTokenSealed,
-      productionTokenSealed: sealEinvoiceSecret(this.deps.secret, input.tenantId, input.unitId, "production_token", JSON.stringify(production.credentials)),
+      productionTokenSealed: sealEinvoiceSecret(
+        this.deps.secret,
+        input.tenantId,
+        input.unitId,
+        "production_token",
+        JSON.stringify(production.credentials),
+      ),
     });
     if (active === null) throw new Error(`unit ${input.unitId} disappeared during onboarding`);
     return { unit: active, checks };
@@ -466,7 +672,10 @@ export class EinvoiceService {
   async certificateStanding(
     tenantId: string,
     warnDays: number = EINVOICE_CERTIFICATE_WARN_DAYS,
-  ): Promise<{ readonly unit: EinvoiceUnit; readonly standing: EinvoiceCertificateStanding } | null> {
+  ): Promise<{
+    readonly unit: EinvoiceUnit;
+    readonly standing: EinvoiceCertificateStanding;
+  } | null> {
     const unit = await this.deps.store.activeUnit(tenantId);
     if (unit === null) return null;
     const standing = einvoiceCertificateStanding(unit.certificate, this.now(), warnDays);
@@ -491,22 +700,47 @@ export class EinvoiceService {
     readonly tenantId: string;
     readonly otp: string;
     readonly settings: TenantSettings;
-    readonly csr: Omit<ZatcaCsrInput, "environment" | "vatNumber" | "organizationName" | "country" | "serialNumber"> & {
+    readonly csr: Omit<
+      ZatcaCsrInput,
+      "environment" | "vatNumber" | "organizationName" | "country" | "serialNumber"
+    > & {
       readonly serialNumber?: string;
     };
-  }): Promise<{ readonly unit: EinvoiceUnit; readonly previous: EinvoiceCertificateStanding | null; readonly current: EinvoiceCertificateStanding | null; readonly pendingUnderOldCertificate: number }> {
+  }): Promise<{
+    readonly unit: EinvoiceUnit;
+    readonly previous: EinvoiceCertificateStanding | null;
+    readonly current: EinvoiceCertificateStanding | null;
+    readonly pendingUnderOldCertificate: number;
+  }> {
     const active = await this.deps.store.activeUnit(input.tenantId);
     if (active === null) {
-      throw new EinvoiceRefused(409, "einvoice_unit_absent", "this workspace has no active e-invoicing unit to renew");
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_absent",
+        "this workspace has no active e-invoicing unit to renew",
+      );
     }
     if (active.jurisdiction !== "SA") {
-      throw new EinvoiceRefused(409, "einvoice_unit_jurisdiction", `unit ${active.unitId} is not a Saudi unit; a UAE unit holds no CSID to renew`);
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_jurisdiction",
+        `unit ${active.unitId} is not a Saudi unit; a UAE unit holds no CSID to renew`,
+      );
     }
     if (active.productionTokenSealed === null || active.certificate === null) {
-      throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `unit ${active.unitId} holds no production CSID; finish onboarding it`);
+      throw new EinvoiceRefused(
+        409,
+        "einvoice_unit_not_ready",
+        `unit ${active.unitId} holds no production CSID; finish onboarding it`,
+      );
     }
     const serial = input.csr.serialNumber ?? active.egsSerial;
-    if (serial === null) throw new EinvoiceRefused(422, "einvoice_csr_invalid", `unit ${active.unitId} records no EGS serial; pass --serial`);
+    if (serial === null)
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_csr_invalid",
+        `unit ${active.unitId} records no EGS serial; pass --serial`,
+      );
     if (active.egsSerial !== null && serial !== active.egsSerial) {
       throw new EinvoiceRefused(
         422,
@@ -515,16 +749,23 @@ export class EinvoiceService {
       );
     }
     const s = input.settings.einvoicing ?? {};
-    const orgName = s.sellerName ?? input.settings.company?.legalName ?? input.settings.company?.name;
+    const orgName =
+      s.sellerName ?? input.settings.company?.legalName ?? input.settings.company?.name;
     if (s.vatNumber === undefined || orgName === undefined) {
-      throw new EinvoiceRefused(422, "einvoice_seller_incomplete", "set the seller's e-invoicing VAT number and name before renewing");
+      throw new EinvoiceRefused(
+        422,
+        "einvoice_seller_incomplete",
+        "set the seller's e-invoicing VAT number and name before renewing",
+      );
     }
     const previous = einvoiceCertificateStanding(active.certificate, this.now());
     // Asked twice: once here so a refusal costs no lock, and again under the unit's lock, because
     // issuance takes the same lock to sign — so a document signed between this read and the renewal
     // is seen by the second read rather than left pending under a certificate about to be replaced.
     const pendingUnder = async (unitId: string): Promise<number> =>
-      (await this.deps.store.pendingDocuments(input.tenantId, EINVOICE_SUBMIT_BATCH)).filter((d) => d.unitId === unitId).length;
+      (await this.deps.store.pendingDocuments(input.tenantId, EINVOICE_SUBMIT_BATCH)).filter(
+        (d) => d.unitId === unitId,
+      ).length;
     const refusePending = (count: number, unitId: string): void => {
       if (count > 0 && previous?.state !== "expired") {
         throw new EinvoiceRefused(
@@ -538,32 +779,67 @@ export class EinvoiceService {
     let pending = await pendingUnder(active.unitId);
     refusePending(pending, active.unitId);
     const client = new ZatcaClient(active.endpoint, this.deps.fetch);
-    const unit = await this.deps.store.renewUnitCredentials(input.tenantId, active.unitId, async (locked) => {
-      if (locked.status !== "active" || locked.productionTokenSealed === null) {
-        throw new EinvoiceRefused(409, "einvoice_unit_not_ready", `unit ${locked.unitId} is no longer active`);
-      }
-      pending = await pendingUnder(locked.unitId);
-      refusePending(pending, locked.unitId);
-      const current = this.csid(locked, "production");
-      const keys = generateZatcaKeyPair();
-      let csrPem: string;
-      try {
-        csrPem = buildZatcaCsr(
-          { ...input.csr, serialNumber: serial, environment: locked.environment, vatNumber: s.vatNumber!, organizationName: orgName, country: "SA" },
-          loadEcPrivateKey(keys.privateKeyPem),
+    const unit = await this.deps.store.renewUnitCredentials(
+      input.tenantId,
+      active.unitId,
+      async (locked) => {
+        if (locked.status !== "active" || locked.productionTokenSealed === null) {
+          throw new EinvoiceRefused(
+            409,
+            "einvoice_unit_not_ready",
+            `unit ${locked.unitId} is no longer active`,
+          );
+        }
+        pending = await pendingUnder(locked.unitId);
+        refusePending(pending, locked.unitId);
+        const current = this.csid(locked, "production");
+        const keys = generateZatcaKeyPair();
+        let csrPem: string;
+        try {
+          csrPem = buildZatcaCsr(
+            {
+              ...input.csr,
+              serialNumber: serial,
+              environment: locked.environment,
+              vatNumber: s.vatNumber!,
+              organizationName: orgName,
+              country: "SA",
+            },
+            loadEcPrivateKey(keys.privateKeyPem),
+          );
+        } catch (err) {
+          if (err instanceof ZatcaCsrRefused)
+            throw new EinvoiceRefused(422, "einvoice_csr_invalid", err.message);
+          throw err;
+        }
+        const renewed = await this.csidCall(() =>
+          client.renewProductionCsid(current, csrForZatcaApi(csrPem), input.otp),
         );
-      } catch (err) {
-        if (err instanceof ZatcaCsrRefused) throw new EinvoiceRefused(422, "einvoice_csr_invalid", err.message);
-        throw err;
-      }
-      const renewed = await this.csidCall(() => client.renewProductionCsid(current, csrForZatcaApi(csrPem), input.otp));
-      return {
-        certificate: renewed.certificate,
-        privateKeySealed: sealEinvoiceSecret(this.deps.secret, locked.tenantId, locked.unitId, "private_key", keys.privateKeyPem),
-        productionTokenSealed: sealEinvoiceSecret(this.deps.secret, locked.tenantId, locked.unitId, "production_token", JSON.stringify(renewed.credentials)),
-      };
-    });
-    return { unit, previous, current: einvoiceCertificateStanding(unit.certificate, this.now()), pendingUnderOldCertificate: pending };
+        return {
+          certificate: renewed.certificate,
+          privateKeySealed: sealEinvoiceSecret(
+            this.deps.secret,
+            locked.tenantId,
+            locked.unitId,
+            "private_key",
+            keys.privateKeyPem,
+          ),
+          productionTokenSealed: sealEinvoiceSecret(
+            this.deps.secret,
+            locked.tenantId,
+            locked.unitId,
+            "production_token",
+            JSON.stringify(renewed.credentials),
+          ),
+        };
+      },
+    );
+    return {
+      unit,
+      previous,
+      current: einvoiceCertificateStanding(unit.certificate, this.now()),
+      pendingUnderOldCertificate: pending,
+    };
   }
 
   private async csidCall<T>(fn: () => Promise<T>): Promise<T> {
@@ -571,7 +847,9 @@ export class EinvoiceService {
       return await fn();
     } catch (err) {
       if (err instanceof ZatcaApiRefused) {
-        throw new EinvoiceRefused(502, "einvoice_csid_refused", err.message, { messages: err.messages });
+        throw new EinvoiceRefused(502, "einvoice_csid_refused", err.message, {
+          messages: err.messages,
+        });
       }
       throw err;
     }
@@ -604,13 +882,16 @@ export class EinvoiceService {
       ),
       createdBy: input.createdBy,
     });
-    if (unit === null) throw new EinvoiceRefused(409, "einvoice_unit_exists", `unit ${input.unitId} already exists`);
+    if (unit === null)
+      throw new EinvoiceRefused(409, "einvoice_unit_exists", `unit ${input.unitId} already exists`);
     return unit;
   }
 }
 
 /** The sample documents ZATCA's compliance check expects for a unit's functionality map (`TSCZ`). */
-export function complianceSamples(invoiceTypes: string): readonly { readonly kind: "standard" | "simplified"; readonly type: ZatcaDocumentType }[] {
+export function complianceSamples(
+  invoiceTypes: string,
+): readonly { readonly kind: "standard" | "simplified"; readonly type: ZatcaDocumentType }[] {
   const out: { kind: "standard" | "simplified"; type: ZatcaDocumentType }[] = [];
   const types: ZatcaDocumentType[] = ["invoice", "credit_note", "debit_note"];
   if (invoiceTypes[0] === "1") for (const type of types) out.push({ kind: "standard", type });
@@ -649,11 +930,16 @@ function sampleInput(
     currency: "SAR",
     icv,
     previousInvoiceHash: pih,
-    ...(type !== "invoice" ? { billingReference: "COMPLIANCE-1", reason: "Compliance check sample" } : {}),
+    ...(type !== "invoice"
+      ? { billingReference: "COMPLIANCE-1", reason: "Compliance check sample" }
+      : {}),
     seller: {
       name: orgName,
       vatNumber,
-      identification: { scheme: s.registrationScheme ?? "CRN", id: s.registrationId ?? "0000000000" },
+      identification: {
+        scheme: s.registrationScheme ?? "CRN",
+        id: s.registrationId ?? "0000000000",
+      },
       address,
     },
     buyer:
@@ -661,9 +947,25 @@ function sampleInput(
         ? {
             name: "Compliance Sample Buyer",
             vatNumber: "399999999900003",
-            address: { street: "Prince Sultan", buildingNumber: "2322", district: "Al-Murabba", city: "Riyadh", postalCode: "23333", country: "SA" },
+            address: {
+              street: "Prince Sultan",
+              buildingNumber: "2322",
+              district: "Al-Murabba",
+              city: "Riyadh",
+              postalCode: "23333",
+              country: "SA",
+            },
           }
         : {},
-    lines: [{ id: "1", name: "Compliance sample", quantity: "1", unitPrice: "100.00", netAmount: "100.00", vat: { category: "S", rate: "15.00" } }],
+    lines: [
+      {
+        id: "1",
+        name: "Compliance sample",
+        quantity: "1",
+        unitPrice: "100.00",
+        netAmount: "100.00",
+        vat: { category: "S", rate: "15.00" },
+      },
+    ],
   };
 }

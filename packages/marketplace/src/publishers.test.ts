@@ -78,19 +78,30 @@ describe("PackPublisherRegistry", () => {
     parsePackPublisherSpec(`${ns}:${kind}:${generateEd25519Keypair().publicKeyBase64}`);
 
   it("admits several keys for one namespace of one kind, which is how a key rotates", () => {
-    const r = new PackPublisherRegistry([spec("com.acme", "community"), spec("com.acme", "community")]);
+    const r = new PackPublisherRegistry([
+      spec("com.acme", "community"),
+      spec("com.acme", "community"),
+    ]);
     expect(r.size).toBe(2);
   });
 
   it("refuses overlapping namespaces, which would give one pack id two publishers", () => {
-    expect(() => new PackPublisherRegistry([spec("com.acme", "community"), spec("com.acme.labs", "community")])).toThrow(
-      /overlap/,
-    );
+    expect(
+      () =>
+        new PackPublisherRegistry([
+          spec("com.acme", "community"),
+          spec("com.acme.labs", "community"),
+        ]),
+    ).toThrow(/overlap/);
   });
 
   it("refuses one namespace under two author kinds", () => {
     expect(
-      () => new PackPublisherRegistry([spec("com.acme", "community"), spec("com.acme", "certified_partner")]),
+      () =>
+        new PackPublisherRegistry([
+          spec("com.acme", "community"),
+          spec("com.acme", "certified_partner"),
+        ]),
     ).toThrow(/registered as both/);
   });
 
@@ -107,14 +118,23 @@ describe("PackPublisherRegistry", () => {
 });
 
 describe("verifyPackPublisher", () => {
-  function registryFor(ns: string, kind: PackAuthorKind, publicKeyBase64: string): PackPublisherRegistry {
+  function registryFor(
+    ns: string,
+    kind: PackAuthorKind,
+    publicKeyBase64: string,
+  ): PackPublisherRegistry {
     return new PackPublisherRegistry([parsePackPublisherSpec(`${ns}:${kind}:${publicKeyBase64}`)]);
   }
 
   it("accepts a pack signed by the registered key inside its namespace", () => {
     const m = manifest("com.acme.pharmacy", "community");
     const s = signed(m);
-    const v = verifyPackPublisher({ manifest: m, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", s.kp.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: m,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", s.kp.publicKeyBase64),
+    });
     expect(v.ok).toBe(true);
   });
 
@@ -122,21 +142,36 @@ describe("verifyPackPublisher", () => {
     const m = manifest("com.acme.pharmacy", "community");
     const s = signed(m);
     const other = generateEd25519Keypair();
-    const v = verifyPackPublisher({ manifest: m, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", other.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: m,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", other.publicKeyBase64),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "publisher_unregistered" });
   });
 
   it("refuses a pack id outside the publisher's namespace", () => {
     const m = manifest("org.rival.pharmacy", "community");
     const s = signed(m);
-    const v = verifyPackPublisher({ manifest: m, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", s.kp.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: m,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", s.kp.publicKeyBase64),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "pack_outside_publisher_namespace" });
   });
 
   it("refuses an author kind the publisher was not registered as, which is how review exemption was claimed", () => {
     const m = manifest("com.acme.pharmacy", "crossengin_official");
     const s = signed(m);
-    const v = verifyPackPublisher({ manifest: m, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", s.kp.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: m,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", s.kp.publicKeyBase64),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "author_kind_not_registered" });
   });
 
@@ -144,7 +179,12 @@ describe("verifyPackPublisher", () => {
     const m = manifest("com.acme.pharmacy", "community");
     const s = signed(m);
     const tampered = { ...m, name: "Tampered" };
-    const v = verifyPackPublisher({ manifest: tampered, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", s.kp.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: tampered,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", s.kp.publicKeyBase64),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "release_manifest_mismatch" });
   });
 
@@ -191,7 +231,12 @@ describe("verifyPackPublisher", () => {
     const signedFor = manifest("com.acme.pharmacy", "community");
     const s = signed(signedFor);
     const other = manifest("com.acme.clinic", "community");
-    const v = verifyPackPublisher({ manifest: other, signature: s.signature, submitted: SUBMITTED, registry: registryFor("com.acme", "community", s.kp.publicKeyBase64) });
+    const v = verifyPackPublisher({
+      manifest: other,
+      signature: s.signature,
+      submitted: SUBMITTED,
+      registry: registryFor("com.acme", "community", s.kp.publicKeyBase64),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "release_pack_mismatch" });
   });
 
@@ -200,10 +245,14 @@ describe("verifyPackPublisher", () => {
     const s = signed(m);
     const { release: _release, ...legacy } = s.signature;
     // An unregistered registry: the legacy form is refused first, because no key could verify it.
-    const v = verifyPackPublisher({ manifest: m, signature: legacy, submitted: SUBMITTED, registry: new PackPublisherRegistry([]) });
+    const v = verifyPackPublisher({
+      manifest: m,
+      signature: legacy,
+      submitted: SUBMITTED,
+      registry: new PackPublisherRegistry([]),
+    });
     expect(v).toMatchObject({ ok: false, refusal: "legacy_signature_form" });
   });
-
 });
 
 describe("verifyStoredRelease", () => {
@@ -218,7 +267,9 @@ describe("verifyStoredRelease", () => {
         bundleSha256: BUNDLE,
         signature,
       },
-      registry: new PackPublisherRegistry([parsePackPublisherSpec(`com.acme:community:${kp.publicKeyBase64}`)]),
+      registry: new PackPublisherRegistry([
+        parsePackPublisherSpec(`com.acme:community:${kp.publicKeyBase64}`),
+      ]),
     };
   }
 
@@ -233,7 +284,10 @@ describe("verifyStoredRelease", () => {
     const rewritten: StoredRelease = {
       ...stored,
       version: "9.9.9",
-      signature: { ...stored.signature, release: { ...stored.signature.release!, version: "9.9.9" } },
+      signature: {
+        ...stored.signature,
+        release: { ...stored.signature.release!, version: "9.9.9" },
+      },
     };
     const v = verifyStoredRelease({ stored: rewritten, registry });
     expect(v).toMatchObject({ ok: false, refusal: "signature_invalid" });
@@ -243,7 +297,14 @@ describe("verifyStoredRelease", () => {
     const { stored, registry } = storedRow();
     const other = "b".repeat(64);
     const v = verifyStoredRelease({
-      stored: { ...stored, bundleSha256: other, signature: { ...stored.signature, release: { ...stored.signature.release!, bundleSha256: other } } },
+      stored: {
+        ...stored,
+        bundleSha256: other,
+        signature: {
+          ...stored.signature,
+          release: { ...stored.signature.release!, bundleSha256: other },
+        },
+      },
       registry,
     });
     expect(v).toMatchObject({ ok: false, refusal: "signature_invalid" });
@@ -251,7 +312,9 @@ describe("verifyStoredRelease", () => {
 
   it("names a column-only edit after the signature verifies", () => {
     const { stored, registry } = storedRow();
-    expect(verifyStoredRelease({ stored: { ...stored, version: "9.9.9" }, registry })).toMatchObject({
+    expect(
+      verifyStoredRelease({ stored: { ...stored, version: "9.9.9" }, registry }),
+    ).toMatchObject({
       ok: false,
       refusal: "release_version_mismatch",
     });
@@ -260,7 +323,9 @@ describe("verifyStoredRelease", () => {
   it("refuses a legacy row, which can never be re-verified", () => {
     const { stored, registry } = storedRow();
     const { release: _release, ...legacy } = stored.signature;
-    expect(verifyStoredRelease({ stored: { ...stored, signature: legacy }, registry })).toMatchObject({
+    expect(
+      verifyStoredRelease({ stored: { ...stored, signature: legacy }, registry }),
+    ).toMatchObject({
       ok: false,
       refusal: "legacy_signature_form",
     });
@@ -269,8 +334,13 @@ describe("verifyStoredRelease", () => {
   it("refuses a row whose key is no longer registered (the registry is asked now)", () => {
     const { stored } = storedRow();
     const other = generateEd25519Keypair();
-    const registry = new PackPublisherRegistry([parsePackPublisherSpec(`com.acme:community:${other.publicKeyBase64}`)]);
-    expect(verifyStoredRelease({ stored, registry })).toMatchObject({ ok: false, refusal: "publisher_unregistered" });
+    const registry = new PackPublisherRegistry([
+      parsePackPublisherSpec(`com.acme:community:${other.publicKeyBase64}`),
+    ]);
+    expect(verifyStoredRelease({ stored, registry })).toMatchObject({
+      ok: false,
+      refusal: "publisher_unregistered",
+    });
   });
 
   it("refuses a row whose pack id moved outside the signer's namespace", () => {
@@ -278,7 +348,10 @@ describe("verifyStoredRelease", () => {
     const moved: StoredRelease = {
       ...stored,
       packId: "org.other.loyalty",
-      signature: { ...stored.signature, release: { ...stored.signature.release!, packId: "org.other.loyalty" } },
+      signature: {
+        ...stored.signature,
+        release: { ...stored.signature.release!, packId: "org.other.loyalty" },
+      },
     };
     expect(verifyStoredRelease({ stored: moved, registry })).toMatchObject({
       ok: false,
@@ -288,7 +361,10 @@ describe("verifyStoredRelease", () => {
 
   it("never echoes a digest or key material in a refusal", () => {
     const { stored, registry } = storedRow();
-    const v = verifyStoredRelease({ stored: { ...stored, bundleSha256: "c".repeat(64) }, registry });
+    const v = verifyStoredRelease({
+      stored: { ...stored, bundleSha256: "c".repeat(64) },
+      registry,
+    });
     expect(v.ok).toBe(false);
     if (!v.ok) {
       expect(v.detail).not.toContain("c".repeat(64));

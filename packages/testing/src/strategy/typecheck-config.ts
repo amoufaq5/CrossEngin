@@ -147,8 +147,6 @@ export function auditTypecheckConfig(
 }
 
 /** One line per violation, for an assertion message that says what to fix without a debugger. */
-export function formatTypecheckViolations(
-  violations: readonly TypecheckConfigViolation[],
-): string {
+export function formatTypecheckViolations(violations: readonly TypecheckConfigViolation[]): string {
   return violations.map((v) => `${v.dir}: [${v.kind}] ${v.detail}`).join("\n");
 }

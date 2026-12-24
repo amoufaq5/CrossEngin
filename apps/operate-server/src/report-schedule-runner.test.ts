@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import { AUTOMATION_NOTICE_TEMPLATES } from "./automation-notices.js";
 import type { ReportDefinition } from "./report-builder-model.js";
-import type { ReportBuilderRunner, ReportDeliveryRun, ReportShownNow } from "./report-builder-routes.js";
+import type {
+  ReportBuilderRunner,
+  ReportDeliveryRun,
+  ReportShownNow,
+} from "./report-builder-routes.js";
 import { InMemorySavedReportStore, type SavedReport } from "./report-builder-store.js";
 import type { DispatchInput } from "./notification-store.js";
 import { REPORT_DELIVERY_MAX_BYTES, type ReportScheduleRule } from "./report-schedule-model.js";
@@ -42,7 +46,12 @@ function people(map: Record<string, PersonStanding>): ReportPeoplePort {
   };
 }
 
-const active = (primaryRole: string): PersonStanding => ({ kind: "active", primaryRole, secondaryRoles: [], locale: null });
+const active = (primaryRole: string): PersonStanding => ({
+  kind: "active",
+  primaryRole,
+  secondaryRoles: [],
+  locale: null,
+});
 
 /** A runner that answers as the principal's role says: a role per person, and what that role may see. */
 function fakeRunner(opts: {
@@ -60,7 +69,8 @@ function fakeRunner(opts: {
       const role = roleOf(p);
       calls.push(`${p.principalId}:${role}`);
       const refused = opts.refuse?.[role];
-      if (refused !== undefined) return Promise.resolve({ kind: "refused", status: 403, ...refused });
+      if (refused !== undefined)
+        return Promise.resolve({ kind: "refused", status: 403, ...refused });
       return Promise.resolve({
         kind: "ran",
         csv: opts.csvFor?.(role) ?? `"Number","Total"\r\n"INV-1","10.00"\r\n`,
@@ -75,7 +85,9 @@ function fakeRunner(opts: {
   };
 }
 
-async function setup(overrides: Partial<ReportScheduleRunnerDeps> & { runner?: ReportBuilderRunner } = {}) {
+async function setup(
+  overrides: Partial<ReportScheduleRunnerDeps> & { runner?: ReportBuilderRunner } = {},
+) {
   const reports = new InMemorySavedReportStore(() => NOW);
   const schedules = new InMemoryReportScheduleStore(() => NOW);
   const report: SavedReport = await reports.create(TENANT, OWNER, {
@@ -92,7 +104,11 @@ async function setup(overrides: Partial<ReportScheduleRunnerDeps> & { runner?: R
   const deps: ReportScheduleRunnerDeps = {
     reports,
     schedules,
-    people: people({ [OWNER]: active("accountant"), [ANA]: active("accountant"), [BEN]: active("viewer") }),
+    people: people({
+      [OWNER]: active("accountant"),
+      [ANA]: active("accountant"),
+      [BEN]: active("viewer"),
+    }),
     runnerFor: () => Promise.resolve({ kind: "runner", runner }),
     notices: { record: (d) => (notices.push(d), Promise.resolve(true)) },
     audit: (e) => (audit.push(e), Promise.resolve()),
@@ -106,7 +122,14 @@ async function setup(overrides: Partial<ReportScheduleRunnerDeps> & { runner?: R
 }
 
 const run = (deps: ReportScheduleRunnerDeps, reportId: string, recipients: readonly string[]) =>
-  runSavedReport(deps, { tenantId: TENANT, reportId, trigger: "schedule", scheduledFor: NOW.toISOString(), requestedBy: null, recipients });
+  runSavedReport(deps, {
+    tenantId: TENANT,
+    reportId,
+    trigger: "schedule",
+    scheduledFor: NOW.toISOString(),
+    requestedBy: null,
+    recipients,
+  });
 
 describe("a scheduled run", () => {
   it("runs as the owner, then gives each recipient a result computed under their own roles", async () => {
@@ -117,9 +140,17 @@ describe("a scheduled run", () => {
     // The owner first, then each recipient under their own role.
     expect(runner.calls).toEqual([`${OWNER}:accountant`, `${ANA}:accountant`, `${BEN}:viewer`]);
     const rows = [...schedules.deliveryRows.values()];
-    expect(rows.find((d) => d.recipientId === BEN)).toMatchObject({ csvBody: "role viewer", columnsShown: ["invoice_number"], columnsWithheld: ["total"] });
-    expect(notices.map((n) => n.templateId)).toEqual(Array(3).fill(AUTOMATION_NOTICE_TEMPLATES.reportDelivered));
-    expect(notices.map((n) => (n.audienceJson as { userId: string }).userId).sort()).toEqual([OWNER, ANA, BEN].sort());
+    expect(rows.find((d) => d.recipientId === BEN)).toMatchObject({
+      csvBody: "role viewer",
+      columnsShown: ["invoice_number"],
+      columnsWithheld: ["total"],
+    });
+    expect(notices.map((n) => n.templateId)).toEqual(
+      Array(3).fill(AUTOMATION_NOTICE_TEMPLATES.reportDelivered),
+    );
+    expect(notices.map((n) => (n.audienceJson as { userId: string }).userId).sort()).toEqual(
+      [OWNER, ANA, BEN].sort(),
+    );
     expect(audit.map((a) => a.operation)).toEqual(["report.run_started", "report.run_finished"]);
     expect(audit[0]?.personId).toBeNull();
   });
@@ -129,15 +160,30 @@ describe("a scheduled run", () => {
       people: people({ [ANA]: active("accountant") }),
     });
     const outcome = await run(deps, report.id, [ANA]);
-    expect(outcome).toMatchObject({ kind: "ran", status: "refused", code: "report_owner_not_member", delivered: 0 });
+    expect(outcome).toMatchObject({
+      kind: "ran",
+      status: "refused",
+      code: "report_owner_not_member",
+      delivered: 0,
+    });
     expect(schedules.deliveryRows.size).toBe(0);
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ templateId: AUTOMATION_NOTICE_TEMPLATES.reportRunRefused, audienceJson: { userId: OWNER } });
-    expect([...schedules.runRows.values()][0]).toMatchObject({ status: "refused", refusalCode: "report_owner_not_member" });
+    expect(notices[0]).toMatchObject({
+      templateId: AUTOMATION_NOTICE_TEMPLATES.reportRunRefused,
+      audienceJson: { userId: OWNER },
+    });
+    expect([...schedules.runRows.values()][0]).toMatchObject({
+      status: "refused",
+      refusalCode: "report_owner_not_member",
+    });
   });
 
   it("reads the owner's roles at the moment it runs: a lost grant refuses the run", async () => {
-    const runner = fakeRunner({ refuse: { clerk: { code: "report_entity_not_listable", detail: "your roles may not list Invoice" } } });
+    const runner = fakeRunner({
+      refuse: {
+        clerk: { code: "report_entity_not_listable", detail: "your roles may not list Invoice" },
+      },
+    });
     const { deps, report, notices, schedules } = await setup({
       runner,
       people: people({ [OWNER]: active("clerk"), [ANA]: active("accountant") }),
@@ -146,12 +192,19 @@ describe("a scheduled run", () => {
     expect(outcome).toMatchObject({ status: "refused", code: "report_entity_not_listable" });
     expect(runner.calls).toEqual([`${OWNER}:clerk`]);
     expect(schedules.deliveryRows.size).toBe(0);
-    expect(notices.map((n) => n.correlationId)).toEqual([expect.stringMatching(/:report_entity_not_listable$/)]);
+    expect(notices.map((n) => n.correlationId)).toEqual([
+      expect.stringMatching(/:report_entity_not_listable$/),
+    ]);
   });
 
   it("refuses a suspended owner by name", async () => {
-    const { deps, report } = await setup({ people: people({ [OWNER]: { kind: "user_not_active" } }) });
-    expect(await run(deps, report.id, [])).toMatchObject({ status: "refused", code: "report_owner_not_active" });
+    const { deps, report } = await setup({
+      people: people({ [OWNER]: { kind: "user_not_active" } }),
+    });
+    expect(await run(deps, report.id, [])).toMatchObject({
+      status: "refused",
+      code: "report_owner_not_active",
+    });
   });
 
   it("skips a recipient who may no longer see the report, and tells them nothing", async () => {
@@ -159,9 +212,17 @@ describe("a scheduled run", () => {
     const { deps, report, schedules, notices } = await setup({ runner });
     const outcome = await run(deps, report.id, [ANA, BEN, "aaaaaaaa-0000-4000-8000-00000000ffff"]);
     expect(outcome).toMatchObject({ status: "delivered", delivered: 2, skipped: 2 });
-    const byRecipient = new Map([...schedules.deliveryRows.values()].map((d) => [d.recipientId, d]));
-    expect(byRecipient.get(BEN)).toMatchObject({ status: "skipped", skipReason: "recipient_cannot_view", csvBody: null });
-    expect(byRecipient.get("aaaaaaaa-0000-4000-8000-00000000ffff")).toMatchObject({ skipReason: "recipient_not_active" });
+    const byRecipient = new Map(
+      [...schedules.deliveryRows.values()].map((d) => [d.recipientId, d]),
+    );
+    expect(byRecipient.get(BEN)).toMatchObject({
+      status: "skipped",
+      skipReason: "recipient_cannot_view",
+      csvBody: null,
+    });
+    expect(byRecipient.get("aaaaaaaa-0000-4000-8000-00000000ffff")).toMatchObject({
+      skipReason: "recipient_not_active",
+    });
     expect(notices).toHaveLength(2);
   });
 
@@ -169,7 +230,10 @@ describe("a scheduled run", () => {
     const runner = fakeRunner({ csvFor: () => "x".repeat(REPORT_DELIVERY_MAX_BYTES + 1) });
     const { deps, report, schedules, notices } = await setup({ runner });
     await run(deps, report.id, []);
-    expect([...schedules.deliveryRows.values()][0]).toMatchObject({ status: "too_large", csvBody: null });
+    expect([...schedules.deliveryRows.values()][0]).toMatchObject({
+      status: "too_large",
+      csvBody: null,
+    });
     expect(notices[0]?.correlationId).toMatch(/:too_large$/);
   });
 
@@ -187,17 +251,26 @@ describe("a scheduled run", () => {
   });
 
   it("does not run when its start cannot be recorded in the audit trail", async () => {
-    const { deps, report, schedules } = await setup({ audit: () => Promise.reject(new Error("audit down")) });
+    const { deps, report, schedules } = await setup({
+      audit: () => Promise.reject(new Error("audit down")),
+    });
     expect(await run(deps, report.id, [])).toEqual({ kind: "audit_unavailable" });
-    expect([...schedules.runRows.values()][0]).toMatchObject({ status: "failed", refusalCode: "report_run_failed" });
+    expect([...schedules.runRows.values()][0]).toMatchObject({
+      status: "failed",
+      refusalCode: "report_run_failed",
+    });
     expect(schedules.deliveryRows.size).toBe(0);
   });
 
   it("records a failed run when the tenant's gateway cannot be served, and tells the owner", async () => {
     const { deps, report, notices } = await setup({
-      runnerFor: () => Promise.resolve({ kind: "unavailable", reason: "the manifest cannot be served" }),
+      runnerFor: () =>
+        Promise.resolve({ kind: "unavailable", reason: "the manifest cannot be served" }),
     });
-    expect(await run(deps, report.id, [])).toMatchObject({ status: "failed", code: "report_gateway_unavailable" });
+    expect(await run(deps, report.id, [])).toMatchObject({
+      status: "failed",
+      code: "report_gateway_unavailable",
+    });
     expect(notices[0]?.templateId).toBe(AUTOMATION_NOTICE_TEMPLATES.reportRunRefused);
   });
 });
@@ -207,7 +280,13 @@ describe("the scheduler", () => {
 
   it("claims a due slot once across replicas and moves the schedule to its next slot", async () => {
     const { deps, schedules, report } = await setup();
-    await schedules.put(TENANT, report.id, OWNER, { rule: RULE, recipients: [ANA], enabled: true, nextRunAt: "2026-12-23T08:00:00.000Z" }, null);
+    await schedules.put(
+      TENANT,
+      report.id,
+      OWNER,
+      { rule: RULE, recipients: [ANA], enabled: true, nextRunAt: "2026-12-23T08:00:00.000Z" },
+      null,
+    );
     const tenants = { activeTenantIds: () => Promise.resolve([TENANT]) };
     const errors: unknown[] = [];
     const a = new ReportScheduleScheduler({ deps, tenants, onError: (e) => errors.push(e) });
@@ -222,8 +301,18 @@ describe("the scheduler", () => {
 
   it("leaves a schedule that is not yet due alone", async () => {
     const { deps, schedules, report } = await setup();
-    await schedules.put(TENANT, report.id, OWNER, { rule: RULE, recipients: [], enabled: true, nextRunAt: "2026-12-24T08:00:00.000Z" }, null);
-    await new ReportScheduleScheduler({ deps, tenants: { activeTenantIds: () => Promise.resolve([TENANT]) }, onError: () => undefined }).tick();
+    await schedules.put(
+      TENANT,
+      report.id,
+      OWNER,
+      { rule: RULE, recipients: [], enabled: true, nextRunAt: "2026-12-24T08:00:00.000Z" },
+      null,
+    );
+    await new ReportScheduleScheduler({
+      deps,
+      tenants: { activeTenantIds: () => Promise.resolve([TENANT]) },
+      onError: () => undefined,
+    }).tick();
     expect(schedules.runRows.size).toBe(0);
   });
 });
@@ -239,7 +328,11 @@ describe("the people directory", () => {
             : null,
       ),
     membershipFor: (_t: string, id: string) =>
-      Promise.resolve(id === OWNER ? { status: "active", primaryRole: "accountant", secondaryRoles: ["viewer"] } : null),
+      Promise.resolve(
+        id === OWNER
+          ? { status: "active", primaryRole: "accountant", secondaryRoles: ["viewer"] }
+          : null,
+      ),
     membershipsForTenant: () =>
       Promise.resolve({
         data: [
@@ -253,7 +346,12 @@ describe("the people directory", () => {
 
   it("reads a person's status, membership, roles and language each time", async () => {
     const dir = new ReportPeopleDirectory(source);
-    expect(await dir.standing(TENANT, OWNER)).toEqual({ kind: "active", primaryRole: "accountant", secondaryRoles: ["viewer"], locale: "ar" });
+    expect(await dir.standing(TENANT, OWNER)).toEqual({
+      kind: "active",
+      primaryRole: "accountant",
+      secondaryRoles: ["viewer"],
+      locale: "ar",
+    });
     expect(await dir.standing(TENANT, ANA)).toEqual({ kind: "user_not_active" });
     expect(await dir.standing(TENANT, BEN)).toEqual({ kind: "not_member" });
     expect(await dir.standing(TENANT, "not-an-id")).toEqual({ kind: "not_member" });

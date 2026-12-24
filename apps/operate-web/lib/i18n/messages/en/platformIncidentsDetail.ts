@@ -6,7 +6,8 @@ export const platformIncidentsDetail = {
   "platformIncidentsDetail.attached": "attached",
   "platformIncidentsDetail.attachIncident": "Attach to incident",
   "platformIncidentsDetail.attest": "Attest",
-  "platformIncidentsDetail.attestCustomersHaveBeenTold": "Attest that customers have been told, with a reference an auditor can follow (a status-page URL, a ticket). You are recorded as the attester. sev1 and sev2 cannot leave declared without it.",
+  "platformIncidentsDetail.attestCustomersHaveBeenTold":
+    "Attest that customers have been told, with a reference an auditor can follow (a status-page URL, a ticket). You are recorded as the attester. sev1 and sev2 cannot leave declared without it.",
   "platformIncidentsDetail.attested": "Attested by {span} at {v0}: {span2}",
   "platformIncidentsDetail.authorReviewers": "author {authorUserId} · reviewers {v0}",
   "platformIncidentsDetail.automated": "· automated ({autoDeclaredFor})",
@@ -19,10 +20,13 @@ export const platformIncidentsDetail = {
   "platformIncidentsDetail.draftPostmortem": "Draft a postmortem",
   "platformIncidentsDetail.due": "Due",
   "platformIncidentsDetail.externalCommunication": "External communication",
-  "platformIncidentsDetail.gradeRequiresPostmortemCloseNeeds": "This grade requires a postmortem: close needs one attached and published (two reviewers, neither its author).",
-  "platformIncidentsDetail.iAttestPostmortemBlameless": "{input}I attest this postmortem is blameless.",
+  "platformIncidentsDetail.gradeRequiresPostmortemCloseNeeds":
+    "This grade requires a postmortem: close needs one attached and published (two reviewers, neither its author).",
+  "platformIncidentsDetail.iAttestPostmortemBlameless":
+    "{input}I attest this postmortem is blameless.",
   "platformIncidentsDetail.impact": "Impact",
-  "platformIncidentsDetail.incidentNoFurtherTransitionExists": "This incident is {status}; no further transition exists.",
+  "platformIncidentsDetail.incidentNoFurtherTransitionExists":
+    "This incident is {status}; no further transition exists.",
   "platformIncidentsDetail.lessonsLearnedOnePerLine": "Lessons learned (one per line)",
   "platformIncidentsDetail.move": "Move to {v0}",
   "platformIncidentsDetail.moved": "Moved to {to}",
@@ -37,7 +41,8 @@ export const platformIncidentsDetail = {
   "platformIncidentsDetail.postmortemAttached": "Postmortem attached",
   "platformIncidentsDetail.postmortemDrafted": "Postmortem drafted",
   "platformIncidentsDetail.postmortemMoved": "Postmortem moved to {to}",
-  "platformIncidentsDetail.postmortemRecordSCouldNot": "{length} postmortem record(s) could not be read.",
+  "platformIncidentsDetail.postmortemRecordSCouldNot":
+    "{length} postmortem record(s) could not be read.",
   "platformIncidentsDetail.postmortems": "Postmortems",
   "platformIncidentsDetail.reasonRequired": "Reason (required)",
   "platformIncidentsDetail.reasonRequiredHandOffHeld": "Reason (required to hand off a held role)",

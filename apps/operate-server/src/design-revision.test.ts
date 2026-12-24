@@ -16,7 +16,9 @@ import {
 
 const base: Manifest = ManifestSchema.parse(DESIGN_EXAMPLE_MANIFEST);
 
-function edit(mutate: (m: Record<string, unknown> & { entities: Record<string, unknown>[] }) => void): Manifest {
+function edit(
+  mutate: (m: Record<string, unknown> & { entities: Record<string, unknown>[] }) => void,
+): Manifest {
   const clone = JSON.parse(JSON.stringify(DESIGN_EXAMPLE_MANIFEST)) as Record<string, unknown> & {
     entities: Record<string, unknown>[];
   };
@@ -38,7 +40,9 @@ describe("revisionRemovals", () => {
 
   it("reports a renamed field as the removal of its old name", () => {
     const next = edit((m) => {
-      const visit = m.entities.find((e) => e["name"] === "ServiceVisit") as { fields: { name: string }[] };
+      const visit = m.entities.find((e) => e["name"] === "ServiceVisit") as {
+        fields: { name: string }[];
+      };
       const title = visit.fields.find((f) => f.name === "title");
       if (title !== undefined) title.name = "headline";
     });
@@ -95,8 +99,16 @@ describe("the revision prompt and its bounds", () => {
   });
 
   it("states the removal rule the person chose", () => {
-    const strict = buildRevisionUserPrompt({ instruction: "x", previousJson: "{}", allowRemovals: false });
-    const loose = buildRevisionUserPrompt({ instruction: "x", previousJson: "{}", allowRemovals: true });
+    const strict = buildRevisionUserPrompt({
+      instruction: "x",
+      previousJson: "{}",
+      allowRemovals: false,
+    });
+    const loose = buildRevisionUserPrompt({
+      instruction: "x",
+      previousJson: "{}",
+      allowRemovals: true,
+    });
     expect(strict).toContain("Do NOT remove or rename");
     expect(loose).not.toContain("Do NOT remove or rename");
     expect(loose).toContain("remove nothing else");

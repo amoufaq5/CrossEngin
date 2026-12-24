@@ -1,6 +1,7 @@
 export const agentRequests = {
   "agentRequests.agent": "An agent",
-  "agentRequests.agentFilesRequestWhenServer": "An agent files a request when the server will not let it act alone. Approving runs the request as you, with every check your own request would meet, and it is recorded under your name. You see the requests your roles allow you to perform.",
+  "agentRequests.agentFilesRequestWhenServer":
+    "An agent files a request when the server will not let it act alone. Approving runs the request as you, with every check your own request would meet, and it is recorded under your name. You see the requests your roles allow you to perform.",
   "agentRequests.agentRequests": "Agent requests",
   "agentRequests.approvedButDidNotGo": "Approved, but it did not go through: {v0}.",
   "agentRequests.asked": "Asked {v0}{v1}{v2}{v3}",
@@ -19,7 +20,8 @@ export const agentRequests = {
   "agentRequests.whatAgentsAskedPersonDo": "What agents asked a person to do",
   "agentRequests.why": "Why: ",
   "agentRequests.withheldYourRoleMayNot": "withheld — your role may not read it",
-  "agentRequests.yourRolesDoNotAllow": "Your roles do not allow this action, so you can reject it but not approve it.",
+  "agentRequests.yourRolesDoNotAllow":
+    "Your roles do not allow this action, so you can reject it but not approve it.",
   "agentRequests.change": "change {label} {id}",
   "agentRequests.delete": "delete {label} {id}",
 } as const;

@@ -1,8 +1,5 @@
 import type { PgConnection, PgQueryResult, UnreadableRow } from "@crossengin/kernel-pg";
-import {
-  WorkflowDefinitionSchema,
-  type WorkflowDefinition,
-} from "@crossengin/workflow-engine";
+import { WorkflowDefinitionSchema, type WorkflowDefinition } from "@crossengin/workflow-engine";
 import { describe, expect, it, vi } from "vitest";
 
 import { definitionContentSha256 } from "./definition-authoring.js";
@@ -125,7 +122,10 @@ interface Recorded {
 }
 
 function mockConnection(
-  handler: (sql: string, params: readonly unknown[] | undefined) => PgQueryResult<Record<string, unknown>>,
+  handler: (
+    sql: string,
+    params: readonly unknown[] | undefined,
+  ) => PgQueryResult<Record<string, unknown>>,
   capture?: Recorded[],
 ): PgConnection {
   const query = vi.fn(async (sql: string, params?: readonly unknown[]) => {
@@ -134,8 +134,9 @@ function mockConnection(
   }) as PgConnection["query"];
   const conn: PgConnection = {
     query,
-    transaction: vi.fn(async <T,>(fn: (tx: PgConnection) => Promise<T>) =>
-      fn(conn)) as PgConnection["transaction"],
+    transaction: vi.fn(async <T>(fn: (tx: PgConnection) => Promise<T>) =>
+      fn(conn),
+    ) as PgConnection["transaction"],
     withAdvisoryLock: vi.fn() as PgConnection["withAdvisoryLock"],
     close: vi.fn() as PgConnection["close"],
   };
@@ -218,19 +219,16 @@ describe("rowToWorkflowDefinition", () => {
   });
 
   it("coerces timeout_seconds from a numeric string", () => {
-    expect(rowToWorkflowDefinition(row(definition(), { timeout_seconds: "86400" })).timeoutSeconds).toBe(
-      86_400,
-    );
+    expect(
+      rowToWorkflowDefinition(row(definition(), { timeout_seconds: "86400" })).timeoutSeconds,
+    ).toBe(86_400);
   });
 
   it("re-parses, so a row edited into a state the contract forbids raises", () => {
     // Two `initial` states: a CHECK constraint cannot see inside a JSONB array, so only the
     // re-parse stands between this row and an engine driving it.
     const d = definition();
-    const twoInitial = [
-      d.states[0]!,
-      { ...d.states[1]!, kind: "initial" as const },
-    ];
+    const twoInitial = [d.states[0]!, { ...d.states[1]!, kind: "initial" as const }];
     expect(() => rowToWorkflowDefinition(row(d, { states: twoInitial }))).toThrow();
   });
 
@@ -478,11 +476,10 @@ describe("PostgresWorkflowDefinitionStore.publish", () => {
 
   it("distinguishes the three ways a guarded UPDATE can match no row", async () => {
     const inReview = definition({ status: "in_review", publishedAt: null, publishedBy: null });
-    const build = (
-      diagnose: PgQueryResult<Record<string, unknown>>,
-    ): PgConnection =>
+    const build = (diagnose: PgQueryResult<Record<string, unknown>>): PgConnection =>
       mockConnection((sql) => {
-        if (sql.includes("WHERE definition_key = $1")) return { rows: [row(inReview)], rowCount: 1 };
+        if (sql.includes("WHERE definition_key = $1"))
+          return { rows: [row(inReview)], rowCount: 1 };
         if (sql.includes("UPDATE")) return EMPTY;
         return diagnose;
       });
@@ -556,7 +553,6 @@ describe("PostgresWorkflowDefinitionStore.publish", () => {
       ),
     ).toHaveLength(0);
   });
-
 });
 
 describe("assertTenantId", () => {
@@ -576,10 +572,7 @@ describe("PostgresWorkflowDefinitionStore reads", () => {
     const conn = mockConnection((sql) =>
       sql.includes("WHERE definition_id = $1") ? { rows: [row()], rowCount: 1 } : EMPTY,
     );
-    const loaded = await new PostgresWorkflowDefinitionStore(conn).loadById(
-      "wfd_abcdef01",
-      TENANT,
-    );
+    const loaded = await new PostgresWorkflowDefinitionStore(conn).loadById("wfd_abcdef01", TENANT);
     expect(loaded?.definitionKey).toBe("purchase.approval");
   });
 
@@ -591,9 +584,10 @@ describe("PostgresWorkflowDefinitionStore reads", () => {
   it("prefers the tenant's own row over a platform-wide one on the same key", async () => {
     const capture: Recorded[] = [];
     const conn = mockConnection(
-      (sql) => (sql.includes("WHERE definition_key = $1 AND version = $2")
-        ? { rows: [row()], rowCount: 1 }
-        : EMPTY),
+      (sql) =>
+        sql.includes("WHERE definition_key = $1 AND version = $2")
+          ? { rows: [row()], rowCount: 1 }
+          : EMPTY,
       capture,
     );
     await new PostgresWorkflowDefinitionStore(conn).loadByKeyVersion(
@@ -714,7 +708,9 @@ function unreadableSink(): (row: UnreadableRow) => void {
 describe("PostgresWorkflowDefinitionStore.loadEngineDefinitions", () => {
   it("keys the map by definition.id, which is what the instance_started payload records", async () => {
     const conn = mockConnection(() => ({ rows: [row()], rowCount: 1 }));
-    const map = await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ onUnreadable: unreadableSink() });
+    const map = await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      onUnreadable: unreadableSink(),
+    });
     expect([...map.keys()]).toEqual(["wfd_abcdef01"]);
     expect(map.get("wfd_abcdef01")?.definitionKey).toBe("purchase.approval");
     expect(map.has("purchase.approval")).toBe(false);
@@ -731,7 +727,9 @@ describe("PostgresWorkflowDefinitionStore.loadEngineDefinitions", () => {
       rows: [row(), row(deprecated, { definition_id: deprecated.id })],
       rowCount: 2,
     }));
-    const map = await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ onUnreadable: unreadableSink() });
+    const map = await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      onUnreadable: unreadableSink(),
+    });
     expect(map.size).toBe(2);
     expect(map.get("wfd_abcdef02")?.status).toBe("deprecated");
   });
@@ -741,7 +739,10 @@ describe("PostgresWorkflowDefinitionStore.loadEngineDefinitions", () => {
     const rows = [row(), row(definition({ id: "wfd_abcdef02", version: "1.1.0" }))];
     const conn = mockConnection(() => ({ rows, rowCount: rows.length }), capture);
     await expect(
-      new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ limit: 1, onUnreadable: unreadableSink() }),
+      new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+        limit: 1,
+        onUnreadable: unreadableSink(),
+      }),
     ).rejects.toThrow(/truncated map/);
     expect(capture.at(-1)?.params).toEqual([2]);
   });
@@ -749,14 +750,19 @@ describe("PostgresWorkflowDefinitionStore.loadEngineDefinitions", () => {
   it("defaults the limit to DEFAULT_DEFINITION_LOAD_LIMIT", async () => {
     const capture: Recorded[] = [];
     const conn = mockConnection(() => EMPTY, capture);
-    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ onUnreadable: unreadableSink() });
+    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      onUnreadable: unreadableSink(),
+    });
     expect(capture.at(-1)?.params).toEqual([DEFAULT_DEFINITION_LOAD_LIMIT + 1]);
   });
 
   it("refuses a non-positive limit", async () => {
     const conn = mockConnection(() => EMPTY);
     await expect(
-      new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ limit: 0, onUnreadable: unreadableSink() }),
+      new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+        limit: 0,
+        onUnreadable: unreadableSink(),
+      }),
     ).rejects.toThrow(/limit must be positive/);
   });
 
@@ -795,10 +801,7 @@ describe("PostgresWorkflowDefinitionStore.loadEngineDefinitions", () => {
     // can name the row when it does.
     const reports: UnreadableRow[] = [];
     const conn = mockConnection(() => ({
-      rows: [
-        row(definition(), { definition_id: "wfd_abcdef99", initial_state: "ghost" }),
-        row(),
-      ],
+      rows: [row(definition(), { definition_id: "wfd_abcdef99", initial_state: "ghost" }), row()],
       rowCount: 2,
     }));
     const map = await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
@@ -972,7 +975,10 @@ describe("read scoping", () => {
     // definitionId — inflating the count the worker supervisor's no_definitions refusal reads, and
     // letting the row limit crowd out the very definition an instance's timer resolves.
     const { conn, capture } = capturing();
-    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ tenantId: TENANT, onUnreadable: unreadableSink() });
+    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      tenantId: TENANT,
+      onUnreadable: unreadableSink(),
+    });
     const [read] = selects(capture);
     expect(read?.sql).toContain("WHERE (tenant_id = $1 OR tenant_id IS NULL)");
     expect(read?.params).toEqual([TENANT, DEFAULT_DEFINITION_LOAD_LIMIT + 1]);
@@ -980,13 +986,19 @@ describe("read scoping", () => {
 
   it("loadEngineDefinitions renumbers its LIMIT around the scope's parameter", async () => {
     const { conn, capture } = capturing();
-    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ tenantId: TENANT, onUnreadable: unreadableSink() });
+    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      tenantId: TENANT,
+      onUnreadable: unreadableSink(),
+    });
     expect(selects(capture)[0]?.sql).toContain("LIMIT $2");
   });
 
   it("loadEngineDefinitions for the platform scope binds the limit at $1", async () => {
     const { conn, capture } = capturing();
-    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({ limit: 5, onUnreadable: unreadableSink() });
+    await new PostgresWorkflowDefinitionStore(conn).loadEngineDefinitions({
+      limit: 5,
+      onUnreadable: unreadableSink(),
+    });
     const [read] = selects(capture);
     expect(read?.sql).toContain("WHERE tenant_id IS NULL");
     expect(read?.sql).toContain("LIMIT $1");

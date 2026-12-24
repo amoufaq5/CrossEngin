@@ -240,7 +240,8 @@ describe("constants", () => {
     // passing quietly as a safety check nothing exercises.
     const covered: Readonly<Record<(typeof REKEY_REFUSAL_REASONS)[number], string>> = {
       no_data_key_row: "refuses no_data_key_row before any rewrite",
-      no_encrypted_columns: "refuses no_encrypted_columns and names a schema that does hold ciphertext",
+      no_encrypted_columns:
+        "refuses no_encrypted_columns and names a schema that does hold ciphertext",
       new_key_equals_old: "refuses when the generated key is byte-identical to the stored one",
       nothing_to_reencrypt: "refuses a rotation that rewrote nothing, before destroying the key",
     };
@@ -339,9 +340,9 @@ describe("surveyTenantRekey", () => {
 
     expect(survey.refusals.map((r) => r.reason)).toContain("no_encrypted_columns");
     expect(survey.alternativesWithCiphertext).toEqual([TENANT_SCHEMA]);
-    expect(
-      survey.refusals.find((r) => r.reason === "no_encrypted_columns")?.detail,
-    ).toContain(TENANT_SCHEMA);
+    expect(survey.refusals.find((r) => r.reason === "no_encrypted_columns")?.detail).toContain(
+      TENANT_SCHEMA,
+    );
   });
 
   it("names no alternative that holds no ciphertext", async () => {
@@ -398,9 +399,9 @@ describe("surveyTenantRekey", () => {
 
   it("refuses a malformed tenant id before any statement", async () => {
     const f = fixture();
-    await expect(
-      surveyTenantRekey({ ...inputOf(f), tenantId: "not a uuid;" }),
-    ).rejects.toThrow(/invalid tenantId/);
+    await expect(surveyTenantRekey({ ...inputOf(f), tenantId: "not a uuid;" })).rejects.toThrow(
+      /invalid tenantId/,
+    );
     expect(f.fake.captured).toHaveLength(0);
   });
 });
@@ -547,9 +548,9 @@ describe("rekeyTenant", () => {
     await rekeyTenant(inputOf(f));
     const reread = await f.store.load(TENANT_A);
     expect(reread?.provenance).toBe("random");
-    expect(
-      Buffer.from(reread?.dek ?? new Uint8Array()).equals(Buffer.from(f.storedDek)),
-    ).toBe(false);
+    expect(Buffer.from(reread?.dek ?? new Uint8Array()).equals(Buffer.from(f.storedDek))).toBe(
+      false,
+    );
   });
 
   it("scopes every rewrite to this tenant, so no other tenant's ciphertext moves", async () => {
@@ -590,9 +591,9 @@ describe("rekeyTenant", () => {
     // The message names the generation it read rather than a count of earlier ones: `current
     // .generation` is a generation *number*, so "none of the 1 earlier generation(s)" read a label
     // as a quantity and was wrong for every tenant past generation 1.
-    await expect(
-      rekeyTenant({ ...inputOf(f), conn: silencesDelete(f.fake.conn) }),
-    ).rejects.toThrow(/retired no earlier generation, though generation 1 was read/);
+    await expect(rekeyTenant({ ...inputOf(f), conn: silencesDelete(f.fake.conn) })).rejects.toThrow(
+      /retired no earlier generation, though generation 1 was read/,
+    );
     // Rolled back: the row the rekey read is the row that is still there.
     expect(f.fake.rows).toHaveLength(1);
     expect(f.fake.rows[0]?.["provenance"]).toBe("seeded_from_derived");
@@ -629,9 +630,7 @@ describe("rekeyTenant", () => {
     const f = fixture({ partitioned: ["observation"] });
     const error = await rekeyTenant(inputOf(f)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(KeyRotationRefused);
-    expect((error as KeyRotationRefused).refusals[0]?.reason).toBe(
-      "partitioned_table_unreachable",
-    );
+    expect((error as KeyRotationRefused).refusals[0]?.reason).toBe("partitioned_table_unreachable");
     expect(sqlOf(f).some((s) => s.startsWith("UPDATE "))).toBe(false);
   });
 
@@ -656,9 +655,7 @@ describe("rekeyTenant", () => {
     expect((error as KeyRotationRefused).refusals[0]?.reason).toBe(
       "rls_would_confine_this_session",
     );
-    expect((error as KeyRotationRefused).refusals[0]?.detail).toContain(
-      "FORCE ROW LEVEL SECURITY",
-    );
+    expect((error as KeyRotationRefused).refusals[0]?.detail).toContain("FORCE ROW LEVEL SECURITY");
     const statements = sqlOf(f);
     expect(statements.some((s) => s.startsWith("UPDATE "))).toBe(false);
     expect(statements.some((s) => s.includes("DELETE FROM"))).toBe(false);

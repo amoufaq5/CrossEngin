@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { END_OF_SERVICE_REASONS, PayrollRefusal, type EndOfServiceInput, type EndOfServiceReason } from "../contract.js";
+import {
+  END_OF_SERVICE_REASONS,
+  PayrollRefusal,
+  type EndOfServiceInput,
+  type EndOfServiceReason,
+} from "../contract.js";
 import { aePayroll } from "./ae.js";
 
 const TERMINATION = "2026-09-30";
@@ -10,7 +15,14 @@ function hireFor(days: number): string {
 
 function eos(
   days: number,
-  opts: { reason?: EndOfServiceReason; unpaid?: number; basic?: number; wage?: number; facts?: Record<string, unknown>; nationality?: string } = {},
+  opts: {
+    reason?: EndOfServiceReason;
+    unpaid?: number;
+    basic?: number;
+    wage?: number;
+    facts?: Record<string, unknown>;
+    nationality?: string;
+  } = {},
 ): EndOfServiceInput {
   return {
     employee: {
@@ -84,7 +96,8 @@ describe("UAE gratuity (Article 51)", () => {
     expect(gratuity(eos(30 * 365, { wage: 1_500_000 }))).toBe(28_109_589);
   });
   it("does not depend on the reason", () => {
-    for (const reason of END_OF_SERVICE_REASONS) expect(gratuity(eos(3 * 365, { reason }))).toBe(2_071_233);
+    for (const reason of END_OF_SERVICE_REASONS)
+      expect(gratuity(eos(3 * 365, { reason }))).toBe(2_071_233);
   });
 });
 
@@ -94,7 +107,12 @@ describe("UAE gratuity refusals", () => {
       refusalCode(
         eos(3 * 365, {
           nationality: "AE",
-          facts: { emirate: "dubai", pensionScheme: "gpssa", pensionRegistrationDate: "2015-01-01", molPersonCode: "00915012345663" },
+          facts: {
+            emirate: "dubai",
+            pensionScheme: "gpssa",
+            pensionRegistrationDate: "2015-01-01",
+            molPersonCode: "00915012345663",
+          },
         }),
       ),
     ).toBe("end_of_service_not_supported");

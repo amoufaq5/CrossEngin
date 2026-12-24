@@ -82,7 +82,11 @@ describe("the OpenAI-compatible user field carries the tenant pseudonym (ADR-045
 
   it("is present on an embedding request too", async () => {
     const bodies: string[] = [];
-    await capturing(bodies).embed({ texts: ["a"], tenantId: TENANT_A, tenantPseudonym: pseudonymFor(TENANT_A) });
+    await capturing(bodies).embed({
+      texts: ["a"],
+      tenantId: TENANT_A,
+      tenantPseudonym: pseudonymFor(TENANT_A),
+    });
     expect(userOf(bodies[0]!)).toBe(pseudonymFor(TENANT_A));
     expect(bodies[0]).not.toContain(TENANT_A);
   });
@@ -113,7 +117,10 @@ describe("the OpenAI-compatible user field carries the tenant pseudonym (ADR-045
 
   it("refuses to build a request whose pseudonym is the raw tenant id", () => {
     expect(() =>
-      buildLocalRequest({ ...request(TENANT_A, false), tenantPseudonym: TENANT_A }, { defaultModel: "m" }),
+      buildLocalRequest(
+        { ...request(TENANT_A, false), tenantPseudonym: TENANT_A },
+        { defaultModel: "m" },
+      ),
     ).toThrow(MalformedTenantPseudonym);
   });
 

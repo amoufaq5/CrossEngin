@@ -28,7 +28,8 @@ export class PostgresIncidentDeclarer implements IncidentDeclarer {
 
   constructor(opts: PostgresIncidentDeclarerOptions) {
     const engine =
-      opts.engine ?? (opts.conn !== undefined ? new PersistentIncidentEngine({ conn: opts.conn }) : null);
+      opts.engine ??
+      (opts.conn !== undefined ? new PersistentIncidentEngine({ conn: opts.conn }) : null);
     if (engine === null) {
       throw new Error("PostgresIncidentDeclarer needs either a connection or an engine");
     }

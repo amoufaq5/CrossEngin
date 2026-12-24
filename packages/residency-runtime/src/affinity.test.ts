@@ -1,4 +1,8 @@
-import { buildProfileFromTemplate, type Region, type ResidencyProfile } from "@crossengin/residency";
+import {
+  buildProfileFromTemplate,
+  type Region,
+  type ResidencyProfile,
+} from "@crossengin/residency";
 import { describe, expect, it } from "vitest";
 
 import { selectServingRegion } from "./affinity.js";

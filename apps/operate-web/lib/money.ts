@@ -16,7 +16,11 @@ const UNIT = 10n ** BigInt(LEDGER_MONEY_SCALE);
 /** A money value as exact ledger units (rounded half away from zero), or null when it is not a decimal. */
 export function moneyUnits(value: unknown): bigint | null {
   const text =
-    typeof value === "string" ? value.trim() : typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+    typeof value === "string"
+      ? value.trim()
+      : typeof value === "number" && Number.isFinite(value)
+        ? String(value)
+        : "";
   const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
   if (m === null) return null;
   const [, sign, whole, frac = ""] = m;

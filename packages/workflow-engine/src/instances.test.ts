@@ -119,11 +119,7 @@ describe("canTransitionInstance", () => {
         status === "failed" ? ["compensating"] : [],
       );
     }
-    expect([...CLOSED_INSTANCE_STATUSES].sort()).toEqual([
-      "cancelled",
-      "compensated",
-      "completed",
-    ]);
+    expect([...CLOSED_INSTANCE_STATUSES].sort()).toEqual(["cancelled", "compensated", "completed"]);
     expect(CLOSED_INSTANCE_STATUSES.has("failed")).toBe(false);
     expect(TERMINAL_INSTANCE_STATUSES.has("failed")).toBe(true);
   });
@@ -192,9 +188,9 @@ describe("WorkflowInstanceSchema", () => {
   });
 
   it("rejects completed without completedAt", () => {
-    expect(() =>
-      WorkflowInstanceSchema.parse({ ...baseInstance, status: "completed" }),
-    ).toThrow(/completed instance requires completedAt/);
+    expect(() => WorkflowInstanceSchema.parse({ ...baseInstance, status: "completed" })).toThrow(
+      /completed instance requires completedAt/,
+    );
   });
 
   it("rejects cancelled without cancelledReason", () => {
@@ -273,14 +269,10 @@ describe("isInstanceActive / isInstanceTerminal", () => {
 
 describe("isInstanceTimedOut", () => {
   it("returns true past timeoutAt for active instance", () => {
-    expect(
-      isInstanceTimedOut(baseInstance, new Date("2026-05-24T00:00:00Z")),
-    ).toBe(true);
+    expect(isInstanceTimedOut(baseInstance, new Date("2026-05-24T00:00:00Z"))).toBe(true);
   });
   it("returns false within timeout", () => {
-    expect(
-      isInstanceTimedOut(baseInstance, new Date("2026-05-18T00:00:00Z")),
-    ).toBe(false);
+    expect(isInstanceTimedOut(baseInstance, new Date("2026-05-18T00:00:00Z"))).toBe(false);
   });
   it("returns false for terminal instance even past timeout", () => {
     const completed: WorkflowInstance = {
@@ -288,28 +280,20 @@ describe("isInstanceTimedOut", () => {
       status: "completed",
       completedAt: "2026-05-16T11:00:00.000Z",
     };
-    expect(
-      isInstanceTimedOut(completed, new Date("2026-05-24T00:00:00Z")),
-    ).toBe(false);
+    expect(isInstanceTimedOut(completed, new Date("2026-05-24T00:00:00Z"))).toBe(false);
   });
 });
 
 describe("elapsedSinceLastTransitionSeconds", () => {
   it("returns positive elapsed seconds", () => {
-    expect(
-      elapsedSinceLastTransitionSeconds(
-        baseInstance,
-        new Date("2026-05-16T10:05:00Z"),
-      ),
-    ).toBe(295);
+    expect(elapsedSinceLastTransitionSeconds(baseInstance, new Date("2026-05-16T10:05:00Z"))).toBe(
+      295,
+    );
   });
   it("returns 0 when now precedes lastTransitionAt", () => {
-    expect(
-      elapsedSinceLastTransitionSeconds(
-        baseInstance,
-        new Date("2026-05-16T10:00:00Z"),
-      ),
-    ).toBe(0);
+    expect(elapsedSinceLastTransitionSeconds(baseInstance, new Date("2026-05-16T10:00:00Z"))).toBe(
+      0,
+    );
   });
 });
 
@@ -374,10 +358,7 @@ describe("instance cancellation vocabulary", () => {
   });
 
   it("names ADR-0315's two activity checkpoints and nothing else", () => {
-    expect(ACTIVITY_CANCELLATION_CHECKPOINTS).toEqual([
-      "before_handler",
-      "cooperative_abort",
-    ]);
+    expect(ACTIVITY_CANCELLATION_CHECKPOINTS).toEqual(["before_handler", "cooperative_abort"]);
   });
 
   it("offers exactly two dispositions and five outcomes", () => {
@@ -402,9 +383,7 @@ describe("InstanceCancellationRequestSchema", () => {
   it("refuses a request that omits the disposition", () => {
     const { disposition, ...withoutDisposition } = request;
     void disposition;
-    expect(InstanceCancellationRequestSchema.safeParse(withoutDisposition).success).toBe(
-      false,
-    );
+    expect(InstanceCancellationRequestSchema.safeParse(withoutDisposition).success).toBe(false);
   });
 
   it("has no schema default for the disposition, because a default is applied to silence", () => {
@@ -414,9 +393,9 @@ describe("InstanceCancellationRequestSchema", () => {
   });
 
   it("requires a reason, since a cancelled instance's own schema requires one", () => {
-    expect(
-      InstanceCancellationRequestSchema.safeParse({ ...request, reason: "" }).success,
-    ).toBe(false);
+    expect(InstanceCancellationRequestSchema.safeParse({ ...request, reason: "" }).success).toBe(
+      false,
+    );
     const cancelled = WorkflowInstanceSchema.safeParse({
       ...baseInstance,
       status: "cancelled",

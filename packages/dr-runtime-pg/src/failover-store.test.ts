@@ -8,10 +8,7 @@ import {
   type FailoverStatus,
 } from "@crossengin/dr";
 import { FailoverExecutor } from "@crossengin/dr-runtime";
-import {
-  FAILOVER_MUTABLE_COLUMNS,
-  PostgresDrFailoverStore,
-} from "./failover-store.js";
+import { FAILOVER_MUTABLE_COLUMNS, PostgresDrFailoverStore } from "./failover-store.js";
 import {
   DrFailoverExecutionRecordSchema,
   SET_PLATFORM_RECORD_WRITE_SQL,
@@ -36,7 +33,8 @@ import {
  */
 function written(capture: readonly Captured[]): Captured {
   const found = capture.find((c) => !c.sql.includes("set_config"));
-  if (found === undefined) throw new Error("no statement other than the session setting was issued");
+  if (found === undefined)
+    throw new Error("no statement other than the session setting was issued");
   return found;
 }
 
@@ -175,7 +173,14 @@ describe("FAILOVER_MUTABLE_COLUMNS is derived from the state machine", () => {
 
   /** Every field any legal transition changes, over every reachable edge. */
   function contractMutableKeys(): ReadonlySet<string> {
-    const planned = failover({ status: "queued", startedAt: null, completedAt: null, durationSeconds: null, actualRpoSeconds: null, actualRtoSeconds: null });
+    const planned = failover({
+      status: "queued",
+      startedAt: null,
+      completedAt: null,
+      durationSeconds: null,
+      actualRpoSeconds: null,
+      actualRtoSeconds: null,
+    });
     const reached = new Map<FailoverStatus, FailoverRecord>([["queued", planned]]);
     const mutable = new Set<string>();
     const queue: FailoverStatus[] = ["queued"];
@@ -214,16 +219,18 @@ describe("FAILOVER_MUTABLE_COLUMNS is derived from the state machine", () => {
     // The declaration, the scope and the conflict key — plus `incident_ticket_id`, which is
     // immutable because no edge in the map writes it: `planFailover` is its only producer and the
     // triggers that require it cannot change either.
-    expect(immutable.sort()).toEqual([
-      "execution_id",
-      "from_region",
-      "incident_ticket_id",
-      "tenant_id",
-      "tier",
-      "to_region",
-      "triggered_at",
-      "trigger",
-    ].sort());
+    expect(immutable.sort()).toEqual(
+      [
+        "execution_id",
+        "from_region",
+        "incident_ticket_id",
+        "tenant_id",
+        "tier",
+        "to_region",
+        "triggered_at",
+        "trigger",
+      ].sort(),
+    );
     for (const c of immutable) {
       expect([...FAILOVER_MUTABLE_COLUMNS]).not.toContain(c);
     }
@@ -337,9 +344,7 @@ describe("PostgresDrFailoverStore.countSince", () => {
   });
 
   it("returns 0 when there are no rows", async () => {
-    const store = new PostgresDrFailoverStore(
-      mockConnection(undefined, { rows: [], rowCount: 0 }),
-    );
+    const store = new PostgresDrFailoverStore(mockConnection(undefined, { rows: [], rowCount: 0 }));
     expect(await store.countSince(null, new Date(NOW))).toBe(0);
   });
 });

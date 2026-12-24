@@ -70,7 +70,10 @@ export interface SchemaSurveyLike {
    * re-establishes it under the per-tenant lock, which is the answer that decides — so a console can
    * show an operator "this would also drop X" before they approve.
    */
-  readonly collateral: ReadonlyArray<{ readonly description: string; readonly schema: string | null }>;
+  readonly collateral: ReadonlyArray<{
+    readonly description: string;
+    readonly schema: string | null;
+  }>;
 }
 
 export interface SchemaErasureLike {
@@ -115,7 +118,7 @@ const SCHEMA_NOT_DROPPABLE_BODY = Object.freeze({
   detail:
     "the role the deletion pipeline connects as cannot drop this tenant's per-tenant schema, which " +
     "another role owns; nothing was surveyed or changed. Set DELETION_PGUSER to the schema's owner or " +
-    "a superuser (deploy/README.md, \"The database roles\")",
+    'a superuser (deploy/README.md, "The database roles")',
 });
 
 export const TENANT_SCHEMA_SURVEY_OPERATION = "platform.tenant_schema_surveyed";
@@ -265,7 +268,10 @@ function buildSurveyHandler(ctx: TenantErasureRoutesContext): Handler {
   return async (input) => {
     if (input.principal === null) return json(401, { error: "authentication_required" });
     if (!authorized(ctx, input.principal)) {
-      return json(403, { error: "forbidden", detail: "surveying a tenant's schema is not granted to this role" });
+      return json(403, {
+        error: "forbidden",
+        detail: "surveying a tenant's schema is not granted to this role",
+      });
     }
     const tenantId = input.params["id"] ?? "";
     if (!UUID_RE.test(tenantId)) {
@@ -275,8 +281,12 @@ function buildSurveyHandler(ctx: TenantErasureRoutesContext): Handler {
     try {
       survey = await ctx.eraser.survey(tenantId);
     } catch (err) {
-      if (err instanceof SchemaNotDroppableByDeletionRole) return json(503, SCHEMA_NOT_DROPPABLE_BODY);
-      return json(503, { error: "survey_unavailable", detail: "the tenant's schema could not be surveyed" });
+      if (err instanceof SchemaNotDroppableByDeletionRole)
+        return json(503, SCHEMA_NOT_DROPPABLE_BODY);
+      return json(503, {
+        error: "survey_unavailable",
+        detail: "the tenant's schema could not be surveyed",
+      });
     }
     const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();
     // A survey reads exactly what a deletion would destroy, so it is recorded — but a failure to
@@ -321,7 +331,10 @@ function buildEraseHandler(ctx: TenantErasureRoutesContext): Handler {
   return async (input) => {
     if (input.principal === null) return json(401, { error: "authentication_required" });
     if (!authorized(ctx, input.principal)) {
-      return json(403, { error: "forbidden", detail: "erasing a tenant's schema is not granted to this role" });
+      return json(403, {
+        error: "forbidden",
+        detail: "erasing a tenant's schema is not granted to this role",
+      });
     }
     const tenantId = input.params["id"] ?? "";
     if (!UUID_RE.test(tenantId)) {
@@ -364,11 +377,15 @@ function buildEraseHandler(ctx: TenantErasureRoutesContext): Handler {
     try {
       erasure = await ctx.eraser.erase(tenantId, { executedBy, approvedBy });
     } catch (err) {
-      if (err instanceof SchemaNotDroppableByDeletionRole) return json(503, SCHEMA_NOT_DROPPABLE_BODY);
+      if (err instanceof SchemaNotDroppableByDeletionRole)
+        return json(503, SCHEMA_NOT_DROPPABLE_BODY);
       // Includes the "dropped but still present" guard, which rolls back rather than reporting
       // success. No detail: the message can name the schema's internals.
       ctx.onRecordError?.(err, TENANT_SCHEMA_ERASED_OPERATION);
-      return json(503, { error: "erasure_failed", detail: "the schema was not erased; nothing was changed" });
+      return json(503, {
+        error: "erasure_failed",
+        detail: "the schema was not erased; nothing was changed",
+      });
     }
 
     const at = (ctx.clock ?? ((): Date => new Date()))().toISOString();

@@ -27,14 +27,28 @@ export interface ReceivedCheck {
 }
 
 export type LineMatch =
-  | { readonly status: "matched"; readonly id: string; readonly by: string; readonly label: string | null }
+  | {
+      readonly status: "matched";
+      readonly id: string;
+      readonly by: string;
+      readonly label: string | null;
+    }
   | { readonly status: "ambiguous"; readonly by: string; readonly ids: readonly string[] }
   | { readonly status: "none" }
   | { readonly status: "not_searched"; readonly reason: string };
 
 export type VendorMatch =
-  | { readonly status: "matched"; readonly by: "tax_id" | "name"; readonly vendorId: string; readonly name: string | null }
-  | { readonly status: "ambiguous"; readonly by: "tax_id" | "name"; readonly vendorIds: readonly string[] }
+  | {
+      readonly status: "matched";
+      readonly by: "tax_id" | "name";
+      readonly vendorId: string;
+      readonly name: string | null;
+    }
+  | {
+      readonly status: "ambiguous";
+      readonly by: "tax_id" | "name";
+      readonly vendorIds: readonly string[];
+    }
   | { readonly status: "new"; readonly name: string | null; readonly taxId: string | null }
   | { readonly status: "not_searched"; readonly reason: string };
 
@@ -47,7 +61,11 @@ export interface ReceivedDocumentSummary {
   readonly currency: string;
   readonly supplier: { readonly taxId: string | null; readonly name: string | null };
   readonly references: readonly string[];
-  readonly totals: { readonly taxInclusive: string | null; readonly payable: string | null; readonly withholding: string | null };
+  readonly totals: {
+    readonly taxInclusive: string | null;
+    readonly payable: string | null;
+    readonly withholding: string | null;
+  };
 }
 
 export interface ReceivedProposal {
@@ -56,7 +74,10 @@ export interface ReceivedProposal {
   readonly document: ReceivedDocumentSummary;
   readonly checks: readonly ReceivedCheck[];
   readonly vendor: VendorMatch & { readonly searched?: number; readonly complete?: boolean };
-  readonly bill: { readonly fields: Readonly<Record<string, string>>; readonly stillRequired: readonly string[] };
+  readonly bill: {
+    readonly fields: Readonly<Record<string, string>>;
+    readonly stillRequired: readonly string[];
+  };
   readonly lines:
     | readonly {
         readonly fields: Readonly<Record<string, string>>;
@@ -68,8 +89,18 @@ export interface ReceivedProposal {
   readonly linesWithheld: string | null;
   readonly adjusts: readonly { readonly reference: string; readonly billId: string | null }[];
   readonly finerThanCurrency: readonly string[];
-  readonly withheld: readonly { readonly entity: string; readonly field: string; readonly line?: number; readonly reason: string }[];
-  readonly issues: readonly { readonly entity: string; readonly field: string; readonly line?: number; readonly read: string }[];
+  readonly withheld: readonly {
+    readonly entity: string;
+    readonly field: string;
+    readonly line?: number;
+    readonly reason: string;
+  }[];
+  readonly issues: readonly {
+    readonly entity: string;
+    readonly field: string;
+    readonly line?: number;
+    readonly read: string;
+  }[];
 }
 
 export interface ReceivedSubmission {
@@ -95,7 +126,9 @@ export interface ReceivedRecord {
 /** Why a chosen file is not sent, or null. */
 export function receivedFileRefusal(file: { readonly size: number }): string | null {
   if (file.size > MAX_RECEIVED_EINVOICE_BYTES) {
-    return tr("receivedEinvoice.fileTooLarge", { v0: (MAX_RECEIVED_EINVOICE_BYTES / (1024 * 1024)).toString() });
+    return tr("receivedEinvoice.fileTooLarge", {
+      v0: (MAX_RECEIVED_EINVOICE_BYTES / (1024 * 1024)).toString(),
+    });
   }
   return null;
 }
@@ -115,7 +148,10 @@ export function readReceivedEinvoice(text: string): Promise<ReceivedProposal> {
   return post<ReceivedProposal>(RECEIVED_EINVOICE_READ_PATH, { document: { text } });
 }
 
-export function submitReceivedEinvoice(text: string, choice: ReceivedSubmission): Promise<{ readonly billId: string; readonly receivedId: string }> {
+export function submitReceivedEinvoice(
+  text: string,
+  choice: ReceivedSubmission,
+): Promise<{ readonly billId: string; readonly receivedId: string }> {
   return post(RECEIVED_EINVOICE_SUBMIT_PATH, {
     document: { text },
     vendorId: choice.vendorId,
@@ -126,7 +162,9 @@ export function submitReceivedEinvoice(text: string, choice: ReceivedSubmission)
 
 /** What was recorded for a bill, or null when the bill was not recorded from an e-invoice or the route is not served. */
 export async function receivedForBill(billId: string): Promise<ReceivedRecord | null> {
-  const res = await fetch(`${RECEIVED_EINVOICE_SUBMIT_PATH}/${encodeURIComponent(billId)}`, { headers: { accept: "application/json" } });
+  const res = await fetch(`${RECEIVED_EINVOICE_SUBMIT_PATH}/${encodeURIComponent(billId)}`, {
+    headers: { accept: "application/json" },
+  });
   if (handleUnauthorized(res)) throw new ApiError(401, "");
   if (res.status === 404) return null;
   if (!res.ok) throw new ApiError(res.status, await res.text().catch(() => res.statusText));

@@ -14,10 +14,13 @@ const TENANT = "00000000-0000-4000-8000-000000000001";
 const TABLE = "meta.operate_entity_records";
 
 function pgError(code: string, constraint: string): Error & { code: string; constraint: string } {
-  return Object.assign(new Error(`duplicate key value violates unique constraint "${constraint}"`), {
-    code,
-    constraint,
-  });
+  return Object.assign(
+    new Error(`duplicate key value violates unique constraint "${constraint}"`),
+    {
+      code,
+      constraint,
+    },
+  );
 }
 
 /** A connection whose one INSERT raises `error`; every other statement is a fault in the fake. */
@@ -72,8 +75,12 @@ describe("a create of an id the tenant already holds on the document store (ADR-
   });
 
   it("is a key violation only for 23505 on that constraint", () => {
-    expect(isDocumentRecordKeyViolation(pgError("23505", DOCUMENT_RECORD_KEY_CONSTRAINT))).toBe(true);
-    expect(isDocumentRecordKeyViolation(pgError("23503", DOCUMENT_RECORD_KEY_CONSTRAINT))).toBe(false);
+    expect(isDocumentRecordKeyViolation(pgError("23505", DOCUMENT_RECORD_KEY_CONSTRAINT))).toBe(
+      true,
+    );
+    expect(isDocumentRecordKeyViolation(pgError("23503", DOCUMENT_RECORD_KEY_CONSTRAINT))).toBe(
+      false,
+    );
     expect(isDocumentRecordKeyViolation(pgError("23505", "something_else"))).toBe(false);
     expect(isDocumentRecordKeyViolation(new Error("x"))).toBe(false);
     expect(isDocumentRecordKeyViolation(null)).toBe(false);

@@ -1,14 +1,16 @@
 import { assertScopeTenantId, type PgConnection } from "@crossengin/kernel-pg";
-import type { ActivityKind, ActivityStatus, WorkflowDefinition, WorkflowEvent } from "@crossengin/workflow-engine";
+import type {
+  ActivityKind,
+  ActivityStatus,
+  WorkflowDefinition,
+  WorkflowEvent,
+} from "@crossengin/workflow-engine";
 import { type EventLog, projectInstance } from "@crossengin/workflow-runtime";
 
 import { projectPersistableActivities } from "./activity-provenance.js";
 import { PostgresActivityStore } from "./activity-store.js";
 import { PostgresEventLog } from "./event-log.js";
-import {
-  WorkflowDefinitionIdResolver,
-  WorkflowInstanceIdResolver,
-} from "./id-mapping.js";
+import { WorkflowDefinitionIdResolver, WorkflowInstanceIdResolver } from "./id-mapping.js";
 import { PostgresInstanceStore } from "./instance-store.js";
 import { projectPersistableSignals } from "./signal-provenance.js";
 import { PostgresSignalDeduplicator, PostgresSignalStore } from "./signal-store.js";
@@ -68,7 +70,11 @@ export function transactionalAppendUnit(
       const definitionResolver = resolvers.definitionResolver.boundTo(tx);
       return work({
         inner: new PostgresEventLog({ conn: tx, instanceResolver, ambientTenantScope: false }),
-        instanceStore: new PostgresInstanceStore({ conn: tx, instanceResolver, definitionResolver }),
+        instanceStore: new PostgresInstanceStore({
+          conn: tx,
+          instanceResolver,
+          definitionResolver,
+        }),
         activityStore: new PostgresActivityStore({ conn: tx, instanceResolver }),
         signalStore: new PostgresSignalStore({ conn: tx, instanceResolver }),
         timerStore: new PostgresTimerStore({ conn: tx, instanceResolver }),
@@ -186,7 +192,10 @@ export class ProjectingEventLog implements EventLog {
     return this.inner.count();
   }
 
-  private async persistProjections(scope: ProjectionWriteScope, event: WorkflowEvent): Promise<void> {
+  private async persistProjections(
+    scope: ProjectionWriteScope,
+    event: WorkflowEvent,
+  ): Promise<void> {
     const events = await scope.inner.listByInstance(event.instanceId);
     if (events.length === 0) return;
 

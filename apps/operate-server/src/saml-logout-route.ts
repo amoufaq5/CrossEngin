@@ -2,7 +2,11 @@ import type { PathSegment, RouteDefinition } from "@crossengin/api-gateway";
 import { principalUserId } from "@crossengin/api-gateway";
 import type { Handler, HandlerOutput } from "@crossengin/api-gateway-runtime";
 import type { ExtraGatewayRoute } from "@crossengin/operate-runtime";
-import { buildSamlLogoutRequestXml, buildSignedRedirectUrl, newSamlRequestId } from "@crossengin/sso";
+import {
+  buildSamlLogoutRequestXml,
+  buildSignedRedirectUrl,
+  newSamlRequestId,
+} from "@crossengin/sso";
 
 import type { SamlServiceProvider } from "./saml-env.js";
 import type { SamlLoginAudit } from "./saml-login-route.js";
@@ -51,27 +55,40 @@ export interface SamlLogoutRouteContext {
 
 const json = (status: number, body: unknown): HandlerOutput => ({ kind: "json", status, body });
 
-const notReached = (reason: SamlLogoutNotReached): HandlerOutput => json(200, { redirectUrl: null, reason });
+const notReached = (reason: SamlLogoutNotReached): HandlerOutput =>
+  json(200, { redirectUrl: null, reason });
 
 export function buildSamlLogoutHandler(ctx: SamlLogoutRouteContext): Handler {
   return async ({ principal }): Promise<HandlerOutput> => {
     if (principal === null || principal.tenantId === null) {
-      return json(401, { error: "authentication_required", detail: "sign-out needs a signed-in session" });
+      return json(401, {
+        error: "authentication_required",
+        detail: "sign-out needs a signed-in session",
+      });
     }
     const userId = principalUserId(principal);
     if (userId === null) {
-      return json(403, { error: "principal_names_no_person", detail: "only a person's session can be signed out" });
+      return json(403, {
+        error: "principal_names_no_person",
+        detail: "only a person's session can be signed out",
+      });
     }
     const tenantId = principal.tenantId;
     const provider = await ctx.providers.get(tenantId);
     if (provider === null) return notReached("provider_absent");
-    if (provider.sloUrl === null || provider.spKeys === null) return notReached("logout_not_configured");
+    if (provider.sloUrl === null || provider.spKeys === null)
+      return notReached("logout_not_configured");
     if (ctx.keySealing === null) return notReached("keys_unavailable");
     const subject = await ctx.providers.subjectSession(tenantId, provider.idpEntityId, userId);
     if (subject === null) return notReached("not_linked");
     let signingKey;
     try {
-      signingKey = openSpPrivateKey(ctx.keySealing, tenantId, "signing", provider.spKeys.spSigningKeySealed);
+      signingKey = openSpPrivateKey(
+        ctx.keySealing,
+        tenantId,
+        "signing",
+        provider.spKeys.spSigningKeySealed,
+      );
     } catch (err) {
       if (!(err instanceof SamlSpKeyUnopenable)) throw err;
       ctx.onError?.(err);
@@ -80,10 +97,19 @@ export function buildSamlLogoutHandler(ctx: SamlLogoutRouteContext): Handler {
     // The signing key is opened before anything ends, so a request this server cannot sign never
     // costs the person a session they would then have to end a second way.
     const ended = await ctx.endSessions(userId);
-    if (!ended) return json(401, { error: "authentication_required", detail: "this session names a user that no longer exists" });
+    if (!ended)
+      return json(401, {
+        error: "authentication_required",
+        detail: "this session names a user that no longer exists",
+      });
     if (ctx.audit !== null) {
       try {
-        await ctx.audit.loggedOut({ userId, tenantId, idpEntityId: provider.idpEntityId, initiatedBy: "service_provider" });
+        await ctx.audit.loggedOut({
+          userId,
+          tenantId,
+          idpEntityId: provider.idpEntityId,
+          initiatedBy: "service_provider",
+        });
       } catch (err) {
         // The sessions have ended; a lost record must not make the sign-out look as if it failed.
         ctx.onError?.(err);
@@ -113,7 +139,10 @@ export function buildSamlLogoutHandler(ctx: SamlLogoutRouteContext): Handler {
 }
 
 function route(): RouteDefinition {
-  const pathSegments: PathSegment[] = ["v1", "account", "saml-logout"].map((value) => ({ kind: "literal", value }));
+  const pathSegments: PathSegment[] = ["v1", "account", "saml-logout"].map((value) => ({
+    kind: "literal",
+    value,
+  }));
   return {
     id: "rt_account_saml_logout",
     operationId: SAML_LOGOUT_OPERATION,

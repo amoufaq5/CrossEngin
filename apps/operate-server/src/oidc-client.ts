@@ -149,7 +149,9 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array | null
 function jsonObject(bytes: Uint8Array): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+    return v !== null && typeof v === "object" && !Array.isArray(v)
+      ? (v as Record<string, unknown>)
+      : null;
   } catch {
     return null;
   }
@@ -159,7 +161,10 @@ const stringArray = (v: unknown): readonly string[] | null =>
   Array.isArray(v) && v.every((s): s is string => typeof s === "string") ? v : null;
 
 export class OidcIssuerDirectory {
-  private readonly discoveries = new Map<string, { readonly doc: OidcDiscovery; readonly at: number }>();
+  private readonly discoveries = new Map<
+    string,
+    { readonly doc: OidcDiscovery; readonly at: number }
+  >();
   private readonly keySets = new Map<string, { readonly jwks: Jwks; readonly at: number }>();
   private readonly inFlight = new Map<string, Promise<unknown>>();
   private readonly now: () => number;
@@ -181,12 +186,20 @@ export class OidcIssuerDirectory {
         signal: AbortSignal.timeout(this.options.timeoutMs ?? DEFAULT_OIDC_FETCH_TIMEOUT_MS),
       });
     } catch (err) {
-      throw new OidcProviderUnavailable(unreachable, err instanceof Error ? err.name : "fetch failed");
+      throw new OidcProviderUnavailable(
+        unreachable,
+        err instanceof Error ? err.name : "fetch failed",
+      );
     }
-    const bytes = await readCapped(res, this.options.maxResponseBytes ?? DEFAULT_OIDC_MAX_RESPONSE_BYTES).catch(
-      () => null,
-    );
-    if (bytes === null) throw new OidcProviderUnavailable(unreachable, "response unreadable or over the size ceiling");
+    const bytes = await readCapped(
+      res,
+      this.options.maxResponseBytes ?? DEFAULT_OIDC_MAX_RESPONSE_BYTES,
+    ).catch(() => null);
+    if (bytes === null)
+      throw new OidcProviderUnavailable(
+        unreachable,
+        "response unreadable or over the size ceiling",
+      );
     return { status: res.status, body: jsonObject(bytes) };
   }
 
@@ -201,26 +214,44 @@ export class OidcIssuerDirectory {
   /** The issuer's discovery document, cached for the TTL. Throws `OidcProviderUnavailable`. */
   async discover(issuer: string): Promise<OidcDiscovery> {
     const cached = this.discoveries.get(issuer);
-    if (cached !== undefined && this.now() - cached.at < (this.options.discoveryTtlMs ?? DEFAULT_OIDC_DISCOVERY_TTL_MS)) {
+    if (
+      cached !== undefined &&
+      this.now() - cached.at < (this.options.discoveryTtlMs ?? DEFAULT_OIDC_DISCOVERY_TTL_MS)
+    ) {
       return cached.doc;
     }
     return this.collapse(`d:${issuer}`, async () => {
       if (!isAcceptableOidcUrl(issuer)) {
-        throw new OidcProviderUnavailable("endpoint_not_https", "the issuer is not https (or http to loopback)");
+        throw new OidcProviderUnavailable(
+          "endpoint_not_https",
+          "the issuer is not https (or http to loopback)",
+        );
       }
       const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
-      const { status, body } = await this.getJson(url, { method: "GET", headers: { accept: "application/json" } }, "discovery_unreachable");
+      const { status, body } = await this.getJson(
+        url,
+        { method: "GET", headers: { accept: "application/json" } },
+        "discovery_unreachable",
+      );
       if (status !== 200 || body === null) {
-        throw new OidcProviderUnavailable("discovery_invalid", `discovery answered ${status.toString()}${body === null ? " with no JSON object" : ""}`);
+        throw new OidcProviderUnavailable(
+          "discovery_invalid",
+          `discovery answered ${status.toString()}${body === null ? " with no JSON object" : ""}`,
+        );
       }
       if (body["issuer"] !== issuer) {
-        throw new OidcProviderUnavailable("discovery_issuer_mismatch", "the document's issuer is not the configured issuer");
+        throw new OidcProviderUnavailable(
+          "discovery_issuer_mismatch",
+          "the document's issuer is not the configured issuer",
+        );
       }
       const endpoints = ["authorization_endpoint", "token_endpoint", "jwks_uri"] as const;
       for (const field of endpoints) {
         const v = body[field];
-        if (typeof v !== "string") throw new OidcProviderUnavailable("discovery_invalid", `${field} is absent`);
-        if (!isAcceptableOidcUrl(v)) throw new OidcProviderUnavailable("endpoint_not_https", `${field} is not https`);
+        if (typeof v !== "string")
+          throw new OidcProviderUnavailable("discovery_invalid", `${field} is absent`);
+        if (!isAcceptableOidcUrl(v))
+          throw new OidcProviderUnavailable("endpoint_not_https", `${field} is not https`);
       }
       // PKCE with S256 is required of every client here, public or not, so a provider that says it
       // cannot do S256 is refused at discovery rather than at the first token exchange. A document
@@ -228,7 +259,10 @@ export class OidcIssuerDirectory {
       // support S256 without always advertising it.
       const methods = stringArray(body["code_challenge_methods_supported"]);
       if (methods !== null && !methods.includes("S256")) {
-        throw new OidcProviderUnavailable("pkce_s256_unsupported", "code_challenge_methods_supported does not list S256");
+        throw new OidcProviderUnavailable(
+          "pkce_s256_unsupported",
+          "code_challenge_methods_supported does not list S256",
+        );
       }
       const doc: OidcDiscovery = {
         issuer,
@@ -260,10 +294,15 @@ export class OidcIssuerDirectory {
       );
       const keys = body?.["keys"];
       if (status !== 200 || !Array.isArray(keys)) {
-        throw new OidcProviderUnavailable("jwks_invalid", `the JWKS answered ${status.toString()} without a keys array`);
+        throw new OidcProviderUnavailable(
+          "jwks_invalid",
+          `the JWKS answered ${status.toString()} without a keys array`,
+        );
       }
       const jwks: Jwks = {
-        keys: keys.filter((k): k is Jwk => k !== null && typeof k === "object" && !Array.isArray(k)),
+        keys: keys.filter(
+          (k): k is Jwk => k !== null && typeof k === "object" && !Array.isArray(k),
+        ),
       };
       this.keySets.set(discovery.jwksUri, { jwks, at: this.now() });
       return jwks;
@@ -302,7 +341,9 @@ export class OidcIssuerDirectory {
     } else {
       const methods = discovery.tokenEndpointAuthMethods;
       const usePost =
-        methods !== null && !methods.includes("client_secret_basic") && methods.includes("client_secret_post");
+        methods !== null &&
+        !methods.includes("client_secret_basic") &&
+        methods.includes("client_secret_post");
       if (usePost) {
         form.set("client_id", input.clientId);
         form.set("client_secret", input.clientSecret);
@@ -320,7 +361,9 @@ export class OidcIssuerDirectory {
     );
     if (status === 400 || status === 401) {
       const code = body?.["error"];
-      throw new OidcTokenRefused(typeof code === "string" && ERROR_CODE_RE.test(code) ? code : "unspecified");
+      throw new OidcTokenRefused(
+        typeof code === "string" && ERROR_CODE_RE.test(code) ? code : "unspecified",
+      );
     }
     const idToken = body?.["id_token"];
     if (status !== 200 || typeof idToken !== "string" || idToken.length === 0) {
@@ -330,6 +373,9 @@ export class OidcIssuerDirectory {
       );
     }
     const accessToken = body?.["access_token"];
-    return { idToken, accessToken: typeof accessToken === "string" && accessToken !== "" ? accessToken : null };
+    return {
+      idToken,
+      accessToken: typeof accessToken === "string" && accessToken !== "" ? accessToken : null,
+    };
   }
 }

@@ -154,7 +154,5 @@ export const ERP_CONSTRUCTION_ENTITIES: readonly Entity[] = [
   SUBCONTRACTOR_ENTITY,
   WORK_ORDER_ENTITY,
 ].map((e) =>
-  CONSTRUCTION_MODULES[e.name] !== undefined
-    ? { ...e, module: CONSTRUCTION_MODULES[e.name] }
-    : e,
+  CONSTRUCTION_MODULES[e.name] !== undefined ? { ...e, module: CONSTRUCTION_MODULES[e.name] } : e,
 );

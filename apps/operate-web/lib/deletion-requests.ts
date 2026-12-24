@@ -119,14 +119,22 @@ export interface RowActions {
   readonly extend: boolean;
 }
 
-const UNANSWERED: ReadonlySet<string> = new Set(["submitted", "verified", "in_progress", "deferred"]);
+const UNANSWERED: ReadonlySet<string> = new Set([
+  "submitted",
+  "verified",
+  "in_progress",
+  "deferred",
+]);
 
-export function rowActions(handle: Pick<DeletionRequestHandle, "status" | "deadlineExtendedAt">): RowActions {
+export function rowActions(
+  handle: Pick<DeletionRequestHandle, "status" | "deadlineExtendedAt">,
+): RowActions {
   return {
     verify: handle.status === "submitted",
     // `in_progress` is deliberately not offered: a running deletion is resolved by reconciling it
     // from evidence, never by a person declaring it refused while the runner may have committed.
-    reject: handle.status === "submitted" || handle.status === "verified" || handle.status === "deferred",
+    reject:
+      handle.status === "submitted" || handle.status === "verified" || handle.status === "deferred",
     // Article 12(3) allows one extension, of a request not yet answered. `deadlineExtendedAt` is known
     // only on a pending-list row; where it is unknown the server answers a second extension itself.
     extend: UNANSWERED.has(handle.status) && (handle.deadlineExtendedAt ?? null) === null,
@@ -134,8 +142,15 @@ export function rowActions(handle: Pick<DeletionRequestHandle, "status" | "deadl
 }
 
 /** Whether this viewer submitted the request, so the verify step must fall to somebody else. */
-export function viewerSubmitted(handle: Pick<DeletionRequestHandle, "submittedBy">, viewerUserId: string | null | undefined): boolean {
-  return typeof viewerUserId === "string" && viewerUserId !== "" && handle.submittedBy.toLowerCase() === viewerUserId.toLowerCase();
+export function viewerSubmitted(
+  handle: Pick<DeletionRequestHandle, "submittedBy">,
+  viewerUserId: string | null | undefined,
+): boolean {
+  return (
+    typeof viewerUserId === "string" &&
+    viewerUserId !== "" &&
+    handle.submittedBy.toLowerCase() === viewerUserId.toLowerCase()
+  );
 }
 
 function isoDay(ms: number): string {
@@ -158,7 +173,9 @@ export function extensionCeilingDay(submittedAt: string): string | null {
  * The day the extension form starts on: two months after the current deadline, as Article 12(3)
  * allows, or the ceiling when that is sooner. Null when the handle's instants cannot be read.
  */
-export function defaultExtensionDay(handle: Pick<DeletionRequestHandle, "submittedAt" | "deadlineAt">): string | null {
+export function defaultExtensionDay(
+  handle: Pick<DeletionRequestHandle, "submittedAt" | "deadlineAt">,
+): string | null {
   const ceiling = extensionCeilingDay(handle.submittedAt);
   const deadline = Date.parse(handle.deadlineAt);
   if (ceiling === null || Number.isNaN(deadline)) return null;
@@ -191,7 +208,11 @@ async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function postJson<T>(path: string, body: unknown, headers: Readonly<Record<string, string>> = {}): Promise<T> {
+async function postJson<T>(
+  path: string,
+  body: unknown,
+  headers: Readonly<Record<string, string>> = {},
+): Promise<T> {
   const res = await fetch(path, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json", ...headers },
@@ -202,7 +223,8 @@ async function postJson<T>(path: string, body: unknown, headers: Readonly<Record
 }
 
 export function listPending(standing?: string): Promise<PendingPage> {
-  const qs = standing !== undefined && standing !== "" ? `?standing=${encodeURIComponent(standing)}` : "";
+  const qs =
+    standing !== undefined && standing !== "" ? `?standing=${encodeURIComponent(standing)}` : "";
   return getJson<PendingPage>(`${BASE}/pending${qs}`);
 }
 
@@ -225,16 +247,28 @@ export function submitRequest(
   return postJson<DeletionRequestHandle>(BASE, body, { "idempotency-key": idempotencyKey });
 }
 
-export function verifyRequest(id: string, verificationMethod: VerificationMethod): Promise<DeletionRequestHandle> {
-  return postJson<DeletionRequestHandle>(`${BASE}/${encodeURIComponent(id)}/verify`, { verificationMethod });
+export function verifyRequest(
+  id: string,
+  verificationMethod: VerificationMethod,
+): Promise<DeletionRequestHandle> {
+  return postJson<DeletionRequestHandle>(`${BASE}/${encodeURIComponent(id)}/verify`, {
+    verificationMethod,
+  });
 }
 
 export function rejectRequest(id: string, reason: string): Promise<DeletionRequestHandle> {
   return postJson<DeletionRequestHandle>(`${BASE}/${encodeURIComponent(id)}/reject`, { reason });
 }
 
-export function extendDeadline(id: string, deadlineAt: string, reason: string): Promise<DeletionRequestHandle> {
-  return postJson<DeletionRequestHandle>(`${BASE}/${encodeURIComponent(id)}/extend-deadline`, { deadlineAt, reason });
+export function extendDeadline(
+  id: string,
+  deadlineAt: string,
+  reason: string,
+): Promise<DeletionRequestHandle> {
+  return postJson<DeletionRequestHandle>(`${BASE}/${encodeURIComponent(id)}/extend-deadline`, {
+    deadlineAt,
+    reason,
+  });
 }
 
 /**
@@ -251,7 +285,9 @@ export async function reconcileRequest(
     body: JSON.stringify({ acceptNeverCommitted }),
   });
   if (res.ok || res.status === 409) {
-    const body = (await res.json().catch(() => null)) as (DeletionRequestHandle & { reconciliation?: ReconciliationView }) | null;
+    const body = (await res.json().catch(() => null)) as
+      | (DeletionRequestHandle & { reconciliation?: ReconciliationView })
+      | null;
     if (body !== null && body.reconciliation !== undefined) {
       return body as DeletionRequestHandle & { readonly reconciliation: ReconciliationView };
     }
@@ -268,12 +304,16 @@ export async function reconcileRequest(
  * reconcile role reads that list and no single handle.
  */
 export async function deletionRequestsReachable(): Promise<boolean> {
-  const probe = await fetch(`${BASE}/dreq_reachability_probe`, { headers: { accept: "application/json" } }).catch(() => null);
+  const probe = await fetch(`${BASE}/dreq_reachability_probe`, {
+    headers: { accept: "application/json" },
+  }).catch(() => null);
   if (probe === null) return false;
   if (probe.status === 404) {
     const err = new ApiError(404, await probe.text().catch(() => ""));
     return err.code === "not_found" && !detailNamesNoRoute(err.detail);
   }
-  const pending = await fetch(`${BASE}/pending?limit=1`, { headers: { accept: "application/json" } }).catch(() => null);
+  const pending = await fetch(`${BASE}/pending?limit=1`, {
+    headers: { accept: "application/json" },
+  }).catch(() => null);
   return pending !== null && pending.ok;
 }

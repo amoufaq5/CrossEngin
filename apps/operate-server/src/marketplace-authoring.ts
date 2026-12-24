@@ -47,8 +47,10 @@ function guard(
   principal: ResolvedPrincipal | null,
   allowed: ReadonlySet<string>,
 ): { readonly principalId: string } | HandlerOutput {
-  if ((principal?.tenantId ?? null) === null) return json(401, { error: "authentication_required" });
-  if (!hasRole(ctx, principal, allowed)) return json(403, { error: "forbidden", detail: "insufficient role" });
+  if ((principal?.tenantId ?? null) === null)
+    return json(401, { error: "authentication_required" });
+  if (!hasRole(ctx, principal, allowed))
+    return json(403, { error: "forbidden", detail: "insufficient role" });
   const principalId = principal?.principalId ?? null;
   if (principalId === null) return json(401, { error: "principal_required" });
   return { principalId };
@@ -110,13 +112,16 @@ export type ReleaseVerificationView =
  * already published passed that gate under a registry that admitted it (or was edited to
  * `published` directly) and is in distribution, and a withdrawn row needs nothing, so it is silent.
  */
-const UNVERIFIED_RELEASE_REMEDY: Readonly<Record<PackVersionStatus, string | null>> = Object.freeze({
-  draft: "it cannot be submitted for review; an author or reviewer role can withdraw it",
-  in_review: "it cannot be passed or published; a reviewer can record a failed review, or an author or reviewer role can withdraw it",
-  published: "it is published and in distribution; an author or reviewer role should withdraw it",
-  deprecated: "it is deprecated and still listed; an author or reviewer role should withdraw it",
-  withdrawn: null,
-});
+const UNVERIFIED_RELEASE_REMEDY: Readonly<Record<PackVersionStatus, string | null>> = Object.freeze(
+  {
+    draft: "it cannot be submitted for review; an author or reviewer role can withdraw it",
+    in_review:
+      "it cannot be passed or published; a reviewer can record a failed review, or an author or reviewer role can withdraw it",
+    published: "it is published and in distribution; an author or reviewer role should withdraw it",
+    deprecated: "it is deprecated and still listed; an author or reviewer role should withdraw it",
+    withdrawn: null,
+  },
+);
 
 /**
  * The one log line for a stored version that does not verify, or `null` when the row needs nothing.
@@ -178,7 +183,10 @@ function withVerification(
   const v = ctx.engine.engine.verifyStored(record);
   if (v.ok) return { ...record, releaseVerification: { verified: true } };
   reporter.onRead(record, v.refusal);
-  return { ...record, releaseVerification: { verified: false, refusal: v.refusal, detail: v.detail } };
+  return {
+    ...record,
+    releaseVerification: { verified: false, refusal: v.refusal, detail: v.detail },
+  };
 }
 
 /** A refusal becomes its status; anything else is not a refusal and propagates as a 500. */
@@ -198,7 +206,8 @@ export function buildSubmitHandler(ctx: MarketplaceAuthoringContext): Handler {
     const g = guard(ctx, principal, ctx.authorRoles);
     if (isDenial(g)) return g;
     const parsed = PackSubmissionBodySchema.safeParse(parsedBody ?? {});
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     try {
       const version = await ctx.engine.submit(parsed.data);
       return json(201, { status: version.status, version });
@@ -216,7 +225,8 @@ async function loadVersion(
   const packId = params["packId"] ?? "";
   const version = params["version"] ?? "";
   const record = await ctx.store.getByPackVersion(packId, version);
-  if (record === null) return json(404, { error: "version_not_found", detail: `${packId}@${version}` });
+  if (record === null)
+    return json(404, { error: "version_not_found", detail: `${packId}@${version}` });
   return record;
 }
 
@@ -256,10 +266,13 @@ function step(
   };
 }
 
-function parseWith<T>(schema: z.ZodType<T>): (body: unknown) => HandlerOutput | Record<string, unknown> {
+function parseWith<T>(
+  schema: z.ZodType<T>,
+): (body: unknown) => HandlerOutput | Record<string, unknown> {
   return (body) => {
     const parsed = schema.safeParse(body);
-    if (!parsed.success) return json(400, { error: "invalid_request", detail: parsed.error.issues });
+    if (!parsed.success)
+      return json(400, { error: "invalid_request", detail: parsed.error.issues });
     return parsed.data as Record<string, unknown>;
   };
 }
@@ -274,7 +287,12 @@ export function buildMarketplaceAuthoringRoutes(
   // withdrawing is the platform taking a version out of distribution, which a publish grant already
   // implies; for a forged row the author is exactly the party who did not make it.
   const retireRoles: ReadonlySet<string> = new Set([...ctx.authorRoles, ...ctx.reviewerRoles]);
-  const v = (op: string, method: RouteDefinition["method"], segs: ReadonlyArray<string | { param: string }>, handler: Handler): ExtraGatewayRoute => ({
+  const v = (
+    op: string,
+    method: RouteDefinition["method"],
+    segs: ReadonlyArray<string | { param: string }>,
+    handler: Handler,
+  ): ExtraGatewayRoute => ({
     route: route(op, method, segs),
     handler,
   });
@@ -283,27 +301,61 @@ export function buildMarketplaceAuthoringRoutes(
     v(
       "authoring.packs.submitForReview",
       "POST",
-      ["v1", "authoring", "packs", { param: "packId" }, "versions", { param: "version" }, "submit-for-review"],
+      [
+        "v1",
+        "authoring",
+        "packs",
+        { param: "packId" },
+        "versions",
+        { param: "version" },
+        "submit-for-review",
+      ],
       step(ctx, reporter, ctx.authorRoles, null, (version) => ctx.engine.submitForReview(version)),
     ),
     v(
       "authoring.packs.review",
       "POST",
       ["v1", "authoring", "packs", { param: "packId" }, "versions", { param: "version" }, "review"],
-      step(ctx, reporter, ctx.reviewerRoles, parseWith(ReviewBodySchema), (version, reviewer, body) =>
-        ctx.engine.recordReview(version, { status: body["status"] as "passed" | "failed", reviewer }),
+      step(
+        ctx,
+        reporter,
+        ctx.reviewerRoles,
+        parseWith(ReviewBodySchema),
+        (version, reviewer, body) =>
+          ctx.engine.recordReview(version, {
+            status: body["status"] as "passed" | "failed",
+            reviewer,
+          }),
       ),
     ),
     v(
       "authoring.packs.publish",
       "POST",
-      ["v1", "authoring", "packs", { param: "packId" }, "versions", { param: "version" }, "publish"],
-      step(ctx, reporter, ctx.reviewerRoles, null, (version, publishedBy) => ctx.engine.publish(version, { publishedBy })),
+      [
+        "v1",
+        "authoring",
+        "packs",
+        { param: "packId" },
+        "versions",
+        { param: "version" },
+        "publish",
+      ],
+      step(ctx, reporter, ctx.reviewerRoles, null, (version, publishedBy) =>
+        ctx.engine.publish(version, { publishedBy }),
+      ),
     ),
     v(
       "authoring.packs.withdraw",
       "POST",
-      ["v1", "authoring", "packs", { param: "packId" }, "versions", { param: "version" }, "withdraw"],
+      [
+        "v1",
+        "authoring",
+        "packs",
+        { param: "packId" },
+        "versions",
+        { param: "version" },
+        "withdraw",
+      ],
       step(ctx, reporter, retireRoles, parseWith(RetireBodySchema), (version, _by, body) =>
         ctx.engine.withdraw(version, { reason: body["reason"] as string }),
       ),
@@ -314,21 +366,33 @@ export function buildMarketplaceAuthoringRoutes(
       ["v1", "authoring", "packs", { param: "packId" }, "versions", { param: "version" }],
       buildGetHandler(ctx, reporter),
     ),
-    v("authoring.packs.list", "GET", ["v1", "authoring", "packs", { param: "packId" }, "versions"], buildListHandler(ctx, reporter)),
+    v(
+      "authoring.packs.list",
+      "GET",
+      ["v1", "authoring", "packs", { param: "packId" }, "versions"],
+      buildListHandler(ctx, reporter),
+    ),
   ];
 }
 
-function buildGetHandler(ctx: MarketplaceAuthoringContext, reporter: UnverifiedReleaseReporter): Handler {
+function buildGetHandler(
+  ctx: MarketplaceAuthoringContext,
+  reporter: UnverifiedReleaseReporter,
+): Handler {
   return async ({ principal, params }) => {
     const g = guard(ctx, principal, ctx.authorRoles);
     if (isDenial(g)) return g;
     const loaded = await loadVersion(ctx, params);
-    if (loaded === null || (typeof loaded === "object" && "kind" in loaded)) return loaded as HandlerOutput;
+    if (loaded === null || (typeof loaded === "object" && "kind" in loaded))
+      return loaded as HandlerOutput;
     return json(200, { version: withVerification(ctx, reporter, loaded) });
   };
 }
 
-function buildListHandler(ctx: MarketplaceAuthoringContext, reporter: UnverifiedReleaseReporter): Handler {
+function buildListHandler(
+  ctx: MarketplaceAuthoringContext,
+  reporter: UnverifiedReleaseReporter,
+): Handler {
   return async ({ principal, params }) => {
     const g = guard(ctx, principal, ctx.authorRoles);
     if (isDenial(g)) return g;
@@ -346,9 +410,15 @@ function buildListHandler(ctx: MarketplaceAuthoringContext, reporter: Unverified
   };
 }
 
-function route(operationId: string, method: RouteDefinition["method"], segments: ReadonlyArray<string | { param: string }>): RouteDefinition {
+function route(
+  operationId: string,
+  method: RouteDefinition["method"],
+  segments: ReadonlyArray<string | { param: string }>,
+): RouteDefinition {
   const pathSegments: PathSegment[] = segments.map((s) =>
-    typeof s === "string" ? { kind: "literal", value: s } : { kind: "parameter", name: s.param, pattern: null },
+    typeof s === "string"
+      ? { kind: "literal", value: s }
+      : { kind: "parameter", name: s.param, pattern: null },
   );
   return {
     id: `rt_${operationId.replace(/[^a-z0-9]+/gi, "_")}`,

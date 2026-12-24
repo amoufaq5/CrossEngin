@@ -1,5 +1,9 @@
 import { API_KEY_HEADER } from "@crossengin/api-gateway";
-import { canonicalTenantId, DEFAULT_JWT_CLOCK_SKEW_SECONDS, verifyBearerJwt } from "@crossengin/api-gateway-runtime";
+import {
+  canonicalTenantId,
+  DEFAULT_JWT_CLOCK_SKEW_SECONDS,
+  verifyBearerJwt,
+} from "@crossengin/api-gateway-runtime";
 import {
   ManifestSchema,
   resolveManifest,
@@ -103,7 +107,8 @@ export function bearerTenantVerifier(
           nowSeconds: Math.floor(now() / 1000),
         },
       });
-      if (result.outcome !== "authenticated" || result.jwt === undefined) return { kind: "unverified" };
+      if (result.outcome !== "authenticated" || result.jwt === undefined)
+        return { kind: "unverified" };
       // The runtime's own reading of the claim (`typeof … === "string"`), so a token the gateway
       // treats as naming no tenant is treated so here too.
       const claim: unknown = result.jwt.payload.tenant_id;
@@ -146,7 +151,8 @@ export async function resolveRequestTenant(
   if (bearer === null) {
     // No Bearer, so the gateway authenticates `x-api-key` if anything — and only then.
     const apiKey = headerValue(raw.headers, API_KEY_HEADER);
-    const tenant = apiKey === null ? undefined : apiKeys.find((k) => k.key === apiKey.trim())?.tenantId;
+    const tenant =
+      apiKey === null ? undefined : apiKeys.find((k) => k.key === apiKey.trim())?.tenantId;
     return tenant === undefined ? null : canonicalTenantId(tenant);
   }
   // Canonical, the gateway's own spelling (ADR-0473): a spec naming an uppercase uuid used to route
@@ -314,7 +320,12 @@ export function staticServingSource(
 ): TenantServingSource {
   return {
     async servingFor(tenantId) {
-      return { stored: await source.activeManifestFor(tenantId), lineage, pack: null, readOnlyEntities: new Set() };
+      return {
+        stored: await source.activeManifestFor(tenantId),
+        lineage,
+        pack: null,
+        readOnlyEntities: new Set(),
+      };
     },
   };
 }
@@ -416,7 +427,9 @@ export class TenantGatewayCache {
   private readonly ttlMs: number;
   private readonly refusalRetryMs: number;
   private readonly now: () => number;
-  private readonly onInvalidManifest: ((tenantId: string, issues: readonly string[]) => void) | null;
+  private readonly onInvalidManifest:
+    | ((tenantId: string, issues: readonly string[]) => void)
+    | null;
   private readonly onBuildRefused:
     | ((tenantId: string, kind: GatewayBuildRefusalKind, detail: string) => void)
     | null;
@@ -547,7 +560,11 @@ export class TenantGatewayCache {
    * that is the fact an operator is missing. One method and not a composition at each catch, so
    * the two call sites cannot report one cause two ways.
    */
-  private detailFor(kind: GatewayBuildRefusalKind, err: unknown, lineage: TenantManifestLineage | null): string {
+  private detailFor(
+    kind: GatewayBuildRefusalKind,
+    err: unknown,
+    lineage: TenantManifestLineage | null,
+  ): string {
     const message = err instanceof Error ? err.message : String(err);
     if (!REFUSAL_NAMES_PERMITTED_PARENT[kind] || lineage === null) return message;
     return `${message} — ${permittedParentSentence(lineage.permittedParentSlug)}`;

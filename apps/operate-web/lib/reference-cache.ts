@@ -13,7 +13,10 @@ const inflight = new Map<string, Promise<Map<string, string>>>();
 // Per-(slug,id) single-record resolution for ids beyond the first page of the list fetch.
 const oneInflight = new Map<string, Promise<void>>();
 
-function loadLabels(slug: string, entity: ReturnType<typeof entityByName>): Promise<Map<string, string>> {
+function loadLabels(
+  slug: string,
+  entity: ReturnType<typeof entityByName>,
+): Promise<Map<string, string>> {
   const existing = inflight.get(slug);
   if (existing !== undefined) return existing;
   const p = listRecords(slug, "?limit=200")
@@ -36,7 +39,11 @@ function loadLabels(slug: string, entity: ReturnType<typeof entityByName>): Prom
 }
 
 /** Resolves a single id whose label wasn't in the list page (an entity with >200 records). */
-function resolveOne(slug: string, entity: ReturnType<typeof entityByName>, id: string): Promise<void> {
+function resolveOne(
+  slug: string,
+  entity: ReturnType<typeof entityByName>,
+  id: string,
+): Promise<void> {
   const key = `${slug}:${id}`;
   const existing = oneInflight.get(key);
   if (existing !== undefined) return existing;

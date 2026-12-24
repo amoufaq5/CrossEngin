@@ -28,7 +28,10 @@ interface Call {
   readonly init: RequestInit;
 }
 
-function fakeFetch(routes: Record<string, (init: RequestInit) => Response>): { fetch: FetchLike; calls: Call[] } {
+function fakeFetch(routes: Record<string, (init: RequestInit) => Response>): {
+  fetch: FetchLike;
+  calls: Call[];
+} {
   const calls: Call[] = [];
   return {
     calls,
@@ -85,8 +88,12 @@ describe("OidcIssuerDirectory.discover", () => {
     [doc({ jwks_uri: undefined }), "discovery_invalid"],
     [doc({ code_challenge_methods_supported: ["plain"] }), "pkce_s256_unsupported"],
   ])("refuses %j as %s", async (body, reason) => {
-    const { fetch } = fakeFetch({ [`${ISSUER}/.well-known/openid-configuration`]: () => jsonRes(200, body) });
-    await expect(new OidcIssuerDirectory({ fetch }).discover(ISSUER)).rejects.toMatchObject({ reason });
+    const { fetch } = fakeFetch({
+      [`${ISSUER}/.well-known/openid-configuration`]: () => jsonRes(200, body),
+    });
+    await expect(new OidcIssuerDirectory({ fetch }).discover(ISSUER)).rejects.toMatchObject({
+      reason,
+    });
   });
 
   it("answers unreachable for a network failure and does not cache it", async () => {
@@ -103,9 +110,12 @@ describe("OidcIssuerDirectory.discover", () => {
 
   it("refuses a response over the byte ceiling", async () => {
     const { fetch } = fakeFetch({
-      [`${ISSUER}/.well-known/openid-configuration`]: () => new Response("x".repeat(2048), { status: 200 }),
+      [`${ISSUER}/.well-known/openid-configuration`]: () =>
+        new Response("x".repeat(2048), { status: 200 }),
     });
-    await expect(new OidcIssuerDirectory({ fetch, maxResponseBytes: 1024 }).discover(ISSUER)).rejects.toMatchObject({
+    await expect(
+      new OidcIssuerDirectory({ fetch, maxResponseBytes: 1024 }).discover(ISSUER),
+    ).rejects.toMatchObject({
       reason: "discovery_unreachable",
     });
   });
@@ -122,7 +132,9 @@ const DISCOVERY: OidcDiscovery = {
 describe("OidcIssuerDirectory.jwks", () => {
   it("refetches on request only once the floor has passed", async () => {
     let now = 0;
-    const { fetch, calls } = fakeFetch({ [`${ISSUER}/jwks`]: () => jsonRes(200, { keys: [{ kty: "RSA" }, 7] }) });
+    const { fetch, calls } = fakeFetch({
+      [`${ISSUER}/jwks`]: () => jsonRes(200, { keys: [{ kty: "RSA" }, 7] }),
+    });
     const dir = new OidcIssuerDirectory({ fetch, now: () => now, jwksMinRefreshMs: 60_000 });
     expect((await dir.jwks(DISCOVERY, false)).keys).toEqual([{ kty: "RSA" }]);
     await dir.jwks(DISCOVERY, true);
@@ -134,14 +146,24 @@ describe("OidcIssuerDirectory.jwks", () => {
 });
 
 describe("OidcIssuerDirectory.exchangeCode", () => {
-  const input = { code: "the-code", redirectUri: "https://app.test/cb", codeVerifier: "v".repeat(43), clientId: "my client", clientSecret: "p@ss word" as string | null };
+  const input = {
+    code: "the-code",
+    redirectUri: "https://app.test/cb",
+    codeVerifier: "v".repeat(43),
+    clientId: "my client",
+    clientSecret: "p@ss word" as string | null,
+  };
 
   it("authenticates a confidential client with client_secret_basic by default, form-encoding each half", async () => {
-    const { fetch, calls } = fakeFetch({ [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c", access_token: "at" }) });
+    const { fetch, calls } = fakeFetch({
+      [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c", access_token: "at" }),
+    });
     const out = await new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, input);
     expect(out).toEqual({ idToken: "a.b.c", accessToken: "at" });
     const headers = calls[0]?.init.headers as Record<string, string>;
-    expect(headers["authorization"]).toBe(`Basic ${Buffer.from("my+client:p%40ss+word").toString("base64")}`);
+    expect(headers["authorization"]).toBe(
+      `Basic ${Buffer.from("my+client:p%40ss+word").toString("base64")}`,
+    );
     const form = new URLSearchParams(String(calls[0]?.init.body));
     expect(Object.fromEntries(form)).toEqual({
       grant_type: "authorization_code",
@@ -152,7 +174,9 @@ describe("OidcIssuerDirectory.exchangeCode", () => {
   });
 
   it("uses client_secret_post when the provider lists it and not basic", async () => {
-    const { fetch, calls } = fakeFetch({ [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c" }) });
+    const { fetch, calls } = fakeFetch({
+      [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c" }),
+    });
     await new OidcIssuerDirectory({ fetch }).exchangeCode(
       { ...DISCOVERY, tokenEndpointAuthMethods: ["client_secret_post"] },
       input,
@@ -163,8 +187,13 @@ describe("OidcIssuerDirectory.exchangeCode", () => {
   });
 
   it("sends only client_id for a public client", async () => {
-    const { fetch, calls } = fakeFetch({ [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c" }) });
-    await new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, { ...input, clientSecret: null });
+    const { fetch, calls } = fakeFetch({
+      [`${ISSUER}/token`]: () => jsonRes(200, { id_token: "a.b.c" }),
+    });
+    await new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, {
+      ...input,
+      clientSecret: null,
+    });
     const form = new URLSearchParams(String(calls[0]?.init.body));
     expect(form.get("client_id")).toBe("my client");
     expect(form.get("client_secret")).toBeNull();
@@ -172,12 +201,18 @@ describe("OidcIssuerDirectory.exchangeCode", () => {
   });
 
   it("answers a 400 as a refusal carrying only a well-formed error code", async () => {
-    const { fetch } = fakeFetch({ [`${ISSUER}/token`]: () => jsonRes(400, { error: "invalid_grant" }) });
+    const { fetch } = fakeFetch({
+      [`${ISSUER}/token`]: () => jsonRes(400, { error: "invalid_grant" }),
+    });
     await expect(new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, input)).rejects.toEqual(
       new OidcTokenRefused("invalid_grant"),
     );
-    const { fetch: f2 } = fakeFetch({ [`${ISSUER}/token`]: () => jsonRes(401, { error: "<script>" }) });
-    await expect(new OidcIssuerDirectory({ fetch: f2 }).exchangeCode(DISCOVERY, input)).rejects.toMatchObject({
+    const { fetch: f2 } = fakeFetch({
+      [`${ISSUER}/token`]: () => jsonRes(401, { error: "<script>" }),
+    });
+    await expect(
+      new OidcIssuerDirectory({ fetch: f2 }).exchangeCode(DISCOVERY, input),
+    ).rejects.toMatchObject({
       errorCode: "unspecified",
     });
   });
@@ -185,7 +220,9 @@ describe("OidcIssuerDirectory.exchangeCode", () => {
   it("answers a 200 with no id_token, or a 5xx, as unavailable", async () => {
     for (const res of [jsonRes(200, { access_token: "x" }), jsonRes(502, {})]) {
       const { fetch } = fakeFetch({ [`${ISSUER}/token`]: () => res });
-      await expect(new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, input)).rejects.toMatchObject({
+      await expect(
+        new OidcIssuerDirectory({ fetch }).exchangeCode(DISCOVERY, input),
+      ).rejects.toMatchObject({
         reason: "token_response_invalid",
       });
     }

@@ -85,8 +85,14 @@ describe("computeUsageCost", () => {
 
   it("prices Opus 4.6/4.7 at $5 in / $25 out, not the previous generation's $15 / $75", () => {
     for (const model of ["claude-opus-4-7", "claude-opus-4-6"] as const) {
-      expect(computeUsageCost(model, { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(5, 6);
-      expect(computeUsageCost(model, { inputTokens: 0, outputTokens: 1_000_000 })).toBeCloseTo(25, 6);
+      expect(computeUsageCost(model, { inputTokens: 1_000_000, outputTokens: 0 })).toBeCloseTo(
+        5,
+        6,
+      );
+      expect(computeUsageCost(model, { inputTokens: 0, outputTokens: 1_000_000 })).toBeCloseTo(
+        25,
+        6,
+      );
     }
   });
 
@@ -98,7 +104,11 @@ describe("computeUsageCost", () => {
       cacheWriteUsdPerMillion: 2.5,
     };
     expect(
-      computeUsageCost("claude-sonnet-4-6", { inputTokens: 1_000_000, outputTokens: 1_000_000 }, declared),
+      computeUsageCost(
+        "claude-sonnet-4-6",
+        { inputTokens: 1_000_000, outputTokens: 1_000_000 },
+        declared,
+      ),
     ).toBeCloseTo(12, 6);
   });
 

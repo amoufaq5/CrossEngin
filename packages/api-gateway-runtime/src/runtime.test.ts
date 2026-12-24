@@ -11,7 +11,11 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { buildIncomingRequest } from "./adapters.js";
-import { InMemoryJwksProvider, PrincipalDirectoryUnavailable, REQUIRED_JWT_CLAIMS } from "./auth.js";
+import {
+  InMemoryJwksProvider,
+  PrincipalDirectoryUnavailable,
+  REQUIRED_JWT_CLAIMS,
+} from "./auth.js";
 import { HandlerRegistry } from "./dispatcher.js";
 import { GatewayRuntime, withDeprecationHeader, type GatewayRuntimeOptions } from "./runtime.js";
 import {
@@ -28,7 +32,11 @@ const ISSUER = "https://issuer.example";
 const AUDIENCE = "https://api.crossengin.io";
 
 function base64UrlEncode(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
 }
 
 function buildJwt(opts: {
@@ -104,7 +112,9 @@ function fixtureRequest(overrides: Partial<IncomingRequest> = {}): IncomingReque
         ...(o.method !== undefined ? { method: o.method } : {}),
         ...(o.path !== undefined ? { path: o.path } : {}),
         ...(o.headers !== undefined ? { headers: o.headers } : {}),
-        ...(o.bodyBytes !== undefined && o.bodyBytes > 0 ? { bodyBytes: new TextEncoder().encode("x".repeat(o.bodyBytes)) } : {}),
+        ...(o.bodyBytes !== undefined && o.bodyBytes > 0
+          ? { bodyBytes: new TextEncoder().encode("x".repeat(o.bodyBytes)) }
+          : {}),
       };
     })(),
   });
@@ -135,15 +145,17 @@ function buildRuntime(opts: BuildRuntimeOpts = {}) {
       status: 201,
       body: { id: "tenant_abc", created: true },
     }));
-  const principalResolver = opts.principalResolver ?? new InMemoryPrincipalResolver().register(USER, {
-    principalId: USER,
-    tenantId: TENANT,
-    principalKind: "user",
-    authScheme: "bearer_jwt",
-    grantedScopes: ["tenants:write"],
-    mfaProofAgeSeconds: 30,
-    resolvedAt: "2026-05-16T12:00:00.000Z",
-  });
+  const principalResolver =
+    opts.principalResolver ??
+    new InMemoryPrincipalResolver().register(USER, {
+      principalId: USER,
+      tenantId: TENANT,
+      principalKind: "user",
+      authScheme: "bearer_jwt",
+      grantedScopes: ["tenants:write"],
+      mfaProofAgeSeconds: 30,
+      resolvedAt: "2026-05-16T12:00:00.000Z",
+    });
   const idempotencyStore = opts.idempotency ?? new InMemoryIdempotencyStore();
   const rateLimitChecker = opts.rateLimit ?? new InMemoryRateLimitChecker({ limit: 100 });
   const runtime = new GatewayRuntime({
@@ -170,7 +182,10 @@ describe("GatewayRuntime — unauthenticated POST returns 401 + authentication_r
     const { response, execution } = await runtime.handleRequest(request);
     expect(response.status).toBe(401);
     expect(response.headers["www-authenticate"]).toBeDefined();
-    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<string, unknown>;
+    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<
+      string,
+      unknown
+    >;
     expect(body["type"]).toContain("authentication-required");
     expect(execution.finalOutcome).toBe("deny");
     expect(execution.finalStage).toBe("dispatch_handler");
@@ -215,7 +230,10 @@ describe("GatewayRuntime — valid JWT but rate-limit exceeded returns 429 + ret
     );
     expect(second.response.status).toBe(429);
     expect(second.response.headers["retry-after"]).toBeDefined();
-    const body = JSON.parse(new TextDecoder().decode(second.response.bodyBytes!)) as Record<string, unknown>;
+    const body = JSON.parse(new TextDecoder().decode(second.response.bodyBytes!)) as Record<
+      string,
+      unknown
+    >;
     expect(body["type"]).toContain("too-many-requests");
     expect(second.execution.finalOutcome).toBe("deny");
     expect(second.execution.finalStage).toBe("check_rate_limit");
@@ -237,7 +255,9 @@ describe("GatewayRuntime — idempotency-key replay returns cached response", ()
       resolvedAt: "2026-05-16T12:00:00.000Z",
     });
     const idempotency = new InMemoryIdempotencyStore();
-    const routes = new InMemoryRouteRegistry().register(fixtureRoute({ idempotencyRequired: true }));
+    const routes = new InMemoryRouteRegistry().register(
+      fixtureRoute({ idempotencyRequired: true }),
+    );
     const { runtime } = buildRuntime({ jwks, principalResolver, idempotency, routes });
     const token = buildJwt({
       privateKeyBase64: kp.privateKeyBase64,
@@ -359,7 +379,10 @@ describe("GatewayRuntime — insufficient scope returns 403", () => {
       fixtureRequest({ headers: { authorization: `Bearer ${token}` } }),
     );
     expect(response.status).toBe(403);
-    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<string, unknown>;
+    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<
+      string,
+      unknown
+    >;
     expect(body["type"]).toContain("insufficient-scope");
     expect(execution.finalStage).toBe("dispatch_handler");
   });
@@ -424,7 +447,10 @@ describe("GatewayRuntime — weak TLS rejected", () => {
     const { response, execution } = await runtime.handleRequest(req);
     expect(response.status).toBe(400);
     expect(execution.finalStage).toBe("validate_tls");
-    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<string, unknown>;
+    const body = JSON.parse(new TextDecoder().decode(response.bodyBytes!)) as Record<
+      string,
+      unknown
+    >;
     expect(body["type"]).toContain("weak-tls-rejected");
   });
 });
@@ -444,7 +470,9 @@ const THROWN_MESSAGE =
   `insert or update on table "tenant_data_keys" violates foreign key constraint ` +
   `"tenant_data_keys_tenant_id_fkey" for tenant ${TENANT} serving entity Patient`;
 
-async function throwingHandlerResult(opts: { readonly thrown?: unknown; readonly correlationId?: string } = {}) {
+async function throwingHandlerResult(
+  opts: { readonly thrown?: unknown; readonly correlationId?: string } = {},
+) {
   const kp = generateEd25519Keypair();
   const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
   const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
@@ -579,7 +607,9 @@ describe("GatewayRuntime — idempotency_required without key denies", () => {
     const kp = generateEd25519Keypair();
     const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
     const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
-    const routes = new InMemoryRouteRegistry().register(fixtureRoute({ idempotencyRequired: true }));
+    const routes = new InMemoryRouteRegistry().register(
+      fixtureRoute({ idempotencyRequired: true }),
+    );
     const { runtime } = buildRuntime({ jwks, routes });
     const token = buildJwt({
       privateKeyBase64: kp.privateKeyBase64,
@@ -615,7 +645,9 @@ describe("GatewayRuntime — security headers on every response, denials include
   });
 
   it("on a route that does not exist (404)", async () => {
-    const { response } = await buildRuntime().runtime.handleRequest(fixtureRequest({ path: "/v1/nothing-here" }));
+    const { response } = await buildRuntime().runtime.handleRequest(
+      fixtureRequest({ path: "/v1/nothing-here" }),
+    );
     expect(response.status).toBe(404);
     expectSecurityHeaders(response.headers);
   });
@@ -623,7 +655,9 @@ describe("GatewayRuntime — security headers on every response, denials include
   // `match_route` runs before `negotiate_content`'s preflight arm and no route is registered for
   // OPTIONS, so a preflight is answered by the matcher's 404 — and carries no CORS grant either way.
   it("on a preflight, which the matcher answers", async () => {
-    const { response } = await buildRuntime().runtime.handleRequest(fixtureRequest({ method: "OPTIONS" }));
+    const { response } = await buildRuntime().runtime.handleRequest(
+      fixtureRequest({ method: "OPTIONS" }),
+    );
     expect(response.status).toBe(404);
     expectSecurityHeaders(response.headers);
     expect(response.headers["access-control-allow-origin"]).toBeUndefined();
@@ -712,7 +746,8 @@ describe("GatewayRuntime — a directory that cannot answer is a 503, not a 500 
   // callback, so a 503 whose cause was filed nowhere would leave an outage, or a membership row the
   // contract refuses, with no diagnosis in any log. The cause goes where a 500's does, under the id.
   it("files the cause through onInternalError under the request id, answered 503", async () => {
-    const reported: { err: unknown; at: { requestId: string; stage: string; answered: string } }[] = [];
+    const reported: { err: unknown; at: { requestId: string; stage: string; answered: string } }[] =
+      [];
     const cause = new Error("ECONNREFUSED 10.0.0.7:5432");
     const { response } = await jwtRequest(
       {
@@ -724,7 +759,11 @@ describe("GatewayRuntime — a directory that cannot answer is a 503, not a 500 
     );
     expect(response.status).toBe(503);
     expect(reported).toHaveLength(1);
-    expect(reported[0]!.at).toEqual({ requestId: "req_test00000001", stage: "resolve_principal", answered: "503" });
+    expect(reported[0]!.at).toEqual({
+      requestId: "req_test00000001",
+      stage: "resolve_principal",
+      answered: "503",
+    });
     expect((reported[0]!.err as Error).cause).toBe(cause);
   });
 
@@ -782,7 +821,9 @@ describe("GatewayRuntime — the tenant id is canonical once it leaves authentic
     });
     const { response, execution } = await runtime.handleRequest(
       // The hint names the same tenant in lowercase, which used to be refused `tenant_mismatch`.
-      fixtureRequest({ headers: { authorization: `Bearer ${token}`, "x-tenant-id": upper.toLowerCase() } }),
+      fixtureRequest({
+        headers: { authorization: `Bearer ${token}`, "x-tenant-id": upper.toLowerCase() },
+      }),
     );
     expect(response.status).toBe(201);
     expect(seenInputTenant).toBe(upper.toLowerCase());
@@ -794,8 +835,13 @@ describe("GatewayRuntime — the tenant id is canonical once it leaves authentic
 describe("withDeprecationHeader (ADR-0546)", () => {
   const resp = { status: 200, headers: { "content-type": "application/json" }, bodyBytes: null };
   it("stamps RFC 9745's Deprecation on a deprecated route's response", () => {
-    const out = withDeprecationHeader(resp, { isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" });
-    expect(out.headers["deprecation"]).toBe(`@${String(Date.parse("2026-12-18T00:00:00.000Z") / 1000)}`);
+    const out = withDeprecationHeader(resp, {
+      isDeprecated: true,
+      deprecatedSince: "2026-12-18T00:00:00.000Z",
+    });
+    expect(out.headers["deprecation"]).toBe(
+      `@${String(Date.parse("2026-12-18T00:00:00.000Z") / 1000)}`,
+    );
   });
   it("passes a live route, a route with no instant, and no route through unchanged", () => {
     expect(withDeprecationHeader(resp, { isDeprecated: false, deprecatedSince: null })).toBe(resp);
@@ -810,7 +856,9 @@ describe("GatewayRuntime — a refusal at a deprecated path carries Deprecation 
     const kid = ed25519PublicKeyFingerprint(kp.publicKeyBase64).slice(0, 16);
     const jwks = new InMemoryJwksProvider({ keys: [{ kid, publicKeyBase64: kp.publicKeyBase64 }] });
     const routes = new InMemoryRouteRegistry().register(
-      fixtureRoute(isDeprecated ? { isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" } : {}),
+      fixtureRoute(
+        isDeprecated ? { isDeprecated: true, deprecatedSince: "2026-12-18T00:00:00.000Z" } : {},
+      ),
     );
     const handlers = new HandlerRegistry().register("tenants.create", () => ({
       kind: "json",

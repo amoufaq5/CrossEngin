@@ -92,7 +92,10 @@ function signal(
   };
 }
 
-function kindFor(reason: RecognizedReason, failureKind: RecognizedBounceEvent["kind"]): RecognizedBounceEvent["kind"] {
+function kindFor(
+  reason: RecognizedReason,
+  failureKind: RecognizedBounceEvent["kind"],
+): RecognizedBounceEvent["kind"] {
   if (reason === "transient") return "transient_bounce";
   if (reason === "spam_complaint") return "complaint";
   if (reason === "unsubscribe") return "unsubscribe";
@@ -136,7 +139,8 @@ export function recognizeSendGridEvents(body: string): ProviderRecognition {
   if (!Array.isArray(parsed) || parsed.length === 0) {
     return refuse("payload_unrecognized", "body is not a SendGrid event array");
   }
-  if (parsed.length > 1000) return refuse("payload_unrecognized", "SendGrid batch exceeds 1000 events");
+  if (parsed.length > 1000)
+    return refuse("payload_unrecognized", "SendGrid batch exceeds 1000 events");
   const signals: RecognizedSignal[] = [];
   for (const entry of parsed) {
     const e = asRecord(entry);
@@ -161,10 +165,19 @@ export function recognizeSendGridEvents(body: string): ProviderRecognition {
     const email = str(e, "email");
     if (!usable(email)) return refuse("recipient_missing", `a ${type} event names no usable email`);
     signals.push(
-      signal("sendgrid", "email", kindFor(reason, "hard_bounce"), email, reason, str(e, "sg_message_id"), str(e, "status") ?? type),
+      signal(
+        "sendgrid",
+        "email",
+        kindFor(reason, "hard_bounce"),
+        email,
+        reason,
+        str(e, "sg_message_id"),
+        str(e, "status") ?? type,
+      ),
     );
   }
-  if (signals.length === 0) return refuse("event_not_suppressible", "no event in the batch is a suppression signal");
+  if (signals.length === 0)
+    return refuse("event_not_suppressible", "no event in the batch is a suppression signal");
   return { ok: true, signals };
 }
 
@@ -190,7 +203,8 @@ export function recognizeMailgunEvent(body: string): ProviderRecognition {
   const root = asRecord(parseJson(body));
   const data = asRecord(root?.["event-data"]);
   const event = str(data, "event");
-  if (data === null || event === null) return refuse("payload_unrecognized", "body is not a Mailgun webhook");
+  if (data === null || event === null)
+    return refuse("payload_unrecognized", "body is not a Mailgun webhook");
   const recipient = str(data, "recipient");
   const messageId = str(asRecord(asRecord(data["message"])?.["headers"] ?? null), "message-id");
   const status = asRecord(data["delivery-status"]);
@@ -201,9 +215,13 @@ export function recognizeMailgunEvent(body: string): ProviderRecognition {
     const mgReason = str(data, "reason") ?? "";
     if (severity === "temporary") reason = "transient";
     else if (severity === "permanent") {
-      reason = MAILGUN_SUPPRESSED_REASONS[mgReason] ?? (mgReason === "bounce" ? "hard_bounce" : null);
+      reason =
+        MAILGUN_SUPPRESSED_REASONS[mgReason] ?? (mgReason === "bounce" ? "hard_bounce" : null);
       if (reason === null) {
-        return refuse("event_not_suppressible", `permanent failure with reason ${mgReason.slice(0, 40)} names no dead mailbox`);
+        return refuse(
+          "event_not_suppressible",
+          `permanent failure with reason ${mgReason.slice(0, 40)} names no dead mailbox`,
+        );
       }
     } else {
       return refuse("payload_unrecognized", "failed event carries no severity Mailgun defines");
@@ -217,10 +235,21 @@ export function recognizeMailgunEvent(body: string): ProviderRecognition {
   } else {
     return refuse("payload_unrecognized", "event is not one Mailgun defines");
   }
-  if (!usable(recipient)) return refuse("recipient_missing", "Mailgun event names no usable recipient");
+  if (!usable(recipient))
+    return refuse("recipient_missing", "Mailgun event names no usable recipient");
   return {
     ok: true,
-    signals: [signal("mailgun", "email", kindFor(reason, "hard_bounce"), recipient, reason, messageId, code ?? event)],
+    signals: [
+      signal(
+        "mailgun",
+        "email",
+        kindFor(reason, "hard_bounce"),
+        recipient,
+        reason,
+        messageId,
+        code ?? event,
+      ),
+    ],
   };
 }
 
@@ -270,7 +299,8 @@ export const POSTMARK_SUPPRESSION_REASONS: Readonly<Record<string, SuppressionRe
 export function recognizePostmarkEvent(body: string): ProviderRecognition {
   const e = asRecord(parseJson(body));
   const recordType = str(e, "RecordType");
-  if (e === null || recordType === null) return refuse("payload_unrecognized", "body is not a Postmark webhook");
+  if (e === null || recordType === null)
+    return refuse("payload_unrecognized", "body is not a Postmark webhook");
   const messageId = str(e, "MessageID");
   if (recordType === "Bounce") {
     const type = str(e, "Type");
@@ -278,15 +308,34 @@ export function recognizePostmarkEvent(body: string): ProviderRecognition {
       return refuse("payload_unrecognized", "bounce carries no Type Postmark defines");
     }
     const reason = POSTMARK_BOUNCE_TYPES[type] ?? null;
-    if (reason === null) return refuse("event_not_suppressible", `bounce type ${type} names no dead mailbox`);
+    if (reason === null)
+      return refuse("event_not_suppressible", `bounce type ${type} names no dead mailbox`);
     const email = str(e, "Email");
     if (!usable(email)) return refuse("recipient_missing", "bounce names no usable Email");
-    return { ok: true, signals: [signal("postmark", "email", kindFor(reason, "hard_bounce"), email, reason, messageId, type)] };
+    return {
+      ok: true,
+      signals: [
+        signal("postmark", "email", kindFor(reason, "hard_bounce"), email, reason, messageId, type),
+      ],
+    };
   }
   if (recordType === "SpamComplaint") {
     const email = str(e, "Email");
     if (!usable(email)) return refuse("recipient_missing", "complaint names no usable Email");
-    return { ok: true, signals: [signal("postmark", "email", "complaint", email, "spam_complaint", messageId, "SpamComplaint")] };
+    return {
+      ok: true,
+      signals: [
+        signal(
+          "postmark",
+          "email",
+          "complaint",
+          email,
+          "spam_complaint",
+          messageId,
+          "SpamComplaint",
+        ),
+      ],
+    };
   }
   if (recordType === "SubscriptionChange") {
     if (e["SuppressSending"] !== true) {
@@ -294,13 +343,31 @@ export function recognizePostmarkEvent(body: string): ProviderRecognition {
     }
     const why = str(e, "SuppressionReason");
     const reason = why === null ? undefined : POSTMARK_SUPPRESSION_REASONS[why];
-    if (reason === undefined) return refuse("payload_unrecognized", "subscription change names no reason Postmark defines");
+    if (reason === undefined)
+      return refuse("payload_unrecognized", "subscription change names no reason Postmark defines");
     const recipient = str(e, "Recipient");
-    if (!usable(recipient)) return refuse("recipient_missing", "subscription change names no usable Recipient");
-    return { ok: true, signals: [signal("postmark", "email", kindFor(reason, "hard_bounce"), recipient, reason, messageId, why)] };
+    if (!usable(recipient))
+      return refuse("recipient_missing", "subscription change names no usable Recipient");
+    return {
+      ok: true,
+      signals: [
+        signal(
+          "postmark",
+          "email",
+          kindFor(reason, "hard_bounce"),
+          recipient,
+          reason,
+          messageId,
+          why,
+        ),
+      ],
+    };
   }
   if (["Delivery", "Open", "Click", "Inbound"].includes(recordType)) {
-    return refuse("event_not_suppressible", `Postmark ${recordType} record carries no suppression signal`);
+    return refuse(
+      "event_not_suppressible",
+      `Postmark ${recordType} record carries no suppression signal`,
+    );
   }
   return refuse("payload_unrecognized", "RecordType is not one Postmark defines");
 }
@@ -343,15 +410,20 @@ function dlrFields(body: string): Record<string, unknown> | null {
 export function recognizeVonageDeliveryReceipt(body: string): ProviderRecognition {
   const f = dlrFields(body);
   const status = str(f, "status");
-  if (f === null || status === null) return refuse("payload_unrecognized", "body is not a Vonage delivery receipt");
-  if (!VONAGE_DLR_STATUSES.includes(status)) return refuse("payload_unrecognized", "status is not one Vonage defines");
+  if (f === null || status === null)
+    return refuse("payload_unrecognized", "body is not a Vonage delivery receipt");
+  if (!VONAGE_DLR_STATUSES.includes(status))
+    return refuse("payload_unrecognized", "status is not one Vonage defines");
   if (status !== "failed" && status !== "rejected" && status !== "expired") {
     return refuse("event_not_suppressible", `delivery status ${status} is not a failure`);
   }
   const code = str(f, "err-code");
   const reason = code === null ? undefined : VONAGE_DLR_SUPPRESSION_REASONS[code];
   if (reason === undefined) {
-    return refuse("event_not_suppressible", `err-code ${code ?? "<missing>"} is not a known suppression signal`);
+    return refuse(
+      "event_not_suppressible",
+      `err-code ${code ?? "<missing>"} is not a known suppression signal`,
+    );
   }
   const msisdn = str(f, "msisdn");
   if (!usable(msisdn) || !/^\+?[0-9]{6,15}$/.test(msisdn)) {
@@ -362,7 +434,17 @@ export function recognizeVonageDeliveryReceipt(body: string): ProviderRecognitio
   const address = msisdn.startsWith("+") ? msisdn : `+${msisdn}`;
   return {
     ok: true,
-    signals: [signal("vonage", "sms", kindFor(reason, "sms_failure"), address, reason, str(f, "messageId"), code)],
+    signals: [
+      signal(
+        "vonage",
+        "sms",
+        kindFor(reason, "sms_failure"),
+        address,
+        reason,
+        str(f, "messageId"),
+        code,
+      ),
+    ],
   };
 }
 
@@ -424,11 +506,23 @@ export function recognizeAwsSmsEvent(body: string): ProviderRecognition {
     return refuse("payload_unrecognized", "messageStatus is not one End User Messaging defines");
   }
   const reason = AWS_SMS_SUPPRESSION_REASONS[status];
-  if (reason === undefined) return refuse("event_not_suppressible", `message status ${status} is not a suppression signal`);
+  if (reason === undefined)
+    return refuse("event_not_suppressible", `message status ${status} is not a suppression signal`);
   const to = str(e, "destinationPhoneNumber");
-  if (!usable(to)) return refuse("recipient_missing", "event names no usable destinationPhoneNumber");
+  if (!usable(to))
+    return refuse("recipient_missing", "event names no usable destinationPhoneNumber");
   return {
     ok: true,
-    signals: [signal("aws_sms", "sms", kindFor(reason, "sms_failure"), to, reason, str(e, "messageId"), status)],
+    signals: [
+      signal(
+        "aws_sms",
+        "sms",
+        kindFor(reason, "sms_failure"),
+        to,
+        reason,
+        str(e, "messageId"),
+        status,
+      ),
+    ],
   };
 }

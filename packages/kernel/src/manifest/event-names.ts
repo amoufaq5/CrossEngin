@@ -2,7 +2,10 @@ import type { Manifest } from "./types.js";
 
 /** A dotted event-name segment: lowercased, non-alphanumerics → `_`, leading digit prefixed. */
 export function eventNameSegment(value: string): string {
-  const s = value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  const s = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
   return /^[a-z]/.test(s) ? s : `x_${s}`;
 }
 

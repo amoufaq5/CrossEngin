@@ -22,7 +22,12 @@ function officialManifest(): PackManifest {
     name: "Loyalty",
     description: "A loyalty pack",
     kind: "vertical_template",
-    author: { kind: "crossengin_official", name: "CrossEngin", contactEmail: "x@crossengin.io", verifiedAt: "2026-01-01T00:00:00.000Z" },
+    author: {
+      kind: "crossengin_official",
+      name: "CrossEngin",
+      contactEmail: "x@crossengin.io",
+      verifiedAt: "2026-01-01T00:00:00.000Z",
+    },
     license: "MIT",
     minPlatformVersion: "1.0.0",
   });
@@ -66,7 +71,9 @@ describe("PersistentPackSubmissionEngine", () => {
     expect(draft.securityReviewStatus).toBe("exempt");
 
     const inReview = await engine.submitForReview(draft);
-    const published = await engine.publish(inReview, { publishedBy: "00000000-0000-4000-8000-0000000000cc" });
+    const published = await engine.publish(inReview, {
+      publishedBy: "00000000-0000-4000-8000-0000000000cc",
+    });
     expect(published.status).toBe("published");
 
     // The submission inserted the version once; each later step advanced it in place.
@@ -79,10 +86,14 @@ describe("PersistentPackSubmissionEngine", () => {
   it("does not persist when the signer is not a registered publisher", async () => {
     const { conn, calls } = fakeVersionPg();
     const other = new PackPublisherRegistry([
-      parsePackPublisherSpec(`com.crossengin:crossengin_official:${generateEd25519Keypair().publicKeyBase64}`),
+      parsePackPublisherSpec(
+        `com.crossengin:crossengin_official:${generateEd25519Keypair().publicKeyBase64}`,
+      ),
     ]);
     const engine = buildPersistentPackSubmissionEngine(conn, { publishers: other });
-    await expect(engine.submit(submitInput(officialManifest()))).rejects.toThrow(/not a registered publisher key/);
+    await expect(engine.submit(submitInput(officialManifest()))).rejects.toThrow(
+      /not a registered publisher key/,
+    );
     expect(calls.some((c) => c.sql.includes("INSERT INTO"))).toBe(false);
   });
 

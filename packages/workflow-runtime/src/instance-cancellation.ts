@@ -1,7 +1,4 @@
-import type {
-  InstanceCancellationWorkSurvey,
-  WorkflowEvent,
-} from "@crossengin/workflow-engine";
+import type { InstanceCancellationWorkSurvey, WorkflowEvent } from "@crossengin/workflow-engine";
 
 import { listCompensatableActivities } from "./saga.js";
 

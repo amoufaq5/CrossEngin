@@ -150,7 +150,9 @@ describe("compareWitnessMemory", () => {
   });
 
   it("routes an unreadable prior verdict rather than throwing, carrying its detail", () => {
-    const check = compare({ read: { kind: "unreadable", detail: "chain.truncation: invalid_type" } });
+    const check = compare({
+      read: { kind: "unreadable", detail: "chain.truncation: invalid_type" },
+    });
     expect(check.outcome).toBe("prior_unreadable");
     expect(check.detail).toBe("chain.truncation: invalid_type");
     // No figures: the row could not be read, so there is nothing to attest.
@@ -400,7 +402,9 @@ describe("formatWitnessMemory", () => {
     // The detail on its own line, not composed into the one above it — which is what made the live
     // output read "attested witness 5 at …, and this pass found a prior verdict attested a witness
     // and this scope's anchor table now has none".
-    expect(lines[2]).toBe("    a prior verdict attested a witness and this scope's anchor table now has none");
+    expect(lines[2]).toBe(
+      "    a prior verdict attested a witness and this scope's anchor table now has none",
+    );
     expect(lines[3]).toContain("nothing in this workspace deletes or lowers a checkpoint");
   });
 
@@ -409,7 +413,11 @@ describe("formatWitnessMemory", () => {
     // interpolates one into surrounding prose reads as two clauses stitched together. Asserted by
     // shape rather than per arm, so a tenth outcome cannot reintroduce it.
     for (const outcome of WITNESS_MEMORY_OUTCOMES) {
-      for (const line of formatWitnessMemory({ ...noWitnessMemory(), outcome, detail: "a detail" })) {
+      for (const line of formatWitnessMemory({
+        ...noWitnessMemory(),
+        outcome,
+        detail: "a detail",
+      })) {
         // A detail may end a line or be parenthesised; it may not sit mid-sentence with prose after.
         expect(line, outcome).not.toMatch(/a detail\s+\S/);
       }

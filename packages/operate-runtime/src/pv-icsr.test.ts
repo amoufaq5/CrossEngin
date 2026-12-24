@@ -5,7 +5,9 @@ import { buildIcsrXml, escapeXml, instanceUuid, type IcsrInput } from "./pv-icsr
 /** Every element opened is closed in order; a self-closing tag needs nothing. Not a validator. */
 function balanced(xml: string): { ok: boolean; stack: string[] } {
   const stack: string[] = [];
-  for (const m of xml.replace(/<\?xml[^>]*\?>/, "").matchAll(/<(\/?)([A-Za-z_][\w.:-]*)([^>]*?)(\/?)>/g)) {
+  for (const m of xml
+    .replace(/<\?xml[^>]*\?>/, "")
+    .matchAll(/<(\/?)([A-Za-z_][\w.:-]*)([^>]*?)(\/?)>/g)) {
     const [, close, name, , selfClose] = m;
     if (selfClose === "/") continue;
     if (close === "/") {
@@ -57,7 +59,9 @@ describe("buildIcsrXml", () => {
     const xml = buildIcsrXml(base);
     expect(xml).toContain('<name nullFlavor="MSK"/>');
     expect(xml).toContain('<administrativeGenderCode nullFlavor="UNK"/>');
-    expect(xml).toContain('<value xsi:type="CE" code="6" codeSystem="2.16.840.1.113883.3.989.2.1.1.9"/>');
+    expect(xml).toContain(
+      '<value xsi:type="CE" code="6" codeSystem="2.16.840.1.113883.3.989.2.1.1.9"/>',
+    );
     expect(xml).not.toContain("birthTime");
   });
 
@@ -66,13 +70,22 @@ describe("buildIcsrXml", () => {
     expect(xml).toContain('displayName="isLifeThreatening"/>\n<value xsi:type="BL" value="true"/>');
     expect(xml).toContain('displayName="resultsInDeath"/>\n<value xsi:type="BL" nullFlavor="NI"/>');
     expect(xml).not.toMatch(/BL" value="false"\/>\n<\/observation><\/outboundRelationship2>/);
-    expect(xml).toContain('<value xsi:type="CE" code="5" codeSystem="2.16.840.1.113883.3.989.2.1.1.11"/>');
+    expect(xml).toContain(
+      '<value xsi:type="CE" code="5" codeSystem="2.16.840.1.113883.3.989.2.1.1.11"/>',
+    );
   });
 
   it("carries the reaction as reported with no MedDRA code when none was entered, and the code when it was", () => {
-    expect(buildIcsrXml(base)).toContain('<value xsi:type="CE" nullFlavor="NI"><originalText>dizziness</originalText></value>');
-    const coded = buildIcsrXml({ ...base, safetyCase: { ...base.safetyCase, meddra_llt_code: "10013573", meddra_version: "27.1" } });
-    expect(coded).toContain('code="10013573" codeSystem="2.16.840.1.113883.6.163" codeSystemVersion="27.1"');
+    expect(buildIcsrXml(base)).toContain(
+      '<value xsi:type="CE" nullFlavor="NI"><originalText>dizziness</originalText></value>',
+    );
+    const coded = buildIcsrXml({
+      ...base,
+      safetyCase: { ...base.safetyCase, meddra_llt_code: "10013573", meddra_version: "27.1" },
+    });
+    expect(coded).toContain(
+      'code="10013573" codeSystem="2.16.840.1.113883.6.163" codeSystemVersion="27.1"',
+    );
   });
 
   it("dates the report by its most recent information up to the follow-up it carries", () => {
@@ -86,7 +99,9 @@ describe("buildIcsrXml", () => {
 
   it("escapes text and drops characters XML cannot carry", () => {
     expect(escapeXml(`a<b>&"'\u0001`)).toBe("a&lt;b&gt;&amp;&quot;&apos;");
-    expect(instanceUuid("x")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(instanceUuid("x")).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
     expect(instanceUuid("x")).toBe(instanceUuid("x"));
   });
 });

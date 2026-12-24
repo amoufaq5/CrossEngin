@@ -1,7 +1,4 @@
-import {
-  verifyChainEntrySignature,
-  type ChainedLogEntry,
-} from "@crossengin/forensics";
+import { verifyChainEntrySignature, type ChainedLogEntry } from "@crossengin/forensics";
 import type { UnreadableRow } from "@crossengin/kernel-pg";
 
 import type { PostgresChainLogReader } from "./chain-log-store.js";
@@ -38,7 +35,11 @@ export function pinnedKeyResolver(trustedKeys: ReadonlyMap<string, string>): Pub
   };
 }
 
-export const ENTRY_SIGNATURE_FAILURES = ["unresolved_key", "untrusted_key", "bad_signature"] as const;
+export const ENTRY_SIGNATURE_FAILURES = [
+  "unresolved_key",
+  "untrusted_key",
+  "bad_signature",
+] as const;
 export type EntrySignatureFailure = (typeof ENTRY_SIGNATURE_FAILURES)[number];
 
 export interface EntrySignatureResult {

@@ -1,7 +1,13 @@
 import { resolvedFields } from "@crossengin/kernel/ddl";
 import type { Manifest } from "@crossengin/kernel/manifest";
 
-import { isStockMovementType, QTY_SCALE, renderUnits, toUnits, type StockMovementType } from "./inventory.js";
+import {
+  isStockMovementType,
+  QTY_SCALE,
+  renderUnits,
+  toUnits,
+  type StockMovementType,
+} from "./inventory.js";
 import type { EntityRecord, EntityStore, ListFilter } from "./store.js";
 import type { WriteGuard, WriteGuardBlock, WriteGuardInput } from "./write-guards.js";
 
@@ -39,10 +45,20 @@ export const STOCK_TRACE_REQUIREMENTS = Object.freeze({
     StockMovement: ["item_id", "quantity", "lot_number", "expiry_date", "serial_numbers"],
   },
   pairing: {
-    StockMovement: ["movement_type", "warehouse_id", "transfer_out_movement_id", "destination_warehouse_id"],
+    StockMovement: [
+      "movement_type",
+      "warehouse_id",
+      "transfer_out_movement_id",
+      "destination_warehouse_id",
+    ],
   },
   samples: {
-    StockMovement: ["movement_type", "recipient_reference", "responsible_employee_id", "witness_employee_id"],
+    StockMovement: [
+      "movement_type",
+      "recipient_reference",
+      "responsible_employee_id",
+      "witness_employee_id",
+    ],
     Employee: ["status"],
   },
   custody: {
@@ -60,11 +76,18 @@ export function stockTraceShape(manifest: Manifest): Readonly<Record<StockTraceG
     fieldsOf.set(e.name, new Set(resolvedFields(e, manifest.traits ?? []).map((f) => f.name)));
   }
   const has = (group: StockTraceGroup): boolean =>
-    Object.entries(STOCK_TRACE_REQUIREMENTS[group] as Record<string, readonly string[]>).every(([entity, fields]) => {
-      const present = fieldsOf.get(entity);
-      return present !== undefined && fields.every((f) => present.has(f));
-    });
-  return { tracking: has("tracking"), pairing: has("pairing"), samples: has("samples"), custody: has("custody") };
+    Object.entries(STOCK_TRACE_REQUIREMENTS[group] as Record<string, readonly string[]>).every(
+      ([entity, fields]) => {
+        const present = fieldsOf.get(entity);
+        return present !== undefined && fields.every((f) => present.has(f));
+      },
+    );
+  return {
+    tracking: has("tracking"),
+    pairing: has("pairing"),
+    samples: has("samples"),
+    custody: has("custody"),
+  };
 }
 
 /** The type-specific fields, and per movement type which it requires and which it permits. */
@@ -83,7 +106,13 @@ type TypeSpecificField = (typeof TYPE_SPECIFIC_MOVEMENT_FIELDS)[number];
  * an issue would read as a witnessed act that the ledger never treated as one.
  */
 export const MOVEMENT_TYPE_FIELDS: Readonly<
-  Record<StockMovementType, { readonly requires: readonly TypeSpecificField[]; readonly permits: readonly TypeSpecificField[] }>
+  Record<
+    StockMovementType,
+    {
+      readonly requires: readonly TypeSpecificField[];
+      readonly permits: readonly TypeSpecificField[];
+    }
+  >
 > = Object.freeze({
   receipt: { requires: [], permits: [] },
   issue: { requires: [], permits: [] },
@@ -140,7 +169,12 @@ function serialsOf(v: unknown): string[] {
   return Array.isArray(v) ? v.map((s) => (typeof s === "string" ? s.trim() : String(s))) : [];
 }
 
-function block(status: number, error: string, detail: string, facts?: Readonly<Record<string, unknown>>): WriteGuardBlock {
+function block(
+  status: number,
+  error: string,
+  detail: string,
+  facts?: Readonly<Record<string, unknown>>,
+): WriteGuardBlock {
   return facts === undefined ? { status, error, detail } : { status, error, detail, facts };
 }
 
@@ -169,7 +203,9 @@ async function anyRow(
  * Wired with the manifest's shape, so a tenant's own manifest lacking a group's fields is checked by
  * the groups it has.
  */
-export function stockMovementTraceGuard(shape: Readonly<Record<StockTraceGroup, boolean>>): WriteGuard {
+export function stockMovementTraceGuard(
+  shape: Readonly<Record<StockTraceGroup, boolean>>,
+): WriteGuard {
   return async (input: WriteGuardInput) => {
     if (input.entity !== "StockMovement" || input.operation !== "create") return null;
     const m = input.after;
@@ -224,7 +260,10 @@ function fieldApplicability(
   return null;
 }
 
-async function trackingRefusal(input: WriteGuardInput, m: EntityRecord): Promise<WriteGuardBlock | null> {
+async function trackingRefusal(
+  input: WriteGuardInput,
+  m: EntityRecord,
+): Promise<WriteGuardBlock | null> {
   const itemId = text(m, "item_id");
   if (itemId === null) return null;
   // An item that does not exist is the reference check's to refuse, with its own code.
@@ -262,14 +301,24 @@ async function trackingRefusal(input: WriteGuardInput, m: EntityRecord): Promise
     );
   }
   if (tracking === "lot" && lot === null) {
-    return block(422, "stock_lot_required", "this item is lot-tracked, so a movement of it names its lot_number", {
-      sku,
-    });
+    return block(
+      422,
+      "stock_lot_required",
+      "this item is lot-tracked, so a movement of it names its lot_number",
+      {
+        sku,
+      },
+    );
   }
   if (expiryTracked && expiry === null) {
-    return block(422, "stock_expiry_required", "this item tracks expiry, so a movement of it names its expiry_date", {
-      sku,
-    });
+    return block(
+      422,
+      "stock_expiry_required",
+      "this item tracks expiry, so a movement of it names its expiry_date",
+      {
+        sku,
+      },
+    );
   }
   if (tracking === "serial") {
     const qty = toUnits(m["quantity"], QTY_SCALE);
@@ -302,18 +351,28 @@ async function trackingRefusal(input: WriteGuardInput, m: EntityRecord): Promise
     const duplicated = new Set<string>();
     for (const sn of serials) {
       if (sn.length === 0) {
-        return block(422, "stock_serials_count_mismatch", "a serial number in serial_numbers is empty", {
-          listed: serials.length,
-          quantity: renderUnits(units, QTY_SCALE),
-        });
+        return block(
+          422,
+          "stock_serials_count_mismatch",
+          "a serial number in serial_numbers is empty",
+          {
+            listed: serials.length,
+            quantity: renderUnits(units, QTY_SCALE),
+          },
+        );
       }
       if (seen.has(sn)) duplicated.add(sn);
       seen.add(sn);
     }
     if (duplicated.size > 0) {
-      return block(422, "stock_serials_duplicated", "a movement lists a serial number more than once", {
-        duplicated: [...duplicated].sort(),
-      });
+      return block(
+        422,
+        "stock_serials_duplicated",
+        "a movement lists a serial number more than once",
+        {
+          duplicated: [...duplicated].sort(),
+        },
+      );
     }
   }
   // One lot of one item has one expiry. Asked as "a movement of this lot naming another expiry",
@@ -329,7 +388,10 @@ async function trackingRefusal(input: WriteGuardInput, m: EntityRecord): Promise
         { field: "lot_number", op: "eq", value: lot },
         { field: "expiry_date", op: "ne", value: expiry },
       ],
-      (r) => text(r, "lot_number") === lot && day(r["expiry_date"]) !== null && day(r["expiry_date"]) !== expiry,
+      (r) =>
+        text(r, "lot_number") === lot &&
+        day(r["expiry_date"]) !== null &&
+        day(r["expiry_date"]) !== expiry,
     );
     if (other !== null) {
       const recorded = day(other["expiry_date"]);
@@ -344,16 +406,25 @@ async function trackingRefusal(input: WriteGuardInput, m: EntityRecord): Promise
   return null;
 }
 
-async function activeEmployee(input: WriteGuardInput, field: string, id: string): Promise<WriteGuardBlock | null> {
+async function activeEmployee(
+  input: WriteGuardInput,
+  field: string,
+  id: string,
+): Promise<WriteGuardBlock | null> {
   const employee = await input.store.get(input.tenantId, "Employee", id);
   // A missing employee is the reference check's to refuse.
   if (employee === null) return null;
   const status = text(employee, "status");
   if (status !== ACTIVE_EMPLOYEE) {
-    return block(422, "stock_movement_person_not_active", `the employee '${field}' names is not active`, {
-      field,
-      employeeStatus: status,
-    });
+    return block(
+      422,
+      "stock_movement_person_not_active",
+      `the employee '${field}' names is not active`,
+      {
+        field,
+        employeeStatus: status,
+      },
+    );
   }
   return null;
 }
@@ -366,7 +437,12 @@ async function peopleRefusal(
   if (type !== "sample_disbursement" && type !== "destruction") return null;
   const responsible = text(m, "responsible_employee_id");
   const witness = text(m, "witness_employee_id");
-  if (type === "destruction" && responsible !== null && witness !== null && responsible === witness) {
+  if (
+    type === "destruction" &&
+    responsible !== null &&
+    witness !== null &&
+    responsible === witness
+  ) {
     return block(
       422,
       "stock_destruction_witness_is_responsible",
@@ -388,7 +464,8 @@ async function peopleRefusal(
 /** The facts two halves of one transfer must share, and the name a mismatch is reported under. */
 function pairMismatch(out: EntityRecord, inbound: EntityRecord): string | null {
   if (text(out, "item_id") !== text(inbound, "item_id")) return "item";
-  if (toUnits(out["quantity"], QTY_SCALE) !== toUnits(inbound["quantity"], QTY_SCALE)) return "quantity";
+  if (toUnits(out["quantity"], QTY_SCALE) !== toUnits(inbound["quantity"], QTY_SCALE))
+    return "quantity";
   if (text(out, "lot_number") !== text(inbound, "lot_number")) return "lot";
   if (day(out["expiry_date"]) !== day(inbound["expiry_date"])) return "expiry";
   const a = serialsOf(out["serial_numbers"]).sort();
@@ -449,10 +526,15 @@ async function pairingRefusal(
     (r) => text(r, "transfer_out_movement_id") === outId,
   );
   if (received !== null) {
-    return block(409, "stock_transfer_already_received", "this transfer-out has already been received by a transfer-in", {
-      transferOutMovementId: outId,
-      transferInMovementId: String(received["id"]),
-    });
+    return block(
+      409,
+      "stock_transfer_already_received",
+      "this transfer-out has already been received by a transfer-in",
+      {
+        transferOutMovementId: outId,
+        transferInMovementId: String(received["id"]),
+      },
+    );
   }
   return null;
 }
@@ -468,7 +550,11 @@ export const CUSTODY_WAREHOUSE_TYPE = "field_custody";
  */
 export function custodyLocationGuard(): WriteGuard {
   return async (input: WriteGuardInput) => {
-    if (input.entity !== "Warehouse" || (input.operation !== "create" && input.operation !== "update")) return null;
+    if (
+      input.entity !== "Warehouse" ||
+      (input.operation !== "create" && input.operation !== "update")
+    )
+      return null;
     const w = input.after;
     const type = text(w, "warehouse_type") ?? "distribution";
     const status = text(w, "status") ?? "active";
@@ -498,13 +584,23 @@ export function custodyLocationGuard(): WriteGuard {
       (text(before, "warehouse_type") ?? "distribution") === type &&
       (text(before, "status") ?? "active") === status;
     if (unchanged) return null;
-    const employee = await input.store.getLocked(input.tenantId, "Employee", custodian, "exclusive");
+    const employee = await input.store.getLocked(
+      input.tenantId,
+      "Employee",
+      custodian,
+      "exclusive",
+    );
     if (employee === null) return null; // the reference check's to refuse
     if (text(employee, "status") !== ACTIVE_EMPLOYEE) {
-      return block(422, "warehouse_custodian_not_active", "a custody location's custodian is an active employee", {
-        field: "custodian_employee_id",
-        employeeStatus: text(employee, "status"),
-      });
+      return block(
+        422,
+        "warehouse_custodian_not_active",
+        "a custody location's custodian is an active employee",
+        {
+          field: "custodian_employee_id",
+          employeeStatus: text(employee, "status"),
+        },
+      );
     }
     const other = await anyRow(
       input.store,

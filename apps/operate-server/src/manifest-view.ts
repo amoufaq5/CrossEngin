@@ -174,7 +174,10 @@ function stringList(value: unknown): readonly string[] {
 
 // A collection may arrive as an array of {name,...} or as a record keyed by name; both shapes
 // project identically, with the record key acting as the name when the member omits one.
-function namedEntries(value: unknown, prefix: string): readonly [string, Record<string, unknown>][] {
+function namedEntries(
+  value: unknown,
+  prefix: string,
+): readonly [string, Record<string, unknown>][] {
   const out: [string, Record<string, unknown>][] = [];
   if (Array.isArray(value)) {
     value.forEach((member, index) => {
@@ -278,8 +281,7 @@ function projectField(
     required: field["required"] === true,
     classification,
     sensitive: classification !== null && SENSITIVE_CLASSIFICATIONS.includes(classification),
-    referenceTarget:
-      stringOf(type?.["kind"]) === "reference" ? stringOf(type?.["target"]) : null,
+    referenceTarget: stringOf(type?.["kind"]) === "reference" ? stringOf(type?.["target"]) : null,
     arabicLabel: lookup(ar, fieldLabelKeys(entity, name)),
     arabicValues,
   };
@@ -310,7 +312,10 @@ function projectTransitions(
   });
 }
 
-function lifecycleIndex(value: unknown, ar: Readonly<Record<string, unknown>>): ReadonlyMap<string, LifecycleView> {
+function lifecycleIndex(
+  value: unknown,
+  ar: Readonly<Record<string, unknown>>,
+): ReadonlyMap<string, LifecycleView> {
   const index = new Map<string, LifecycleView>();
   for (const workflow of recordList(value)) {
     if (stringOf(workflow["kind"]) !== "entityLifecycle") continue;

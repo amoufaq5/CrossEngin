@@ -75,7 +75,8 @@ type FakePool = InstanceType<typeof FakePool>;
 
 vi.mock("pg", () => ({ default: { Pool: FakePool, Client: FakeProbeClient } }));
 
-const { createNodePgConnection, nodePgPoolStats, PG_POOL_EVENT_KINDS, pgTlsPlan } = await import("./node-pg.js");
+const { createNodePgConnection, nodePgPoolStats, PG_POOL_EVENT_KINDS, pgTlsPlan } =
+  await import("./node-pg.js");
 
 const CONFIG: PgConfig = {
   host: "db",
@@ -281,7 +282,11 @@ describe("createNodePgConnection — pool settings", () => {
   it("defaults to node-postgres's own pool and sets no session limit", () => {
     createNodePgConnection(CONFIG);
     const { options } = lastPool();
-    expect(options).toMatchObject({ max: 10, connectionTimeoutMillis: 0, idleTimeoutMillis: 10_000 });
+    expect(options).toMatchObject({
+      max: 10,
+      connectionTimeoutMillis: 0,
+      idleTimeoutMillis: 10_000,
+    });
     expect(options["verify"]).toBeUndefined();
     expect(UNBOUNDED_POOL_SETTINGS.statementTimeoutMs).toBe(0);
   });
@@ -360,7 +365,10 @@ describe("createNodePgConnection — pool settings", () => {
     fail(lost);
     expect((await settled)?.message).toBe("Connection terminated unexpectedly");
     expect(client.listenerCount("error")).toBe(0);
-    expect(events.map((e) => e.kind)).toEqual(["checked_out_client_lost", "session_settings_failed"]);
+    expect(events.map((e) => e.kind)).toEqual([
+      "checked_out_client_lost",
+      "session_settings_failed",
+    ]);
   });
 
   // A server that is shutting down can send its FATAL in the same read as the statement's
@@ -417,7 +425,9 @@ describe("createNodePgConnection — pool settings", () => {
 
 describe("nodePgPoolStats", () => {
   it("reads node-postgres's own counters and the configured ceiling", () => {
-    const conn = createNodePgConnection(CONFIG, { pool: { ...SERVING_POOL_SETTINGS, maxConnections: 7 } });
+    const conn = createNodePgConnection(CONFIG, {
+      pool: { ...SERVING_POOL_SETTINGS, maxConnections: 7 },
+    });
     Object.assign(lastPool(), { totalCount: 4, idleCount: 1, waitingCount: 2 });
     expect(nodePgPoolStats(conn)).toEqual({ total: 4, idle: 1, waiting: 2, max: 7 });
   });
@@ -450,8 +460,14 @@ describe("pgTlsPlan", () => {
   const file = { kind: "file" as const, path: "/ca.pem", pem: PEM };
   const HOST = "db.example";
   // A certificate naming some other host, in the shape node's check reads.
-  const elsewhere = { subject: { CN: "other.example" }, subjectaltname: "DNS:other.example" } as unknown as PeerCertificate;
-  const here = { subject: { CN: "db.example" }, subjectaltname: "DNS:db.example" } as unknown as PeerCertificate;
+  const elsewhere = {
+    subject: { CN: "other.example" },
+    subjectaltname: "DNS:other.example",
+  } as unknown as PeerCertificate;
+  const here = {
+    subject: { CN: "db.example" },
+    subjectaltname: "DNS:db.example",
+  } as unknown as PeerCertificate;
 
   // node-postgres reads PGSSLMODE from the environment itself whenever `ssl` is undefined, mapping
   // `prefer` to mandatory, fully verified TLS — so every mode must hand it an explicit value.
@@ -477,7 +493,10 @@ describe("pgTlsPlan", () => {
   });
 
   it("disables TLS under disable and asks for unverified TLS under require", () => {
-    expect(pgTlsPlan({ ssl: "disable", sslRootCert: null, host: HOST })).toEqual({ kind: "fixed", ssl: false });
+    expect(pgTlsPlan({ ssl: "disable", sslRootCert: null, host: HOST })).toEqual({
+      kind: "fixed",
+      ssl: false,
+    });
     expect(pgTlsPlan({ ssl: "require", sslRootCert: file, host: HOST })).toEqual({
       kind: "fixed",
       ssl: { rejectUnauthorized: false },
@@ -510,7 +529,10 @@ describe("pgTlsPlan", () => {
       const plan = pgTlsPlan({ ssl: "verify-full", sslRootCert: null, host });
       if (plan.kind !== "fixed" || plan.ssl === false) throw new Error("expected fixed TLS");
       const check = plan.ssl.checkServerIdentity!;
-      const localhost = { subject: { CN: "localhost" }, subjectaltname: "DNS:localhost" } as unknown as PeerCertificate;
+      const localhost = {
+        subject: { CN: "localhost" },
+        subjectaltname: "DNS:localhost",
+      } as unknown as PeerCertificate;
       expect(check("localhost", localhost)).toBeInstanceOf(Error);
       expect(check("localhost", elsewhere)).toBeInstanceOf(Error);
     }
@@ -522,9 +544,11 @@ describe("pgTlsPlan", () => {
   it("agrees with the assurance about what is validated, for every mode", () => {
     for (const ssl of PG_SSL_MODES) {
       const plan = pgTlsPlan({ ssl, sslRootCert: ssl === "verify-ca" ? file : null, host: HOST });
-      const tls = plan.kind === "fixed" ? plan.ssl : plan.first === false ? plan.fallback : plan.first;
+      const tls =
+        plan.kind === "fixed" ? plan.ssl : plan.first === false ? plan.fallback : plan.first;
       const rejects = tls === false ? false : tls.rejectUnauthorized;
-      const checksHost = tls === false ? false : rejects && tls.checkServerIdentity?.(HOST, elsewhere) !== undefined;
+      const checksHost =
+        tls === false ? false : rejects && tls.checkServerIdentity?.(HOST, elsewhere) !== undefined;
       expect(rejects).toBe(sslModeValidatesCertificate(ssl));
       expect(checksHost).toBe(sslModeChecksHostname(ssl));
     }
@@ -566,7 +590,8 @@ describe("createNodePgConnection — negotiated TLS", () => {
   });
 
   it("tries the clear first under allow and moves to TLS when the server refuses it", async () => {
-    FakeProbeClient.answer = (ssl) => (ssl === false ? new Error("no pg_hba entry, SSL off") : null);
+    FakeProbeClient.answer = (ssl) =>
+      ssl === false ? new Error("no pg_hba entry, SSL off") : null;
     await open("allow").query("SELECT 1");
     expect(FakeProbeClient.constructed.map((o) => o["ssl"])).toEqual([
       false,
@@ -588,7 +613,11 @@ describe("createNodePgConnection — negotiated TLS", () => {
 
   it("shares one negotiation between concurrent first statements", async () => {
     const conn = open("prefer");
-    await Promise.all([conn.query("SELECT 1"), conn.query("SELECT 2"), conn.transaction(async () => 1)]);
+    await Promise.all([
+      conn.query("SELECT 1"),
+      conn.query("SELECT 2"),
+      conn.transaction(async () => 1),
+    ]);
     expect(FakeProbeClient.constructed).toHaveLength(1);
   });
 

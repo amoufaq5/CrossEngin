@@ -64,7 +64,11 @@ const MANIFEST: Manifest = {
         { name: "payment_terms_days", type: { kind: "integer" } },
         { name: "currency_id", type: { kind: "reference", target: "Currency" } },
         { name: "attachment", type: { kind: "file" } },
-        { name: "ref_no", type: { kind: "text" }, default: { kind: "sequence", sequence: "vendor_ref" } },
+        {
+          name: "ref_no",
+          type: { kind: "text" },
+          default: { kind: "sequence", sequence: "vendor_ref" },
+        },
       ],
     },
   ],
@@ -83,7 +87,10 @@ const MANIFEST: Manifest = {
   },
 };
 
-function principal(roles: readonly string[], kind: ResolvedPrincipal["principalKind"] = "user"): ResolvedPrincipal {
+function principal(
+  roles: readonly string[],
+  kind: ResolvedPrincipal["principalKind"] = "user",
+): ResolvedPrincipal {
   return {
     principalId: PERSON,
     tenantId: TENANT,
@@ -138,7 +145,13 @@ async function harness(recordImport: RecordImportOptions = { assist: null }) {
       clientIp: "203.0.113.1",
       edgeTrust: "untrusted",
     });
-    const out: HandlerOutput = await handler({ request, route: {} as never, principal: who, params: {}, parsedBody: body });
+    const out: HandlerOutput = await handler({
+      request,
+      route: {} as never,
+      principal: who,
+      params: {},
+      parsedBody: body,
+    });
     if (out.kind !== "json") throw new Error("expected json");
     return { status: out.status, body: out.body as Record<string, unknown> };
   };
@@ -155,14 +168,19 @@ const VENDORS_CSV = [
 
 describe("the import routes are registered only when asked for", () => {
   it("registers nothing by default and three POST routes with the option", async () => {
-    const without = compileOperateServer(MANIFEST, { store: new InMemoryEntityStore(), principalRoles });
+    const without = compileOperateServer(MANIFEST, {
+      store: new InMemoryEntityStore(),
+      principalRoles,
+    });
     for (const step of RECORD_IMPORT_STEPS) {
       expect(without.handlers.resolve(RECORD_IMPORT_OPERATION_IDS[step])).toBeNull();
     }
     const { compiled } = await harness();
     for (const step of RECORD_IMPORT_STEPS) {
       expect(compiled.handlers.resolve(RECORD_IMPORT_OPERATION_IDS[step])).not.toBeNull();
-      const route = compiled.routes.list().find((r) => r.operationId === RECORD_IMPORT_OPERATION_IDS[step]);
+      const route = compiled.routes
+        .list()
+        .find((r) => r.operationId === RECORD_IMPORT_OPERATION_IDS[step]);
       expect(route?.method).toBe("POST");
     }
   });
@@ -198,9 +216,16 @@ describe("the import routes are registered only when asked for", () => {
 describe("analyze", () => {
   it("proposes header matches, reports types, and offers only fields a client may write", async () => {
     const { call } = await harness();
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: VENDORS_CSV });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+    });
     expect(out.status).toBe(200);
-    const columns = out.body["columns"] as { column: string; field: string | null; source: string | null }[];
+    const columns = out.body["columns"] as {
+      column: string;
+      field: string | null;
+      source: string | null;
+    }[];
     const byColumn = Object.fromEntries(columns.map((c) => [c.column, [c.field, c.source]]));
     expect(byColumn).toEqual({
       "Vendor Name": ["name", "header"],
@@ -225,16 +250,36 @@ describe("analyze", () => {
 
   it("refuses an entity the person may not create, and one the manifest does not have", async () => {
     const { call } = await harness();
-    expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: VENDORS_CSV }, principal(["viewer"]))).status).toBe(403);
-    const unknown = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Nope", csv: "a\n1" });
+    expect(
+      (
+        await call(
+          RECORD_IMPORT_OPERATION_IDS.analyze,
+          { entity: "Vendor", csv: VENDORS_CSV },
+          principal(["viewer"]),
+        )
+      ).status,
+    ).toBe(403);
+    const unknown = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Nope",
+      csv: "a\n1",
+    });
     expect(unknown).toMatchObject({ status: 404, body: { error: "import_entity_unknown" } });
   });
 
   it("names an unreadable file with its reason and row", async () => {
     const { call } = await harness();
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "name,code\nx\n" });
-    expect(out).toMatchObject({ status: 422, body: { error: "csv_unreadable", reason: "row_width_mismatch", rowNumber: 2 } });
-    const xlsx = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "PK\u0003\u0004xx" });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      csv: "name,code\nx\n",
+    });
+    expect(out).toMatchObject({
+      status: 422,
+      body: { error: "csv_unreadable", reason: "row_width_mismatch", rowNumber: 2 },
+    });
+    const xlsx = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      csv: "PK\u0003\u0004xx",
+    });
     expect(xlsx.body["reason"]).toBe("xlsx_not_supported");
     // A workbook sent as CSV is pointed at the format that reads it, not at "export as CSV".
     expect(xlsx.body["detail"]).toContain("format xlsx");
@@ -242,8 +287,13 @@ describe("analyze", () => {
 
   it("refuses a malformed request body", async () => {
     const { call } = await harness();
-    expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor" })).status).toBe(400);
-    expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "a", extra: 1 })).status).toBe(400);
+    expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor" })).status).toBe(
+      400,
+    );
+    expect(
+      (await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", csv: "a", extra: 1 }))
+        .status,
+    ).toBe(400);
     expect((await call(RECORD_IMPORT_OPERATION_IDS.analyze, null)).status).toBe(400);
     for (const body of [
       { entity: "Vendor", csv: "a", format: "csv", content: "a" },
@@ -278,7 +328,11 @@ describe("JSON Lines and Excel files (ADR-0585)", () => {
 
   it("reads a JSON Lines file into the same mapping and preview as CSV, and the same idempotency keys", async () => {
     const { call } = await harness();
-    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "jsonl", content: VENDORS_JSONL });
+    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "jsonl",
+      content: VENDORS_JSONL,
+    });
     expect(analysis.status).toBe(200);
     expect(analysis.body["format"]).toBe("jsonl");
     expect(analysis.body["rowCount"]).toBe(2);
@@ -294,7 +348,11 @@ describe("JSON Lines and Excel files (ADR-0585)", () => {
       [1, true],
       [2, true],
     ]);
-    const fromCsv = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv: VENDORS_CSV, mapping: MAPPING });
+    const fromCsv = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+      mapping: MAPPING,
+    });
     const csvFirst = (fromCsv.body["rows"] as PreviewRow[])[0] as Extract<PreviewRow, { ok: true }>;
     const jsonlFirst = jsonlRows[0] as Extract<PreviewRow, { ok: true }>;
     // One row, two formats: one body and one key, so importing the CSV after the JSON Lines file replays it.
@@ -312,24 +370,45 @@ describe("JSON Lines and Excel files (ADR-0585)", () => {
     });
     expect(out).toMatchObject({
       status: 422,
-      body: { error: "import_file_unreadable", format: "jsonl", reason: "line_not_object", rowNumber: 2 },
+      body: {
+        error: "import_file_unreadable",
+        format: "jsonl",
+        reason: "line_not_object",
+        rowNumber: 2,
+      },
     });
     // The one sentence a page shows names the line to fix.
     expect(out.body["detail"]).toMatch(/^line 2: /);
-    const array = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "jsonl", content: '[{"a":"1"}]' });
+    const array = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "jsonl",
+      content: '[{"a":"1"}]',
+    });
     expect(array.body).toMatchObject({ reason: "json_array_not_lines" });
   });
 
   it("reads an Excel workbook sent as base64, listing its sheets and reading the one named", async () => {
     const { call } = await harness();
     const content = readFileSync(XLSX_FIXTURE).toString("base64");
-    const first = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content });
+    const first = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "xlsx",
+      content,
+    });
     expect(first.status).toBe(200);
     expect(first.body["sheet"]).toBe("Notes");
-    expect((first.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
+    expect((first.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual([
+      "Notes",
+      "Accounts",
+    ]);
     expect((first.body["limits"] as { maxBytes: number }).maxBytes).toBe(4_194_304);
 
-    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content, sheet: "Accounts" });
+    const analysis = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "xlsx",
+      content,
+      sheet: "Accounts",
+    });
     expect(analysis.body["sheet"]).toBe("Accounts");
     expect(analysis.body["rowCount"]).toBe(2);
     const preview = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
@@ -346,16 +425,31 @@ describe("JSON Lines and Excel files (ADR-0585)", () => {
       [3, true],
     ]);
     // The formula's calculated value, as the spreadsheet showed it.
-    expect((rows[1] as Extract<PreviewRow, { ok: true }>).body).toMatchObject({ name: "Beta Supplies", tax_id: "11600" });
+    expect((rows[1] as Extract<PreviewRow, { ok: true }>).body).toMatchObject({
+      name: "Beta Supplies",
+      tax_id: "11600",
+    });
   });
 
   it("names a sheet the workbook does not have, listing the ones it does", async () => {
     const { call } = await harness();
     const content = readFileSync(XLSX_FIXTURE).toString("base64");
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, { entity: "Vendor", format: "xlsx", content, sheet: "Missing" });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.analyze, {
+      entity: "Vendor",
+      format: "xlsx",
+      content,
+      sheet: "Missing",
+    });
     expect(out.status).toBe(422);
-    expect(out.body).toMatchObject({ error: "import_file_unreadable", format: "xlsx", reason: "sheet_unknown" });
-    expect((out.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual(["Notes", "Accounts"]);
+    expect(out.body).toMatchObject({
+      error: "import_file_unreadable",
+      format: "xlsx",
+      reason: "sheet_unknown",
+    });
+    expect((out.body["sheets"] as { name: string }[]).map((s) => s.name)).toEqual([
+      "Notes",
+      "Accounts",
+    ]);
   });
 });
 
@@ -374,7 +468,11 @@ describe("preview", () => {
   it("keeps a created row's key when the file around it is corrected, and separates identical rows", async () => {
     const { call } = await harness();
     const keysOf = async (csv: string): Promise<Array<string | null>> => {
-      const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv, mapping: MAPPING });
+      const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+        entity: "Vendor",
+        csv,
+        mapping: MAPPING,
+      });
       return (out.body["rows"] as PreviewRow[]).map((r) => (r.ok ? r.idempotencyKey : null));
     };
     const before = await keysOf(VENDORS_CSV);
@@ -405,7 +503,11 @@ describe("preview", () => {
 
   it("converts good rows and reports the create's own refusals per bad row, writing nothing", async () => {
     const { call, store } = await harness();
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv: VENDORS_CSV, mapping: MAPPING });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+      mapping: MAPPING,
+    });
     expect(out.status).toBe(200);
     const rows = out.body["rows"] as PreviewRow[];
     expect(rows.map((r) => [r.rowNumber, r.ok])).toEqual([
@@ -447,8 +549,12 @@ describe("preview", () => {
     // A reference that does not resolve stops the row before validation; the rest are the
     // validation plan's own messages, one per field, with the column they came from.
     const bad = rows[3] as Extract<PreviewRow, { ok: false }>;
-    expect(bad.errors.map((e) => [e.code, e.column])).toEqual([["reference_not_found", "Currency"]]);
-    expect(await store.listPage(TENANT, "Vendor", { limit: 10, cursor: null, sort: [], filters: [] })).toMatchObject({
+    expect(bad.errors.map((e) => [e.code, e.column])).toEqual([
+      ["reference_not_found", "Currency"],
+    ]);
+    expect(
+      await store.listPage(TENANT, "Vendor", { limit: 10, cursor: null, sort: [], filters: [] }),
+    ).toMatchObject({
       records: [],
     });
   });
@@ -459,7 +565,12 @@ describe("preview", () => {
     const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
       entity: "Vendor",
       csv,
-      mapping: { "Vendor Name": "name", Email: "contact_email", Preferred: "is_preferred", Terms: "payment_terms_days" },
+      mapping: {
+        "Vendor Name": "name",
+        Email: "contact_email",
+        Preferred: "is_preferred",
+        Terms: "payment_terms_days",
+      },
     });
     const row = (out.body["rows"] as PreviewRow[])[0] as Extract<PreviewRow, { ok: false }>;
     expect(row.errors.map((e) => [e.field, e.code])).toEqual([
@@ -471,7 +582,11 @@ describe("preview", () => {
 
   it("agrees with the real create about every row it passes", async () => {
     const { call, compiled } = await harness();
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv: VENDORS_CSV, mapping: MAPPING });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+      mapping: MAPPING,
+    });
     const create = compiled.handlers.resolve("vendor.create")!;
     for (const row of out.body["rows"] as PreviewRow[]) {
       if (!row.ok) continue;
@@ -487,7 +602,13 @@ describe("preview", () => {
         clientIp: "203.0.113.1",
         edgeTrust: "untrusted",
       });
-      const res = await create({ request, route: {} as never, principal: BUYER, params: {}, parsedBody: row.body });
+      const res = await create({
+        request,
+        route: {} as never,
+        principal: BUYER,
+        params: {},
+        parsedBody: row.body,
+      });
       expect(res.status, JSON.stringify(row.body)).toBe(201);
     }
   });
@@ -500,7 +621,9 @@ describe("preview", () => {
     expect((await at({ "Vendor Name": "id" })).body["error"]).toBe("field_server_owned");
     expect((await at({ "Vendor Name": "nope" })).body["error"]).toBe("field_not_declared");
     expect((await at({ "Vendor Name": "attachment" })).body["error"]).toBe("field_not_importable");
-    expect((await at({ "Vendor Name": "name", "Tax ID": "name" })).body["error"]).toBe("field_mapped_twice");
+    expect((await at({ "Vendor Name": "name", "Tax ID": "name" })).body["error"]).toBe(
+      "field_mapped_twice",
+    );
     expect((await at({ Ghost: "name" })).body["error"]).toBe("import_mapping_invalid");
     expect((await at({ "Vendor Name": null })).body["error"]).toBe("import_mapping_empty");
   });
@@ -525,11 +648,14 @@ describe("preview", () => {
   it("resolves a reference by id as well as by its unique key, and refuses one the person may not list", async () => {
     const { call } = await harness();
     const csv = "Name,Cur\nA,cur_eur\nB,EUR\n";
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, { entity: "Vendor", csv, mapping: { Name: "name", Cur: "currency_id" } });
-    expect((out.body["rows"] as Extract<PreviewRow, { ok: true }>[]).map((r) => r.body["currency_id"])).toEqual([
-      "cur_eur",
-      "cur_eur",
-    ]);
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.preview, {
+      entity: "Vendor",
+      csv,
+      mapping: { Name: "name", Cur: "currency_id" },
+    });
+    expect(
+      (out.body["rows"] as Extract<PreviewRow, { ok: true }>[]).map((r) => r.body["currency_id"]),
+    ).toEqual(["cur_eur", "cur_eur"]);
   });
 
   it("refuses a mapped field the person may not write once, not on every row", async () => {
@@ -537,11 +663,24 @@ describe("preview", () => {
       ...MANIFEST,
       permissions: {
         ...MANIFEST.permissions,
-        Vendor: { ...MANIFEST.permissions!["Vendor"]!, fields: { tax_id: { read: { roles: ["buyer"] }, update: { roles: ["viewer"] }, create: { roles: ["viewer"] } } } },
+        Vendor: {
+          ...MANIFEST.permissions!["Vendor"]!,
+          fields: {
+            tax_id: {
+              read: { roles: ["buyer"] },
+              update: { roles: ["viewer"] },
+              create: { roles: ["viewer"] },
+            },
+          },
+        },
       },
     };
     const store = new InMemoryEntityStore();
-    const compiled = compileOperateServer(guarded, { store, principalRoles, recordImport: { assist: null } });
+    const compiled = compileOperateServer(guarded, {
+      store,
+      principalRoles,
+      recordImport: { assist: null },
+    });
     const handler = compiled.handlers.resolve(RECORD_IMPORT_OPERATION_IDS.preview)!;
     const request = buildIncomingRequest({
       id: "req_import00000002",
@@ -560,7 +699,11 @@ describe("preview", () => {
       route: {} as never,
       principal: BUYER,
       params: {},
-      parsedBody: { entity: "Vendor", csv: "Name,Tax\nA,1\nB,2\n", mapping: { Name: "name", Tax: "tax_id" } },
+      parsedBody: {
+        entity: "Vendor",
+        csv: "Name,Tax\nA,1\nB,2\n",
+        mapping: { Name: "name", Tax: "tax_id" },
+      },
     });
     expect(out).toMatchObject({ status: 403, body: { error: "forbidden", field: "tax_id" } });
   });
@@ -569,14 +712,21 @@ describe("preview", () => {
 describe("suggest", () => {
   it("answers 503 ai_unavailable when the deployment has no provider", async () => {
     const { call } = await harness({ assist: null });
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, { entity: "Vendor", csv: VENDORS_CSV });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+    });
     expect(out).toMatchObject({ status: 503, body: { error: "ai_unavailable" } });
   });
 
   it("refuses a credential naming no person before anything is asked", async () => {
     const assist = new FakeAssist(false, '{"mappings":[]}');
     const { call } = await harness({ assist });
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, { entity: "Vendor", csv: VENDORS_CSV }, principal(["buyer"], "service_account"));
+    const out = await call(
+      RECORD_IMPORT_OPERATION_IDS.suggest,
+      { entity: "Vendor", csv: VENDORS_CSV },
+      principal(["buyer"], "service_account"),
+    );
     expect(out).toMatchObject({ status: 403, body: { error: "principal_names_no_person" } });
     expect(assist.asked).toHaveLength(0);
   });
@@ -596,7 +746,13 @@ describe("suggest", () => {
       entity: "Vendor",
       csv: VENDORS_CSV,
       // The person has mapped the tax id; the sensitive field is no longer open, so values may go.
-      mapping: { "Vendor Name": "name", "Tax ID": "tax_id", Email: "contact_email", Status: "status", Currency: "currency_id" },
+      mapping: {
+        "Vendor Name": "name",
+        "Tax ID": "tax_id",
+        Email: "contact_email",
+        Status: "status",
+        Currency: "currency_id",
+      },
     });
     expect(out.status).toBe(200);
     expect(out.body["accepted"]).toEqual([
@@ -608,7 +764,9 @@ describe("suggest", () => {
       { column: "Vendor Name", field: "vendor_code", reason: "column_not_asked" },
     ]);
     expect(assist.asked).toHaveLength(1);
-    const prompt = JSON.parse(assist.asked[0]!.user) as { columns: { column: string; examples?: string[] }[] };
+    const prompt = JSON.parse(assist.asked[0]!.user) as {
+      columns: { column: string; examples?: string[] }[];
+    };
     expect(prompt.columns.map((c) => c.column)).toEqual(["Preferred", "Terms", "Notes"]);
     expect(prompt.columns.find((c) => c.column === "Terms")?.examples).toEqual(["30", "45", "x"]);
     // The values of the mapped columns never reach the prompt at all.
@@ -629,29 +787,48 @@ describe("suggest", () => {
     for (const value of ["TX-1", "TX-2", "ap@acme.test", "Acme", "note, with comma", "30"]) {
       expect(user, value).not.toContain(value);
     }
-    expect((out.body["withheld"] as { reason: string }[]).every((w) => w.reason === "classified_field_unmapped")).toBe(true);
+    expect(
+      (out.body["withheld"] as { reason: string }[]).every(
+        (w) => w.reason === "classified_field_unmapped",
+      ),
+    ).toBe(true);
   });
 
   it("sends values to a self-hosted model", async () => {
     const assist = new FakeAssist(true, '{"mappings":[]}');
     const { call } = await harness({ assist });
-    await call(RECORD_IMPORT_OPERATION_IDS.suggest, { entity: "Vendor", csv: VENDORS_CSV, mapping: { "Vendor Name": "name" } });
+    await call(RECORD_IMPORT_OPERATION_IDS.suggest, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+      mapping: { "Vendor Name": "name" },
+    });
     expect(assist.asked[0]!.user).toContain("TX-1");
   });
 
   it("answers 502 when the model's answer is not the JSON it was asked for", async () => {
-    const { call } = await harness({ assist: new FakeAssist(false, "I think Preferred is a flag.") });
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, { entity: "Vendor", csv: VENDORS_CSV });
+    const { call } = await harness({
+      assist: new FakeAssist(false, "I think Preferred is a flag."),
+    });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+    });
     expect(out).toMatchObject({ status: 502, body: { error: "import_suggestion_unusable" } });
   });
 
   it("passes a refused call's response through unchanged", async () => {
     const refusing: ImportMappingAssist = {
       mayReceiveClassifiedValues: false,
-      ask: async () => ({ ok: false, output: { kind: "json", status: 402, body: { error: "monthly_budget_exhausted" } } }),
+      ask: async () => ({
+        ok: false,
+        output: { kind: "json", status: 402, body: { error: "monthly_budget_exhausted" } },
+      }),
     };
     const { call } = await harness({ assist: refusing });
-    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, { entity: "Vendor", csv: VENDORS_CSV });
+    const out = await call(RECORD_IMPORT_OPERATION_IDS.suggest, {
+      entity: "Vendor",
+      csv: VENDORS_CSV,
+    });
     expect(out).toMatchObject({ status: 402, body: { error: "monthly_budget_exhausted" } });
   });
 
@@ -668,14 +845,17 @@ describe("suggest", () => {
 });
 
 describe("the pure pieces", () => {
-  const field = (over: Partial<ImportFieldView> & { name: string; kind: string }): ImportFieldView => ({
+  const field = (
+    over: Partial<ImportFieldView> & { name: string; kind: string },
+  ): ImportFieldView => ({
     required: false,
     hasDefault: false,
     sensitive: false,
     notImportable: null,
     ...over,
   });
-  const rows = (cells: string[][]): CsvRow[] => cells.map((c, i) => ({ rowNumber: i + 2, cells: c }));
+  const rows = (cells: string[][]): CsvRow[] =>
+    cells.map((c, i) => ({ rowNumber: i + 2, cells: c }));
 
   it("normalises headers across case, punctuation and accents", () => {
     expect(normaliseHeader(" Tax-ID ")).toBe("taxid");
@@ -683,7 +863,10 @@ describe("the pure pieces", () => {
   });
 
   it("leaves a header two fields could claim, and a field two headers name, unmapped", () => {
-    const model = { entity: "Thing", fields: [field({ name: "code", kind: "text" }), field({ name: "thing_code", kind: "text" })] };
+    const model = {
+      entity: "Thing",
+      fields: [field({ name: "code", kind: "text" }), field({ name: "thing_code", kind: "text" })],
+    };
     // "Code" names `code`; "Thing Code" names both `code` (after the entity) and `thing_code`.
     const p = proposeDeterministicMapping(model, ["Code", "Thing Code"], rows([["a", "b"]]));
     expect(p.map((c) => c.field)).toEqual(["code", null]);
@@ -694,17 +877,30 @@ describe("the pure pieces", () => {
   it("maps a column by its dominant value shape when exactly one field takes that shape", () => {
     const model = {
       entity: "Thing",
-      fields: [field({ name: "contact_email", kind: "email" }), field({ name: "note", kind: "text" })],
+      fields: [
+        field({ name: "contact_email", kind: "email" }),
+        field({ name: "note", kind: "text" }),
+      ],
     };
     const four = rows([["a@b.test"], ["c@d.test"], ["e@f.test"], ["g@h.test"], ["oops"]]);
-    expect(proposeDeterministicMapping(model, ["Mail"], four)[0]).toMatchObject({ field: "contact_email", source: "shape" });
+    expect(proposeDeterministicMapping(model, ["Mail"], four)[0]).toMatchObject({
+      field: "contact_email",
+      source: "shape",
+    });
     const three = rows([["a@b.test"], ["c@d.test"], ["e@f.test"], ["oops"]]);
     expect(proposeDeterministicMapping(model, ["Mail"], three)[0]?.field).toBeNull();
   });
 
   it("withholds personal-looking values even when no sensitive field is open", () => {
     const model = { fields: [field({ name: "note", kind: "text" })] };
-    const cols = columnsForModel(model, ["Mail", "Other"], rows([["a@b.test", "x"]]), [0, 1], new Set(), false);
+    const cols = columnsForModel(
+      model,
+      ["Mail", "Other"],
+      rows([["a@b.test", "x"]]),
+      [0, 1],
+      new Set(),
+      false,
+    );
     expect(cols.map((c) => [c.withheld, c.samples])).toEqual([
       ["value_looks_personal", null],
       [null, ["x"]],
@@ -713,7 +909,11 @@ describe("the pure pieces", () => {
 
   it("rejects malformed model entries and refuses a non-object answer", () => {
     expect(validateModelMapping("[]", new Set(), new Set()).ok).toBe(false);
-    const v = validateModelMapping('```json\n{"mappings":[{"column":5},{"column":"A","field":"x"},{"column":"A","field":"y"}]}\n```', new Set(["A"]), new Set(["x", "y"]));
+    const v = validateModelMapping(
+      '```json\n{"mappings":[{"column":5},{"column":"A","field":"x"},{"column":"A","field":"y"}]}\n```',
+      new Set(["A"]),
+      new Set(["x", "y"]),
+    );
     expect(v).toEqual({
       ok: true,
       accepted: [{ column: "A", field: "x" }],
@@ -729,7 +929,14 @@ describe("the pure pieces", () => {
       .filter(([, c]) => typeof c === "object")
       .map(([k]) => k)
       .sort();
-    expect(notImportable).toEqual(["currency_amount", "duration", "file", "geo_point", "geo_polygon", "json"]);
+    expect(notImportable).toEqual([
+      "currency_amount",
+      "duration",
+      "file",
+      "geo_point",
+      "geo_polygon",
+      "json",
+    ]);
   });
 
   it("derives a gateway-legal idempotency key from the row's cells, not the file", () => {
@@ -741,7 +948,16 @@ describe("the pure pieces", () => {
     expect(a).toMatch(/^import:[0-9a-f]{48}$/);
     // Reordering the columns does not move it; a different cell, ordinal or entity does.
     expect(importIdempotencyKey("Vendor", [cells[1], cells[0]], 0)).toBe(a);
-    expect(importIdempotencyKey("Vendor", [["Name", "Acme"], ["Code", "A2"]], 0)).not.toBe(a);
+    expect(
+      importIdempotencyKey(
+        "Vendor",
+        [
+          ["Name", "Acme"],
+          ["Code", "A2"],
+        ],
+        0,
+      ),
+    ).not.toBe(a);
     expect(importIdempotencyKey("Vendor", cells, 1)).not.toBe(a);
     expect(importIdempotencyKey("Customer", cells, 0)).not.toBe(a);
   });

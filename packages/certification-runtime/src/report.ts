@@ -1,28 +1,16 @@
 import { z } from "zod";
 import { sha256 } from "@crossengin/crypto";
-import {
-  COMPLIANCE_FRAMEWORKS,
-  type ComplianceFramework,
-} from "@crossengin/access-reviews";
-import {
-  DEFAULT_CONTROL_CATALOG,
-  type ControlDefinition,
-} from "./controls.js";
+import { COMPLIANCE_FRAMEWORKS, type ComplianceFramework } from "@crossengin/access-reviews";
+import { DEFAULT_CONTROL_CATALOG, type ControlDefinition } from "./controls.js";
 import type { ControlEvidence } from "./evidence.js";
 import {
   assessFramework,
   FrameworkAssessmentSchema,
   type FrameworkAssessment,
 } from "./assessment.js";
-import {
-  RandomIdGenerator,
-  SystemClock,
-  type Clock,
-  type IdGenerator,
-} from "./clock.js";
+import { RandomIdGenerator, SystemClock, type Clock, type IdGenerator } from "./clock.js";
 
-export const CERTIFICATION_REPORT_SEAL_DOMAIN =
-  "crossengin.certification.report.v1";
+export const CERTIFICATION_REPORT_SEAL_DOMAIN = "crossengin.certification.report.v1";
 
 export const CertificationReportSchema = z
   .object({
@@ -40,8 +28,8 @@ export type CertificationReport = z.infer<typeof CertificationReportSchema>;
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
   if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>).sort(
-      ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
     );
     const out: Record<string, unknown> = {};
     for (const [k, v] of entries) out[k] = canonicalize(v);
@@ -106,9 +94,7 @@ export function buildCertificationReport(
   });
 }
 
-export function verifyCertificationReportSeal(
-  report: CertificationReport,
-): boolean {
+export function verifyCertificationReportSeal(report: CertificationReport): boolean {
   const expected = certificationReportSealSha256({
     framework: report.framework,
     tenantId: report.tenantId,
@@ -134,11 +120,8 @@ export function formatCertificationReport(report: CertificationReport): string {
     `  controls: ${c.total.toString()} (satisfied ${c.satisfied.toString()}, deficient ${c.deficient.toString()}, not assessed ${c.notAssessed.toString()})`,
   );
   for (const ctl of report.assessment.controls) {
-    const mark =
-      ctl.status === "satisfied" ? "PASS" : ctl.status === "deficient" ? "FAIL" : "MISS";
-    lines.push(
-      `  [${mark}] ${ctl.controlId} (${ctl.frameworkRefs.join(", ")})`,
-    );
+    const mark = ctl.status === "satisfied" ? "PASS" : ctl.status === "deficient" ? "FAIL" : "MISS";
+    lines.push(`  [${mark}] ${ctl.controlId} (${ctl.frameworkRefs.join(", ")})`);
     for (const f of ctl.findings) lines.push(`         - ${f}`);
   }
   lines.push(`  seal: ${report.sealedSha256}`);

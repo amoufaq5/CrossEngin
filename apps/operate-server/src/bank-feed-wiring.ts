@@ -1,5 +1,10 @@
 import { LeanProvider } from "./bank-feed-lean.js";
-import { isAcceptableBankFeedUrl, resolveBankFeedSecret, type BankFeedProvider, type BankFeedProviderName } from "./bank-feed-model.js";
+import {
+  isAcceptableBankFeedUrl,
+  resolveBankFeedSecret,
+  type BankFeedProvider,
+  type BankFeedProviderName,
+} from "./bank-feed-model.js";
 import { PlaidProvider } from "./bank-feed-plaid.js";
 import { SftpProvider, type SftpConnect } from "./bank-feed-sftp.js";
 import { TinkProvider } from "./bank-feed-tink.js";
@@ -46,7 +51,9 @@ function pair(env: Env, idVar: string, secretVar: string): { id: string; secret:
   const secret = value(env, secretVar);
   if (id === null && secret === null) return null;
   if (id === null || secret === null) {
-    throw new BankFeedConfigRefused(`${idVar} and ${secretVar} must both be set, or neither (${id === null ? idVar : secretVar} is missing)`);
+    throw new BankFeedConfigRefused(
+      `${idVar} and ${secretVar} must both be set, or neither (${id === null ? idVar : secretVar} is missing)`,
+    );
   }
   return { id, secret };
 }
@@ -54,13 +61,17 @@ function pair(env: Env, idVar: string, secretVar: string): { id: string; secret:
 function url(env: Env, name: string): string | null {
   const v = value(env, name);
   if (v === null) return null;
-  if (!isAcceptableBankFeedUrl(v)) throw new BankFeedConfigRefused(`${name} must be an https URL (or http to loopback, for a local stand-in)`);
+  if (!isAcceptableBankFeedUrl(v))
+    throw new BankFeedConfigRefused(
+      `${name} must be an https URL (or http to loopback, for a local stand-in)`,
+    );
   return v.replace(/\/+$/, "");
 }
 
 function environment(env: Env, name: string): "sandbox" | "production" {
   const v = value(env, name) ?? "sandbox";
-  if (v !== "sandbox" && v !== "production") throw new BankFeedConfigRefused(`${name} must be sandbox or production`);
+  if (v !== "sandbox" && v !== "production")
+    throw new BankFeedConfigRefused(`${name} must be sandbox or production`);
   return v;
 }
 
@@ -80,7 +91,8 @@ export function resolveBankFeedWiring(input: {
 }): BankFeedWiring {
   const { env } = input;
   const secret = resolveBankFeedSecret(env);
-  if (!secret.ok) throw new BankFeedConfigRefused(`--bank-feeds needs BANK_FEED_SECRET: ${secret.detail}`);
+  if (!secret.ok)
+    throw new BankFeedConfigRefused(`--bank-feeds needs BANK_FEED_SECRET: ${secret.detail}`);
   const providers = new Map<BankFeedProviderName, BankFeedProvider>();
   const lines: string[] = [];
   const absent: string[] = [];
@@ -102,7 +114,9 @@ export function resolveBankFeedWiring(input: {
     providers.set("lean", provider);
     lines.push(
       `lean: ${provider.environment}, ${host(provider.baseUrl)}, ` +
-        (webhookSecret !== null ? "webhooks verified (lean-signature)" : "no LEAN_WEBHOOK_SECRET, so webhooks are refused and syncs run on the schedule"),
+        (webhookSecret !== null
+          ? "webhooks verified (lean-signature)"
+          : "no LEAN_WEBHOOK_SECRET, so webhooks are refused and syncs run on the schedule"),
     );
   } else absent.push("lean (LEAN_CLIENT_ID, LEAN_CLIENT_SECRET)");
 
@@ -120,15 +134,23 @@ export function resolveBankFeedWiring(input: {
       ...(providersParam !== null ? { providers: providersParam } : {}),
     });
     providers.set("truelayer", provider);
-    lines.push(`truelayer: ${provider.environment}, ${host(provider.baseUrl)}, schedule only (the Data API sends no signed webhooks)`);
+    lines.push(
+      `truelayer: ${provider.environment}, ${host(provider.baseUrl)}, schedule only (the Data API sends no signed webhooks)`,
+    );
   } else absent.push("truelayer (TRUELAYER_CLIENT_ID, TRUELAYER_CLIENT_SECRET)");
 
   const yPair = pair(env, "YAPILY_APPLICATION_KEY", "YAPILY_APPLICATION_SECRET");
   if (yPair !== null) {
     const apiUrl = url(env, "YAPILY_API_URL");
-    const provider = new YapilyProvider({ applicationKey: yPair.id, applicationSecret: yPair.secret, ...(apiUrl !== null ? { apiUrl } : {}) });
+    const provider = new YapilyProvider({
+      applicationKey: yPair.id,
+      applicationSecret: yPair.secret,
+      ...(apiUrl !== null ? { apiUrl } : {}),
+    });
     providers.set("yapily", provider);
-    lines.push(`yapily: ${host(provider.baseUrl)}, schedule only (its webhooks are a private beta with no documented signature)`);
+    lines.push(
+      `yapily: ${host(provider.baseUrl)}, schedule only (its webhooks are a private beta with no documented signature)`,
+    );
   } else absent.push("yapily (YAPILY_APPLICATION_KEY, YAPILY_APPLICATION_SECRET)");
 
   let plaid: PlaidProvider | null = null;
@@ -146,7 +168,9 @@ export function resolveBankFeedWiring(input: {
     providers.set("plaid", plaid);
     lines.push(
       `plaid: ${plaid.environment}, ${host(plaid.baseUrl)}, ` +
-        (webhookBaseUrl !== null ? `webhooks to ${host(webhookBaseUrl)} verified (Plaid-Verification)` : "no PLAID_WEBHOOK_BASE_URL, so items register no webhook and sync on the schedule"),
+        (webhookBaseUrl !== null
+          ? `webhooks to ${host(webhookBaseUrl)} verified (Plaid-Verification)`
+          : "no PLAID_WEBHOOK_BASE_URL, so items register no webhook and sync on the schedule"),
     );
   } else absent.push("plaid (PLAID_CLIENT_ID, PLAID_SECRET)");
 
@@ -156,7 +180,8 @@ export function resolveBankFeedWiring(input: {
     const apiUrl = url(env, "TINK_API_URL");
     const linkUrl = url(env, "TINK_LINK_URL");
     const market = value(env, "TINK_MARKET");
-    if (market !== null && !/^[A-Z]{2}$/.test(market)) throw new BankFeedConfigRefused("TINK_MARKET must be a two-letter country code");
+    if (market !== null && !/^[A-Z]{2}$/.test(market))
+      throw new BankFeedConfigRefused("TINK_MARKET must be a two-letter country code");
     const provider = new TinkProvider({
       clientId: tPair.id,
       clientSecret: tPair.secret,
@@ -167,16 +192,25 @@ export function resolveBankFeedWiring(input: {
     providers.set("tink", provider);
     lines.push(
       `tink: ${host(provider.baseUrl)}, ` +
-        (tinkWebhookSecret !== null ? "webhooks verified (X-Tink-Signature)" : "no TINK_WEBHOOK_SECRET, so webhooks are refused and syncs run on the schedule"),
+        (tinkWebhookSecret !== null
+          ? "webhooks verified (X-Tink-Signature)"
+          : "no TINK_WEBHOOK_SECRET, so webhooks are refused and syncs run on the schedule"),
     );
   } else absent.push("tink (TINK_CLIENT_ID, TINK_CLIENT_SECRET)");
 
-  providers.set("sftp", new SftpProvider(input.sftpConnect !== undefined ? { connect: input.sftpConnect } : {}));
-  lines.push("sftp: per source, host key pinned (a source without a SHA-256 fingerprint is refused), schedule only");
+  providers.set(
+    "sftp",
+    new SftpProvider(input.sftpConnect !== undefined ? { connect: input.sftpConnect } : {}),
+  );
+  lines.push(
+    "sftp: per source, host key pinned (a source without a SHA-256 fingerprint is refused), schedule only",
+  );
 
   const redirecting = [...providers.keys()].filter((p) => p !== "sftp");
   if (redirecting.length > 0 && input.consoleUrl === null) {
-    throw new BankFeedConfigRefused(`--bank-feeds with ${redirecting.join(", ")} needs --console-url: the provider returns the person's browser to ${BANK_FEED_RETURN_PATH}`);
+    throw new BankFeedConfigRefused(
+      `--bank-feeds with ${redirecting.join(", ")} needs --console-url: the provider returns the person's browser to ${BANK_FEED_RETURN_PATH}`,
+    );
   }
   if (absent.length > 0) lines.push(`not configured: ${absent.join(", ")}`);
   return {

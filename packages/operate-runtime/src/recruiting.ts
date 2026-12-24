@@ -141,22 +141,33 @@ export const ScreeningQuestionSchema = z
   .strict()
   .superRefine((q, ctx) => {
     if (q.kind === "choice" && q.options === undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["options"], message: "a choice question lists its options" });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["options"],
+        message: "a choice question lists its options",
+      });
     }
     if (q.kind !== "choice" && q.options !== undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["options"], message: "only a choice question has options" });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["options"],
+        message: "only a choice question has options",
+      });
     }
     const k = q.knockout;
     if (k === undefined) return;
     const fits =
       (q.kind === "yes_no" && "equals" in k) ||
       (q.kind === "number" && "min" in k) ||
-      (q.kind === "choice" && "oneOf" in k && k.oneOf.every((o) => q.options?.includes(o) === true));
+      (q.kind === "choice" &&
+        "oneOf" in k &&
+        k.oneOf.every((o) => q.options?.includes(o) === true));
     if (!fits) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["knockout"],
-        message: "a yes/no question knocks out by `equals`, a number by `min`, a choice by `oneOf` among its options; a text question cannot knock out",
+        message:
+          "a yes/no question knocks out by `equals`, a number by `min`, a choice by `oneOf` among its options; a text question cannot knock out",
       });
     }
   });
@@ -169,7 +180,12 @@ export const ScreeningQuestionsSchema = z
   .superRefine((qs, ctx) => {
     const seen = new Set<string>();
     qs.forEach((q, i) => {
-      if (seen.has(q.key)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, "key"], message: "each question has its own key" });
+      if (seen.has(q.key))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [i, "key"],
+          message: "each question has its own key",
+        });
       seen.add(q.key);
     });
   });
@@ -182,7 +198,9 @@ export function screeningQuestionsOf(opening: EntityRecord): readonly ScreeningQ
 }
 
 /** The questions an applicant is shown: everything but the answer a knockout requires. */
-export function publicScreeningQuestions(opening: EntityRecord): readonly Omit<ScreeningQuestion, "knockout">[] {
+export function publicScreeningQuestions(
+  opening: EntityRecord,
+): readonly Omit<ScreeningQuestion, "knockout">[] {
   let questions: readonly ScreeningQuestion[];
   try {
     questions = screeningQuestionsOf(opening);
@@ -256,7 +274,14 @@ function bool(v: unknown): boolean | null {
 /** The entries of a comma, semicolon or newline separated list, trimmed, lower-cased, de-duplicated. */
 export function listEntries(value: string | null): readonly string[] {
   if (value === null) return [];
-  return [...new Set(value.split(/[,;\n]/).map((s) => s.trim().toLowerCase()).filter((s) => s.length > 0))];
+  return [
+    ...new Set(
+      value
+        .split(/[,;\n]/)
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => s.length > 0),
+    ),
+  ];
 }
 
 function mentions(haystack: string, keyword: string): boolean {
@@ -267,7 +292,9 @@ function mentions(haystack: string, keyword: string): boolean {
 /** The answers object an application carries, or `{}`. */
 function answersOf(application: EntityRecord): Readonly<Record<string, unknown>> {
   const a = application["answers"];
-  return a !== null && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : {};
+  return a !== null && typeof a === "object" && !Array.isArray(a)
+    ? (a as Record<string, unknown>)
+    : {};
 }
 
 /**
@@ -290,14 +317,24 @@ export function screenApplication(input: {
   try {
     questions = screeningQuestionsOf(opening);
   } catch {
-    reasons.push({ check: "rules", outcome: "unknown", detail: "the opening's screening questions are malformed, so none was checked" });
+    reasons.push({
+      check: "rules",
+      outcome: "unknown",
+      detail: "the opening's screening questions are malformed, so none was checked",
+    });
   }
   for (const q of questions) {
     const raw = answers[q.key];
-    const answered = raw !== undefined && raw !== null && !(typeof raw === "string" && raw.trim() === "");
+    const answered =
+      raw !== undefined && raw !== null && !(typeof raw === "string" && raw.trim() === "");
     if (q.knockout !== undefined) {
       if (!answered) {
-        reasons.push({ check: "knockout", outcome: "unknown", key: q.key, detail: `"${q.question}" was not answered` });
+        reasons.push({
+          check: "knockout",
+          outcome: "unknown",
+          key: q.key,
+          detail: `"${q.question}" was not answered`,
+        });
         continue;
       }
       const k = q.knockout;
@@ -313,16 +350,41 @@ export function screenApplication(input: {
       }
       reasons.push(
         ok === null
-          ? { check: "knockout", outcome: "unknown", key: q.key, detail: `the answer to "${q.question}" could not be read` }
+          ? {
+              check: "knockout",
+              outcome: "unknown",
+              key: q.key,
+              detail: `the answer to "${q.question}" could not be read`,
+            }
           : ok
-            ? { check: "knockout", outcome: "pass", key: q.key, detail: `"${q.question}" was answered as the opening requires` }
-            : { check: "knockout", outcome: "fail", key: q.key, detail: `"${q.question}" was not answered as the opening requires` },
+            ? {
+                check: "knockout",
+                outcome: "pass",
+                key: q.key,
+                detail: `"${q.question}" was answered as the opening requires`,
+              }
+            : {
+                check: "knockout",
+                outcome: "fail",
+                key: q.key,
+                detail: `"${q.question}" was not answered as the opening requires`,
+              },
       );
     } else if (q.required === true) {
       reasons.push(
         answered
-          ? { check: "required_answer", outcome: "pass", key: q.key, detail: `"${q.question}" was answered` }
-          : { check: "required_answer", outcome: "unknown", key: q.key, detail: `"${q.question}" is required and was not answered` },
+          ? {
+              check: "required_answer",
+              outcome: "pass",
+              key: q.key,
+              detail: `"${q.question}" was answered`,
+            }
+          : {
+              check: "required_answer",
+              outcome: "unknown",
+              key: q.key,
+              detail: `"${q.question}" is required and was not answered`,
+            },
       );
     }
   }
@@ -332,10 +394,22 @@ export function screenApplication(input: {
     const years = num(application["years_experience"]) ?? num(candidate?.["years_experience"]);
     reasons.push(
       years === null
-        ? { check: "experience", outcome: "unknown", detail: `the opening asks for ${minYears.toString()} years' experience and none was stated` }
+        ? {
+            check: "experience",
+            outcome: "unknown",
+            detail: `the opening asks for ${minYears.toString()} years' experience and none was stated`,
+          }
         : years >= minYears
-          ? { check: "experience", outcome: "pass", detail: `${years.toString()} years' experience meets the ${minYears.toString()} asked for` }
-          : { check: "experience", outcome: "fail", detail: `${years.toString()} years' experience is below the ${minYears.toString()} asked for` },
+          ? {
+              check: "experience",
+              outcome: "pass",
+              detail: `${years.toString()} years' experience meets the ${minYears.toString()} asked for`,
+            }
+          : {
+              check: "experience",
+              outcome: "fail",
+              detail: `${years.toString()} years' experience is below the ${minYears.toString()} asked for`,
+            },
     );
   }
 
@@ -343,22 +417,47 @@ export function screenApplication(input: {
     const has = bool(application["has_work_authorization"]);
     reasons.push(
       has === null
-        ? { check: "work_authorization", outcome: "unknown", detail: "the opening requires a work authorisation and the applicant did not say" }
+        ? {
+            check: "work_authorization",
+            outcome: "unknown",
+            detail: "the opening requires a work authorisation and the applicant did not say",
+          }
         : has
-          ? { check: "work_authorization", outcome: "pass", detail: "the applicant has the work authorisation the opening requires" }
-          : { check: "work_authorization", outcome: "fail", detail: "the applicant does not have the work authorisation the opening requires" },
+          ? {
+              check: "work_authorization",
+              outcome: "pass",
+              detail: "the applicant has the work authorisation the opening requires",
+            }
+          : {
+              check: "work_authorization",
+              outcome: "fail",
+              detail: "the applicant does not have the work authorisation the opening requires",
+            },
     );
   }
 
   const accepted = listEntries(text(opening, "accepted_locations"));
   if (accepted.length > 0 && !accepted.includes("anywhere") && !accepted.includes("*")) {
-    const where = (text(application, "location") ?? text(candidate, "location"))?.toLowerCase() ?? null;
+    const where =
+      (text(application, "location") ?? text(candidate, "location"))?.toLowerCase() ?? null;
     reasons.push(
       where === null
-        ? { check: "location", outcome: "unknown", detail: "the opening accepts some locations and the applicant gave none" }
+        ? {
+            check: "location",
+            outcome: "unknown",
+            detail: "the opening accepts some locations and the applicant gave none",
+          }
         : accepted.some((a) => where.includes(a))
-          ? { check: "location", outcome: "pass", detail: "the applicant's location is one the opening accepts" }
-          : { check: "location", outcome: "fail", detail: "the applicant's location is not one the opening accepts" },
+          ? {
+              check: "location",
+              outcome: "pass",
+              detail: "the applicant's location is one the opening accepts",
+            }
+          : {
+              check: "location",
+              outcome: "fail",
+              detail: "the applicant's location is not one the opening accepts",
+            },
     );
   }
 
@@ -376,15 +475,34 @@ export function screenApplication(input: {
       .join("\n")
       .toLowerCase();
     if (haystack.trim() === "") {
-      reasons.push({ check: "skills", outcome: "unknown", missing: skills, detail: "the applicant gave no skills or CV text to check" });
+      reasons.push({
+        check: "skills",
+        outcome: "unknown",
+        missing: skills,
+        detail: "the applicant gave no skills or CV text to check",
+      });
     } else {
       const missing = skills.filter((s) => !mentions(haystack, s));
       reasons.push(
         missing.length === 0
-          ? { check: "skills", outcome: "pass", detail: "every skill the opening asks for is mentioned" }
+          ? {
+              check: "skills",
+              outcome: "pass",
+              detail: "every skill the opening asks for is mentioned",
+            }
           : missing.length * 2 > skills.length
-            ? { check: "skills", outcome: "fail", missing, detail: `most of the skills the opening asks for are not mentioned: ${missing.join(", ")}` }
-            : { check: "skills", outcome: "unknown", missing, detail: `some skills the opening asks for are not mentioned: ${missing.join(", ")}` },
+            ? {
+                check: "skills",
+                outcome: "fail",
+                missing,
+                detail: `most of the skills the opening asks for are not mentioned: ${missing.join(", ")}`,
+              }
+            : {
+                check: "skills",
+                outcome: "unknown",
+                missing,
+                detail: `some skills the opening asks for are not mentioned: ${missing.join(", ")}`,
+              },
       );
     }
   }
@@ -393,7 +511,13 @@ export function screenApplication(input: {
     return {
       result: "needs_review",
       score: 0,
-      reasons: [{ check: "rules", outcome: "unknown", detail: "the opening declares no screening rules, so a person decides" }],
+      reasons: [
+        {
+          check: "rules",
+          outcome: "unknown",
+          detail: "the opening declares no screening rules, so a person decides",
+        },
+      ],
     };
   }
   const passed = reasons.filter((r) => r.outcome === "pass").length;
@@ -426,9 +550,16 @@ function applicationGuard(): WriteGuard {
     if (input.operation !== "create") return null;
     const openingId = text(input.after, "opening_id");
     const candidateId = text(input.after, "candidate_id");
-    const opening = openingId === null ? null : await input.store.get(input.tenantId, RECRUITING_ENTITY.opening, openingId);
+    const opening =
+      openingId === null
+        ? null
+        : await input.store.get(input.tenantId, RECRUITING_ENTITY.opening, openingId);
     if (opening === null) {
-      return { status: 422, error: "recruiting_opening_unknown", detail: "the application names no opening this workspace has" };
+      return {
+        status: 422,
+        error: "recruiting_opening_unknown",
+        detail: "the application names no opening this workspace has",
+      };
     }
     const status = text(opening, "status");
     if (status !== "open" && status !== "paused") {
@@ -438,9 +569,16 @@ function applicationGuard(): WriteGuard {
         detail: `the opening is ${status ?? "in no state"}; applications are taken while it is open or paused`,
       };
     }
-    const candidate = candidateId === null ? null : await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
+    const candidate =
+      candidateId === null
+        ? null
+        : await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
     if (candidate === null) {
-      return { status: 422, error: "recruiting_candidate_unknown", detail: "the application names no candidate this workspace has" };
+      return {
+        status: 422,
+        error: "recruiting_candidate_unknown",
+        detail: "the application names no candidate this workspace has",
+      };
     }
     if (text(candidate, "pool_status") === "anonymised") {
       return {
@@ -499,11 +637,16 @@ function candidateGuard(): WriteGuard {
         detail: "this candidate's details were anonymised; their record is kept only as a count",
       };
     }
-    if (input.operation === "transition" && text(input.after, "pool_status") === "pooled" && input.after["pool_consent"] !== true) {
+    if (
+      input.operation === "transition" &&
+      text(input.after, "pool_status") === "pooled" &&
+      input.after["pool_consent"] !== true
+    ) {
       return {
         status: 409,
         error: "recruiting_pool_consent_required",
-        detail: "a candidate is kept in the talent pool only when they agreed to be kept for other roles",
+        detail:
+          "a candidate is kept in the talent pool only when they agreed to be kept for other roles",
       };
     }
     return null;
@@ -530,7 +673,8 @@ export const INTERVIEW_PLACE_FIELD_BY_MODE = Object.freeze({
  * credentials in it. Exported for the tests and the console's own pre-check.
  */
 export function meetingLinkProblem(value: string): string | null {
-  if (value.length > MAX_MEETING_LINK_LENGTH) return `at most ${MAX_MEETING_LINK_LENGTH.toString()} characters`;
+  if (value.length > MAX_MEETING_LINK_LENGTH)
+    return `at most ${MAX_MEETING_LINK_LENGTH.toString()} characters`;
   if (/\s/.test(value)) return "a link holds no spaces";
   let url: URL;
   try {
@@ -540,7 +684,8 @@ export function meetingLinkProblem(value: string): string | null {
   }
   if (url.protocol !== "https:") return "only an https:// link is sent to an applicant";
   if (url.hostname === "") return "the link names no host";
-  if (url.username !== "" || url.password !== "") return "a link carrying a user name or password is refused";
+  if (url.username !== "" || url.password !== "")
+    return "a link carrying a user name or password is refused";
   return null;
 }
 
@@ -557,11 +702,16 @@ function interviewGuard(): WriteGuard {
     if (link !== null) {
       const problem = meetingLinkProblem(link.trim());
       if (problem !== null) {
-        return { status: 422, error: "recruiting_interview_link_invalid", detail: `meeting_link: ${problem}` };
+        return {
+          status: 422,
+          error: "recruiting_interview_link_invalid",
+          detail: `meeting_link: ${problem}`,
+        };
       }
     }
     const mode = text(input.after, "interview_mode") ?? "video";
-    const wants = (INTERVIEW_PLACE_FIELD_BY_MODE as Readonly<Record<string, string | null>>)[mode] ?? null;
+    const wants =
+      (INTERVIEW_PLACE_FIELD_BY_MODE as Readonly<Record<string, string | null>>)[mode] ?? null;
     for (const field of ["location", "meeting_link"]) {
       if (field !== wants && placeValue(input.after, field) !== null) {
         return {
@@ -591,14 +741,18 @@ export interface RecruitingConfig {
 }
 
 function entered(input: WriteEffectInput, field: string, state: string): boolean {
-  return input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state;
+  return (
+    input.operation !== "delete" && input.before?.[field] !== state && input.after[field] === state
+  );
 }
 
 /** `day` plus `months` calendar months, as `YYYY-MM-DD`, the day clamped to the month's last. */
 export function addMonths(day: string, months: number): string {
   const [y, m, d] = day.split("-").map((p) => Number(p)) as [number, number, number];
   const target = new Date(Date.UTC(y, m - 1 + months, 1));
-  const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+  const last = new Date(
+    Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0),
+  ).getUTCDate();
   target.setUTCDate(Math.min(d, last));
   return target.toISOString().slice(0, 10);
 }
@@ -610,7 +764,11 @@ async function talentPoolMonths(config: RecruitingConfig, tenantId: string): Pro
 }
 
 /** Pools a consenting candidate, or refreshes their consent window; a candidate without consent stays out. */
-async function poolCandidate(config: RecruitingConfig, input: WriteEffectInput, candidateId: string | null): Promise<void> {
+async function poolCandidate(
+  config: RecruitingConfig,
+  input: WriteEffectInput,
+  candidateId: string | null,
+): Promise<void> {
   if (candidateId === null) return;
   const candidate = await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
   if (candidate === null || candidate["pool_consent"] !== true) return;
@@ -628,12 +786,24 @@ async function poolCandidate(config: RecruitingConfig, input: WriteEffectInput, 
 /** Screens a new application and moves it to where its result sends it. */
 function screeningEffect(config: RecruitingConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== RECRUITING_ENTITY.application || input.operation !== "create" || input.id === null) return;
+    if (
+      input.entity !== RECRUITING_ENTITY.application ||
+      input.operation !== "create" ||
+      input.id === null
+    )
+      return;
     if (text(input.after, "stage") !== "new") return;
-    const opening = await input.store.get(input.tenantId, RECRUITING_ENTITY.opening, text(input.after, "opening_id") ?? "");
+    const opening = await input.store.get(
+      input.tenantId,
+      RECRUITING_ENTITY.opening,
+      text(input.after, "opening_id") ?? "",
+    );
     if (opening === null || opening["auto_screening"] === false) return;
     const candidateId = text(input.after, "candidate_id");
-    const candidate = candidateId === null ? null : await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
+    const candidate =
+      candidateId === null
+        ? null
+        : await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
     const outcome = screenApplication({ opening, application: input.after, candidate });
     const stage = SCREENING_STAGE[outcome.result];
     await input.store.update(input.tenantId, RECRUITING_ENTITY.application, input.id, {
@@ -654,10 +824,16 @@ function applicationStageEffect(config: RecruitingConfig): WriteEffect {
     const candidateId = text(input.after, "candidate_id");
     if (entered(input, "stage", "talent_pool")) await poolCandidate(config, input, candidateId);
     if (entered(input, "stage", "hired") && candidateId !== null) {
-      const candidate = await input.store.get(input.tenantId, RECRUITING_ENTITY.candidate, candidateId);
+      const candidate = await input.store.get(
+        input.tenantId,
+        RECRUITING_ENTITY.candidate,
+        candidateId,
+      );
       const status = text(candidate, "pool_status");
       if (status === "active" || status === "pooled") {
-        await input.store.update(input.tenantId, RECRUITING_ENTITY.candidate, candidateId, { pool_status: "hired" });
+        await input.store.update(input.tenantId, RECRUITING_ENTITY.candidate, candidateId, {
+          pool_status: "hired",
+        });
       }
     }
   };
@@ -677,7 +853,10 @@ export function interviewsCancelledBy(input: WriteEffectInput): readonly string[
 }
 
 /** The application stages that end its interviews: it is no longer going forward for this opening. */
-export const STAGES_ENDING_INTERVIEWS: readonly string[] = Object.freeze(["rejected", "talent_pool"]);
+export const STAGES_ENDING_INTERVIEWS: readonly string[] = Object.freeze([
+  "rejected",
+  "talent_pool",
+]);
 
 /**
  * A person rejecting an application, or moving it to the talent pool, cancels every interview still
@@ -693,7 +872,12 @@ export const STAGES_ENDING_INTERVIEWS: readonly string[] = Object.freeze(["rejec
  */
 function interviewCancellationEffect(config: RecruitingConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== RECRUITING_ENTITY.application || input.operation !== "transition" || input.id === null) return;
+    if (
+      input.entity !== RECRUITING_ENTITY.application ||
+      input.operation !== "transition" ||
+      input.id === null
+    )
+      return;
     if (!STAGES_ENDING_INTERVIEWS.some((stage) => entered(input, "stage", stage))) return;
     const now = (config.clock?.now() ?? new Date()).getTime();
     const actor = text(input.after, "updated_by");
@@ -730,11 +914,24 @@ function openingEffect(config: RecruitingConfig): WriteEffect {
 /** The personal fields anonymisation blanks, per entity; what is left is a count and a shape. */
 export const ANONYMISED_FIELDS = Object.freeze({
   Candidate: ["email", "phone", "location", "headline", "skills", "cv_text", "cv_file"],
-  JobApplication: ["location", "skills", "answers", "cover_letter", "cv_text", "cv_file", "override_reason"],
+  JobApplication: [
+    "location",
+    "skills",
+    "answers",
+    "cover_letter",
+    "cv_text",
+    "cv_file",
+    "override_reason",
+  ],
   Interview: ["notes"],
 } as const);
 
-async function allOf(store: EntityStore, tenantId: string, entity: string, filters: readonly ListFilter[]): Promise<EntityRecord[]> {
+async function allOf(
+  store: EntityStore,
+  tenantId: string,
+  entity: string,
+  filters: readonly ListFilter[],
+): Promise<EntityRecord[]> {
   const out: EntityRecord[] = [];
   let cursor: string | null = null;
   for (let pages = 0; pages < 50; pages++) {
@@ -743,7 +940,9 @@ async function allOf(store: EntityStore, tenantId: string, entity: string, filte
     if (page.nextCursor === null || page.nextCursor === cursor) return out;
     cursor = page.nextCursor;
   }
-  throw new Error(`more than 10000 ${entity} records belong to one candidate; anonymisation refused rather than left partial`);
+  throw new Error(
+    `more than 10000 ${entity} records belong to one candidate; anonymisation refused rather than left partial`,
+  );
 }
 
 function blanked(fields: readonly string[]): EntityRecord {
@@ -773,7 +972,12 @@ function anonymiseEffect(config: RecruitingConfig): WriteEffect {
     for (const a of applications) {
       const appId = text(a, "id");
       if (appId === null) continue;
-      await input.store.update(input.tenantId, RECRUITING_ENTITY.application, appId, blanked(ANONYMISED_FIELDS.JobApplication));
+      await input.store.update(
+        input.tenantId,
+        RECRUITING_ENTITY.application,
+        appId,
+        blanked(ANONYMISED_FIELDS.JobApplication),
+      );
       for (const i of await allOf(input.store, input.tenantId, RECRUITING_ENTITY.interview, [
         { field: "application_id", op: "eq", value: appId },
       ])) {
@@ -796,7 +1000,12 @@ function anonymiseEffect(config: RecruitingConfig): WriteEffect {
 /** A candidate added to the pool by hand gets the same consent window an application gives. */
 function manualPoolEffect(config: RecruitingConfig): WriteEffect {
   return async (input) => {
-    if (input.entity !== RECRUITING_ENTITY.candidate || input.operation !== "transition" || input.id === null) return;
+    if (
+      input.entity !== RECRUITING_ENTITY.candidate ||
+      input.operation !== "transition" ||
+      input.id === null
+    )
+      return;
     if (!entered(input, "pool_status", "pooled")) return;
     const now = config.clock?.now() ?? new Date();
     const months = await talentPoolMonths(config, input.tenantId);

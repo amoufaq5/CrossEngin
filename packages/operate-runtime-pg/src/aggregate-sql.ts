@@ -83,7 +83,8 @@ export function guardedDateText(expr: string): string {
  * than as a different one. Nothing the write path accepts carries more than the wire form, which is
  * what every stored value written through the API is.
  */
-export const SQL_TIME_TEXT_PATTERN = "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?$";
+export const SQL_TIME_TEXT_PATTERN =
+  "^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\\.[0-9]{1,6})?)?$";
 
 /**
  * The canonical time-of-day text of a text expression, or NULL. `::time::text` is Postgres's `TIME`
@@ -125,23 +126,36 @@ function keyOrder(key: string, direction: "asc" | "desc"): string[] {
 }
 
 /** The order expressions of one term, over the `parts` rows of one group. */
-function orderTerm(term: AggregateOrderSpec, keys: readonly string[], measureKinds: readonly string[]): string[] {
+function orderTerm(
+  term: AggregateOrderSpec,
+  keys: readonly string[],
+  measureKinds: readonly string[],
+): string[] {
   const dir = term.direction === "asc" ? "ASC" : "DESC";
   if (term.by === "key") {
     const key = keys[term.group];
-    if (key === undefined) throw new Error(`aggregate order names group ${term.group.toString()}, which the query does not group by`);
+    if (key === undefined)
+      throw new Error(
+        `aggregate order names group ${term.group.toString()}, which the query does not group by`,
+      );
     return keyOrder(key, term.direction);
   }
   if (term.by === "count") return [`sum(n) ${dir}`];
   const kind = measureKinds[term.measure];
-  if (kind === undefined) throw new Error(`aggregate order names measure ${term.measure.toString()}, which the query does not take`);
+  if (kind === undefined)
+    throw new Error(
+      `aggregate order names measure ${term.measure.toString()}, which the query does not take`,
+    );
   if (!Number.isInteger(term.scale) || term.scale < 0 || term.scale > 1000) {
-    throw new Error(`aggregate order: scale ${term.scale.toString()} is not one a numeric can round to`);
+    throw new Error(
+      `aggregate order: scale ${term.scale.toString()} is not one a numeric can round to`,
+    );
   }
   const p = `m${term.measure.toString()}`;
   if (kind !== "number") {
     // The earliest or latest of a date or an instant, compared as the fixed-width text it is.
-    if (term.fn !== "min" && term.fn !== "max") throw new Error(`aggregate order: ${term.fn} is not taken over a ${kind}`);
+    if (term.fn !== "min" && term.fn !== "max")
+      throw new Error(`aggregate order: ${term.fn} is not taken over a ${kind}`);
     return [`${term.fn}(${p}_${term.fn} COLLATE "C") ${dir}`];
   }
   const scale = term.scale.toString();
@@ -208,7 +222,8 @@ export function buildAggregateSql(
     params,
   );
   const refusable = refusableSurfaces(listed.unserveable);
-  if (refusable.length > 0) throw new AggregateDeclined("filter_not_expressible", refusable[0]!.field);
+  if (refusable.length > 0)
+    throw new AggregateDeclined("filter_not_expressible", refusable[0]!.field);
   // Asked of the list's own adapter, so "can a page be ordered by this" has one answer (ADR-0598).
   for (const field of query.orderableFields ?? []) {
     if (field === "id") continue;
@@ -262,7 +277,10 @@ export function buildAggregateSql(
       bucketCounts.push("0");
     }
   });
-  const currency = query.currencyField === null ? "NULL::text" : need(fields.text(query.currencyField), query.currencyField);
+  const currency =
+    query.currencyField === null
+      ? "NULL::text"
+      : need(fields.text(query.currencyField), query.currencyField);
   srcCols.push(`${currency} AS cur`);
 
   const measureCols: string[] = [];
@@ -273,7 +291,9 @@ export function buildAggregateSql(
     if (m.kind === "number") {
       const num = need(fields.numeric(m.field), m.field);
       if (!Number.isInteger(m.scale) || m.scale < 0 || m.scale > 1000) {
-        throw new Error(`aggregate measure ${m.field}: scale ${m.scale.toString()} is not one a numeric can round to`);
+        throw new Error(
+          `aggregate measure ${m.field}: scale ${m.scale.toString()} is not one a numeric can round to`,
+        );
       }
       // Rounded per value, half away from zero, before summing: exactly what the record-by-record
       // path does with `quantizeDecimal`, so the two cannot differ by a rounding.
@@ -370,10 +390,21 @@ export function readAggregateRows(
       const ms = Array.isArray(p.m) ? (p.m as JsonCell[][]) : [];
       const measures: AggregateMeasureResult[] = query.measures.map((_, i) => {
         const cell = ms[i] ?? [];
-        return { sum: text(cell[0]), min: text(cell[1]), max: text(cell[2]), n: count(cell[3]), unreadable: count(cell[4]) };
+        return {
+          sum: text(cell[0]),
+          min: text(cell[1]),
+          max: text(cell[2]),
+          n: count(cell[3]),
+          unreadable: count(cell[4]),
+        };
       });
       const bs = Array.isArray(p.b) ? (p.b as unknown[]) : [];
-      parts.push({ currency: text(p.c), count: n, measures, bucketUnreadable: query.groups.map((_, i) => count(bs[i])) });
+      parts.push({
+        currency: text(p.c),
+        count: n,
+        measures,
+        bucketUnreadable: query.groups.map((_, i) => count(bs[i])),
+      });
     }
     // Without groups the one row is the whole set, and a set with no rows is no group at all.
     if (query.groups.length === 0 && parts.length === 0) continue;

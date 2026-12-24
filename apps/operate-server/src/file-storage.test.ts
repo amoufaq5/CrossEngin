@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { S3ObjectStore, type S3Fetch, type S3ObjectStoreConfig, type S3Response } from "@crossengin/files-s3";
+import {
+  S3ObjectStore,
+  type S3Fetch,
+  type S3ObjectStoreConfig,
+  type S3Response,
+} from "@crossengin/files-s3";
 import type { PgConnection, PgQueryResult, UnreadableRow } from "@crossengin/kernel-pg";
 import type { FileActor } from "@crossengin/operate-runtime";
 import { assertBindArity } from "@crossengin/testing";
@@ -50,7 +55,11 @@ type FileRowShape = Record<string, unknown> & {
 interface FakeFilesDb {
   readonly conn: PgConnection;
   readonly rows: FileRowShape[];
-  readonly statements: { readonly sql: string; readonly params: readonly unknown[]; readonly tenant: string | null }[];
+  readonly statements: {
+    readonly sql: string;
+    readonly params: readonly unknown[];
+    readonly tenant: string | null;
+  }[];
   /** Makes the next `n` statements matching `pattern` throw. */
   failNext(pattern: RegExp, n?: number): void;
 }
@@ -78,7 +87,10 @@ function fakeFilesDb(): FakeFilesDb {
   const visible = (tenant: string | null): FileRowShape[] =>
     tenant === null ? [] : rows.filter((r) => r.tenant_id === tenant);
 
-  const result = <T>(found: readonly Record<string, unknown>[], rowCount?: number): PgQueryResult<T> =>
+  const result = <T>(
+    found: readonly Record<string, unknown>[],
+    rowCount?: number,
+  ): PgQueryResult<T> =>
     ({ rows: found as unknown as T[], rowCount: rowCount ?? found.length }) as PgQueryResult<T>;
 
   const makeConn = (state: { tenant: string | null }): PgConnection => {
@@ -97,15 +109,21 @@ function fakeFilesDb(): FakeFilesDb {
         }
         const p = (i: number): unknown => params[i - 1];
         if (/^INSERT INTO meta\.files/.test(sql)) {
-          if (state.tenant !== p(2)) throw new Error("42501 new row violates row-level security policy");
-          const row: Record<string, unknown> = { status: "uploading", uploaded_at: new Date("2026-12-12T10:00:00Z") };
+          if (state.tenant !== p(2))
+            throw new Error("42501 new row violates row-level security policy");
+          const row: Record<string, unknown> = {
+            status: "uploading",
+            uploaded_at: new Date("2026-12-12T10:00:00Z"),
+          };
           COLUMN_ORDER.forEach((c, i) => (row[c] = params[i]));
           if (rows.some((r) => r.id === row.id)) throw new Error("23505 duplicate key");
           rows.push(row as FileRowShape);
           return result<T>([row]);
         }
         if (/^SELECT id, tenant_id.* WHERE tenant_id = \$1 AND id = \$2$/.test(sql)) {
-          return result<T>(visible(state.tenant).filter((r) => r.tenant_id === p(1) && r.id === p(2)));
+          return result<T>(
+            visible(state.tenant).filter((r) => r.tenant_id === p(1) && r.id === p(2)),
+          );
         }
         if (/^UPDATE meta\.files SET status = 'available'/.test(sql)) {
           const hit = visible(state.tenant).filter(
@@ -124,13 +142,20 @@ function fakeFilesDb(): FakeFilesDb {
         }
         if (/id = ANY\(\$2::uuid\[\]\)/.test(sql)) {
           const ids = p(2) as string[];
-          return result<T>(visible(state.tenant).filter((r) => r.tenant_id === p(1) && ids.includes(r.id)));
+          return result<T>(
+            visible(state.tenant).filter((r) => r.tenant_id === p(1) && ids.includes(r.id)),
+          );
         }
         if (/^DELETE FROM meta\.files/.test(sql)) {
           const before = rows.length;
           for (let i = rows.length - 1; i >= 0; i -= 1) {
             const r = rows[i];
-            if (r !== undefined && r.tenant_id === state.tenant && r.tenant_id === p(1) && r.id === p(2)) {
+            if (
+              r !== undefined &&
+              r.tenant_id === state.tenant &&
+              r.tenant_id === p(1) &&
+              r.id === p(2)
+            ) {
               rows.splice(i, 1);
             }
           }
@@ -145,9 +170,14 @@ function fakeFilesDb(): FakeFilesDb {
           );
         }
         if (/^SELECT count\(\*\) AS n/.test(sql)) {
-          const hit = visible(state.tenant).filter((r) => r.tenant_id === p(1) && r.status === "available");
+          const hit = visible(state.tenant).filter(
+            (r) => r.tenant_id === p(1) && r.status === "available",
+          );
           return result<T>([
-            { n: String(hit.length), bytes: String(hit.reduce((s, r) => s + Number(r.size_bytes), 0)) },
+            {
+              n: String(hit.length),
+              bytes: String(hit.reduce((s, r) => s + Number(r.size_bytes), 0)),
+            },
           ]);
         }
         throw new Error(`fakeFilesDb: unrecognised statement: ${sql}`);
@@ -201,7 +231,8 @@ function fakeBucket(): FakeBucket {
     down: false,
     fetch: (url, init) => {
       methods.push(init.method);
-      if (bucket.down) return Promise.resolve(response(503, "<Error><Code>SlowDown</Code></Error>"));
+      if (bucket.down)
+        return Promise.resolve(response(503, "<Error><Code>SlowDown</Code></Error>"));
       const u = new URL(url);
       const key = decodeURIComponent(u.pathname.replace(/^\/files\/?/, ""));
       const body = typeof init.body === "string" ? init.body : "";
@@ -210,23 +241,34 @@ function fakeBucket(): FakeBucket {
         const contents = [...objects.keys()]
           .filter((k) => k.startsWith(prefix))
           .sort()
-          .map((k) => `<Contents><Key>${k}</Key><Size>${(objects.get(k) ?? "").length.toString()}</Size></Contents>`)
+          .map(
+            (k) =>
+              `<Contents><Key>${k}</Key><Size>${(objects.get(k) ?? "").length.toString()}</Size></Contents>`,
+          )
           .join("");
         return Promise.resolve(
-          response(200, `<ListBucketResult><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`),
+          response(
+            200,
+            `<ListBucketResult><IsTruncated>false</IsTruncated>${contents}</ListBucketResult>`,
+          ),
         );
       }
       if (init.method === "POST" && u.searchParams.has("delete")) {
         const keys = [...body.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => m[1] ?? "");
         for (const k of keys) objects.delete(k);
         return Promise.resolve(
-          response(200, `<DeleteResult>${keys.map((k) => `<Deleted><Key>${k}</Key></Deleted>`).join("")}</DeleteResult>`),
+          response(
+            200,
+            `<DeleteResult>${keys.map((k) => `<Deleted><Key>${k}</Key></Deleted>`).join("")}</DeleteResult>`,
+          ),
         );
       }
       if (init.method === "HEAD") {
         const v = objects.get(key);
         return Promise.resolve(
-          v === undefined ? response(404) : response(200, "", { "content-length": v.length.toString() }),
+          v === undefined
+            ? response(404)
+            : response(200, "", { "content-length": v.length.toString() }),
         );
       }
       if (init.method === "GET") {
@@ -254,7 +296,12 @@ const CONFIG: S3ObjectStoreConfig = {
   addressing: "path",
   credentials: { accessKeyId: "AKIDFAKE", secretAccessKey: "fake-secret-key-for-tests" },
 };
-const ACTOR: FileActor = { principalId: USER, userId: USER, roles: ["erp_admin"], requestId: "req_1" };
+const ACTOR: FileActor = {
+  principalId: USER,
+  userId: USER,
+  roles: ["erp_admin"],
+  requestId: "req_1",
+};
 
 function harness(opts: { audit?: (e: FileAuditEvent) => Promise<void>; keyPrefix?: string } = {}) {
   const db = fakeFilesDb();
@@ -366,8 +413,13 @@ describe("ObjectFileService (ADR-0487)", () => {
     const key = keyOf(up.upload.url);
     expect(key.startsWith(`crossengin/t_${TENANT_A}/files/2026/12/${up.file.id}`)).toBe(true);
     expect(up.upload.method).toBe("PUT");
-    expect(up.upload.headers).toMatchObject({ "content-length": "6", "content-type": "application/pdf" });
-    expect(up.upload.headers["x-amz-checksum-sha256"]).toBe(Buffer.from(sha("%PDF-1"), "hex").toString("base64"));
+    expect(up.upload.headers).toMatchObject({
+      "content-length": "6",
+      "content-type": "application/pdf",
+    });
+    expect(up.upload.headers["x-amz-checksum-sha256"]).toBe(
+      Buffer.from(sha("%PDF-1"), "hex").toString("base64"),
+    );
     const signed = new URL(up.upload.url).searchParams.get("X-Amz-SignedHeaders");
     expect(signed).toBe("content-length;content-type;host;x-amz-checksum-sha256");
   });
@@ -479,9 +531,19 @@ describe("buildObjectStorageEraser (ADR-0487)", () => {
     const h = harness();
     await completed(h, TENANT_A, "aaaa");
     const b = await completed(h, TENANT_B, "bb");
-    const erase = buildObjectStorageEraser({ store: h.store, objects: h.objects, keyPrefix: "", clock: () => NOW });
+    const erase = buildObjectStorageEraser({
+      store: h.store,
+      objects: h.objects,
+      keyPrefix: "",
+      clock: () => NOW,
+    });
     const result = await erase(TENANT_A);
-    expect(result).toEqual({ bucket: "files", fileCount: 1, storageBytes: 4, erasedAt: NOW.toISOString() });
+    expect(result).toEqual({
+      bucket: "files",
+      fileCount: 1,
+      storageBytes: 4,
+      erasedAt: NOW.toISOString(),
+    });
     expect([...h.bucket.objects.keys()]).toEqual([keyOf(b.upload.url)]);
   });
 
@@ -526,7 +588,9 @@ describe("resolveObjectStorageEnv (ADR-0487)", () => {
 
   it("is absent when nothing is set, and treats an empty value as unset", () => {
     expect(resolveObjectStorageEnv({})).toEqual({ kind: "absent" });
-    expect(resolveObjectStorageEnv({ [OBJECT_STORAGE_VARS.bucket]: "  " })).toEqual({ kind: "absent" });
+    expect(resolveObjectStorageEnv({ [OBJECT_STORAGE_VARS.bucket]: "  " })).toEqual({
+      kind: "absent",
+    });
   });
 
   it("refuses a partial configuration naming what is missing", () => {
@@ -540,7 +604,11 @@ describe("resolveObjectStorageEnv (ADR-0487)", () => {
 
   it("defaults to path-style and says so", () => {
     const r = resolveObjectStorageEnv(FULL);
-    expect(r).toMatchObject({ kind: "configured", addressingDeclared: false, config: { addressing: "path" } });
+    expect(r).toMatchObject({
+      kind: "configured",
+      addressingDeclared: false,
+      config: { addressing: "path" },
+    });
     const line = formatObjectStorage(r, true);
     expect(line).toContain("path-style, the default");
     expect(line).not.toContain("fake-secret-key-for-tests");
@@ -548,13 +616,20 @@ describe("resolveObjectStorageEnv (ADR-0487)", () => {
   });
 
   it("refuses an unknown addressing style, a bad key prefix, a short secret and an endpoint with a path", () => {
-    expect(resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.addressing]: "dns" }).kind).toBe("refused");
-    expect(resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.keyPrefix]: "Bad" }).kind).toBe("refused");
-    expect(resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.secretAccessKey]: "short" }).kind).toBe(
+    expect(resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.addressing]: "dns" }).kind).toBe(
+      "refused",
+    );
+    expect(resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.keyPrefix]: "Bad" }).kind).toBe(
       "refused",
     );
     expect(
-      resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.endpoint]: "https://s3.example.test/bucket" }).kind,
+      resolveObjectStorageEnv({ ...FULL, [OBJECT_STORAGE_VARS.secretAccessKey]: "short" }).kind,
+    ).toBe("refused");
+    expect(
+      resolveObjectStorageEnv({
+        ...FULL,
+        [OBJECT_STORAGE_VARS.endpoint]: "https://s3.example.test/bucket",
+      }).kind,
     ).toBe("refused");
   });
 
@@ -564,7 +639,11 @@ describe("resolveObjectStorageEnv (ADR-0487)", () => {
       [OBJECT_STORAGE_VARS.addressing]: "virtual_host",
       [OBJECT_STORAGE_VARS.keyPrefix]: "crossengin/",
     });
-    expect(r).toMatchObject({ kind: "configured", keyPrefix: "crossengin/", config: { addressing: "virtual_host" } });
+    expect(r).toMatchObject({
+      kind: "configured",
+      keyPrefix: "crossengin/",
+      config: { addressing: "virtual_host" },
+    });
   });
 
   it("names the absence in the boot line", () => {

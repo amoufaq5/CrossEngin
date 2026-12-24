@@ -10,7 +10,9 @@ describe("tenantStandingFromDirectory (ADR-0469)", () => {
     for (const state of TENANT_LIFECYCLE_STATES) {
       const read = tenantStandingFromDirectory({ statusFor: async () => state });
       const standing = await read(T);
-      expect(standing).toEqual(blocksWrites(state) ? { kind: "blocked", status: state } : { kind: "writable" });
+      expect(standing).toEqual(
+        blocksWrites(state) ? { kind: "blocked", status: state } : { kind: "writable" },
+      );
     }
   });
 
@@ -55,11 +57,15 @@ describe("the job worker serves every registered handler, not only the produced 
     const src = await readFile(new URL("./node.ts", import.meta.url), "utf8");
     // Since ADR-0541 the set is every servable manifest's declarations (a per-company pack's too),
     // still filtered on the registry, so the property this fences is unchanged.
-    expect(src).toMatch(/registeredJobDeclarations = new Map\(\s*\[\.\.\.servableJobs\.values\(\)\]\s*\.filter\(\(j\) => jobHandlers\.registry\.resolve\(j\.id, j\.trigger\.kind\) !== undefined\)/);
+    expect(src).toMatch(
+      /registeredJobDeclarations = new Map\(\s*\[\.\.\.servableJobs\.values\(\)\]\s*\.filter\(\(j\) => jobHandlers\.registry\.resolve\(j\.id, j\.trigger\.kind\) !== undefined\)/,
+    );
     expect(src).toContain("const executableJobIds = [...registeredJobDeclarations.keys()];");
     expect(src).toContain("jobServes: { jobIds: executableJobIds }");
     expect(src).not.toContain("jobServes: { jobIds: jobHandlers.servedJobIds }");
-    expect(src).toMatch(/\.\.\.\(executableJobIds\.length > 0\s*\?\s*\{\s*jobEngine: new PostgresJobRunEngine/);
-    expect(src).toMatch(/const jobWorkerExecutes = [^;]*executableJobIds\.length > 0;/);
+    expect(src).toMatch(
+      /\.\.\.\(executableJobIds\.length > 0\s*\?\s*\{\s*jobEngine: new PostgresJobRunEngine/,
+    );
+    expect(src).toMatch(/const jobWorkerExecutes =[^;]*executableJobIds\.length > 0;/);
   });
 });

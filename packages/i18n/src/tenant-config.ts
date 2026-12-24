@@ -8,7 +8,11 @@ import {
   type Direction,
 } from "./locales.js";
 import { CalendarConfigSchema, NumberingSystemSchema } from "./calendar.js";
-import { TranslationBundleShapeSchema, translationKeyGapMessage, translationKeyGaps } from "./bundle.js";
+import {
+  TranslationBundleShapeSchema,
+  translationKeyGapMessage,
+  translationKeyGaps,
+} from "./bundle.js";
 
 export const TenantI18nConfigSchema = z
   .object({
@@ -92,9 +96,6 @@ export function isRtlLocale(config: TenantI18nConfig, locale: Bcp47Locale): bool
   return base !== undefined && RTL_LOCALES.has(base);
 }
 
-export function directionForConfigLocale(
-  config: TenantI18nConfig,
-  locale: Bcp47Locale,
-): Direction {
+export function directionForConfigLocale(config: TenantI18nConfig, locale: Bcp47Locale): Direction {
   return isRtlLocale(config, locale) ? "rtl" : "ltr";
 }

@@ -44,7 +44,11 @@ describe("the browser binding (ADR-0490)", () => {
   });
 
   it("is lax and scoped to the callback path, unlike the strict session cookie", () => {
-    expect(OIDC_BINDING_COOKIE_OPTIONS).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/api/auth/oidc" });
+    expect(OIDC_BINDING_COOKIE_OPTIONS).toMatchObject({
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/api/auth/oidc",
+    });
   });
 });
 

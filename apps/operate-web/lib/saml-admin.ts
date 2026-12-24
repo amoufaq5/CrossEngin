@@ -57,7 +57,11 @@ export interface SamlProviderOptions {
 
 export type SamlProviderWrite = SamlProviderOptions &
   (
-    | { readonly metadataXml: string; readonly allowedEmailDomains: readonly string[]; readonly enabled: boolean }
+    | {
+        readonly metadataXml: string;
+        readonly allowedEmailDomains: readonly string[];
+        readonly enabled: boolean;
+      }
     | {
         readonly idpEntityId: string;
         readonly ssoUrl: string;
@@ -69,10 +73,17 @@ export type SamlProviderWrite = SamlProviderOptions &
 
 const BASE = "/api/v1/admin/saml-provider";
 
-async function call<T>(method: "GET" | "PUT" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: "GET" | "PUT" | "POST" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const res = await fetch(path, {
     method,
-    headers: body === undefined ? { accept: "application/json" } : { "content-type": "application/json", accept: "application/json" },
+    headers:
+      body === undefined
+        ? { accept: "application/json" }
+        : { "content-type": "application/json", accept: "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   if (!res.ok) {
@@ -95,7 +106,8 @@ export async function getSamlProvider(): Promise<SamlProviderView | null> {
   try {
     return await call<SamlProviderView>("GET", BASE);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404 && err.code === "provider_absent") return null;
+    if (err instanceof ApiError && err.status === 404 && err.code === "provider_absent")
+      return null;
     throw err;
   }
 }

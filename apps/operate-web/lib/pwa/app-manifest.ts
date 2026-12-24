@@ -11,7 +11,12 @@ import { LOCALE_INFO, type Locale } from "@/lib/i18n/locale";
  * test beside this file compares the two, because a path added here and not there would be
  * answered with a redirect to the login form and the install would fail quietly.
  */
-export const PUBLIC_APP_PATHS = ["/manifest.webmanifest", "/sw.js", "/offline.html", "/icons/"] as const;
+export const PUBLIC_APP_PATHS = [
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/offline.html",
+  "/icons/",
+] as const;
 
 export const SERVICE_WORKER_PATH = "/sw.js";
 
